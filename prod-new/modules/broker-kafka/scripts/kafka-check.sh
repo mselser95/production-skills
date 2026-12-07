@@ -23,7 +23,10 @@
 #   TLS-INIT     bootstrap/init.sh: RSA >= 3072, sha256, no md5/sha1
 #   PARITY       every `jmx <name>` in required-metrics.txt is a literal `name:` in jmx-exporter.yml
 #   ALERT-METRIC every kafka_* metric an alert uses is in required-metrics.txt
-#   ALERT-RUNBOOK every alert has a `## <Alert>` heading in RUNBOOK.md + a runbook_url "RUNBOOK.md#<Alert>" annotation
+#   ALERT-RUNBOOK every alert has a `## <Alert>` heading in RUNBOOK.md + a runbook_url "RUNBOOK.md#<Alert>" annotation (a
+#                runbook_url inside a `|`/`>` block scalar is text, not the key). Test file kafka.rules.test.yml: EVERY firing
+#                `exp_alerts` entry (one per label set, not one per case) carries exactly one exp_annotations runbook_url
+#                "RUNBOOK.md#<Alert>"; every alert has a firing case; every alertname with a firing entry exists in kafka.rules.yml
 #   EXPORTER-LP  kafka_exporter runs as the least-privilege user `exporter`, never admin
 #   COMPOSE-F    compose runs only with explicit -f compose.yml / compose.observability.yml; no override or default file exists
 #   CI-WIRED     the Makefile calls every gate (this script, topics check, promtool check+test, buf lint/format, compose config)
@@ -169,7 +172,7 @@ while [[ $tmp =~ (kafka_[a-z0-9_]+) ]]; do
 done
 # per-alert blocks (`- alert: X` up to the next `- alert:`); comment lines and trailing ` #...` are ignored, so a runbook_url
 # counts only as a live key inside THAT block's own `annotations:` map. Same walk over the promtool test file (per alertname).
-rb_seen=" "; rb_name=""; rb_cnt=0; rb_val=""; rb_in=0; rb_ind=0
+rb_seen=" "; rb_name=""; rb_cnt=0; rb_val=""; rb_in=0; rb_ind=0; bs_in=0; bs_ind=0; bs_re=':[[:space:]]*[|>][-+0-9]*[[:space:]]*$'
 rb_end() {
   [[ -n $rb_name ]] || return 0
   rb_seen+="$rb_name "
@@ -180,35 +183,46 @@ rb_end() {
 while IFS= read -r l; do
   [[ $l =~ ^[[:space:]]*# ]] && continue
   l="${l%%[[:space:]]\#*}"
+  [[ -n ${l//[[:space:]]/} ]] || continue
+  lt="${l#"${l%%[![:space:]]*}"}"; ind=$((${#l} - ${#lt}))
+  if ((bs_in)); then ((ind > bs_ind)) && continue; bs_in=0; fi   # the body of a `key: |` / `key: >` scalar is text, never a key
+  lk="${lt#- }"; lk="${lk#"${lk%%[![:space:]]*}"}"; kind=$((${#l} - ${#lk}))   # column of the key, past a `- ` list marker
+  if [[ $l =~ $bs_re ]]; then bs_in=1; bs_ind=$kind; fi
   if [[ $l =~ ^[[:space:]]*-[[:space:]]alert:[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*$ ]]; then
     nm="${BASH_REMATCH[1]}"; rb_end; rb_name="$nm"; rb_cnt=0; rb_val=""; rb_in=0; continue
   fi
-  [[ -n $rb_name && -n ${l//[[:space:]]/} ]] || continue
-  lt="${l#"${l%%[![:space:]]*}"}"; ind=$((${#l} - ${#lt}))
+  [[ -n $rb_name ]] || continue
   if [[ $l =~ ^[[:space:]]*annotations:[[:space:]]*$ ]]; then rb_in=1; rb_ind=$ind; continue; fi
   ((rb_in && ind <= rb_ind)) && rb_in=0
   if ((rb_in)) && [[ $l =~ ^[[:space:]]*runbook_url:[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]]; then rb_cnt=$((rb_cnt + 1)); rb_val="${BASH_REMATCH[1]}"; fi
 done <<<"$rules"
 rb_end
 rd "$k/observability/alerts/kafka.rules.test.yml"; rt="$REPLY"
-ta_name=""; ta_fire=0; ta_cnt=0; ta_val=""; ta_fired=" "
-ta_end() {
+ta_name=""; ta_ent=0; ta_cnt=0; ta_val=""; ta_fired=" "; ta_ei=-1
+ta_end() { # closes the open exp_alerts ENTRY (one label set); a case with two entries is checked twice
   [[ -n $ta_name ]] || return 0
-  ((ta_fire)) || return 0
+  ((ta_ent)) || return 0
   ta_fired+="$ta_name "
-  ((ta_cnt == 1)) && [[ $ta_val == "\"RUNBOOK.md#$ta_name\"" ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml: a firing case of $ta_name needs exactly one exp_annotations runbook_url \"RUNBOOK.md#$ta_name\" (has $ta_cnt: $ta_val)"
+  ((ta_cnt == 1)) && [[ $ta_val == "\"RUNBOOK.md#$ta_name\"" ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml: a firing exp_alerts entry of $ta_name needs exactly one exp_annotations runbook_url \"RUNBOOK.md#$ta_name\" (has $ta_cnt: $ta_val)"
+  ta_ent=0; ta_cnt=0; ta_val=""
 }
 while IFS= read -r l; do
   [[ $l =~ ^[[:space:]]*# ]] && continue
   l="${l%%[[:space:]]\#*}"
-  if [[ $l =~ ^[[:space:]]*-[[:space:]]eval_time: ]]; then ta_end; ta_name=""; ta_fire=0; ta_cnt=0; ta_val=""; continue; fi
-  if [[ $l =~ ^[[:space:]]*-[[:space:]]interval: ]]; then ta_end; ta_name=""; ta_fire=0; continue; fi
-  if [[ $l =~ ^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*$ ]]; then ta_name="${BASH_REMATCH[1]}"; continue; fi
-  [[ $l =~ ^[[:space:]]*exp_alerts:[[:space:]]*$ ]] && ta_fire=1
-  if [[ $l =~ ^[[:space:]]*runbook_url:[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]]; then ta_cnt=$((ta_cnt + 1)); ta_val="${BASH_REMATCH[1]}"; fi
+  if [[ $l =~ ^[[:space:]]*-[[:space:]]eval_time: ]]; then ta_end; ta_name=""; ta_ei=-1; continue; fi
+  if [[ $l =~ ^[[:space:]]*-[[:space:]]interval: ]]; then ta_end; ta_name=""; ta_ei=-1; continue; fi
+  if [[ $l =~ ^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*$ ]]; then ta_end; ta_name="${BASH_REMATCH[1]}"; ta_ei=-1; continue; fi
+  [[ $l =~ ^[[:space:]]*exp_alerts:[[:space:]]*$ ]] && { ta_end; ta_ei=-2; continue; }   # -2: next `- ` line fixes the entry indent
+  if ((ta_ei != -1)) && [[ $l =~ ^([[:space:]]*)-[[:space:]] ]]; then
+    ta_in=${#BASH_REMATCH[1]}
+    if ((ta_ei == -2)); then ta_ei=$ta_in; fi
+    if ((ta_in == ta_ei)); then ta_end; ta_ent=1; ta_cnt=0; ta_val=""; fi
+  fi
+  if ((ta_ent)) && [[ $l =~ ^[[:space:]]*(-[[:space:]]+)?runbook_url:[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]]; then ta_cnt=$((ta_cnt + 1)); ta_val="${BASH_REMATCH[2]}"; fi
 done <<<"$rt"
 ta_end
 for a in $rb_seen; do [[ $ta_fired == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has no firing case carrying runbook_url for alert $a"; done
+for a in $ta_fired; do [[ $rb_seen == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has a firing case for alert $a, which kafka.rules.yml does not define"; done
 
 [[ $reqnames == *" kafka_consumergroup_lag "* && $reqnames == *" kafka_server_under_min_isr_partitions "* ]] || fail PARITY "required-metrics.txt is empty or lost its core metrics"
 [[ $rules == *"- alert: "* ]] || fail ALERT-RUNBOOK "kafka.rules.yml has no alerts"

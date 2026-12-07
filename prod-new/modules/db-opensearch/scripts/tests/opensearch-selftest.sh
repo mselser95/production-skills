@@ -89,6 +89,14 @@ qt_drill_dead_constant|QUERY|the _search call's path lacks cancel_after_time_int
 qt_drill_bound_on_other_call|QUERY|the _search call's path lacks cancel_after_time_interval=5m|sub opensearch/gates/restore_drill.py '/_search?cancel_after_time_interval=5m" % index, body)' '/_search" % index, body)\n        c.call("GET", "/x?cancel_after_time_interval=5m")'
 qt_drill_body_dict_not_passed|QUERY|must have "timeout": "5m"|sub opensearch/gates/restore_drill.py 'track_total_hits": False, "timeout": "5m"}' 'track_total_hits": False}\n        other = {"timeout": "5m"}'
 qt_drill_short_socket|QUERY|Client(...) must be built with timeout >= 330|sub opensearch/gates/restore_drill.py 'timeout=330' 'timeout=30'
+qt_drill_second_search_concat|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", "/" + index + "/_search", {})\n        s, r = c.call("POST",'
+qt_drill_second_search_fstring|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", f"/{index}/_search", {})\n        s, r = c.call("POST",'
+qt_drill_body_rekeyed|QUERY|keys may not be changed after the literal|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body["timeout"] = "1ms"\n        s, r = c.call("POST",'
+qt_drill_body_rebound|QUERY|must be ONE dict literal|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body = dict(size=100)\n        s, r = c.call("POST",'
+qt_drill_body_method|QUERY|a method call on the body|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body.update(timeout="1ms")\n        s, r = c.call("POST",'
+qt_drill_if_in_dead_function|QUERY|among the direct statements after the _search call|sub opensearch/gates/restore_drill.py 'if r.get("timed_out"):' 'def _never():\n            if r.get("timed_out"):\n                raise SystemExit("x")\n        if False:'
+qt_drill_unused_client|QUERY|Client(...) must be built with timeout >= 330|sub opensearch/gates/restore_drill.py 'c = Client(a.url, a.ca, a.user, a.password_file, timeout=330)' '_u = Client(a.url, a.ca, a.user, a.password_file, timeout=330)\n    import osclient\n    c = osclient.Client(a.url, a.ca, a.user, a.password_file)'
+qt_drill_client_built_elsewhere|QUERY|must be one Client(..., timeout >= 330)|sub opensearch/gates/restore_drill.py 'c = Client(a.url, a.ca, a.user, a.password_file, timeout=330)' '_u = Client(a.url, a.ca, a.user, a.password_file, timeout=330)\n    c = dict(url=a.url)'
 demo_installer|CONF|the demo installer must be disabled (DISABLE_INSTALL_DEMO_CO|sub opensearch/compose.yml 'DISABLE_INSTALL_DEMO_CONFIG: "true"' 'DISABLE_INSTALL_DEMO_CONFIG: "false"'
 anon|SECURITY|config.yml: anonymous_auth_enabled must be false|sub opensearch/bootstrap/security/config.yml 'anonymous_auth_enabled: false' 'anonymous_auth_enabled: true'
 ro_write|SECURITY|role app_ro differs from the allowlist (least privilege cont|sub opensearch/bootstrap/security/roles.yml '"indices:admin/validate/query*"' '"indices:admin/validate/query*", "indices:data/write/*"'
@@ -244,6 +252,46 @@ while IFS='|' read -r name rule msg cmd; do
   run_one "$name" "$rule" "$msg" "$cmd" >"$T/m/$name.res" 2>&1 &
   N=$((N + 1))
 done <<<"$MUTS"
+# DRIVEN drill: the real restore_drill.py runs against a stdlib TLS stub (127.0.0.1, no engine) that RECORDS every request it is sent. The AST rule above reads
+# the source; this one watches what goes over the wire: each _search carries cancel_after_time_interval=5m in its query string and "timeout": "5m" in its body, and
+# a page answered with timed_out true makes the drill exit non-zero. Needs openssl for a throwaway certificate; without it the case is skipped and printed, not counted.
+mkdir -p "$T/m"
+if command -v openssl >/dev/null 2>&1; then
+  DRILL="$MOD/opensearch/gates/restore_drill.py" python3 -I - "$T/drillhttp" >"$T/m/drill_http.res" 2>&1 <<'PYD'
+import http.server, json, os, ssl, subprocess, sys, threading
+wd = sys.argv[1]; os.makedirs(wd, exist_ok=True)
+crt, key, pwf = wd + "/c.pem", wd + "/k.pem", wd + "/pw"
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "1", "-subj", "/CN=localhost",
+                "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"], check=True, capture_output=True)
+open(pwf, "w").write("pw\n")
+rec = []; mode = {"timed_out": False}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        rec.append((self.path, body))
+        if "search_after" in body: out = {"timed_out": False, "hits": {"hits": []}}
+        elif mode["timed_out"]: out = {"timed_out": True, "hits": {"hits": [{"_source": {"order_no": "o1"}, "sort": ["o1"]}]}}
+        else: out = {"timed_out": False, "hits": {"hits": [{"_source": {"order_no": "o1"}, "sort": ["o1"]}, {"_source": {"order_no": "o2"}, "sort": ["o2"]}]}}
+        raw = json.dumps(out).encode(); self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(crt, key); srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+env = {k: v for k, v in os.environ.items() if "proxy" not in k.lower()}
+def drill(): return subprocess.run([sys.executable, "-I", os.environ["DRILL"], "--url", "https://127.0.0.1:%d" % srv.server_address[1], "--ca", crt, "--user", "u", "--password-file", pwf,
+                                    "--source", "a", "--restored", "b"], capture_output=True, text=True, timeout=60, env=env)
+r = drill(); bad = []
+if r.returncode != 0: bad.append("a clean run exited %d: %s" % (r.returncode, (r.stdout + r.stderr)[-200:]))
+if len(rec) < 4: bad.append("expected >= 4 search requests (2 pages per index), saw %d" % len(rec))
+for path, body in rec:
+    if "cancel_after_time_interval=5m" not in path.split("?", 1)[-1] or "/_search" not in path: bad.append("request path %r lacks cancel_after_time_interval=5m in its query string" % path)
+    if body.get("timeout") != "5m": bad.append("request body for %s lacks timeout 5m: %r" % (path, body.get("timeout")))
+print(("ok  drill_http_bounds -> every _search sent carries cancel_after_time_interval=5m and body timeout 5m (%d requests)" % len(rec)) if not bad else "BAD drill_http_bounds: " + "; ".join(bad[:3]))
+mode["timed_out"] = True; r = drill()
+print("ok  drill_http_timed_out -> a timed_out page fails the drill (exit %d)" % r.returncode if r.returncode != 0 and "timed out" in (r.stdout + r.stderr) else "BAD drill_http_timed_out: exit %d, output %r" % (r.returncode, (r.stdout + r.stderr)[-160:]))
+PYD
+  [ "$?" -eq 0 ] || echo "BAD drill_http: the driver crashed (a traceback above is a failure, not a skip)" >>"$T/m/drill_http.res"
+else echo "skip drill_http: openssl not installed"; fi
 wait
 cat "$T"/m/*.res | sort
 OK=$(cat "$T"/m/*.res | grep -c '^ok'); BAD=$(cat "$T"/m/*.res | grep -c '^BAD')

@@ -535,34 +535,73 @@ def _main(R, MANIFEST, ONLY):
     for tok in ("_validate/query?explain=true", "profile=True", "strict_dynamic_mapping_exception", "total_fields", "forbid_profile_types", "need(refused"):
         if tok not in gt: fail("QUERY", "query_gate.py lost %r" % tok)
     # restore_drill.py must carry its OWN time bounds and refuse a timed-out page. A real AST walk over the data flow (a string in a dead constant,
-    # a comment or a docstring satisfies nothing): (a) the POST _search call's path carries cancel_after_time_interval=5m; (b) the dict literal bound to
-    # the name PASSED to that call has "timeout": "5m"; (c) an If, after the call, tests exactly r.get("timed_out") on that call's response and raises
-    # SystemExit; (d) the Client is built with timeout >= 330 so the socket outlasts the 5m bounds.
+    # a comment or a docstring satisfies nothing): (a) EVERY `.call(` whose path expression (Constant, BinOp or f-string) mentions _search is counted and
+    # exactly one may exist, a POST whose path carries cancel_after_time_interval=5m; (b) the dict literal bound ONCE to the name passed to that call has
+    # "timeout": "5m", and nothing rebinds, mutates (any method call, augmented or deleting assignment) or re-keys it (only body["search_after"] = ...);
+    # (c) an If among the DIRECT statements of the block holding the call, after it, tests exactly r.get("timed_out") on that call's response and raises
+    # SystemExit (an If in a nested function that is never called does not count); (d) the client the call is made on is built (the call's receiver, traced
+    # through the caller of the function when it is a parameter) by a Client(...) / <module>.Client(...) with timeout >= 330, and no Client is built without it.
     import ast
     _dt = ast.parse(rd(U + "/gates/restore_drill.py"))
     def _sc(n): return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
+    def _strs(n): return [x.value for x in ast.walk(n) if isinstance(x, ast.Constant) and isinstance(x.value, str)]
+    def _is_client(c_): return isinstance(c_, ast.Call) and (getattr(c_.func, "id", "") == "Client" or getattr(c_.func, "attr", "") == "Client")
+    def _sock_ok(c_): return any(k.arg == "timeout" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, (int, float)) and k.value.value >= 330 for k in c_.keywords)
     def drill_findings(tree):
         out = []
-        calls = [(fn, n) for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef) for n in ast.walk(fn)
-                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "call" and len(n.args) >= 3 and _sc(n.args[0]) == "POST"
-                 and isinstance(n.args[1], ast.BinOp) and "/_search" in (_sc(n.args[1].left) or "")]
-        if len(calls) != 1: return ["exactly one POST .../_search call is expected (found %d)" % len(calls)]
-        fn, call = calls[0]
-        if "cancel_after_time_interval=5m" not in (_sc(call.args[1].left) or ""): out.append("the _search call's path lacks cancel_after_time_interval=5m")
+        allcalls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "call" and len(n.args) >= 3]
+        for n in allcalls:
+            if not isinstance(n.args[1], (ast.Constant, ast.BinOp, ast.JoinedStr)): out.append("a .call(...) path must be an inline string expression (line %d), not an opaque name" % n.lineno)
+        calls = [n for n in allcalls if any("_search" in t for t in _strs(n.args[1]))]
+        if len(calls) != 1 or _sc(calls[0].args[0]) != "POST": return out + ["exactly one POST .../_search call is expected (found %d _search call(s), any verb)" % len(calls)]
+        call = calls[0]
+        fns = [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and any(x is call for x in ast.walk(f))]
+        if not fns: return out + ["the _search call is not inside a function"]
+        fn = fns[-1]  # innermost enclosing function
+        if not any("cancel_after_time_interval=5m" in t for t in _strs(call.args[1])): out.append("the _search call's path lacks cancel_after_time_interval=5m")
         bn = call.args[2].id if isinstance(call.args[2], ast.Name) else None
-        dicts = [a.value for a in ast.walk(fn) if isinstance(a, ast.Assign) and len(a.targets) == 1 and isinstance(a.targets[0], ast.Name) and a.targets[0].id == bn and isinstance(a.value, ast.Dict)]
-        if bn is None or not dicts or not all(any(_sc(k) == "timeout" and _sc(v) == "5m" for k, v in zip(d.keys, d.values)) for d in dicts):
-            out.append('the body dict passed to the _search call must have "timeout": "5m"')
-        par = [a for a in ast.walk(fn) if isinstance(a, ast.Assign) and a.value is call and isinstance(a.targets[0], ast.Tuple) and len(a.targets[0].elts) == 2]
-        rn = par[0].targets[0].elts[1].id if par and isinstance(par[0].targets[0].elts[1], ast.Name) else None
+        def _tg(x): return isinstance(x, ast.Name) and x.id == bn
+        binds = [a for a in ast.walk(fn) if (isinstance(a, ast.Assign) and any(_tg(t_) for t_ in a.targets)) or (isinstance(a, (ast.AugAssign, ast.AnnAssign)) and _tg(a.target))]
+        lit = binds[0].value if len(binds) == 1 and isinstance(binds[0], ast.Assign) and isinstance(binds[0].value, ast.Dict) and binds[0].lineno < call.lineno else None
+        tmo = {}
+        for k_, v_ in zip(lit.keys, lit.values) if lit is not None else []: tmo[_sc(k_)] = _sc(v_)  # a later duplicate key wins, as in Python
+        if bn is None or lit is None: out.append("the body passed to the _search call must be ONE dict literal, bound once, before the call")
+        elif tmo.get("timeout") != "5m": out.append('the body dict passed to the _search call must have "timeout": "5m"')
+        for a in ast.walk(fn):
+            if bn is None: break
+            keyed = [t_ for t_ in (a.targets if isinstance(a, ast.Assign) else [getattr(a, "target", None)] if isinstance(a, (ast.AugAssign, ast.AnnAssign)) else []) if isinstance(t_, ast.Subscript) and _tg(t_.value)]
+            for t_ in keyed:
+                if not (isinstance(a, ast.Assign) and _sc(t_.slice) == "search_after"): out.append("line %d: the body's keys may not be changed after the literal except body[\"search_after\"] (it could override timeout)" % a.lineno)
+            if isinstance(a, ast.Delete) and any(isinstance(t_, ast.Subscript) and _tg(t_.value) or _tg(t_) for t_ in a.targets): out.append("line %d: the body may not be deleted from" % a.lineno)
+            if isinstance(a, ast.Call) and isinstance(a.func, ast.Attribute) and _tg(a.func.value): out.append("line %d: a method call on the body (%s) can change its timeout" % (a.lineno, a.func.attr))
+        blocks = [l_ for nd in ast.walk(fn) for fld in ("body", "orelse", "finalbody") for l_ in [getattr(nd, fld, None)] if isinstance(l_, list) and l_ and isinstance(l_[0], ast.stmt)]
+        host = [(l_, i_) for l_ in blocks for i_, st_ in enumerate(l_) if not hasattr(st_, "body") and any(x is call for x in ast.walk(st_))]
+        stmt = host[0][0][host[0][1]] if host else None
+        rn = None
+        if isinstance(stmt, ast.Assign) and stmt.value is call and isinstance(stmt.targets[0], ast.Tuple) and len(stmt.targets[0].elts) == 2 and isinstance(stmt.targets[0].elts[1], ast.Name): rn = stmt.targets[0].elts[1].id
         def tests_timed_out(t): return (isinstance(t, ast.Call) and isinstance(t.func, ast.Attribute) and t.func.attr == "get" and isinstance(t.func.value, ast.Name)
                                         and t.func.value.id == rn and rn is not None and len(t.args) == 1 and _sc(t.args[0]) == "timed_out")
-        ifs = [i for i in ast.walk(fn) if isinstance(i, ast.If) and i.lineno > call.lineno and tests_timed_out(i.test)
-               and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
-        if not ifs: out.append('no `if <response>.get("timed_out"): raise SystemExit(...)` after the _search call (a partial page must fail the drill)')
-        cl = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Client"]
-        if not cl or not all(any(k.arg == "timeout" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, (int, float)) and k.value.value >= 330 for k in c_.keywords) for c_ in cl):
+        direct = host[0][0][host[0][1] + 1:] if host else []
+        ifs = [i for i in direct if isinstance(i, ast.If) and tests_timed_out(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
+        if not ifs: out.append('no `if <response>.get("timed_out"): raise SystemExit(...)` among the direct statements after the _search call (a partial page must fail the drill)')
+        cl = [n for n in ast.walk(tree) if _is_client(n)]
+        if not cl or not all(_sock_ok(c_) for c_ in cl):
             out.append("Client(...) must be built with timeout >= 330 (the 30 s socket default would cut the 5m server bounds first)")
+        recv = call.func.value.id if isinstance(call.func.value, ast.Name) else None
+        def built(name, scope):  # the Client(...) calls bound to NAME in SCOPE
+            return [a.value for a in ast.walk(scope) if isinstance(a, ast.Assign) and any(isinstance(t_, ast.Name) and t_.id == name for t_ in a.targets)]
+        params = [x.arg for x in fn.args.args]
+        if recv is None: out.append("the _search call must be made on a plain client name")
+        elif recv in params:
+            callers = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == fn.name]
+            if not callers: out.append("the function holding the _search call is never called")
+            for n in callers:
+                ai = params.index(recv); an = n.args[ai] if len(n.args) > ai and isinstance(n.args[ai], ast.Name) else None
+                bl = built(an.id, tree) if an is not None else []
+                if len(bl) != 1 or not _is_client(bl[0]) or not _sock_ok(bl[0]): out.append("the client passed to %s() (line %d) must be one Client(..., timeout >= 330)" % (fn.name, n.lineno))
+        else:
+            bl = built(recv, fn)
+            if len(bl) != 1 or not _is_client(bl[0]) or not _sock_ok(bl[0]): out.append("the client the _search call is made on must be one Client(..., timeout >= 330)")
         return out
     for f_ in drill_findings(_dt): fail("QUERY", "restore_drill.py: " + f_)
 

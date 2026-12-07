@@ -97,6 +97,14 @@ mut BACKUP         'sub mongo/bootstrap/backup.sh "  printf \"password:" "  prin
   printf \"password:"'
 mut BACKUP         'sub mongo/bootstrap/backup.sh "    --oplog --gzip" "    --gzip # --oplog"'
 mut BACKUP         'sub mongo/compose.yml "secrets: [mongo_ca, mongo_backup_password]" "secrets: [mongo_ca]"'
+# heredoc decoy (reviewer hole): the real stamp write replaced by a heredoc body that merely contains the mongodump/printf text
+mut BACKUP         'sub mongo/bootstrap/backup.sh "  printf '"'"'mongo_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$OUT/backup_last_success.prom.tmp\"" "  cat <<EOD >/dev/null
+mongodump --oplog
+printf '"'"'mongo_backup_last_success_timestamp_seconds %s\\n'"'"'
+EOD
+  : > \"\$OUT/backup_last_success.prom.tmp\""'
+# the init service loses a password init.sh reads (reviewer hole): only the mongo-backup service was parsed
+mut BACKUP         'sub mongo/compose.yml "mongo_monitor_password, mongo_backup_password]" "mongo_monitor_password]"'
 mut BACKUP         'sub mongo/bootstrap/backup.sh "chmod 0644" "chmod 0600"'
 mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "# mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js"'
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "featureCompatibilityVersion" "fcvX" all'

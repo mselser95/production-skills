@@ -211,6 +211,7 @@ if "serverselectiontimeoutms" not in q: fail("CLIENT-DEFAULTS", "the documented 
 
 # BACKUP: least-privilege user, an on-demand service, a script that dumps with the oplog and only then writes the freshness metric
 bk = code(rd(M + "/bootstrap/backup.sh")); rcode = code(roles, "//")
+if re.search(r"(?<!<)<<(?!<)-?\s*[\"']?[A-Za-z_]", bk): fail("BACKUP", "backup.sh must not use a heredoc (a heredoc body is text, not a command: it could carry a decoy mongodump or stamp write)")
 dm = re.search(r"^\s*mongodump\b", bk, re.M)
 if not dm or not re.search(r"^\s*mongodump\b[^\n]*(\\\n[^\n]*)*--oplog", bk, re.M): fail("BACKUP", "bootstrap/backup.sh must run mongodump --oplog")
 if re.search(r"(^|\s)(-p|--password)[\s=]", bk) or "--config" not in bk: fail("BACKUP", "backup.sh must pass the password through --config, never argv")
@@ -227,6 +228,13 @@ else:
     if have != {"mongo_ca", "mongo_backup_password"}: fail("BACKUP", "mongo-backup secrets must be exactly mongo_ca and mongo_backup_password, got %s" % sorted(have))
     if not re.search(r"^\s*profiles:\s*\[\"backup\"\]", sb, re.M): fail("BACKUP", "mongo-backup must sit in profile backup (on demand)")
 if not re.search(r"^\s*mongo_backup_password:\s*\{", cc, re.M): fail("BACKUP", "compose.yml has no top-level mongo_backup_password secret")
+# the init service (the one whose entrypoint runs bootstrap/init.sh) must carry every secret init.sh reads under /run/secrets
+ic = code(rd(M + "/bootstrap/init.sh")); need = set(re.findall(r"(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)", ic))
+isv = [m.group(2) for m in re.finditer(r"^  (\S+):\n((?:(?:    .*)?\n)+)", cc + "\n", re.M) if "/bootstrap/init.sh" in m.group(2)]
+if not need or len(isv) != 1: fail("BACKUP", "compose.yml must have exactly one service running bootstrap/init.sh, and init.sh must read secrets")
+else:
+    isec = re.search(r"^\s*secrets:\s*\[(.*?)\]", isv[0], re.M); ihave = set(x.strip() for x in isec.group(1).split(",")) if isec else set()
+    if need - ihave: fail("BACKUP", "the init service lacks secrets that init.sh reads: %s" % sorted(need - ihave))
 if not re.search(r"for r in [^;]*\bbackup\b[^;]*;", code(rd(M + "/bootstrap/tls-init.sh"))): fail("BACKUP", "tls-init.sh must create the backup password")
 
 # ALERTS / PARITY

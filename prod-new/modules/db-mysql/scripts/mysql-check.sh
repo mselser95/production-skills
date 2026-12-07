@@ -752,10 +752,12 @@ def _main(R, MANIFEST, ONLY):
     for mt in ext:
         if mt not in used: fail("METRICS", "external metric %s is used by no alert" % mt)
     bk = [l for l in rd(M + "/bootstrap/backup.sh").splitlines() if l.strip() and not l.lstrip().startswith("#")]
-    ix_prep = [n for n, l in enumerate(bk) if re.search(r"mariadb-backup\b.*--prepare\b", l)]
-    ix_w = [n for n, l in enumerate(bk) if "mysql_backup_last_success_timestamp_seconds" in l and re.search(r"\bprintf\b|\becho\b", l) and re.search(r">\s*\S*\.tmp\b", l)]
+    # command position only: a quoted string assigned to a variable (X='mariadb-backup --prepare') is a decoy, not a command
+    ix_prep = [n for n, l in enumerate(bk) if re.match(r"\s*(?:\S*/)?mariadb-backup\b.*--prepare\b", l)]
+    ix_w = [n for n, l in enumerate(bk) if re.match(r"\s*(?:printf|echo)\b", l) and "mysql_backup_last_success_timestamp_seconds" in l and re.search(r">\s*\S*\.tmp\b", l)]
     ix_mv = [n for n, l in enumerate(bk) if re.match(r"\s*mv\s+\S*\.tmp\S*\s+\S*\.prom\S*\s*$", l) or re.match(r"\s*mv\s+\"?\$prom\.tmp\"?\s+\"?\$prom\"?\s*$", l)]
-    if not (ix_prep and ix_w and ix_mv and min(ix_w) > min(ix_prep) and min(ix_mv) > min(ix_w)): fail("METRICS", "bootstrap/backup.sh must, in NON-comment lines and in this order, run mariadb-backup --prepare, write mysql_backup_last_success_timestamp_seconds to a .tmp file, then mv it to the .prom path")
+    ix_wa = [n for n in ix_w if ix_prep and n > max(ix_prep)]  # only a stamp write AFTER the last real --prepare counts; earlier lines are decoys
+    if not (ix_prep and ix_wa and ix_mv and any(m > min(ix_wa) for m in ix_mv)): fail("METRICS", "bootstrap/backup.sh must, in NON-comment lines and in this order, run mariadb-backup --prepare, write mysql_backup_last_success_timestamp_seconds to a .tmp file, then mv it to the .prom path")
     ovs = " ".join(ystrings(svcs.get(("compose.observability.yml", "exporter"), {})))
     COLL = (("mysql_global_status_", "--collect.global_status"), ("mysql_global_variables_", "--collect.global_variables"),
             ("mysql_binlog_", "--collect.binlog_size"), ("mysql_info_schema_innodb_metrics", "--collect.info_schema.innodb_metrics"))
