@@ -1,0 +1,485 @@
+#!/usr/bin/env bash
+# service-ruby-check.sh [--manifest] [unit-dir]: hermetic static check of the Ruby service template (bash +
+# python3, no Ruby, no docker, no network, about a second). Default dir: the module's template/, or the
+# directory above scripts/ when assembled. Prints `FAIL <rule>: <why>` per violation and
+# `service-ruby-check: ok|FAIL n`. Every rule PARSES its file (Gemfile line grammar, Gemfile.lock sections,
+# Dockerfile instructions, Makefile targets, YAML-ish files by line) and ALLOWLISTS; none greps one spelling.
+#
+# Rules:
+#   files            required files exist (and the unit dir listing holds no stray top-level entry)
+#   ruby-version     .ruby-version == Gemfile `ruby` == Gemfile.lock RUBY VERSION == image.lock tag major.minor
+#   gemfile-grammar  the Gemfile holds only: source rubygems.org, ruby 'X.Y.Z', group/end, gem 'n', 'X.Y.Z' [pins only]
+#   gemfile-deps     required gems present; forbidden gems absent (rails family, sinatra, pry, byebug, mutant ...)
+#   lock-sources     the lock has one GEM section from rubygems.org, no GIT / PATH / PLUGIN sections
+#   lock-platforms   PLATFORMS is exactly {aarch64-linux-gnu, x86_64-linux-gnu}
+#   lock-checksums   a CHECKSUMS section covers every locked spec with a sha256, no extras
+#   lock-match       every Gemfile pin equals the locked version, every DEPENDENCIES entry is a Gemfile gem
+#   bundle-config    .bundle/config keys allowlisted; BUNDLE_FROZEN true; no BUNDLE_WITHOUT / mirror in dev
+#   magic-comment    `# frozen_string_literal: true` is the first line of every Ruby file
+#   image-digest     image.lock holds exactly RUBY_BUILD_IMAGE and RUBY_IMAGE, each name@sha256:<64 hex>
+#   dockerfile       every FROM digest-pinned or an ARG fed from image.lock; frozen + without-dev install;
+#                    last stage non-root numeric USER; HEALTHCHECK; CMD runs puma; no ADD, no `COPY . .`
+#   make-targets     required targets defined with a real recipe; no `-` / `|| true` recipe lines
+#   zones            core/orchestration/shell dirs hold Ruby files; boundary gate + check-fast wiring
+#   env-one-place    ENV is referenced (code, not comments/strings) in exactly lib/svc/shell/config.rb
+#   lint-config      .rubocop.yml has the extensions, NewCops, target version; Steepfile is strict
+#   coverage-floor   test_helper.rb enforces minimum_coverage line >= 90 and branch >= 80
+#   observability    metric names svc_*, span names svc.*, both manifests non-empty and well formed
+#   config-docs      every variable config.rb reads is documented in README.md and .env-free
+#   secrets          no private-key block or token-looking line in the tree
+#   build-files      the DISCOVERED build-relevant file set equals the pinned list (extra nested configs fail)
+#   build-argv       Makefile/unit.mk/Dockerfile/gate commands match a pinned argv allowlist; `||`, swallowed failures fail
+#   suppression      no rubocop/steep/nocov/coverage-filter suppression after stripping strings; at most Documentation off
+#   zone-graph       every require_relative literal resolved; no reflection/ENV in pure zones; ENV in config.rb only
+#   workflow         (only when the unit ships one) minimal permissions, SHA-pinned uses, paths filter, no swallowed failure
+#   module-json      (only with --manifest) module.json is valid JSON without duplicate keys and consistent
+set -uo pipefail
+manifest=0; dir=""
+for a in "$@"; do if [ "$a" = "--manifest" ]; then manifest=1; else dir="$a"; fi; done
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -n "$dir" ]; then d="$dir"; elif [ -d "$here/template" ]; then d="$here/template"; else d="$here"; fi
+d="$(cd "$d" && pwd)"
+modjson=""; [ -f "$here/module.json" ] && modjson="$here/module.json"
+exec python3 -I -B - "$d" "$manifest" "$modjson" <<'PYEOF'
+import json, os, re, sys
+
+root, manifest, modjson = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
+fails = []
+def fail(rule, why): fails.append("FAIL %s: %s" % (rule, why))
+def read(rel):
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f: return f.read()
+    except (OSError, UnicodeDecodeError): return None
+
+REQUIRED = ["Gemfile", "Gemfile.lock", ".ruby-version", ".bundle/config", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk",
+            "Dockerfile", "image.lock", "production.yaml", "README.md", "config.ru", "config/puma.rb", "gates/boundary.rb",
+            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "observability/emitted-metrics.yaml", "observability/spans.yaml",
+            "sig/svc.rbs", "test/test_helper.rb", ".gitignore", ".dockerignore"]
+for r in REQUIRED:
+    if read(r) is None: fail("files", "missing %s" % r)
+TOP = {"Gemfile", "Gemfile.lock", ".ruby-version", ".bundle", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk", "Dockerfile",
+       "image.lock", "production.yaml", "README.md", "config.ru", "config", "gates", "observability", "sig", "test", "lib",
+       ".gitignore", ".dockerignore", "scripts", "ci", "docs", "registries", "verification", "regressions", "benchmarks",
+       "AGENTS.md", "CODEOWNERS", ".prod", ".github", "bin", "vendor", "coverage", ".steep", ".advisory-db", "module.json", "template", "Rakefile"}
+for e in sorted(os.listdir(root)):
+    if e not in TOP: fail("files", "unexpected top-level entry %s (allowlist)" % e)
+
+# ---- ruby-version
+rv = (read(".ruby-version") or "").strip()
+gf = read("Gemfile") or ""
+lock = read("Gemfile.lock") or ""
+il = read("image.lock") or ""
+if not re.fullmatch(r"\d+\.\d+\.\d+", rv): fail("ruby-version", ".ruby-version is not X.Y.Z")
+m = re.findall(r"^ruby '(\d+\.\d+\.\d+)'$", gf, re.M)
+if m != [rv]: fail("ruby-version", "Gemfile ruby %s != .ruby-version %s" % (m, rv))
+m = re.findall(r"^RUBY VERSION\n {2,3}ruby (\S+)$", lock, re.M)
+if m != [rv]: fail("ruby-version", "Gemfile.lock RUBY VERSION %s != .ruby-version %s" % (m, rv))
+mm = ".".join(rv.split(".")[:2])
+images = {}
+for ln in il.splitlines():
+    if not ln.strip() or ln.startswith("#"): continue
+    k, _, v = ln.partition("=")
+    images.setdefault(k, []).append(v)
+# ---- image-digest
+if sorted(images) != ["RUBY_BUILD_IMAGE", "RUBY_IMAGE"]: fail("image-digest", "image.lock keys are %s (want RUBY_BUILD_IMAGE and RUBY_IMAGE)" % sorted(images))
+for k, vs in images.items():
+    if len(vs) != 1: fail("image-digest", "%s appears %d times" % (k, len(vs))); continue
+    mt = re.fullmatch(r"ruby:(\d+\.\d+)(?:\.\d+)?-([a-z0-9-]+)@sha256:[0-9a-f]{64}", vs[0])
+    if not mt: fail("image-digest", "%s is not ruby:<tag>@sha256:<64 hex>" % k); continue
+    if mt.group(1) != mm: fail("ruby-version", "%s tag is Ruby %s, .ruby-version is %s" % (k, mt.group(1), mm))
+    if k == "RUBY_IMAGE" and "slim" not in mt.group(2): fail("image-digest", "RUBY_IMAGE must be a slim variant")
+
+# ---- gemfile-grammar / gemfile-deps
+pins = {}
+group_depth = 0
+for i, ln in enumerate(gf.splitlines(), 1):
+    s = ln.strip()
+    if not s or s.startswith("#"): continue
+    if i <= 2 and False: pass
+    if s == "source 'https://rubygems.org'" or re.fullmatch(r"ruby '\d+\.\d+\.\d+'", s): continue
+    if re.fullmatch(r"group :(development|test)(, :(development|test))? do", s): group_depth += 1; continue
+    if s == "end" and group_depth: group_depth -= 1; continue
+    g = re.fullmatch(r"gem '([a-z0-9][a-z0-9_-]*)', '(\d+\.\d+\.\d+(?:\.\d+)?)'", s)
+    if g:
+        if g.group(1) in pins: fail("gemfile-grammar", "line %d: duplicate gem %s" % (i, g.group(1)))
+        pins[g.group(1)] = g.group(2); continue
+    fail("gemfile-grammar", "line %d is outside the Gemfile allowlist (exact pins, rubygems.org only): %s" % (i, s[:60]))
+if group_depth: fail("gemfile-grammar", "unbalanced group/end")
+if not gf.startswith("# frozen_string_literal: true\n"): fail("magic-comment", "Gemfile lacks the magic comment")
+NEED = {"rack", "puma", "opentelemetry-sdk", "opentelemetry-exporter-otlp", "minitest", "prop_check", "simplecov", "steep", "rubocop",
+        "rubocop-minitest", "rubocop-performance", "bundler-audit"}
+BAN = {"rails", "railties", "actionpack", "activesupport", "activerecord", "sinatra", "sorbet", "sorbet-runtime", "pry", "byebug", "debug",
+       "mutant", "mutant-rspec", "mutant-minitest", "rspec", "rspec-core", "bootsnap", "webrick"}
+for n in sorted(NEED - set(pins)): fail("gemfile-deps", "required gem %s is missing" % n)
+for n in sorted(BAN & set(pins)): fail("gemfile-deps", "forbidden gem %s (see PRACTICES.md)" % n)
+
+# ---- lock
+secs, cur = {}, None
+for ln in lock.splitlines():
+    if ln and not ln.startswith(" "): cur = ln; secs.setdefault(cur, []); continue
+    if cur is not None: secs[cur].append(ln)
+for bad in [s for s in secs if s in ("GIT", "PATH", "PLUGIN SOURCE")]: fail("lock-sources", "the lock has a %s section" % bad)
+unknown = [s for s in secs if s not in ("GEM", "PLATFORMS", "DEPENDENCIES", "CHECKSUMS", "RUBY VERSION", "BUNDLED WITH")]
+for s in unknown: fail("lock-sources", "unexpected lock section %s" % s)
+gem = secs.get("GEM", [])
+remotes = [l.strip() for l in gem if l.strip().startswith("remote:")]
+if remotes != ["remote: https://rubygems.org/"]: fail("lock-sources", "GEM remotes are %s (want only https://rubygems.org/)" % remotes)
+specs = {}
+for l in gem:
+    mt = re.fullmatch(r"    ([A-Za-z0-9_.-]+) \((\d[^)]*)\)", l)
+    if mt: specs[(mt.group(1), mt.group(2))] = 1
+plat = sorted(l.strip() for l in secs.get("PLATFORMS", []) if l.strip())
+if plat != ["aarch64-linux-gnu", "x86_64-linux-gnu"]: fail("lock-platforms", "PLATFORMS is %s" % plat)
+if "CHECKSUMS" not in secs: fail("lock-checksums", "the lock has no CHECKSUMS section (Bundler 4 writes it; regenerate with bundle lock)")
+else:
+    sums = {}
+    for l in secs["CHECKSUMS"]:
+        mt = re.fullmatch(r"  ([A-Za-z0-9_.-]+) \((\d[^)]*)\) sha256=([0-9a-f]{64})", l)
+        if mt: sums[(mt.group(1), mt.group(2))] = 1
+        elif l.strip(): fail("lock-checksums", "malformed checksum line: %s" % l.strip()[:50])
+    if set(sums) != set(specs): fail("lock-checksums", "CHECKSUMS and GEM specs differ: %s" % sorted(set(sums) ^ set(specs))[:3])
+if len(specs) < 40: fail("lock-sources", "only %d locked specs found (an unparsed lock proves nothing)" % len(specs))
+locked = {}
+for (n, v) in specs:
+    if "-" in v and re.search(r"-(aarch64|x86_64)-linux", v): continue
+    locked[n] = v
+deps = [l.strip() for l in secs.get("DEPENDENCIES", []) if l.strip()]
+depnames = set()
+for l in deps:
+    mt = re.fullmatch(r"([A-Za-z0-9_.-]+)(?: \(= ([0-9.]+)\))?", l)
+    if not mt: fail("lock-match", "DEPENDENCIES entry %r is not an exact pin" % l); continue
+    depnames.add(mt.group(1))
+    if mt.group(1) not in pins: fail("lock-match", "locked dependency %s is not in the Gemfile" % mt.group(1))
+    if not mt.group(2): fail("lock-match", "dependency %s is not pinned with = in the lock" % mt.group(1))
+for n, v in pins.items():
+    if n not in depnames: fail("lock-match", "Gemfile gem %s is not a lock dependency" % n)
+    if locked.get(n) != v: fail("lock-match", "Gemfile pins %s %s, the lock has %s" % (n, v, locked.get(n)))
+if "BUNDLED WITH" not in secs: fail("lock-sources", "no BUNDLED WITH")
+
+# ---- bundle-config
+cfg = {}
+bc = read(".bundle/config") or ""
+for ln in bc.splitlines():
+    if ln == "---" or not ln.strip(): continue
+    mt = re.fullmatch(r'(BUNDLE_[A-Z_]+): "?([^"]*)"?', ln)
+    if not mt: fail("bundle-config", "unparseable line %r" % ln); continue
+    if mt.group(1) in cfg: fail("bundle-config", "duplicate key %s (Bundler takes the last)" % mt.group(1))
+    cfg[mt.group(1)] = mt.group(2)
+ALLOWED = {"BUNDLE_FROZEN": {"true"}, "BUNDLE_PATH": {"vendor/bundle"}, "BUNDLE_DISABLE_VERSION_CHECK": {"true"},
+           "BUNDLE_SILENCE_ROOT_WARNING": {"true"}, "BUNDLE_JOBS": {"1", "2", "4"}}
+for k, v in cfg.items():
+    if k not in ALLOWED: fail("bundle-config", "key %s is outside the allowlist" % k)
+    elif v not in ALLOWED[k]: fail("bundle-config", "%s=%s is not an allowed value" % (k, v))
+if cfg.get("BUNDLE_FROZEN") != "true": fail("bundle-config", "BUNDLE_FROZEN is not true (installs would re-resolve)")
+
+# ---- magic-comment over the tree
+SKIP = {"vendor", "coverage", ".steep", ".advisory-db", ".git", "node_modules"}
+n_ruby = 0
+for dp, dn, fn in os.walk(root):
+    dn[:] = [x for x in dn if x not in SKIP]
+    for f in fn:
+        if f.endswith(".rb") or f in ("config.ru", "Gemfile", "Steepfile", "Rakefile"):
+            n_ruby += 1
+            rel = os.path.relpath(os.path.join(dp, f), root)
+            try: lines = open(os.path.join(dp, f), encoding="utf-8").read().splitlines()
+            except (OSError, UnicodeDecodeError): fail("magic-comment", "%s unreadable" % rel); continue
+            body = lines[1:] if lines and lines[0].startswith("#!") else lines
+            if not body or body[0] != "# frozen_string_literal: true": fail("magic-comment", "%s does not start with # frozen_string_literal: true" % rel)
+if n_ruby < 20: fail("magic-comment", "only %d Ruby files found (an empty walk proves nothing)" % n_ruby)
+
+# ---- dockerfile
+df = read("Dockerfile") or ""
+instr = []
+cont = ""
+for ln in df.splitlines():
+    if ln.strip().startswith("#") and not cont: continue
+    cont += ln.rstrip("\\").strip() + " " if ln.rstrip().endswith("\\") else ln.strip() + " "
+    if not ln.rstrip().endswith("\\"): instr.append(cont.strip()); cont = ""
+instr = [i for i in instr if i]
+args = {i.split()[1] for i in instr if i.startswith("ARG ")}
+froms = [i for i in instr if i.upper().startswith("FROM ")]
+if len(froms) < 2: fail("dockerfile", "expected a build stage and a runtime stage, found %d FROM" % len(froms))
+for f in froms:
+    ref = f.split()[1]
+    if re.fullmatch(r"\$\{(RUBY_BUILD_IMAGE|RUBY_IMAGE)\}", ref) and ref[2:-1] in args: continue
+    if re.fullmatch(r"[a-z0-9./_:-]+@sha256:[0-9a-f]{64}", ref): continue
+    fail("dockerfile", "FROM %s is neither an image.lock ARG nor digest-pinned" % ref)
+if froms and froms[-1].split()[1] != "${RUBY_IMAGE}": fail("dockerfile", "the runtime stage must be FROM ${RUBY_IMAGE} (slim)")
+last = instr[[i for i, x in enumerate(instr) if x.upper().startswith("FROM ")][-1]:] if froms else instr
+users = [x.split(None, 1)[1] for x in last if x.upper().startswith("USER ")]
+if not users or not re.fullmatch(r"[1-9][0-9]*(:[1-9][0-9]*)?", users[-1]): fail("dockerfile", "the final USER is %s (want a non-root numeric uid)" % (users[-1] if users else "unset"))
+envs = " ".join(x for x in instr if x.upper().startswith("ENV "))
+def env_val(name):
+    vals = re.findall(r"(?:^|\s)%s=(\S+)" % name, envs)
+    return vals[-1] if vals else None
+if env_val("BUNDLE_FROZEN") != "true": fail("dockerfile", "ENV BUNDLE_FROZEN is not true")
+if env_val("BUNDLE_WITHOUT") != "development:test": fail("dockerfile", "ENV BUNDLE_WITHOUT is not development:test")
+for x in instr:
+    if x.upper().startswith("ADD "): fail("dockerfile", "ADD is refused (use COPY)")
+    if re.match(r"COPY (--\S+ )*\.\s+\S+$", x): fail("dockerfile", "COPY . is refused (copy named paths)")
+    if x.startswith("RUN ") and "bundle install" in x and re.search(r"--no-frozen|BUNDLE_FROZEN=(false|0)|bundle config (set )?(--local )?frozen (false|0)", x):
+        fail("dockerfile", "bundle install without frozen mode")
+if not any(x.upper().startswith("HEALTHCHECK ") for x in last): fail("dockerfile", "no HEALTHCHECK in the runtime stage")
+cmds = [x for x in last if x.upper().startswith("CMD ")]
+if len(cmds) != 1 or "puma" not in cmds[0]: fail("dockerfile", "the runtime stage must have exactly one CMD running puma")
+
+# ---- make-targets
+mk = (read("Makefile") or "") + "\n" + (read("unit.mk") or "")
+tg = {}
+cur = None
+for ln in mk.splitlines():
+    mt = re.match(r"([A-Za-z0-9_-]+):(?!=)", ln)
+    if mt and not ln.startswith("\t"): cur = mt.group(1); tg.setdefault(cur, []); continue
+    if ln.startswith("\t") and cur: tg[cur].append(ln[1:])
+    elif ln.strip() and not ln.startswith("#"): cur = cur if ln.startswith(" ") else None
+for t in ("check-fast", "verify", "test", "lint", "typecheck", "boundary", "lock-check", "test-lanes-cover", "audit", "preflight"):
+    if t not in tg: fail("make-targets", "target %s is not defined" % t)
+    elif t != "verify" and not [r for r in tg[t] if r.strip() and not r.strip().startswith("@echo")]: fail("make-targets", "target %s has no real recipe" % t)
+for t, recipe in tg.items():
+    for r in recipe:
+        if r.lstrip("@").startswith("-") or re.search(r"\|\|\s*true\s*$", r): fail("make-targets", "target %s swallows failure: %s" % (t, r[:50]))
+body = "\n".join(r for r in tg.get("check-fast", []) if not r.lstrip("@").startswith("echo"))
+for part, why in (("rubocop", "lint"), ("steep check", "type check"), ("boundary.rb", "zone gate"), ("INSTALL", "frozen install"), ("TESTS", "test run")):
+    if part not in body: fail("make-targets", "check-fast does not run the %s (%s)" % (part, why))
+if "preflight" not in re.findall(r"^check-fast:(.*)$", mk, re.M)[0:1].__str__(): fail("make-targets", "check-fast does not depend on preflight")
+vline = re.findall(r"^verify:(.*)$", mk, re.M)
+if not vline or not all(x in vline[0] for x in ("check-fast", "lock-check", "test-lanes-cover")): fail("make-targets", "verify must depend on check-fast, lock-check, test-lanes-cover")
+if "bundle install" not in mk or "--jobs" not in mk: fail("make-targets", "INSTALL is not a bundle install")
+if re.search(r"bundle (install|update|lock)[^\n]*--(no-frozen|redownload)|BUNDLE_FROZEN=(false|0)|bundle config[^\n]*frozen (false|0)", mk): fail("make-targets", "an install step leaves frozen mode")
+
+# ---- zones
+zd = {}
+for z in ("core", "orchestration", "shell"):
+    p = os.path.join(root, "lib", "svc", z)
+    zd[z] = [f for f in os.listdir(p) if f.endswith(".rb")] if os.path.isdir(p) else []
+    if not zd[z]: fail("zones", "lib/svc/%s has no Ruby file" % z)
+bd = read("gates/boundary.rb") or ""
+for rule in ("Ripper.sexp", "ZONE_NAME", "ALLOWED_CONSTS", "DENIED_CALLS", "fail!('zone-require'", "fail!('zone-const'", "fail!('zone-reopen'", "fail!('dynamic-dispatch'", "fail!('core-purity'", "fail!('no-float'", "fail!('env-one-place'"):
+    if rule not in bd: fail("zones", "gates/boundary.rb no longer implements %s" % rule)
+if not os.path.isfile(os.path.join(root, "test/architecture/test_boundaries.rb")): fail("zones", "test/architecture/test_boundaries.rb is missing (the runtime proof that core loads alone)")
+
+# ---- lint-config
+rc = read(".rubocop.yml") or ""
+for ext in ("rubocop-minitest", "rubocop-performance"):
+    if not re.search(r"^  - %s$" % ext, rc, re.M): fail("lint-config", ".rubocop.yml lacks the %s plugin" % ext)
+if not re.search(r"^  NewCops: enable$", rc, re.M): fail("lint-config", "NewCops is not enabled")
+if not re.search(r"^  TargetRubyVersion: %s$" % re.escape(mm), rc, re.M): fail("lint-config", "TargetRubyVersion is not %s" % mm)
+if re.search(r"^\s*Enabled: false$", re.sub(r"Style/Documentation:\n  Enabled: false", "", rc), re.M): fail("lint-config", "a cop is disabled (only Style/Documentation may be)")
+sf = read("Steepfile") or ""
+if not re.search(r"^  configure_code_diagnostics\(D::Ruby\.strict\)$", sf, re.M): fail("lint-config", "Steepfile is not strict")
+if not re.search(r"^  check 'lib'$", sf, re.M): fail("lint-config", "Steepfile does not check lib")
+
+# ---- coverage-floor
+th = read("test/test_helper.rb") or ""
+mt = re.search(r"^  minimum_coverage line: (\d+), branch: (\d+)$", th, re.M)
+if not mt: fail("coverage-floor", "test_helper.rb has no `minimum_coverage line: N, branch: M`")
+else:
+    if int(mt.group(1)) < 90: fail("coverage-floor", "line floor %s is below 90" % mt.group(1))
+    if int(mt.group(2)) < 80: fail("coverage-floor", "branch floor %s is below 80" % mt.group(2))
+if not re.search(r"^\s*enable_coverage :branch\s*$", th, re.M): fail("coverage-floor", "branch coverage is not enabled")
+
+# ---- observability
+def entries(rel):
+    out, cur = [], None
+    for ln in (read(rel) or "").splitlines():
+        if ln.startswith("#") or not ln.strip(): continue
+        mt = re.match(r"- name: (\S+)$", ln)
+        if mt: cur = {"name": mt.group(1)}; out.append(cur); continue
+        kv = re.match(r"  (type|labels|emitted_by|attrs): (.*)$", ln)
+        if kv and cur is not None: cur[kv.group(1)] = kv.group(2)
+    return out
+mets, spans = entries("observability/emitted-metrics.yaml"), entries("observability/spans.yaml")
+if not mets: fail("observability", "emitted-metrics.yaml has no entries")
+if not spans: fail("observability", "spans.yaml has no entries")
+for e in mets:
+    if not re.fullmatch(r"svc_[a-z][a-z0-9_]*", e["name"]): fail("observability", "metric %s is not svc_snake_case" % e["name"])
+    if e.get("type") not in ("counter", "gauge"): fail("observability", "metric %s has type %s" % (e["name"], e.get("type")))
+    if "labels" not in e: fail("observability", "metric %s has no labels" % e["name"])
+for e in spans:
+    if not re.fullmatch(r"svc(\.[a-z][a-z0-9_]*)+", e["name"]): fail("observability", "span %s is not svc.dotted" % e["name"])
+    if "emitted_by" not in e: fail("observability", "span %s has no emitted_by" % e["name"])
+
+# ---- config-docs
+cfgsrc = read("lib/svc/shell/config.rb") or ""
+names = set(re.findall(r"'((?:SVC|OTEL)_[A-Z_]+)'", cfgsrc))
+readme = read("README.md") or ""
+if len(names) < 8: fail("config-docs", "config.rb reads only %d variables (an unparsed file proves nothing)" % len(names))
+for n in sorted(names):
+    if n not in readme: fail("config-docs", "%s is read by config.rb but not documented in README.md" % n)
+for n in sorted(set(re.findall(r"`((?:SVC)_[A-Z_]+)`", readme)) - names): fail("config-docs", "README documents %s, which config.rb does not read" % n)
+
+# ---- secrets
+for dp, dn, fn in os.walk(root):
+    dn[:] = [x for x in dn if x not in SKIP]
+    for f in fn:
+        try: txt = open(os.path.join(dp, f), encoding="utf-8").read()
+        except (OSError, UnicodeDecodeError): continue
+        if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", txt) or re.search(r"\b(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|xox[bp]-[0-9A-Za-z-]{20,})\b", txt):
+            fail("secrets", "secret-looking material in %s" % os.path.relpath(os.path.join(dp, f), root))
+
+# ---- module-json (only with --manifest)
+if manifest:
+    if not modjson: fail("module-json", "--manifest given but no module.json next to scripts/")
+    else:
+        def nodupes(pairs):
+            ks = [k for k, _ in pairs]
+            if len(ks) != len(set(ks)): raise ValueError("duplicate key")
+            return dict(pairs)
+        try:
+            m = json.load(open(modjson, encoding="utf-8"), object_pairs_hook=nodupes)
+            if m.get("id") != "service-ruby": fail("module-json", "id is not service-ruby")
+            if m.get("source") != "template": fail("module-json", "source is not template")
+            if m.get("unit", {}).get("language") != "ruby" or m.get("unit", {}).get("kind") != "service": fail("module-json", "unit is not service/ruby")
+            for g, t in m.get("placement", {}).items():
+                if t not in ("root", "unit"): fail("module-json", "placement %s -> %s" % (g, t))
+            for e in sorted(os.listdir(root)):
+                if e in ("vendor", "coverage", ".steep", ".advisory-db"): continue
+                if not any(re.fullmatch(re.escape(g).replace("\\*\\*", ".*").replace("\\*", "[^/]*"), e) or g.startswith(e + "/") for g in m["placement"]):
+                    fail("module-json", "top-level %s is not covered by any placement glob (the assembler would drop it)" % e)
+        except (ValueError, OSError) as ex: fail("module-json", "module.json unreadable: %s" % ex)
+
+
+# ---- helpers for the discovery rules
+def strip_ruby(src):
+    """Blank out comments and string contents (heuristic scanner, no Ruby needed); keeps line structure."""
+    out, i, n, q = [], 0, len(src), None
+    while i < n:
+        c = src[i]
+        if q:
+            if c == "\\" and i + 1 < n: out.append("  " if src[i+1] != "\n" else " \n"); i += 2; continue
+            if c == q: q = None; out.append(c)
+            else: out.append(" " if c != "\n" else "\n")
+            i += 1; continue
+        if c in "'\"": q = c; out.append(c); i += 1; continue
+        if c == "#":
+            while i < n and src[i] != "\n": out.append(" "); i += 1
+            continue
+        out.append(c); i += 1
+    return "".join(out)
+def comments_of(src):
+    res, i, n, q = [], 0, len(src), None
+    while i < n:
+        c = src[i]
+        if q:
+            if c == "\\": i += 2; continue
+            if c == q: q = None
+            i += 1; continue
+        if c in "'\"": q = c; i += 1; continue
+        if c == "#":
+            j = src.find("\n", i); j = n if j < 0 else j
+            res.append((src.count("\n", 0, i) + 1, src[i:j])); i = j; continue
+        i += 1
+    return res
+
+# ---- build-files: the build-relevant file set is DISCOVERED and must equal the pinned list
+BUILD_PAT = re.compile(r"(^|/)(Gemfile(\.lock)?|[^/]*\.gemspec|Rakefile|\.rubocop[^/]*\.yml|\.rubocop_todo\.yml|Steepfile|\.bundle/config|\.bundle|Dockerfile[^/]*|Makefile|[^/]*\.mk|\.ruby-version|\.tool-versions|image\.lock|config\.ru|puma\.rb|\.standard\.yml|\.simplecov|\.rspec|\.mutant\.yml|mutant\.yml|\.github/workflows/[^/]*|\.gitattributes|\.envrc|\.env[^/]*)$")
+PINNED = {"Gemfile", "Gemfile.lock", "Steepfile", ".bundle/config", "Dockerfile", "Makefile", "unit.mk", ".ruby-version", "image.lock", "config.ru",
+          "config/puma.rb", ".rubocop.yml"}
+found = set()
+for dp, dn, fn in os.walk(root):
+    dn[:] = [x for x in dn if x not in SKIP]
+    for f in fn:
+        rel = os.path.relpath(os.path.join(dp, f), root)
+        if BUILD_PAT.search(rel) and not rel.startswith("scripts/"): found.add(rel)
+workflows = sorted(x for x in found if x.startswith(".github/workflows/"))
+for x in sorted(found - PINNED - set(workflows)): fail("build-files", "unexpected build-relevant file %s (nested config / extra build file)" % x)
+for x in sorted(PINNED - found): fail("build-files", "pinned build file %s is missing" % x)
+
+# ---- argv allowlist for Makefile / unit.mk recipes and Dockerfile RUN lines
+SEG_OK = [r"\$\(IN\) (sh -c '\$\(INSTALL\)( && .+)?'|ruby gates/boundary\.rb \.)", r"bash \$\(UNIT_DIR\)(gates/unit-check|gates/live)\.sh( \$\(UNIT_DIR\))?",
+          r"echo \"[a-z-]+: ok[^\"]*\"", r"grep -q 'BUNDLE_FROZEN=true' \$\(UNIT_DIR\)Dockerfile", r"stray=\"\$\$\(find .*", r"if \[ -n \"\$\$stray\" \].*"]
+INNER_OK = [r"\$\(INSTALL\)", r"\$\(TESTS\)", r"bundle exec rubocop", r"bundle exec steep check", r"ruby gates/boundary\.rb \.", r"bundle check",
+            r"bundle exec bundle-audit check --no-update --database /src/\.advisory-db", r"bundle exec bundle-audit update /tmp/advisory-db", r"cp -R /tmp/advisory-db /src/\.advisory-db"]
+VARS = {"INSTALL": r"bundle install --jobs 2 --quiet", "TESTS": r"bundle exec ruby -Ilib -Itest gates/run_tests\.rb"}
+for name, rx in VARS.items():
+    ms = re.findall(r"^%s := (.*)$" % name, mk, re.M)
+    if len(ms) != 1 or not re.fullmatch(rx, ms[0]): fail("build-argv", "%s is not the pinned command (%s)" % (name, (ms or ['unset'])[0][:60]))
+for t, recipe in tg.items():
+    for r in recipe:
+        line = r.strip().lstrip("@")
+        if re.search(r"\|\|", line, re.I) and not line.startswith("stray=") : fail("build-argv", "target %s: `||` in recipe: %s" % (t, line[:50]))
+        if re.search(r";\s*(true|:)\s*$|continue-on-error", line, re.I): fail("build-argv", "target %s: swallowed failure: %s" % (t, line[:50]))
+        if line.startswith("stray=") or line.startswith("if [ -n") or line.startswith("fi") or not line: continue
+        if not any(re.fullmatch(x, line) for x in SEG_OK): fail("build-argv", "target %s: command outside the allowlist: %s" % (t, line[:70])); continue
+        m2 = re.fullmatch(r"\$\(IN\) sh -c '(.*)'", line)
+        if m2:
+            for seg in re.split(r" && ", m2.group(1)):
+                if not any(re.fullmatch(x, seg.strip()) for x in INNER_OK): fail("build-argv", "target %s: inner command outside the allowlist: %s" % (t, seg[:60]))
+for x in instr:
+    if x.startswith("RUN "):
+        for seg in re.split(r" && | ; ", x[4:]):
+            seg = seg.strip().rstrip("\\").strip()
+            if not (re.fullmatch(r"bundle install --jobs 2 --quiet", seg) or re.fullmatch(r"rm -rf vendor/bundle/ruby/\*/(cache|gems/\*/(test|spec))( vendor/bundle/ruby/\*/gems/\*/(test|spec))*", seg)
+                    or re.fullmatch(r"groupadd --system --gid 10001 app", seg) or re.fullmatch(r"useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app", seg)):
+                fail("build-argv", "Dockerfile RUN segment outside the allowlist: %s" % seg[:60])
+for sh in ("gates/in-ruby.sh", "gates/live.sh", "gates/image-lock.sh"):
+    txt = read(sh) or ""
+    for ln in txt.splitlines():
+        if re.search(r"\|\|\s*(true|:)\s*$", ln.strip()) and "cleanup" not in ln and "docker rm" not in ln and "docker rmi" not in ln and "2>/dev/null" not in ln: fail("build-argv", "%s swallows a failure: %s" % (sh, ln.strip()[:50]))
+
+# ---- suppressions: comments found by a scanner that skips strings; no suppression in any spelling
+SUPP = re.compile(r"(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|simplecov\s*:\s*ignore", re.I)
+for dp, dn, fn in os.walk(root):
+    dn[:] = [x for x in dn if x not in SKIP]
+    for f in fn:
+        if not (f.endswith((".rb", ".ru", ".rbs")) or f in ("Gemfile", "Steepfile")): continue
+        rel = os.path.relpath(os.path.join(dp, f), root)
+        try: src = open(os.path.join(dp, f), encoding="utf-8").read()
+        except (OSError, UnicodeDecodeError): continue
+        for ln, c in comments_of(src):
+            if SUPP.search(c): fail("suppression", "%s:%d suppresses a gate: %s" % (rel, ln, c.strip()[:50]))
+        if re.search(r"SimpleCov\.(skip|add_filter|nocov_token)|nocov_token|add_group", strip_ruby(src)) and not rel.startswith("test/test_helper"): fail("suppression", "%s changes coverage filters" % rel)
+th_stripped = strip_ruby(th)
+if re.search(r"\b(skip|add_filter|nocov_token)\b", th_stripped): fail("suppression", "test_helper.rb narrows coverage (skip/add_filter/nocov_token)")
+if re.search(r"^\s*Enabled:\s*false", rc, re.M | re.I) and rc.count("Enabled: false") > 1: fail("suppression", ".rubocop.yml disables more than one cop")
+
+# ---- zone graph from every require_relative literal (second, independent parser next to Ripper)
+GRAPH_OK = {"core": {"core"}, "orchestration": {"core", "orchestration"}, "shell": {"core", "orchestration", "shell"}}
+for z in GRAPH_OK:
+    zp = os.path.join(root, "lib", "svc", z)
+    for f in (os.listdir(zp) if os.path.isdir(zp) else []):
+        if not f.endswith(".rb"): continue
+        src = strip_ruby(read("lib/svc/%s/%s" % (z, f)) or "")
+        raw = read("lib/svc/%s/%s" % (z, f)) or ""
+        for mt in re.finditer(r"\b(require_relative|require|load|autoload)\b[ (]*([^\n]*)", src):
+            rawline = raw.splitlines()[src.count("\n", 0, mt.start())]
+            lit = re.search(r"(?:require_relative|require|load|autoload)\b[ (]*(?::\w+,\s*)?'([^']*)'", rawline)
+            if not lit:
+                if z != "shell": fail("zone-graph", "%s/%s: %s with a non-literal argument" % (z, f, mt.group(1)))
+                continue
+            if mt.group(1) == "require_relative":
+                tgt = os.path.normpath(os.path.join("lib/svc", z, lit.group(1)))
+                parts = tgt.split("/")
+                tz = parts[2] if len(parts) > 3 and parts[:2] == ["lib", "svc"] else None
+                if tz not in GRAPH_OK[z]: fail("zone-graph", "%s/%s requires %s (zone %s)" % (z, f, tgt, tz))
+            elif z != "shell": fail("zone-graph", "%s/%s: %s '%s' (only shell may load libraries)" % (z, f, mt.group(1), lit.group(1)))
+        if z != "shell" and re.search(r"\b(const_get|Object\.const|send|public_send|eval|instance_eval|class_eval|ENV|__send__|binding|ObjectSpace)\b", src):
+            fail("zone-graph", "%s/%s: reflection or environment access in a pure zone" % (z, f))
+env_files = [os.path.relpath(os.path.join(dp, f), root) for dp, dn, fn in os.walk(os.path.join(root, "lib")) for f in fn if f.endswith(".rb") and re.search(r"\bENV\b", strip_ruby(open(os.path.join(dp, f), encoding="utf-8").read()))]
+if env_files != ["lib/svc/shell/config.rb"]: fail("env-one-place", "ENV is read in %s (want exactly lib/svc/shell/config.rb)" % env_files)
+
+# ---- literal FROM must equal image.lock
+lockvals = {v[0] for v in images.values() if len(v) == 1}
+for f in froms:
+    ref = f.split()[1]
+    if "@sha256:" in ref and ref not in lockvals: fail("dockerfile", "FROM %s is not an image.lock reference" % ref[:60])
+if any(x.upper().startswith("FROM ") and " AS " in x.upper() and x.split()[1] != "${RUBY_BUILD_IMAGE}" for x in instr[:1]): fail("dockerfile", "the build stage must be FROM ${RUBY_BUILD_IMAGE}")
+post_user = [x for x in last[last.index(next((y for y in last if y.upper().startswith("USER ")), "")):] if x.upper().startswith("USER ")] if users else []
+if len(post_user) > 1: fail("dockerfile", "more than one USER in the runtime stage")
+
+# ---- workflow (only when the unit ships one): YAML-ish parse, minimal permissions, SHA-pinned uses, no swallowed failure
+for wf in workflows:
+    w = read(wf) or ""
+    if not re.search(r"^permissions:\s*\n  contents: read\s*$", w, re.M): fail("workflow", "%s: top-level permissions must be exactly contents: read" % wf)
+    if re.search(r"^\s+permissions:", w, re.M): fail("workflow", "%s: job-level permissions widen the token" % wf)
+    for u in re.findall(r"uses:\s*(\S+)", w):
+        if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u): fail("workflow", "%s: uses %s is not pinned to a 40-hex SHA" % (wf, u))
+    if re.search(r"continue-on-error|\|\|\s*(true|:)|secrets\.", w, re.I): fail("workflow", "%s: continue-on-error, swallowed failure or secret reference" % wf)
+    paths = set(re.findall(r"^\s+- '?([^'\n]+?)'?\s*$", w, re.M))
+    for need in ("Gemfile", "Gemfile.lock", "lib/**", "Dockerfile", "image.lock"):
+        if need not in paths: fail("workflow", "%s: paths filter lacks %s" % (wf, need))
+
+for f in fails: print(f)
+print("service-ruby-check: ok" if not fails else "service-ruby-check: FAIL %d" % len(fails))
+sys.exit(1 if fails else 0)
+PYEOF

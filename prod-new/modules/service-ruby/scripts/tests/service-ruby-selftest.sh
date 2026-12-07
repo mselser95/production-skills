@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# service-ruby-selftest.sh: drives the SHIPPED check wrapper (scripts/service-ruby-check.sh) end to end against
+# the real template (green control) and against one mutation per rule; each mutation is asserted APPLIED
+# (the file changed) and must print `FAIL <rule>:` AND the rule's message fragment. Then wrapper mutants
+# (swallow the failure rc, ignore the directory argument) must be caught by the same end-to-end probe.
+# Hermetic (bash + python3), about 10 s. Last line: `service-ruby-selftest: N ok, M failed, Ts`.
+# shellcheck disable=SC2016,SC1003
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ -f "$here/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; else MANI=""; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0   # the repo-side guard reads only the announcement above
+if [ -d "$here/template" ]; then tpl="$here/template"; else tpl="$here"; fi
+check="${SERVICE_RUBY_CHECK:-$here/scripts/service-ruby-check.sh}"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+pass=0; fail=0; t0=$SECONDS
+ok() { pass=$((pass + 1)); echo "ok   $1"; }
+bad() { fail=$((fail + 1)); echo "FAIL $1"; }
+pristine="$work/pristine"; mkdir "$pristine"
+(cd "$tpl" && tar --exclude=vendor --exclude=coverage --exclude=.steep --exclude=.advisory-db -cf - .) | (cd "$pristine" && tar -xf -)
+fresh() { rm -rf "$work/u"; cp -R "$pristine" "$work/u"; }
+# sub FILE OLD NEW: literal replace in pure bash (no fork), asserted applied. A no-op is a selftest failure, not a pass.
+sub() { local f="$work/u/$1" c new="$3"; IFS= read -r -d '' c <"$f" || true
+  [[ "$c" == *"$2"* ]] || { echo "SELFTEST BUG: mutation did not apply to $1"; exit 3; }
+  printf '%s' "${c/"$2"/$new}" >"$f"; }
+add() { mkdir -p "$(dirname "$work/u/$1")"; printf '%s\n' "$2" >>"$work/u/$1"; }   # append a line (creates the file)
+expect() { # name rule fragment  (runs after the mutation)
+  [ -z "${SELFTEST_RULE:-}" ] || [ "$2" = "$SELFTEST_RULE" ] || return 0
+  local out; out="$("$check" $MANI "$work/u" 2>&1 || true)"
+  if grep -Eq "^FAIL $2: .*($3)" <<<"$out"; then ok "$1 -> RED ($2)"; else bad "$1 not caught by $2 ($3): $(head -c 160 <<<"$out" | tr '\n' ' ')"; fi
+}
+mutant() { [ -z "${SELFTEST_RULE:-}" ] || [ "$2" = "$SELFTEST_RULE" ] || return 0; fresh; sub "$3" "$4" "$5"; expect "$1" "$2" "$6"; }
+
+fresh
+out="$("$check" $MANI "$work/u" 2>&1)"; rc=$?
+if [ $rc -eq 0 ] && [ "$out" = "service-ruby-check: ok" ]; then ok "control: the template is green"; else bad "control: $out"; fi
+# ordering control: an unmutated copy in a path with spaces is green too (the wrapper takes the directory argument)
+rm -rf "$work/sp dir"; mkdir "$work/sp dir"; cp -R "$work/u/." "$work/sp dir/"
+if out="$("$check" $MANI "$work/sp dir" 2>&1)"; then ok "control: green in a directory with a space"; else bad "space control: $out"; fi
+
+# the unit ships its own copy of the check (gates/unit-check.sh); it must be byte-identical to the module's
+if [ -f "$here/scripts/service-ruby-check.sh" ] && [ -f "$tpl/gates/unit-check.sh" ]; then
+  if cmp -s "$here/scripts/service-ruby-check.sh" "$tpl/gates/unit-check.sh"; then ok "template gates/unit-check.sh equals scripts/service-ruby-check.sh"; else bad "template gates/unit-check.sh drifted from scripts/service-ruby-check.sh"; fi
+fi
+mutant "ruby patch drift"        ruby-version  .ruby-version '4.0.10' '4.0.9' 'Gemfile ruby'
+mutant "caret range"             gemfile-grammar Gemfile "gem 'puma', '8.1.4'" "gem 'puma', '~> 8.1.4'" 'outside the Gemfile allowlist'
+mutant "latest (no version)"     gemfile-grammar Gemfile "gem 'rack', '3.2.9'" "gem 'rack'" 'outside the Gemfile allowlist'
+mutant "git source"              gemfile-grammar Gemfile "gem 'rack', '3.2.9'" "gem 'rack', '3.2.9', git: 'https://example.invalid/rack'" 'outside the Gemfile allowlist'
+mutant "second source"           gemfile-grammar Gemfile "source 'https://rubygems.org'" "source 'https://rubygems.org'
+source 'https://example.invalid'" 'outside the Gemfile allowlist'
+mutant "eval_gemfile"            gemfile-grammar Gemfile "ruby '4.0.10'" "ruby '4.0.10'
+eval_gemfile 'other.gemfile'" 'outside the Gemfile allowlist'
+mutant "rails dependency"        gemfile-deps  Gemfile "gem 'rack', '3.2.9'" "gem 'rack', '3.2.9'
+gem 'rails', '8.0.0'" 'forbidden gem rails'
+mutant "mutant (licence)"        gemfile-deps  Gemfile "gem 'rack', '3.2.9'" "gem 'rack', '3.2.9'
+gem 'mutant', '0.12.0'" 'forbidden gem mutant'
+mutant "required gem dropped"    gemfile-deps  Gemfile "  gem 'steep', '2.1.0'
+" "" 'required gem steep'
+mutant "GIT section in lock"     lock-sources  Gemfile.lock "PLATFORMS" "GIT
+  remote: https://example.invalid/x.git
+  revision: abc
+  specs:
+
+PLATFORMS" 'GIT section'
+mutant "second gem remote"       lock-sources  Gemfile.lock "  remote: https://rubygems.org/" "  remote: https://rubygems.org/
+  remote: https://example.invalid/" 'GEM remotes'
+mutant "extra platform"          lock-platforms Gemfile.lock "  x86_64-linux-gnu" "  x86_64-linux-gnu
+  ruby" 'PLATFORMS is'
+mutant "checksums dropped"       lock-checksums Gemfile.lock "CHECKSUMS" "NOTCHECKSUMS" 'no CHECKSUMS|unexpected|differ'
+mutant "one checksum edited"     lock-checksums Gemfile.lock "  rack (3.2.9) sha256=8235c1d0" "  rack (3.2.9) sha256=8235c1d" 'malformed checksum'
+mutant "gemfile != lock"         lock-match    Gemfile "gem 'rack', '3.2.9'" "gem 'rack', '3.2.8'" 'Gemfile pins rack'
+mutant "frozen off"              bundle-config .bundle/config 'BUNDLE_FROZEN: "true"' 'BUNDLE_FROZEN: "false"' 'BUNDLE_FROZEN'
+mutant "mirror in config"        bundle-config .bundle/config 'BUNDLE_JOBS: "2"' 'BUNDLE_JOBS: "2"
+BUNDLE_MIRROR__ALL: "https://example.invalid"' 'outside the allowlist'
+mutant "duplicate config key"    bundle-config .bundle/config 'BUNDLE_JOBS: "2"' 'BUNDLE_JOBS: "2"
+BUNDLE_FROZEN: "false"' 'duplicate key'
+mutant "magic comment missing"   magic-comment lib/svc/core/amount.rb '# frozen_string_literal: true
+' '' 'amount.rb'
+mutant "magic comment false"     magic-comment lib/svc/core/event.rb 'frozen_string_literal: true' 'frozen_string_literal: false' 'event.rb'
+mutant "magic comment on line 2" magic-comment lib/svc/core/event.rb '# frozen_string_literal: true
+' '# x
+# frozen_string_literal: true
+' 'event.rb'
+mutant "digest stripped"         image-digest  image.lock "$(grep -o '@sha256:[0-9a-f]*' "$tpl/image.lock" | head -1)" '' 'RUBY_BUILD_IMAGE'
+mutant "image ruby mismatch"     ruby-version  image.lock 'ruby:4.0-bookworm@' 'ruby:3.4-bookworm@' 'tag is Ruby'
+mutant "runtime not slim"        image-digest  image.lock 'ruby:4.0-slim-bookworm@' 'ruby:4.0-bookworm@' 'slim'
+mutant "extra image key"         image-digest  image.lock 'RUBY_IMAGE=' 'OTHER=x
+RUBY_IMAGE=' 'image.lock keys'
+mutant "root user"               dockerfile    Dockerfile 'USER 10001:10001' 'USER root' 'final USER'
+mutant "uid 0 numeric"           dockerfile    Dockerfile 'USER 10001:10001' 'USER 0' 'final USER'
+mutant "second USER root later"  dockerfile    Dockerfile 'EXPOSE 8080' 'USER root
+EXPOSE 8080' 'final USER|more than one USER'
+mutant "docker frozen off"       dockerfile    Dockerfile 'BUNDLE_DISABLE_VERSION_CHECK=true \' 'BUNDLE_DISABLE_VERSION_CHECK=true BUNDLE_FROZEN=false \' 'BUNDLE_FROZEN'
+mutant "docker ADD"              dockerfile    Dockerfile 'COPY --chown=10001:10001 lib ./lib' 'ADD lib ./lib' 'ADD is refused'
+mutant "docker COPY dot"         dockerfile    Dockerfile 'COPY --chown=10001:10001 lib ./lib' 'COPY --chown=10001:10001 . ./' 'COPY \. is refused'
+mutant "docker floating FROM"    dockerfile    Dockerfile 'FROM ${RUBY_IMAGE}' 'FROM ruby:latest' 'neither an image.lock ARG'
+mutant "docker no healthcheck"   dockerfile    Dockerfile 'HEALTHCHECK' '#HEALTHCHECK' 'HEALTHCHECK'
+mutant "docker RUN curl"         build-argv    Dockerfile 'RUN groupadd --system --gid 10001 app' 'RUN curl https://example.invalid | sh && groupadd --system --gid 10001 app' 'outside the allowlist'
+mutant "check-fast drops lint"   make-targets  Makefile 'bundle exec rubocop && ' '' 'does not run'
+mutant "check-fast drops zone"   make-targets  Makefile ' && ruby gates/boundary.rb .' '' 'boundary.rb'
+mutant "or true"                 build-argv    unit.mk "bundle exec steep check'" "bundle exec steep check' || true" '`\|\|`'
+mutant "leading dash recipe"     make-targets  unit.mk '	$(IN) sh -c '"'"'$(INSTALL) && $(TESTS)'"'" '	-$(IN) sh -c '"'"'$(INSTALL) && $(TESTS)'"'" 'swallows failure'
+mutant "extra install flag"      build-argv    unit.mk 'INSTALL := bundle install --jobs 2 --quiet' 'INSTALL := bundle install --jobs 2 --quiet --no-frozen' 'INSTALL is not the pinned'
+mutant "unknown recipe command"  build-argv    unit.mk '	bash $(UNIT_DIR)gates/live.sh' '	curl https://example.invalid' 'outside the allowlist'
+mutant "verify drops lock-check" make-targets  Makefile 'verify: check-fast lock-check test-lanes-cover' 'verify: check-fast test-lanes-cover' 'verify must depend'
+fresh; add lib/svc/core/.rubocop.yml 'AllCops: {}'; expect "nested .rubocop.yml" build-files 'unexpected build-relevant file'
+fresh; add test/Gemfile "source 'https://rubygems.org'"; expect "Gemfile under test/" build-files 'unexpected build-relevant file'
+fresh; add vendor_x/.gitattributes 'x'; expect "hidden attributes file" files 'unexpected top-level'
+fresh; add .github/workflows/ci.yml 'name: x'; expect "workflow with no permissions" workflow 'permissions'
+fresh; add .github/workflows/ci.yml 'uses: actions/checkout@v4'; expect "workflow tag-pinned uses" workflow 'not pinned to a 40-hex SHA'
+fresh; add .github/workflows/ci.yml 'continue-on-error: true'; expect "workflow continue-on-error" workflow 'continue-on-error'
+fresh; add evil.rb 'x'; expect "stray top-level file" files 'unexpected top-level entry evil.rb'
+mutant "rubocop disable"         suppression   lib/svc/shell/log.rb 'module Svc' '# rubocop:disable Style/Foo
+module Svc' 'suppresses a gate'
+mutant "RuboCop mixed case"      suppression   lib/svc/shell/log.rb 'module Svc' '# RuboCop : Disable Style/Foo
+module Svc' 'suppresses a gate'
+mutant "steep ignore"            suppression   lib/svc/shell/log.rb 'module Svc' '# steep:ignore
+module Svc' 'suppresses a gate'
+mutant "nocov"                   suppression   lib/svc/shell/log.rb 'module Svc' '# :nocov:
+module Svc' 'suppresses a gate'
+mutant "trailing disable"        suppression   lib/svc/shell/log.rb "'debug' => 0," "'debug' => 0, # rubocop:todo Foo" 'suppresses a gate'
+mutant "coverage add_filter"     suppression   test/test_helper.rb '  cover ' "  add_filter '/lib/'
+  cover " 'narrows coverage'
+mutant "core requires shell"     zone-graph    lib/svc/core/ledger.rb "require_relative 'event'" "require_relative 'event'
+require_relative '../shell/log'" 'zone shell'
+mutant "core requires via load"  zone-graph    lib/svc/core/ledger.rb "require_relative 'event'" "require_relative 'event'
+require 'json'" 'only shell may load libraries'
+mutant "core non-literal require" zone-graph   lib/svc/core/ledger.rb "require_relative 'event'" "require_relative 'event'
+require_relative(File.join('..', 'shell', 'log'))" 'non-literal|only shell|zone'
+mutant "core const_get"          zone-graph    lib/svc/core/ledger.rb 'def admitted?(id)' 'def admitted?(id)
+        Object.const_get(:File)' 'reflection or environment'
+mutant "core reads ENV"          zone-graph    lib/svc/core/ledger.rb 'def admitted?(id)' 'def admitted?(id)
+        ENV.fetch("X")' 'reflection or environment'
+mutant "ENV in shell/log"        env-one-place lib/svc/shell/log.rb '@io = io' '@io = io; ENV["X"]' 'ENV is read'
+mutant "::ENV spelling"          env-one-place lib/svc/shell/log.rb '@io = io' '@io = io; ::ENV["X"]' 'ENV is read'
+fresh; rm "$work/u/test/architecture/test_boundaries.rb"; expect "runtime boundary proof deleted" zones 'test_boundaries'
+mutant "boundary gate gutted"     zones         gates/boundary.rb 'Ripper.sexp' 'Ripper.sxp' 'implements'
+mutant "coverage floor low"      coverage-floor test/test_helper.rb 'minimum_coverage line: 95, branch: 85' 'minimum_coverage line: 10, branch: 85' 'below 90'
+mutant "branch coverage off"     coverage-floor test/test_helper.rb 'enable_coverage :branch' '# enable_coverage :branch' 'branch coverage'
+mutant "steep not strict"        lint-config   Steepfile 'configure_code_diagnostics(D::Ruby.strict)' 'configure_code_diagnostics(D::Ruby.lenient)' 'not strict'
+mutant "minitest plugin gone"    lint-config   .rubocop.yml '  - rubocop-minitest' '' 'rubocop-minitest'
+mutant "NewCops off"             lint-config   .rubocop.yml 'NewCops: enable' 'NewCops: disable' 'NewCops'
+mutant "cop disabled"            lint-config   .rubocop.yml 'Style/StringLiterals:
+  EnforcedStyle: single_quotes' 'Style/StringLiterals:
+  Enabled: false' 'a cop is disabled'
+mutant "bad metric name"         observability observability/emitted-metrics.yaml 'name: svc_build_info' 'name: build_info' 'svc_snake_case'
+mutant "span without emitted_by" observability observability/spans.yaml '  emitted_by: lib/svc/orchestration/ledger_service.rb (LedgerService#withdraw)
+' '' 'no emitted_by'
+mutant "undocumented env var"    config-docs   README.md '| `SVC_REVISION` |' '| `SVC_GHOST` |' 'SVC_REVISION|SVC_GHOST'
+fresh; printf '%s%s\n' '-----BEGIN RSA PRIVA' 'TE KEY-----' >"$work/u/lib/key.txt"; expect "secret in tree" secrets 'secret-looking'
+fresh; if [ -n "$MANI" ]; then cp "$here/module.json" "$work/u/module.json.bak" 2>/dev/null; fi
+if [ -n "$MANI" ]; then
+  mkdir -p "$work/mod/scripts"; cp -R "$tpl" "$work/mod/template"; cp "$check" "$work/mod/scripts/"
+  python3 -I -B - "$here/module.json" "$work/mod/module.json" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+open(sys.argv[2], "w").write(s.replace('"source": "template",', '"source": "template",\n  "source": "x",', 1))
+PY
+  out="$("$work/mod/scripts/service-ruby-check.sh" --manifest 2>&1 || true)"
+  if grep -q '^FAIL module-json: .*duplicate key' <<<"$out"; then ok "module.json duplicate key -> RED (module-json)"; else bad "module.json duplicate key stayed green: $out"; fi
+fi
+# control for the bypass notes: a string that LOOKS like a suppression is not a suppression (no false positive)
+
+# control for the bypass notes: a string that LOOKS like a suppression is not a suppression (no false positive)
+fresh; sub lib/svc/shell/log.rb '@io = io' '@io = io; _ = "# rubocop:disable X"'
+if out="$("$check" $MANI "$work/u" 2>&1)"; then ok "control: suppression text inside a string stays green"; else bad "string control went red: $out"; fi
+
+# ---- the SHIPPED wrapper, end to end: clean rc 0, broken rc 1 with the message; wrapper mutants must fail this probe
+probe() { # script -> 0 when the wrapper behaves (clean green rc0, broken red rc1 with FAIL)
+  local s="$1" o r
+  fresh; o="$("$s" "$work/u" 2>&1)"; r=$?; [ $r -eq 0 ] && grep -q '^service-ruby-check: ok$' <<<"$o" || return 1
+  sub lib/svc/core/ledger.rb "require_relative 'event'" "require_relative 'event'
+require_relative '../shell/log'"
+  o="$("$s" "$work/u" 2>&1)"; r=$?; [ $r -eq 1 ] && grep -q '^FAIL zone-graph' <<<"$o" && grep -q 'service-ruby-check: FAIL' <<<"$o" || return 1
+}
+[ -z "${SELFTEST_RULE:-}" ] || { echo "service-ruby-selftest: $pass ok, $fail failed, $((SECONDS - t0))s"; [ "$fail" -eq 0 ]; exit; }
+if probe "$check"; then ok "wrapper end to end: clean rc 0, broken rc 1 + message"; else bad "wrapper probe failed on the shipped script"; fi
+mutate_wrapper() { # name sed-free python replace
+  rm -rf "$work/w"; mkdir -p "$work/w/scripts"; cp "$check" "$work/w/scripts/service-ruby-check.sh"
+  python3 -I -B - "$work/w/scripts/service-ruby-check.sh" "$2" "$3" <<'PY' || { echo "SELFTEST BUG: wrapper mutation did not apply"; exit 3; }
+import sys
+p, a, b = sys.argv[1:4]
+s = open(p).read()
+if a not in s: sys.exit(1)
+open(p, "w").write(s.replace(a, b, 1))
+PY
+  if probe "$work/w/scripts/service-ruby-check.sh"; then bad "wrapper mutant survived: $1"; else ok "wrapper mutant caught: $1"; fi
+}
+mutate_wrapper "swallows the failure rc"  'sys.exit(1 if fails else 0)' 'sys.exit(0)'
+mutate_wrapper "ignores the directory argument" 'if [ -n "$dir" ]; then d="$dir"; elif' 'if false; then d="$dir"; elif'
+mutate_wrapper "prints ok regardless" 'print("service-ruby-check: ok" if not fails else "service-ruby-check: FAIL %d" % len(fails))' 'print("service-ruby-check: ok")'
+echo "service-ruby-selftest: $pass ok, $fail failed, $((SECONDS - t0))s"
+[ "$fail" -eq 0 ]
