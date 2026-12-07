@@ -249,8 +249,100 @@ mut suppressions "analysis disabled in build" "weakens the analysis" build.gradl
 mut zones "reflection in core" "reflection, class loading" src/main/java/service/core/Outcome.java 'public enum Outcome {' 'public enum Outcome {
   ;
   static Object zz() throws Exception { return Class.forName("x"); }'
+# pinned infrastructure, dependencies block, build outputs, ascii, workflow paths, more suppressions
+mut pinned-infrastructure "Makefile target-specific env" "Makefile differs from its pin" Makefile 'check-fast: preflight' 'check-fast: export GRADLE_OPTS=-Dx
+check-fast: preflight'
+mut pinned-infrastructure "unit.mk exit 0" "unit.mk differs from its pin" unit.mk '$(IN) $(GRADLE) spotlessApply' '$(IN) $(GRADLE) spotlessApply; exit 0'
+mut pinned-infrastructure "Dockerfile RUN chain" "Dockerfile differs from its pin" Dockerfile 'installDist' 'installDist; sed -i s/a/b/ build.gradle.kts'
+mut pinned-infrastructure "workflow shell override" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'run: make check-fast' 'shell: true {0}
+        run: make check-fast'
+mut pinned-infrastructure "workflow continue-on-error" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml '    timeout-minutes: 25' '    timeout-minutes: 25
+    continue-on-error: true'
+mut pinned-infrastructure "workflow env MAKEFLAGS" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'permissions:
+  contents: read' 'permissions:
+  contents: read
+env:
+  MAKEFLAGS: -i'
+mut pinned-infrastructure "workflow secrets" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'persist-credentials: false' 'persist-credentials: ${{ secrets.X }}'
+mut pinned-infrastructure "workflow unpinned action" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2' 'actions/checkout@v4'
+mut pinned-infrastructure "workflow if false" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'if: github.event_name != '"'"'schedule'"'"'' 'if: false'
+mut pinned-infrastructure "in-jdk forwards env" "in-jdk.sh differs from its pin" gates/in-jdk.sh '-e HOME=/gradle-home' '-e HOME=/gradle-home -e JAVA_TOOL_OPTIONS=-Dx'
+mut pinned-infrastructure "gradle.properties verification off" "gradle.properties differs from its pin" gradle.properties 'org.gradle.daemon=false' 'org.gradle.daemon=false
+org.gradle.dependency.verification=off'
+mut pinned-infrastructure "settings extra repository" "settings.gradle.kts differs from its pin" settings.gradle.kts 'gradlePluginPortal()' 'gradlePluginPortal()
+        maven("https://x.invalid/m")'
+mut pinned-infrastructure "wrapper properties" "gradle-wrapper.properties differs from its pin" gradle/wrapper/gradle-wrapper.properties 'validateDistributionUrl=true' 'validateDistributionUrl=true
+# x'
+mut pinned-infrastructure "gradlew edited" "gradlew differs from its pin" gradlew 'exec "$JAVACMD"' 'echo hi; exec "$JAVACMD"'
+mut pinned-infrastructure "gradlew.bat edited" "gradlew.bat differs from its pin" gradlew.bat '@rem' '@rem x'
+mut pinned-infrastructure "image.lock digest bumped" "image.lock differs from its pin" image.lock 'v2.7.1@' 'v2.7.2@'
+mut pinned-infrastructure "build file compiler flag" "build.gradle.kts differs from its pin" build.gradle.kts '"-parameters"' '"-parameters", "-nowarn"'
+mut pinned-infrastructure "build file test exclusion" "build.gradle.kts differs from its pin" build.gradle.kts 'exclude("service/architecture/**")' 'exclude("service/**")'
+mut pinned-infrastructure "build file apply from" "build.gradle.kts differs from its pin" build.gradle.kts 'group = "service"' 'apply(from = "x.gradle")
+group = "service"'
+mut pinned-infrastructure "dockerignore edited" ".dockerignore differs from its pin" .dockerignore 'build/' 'bld/'
+mut pinned-infrastructure "jqwik properties" "jqwik.properties differs from its pin" src/test/resources/jqwik.properties 'defaultTries = 200' 'defaultTries = 1'
+mut dependencies-block "files() dependency" "outside the allowed grammar" build.gradle.kts '    implementation(libs.otel.api)' '    implementation(files("libs/x.jar"))'
+mut dependencies-block "statement smuggled" "outside the allowed grammar" build.gradle.kts '    implementation(libs.otel.api)' '    implementation(libs.otel.api); System.setProperty("a", "b")'
+mut dependencies-block "constraints block" "outside the allowed grammar" build.gradle.kts '    implementation(libs.otel.api)' '    constraints { implementation("a:b:1") }
+    implementation(libs.otel.api)'
+m_tracked() { (cd "$U" && git init -q . && mkdir -p build && echo x >build/x.class && git add -f build/x.class) >/dev/null 2>&1; }
+m_gendir() { mkdir -p "$U/src/main/java/service/generated"; }
+m_buildsrc() { mkdir -p "$U/buildSrc" && echo x >"$U/buildSrc/x.txt"; }
+mutfn build-outputs "tracked build output" "tracked build output" m_tracked
+mutfn build-outputs "generated-code directory" "generated-code directory" m_gendir
+mut build-outputs "generated-by marker" "generated-code marker" src/main/java/service/core/Outcome.java 'public enum Outcome {' '// Generated by a tool
+public enum Outcome {'
+mut build-outputs "@Generated annotation" "generated-code marker" src/main/java/service/core/Outcome.java 'public enum Outcome {' '@javax.annotation.processing.Generated("x")
+public enum Outcome {'
+mut ascii "unicode letter in source" "non-ASCII" src/main/java/service/core/Outcome.java 'public enum Outcome {' 'public enum Outcome { // caf'"$(printf '\xc3\xa9')"
+mut ascii "zero-width space" "non-ASCII" README.md '# <SERVICE>' '# <SERVICE>'"$(printf '\xe2\x80\x8b')"
+mut workflow-paths "path dropped from both triggers" "would not trigger" .github/workflows/java-unit.yml '      - "unit.mk"
+' '' all
+mut workflow-paths "triggers differ" "differ" .github/workflows/java-unit.yml '      - "image.lock"
+      - "production.yaml"' '      - "production.yaml"'
+mut suppressions "unicode-escape spelling" "unicode escape" src/main/java/service/core/Outcome.java 'public enum Outcome {' '@\u0053uppressWarnings("all")
+public enum Outcome {'
+mut suppressions "meta-annotation declaration" "annotation declaration" src/main/java/service/core/Outcome.java 'public enum Outcome {' '@interface Quiet {}
+public enum Outcome {'
+mut suppressions "qualified @Disabled" "disabled" src/test/java/service/core/LedgerTest.java '  @Test' '  @org.junit.jupiter.api.Disabled
+  @Test'
+mut suppressions "Assumptions guard" "assumption-guarded" src/test/java/service/core/LedgerTest.java 'class LedgerTest {' 'class LedgerTest { static void x() { org.junit.jupiter.api.Assumptions.assumeTrue(false); }'
+mut suppressions "SuppressWarnings from a constant" "not the pinned use" src/main/java/service/shell/HttpApi.java '@SuppressWarnings("deprecation")' '@SuppressWarnings(HttpApi.QUIET)'
+mut suppressions "NullUnmarked package" "suppression annotation" src/main/java/service/shell/package-info.java '@NullMarked' '@NullUnmarked'
+mut suppressions "formatter pragma" "tool pragma" src/main/java/service/core/Outcome.java 'public enum Outcome {' '/* @formatter:off */
+public enum Outcome {'
+mut suppressions "NOPMD pragma" "tool pragma" src/main/java/service/core/Outcome.java 'public enum Outcome {' '// NOPMD
+public enum Outcome {'
+mutfn build-files "buildSrc directory" "included-build directory" m_buildsrc
+mut build-files "includeBuild" "includes a subproject" settings.gradle.kts 'rootProject.name' 'includeBuild("../x")
+rootProject.name'
+
 wait
 for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
+
+# the SHIPPED check (gates/unit-check.sh) end to end, and the shipped gate runner's environment hygiene
+SHIPPED="${SELFTEST_SHIPPED:-$TPL/gates/unit-check.sh}"
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = shipped ]; then
+  sfresh() { rm -rf "${W:?}/$1"; cp -R "$TPL" "$W/$1"; cp "$SHIPPED" "$W/$1/gates/unit-check.sh"; chmod +x "$W/$1/gates/unit-check.sh"; }
+  expect() { # NAME WANT-RC WANT-REGEX-OR-EMPTY CMD...
+    local name="$1" want="$2" rx="$3"; shift 3; local o rc; o="$("$@" 2>&1)"; rc=$?
+    if [ "$rc" = "$want" ] && { [ -z "$rx" ] || grep -Eq "$rx" <<<"$o"; }; then ok; else bad "shipped: $name (rc=$rc want $want): $(head -c 200 <<<"$o")"; fi; }
+  sfresh s1; sfresh s2; rm "$W/s2/.dockerignore"
+  expect "clean tree, no argument, other cwd" 0 '^service-java-check: ok$' bash -c "cd / && '$W/s1/gates/unit-check.sh'"
+  expect "broken tree: rc 1 and the message" 1 '^FAIL files: missing .dockerignore' "$W/s2/gates/unit-check.sh"
+  expect "broken tree: the last line says FAIL, never ok" 0 '^service-java-check: FAIL [1-9]' bash -c "'$W/s2/gates/unit-check.sh' | tail -1"
+  expect "directory argument is honoured (broken)" 1 '^FAIL files: missing .dockerignore' "$W/s1/gates/unit-check.sh" "$W/s2"
+  expect "directory argument is honoured (clean)" 0 '^service-java-check: ok$' "$W/s2/gates/unit-check.sh" "$W/s1"
+  expect "--only a rule that is green" 0 '^service-java-check: ok$' "$W/s2/gates/unit-check.sh" --only gitignore
+  expect "--only the rule that is red" 1 '^FAIL files:' "$W/s2/gates/unit-check.sh" --only files
+  expect "--manifest in an assembled tree has no module.json" 1 '^FAIL manifest:' "$W/s1/gates/unit-check.sh" --manifest
+  expect "unknown flag is exit 2" 2 '' "$W/s1/gates/unit-check.sh" --bogus
+  hostile=$(cd "$W/s1" && JAVA_NATIVE=1 GRADLE_OPTS=-Dx ORG_GRADLE_PROJECT_a=b JAVA_TOOL_OPTIONS=-Dy JDK_JAVA_OPTIONS=-Dz _JAVA_OPTIONS=-Dw gates/in-jdk.sh env 2>&1)
+  if grep -Eq 'GRADLE_OPTS|ORG_GRADLE|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS' <<<"$hostile"; then bad "shipped: in-jdk.sh leaks a hostile variable: $(head -c 120 <<<"$hostile")"; elif grep -q '^GRADLE_USER_HOME=' <<<"$hostile"; then ok; else bad "shipped: in-jdk.sh native env lost GRADLE_USER_HOME"; fi
+  mkdir -p "$W/s1/.gradle-home"; printf 'org.gradle.dependency.verification=off\n' >"$W/s1/.gradle-home/gradle.properties"
+  expect "poisoned Gradle home is refused" 2 'refusing' bash -c "cd '$W/s1' && JAVA_NATIVE=1 gates/in-jdk.sh true"
+fi
 
 # manifest cases: the module tree only (module.json is never placed into an assembled repository)
 if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = manifest ]; }; then

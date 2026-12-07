@@ -6,7 +6,7 @@ ARG JDK_IMAGE
 ARG RUNTIME_IMAGE
 FROM ${JDK_IMAGE} AS build
 WORKDIR /src
-COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties gradle.lockfile settings-gradle.lockfile ./
+COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties gradle.lockfile settings-gradle.lockfile buildscript-gradle.lockfile ./
 COPY gradle ./gradle
 COPY src/main ./src/main
 RUN ./gradlew --no-daemon --console=plain installDist

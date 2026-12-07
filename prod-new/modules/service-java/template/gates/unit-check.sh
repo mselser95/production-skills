@@ -5,6 +5,20 @@
 # input (TOML, XML, the lockfile, Makefile rules, Java import and call sites, image.lock keys); an
 # allowlist that does not match fails closed.
 #
+# WHAT THIS CHECK CANNOT CATCH (state, do not assume):
+#   - a malicious dependency that is in the catalog, locked and checksummed (checksums prove the bytes did not change,
+#     not that they are benign; signatures are off, see PRACTICES.md)
+#   - a PR that edits this script, its pin table and the pinned files together: the pins stop drift and accident, not an
+#     author who rewrites both sides; that is CODEOWNERS + branch protection on gates/, the workflow and image.lock
+#     (a repository setting, not enforced by this script). In an ASSEMBLED unit gates/unit-check.sh has no module copy to
+#     compare with: byte identity with scripts/service-java-check.sh is enforced only in the module tree (selftest `cmp`)
+#   - a service name that occurs inside pinned infrastructure text (app, gradle, make, src): the pin fails closed
+#   - `build-outputs` uses git ls-files and is skipped outside a git work tree
+#   - NullAway evasions that stay inside the language (casts, requireNonNull misuse, assert, @Nullable on a parameter that is
+#     then dereferenced under JSpecify rules), tests that assert nothing in the shell zone (PIT mutates core and
+#     orchestration only), reflection or Runtime.exec in the shell zone
+#   - semantics of dependency-block aliases: any catalog alias is accepted if it passes the other rules
+#
 # RULES
 #   files            every required file exists (build, settings, locks, wrapper, image, Dockerfile, gates, ...)
 #   wrapper-pin      distributionUrl is an exact -bin.zip, distributionSha256Sum and the wrapper jar
@@ -24,6 +38,15 @@
 #   zones            core / orchestration / shell exist, NullMarked, core and orchestration imports within the allowlist
 #   arch-test        ArchitectureTest names the zones and the env rule
 #   env-one-place    System.getenv / System.getProperty appear only in shell/Config.java
+#   pinned-infrastructure  Makefile, unit.mk, Dockerfile, gates/in-jdk.sh, the workflow, settings and gradle
+#                    properties, wrapper files, image.lock and build.gradle.kts (minus its dependencies block) are
+#                    PINNED by sha256 (slot token normalised): any edit fails; `--repin` rewrites the table
+#   dependencies-block  the dependencies { } block holds only implementation/testImplementation/testRuntimeOnly/
+#                    errorprone lines naming a libs.<alias>
+#   build-outputs    no tracked file under build/, .gradle/, .gradle-home/, .kotlin/ (git ls-files; skipped outside git);
+#                    no generated-code directory under src, no @Generated / generated-by marker in a source
+#   ascii            every text file of the unit is printable ASCII (no unicode spellings of anything)
+#   workflow-paths   the workflow `paths` filters cover every pinned build file and agree between triggers
 #   build-files      the build-relevant files found by WALKING the unit equal a pinned list; any extra build,
 #                    settings, init, catalog, lock, wrapper or CI file, or a settings include(), fails
 #   build-argv       every ./gradlew / $(GRADLE) invocation in Makefile, unit.mk, Dockerfile is parsed into argv
@@ -39,25 +62,27 @@
 #   manifest         (--manifest only) module.json: id == directory, every template file matches a placement glob
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-manifest=0; only=""; dir=""
+manifest=0; only=""; dir=""; repin=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --manifest) manifest=1; shift ;;
+    --repin) repin=1; shift ;;
     --only) [ "$#" -ge 2 ] || { echo "usage: service-java-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2; }; only="$2"; shift 2 ;;
     -*) echo "usage: service-java-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2 ;;
     *) dir="$1"; shift ;;
   esac
 done
 if [ -n "$dir" ]; then d="$dir"; elif [ -d "$here/template" ]; then d="$here/template"; else d="$here"; fi
-exec python3 -I -B - "$d" "$manifest" "$only" "$here" <<'PY'
+exec python3 -I -B - "$d" "$manifest" "$only" "$here" "$repin" "${BASH_SOURCE[0]}" <<'PY'
 import fnmatch, hashlib, json, os, re, sys, tomllib
 import xml.etree.ElementTree as ET
 
 d, manifest, only, here = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4]
+repin, selfpath = sys.argv[5] == "1", os.path.abspath(sys.argv[6])
 fails = []
 RULES = ["files", "wrapper-pin", "exact-pins", "build-no-version", "locking", "verification", "toolchain",
          "image-digest", "dockerfile", "targets", "static-analysis", "forbidden-deps", "zones", "arch-test",
-         "env-one-place", "build-files", "build-argv", "suppressions", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
+         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
 if only and only not in RULES:
     print("unknown rule: " + only, file=sys.stderr); sys.exit(2)
 
@@ -91,7 +116,7 @@ def java_files(sub):
 
 REQUIRED = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/libs.versions.toml",
             "gradle.lockfile", "gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.jar",
-            "gradle/wrapper/gradle-wrapper.properties", "gradlew", "image.lock", "Dockerfile", "Makefile",
+            "gradle/wrapper/gradle-wrapper.properties", "gradlew", "gradlew.bat", "buildscript-gradle.lockfile", "image.lock", "Dockerfile", "Makefile",
             "unit.mk", "production.yaml", "README.md", ".gitignore", ".dockerignore", ".editorconfig",
             "gates/in-jdk.sh", "gates/unit-check.sh", "observability/spans.yaml",
             "observability/emitted-metrics.yaml", "src/main/java/service/shell/Main.java",
@@ -423,11 +448,11 @@ if not re.search(r"System\s*\.\s*getenv\(\)", cfg):
     fail("env-one-place", "Config.fromEnvironment must read System.getenv()")
 
 # ---- build-files: DISCOVER, then allowlist
-PINNED = {"build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle.lockfile", "settings-gradle.lockfile",
+PINNED = {"build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle.lockfile", "settings-gradle.lockfile", "buildscript-gradle.lockfile", "gradlew.bat",
           "gradle/libs.versions.toml", "gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.jar",
           "gradle/wrapper/gradle-wrapper.properties", "gradlew", "Makefile", "unit.mk", "Dockerfile", "image.lock",
           "src/test/resources/jqwik.properties", "production.yaml", ".editorconfig", ".dockerignore", ".gitignore"}
-OPTIONAL = {"buildscript-gradle.lockfile", ".github/workflows/java-unit.yml"}
+OPTIONAL = {".github/workflows/java-unit.yml"}
 BUILDISH = re.compile(r"(\.gradle(\.kts)?|\.lockfile|\.toml|\.mk|\.properties|\.xml|\.lock|\.jar|\.ya?ml|\.json|\.cfg|\.conf|\.init)$|^(gradlew(\.bat)?|Makefile|Dockerfile[^/]*|\.editorconfig|\.dockerignore|\.gitignore|\.gitattributes|\.sdkmanrc|\.tool-versions|pom\.xml|checkstyle[^/]*|pmd[^/]*|spotbugs[^/]*)$|(^|/)init\.d/")
 found = set()
 for root, dirs, names in os.walk(d):
@@ -445,6 +470,11 @@ for rel in found:
         fail("build-files", "extra Gradle script: " + rel)
 if re.search(r"\binclude(Build|Flat)?\s*\(", strip_java(rd("settings.gradle.kts") or "")):
     fail("build-files", "settings.gradle.kts includes a subproject or build: every module would need its own check")
+for root, dirs, _n in os.walk(d):
+    dirs[:] = [x for x in dirs if x not in ("build", ".gradle", ".gradle-home", ".git", ".kotlin")]
+    for x in dirs:
+        if x in ("buildSrc", "build-logic", "buildscripts", "includedBuild"):
+            fail("build-files", "included-build directory " + os.path.relpath(os.path.join(root, x), d))
 for gdir, _, gnames in os.walk(os.path.join(d, "gates")):
     for n in gnames:
         if n not in ("in-jdk.sh", "unit-check.sh"):
@@ -496,11 +526,165 @@ for f in java_files("src"):
     for m in re.finditer(r"(?:java\.lang\.)?SuppressWarnings\s*\(([^)]*)\)", code):
         if not (rel.endswith("shell/HttpApi.java") and m.group(1).strip() == '"deprecation"'):
             fail("suppressions", "SuppressWarnings(%s) in %s is not the pinned use" % (m.group(1).strip(), rel))
+    if re.search(r"(?<!\\)(?:\\\\)*\\u+[0-9a-fA-F]{4}", raw):
+        fail("suppressions", "unicode escape in " + rel + " (it can spell anything)")
+    if re.search(r"@interface\b", code):
+        fail("suppressions", "annotation declaration in %s (a meta-annotation can hide a suppression)" % rel)
+    if re.search(r"@(\w+\.)*(Disabled\w*|Enabled\w*|Tag|Timeout)\b|\bAssumptions\b|\bassume(True|False|That)\b", code):
+        fail("suppressions", "a test is disabled, conditional or assumption-guarded in " + rel)
     if re.search(r"\b(NullUnmarked|SuppressFBWarnings|SuppressForbidden|Generated)\b", code):
         fail("suppressions", "suppression annotation in " + rel)
     if rel.startswith("src/main/java/service/core") or rel.startswith("src/main/java/service/orchestration"):
         if re.search(r"\b(Class\.forName|ClassLoader|java\.lang\.reflect|MethodHandles|ServiceLoader|System\.getenv|System\.getProperty)\b", code):
             fail("zones", "reflection, class loading by name or environment access in " + rel)
+
+# ---- pinned-infrastructure
+import subprocess
+# the slot token is spelled in two pieces: the assembler substitutes the literal token in every file, this one included
+TOKEN = "<" + "SERVICE" + ">"
+def unit_name():
+    m = re.search(r'rootProject\.name\s*=\s*"([^"]+)"', rd("settings.gradle.kts") or "")
+    return m.group(1) if m else None
+def elide_dependencies(t):
+    i = t.find("dependencies {")
+    if i < 0:
+        return t, None
+    j, depth = t.index("{", i), 0
+    for k in range(j, len(t)):
+        depth += (t[k] == "{") - (t[k] == "}")
+        if depth == 0:
+            return t[:j + 1] + t[k:], t[j + 1:k]
+    return t, None
+PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", "gates/in-jdk.sh", "settings.gradle.kts", "gradle.properties", "gradlew",
+             "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar", "image.lock",
+             ".dockerignore", ".gitignore", ".editorconfig", "src/test/resources/jqwik.properties", "build.gradle.kts"]
+WF = ".github/workflows/java-unit.yml"
+def find_workflow():
+    for c in (os.path.join(d, WF), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(d))), WF)):
+        if os.path.isfile(c):
+            return c
+    return None
+def pin_of(rel, path=None):
+    path = path or os.path.join(d, rel)
+    try:
+        b = open(path, "rb").read()
+    except OSError:
+        return None
+    if rel.endswith(".jar"):
+        return hashlib.sha256(b).hexdigest()
+    t = b.decode("utf-8", "replace")
+    name = unit_name()
+    if name and name != TOKEN:
+        t = t.replace(name, TOKEN)
+    if rel == "build.gradle.kts":
+        t, _ = elide_dependencies(t)
+    return hashlib.sha256(t.encode()).hexdigest()
+# BEGIN PINS
+PINS = {
+    ".dockerignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
+    ".editorconfig": "c412ef222542031cf9af05f0398eb2beb2342bff17e3ee519539b2574e29656e",
+    ".github/workflows/java-unit.yml": "17b9fe6f40f2bb7cdd9fd5f78e4f23fb3866db7bbf1c6c35bb3c7193234c1893",
+    ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
+    "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
+    "Makefile": "43012cd562cd6508d59f5a5968bc681873eeb57c7c4b1792eb22c6a1a1626558",
+    "build.gradle.kts": "5755c769bbd674d88a6c177cb81b7359e02755a0773503c538238b7493495740",
+    "gates/in-jdk.sh": "be48360d101fee55af4cac305d63a88e682071f0c71b430303e5221bc6acac57",
+    "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
+    "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
+    "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",
+    "gradlew": "e01b5c97892572c82405c02b96a3382379100e7d825ce7c48883d95c26928750",
+    "gradlew.bat": "ad2fac6060c5b929bed15d428e09483e52747d0120874346861ad4ec324af64c",
+    "image.lock": "1ad50c2724f5db4f5b08741bfbcf0a25ea265331353ebca62a89a8f9a4cf0dde",
+    "settings.gradle.kts": "a7932bbaa4f2ed58cd2e82a77c0ed13bb2e6749c9029795e4e2be88c63109378",
+    "src/test/resources/jqwik.properties": "de0961a430a01e9c1a66133dc730aca79ae6d47c50b90300b2ad9989dd968a33",
+    "unit.mk": "def3ed313d1ed2ba522404f69956518855664c004e3ff5e6af1e978629022403",
+}
+# END PINS
+if repin:
+    table = {rel: pin_of(rel) for rel in PIN_FILES}
+    wf = find_workflow()
+    table[WF] = pin_of(WF, wf) if wf else None
+    if None in table.values():
+        print("repin: a pinned file is missing: " + ",".join(k for k, v in table.items() if v is None)); sys.exit(2)
+    block = "# BEGIN PINS\nPINS = {\n" + "".join('    "%s": "%s",\n' % (k, table[k]) for k in sorted(table)) + "}\n# END PINS"
+    targets = [selfpath]
+    if selfpath.endswith("scripts/service-java-check.sh"):
+        targets.append(os.path.join(here, "template/gates/unit-check.sh"))
+    for tp in targets:
+        txt = open(tp).read()
+        new_txt = re.sub(r"# BEGIN PINS\n.*?# END PINS", lambda m: block, txt, count=1, flags=re.S)
+        open(tp, "w").write(new_txt)
+    print("repin: %d pins written to %s" % (len(table), ", ".join(targets))); sys.exit(0)
+for rel in PIN_FILES + [WF]:
+    got = pin_of(rel, find_workflow() if rel == WF else None) if (rel != WF or find_workflow()) else None
+    if got is None:
+        fail("pinned-infrastructure", "pinned file is missing: " + rel); continue
+    if PINS.get(rel) != got:
+        fail("pinned-infrastructure", "%s differs from its pin: pinned infrastructure -- change the template and update the pin (--repin) in the same change (a service name that is a common word, e.g. app or gradle, collides with pinned text: rename the unit)" % rel)
+
+# ---- dependencies-block
+_bt = rd("build.gradle.kts") or ""
+_, _body = elide_dependencies(strip_java(_bt))
+if _body is None:
+    fail("dependencies-block", "no dependencies { } block in build.gradle.kts")
+else:
+    for ln in _body.splitlines():
+        if ln.strip() and not re.fullmatch(r"\s*(implementation|testImplementation|testRuntimeOnly|errorprone)\(libs(\.[a-z][a-z0-9]*)+\)\s*", ln):
+            fail("dependencies-block", "line outside the allowed grammar: " + ln.strip()[:70])
+
+# ---- build-outputs
+BADDIRS = {"build", ".gradle", ".gradle-home", ".kotlin"}
+try:
+    g = subprocess.run(["git", "-C", d, "ls-files", "-z"], capture_output=True, timeout=20)
+    tracked = [x for x in g.stdout.decode("utf-8", "replace").split("\0") if x] if g.returncode == 0 else None
+except (OSError, subprocess.SubprocessError):
+    tracked = None
+for x in tracked or []:
+    parts = x.split("/")
+    if set(parts[:-1]) & BADDIRS or (x.endswith(".class")) or parts[-1] == ".jqwik-database" or (x.endswith(".jar") and x != "gradle/wrapper/gradle-wrapper.jar"):
+        fail("build-outputs", "tracked build output: " + x)
+for root, dirs, names in os.walk(os.path.join(d, "src")):
+    for x in dirs:
+        if x.lower() in ("generated", "gen", "generated-sources", "generated-src", "generated-test-sources"):
+            fail("build-outputs", "generated-code directory: " + os.path.relpath(os.path.join(root, x), d))
+for f in java_files("src"):
+    raw = open(f, encoding="utf-8", errors="replace").read()
+    if re.search(r"(?i)@(\w+\.)*Generated\b|generated by|do not edit|auto-?generated|@lombok", raw):
+        fail("build-outputs", "generated-code marker in " + os.path.relpath(f, d))
+
+# ---- ascii
+for root, dirs, names in os.walk(d):
+    dirs[:] = [x for x in dirs if x not in BADDIRS | {".git"}]
+    for n in names:
+        if n.endswith((".jar", ".class")) or n in ("gradlew", "gradlew.bat", ".jqwik-database"):
+            continue
+        fp = os.path.join(root, n)
+        try:
+            b = open(fp, "rb").read()
+        except OSError:
+            continue
+        bad = [c for c in b if c > 0x7E or (c < 0x20 and c not in (9, 10, 13))]
+        if bad:
+            fail("ascii", "non-ASCII or control byte 0x%02x in %s" % (bad[0], os.path.relpath(fp, d)))
+
+# ---- workflow-paths
+wfp = find_workflow()
+if wfp:
+    wt = open(wfp, encoding="utf-8", errors="replace").read()
+    lists = {}
+    for trig in ("pull_request", "push"):
+        m = re.search(r"^  %s:\n(?:    branches:[^\n]*\n)?    paths:\n((?:      - \"[^\"\n]+\"\n)+)" % trig, wt, re.M)
+        lists[trig] = re.findall(r'"([^"]+)"', m.group(1)) if m else None
+    if lists["pull_request"] is None or lists["pull_request"] != lists["push"]:
+        fail("workflow-paths", "pull_request and push `paths` filters are missing or differ")
+    else:
+        def covers(p):
+            return any(g == p or (g.endswith("/**") and p.startswith(g[:-2])) for g in lists["pull_request"])
+        for p in sorted(PINNED | {"src/main/java/x", "src/test/java/x", "gates/x", "observability/x"}):
+            if not covers(p):
+                fail("workflow-paths", "a change to %s would not trigger the workflow" % p)
+        if WF not in lists["pull_request"]:
+            fail("workflow-paths", "the workflow does not list itself")
 
 # ---- observability
 def parse_items(rel):

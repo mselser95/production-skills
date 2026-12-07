@@ -38,6 +38,7 @@
     "settings-gradle.lockfile": "unit",
     "buildscript-gradle.lockfile": "unit",
     "gradlew": "unit",
+    "gradlew.bat": "unit",
     "gradle/**": "unit",
     ".editorconfig": "unit",
     ".gitignore": "unit",

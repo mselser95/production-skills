@@ -34,7 +34,7 @@ sbom:
 # Re-resolve and rewrite the locks and the checksum metadata. The ONLY target allowed to change them;
 # review the diff like code. Needs the network.
 lock-write:
-	$(IN) $(GRADLE) --write-locks --write-verification-metadata sha256 compileJava compileTestJava spotlessCheck pitest cyclonedxBom dependencies
+	$(IN) $(GRADLE) --write-locks --write-verification-metadata sha256 spotlessCheck compileJava compileTestJava test architectureTest pitest cyclonedxBom
 	@echo "lock-write: ok"
 
 # Offline proof: with the dependencies already cached from the locks, the whole check runs with no
@@ -45,7 +45,7 @@ offline-test:
 
 # The dependency audit: osv-scanner reads gradle.lockfile (network; fails closed).
 audit:
-	docker run --rm --cpus 1 --memory 1g -v "$(abspath $(UNIT_DIR)):/src:ro" "$$(sed -n 's/^OSV_IMAGE=//p' $(UNIT_DIR)image.lock)" scan source --lockfile=/src/gradle.lockfile
+	docker run --rm --cpus 1 --memory 1g -v "$(abspath $(UNIT_DIR)):/src:ro" "$$(sed -n 's/^OSV_IMAGE=//p' $(UNIT_DIR)image.lock)" scan source --lockfile=/src/gradle.lockfile --lockfile=/src/buildscript-gradle.lockfile
 	@echo "audit: ok"
 
 image:

@@ -122,3 +122,39 @@ Reversal: choose Maven only if an organisation standard forces it; then pair it 
   two or more CPUs of limit). Run with `--read-only`; the service writes nothing to disk.
 - No HEALTHCHECK instruction: distroless has no shell or curl. Liveness and readiness are the `/healthz` and
   `/readyz` routes, probed by the orchestrator.
+
+## Second pass: pinned infrastructure, environment, shutdown, signatures, timings
+
+- Infrastructure is pinned by content, not parsed. `Makefile`, `unit.mk`, `Dockerfile`, `gates/in-jdk.sh`, the
+  workflow, `settings.gradle.kts`, `gradle.properties`, the wrapper files (`gradlew`, `gradlew.bat`, jar and
+  properties), `image.lock`, the ignore/editor files and `build.gradle.kts` (without its `dependencies { }` block)
+  carry a sha256 in a table inside the check (`# BEGIN PINS`). The service name is normalised to the slot token before
+  hashing, so a unit assembled under another name passes its own gate (proved in both layouts). Hand parsers of
+  Makefile, Dockerfile and YAML are bypassable construct by construct (target-specific variables, `; exit 0`,
+  `shell:` overrides, flow-style steps), so they stay only as a second line, never as the control. Re-pin with
+  `gates/unit-check.sh --repin` in the same change. Parsers remain for what developers edit: the catalog, the
+  dependencies block (a closed line grammar), the lock and verification files, and the sources.
+- Environment is configuration. `gates/in-jdk.sh` forwards nothing from the caller into the container except
+  `HOME` and `GRADLE_USER_HOME`; the native (CI) path runs under `env -i` with a five-name allowlist; a Gradle home
+  that holds a `gradle.properties` or an init script is refused (a poisoned cache is configuration).
+- Signatures. `verify-signatures` is false: Gradle verifies SHA-256 checksums only. A checksum proves the bytes equal
+  the ones recorded when the metadata was written; it does not prove who produced them, so the first recording is a
+  trust-on-first-use step and a compromised artifact recorded at that moment is accepted. Turning signatures on needs
+  the dependencies' PGP keys in `gradle/verification-keyring.keys` (`--write-verification-metadata pgp,sha256
+  --export-keys`), a reviewed key list, and an `ignored-keys` policy for artifacts that publish none; many artifacts
+  do not publish signatures, so the realistic step is per-group `trusted-key` entries for the groups that do.
+- Plugins are covered. `buildscript { configurations.classpath { activateDependencyLocking() } }` makes Gradle write
+  `buildscript-gradle.lockfile` for the plugin classpath, and every plugin artifact is in the verification metadata
+  (checked cold: a fresh Gradle home resolves with verification on).
+- Shutdown: SIGTERM runs the hook: readiness drops, the drain waits, in-flight requests complete, the listener closes,
+  telemetry flushes, and the process exits 0 (a JVM otherwise exits 143 = 128+15 after SIGTERM, which an orchestrator
+  reads as a crash; `Runtime.halt(0)` after a completed drain, `halt(1)` when the drain failed). `SVC_DRAIN_MILLIS` must
+  be shorter than `SVC_SHUTDOWN_MILLIS` (config refuses otherwise). `ShutdownTest` holds a request across shutdown.
+- Timings measured on the development laptop (Docker Desktop, 2 CPUs, bind-mounted work dir), not on CI: cold Gradle
+  home, `lock-write` 597 s and first `fmt` 512 s; cold `check-fast` 579 s. Warm (cache filled): `make test` 165 s,
+  `make architecture` 123 s, `make mutation` 27 s; roughly 100 s of each is fixed Gradle script compilation and
+  daemonless startup in this environment, not the tests (the tests themselves total about a minute). The two-minute
+  rule is NOT met by a cold run and only approached by a warm one here. CI is warm by construction: the Gradle home is
+  cached keyed by the content of the lockfiles, the verification metadata and the wrapper properties, with a
+  prefix restore key; a prefetch image (`docker build` of the Dockerfile's build stage, which resolves every locked
+  dependency into a layer) is the next step if the cold path matters, and is not built here.

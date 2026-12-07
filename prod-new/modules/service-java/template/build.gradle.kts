@@ -2,6 +2,19 @@
 // locked (gradle.lockfile) and every artifact is checksum-verified (gradle/verification-metadata.xml).
 import net.ltgt.gradle.errorprone.errorprone
 
+// The plugin classpath is locked too (buildscript-gradle.lockfile). Guava 33.7.1 (pulled in by a plugin) carries
+// GHSA-xxph-c9ww-hj94 that `make audit` reports; the build classpath is forced to the fixed 33.7.2.
+buildscript {
+    configurations.classpath {
+        resolutionStrategy.activateDependencyLocking()
+        resolutionStrategy.eachDependency {
+            if (requested.group == "com.google.guava" && requested.name == "guava") {
+                useVersion("33.7.2-jre")
+            }
+        }
+    }
+}
+
 plugins {
     java
     application

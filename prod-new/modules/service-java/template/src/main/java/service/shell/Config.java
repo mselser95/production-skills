@@ -8,13 +8,19 @@ import org.jspecify.annotations.Nullable;
  * the rejected value.
  */
 public record Config(
-    String host, int port, String revision, @Nullable String otlpEndpoint, long drainMillis) {
+    String host,
+    int port,
+    String revision,
+    @Nullable String otlpEndpoint,
+    long drainMillis,
+    long shutdownMillis) {
 
   public static final String ENV_HOST = "SVC_HOST";
   public static final String ENV_PORT = "SVC_PORT";
   public static final String ENV_REVISION = "SVC_REVISION";
   public static final String ENV_OTLP = "OTEL_EXPORTER_OTLP_ENDPOINT";
   public static final String ENV_DRAIN = "SVC_DRAIN_MILLIS";
+  public static final String ENV_SHUTDOWN = "SVC_SHUTDOWN_MILLIS";
 
   /** Raised for an unusable environment value. */
   public static final class ConfigException extends RuntimeException {
@@ -32,12 +38,18 @@ public record Config(
 
   public static Config from(Map<String, String> env) {
     String otlp = env.get(ENV_OTLP);
+    long drain = intIn(env, ENV_DRAIN, 2000, 0, 60000);
+    long shutdown = intIn(env, ENV_SHUTDOWN, 10000, 1000, 120000);
+    if (drain >= shutdown) {
+      throw new ConfigException(ENV_DRAIN + " must be shorter than " + ENV_SHUTDOWN);
+    }
     return new Config(
         env.getOrDefault(ENV_HOST, "127.0.0.1"),
         intIn(env, ENV_PORT, 8080, 0, 65535),
         env.getOrDefault(ENV_REVISION, "dev"),
         otlp == null || otlp.isEmpty() ? null : otlp,
-        intIn(env, ENV_DRAIN, 2000, 0, 60000));
+        drain,
+        shutdown);
   }
 
   private static int intIn(Map<String, String> env, String key, int fallback, int lo, int hi) {

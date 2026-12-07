@@ -30,4 +30,17 @@ class ConfigTest {
     assertFalse(msg.contains("s3cr3t"));
     assertThrows(Config.ConfigException.class, () -> Config.from(Map.of("SVC_PORT", "70000")));
   }
+
+  @Test
+  void aDrainNotShorterThanTheShutdownTimeoutIsRefused() {
+    assertThrows(
+        Config.ConfigException.class,
+        () -> Config.from(Map.of("SVC_DRAIN_MILLIS", "5000", "SVC_SHUTDOWN_MILLIS", "5000")));
+    assertThrows(
+        Config.ConfigException.class, () -> Config.from(Map.of("SVC_DRAIN_MILLIS", "20000")));
+    assertEquals(
+        4999,
+        Config.from(Map.of("SVC_DRAIN_MILLIS", "4999", "SVC_SHUTDOWN_MILLIS", "5000"))
+            .drainMillis());
+  }
 }

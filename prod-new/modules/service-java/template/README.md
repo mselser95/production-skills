@@ -44,3 +44,26 @@ by checksum (`gradle-wrapper.properties`, `image.lock`).
 
 `make image` builds the two-stage image: pinned JDK builds, pinned distroless Java runs as `nonroot`, with
 `-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError`. Run it with `--read-only`; there is no shell in it.
+
+## Changing the unit
+
+Infrastructure files are PINNED by sha256 inside `gates/unit-check.sh` (rule `pinned-infrastructure`):
+`Makefile`, `unit.mk`, `Dockerfile`, `gates/in-jdk.sh`, the workflow, `settings.gradle.kts`, `gradle.properties`,
+the wrapper files, `image.lock`, and `build.gradle.kts` apart from its `dependencies { }` block. They are
+not edited day to day; when one must change, change it AND re-pin in the same change:
+
+    gates/unit-check.sh --repin      # rewrites the pin table inside the check, nothing else
+
+(in the module tree the same flag is on `scripts/service-java-check.sh`; it also refreshes the shipped copy).
+
+- Add a dependency: add the line to `gradle/libs.versions.toml` (exact version), reference it as
+  `libs.<alias>` in the `dependencies { }` block of `build.gradle.kts` (only `implementation`,
+  `testImplementation`, `testRuntimeOnly`, `errorprone` lines of that shape are accepted), then
+  `make lock-write` (network; cold cache ~10 minutes, it rewrites `gradle.lockfile`,
+  `settings-gradle.lockfile`, `buildscript-gradle.lockfile` and `gradle/verification-metadata.xml`; review that diff).
+- Add a source file: put it under `src/main/java/service/<core|orchestration|shell>/` or `src/test/java/service/`,
+  then `make fmt`. A new top-level package or a `generated` directory is refused; a test needs a line in
+  `production.yaml` only when it verifies a declared clause.
+- Add an environment variable: add it to `shell/Config.java` (the only reader), document it above, add a test.
+- Add a module/subproject: not supported by this template (`build-files` refuses `include(...)`); start a new unit.
+- Bump the JDK or a base image: edit `image.lock` (digests), re-pin, and rerun `make verify`.
