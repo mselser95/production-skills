@@ -28,6 +28,12 @@ F_WF = MR + "/.github/workflows/monorepo-ci.yml"
 SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain"}
 
 
+# directories under prod-new/modules that are not modules (none today; an entry needs a reason string)
+NON_MODULE_DIRS = {}
+# the forms an arm body must contain to run the unit gate: the make form (go, the shared make arm) and the pnpm form (ts)
+GATE_FORMS = ('make -C "$UNIT_PATH"', 'pnpm --dir "$UNIT_PATH"')
+
+
 class Tree:
     """Reads a file from the overlay first (a mutated copy), else from ROOT."""
     def __init__(self, overlay=None):
@@ -99,6 +105,12 @@ def run(overlay=None):
     res = {"ok": [], "fail": [], "note": []}
     ok, fail = res["ok"].append, res["fail"].append
     mods = manifests()
+    seen = set(os.listdir(os.path.join(ROOT, "prod-new/modules")))
+    if overlay and os.path.isdir(os.path.join(overlay, "prod-new/modules")):
+        seen |= set(os.listdir(os.path.join(overlay, "prod-new/modules")))
+    for d in sorted(seen - set(NON_MODULE_DIRS)):
+        if not any(os.path.exists(os.path.join(b, "prod-new/modules", d, "module.json")) for b in (ROOT, overlay or ROOT)):
+            fail("discovery: prod-new/modules/%s has no module.json: a module directory the parity suite would silently ignore" % d)
     if not mods:
         fail("discovery: no module manifest found under prod-new/modules")
         return res
@@ -181,14 +193,42 @@ def run(overlay=None):
     else:
         lines = [l for l in cm.group(1).splitlines() if l.strip()]
         ind = min(len(l) - len(l.lstrip()) for l in lines)
-        arms = set()
+        arms, cur = {}, None   # label -> body text
         for l in lines:
-            g = re.match(r" {%d}([A-Za-z*][A-Za-z0-9_|*]*)\)" % ind, l)
+            g = re.match(r" {%d}([A-Za-z*][A-Za-z0-9_|*]*)\)(.*)" % ind, l)
             if g:
-                arms |= set(g.group(1).split("|"))
+                cur = g.group(1)
+                arms[cur] = g.group(2)
+            elif cur:
+                arms[cur] += "\n" + l
         if "*" not in arms:
             fail("monorepo-ci.yml language case: no `*` fallback arm")
-        compare("monorepo-ci.yml language case", by(lambda u: u["lang"]), arms - {"*"})
+        # an arm counts only if its BODY runs the unit gate, in one of the forms the real arms use today
+        gated = set()
+        for lab, body in arms.items():
+            if lab == "*":
+                continue
+            if any(f in body for f in GATE_FORMS):
+                gated |= set(lab.split("|"))
+            else:
+                fail("monorepo-ci.yml language case: arm %s body runs no unit gate (%s)" % (lab, " or ".join(GATE_FORMS)))
+        compare("monorepo-ci.yml language case", by(lambda u: u["lang"]), gated)
+    # the second path regex (the sql/db job): its unit-DIRECTORY group must be the assembler's UNIT_DIRS set; the fixed alternatives
+    # there are a subset of the fixed paths (that job only handles the paths it lists)
+    m2 = list(re.finditer(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf))
+    if len(m2) < 2:
+        fail("monorepo-ci.yml second unit-path regex: not found")
+    else:
+        dirs2, fixed2 = set(), set()
+        for a_ in depth0_split(m2[1].group(1)):
+            g = re.match(r"\(([a-z|]+)\)/\[", a_)
+            if g:
+                dirs2 |= set(g.group(1).split("|"))
+            else:
+                fixed2.add(a_)
+        compare("monorepo-ci.yml second unit-path regex (unit dirs)", {d: [k] for k, d in unit_dirs.items() if d is not None}, dirs2)
+        for e in sorted(fixed2 - {u["path"] for u in mods if is_fixed(u)}):
+            fail("monorepo-ci.yml second unit-path regex: entry %s has no module" % e)
     # toolchain steps that only check the Docker engine
     steps = re.split(r"\n      - name:", wf)
     act = set()
@@ -234,6 +274,10 @@ MUT = [
     ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqs|infra/terraform", "|sqs|phantomdb|infra/terraform", "phantomdb", "phantom"),
     ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
     ("monorepo-ci.yml language case", F_WF, "|sqs|terraform|ansible", "|sqs|phantomdb|terraform|ansible", "phantomdb", "phantom"),
+    ("monorepo-ci.yml language case", F_WF, 'kubernetes) make -C "$UNIT_PATH" "$t";;', 'kubernetes) true;;', "clickhouse", "body emptied, label kept"),
+    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
+     '|sqlite|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
+    ("monorepo-ci.yml second unit-path regex (unit dirs)", F_WF, "(services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$", "(services|apps|packages|phantomdir)/[a-z0-9][a-z0-9._-]*|db)$", "phantomdir", "phantom"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'clickhouse'", "if: matrix.language == 'clickhouse' && false", "clickhouse", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "      - name: run the unit's targets\n",
      "      - name: phantomdb toolchain\n        if: matrix.language == 'phantomdb'\n        run: docker version --format x\n      - name: run the unit's targets\n", "phantomdb", "phantom"),
@@ -256,6 +300,13 @@ for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     else:
         badn += 1
         print("FAIL %s -- went GREEN or unnamed (fails: %s)" % (case, r["fail"][:2]))
+# a stray module directory without module.json
+ov = os.path.join(TMP, "stray"); os.makedirs(os.path.join(ov, "prod-new/modules/zz-stray"))
+hit = [f for f in run(ov)["fail"] if f.startswith("discovery:") and "zz-stray" in f]
+if hit:
+    okn += 1; print("ok   mutation discovery stray dir -> RED: %s" % hit[0][:120])
+else:
+    badn += 1; print("FAIL mutation discovery stray dir went GREEN")
 print("%d ok, %d failed" % (okn, badn))
 sys.exit(1 if badn else 0)
 PY

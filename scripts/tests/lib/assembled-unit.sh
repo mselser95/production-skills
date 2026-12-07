@@ -140,12 +140,13 @@ PY
 # au_flag_passed SOURCE: does a module selftest (comment lines already removed) pass the manifest flag to its check? Two spellings.
 # (1) flag array: MANI=--manifest / MF=(--manifest) set, and a `CHECK`/`check` invocation that expands it.
 # (2) batch: MF=1 set under the module.json test, the check run with `--batch <file>`, and the batch line written by an `open(batch, "w").write(`
-#     whose argument (before any inline comment) carries the expression `1 if MF else 0`: the VALUE written must be the expression, not a
-#     look-alike elsewhere in the file (a batch line of 0 beside a dead `_keep = 1 if MF else 0` is refused).
+#     whose argument (before any inline comment) carries the EXACT tuple `(r, 1 if MF else 0)` for each root: the VALUE written must be that
+#     expression (a 0 beside a dead `_k = 1 if MF else 0`, or `0 * (1 if MF else 0)`, is refused). A text match, by design: the cheap behavioural
+#     probe (the count-only hook) never runs the batch, so it cannot see the column; the full behaviour is the module's own CI job.
 au_flag_passed() {
   { grep -Eq '(MANI=--manifest|MF=\(--manifest\))' <<<"$1" && grep -Eq '(CHECK|check)" .*\$\{(MANI|MF)' <<<"$1"; } \
     || { grep -Eq 'if \[ -f "\$MOD/module\.json" \]; then MF=1;' <<<"$1" && grep -Eq '"--batch", *batch' <<<"$1" \
-         && grep -Eq 'open\(batch, *"w"\)\.write\([^#]*[^A-Za-z_]1 if MF else 0' <<<"$1"; }
+         && grep -Eq 'open\(batch, *"w"\)\.write\([^#]*\(r, 1 if MF else 0\) for r, _, _ in roots' <<<"$1"; }
 }
 # au_lib_selftest: the recogniser above against the real selftest (accepted) and the evasions (each refused). Called by one suite only.
 au_lib_selftest() {
@@ -161,6 +162,13 @@ au_lib_selftest() {
   local ev2=${src//\(r, 1 if MF else 0\)/(r, 0)  # 1 if MF else 0}
   [ "$ev2" != "$src" ] || { fail "lib: evasion 2 applied"; return; }
   au_flag_passed "$ev2" && fail "lib: evasion (expression only in an inline comment) is refused" || pass "lib: evasion (expression only in an inline comment) is refused"
+  # evasion 3: the value is multiplied away; evasion 4: a 0 in the tuple, the expression on the same line after a `;`
+  local ev3=${src//\(r, 1 if MF else 0\)/(r, 0 * (1 if MF else 0))}
+  [ "$ev3" != "$src" ] || { fail "lib: evasion 3 applied"; return; }
+  au_flag_passed "$ev3" && fail "lib: evasion (0 * (1 if MF else 0)) is refused" || pass "lib: evasion (0 * (1 if MF else 0)) is refused"
+  local ev4=${src//\(r, 1 if MF else 0\)/(r, 0)}; ev4=${ev4//for r, _, _ in roots))/for r, _, _ in roots)); _k = 1 if MF else 0}
+  [ "$ev4" != "$src" ] || { fail "lib: evasion 4 applied"; return; }
+  au_flag_passed "$ev4" && fail "lib: evasion (0 in the tuple, '; _k = 1 if MF else 0' on the same line) is refused" || pass "lib: evasion (0 in the tuple, '; _k = 1 if MF else 0' on the same line) is refused"
 }
 
 au_shim() {
