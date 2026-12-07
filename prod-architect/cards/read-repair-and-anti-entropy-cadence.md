@@ -16,6 +16,9 @@ Scale: With a grace period of 10 days, a full repair that takes 2 days and must 
 - Repair by token range in small slices so one slice failing does not restart a multi-hour run, and throttle the stream rate to protect foreground latency. [own: the slice size bounds the lost work] [tools: db-cassandra]
 - After a replica was down longer than the grace period, rebuild it from the others instead of bringing it back with stale data. [own: its old data can resurrect deleted rows]
 - Choose a quorum for reads and writes that overlaps, so a single repair lag does not serve stale answers; see leaderless-quorum-stores. [own: overlap bounds staleness between repairs]
+- Where only read repair runs, a value that is rarely read can stay stale on a replica without bound and has fewer durable copies than the write count suggests; measure staleness by reading a canary key from every replica, because with no single log order there is no position to subtract. [cite: ddia1:ch05]
+- Read the published staleness bound as a ceiling on your window only while every write reaches all replicas: it conservatively assumes read repair and anti-entropy never run, so a repair cadence you run only tightens it, but a write a down replica never received falls outside it until repair runs. [cite: paper:probabilistically-bounded-staleness]
+
 ## Avoid
 - Lengthening the deletion grace period to escape repair work. [own: it grows storage and scan cost without fixing divergence]
 - Running repair only when someone notices inconsistency. [own: divergence is silent until a stale read is exposed]

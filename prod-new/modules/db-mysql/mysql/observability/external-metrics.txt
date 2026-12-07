@@ -1,0 +1,2 @@
+# external-metrics.txt - series an alert uses that the mysqld exporter does not produce (it cannot read files). Format: `name   # why`. Not checked live.
+mysql_backup_last_success_timestamp_seconds   # written by bootstrap/backup.sh to /backup/backup_last_success.prom (host: backups/); the operator textfile collector scrapes it; MysqlBackupStale

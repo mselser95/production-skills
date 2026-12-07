@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how writes are accepted across regions: one home region per record, multi-leader with merge, or a globally consensus-replicated store
 tools:
-related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks, partition-behavior-per-operation, storage-layers-and-geo-replication, transaction-scope-and-entity-groups, causal-consistency-across-regions, multi-leader-replication-topology
+related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks, partition-behavior-per-operation, storage-layers-and-geo-replication, transaction-scope-and-entity-groups, causal-consistency-across-regions, multi-leader-replication-topology, leaderless-vs-leader-consensus-multi-region, per-record-mastership-and-migration
 ---
 ## When
 Preconditions: Users or data sit in at least two regions, you have measured the round trip time (RTT) between each pair, and you know which records tolerate conflicts. [own: RTT sets the latency of every cross-region option]
@@ -19,6 +19,8 @@ Scale: A write to a remote home region costs about RTT plus local work, and a co
 - Route a user to the home region of their data by tenant key. [own: this avoids a cross-region hop on every request]
 - Drill the region failover regularly and record the measured recovery time and the lost range. [own: untested failover has unknown duration and loss]
 - Replicate reference data to every region and read it locally. [own: read-mostly data costs nothing at write time]
+- Where each record has a dominant writing region, master the record there and migrate the master when its writers move; a measured one-week trace of millions of user records showed most writes to a record came from one datacenter. [cite: paper:pnuts]
+- For a log that must be consensus-replicated across regions, a leaderless protocol lets the replica nearest the client commit non-interfering commands in one round trip, avoiding the far-leader penalty. [cite: paper:epaxos]
 ## Avoid
 - Multi-leader on data with uniqueness or balance constraints. [own: two regions can each accept a violating write]
 - Assuming cross-region links never partition. [own: long-distance links do fail and lag]

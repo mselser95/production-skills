@@ -470,7 +470,7 @@ function sh_d(T, n,   i, t, head, dn, nurl, lb, sink, m) {
   if (T[1] != "curl") return 0
   lb = 0; sink = 0; m = n
   for (i = 2; i <= n; i++) if (loopback(T[i])) lb = 1
-  if (lb) {   # PS-A10: a loopback health check may end in | grep -q WORD (the only pipe accepted); nothing else after the URL
+  if (lb) {   # PS-A10: a loopback health check may end in a pipe to grep -q WORD (the only pipe accepted); nothing else after the URL
     for (i = 2; i <= n; i++) if (T[i] == OP "|") {
       if (T[i + 1] == "grep" && T[i + 2] ~ /^-q[iF]*$/ && T[i + 3] ~ /^[A-Za-z0-9_.-]+$/ && i + 3 == n) { sink = 1; m = i - 1 }
       break

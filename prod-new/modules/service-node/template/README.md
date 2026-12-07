@@ -33,8 +33,15 @@ src/app/       use cases + ports (Clock, IdGenerator, EventStore, Recorder)
 src/adapters/  inbound/ (node:http + zod, strict JSON) and outbound/ (memory store)
 src/platform/  config, clock, ids, logger (pino), recorder (Prometheus text), shutdown
 src/main.ts    the composition root
-observability/ emitted-metrics.yaml, spans.yaml: the contract tests/contract/ checks both ways
+observability/ emitted-metrics.yaml, spans.yaml: the contract tests/contract/ checks both ways;
+               alerts/node.rules.yml + its promtool test, RUNBOOK.md, image.lock (the promtool pin)
 ```
+
+## Alert rules
+
+Alert rules (promtool-tested, pinned in `observability/image.lock`): `observability/alerts/node.rules.yml`; per-alert runbook: `observability/RUNBOOK.md`.
+These promtool cases run only in the scaffolding repository's CI; a generated repo runs them from the unit directory with
+`docker run --rm --network none -v "$PWD/observability/alerts:/t:ro" --entrypoint promtool quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd test rules /t/node.rules.test.yml` (the pin is `observability/image.lock`).
 
 ## Gates
 

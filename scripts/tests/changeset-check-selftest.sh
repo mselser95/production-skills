@@ -22,9 +22,9 @@ fail() { bad=$((bad + 1)); echo "FAIL $1"; }
 if [ "${CHANGESET_NESTED:-}" != 1 ]; then
   bash_bin="$(command -v bash)"; mkdir -p "$tmp/empty"
   out="$(env -i PATH="$tmp/empty" CI=true CHANGESET_NESTED=1 "$bash_bin" "${BASH_SOURCE[0]}" 2>&1)"; rc=$?
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q '^FAIL node not found'; then pass "no node under CI=true fails (exit 1)"; else fail "no node under CI=true (exit $rc; $out)"; fi
+  if [ "$rc" -eq 1 ] && grep -q '^FAIL node not found' <<<"$out"; then pass "no node under CI=true fails (exit 1)"; else fail "no node under CI=true (exit $rc; $out)"; fi
   out="$(env -i PATH="$tmp/empty" CHANGESET_NESTED=1 "$bash_bin" "${BASH_SOURCE[0]}" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '^SKIP: node not found'; then pass "no node outside CI is a loud SKIP (exit 0)"; else fail "no node outside CI (exit $rc; $out)"; fi
+  if [ "$rc" -eq 0 ] && grep -q '^SKIP: node not found' <<<"$out"; then pass "no node outside CI is a loud SKIP (exit 0)"; else fail "no node outside CI (exit $rc; $out)"; fi
 fi
 
 # mk <dir>: a workspace with two packages and one valid changeset
@@ -43,7 +43,7 @@ run() { node "$chk" --root "$1" --changed "$1/changed.txt" 2>&1; }
 expect() {
   local out rc
   out="$(run "$2")"; rc=$?
-  if [ "$rc" -eq "$3" ] && { [ -z "$4" ] || printf '%s' "$out" | grep -qF -- "$4"; }; then pass "$1"; else fail "$1 (exit $rc, want $3; $out)"; fi
+  if [ "$rc" -eq "$3" ] && { [ -z "$4" ] || grep -qF -- "$4" <<<"$out"; }; then pass "$1"; else fail "$1 (exit $rc, want $3; $out)"; fi
 }
 
 w="$tmp/ctl"; mk "$w"; expect "control: valid changeset covering both changed packages is green" "$w" 0 "ok"
@@ -81,43 +81,43 @@ gi init -q -b main && gi add -A && gi commit -q -m base || { echo "git setup fai
 gi checkout -q -b feat; printf 'x\n' >"$g/packages/ui/src/button.tsx"; gi add -A; gi commit -q -m change
 gbase() { node "$chk" --root "$g" --base "$1" 2>&1; }
 out="$(gbase main)"; rc=$?
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "package @x/ui: packages/ui/src/button.tsx"; then pass "mutant: git branch changing a package src without a changeset is RED"; else fail "git no changeset (exit $rc; $out)"; fi
+if [ "$rc" -eq 1 ] && grep -qF "package @x/ui: packages/ui/src/button.tsx" <<<"$out"; then pass "mutant: git branch changing a package src without a changeset is RED"; else fail "git no changeset (exit $rc; $out)"; fi
 printf -- '---\n"@x/ui": patch\n---\n\nFix the button.\n' >"$g/.changeset/b.md"; gi add -A; gi commit -q -m cs
 out="$(gbase main)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF "ok"; then pass "control: the same branch with a changeset is green"; else fail "git with changeset (exit $rc; $out)"; fi
+if [ "$rc" -eq 0 ] && grep -qF "ok" <<<"$out"; then pass "control: the same branch with a changeset is green"; else fail "git with changeset (exit $rc; $out)"; fi
 out="$(gbase no-such-ref)"; rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "git diff against no-such-ref failed"; then pass "mutant: unresolvable BASE fails closed (exit 2, clear message)"; else fail "unknown base (exit $rc; $out)"; fi
+if [ "$rc" -eq 2 ] && grep -qF "git diff against no-such-ref failed" <<<"$out"; then pass "mutant: unresolvable BASE fails closed (exit 2, clear message)"; else fail "unknown base (exit $rc; $out)"; fi
 
 # --- hardening: injection, option smuggling, renames, shipped paths, private packages, the CI checkout ---
 # a --base that is an option or carries shell syntax is refused (exit 2) before git runs, and git writes nothing
 rm -f /tmp/PWN-cs-$$ "$tmp/MAKE_INJECTED"
 out="$(node "$chk" --root "$g" --base "--output=/tmp/PWN-cs-$$" 2>&1)"; rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "not a plain git ref" && [ ! -e "/tmp/PWN-cs-$$" ]; then pass "mutant: --base '--output=...' is refused and no file is written"; else fail "option smuggling (exit $rc; $out)"; fi
+if [ "$rc" -eq 2 ] && grep -qF "not a plain git ref" <<<"$out" && [ ! -e "/tmp/PWN-cs-$$" ]; then pass "mutant: --base '--output=...' is refused and no file is written"; else fail "option smuggling (exit $rc; $out)"; fi
 out="$(node "$chk" --root "$g" --base 'main;touch /tmp/PWN-cs-'$$ 2>&1)"; rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "not a plain git ref" && [ ! -e "/tmp/PWN-cs-$$" ]; then pass "mutant: --base with ';' is refused and nothing runs"; else fail "semicolon base (exit $rc; $out)"; fi
+if [ "$rc" -eq 2 ] && grep -qF "not a plain git ref" <<<"$out" && [ ! -e "/tmp/PWN-cs-$$" ]; then pass "mutant: --base with ';' is refused and nothing runs"; else fail "semicolon base (exit $rc; $out)"; fi
 out="$(node "$chk" --root "$g" --base 'a..b' 2>&1)"; rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "not a plain git ref"; then pass "mutant: --base with '..' is refused"; else fail "dotdot base (exit $rc; $out)"; fi
+if [ "$rc" -eq 2 ] && grep -qF "not a plain git ref" <<<"$out"; then pass "mutant: --base with '..' is refused"; else fail "dotdot base (exit $rc; $out)"; fi
 # the same through make: the value must reach the script as data, never the recipe's shell
 if command -v make >/dev/null; then
   mk2="$tmp/mkcase"; mkdir -p "$mk2/scripts"; cp "$chk" "$mk2/scripts/"; cp -R "$g/." "$mk2/"
   out="$(cd "$mk2" && make -f "$mod/Makefile" changeset-check BASE='origin/x;echo${IFS}MAKE_INJECTED' 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF "not a plain git ref" && ! printf '%s' "$out" | grep -qx "MAKE_INJECTED"; then pass "mutant: make BASE='x;echo..' fails with a clear message and the echo does not run"; else fail "make injection (exit $rc; $out)"; fi
+  if [ "$rc" -ne 0 ] && grep -qF "not a plain git ref" <<<"$out" && ! grep -qx "MAKE_INJECTED" <<<"$out"; then pass "mutant: make BASE='x;echo..' fails with a clear message and the echo does not run"; else fail "make injection (exit $rc; $out)"; fi
   (cd "$mk2" && make -f "$mod/Makefile" changeset-check BASE='origin/x;touch INJECTED_FILE' >/dev/null 2>&1)
   if [ ! -e "$mk2/INJECTED_FILE" ]; then pass "mutant: make BASE='x;touch F' creates no file (the value never reaches a shell)"; else fail "make injection created a file"; fi
   rm -f "$tmp/I1" "$tmp/I2"
   out="$(cd "$mk2" && make -f "$mod/Makefile" changeset-check BASE='$(shell touch '"$tmp"'/I1)' 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && [ ! -e "$tmp/I1" ] && ! printf '%s' "$out" | grep -qF "changeset-check: ok"; then pass "mutant: BASE='\$(shell ...)' runs nothing and the check fails (real make)"; else fail "make \$(shell) base (exit $rc; $out)"; fi
+  if [ "$rc" -ne 0 ] && [ ! -e "$tmp/I1" ] && ! grep -qF "changeset-check: ok" <<<"$out"; then pass "mutant: BASE='\$(shell ...)' runs nothing and the check fails (real make)"; else fail "make \$(shell) base (exit $rc; $out)"; fi
   rm -f "$tmp/I3" "$tmp/I4"
   out="$(cd "$mk2" && make -f "$mod/Makefile" changeset-check changeset-check BASE='$(shell touch '"$tmp"'/I3)' 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && [ ! -e "$tmp/I3" ] && ! printf '%s' "$out" | grep -qF "changeset-check: ok"; then pass "mutant: two changeset-check goals with BASE='\$(shell ...)' run nothing and fail (real make)"; else fail "make double goal (exit $rc; $out)"; fi
+  if [ "$rc" -ne 0 ] && [ ! -e "$tmp/I3" ] && ! grep -qF "changeset-check: ok" <<<"$out"; then pass "mutant: two changeset-check goals with BASE='\$(shell ...)' run nothing and fail (real make)"; else fail "make double goal (exit $rc; $out)"; fi
   out="$(cd "$mk2" && make -f "$mod/Makefile" lock-check changeset-check BASE='$(shell touch '"$tmp"'/I4)' 2>&1)"; rc=$?
-  if [ ! -e "$tmp/I4" ] && ! printf '%s' "$out" | grep -qF "changeset-check: ok"; then pass "mutant: lock-check changeset-check with BASE='\$(shell ...)' runs nothing (real make)"; else fail "make mixed goals (exit $rc; $out)"; fi
+  if [ ! -e "$tmp/I4" ] && ! grep -qF "changeset-check: ok" <<<"$out"; then pass "mutant: lock-check changeset-check with BASE='\$(shell ...)' runs nothing (real make)"; else fail "make mixed goals (exit $rc; $out)"; fi
   out="$(cd "$mk2" && make -f "$mod/Makefile" changeset-check BASE='$(BASE2)' BASE2='$(shell touch '"$tmp"'/I2)' 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && [ ! -e "$tmp/I2" ] && ! printf '%s' "$out" | grep -qF "changeset-check: ok"; then pass "mutant: indirect BASE='\$(BASE2)' runs nothing and the check fails (real make)"; else fail "make indirect \$(shell) base (exit $rc; $out)"; fi
+  if [ "$rc" -ne 0 ] && [ ! -e "$tmp/I2" ] && ! grep -qF "changeset-check: ok" <<<"$out"; then pass "mutant: indirect BASE='\$(BASE2)' runs nothing and the check fails (real make)"; else fail "make indirect \$(shell) base (exit $rc; $out)"; fi
   out="$(cd "$mk2" && make -f "$mod/Makefile" changeset-check BASE= 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then pass "mutant: make BASE= (empty) fails, never ok"; else fail "make empty base (exit $rc; $out)"; fi
   out="$(cd "$mk2" && make -f "$mod/Makefile" changeset-check BASE=main 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF "ok"; then pass "control: make BASE=main reaches the script and is green"; else fail "make control (exit $rc; $out)"; fi
+  if [ "$rc" -eq 0 ] && grep -qF "ok" <<<"$out"; then pass "control: make BASE=main reaches the script and is green"; else fail "make control (exit $rc; $out)"; fi
 elif [ "${CI:-}" = true ]; then fail "make not found (CI=true: the make cases must run)"
 else
   # without make each make case is listed as SKIP and the summary says so (`N ok, 0 failed, 8 skipped`)
@@ -131,7 +131,7 @@ ri() { git -C "$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"
 ri init -q -b main && ri add -A && ri commit -q -m base; ri checkout -q -b feat
 git -C "$r" mv packages/ui/src/mv.ts packages/tokens/src/mv.ts; ri commit -q -am move
 out="$(node "$chk" --root "$r" --base main 2>&1)"; rc=$?
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "package @x/ui: packages/ui/src/mv.ts"; then pass "mutant: moving a src file out of a package needs that package's changeset (no rename detection)"; else fail "rename (exit $rc; $out)"; fi
+if [ "$rc" -eq 1 ] && grep -qF "package @x/ui: packages/ui/src/mv.ts" <<<"$out"; then pass "mutant: moving a src file out of a package needs that package's changeset (no rename detection)"; else fail "rename (exit $rc; $out)"; fi
 
 # shipped paths: package.json and other non-src files count; docs and tests do not
 w="$tmp/s1"; mk "$w"; rm "$w/.changeset/a.md"; printf 'packages/ui/package.json\n' >"$w/changed.txt"
@@ -146,7 +146,7 @@ expect "mutant: a runtime src/test/util.js (exclusion anchored at the package ro
 w="$tmp/s5"; mk "$w"; rm "$w/.changeset/a.md"; printf 'packages/ui/test/x.test.js\n' >"$w/changed.txt"
 expect "control: packages/ui/test/x.test.js needs no changeset" "$w" 0 "ok"
 out="$(node "$chk" --root "$w" --base '' 2>&1)"; rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "not a plain git ref"; then pass "mutant: an empty --base is an error, never ok"; else fail "empty base (exit $rc; $out)"; fi
+if [ "$rc" -eq 2 ] && grep -qF "not a plain git ref" <<<"$out"; then pass "mutant: an empty --base is an error, never ok"; else fail "empty base (exit $rc; $out)"; fi
 
 # private packages are checked like any other; the only opt-out is an explicit `ignore` entry
 w="$tmp/p1"; mk "$w"; rm "$w/.changeset/a.md"; printf '{"name":"@x/ui","private":true}\n' >"$w/packages/ui/package.json"; printf 'packages/ui/src/button.tsx\n' >"$w/changed.txt"
@@ -170,7 +170,7 @@ expect "mutant: two packages with the same name is RED" "$w" 1 "package name @x/
 w="$tmp/n3"; mk "$w"; printf 'packages:\n  - packages/**\n' >"$w/pnpm-workspace.yaml"
 expect "mutant: a workspace that discovers zero packages is RED" "$w" 1 "0 packages is not a check"
 w="$tmp/n4"; mk "$w"; out="$(node "$chk" --root "$w" --changed-file "$w/changed.txt" 2>&1)"; rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -qF "unknown argument"; then pass "mutant: an unknown flag is a usage error (exit 2)"; else fail "unknown flag (exit $rc; $out)"; fi
+if [ "$rc" -eq 2 ] && grep -qF "unknown argument" <<<"$out"; then pass "mutant: an unknown flag is a usage error (exit 2)"; else fail "unknown flag (exit $rc; $out)"; fi
 w="$tmp/a1"; mk "$w"; printf '{"ignore":["*"]}\n' >"$w/.changeset/config.json"
 expect "mutant: an ignore list that skips every package is RED" "$w" 1 "none is left to check"
 w="$tmp/a2"; mk "$w"; printf '{"ignore":[123]}\n' >"$w/.changeset/config.json"
@@ -189,11 +189,11 @@ ci_run() { # <clone-name> -> exit code and output of the step's command on a sha
   node "$chk" --root "$c" --base 'HEAD^1' 2>&1
 }
 out="$(ci_run ci1)"; rc=$?
-if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -qF "package @x/tokens: packages/tokens/src/n1.ts" && ! printf '%s' "$out" | grep -qF "@x/ui"; then pass "CI checkout (merge commit, depth ${depth:-2}): runs, RED for the PR's own change, ignores what main moved on to"; else fail "ci shallow red (depth ${depth:-?}; exit $rc; $out)"; fi
+if [ "$rc" -eq 1 ] && grep -qF "package @x/tokens: packages/tokens/src/n1.ts" <<<"$out" && ! grep -qF "@x/ui" <<<"$out"; then pass "CI checkout (merge commit, depth ${depth:-2}): runs, RED for the PR's own change, ignores what main moved on to"; else fail "ci shallow red (depth ${depth:-?}; exit $rc; $out)"; fi
 ui checkout -q -b pr2 pr; printf -- '---\n"@x/tokens": patch\n---\n\nNew files.\n' >"$up/.changeset/t.md"; ui add -A; ui commit -q -m cs
 ui checkout -q main; ui merge -q --no-ff -m "Merge pr2" pr2
 out="$(ci_run ci2)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qF "ok"; then pass "control: the same simulated CI checkout with a changeset is green"; else fail "ci shallow green (exit $rc; $out)"; fi
+if [ "$rc" -eq 0 ] && grep -qF "ok" <<<"$out"; then pass "control: the same simulated CI checkout with a changeset is green"; else fail "ci shallow green (exit $rc; $out)"; fi
 # the old shape, fetch depth 1 with a base fetch, has no merge base: documented here so the depth pin is not decoration
 c1="$tmp/ci3"; git clone -q --depth 1 "file://$up" "$c1" 2>/dev/null
 if ! git -C "$c1" rev-parse -q --verify 'HEAD^1' >/dev/null 2>&1; then pass "mutant: a depth-1 checkout has no HEAD^1 (the workflow must check out depth 2)"; else fail "depth 1 unexpectedly has HEAD^1"; fi

@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: how an LSM-based store merges its sorted files, trading write amplification against read cost and space
 tools:
-related: btree-vs-lsm, hot-key-and-skew-mitigation, lsm-compaction-and-cleaning-budget
+related: btree-vs-lsm, hot-key-and-skew-mitigation, lsm-compaction-and-cleaning-budget, large-value-separation-in-lsm
 ---
 ## When
 Preconditions: You run (or are choosing) a store that writes a log, buffers in memory and flushes sorted immutable files, and you can read its pending compaction bytes and files per read. [own: both gauges are needed to judge any strategy]

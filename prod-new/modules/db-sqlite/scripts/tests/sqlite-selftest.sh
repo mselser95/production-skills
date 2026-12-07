@@ -32,7 +32,7 @@ else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
-BEHAVIOUR_CASES=104
+BEHAVIOUR_CASES=106
 if [ -z "$CNT" ]; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
@@ -222,7 +222,8 @@ bmut race:hook migrator-blocks-on-the-write-lock-until-released 'sub $M "conn.ex
 bmut race:hook migrator-blocks-on-the-write-lock-until-released 'sub scripts/tests/sqlite-migrate-runner.py "open(ready, \"a\").close()" "open(ready, \"a\").close(); open(ready + \".locked\", \"a\").close()"'
 bmut race:hook runner-sees-begin-behind-comments 'sub scripts/tests/sqlite-migrate-runner.py "LEAD.sub(\"\", stmt, count=1).upper()" "stmt.lstrip().upper()"'
 bmut race:two two-migrators-signal-ready 'sub $M "retry(lambda: conn.execute(\"BEGIN IMMEDIATE\"), \"write lock\")" "sys.exit(0)"'
-bmut race:eight eight-migrators-fresh-db-all-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
+bmut race:park park-late-migrator-exit-0-applies-nothing 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
+bmut race:park park-b-migrates-fully-while-a-is-parked 'sub scripts/tests/sqlite-migrate-runner.py "while not os.path.exists(gate) and time.time() < t_end: time.sleep(0.001)" "pass"'
 bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.0):" "def retry(fn, what, limit=30.0):
     return fn()"'
 bmut race:retry retry-gives-up-with-a-clean-message 'sub $M "raise SystemExit(\"migrate: %s: the database stayed locked" "raise RuntimeError(\"migrate: %s: the database stayed locked"'

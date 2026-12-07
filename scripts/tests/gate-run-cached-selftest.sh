@@ -1067,7 +1067,7 @@ t_sweep_runs() { # a .run.* directory older than a day (a SIGKILLed wrapper's) i
   [ -d "$CACHE/other-old" ] || fail "a directory not named .run.* was swept"
 }
 t_tty_gate() { # with a controlling terminal and stdin not a tty (a git hook run from a terminal) a gate that reads /dev/tty is not stopped by SIGTTIN
-  if ! command -v script >/dev/null 2>&1 || ! script --version 2>&1 | grep -q util-linux; then INFO="skipped: no util-linux script(1) to construct a controlling terminal"; return; fi
+  if ! command -v script >/dev/null 2>&1 || ! grep -q util-linux <<<"$(script --version 2>&1 || true)"; then INFO="skipped: no util-linux script(1) to construct a controlling terminal"; return; fi
   capped 20 script -qec "cd '$R' && '$BASH_BIN' '$subject' --name tt --inputs src -- ttygate.sh </dev/null" /dev/null </dev/null >"$C/stdout" 2>"$C/stderr"; RC=$?
   [ -e "$HADTTY" ] || fail "no controlling terminal could be constructed: the case proves nothing"
   eq "rc (142 = the wrapper hung until the cap)" "$RC" 0

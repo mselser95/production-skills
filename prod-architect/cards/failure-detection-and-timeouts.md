@@ -18,6 +18,8 @@ Scale: A safe timeout T satisfies T > longest pause + p99.99 round trip; with he
 - Make every action on a dead verdict safe if wrong: fence the old owner and make operations idempotent. [own: a wrong verdict becomes a harmless duplicate]
 - Separate liveness (process answers) from readiness (can do useful work) and route by readiness. [own: a live process can still be unable to serve] [tools: infra-kubernetes]
 - Give each remote call a deadline propagated downstream, each shorter than its caller's remaining time. [own: a downstream call that outlives its caller wastes capacity]
+- Use quick negative signals (a refused connection, a supervisor announcing a crash) to skip the wait, but count only a reply from the application as proof of success: a transport-level acknowledgement can arrive and the process still crash before it handled the request. [cite: ddia1:ch08 §Detecting Faults]
+- Lengthen or damp the dead-peer verdict while the fleet is loaded: handing a slow node's work to its peers loads nodes already near their limit, and when every node wrongly declares the others dead the whole group stops. [cite: ddia1:ch08 §Timeouts and Unbounded Delays]
 ## Avoid
 - Infinite waits and library default timeouts. [own: an unbounded wait turns a peer fault into a local hang]
 - One shared timeout for every dependency. [own: dependencies differ in latency distribution]

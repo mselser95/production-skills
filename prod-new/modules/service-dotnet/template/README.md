@@ -41,6 +41,13 @@ boundary lane, Stryker.NET mutation thresholds, and the vulnerable-package audit
 `make relock` is the only target that rewrites `packages.lock.json`. NOT gated: SBOM generation, coverage
 thresholds, trimming and ReadyToRun.
 
+## Alert rules
+
+Alert rules (promtool-tested, pinned in `observability/image.lock`): `observability/alerts/dotnet.rules.yml`; per-alert runbook: `observability/RUNBOOK.md`.
+The template exports no HTTP request metric, so the rules cover `svc_commands_total` and `svc_build_info` only.
+These promtool cases run only in the scaffolding repository's CI; a generated repo runs them from the unit directory with
+`docker run --rm --network none -v "$PWD/observability/alerts:/t:ro" --entrypoint promtool quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd test rules /t/dotnet.rules.test.yml` (the pin is `observability/image.lock`).
+
 ## Changing the unit (day-two work, and the command that follows each change)
 
 Pinned infrastructure (`Makefile`, `unit.mk`, `Dockerfile`, `.dockerignore`, `gates/in-dotnet.sh`, `gates/audit.sh`,

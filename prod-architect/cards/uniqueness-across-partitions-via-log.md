@@ -17,6 +17,7 @@ Scale: Needed when the data no longer fits one database node, or when claims arr
 - When claims flow through a log, partition the log by the unique value; one consumer per partition applies claims in log order, the first wins, and later ones emit a rejection event. [own: a single ordered applier per value removes the race] [tools: broker-kafka]
 - Where the answer can be asynchronous, accept the request, return a pending state, and notify the outcome; where it must be synchronous, take the claim against the owning shard directly. [own: the log path adds consumer latency to the answer]
 - Several unique values in one request (name and email): reserve each as its own claim, then create the record, and release reservations if a later one fails; this is a small saga. [own: no single shard owns both values] [tools: db-postgres]
+- Do not accept a claim by comparing logical timestamps at request time: the winner is known only after every competing claim is seen, and asking all nodes halts on one failure; decide where the log order is final. Only a hard uniqueness rule needs this, other constraints can be kept without it. [cite: ddia1:ch09 §Timestamp ordering is not sufficient]
 ## Avoid
 - Check-then-insert in application code across shards or replicas. [own: two claimants both see the value free]
 - Unique indexes on a replica or per shard when the value is not the shard key. [own: each shard accepts its own copy of the same value]

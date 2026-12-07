@@ -84,3 +84,23 @@ groups:
           summary: "Binary logs use more than 4 GB of the data disk"
           description: "binlog_size_bytes is above 4e9 for 15m: write volume outgrew the 7 day expiry, or expiry is not running. TUNABLE."
           runbook: "mysql/observability/RUNBOOK.md#mysqlbinlogsizehigh"
+
+      - alert: MysqlBackupStale
+        expr: time() - mysql_backup_last_success_timestamp_seconds > 90000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The last successful backup is older than 25 hours"
+          description: "mysql_backup_last_success_timestamp_seconds (written by bootstrap/backup.sh into the textfile collector) is stale. TUNABLE: 90000 s."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlbackupstale"
+
+      - alert: MysqlBackupMetricAbsent
+        expr: absent(mysql_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "No backup freshness series"
+          description: "The backup metric has been absent for 1h: no backup ever ran or the textfile collector is not scraping the backup directory."
+          runbook: "mysql/observability/RUNBOOK.md#mysqlbackupmetricabsent"

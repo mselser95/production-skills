@@ -18,10 +18,13 @@ Scale: Applies when write regions exceed one or when offline clients exist; conf
 - Where the merge is business logic, return all concurrent versions and merge in application code, then write the result back with the version context. [cite: paper:dynamo]
 - Do not expect convergent types to keep invariants such as balance at or above zero or uniqueness; those need a single owner or coordination. [own: convergence guarantees equal state, not constraint preservation]
 - Make every merge function associative, commutative and idempotent, and test it with randomized orderings. [own: these three properties are what convergence needs]
+- Before choosing timestamp-wins, check the data survives three faults: a writer with a lagging clock silently losing to older data, two writes in quick sequence looking identical to concurrent ones, and equal stamps needing a tiebreaker that can itself invert cause and effect. [cite: ddia1:ch08 §Timestamps for ordering events]
 ## Avoid
 - Last-write-wins on data where both writes matter; Dynamo lists it only as one reconciliation option. [own: the Dynamo paper does not endorse it for such data]
 - A CRDT chosen only because it exists, when a single owner would remove the conflict. [own: simpler ownership is cheaper to operate]
 - Merging without keeping enough causal metadata to tell concurrent from ordered writes. [cite: paper:dotted-version-vectors]
+- Relying on conflict resolution to keep a multi-row business write atomic: merging runs per row or document, so rows written together can settle on different winners; put rows that must agree into one document or under one owner. [cite: ddia1:ch05]
+
 ## Trade-offs
 Reverse when conflicts become frequent enough that merge code dominates maintenance: move the record to a single owner.
 Ownership is simplest but raises cross-region write latency. CRDTs give convergence without coordination but limit the data model and carry metadata that grows until pruned. Application merge is the most flexible and the most error-prone.

@@ -5,7 +5,7 @@ evidence: anecdotal
 thresholds: derived
 decision: how to keep transactions that take several locks from deadlocking, and what to do when one still does
 tools: db-postgres, db-mysql
-related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints, queue-in-the-database
+related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints, queue-in-the-database, lock-granularity-and-intention-locks
 ---
 ## When
 Preconditions: A transaction touches more than one row or table with row locks, and you can list the order in which each code path takes its locks and read the engine's deadlock counter. [own: the order per path is the thing to audit]
@@ -18,6 +18,8 @@ Scale: With 2 paths locking the same 2 rows in opposite order, deadlock probabil
 - Treat a deadlock victim as a normal outcome: the transaction aborts, and the caller retries it a bounded number of times with jitter. [own: engines resolve deadlocks by aborting one side, so retry is the contract] [tools: db-postgres, db-mysql]
 - Set an explicit lock wait timeout on interactive paths so a stuck holder surfaces as an error in seconds, well below the engine default for long batch work. InnoDB's wait timeout rolls back only the waiting statement by default, so the caller must roll back the whole transaction itself. [own: the default wait can exceed any user-facing deadline; confirm the rollback scope in the engine docs] [tools: db-mysql]
 - Where the queue pattern fits, claim work with a skip-locked read so workers never wait on each other. [own: skipping removes the wait edge] [tools: db-postgres]
+- Expect more deadlocks and a wider latency spread at lock-based serializable than at read committed, since reads also take locks and one slow transaction queues the rest; each victim repeats its whole work on retry, so shorten transactions before raising the retry cap. [cite: ddia1:ch07]
+
 ## Avoid
 - Upgrading from a shared to an exclusive lock inside one transaction. [own: two holders of shared both wait for the other to release]
 - Retrying a deadlock victim forever without a cap or backoff. [own: unbounded retry turns one cycle into a storm]

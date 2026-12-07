@@ -1,0 +1,181 @@
+# promtool unit tests for service.rules.yml: every rule has a firing and a quiet case.
+rule_files:
+- service.rules.yml
+evaluation_interval: 1m
+tests:
+- name: http5xx-fires
+  interval: 1m
+  input_series:
+  - series: svc_http_requests_total{job="svc",route="deposit",code="5xx"}
+    values: 0+60x30
+  - series: svc_http_requests_total{job="svc",route="balance",code="2xx"}
+    values: 0+60x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttp5xxRatioHigh
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        job: svc
+      exp_annotations:
+        summary: 'more than 5% of HTTP replies from svc are 5xx'
+        description: 'Per scrape job. Only fires above 0.1 replies/s, so no traffic (0/0) never alerts. Any code outside 2xx and 4xx is counted as 5xx.'
+        runbook: RUNBOOK.md#svchttp5xxratiohigh
+- name: http5xx-quiet-healthy
+  interval: 1m
+  input_series:
+  - series: svc_http_requests_total{job="svc",route="deposit",code="5xx"}
+    values: 0x30
+  - series: svc_http_requests_total{job="svc",route="balance",code="2xx"}
+    values: 0+60x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttp5xxRatioHigh
+    exp_alerts: []
+- name: http5xx-quiet-low-traffic
+  interval: 1m
+  input_series:
+  - series: svc_http_requests_total{job="svc",route="deposit",code="5xx"}
+    values: 0+1x30
+  - series: svc_http_requests_total{job="svc",route="balance",code="2xx"}
+    values: 0x30
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttp5xxRatioHigh
+    exp_alerts: []
+- name: rejected-fires
+  interval: 1m
+  input_series:
+  - series: svc_events_total{job="svc",kind="withdraw",outcome="rejected"}
+    values: 0+60x40
+  - series: svc_events_total{job="svc",kind="deposit",outcome="applied"}
+    values: 0+30x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: SvcEventsRejectedRatioHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: svc
+      exp_annotations:
+        summary: 'more than half of the ledger commands of svc are rejected'
+        description: 'Per scrape job. Only fires above 0.1 commands/s, so an idle service (0/0) never alerts. outcome=rejected counts EVERY failed command: a domain refusal (insufficient funds, reused id, overflow, invalid input) but also a store error or an invariant violation, so a high share is not necessarily a business outcome.'
+        runbook: RUNBOOK.md#svceventsrejectedratiohigh
+- name: rejected-quiet-healthy
+  interval: 1m
+  input_series:
+  - series: svc_events_total{job="svc",kind="withdraw",outcome="rejected"}
+    values: 0+10x40
+  - series: svc_events_total{job="svc",kind="deposit",outcome="applied"}
+    values: 0+60x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: SvcEventsRejectedRatioHigh
+    exp_alerts: []
+- name: rejected-quiet-low-traffic
+  interval: 1m
+  input_series:
+  - series: svc_events_total{job="svc",kind="withdraw",outcome="rejected"}
+    values: 0+1x40
+  - series: svc_events_total{job="svc",kind="deposit",outcome="applied"}
+    values: 0x40
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: SvcEventsRejectedRatioHigh
+    exp_alerts: []
+- name: units-violation-fires
+  interval: 1m
+  input_series:
+  - series: svc_units_conserved_violations_total
+    values: 0x3 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcUnitsConservedViolation
+    exp_alerts:
+    - exp_labels:
+        severity: page
+      exp_annotations:
+        summary: 'the units_conserved check disagreed with the store'
+        description: 'The ledger refused a command because the stored state is corrupt. The counter only resets on restart, so this stays firing until the process is restarted after the cause is fixed.'
+        runbook: RUNBOOK.md#svcunitsconservedviolation
+- name: units-violation-quiet
+  interval: 1m
+  input_series:
+  - series: svc_units_conserved_violations_total
+    values: 0x30
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcUnitsConservedViolation
+    exp_alerts: []
+- name: telemetry-errors-fires
+  interval: 1m
+  input_series:
+  - series: svc_telemetry_errors_total
+    values: 0x5 3x30
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcTelemetryErrors
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: 'telemetry calls are being dropped'
+        description: 'A metric call had the wrong number of label values or hit a series cap. This counter must stay 0, so it is a bug in the caller and not load.'
+        runbook: RUNBOOK.md#svctelemetryerrors
+- name: telemetry-errors-quiet
+  interval: 1m
+  input_series:
+  - series: svc_telemetry_errors_total
+    values: 0x30
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcTelemetryErrors
+    exp_alerts: []
+- name: head-evictions-fires
+  interval: 1m
+  input_series:
+  - series: svc_http_head_evictions_total
+    values: 0+1x40
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttpHeadEvictions
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+      exp_annotations:
+        summary: 'connections are being evicted while still sending their request head'
+        description: 'The head registry is full and the oldest connection still reading its head is closed to admit a newcomer. Slow or stalled clients are crowding the service.'
+        runbook: RUNBOOK.md#svchttpheadevictions
+- name: head-evictions-quiet
+  interval: 1m
+  input_series:
+  - series: svc_http_head_evictions_total
+    values: 0x40
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: SvcHttpHeadEvictions
+    exp_alerts: []
+- name: absent-fires
+  interval: 1m
+  input_series:
+  - series: up{job="svc"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: page
+      exp_annotations:
+        summary: 'no instance exports svc_build_info'
+        description: 'Fleet-wide: fires only when NO instance exports svc_build_info; with several instances scraped, one dead instance does not fire it (per-instance liveness is the scraper''s up). While it fires, every other alert here is blind.'
+        runbook: RUNBOOK.md#svcmetricsabsent
+- name: absent-quiet
+  interval: 1m
+  input_series:
+  - series: svc_build_info{revision="r",config_digest="d"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts: []
