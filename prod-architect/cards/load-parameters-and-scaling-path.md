@@ -9,25 +9,25 @@ tools: db-postgres, cache-redis, infra-kubernetes
 related: single-node-before-distributed, partitioning-and-rebalancing, cache-sizing-and-admission
 ---
 ## When
-Preconditions: You have measured, not guessed, the dominant load parameter (requests per second, fan-out per request, read to write ratio, working set size) and the resource that saturates first. [own: measurement precondition, a judgement call of this card]
-Scale: Act when the saturating resource passes 60% sustained at the daily peak, or the projected growth reaches it within one quarter. [own: headroom planning figure, a judgement call of this card]
+Preconditions: You have measured the dominant load parameter (requests per second, fan-out per request, read to write ratio, working-set size) and the resource that saturates first. [own: scaling the wrong axis changes nothing, so measurement comes first]
+Scale: Act when the saturating resource at the daily peak reaches the level where your p99 starts to climb (find it in a load test) or when growth projects to it within one planning period; for growth g per month and current utilisation u, months left = ln(limit/u) / ln(1+g). [own: compound-growth arithmetic, inputs are yours]
 ## Choose
-- Name the load parameter first; scaling the wrong axis (more app pods for a database bound workload) changes nothing. [own: axis-first rule, a judgement call of this card]
-- Step 1 tune: query plans, indexes, connection pools, caching of hot reads. Typically buys 2 to 10 times before hardware changes. [own: planning range, workload dependent, a judgement call of this card] [tools: db-postgres]
-- Step 2 vertical: a larger node is cheaper than a distributed design until one node tops out, roughly 100 to 200 cores or a few TB of RAM. [own: planning bound for commodity cloud shapes]
-- Step 3 read scale: replicas or a cache when reads exceed 10 times writes. [own: ratio figure, a judgement call of this card] [tools: cache-redis]
-- Step 4 partition only when a single writer or its disk is the bottleneck; keep the key choice reversible. [own: ordering heuristic, a judgement call of this card] [tools: db-postgres]
-- Stateless tiers scale out by replica count behind a balancer; autoscale on queue depth or saturation, not CPU alone. [own: signal choice, a judgement call of this card] [tools: infra-kubernetes]
+- Name the load parameter first; adding application pods to a database-bound workload changes nothing. [own: the bottleneck decides which tier to scale]
+- Step 1, tune: query plans, indexes, pool sizes, caching of hot reads; it is the cheapest step and has no new failure mode, so exhaust it first and record the gain. [own: ordering by cost and by new failure modes] [tools: db-postgres]
+- Step 2, vertical: a larger node avoids all distribution cost until one node's cores, memory or disk throughput bound you; check the largest instance shape your provider sells against the projected need. [own: upper bound is a provider fact you look up] [tools: db-postgres]
+- Step 3, read scale: replicas or a cache help only when reads dominate writes; a replica removes at most the read share of load from the primary, so with read share r the primary keeps 1 - r. [own: arithmetic, ignores replication apply cost] [tools: cache-redis]
+- Step 4, partition only when a single writer or its disk is the bottleneck, and keep the key choice reversible. [own: partitioning is the hardest step to undo] [tools: db-postgres]
+- Scale stateless tiers by replica count behind a balancer, on a saturation or queue-depth signal rather than CPU alone. [own: CPU can be idle while a pool or lock saturates] [tools: infra-kubernetes]
 ## Avoid
-- Designing for a load ten years out; plan for 10 times the current peak and re-plan. [own: horizon rule, a judgement call of this card]
-- Averaging the load: use the p99 hour, not the daily mean. [own: peak sizing, a judgement call of this card]
+- Designing for a load far past your forecast; plan one step ahead and re-plan, since requirements and the forecast both move. [own: a distant horizon pays distribution costs now for demand that may not come]
+- Sizing on the daily mean; size on the peak hour. [own: saturation happens at the peak]
 ## Trade-offs
-Each step adds a failure mode and operational cost; scale out earlier than needed and you pay that cost for nothing, later than needed and you migrate under pressure. Reverse a step when the measured gain is below 1.5 times the cost increase.
+Each step adds a failure mode and an operational cost; going early pays it for nothing, going late forces a migration under pressure. Compare the measured gain of a step with its added cost and skip steps whose gain is small.
 ## Failure modes
-- Scaling wrong tier. Detect by checking which resource is saturated (CPU, IO, locks, connections) before the change and after.
+- Scaling the wrong tier. Detect by recording which resource (CPU, IO, locks, connections) saturates before and after the change.
 - Fan-out amplification: one request triggers N calls. Detect with downstream requests per upstream request.
-- Autoscaler oscillation. Detect with replica count changes more than 4 per hour.
+- Autoscaler oscillation. Detect with replica-count changes per hour against the scaling cooldown.
 ## Alternatives
 - Single larger node, built with db-postgres.
-- Cluster autoscaling, built with infra-kubernetes.
+- Replica count in the workload manifests, built with infra-kubernetes (the module sets no autoscaler).
 - Sharded distributed store, see partitioning-and-rebalancing; none in tree as a module.

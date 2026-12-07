@@ -3,31 +3,33 @@ id: stream-joins-and-state
 cite: paper:dataflow-model
 evidence: moderate
 thresholds: derived
-decision: how streams are joined and enriched, where the join state lives, and how long it is kept
-tools: broker-kafka, cache-redis
+decision: where the other side of a stream join lives and as of which time it is read, so that results are correct and reprocessing reproduces them
+tools: broker-kafka
 related: stream-processing-semantics, change-data-capture, log-vs-queue-messaging, derived-data-and-reprocessing
 ---
 ## When
-Preconditions: You know each stream's key, its out-of-order bound in seconds, the size of the state per key in bytes, and the join type (stream-stream, stream-table, table-table). [own: intake checklist, a judgement call of this card]
-Scale: State must fit the budget: keys times bytes per key times retention window; above 10 GB per task, local state restore after failure becomes slow (minutes). [own: planning arithmetic and threshold, a judgement call of this card]
+Preconditions: You know each input's key, its out-of-order bound in seconds, the state bytes per key, and whether the other side is a stream of events or a table that changes. [own: these inputs size the state and choose the join form]
+Scale: State = keys x bytes per key x retention window; restore time after a failure is state / restore throughput, so 10 GB at 100 MB/s is 100 s of unavailability per task unless a standby holds the state. [own: arithmetic on an assumed restore rate]
 ## Choose
-- Stream-table enrichment: keep the table as a local, changelog-fed copy keyed like the stream, so lookups are local and no remote call per event. [own: locality rule, a judgement call of this card] [tools: broker-kafka]
-- Stream-stream: join within a time window equal to the largest expected gap plus the lateness bound; drop state after the window. [cite: paper:dataflow-model]
-- Co-partition both inputs by the join key with the same partition count. [own: co-partition rule, a judgement call of this card] [tools: broker-kafka]
-- Use event time with a watermark; decide lateness policy (drop, side output, update result) per pipeline. [cite: paper:millwheel]
-- Remote lookups only for tiny, slow-changing reference data, cached with a time to live of 60 seconds or more. [own: planning figure, a judgement call of this card] [tools: cache-redis]
-- Checkpoint state at an interval of 10 to 60 seconds and test restore time against the recovery objective. [own: planning band, a judgement call of this card]
+- Decide the time semantics first: a join that reads the table as of the event's own time gives the same answer on reprocessing, while one that reads the latest table value changes its results every time the stream is replayed after the table moved. [own: reproducibility follows from which table version is read]
+- For an as-of-event-time join keep a versioned copy of the table (key, valid-from, value) fed from its change log and look up the version valid at the event time; keep versions at least as long as the lateness bound plus the longest replay you intend. [own: version retention follows from lateness and replay horizon] [tools: broker-kafka]
+- For a latest-value enrichment accept non-reproducible replays, keep the table as a local copy fed from its change log keyed like the stream, and never make a remote call per event. [own: latest-value joins trade reproducibility for state size] [tools: broker-kafka]
+- Table-table joins: keep both sides as materialised change logs; a change on either side emits a retraction of the old joined row and an insertion of the new one, so downstream consumers must handle updates, not only appends. [own: the result is itself a changing table]
+- Event-event joins: join within a window equal to the largest expected gap between matching events plus the lateness bound, then drop the state. [cite: paper:dataflow-model]
+- Co-partition the inputs by the join key with the same partition count. [own: matching keys must meet in one task] [tools: broker-kafka]
+- Use event time with a watermark and choose a lateness policy per pipeline: drop, side output, or update the result. [cite: paper:millwheel]
+- Choose the checkpoint interval from the replay you can tolerate: after a failure the task reprocesses interval x event rate events. [own: replay after recovery equals interval times rate]
 ## Avoid
-- A database call per event in the hot path. [own: throughput, a judgement call of this card]
-- Unbounded state with no time to live. [own: memory growth, a judgement call of this card]
-- Joining on processing time when producers have different delays. [own: wrong results, a judgement call of this card]
+- A database call per event in the hot path. [own: throughput becomes bounded by the database's latency]
+- State with no time to live. [own: the state would grow without any bound]
+- Joining on processing time when producers have different delays. [own: matches depend on arrival jitter, not on when events happened]
 ## Trade-offs
-Local state is fast and costs restore time; remote lookups are simple and cost latency and load. Reverse to a lookup when state per task grows beyond restore budget.
+A versioned local copy costs state and retention but gives reproducible replays; a latest-value copy is smaller and silently changes history on replay. Remote lookups are simplest and cost latency and load; use them only for small reference data with a time to live equal to the staleness you accept.
 ## Failure modes
-- State grows without limit. Detect with state size per task rising over days.
-- Join misses because inputs are not co-partitioned. Detect with unmatched ratio against a batch recomputation.
-- Late events silently dropped. Detect with late-drop counter per stream.
+- State grows without limit. Detect with state size per task trending up over days.
+- Replay yields different join results than the first run. Detect by replaying a fixed day in CI and comparing outputs.
+- Late events silently dropped. Detect with a late-drop counter per stream.
 ## Alternatives
-- Log-based pipeline, built with broker-kafka.
-- Cached lookup tables, built with cache-redis.
+- Log-based pipeline with topics as the change logs, built with broker-kafka.
+- Cached lookup tables, built with cache-redis (latest-value only).
 - Periodic batch join, see batch-pipeline-design; none in tree as a module.

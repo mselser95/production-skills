@@ -8,25 +8,26 @@ tools: broker-kafka, db-postgres, cache-redis
 related: change-data-capture, event-sourcing-and-cqrs, batch-pipeline-design, stream-joins-and-state
 ---
 ## When
-Preconditions: Each derived store has a named source of truth, a freshness budget in seconds and a rebuild procedure that has been run at least once. [own: three-artifact precondition, a judgement call of this card]
-Scale: With more than 2 derived copies of the same data, ad hoc dual writes become the top source of drift; budget a full rebuild under 24 hours. [own: planning thresholds, a judgement call of this card]
+Preconditions: Each derived store has a named source of truth, a freshness budget in seconds and a rebuild procedure that has been run at least once. [own: an unrun rebuild has unknown duration]
+Scale: A full rebuild takes log size / replay rate and must be shorter than the log's retention and your recovery objective; sampling m records finds a mismatch rate p with probability 1 - (1-p)^m, so spotting p = 0.1% with 95% confidence needs about 3000 samples. [own: binomial arithmetic that assumes independent sampling]
 ## Choose
-- One writer to the source of truth; everything else derives from its committed log via an outbox or change capture. [own: single write path, a judgement call of this card] [tools: db-postgres, broker-kafka]
-- Make consumers idempotent and keyed by source version so replay or duplicates do no harm. [own: replay safety, a judgement call of this card]
-- Incremental updates for freshness, full rebuild for correctness; schedule a rebuild into a shadow copy then switch. [cite: paper:large-scale-incremental-processing] [tools: broker-kafka]
-- Version the derivation code; a bug fix means rebuilding from the log with the new version, not patching rows. [own: rebuild rule, a judgement call of this card]
-- Track lag per derived store as offset behind head, with a budget. [own: lag metric, a judgement call of this card] [tools: broker-kafka]
-- Caches are derived data too: set a time to live as a backstop to invalidation. [own: backstop rule, a judgement call of this card] [tools: cache-redis]
+- One writer to the source of truth; everything else derives from its committed log through an outbox or change capture. [own: a single write path removes ordering races between copies] [tools: db-postgres, broker-kafka]
+- Make consumers idempotent and keyed by source version so replay and duplicates do no harm. [own: rebuilds and retries both redeliver events]
+- Choose incremental versus full recomputation by cost: if a change touches fraction f of the data, incremental work is about f x full work plus bookkeeping overhead h, so incremental wins while f < 1 - h; run incremental processing on change notifications and a full rebuild for correctness. [cite: paper:large-scale-incremental-processing] [tools: broker-kafka]
+- Rebuild into a shadow copy and then switch, so readers never see a half-built state. [own: a switch is atomic where an in-place rebuild is not] [tools: db-postgres]
+- Version the derivation code; a bug fix means rebuilding from the log with the new version, not patching rows by hand. [own: hand patches are lost at the next rebuild]
+- Track lag per derived store as offset behind the log head, with a budget. [own: lag is the staleness users see] [tools: broker-kafka]
+- Treat caches as derived data and set a time to live as a backstop to invalidation. [own: invalidation can be missed, expiry cannot] [tools: cache-redis]
 ## Avoid
-- Writing to the database and the index in the same request without a log. [own: dual write, a judgement call of this card]
-- A derived store that accepts direct writes. [own: lost on rebuild, a judgement call of this card]
-- Rebuilds that overwrite the live copy in place. [own: availability, a judgement call of this card]
+- Writing to the database and the index in one request without a log. [own: a crash between the two writes leaves them different]
+- A derived store that accepts direct writes. [own: those writes vanish at the next rebuild]
+- Rebuilds that overwrite the live copy in place. [own: readers see a half-built state]
 ## Trade-offs
-Derived views buy query speed and decoupled workloads; cost lag and rebuild tooling. Reverse (merge back into the source) when a view is read less than once a day, or lag budget cannot be met.
+Derived views buy query speed and decoupled workloads and cost lag and rebuild tooling. Merge a view back into the source when it is rarely read or its lag budget cannot be met.
 ## Failure modes
-- Silent drift. Detect with a periodic sampled comparison, alert on mismatch rate above 0.1%.
-- Consumer stuck on a poison message. Detect with offset not advancing for 5 minutes.
-- Rebuild takes longer than the log retention. Detect by comparing rebuild time with retention each quarter.
+- Silent drift. Detect with a periodic sampled comparison sized by the Scale-line formula, alerting on any mismatch rate above your tolerance.
+- Consumer stuck on a poison message. Detect with an offset that stops advancing while the log head moves.
+- Rebuild takes longer than log retention. Detect by comparing measured rebuild time with retention each quarter.
 ## Alternatives
 - Change log feeding consumers, built with broker-kafka.
 - Materialised views inside the database, built with db-postgres.

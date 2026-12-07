@@ -5,30 +5,32 @@ edition: 2e
 evidence: moderate
 thresholds: derived
 decision: how personal data is minimised, audited and erased across the source store and every derived copy
-tools: db-postgres, broker-kafka, cache-redis
+tools: db-postgres, broker-kafka
 related: derived-data-and-reprocessing, multi-tenancy-data-isolation, blob-and-object-storage, event-sourcing-and-cqrs
 ---
 ## When
-Preconditions: You have an inventory of personal data fields, where each is stored (source, derived, logs, backups) and a legal retention period for each. [own: inventory precondition, a judgement call of this card]
-Scale: Needed from the first personal record; deletion must complete within the legal window, commonly 30 days, across all copies including backups on their rotation. [own: planning figure, confirm with counsel]
+Preconditions: You have an inventory of personal data fields, where each lives (source, derived stores, logs, backups) and a legal retention period for each. [own: erasure can only reach copies you know exist]
+Scale: Erasure must finish within the legal deadline (often about one month; confirm with counsel), so the longest copy lifetime, such as a backup rotation, must be under that deadline or the copy must be unreadable by key destruction. [own: deadline comparison, the legal figure comes from counsel]
 ## Choose
-- Collect the minimum: drop fields nobody queries and set retention per field at design time. [own: minimisation rule, a judgement call of this card]
-- Keep personal data in few tables keyed by a subject id; other tables hold only that id. [own: single place to erase, a judgement call of this card] [tools: db-postgres]
-- Encrypt personal fields per subject with a key you can destroy; destroying the key erases every copy, including backups and log segments. [own: crypto-erasure, a judgement call of this card] [tools: db-postgres, broker-kafka]
-- Erasure runs as a workflow fanned out to every derived store, with a recorded completion per store. [own: erasure as a process, a judgement call of this card] [tools: cache-redis]
-- Audit log: append-only, separate permissions, records who accessed which subject and why; hash-chain entries to expose tampering. [own: audit design, a judgement call of this card] [tools: db-postgres]
-- Do not put personal data in event keys, topic names, metrics labels or logs. [own: leakage paths, a judgement call of this card] [tools: broker-kafka]
+- Collect the minimum: drop fields nobody queries and set a retention period per field at design time. [own: data never collected cannot leak or need erasing]
+- Keep personal data in few tables keyed by a subject id, and let other tables hold only that id. [own: erasure then touches one place] [tools: db-postgres]
+- Key streams and events by a random pseudonymous token that maps to the subject in one table, never by the personal value itself; erasure deletes the mapping row and, for compacted topics, writes a tombstone for the token. [own: resolves the conflict between compaction keys and the ban on personal data in keys] [tools: broker-kafka]
+- Compaction removes older values lazily: it never touches the active segment and keeps a tombstone for the delete-retention period (24 hours by default in the broker, check your version), so budget erasure time for both. [own: documented compaction behaviour, verify on your broker version] [tools: broker-kafka]
+- Encrypt personal fields per subject with a key you can destroy: this makes copies unreadable only if the key exists in no backup, replica or key-service history, and whether unreadable counts as erased is a legal question some regulators treat differently, so decide it with counsel. [own: the technique's limits stated for this card]
+- Run erasure as a workflow that fans out to every derived store with a recorded completion per store (a workflow engine or a job table, not a cache). [own: a missed store is detectable only if each reports]
+- Keep an audit log that is append-only, with separate permissions, recording who read which subject and why; chain entry hashes and publish the head to a system outside the log's own administrators, since a chain proves tampering only against an anchored head. [own: a rewritten chain is self-consistent without an external anchor] [tools: db-postgres]
+- Keep personal data out of metric labels and logs. [own: these are copied widely and rarely erasable]
 ## Avoid
-- Treating a soft delete flag as erasure. [own: data remains, a judgement call of this card]
-- Immutable logs that embed personal data in plain text. [own: cannot erase, a judgement call of this card]
-- Sharing raw production data with non-production. [own: exposure, a judgement call of this card]
+- Treating a soft-delete flag as erasure. [own: the data remains and is still recoverable]
+- Immutable logs that embed personal data in plain text. [own: they cannot be edited, so erasure is impossible]
+- Copying raw production data into non-production environments. [own: those copies sit outside every erasure workflow]
 ## Trade-offs
-Crypto-erasure buys fast removal across copies and costs key management and read overhead. Reverse to physical deletion only where no append-only copies exist.
+Key destruction buys fast removal across all copies and costs key management and a lookup per read; physical deletion needs no key service but cannot reach immutable copies. Choose per copy type, not once.
 ## Failure modes
-- Erased subject reappears from a replay or restore. Detect by running a tombstone check after every restore.
-- A derived store missed by erasure. Detect with a periodic scan for subject ids from the erased list.
-- Audit log gaps. Detect with sequence gap check and chain verification.
+- An erased subject reappears from a replay or restore. Detect by running a tombstone check after every restore.
+- A derived store missed by erasure. Detect with a periodic scan for ids on the erased list.
+- Audit log gaps. Detect with sequence-gap checks and chain verification against the anchored head.
 ## Alternatives
 - Row deletion with retention jobs, built with db-postgres.
 - Log compaction with tombstones, built with broker-kafka.
-- Short time to live caches, built with cache-redis.
+- Short time-to-live caches, built with cache-redis (the module's cache keeps nothing across a restart by default).

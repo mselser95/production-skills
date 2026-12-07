@@ -3,31 +3,30 @@ id: leader-failover-and-sync-replication
 cite: paper:chain-replication-supporting-high
 evidence: moderate
 thresholds: derived
-decision: whether replicas acknowledge synchronously or asynchronously, and how a failed leader is detected and replaced without losing or duplicating writes
-tools: db-postgres, db-mysql
-related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts
+decision: which replica a failover promotes, and which acknowledgement rule makes that promotion lose nothing the clients were told was committed
+tools:
+related: leader-follower-read-consistency, consensus-when-you-need-it, durability-and-recovery, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership
 ---
 ## When
-Preconditions: You have a written recovery point objective (seconds of acceptable loss) and recovery time objective, and you can measure replication lag per replica. [own: objectives precondition, a judgement call of this card]
-Scale: Asynchronous replication loses up to the lag at failover (often under 1 s but unbounded in overload); synchronous adds one replica round trip, 0.5 to 5 ms in a zone. [own: planning figures, a judgement call of this card]
+Preconditions: You have a written recovery point objective (RPO) and recovery time objective (RTO), and you measure replication lag per replica and the acknowledgement rule (which replicas must confirm before a commit returns). [own: the promotion rule must match the acknowledgement rule]
+Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writes per second loses about 1000 writes); outage is detection timeout + election + replay. [own: arithmetic, lag comes from your monitoring]
 ## Choose
-- Recovery point of zero: require synchronous acknowledgement from at least one standby in another zone; accept the added commit latency. [own: objective-driven rule, a judgement call of this card] [tools: db-postgres]
-- Recovery point of seconds: asynchronous replicas, with an alert when lag nears the objective. [own: objective-driven rule, a judgement call of this card] [tools: db-mysql]
-- Quorum-style: acknowledge from a majority (2 of 3), so one slow replica does not stall commits. [own: majority rule, a judgement call of this card]
-- Automate failover through an external consensus-based coordinator, with a detection timeout of 10 to 30 seconds. [own: timeout band: shorter flaps, longer extends outage] [tools: db-postgres]
-- Fence the old leader (revoke its network or storage access, or a token check) before promoting. [cite: paper:leases]
-- Promote the replica with the highest applied position and rewind or rebuild the old leader as a follower. [own: promotion rule, a judgement call of this card] [tools: db-postgres]
+- Zero loss needs two things together: the commit waits for a standby, and failover promotes a standby that had it. Promoting any other replica loses acknowledged writes even though the setting says synchronous. [own: acknowledgement set and promotion set must intersect]
+- With a majority acknowledgement (2 of 3), any two majorities overlap, so after one failure promote the member with the highest applied position among those reachable; with a single named standby, promote only that one. [own: any two majorities of three share a member]
+- Chain-shaped replication acknowledges from the last node, so every surviving node already holds every acknowledged write and promotion needs no position comparison, at the cost of latency through all nodes. [cite: paper:chain-replication-supporting-high]
+- RPO of seconds: asynchronous replicas with an alert when lag approaches the RPO, and a recorded lost range after each promotion. [own: lag is the loss window]
+- Automate failover through an external coordinator; fence the old leader before promoting (see fencing-tokens-and-exclusive-ownership) and rebuild or rewind it as a follower. [own: the rebuild step needs engine tooling you must provide]
+- The durability-and-recovery card covers the commit setting and log archiving; this card covers only the promotion rule. [own: avoids restating the neighbouring card]
 ## Avoid
-- Two nodes that both accept writes after a partition. [own: split brain, a judgement call of this card]
-- Promoting a lagging replica without recording the lost range. [own: silent loss, a judgement call of this card]
-- Auto-failover with no limit on frequency. [own: flapping, a judgement call of this card]
+- Two nodes that both accept writes after a partition. [own: the histories diverge and cannot be merged without loss]
+- Promoting a lagging replica without recording the lost range. [own: the loss would be silent and unrecoverable]
+- Automatic failover with no limit on its frequency. [own: a flapping detector can loop and repeatedly drop writes]
 ## Trade-offs
-Synchronous buys zero loss and costs latency and availability if the standby is down (unless degraded to async by policy). Asynchronous buys speed and costs data at failover. Reverse to synchronous when the cost of one lost transaction exceeds the latency cost across all.
+Synchronous buys zero loss and costs commit latency and write availability if the standby is down (unless policy degrades it to asynchronous, which restores the loss window). Asynchronous buys speed and loses lag x write rate. Reverse to synchronous when the cost of one lost transaction times expected losses exceeds the latency cost across all commits.
 ## Failure modes
-- Split brain. Detect with two nodes reporting leader role; alert immediately.
-- Lag spikes widen the loss window. Detect with lag gauge over the objective.
-- Failover loop. Detect with more than 2 promotions in an hour.
+- Split brain. Detect with two nodes reporting the leader role; alert at once.
+- Promotion of a replica that lacked acknowledged writes. Detect by comparing the promoted position with the last acknowledged position in the old leader's log.
+- Failover loop. Detect with promotions per hour; more than one in a short window means a flapping detector.
 ## Alternatives
-- Streaming replication with a coordinator, built with db-postgres.
-- Binary log replication, built with db-mysql.
+- Single database node with backups, the scope of db-postgres and db-mysql here; the modules ship no replication topology, failover coordinator or rewind tooling, so the rest is no module yet.
 - Consensus-replicated store, see consensus-when-you-need-it; none in tree as a module.

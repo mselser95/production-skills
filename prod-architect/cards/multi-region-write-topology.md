@@ -4,30 +4,30 @@ cite: paper:spanner
 evidence: moderate
 thresholds: derived
 decision: how writes are accepted across regions: one home region per record, multi-leader with merge, or a globally consensus-replicated store
-tools: db-postgres, db-mongo
-related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it
+tools:
+related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks
 ---
 ## When
-Preconditions: Users or data are in at least two regions, you know the inter-region round trip (for example 70 to 150 ms across continents) and which records can tolerate conflicts. [own: planning figures, a judgement call of this card]
-Scale: Needed when cross-region latency for writes exceeds 150 ms to the home region for more than 20% of users, or a regional outage must not stop writes. [own: planning thresholds, a judgement call of this card]
+Preconditions: Users or data sit in at least two regions, you have measured the round trip time (RTT) between each pair, and you know which records tolerate conflicts. [own: RTT sets the latency of every cross-region option]
+Scale: A write to a remote home region costs about RTT plus local work, and a consensus write costs at least the RTT to a majority of regions; compare both with the write latency budget. [own: lower bounds from message round trips]
 ## Choose
-- Prefer a home region per record or tenant: writes go to the home, other regions read replicas; conflict free by construction. [own: single writer per key, a judgement call of this card] [tools: db-postgres]
-- Use globally consensus-replicated writes only when invariants span regions, and accept a commit latency of at least one cross-region round trip. [cite: paper:spanner]
-- Use multi-leader (each region writes locally, async merge) only for data with a merge rule, such as counters, sets, last-writer with a per-field clock. [own: merge-rule precondition, a judgement call of this card] [tools: db-mongo]
-- Pin a user to the home region of their data; route by tenant key. [own: routing rule, a judgement call of this card]
-- Plan the region failover: promote a replica region with a drill every quarter. [own: cadence, a judgement call of this card] [tools: db-postgres]
-- Keep reference data replicated everywhere, read locally. [own: read locality, a judgement call of this card]
+- Prefer a home region per record or tenant: writes go to the home, other regions hold read replicas, and no conflicts can arise because one place orders all writes for that key. [own: a single writer per key orders its writes]
+- Use globally consensus-replicated writes only when an invariant spans regions, and accept a commit latency of at least one cross-region round trip. [cite: paper:spanner]
+- Use multi-leader only for data with a merge rule. The chance two writes to one key conflict is about write rate per key x replication delay, so use it where that product stays far below 1. [own: two writes conflict if they fall inside each other's replication delay]
+- For the merge itself use version vectors or per-field merge, and follow ordering-and-clocks: do not compare timestamps from different machines to pick a winner. Last-writer-wins drops one of two concurrent writes whatever the clock skew; skew additionally lets an older write beat a newer one. Use it only where losing a concurrent write is acceptable. [own: restates the conflict rule for this topology]
+- Route a user to the home region of their data by tenant key. [own: this avoids a cross-region hop on every request]
+- Drill the region failover regularly and record the measured recovery time and the lost range. [own: untested failover has unknown duration and loss]
+- Replicate reference data to every region and read it locally. [own: read-mostly data costs nothing at write time]
 ## Avoid
-- Multi-leader on data with uniqueness or balance constraints. [own: invariants break, a judgement call of this card]
-- Wall-clock last-writer-wins without a bound on skew. [own: lost updates, a judgement call of this card]
-- Assuming cross-region links never partition. [own: fault model, a judgement call of this card]
+- Multi-leader on data with uniqueness or balance constraints. [own: two regions can each accept a violating write]
+- Assuming cross-region links never partition. [own: long-distance links do fail and lag]
 ## Trade-offs
-Home-region is simplest and cheapest, with remote write latency; consensus gives uniform semantics at constant latency cost; multi-leader gives local latency and merge complexity. Reverse from multi-leader when conflict rate exceeds 1% of writes.
+Home-region is simplest and cheapest but remote users pay the RTT; consensus gives uniform semantics at constant RTT cost; multi-leader gives local latency and merge complexity. Reverse from multi-leader when measured conflicts show the merge rule losing user intent.
 ## Failure modes
-- Conflicts silently overwrite. Detect with conflict counter and a sample audit.
-- Regional isolation causes divergence. Detect with replication lag per region pair, alert at 30 s.
-- Failover with unreplicated tail. Detect with recorded last applied position per region.
+- Conflicts silently overwrite. Detect with a conflict counter and a sampled audit of merged records.
+- Regional isolation causes divergence. Detect with replication lag per region pair against your tolerance.
+- Failover with an unreplicated tail. Detect with the last applied position per region compared at failover.
 ## Alternatives
-- Single region with replicas, built with db-postgres.
-- Document store with multi-region replica sets, built with db-mongo.
-- Distributed SQL: none in tree.
+- Single region with replicas, built with db-postgres; the module configures one server and its metrics, no cross-region topology.
+- Document store replica set in one region, built with db-mongo; a replica set has one primary, so it is not a multi-leader option.
+- Multi-leader or distributed SQL: none in tree.

@@ -1,6 +1,9 @@
-# max-rows: 4
+# max-rows: 7
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
 module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 source	paper:cascades	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:volcano-optimizer-generator	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
+source	ddia2:ch01	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
+source	ddia2:ch04	mselser	chapter cards are the next card wave (book-based cards)	2027-03-01
+source	paper:transaction-concept	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01

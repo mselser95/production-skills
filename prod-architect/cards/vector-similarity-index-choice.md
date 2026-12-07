@@ -1,34 +1,34 @@
 ---
 id: vector-similarity-index-choice
-cite: ddia2:ch04
-edition: 2e
+cite: paper:designing-access-methods
 evidence: anecdotal
 thresholds: derived
-decision: whether nearest-neighbour search over embeddings uses an exact scan, an approximate index inside the main database, or a separate service
-tools: db-postgres
+decision: whether nearest-neighbour search over embeddings uses an exact scan, an approximate index (graph, partition or quantised) and how much memory it may take
+tools:
 related: search-index-vs-database, index-and-access-path-choice, cache-sizing-and-admission
 ---
 ## When
-Preconditions: You know the vector count, the dimension, the recall target (share of true neighbours returned) and the filter predicates combined with the search. [own: intake checklist, a judgement call of this card]
-Scale: Exact scan is acceptable under about 100000 vectors of 768 dimensions at 50 ms; above 1 million, an approximate index is needed. [own: planning figures, hardware dependent, a judgement call of this card]
+Preconditions: You know the vector count n, the dimension d, the recall target (share of true neighbours returned), the filter predicates combined with the search, and the update rate of the vectors. [own: n and d fix memory and scan cost, recall and updates fix the index family]
+Scale: An exact scan reads n x d x 4 bytes (single precision) at memory bandwidth B: 100000 vectors of 768 dimensions is 307 MB, about 30 ms at 10 GB/s on one core, and cost grows linearly in n. [own: arithmetic, B is an assumed figure to replace with a measurement]
 ## Choose
-- Start with an exact scan in the main database; it gives 100% recall and no index to maintain. [own: simplest first, a judgement call of this card] [tools: db-postgres]
-- Between 100000 and about 10 million vectors, add a graph-based approximate index in the same store, tuned for a recall of 95% at your latency budget. [own: planning band, a judgement call of this card] [tools: db-postgres]
-- Compute memory: vectors times dimension times 4 bytes, plus 30 to 100% for the graph; keep it in RAM, as disk-resident graphs raise latency by 5 to 20 times. [own: arithmetic plus planning range, a judgement call of this card]
-- Evaluate recall against an exact scan on a held-out sample before launch and after each parameter change. [own: recall validation, a judgement call of this card]
-- Filtered search: filter first when the filter keeps under 5% of rows, search first otherwise. [own: planning threshold, a judgement call of this card]
-- Move to a separate service above about 50 million vectors or when index builds block writes for over 10 minutes. [own: split triggers, a judgement call of this card]
+- Start with an exact scan: full recall, no index, no build. Leave it when n x d x 4 / B exceeds your latency budget, adding cores first since scans parallelise. [own: the trigger follows from the scan formula]
+- Memory per vector at d = 768, single precision is 3072 bytes. A graph index with M links per node adds about 2 x M x 4 bytes (M = 16: about 128 bytes, 4%; M = 32: about 256 bytes, 8%); the near-doubling seen in practice comes from implementations that copy the vectors into the index while the table keeps its own copy. [own: arithmetic on layer-zero link counts, check your implementation for duplicate storage]
+- Partition (inverted-file) indexes keep vectors plus one centroid table; they cost little memory, build fast, and trade recall for the number of partitions probed per query: raise the probe count until recall on your validation set meets the target. [own: recall rises with probes and so does latency]
+- Quantisation shrinks the vectors: 8-bit scalar codes are 4 times smaller (768 bytes), product quantisation with m one-byte codes needs m bytes per vector (96 bytes is 32 times smaller), binary codes need d / 8 bytes (96 bytes); each loses recall, usually recovered by re-ranking a short candidate list with the full vectors. [own: byte arithmetic, recall loss must be measured on your data]
+- When the vectors do not fit in memory, keep compressed codes in memory and full vectors on SSD, accepting more latency per query. [own: capacity forces a disk tier]
+- Filtered search: if a filter keeps fraction s of rows and s x n x d x 4 / B fits the budget, filter first and scan exactly; otherwise search with an enlarged candidate list and post-filter, because a restrictive filter applied after a graph search can return fewer than k results. [own: the cost formula chooses the order]
+- Evaluate recall against an exact scan on a held-out sample before launch and after each parameter or data-volume change. [own: recall is invisible to latency monitoring]
 ## Avoid
-- Judging an index by latency alone without recall. [own: silent quality loss, a judgement call of this card]
-- Rebuilding the index in place on the serving node. [own: availability, a judgement call of this card]
-- Mixing embeddings from different models in one index. [own: incomparable spaces, a judgement call of this card]
+- Judging an index by latency alone without recall. [own: a fast index can silently return the wrong neighbours]
+- Rebuilding the index in place on the serving node. [own: the build competes with serving for memory and CPU]
+- Mixing embeddings from different models in one index. [own: distances between different embedding spaces carry no meaning]
 ## Trade-offs
-Approximate indexes trade recall for speed and cost memory and build time. A second service adds a sync pipeline and consistency lag. Reverse when recall drops below target after growth or when the sync lag exceeds the freshness budget.
+Every approximate index trades among recall, query time and memory (and update cost), the same three-way tension as other access methods; you buy two by paying the third. A separate service adds a sync pipeline and consistency lag; move there when the index memory exceeds one node or builds block writes beyond your maintenance window. Reverse to exact scan when n falls or the budget loosens.
 ## Failure modes
 - Recall drifts as data grows. Detect with a nightly recall probe against exact search.
-- Memory pressure evicts the index. Detect with page-fault rate and p99 jump.
+- Memory pressure evicts index pages. Detect with page-fault rate and a p99 jump.
 - Embedding model change leaves stale vectors. Detect with model version per row and a count of mismatches.
 ## Alternatives
-- Exact scan with an extension in db-postgres.
+- Exact scan in plain SQL over arrays in db-postgres: workable only at the small end of the scale line; the module installs no vector extension (only statement statistics), so approximate indexes are no module yet.
 - Keyword search for term queries, see search-index-vs-database; none in tree as a module.
 - Separate vector service: none in tree.

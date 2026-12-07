@@ -8,27 +8,27 @@ tools: db-postgres, infra-kubernetes
 related: derived-data-and-reprocessing, stream-processing-semantics, columnar-storage-layout, idempotency-and-retries
 ---
 ## When
-Preconditions: Input is bounded (a partition of a day or an hour), the result is allowed to be late by minutes to hours, and you know input volume in GB and the deadline. [own: bounded-input precondition, a judgement call of this card]
-Scale: Under about 100 GB per run a single large machine with a columnar engine beats a cluster; above 1 TB per run or when many independent partitions run in parallel, a cluster pays. [own: planning thresholds, see scalability-but-cost reasoning]
+Preconditions: Input is bounded (a partition such as one day), the result may be late by minutes to hours, and you know input size in GB and the deadline. [own: bounded input and a tolerated delay are what make a batch design valid]
+Scale: One machine scans size / (cores x per-core scan rate): 100 GB at 2 GB/s of aggregate scan throughput takes 50 s, so a cluster only pays when that time exceeds your deadline or the input outgrows one node's disk and memory. [own: arithmetic, the throughput is an assumed figure to measure]
 ## Choose
-- First measure a single-node implementation; a cluster must beat it by more than the coordination cost. [cite: paper:scalability-but-cost]
-- Make every job a pure function of its input partitions, writing to a new output location, then atomically publish by swapping a pointer. [own: rerun safety, a judgement call of this card] [tools: db-postgres]
-- Partition input by event date; process each date independently so a failure reruns one partition. [own: unit of rerun, a judgement call of this card]
-- Make outputs idempotent: rerunning the same input overwrites the same output and never appends. [own: idempotent output rule, a judgement call of this card]
-- Run on elastic compute and cap parallel tasks to avoid starving serving systems. [own: isolation rule, a judgement call of this card] [tools: infra-kubernetes]
-- Keep raw input immutable and retained for at least the longest backfill window (for example 90 days). [own: retention figure, a judgement call of this card]
-- Join large inputs by partitioning both sides on the join key; broadcast a side only under about 100 MB. [own: join strategy threshold, a judgement call of this card]
+- Measure a single-node implementation first; a cluster must beat it by more than its coordination cost. [cite: paper:scalability-but-cost]
+- Make each job a pure function of its input partitions that writes to a new output location, then publishes by atomically swapping a pointer. [own: readers never see a half-written result] [tools: db-postgres]
+- Partition input by event date and process each date independently, so a failure reruns one partition. [own: the partition is the unit of rerun]
+- Make outputs idempotent: rerunning the same input overwrites the same output and never appends. [own: duplicates after a retry are then impossible]
+- Run on elastic compute with a cap on parallel tasks so batch cannot starve serving systems. [own: shared capacity needs an explicit limit]
+- Keep raw input immutable and retained at least as long as the longest backfill you may need. [own: a rebuild is impossible if the input has expired]
+- Join large inputs by partitioning both sides on the join key; broadcast one side only when it fits in each task's memory with room to spare. [own: broadcast copies the small side to every task]
 ## Avoid
-- Jobs that write directly into serving tables in place. [own: partial results visible, a judgement call of this card]
-- Skew-blind partitioning on a key where one value has over 5% of the rows. [own: straggler, a judgement call of this card]
-- Scheduling by clock time without checking that inputs have arrived. [own: late data, a judgement call of this card]
+- Jobs that write into serving tables in place. [own: readers would see partial results mid-run]
+- Partitioning on a key where one value holds a share s of the rows: that task does s of the work, capping speedup at 1/s. [own: Amdahl-style bound on the largest task]
+- Scheduling by clock time without checking that inputs have arrived. [own: late input yields a silently incomplete output]
 ## Trade-offs
-Batch buys simplicity, reprocessing and cheap throughput; costs latency. Reverse to streaming when the freshness requirement drops under the batch interval and cannot be met by running batch more often.
+Batch buys simplicity, easy reprocessing and cheap throughput, and costs latency. Reverse to streaming when the freshness requirement is shorter than the batch interval and running batch more often cannot meet it.
 ## Failure modes
-- Straggler task dominates runtime. Detect with max task time over median above 5.
-- Partial output published. Detect with output row count against input count check before the pointer swap.
-- Late data missed. Detect with arrival lag per partition and a daily completeness check.
+- A straggler dominates runtime. Detect with maximum task time over median task time.
+- Partial output published. Detect with an output-versus-input row count check before the pointer swap.
+- Late data missed. Detect with arrival lag per partition and a completeness check per run.
 ## Alternatives
 - SQL transformations in a relational store, built with db-postgres.
-- Containerised job runner, built with infra-kubernetes.
+- Containerised job runner, built with infra-kubernetes (the module ships a service deployment, no job or schedule objects: no module yet).
 - Distributed dataflow engine: none in tree.

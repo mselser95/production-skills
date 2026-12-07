@@ -9,25 +9,25 @@ tools: db-postgres, broker-kafka
 related: change-data-capture, replicated-state-machine-scope, derived-data-and-reprocessing, idempotency-and-retries
 ---
 ## When
-Preconditions: A business need exists to answer "what happened and in what order" (audit, replay, temporal queries), and the team can write versioned event schemas and rebuild projections. [own: need-first precondition, a judgement call of this card]
-Scale: Worth it when history matters on more than 20% of queries or regulation needs a full trail; aggregates with over 10000 events per stream need snapshots. [own: planning figures, a judgement call of this card]
+Preconditions: A business need exists to answer what happened and in what order (audit, replay, temporal queries), and the team can version event schemas and rebuild projections. [own: the need justifies the permanent cost of schema versioning]
+Scale: Loading an aggregate costs events x apply time, so with apply time a (microseconds) and a load budget b (ms), snapshot every N = b x 1000 / a events; for example a 50 microsecond apply and a 20 ms budget gives N = 400. [own: load time equals events times apply time, solved for N]
 ## Choose
-- Keep current-state rows plus an append-only history table first; adopt full event sourcing only when replay becomes a product need. [own: cheaper first step, a judgement call of this card] [tools: db-postgres]
-- If sourcing, the event log is the single write path: one transaction appends events with an expected stream version, which gives optimistic concurrency. [own: version check design, a judgement call of this card] [tools: db-postgres]
-- Events are facts in the past tense with a schema version; changes are additive or via upcasting on read. [own: evolution rule, a judgement call of this card]
-- Build read models (projections) as separate, disposable tables, rebuilt from the log at a measured rate; plan for a rebuild under 4 hours. [own: rebuild budget figure, a judgement call of this card] [tools: db-postgres]
-- Publish events through a log broker via outbox, never by dual write. [cite: paper:all-aboard-databus] [tools: broker-kafka]
-- Snapshot every N events (N near 500 to 1000) so loading an aggregate stays under 50 ms. [own: planning figures, a judgement call of this card]
+- Start with current-state rows plus an append-only history table; adopt full event sourcing only when replay becomes a product need. [own: the history table gives audit at a fraction of the cost] [tools: db-postgres]
+- When sourcing, make the event log the single write path: one transaction appends events with an expected stream version, which gives optimistic concurrency. [own: a version check rejects a write based on a stale read] [tools: db-postgres]
+- Write events as past-tense facts with a schema version; evolve them additively or by upcasting on read. [own: old events are never rewritten, so readers must cope with old shapes]
+- Build read models as separate disposable tables; budget a rebuild time of events / replay rate, and measure the replay rate on production-sized data. [own: rebuild time is the cost of a projection bug] [tools: db-postgres]
+- Publish events through a log broker via an outbox written in the same transaction, never by dual write. [cite: paper:queues-databases] [tools: broker-kafka]
+- Snapshot every N events with N from the Scale-line formula, and recompute N when apply time changes. [own: keeps load time within the stated budget]
 ## Avoid
-- Editing past events; correct with a compensating event. [own: immutability rule, a judgement call of this card]
-- Using the event store as a generic queue for unrelated consumers without schemas. [own: coupling, a judgement call of this card]
-- Separating command and query models for a CRUD screen. [own: unneeded complexity, a judgement call of this card]
+- Editing past events; correct with a compensating event. [own: edits break replay determinism and audit]
+- Using the event store as a generic queue for unrelated consumers without schemas. [own: couples every consumer to the producer's internals]
+- Splitting command and query models for a plain CRUD screen. [own: adds lag and code with no read benefit]
 ## Trade-offs
-Buys audit, replay and independent read models; costs eventual consistency between write and read sides, schema versioning for the life of the data, and harder deletion. Reverse when more than half of the events are never read for history and rebuilds take longer than the budget.
+Buys audit, replay and independent read models; costs eventual consistency between write and read sides, schema versioning for the life of the data, and harder deletion (see audit-trail-privacy-and-erasure). Reverse when events are almost never read for history and rebuild time exceeds your recovery objective.
 ## Failure modes
-- Projection lag makes users see stale pages. Detect with projection offset behind log head, alert over 5 s.
-- Poison event stops a projector. Detect with a stuck offset and an error counter on one event id.
-- Schema drift breaks replay. Detect with a replay test of the full log in CI against the current code.
+- Projection lag shows stale pages. Detect with projection offset behind log head, alerting at your staleness budget.
+- A poison event stops a projector. Detect with a stuck offset and an error counter on one event id.
+- Schema drift breaks replay. Detect with a CI job replaying the full log against current code.
 ## Alternatives
 - Current-state tables with history trigger, built with db-postgres.
 - Log broker as the transport, built with broker-kafka.

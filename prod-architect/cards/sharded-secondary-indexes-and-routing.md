@@ -4,30 +4,30 @@ cite: paper:cassandra
 evidence: moderate
 thresholds: derived
 decision: how queries on non-key attributes are served in a partitioned store, and how requests find their shard
-tools: db-postgres, db-mongo, cache-redis
+tools: db-postgres
 related: partitioning-and-rebalancing, index-and-access-path-choice, load-balancing-strategy, hot-key-and-skew-mitigation
 ---
 ## When
-Preconditions: Data is partitioned by a primary key and queries exist on at least one other attribute; you know their frequency and how many partitions exist. [own: intake, a judgement call of this card]
-Scale: A query that fans out to all partitions costs N calls, with tail latency set by the slowest of N; keep fan-out under about 10 partitions for interactive paths. [own: planning threshold, a judgement call of this card]
+Preconditions: Data is partitioned by a primary key, queries exist on another attribute, and you know their rate and the partition count N. [own: N and the query rate set the cost of scattering]
+Scale: A scatter query waits for the slowest of N shards: if each is slow with probability p, the chance at least one is slow is 1 - (1-p)^N, so p = 1% and N = 10 gives about 9.6%, N = 100 gives about 63%. [own: probability arithmetic that assumes shards are independent]
 ## Choose
-- Local indexes (each partition indexes its own data): cheap writes, reads must scatter to all partitions. Use for rare or batch queries. [own: tradeoff rule, a judgement call of this card] [tools: db-mongo]
-- Global indexes (partitioned by the indexed value): single-partition reads, writes touch a second partition, so update asynchronously and accept lag. [own: tradeoff rule, a judgement call of this card]
-- Maintain a lookup table (value to primary key) in a separate keyspace for hot secondary lookups, written in the same transaction if one node holds both. [own: manual global index, a judgement call of this card] [tools: db-postgres]
-- Choose the partition key so that the most frequent query is single-partition; denormalise a copy per access path if needed. [own: query-first key design, a judgement call of this card] [tools: db-postgres]
-- Routing: clients ask a routing tier or hold a cached shard map, refreshed on a version mismatch error. [own: routing design, a judgement call of this card] [tools: cache-redis]
-- Use consistent hashing or a fixed number of virtual shards (at least 10 per node) so a node change moves only 1 over N of keys. [cite: paper:consistent-hashing-random-trees]
+- Local indexes (each partition indexes its own rows): cheap writes, but reads must scatter to all N partitions. Use for rare or batch queries. [own: the write cost stays on one shard] [tools: db-mongo]
+- Global indexes (partitioned by the indexed value): reads touch one partition and writes touch a second one. Update them asynchronously and accept lag, or transactionally (several distributed SQL stores do) and pay an atomic commit across two partitions on every write (see distributed-commit-protocols). [own: the cost moves from reads to writes either as lag or as commit latency]
+- Keep a lookup table (value to primary key) in its own keyspace for hot secondary lookups, written in one transaction when a single node holds both. [own: a hand-built global index kept in a table] [tools: db-postgres]
+- Choose the partition key so the most frequent query is single-partition, and keep a denormalised copy per access path if needed. [own: the key is chosen from the dominant query] [tools: db-postgres]
+- Route through a routing tier or a cached shard map refreshed when a shard answers with a version mismatch. [own: a mismatch error is a free signal that the map is stale]
+- Use consistent hashing or a fixed pool of virtual shards: adding the Nth node then moves about 1/N of keys, and many virtual shards per node make the moved unit small. [cite: paper:consistent-hashing-random-trees]
 ## Avoid
-- Scatter queries on the user-facing hot path. [own: tail latency, a judgement call of this card]
-- Synchronous cross-partition index updates in one request. [own: availability, a judgement call of this card]
-- A static shard map hard coded in clients. [own: rolling change, a judgement call of this card]
+- Scatter queries on the user-facing hot path. [own: tail latency per the Scale-line formula]
+- Synchronous cross-partition index updates inside one request. [own: couples availability of two shards]
+- A shard map hard coded in clients. [own: every rebalance would need a client release]
 ## Trade-offs
-Local indexes shift cost to reads, global indexes to writes and lag. Reverse a global index when index lag exceeds user staleness tolerance.
+Local indexes shift cost to reads, global ones to writes and lag. Reverse a global index when its lag exceeds the staleness users accept; reverse a local one when scatter p99 misses the budget.
 ## Failure modes
 - Index lags behind data. Detect with a count of rows missing from the index in a sampled check.
-- Stale routing sends writes to the wrong shard. Detect with misroute error counter.
-- Scatter query tail latency. Detect with p99 fan-out time against p50.
+- Stale routing sends writes to the wrong shard. Detect with a misroute error counter.
+- Scatter tail latency. Detect with p99 of fan-out time against p50.
 ## Alternatives
 - Single node with ordinary secondary indexes, built with db-postgres.
-- Sharded document store, built with db-mongo.
 - Cached lookup keyed by attribute, built with cache-redis.
+- Sharded stores with native secondary indexes: none in tree (the document-store module runs one replica set).

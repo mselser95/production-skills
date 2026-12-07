@@ -8,24 +8,24 @@ tools: cache-redis, db-postgres
 related: partitioning-and-rebalancing, cache-aside-and-invalidation, load-balancing-strategy, rate-limiting-and-admission-control
 ---
 ## When
-Preconditions: You have per-partition request and byte counters and can name the top 10 keys by traffic. [own: observability precondition, a judgement call of this card]
-Scale: Act when one partition carries more than 3 times the median partition load, or one key exceeds 5% of the whole workload. [own: planning thresholds, a judgement call of this card]
+Preconditions: You have per-partition request and byte counters and can name the top keys by traffic. [own: skew cannot be treated without seeing it]
+Scale: A key is hot when its rate r exceeds one partition's capacity c at your target utilisation u, that is r > u x c; then the partition cannot serve it however many nodes you add. [own: definition from capacity, c and u measured by you]
 ## Choose
-- Read hot keys: cache with a short time to live and request coalescing so one miss triggers one load. [own: protect origin, a judgement call of this card] [tools: cache-redis]
-- Write hot keys: split the key into N sub-keys (suffix 0 to N-1) and combine on read; pick N near 10 times the overload factor. [own: key splitting heuristic, a judgement call of this card] [tools: db-postgres]
-- Counters: buffer increments in memory and flush each second. [own: batching rule, a judgement call of this card] [tools: cache-redis]
-- Isolate known heavy tenants onto their own partitions. [own: isolation rule, a judgement call of this card]
-- Shed or rate limit the heaviest callers before the hot partition saturates. [own: admission rule, a judgement call of this card]
-- Rebalance by splitting the hot range when load is range skewed; hashing alone does not fix a single hot key. [cite: paper:dynamo]
+- Hot reads: cache with a short time to live and request coalescing so one miss triggers one origin load. [own: cuts origin load to one request per expiry] [tools: cache-redis]
+- Hot writes: split the key into N sub-keys with N = ceil(r / (u x c)) and combine on read; reads then cost N lookups. [own: N sub-keys share r evenly if the suffix is random] [tools: db-postgres]
+- Counters: buffer increments in memory and flush on an interval; the loss window on a crash equals that interval. [own: batching trades loss window for write rate] [tools: cache-redis]
+- Isolate known heavy tenants on their own partitions. [own: bounds their effect on others]
+- Rate limit or shed the heaviest callers before the hot partition saturates. [own: admission control protects shared capacity]
+- If load is range skewed, split the hot range; stores that partition by key range do this by splitting a tablet on size or load, while hashing alone does not help a single hot key. [cite: paper:bigtable]
 ## Avoid
-- Adding nodes for a single hot key. [own: wrong lever, a judgement call of this card]
-- Sequential keys (timestamps) as a range partition key for writes. [own: tail hotspot, a judgement call of this card]
+- Adding nodes to relieve one hot key. [own: the key still maps to one partition]
+- Sequential keys such as timestamps as the range-partition key for writes. [own: all new writes land on the last range]
 ## Trade-offs
-Splitting a key costs read fan-out of N; caching costs staleness. Reverse key splitting when the key cools below the threshold for a week.
+Splitting a key costs N reads; caching costs staleness up to the time to live. Undo a split when the key's rate falls below u x c again, since the read fan-out is then pure cost.
 ## Failure modes
-- One partition saturates while others idle. Detect with per-partition CPU and request spread ratio.
-- Cache stampede on expiry. Detect with origin request spikes aligned to the time to live.
-- Split keys drift out of sync. Detect with periodic reconciliation of the sum.
+- One partition saturates while others idle. Detect with the ratio of the busiest partition's load to the median.
+- Cache stampede at expiry. Detect with origin request spikes aligned to the time to live.
+- Split keys drift apart. Detect with periodic reconciliation of the sum.
 ## Alternatives
 - Cache layer, built with cache-redis.
 - Database with partitioned tables, built with db-postgres.

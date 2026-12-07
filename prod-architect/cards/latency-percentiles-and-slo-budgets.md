@@ -4,32 +4,33 @@ cite: ddia2:ch02
 edition: 2e
 evidence: moderate
 thresholds: derived
-decision: which latency statistic a service promises, how it is measured and aggregated, and how much error budget the promise leaves
-tools: infra-kubernetes
+decision: which latency number a service puts in its promise and its alerts, where that number is measured, and when to change it
+tools: db-postgres
 related: tail-latency-and-fanout, rate-limiting-and-admission-control, observability-from-day-one, backpressure-and-overload
 ---
 ## When
-Preconditions: Requests are timed at the server and at the caller, you can export a histogram per route, and a written promise exists per user-facing route (percentile, threshold, window). [own: the three artifacts are our intake checklist]
-Scale: Percentile promises mean little under 100 requests per window; above 1000 requests per minute per route the p99 is stable enough to alert on. [own: sample-size rule of thumb from planning experience]
+Preconditions: Each user-facing route has a written promise (percentile, threshold, window), a latency histogram, and a measurement point whose clock starts before any queue. [own: an alert is computed from exactly these three artifacts]
+Scale: A percentile q needs about 1/(1-q) samples per window before one sample lies above it; for a stable estimate use 10 times that. So p99 needs 1000 samples per window and p99.9 needs 10000. [own: order-statistics arithmetic, the factor 10 is a stability margin]
 ## Choose
-- Promise the median and one tail percentile per route (p50 and p99), because the mean hides the slow users and p99.9 needs far more samples than most windows hold. [own: choice of statistics is a design heuristic]
-- Record latency in fixed-bucket histograms and aggregate by summing buckets across instances; never average per-instance percentiles. [own: percentiles do not compose by averaging] [tools: infra-kubernetes]
-- Define the objective as a fraction of good requests in a rolling window, for example 99% under 300 ms over 28 days, so the budget (1% of requests) is a number to spend. [own: example figures, tune per route]
-- Measure at the caller as well as the server: queueing before the handler is invisible to server timers. [cite: paper:tail-scale]
-- Burn-rate alerts: page when the budget is consumed at 14 times the sustainable rate over 1 hour, ticket at 3 times over 1 day. [own: burn-rate pair is a common planning figure, adjust to window]
-- Load tests must be open loop (arrival rate fixed), otherwise slow responses slow the generator and the tail disappears. [own: coordinated omission avoidance, a judgement call of this card]
+- Choose the statistic from traffic: with N requests per window use the highest percentile q for which N is at least 10 / (1-q); below that, alert on a lower percentile or a longer window. [own: derived from the sample rule in the Scale line]
+- Choose the measurement point by comparing two numbers: p99 at the caller minus p99 at the server is the queueing and network share; if it exceeds your threshold margin, the server-side number alone would pass while users fail. [cite: paper:tail-scale]
+- Choose the aggregation: sum fixed-bucket histograms across instances and compute the percentile from the sum; place bucket edges so the objective's threshold sits on an edge. [own: a percentile of a union is not a function of the parts' percentiles]
+- Choose the objective form: a fraction of good requests, such as 99% under 300 ms over 28 days, makes the budget (1%) a countable quantity. [own: the budget equals one minus the objective]
+- Choose alert pairs by the budget fraction they spend: burn rate b over window w spends b x w / (30 days) of a 30-day budget, so 14.4 over 1 hour spends 2% and 6 over 6 hours spends 5%; page on both, with the long window as a guard against flapping. [own: arithmetic, 720 hours in 30 days]
+- Choose the load-test shape by one question: does the real arrival rate depend on response time? If not, drive an open arrival rate; a closed loop slows its own arrivals and under-reports the tail. [own: feedback in the generator hides queueing delay]
+- Read database-side latency from the engine's own per-statement statistics to split a slow request into query time and the rest. [own: attribution needs the lower layer's numbers] [tools: db-postgres]
 ## Avoid
-- Alerting on the mean or on the p99 of a one-minute window with under 100 samples. [own: unstable statistic, a judgement call of this card]
-- Averaging percentiles across hosts or across time. [own: mathematically meaningless, a judgement call of this card]
-- One objective for all routes: a 50 ms read and a 5 s export need separate promises. [own: heterogeneity of routes, a judgement call of this card]
+- Alerting on a percentile whose window holds fewer samples than the Choose rule allows. [own: the estimate is noise below that count]
+- Averaging percentiles across hosts or windows. [own: shown wrong by two hosts with different traffic]
+- One objective for every route: a 50 ms read and a multi-second export have different achievable tails. [own: the distributions differ in shape and scale]
 ## Trade-offs
-A stricter percentile costs capacity: holding p99 means headroom that keeps utilisation under roughly 60 to 70% of the saturation point. [own: queueing headroom planning figure, a judgement call of this card] Looser objectives free budget for releases but let slow users go unnoticed.
-Reverse the choice of percentile when traffic per route drops below the sample rule above, or when a downstream fan-out of N calls makes the user-visible tail worse than p99 (see tail-latency-and-fanout).
+A stricter percentile costs capacity: waiting time grows like utilisation / (1 - utilisation), so find the utilisation at which your p99 doubles in a load test and stay below it. A looser objective frees budget for releases but lets the slowest 1 in 100 users go unseen.
+Reverse the percentile when route traffic drops below the sample rule, or when a request fans out to N backends: the chance of avoiding every backend's slowest fraction p is (1-p)^N, so with N = 100 and p = 1% about 63% of requests meet at least one slow call (see tail-latency-and-fanout).
 ## Failure modes
-- Dashboards show a healthy mean while users complain. Detect by comparing p99 with p50: a ratio above 10 means a tail problem.
-- Budget burned silently by retries. Detect with request count per user action rising while goodput stays flat.
-- Histogram buckets too coarse around the threshold. Detect when more than 30% of samples fall in the bucket holding the objective.
+- Healthy mean, unhappy users. Detect with the p99 / p50 ratio against its own baseline times 3.
+- Budget burned silently by retries. Detect with requests per user action rising while goodput stays flat.
+- Histogram edges too coarse near the threshold. Detect when a large share of samples sits in the single bucket holding the objective.
 ## Alternatives
-- Cluster-level metrics and probes, built with infra-kubernetes.
-- Synthetic probes from outside only, none in tree as a module; blind to real traffic mix.
+- Database-side latency from per-statement statistics, built with db-postgres.
+- Synthetic probes from outside only, none in tree; blind to real traffic mix.
 - Tracing-based latency attribution, none in tree.

@@ -3,31 +3,29 @@ id: serializable-implementation-choice
 cite: paper:end-of-an-architectural-era
 evidence: moderate
 thresholds: derived
-decision: how serializable isolation is obtained: two-phase locking, snapshot isolation with conflict detection, or single-threaded serial execution
+decision: which mechanism delivers serializable behaviour for a given workload: serial execution, snapshot isolation with dependency tracking, two-phase locking or optimistic validation
 tools: db-postgres, db-mysql
 related: isolation-level-choice, cross-service-transactions, idempotency-and-retries, consistency-model-choice
 ---
 ## When
-Preconditions: You have named the invariant that needs serializability (no double spend, unique booking, balance floor) and measured transaction length in milliseconds and the conflict rate on the hot rows. [own: invariant-first precondition, a judgement call of this card]
-Scale: Serial execution suits transactions under 1 ms working on in-memory data; snapshot-based detection suits mixed workloads where conflicts hit under about 5% of transactions. [own: planning thresholds, a judgement call of this card]
+Preconditions: isolation-level-choice has already decided that serializable is needed; you now choose the mechanism from the measured transaction duration, rows touched and conflict rate on the hot rows. [own: this card starts where the level decision ends]
+Scale: With abort probability a per attempt, expected attempts per commit are 1/(1-a) and a cap of k attempts fails with probability a^k: a = 5% and k = 3 fails 0.0125% of transactions at 1.05 attempts per commit. [own: geometric-series arithmetic that assumes independent attempts]
 ## Choose
-- Serial execution on one thread per partition when transactions are short, data fits in memory, and no transaction spans partitions; throughput is bounded by one core per partition. [cite: paper:end-of-an-architectural-era]
-- Snapshot isolation plus detection of dangerous read-write patterns (aborts one transaction of a conflicting pair), so readers never block writers. [cite: paper:serializable-snapshot-isolation] [tools: db-postgres]
-- Two-phase locking when reads and writes conflict often and long waits are acceptable; expect lower throughput and deadlocks. [cite: paper:making-snapshot-isolation-serializable] [tools: db-mysql]
-- Whatever the engine, wrap serializable transactions in a retry loop with a cap of 3 attempts and jitter. [own: retry cap figure, a judgement call of this card] [tools: db-postgres]
-- Keep serializable transactions under 100 ms and touching few rows to hold the abort rate below 1%. [own: planning figures, a judgement call of this card]
-- Where one invariant needs it, take a row lock or a unique constraint on that row instead of raising the whole database level. [own: narrowest tool first, a judgement call of this card] [tools: db-postgres]
-- Draw the transaction boundary around one invariant and its rows, so atomicity and durability cover exactly the unit the business cares about. [cite: paper:transaction-concept]
+- Serial execution, one thread per partition: when transactions are short, data fits in memory and none spans partitions; throughput is bounded by one core per partition. [cite: paper:end-of-an-architectural-era]
+- Snapshot isolation with dependency tracking: readers never block writers, and a transaction aborts when it sits between two read-write dependencies (one in, one out), a test that also aborts some safe transactions. [cite: paper:serializable-snapshot-isolation] [tools: db-postgres]
+- Two-phase locking: reads take shared and writes exclusive locks held to commit; predictable, but readers block writers and deadlocks need a detector (the other named engine's serializable level adds shared locks to reads). [own: textbook mechanism summarised, no source figure] [tools: db-mysql]
+- Optimistic validation: run without locks, check at commit that nothing read has changed, abort otherwise; it wins when conflicts are rare and loses when the abort probability a makes 1/(1-a) large. [own: the formula in the Scale line decides]
+- Choose by contention shape: low conflict and short transactions favour optimistic or snapshot-based; a few very hot rows favour locking those rows, which matches the reversal rule of isolation-level-choice (try the engine's serializable first, narrow to row locks only if aborts concentrate on few rows). [own: reconciles this card with the neighbouring card]
+- Size the retry cap k from a^k against your error budget; the retry loop itself is described in isolation-level-choice. [own: only the sizing is added here]
 ## Avoid
-- Serializable with no retry handling: aborts reach users as errors. [own: abort is normal, a judgement call of this card]
-- Long transactions that wait on a network call inside. [own: lock and conflict window, a judgement call of this card]
-- Assuming a read committed default protects check-then-act code. [own: common bug, a judgement call of this card]
+- A transaction that waits on a network call while open. [own: it extends the conflict window by the call's latency]
+- Choosing a mechanism before measuring the conflict rate. [own: all four are right for some contention shape]
 ## Trade-offs
-Serial execution gives simplicity and speed on one partition, no cross-partition work. Detection gives concurrency and costs aborts and bookkeeping memory. Locking gives predictable behaviour and costs throughput. Reverse to a narrower mechanism when the abort rate exceeds 5% or lock wait exceeds 10% of latency.
+Serial execution gives simplicity and speed on one partition and nothing across partitions; tracking gives concurrency and costs aborts and bookkeeping memory; locking gives predictable waits and costs throughput; optimistic validation gives cheap success and wasted work on failure. Reverse when attempts per commit rise well above 1 or lock waits take a large share of latency.
 ## Failure modes
-- Abort storm under contention. Detect with serialization failure count per second and retry histogram.
-- Deadlocks. Detect with deadlock counter and lock wait p99.
-- Retry amplifies load. Detect with transactions started per committed transaction above 1.3.
+- Abort storm under contention. Detect with serialization failures per second and the retry histogram.
+- Deadlocks. Detect with the deadlock counter and lock wait p99.
+- Retries amplify load. Detect with transactions started per transaction committed (the 1/(1-a) of the formula).
 ## Alternatives
 - Snapshot-based serializable level, built with db-postgres.
 - Locking engine with repeatable read plus explicit locks, built with db-mysql.

@@ -4,31 +4,32 @@ cite: ddia2:ch02
 edition: 2e
 evidence: moderate
 thresholds: derived
-decision: which faults the design must tolerate, with what redundancy, and what availability figure it can honestly promise
-tools: infra-kubernetes, infra-terraform
+decision: where to spend a finite reliability budget (redundancy, rollout safety, degradation paths) given the faults that actually cost you availability
+tools: infra-kubernetes
 related: durability-and-recovery, backpressure-and-overload, deployment-substrate-choice, configuration-and-safe-rollout
 ---
 ## When
-Preconditions: You have a list of dependencies with their own availability, the failure domains (process, host, zone, region) and the recovery time you can demonstrate in a drill. [own: demonstrated recovery, not assumed, a judgement call of this card]
-Scale: A 99.9% promise allows about 43 minutes of downtime per 30 days; 99.99% allows about 4.3 minutes, which only automated recovery meets. [own: arithmetic on a 30-day month]
+Preconditions: You have an incident history of at least a few quarters classified by trigger (deploy, configuration, dependency, capacity, hardware), the minutes lost per class, and a recovery time you have demonstrated in a drill. [own: spending needs measured loss per class]
+Scale: Allowed downtime is (1 - availability) x window: 99.9% over 30 days (43200 minutes) is 43.2 minutes and 99.99% is 4.32 minutes, shorter than most human response times, so only automated recovery can meet it. [own: arithmetic on a 30-day month]
 ## Choose
-- Compute the ceiling: a chain of serial dependencies multiplies their availabilities, so ten dependencies at 99.9% give about 99.0%. [own: arithmetic, independence assumed, a judgement call of this card]
-- Give each failure domain one redundant copy of every stateful and stateless component before adding a second layer of protection elsewhere. [own: redundancy-first ordering, a judgement call of this card] [tools: infra-kubernetes]
-- Spread replicas over at least 3 zones for anything that needs a majority, so one zone loss keeps quorum. [own: majority arithmetic, a judgement call of this card] [tools: infra-terraform]
-- Treat operator and configuration mistakes as the main fault source and make rollback one command. [cite: paper:what-bugs-cause-production-cloud-incidents]
-- Inject faults on purpose in a staging environment quarterly: kill a node, drop a zone, slow a dependency by 10 times. [own: cadence is a planning figure]
-- Degrade rather than fail: name per dependency what the product does without it. [own: graceful degradation rule, a judgement call of this card]
+- Rank classes by minutes lost and fund the largest first; if most minutes come from changes you shipped, rollout safety and one-step rollback beat extra replicas. [cite: paper:what-bugs-cause-production-cloud-incidents]
+- Treat configuration as code with the same review and staged rollout, since configuration faults are common and hit all replicas at once. [cite: paper:empirical-study-configuration-errors]
+- Compute the ceiling from the dependency chain: serial dependencies multiply, so ten at 99.9% give 0.999^10, about 99.0%. [own: product rule, which assumes the failures are independent]
+- Give each stateful and stateless component one redundant copy in a separate failure domain before adding a second layer of any other protection; run replicas with probes and spread rules. [own: placement in separate domains is what breaks correlation] [tools: infra-kubernetes]
+- For a majority-quorum group use 3 zones, so one zone loss leaves 2 of 3; two zones can lose the majority with one zone. [own: a majority of three members is two]
+- Run drills on a cadence the team can keep (node kill, zone removal, a dependency slowed to several times its p99) and record time to recover against the promise. [own: a drill counts only if it recurs and is measured]
+- Write, per dependency, what the product does without it, and test that path. [own: an untested degradation path is an assumption]
 ## Avoid
-- Quoting the vendor's availability figure as your own. [own: dependency chain multiplies, a judgement call of this card]
-- Redundancy that shares a failure domain, such as two replicas on one host or one shared control plane. [own: correlated failure, a judgement call of this card]
-- A recovery procedure nobody has run. [own: untested recovery is an assumption]
+- Quoting a dependency vendor's availability as your own; yours is at most the product of the chain. [own: follows from the product rule in the Choose list]
+- Redundancy that shares a failure domain, such as two replicas on one host or one shared control plane. [own: correlated failure invalidates the product of independent probabilities]
+- A recovery procedure nobody has run. [own: an unrun procedure has unknown duration and unknown defects]
 ## Trade-offs
-Each additional nine roughly multiplies cost by 2 to 3 for the same workload, because it requires another failure domain and automation. [own: rule of thumb, varies widely] Reverse the target when measured incidents show the budget is consumed by deploys rather than hardware: then invest in rollout safety, not replicas.
+Each further nine cuts allowed downtime by 10 times but needs another failure domain or more automation; compare the cost with the money lost per minute of downtime times the minutes saved. Reverse the allocation each quarter from the new incident ranking.
 ## Failure modes
-- Correlated failure: all replicas fail together. Detect by checking that replica placement spreads over zones and watching simultaneous restarts.
-- Failover works on paper only. Detect with drill results: time to recover versus promise, tracked per quarter.
-- Retry storms amplify a partial outage. Detect with request rate to the dependency exceeding client rate by more than 2 times.
+- Correlated failure: all replicas fail together. Detect by checking replica placement over zones and by simultaneous restarts.
+- Failover works on paper only. Detect with drill results: measured time to recover versus the promise.
+- Retry storms amplify a partial outage. Detect with request rate to the dependency over client rate; each retry layer multiplies load by up to its attempt count.
 ## Alternatives
-- Cluster scheduler restarts and spreads pods, built with infra-kubernetes.
-- Provisioned multi-zone infrastructure as code, built with infra-terraform.
+- Cluster scheduler restarts and probes, built with infra-kubernetes (the module's example workload sets probes; zone spread is yours to add).
+- Multi-zone provisioning as code, built with infra-terraform (the module carries no zone logic today).
 - Manual runbooks on fixed hosts, built with infra-ansible.
