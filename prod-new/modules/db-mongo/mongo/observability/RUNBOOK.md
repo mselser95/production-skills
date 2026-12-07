@@ -33,6 +33,20 @@ More than 80 % of the connection limit is used. Look for clients creating a clie
 The WiredTiger cache is above 95 % of its maximum for 15 minutes: evictions are throttling. Check the working set and indexes
 (the explain gate exists to catch COLLSCANs), then raise `storage.wiredTiger.engineConfig.cacheSizeGB` together with the memory limit.
 
+## MongoBackupStale
+`mongo_backup_last_success_timestamp_seconds` is older than 25 hours. Run `docker compose run --rm --no-deps mongo-backup backup <id>` (user
+`backup`, built-in `backup` role) and read its output; the file `backup_last_success.prom` is written only after the dump exited 0. Run the
+restore drill below on a schedule, an untested backup is not a backup. Copy `./backups` off the host.
+
+## MongoBackupMetricAbsent
+The collector has never seen `backup_last_success.prom`: no backup ever ran, or the operator's textfile collector does not read the backup directory.
+
+## Profiler and slow operations
+`mongod.conf` ships `operationProfiling.mode: slowOp` with `slowOpThresholdMs: 100`: operations slower than 100 ms are written to the log
+and to `system.profile` of their database. Reading `system.profile` needs `find` on it; MongoDB documents that action for `dbAdmin` and
+`clusterMonitor`, which the module's `monitor` user holds. UNVERIFIED until `make test` (mongo-live.sh) proves it against this image.
+Reads are capped server-side by `defaultMaxTimeMS` (30000 ms, `bootstrap/15-limits.js`); a longer read passes its own `maxTimeMS`.
+
 ## Backup and restore
 The database tools take `--ssl` / `--sslCAFile` (not `--tls`). Logical backup, consistent to the end of the dump on a replica set, small deployments, no point-in-time recovery:
 

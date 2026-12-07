@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # mongo-live.sh - NOT in the hermetic selftest. Brings the module up for real (single-node replica
 # set, keyFile, TLS, SCRAM), then proves: mongod options, least-privilege roles (allowed AND
-# denied), validator rejects bad documents, the explain gate passes on the workload AND fails on
+# denied), default read limit and profiler options, backup.sh + restore, validator rejects bad documents, the explain gate passes on the workload AND fails on
 # a COLLSCAN, TLS/auth are enforced, the exporter exposes every name in required-metrics.txt.
 # Needs docker and the pinned images only. Prints `PASS|FAIL <what>`; exit 1 on any FAIL.
 set -uo pipefail
@@ -40,6 +40,11 @@ want "healthcheck (isWritablePrimary) healthy" healthy "$(docker inspect -f '{{.
 
 o=$(msh root --eval 'const p = db.adminCommand({getCmdLineOpts: 1}).parsed; print([p.security.authorization, p.net.tls.mode, p.security.javascriptEnabled, p.replication.replSetName].join(","))')
 want "mongod options: auth, requireTLS, no JS, rs0" "enabled,requireTLS,false,rs0" "$o"
+o=$(msh root --eval 'const p = db.adminCommand({getCmdLineOpts: 1}).parsed.operationProfiling; print([p.mode, p.slowOpThresholdMs].join(","))')
+want "profiler options: slowOp,100" "slowOp,100" "$o"
+want "defaultMaxTimeMS readOperations is 30000 (bootstrap/15-limits.js)" "30000" "$(msh monitor --eval 'printjson(db.adminCommand({getClusterParameter: "defaultMaxTimeMS"}).clusterParameters[0].readOperations)')"
+# UNVERIFIED claim (README, RUNBOOK): clusterMonitor can find on system.profile. An empty or absent collection is fine; Unauthorized is not.
+want "monitor can read system.profile (no Unauthorized)" "ALLOWED" "$(msh monitor --eval 'try { db.getSiblingDB("app").system.profile.find().limit(1).toArray(); print("ALLOWED") } catch (e) { print("DENIED " + (e.codeName || e.code)) }')"
 want "single-node set has a primary" "true" "$(msh monitor --eval 'print(db.hello().isWritablePrimary)')"
 want "CONTROL: the same hello WITH TLS returns isWritablePrimary" "isWritablePrimary" "$(docker exec -e HOME=/tmp "$C" mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --eval 'printjson(db.hello())' 2>&1)"
 o=$(docker exec -e HOME=/tmp "$C" mongosh --quiet "mongodb://localhost:27017/?serverSelectionTimeoutMS=4000&directConnection=true" --eval 'printjson(db.hello())' 2>&1)
@@ -57,6 +62,7 @@ den "readonly cannot insert" readonly 'db.getSiblingDB("app").items.insertOne({s
 den "app cannot grantRolesToUser" app 'db.getSiblingDB("admin").grantRolesToUser("app", [{role: "root", db: "admin"}])'
 den "app cannot createUser" app 'db.getSiblingDB("admin").createUser({user: "evil", pwd: "x", roles: []})'
 den "monitor cannot read the app db" monitor 'db.getSiblingDB("app").items.findOne()'
+den "backup cannot insert" backup 'db.getSiblingDB("app").items.insertOne({sku: "x", qty: NumberInt(1), createdAt: new Date()})'
 den "migrator cannot dropDatabase" migrator 'db.getSiblingDB("app").dropDatabase()'
 want "migrator CAN createIndex" "ALLOWED" "$(msh migrator --eval 'try { db.getSiblingDB("app").items.createIndex({note: 1}, {name: "tmp_note"}); db.getSiblingDB("app").items.dropIndex("tmp_note"); print("ALLOWED") } catch (e) { print("DENIED " + e.codeName) }')"
 
@@ -98,5 +104,13 @@ if docker exec "$C" sh -c 'command -v mongodump && command -v mongorestore' >/de
   docker exec -e HOME=/tmp -e PW="$RP" "$C" sh -c "mongodump $X -p \"\$PW\" --oplog --archive=/tmp/d.gz --gzip && mongorestore $X -p \"\$PW\" --archive=/tmp/d.gz --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored.items" >"$W/br.log" 2>&1; tail -n 6 "$W/br.log" | cut -c1-200
   want "restore round trip: document count equal" "501,501" "$(msh root --eval 'print(db.getSiblingDB("app").items.countDocuments({}) + "," + db.getSiblingDB("restored").items.countDocuments({}))')"
 else echo "SKIP backup round trip: mongodump/mongorestore not in the image"; fi
+# backup.sh as the least-privilege backup user: archive, freshness metric, restore of that archive into a scratch namespace.
+chmod 0777 "$W/mongo/backups"
+if docker compose -p "$P" -f compose.yml run --rm --no-deps -T mongo-backup backup live1 >"$W/bak.log" 2>&1; then ok "backup.sh backup exits 0"; else bad "backup.sh backup failed: $(tail -n 3 "$W/bak.log" | tr '\n' ' ')"; fi
+want "backup.sh wrote the freshness metric" "mongo_backup_last_success_timestamp_seconds " "$(cat "$W/mongo/backups/backup_last_success.prom" 2>/dev/null)"
+if [ -s "$W/mongo/backups/live1.archive.gz" ]; then
+  docker exec -i -e HOME=/tmp -e PW="$(cat "$S/mongo_root_password")" "$C" sh -c 'exec mongorestore --host localhost --ssl --sslCAFile /run/secrets/mongo_ca --authenticationDatabase admin -u root -p "$PW" --archive --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored2.items' < "$W/mongo/backups/live1.archive.gz" >"$W/br2.log" 2>&1
+  want "restore of the backup.sh archive: document count equal" "501,501" "$(msh root --eval 'print(db.getSiblingDB("app").items.countDocuments({}) + "," + db.getSiblingDB("restored2").items.countDocuments({}))')"
+else bad "backup.sh produced no archive"; fi
 echo "live: $FAILS failure(s)"
 [ "$FAILS" = 0 ]

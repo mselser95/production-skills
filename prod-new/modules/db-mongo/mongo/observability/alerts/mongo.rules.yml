@@ -74,3 +74,23 @@ groups:
           summary: "The WiredTiger cache is above 95 percent of its maximum"
           description: "Cache usage has been above 95 percent for 15m: evictions throttle the workload. TUNABLE."
           runbook: "mongo/observability/RUNBOOK.md#mongocachefull"
+
+      - alert: MongoBackupStale
+        expr: time() - mongo_backup_last_success_timestamp_seconds > 90000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The last successful backup is older than 25 hours"
+          description: "mongo_backup_last_success_timestamp_seconds (written by bootstrap/backup.sh into the textfile collector) is stale."
+          runbook: "mongo/observability/RUNBOOK.md#mongobackupstale"
+
+      - alert: MongoBackupMetricAbsent
+        expr: absent(mongo_backup_last_success_timestamp_seconds)
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "No backup freshness series"
+          description: "The backup metric has been absent for 1h: no backup ever ran or the textfile collector is not scraping the backup directory."
+          runbook: "mongo/observability/RUNBOOK.md#mongobackupmetricabsent"

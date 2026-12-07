@@ -21,6 +21,7 @@ const users = [
   ["readonly", process.env.RO_PW, [{ role: "read", db: APPDB }]],
   ["migrator", process.env.MIG_PW, [{ role: "migratorRole", db: "admin" }]],
   ["monitor", process.env.MON_PW, [{ role: "clusterMonitor", db: "admin" }, { role: "read", db: "local" }]],
+  ["backup", process.env.BAK_PW, [{ role: "backup", db: "admin" }]],
 ];
 for (const [user, pwd, grants] of users) {
   if (admin.getUser(user)) admin.updateUser(user, { pwd, roles: grants });
