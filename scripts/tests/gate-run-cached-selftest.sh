@@ -864,7 +864,7 @@ trap 'echo INT > "$C/got"; exit 0' INT
 trap 'echo TERM > "$C/got"; exit 0' TERM
 exec 3<>"$C/never.fifo"
 echo \$\$ > "$C/started.fifo"
-read -r -u 3 x
+while :; do read -r -t 1 -u 3 x; done   # a bounded read, not one blocking read: a signal that lands after the pid marker but before bash blocks in read(2) is only noted, and a single blocking read would never run its trap
 EOF
   cat > "$C/bin/outer.sh" <<EOF
 #!/usr/bin/env bash
