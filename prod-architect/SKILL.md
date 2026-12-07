@@ -14,7 +14,7 @@ description: >
 
 # prod-architect — from workload numbers to a justified design
 
-Read `references/preamble.md` first, except §1 (this skill runs before prod-spec, so there is no resolved context to consume) and §4 (its output formats are its own, in the outputs reference below).
+Read `references/preamble.md` first, except §1 (this skill runs before prod-spec, so there is no resolved context to consume) and §4 (its output formats are its own, in the outputs reference below); §4b still applies.
 
 This skill is self-contained plus five references, read on demand. Intake questions and the fallback rule, before designing: `references/intake.md`. The per-concern loop and the boring defaults, per concern: `references/decision-loop.md`. Exact output formats, when writing the three files: `references/outputs.md`. Arithmetic, when a number is needed: `references/capacity-math.md`. A full run, when unsure of the shape: `references/example.md`.
 

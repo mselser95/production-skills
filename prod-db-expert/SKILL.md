@@ -15,7 +15,7 @@ description: >
 
 Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant); MongoDB 8.0 (`db-mongo`, 8.0.34). Any other engine: no module or reference; say so, emit a gap row (step 7), answer only from supplied facts.
 
-Read `references/preamble.md` first, except §1 (its input is the evidence of step 1, not a resolved context) and §4 (its output is the findings block of its own step 6).
+Read `references/preamble.md` first, except §1 (its input is the evidence of step 1, not a resolved context) and §4 (its output is the findings block of step 6); §4b still applies.
 
 References (on demand): `references/plan-reading.md` for an unfamiliar node; `references/indexing.md` to design or prune an index;
 `references/query-rewrites.md` when the cause is query shape; `references/statistics-and-planner.md` when estimates are wrong or plans flip;
@@ -44,7 +44,7 @@ Never advise from query text alone; collect or ask for each input, else say `can
 | Input | How to get it |
 |---|---|
 | Query with REAL parameter values | from the application's log or trace, or the asker. The module sets `log_parameter_max_length = 0`, `log_min_error_statement = panic`: the server log (finished, over 250ms) and `pg_stat_activity` carry no values, and a timeout-killed statement is not logged. Never invent: agree representative AND worst-case sets (largest tenant, widest range) with the owner; say which were used |
-| Plan | `EXPLAIN (ANALYZE, BUFFERS, SETTINGS) <query>;` (BUFFERS is automatic with ANALYZE in PG 18). Add `WAL` for writes, `SERIALIZE` for big results. A write: the writing role in `BEGIN; EXPLAIN (ANALYZE) <stmt>; ROLLBACK;` (it really executes; copy when in doubt). If ANALYZE cannot run: plain `EXPLAIN`, the reason, conclusions estimate-only |
+| Plan | `EXPLAIN (ANALYZE, BUFFERS, SETTINGS) <query>;` (BUFFERS is automatic in PG 18). Add `WAL` for writes, `SERIALIZE` for big results. A write: the writing role in `BEGIN; EXPLAIN (ANALYZE) <stmt>; ROLLBACK;` (it really executes; copy when in doubt). If ANALYZE cannot run: plain `EXPLAIN`, the reason, conclusions estimate-only |
 | Definitions, row counts, dead tuples, analyze age | `\d+ schema.table`; `SELECT relname, n_live_tup, n_dead_tup, last_autoanalyze, n_mod_since_analyze FROM pg_stat_user_tables WHERE relname = '<t>';` |
 | Column statistics | `SELECT attname, n_distinct, null_frac, correlation, most_common_vals, most_common_freqs FROM pg_stats WHERE tablename = '<t>';` |
 | Statement workload | `SELECT calls, total_exec_time, mean_exec_time, rows, shared_blks_read, temp_blks_written FROM public.pg_stat_statements WHERE queryid = <id>;` (qualified: app roles use `search_path=app`; only `app_monitor` sees all roles' rows) |
