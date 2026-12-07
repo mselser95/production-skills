@@ -594,7 +594,7 @@ survive("short-dirs", ["/".join([r.choice(["v2", "x86", "api", "v1", "db", "sql"
 survive("dated", ["/".join([str(r.randint(2020, 2026)), "%02d" % r.randint(1, 12), "%02d" % r.randint(1, 28), "%04d" % r.randint(0, 9999)] + [r.choice(["a", "b", "v2", "db", "x86", "api"]) for _ in range(r.randint(1, 6))] + ["report"]) + ".json" for _ in range(N)], "see %s for the finding")
 # realistic deep paths from common SHORT dir names (a few NOT in keepcell's SHORTDIRS), depth 6-14, with and without one 4+-letter word dir:
 # measured 810/810; floor 98 %. Without it a uniform-width dictionary of dir names would read as a chunked secret.
-RN = "usr lib lib64 bin etc var opt src pkg cmd api v1 v2 db sql tx io fs net os ui js css img doc app x86 arm amd64 go rs py rb foo bar baz qa ml".split()
+RN = "usr lib lib64 bin etc var opt src pkg cmd api v1 v2 v1beta1 v2alpha1 db sql tx io fs net os ui js css img doc app x86 arm amd64 go rs py rb foo bar baz qa ml".split()
 real = []
 for word in (0, 1):
     for d in range(6, 15):
@@ -618,6 +618,19 @@ hit = sum(1 for p in real if k.scrub("see %s for the finding" % p) == "see %s fo
 rates.write("survive realistic %d/%d\n" % (hit, len(real)))
 if hit < 0.98 * len(real):
     bad.append("survive-realistic")
+# hex secrets cut by "/" into 2- and 3-char pieces (a `[a-z][0-9]{1,2}` "date piece" clause matched ~23 % of 2-char hex pieces and spared them): 2000 each, floor 99 %
+for hn in (40, 64):
+    for hw in (2, 3):
+        hit = 0
+        for _ in range(2000):
+            t = g(HEXL, hn); c = "/".join(t[i:i + hw] for i in range(0, hn, hw)) + ".json"; hit += (c not in k.scrub("the value %s was seen" % c))
+        rates.write("hex%d-%dpiece redacted %d/2000\n" % (hn, hw, hit))
+        if hit < 1980:
+            bad.append("hex%d-%dpiece" % (hn, hw))
+c = "/".join("%s%d" % (ch, i % 9 + 1) for i, ch in enumerate("abcdefghijkl")) + ".json"
+rates.write("a1/b2 x12 redacted %d/1\n" % (c not in k.scrub("the value %s was seen" % c)))
+if c in k.scrub("the value %s was seen" % c):
+    bad.append("a1b2-x12")
 for w in (4, 5):
     hit = 0
     for _ in range(2000):
@@ -632,7 +645,7 @@ for nm in ("MONKEY_MODE", "TURKEY_ENABLED", "PASSIVE_FLAG", "AUTHOR_NAME", "TOKE
     for v in ("true", "false", "yes", "no", "on", "off", "none", "null", "1", "42", "3.14", "0", "8080"):
         os.environ[nm] = v; s = "flag %s end" % v; lit.append(k.scrub(s) == s); del os.environ[nm]
 for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "password=${DB_PASSWORD}", "token: <your-token>", "password: ********",
-          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "see y24/m07/d15/y24/m08/d16/y24/m09/d17/y25/m01/d03/log.txt ok", "see y09/m12/d01/y10/m01/d02/y11/m02/d03/y12/m03/d04/x.json ok", "password=$(/usr/bin/cat /run/secrets/db)", "password=$(cat /run/secrets/db)", "password=$(vault kv get -field=password secret/app/db)", "password=$(aws ssm get-parameter --name /app/db/password --with-decryption)", "password=$db_pass_file",
+          "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "password=$(/usr/bin/cat /run/secrets/db)", "password=$(cat /run/secrets/db)", "password=$(vault kv get -field=password secret/app/db)", "password=$(aws ssm get-parameter --name /app/db/password --with-decryption)", "password=$db_pass_file",
           "see 2026/12/07/0042/report.json ok", "see src/v2/x86/internal/handlers/user_service.go ok"):
     lit.append(k.scrub(s) == s)
 rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
@@ -666,7 +679,7 @@ kppmut bq 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if False:|' survive-real
 kppmut bs 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if not all(len(seg) == len(core[0]) for seg in core[:-1]):|' chunk3-ragged
 kppmut bt 's|if seg.lower() in DIRWORDS:|if False:|' survive-realistic
 kppmut bv 's|if seg.lower() in DIRWORDS:|if re.fullmatch(r"[a-z]{4,}", seg):|' lb32-4piece
-kppmut bw 's#|x\[0-9\]{2}|\[a-z\]\[0-9\]{1,2}", seg)#|x[0-9]{2}", seg)#' survive-literals
+kppmut bw 's#|x\[0-9\]{2}", seg)#|x[0-9]{2}|[a-z][0-9]{1,2}", seg)#' hex40-2piece
 kppmut bu 's|(_wordy(run) and not _chunked(run))|_wordy(run)|' chunk3-ragged
 kppmut br 's|return sum(_dirlike(seg) for seg in core) \* 2 < len(core) and _looks_random(joined)|return _looks_random(joined)|' survive-realistic
 kppmut bo 's|< len(core) and _looks_random(joined)|< len(core)|' survive-single-letter

@@ -108,7 +108,7 @@ DIRWORDS = frozenset("""
 
 def _segment_ok(seg):
     """A `/` segment a deep path may have: empty (leading slash), 1-4 digits, 1-3 alphanumerics (v2, x86, src), or word-like."""
-    if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}|[a-z]{2,8}[0-9]{1,3}", seg):   # the last: lib64, amd64, arm64, python3
+    if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}|[a-z]{2,8}[0-9]{1,3}|v[0-9]{1,2}(?:alpha|beta)[0-9]{1,2}", seg):   # + a Kubernetes API version (v1beta1): also lib64, amd64, python3; measured 0/300000 random 4-8 char lb32/lc36/hex pieces
         return True
     if seg.lower() in DIRWORDS:   # a common directory / file-stem word (a LIST, not a shape: `[a-z]{4,}` spared 1 % of lowercase base32 secrets cut in 4-char pieces)
         return True
@@ -138,7 +138,7 @@ SHORTDIRS = frozenset("""usr lib bin etc var opt src pkg cmd api db sql tx io fs
 
 
 def _dirlike(seg):
-    return seg.lower() in SHORTDIRS or re.fullmatch(r"v[0-9]{1,2}|x[0-9]{2}|[a-z][0-9]{1,2}", seg) is not None
+    return seg.lower() in SHORTDIRS or re.fullmatch(r"v[0-9]{1,2}|x[0-9]{2}", seg) is not None
 
 
 def _chunked(run):
@@ -147,7 +147,7 @@ def _chunked(run):
     test, so an inserted `042` does not hide the secret) AND fewer than half of the segments are common short directory names (SHORTDIRS, `v2`, `x86`).
     A directory path has varied widths and dictionary names; a pasted credential is cut at one width. Also redacts such a run with NO extension or whose
     own entropy is low (half of its chars are slashes: a 1-char-segment base32 secret reads 2.8 bits/char as a run, 3.6 joined).
-    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names. Content-addressed paths (`aa/bb/cc/<hash>`, `.git/objects/ab/...`) ARE redacted (intended)."""
+    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names. Content-addressed paths (`aa/bb/cc/<hash>`, `.git/objects/ab/...`) ARE redacted (intended). KNOWN COSTS (kept as is): date-like chains `y24/m07/d15/...` are redacted (a `[a-z][0-9]{1,2}` clause spared ~23 % of 2-char hex pieces: dropped); real paths with camelCase or consonant-heavy unlisted names among dictionary dirs (`httpClient`, `grpcgw`) are redacted 19-72 % at depth 6-14 (master 21-79 %, so no worse than master)."""
     if "/" not in run:
         return False
     segs = [seg for seg in run.split("/") if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg)]
