@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """sqlite-behaviour-test.py [GROUP...]: behaviour tests for bootstrap/migrate.py, observability/collect.py and
-gates/explain-check.py (stdlib only). Groups: rebuild drop refuse race collector seed (default: all); `group:key` runs one scenario (race:two race:hook race:retry race:eight seed:hard seed:unseedable seed:plan seed:scanok).
+gates/explain-check.py (stdlib only). Groups: rebuild drop refuse race collector seed (default: all); `group:key` runs one scenario (race:two race:hook race:retry race:eight race:park seed:hard seed:unseedable seed:plan seed:scanok).
 Each case prints `PASS name` or `FAIL name: why`; the last line is `behaviour: N ok, M failed`; exit 1 on any failure."""
 import hashlib, importlib.util, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 
@@ -238,6 +238,23 @@ with tempfile.TemporaryDirectory() as td:
             except sqlite3.OperationalError as e: got = str(e)
             except BaseException as e: got = "unclean: " + repr(e)
             case("retry-does-not-swallow-other-errors", got == "no such table: x", got)
+        if W("race", "park"):
+            # Deterministic witness of "the decision is re-made under the lock": A peeks the EMPTY ledger and is parked (runner park point, before
+            # BEGIN IMMEDIATE); B runs a full migration; A is released and must find the ledger full, apply nothing, exit 0. No scheduling luck involved.
+            d, mdir = mkdir(td); db = d + "/park.db"; rfa, rfb, gate = d + "/ready-a", d + "/ready-b", d + "/release"
+            pa = subprocess.Popen(traced(rfa, db, mdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ, RUNNER_PARK_UNTIL=gate))
+            miss = wait_ready([rfa], [pa])
+            if miss: pa.kill()
+            rb = subprocess.run(traced(rfb, db, mdir), capture_output=True, text=True)
+            held = not miss and pa.poll() is None and not os.path.exists(rfa + ".locked")   # A is still parked: it took no lock while B ran
+            after_b = fingerprint(db) if os.path.exists(db) else ""
+            open(gate, "w").close()
+            oa, ea = pa.communicate()
+            case("park-b-migrates-fully-while-a-is-parked", not miss and held and rb.returncode == 0 and rb.stdout.count("applied ") == 3 and count(db, "schema_migrations") == 3,
+                 "miss=%r held=%s rb=%s %s" % (miss, held, rb.returncode, rb.stderr[-100:]))
+            vers = [v for (v,) in sqlite3.connect(db).execute("SELECT version FROM schema_migrations ORDER BY version")]
+            case("park-late-migrator-exit-0-applies-nothing", pa.returncode == 0 and "applied " not in oa and vers == [1, 2, 3] and fingerprint(db) == after_b,
+                 "rc=%s applied=%r versions=%s unchanged=%s %s" % (pa.returncode, oa[:60], vers, fingerprint(db) == after_b, ea[-150:]))
         if W("race", "eight"):
             allok, once, tb = True, True, ""
             for rnd in range(5):                    # fresh database each round: the open + WAL switch + first BEGIN race
