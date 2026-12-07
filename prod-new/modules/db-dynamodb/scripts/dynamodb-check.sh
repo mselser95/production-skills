@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+# dynamodb-check.sh - hermetic static gate for the db-dynamodb module. bash + python3 standard library only: no docker, no network.
+#   dynamodb-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]     (MODULE_DIR holds module.json and dynamodb/)
+# One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`. --only RULE prints only that rule's findings (the selftest uses it).
+# Every rule reads the real artefact: python is walked as a syntax tree (a comment, a dead constant or a decoy dict cannot satisfy it),
+# JSON is parsed with duplicate keys refused, compose is read with comments stripped. This module is a DESIGN-AND-CONTRACT template: none of
+# these rules claims anything about the DynamoDB service.
+#   HYGIENE       no __pycache__, .pyc, scratch or editor leftover in the tree
+#   FILES         the file set is exactly the expected one (closed world): no stray file, no missing file
+#   MODULE-JSON   (--manifest) module.json declares unit database/database/dynamodb at path dynamodb
+#   IMAGE-PIN     image.lock: amazon/dynamodb-local, tag, index digest, fresh verified_utc; compose image == lock, never latest
+#   COMPOSE       non-root, read_only, cap_drop ALL, no-new-privileges, cpus/mem/pids limits, healthcheck, no published port off loopback,
+#                 no privileged/host network/cap_add, -inMemory and -disableTelemetry, /tmp tmpfs nosuid,nodev,size
+#   TABLE         orders.table.json: PK/SK key schema, exactly one GSI whose attributes are defined, TTL, PITR and deletion protection
+#                 declared true, billing mode with its decision rule (PROVISIONED needs capacity), 400 KB cap, no date/status partition key
+#   ACCESS        patterns.json vs the README table vs the behaviour tests: each pattern's test exists, is tagged with the pattern id and, in the
+#                 syntax tree, makes the REAL call (operation, key condition / condition, IndexName, Limit) with literal arguments;
+#                 a GSI Query sits inside eventually()/expect_error() (never read-your-writes on an index); GSI patterns never ConsistentRead
+#   NO-SCAN       no Scan in any python (a "Scan" string constant, a scan() call, a dynamic operation name) or shell/json file, unless the
+#                 line carries `# offline-job: <reason>`; the README states the rule
+#   EMULATOR-ONLY ddb.py refuses every endpoint host outside ALLOWED_HOSTS before it connects; the dummy credential is not SigV4
+#   IAM           policy JSON: Allow only, no wildcard action or resource, actions within the role's allowlist, Scan only for the offline job
+#                 role, resources exactly the table / index ARN patterns, index ARN only on Query, no Condition block
+#   LIVE          dynamodb-live.sh applies the tables, runs the behaviour tests, hardens its client container; the Makefile drives the gates
+#   README        required sections: access table markers, proven-on-emulator / true-only-in-service / not-provable-here, alarm list, licence
+set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1
+R=$(cd "$(dirname "$0")/.." && pwd)
+ONLY=""; MANIFEST=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --root) [ "$#" -ge 2 ] || { echo "usage: dynamodb-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2 ;;
+    --manifest) MANIFEST=1; shift ;;
+    --only) [ "$#" -ge 2 ] || { echo "usage: dynamodb-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; ONLY=$2; shift 2 ;;
+    *) echo "usage: dynamodb-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2 ;;
+  esac
+done
+export DYNAMODB_CHECK_ONLY=$ONLY DYNAMODB_CHECK_MANIFEST=$MANIFEST
+IFS= read -r -d '' SRC <<'PY'
+import ast, datetime, io, json, os, re, sys, tokenize
+R = sys.argv[1]; M = R + "/dynamodb"
+fails = []
+ONLY = os.environ.get("DYNAMODB_CHECK_ONLY", "")
+def fail(rule, msg): fails.append("FAIL %s: %s" % (rule, msg))
+def rd(p):
+    try: return open(p, encoding="utf-8").read()
+    except OSError: fail("FILES", "unreadable or missing: " + p[len(R) + 1:]); return ""
+def rel(p): return os.path.relpath(p, R)
+def strict_json(path, rule="JSON"):
+    def pairs(kv):
+        d = {}
+        for k, v in kv:
+            if k in d: raise ValueError("duplicate key %r" % k)
+            d[k] = v
+        return d
+    try: return json.loads(rd(path), object_pairs_hook=pairs)
+    except ValueError as e: fail(rule, "%s: %s" % (rel(path), e)); return None
+
+EXPECTED = """module.json
+scripts/dynamodb-check.sh scripts/dynamodb-live.sh scripts/tests/dynamodb-selftest.sh scripts/tests/dynamodb-behaviour-test.py
+scripts/tests/dynamodb-live-mutants.sh
+dynamodb/Makefile dynamodb/README.md dynamodb/.gitignore dynamodb/image.lock dynamodb/compose.yml
+dynamodb/schemas/orders.table.json dynamodb/access/patterns.json
+dynamodb/bootstrap/ddb.py dynamodb/bootstrap/apply_tables.py
+dynamodb/iam/app.policy.json dynamodb/iam/offline-job.policy.json dynamodb/iam/migrator.policy.json""".split()
+have = []
+for dp, dn, fn in os.walk(R):
+    dn[:] = [d for d in dn if d != ".git"]
+    for n in dn + fn:
+        full = os.path.join(dp, n)
+        if n == "__pycache__" or re.search(r"(\.pyc|\.bak|\.orig|\.swp|\.partial|~)$", n):
+            fail("HYGIENE", "%s does not belong in the tree" % rel(full))
+    for n in fn: have.append(rel(os.path.join(dp, n)))
+have = [h for h in have if not h.endswith((".pyc", ".bak", ".orig", ".swp", ".partial", "~")) and "__pycache__" not in h]
+if os.path.isfile(R + "/repo.yaml"):
+    have = [h for h in have if h not in ("repo.yaml",) and not h.startswith(("scripts/repo_units", "Makefile"))]
+manifest_mode = bool(os.environ.get("DYNAMODB_CHECK_MANIFEST"))
+want = [e for e in EXPECTED if manifest_mode or e != "module.json"]
+for e in want:
+    if e not in have: fail("FILES", "missing %s" % e)
+for h in have:
+    if h not in want: fail("FILES", "unexpected file %s (the file set is closed: add it to EXPECTED with its rule)" % h)
+
+if manifest_mode:
+    try:
+        mj = json.loads(rd(R + "/module.json")); u = mj["units"][0]
+        if (mj.get("unit_kind"), u.get("kind"), u.get("language"), u.get("path")) != ("database", "database", "dynamodb", "dynamodb"):
+            fail("MODULE-JSON", "unit must be database/database/dynamodb path dynamodb")
+    except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
+
+def lines_nocomment(text):
+    out = []
+    for l in text.splitlines():
+        if l.lstrip().startswith("#"): continue
+        out.append(re.sub(r"\s+#\s.*$", "", l))
+    return out
+
+# IMAGE-PIN
+lock = {}
+for l in rd(M + "/image.lock").splitlines():
+    if l.strip() and not l.lstrip().startswith("#"):
+        k, _, v = l.partition("=")
+        if k.strip() in lock: fail("IMAGE-PIN", "image.lock repeats %s" % k.strip())
+        lock[k.strip()] = v.strip()
+if lock.get("dynamodb.image") != "amazon/dynamodb-local": fail("IMAGE-PIN", "dynamodb.image must be amazon/dynamodb-local")
+if not re.fullmatch(r"\d+\.\d+\.\d+", lock.get("dynamodb.tag", "")): fail("IMAGE-PIN", "dynamodb.tag must be a version, never latest")
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", lock.get("dynamodb.digest", "")): fail("IMAGE-PIN", "dynamodb.digest must be sha256:<64 hex> (the index digest)")
+try:
+    age = (datetime.date.today() - datetime.date.fromisoformat(lock.get("verified_utc", ""))).days
+    if age > 365: fail("IMAGE-PIN", "verified_utc is %d days old (more than 365)" % age)
+    if age < 0: fail("IMAGE-PIN", "verified_utc is in the future")
+except ValueError: fail("IMAGE-PIN", "verified_utc missing or not YYYY-MM-DD")
+compose_raw = rd(M + "/compose.yml"); cl = lines_nocomment(compose_raw); compose = "\n".join(cl)
+imgs = re.findall(r"^\s*image:\s*(\S+)\s*$", compose, re.M)
+ref = "%s:%s@%s" % (lock.get("dynamodb.image"), lock.get("dynamodb.tag"), lock.get("dynamodb.digest"))
+if not imgs: fail("IMAGE-PIN", "compose.yml has no image")
+for i in imgs:
+    if i != ref: fail("IMAGE-PIN", "compose image %s is not the image.lock pin %s" % (i, ref))
+if re.search(r":latest\b", compose): fail("IMAGE-PIN", "compose.yml uses :latest")
+
+# COMPOSE
+for need, why in ((r"^\s*read_only:\s*true\s*$", "read_only: true"), (r"^\s*cap_drop:\s*\[\s*ALL\s*\]\s*$", "cap_drop: [ALL]"),
+                  (r"no-new-privileges:true", "security_opt no-new-privileges:true"), (r"^\s*cpus:\s*[0-9.]+\s*$", "a cpus limit"),
+                  (r"^\s*mem_limit:\s*\S+\s*$", "a mem_limit"), (r"^\s*pids_limit:\s*\d+\s*$", "a pids_limit"), (r"^\s*healthcheck:\s*$", "a healthcheck"),
+                  (r"\"-disableTelemetry\"", "-disableTelemetry (telemetry is on by default in the image)"), (r"\"-inMemory\"", "-inMemory (the test bed keeps no state)")):
+    if not re.search(need, compose, re.M): fail("COMPOSE", "compose.yml lacks %s" % why)
+um = re.search(r"^\s*user:\s*\"?(\d+)(?::(\d+))?\"?\s*$", compose, re.M)
+if not um or int(um.group(1)) == 0 or (um.group(2) is not None and int(um.group(2)) == 0): fail("COMPOSE", "compose.yml must run as a non-root numeric user")
+for bad in (r"^\s*privileged:", r"^\s*network_mode:", r"^\s*cap_add:", r"0\.0\.0\.0", r"^\s*pid:\s*host", r"^\s*ipc:\s*host", r"/var/run/docker\.sock"):
+    if re.search(bad, compose, re.M): fail("COMPOSE", "compose.yml has a forbidden setting (%s)" % bad)
+pm = re.search(r"^\s*ports:\s*$((?:\n\s+-.*)+)", compose, re.M)
+if re.search(r"^\s*ports:", compose, re.M):
+    items = re.findall(r"-\s*\"?([^\"\n]+)\"?", pm.group(1)) if pm else []
+    inline = re.findall(r"^\s*ports:\s*\[(.*)\]", compose, re.M)
+    for it in items + [x.strip(" \"'") for s_ in inline for x in s_.split(",") if x.strip()]:
+        if not it.startswith("127.0.0.1:"): fail("COMPOSE", "published port %s is not bound to 127.0.0.1" % it)
+tm = re.search(r"^\s*tmpfs:\s*\[(.*)\]\s*$", compose, re.M)
+if not tm or not all(w in tm.group(1) for w in ("nosuid", "nodev", "size=")): fail("COMPOSE", "tmpfs /tmp must carry nosuid, nodev and size=")
+
+# TABLE
+tab = strict_json(M + "/schemas/orders.table.json", "TABLE") or {}
+TNAME = tab.get("table_name", "")
+def keys(ks): return [(k.get("AttributeName"), k.get("KeyType")) for k in ks or []]
+if keys(tab.get("key_schema")) != [("PK", "HASH"), ("SK", "RANGE")]: fail("TABLE", "key_schema must be PK (HASH) + SK (RANGE)")
+adefs = {a.get("AttributeName"): a.get("AttributeType") for a in tab.get("attribute_definitions", [])}
+if not tab.get("attribute_definitions") or any(t not in ("S", "N", "B") for t in adefs.values()): fail("TABLE", "attribute_definitions must exist with types S/N/B")
+gsis = tab.get("global_secondary_indexes", [])
+if len(gsis) != 1: fail("TABLE", "this template ships exactly one GSI (the service allows 20); got %d" % len(gsis))
+for g in gsis:
+    ks = keys(g.get("KeySchema"))
+    if len(ks) != 2 or [t for _, t in ks] != ["HASH", "RANGE"]: fail("TABLE", "GSI %s needs a HASH and a RANGE key" % g.get("IndexName"))
+    for a, _ in ks:
+        if a not in adefs: fail("TABLE", "GSI %s key attribute %s is not in attribute_definitions" % (g.get("IndexName"), a))
+    pt = g.get("Projection", {}).get("ProjectionType")
+    if pt not in ("KEYS_ONLY", "INCLUDE"): fail("TABLE", "GSI %s projection must be KEYS_ONLY or INCLUDE (ALL doubles every write), got %s" % (g.get("IndexName"), pt))
+    if pt == "INCLUDE" and not g["Projection"].get("NonKeyAttributes"): fail("TABLE", "INCLUDE projection without NonKeyAttributes")
+used = {a for k in [tab.get("key_schema", [])] + [g.get("KeySchema", []) for g in gsis] for a, _ in keys(k)}
+for a in adefs:
+    if a not in used: fail("TABLE", "attribute %s is defined but is no key (DynamoDB refuses unused attribute definitions)" % a)
+for a, _ in keys(tab.get("key_schema")):
+    if re.search(r"date|time|day|status|counter|type|flag", a, re.I): fail("TABLE", "partition/sort key %s looks like a low-cardinality or monotonic key (hot partition)" % a)
+if not re.search(r"cardinality|customer|high", tab.get("partition_key_design", ""), re.I) or "no date" not in tab.get("partition_key_design", ""):
+    fail("TABLE", "partition_key_design must say why the key is high cardinality (and that no date/status/counter is a partition key)")
+ttl = tab.get("ttl", {})
+if ttl.get("enabled") is not True or not re.fullmatch(r"[a-z_]+", str(ttl.get("attribute", ""))) or "epoch" not in str(ttl.get("type", "")): fail("TABLE", "ttl must be enabled on a named attribute, Number epoch seconds")
+if tab.get("point_in_time_recovery") is not True: fail("TABLE", "point_in_time_recovery must be true")
+if tab.get("deletion_protection") is not True: fail("TABLE", "deletion_protection must be true")
+if tab.get("item_size_max_bytes") != 409600: fail("TABLE", "item_size_max_bytes must be 409600 (400 KB, the service limit counted with attribute names)")
+bm = tab.get("billing_mode")
+if bm not in ("PAY_PER_REQUEST", "PROVISIONED"): fail("TABLE", "billing_mode must be PAY_PER_REQUEST or PROVISIONED")
+if len(tab.get("billing_decision", "")) < 120 or "PROVISIONED" not in tab.get("billing_decision", ""): fail("TABLE", "billing_decision must state the on-demand vs provisioned rule")
+if bm == "PROVISIONED" and not (tab.get("provisioned_throughput") and tab.get("autoscaling")): fail("TABLE", "PROVISIONED needs provisioned_throughput and autoscaling min/max/target")
+if not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", TNAME): fail("TABLE", "table_name invalid")
+INDEXES = {"table"} | {g.get("IndexName") for g in gsis}
+
+# ACCESS
+pat = (strict_json(M + "/access/patterns.json", "ACCESS") or {}).get("patterns", [])
+OPS = ("GetItem", "Query", "PutItem", "UpdateItem", "TransactWriteItems")
+norm = lambda x: re.sub(r"\s+", " ", str(x)).strip()
+ids = [p.get("id") for p in pat]
+if not pat or len(set(ids)) != len(ids): fail("ACCESS", "patterns.json: no patterns or duplicate ids")
+bt = M + "/../scripts/tests/dynamodb-behaviour-test.py"; bt = os.path.normpath(bt)
+btsrc = rd(bt)
+try: bttree = ast.parse(btsrc)
+except SyntaxError as e: bttree = ast.parse(""); fail("ACCESS", "behaviour test does not parse: %s" % e)
+parent = {}
+for nd in ast.walk(bttree):
+    for ch in ast.iter_child_nodes(nd): parent[ch] = nd
+funcs = {f.name: f for f in ast.walk(bttree) if isinstance(f, ast.FunctionDef)}
+def covers_of(f):
+    out = []
+    for d in f.decorator_list:
+        if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "covers":
+            out += [a.value for a in d.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+    return out
+def dict_get(dn, key):
+    for k, v in zip(dn.keys, dn.values):
+        if isinstance(k, ast.Constant) and k.value == key: return v
+    return None
+def cons(nd): return nd.value if isinstance(nd, ast.Constant) else None
+def calls_in(f, op):
+    for c in ast.walk(f):
+        if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "call" and c.args and cons(c.args[0]) == op \
+           and len(c.args) >= 2 and isinstance(c.args[1], ast.Dict): yield c.args[1]
+def within(nd, names):
+    p = parent.get(nd)
+    while p is not None:
+        if isinstance(p, ast.Call) and isinstance(p.func, ast.Name) and p.func.id in names: return True
+        p = parent.get(p)
+    return False
+def has_cond(dn, expr):
+    for sub in ast.walk(dn):
+        if isinstance(sub, ast.Dict):
+            v = dict_get(sub, "ConditionExpression")
+            if v is not None and cons(v) is not None and norm(cons(v)) == norm(expr): return True
+    return False
+for p in pat:
+    pid = p.get("id", "?"); op = p.get("operation"); idx = p.get("index"); kc = p.get("key_condition", "")
+    if op not in OPS: fail("ACCESS", "%s: operation %r is not allowed (Query/GetItem/PutItem/UpdateItem/TransactWriteItems; Scan is refused)" % (pid, op)); continue
+    if idx not in INDEXES: fail("ACCESS", "%s: index %r is not the table or a declared GSI" % (pid, idx))
+    if idx != "table" and (op != "Query" or p.get("consistent_read") is not False): fail("ACCESS", "%s: a GSI is read with Query and never with a consistent read" % pid)
+    if op == "Query" and not re.match(r"^[A-Za-z0-9]+ = :[a-z]+\b", kc): fail("ACCESS", "%s: a Query binds the partition key by equality first" % pid)
+    if op == "Query" and not (isinstance(p.get("page_limit"), int) and 1 <= p["page_limit"] <= 100): fail("ACCESS", "%s: a Query declares page_limit 1..100" % pid)
+    for fld in ("expected_items", "cost_class", "name"):
+        if not str(p.get(fld, "")).strip(): fail("ACCESS", "%s lacks %s" % (pid, fld))
+    f = funcs.get(p.get("test"))
+    if f is None: fail("ACCESS", "%s: test %s does not exist in the behaviour tests" % (pid, p.get("test"))); continue
+    if pid not in covers_of(f): fail("ACCESS", "%s: %s is not tagged @covers(%r)" % (pid, p["test"], pid)); continue
+    ok = False
+    for dn in calls_in(f, op):
+        if op == "Query":
+            ix = dict_get(dn, "IndexName"); kx = dict_get(dn, "KeyConditionExpression"); lim = dict_get(dn, "Limit")
+            ok = ok or (kx is not None and cons(kx) is not None and norm(cons(kx)) == norm(kc) and (cons(ix) == idx if idx != "table" else ix is None)
+                        and lim is not None and cons(lim) == p.get("page_limit"))
+        elif op == "GetItem": ok = ok or (dict_get(dn, "Key") is not None and dict_get(dn, "TableName") is not None)
+        else: ok = ok or has_cond(dn, kc)
+    if not ok: fail("ACCESS", "%s: %s makes no literal call(%r, {...}) with the pattern's %s%s" % (pid, p["test"], op, "key condition " + kc if op == "Query" else "condition " + kc if op != "GetItem" else "Key", " and IndexName " + idx if idx != "table" else ""))
+for f in funcs.values():
+    for pid in covers_of(f):
+        if pid not in ids: fail("ACCESS", "%s tags @covers(%r) which is no pattern" % (f.name, pid))
+for c in ast.walk(bttree):
+    if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "call" and c.args and cons(c.args[0]) == "Query" and len(c.args) >= 2 \
+       and isinstance(c.args[1], ast.Dict) and dict_get(c.args[1], "IndexName") is not None and not within(c, ("eventually", "expect_error")):
+        fail("ACCESS", "behaviour test line %d: an index Query outside eventually()/expect_error() asserts read-your-writes on a GSI" % c.lineno)
+for g in gsis:
+    if not any(p.get("index") == g.get("IndexName") for p in pat): fail("ACCESS", "GSI %s is referenced by no access pattern (an orphan index costs every write)" % g.get("IndexName"))
+readme = rd(M + "/README.md")
+tm_ = re.search(r"<!-- access-patterns:begin -->(.*?)<!-- access-patterns:end -->", readme, re.S)
+rows = {}
+if not tm_: fail("README", "README.md lacks the <!-- access-patterns:begin/end --> table")
+else:
+    for l in tm_.group(1).splitlines():
+        cells = [c.strip().strip("`") for c in l.strip().strip("|").split("|")]
+        if l.strip().startswith("|") and len(cells) == 7 and re.fullmatch(r"A\d+", cells[0]): rows[cells[0]] = cells
+for p in pat:
+    r = rows.get(p.get("id"))
+    if r is None: fail("ACCESS", "%s is missing from the README access-pattern table" % p.get("id")); continue
+    if (r[2], r[3], norm(r[4]), r[6]) != (p.get("operation"), p.get("index"), norm(p.get("key_condition")), p.get("test")): fail("ACCESS", "%s: README row does not match patterns.json (operation, index, key condition, test)" % p.get("id"))
+    if not r[5].strip(): fail("ACCESS", "%s: README row has no item count / cost class" % p.get("id"))
+for pid in rows:
+    if pid not in ids: fail("ACCESS", "README lists %s which is no pattern" % pid)
+
+# NO-SCAN: python by syntax tree, shell/json by text
+def comments_of(src):
+    out = {}
+    try:
+        for t in tokenize.generate_tokens(io.StringIO(src).readline):
+            if t.type == tokenize.COMMENT: out[t.start[0]] = t.string
+    except (tokenize.TokenError, IndentationError): pass
+    return out
+def marked(cm, ln):
+    for k in (ln, ln - 1):
+        m = re.match(r"#\s*offline-job:\s*(.{8,})$", cm.get(k, ""))
+        if m: return True
+    return False
+pyfiles = [h for h in have if h.endswith(".py")]
+for h in pyfiles:
+    src = rd(R + "/" + h)
+    try: tree = ast.parse(src)
+    except SyntaxError as e: fail("NO-SCAN", "%s does not parse: %s" % (h, e)); continue
+    cm = comments_of(src)
+    for nd in ast.walk(tree):
+        bad = None
+        if isinstance(nd, ast.Constant) and isinstance(nd.value, str) and re.search(r"(^|[.:_ ])scan$|^scan\b", nd.value.strip(), re.I) and len(nd.value) < 40: bad = "string %r" % nd.value
+        if isinstance(nd, ast.Call):
+            fn = nd.func.id if isinstance(nd.func, ast.Name) else nd.func.attr if isinstance(nd.func, ast.Attribute) else ""
+            if re.fullmatch(r"(scan|scan_table|paginate_scan)", fn, re.I): bad = "call %s()" % fn
+            if fn == "call" and nd.args and not (isinstance(nd.args[0], ast.Constant) and isinstance(nd.args[0].value, str)): bad = "call() with a non-literal operation name (cannot be shown not to be Scan)"
+        if bad and not marked(cm, nd.lineno): fail("NO-SCAN", "%s:%d: %s; Scan is refused unless the line carries `# offline-job: <reason>`" % (h, nd.lineno, bad))
+for h in [x for x in have if x.endswith(".sh") and x not in ("scripts/dynamodb-check.sh", "scripts/tests/dynamodb-selftest.sh")]:   # these two name Scan as data
+    for i, l in enumerate(rd(R + "/" + h).splitlines(), 1):
+        if l.lstrip().startswith("#"): continue
+        if re.search(r"dynamodb\s+scan\b|DynamoDB_20120810\.Scan|\"Scan\"", l) and not re.search(r"#\s*offline-job:\s*\S.{7,}", l): fail("NO-SCAN", "%s:%d: Scan in shell without `# offline-job: <reason>`" % (h, i))
+if "Scan" not in readme or "offline" not in readme: fail("README", "README must state the no-Scan rule and the offline-job exception")
+
+# EMULATOR-ONLY
+dd = rd(M + "/bootstrap/ddb.py")
+try:
+    dt = ast.parse(dd); hosts = None; guard = False
+    for nd in ast.walk(dt):
+        if isinstance(nd, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "ALLOWED_HOSTS" for t in nd.targets) and isinstance(nd.value, ast.Tuple):
+            hosts = tuple(e.value for e in nd.value.elts if isinstance(e, ast.Constant))
+        if isinstance(nd, ast.FunctionDef) and nd.name == "call":
+            for c in ast.walk(nd):
+                if isinstance(c, ast.If) and isinstance(c.test, ast.Compare) and isinstance(c.test.ops[0], ast.NotIn) and isinstance(c.test.comparators[0], ast.Name) \
+                   and c.test.comparators[0].id == "ALLOWED_HOSTS" and any(isinstance(x, ast.Raise) for x in c.body):
+                    first_open = min([u.lineno for u in ast.walk(nd) if isinstance(u, ast.Call) and isinstance(u.func, ast.Attribute) and u.func.attr == "urlopen"] or [10**9])
+                    guard = c.lineno < first_open
+    if hosts != ("dynamodb", "localhost", "127.0.0.1"): fail("EMULATOR-ONLY", "ALLOWED_HOSTS must be exactly (dynamodb, localhost, 127.0.0.1), got %r" % (hosts,))
+    if not guard: fail("EMULATOR-ONLY", "call() must raise on a host not in ALLOWED_HOSTS BEFORE it calls urlopen")
+    if re.search(r"AWS_(ACCESS|SECRET)|boto|botocore|sigv4", dd.replace("NOT SigV4", ""), re.I): fail("EMULATOR-ONLY", "ddb.py must not read AWS credentials or import an AWS SDK")
+except SyntaxError as e: fail("EMULATOR-ONLY", "ddb.py does not parse: %s" % e)
+
+# IAM
+ROLES = {"app": {"GetItem", "PutItem", "UpdateItem", "Query", "ConditionCheckItem"},
+         "offline-job": {"Scan", "Query", "DescribeTable"},
+         "migrator": {"CreateTable", "UpdateTable", "DescribeTable", "UpdateTimeToLive", "DescribeTimeToLive", "UpdateContinuousBackups", "DescribeContinuousBackups"}}
+TARN = "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/" + TNAME
+IARNS = {TARN + "/index/" + g.get("IndexName", "") for g in gsis}
+for role, allowed in ROLES.items():
+    pol = strict_json("%s/iam/%s.policy.json" % (M, role), "IAM")
+    if not isinstance(pol, dict): continue
+    if pol.get("Version") != "2012-10-17": fail("IAM", "%s: Version must be 2012-10-17" % role)
+    sts = pol.get("Statement", [])
+    if not sts or not isinstance(sts, list): fail("IAM", "%s: no statements" % role); continue
+    sids = [x.get("Sid") for x in sts]
+    if len(set(sids)) != len(sids) or not all(sids): fail("IAM", "%s: statements need unique Sids" % role)
+    for x in sts:
+        sid = x.get("Sid")
+        if x.get("Effect") != "Allow": fail("IAM", "%s/%s: Effect must be Allow" % (role, sid))
+        for forbidden in ("NotAction", "NotResource", "Principal", "Condition"):
+            if forbidden in x: fail("IAM", "%s/%s: %s is not allowed (Condition keys such as dynamodb:LeadingKeys are a second-pass decision)" % (role, sid, forbidden))
+        acts = x.get("Action"); acts = [acts] if isinstance(acts, str) else acts
+        ress = x.get("Resource"); ress = [ress] if isinstance(ress, str) else ress
+        if not acts or not ress: fail("IAM", "%s/%s: Action and Resource are required" % (role, sid)); continue
+        for a in acts:
+            if "*" in a or "?" in a: fail("IAM", "%s/%s: wildcard action %s" % (role, sid, a))
+            elif not a.startswith("dynamodb:"): fail("IAM", "%s/%s: action %s is not a dynamodb action" % (role, sid, a))
+            elif a[len("dynamodb:"):] not in allowed: fail("IAM", "%s/%s: action %s is outside the %s role allowlist %s" % (role, sid, a, role, sorted(allowed)))
+        for r_ in ress:
+            if "*" in r_ or r_ not in ({TARN} | IARNS): fail("IAM", "%s/%s: resource %s must be exactly the table or an index ARN pattern (%s)" % (role, sid, r_, TARN))
+            if r_ in IARNS and any(a not in ("dynamodb:Query", "dynamodb:Scan") for a in acts): fail("IAM", "%s/%s: the index ARN is only for Query/Scan" % (role, sid))
+if os.path.isfile(M + "/iam/app.policy.json"):
+    app_acts = {a for x in (strict_json(M + "/iam/app.policy.json", "IAM") or {}).get("Statement", []) for a in ([x.get("Action")] if isinstance(x.get("Action"), str) else x.get("Action", []))}
+    if "dynamodb:Query" not in app_acts: fail("IAM", "app role lacks dynamodb:Query")
+    if not (IARNS and any(r_ in IARNS for x in (strict_json(M + "/iam/app.policy.json", "IAM") or {}).get("Statement", []) for r_ in ([x["Resource"]] if isinstance(x.get("Resource"), str) else x.get("Resource", [])))): fail("IAM", "app role reaches no index ARN although a GSI exists")
+
+# LIVE
+live = "\n".join(lines_nocomment(rd(R + "/scripts/dynamodb-live.sh")))
+for need in ("apply_tables.py", "dynamodb-behaviour-test.py", "--cap-drop ALL", "--pids-limit", "--cpus", "--read-only", "timeout 110", "down -v"):
+    if need not in live: fail("LIVE", "dynamodb-live.sh lacks `%s`" % need)
+mk = rd(M + "/Makefile")
+for need in ("dynamodb-check.sh", "dynamodb-selftest.sh", "dynamodb-live.sh"):
+    if need not in mk: fail("LIVE", "Makefile does not drive %s" % need)
+
+# README
+for need in ("## Access patterns", "## Proven on the emulator", "## True only in the service", "## Not provable here", "## Alarms an operator must create", "## Settings",
+             "capacity is not enforced", "accepts any credentials", "400 KB", "hot partition", "eventually consistent", "PAY_PER_REQUEST", "PROVISIONED",
+             "never validated against real IAM", "Licence", "D1", "DynamoDB Local", "not DynamoDB", "Scan", "LastEvaluatedKey"):
+    if need not in readme: fail("README", "README.md lacks `%s`" % need)
+am = re.search(r"## Alarms an operator must create\n(.*?)(?=\n## |\Z)", readme, re.S)
+for need in ("ThrottledRequests", "SystemErrors", "ConsumedReadCapacityUnits", "ConsumedWriteCapacityUnits", "ReadThrottleEvents", "WriteThrottleEvents", "GlobalSecondaryIndexName", "dynamodb-pitr-enabled"):
+    if not am or need not in am.group(1): fail("README", "the alarm section lacks %s" % need)
+for sec, toks in (("Proven on the emulator", ("conditional", "transaction", "LastEvaluatedKey", "400 KB")), ("True only in the service", ("TTL", "GSI", "throttl", "PITR", "IAM")),
+                  ("Not provable here", ("hot partition", "SigV4", "encryption"))):
+    sm = re.search(r"## %s\n(.*?)(?=\n## |\Z)" % sec, readme, re.S)
+    for t in toks:
+        if not sm or t.lower() not in sm.group(1).lower(): fail("README", "section '%s' lacks %s" % (sec, t))
+
+if ONLY: fails = [f for f in fails if f.startswith("FAIL %s:" % ONLY)]
+if fails:
+    print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1)
+print("FAIL 0")
+PY
+exec python3 -I -B -c "$SRC" "$R"

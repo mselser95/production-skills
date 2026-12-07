@@ -110,6 +110,7 @@ prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	4
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	9
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	9
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	49
+prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	10
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	6
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	6
