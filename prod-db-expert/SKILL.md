@@ -13,7 +13,7 @@ description: >
 
 # prod-db-expert: evidence, diagnosis, cheapest fix, proof
 
-Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant); MongoDB 8.0 (`db-mongo`, 8.0.34). Any other engine: no module or reference; say so, emit a gap row (step 7), answer only from supplied facts.
+Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant); MongoDB 8.0 (`db-mongo`, 8.0.34). Another engine has a module only if a `db-<engine>` directory exists under `prod-new/modules/`; with no module or reference, say so, emit a gap row (step 7), answer only from supplied facts.
 
 Read `references/preamble.md` first, except §1 (its input is the evidence of step 1, not a resolved context) and §4 (its output is the findings block of step 6); §4b still applies.
 

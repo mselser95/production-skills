@@ -20,7 +20,7 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
 idx=0; running=0
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
 throttle() { while [ "$(jobs -rp | wc -l)" -ge 5 ]; do sleep 0.01; done; }
-out=$(bash "$CHECK" --root "$MOD" 2>&1); rc=$?
+out=$(bash "$CHECK" --manifest --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then ok=$((ok+1)); echo "PASS control: the real module is green"
 else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
@@ -39,11 +39,11 @@ mut() { # mut RULE 'shell mutation': the check runs with --only RULE; the first 
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"   # test hook: prove a dead mutation job cannot vanish
     fresh "$i"
     if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
-    o=$(bash "$CHECK" --root "$T/m$i" --only "$1" 2>&1); rc2=$?
+    o=$(bash "$CHECK" --manifest --root "$T/m$i" --only "$1" 2>&1); rc2=$?
     if [ "$rc2" != 0 ] && grep -q "^FAIL $1:" <<<"$o"; then echo "RED  $1" > "$T/res$i"
     else echo "FAIL $1: stayed green or named another rule (rc=$rc2)" > "$T/res$i"; fi
     if [ "$full" = 1 ]; then
-      of=$(bash "$CHECK" --root "$T/m$i" 2>&1)
+      of=$(bash "$CHECK" --manifest --root "$T/m$i" 2>&1)
       if [ "$(grep -c "^FAIL $1:" <<<"$of")" != "$(grep -c "^FAIL $1:" <<<"$o")" ]; then echo "FAIL $1: --only and the full run disagree" >> "$T/res$i"; fi
     fi
   ) &

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sqlite-check.sh - hermetic static gate for the db-sqlite module. bash + python3 standard library only: no docker, no
 # network, a few seconds. SQLite ships with python3, so the query-plan gate runs here too.
-#   sqlite-check.sh [--root MODULE_DIR] [--only RULE]     (MODULE_DIR holds module.json and sqlite/)
+#   sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]     (MODULE_DIR holds module.json and sqlite/)
 #   --only RULE runs just the work that rule needs and prints only that rule's findings (the selftest uses it for speed).
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`.
 # Rules:
@@ -32,15 +32,16 @@
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 R=$(cd "$(dirname "$0")/.." && pwd)
-ONLY=""
+ONLY=""; MANIFEST=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --root) [ "$#" -ge 2 ] || { echo "usage: sqlite-check.sh [--root MODULE_DIR] [--only RULE]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2 ;;
-    --only) [ "$#" -ge 2 ] || { echo "usage: sqlite-check.sh [--root MODULE_DIR] [--only RULE]" >&2; exit 2; }; ONLY=$2; shift 2 ;;
-    *) echo "usage: sqlite-check.sh [--root MODULE_DIR] [--only RULE]" >&2; exit 2 ;;
+    --root) [ "$#" -ge 2 ] || { echo "usage: sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2 ;;
+    --manifest) MANIFEST=1; shift ;;
+    --only) [ "$#" -ge 2 ] || { echo "usage: sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; ONLY=$2; shift 2 ;;
+    *) echo "usage: sqlite-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2 ;;
   esac
 done
-export SQLITE_CHECK_ONLY=$ONLY
+export SQLITE_CHECK_ONLY=$ONLY SQLITE_CHECK_MANIFEST=$MANIFEST
 exec python3 -I -B - "$R" <<'PY'
 import glob, json, os, re, shutil, subprocess, sys, tempfile
 R = sys.argv[1]; M = R + "/sqlite"; O = M + "/observability"
@@ -59,11 +60,18 @@ for dp, dn, fn in os.walk(R):
             fail("HYGIENE", "%s does not belong in the tree" % os.path.relpath(os.path.join(dp, n), R))
 
 # MODULE-JSON
-try:
-    mj = json.loads(rd(R + "/module.json")); u = mj["units"][0]
-    if (mj.get("unit_kind"), u.get("kind"), u.get("language"), u.get("path")) != ("database", "database", "sqlite", "sqlite"):
-        fail("MODULE-JSON", "unit must be database/database/sqlite path sqlite")
-except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
+# --manifest: module.json at a module root is never placed by the assembler, so the manifest rule belongs to the module tree only.
+# The module's own selftest passes --manifest; the shipped Makefile targets (what a generated repo runs) do not.
+if os.environ.get("SQLITE_CHECK_MANIFEST"):
+    try:
+        mj = json.loads(rd(R + "/module.json")); u = mj["units"][0]
+        if (mj.get("unit_kind"), u.get("kind"), u.get("language"), u.get("path")) != ("database", "database", "sqlite", "sqlite"):
+            fail("MODULE-JSON", "unit must be database/database/sqlite path sqlite")
+    except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
+# An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
+if os.path.isfile(R + "/repo.yaml"):
+    if not re.search(r"^\s*-\s*\{\s*id:\s*\"sqlite\",\s*kind:\s*\"database\",\s*language:\s*\"sqlite\",\s*path:\s*\"sqlite\"\s*\}", rd(R + "/repo.yaml"), re.M):
+        fail("REPO-YAML", "repo.yaml has no unit database/database/sqlite path sqlite")
 
 # PRAGMAS
 def num(v):

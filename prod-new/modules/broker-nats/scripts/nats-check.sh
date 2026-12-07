@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # nats-check.sh - hermetic static gate for the broker-nats module. No docker, no network,
 # two processes (this shell + one python3 for the JSON/alert rules). Seconds.
-# Usage: bash scripts/nats-check.sh [module-dir]   (default: the directory above scripts/)
+# Usage: bash scripts/nats-check.sh [--manifest] [module-dir]   (default: the directory above scripts/)
+# --manifest: also require and validate module.json (module tree only: the assembler never places it; the Makefile does not pass it).
 # Prints `RED <rule>: <why>` per violation and `nats-check: FAIL <n>`; exit 1 when n > 0.
 # Trust model: guards against MISTAKES in the module's own files (a loosened pin, a
 # widened bind, a durable stream without limits), not against an adversary editing the gate.
 set -uo pipefail
-root=$(cd "${1:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)
+manifest=""; dir=""
+for a in "$@"; do if [ "$a" = "--manifest" ]; then manifest=1; else dir=$a; fi; done
+root=$(cd "${dir:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)
 n="$root/nats"
 fails=0
 red() { echo "RED $1: $2"; fails=$((fails+1)); }
@@ -104,8 +107,13 @@ need docs "$r" '(operator|JWT).*(production|Production)|(production|Production).
 for t in check-fast verify test; do need make "$n/Makefile" "^$t:" "Makefile target $t"; done
 need make "$n/Makefile" '^up:' 'Makefile target up (starts only on a fresh auth.conf)'
 need make "$n/Makefile" 'nats-gen-conf\.py fresh' 'make up must compare auth.conf with a fresh render'
-need make "$root/module.json" '"id": "nats"' 'module.json unit id nats'
-need make "$root/module.json" '"kind": "broker"' 'module.json unit kind broker'
+if [ -n "$manifest" ]; then
+  need make "$root/module.json" '"id": "nats"' 'module.json unit id nats'
+  need make "$root/module.json" '"kind": "broker"' 'module.json unit kind broker'
+fi
+if [ -f "$root/repo.yaml" ]; then   # an assembled monorepo: its unit entry must be this unit
+  need make "$root/repo.yaml" '\{ *id: "nats", *kind: "broker", *language: "nats", *path: "nats" *\}' 'repo.yaml unit entry nats (broker/nats)'
+fi
 
 # --- JSON / alert / metric rules (one python process) -------------------------------------
 py=$(NATS_RULES="$rules" python3 -I - "$root" <<'PY'

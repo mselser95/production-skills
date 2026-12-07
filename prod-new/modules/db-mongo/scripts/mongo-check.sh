@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
 # mongo-check.sh - hermetic static gate for the db-mongo module. No docker, no network, seconds.
-#   mongo-check.sh [--root MODULE_DIR]     (MODULE_DIR holds module.json and mongo/)
+#   mongo-check.sh [--root MODULE_DIR] [--manifest]     (MODULE_DIR holds module.json and mongo/)
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`.
-# Rules: MODULE-JSON PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
+# Rules: MODULE-JSON(only with --manifest) REPO-YAML(only when repo.yaml is at the root) PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
 # HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME
 # CLIENT-DEFAULTS UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR
 # RUNBOOK-BACKUP EXPORTER-PIN EXPORTER-HARDENING.
 set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
-if [ "$#" -eq 2 ] && [ "$1" = "--root" ]; then R=$(cd "$2" && pwd)
-elif [ "$#" -ne 0 ]; then echo "usage: mongo-check.sh [--root MODULE_DIR]" >&2; exit 2; fi
+MANIFEST=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --root) [ "$#" -ge 2 ] || { echo "usage: mongo-check.sh [--root MODULE_DIR] [--manifest]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2 ;;
+    --manifest) MANIFEST=1; shift ;;
+    *) echo "usage: mongo-check.sh [--root MODULE_DIR] [--manifest]" >&2; exit 2 ;;
+  esac
+done
+export MONGO_CHECK_MANIFEST=$MANIFEST
 exec python3 -I - "$R" <<'PY'
 import json, os, re, sys, datetime
 R = sys.argv[1]; M = R + "/mongo"; O = M + "/observability"
@@ -27,11 +34,18 @@ def lock(p):
 DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 # MODULE-JSON
-try:
-    mj = json.loads(rd(R + "/module.json")); u = mj["units"][0]
-    if (mj.get("unit_kind"), u.get("kind"), u.get("language"), u.get("path")) != ("database", "database", "mongodb", "mongo"):
-        fail("MODULE-JSON", "unit must be database/database/mongodb path mongo")
-except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
+# --manifest: module.json at a module root is never placed by the assembler, so the manifest rule belongs to the module tree only.
+# The module's own selftest passes --manifest; the shipped Makefile targets (what a generated repo runs) do not.
+if os.environ.get("MONGO_CHECK_MANIFEST"):
+    try:
+        mj = json.loads(rd(R + "/module.json")); u = mj["units"][0]
+        if (mj.get("unit_kind"), u.get("kind"), u.get("language"), u.get("path")) != ("database", "database", "mongodb", "mongo"):
+            fail("MODULE-JSON", "unit must be database/database/mongodb path mongo")
+    except Exception as e: fail("MODULE-JSON", "unreadable: %s" % e)
+# An assembled monorepo has repo.yaml at its root: its unit entry must be this unit.
+if os.path.isfile(R + "/repo.yaml"):
+    if not re.search(r"^\s*-\s*\{\s*id:\s*\"mongo\",\s*kind:\s*\"database\",\s*language:\s*\"mongodb\",\s*path:\s*\"mongo\"\s*\}", rd(R + "/repo.yaml"), re.M):
+        fail("REPO-YAML", "repo.yaml has no unit database/database/mongodb path mongo")
 
 # PIN-LOCK / STALE
 il = lock(M + "/image.lock"); ol = lock(O + "/image.lock")

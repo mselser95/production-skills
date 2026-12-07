@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # cache-check.sh - STATIC invariants of the cache-redis module. Hermetic: no docker, no
-# network, a few seconds. Usage: cache-check.sh [module-root]   (default: the parent of scripts/)
+# network, a few seconds. Usage: cache-check.sh [--manifest] [module-root]   (default: the parent of scripts/)
 # Output: `FAIL <TAG>: ...` per violation, `WARN <TAG>: ...`, last line `cache-check: OK|FAIL n`.
 # Env: CACHE_CHECK_ONLY=<section> runs one section (selftest speed); CACHE_CHECK_NOW=YYYY-MM-DD overrides today (selftest only).
 # The runtime proof of the same settings is scripts/cache-live.sh.
 set -u
-ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+MANIFEST=""; DIR=""
+for a in "$@"; do if [ "$a" = "--manifest" ]; then MANIFEST=1; else DIR=$a; fi; done   # --manifest: module tree only (the assembler never places module.json)
+ROOT="${DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 U="$ROOT/redis"
 NOW="${CACHE_CHECK_NOW:-$(date -u +%F)}"
 fails=0
@@ -20,15 +22,17 @@ lockv() { local l; [ "$_lf" = "$1" ] || { _lf="$1"; _lc="$(cat "$1")"; }
   while IFS= read -r l; do case "$l" in "$2 ="*|"$2="*) l="${l#*=}"; l="${l# }"; echo "${l%"${l##*[![:space:]]}"}"; return;; esac; done <<< "$_lc"; }
 active() { sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//' "$1" | grep -v '^$'; }   # directives without comments
 
-for f in module.json redis/image.lock redis/observability/image.lock redis/compose.yml redis/compose.durable.yml \
+for f in redis/image.lock redis/observability/image.lock redis/compose.yml redis/compose.durable.yml \
          redis/compose.observability.yml redis/conf/valkey.conf redis/conf/expected-config.txt redis/conf/users.acl.example \
          redis/observability/required-metrics.txt redis/observability/exporter-allowlist.txt redis/observability/RUNBOOK.md \
          redis/observability/alerts/redis.rules.yml redis/observability/alerts/redis.rules.test.yml redis/README.md redis/Makefile \
          redis/secrets/.gitignore; do need "$ROOT/$f" || exit_missing=1; done
+[ -z "$MANIFEST" ] || need "$ROOT/module.json" || exit_missing=1
+[ -f "$ROOT/repo.yaml" ] && { grep -Eq '\{ *id: "redis", *kind: "cache", *language: "redis", *path: "redis" *\}' "$ROOT/repo.yaml" || fail REPO-YAML 'repo.yaml has no unit cache/redis path redis'; }
 [ "${exit_missing:-0}" = 1 ] && { echo "cache-check: FAIL $fails"; exit 1; }
 
 # --- MANIFEST
-if want manifest; then
+if want manifest && [ -n "$MANIFEST" ]; then
 grep -q '"unit_kind": "cache"' "$ROOT/module.json" || fail MANIFEST 'module.json unit_kind is not "cache"'
 grep -q '"kind": "cache"' "$ROOT/module.json" && grep -q '"language": "redis"' "$ROOT/module.json" && grep -q '"path": "redis"' "$ROOT/module.json" \
   || fail MANIFEST 'module.json unit must be kind cache, language redis, path redis'

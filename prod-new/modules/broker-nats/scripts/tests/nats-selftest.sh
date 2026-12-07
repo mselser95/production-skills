@@ -12,13 +12,13 @@ t0=$SECONDS
 ok() { pass=$((pass+1)); echo "ok    $1"; }
 no() { fail=$((fail+1)); echo "FAIL  $1"; }
 
-out=$(bash "$check" "$here" 2>&1); rc=$?
+out=$(bash "$check" --manifest "$here" 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "real module: check is green" || { echo "$out" | tail -n 8; no "real module: check is green"; }
 
 # ONE control copy, placed like every mutated copy (a sibling directory), checked green once;
 # each case then copies the control and changes ONE file.
 mkdir -p "$tmp/ctl"; cp -R "$here/." "$tmp/ctl/"
-out=$(bash "$check" "$tmp/ctl" 2>&1) && ok "control copy (same placement as the mutants): green" || { echo "$out" | tail -n 5; no "control copy not green"; }
+out=$(bash "$check" --manifest "$tmp/ctl" 2>&1) && ok "control copy (same placement as the mutants): green" || { echo "$out" | tail -n 5; no "control copy not green"; }
 
 # case <name> <relative file> <sed -e script | @append:<text> | @touch> <expected RED text>
 case_() {
@@ -32,7 +32,7 @@ case_() {
     @append:*) printf '%s\n' "${op#@append:}" >> "$f";;
     *) cp "$f" "$f.orig"; sed -e "$op" "$f.orig" > "$f"; cmp -s "$f" "$f.orig" && { no "$name: mutation changed nothing"; return; }; rm -f "$f.orig";;
   esac
-  out=$(bash "$check" "$d" 2>&1); rc=$?
+  out=$(bash "$check" --manifest "$d" 2>&1); rc=$?
   if [ $rc -ne 0 ] && [[ $out == *"$want"* ]]; then ok "$name RED ($want)"
   else no "$name: rc=$rc, wanted '$want', got: $(echo "$out" | head -n 3 | tr '\n' '|')"; fi
 }
