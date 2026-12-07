@@ -12,6 +12,7 @@ if ! sq ops_admin -Q "SELECT 1" >/dev/null 2>&1; then
 fi
 hexenv MONITOR_HEX mssql_monitor_password
 sq --subst ops_admin -i /bootstrap/10-server.sql || { echo "init: server settings failed" >&2; exit 1; }
+sq ops_admin -d master -i /bootstrap/12-governor.sql || { echo "init: resource governor failed" >&2; exit 1; }
 sq ops_admin -d msdb -i /bootstrap/15-msdb.sql || { echo "init: msdb grant failed" >&2; exit 1; }
 sq ops_admin -i /bootstrap/20-database.sql || { echo "init: database failed" >&2; exit 1; }
 sq ops_admin -d app -i /bootstrap/ledger.sql || { echo "init: ledger failed" >&2; exit 1; }

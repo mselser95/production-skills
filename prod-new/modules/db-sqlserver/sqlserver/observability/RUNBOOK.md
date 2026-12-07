@@ -46,3 +46,10 @@ The alert fires on three different silences: the last full backup of `app` is ol
 ## mssqlfailedlogins
 
 `EXEC sys.sp_readerrorlog 0, 1, N'Login failed'` as ops_admin shows user and client address. A burst from one address is a guessing attempt: block it at the network. A steady stream from the application is a rotated or wrong password in its secret file.
+
+## Queries cut off or timing out
+Not an alert. First checks when a client reports a query that ended early or an error 10961 / timeout 258 / lock timeout 1222:
+1. Who cut it? Error 10961 is Resource Governor (CPU past 30 s, `g_app`); 1222 is the session's `LOCK_TIMEOUT`; a driver "timeout expired" is the CLIENT command timeout, not the server.
+2. As ops_admin: `SELECT s.session_id, s.login_name, g.name FROM sys.dm_exec_sessions s JOIN sys.dm_resource_governor_workload_groups g ON g.group_id = s.group_id` (a login that should be in `g_app` and sits in `default` has no limit); `SELECT * FROM sys.resource_governor_configuration`; `DBCC TRACESTATUS(2422, -1)` (off means the CPU limit raises an event only).
+3. Find the query: Query Store top by CPU/duration, and `sys.dm_exec_requests` with `blocking_session_id`. Fix the query or index before raising `REQUEST_MAX_CPU_TIME_SEC`.
+4. A legitimate long job (migration, backup, report) runs as a login in `default` or gets its own group; never raise the limit for `app_rw`/`app_ro` for one job.

@@ -22,6 +22,12 @@ cluster.routing.allocation.disk.watermark.high: 90%
 cluster.routing.allocation.disk.watermark.flood_stage: 95%
 cluster.max_shards_per_node: 1000
 search.max_buckets: 10000
+# Query time limits (dynamic cluster settings, set here as the node default; a `persistent` cluster setting would override them).
+# default_search_timeout: SOFT. Checked by the shards while collecting; a search that passes it returns what it has with
+# "timed_out": true and HTTP 200 (a client MUST read that flag). A per-request `timeout` takes precedence.
+# cancel_after_time_interval: HARD backstop at the coordinating node: the request is stopped, its tasks cancelled, an error returns.
+search.default_search_timeout: 30s
+search.cancel_after_time_interval: 60s
 indices.query.bool.max_clause_count: 1024
 http.max_content_length: 20mb
 
