@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """selection-to-assemble.py -- turn a prod-architect selection.json into the argv of scripts/assemble.py.
 
-Usage: python3 -I -B scripts/selection-to-assemble.py --selection FILE --dest DIR [--modules-dir DIR]
+Usage: python3 -I -B scripts/selection-to-assemble.py --selection FILE --dest DIR [--modules-dir DIR] [--cards-dir DIR]
        python3 -I -B scripts/selection-to-assemble.py --fields | --constraints
 
 Prints the assemble.py argv, ONE ARGUMENT PER LINE (never a string to eval; a value holding a newline is refused).
-Read it with `mapfile -t argv < <(...)` and run `"${argv[@]}"`. Exit 0 ok, 2 refused (message on stderr).
+Read it with `mapfile -t argv < <(...)` and run `"${argv[@]}"`. Exit 0 ok, 2 refused (the selection is wrong: fix it), 3 internal error (a tool bug: stop and report).
 
 Rules (each one is mutation-tested in scripts/tests/selection-to-assemble-selftest.sh):
   schema    the file is validated by hand against _shared/formats/module-selection.schema.json (no jsonschema
             dependency); unknown keys, wrong types, duplicate JSON keys, a file over 256 KiB: refused.
   exist     every module id (selected and rejected) is a directory of prod-new/modules holding a module.json,
             looked up only AFTER the id passed the id grammar (so `../x`, `-x`, `a b` never reach the file system).
+  cards     each module carries `cards` (>=1 ids) XOR `own` (reason, 20..200 chars); with --cards-dir every id must be a
+            non-superseded <id>.md under it, without it a WARNING says ids were not checked.
   requires  a selected module whose `requires` is not also selected is REFUSED with the missing id named; the
             tool never adds a module on its own (the architect must justify each one with cards).
   conflicts two selected modules where one lists the other in `conflicts`: refused.
@@ -21,7 +23,7 @@ Rules (each one is mutation-tested in scripts/tests/selection-to-assemble-selfte
             requires every declared slot); value grammar == assemble.VALUE_RX; each module's max_len/charset applied;
             a slot no selected module declares: refused.
 """
-import argparse, json, os, re, sys
+import argparse, json, os, re, stat, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -46,6 +48,7 @@ FIELDS = {
     "modules[].id": ("pattern", ID_RE),
     "modules[].reason": ("line", (1, 200)),
     "modules[].cards": ("array", (1, 16)),
+    "modules[].own": ("line", (20, 200)),
     "modules[].cards[]": ("pattern", CARD_RE),
     "rejected": ("array", (0, 32)),
     "rejected[].id": ("pattern", ID_RE),
@@ -138,12 +141,17 @@ def validate(sel):
     need_array("modules", mods, *FIELDS["modules"][1])
     for i, m in enumerate(mods):
         p = "modules[%d]" % i
-        need_keys(p, m, ["id", "reason", "cards"], ["id", "reason", "cards"])
+        need_keys(p, m, ["id", "reason"], ["id", "reason", "cards", "own"])
+        if ("cards" in m) == ("own" in m):
+            refuse("%s: give exactly one of `cards` (>= 1 decision-card ids) or `own` (a reason, no card exists)" % p)
         need_pattern(p + ".id", m["id"], ID_RE)
         need_line(p + ".reason", m["reason"], *FIELDS["modules[].reason"][1])
-        need_array(p + ".cards", m["cards"], *FIELDS["modules[].cards"][1])
-        for j, c in enumerate(m["cards"]):
-            need_pattern("%s.cards[%d]" % (p, j), c, CARD_RE)
+        if "own" in m:
+            need_line(p + ".own", m["own"], *FIELDS["modules[].own"][1])
+        else:
+            need_array(p + ".cards", m["cards"], *FIELDS["modules[].cards"][1])
+            for j, c in enumerate(m["cards"]):
+                need_pattern("%s.cards[%d]" % (p, j), c, CARD_RE)
     if "rejected" in sel:
         rj = sel["rejected"]
         need_array("rejected", rj, *FIELDS["rejected"][1])
@@ -152,6 +160,42 @@ def validate(sel):
             need_keys(p, r, ["id", "reason"], ["id", "reason"])
             need_pattern(p + ".id", r["id"], ID_RE)
             need_line(p + ".reason", r["reason"], *FIELDS["rejected[].reason"][1])
+
+
+CARD_MAX = 65536
+
+
+def check_cards(sel, cards_dir):
+    """Every card id must be a non-superseded REGULAR <id>.md file under cards_dir (id == file stem, as card-lint)."""
+    found = {}
+    for dp, dn, fn in os.walk(cards_dir):
+        for f in fn:
+            if f.endswith(".md") and f != "SCHEMA.md":
+                found.setdefault(f[:-3], os.path.join(dp, f))
+    for m in sel["modules"]:
+        for c in m.get("cards", []):
+            if c not in found:
+                refuse("module %r cites card %r, which is not a file under %s" % (m["id"], c, cards_dir))
+            path = found[c]
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    refuse("card %r is not a regular file (symlink, fifo, directory or device): %s" % (c, path))
+                fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+                with os.fdopen(fd, "rb") as fh:
+                    raw = fh.read(CARD_MAX + 1)
+                if len(raw) > CARD_MAX:
+                    refuse("card %r is over %d bytes" % (c, CARD_MAX))
+                lines = raw.decode("utf-8").splitlines()
+            except (OSError, UnicodeError) as e:
+                refuse("card %r cannot be read: %s" % (c, e.__class__.__name__))
+            hdr = ""
+            for n, line in enumerate(lines):
+                if n and line.strip() == "---":
+                    break
+                if line.startswith("superseded_by:"):
+                    hdr = line.split(":", 1)[1].strip()
+            if hdr:
+                refuse("module %r cites card %r, superseded by %r: cite the successor" % (m["id"], c, hdr))
 
 
 def load_manifest(modules_dir, mid):
@@ -232,6 +276,7 @@ def main(argv):
     ap.add_argument("--selection")
     ap.add_argument("--dest")
     ap.add_argument("--modules-dir", default=os.path.join(ROOT, "prod-new", "modules"))
+    ap.add_argument("--cards-dir", default=None)
     ap.add_argument("--fields", action="store_true")
     ap.add_argument("--constraints", action="store_true")
     a = ap.parse_args(argv)
@@ -249,9 +294,18 @@ def main(argv):
         sel = read_selection(a.selection)
         validate(sel)
         ids, slots = plan(sel, a.modules_dir)
+        if a.cards_dir is not None:
+            if not os.path.isdir(a.cards_dir):
+                refuse("--cards-dir %s is missing or not a directory" % a.cards_dir)
+            check_cards(sel, a.cards_dir)
+        elif any("cards" in m for m in sel["modules"]):
+            print("selection-to-assemble: WARNING: card ids were not checked (pass --cards-dir prod-architect/cards)", file=sys.stderr)
     except Refused as e:
         print("selection-to-assemble: refused: %s" % e, file=sys.stderr)
         return 2
+    except Exception as e:  # noqa: BLE001 -- never a traceback: an unexpected failure is a refusal
+        print("selection-to-assemble: internal error: %s" % e.__class__.__name__, file=sys.stderr)
+        return 3
     out = ["python3", "-I", "-B", os.path.join(HERE, "assemble.py"), "--dest", a.dest, "--layout", sel["layout"]]
     for i in ids:
         out += ["--module", i]

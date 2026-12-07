@@ -1,0 +1,45 @@
+# The decision loop, per concern
+
+For every concern the workload touches, fill one block. Skipped concerns get one line with the reason.
+
+```
+Concern: <name>
+Options: A <one line> | B <one line> | C <one line>
+Card: <card id(s)> (evidence, thresholds as printed) | [own: reasoning] + card missing: <topic>
+Rule applied: <the card's Choose/Avoid bullet, in your words>
+Numbers: <intake rows and the values that make it apply>
+Decision: <option>   Reversal cost: low | medium | high
+Reversal trigger: <metric, threshold, window at which you would choose differently>
+Tool: <module ids> | no module: gap
+```
+
+## Concerns and the question each answers
+
+- Data model and storage engine: what are the entities, keys and access paths; relational, document or log-shaped. Default: one relational database, normalised, until an access path or volume number refuses it.
+- Replication and partitioning: is one primary enough for the write rate and the recovery time; if not, which key splits the data evenly. Default: single primary, a standby for durability, no partitioning.
+- Consistency and transactions: per operation, what may be stale and for how long; what must commit atomically. Default: transactions inside the one database; stale reads only where the human gave a staleness budget.
+- Caching: only for a read-heavy path whose latency target the store cannot meet. Name the staleness budget and the invalidation rule, or do not cache.
+- Async, queues, streams: only for work that must outlive the request, absorb bursts, or fan out. Name delivery semantics and who deduplicates.
+- API style: pick by client needs (who calls, how often, how large); name the versioning rule.
+- Deployment topology: one deployable by default; split along an ownership or scaling number, never along a diagram.
+- Observability: for each risk in `risks.md`, the signal that shows it. Design the signal with the feature.
+- Failure modes: for each dependency, what happens when it is slow, down or wrong; timeouts, retries with limits, idempotency.
+- Security boundaries: trust boundaries, who may read what, tenancy isolation, secrets, audit trail.
+- Cost: the monthly figure at the stated numbers, and the line that dominates it.
+
+## Extra procedures
+
+- Multi-tenancy: pick the isolation level from intake (logical: tenant key on every row plus an enforced filter; physical: schema or database per tenant, only if regulation or a noisy-neighbour number demands). Write the test that proves no query escapes the filter. Trigger: one tenant above a stated share of load.
+- Schema evolution: every change is expand, migrate, contract; each step deployable alone; the old and new code both run during the step. Write the rollback of each migration, or mark it one-way and ask the human.
+- Transactional versus reporting storage: if reports scan a large share of the rows (intake: reporting load) or must not slow the write path, give them a separate read path (replica or copy) with the freshness bound from intake; otherwise same store.
+- Idempotency and backpressure: every retried operation gets a key and a dedup window; every queue gets a bound and a rule when full (reject, shed or slow the producer). Name which.
+- Partition key, skew and ordering: pick the key from the access path; compute the share of the hottest key against an even split; ordering holds only inside one key, say so; write the number at which the hot key is split.
+
+## Rules of the loop
+
+1. Options come first, at least two real ones, the boring one always among them.
+2. The card decides, not preference. If two cards disagree, say so and let the numbers choose.
+3. A number must appear in "Numbers" for any option that adds a moving part. No number, no added part.
+4. The reversal trigger is measurable and has a window; "if it gets slow" is not a trigger.
+5. Reversal cost `high` makes the decision a step-5 checkpoint.
+6. Decisions that depend on each other (consistency and replication, topology and tenancy) are written side by side and checked for contradiction before the ADR is final.

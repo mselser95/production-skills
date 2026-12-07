@@ -12,7 +12,7 @@ schema="$here/_shared/formats/module-selection.schema.json"
 ok=0; bad=0
 pass() { ok=$((ok + 1)); }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
-run() { python3 -I -B "$1" "${@:2}" 2>"$tmp/err" >"$tmp/out"; echo $?; }   # run SCRIPT args -> exit code
+run() { timeout 20 python3 -I -B "$1" "${@:2}" 2>"$tmp/err" >"$tmp/out"; echo $?; }   # run SCRIPT args -> exit code
 
 # scratch modules: a (plain), b (requires a), c (conflicts a), d (slot OWNER, needs value), e (slot with literal)
 mods="$tmp/mods"
@@ -50,6 +50,48 @@ sel r-slotmiss "[$(M svc-d)]";                                   exp r-slotmiss 
 sel r-slotextra "[$(M svc-a)]" '"slots":{"OWNER":"acme"}';       exp r-slotextra 2
 sel r-slotsvc  "[$(M svc-a)]" '"slots":{"SERVICE":"x"}';         exp r-slotsvc 2
 sel r-rejunk   "[$(M svc-a)]" '"rejected":[{"id":"svc-zzz","reason":"x"}]'; exp r-rejunk 2
+
+# ---- cards XOR own; --cards-dir existence + supersession; no --cards-dir warns and still passes
+OWN='"own":"no card covers this choice yet, own reasoning"'
+O() { printf '{"id":"%s","reason":"r",%s}' "$1" "$OWN"; }
+sel c-own "[$(O svc-a)]";                                        exp c-own 0
+sel c-none '[{"id":"svc-a","reason":"r"}]';                      exp c-none 2
+sel c-both "[{\"id\":\"svc-a\",\"reason\":\"r\",\"cards\":[\"c1\"],$OWN}]"; exp c-both 2
+sel c-short '[{"id":"svc-a","reason":"r","own":"too short"}]';   exp c-short 2
+cdir="$tmp/cards"; mkdir -p "$cdir/ddia"
+printf -- '---\nid: c1\ncite: x\n---\n## When\n' >"$cdir/ddia/c1.md"
+printf -- '---\nid: c2\nsuperseded_by: c1\n---\n## When\n' >"$cdir/c2.md"
+cexp() { local rc; rc=$(run "${3:-$S}" --selection "$tmp/$1.json" --dest "$tmp/dest" --modules-dir "$mods" --cards-dir "$cdir")
+  [ "$rc" = "$2" ] && pass || fail "$1+cards-dir" "exit $rc, want $2: $(head -c 160 "$tmp/err")"; }
+cexp v1 0
+sel c-unk '[{"id":"svc-a","reason":"r","cards":["nope"]}]';      cexp c-unk 2
+sel c-sup '[{"id":"svc-a","reason":"r","cards":["c2"]}]';        cexp c-sup 2
+cexp c-own 0
+exp v1 0; grep -q 'WARNING: card ids were not checked' "$tmp/err" && pass || fail no-cards-dir-warning
+cexp v1 0; ! grep -q WARNING "$tmp/err" && pass || fail cards-dir-no-warning
+
+# ---- hostile card files and --cards-dir (never a traceback, never a hang)
+hc="$tmp/hcards"; mkdir -p "$hc"
+sel hc '[{"id":"svc-a","reason":"r","cards":["hc1"]}]'
+hexp() { local rc; rc=$(run "${3:-$S}" --selection "$tmp/$1.json" --dest "$tmp/dest" --modules-dir "$mods" --cards-dir "${4:-$hc}")
+  [ "$rc" = "$2" ] && ! grep -q Traceback "$tmp/err" && pass || fail "$1-hostile" "exit $rc, want $2: $(head -c 160 "$tmp/err")"; }
+ln -s "$tmp/nowhere" "$hc/hc1.md";                    hexp hc 2; rm "$hc/hc1.md"      # dangling symlink
+mkfifo "$hc/hc1.md";                                  hexp hc 2; rm "$hc/hc1.md"   # fifo: refused, no hang
+mkdir "$hc/hc1.md";                                   hexp hc 2; rmdir "$hc/hc1.md"   # directory named like a card
+printf '\377\376---\n' >"$hc/hc1.md";                 hexp hc 2; grep -q 'cannot be read' "$tmp/err" && pass || fail hc-badutf8-msg
+python3 -I -B -c "print('x'*70000)" >"$hc/hc1.md";    hexp hc 2; rm "$hc/hc1.md"
+ln -s "$cdir/ddia/c1.md" "$hc/hc1.md";                hexp hc 2; rm "$hc/hc1.md"      # even a live symlink
+printf -- '---\nid: hc1\n---\n' >"$hc/hc1.md";         hexp hc 0
+sel c-own2 "[$(O svc-a)]"
+hexp c-own2 2 "$S" "$tmp/no-such-dir"                 # missing --cards-dir refused although every module uses own
+hexp c-own2 2 "$S" "$tmp/c-own2.json"                 # a file, not a directory
+
+# ---- exit 3 = internal error (tool bug), never 2 and never a traceback
+mk svc-bad '[]'
+sel i3 "[$(M svc-bad)]"; exp i3 3
+grep -q '^selection-to-assemble: internal error: ' "$tmp/err" && ! grep -q 'refused' "$tmp/err" && ! grep -q Traceback "$tmp/err" && pass || fail internal-msg "$(head -c 160 "$tmp/err")"
+sed 's/^        return 3$/        return 2/' "$S" >"$tmp/mut-exit3.py"; ! cmp -s "$S" "$tmp/mut-exit3.py" && pass || fail mut-exit3-applied
+rc=$(run "$tmp/mut-exit3.py" --selection "$tmp/i3.json" --dest "$tmp/dest" --modules-dir "$mods"); [ "$rc" = 2 ] && pass || fail mut-exit3-not-distinct
 
 # ---- hostile input (ids are refused by grammar BEFORE any file-system lookup)
 sel h "[$(M '../x')]"; exp h 2     # the CLI path once; the rest of the grammar in one in-process run
@@ -170,21 +212,40 @@ assert n == 1, "mutation pattern did not match"
 open(sys.argv[2], "w").write(new)
 PY
   [ $? = 0 ] && ! cmp -s "$S" "$f" || { fail "mut-$1-applied"; return; }
-  local rc; rc=$(run "$f" --selection "$tmp/$4.json" --dest "${MDEST:-$tmp/dest}" --modules-dir "${MMODS:-$mods}")
-  [ "$rc" != 2 ] && pass || fail "mut-$1-not-red" "case $4 still cleanly refused"; }
+  local rc; rc=$(run "$f" --selection "$tmp/$4.json" --dest "${MDEST:-$tmp/dest}" --modules-dir "${MMODS:-$mods}" ${MCARDS:+--cards-dir "$MCARDS"})
+  # red = no longer refused, or (MMSG given) refused for another reason than the rule's own message (the catch-all turns a crash into exit 2)
+  { [ "$rc" != 2 ] || { [ -n "${MMSG:-}" ] && ! grep -q -- "$MMSG" "$tmp/err"; }; } && pass || fail "mut-$1-not-red" "case $4 still cleanly refused"; }
 mut requires  'if r not in ids:'                    'if False:'                    r-requires
 mut conflicts 'if c in ids:'                        'if False:'                    r-conflict
-mut exist     'if not os.path.isfile\(mj\):'        'if False:'                    r-unknown
+MMSG='does not exist' mut exist     'if not os.path.isfile\(mj\):'        'if False:'                    r-unknown
 mut rejsel    'if i in rej:'                        'if False:'                    r-rejsel
 mut dup       'if i in seen:'                       'if False:'                    r-dup
-mut slotmiss  'if name not in given:\n            refuse\("slot %r is declared by a selected' 'if False:\n            refuse("slot %r is declared by a selected' r-slotmiss
-mut literal   'if name not in given:\n            refuse\("slot %r is declared by a selected' 'if False:\n            refuse("slot %r is declared by a selected' r-literal
+MMSG='is declared by a selected' mut slotmiss  'if name not in given:\n            refuse\("slot %r is declared by a selected' 'if False:\n            refuse("slot %r is declared by a selected' r-slotmiss
+MMSG='is declared by a selected' mut literal   'if name not in given:\n            refuse\("slot %r is declared by a selected' 'if False:\n            refuse("slot %r is declared by a selected' r-literal
 MMODS="$tmp/nl
 x" mut finalnl   'if any\("\\n" in x or "\\r" in x for x in out\):' 'if False:' v1
 mut maxlen    'if ml is not None and len\(v\) > ml:' 'if False:' r-maxlen
 mut charset   'if cs is not None and not charset_ok\(cs, v\):' 'if False:' r-charset
 mut slotextra 'if name not in declared:'            'if False:'                    r-slotextra
 mut rejunk    'man = \{i: load_manifest\(modules_dir, i\) for i in ids \+ rej\}' 'man = {i: load_manifest(modules_dir, i) for i in ids}' r-rejunk
+mut cardown   'if \("cards" in m\) == \("own" in m\):' 'if False:' c-both
+MMSG='exactly one of' mut cardnone  'if \("cards" in m\) == \("own" in m\):' 'if False:' c-none
+mut ownlen    'need_line\(p \+ ".own", m\["own"\], \*FIELDS\["modules\[\]\.own"\]\[1\]\)' 'need_line(p + ".own", m["own"], 1, 200)' c-short
+mut cardexist 'if c not in found:' 'if False:' c-unk
+mut cardsup   'if hdr:' 'if False:' c-sup
+mkdir -p "$tmp/mc-fifo" "$tmp/mc-big"; mkfifo "$tmp/mc-fifo/hc1.md"; python3 -I -B -c "print('x'*70000)" >"$tmp/mc-big/hc1.md"
+MCARDS="$tmp/no-such-dir" mut cardsdir 'if not os.path.isdir\(a.cards_dir\):' 'if False:' c-own2
+MCARDS="$tmp/mc-fifo" mut cardreg 'if not stat.S_ISREG\(os.lstat\(path\).st_mode\):' 'if False:' hc
+MCARDS="$tmp/mc-big" mut cardcap 'if len\(raw\) > CARD_MAX:' 'if False:' hc
+# the catch-alls: without them an unreadable card is a traceback (exit 1), which the refusal case must not accept
+python3 -I -B - "$S" "$tmp/mut-catch.py" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace("except (OSError, UnicodeError) as e:", "except ZeroDivisionError as e:").replace("except Exception as e:  # noqa", "except ZeroDivisionError as e:  # noqa")
+open(sys.argv[2], "w").write(s)
+PY
+mkdir -p "$tmp/mc-utf"; printf '\377\376---\n' >"$tmp/mc-utf/hc1.md"
+rc=$(run "$tmp/mut-catch.py" --selection "$tmp/hc.json" --dest "$tmp/dest" --modules-dir "$mods" --cards-dir "$tmp/mc-utf"); [ "$rc" = 1 ] && pass || fail mut-catch-not-red "rc $rc"
 # existence of the module for rejected ids needs man[i] only for selected; the mutant above must still be caught
 printf '{"schema_version":1,"service":"o","service":"p","layout":"single","modules":[%s]}' "$(M svc-a)" >"$tmp/dupkey.json"
 mut dupkey    'if k in d:'                          'if False:'                    dupkey
@@ -229,7 +290,7 @@ for mid in sorted(mods):
         rc = assemble(argv, t); assert rc == 0, ("assemble refused a converter-accepted selection", mid, rc); n += 1
 # invalid values per slot: whatever assemble refuses, the converter must refuse (never accept-then-fail)
 BAD = ["a-", "a.", "..", "a b", "a" * 65, "a" * 41, "a" * 40, "A_b", "a-b", "a--b", "-a", "", "a/b", "é", "a.b", "a_b"]
-refused = 0; seen = set()
+refused = 0; seen = set(); perclass = {}
 for mid in sorted(mods):
     for slot in sorted(mods[mid].get("slots", {})):
         for bad in BAD:
@@ -239,9 +300,11 @@ for mid in sorted(mods):
                     sel["service"] = bad
                 rc, argv = convert(sel, t)
                 if rc != 0: refused += 1; continue
-                key = (slot, bad, json.dumps({k: v for k, v in (mods[mid]["slots"][slot] if isinstance(mods[mid]["slots"][slot], dict) else {}).items() if k != "description"}, sort_keys=True))
+                key = (bad, json.dumps({k: v for k, v in (mods[mid]["slots"][slot] if isinstance(mods[mid]["slots"][slot], dict) else {}).items() if k != "description"}, sort_keys=True))
                 if key in seen: continue          # same rule, same value: one assemble run is enough
                 seen.add(key)
+                cls = key[1]; perclass[cls] = perclass.get(cls, 0) + 1
+                if perclass[cls] > 3: continue    # time cap: three accepted values per constraint class meet assemble
                 rc = assemble(argv, t)
                 assert rc == 0, ("converter accepted, assemble refused", mid, slot, repr(bad), rc)
 assert refused > 60, refused

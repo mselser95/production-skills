@@ -1,12 +1,10 @@
 ---
 name: prod-new
 description: >
-  Greenfield: scaffolds a NEW service repo born at the standard
-  (core/orchestration/shell zones, tracing, metrics, registries, every gate
-  wired in CI and Makefile), deriving only the machinery the service needs.
-  Use when no repo or code exists yet ("create a new service", "start a repo
-  for X", "armemos el repo nuevo de X"); an existing repo goes through prod-
-  bootstrap.
+  Greenfield: scaffolds a NEW service repo born at the standard (core/orchestration/shell zones, tracing, metrics,
+  registries, every gate wired in CI and Makefile), deriving only the machinery needed. Use when no repo or code
+  exists yet ("create a new service", "start a repo for X"); existing repo: prod-bootstrap. Storage or topology
+  undecided: prod-architect first.
 ---
 ## When to use
 
@@ -86,6 +84,16 @@ a starting point to grow into it.
 - **RULE NO-INVENTED-SEMANTICS:** capability semantics, invariants and the
   tier come from the human's answers. You may propose them from the purpose
   line; you may not decide them.
+
+## Phase 0 — design input (only when prod-architect handed one over)
+
+Open design gap: this skill does NOT run `assemble.py` today (Phase 2 scaffolds by its own steps), so a selection
+cannot replace any argv. What IS consumed, and nothing more:
+1. Validate with `python3 -I -B <production-skills>/scripts/selection-to-assemble.py --selection <file> --dest <dir> --cards-dir <production-skills>/prod-architect/cards`; exit 2 (refused) goes back to the human, never worked around; exit 3 (internal error) is a tool bug: stop and report. The printed argv is not run.
+2. The selected modules, `layout` and slot values are the scaffold's REQUIRED PIECES: list them in Phase 1's proposal. They are the pieces the scaffold must contain; Phase 2 does not yet run the assembler (tracked).
+3. Do not re-ask what the ADR answers: Q1 (what it does and owns) and Q3 (boundaries) come from its context and decisions, confirmed in one line. Q2 (tier) and Q4 (never-events) stay yours unless the ADR states them.
+4. WHAT vs HOW: the ADR wins on WHAT (modules, layout, slots; a queue or broker module is WHAT). The outbox / event-log mechanism Phase 1b derives is HOW and is kept unless the ADR explicitly rejects it; then STOP.
+5. If any prod-new rule contradicts the ADR, STOP and return the contradiction to the human. Never silently override either.
 
 ## Phase 1 — The four questions (one message, proposals pre-filled)
 
