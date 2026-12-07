@@ -4,7 +4,7 @@ cite: paper:metastable-failures-distributed-systems
 evidence: moderate
 thresholds: derived
 decision: how a service bounds queues, sheds load and retries so an overload does not become a sustained outage
-tools: broker-sqs, cache-redis
+tools: broker-rabbitmq, broker-sqs, cache-redis
 related: cache-aside-and-invalidation, log-vs-queue-messaging, cache-sizing-and-admission, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, queue-delay-target-and-drop-policy, rate-limiting-and-admission-control, reliability-and-fault-tolerance-budgeting, staged-event-driven-concurrency, actor-isolation-and-supervision, stale-while-revalidate-and-origin-shield, retry-layering-and-schedule-across-call-chain, consumer-fetch-batching-and-inflight-cap, stampede-protection-choice, cache-outage-fail-open-and-warmup
 ---
 ## When
@@ -18,6 +18,7 @@ Scale: Apply to any path where peak demand can exceed capacity, or retries multi
 - Cap retries with a budget as a fraction of traffic, use backoff with jitter, and pass deadlines downstream. [own: budget and jitter are standard practice, not stated by the cited papers]
 - Shed load, and split resources in a fixed way so the critical path keeps its share. [cite: paper:hints-computer-system-design]
 - Fail fast and keep the stable state simple. [own: not stated by the hints paper]
+- Give the broker a memory and disk watermark below its container limit, bound each queue by length and bytes with reject-on-full so publishers see a refusal, and alert on the alarm; a broker alarm blocks every publisher, so it is a throttle to monitor and not a capacity plan. [own: a bounded queue and a visible alarm turn overload into a signal] [tools: broker-rabbitmq]
 ```yaml
 client:
   retry_budget_ratio: 0.1
@@ -43,3 +44,4 @@ Shedding drops some requests deliberately to keep the rest fast. Budgets lower r
 - Managed queue buffering, built with broker-sqs: wins for async work that can wait.
 - Shared token-bucket rate limiter, built with cache-redis: wins to cap request rate across many instances.
 - Service mesh limits: none in tree.
+- Broker flow control, built with broker-rabbitmq: wins when publishers must be slowed by the broker itself, with a bounded queue and alarms alerted on.

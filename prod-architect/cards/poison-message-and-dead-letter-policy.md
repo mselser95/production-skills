@@ -4,7 +4,7 @@ cite: paper:queues-databases
 evidence: moderate
 thresholds: derived
 decision: what a consumer does with a message it cannot process (retry, delay, park aside, or halt) so one bad message neither loops forever nor blocks everything behind it
-tools: broker-sqs, broker-kafka, db-postgres
+tools: broker-sqs, broker-kafka, broker-rabbitmq, db-postgres
 related: log-vs-queue-messaging, queue-in-the-database, job-queue-priority-lanes-and-leases, retry-layering-and-schedule-across-call-chain, delayed-and-scheduled-delivery, consumer-fetch-batching-and-inflight-cap
 ---
 ## When
@@ -16,6 +16,7 @@ Scale: With a retry delay of 30 seconds and 10 attempts a message occupies a wor
 - On a keyed log where order per key matters, parking one message lets later ones for that key overtake it; choose per topic between halting that partition (alert, fix, resume; the queues-as-databases paper likewise treats a queue whose servers keep failing as broken and needing a human) [cite: paper:queues-databases]; or parking with a per-key block that holds later messages for the same key. [own: skipping breaks the per-key sequence]  [tools: broker-kafka]
 - Treat the dead-letter store as a queue with an owner, an age alert, and a redrive tool that replays through the normal handler once the cause is fixed. [own: an unowned parking lot is a silent data loss] [tools: db-postgres]
 - Make the handler idempotent so redrive and redelivery are safe. [cite: paper:end-end-arguments-system]
+- Where the broker supports it, set the attempt cap on the queue itself (a finite delivery limit and a dead-letter exchange) so the broker parks the message after the last redelivery, and let only an operator role read the dead-letter queue. [own: a cap in the broker holds for every consumer, including a buggy one] [tools: broker-rabbitmq]
 ## Avoid
 - Infinite immediate retry; it burns a worker and hides the failure. [own: no backoff turns one message into a hot loop]
 - Dropping a failed message after the last attempt with only a log line. [own: the data is gone and nobody is paged]
@@ -30,3 +31,4 @@ Halting a partition protects order and stops the pipeline for every key on it; p
 - Native redrive and dead-letter queues, in broker-sqs.
 - Retry-topic and parking-topic pattern, in broker-kafka.
 - Failed rows in a table with a status column, in db-postgres; see queue-in-the-database.
+- Delivery limit and dead-letter exchange configured as code, in broker-rabbitmq.

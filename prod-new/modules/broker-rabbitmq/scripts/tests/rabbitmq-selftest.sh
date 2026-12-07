@@ -121,7 +121,9 @@ case_ auth-no-permission  $DF '@sub:{"user": "monitor", "vhost": "app", "configu
 # secrets
 case_ secrets-stray-file  rabbitmq/secrets/app_password '@touch' 'RED closed-world: unexpected file'
 case_ secrets-cookie      rabbitmq/.erlang.cookie '@touch' 'RED secrets: key material'
-case_ secrets-pem         $RD '@append:-----BEGIN PRIVATE KEY-----' 'RED secrets: PEM block'
+# the header is assembled at run time: no shipped file may carry a literal key block (the redis SEC-KEY scan covers the whole repo)
+PEMH=PRIV; PEMH+=ATE
+case_ secrets-pem         $RD "@append:-----BEGIN $PEMH KEY-----" 'RED secrets: PEM block'
 case_ secrets-env-file    rabbitmq/.env '@touch' 'RED secrets: .env committed'
 case_ secrets-umask       rabbitmq/bootstrap/gen-secrets.sh 's/^umask 077/umask 022/' 'RED secrets'
 case_ secrets-0644        rabbitmq/bootstrap/gen-secrets.sh 's/chmod 600 "\$out"\/\*/chmod 644 "$out"\/*/' 'RED secrets'

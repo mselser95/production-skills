@@ -20,6 +20,15 @@ if [ -n "$res" ]; then
   done <<< "$res"
 fi
 fails=$reds
+# an assembled monorepo: its units list (flow or block entries) must carry this unit
+if [ -f "$root/repo.yaml" ]; then
+  ru_rc=0; ru_err=$(python3 -I -B "$here/repo_units.py" "$root/repo.yaml" id=rabbitmq kind=broker language=rabbitmq path=rabbitmq 2>&1) || ru_rc=$?
+  case "$ru_rc" in
+    0) ;;
+    1) echo "RED repo-yaml: repo.yaml has no unit rabbitmq (broker/rabbitmq, path rabbitmq)"; fails=$((fails+1));;
+    *) echo "RED repo-yaml: repo.yaml refused: $ru_err"; fails=$((fails+1));;
+  esac
+fi
 # a crash (traceback) or a non-0/1 exit is a failure, never a silent green
 if [ "$py_rc" -gt 1 ] || { [ "$py_rc" -eq 1 ] && [ "$reds" -eq 0 ]; }; then
   echo "RED check: rabbitmq_check.py exited $py_rc without a RED line (crash)"

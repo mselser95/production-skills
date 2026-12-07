@@ -60,7 +60,7 @@ for dp, dn, fn in os.walk(rmq):
         found.add(os.path.relpath(os.path.join(dp, f), rmq))
 for f in sorted(found - EXPECTED):
     red("closed-world", "unexpected file rabbitmq/%s (secrets and local state never enter the tree)" % f)
-SCRIPTS = ["rabbitmq-check.sh", "rabbitmq_check.py", "rabbitmq-live.sh", "rabbitmq-verify.sh", "rabbitmq_defs.py", "amqp_probe.py"]
+SCRIPTS = ["rabbitmq-check.sh", "rabbitmq_check.py", "rabbitmq-live.sh", "rabbitmq-verify.sh", "rabbitmq_defs.py", "amqp_probe.py", "repo_units.py"]
 for s in SCRIPTS:
     if not os.path.isfile(os.path.join(root, "scripts", s)):
         red("closed-world", "missing script scripts/" + s)

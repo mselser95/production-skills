@@ -35,14 +35,14 @@ KINDS = {"service": ("services", ("go", "rust", "python", "node", "dotnet", "php
          "package": ("packages", ("ts",)),
          "database": (None, ("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")),
          "cache": (None, ("redis", "memcached")),
-         "broker": (None, ("kafka", "nats", "sqs")),
+         "broker": (None, ("kafka", "nats", "sqs", "rabbitmq")),
          "infra": (None, ("terraform", "ansible", "kubernetes"))}
 # A kind whose top is None has FIXED unit paths: one per (kind, language), at most one unit per pair (the assembler keeps
 # the same table, scripts/assemble.py FIXED_PATHS; the selftest pins the two equal).
 FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
                ("database", "mysql"): "mysql", ("database", "sqlite"): "sqlite", ("database", "clickhouse"): "clickhouse", ("database", "opensearch"): "opensearch", ("database", "cassandra"): "cassandra", ("database", "sqlserver"): "sqlserver",
                ("cache", "redis"): "redis", ("cache", "memcached"): "memcached",
-               ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs",
+               ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs", ("broker", "rabbitmq"): "rabbitmq",
                ("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",
                ("infra", "kubernetes"): "deploy/k8s"}
 # The kinds whose unit is driven by `make <target>` (everything else is a pnpm unit, TS_KINDS).

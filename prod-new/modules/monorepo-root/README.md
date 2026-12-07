@@ -247,7 +247,7 @@ it is pinned against the root `package.json` (`packageManager` for pnpm, `.nvmrc
 | PHP (service) | `make verify` (includes `check-fast`); the unit's gates run through `gates/in-php.sh` in the PHP image pinned by its `image.lock`, so the leg's toolchain is the runner's Docker engine | `php-unit.yml` (placed at the root, not compared) |
 | Ruby (service) | `make verify` (includes `check-fast`); the unit's gates run through `gates/in-ruby.sh` in the Ruby image pinned by its `image.lock`, so the leg's toolchain is the runner's Docker engine | `ruby-unit.yml` (placed at the root, not compared) |
 | Redis, Memcached, MongoDB, MySQL (MariaDB), SQLite, ClickHouse, OpenSearch, Cassandra, SQL Server, Kafka, SQS, Ansible, Kubernetes (cache, database, broker, infra units) | `make verify` (includes `check-fast`); the units run in pinned containers (Docker is the leg's toolchain) | none exists |
-| NATS, Terraform (broker, infra units) | `make check-fast` then `make verify` (their `verify` does not include `check-fast`; Terraform's Makefile is not in the tree yet, so it is treated the same until it lands); pinned containers | none exists |
+| NATS, RabbitMQ, Terraform (broker, infra units) | `make check-fast` then `make verify` (their `verify` does not include `check-fast`; Terraform's Makefile is not in the tree yet, so it is treated the same until it lands); pinned containers | none exists |
 | TS | the package's `pnpm run` targets, after node (the major in `.nvmrc`) and pnpm (`packageManager`) | none exists |
 
 Discovery emits only `verify` for a service whose template `verify` has `check-fast` as a prerequisite (all three service languages;

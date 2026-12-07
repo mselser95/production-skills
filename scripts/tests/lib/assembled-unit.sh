@@ -9,10 +9,10 @@
 
 # The monorepo layout is assembled WITH a real sibling service unit: a unit check that walks the repository root instead of its own directory
 # reads the service's scripts and goes red here, which a lone-unit repository never shows.
-# It also carries two modules that OWN root scripts/ files (cache-redis, broker-nats): a check that scans the shared root scripts/ judges their
+# It also carries two modules that OWN root scripts/ files (cache-redis, broker-nats, broker-rabbitmq): a check that scans the shared root scripts/ judges their
 # files and goes red. A row for one of those two modules leaves it out of its own sibling list (no module twice).
 AU_SIBLING=(--unit service-go:catalog --slot OWNER=acme --slot SERVICE=catalog)
-au_siblings() { local x; printf '%s\n' "${AU_SIBLING[@]}"; for x in cache-redis broker-nats; do [ "$x" = "$1" ] || printf '%s\n%s\n' --module "$x"; done; }
+au_siblings() { local x; printf '%s\n' "${AU_SIBLING[@]}"; for x in cache-redis broker-nats broker-rabbitmq; do [ "$x" = "$1" ] || printf '%s\n%s\n' --module "$x"; done; }
 # `norepo:<reason>` is a deviation, so it is narrow: a non-empty reason, and only a module listed here (a unit whose check never reads repo.yaml).
 AU_NOREPO_ALLOW=" db-opensearch "
 # au_norepo_ok MODULE TOL: 0 when TOL is a well-formed norepo declaration of an allowed module
@@ -44,6 +44,7 @@ RUN=(
  "db-sqlite|sqlite|sqlite-check.sh|sqlite-selftest.sh|^FAIL 0\$|pragmas.sql|ONLY=\"\"; MANIFEST=\"\"|ONLY=\"\"; MANIFEST=1|\"language\":\"sqlite\"|\"language\":\"zz\"|flag|database|sqlite|1"
  "db-mongo|mongo|mongo-check.sh|mongo-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=\"\"|MANIFEST=1|\"language\": \"mongodb\"|\"language\": \"zz\"|flag|database|mongodb|1"
  "broker-nats|nats|nats-check.sh|nats-selftest.sh|^nats-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=1; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|nats|1"
+ "broker-rabbitmq|rabbitmq|rabbitmq-check.sh|rabbitmq-selftest.sh|^rabbitmq-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=--manifest; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|rabbitmq|1"
  "cache-redis|redis|cache-check.sh|cache-selftest.sh|^cache-check: OK\$|README.md|MANIFEST=\"\"; DIR=\"\"|MANIFEST=1; DIR=\"\"|\"language\": \"redis\"|\"language\": \"zz\"|pos|cache|redis|1"
  "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|1"
  "db-opensearch|opensearch|opensearch-check.sh|opensearch-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"opensearch\"|\"language\": \"zz\"|flag|database|opensearch|norepo:the unit check-fast does not read repo.yaml (the root monorepo_check owns the unit entry)"
@@ -265,6 +266,7 @@ ROWS=(
  "db-sqlite|sqlite|sqlite-selftest.sh|image.lock|1|1|1"
  "db-mongo|mongo|mongo-selftest.sh|observability/image.lock|1|1|1"
  "broker-nats|nats|nats-selftest.sh||0|0|0"
+ "broker-rabbitmq|rabbitmq|rabbitmq-selftest.sh||0|0|0"
  "cache-redis|redis|cache-selftest.sh|observability/image.lock|1|0|1"
  "db-mysql|mysql|mysql-selftest.sh|observability/image.lock|1|1|1"
  "db-clickhouse|clickhouse|clickhouse-selftest.sh|observability/image.lock|1|1|1"

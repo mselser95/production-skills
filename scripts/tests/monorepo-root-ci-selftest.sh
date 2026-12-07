@@ -1328,7 +1328,7 @@ d_nk_path() { local r out rc; r="$(mkinv nkpath "{ id: \"x\", kind: \"cache\", l
   [[ $rc -ne 0 ]] && grep -q "path 'cache/redis' must be redis" <<<"$out"; }
 is "kinds: one unit of each new kind/language (node, php, dotnet, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, redis, memcached, kafka, nats, sqs, terraform, ansible, kubernetes) is discovered with its targets" 0 d_nk "$R"
 is "kinds: a registered language at the wrong path is refused (cache redis at cache/redis)" 0 d_nk_path "$R"
-for nu in "service bun services/x" "database couchdb mongo" "cache valkey redis" "broker rabbitmq kafka" "infra pulumi infra/pulumi"; do
+for nu in "service bun services/x" "database couchdb mongo" "cache valkey redis" "broker activemq kafka" "infra pulumi infra/pulumi"; do
   read -r nk nl np <<<"$nu"
   is "kinds: an unknown language under kind $nk ($nl) is refused" 0 d_nk_unknown "$R" "$nk" "$nl" "$np"
 done
@@ -1355,7 +1355,7 @@ asm_unknown() { local x="$tmp/xm-$2" d="$tmp/xm-dest-$2"; rm -rf "$x" "$d"; mkdi
   printf '{"id":"xmod","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"%s","placement":{"%s/**":"root"},"units":[{"id":"x","kind":"%s","language":"%s","path":"%s"}]}\n' "$2" "${4%%/*}" "$2" "$3" "$4" >"$x/xmod/module.json"
   local out rc; out="$("$py" -I -B "$1" --modules-dir "$x" --dest "$d" --layout monorepo --module xmod 2>&1)"; rc=$?
   [[ $rc -ne 0 ]] && grep -q "language '$3' is not registered for kind $2" <<<"$out"; }
-for nu in "database couchdb mongo" "cache valkey redis" "broker rabbitmq kafka" "infra pulumi infra/pulumi"; do
+for nu in "database couchdb mongo" "cache valkey redis" "broker activemq kafka" "infra pulumi infra/pulumi"; do
   read -r nk nl np <<<"$nu"
   is "assembler: an unknown language under kind $nk ($nl) is refused (exit non-zero, named)" 0 asm_unknown "$asm" "$nk" "$nl" "$np"
 done
@@ -2277,7 +2277,7 @@ mut "fixed path: broker sqs moved -> RED" "$CK" '("broker", "sqs"): "sqs"' '("br
 mut "fixed path: infra kubernetes moved -> RED" "$CK" '("infra", "kubernetes"): "deploy/k8s"' '("infra", "kubernetes"): "k8s"' d_nk
 mut "unknown language: database accepts couchdb -> RED" "$CK" '("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")' '("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "couchdb")' d_nk_unknown database couchdb mongo
 mut "unknown language: cache accepts valkey -> RED" "$CK" '("redis", "memcached")' '("redis", "memcached", "valkey")' d_nk_unknown cache valkey redis
-mut "unknown language: broker accepts rabbitmq -> RED" "$CK" '("kafka", "nats", "sqs")' '("kafka", "nats", "sqs", "rabbitmq")' d_nk_unknown broker rabbitmq kafka
+mut "unknown language: broker accepts activemq -> RED" "$CK" '("kafka", "nats", "sqs", "rabbitmq")' '("kafka", "nats", "sqs", "rabbitmq", "activemq")' d_nk_unknown broker activemq kafka
 mut "unknown language: infra accepts pulumi -> RED" "$CK" '("terraform", "ansible", "kubernetes")' '("terraform", "ansible", "kubernetes", "pulumi")' d_nk_unknown infra pulumi infra/pulumi
 mut "workflow: the unit-path step loses deploy/k8s -> RED" "$WF" 'infra/ansible|deploy/k8s)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
             echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or one' 'infra/ansible)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
@@ -2297,7 +2297,7 @@ amut "broker kafka/nats/sqs removed from FIXED_PATHS" '("broker", "kafka"): "kaf
 amut "infra paths removed from FIXED_PATHS" '("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",' '' asm_nk
 amut "database accepts couchdb" '("database", "mongodb"): "mongo",' '("database", "mongodb"): "mongo", ("database", "couchdb"): "mongo",' asm_unknown database couchdb mongo
 amut "cache accepts valkey" '("cache", "redis"): "redis",' '("cache", "redis"): "redis", ("cache", "valkey"): "redis",' asm_unknown cache valkey redis
-amut "broker accepts rabbitmq" '("broker", "kafka"): "kafka",' '("broker", "kafka"): "kafka", ("broker", "rabbitmq"): "kafka",' asm_unknown broker rabbitmq kafka
+amut "broker accepts activemq" '("broker", "kafka"): "kafka",' '("broker", "kafka"): "kafka", ("broker", "activemq"): "kafka",' asm_unknown broker activemq kafka
 amut "infra accepts pulumi" '("infra", "ansible"): "infra/ansible",' '("infra", "ansible"): "infra/ansible", ("infra", "pulumi"): "infra/pulumi",' asm_unknown infra pulumi infra/pulumi
 
 # ---- 3d mutants
