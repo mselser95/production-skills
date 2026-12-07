@@ -183,4 +183,3 @@ paper:sparrow	Sparrow: Distributed, Low Latency Scheduling	Ousterhout et al.	201
 paper:omega	Omega: flexible, scalable schedulers for large compute clusters	Schwarzkopf et al.	2013	EuroSys	https://research.google/pubs/omega-flexible-scalable-schedulers-for-large-compute-clusters/	distributed	scheduling
 paper:dryad	Dryad: Distributed Data-parallel Programs from Sequential Building Blocks	Isard et al.	2007	EuroSys	https://www.microsoft.com/en-us/research/publication/dryad-distributed-data-parallel-programs-from-sequential-building-blocks/	distributed	batch
 paper:cloud-programming-simplified	Cloud Programming Simplified: A Berkeley View on Serverless Computing	Jonas et al.	2019	arXiv:1902.03383	https://arxiv.org/abs/1902.03383	distributed	deployment
-paper:bw-tree	The Bw-Tree: A B-tree for New Hardware Platforms	Levandoski et al.	2013	ICDE	https://www.microsoft.com/en-us/research/publication/the-bw-tree-a-b-tree-for-new-hardware/	monolith	storage

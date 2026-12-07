@@ -13,7 +13,6 @@ Scale: Decide only when a tuned single node sustains less than 70 percent [own: 
 ## Choose
 - Establish a single-threaded, well-written baseline first and report the number of cores or machines a distributed system needs before it beats that baseline. [cite: paper:scalability-but-cost]
 - Profile where one transaction spends its time: buffer management, locking, logging and latching take a large share of the work, so a leaner engine design can beat adding hardware. [cite: paper:oltp-through-looking-glass]
-- If that profile shows latching and in-place page updates dominating a many-core, in-memory index, look at a latch-free index design before adding machines; the Bw-tree is the paper's example of removing latches from the index layer. [cite: paper:bw-tree]
 - Understand the standard components of a database engine, such as process model, storage, transaction manager and query processor, and tune them before replacing them. [cite: paper:architecture-of-a-database-system] [tools: db-postgres]
 - Scale up first, then add replicas for reads, and shard only when write throughput or data size exceeds one node after tuning. [own: ordering by increasing operational cost] [tools: db-postgres]
 - Run an embedded engine in process for analytical or batch work that fits on one box, before building a cluster for it. [cite: paper:duckdb]

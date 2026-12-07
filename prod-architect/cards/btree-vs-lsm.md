@@ -16,7 +16,6 @@ Scale: The switch to consider is random-key writes whose index working set excee
 - Treat the choice as a three-way trade between read cost, update cost and space; improving two worsens the third. [cite: paper:designing-access-methods]
 - On a merge store, add a probabilistic membership filter per run so point reads skip runs that cannot hold the key. [cite: paper:space-time-trade-offs] [cite: paper:bigtable]
 - On a B-tree, cut size and page splits with fill factor, duplicate-key compaction in the index and ordered inserts. [cite: paper:modern-b-tree-techniques] [tools: db-postgres]
-- When the index sits mostly in memory on many cores and latching or in-place page updates are the bottleneck, consider a B-tree variant that never updates a page in place: it prepends delta records with compare-and-swap through an indirection table and consolidates them later. The authors report it clearly ahead of a conventional B-tree engine in their experiments, but no module in the tree implements it, so treat it as an engine-selection criterion. [cite: paper:bw-tree]
 - Reverse to a B-tree when read latency tails or compaction debt cost more than the write savings. [own: reversal rule from operating practice]
 ## Avoid
 - Choosing from benchmark headlines without your key size, value size and update ratio. [own: benchmarks rarely transfer across workloads]
