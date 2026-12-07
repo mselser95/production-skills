@@ -167,12 +167,48 @@ while [[ $tmp =~ (kafka_[a-z0-9_]+) ]]; do
   m="${BASH_REMATCH[1]}"; [[ $reqnames == *" $m "* ]] || fail ALERT-METRIC "alert rules use $m, not in required-metrics.txt"
   tmp="${tmp//$m/}"
 done
-tmp="$rules"
-while [[ $tmp =~ (^|$NL)[[:space:]]*-[[:space:]]alert:[[:space:]]*([A-Za-z0-9_]+) ]]; do
-  a="${BASH_REMATCH[2]}"; [[ $rules == *"runbook_url: \"RUNBOOK.md#$a\""* ]] || fail ALERT-RUNBOOK "alert $a has no runbook_url \"RUNBOOK.md#$a\" annotation"
-  [[ $rb =~ (^|$NL)\#\#[[:space:]]+$a($NL|$) ]] || fail ALERT-RUNBOOK "alert $a has no '## $a' in RUNBOOK.md"
-  tmp="${tmp#*alert: $a}"
-done
+# per-alert blocks (`- alert: X` up to the next `- alert:`); comment lines and trailing ` #...` are ignored, so a runbook_url
+# counts only as a live key inside THAT block's own `annotations:` map. Same walk over the promtool test file (per alertname).
+rb_seen=" "; rb_name=""; rb_cnt=0; rb_val=""; rb_in=0; rb_ind=0
+rb_end() {
+  [[ -n $rb_name ]] || return 0
+  rb_seen+="$rb_name "
+  ((rb_cnt == 1)) || fail ALERT-RUNBOOK "alert $rb_name has $rb_cnt runbook_url annotations in its own block, need exactly 1"
+  ((rb_cnt == 0)) || [[ $rb_val == "\"RUNBOOK.md#$rb_name\"" ]] || fail ALERT-RUNBOOK "alert $rb_name: runbook_url is $rb_val, need \"RUNBOOK.md#$rb_name\""
+  [[ $rb =~ (^|$NL)\#\#[[:space:]]+$rb_name($NL|$) ]] || fail ALERT-RUNBOOK "alert $rb_name has no '## $rb_name' in RUNBOOK.md"
+}
+while IFS= read -r l; do
+  [[ $l =~ ^[[:space:]]*# ]] && continue
+  l="${l%%[[:space:]]\#*}"
+  if [[ $l =~ ^[[:space:]]*-[[:space:]]alert:[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*$ ]]; then
+    nm="${BASH_REMATCH[1]}"; rb_end; rb_name="$nm"; rb_cnt=0; rb_val=""; rb_in=0; continue
+  fi
+  [[ -n $rb_name && -n ${l//[[:space:]]/} ]] || continue
+  lt="${l#"${l%%[![:space:]]*}"}"; ind=$((${#l} - ${#lt}))
+  if [[ $l =~ ^[[:space:]]*annotations:[[:space:]]*$ ]]; then rb_in=1; rb_ind=$ind; continue; fi
+  ((rb_in && ind <= rb_ind)) && rb_in=0
+  if ((rb_in)) && [[ $l =~ ^[[:space:]]*runbook_url:[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]]; then rb_cnt=$((rb_cnt + 1)); rb_val="${BASH_REMATCH[1]}"; fi
+done <<<"$rules"
+rb_end
+rd "$k/observability/alerts/kafka.rules.test.yml"; rt="$REPLY"
+ta_name=""; ta_fire=0; ta_cnt=0; ta_val=""; ta_fired=" "
+ta_end() {
+  [[ -n $ta_name ]] || return 0
+  ((ta_fire)) || return 0
+  ta_fired+="$ta_name "
+  ((ta_cnt == 1)) && [[ $ta_val == "\"RUNBOOK.md#$ta_name\"" ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml: a firing case of $ta_name needs exactly one exp_annotations runbook_url \"RUNBOOK.md#$ta_name\" (has $ta_cnt: $ta_val)"
+}
+while IFS= read -r l; do
+  [[ $l =~ ^[[:space:]]*# ]] && continue
+  l="${l%%[[:space:]]\#*}"
+  if [[ $l =~ ^[[:space:]]*-[[:space:]]eval_time: ]]; then ta_end; ta_name=""; ta_fire=0; ta_cnt=0; ta_val=""; continue; fi
+  if [[ $l =~ ^[[:space:]]*-[[:space:]]interval: ]]; then ta_end; ta_name=""; ta_fire=0; continue; fi
+  if [[ $l =~ ^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*$ ]]; then ta_name="${BASH_REMATCH[1]}"; continue; fi
+  [[ $l =~ ^[[:space:]]*exp_alerts:[[:space:]]*$ ]] && ta_fire=1
+  if [[ $l =~ ^[[:space:]]*runbook_url:[[:space:]]*(.*[^[:space:]])[[:space:]]*$ ]]; then ta_cnt=$((ta_cnt + 1)); ta_val="${BASH_REMATCH[1]}"; fi
+done <<<"$rt"
+ta_end
+for a in $rb_seen; do [[ $ta_fired == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has no firing case carrying runbook_url for alert $a"; done
 
 [[ $reqnames == *" kafka_consumergroup_lag "* && $reqnames == *" kafka_server_under_min_isr_partitions "* ]] || fail PARITY "required-metrics.txt is empty or lost its core metrics"
 [[ $rules == *"- alert: "* ]] || fail ALERT-RUNBOOK "kafka.rules.yml has no alerts"

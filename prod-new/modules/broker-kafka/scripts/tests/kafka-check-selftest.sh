@@ -60,6 +60,11 @@ mut PARITY observability/jmx/jmx-exporter.yml 'name: kafka_server_under_replicat
 mut ALERT-METRIC observability/alerts/kafka.rules.yml 'kafka_controller_offline_partitions) > 0' 'kafka_controller_offline_partitionz) > 0'
 mut ALERT-RUNBOOK observability/RUNBOOK.md '## KafkaBrokerDown' '## KafkaBrokerDwn'
 mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'RUNBOOK.md#KafkaBrokerDown' 'RUNBOOK.md#KafkaBrokerDwn'
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"${NL}      - alert: KafkaExporterDown' "${NL}      - alert: KafkaExporterDown${NL}        annotations:${NL}          runbook_url: \"RUNBOOK.md#KafkaBrokerDown\""
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' '# runbook_url: "RUNBOOK.md#KafkaBrokerDown"'
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' 'runbook_url: "RUNBOOK.md#KafkaExporterDown"'
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' "runbook_url: \"RUNBOOK.md#KafkaBrokerDown\"${NL}          runbook_url: \"RUNBOOK.md#KafkaBrokerDown\""
+mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaBrokerDown"' 'runbook_url: "RUNBOOK.md#KafkaExporterDown"'
 mut EXPORTER-LP compose.observability.yml '--sasl.username=exporter' '--sasl.username=admin'
 mut CI-WIRED Makefile 'test rules' 'tst rules'
 mut CI-WIRED Makefile 'check-fast:' "check-fast:${NL}	bash ../scripts/kafka-check.sh .. --skip-conf"
