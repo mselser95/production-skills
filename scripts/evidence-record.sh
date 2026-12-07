@@ -419,10 +419,16 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
     case "$seen" in *" $w "*) continue ;; esac
     seen+="$w "; CFLAGS+=(--inputs "$w")
   done
-  for w in ${TSV_TOOLS[@]+"${TSV_TOOLS[@]}"} "${ROW[@]:1}"; do
+  # A tool the ROW declares must exist: its `--version` failing makes the wrapper refuse (--tool failed), never key "not found". The shared @tools row lists
+  # tools many suites may run (go, golangci-lint ... absent on some runners): a missing one keys its error text, which differs from a present tool's.
+  for w in "${ROW[@]:1}"; do
     case "$w" in tool:*) w=${w#tool:} ;; *) continue ;; esac
     case "$seen" in *" tool:$w "*) continue ;; esac
-    seen+="tool:$w "; CFLAGS+=(--tool "$w\${IFS}--version\${IFS}2>&1||true") # no whitespace: --list cached prints the arguments space-joined
+    seen+="tool:$w "; CFLAGS+=(--tool "$w\${IFS}--version\${IFS}2>&1") # no whitespace: --list cached prints the arguments space-joined
+  done
+  for w in ${TSV_TOOLS[@]+"${TSV_TOOLS[@]}"}; do
+    case "$seen" in *" tool:$w "*) continue ;; esac
+    seen+="tool:$w "; CFLAGS+=(--tool "$w\${IFS}--version\${IFS}2>&1||true")
   done
   # The environment: run-once.sh runs the suite under `env -i` + its ALLOW list, so the suite sees nothing else. Of that list the ones that change what a
   # suite does (where tools are found, collation) are keyed; locations (HOME, TMPDIR, GO*) and tool conventions (CI) are not, or the cache would not travel.
@@ -465,6 +471,14 @@ wrapped_failed() { # CODE: the step's FAIL report for a wrapped run that returne
 }
 PF_RC=0 PF_ERR="" PF_MSG=""
 SS_CACHED=0
+record_cache_key() { # SUITE: the key the wrapper computes for the suite BEFORE the cache is consulted (--explain runs nothing), next to the results file: `v1 suite key12 run`.
+  # The attest compares each hit record's key with this line. It cannot recompute the key itself: PATH is keyed (--env PATH) and the attest job's PATH is not the shard job's.
+  local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" k
+  k=$(GATE_CACHE=on bash scripts/gate-run-cached.sh --explain "${WARGS[@]}" </dev/null 2>/dev/null | awk '$1 == "key" { print substr($2, 1, 12); exit }')
+  [[ "$k" =~ ^[0-9a-f]{12}$ ]] || return 0
+  case "$f" in */*) f="${f%/*}/cache-keys.tsv"; mkdir -p -- "${f%/*}" 2>/dev/null || true ;; *) f=cache-keys.tsv ;; esac
+  printf 'v1\t%s\t%s\t%s\n' "$1" "$k" "${EVIDENCE_RUN_ID:-}" >>"$f"
+}
 record_cache_hit() { # SUITE HITLINE: a CI-mode HIT is ATTESTED, never executed: it goes to cache-hits.tsv beside the results file (`v1 suite key12 run mode`) and NEVER to results.tsv, whose lines are the executed oracle
   local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" key
   key=${2##*key }; key=${key%%)*}
@@ -495,6 +509,7 @@ suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (
     if (( plain )); then
       tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$? # MUT:swallow
     else
+      if ci_cache_mode; then record_cache_key "$t"; fi
       ef=$(mktemp "${TMPDIR:-/tmp}/er-gate-cache.XXXXXX" 2>/dev/null) || ef=/dev/null
       tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$? # MUT:modepass
       if [[ "$ef" != /dev/null ]]; then cat "$ef" >&2; rm -f "$ef"; fi
@@ -852,11 +867,14 @@ suite_cacheable() { # SUITE: 0 when the current rule caches it (an explicit CACH
   tsv_row "$1"
 }
 hits_file() { local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}"; case "$f" in */*) printf '%s' "${f%/*}/cache-hits.tsv" ;; *) printf 'cache-hits.tsv' ;; esac; }
-hit_for() { # SUITE: 0 when exactly one well-formed hit record of this run names it (and CI mode is on)
-  local f n; f=$(hits_file)
+hit_for() { # SUITE: 0 usable hit; 1 no usable record; 2 the record's key is not the lookup key its shard computed (cache-keys.tsv)
+  local f kf n kk; f=$(hits_file); kf=${f%cache-hits.tsv}cache-keys.tsv
   [[ -f "$f" && "${GATE_CACHE_CI:-}" == 1 && -n "${EVIDENCE_RUN_ID:-}" ]] || return 1
-  n=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 5 && $1 == "v1" && $2 == t && $3 ~ /^[0-9a-f]{12}$/ && $4 == run && ($5 == "readonly" || $5 == "verify") { c++ } END { print c + 0 }' "$f")
-  [[ "$n" == 1 ]]
+  n=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 5 && $1 == "v1" && $2 == t && $3 ~ /^[0-9a-f]{12}$/ && $4 == run && ($5 == "readonly" || $5 == "verify") { c++; k = $3 } END { if (c == 1) print k }' "$f")
+  [[ -n "$n" ]] || return 1
+  kk=""; [[ ! -f "$kf" ]] || kk=$(awk -F'\t' -v t="$1" -v run="$EVIDENCE_RUN_ID" 'NF == 4 && $1 == "v1" && $2 == t && $4 == run { print $3 }' "$kf")
+  [[ "$kk" == "$n" ]] || return 2 # MUT:keycmp
+  return 0
 }
 hits_forged() { # 0 (and HITS_WHY set) when the sidecar holds a malformed record or one for a suite the current rule does not cache
   local f k t rest
@@ -877,11 +895,13 @@ attest_selftests() {
   [[ -z "$SUITE_ERR" ]] || { why="suite-list: $SUITE_ERR"; return 1; }
   (( ${#SUITES[@]} > 0 )) || { why="no-suite-list"; return 1; }
   ST_DUR=0; ST_UTC=""; ST_N=0
-  local have hits=() HITS_WHY=""
+  local have hr hits=() HITS_WHY=""
   if hits_forged; then why="$HITS_WHY"; return 1; fi
   for t in "${SUITES[@]}"; do
     have=0; if res_for "selftest:$t"; then have=1; [[ "${RESLINE%%$'\t'*}" != miss ]] || have=0; fi # a `miss` row is resolve_set's "no line of this run"
-    if hit_for "$t"; then # MUT:hitused
+    hit_for "$t"; hr=$?
+    if (( hr == 2 )); then why="suite $t: its cache hit record's key is not the lookup key its shard computed (made-up or stale record)"; return 1; fi
+    if (( hr == 0 )); then # MUT:hitused
       if (( have )); then why="suite $t: has an executed line AND a cache hit record"; return 1; fi # MUT:hitboth
       hits+=("$t"); ST_N=$((ST_N+1)); continue
     fi

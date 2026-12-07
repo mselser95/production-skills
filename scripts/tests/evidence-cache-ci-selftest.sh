@@ -239,9 +239,16 @@ t_attestforged() { # a hit record for a suite the rule does not cache (a `.` row
   printf 'v1\tprod-new/modules/m1/scripts/tests/dot-selftest.sh\t0123456789ab\tr1\treadonly\n' >> "$(HITS)"; attest3
   check "hit record for an uncacheable suite: RED, named" "1 yes" "$ARC $(has 'does not cache')"
 }
+t_attestkey() { # a well-formed hit record whose key is not the lookup key its shard computed is made up: RED, named
+  newcase3 attestkey; shards3
+  check "every cacheable suite has its lookup key line (2) next to the hits" "2" "$(nlines "$C/ev/cache-keys.tsv")"
+  sed 's/a-selftest.sh\t[0-9a-f]\{12\}/a-selftest.sh\tffffffffffff/' "$(HITS)" > "$C/h.m" && cp "$C/h.m" "$(HITS)"; attest3
+  check "a made-up (well-formed) key in a hit record: RED, names the suite and the reason" "1 yes yes" "$ARC $(has 'its cache hit record') $(has 'a-selftest.sh')"
+}
 t_attestboth() { # an executed line AND a hit record for one suite is contradictory evidence: RED
   newcase3 attestboth; printf 'two\n' > "$R/data/in.txt"; ( cd "$R" && git add -A && git commit -qm edit ) >/dev/null 2>&1; shards3
-  printf 'v1\tprod-new/modules/m1/scripts/tests/a-selftest.sh\t0123456789ab\tr1\treadonly\n' >> "$(HITS)"; attest3
+  local k; k=$(awk -F'\t' '$2 ~ /a-selftest/ { print $3; exit }' "$C/ev/cache-keys.tsv")
+  printf 'v1\tprod-new/modules/m1/scripts/tests/a-selftest.sh\t%s\tr1\treadonly\n' "$k" >> "$(HITS)"; attest3
   check "an executed line and a hit record for the same suite: RED" "1 yes" "$ARC $(has 'AND a cache hit record')"
 }
 
@@ -277,7 +284,7 @@ t_citrace() { # the step is RED naming the file when a suite reads something its
   check "a changed cached suite that reads an undeclared file: RED, names the file" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
 }
 
-CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestboth cilist citrace"
+CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestboth cilist citrace"
 
 run_cases() {
   local c
@@ -300,6 +307,7 @@ verify-downgraded-to-readonly@@modepass=      tl=$(GATE_CACHE=readonly bash scri
 slice-glob-removed@@slice=  :@@dslice
 attest-ignores-hits@@hitused=    if false; then@@attest
 forged-record-accepted@@hitforged=    :@@attestforged
+key-compare-removed@@keycmp=  :@@attestkey
 both-evidence-accepted@@hitboth=      :@@attestboth
 derived-rule-removed@@tsvlookup=  return 1@@dhit dout'
 

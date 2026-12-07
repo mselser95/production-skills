@@ -193,6 +193,7 @@ jobs:
           path: |
             .evidence/results.tsv
             .evidence/cache-hits.tsv
+            .evidence/cache-keys.tsv
             .evidence/shard-*.tsv
           include-hidden-files: true
           if-no-files-found: error
@@ -409,6 +410,7 @@ jobs:
             fi
             [ ! -s "$d/results.tsv" ] || cat "$d/results.tsv" >> .evidence/results.tsv
             [ ! -s "$d/cache-hits.tsv" ] || cat "$d/cache-hits.tsv" >> .evidence/cache-hits.tsv
+            [ ! -s "$d/cache-keys.tsv" ] || cat "$d/cache-keys.tsv" >> .evidence/cache-keys.tsv
             cp "$d/shard-$i-of-$EVIDENCE_SHARDS.tsv" .evidence/
             n=$((n + 1))
           done
@@ -512,6 +514,7 @@ jobs:
       - name: strace (the tracer needs it)
         run: sudo apt-get install -y --no-install-recommends strace
       - name: trace the cached rows
+        # ONE exec, no pipe and no process substitution: the step's exit status IS the script's (a missing base, an unreadable tsv or a missing strace is exit 2 = red)
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
@@ -519,9 +522,7 @@ jobs:
           else
             args=(--all)
           fi
-          mapfile -t suites < <(bash scripts/suite-inputs-ci.sh "${args[@]}" --list)
-          if [ "${#suites[@]}" -eq 0 ]; then echo "no cached row to trace"; exit 0; fi
-          bash scripts/suite-inputs-check.sh "${suites[@]}"
+          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"
 
   # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
   # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.

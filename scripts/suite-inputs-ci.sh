@@ -8,14 +8,15 @@
 #   - otherwise only the rows whose suite file or declared pathspecs changed (an unchanged suite has unchanged reads, and a changed one is a
 #     cache MISS anyway, so tracing it costs one more run of that suite).
 # Missing strace is exit 2 from the tracer, passed on: never a pass. Nothing to trace prints it and exits 0.
-# Usage: suite-inputs-ci.sh [--base REF] [--all] [--list]   (--base default origin/master; --list prints the suites that WOULD be traced)
+# Usage: suite-inputs-ci.sh [--tracer SCRIPT] [--base REF] [--all] [--list]   (--base default origin/master; --list prints the suites that WOULD be traced)
 # provenance: candidate; ttl: 2027-03-05; pinning: true
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
-base=origin/master all=0 list=0 tsv=${SUITE_INPUTS_TSV:-benchmarks/suite-inputs.tsv}
+base=origin/master all=0 list=0 tracer=scripts/suite-inputs-check.sh tsv=${SUITE_INPUTS_TSV:-benchmarks/suite-inputs.tsv}
 while [ $# -gt 0 ]; do
   case $1 in
     --base) [ $# -ge 2 ] || { echo "suite-inputs-ci: --base wants a ref" >&2; exit 2; }; base=$2; shift 2 ;;
+    --tracer) [ $# -ge 2 ] || { echo "suite-inputs-ci: --tracer wants a script" >&2; exit 2; }; tracer=$2; shift 2 ;;
     --all) all=1; shift ;; --list) list=1; shift ;;
     *) echo "suite-inputs-ci: unknown argument $1" >&2; exit 2 ;;
   esac
@@ -37,4 +38,4 @@ done < "$tsv"
 if [ ${#suites[@]} -eq 0 ]; then echo "suite-inputs-ci: no cached row changed against ${mb:0:12}: nothing to trace" >&2; exit 0; fi
 if [ "$list" = 1 ]; then printf '%s\n' "${suites[@]}"; exit 0; fi
 echo "suite-inputs-ci: tracing ${#suites[@]} cached suite(s)$([ "$all" = 1 ] && echo ' (all: a shared input changed or --all)')"
-exec bash scripts/suite-inputs-check.sh --tsv "$tsv" "${suites[@]}"
+exec bash "$tracer" --tsv "$tsv" "${suites[@]}"
