@@ -36,9 +36,9 @@ def bash(script, *args, timeout=120):
 
 CODE = compile(re.search(r"<<'PYCHECK'\n(.*?)\nPYCHECK\n", open(CHECK, encoding="utf-8").read(), re.S).group(1), "service-dotnet-check", "exec")
 
-def run(rule):
+def run(rule, trx=""):
     buf, saved = io.StringIO(), sys.argv
-    sys.argv = ["-", M + "/template", M, "1", rule, CHECK, "0"]
+    sys.argv = ["-", M + "/template", M, "1", rule, CHECK, "0", trx]
     rc = 0
     try:
         with contextlib.redirect_stdout(buf):
@@ -257,17 +257,17 @@ case("gitignore", "StrykerOutput not ignored", T + ".gitignore", "StrykerOutput/
 case("pins", "B11 -p:Nullable=disable on the build", T + "unit.mk", "-c Release --no-restore -warnaserror", "-c Release --no-restore -warnaserror -p:Nullable=disable", "is pinned infrastructure")
 case("pins", "B13 -p:RestoreLockedMode=False on restore", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) --locked-mode -p:RestoreLockedMode=False", "is pinned infrastructure")
 case("pins", "B14 Dockerfile publish with TreatWarningsAsErrors off", T + "Dockerfile", "--no-restore -o /out", "--no-restore -p:TreatWarningsAsErrors=false -o /out", "is pinned infrastructure")
-case("pins", "an upper-case /P: switch", T + "unit.mk", "dotnet test $(SLN) -c Release --no-build --no-restore\n", "dotnet test $(SLN) -c Release --no-build --no-restore /P:WarningLevel=0\n", "is pinned infrastructure")
+case("pins", "an upper-case /P: switch", T + "unit.mk", "--results-directory .cache/results\n", "--results-directory .cache/results /P:WarningLevel=0\n", "is pinned infrastructure")
 case("pins", "a --property switch", T + "unit.mk", "dotnet format $(SLN) --verify-no-changes --no-restore", "dotnet format $(SLN) --verify-no-changes --no-restore --property:X=1", "is pinned infrastructure")
 case("pins", "the unlocked restore outside relock", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) -p:RestoreLockedMode=false --force-evaluate", "is pinned infrastructure")
 case("pins", "an unlisted subcommand", T + "unit.mk", "dotnet tool restore", "dotnet nuget push x", "is pinned infrastructure")
 append("pins", "C09 a property exported by the gate runner", T + "gates/in-dotnet.sh", '\nexport X="-p:Nullable=disable"\n', "is pinned infrastructure")
-case("pins", "B12 || : after the tests", T + "unit.mk", "dotnet test $(SLN) -c Release --no-build --no-restore\n", "dotnet test $(SLN) -c Release --no-build --no-restore || :\n", "is pinned infrastructure")
+case("pins", "B12 || : after the tests", T + "unit.mk", "--results-directory .cache/results\n", "--results-directory .cache/results || :\n", "is pinned infrastructure")
 case("pins", "W3 a leading - on a recipe line", T + "unit.mk", "\t$(IN) dotnet format", "\t-$(IN) dotnet format", "is pinned infrastructure")
 case("pins", "; true after the build", T + "unit.mk", "-warnaserror\n", "-warnaserror ; true\n", "is pinned infrastructure")
 case("pins", "C07 a NoWarn variable", T + "unit.mk", "IMAGE ?= svc:dev\n", "IMAGE ?= svc:dev\nNoWarn := CS8600\n", "is pinned infrastructure")
 case("pins", "verify does not run the lanes", T + "Makefile", "verify: check-fast verify-lanes", "verify: check-fast", "is pinned infrastructure")
-case("pins", "mutate dropped from the lanes", T + "Makefile", "test-architecture mutate audit", "test-architecture audit", "is pinned infrastructure")
+case("pins", "mutate dropped from the lanes", T + "Makefile", "test-architecture canary mutate audit", "test-architecture canary audit", "is pinned infrastructure")
 case("pins", "a recipe that bypasses the gate runner", T + "unit.mk", "\t$(IN) dotnet format", "\tdotnet format", "is pinned infrastructure")
 
 # ---- tools, banned symbols, observability, production.yaml --------------------------------------------------------------------------
@@ -301,7 +301,7 @@ case("manifest", "gates/unit-check.sh drifts from the check", T + "gates/unit-ch
 # ---- pinned infrastructure: one one-byte edit per pinned file, the slot normalisation, the directories ----------------------
 def namespace():
     ns, saved = {"__name__": "x"}, sys.argv
-    sys.argv = ["-", M + "/template", M, "0", "__none__", CHECK, "0"]
+    sys.argv = ["-", M + "/template", M, "0", "__none__", CHECK, "0", ""]
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             try:
@@ -547,6 +547,154 @@ if not ONLY or ONLY == "production-yaml":
 if not ONLY or ONLY == "production-yaml":
     rc, out = run("production-yaml")
     say(rc == 0, "R1 the legitimate shapes stay green: a theory with InlineData (ConfigTests) and an async Task fact (ShutdownTests)")
+
+# ---- the sixth lesson: shadowing, discovery equality, origins, the base-ref check ----------------------------------------------------
+TU = T + "tests/Svc.Tests/Unit/"
+TTM = "would shadow that type"
+addfile("test-types", "S1 FactAttribute shadowing [Fact] (Skip in its constructor)", TU + "FactAttribute.cs", "namespace Svc.Tests.Unit;\npublic sealed class FactAttribute : Xunit.FactAttribute { public FactAttribute() { Skip = \"x\"; } }\n", "declares type FactAttribute")
+addfile("test-types", "S1 a type named Assert", TU + "Assert.cs", "namespace Svc.Tests.Unit;\npublic static class Assert { }\n", "declares type Assert")
+addfile("test-types", "S1 a type named like a core type (LedgerRules)", TU + "LedgerRules.cs", "namespace Svc.Tests.Unit;\npublic static class LedgerRules { }\n", "declares type LedgerRules")
+addfile("test-types", "S1 a record named Fact", TU + "F.cs", "namespace Svc.Tests.Unit;\npublic record Fact(int X);\n", "declares type Fact")
+addfile("test-types", "S1 Skip mentioned in a test file", TU + "Sk.cs", "namespace Svc.Tests.Unit;\npublic static class Sk { public static void M() { Xunit.Assert.Skip(\"no\"); } }\n", "mentions Skip")
+addfile("test-types", "S1 a derived Theory attribute", TU + "MyT.cs", "namespace Svc.Tests.Unit;\npublic sealed class MyT : Xunit.TheoryAttribute { }\n", "derived from an xunit attribute")
+addfile("test-types", "S1 a using alias of Fact", TU + "Al.cs", "using F = Xunit.FactAttribute;\nnamespace Svc.Tests.Unit;\npublic static class Al { }\n", "aliases a Fact/Theory type")
+green("test-types", "S1 an ordinary helper type", TU + "ConfigTests.cs", "\npublic static class OrdinaryHelper { }\n")
+
+SRC_TESTS = []
+for _f in sorted(os.listdir(M + "/template/tests/Svc.Tests/Unit")) + ["../Http/HttpApiTests.cs", "../Http/ObservabilityContractTests.cs", "../Http/ShutdownTests.cs", "../Architecture/BoundaryTests.cs", "../Properties/LedgerPropertyTests.cs"]:
+    _p = M + "/template/tests/Svc.Tests/Unit/" + _f
+    if not _p.endswith(".cs") or not os.path.isfile(_p):
+        continue
+    _t = open(_p, encoding="utf-8").read()
+    _cls = re.search(r"\bclass\s+(\w+)", _t).group(1)
+    _ls = _t.split("\n")
+    for _i, _l in enumerate(_ls):
+        if re.match(r"\s*\[(?:Fact|Theory)\b", _l):
+            _j = _i + 1
+            while _ls[_j].lstrip().startswith("["):
+                _j += 1
+            SRC_TESTS.append("Svc.Tests.X.%s.%s" % (_cls, re.search(r"(\w+)\s*\(", _ls[_j]).group(1)))
+
+def trx(names, outcomes=None, counters=None):
+    outcomes = outcomes or {}
+    rows = "".join('<UnitTestResult testName="%s" outcome="%s" />' % (n, outcomes.get(n, "Passed")) for n in names)
+    nn = len(names); c = counters or (nn, nn, nn)
+    return ('<?xml version="1.0"?><TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>%s</Results>'
+            '<ResultSummary outcome="Completed"><Counters total="%d" executed="%d" passed="%d" /></ResultSummary></TestRun>' % (rows, c[0], c[1], c[2]))
+
+def results_case(name, text, msg, only_rule=True):
+    if ONLY and ONLY != "results":
+        return
+    path = M + "/res.trx"
+    if text is not None:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    try:
+        rc, out = run("results", path if text is not None else "")
+        if msg is None:
+            say(rc == 0, "%s -> stays GREEN (results)%s" % (name, "" if rc == 0 else " :: " + out.strip()[:200]))
+        else:
+            hit = [l for l in out.split("\n") if l.startswith("FAIL results:") and msg in l]
+            say(rc != 0 and bool(hit), "%s -> RED (results: %s)%s" % (name, msg, "" if hit else " :: got " + out.strip()[:200]))
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+
+say(len(SRC_TESTS) >= 30, "S2 the selftest's own parse finds %d test methods" % len(SRC_TESTS)) if not ONLY else None
+results_case("S2 every declared test executed and passed", trx(SRC_TESTS), None)
+results_case("S2 a theory row with arguments counts as its method", trx(SRC_TESTS[:-1] + [SRC_TESTS[-1] + "(x: 1)"]), None)
+results_case("S2 one declared test missing from the report", trx(SRC_TESTS[1:]), "discovery differs")
+results_case("S2 a test in the report that no source declares", trx(SRC_TESTS + ["Svc.Tests.X.Ghost.Runs"]), "discovery differs")
+results_case("S2 one test skipped (NotExecuted)", trx(SRC_TESTS, {SRC_TESTS[0]: "NotExecuted"}), "is NotExecuted")
+results_case("S2 a failed test", trx(SRC_TESTS, {SRC_TESTS[0]: "Failed"}), "is Failed")
+results_case("S2 counters say fewer executed than listed", trx(SRC_TESTS, None, (len(SRC_TESTS), len(SRC_TESTS) - 3, len(SRC_TESTS) - 3)), "counters disagree")
+results_case("S2 an empty report", trx([]), "counters disagree")
+results_case("S2 a report that is not XML", "not xml", "cannot be read")
+results_case("S2 --only results without a report", None, "no --trx FILE given")
+
+if not ONLY or ONLY == "origins":
+    case("origins", "S3 the SDK image from another registry", T + "image.lock", "SDK_IMAGE=mcr.microsoft.com/dotnet/sdk", "SDK_IMAGE=evil.example/dotnet/sdk", "does not come from")
+    case("origins", "S3 the runtime image from another registry", T + "image.lock", "RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet", "RUNTIME_IMAGE=evil.example/dotnet/aspnet", "does not come from")
+    case("origins", "S3 a second package source", T + "nuget.config", '<add key="nuget.org" value="https://api.nuget.org/v3/index.json"', '<add key="x" value="https://evil.example/v3/index.json" /><add key="nuget.org" value="https://api.nuget.org/v3/index.json"', "package source other than")
+
+def bom_case():
+    if ONLY and ONLY != "ancestors":
+        return
+    base = M + "/ancb"
+    shutil.rmtree(base, ignore_errors=True)
+    os.makedirs(base + "/services"); os.mkdir(base + "/.git")
+    shutil.copytree(M + "/template", base + "/services/u")
+    try:
+        with open(base + "/.editorconfig", "wb") as f:
+            f.write(b"\xef\xbb\xbfroot = true\n[*]\nindent_size = 2\n")
+        rc, out = bash(CHECK, "--only", "ancestors", base + "/services/u")
+        say(rc == 0, "F1 a root .editorconfig with a UTF-8 BOM before `root = true` is tolerated" + ("" if rc == 0 else " :: " + out.strip()[:160]))
+        with open(base + "/.editorconfig", "wb") as f:
+            f.write(b"\xef\xbb\xbf[*]\nroot = true\n")
+        rc, out = bash(CHECK, "--only", "ancestors", base + "/services/u")
+        say(rc == 1 and "convention file above the unit" in out, "F1 a BOM file whose first directive is not `root = true` is still RED")
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+bom_case()
+
+def ro_cases():
+    if ONLY and ONLY != "ro-mounts":
+        return
+    env = dict(os.environ, IN_DOTNET_DRY="1")
+    p = subprocess.run(["bash", M + "/template/gates/in-dotnet.sh", "true"], capture_output=True, text=True, env=env)
+    out = p.stdout
+    need = ["/work/gates:ro", "/work/Makefile:ro", "/work/unit.mk:ro", "/work/image.lock:ro", "/work/Directory.Build.props:ro", "/work/tests/Svc.Tests/stryker-core.json:ro"]
+    miss = [n for n in need if n not in out]
+    say(p.returncode == 0 and not miss, "A1 the docker command mounts the gates, Makefile, unit.mk, image.lock, props and stryker configs READ-ONLY over the rw unit mount" + ("" if not miss else " :: missing " + str(miss)))
+    say(out.index("/work ") < out.index("/work/gates:ro") if "/work " in out and "/work/gates:ro" in out else False, "A1 the read-only mounts come AFTER the unit mount (docker applies them in order)")
+    # a path of the pinned list that is not mounted read-only is a finding: every PIN_FILES entry except the script that is run by the host must be covered
+    pins = [f for f in NS["PIN_FILES"] if f != ".github/workflows/dotnet-unit.yml"]
+    unc = [f for f in pins if "/work/" + f + ":ro" not in out and not any(("/work/" + f).startswith(m.split(":")[0].rstrip("/") + "/") for m in re.findall(r"/work/\S+?:ro", out))]
+    say(not unc, "A1 every pinned infrastructure file is under a read-only mount" + ("" if not unc else " :: not covered " + str(unc)))
+ro_cases()
+
+def git(repo, *a):
+    subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+
+def basecheck(name, mutate, ok, msg, no_base=False):
+    if ONLY and ONLY != "base-check":
+        return
+    repo = M + "/bc"
+    shutil.rmtree(repo, ignore_errors=True)
+    os.makedirs(repo + "/gates")
+    for g in ("unit-check.sh", "base-check.sh"):
+        shutil.copy(M + "/template/gates/" + g, repo + "/gates/" + g)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    if no_base:
+        os.remove(repo + "/gates/unit-check.sh")
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
+    shutil.copy(M + "/template/gates/unit-check.sh", repo + "/gates/unit-check.sh")
+    uc = repo + "/gates/unit-check.sh"
+    mutate(uc)
+    with open(repo + "/note.txt", "w") as f:
+        f.write("head\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "head")
+    rc, out = bash(repo + "/gates/base-check.sh", "HEAD~1", "")
+    good = (rc == 0 and "base-check: ok" in out) if ok else (rc == 1 and msg in out)
+    say(good, "E1 base-check: %s -> %s%s" % (name, "ok" if ok else "RED (%s)" % msg, "" if good else " :: " + out.strip()[:240]))
+    shutil.rmtree(repo, ignore_errors=True)
+
+def edit_file(fn):
+    def m(p):
+        t = open(p, encoding="utf-8").read(); t2 = fn(t); assert t2 != t, "mutation not applied"
+        open(p, "w", encoding="utf-8").write(t2)
+    return m
+basecheck("an unchanged unit", lambda p: None, True, "")
+basecheck("a new unit (no base copy)", lambda p: None, True, "", no_base=True)
+basecheck("a pin digest moved", edit_file(lambda t: re.sub(r'("Makefile": ")[0-9a-f]{64}', lambda m: m.group(1) + "0" * 64, t, 1)), False, "pinned infrastructure moved")
+basecheck("code changed outside the table", edit_file(lambda t: t + "\n# loosened\n"), False, "differs from the base outside the pin table")
+basecheck("a rule weakened", edit_file(lambda t: t.replace('fail("pins", "%s is pinned infrastructure and is missing" % f)', "pass", 1)), False, "differs from the base outside the pin table")
+basecheck("the origin table changed", edit_file(lambda t: t.replace("https://api.nuget.org/v3/index.json", "https://evil.example/v3/index.json", 1)), False, "differs from the base outside the pin table")
+basecheck("a fake second pin table carrying code", edit_file(lambda t: t.replace("# BEGIN PINS", "# BEGIN PINS\nimport os; os.system('true')\n# END PINS\n# BEGIN PINS", 1)), False, "appear exactly once")
+basecheck("the marker text in a comment elsewhere", edit_file(lambda t: t + "\n# see BEGIN PINS\n"), False, "appear exactly once")
+basecheck("a row that breaks the strict grammar", edit_file(lambda t: t.replace('    "Makefile": "', '    "Makefile" : "', 1)), False, "strict row grammar")
+basecheck("a pinned file added to the set", edit_file(lambda t: t.replace("\n}\n# END " + "PINS", '\n    "extra.sh": "' + "a" * 64 + '",\n}\n# END ' + "PINS", 1)), False, "pinned file set changed")
+basecheck("a pinned file removed from the set", edit_file(lambda t: re.sub(r'    "unit.mk": "[0-9a-f]{64}",\n', "", t, 1)), False, "pinned file set changed")
 
 # ---- the header cannot drift ----------------------------------------------------------------------------------------------------------
 if not ONLY:

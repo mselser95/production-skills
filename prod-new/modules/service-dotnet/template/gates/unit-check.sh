@@ -27,6 +27,11 @@
 #   zones            zone graph from ALL references; InternalsVisibleTo for the tests only; a boundary test exists
 #   zone-sources     core / orchestration sources (comments and strings stripped, interpolation holes KEPT)
 #   suppressions     #pragma / SuppressMessage / #nullable / directives; generated-code escapes (Roslyn's heuristics)
+#   test-types       no type declared in a test project is named like a test-framework, base-library or unit type (a class
+#                    FactAttribute would shadow [Fact]); no `Skip` in any test file; no custom Fact/Theory/Data attribute
+#   results          (--trx FILE) the verdict: the TRX report lists exactly the test methods the sources declare, every one
+#                    passed, none skipped, counters consistent (the test process cannot be trusted to say so itself)
+#   origins          image.lock repositories and the package source equal the ORIGINS table, which a repin never rewrites
 #   env-one-place    environment and configuration access in exactly ONE file
 #   lock-files       a lock per project, consistent with the central versions
 #   config-keys      README config keys == ServiceConfig.Keys
@@ -43,22 +48,24 @@
 # BannedApiAnalyzers, the boundary test and the mutation threshold are the second line for those.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-manifest=0; only=""; dir=""; repin=0
+manifest=0; only=""; dir=""; repin=0; trx=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --manifest) manifest=1; shift ;;
     --repin) repin=1; shift ;;
+    --trx) [ "$#" -ge 2 ] || { echo "usage: service-dotnet-check.sh --trx FILE" >&2; exit 2; }; trx="$2"; shift 2 ;;
     --only) [ "$#" -ge 2 ] || { echo "usage: service-dotnet-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2; }; only="$2"; shift 2 ;;
     -*) echo "usage: service-dotnet-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2 ;;
     *) dir="$1"; shift ;;
   esac
 done
 if [ -z "$dir" ]; then if [ -d "$here/template" ]; then dir="$here/template"; else dir="$here"; fi; fi
-exec python3 -I -B - "$dir" "$here" "$manifest" "$only" "${BASH_SOURCE[0]}" "$repin" <<'PYCHECK'
+exec python3 -I -B - "$dir" "$here" "$manifest" "$only" "${BASH_SOURCE[0]}" "$repin" "$trx" <<'PYCHECK'
 import fnmatch, json, os, posixpath, re, shlex, sys, xml.etree.ElementTree as ET
 
 D, HERE, MANIFEST, ONLY, SELF = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5]
 REPIN = sys.argv[6] == "1"
+TRX = sys.argv[7]
 SLOT = "<" + "SERVICE" + ">"  # never written literally: the assembler substitutes it inside this file too
 import hashlib, subprocess
 FAILS = []
@@ -135,16 +142,16 @@ PINNED.update({l: "lock-files" for l in LOCKS})
 # `make repin` (--repin), which prints every changed pin. gates/unit-check.sh itself cannot hold its own hash.
 PIN_FILES = ["Directory.Build.targets", "Makefile", "unit.mk", "Dockerfile", ".dockerignore", ".editorconfig", "tests/.editorconfig", "nuget.config", "global.json",
              "Directory.Build.props", "BannedSymbols.txt", "image.lock", ".config/dotnet-tools.json", "tests/Svc.Tests/stryker-core.json",
-             "tests/Svc.Tests/stryker-orchestration.json", "gates/in-dotnet.sh", "gates/audit.sh", ".github/workflows/dotnet-unit.yml"]
+             "tests/Svc.Tests/stryker-orchestration.json", "gates/in-dotnet.sh", "gates/audit.sh", "gates/canary.sh", "gates/base-check.sh", ".github/workflows/dotnet-unit.yml"]
 # Files whose template content carries the service-name slot: the digest is taken with the service name put back to
 # the slot token (normalised EXACTLY that, nothing wider). None of the pinned files carries it today.
 PIN_SLOTTED = set()
-INFRA_DIRS = {"gates": {"in-dotnet.sh", "audit.sh", "unit-check.sh"}}  # other workflows may exist beside ours
+INFRA_DIRS = {"gates": {"in-dotnet.sh", "audit.sh", "canary.sh", "base-check.sh", "unit-check.sh"}}  # other workflows may exist beside ours
 # BEGIN PINS
 PINS = {
     "Directory.Build.targets": "17284cb74605517cbec8a8153505da71a685b28694b67b5ef80608cd79b1c0ea",
-    "Makefile": "afe21e850092b582ec7d80546608c3a937116ece284011a6feb723a77c35e54e",
-    "unit.mk": "eaa4eacb97240aba92d320f5c6a431b6af7e5ac989aad250b18c4e8cf7e6d59a",
+    "Makefile": "5d3b4a431ebb9b0b81e424d7ca92dc477f71343885c379697abcd0e32564d73a",
+    "unit.mk": "c11264cba5b572563e240fa715788d247b8c80f676fb58442c76d80a95f91196",
     "Dockerfile": "bd7579a7b7037adb8aebc2468e413e121a7aef4a9f543b092018a80bfd197e73",
     ".dockerignore": "29ba4faa0f883946d25f5fa52eb54c80dfc494862258c0aa16a7e1285b2eee93",
     ".editorconfig": "6d3a75c1047f02579b8187c9fd3c8ff8a7d4e5d1436e87c0a3200089df66bd9c",
@@ -157,11 +164,22 @@ PINS = {
     ".config/dotnet-tools.json": "8fdaae41f6a50eb3df9ce205782b1498120061aee6a5854cd05d3c1a7923725f",
     "tests/Svc.Tests/stryker-core.json": "f40d20ab8d919372cad14408b01e9be36cfa2da15c3b996bd2d4b5c10dbc0fdb",
     "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
-    "gates/in-dotnet.sh": "ada184e91c5f8cefa25e039bacfb247971708ce7682b7aef4f43d15d1b1db676",
+    "gates/in-dotnet.sh": "7eea66c45e7d7856301f95378d4b07bdf1cf71b742b30ec1cc2e8ff59d3eb3be",
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
-    ".github/workflows/dotnet-unit.yml": "b59e1451d8a69f43dd3230fd0a30cb4ae72d5cea1a774e711fdcd73c2b910a85",
+    "gates/canary.sh": "65cd5d0b62ac64430415c6612eb5920a6ae82a408f8ef0718a5e55484156e9af",
+    "gates/base-check.sh": "b829d864716eb9b9d4517977954c968ef666f0eef00066062cd6b923ba406239",
+    ".github/workflows/dotnet-unit.yml": "304a9dbef23205c02f0baed9ea57ad56a17d9aa4b91f38d13fd15517a4b48ed3",
 }
 # END PINS
+# ORIGINS: where the unit's toolchain and packages come from. `make repin` NEVER rewrites this block, and gates/base-check.sh
+# refuses any change to this script outside the pin table, so an origin moves only through a reviewed change of the module.
+# BEGIN ORIGINS
+ORIGINS = {
+    "nuget_source": "https://api.nuget.org/v3/index.json",
+    "sdk_image_repo": "mcr.microsoft.com/dotnet/sdk",
+    "runtime_image_repo": "mcr.microsoft.com/dotnet/aspnet",
+}
+# END ORIGINS
 # Files that are not MSBuild inputs but must exist.
 OTHER_REQUIRED = ["README.md", ".gitignore", "production.yaml", "gates/unit-check.sh", "observability/spans.yaml", "observability/emitted-metrics.yaml",
     "src/Svc.Shell/Platform/ServiceConfig.cs"] + PIN_FILES
@@ -256,7 +274,7 @@ def editorconfig_is_inert_root(path):
     try:
         if os.path.islink(path) or not os.path.isfile(path):
             return False
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:  # a UTF-8 BOM before `root = true` is tolerated (EditorConfig readers skip it)
             for line in f:
                 t = line.strip()
                 if not t or t[0] in "#;":
@@ -582,6 +600,115 @@ def _():
             if m:
                 fail("zone-sources", "%s uses %r: this zone has no ambient I/O, clock, environment, reflection or web" % (f, m.group(0).strip()))
 
+# Names a test project must never declare: the test framework's own, the core's and the unit's (a type of the same simple name in
+# the tests' namespace SHADOWS the framework's or the unit's: `class FactAttribute : Xunit.FactAttribute { Skip = ... }` makes
+# every [Fact] of the namespace a skipped test and `dotnet test` still exits 0).
+FRAMEWORK_NAMES = {"Fact", "FactAttribute", "Theory", "TheoryAttribute", "InlineData", "InlineDataAttribute", "MemberData", "MemberDataAttribute",
+    "ClassData", "ClassDataAttribute", "DataAttribute", "Assert", "Skip", "Trait", "TraitAttribute", "Collection", "CollectionAttribute",
+    "CollectionDefinition", "CollectionDefinitionAttribute", "BeforeAfterTestAttribute", "Xunit", "Record", "Assume", "TestMethod", "TestClass",
+    "ITestOutputHelper", "IClassFixture", "ICollectionFixture", "IAsyncLifetime", "Task", "String", "Object", "Exception", "Func", "Action",
+    "Console", "File", "Path", "Directory", "Environment", "Process", "Assembly", "Type", "Activator", "AppContext", "AppDomain", "Guid",
+    "DateTime", "TimeProvider", "Random", "Thread", "Stopwatch", "HttpClient", "Uri"}
+TYPE_DECL = re.compile(r"\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?|delegate\s+[\w<>\[\],.?]+)\s+@?([A-Za-z_]\w*)")
+
+@rule("test-types")
+def _():
+    src_names = set()
+    for f in all_cs():
+        if f.startswith("src/"):
+            src_names |= set(TYPE_DECL.findall(strip_cs(rd(f) or "")))
+    for f in walk("tests", ".cs"):
+        code = strip_cs(rd(f) or "")
+        for n in TYPE_DECL.findall(code):
+            if n in FRAMEWORK_NAMES or n in src_names:
+                fail("test-types", "%s declares type %s, a name of the test framework, the base library or the unit's own code: it would shadow that type for the namespace" % (f, n))
+        if re.search(r"\bSkip\b", code):
+            fail("test-types", "%s mentions Skip: no test file may skip, anywhere (a skipped test is a test that cannot fail)" % f)
+        if re.search(r"\bclass\s+\w+\s*(<[^>]*>)?\s*:[^{;]*(Fact|Theory|Data|BeforeAfterTest)\w*", code):
+            fail("test-types", "%s declares a class derived from an xunit attribute type (Fact/Theory/Data): custom test attributes are refused" % f)
+        if re.search(r"\busing\s+(static\s+)?\w+\s*=\s*[\w.]*(Fact|Theory)\w*\s*;", code):
+            fail("test-types", "%s aliases a Fact/Theory type with a using alias" % f)
+
+def source_tests():
+    """{Class.Method} of every [Fact]/[Theory] method in the test sources (innermost enclosing class, nested classes included)."""
+    out = set()
+    for f in walk("tests", ".cs"):
+        code = strip_cs(rd(f) or "")
+        spans = []
+        for t in re.finditer(r"\b(?:class|record|struct)\s+(\w+)[^{;]*\{", code):
+            depth, k = 0, t.end() - 1
+            while k < len(code):
+                depth += (code[k] == "{") - (code[k] == "}")
+                if depth == 0:
+                    break
+                k += 1
+            spans.append((t.start(), k, t.group(1)))
+        for m in re.finditer(r"\[\s*(?:Fact|Theory)\b[^\]]*\]", code):
+            i = m.end()
+            while True:  # skip the attribute lists that follow, balanced (an argument may hold brackets: new string[0])
+                while i < len(code) and code[i].isspace():
+                    i += 1
+                if i < len(code) and code[i] == "[":
+                    depth = 0
+                    while i < len(code):
+                        depth += (code[i] == "[") - (code[i] == "]")
+                        i += 1
+                        if depth == 0:
+                            break
+                else:
+                    break
+            h = re.match(r"[^;{(]*?(\w+)\s*(?:<[^>]*>)?\s*\(", code[i:])
+            inner = [sp for sp in spans if sp[0] < m.start() < sp[1]]
+            if h and inner:
+                out.add(max(inner, key=lambda sp: sp[0])[2] + "." + h.group(1))
+    return out
+
+@rule("results")
+def _():
+    if not TRX:
+        if ONLY == "results":
+            fail("results", "no --trx FILE given")
+        return
+    try:
+        root = ET.parse(TRX).getroot()
+    except (OSError, ET.ParseError) as e:
+        return fail("results", "the results file %s cannot be read: %s" % (TRX, e))
+    ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+    got, bad = {}, []
+    for r in root.iterfind(".//t:Results/t:UnitTestResult", ns):
+        name = re.sub(r"\(.*$", "", r.get("testName", ""), flags=re.S).replace("+", ".")
+        parts = name.split(".")
+        key = ".".join(parts[-2:])
+        got.setdefault(key, []).append(r.get("outcome"))
+    for k, outs in sorted(got.items()):
+        for o in outs:
+            if o != "Passed":
+                bad.append("%s is %s" % (k, o))
+    c = root.find(".//t:ResultSummary/t:Counters", ns)
+    if c is None:
+        return fail("results", "the results file has no ResultSummary counters")
+    total, executed, passed = (int(c.get(x, "-1")) for x in ("total", "executed", "passed"))
+    nexec = sum(len(v) for v in got.values())
+    if not (total == executed == passed == nexec) or total <= 0:
+        bad.append("counters disagree: total=%d executed=%d passed=%d listed=%d (every test must be executed and passed, none skipped)" % (total, executed, passed, nexec))
+    want = source_tests()
+    if want != set(got):
+        bad.append("discovery differs: only in the sources %s; only in the results %s" % (sorted(want - set(got))[:5], sorted(set(got) - want)[:5]))
+    for b in bad:
+        fail("results", b)
+
+@rule("origins")
+def _():
+    lock = rd("image.lock", "origins") or ""
+    for key, want in (("SDK_IMAGE", ORIGINS["sdk_image_repo"]), ("RUNTIME_IMAGE", ORIGINS["runtime_image_repo"])):
+        m = re.search(r"^%s=([^@\s:]+)" % key, lock, re.M)
+        if not m or m.group(1) != want:
+            fail("origins", "image.lock %s does not come from %s (the origin table in this script)" % (key, want))
+    cfg = rd("nuget.config", "origins") or ""
+    urls = re.findall(r'<add\s+key="[^"]*"\s+value="([^"]*)"', cfg)
+    if not urls or any(u != ORIGINS["nuget_source"] for u in urls):
+        fail("origins", "nuget.config names a package source other than %s" % ORIGINS["nuget_source"])
+
 PRAGMA_OK = {("src/Svc.Shell/Platform/ServiceConfig.cs", "RS0030")}
 
 @rule("suppressions")
@@ -832,8 +959,8 @@ if REPIN:
         print("repin: no pin changed")
     else:
         src = open(SELF, encoding="utf-8").read()
-        block = "# BEGIN PINS\nPINS = {\n" + "".join('    "%s": "%s",\n' % (f, cur[f]) for f in PIN_FILES) + "}\n# END PINS"
-        new = re.sub(r"# BEGIN PINS\n.*?# END PINS", lambda _m: block, src, count=1, flags=re.S)
+        block = "# BEGIN " + "PINS\nPINS = {\n" + "".join('    "%s": "%s",\n' % (f, cur[f]) for f in PIN_FILES) + "}\n# END " + "PINS"
+        new = re.sub(r"# BEGIN " + "PINS\n.*?# END " + "PINS", lambda _m: block, src, count=1, flags=re.S)
         with open(SELF, "w", encoding="utf-8") as fh:
             fh.write(new)
         print("repin: %s rewritten" % SELF)

@@ -30,6 +30,8 @@ if [ "${1:-}" = "--one" ]; then # --one KIND NAME: print one verdict line
     only="$name"; grep_for="^FAIL "
   else
     case "$name" in
+      "base-check neutered") mutate "$w/m/template/gates/base-check.sh" 'exec python3 -I -B -' 'exit 0; exec python3 -I -B -' "" ;;
+      "ro mounts neutered") mutate "$w/m/template/gates/in-dotnet.sh" '[ -e "$unit/$p" ] && ro+=' ': ro+=' "" ;;
       "exit code swallowed") mutate "$w/m/$C" 'exec python3 -I -B -' 'python3 -I -B -' $'\nexit 0\n' ;;
       "directory argument ignored") mutate "$w/m/$C" '"$dir" "$here" "$manifest" "$only"' '"$here/template" "$here" "$manifest" "$only"' "" ;;
       "wrong directory") mutate "$w/m/$C" '"$dir" "$here" "$manifest" "$only"' '/tmp "$here" "$manifest" "$only"' "" ;;
@@ -37,6 +39,8 @@ if [ "${1:-}" = "--one" ]; then # --one KIND NAME: print one verdict line
       "assembled gate neutered") mutate "$w/m/template/gates/unit-check.sh" 'exec python3 -I -B -' 'python3 -I -B -' $'\nexit 0\n' ;;
     esac || { echo "NOTAPPLIED wrapper $name"; exit 0; }
     only=wrapper; grep_for="^FAIL wrapper"
+    if [ "$name" = "base-check neutered" ]; then only=base-check; grep_for="^FAIL E1"; fi
+    if [ "$name" = "ro mounts neutered" ]; then only=ro-mounts; grep_for="^FAIL A1"; fi
   fi
   out="$(SERVICE_DOTNET_ROOT="$w/m" SELFTEST_ONLY_RULE="$only" bash "$mod/scripts/tests/service-dotnet-selftest.sh" 2>&1)"; rc=$?
   hits="$(grep -c "$grep_for" <<<"$out" || true)"  # counted, not grep -q: under pipefail a quiet grep can turn a match into a miss (gate-hygiene GREPQ-UNDER-PIPEFAIL)
@@ -46,7 +50,7 @@ fi
 
 rules="$(python3 -I -B -c 'import re,sys; print("\n".join(re.findall(r"^@rule\(\"([a-z-]+)\"\)", open(sys.argv[1]).read(), re.M)))' "$mod/scripts/service-dotnet-check.sh")"
 res="$({ printf '%s\n' "$rules" | sed 's/^/rule|/'
-  printf '%s\n' "exit code swallowed" "directory argument ignored" "wrong directory" "--only ignored" "assembled gate neutered" | sed 's/^/wrapper|/'
+  printf '%s\n' "base-check neutered" "ro mounts neutered" "exit code swallowed" "directory argument ignored" "wrong directory" "--only ignored" "assembled gate neutered" | sed 's/^/wrapper|/'
 } | xargs -P 8 -I{} bash -c 'IFS="|" read -r k n <<<"$1"; bash "$2" --one "$k" "$n"' _ {} "$self")"
 printf '%s\n' "$res" | grep -v '^KILLED' || true
 rk="$(printf '%s\n' "$res" | grep -c '^KILLED rule ')"; wk="$(printf '%s\n' "$res" | grep -c '^KILLED wrapper ')"

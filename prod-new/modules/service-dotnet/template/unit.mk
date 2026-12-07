@@ -1,6 +1,6 @@
 # unit.mk -- this unit's targets: restore, format, build, test, test-architecture, mutate, audit, relock, repin, image.
 # Each prints ONE final line `<target>: ok`, which a failing target never prints.
-.PHONY: restore format build test test-architecture mutate audit relock repin image
+.PHONY: restore format build test test-architecture canary mutate audit relock repin image
 .NOTPARALLEL:
 
 SLN := Svc.slnx
@@ -20,13 +20,22 @@ build:
 	$(IN) dotnet build $(SLN) -c Release --no-restore -warnaserror
 	@echo "build: ok (warnings are errors)"
 
+# The verdict is not the console: the parent (this recipe, on the host) reads the TRX report the run wrote, requires every test
+# the sources declare to be in it, passed, none skipped (rule `results`), and the run's own exit status must have been 0.
 test:
-	$(IN) dotnet test $(SLN) -c Release --no-build --no-restore
+	rm -rf .cache/results
+	$(IN) dotnet test $(SLN) -c Release --no-build --no-restore --logger "trx;LogFileName=results.trx" --results-directory .cache/results
+	$(UNIT_DIR)gates/unit-check.sh --only results --trx .cache/results/results.trx
 	@echo "test: ok"
 
 test-architecture:
 	$(IN) dotnet test tests/Svc.Tests/Svc.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~Svc.Tests.Architecture"
 	@echo "test-architecture: ok"
+
+# The canary: the suite is run on a private copy whose core carries one pinned breaking edit and must FAIL.
+canary:
+	$(IN) bash gates/canary.sh
+	@echo "canary: ok"
 
 # Mutation testing of the two zones that hold decisions; each run breaks below its threshold.
 mutate:

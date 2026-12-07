@@ -27,5 +27,5 @@ verify: check-fast verify-lanes
 
 # verify-lanes is verify minus check-fast: CI runs it in a job that needs check-fast, so nothing runs twice. It
 # restores and builds first because the job starts on a fresh runner (the NuGet cache makes that cheap).
-verify-lanes: restore build test-architecture mutate audit
+verify-lanes: restore build test-architecture canary mutate audit
 	@echo "verify-lanes: ok"

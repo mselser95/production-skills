@@ -24,10 +24,20 @@ if [ "$native" = 1 ]; then
   cd "$unit" && exec env -i "${keep[@]}" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 "$@"
 fi
 mkdir -p "$unit/.cache/nuget"
+# The unit is mounted read-write (the build writes obj/ bin/ .cache/ next to the sources), so a test that runs in
+# the container could rewrite the very files later lanes execute (this wrapper, the Makefile, the gate scripts, the
+# props). Those paths are mounted READ-ONLY on top of the unit mount: a write fails with EROFS inside the container
+# and the host copy cannot change during the run. Only paths that exist are mounted (docker would create the rest).
+ro=()
+for p in gates Makefile unit.mk Dockerfile .dockerignore image.lock global.json nuget.config Directory.Build.props \
+  Directory.Build.targets Directory.Packages.props BannedSymbols.txt .editorconfig tests/.editorconfig .config .github \
+  production.yaml Svc.slnx tests/Svc.Tests/stryker-core.json tests/Svc.Tests/stryker-orchestration.json; do
+  [ -e "$unit/$p" ] && ro+=(-v "$unit/$p:/work/$p:ro")
+done
 cmd=(docker run --rm --init --cpus 2 --memory 3g --pids-limit 1024 --network "$net"
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
   -e HOME=/work/.cache/home -e DOTNET_CLI_HOME=/work/.cache/home -e NUGET_PACKAGES=/work/.cache/nuget
   -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
-  -v "$unit:/work" -w /work "$image" "$@")
+  -v "$unit:/work" "${ro[@]}" -w /work "$image" "$@")
 if [ "${IN_DOTNET_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
 exec "${cmd[@]}"
