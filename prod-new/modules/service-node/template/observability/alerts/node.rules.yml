@@ -14,7 +14,7 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "More than half of the ledger commands of job {{ $labels.job }} are rejected"
-          description: "Rejected is a normal outcome (overdraft, amount limit, HTTP 409), so this is overdraft pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
+          description: "Rejected is a normal outcome (a withdrawal above the balance, HTTP 409, or a deposit that would push the balance over the bound, HTTP 400), so this is overdraft pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
           runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
       # Fleet-wide as written: every language template exports svc_build_info, so on a shared Prometheus this fires only when
       # EVERY service is gone. Scope it in your deployment, e.g. absent(svc_build_info{job="<your job>"}); per-instance liveness is `up`.

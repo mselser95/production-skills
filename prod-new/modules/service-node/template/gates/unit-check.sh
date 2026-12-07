@@ -314,8 +314,9 @@ if [ -f "$d/observability/emitted-metrics.yaml" ]; then
 fi
 [ -f "$d/observability/spans.yaml" ] || fail files "missing observability/spans.yaml"
 
-# alert rules: observability/ is a closed set of files; when a rules file exists its sibling test, the digest-pinned promtool
-# image, the RUNBOOK headings and the per-alert annotations, severity and firing + quiet cases must all agree
+# alert rules: this module SHIPS alert rules, so observability/ is a closed set of files and a rules file is REQUIRED (deleting
+# observability/alerts/ is RED); its sibling test, the digest-pinned promtool image, the RUNBOOK headings (an alert's runbook
+# annotation must point at its OWN heading) and the per-alert severity and firing + quiet cases must all agree
 if [ -d "$d/observability" ]; then
   arbad="$(python3 -I -B - "$d" <<'PYAR'
 import os, re, sys
@@ -337,10 +338,74 @@ rules = [n for n in anames if re.fullmatch(r"[a-z-]+\.rules\.yml", n)]
 tests = [n for n in anames if re.fullmatch(r"[a-z-]+\.rules\.test\.yml", n)]
 def yl(src):
     return [(len(x) - len(x.lstrip()), x.strip()) for x in src.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+def test_cases(tl):
+    """(alertname, fired) per alert_rule_test item, whatever the key order inside the item"""
+    out, i = [], 0
+    while i < len(tl):
+        if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not tl[i + 1][1].startswith("- "):
+            i += 1; continue
+        ii, k, items = tl[i + 1][0], i + 1, []
+        while k < len(tl):
+            ind, tx = tl[k]
+            if ind < ii or (ind == ii and not tx.startswith("- ")): break
+            if ind == ii: items.append([])
+            items[-1].append(k)
+            k += 1
+        for it in items:
+            name, fired = None, None
+            for k2 in it:
+                ind, tx = tl[k2]
+                if k2 == it[0]: tx, ind = tx[2:], ii + 2
+                if ind != ii + 2: continue
+                m = re.fullmatch(r"alertname: (\S+)", tx)
+                if m: name = m.group(1)
+                if tx.startswith("exp_alerts:"):
+                    rest = tx[len("exp_alerts:"):].strip()
+                    nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                    fired = (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2)
+            if name is not None and fired is not None: out.append((name, fired))
+        i = k
+    return out
+def rule_items(src):
+    """per rule list item (after `rules:`): alert name, severity under labels, runbook inside annotations; `alert:` may be any key of the item"""
+    items, iind, cur, ann, lab, scal, inrules = [], None, None, None, None, None, False
+    for ind, tx in yl(src):
+        if tx == "rules:": inrules = True; continue
+        if not inrules: continue
+        if iind is None:
+            if not tx.startswith("- "): continue
+            iind = ind
+        if ind == iind and tx.startswith("- "):
+            cur = {"alert": None, "sev": None, "rb": None}; items.append(cur); ann = lab = scal = None
+            tx, ind = tx[2:], iind + 2
+        if cur is None: continue
+        if scal is not None:
+            if ind > scal: continue
+            scal = None
+        if ann is not None and ind <= ann: ann = None
+        if lab is not None and ind <= lab: lab = None
+        if ind == iind + 2:
+            m = re.fullmatch(r"alert: (\S+)", tx)
+            if m: cur["alert"] = m.group(1); continue
+            if tx == "annotations:": ann = ind; continue
+            if tx == "labels:": lab = ind; continue
+            m = re.fullmatch(r"labels: \{(?:[^{}]*, *)?severity: ([a-z]+)(?:, *[^{}]*)?\}", tx)
+            if m: cur["sev"] = m.group(1); continue
+            if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind; continue
+        if lab is not None and ind > lab:
+            m = re.fullmatch(r"severity: ([a-z]+)", tx)
+            if m: cur["sev"] = m.group(1)
+        if ann is not None and ind > ann:
+            m = re.fullmatch(r"runbook: ([\"'])(\S+)\1", tx)
+            if m: cur["rb"] = m.group(2)
+            if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind
+    return [x for x in items if x["alert"] is not None]
 for tf in tests:
     if tf.replace(".rules.test.yml", ".rules.yml") not in rules:
         bad.append("%s has no sibling rules file" % tf)
-if rules:
+if not rules:
+    bad.append("observability/alerts/ has no <name>.rules.yml: this module ships alert rules")
+else:
     lock = {}
     for ln in (read("observability/image.lock") or "").splitlines():
         m = re.fullmatch(r"\s*(prometheus\.(?:image|tag|digest))\s*=\s*(\S+)\s*", ln)
@@ -352,13 +417,17 @@ if rules:
     if "latest" in lock.get("prometheus.tag", []): bad.append("observability/image.lock prometheus.tag must not be latest")
     runbook = read("observability/RUNBOOK.md")
     if runbook is None: bad.append("observability/RUNBOOK.md is missing")
-    anchors, fence = set(), False
+    anchors, fence = set(), None
     for ln in (runbook or "").splitlines():
-        if ln.lstrip().startswith("```"): fence = not fence; continue
+        fm = re.match(r"\s*(```|~~~)", ln)
+        if fm:
+            if fence is None: fence = fm.group(1)
+            elif fm.group(1) == fence: fence = None
+            continue
         m = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
         if m: anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", m.group(1).lower())))
     for rf in rules:
-        tf, base = rf.replace(".rules.yml", ".rules.test.yml"), rf
+        tf = rf.replace(".rules.yml", ".rules.test.yml")
         tsrc = read("observability/alerts/" + tf)
         fired, quiet = set(), set()
         if tsrc is None: bad.append("%s has no sibling %s" % (rf, tf))
@@ -369,43 +438,15 @@ if rules:
                 if ind == 0 and tx == "rule_files:": inlist = True; continue
                 if inlist and ind == 0 and not tx.startswith("- "): inlist = False
                 if inlist and tx.startswith("- "): entries.append(tx[2:].strip().strip("\"'"))
-            if entries != [base]: bad.append("%s rule_files must list exactly %s (found %s)" % (tf, base, entries))
-            for i, (ind, tx) in enumerate(tl):
-                m = re.fullmatch(r"alertname: (\S+)", tx)
-                if not m: continue
-                for j in range(i + 1, len(tl)):
-                    ind2, tx2 = tl[j]
-                    if re.fullmatch(r"alertname: \S+", tx2): break
-                    if tx2.startswith("exp_alerts:"):
-                        rest = tx2[len("exp_alerts:"):].strip()
-                        nxt = tl[j + 1] if j + 1 < len(tl) else (0, "")
-                        if (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ind2): fired.add(m.group(1))
-                        elif rest == "[]" or rest == "": quiet.add(m.group(1))
-                        break
-        cur, ann, lab, scal, seen, sev = None, None, None, None, {}, {}
-        for ind, tx in yl(read("observability/alerts/" + rf) or ""):
-            if scal is not None:
-                if ind > scal: continue
-                scal = None
-            m = re.fullmatch(r"- alert: (\S+)", tx)
-            if m: cur = m.group(1); seen[cur] = None; sev[cur] = None; ann = lab = None; continue
-            if ann is not None and ind <= ann: ann = None
-            if lab is not None and ind <= lab: lab = None
-            if tx == "annotations:": ann = ind; continue
-            if tx == "labels:": lab = ind; continue
-            m = re.fullmatch(r"labels: \{(?:[^{}]*, *)?severity: ([a-z]+)(?:, *[^{}]*)?\}", tx)
-            if m and cur is not None and ann is None: sev[cur] = m.group(1)
-            m = re.fullmatch(r"severity: ([a-z]+)", tx)
-            if m and cur is not None and lab is not None: sev[cur] = m.group(1)
-            if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind; continue
-            m = re.fullmatch(r'runbook: "(\S+)"', tx)
-            if m and cur is not None and ann is not None: seen[cur] = m.group(1)
-        if not seen: bad.append("%s holds no alert" % rf)
-        for name, rb in seen.items():
-            if rb is None or not rb.startswith("RUNBOOK.md#"): bad.append("alert %s has no runbook annotation of the form RUNBOOK.md#anchor" % name)
-            elif rb[len("RUNBOOK.md#"):] not in anchors: bad.append("alert %s runbook anchor %s has no matching ## heading in RUNBOOK.md" % (name, rb))
+            if entries != [rf]: bad.append("%s rule_files must list exactly %s (found %s)" % (tf, rf, entries))
+            for nm, fi in test_cases(tl): (fired if fi else quiet).add(nm)
+        its = rule_items(read("observability/alerts/" + rf) or "")
+        if not its: bad.append("%s holds no alert" % rf)
+        for it in its:
+            name, rb = it["alert"], it["rb"]
+            if rb != "RUNBOOK.md#" + name.lower(): bad.append("alert %s has no runbook annotation RUNBOOK.md#%s (its own anchor) inside its annotations" % (name, name.lower()))
             elif name.lower() not in anchors: bad.append("alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
-            if sev.get(name) is None: bad.append("alert %s has no severity under its labels" % name)
+            if it["sev"] is None: bad.append("alert %s has no severity under its labels" % name)
             if tsrc is not None and name not in fired: bad.append("alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, tf))
             if tsrc is not None and name not in quiet: bad.append("alert %s has no quiet case (a test with empty exp_alerts) in %s" % (name, tf))
 print("; ".join(bad))

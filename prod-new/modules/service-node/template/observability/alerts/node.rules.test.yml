@@ -19,7 +19,7 @@ tests:
         job: svc
       exp_annotations:
         summary: "More than half of the ledger commands of job svc are rejected"
-        description: "Rejected is a normal outcome (overdraft, amount limit, HTTP 409), so this is overdraft pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
+        description: "Rejected is a normal outcome (a withdrawal above the balance, HTTP 409, or a deposit that would push the balance over the bound, HTTP 400), so this is overdraft pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
         runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
 # 1/60 rejected/s vs 0.5 applied/s: ratio 0.032 < 0.5.
 - name: rejected-ratio-quiet
