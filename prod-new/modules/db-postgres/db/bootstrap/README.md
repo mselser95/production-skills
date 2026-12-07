@@ -150,9 +150,10 @@ create later, and holds no predefined role):
 - Objects the SUPERUSER creates in schema `app` (a hand-run script as `postgres`): the default privileges
   above apply only to objects created by `app_migrator` or `app_owner`. The operator must
   `GRANT SELECT ON <table or sequence> TO app_backup` (or run `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN
-  SCHEMA app GRANT SELECT ON TABLES, SEQUENCES TO app_backup`) before the next dump, else `pg_dump` fails.
+  SCHEMA app GRANT SELECT ON TABLES TO app_backup;` and `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app
+  GRANT SELECT ON SEQUENCES TO app_backup;`) before the next dump, else `pg_dump` fails.
 - A schema a migration creates besides `app` is not readable: an operator must `GRANT USAGE ON SCHEMA <s>` and
-  `GRANT SELECT ON ALL TABLES, ALL SEQUENCES IN SCHEMA <s> TO app_backup` and add the matching
+  `GRANT SELECT ON ALL TABLES IN SCHEMA <s> TO app_backup;`, `GRANT SELECT ON ALL SEQUENCES IN SCHEMA <s> TO app_backup;` and add the matching
   `ALTER DEFAULT PRIVILEGES`. Until then `pg_dump` fails loudly and nothing is stamped.
 - Large objects: the module uses none; a dump of them needs ownership or `pg_read_all_data`, not granted.
 - Row-level security: the module has no policies; a table with RLS would need `app_backup` to bypass it

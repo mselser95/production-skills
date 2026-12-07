@@ -1420,7 +1420,8 @@ vmut "Makefile: parity wrapped in a variant selector (one leg skips it)" "$makef
 vmut "Makefile: parity moved after the bootstrap tests" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain ;; esac\n' $'\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain ;; esac\n\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' mk_pin
 sect "backup (role, script, compose: text checks + mutants)"
 # ---- 5b2. the backup: roles.sql, backup.sh, compose.yml, 10-roles.sh --------------------------------
-# Pure text checks, no docker: the LIVE proof (role attributes, a real dump, restore, stamp mode) is
+# Pure text checks (a role name built by string concatenation, e.g. 'app_'||'backup', is invisible to them: the live
+# membership and privilege assertions in db-bootstrap-test.sh are the backstop for that), no docker: the LIVE proof (role attributes, a real dump, restore, stamp mode) is
 # db-bootstrap-test.sh in CI. Comments are stripped BEFORE matching (shell: `#`, SQL: `--`), shell lines are
 # joined over a trailing backslash, and every command check is anchored on a real command position: a line
 # STARTING with the command (optionally `if !`, or `VAR="$(`), so a string, a variable or a comment that merely
@@ -1441,7 +1442,7 @@ bk_secrets() { awk '/^    secrets:/ { f = 1; next } f && /^      - / { sub(/^   
 # bkcheck DIR: DIR holds bootstrap/{roles.sql,backup.sh,10-roles.sh} and compose.yml. Prints one `BK-<RULE>: ...`
 # line per finding; status 1 when there is any.
 bkcheck() {
-  local d="$1" bkf=0 code="" sq="" cc="" blk="" dl="" fl="" wl="" cmd="" k="" bk_w="" lmax="" wmin="" lchmod="" lmv="" ldump="" lmvd="" a="" keys="" rx=""
+  local d="$1" bkf=0 code="" sq="" cc="" blk="" dl="" fl="" wl="" cmd="" k="" bk_w="" lmax="" wmin="" lchmod="" lmv="" ldump="" lmvd="" a="" keys="" rx="" bk_g="" bk_s="" bk_t=""
   local f="$d/bootstrap/backup.sh"
   [[ -r $f && -r $d/bootstrap/roles.sql && -r $d/bootstrap/10-roles.sh && -r $d/bootstrap/20-extensions.sql && -r $d/bootstrap/99-final.sql && -r $d/bootstrap/timescale/30-timescaledb.sql && -r $d/compose.yml ]] || { echo "BK-FILES: a file of the backup set is missing"; return 1; }
   code="$(bk_code "$f")"
@@ -1507,16 +1508,16 @@ bkcheck() {
   if grep -qE '\$[A-Za-z_]*\$' <<<"$sq"; then echo "BK-DOLLAR: a dollar-quoted block in roles.sql (a grant to app_backup could hide in it)"; bkf=1; fi
   # the other bootstrap SQL files: no mention of app_backup, but the Timescale schema grants, line for line
   for k in bootstrap/20-extensions.sql bootstrap/99-final.sql bootstrap/timescale/30-timescaledb.sql; do
-    bk_g="$(sed -e 's/--.*$//' -e 's/^[[:space:]]*//' "$d/$k" | grep -i 'app_backup')"
+    bk_s="$(sed -e 's/--.*$//' -e 's/^[[:space:]]*//' "$d/$k" | grep -i 'app_backup')"
     while IFS= read -r a; do
       [[ -z $a ]] && continue
       case "$k:$a" in
         "bootstrap/timescale/30-timescaledb.sql:EXECUTE format('GRANT USAGE ON SCHEMA %I TO app_backup', s);" | "bootstrap/timescale/30-timescaledb.sql:EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO app_backup', s);" | "bootstrap/timescale/30-timescaledb.sql:EXECUTE format('GRANT SELECT ON ALL SEQUENCES IN SCHEMA %I TO app_backup', s);") ;;
         *) echo "BK-SQLFILES: $k names app_backup outside the allowlist: ${a:0:90}"; bkf=1 ;;
       esac
-    done <<<"$bk_g"
+    done <<<"$bk_s"
   done
-  if grep -qE '^GRANT pg_[a-z_]+ TO app_backup|pg_(read|write)_all_data|pg_monitor' <<<"$bk_g"; then echo "BK-GRANT: app_backup is given a predefined pg_* role"; bkf=1; fi
+  if grep -qE '^GRANT pg_[a-z_]+ TO app_backup|pg_(read|write)_all_data|pg_monitor' <<<"$bk_g"; then echo "BK-PGROLE: app_backup is given a predefined pg_* role"; bkf=1; fi
   for k in statement_timeout lock_timeout idle_in_transaction_session_timeout; do
     grep -qE "^ALTER ROLE app_backup SET $k (=|TO) '?0'?$" <<<"$sq" || { echo "BK-LIMIT: app_backup $k is not set to 0 by an ALTER ROLE statement"; bkf=1; }
   done
@@ -1619,6 +1620,7 @@ bkm "roles.sql: a grant in upper case (APP_BACKUP)" "BK-GRANT" "$BR" 'GRANT SELE
 bkm "20-extensions.sql: a write grant to app_backup" "BK-SQLFILES" "bootstrap/20-extensions.sql" 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;' $'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;\nGRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
 bkm "30-timescaledb.sql: a write grant added beside the allowlisted ones" "BK-SQLFILES" "bootstrap/timescale/30-timescaledb.sql" "      EXECUTE format('GRANT USAGE ON SCHEMA %I TO app_backup', s);" $'      EXECUTE format(\'GRANT USAGE ON SCHEMA %I TO app_backup\', s);\n      EXECUTE format(\'GRANT INSERT ON ALL TABLES IN SCHEMA %I TO app_backup\', s);'
 bkg "a grant to app_backup that exists only in a comment of 20-extensions.sql" "bootstrap/20-extensions.sql" 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;' $'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;\n-- GRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
+bkm "roles.sql: ALTER ROLE app_backup SET role = pg_read_all_data (the predefined-role check, alone, must see it)" "BK-PGROLE" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nALTER ROLE app_backup SET role = pg_read_all_data;'
 # -- compose.yml
 bkm "compose.yml: the backup service's secret dropped" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    volumes:\n      - ${DB_BACKUP_DIR'
 bkm "compose.yml: the superuser secret added to the backup service" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    secrets:\n      - db_backup_password\n      - db_superuser_password\n    volumes:\n      - ${DB_BACKUP_DIR'
