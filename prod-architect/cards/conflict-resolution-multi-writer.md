@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: how to avoid or resolve concurrent writes to the same data from several writers
 tools: db-postgres, db-mongo
-related: leaderless-quorum-stores, ordering-and-clocks, multi-region-write-topology
+related: leaderless-quorum-stores, ordering-and-clocks, multi-region-write-topology, disconnected-writes-and-merge-procedures, local-first-client-data
 ---
 ## When
 Preconditions: More than one site or client may update the same record without coordinating first, and you can say what a correct merge of two concurrent updates means for that record. [own: a defined merge is the checkable precondition]
 Scale: Applies when write regions exceed one or when offline clients exist; conflicts per day above zero need a policy. [own: planning threshold chosen by this card]
 ## Choose
+- When each device holds the primary copy and syncs later, merge with convergent data types and send only invariant-bearing operations through a server. [cite: paper:local-first-software]
 - Avoid concurrent writers first: give each record one home region or one owner, and route writes there. [own: removing the conflict beats merging it] [tools: db-postgres]
 - If concurrent writes are unavoidable and the data fits a counter, set, register or sequence, use a convergent replicated data type whose merge is defined and order-insensitive. [cite: paper:comprehensive-study-convergent-commutative]
 - Where you need to detect true concurrency per key, use version vectors, preferring dotted versions to keep metadata bounded and avoid false siblings. [cite: paper:dotted-version-vectors]

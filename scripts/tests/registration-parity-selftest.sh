@@ -246,6 +246,52 @@ def run(overlay=None):
                 exp_tc.setdefault(u["lang"], []).append(u["mod"])
                 res["note"].append("exception %s: %s" % (u["lang"], SERVICE_DOCKER_TOOLCHAIN[u["lang"]]))
     compare("monorepo-ci.yml toolchain steps", exp_tc, act)
+
+    # ---- tables that name a module's scripts / suites / docs (hand-kept, no code reads them to run a unit)
+    def rel_files(pattern):
+        return sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, pattern)))
+
+    def need(label, text, want, what):
+        """every entry of `want` ({needle: description}) must occur in `text`; one ok or one FAIL per missing entry"""
+        miss = [(n, d) for n, d in sorted(want.items()) if n not in text]
+        for n, d in miss:
+            fail("%s: %s has no entry %s" % (label, d, n.strip()))
+        if not miss:
+            ok("%s: all %d %s present" % (label, len(want), what))
+
+    # probe-wiring.sh EXCEPT: the scripts a database module ships that this repo's Makefile never runs (check, live, live-mutants, neuter)
+    pw = t.rd("_shared/probes/probe-wiring.sh")
+    want = {}
+    for u in mods:
+        if u["kind"] != "database" or not rel_files(u["dir"] + "/scripts/tests/*-live-mutants.sh"):
+            continue  # a database module without the manual live-mutants lane (db-postgres) has its scripts run by this repo's own gates
+        for pat in ("scripts/*-check.sh", "scripts/*-live.sh", "scripts/tests/*-live-mutants.sh", "scripts/tests/*-neuter.sh"):
+            for f in rel_files(u["dir"] + "/" + pat):
+                want["[" + f + "]="] = "module %s script" % u["mod"]
+    keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
+    need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "database-module scripts")
+
+    # benchmarks: every module selftest and every assembled-unit suite has a suite-inputs row and a weights row
+    si, sw = t.rd("benchmarks/suite-inputs.tsv"), t.rd("benchmarks/selftest-weights.tsv")
+    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
+    need("suite-inputs.tsv", "\n" + si, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
+    need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
+
+    # module-rules-test-selftest.sh: the loop over modules that must raise no missing-rule finding
+    mr = t.rd("scripts/tests/module-rules-test-selftest.sh")
+    g = re.search(r"for mm in ([^;]+); do", mr)
+    loop = set(g.group(1).split()) if g else set()
+    need("module-rules-test.loop", " " + " ".join(sorted(loop)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database"}, "database modules")
+
+    # docs: repo-schema.md names each database language in its kinds row and each fixed path in the fixed-path sentence
+    rs = t.rd(MR + "/docs/repo-schema.md")
+    cells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| database |")]
+    langs = "\n" + "\n".join(x.strip() for c in cells for x in c[2].split(",")) + "\n"
+    paths = "\n" + "\n".join(x.strip().strip("`") for c in cells for x in c[3].split(",")) + "\n"
+    need("repo-schema.md kinds row (languages)", langs, {"\n%s\n" % u["lang"]: "database language" for u in mods if u["kind"] == "database"}, "database languages")
+    need("repo-schema.md kinds row (paths)", paths, {"\n%s\n" % u["path"]: "database unit path" for u in mods if u["kind"] == "database"}, "database paths")
+    sent = next((l for l in rs.split("\n") if l.startswith("A directory at a fixed path (")), "")
+    need("repo-schema.md fixed paths", sent, {"`%s`" % u["path"]: "unit path of " + u["mod"] for u in mods if u["kind"] == "database"}, "database paths")
     return res
 
 
@@ -262,26 +308,45 @@ for m in res["fail"]:
 # ---- mutations: each edits ONE file in a scratch overlay (the real tree is never touched) and must go RED naming table + entry
 MUT = [
     ("assemble.FIXED_PATHS", F_ASM, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "opensearch"): "opensearch"', "", "opensearch", "remove"),
     ("assemble.FIXED_PATHS", F_ASM, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
     ("assemble.UNIT_DIRS", F_ASM, '"broker": None, "infra": None}', '"broker": None}', "infra", "remove"),
     ("assemble.UNIT_DIRS", F_ASM, '"infra": None}', '"infra": None, "queue": None}', "queue", "phantom"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse")', '"sqlite")', "clickhouse", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse")', '"sqlite", "clickhouse", "phantomdb")', "phantomdb", "phantom"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch")', '"sqlite", "opensearch")', "clickhouse", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch")', '"sqlite", "clickhouse")', "opensearch", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch")', '"sqlite", "clickhouse", "opensearch", "phantomdb")', "phantomdb", "phantom"),
     ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "opensearch"): "opensearch"', "", "opensearch", "remove"),
     ("monorepo_check.FIXED_PATHS", F_MC, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "redis"', '"sqlite", "redis"', "clickhouse", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "redis"', '"sqlite", "opensearch", "redis"', "clickhouse", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "redis"', '"sqlite", "clickhouse", "redis"', "opensearch", "remove"),
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"terraform")', '"terraform", "phantomdb")', "phantomdb", "phantom"),
-    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|opensearch|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
     ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqs|infra/terraform", "|sqs|phantomdb|infra/terraform", "phantomdb", "phantom"),
-    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|opensearch|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
     ("monorepo-ci.yml language case", F_WF, "|sqs|terraform|ansible", "|sqs|phantomdb|terraform|ansible", "phantomdb", "phantom"),
     ("monorepo-ci.yml language case", F_WF, 'kubernetes) make -C "$UNIT_PATH" "$t";;', 'kubernetes) true;;', "clickhouse", "body emptied, label kept"),
-    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
-     '|sqlite|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
+    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
+     '|sqlite|opensearch|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
     ("monorepo-ci.yml second unit-path regex (unit dirs)", F_WF, "(services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$", "(services|apps|packages|phantomdir)/[a-z0-9][a-z0-9._-]*|db)$", "phantomdir", "phantom"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'clickhouse'", "if: matrix.language == 'clickhouse' && false", "clickhouse", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'opensearch'", "if: matrix.language == 'opensearch' && false", "opensearch", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|infra/terraform", "|clickhouse|redis|memcached|kafka|nats|sqs|infra/terraform", "opensearch", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|clickhouse|opensearch|redis|memcached|kafka|nats|sqs|terraform", "|clickhouse|redis|memcached|kafka|nats|sqs|terraform", "opensearch", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "      - name: run the unit's targets\n",
      "      - name: phantomdb toolchain\n        if: matrix.language == 'phantomdb'\n        run: docker version --format x\n      - name: run the unit's targets\n", "phantomdb", "phantom"),
+]
+MUT += [
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-opensearch/scripts/opensearch-check.sh]=", "[prod-new/modules/db-opensearch/scripts/opensearch-checkX.sh]=", "opensearch-check.sh", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-clickhouse/scripts/clickhouse-live.sh]=", "[prod-new/modules/db-clickhouse/scripts/clickhouse-liveX.sh]=", "clickhouse-live.sh", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "\n  [prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "\n  # [prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "opensearch-live.sh", "commented out (the old substring match stayed green)"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh]=", "[prod-new/modules/db-opensearch/scripts/opensearch-live.sh.bak]=", "opensearch-live.sh", "a longer name does not satisfy it"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh\t", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftestX.sh\t", "opensearch-selftest.sh", "remove"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-opensearch-selftest.sh\t", "\nscripts/tests/assembled-unit-opensearch-selftestX.sh\t", "assembled-unit-opensearch-selftest.sh", "remove"),
+    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-clickhouse db-opensearch ", " db-clickhouse ", "db-opensearch", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "sqlite, clickhouse, opensearch |", "sqlite, clickhouse |", "opensearch", "remove"),
+    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`mysql`, `sqlite`, `clickhouse`, `opensearch` |", "`mysql`, `sqlite`, `clickhouse` |", "opensearch", "remove"),
+    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`clickhouse`, `opensearch`, `redis`", "`clickhouse`, `redis`", "opensearch", "remove"),
 ]
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     src = open(os.path.join(ROOT, rel)).read()

@@ -1,0 +1,110 @@
+# Dev / CI topology: ONE OpenSearch node (discovery.type single-node), security plugin ON, TLS on REST and transport, secrets are
+# files, never env. Heap is explicit (512m = half of the 1g container limit; never more than half, the rest is off-heap and page
+# cache). Two one-shot services (profile init) hash the passwords and load the security configuration with the admin certificate.
+# Prod: three or more nodes, see README "Going to a 3-node cluster".
+name: dbopensearch
+services:
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1@sha256:02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1536m
+    pids_limit: 1024
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+      nproc: { soft: 4096, hard: 4096 }
+    ports:
+      - "127.0.0.1:${OS_PORT:-}:9200"
+    environment:
+      HOME: /tmp
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+    tmpfs: ["/tmp", "/usr/share/opensearch/.cache:size=16m,uid=1000,gid=1000,mode=0750", "/usr/share/opensearch/logs:size=256m,uid=1000,gid=1000,mode=0750"]
+    volumes:
+      - os-data:/usr/share/opensearch/data
+      - os-snapshots:/usr/share/opensearch/snapshots
+      - ./conf/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - ./bootstrap:/bootstrap:ro
+    secrets:
+      - os_ca
+      - os_node_cert
+      - os_node_key
+      - os_monitor_cert
+      - os_monitor_key
+      - source: os_keystore
+        target: /usr/share/opensearch/config/opensearch.keystore
+        mode: 0444
+    healthcheck:
+      test: ["CMD", "sh", "/bootstrap/healthcheck.sh"]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+      start_period: 15s
+  hasher:
+    # One-shot: BCrypt hashes of the generated passwords, internal_users.yml on stdout.
+    image: opensearchproject/opensearch:3.10.1@sha256:02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464
+    entrypoint: ["sh", "/bootstrap/hash-passwords.sh"]
+    profiles: ["init"]
+    restart: "no"
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      HOME: /tmp
+      OPENSEARCH_JAVA_OPTS: "-Xms64m -Xmx128m"
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+    secrets: [os_migrator_password, os_app_rw_password, os_app_ro_password, os_monitor_password, os_snapshot_password]
+  securityadmin:
+    # One-shot: loads the security configuration into the security index (admin client certificate).
+    image: opensearchproject/opensearch:3.10.1@sha256:02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464
+    entrypoint: ["sh", "/bootstrap/secadmin.sh"]
+    profiles: ["init"]
+    restart: "no"
+    depends_on:
+      opensearch:
+        condition: service_started
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 200
+    environment:
+      HOME: /tmp
+      OPENSEARCH_JAVA_OPTS: "-Xms64m -Xmx128m"
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+    secrets: [os_ca, os_secadmin_cert, os_secadmin_key, os_internal_users]
+volumes:
+  os-data: {}
+  # A host directory (existing, empty, owned by you; on Linux chown it to 1000:1000): snapshots must outlive the stack.
+  os-snapshots:
+    driver: local
+    driver_opts: { type: none, o: bind, device: "${OS_SNAPSHOT_DIR:-${PWD}/backups}" }
+secrets:
+  os_ca:                { file: "${OS_SECRETS_DIR:-./secrets}/os_ca" }
+  os_node_cert:         { file: "${OS_SECRETS_DIR:-./secrets}/os_node_cert" }
+  os_node_key:          { file: "${OS_SECRETS_DIR:-./secrets}/os_node_key" }
+  os_secadmin_cert:     { file: "${OS_SECRETS_DIR:-./secrets}/os_secadmin_cert" }
+  os_secadmin_key:      { file: "${OS_SECRETS_DIR:-./secrets}/os_secadmin_key" }
+  os_monitor_cert:      { file: "${OS_SECRETS_DIR:-./secrets}/os_monitor_cert" }
+  os_monitor_key:       { file: "${OS_SECRETS_DIR:-./secrets}/os_monitor_key" }
+  os_keystore:          { file: "${OS_SECRETS_DIR:-./secrets}/os_keystore" }
+  os_internal_users:    { file: "${OS_SECRETS_DIR:-./secrets}/os_internal_users" }
+  os_migrator_password: { file: "${OS_SECRETS_DIR:-./secrets}/os_migrator_password" }
+  os_app_rw_password:   { file: "${OS_SECRETS_DIR:-./secrets}/os_app_rw_password" }
+  os_app_ro_password:   { file: "${OS_SECRETS_DIR:-./secrets}/os_app_ro_password" }
+  os_monitor_password:  { file: "${OS_SECRETS_DIR:-./secrets}/os_monitor_password" }
+  os_snapshot_password: { file: "${OS_SECRETS_DIR:-./secrets}/os_snapshot_password" }

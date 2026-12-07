@@ -1,0 +1,1 @@
+{"index":"app-orders","body":{"size":10,"query":{"wildcard":{"customer_email":{"value":"*example.com"}}}}}

@@ -5,12 +5,13 @@ evidence: moderate
 thresholds: derived
 decision: how large the unit of ACID transactions is, and whether cross-entity invariants get one global transaction or per-group transactions plus asynchronous links
 tools: db-postgres
-related: cross-service-transactions, multi-region-write-topology
+related: cross-service-transactions, multi-region-write-topology, interleaved-hierarchical-schema
 ---
 ## When
 Preconditions: You can list the entities a business invariant spans, the writes per second per entity, and the number of regions that must serve reads after a region loss. [own: invariants and per-entity write rate decide the group size]
 Scale: A group that takes more than a few writes per second sustained is a candidate to split. [own: each group's log is one serial point, so its commit latency caps the rate]
 ## Choose
+- In a sharded SQL schema, lead each child table's primary key with its root's key so the root and its children share a shard and most transactions stay on one. [cite: paper:f1-distributed-sql]
 - Make the transaction unit a partition with natural locality, such as one user's or one tenant's data: full ACID inside the group, a replicated log per group. [cite: paper:megastore]
 - Replicate each group's log synchronously across data centers with Paxos so a surviving site can serve it, and accept a write rate per group bounded by the replication round trips. [cite: paper:megastore]
 - Join groups with asynchronous queued messages, and treat global secondary indexes as eventually consistent, so a cross-group read can lag. [cite: paper:megastore]

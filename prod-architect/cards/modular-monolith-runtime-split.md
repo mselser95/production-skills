@@ -5,12 +5,13 @@ evidence: anecdotal
 thresholds: derived
 decision: write the application as logical components with explicit interfaces and decide separately which are co-located in one process
 tools: monorepo-root, service-go, service-rust
-related: monolith-first-module-boundaries, cross-service-transactions, team-structure-and-module-boundaries
+related: monolith-first-module-boundaries, cross-service-transactions, team-structure-and-module-boundaries, remote-calls-are-not-local-calls
 ---
 ## When
 Preconditions: The code already has, or can get, components with narrow interfaces, and the question is which run in one process and which in separate ones. Check it by listing, for each component pair, call rate, payload size and whether one needs to scale or fail independently of the other.
 Scale: Cross-process calls cost orders of magnitude more than local calls, so a pair with a high call rate should stay local unless scaling forces a split. [own: network round trip versus function call]
 ## Choose
+- Before moving a module out of process, review its interface for what a network adds: latency per call, partial failure with an unknown outcome, and no shared memory. [cite: paper:note-on-distributed-computing]
 - Define components by explicit interfaces and keep the interface the same whether the call is local or remote, so placement is a deployment choice. [cite: paper:towards-modern-development-cloud-applications]
 - Pick component boundaries by the decisions each hides, so that a change stays inside one component. [cite: paper:decomposing-systems-into-modules]
 - Choose the boundaries and the first split by the monolith-first-module-boundaries card; this card covers only the later runtime decision of which components share a process. [own: pointer to avoid restating that card]

@@ -1,0 +1,45 @@
+# opensearch.yml - the ONLY node configuration. Single node: dev / CI topology. conf/settings.table lists the settings the
+# check requires here and the live script reads back from the running node; keep the two in step.
+cluster.name: dbopensearch
+node.name: os-1
+network.host: 0.0.0.0
+discovery.type: single-node
+# Swap is off on the host in production; the container cannot lock memory without IPC_LOCK (dropped), so say so explicitly.
+bootstrap.memory_lock: false
+# The ONLY place a filesystem snapshot repository may live (an fs repository outside path.repo is refused by the node).
+path.repo: ["/usr/share/opensearch/snapshots"]
+
+# Destructive wildcards are refused: DELETE /app-* or DELETE /_all fails, a name must be spelled out.
+action.destructive_requires_name: true
+# Auto-creation is an ALLOWLIST: an unknown index name is an error, never a silently created dynamic index. The migrator
+# creates every application index (or ISM rollover does); the plugins create their own system indices.
+action.auto_create_index: "+.opendistro-*,+.opensearch-*,+.plugins-*,-*"
+
+# Disk watermarks: stop allocating at 85 %, relocate at 90 %, and at 95 % the node sets the read-only-allow-delete block.
+cluster.routing.allocation.disk.threshold_enabled: true
+cluster.routing.allocation.disk.watermark.low: 85%
+cluster.routing.allocation.disk.watermark.high: 90%
+cluster.routing.allocation.disk.watermark.flood_stage: 95%
+cluster.max_shards_per_node: 1000
+search.max_buckets: 10000
+indices.query.bool.max_clause_count: 1024
+http.max_content_length: 20mb
+
+# Security plugin ON. TLS on REST and on transport, certificates from the throwaway CA of bootstrap/tls-init.sh.
+plugins.security.disabled: false
+plugins.security.allow_default_init_securityindex: false
+plugins.security.allow_unsafe_democertificates: false
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: /run/secrets/os_node_cert
+plugins.security.ssl.http.pemkey_filepath: /run/secrets/os_node_key
+plugins.security.ssl.http.pemtrustedcas_filepath: /run/secrets/os_ca
+plugins.security.ssl.http.clientauth_mode: OPTIONAL
+plugins.security.ssl.http.enabled_protocols: ["TLSv1.3", "TLSv1.2"]
+plugins.security.ssl.transport.pemcert_filepath: /run/secrets/os_node_cert
+plugins.security.ssl.transport.pemkey_filepath: /run/secrets/os_node_key
+plugins.security.ssl.transport.pemtrustedcas_filepath: /run/secrets/os_ca
+plugins.security.ssl.transport.enforce_hostname_verification: true
+plugins.security.ssl.transport.enabled_protocols: ["TLSv1.3", "TLSv1.2"]
+plugins.security.authcz.admin_dn: ["CN=sec-admin,O=db-opensearch"]
+plugins.security.check_snapshot_restore_write_privileges: true
+plugins.security.restapi.roles_enabled: []

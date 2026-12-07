@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how often a stateful stream job snapshots its state and how it decides an event-time window is complete when events arrive late
 tools: broker-kafka
-related: consistent-global-snapshot-for-recovery, stream-processing-semantics, stream-joins-and-state, batch-pipeline-design
+related: consistent-global-snapshot-for-recovery, stream-processing-semantics, stream-joins-and-state, batch-pipeline-design, exactly-once-read-process-write
 ---
 ## When
 Preconditions: The job keeps keyed state, the input has a replayable position, and you can measure how late events arrive relative to their event time. [own: lateness distribution drives the watermark rule]

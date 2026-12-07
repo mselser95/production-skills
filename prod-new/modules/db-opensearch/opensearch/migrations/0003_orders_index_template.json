@@ -1,0 +1,1 @@
+{"description": "index template composing the two components", "ops": [{"method": "PUT", "path": "/_index_template/app-orders", "body_file": "schemas/app-orders.template.json"}]}

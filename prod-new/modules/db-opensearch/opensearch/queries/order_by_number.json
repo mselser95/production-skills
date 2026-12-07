@@ -1,0 +1,1 @@
+{"index": "app-orders", "body": {"size": 1, "query": {"term": {"order_no": "ord-000042"}}}}

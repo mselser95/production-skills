@@ -1,0 +1,24 @@
+{
+  "id": "db-opensearch",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "database",
+  "exclude": [
+    "README.md",
+    ".gitignore"
+  ],
+  "placement": {
+    "opensearch/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "opensearch",
+      "kind": "database",
+      "language": "opensearch",
+      "path": "opensearch"
+    }
+  ]
+}

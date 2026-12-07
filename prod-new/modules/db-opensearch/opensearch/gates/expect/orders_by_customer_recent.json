@@ -1,0 +1,1 @@
+{"fields": {"customer_id": "keyword", "created_at": "date", "order_no": "keyword"}, "explain_contains": ["customer_id:c-007"], "profile_types_any": ["TermQuery"], "forbid_profile_types": ["WildcardQuery", "ScriptScoreQuery", "MatchAllDocsQuery", "RegexpQuery"], "min_hits": 1}

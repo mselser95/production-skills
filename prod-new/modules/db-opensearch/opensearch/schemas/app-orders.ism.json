@@ -1,0 +1,14 @@
+{
+  "policy": {
+    "description": "orders: roll over at 30 GB per primary shard or 30 days, read-only afterwards, delete after 365 days (the retention window; the source of truth is elsewhere)",
+    "default_state": "hot",
+    "states": [
+      { "name": "hot", "actions": [{ "rollover": { "min_primary_shard_size": "30gb", "min_index_age": "30d" } }],
+        "transitions": [{ "state_name": "retain", "conditions": { "min_index_age": "30d" } }] },
+      { "name": "retain", "actions": [{ "read_only": {} }],
+        "transitions": [{ "state_name": "delete", "conditions": { "min_index_age": "365d" } }] },
+      { "name": "delete", "actions": [{ "delete": {} }], "transitions": [] }
+    ],
+    "ism_template": [{ "index_patterns": ["app-orders-*"], "priority": 100 }]
+  }
+}

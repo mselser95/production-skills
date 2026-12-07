@@ -1,0 +1,21 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of the exporter against a freshly
+# bootstrapped cluster (scripts/opensearch-live.sh fails on an absent name). Format: `name   # why`. A name no alert uses
+# MUST say `dashboard-only` (opensearch-check.sh fails an orphan); a name an alert uses is required, or it could never fire.
+# Names come from prometheus-community/elasticsearch_exporter v1.11.0 scraping OpenSearch 3.10.1 (verified by opensearch-live.sh).
+elasticsearch_clusterinfo_up                                   # alert OpenSearchDown, OpenSearchExporterAbsent
+elasticsearch_cluster_health_status                            # alert OpenSearchClusterRed, OpenSearchClusterYellow
+elasticsearch_cluster_health_unassigned_shards                 # alert OpenSearchUnassignedShards
+elasticsearch_jvm_memory_used_bytes                            # alert OpenSearchHeapHigh
+elasticsearch_jvm_memory_max_bytes                             # alert OpenSearchHeapHigh
+elasticsearch_breakers_tripped                                 # alert OpenSearchBreakerTripped
+elasticsearch_filesystem_data_available_bytes                  # alert OpenSearchDiskLow
+elasticsearch_filesystem_data_size_bytes                       # alert OpenSearchDiskLow
+elasticsearch_indices_settings_stats_read_only_indices         # alert OpenSearchReadOnlyIndices
+elasticsearch_thread_pool_rejected_count                       # alert OpenSearchBulkRejections
+elasticsearch_indices_search_query_time_seconds                # alert OpenSearchSlowSearch
+elasticsearch_indices_search_query_total                       # alert OpenSearchSlowSearch
+elasticsearch_snapshot_stats_latest_snapshot_timestamp_seconds # alert OpenSearchSnapshotStale
+elasticsearch_snapshot_stats_snapshot_failed_shards            # alert OpenSearchSnapshotFailures
+elasticsearch_clusterinfo_last_retrieval_success_ts            # alert OpenSearchCollectorStale
+elasticsearch_indices_docs                                     # dashboard-only: documents per index
+elasticsearch_indices_search_fetch_total                       # dashboard-only: fetch phase rate

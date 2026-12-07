@@ -1,0 +1,1 @@
+{"description": "component template: strict mappings for orders", "ops": [{"method": "PUT", "path": "/_component_template/app-orders-mappings", "body_file": "schemas/app-orders.mappings.json"}]}

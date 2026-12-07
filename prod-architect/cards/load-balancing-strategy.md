@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which layer balances traffic, by connection or by request, and which backend-choice algorithm and health logic it uses
 tools: infra-kubernetes
-related: tail-latency-and-fanout, backpressure-and-overload, partitioning-and-rebalancing, hot-key-and-skew-mitigation, sampled-load-choice-and-stale-signal, sharded-secondary-indexes-and-routing
+related: tail-latency-and-fanout, backpressure-and-overload, partitioning-and-rebalancing, hot-key-and-skew-mitigation, sampled-load-choice-and-stale-signal, sharded-secondary-indexes-and-routing, gray-failure-and-differential-observability
 ---
 ## When
 Preconditions: More than one backend serves the same traffic, and you know whether clients hold long-lived connections (gRPC, HTTP/2, WebSocket), whether any backend keeps per-key state worth keeping warm, and how long a new instance needs before it serves at full speed (warm-up seconds). [own: these three facts decide the layer and the algorithm]

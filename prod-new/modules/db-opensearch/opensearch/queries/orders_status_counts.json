@@ -1,0 +1,1 @@
+{"index": "app-orders", "body": {"size": 0, "query": {"range": {"created_at": {"gte": "2026-02-02T00:00:00Z"}}}, "aggs": {"by_status": {"terms": {"field": "status", "size": 10}}}}}

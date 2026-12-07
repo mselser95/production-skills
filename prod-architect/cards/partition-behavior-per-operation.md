@@ -5,12 +5,13 @@ evidence: strong
 thresholds: derived
 decision: for each operation, whether it refuses or answers with possibly old data when the network between replicas is cut
 tools:
-related: consistency-model-choice, leaderless-quorum-stores, multi-region-write-topology
+related: consistency-model-choice, leaderless-quorum-stores, multi-region-write-topology, partition-mode-and-recovery
 ---
 ## When
 Preconditions: Data is replicated across failure domains, and for each operation you can say what a wrong or a missing answer costs. [own: the per-operation cost is the deciding input]
 Scale: This matters once replicas sit in more than 1 zone or region, since a link cut is then a routine event. [own: with one zone only host failures need this reasoning]
 ## Choose
+- Plan the repair as well as the refusal: log what each side accepted during the cut and restore broken invariants with compensating actions once it heals. [cite: paper:cap-twelve-years-later]
 - Decide per operation, not per system: refuse writes that must not conflict (a balance debit) and answer reads that can be old (a profile view). [cite: paper:brewer-s-conjecture-feasibility]
 - Use the precise definitions: consistency means one up-to-date copy as seen by all, availability means every request to a live node gets an answer, and both cannot hold while messages are lost. [cite: paper:brewer-s-conjecture-feasibility]
 - Where an answer may be old, state the staleness bound for normal operation in the contract, and say it lapses during a cut: staleness is bounded only while messages arrive within a known time. [cite: paper:brewer-s-conjecture-feasibility]

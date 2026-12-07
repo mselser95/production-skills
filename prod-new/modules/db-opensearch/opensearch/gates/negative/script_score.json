@@ -1,0 +1,1 @@
+{"index":"app-orders","body":{"size":10,"query":{"script_score":{"query":{"term":{"status":"new"}},"script":{"source":"doc[\"total_cents\"].value"}}}}}
