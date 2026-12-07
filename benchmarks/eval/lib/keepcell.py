@@ -13,7 +13,7 @@ are never to be pasted outward unread. What it removes:
     substring-only name) and MONKEY_MODE=true are not, and the row gets no mark. Includes the variables run.sh exports for the adapter;
   - the same names written in the TEXT (`PASSWORD=x`, `PGPASSWORD: x`, `passwd = x`, no variable set): NAMEVAL redacts the value when it is
     8+ chars and the name has a whole secret segment or contains PASSWORD/PASSWD/SECRET/TOKEN/APIKEY. Spared: common literals, plain
-    numbers, `$VAR`/`${X}`, one repeated char (`********`, `xxxxxxxx`), `os.environ[...]`/getenv/process.env, and `<placeholder>`.
+    numbers, `$VAR`/`${X}`, `$(cmd args)` (balanced, command-like: _cmdsubst), one repeated char (`********`, `xxxxxxxx`), `os.environ[...]`/getenv/process.env, and `<placeholder>`.
     `changeme` is redacted;
   - the user name of the machine and any home path (/Users/<x>, /home/<x>, the real $HOME; a name with spaces too);
   - sandbox paths: /tmp/..., /private/tmp/..., /var/folders/... , /private/var/folders/...;
@@ -24,7 +24,7 @@ are never to be pasted outward unread. What it removes:
     looks_random: hex digits and dashes with 16+ hex digits (hex, UUID) -> yes whatever its letters; else a digit, Shannon entropy >= 3.0
     bits/char and NOT wordy. Wordy = >= 45 % of the alphabetic bigrams are common English/programming pairs (BIGRAMS), >= 28 % of the letters
     are vowels, <= 15 % digits, and the letters are not all a-f. The only sparing exception for a random-looking run (_glued_path): it is
-    followed by `.<1-5 lowercase letters>` that end the word (a file extension) AND is wordy or has 4+ slashes. A PRECEDING dot never spares.
+    followed by `.<1-5 lowercase letters>` that end the word (a file extension) AND is wordy or is a path of short/word-like segments (not 9+ chunks of 1-3 chars, _segments_ok). A PRECEDING dot never spares.
     Measured entropy bits/char (min/mean): b64-40 4.33/4.78, url64-40 4.25/4.78, [a-z0-9]-40 3.96/4.44, base32-32 3.63/4.19, hex-40
     3.25/3.70, identifiers up to 4.4, paths up to 4.2: entropy alone does not separate them, wordiness does (see selftest 7ay for rates).
     RESIDUAL GAPS: a dotted chain with a part under 6 chars or under 32 chars joined; a wordy secret (an English passphrase with digits);
@@ -82,34 +82,118 @@ def _looks_random(v):
     return _entropy(v) >= 3.0 and not _wordy(v)
 
 
+DIRWORDS = frozenset("""
+    adapter adapters admin alerts ansible api apis app application apps archive archives assets auth
+    backend backup backups base bases bench benchmark benchmarks bin build cache cargo certs chart
+    charts cli client clients cmd cmds command commands common component components compose conf config
+    config-map configs contrib controller controllers core dashboards data database databases db default defaults deploy
+    deployment deployments deprecated desktop dev device devices dist dist-packages doc docker docs documentation domain
+    driver drivers e2e engine engines entities entity env environments event events example examples external
+    extra extras fixture fixtures fonts frontend gen generated github gitlab golang gradle guide guides
+    hack handler handlers helm helper helpers hooks i18n icons image images include includes infra
+    infrastructure integration internal java jobs kernel keys kotlin kubernetes lang layout layouts legacy lib
+    libs load local locales log logs main manifest manifests maven memory message messages metrics
+    middleware migration migrations misc mobile mock mocks model models module modules monitoring net network
+    networking new node node_modules npm observability old ops other output outputs overlays package packages
+    pages perf pkg platform platforms plugin plugins policies policy port ports process processes prod
+    profile profiles proto protos public python queue queues reference references release releases report reports
+    repositories repository resource resources result results router routes ruby rules runtime rust sample samples
+    scala schema schemas scratch script scripts secrets security server servers service services settings shared
+    shell site-packages smoke snapshot snapshots spec specs src staging static storage store stress style
+    styles support system systems target telemetry temp template templates terraform test testdata tests third_party
+    thirdparty tmp tooling tools tracing tutorials types unit usecases user users util utils vendor
+    venv view views web webpack worker workers workflows www
+""".split())
+
+
 def _segment_ok(seg):
     """A `/` segment a deep path may have: empty (leading slash), 1-4 digits, 1-3 alphanumerics (v2, x86, src), or word-like."""
-    if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}", seg):
+    if seg == "" or re.fullmatch(r"[0-9]{1,4}|[A-Za-z0-9_-]{1,3}|[a-z]{2,8}[0-9]{1,3}|v[0-9]{1,2}(?:alpha|beta)[0-9]{1,2}", seg):   # + a Kubernetes API version (v1beta1): also lib64, amd64, python3; measured 0/300000 random 4-8 char lb32/lc36/hex pieces
+        return True
+    if seg.lower() in DIRWORDS:   # a common directory / file-stem word (a LIST, not a shape: `[a-z]{4,}` spared 1 % of lowercase base32 secrets cut in 4-char pieces)
         return True
     pairs = [seg[i:i + 2].lower() for i in range(len(seg) - 1) if seg[i].isalpha() and seg[i + 1].isalpha()]
     return bool(pairs) and sum(c.isdigit() for c in seg) <= 0.15 * len(seg) and sum(p in BIGRAMS for p in pairs) / len(pairs) >= 0.45
 
 
+JOIN_MIN = 24
+
+
 def _segments_ok(run):
-    return "/" in run and all(_segment_ok(seg) for seg in run.split("/"))
+    """Every `/` segment is ok AND the run is not a secret cut into short pieces. The SHORT segments (1-3 chars of [A-Za-z0-9_-], digit-only ones
+    included) are joined without the slashes; if the join is JOIN_MIN (24)+ chars AND _looks_random (entropy, a digit, not
+    wordy) the run is not spared (a join of digits ONLY is a numeric path: spared). A chunked base32 / [a-z0-9] / base64url secret joins back to the secret; `a/b/c/.../x.go`, `v2/x86/api/v1/db`,
+    `2026/12/07/0042/a/b/report.json` join to a short or low-entropy string. BELOW 24 joined chars a chunked secret is spared (accepted: a run of
+    32+ chars with so few secret chars is mostly slashes). MEASURED (_chunked below): 27 cells of 200 chunked base32 / [a-z0-9] / base64url secrets of 32-64 chars in 1-, 2-, 3-char segments with 0-2 digit-only
+    segments inserted, plus 8 and 9 x 3-char secrets (joined 24/27, 0-2 digit segments): every cell >= 198/200 redacted (7x3 = 21 joined chars: spared).
+    Realistic paths from common short dir names (usr lib lib64 bin etc var opt src pkg cmd api v1 v2 db sql tx io fs net os ui js css img doc app x86 arm
+    amd64 go rs py rb) + a real file name, depth 6-14, 45 per depth, with and without one 4+-letter word dir: 810/810 survive. Counter-set, 200 each:
+    single lowercase letters, short dirs + word dirs, dated paths, numeric paths: 200/200. Non-uniform chunking (random widths 1-3): 0/200 redacted
+    (accepted gap, see _chunked)."""
+    return "/" in run and all(_segment_ok(seg) for seg in run.split("/")) and not _chunked(run)
+
+
+SHORTDIRS = frozenset("""usr lib bin etc var opt src pkg cmd api db sql tx io fs net os ui js css img doc app x86 x64 arm go rs py rb tmp dev srv mnt sys run man log www web cfg
+    conf inc gen out obj vm npm pip env ops cli sdk dat bak old new ts md sh vfs ci cd k8s aws gcp gui lua php cpp hpp dsl rpc cgi res rsc ext std mod gem jar war ear dist""".split())
+
+
+def _dirlike(seg):
+    return seg.lower() in SHORTDIRS or re.fullmatch(r"v[0-9]{1,2}|x[0-9]{2}", seg) is not None
+
+
+DATE_PIECES = [r"y[0-9]{2}", r"m(?:0[1-9]|1[0-2])", r"d(?:0[1-9]|[12][0-9]|3[01])"]
+
+
+def _drop_dates(parts):
+    """Remove every literal year/month/day triple of THREE CONSECUTIVE segments `y<2 digits>`, `m01-m12`, `d01-d31` (`y24/m07/d15`): they are treated like digit-only
+    pieces (ignored for the cut and the join). Only that exact in-range sequence; the rest of the run is judged as before."""
+    out, i = [], 0
+    while i < len(parts):
+        if i + 2 < len(parts) and all(re.fullmatch(rx, parts[i + j]) for j, rx in enumerate(DATE_PIECES)):
+            i += 3
+            continue
+        out.append(parts[i])
+        i += 1
+    return out
+
+
+def _chunked(run):
+    """A run cut into short pieces that join back to ONE random string: the 1-3 char segments joined without slashes are JOIN_MIN+ chars, not digits
+    only, `_looks_random`, AND the cutting is UNIFORM (at least 80 % of the segments share one width (a ragged tail of 1-2 shorter pieces is still one cut); digit-only segments are ignored for this
+    test, so an inserted `042` does not hide the secret) AND fewer than half of the segments are common short directory names (SHORTDIRS, `v2`, `x86`).
+    A directory path has varied widths and dictionary names; a pasted credential is cut at one width. Also redacts such a run with NO extension or whose
+    own entropy is low (half of its chars are slashes: a 1-char-segment base32 secret reads 2.8 bits/char as a run, 3.6 joined).
+    Not caught (accepted): a secret cut at RANDOM widths 1-3, or built from dictionary names. Content-addressed paths (`aa/bb/cc/<hash>`, `.git/objects/ab/...`) ARE redacted (intended). DATES: only a literal in-range `y<2 digits>/m01-m12/d01-d31` triple of three consecutive segments is ignored (a looser `[a-z][0-9]{1,2}` clause spared ~23 % of 2-char hex pieces); other letter+digit pieces are judged as before. KNOWN COSTS (kept as is): real paths with camelCase or consonant-heavy unlisted names among dictionary dirs (`httpClient`, `grpcgw`) are redacted 19-72 % at depth 6-14 (master 21-79 %, so no worse than master)."""
+    if "/" not in run:
+        return False
+    segs = [seg for seg in _drop_dates(run.split("/")) if re.fullmatch(r"[A-Za-z0-9_-]{1,3}", seg)]
+    core = [seg for seg in segs if not seg.isdigit()]
+    joined = "".join(segs)
+    if not core or len(joined) < JOIN_MIN or joined.isdigit():
+        return False
+    w, cw = collections.Counter(len(seg) for seg in core).most_common(1)[0]
+    dw = sum(1 for seg in segs if seg.isdigit() and len(seg) == w)   # a digit-only piece of the dominant width is one more cut piece (a chunk that came out all digits)
+    if (cw + dw) * 5 < 4 * (len(core) + dw):   # < 80 % share one width
+        return False
+    return sum(_dirlike(seg) for seg in core) * 2 < len(core) and _looks_random(joined)
 
 
 def _glued_path(run, t, e0):
     """The ONLY sparing exception for a run that looks random: it ends a file name, `<run>.<1-5 lowercase letters>` that end the word, AND the
     run is wordy or is a path whose EVERY `/` segment is empty, short, or word-like. The slash COUNT never spares (random base64 has 4+
     slashes, 1.4 % of the time at 64 chars). A PRECEDING dot never spares a run: `ya29.<random>`, `.<random>` are secrets."""
-    return re.match(r"\.[a-z]{1,5}(?![A-Za-z0-9])", t[e0:e0 + 8]) is not None and (_wordy(run) or _segments_ok(run))
+    return re.match(r"\.[a-z]{1,5}(?![A-Za-z0-9])", t[e0:e0 + 8]) is not None and ((_wordy(run) and not _chunked(run)) or _segments_ok(run))
 
 
 def _long_run(m):
     run = m.group(0)
     if _glued_path(run, m.string, m.end()):
         return run
-    return "[REDACTED]" if _looks_random(run) else run
+    return "[REDACTED]" if _looks_random(run) or _chunked(run) else run
 
 
 DOTTED = re.compile(r"(?<![A-Za-z0-9_+/=.-])[A-Za-z0-9_+/=-]{6,200}(?:\.[A-Za-z0-9_+/=-]{6,200}){1,6}")
-NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)([^\s\"'<>,;]{8,200})")
+NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)(\$\((?:[^()\n]|\([^()\n]*\)){1,200}\)(?![^\s\"'<>,;])|[^\s\"'<>,;]{8,200})")
 SECRETISH_NAME = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|APIKEY")
 VARREF = re.compile(r"\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?")   # a shell variable reference only: UPPER_CASE or lower_case, never mixed-case random
 CODEREF = re.compile(r"(?i)(?:os\.)?(?:environ|getenv)|process\.env|system\.getenv|env\[")
@@ -120,14 +204,42 @@ def _dotted(m):
     return "[REDACTED]" if len(joined) >= 32 and _looks_random(joined) else m.group(0)
 
 
+CMDSUBST = re.compile(r"\$\(([a-z_./-]{1,20})(?=[ )])")
+
+
+def _arg_random(tok):
+    """An ARGUMENT of a command substitution that is a secret: 8+ chars, not a path of short/word-like segments, and `_looks_random`, or 12+ chars of
+    entropy >= 3.2 that are not wordy (random letters only). `/run/secrets/db`, `secret/app/db`, `--with-decryption` are not."""
+    tok = tok.strip("()\"'")
+    if len(tok) < 8 or ("/" in tok and _segments_ok(tok)):
+        return False
+    return _looks_random(tok) or (len(tok) >= 12 and _entropy(tok) >= 3.2 and not _wordy(tok))
+
+
+def _cmdsubst(v):
+    """True iff the whole value `v` is a command substitution that looks like a command: `$(` + a command name (1-20 chars of [a-z_./-]) followed by
+    a space or `)`, BALANCED (the closing `)` is the last char and closes the first `(`), and NO argument is a secret (_arg_random). `$(whoami)`,
+    `$(cat /run/secrets/db)`, `$(vault kv get -field=password secret/app/db)` pass; `$(` + random alnum, `$(Ab3xQ9...)`, an unclosed `$(...`
+    and `$(echo <20 random chars>)` do not. NAMEVAL hands over `$(...)` up to one nested level of parens, with blanks inside, when it closes the value."""
+    m = CMDSUBST.match(v)
+    if not m or not v.endswith(")"):
+        return False
+    depth = 0
+    for j, c in enumerate(v[1:], 1):
+        depth += (c == "(") - (c == ")")
+        if depth == 0 and j != len(v) - 1:
+            return False
+    return depth == 0 and not any(_arg_random(tok) for tok in v[m.end():-1].split())
+
+
 def _nameval(m):
     """`password: hunter2xyz`, `PGPASSWORD=...` written in the TEXT (no environment variable involved): the value goes when the name has a
     whole secret segment or contains PASSWORD/PASSWD/SECRET/TOKEN/APIKEY and the value is 8+ chars. Kept: common literals, plain numbers,
-    `$VAR`/`${..}`, a run of one repeated char (`********`, `xxxxxxxx`), a code reference (`os.environ[...]`). `<...>` never matches. `changeme` IS redacted."""
+    `$VAR`/`${..}`, a balanced command substitution that looks like a command (_cmdsubst), a run of one repeated char (`********`, `xxxxxxxx`), a code reference (`os.environ[...]`). `<...>` never matches. `changeme` IS redacted."""
     name, val = m.group(1), m.group(3)
     if not (SECRET_NAME.search(name) or SECRETISH_NAME.search(name)):
         return m.group(0)
-    if not _plain(val) or VARREF.fullmatch(val) or val.startswith("$(") or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
+    if not _plain(val) or VARREF.fullmatch(val) or _cmdsubst(val) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
         return m.group(0)
     return name + m.group(2) + "[REDACTED]"
 
