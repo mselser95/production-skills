@@ -3224,3 +3224,10 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Lessons written to notes/brief-module-service.md: third (close the file set) and fourth (base-ref check, lock sources, tests cannot exit green, purity allowlist).
 - In flight: #89 card gates round 4 (raise line on base ignored; near-copy rule) in review; #93 registration parity in confirm; #94 cache tests; service-php / db-cassandra second passes after NOT OK; service-ruby in review; service-java second pass; db-opensearch live-mutant hang being diagnosed (first mutant never ends; registration blocked on it).
 - Tool: job tmp/tools/merge-baseline.py does the three-way merge of mutation-baseline rows (a regex resolver ate rows once; caught by the row count).
+
+### 2026-12-07 — PRs #93, #89, #94 merged; cards batch 2 staged
+
+- #93 (cf0c8715): registration-parity selftest, 31 cases. #89 (59aa7871): card coverage and lint gates with ratchets, Opus OK on round four; master's push run on the merge commit green. #94: three cache tests for surviving mutants, Opus OK.
+- Follow-ups owed: near-copy rule should skip pairs linked by superseded_by (card-lint.py:283); shard denominator with a leading zero traces every suite (suite-inputs-ci.sh:49).
+- Cards batch 2 (.wt/arch-cards-2): 43 new cards staged, 126/126 sources covered, lint 112 ok, ledger down to 2 module rows. Gate red on thin 45 > 37; one agent adding genuine bullets, ratchet not raised. Then PR + Opus review of attributions and overlaps.
+- Modules: db-cassandra second review NOT OK (pin sits on ordinary changes; TLS downgrade survives a repin) → third pass, seventh lesson in brief-module-db.md. service-java second pass committed 11dc3cf0; stray file at unit root stays green → third pass (closed world). service-dotnet accepted, wiring in progress. PHP, Ruby second/third passes and OpenSearch live mutants in progress.
