@@ -87,7 +87,9 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: bash gates/base-check.sh "origin/${BASE_REF}"
+        run: |
+          p="$(git rev-parse --show-prefix)"
+          if git show "origin/${BASE_REF}:${p}gates/base-check.sh" > "$RUNNER_TEMP/base-check.sh" 2>/dev/null; then BASE_CHECK_UNIT="$PWD" bash "$RUNNER_TEMP/base-check.sh" "origin/${BASE_REF}"; else echo "::notice::the base ref has no gates/base-check.sh (a first introduction or a new unit): the head copy runs"; bash gates/base-check.sh "origin/${BASE_REF}"; fi
       - name: guard (is this directory a .NET unit?)
         id: guard
         env:

@@ -31,9 +31,17 @@ mkdir -p "$unit/.cache/nuget"
 ro=()
 for p in gates Makefile unit.mk Dockerfile .dockerignore image.lock global.json nuget.config Directory.Build.props \
   Directory.Build.targets Directory.Packages.props BannedSymbols.txt .editorconfig tests/.editorconfig .config .github \
-  production.yaml Svc.slnx tests/Svc.Tests/stryker-core.json tests/Svc.Tests/stryker-orchestration.json; do
+  production.yaml Svc.slnx tests/Svc.Tests/stryker-core.json tests/Svc.Tests/stryker-orchestration.json \
+  tests/Svc.Tests/Architecture/BoundaryTests.cs tests/Svc.Tests/Http/ObservabilityContractTests.cs; do
   [ -e "$unit/$p" ] && ro+=(-v "$unit/$p:/work/$p:ro")
 done
+# IN_DOTNET_RO_BUILD=1 (the test lanes): src/ and the test project's obj/ and bin/ are read-only too, so a test cannot rewrite a core
+# source or drop a *.props/*.targets under obj/ (MSBuild imports obj/<proj>.csproj.*.props by wildcard) for a later lane to import.
+if [ "${IN_DOTNET_RO_BUILD:-0}" = 1 ]; then
+  for p in src tests/Svc.Tests/obj tests/Svc.Tests/bin; do
+    if [ -e "$unit/$p" ]; then ro+=(-v "$unit/$p:/work/$p:ro"); fi
+  done
+fi
 cmd=(docker run --rm --init --cpus 2 --memory 3g --pids-limit 1024 --network "$net"
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
   -e HOME=/work/.cache/home -e DOTNET_CLI_HOME=/work/.cache/home -e NUGET_PACKAGES=/work/.cache/nuget

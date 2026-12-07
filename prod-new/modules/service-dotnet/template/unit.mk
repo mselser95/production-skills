@@ -22,14 +22,17 @@ build:
 
 # The verdict is not the console: the parent (this recipe, on the host) reads the TRX report the run wrote, requires every test
 # the sources declare to be in it, passed, none skipped (rule `results`), and the run's own exit status must have been 0.
+# The TRX is written by the vstest host inside the container, the same process tree as the tests: it is NOT sealed. The parent
+# therefore cross-checks it against the console summary it captured itself (this pipe) and the exit status (pipefail), and the
+# run mounts src/ and the build output READ-ONLY (IN_DOTNET_RO_BUILD) so a test cannot write what a later lane builds or imports.
 test:
-	rm -rf .cache/results
-	$(IN) dotnet test $(SLN) -c Release --no-build --no-restore --logger "trx;LogFileName=results.trx" --results-directory .cache/results
-	$(UNIT_DIR)gates/unit-check.sh --only results --trx .cache/results/results.trx
+	rm -rf .cache/results; mkdir -p .cache/results
+	set -o pipefail; IN_DOTNET_RO_BUILD=1 $(IN) dotnet test $(SLN) -c Release --no-build --no-restore --logger "trx;LogFileName=results.trx" --results-directory .cache/results | tee .cache/results/console.txt
+	$(UNIT_DIR)gates/unit-check.sh --only results --trx .cache/results/results.trx --console .cache/results/console.txt
 	@echo "test: ok"
 
 test-architecture:
-	$(IN) dotnet test tests/Svc.Tests/Svc.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~Svc.Tests.Architecture"
+	IN_DOTNET_RO_BUILD=1 $(IN) dotnet test tests/Svc.Tests/Svc.Tests.csproj -c Release --no-build --no-restore --filter "FullyQualifiedName~Svc.Tests.Architecture"
 	@echo "test-architecture: ok"
 
 # The canary: the suite is run on a private copy whose core carries one pinned breaking edit and must FAIL.

@@ -11,7 +11,9 @@
 #      re-assembled, it is not edited in a unit change. (No base copy, the first commit of a unit: ok.)
 set -euo pipefail
 base="${1:?usage: base-check.sh BASE_REV [UNIT_PREFIX]}"
-unit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# BASE_CHECK_UNIT: the workflow runs the BASE ref's copy of this script (a pull request that edits it must not grade itself)
+# against the unit in the work tree; without it the script judges the unit it sits in.
+unit="${BASE_CHECK_UNIT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 prefix="${2-$(git -C "$unit" rev-parse --show-prefix)}"
 head_file="$unit/gates/unit-check.sh"
 if ! base_src="$(git -C "$unit" show "${base}:${prefix}gates/unit-check.sh" 2>/dev/null)"; then

@@ -29,6 +29,11 @@
 #   suppressions     #pragma / SuppressMessage / #nullable / directives; generated-code escapes (Roslyn's heuristics)
 #   test-types       no type declared in a test project is named like a test-framework, base-library or unit type (a class
 #                    FactAttribute would shadow [Fact]); no `Skip` in any test file; no custom Fact/Theory/Data attribute
+#   test-sources     test sources are an ALLOWLIST: allowed usings and qualified names (not Xunit.Sdk/Abstractions/v3), no [assembly:]/
+#                    [module:], no static constructor, base types from a short list, no process/environment/dynamic/threads, no
+#                    file or reflection access except in the two pinned boundary/observability test files, no process/temp/gate
+#                    path literal, no runner/props/targets files under tests/
+#   workflow-base-check  the workflow runs the BASE ref's copy of gates/base-check.sh (the head copy only as the fallback)
 #   results          (--trx FILE) the verdict: the TRX report lists exactly the test methods the sources declare, every one
 #                    passed, none skipped, counters consistent (the test process cannot be trusted to say so itself)
 #   origins          image.lock repositories and the package source equal the ORIGINS table, which a repin never rewrites
@@ -48,11 +53,12 @@
 # BannedApiAnalyzers, the boundary test and the mutation threshold are the second line for those.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-manifest=0; only=""; dir=""; repin=0; trx=""
+manifest=0; only=""; dir=""; repin=0; trx=""; console=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --manifest) manifest=1; shift ;;
     --repin) repin=1; shift ;;
+    --console) [ "$#" -ge 2 ] || { echo "usage: service-dotnet-check.sh --console FILE" >&2; exit 2; }; console="$2"; shift 2 ;;
     --trx) [ "$#" -ge 2 ] || { echo "usage: service-dotnet-check.sh --trx FILE" >&2; exit 2; }; trx="$2"; shift 2 ;;
     --only) [ "$#" -ge 2 ] || { echo "usage: service-dotnet-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2; }; only="$2"; shift 2 ;;
     -*) echo "usage: service-dotnet-check.sh [--manifest] [--only RULE] [unit-dir]" >&2; exit 2 ;;
@@ -60,12 +66,13 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ -z "$dir" ]; then if [ -d "$here/template" ]; then dir="$here/template"; else dir="$here"; fi; fi
-exec python3 -I -B - "$dir" "$here" "$manifest" "$only" "${BASH_SOURCE[0]}" "$repin" "$trx" <<'PYCHECK'
+exec python3 -I -B - "$dir" "$here" "$manifest" "$only" "${BASH_SOURCE[0]}" "$repin" "$trx" "$console" <<'PYCHECK'
 import fnmatch, json, os, posixpath, re, shlex, sys, xml.etree.ElementTree as ET
 
 D, HERE, MANIFEST, ONLY, SELF = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4], sys.argv[5]
 REPIN = sys.argv[6] == "1"
 TRX = sys.argv[7]
+CONSOLE = sys.argv[8]
 SLOT = "<" + "SERVICE" + ">"  # never written literally: the assembler substitutes it inside this file too
 import hashlib, subprocess
 FAILS = []
@@ -142,7 +149,8 @@ PINNED.update({l: "lock-files" for l in LOCKS})
 # `make repin` (--repin), which prints every changed pin. gates/unit-check.sh itself cannot hold its own hash.
 PIN_FILES = ["Directory.Build.targets", "Makefile", "unit.mk", "Dockerfile", ".dockerignore", ".editorconfig", "tests/.editorconfig", "nuget.config", "global.json",
              "Directory.Build.props", "BannedSymbols.txt", "image.lock", ".config/dotnet-tools.json", "tests/Svc.Tests/stryker-core.json",
-             "tests/Svc.Tests/stryker-orchestration.json", "gates/in-dotnet.sh", "gates/audit.sh", "gates/canary.sh", "gates/base-check.sh", ".github/workflows/dotnet-unit.yml"]
+             "tests/Svc.Tests/stryker-orchestration.json", "gates/in-dotnet.sh", "gates/audit.sh", "gates/canary.sh", "gates/base-check.sh", ".github/workflows/dotnet-unit.yml",
+             "tests/Svc.Tests/Architecture/BoundaryTests.cs", "tests/Svc.Tests/Http/ObservabilityContractTests.cs"]
 # Files whose template content carries the service-name slot: the digest is taken with the service name put back to
 # the slot token (normalised EXACTLY that, nothing wider). None of the pinned files carries it today.
 PIN_SLOTTED = set()
@@ -151,7 +159,7 @@ INFRA_DIRS = {"gates": {"in-dotnet.sh", "audit.sh", "canary.sh", "base-check.sh"
 PINS = {
     "Directory.Build.targets": "17284cb74605517cbec8a8153505da71a685b28694b67b5ef80608cd79b1c0ea",
     "Makefile": "5d3b4a431ebb9b0b81e424d7ca92dc477f71343885c379697abcd0e32564d73a",
-    "unit.mk": "c11264cba5b572563e240fa715788d247b8c80f676fb58442c76d80a95f91196",
+    "unit.mk": "472311a9c290172841cba7dd86391aeabcd26ba8e8a431f4ae5e96c064ea2bf7",
     "Dockerfile": "bd7579a7b7037adb8aebc2468e413e121a7aef4a9f543b092018a80bfd197e73",
     ".dockerignore": "29ba4faa0f883946d25f5fa52eb54c80dfc494862258c0aa16a7e1285b2eee93",
     ".editorconfig": "6d3a75c1047f02579b8187c9fd3c8ff8a7d4e5d1436e87c0a3200089df66bd9c",
@@ -164,11 +172,13 @@ PINS = {
     ".config/dotnet-tools.json": "8fdaae41f6a50eb3df9ce205782b1498120061aee6a5854cd05d3c1a7923725f",
     "tests/Svc.Tests/stryker-core.json": "f40d20ab8d919372cad14408b01e9be36cfa2da15c3b996bd2d4b5c10dbc0fdb",
     "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
-    "gates/in-dotnet.sh": "7eea66c45e7d7856301f95378d4b07bdf1cf71b742b30ec1cc2e8ff59d3eb3be",
+    "gates/in-dotnet.sh": "b4808cebc9027cec608f1cd3d07530c889636c1d964d8f15a48d362e16b6b67f",
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
     "gates/canary.sh": "65cd5d0b62ac64430415c6612eb5920a6ae82a408f8ef0718a5e55484156e9af",
-    "gates/base-check.sh": "b829d864716eb9b9d4517977954c968ef666f0eef00066062cd6b923ba406239",
-    ".github/workflows/dotnet-unit.yml": "304a9dbef23205c02f0baed9ea57ad56a17d9aa4b91f38d13fd15517a4b48ed3",
+    "gates/base-check.sh": "e03a7f5c12ff854b91cf5eb3a0ce85be74202ab78976c16d5720acab938aff51",
+    ".github/workflows/dotnet-unit.yml": "83772991c3c3f0b40c255a6626b4807debfc2b21d49f35046bdbe4eaeaaba9ce",
+    "tests/Svc.Tests/Architecture/BoundaryTests.cs": "23123ac6c3eb8e53165a77c1ce4c2767cbaa6992490b5c324d421d1d8b78b6db",
+    "tests/Svc.Tests/Http/ObservabilityContractTests.cs": "c731f1e5c9187481831cc55dee8b87e7d5427eb13b33e00242460cfc3cdd1127",
 }
 # END PINS
 # ORIGINS: where the unit's toolchain and packages come from. `make repin` NEVER rewrites this block, and gates/base-check.sh
@@ -609,6 +619,8 @@ FRAMEWORK_NAMES = {"Fact", "FactAttribute", "Theory", "TheoryAttribute", "Inline
     "ITestOutputHelper", "IClassFixture", "ICollectionFixture", "IAsyncLifetime", "Task", "String", "Object", "Exception", "Func", "Action",
     "Console", "File", "Path", "Directory", "Environment", "Process", "Assembly", "Type", "Activator", "AppContext", "AppDomain", "Guid",
     "DateTime", "TimeProvider", "Random", "Thread", "Stopwatch", "HttpClient", "Uri"}
+# the Skip PROPERTY of an attribute, Assert.Skip*, Skip.If/Unless and the dynamic-skip names: LINQ's `.Skip(n)` is none of them
+SKIP_RX = re.compile(r"\bSkip\s*=|\bAssert\s*\.\s*Skip|\bSkip\s*\.\s*(If|Unless)\b|\b(SkipWhen|SkipUnless|SkipType|SkipReason|DynamicSkip|SkipTestWithoutData|SkipExceptions)\b")
 TYPE_DECL = re.compile(r"\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?|delegate\s+[\w<>\[\],.?]+)\s+@?([A-Za-z_]\w*)")
 
 @rule("test-types")
@@ -622,7 +634,7 @@ def _():
         for n in TYPE_DECL.findall(code):
             if n in FRAMEWORK_NAMES or n in src_names:
                 fail("test-types", "%s declares type %s, a name of the test framework, the base library or the unit's own code: it would shadow that type for the namespace" % (f, n))
-        if re.search(r"\bSkip\b", code):
+        if SKIP_RX.search(code):
             fail("test-types", "%s mentions Skip: no test file may skip, anywhere (a skipped test is a test that cannot fail)" % f)
         if re.search(r"\bclass\s+\w+\s*(<[^>]*>)?\s*:[^{;]*(Fact|Theory|Data|BeforeAfterTest)\w*", code):
             fail("test-types", "%s declares a class derived from an xunit attribute type (Fact/Theory/Data): custom test attributes are refused" % f)
@@ -694,6 +706,19 @@ def _():
     want = source_tests()
     if want != set(got):
         bad.append("discovery differs: only in the sources %s; only in the results %s" % (sorted(want - set(got))[:5], sorted(set(got) - want)[:5]))
+    if CONSOLE:
+        try:
+            lines = [l for l in open(CONSOLE, encoding="utf-8", errors="replace").read().split("\n") if re.match(r"^(Passed|Failed)!\s+- Failed:", l)]
+        except OSError as e:
+            lines = []
+            bad.append("the console capture %s cannot be read: %s" % (CONSOLE, e))
+        sums = [tuple(int(x) for x in re.search(r"Failed:\s*(\d+), Passed:\s*(\d+), Skipped:\s*(\d+), Total:\s*(\d+)", l).groups()) for l in lines if re.search(r"Failed:\s*(\d+), Passed:\s*(\d+), Skipped:\s*(\d+), Total:\s*(\d+)", l)]
+        if not sums:
+            bad.append("the console capture holds no `Passed! - Failed: .., Passed: .., Skipped: .., Total: ..` summary line")
+        else:
+            cf, cp, cs, ct = (sum(x[i] for x in sums) for i in range(4))
+            if (cf, cs) != (0, 0) or not (cp == ct == total):
+                bad.append("the console summary (failed %d, passed %d, skipped %d, total %d) disagrees with the report (total %d)" % (cf, cp, cs, ct, total))
     for b in bad:
         fail("results", b)
 
@@ -708,6 +733,86 @@ def _():
     urls = re.findall(r'<add\s+key="[^"]*"\s+value="([^"]*)"', cfg)
     if not urls or any(u != ORIGINS["nuget_source"] for u in urls):
         fail("origins", "nuget.config names a package source other than %s" % ORIGINS["nuget_source"])
+
+# ---- test sources are an ALLOWLIST of what a test may express (the sixth lesson): the unit's own code, the assertion API, pure value
+# types and the test host types the shipped tests use. The two files that need files and reflection are exempt BY FILE and pinned
+# by digest (PIN_FILES): editing one moves a pin, which the base-ref check refuses in a unit change.
+TEST_EXEMPT = {
+    "tests/Svc.Tests/Architecture/BoundaryTests.cs": {"System.Reflection", "System.Xml.Linq", "System.IO"},
+    "tests/Svc.Tests/Http/ObservabilityContractTests.cs": {"System.IO"},
+}
+USING_OK = {"System", "System.Collections.Generic", "System.Linq", "System.Threading.Tasks", "System.Text", "System.Text.RegularExpressions",
+    "System.Globalization", "System.Diagnostics", "System.Diagnostics.Metrics", "System.Net", "System.Net.Http", "System.Collections.Immutable",
+    "System.Threading", "Xunit", "CsCheck", "Microsoft.Extensions.Logging", "Microsoft.Extensions.DependencyInjection",
+    "Microsoft.AspNetCore.Builder", "Microsoft.AspNetCore.Hosting.Server", "Microsoft.AspNetCore.Hosting.Server.Features"}
+BASE_OK = {"IDisposable", "IAsyncDisposable", "IAsyncLifetime", "IClassFixture"}  # plus the unit's own interfaces and types
+SYS_BAN = ("System.Reflection", "System.IO", "System.Runtime", "System.Diagnostics.Process", "System.Environment", "System.AppDomain", "System.Activator",
+    "System.Console", "System.Security", "System.Threading.Thread", "System.Net.Sockets", "System.Type", "System.AppContext", "System.GC", "System.Xml")
+ID_ALWAYS = re.compile(r"\b(dynamic|Activator|AppDomain|Environment|Process|Marshal|Thread|ThreadPool|Console|GC|NativeLibrary|DllImport|ModuleInitializer|Debugger|SetCurrentDirectory)\b")
+ID_EXEMPT_OK = re.compile(r"\b(File|Directory|Path|FileInfo|DirectoryInfo|FileStream|StreamReader|StreamWriter|AppContext|Assembly|MethodInfo|BindingFlags|typeof)\b|\.\s*GetType\s*\(")
+LIT_RX = re.compile(r'"[^"\n]*(/proc|/tmp/|gates/|/dev/)[^"\n]*"')
+TEST_BAD_FILES = re.compile(r"(?i)(^|/)(xunit\.runner[^/]*\.json|[^/]*\.runsettings|[^/]*\.testsettings|[^/]*\.rsp|[^/]*\.props|[^/]*\.targets|Directory\.[^/]*)$")
+HDR = re.compile(r"\b(?:class|struct|record(?:\s+(?:class|struct))?|interface)\s+@?(\w+)\s*(?:<[^>{;]*>)?\s*(?:\([^)]*\))?\s*:\s*([^{;]*)")
+
+@rule("test-sources")
+def _():
+    src_names = set()
+    for f in all_cs():
+        if f.startswith("src/"):
+            src_names |= set(TYPE_DECL.findall(strip_cs(rd(f) or "")))
+    for f in walk_all():
+        if f.startswith("tests/") and TEST_BAD_FILES.search(f):
+            fail("test-sources", "%s: a runner/props/targets/response file under tests/ is refused (test configuration is pinned infrastructure)" % f)
+    for f in walk("tests", ".cs"):
+        raw = rd(f) or ""
+        code = strip_cs(raw)
+        extra = TEST_EXEMPT.get(f, set())
+        for m in re.finditer(r"\b(global\s+)?using\s+(static\s+)?(\w+\s*=\s*)?([\w.]+)\s*;", code):
+            ns = m.group(4)
+            if m.group(2) or m.group(3):
+                fail("test-sources", "%s: `using static` and using aliases are refused in test sources (%s)" % (f, m.group(0).strip()))
+            elif ns not in USING_OK and not ns.startswith("Svc.") and ns not in extra:
+                fail("test-sources", "%s: `using %s` is not on the allowlist of namespaces a test may use" % (f, ns))
+        for m in re.finditer(r"\b(?:global\s*::\s*)?((?:System|Xunit|Microsoft|Svc|CsCheck)(?:\s*\.\s*[A-Za-z_]\w*)+)", code):
+            q = re.sub(r"\s+", "", m.group(1))
+            if q.startswith("Xunit.") and q.split(".")[1] in ("Sdk", "Abstractions", "v3", "Runner"):
+                fail("test-sources", "%s: `%s` names the xunit extension surface (Xunit.Sdk/Abstractions/v3): custom frameworks, sinks and discoverers are refused" % (f, q))
+            elif q.startswith("System.") and any(q == b or q.startswith(b + ".") for b in SYS_BAN) and not any(q == e or q.startswith(e + ".") for e in extra):
+                fail("test-sources", "%s: `%s` is a System namespace/type a test may not name" % (f, q))
+            elif q.startswith("Microsoft.") and not any(q.startswith(u + ".") or q == u for u in USING_OK):
+                fail("test-sources", "%s: `%s` is not on the allowlist (Microsoft namespaces)" % (f, q))
+        if re.search(r"\[\s*(assembly|module)\s*:", code):
+            fail("test-sources", "%s: no [assembly: ...] or [module: ...] attribute in a test project (it configures the test framework itself)" % f)
+        if re.search(r"\bstatic\s+[A-Za-z_]\w*\s*\(\s*\)\s*(\{|=>)", code):
+            fail("test-sources", "%s: no static constructor in a test project (it runs code at load time)" % f)
+        for m in HDR.finditer(code):
+            for b in [x.strip() for x in re.split(r",(?![^<]*>)", re.sub(r"\bwhere\b.*$", "", m.group(2), flags=re.S)) if x.strip()]:
+                last = re.sub(r"<.*$", "", b.split(".")[-1].strip(), flags=re.S).strip()
+                if last not in BASE_OK and last not in src_names:
+                    fail("test-sources", "%s: type %s derives from or implements %s, which is not on the allowlist of base types (none, IDisposable, IAsyncDisposable, IAsyncLifetime, IClassFixture, the unit's own types)" % (f, m.group(1), last))
+        m = ID_ALWAYS.search(code)
+        if m:
+            fail("test-sources", "%s: `%s` is refused in test sources (process, environment, threads, dynamic, native code)" % (f, m.group(0)))
+        if not extra and f not in TEST_EXEMPT:
+            m = ID_EXEMPT_OK.search(code)
+            if m:
+                fail("test-sources", "%s: `%s` is refused in test sources (files, reflection): only the pinned boundary/observability tests may" % (f, m.group(0).strip()))
+        m = LIT_RX.search(raw)
+        if m:
+            fail("test-sources", "%s: the string literal %s names a process-filesystem, temp or gate path" % (f, m.group(0)[:40]))
+
+@rule("workflow-base-check")
+def _():
+    t = rd(".github/workflows/dotnet-unit.yml", "workflow-base-check")
+    if t is None:
+        return
+    want = ['git show "origin/${BASE_REF}:${p}gates/base-check.sh" > "$RUNNER_TEMP/base-check.sh"', 'BASE_CHECK_UNIT="$PWD" bash "$RUNNER_TEMP/base-check.sh"']
+    for w in want:
+        if w not in t:
+            fail("workflow-base-check", "the workflow must run the BASE ref's copy of gates/base-check.sh (missing: %s)" % w)
+    runs = [l for l in t.split("\n") if re.search(r"\bbash\s+gates/base-check\.sh", l)]
+    if len(runs) != 1 or not re.search(r"\belse\b[^\n]*bash gates/base-check\.sh", runs[0]):
+        fail("workflow-base-check", "the head copy of gates/base-check.sh may run only as the `else` fallback when the base ref has no copy (a PR that edits it must not grade itself)")
 
 PRAGMA_OK = {("src/Svc.Shell/Platform/ServiceConfig.cs", "RS0030")}
 

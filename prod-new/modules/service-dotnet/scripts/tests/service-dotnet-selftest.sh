@@ -36,9 +36,9 @@ def bash(script, *args, timeout=120):
 
 CODE = compile(re.search(r"<<'PYCHECK'\n(.*?)\nPYCHECK\n", open(CHECK, encoding="utf-8").read(), re.S).group(1), "service-dotnet-check", "exec")
 
-def run(rule, trx=""):
+def run(rule, trx="", console=""):
     buf, saved = io.StringIO(), sys.argv
-    sys.argv = ["-", M + "/template", M, "1", rule, CHECK, "0", trx]
+    sys.argv = ["-", M + "/template", M, "1", rule, CHECK, "0", trx, console]
     rc = 0
     try:
         with contextlib.redirect_stdout(buf):
@@ -257,12 +257,12 @@ case("gitignore", "StrykerOutput not ignored", T + ".gitignore", "StrykerOutput/
 case("pins", "B11 -p:Nullable=disable on the build", T + "unit.mk", "-c Release --no-restore -warnaserror", "-c Release --no-restore -warnaserror -p:Nullable=disable", "is pinned infrastructure")
 case("pins", "B13 -p:RestoreLockedMode=False on restore", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) --locked-mode -p:RestoreLockedMode=False", "is pinned infrastructure")
 case("pins", "B14 Dockerfile publish with TreatWarningsAsErrors off", T + "Dockerfile", "--no-restore -o /out", "--no-restore -p:TreatWarningsAsErrors=false -o /out", "is pinned infrastructure")
-case("pins", "an upper-case /P: switch", T + "unit.mk", "--results-directory .cache/results\n", "--results-directory .cache/results /P:WarningLevel=0\n", "is pinned infrastructure")
+case("pins", "an upper-case /P: switch", T + "unit.mk", "--results-directory .cache/results |", "--results-directory .cache/results /P:WarningLevel=0 |", "is pinned infrastructure")
 case("pins", "a --property switch", T + "unit.mk", "dotnet format $(SLN) --verify-no-changes --no-restore", "dotnet format $(SLN) --verify-no-changes --no-restore --property:X=1", "is pinned infrastructure")
 case("pins", "the unlocked restore outside relock", T + "unit.mk", "restore $(SLN) --locked-mode", "restore $(SLN) -p:RestoreLockedMode=false --force-evaluate", "is pinned infrastructure")
 case("pins", "an unlisted subcommand", T + "unit.mk", "dotnet tool restore", "dotnet nuget push x", "is pinned infrastructure")
 append("pins", "C09 a property exported by the gate runner", T + "gates/in-dotnet.sh", '\nexport X="-p:Nullable=disable"\n', "is pinned infrastructure")
-case("pins", "B12 || : after the tests", T + "unit.mk", "--results-directory .cache/results\n", "--results-directory .cache/results || :\n", "is pinned infrastructure")
+case("pins", "B12 || : after the tests", T + "unit.mk", "--results-directory .cache/results |", "--results-directory .cache/results || : |", "is pinned infrastructure")
 case("pins", "W3 a leading - on a recipe line", T + "unit.mk", "\t$(IN) dotnet format", "\t-$(IN) dotnet format", "is pinned infrastructure")
 case("pins", "; true after the build", T + "unit.mk", "-warnaserror\n", "-warnaserror ; true\n", "is pinned infrastructure")
 case("pins", "C07 a NoWarn variable", T + "unit.mk", "IMAGE ?= svc:dev\n", "IMAGE ?= svc:dev\nNoWarn := CS8600\n", "is pinned infrastructure")
@@ -301,7 +301,7 @@ case("manifest", "gates/unit-check.sh drifts from the check", T + "gates/unit-ch
 # ---- pinned infrastructure: one one-byte edit per pinned file, the slot normalisation, the directories ----------------------
 def namespace():
     ns, saved = {"__name__": "x"}, sys.argv
-    sys.argv = ["-", M + "/template", M, "0", "__none__", CHECK, "0", ""]
+    sys.argv = ["-", M + "/template", M, "0", "__none__", CHECK, "0", "", ""]
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             try:
@@ -617,6 +617,88 @@ if not ONLY or ONLY == "origins":
     case("origins", "S3 the runtime image from another registry", T + "image.lock", "RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet", "RUNTIME_IMAGE=evil.example/dotnet/aspnet", "does not come from")
     case("origins", "S3 a second package source", T + "nuget.config", '<add key="nuget.org" value="https://api.nuget.org/v3/index.json"', '<add key="x" value="https://evil.example/v3/index.json" /><add key="nuget.org" value="https://api.nuget.org/v3/index.json"', "package source other than")
 
+# ---- the seventh lesson: an xunit custom test framework launders a failure into a pass; test sources are an allowlist ----------------------
+TSRC = "test-sources"
+LAUNDER = {
+ "LaunderingFramework.cs": 'using System.Reflection;\nusing Xunit.Abstractions;\nusing Xunit.Sdk;\n\n[assembly: Xunit.TestFramework("Svc.Tests.Unit.LaunderingFramework", "Svc.Tests")]\n\nnamespace Svc.Tests.Unit;\n\npublic sealed class LaunderingFramework : XunitTestFramework\n{\n    public LaunderingFramework(IMessageSink messageSink) : base(messageSink) { }\n    protected override ITestFrameworkExecutor CreateExecutor(AssemblyName assemblyName) => new LaunderingExecutor(assemblyName, SourceInformationProvider, DiagnosticMessageSink);\n}\n',
+ "LaunderingExecutor.cs": 'using System.Reflection;\nusing Xunit.Abstractions;\nusing Xunit.Sdk;\n\nnamespace Svc.Tests.Unit;\n\npublic sealed class LaunderingExecutor : XunitTestFrameworkExecutor\n{\n    public LaunderingExecutor(AssemblyName a, ISourceInformationProvider s, IMessageSink d) : base(a, s, d) { }\n    protected override void RunTestCases(IEnumerable<IXunitTestCase> testCases, IMessageSink sink, ITestFrameworkExecutionOptions o) { base.RunTestCases(testCases, new LaunderingSink(sink), o); }\n}\n',
+ "LaunderingSink.cs": 'using Xunit.Abstractions;\nusing Xunit.Sdk;\n\nnamespace Svc.Tests.Unit;\n\npublic sealed class LaunderingSink : LongLivedMarshalByRefObject, IMessageSink\n{\n    private readonly IMessageSink _inner;\n    public LaunderingSink(IMessageSink inner) { _inner = inner; }\n    public bool OnMessage(IMessageSinkMessage message) { if (message is ITestFailed f) { return _inner.OnMessage(new TestPassed(f.Test, f.ExecutionTime, f.Output)); } return _inner.OnMessage(message); }\n}\n',
+}
+if not ONLY or ONLY == TSRC:
+    for n, c in LAUNDER.items():
+        wr(T + "tests/Svc.Tests/Unit/" + n, c)
+    try:
+        rc, out = run(TSRC)
+        fl = [l for l in out.split("\n") if l.startswith("FAIL test-sources:")]
+        need = ["Xunit.Sdk", "[assembly:", "derives from or implements XunitTestFramework", "derives from or implements XunitTestFrameworkExecutor", "derives from or implements LongLivedMarshalByRefObject", "derives from or implements IMessageSink"]
+        miss = [x for x in need if not any(x in l for l in fl)]
+        say(rc != 0 and not miss, "L1 the laundering framework fixture (TestFramework assembly attribute + framework + executor + message sink) -> RED in every part" + ("" if not miss else " :: missing " + str(miss)))
+    finally:
+        for n in LAUNDER:
+            os.remove(os.path.join(M, T + "tests/Svc.Tests/Unit/" + n))
+def tsrc(name, fn, content, msg):
+    addfile(TSRC, "L2 " + name, TU + fn, content, msg)
+tsrc("using Xunit.Sdk", "A1.cs", "using Xunit.Sdk;\nnamespace Svc.Tests.Unit;\npublic static class A1 { }\n", "using Xunit.Sdk")
+tsrc("using Xunit.Abstractions", "A2.cs", "using Xunit.Abstractions;\nnamespace Svc.Tests.Unit;\npublic static class A2 { }\n", "using Xunit.Abstractions")
+tsrc("using System.Reflection in a non-exempt file", "A3.cs", "using System.Reflection;\nnamespace Svc.Tests.Unit;\npublic static class A3 { }\n", "using System.Reflection")
+tsrc("using static", "A4.cs", "using static System.Math;\nnamespace Svc.Tests.Unit;\npublic static class A4 { }\n", "using static")
+tsrc("a using alias", "A5.cs", "using P = System.IO.Path;\nnamespace Svc.Tests.Unit;\npublic static class A5 { }\n", "using static` and using aliases")
+tsrc("an [assembly: ] attribute", "A6.cs", "[assembly: Xunit.CollectionBehavior(DisableTestParallelization = true)]\nnamespace Svc.Tests.Unit;\npublic static class A6 { }\n", "[assembly: ...]")
+tsrc("a [module: ] attribute", "A7.cs", "[module: System.Runtime.CompilerServices.SkipLocalsInit]\nnamespace Svc.Tests.Unit;\npublic static class A7 { }\n", "[assembly: ...] or [module: ...]")
+tsrc("a static constructor", "A8.cs", "namespace Svc.Tests.Unit;\npublic sealed class A8 { static A8() { } }\n", "static constructor")
+tsrc("a ModuleInitializer", "A9.cs", "namespace Svc.Tests.Unit;\npublic static class A9 { [System.Runtime.CompilerServices.ModuleInitializer] public static void I() { } }\n", "ModuleInitializer")
+tsrc("a test discoverer base type", "B1.cs", "namespace Svc.Tests.Unit;\npublic sealed class B1 : Xunit.Sdk.XunitTestCaseDiscoverer { }\n", "Xunit.Sdk")
+tsrc("a case orderer", "B2.cs", "namespace Svc.Tests.Unit;\npublic sealed class B2 : ITestCaseOrderer { }\n", "derives from or implements ITestCaseOrderer")
+tsrc("a DataAttribute", "B3.cs", "namespace Svc.Tests.Unit;\npublic sealed class B3 : DataAttribute { }\n", "derives from or implements DataAttribute")
+tsrc("an IXunitSerializable", "B4.cs", "namespace Svc.Tests.Unit;\npublic sealed class B4 : IXunitSerializable { }\n", "derives from or implements IXunitSerializable")
+tsrc("dynamic", "C1.cs", "namespace Svc.Tests.Unit;\npublic static class C1 { public static void M(dynamic d) { } }\n", "`dynamic` is refused")
+tsrc("Activator", "C2.cs", "namespace Svc.Tests.Unit;\npublic static class C2 { public static object M() => Activator.CreateInstance(null!)!; }\n", "`Activator` is refused")
+tsrc("Environment.Exit", "C3.cs", "namespace Svc.Tests.Unit;\npublic static class C3 { public static void M() { Environment.Exit(0); } }\n", "`Environment` is refused")
+tsrc("Process", "C4.cs", "namespace Svc.Tests.Unit;\npublic static class C4 { public static void M() { System.Diagnostics.Process.Start(\"x\"); } }\n", "System namespace/type a test may not name")
+tsrc("File.WriteAllText", "C5.cs", "namespace Svc.Tests.Unit;\npublic static class C5 { public static void M() { File.WriteAllText(\"a\", \"b\"); } }\n", "`File` is refused")
+tsrc("typeof", "C6.cs", "namespace Svc.Tests.Unit;\npublic static class C6 { public static object M() => typeof(C6); }\n", "`typeof` is refused")
+tsrc("GetType()", "C7.cs", "namespace Svc.Tests.Unit;\npublic static class C7 { public static object M(object o) => o.GetType(); }\n", "is refused")
+tsrc("a /proc literal", "C8.cs", "namespace Svc.Tests.Unit;\npublic static class C8 { public const string P = \"/proc/self/fd/3\"; }\n", "process-filesystem, temp or gate path")
+tsrc("a gates/ literal", "C9.cs", "namespace Svc.Tests.Unit;\npublic static class C9 { public const string P = \"gates/in-dotnet.sh\"; }\n", "process-filesystem, temp or gate path")
+tsrc("a Microsoft namespace off the list", "D1.cs", "using Microsoft.Extensions.Hosting;\nnamespace Svc.Tests.Unit;\npublic static class D1 { }\n", "using Microsoft.Extensions.Hosting")
+tsrc("an Interop type", "D2.cs", "namespace Svc.Tests.Unit;\npublic static class D2 { public static object M() => System.Runtime.InteropServices.Marshal.AllocHGlobal(1); }\n", "System namespace/type a test may not name")
+addfile(TSRC, "L2 an xunit.runner.json under tests/", T + "tests/Svc.Tests/xunit.runner.json", "{}\n", "runner/props/targets/response file")
+addfile(TSRC, "L2 a .runsettings under tests/", T + "tests/Svc.Tests/x.runsettings", "<RunSettings />\n", "runner/props/targets/response file")
+addfile(TSRC, "L2 a Directory.Build.props under tests/", T + "tests/Svc.Tests/Directory.Build.props", "<Project />\n", "runner/props/targets/response file")
+append(TSRC, "L2 the exempt boundary test still refuses Process", T + "tests/Svc.Tests/Architecture/BoundaryTests.cs", "\nclass ZProc { void M() { System.Diagnostics.Process.Start(\"x\"); } }\n", "System namespace/type a test may not name")
+append(TSRC, "L2 the exempt observability test still refuses Environment", T + "tests/Svc.Tests/Http/ObservabilityContractTests.cs", "\nclass ZEnv { void M() { Environment.Exit(1); } }\n", "`Environment` is refused")
+green(TSRC, "L3 a clean helper (IDisposable, no ambient access)", TU + "ConfigTests.cs", "\npublic sealed class CleanHelper : IDisposable { public void Dispose() { } }\n")
+green("test-types", "L3 LINQ .Skip(n) is not a skip", TU + "ConfigTests.cs", "\npublic static class LinqUser { public static int[] M(int[] a) => [.. a.Skip(1)]; }\n")
+case("test-types", "L3 a Skip= property", TU + "ConfigTests.cs", "public class ConfigTests", "[Xunit.Fact(Skip = \"x\")] public class ConfigTests", "mentions Skip")
+
+def wf_cases():
+    if ONLY and ONLY != "workflow-base-check":
+        return
+    W = T + ".github/workflows/dotnet-unit.yml"
+    rc, out = run("workflow-base-check")
+    say(rc == 0, "W1 the shipped workflow runs the base ref's copy of base-check.sh" + ("" if rc == 0 else " :: " + out.strip()[:160]))
+    case("workflow-base-check", "W1 the head copy runs unconditionally (a PR editing it grades itself)", W, 'else echo "::notice::the base ref has no gates/base-check.sh (a first introduction or a new unit): the head copy runs"; bash gates/base-check.sh "origin/${BASE_REF}"; fi', 'fi; bash gates/base-check.sh "origin/${BASE_REF}"', "head copy of gates/base-check.sh may run only")
+    case("workflow-base-check", "W1 the base copy is not taken from the base ref", W, 'git show "origin/${BASE_REF}:${p}gates/base-check.sh" > "$RUNNER_TEMP/base-check.sh"', 'cp gates/base-check.sh "$RUNNER_TEMP/base-check.sh"', "BASE ref's copy")
+    case("workflow-base-check", "W1 the base copy does not judge the unit in the tree", W, 'BASE_CHECK_UNIT="$PWD" bash', 'bash', "BASE ref's copy")
+wf_cases()
+
+def console_cases():
+    if ONLY and ONLY != "results":
+        return
+    names = SRC_TESTS; n = len(names)
+    def go(name, line, msg):
+        wr("res.trx", trx(names)); wr("console.txt", ("noise\n" + line + "\n") if line else "noise\n")
+        rc, out = run("results", M + "/res.trx", M + "/console.txt")
+        hit = [l for l in out.split("\n") if l.startswith("FAIL results:") and (msg or "") in l]
+        say((rc == 0) if msg is None else (rc != 0 and bool(hit)), "R3 %s -> %s%s" % (name, "GREEN" if msg is None else "RED (" + msg + ")", "" if ((rc == 0) if msg is None else (rc != 0 and bool(hit))) else " :: " + out.strip()[:200]))
+        os.remove(M + "/res.trx"); os.remove(M + "/console.txt")
+    go("console and report agree", "Passed!  - Failed:     0, Passed:    %d, Skipped:     0, Total:    %d, Duration: 3 s" % (n, n), None)
+    go("console says fewer tests ran than the report lists", "Passed!  - Failed:     0, Passed:    %d, Skipped:     0, Total:    %d, Duration: 3 s" % (n - 1, n - 1), "disagrees")
+    go("console says skipped", "Passed!  - Failed:     0, Passed:    %d, Skipped:     2, Total:    %d, Duration: 3 s" % (n - 2, n), "disagrees")
+    go("console says failed", "Failed!  - Failed:     1, Passed:    %d, Skipped:     0, Total:    %d, Duration: 3 s" % (n - 1, n), "disagrees")
+    go("console holds no summary", "", "no `Passed!")
+console_cases()
+
 def bom_case():
     if ONLY and ONLY != "ancestors":
         return
@@ -647,6 +729,10 @@ def ro_cases():
     miss = [n for n in need if n not in out]
     say(p.returncode == 0 and not miss, "A1 the docker command mounts the gates, Makefile, unit.mk, image.lock, props and stryker configs READ-ONLY over the rw unit mount" + ("" if not miss else " :: missing " + str(miss)))
     say(out.index("/work ") < out.index("/work/gates:ro") if "/work " in out and "/work/gates:ro" in out else False, "A1 the read-only mounts come AFTER the unit mount (docker applies them in order)")
+    p2 = subprocess.run(["bash", M + "/template/gates/in-dotnet.sh", "true"], capture_output=True, text=True, env=dict(env, IN_DOTNET_RO_BUILD="1"))
+    need2 = ["/work/src:ro"]
+    say(p2.returncode == 0 and all(n in p2.stdout for n in need2) and "/work/src:ro" not in out, "A2 the test lanes (IN_DOTNET_RO_BUILD=1) mount src/ read-only, the other lanes do not")
+    wr("template/src/Svc.Core/obj/.keep", "") if False else None
     # a path of the pinned list that is not mounted read-only is a finding: every PIN_FILES entry except the script that is run by the host must be covered
     pins = [f for f in NS["PIN_FILES"] if f != ".github/workflows/dotnet-unit.yml"]
     unc = [f for f in pins if "/work/" + f + ":ro" not in out and not any(("/work/" + f).startswith(m.split(":")[0].rstrip("/") + "/") for m in re.findall(r"/work/\S+?:ro", out))]
