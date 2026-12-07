@@ -5,7 +5,7 @@ Alerts link to the headings below (`RUNBOOK.md#<heading>`).
 
 ## SvcCommandsRejectedRatioHigh
 
-Meaning: over 10 minutes more than half of the ledger commands ended `outcome="rejected"` (a withdraw above the
+Meaning: for one job, over 10 minutes more than half of the ledger commands ended `outcome="rejected"` (a withdraw above the
 balance, HTTP 409), at more than 0.1 commands/s, for 15 minutes. Rejected is a normal outcome, so this is pressure
 or a bad client, not by itself a fault.
 
@@ -19,7 +19,7 @@ client. Restarting does not help: the ledger and the counters restart from zero,
 
 ## SvcHttpLatencyP99High
 
-Meaning: p99 of `svc_http_request_duration_seconds` for a route is above 1 s (the `le="1"` bucket) at more than
+Meaning: p99 of `svc_http_request_duration_seconds` for a route is above 1 s (the 1 s bucket) at more than
 0.1 requests/s for 10 minutes. Buckets are 0.005 ... 10 s and `+Inf`; a value near the top bucket is capped at 10.
 
 1. `histogram_quantile(0.99, sum by (le, route) (rate(svc_http_request_duration_seconds_bucket[5m])))` per
@@ -33,7 +33,9 @@ Mitigation: add instances behind the load balancer, raise the CPU limit, or shed
 ## SvcMetricsAbsent
 
 Meaning: `svc_build_info` has no series for 5 minutes: the process is down, or Prometheus cannot scrape `/metrics`.
-All other alerts are blind meanwhile.
+All other alerts are blind meanwhile. As shipped this is FLEET-WIDE: every service template exports `svc_build_info`,
+so on a shared Prometheus it fires only when every service is gone. Put your job matcher in the expr
+(`absent(svc_build_info{job="<your job>"})`); per-instance liveness is the scraper's `up`.
 
 1. Is the process running? `curl -s localhost:PORT/healthz`, `docker ps` / `kubectl get pods`, and the log for
    a boot error (a bad environment variable is named in the error, never its value).

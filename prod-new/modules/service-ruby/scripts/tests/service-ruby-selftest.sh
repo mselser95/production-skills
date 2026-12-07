@@ -246,6 +246,20 @@ fresh; rm "$work/u/observability/alerts/ruby.rules.test.yml"; expect "rules file
 mutant "runbook heading removed"  alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '## Gone' 'SvcMetricsAbsent runbook anchor'
 mutant "lock digest truncated"    alert-rules observability/image.lock 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd' 'sha256:93320545' '64 hex'
 mutant "runbook annotation dropped" alert-rules observability/alerts/ruby.rules.yml 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x' 'SvcMetricsAbsent has no runbook annotation'
+mutant "alert heading only inside a code fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '```
+## SvcMetricsAbsent
+```' 'SvcMetricsAbsent runbook anchor'
+fresh; sub observability/alerts/ruby.rules.test.yml 'rule_files:
+- ruby.rules.yml' 'rule_files:
+- other.rules.yml'; sub observability/alerts/ruby.rules.test.yml 'tests:
+' 'tests:
+- ruby.rules.yml
+'; expect "rule_files names another file, the name only elsewhere" alert-rules 'rule_files must list exactly ruby.rules.yml'
+mutant "alert with only a quiet case" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent' 'alertname: Other' 'SvcMetricsAbsent has no firing case'
+fresh; sub observability/alerts/ruby.rules.yml 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x'; sub observability/alerts/ruby.rules.yml 'expr: absent(svc_build_info)' 'expr: |
+          absent(svc_build_info)
+          runbook: "RUNBOOK.md#svcmetricsabsent"'; expect "runbook line inside an expr block scalar" alert-rules 'SvcMetricsAbsent has no runbook annotation'
+mutant "prometheus.tag=latest without spaces" alert-rules observability/image.lock 'prometheus.tag = v3.16.0' 'prometheus.tag=latest' 'must not be latest'
 mutant "config/puma.rb edited"   pinned-infra  config/puma.rb "# Puma reads" "puts ENV['X']
 # Puma reads" 'config/puma.rb changed'
 mutant "config.ru edited"        pinned-infra  config.ru "require_relative 'lib/svc/shell/boot'" "require_relative 'lib/svc/shell/boot'

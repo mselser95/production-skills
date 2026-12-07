@@ -488,6 +488,9 @@ for e in spans:
     if "emitted_by" not in e: fail("observability", "span %s has no emitted_by" % e["name"])
 
 # ---- alert-rules: when a rules file exists, its test, the pinned promtool image and the runbook must exist and agree
+def yml_lines(src):
+    """(indent, text) of non-blank, non-comment lines"""
+    return [(len(x) - len(x.lstrip()), x.strip()) for x in src.splitlines() if x.strip() and not x.lstrip().startswith("#")]
 rules_files = [x for x in files_all if re.fullmatch(r"observability/alerts/[a-z-]+\.rules\.yml", x)]
 tests_files = [x for x in files_all if re.fullmatch(r"observability/alerts/[a-z-]+\.rules\.test\.yml", x)]
 for tf in tests_files:
@@ -495,36 +498,61 @@ for tf in tests_files:
 if rules_files:
     lock = {}
     for ln in (read("observability/image.lock") or "").splitlines():
-        mt = re.fullmatch(r"(prometheus\.(?:image|tag|digest)) = (\S+)", ln)
+        mt = re.fullmatch(r"\s*(prometheus\.(?:image|tag|digest))\s*=\s*(\S+)\s*", ln)
         if mt: lock.setdefault(mt.group(1), []).append(mt.group(2))
     for k in ("prometheus.image", "prometheus.tag", "prometheus.digest"):
         if len(lock.get(k, [])) != 1: fail("alert-rules", "observability/image.lock needs exactly one %s line" % k)
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", (lock.get("prometheus.digest") or [""])[0]): fail("alert-rules", "observability/image.lock prometheus.digest is not sha256: + 64 hex")
-    if (lock.get("prometheus.tag") or ["latest"])[0] == "latest": fail("alert-rules", "observability/image.lock prometheus.tag must not be latest")
+    if "latest" in lock.get("prometheus.tag", []): fail("alert-rules", "observability/image.lock prometheus.tag must not be latest")
     runbook = read("observability/RUNBOOK.md")
     if runbook is None: fail("alert-rules", "observability/RUNBOOK.md is missing")
-    anchors = set()
+    anchors, fence = set(), False
     for ln in (runbook or "").splitlines():
-        mt = re.fullmatch(r"## (.+?)\s*", ln)
+        if ln.lstrip().startswith("```"): fence = not fence; continue
+        mt = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
         if mt: anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", mt.group(1).lower())))
     for rf in rules_files:
-        tf = rf.replace(".rules.yml", ".rules.test.yml")
+        tf, base = rf.replace(".rules.yml", ".rules.test.yml"), os.path.basename(rf)
         tsrc = read(tf)
+        fired = set()
         if tsrc is None: fail("alert-rules", "%s has no sibling %s" % (rf, os.path.basename(tf)))
-        elif not re.search(r"^\s*- %s$" % re.escape(os.path.basename(rf)), tsrc, re.M): fail("alert-rules", "%s rule_files does not name %s" % (tf, os.path.basename(rf)))
-        cur, seen = None, {}
-        for ln in (read(rf) or "").splitlines():
-            if ln.lstrip().startswith("#"): continue
-            mt = re.match(r"\s*- alert: (\S+)\s*$", ln)
-            if mt: cur = mt.group(1); seen[cur] = None; continue
-            mt = re.match(r"\s*runbook: \"(\S+)\"\s*$", ln)
-            if mt and cur is not None: seen[cur] = mt.group(1)
+        else:
+            tl = yml_lines(tsrc)
+            entries_rf, inlist = [], False
+            for ind, tx in tl:
+                if ind == 0 and tx == "rule_files:": inlist = True; continue
+                if inlist and ind == 0 and not tx.startswith("- "): inlist = False
+                if inlist and tx.startswith("- "): entries_rf.append(tx[2:].strip().strip("\"'"))
+            if entries_rf != [base]: fail("alert-rules", "%s rule_files must list exactly %s (found %s)" % (tf, base, entries_rf))
+            for i, (ind, tx) in enumerate(tl):
+                mt = re.fullmatch(r"alertname: (\S+)", tx)
+                if not mt: continue
+                for ind2, tx2 in tl[i + 1:]:
+                    if re.fullmatch(r"alertname: \S+", tx2): break
+                    if tx2.startswith("exp_alerts:"):
+                        rest = tx2[len("exp_alerts:"):].strip()
+                        j = tl.index((ind2, tx2), i + 1)
+                        nxt = tl[j + 1] if j + 1 < len(tl) else (0, "")
+                        if (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ind2): fired.add(mt.group(1))
+                        break
+        cur, ann, scal, seen = None, None, None, {}
+        for ind, tx in yml_lines(read(rf) or ""):
+            if scal is not None:
+                if ind > scal: continue
+                scal = None
+            mt = re.fullmatch(r"- alert: (\S+)", tx)
+            if mt: cur = mt.group(1); seen[cur] = None; ann = None; continue
+            if ann is not None and ind <= ann: ann = None
+            if tx == "annotations:": ann = ind; continue
+            if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind; continue
+            mt = re.fullmatch(r'runbook: "(\S+)"', tx)
+            if mt and cur is not None and ann is not None: seen[cur] = mt.group(1)
         if not seen: fail("alert-rules", "%s holds no alert" % rf)
         for name, rb in seen.items():
             if rb is None or not rb.startswith("RUNBOOK.md#"): fail("alert-rules", "alert %s has no runbook annotation of the form RUNBOOK.md#anchor" % name)
             elif rb[len("RUNBOOK.md#"):] not in anchors: fail("alert-rules", "alert %s runbook anchor %s has no matching ## heading in RUNBOOK.md" % (name, rb))
             elif name.lower() not in anchors: fail("alert-rules", "alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
-            if tsrc is not None and not re.search(r"^\s*alertname: %s$" % re.escape(name), tsrc, re.M): fail("alert-rules", "alert %s has no case in %s" % (name, os.path.basename(tf)))
+            if tsrc is not None and name not in fired: fail("alert-rules", "alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, os.path.basename(tf)))
 
 # ---- config-docs
 cfgsrc = read("lib/svc/shell/config.rb") or ""
