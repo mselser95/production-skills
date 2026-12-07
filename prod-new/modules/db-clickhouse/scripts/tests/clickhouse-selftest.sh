@@ -407,7 +407,7 @@ def copy(i):
     return r
 ctrl = copy(0); roots.append((ctrl, None, None))
 for i, (name, rule, fn) in enumerate(MUT, 1):
-    if rule == "MODULE-JSON" and not MF: continue
+    if rule in ("MODULE-JSON", "TREE") and not MF: continue  # both rules read module.json: they run only with --manifest, never in an assembled repository
     r = copy(i); before = tree_digest(r)
     try: fn(r)
     except SystemExit as e: print("FAIL mutation %r: %s" % (name, e)); bad += 1; continue

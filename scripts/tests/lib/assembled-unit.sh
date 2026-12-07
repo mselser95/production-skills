@@ -33,6 +33,7 @@ RUN=(
  "broker-nats|nats|nats-check.sh|nats-selftest.sh|^nats-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=1; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|nats|1"
  "cache-redis|redis|cache-check.sh|cache-selftest.sh|^cache-check: OK\$|README.md|MANIFEST=\"\"; DIR=\"\"|MANIFEST=1; DIR=\"\"|\"language\": \"redis\"|\"language\": \"zz\"|pos|cache|redis|1"
  "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|0"
+ "db-clickhouse|clickhouse|clickhouse-check.sh|clickhouse-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"clickhouse\"|\"language\": \"zz\"|flag|database|clickhouse|0"
  "broker-sqs|sqs|sqs-check.sh|-|^sqs-check: 0 FAIL\$|image.lock||||||||"
 )
 SKIP=(
@@ -124,7 +125,10 @@ PY
   probe "$tmp/t-$m" && pass "$m: the module tree selftest announces 'manifest cases: run'" || fail "$m: the module tree selftest announces 'manifest cases: run'"
   probe "$tmp/d-$m" && fail "$m: mutation: the same assertion on a copy without module.json goes RED" || pass "$m: mutation: the same assertion on a copy without module.json goes RED"
   code=$(grep -v '^[[:space:]]*#' "$mod/scripts/tests/$st")
-  grep -Eq '(MANI=--manifest|MF=\(--manifest\))' <<<"$code" && grep -Eq '(CHECK|check)" .*\$\{(MANI|MF)' <<<"$code" \
+  # two spellings: the flag array (MF=(--manifest), expanded on the check's command line) or, for a check that runs one process over a
+  # batch file (clickhouse-selftest.sh), MF=1 set under the same module.json test and written into the batch's manifest column
+  { { grep -Eq '(MANI=--manifest|MF=\(--manifest\))' <<<"$code" && grep -Eq '(CHECK|check)" .*\$\{(MANI|MF)' <<<"$code"; } \
+    || { grep -Eq 'if \[ -f "\$MOD/module\.json" \]; then MF=1;' <<<"$code" && grep -Eq '"--batch"' <<<"$code" && grep -Eq '1 if MF else 0' <<<"$code"; }; } \
     && pass "$m: the module selftest passes --manifest on a non-comment invocation" || fail "$m: the module selftest passes --manifest on a non-comment invocation" "$st"
 }
 
@@ -145,6 +149,7 @@ ROWS=(
  "broker-nats|nats|nats-selftest.sh||0|0|0"
  "cache-redis|redis|cache-selftest.sh|observability/image.lock|1|0|1"
  "db-mysql|mysql|mysql-selftest.sh|observability/image.lock|1|1|1"
+ "db-clickhouse|clickhouse|clickhouse-selftest.sh|observability/image.lock|1|1|1"
 )
 au_verify_body() {
   local row=$1
