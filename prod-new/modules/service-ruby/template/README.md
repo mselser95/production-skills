@@ -21,7 +21,7 @@ from a gem, refinements, `method_missing`.
 ```
 make check-fast     # frozen install, RuboCop, Steep (strict), zone gate, tests + coverage floor (about 2 minutes cold)
 make verify         # check-fast + lock-check + lane coverage
-make audit          # bundler-audit, OFFLINE against .advisory-db; `make audit-update` refreshes it (network)
+make audit          # bundler-audit, OFFLINE against .advisory-db (fails closed if absent); `make audit-update` refreshes it
 make live           # builds the image, runs it non-root and read-only, probes health, drain and exit code
 ```
 
@@ -62,6 +62,29 @@ metrics: move the state behind a durable journal and switch metrics to a multi-p
 
 Gated: frozen lock with checksums, exact pins, digest-pinned images, lint and format, strict types, zone
 boundary, unit + property + contract + architecture tests, line >= 95 % and branch >= 85 % coverage.
-NOT gated: mutation testing (the maintained tool is commercially licensed; the coverage floor compensates),
-the dependency audit inside `make verify` (it is its own target, offline database), OTLP export against a
-collector, load behaviour. See `PRACTICES.md` in the module for the reasoning and reversal triggers.
+NOT gated: mutation testing (the maintained tool is commercially licensed; the coverage floor compensates and
+seeded faults in a copy are caught by tests, see PRACTICES.md), OTLP export against a collector, load behaviour.
+The dependency audit is its own target (`make audit-update audit`; CI runs it in the `verify` job and nightly). See `PRACTICES.md` in the module for the reasoning and reversal triggers.
+
+## Changing the unit
+
+Files nobody edits daily are PINNED BY CONTENT (sha256) in `gates/unit-check.sh`: `Makefile`, `unit.mk`,
+`Dockerfile`, `.dockerignore`, `.gitignore`, `gates/*`, `.rubocop.yml`, `Steepfile`, `.bundle/config`, `.ruby-version`,
+`image.lock` and `.github/workflows/ruby-unit.yml`. A parser cannot close every spelling of "skip this gate"; a hash
+can. Files developers edit daily (Gemfile, Gemfile.lock, `lib/`, `test/`, `sig/`, `config/`, observability manifests)
+are parsed instead. The commands:
+
+| You want to | Do this |
+| --- | --- |
+| add a dependency | add `gem 'name', 'X.Y.Z'` (exact) to `Gemfile`; refresh the lock in the pinned image: `docker run --rm -v "$PWD":/w -w /w "$(sed -n 's/^RUBY_BUILD_IMAGE=//p' image.lock)" sh -c 'bundle lock && bundle lock --add-platform x86_64-linux-gnu aarch64-linux-gnu'` and drop any other platform Bundler added with `--remove-platform`; `make check-fast` |
+| add a source file | put it under `lib/svc/<zone>/`, a signature in `sig/svc.rbs`, a test under `test/unit/` opening with `# verifies: <capability>/<clause>` and the clause in `production.yaml`; `make check-fast` |
+| add an env var | read it in `lib/svc/shell/config.rb` ONLY, document it in the README table above; `make check-fast` (the check compares both) |
+| add a metric or a span | declare it in `Metrics::DECLARED` (or use the span name literal) and in `observability/*.yaml`; the contract test compares both ways |
+| change pinned infrastructure (Makefile, Dockerfile, gates, lint config, workflow, Ruby version) | change the TEMPLATE (the module), then `bash gates/unit-check.sh --write-pins` (module: `bash scripts/service-ruby-check.sh --write-pins`, which also refreshes the unit's copy) and commit both in one change; a reviewer reads the diff of the pinned file, the pin is only the alarm |
+| bump Ruby | new digests in `image.lock` (`docker buildx imagetools inspect`), `.ruby-version`, the Gemfile `ruby` line and the lock's RUBY VERSION, then re-pin as above |
+| refresh the advisory database | `make audit-update` |
+
+There is no `rubocop:disable`, `steep:ignore`, `T.unsafe`, `# typed:`, `.rubocop_todo.yml` or baseline: an escape hatch
+fails the check; fix the code or change the template. Tracked `vendor/`, `coverage/`, `.steep/`, `.advisory-db/` fail it.
+The environment of every gate command is cleared except PATH, HOME, LANG, TMPDIR, BUNDLE_PATH and ADVISORY_DB
+(`gates/in-ruby.sh`), so `RUBYOPT`, `BUNDLE_*`, `GEM_HOME` in the caller cannot change a gate.

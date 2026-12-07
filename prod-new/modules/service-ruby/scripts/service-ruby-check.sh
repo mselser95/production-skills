@@ -14,7 +14,7 @@
 #   lock-platforms   PLATFORMS is exactly {aarch64-linux-gnu, x86_64-linux-gnu}
 #   lock-checksums   a CHECKSUMS section covers every locked spec with a sha256, no extras
 #   lock-match       every Gemfile pin equals the locked version, every DEPENDENCIES entry is a Gemfile gem
-#   bundle-config    .bundle/config keys allowlisted; BUNDLE_FROZEN true; no BUNDLE_WITHOUT / mirror in dev
+#   bundle-config    .bundle/config keys allowlisted (BUNDLE_PATH is NOT one: a local value beats the gate's env and defeats the gem cache); BUNDLE_FROZEN true; no BUNDLE_WITHOUT / mirror in dev
 #   magic-comment    `# frozen_string_literal: true` is the first line of every Ruby file
 #   image-digest     image.lock holds exactly RUBY_BUILD_IMAGE and RUBY_IMAGE, each name@sha256:<64 hex>
 #   dockerfile       every FROM digest-pinned or an ARG fed from image.lock; frozen + without-dev install;
@@ -27,6 +27,10 @@
 #   observability    metric names svc_*, span names svc.*, both manifests non-empty and well formed
 #   config-docs      every variable config.rb reads is documented in README.md and .env-free
 #   secrets          no private-key block or token-looking line in the tree
+#   pinned-infra     Makefile, unit.mk, Dockerfile, gates/*, the workflow, lint/type/coverage configs, .bundle/config, .ruby-version,
+#                    image.lock are PINNED BY sha256 (update: bash gates/unit-check.sh --write-pins); slot-free; workflow required
+#                    unless the unit sits under a monorepo root
+#   build-outputs    tracked (or, outside git, present) vendor/, coverage/, .steep/, .advisory-db/, tmp/, log/ fail
 #   build-files      the DISCOVERED build-relevant file set equals the pinned list (extra nested configs fail)
 #   build-argv       Makefile/unit.mk/Dockerfile/gate commands match a pinned argv allowlist; `||`, swallowed failures fail
 #   suppression      no rubocop/steep/nocov/coverage-filter suppression after stripping strings; at most Documentation off
@@ -34,16 +38,17 @@
 #   workflow         (only when the unit ships one) minimal permissions, SHA-pinned uses, paths filter, no swallowed failure
 #   module-json      (only with --manifest) module.json is valid JSON without duplicate keys and consistent
 set -uo pipefail
-manifest=0; dir=""
-for a in "$@"; do if [ "$a" = "--manifest" ]; then manifest=1; else dir="$a"; fi; done
+manifest=0; dir=""; mode=check
+for a in "$@"; do case "$a" in --manifest) manifest=1 ;; --print-pins) mode="print" ;; --write-pins) mode="write" ;; *) dir="$a" ;; esac; done
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -n "$dir" ]; then d="$dir"; elif [ -d "$here/template" ]; then d="$here/template"; else d="$here"; fi
 d="$(cd "$d" && pwd)"
 modjson=""; [ -f "$here/module.json" ] && modjson="$here/module.json"
-exec python3 -I -B - "$d" "$manifest" "$modjson" <<'PYEOF'
+exec python3 -I -B - "$d" "$manifest" "$modjson" "$mode" "${BASH_SOURCE[0]}" <<'PYEOF'
 import json, os, re, sys
 
-root, manifest, modjson = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
+root, manifest, modjson, mode, selfpath = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4], sys.argv[5]
+import hashlib
 fails = []
 def fail(rule, why): fails.append("FAIL %s: %s" % (rule, why))
 def read(rel):
@@ -63,6 +68,116 @@ TOP = {"Gemfile", "Gemfile.lock", ".ruby-version", ".bundle", ".rubocop.yml", "S
        "AGENTS.md", "CODEOWNERS", ".prod", ".github", "bin", "vendor", "coverage", ".steep", ".advisory-db", "module.json", "template", "Rakefile"}
 for e in sorted(os.listdir(root)):
     if e not in TOP: fail("files", "unexpected top-level entry %s (allowlist)" % e)
+
+
+# ---- helpers for the discovery rules
+def strip_ruby(src):
+    """Blank out comments and string contents (heuristic scanner, no Ruby needed); keeps line structure."""
+    out, i, n, q = [], 0, len(src), None
+    while i < n:
+        c = src[i]
+        if q:
+            if c == "\\" and i + 1 < n: out.append("  " if src[i+1] != "\n" else " \n"); i += 2; continue
+            if c == q: q = None; out.append(c)
+            else: out.append(" " if c != "\n" else "\n")
+            i += 1; continue
+        if c in "'\"": q = c; out.append(c); i += 1; continue
+        if c == "#":
+            while i < n and src[i] != "\n": out.append(" "); i += 1
+            continue
+        out.append(c); i += 1
+    return "".join(out)
+def comments_of(src):
+    res, i, n, q = [], 0, len(src), None
+    while i < n:
+        c = src[i]
+        if q:
+            if c == "\\": i += 2; continue
+            if c == q: q = None
+            i += 1; continue
+        if c in "'\"": q = c; i += 1; continue
+        if c == "#":
+            j = src.find("\n", i); j = n if j < 0 else j
+            res.append((src.count("\n", 0, i) + 1, src[i:j])); i = j; continue
+        i += 1
+    return res
+
+# ---- pinned-infrastructure: files nobody edits are pinned by sha256 (parsers are NOT the control for them)
+INFRA = [".bundle/config", ".dockerignore", ".gitignore", ".rubocop.yml", ".ruby-version", "Dockerfile", "Makefile", "Steepfile", "image.lock",
+         "unit.mk", "gates/boundary.rb", "gates/coverage.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb"]
+WORKFLOW = ".github/workflows/ruby-unit.yml"
+def sha(rel):
+    try:
+        with open(os.path.join(root, rel), "rb") as f: return hashlib.sha256(f.read()).hexdigest()
+    except OSError: return None
+# PINS-BEGIN
+PINS = {
+    ".bundle/config": "85965b5630d46dde45d8aa138ba8faee97fa6d8a490e1ec7fb1c4569c62cd0cb",
+    ".dockerignore": "186341b2045c5fe13a54c6263175b81fb99e936b73c9a01a3cc9359e145d51df",
+    ".github/workflows/ruby-unit.yml": "de1d720c3cc1c13b0ab77ae5db6bf6a03652f47c17388ee4419bb89061fa31b6",
+    ".gitignore": "d42f99abdd19051fce0baa7b58d9273c9fafe04ad05346529a475288d2f8476b",
+    ".rubocop.yml": "d4af8e8bb7163eb50c3f75b417da48803bfe121d0b5d18c419d7e606189a1d27",
+    ".ruby-version": "5e6d0de69c342ec48070e2bdd9c68fe4c7ae9d59a01d1e3d5ddbff022da32828",
+    "Dockerfile": "41c915b3dd5f1f12b23ca9a97317c462be482351f5b8dc4b30da769bd684fe39",
+    "Makefile": "9e35b7ca1dff2974e6339c3c426a19a445bece055e232891f1d8a4aa3be96a0f",
+    "Steepfile": "c118338844281e8b8b722d4da8b07a2e16da3cc0e5603fcbfe9de79e8249554a",
+    "gates/boundary.rb": "2cafd900fdb43b0e77c4bf1b200e50054ca82593e212a6c07bc48c67bae0ce2c",
+    "gates/coverage.rb": "6de9994b16589eb851893f184431cfa925629303ee0c81f1e253dda6971f7afe",
+    "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
+    "gates/in-ruby.sh": "bacef5c01d2f950f9504cfe3a2c1db321c4f028b77e0c35a1da3e4b8a7ab79c9",
+    "gates/live.sh": "cd65d8de33a75e63ac295d7c7009a9827cffd70bfb8665b6e222924411546296",
+    "gates/run_tests.rb": "6bf6c0cdeadb758579199dffcdac7e0c523a2dac739efa47306464d75711cb42",
+    "image.lock": "83fca991c297e2c38b07079e03f368bdfec7148280eb92ae31f8e928a26c5d95",
+    "unit.mk": "8f0a84731901cfdde10f788588b66a49a40d3f43b2ff477b7e97a1ee76abb64b",
+}
+# PINS-END
+if mode in ("print", "write"):
+    new = {r: sha(r) for r in INFRA + [WORKFLOW] if sha(r)}
+    block = "PINS = {\n" + "".join('    "%s": "%s",\n' % (k, new[k]) for k in sorted(new)) + "}\n"
+    if mode == "print": sys.stdout.write(block); sys.exit(0)
+    targets = [selfpath]
+    mod_template = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(selfpath))), "template", "gates", "unit-check.sh")
+    if os.path.isfile(mod_template): targets.append(mod_template)
+    for t in targets:
+        txt = open(t, encoding="utf-8").read()
+        a, b = txt.index("# PINS-BEGIN\n") + len("# PINS-BEGIN\n"), txt.index("# PINS-END")
+        open(t, "w", encoding="utf-8").write(txt[:a] + block + txt[b:])
+    print("pins written to %s" % ", ".join(targets)); sys.exit(0)
+def ancestor_workflow():
+    # monorepo layout: the ONE workflow copy is placed at the repository root, up to three levels above the unit
+    p = os.path.abspath(root)
+    for _ in range(3):
+        p = os.path.dirname(p)
+        f = os.path.join(p, WORKFLOW)
+        if os.path.isfile(f): return f
+    return None
+for rel in INFRA + [WORKFLOW]:
+    path = os.path.join(root, rel)
+    got = sha(rel)
+    if got is None and rel == WORKFLOW and ancestor_workflow():
+        path = ancestor_workflow()
+        with open(path, "rb") as f: got = hashlib.sha256(f.read()).hexdigest()
+    if got is None:
+        fail("pinned-infra", "%s is missing (pinned infrastructure)" % rel); continue
+    if re.search(rb"<[A-Z][A-Z0-9_]*>", open(path, "rb").read()): fail("pinned-infra", "%s holds a slot token (pinned files must be slot-free so the pin holds in every assembled unit)" % rel)
+    if PINS.get(rel) != got: fail("pinned-infra", "%s changed: pinned infrastructure: change the template and update the pin in the same change (bash gates/unit-check.sh --write-pins)" % rel)
+for rel in sorted(set(PINS) - set(INFRA + [WORKFLOW])): fail("pinned-infra", "stale pin for %s" % rel)
+
+# ---- build-outputs: tracked or shipped build outputs and caches are escapes
+OUT = ["vendor", "coverage", ".steep", ".advisory-db", ".bundle/ruby", "tmp", "log"]
+def tracked(rel):
+    import subprocess
+    try:
+        top = subprocess.run(["git", "-C", root, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
+        if top.returncode != 0: return None
+        r = subprocess.run(["git", "-C", root, "ls-files", "--", rel], capture_output=True, text=True, timeout=10)
+        return [x for x in r.stdout.splitlines() if x]
+    except (OSError, subprocess.SubprocessError): return None
+for rel in OUT:
+    if not os.path.exists(os.path.join(root, rel)): continue
+    t = tracked(rel)
+    if t is None: fail("build-outputs", "%s exists in a tree that is not a git work tree (an archive or assembled copy must not carry build outputs)" % rel)
+    elif t: fail("build-outputs", "%d tracked file(s) under %s (build outputs and caches are never committed)" % (len(t), rel))
 
 # ---- ruby-version
 rv = (read(".ruby-version") or "").strip()
@@ -165,7 +280,7 @@ for ln in bc.splitlines():
     if not mt: fail("bundle-config", "unparseable line %r" % ln); continue
     if mt.group(1) in cfg: fail("bundle-config", "duplicate key %s (Bundler takes the last)" % mt.group(1))
     cfg[mt.group(1)] = mt.group(2)
-ALLOWED = {"BUNDLE_FROZEN": {"true"}, "BUNDLE_PATH": {"vendor/bundle"}, "BUNDLE_DISABLE_VERSION_CHECK": {"true"},
+ALLOWED = {"BUNDLE_FROZEN": {"true"}, "BUNDLE_DISABLE_VERSION_CHECK": {"true"},
            "BUNDLE_SILENCE_ROOT_WARNING": {"true"}, "BUNDLE_JOBS": {"1", "2", "4"}}
 for k, v in cfg.items():
     if k not in ALLOWED: fail("bundle-config", "key %s is outside the allowlist" % k)
@@ -270,9 +385,12 @@ if not re.search(r"^  configure_code_diagnostics\(D::Ruby\.strict\)$", sf, re.M)
 if not re.search(r"^  check 'lib'$", sf, re.M): fail("lint-config", "Steepfile does not check lib")
 
 # ---- coverage-floor
-th = read("test/test_helper.rb") or ""
+th = read("gates/coverage.rb") or ""
+thelper = read("test/test_helper.rb") or ""
+if not re.search(r"^require_relative '\.\./gates/coverage'$", thelper, re.M): fail("coverage-floor", "test/test_helper.rb does not load gates/coverage.rb")
+if re.search(r"\bSimpleCov\b", strip_ruby(thelper)): fail("coverage-floor", "test_helper.rb configures SimpleCov itself (the floor lives in the pinned gates/coverage.rb)")
 mt = re.search(r"^  minimum_coverage line: (\d+), branch: (\d+)$", th, re.M)
-if not mt: fail("coverage-floor", "test_helper.rb has no `minimum_coverage line: N, branch: M`")
+if not mt: fail("coverage-floor", "gates/coverage.rb has no `minimum_coverage line: N, branch: M`")
 else:
     if int(mt.group(1)) < 90: fail("coverage-floor", "line floor %s is below 90" % mt.group(1))
     if int(mt.group(2)) < 80: fail("coverage-floor", "branch floor %s is below 80" % mt.group(2))
@@ -293,7 +411,7 @@ if not mets: fail("observability", "emitted-metrics.yaml has no entries")
 if not spans: fail("observability", "spans.yaml has no entries")
 for e in mets:
     if not re.fullmatch(r"svc_[a-z][a-z0-9_]*", e["name"]): fail("observability", "metric %s is not svc_snake_case" % e["name"])
-    if e.get("type") not in ("counter", "gauge"): fail("observability", "metric %s has type %s" % (e["name"], e.get("type")))
+    if e.get("type") not in ("counter", "gauge", "histogram"): fail("observability", "metric %s has type %s" % (e["name"], e.get("type")))
     if "labels" not in e: fail("observability", "metric %s has no labels" % e["name"])
 for e in spans:
     if not re.fullmatch(r"svc(\.[a-z][a-z0-9_]*)+", e["name"]): fail("observability", "span %s is not svc.dotted" % e["name"])
@@ -339,38 +457,6 @@ if manifest:
         except (ValueError, OSError) as ex: fail("module-json", "module.json unreadable: %s" % ex)
 
 
-# ---- helpers for the discovery rules
-def strip_ruby(src):
-    """Blank out comments and string contents (heuristic scanner, no Ruby needed); keeps line structure."""
-    out, i, n, q = [], 0, len(src), None
-    while i < n:
-        c = src[i]
-        if q:
-            if c == "\\" and i + 1 < n: out.append("  " if src[i+1] != "\n" else " \n"); i += 2; continue
-            if c == q: q = None; out.append(c)
-            else: out.append(" " if c != "\n" else "\n")
-            i += 1; continue
-        if c in "'\"": q = c; out.append(c); i += 1; continue
-        if c == "#":
-            while i < n and src[i] != "\n": out.append(" "); i += 1
-            continue
-        out.append(c); i += 1
-    return "".join(out)
-def comments_of(src):
-    res, i, n, q = [], 0, len(src), None
-    while i < n:
-        c = src[i]
-        if q:
-            if c == "\\": i += 2; continue
-            if c == q: q = None
-            i += 1; continue
-        if c in "'\"": q = c; i += 1; continue
-        if c == "#":
-            j = src.find("\n", i); j = n if j < 0 else j
-            res.append((src.count("\n", 0, i) + 1, src[i:j])); i = j; continue
-        i += 1
-    return res
-
 # ---- build-files: the build-relevant file set is DISCOVERED and must equal the pinned list
 BUILD_PAT = re.compile(r"(^|/)(Gemfile(\.lock)?|[^/]*\.gemspec|Rakefile|\.rubocop[^/]*\.yml|\.rubocop_todo\.yml|Steepfile|\.bundle/config|\.bundle|Dockerfile[^/]*|Makefile|[^/]*\.mk|\.ruby-version|\.tool-versions|image\.lock|config\.ru|puma\.rb|\.standard\.yml|\.simplecov|\.rspec|\.mutant\.yml|mutant\.yml|\.github/workflows/[^/]*|\.gitattributes|\.envrc|\.env[^/]*)$")
 PINNED = {"Gemfile", "Gemfile.lock", "Steepfile", ".bundle/config", "Dockerfile", "Makefile", "unit.mk", ".ruby-version", "image.lock", "config.ru",
@@ -382,15 +468,15 @@ for dp, dn, fn in os.walk(root):
         rel = os.path.relpath(os.path.join(dp, f), root)
         if BUILD_PAT.search(rel) and not rel.startswith("scripts/"): found.add(rel)
 workflows = sorted(x for x in found if x.startswith(".github/workflows/"))
-for x in sorted(found - PINNED - set(workflows)): fail("build-files", "unexpected build-relevant file %s (nested config / extra build file)" % x)
+for x in sorted(found - PINNED - {WORKFLOW}): fail("build-files", "unexpected build-relevant file %s (nested config / extra build file)" % x)
 for x in sorted(PINNED - found): fail("build-files", "pinned build file %s is missing" % x)
 
 # ---- argv allowlist for Makefile / unit.mk recipes and Dockerfile RUN lines
-SEG_OK = [r"\$\(IN\) (sh -c '\$\(INSTALL\)( && .+)?'|ruby gates/boundary\.rb \.)", r"bash \$\(UNIT_DIR\)(gates/unit-check|gates/live)\.sh( \$\(UNIT_DIR\))?",
+SEG_OK = [r"(IN_RUBY_ADVISORY=\$\(IN_RUBY_ADVISORY\) )?\$\(IN\) (sh -c '\$\(INSTALL\)( && .+)?'|ruby gates/boundary\.rb \.)", r"bash \$\(UNIT_DIR\)(gates/unit-check|gates/live)\.sh( \$\(UNIT_DIR\))?",
           r"echo \"[a-z-]+: ok[^\"]*\"", r"grep -q 'BUNDLE_FROZEN=true' \$\(UNIT_DIR\)Dockerfile", r"stray=\"\$\$\(find .*", r"if \[ -n \"\$\$stray\" \].*"]
 INNER_OK = [r"\$\(INSTALL\)", r"\$\(TESTS\)", r"bundle exec rubocop", r"bundle exec steep check", r"ruby gates/boundary\.rb \.", r"bundle check",
-            r"bundle exec bundle-audit check --no-update --database /src/\.advisory-db", r"bundle exec bundle-audit update /tmp/advisory-db", r"cp -R /tmp/advisory-db /src/\.advisory-db"]
-VARS = {"INSTALL": r"bundle install --jobs 2 --quiet", "TESTS": r"bundle exec ruby -Ilib -Itest gates/run_tests\.rb"}
+            r"bundle exec bundle-audit check --no-update --database \"\$\$ADVISORY_DB\"", r"bundle exec bundle-audit update \"\$\$ADVISORY_DB\""]
+VARS = {"INSTALL": r"bundle check >/dev/null 2>&1 \|\| bundle install --jobs 2 --quiet", "TESTS": r"bundle exec ruby -Ilib -Itest gates/run_tests\.rb"}
 for name, rx in VARS.items():
     ms = re.findall(r"^%s := (.*)$" % name, mk, re.M)
     if len(ms) != 1 or not re.fullmatch(rx, ms[0]): fail("build-argv", "%s is not the pinned command (%s)" % (name, (ms or ['unset'])[0][:60]))
@@ -418,7 +504,7 @@ for sh in ("gates/in-ruby.sh", "gates/live.sh", "gates/image-lock.sh"):
         if re.search(r"\|\|\s*(true|:)\s*$", ln.strip()) and "cleanup" not in ln and "docker rm" not in ln and "docker rmi" not in ln and "2>/dev/null" not in ln: fail("build-argv", "%s swallows a failure: %s" % (sh, ln.strip()[:50]))
 
 # ---- suppressions: comments found by a scanner that skips strings; no suppression in any spelling
-SUPP = re.compile(r"(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|simplecov\s*:\s*ignore", re.I)
+SUPP = re.compile(r"(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|simplecov\s*:\s*ignore|T\.unsafe|#\s*typed\s*:|rbs\s*:\s*skip|steep\s*:\s*ignore:start", re.I)
 for dp, dn, fn in os.walk(root):
     dn[:] = [x for x in dn if x not in SKIP]
     for f in fn:
@@ -429,7 +515,7 @@ for dp, dn, fn in os.walk(root):
         for ln, c in comments_of(src):
             if SUPP.search(c): fail("suppression", "%s:%d suppresses a gate: %s" % (rel, ln, c.strip()[:50]))
         if re.search(r"SimpleCov\.(skip|add_filter|nocov_token)|nocov_token|add_group", strip_ruby(src)) and not rel.startswith("test/test_helper"): fail("suppression", "%s changes coverage filters" % rel)
-th_stripped = strip_ruby(th)
+th_stripped = strip_ruby(th) + strip_ruby(thelper)
 if re.search(r"\b(skip|add_filter|nocov_token)\b", th_stripped): fail("suppression", "test_helper.rb narrows coverage (skip/add_filter/nocov_token)")
 if re.search(r"^\s*Enabled:\s*false", rc, re.M | re.I) and rc.count("Enabled: false") > 1: fail("suppression", ".rubocop.yml disables more than one cop")
 
@@ -471,11 +557,11 @@ if len(post_user) > 1: fail("dockerfile", "more than one USER in the runtime sta
 for wf in workflows:
     w = read(wf) or ""
     if not re.search(r"^permissions:\s*\n  contents: read\s*$", w, re.M): fail("workflow", "%s: top-level permissions must be exactly contents: read" % wf)
-    if re.search(r"^\s+permissions:", w, re.M): fail("workflow", "%s: job-level permissions widen the token" % wf)
+    if re.search(r"^[ \t]+permissions:", w, re.M): fail("workflow", "%s: job-level permissions widen the token" % wf)
     for u in re.findall(r"uses:\s*(\S+)", w):
         if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u): fail("workflow", "%s: uses %s is not pinned to a 40-hex SHA" % (wf, u))
     if re.search(r"continue-on-error|\|\|\s*(true|:)|secrets\.", w, re.I): fail("workflow", "%s: continue-on-error, swallowed failure or secret reference" % wf)
-    paths = set(re.findall(r"^\s+- '?([^'\n]+?)'?\s*$", w, re.M))
+    paths = set(re.findall(r"^[ \t]+- [\"']?([^\"'\n]+?)[\"']?[ \t]*$", w, re.M))
     for need in ("Gemfile", "Gemfile.lock", "lib/**", "Dockerfile", "image.lock"):
         if need not in paths: fail("workflow", "%s: paths filter lacks %s" % (wf, need))
 

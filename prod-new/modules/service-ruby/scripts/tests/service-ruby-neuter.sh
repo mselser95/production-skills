@@ -9,10 +9,11 @@ check="$here/scripts/service-ruby-check.sh"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 rules="$(sed -n 's/^#   \([a-z][a-z-]*\)  .*/\1/p' "$check")"
 [ -n "$rules" ] || { echo "neuter: no rules found in the header"; exit 1; }
-killed=0; alive=0
-for r in $rules; do
+jobs="${NEUTER_JOBS:-8}"
+one() { # rule -> writes $work/res.<rule> = "killed|ALIVE <detail>"
+  local r="$1" out rc n
   mkdir -p "$work/$r/scripts"
-  python3 -I -B - "$check" "$work/$r/scripts/service-ruby-check.sh" "$r" <<'PY' || { echo "NEUTER BUG: cannot patch fail() for $r"; exit 3; }
+  python3 -I -B - "$check" "$work/$r/scripts/service-ruby-check.sh" "$r" <<'PY' || { echo "NEUTER BUG: cannot patch fail() for $r" >"$work/res.$r"; return; }
 import sys
 s = open(sys.argv[1]).read()
 a = 'def fail(rule, why): fails.append("FAIL %s: %s" % (rule, why))'
@@ -23,7 +24,18 @@ PY
   [ "$r" != module-json ] || { cp "$here/module.json" "$work/$r/" 2>/dev/null; cp -R "$here/template" "$work/$r/template"; }
   out="$(SERVICE_RUBY_CHECK="$work/$r/scripts/service-ruby-check.sh" SELFTEST_RULE="$r" bash "$here/scripts/tests/service-ruby-selftest.sh" 2>&1)"; rc=$?
   n="$(grep -c '^ok \|^FAIL ' <<<"$out")"
-  if [ $rc -ne 0 ] && grep -q '^FAIL ' <<<"$out"; then killed=$((killed + 1)); echo "killed  $r"; else alive=$((alive + 1)); echo "ALIVE   $r (selftest rc=$rc, $n lines)"; fi
+  if [ $rc -ne 0 ] && grep -q '^FAIL ' <<<"$out"; then echo "killed  $r" >"$work/res.$r"; else echo "ALIVE   $r (selftest rc=$rc, $n lines)" >"$work/res.$r"; fi
+}
+t0=$SECONDS; i=0
+for r in $rules; do
+  one "$r" &
+  i=$((i + 1)); [ $((i % jobs)) -ne 0 ] || wait
 done
-echo "service-ruby-neuter: $killed killed, $alive alive"
+wait
+killed=0; alive=0
+for r in $rules; do
+  cat "$work/res.$r"
+  if grep -q '^killed' "$work/res.$r"; then killed=$((killed + 1)); else alive=$((alive + 1)); fi
+done
+echo "service-ruby-neuter: $killed killed, $alive alive, $((SECONDS - t0))s"
 [ "$alive" -eq 0 ]

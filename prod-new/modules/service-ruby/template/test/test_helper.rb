@@ -1,14 +1,6 @@
 # frozen_string_literal: true
 
-require 'simplecov'
-SimpleCov.start do
-  root File.expand_path('..', __dir__)
-  cover 'lib/**/*.rb'
-  enable_coverage :branch
-  # Mutation testing is not part of this template (see PRACTICES.md); the compensation is a coverage
-  # floor on lines AND branches, enforced on every run (SimpleCov exits non-zero below it).
-  minimum_coverage line: 95, branch: 85
-end
+require_relative '../gates/coverage'
 
 $LOAD_PATH.unshift(File.expand_path('../lib', __dir__))
 require 'minitest/autorun'

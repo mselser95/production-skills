@@ -22,6 +22,7 @@ Metrics/MethodLength:
 Metrics/AbcSize:
   Exclude:
     - 'gates/boundary.rb'
+    - 'test/**/*'
   Max: 30
 Metrics/CyclomaticComplexity:
   Exclude:

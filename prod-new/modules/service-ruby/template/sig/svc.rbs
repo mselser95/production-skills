@@ -118,12 +118,22 @@ module Svc
     class UnknownMetric < StandardError
     end
 
+    class Histogram
+      @bounds: Array[Float]
+      attr_reader counts: Array[Integer]
+      attr_reader sum: Float
+      attr_reader count: Integer
+      def initialize: (Array[Float] bounds) -> void
+      def observe: (Float value) -> void
+    end
+
     class Metrics
+      BUCKETS: Array[Float]
       class Series
         attr_accessor type: String
         attr_accessor labels: Array[String]
-        attr_accessor cells: Hash[Array[Array[String]], Integer]
-        def initialize: (String, Array[String], Hash[Array[Array[String]], Integer]) -> void
+        attr_accessor cells: Hash[Array[Array[String]], untyped]
+        def initialize: (String, Array[String], Hash[Array[Array[String]], untyped]) -> void
       end
       NO_LABELS: Array[String]
       DECLARED: Hash[String, Hash[Symbol, untyped]]
@@ -132,6 +142,8 @@ module Svc
       def initialize: () -> void
       def set: (String name, Integer value, ?Hash[String, String] labels) -> void
       def increment: (String name, ?Hash[String, String] labels) -> void
+      def observe: (String name, Float value, ?Hash[String, String] labels) -> void
+      def render_histogram: (String name, Array[Array[String]] key, Histogram hist) -> String
       def render: () -> String
 
       private
@@ -193,6 +205,8 @@ module Svc
       TEXT: Hash[String, String]
       JSON_TYPE: Hash[String, String]
       STATUS: Hash[String, Integer]
+      DURATION: String
+      ROUTES: Hash[String, String]
       @service: Orchestration::LedgerService
       @metrics: Metrics
       @lifecycle: Lifecycle

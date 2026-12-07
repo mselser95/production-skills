@@ -99,7 +99,7 @@ mutant "check-fast drops lint"   make-targets  Makefile 'bundle exec rubocop && 
 mutant "check-fast drops zone"   make-targets  Makefile ' && ruby gates/boundary.rb .' '' 'boundary.rb'
 mutant "or true"                 build-argv    unit.mk "bundle exec steep check'" "bundle exec steep check' || true" '`\|\|`'
 mutant "leading dash recipe"     make-targets  unit.mk '	$(IN) sh -c '"'"'$(INSTALL) && $(TESTS)'"'" '	-$(IN) sh -c '"'"'$(INSTALL) && $(TESTS)'"'" 'swallows failure'
-mutant "extra install flag"      build-argv    unit.mk 'INSTALL := bundle install --jobs 2 --quiet' 'INSTALL := bundle install --jobs 2 --quiet --no-frozen' 'INSTALL is not the pinned'
+mutant "extra install flag"      build-argv    unit.mk 'bundle install --jobs 2 --quiet' 'bundle install --jobs 2 --quiet --no-frozen' 'INSTALL is not the pinned'
 mutant "unknown recipe command"  build-argv    unit.mk '	bash $(UNIT_DIR)gates/live.sh' '	curl https://example.invalid' 'outside the allowlist'
 mutant "verify drops lock-check" make-targets  Makefile 'verify: check-fast lock-check test-lanes-cover' 'verify: check-fast test-lanes-cover' 'verify must depend'
 fresh; add lib/svc/core/.rubocop.yml 'AllCops: {}'; expect "nested .rubocop.yml" build-files 'unexpected build-relevant file'
@@ -118,7 +118,7 @@ module Svc' 'suppresses a gate'
 mutant "nocov"                   suppression   lib/svc/shell/log.rb 'module Svc' '# :nocov:
 module Svc' 'suppresses a gate'
 mutant "trailing disable"        suppression   lib/svc/shell/log.rb "'debug' => 0," "'debug' => 0, # rubocop:todo Foo" 'suppresses a gate'
-mutant "coverage add_filter"     suppression   test/test_helper.rb '  cover ' "  add_filter '/lib/'
+mutant "coverage add_filter"     suppression   gates/coverage.rb '  cover ' "  add_filter '/lib/'
   cover " 'narrows coverage'
 mutant "core requires shell"     zone-graph    lib/svc/core/ledger.rb "require_relative 'event'" "require_relative 'event'
 require_relative '../shell/log'" 'zone shell'
@@ -134,8 +134,8 @@ mutant "ENV in shell/log"        env-one-place lib/svc/shell/log.rb '@io = io' '
 mutant "::ENV spelling"          env-one-place lib/svc/shell/log.rb '@io = io' '@io = io; ::ENV["X"]' 'ENV is read'
 fresh; rm "$work/u/test/architecture/test_boundaries.rb"; expect "runtime boundary proof deleted" zones 'test_boundaries'
 mutant "boundary gate gutted"     zones         gates/boundary.rb 'Ripper.sexp' 'Ripper.sxp' 'implements'
-mutant "coverage floor low"      coverage-floor test/test_helper.rb 'minimum_coverage line: 95, branch: 85' 'minimum_coverage line: 10, branch: 85' 'below 90'
-mutant "branch coverage off"     coverage-floor test/test_helper.rb 'enable_coverage :branch' '# enable_coverage :branch' 'branch coverage'
+mutant "coverage floor low"      coverage-floor gates/coverage.rb 'minimum_coverage line: 95, branch: 85' 'minimum_coverage line: 10, branch: 85' 'below 90'
+mutant "branch coverage off"     coverage-floor gates/coverage.rb 'enable_coverage :branch' '# enable_coverage :branch' 'branch coverage'
 mutant "steep not strict"        lint-config   Steepfile 'configure_code_diagnostics(D::Ruby.strict)' 'configure_code_diagnostics(D::Ruby.lenient)' 'not strict'
 mutant "minitest plugin gone"    lint-config   .rubocop.yml '  - rubocop-minitest' '' 'rubocop-minitest'
 mutant "NewCops off"             lint-config   .rubocop.yml 'NewCops: enable' 'NewCops: disable' 'NewCops'
@@ -158,6 +158,51 @@ PY
   out="$("$work/mod/scripts/service-ruby-check.sh" --manifest 2>&1 || true)"
   if grep -q '^FAIL module-json: .*duplicate key' <<<"$out"; then ok "module.json duplicate key -> RED (module-json)"; else bad "module.json duplicate key stayed green: $out"; fi
 fi
+
+# ---- pinned infrastructure (lesson 11): ANY byte of a file nobody edits changes its sha256
+pinned() { fresh; add "$2" "$3"; expect "$1" pinned-infra 'pinned infrastructure'; }
+pinned "Makefile target-specific SHELL"   Makefile  'check-fast: SHELL := /bin/true'
+pinned "Makefile exit 0 recipe tail"      Makefile  '	@exit 0'
+pinned "unit.mk MAKEFLAGS -i"             unit.mk   'MAKEFLAGS += -i'
+pinned "Dockerfile RUN a; sed"            Dockerfile 'RUN true; sed -i s/x/y/ /etc/hostname'
+pinned "in-ruby.sh extra statement"       gates/in-ruby.sh 'export RUBYOPT=-rfoo'
+pinned "boundary.rb edited"               gates/boundary.rb '# edited'
+pinned "run_tests.rb filters tests"       gates/run_tests.rb 'exit 0'
+pinned "live.sh edited"                   gates/live.sh '# edited'
+pinned "image-lock.sh edited"             gates/image-lock.sh '# edited'
+pinned ".rubocop.yml excludes lib"        .rubocop.yml 'AllCops:
+  Exclude: [lib/**/*]'
+pinned "Steepfile ignores a file"         Steepfile "ignore 'lib/svc/core/ledger.rb'"
+mutant "local BUNDLE_PATH in config" bundle-config .bundle/config 'BUNDLE_JOBS: "2"' 'BUNDLE_JOBS: "2"
+BUNDLE_PATH: "vendor/bundle"' 'outside the allowlist'
+pinned ".bundle/config edited"            .bundle/config 'BUNDLE_WITHOUT: "test"'
+pinned ".ruby-version comment"            .ruby-version '# x'
+pinned "image.lock comment"               image.lock '# x'
+pinned ".gitignore edited"                .gitignore '!vendor/bundle/'
+pinned ".dockerignore edited"             .dockerignore '# x'
+pinned "workflow continue-on-error"       .github/workflows/ruby-unit.yml 'continue-on-error: true'
+pinned "workflow || true"                 .github/workflows/ruby-unit.yml '# run: make verify || true'
+pinned "coverage.rb floor edited"         gates/coverage.rb '# x'
+fresh; rm "$work/u/.github/workflows/ruby-unit.yml"; expect "workflow deleted (single layout)" pinned-infra 'ruby-unit.yml is missing'
+# the monorepo layout: the one workflow copy sits at the repo root above the unit; a changed root copy is still caught
+mkdir -p "$work/mono/.github/workflows" "$work/mono/services"; cp "$pristine/.github/workflows/ruby-unit.yml" "$work/mono/.github/workflows/"
+rm -rf "$work/mono/services/x"; cp -R "$pristine" "$work/mono/services/x"; rm -rf "$work/mono/services/x/.github"
+if out="$("$check" $MANI "$work/mono/services/x" 2>&1)"; then ok "monorepo layout: unit without its own workflow passes (root copy pinned)"; else bad "monorepo layout control: $out"; fi
+echo '# x' >>"$work/mono/.github/workflows/ruby-unit.yml"
+out="$("$check" $MANI "$work/mono/services/x" 2>&1 || true)"; if grep -q '^FAIL pinned-infra: .*ruby-unit.yml changed' <<<"$out"; then ok "monorepo layout: edited root workflow -> RED (pinned-infra)"; else bad "edited root workflow stayed green: $out"; fi
+fresh; rm "$work/u/gates/live.sh"; expect "pinned gate deleted" pinned-infra 'live.sh is missing'
+fresh; add Makefile '# <SERVICE>'; expect "slot token in a pinned file" pinned-infra 'slot token'
+# ---- build outputs and caches are escapes (lesson 13)
+for d in vendor/bundle coverage .steep .advisory-db tmp; do fresh; add "$d/x.rb" 'x'; expect "build output $d present" build-outputs 'not a git work tree'; done
+# ---- typing escape hatches
+mutant "T.unsafe"                suppression lib/svc/shell/log.rb 'module Svc' '# T.unsafe(x)
+module Svc' 'suppresses a gate'
+mutant "typed false"             suppression lib/svc/shell/log.rb 'module Svc' '# typed: false
+module Svc' 'suppresses a gate'
+mutant "steep ignore start"      suppression lib/svc/shell/log.rb 'module Svc' '# steep:ignore:start
+module Svc' 'suppresses a gate'
+fresh; add .rubocop_todo.yml 'Style/X: {Enabled: false}'; expect ".rubocop_todo.yml baseline" build-files 'unexpected build-relevant file'
+
 # control for the bypass notes: a string that LOOKS like a suppression is not a suppression (no false positive)
 
 # control for the bypass notes: a string that LOOKS like a suppression is not a suppression (no false positive)

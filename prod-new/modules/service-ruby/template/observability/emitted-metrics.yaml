@@ -21,6 +21,14 @@
     Ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid).
     A rising `rejected` share is overdraft pressure, not a fault.
 
+- name: svc_http_request_duration_seconds
+  type: histogram
+  labels: [route]
+  note: >
+    Request duration in seconds by route (healthz, readyz, metrics, balance, deposit, withdraw, other; a
+    closed set, so the cardinality is fixed). Exposed as `_bucket{le=...}` (cumulative, ending in +Inf),
+    `_sum` and `_count`.
+
 - name: svc_ledger_balance_minor
   type: gauge
   labels: []

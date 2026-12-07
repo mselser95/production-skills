@@ -5,7 +5,8 @@
 .PHONY: lint typecheck test boundary lock-check test-lanes-cover audit audit-update live
 .NOTPARALLEL:
 
-INSTALL := bundle install --jobs 2 --quiet
+# `bundle check` first: with every gem already installed (a warm cache, or --network none) nothing is fetched.
+INSTALL := bundle check >/dev/null 2>&1 || bundle install --jobs 2 --quiet
 TESTS := bundle exec ruby -Ilib -Itest gates/run_tests.rb
 
 lint:
@@ -38,16 +39,16 @@ test-lanes-cover:
 	  if [ -n "$$stray" ]; then echo "test files outside the lanes: $$stray" >&2; exit 1; fi
 	@echo "test-lanes-cover: ok"
 
-# Dependency audit with bundler-audit. The advisory database is a git checkout of ruby-advisory-db kept
-# in ADVISORY_DB (default .advisory-db, never committed). `audit` is OFFLINE and fails closed when the
-# database is missing or older than 14 days; `audit-update` refreshes it (network).
-ADVISORY_DB ?= $(abspath $(UNIT_DIR))/.advisory-db
+# Dependency audit with bundler-audit. The advisory database is a git checkout of ruby-advisory-db kept in
+# IN_RUBY_ADVISORY (default .advisory-db, never committed). `audit` is OFFLINE (--no-update) and fails closed
+# when the database is missing; `audit-update` refreshes it (network). CI runs `make audit-update audit`.
+IN_RUBY_ADVISORY ?= $(abspath $(UNIT_DIR))/.advisory-db
 audit:
-	$(IN) sh -c '$(INSTALL) && bundle exec bundle-audit check --no-update --database /src/.advisory-db'
+	IN_RUBY_ADVISORY=$(IN_RUBY_ADVISORY) $(IN) sh -c '$(INSTALL) && bundle exec bundle-audit check --no-update --database "$$ADVISORY_DB"'
 	@echo "audit: ok"
 
 audit-update:
-	$(IN) sh -c '$(INSTALL) && bundle exec bundle-audit update /tmp/advisory-db && cp -R /tmp/advisory-db /src/.advisory-db'
+	IN_RUBY_ADVISORY=$(IN_RUBY_ADVISORY) $(IN) sh -c '$(INSTALL) && bundle exec bundle-audit update "$$ADVISORY_DB"'
 	@echo "audit-update: ok"
 
 # A real process and socket in the built image: health, readiness, a write, metrics, SIGTERM drain.

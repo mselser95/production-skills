@@ -37,6 +37,8 @@ capabilities:
       single_writer: test/unit/test_ledger_service.rb::rebuilds its state from the log on construction
       refuses_bad_config: test/unit/test_config.rb::the error names the variable and never the rejected value
       graceful_drain: test/unit/test_shutdown.rb::flips readiness first then hands over to the previous handler
+      in_flight_drain: test/unit/test_shutdown_inflight.rb::a request in flight completes readiness drops first and new connections are refused
+      histogram_exposition: test/unit/test_metrics.rb::a histogram exposes cumulative buckets sum and count
       structured_logs: test/unit/test_log.rb::one json object per line with fields as data
       trace_propagation: test/unit/test_tracing.rb::the incoming traceparent is continued and service spans nest under it
       composition_wiring: test/unit/test_composition.rb::build wires the service and emits build info

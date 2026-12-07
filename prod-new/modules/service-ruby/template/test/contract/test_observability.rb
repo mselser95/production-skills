@@ -21,8 +21,8 @@ class TestObservability < Minitest::Test
     client = Rack::MockRequest.new(built.app)
     client.post('/v1/deposit', 'HTTP_AUTHORIZATION' => "Bearer #{Fixtures::TOKEN}", input: '{"id":"o1","amount":"1.00"}')
     scraped = client.get('/metrics').body.lines.reject { |l| l.start_with?('#') }.to_h do |line|
-      name = line[/\A[a-z_]+/]
-      [name, line[/\{(.*)\}/, 1].to_s.scan(/([a-z_]+)=/).flatten.sort]
+      name = line[/\A[a-z_]+/].sub(/_(bucket|sum|count)\z/, '')
+      [name, line[/\{(.*)\}/, 1].to_s.scan(/([a-z_]+)=/).flatten.sort - ['le']]
     end
     declared = manifest('emitted-metrics.yaml').to_h { |m| [m.fetch('name'), m.fetch('labels').sort] }
 

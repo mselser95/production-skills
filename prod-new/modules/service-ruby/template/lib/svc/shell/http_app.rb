@@ -11,6 +11,9 @@ module Svc
       MAX_BODY = 4096
       TEXT = { 'content-type' => 'text/plain; charset=utf-8' }.freeze
       JSON_TYPE = { 'content-type' => 'application/json' }.freeze
+      DURATION = 'svc_http_request_duration_seconds'
+      ROUTES = { '/healthz' => 'healthz', '/readyz' => 'readyz', '/metrics' => 'metrics', '/v1/balance' => 'balance',
+                 '/v1/deposit' => 'deposit', '/v1/withdraw' => 'withdraw' }.freeze
       STATUS = { 'applied' => 200, 'duplicate' => 200, 'invalid' => 422, 'rejected' => 409 }.freeze
 
       def initialize(service:, metrics:, lifecycle:, tracing:, token:)
@@ -22,9 +25,15 @@ module Svc
       end
 
       def call(env)
-        @tracing.server_span(env, 'svc.http.request') { route(env) }
-      rescue StandardError
-        json(500, { 'error' => 'internal' })
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        response = begin
+          @tracing.server_span(env, 'svc.http.request') { route(env) }
+        rescue StandardError
+          json(500, { 'error' => 'internal' })
+        end
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+        @metrics.observe(DURATION, elapsed, { 'route' => ROUTES.fetch(env.fetch('PATH_INFO'), 'other') })
+        response
       end
 
       private

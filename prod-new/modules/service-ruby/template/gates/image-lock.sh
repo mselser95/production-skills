@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by in-ruby.sh. image_ref <unit> <KEY> prints the image reference of KEY from image.lock after
+# Sourced by in-ruby.sh. image_ref UNIT KEY prints the image reference of KEY from image.lock after
 # validating it: image.lock is DATA, never sourced, and a reference that is not `name@sha256:<64 hex>`
 # exits 2 before anything uses it.
 image_ref() {

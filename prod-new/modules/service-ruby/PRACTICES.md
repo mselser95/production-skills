@@ -76,8 +76,12 @@ decisions are the template's, the reasons are ours.
 ## Observability
 - Traces: `opentelemetry-sdk` + OTLP exporter (traces are a stable signal). Metrics: the OpenTelemetry Ruby metrics
   SDK is still marked Development in the official status table, so it is not used. The template renders Prometheus
-  text itself from a closed, declared registry (counters and gauges only; histograms are NOT implemented and are
-  the reason to swap in the maintained `prometheus-client` + multi-process store when you need them).
+  text itself from a closed, declared registry: counters, gauges and ONE histogram (request duration, `_bucket` with
+  `le` ending in `+Inf`, `_sum`, `_count`), each exposition rule covered by a test and a property (buckets are monotone
+  and end at the count). Why not the maintained `prometheus-client`: the registry is process-local and closed on purpose
+  (an undeclared series raises, and `observability/emitted-metrics.yaml` is compared with it both ways); the client's
+  value is its multi-process store, which this template does not use (one Puma process per instance). Reversal: workers > 0,
+  summaries, exemplars or native histograms: swap in `prometheus-client` behind `Shell::Metrics`.
 - Logs: one JSON object per line on stdout, fields as data.
 
 ## Container
@@ -86,3 +90,27 @@ decisions are the template's, the reasons are ours.
 - `MALLOC_ARENA_MAX=2` bounds glibc arena fragmentation; jemalloc cuts memory further but needs an apt package
   (an unpinned layer), so it is the documented opt-in. Bootsnap is not used: it needs a writable cache directory
   and saves little for a small codebase.
+
+## Infrastructure pinned by content (second review lesson)
+- The files nobody edits (Makefile, `unit.mk`, Dockerfile, `gates/*`, lint, type and coverage configs, `.bundle/config`,
+  `.ruby-version`, `image.lock`, the workflow) are pinned by sha256 inside the check. Hand parsers of Makefile, Dockerfile and
+  workflow syntax are kept as a second, cheaper signal with named messages, but the control is the hash: every
+  construct a parser misses (target-specific variables, `; exit 0`, `MAKEFLAGS: -i`, `RUN a; sed ...`) changes a byte.
+  Parsers remain for what developers edit: Gemfile, Gemfile.lock, sources, observability manifests.
+- Update path: `bash gates/unit-check.sh --write-pins` (module: `scripts/service-ruby-check.sh --write-pins`). The pin is an alarm
+  for review, not a substitute for it. What protects the check script and the workflow from a PR that edits them: the pins
+  cover the workflow and every gate script but NOT the check itself (a file cannot hash itself); the check is protected by
+  CODEOWNERS and branch protection, which are NOT enforced by code in this module, plus the assembled-unit parity the
+  orchestrator runs (the unit's copy must equal the module's).
+- Environment is configuration for Ruby tools. Every gate command runs under `env -i` with PATH, HOME, LANG, TMPDIR,
+  BUNDLE_PATH and ADVISORY_DB only. This also fixed a real defect found while proving it: the official image sets
+  `BUNDLE_APP_CONFIG`, which silently moves Bundler's app config away from `.bundle/config`, so `BUNDLE_FROZEN` in that file had
+  NOT been in force in the first pass's runs. With the environment cleared, frozen mode is active, and a gem cache built under
+  the old environment no longer satisfies it (a fresh frozen install is the proof).
+
+## Audit, shutdown, seeded faults
+- `make audit-update` fetches ruby-advisory-db into `IN_RUBY_ADVISORY`; `make audit` is offline (`--no-update`) and fails closed
+  when the database is missing. The nightly job and the `verify` job run both.
+- `test/unit/test_shutdown_inflight.rb` starts the real Puma configuration, holds a 2 s request in flight, sends SIGTERM and
+  asserts: readiness flips to 503 while the listener is still open, the in-flight request completes with its body, the process
+  exits 0, and new connections are then refused.
