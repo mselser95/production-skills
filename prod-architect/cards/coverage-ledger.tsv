@@ -1,4 +1,4 @@
-# max-rows: 12
+# max-rows: 33
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
 module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
 module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01
@@ -12,3 +12,24 @@ source	paper:end-of-an-architectural-era	mselser	no card cites this source yet (
 source	paper:large-scale-incremental-processing	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:transaction-concept	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
 source	paper:volcano-optimizer-generator	mselser	no card cites this source yet (card wave 2: query, scheduling, storage systems)	2027-03-01
+source	paper:all-aboard-databus	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:beyondcorp	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:controlling-queue-delay	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:dblog	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:durable-functions	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:earlybird-real-time-search	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:empirical-study-configuration-errors	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:flighttracker	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:gorilla	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:holistic-configuration-management-facebook	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:inverted-files-text-search-engines	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:maglev	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:multi-tenant-databases-saas	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:online-schema-evolution-almost-free	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:overload-control-wechat-microservices	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:power-two-choices-randomized-load	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:quic-transport-protocol	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:semantic-versioning-breaking-changes	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:towards-modern-development-cloud-applications	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:what-bugs-cause-production-cloud-incidents	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
+source	paper:zanzibar	mselser	second tranche of the index: its card is in card wave 3	2027-03-01
