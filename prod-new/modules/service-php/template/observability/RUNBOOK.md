@@ -3,7 +3,8 @@
 One FrankenPHP worker thread per pod (`docker/Caddyfile`, `num 1`) holds every metric in memory. Alerts link to the headings
 below (`RUNBOOK.md#<heading>`). Three facts shape how to read them.
 
-- `instance` is the scraped pod, and it is the only label the ratio alerts keep. The series are per worker, never summed across pods by
+- `job` and `instance` are the only labels the ratio alerts keep: the scrape job and the scraped pod. Every language template exports the same
+  `svc_*` names, so the aggregation by `(job, instance)` keeps services that share a Prometheus apart. The series are per worker, never summed across pods by
   the exporter: a replica set is several `instance` values.
 - The worker exits after `APP_MAX_REQUESTS` requests (default 1000), and a new worker starts with every counter at 0. The counters never
   reset per request, only per worker. `rate()` treats the drop as a counter reset, so the ratios stay right; at low traffic the
@@ -16,9 +17,10 @@ below (`RUNBOOK.md#<heading>`). Three facts shape how to read them.
 
 ## SvcHttp5xxRatioHigh
 
-Meaning: more than 5% of the requests one instance answered over 5 minutes were status 500-599, with at least 0.05 requests/s (an idle
-instance never alerts). A 500 is the `ErrorBoundary` turning any uncaught throwable into `{"error":"internal"}`; the 503 comes from
-readiness while draining (`APP_DRAIN_FILE`).
+Meaning: more than 5% of the API requests one instance answered over 5 minutes were status 500-599, with at least 0.05 API requests/s (an idle
+instance never alerts). The routes `/healthz`, `/readyz` and `/metrics` are excluded (`route!~"/(healthz|readyz|metrics)"`): the route label is the
+request path (`Router.php`), a scrape alone is about 0.07 requests/s, and the `/readyz` 503 while draining (`APP_DRAIN_FILE`) is expected. A 500 is
+the `ErrorBoundary` turning any uncaught throwable into `{"error":"internal"}`.
 
 1. Which statuses and routes: `sum by (route, status) (rate(svc_http_requests_total{instance="<i>",status=~"5.."}[5m]))`. A 503 on one
    route set means draining or a failed dependency; a 500 means a bug or a bad deploy.
@@ -44,7 +46,9 @@ Mitigation: tell the owning caller; there is nothing to restart. If the balance 
 
 ## SvcMetricsAbsent
 
-Meaning: `absent(svc_build_info)` held for 5 minutes: no scraped target exposes the series at all. `svc_build_info` is a gauge set once when
+Meaning: `absent(svc_build_info)` held for 5 minutes: no scraped target exposes the series at all. It is FLEET-WIDE: every service built from these
+templates exports the same name, so any one of them hides the outage of another. Add your job matcher (`absent(svc_build_info{job="<this service>"})`)
+in your Prometheus copy of the rule; the shipped expression is unscoped so its promtool case runs. `svc_build_info` is a gauge set once when
 a worker boots, so absence means no worker answered `/metrics` (or the scrape job is gone). The alert cannot name the instance.
 
 1. Is the scrape target up: `up{job="<this service>"}`; no series means the job or target discovery is gone, 0 means the pod is down or

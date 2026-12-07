@@ -32,6 +32,11 @@ rejected-commands ratio, `svc_build_info` absent), `svc.rules.test.yml` their pr
 requires every alert to have a runbook section, a test case and a pinned digest. The counters live in one worker and reset when it
 recycles; the runbook explains what that does to `rate()`.
 
+The promtool cases run only in the scaffolding repository's CI (`module-rules`); a generated repository does not run them by default. To run them there,
+with the image pinned in `observability/image.lock` (digest after the `@`):
+`docker run --rm --network none --entrypoint promtool -v "$PWD/observability/alerts:/a:ro" quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd test rules /a/svc.rules.test.yml`.
+Scope `SvcMetricsAbsent` to your job before loading the rules: it is fleet-wide as shipped.
+
 ## Endpoints
 
 `GET /healthz` liveness, `GET /readyz` readiness, `GET /metrics` Prometheus text, `GET /v1/balance`,

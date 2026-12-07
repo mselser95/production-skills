@@ -348,7 +348,31 @@ case_rm  "alert lock removed"       alert-rules "image.lock is missing" observab
 case_ "runbook heading renamed"     alert-rules "SvcMetricsAbsent has no" observability/RUNBOOK.md '## SvcMetricsAbsent' '## Renamed'
 case_ "runbook annotation moved"    alert-rules "points at #svcmetricsabsent2, want #svcmetricsabsent" observability/alerts/svc.rules.yml 'RUNBOOK.md#svcmetricsabsent"' 'RUNBOOK.md#svcmetricsabsent2"'
 case_ "runbook annotation dropped"  alert-rules "SvcHttp5xxRatioHigh has no runbook annotation" observability/alerts/svc.rules.yml 'runbook: "RUNBOOK.md#svchttp5xxratiohigh"' 'note: "none"'
-case_ "alert quiet case dropped"    alert-rules "SvcMetricsAbsent needs at least two cases" observability/alerts/svc.rules.test.yml 'alertname: SvcMetricsAbsent' 'alertname: SvcMetricsAbsentX' all
+case_ "alert quiet case dropped"    alert-rules "SvcMetricsAbsent needs at least one firing case" observability/alerts/svc.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: SvcMetricsAbsentX
+    exp_alerts: []'
+case_ "alert firing case dropped"   alert-rules "SvcMetricsAbsent needs at least one firing case" observability/alerts/svc.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:' 'alertname: SvcMetricsAbsentX
+    exp_alerts:
+    - exp_labels:'
+case_ "runbook heading in a fence"  alert-rules "SvcMetricsAbsent has no" observability/RUNBOOK.md '## SvcMetricsAbsent' '```
+## SvcMetricsAbsent
+```'
+case_ "prometheus tag latest"       alert-rules "never latest" observability/image.lock 'prometheus.tag = v3.16.0' 'prometheus.tag = latest'
+case_ "severity under annotations"  alert-rules "SvcCommandsRejectedRatioHigh has no severity under its labels" observability/alerts/svc.rules.yml 'labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} {{ $labels.instance }} rejects' 'labels: {team: x}
+        annotations:
+          severity: warning
+          summary: "{{ $labels.job }} {{ $labels.instance }} rejects'
+case_ "alert key not first in item" alert-rules "SvcMetricsAbsent has no severity under its labels" observability/alerts/svc.rules.yml '      - alert: SvcMetricsAbsent
+        expr: absent(svc_build_info)
+        for: 5m
+        labels: {severity: page}' '      - expr: absent(svc_build_info)
+        alert: SvcMetricsAbsent
+        for: 5m
+        labels: {team: x}'
 case_ "prometheus digest truncated" alert-rules "64 hex" observability/image.lock 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd' 'sha256:93320545232'
 case_ "prometheus tag dropped"      alert-rules "prometheus.tag exactly once" observability/image.lock 'prometheus.tag = v3.16.0' ''
 PEM="$(printf '%s%s' '-----BEGIN RSA PRIVA' 'TE KEY-----')"

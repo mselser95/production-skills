@@ -1,6 +1,7 @@
 # Alert rules for this service's own metrics (observability/emitted-metrics.yaml). Thresholds are conventions, not from a source; tune per service.
 # `promtool test rules` over svc.rules.test.yml gives each rule one firing and one quiet case. Every alert has a `## <AlertName>` heading
 # in ../RUNBOOK.md and a runbook annotation naming its anchor; the unit check (rule alert-rules) enforces both.
+# The series names are the same in every language template: aggregation is by (job, instance) so services sharing a Prometheus are not pooled.
 # Counters live in the memory of ONE worker and reset when it exits after APP_MAX_REQUESTS; rate() treats a reset as a counter reset.
 groups:
   - name: svc
@@ -8,34 +9,36 @@ groups:
       - alert: SvcHttp5xxRatioHigh
         expr: |
           (
-            sum by (instance) (rate(svc_http_requests_total{status=~"5.."}[5m]))
-            / sum by (instance) (rate(svc_http_requests_total[5m]))
+            sum by (job, instance) (rate(svc_http_requests_total{status=~"5..",route!~"/(healthz|readyz|metrics)"}[5m]))
+            / sum by (job, instance) (rate(svc_http_requests_total{route!~"/(healthz|readyz|metrics)"}[5m]))
           ) > 0.05
-          and sum by (instance) (rate(svc_http_requests_total[5m])) > 0.05
+          and sum by (job, instance) (rate(svc_http_requests_total{route!~"/(healthz|readyz|metrics)"}[5m])) > 0.05
         for: 10m
         labels: {severity: page}
         annotations:
-          summary: "{{ $labels.instance }} answers more than 5% of its requests with a 5xx"
-          description: "Only fires above 0.05 requests/s (3 per minute): an idle instance has no ratio, so 0 requests never alert. The status label is the full code, so 5.. matches 500-599."
+          summary: "{{ $labels.job }} {{ $labels.instance }} answers more than 5% of its requests with a 5xx"
+          description: "Counts only API routes: /healthz, /readyz and /metrics are excluded (a scrape or probe alone is about 0.07 requests/s, and a /readyz 503 while draining is not an error). Only fires above 0.05 API requests/s (3 per minute): an idle instance has no ratio, so 0 requests never alert. The status label is the full code, so 5.. matches 500-599."
           runbook: "RUNBOOK.md#svchttp5xxratiohigh"
       - alert: SvcCommandsRejectedRatioHigh
         expr: |
           (
-            sum by (instance) (rate(svc_commands_total{outcome="rejected"}[10m]))
-            / sum by (instance) (rate(svc_commands_total[10m]))
+            sum by (job, instance) (rate(svc_commands_total{outcome="rejected"}[10m]))
+            / sum by (job, instance) (rate(svc_commands_total[10m]))
           ) > 0.5
-          and sum by (instance) (rate(svc_commands_total[10m])) > 0.05
+          and sum by (job, instance) (rate(svc_commands_total[10m])) > 0.05
         for: 15m
         labels: {severity: warning}
         annotations:
-          summary: "{{ $labels.instance }} rejects more than half of its ledger commands"
+          summary: "{{ $labels.job }} {{ $labels.instance }} rejects more than half of its ledger commands"
           description: "Only fires above 0.05 commands/s: an idle instance has no ratio, so 0 commands never alert. A rising rejected share is overdraft pressure from callers, not necessarily a fault."
           runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
+      # FLEET-WIDE: svc_build_info is exported by every service built from these templates. Scope it to your service, e.g.
+      # absent(svc_build_info{job="<this service>"}); the expression below is unscoped so the promtool case stays runnable.
       - alert: SvcMetricsAbsent
         expr: absent(svc_build_info)
         for: 5m
         labels: {severity: page}
         annotations:
           summary: "No svc_build_info series: the service is not being scraped or is down"
-          description: "svc_build_info is recorded once when a worker boots, so a missing series means no worker answered /metrics. It cannot say which instance, because an absent series has no labels."
+          description: "svc_build_info is recorded once when a worker boots, so a missing series means no worker answered /metrics. It is fleet-wide: any service exporting svc_build_info satisfies it, so add your job matcher. It cannot say which instance, because an absent series has no labels."
           runbook: "RUNBOOK.md#svcmetricsabsent"

@@ -1261,15 +1261,39 @@ def alert_rules():
         fail(r, "observability/alerts/svc.rules.test.yml is missing: every alert needs its promtool cases")
     if book is None:
         fail(r, "observability/RUNBOOK.md is missing: every alert needs its section")
-    blocks = re.split(r"(?m)^\s*-\s+alert:\s*", rules)[1:]
+    # rule items: the list items after `rules:` at the first item's indent; `alert:` is found anywhere in its item, not only first
+    blocks, item, ind = [], None, None
+    after = re.split(r"(?m)^\s*rules:\s*$", rules, maxsplit=1)
+    for ln in (after[1].split("\n") if len(after) == 2 else []):
+        mi = re.match(r"^(\s*)- ", ln)
+        if mi and ind is None:
+            ind = len(mi.group(1))
+        if mi and len(mi.group(1)) == ind:
+            item = [ln]; blocks.append(item)
+        elif item is not None:
+            item.append(ln)
+    blocks = ["\n".join(x) for x in blocks]
+    blocks = [x for x in blocks if re.search(r"(?m)^\s*(?:-\s+)?alert:", x)]
     if not blocks:
         fail(r, "svc.rules.yml defines no alert")
+    # the runbook's headings, outside code fences (a heading inside a fence is not a heading)
+    nofence = re.sub(r"(?ms)^(```|~~~).*?^\1[^\n]*$", "", book or "")
     anchors = set()
-    for h in re.findall(r"(?m)^## (.+?)\s*$", book or ""):
+    for h in re.findall(r"(?m)^## (.+?)\s*$", nofence):
         anchors.add(re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-"))
+    # per alertname: the promtool cases that expect an alert and the ones that expect none
+    fires, quiet = {}, {}
+    for ch in re.split(r"(?m)^\s*-\s+eval_time:", tests or "")[1:]:
+        mn = re.search(r"(?m)^\s*alertname:\s*(\S+)\s*$", ch)
+        if not mn:
+            continue
+        if re.search(r"exp_alerts:\s*\[\s*\]", ch):
+            quiet[mn.group(1)] = quiet.get(mn.group(1), 0) + 1
+        elif re.search(r"(?m)exp_alerts:\s*\n\s*-", ch):
+            fires[mn.group(1)] = fires.get(mn.group(1), 0) + 1
     seen = set()
     for b in blocks:
-        name = b.split("\n", 1)[0].strip().strip("'\"")
+        name = re.search(r"(?m)^\s*(?:-\s+)?alert:\s*(.*)$", b).group(1).strip().strip("'\"")
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name) or name in seen:
             fail(r, "alert name %r is not a unique identifier" % name); continue
         seen.add(name)
@@ -1281,10 +1305,10 @@ def alert_rules():
             fail(r, "%s: runbook annotation points at #%s, want #%s" % (name, m.group(1), want))
         if book is not None and want not in anchors:
             fail(r, "%s has no `## %s` heading in observability/RUNBOOK.md" % (name, name))
-        if tests is not None and len(re.findall(r"(?m)^\s*alertname:\s*%s\s*$" % re.escape(name), tests)) < 2:
-            fail(r, "%s needs at least two cases (firing and quiet) in svc.rules.test.yml" % name)
-        if "severity:" not in b:
-            fail(r, "%s has no severity label" % name)
+        if tests is not None and (fires.get(name, 0) < 1 or quiet.get(name, 0) < 1):
+            fail(r, "%s needs at least one firing case (non-empty exp_alerts) and one quiet case (empty) in svc.rules.test.yml" % name)
+        if not re.search(r"(?m)^\s*labels:\s*(\{[^}\n]*\bseverity\s*:\s*\S|\n\s+severity\s*:\s*\S)", b):
+            fail(r, "%s has no severity under its labels" % name)
         for key in ("summary", "description"):
             if not re.search(r"(?m)^\s*%s:\s*\S" % key, b):
                 fail(r, "%s has no %s annotation" % (name, key))
@@ -1296,6 +1320,8 @@ def alert_rules():
                 fail(r, "observability/image.lock must carry prometheus.%s exactly once, has %d" % (k, len(hits)))
             else:
                 vals[k] = hits[0]
+        if "tag" in vals and not re.fullmatch(r"v?[0-9][A-Za-z0-9._-]*", vals["tag"]):
+            fail(r, "observability/image.lock: prometheus.tag %s must be a version, never latest" % vals["tag"])
         if "digest" in vals and not re.fullmatch(r"sha256:[0-9a-f]{64}", vals["digest"]):
             fail(r, "observability/image.lock: prometheus.digest must be sha256: plus 64 hex digits")
     else:
