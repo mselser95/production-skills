@@ -162,9 +162,9 @@ finish() {
   exit 1
 }
 
-seed="$(od -An -tx1 -N 60 /dev/urandom | tr -d ' \n')"; si=0   # one read for all five passwords
+seed="$(od -An -tx1 -N 60 /dev/urandom | tr -d ' \n')"; si=0   # one read for all six passwords
 mkdir -m 700 "$secdir" || exit 2
-for n in superuser migrator app readonly monitor; do printf '%s' "$n${seed:$((si * 12)):12}" > "$secdir/db_${n}_password"; si=$((si + 1)); done
+for n in superuser migrator app readonly monitor backup; do printf '%s' "$n${seed:$((si * 12)):12}" > "$secdir/db_${n}_password"; si=$((si + 1)); done
 chmod 644 "$secdir"/db_*_password
 printf 'DB_SECRETS_DIR=%s\n' "$secdir" > "$envf"
 

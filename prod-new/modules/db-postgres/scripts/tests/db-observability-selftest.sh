@@ -1368,6 +1368,179 @@ vmut "Makefile: promtool selector all|plain -> all (the plain leg never runs it)
 vmut "Makefile: plain bootstrap selector all|plain -> all (the plain leg never runs it)" "$makefile" 'all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh' 'all) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh' mk_pin
 vmut "Makefile: parity wrapped in a variant selector (one leg skips it)" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' $'\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/db/observability/parity-check.sh ;; esac\n' mk_pin
 vmut "Makefile: parity moved after the bootstrap tests" "$makefile" $'\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain ;; esac\n' $'\t@case "$(DB_VARIANT)" in all|plain) bash prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh --variant plain ;; esac\n\t@bash prod-new/modules/db-postgres/db/observability/parity-check.sh\n' mk_pin
+sect "backup (role, script, compose: text checks + mutants)"
+# ---- 5b2. the backup: roles.sql, backup.sh, compose.yml, 10-roles.sh --------------------------------
+# Pure text checks, no docker: the LIVE proof (role attributes, a real dump, restore, stamp mode) is
+# db-bootstrap-test.sh in CI. Comments are stripped BEFORE matching (shell: `#`, SQL: `--`), shell lines are
+# joined over a trailing backslash, and every command check is anchored on a real command position: a line
+# STARTING with the command (optionally `if !`, or `VAR="$(`), so a string, a variable or a comment that merely
+# contains `pg_dump` or the metric name satisfies nothing. NOT covered: a heredoc (backup.sh may contain none:
+# that is itself a check), a command hidden behind `eval`/`sh -c`, and a stamp written by a second script.
+bk_code() { # FILE: the comment-stripped logical lines of a shell file, as "N:text" (N = first physical line)
+  awk '{ l = $0; sub(/^[[:space:]]*#.*/, "", l); sub(/[[:space:]]#.*$/, "", l)
+         if (acc == "") st = NR
+         if (l ~ /\\[[:space:]]*$/) { sub(/\\[[:space:]]*$/, "", l); acc = acc l " "; next }
+         l = acc l; acc = ""
+         if (l !~ /^[[:space:]]*$/) print st ":" l }' "$1"
+}
+bk_sql() { # FILE: one statement per line, `--` comments stripped; every psql meta-command ends a statement
+  sed -e 's/--.*$//' -e 's/^\(\\.*\)$/\1;/' -e 's/\(\\gset\)[[:space:]]*$/\1;/' -e 's/\(\\gexec\)[[:space:]]*$/\1;/' "$1" |
+    awk 'BEGIN { RS = ";" } { gsub(/\n/, " "); gsub(/[[:space:]]+/, " "); sub(/^ /, ""); sub(/ $/, ""); if ($0 != "") print }'
+}
+bk_secrets() { awk '/^    secrets:/ { f = 1; next } f && /^      - / { sub(/^      - /, ""); print; next } f { f = 0 }' | tr '\n' ' '; }
+# bkcheck DIR: DIR holds bootstrap/{roles.sql,backup.sh,10-roles.sh} and compose.yml. Prints one `BK-<RULE>: ...`
+# line per finding; status 1 when there is any.
+bkcheck() {
+  local d="$1" bkf=0 code="" sq="" cc="" blk="" dl="" fl="" wl="" cmd="" k="" bk_w="" lmax="" wmin="" lchmod="" lmv="" ldump="" lmvd="" a="" keys="" rx=""
+  local f="$d/bootstrap/backup.sh"
+  [[ -r $f && -r $d/bootstrap/roles.sql && -r $d/bootstrap/10-roles.sh && -r $d/compose.yml ]] || { echo "BK-FILES: a file of the backup set is missing"; return 1; }
+  code="$(bk_code "$f")"
+  cmd='^[0-9]+:[[:space:]]*([A-Za-z_][A-Za-z0-9_]*="\$\()?(if ! |! )?'
+  grep -qE '^[0-9]+:[[:space:]]*set -euo pipefail[[:space:]]*$' <<<"$code" || { echo "BK-STRICT: no 'set -euo pipefail' code line"; bkf=1; }
+  grep -qE '^[0-9]+:[[:space:]]*umask 077[[:space:]]*$' <<<"$code" || { echo "BK-UMASK: no 'umask 077' (the archive must be private)"; bkf=1; }
+  if grep -q '<<' <<<"$code"; then echo "BK-HEREDOC: a heredoc in backup.sh (a decoy could hide in it; the order checks do not read heredocs)"; bkf=1; fi
+  # the ONE real dump: a command-position line with both flags
+  dl="$(grep -E "${cmd}pg_dump[[:space:]]" <<<"$code" | grep -e '--format=custom' | grep -e '--lock-wait-timeout=60s')"
+  if [[ $(grep -c . <<<"$dl") != 1 ]]; then echo "BK-DUMP: want exactly one command-position pg_dump line with --format=custom and --lock-wait-timeout=60s, got $(grep -c . <<<"$dl")"; bkf=1; fi
+  ldump="${dl%%:*}"
+  [[ $dl == *'--file="$dump_tmp"'* && $dl == *'--no-password'* ]] || { echo "BK-DUMP: the dump must write --file=\"\$dump_tmp\" (a temporary name) and pass --no-password"; bkf=1; }
+  # the password never in argv: nothing password-like on any pg_dump / pg_restore command line
+  fl="$(grep -E "${cmd}(pg_dump|pg_restore)[[:space:]]" <<<"$code")"
+  if sed 's/--no-password//' <<<"$fl" | grep -qiE '://|pass|\$pw|\$\(cat|PGPASSWORD'; then echo "BK-ARGV: a password-like token on a pg_dump/pg_restore command line"; bkf=1; fi
+  grep -qE '^[0-9]+:[[:space:]]*export PGPASSWORD[[:space:]]*$' <<<"$code" || { echo "BK-ENV: the password is not handed over by 'export PGPASSWORD'"; bkf=1; }
+  # verify before the stamp: non-empty, and pg_restore --list
+  grep -qE '^[0-9]+:[[:space:]]*\[ -s "\$dump_tmp" \]' <<<"$code" || { echo "BK-VERIFY: no non-empty check of the archive"; bkf=1; }
+  grep -qE "${cmd}pg_restore[[:space:]]+--list[[:space:]]" <<<"$code" || { echo "BK-VERIFY: no command-position 'pg_restore --list'"; bkf=1; }
+  lmax="$(cut -d: -f1 <<<"$fl" | sort -n | tail -n 1)"
+  # the stamp write: a code line with the metric name AND a redirect to the temporary stamp file
+  wl="$(grep -F 'postgres_backup_last_success_timestamp_seconds' <<<"$code" | grep -E '>[[:space:]]*"\$prom_tmp"[[:space:]]*$')"
+  if [[ -z $wl ]]; then echo "BK-STAMP: no code line writes postgres_backup_last_success_timestamp_seconds to \"\$prom_tmp\""; bkf=1
+  else
+    wmin="$(cut -d: -f1 <<<"$wl" | sort -n | head -n 1)"
+    if ! [[ $lmax =~ ^[0-9]+$ && $wmin =~ ^[0-9]+$ ]] || ((wmin <= lmax)); then echo "BK-ORDER: the stamp is written at line ${wmin:-?}, not after the last pg_dump/pg_restore (line ${lmax:-?})"; bkf=1; fi
+    [[ $wl == *'%s\n'"'"* ]] || { echo "BK-STAMP: the stamp format does not end in a newline (%s\\n)"; bkf=1; }
+  fi
+  grep -qE '^[0-9]+:[[:space:]]*prom_tmp="\$backup_dir/' <<<"$code" && grep -qE '^[0-9]+:[[:space:]]*prom_final="\$backup_dir/' <<<"$code" || { echo "BK-STAMP: the temporary and the final stamp are not both in \$backup_dir (a rename across directories is not atomic)"; bkf=1; }
+  # chmod 0644 then mv, after the write; the only chmod in the script
+  k="$(grep -E '^[0-9]+:[[:space:]]*chmod ' <<<"$code")"
+  if [[ $(grep -c . <<<"$k") != 1 ]] || ! grep -qE '^[0-9]+:[[:space:]]*chmod 0644 "\$prom_tmp"[[:space:]]*$' <<<"$k"; then echo "BK-CHMOD: want exactly one chmod, 'chmod 0644 \"\$prom_tmp\"'"; bkf=1; fi
+  lchmod="${k%%:*}"
+  lmv="$(grep -E '^[0-9]+:[[:space:]]*mv "\$prom_tmp" "\$prom_final"[[:space:]]*$' <<<"$code" | cut -d: -f1)"
+  lmvd="$(grep -E '^[0-9]+:[[:space:]]*mv "\$dump_tmp" "\$dump_final"[[:space:]]*$' <<<"$code" | cut -d: -f1)"
+  [[ $lmv =~ ^[0-9]+$ && $lchmod =~ ^[0-9]+$ && $wmin =~ ^[0-9]+$ ]] && ((lmv > lchmod && lchmod > wmin)) || { echo "BK-MV: want write < chmod 0644 < mv \"\$prom_tmp\" \"\$prom_final\" (line numbers: write ${wmin:-none}, chmod ${lchmod:-none}, mv ${lmv:-none})"; bkf=1; }
+  [[ $lmvd =~ ^[0-9]+$ && $ldump =~ ^[0-9]+$ ]] && ((lmvd > lmax && lmvd > ldump)) || { echo "BK-RENAME: the archive is not renamed from its temporary name after the dump and its verification"; bkf=1; }
+  # ---- roles.sql: statements, comments stripped ----
+  sq="$(bk_sql "$d/bootstrap/roles.sql")"
+  a="$(grep -E '^ALTER ROLE app_backup LOGIN ' <<<"$sq")"
+  [[ -n $a ]] || { echo "BK-ROLE: no 'ALTER ROLE app_backup LOGIN ...' statement"; bkf=1; }
+  for bk_w in NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS 'CONNECTION LIMIT 2'; do
+    grep -qF "$bk_w" <<<"$a" || { echo "BK-ROLE: app_backup lacks $bk_w"; bkf=1; }
+  done
+  rx='(^|[^A-Za-z])(REPLICATION|SUPERUSER|CREATEDB|CREATEROLE|BYPASSRLS)'
+  if [[ $a =~ $rx ]]; then echo "BK-ROLE: app_backup carries a positive attribute (REPLICATION, SUPERUSER, CREATEDB, CREATEROLE or BYPASSRLS)"; bkf=1; fi
+  grep -qE '^GRANT pg_read_all_data TO app_backup$' <<<"$sq" || { echo "BK-GRANT: no 'GRANT pg_read_all_data TO app_backup'"; bkf=1; }
+  grep -qE '^GRANT CONNECT ON DATABASE :"db" TO .*app_backup' <<<"$sq" || { echo "BK-GRANT: app_backup has no CONNECT on the database"; bkf=1; }
+  while IFS= read -r k; do
+    [[ -z $k ]] && continue
+    printf '%s\n' "$k" | grep -qE '^GRANT pg_read_all_data TO app_backup$|^GRANT CONNECT ON DATABASE :"db" TO [a-z_, ]*app_backup' || { echo "BK-GRANT: a grant to or of app_backup beyond pg_read_all_data and CONNECT: ${k:0:80}"; bkf=1; }
+  done < <(grep -E 'app_backup' <<<"$sq" | grep -E '^(GRANT|ALTER DEFAULT PRIVILEGES)')
+  if grep -qE 'pg_write_all_data|GRANT pg_read_all_data TO .*(app_rw|app_ro|app_monitor|app_migrator|app_owner)' <<<"$sq"; then echo "BK-GRANT: pg_write_all_data, or pg_read_all_data given to another role"; bkf=1; fi
+  for k in statement_timeout lock_timeout idle_in_transaction_session_timeout; do
+    grep -qE "^ALTER ROLE app_backup SET $k (=|TO) '?0'?$" <<<"$sq" || { echo "BK-LIMIT: app_backup $k is not set to 0 by an ALTER ROLE statement"; bkf=1; }
+  done
+  keys="$(grep -E '^ALTER ROLE app_backup SET ' <<<"$sq" | sed -E 's/^ALTER ROLE app_backup SET ([a-z_]+).*/\1/' | sort | tr '\n' ' ')"
+  [[ $keys == "idle_in_transaction_session_timeout lock_timeout search_path statement_timeout " ]] || { echo "BK-LIMIT: app_backup settings are '$keys', want exactly the three timeouts and search_path"; bkf=1; }
+  if grep -qi 'transaction_timeout' <<<"$sq"; then echo "BK-LIMIT: transaction_timeout appears in roles.sql (it would cap a migration or a dump)"; bkf=1; fi
+  for k in app_migrator app_owner; do
+    keys="$(grep -E "^ALTER ROLE $k SET " <<<"$sq" | sed -E "s/^ALTER ROLE $k SET ([a-z_]+).*/\1/" | sort | tr '\n' ' ')"
+    [[ $keys == "idle_in_transaction_session_timeout lock_timeout search_path statement_timeout " ]] || { echo "BK-LIMIT: $k settings are '$keys': it gained or lost a limit"; bkf=1; }
+  done
+  keys="$(grep -E '^\\password ' <<<"$sq" | sed 's/^\\password //' | tr '\n' ' ')"
+  [[ $keys == "app_migrator app_rw app_ro app_monitor app_backup " ]] || { echo "BK-PASSWORD-ORDER: \\password order is '$keys'"; bkf=1; }
+  k="$(sed -e '/^[[:space:]]*#/d' "$d/bootstrap/10-roles.sh" | grep -E '^names=')"
+  [[ $k == 'names="db_migrator_password db_app_password db_readonly_password db_monitor_password db_backup_password"' ]] || { echo "BK-PASSWORD-ORDER: 10-roles.sh names= is '$k'"; bkf=1; }
+  # ---- compose.yml: the backup service and the secret plumbing ----
+  cc="$(sed -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*$//' "$d/compose.yml")"
+  blk="$(awk '/^  backup:/ { f = 1; next } f && /^  [A-Za-z_]+:/ { f = 0 } f && /^[A-Za-z]/ { f = 0 } f' <<<"$cc")"
+  [[ -n $blk ]] || { echo "BK-COMPOSE: no backup service"; bkf=1; }
+  grep -qE '^    profiles: \["backup"\]$' <<<"$blk" || { echo "BK-COMPOSE: the backup service has no profile (it would start with every up)"; bkf=1; }
+  grep -qE '^    user: "70:70"$' <<<"$blk" && grep -qE '^    read_only: true$' <<<"$blk" || { echo "BK-COMPOSE: backup is not read-only uid 70"; bkf=1; }
+  grep -qE '^    entrypoint: \["sh", "/bootstrap/backup.sh"\]$' <<<"$blk" && grep -qF './bootstrap/backup.sh:/bootstrap/backup.sh:ro' <<<"$blk" || { echo "BK-COMPOSE: backup does not run the mounted backup.sh"; bkf=1; }
+  if grep -qE '^    (ports|environment|env_file):' <<<"$blk"; then echo "BK-COMPOSE: backup publishes a port or sets environment/env_file"; bkf=1; fi
+  k="$(bk_secrets <<<"$blk")"
+  [[ $k == "db_backup_password " ]] || { echo "BK-SECRETS: the backup service mounts '$k', want exactly db_backup_password"; bkf=1; }
+  k="$(awk '/^  db:/ { f = 1; next } f && /^  [A-Za-z_]+:/ { f = 0 } f' <<<"$cc" | bk_secrets)"
+  [[ $k == *"db_backup_password "* ]] || { echo "BK-SECRETS: the db service does not mount db_backup_password (roles.sql would read nothing)"; bkf=1; }
+  grep -qF 'file: ${DB_SECRETS_DIR:-./secrets}/db_backup_password' <<<"$cc" || { echo "BK-SECRETS: no top-level db_backup_password secret"; bkf=1; }
+  return "$bkf"
+}
+bkroot="$tmp/bk"; bkctl="$bkroot/ctl"; mkdir -p "$bkctl/bootstrap"
+cp "$dbdir/bootstrap/roles.sql" "$dbdir/bootstrap/backup.sh" "$dbdir/bootstrap/10-roles.sh" "$bkctl/bootstrap/" && cp "$dbdir/compose.yml" "$bkctl/"
+bk_n=0
+bkm() { # NAME WANT REL OLD NEW [OLD2 NEW2]: the unmutated copy is green; the patch changes REL; the mutant is RED with a line naming WANT
+  local nm="$1" want="$2" rel="$3" md bk_o bk_r
+  bk_n=$((bk_n + 1)); md="$bkroot/m$bk_n"; mkdir -p "$md" && cp -R "$bkctl/." "$md/"
+  if ! bkcheck "$bkctl" >/dev/null 2>&1; then flunk "mutant $nm: its control is not green"; return; fi
+  if ! replace_in "$md/$rel" "$4" "$5" 2>/dev/null || { [[ -n ${6:-} ]] && ! replace_in "$md/$rel" "$6" "$7" 2>/dev/null; }; then flunk "mutant $nm: anchor not found or the patch is a no-op, so the mutant did not run"; return; fi
+  bk_o="$(bkcheck "$md" 2>&1)"; bk_r=$?
+  if ((bk_r != 0)) && [[ $bk_o == *"$want"* ]]; then echo "RED  mutation $nm"; ok=$((ok + 1))
+  else flunk "mutation $nm: not RED with '$want' (status $bk_r)" "${bk_o:0:160}"; fi
+}
+bkg() { # NAME REL OLD NEW: a DECOY that must NOT change the verdict (the check still reads the real command)
+  local nm="$1" rel="$2" md bk_o bk_r
+  bk_n=$((bk_n + 1)); md="$bkroot/m$bk_n"; mkdir -p "$md" && cp -R "$bkctl/." "$md/"
+  if ! replace_in "$md/$rel" "$3" "$4" 2>/dev/null; then flunk "decoy $nm: anchor not found or the patch is a no-op"; return; fi
+  bk_o="$(bkcheck "$md" 2>&1)"; bk_r=$?
+  if ((bk_r == 0)); then pass "decoy stays green: $nm"; else flunk "decoy $nm: turned the check red" "${bk_o:0:160}"; fi
+}
+expect_ok "backup: the text checks are green on the real roles.sql, backup.sh, 10-roles.sh and compose.yml" bkcheck "$bkctl"
+BS="bootstrap/backup.sh"; BR="bootstrap/roles.sql"; BY="compose.yml"
+TRAP="trap 'rm -f \"\$dump_tmp\" \"\$prom_tmp\"' EXIT"$'\n'
+STAMPLINE="printf 'postgres_backup_last_success_timestamp_seconds 0\\n' > \"\$prom_tmp\""$'\n'
+# -- ordering: the stamp is the LAST thing, and only the real command line counts
+bkm "backup.sh: a stamp written BEFORE the dump" "BK-ORDER" "$BS" "$TRAP" "$TRAP$STAMPLINE"
+bkm "backup.sh: an early stamp, then a decoy echo of the metric after the dump (the decoy must not rescue it)" "BK-ORDER" "$BS" "$TRAP" "$TRAP$STAMPLINE" 'mv "$dump_tmp" "$dump_final"' $'mv "$dump_tmp" "$dump_final"\necho postgres_backup_last_success_timestamp_seconds'
+bkm "backup.sh: the verification (pg_restore --list) moved AFTER the stamp" "BK-ORDER" "$BS" $'echo "backup.sh: wrote $dump_final ($entries entries) and the stamp"' $'echo "backup.sh: wrote $dump_final ($entries entries) and the stamp"\npg_restore --list "$dump_final" >/dev/null'
+bkm "backup.sh: the dump flag --lock-wait-timeout dropped" "BK-DUMP" "$BS" " --lock-wait-timeout=60s" ""
+bkm "backup.sh: the real dump command renamed (a variable holding the text is no dump)" "BK-DUMP" "$BS" 'pg_dump --format=custom' $'dumpcmd="pg_dump --format=custom --lock-wait-timeout=60s --file=$dump_tmp"\npg_dumpx --format=custom'
+bkm "backup.sh: the dump written straight to its final name" "BK-DUMP" "$BS" '--file="$dump_tmp"' '--file="$dump_final"'
+bkm "backup.sh: the archive is never renamed from its temporary name" "BK-RENAME" "$BS" $'mv "$dump_tmp" "$dump_final"\n' ''
+bkm "backup.sh: the stamp is never moved into place" "BK-MV" "$BS" $'mv "$prom_tmp" "$prom_final"\n' ''
+bkm "backup.sh: the non-empty check of the archive removed" "BK-VERIFY" "$BS" '[ -s "$dump_tmp" ] ||' 'true ||'
+bkm "backup.sh: a heredoc added (a place a decoy could hide)" "BK-HEREDOC" "$BS" $'trap ' $'cat <<EOF >/dev/null\nEOF\ntrap '
+# decoys: none of these may satisfy or break the checks
+bkg "a comment holding the stamp write before the dump" "$BS" "$TRAP" "$TRAP# postgres_backup_last_success_timestamp_seconds > \"\$prom_tmp\""$'\n'
+bkg "an echo of the metric name (no redirect) before the dump" "$BS" "$TRAP" "${TRAP}echo postgres_backup_last_success_timestamp_seconds"$'\n'
+bkg "a pg_dump --version probe before the real dump" "$BS" "$TRAP" "${TRAP}pg_dump --version >/dev/null"$'\n'
+bkg "a trailing comment on the dump line naming a password" "$BS" '--file="$dump_tmp"' '--file="$dump_tmp" # password is in PGPASSWORD, not here'
+# -- the 0644 mode
+bkm "backup.sh: chmod 0644 removed" "BK-CHMOD" "$BS" $'chmod 0644 "$prom_tmp"\n' ''
+bkm "backup.sh: chmod 0644 moved into a comment" "BK-CHMOD" "$BS" 'chmod 0644 "$prom_tmp"' '# chmod 0644 "$prom_tmp"'
+bkm "backup.sh: the stamp made 0600 (the collector, another uid, could not read it)" "BK-CHMOD" "$BS" 'chmod 0644 "$prom_tmp"' 'chmod 0600 "$prom_tmp"'
+bkm "backup.sh: chmod after the move (the stamp is briefly unreadable and the mv is not last)" "BK-MV" "$BS" $'chmod 0644 "$prom_tmp"\nmv "$prom_tmp" "$prom_final"' $'mv "$prom_tmp" "$prom_final"\nchmod 0644 "$prom_tmp"'
+bkm "backup.sh: the stamp written without the newline" "BK-STAMP" "$BS" 'timestamp_seconds %s\n'"'" 'timestamp_seconds %s'"'"
+# -- the password never in argv
+bkm "backup.sh: the password on the dump command line (URI)" "BK-ARGV" "$BS" '--file="$dump_tmp"' '--file="$dump_tmp" --dbname="postgresql://app_backup:$PGPASSWORD@db/app"'
+bkm "backup.sh: the password on the dump command line (keyword string)" "BK-ARGV" "$BS" '--file="$dump_tmp"' '--file="$dump_tmp" "dbname=app password=$PGPASSWORD"'
+# -- roles.sql
+bkm "roles.sql: app_backup given REPLICATION" "BK-ROLE" "$BR" 'ALTER ROLE app_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION' 'ALTER ROLE app_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE REPLICATION'
+bkm "roles.sql: a write grant to app_backup" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\nGRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
+bkm "roles.sql: pg_write_all_data granted to app_backup" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\nGRANT pg_write_all_data TO app_backup;'
+bkm "roles.sql: default privileges for new tables given to app_backup" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\nALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA app GRANT INSERT ON TABLES TO app_backup;'
+bkm "roles.sql: pg_read_all_data moved into a comment" "BK-GRANT" "$BR" 'GRANT pg_read_all_data TO app_backup;' '-- GRANT pg_read_all_data TO app_backup;'
+bkm "roles.sql: the statement_timeout of app_backup moved into a comment" "BK-LIMIT" "$BR" 'ALTER ROLE app_backup SET statement_timeout = 0;' '-- ALTER ROLE app_backup SET statement_timeout = 0;'
+bkm "roles.sql: the lock_timeout of app_backup lowered" "BK-LIMIT" "$BR" 'ALTER ROLE app_backup SET lock_timeout = 0;' "ALTER ROLE app_backup SET lock_timeout = '5s';"
+bkm "roles.sql: the idle_in_transaction limit of app_backup not zero" "BK-LIMIT" "$BR" 'ALTER ROLE app_backup SET idle_in_transaction_session_timeout = 0;' "ALTER ROLE app_backup SET idle_in_transaction_session_timeout = '5min';"
+bkm "roles.sql: transaction_timeout added to the migrator" "BK-LIMIT" "$BR" "ALTER ROLE app_migrator SET lock_timeout = '5s';" $'ALTER ROLE app_migrator SET lock_timeout = \'5s\';\nALTER ROLE app_migrator SET transaction_timeout = \'1min\';'
+bkm "roles.sql: the backup password asked before the monitor's (order contract with 10-roles.sh)" "BK-PASSWORD-ORDER" "$BR" $'\\password app_monitor\n\\password app_backup\n' $'\\password app_backup\n\\password app_monitor\n'
+bkm "10-roles.sh: the backup secret dropped from names=" "BK-PASSWORD-ORDER" "bootstrap/10-roles.sh" ' db_backup_password"' '"'
+bkg "a write grant that exists only in a comment" "$BR" 'GRANT pg_read_all_data TO app_backup;' $'GRANT pg_read_all_data TO app_backup;\n-- GRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
+# -- compose.yml
+bkm "compose.yml: the backup service's secret dropped" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    volumes:\n      - ${DB_BACKUP_DIR'
+bkm "compose.yml: the superuser secret added to the backup service" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    secrets:\n      - db_backup_password\n      - db_superuser_password\n    volumes:\n      - ${DB_BACKUP_DIR'
+bkm "compose.yml: the backup secret not mounted into the db service" "BK-SECRETS" "$BY" $'      - db_monitor_password\n      - db_backup_password\n    volumes:' $'      - db_monitor_password\n    volumes:'
+bkm "compose.yml: the backup service without its profile" "BK-COMPOSE" "$BY" '    profiles: ["backup"]' '    restart: "no"'
+bkm "compose.yml: the backup service's secret only in a comment" "BK-SECRETS" "$BY" $'    secrets:\n      - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR' $'    secrets:\n      # - db_backup_password\n    volumes:\n      - ${DB_BACKUP_DIR'
 sect "CI wiring (db-ci-wired.sh)"
 # ---- 5b. the CI job `db` really installs PyYAML and pre-pulls before `make db-test`, with time to finish -----
 # db-ci-wired.sh on the repo's workflow, then on scratch copies of it with one step broken (PAIRED: the

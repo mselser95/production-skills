@@ -37,6 +37,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/bootstrap/README.md` | what runs before migrations (init hooks run once on an empty data directory) and the "Secrets" section |
 | `db/bootstrap/roles.sql` | the role split, schema, grants and per-role limits; idempotent |
 | `db/bootstrap/10-roles.sh` | init hook: runs `roles.sql`, feeding the role passwords on stdin so only SCRAM verifiers reach SQL |
+| `db/bootstrap/backup.sh` | the on-demand `backup` service: `pg_dump -Fc` as `app_backup`, verified, then the freshness stamp (see `db/bootstrap/README.md`, Backup) |
 | `db/bootstrap/20-extensions.sql` | extensions that must exist before migrations (`pg_stat_statements`); idempotent |
 | `db/bootstrap/99-final.sql` | runs last: resets `pg_stat_statements` so the statistics start empty |
 | `db/bootstrap/timescale/30-timescaledb.sql` | Timescale variant only: `CREATE EXTENSION IF NOT EXISTS timescaledb` |
@@ -44,7 +45,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `db/.env.example` | optional `DB_SECRETS_DIR` to move the secrets directory |
 | `db/.gitignore` | ignores `.env` and `.env.*` except `.env.example` |
 | `db/secrets/.gitignore` | ignores every file in `db/secrets/` except `*.example` and itself |
-| `db/secrets/db_*_password.example` | one placeholder per role password (app, migrator, monitor, readonly, superuser); copy without `.example` and fill in |
+| `db/secrets/db_*_password.example` | one placeholder per role password (app, backup, migrator, monitor, readonly, superuser); copy without `.example` and fill in |
 | `db/observability/exporter-allowlist.txt` | the only flags and variables the exporter may start with; read by `parity-check.sh` and `db-scrape-test.sh` |
 | `scripts/db-ci-wired.sh` | offline gate (`make gates`): parses `pr.yaml` and checks that job `db` runs `make db-test` with nothing that could make it pass without running |
 | `db/image.lock` | the tested image pair (tags, per-platform digests, observed versions, verification date) |

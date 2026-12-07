@@ -48,7 +48,7 @@ A table is more than 20% dead tuples for half an hour: autovacuum is not keeping
 
 ## PostgresLongRunningTransaction
 
-A transaction has been open for more than five minutes; it holds back vacuum and may hold locks. First: `select pid, usename, state, now() - xact_start as age, left(query, 80) from pg_stat_activity where xact_start is not null order by xact_start limit 5`. Second: whether it is `idle in transaction` (an application that never committed) or genuinely working. Third: contact the owner, then `pg_cancel_backend(pid)` and, only if that fails, `pg_terminate_backend(pid)`.
+A transaction has been open for more than five minutes; it holds back vacuum and may hold locks. A running backup (`pg_dump` as `app_backup`, one long read-only transaction) fires this alert by design, and the exporter series carries no user, so the alert cannot exclude it: look at the `usename` in the first query below before acting. First: `select pid, usename, state, now() - xact_start as age, left(query, 80) from pg_stat_activity where xact_start is not null order by xact_start limit 5`. Second: whether it is `idle in transaction` (an application that never committed) or genuinely working. Third: contact the owner, then `pg_cancel_backend(pid)` and, only if that fails, `pg_terminate_backend(pid)`.
 
 ## PostgresDeadlocks
 
