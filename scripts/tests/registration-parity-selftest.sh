@@ -25,7 +25,8 @@ F_MX = MR + "/scripts/monorepo-ci-matrix.py"
 F_WF = MR + "/.github/workflows/monorepo-ci.yml"
 # The only exception: a service language whose unit Makefile drives pinned containers (so the workflow installs no native
 # toolchain for it, only checks the Docker engine). go/rust/python install a native toolchain instead.
-SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain"}
+SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain",
+                            "dotnet": "service-dotnet's gates run through gates/in-dotnet.sh in the SDK image pinned by image.lock (docker run); no native toolchain"}
 
 
 # directories under prod-new/modules that are not modules (none today; an entry needs a reason string)

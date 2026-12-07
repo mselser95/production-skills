@@ -4,7 +4,7 @@ cite: paper:end-end-arguments-system
 evidence: strong
 thresholds: derived
 decision: place a guarantee such as retry, integrity check, dedup or authorization at the endpoints, and keep lower layers as optimizations
-tools: service-go, service-node, service-python, service-rust
+tools: service-dotnet, service-go, service-node, service-python, service-rust
 related: tail-latency-and-fanout, monolith-first-module-boundaries
 ---
 ## When
@@ -41,6 +41,6 @@ Reverse when the path is one process and one store, where a local transaction al
 - A hint goes stale and is trusted. Detect it with the rate of hint verification failures; a rising rate means the cache or route table lags.
 - A confused-deputy call passes an inner service that never checks. Detect it with audit logs showing calls whose caller identity was never evaluated at the resource.
 ## Alternatives
-- Endpoint-owned idempotency inside the service, built with service-go, service-python, service-node or service-rust: wins whenever the effect is not purely reads.
+- Endpoint-owned idempotency inside the service, built with service-go, service-python, service-node, service-rust or service-dotnet: wins whenever the effect is not purely reads.
 - Broker-level dedup, built with broker-sqs: wins only as a cost saver in front of an idempotent consumer, never alone.
 - Exactly-once claims from a streaming layer, built with broker-kafka: win inside one pipeline whose sink is also transactional.

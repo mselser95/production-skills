@@ -250,11 +250,29 @@ def ancestor_dirs():
         cur = os.path.dirname(cur)
     return chain[:2] if os.path.basename(os.path.dirname(d)) == "services" else []
 
+def editorconfig_is_inert_root(path):
+    # tolerated only when the file's FIRST directive is `root = true` (EditorConfig: it cannot reach a file the unit's own root = true copy shadows
+    # anyway); any other content, an unreadable file or a file that is not a regular file stays RED
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return False
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                t = line.strip()
+                if not t or t[0] in "#;":
+                    continue
+                return re.fullmatch(r"root\s*=\s*true", t, re.I) is not None
+    except (OSError, UnicodeDecodeError):
+        return False
+    return False
+
 @rule("ancestors")
 def _():
     for a in ancestor_dirs():
         for n in sorted(os.listdir(a)):
             if ANCESTOR_RE.match(n) or n.lower() == "directory.build.rsp":
+                if n == ".editorconfig" and editorconfig_is_inert_root(os.path.join(a, n)):
+                    continue  # a monorepo root's own `root = true` file (monorepo-root ships one): the unit's own root = true copy stops the walk before it
                 fail("ancestors", "%s is a build/package/lint convention file above the unit: MSBuild, NuGet or the SDK reads it (the unit's own copy only stops the walk for props, targets, .editorconfig and tool manifests): remove it" % os.path.join(a, n))
         if os.path.isfile(os.path.join(a, ".config", "dotnet-tools.json")):
             fail("ancestors", "%s is a tool manifest above the unit: remove it" % os.path.join(a, ".config", "dotnet-tools.json"))

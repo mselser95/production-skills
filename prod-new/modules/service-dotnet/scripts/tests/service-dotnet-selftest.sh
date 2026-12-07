@@ -449,6 +449,17 @@ def ancestors_cases():
                 rc, out = check()
                 say(rc == 1 and "FAIL ancestors: " + pth in out and "convention file above the unit" in out, "B4 a planted %s/%s -> RED" % (where or "<root>", n))
                 os.remove(pth)
+        for where in ("", "services"):
+            pth = os.path.join(base, where, ".editorconfig")
+            with open(pth, "w") as f:
+                f.write("# the monorepo root's\nroot = true\n\n[*]\nindent_size = 2\n")
+            rc, out = check()
+            say(rc == 0 and out.strip() == "service-dotnet-check: ok", "ancestors: a `root = true` .editorconfig at %s is tolerated (monorepo-root ships one)" % (where or "<root>"))
+            with open(pth, "w") as f:
+                f.write("[*]\nroot = true\n")
+            rc, out = check()
+            say(rc == 1 and "FAIL ancestors: " + pth in out, "ancestors: an .editorconfig whose first directive is not `root = true` at %s is RED" % (where or "<root>"))
+            os.remove(pth)
         os.makedirs(base + "/.config")
         with open(base + "/.config/dotnet-tools.json", "w") as f:
             f.write("{}\n")

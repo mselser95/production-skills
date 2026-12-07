@@ -39,7 +39,8 @@ if [ "${1:-}" = "--one" ]; then # --one KIND NAME: print one verdict line
     only=wrapper; grep_for="^FAIL wrapper"
   fi
   out="$(SERVICE_DOTNET_ROOT="$w/m" SELFTEST_ONLY_RULE="$only" bash "$mod/scripts/tests/service-dotnet-selftest.sh" 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q "$grep_for"; then echo "KILLED $kind $name"; else echo "SURVIVED $kind $name (rc=$rc)"; fi
+  hits="$(grep -c "$grep_for" <<<"$out" || true)"  # counted, not grep -q: under pipefail a quiet grep can turn a match into a miss (gate-hygiene GREPQ-UNDER-PIPEFAIL)
+  if [ "$rc" -ne 0 ] && [ "${hits:-0}" -gt 0 ]; then echo "KILLED $kind $name"; else echo "SURVIVED $kind $name (rc=$rc)"; fi
   exit 0
 fi
 

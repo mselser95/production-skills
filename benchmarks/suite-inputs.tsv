@@ -106,3 +106,4 @@ scripts/tests/module-rules-test-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	.
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	.
+prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	prod-new/modules/service-dotnet
