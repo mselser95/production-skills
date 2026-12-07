@@ -31,7 +31,8 @@ run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
   ( cd "$d" && eval "$cmd" ) >"$T/m/$n.log" 2>&1 || { echo "BAD $n: mutation could not be applied: $(head -c 200 "$T/m/$n.log")"; return 1; }
   if diff -rq "$T/pristine" "$d" >/dev/null 2>&1; then echo "BAD $n: mutation changed nothing"; return 1; fi
   out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1); local rc=$?
-  if [ "$rc" -ne 0 ] && grep -qF -- "FAIL $rule:" <<<"$out" && grep -F -- "FAIL $rule:" <<<"$out" | grep -qF -- "$msg"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
+  hit=$(grep -F -- "FAIL $rule:" <<<"$out")
+  if [ "$rc" -ne 0 ] && [ -n "$hit" ] && grep -qF -- "$msg" <<<"$hit"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
 }
 mkdir -p "$T/m"
 ctl=$(bash "$CHECK" --root "$T/pristine" "${MF[@]}" 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
@@ -202,6 +203,8 @@ no_repo|BACKUP|path.repo must be the snapshots mount|sub opensearch/conf/opensea
 client_tls|CLIENT|CLIENT.md lost 'VERIFY'|sub opensearch/CLIENT.md 'VERIFY' 'skip'
 LIST
 )
+# the manifest case edits module.json, which the assembler never ships: in an assembled repository it is skipped, and the skip is printed
+if [ "${#MF[@]}" -eq 0 ]; then MUTS=$(grep -v '^manifest|' <<<"$MUTS"); echo "skip manifest: no module.json (assembled repository)"; fi
 N=0
 while IFS='|' read -r name rule msg cmd; do
   [ -n "$name" ] || continue

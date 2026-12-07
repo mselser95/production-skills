@@ -47,6 +47,8 @@ scripts/tests/assembled-unit-mysql-verify-selftest.sh	4
 scripts/tests/assembled-unit-broker-cache-selftest.sh	10
 scripts/tests/assembled-unit-clickhouse-selftest.sh	14
 scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	19
+scripts/tests/assembled-unit-opensearch-selftest.sh	1
+scripts/tests/assembled-unit-opensearch-verify-selftest.sh	8
 scripts/tests/assemble-parity-selftest.sh	22
 scripts/tests/changeset-check-selftest.sh	2
 scripts/tests/ds-gallery-selftest.sh	58
@@ -99,6 +101,7 @@ prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	4
 prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	4
 prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	4
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	11
+prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	23
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	9
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	49
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4

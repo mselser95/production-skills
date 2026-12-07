@@ -5,6 +5,10 @@
   "source": ".",
   "slots": {},
   "unit_kind": "database",
+  "exclude": [
+    "README.md",
+    ".gitignore"
+  ],
   "placement": {
     "opensearch/**": "root",
     "scripts/**": "root"

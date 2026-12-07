@@ -105,4 +105,7 @@ scripts/tests/validate-demo-selftest.sh	.
 scripts/tests/module-rules-test-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-selftest.sh	.
 scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	.
+scripts/tests/assembled-unit-opensearch-selftest.sh	.
+scripts/tests/assembled-unit-opensearch-verify-selftest.sh	.
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	.
+prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	.

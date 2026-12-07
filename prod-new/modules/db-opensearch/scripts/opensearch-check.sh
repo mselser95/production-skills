@@ -210,7 +210,7 @@ def _main(R, MANIFEST, ONLY):
     # ---------- MODULE-JSON ----------
     if MANIFEST:
         want = {"id": "db-opensearch", "requires": [], "conflicts": [], "source": ".", "slots": {}, "unit_kind": "database",
-                "placement": {"opensearch/**": "root", "scripts/**": "root"}, "units": [{"id": "opensearch", "kind": "database", "language": "opensearch", "path": "opensearch"}]}
+                "exclude": ["README.md", ".gitignore"], "placement": {"opensearch/**": "root", "scripts/**": "root"}, "units": [{"id": "opensearch", "kind": "database", "language": "opensearch", "path": "opensearch"}]}
         try:
             if json.loads(rd(R + "/module.json")) != want: fail("MODULE-JSON", "module.json is not the database/opensearch unit")
         except ValueError: fail("MODULE-JSON", "module.json is not JSON")

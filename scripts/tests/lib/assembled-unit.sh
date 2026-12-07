@@ -28,7 +28,7 @@ PY
 
 # module|unit|check|module selftest|green line|file to delete|manifest-on flip (old|new)|unit breakage (old|new)|root-arg style|unit kind|unit language|tol
 # tol: `1` = the unit's own check-fast reads a repo.yaml in block style / reordered keys, so those two cases RUN. Anything else is the REASON they
-# are skipped (a string without `|`): each skipped case prints `skip <module>: <case>: <reason>` and counts in the final `skipped` total. A bare `0`
+# are skipped (a string without `|`; `norepo:<reason>` for a unit whose check never reads repo.yaml: it skips all four repo.yaml cases, each visibly): each skipped case prints `skip <module>: <case>: <reason>` and counts in the final `skipped` total. A bare `0`
 # or an empty field is a FAIL: a skip with no stated reason is silent by another name.
 RUN=(
  "db-sqlite|sqlite|sqlite-check.sh|sqlite-selftest.sh|^FAIL 0\$|pragmas.sql|ONLY=\"\"; MANIFEST=\"\"|ONLY=\"\"; MANIFEST=1|\"language\":\"sqlite\"|\"language\":\"zz\"|flag|database|sqlite|1"
@@ -36,6 +36,7 @@ RUN=(
  "broker-nats|nats|nats-check.sh|nats-selftest.sh|^nats-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=1; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|nats|1"
  "cache-redis|redis|cache-check.sh|cache-selftest.sh|^cache-check: OK\$|README.md|MANIFEST=\"\"; DIR=\"\"|MANIFEST=1; DIR=\"\"|\"language\": \"redis\"|\"language\": \"zz\"|pos|cache|redis|1"
  "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|1"
+ "db-opensearch|opensearch|opensearch-check.sh|opensearch-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"opensearch\"|\"language\": \"zz\"|flag|database|opensearch|norepo:the unit check-fast does not read repo.yaml (the root monorepo_check owns the unit entry)"
  "db-clickhouse|clickhouse|clickhouse-check.sh|clickhouse-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"clickhouse\"|\"language\": \"zz\"|flag|database|clickhouse|repo.yaml reader accepts flow style only until it adopts the shared parser"
  "broker-sqs|sqs|sqs-check.sh|-|^sqs-check: 0 FAIL\$|image.lock||||||||"
 )
@@ -107,10 +108,12 @@ PY
     make -C "$c/$u" check-fast >"$o" 2>&1; local rc=$?
     if [ "$2" = green ]; then green "$m: repo.yaml $3 accepted" "$o" $rc "$gl"; else red "$m: repo.yaml $3 refused" "$o" $rc "$gl" 'repo\.yaml|REPO-YAML|repo-yaml'; fi
   }
-  if [ "$tol" = 1 ]; then ry 1 green block; ry 2 green reorder
+  if [ "${tol#norepo:}" != "$tol" ]; then  # the unit's check never reads repo.yaml: all four repo.yaml cases are skipped, each visibly, with the reason
+    for c in "block style accepted" "reordered keys accepted" "wrong language refused" "wrong path refused"; do echo "skip $m: repo.yaml $c: ${tol#norepo:}"; done
+  elif [ "$tol" = 1 ]; then ry 1 green block; ry 2 green reorder
   elif [ -z "$tol" ] || [ "$tol" = 0 ]; then fail "$m: tol is '${tol}': a skipped repo.yaml case needs a reason string"
   else echo "skip $m: repo.yaml block style accepted: $tol"; echo "skip $m: repo.yaml reordered keys accepted: $tol"; fi
-  ry 3 red badlang; ry 4 red badpath
+  if [ "${tol#norepo:}" = "$tol" ]; then ry 3 red badlang; ry 4 red badpath; fi
 
   # module tree
   cp -R "$mod" "$tmp/t-$m"; runchk "$tmp/t-$m" --manifest >"$o" 2>&1; green "$m: module tree --manifest is green" "$o" $? "$gl"
@@ -194,6 +197,7 @@ ROWS=(
  "cache-redis|redis|cache-selftest.sh|observability/image.lock|1|0|1"
  "db-mysql|mysql|mysql-selftest.sh|observability/image.lock|1|1|1"
  "db-clickhouse|clickhouse|clickhouse-selftest.sh|observability/image.lock|1|1|1"
+ "db-opensearch|opensearch|opensearch-selftest.sh|observability/image.lock|1|1|0"
 )
 au_verify_body() {
   local row=$1
