@@ -4,14 +4,15 @@
 usage: python3 -I -B doc-template-check.py KIND FILE...
        python3 -I -B doc-template-check.py alerts RULES.yml... [--runbook RUNBOOK.md]
 KIND adr | pr | runbook. Text inside ``` fences is ignored by every rule below. Rules, every one a FAIL line:
-  placeholder   a {{...}}, <FILL...>/<TODO...>/<TBD...>, the word TODO/TBD/FIXME anywhere, or a line starting "todo:"
+  placeholder   a {{...}}, <FILL...>/<TODO...>/<TBD...>, a TODO/TBD/FIXME marker (followed by ":" or "(", starting a line or list item, alone in a table cell, after a heading
+                or "Label:"; prose that merely mentions the word passes), or a line starting "todo:"
   section       a required heading is missing, or its body is empty (an HTML comment alone counts as empty)
   adr-status    "Status: X" is not exactly one of proposed|accepted|rejected|deprecated|superseded (trailing text fails)
   adr-name      file name is not NNNN-slug.md
   adr-supersede status superseded without "Superseded by: ADR-NNNN"; a Superseded by:/Supersedes: line not of that form,
                 or pointing at the record's own number
   adr-options   "Options considered" has fewer than two bullets, or a bullet without "rejected because <reason>"
-  adr-reversal  "Reversal trigger" starts with none/n/a/no/nil/nothing/tbd/unknown and names no condition
+  adr-reversal  "Reversal trigger" starts with none/n/a/no/nil/nothing/never/not applicable/tbd/unknown and names no condition
                 (if/when/unless/once/after/before/exceeds/above/below/beyond/more than/less than/over/under/< >)
   fence-open    a ``` fence is still open at the end of the file (everything after it would be hidden)
   runbook-entry a level-two entry lacks a required level-three section
@@ -38,9 +39,11 @@ PR_SECTIONS = ["Summary", "Context and plan", "Evidence", "Tests and provenance"
 RB_SECTIONS = ["What fired", "Impact", "First three checks", "Mitigation", "Rollback", "Escalation", "How to prove it is fixed"]
 PLACEHOLDER = re.compile(
     r"\{\{.*?\}\}|(?i:<\s*(?:fill|todo|tbd)[^>\n]*>)"
-    r"|\b(?:TODO|TBD|FIXME)\b|(?im:^\s*(?:[-*]\s*)?(?:todo|tbd|fixme):)",
+    r"|\b(?:TODO|TBD|FIXME)\b(?=[ \t]*[:(])|(?m:^\s*(?:[-*]\s*)?(?:TODO|TBD|FIXME)\b)|(?m:\|\s*(?:TODO|TBD|FIXME)\s*\|)"
+    r"|(?m:^#+\s+(?:TODO|TBD|FIXME)\b)|(?m:^[A-Za-z][A-Za-z ]*:[ \t]*(?:TODO|TBD|FIXME)\b)"
+    r"|(?im:^\s*(?:[-*]\s*)?(?:todo|tbd|fixme):)",
     re.M | re.S)
-EMPTY_WORDS = re.compile(r"^(none|n/a|na|no|nil|nothing|tbd|unknown)\b")
+EMPTY_WORDS = re.compile(r"^(none|n/a|na|no|nil|nothing|never|not applicable|tbd|unknown)\b")
 CONDITION = re.compile(r"\b(if|when|unless|once|after|before|exceeds?|above|below|beyond|more than|less than|over|under)\b|[<>]")
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 

@@ -47,4 +47,5 @@ record without `Superseded by:`, fewer than two options or an option without
 tbd / unknown and names no condition (a condition word such as if, when,
 unless, once, after, exceeds, above, below, more than, less than, or a < / >
 sign). "None at this time." fails; "None until p99 exceeds 200 ms for a week."
-passes.
+passes. The checker only rejects an empty trigger; a reviewer judges whether the
+condition is observable ("None until hell freezes over." passes the checker).

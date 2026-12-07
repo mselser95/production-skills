@@ -89,12 +89,13 @@ red adr-missing-section "missing 'Reversal trigger'" adr "$tmp/adr-no-reversal/0
 mut adr-badstatus "$tmp/g/0001-use-x.md" 's/^Status: accepted/Status: approved/'
 red adr-status "adr-status" adr "$tmp/adr-badstatus/0001-use-x.md"
 mut adr-super "$tmp/g/0001-use-x.md" 's/^Status: accepted/Status: superseded/'
-red adr-supersede-dangling "adr-supersede" adr "$tmp/adr-super/0001-use-x.md"
+mkdir -p "$tmp/super-dangling"; cp "$tmp/adr-super/0001-use-x.md" "$tmp/super-dangling/0001-use-x.md"
+red adr-supersede-dangling "adr-supersede" adr "$tmp/super-dangling/0001-use-x.md"
 printf 'Superseded by: ADR-0002\n' >> "$tmp/adr-super/0001-use-x.md"
 green adr-supersede-linked adr "$tmp/adr-super/0001-use-x.md"
 mkdir -p "$tmp/badname"; cp "$tmp/g/0001-use-x.md" "$tmp/badname/adr-1.md"
 red adr-name "adr-name" adr "$tmp/badname/adr-1.md"
-mut rb-no-rollback "$tmp/g/RUNBOOK.md" '0,/^### Rollback$/s//### Undo/'
+mkdir -p "$tmp/rb-no-rollback"; awk '/^### Rollback$/ && !d {print "### Undo"; d=1; next} {print}' "$tmp/g/RUNBOOK.md" > "$tmp/rb-no-rollback/RUNBOOK.md"
 red runbook-entry "missing 'Rollback'" runbook "$tmp/rb-no-rollback/RUNBOOK.md"
 mkdir -p "$tmp/rb-none"; printf '# Runbook\n' > "$tmp/rb-none/RUNBOOK.md"
 red runbook-no-entry "no level-two alert entry" runbook "$tmp/rb-none/RUNBOOK.md"
@@ -162,7 +163,6 @@ red adr-option-no-reason "without 'rejected because" adr "$tmp/adr-noreason/0001
 mut adr-none "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/None/'
 red adr-reversal-none "adr-reversal" adr "$tmp/adr-none/0001-use-x.md"
 
-mkdir -p "$tmp/super-dangling"; cp "$tmp/adr-super/0001-use-x.md" "$tmp/super-dangling/0001-use-x.md"
 # unclosed fences hide everything after them: a FAIL, not a pass
 mkdir -p "$tmp/fo"; { cat "$tmp/g/pr.md"; printf '\n```\n{{unfilled}}\n'; } > "$tmp/fo/pr.md"
 red fence-open-pr "fence-open" pr "$tmp/fo/pr.md"
@@ -173,7 +173,8 @@ red alert-external-link "external link not checkable" alerts "$tmp/ext.rules.yml
 printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          runbook: "x/RUNBOOK.md#filled.text"\n' > "$tmp/punct.rules.yml"
 red alert-anchor-punctuation "does not resolve" alerts "$tmp/punct.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
 printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          runbook: "x/RUNBOOK.md#impact"\n' > "$tmp/h3.rules.yml"
-red alert-anchor-level-three "does not resolve" alerts "$tmp/h3.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+mkdir -p "$tmp/single"; sed '/^## SecondAlert$/,$d' "$tmp/g/RUNBOOK.md" > "$tmp/single/RUNBOOK.md"
+red alert-anchor-level-three "does not resolve" alerts "$tmp/h3.rules.yml" --runbook "$tmp/single/RUNBOOK.md"
 mkdir -p "$tmp/dup"; { cat "$tmp/g/RUNBOOK.md"; printf '\n## Filled Text\n\n### What fired\nx\n'; } > "$tmp/dup/RUNBOOK.md"
 red runbook-duplicate-heading "duplicate level-two heading" alerts "$tmp/g/a.rules.yml" --runbook "$tmp/dup/RUNBOOK.md"
 printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          description: |\n            runbook: "x/RUNBOOK.md#filled-text"\n' > "$tmp/scalar.rules.yml"
@@ -182,8 +183,14 @@ mut adr-none2 "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/
 red adr-reversal-none-at-this-time "adr-reversal" adr "$tmp/adr-none2/0001-use-x.md"
 mut adr-cond "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/None until p99 exceeds 200 ms for a week./'
 green adr-reversal-none-with-condition adr "$tmp/adr-cond/0001-use-x.md"
-cp "$tmp/g/pr.md" "$tmp/midline.md"; printf '\nSome TODO mid-line.\n' >> "$tmp/midline.md"
-red placeholder-midline "placeholder" pr "$tmp/midline.md"
+cp "$tmp/g/pr.md" "$tmp/midline.md"; printf '\nSome TODO: fill in\n' >> "$tmp/midline.md"
+red placeholder-midline-marker "placeholder" pr "$tmp/midline.md"
+cp "$tmp/g/pr.md" "$tmp/bare.md"; printf '\nTODO\n' >> "$tmp/bare.md"
+red placeholder-bare-todo "placeholder" pr "$tmp/bare.md"
+cp "$tmp/g/pr.md" "$tmp/prose.md"; printf '\nRemoved the TODO comments from the parser.\nGrep for FIXME markers.\n' >> "$tmp/prose.md"
+green placeholder-prose-mentions pr "$tmp/prose.md"
+mut adr-never "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/Never./'
+red adr-reversal-never "adr-reversal" adr "$tmp/adr-never/0001-use-x.md"
 
 # neuter mutations: the guarded rule is gone, so its red fixture must now pass (rc 0), the unmutated checker must be red on
 # it, and the mutation itself must have applied (cmp) and still compile. The mutation is a literal python replace (the same
@@ -219,7 +226,7 @@ neuter fence-open 'if fence_open(raw):' 'if False:' pr "$tmp/fo/pr.md"
 neuter reversal 'if raw_t and (not t or' 'if False and (not t or' adr "$tmp/adr-none/0001-use-x.md"
 neuter external-link 'if "://" in val:' 'if False:' alerts "$tmp/ext.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
 neuter annotation-scope 'if k and bi == ci:' 'if k:' alerts "$tmp/scalar.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
-neuter heading-level 'r"^##\s+(.*?)\s*$"' 'r"^#{2,3}\s+(.*?)\s*$"' alerts "$tmp/h3.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+neuter heading-level 'r"^##\s+(.*?)\s*$"' 'r"^#{2,3}\s+(.*?)\s*$"' alerts "$tmp/h3.rules.yml" --runbook "$tmp/single/RUNBOOK.md"
 neuter duplicate-heading 'for d in dups:' 'for d in []:' alerts "$tmp/g/a.rules.yml" --runbook "$tmp/dup/RUNBOOK.md"
 GONE=flow-style neuter flow-style 'ln) and re.search' 'ln) and False and re.search' alerts "$tmp/flow.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
 
