@@ -35,7 +35,7 @@ CREATE INDEX workflow_due ON workflow_instance (wake_at) WHERE step <> 'done';
 - Deploying changed orchestration logic while instances are in flight without a versioning plan. [own: replay divergence corrupts in-flight instances]
 - Building a general workflow engine inside the service when a state table and a queue meet the need. [own: the engine is a product with its own failure modes]
 ## Trade-offs
-An engine gives timers, history and replay for free, and costs a runtime to operate plus the determinism discipline on every author. The state table is transparent and queryable but you write the claim, retry and timer logic yourself. A saga gives up isolation: other readers see intermediate states, so design for them.
+An engine gives timers, history and replay for free, and costs a runtime to operate plus the determinism discipline on every author. The state table is transparent and queryable but you write the claim, retry and timer logic yourself. A saga gives up isolation, so other readers see intermediate states; design for them.
 Reverse to a lighter form when only one or two instances ever run in parallel and no waits exist; reverse to an engine when the hand-built table starts to need timers, fan-in and versioning together. [own: signals that the table has become an engine]
 ## Failure modes
 - Non-deterministic orchestration code causes replay divergence after a deploy. Detect with a replay test over recorded histories in CI and an engine error counter.
