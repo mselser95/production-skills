@@ -19,14 +19,18 @@ from a gem, refinements, `method_missing`.
 ## Run
 
 ```
-make check-fast     # frozen install, RuboCop, Steep (strict), zone gate, tests + coverage floor (about 2 minutes cold)
+make check-fast     # frozen install, RuboCop, Steep (strict), parser gate, tests + coverage floor
 make verify         # check-fast + lock-check + lane coverage
 make audit          # bundler-audit, OFFLINE against .advisory-db (fails closed if absent); `make audit-update` refreshes it
 make live           # builds the image, runs it non-root and read-only, probes health, drain and exit code
 ```
 
 Every recipe runs in the pinned Ruby image (`image.lock`) through `gates/in-ruby.sh`;
-`IN_RUBY_NETWORK=none` proves lint, types and tests need no network once the gems are installed;
+`IN_RUBY_NETWORK=none` proves lint, types and tests need no network once the gems are installed (the gem cache is a docker named
+volume, `IN_RUBY_GEMS`, default `svc-ruby-gems-<image key>`; an absolute path is a bind mount instead). Measured on a laptop: `make verify`
+cold (empty volume) about 80 s, warm about 30 s, `IN_RUBY_NETWORK=none make check-fast` warm about 20 s; the container timeout
+(`IN_RUBY_TIMEOUT`) defaults to 900 s so a slow cold install has margin. Run bundler only through `gates/in-ruby.sh`: the official image's
+`BUNDLE_APP_CONFIG` hides `.bundle/config`, and a bare `docker run ... bundle exec` would re-resolve a drifted lock;
 `RUBY_NATIVE=1` skips docker when already inside Ruby 4.0.
 
 ## Configuration
@@ -64,6 +68,16 @@ Gated: frozen lock with checksums, exact pins, digest-pinned images, lint and fo
 boundary, unit + property + contract + architecture tests, line >= 95 % and branch >= 85 % coverage.
 NOT gated: mutation testing (the maintained tool is commercially licensed; the coverage floor compensates and
 seeded faults in a copy are caught by tests, see PRACTICES.md), OTLP export against a collector, load behaviour.
+What the gates are, exactly. `gates/boundary.rb` PARSES every Ruby file with Ripper (zones, the purity allowlist of core and
+orchestration, suppression markers in comment tokens, test sources that could exit green); `gates/run_tests.rb` does not trust an exit
+code, it fails unless the suite's own summary shows runs and assertions above 0, no failure, error or skip, and coverage at or above the
+floors in `gates/coverage_floor.rb`. The hermetic `gates/unit-check.sh` pins every infrastructure file by sha256, allowlists the lock, and
+CLOSES THE FILE SET: every file of the unit must be pinned, parsed or in a named class; symlinks, binary or undecodable files and
+anything under `vendor/`, `coverage/`, `.steep/` or `test/minitest/` fail. Residuals, not enforced: a dependency that monkeypatches a
+value class at load time, refinements from a gem, native extensions run at install (the lock's checksums fix the bytes).
+`gates/unit-check.sh` cannot pin itself. On a pull request the workflow takes the check from the BASE ref and fails when the copy
+differs outside its pin table (moved pins are annotated); a pull request that edits the workflow itself is not covered by code and needs
+repository settings: CODEOWNERS and a required review on `.github/` and `gates/`. `gates/*` (except the check) and the workflow ARE pinned.
 The dependency audit is its own target (`make audit-update audit`; CI runs it in the `verify` job and nightly). See `PRACTICES.md` in the module for the reasoning and reversal triggers.
 
 ## Changing the unit

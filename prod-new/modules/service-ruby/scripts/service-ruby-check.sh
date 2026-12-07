@@ -6,7 +6,7 @@
 # Dockerfile instructions, Makefile targets, YAML-ish files by line) and ALLOWLISTS; none greps one spelling.
 #
 # Rules:
-#   files            required files exist (and the unit dir listing holds no stray top-level entry)
+#   files            required files exist (and the unit dir listing holds no stray top-level entry; a .git entry is the repository)
 #   ruby-version     .ruby-version == Gemfile `ruby` == Gemfile.lock RUBY VERSION == image.lock tag major.minor
 #   gemfile-grammar  the Gemfile holds only: source rubygems.org, ruby 'X.Y.Z', group/end, gem 'n', 'X.Y.Z' [pins only]
 #   gemfile-deps     required gems present; forbidden gems absent (rails family, sinatra, pry, byebug, mutant ...)
@@ -23,7 +23,7 @@
 #   zones            core/orchestration/shell dirs hold Ruby files; boundary gate + check-fast wiring
 #   env-one-place    ENV is referenced (code, not comments/strings) in exactly lib/svc/shell/config.rb
 #   lint-config      .rubocop.yml has the extensions, NewCops, target version; Steepfile is strict
-#   coverage-floor   test_helper.rb enforces minimum_coverage line >= 90 and branch >= 80
+#   coverage-floor   gates/coverage_floor.rb holds LINE >= 90 and BRANCH >= 80; coverage.rb uses them; test_helper.rb never names SimpleCov
 #   observability    metric names svc_*, span names svc.*, both manifests non-empty and well formed
 #   config-docs      every variable config.rb reads is documented in README.md and .env-free
 #   secrets          no private-key block or token-looking line in the tree
@@ -33,8 +33,12 @@
 #   build-outputs    tracked (or, outside git, present) vendor/, coverage/, .steep/, .advisory-db/, tmp/, log/ fail
 #   build-files      the DISCOVERED build-relevant file set equals the pinned list (extra nested configs fail)
 #   build-argv       Makefile/unit.mk/Dockerfile/gate commands match a pinned argv allowlist; `||`, swallowed failures fail
-#   suppression      no rubocop/steep/nocov/coverage-filter suppression after stripping strings; at most Documentation off
-#   zone-graph       every require_relative literal resolved; no reflection/ENV in pure zones; ENV in config.rb only
+#   suppression      NO suppression marker anywhere in lib/ test/ sig/ config/ Gemfile (raw text scan, no lexing: a superset of comments)
+#   closed-world     EVERY file of the unit (git-tracked + unignored, else the whole tree) is in a named class; symlinks, special files,
+#                    undecodable or binary files, and anything under vendor/ coverage/ .steep/ test/minitest/ fail
+#   sig-stubs        .rbs top-level declarations only Svc/Rack/OpenTelemetry (no `class Integer`), `untyped` counts ratcheted
+#   zone-graph       second signal next to the Ripper gate (raw lines, comments blanked): require_relative literals, no reflection/ENV in pure zones;
+#                    the PARSER rules (zones, purity allowlist, comments, test sources) live in gates/boundary.rb and run in the unit gate
 #   workflow         (only when the unit ships one) minimal permissions, SHA-pinned uses, paths filter, no swallowed failure
 #   module-json      (only with --manifest) module.json is valid JSON without duplicate keys and consistent
 set -uo pipefail
@@ -58,11 +62,11 @@ def read(rel):
 
 REQUIRED = ["Gemfile", "Gemfile.lock", ".ruby-version", ".bundle/config", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk",
             "Dockerfile", "image.lock", "production.yaml", "README.md", "config.ru", "config/puma.rb", "gates/boundary.rb",
-            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "observability/emitted-metrics.yaml", "observability/spans.yaml",
+            "gates/in-ruby.sh", "gates/image-lock.sh", "gates/live.sh", "gates/unit-check.sh", "gates/run_tests.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "observability/emitted-metrics.yaml", "observability/spans.yaml",
             "sig/svc.rbs", "test/test_helper.rb", ".gitignore", ".dockerignore"]
 for r in REQUIRED:
     if read(r) is None: fail("files", "missing %s" % r)
-TOP = {"Gemfile", "Gemfile.lock", ".ruby-version", ".bundle", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk", "Dockerfile",
+TOP = {".git", "Gemfile", "Gemfile.lock", ".ruby-version", ".bundle", ".rubocop.yml", "Steepfile", "Makefile", "unit.mk", "Dockerfile",
        "image.lock", "production.yaml", "README.md", "config.ru", "config", "gates", "observability", "sig", "test", "lib",
        ".gitignore", ".dockerignore", "scripts", "ci", "docs", "registries", "verification", "regressions", "benchmarks",
        "AGENTS.md", "CODEOWNERS", ".prod", ".github", "bin", "vendor", "coverage", ".steep", ".advisory-db", "module.json", "template", "Rakefile"}
@@ -71,40 +75,14 @@ for e in sorted(os.listdir(root)):
 
 
 # ---- helpers for the discovery rules
-def strip_ruby(src):
-    """Blank out comments and string contents (heuristic scanner, no Ruby needed); keeps line structure."""
-    out, i, n, q = [], 0, len(src), None
-    while i < n:
-        c = src[i]
-        if q:
-            if c == "\\" and i + 1 < n: out.append("  " if src[i+1] != "\n" else " \n"); i += 2; continue
-            if c == q: q = None; out.append(c)
-            else: out.append(" " if c != "\n" else "\n")
-            i += 1; continue
-        if c in "'\"": q = c; out.append(c); i += 1; continue
-        if c == "#":
-            while i < n and src[i] != "\n": out.append(" "); i += 1
-            continue
-        out.append(c); i += 1
-    return "".join(out)
-def comments_of(src):
-    res, i, n, q = [], 0, len(src), None
-    while i < n:
-        c = src[i]
-        if q:
-            if c == "\\": i += 2; continue
-            if c == q: q = None
-            i += 1; continue
-        if c in "'\"": q = c; i += 1; continue
-        if c == "#":
-            j = src.find("\n", i); j = n if j < 0 else j
-            res.append((src.count("\n", 0, i) + 1, src[i:j])); i = j; continue
-        i += 1
-    return res
+def code_lines(src):
+    """Raw lines with FULL-LINE comments blanked. No lexing of quotes, heredocs or %-literals: this is only the hermetic
+    second signal; the authoritative parser rules are gates/boundary.rb (Ripper), which runs in the unit gate."""
+    return "\n".join("" if ln.lstrip().startswith("#") else ln for ln in src.split("\n"))
 
 # ---- pinned-infrastructure: files nobody edits are pinned by sha256 (parsers are NOT the control for them)
 INFRA = [".bundle/config", ".dockerignore", ".gitignore", ".rubocop.yml", ".ruby-version", "Dockerfile", "Makefile", "Steepfile", "image.lock",
-         "unit.mk", "gates/boundary.rb", "gates/coverage.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb"]
+         "unit.mk", "config.ru", "config/puma.rb", "gates/boundary.rb", "gates/coverage.rb", "gates/coverage_floor.rb", "gates/image-lock.sh", "gates/in-ruby.sh", "gates/live.sh", "gates/run_tests.rb"]
 WORKFLOW = ".github/workflows/ruby-unit.yml"
 def sha(rel):
     try:
@@ -114,19 +92,22 @@ def sha(rel):
 PINS = {
     ".bundle/config": "85965b5630d46dde45d8aa138ba8faee97fa6d8a490e1ec7fb1c4569c62cd0cb",
     ".dockerignore": "186341b2045c5fe13a54c6263175b81fb99e936b73c9a01a3cc9359e145d51df",
-    ".github/workflows/ruby-unit.yml": "de1d720c3cc1c13b0ab77ae5db6bf6a03652f47c17388ee4419bb89061fa31b6",
+    ".github/workflows/ruby-unit.yml": "c4b76f74ac7614e9471c860b9d0a41d715c5e1e0e3d06cfdc176d65e52fe3847",
     ".gitignore": "d42f99abdd19051fce0baa7b58d9273c9fafe04ad05346529a475288d2f8476b",
     ".rubocop.yml": "d4af8e8bb7163eb50c3f75b417da48803bfe121d0b5d18c419d7e606189a1d27",
     ".ruby-version": "5e6d0de69c342ec48070e2bdd9c68fe4c7ae9d59a01d1e3d5ddbff022da32828",
     "Dockerfile": "41c915b3dd5f1f12b23ca9a97317c462be482351f5b8dc4b30da769bd684fe39",
     "Makefile": "9e35b7ca1dff2974e6339c3c426a19a445bece055e232891f1d8a4aa3be96a0f",
     "Steepfile": "c118338844281e8b8b722d4da8b07a2e16da3cc0e5603fcbfe9de79e8249554a",
-    "gates/boundary.rb": "2cafd900fdb43b0e77c4bf1b200e50054ca82593e212a6c07bc48c67bae0ce2c",
-    "gates/coverage.rb": "6de9994b16589eb851893f184431cfa925629303ee0c81f1e253dda6971f7afe",
+    "config.ru": "f4f36eed77be529866f6ad1c65f45eb9beef49dd515d3aae609f2b4b302a88d8",
+    "config/puma.rb": "4daec400d4b3793366e8afcf8b645b63fa84110113fda83e4b3fc817e21c6049",
+    "gates/boundary.rb": "dc0b4f71d1c23657b6bf4c0df20d9d7a174ead3deec577af2aba1b04ad7b7e38",
+    "gates/coverage.rb": "cf5a8049dcc694521b89bc54cd333e0d5a101d9a80664bffc28e9141a006b6ea",
+    "gates/coverage_floor.rb": "efacbf606a4b401028289eb6715cec107d72c797d2239a200fc1f84156c19fe3",
     "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
-    "gates/in-ruby.sh": "bacef5c01d2f950f9504cfe3a2c1db321c4f028b77e0c35a1da3e4b8a7ab79c9",
+    "gates/in-ruby.sh": "dea359ff40e0ce081e6d66fb6ccfdd72808b7ce4def0c4908c193f494ccdb87c",
     "gates/live.sh": "cd65d8de33a75e63ac295d7c7009a9827cffd70bfb8665b6e222924411546296",
-    "gates/run_tests.rb": "6bf6c0cdeadb758579199dffcdac7e0c523a2dac739efa47306464d75711cb42",
+    "gates/run_tests.rb": "0d63d25449143cdc4298feb3eb60ed218a7243698589928b95ba9f5d9ec5e69a",
     "image.lock": "83fca991c297e2c38b07079e03f368bdfec7148280eb92ae31f8e928a26c5d95",
     "unit.mk": "8f0a84731901cfdde10f788588b66a49a40d3f43b2ff477b7e97a1ee76abb64b",
 }
@@ -178,6 +159,68 @@ for rel in OUT:
     t = tracked(rel)
     if t is None: fail("build-outputs", "%s exists in a tree that is not a git work tree (an archive or assembled copy must not carry build outputs)" % rel)
     elif t: fail("build-outputs", "%d tracked file(s) under %s (build outputs and caches are never committed)" % (len(t), rel))
+
+# ---- closed-world: every file the build or the gates could read is in a named class; the skip list and the "a tracked file
+# here fails" list are the same list (SKIP / OUT). Symlinks, special files and undecodable or binary files FAIL, never read as empty.
+import stat, subprocess
+def universe():
+    try:
+        r = subprocess.run(["git", "-C", root, "ls-files", "-co", "--exclude-standard", "-z"], capture_output=True, timeout=20)
+        if r.returncode == 0 and subprocess.run(["git", "-C", root, "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True, timeout=5).stdout.strip() == "true":
+            return sorted(x for x in r.stdout.decode("utf-8", "replace").split("\0") if x), True
+    except (OSError, subprocess.SubprocessError): pass
+    out = []
+    for dp, dn, fn in os.walk(root):
+        keep = []
+        for x in dn:
+            if dp == root and x in (".git", "vendor", "coverage", ".steep", ".advisory-db"): continue   # build-outputs reports the top-level ones; deeper ones are walked and fail the class check
+            if os.path.islink(os.path.join(dp, x)): out.append(os.path.relpath(os.path.join(dp, x), root))
+            else: keep.append(x)
+        dn[:] = keep
+        out += [os.path.relpath(os.path.join(dp, f), root) for f in fn]
+    return sorted(out), False
+CLASSES = [re.compile(x) for x in (
+    r"(Gemfile|Gemfile\.lock|Steepfile|production\.yaml|README\.md|image\.lock|\.ruby-version|Makefile|unit\.mk|Dockerfile|\.dockerignore|\.gitignore|\.rubocop\.yml|\.bundle/config|config\.ru|config/puma\.rb|AGENTS\.md|CODEOWNERS)",
+    r"gates/[a-z_-]+\.(rb|sh)", r"\.github/(CODEOWNERS|workflows/ruby-unit\.yml)",
+    r"lib/svc\.rb|lib/svc/(core|orchestration|shell)/[a-z0-9_]+\.rb", r"sig/svc\.rbs|sig/stubs/[a-z0-9_]+\.rbs",
+    r"test/test_helper\.rb|test/(unit|contract|architecture)/test_[a-z0-9_]+\.rb|test/support/[a-z0-9_]+\.(rb|ru)",
+    r"observability/[a-z-]+\.yaml", r"(docs|registries|verification|regressions|benchmarks|\.prod|ci|scripts)/.+\.(md|yaml|yml|json|txt|csv|sh|py)")]
+files_all, in_git = universe()
+if len(files_all) < 40: fail("closed-world", "only %d files found (an empty walk proves nothing)" % len(files_all))
+seen = {}
+for rel in files_all:
+    why = None
+    full = os.path.join(root, rel)
+    parts = rel.split("/")
+    try:
+        if any(os.path.islink(os.path.join(root, *parts[:i + 1])) for i in range(len(parts))): why = "is, or sits under, a symbolic link"
+        else:
+            st = os.lstat(full)
+            if not stat.S_ISREG(st.st_mode): why = "is not a regular file"
+    except OSError:
+        continue   # listed by git but deleted in the work tree
+    if why is None and not any(c.fullmatch(rel) for c in CLASSES): why = "is in no allowed file class (a file the build or a gate could read that the check does not know)"
+    if why is None:
+        data = open(full, "rb").read()
+        if b"\0" in data: why = "holds a NUL byte (binary)"
+        else:
+            try: data.decode("utf-8")
+            except UnicodeDecodeError: why = "is not valid UTF-8"
+    if why: seen.setdefault(why, []).append(rel)
+for why, rels in seen.items():
+    fail("closed-world", "%s %s%s" % (", ".join(rels[:4]), why, " (and %d more)" % (len(rels) - 4) if len(rels) > 4 else ""))
+
+# ---- sig-stubs: signatures must not rewrite the language's own classes or widen to untyped without the ratchet noticing
+SIG_TOP = {"Svc", "Rack", "OpenTelemetry"}
+UNTYPED_MAX = {"sig/svc.rbs": 31, "sig/stubs/third_party.rbs": 7}
+for rel in [x for x in files_all if re.fullmatch(r"sig/.+\.rbs", x)]:
+    src = read(rel) or ""
+    for i, ln in enumerate(src.split("\n"), 1):
+        if not ln or ln[0] in " \t#" or ln == "end": continue
+        mt = re.fullmatch(r"(module|class) ([A-Z][A-Za-z0-9_]*)(::[A-Z][A-Za-z0-9_:]*)?( < [A-Za-z0-9_:]+)?", ln)
+        if not mt or mt.group(2) not in SIG_TOP: fail("sig-stubs", "%s:%d top-level declaration %r (only module/class under %s)" % (rel, i, ln[:40], sorted(SIG_TOP)))
+    n = len(re.findall(r"\buntyped\b", src))
+    if n > UNTYPED_MAX.get(rel, 0): fail("sig-stubs", "%s has %d `untyped` (ratchet %d): type it, or move the pin deliberately" % (rel, n, UNTYPED_MAX.get(rel, 0)))
 
 # ---- ruby-version
 rv = (read(".ruby-version") or "").strip()
@@ -291,7 +334,7 @@ if cfg.get("BUNDLE_FROZEN") != "true": fail("bundle-config", "BUNDLE_FROZEN is n
 SKIP = {"vendor", "coverage", ".steep", ".advisory-db", ".git", "node_modules"}
 n_ruby = 0
 for dp, dn, fn in os.walk(root):
-    dn[:] = [x for x in dn if x not in SKIP]
+    dn[:] = [x for x in dn if not (dp == root and x in SKIP)]
     for f in fn:
         if f.endswith(".rb") or f in ("config.ru", "Gemfile", "Steepfile", "Rakefile"):
             n_ruby += 1
@@ -369,7 +412,7 @@ for z in ("core", "orchestration", "shell"):
     zd[z] = [f for f in os.listdir(p) if f.endswith(".rb")] if os.path.isdir(p) else []
     if not zd[z]: fail("zones", "lib/svc/%s has no Ruby file" % z)
 bd = read("gates/boundary.rb") or ""
-for rule in ("Ripper.sexp", "ZONE_NAME", "ALLOWED_CONSTS", "DENIED_CALLS", "fail!('zone-require'", "fail!('zone-const'", "fail!('zone-reopen'", "fail!('dynamic-dispatch'", "fail!('core-purity'", "fail!('no-float'", "fail!('env-one-place'"):
+for rule in ("Ripper.sexp", "Ripper.lex", "ZONE_NAME", "ALLOWED_CONSTS", "DENIED_CALLS", "KERNEL_OK", "zone-define", "zone-require", "zone-const", "zone-reopen", "dynamic-dispatch", "core-purity", "test-exit-green", "suppression", "realpath"):
     if rule not in bd: fail("zones", "gates/boundary.rb no longer implements %s" % rule)
 if not os.path.isfile(os.path.join(root, "test/architecture/test_boundaries.rb")): fail("zones", "test/architecture/test_boundaries.rb is missing (the runtime proof that core loads alone)")
 
@@ -386,14 +429,16 @@ if not re.search(r"^  check 'lib'$", sf, re.M): fail("lint-config", "Steepfile d
 
 # ---- coverage-floor
 th = read("gates/coverage.rb") or ""
+fl = read("gates/coverage_floor.rb") or ""
 thelper = read("test/test_helper.rb") or ""
 if not re.search(r"^require_relative '\.\./gates/coverage'$", thelper, re.M): fail("coverage-floor", "test/test_helper.rb does not load gates/coverage.rb")
-if re.search(r"\bSimpleCov\b", strip_ruby(thelper)): fail("coverage-floor", "test_helper.rb configures SimpleCov itself (the floor lives in the pinned gates/coverage.rb)")
-mt = re.search(r"^  minimum_coverage line: (\d+), branch: (\d+)$", th, re.M)
-if not mt: fail("coverage-floor", "gates/coverage.rb has no `minimum_coverage line: N, branch: M`")
+if re.search(r"\bSimpleCov\b", thelper): fail("coverage-floor", "test_helper.rb names SimpleCov (the floor lives in the pinned gates/coverage.rb)")
+ml, mb = re.search(r"^  LINE = (\d+)$", fl, re.M), re.search(r"^  BRANCH = (\d+)$", fl, re.M)
+if not (ml and mb): fail("coverage-floor", "gates/coverage_floor.rb has no `LINE = N` and `BRANCH = M`")
 else:
-    if int(mt.group(1)) < 90: fail("coverage-floor", "line floor %s is below 90" % mt.group(1))
-    if int(mt.group(2)) < 80: fail("coverage-floor", "branch floor %s is below 80" % mt.group(2))
+    if int(ml.group(1)) < 90: fail("coverage-floor", "line floor %s is below 90" % ml.group(1))
+    if int(mb.group(1)) < 80: fail("coverage-floor", "branch floor %s is below 80" % mb.group(1))
+if not re.search(r"^  minimum_coverage line: CoverageFloor::LINE, branch: CoverageFloor::BRANCH$", th, re.M): fail("coverage-floor", "gates/coverage.rb does not enforce the floors from coverage_floor.rb")
 if not re.search(r"^\s*enable_coverage :branch\s*$", th, re.M): fail("coverage-floor", "branch coverage is not enabled")
 
 # ---- observability
@@ -428,7 +473,7 @@ for n in sorted(set(re.findall(r"`((?:SVC)_[A-Z_]+)`", readme)) - names): fail("
 
 # ---- secrets
 for dp, dn, fn in os.walk(root):
-    dn[:] = [x for x in dn if x not in SKIP]
+    dn[:] = [x for x in dn if not (dp == root and x in SKIP)]
     for f in fn:
         try: txt = open(os.path.join(dp, f), encoding="utf-8").read()
         except (OSError, UnicodeDecodeError): continue
@@ -463,7 +508,7 @@ PINNED = {"Gemfile", "Gemfile.lock", "Steepfile", ".bundle/config", "Dockerfile"
           "config/puma.rb", ".rubocop.yml"}
 found = set()
 for dp, dn, fn in os.walk(root):
-    dn[:] = [x for x in dn if x not in SKIP]
+    dn[:] = [x for x in dn if not (dp == root and x in SKIP)]
     for f in fn:
         rel = os.path.relpath(os.path.join(dp, f), root)
         if BUILD_PAT.search(rel) and not rel.startswith("scripts/"): found.add(rel)
@@ -503,20 +548,18 @@ for sh in ("gates/in-ruby.sh", "gates/live.sh", "gates/image-lock.sh"):
     for ln in txt.splitlines():
         if re.search(r"\|\|\s*(true|:)\s*$", ln.strip()) and "cleanup" not in ln and "docker rm" not in ln and "docker rmi" not in ln and "2>/dev/null" not in ln: fail("build-argv", "%s swallows a failure: %s" % (sh, ln.strip()[:50]))
 
-# ---- suppressions: comments found by a scanner that skips strings; no suppression in any spelling
-SUPP = re.compile(r"(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|simplecov\s*:\s*ignore|T\.unsafe|#\s*typed\s*:|rbs\s*:\s*skip|steep\s*:\s*ignore:start", re.I)
+# ---- suppressions: raw text, no lexing. A comment IS text, so a marker in any comment appears in the raw file; the scan is a
+# superset (it also flags a marker inside a string), which is fine for the lint, type and coverage switches below.
+SUPP = re.compile(r"(rubocop|standard)\s*:\s*(disable|todo)|steep\s*:\s*ignore|:nocov:|nocov_token|sorbet\s*:\s*(ignore|false)|type\s*:\s*ignore|simplecov\s*:\s*ignore|T\.unsafe|#\s*typed\s*:|rbs\s*:\s*skip|SimpleCov\.(skip|add_filter)|add_group", re.I)
 for dp, dn, fn in os.walk(root):
-    dn[:] = [x for x in dn if x not in SKIP]
+    dn[:] = [x for x in dn if not (dp == root and (x in SKIP or x == "gates"))]
     for f in fn:
         if not (f.endswith((".rb", ".ru", ".rbs")) or f in ("Gemfile", "Steepfile")): continue
         rel = os.path.relpath(os.path.join(dp, f), root)
-        try: src = open(os.path.join(dp, f), encoding="utf-8").read()
-        except (OSError, UnicodeDecodeError): continue
-        for ln, c in comments_of(src):
-            if SUPP.search(c): fail("suppression", "%s:%d suppresses a gate: %s" % (rel, ln, c.strip()[:50]))
-        if re.search(r"SimpleCov\.(skip|add_filter|nocov_token)|nocov_token|add_group", strip_ruby(src)) and not rel.startswith("test/test_helper"): fail("suppression", "%s changes coverage filters" % rel)
-th_stripped = strip_ruby(th) + strip_ruby(thelper)
-if re.search(r"\b(skip|add_filter|nocov_token)\b", th_stripped): fail("suppression", "test_helper.rb narrows coverage (skip/add_filter/nocov_token)")
+        src = read(rel)
+        if src is None: fail("suppression", "%s is unreadable (undecodable or special file)" % rel); continue
+        for i, ln in enumerate(src.split("\n"), 1):
+            if SUPP.search(ln): fail("suppression", "%s:%d carries a suppression marker: %s" % (rel, i, ln.strip()[:50]))
 if re.search(r"^\s*Enabled:\s*false", rc, re.M | re.I) and rc.count("Enabled: false") > 1: fail("suppression", ".rubocop.yml disables more than one cop")
 
 # ---- zone graph from every require_relative literal (second, independent parser next to Ripper)
@@ -525,8 +568,8 @@ for z in GRAPH_OK:
     zp = os.path.join(root, "lib", "svc", z)
     for f in (os.listdir(zp) if os.path.isdir(zp) else []):
         if not f.endswith(".rb"): continue
-        src = strip_ruby(read("lib/svc/%s/%s" % (z, f)) or "")
         raw = read("lib/svc/%s/%s" % (z, f)) or ""
+        src = code_lines(raw)
         for mt in re.finditer(r"\b(require_relative|require|load|autoload)\b[ (]*([^\n]*)", src):
             rawline = raw.splitlines()[src.count("\n", 0, mt.start())]
             lit = re.search(r"(?:require_relative|require|load|autoload)\b[ (]*(?::\w+,\s*)?'([^']*)'", rawline)
@@ -541,7 +584,7 @@ for z in GRAPH_OK:
             elif z != "shell": fail("zone-graph", "%s/%s: %s '%s' (only shell may load libraries)" % (z, f, mt.group(1), lit.group(1)))
         if z != "shell" and re.search(r"\b(const_get|Object\.const|send|public_send|eval|instance_eval|class_eval|ENV|__send__|binding|ObjectSpace)\b", src):
             fail("zone-graph", "%s/%s: reflection or environment access in a pure zone" % (z, f))
-env_files = [os.path.relpath(os.path.join(dp, f), root) for dp, dn, fn in os.walk(os.path.join(root, "lib")) for f in fn if f.endswith(".rb") and re.search(r"\bENV\b", strip_ruby(open(os.path.join(dp, f), encoding="utf-8").read()))]
+env_files = [os.path.relpath(os.path.join(dp, f), root) for dp, dn, fn in os.walk(os.path.join(root, "lib")) for f in fn if f.endswith(".rb") and re.search(r"\bENV\b", code_lines(open(os.path.join(dp, f), encoding="utf-8").read()))]
 if env_files != ["lib/svc/shell/config.rb"]: fail("env-one-place", "ENV is read in %s (want exactly lib/svc/shell/config.rb)" % env_files)
 
 # ---- literal FROM must equal image.lock

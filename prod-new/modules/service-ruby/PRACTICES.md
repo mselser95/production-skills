@@ -114,3 +114,41 @@ decisions are the template's, the reasons are ours.
 - `test/unit/test_shutdown_inflight.rb` starts the real Puma configuration, holds a 2 s request in flight, sends SIGTERM and
   asserts: readiness flips to 503 while the listener is still open, the in-flight request completes with its body, the process
   exits 0, and new connections are then refused.
+
+## Third and fourth review lessons: close the file set, parse with the real parser, tests cannot exit green
+- **The check does not lex Ruby.** The first versions found comments with a quote heuristic; `# rubocop:disable all` after a
+  heredoc holding an apostrophe, `%q(it's)` or `?'` hid suppressions. Now two independent layers: (1) the hermetic check scans RAW
+  TEXT for suppression markers (a comment is text, so a superset scan cannot miss one; the price is a false RED for a marker inside a
+  string, which a selftest case documents), and blanks only full-line comments for its second-signal zone rules; (2) `gates/boundary.rb`
+  parses with Ripper (stdlib, runs in the pinned image through `make check-fast`) and reads COMMENT TOKENS, so quoting cannot matter.
+  Decision for the module selftest (ps-ci, no Ruby): the parser-backed rules are exercised by `test/architecture/test_boundary_gate.rb`
+  (hostile units built in a temp dir, run through the real gate, inside `make check-fast`), not by the shell selftest.
+- **Purity of core and orchestration is an allowlist**: constants (the unit's own namespace plus named value classes; `::X` only for
+  those), receiverless calls (named Kernel helpers plus methods the zone itself defines, attr_* and Struct/Data members), a denylist
+  only for reflection names, no top-level definitions at all (every zone file is `module Svc` / `module <Zone>` and literal
+  require_relative lines), and `require_relative` resolved with realpath so a symlink cannot launder a target. Residual (documented, not
+  enforced): a dependency that monkeypatches a value class at load time, refinements loaded from a gem, `method_missing` inside an
+  allowlisted class. `test_boundaries.rb` adds the runtime proof that core loads alone.
+- **Tests cannot exit green**: test sources may not name exit, exit!, abort, at_exit, after_run, skip, prepend, class_eval, SimpleCov,
+  SystemExit, any Minitest constant but Minitest::Test, override the runner entry points, or define a class that exists elsewhere;
+  `test/minitest/` plugin files and `*_plugin.rb` are refused. And `gates/run_tests.rb` does not trust an exit code: it runs the suite
+  in a child, then fails unless the child's own summary shows runs > 0, assertions > 0, failures = errors = skips = 0 and line and
+  branch coverage at or above the floors in the pinned `gates/coverage_floor.rb`. A run that ends before reporting has no summary and fails.
+- **Closed world**: every file in the unit (git: tracked plus not-ignored; outside git: the whole tree) is pinned, parsed, or in a named
+  class (`CLASSES` in the check). Symlinks (file or directory), special files, NUL bytes, undecodable files and anything under
+  vendor/ coverage/ .steep/ at any depth fail; `config.ru` and `config/puma.rb` are pinned by content, any other file under `config/` fails.
+  Not covered by a test: a FIFO or device file (the check refuses it by `lstat`, but reading one elsewhere in the check would block rather
+  than pass, and no case plants one).
+- **Signatures**: top-level `.rbs` declarations only under Svc, Rack, OpenTelemetry (`class Integer` with an `untyped` method is refused)
+  and the number of `untyped` is ratcheted at today's count (31 in `sig/svc.rbs`, 7 in the stubs): lowering is free, raising needs a pin move.
+- **The base's check decides**: on a pull request the pinned workflow takes `gates/unit-check.sh` from the BASE ref, fails when the PR's
+  copy differs outside the pin table, and prints each moved pin as an annotation. What it cannot do: a PR that edits the workflow itself.
+  That needs repository settings (CODEOWNERS on `.github/` and `gates/`, required review); README says so and does not claim otherwise.
+  Lock files: a locked gem must come from rubygems.org with a checksum and the locked version must equal the Gemfile pin; this template
+  does not inspect a locked gem's install hooks (native extensions run at install; the install is a container with the network and no
+  secrets, and the lock's checksums fix the bytes). Residual, stated.
+- **Gem cache is a named docker volume** (mounted at the image's own `/usr/local/bundle`): a bind-mounted macOS directory failed a native
+  extension install ("Operation not permitted" on `install -m 0755 ... .so`) in 1 of 2 cold installs. The default name is keyed on the image digest, so a
+  second run needs no network (`IN_RUBY_NETWORK=none make check-fast` passes warm). `BUNDLE_FROZEN=true` is in the gate's environment
+  allowlist: the official image's `BUNDLE_APP_CONFIG` hides `.bundle/config`, so a bare `docker run ... bundle exec` is NOT frozen and
+  re-resolves a drifted lock silently; through `gates/in-ruby.sh` the same drift is a failure and the lock is left untouched.

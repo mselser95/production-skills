@@ -110,16 +110,18 @@ fresh; add .github/workflows/ci.yml 'uses: actions/checkout@v4'; expect "workflo
 fresh; add .github/workflows/ci.yml 'continue-on-error: true'; expect "workflow continue-on-error" workflow 'continue-on-error'
 fresh; add evil.rb 'x'; expect "stray top-level file" files 'unexpected top-level entry evil.rb'
 mutant "rubocop disable"         suppression   lib/svc/shell/log.rb 'module Svc' '# rubocop:disable Style/Foo
-module Svc' 'suppresses a gate'
+module Svc' 'carries a suppression marker'
 mutant "RuboCop mixed case"      suppression   lib/svc/shell/log.rb 'module Svc' '# RuboCop : Disable Style/Foo
-module Svc' 'suppresses a gate'
+module Svc' 'carries a suppression marker'
 mutant "steep ignore"            suppression   lib/svc/shell/log.rb 'module Svc' '# steep:ignore
-module Svc' 'suppresses a gate'
+module Svc' 'carries a suppression marker'
 mutant "nocov"                   suppression   lib/svc/shell/log.rb 'module Svc' '# :nocov:
-module Svc' 'suppresses a gate'
-mutant "trailing disable"        suppression   lib/svc/shell/log.rb "'debug' => 0," "'debug' => 0, # rubocop:todo Foo" 'suppresses a gate'
-mutant "coverage add_filter"     suppression   gates/coverage.rb '  cover ' "  add_filter '/lib/'
-  cover " 'narrows coverage'
+module Svc' 'carries a suppression marker'
+mutant "trailing disable"        suppression   lib/svc/shell/log.rb "'debug' => 0," "'debug' => 0, # rubocop:todo Foo" 'carries a suppression marker'
+mutant "coverage add_filter"     suppression   test/test_helper.rb "require 'minitest/autorun'" "require 'minitest/autorun'
+SimpleCov.add_filter '/lib/'" 'carries a suppression marker'
+mutant "test_helper names SimpleCov" coverage-floor test/test_helper.rb "require 'minitest/autorun'" "require 'minitest/autorun'
+puts SimpleCov" 'names SimpleCov'
 mutant "core requires shell"     zone-graph    lib/svc/core/ledger.rb "require_relative 'event'" "require_relative 'event'
 require_relative '../shell/log'" 'zone shell'
 mutant "core requires via load"  zone-graph    lib/svc/core/ledger.rb "require_relative 'event'" "require_relative 'event'
@@ -134,7 +136,9 @@ mutant "ENV in shell/log"        env-one-place lib/svc/shell/log.rb '@io = io' '
 mutant "::ENV spelling"          env-one-place lib/svc/shell/log.rb '@io = io' '@io = io; ::ENV["X"]' 'ENV is read'
 fresh; rm "$work/u/test/architecture/test_boundaries.rb"; expect "runtime boundary proof deleted" zones 'test_boundaries'
 mutant "boundary gate gutted"     zones         gates/boundary.rb 'Ripper.sexp' 'Ripper.sxp' 'implements'
-mutant "coverage floor low"      coverage-floor gates/coverage.rb 'minimum_coverage line: 95, branch: 85' 'minimum_coverage line: 10, branch: 85' 'below 90'
+mutant "coverage floor low"      coverage-floor gates/coverage_floor.rb 'LINE = 95' 'LINE = 10' 'below 90'
+mutant "branch floor low"        coverage-floor gates/coverage_floor.rb 'BRANCH = 85' 'BRANCH = 10' 'below 80'
+mutant "coverage.rb ignores the floors" coverage-floor gates/coverage.rb 'line: CoverageFloor::LINE' 'line: 1' 'does not enforce the floors'
 mutant "branch coverage off"     coverage-floor gates/coverage.rb 'enable_coverage :branch' '# enable_coverage :branch' 'branch coverage'
 mutant "steep not strict"        lint-config   Steepfile 'configure_code_diagnostics(D::Ruby.strict)' 'configure_code_diagnostics(D::Ruby.lenient)' 'not strict'
 mutant "minitest plugin gone"    lint-config   .rubocop.yml '  - rubocop-minitest' '' 'rubocop-minitest'
@@ -196,18 +200,55 @@ fresh; add Makefile '# <SERVICE>'; expect "slot token in a pinned file" pinned-i
 for d in vendor/bundle coverage .steep .advisory-db tmp; do fresh; add "$d/x.rb" 'x'; expect "build output $d present" build-outputs 'not a git work tree'; done
 # ---- typing escape hatches
 mutant "T.unsafe"                suppression lib/svc/shell/log.rb 'module Svc' '# T.unsafe(x)
-module Svc' 'suppresses a gate'
+module Svc' 'carries a suppression marker'
 mutant "typed false"             suppression lib/svc/shell/log.rb 'module Svc' '# typed: false
-module Svc' 'suppresses a gate'
+module Svc' 'carries a suppression marker'
 mutant "steep ignore start"      suppression lib/svc/shell/log.rb 'module Svc' '# steep:ignore:start
-module Svc' 'suppresses a gate'
+module Svc' 'carries a suppression marker'
 fresh; add .rubocop_todo.yml 'Style/X: {Enabled: false}'; expect ".rubocop_todo.yml baseline" build-files 'unexpected build-relevant file'
 
-# control for the bypass notes: a string that LOOKS like a suppression is not a suppression (no false positive)
+# the suppression scan is RAW TEXT (a superset of comments): quote tricks before a comment cannot hide it
+mutant "disable after a heredoc with an apostrophe" suppression lib/svc/shell/log.rb 'module Svc' "X = <<~T
+  it's
+T
+# rubocop:disable all
+module Svc" 'carries a suppression marker'
+mutant "disable after %q(it's)"  suppression lib/svc/shell/log.rb 'module Svc' "X = %q(it's)
+# rubocop:disable all
+module Svc" 'carries a suppression marker'
+mutant "disable after ?'"        suppression lib/svc/shell/log.rb 'module Svc' "X = ?'
+# rubocop:disable all
+module Svc" 'carries a suppression marker'
+mutant "nocov after a quote"     suppression lib/svc/shell/log.rb 'module Svc' "X = \"it's\" # :nocov:
+module Svc" 'carries a suppression marker'
+mutant "marker inside a string (documented superset)" suppression lib/svc/shell/log.rb '@io = io' '@io = io; _ = "# rubocop:disable X"' 'carries a suppression marker'
 
-# control for the bypass notes: a string that LOOKS like a suppression is not a suppression (no false positive)
-fresh; sub lib/svc/shell/log.rb '@io = io' '@io = io; _ = "# rubocop:disable X"'
-if out="$("$check" $MANI "$work/u" 2>&1)"; then ok "control: suppression text inside a string stays green"; else bad "string control went red: $out"; fi
+# ---- closed world: a file the build or a gate could read that the check does not know FAILS
+fresh; add config/initializers/x.rb '# frozen_string_literal: true'; expect "config/initializers file" closed-world 'config/initializers/x.rb.*no allowed file class'
+fresh; add test/minitest/zz_plugin.rb '# frozen_string_literal: true'; expect "test/minitest plugin file" closed-world 'zz_plugin.rb.*no allowed file class'
+fresh; add test/vendor/x.rb '# frozen_string_literal: true'; expect "vendor/ at depth with a file inside" closed-world 'test/vendor/x.rb.*no allowed file class'
+fresh; add test/coverage/x.rb '# frozen_string_literal: true'; expect "coverage/ at depth with a file inside" closed-world 'test/coverage/x.rb.*no allowed file class'
+fresh; add lib/svc/core/x.so 'binary'; expect "tracked native extension" closed-world 'x.so.*no allowed file class'
+fresh; add test/unit/helper_evil.rb '# frozen_string_literal: true'; expect "test file outside the test_*.rb pattern" closed-world 'helper_evil.rb.*no allowed file class'
+fresh; ln -s ../shell "$work/u/lib/svc/core/sub"; expect "core/sub -> ../shell directory symlink" closed-world 'lib/svc/core/sub.*symbolic link'
+fresh; ln -s ../shell/log.rb "$work/u/lib/svc/core/log.rb"; expect "symlinked source file" closed-world 'lib/svc/core/log.rb.*symbolic link'
+fresh; printf '\377\376 bad\n' >"$work/u/sig/stubs/bad.rbs"; expect "invalid bytes in an .rbs" closed-world 'bad.rbs.*not valid UTF-8'
+fresh; printf 'a\0b\n' >"$work/u/lib/svc/core/nul.rb"; expect "NUL byte in a source" closed-world 'nul.rb.*NUL byte'
+mutant "config/puma.rb edited"   pinned-infra  config/puma.rb "# Puma reads" "puts ENV['X']
+# Puma reads" 'config/puma.rb changed'
+mutant "config.ru edited"        pinned-infra  config.ru "require_relative 'lib/svc/shell/boot'" "require_relative 'lib/svc/shell/boot'
+puts Time.now" 'config.ru changed'
+# ---- signatures
+fresh; add sig/stubs/third_party.rbs 'class Integer
+  def +: (untyped) -> untyped
+end'; expect "stub reopens Integer with untyped" sig-stubs "top-level declaration 'class Integer'"
+mutant "untyped grows in a stub" sig-stubs sig/stubs/third_party.rbs 'def self.secure_compare: (String a, String b) -> bool' 'def self.secure_compare: (untyped a, String b) -> bool' 'ratchet 7'
+# ---- the lock: the checksum set equals the spec set both ways
+mutant "checksum of a locked gem missing" lock-checksums Gemfile.lock '  rack (3.2.9) sha256=' '  rackx (3.2.9) sha256=' 'differ'
+mutant "checksum without a spec" lock-checksums Gemfile.lock 'CHECKSUMS
+' 'CHECKSUMS
+  zzz (1.0.0) sha256=0000000000000000000000000000000000000000000000000000000000000000
+' 'differ'
 
 # ---- the SHIPPED wrapper, end to end: clean rc 0, broken rc 1 with the message; wrapper mutants must fail this probe
 probe() { # script -> 0 when the wrapper behaves (clean green rc0, broken red rc1 with FAIL)
@@ -233,5 +274,25 @@ PY
 mutate_wrapper "swallows the failure rc"  'sys.exit(1 if fails else 0)' 'sys.exit(0)'
 mutate_wrapper "ignores the directory argument" 'if [ -n "$dir" ]; then d="$dir"; elif' 'if false; then d="$dir"; elif'
 mutate_wrapper "prints ok regardless" 'print("service-ruby-check: ok" if not fails else "service-ruby-check: FAIL %d" % len(fails))' 'print("service-ruby-check: ok")'
+# ---- INSIDE a git repository, built by the real assembler (single and monorepo): the gate is green on a clean repo, red on tracked outputs
+repo="$here"; while [ "$repo" != / ] && [ ! -f "$repo/scripts/assemble.py" ]; do repo="$(dirname "$repo")"; done
+if [ -f "$repo/scripts/assemble.py" ] && command -v git >/dev/null 2>&1 && [ -f "$here/module.json" ]; then
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+  for layout in single monorepo; do
+    d="$work/git-$layout"; rm -rf "$d"
+    if [ "$layout" = single ]; then unit="$d"; sel=(--layout single --module service-ruby --slot SERVICE=billing-api --slot OWNER=acme)
+    else unit="$d/services/billing-api"; sel=(--layout monorepo --unit service-ruby:billing-api --slot OWNER=acme); fi
+    if ! python3 -I -B "$repo/scripts/assemble.py" --modules-dir "$(dirname "$here")" --dest "$d" "${sel[@]}" >"$work/asm.log" 2>&1; then bad "assemble ($layout): $(tail -2 "$work/asm.log" | tr '\n' ' ')"; continue; fi
+    git -C "$d" init -q && git -C "$d" add -A
+    if out="$("$check" "$unit" 2>&1)"; then ok "inside git ($layout, assembled as another service name): the unit's own gate is green"; else bad "inside git ($layout) gate: $(head -c 300 <<<"$out" | tr '\n' ' ')"; fi
+    mkdir -p "$unit/vendor/bundle"; echo '# frozen_string_literal: true' >"$unit/vendor/bundle/x.rb"; git -C "$d" add -f "$unit/vendor/bundle/x.rb"
+    out="$("$check" "$unit" 2>&1 || true)"
+    if grep -q '^FAIL build-outputs: .*tracked file' <<<"$out" && grep -q '^FAIL closed-world: .*vendor/bundle/x.rb' <<<"$out"; then ok "inside git ($layout): a tracked vendor/ file -> RED (build-outputs + closed-world)"; else bad "tracked vendor not caught ($layout): $(head -c 200 <<<"$out" | tr '\n' ' ')"; fi
+    git -C "$d" rm -q -f --cached "$unit/vendor/bundle/x.rb"; rm -rf "$unit/vendor"
+    ln -s ../shell "$unit/lib/svc/core/sub"; git -C "$d" add -f "$unit/lib/svc/core/sub"
+    out="$("$check" "$unit" 2>&1 || true)"
+    if grep -q '^FAIL closed-world: .*lib/svc/core/sub.*symbolic link' <<<"$out"; then ok "inside git ($layout): a tracked core/sub -> ../shell symlink -> RED"; else bad "tracked symlink not caught ($layout): $(head -c 200 <<<"$out" | tr '\n' ' ')"; fi
+  done
+else echo "skip inside-git cases (no scripts/assemble.py above the module, or not the module checkout)"; fi
 echo "service-ruby-selftest: $pass ok, $fail failed, $((SECONDS - t0))s"
 [ "$fail" -eq 0 ]
