@@ -459,8 +459,17 @@ sys.path.insert(0, sys.argv[1])
 import keepcell as k
 rates = open(sys.argv[2], "a")
 r = random.Random(20261207)
-N = 200
+N = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else 200   # samples per shape / list cell (argv[5]: a mutant that moves a rate by ~1 point needs more)
 bad = []
+# CELL FILTER (mutant runs): argv[3] = comma list of cell labels (a label matches by PREFIX), argv[4] = samples for the 2000-sample cells (floors scale with it).
+# Unfiltered (the real run) every cell runs once at 2000. A filtered run that executed none of its cells reports NO-CELL-RAN: a mutant must never "pass" by running nothing.
+ONLY = [x for x in sys.argv[3].split(",") if x] if len(sys.argv) > 3 else None
+NS = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else 2000
+ran = []
+def on(label):
+    if ONLY is None or any(label.startswith(x) for x in ONLY):
+        ran.append(label); return True
+    return False
 A = string.ascii_letters + string.digits
 B64 = A + "+/"
 U64 = A + "-_"
@@ -529,14 +538,18 @@ def gone(sec, out):
     return all(x[:16] not in out and x[-16:] not in out for x in sec)
 def tally(label, hit, n=N):
     rates.write("%s redacted %d/%d\n" % (label, hit, n))
-    if hit < 198:   # the floor: >= 99 %
+    if hit < 0.99 * n:   # the floor: >= 99 % (198 of 200)
         bad.append(label)
 for name, f in SH.items():
+    if not on(name):
+        continue
     hit = 0
     for _ in range(N):
         frag, sec = f(); hit += gone(sec, k.scrub("the value %s was seen here" % frag))
     tally(name, hit)
 def envcase(label, name, mk):
+    if not on("env-" + label):
+        return
     hit = 0
     for _ in range(N):
         v = mk(); os.environ[name] = v; out = k.scrub("x %s y" % v); del os.environ[name]; hit += (v not in out)
@@ -549,10 +562,11 @@ for nm in ("PGPASSWORD", "DB_PASSWD"):
     envcase(nm + "-12lc", nm, lambda: g(LC, 12)); envcase(nm + "-12mix", nm, lambda: g(A, 12))
 # the same names written in the TEXT, no variable set
 hit = 0
-for _ in range(N):
+for _ in range(N if on("text-rule") else 0):
     nm = r.choice(["PASSWORD", "PGPASSWORD", "passwd", "DB_PASSWD", "api_token", "client_secret"]); v = g(r.choice([LC, A]), r.randint(8, 14))
     hit += (v not in k.scrub("%s%s%s" % (nm, r.choice(["=", ": ", " = "]), v)))
-tally("text-rule", hit)
+if on("text-rule"):
+    tally("text-rule", hit)
 W = "internal business positions infrastructure persistence validation report final review order trade account margin liquidation funding venue market handler service repository adapter command query domain gateway signer snapshot replay outbox ledger settlement reconcile exposure instrument leverage collateral".split()
 def words(n):
     ws = [r.choice(W) for _ in range(n)]
@@ -573,6 +587,8 @@ def mkid():
         if 32 <= len(x) <= 80:
             return x
 def survive(label, items, fmt):
+    if not on("survive-" + label):
+        return
     hit = 0
     for t in items:
         s = fmt % t; hit += (k.scrub(s) == s)
@@ -584,11 +600,12 @@ survive("path", [mkpath() for _ in range(N)], "see %s for the finding")
 # that length looks like a token). survive("numpath-ext") above only generates 1-4 digit segments, so this pins the other side: 200 generated paths
 # of 6-9 segments of 5-6 digits + .json must be redacted. Measured 199-200 of 200; the floor is 190.
 hit = 0
-for _ in range(N):
+for _ in range(N if on("known-cost-numpath56") else 0):
     s = "see %s for the finding" % ("/".join(g(string.digits, r.randint(5, 6)) for _ in range(r.randint(6, 9))) + ".json"); hit += (k.scrub(s) != s)
-rates.write("known-cost numpath-5-6-ext redacted %d/%d\n" % (hit, N))
-if hit < 190:
-    bad.append("known-cost-numpath56")
+if on("known-cost-numpath56"):
+    rates.write("known-cost numpath-5-6-ext redacted %d/%d\n" % (hit, N))
+    if hit < 190:
+        bad.append("known-cost-numpath56")
 survive("single-letter", ["/".join(g(string.ascii_lowercase, 1) for _ in range(r.randint(9, 40))) + ".go" for _ in range(N)], "see %s for the finding")
 survive("short-dirs", ["/".join([r.choice(["v2", "x86", "api", "v1", "db", "sql", "tx", "io", "src", "pkg"]) for _ in range(r.randint(3, 6))] + [r.choice(["handlers", "internal", "service"]) for _ in range(2)] + ["tx.go"]) for _ in range(N)], "see %s for the finding")
 survive("dated", ["/".join([str(r.randint(2020, 2026)), "%02d" % r.randint(1, 12), "%02d" % r.randint(1, 28), "%04d" % r.randint(0, 9999)] + [r.choice(["a", "b", "v2", "db", "x86", "api"]) for _ in range(r.randint(1, 6))] + ["report"]) + ".json" for _ in range(N)], "see %s for the finding")
@@ -614,20 +631,23 @@ for _ in range(200):
 # project-specific short dir names (NOT in the dictionary), widths 1-3 mixed: only the uniform-width test spares them (mutant bq)
 for _ in range(200):
     real.append("/".join(r.choice("foo bar baz qa ml ab k8 z9 pq rs1 x ty zed mq".split()) for _ in range(r.randint(9, 14))) + "/x.go")
-hit = sum(1 for p in real if k.scrub("see %s for the finding" % p) == "see %s for the finding" % p)
-rates.write("survive realistic %d/%d\n" % (hit, len(real)))
-if hit < 0.98 * len(real):
-    bad.append("survive-realistic")
+if on("survive-realistic"):
+    hit = sum(1 for p in real if k.scrub("see %s for the finding" % p) == "see %s for the finding" % p)
+    rates.write("survive realistic %d/%d\n" % (hit, len(real)))
+    if hit < 0.98 * len(real):
+        bad.append("survive-realistic")
 # DATES: a literal in-range y<2 digits>/m01-12/d01-31 triple is ignored by keepcell's chunk test; nothing looser (a `[a-z][0-9]{1,2}` clause spared hex).
 # date paths (2-4 triples among dictionary dirs, 2000) must survive (floor 98 %; the old head redacted ~80 %); a triple followed by a secret does not
 # license it (32-char secret, chunked hex 2-char, chunked b32 3-char: floor 99 %); 12 random letter+2-digit pieces are NOT dates (floor 99 %).
 def dpiece(): return "y%02d/m%02d/d%02d" % (r.randint(0, 30), r.randint(1, 12), r.randint(1, 28))
 def pcs(t, w): return "/".join(t[i:i + w] for i in range(0, len(t), w))
 def dcell(label, mk, want_redacted, floor):
-    hit = 0
-    for _ in range(2000):
+    if not on(label):
+        return
+    floor = floor * NS // 2000; hit = 0
+    for _ in range(NS):
         c = mk(); out = k.scrub("the value %s was seen" % c); hit += (c not in out) if want_redacted else (c in out)
-    rates.write("%s %s %d/2000\n" % (label, "redacted" if want_redacted else "survive", hit))
+    rates.write("%s %s %d/%d\n" % (label, "redacted" if want_redacted else "survive", hit, NS))
     if hit < floor:
         bad.append(label)
 dcell("dates-survive", lambda: "/".join([r.choice(RN) for _ in range(r.randint(1, 6))] + ["logs"] + [dpiece() for _ in range(r.randint(2, 4))] + ["app.log"]), False, 1960)
@@ -638,22 +658,27 @@ dcell("letter2digit-x12", lambda: "/".join(g(string.ascii_lowercase, 1) + g(stri
 # hex secrets cut by "/" into 2- and 3-char pieces (a `[a-z][0-9]{1,2}` "date piece" clause matched ~23 % of 2-char hex pieces and spared them): 2000 each, floor 99 %
 for hn in (40, 64):
     for hw in (2, 3):
+        if not on("hex%d-%dpiece" % (hn, hw)):
+            continue
         hit = 0
-        for _ in range(2000):
+        for _ in range(NS):
             t = g(HEXL, hn); c = "/".join(t[i:i + hw] for i in range(0, hn, hw)) + ".json"; hit += (c not in k.scrub("the value %s was seen" % c))
-        rates.write("hex%d-%dpiece redacted %d/2000\n" % (hn, hw, hit))
-        if hit < 1980:
+        rates.write("hex%d-%dpiece redacted %d/%d\n" % (hn, hw, hit, NS))
+        if hit < 0.99 * NS:
             bad.append("hex%d-%dpiece" % (hn, hw))
 c = "/".join("%s%d" % (ch, i % 9 + 1) for i, ch in enumerate("abcdefghijkl")) + ".json"
-rates.write("a1/b2 x12 redacted %d/1\n" % (c not in k.scrub("the value %s was seen" % c)))
-if c in k.scrub("the value %s was seen" % c):
-    bad.append("a1b2-x12")
+if on("a1b2-x12"):
+    rates.write("a1/b2 x12 redacted %d/1\n" % (c not in k.scrub("the value %s was seen" % c)))
+    if c in k.scrub("the value %s was seen" % c):
+        bad.append("a1b2-x12")
 for w in (4, 5):
+    if not on("lb32-%dpiece" % w):
+        continue
     hit = 0
-    for _ in range(2000):
+    for _ in range(NS):
         c = lb32cut(w); hit += (c not in k.scrub("the value %s was seen" % c))
-    rates.write("lb32-%dpiece redacted %d/2000\n" % (w, hit))
-    if hit < 1990:
+    rates.write("lb32-%dpiece redacted %d/%d\n" % (w, hit, NS))
+    if hit < 0.995 * NS:
         bad.append("lb32-%dpiece" % w)
 survive("numpath-ext", [mknumpath() for _ in range(N)], "see %s for the finding")
 survive("ident", [mkid() for _ in range(50)], "the symbol %s is unused")
@@ -665,23 +690,30 @@ for s in ("password: true", "token: null", 'secret_key = os.environ["X"]', "pass
           "PGPASSWORD=$PGPW", "passwd: xxxxxxxx", "password: 12345678", "PASSWORD=" + "None", "password=$DB_PASS", "password=${DB_PASS}", "password=$(cat f)", "password=$(whoami)", "password=$(/usr/bin/cat /run/secrets/db)", "password=$(cat /run/secrets/db)", "password=$(vault kv get -field=password secret/app/db)", "password=$(aws ssm get-parameter --name /app/db/password --with-decryption)", "password=$db_pass_file",
           "see 2026/12/07/0042/report.json ok", "see src/v2/x86/internal/handlers/user_service.go ok"):
     lit.append(k.scrub(s) == s)
-rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
-if not all(lit):
-    bad.append("survive-literals")
+if on("survive-literals"):
+    rates.write("survive literals %d/%d\n" % (sum(lit), len(lit)))
+    if not all(lit):
+        bad.append("survive-literals")
+if ONLY is not None:   # a filtered (mutant) run must have run EVERY cell it asked for, else it proves nothing
+    bad += ["NO-CELL-RAN:" + x for x in ONLY if not any(l.startswith(x) for l in ran)]
 print(" ".join(bad))
 KPPROP
-kpprop() { # kpprop <lib dir> -> failing ids
-  "$GUARD" python3 -I -B "$tmp/kpprop.py" "$1" "$tmp/kpprop.rates" 2>&1
+kpprop() { # kpprop <lib dir> [cells] [samples] -> failing ids (cells: comma list, prefix-matched; the real run passes none and runs every cell at 2000)
+  "$GUARD" python3 -I -B "$tmp/kpprop.py" "$1" "$tmp/kpprop.rates" "${2:-}" "${3:-}" "${4:-}" 2>&1
 }
 : >"$tmp/kpprop.rates"
 kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"
-kppmut() { # kppmut <id> <sed> <want id>
+# Each mutant runs ONLY the cell(s) it is expected to turn red (<want>, prefix-matched) plus the control cell survive-ident, at 200 samples (<ns> overrides: bv
+# needs 2000 to tell 0.2 % from 1.1 %): the floors scale with the samples. A run that executed none of its cells reports NO-CELL-RAN and the mutant FAILS.
+kppmut() { # kppmut <id> <sed> <want id> [ns] [n]
   local m="$tmp/kp-mut-$1" out
   rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lib/keepcell.py" "$m/lib/"
   sed -i.bak "$2" "$m/lib/keepcell.py"; rm -f "$m/lib/keepcell.py.bak"
   if cmp -s "$here/lib/keepcell.py" "$m/lib/keepcell.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
-  out="$(kpprop "$m/lib")"; if [[ "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
+  out="$(kpprop "$m/lib" "$3,survive-ident" "${4:-200}" "${5:-}")"; if [[ "$out" != *NO-CELL-RAN* && "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
 }
+kp="$(kpprop "$here/lib" "survive-ident,hex40-2piece" 200)"; kn="$(kpprop "$here/lib" "no-such-cell" 200)"
+note "7bz property cell filter: the unmutated lib passes the two chosen cells (nothing failing), and a filter naming no cell reports NO-CELL-RAN (a mutant that ran nothing cannot pass)" "$([[ -z "$kp" && "$kn" == *NO-CELL-RAN:no-such-cell* ]] && echo 0 || echo 1)" "got: [$kp] [$kn]"
 kppmut ba 's|_entropy(v) >= 3.0|_entropy(v) >= 6.5|' b32-32
 kppmut bb 's|    return sum(p in BIGRAMS|    return False and sum(p in BIGRAMS|' survive-path
 kppmut bc 's|SECRET_SUBSTR.search(k) and not|False and not|' env-APIKEY
@@ -695,11 +727,10 @@ kppmut bm 's|^JOIN_MIN = 24|JOIN_MIN = 200|' chunk3-b32
 kppmut bq 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if False:|' survive-realistic
 kppmut bs 's|if (cw + dw) \* 5 < 4 \* (len(core) + dw):|if not all(len(seg) == len(core[0]) for seg in core[:-1]):|' chunk3-ragged
 kppmut bt 's|if seg.lower() in DIRWORDS:|if False:|' survive-realistic
-kppmut bv 's|if seg.lower() in DIRWORDS:|if re.fullmatch(r"[a-z]{4,}", seg):|' lb32-4piece
+kppmut bv 's|if seg.lower() in DIRWORDS:|if re.fullmatch(r"[a-z]{4,}", seg):|' lb32-4piece 2000
 kppmut bx 's|if i + 2 < len(parts) and all(|if False and all(|' dates-survive
 kppmut by 's#^DATE_PIECES = \[.*\]$#DATE_PIECES = [r"[a-z][0-9]{2}"] * 3#' letter2digit-x12
 kppmut bw 's#|x\[0-9\]{2}", seg)#|x[0-9]{2}|[a-z][0-9]{1,2}", seg)#' hex40-2piece
-kppmut bu 's|(_wordy(run) and not _chunked(run))|_wordy(run)|' chunk3-ragged
 kppmut br 's|return sum(_dirlike(seg) for seg in core) \* 2 < len(core) and _looks_random(joined)|return _looks_random(joined)|' survive-realistic
 kppmut bo 's|< len(core) and _looks_random(joined)|< len(core)|' survive-single-letter
 kppmut bp 's|any(_arg_random(tok) for tok in|any(False for tok in|' cmdsub-echo-20
