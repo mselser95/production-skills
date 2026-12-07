@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154  # tmp, here, mods_dir, ok, bad, skipped are set by au_init in the sourcing suite
+# lib/assembled-unit.sh -- shared library of the assembled-unit suites (scripts/tests/assembled-unit-*-selftest.sh). SOURCED, never run.
+# One module table (RUN / SKIP), the registration check (a unit module that ships check-fast and is in neither list fails), the
+# per-module check-fast cases (layouts monorepo and single: assemble ONCE per layout, copy per mutation) and the per-module
+# `make verify` cases (layout monorepo only, docker shim). A thin suite file picks its modules and calls au_* functions.
+# Every module-selftest run whose result is asserted keeps its FULL output: on a failure the last 40 lines are printed.
+# derived-from: scripts/assemble.py (module.json at a module root is always excluded; repo.yaml is generated in layout monorepo) -- candidate, pinning: false, ttl: 2027-06-30
+
+au_init() {
+  umask 022
+  here="$(cd "$(dirname "${BASH_SOURCE[1]}")/../.." && pwd)"
+  mods_dir="$here/prod-new/modules"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/assembled-unit.XXXXXX")" || exit 2
+  trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+  ok=0; bad=0; skipped=0
+}
+pass() { echo "ok   $1"; }
+fail() { echo "FAIL $1${2:+ -- $2}"; }
+green() { if [ "$3" -eq 0 ] && grep -Eq -- "$4" "$2"; then pass "$1"; else fail "$1" "rc=$3 $(tail -n 2 "$2" | tr '\n' ' ')"; fi; }
+red() { if [ "$3" -ne 0 ] && grep -Eq -- "$5" "$2" && ! grep -Eq -- "$4" "$2"; then pass "$1"; else fail "$1" "rc=$3 want /$5/, got $(tail -n 2 "$2" | tr '\n' ' ')"; fi; }
+subst() { python3 -I - "$1" "$2" "$3" <<'PY'
+import sys
+p, a, b = sys.argv[1:4]; s = open(p).read()
+sys.exit(1) if s.count(a) != 1 else open(p, "w").write(s.replace(a, b))
+PY
+}
+
+# module|unit|check|module selftest|green line|file to delete|manifest-on flip (old|new)|unit breakage (old|new)|root-arg style|unit kind|unit language
+RUN=(
+ "db-sqlite|sqlite|sqlite-check.sh|sqlite-selftest.sh|^FAIL 0\$|pragmas.sql|ONLY=\"\"; MANIFEST=\"\"|ONLY=\"\"; MANIFEST=1|\"language\":\"sqlite\"|\"language\":\"zz\"|flag|database|sqlite|1"
+ "db-mongo|mongo|mongo-check.sh|mongo-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=\"\"|MANIFEST=1|\"language\": \"mongodb\"|\"language\": \"zz\"|flag|database|mongodb|1"
+ "broker-nats|nats|nats-check.sh|nats-selftest.sh|^nats-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=1; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|nats|1"
+ "cache-redis|redis|cache-check.sh|cache-selftest.sh|^cache-check: OK\$|README.md|MANIFEST=\"\"; DIR=\"\"|MANIFEST=1; DIR=\"\"|\"language\": \"redis\"|\"language\": \"zz\"|pos|cache|redis|1"
+ "db-mysql|mysql|mysql-check.sh|mysql-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"mysql\"|\"language\": \"zz\"|flag|database|mysql|0"
+ "broker-sqs|sqs|sqs-check.sh|-|^sqs-check: 0 FAIL\$|image.lock||||||||"
+)
+SKIP=(
+ "broker-kafka|its check-fast runs a pinned container (Docker)"
+ "cache-memcached|its check-fast runs a pinned container (Docker)"
+)
+
+au_registration() {
+# discovery: a unit module (database/cache/broker/infra) whose shipped Makefile has a check-fast target
+found=()
+for d in "$mods_dir"/*/; do
+  m=$(basename "$d")
+  grep -Eq '"unit_kind": *"(database|cache|broker|infra)"' "$d/module.json" 2>/dev/null || continue
+  grep -lE '^check-fast:' "$d"*/Makefile >/dev/null 2>&1 || continue
+  found+=("$m")
+done
+declared=" "; for r in "${RUN[@]}" "${SKIP[@]}"; do declared="$declared${r%%|*} "; done
+for m in "${found[@]}"; do case "$declared" in *" $m "*) ;; *) fail "discovery: $m ships check-fast and is in neither RUN nor SKIP" ;; esac; done
+for r in "${RUN[@]}"; do m=${r%%|*}; case " ${found[*]} " in *" $m "*) ;; *) fail "discovery: RUN lists $m but it is not a discovered check-fast module" ;; esac; done
+for r in "${SKIP[@]}"; do m=${r%%|*}; case " ${found[*]} " in *" $m "*) echo "skip $m: ${r#*|}" ;; esac; done
+  pass "discovery: ${#found[@]} check-fast modules, every one declared"
+}
+au_vrow() { local r; for r in "${ROWS[@]}"; do [ "${r%%|*}" = "$1" ] && { echo "$r"; return; }; done; }
+au_tally() { cat "$1"; ok=$((ok + $(grep -c '^ok   ' "$1"))); bad=$((bad + $(grep -c '^FAIL ' "$1"))); skipped=$((skipped + $(grep -c '^skip ' "$1"))); }
+au_row() { local r; for r in "${RUN[@]}"; do [ "${r%%|*}" = "$1" ] && { echo "$r"; return; }; done; }
+au_check_body() {
+  local row=$1 o
+  IFS='|' read -r m u chk st gl victim flipold flipnew brkold brknew style kind lang tol <<<"$row"
+  mod="$mods_dir/$m"; o="$tmp/o-$m"
+  [ -f "$mod/scripts/$chk" ] || { fail "$m: module present" "$mod"; return; }
+  runchk() { local root=$1; shift; if [ "$style" = flag ]; then bash "$root/scripts/$chk" "$@" --root "$root"; else bash "$root/scripts/$chk" "$@" "$root"; fi; }
+
+  for layout in monorepo single; do
+    asm="$tmp/$m-$layout"
+    if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo); else extra=(--module "$m"); fi
+    if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout "$layout" "${extra[@]}" >"$o.asm" 2>&1; then
+      fail "$m/$layout: assemble" "$(tail -n 1 "$o.asm")"; return; fi
+    [ ! -e "$asm/module.json" ] && [ ! -e "$asm/$u/module.json" ] || { fail "$m/$layout: premise: module.json is not placed"; return; }
+    make -C "$asm/$u" check-fast >"$o" 2>&1; green "$m/$layout: assembled unit make check-fast is green" "$o" $? "$gl"
+    if [ -n "$flipold" ]; then
+      cp -R "$asm" "$tmp/a-$m-$layout"
+      if subst "$tmp/a-$m-$layout/scripts/$chk" "$flipold" "$flipnew"; then
+        make -C "$tmp/a-$m-$layout/$u" check-fast >"$o" 2>&1; red "$m/$layout: (a) manifest rule on by default -> RED naming module.json" "$o" $? "$gl" 'module\.json'
+      else fail "$m/$layout: (a) mutation applied"; fi
+    fi
+    cp -R "$asm" "$tmp/b-$m-$layout"
+    if [ -f "$tmp/b-$m-$layout/$u/$victim" ] && rm "$tmp/b-$m-$layout/$u/$victim"; then
+      make -C "$tmp/b-$m-$layout/$u" check-fast >"$o" 2>&1; red "$m/$layout: (b) placed file $victim deleted -> RED" "$o" $? "$gl" 'FAIL|RED'
+    else fail "$m/$layout: (b) mutation applied"; fi
+  done
+
+  [ -n "$flipold" ] || return 0
+  # repo.yaml unit entry (monorepo layout): tolerant of block style and key order, strict about values
+  ry() { # name, want (green|red), python body editing `t` (the file text)
+    local c="$tmp/y-$m-$1"; rm -rf "$c"; cp -R "$tmp/$m-monorepo" "$c"
+    python3 -I - "$c/repo.yaml" "$u" "$kind" "$lang" "$3" <<'PY' || { fail "$m: repo.yaml case $1 applied"; return; }
+import re, sys
+p, u, kind, lang, mode = sys.argv[1:6]; t = open(p).read()
+flow = '  - { id: "%s", kind: "%s", language: "%s", path: "%s" }' % (u, kind, lang, u)
+assert flow in t
+new = {"block": '  - id: "%s"\n    kind: "%s"\n    language: "%s"\n    path: "%s"' % (u, kind, lang, u),
+       "reorder": '  - { path: "%s", language: "%s", kind: "%s", id: "%s" }' % (u, lang, kind, u),
+       "badlang": flow.replace('language: "%s"' % lang, 'language: "zz"'),
+       "badpath": flow.replace('path: "%s"' % u, 'path: "zz"'),
+       "badkind": flow.replace('kind: "%s"' % kind, 'kind: "zz"')}[mode]
+open(p, "w").write(t.replace(flow, new))
+PY
+    make -C "$c/$u" check-fast >"$o" 2>&1; local rc=$?
+    if [ "$2" = green ]; then green "$m: repo.yaml $3 accepted" "$o" $rc "$gl"; else red "$m: repo.yaml $3 refused" "$o" $rc "$gl" 'repo\.yaml|REPO-YAML|repo-yaml'; fi
+  }
+  [ "$tol" = 1 ] && { ry 1 green block; ry 2 green reorder; }; ry 3 red badlang; ry 4 red badpath
+
+  # module tree
+  cp -R "$mod" "$tmp/t-$m"; runchk "$tmp/t-$m" --manifest >"$o" 2>&1; green "$m: module tree --manifest is green" "$o" $? "$gl"
+  cp -R "$mod" "$tmp/d-$m"
+  if rm "$tmp/d-$m/module.json"; then
+    runchk "$tmp/d-$m" --manifest >"$o" 2>&1; red "$m: --manifest without module.json -> RED naming it" "$o" $? "$gl" 'module\.json'
+    runchk "$tmp/d-$m" >"$o" 2>&1; green "$m: no flag, no module.json -> the manifest rule is not evaluated" "$o" $? "$gl"
+    grep -q 'module\.json' "$o" && fail "$m: no flag prints nothing about module.json"
+  else fail "$m: module.json deletion applied"; fi
+  cp -R "$mod" "$tmp/j-$m"
+  if subst "$tmp/j-$m/module.json" "$brkold" "$brknew"; then
+    runchk "$tmp/j-$m" --manifest >"$o" 2>&1; red "$m: --manifest with a broken unit declaration -> RED" "$o" $? "$gl" 'module\.json|MODULE-JSON'
+  else fail "$m: broken unit declaration applied"; fi
+
+  # the module selftest keeps its manifest cases in the module tree: announced on its first lines (read with head, which ends the
+  # selftest early: the full run is assembled-unit-verify-selftest.sh), and its source passes the flag on a non-comment line
+  probe() { SELFTEST_ANNOUNCE_ONLY=1 timeout -s KILL 8 bash "$1/scripts/tests/$st" >"$o.probe" 2>&1; grep -qx 'manifest cases: run' "$o.probe"; }
+  probe "$tmp/t-$m" && pass "$m: the module tree selftest announces 'manifest cases: run'" || fail "$m: the module tree selftest announces 'manifest cases: run'"
+  probe "$tmp/d-$m" && fail "$m: mutation: the same assertion on a copy without module.json goes RED" || pass "$m: mutation: the same assertion on a copy without module.json goes RED"
+  code=$(grep -v '^[[:space:]]*#' "$mod/scripts/tests/$st")
+  grep -Eq '(MANI=--manifest|MF=\(--manifest\))' <<<"$code" && grep -Eq '(CHECK|check)" .*\$\{(MANI|MF)' <<<"$code" \
+    && pass "$m: the module selftest passes --manifest on a non-comment invocation" || fail "$m: the module selftest passes --manifest on a non-comment invocation" "$st"
+}
+
+au_shim() {
+mkdir -p "$tmp/shim"
+printf '#!/bin/sh\necho "$*" >> "$DOCKER_SHIM_LOG"\nexit 0\n' > "$tmp/shim/docker"; chmod +x "$tmp/shim/docker"
+}
+count() { grep -oE '[0-9]+ ok' "$1" | tail -n 1 | grep -oE '[0-9]+'; }
+# guard TREE_OUT ASM_OUT: the tree announces the manifest cases and runs strictly more cases than the assembled repo
+# (broker-nats has no case that reads module.json beyond the --manifest rule itself, so its count is the same either way: marker only)
+guard() { grep -qx 'manifest cases: run' "$1" && grep -qx 'manifest cases: skipped (no module.json: assembled repository)' "$2" \
+  && { [ "$3" = 0 ] || [ "$(count "$1")" -gt "$(count "$2")" ]; }; }
+
+# module|unit|module selftest|lock (relative to the unit)|verify under the shim (1)|verify runs the module selftest (1)|counts differ (1)
+ROWS=(
+ "db-sqlite|sqlite|sqlite-selftest.sh|image.lock|1|1|1"
+ "db-mongo|mongo|mongo-selftest.sh|observability/image.lock|1|1|1"
+ "broker-nats|nats|nats-selftest.sh||0|0|0"
+ "cache-redis|redis|cache-selftest.sh|observability/image.lock|1|0|1"
+ "db-mysql|mysql|mysql-selftest.sh|observability/image.lock|1|1|1"
+)
+au_verify_body() {
+  local row=$1
+  IFS='|' read -r m u st lock verify stinv cnt <<<"$row"
+  mod="$mods_dir/$m"; asm="$tmp/v-$m"
+  if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout monorepo --module monorepo-root --module "$m" --slot REPO=demo-repo >"$tmp/$m.asmout" 2>&1; then
+    fail "$m: assemble" "$(tail -n 1 "$tmp/$m.asmout")"; return; fi
+  cp -R "$mod" "$tmp/vt-$m"
+  # tree run and assembled run in parallel (they are independent)
+  ( bash "$tmp/vt-$m/scripts/tests/$st" >"$tmp/$m.tree" 2>&1; echo $? >"$tmp/$m.tree.rc" ) &
+  : >"$tmp/$m.dlog"
+  if [ "$verify" = 1 ]; then
+    ( PATH="$tmp/shim:$PATH" DOCKER_SHIM_LOG="$tmp/$m.dlog" make -C "$asm/$u" verify >"$tmp/$m.vout" 2>&1; echo $? >"$tmp/$m.vout.rc" ) &
+  fi
+  if [ "$stinv" = 1 ]; then cp "$tmp/$m.vout" "$tmp/$m.asm" 2>/dev/null; else
+    ( bash "$asm/scripts/tests/$st" >"$tmp/$m.asm" 2>&1; echo $? >"$tmp/$m.asm.rc" ) &
+  fi
+  wait
+  if [ "$stinv" = 1 ]; then cp "$tmp/$m.vout" "$tmp/$m.asm"; cp "$tmp/$m.vout.rc" "$tmp/$m.asm.rc"; fi
+  if [ "$verify" = 1 ]; then [ "$(cat "$tmp/$m.vout.rc")" = 0 ] && pass "$m: assembled make verify (docker shim) exits 0" || fail "$m: assembled make verify (docker shim) exits 0" "$(tail -n 3 "$tmp/$m.vout" | tr '\n' ' ')"; fi
+  [ "$(cat "$tmp/$m.tree.rc")" = 0 ] && pass "$m: module tree selftest passes" || fail "$m: module tree selftest passes" "$(tail -n 2 "$tmp/$m.tree" | tr '\n' ' ')"
+  [ "$(cat "$tmp/$m.asm.rc")" = 0 ] && pass "$m: the module selftest passes in the assembled repo" || fail "$m: the module selftest passes in the assembled repo" "$(tail -n 3 "$tmp/$m.asm" | tr '\n' ' ')"
+  guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree runs the manifest cases ($(count "$tmp/$m.tree")) and the assembled repo skips them ($(count "$tmp/$m.asm"))" \
+    || fail "$m: manifest-case guard" "tree=$(count "$tmp/$m.tree") asm=$(count "$tmp/$m.asm")"
+  # mutation: a tree copy that lost module.json must trip the guard
+  cp -R "$mod" "$tmp/vd-$m"; rm "$tmp/vd-$m/module.json"
+  bash "$tmp/vd-$m/scripts/tests/$st" >"$tmp/$m.lost" 2>&1
+  guard "$tmp/$m.lost" "$tmp/$m.asm" "$cnt" && fail "$m: mutation: a module tree without module.json trips the guard" || pass "$m: mutation: a module tree without module.json trips the guard"
+  if [ "$verify" = 1 ]; then
+    exp=$(python3 -I - "$asm/$u/$lock" <<'PY'
+import sys
+d = {}
+for l in open(sys.argv[1]):
+    if " = " in l and not l.lstrip().startswith("#"):
+        k, v = l.split(" = ", 1); d[k.strip()] = v.strip()
+print("%s:%s@%s" % (d.get("prometheus.image", "quay.io/prometheus/prometheus"), d["prometheus.tag"], d["prometheus.digest"]))
+PY
+)
+    n=$(grep -c "promtool" "$tmp/$m.dlog"); c=$(grep -c "check rules" "$tmp/$m.dlog"); t=$(grep -c "test rules" "$tmp/$m.dlog"); e=$(grep -c -F -- "$exp" "$tmp/$m.dlog")
+    [ "$n" -ge 2 ] && [ "$c" -ge 1 ] && [ "$t" -ge 1 ] && [ "$e" = "$n" ] && pass "$m: verify called docker $n times, promtool check+test rules, every call on $exp" \
+      || fail "$m: docker calls" "promtool=$n check=$c test=$t onimage=$e want $exp"
+  fi
+}
+
+# au_run_parallel FUNC ROW...: one background job per row, outputs concatenated in order, ok/bad tallied from the lines
+au_run_parallel() {
+  local fn=$1 row m; shift
+  for row in "$@"; do m=${row%%|*}; "$fn" "$row" >"$tmp/res-$fn-$m" 2>&1 & done
+  wait
+  for row in "$@"; do m=${row%%|*}; cat "$tmp/res-$fn-$m"; ok=$((ok + $(grep -c '^ok   ' "$tmp/res-$fn-$m"))); bad=$((bad + $(grep -c '^FAIL ' "$tmp/res-$fn-$m"))); done
+}
+au_finish() {
+  echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"
+  [ $((ok + bad)) -gt 0 ] || exit 2
+  [ "$bad" -eq 0 ]
+}

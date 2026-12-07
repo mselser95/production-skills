@@ -160,7 +160,18 @@ with tempfile.TemporaryDirectory() as td:
             h.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT")
             h.execute("BEGIN IMMEDIATE")           # we hold the write lock: both migrators read the (empty) ledger, then queue behind us
             ps = [subprocess.Popen([sys.executable, "-I", "-B", M + "/bootstrap/migrate.py", db, "--dir", mdir, "--pragmas", M + "/pragmas.sql"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
-            time.sleep(0.15); h.execute("COMMIT")
+            # Both migrators must be queued behind our lock BEFORE we commit, or the race this case provokes never happens (a fixed
+            # sleep(0.15) was not enough on a loaded host: the interpreters had not started and the unlocked-ledger mutant stayed green).
+            # Wait, bounded, until each has the database open (/proc), then a short settle; without /proc, a long fixed wait.
+            def has_db(p):
+                try: return any(os.path.realpath("/proc/%d/fd/%s" % (p.pid, f)) == os.path.realpath(db) for f in os.listdir("/proc/%d/fd" % p.pid))
+                except OSError: return False
+            if os.path.isdir("/proc/self/fd"):
+                t_end = time.time() + 30
+                while time.time() < t_end and not all(has_db(p) for p in ps): time.sleep(0.01)
+                time.sleep(0.3)
+            else: time.sleep(3)
+            h.execute("COMMIT")
             outs = [p.communicate() for p in ps]
             applied = sum(o[0].count("applied ") for o in outs)
             case("two-migrators-both-exit-0", all(p.returncode == 0 for p in ps), str([o[1][-120:] for o in outs]))

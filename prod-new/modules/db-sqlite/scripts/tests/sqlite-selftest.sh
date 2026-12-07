@@ -9,6 +9,8 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=$MOD/scripts/sqlite-check.sh
+if [ -f "$MOD/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; else MANI=""; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0   # the repo-side guard reads only the announcement above
 T=$(mktemp -d "${TMPDIR:-/tmp}/sqlite-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 ok=0; failed=0
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation).
@@ -20,7 +22,7 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
 idx=0; running=0
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
 throttle() { while [ "$(jobs -rp | wc -l)" -ge 5 ]; do sleep 0.01; done; }
-out=$(bash "$CHECK" --manifest --root "$MOD" 2>&1); rc=$?
+out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then ok=$((ok+1)); echo "PASS control: the real module is green"
 else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
@@ -39,16 +41,16 @@ mut() { # mut RULE 'shell mutation': the check runs with --only RULE; the first 
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"   # test hook: prove a dead mutation job cannot vanish
     fresh "$i"
     if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
-    o=$(bash "$CHECK" --manifest --root "$T/m$i" --only "$1" 2>&1); rc2=$?
+    o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m$i" --only "$1" 2>&1); rc2=$?
     if [ "$rc2" != 0 ] && grep -q "^FAIL $1:" <<<"$o"; then echo "RED  $1" > "$T/res$i"
     else echo "FAIL $1: stayed green or named another rule (rc=$rc2)" > "$T/res$i"; fi
     if [ "$full" = 1 ]; then
-      of=$(bash "$CHECK" --manifest --root "$T/m$i" 2>&1)
+      of=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m$i" 2>&1)
       if [ "$(grep -c "^FAIL $1:" <<<"$of")" != "$(grep -c "^FAIL $1:" <<<"$o")" ]; then echo "FAIL $1: --only and the full run disagree" >> "$T/res$i"; fi
     fi
   ) &
 }
-mut MODULE-JSON 'sub module.json "\"language\":\"sqlite\"" "\"language\":\"sql\""'
+[ -z "$MANI" ] || mut MODULE-JSON 'sub module.json "\"language\":\"sqlite\"" "\"language\":\"sql\""'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA foreign_keys = ON;" "PRAGMA foreign_keys = OFF;"'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA busy_timeout = 5000;" "PRAGMA busy_timeout = 0;"'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA journal_mode = WAL;" "PRAGMA journal_mode = DELETE;"'
