@@ -17,6 +17,8 @@ Scale: A key is hot when its rate r exceeds one partition's capacity c at your t
 - Isolate known heavy tenants on their own partitions. [own: bounds their effect on others]
 - Rate limit or shed the heaviest callers before the hot partition saturates. [own: admission control protects shared capacity]
 - If load is range skewed, split the hot range; stores that partition by key range do this by splitting a tablet on size or load, while hashing alone does not help a single hot key. [cite: paper:bigtable]
+- Keep a small registry of which keys are split and add the random suffix only to those, since suffixing every key multiplies reads for no gain; readers consult the registry and fan out only for registered keys. [cite: ddia1:ch06]
+
 ## Avoid
 - Adding nodes to relieve one hot key. [own: the key still maps to one partition]
 - Sequential keys such as timestamps as the range-partition key for writes. [own: all new writes land on the last range]

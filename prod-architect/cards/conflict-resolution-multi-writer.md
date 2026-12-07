@@ -22,6 +22,8 @@ Scale: Applies when write regions exceed one or when offline clients exist; conf
 - Last-write-wins on data where both writes matter; Dynamo lists it only as one reconciliation option. [own: the Dynamo paper does not endorse it for such data]
 - A CRDT chosen only because it exists, when a single owner would remove the conflict. [own: simpler ownership is cheaper to operate]
 - Merging without keeping enough causal metadata to tell concurrent from ordered writes. [cite: paper:dotted-version-vectors]
+- Relying on conflict resolution to keep a multi-row business write atomic: merging runs per row or document, so rows written together can settle on different winners; put rows that must agree into one document or under one owner. [cite: ddia1:ch05]
+
 ## Trade-offs
 Reverse when conflicts become frequent enough that merge code dominates maintenance: move the record to a single owner.
 Ownership is simplest but raises cross-region write latency. CRDTs give convergence without coordination but limit the data model and carry metadata that grows until pruned. Application merge is the most flexible and the most error-prone.

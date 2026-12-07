@@ -22,6 +22,8 @@ Scale: Matters once rebalancing a shard set moves more than a few percent of the
 ## Avoid
 - Assigning with key hash modulo shard count: going from 10 to 11 shards keeps about 1/11 of keys in place against 10/11 under jump hashing. [own: arithmetic from remainders repeating every 110 keys]
 - Letting the replica count follow the bucket number; replication placement needs its own rule. [own: the function maps a key to one bucket only, replicas are outside it]
+- Using the language runtime's default object hash for placement: it can return different values in different processes, so two services place one key differently; fix a documented hash function. [cite: ddia1:ch06]
+
 ## Trade-offs
 Range maps cost a metadata service and routing hops, and buy scans and splits. Hash functions cost nothing in memory and lose range locality.
 ## Failure modes

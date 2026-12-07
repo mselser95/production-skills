@@ -15,6 +15,8 @@ Scale: Planning for up to 40 nodes and 10 partitions per node needs 400 partitio
 - Let the range-based system split a partition automatically when it exceeds an upper size and merge below a lower one, keeping a gap between them so a partition does not flap. [own: the anti-flap gap is our rule, the paper describes range splitting]
 - With a fixed partition count, choose it from the largest node count you plan for; the ratio per node is in partitioning-and-rebalancing. [own: pointer to the sibling card for the ratio]
 - Also split on sustained load, not only size, so a small hot partition can be divided; router map refresh is covered in partitioning-and-rebalancing. [cite: paper:cockroachdb]
+- For a range-partitioned store that starts empty, pre-split into an initial set of ranges when the key distribution is known; otherwise the first partition takes every write until its first split. [cite: ddia1:ch06]
+
 ## Avoid
 - Starting with one partition per node and no room to move load. [own: adding a node then requires splitting everything at once]
 - Millions of tiny partitions each with its own consensus group or file handles. [own: per-partition overhead then dominates the useful work]

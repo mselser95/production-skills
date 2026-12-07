@@ -27,6 +27,8 @@ read_routing:
   latest_value: leader
   eject_replica_when_lag_over_s: 10
 ```
+- When one user works from several devices, keep the last-write position in a central per-user store instead of on each device, and with replicas in several regions send every leader-bound read from all of that user's devices to the region holding the leader. [cite: ddia1:ch05]
+
 ## Avoid
 - Sending a read that follows a write by the same user to a random replica. [cite: paper:session-guarantees-weakly-consistent]
 - Reading a decision input (balance, stock, permission) from a replica and then writing based on it. [own: this is check-then-act on stale data, a recurring production bug]

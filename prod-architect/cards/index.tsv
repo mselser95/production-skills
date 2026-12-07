@@ -1,9 +1,12 @@
-# id	title	authors	year	venue	doi_or_url	area	topic  (lint reads column 1 only; venue = verified record; ddia2 = Kleppmann, Riccomini; only confirmed chapters listed)
+# id	title	authors	year	venue	doi_or_url	area	topic  (lint reads column 1 only; venue = verified record; ddia2 = Kleppmann, Riccomini, 2nd edition 2026; ddia1 = Kleppmann, 1st edition 2017, read from the owner's copy; only confirmed chapters listed)
 ddia2:ch01	Trade-Offs in Data Systems Architecture	Kleppmann et al.	2026	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/ch01.html	both	architecture
 ddia2:ch02	Defining Nonfunctional Requirements	Kleppmann et al.	2026	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/ch02.html	both	architecture
 ddia2:ch03	Data Models and Query Languages	Kleppmann et al.	2026	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/ch03.html	both	databases/query
 ddia2:ch04	Storage and Retrieval	Kleppmann et al.	2026	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/ch04.html	both	storage
 ddia2:ch14	Doing the Right Thing	Kleppmann et al.	2026	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/ch14.html	both	security
+ddia1:ch05	Replication	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	replication
+ddia1:ch06	Partitioning	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	partitioning
+ddia1:ch07	Transactions	Kleppmann	2017	O'Reilly	https://www.oreilly.com/library/view/designing-data-intensive/9781491903063/	both	transactions
 paper:access-path-selection-relational	Access Path Selection in a Relational Database Management System	Selinger et al.	1979	SIGMOD 1979: ACM SIGMOD International Conference on Management of Data	https://doi.org/10.1145/582095.582099	monolith	databases/query
 paper:all-aboard-databus	All Aboard the Databus!	Das et al.	2012	SoCC '12: ACM Symposium on Cloud Computing	https://doi.org/10.1145/2391229.2391247	distributed	queues/streams
 paper:all-file-systems-not	All File Systems Are Not Created Equal	Pillai et al.	2014	OSDI	http://research.cs.wisc.edu/wind/Publications/alice-osdi14.pdf	monolith	storage

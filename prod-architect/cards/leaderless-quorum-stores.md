@@ -22,6 +22,8 @@ Scale: Consider it when data spans more than one node group or region and write 
 - Last-write-wins on data both writers may change: clock skew can silently discard the newer write. [own: this consequence is our analysis, not stated in a paper]
 - Multi-key invariants such as uniqueness or balances. [own: such invariants need coordination that quorums lack]
 - Running repair less often than the tombstone grace period. [own: deleted data returns once a tombstone is collected before repair]
+- Assuming a write reported as failed left no trace: replicas that accepted it keep it and nothing rolls it back, so a later read can return it; treat a failed write as unknown and retry it idempotently. [cite: ddia1:ch05]
+
 ## Trade-offs
 You gain write availability and no failover step, and pay with application-visible conflicts, repair traffic and weaker guarantees than a leader gives. Larger write quorums raise latency to the slowest replica in the set. Reverse when conflicts or stale reads cost more than failover downtime would: move the data to a single leader.
 ## Failure modes
