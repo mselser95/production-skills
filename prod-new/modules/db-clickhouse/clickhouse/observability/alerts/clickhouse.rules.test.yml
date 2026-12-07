@@ -1,0 +1,272 @@
+rule_files:
+  - clickhouse.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="clickhouse",instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+              job: clickhouse
+            exp_annotations:
+              summary: "ClickHouse is not scrapeable"
+              description: "The built-in Prometheus endpoint has not answered for 1m: the server is down or restarting."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousedown"
+  - interval: 1m
+    input_series:
+      - series: 'up{job="clickhouse",instance="a"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseDown
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseAsyncMetrics_MaxPartCountForPartition{instance="a"}'
+        values: '200x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseTooManyParts
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "A partition holds too many parts"
+              description: "One partition has more than 120 active parts (inserts are delayed at 150, rejected at 300): inserts are too small or too frequent, or merges fall behind."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousetoomanyparts"
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseAsyncMetrics_MaxPartCountForPartition{instance="a"}'
+        values: '5x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseTooManyParts
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseProfileEvents_DelayedInserts{instance="a"}'
+        values: '0+60x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseInsertsDelayed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Inserts are being delayed"
+              description: "The server slows inserts because a partition has too many parts (parts_to_delay_insert)."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhouseinsertsdelayed"
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseProfileEvents_DelayedInserts{instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseInsertsDelayed
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseProfileEvents_RejectedInserts{instance="a"}'
+        values: '0+5x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseInsertsRejected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "Inserts are being rejected"
+              description: "Inserts failed with TOO_MANY_PARTS (parts_to_throw_insert): clients must batch and the merge backlog must drain."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhouseinsertsrejected"
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseProfileEvents_RejectedInserts{instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseInsertsRejected
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseMetrics_BackgroundMergesAndMutationsPoolTask{instance="a"}'
+        values: '16x20'
+      - series: 'ClickHouseMetrics_BackgroundMergesAndMutationsPoolSize{instance="a"}'
+        values: '16x20'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: ClickHouseMergesSaturated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "The merge pool is full"
+              description: "Every background merge/mutation slot has been busy for 15m: merges are falling behind the insert rate."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousemergessaturated"
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseMetrics_BackgroundMergesAndMutationsPoolTask{instance="a"}'
+        values: '2x20'
+      - series: 'ClickHouseMetrics_BackgroundMergesAndMutationsPoolSize{instance="a"}'
+        values: '16x20'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: ClickHouseMergesSaturated
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseProfileEvents_QueryMemoryLimitExceeded{instance="a"}'
+        values: '0+3x10'
+      - series: 'ClickHouseProfileEvents_GlobalMemoryLimitExceeded{instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseMemoryLimitExceeded
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "Queries are hitting a memory limit"
+              description: "A query or the server hit max_memory_usage / the server memory ratio (MEMORY_LIMIT_EXCEEDED) in the last 10m."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousememorylimitexceeded"
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseProfileEvents_QueryMemoryLimitExceeded{instance="a"}'
+        values: '0x10'
+      - series: 'ClickHouseProfileEvents_GlobalMemoryLimitExceeded{instance="a"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseMemoryLimitExceeded
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseAsyncMetrics_DiskAvailable{disk="default",instance="a"}'
+        values: '10x20'
+      - series: 'ClickHouseAsyncMetrics_DiskTotal{disk="default",instance="a"}'
+        values: '100x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseDiskLow
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+              disk: default
+            exp_annotations:
+              summary: "The data disk is nearly full"
+              description: "Less than 15% of the data disk is free; merges need headroom (about the size of the largest part) and a full disk makes tables read-only."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousedisklow"
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseAsyncMetrics_DiskAvailable{disk="default",instance="a"}'
+        values: '60x20'
+      - series: 'ClickHouseAsyncMetrics_DiskTotal{disk="default",instance="a"}'
+        values: '100x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseDiskLow
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseMetrics_ReadonlyReplica{instance="a"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseTableReadonly
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "A replicated table is read-only"
+              description: "A replicated table lost its Keeper session or metadata and accepts no writes (always 0 on a single node without replication)."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousetablereadonly"
+  - interval: 1m
+    input_series:
+      - series: 'ClickHouseMetrics_ReadonlyReplica{instance="a"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ClickHouseTableReadonly
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'clickhouse_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 1700m
+        alertname: ClickHouseBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: a
+            exp_annotations:
+              summary: "No successful backup for 26 hours"
+              description: "The newest BACKUP_CREATED row is older than 26h (or there is none since the server started: the value is 0)."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousebackupstale"
+  - interval: 1m
+    input_series:
+      - series: 'clickhouse_backup_last_success_timestamp_seconds{instance="a"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 120m
+        alertname: ClickHouseBackupStale
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'clickhouse_backup_failed_total{instance="a"}'
+        values: '0+1x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: ClickHouseBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "A backup failed"
+              description: "system.backups holds a BACKUP_FAILED row from the last hour: read its error column."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousebackupfailed"
+  - interval: 1m
+    input_series:
+      - series: 'clickhouse_backup_failed_total{instance="a"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: ClickHouseBackupFailed
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'up{job="clickhouse-backup",instance="a"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ClickHouseCollectorDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+              job: clickhouse-backup
+            exp_annotations:
+              summary: "The backup-freshness collector is not scraped"
+              description: "The HTTPS handler /metrics/backup has not answered for 10m: the backup alerts are blind (login, TLS or handler broken)."
+              runbook: "clickhouse/observability/RUNBOOK.md#clickhousecollectordown"
+  - interval: 1m
+    input_series:
+      - series: 'up{job="clickhouse-backup",instance="a"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ClickHouseCollectorDown
+        exp_alerts: []

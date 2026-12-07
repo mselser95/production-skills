@@ -1,0 +1,1 @@
+{"must_fail": "full-scan", "table": "app.events", "node": "app.events", "index": "PrimaryKey", "max_selected_ratio": 0.35}

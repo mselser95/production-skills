@@ -1,0 +1,105 @@
+# Prometheus alert rules for ClickHouse. Metric names come from the server's built-in endpoint (ClickHouse*_ prefixes, verified live by
+# scripts/clickhouse-live.sh) and from the fixed-query handler /metrics/backup. Every alert: severity, summary, description, runbook (a
+# heading of ../RUNBOOK.md) and one firing plus one quiet case in clickhouse.rules.test.yml. TUNABLE thresholds. Single-line expr.
+groups:
+  - name: clickhouse
+    rules:
+      - alert: ClickHouseDown
+        expr: up{job="clickhouse"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ClickHouse is not scrapeable"
+          description: "The built-in Prometheus endpoint has not answered for 1m: the server is down or restarting."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousedown"
+      - alert: ClickHouseTooManyParts
+        expr: ClickHouseAsyncMetrics_MaxPartCountForPartition > 120
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A partition holds too many parts"
+          description: "One partition has more than 120 active parts (inserts are delayed at 150, rejected at 300): inserts are too small or too frequent, or merges fall behind."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousetoomanyparts"
+      - alert: ClickHouseInsertsDelayed
+        expr: rate(ClickHouseProfileEvents_DelayedInserts[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inserts are being delayed"
+          description: "The server slows inserts because a partition has too many parts (parts_to_delay_insert)."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhouseinsertsdelayed"
+      - alert: ClickHouseInsertsRejected
+        expr: increase(ClickHouseProfileEvents_RejectedInserts[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inserts are being rejected"
+          description: "Inserts failed with TOO_MANY_PARTS (parts_to_throw_insert): clients must batch and the merge backlog must drain."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhouseinsertsrejected"
+      - alert: ClickHouseMergesSaturated
+        expr: ClickHouseMetrics_BackgroundMergesAndMutationsPoolTask >= ClickHouseMetrics_BackgroundMergesAndMutationsPoolSize
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The merge pool is full"
+          description: "Every background merge/mutation slot has been busy for 15m: merges are falling behind the insert rate."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousemergessaturated"
+      - alert: ClickHouseMemoryLimitExceeded
+        expr: increase(ClickHouseProfileEvents_QueryMemoryLimitExceeded[10m]) + increase(ClickHouseProfileEvents_GlobalMemoryLimitExceeded[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queries are hitting a memory limit"
+          description: "A query or the server hit max_memory_usage / the server memory ratio (MEMORY_LIMIT_EXCEEDED) in the last 10m."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousememorylimitexceeded"
+      - alert: ClickHouseDiskLow
+        expr: ClickHouseAsyncMetrics_DiskAvailable{disk="default"} / ClickHouseAsyncMetrics_DiskTotal{disk="default"} < 0.15
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The data disk is nearly full"
+          description: "Less than 15% of the data disk is free; merges need headroom (about the size of the largest part) and a full disk makes tables read-only."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousedisklow"
+      - alert: ClickHouseTableReadonly
+        expr: ClickHouseMetrics_ReadonlyReplica > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A replicated table is read-only"
+          description: "A replicated table lost its Keeper session or metadata and accepts no writes (always 0 on a single node without replication)."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousetablereadonly"
+      - alert: ClickHouseBackupStale
+        expr: time() - clickhouse_backup_last_success_timestamp_seconds > 93600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No successful backup for 26 hours"
+          description: "The newest BACKUP_CREATED row is older than 26h (or there is none since the server started: the value is 0)."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousebackupstale"
+      - alert: ClickHouseBackupFailed
+        expr: increase(clickhouse_backup_failed_total[1h]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A backup failed"
+          description: "system.backups holds a BACKUP_FAILED row from the last hour: read its error column."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousebackupfailed"
+      - alert: ClickHouseCollectorDown
+        expr: up{job="clickhouse-backup"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The backup-freshness collector is not scraped"
+          description: "The HTTPS handler /metrics/backup has not answered for 10m: the backup alerts are blind (login, TLS or handler broken)."
+          runbook: "clickhouse/observability/RUNBOOK.md#clickhousecollectordown"

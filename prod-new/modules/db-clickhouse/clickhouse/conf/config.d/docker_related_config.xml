@@ -1,0 +1,6 @@
+<clickhouse>
+    <!-- Replaces the image's file of the same name (which listens on every address, IPv6 included, and tolerates a failed bind).
+         IPv4 any: the published ports and the compose network reach it; the loopback-only admin is restricted by users.d. -->
+    <listen_host>0.0.0.0</listen_host>
+    <listen_try>0</listen_try>
+</clickhouse>
