@@ -6,7 +6,7 @@ chapter/section or the paper id instead. `scripts/card-lint.py` enforces everyth
 
 Layout: `<id>.md` anywhere under a cards directory (`ddia/`, `papers/`; subdirectories are walked).
 The file stem equals the `id`. The only other files allowed, by exact name, are `SCHEMA.md` and
-`index.tsv`. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
+`index.tsv` and `coverage-ledger.tsv`. Any other file, any symlink, and any `*.MD`/`*.markdown` file fails.
 
 ## Header (between two `---` lines, `key: value`, one line each; a repeated or unknown key fails)
 

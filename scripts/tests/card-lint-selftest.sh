@@ -249,6 +249,25 @@ printf '{"name": "x"}\n' > "$tmp/m/noid/module.json"
 expect module-json-without-id 'module.json unreadable or without id' "$tmp/mods" --index "$idx" --modules "$tmp/m"
 mkdir -p "$tmp/empty"; expect empty-dir 'no cards' "$tmp/empty" --index "$idx"
 
+# HTML comments are not card content; index.tsv/ledger only at the top; tab in a header value; module tree defects
+mutant commented-cite $a '/^- Route/s/ \[cite: .*$/ <!-- & -->/' 'Choose bullet without [cite'
+mutant tab-in-header $a "s/^decision: .*/decision: one$(printf '\t')two/" 'tab inside header value of decision'
+fresh nested; mkdir "$tmp/nested/ddia"; : > "$tmp/nested/ddia/index.tsv"
+expect nested-index 'ddia/index.tsv: not a card' "$tmp/nested" --index "$idx"
+mkdir -p "$tmp/m2/db-postgres" "$tmp/m2/nojson" "$tmp/m2/other" "$tmp/m2/cache-redis" "$tmp/m2/cache-memcached"
+for m in db-postgres cache-redis cache-memcached; do printf '{"id": "%s"}\n' "$m" > "$tmp/m2/$m/module.json"; done
+printf '{"id": "db-postgres"}\n' > "$tmp/m2/other/module.json"
+expect module-dir-without-json 'module dir without module.json' "$fx" --index "$idx" --modules "$tmp/m2"
+expect module-id-vs-dirname 'differs from its dir name' "$fx" --index "$idx" --modules "$tmp/m2"
+expect module-duplicate-id 'duplicate module id db-postgres' "$fx" --index "$idx" --modules "$tmp/m2"
+
+# --dump: one machine-readable line per card (the coverage gate reads it); superseded_by in column 5
+T=$'\t'; dump="$(run "$fx" --index "$idx" --dump)"
+if [ "$(grep -c "^CARD" <<<"$dump")" = 2 ] \
+   && grep -qxF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}" <<<"$dump" \
+   && grep -qxF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}" <<<"$dump" \
+   && [ "$(run "$fx" --index "$idx" | grep -c '^CARD')" = 0 ]; then pass; else fail "dump lines"; fi
+
 wait
 res="$(python3 -I -B - "$lint" "$Q" <<'PY'
 import importlib.util, io, contextlib, sys

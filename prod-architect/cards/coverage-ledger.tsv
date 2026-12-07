@@ -1,0 +1,19 @@
+# max-rows: 17
+# kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
+module	broker-kafka	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	broker-nats	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	broker-sqs	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	cache-memcached	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	cache-redis	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	db-mongo	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	db-postgres	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	design-system	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	infra-ansible	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	infra-kubernetes	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	infra-terraform	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	monorepo-root	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	service-go	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	service-node	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	service-python	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	service-rust	mselser	no card names this module yet (batch 9 cards)	2027-03-01
+module	web-react	mselser	no card names this module yet (batch 9 cards)	2027-03-01

@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# card-coverage-selftest.sh -- scripts/card-coverage.sh over hermetic fixture trees (the card-lint fixtures + a 4-module tree),
+# one RED case per rule, then one mutation of the script per rule (asserted applied; the targeted case must go RED).
+# Optional $1 = another copy of card-coverage.sh. Final line: "<N> ok" (exit 0), else "<M> failed" and exit 1.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+script="${1:-$here/scripts/card-coverage.sh}"
+lint="$here/scripts/card-lint.py"
+fx="$here/scripts/tests/fixtures/card-lint"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+ok=0; bad=0
+TODAY=2026-12-06; EXP=2027-02-01
+T=$'\t'
+good() { ok=$((ok + 1)); }
+QUIET=0
+no() { bad=$((bad + 1)); [ "$QUIET" = 1 ] || echo "FAIL: $1"; }
+mods="$tmp/modules"
+for m in db-postgres cache-memcached cache-redis orphan-mod; do mkdir -p "$mods/$m"; printf '{"id": "%s"}\n' "$m" > "$mods/$m/module.json"; done
+# tree NAME: cards dir with two live cards, index with their two rows + one ddia chapter row nobody cites, ledger for orphan/ch09
+tree() {
+  local d="$tmp/$1"; rm -rf "$d"; mkdir -p "$d"; cp "$fx"/ok/*.md "$d"/
+  cp "$fx/index.tsv" "$d/index.tsv"; printf 'ddia2:ch09%sConsistency\n' "$T" >> "$d/index.tsv"
+  { echo "# max-rows: 2"
+    printf 'source%sddia2:ch09%smselser%sno card yet%s%s\n' "$T" "$T" "$T" "$T" "$EXP"
+    printf 'module%sorphan-mod%smselser%sno card names it yet%s%s\n' "$T" "$T" "$T" "$T" "$EXP"; } > "$d/coverage-ledger.tsv"
+}
+# run NAME WANT-RC WANT-TEXT DIR [extra args]
+SCR="$script"; LINT="$lint"
+run() {
+  local name="$1" rc="$2" want="$3" d="$4" out got; shift 4
+  out="$(bash "$SCR" --cards "$d" --index "$d/index.tsv" --ledger "$d/coverage-ledger.tsv" --modules "$mods" --lint "$LINT" --today "$TODAY" "$@" 2>&1)"; got=$?
+  local w okw=1; while IFS= read -r w; do grep -qF -- "$w" <<<"$out" || okw=0; done <<<"${want//|||/$'\n'}"
+  if [ "$got" = "$rc" ] && [ "$okw" = 1 ]; then good; else no "$name: rc=$got (want $rc) want '$want' got: $(tr '\n' '|' <<<"$out" | cut -c1-220)"; fi
+}
+ledger() { printf '%s\n' "$2" > "$tmp/$1/coverage-ledger.tsv"; }
+row() { printf '%s%s%s%s%s%s%s%s%s\n' "$1" "$T" "$2" "$T" "${3:-mselser}" "$T" "${4:-some reason}" "$T" "${5:-$EXP}"; }
+SUMMARY="3 sources, 2 covered, 1 ledgered; 4 modules, 3 covered, 1 ledgered"
+cases() {  # the whole battery against $SCR
+  tree c; run control 0 "$SUMMARY" "$tmp/c"
+  tree s1; : > /dev/null
+  # (1) index row without a card
+  sed -i.b '/ddia2:ch09/d' "$tmp/s1/coverage-ledger.tsv"; sed -i.b 's/max-rows: 2/max-rows: 1/' "$tmp/s1/coverage-ledger.tsv"; rm -f "$tmp"/s1/*.b
+  run src-row-without-card 1 "UNCOVERED source ddia2:ch09" "$tmp/s1"
+  # a DDIA chapter row without a card, plus a paper row without a card
+  tree s2; printf 'paper:unread%sUnread\n' "$T" >> "$tmp/s2/index.tsv"
+  run paper-row-without-card 1 "UNCOVERED source paper:unread" "$tmp/s2"
+  # (2) module used by zero cards
+  tree m1; { echo "# max-rows: 1"; row source ddia2:ch09; } > "$tmp/m1/coverage-ledger.tsv"
+  run module-without-card 1 "UNCOVERED module orphan-mod" "$tmp/m1"
+  # one ledger, many defects (one run): expired, >90 days, owner, duplicate, pin, unknown, malformed
+  tree e1; { echo "# max-rows: 1"; row source ddia2:ch09 mselser x 2026-12-05; row module orphan-mod mselser x 2027-03-07; row module db-postgres unassigned
+    row module orphan-mod; row module ghost-mod; printf 'source%sddia2:ch10\n' "$T"; } > "$tmp/e1/coverage-ledger.tsv"
+  run bad-ledger 1 "expired 2026-12-05|||more than 90 days|||is not a name|||duplicate row|||has 6 rows but pins max-rows 1|||unknown module ghost-mod|||need kind, item, owner, reason, expiry" "$tmp/e1"
+  tree p2; sed -i.b '/max-rows/d' "$tmp/p2/coverage-ledger.tsv"; rm -f "$tmp"/p2/*.b
+  run ledger-without-pin 1 "no '# max-rows: N' pin" "$tmp/p2"
+  tree st; { echo "# max-rows: 3"; row source ddia2:ch09; row module orphan-mod; row module cache-redis; } > "$tmp/st/coverage-ledger.tsv"
+  run stale-row 1 "stale ledger row: module cache-redis" "$tmp/st"
+  tree un; { echo "# max-rows: 3"; row source ddia2:ch09; row module orphan-mod; row module ghost-mod; } > "$tmp/un/coverage-ledger.tsv"
+  run unknown-row 1 "unknown module ghost-mod" "$tmp/un"
+  tree bd; { echo "# max-rows: 2"; printf 'source%sddia2:ch09\n' "$T"; row module orphan-mod; } > "$tmp/bd/coverage-ledger.tsv"
+  run malformed-row 1 "need kind, item, owner, reason, expiry" "$tmp/bd"
+  # (4) superseded card is not coverage: the cache card is superseded by the other one, so paper + two modules lose coverage
+  tree sp; sed -i.b 's/^related: .*/&\nsuperseded_by: replication-lag-reads/' "$tmp/sp/cache-aside-invalidation.md"; rm -f "$tmp"/sp/*.b
+  run superseded-not-coverage 1 "UNCOVERED source paper:memcache-at-scale" "$tmp/sp"
+  run superseded-module-not-coverage 1 "UNCOVERED module cache-memcached" "$tmp/sp"
+  # (3) a card whose cite does not resolve: the lint fails, so does the gate
+  tree lf; sed -i.b 's/^cite: .*/cite: paper:not-in-index/' "$tmp/lf/cache-aside-invalidation.md"; rm -f "$tmp"/lf/*.b
+  run lint-failure-delegated 1 "card-lint failed" "$tmp/lf"
+  # no index: RED unless --allow-empty
+  tree ni; rm "$tmp/ni/index.tsv"
+  run no-index 1 "no index at" "$tmp/ni" --lint "$lint"
+  tree ne; rm "$tmp/ne/index.tsv"; rm "$tmp"/ne/*.md; ledger ne "$(echo '# max-rows: 4'; for m in db-postgres cache-memcached cache-redis orphan-mod; do row module $m; done)"
+  run allow-empty-no-cards 0 "0 sources, 0 covered, 0 ledgered; 4 modules, 0 covered, 4 ledgered" "$tmp/ne" --allow-empty
+  run no-cards-without-allow-empty 1 "FAIL" "$tmp/ne"
+  # index present but empty / comments only: RED even with --allow-empty
+  tree ie; printf '# nothing yet\n\n' > "$tmp/ie/index.tsv"
+  run empty-index-allow-empty 1 "has no data rows" "$tmp/ie" --allow-empty
+  # owner shape, CRLF in the ledger
+  tree ow; { echo "# max-rows: 2"; row source ddia2:ch09 Mati; row module orphan-mod mselser; } > "$tmp/ow/coverage-ledger.tsv"
+  run owner-shape 1 "is not a name" "$tmp/ow"
+  tree cr; awk '{printf "%s\r\n", $0}' "$tmp/cr/coverage-ledger.tsv" > "$tmp/cr/x" && mv "$tmp/cr/x" "$tmp/cr/coverage-ledger.tsv"
+  run crlf-ledger 1 "CR in line" "$tmp/cr"
+  # module tree defects, read by the lint's own function
+  mkdir -p "$tmp/bm"; cp -R "$mods"/. "$tmp/bm"/; mkdir -p "$tmp/bm/nojson"; mkdir -p "$tmp/bm/other"; printf '{"id": "db-postgres"}\n' > "$tmp/bm/other/module.json"
+  tree bmt; run module-tree-defects 1 "module dir without module.json|||differs from its dir name|||duplicate module id db-postgres" "$tmp/bmt" --modules "$tmp/bm"
+  # commented-out cite and commented-out Alternatives bullet are not coverage
+  tree hc; sed -i.b 's/^- Delete the cached key.*/& <!-- [cite: ddia2:ch09] -->/' "$tmp/hc/cache-aside-invalidation.md"; sed -i.b '/^## Avoid/i\
+<!-- - Pin reads. [cite: ddia2:ch09] -->\
+<!--\
+- Multi-line [cite: ddia2:ch09] built with orphan-mod\
+-->' "$tmp/hc/cache-aside-invalidation.md"; printf '<!-- - Extra, built with orphan-mod. -->\n' >> "$tmp/hc/replication-lag-reads.md"; rm -f "$tmp"/hc/*.b
+  echo "# max-rows: 0" > "$tmp/hc/coverage-ledger.tsv"
+  run html-comment-not-coverage 1 "UNCOVERED source ddia2:ch09|||UNCOVERED module orphan-mod" "$tmp/hc"
+  tree nm; run no-modules 1 "no modules under" "$tmp/nm" --modules "$tmp/nowhere"
+}
+cases
+# --- mutants: copy the script, break ONE rule, the targeted case must go RED (and the sed must have applied)
+mutant() {  # NAME SED-EXPR CASE-NAME [lint]
+  local name="$1" expr="$2" target="$3" cp="$tmp/mut-$1.sh"
+  local src="$script"; [ "${4:-}" = lint ] && src="$lint" && cp="$tmp/mut-$1.py"
+  sed "$expr" "$src" > "$cp"
+  if cmp -s "$cp" "$src"; then no "mutant $name: not applied"; return; fi
+  local before=$bad; SCR="$script"; [ "${4:-}" = lint ] && LINT="$cp" || SCR="$cp"; bad=0; ok_save=$ok; QUIET=1
+  case "$target" in
+    src) tree m_s; sed -i.b '/ddia2:ch09/d;s/max-rows: 2/max-rows: 1/' "$tmp/m_s/coverage-ledger.tsv"; rm -f "$tmp"/m_s/*.b; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_s" ;;
+    mod) tree m_m; { echo "# max-rows: 1"; row source ddia2:ch09; } > "$tmp/m_m/coverage-ledger.tsv"; run x 1 "UNCOVERED module orphan-mod" "$tmp/m_m" ;;
+    exp) tree m_e; { echo "# max-rows: 2"; row source ddia2:ch09 mselser x 2026-12-05; row module orphan-mod; } > "$tmp/m_e/coverage-ledger.tsv"; run x 1 "expired" "$tmp/m_e" ;;
+    stale) tree m_t; { echo "# max-rows: 3"; row source ddia2:ch09; row module orphan-mod; row module cache-redis; } > "$tmp/m_t/coverage-ledger.tsv"; run x 1 "stale ledger row" "$tmp/m_t" ;;
+    pin) tree m_p; sed -i.b 's/max-rows: 2/max-rows: 1/' "$tmp/m_p/coverage-ledger.tsv"; rm -f "$tmp"/m_p/*.b; run x 1 "pins max-rows" "$tmp/m_p" ;;
+    sup) tree m_u; sed -i.b 's/^related: .*/&\nsuperseded_by: replication-lag-reads/' "$tmp/m_u/cache-aside-invalidation.md"; rm -f "$tmp"/m_u/*.b; run x 1 "UNCOVERED source paper:memcache-at-scale" "$tmp/m_u" ;;
+    idx) tree m_i; rm "$tmp/m_i/index.tsv"; run x 1 "no index at" "$tmp/m_i" ;;
+    emptyidx) tree m_e2; printf '# x\n' > "$tmp/m_e2/index.tsv"; run x 1 "has no data rows" "$tmp/m_e2" --allow-empty ;;
+    owner) tree m_o; { echo "# max-rows: 2"; row source ddia2:ch09 Mati; row module orphan-mod mselser; } > "$tmp/m_o/coverage-ledger.tsv"; run x 1 "is not a name" "$tmp/m_o" ;;
+    crlf) tree m_c; awk '{printf "%s\r\n", $0}' "$tmp/m_c/coverage-ledger.tsv" > "$tmp/m_c/x" && mv "$tmp/m_c/x" "$tmp/m_c/coverage-ledger.tsv"; run x 1 "CR in line" "$tmp/m_c" ;;
+    modtree) mkdir -p "$tmp/m_bm/nojson"; cp -R "$mods"/. "$tmp/m_bm"/; tree m_b; run x 1 "module dir without module.json" "$tmp/m_b" --modules "$tmp/m_bm" ;;
+    html) tree m_h; sed -i.b 's/^- Delete the cached key.*/& <!-- [cite: ddia2:ch09] -->/' "$tmp/m_h/cache-aside-invalidation.md"; rm -f "$tmp"/m_h/*.b; echo "# max-rows: 0" > "$tmp/m_h/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_h" ;;
+    tab) tree m_tb; sed -i.b 's/^decision: .*/decision: a\tb/' "$tmp/m_tb/cache-aside-invalidation.md"; rm -f "$tmp"/m_tb/*.b; run x 1 "card-lint failed" "$tmp/m_tb" ;;
+    nested) tree m_n; mkdir -p "$tmp/m_n/sub"; : > "$tmp/m_n/sub/index.tsv"; run x 1 "card-lint failed" "$tmp/m_n" ;;
+    lint) tree m_l; sed -i.b 's/^cite: .*/cite: paper:not-in-index/' "$tmp/m_l/cache-aside-invalidation.md"; rm -f "$tmp"/m_l/*.b; run x 1 "card-lint failed" "$tmp/m_l" ;;
+  esac
+  local caught=$bad; bad=$before; SCR="$script"; LINT="$lint"; QUIET=0
+  if [ "$caught" -ne 0 ]; then ok=$((ok_save + 1)); else ok=$ok_save; no "mutant $name survived (case stayed green)"; fi
+}
+mutant ignore-index-rows 's/if l.strip() and not l.startswith("#"):/if False:/' src
+mutant ignore-module-coverage 's/elif (kind, it) in led:/elif True:/' mod
+mutant ignore-expiry 's/if d < today:/if False:/' exp
+mutant ignore-stale 's/if (kind, it) in led:$/if False:/' stale
+mutant ignore-pin 's/elif pin != rows:/elif False:/' pin
+mutant count-superseded 's/            if f\[4\]:/            if False:/' sup
+mutant index-optional 's/elif not have_index and not allow_empty:$/elif False:/' idx
+mutant empty-index-ok 's/^if have_index and not src:/if False:/' emptyidx
+mutant owner-any 's/if not re.fullmatch(r"\[a-z\]\[a-z0-9-\]{2,}", owner) or /if /;s/owner in ("tbd".*"unassigned"):/False:/' owner
+mutant crlf-ok 's/if "\\r" in l:/if False:/' crlf
+mutant html-comment-covers 's/^    body = re.sub(r"<!--.*$/    pass/' html lint
+mutant module-tree-lax 's/module dir without module.json/ok/;s/^            findings.append("%s: ok" % os.path.join(root, d))/            pass/' modtree lint
+mutant tab-in-header-ok 's/elif "\\t" in v:/elif False:/' tab lint
+mutant nested-index-ok 's/ and (f == "SCHEMA.md" or root == top)//' nested lint
+mutant lint-ignored 's/if r.returncode != 0:/if False:/' lint
+if [ "$bad" -ne 0 ]; then echo "$bad failed"; exit 1; fi
+echo "$ok ok"

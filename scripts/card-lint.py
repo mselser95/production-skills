@@ -5,6 +5,8 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
   --index TSV    cite index; first column = id (ddia2:ch03, paper:<id>); every cite must be a row
   --no-index     explicit opt-out of the index check (without one of the two the lint FAILS)
   --also DIR     extra cards dir whose ids satisfy related/superseded_by links (repeatable)
+  --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by" line per card of CARDS_DIR (comma-joined;
+                 cites = header cite + bullet cites, base before the first '.'; tools = header, [tools:] and Alternatives ids)
   --modules DIR  module tree (default: <repo>/prod-new/modules); ids are read from each module.json
 Always prints one summary line ("card-lint: N ok" / "card-lint: N findings"); exit 0 only with no finding.
 """
@@ -18,7 +20,7 @@ THRESHOLDS = {"stated", "derived"}
 KEYS_OPT = ["edition", "superseded_by", "alternatives"]
 EVIDENCE = {"strong", "moderate", "anecdotal", "contested"}
 SECTIONS = ["When", "Choose", "Avoid", "Trade-offs", "Failure modes", "Alternatives"]
-ALLOWED_NON_CARDS = {"SCHEMA.md", "index.tsv"}
+ALLOWED_NON_CARDS = {"SCHEMA.md", "index.tsv", "coverage-ledger.tsv"}
 MAX_QUOTE_WORDS = 25
 # A ``` fence tagged with one of LANGS is CODE: at most MAX_CODE_LINES lines, and it may carry only a bounded amount
 # of natural language: alphabetic tokens of 2+ letters found in (a) comments, (b) string literals ('', "", ``, sql
@@ -63,17 +65,29 @@ SPAN_RES = [
 
 
 def module_ids(root, findings):
+    """The ONE reader of module ids (the coverage gate imports it): a dir without module.json, an id other than the
+    dir name, and two dirs with one id are findings."""
     ids = set()
     if not os.path.isdir(root):
         return None
     for d in sorted(os.listdir(root)):
+        if not os.path.isdir(os.path.join(root, d)):
+            continue
         p = os.path.join(root, d, "module.json")
-        if os.path.isfile(p):
-            try:
-                with open(p, encoding="utf-8") as f:
-                    ids.add(json.load(f)["id"])
-            except (ValueError, KeyError, TypeError, OSError):
-                findings.append("%s: module.json unreadable or without id" % p)
+        if not os.path.isfile(p):
+            findings.append("%s: module dir without module.json" % os.path.join(root, d))
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                mid = json.load(f)["id"]
+        except (ValueError, KeyError, TypeError, OSError):
+            findings.append("%s: module.json unreadable or without id" % p)
+            continue
+        if mid != d:
+            findings.append("%s: module id %r differs from its dir name %s" % (p, mid, d))
+        if mid in ids:
+            findings.append("%s: duplicate module id %s" % (p, mid))
+        ids.add(mid)
     return ids
 
 
@@ -90,12 +104,12 @@ def walk(top, findings):
             rel = os.path.relpath(p, top)
             if os.path.islink(p):
                 findings.append("%s: symlink" % rel)
-            elif f in ALLOWED_NON_CARDS:
+            elif f in ALLOWED_NON_CARDS and (f == "SCHEMA.md" or root == top):
                 continue
             elif f.endswith(".md"):
                 yield rel, p
             else:
-                findings.append("%s: not a card (only *.md, SCHEMA.md, index.tsv allowed)" % rel)
+                findings.append("%s: not a card (only *.md, SCHEMA.md, and at the top of the cards dir index.tsv, coverage-ledger.tsv allowed)" % rel)
 
 
 def parse(text, rel, findings):
@@ -117,9 +131,38 @@ def parse(text, rel, findings):
             findings.append("%s: repeated key %s" % (rel, k))
         elif k not in KEYS_REQ + KEYS_OPT:
             findings.append("%s: unknown key %s" % (rel, k))
+        elif "\t" in v:
+            findings.append("%s: tab inside header value of %s" % (rel, k))
         else:
             hdr[k] = v.strip()
     return hdr, "\n".join(lines[end + 1:])
+
+
+DUMP = []
+
+
+def card_refs(hdr, body, mids):
+    cites, tools = [], []
+    def add(lst, x):
+        if x and x not in lst:
+            lst.append(x)
+    add(cites, hdr.get("cite", "").split(".")[0])
+    for t in csv(hdr.get("tools", "")):
+        add(tools, t)
+    sec = sections(body)
+    for s in ("Choose", "Avoid"):
+        for b in (bullets(sec[s]) if sec[s] else []):
+            for c in BULLET_CITE_RE.findall(b):
+                add(cites, c.split(".")[0])
+            for tl in BULLET_TOOLS_RE.findall(b):
+                for t in csv(tl):
+                    add(tools, t)
+    if sec["Alternatives"]:
+        for b in bullets(sec["Alternatives"]):
+            for m in sorted(mids):
+                if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(m), b):
+                    add(tools, m)
+    return cites, tools
 
 
 def csv(v):
@@ -246,6 +289,7 @@ def stray_lines(text):
 
 def sections(body):
     body = FENCE_RE.sub("\n", body)
+    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)  # commented-out text is not card content (cites, tools, bullets)
     res = {}
     for s in SECTIONS:
         m = re.search(r"^## %s[ \t]*\n(.*?)(?=^## |\Z)" % re.escape(s), body, re.M | re.S)
@@ -383,6 +427,7 @@ def check_card(rel, hdr, body, ctx, findings):
 
 
 def run(argv, findings):
+    dump = False
     also, mods, args, idx, noidx, i = [], os.path.join(HERE, "..", "prod-new", "modules"), [], None, False, 0
     while i < len(argv):
         a = argv[i]
@@ -392,6 +437,8 @@ def run(argv, findings):
             elif a == "--modules": mods = v
             else: idx = v
             i += 2
+        elif a == "--dump":
+            dump = True; i += 1
         elif a == "--no-index":
             noidx = True; i += 1
         else:
@@ -440,6 +487,9 @@ def run(argv, findings):
                 parsed.append((rel, hdr, body))
     for rel, hdr, body in parsed:
         check_card(rel, hdr, body, (mids, index, set(seen)), findings)
+        if dump:
+            cs, ts = card_refs(hdr, body, mids)
+            DUMP.append("CARD\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", "")))
         x, steps = hdr.get("id", ""), 0
         while x and sup.get(x) and steps <= len(sup):
             x, steps = sup[x], steps + 1
@@ -458,6 +508,8 @@ def main(argv):
     except Exception as e:  # never a traceback
         findings.append("internal error: %s: %s" % (type(e).__name__, e))
         n = 0
+    for x in DUMP:
+        print(x)
     for x in findings:
         print("FINDING " + x)
     if findings:
