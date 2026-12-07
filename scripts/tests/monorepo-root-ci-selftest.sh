@@ -1297,7 +1297,7 @@ is "discovery: a missing OPTIONAL target is a visible skip (notice on stderr), n
 
 # ---- 3c. the kinds cache / broker / infra, the languages node and mongodb: each is registered, discovered and assembled,
 # and an UNKNOWN language under each of them is refused. Every case below is mutated once per kind (its registry entry removed -> RED).
-NKU='api service node services/api|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|cassandra|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
+NKU='api service node services/api|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
 # fx_nk: one unit of EACH new kind/language, each with a Makefile that has check-fast, verify and test
 fx_nk() { local r lines=() u id k l p ua
   IFS='|' read -r -a ua <<<"$NKU"
