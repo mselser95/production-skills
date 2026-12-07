@@ -14,6 +14,8 @@ note() { if [ "$1" = ok ]; then ok=$((ok+1)); else bad=$((bad+1)); echo "FAIL $2
 # red NAME WANT ARGS...: rc 1, WANT in output
 red() { local n="$1" w="$2" o rc; shift 2; o="$(run "$@")"; rc=$?
   if [ $rc -eq 1 ] && printf '%s' "$o" | grep -qF -- "$w"; then note ok; else note bad "$n (rc=$rc want '$w')"; fi; }
+# rc2 NAME ARGS...: usage error, rc exactly 2
+rc2() { local n="$1" rc; shift; run "$@" >/dev/null; rc=$?; if [ $rc -eq 2 ]; then note ok; else note bad "$n (rc=$rc want 2)"; fi; }
 green() { local n="$1" o rc; shift; o="$(run "$@")"; rc=$?
   if [ $rc -eq 0 ] && printf '%s' "$o" | grep -q 'file(s) ok$'; then note ok; else note bad "$n (rc=$rc)"; fi; }
 # fill SRC DST: every {{...}} (multi-line too) becomes "filled text"; the ADR status line gets a real value
@@ -21,6 +23,7 @@ fill() { python3 -I -B -c '
 import re,sys
 t=open(sys.argv[1]).read()
 t=re.sub(r"(?m)^Status: \{\{.*?\}\}", "Status: accepted", t, flags=re.S)
+t=re.sub(r"(?m)^(Supersedes|Superseded by):.*\n", "", t)
 open(sys.argv[2],"w").write(re.sub(r"\{\{.*?\}\}", "filled text", t, flags=re.S))' "$1" "$2"; }
 mkdir -p "$tmp/g"
 fill "$tpl/adr/0000-template.md" "$tmp/g/0001-use-x.md"
@@ -100,8 +103,64 @@ sed -i.bak '/^          runbook: *$/d;' "$tmp/al-no-link/a.rules.yml"; rm -f "$t
 red alert-no-annotation "SecondAlert has no runbook annotation" alerts "$tmp/al-no-link/a.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
 mut al-bad-anchor "$tmp/g/a.rules.yml" 's/#secondalert/#renamed/'
 red alert-bad-anchor "does not resolve" alerts "$tmp/al-bad-anchor/a.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
-red usage-error "usage" bogus
+rc2 usage-error bogus
+rc2 zero-files-adr adr
+rc2 zero-files-alerts alerts --runbook "$tmp/g/RUNBOOK.md"
+rc2 alerts-no-rules-no-runbook alerts
 red missing-file "unreadable" adr "$tmp/none.md"
+
+# record-rule mis-attribution: an alert without a link must not borrow the runbook of the record rule after it
+cat > "$tmp/rec.rules.yml" <<'Y'
+groups:
+  - name: g
+    rules:
+      - alert: Bare
+        expr: up == 0
+      - record: job:up:sum
+        expr: sum(up)
+        annotations:
+          runbook: "svc/RUNBOOK.md#filled-text"
+Y
+red alert-record-misattribution "Bare has no runbook annotation" alerts "$tmp/rec.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+printf 'groups:\n  - rules:\n      - {alert: Flow, expr: up == 0, annotations: {runbook: "x/RUNBOOK.md#filled-text"}}\n' > "$tmp/flow.rules.yml"
+red alert-flow-style "flow-style rule not understood" alerts "$tmp/flow.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+printf 'groups:\n  - rules:\n      - expr: up == 0\n        alert: Late\n' > "$tmp/late.rules.yml"
+red alert-key-not-first "not the first key" alerts "$tmp/late.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+# the annotation forms the modules really use
+for form in 'runbook_url: "RUNBOOK.md#Filled-Text"' 'runbook_anchor: "filled-text"'; do
+  printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          %s\n' "$form" > "$tmp/form.rules.yml"
+  green "alert-form-${form%%:*}" alerts "$tmp/form.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+done
+printf 'groups:\n  - rules:\n      - alert: X\n        annotations:\n          runbook_anchor: "gone"\n' > "$tmp/form2.rules.yml"
+red alert-anchor-form-unresolved "does not resolve" alerts "$tmp/form2.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+# default runbook = <rules dir>/../RUNBOOK.md
+mkdir -p "$tmp/mod/alerts"; cp "$tmp/g/RUNBOOK.md" "$tmp/mod/RUNBOOK.md"; cp "$tmp/g/a.rules.yml" "$tmp/mod/alerts/a.rules.yml"
+green alert-default-runbook alerts "$tmp/mod/alerts/a.rules.yml"
+# fences and comments
+mkdir -p "$tmp/fence"; cp "$tmp/g/0001-use-x.md" "$tmp/fence/0001-use-x.md"
+# shellcheck disable=SC2016
+printf '\n```\nTODO: this is sample text\n{{ example }}\nStatus: bogus\n```\n' >> "$tmp/fence/0001-use-x.md"
+green fenced-todo-and-status adr "$tmp/fence/0001-use-x.md"
+ph_i=0
+for ph in '<FILL ME>' 'todo: later' '- TODO write this' 'TBD'; do
+  ph_i=$((ph_i+1)); cp "$tmp/g/pr.md" "$tmp/ph.md"; printf '\n%s\n' "$ph" >> "$tmp/ph.md"
+  red "placeholder-form-$ph_i" "placeholder" pr "$tmp/ph.md"
+done
+mkdir -p "$tmp/cm"; python3 -I -B -c '
+import re,sys
+t=open(sys.argv[1]).read(); open(sys.argv[2],"w").write(re.sub(r"(## Rollback\n).*?(\n## Operations)", r"\1<!-- only a comment -->\n\2", t, flags=re.S))' "$tmp/g/pr.md" "$tmp/cm/pr.md"
+red comment-only-section "'Rollback' is empty" pr "$tmp/cm/pr.md"
+mut adr-trailing "$tmp/g/0001-use-x.md" 's/^Status: accepted/Status: accepted (for now)/'
+red adr-status-trailing-text "adr-status" adr "$tmp/adr-trailing/0001-use-x.md"
+mut adr-self "$tmp/g/0001-use-x.md" 's/^Status: accepted/Status: superseded\
+Superseded by: ADR-0001/'
+red adr-superseded-by-itself "points at the record itself" adr "$tmp/adr-self/0001-use-x.md"
+mut adr-oneopt "$tmp/g/0001-use-x.md" 's/^- filled text: rejected because filled text$/- not an option/'
+red adr-one-option "fewer than two options" adr "$tmp/adr-oneopt/0001-use-x.md"
+mut adr-noreason "$tmp/g/0001-use-x.md" 's/: rejected because filled text$/: not great/'
+red adr-option-no-reason "without 'rejected because" adr "$tmp/adr-noreason/0001-use-x.md"
+mut adr-none "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/None/'
+red adr-reversal-none "adr-reversal" adr "$tmp/adr-none/0001-use-x.md"
 
 # neuter mutations: the guarded rule is gone, so its red fixture must now pass (rc 0)
 neuter() { local n="$1" expr="$2" kind="$3"; shift 3; cp "$chk" "$tmp/mut-$n.py"; sed -i.bak "$expr" "$tmp/mut-$n.py"; rm -f "$tmp/mut-$n.py.bak"
@@ -112,6 +171,16 @@ neuter placeholder 's/^PLACEHOLDER = .*/PLACEHOLDER = re.compile(r"(?!x)x")/' ad
 neuter status 's/if st not in STATUS:/if False:/' adr "$tmp/adr-badstatus/0001-use-x.md"
 neuter section 's/elif not got\[n\].strip():/elif False:/' pr "$tmp/pr-empty/pr.md"
 neuter alert-link 's/or a not in anchors/or False/' alerts "$tmp/al-bad-anchor/a.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
+neuter adr-name 's/if not nm:/if False:/' adr "$tmp/badname/adr-1.md"
+neuter adr-supersede 's/if st == "superseded" and not/if False and not/' adr "$tmp/adr-super/0001-use-x.md"
+neuter runbook-entry 's/need_sections("## %s/(lambda *a: None)("## %s/' runbook "$tmp/rb-no-rollback/RUNBOOK.md"
+neuter missing-section 's/if n not in got:/if False:/' pr "$tmp/pr-no-notval/pr.md"
+neuter zero-files 's/if not files:/if False:/' alerts --runbook "$tmp/g/RUNBOOK.md"
+neuter options 's/if len(bullets) < 2:/if False:/' adr "$tmp/adr-oneopt/0001-use-x.md"
+# flow-style: with its detector removed the file still fails (no alert found), so assert the detector's own message is gone
+cp "$chk" "$tmp/mut-flow.py"; sed -i.bak 's/ln) and re.search/ln) and False and re.search/' "$tmp/mut-flow.py"; rm -f "$tmp/mut-flow.py.bak"
+if cmp -s "$chk" "$tmp/mut-flow.py"; then note bad "neuter flow: not applied"
+elif python3 -I -B "$tmp/mut-flow.py" alerts "$tmp/flow.rules.yml" --runbook "$tmp/g/RUNBOOK.md" 2>&1 | grep -q 'flow-style'; then note bad "neuter flow: detector still fires"; else note ok; fi
 
 if [ $bad -eq 0 ]; then echo "$ok ok"; exit 0; fi
 echo "$bad failed ($ok ok)"; exit 1

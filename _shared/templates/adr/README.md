@@ -15,7 +15,8 @@ One file per decision, kept in the repo next to the code it governs
 ## Status
 
 Exactly one of: `proposed`, `accepted`, `rejected`, `deprecated`,
-`superseded`.
+`superseded`. The line is `Status: <word>` with nothing after the word; the
+replacement is named on its own `Superseded by:` line, never in the status.
 
 - `proposed`: under review; may still be edited freely.
 - `accepted`: in force. The body is frozen except for typo fixes; a change of
@@ -34,11 +35,12 @@ Exactly one of: `proposed`, `accepted`, `rejected`, `deprecated`,
 3. The new record may carry `Supersedes: ADR-0007`.
 
 A `superseded` record without a `Superseded by:` line is a dangling decision
-and fails the checker.
+and fails the checker, as does a record that names itself.
 
 ## Checking
 
 `python3 -I -B scripts/doc-template-check.py adr docs/adr/0003-x.md` fails on
 an unfilled `{{...}}` placeholder, a missing or empty section, a status outside
-the set above, a file name not of the form `NNNN-slug.md`, and a `superseded`
-record without `Superseded by:`.
+the set above, a file name not of the form `NNNN-slug.md`, a `superseded`
+record without `Superseded by:`, fewer than two options or an option without
+`rejected because`, and a reversal trigger of none / n/a.
