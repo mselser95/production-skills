@@ -42,9 +42,9 @@ scripts/tests/assemble-multi-unit-selftest.sh	8
 scripts/tests/assembled-unit-db-selftest.sh	4
 scripts/tests/assembled-unit-mysql-selftest.sh	14
 scripts/tests/assembled-unit-mongo-verify-selftest.sh	5
-scripts/tests/assembled-unit-sqlite-verify-selftest.sh	40
-scripts/tests/assembled-unit-mysql-verify-selftest.sh	19
-scripts/tests/assembled-unit-broker-cache-selftest.sh	21
+scripts/tests/assembled-unit-sqlite-verify-selftest.sh	22
+scripts/tests/assembled-unit-mysql-verify-selftest.sh	4
+scripts/tests/assembled-unit-broker-cache-selftest.sh	10
 scripts/tests/assemble-parity-selftest.sh	22
 scripts/tests/changeset-check-selftest.sh	2
 scripts/tests/ds-gallery-selftest.sh	58
