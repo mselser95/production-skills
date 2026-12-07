@@ -278,6 +278,41 @@ case("pins", "B19 list emptied, names kept in a comment", T + "BannedSymbols.txt
 case("pins", "Random unbanned", T + "BannedSymbols.txt", "T:System.Random;", "//T:System.Random;", "is pinned infrastructure")
 case("pins", "an unlisted extra entry", T + "BannedSymbols.txt", "T:System.Random;", "T:System.Foo;x\nT:System.Random;", "is pinned infrastructure")
 case("observability", "a metric in the manifest only", T + "observability/emitted-metrics.yaml", "- name: svc_", "- name: svc_zz_", "differ from the manifest")
+# ---- alert rules (alert-rules rule; the promtool cases themselves run only in the scaffolding repository's CI) ----------------------------
+AR, AT, AL, AB = T + "observability/alerts/dotnet.rules.yml", T + "observability/alerts/dotnet.rules.test.yml", T + "observability/image.lock", T + "observability/RUNBOOK.md"
+LOCK_DIGEST = "sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd"
+green("alert-rules", "the shipped rules, test, lock and runbook agree", T + "observability/RUNBOOK.md", "\nA trailing note.\n")
+addfile("closed-world", "a stray file under observability/alerts (class is narrow)", T + "observability/alerts/x.txt", "stray", "alerts/x.txt is neither pinned")
+addfile("closed-world", "a stray .md under observability (class is narrow)", T + "observability/notes.md", "stray", "observability/notes.md is neither pinned")
+addfile("closed-world", "a second rules file name with an upper-case letter", T + "observability/alerts/Extra.rules.yml", "groups: []\n", "Extra.rules.yml is neither pinned")
+delete("alert-rules", "rules file without its test file", AT, "has no sibling dotnet.rules.test.yml")
+delete("alert-rules", "rules file without the lock", AL, "needs exactly one prometheus.image line")
+delete("alert-rules", "rules file without the runbook", AB, "RUNBOOK.md is missing")
+case("alert-rules", "runbook heading removed", AB, "## SvcMetricsAbsent", "## Gone", "SvcMetricsAbsent runbook anchor")
+case("alert-rules", "alert heading only inside a code fence", AB, "## SvcMetricsAbsent", "```\n## SvcMetricsAbsent\n```", "SvcMetricsAbsent runbook anchor")
+case("alert-rules", "lock digest truncated", AL, LOCK_DIGEST, "sha256:93320545", "64 hex")
+case("alert-rules", "prometheus.tag=latest without spaces", AL, "prometheus.tag = v3.16.0", "prometheus.tag=latest", "must not be latest")
+case("alert-rules", "runbook annotation dropped", AR, 'runbook: "RUNBOOK.md#svcmetricsabsent"', "note: x", "SvcMetricsAbsent has no runbook annotation")
+case("alert-rules", "severity dropped", AR, "labels: {severity: page}", "labels: {team: x}", "SvcMetricsAbsent has no severity")
+case("alert-rules", "severity only under annotations", AR, "labels: {severity: page}\n        annotations:", "labels: {team: x}\n        annotations:\n          severity: page", "SvcMetricsAbsent has no severity")
+case("alert-rules", "alert with only a quiet case", AT, "alertname: SvcMetricsAbsent", "alertname: Other", "SvcMetricsAbsent has no firing case")
+case("alert-rules", "alert with only a firing case", AT, "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels: {severity: page}", "SvcMetricsAbsent has no quiet case")
+case("alert-rules", "rule_files names another file", AT, "rule_files:\n- dotnet.rules.yml", "rule_files:\n- other.rules.yml", "rule_files must list exactly dotnet.rules.yml")
+case("alert-rules", "rule_files names the file twice", AT, "rule_files:\n- dotnet.rules.yml", "rule_files:\n- dotnet.rules.yml\n- other.rules.yml", "rule_files must list exactly dotnet.rules.yml")
+def two_edits(name, rel, e1, e2, msg):
+    if ONLY and ONLY != "alert-rules":
+        return
+    src = rd(rel)
+    if e1[0] not in src or e2[0] not in src:
+        return say(False, "%s: mutation NOT APPLIED" % name)
+    wr(rel, src.replace(e1[0], e1[1], 1).replace(e2[0], e2[1], 1))
+    try:
+        verdict("alert-rules", name, msg)
+    finally:
+        wr(rel, src)
+RB = 'runbook: "RUNBOOK.md#svcmetricsabsent"'
+two_edits("runbook line inside an expr block scalar", AR, (RB, "note: x"), ("expr: absent(svc_build_info)", 'expr: |\n          absent(svc_build_info)\n          ' + RB), "SvcMetricsAbsent has no runbook annotation")
+two_edits("runbook annotation outside annotations", AR, (RB, "note: x"), ("labels: {severity: page}", "labels: {severity: page}\n        " + RB), "SvcMetricsAbsent has no runbook annotation")
 case("production-yaml", "a test id that does not exist", T + "production.yaml", "A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count", "A_missing_test", "does not exist")
 case("production-yaml", "a header citing an undeclared clause", T + "tests/Svc.Tests/Unit/PrometheusTextTests.cs", "units_ledger/metrics_exposition", "units_ledger/nonexistent", "undeclared clause")
 

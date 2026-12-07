@@ -1,0 +1,70 @@
+rule_files:
+- dotnet.rules.yml
+evaluation_interval: 1m
+tests:
+# 0.5 rejected/s vs 0.1 applied/s: ratio 0.833 > 0.5, total 0.6/s > 0.1; true from t=1m, pending 15m, firing by 17m.
+- name: rejected-ratio-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="rejected"}
+    values: 0+30x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+6x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: svc
+      exp_annotations:
+        summary: "More than half of the ledger commands of job svc are rejected"
+        description: "Rejected is a normal outcome (overdraft, HTTP 409), so this is overdraft pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
+        runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
+# 1/60 rejected/s vs 0.5 applied/s: ratio 0.032 < 0.5.
+- name: rejected-ratio-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="rejected"}
+    values: 0+1x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+30x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts: []
+# Ratio is 1.0 (all rejected) but the total is 1/60 s = 0.0167/s < 0.1: the traffic guard holds it quiet.
+- name: rejected-ratio-low-traffic-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="rejected"}
+    values: 0+1x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts: []
+# absent() keeps no labels (the selector has no equality matcher): only the rule's severity. True from t=0, firing at 5m.
+- name: metrics-absent-fires
+  interval: 1m
+  input_series:
+  - series: up{job="svc"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: page
+      exp_annotations:
+        summary: "svc_build_info is absent: the service is down or not scraped"
+        description: "No series svc_build_info exists in this Prometheus. As written this is fleet-wide (every service template exports it), so add your job matcher to the expr: absent(svc_build_info{job=\"<your job>\"}). Either the process is down or the scrape target is gone, and its other alerts are blind meanwhile."
+        runbook: "RUNBOOK.md#svcmetricsabsent"
+- name: metrics-absent-quiet
+  interval: 1m
+  input_series:
+  - series: svc_build_info{revision="abc123"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts: []
