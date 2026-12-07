@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # db-conf-check.sh - text check of the two server configuration files: auto_explain is preloaded in
-# BOTH, in an order that keeps TimescaleDB working, and its parameter values never reach the log.
+# BOTH, in an order that keeps TimescaleDB working, and its plans are off by default (they can carry bound values).
 #
 #   db-conf-check.sh [CONF_DIR]        (default: ../db/conf next to this script)
 #
@@ -14,7 +14,8 @@
 #   PRELOAD-TIMESCALE  Timescale list lacks one of the three, or timescaledb is not FIRST
 #   AE-PARAM-LENGTH    auto_explain.log_parameter_max_length is not 0 (effective, either file)
 #   AE-ANALYZE         auto_explain.log_analyze is not off (effective, either file)
-#   AE-THRESHOLD       auto_explain.log_min_duration is not the base log_min_duration_statement
+#   AE-DEFAULT-OFF     auto_explain.log_min_duration is not -1 (effective, either file): plans can carry bound
+#                      values as constants, so logging them is an explicit, per-session decision
 # Exit: 0 OK / 1 a finding / 2 unreadable input or python3 missing (nothing was checked).
 set -uo pipefail
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
@@ -73,8 +74,8 @@ for name, kv in (("postgresql.conf", base), ("postgresql.timescale.conf", ts)):
         findings.append("FAIL AE-PARAM-LENGTH: %s: auto_explain.log_parameter_max_length must be 0, is %r" % (name, kv.get("auto_explain.log_parameter_max_length")))
     if kv.get("auto_explain.log_analyze") != "off":
         findings.append("FAIL AE-ANALYZE: %s: auto_explain.log_analyze must be off, is %r" % (name, kv.get("auto_explain.log_analyze")))
-    if kv.get("auto_explain.log_min_duration") is None or kv.get("auto_explain.log_min_duration") != kv.get("log_min_duration_statement"):
-        findings.append("FAIL AE-THRESHOLD: %s: auto_explain.log_min_duration %r must equal log_min_duration_statement %r" % (name, kv.get("auto_explain.log_min_duration"), kv.get("log_min_duration_statement")))
+    if kv.get("auto_explain.log_min_duration") != "-1":
+        findings.append("FAIL AE-DEFAULT-OFF: %s: auto_explain.log_min_duration must be -1 (off by default), is %r" % (name, kv.get("auto_explain.log_min_duration")))
 if findings:
     print("\n".join(findings))
     print("db-conf-check: RED (%d findings)" % len(findings))

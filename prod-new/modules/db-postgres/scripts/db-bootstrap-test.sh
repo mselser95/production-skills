@@ -281,7 +281,7 @@ settings=(
   "log_min_duration_statement=250" "log_checkpoints=on" "log_autovacuum_min_duration=1000"
   "log_statement=none" "log_min_error_statement=panic" "pg_stat_statements.track_utility=off"
   "log_parameter_max_length=0" "log_parameter_max_length_on_error=0"
-  "auto_explain.log_min_duration=250" "auto_explain.log_analyze=off" "auto_explain.log_nested_statements=off"
+  "auto_explain.log_min_duration=-1" "auto_explain.log_analyze=off" "auto_explain.log_nested_statements=off"
   "auto_explain.log_format=text" "auto_explain.log_parameter_max_length=0"
   "log_connections=receipt,authentication,authorization" "log_disconnections=on"
 )
@@ -567,11 +567,19 @@ done
 # ---- W2: failing and slow statements, probed against the log -------------------------------
 # a failing statement WITH a marker literal (the error message itself does not echo it), and a slow
 # statement whose marker is a BOUND parameter
-fail_marker="dbboot_fail_$(rnd)"; slow_marker="dbboot_bound_$(rnd)"
-docker exec -i "$cid" sh -s -- "$fail_marker" "$slow_marker" >/dev/null 2>&1 <<'EOP'
+fail_marker="dbboot_fail_$(rnd)"; slow_marker="dbboot_bound_$(rnd)"; off_marker="dbboot_off_$(rnd)"; plan_marker="dbboot_plan_$(rnd)"
+docker exec -i "$cid" sh -s -- "$fail_marker" "$slow_marker" "$off_marker" >/dev/null 2>&1 <<'EOP'
 export PGPASSWORD="$(cat /run/secrets/db_app_password)" PGSSLMODE=require PGCONNECT_TIMEOUT=5
 psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT '$1' || (1/0)"
 printf '%s\n' "SELECT pg_sleep(0.4), \$1::text \\bind '$2' \\g" | psql -X -At -h 127.0.0.1 -U app_rw -d app
+# a slow statement with a bound value in a WHERE clause (a CUSTOM plan folds the value in as a constant): auto_explain
+# is OFF by default, so no plan may be logged for it
+printf '%s\n' "SELECT count(*) FROM generate_series(1,1) g WHERE pg_sleep(0.4) IS NOT NULL AND g::text = \$1 \\bind '$3' \\g" | psql -X -At -h 127.0.0.1 -U app_rw -d app
+EOP
+# the investigation path: a SUPERUSER turns auto_explain on for ONE session; the plan then shows the bound value
+docker exec -i "$cid" sh -s -- "$plan_marker" >/dev/null 2>&1 <<'EOP'
+export PGPASSWORD="$(cat /run/secrets/db_superuser_password)" PGSSLMODE=disable PGCONNECT_TIMEOUT=5
+printf '%s\n' "SET auto_explain.log_min_duration = 0; SELECT count(*) FROM generate_series(1,10) g WHERE g::text = \$1 \\bind '$1' \\g" | psql -X -At -h /var/run/postgresql -U postgres -d app
 EOP
 
 # auto_explain is really loaded (its settings above only read back when the library is; this names the
@@ -591,11 +599,14 @@ if [[ -z $leak ]]; then emit PASS no-password-in-the-server-log; else emit FAIL 
 expected=$((expected + 2))
 if [[ $logs == *"division by zero"* && $logs != *"$fail_marker"* ]]; then emit PASS failing-statement-text-is-not-in-the-log; else emit FAIL failing-statement-text-is-not-in-the-log "error logged: $([[ $logs == *'division by zero'* ]] && echo yes || echo NO); marker in log: $([[ $logs == *"$fail_marker"* ]] && echo YES || echo no)"; fi
 if [[ $logs == *"pg_sleep(0.4)"* && $logs != *"$slow_marker"* ]]; then emit PASS slow-statement-bound-parameter-is-not-in-the-log; else emit FAIL slow-statement-bound-parameter-is-not-in-the-log "slow statement logged: $([[ $logs == *'pg_sleep(0.4)'* ]] && echo yes || echo NO); parameter in log: $([[ $logs == *"$slow_marker"* ]] && echo YES || echo no)"; fi
-# the slow statement above (app_rw, 400 ms, over auto_explain.log_min_duration) left a PLAN in the log, and
-# the plan carries no bound parameter value (auto_explain.log_parameter_max_length = 0)
-expected=$((expected + 2))
-if [[ $logs == *"plan:"* && $logs == *"Query Text: SELECT pg_sleep(0.4)"* ]]; then emit PASS slow-statement-plan-is-in-the-log; else emit FAIL slow-statement-plan-is-in-the-log "no auto_explain plan line for the slow statement"; fi
-if [[ $logs == *"Query Text: SELECT pg_sleep(0.4)"* && $logs != *"$slow_marker"* && $logs != *"Parameters:"* ]]; then emit PASS auto_explain-plan-has-no-parameter-values; else emit FAIL auto_explain-plan-has-no-parameter-values "the plan is missing, or the log carries the bound value or a Parameters: line"; fi
+# auto_explain is OFF by default (auto_explain.log_min_duration = -1): the slow statements above left no plan, though the
+# statements themselves were logged (so "no plan" is not "nothing ran"). Turned on for one superuser session it logs a plan,
+# and that plan CARRIES the bound value as a constant (a custom plan): asserted so nobody "fixes" the README back to a
+# claim that plans are value-free.
+expected=$((expected + 3))
+if [[ $logs == *"pg_sleep(0.4) IS NOT NULL"* && $logs != *"Query Text: SELECT count(*) FROM generate_series(1,1) g WHERE pg_sleep(0.4)"* && $logs != *"Query Text: SELECT pg_sleep(0.4)"* && $logs != *"$off_marker"* ]]; then emit PASS auto_explain-logs-no-plan-by-default; else emit FAIL auto_explain-logs-no-plan-by-default "slow statement logged: $([[ $logs == *'pg_sleep(0.4) IS NOT NULL'* ]] && echo yes || echo NO); a plan or the bound value is in the log"; fi
+if [[ $logs == *"plan:"* && $logs == *"Query Text: SELECT count(*) FROM generate_series(1,10) g WHERE g::text = \$1"* ]]; then emit PASS auto_explain-plan-appears-when-enabled-for-a-session; else emit FAIL auto_explain-plan-appears-when-enabled-for-a-session "no plan line after SET auto_explain.log_min_duration = 0"; fi
+if [[ $logs == *"Filter: "*"$plan_marker"* ]]; then emit PASS auto_explain-custom-plan-shows-the-bound-value-by-design; else emit FAIL auto_explain-custom-plan-shows-the-bound-value-by-design "the plan did not show the bound value: the README says it does"; fi
 # a password set the obvious way (cleartext ALTER ROLE) reaches neither the log nor the statistics
 expected=$((expected + 1))
 if [[ $logs != *"$rot1"* && $logs != *"$rot2"* ]]; then emit PASS cleartext-rotation-is-not-in-the-log; else emit FAIL cleartext-rotation-is-not-in-the-log "a cleartext password set with ALTER ROLE was logged"; fi

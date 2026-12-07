@@ -60,10 +60,23 @@ mutant() {
   if [[ $rc == 0 ]]; then pass "mutant $name: the red case goes green"; else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
 }
 
+# imutant NAME SCRIPT OLD NEW FILE: the inverse: FILE is GREEN on the unmutated copy (control) and RED on the mutant
+imutant() {
+  local name="$1" script="$2" old="$3" new="$4"; shift 4
+  n=$((n + 1)); local ctl="$tmp/ctl$n.sh" mut="$tmp/mut$n.sh"
+  cp "$script" "$ctl"
+  if ! patch "$script" "$mut" "$old" "$new"; then flunk "mutant $name" "the patch did not apply exactly once: the case would be vacuous"; return; fi
+  run "$ctl" "$@"
+  if [[ $rc != 0 ]]; then flunk "mutant $name" "its control is not green: rc=$rc ${out:0:120}"; return; fi
+  run "$mut" "$@"
+  if [[ $rc == 1 ]]; then pass "mutant $name: the green case goes red"; else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
+}
+
 # ---- the DDL lint: one red case per rule, one good file, and the empty-directory rules
 rules=(INDEX-NOT-CONCURRENTLY:index_not_concurrently CONCURRENTLY-IN-TRANSACTION:concurrently_in_transaction
   ADD-COLUMN-NOT-NULL-NO-DEFAULT:add_column_not_null_no_default CONSTRAINT-NOT-VALID:constraint_not_valid
   ALTER-COLUMN-TYPE:alter_column_type NO-LOCK-TIMEOUT:no_lock_timeout DROP-WITHOUT-ACK:drop_without_ack
+  ADD-UNIQUE-PK-BUILDS-INDEX:add_unique_builds_index SET-NOT-NULL-SCANS:set_not_null_scans
   NO-REASON:suppression_without_reason UNKNOWN-RULE:suppression_unknown_rule)
 for pair in "${rules[@]}"; do
   rule="${pair%%:*}"; file="$fx/bad/${pair#*:}.sql"
@@ -91,7 +104,7 @@ red "lint: a directory with no .sql file is empty, whatever else is in it" "FAIL
 green "lint: the module's own tree (db/migrations absent) passes with --allow-empty" "$lint" --allow-empty "$here/../../db/migrations"
 
 # ---- mutations of the lint (each: red case -> green)
-flagline='            if not allowed(rule, first, last):'
+flagline='            if not allowed(rule, idx):'
 for pair in "${rules[@]}"; do
   rule="${pair%%:*}"; file="$fx/bad/${pair#*:}.sql"
   case "$rule" in
@@ -114,6 +127,22 @@ if patch "$lint" "$tmp/mut$n.sh" '        if c == "'"'"'":' '        if False:';
   [[ $ctl_rc == 0 && $rc == 1 ]] && pass "mutant string-literal blanking removed: the decoy file goes red (control green)" || flunk "mutant string-literal blanking removed" "control rc=$ctl_rc, mutant rc=$rc"
 else flunk "mutant string-literal blanking removed" "the patch did not apply exactly once"; fi
 
+# ---- the second round: false negatives and false positives
+red "lint: CREATE TABLE IF NOT EXISTS counts as an existing table" "FAIL INDEX-NOT-CONCURRENTLY " "$lint" "$fx/bad/create_table_if_not_exists_then_index.sql"
+red "lint: an E'...\\'...' literal does not hide the next statement" "FAIL INDEX-NOT-CONCURRENTLY " "$lint" "$fx/bad/escape_string_hides_statement.sql"
+red "lint: a suppression at the end of a line does not leak to the next statement" "FAIL DROP-WITHOUT-ACK " "$lint" "$fx/bad/suppression_leaks_to_next_statement.sql"
+red "lint: SET lock_timeout = 0 does not satisfy NO-LOCK-TIMEOUT" "FAIL NO-LOCK-TIMEOUT " "$lint" "$fx/bad/lock_timeout_zero.sql"
+red "lint: a DROP in the up section of a goose file is flagged" "FAIL DROP-WITHOUT-ACK " "$lint" "$fx/bad/drop_in_up_section_of_goose.sql"
+green "lint: a goose Down section's DROP, NOT NULL / UNIQUE / SET NOT NULL on a table made in the same file: clean" "$lint" "$fx/good/goose_down_section.sql"
+green "lint: the safe forms (USING INDEX, suppressions on their own statement, nested comment, E-string) are clean" "$lint" "$fx/good/safe_forms_for_new_rules.sql"
+mutant "IF NOT EXISTS tables counted as new" "$lint" '            if not m.group(1):   # IF NOT EXISTS' '            if True:   # IF NOT EXISTS' "FAIL INDEX-NOT-CONCURRENTLY " "$fx/bad/create_table_if_not_exists_then_index.sql"
+mutant "E-string backslash escapes ignored" "$lint" 'esc = i > 0 and raw[i - 1] in "eE"' 'esc = False and raw[i - 1] in "eE"' "FAIL INDEX-NOT-CONCURRENTLY " "$fx/bad/escape_string_hides_statement.sql"
+mutant "a suppression also covers the following statement" "$lint" 'return any(r == rule and t == idx for _, r, t in allows)' 'return any(r == rule and t in (idx, idx - 1) for _, r, t in allows)' "FAIL DROP-WITHOUT-ACK " "$fx/bad/suppression_leaks_to_next_statement.sql"
+mutant "lock_timeout = 0 accepted" "$lint" 'lock_set = not LOCK_OFF.match(text)' 'lock_set = True' "FAIL NO-LOCK-TIMEOUT " "$fx/bad/lock_timeout_zero.sql"
+imutant "the goose Down marker not recognised" "$lint" 'if DOWN.search(ctext) and down_line is None:' 'if False:' "$fx/good/goose_down_section.sql"
+imutant "NOT NULL flagged on a table made in the same file" "$lint" 'if not on_new and re.match(r"ADD\s+(COLUMN' 'if re.match(r"ADD\s+(COLUMN' "$fx/good/goose_down_section.sql"
+imutant "block comments do not nest" "$lint" '                if raw.startswith("/*", j):' '                if False:' "$fx/good/safe_forms_for_new_rules.sql"
+
 # ---- the configuration check
 green "conf: the real conf files pass" "$conf" "$realconf"
 confcopy() { # NAME: a fresh copy of the two conf files in $tmp/c/NAME
@@ -133,7 +162,8 @@ cmut "the base list moved into a comment" postgresql.conf "shared_preload_librar
 cmut "auto_explain.log_parameter_max_length line deleted" postgresql.conf "auto_explain.log_parameter_max_length = 0" "" "FAIL AE-PARAM-LENGTH"
 cmut "auto_explain.log_parameter_max_length set to -1" postgresql.conf "auto_explain.log_parameter_max_length = 0" "auto_explain.log_parameter_max_length = -1" "FAIL AE-PARAM-LENGTH"
 cmut "auto_explain.log_analyze on" postgresql.conf "auto_explain.log_analyze = off" "auto_explain.log_analyze = on" "FAIL AE-ANALYZE"
-cmut "auto_explain threshold differs from the statement log's" postgresql.conf "auto_explain.log_min_duration = '250ms'" "auto_explain.log_min_duration = '5ms'" "FAIL AE-THRESHOLD"
+cmut "auto_explain on by default (threshold set)" postgresql.conf "auto_explain.log_min_duration = -1" "auto_explain.log_min_duration = '250ms'" "FAIL AE-DEFAULT-OFF"
+cmut "the Timescale file turns auto_explain on" postgresql.timescale.conf "timescaledb.telemetry_level = off" "auto_explain.log_min_duration = 0" "FAIL AE-DEFAULT-OFF"
 cmut "the Timescale file overrides the parameter length" postgresql.timescale.conf "timescaledb.telemetry_level = off" "auto_explain.log_parameter_max_length = -1" "FAIL AE-PARAM-LENGTH"
 # a decoy that must stay green: the base file mentions the setting in a comment above the real line
 confcopy decoy; printf '%s\n' "# shared_preload_libraries = 'auto_explain'" >> "$tmp/c/decoy/postgresql.conf"
@@ -150,6 +180,9 @@ else flunk "mutant conf checker: comments not stripped" "the patch did not apply
 cred="$tmp/c/auto_explain removed from the Timescale list only"
 mutant "conf checker: the Timescale list check removed" "$conf" '    if need not in t:' '    if False:' "FAIL PRELOAD-TIMESCALE" "$cred"
 mutant "conf checker: the parameter-length rule removed" "$conf" 'if kv.get("auto_explain.log_parameter_max_length") != "0":' 'if False:' "FAIL AE-PARAM-LENGTH" "$tmp/c/auto_explain.log_parameter_max_length line deleted"
+mutant "conf checker: the base list check removed" "$conf" '    if need not in b:' '    if False:' "FAIL PRELOAD-BASE" "$tmp/c/auto_explain removed from the base list only"
+mutant "conf checker: the ANALYZE rule removed" "$conf" 'if kv.get("auto_explain.log_analyze") != "off":' 'if False:' "FAIL AE-ANALYZE" "$tmp/c/auto_explain.log_analyze on"
+mutant "conf checker: the default-off rule removed" "$conf" 'if kv.get("auto_explain.log_min_duration") != "-1":' 'if False:' "FAIL AE-DEFAULT-OFF" "$tmp/c/auto_explain on by default (threshold set)"
 mutant "conf checker: the FIRST-position rule removed" "$conf" 'if t and t[0] != "timescaledb":' 'if False:' "must be FIRST" "$tmp/c/timescaledb not first"
 run "$conf" "$tmp/does-not-exist"
 [[ $rc == 2 ]] && pass "conf: an unreadable directory is exit 2 (nothing checked), not a pass" || flunk "conf: unreadable directory" "rc=$rc"

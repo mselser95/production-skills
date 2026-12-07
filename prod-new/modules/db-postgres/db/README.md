@@ -52,7 +52,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `scripts/db-pin-check.sh` | offline gate (`make gates`): no latest, index digest on every reference, PG 18, pair rule, tag/version/data_directory consistency, staleness; checks compose files against the lock |
 | `scripts/db_pin_compose.py` | PyYAML parse of one compose file for the gate (services, build/extends refusal, duplicate keys) |
 | `scripts/tests/db-pin-check-selftest.sh` | hermetic selftest and mutation proof of the gate (`make selftests`) |
-| `scripts/db-conf-check.sh` | text check of both conf files: `auto_explain` preloaded in each (the Timescale file replaces the list), `timescaledb` first, parameter values never logged; comments stripped first |
+| `scripts/db-conf-check.sh` | text check of both conf files: `auto_explain` preloaded in each (the Timescale file replaces the list), `timescaledb` first, auto_explain off by default, `log_analyze` off, `Parameters:` line off; comments stripped first |
 | `scripts/db-migration-lint.sh` | text lint of migrations for locking / rewriting DDL (rules table below); scanning zero files fails unless `--allow-empty` |
 | `scripts/tests/db-sql-text-selftest.sh` | hermetic selftest of the two checks above: a red, a green and a mutation case per rule (`make selftests`); fixtures in `scripts/tests/ddl-lint-fixtures/` |
 | `scripts/db-bootstrap-test.sh` | Docker test (`make db-test`, CI job `db`): starts the compose stack in a throwaway project and runs the SQL assertions; `--variant plain\|timescale` |
@@ -79,42 +79,49 @@ service-python, assembles with exit 0 in layout `single` and in layout `monorepo
 
 ## Slow statements: auto_explain and the DDL lint
 
-### auto_explain (both variants)
+### auto_explain (both variants): loaded, OFF by default
 
 `auto_explain` is in `shared_preload_libraries` of BOTH conf files (`pg_stat_statements,auto_explain` and, because
 `postgresql.timescale.conf` REPLACES the list, `timescaledb,pg_stat_statements,auto_explain`, `timescaledb` first).
 `scripts/db-conf-check.sh` proves both lists offline; `db-bootstrap-test.sh` proves them on a running server.
 
+Why it is off (`auto_explain.log_min_duration = -1`): a plan the server logs can carry the values of the statement.
+An unnamed statement (most drivers) and the first executions of a prepared one are planned with the bound values
+folded in (a CUSTOM plan), so the plan text shows `Index Cond: (customer_id = 42)`. Bound values stay out of the
+duration line (`log_parameter_max_length = 0`) and out of a `Parameters:` line (`auto_explain.log_parameter_max_length = 0`),
+but NOT out of a custom plan's `Index Cond` / `Filter`; `$1` shows only in a generic plan. The module's other logs keep
+values out, so plans are an explicit, per-session decision, and the log is then as sensitive as the data. Choosing
+"on at 250ms" instead would log every slow statement's values. The docs for PostgreSQL 18 say of these settings: "Only
+superusers can change this setting" (as read on the page; PostgreSQL 15+ can also grant SET on a parameter to a role, and this module grants none).
+
 | Setting | Value | Why |
 |---|---|---|
-| `auto_explain.log_min_duration` | `250ms` | equals `log_min_duration_statement`: every logged slow statement has its plan next to it |
-| `auto_explain.log_analyze` | `off` | ANALYZE times every plan node of EVERY statement (the log decision comes after the run), so it taxes the whole workload, not the slow ones |
-| `auto_explain.log_buffers` / `log_timing` / `log_verbose` / `log_triggers` | `off` | the same per-node cost (buffers, timing), or noise (verbose, triggers) |
+| `auto_explain.log_min_duration` | `-1` | off; turn it on for ONE superuser session (below) |
+| `auto_explain.log_analyze` | `off` | ANALYZE times every plan node of EVERY statement while it is on (the log decision comes after the run), so it taxes the whole workload |
+| `auto_explain.log_buffers` / `log_timing` / `log_verbose` / `log_triggers` | `off` | the same per-node cost, or noise |
 | `auto_explain.log_nested_statements` | `off` | statements inside functions are not planned into the log |
 | `auto_explain.log_format` | `text` | readable in `docker logs`; `json` only for a tool |
-| `auto_explain.log_parameter_max_length` | `0` | a separate setting from `log_parameter_max_length`: without it the plan carries a `Parameters:` line with the bound values |
+| `auto_explain.log_parameter_max_length` | `0` | drops the `Parameters:` line (default -1 = all values); does not touch constants inside a custom plan |
 
-During an investigation, on ONE session (`SET auto_explain.log_analyze = on;` needs a superuser; the others in the
-module cannot) or by editing the conf and restarting: `log_analyze = on` (actual rows and times per node; cost: every
-statement is timed, expect a measurable slowdown on a busy server, so lower `log_min_duration` only together with a
-short window) and `log_buffers = on` (needs `log_analyze`). Put the values back afterwards; `db-conf-check.sh` refuses
-`log_analyze` on in the committed file, `auto_explain.log_parameter_max_length` other than 0, and a threshold that
-differs from `log_min_duration_statement`.
+Investigation, as a superuser, in the session that runs the statement: `SET auto_explain.log_min_duration = '250ms';`
+(and `SET auto_explain.log_analyze = on;` for actual rows and times; cost: every statement of that session is timed).
+Then read the log and `RESET` it. `db-conf-check.sh` refuses a committed default other than `-1`, `log_analyze` on,
+or `auto_explain.log_parameter_max_length` other than 0.
 
-Reading a plan from the log (`docker logs <container>` or the host's log driver). A slow statement is two entries:
+Reading a plan from the log (`docker logs <container>` or the host's log driver):
 
 ```
 LOG:  duration: 412.3 ms  plan:
         Query Text: SELECT ... FROM app.orders WHERE customer_id = $1
         Index Scan using orders_customer_idx on orders  (cost=0.29..8.31 rows=1 width=40)
-          Index Cond: (customer_id = $1)
+          Index Cond: (customer_id = 42)
 ```
 
-Read it bottom-up from the innermost node: the node type (`Seq Scan` over a large table where an index was expected is
-the usual finding), `cost=startup..total` and `rows` are the planner's estimates (without ANALYZE there are no actual
-numbers, and `$1` stays `$1`), `Index Cond` / `Filter` show what the index could and could not use. Match the entry to
+Read it from the innermost node: the node type (`Seq Scan` over a large table where an index was expected is the usual
+finding), `cost=startup..total` and `rows` are the planner's estimates (without ANALYZE there are no actual numbers).
+Note the `Index Cond` above shows 42, not `$1`: that is a custom plan, and the value is in the log. Match the entry to
 `pg_stat_statements` by the `Query Text`. A literal written INLINE in the SQL text is part of the text and is logged
-(see the comment in `postgresql.conf`); only bound parameters are kept out.
+(see the comment in `postgresql.conf`).
 
 ### The DDL lint
 
@@ -132,16 +139,28 @@ has migrations must not.
 | `CONSTRAINT-NOT-VALID` | `ADD [CONSTRAINT x] FOREIGN KEY` / `CHECK` without `NOT VALID` on an existing table | the validating scan holds a write-blocking lock; add it `NOT VALID`, then `VALIDATE CONSTRAINT` |
 | `ALTER-COLUMN-TYPE` | `ALTER COLUMN ... TYPE` | usually rewrites the table under `ACCESS EXCLUSIVE` |
 | `NO-LOCK-TIMEOUT` | DDL on an existing table and no `SET [LOCAL] lock_timeout` before the first one | the DDL queues behind a long transaction and every later query queues behind it |
-| `DROP-WITHOUT-ACK` | `DROP TABLE`, `DROP COLUMN` | data loss: needs the suppression below as the acknowledgement |
+| `DROP-WITHOUT-ACK` | `DROP TABLE`, `DROP COLUMN` | data loss: needs the suppression below as the acknowledgement. Not checked after a `-- +goose Down` or `-- migrate:down` (dbmate) marker: a down section drops what the up section made; no other tool's marker is recognised |
+| `ADD-UNIQUE-PK-BUILDS-INDEX` | `ADD [CONSTRAINT x] UNIQUE` / `PRIMARY KEY` on an existing table without `USING INDEX` | builds the index under a write-blocking lock; `CREATE UNIQUE INDEX CONCURRENTLY` first, then `ADD CONSTRAINT ... USING INDEX` |
+| `SET-NOT-NULL-SCANS` | `ALTER COLUMN ... SET NOT NULL` on an existing table | full scan under `ACCESS EXCLUSIVE` unless a validated `CHECK (col IS NOT NULL)` already proves it (then suppress with that reason) |
 
-Suppress on the statement's lines or the line before it: `-- ddl-lint: allow <rule> <reason>`. The reason is
-mandatory (without one the comment is itself a finding, `NO-REASON`, and suppresses nothing); an unknown rule name is
-`UNKNOWN-RULE`. For `NO-LOCK-TIMEOUT` the comment may be anywhere in the file.
+A table made by `CREATE TABLE IF NOT EXISTS` counts as existing (it may have been there). `SET lock_timeout = 0` (or
+`DEFAULT`) disables the timeout and does not satisfy `NO-LOCK-TIMEOUT`.
+
+Suppress with `-- ddl-lint: allow <rule> <reason>`. A suppression belongs to exactly ONE statement: the one that has code
+on the comment's own line (a comment at the end of a line), else the one whose lines contain it, else the NEXT one; it
+never reaches a following statement. The reason is mandatory (without one the comment is itself a finding, `NO-REASON`,
+and suppresses nothing); an unknown rule name is `UNKNOWN-RULE`. For `NO-LOCK-TIMEOUT` the comment may be anywhere in the file.
 
 What it cannot see: dynamic SQL (`EXECUTE`), `DO` blocks and function bodies (`$$...$$` are blanked); a statement
 split across files; tables created in an EARLIER migration count as existing (that is the point), a table created in
 the same file as new; schema aliases and `search_path`; migration-tool directives (a transaction is only an explicit
-`BEGIN`); table size or traffic; whether a `NOT VALID` constraint is ever validated.
+`BEGIN`); table size or traffic; whether a `NOT VALID` constraint is ever validated. Listed, with no rule: a volatile
+`DEFAULT` on `ADD COLUMN` (rewrites the table), `GENERATED ... STORED`, `serial`/`bigserial`, `RENAME`, `DROP
+CONSTRAINT` / `DROP INDEX`, and the size of a `lock_timeout`.
+
+Honest status: nothing wires this lint into a generated service's gate yet, and in THIS repository it scans zero files
+(`--allow-empty`: the module ships no migrations). What is proven is the lint's behaviour on its fixtures
+(`scripts/tests/db-sql-text-selftest.sh`), not any real migration.
 
 ## The bootstrap test (Docker)
 
@@ -338,7 +357,8 @@ deliberately.
 - `make gates` passes both compose files (`db/compose.yml`, `db/compose.timescale.yml`) to `db-pin-check.sh`
   together with the lock, so a compose image that drifts from the lock is red offline.
 - The conf and lint checks are text checks. That `auto_explain.so` ships in both pinned images, that the server
-  starts with it, and that a slow statement leaves a plan with no bound value in the log are proven only by the
-  CI `db` job (`db-bootstrap-test.sh`, both legs); the lint reads text, not a database.
+  starts with it, that no plan is logged by default, that a superuser session can turn it on, and that the plan then
+  shows the bound value (asserted, so the claim stays true) are proven only by the CI `db` job
+  (`db-bootstrap-test.sh`, both legs); the lint reads text, not a database.
 - The bootstrap test (above) is what proves the compose stack itself starts and behaves. Its linux/amd64
   result on the current head has not been observed (see CI).
