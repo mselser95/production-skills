@@ -277,6 +277,40 @@ def read_ratchet(path):
     return vals, raises, errs
 
 
+NEAR_COPY_MAX = 0.6  # measured max pair share on the 69 cards when this landed: 0.08
+def near_copy_check(parsed, findings):
+    """A card must not share more than NEAR_COPY_MAX of its decision bullets (tags stripped, identical or within 2 words) with ONE
+    other card: copying a card under a new id, or adding a word to every bullet, is not a new card. Tripwire, not a proof."""
+    from collections import Counter
+    bl = []  # per card: (rel, [(nwords, frozenset)])
+    for rel, hdr, body in parsed:
+        sec, L = sections(body), []
+        for s in ("Choose", "Avoid", "Failure modes"):
+            for b in (bullets(sec[s]) if sec[s] else []):
+                w = re.findall(r"[a-z0-9]+", re.sub(r"\[(?:cite|own|tools):[^\]]*\]", "", b).lower())
+                if len(w) >= 5:
+                    L.append((len(w), frozenset(w)))
+        bl.append((rel, L))
+    post = {}
+    for ci, (_, L) in enumerate(bl):
+        for bi, (_, S) in enumerate(L):
+            for w in S:
+                post.setdefault(w, []).append((ci, bi))
+    for ci, (rel, L) in enumerate(bl):
+        if len(L) < 3:
+            continue
+        hit = {}
+        for bi, (n, S) in enumerate(L):
+            cnt = Counter(x for w in S if len(post[w]) <= 30 for x in post[w] if x[0] != ci)
+            for (cj, bj), c in cnt.items():
+                if c * 2 >= n and abs(bl[cj][1][bj][0] - n) <= 2 and len(S ^ bl[cj][1][bj][1]) <= 4:
+                    hit.setdefault(cj, set()).add(bi)
+        for cj, bis in sorted(hit.items()):
+            if len(bis) > NEAR_COPY_MAX * len(L):
+                findings.append("%s: %d of %d decision bullets are identical or within 2 words of bullets of %s (%d%%, max %d%%): "
+                                "a near copy of another card covers nothing, write the card's own claims" % (rel, len(bis), len(L), bl[cj][0], 100 * len(bis) // len(L), int(NEAR_COPY_MAX * 100)))
+
+
 def library_own_checks(top, parsed, findings):
     vals, _, errs = read_ratchet(os.path.join(top, RATCHET_FILE))
     findings.extend(errs)
@@ -670,6 +704,7 @@ def run(argv, findings):
         findings.append("%s: no cards" % args[0])
     elif parsed:
         library_own_checks(args[0], parsed, findings)
+        near_copy_check(parsed, findings)
     return n
 
 

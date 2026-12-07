@@ -170,14 +170,17 @@ def compare_base(label, path, override, cur, raises):
     with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as t:
         t.write(txt)
     base, braises, _ = cl.read_ratchet(t.name); os.unlink(t.name)
-    # a raise line is valid only when it is NEW in this change (absent on the base) and its numbers are exactly base -> current;
-    # anything else is stale (parked or mismatched) and must be deleted
-    valid = []
+    # a raise line authorises a rise only when it is NEW in this change (absent from the base, reason included) and its numbers are
+    # exactly base -> current. A line already on the base authorises nothing and is not an error (master stays green after a merge).
+    valid, seen_new = [], set()
     for r in raises:
         k, old, new, why = r
-        if (k, old, new) in [(x[0], x[1], x[2]) for x in braises]:
-            out.append("FAIL %s: stale raise line '# raise: %s %d->%d ...' is already on the base ref: delete that line" % (label, k, old, new))
-        elif k in cur and k in base and cur[k] == new and base[k] == old and new > old:
+        if r in braises:
+            print("NOTE %s: raise line '%s %d->%d' already on base, no longer needed: delete at leisure" % (label, k, old, new)); continue
+        if (k, old, new) in seen_new:
+            out.append("FAIL %s: duplicate new raise line '# raise: %s %d->%d ...': keep one" % (label, k, old, new)); continue
+        seen_new.add((k, old, new))
+        if k in cur and k in base and cur[k] == new and base[k] == old and new > old:
             valid.append(r)
         else:
             out.append("FAIL %s: stale raise line '# raise: %s %d->%d ...' matches no change (base %s, current %s): delete that line"

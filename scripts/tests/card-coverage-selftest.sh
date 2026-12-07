@@ -148,9 +148,21 @@ cases() {  # the whole battery against $SCR
   # a raise line is valid only when NEW in this change and exactly base -> current: parked, stale and mismatched lines are errors
   tree p1; printf '# max-thin: 2\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/p1/ratchet.tsv"; printf '# max-thin: 2\n' > "$tmp/bf-p1.tsv"
   run parked-raise-value-unchanged 1 "stale raise line '# raise: max-thin 2->9 ...' matches no change (base 2, current 2): delete that line" "$tmp/p1" --base-ratchet "$tmp/bf-p1.tsv"
-  printf '# max-thin: 2\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/bf-p2.tsv"
-  tree p2; printf '# max-thin: 9\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/p2/ratchet.tsv"
-  run raise-line-already-on-base 1 "is already on the base ref: delete that line" "$tmp/p2" --base-ratchet "$tmp/bf-p2.tsv"
+  # a raise line already on the base authorises nothing and is not an error (master stays green after the merge)
+  printf '# max-thin: 9\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/bf-p2.tsv"
+  tree p2; cp "$tmp/bf-p2.tsv" "$tmp/p2/ratchet.tsv"
+  run raise-line-already-on-base 0 "NOTE ratchet.tsv: raise line 'max-thin 2->9' already on base, no longer needed: delete at leisure" "$tmp/p2" --base-ratchet "$tmp/bf-p2.tsv"
+  printf '# max-thin: 2\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/bf-p2b.tsv"
+  tree p2b; printf '# max-thin: 9\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/p2b/ratchet.tsv"
+  run base-line-does-not-authorise-a-rise 1 "max-thin rose 2->9 on the base ref with no '# raise: max-thin 2->9 <reason>' line" "$tmp/p2b" --base-ratchet "$tmp/bf-p2b.tsv"
+  tree p2c; printf '# max-thin: 9\n# raise: max-thin 2->9 parked for a later change nobody will review then\n# max-thin: 9\n' > /dev/null
+  printf '# max-thin: 12\n# raise: max-thin 2->9 parked for a later change nobody will review then\n# raise: max-thin 9->12 a new correct line for this change only\n' > "$tmp/p2c/ratchet.tsv"
+  printf '# max-thin: 9\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/bf-p2c.tsv"
+  run base-line-plus-new-correct-line 0 "RAISE ratchet.tsv max-thin 9->12: a new correct line for this change only" "$tmp/p2c" --base-ratchet "$tmp/bf-p2c.tsv"
+  tree p2d; printf '# max-thin: 2\n# raise: max-thin 2->9 reworded reason for the same parked numbers here\n' > "$tmp/p2d/ratchet.tsv"
+  run reworded-parked-line-is-new-and-stale 1 "stale raise line '# raise: max-thin 2->9 ...' matches no change (base 2, current 2)" "$tmp/p2d" --base-ratchet "$tmp/bf-p2b.tsv"
+  tree p2e; printf '# max-thin: 12\n# raise: max-thin 2->12 first copy of the new line\n# raise: max-thin 2->12 second copy of the new line\n' > "$tmp/p2e/ratchet.tsv"; printf '# max-thin: 2\n' > "$tmp/bf-p2e.tsv"
+  run duplicate-new-raise-line 1 "duplicate new raise line '# raise: max-thin 2->12 ...'" "$tmp/p2e" --base-ratchet "$tmp/bf-p2e.tsv"
   tree p3; printf '# max-thin: 9\n# raise: max-thin 1->9 wrong old value in this raise line\n' > "$tmp/p3/ratchet.tsv"; printf '# max-thin: 2\n' > "$tmp/bf-p3.tsv"
   run raise-line-wrong-old 1 "stale raise line '# raise: max-thin 1->9 ...' matches no change (base 2, current 9)" "$tmp/p3" --base-ratchet "$tmp/bf-p3.tsv"
   tree p4; printf '# max-thin: 9\n# raise: max-thin 2->7 wrong new value in this raise line\n' > "$tmp/p4/ratchet.tsv"
@@ -193,7 +205,7 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
     copy) tree m_cp; sed 's/^id: .*/id: copy-of-cache/' "$tmp/m_cp/cache-aside-invalidation.md" > "$tmp/m_cp/copy-of-cache.md"; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/m_cp/cache-aside-invalidation.md" "$tmp/m_cp/copy-of-cache.md"; rm -f "$tmp"/m_cp/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_cp/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_cp" ;;
     parked) tree m_pk; printf '# max-thin: 2\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/m_pk/ratchet.tsv"; printf '# max-thin: 2\n' > "$tmp/bf-mpk.tsv"; run x 1 "stale raise line" "$tmp/m_pk" --base-ratchet "$tmp/bf-mpk.tsv" ;;
     anyraise) tree m_ar; printf '# max-thin: 9\n# raise: max-thin 1->7 wrong numbers but the key is right here\n' > "$tmp/m_ar/ratchet.tsv"; printf '# max-thin: 2\n' > "$tmp/bf-mar.tsv"; run x 1 "stale raise line" "$tmp/m_ar" --base-ratchet "$tmp/bf-mar.tsv" ;;
-    onbase) tree m_ob; printf '# max-thin: 9\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/m_ob/ratchet.tsv"; printf '# max-thin: 2\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/bf-mob.tsv"; run x 1 "already on the base ref" "$tmp/m_ob" --base-ratchet "$tmp/bf-mob.tsv" ;;
+    onbase) tree m_ob; printf '# max-thin: 9\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/m_ob/ratchet.tsv"; printf '# max-thin: 2\n# raise: max-thin 2->9 parked for a later change nobody will review then\n' > "$tmp/bf-mob.tsv"; run x 1 "rose 2->9" "$tmp/m_ob" --base-ratchet "$tmp/bf-mob.tsv" ;;
     struck) tree m_sk; sed -i.b 's/^- Give every key.*/& ~~[cite: ddia2:ch09]~~/' "$tmp/m_sk/cache-aside-invalidation.md"; sed -i.b 's/^- Cap follower.*/& ~~[cite: ddia2:ch09]~~/' "$tmp/m_sk/replication-lag-reads.md"; rm -f "$tmp"/m_sk/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_sk/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_sk" ;;
     alt) tree m_al; sed -i.b 's/^- Write-through caching.*/& [cite: ddia2:ch09]/' "$tmp/m_al/cache-aside-invalidation.md"; sed -i.b 's/^- Synchronous replication.*/& [cite: ddia2:ch09]/' "$tmp/m_al/replication-lag-reads.md"; rm -f "$tmp"/m_al/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_al/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_al" ;;
     lint) tree m_l; sed -i.b 's/^cite: .*/cite: paper:not-in-index/' "$tmp/m_l/cache-aside-invalidation.md"; rm -f "$tmp"/m_l/*.b; run x 1 "card-lint failed" "$tmp/m_l" ;;
@@ -225,8 +237,8 @@ mutant duplicate-key-allowed 's/            elif k in vals:/            elif Fal
 mutant ci-open-when-base-unreadable 's/        if os.environ.get("CI") == "true":/        if False:/' ciclosed
 mutant copied-bullets-count-per-card 's/                if h in seen_bullets:/                if False:/' copy
 mutant raise-line-parked-accepted 's/ and cur\[k\] == new and base\[k\] == old and new > old:/ and base[k] == old and new > old:/' parked
-mutant raise-line-any-numbers 's/        elif k in cur and k in base and cur\[k\] == new and base\[k\] == old and new > old:/        elif k in cur:/' anyraise
-mutant raise-line-on-base-accepted 's/        if (k, old, new) in \[(x\[0\], x\[1\], x\[2\]) for x in braises\]:/        if False:/' onbase
+mutant raise-line-any-numbers 's/        if k in cur and k in base and cur\[k\] == new and base\[k\] == old and new > old:/        if k in cur:/' anyraise
+mutant raise-line-on-base-accepted 's/        if r in braises:/        if r in braises and False:/' onbase
 mutant struck-text-covers 's/~~\.\*?~~|//' struck lint
 mutant alternatives-count 's/for s in ("Choose", "Avoid", "Failure modes"):/for s in ("Choose", "Avoid", "Failure modes", "Alternatives"):/' alt lint
 mutant lint-ignored 's/if r.returncode != 0:/if False:/' lint

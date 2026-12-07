@@ -82,8 +82,11 @@ two library-wide rules, which are TRIPWIRES against mass padding and not proof o
 
 `ratchet.tsv` holds the numbers. Every `max-*` there (and the ledger's `max-rows`) may fall and never rise past the value on the
 base ref (`card-coverage.sh --base REF`, default `origin/master`; unreadable base is a NOTE locally and a FAIL when `CI=true`);
-a rise needs a line `# raise: <key> <old>-><new> <reason of 5+ words>` in the same file, which the gate prints. The line is valid only in the change that makes the rise: it must be absent on the base ref and its numbers must equal base -> current. A line that is already on the base (a rise that merged), or one whose numbers match no change (parked for later), is an error that names the line to delete, so the next change touching the file removes it. Duplicate keys,
+a rise needs a line `# raise: <key> <old>-><new> <reason of 5+ words>` in the same file, which the gate prints. The line authorises a rise only in the change that makes it: it must be NEW (absent on the base ref) and its numbers must equal base -> current. A new line that matches no change (parked for later, or reworded) is an error; a line already on the base authorises nothing and only prints a NOTE (delete it at leisure), so master stays green after a merge. Duplicate keys,
 non-digit and absurd (over 6 digits) values are errors. When a count falls below its ratchet the lint prints a NOTE: tighten it.
+
+- A card may not share more than 60% of its decision bullets (tags stripped, identical or within 2 words) with ONE other card:
+  a near copy covers nothing and is not a card (measured maximum on the 69 cards: 8%). Tripwire: a real rewrite passes.
 
 ## Source coverage (`scripts/card-coverage.sh`)
 

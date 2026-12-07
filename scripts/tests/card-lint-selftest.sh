@@ -384,6 +384,20 @@ cntline="$(run "$tmp/cnt" --index "$idx" --dump | grep "^CARD${T}replication-lag
 if cmp -s "$tmp/cnt/$a" "$fx/$a"; then fail "decision-bullet counts: mutation not applied"
 elif [[ "$cntline" == *"${T}ddia2:ch05:5${T}"* ]]; then pass; else fail "decision-bullet counts: want ddia2:ch05:5 got: $cntline"; fi
 
+# same text, DIFFERENT cites: two distinct bullets (the hash covers the tags), so the count is 6, not 5
+fresh cnt2
+sed -i.bak '/^- Route/{p;s/ch05\.2/ch05.3/;}' "$tmp/cnt2/$a" && rm -f "$tmp"/cnt2/*.bak
+cnt2line="$(run "$tmp/cnt2" --index "$idx" --dump | grep "^CARD${T}replication-lag-reads")"
+if cmp -s "$tmp/cnt2/$a" "$fx/$a"; then fail "same-text-different-cites: mutation not applied"
+elif [[ "$cnt2line" == *"${T}ddia2:ch05:6${T}"* ]]; then pass; else fail "same-text-different-cites: want ddia2:ch05:6 got: $cnt2line"; fi
+# a near copy: the same card under a new id with one word added to every decision bullet
+fresh ncopy; sed 's/^id: .*/id: copy-of-cache/;/^- /{/^- \(Write-through\|Read replicas\|Materialized\|Cache-aside\)/!s/\. \[/ again. [/;}' "$tmp/ncopy/$b" > "$tmp/ncopy/copy-of-cache.md"
+if cmp -s "$tmp/ncopy/copy-of-cache.md" "$tmp/ncopy/$b"; then fail "near-copy: mutation not applied"; fi
+printf '# max-filler: 99\n# max-header-unbacked: 99\n' > "$tmp/ncopy/ratchet.tsv"
+expect near-copy-card 'near copy of another card covers nothing' "$tmp/ncopy" --index "$idx"
+fresh ncopy0; printf '# max-filler: 99\n' > "$tmp/ncopy0/ratchet.tsv"
+accepts two-different-cards-are-not-near-copies "$tmp/ncopy0" --index "$idx"
+
 wait
 res="$(python3 -I -B - "$lint" "$Q" <<'PY'
 import importlib.util, io, contextlib, sys
