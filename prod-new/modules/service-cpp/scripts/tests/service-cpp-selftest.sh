@@ -217,6 +217,31 @@ assert str(s) != o, "the python edit changed nothing"
 open(p, "w", encoding="utf-8").write(s)' "$U/$1" "$2"; }
 # ---- mutations (each is a function that edits $U and returns 0 when it applied) -------------------------------------------
 m_rm_file() { [ -f "$U/$1" ] && rm "${U:?}/$1"; }
+m_rm_tests_tidy() { m_rm_file tests/.clang-tidy; }
+m_h_trivial() { py cmake/hardening.txt 's = s.replace("-ftrivial-auto-var-init=zero\n", "", 1)'; }
+m_h_arm_atomics() { py cmake/hardening-aarch64.txt 's = s.replace("-mno-outline-atomics\n", "", 1)'; }
+m_h_bti() { py gates/hardening-check.py 's = s.replace("if \"BTI\" not in notes or \"PAC\" not in notes:", "if \"PAC\" not in notes:", 1)'; }
+m_h_asserts() { py gates/hardening-check.py 's = s.replace("\"-D_GLIBCXX_ASSERTIONS\", ", "", 1)'; }
+m_h_trivial_check() { py gates/hardening-check.py 's = s.replace("\n                     \"-ftrivial-auto-var-init=zero\"):", "):", 1)'; }
+m_df_noread() { py Dockerfile 's = s.replace("RUN python3 gates/hardening-check.py build/release/service build/release\n", "", 1)'; }
+m_df_nocopy() { py Dockerfile 's = s.replace("COPY gates/hardening-check.py ./gates/hardening-check.py\n", "", 1)'; }
+m_t_image() { py Makefile 's = s.replace("fuzz sbom image", "fuzz sbom", 1)'; }
+m_t_tidytests() { py Makefile 's = s.replace("tidy tidy-tests asan", "tidy asan", 1)'; }
+m_t_tt_fuzz() { py unit.mk 's = s.replace("-p build/fuzz", "-p build/dev", 1)'; }
+m_i_ro_unit() { py gates/in-toolchain.sh 's = s.replace("mounts=(-v \"$unit:/work:ro\" -v \"$unit/build:/work/build\")", "mounts=(-v \"$unit:/work\" -v \"$unit/build:/work/build\")", 1)'; }
+m_i_fix_dirs() { py gates/in-toolchain.sh 's = s.replace("for d in src tests fuzz; do", "for d in src tests fuzz gates; do", 1)'; }
+m_i_orphan() { py gates/in-toolchain.sh 's = s.replace("exec \"${cmd[@]}\"", "exec timeout 600 \"${cmd[@]}\"\n# docker run --rm\ntimeout 5 docker run --rm x", 1)'; }
+m_i_rm() { py gates/in-toolchain.sh 's = s.replace("exec \"${cmd[@]}\"", "docker rm -f \"${IN_TOOLCHAIN_NAME:-x}\"\nexec \"${cmd[@]}\"", 1)'; }
+m_i_cid() { py gates/in-toolchain.sh 's = s.replace("--cap-drop ALL --security-opt", "--cidfile /tmp/cid --cap-drop ALL --security-opt", 1)'; }
+m_i_fix_test() { py unit.mk 's = s.replace("\t$(CLANG) bash gates/run-tests.sh build/dev/service_tests\n", "\tIN_TOOLCHAIN_FIX=1 $(CLANG) bash gates/run-tests.sh build/dev/service_tests\n", 1)'; }
+m_i_fix_fmt() { py unit.mk 's = s.replace("IN_TOOLCHAIN_FIX=1 $(CLANG) sh -c", "$(CLANG) sh -c", 1)'; }
+m_i_image_net() { py unit.mk 's = s.replace("docker build --network none ", "docker build ", 1)'; }
+m_p_enomem() { py src/shell/server.cpp 's = s.replace(" || err == ENOMEM", "", 1)'; }
+m_p_backoff() { py src/shell/server.cpp 's = s.replace("std::this_thread::sleep_for(std::chrono::milliseconds(100));", "(void)0;", 1)'; }
+m_p_readyz() { py src/shell/server.cpp 's = s.replace("std::string_view(\"GET /readyz\")", "std::string_view(\"GET /readyx\")", 1)'; }
+m_p_probeworkers() { py src/shell/server.cpp 's = s.replace("probe_workers", "probe_workerz")'; }
+m_o_acceptmetric() { py src/shell/metrics.cpp 's = s.replace("# TYPE svc_accept_errors_total counter", "# TYPE svc_accept_errors_total gauge", 1)'; }
+m_o_acceptyaml() { py observability/emitted-metrics.yaml 's = s.replace("- name: svc_accept_errors_total", "- name: svc_accept_errors", 1)'; }
 m_rm_sbom() { m_rm_file gates/sbom.py; }
 m_rm_clean_fixture() { m_rm_file tests/archfixtures/clean/bad.cpp; }
 m_img_junk() { printf 'not a pin\n' >>"$U/image.lock"; }
@@ -268,7 +293,7 @@ m_h_arm() { printf -- '-mbranch-protection=standard\n' >"$U/cmake/hardening-aarc
 m_h_x86() { printf -- '-fcf-protection=none\n' >"$U/cmake/hardening-x86_64.txt"; }
 m_h_apply() { py CMakeLists.txt 's = s.replace("  svc_read_list(hardening-link.txt HARDEN_LINK)\n", "", 1)'; }
 m_h_check() { py gates/hardening-check.py 's = s.replace("fail(\"fortify\"", "fail(\"fortif\"", 1)'; }
-m_h_pac() { py gates/hardening-check.py 's = s.replace("if \"PAC\" not in notes:", "if False:", 1)'; }
+m_h_pac() { py gates/hardening-check.py 's = s.replace("if \"BTI\" not in notes or \"PAC\" not in notes:", "if False:", 1)'; }
 m_s_leaks() { py unit.mk 's = s.replace("detect_leaks=1:abort_on_error=0,UBSAN_OPTIONS", "detect_leaks=0:abort_on_error=0,UBSAN_OPTIONS", 1)'; }
 m_s_preset() { py unit.mk 's = s.replace("cmake --preset asan-ubsan > /dev/null", "cmake --preset dev > /dev/null", 1)'; }
 m_s_tsan() { py unit.mk 's = s.replace("TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1", "TSAN_OPTIONS=second_deadlock_stack=1", 1)'; }
@@ -284,7 +309,7 @@ m_df_tests() { py Dockerfile 's = s.replace(" -DSVC_TESTS=OFF", "", 1)'; }
 m_df_preset() { py Dockerfile 's = s.replace("cmake --preset release", "cmake --preset dev", 1)'; }
 m_df_entry() { py Dockerfile 's = s.replace("ENTRYPOINT [\"/app/service\"]", "ENTRYPOINT [\"/bin/sh\"]", 1)'; }
 m_df_single() { py Dockerfile 's = s.replace("FROM ${RUNTIME_IMAGE}\n", "", 1)'; }
-m_t_verify() { py Makefile 's = s.replace("verify: check-fast gcc-test tidy asan tsan hardening fuzz sbom", "verify: check-fast gcc-test tidy asan hardening fuzz sbom", 1)'; }
+m_t_verify() { py Makefile 's = s.replace("verify: check-fast gcc-test tidy tidy-tests asan tsan hardening fuzz sbom image", "verify: check-fast gcc-test tidy tidy-tests asan hardening fuzz sbom image", 1)'; }
 m_t_audit() { printf '\naudit:\n\t@echo "audit: ok"\n' >>"$U/unit.mk"; }
 m_t_order() { py Makefile 's = s.replace("toolchain fmt-check compile test architecture", "compile toolchain fmt-check test architecture", 1)'; }
 m_t_echo() { py unit.mk 's = s.replace("\t@echo \"sbom: ok\"\n", "", 1)'; }
@@ -366,7 +391,7 @@ m_o_dup() { printf -- '- name: svc.deposit\n  emitted_by: src/orchestration/ledg
 m_o_garbage() { printf 'garbage line\n' >>"$U/observability/spans.yaml"; }
 m_o_unemitted() { printf -- '\n- name: svc_extra_total\n  type: counter\n  labels: []\n  note: x\n' >>"$U/observability/emitted-metrics.yaml"; }
 m_o_badname() { py observability/emitted-metrics.yaml 's = s.replace("- name: svc_ledger_balance_minor", "- name: ledger_balance", 1)'; }
-m_o_type() { py observability/emitted-metrics.yaml 's = s.replace("  type: counter\n", "  type: histogram\n", 1)'; }
+m_o_type() { py observability/emitted-metrics.yaml 's = s.replace("  type: counter\n  labels: [command, outcome]", "  type: histogram\n  labels: [command, outcome]", 1)'; }
 m_o_info() { py observability/emitted-metrics.yaml 's = s.replace("- name: svc_build_info", "- name: svc_buildinfo", 1)'; }
 m_o_emitter() { py observability/spans.yaml 's = s.replace("emitted_by: src/shell/router.cpp", "emitted_by: src/core/event.cpp", 1)'; }
 m_o_type_src() { py src/shell/metrics.cpp 's = s.replace("# TYPE svc_commands_total counter", "# TYPE svc_commands_total gauge", 1)'; }
@@ -385,7 +410,7 @@ m_x_seed() { py tests/test_journal.cpp 's = s.replace("std::mt19937_64 rng(testi
 m_x_envseed() { py tests/main.cpp 's = s.replace("\"TEST_SEED\"", "\"TEST_SEEDX\"", 1)'; }
 m_x_if0() { printf '\n#if 0\nTEST(planted_dead) {\n}\n#endif\n' >>"$U/tests/test_core.cpp"; }
 m_x_words() { printf '\n// exit(1) and SKIP_TEST() would be refused; here they are only words\nTEST(planted_words) {\n  const char* s = "exit(1) SKIP_TEST() random_device";\n  CHECK(s != nullptr);\n}\n' >>"$U/tests/test_core.cpp"; }
-m_x_few() { py tests/test_http_parser.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_seen_window.cpp 's = "#include \"harness.hpp\"\n"'; }
+m_x_few() { py tests/test_http_parser.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_seen_window.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_journal.cpp 's = "#include \"harness.hpp\"\n"'; }
 m_f_job() { py .github/workflows/cpp-unit.yml 's = s + "\n  extra:\n    name: another job\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"'; }
 m_f_sched() { py .github/workflows/cpp-unit.yml 's = s.replace("  workflow_call:\n", "  schedule:\n    - cron: \"0 0 * * *\"\n  workflow_call:\n", 1)'; }
 m_f_pathdiff() { py .github/workflows/cpp-unit.yml 'i = s.rindex("      - \"fuzz/**\"\n"); s = s[:i] + s[i + len("      - \"fuzz/**\"\n"):]'; }
@@ -416,6 +441,31 @@ m_d_dl() { printf 'file(DOWNLOAD https://example.invalid/x /tmp/x)\n' >>"$U/CMak
 
 # ======================= cases =======================
 # files
+mutfn files "missing tests/.clang-tidy" "missing tests/.clang-tidy" m_rm_tests_tidy
+mutfn hardening "no trivial auto var init" "hardening.txt lacks -ftrivial-auto-var-init=zero" m_h_trivial
+mutfn hardening "aarch64 without -mno-outline-atomics" "is not exactly -mbranch-protection=standard" m_h_arm_atomics
+mutfn hardening "the gate stops requiring BTI" "does not read .BTI. not in notes" m_h_bti
+mutfn hardening "the gate stops reading _GLIBCXX_ASSERTIONS per unit" "does not read .-D_GLIBCXX_ASSERTIONS" m_h_asserts
+mutfn hardening "the gate stops reading the trivial-init flag per unit" "does not read .-ftrivial-auto-var-init=zero" m_h_trivial_check
+mutfn dockerfile "the shipped binary is not read" "does not READ the binary it ships" m_df_noread
+mutfn dockerfile "the hardening check is not copied into the build" "does not READ the binary it ships" m_df_nocopy
+mutfn targets "verify without the image" "verify does not depend on image" m_t_image
+mutfn targets "verify without tidy-tests" "verify does not depend on tidy-tests" m_t_tidytests
+mutfn targets "tidy-tests not reading the fuzz database" "tidy-tests does not analyse the tests" m_t_tt_fuzz
+mutfn isolation "the unit bound read-write" "does not mount the unit read-only" m_i_ro_unit
+mutfn isolation "the fix mode mounts more than the sources" "mounts something other than src, tests and fuzz" m_i_fix_dirs
+mutfn isolation "timeout docker run" "orphan-prone pattern" m_i_orphan
+mutfn isolation "removal by name" "orphan-prone pattern" m_i_rm
+mutfn isolation "a cidfile" "orphan-prone pattern" m_i_cid
+mutfn isolation "a gate in the fix mode" "target test uses IN_TOOLCHAIN_FIX" m_i_fix_test
+mutfn isolation "fmt outside the explicit fix mode" "fmt target does not run in the explicit fix mode" m_i_fix_fmt
+mutfn isolation "an image build with a network" "image build does not run with --network none" m_i_image_net
+mutfn endpoints "ENOMEM is not a back-off error" "lacks ENOMEM" m_p_enomem
+mutfn endpoints "no accept back-off" "lacks std::this_thread::sleep_for" m_p_backoff
+mutfn endpoints "readyz is not a probe" "lacks std::string_view" m_p_readyz
+mutfn endpoints "no probe workers" "lacks probe_workers" m_p_probeworkers
+mutfn observability "the accept metric loses its TYPE" "does not expose # TYPE svc_accept_errors_total counter" m_o_acceptmetric
+mutfn observability "the accept metric is not declared as emitted" "svc_accept_errors is declared but" m_o_acceptyaml
 mutfn files "missing gates/sbom.py" "missing gates/sbom.py" m_rm_sbom
 mutfn files "missing the clean fixture" "missing tests/archfixtures/clean/bad.cpp" m_rm_clean_fixture
 mut files "image.lock repeats a key" "image.lock repeats CLANG_VERSION" image.lock $'CLANG_VERSION=21.1.8\n' $'CLANG_VERSION=21.1.8\nCLANG_VERSION=21.1.8\n'
@@ -495,7 +545,7 @@ green "a comment naming -Wno-error" m_w_comment
 # hardening
 mutfn hardening "no stack clash protection" "hardening.txt lacks -fstack-clash-protection" m_h_clash
 mutfn hardening "no BIND_NOW" "hardening-link.txt lacks -Wl,-z,now" m_h_now
-mutfn hardening "another aarch64 flag" "is not exactly -mbranch-protection=pac-ret" m_h_arm
+mutfn hardening "another aarch64 flag" "is not exactly -mbranch-protection=standard" m_h_arm
 mutfn hardening "another x86_64 flag" "is not exactly -fcf-protection=full" m_h_x86
 mutfn hardening "the link list is not applied" "does not apply the hardening lists" m_h_apply
 mutfn hardening "the fortify check renamed away" "has no .fortify. check" m_h_check

@@ -42,7 +42,7 @@ TEST(a_bad_value_names_the_variable_and_never_echoes_the_value) {
                                                         {"SVC_HOST", "999.1.1.1"},
                                                         {"SVC_JOURNAL_FILE", ""}}) {
     const auto c = config_from({{key, value}});
-    CHECK_MSG(!c.has_value(), key + "=" + value);
+    CHECK_MSG(!c.has_value(), std::string(key).append("=").append(value));
     if (!c && !value.empty()) {
       CHECK_MSG(c.error().find(key) != std::string::npos, c.error());
       CHECK_MSG(c.error().find(value) == std::string::npos || value.size() < 3, c.error());

@@ -7,6 +7,8 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
+#include <functional>
 #include <thread>
 
 #include "harness.hpp"
@@ -80,10 +82,13 @@ struct App {
   shell::Router router{ledger, metrics, observability, logger, ids, lifecycle};
   std::unique_ptr<shell::Server> server;
 
-  explicit App(std::chrono::milliseconds io = 1000ms) {
+  explicit App(std::chrono::milliseconds io = 1000ms, const std::function<void(shell::ServerOptions&)>& tweak = {}) {
     shell::ServerOptions opt;
     opt.io_timeout = io;
     opt.workers = 4;
+    if (tweak) {
+      tweak(opt);
+    }
     auto s = shell::Server::start(opt, [this](const shell::Request& r) { return router.handle(r); });
     CHECK(s.has_value());
     server = std::move(*s);
@@ -173,7 +178,7 @@ TEST(concurrent_clients_see_a_consistent_ledger) {
     th.join();
   }
   CHECK_EQ(applied.load(), kThreads * kEach);
-  CHECK_EQ(*app.ledger.balance(), 2 * kThreads * kEach);
+  CHECK_EQ(*app.ledger.balance(), static_cast<std::int64_t>(2) * kThreads * kEach);
   CHECK_EQ(app.store.events()->size(), static_cast<std::size_t>(kThreads * kEach));
 }
 
@@ -203,4 +208,90 @@ TEST(stop_lets_an_in_flight_request_finish_then_refuses_new_connections) {
   stopper.join();
   CHECK(has(got, "200 OK"));
   CHECK_EQ(connect_to(port), -1);  // the listener is closed
+}
+
+TEST(accept_failures_back_off_are_counted_and_the_listener_recovers) {
+  std::atomic<int> calls{0};
+  std::atomic<int> errors{0};
+  std::atomic<int> bursts{0};
+  std::atomic<bool> exhausted{true};
+  App app(2000ms, [&](shell::ServerOptions& o) {
+    o.accept_fn = [&](int listen_fd) {
+      ++calls;
+      if (exhausted.load()) {
+        errno = EMFILE;  // the descriptor table is full
+        return -1;
+      }
+      return accept4(listen_fd, nullptr, nullptr, SOCK_CLOEXEC);
+    };
+    o.on_accept_error = [&](int err, bool first) {
+      if (err == EMFILE) {
+        ++errors;
+      }
+      if (first) {
+        ++bursts;
+      }
+    };
+  });
+  const int client = connect_to(app.port());  // stays in the backlog: poll() is readable until it is accepted
+  CHECK(client >= 0);
+  std::this_thread::sleep_for(700ms);
+  const int during = calls.load();
+  CHECK_MSG(during >= 2 && during <= 12,
+            "accept attempts in 700 ms: " + std::to_string(during));  // a spin makes thousands
+  CHECK_EQ(errors.load(), during);
+  CHECK_EQ(bursts.load(), 1);  // logged once per burst, not per attempt
+  exhausted = false;
+  const std::string request = "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n";
+  send(client, request.data(), request.size(), MSG_NOSIGNAL);
+  std::string got;
+  std::array<char, 512> buf{};
+  for (;;) {
+    const ssize_t n = recv(client, buf.data(), buf.size(), 0);
+    if (n <= 0) {
+      break;
+    }
+    got.append(buf.data(), static_cast<std::size_t>(n));
+  }
+  close(client);
+  CHECK(has(got, "200 OK"));  // descriptors are back: the waiting connection is served
+}
+
+TEST(probes_answer_while_every_worker_and_the_queue_are_held_by_slow_clients) {
+  App app(3000ms, [](shell::ServerOptions& o) {
+    o.workers = 2;
+    o.queue_limit = 4;
+  });
+  std::vector<int> slow;
+  for (int i = 0; i < 9; ++i) {  // 2 workers + 4 queue slots + 3 more: everything is taken or refused
+    slow.push_back(connect_to(app.port()));
+  }
+  std::this_thread::sleep_for(500ms);
+  const auto start = std::chrono::steady_clock::now();
+  const std::string health = get(app.port(), "/healthz");
+  const std::string ready = get(app.port(), "/readyz");
+  const auto took = std::chrono::steady_clock::now() - start;
+  CHECK(has(health, "200 OK"));
+  CHECK(has(ready, "HTTP/1.1 503"));  // not recovered in this test, and it ANSWERS
+  CHECK_MSG(
+      took < 1000ms,
+      "probes took " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(took).count()) + " ms");
+  for (const int fd : slow) {
+    close(fd);
+  }
+}
+
+TEST(a_silent_or_half_sent_connection_stalls_neither_accepting_nor_the_next_probe) {
+  App app(3000ms);
+  const int idle = connect_to(app.port());
+  const int half = connect_to(app.port());
+  const std::string partial = "GET /healthz";
+  send(half, partial.data(), partial.size(), MSG_NOSIGNAL);  // a probe line that never ends
+  std::this_thread::sleep_for(100ms);
+  const auto start = std::chrono::steady_clock::now();
+  CHECK(has(get(app.port(), "/healthz"), "200 OK"));
+  CHECK(has(get(app.port(), "/healthz"), "200 OK"));
+  CHECK(std::chrono::steady_clock::now() - start < 500ms);
+  close(idle);
+  close(half);
 }

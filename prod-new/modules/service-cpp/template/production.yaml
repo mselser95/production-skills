@@ -58,6 +58,9 @@ implemented:
   http_no_chunked: test_http_parser.cpp::chunked_and_every_other_transfer_coding_is_refused
   slow_client_deadline: test_server.cpp::a_silent_client_is_closed_at_the_read_deadline_without_blocking_others
   concurrency: test_server.cpp::concurrent_clients_see_a_consistent_ledger
+  accept_backoff: test_server.cpp::accept_failures_back_off_are_counted_and_the_listener_recovers
+  probes_not_queued: test_server.cpp::probes_answer_while_every_worker_and_the_queue_are_held_by_slow_clients
+  probe_lane_slow_clients: test_server.cpp::a_silent_or_half_sent_connection_stalls_neither_accepting_nor_the_next_probe
 
 driven:
   composition_root: src/shell/main.cpp#main

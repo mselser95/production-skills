@@ -27,6 +27,10 @@ std::string Metrics::scrape() const {
              "\"} " + std::to_string(counts_[c][o].load(std::memory_order_relaxed)) + "\n";
     }
   }
+  out +=
+      "# HELP svc_accept_errors_total Failed accepts the listener backed off from (descriptors or memory exhausted).\n";
+  out += "# TYPE svc_accept_errors_total counter\n";
+  out += "svc_accept_errors_total " + std::to_string(accept_errors_.load(std::memory_order_relaxed)) + "\n";
   out += "# HELP svc_ledger_balance_minor Balance in minor units after the last applied command.\n";
   out += "# TYPE svc_ledger_balance_minor gauge\n";
   out += "svc_ledger_balance_minor " + std::to_string(balance_.load(std::memory_order_relaxed)) + "\n";

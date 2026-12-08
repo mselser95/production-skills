@@ -27,7 +27,7 @@ GCC leg and the architecture gate all read those files.
   sources with the same warning lists and runs the same tests (`gates/gcc-leg.sh`). They catch different things: GCC's
   `-Wuseless-cast` failed a planted build that Clang built without a warning (measured). Gives up: the official gcc image
   ships no CMake, so the GCC leg is a direct `g++` invocation over the shared lists, not a CMake build; and `silkeh/clang`
-  is a community image (pinned by digest, Debian 13 underneath), not an upstream-official one.
+  is a community image: see "Trust decision: the community Clang image" below.
 - **CMake presets, Unix Makefiles, no Ninja.** Neither pinned image ships Ninja, and fetching it would be a download outside
   the pins. `CMakePresets.json` has `dev`, `release`, `asan-ubsan`, `tsan` and `fuzz`, each with its own build directory.
   Gives up: Ninja's build speed (the whole build is ~20 s on two cores).
@@ -43,6 +43,14 @@ GCC leg and the architecture gate all read those files.
   (417); obsolete header folding, a malformed header name or value, a conflicting `Content-Length` (400); lengths and amounts
   parse with `std::from_chars` (overflow is an error, never a wrap); money is `int64` minor units. Read and write deadlines
   on every connection; a bounded accept queue (a full queue is answered 503); a fixed worker pool; SIGPIPE never raised.
+  The probes `GET /healthz` and `GET /readyz` do not share that pool: the acceptor hands every new connection to a triage
+  thread that polls (never blocks on) the connections that have not sent their first bytes, recognises a probe by its first
+  bytes and gives it to two dedicated probe workers with their own 16-slot queue and a 1 s deadline; a connection that
+  stays silent for 200 ms joins the ordinary queue, so a silent client never stalls the acceptor and never occupies a probe
+  worker. Cost: a probe whose request line is split across segments and delayed can hold a probe worker up to 1 s (two
+  workers), and a probe that connects and sends nothing for more than 200 ms queues like traffic. When `accept` fails with
+  EMFILE, ENFILE, ENOBUFS or ENOMEM the acceptor sleeps 100 ms per failure instead of spinning, counts it in
+  `svc_accept_errors_total` and logs once per burst.
 - **Recovery, built to the rules the sibling templates learned** (each has a test and a red control in the selftest):
   a journal entry the core refuses fails recovery naming its index and id, never an amount; replay applies EVERY entry
   whatever the window says; a re-seen id ends at its LAST occurrence in the rebuilt window (live window 1, journal `[a, b, a]`,
@@ -65,14 +73,16 @@ GCC leg and the architecture gate all read those files.
 | `toolchain` | compiler and CMake are the versions in `image.lock` | a lock edited by hand fails | 1 s |
 | `fmt-check` | `clang-format --dry-run -Werror` against `.clang-format` | mis-spaced declaration | 1 s |
 | `compile` | Clang 21, `-std=c++23`, `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Wnull-dereference -Wformat=2 -Woverloaded-virtual -Wdouble-promotion -Wimplicit-fallthrough -Wcast-qual -Wunused -Wundef -Wthread-safety -Wcomma ...` `-Werror`, from clean | unused variable | 19 s |
-| `test` | 70 unit, property and socket tests; the runner's summary line is the verdict (zero tests, a failure or a skip is red) | a flipped expectation; a runner printing `0 run` or `1 skipped` | 1 s |
+| `test` | 73 unit, property and socket tests; the runner's summary line is the verdict (zero tests, a failure or a skip is red) | a flipped expectation; a runner printing `0 run` or `1 skipped` | 1 s |
 | `architecture` | `gates/arch-check.py`: the compiler's own `-H` include tree per core file plus `nm` over the core's objects, with 26 planted-violation fixtures and a clean control | `<chrono>` in the core; a `getenv` call; a writable global | 10 s |
 | `gcc-test` | the same sources and flags with GCC 15.3, `-Werror`, same tests | a `static_cast` to the same type: GCC red, Clang green | 15 s |
-| `tidy` | clang-tidy (bugprone, cert, concurrency, cppcoreguidelines, misc, modernize, performance, readability), warnings as errors, `.clang-tidy` lists what is disabled and why | a raw `new` in the shell | 76 s |
+| `tidy` | clang-tidy over `src/` (bugprone, cert, concurrency, cppcoreguidelines, misc, modernize, performance, readability), warnings as errors, `.clang-tidy` lists what is disabled and why | a raw `new` in the shell | 64 s |
+| `tidy-tests` | the same over `tests/` and `fuzz/` (from the compile databases of the dev and fuzz presets) with `tests/.clang-tidy` listing what it relaxes and why (macro-shaped checks, test scaffolding); a separate step so each stays under two minutes | a raw `new` in a test | 50 s |
 | `asan` | the whole suite under AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer, halting on the first report | a leak, a heap overread, a signed overflow | 23 s |
 | `tsan` | the whole suite under ThreadSanitizer (8 client threads against a 4-thread pool) | an unsynchronised counter | 20 s |
-| `hardening` | release build with `-D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS -fstack-protector-strong -fstack-clash-protection -fPIE -fno-plt`, `-pie -z relro -z now -z noexecstack` and the branch-protection flag of the CPU, then `readelf` ON THE BINARY: PIE, full RELRO, non-executable stack, `__stack_chk_fail`, a `__*_chk` import, the GNU property note | no stack protector; no `-z now`; `-no-pie` | 7 s |
+| `hardening` | release build with `-D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS -fstack-protector-strong -fstack-clash-protection -fPIE -fno-plt`, `-pie -z relro -z now -z noexecstack` `-ftrivial-auto-var-init=zero` and the branch protection of the CPU, then `readelf` ON THE BINARY: PIE, full RELRO, non-executable stack, `__stack_chk_fail`, a `__*_chk` import, the GNU property note (BTI and PAC on aarch64), and `compile_commands.json` for every unit (fortify, `_GLIBCXX_ASSERTIONS`, stack protector, stack clash, trivial init) | no stack protector; no `-z now`; `-no-pie` | 7 s |
 | `fuzz` | libFuzzer on the HTTP parser and the journal decoder (with recovery) from checked-in seed corpora, ASan+UBSan, 10 s each | a planted null write on one input byte | 24 s |
+| `image` | `docker build --network none` of the Dockerfile; its build stage runs `gates/hardening-check.py` on the binary IT ships (same release preset), so the shipped artifact is read, not a look-alike | `-DSVC_HARDEN=OFF` in the Dockerfile fails the build | 14 s |
 | `sbom` | CycloneDX of the toolchain and runtime images and the (empty) third-party ledger | n/a | 0 s |
 
 Measured on a laptop (Apple Silicon, Docker Desktop, two cores per container, images already pulled): `check-fast` about
@@ -88,12 +98,52 @@ seeds and the run is a 10 s smoke, not a campaign.
 
 ### Hardening: what is and is not verified
 
-PIE, full RELRO, non-executable stack, stack protector and `_FORTIFY_SOURCE` are read from the binary. `-fstack-clash-protection`
-leaves no mark in the ELF; the gate checks it in `compile_commands.json` only. On aarch64 the branch flag is
-`-mbranch-protection=pac-ret` (return-address signing, a `PAC` GNU property); `standard` (PAC + BTI) was tried and the
-service died with SIGILL on its first command in the runtime image, so BTI is NOT enabled and the cause was not chased. On
-x86_64 it is `-fcf-protection=full` (IBT, SHSTK); that path was NOT executed here (the proof ran on aarch64), only CI's
-x86_64 runner exercises it. Clang CFI is not enabled (it needs LTO and a hidden-visibility link).
+PIE, full RELRO, non-executable stack, stack protector, `_FORTIFY_SOURCE` and the GNU property note are read from the
+binary, and the gate reads the SAME binary the Dockerfile ships: the image build runs `gates/hardening-check.py` on its own
+release artifact. `-fstack-clash-protection`, `_GLIBCXX_ASSERTIONS` and `-ftrivial-auto-var-init=zero` leave no mark in the
+ELF, so for every translation unit of the release preset the gate checks them in `compile_commands.json` only.
+`-ftrivial-auto-var-init=zero` is accepted by both pinned compilers (compiled and run with Clang 21 and GCC 15) and was chosen
+over `pattern`: the shipped binary should turn an uninitialised read into a deterministic zero (null pointers, no leaked stack
+bytes); `pattern` is the better bug-finder and belongs in a debug run, not in what ships. Clang CFI is not enabled (it needs LTO and a
+hidden-visibility link).
+
+On aarch64 the branch flags are `-mbranch-protection=standard` (BTI and PAC) AND `-mno-outline-atomics`. The first pass
+shipped `pac-ret` only, because with `standard` the service died with SIGILL on its first command. The diagnosis the
+reviewer asked for was run in the pinned images, offline: `readelf -n` shows BTI and PAC on every startup object of the
+toolchain image (`crt1.o`, `crti.o`, `crtn.o`, `crtbeginS.o`, `crtendS.o`) and on the runtime image's `libc.so.6`,
+`libstdc++.so.6`, `libgcc_s.so.1`, `libm.so.6` and `ld-linux-aarch64.so.1`, and a link with `-z bti-report=error` passed, so
+no linked object was unmarked and the runtime image's libraries are NOT the culprit. A SIGILL handler in a BTI test build put
+the fault at `__aarch64_ldadd8_relax`, called from `Metrics::command`: the outline-atomics helpers that `libgcc.a` links
+statically have no `bti` landing pad, and `-fno-plt` makes the call indirect (`blr` through the GOT), which a BTI binary
+refuses. `-mno-outline-atomics` removes the helpers; with it all 73 tests pass in a BTI+PAC binary and the property note shows
+`BTI, PAC`. On x86_64 the flag is `-fcf-protection=full` (IBT, SHSTK); that path was NOT executed here (the proof ran on
+aarch64), only CI's x86_64 runner exercises it.
+
+## Trust decision: the community Clang image
+
+`silkeh/clang` is a community image, not an upstream project's: its maintainer, not the LLVM project, decides what it
+contains. What the pin by digest gives: the bytes cannot change under the name (a re-pushed tag, a compromised later
+release, or a registry swap is not picked up), every gate and the release binary are reproducible against one manifest, and the
+version check in `make toolchain` fails when the image is not Clang 21.1.8 and CMake 3.31.6. What it does NOT give: any
+statement about who built those bytes, from which sources, or whether the build is reproducible; the image is Debian 13
+plus the maintainer's choice of packages, so a malicious or mistaken image pinned today stays pinned. The compiler that
+builds the shipped binary is therefore trusted code.
+
+What a team should do before relying on it: mirror the exact digest into its own registry (`docker pull` by digest, `docker
+tag`, push; change `CLANG_IMAGE` to the mirror's `name@sha256:` reference, which is the same digest) so the pull no longer
+depends on a third party's account, or rebuild an equivalent from upstream: a `debian:trixie` base (official, pinned by
+digest) plus `clang-21`, `lld`, `clang-tidy-21`, `clang-format-21`, `cmake` and `libstdc++-14-dev` from the Debian or
+apt.llvm.org packages, built in a pipeline that has the network, then pushed to its registry and pinned the same way.
+To re-pin: pull the new tag, read the digest (`docker images --digests`), edit `CLANG_IMAGE`, `CLANG_VERSION` and
+`CMAKE_VERSION` in `image.lock` together, run `make verify`; the module check refuses a tag without a digest or a version
+that disagrees with the tag.
+
+Why no official image was used (checked 2026-12-08 with `docker manifest inspect`): there is no official `clang` or `llvm`
+image on Docker Hub (`clang:21` and `llvm:21` do not exist); the official `gcc` image has GCC, `make` and Python but no
+CMake, no clang-tidy, no clang-format and no sanitizer-capable Clang, which is why it is used only for the second compiler;
+the official `debian` and `ubuntu` images would need `apt` to install the toolchain, and the gates run with `--network none`
+and the build is allowed no network beyond pulling pinned images. `silkeh/clang` was the smallest image found that carries
+Clang, CMake, clang-tidy, clang-format, lld and the sanitizer and libFuzzer runtimes together.
 
 ## Not proven / not provided
 
@@ -101,8 +151,8 @@ x86_64 runner exercises it. Clang CFI is not enabled (it needs LTO and a hidden-
   is no `make audit` target and the check refuses one (it would be a claim without a scanner). The SBOM lists the images by
   digest; it is a statement of inputs, not a scan of the binary.
 - Only `aarch64` ran. The x86_64 hardening flags, the Linux/x86 sanitizer behaviour and the CI workflow itself were not run.
-- Coverage and a mutation score are not claimed. Tests, `fuzz/` and the arch fixtures are not clang-tidy'd (the compiler's
-  `-Werror` set applies to them).
+- Coverage and a mutation score are not claimed. The arch fixtures are not clang-tidy'd (they are planted violations); tests
+  and fuzz targets are, with the relaxations listed in `tests/.clang-tidy`.
 - The shell (sockets, threads) is covered by loopback tests and one end-to-end run, not by a load or soak test; no TLS, no
   authentication on the write routes, no span exporter.
 - The window "before recovery" is covered by tests (a not-yet-recovered service behind the real server); the end-to-end run

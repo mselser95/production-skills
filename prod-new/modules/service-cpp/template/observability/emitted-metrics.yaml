@@ -15,6 +15,11 @@
   labels: [command, outcome]
   note: ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid, failed: the journal append failed).
 
+- name: svc_accept_errors_total
+  type: counter
+  labels: []
+  note: failed accepts the listener backed off from (EMFILE, ENFILE, ENOBUFS, ENOMEM); the loop sleeps 100 ms per failure and logs once per burst.
+
 - name: svc_ledger_balance_minor
   type: gauge
   labels: []

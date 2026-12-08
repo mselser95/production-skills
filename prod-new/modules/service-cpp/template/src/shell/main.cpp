@@ -76,7 +76,17 @@ int main() {
   shell::Lifecycle lifecycle;
   shell::Router router(ledger, metrics, observability, logger, ids, lifecycle);
 
-  const shell::ServerOptions options{config->host, config->port, config->workers, 64, config->io_timeout};
+  shell::ServerOptions options;
+  options.host = config->host;
+  options.port = config->port;
+  options.workers = config->workers;
+  options.io_timeout = config->io_timeout;
+  options.on_accept_error = [&metrics, &logger](int err, bool first_of_burst) {
+    metrics.accept_error();
+    if (first_of_burst) {
+      logger.error("accept is failing, backing off", {{"errno", std::to_string(err)}});
+    }
+  };
   auto server = shell::Server::start(options, [&router](const shell::Request& r) { return router.handle(r); });
   if (!server) {
     logger.error("cannot start the listener", {{"error", server.error()}});

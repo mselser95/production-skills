@@ -2,7 +2,6 @@ build
 .git
 tests
 fuzz
-gates
 security
 observability
 .cache

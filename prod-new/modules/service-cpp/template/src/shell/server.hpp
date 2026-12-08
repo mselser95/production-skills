@@ -28,6 +28,18 @@ struct ServerOptions {
   std::size_t workers{4};
   std::size_t queue_limit{64};
   std::chrono::milliseconds io_timeout{5000};
+  /// Probes (`GET /healthz`, `GET /readyz`) are recognised by the first bytes of a connection and served by their own
+  /// small pool and queue, so they never wait behind slow traffic. A client that has sent nothing yet is not held
+  /// against the probe lane: it waits at most `triage_wait` in the triage thread, then joins the ordinary queue.
+  std::size_t probe_workers{2};
+  std::size_t probe_queue_limit{16};
+  std::chrono::milliseconds probe_deadline{1000};
+  std::chrono::milliseconds triage_wait{200};
+  /// Seams. `accept_fn(listen_fd)` replaces accept4 (tests inject descriptor exhaustion); `on_accept_error(errno,
+  /// first_of_burst)` is called for every accept failure that makes the loop back off (EMFILE, ENFILE, ENOBUFS,
+  /// ENOMEM).
+  std::function<int(int)> accept_fn;
+  std::function<void(int, bool)> on_accept_error;
 };
 
 using Handler = std::function<Response(const Request&)>;
@@ -54,9 +66,19 @@ class Server {
  private:
   Server(ServerOptions options, Handler handler, int listen_fd, std::uint16_t port);
 
+  struct Pending {
+    int fd{-1};
+    std::chrono::steady_clock::time_point deadline;
+  };
+  enum class Lane : unsigned char { Undecided, Probe, Ordinary };
+
   void accept_loop();
-  void worker_loop();
-  void serve(int fd);
+  void triage_loop();
+  void worker_loop(bool probe_lane);
+  void serve(int fd, std::chrono::milliseconds io_timeout);
+  void enqueue_ordinary(int fd);
+  void enqueue_probe(int fd);
+  static Lane classify(int fd);
 
   ServerOptions options_;
   Handler handler_;
@@ -66,10 +88,16 @@ class Server {
   std::mutex mutex_;
   std::condition_variable work_;
   std::condition_variable idle_;
+  std::condition_variable probe_work_;
   std::deque<int> queue_;
+  std::deque<int> probe_queue_;
   std::set<int> active_;
+  std::mutex pending_mutex_;
+  std::vector<Pending> pending_;
   std::thread acceptor_;
+  std::thread triage_;
   std::vector<std::thread> workers_;
+  std::vector<std::thread> probe_workers_;
   bool stopped_{false};
 };
 

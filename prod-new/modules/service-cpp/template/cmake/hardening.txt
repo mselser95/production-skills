@@ -6,3 +6,4 @@
 -fstack-clash-protection
 -fPIE
 -fno-plt
+-ftrivial-auto-var-init=zero

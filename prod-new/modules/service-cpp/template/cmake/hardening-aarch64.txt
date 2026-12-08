@@ -1,1 +1,3 @@
--mbranch-protection=pac-ret
+# BTI and PAC. -mno-outline-atomics: the outline-atomics helpers of the static libgcc (__aarch64_ldadd8_relax and kin) have no BTI landing pad, and -fno-plt reaches them with an indirect call, which a BTI binary kills with SIGILL.
+-mbranch-protection=standard
+-mno-outline-atomics
