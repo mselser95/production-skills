@@ -90,4 +90,42 @@ defmodule Service.Fakes do
     @impl true
     def events(_pid), do: []
   end
+
+  defmodule FixedStore do
+    @moduledoc "A journal that is its own reference: `events/1` returns the list it was given, `append/2` journals nothing."
+    @behaviour Service.Orchestration.EventStore
+
+    @impl true
+    def append(_journal, _event), do: :ok
+
+    @impl true
+    def events(journal), do: journal
+  end
+
+  defmodule GatedStore do
+    @moduledoc "A journal whose `events/1` tells the test it was asked and waits for `:release` before answering."
+    @behaviour Service.Orchestration.EventStore
+
+    @impl true
+    def append(_pid, _event), do: :ok
+
+    @impl true
+    def events(pid) do
+      send(pid, {:recovering, self()})
+
+      receive do
+        :release -> []
+      after
+        10_000 -> []
+      end
+    end
+  end
+
+  defmodule Readiness do
+    @moduledoc "The readiness port: every signal is sent to the pid given as the reference."
+    @behaviour Service.Orchestration.Readiness
+
+    @impl true
+    def recovered(pid, state), do: send(pid, {:recovered, state}) && :ok
+  end
 end

@@ -1,0 +1,10 @@
+# cloud-metrics.txt - NOT RUN HERE: names from documentation knowledge. The series the standard CloudWatch exporter is documented to expose for AWS/DynamoDB, used only by
+# alerts/dynamodb-cloud-unverified.rules.yml. No exporter ran: names, label names and the 60 s period are unverified. Format: `name   # why`.
+aws_dynamodb_throttled_requests_sum                       # alert DynamoDBCloudThrottledRequests (per table_name AND operation)
+aws_dynamodb_system_errors_sum                            # alert DynamoDBCloudSystemErrors (per table_name AND operation)
+aws_dynamodb_consumed_read_capacity_units_sum             # alert DynamoDBCloudReadCapacityHigh
+aws_dynamodb_provisioned_read_capacity_units_average      # alert DynamoDBCloudReadCapacityHigh
+aws_dynamodb_consumed_write_capacity_units_sum            # alert DynamoDBCloudWriteCapacityHigh
+aws_dynamodb_provisioned_write_capacity_units_average     # alert DynamoDBCloudWriteCapacityHigh
+aws_dynamodb_write_throttle_events_sum                    # alert DynamoDBCloudIndexWriteThrottle
+aws_dynamodb_replication_latency_maximum                  # alert DynamoDBCloudReplicationLatencyHigh (global tables only)

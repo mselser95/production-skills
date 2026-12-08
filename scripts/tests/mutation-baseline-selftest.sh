@@ -117,5 +117,58 @@ check "failing suite: exit 2" 2 "$rc4"
 check "failing suite: the last line of its output is printed, indented" 1 "$(grep -c '^    suite line 40$' "$TMP/out4")"
 check "failing suite: only the last 30 lines (line 11 yes, line 10 no)" "1 0" "$(grep -c '^    suite line 11$' "$TMP/out4") $(grep -c '^    suite line 10$' "$TMP/out4")"
 
+# ---- a red ENDS with one line that names the suites (scripts/run-once.sh records the last unindented line) ----
+# provenance: candidate; ttl: 2027-02-27; pinning: true
+# The CI log and the evidence record keep one line of a gate's output. "1 suite(s) demonstrate FEWER" named
+# nothing, and the per-suite FELL line went to a stderr nobody read. probe_red drives one script copy through
+# four reds and prints a flag string: f = fall named on the LAST line with was->now, m = a missing row named,
+# n = a new suite named, t = a re-executed suite's own output tail present, b = the last line bounded (<= 200
+# chars, the width run-once keeps), r = the tail is ABSENT when the count came from a recorded pass.
+probe_red() { # $1 = script path
+  local sc="$1" rd="$TMP/red-$RANDOM" f="" m="" n="" t="" b="" r="" i last
+  mkdir -p "$rd"; local BF="$rd/base.md" suite_a="$TMP/a-selftest.sh" suite_b="$TMP/b-selftest.sh"
+  MUTATION_BASELINE_FILE="$BF" MUTATION_BASELINE_SUITES="$suite_a $suite_b" bash "$MB" --write >/dev/null 2>&1
+  # fall: a recorded 3 becomes 5, so the executed 3 FELL
+  sed 's/^| `a-selftest.sh` | 3 |/| `a-selftest.sh` | 5 |/; s/^| \*\*total\*\* | \*\*7\*\* |/| **total** | **9** |/' "$BF" > "$rd/fell.md"
+  MUTATION_BASELINE_FILE="$rd/fell.md" MUTATION_BASELINE_SUITES="$suite_a $suite_b" bash "$sc" >"$rd/o1" 2>&1; last=$(tail -n 1 "$rd/o1")
+  [[ "$last" == "mutation-baseline: FELL a-selftest.sh 5->3" ]] && f=f
+  grep -q '^    | fake selftest: 3 case(s) passed$' "$rd/o1" && t=t
+  # missing row
+  MUTATION_BASELINE_FILE="$BF" MUTATION_BASELINE_SUITES="$suite_a" bash "$sc" >"$rd/o2" 2>&1; last=$(tail -n 1 "$rd/o2")
+  [[ "$last" == "mutation-baseline: MISSING b-selftest.sh" ]] && m=m
+  # new suite
+  MUTATION_BASELINE_FILE="$BF" MUTATION_BASELINE_SUITES="$suite_a $suite_b $TMP/e-selftest.sh" bash "$sc" >"$rd/o3" 2>&1; last=$(tail -n 1 "$rd/o3")
+  [[ "$last" == "mutation-baseline: NEW e-selftest.sh" ]] && n=n
+  # bounded: thirty long-named suites that all fell
+  local many="" ; : > "$rd/many.md"; printf '| selftest | cases |\n|---|---|\n' > "$rd/many.md"
+  for i in $(seq 1 30); do printf '#!/usr/bin/env bash\necho "x: 1 case(s)"\n' > "$rd/a-very-long-suite-name-number-$i-selftest.sh"
+    many+="$rd/a-very-long-suite-name-number-$i-selftest.sh "; printf '| `a-very-long-suite-name-number-%s-selftest.sh` | 9 |\n' "$i" >> "$rd/many.md"; done
+  printf '| **total** | **270** |\n' >> "$rd/many.md"
+  MUTATION_BASELINE_FILE="$rd/many.md" MUTATION_BASELINE_SUITES="$many" bash "$sc" >"$rd/o4" 2>&1; last=$(tail -n 1 "$rd/o4")
+  [[ ${#last} -le 200 && "$last" == "mutation-baseline: FELL a-very-long"* ]] && b=b
+  # recorded pass: the count is read, the suite is not executed here, so there is no output tail to show
+  local ev="$rd/results.tsv"; rm -f "$ev"
+  EVIDENCE_RESULTS="$ev" EVIDENCE_RUN_ID=mbred bash "$RO" --quiet --count "selftest:$suite_a" -- bash "$suite_a" >/dev/null 2>&1
+  EVIDENCE_RESULTS="$ev" EVIDENCE_RUN_ID=mbred MUTATION_BASELINE_FILE="$rd/fell.md" MUTATION_BASELINE_SUITES="$suite_a" bash "$sc" >"$rd/o5" 2>&1
+  grep -q 'FELL     a-selftest.sh  5 -> 3' "$rd/o5" && ! grep -q 'this pass EXECUTED' "$rd/o5" && r=r
+  echo "$f$m$n$t$b$r"
+}
+check "red: last line names the fall, the missing row and the new suite; tail shown; bounded" "fmntbr" "$(probe_red "$MB")"
+# mutations: break each guarded behaviour in a copy, assert it applied exactly once, expect the flag to go
+MR="$TMP/mutroot"; mkdir -p "$MR/scripts"
+mutate_red() { # $1 label, $2 sed expr, $3 flag that must disappear
+  cp "$MB" "$MR/scripts/mutation-baseline.sh"
+  sed -i.bak "$2" "$MR/scripts/mutation-baseline.sh"; local ch; ch=$(diff <(cat "$MB") "$MR/scripts/mutation-baseline.sh" | grep -c '^>')
+  check "mutation applied exactly once: $1" 1 "$ch"
+  local got; got=$(probe_red "$MR/scripts/mutation-baseline.sh")
+  case "$got" in *"$3"*) check "mutation $1 -> flag $3 goes RED" "gone" "still-$3 ($got)" ;; *) check "mutation $1 -> flag $3 goes RED" gone gone ;; esac
+}
+mutate_red "fall summary dropped" 's/^    FELL_SUM+=.*$/    :/' f
+mutate_red "missing summary dropped" 's/; MISS_SUM+="[^"]*"//' m
+mutate_red "new summary dropped" 's/; NEW_SUM+="[^"]*"//' n
+mutate_red "output tail dropped" 's/^    TAILS\[\${#NAMES\[@\]}\]=.*$/    :/' t
+mutate_red "bound removed" 's/^  (( ${#line} <= 190 )) || .*$/  :/' b
+mutate_red "tail printed for a recorded pass too" 's/if \[\[ -n "${TAILS\[$i\]:-}" \]\]; then/if true; then/' r
+
 if (( FAILED > 0 )); then echo "mutation-baseline selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
 echo "mutation-baseline selftest: $CASES case(s) passed"

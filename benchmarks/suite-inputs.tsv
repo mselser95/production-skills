@@ -109,6 +109,7 @@ prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	.	@git	tool:e
 prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	.
 prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:ln	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:make	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
+prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:ln	tool:make	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	.	@git	tool:env	tool:ln	tool:tar
 scripts/tests/validate-demo-selftest.sh	.
 scripts/tests/module-rules-test-selftest.sh	.

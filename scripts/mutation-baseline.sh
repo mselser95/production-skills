@@ -62,7 +62,7 @@ BASELINE="${MUTATION_BASELINE_FILE:-benchmarks/mutation-baseline.md}"
 # same run id, within the age limit, no conflicting duplicate -- and executes the suite
 # itself when there is no such line. A count is therefore still the number a suite
 # EXECUTED, only measured once. --write is a maintainer action and always executes.
-declare -a NAMES=() COUNTS=() TID=() TCNT=()
+declare -a NAMES=() COUNTS=() TID=() TCNT=() TAILS=()
 total=0; nt=0; from_pass=0
 if [[ "${1:-}" != "--write" ]]; then
   while IFS=$'\t' read -r cid ccmd ccnt; do
@@ -102,6 +102,9 @@ for t in "${SUITES[@]}"; do
     # run-once.sh carries the same expression for the recorded path;
     # scripts/tests/run-once-selftest.sh pins that the two agree.
     n=$(printf '%s\n' "$out" | grep -oE '[0-9]+ (ok|case)' | tail -1 | grep -oE '^[0-9]+')
+    # kept ONLY for a suite this script executed itself: if its count FELL, its own last lines (the
+    # count line, any skip/note lines) explain a runner-dependent count and must survive a red.
+    TAILS[${#NAMES[@]}]=$(printf '%s\n' "$out" | tail -n 15)
     [[ -n "$n" ]] || { echo "mutation-baseline: cannot read a case count from $name" >&2; exit 2; }
   fi
   NAMES+=("$name"); COUNTS+=("$n"); total=$((total + n))
@@ -153,12 +156,28 @@ elif (( rec_total != rec_sum )); then
   echo "  Do not hand-edit it; run \`make mutation-baseline\`." >&2; exit 1
 fi
 
-fell=0; mismatch=0
+# The LAST unindented line is what scripts/run-once.sh records as the gate's evidence (cut at 200
+# characters), so a red ends with ONE line that names the suites: FELL <suite> <was>-><now> ... | MISSING
+# <row> ... | NEW <suite> ... . Bounded below 200 characters, with the count of what was cut.
+summarize_red() {
+  local line="mutation-baseline:" sep=" "
+  [[ -z "$FELL_SUM" ]] || { line+="$sep""FELL $FELL_SUM"; sep=" | "; }
+  [[ -z "$MISS_SUM" ]] || { line+="$sep""MISSING $MISS_SUM"; sep=" | "; }
+  [[ -z "$NEW_SUM" ]] || { line+="$sep""NEW $NEW_SUM"; sep=" | "; }
+  (( ${#line} <= 190 )) || line="${line:0:150}... (+$(( ${#line} - 150 )) chars, see the log)"
+  echo "$line" >&2
+}
+fell=0; mismatch=0; FELL_SUM=""; NEW_SUM=""; MISS_SUM=""
 for i in "${!NAMES[@]}"; do
   was=$(grep -E "^\| \`${NAMES[$i]}\` \|" "$BASELINE" | awk -F'|' '{gsub(/ /,"",$3); print $3}')
-  [[ -n "$was" ]] || { echo "  NEW      ${NAMES[$i]} (${COUNTS[$i]} cases) -- ran, but has no row in the baseline (it is regenerated in the Linux container, never on a laptop: make mutation-baseline)" >&2; mismatch=$((mismatch+1)); continue; }
+  [[ -n "$was" ]] || { echo "  NEW      ${NAMES[$i]} (${COUNTS[$i]} cases) -- ran, but has no row in the baseline (it is regenerated in the Linux container, never on a laptop: make mutation-baseline)" >&2; mismatch=$((mismatch+1)); NEW_SUM+="${NEW_SUM:+, }${NAMES[$i]}"; continue; }
   if (( COUNTS[i] < was )); then
     echo "  FELL     ${NAMES[$i]}  $was -> ${COUNTS[$i]} case(s)" >&2; fell=$((fell+1))
+    FELL_SUM+="${FELL_SUM:+; }${NAMES[$i]} $was->${COUNTS[$i]}"
+    if [[ -n "${TAILS[$i]:-}" ]]; then
+      echo "  FELL     ${NAMES[$i]}: this pass EXECUTED the suite itself (no recorded count); last 15 lines of its output:" >&2
+      printf '%s\n' "${TAILS[$i]}" | sed 's/^/    | /' >&2
+    fi
   fi
 done
 # the other direction: a recorded row whose suite did not run in this pass
@@ -167,7 +186,7 @@ while IFS= read -r row; do
   [[ -n "$row" ]] || continue
   case "$ran_names" in
     *" $row "*) ;;
-    *) echo "  MISSING  $row -- has a row in the baseline but did not run in this pass" >&2; mismatch=$((mismatch+1)) ;;
+    *) echo "  MISSING  $row -- has a row in the baseline but did not run in this pass" >&2; mismatch=$((mismatch+1)); MISS_SUM+="${MISS_SUM:+, }$row" ;;
   esac
 done < <(grep -E '^\| `[^`]+` \|' "$BASELINE" | awk -F'`' '{print $2}')
 
@@ -175,7 +194,7 @@ if (( mismatch > 0 )); then
   echo "mutation-baseline: $mismatch suite/row mismatch(es) between this pass and $BASELINE." >&2
   echo "  A suite that stopped running (or was never recorded) must be a decision, not a" >&2
   echo "  silent change: run \`make mutation-baseline\` to re-record exactly the suites that ran." >&2
-  exit 1
+  summarize_red; exit 1
 fi
 
 if (( fell > 0 )); then
@@ -183,7 +202,7 @@ if (( fell > 0 )); then
   echo "  Cases disappear silently and the suite still says ok. If the removal was" >&2
   echo "  deliberate, say so and run \`make mutation-baseline\`; if it was not, the" >&2
   echo "  coverage this repo claims just shrank." >&2
-  exit 1
+  summarize_red; exit 1
 fi
 
 (( from_pass == 0 )) || echo "mutation-baseline: $from_pass of ${#NAMES[@]} suite count(s) read from the single recorded pass, the rest executed"

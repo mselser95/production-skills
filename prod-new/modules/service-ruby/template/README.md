@@ -59,6 +59,24 @@ Alert rules (promtool-tested, pinned in `observability/image.lock`): `observabil
 These promtool cases run only in the scaffolding repository's CI; a generated repo runs them from the unit directory with
 `docker run --rm --network none -v "$PWD/observability/alerts:/t:ro" --entrypoint promtool quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd test rules /t/ruby.rules.test.yml` (the pin is `observability/image.lock`).
 
+## Recovery
+
+At boot `config/puma.rb` calls `Boot.built`, which builds the service before Puma binds, and `LedgerService` rebuilds its ledger from
+`journal.events` with `Core::Ledger.recover`. Only admitted events are ever appended and the admitted-id set is unbounded, so every entry
+must apply. The first one that is not an `Event` (nil, a hash, a wrong type), repeats an id, or that the rules refuse (a withdrawal the
+balance cannot cover) is corruption: recovery raises `Core::CorruptJournal` naming the entry index and id (never an amount; a malformed
+entry has no id to name). The service is never built over a partial or "repaired" ledger.
+
+Failure mode, the same as a bad config: the exception is not rescued, so the process ends before the listener exists (observed: exit
+code 1 and the error with its backtrace on stderr, for `ConfigError` and for `CorruptJournal` alike, no `listening` line). During a long
+recovery the port refuses connections (observed: refused at 3 s of an 8 s recovery, accepted after): an orchestrator's probe sees
+connection refused, not a 503, so give it an initial delay longer than the slowest recovery you expect. The unit tests prove the error
+(`Composition.build` raises before an app exists); the exit code and the refused port were observed once with Puma and a corrupt journal
+injected from outside the unit, not by a gate.
+
+Not proven: a durable journal adapter (the shipped `MemoryJournal` is process-lifetime, so it cannot be corrupt in a real boot); a crash
+between the append and the state advance (the journal is the truth on the next start).
+
 ## Concurrency
 
 The ledger and the metrics registry live in the process. Run ONE Puma process per instance
