@@ -240,6 +240,12 @@ VECTOR_IDS = {
         'in_process.without-the-fence-the-stale-result-is-stored-until-the-ttl',
         'in_process.a-load-that-overlaps-an-unrelated-invalidation-still-fills',
         'in_process.no-fence-without-a-ttl-is-refused',
+        'in_process.a-caller-arriving-after-an-invalidation-does-not-join-the-old-load',
+        'in_process.a-detached-load-answers-its-waiters-and-stores-nothing',
+        'in_process.no-fence-state-outlives-the-load',
+        'in_process.invalidating-before-the-commit-lets-a-load-store-the-old-value',
+        'in_process.write-commits-then-invalidates',
+        'in_process.expiry-or-eviction-during-a-load-does-not-fence-it',
     ],
     'materialized_view': [
         'materialized_view.visibility-lag-is-at-most-period-plus-duration',
@@ -456,6 +462,20 @@ def _ip_vector(**over):
          "steps": [{"op": "get", "key": "a", "as": "a"}], "expect": {"results": {"a": {"value": "va", "source": "loaded"}}}}
     v.update(over)
     return v
+
+
+class FenceState(unittest.TestCase):
+    """The fill fence keeps no per-key state once the loads are done: many distinct keys loaded and invalidated leave nothing behind."""
+
+    def test_no_residual_state_after_many_keys(self):
+        n = 300
+        steps = [x for i in range(n) for x in ({"op": "start_get", "caller": "c%d" % i, "key": "k%d" % i}, {"op": "invalidate", "key": "k%d" % i})]
+        steps += [{"op": "complete_load", "key": "k%d" % i} for i in range(n)]
+        vec = _ip_vector(config={"max_entries": 2}, origin={"rows": {"k%d" % i: "v" for i in range(n)}}, steps=steps,
+                         expect={"nodes": {"n0": {"inflight": [], "size": 0, "metrics": {"fence_entries": 0, "fill_refused": n}}}})
+        self.assertEqual(runner.run_vector(vec, base_ref()), [])
+        obs = base_ref().inproc.simulate(vec)
+        self.assertEqual(obs["nodes"]["n0"]["inflight"], [])
 
 
 class SimStrictness(unittest.TestCase):

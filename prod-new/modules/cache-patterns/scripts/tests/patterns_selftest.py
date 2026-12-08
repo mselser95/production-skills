@@ -137,11 +137,13 @@ def _digest(root):
 _UNIT_PASSED = []   # the digest the unit tests passed on in THIS process; the nested assembled selftest reuses it (same content, same verdict)
 
 
-@case("unit tests: every vector passes, every mutant is red, every honest variant is green")
+def _unit_not_inherited():
+    """False (the unit tests are SKIPPED) only in a nested selftest, run by a parent selftest that already passed the unit tests on the very
+    same content: both PATTERNS_SELFTEST_NESTED (set by the parent) and the digest must be there. The digest alone, at top level, skips nothing."""
+    return not (os.environ.get("PATTERNS_SELFTEST_NESTED") and os.environ.get("PATTERNS_UNIT_DIGEST") == _digest(MOD))
+
+
 def _unit():
-    if os.environ.get("PATTERNS_UNIT_DIGEST") == _digest(MOD):
-        print("  (unit tests: same content as the parent run that passed them, not run again)")
-        return None
     r = subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "patterns", "tests", "test_patterns.py")], capture_output=True, text=True)
     tail = (r.stderr.strip().splitlines() or [""])[-1]
     m = re.search(r"Ran (\d+) tests", r.stderr)
@@ -150,6 +152,9 @@ def _unit():
     print("  (%s tests ran)" % m.group(1))
     _UNIT_PASSED.append(_digest(MOD))
     return None
+
+
+CASES.append(("unit tests: every vector passes, every mutant is red, every honest variant is green", _unit, _unit_not_inherited))
 
 
 # ---- INDEX
@@ -250,6 +255,25 @@ red("the table lists a vector that does not exist", "CLAIMS", lambda d: edit(d, 
 red("a claim has no mutant that one of its vectors must catch", "CLAIMS", lambda d: edit(d, "patterns/tests/mutants.py", "'in_process.a-caller-that-mutates-its-result-cannot-change-the-cache'", "'in_process.an-unbounded-cache-is-refused'"))
 red("a contract outside the table numbers claim ids", "CLAIMS", lambda d: edit(d, "patterns/contracts/two_tier.md", "1. L1 is bounded", "1. [tt.a] L1 is bounded"))
 red("the in_process fence claim loses its vectors from the table's contract", "CLAIMS", lambda d: edit(d, IP_C, "8. [ip.h]", "8."))
+def _digest_alone_skips_nothing():
+    """The digest variable without the nested marker (a stale variable in someone's shell) must not skip the unit tests; with both, it does."""
+    base = {k: v for k, v in os.environ.items() if k not in ("PATTERNS_SELFTEST_NESTED", "PATTERNS_UNIT_DIGEST")}
+    base["SELFTEST_COUNT_ONLY"] = "1"
+    dig = _digest(MOD)
+    def hook(extra):
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "scripts", "tests", "patterns_selftest.py")], capture_output=True, text=True, env=dict(base, **extra))
+        return (r.stdout.strip().splitlines() or [""])[-1]
+    base_n, nested_n = hook({}), hook({"PATTERNS_SELFTEST_NESTED": "1"})
+    alone, both = hook({"PATTERNS_UNIT_DIGEST": dig}), hook({"PATTERNS_UNIT_DIGEST": dig, "PATTERNS_SELFTEST_NESTED": "1"})
+    skipped = lambda line: int(re.search(r"(\d+) skipped", line).group(1))
+    if skipped(alone) != skipped(base_n):
+        return "the digest alone skipped something: %r against %r without it" % (alone, base_n)
+    if skipped(both) != skipped(nested_n) + 1:
+        return "the digest with the nested marker did not skip exactly the unit tests: %r against %r without the digest" % (both, nested_n)
+    return None
+
+
+CASES.append(("the unit-test skip needs both the nested marker and the digest: the digest alone at top level skips nothing", _digest_alone_skips_nothing, None))
 red("the materialized_view subject is unregistered", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", ' "materialized_view": MaterializedView,', ''))
 red("the materialized_view subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/matview.py", "    def _get(self, key):", "    def _gett(self, key):"))
 red("the in_process subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/inproc.py", "    def _get(self, node, caller, key):", "    def _gett(self, node, caller, key):"))
@@ -454,7 +478,7 @@ def _can_assemble():
 def _assembled():
     """The repo's own assembler builds the module alone (layout single); the assembled copy's check is clean AND the assembled copy's
     own selftest passes. CI assembles this library module nowhere else. The nested selftest runs with PATTERNS_SELFTEST_NESTED set,
-    so its own copy of this case is skipped: it must report exactly 1 skipped, which proves it did not assemble again."""
+    so its own copy of this case is skipped, and it inherits the parent's passed unit tests (also skipped): it must report exactly 2 skipped, which proves it did not assemble again."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(MOD)))
     d = tempfile.mkdtemp(prefix="patterns-asm-")
     try:
@@ -471,8 +495,8 @@ def _assembled():
             env["PATTERNS_UNIT_DIGEST"] = _UNIT_PASSED[-1]
         n = subprocess.run(["bash", os.path.join(dest, "scripts", "tests", "patterns-selftest.sh")], capture_output=True, text=True, env=env)
         last = (n.stdout.strip().splitlines() or [""])[-1]
-        if n.returncode != 0 or not re.fullmatch(r"\d+ ok, 0 failed, 1 skipped", last):
-            return "the assembled copy's selftest: rc=%d last line %r (want '<N> ok, 0 failed, 1 skipped': the nested assemble case must be the one skipped)" % (n.returncode, last)
+        if n.returncode != 0 or not re.fullmatch(r"\d+ ok, 0 failed, 2 skipped", last):
+            return "the assembled copy's selftest: rc=%d last line %r (want '<N> ok, 0 failed, 2 skipped': the nested assemble case and the unit tests the parent already passed are the two skipped)" % (n.returncode, last)
         return None
     finally:
         shutil.rmtree(d)

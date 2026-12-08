@@ -105,6 +105,12 @@ CLAIMS_TABLE = [
     ("in_process", "ip.h", "in_process.without-the-fence-the-stale-result-is-stored-until-the-ttl"),
     ("in_process", "ip.h", "in_process.a-load-that-overlaps-an-unrelated-invalidation-still-fills"),
     ("in_process", "ip.h", "in_process.no-fence-without-a-ttl-is-refused"),
+    ("in_process", "ip.h", "in_process.a-caller-arriving-after-an-invalidation-does-not-join-the-old-load"),
+    ("in_process", "ip.h", "in_process.a-detached-load-answers-its-waiters-and-stores-nothing"),
+    ("in_process", "ip.h", "in_process.no-fence-state-outlives-the-load"),
+    ("in_process", "ip.h", "in_process.invalidating-before-the-commit-lets-a-load-store-the-old-value"),
+    ("in_process", "ip.h", "in_process.write-commits-then-invalidates"),
+    ("in_process", "ip.h", "in_process.expiry-or-eviction-during-a-load-does-not-fence-it"),
 ]
 CLAIM_RULE = re.compile(r"^\s*\d+\. \[([a-z]+\.[a-z0-9]+)\]")
 # contracts whose store is not cache-redis: the Store requirements section says what the store is, and may not name a cache-redis function

@@ -240,5 +240,68 @@
    {"op": "get", "key": "k", "as": "c2"}
   ],
   "expect": {"results": {"c1": {"source": "loaded", "value": "v1"}, "c2": {"source": "hit", "value": "v1"}}, "nodes": {"n0": {"metrics": {"fill_refused": 0, "loads": 1}}}}},
- {"id": "in_process.no-fence-without-a-ttl-is-refused", "title": "dropping the fence is only allowed with a ttl, since the stale fill then needs a bound", "subject": "in_process_cache", "config": {"max_entries": 4, "fill_fence": "none"}, "expect_config_error": true}
+ {"id": "in_process.no-fence-without-a-ttl-is-refused", "title": "dropping the fence is only allowed with a ttl, since the stale fill then needs a bound", "subject": "in_process_cache", "config": {"max_entries": 4, "fill_fence": "none"}, "expect_config_error": true},
+ {"id": "in_process.a-caller-arriving-after-an-invalidation-does-not-join-the-old-load", "title": "an invalidation detaches the load in flight: a caller that arrives after a finished write starts a new load that reads the origin after the write, instead of joining the old one and getting the old value", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "start_get", "caller": "r1", "key": "k"},
+   {"op": "write", "key": "k", "value": "v2"},
+   {"op": "start_get", "caller": "r2", "key": "k"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "r3"}
+  ],
+  "expect": {"results": {"r1": {"source": "loaded", "value": "v1"}, "r2": {"source": "loaded", "value": "v2"}, "r3": {"source": "joined", "value": "v2"}}, "nodes": {"n0": {"keys": ["k"], "metrics": {"loads": 2, "joined": 1, "fill_refused": 1}}}}},
+ {"id": "in_process.a-detached-load-answers-its-waiters-and-stores-nothing", "title": "the callers that were already waiting on a load when its key was invalidated still receive what it loaded, and nothing is stored", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "start_get", "caller": "r1", "key": "k"},
+   {"op": "start_get", "caller": "r1b", "key": "k"},
+   {"op": "invalidate", "key": "k"},
+   {"op": "complete_load", "key": "k"}
+  ],
+  "expect": {"results": {"r1": {"source": "loaded", "value": "v1"}, "r1b": {"source": "joined", "value": "v1"}}, "nodes": {"n0": {"keys": [], "inflight": [], "metrics": {"fill_refused": 1, "size": 0, "fence_entries": 0}}}}},
+ {"id": "in_process.no-fence-state-outlives-the-load", "title": "after many distinct keys were loaded and invalidated the cache holds no per-key fence state: it lives in the loads in flight and goes with them", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k0": "v", "k1": "v", "k2": "v", "k3": "v", "k4": "v", "z": "vz"}},
+  "steps": [
+   {"op": "start_get", "caller": "c0", "key": "k0"},
+   {"op": "invalidate", "key": "k0"},
+   {"op": "start_get", "caller": "c1", "key": "k1"},
+   {"op": "invalidate", "key": "k1"},
+   {"op": "start_get", "caller": "c2", "key": "k2"},
+   {"op": "invalidate", "key": "k2"},
+   {"op": "start_get", "caller": "c3", "key": "k3"},
+   {"op": "invalidate", "key": "k3"},
+   {"op": "start_get", "caller": "c4", "key": "k4"},
+   {"op": "invalidate", "key": "k4"},
+   {"op": "get", "key": "z", "as": "mid"},
+   {"op": "complete_load", "key": "k0"},
+   {"op": "complete_load", "key": "k1"},
+   {"op": "complete_load", "key": "k2"},
+   {"op": "complete_load", "key": "k3"},
+   {"op": "complete_load", "key": "k4"}
+  ],
+  "expect": {"results": {"c0": {"source": "loaded"}}, "nodes": {"n0": {"keys": ["z"], "inflight": [], "metrics": {"fill_refused": 5, "fence_entries": 0, "loads": 6}}}}},
+ {"id": "in_process.invalidating-before-the-commit-lets-a-load-store-the-old-value", "title": "FAILURE MODE: if the invalidation comes before the origin commit, a load that starts in between reads the old row and nothing fences it, so the old value is stored until the ttl; invalidate after the commit (the aside contract's rule)", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "invalidate", "key": "k"},
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "origin_set", "key": "k", "value": "v2"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "c2"}
+  ],
+  "expect": {"results": {"c1": {"source": "loaded", "value": "v1"}, "c2": {"source": "hit", "value": "v1"}}, "nodes": {"n0": {"metrics": {"fill_refused": 0}}}}},
+ {"id": "in_process.write-commits-then-invalidates", "title": "a write commits to the origin first and invalidates second: a reader that arrives between the two loads the new row, and the invalidation then fences that load, so nothing stale is stored either way", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "write", "key": "k", "value": "v2", "between": "c1"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "c3"}
+  ],
+  "expect": {"results": {"c1": {"source": "loaded", "value": "v2"}, "c3": {"source": "loaded", "value": "v2"}}, "nodes": {"n0": {"metrics": {"fill_refused": 1, "loads": 2}}}}},
+ {"id": "in_process.expiry-or-eviction-during-a-load-does-not-fence-it", "title": "the fence is only for invalidations: if the key's old entry expires and other keys are evicted while its load runs, the load still stores a fresh entry when it completes", "subject": "in_process_cache", "config": {"max_entries": 1, "ttl_ms": 100}, "origin": {"rows": {"k": "v1", "o": "vo", "p": "vp"}},
+  "steps": [
+   {"op": "get", "key": "k", "as": "a"},
+   {"op": "tick", "ms": 100},
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "get", "key": "o", "as": "b"},
+   {"op": "get", "key": "p", "as": "c"},
+   {"op": "complete_load", "key": "k"}
+  ],
+  "expect": {"results": {"c1": {"source": "loaded", "value": "v1"}}, "nodes": {"n0": {"keys": ["k"], "metrics": {"fill_refused": 0, "evictions_expired": 1, "evictions_capacity": 2}}}}}
 ]}

@@ -15,7 +15,7 @@ DEFAULTS = {"max_weight": None, "weigher": "one", "ttl_ms": None, "expiry": "aft
 REQUIRED = ("max_entries",)
 COUNTERS = ("hits", "misses", "loads", "load_failures", "joined", "rejected", "bypassed", "negative_hits", "evictions_capacity",
             "evictions_expired", "evictions_explicit", "fill_refused")
-GAUGES = ("size", "weight", "negative_entries")
+GAUGES = ("size", "weight", "negative_entries", "fence_entries")
 
 
 class Node:
@@ -23,7 +23,7 @@ class Node:
 
     def __init__(self, clock, cfg):
         self.clock, self.cfg = clock, cfg
-        self.entries, self.inflight, self.gen = {}, {}, {}
+        self.entries, self.inflight = {}, {}  # inflight: key -> loads in flight, oldest first; a detached one is fenced
         self.m = {c: 0 for c in COUNTERS}
 
     # ---- helpers
@@ -88,12 +88,15 @@ class Node:
         return len(self.entries) > self.cfg["max_entries"] or (mw is not None and self.total_weight() > mw)
 
     def invalidate(self, key):
-        self.gen[key] = self.gen.get(key, 0) + 1  # a load that started before this must not fill (see complete_load)
+        if self.cfg["fill_fence"] == "generation":
+            for f in self.inflight.get(key, []):
+                f["detached"] = True  # a load that started before this must not fill, and nobody arriving later may join it
         if key in self.entries:
             self._drop(key, "explicit")
 
     def snapshot(self):
-        m = dict(self.m, size=len(self.entries), weight=self.total_weight(), negative_entries=len(self.negatives()))
+        m = dict(self.m, size=len(self.entries), weight=self.total_weight(), negative_entries=len(self.negatives()),
+                 fence_entries=sum(1 for fl in self.inflight.values() for f in fl if f["detached"]))
         return {"keys": sorted(self.entries), "order": list(self.entries), "size": m["size"], "weight": m["weight"],
                 "negatives": m["negative_entries"], "inflight": sorted(self.inflight), "metrics": m}
 
@@ -123,21 +126,25 @@ class InProcessCache:
             return
         n.m["misses"] += 1
         self.results[caller] = {"value": None, "source": "pending", "error": None}
-        if key in n.inflight:
-            n.inflight[key]["waiters"].append(caller)
+        flights = n.inflight.get(key, [])
+        if flights and not flights[-1]["detached"]:
+            flights[-1]["waiters"].append(caller)
             n.m["joined"] += 1
             return
-        n.inflight[key] = {"leader": caller, "waiters": [], "bypass": too_long, "value": self.origin.get(key), "gen": n.gen.get(key, 0)}
+        n.inflight.setdefault(key, []).append({"leader": caller, "waiters": [], "bypass": too_long, "value": self.origin.get(key), "detached": False})
         n.m["loads"] += 1
 
-    def complete_load(self, node, raw, fail):
+    def complete_load(self, node, raw, fail, nth=0):
         n, key = self.nodes[node], self.key_of(raw)
-        flight = n.inflight.pop(key, None)
-        if flight is None:
+        flights = n.inflight.get(key, [])
+        if nth >= len(flights):
             raise SchemaError("no load is in flight for %r on %s" % (raw, node))
+        flight = flights.pop(nth)
+        if not flights:
+            del n.inflight[key]
         if flight["bypass"]:
             n.m["bypassed"] += 1
-        fenced = self.cfg["fill_fence"] == "generation" and n.gen.get(key, 0) != flight["gen"]
+        fenced = self.cfg["fill_fence"] == "generation" and flight["detached"]
         if fenced:
             flight["bypass"] = True  # the callers still get what they loaded; nothing is stored
             n.m["fill_refused"] += 1
@@ -223,7 +230,7 @@ def simulate(vec):
         elif op == "start_get":
             cache.start_get(node, s["caller"], s["key"])
         elif op == "complete_load":
-            cache.complete_load(node, s["key"], s.get("fail", False))
+            cache.complete_load(node, s["key"], s.get("fail", False), s.get("nth", 0))
         elif op == "origin_set":
             if s["value"] is None:
                 origin.pop(s["key"], None)
@@ -231,6 +238,8 @@ def simulate(vec):
                 origin[s["key"]] = s["value"]
         elif op == "write":
             origin[s["key"]] = s["value"]
+            if "between" in s:  # a reader that arrives after the commit and before the invalidation
+                cache.start_get(node, s["between"], s["key"])
             cache.invalidate(node, s["key"], s.get("broadcast", False))
         elif op == "invalidate":
             cache.invalidate(node, s["key"], s.get("broadcast", False))

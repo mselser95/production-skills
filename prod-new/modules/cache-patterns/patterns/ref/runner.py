@@ -72,8 +72,8 @@ SIMS = {
         {"max_entries"}, {"max_weight", "weigher", "ttl_ms", "expiry", "max_age_ms", "negative_ttl_ms", "max_negative_entries",
                           "cache_failures", "normalize", "max_key_len", "copy", "nodes", "fill_fence"},
         {"tick": ({"ms"}, {"ms"}), "get": ({"key", "node", "as"}, {"key", "as"}), "start_get": ({"caller", "key", "node"}, {"caller", "key"}),
-         "complete_load": ({"key", "node", "fail"}, {"key"}), "origin_set": ({"key", "value"}, {"key", "value"}),
-         "invalidate": ({"key", "node", "broadcast"}, {"key"}), "write": ({"key", "value", "node", "broadcast"}, {"key", "value"}), "sweep": ({"node"}, set()),
+         "complete_load": ({"key", "node", "fail", "nth"}, {"key"}), "origin_set": ({"key", "value"}, {"key", "value"}),
+         "invalidate": ({"key", "node", "broadcast"}, {"key"}), "write": ({"key", "value", "node", "broadcast", "between"}, {"key", "value"}), "sweep": ({"node"}, set()),
          "fault": ({"on", "mode", "times"}, {"on", "mode"}), "mutate_result": ({"label", "set"}, {"label", "set"})},
         {"results", "nodes"}, "caller"),
 }
@@ -83,7 +83,7 @@ SIM_METRICS = {
                           "last_rows_changed", "last_duration_ms", "as_of_age_ms", "stale_alert", "alert_after_ms", "source_scans", "fallbacks",
                           "rows_changed_total"},
     "in_process_cache": {"hits", "misses", "loads", "load_failures", "joined", "rejected", "bypassed", "negative_hits", "evictions_capacity",
-                         "evictions_expired", "evictions_explicit", "size", "weight", "negative_entries", "fill_refused"},
+                         "evictions_expired", "evictions_explicit", "size", "weight", "negative_entries", "fill_refused", "fence_entries"},
 }
 
 
@@ -127,10 +127,10 @@ def validate_sim(doc, fname, subject):
                 errs.append("%s: step %d (%s): unknown key %r" % (tag, i, op, k))
             for k in required - set(s):
                 errs.append("%s: step %d (%s): missing %r" % (tag, i, op, k))
-            for f in ("ms", "n", "times", "timeout_ms", "position"):
+            for f in ("ms", "n", "times", "timeout_ms", "position", "nth"):
                 if f in s and (not isinstance(s[f], int) or isinstance(s[f], bool) or s[f] < 0):
                     errs.append("%s: step %d: %s must be a non-negative integer" % (tag, i, f))
-            for lab in (s.get("as"), s.get("caller")):
+            for lab in (s.get("as"), s.get("caller"), s.get("between")):
                 if lab is not None:
                     if lab in labels:
                         errs.append("%s: step %d: label %r is used twice" % (tag, i, lab))

@@ -106,15 +106,15 @@ Same file shape (`{"schema": 2, "pattern": "materialized_view" or "in_process", 
 | `tick` | `ms` | advance the clock |
 | `get` | `key`, `as`, `node`? | a whole read: a miss starts the load and finishes it at once (a load fault applies) |
 | `start_get` | `caller`, `key`, `node`? | begin a read; on a miss it becomes the loader (and the loader reads the origin NOW, not when it completes) or joins the load in flight; the caller's result is `{source: pending}` until `complete_load` |
-| `complete_load` | `key`, `node`?, `fail`? | the loader for `key` returns (or fails) and answers every caller waiting on it |
+| `complete_load` | `key`, `node`?, `fail`?, `nth`? | a loader for `key` returns (or fails) and answers every caller waiting on it; `nth` picks which load in flight (0, the oldest, default: an invalidation can leave a detached old load beside a new one) |
 | `origin_set` | `key`, `value` (null removes) | change the origin row |
-| `write` | `key`, `value`, `node`?, `broadcast`? | commit the value to the origin, then invalidate the key here (and, with `broadcast`, on the peers) |
+| `write` | `key`, `value`, `node`?, `broadcast`?, `between`? | commit the value to the origin, then invalidate the key here (and, with `broadcast`, on the peers); `between` names a caller that starts a read after the commit and before the invalidation |
 | `invalidate` | `key`, `node`?, `broadcast`? | drop the key here; with `broadcast`, tell every other node (a message that `fault` can drop) |
 | `sweep` | `node`? | remove the expired entries now |
 | `fault` | `on` (`load` or `broadcast`), `mode`, `times`? | the next `times` loads fail, or the next broadcasts are lost |
 | `mutate_result` | `label`, `set` | the caller changes the object it was given |
 
-A result is `{value, source, error}`; `source` is `hit`, `loaded` (the loader's caller), `joined`, `negative`, `error` or `pending`. `expect` keys: `results` (by `as` or `caller` label) and `nodes` (by node: `keys` sorted, `order` least to most recently used, `size`, `weight`, `negatives`, `inflight` keys, `metrics`: hits, misses, loads, load_failures, joined, rejected, bypassed, negative_hits, evictions_capacity, evictions_expired, evictions_explicit, fill_refused, size, weight, negative_entries).
+A result is `{value, source, error}`; `source` is `hit`, `loaded` (the loader's caller), `joined`, `negative`, `error` or `pending`. `expect` keys: `results` (by `as` or `caller` label) and `nodes` (by node: `keys` sorted, `order` least to most recently used, `size`, `weight`, `negatives`, `inflight` keys, `metrics`: hits, misses, loads, load_failures, joined, rejected, bypassed, negative_hits, evictions_capacity, evictions_expired, evictions_explicit, fill_refused, size, weight, negative_entries, fence_entries).
 
 ## Fake store versus real servers
 
