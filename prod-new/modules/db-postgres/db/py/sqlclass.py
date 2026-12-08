@@ -366,6 +366,8 @@ def parse_function_acl(stmt):
     while not pu(i, ")"):
         if not wd(i):
             return None
+        if wd(i + 1):                    # `name type`: a named argument; the name is not part of the function's identity
+            i += 1
         types.append(t[i][1].lower())
         i += 1
         if pu(i, ","):
@@ -377,8 +379,9 @@ def parse_function_acl(stmt):
         ok = up(i) == "FROM" and up(i + 1) == "PUBLIC" and i + 2 == len(t)
         who = "PUBLIC"
     else:
-        ok = up(i) == "TO" and wd(i + 1) and i + 2 == len(t) and priv == "EXECUTE"
-        who = t[i + 1][1].lower() if wd(i + 1) else ""
+        ok = up(i) == "TO" and i + 2 == len(t) and priv == "EXECUTE" and i + 1 < len(t) and t[i + 1][0] in ("word", "qident")
+        # an unquoted role folds to lower case; a QUOTED one keeps its case, so only the exact spelling of an allowlisted role counts
+        who = (t[i + 1][1].lower() if t[i + 1][0] == "word" else t[i + 1][1]) if ok else ""
     return (verb, priv, name, tuple(types), who) if ok else None
 
 

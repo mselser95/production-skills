@@ -108,10 +108,10 @@ evaluation order nothing promises. The explicit form is kept as defence.
 ### Upgrading
 
 From the previous release (migrations 0001 and 0002 applied, commit ce80fda1) the runner applies exactly one migration, `0003_outbox_lock_acl.sql`: the
-key-lock functions `outbox.lock_key` and `outbox.try_lock_key` were executable by PUBLIC, so any role with USAGE on the schema could hold any key's lock
-(blocking its writers, parking its publication). 0003 revokes that and grants EXECUTE to the relay role only (the mark's try-lock, and the promote trigger
-that runs as the role that marks); the writer role needs no grant because the insert guard is SECURITY DEFINER and takes the lock as its owner, and the
-function owner (the migrator, which repairs a key under its lock) holds it as owner. Live cases `lock_functions_are_not_callable_by_public_…` (the exact ACL and
+key-lock WRAPPERS `outbox.lock_key` and `outbox.try_lock_key` were executable by PUBLIC. 0003 revokes that and grants EXECUTE to the relay role only (the mark's try-lock, and the promote
+trigger that runs as the role that marks); the writer role needs no grant because the insert guard is SECURITY DEFINER and takes the lock as its owner, and the function owner (the migrator,
+which repairs a key under its lock) holds it as owner. That alone is NOT access control on the lock (see "Who can hold a key's lock": the built-in advisory functions are public): re-run
+`outbox-roles.sql` (step 2 of "Existing cluster") to revoke those. Live cases `lock_functions_are_not_callable_by_public_…` (the exact ACL and
 a denial per role) and `upgrade_from_the_previous_release_closes_the_lock_acl_…`; `db-outbox-live.sh --upgrade` stops the setup at 0002 and applies 0003 through the runner.
 Roll the relay AFTER the migration: the new relay calls nothing the old ACL forbids, but the migration is what closes the hole.
 
@@ -120,6 +120,27 @@ Roll the relay AFTER the migration: the new relay calls nothing the old ACL forb
 Migrations 0001 and 0002 were edited in place while unreleased. A database that applied an earlier draft is refused by the runner
 (`checksum: ... changed after it was applied`) and must be rebuilt (drop the `outbox` schema and the `outbox` rows of `app_meta.schema_migrations`, then run
 the runner again); after release a change is always a new migration.
+
+### Who can hold a key's lock
+
+A key's lock is a transaction-scoped PostgreSQL advisory lock (`pg_advisory_xact_lock(outbox.key_lock_id(key))`). Revoking the `outbox.lock_key` wrapper (0003) hides nothing by
+itself: the built-in advisory functions are executable by every role, `key_lock_id` is a public hash anyone can compute, and so a role that can connect could run
+`pg_advisory_xact_lock(outbox.key_lock_id('k'))` (or the hash by hand), hold it, block that key's writers (their 2 s `lock_timeout`, then a rolled-back business
+transaction) and make the relay report the key busy for ever (live case `a_role_cannot_take_a_keys_lock_through_the_built_in_advisory_functions`, red before the change).
+The control is `bootstrap/outbox-roles.sql`: the sixteen built-ins that TAKE an advisory lock (`pg_[try_]advisory_[xact_]lock[_shared]`, both the `bigint` and the
+`integer, integer` signatures; the unlock functions only release the caller's own) are revoked from PUBLIC in the application database and granted back to exactly the relay
+(`pg_advisory_xact_lock(bigint)`, `pg_try_advisory_xact_lock(bigint)`: the mark's try-lock and the promote trigger) and the migrator (those, plus `pg_advisory_lock(bigint)`, which the
+migration runner takes for the whole run; the migrator also owns the definer insert guard and repairs keys under the lock). Superusers are unaffected. What I checked: the ACL of a
+`pg_catalog` function is per database, so the revoke is per-database-effective (`template1` is not touched); `pg_dump --schema-only` on the pinned server DOES print it
+(`REVOKE ALL ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM PUBLIC;` and the grants; live case `pg_dump_schema_only_carries_the_advisory_lock_revoke`), so a dump-and-restore
+keeps it, and a cluster built from the overlay's init hooks gets it at first boot; `db_outbox_check.py` rule ROLES requires all 16 revokes and exactly those grants. Nothing else in
+the module takes advisory locks (the live and selftests only through those roles). A major upgrade by `pg_upgrade` carries catalog ACLs of this kind through `pg_init_privs`/the dump;
+this was not exercised here.
+What it costs: an application that uses advisory locks of its own in the same database now needs its own grant on the function it uses
+(`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO app_rw`) and must keep its lock ids out of the outbox's id space (a 64-bit hash of the key: unguessable by accident,
+not by intent). Advisory locks stay cooperative: any role you grant them to can stall a key. Detection is unchanged: the `OutboxKeyBusy` alert and the holder query in the RUNBOOK.
+An existing cluster at the previous release gets this by re-running step 2 of "Existing cluster" (`outbox-roles.sql`, idempotent), not by a migration: a migration runs as the migrator, which may not
+change `pg_catalog` ACLs.
 
 ### The headless probe
 
@@ -277,6 +298,9 @@ the business table apply to the outbox.
 - The overlay's live suite runs against the module's pinned Timescale image too (`db-outbox-live.sh --variant timescale`: `timescale/timescaledb:2.32.1-pg18`, its own conf with
   `timescaledb` preloaded, extension 2.32.1 asserted by case `the_server_is_the_variant_the_run_asked_for_…`; 47 of 47 cases passed, no difference found). NOT done: the outbox table as a
   hypertable (it is a plain table on both images), the Timescale variant's mutants and `--upgrade`, and `db-bootstrap-test.sh --variant timescale` with the overlay mounted.
+- A hang was observed ONCE (the control of mutant `index-compare-whole-definition` ran past the 110 s cap at host load around 175; one rerun passed in 26 s): cause unknown, thought environmental
+  (a stalled `docker exec`/psql start); the runner's database waits are bounded by the migrator role's 5 s `lock_timeout` and the session timeout, and no database wait unbounded by those was found.
+  If it recurs, capture `pg_stat_activity`, `pg_locks` and the harness process list before killing anything.
 - The relay's metrics file is not scraped here, so the two new alerts are proven by promtool on synthetic series (firing and quiet cases, both turn red when the rule is broken) and the
   counters by live cases; no end-to-end alert delivery was run.
 - The duplicate-delivery bound is per key and per relay process: N relays that each find the same busy key still publish once each per window (the delay in `next_attempt_at` is shared, the

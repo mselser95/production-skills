@@ -485,10 +485,30 @@ def rule_roles():
                 fail("ROLES", "%s:%d" % (rel(path), st.line), "a schema-level default REVOKE of EXECUTE has no effect (the global default still grants PUBLIC): revoke on the function in its migration")
             elif g["verb"] == "GRANT" and not g["default"] and g["on"].startswith("database"):
                 pass
+            elif not g["default"] and g["on"].startswith("function pg_catalog.pg_") and "advisory" in g["on"]:
+                pass                                      # judged exactly below, from the statements' own tokens
             else:
                 fail("ROLES", "%s:%d" % (rel(path), st.line), "unexpected %s on %s" % (g["verb"], g["on"]))
         if w[:2] == ["ALTER", "ROLE"] and st.toks[2][1].lower() == "app_outbox_relay" and (len(w) < 4 or w[3] != "SET") and relay_attrs is None:
             relay_attrs = [x for x in w[3:] if x.isalpha()]
+    # the built-in advisory lock functions: every one that TAKES a lock revoked from PUBLIC (both signatures), executable only by the relay and the migrator
+    # (the per-key locks are advisory locks; any role that can run the built-ins can hold any key's lock around the outbox.lock_key wrapper)
+    want_fns = {(n, t) for n in ("pg_advisory_lock", "pg_advisory_lock_shared", "pg_advisory_xact_lock", "pg_advisory_xact_lock_shared", "pg_try_advisory_lock",
+                                  "pg_try_advisory_lock_shared", "pg_try_advisory_xact_lock", "pg_try_advisory_xact_lock_shared") for t in (("bigint",), ("integer", "integer"))}
+    revoked, granted = set(), {}
+    for st in sql_statements(path, "ROLES"):
+        a = S.parse_function_acl(st)
+        if a and a[2].startswith("pg_catalog.") and a[2][len("pg_catalog."):].find("advisory") >= 0:
+            fn = (a[2][len("pg_catalog."):], a[3])
+            if a[0] == "REVOKE":
+                revoked.add(fn)
+            else:
+                granted.setdefault(a[4], set()).add(fn)
+    if revoked != want_fns:
+        fail("ROLES", rel(path), "outbox-roles.sql must REVOKE EXECUTE FROM PUBLIC on all 16 built-in advisory lock functions (both signatures): missing %s" % sorted(want_fns - revoked)[:3])
+    base = {("pg_advisory_xact_lock", ("bigint",)), ("pg_try_advisory_xact_lock", ("bigint",))}
+    if granted != {"app_outbox_relay": base, "app_migrator": base | {("pg_advisory_lock", ("bigint",))}}:
+        fail("ROLES", rel(path), "the built-in advisory lock functions must be granted to exactly the relay (xact lock, try xact lock) and the migrator (those and pg_advisory_lock), found %s" % {k: sorted(v) for k, v in granted.items()})
     for role in ("app_migrator", "app_owner"):
         for grantee, want in (("app_rw", {"INSERT"}), ("app_outbox_relay", {"SELECT", "UPDATE", "DELETE"}), ("app_backup", {"SELECT"})):
             got = defaults.get((role, grantee), set())

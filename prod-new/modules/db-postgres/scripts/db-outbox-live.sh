@@ -168,6 +168,7 @@ while IFS=$'\t' read -r name cell file; do
   ctl="$(place "ctl-$name")" || { echo "FAIL MUTANT $name: cannot place the control copy"; fail=1; continue; }
   mut="$(place "mut-$name")" || { echo "FAIL MUTANT $name: cannot place the mutated copy"; fail=1; continue; }
   mkdir -p "$mut/outbox/migrations" && cp "$dbdir"/outbox/migrations/*.sql "$mut/outbox/migrations/" || { echo "FAIL MUTANT $name: cannot copy migrations"; fail=1; continue; }
+  mkdir -p "$mut/outbox/${file%/*}" || { echo "FAIL MUTANT $name: cannot make the target directory"; fail=1; continue; }
   if ! python3 -I -B "$dbdir/outbox/relay/mutants.py" apply "$name" "$dbdir/outbox/$file" "$mut/outbox/$file"; then
     echo "FAIL MUTANT $name: the patch did not apply"; fail=1; continue
   fi
@@ -175,7 +176,7 @@ while IFS=$'\t' read -r name cell file; do
     echo "FAIL MUTANT $name: its control is not green:"; tail -n 4 "$scratch/ctl.log"; fail=1; continue
   fi
   sqlmut=0
-  if [[ $file == migrations/* ]]; then
+  if [[ $file == migrations/* || $file == bootstrap/* ]]; then
     sqlmut=1
     python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --apply-sql "$mut/outbox/$file" >"$scratch/apply.log" 2>&1 || { echo "FAIL MUTANT $name: cannot apply the mutated functions"; tail -n 3 "$scratch/apply.log"; fail=1; continue; }
   fi

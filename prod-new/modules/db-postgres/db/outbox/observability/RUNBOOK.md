@@ -76,7 +76,7 @@ WHERE l.locktype = 'advisory' AND l.objsubid = 1 AND l.granted
   AND l.classid::bigint = (x.k >> 32) & 4294967295 AND l.objid::bigint = x.k & 4294967295;
 ```
 
-`state = 'idle in transaction'` with a large `open_for` is an application that inserted its event and never committed (a stuck request, a leaked
+A holder that is not the application's writer role or the relay (any other `usename`) took the key's lock with an advisory-lock built-in it should not be able to call: check the ACL of the built-ins (README, "Who can hold a key's lock"). `state = 'idle in transaction'` with a large `open_for` is an application that inserted its event and never committed (a stuck request, a leaked
 connection, a debugger): the writer's own `idle_in_transaction_session_timeout` should end it; end it now with `SELECT pg_terminate_backend(<pid>)`
 (its business transaction rolls back with it: that is the point of the outbox). The writers of that key queue behind it (their `lock_timeout` is 2 s),
 and every later event of the key waits behind the duplicated head. If the key is held by the RELAY's own backend (`application_name` of the relay)

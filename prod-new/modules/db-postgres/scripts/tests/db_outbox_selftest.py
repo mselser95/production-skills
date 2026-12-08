@@ -143,6 +143,8 @@ MUT = [
     ("guards: the delete trigger dropped", [(MIG2, "CREATE TRIGGER outbox_guard_delete BEFORE DELETE ON outbox.outbox\n  FOR EACH ROW EXECUTE FUNCTION outbox.guard_delete();\n", "")], "GUARDS", "BEFORE DELETE"),
     ("guards: the delete function refuses the wrong rows", [(MIG2, "IF OLD.published_at IS NULL THEN", "IF OLD.published_at IS NOT NULL THEN")], "GUARDS", "guard_delete must RAISE"),
     ("guards: the update trigger is AFTER", [(MIG2, "CREATE TRIGGER outbox_guard_update BEFORE UPDATE", "CREATE TRIGGER outbox_guard_update AFTER UPDATE")], "GUARDS", "BEFORE UPDATE"),
+    ("roles: one built-in advisory lock signature is not revoked", [(ROLES, "REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(integer, integer) FROM PUBLIC;\n", "")], "ROLES", "all 16 built-in advisory lock functions"),
+    ("roles: the writer is granted the built-in advisory lock", [(ROLES, "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_outbox_relay;\n", "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_outbox_relay;\nGRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_rw;\n")], "ROLES", "granted to exactly the relay"),
     ("roles: the writer may also UPDATE", [(ROLES, "FOR ROLE app_migrator IN SCHEMA outbox GRANT INSERT ON TABLES TO app_rw;", "FOR ROLE app_migrator IN SCHEMA outbox GRANT INSERT, UPDATE ON TABLES TO app_rw;")], "ROLES", "for app_rw must be exactly ['INSERT']"),
     ("roles: the relay may also INSERT", [(ROLES, "FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT, UPDATE, DELETE ON TABLES TO app_outbox_relay;", "FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_outbox_relay;")], "ROLES", "for app_outbox_relay must be exactly"),
     ("roles: the relay gets ALL", [(ROLES, "FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT, UPDATE, DELETE ON TABLES TO app_outbox_relay;", "FOR ROLE app_owner IN SCHEMA outbox GRANT ALL ON TABLES TO app_outbox_relay;")], "ROLES", "created by app_owner for app_outbox_relay"),
@@ -258,7 +260,7 @@ def section_relay_mutants():
     cells = [x.split("\t")[:2] for x in ln]
     files = {x.split("\t")[0]: x.split("\t")[2] for x in ln}
     live = subprocess.run([sys.executable, "-B", "-I", os.path.join(DB, "outbox", "relay", "live_test.py"), "--list"], capture_output=True, text=True).stdout.split()
-    say("ok" if len(cells) == 20 else "fail", "mutants.py lists the twenty behaviour mutants", str(len(cells)))
+    say("ok" if len(cells) == 22 else "fail", "mutants.py lists the twenty-two behaviour mutants", str(len(cells)))
     say("ok" if len(set(live)) == len(live) and live else "fail", "live_test.py lists its cases once each (%d)" % len(live))
     for name, cell in cells:
         say("ok" if cell in live else "fail", "mutant %s attacks a live case that exists" % name, cell)
@@ -267,10 +269,11 @@ def section_relay_mutants():
               "no-head-of-line": ("RELAY-SQL", "o.head"), "cleanup-own-predicate-trigger-off": ("RELAY-SQL", "cleanup"), "claim-walks-the-whole-backlog": ("RELAY-SQL", "o.head"), "claim-walks-every-key": ("RELAY-SQL", "read the table directly"), "insert-guard-removed": ("GUARDS", "guard_insert"),
               "promote-without-key-lock": ("GUARDS", "FIRST"), "unique-head-index-removed": ("INDEX", "two heads"), "head-guard-rule-removed": ("GUARDS", "direct change"),
               "promote-without-key-lock-stress": ("GUARDS", "FIRST"), "lock-before-id-test": ("RELAY-SQL", "MATERIALIZED"),
-              "lock-held-across-the-sink": ("RELAY-FLOW", "LOCK_SQL is used outside"), "lock-functions-left-public": ("GUARDS", "REVOKE EXECUTE ON FUNCTION outbox.lock_key")}
+              "lock-held-across-the-sink": ("RELAY-FLOW", "LOCK_SQL is used outside"), "lock-functions-left-public": ("GUARDS", "REVOKE EXECUTE ON FUNCTION outbox.lock_key"),
+              "advisory-builtin-left-public": ("ROLES", "all 16 built-in advisory lock functions")}
     # behaviours only a live server can show: the static check cannot see them, so the mutant must APPLY (exactly once, the file changes) and the
     # static check must stay clean on the mutated copy (the claim is "caught live, not here", never an unchecked pass)
-    live_only = {"no-busy-backoff", "headless-probe-without-timeout", "index-compare-accepts-any-index", "index-compare-whole-definition"}
+    live_only = {"no-busy-backoff", "headless-probe-without-timeout", "index-compare-accepts-any-index", "index-compare-whole-definition", "index-compare-ignores-relation"}
     for name, cell in cells:
         d = os.path.join(tmp, "rm_" + name)
         shutil.copytree(base, d)
@@ -318,7 +321,9 @@ def section_sql_and_runner():
                        ("CREATE TABLE t (a int[], b int DEFAULT 1::int);", "CREATE TABLE"), ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ BEGIN RETURN NEW; END $fn$;", "CREATE FUNCTION"),
                        ("CREATE TABLE t (a int[], b int DEFAULT 1); CREATE VIEW v AS SELECT a[1:2] FROM t;", "CREATE TABLE"), ("REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;", "REVOKE EXECUTE (definer)"),
                        ("REVOKE EXECUTE ON FUNCTION outbox.lock_key(text) FROM PUBLIC;", "REVOKE EXECUTE (lock function)"), ("revoke all privileges on function outbox.try_lock_key ( TEXT ) from public;", "REVOKE EXECUTE (lock function)"),
-                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay;", "GRANT EXECUTE (lock function)"), ("grant execute on function outbox.try_lock_key(text) to app_outbox_relay;", "GRANT EXECUTE (lock function)"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay;", "GRANT EXECUTE (lock function)"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "app_outbox_relay";', "GRANT EXECUTE (lock function)"), ("GRANT EXECUTE ON FUNCTION outbox.lock_key(k text) TO app_outbox_relay;", "GRANT EXECUTE (lock function)"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.try_lock_key(k text) FROM PUBLIC;", "REVOKE EXECUTE (lock function)"), ("grant execute on function outbox.try_lock_key(text) to app_outbox_relay;", "GRANT EXECUTE (lock function)"),
                        ("-- migrate:no-transaction\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "CREATE INDEX CONCURRENTLY"), ("-- migrate:no-transaction\nSET statement_timeout TO '10min';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON outbox.t (a) WHERE note = 'CONCURRENTLY';", "CREATE INDEX CONCURRENTLY"),
                        ("-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "CREATE INDEX CONCURRENTLY"), ("COMMENT ON TABLE t IS 'x';", "COMMENT"), ("CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();", "CREATE TRIGGER")):
         ok, bad = S.parse_migration(text)
@@ -347,6 +352,11 @@ def section_sql_and_runner():
                        ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_rw;", "only `REVOKE EXECUTE"),
                        ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO PUBLIC;", "only `REVOKE EXECUTE"),
                        ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay2;", "only `REVOKE EXECUTE"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "APP_OUTBOX_RELAY";', "only `REVOKE EXECUTE"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "app_rw";', "only `REVOKE EXECUTE"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "app_outbox_relay", app_rw;', "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(k int) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(k text, j text) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
                        ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay, app_rw;", "only `REVOKE EXECUTE"),
                        ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_rw -- app_outbox_relay\n;", "only `REVOKE EXECUTE"),
                        ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay WITH GRANT OPTION;", "only `REVOKE EXECUTE"),

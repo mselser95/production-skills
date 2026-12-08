@@ -50,6 +50,10 @@ MUTANTS = {
         ('    if pre(row["want"]) != pre(row["have"]) or tail(row["want"]) != tail(row["have"]):', "    if False:")], "../py/migrate.py"),
     "index-compare-whole-definition": ("runner_index_match_accepts_harmless_spellings_and_refuses_every_real_difference", [
         ('    if pre(row["want"]) != pre(row["have"]) or tail(row["want"]) != tail(row["have"]):', '    if row["want"] != row["have"]:')], "../py/migrate.py"),
+    "index-compare-ignores-relation": ("runner_index_match_accepts_harmless_spellings_and_refuses_every_real_difference", [
+        ('    if (row["have_schema"], row["have_table"]) != (tschema, tname):', "    if False:")], "../py/migrate.py"),
+    "advisory-builtin-left-public": ("a_role_cannot_take_a_keys_lock_through_the_built_in_advisory_functions", [
+        ("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) FROM PUBLIC;\n", "")], "bootstrap/outbox-roles.sql"),
     "unique-head-index-removed": ("two_heads_of_one_key_are_impossible_and_the_relay_cannot_set_head", [
         ("CREATE UNIQUE INDEX outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;\n", "")], "migrations/0001_outbox.sql"),
     "head-guard-rule-removed": ("two_heads_of_one_key_are_impossible_and_the_relay_cannot_set_head", [

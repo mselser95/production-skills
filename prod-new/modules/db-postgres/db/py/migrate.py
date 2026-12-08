@@ -128,10 +128,20 @@ def index_matches(s, schema, name, stmt):
     tschema, tname = t[i][1].lower(), t[i + 2][1].lower()
     rest = _tok_sql(t[i + 3:])
     q = lambda x: '"%s"' % x.replace('"', '""')  # noqa: E731
-    scratch = "%s.b46_idxprobe" % q(tschema)
-    probe = ("BEGIN;\nCREATE TABLE %s (LIKE %s.%s INCLUDING DEFAULTS INCLUDING GENERATED);\nCREATE %sINDEX b46_idxprobe_ix ON %s %s;\n"
-             "SELECT json_build_object('want', pg_get_indexdef('%s.b46_idxprobe_ix'::regclass), 'have', pg_get_indexdef(%s::regclass))::text;\nROLLBACK;"
-             % (scratch, q(tschema), q(tname), "UNIQUE " if uniq else "", scratch, rest, q(tschema), pgsession.lit("%s.%s" % (q(schema.lower()), q(name.lower())))))
+    # the scratch table is named from this session's backend pid: unique per session, a neutral module prefix, and a clash with a user table is a loud failure
+    # of the CREATE TABLE below (reported as a failed probe), never a silent reuse. Every name is substituted from the parsed parts, never over SQL text.
+    try:
+        pid = int([x for x in s.query("SELECT pg_backend_pid();") if x.strip().isdigit()][0])
+    except (IndexError, ValueError, pgsession.PsqlError) as e:
+        return "the existing index could not be compared with the file's (no backend pid: %s)" % str(e)[:120]
+    probe_t, probe_i = "migrate_probe_%d" % pid, "migrate_probe_%d_ix" % pid
+    scratch = "%s.%s" % (q(tschema), q(probe_t))
+    probe = ("BEGIN;\nCREATE TABLE %s (LIKE %s.%s INCLUDING DEFAULTS INCLUDING GENERATED);\nCREATE %sINDEX %s ON %s %s;\n"
+             "SELECT json_build_object('want', pg_get_indexdef('%s.%s'::regclass), 'have', pg_get_indexdef(%s::regclass),\n"
+             " 'have_schema', (SELECT n.nspname FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE i.indexrelid = %s::regclass),\n"
+             " 'have_table', (SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE i.indexrelid = %s::regclass))::text;\nROLLBACK;"
+             % (scratch, q(tschema), q(tname), "UNIQUE " if uniq else "", q(probe_i), scratch, rest, q(tschema), q(probe_i),
+                pgsession.lit("%s.%s" % (q(schema.lower()), q(name.lower()))), pgsession.lit("%s.%s" % (q(schema.lower()), q(name.lower()))), pgsession.lit("%s.%s" % (q(schema.lower()), q(name.lower())))))
     try:
         rows = s.query(probe)
     except pgsession.PsqlError as e:
@@ -141,10 +151,14 @@ def index_matches(s, schema, name, stmt):
             pass
         return "the existing index could not be compared with the file's (the probe on an empty scratch copy of %s.%s failed: %s)" % (tschema, tname, str(e)[:200])
     row = json.loads([x for x in rows if x.startswith("{")][0])
+    # the indexed RELATION is compared explicitly: the definition tail below starts at USING, after the table, so an index of the same name on another
+    # table (same schema: an index lives in its table's schema) with the same columns would otherwise be taken for this one
+    if (row["have_schema"], row["have_table"]) != (tschema, tname):
+        return "the existing index is on %s.%s, the file's table is %s.%s" % (row["have_schema"], row["have_table"], tschema, tname)
     tail = lambda d: d[d.index(" USING "):] if " USING " in d else d  # noqa: E731
     pre = lambda d: d.split(" INDEX ")[0]  # noqa: E731
     if pre(row["want"]) != pre(row["have"]) or tail(row["want"]) != tail(row["have"]):
-        return "the definitions differ (pg_get_indexdef). The file creates: %s. The existing index is: %s" % (row["want"].replace("b46_idxprobe_ix", name).replace("b46_idxprobe", tname), row["have"])
+        return "the definitions differ (pg_get_indexdef). The file creates: %s INDEX %s ON %s.%s%s. The existing index is: %s" % (pre(row["want"]), name, tschema, tname, tail(row["want"]), row["have"])
     return None
 
 

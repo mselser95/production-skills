@@ -745,7 +745,8 @@ def upgrade_state_is_the_previous_release():
 def upgrade_from_the_previous_release_closes_the_lock_acl_with_one_applied_migration():
     upgrade_state_is_the_previous_release()
     s = sess("app_rw", "up")
-    s.query("BEGIN; SELECT outbox.try_lock_key('hole'); ROLLBACK;")             # the hole 0003 closes: any role with USAGE on the schema can hold a key's lock
+    # the wrapper is callable (PUBLIC executes it before 0003) but the built-in under it is not (outbox-roles.sql): the lock still cannot be taken
+    expect_error(s, "BEGIN; SELECT outbox.try_lock_key('hole');", "permission denied for function pg_try_advisory_xact_lock")
     s.close()
     rc, out = migrate("outbox", MIG_DIR)
     assert rc == 0 and "1 applied" in out and "0003_" in out, out
@@ -798,6 +799,48 @@ def the_server_is_the_variant_the_run_asked_for_and_the_overlay_works_on_it():
     rc, out = run_relay("rv", ("--once",))
     assert rc == 0 and [e["key"] for e in events()] == ["V"], out
     print("  variant %s: server %s, timescaledb %s" % (want, val("SHOW server_version"), ext or "-"))
+
+
+ADVISORY_ACQUIRE = "^pg_(try_)?advisory_(xact_)?lock(_shared)?$"      # every built-in that TAKES an advisory lock, both signatures (bigint | integer, integer)
+
+
+@case
+def a_role_cannot_take_a_keys_lock_through_the_built_in_advisory_functions():
+    reset()
+    fns = [x for x in su("SELECT oid::regprocedure::text FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND proname ~ '%s' ORDER BY 1" % ADVISORY_ACQUIRE) if x]
+    assert len(fns) == 16, fns
+    allowed = {"app_outbox_relay": {"pg_advisory_xact_lock(bigint)", "pg_try_advisory_xact_lock(bigint)"},
+               "app_migrator": {"pg_advisory_xact_lock(bigint)", "pg_try_advisory_xact_lock(bigint)", "pg_advisory_lock(bigint)"}}
+    bad = []
+    for role in ("app_rw", "app_ro", "app_monitor", "app_backup", "app_outbox_relay", "app_migrator", "public"):
+        can = {f for f in fns if val("SELECT has_function_privilege('%s', 'pg_catalog.%s', 'EXECUTE')" % (role, f)) == "t"}
+        if can != allowed.get(role, set()):
+            bad.append("%s may execute %s" % (role, sorted(can ^ allowed.get(role, set()))[:4]))
+    assert not bad, "the built-in advisory lock functions must be executable exactly by the roles that need them: " + "; ".join(bad)
+    # the attack itself: a writer-role session takes the key's lock around the wrapper, a writer of that key then waits for it (its 2 s lock_timeout)
+    holder = sess("app_rw", "evil")
+    try:
+        expect_error(holder, "BEGIN; SELECT pg_advisory_xact_lock(outbox.key_lock_id('stolen'));", "permission denied for function pg_advisory_xact_lock")
+        expect_error(holder, "BEGIN; SELECT pg_try_advisory_xact_lock(7);", "permission denied for function pg_try_advisory_xact_lock")
+    finally:
+        holder.close()
+    # what the legitimate users still do
+    r = sess("app_outbox_relay", "rl")
+    r.query("BEGIN; SELECT outbox.try_lock_key('x'); SELECT outbox.lock_key('y'); ROLLBACK;")
+    r.close()
+    w = sess("app_rw", "wl")
+    w.query("BEGIN;" + ins("al", 1) + "COMMIT;")
+    w.close()
+
+
+@case
+def pg_dump_schema_only_carries_the_advisory_lock_revoke():
+    p = subprocess.run(["docker", "exec", ARGS.container, "sh", "-c", 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" pg_dump -h /var/run/postgresql -U postgres -d app --schema-only'],
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr[:300]
+    out = p.stdout
+    assert "REVOKE ALL ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM PUBLIC;" in out, "the dump does not carry the revoke on the built-in advisory functions; the bootstrap is the only place it lives"
+    assert "GRANT ALL ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_outbox_relay;" in out
 
 
 @case
@@ -1420,6 +1463,7 @@ INDEX_HARMLESS = (
     ("the FILE writes ASC NULLS LAST", "CREATE INDEX CONCURRENTLY IF NOT EXISTS rt_ixm_idx ON app.rt_ixm (a ASC NULLS LAST, b) WHERE c = 'pending';", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending';"),
 )
 INDEX_REAL = (
+    ("the same name on another table of the schema", "CREATE TABLE app.rt_other (LIKE app.rt_ixm); CREATE INDEX rt_ixm_idx ON app.rt_other (a, b) WHERE c = 'pending';"),
     ("columns in another order", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (b, a) WHERE c = 'pending';"),
     ("another column", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, d) WHERE c = 'pending';"),
     ("another predicate value", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'poison';"),
@@ -1458,7 +1502,7 @@ def runner_index_match_accepts_harmless_spellings_and_refuses_every_real_differe
         elif "pg_get_indexdef" not in out and "differs" not in out:
             bad.append("the refusal of %s does not say what differs: %s" % (label, out.replace("\n", " ")[:700]))
     su("DROP TABLE IF EXISTS app.rt_ixm;")
-    assert val("SELECT count(*) FROM pg_class WHERE relname LIKE 'b46_idxprobe%'") == "0", "the probe's scratch table and index must be gone (one rolled-back transaction)"
+    assert val("SELECT count(*) FROM pg_class WHERE relname LIKE 'migrate\\_probe\\_%'") == "0", "the probe's scratch table and index must be gone (one rolled-back transaction)"
     for b in bad:
         print("  wrong: " + b[:700])
     assert not bad, "%d of %d variants decided wrongly: %s" % (len(bad), len(INDEX_HARMLESS) + len(INDEX_REAL), " || ".join(bad[:2]))
@@ -1495,6 +1539,11 @@ def main():
             su("DROP INDEX IF EXISTS outbox.outbox_one_head_idx;" if "outbox_one_head_idx" not in t else
                "TRUNCATE outbox.outbox; CREATE UNIQUE INDEX IF NOT EXISTS outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;")
             print("applied index state of %s" % ARGS.apply_sql)
+            return 0
+        if "ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint)" in t and "\\password" in t:     # outbox-roles.sql: only its privilege statements on the built-in advisory functions
+            su("".join("GRANT EXECUTE ON FUNCTION pg_catalog.%s TO PUBLIC;" % f for f in [x for x in su("SELECT oid::regprocedure::text FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND proname ~ '%s'" % ADVISORY_ACQUIRE) if x]))
+            su("\n".join(x for x in t.splitlines() if x.startswith(("REVOKE EXECUTE ON FUNCTION pg_catalog.", "GRANT EXECUTE ON FUNCTION pg_catalog."))))
+            print("applied built-in advisory ACL of %s" % ARGS.apply_sql)
             return 0
         if "ON FUNCTION outbox.lock_key(text)" in t:      # 0003: the ACL itself; start from the previous release's ACL, then apply the file as written
             su("GRANT EXECUTE ON FUNCTION outbox.lock_key(text), outbox.try_lock_key(text) TO PUBLIC;"
