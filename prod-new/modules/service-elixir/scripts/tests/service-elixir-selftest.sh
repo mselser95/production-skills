@@ -95,6 +95,7 @@ job_body() {
   "$@"
   du -sk "$jt" >"$JD/$n.sz"
   rm -rf -- "$jt"
+  if [ "${SELFTEST_PLANT:-}" = drop ] && [ "$n" = 0 ]; then return 0; fi   # selftest-of-the-selftest (_collect_meta): this job's result never arrives
   printf '%s %s\n' "$pass" "$failed" >"$JD/$n.tmp" && mv "$JD/$n.tmp" "$JD/$n.res"
 }
 # dispatch DESC FN ARGS: start FN as a pooled job (blocks while the pool is full)
@@ -832,14 +833,36 @@ mut offline 'audit recipe: docker container run' 'a .docker run. in a make recip
 mut offline 'audit recipe: a line continuation between docker and run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker \\\n\t  run --rm x scan source --lockfile=/src/mix.lock'
 mut offline 'audit recipe: podman run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'podman run --rm x scan source --lockfile=/src/mix.lock'
 mut offline 'audit recipe: a $(DOCKER) variable-held binary' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'$(DOCKER) run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: docker compose run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker compose run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: docker-compose run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker-compose run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: docker create (the start comes after)' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker create --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: nerdctl run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'nerdctl run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: nerdctl container run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'nerdctl container run --rm x scan source --lockfile=/src/mix.lock'
 mut offline 'in-elixir.sh: docker container run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker container run --rm x true'
 mut offline 'in-elixir.sh: a line continuation between docker and run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker \\\n  run --rm x true'
 mut offline 'in-elixir.sh: podman run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\npodman run --rm x true'
 mut offline 'in-elixir.sh: a "$DOCKER" variable-held binary without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\n"$DOCKER" run --rm x true'
+mut offline 'in-elixir.sh: docker compose run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker compose run --rm x true'
+mut offline 'in-elixir.sh: docker-compose run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker-compose run --rm x true'
+mut offline 'in-elixir.sh: docker create (the start comes after) without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker create --rm x true'
+mut offline 'in-elixir.sh: nerdctl run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\nnerdctl run --rm x true'
+mut offline 'in-elixir.sh: nerdctl container run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\nnerdctl container run --rm x true'
+mut offline 'in-elixir.sh: a compose run says it can never comply' 'can never comply' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker compose run --rm x true'
 # the module's gate copy is the check itself
 _copy() { if cmp -s "$CHECK" "$TPL/gates/unit-check.sh"; then ok; else bad "gates/unit-check.sh is not byte-identical to scripts/service-elixir-check.sh"; fi; }
 [ "$MANI" = 1 ] && [ -z "${SELFTEST_CHECK:-}" ] && dispatch "copy gates/unit-check.sh is the check" _copy
+# selftest-of-the-selftest: a case launched after the last collection (never read, never counted) and a job whose result never arrives must both turn the run RED,
+# naming the case. The nested runs plant exactly that (SELFTEST_PLANT, read nowhere else) and run one cheap case.
+_planted_late() { ok; }
+_collect_meta() { local o me; me="$HERE/$(basename "${BASH_SOURCE[0]}")"
+  o="$(SELFTEST_PLANT=late SELFTEST_ONLY='^(planted late case|usage an unknown flag is exit 2)$' SELFTEST_JOBS=1 SELFTEST_COUNT_ONLY='' bash "$me" 2>&1)"
+  grep -q "FAIL harness: cases launched after the last collection are never counted: 'planted late case'" <<<"$o" || { bad "a case launched after the last collection did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
+  o="$(SELFTEST_PLANT=drop SELFTEST_ONLY='^(usage an unknown flag is exit 2)$' SELFTEST_JOBS=1 SELFTEST_COUNT_ONLY='' bash "$me" 2>&1)"
+  grep -q "FAIL harness: the job for 'usage an unknown flag is exit 2' ended without a result" <<<"$o" || { bad "a result that never arrives did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
+  ok; }
+dispatch "harness collection: a case launched after the last collection and a result that never arrives are both red" _collect_meta
 flush_jobs
+if [ "${SELFTEST_PLANT:-}" = late ]; then dispatch "planted late case" _planted_late; fi
 if [ -n "$CNT" ]; then echo "would run: $((JN + 1)) ok"; exit 0; fi
 
 # the temp root stays small: no case may copy a cache or a build output (the largest job's scratch, measured before it was removed, and the fixture)
@@ -848,5 +871,8 @@ read -r fixkb _ < <(du -sk "$FIX"); [ "$fixkb" -gt "$MAXKB" ] && MAXKB=$fixkb
 # the count the hook announces is the count the run made: every dispatch is exactly one ok
 if [ -z "${SELFTEST_ONLY:-}" ] && [ "$((pass + failed))" -ne "$((JN + 1))" ]; then failed=$((failed + 1)); echo "FAIL harness: $((pass + failed - 1)) cases counted, $((JN + 1)) dispatched (the count-only hook would lie)"; fi
 if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
+# every case launched must have been collected: the queue is drained to its end (a case launched after the last flush_jobs is named, never counted)
+_late=""; for ((_q = QP; _q < ${#QK[@]}; _q++)); do [ "${QK[_q]}" != J ] || _late="$_late '${JDESC[${QV[_q]}]}'"; done
+if [ -n "$_late" ]; then failed=$((failed + 1)); echo "FAIL harness: cases launched after the last collection are never counted:$_late"; fi
 echo "service-elixir-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]

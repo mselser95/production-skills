@@ -33,8 +33,11 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 unset GATE_CACHE GATE_CACHE_DIR GATE_CACHE_LOG GATE_CACHE_EPOCH XDG_CACHE_HOME \
   GATE_CACHE_TEST_FORMAT GATE_CACHE_TEST_BASHV GATE_CACHE_TEST_UNAME GATE_CACHE_TEST_TODAY GC_FOO
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/gate-cache-selftest.XXXXXX") || exit 2
-cleanup() { case $T in */gate-cache-selftest.*) rm -rf -- "$T" ;; esac; }
+# canonical base: macOS TMPDIR ends with `/`, and "$TMPDIR/x" then holds `//` (refused by the wrapper's GATE_CACHE_DIR check)
+tbase=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || tbase=/tmp
+T=$(mktemp -d "$tbase/gate-cache-selftest.XXXXXX") || exit 2
+PROBE_D=""
+cleanup() { case $T in */gate-cache-selftest.*) rm -rf -- "$T" ;; esac; case $PROBE_D in */.evidence/grc-tmpdir-probe.*) rm -rf -- "$PROBE_D" ;; esac; }
 trap cleanup EXIT
 mkdir -p "$T/home"; export HOME="$T/home"   # the suite never reaches the real ~/.cache
 
@@ -468,11 +471,25 @@ t_nested_repo() { # an untracked nested repository (a directory entry in the lis
 t_unreadable() { # an unreadable file used to stay in the meta and vanish from the content
   if [ "$(id -u)" = 0 ]; then INFO="skipped: root reads everything"; return; fi
   prime; chmod 000 "$R/src/b.txt"
+  # a file system that does not enforce mode bits (a host directory bind-mounted into a container) leaves the file readable: nothing is unreadable there
+  if ( : < "$R/src/b.txt" ) 2>/dev/null; then chmod 644 "$R/src/b.txt"; INFO="skipped: this file system does not enforce chmod 000 here"; return; fi # MUT:permprobe
   local c; c=$(cnt); gd; eq rc "$RC" 117; eq ran "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "src/b.txt"
   chmod 644 "$R/src/b.txt"; LBL=readable-again; expect_hit
 }
 
 # ---- finding 2: submodules are refused --------------------------------------------
+# the case does not depend on WHERE the scratch lives: with TMPDIR inside the checkout it gives the same verdict (it failed on a bind-mounted tree because mode bits
+# were not enforced there, never because of the location; this keeps both facts pinned)
+t_unreadable_intree() {
+  # inside the checkout but invisible to `git status` and to run-once's tree identity: .evidence/ is the tooling's own (ignored/dropped) directory
+  local top d out rc made=0; top=$(cd "$here/../.." && pwd)
+  [ -d "$top/.evidence" ] || made=1
+  d="$top/.evidence/grc-tmpdir-probe.$$"; PROBE_D=$d
+  mkdir -p "$d"
+  out=$(TMPDIR="$d" GATE_SELFTEST_ONLY=unreadable capped 100 "$BASH_BIN" "$SELF" 2>&1 </dev/null); rc=$?
+  rm -rf -- "$d"; PROBE_D=""; [ "$made" = 0 ] || rmdir "$top/.evidence" 2>/dev/null || :
+  eq "in-tree TMPDIR: the unreadable case passes (rc)" "$rc" 0
+}
 t_submodule() {
   local c; c=$(cnt)
   ( cd "$R" && git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,src/vendor" && git commit -qm sub )
@@ -1180,7 +1197,7 @@ t_cache_dir_excluded() { # the files a run writes into an in-tree cache dir are 
   g --name ce --inputs . -- sh -c 'echo x >> "$COUNT_FILE"'; has "second run is a HIT" "$(<"$C/stdout")" "ce: cached PASS"
 }
 
-CASES="signal_grace signal_badsleep count_replayed v1_entry_miss count_verify_equal count_verify_lie count_lie_readonly_no_marker count_counted_empty miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
+CASES="unreadable_intree signal_grace signal_badsleep count_replayed v1_entry_miss count_verify_equal count_verify_lie count_lie_readonly_no_marker count_counted_empty miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
  ignored_file_change different_name different_argv tool_change epoch self_change failing_not_cached
  undeclared_input_lie verify_confirms no_cache off_env readonly zero_match usage corrupt_entry corrupt_entry_b corrupt_entry_c concurrent
  subdir_default_dir outside_git symlink_input odd_paths fork_count sha256sum_fallback explain passthrough
@@ -1207,7 +1224,7 @@ one_case() { # runs in its own subshell; prints one result line
   if [ -z "$FAILS" ]; then printf '__VERDICT__ ok   %s%s\n' "$n" "$want"; else printf '__VERDICT__ FAIL %s:%s\n' "$n" "$FAILS"; fi
 }
 run_cases() { # cases are independent (own repo, cache, counters): run them in parallel batches
-  local n ok=0 bad=0 jobs_max todo="" line
+  local n ok=0 bad=0 nskip=0 skipped="" jobs_max todo="" line
   # nproc honours a container's CPU limit; getconf (macOS) does not exist there with nproc
   jobs_max=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4); [ "$jobs_max" -le 8 ] || jobs_max=8
   mkdir -p "$T/res"
@@ -1241,10 +1258,15 @@ run_cases() { # cases are independent (own repo, cache, counters): run them in p
     done < "$T/res/$n"
     [ -n "$line" ] || line="FAIL $n: no verdict line (case died; first output line: ${noise:-none})"
     printf '%s\n' "$line"
-    case $line in ok*) ok=$((ok + 1)) ;; *) bad=$((bad + 1)) ;; esac
+    case $line in
+      *"(skipped:"*) nskip=$((nskip + 1)); skipped="$skipped${skipped:+, }${line#ok   }" ;; # a skip is not an executed case: counted apart, named below
+      ok*) ok=$((ok + 1)) ;;
+      *) bad=$((bad + 1)) ;;
+    esac
   done
-  printf '%s ok, %s failed\n' "$ok" "$bad"
-  [ $((ok + bad)) -gt 0 ] || { echo "no case ran" >&2; exit 2; }
+  [ -z "$skipped" ] || printf 'skipped: %s\n' "$skipped" # BEFORE the summary: the count readers take the LAST `N ok`
+  printf '%s ok, %s failed, %s skipped\n' "$ok" "$bad" "$nskip"
+  [ $((ok + bad + nskip)) -gt 0 ] || { echo "no case ran" >&2; exit 2; }
   [ "$bad" -eq 0 ]
 }
 

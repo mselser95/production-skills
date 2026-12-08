@@ -37,6 +37,12 @@
 #   evidence-record.sh --run gates       every `main` gate of GATES, in order, stop at the first failure
 #   evidence-record.sh --run selftests   every suite of the ONE suite list below, in a bounded pool (SELFTEST_JOBS, below)
 #   evidence-record.sh --run check-fast  the `pre` gates, then the `main` ones
+#                                        (running the CI image locally: `--pids-limit 2048`. MEASURED in a fresh container that ran only `make check-fast`, the peak
+#                                        (processes AND threads, /sys/fs/cgroup/pids.peak) is 527 at --cpus 2, 580 at 4 and 604 at 16: it grows with the CPU count
+#                                        through the parallel lint and the pool, but weakly. 640 passes, 512 FAILS (a gate that uses `sort` is the first casualty, then
+#                                        "failed to spawn thread"): the image's Rust coreutils `sort` ABORTS (rc 134) when it cannot start a thread. 2048 is the next power
+#                                        of two above twice the worst peak. The gates that use sort now refuse with "sort aborted", and the last line of a
+#                                        check-fast run prints the pids peak and max: that line, not `PASS  template-workflow-pins`, is now the LAST line of a green run)
 #   evidence-record.sh --run <id>...     named gates, in the order given (unknown id: exit 2, nothing run)
 #
 # A Makefile target is one line calling this. Each gate runs as its argv through
@@ -574,7 +580,7 @@ run_suites_seq() { # the sequential loop: one suite after another, stops at the 
   print_summary "$n" "$nc"
 }
 # ---- the pool (two or more suites at once). State is global so the signal handler and the helpers share it. ----
-POOL_D=""; POOL_PID=(); POOL_START=(); POOL_DONE=(); POOL_T0=(); POOL_WHY=()
+POOL_D=""; POOL_PID=(); POOL_START=(); POOL_DONE=(); POOL_T0=(); POOL_WHY=(); POOL_ID=()
 POOL_NEXT=0 POOL_RUNNING=0 POOL_CURSOR=0 POOL_N=0 POOL_NC=0 POOL_F=0 POOL_SKIP=0
 pool_exit() { # EXIT (every path): close the wake-up pipe, remove the private directory
   exec 3>&-
@@ -585,10 +591,39 @@ POOL_GRACE=70 # MUT:poolgrace  (tenths of a second between the TERM and the KILL
 pool_sig() { # CODE: THE TRAP RECORDS THE SIGNAL AND RETURNS, nothing else (first signal wins). bash 3.2 aborts a handler when the scheduler's `read -t` times out inside it, so a shutdown run here is timing-dependent; pool_halt runs from the scheduler loop instead
   [[ -n "$POOL_SIG" ]] || POOL_SIG=$1
 }
+# PID REUSE: a worker's pid can be reused once it is gone, which made a dead worker look alive and let a group kill hit a stranger. Each worker's START
+# IDENTITY is recorded at launch and compared before kill -0 is trusted and before any signal. Linux: field 22 of /proc/<pid>/stat (clock ticks since boot);
+# elsewhere `ps -o lstart=`; unknown identity (neither works) degrades to the old behaviour. The reader is a function so a selftest can fake a mismatch.
+pool_ident() { # PID: the start identity on stdout, nothing when it cannot be read
+  local s
+  if [[ -r /proc/$1/stat ]]; then
+    s=$(<"/proc/$1/stat" 2>/dev/null) || return 0
+    s=${s##*) } # the fields after the command name: state is field 3, start time field 22 = the 20th here
+    # shellcheck disable=SC2086
+    set -- $s
+    printf '%s' "${20:-}"
+  else ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' || true; fi
+}
+# TAKEOVER WINDOW: identity is compared, then a signal is sent a moment later; a pid freed and reused in between would still be signalled. The window is a few
+# microseconds and needs a worker to die and its pid to be reissued inside them; it is stated, not closed (bash has no pidfd).
+pool_same() { # INDEX: 0 when the process now holding the worker's pid is the worker (or its identity was never known)
+  local cur
+  [[ -n "${POOL_ID[$1]:-}" ]] || return 0
+  cur=$(pool_ident "${POOL_PID[$1]}")
+  [[ -z "$cur" || "$cur" == "${POOL_ID[$1]}" ]]
+}
+pool_live() { # INDEX: the worker's own process exists (a reused pid is NOT the worker)
+  kill -0 "${POOL_PID[$1]}" 2>/dev/null && pool_same "$1" # MUT:poolidlive
+}
+pool_may_signal() { # INDEX: 0 unless the pid is now someone else's (no process with that pid: only the old group's leftovers can answer to -pid)
+  kill -0 "${POOL_PID[$1]}" 2>/dev/null || return 0
+  pool_same "$1" # MUT:poolidsignal
+}
 pool_alive() { # 0 when any launched worker that has not reported still has a process in its group
   local k
   for (( k = 0; k < POOL_NEXT; k++ )); do
     [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    pool_may_signal "$k" || continue
     if kill -0 -- "-${POOL_PID[k]}" 2>/dev/null; then return 0; fi
   done
   return 1
@@ -597,6 +632,7 @@ pool_halt() { # runs from the scheduler loop, outside any trap, every wait bound
   local k n
   for (( k = 0; k < POOL_NEXT; k++ )); do
     [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    pool_may_signal "$k" || continue
     kill -TERM -- "-${POOL_PID[k]}" 2>/dev/null # MUT:poolterm
   done
   n=0
@@ -605,6 +641,7 @@ pool_halt() { # runs from the scheduler loop, outside any trap, every wait bound
   done
   for (( k = 0; k < POOL_NEXT; k++ )); do
     [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    pool_may_signal "$k" || continue
     kill -KILL -- "-${POOL_PID[k]}" 2>/dev/null # MUT:poolkill
   done
   n=0
@@ -637,7 +674,7 @@ pool_launch() { # INDEX: start the suite in a process group of its own (job cont
   pool_worker "$k" "${SUITES[k]}" &
   POOL_PID[k]=$!
   set +m
-  POOL_T0[k]=$SECONDS
+  POOL_T0[k]=$SECONDS; POOL_ID[k]=$(pool_ident "${POOL_PID[k]}")
   POOL_START[k]=1; POOL_NEXT=$((k+1)); POOL_RUNNING=$((POOL_RUNNING+1))
   printf '%s\n' "${POOL_PID[k]}" > "$POOL_D/$k.pid"
 }
@@ -646,7 +683,9 @@ pool_gone() { # INDEX: this worker is finished; a finish with no verdict file st
   POOL_DONE[k]=1; POOL_RUNNING=$((POOL_RUNNING-1))
   if [[ ! -f "$POOL_D/$k.verdict" ]]; then
     : > "$POOL_D/stop"
-    if kill -0 "${POOL_PID[k]}" 2>/dev/null; then alive=yes; st="not reaped"; else
+    if kill -0 "${POOL_PID[k]}" 2>/dev/null; then
+      if pool_same "$k"; then alive=yes; st="not reaped"; else st="the pid is now held by another process (start identity differs)"; fi
+    else
       wait "${POOL_PID[k]}" 2>/dev/null; st=$?   # the status of a worker that already ended (127: not ours to wait for any more) # MUT:poolwait
       if (( st > 128 && st < 193 )); then sg=$(kill -l $((st - 128)) 2>/dev/null) || sg=""; fi
     fi
@@ -657,14 +696,16 @@ pool_event() { # block until a worker may have reported (at most a second), then
   local line k
   # THE WAKE-UP LINE IS NEVER AN IDENTITY. `read -t` can return half a line (`1` of `17`, rc 142) and the next read the rest (`7`): a number taken from
   # the pipe once marked a RUNNING worker 7 dead. The read only wakes the scheduler; what is discarded cannot glue to anything, because nothing is kept.
-  read -r -t "${POOL_WAKE_T:-1}" line <&3 2>/dev/null || : # MUT:poolwake
+  # the wait is 1 s; a test may shorten it, but only to a positive number below 1 (0 or text would return at once and spin the scheduler)
+  local wake=1; [[ "${POOL_WAKE_T:-}" =~ ^0\.[0-9]*[1-9][0-9]*$ ]] && wake=$POOL_WAKE_T
+  read -r -t "$wake" line <&3 2>/dev/null || : # MUT:poolwake
   for (( k = 0; k < POOL_NEXT; k++ )); do
     [[ -z "${POOL_DONE[k]:-}" ]] || continue
     # a worker writes its verdict BEFORE its exit trap wakes us: the verdict file, not the pipe, says it reported
     if [[ -f "$POOL_D/$k.verdict" ]]; then pool_gone "$k"; continue; fi # MUT:poolverdictstate
-    if ! kill -0 "${POOL_PID[k]}" 2>/dev/null; then # MUT:poolscan
+    if ! pool_live "$k"; then # MUT:poolscan
       pool_gone "$k"
-      kill -KILL -- "-${POOL_PID[k]}" 2>/dev/null # what the dead worker left running
+      ! pool_may_signal "$k" || kill -KILL -- "-${POOL_PID[k]}" 2>/dev/null # what the dead worker left running (never a stranger that reused the pid)
     fi
   done
 }
@@ -715,7 +756,7 @@ pool_guard() { # THE EXACTLY-ONCE GUARD: the verdict files must be exactly the l
 }
 pool_main() { # JOBS: the pool; returns the step's exit status
   local jobs=$1 total=${#SUITES[@]} k guard_bad=0 line signame
-  POOL_PID=(); POOL_START=(); POOL_DONE=(); POOL_T0=(); POOL_WHY=()
+  POOL_PID=(); POOL_START=(); POOL_DONE=(); POOL_T0=(); POOL_WHY=(); POOL_ID=()
   POOL_NEXT=0 POOL_RUNNING=0 POOL_CURSOR=0 POOL_N=0 POOL_NC=0 POOL_F=0 POOL_SKIP=0 POOL_SIG="" POOL_INTR=0 POOL_KILLED=0
   POOL_D="" # the traps first: no window between the directory's creation and its cleanup (pool_exit copes with an empty POOL_D)
   trap pool_exit EXIT
@@ -846,10 +887,23 @@ if (( run_mode )); then
     esac
   done
   (( ${#PLAN[@]} > 0 )) || { echo "evidence-record: nothing to run" >&2; exit 2; }
+  # pids_report: the container's process high-water mark next to its limit, on ONE line, whenever the cgroup says (cgroup v2). Within 10 % of a finite limit is a WARNING
+  # (a thread-starved tool aborts: the Rust coreutils sort does, with rc 134), never a failure of its own.
+  pids_report() {
+    local pk="" mx=""
+    [[ -r /sys/fs/cgroup/pids.peak && -r /sys/fs/cgroup/pids.max ]] || return 0
+    read -r pk </sys/fs/cgroup/pids.peak 2>/dev/null || return 0; read -r mx </sys/fs/cgroup/pids.max 2>/dev/null || return 0
+    printf 'evidence-record: pids peak %s of max %s\n' "$pk" "$mx"
+    if [[ "$pk" =~ ^[0-9]+$ && "$mx" =~ ^[0-9]+$ ]] && (( mx > 0 && pk * 10 >= mx * 9 )); then
+      local need=64; while (( need <= pk * 2 )); do need=$((need * 2)); done # the next power of two above twice the peak
+      printf 'evidence-record: WARNING the pids peak %s is within 10%% of the limit %s: a tool that cannot start a thread aborts (sort: rc 134). Use --pids-limit %s or more\n' "$pk" "$mx" "$need" >&2
+    fi
+  }
   for step in "${PLAN[@]}"; do
     if [[ "$step" == suites ]]; then run_suites; rc=$?; else run_one_gate "${step#gate:}"; rc=$?; fi
-    (( rc == 0 )) || exit "$rc"
+    (( rc == 0 )) || { case " ${TARGETS[*]} " in *" check-fast "*) pids_report ;; esac; exit "$rc"; }
   done
+  case " ${TARGETS[*]} " in *" check-fast "*) pids_report ;; esac
   exit 0
 fi
 

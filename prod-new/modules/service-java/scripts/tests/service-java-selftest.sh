@@ -982,6 +982,7 @@ mut core-purity "a test-code family not asserted" "does not assert the test-code
 
 wait
 for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
+_n0=$n   # cases launched after this point are collected by the second pass below (they were silently lost before)
 # every case launched through batch (ids 1..n) must have reported a verdict: a launched-and-never-reported case is a failure, named
 for ((_i = 1; _i <= n; _i++)); do [ -f "$W/r$_i" ] || { failed=$((failed + 1)); echo "FAIL harness: case #$_i was launched and never reported a verdict"; }; done
 
@@ -1273,7 +1274,7 @@ jw_mut() { # <name> <sed-expression...>; JW_T=<gate script> (default in-jdk.sh),
     rm -rf "$W" ) &
   [ $((id % 4)) -ne 0 ] || wait
 }
-jw_mut_done() { local f _i; wait; for ((_i = 1; _i <= JWN; _i++)); do [ -f "$JWRES/jmr$_i" ] || bad "harness: wrapper mutant #$_i was launched and never reported a verdict"; done; for f in "$JWRES"/jmr[0-9]*; do if [ "$(cat "$f")" = ok ]; then ok; else bad "$(cat "$f")"; fi; done; }
+jw_mut_done() { local f _i; wait; for ((_i = 1; _i <= JWN; _i++)); do [ -f "$JWRES/jmr$_i" ] || bad "harness: wrapper mutant #$_i was launched and never reported a verdict"; done; for f in "$JWRES"/jmr[0-9]*; do if [ "$(cat "$f")" = ok ]; then ok; else bad "$(cat "$f")"; fi; done; _jwn1=$JWN; }
 jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
 jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
 jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
@@ -1343,18 +1344,41 @@ mut gradle-shape 'audit recipe: docker container run' 'a .docker run. in a make 
 mut gradle-shape 'audit recipe: a line continuation between docker and run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker \\\n\t  run --rm x scan source --lockfile=/src/gradle.lockfile'
 mut gradle-shape 'audit recipe: podman run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'podman run --rm x scan source --lockfile=/src/gradle.lockfile'
 mut gradle-shape 'audit recipe: a $(DOCKER) variable-held binary' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'$(DOCKER) run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: docker compose run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker compose run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: docker-compose run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker-compose run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: docker create (the start comes after)' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker create --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: nerdctl run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'nerdctl run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: nerdctl container run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'nerdctl container run --rm x scan source --lockfile=/src/gradle.lockfile'
 mut gradle-shape 'in-jdk.sh: docker container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker container run --rm x true'
 mut gradle-shape 'in-jdk.sh: a line continuation between docker and run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker \\\n  run --rm x true'
 mut gradle-shape 'in-jdk.sh: podman run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\npodman run --rm x true'
 mut gradle-shape 'in-jdk.sh: a "$DOCKER" variable-held binary without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\n"$DOCKER" run --rm x true'
+mut gradle-shape 'in-jdk.sh: docker compose run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker compose run --rm x true'
+mut gradle-shape 'in-jdk.sh: docker-compose run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker-compose run --rm x true'
+mut gradle-shape 'in-jdk.sh: docker create (the start comes after) without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker create --rm x true'
+mut gradle-shape 'in-jdk.sh: nerdctl run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl run --rm x true'
+mut gradle-shape 'in-jdk.sh: nerdctl container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl container run --rm x true'
+mut gradle-shape 'in-jdk.sh: a compose run says it can never comply' 'can never comply' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker compose run --rm x true'
 mut gradle-shape "a docker run in the Makefile" "a .docker run. in a make recipe" Makefile $'\n.PHONY:' $'\n\tdocker run --rm x true\n.PHONY:'
 mut lock-reach "the audit recipe bypasses gates/audit.sh" "the recipe runs no .gates/audit.sh" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' 'true --lockfile=/src/gradle.lockfile'
 # usage errors are exit 2, not a silent green
 "$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"
 "$CHECK" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown flag is not exit 2"
 
+# the cases launched through batch AFTER the first collection above: wait, then count each verdict (one that never reported is a failure)
+wait
+for ((_i = _n0 + 1; _i <= n; _i++)); do
+  if [ -f "$W/r$_i" ]; then if [ "$(<"$W/r$_i")" = ok ]; then ok; else failed=$((failed + 1)); cat "$W/r$_i"; fi
+  else failed=$((failed + 1)); echo "FAIL harness: case #$_i was launched and never reported a verdict"; fi
+done
+_n1=$n   # the highest id the second pass collected
+
 # the whole temp root stays small: no case may copy a cache or a build output
 sz=$(du -sk "$W" | cut -f1); [ "$sz" -lt 51200 ] && ok || bad "selftest temp root is ${sz} KB (limit 51200): a case copied a cache or build output"
 if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
+# a case added after the second collection would be launched and never counted: the highest id launched must be the one collected
+if [ "$n" -ne "$_n1" ]; then failed=$((failed + 1)); echo "FAIL harness: cases launched after the last collection ($((n - _n1)) of $n) are never counted: move the second collection below them"; fi
+# a wrapper mutant launched after jw_mut_done is never collected: the highest id launched must be the one collected
+if [ "${JWN:-0}" -ne "${_jwn1:-0}" ]; then failed=$((failed + 1)); echo "FAIL harness: wrapper mutants launched after the last collection ($((JWN - _jwn1)) of $JWN) are never counted: move jw_mut_done below them"; fi
 echo "service-java-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]

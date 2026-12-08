@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which single layer of a multi-hop call chain owns retries, and the attempt count, delay schedule and budget that layer uses
 tools: broker-nats
-related: backpressure-and-overload, idempotency-and-retries, rate-limiting-and-admission-control, poison-message-and-dead-letter-policy
+related: backpressure-and-overload, idempotency-and-retries, rate-limiting-and-admission-control, poison-message-and-dead-letter-policy, circuit-breaker-and-bulkhead-isolation, webhook-delivery-to-third-parties, dead-letter-and-poison-message-policy
 ---
 ## When
 Preconditions: A request crosses at least 3 hops (edge, service, dependency, store), each hop has its own client library, and every hop can fail in a transient way; the end caller has a total deadline you can state in milliseconds. [own: retries pay off only against transient faults]

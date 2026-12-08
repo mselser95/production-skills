@@ -1,0 +1,15 @@
+# settings.table - the server parameters the module relies on, read back from the RUNNING server by scripts/oracle-live.sh.
+# Format: `parameter | required | note | live expectation` (`eq:V` exact, `has:V` substring, `-` not read back). Defaults of the pinned image are listed so a
+# change of image shows up as a red line, not a surprise. None of these is set by the module except where the note says `set`.
+processes | yes | the pool-sizing ceiling: sessions = 1.5 x processes + 22 | eq:200
+sessions | yes | derived from processes | eq:322
+nls_length_semantics | yes | BYTE: a table says VARCHAR2(n CHAR) when it means characters | eq:BYTE
+compatible | yes | the data-file format level; raising it is one-way | eq:23.6.0
+control_management_pack_access | yes | DIAGNOSTIC+TUNING is what the Free image ships; the module never reads the packs' views | eq:DIAGNOSTIC+TUNING
+statistics_level | yes | TYPICAL: row-source statistics need the GATHER_PLAN_STATISTICS hint | eq:TYPICAL
+undo_retention | yes | seconds a read can run before ORA-01555 becomes possible | eq:900
+open_cursors | yes | per-session cursor cap | eq:300
+audit_trail | yes | NONE: traditional auditing is off; UNIFIED auditing is the one in use | eq:NONE
+sec_return_server_release_banner | yes | the listener does not tell a stranger the version | eq:FALSE
+ddl_lock_timeout | yes | 0 by default: migrate.sh sets it per session | eq:0
+max_string_size | yes | STANDARD: VARCHAR2 up to 4000 bytes | eq:STANDARD

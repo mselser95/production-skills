@@ -112,8 +112,8 @@ PINS = {
     "gates/coverage.rb": "ad92dfddded6e83a3ba9515686bd7ab2cb5e94d28210f8ea46cca649cc799418",
     "gates/coverage_floor.rb": "efacbf606a4b401028289eb6715cec107d72c797d2239a200fc1f84156c19fe3",
     "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
-    "gates/in-ruby.sh": "e5b041d015b0647d14fb1ace93af583e607ee5ea8cc2b8f24478b08d141dab16",
-    "gates/live.sh": "db83c534d035fc2173bb2f194e963ca6aecb4bf8e534498ef5f87e1ffbadfe9b",
+    "gates/in-ruby.sh": "55b8d480fe25a98b0229c92c8a8efca7db7cd6acd4f1332489b8cc16c54da193",
+    "gates/live.sh": "64dd94a157834788ed119e025e720c1c52c21d5e85241b6a5e72850d8679cf2f",
     "gates/run_tests.rb": "7364705e96060f8171ff2e4f35768de9b05a8e06ee1adb51a07936040fb761c1",
     "gates/test_allowlist.rb": "4c2b8957a62add4df168b875cb1755cdd23dfb20c6195da36d9573bee0ae977f",
     "image.lock": "455b392d6a35f048813a7e897f031ef8b630b04ad142b095a97933a4c169e456",
@@ -680,8 +680,8 @@ for sh in ("gates/in-ruby.sh", "gates/live.sh", "gates/image-lock.sh"):
 # container could otherwise write another container's id there), after validating the id as 64 lowercase hex, on EXIT, INT and TERM.
 # The container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}); `run` may follow `container`, and a line
 # continuation between the words is joined before matching.
-_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?)"""
-_RUN = _DK + r"\s+(?:container\s+)?run\b"
+_DK = r"""(?:\bdocker(?:-compose)?|\bpodman|\bnerdctl|"?\$\{?DOCKER\w*\}?"?)"""
+_RUN = _DK + r"\s+(?:(?:container|compose)\s+)?(?:run|create)\b"
 
 def cleanup_problems(txt):
     code = [l for l in txt.splitlines() if not l.lstrip().startswith("#")]
@@ -690,6 +690,8 @@ def cleanup_problems(txt):
     if runs == 0:
         return []
     bad = []
+    if any("compose" in x.group(0) for x in re.finditer(_RUN, body)):
+        bad.append("a `docker compose run` can never comply: it has no way to record its container id, so nothing could remove it by id; use `docker run --cidfile`")
     if len(re.findall(r"--cidfile\b", body)) < runs:
         bad.append("a `docker run` has no --cidfile (%d runs, %d --cidfile)" % (runs, len(re.findall(r"--cidfile\b", body))))
     mounts = set(re.findall(r"-v\s+\"?\$\{?(\w+)", body))

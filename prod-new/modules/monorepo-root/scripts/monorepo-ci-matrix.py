@@ -37,9 +37,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import monorepo_check as mc  # noqa: E402
 
 ORDER = ("check-fast", "verify", "test")
+# Database languages whose `test` target is the MANUAL LIVE LANE (it pulls a vendor image under the vendor's licence terms and runs for minutes): the leg never
+# runs it, so `check-fast` / `verify` (the static check, the alert-rule tests) are all CI asks of such a unit.
+LIVE_LANE_LANGUAGES = ("oracle",)
 # Languages whose unit Makefile has `verify: check-fast ...` (pinned against the real Makefiles by monorepo-root-ci-selftest.sh, section 3d,
 # and the three service templates in section 2). Left out ON PURPOSE: nats and rabbitmq (their verify scripts do not run check-fast, so both run).
-VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis", "memcached", "kafka", "sqs", "swift", "dart", "ansible", "kubernetes", "terraform")
+VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis", "memcached", "kafka", "sqs", "swift", "dart", "oracle", "ansible", "kubernetes", "terraform")
 
 
 def state(root, u, target):
@@ -60,6 +63,8 @@ def targets(root, u, errors):
              [t for t in ORDER if t != "verify"] if mc.ts_unit(u) else list(ORDER))
     out = []
     for t in asked:
+        if t == "test" and u["language"] in LIVE_LANE_LANGUAGES:
+            continue  # the manual live lane: never asked of the unit, so never run and never a notice
         st, why = state(root, u, t)
         if st == "present":
             out.append(t)

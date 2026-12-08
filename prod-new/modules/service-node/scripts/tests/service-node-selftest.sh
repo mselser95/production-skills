@@ -390,10 +390,11 @@ sig_ignore() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a client tha
   echo "$1: a client that ignores TERM: rc=$sig_rc after ${sig_secs}s rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',')"; return 1
 }
 sig_second() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a SECOND signal while the first is being handled (the client ignores TERM, so the first only starts the bounded wait) ends the wrapper at once: 143, container removed by id
-  local s out=""
+  local s out="" want
   for s in TERM+TERM INT+INT TERM+INT; do
+    want=143; [[ $s == INT* ]] && want=130   # the code of the FIRST signal, as the jdk and elixir wrappers do
     sigrun "$2" "$s" 5 "$3" FAKE_IGNORE_TERM=1
-    if [ "$sig_rc" = 143 ] && [ "$sig_ds" -le 8 ] && sig_removed_ok "$4"; then :; else out="$out $s: rc=$sig_rc ${sig_ds}ds after the second signal (want 143 within 8) rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',');"; break; fi
+    if [ "$sig_rc" = "$want" ] && [ "$sig_ds" -le 8 ] && sig_removed_ok "$4"; then :; else out="$out $s: rc=$sig_rc ${sig_ds}ds after the second signal (want $want within 8) rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',');"; break; fi
   done
   [ -z "$out" ] || { echo "$1:$out"; return 1; }
 }
@@ -401,8 +402,8 @@ sig_second() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a SECOND sig
 fresh
 if o="$(sig_suite in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: TERM and INT reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else bad "$o"; fi
 if o="$(sig_ignore in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: a client that ignores TERM is bounded (143), then removed by id"; else bad "$o"; fi
-if o="$(sig_second in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: a second signal while the first is handled ends it at once (143, removed by id)"; else bad "$o"; fi
-if o="$(sig_second audit "$work/u/gates/audit.sh" all 2)"; then ok "audit.sh: a second signal while the first is handled ends it at once (143, removed by id)"; else bad "$o"; fi
+if o="$(sig_second in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: a second signal while the first is handled ends it at once with the first signal's code (143 after TERM, 130 after INT; removed by id)"; else bad "$o"; fi
+if o="$(sig_second audit "$work/u/gates/audit.sh" all 2)"; then ok "audit.sh: a second signal while the first is handled ends it at once with the first signal's code (143 after TERM, 130 after INT; removed by id)"; else bad "$o"; fi
 if o="$(sig_suite audit "$work/u/gates/audit.sh" all 2)"; then ok "audit.sh: TERM and INT reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else bad "$o"; fi
 fresh; sed -i.b '/kill -s TERM "\$child"/d' "$work/u/gates/in-node.sh"
 if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh not-forwarded mutation did not apply"
@@ -419,7 +420,7 @@ elif SIGDOG=2 sig_suite audit "$work/u/gates/audit.sh" all 2 >/dev/null; then ba
 
 for w in in-node audit; do
   case "$w" in in-node) ln=1 ;; *) ln=2 ;; esac
-  fresh; sed -i.b "/^  trap 'exit 143' TERM INT\$/d" "$work/u/gates/$w.sh"
+  fresh; sed -i.b "/^  trap \"exit \$1\" TERM INT/d" "$work/u/gates/$w.sh"
   if cmp -s "$work/u/gates/$w.sh" "$work/u/gates/$w.sh.b"; then bad "$w.sh no-second-signal mutation did not apply"
   elif SIGDOG=2 sig_second "$w" "$work/u/gates/$w.sh" all "$ln" >/dev/null; then bad "$w.sh without the second-signal exit stayed green"; else ok "$w.sh: no immediate exit on a second signal -> RED"; fi
 done

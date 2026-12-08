@@ -84,6 +84,7 @@ job_body() {
   ok=0; failed=0; SCRATCH=$jt; export TMPDIR=$jt/tmp; mkdir -p "$TMPDIR"
   "$@"
   rm -rf -- "$jt"
+  if [ "${SELFTEST_PLANT:-}" = drop ] && [ "$n" = 0 ]; then return 0; fi   # selftest-of-the-selftest (_collect_meta): this job's result never arrives
   printf '%s %s\n' "$ok" "$failed" >"$JD/$n.tmp" && mv "$JD/$n.tmp" "$JD/$n.res"
 }
 # dispatch DESC FN ARGS: start FN as a pooled job (blocks while the pool is full)
@@ -929,7 +930,21 @@ rec "a conditional write that lost its condition leaves its pattern unexercised"
 S[:] = [x for x in S if x[1] != 'TransactWriteItems']
 S.append(('test_replay_with_same_token_is_refused_and_leaves_no_second_order', 'TransactWriteItems', 'app_orders', None, ()))"
 rec "an empty record is refused" 1 "pass"
+# selftest-of-the-selftest: a case launched after the last collection (never read, never counted) and a job whose result never arrives must both turn the run RED,
+# naming the case. The nested runs plant exactly that (SELFTEST_PLANT, read nowhere else) and run one cheap case.
+_planted_late() { ok=$((ok + 1)); }
+_collect_meta() { local o me; me="$HERE/$(basename "${BASH_SOURCE[0]}")"
+  o="$(SELFTEST_PLANT=late SELFTEST_ONLY='^(planted late case|behaviour list)$' SELFTEST_COUNT_ONLY='' bash "$me" 2>&1)"
+  grep -q "FAIL harness: cases launched after the last collection are never counted: 'planted late case'" <<<"$o" || { failed=$((failed + 1)); echo "FAIL a case launched after the last collection did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
+  o="$(SELFTEST_PLANT=drop SELFTEST_ONLY='^(behaviour list)$' SELFTEST_COUNT_ONLY='' bash "$me" 2>&1)"
+  grep -q "FAIL harness: the job for 'behaviour list' ended without a result" <<<"$o" || { failed=$((failed + 1)); echo "FAIL a result that never arrives did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
+  ok=$((ok + 1)); }
+if cnt; then :; else dispatch "harness collection: a case launched after the last collection and a result that never arrives are both red" _collect_meta; fi
 if [ "$CNT" = 1 ]; then echo "would run: $would ok"; exit 0; fi
 flush_jobs
+if [ "${SELFTEST_PLANT:-}" = late ]; then dispatch "planted late case" _planted_late; fi
+# every case launched must have been collected: the queue is drained to its end (a case launched after the last flush_jobs is named, never counted)
+_late=""; for ((_q = QP; _q < ${#QK[@]}; _q++)); do [ "${QK[_q]}" != J ] || _late="$_late '${JDESC[${QV[_q]}]}'"; done
+if [ -n "$_late" ]; then failed=$((failed + 1)); echo "FAIL harness: cases launched after the last collection are never counted:$_late"; fi
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]

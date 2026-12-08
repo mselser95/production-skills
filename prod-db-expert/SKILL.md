@@ -13,7 +13,7 @@ description: >
 
 # prod-db-expert: evidence, diagnosis, cheapest fix, proof
 
-Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant) is the default; MongoDB 8.0 (`db-mongo`, 8.0.34) and the engines of `db-mysql`, `db-sqlserver`, `db-sqlite`, `db-clickhouse`, `db-cassandra`, `db-opensearch` each have a reference below. DynamoDB (`db-dynamodb`) has none: read its `prod-new/modules/db-dynamodb/dynamodb/README.md` and card `key-value-table-key-design`, ask for throttle and hot-partition metrics, and say what its emulator cannot show. Another engine has a module only if a `db-<engine>` directory exists under `prod-new/modules/`; with no module or reference, say so, emit a gap row (step 7), answer only from supplied facts.
+Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant) is the default; MongoDB 8.0 (`db-mongo`, 8.0.34) and the engines of `db-mysql`, `db-sqlserver`, `db-sqlite`, `db-clickhouse`, `db-cassandra`, `db-opensearch`, `db-dynamodb` each have a reference below (DynamoDB: also card `key-value-table-key-design`; ask for throttle and hot-partition metrics). Another engine has a module only if a `db-<engine>` directory exists under `prod-new/modules/`; with no module or reference, say so, emit a gap row (step 7), answer only from supplied facts.
 
 Read `references/preamble.md` first, except §1 (its input is the evidence of step 1, not a resolved context) and §4 (its output is the findings block of step 6); §4b still applies.
 
@@ -48,8 +48,12 @@ References: open only the file for the engine or topic at hand; never read them 
 | `references/clickhouse.md` | ClickHouse |
 | `references/cassandra.md` | Cassandra |
 | `references/opensearch.md` | OpenSearch / Elasticsearch |
+| `references/dynamodb.md` | DynamoDB |
+| `references/replication-lag.md` | replica lag, slots |
+| `references/postgres-major-upgrade.md` | major upgrade |
+| `references/views-engines-and-fdw.md` | non-Postgres matviews, FDW |
 
-<!-- on-demand: references/view-and-analytics-patterns.md references/evidence-loop.md references/planner-playbooks.md references/write-path.md references/views-reporting-playbooks.md references/mongo-playbooks.md references/mongo-schema-writes.md references/mongo-ops.md references/mysql.md references/sqlserver.md references/sqlite.md references/clickhouse.md references/cassandra.md references/opensearch.md -->
+<!-- on-demand: references/view-and-analytics-patterns.md references/evidence-loop.md references/planner-playbooks.md references/write-path.md references/views-reporting-playbooks.md references/mongo-playbooks.md references/mongo-schema-writes.md references/mongo-ops.md references/mysql.md references/sqlserver.md references/sqlite.md references/clickhouse.md references/cassandra.md references/opensearch.md references/dynamodb.md references/replication-lag.md references/postgres-major-upgrade.md references/views-engines-and-fdw.md -->
 
 Cards (`prod-architect/cards/`) linked, not restated: `index-and-access-path-choice`, `query-planner-trust-and-limits`, `analytical-query-execution`, `oltp-vs-analytics-store`, `online-schema-change`, `partitioning-and-rebalancing`.
 

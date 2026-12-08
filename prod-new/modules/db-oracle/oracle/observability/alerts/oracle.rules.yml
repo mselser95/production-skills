@@ -1,0 +1,175 @@
+# Prometheus alert rules for Oracle Database Free. Metric names come from the vendor exporter (oracle-db-appdev-monitoring 2.5.3) running oracle/observability/metrics.toml.
+# Thresholds marked TUNABLE are starting points. Every alert: severity, summary, description, runbook (a heading of ../RUNBOOK.md) and one firing plus
+# one quiet case in oracle.rules.test.yml. Descriptions carry no templates on purpose: the rule tests compare annotations literally. Single-line expr.
+groups:
+  - name: oracle
+    rules:
+      - alert: OracleDown
+        expr: oracledb_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Oracle is not reachable by its exporter"
+          description: "oracledb_up has been 0 for 1m: the exporter cannot log in as ORA_MONITOR or the database is down."
+          runbook: "oracle/observability/RUNBOOK.md#oracledown"
+
+      - alert: OracleExporterAbsent
+        expr: absent(oracledb_up)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No oracledb_up series: the exporter is dead or unscraped"
+          description: "absent() of oracledb_up has been true for 5m. TUNABLE: add a job matcher to scope it to your exporter."
+          runbook: "oracle/observability/RUNBOOK.md#oracleexporterabsent"
+
+      - alert: OracleRestarted
+        expr: oracledb_instance_uptime_seconds < 300
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Oracle restarted in the last 5 minutes"
+          description: "Instance uptime is below 300 seconds: a crash, an OOM kill or a deploy."
+          runbook: "oracle/observability/RUNBOOK.md#oraclerestarted"
+
+      - alert: OracleSessionsHigh
+        expr: oracledb_resource_current_utilization{resource_name="sessions"} / oracledb_resource_limit_value{resource_name="sessions"} > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 80 percent of the sessions limit is in use"
+          description: "Sessions in use over the sessions parameter is above 0.8 for 5m. TUNABLE: 0.8."
+          runbook: "oracle/observability/RUNBOOK.md#oraclesessionshigh"
+
+      - alert: OracleProcessesHigh
+        expr: oracledb_resource_current_utilization{resource_name="processes"} / oracledb_resource_limit_value{resource_name="processes"} > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 80 percent of the processes limit is in use"
+          description: "Processes in use over the processes parameter is above 0.8 for 5m: new connections will fail with ORA-00020. TUNABLE: 0.8."
+          runbook: "oracle/observability/RUNBOOK.md#oracleprocesseshigh"
+
+      - alert: OracleBlockedSessions
+        expr: oracledb_locks_longest_wait_seconds > 60
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A session has waited on a blocker for over a minute"
+          description: "A session blocked by another has waited over 60s for 2m. TUNABLE: 60."
+          runbook: "oracle/observability/RUNBOOK.md#oracleblockedsessions"
+
+      - alert: OracleTablespaceHigh
+        expr: oracledb_tablespace_used_percent{tablespace!="TEMP"} > 85 and oracledb_tablespace_used_percent{tablespace!="TEMP"} <= 95
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A tablespace is more than 85 percent of its maximum size"
+          description: "Tablespace used_percent is between 85 and 95 for 10m. TUNABLE: 85."
+          runbook: "oracle/observability/RUNBOOK.md#oracletablespacehigh"
+
+      - alert: OracleTablespaceFull
+        expr: oracledb_tablespace_used_percent{tablespace!="TEMP"} > 95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A tablespace is more than 95 percent of its maximum size"
+          description: "Tablespace used_percent is above 95 for 5m: the next extent may fail with ORA-01653. The Free edition caps user data at 12 GB."
+          runbook: "oracle/observability/RUNBOOK.md#oracletablespacefull"
+
+      - alert: OracleFailedLogons
+        expr: oracledb_logons_failed_5m > 10
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 10 failed logons in 5 minutes"
+          description: "The unified audit trail holds more than 10 failed LOGON rows in the last 5 minutes: a wrong password, a locked account or a guessing attempt. TUNABLE: 10."
+          runbook: "oracle/observability/RUNBOOK.md#oraclefailedlogons"
+
+      - alert: OracleLongTransaction
+        expr: oracledb_transactions_oldest_seconds > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A transaction has been open for over 15 minutes"
+          description: "The oldest open transaction is older than 900s for 5m: it holds locks and undo. TUNABLE: 900."
+          runbook: "oracle/observability/RUNBOOK.md#oraclelongtransaction"
+
+      - alert: OracleUndoPressure
+        expr: oracledb_undo_snapshot_too_old_errors > 0 or oracledb_undo_out_of_space_errors > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Undo pressure: ORA-01555 or ORA-30036 in the last 4 hours"
+          description: "v$undostat reports snapshot-too-old or undo out-of-space errors in the last 4 hours."
+          runbook: "oracle/observability/RUNBOOK.md#oracleundopressure"
+
+      - alert: OracleScrapeErrors
+        expr: oracledb_exporter_last_scrape_error == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The exporter's last scrape had an error"
+          description: "oracledb_exporter_last_scrape_error has been 1 for 5m: a metric query failed (a grant removed from ORA_MONITOR, a view changed)."
+          runbook: "oracle/observability/RUNBOOK.md#oraclescrapeerrors"
+
+      - alert: OracleUserDataNearFreeCap
+        expr: oracledb_userdata_bytes > 10307921510
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "User data is above 80 percent of the Free edition's 12 GB cap"
+          description: "The permanent user tablespaces hold over 10.3 GB (80 percent of 12 GiB) for 10m: the Free edition refuses growth past 12 GB. TUNABLE: 80 percent."
+          runbook: "oracle/observability/RUNBOOK.md#oracleuserdatanearfreecap"
+
+      - alert: OracleTempHigh
+        expr: oracledb_tablespace_used_percent{tablespace="TEMP"} > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The temporary tablespace is more than 80 percent used"
+          description: "TEMP used_percent is above 80 for 10m: a sort, hash join or index build is spilling; the next one may fail with ORA-01652. TUNABLE: 80."
+          runbook: "oracle/observability/RUNBOOK.md#oracletemphigh"
+
+      - alert: OracleRedoSwitchRateHigh
+        expr: oracledb_redo_switches_1h > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 30 redo log switches in the last hour"
+          description: "v$log_history shows over 30 switches in an hour (one every 2 minutes): a bulk load or a log group that is too small. TUNABLE: 30."
+          runbook: "oracle/observability/RUNBOOK.md#oracleredoswitchratehigh"
+
+      - alert: OracleAccountExpiry
+        expr: oracledb_accounts_min_days_to_expiry < 14
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A module account's password expires within 14 days"
+          description: "dba_users shows a module account whose password expires in under 14 days (or already did). The service profile has no life time, so this means someone changed the profile. TUNABLE: 14."
+          runbook: "oracle/observability/RUNBOOK.md#oracleaccountexpiry"
+
+      - alert: OracleAccountNotOpen
+        expr: oracledb_accounts_not_open > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A module account is locked or expired"
+          description: "A module account (migrator, ledger, rw, ro or monitor) is not OPEN for 5m: locked by failed logons (ORA-28000), expired, or locked by an operator. Pooled sessions keep working until they are recycled, then the application cannot connect."
+          runbook: "oracle/observability/RUNBOOK.md#oracleaccountnotopen"

@@ -1,0 +1,23 @@
+# required-metrics.txt - the contract: every name here MUST be present in a scrape of the exporter against a freshly bootstrapped database
+# (scripts/oracle-live.sh fails on an absent name). Format: `name   # why`. A name no alert uses MUST say `dashboard-only` (oracle-check.sh fails an
+# orphan); a name an alert uses is required, or it could never fire. Names come from the vendor exporter 2.5.3 running metrics.toml (verified live).
+oracledb_up                                      # availability; alert OracleDown, absent() drives OracleExporterAbsent
+oracledb_exporter_last_scrape_error              # alert OracleScrapeErrors: a metric query failed
+oracledb_instance_uptime_seconds                 # alert OracleRestarted
+oracledb_resource_current_utilization            # alerts OracleSessionsHigh, OracleProcessesHigh
+oracledb_resource_limit_value                    # alerts OracleSessionsHigh, OracleProcessesHigh
+oracledb_locks_longest_wait_seconds              # alert OracleBlockedSessions
+oracledb_tablespace_used_percent                 # alerts OracleTablespaceHigh, OracleTablespaceFull
+oracledb_logons_failed_5m                        # alert OracleFailedLogons (unified audit trail)
+oracledb_transactions_oldest_seconds             # alert OracleLongTransaction
+oracledb_undo_snapshot_too_old_errors            # alert OracleUndoPressure
+oracledb_undo_out_of_space_errors                # alert OracleUndoPressure
+oracledb_userdata_bytes                          # alert OracleUserDataNearFreeCap: the Free edition caps user data at 12 GB
+oracledb_redo_switches_1h                        # alert OracleRedoSwitchRateHigh
+oracledb_accounts_min_days_to_expiry            # alert OracleAccountExpiry (a password close to its expiry; with the service profile none expires, so this is a net)
+oracledb_accounts_not_open                       # alert OracleAccountNotOpen (a module account locked or expired)
+oracledb_sessions_value                          # dashboard-only: sessions by status and type
+oracledb_locks_blocked_sessions                  # dashboard-only: how many sessions are blocked
+oracledb_transactions_open                       # dashboard-only: open transactions
+oracledb_tablespace_used_bytes                   # dashboard-only: growth
+oracledb_activity_value                          # dashboard-only: executes, commits, rollbacks, parses

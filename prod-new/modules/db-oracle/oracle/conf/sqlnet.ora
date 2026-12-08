@@ -1,0 +1,9 @@
+NAMES.DIRECTORY_PATH= (TNSNAMES, EZCONNECT, HOSTNAME)
+DISABLE_OOB=ON
+SQLNET.EXPIRE_TIME=3
+# native network encryption + integrity (part of every edition since 12.2, no Advanced Security option needed for THIS feature): the server refuses a
+# connection that does not negotiate it. This is NOT TLS: no certificate, no server identity. README, Safe defaults.
+SQLNET.ENCRYPTION_SERVER=REQUIRED
+SQLNET.ENCRYPTION_TYPES_SERVER=(AES256)
+SQLNET.CRYPTO_CHECKSUM_SERVER=REQUIRED
+SQLNET.CRYPTO_CHECKSUM_TYPES_SERVER=(SHA256)
