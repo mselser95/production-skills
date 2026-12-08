@@ -2,6 +2,7 @@
 # the pinned images (redis/image.lock, redis/observability/image.lock).
 #   make check-fast   static invariants, hermetic, seconds, no docker
 #   make verify       check-fast + promtool check/test rules, in the pinned prometheus container (compose config is proven by `make test`)
+#   make test-guards  the LIVE proof of the guarded operations and the app role's denials (about a minute)
 #   make test         the LIVE proof (starts Valkey + exporter with TEST secrets, prints PASS/FAIL)
 SHELL := /bin/bash
 HERE  := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
@@ -12,7 +13,7 @@ PROMRUN := timeout 60 docker run --rm --init --cpus 1 --memory 512m --pids-limit
 
 # the selftest-only section selector must never leak into a real gate
 unexport CACHE_CHECK_ONLY
-.PHONY: check-fast verify test
+.PHONY: check-fast verify test test-guards
 check-fast:
 	@bash $(SCRIPTS)/cache-check.sh $(abspath $(HERE)/..)
 
@@ -22,3 +23,6 @@ verify: check-fast
 
 test:
 	@bash $(SCRIPTS)/cache-live.sh
+
+test-guards:
+	@bash $(SCRIPTS)/cache-guards-live.sh

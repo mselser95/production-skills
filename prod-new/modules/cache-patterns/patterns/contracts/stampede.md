@@ -23,7 +23,7 @@ Early refresh (XFetch form):
 
 ## Store requirements
 
-Taking the lease needs only SET-if-absent with an expiry (memcached `add`, Redis `SET NX PX`): cache-redis can do it as shipped. Rule 5, filling only while the token is held, compares one key and writes another: a Redis server-side script or WATCH / MULTI. cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL. (Its README offers `SET NX PX` as a lock; that is the stampede lock, not this guard.)
+Taking the lease needs only SET-if-absent with an expiry (memcached `add`, Redis `SET NX PX`): cache-redis can do it as shipped. Rule 5, filling only while the token is held, compares one key and writes another: a Redis server-side script or WATCH / MULTI. cache-redis provides `fill_if_lease` for it (release flag 0 keeps the lock for its TTL): one call compares the lock key's token and writes the value key. Name the value and the lock with one shared hash tag so they sit in one slot on a cluster (cluster mode itself is not run). Proven on the pinned server by cache-redis's `cache-guards-live.sh` (a late setter with an expired, wrong or voided token is refused).
 memcached has no two-key atomic: use the item's own miss lease (the cache-aside contract) there. Without the check the fill is a check-then-set with a narrow window; the TTL is then the bound for a late setter.
 
 ## Failure modes
