@@ -185,6 +185,9 @@ jobs:
       - name: java toolchain (the unit's gates run in the JDK image pinned by its image.lock through gates/in-jdk.sh, the runner's Docker engine is the toolchain)
         if: matrix.language == 'java'
         run: docker version --format '{{.Server.Version}}'
+      - name: kotlin toolchain (the unit's gates run in the JDK image pinned by its image.lock through gates/in-jdk.sh, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'kotlin'
+        run: docker version --format '{{.Server.Version}}'
       - name: mongodb toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
         if: matrix.language == 'mongodb'
         run: docker version --format '{{.Server.Version}}'
@@ -264,7 +267,7 @@ jobs:
                 else
                   make -C "$UNIT_PATH" "$t"
                 fi;;
-              rust|python|sql|node|dotnet|php|ruby|java|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;
+              rust|python|sql|node|dotnet|php|ruby|java|kotlin|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;
               ts) pnpm --dir "$UNIT_PATH" run "$t";;
               *) echo "::error::unit $UNIT_PATH: language '$LANGUAGE' has no branch in this workflow"; exit 1;;
             esac

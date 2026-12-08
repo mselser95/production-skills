@@ -1,0 +1,94 @@
+package service.orchestration
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import service.core.Event
+import service.core.Kind
+import service.core.Outcome
+
+class LedgerServiceTest {
+    private class Spy : Telemetry {
+        val calls = ArrayList<String>()
+
+        override fun <T> span(
+            name: String,
+            body: () -> T,
+        ): T {
+            calls.add("span:$name")
+            return body()
+        }
+
+        override fun command(
+            command: String,
+            outcome: Outcome,
+        ) {
+            calls.add("command:$command:$outcome")
+        }
+
+        override fun balance(minorUnits: Long) {
+            calls.add("balance:$minorUnits")
+        }
+    }
+
+    @Test
+    fun anAppliedDepositIsJournaledCountedAndPublished() {
+        val journal = ArrayList<Event>()
+        val spy = Spy()
+        val s = LedgerService({ journal.add(it) }, spy)
+        assertEquals(Outcome.APPLIED, s.apply(Event("a", Kind.DEPOSIT, 7)))
+        assertEquals(7, s.balance())
+        assertEquals(1, journal.size)
+        assertEquals(listOf("span:svc.deposit", "balance:7", "command:deposit:APPLIED"), spy.calls)
+    }
+
+    @Test
+    fun aRejectedOrDuplicateCommandIsCountedButNeverJournaled() {
+        val journal = ArrayList<Event>()
+        val spy = Spy()
+        val s = LedgerService({ journal.add(it) }, spy)
+        assertEquals(Outcome.REJECTED, s.apply(Event("a", Kind.WITHDRAW, 1)))
+        s.apply(Event("b", Kind.DEPOSIT, 2))
+        assertEquals(Outcome.DUPLICATE, s.apply(Event("b", Kind.DEPOSIT, 2)))
+        assertEquals(1, journal.size)
+        assertEquals(2, s.balance())
+        assertEquals("span:svc.withdraw", spy.calls[0])
+        assertEquals("command:withdraw:REJECTED", spy.calls[1])
+    }
+
+    @Test
+    fun aFailingJournalLeavesTheStateUnchanged() {
+        val s = LedgerService({ throw IllegalStateException("disk") }, Spy())
+        assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
+        assertEquals(0, s.balance())
+    }
+
+    @Test
+    fun aDuplicateInsideTheWindowIsNotAppliedAndOneOutsideIsAppliedAgain() {
+        val journal = ArrayList<Event>()
+        val s = LedgerService({ journal.add(it) }, Spy(), 2)
+        s.apply(Event("a", Kind.DEPOSIT, 1))
+        s.apply(Event("b", Kind.DEPOSIT, 1))
+        assertEquals(Outcome.DUPLICATE, s.apply(Event("a", Kind.DEPOSIT, 1)))
+        assertEquals(2, s.balance())
+        s.apply(Event("c", Kind.DEPOSIT, 1))
+        // "a" was the oldest of two: the window forgot it, so a retry that late is a NEW event (documented in the README)
+        assertEquals(Outcome.APPLIED, s.apply(Event("a", Kind.DEPOSIT, 1)))
+        assertEquals(4, s.balance())
+        assertEquals(4, journal.size)
+    }
+
+    @Test
+    fun recoveringFromTheJournalRebuildsBalanceAndWindowWithoutJournalingAgain() {
+        val journal = ArrayList<Event>()
+        journal.add(Event("a", Kind.DEPOSIT, 5))
+        journal.add(Event("b", Kind.WITHDRAW, 2))
+        val fresh = ArrayList<Event>()
+        val s = LedgerService({ fresh.add(it) }, Spy(), 10)
+        s.recover(journal)
+        assertEquals(3, s.balance())
+        assertEquals(0, fresh.size)
+        assertEquals(Outcome.DUPLICATE, s.apply(Event("a", Kind.DEPOSIT, 5)))
+        assertEquals(3, s.balance())
+    }
+}

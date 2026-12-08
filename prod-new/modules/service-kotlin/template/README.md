@@ -1,0 +1,167 @@
+# <SERVICE>
+
+A Kotlin (JVM, Java 25 bytecode) service born at the standard: three zones, tracing and metrics from the first
+commit, health and readiness, config from the environment in one place, graceful shutdown, a digest-pinned non-root
+image. It is the Kotlin sibling of `service-java`: same build image, same gates, same verdict plumbing, so the two stay
+comparable. Only what differs is described in depth here.
+
+## Zones
+
+| Zone | Package | May import | Holds |
+|------|---------|------------|-------|
+| core | `service.core` | `kotlin.collections`, `java.lang`/`java.util`/`java.time` value types | the pure ledger rules (a balance and a decision, no collection, no I/O) |
+| orchestration | `service.orchestration` | core, and its own ports | the single writer, the bounded idempotency window (`SeenWindow`), the `EventStore` and `Telemetry` ports |
+| shell | `service.shell` | everything | HTTP, config, logs, OpenTelemetry, Micrometer, `main` |
+
+`ArchitectureTest` (ArchUnit, over bytecode) fails the build when core reaches the shell, when orchestration names a
+vendor client, or when anything but `Config` reads the environment. One package per file, equal to its directory (a
+`.kt` file may declare any `package`; the check refuses a mismatch). No `.java` and no `.kts` source exists in the
+unit: a stray one fails the closed-world rule.
+
+## Configuration (`Config`, the only reader of the environment)
+
+`SVC_HOST` (default `127.0.0.1`), `SVC_PORT` (8080), `SVC_REVISION` (`dev`), `SVC_DRAIN_MILLIS` (2000),
+`SVC_SHUTDOWN_MILLIS` (10000), `SVC_IDEMPOTENCY_WINDOW` (100000, 1 to 10000000), `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: spans are created and propagated but not exported).
+
+## Idempotency window
+
+A re-delivered event id is answered `duplicate` and not applied, but only while the id is inside the window: the ids of
+the last `SVC_IDEMPOTENCY_WINDOW` APPLIED events (default 100000; memory is one set entry per id). When the window is full
+the oldest id is forgotten, so **a retry older than the window is treated as a new event and applied again**. Size the
+window above your clients' maximum retry horizon, counted in applied events (events per horizon, not seconds). Why a
+count and not a time window: the memory bound is exact and needs no clock in the service. Why the index is not in the
+core: a core value that carried the set would copy it on every applied event (quadratic in the number of events) and
+could never forget an id; the core only receives `alreadySeen` as an argument (`ArchitectureTest` and `CorePurity` refuse
+any collection field in core). The duplicate check, the journal append and the index update run under one lock;
+`LedgerService.recover(journal)` rebuilds balance and window from the journal, which is the source of truth, so a crash
+between the append and the index update cannot apply an event twice on replay. The template's in-memory journal is
+process-lifetime only, so nothing calls `recover` yet: a durable `EventStore` adapter must.
+
+## Surface
+
+`GET /healthz`, `GET /readyz` (503 while draining), `GET /metrics` (Prometheus text), `GET /balance`,
+`POST /deposit?id=&amount=`, `POST /withdraw?id=&amount=`. A W3C `traceparent` is continued and returned.
+
+## Kotlin decisions, with their reasons
+
+- **Null safety at the boundary.** Kotlin types are null-safe, but everything the JDK returns is a platform type
+  (`String!`) that the compiler lets through unchecked. `-Xjsr305=strict` and `-Xjspecify-annotations=strict` turn a
+  Java nullability annotation into a Kotlin type; for the rest, every value that enters from Java (`System.getenv`,
+  `HttpExchange` getters, request headers) is wrapped on the line that receives it (`.orEmpty()`, `?: default`,
+  `toLongOrNull()`), so a platform type never travels further. `Config.from` takes a `Map<String, String>`, and
+  `ConfigTest` pins the absent-variable path. `!!`, `lateinit`, `TODO()` and an unchecked `as` are refused in core and
+  orchestration (rule `zones`).
+- **Coroutines: none in the template.** The core is synchronous and the HTTP server runs one virtual thread per
+  request, so a coroutine would add the failure modes (a swallowed `CancellationException`, `GlobalScope`, a blocking
+  call on `Dispatchers.Default`) without a benefit. The check refuses `GlobalScope`, `runBlocking` and
+  `kotlinx.coroutines` in main code. A service that adopts them follows the rules in `PRACTICES.md`: structured
+  concurrency (a scope cancelled and joined in shutdown), cancellation propagates (rethrow `CancellationException`),
+  blocking calls on one named bounded dispatcher, the OpenTelemetry context carried explicitly across `launch`.
+- **`kotlinx.serialization` over reflection, when a service needs JSON.** It is generated at compile time, so the rule
+  "no reflection by name" stays true; a reflective mapper needs `kotlin-reflect`, which the check refuses in the
+  catalog. The template has no JSON, so it ships neither.
+- **Lint gate: ktlint (through Spotless) and the compiler, not detekt.** `allWarningsAsErrors` and `extraWarnings` make
+  every warning a failure; ktlint formats and lints; detekt 2.x was still alpha for Kotlin 2.4 when this was written.
+- **Explicit API mode is off.** It protects the public surface of a library. This is an application: its public
+  surface is its HTTP routes.
+- **Purity is judged on bytecode.** Kotlin hides calls the source never imports (`println` is `System.out`,
+  `exitProcess` is `System.exit`, a top-level function is a `FooKt` class, `x as y` renames an import), so the
+  allowlists (`CorePurity`, `TestPurity`) read the class files; the text rules of the check are only the early gate.
+
+## Gates
+
+`make check-fast`: `make preflight` first (hermetic, no JDK, no docker: seconds; locks, pins, closed file set, image,
+zones, sources parsed), then the Gradle part: Spotless (ktlint), the Kotlin compile with warnings as errors, JUnit and
+jqwik tests, the architecture test, and finally the runner's XML totals (tests > 0, no failure, error or skip) and the
+cited tests by name. `make verify`: check-fast, the CycloneDX SBOM, the osv-scanner audit. Not gated: line coverage,
+mutation score, load, the network edge.
+
+**Measured timings** (this module's first run, a 2-CPU Linux container, `docker run` as the gates do; the host was a
+shared Mac running other containers, so read them as one sample, not a distribution):
+Each number says which tree it was measured on. "Pre-PR tree" = master 71afc91f plus the uncommitted module (before commit 47c38b52); "fix tree" = 47c38b52 plus the idempotency-window change and the trap fix (uncommitted when measured).
+- Pre-PR tree, `make deps` (online, empty Gradle home, wrapper distribution downloaded too): 106 s.
+- Pre-PR tree, `make check-fast` right after it (network off for both Gradle invocations, dependency cache read-only): 92 s, canary run 20 s; 12 architecture and 21 contributor tests, 0 failures.
+- Pre-PR tree, a second `make check-fast` on the filled cache: it FAILED after 72 s, on the cleanup error described below (the tests had passed).
+- Pre-PR tree, the same run repeated after the first trap fix: green, but 482 s wall time, because the host load average was about 125 (other agents' containers): a load-sensitivity sample, not the gate's cost.
+- Fix tree, `make check-fast` on a filled cache (network off): 54 s, canary 10 s; 12 architecture and 28 contributor tests, 0 failures. One sample on a shared host.
+- NOT measured: a cold `make check-fast` that includes its own dependency download (it refuses a cold cache by design), `make verify`, `make image`, `make audit`.
+
+A warm run failed with `rm: ...: Permission denied` on the throwaway Gradle home: a bind-mount point inside it was still held when the EXIT trap of `gates/in-jdk.sh` ran, and under `set -e` a failing command in a trap replaces the script's exit code. Every cleanup command in the trap is now guarded (chmod `|| true`, rm retried once after 3 s, then a stderr line) and the command's own exit code wins; the selftest drives it with a stub docker. The race was seen once; its cause (Docker releasing the mount point late) is inferred, not proven. `service-java/template/gates/in-jdk.sh` has the same trap.
+
+## Dependencies, locks, offline
+
+Versions are exact in `gradle/libs.versions.toml`. `gradle.lockfile` (and the buildscript and settings lockfiles)
+lock every resolved configuration; `gradle/verification-metadata.xml` carries a SHA-256 for every artifact and plugin.
+`make lock-write` is the only way they change. With the dependency cache filled once (`make deps`, online), `make
+offline-test` runs the whole check under `--network none`, and so does `check-fast` for both of its Gradle invocations:
+`gates/in-jdk.sh` runs the container with `--network none` whenever `GRADLE_OFFLINE=1` or `IN_JDK_RO=1`, so the
+isolation is the container's, not the `--offline` flag's. The wrapper distribution and jar are pinned by checksum
+(`gradle-wrapper.properties`, `image.lock`). The Kotlin compiler runs inside the Gradle process
+(`kotlin.compiler.execution.strategy=in-process`): there is no Kotlin daemon to outlive the build or escape the
+container's limits.
+
+## Image
+
+`make image` builds the two-stage image: the pinned JDK builds, the pinned distroless Java image runs as `nonroot`
+with `-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError`, main class `service.shell.MainKt` (the top-level `main`).
+Run it with `--read-only`; there is no shell in it.
+
+## What protects the gates
+
+Code-enforced: `gates/unit-check.sh` pins the infrastructure by sha256 and refuses any file outside a named class
+(closed world, symlinks, undecodable files, ancestors with Gradle convention files). On a pull request the workflow
+runs the check taken from the BASE ref (`gates/base-check.sh`, also the base's copy). The BASE's parser splits both
+copies into exactly one pin table (strict row grammar, sorted, one `BEGIN`/`END` pair, anywhere else a failure) and the
+rest; the rest must be byte-identical to the base's, so code, the `ORIGINS` table (which groups a locked or declared
+artifact may come from; `--repin` never rewrites it) and the parser itself cannot change in a PR that the base check
+vouches for. A PR that only moves pins gets them printed as annotations. Not code-enforced, needs repository settings:
+CODEOWNERS on `gates/`, the workflow, `image.lock` and the pin table with required reviews, so that re-pinning is not
+self-approving; and branch protection so the workflow cannot be edited away in the same PR.
+
+## How a test run is judged
+
+The design is `service-java`'s, unchanged in shape: the verdict is never read from files the tests can write. Before
+Gradle runs, the gate and the set of declared tests (`@Test`, `@ParameterizedTest`, `@Property` in a top-level class,
+`@ArchTest` fields of its companion, all parsed from the sources with a Kotlin lexer that knows nested comments, raw
+strings and templates) are copied outside the unit. The first Gradle invocation (`spotlessCheck architectureTest`)
+runs ONLY the five pinned rule classes, so `TestPurity` judges the compiled test bytecode before any contributor test
+has executed. The second (`test`) runs the contributor tests with the unit mounted read-only, no network and a
+throwaway Gradle home (`IN_JDK_RO=1`). The verdict reads only the copied XML: exactly the declared set, nothing skipped,
+aborted, failed, extra or missing, and every test `production.yaml` cites. Then a CANARY: the unit is copied outside the
+tree, one fixed edit makes a deposit subtract in `Ledger.kt`, and the test task on the copy must FAIL.
+Test method names are plain identifiers: a backtick name (`` `a name with spaces` ``) is refused, because a test id with a
+space cannot be cited in `production.yaml` and hides names from every text rule. Threat model, said plainly: the canary
+catches a suite that cannot fail by mistake; what stops a hostile test is the allowlist over test bytecode, each rule with
+a planted fixture, judged before any contributor test runs, and the closed module world of the test JVM
+(`--limit-modules`, no attach). Native mode (`JAVA_NATIVE=1`) has no such boundary and is advisory (refused under `CI=true`).
+
+## Changing the unit
+
+Infrastructure files are PINNED by sha256 inside `gates/unit-check.sh` (rule `pinned-infrastructure`): `Makefile`,
+`unit.mk`, `Dockerfile`, `gates/in-jdk.sh`, the workflow, `settings.gradle.kts`, `gradle.properties`, the wrapper files,
+`image.lock`, `build.gradle.kts` apart from its `dependencies { }` block, and the five architecture classes. When one must
+change, change it AND re-pin in the same change: `gates/unit-check.sh --repin` (in the module tree the same flag is on
+`scripts/service-kotlin-check.sh`; it also refreshes the shipped copy).
+
+- Add a dependency: add the line to `gradle/libs.versions.toml` (exact version), reference it as `libs.<alias>` in the
+  `dependencies { }` block (only `implementation`, `testImplementation`, `testRuntimeOnly` lines of that shape), then
+  `make lock-write` (network; it rewrites the three lockfiles and `gradle/verification-metadata.xml`; review that diff).
+- Add a source file: put it under `src/main/kotlin/service/<core|orchestration|shell>/` or `src/test/kotlin/service/`,
+  with a `package` equal to its directory, then `make fmt`. A `.java` file, a `.kts` script, a new top-level package or a
+  `generated` directory is refused; a test needs a line in `production.yaml` only when it verifies a declared clause.
+- Add an environment variable: add it to `shell/Config.kt` (the only reader), document it above, add a test.
+- Add a module/subproject: not supported (`build-files` refuses `include(...)`); start a new unit.
+- Bump the JDK or a base image: edit `image.lock` (digests), re-pin, rerun `make verify`.
+
+## Not done in this module (stated, not hidden)
+
+- `make verify` was never run as one target. The pieces: the CycloneDX SBOM task ran inside the lock-write run; `make audit` (osv-scanner image) and `make image` (distroless runtime image) were not run, so the image and the audit scan are the design, not a measurement.
+- No mutation score and no coverage floor (reasons in `PRACTICES.md`): the selftest proves the CHECK by mutation, nothing proves the template's tests by mutation.
+- The architecture rules cover fewer families than `service-java`'s (18 core, 18 test-code and 12 main-code families, each with a planted fixture, against 14 core and 33 test-code families in the Java version); the test-code families omit, for example, the method-reference and `PrintWriter`-on-a-path rules of the Java version (the text rule in the check still refuses those).
+- `--limit-modules` carries `java.xml`, `java.naming`, `jdk.unsupported` and `jdk.crypto.ec` as in `service-java`; the tests pass with them, nobody removed them one by one to see which are needed.
+- The neuter script (`scripts/tests/service-kotlin-neuter.sh`, a selftest run per rule) was never run for this module, and `make offline-test` was not run from a cold cache (check-fast's two Gradle invocations are offline, but the whole-check offline target was not exercised).
+- `--limit-modules` and `-XX:+DisableAttachMechanism` apply to the TEST JVMs only; the runtime image does not set them.
+- No detekt, no Kover, no Arcmutate, no ktor, no coroutines dependency, no JSON library: each is a decision in `PRACTICES.md`, not an omission.
+- No alert rules, promtool tests or RUNBOOK ship with this template (as in `service-java`).
+- Kotlin 2.4.21 is pinned; 2.5.0 was five days old when this was written and is not used.
+- Host-side steps: `make check-fast` runs its preflight, snapshot, verdict and canary steps (`python3 -I`, a few seconds) on the host, because the canary drives docker from there; only Gradle and the tests run in the container.

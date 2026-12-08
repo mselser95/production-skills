@@ -1,0 +1,81 @@
+# production.yaml -- this unit's production contract (Kotlin service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <OWNER>/<SERVICE> are slots prod-new substitutes at
+# scaffold time. Same schema as the other service templates (service.language is `kotlin`).
+#
+# Test ids below are `file::method` of a JUnit / jqwik / ArchUnit test, relative to src/test/kotlin/service.
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: kotlin
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness
+    invariants). A real service replaces this with its own ratified answer to prod-new's
+    Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory journal behind the EventStore port; process lifetime only)
+    package: service.core, service.orchestration
+    verified:
+      conservation: core/LedgerProperties.kt::anySequenceConservesAndNeverGoesNegative
+      idempotency: core/LedgerProperties.kt::reapplyingAnAdmittedEventChangesNothing
+      no_overdraft: core/LedgerTest.kt::anUncoveredWithdrawalIsRejectedAndLeavesTheLedgerAlone
+      recovery_rebuild_from_log: core/LedgerProperties.kt::replayingTheAppliedLogRebuildsTheState
+      journal_before_state: orchestration/LedgerServiceTest.kt::aFailingJournalLeavesTheStateUnchanged
+      event_validity: core/LedgerTest.kt::anEventNeedsABoundedNonEmptyIdAndAPositiveAmount
+      http_surface: shell/ServiceTest.kt::servesHealthReadinessWritesMetricsAndDrains
+
+implemented:
+  zones_enforced: architecture/ArchitectureTest.kt::coreImportsNothingFromTheShellOrOrchestration
+  domain_is_pure: architecture/ArchitectureTest.kt::coreUsesOnlyTheJdkValueTypesAndKotlinBasics
+  orchestration_has_no_vendor_clients: architecture/ArchitectureTest.kt::orchestrationUsesNoVendorClients
+  core_purity_allowlist: architecture/ArchitectureTest.kt::corePurityAllowlist
+  test_code_allowlist: architecture/TestPurityTest.kt::theRealTestsStayInsideTheAllowlist
+  test_code_negative_fixtures: architecture/TestPurityTest.kt::everyPlantedTestViolationIsCaught
+  core_purity_negative_fixtures: architecture/PurityNegativeTest.kt::everyViolationFamilyIsCaught
+  config_in_one_place: architecture/ArchitectureTest.kt::onlyConfigReadsTheEnvironment
+  null_safety: build.gradle.kts#allWarningsAsErrors (a warning fails the compile; -Xjsr305=strict makes a Java nullability annotation an error)
+  observability_contract: shell/ObservabilityContractTest.kt::scrapedSeriesAndEmittedSpansEqualTheDeclaredOnes
+  trace_propagation: shell/ServiceTest.kt::anIncomingTraceparentIsContinuedAndReturned
+  graceful_drain: shell/ServiceTest.kt::readinessFlipsToUnavailableWhileDraining
+  refuses_bad_config: shell/ConfigTest.kt::theErrorNamesTheVariableAndNeverTheValue
+  structured_logs: shell/ServiceTest.kt::logsEscapeQuotesAndControlCharacters
+
+driven:
+  composition_root: src/main/kotlin/service/shell/Main.kt#build
+  config: src/main/kotlin/service/shell/Config.kt#from
+  telemetry: src/main/kotlin/service/shell/Observability.kt
+  shutdown: src/main/kotlin/service/shell/Running.kt#close
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes
+      wiring) does. The decline lapses the moment a manifest is added.
+  - write_authn: >
+      The write routes carry no authentication; a real service puts its own scheme in the shell.
+
+scalability:
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands. `make verify` adds an SBOM and a
+# dependency audit (osv-scanner on gradle.lockfile; network; fails closed). Neither line coverage nor a mutation
+# score is claimed.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"

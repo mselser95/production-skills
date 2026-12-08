@@ -5,7 +5,7 @@ edition: 2e
 evidence: anecdotal
 thresholds: derived
 decision: which language runtime a new service is built on, chosen from the runtimes the repository has a born-at-the-standard template for, by latency tail, throughput per core, cold start, team skill and ecosystem
-tools: service-go, service-node, service-python, service-rust, service-php, service-dotnet, service-ruby, service-java
+tools: service-go, service-node, service-python, service-rust, service-php, service-dotnet, service-ruby, service-java, service-kotlin
 related: end-to-end-and-layering, tail-latency-and-fanout, faas-fit-for-data-heavy-workloads
 ---
 ## When
@@ -35,4 +35,5 @@ A fast runtime costs build time and hiring effort; a familiar one costs instance
 - Python: data and model adjacency, built with service-python. [tools: service-python]
 - .NET: built with service-dotnet; PHP: built with service-php; Ruby: built with service-ruby, each when the team already operates it. [tools: service-dotnet, service-php, service-ruby]
 - Java: built with service-java, whose JDK 25 build image and distroless runtime image are pinned by digest in its image.lock, when the team already operates the JVM. [tools: service-java]
+- Kotlin: built with service-kotlin, which shares service-java's pinned JDK 25 build image and distroless runtime image, treats every compiler warning and every Java nullability annotation as an error, and judges purity on bytecode, when the team already operates the JVM and wants null safety in the language. [tools: service-kotlin]
 - Functions-as-a-service or a managed platform runtime: none in tree.
