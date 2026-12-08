@@ -45,7 +45,7 @@ MIGRATE_POLICY_RECEIPT=$(rcpt) || { echo "FAIL the classifier refused the migrat
 NFILES=$(find "$U/migrations" -name '[0-9][0-9][0-9][0-9]_*.sql' | wc -l | tr -d ' ')
 if DC up -d --wait --wait-timeout 300 sqlserver >"$W/up.log" 2>&1; then ok "server healthy over verified TLS"; else bad "server did not become healthy"; tail -5 "$W/up.log"; dump_state; exit 1; fi
 if DC run --rm -T bootstrap >"$W/boot.log" 2>&1 </dev/null && grep -q "migrate: $NFILES applied, $NFILES total" "$W/boot.log"; then ok "bootstrap: roles + $NFILES migrations applied"; else bad "bootstrap failed"; tail -8 "$W/boot.log"; dump_state; exit 1; fi
-chk "re-running the bootstrap is idempotent (nothing to apply)" bash -c "DC() { timeout 420 bash '$U/bootstrap/dc.sh' \"\$@\"; }; DC run --rm -T bootstrap </dev/null 2>&1 | grep -q 'migrate: 0 applied, $NFILES total'"
+chk "re-running the bootstrap is idempotent (nothing to apply)" bash -c "DC() { timeout 420 bash '$U/bootstrap/dc.sh' \"\$@\"; }; o=\$(DC run --rm -T bootstrap </dev/null 2>&1); grep -q 'migrate: 0 applied, $NFILES total' <<<\"\$o\""
 
 dl "probes of the acc"
 # ---------- probes of the accounts: queued, run in ONE job container, judged on the host ----------

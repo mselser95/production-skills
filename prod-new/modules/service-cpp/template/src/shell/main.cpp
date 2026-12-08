@@ -76,13 +76,41 @@ int main() {
   shell::Lifecycle lifecycle;
   shell::Router router(ledger, metrics, observability, logger, ids, lifecycle);
 
-  const shell::ServerOptions options{config->host, config->port, config->workers, 64, config->io_timeout};
+  shell::ServerOptions options;
+  options.host = config->host;
+  options.port = config->port;
+  options.workers = config->workers;
+  options.io_timeout = config->io_timeout;
+  options.on_accept_error = [&metrics, &logger](int err, bool first_of_burst) {
+    metrics.accept_error();
+    if (first_of_burst) {
+      logger.error("accept is failing, backing off", {{"errno", std::to_string(err)}});
+    }
+  };
   auto server = shell::Server::start(options, [&router](const shell::Request& r) { return router.handle(r); });
   if (!server) {
     logger.error("cannot start the listener", {{"error", server.error()}});
     return 1;
   }
+  metrics.attach_triage(&(*server)->triage_counter());
   logger.info("listening", {{"port", std::to_string((*server)->port())}});
+  std::unique_ptr<shell::Server> probe_server;
+  if (config->probe_port != 0) {
+    shell::ServerOptions probe_options;
+    probe_options.host = config->probe_host;
+    probe_options.port = config->probe_port;
+    probe_options.workers = 1;
+    probe_options.queue_limit = 16;
+    probe_options.io_timeout = config->io_timeout;
+    auto started =
+        shell::Server::start(probe_options, [&router](const shell::Request& r) { return router.handle_probe_only(r); });
+    if (!started) {
+      logger.error("cannot start the probe listener", {{"error", started.error()}});
+      return 1;
+    }
+    probe_server = std::move(*started);
+    logger.info("probe listener", {{"port", std::to_string(probe_server->port())}});
+  }
 
   // Recovery runs with the listener already up: every route but /healthz and /metrics answers 503 until it succeeds.
   auto journal = load_journal(config->journal_file);
@@ -114,6 +142,9 @@ int main() {
   lifecycle.draining.store(true);  // readiness drops first
   std::this_thread::sleep_for(config->drain);
   (*server)->stop(config->shutdown - config->drain);
+  if (probe_server) {
+    probe_server->stop(std::chrono::milliseconds(0));
+  }
   logger.info("stopped");
   return 0;
 }

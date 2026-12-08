@@ -21,6 +21,10 @@ struct Config {
   std::chrono::milliseconds io_timeout{5000};
   std::size_t workers{4};
   std::string journal_file;  // empty: start with an empty journal
+  // Optional second listener that serves ONLY /healthz and /readyz, for an address the untrusted clients cannot reach.
+  // SVC_PROBE_PORT unset (0) = off; SVC_PROBE_HOST defaults to 127.0.0.1.
+  std::uint16_t probe_port{0};
+  std::string probe_host{"127.0.0.1"};
 };
 
 using Env = std::map<std::string, std::string, std::less<>>;
