@@ -235,6 +235,11 @@ VECTOR_IDS = {
         'in_process.an-unbounded-cache-is-refused',
         'in_process.metrics-count-hits-misses-loads-and-evictions-by-cause',
         'in_process.size-and-weight-gauges-follow-the-contents',
+        'in_process.invalidation-during-a-load-is-not-overwritten-by-its-result',
+        'in_process.a-write-during-a-load-is-not-overwritten-by-its-result',
+        'in_process.without-the-fence-the-stale-result-is-stored-until-the-ttl',
+        'in_process.a-load-that-overlaps-an-unrelated-invalidation-still-fills',
+        'in_process.no-fence-without-a-ttl-is-refused',
     ],
     'materialized_view': [
         'materialized_view.visibility-lag-is-at-most-period-plus-duration',
@@ -266,6 +271,12 @@ VECTOR_IDS = {
         'materialized_view.a-distinct-count-cannot-be-adjusted-from-a-delta',
     ],
 }
+
+
+@functools.lru_cache(maxsize=None)
+def base_ref():
+    """The unmutated reference, imported once per run (importing it compiles ~2000 lines: the unit tests used to do it once per vector)."""
+    return runner.load_ref(REF)
 
 
 def load(path):
@@ -313,7 +324,7 @@ class Vectors(unittest.TestCase):
         self.assertEqual({p: [v["id"] for v in vs] for p, vs in all_vectors().items()}, VECTOR_IDS)
 
     def test_every_vector_file_is_schema_valid(self):
-        ref = runner.load_ref(REF)
+        ref = base_ref()
         for fn in sorted(os.listdir(VEC)):
             if fn.endswith(".json"):
                 self.assertEqual(runner.validate(load(os.path.join(VEC, fn)), ref.SUBJECTS, fn), [])
@@ -341,7 +352,7 @@ class Strictness(unittest.TestCase):
     """A typo is a failure, never a green vector."""
 
     def run_it(self, vec):
-        return runner.run_vector(vec, runner.load_ref(REF))
+        return runner.run_vector(vec, base_ref())
 
     def test_the_minimal_vector_is_green(self):
         self.assertEqual(self.run_it(_bad_vector()), [])
@@ -363,22 +374,22 @@ class Strictness(unittest.TestCase):
 
     def test_misspelt_result_field_is_refused_by_the_schema(self):
         doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(expect={"results": {"a": {"eror": None}}})]}
-        self.assertTrue(any("unknown field" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+        self.assertTrue(any("unknown field" in e for e in runner.validate(doc, set(base_ref().SUBJECTS))))
 
     def test_unknown_store_key_is_refused_by_the_schema(self):
         doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(store={"latency": 5})]}
-        self.assertTrue(any("unknown store key" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+        self.assertTrue(any("unknown store key" in e for e in runner.validate(doc, set(base_ref().SUBJECTS))))
 
     def test_tasks_must_be_a_list_and_the_schema_version_is_2(self):
         step = {"op": "interleave", "tasks": {"r": {"do": "get", "key": "k"}}, "order": ["r"]}
         doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(steps=[step], expect={})]}
-        self.assertTrue(any("LIST" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+        self.assertTrue(any("LIST" in e for e in runner.validate(doc, set(base_ref().SUBJECTS))))
         doc = {"schema": 1, "pattern": "aside", "vectors": [_bad_vector()]}
-        self.assertTrue(any("schema must be 2" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+        self.assertTrue(any("schema must be 2" in e for e in runner.validate(doc, set(base_ref().SUBJECTS))))
 
     def test_unknown_call_counter_is_refused_by_the_schema(self):
         doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(expect={"calls": {"origin_loads": 1}})]}
-        self.assertTrue(any("unknown counter" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+        self.assertTrue(any("unknown counter" in e for e in runner.validate(doc, set(base_ref().SUBJECTS))))
 
 
 def _http_vector(**over):
@@ -394,7 +405,7 @@ class HttpStrictness(unittest.TestCase):
     """The http vectors are strict like the others: a typo is a failure, never a green vector. The ttl_jitter random script is range-checked."""
 
     def run_it(self, vec):
-        return runner.run_vector(vec, runner.load_ref(REF))
+        return runner.run_vector(vec, base_ref())
 
     def errs(self, vec):
         return runner.validate({"schema": 2, "pattern": "http", "vectors": [vec]}, set(), "http.json")
@@ -426,7 +437,7 @@ class HttpStrictness(unittest.TestCase):
     def test_a_random_script_outside_zero_one_is_refused(self):
         v = {"id": "ttl_jitter.x", "title": "t", "subject": "ttl_jitter", "config": {"base_ttl_ms": 1000, "jitter_frac": 0.15}, "origin": {"rows": {"k": "v"}},
              "rng": [1.5], "steps": [{"op": "get", "key": "k", "as": "a"}], "expect": {"store": {"k": {}}}}
-        errs = runner.validate({"schema": 2, "pattern": "ttl_jitter", "vectors": [v]}, set(runner.load_ref(REF).SUBJECTS))
+        errs = runner.validate({"schema": 2, "pattern": "ttl_jitter", "vectors": [v]}, set(base_ref().SUBJECTS))
         self.assertTrue(any("rng must be" in e for e in errs))
 
 
@@ -451,7 +462,7 @@ class SimStrictness(unittest.TestCase):
     """The materialized_view and in_process vectors are strict like the others: a typo is a failure, never a green vector."""
 
     def run_it(self, vec):
-        return runner.run_vector(vec, runner.load_ref(REF))
+        return runner.run_vector(vec, base_ref())
 
     def errs(self, vec):
         pattern = vec["id"].split(".")[0]
@@ -501,7 +512,7 @@ class SimStrictness(unittest.TestCase):
 
 def _vector_test(vid):
     def t(self):
-        ref = runner.load_ref(REF)
+        ref = base_ref()
         vec = next(v for vs in all_vectors().values() for v in vs if v["id"] == vid)
         self.assertEqual(runner.run_vector(vec, ref), [])
     return t

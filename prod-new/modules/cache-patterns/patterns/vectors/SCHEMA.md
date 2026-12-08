@@ -99,21 +99,22 @@ Same file shape (`{"schema": 2, "pattern": "materialized_view" or "in_process", 
 
 `expect` keys: `results` (by label), `view` (`built`, `watermark`, `as_of_ms`, `agg`, `rows` {key: value} of live rows, `tombstones`), `source` (`rows`, `open` transactions), `metrics` (refreshes_ok, refresh_failures, refresh_skipped, refresh_discarded, consecutive_failures, last_success_ms, last_rows_changed, last_duration_ms, as_of_age_ms, stale_alert, alert_after_ms, source_scans, fallbacks, rows_changed_total).
 
-**in_process.** `config`: `max_entries` (required, at least 1), then optional `max_weight`, `weigher` (`one` default, `length`: the length of a string), `ttl_ms`, `expiry` (`after_write` default, `after_access` which needs `ttl_ms` and `max_age_ms`), `negative_ttl_ms` (needs `max_negative_entries`), `cache_failures` (needs `negative_ttl_ms`), `normalize` (`identity`, `trim_lower`), `max_key_len`, `copy` (`on_read` default, `none`), `nodes` (default `["n0"]`: several caches that share the origin and nothing else). Steps:
+**in_process.** `config`: `max_entries` (required, at least 1), then optional `max_weight`, `weigher` (`one` default, `length`: the length of a string), `ttl_ms`, `expiry` (`after_write` default, `after_access` which needs `ttl_ms` and `max_age_ms`), `negative_ttl_ms` (needs `max_negative_entries`), `cache_failures` (needs `negative_ttl_ms`), `normalize` (`identity`, `trim_lower`), `max_key_len`, `copy` (`on_read` default, `none`), `fill_fence` (`generation` default, or `none`, which needs `ttl_ms`), `nodes` (default `["n0"]`: several caches that share the origin and nothing else). Steps:
 
 | op | fields | does |
 |---|---|---|
 | `tick` | `ms` | advance the clock |
 | `get` | `key`, `as`, `node`? | a whole read: a miss starts the load and finishes it at once (a load fault applies) |
-| `start_get` | `caller`, `key`, `node`? | begin a read; on a miss it becomes the loader or joins the load in flight; the caller's result is `{source: pending}` until `complete_load` |
+| `start_get` | `caller`, `key`, `node`? | begin a read; on a miss it becomes the loader (and the loader reads the origin NOW, not when it completes) or joins the load in flight; the caller's result is `{source: pending}` until `complete_load` |
 | `complete_load` | `key`, `node`?, `fail`? | the loader for `key` returns (or fails) and answers every caller waiting on it |
 | `origin_set` | `key`, `value` (null removes) | change the origin row |
+| `write` | `key`, `value`, `node`?, `broadcast`? | commit the value to the origin, then invalidate the key here (and, with `broadcast`, on the peers) |
 | `invalidate` | `key`, `node`?, `broadcast`? | drop the key here; with `broadcast`, tell every other node (a message that `fault` can drop) |
 | `sweep` | `node`? | remove the expired entries now |
 | `fault` | `on` (`load` or `broadcast`), `mode`, `times`? | the next `times` loads fail, or the next broadcasts are lost |
 | `mutate_result` | `label`, `set` | the caller changes the object it was given |
 
-A result is `{value, source, error}`; `source` is `hit`, `loaded` (the loader's caller), `joined`, `negative`, `error` or `pending`. `expect` keys: `results` (by `as` or `caller` label) and `nodes` (by node: `keys` sorted, `order` least to most recently used, `size`, `weight`, `negatives`, `inflight` keys, `metrics`: hits, misses, loads, load_failures, joined, rejected, bypassed, negative_hits, evictions_capacity, evictions_expired, evictions_explicit, size, weight, negative_entries).
+A result is `{value, source, error}`; `source` is `hit`, `loaded` (the loader's caller), `joined`, `negative`, `error` or `pending`. `expect` keys: `results` (by `as` or `caller` label) and `nodes` (by node: `keys` sorted, `order` least to most recently used, `size`, `weight`, `negatives`, `inflight` keys, `metrics`: hits, misses, loads, load_failures, joined, rejected, bypassed, negative_hits, evictions_capacity, evictions_expired, evictions_explicit, fill_refused, size, weight, negative_entries).
 
 ## Fake store versus real servers
 

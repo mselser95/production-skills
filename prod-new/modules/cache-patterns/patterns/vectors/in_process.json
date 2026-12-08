@@ -200,5 +200,45 @@
    {"op": "get", "key": "bbb", "as": "r2"},
    {"op": "invalidate", "key": "aa"}
   ],
-  "expect": {"nodes": {"n0": {"size": 1, "weight": 3, "metrics": {"size": 1, "weight": 3}}}}}
+  "expect": {"nodes": {"n0": {"size": 1, "weight": 3, "metrics": {"size": 1, "weight": 3}}}}},
+ {"id": "in_process.invalidation-during-a-load-is-not-overwritten-by-its-result", "title": "a load that started before an invalidation of its key is not stored: its callers get what it loaded, the next read loads the new value", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "start_get", "caller": "c1b", "key": "k"},
+   {"op": "origin_set", "key": "k", "value": "v2"},
+   {"op": "invalidate", "key": "k"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "c2"}
+  ],
+  "expect": {"results": {"c1": {"source": "loaded", "value": "v1"}, "c1b": {"source": "joined", "value": "v1"}, "c2": {"source": "loaded", "value": "v2"}}, "nodes": {"n0": {"keys": ["k"], "metrics": {"fill_refused": 1, "loads": 2}}}}},
+ {"id": "in_process.a-write-during-a-load-is-not-overwritten-by-its-result", "title": "a write to the origin and its invalidation while a load is in flight fence that load's fill the same way", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "write", "key": "k", "value": "v2"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "c2"}
+  ],
+  "expect": {"results": {"c1": {"source": "loaded", "value": "v1"}, "c2": {"source": "loaded", "value": "v2"}}, "nodes": {"n0": {"metrics": {"fill_refused": 1, "loads": 2}}}}},
+ {"id": "in_process.without-the-fence-the-stale-result-is-stored-until-the-ttl", "title": "FAILURE MODE: with fill_fence none the load that started before the invalidation stores its old value, which is then served until the ttl", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000, "fill_fence": "none"}, "origin": {"rows": {"k": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "origin_set", "key": "k", "value": "v2"},
+   {"op": "invalidate", "key": "k"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "c2"},
+   {"op": "tick", "ms": 999},
+   {"op": "get", "key": "k", "as": "c3"},
+   {"op": "tick", "ms": 1},
+   {"op": "get", "key": "k", "as": "c4"}
+  ],
+  "expect": {"results": {"c2": {"source": "hit", "value": "v1"}, "c3": {"source": "hit", "value": "v1"}, "c4": {"source": "loaded", "value": "v2"}}, "nodes": {"n0": {"metrics": {"fill_refused": 0}}}}},
+ {"id": "in_process.a-load-that-overlaps-an-unrelated-invalidation-still-fills", "title": "the fence is per key: an invalidation of another key during a load does not stop the load from filling", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "invalidate", "key": "other"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "c2"}
+  ],
+  "expect": {"results": {"c1": {"source": "loaded", "value": "v1"}, "c2": {"source": "hit", "value": "v1"}}, "nodes": {"n0": {"metrics": {"fill_refused": 0, "loads": 1}}}}},
+ {"id": "in_process.no-fence-without-a-ttl-is-refused", "title": "dropping the fence is only allowed with a ttl, since the stale fill then needs a bound", "subject": "in_process_cache", "config": {"max_entries": 4, "fill_fence": "none"}, "expect_config_error": true}
 ]}

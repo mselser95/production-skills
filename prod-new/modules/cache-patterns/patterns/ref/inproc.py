@@ -10,11 +10,11 @@ import copy as _copy
 from .core import Clock, ConfigError, SchemaError
 
 DEFAULTS = {"max_weight": None, "weigher": "one", "ttl_ms": None, "expiry": "after_write", "max_age_ms": None, "negative_ttl_ms": None,
-            "max_negative_entries": None, "cache_failures": False, "normalize": "identity", "max_key_len": None, "copy": "on_read",
+            "max_negative_entries": None, "cache_failures": False, "fill_fence": "generation", "normalize": "identity", "max_key_len": None, "copy": "on_read",
             "nodes": ["n0"]}
 REQUIRED = ("max_entries",)
 COUNTERS = ("hits", "misses", "loads", "load_failures", "joined", "rejected", "bypassed", "negative_hits", "evictions_capacity",
-            "evictions_expired", "evictions_explicit")
+            "evictions_expired", "evictions_explicit", "fill_refused")
 GAUGES = ("size", "weight", "negative_entries")
 
 
@@ -23,7 +23,7 @@ class Node:
 
     def __init__(self, clock, cfg):
         self.clock, self.cfg = clock, cfg
-        self.entries, self.inflight = {}, {}
+        self.entries, self.inflight, self.gen = {}, {}, {}
         self.m = {c: 0 for c in COUNTERS}
 
     # ---- helpers
@@ -88,6 +88,7 @@ class Node:
         return len(self.entries) > self.cfg["max_entries"] or (mw is not None and self.total_weight() > mw)
 
     def invalidate(self, key):
+        self.gen[key] = self.gen.get(key, 0) + 1  # a load that started before this must not fill (see complete_load)
         if key in self.entries:
             self._drop(key, "explicit")
 
@@ -126,7 +127,7 @@ class InProcessCache:
             n.inflight[key]["waiters"].append(caller)
             n.m["joined"] += 1
             return
-        n.inflight[key] = {"leader": caller, "waiters": [], "bypass": too_long}
+        n.inflight[key] = {"leader": caller, "waiters": [], "bypass": too_long, "value": self.origin.get(key), "gen": n.gen.get(key, 0)}
         n.m["loads"] += 1
 
     def complete_load(self, node, raw, fail):
@@ -136,10 +137,14 @@ class InProcessCache:
             raise SchemaError("no load is in flight for %r on %s" % (raw, node))
         if flight["bypass"]:
             n.m["bypassed"] += 1
+        fenced = self.cfg["fill_fence"] == "generation" and n.gen.get(key, 0) != flight["gen"]
+        if fenced:
+            flight["bypass"] = True  # the callers still get what they loaded; nothing is stored
+            n.m["fill_refused"] += 1
         failed = fail or self.fail_loads > 0
         if not fail and self.fail_loads > 0:
             self.fail_loads -= 1
-        value = None if failed else self.origin.get(key)
+        value = None if failed else flight["value"]
         if failed:
             n.m["load_failures"] += 1
             if self.cfg["cache_failures"] and not flight["bypass"]:
@@ -191,6 +196,10 @@ def build_config(raw):
         raise ConfigError("expire-after-access needs ttl_ms and an absolute max_age_ms: a sliding entry that is read often would never expire")
     if cfg["negative_ttl_ms"] is not None and cfg["max_negative_entries"] is None:
         raise ConfigError("negative caching needs max_negative_entries: absent keys come from user input and are not bounded by the key space")
+    if cfg["fill_fence"] not in ("generation", "none"):
+        raise ConfigError("fill_fence must be one of generation, none")
+    if cfg["fill_fence"] == "none" and cfg["ttl_ms"] is None:
+        raise ConfigError("without the fill fence a stale fill is bounded only by ttl_ms: ttl_ms is required")
     if cfg["cache_failures"] and cfg["negative_ttl_ms"] is None:
         raise ConfigError("caching a failure is negative caching: it needs negative_ttl_ms")
     return cfg
@@ -220,6 +229,9 @@ def simulate(vec):
                 origin.pop(s["key"], None)
             else:
                 origin[s["key"]] = s["value"]
+        elif op == "write":
+            origin[s["key"]] = s["value"]
+            cache.invalidate(node, s["key"], s.get("broadcast", False))
         elif op == "invalidate":
             cache.invalidate(node, s["key"], s.get("broadcast", False))
         elif op == "sweep":

@@ -70,10 +70,10 @@ SIMS = {
         {"results", "view", "source", "metrics"}, "as"),
     "in_process_cache": ("in_process", "inproc",
         {"max_entries"}, {"max_weight", "weigher", "ttl_ms", "expiry", "max_age_ms", "negative_ttl_ms", "max_negative_entries",
-                          "cache_failures", "normalize", "max_key_len", "copy", "nodes"},
+                          "cache_failures", "normalize", "max_key_len", "copy", "nodes", "fill_fence"},
         {"tick": ({"ms"}, {"ms"}), "get": ({"key", "node", "as"}, {"key", "as"}), "start_get": ({"caller", "key", "node"}, {"caller", "key"}),
          "complete_load": ({"key", "node", "fail"}, {"key"}), "origin_set": ({"key", "value"}, {"key", "value"}),
-         "invalidate": ({"key", "node", "broadcast"}, {"key"}), "sweep": ({"node"}, set()),
+         "invalidate": ({"key", "node", "broadcast"}, {"key"}), "write": ({"key", "value", "node", "broadcast"}, {"key", "value"}), "sweep": ({"node"}, set()),
          "fault": ({"on", "mode", "times"}, {"on", "mode"}), "mutate_result": ({"label", "set"}, {"label", "set"})},
         {"results", "nodes"}, "caller"),
 }
@@ -83,7 +83,7 @@ SIM_METRICS = {
                           "last_rows_changed", "last_duration_ms", "as_of_age_ms", "stale_alert", "alert_after_ms", "source_scans", "fallbacks",
                           "rows_changed_total"},
     "in_process_cache": {"hits", "misses", "loads", "load_failures", "joined", "rejected", "bypassed", "negative_hits", "evictions_capacity",
-                         "evictions_expired", "evictions_explicit", "size", "weight", "negative_entries"},
+                         "evictions_expired", "evictions_explicit", "size", "weight", "negative_entries", "fill_refused"},
 }
 
 

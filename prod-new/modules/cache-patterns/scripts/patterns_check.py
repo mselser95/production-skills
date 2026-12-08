@@ -25,6 +25,7 @@ Rules (each failure prints `FAIL <RULE>: <message>`):
 usage: patterns_check.py [--root DIR] [--only RULE]      Final line: `patterns-check: FAIL <N>`. Exit 0 clean, 1 a rule failed, 2 usage.
 """
 import ast
+import functools
 import importlib.util
 import json
 import os
@@ -99,6 +100,11 @@ CLAIMS_TABLE = [
     ("in_process", "ip.f", "in_process.an-unbounded-cache-is-refused"),
     ("in_process", "ip.g", "in_process.metrics-count-hits-misses-loads-and-evictions-by-cause"),
     ("in_process", "ip.g", "in_process.size-and-weight-gauges-follow-the-contents"),
+    ("in_process", "ip.h", "in_process.invalidation-during-a-load-is-not-overwritten-by-its-result"),
+    ("in_process", "ip.h", "in_process.a-write-during-a-load-is-not-overwritten-by-its-result"),
+    ("in_process", "ip.h", "in_process.without-the-fence-the-stale-result-is-stored-until-the-ttl"),
+    ("in_process", "ip.h", "in_process.a-load-that-overlaps-an-unrelated-invalidation-still-fills"),
+    ("in_process", "ip.h", "in_process.no-fence-without-a-ttl-is-refused"),
 ]
 CLAIM_RULE = re.compile(r"^\s*\d+\. \[([a-z]+\.[a-z0-9]+)\]")
 # contracts whose store is not cache-redis: the Store requirements section says what the store is, and may not name a cache-redis function
@@ -126,21 +132,42 @@ def rd_json(path):
         return None, str(e)
 
 
+@functools.lru_cache(maxsize=None)
 def imports_of(src):
+    """The top-level modules a source imports. Pure in `src`, so cached by content: the selftest runs this check on hundreds of copies that
+    differ in one file."""
     out = set()
     for n in ast.walk(ast.parse(src)):
         if isinstance(n, ast.Import):
             out |= {a.name.split(".")[0] for a in n.names}
         elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
             out.add(n.module.split(".")[0])
-    return out
+    return frozenset(out)
 
 
 def load_runner(root):
-    spec = importlib.util.spec_from_file_location("patterns_runner_under_check", os.path.join(root, "patterns", "ref", "runner.py"))
+    path = os.path.join(root, "patterns", "ref", "runner.py")
+    text = read(path)
+    if text in _RUNNERS:  # the same runner source is the same module: cached by content
+        return _RUNNERS[text]
+    spec = importlib.util.spec_from_file_location("patterns_runner_under_check", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    _RUNNERS[text] = mod
     return mod
+
+
+_RUNNERS = {}
+
+
+@functools.lru_cache(maxsize=None)
+def mutant_kills(src):
+    """The `kills` of every mutant in the MUTANTS literal of a mutants.py source (raises ValueError or SyntaxError when it is not a literal)."""
+    kills = []
+    for n in ast.parse(src).body:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTANTS" for t in n.targets):
+            kills = tuple(m[4] for m in ast.literal_eval(n.value))
+    return tuple(kills)
 
 
 def table(root):
@@ -167,7 +194,13 @@ def table(root):
 
 
 def registered_subjects(src):
-    """{subject name: class name} from the SUBJECTS dict of ref/patterns.py, and {class name: set of method names}."""
+    """{subject name: class name} from the SUBJECTS dict of ref/patterns.py, and {class name: set of method names}. Parsed once per source."""
+    subj, classes = _registered(src)
+    return dict(subj), {k: set(v) for k, v in classes.items()}
+
+
+@functools.lru_cache(maxsize=None)
+def _registered(src):
     tree = ast.parse(src)
     subj, classes = {}, {}
     for n in tree.body:
@@ -306,15 +339,15 @@ def check(root, only=None):
         killed = set()
         if os.path.isfile(mp):
             try:
-                for n in ast.parse(read(mp)).body:
-                    if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTANTS" for t in n.targets):
-                        killed = {m[4] for m in ast.literal_eval(n.value)}
+                killed = set(mutant_kills(read(mp)))
             except (ValueError, SyntaxError):
                 pass  # TESTS reports an unreadable mutant table
         for p, c, v, _ in rows:
-            if p not in tbl:
-                continue
             cp = os.path.join(pat, c)
+            if p not in tbl:
+                if os.path.isfile(cp) and any(CLAIM_RULE.match(ln) for ln in read(cp).splitlines()):
+                    out.append("CLAIMS: %s numbers claim ids (`[x.y]`) but pattern %s is not in CLAIMS_TABLE: add its rows, or the ids guard nothing" % (c, p))
+                continue
             marked = [m.group(1) for ln in (read(cp).splitlines() if os.path.isfile(cp) else []) for m in [CLAIM_RULE.match(ln)] if m]
             for claim in sorted(set(marked) - set(tbl[p])):
                 out.append("CLAIMS: %s numbers the claim %s and the table has no vector for it (orphan claim)" % (c, claim))
@@ -393,9 +426,7 @@ def check(root, only=None):
         kills = []
         if os.path.isfile(mp):
             try:
-                for n in ast.parse(read(mp)).body:
-                    if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTANTS" for t in n.targets):
-                        kills = [m[4] for m in ast.literal_eval(n.value)]
+                kills = list(mutant_kills(read(mp)))
             except (ValueError, SyntaxError) as e:
                 out.append("TESTS: tests/mutants.py MUTANTS is not a literal list: %s" % e)
         else:

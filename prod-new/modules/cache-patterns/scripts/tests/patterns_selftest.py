@@ -118,14 +118,37 @@ def _control():
     return None if r.returncode == 0 and last[0] == "patterns-check: FAIL 0" else "rc=%d: %s" % (r.returncode, r.stdout[-300:])
 
 
+def _digest(root):
+    """A hash of the content the unit tests read (reference, tests, vectors): the same content gives the same unit-test verdict."""
+    import hashlib
+    h = hashlib.sha256()
+    for sub in ("ref", "tests", "vectors"):
+        base = os.path.join(root, "patterns", sub)
+        for dirpath, dirs, files in sorted(os.walk(base)):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+            for fn in sorted(files):
+                if fn.endswith((".py", ".json")):
+                    h.update(os.path.relpath(os.path.join(dirpath, fn), root).encode())
+                    with open(os.path.join(dirpath, fn), "rb") as f:
+                        h.update(f.read())
+    return h.hexdigest()
+
+
+_UNIT_PASSED = []   # the digest the unit tests passed on in THIS process; the nested assembled selftest reuses it (same content, same verdict)
+
+
 @case("unit tests: every vector passes, every mutant is red, every honest variant is green")
 def _unit():
+    if os.environ.get("PATTERNS_UNIT_DIGEST") == _digest(MOD):
+        print("  (unit tests: same content as the parent run that passed them, not run again)")
+        return None
     r = subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "patterns", "tests", "test_patterns.py")], capture_output=True, text=True)
     tail = (r.stderr.strip().splitlines() or [""])[-1]
     m = re.search(r"Ran (\d+) tests", r.stderr)
     if r.returncode != 0 or tail != "OK" or not m or int(m.group(1)) < 100:
         return "rc=%d: %s" % (r.returncode, r.stderr[-400:])
     print("  (%s tests ran)" % m.group(1))
+    _UNIT_PASSED.append(_digest(MOD))
     return None
 
 
@@ -225,6 +248,8 @@ red("the table lists a claim the contract does not number", "CLAIMS", lambda d: 
 red("a vector sits under no claim", "CLAIMS", lambda d: jedit(d, "patterns/vectors/in_process.json", lambda j: j["vectors"].append(dict(j["vectors"][0], id="in_process.not-in-the-table"))))
 red("the table lists a vector that does not exist", "CLAIMS", lambda d: edit(d, "patterns/vectors/in_process.json", '"id": "in_process.an-unbounded-cache-is-refused"', '"id": "in_process.an-unbounded-cache-is-refusedx"'))
 red("a claim has no mutant that one of its vectors must catch", "CLAIMS", lambda d: edit(d, "patterns/tests/mutants.py", "'in_process.a-caller-that-mutates-its-result-cannot-change-the-cache'", "'in_process.an-unbounded-cache-is-refused'"))
+red("a contract outside the table numbers claim ids", "CLAIMS", lambda d: edit(d, "patterns/contracts/two_tier.md", "1. L1 is bounded", "1. [tt.a] L1 is bounded"))
+red("the in_process fence claim loses its vectors from the table's contract", "CLAIMS", lambda d: edit(d, IP_C, "8. [ip.h]", "8."))
 red("the materialized_view subject is unregistered", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", ' "materialized_view": MaterializedView,', ''))
 red("the materialized_view subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/matview.py", "    def _get(self, key):", "    def _gett(self, key):"))
 red("the in_process subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/inproc.py", "    def _get(self, node, caller, key):", "    def _gett(self, node, caller, key):"))
@@ -442,6 +467,8 @@ def _assembled():
         if c.returncode != 0 or not c.stdout.rstrip().endswith("patterns-check: FAIL 0"):
             return "the assembled copy's check: rc=%d %s" % (c.returncode, c.stdout[-300:])
         env = dict(os.environ, PATTERNS_SELFTEST_NESTED="1", TMPDIR=d)
+        if _UNIT_PASSED:
+            env["PATTERNS_UNIT_DIGEST"] = _UNIT_PASSED[-1]
         n = subprocess.run(["bash", os.path.join(dest, "scripts", "tests", "patterns-selftest.sh")], capture_output=True, text=True, env=env)
         last = (n.stdout.strip().splitlines() or [""])[-1]
         if n.returncode != 0 or not re.fullmatch(r"\d+ ok, 0 failed, 1 skipped", last):

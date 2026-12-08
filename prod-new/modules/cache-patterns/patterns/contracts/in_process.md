@@ -12,7 +12,8 @@ Reference subject: `in_process_cache`. Vectors: `patterns/vectors/in_process.jso
 4. [ip.d] Each process has its own copy. An invalidation clears the process that makes it; peers keep serving until their entry expires. A broadcast to peers is at most once: if the message is lost the peer is stale for the rest of its entry's ttl, so `ttl_ms` is the fleet's staleness bound, and the broadcast only shortens it when it arrives. The shared tier, the shorter L1 ttl and the bus are specified in `contracts/two_tier.md`; this contract adds nothing to them.
 5. [ip.e] The cache hands every caller its own copy and stores its own copy (copy on store and on read): a caller may change what it receives and nobody else sees it. Sharing the stored value (`copy: none`) is a stated failure mode, acceptable only for values the program makes immutable by construction.
 6. [ip.f] Key cardinality is bounded even when keys come from user input: keys are normalised before lookup (so spelling variants share one entry), a key over `max_key_len` is loaded and never stored, and negative entries live in their own bounded budget (`max_negative_entries`, oldest replaced first) so a stream of absent keys cannot push real entries out; negative caching without that budget is refused.
-7. [ip.g] Metrics, per cache: hits, misses, loads, load failures, joined callers, rejected (too heavy), bypassed (key too long), negative hits, evictions by cause (capacity, expired, explicit) and the gauges size, weight and negative entries. A miss that joins a load counts as a miss and a join, not a load.
+7. [ip.g] Metrics, per cache: hits, misses, loads, load failures, joined callers, rejected (too heavy), fills refused by the fence, bypassed (key too long), negative hits, evictions by cause (capacity, expired, explicit) and the gauges size, weight and negative entries. A miss that joins a load counts as a miss and a join, not a load.
+8. [ip.h] A fill is fenced against an invalidation that happened while its load was running. The loader reads the origin when the load starts, so a load that started before an invalidation (or before a write of its key and the invalidation that follows it) holds a value the invalidation meant to remove. Each key has a generation that every invalidation of that key bumps (a hit, a miss or an invalidation of another key does not); a load records the generation when it starts and does not store its result if the generation has changed. The callers waiting on that load still receive the value it loaded; the next read loads again. This is the same idea as the lease of the aside contract (`contracts/aside.md`: a fill is accepted only while the lease taken at the miss is still held): reference it, it is not restated. An implementation without the fence (`fill_fence: none`) stores the stale value, and it is then stale for at most `ttl_ms` (no ttl, no bound: the reference refuses that configuration).
 
 ## Store requirements
 
@@ -27,11 +28,12 @@ process memory; no store. No cache-redis function applies: nothing here is share
 - A failed load cached as a not-found: an outage becomes a long run of wrong answers.
 - Treating an invalidation as fleet-wide: a lost or never-sent message leaves peers serving the old value for the whole ttl.
 - Returning the stored object: one caller's edit appears in every later read.
+- A load that reads the origin, then an invalidation, then a fill: the invalidated value comes back and stays for the whole ttl.
 - Caching by raw user input: spelling variants and probing keys fill the map.
 
 ## Bound
 
-Staleness across a fleet: at most `ttl_ms` of the entry in each process (broadcast lost or absent), bounded earlier by a delivered broadcast. Memory: at most `max_entries` entries and `max_weight` weight (negative entries inside the same count, at most `max_negative_entries`). Loader runs per key per expiry: one per process.
+Staleness across a fleet: at most `ttl_ms` of the entry in each process (broadcast lost or absent), bounded earlier by a delivered broadcast. Memory: at most `max_entries` entries and `max_weight` weight (negative entries inside the same count, at most `max_negative_entries`). A fill racing an invalidation: refused by the fence, or at most `ttl_ms` without it. Loader runs per key per expiry: one per process.
 
 ## Vectors
 
@@ -60,3 +62,8 @@ Staleness across a fleet: at most `ttl_ms` of the entry in each process (broadca
 - `in_process.an-unbounded-cache-is-refused`: a cache with no room for even one entry is refused at construction
 - `in_process.metrics-count-hits-misses-loads-and-evictions-by-cause`: hits, misses, loads, load failures and evictions are counted, and an eviction is counted under its own cause: capacity, expiry or an explicit invalidation
 - `in_process.size-and-weight-gauges-follow-the-contents`: the size and weight gauges report what is stored now, after inserts and after an invalidation
+- `in_process.invalidation-during-a-load-is-not-overwritten-by-its-result`: a load that started before an invalidation of its key is not stored: its callers get what it loaded, the next read loads the new value
+- `in_process.a-write-during-a-load-is-not-overwritten-by-its-result`: a write to the origin and its invalidation while a load is in flight fence that load's fill the same way
+- `in_process.without-the-fence-the-stale-result-is-stored-until-the-ttl`: FAILURE MODE: with fill_fence none the load that started before the invalidation stores its old value, which is then served until the ttl
+- `in_process.a-load-that-overlaps-an-unrelated-invalidation-still-fills`: the fence is per key: an invalidation of another key during a load does not stop the load from filling
+- `in_process.no-fence-without-a-ttl-is-refused`: dropping the fence is only allowed with a ttl, since the stale fill then needs a bound
