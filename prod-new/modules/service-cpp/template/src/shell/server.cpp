@@ -325,9 +325,9 @@ Server::ProbeResult Server::serve_probe(int fd) {
     return ProbeResult::Close;  // a partly consumed head must never be handed on: the ordinary parser would see a
                                 // truncated request
   }
+  ++probe_served_;  // counted BEFORE the answer leaves: a client that sees the reply must also see the count
   send_all(fd, serialize(handler_(complete->request)), Clock::now() + options_.probe_deadline);
   shutdown(fd, SHUT_WR);
-  ++probe_served_;
   return ProbeResult::Served;
 }
 
@@ -414,6 +414,7 @@ void Server::worker_loop(bool probe_lane) {
     }
     bool demote = false;
     if (probe_lane) {
+      ++probe_taken_;
       demote = serve_probe(fd) == ProbeResult::Demote;
     } else {
       serve(fd, options_.io_timeout);

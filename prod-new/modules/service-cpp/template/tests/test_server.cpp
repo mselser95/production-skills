@@ -104,6 +104,24 @@ bool has(const std::string& haystack, const std::string& needle) {
   return haystack.find(needle) != std::string::npos;
 }
 
+// Polls `done` until it holds or `limit` passes: quiescence is waited for, never guessed with a fixed sleep (a loaded
+// machine is slow).
+template <typename Pred>
+bool wait_until(Pred done, std::chrono::milliseconds limit = 5000ms) {
+  const auto end = std::chrono::steady_clock::now() + limit;
+  while (!done()) {
+    if (std::chrono::steady_clock::now() >= end) {
+      return false;
+    }
+    std::this_thread::sleep_for(5ms);
+  }
+  return true;
+}
+
+long long ms_since(std::chrono::steady_clock::time_point t) {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+}
+
 }  // namespace
 
 TEST(the_listener_answers_503_before_recovery_and_serves_after) {
@@ -271,15 +289,20 @@ TEST(probes_answer_while_every_worker_and_the_queue_are_held_by_slow_clients) {
     slow.push_back(connect_to(app.port()));
   }
   std::this_thread::sleep_for(500ms);
+  const std::uint64_t served0 = app.server->probe_lane_served();
+  const std::uint64_t taken0 = app.server->probe_lane_taken();
   const auto start = std::chrono::steady_clock::now();
   const std::string health = get(app.port(), "/healthz");
   const std::string ready = get(app.port(), "/readyz");
   const auto took = std::chrono::steady_clock::now() - start;
   CHECK(has(health, "200 OK"));
   CHECK(has(ready, "HTTP/1.1 503"));  // not recovered in this test, and it ANSWERS
-  CHECK_MSG(
-      took < 2000ms,
-      "probes took " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(took).count()) + " ms");
+  // the LANE is asserted, not the clock: both probes were served by the probe workers, never queued behind the slow
+  // clients
+  CHECK_EQ(app.server->probe_lane_served(), served0 + 2);
+  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 2);  // and nothing else was ever handed to a probe worker
+  std::printf("probes behind %zu slow clients took %lld ms\n", slow.size(),
+              static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(took).count()));
   for (const int fd : slow) {
     close(fd);
   }
@@ -287,6 +310,9 @@ TEST(probes_answer_while_every_worker_and_the_queue_are_held_by_slow_clients) {
 
 TEST(a_silent_or_half_sent_connection_stalls_neither_accepting_nor_the_next_probe) {
   App app(3000ms);
+  const std::uint64_t served0 = app.server->probe_lane_served();
+  const std::uint64_t taken0 =
+      app.server->probe_lane_taken();  // before the half-sent line exists: it must never be taken
   const int idle = connect_to(app.port());
   const int half = connect_to(app.port());
   const std::string partial = "GET /healthz";
@@ -295,7 +321,14 @@ TEST(a_silent_or_half_sent_connection_stalls_neither_accepting_nor_the_next_prob
   const auto start = std::chrono::steady_clock::now();
   CHECK(has(get(app.port(), "/healthz"), "200 OK"));
   CHECK(has(get(app.port(), "/healthz"), "200 OK"));
-  CHECK(std::chrono::steady_clock::now() - start < 2000ms);
+  std::printf("two probes beside a silent and a half-sent connection took %lld ms\n", ms_since(start));
+  // the LANE is asserted, not the clock: exactly the two real probes were served by the probe workers, and the
+  // half-sent line left triage for the ORDINARY lane (it never reached a probe worker, which it would have held)
+  CHECK_EQ(app.server->probe_lane_served(), served0 + 2);
+  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 2);  // and nothing else was ever handed to a probe worker
+  CHECK(wait_until([&] { return app.server->triage_held() == 0; }));
+  CHECK_EQ(app.server->probe_lane_served(), served0 + 2);
+  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 2);  // and nothing else was ever handed to a probe worker
   close(idle);
   close(half);
 }
@@ -304,24 +337,6 @@ namespace {
 
 std::string probe_request(const std::string& path) {
   return "GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n";
-}
-
-// Polls `done` until it holds or `limit` passes: quiescence is waited for, never guessed with a fixed sleep (a loaded
-// machine is slow).
-template <typename Pred>
-bool wait_until(Pred done, std::chrono::milliseconds limit = 5000ms) {
-  const auto end = std::chrono::steady_clock::now() + limit;
-  while (!done()) {
-    if (std::chrono::steady_clock::now() >= end) {
-      return false;
-    }
-    std::this_thread::sleep_for(5ms);
-  }
-  return true;
-}
-
-long long ms_since(std::chrono::steady_clock::time_point t) {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
 }
 
 }  // namespace
@@ -335,10 +350,10 @@ TEST(connections_that_send_a_probe_prefix_and_stall_do_not_starve_a_real_probe) 
     send(fd, prefix.data(), prefix.size(), MSG_NOSIGNAL);
     stallers.push_back(fd);
   }
-  // 25 probes spread over about 2.5 s (longer than the triage wait): a COUNT of probes, not a time window, so a loaded
-  // machine cannot change what is asserted. Every one must be answered 200; the worst latency is bounded well under
-  // what starvation costs (the old design answered them seconds late: 8 s measured) and well over a loaded machine's
-  // scheduling noise.
+  // 25 probes spread over about 2.5 s (longer than the triage wait): a COUNT of probes, not a time window. Each must be
+  // answered 200 AND be served by a probe worker; latency is printed, never asserted.
+  const std::uint64_t served0 = app.server->probe_lane_served();
+  const std::uint64_t taken0 = app.server->probe_lane_taken();
   long long worst = 0;
   int answered = 0;
   for (int i = 0; i < 25; ++i) {
@@ -350,7 +365,11 @@ TEST(connections_that_send_a_probe_prefix_and_stall_do_not_starve_a_real_probe) 
     std::this_thread::sleep_for(100ms);
   }
   CHECK_MSG(answered == 25, "answered " + std::to_string(answered) + " of 25 probes");
-  CHECK_MSG(worst < 2000, "worst probe latency " + std::to_string(worst) + " ms");
+  // the LANE is asserted, not the clock: all 25 were served by the probe workers (none sat behind the 24 stallers); the
+  // worst latency is printed for the log
+  CHECK_EQ(app.server->probe_lane_served(), served0 + 25);
+  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker
+  std::printf("25 probes beside 24 stallers: worst latency %lld ms\n", worst);
   for (const int fd : stallers) {
     close(fd);
   }
