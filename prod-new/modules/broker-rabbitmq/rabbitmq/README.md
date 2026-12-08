@@ -114,8 +114,9 @@ check and selftest, so a regression in these lanes is found when someone runs th
 - Overflow: filling `orders.work` to its declared `max-length` (read from the policy in `definitions.json`, 10000) is
   confirmed; the publishes beyond it are NACKED and the client sees the nack. Observed on 4.4.1: ONE message past
   the limit was admitted and the next four were nacked. On the SAME channel that had been nacked, a publish was
-  still nacked with the queue at 95% and at 90% of `max-length`, and was acked at 85% (8500 queued; one run, the
-  threshold between 90% and 85% was not narrowed further). The drill asserts: nacked at 95%, acked again by 75%.
+  still nacked with the queue at 95% and at 90% of `max-length`, and was acked at 85% (8500 queued; first run). A second run
+  probed 95, 90, 89, 88, 87, 86 and 85% in one lane run on the same channel: nacked at every level down to 86% (8600 queued), acked at 85%
+  (8501 queued, counting the one admitted message): an observation on 4.4.1, one run, no mechanism claimed. The drill asserts: nacked at 95%, acked again by 75%.
 - Poison message: with a good message alongside and a prefetch of 3, the good one is delivered once, acked, and
   BEFORE the last poison delivery, while the poison one is delivered 6 times and dead-lettered (`x-first-death-reason: delivery_limit`, `x-first-death-queue: orders.work`); a fresh
   message then flows through `orders.work`.
@@ -164,8 +165,8 @@ check and selftest, so a regression in these lanes is found when someone runs th
   the probe (by its syntax tree) and the live script (by its function bodies) against honest drift (consumers set a prefetch, publishers use confirms,
   manual ack, the live policy assertion matches `definitions.json`, every mutant is still wired); it is not a
   sandbox and it does not run the broker.
-- The overflow resume threshold (nacked at 95% and 90% of `max-length`, acked at 85%) was seen in ONE run and not
-  narrowed; the drill asserts only "refused at 95%, accepted again by 75%".
+- The overflow resume threshold (nacked down to 86% of `max-length`, acked at 85%, seen in two runs on 4.4.1) is an
+  observation, not a guarantee, and no mechanism is claimed; the drill asserts only "refused at 95%, accepted again by 75%".
 - With a prefetch of 1 a poison message blocks the head of the queue for its whole delivery limit (the good message
   waited behind 6 deliveries, observed once, not asserted); the poison drill runs with a prefetch of 3.
 - The management and Prometheus plugins ship in the official image; their licences and the image's bundled

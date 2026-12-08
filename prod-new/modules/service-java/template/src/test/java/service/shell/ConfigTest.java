@@ -43,4 +43,15 @@ class ConfigTest {
         Config.from(Map.of("SVC_DRAIN_MILLIS", "4999", "SVC_SHUTDOWN_MILLIS", "5000"))
             .drainMillis());
   }
+
+  @Test
+  void theIdempotencyWindowDefaultsAndIsBounded() {
+    assertEquals(100_000, Config.from(Map.of()).idempotencyWindow());
+    assertEquals(5, Config.from(Map.of("SVC_IDEMPOTENCY_WINDOW", "5")).idempotencyWindow());
+    assertThrows(
+        Config.ConfigException.class, () -> Config.from(Map.of("SVC_IDEMPOTENCY_WINDOW", "0")));
+    assertThrows(
+        Config.ConfigException.class,
+        () -> Config.from(Map.of("SVC_IDEMPOTENCY_WINDOW", "1000001")));
+  }
 }

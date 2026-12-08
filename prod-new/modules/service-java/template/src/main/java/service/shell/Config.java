@@ -2,6 +2,7 @@ package service.shell;
 
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
+import service.orchestration.LedgerService;
 
 /**
  * The ONLY place the process environment is read. A bad value names the variable and never echoes
@@ -13,7 +14,8 @@ public record Config(
     String revision,
     @Nullable String otlpEndpoint,
     long drainMillis,
-    long shutdownMillis) {
+    long shutdownMillis,
+    int idempotencyWindow) {
 
   public static final String ENV_HOST = "SVC_HOST";
   public static final String ENV_PORT = "SVC_PORT";
@@ -21,6 +23,7 @@ public record Config(
   public static final String ENV_OTLP = "OTEL_EXPORTER_OTLP_ENDPOINT";
   public static final String ENV_DRAIN = "SVC_DRAIN_MILLIS";
   public static final String ENV_SHUTDOWN = "SVC_SHUTDOWN_MILLIS";
+  public static final String ENV_WINDOW = "SVC_IDEMPOTENCY_WINDOW";
 
   /** Raised for an unusable environment value. */
   public static final class ConfigException extends RuntimeException {
@@ -49,7 +52,8 @@ public record Config(
         env.getOrDefault(ENV_REVISION, "dev"),
         otlp == null || otlp.isEmpty() ? null : otlp,
         drain,
-        shutdown);
+        shutdown,
+        intIn(env, ENV_WINDOW, LedgerService.DEFAULT_WINDOW, 1, 1_000_000));
   }
 
   private static int intIn(Map<String, String> env, String key, int fallback, int lo, int hi) {

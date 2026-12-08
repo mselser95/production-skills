@@ -506,8 +506,8 @@ def sc_nack(a, r):
     d.qos(500)
     d.consume("orders.work", "drain")
     levels = []
-    for frac in (0.95, 0.90, 0.85, 0.80, 0.75):
-        target = int(a.fill * frac)
+    for frac in (0.95, 0.90, 0.89, 0.88, 0.87, 0.86, 0.85, 0.80, 0.75):
+        target = int(round(a.fill * frac))
         last = None
         for i in range(remaining - target):
             last = d.next_delivery(10)["tag"]

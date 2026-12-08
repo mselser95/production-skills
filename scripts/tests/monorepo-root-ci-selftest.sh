@@ -25,7 +25,9 @@ done
 [[ -n "$py" ]] || { echo "FAIL: no python3 with PyYAML found; set PYTHON=" >&2; exit 2; }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/monorepo-root-ci.XXXXXX")" || exit 2
-trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+cleanup() { local p; for p in "${JP[@]:-}"; do [[ -z "$p" ]] || kill "$p" 2>/dev/null; done   # a run cut short leaves no job behind
+  chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"; }
+trap cleanup EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 
 ok=0; bad=0; skipped=0
@@ -41,6 +43,8 @@ ok=0; bad=0; skipped=0
 # A job's scratch dir is a copy of the parent's top-level scratch entries made when the job starts: directories are SYMLINKED (the
 # fixtures: real, mixed, zero, pn-source ... are only read; every scratch helper does rm -rf then re-creates, which replaces the
 # link), files are copied. `tmp`, TMPDIR and HOME point at it inside the job, so fixed names such as $tmp/out never collide.
+# On a bash without BASHPID (3.2) the control takeover does not fire: a dead control owner ends in the 300 s "did not finish" message, loud and not silent.
+# The control lock is a noclobber redirect because `mkdir` from uutils coreutils (the Ubuntu 26.04 CI image) can report success to several racing callers.
 JD="$tmp/jobs"; mkdir -p "$JD/ctl"; CTL_WHY=""
 FARM="$JD/farm"; FSTAMP="$JD/farm.stamp"; CTLD="$JD/ctl"
 [[ -z "${SELFTEST_TIMING:-}" || -n "${EPOCHREALTIME:-}" ]] || { echo "selftest: SELFTEST_TIMING needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
@@ -62,7 +66,7 @@ drain() { local block="$1" k v a b c ms
     else
       if [[ ! -e "$JD/$v.res" ]]; then
         [[ "$block" == 1 ]] || return 0
-        wait "${JP[v]}" 2>/dev/null
+        [[ -z "${JP[v]:-}" ]] || wait "${JP[v]}" 2>/dev/null
       fi
       if [[ -e "$JD/$v.res" ]] && read -r a b c ms <"$JD/$v.res" && [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ && "$c" =~ ^[0-9]+$ ]]; then
         cat "$JD/$v.out"; ok=$((ok + a)); bad=$((bad + b)); skipped=$((skipped + c)); JMS[v]="${ms:-0}"
@@ -70,6 +74,7 @@ drain() { local block="$1" k v a b c ms
         cat "$JD/$v.out" 2>/dev/null
         bad=$((bad + 1)); echo "FAIL harness: the job for '${JDESC[v]}' ended without a result (crashed or exited)"
       fi
+      unset "JP[$v]"   # a finished job's pid must never be probed again: the OS may reuse it for an unrelated process
     fi
     QP=$((QP + 1))
   done; }
@@ -90,7 +95,7 @@ job_body() { local n="$1"; shift; local jt="$JD/j$n"
 # any more, the token is lost for good; say so (a FAIL) and put a new one in, so the suite goes on and ends red instead of hanging.
 take_token() { local v
   until read -r -n 1 -t 5 -u 3 _; do
-    for v in "${!JP[@]}"; do kill -0 "${JP[v]}" 2>/dev/null && continue 2; done
+    for v in "${!JP[@]}"; do kill -0 "${JP[v]}" 2>/dev/null && continue 2; unset "JP[$v]"; done
     bad=$((bad + 1)); emit "FAIL harness: the pool lost a token (a job was killed without returning it)"; printf x >&3
   done; }
 # dispatch <function> <args...>: in a job, call it; in the parent, start it as a pooled job (blocks while the pool is full)
@@ -102,16 +107,19 @@ dispatch() { if [[ $INJOB == 1 ]]; then "$@"; return; fi
   farm_refresh; cp -a "$FARM" "$JD/j$n" || { echo "FAIL harness: the job scratch dir could not be made" >&2; exit 2; }
   ( trap 'printf x >&3' EXIT; job_body "$n" "$@" >"$JD/$n.out" 2>&1 ) &   # the EXIT trap returns the token on exit, failure and SIGTERM
   JP[n]=$!; }
+# lock_take FILE: an atomic first-one-wins (a noclobber redirect opens with O_EXCL; no external tool, no mkdir)
+lock_take() { ( set -C; : >"$1" ) 2>/dev/null; }
 # ctl <check> <module-copy> [args]: the control. The same check on the unmutated copy must be GREEN; it is asked ONCE per distinct
 # (check, args) across all jobs (the first job to ask runs it, the others wait for its verdict in $CTLD), which keeps the suite cheap
 ctl() { local k="$1|${*:3}|" h d i me="${BASHPID:-$$}" op; CTL_WHY=""
   h="$(printf '%s' "$k" | cksum)"; h="${h// /-}"; d="$CTLD/$h"
-  if mkdir "$d" 2>/dev/null; then echo "$me" >"$d/pid"; ctl_run "$d" "$@"; return; fi
+  mkdir -p "$d"
+  if lock_take "$d/lock"; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
   for ((i = 0; i < 3000; i++)); do
     [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1
     op="$(cat "$d/pid" 2>/dev/null)"
-    # the job running the control is gone without a verdict: one waiter takes the control over (the claim dir is per dead pid)
-    if [[ -n "$op" ]] && ! kill -0 "$op" 2>/dev/null && mkdir "$d/claim-$op" 2>/dev/null; then echo "$me" >"$d/pid"; ctl_run "$d" "$@"; return; fi
+    # the job running the control is gone without a verdict: one waiter takes the control over (the claim file is per dead pid) A verdict that landed between the pid read and the claim wins (re-checked after the claim).
+    if [[ -n "$op" ]] && ! kill -0 "$op" 2>/dev/null && lock_take "$d/claim-$op"; then [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1; echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
     sleep 0.1
   done
   CTL_WHY="control for $1 did not finish within 300 s (its job is slow or hung)"; return 1; }
