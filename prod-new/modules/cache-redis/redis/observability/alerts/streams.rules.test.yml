@@ -330,3 +330,74 @@ tests:
             exp_annotations:
               summary: "Dead-letter stream dlq:jobs holds 2 entries: poison messages need a human"
               runbook_anchor: "streamsdeadletters"
+
+  - interval: 1m
+    name: a sweep that stopped completing fires, a fresh one and a recovered one do not
+    input_series:
+      - series: 'streams_janitor_sweep_last_success_timestamp_seconds{job="streams-janitor",instance="stale"}'
+        values: '0x200'
+      - series: 'streams_janitor_sweep_last_success_timestamp_seconds{job="streams-janitor",instance="fresh"}'
+        values: '11000x200'
+      - series: 'streams_janitor_sweep_last_success_timestamp_seconds{job="streams-janitor",instance="recovered"}'
+        values: '0x120 11000x80'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: StreamsSweepStale
+        exp_alerts: []
+      - eval_time: 190m
+        alertname: StreamsSweepStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: streams-janitor, instance: stale}
+            exp_annotations:
+              summary: "The consumer sweep has not completed for over 2h, or its metrics are not scraped: dead consumer names pile up and the no-consumer alerts go blind (stale)"
+              runbook_anchor: "streamssweepstale"
+
+  - interval: 1m
+    name: sweep metrics absent fires, present and fresh does not
+    input_series:
+      - series: 'streams_janitor_sweep_last_success_timestamp_seconds{job="other",instance="x"}'
+        values: '11000x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: StreamsSweepStale
+        exp_alerts:
+          - exp_labels: {severity: warning, job: streams-janitor}
+            exp_annotations:
+              summary: "The consumer sweep has not completed for over 2h, or its metrics are not scraped: dead consumer names pile up and the no-consumer alerts go blind ()"
+              runbook_anchor: "streamssweepstale"
+
+  - interval: 1m
+    name: sweep metrics present and fresh is quiet
+    input_series:
+      - series: 'streams_janitor_sweep_last_success_timestamp_seconds{job="streams-janitor",instance="a"}'
+        values: '1800x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: StreamsSweepStale
+        exp_alerts: []
+
+  - interval: 1m
+    name: a janitor target that is down fires even while another janitor keeps the sweep series present
+    input_series:
+      - series: 'up{job="streams-janitor",instance="dead"}'
+        values: '1x5 0x200'
+      - series: 'up{job="streams-janitor",instance="alive"}'
+        values: '1x205'
+      - series: 'up{job="valkey-streams",instance="other"}'
+        values: '0x205'
+      - series: 'streams_janitor_sweep_last_success_timestamp_seconds{job="streams-janitor",instance="alive"}'
+        values: '11000x205'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StreamsSweepJanitorDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: StreamsSweepJanitorDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: streams-janitor, instance: dead}
+            exp_annotations:
+              summary: "The janitor target dead cannot be scraped: its sweeps are not visible (and probably not running)"
+              runbook_anchor: "streamssweepjanitordown"
+      - eval_time: 190m
+        alertname: StreamsSweepStale
+        exp_alerts: []

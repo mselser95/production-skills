@@ -39,7 +39,9 @@ References: open only the file for the engine or topic at hand; never read them 
 | `references/partitioning.md` | partition, prune, attach/detach, migrate |
 | `references/connection-pooling.md` | connection counts, pool sizing, pooler, timeouts |
 | `references/mongo.md` | every MongoDB task |
-| `references/mongo-playbooks.md` | Mongo plans, pipelines, covered reads |
+| `references/mongo-playbooks.md` | Mongo plans, compound indexes, pipelines, `$lookup` |
+| `references/mongo-schema-writes.md` | Mongo document shape, time series, validation, write concern, upsert races |
+| `references/mongo-ops.md` | Mongo profiler, `$currentOp`, `$indexStats`, roles, not-run list |
 | `references/mysql.md` | MySQL / MariaDB |
 | `references/sqlserver.md` | SQL Server / Azure SQL |
 | `references/sqlite.md` | SQLite |
@@ -47,7 +49,7 @@ References: open only the file for the engine or topic at hand; never read them 
 | `references/cassandra.md` | Cassandra |
 | `references/opensearch.md` | OpenSearch / Elasticsearch |
 
-<!-- on-demand: references/view-and-analytics-patterns.md references/evidence-loop.md references/planner-playbooks.md references/write-path.md references/views-reporting-playbooks.md references/mongo-playbooks.md references/mysql.md references/sqlserver.md references/sqlite.md references/clickhouse.md references/cassandra.md references/opensearch.md -->
+<!-- on-demand: references/view-and-analytics-patterns.md references/evidence-loop.md references/planner-playbooks.md references/write-path.md references/views-reporting-playbooks.md references/mongo-playbooks.md references/mongo-schema-writes.md references/mongo-ops.md references/mysql.md references/sqlserver.md references/sqlite.md references/clickhouse.md references/cassandra.md references/opensearch.md -->
 
 Cards (`prod-architect/cards/`) linked, not restated: `index-and-access-path-choice`, `query-planner-trust-and-limits`, `analytical-query-execution`, `oltp-vs-analytics-store`, `online-schema-change`, `partitioning-and-rebalancing`.
 

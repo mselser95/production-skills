@@ -1,0 +1,7 @@
+// db.orders.explain("executionStats").aggregate(pipeline)  -- MongoDB 8.0.34, trimmed to the stage tree
+  EQ_LOOKUP strategy=NestedLoopJoin foreign=test.customer_events
+    LIMIT
+      FETCH
+        IXSCAN [tenantId_1_createdAt_-1]
+totals: executionTimeMillis=4149 totalKeysExamined=200 totalDocsExamined=20000200 nReturned=200
+EQ_LOOKUP stage counters: collectionScans=200 (one full scan of customer_events per input order), foreign indexes used: none

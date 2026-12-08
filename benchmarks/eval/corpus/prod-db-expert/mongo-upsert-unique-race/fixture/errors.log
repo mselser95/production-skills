@@ -1,0 +1,6 @@
+# worker stderr, MongoDB 8.0.34 single-node replica set, 8 workers x 300 keys (excerpt, 2026-12-08)
+MongoServerError: E11000 duplicate key error collection: race.r index: k_1 dup key: { k: "k17" }   (code 11000, keyPattern { k: 1 })
+MongoServerError: E11000 duplicate key error collection: race.r index: k_1 dup key: { k: "k42" }   (code 11000, keyPattern { k: 1 })
+MongoServerError: E11000 duplicate key error collection: race.r index: k_1 dup key: { k: "k203" }  (code 11000, keyPattern { k: 1 })
+# every error is a worker's first event for a key that another worker created a moment earlier; none is seen after the key exists
+# totals after the run: 2400 events sent, 2393 acknowledged, documents 300, sum of n = 2393  (7 events lost: each E11000 dropped its increment)
