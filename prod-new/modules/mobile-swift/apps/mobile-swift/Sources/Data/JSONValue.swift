@@ -136,7 +136,10 @@ enum JSONParser {
         index += 1
         switch b {
         case UInt8(ascii: "\""):
-          return String(validating: out, as: UTF8.self)
+          // `String(decoding:)` repairs invalid UTF-8, so the round trip differs exactly when the input was invalid
+          // (`String(validating:)` would be shorter but needs iOS 18 / macOS 15; the package declares iOS 17 / macOS 14).
+          let text = String(decoding: out, as: UTF8.self)
+          return Array(text.utf8) == out ? text : nil
         case 0x00..<0x20:
           return nil
         case UInt8(ascii: "\\"):

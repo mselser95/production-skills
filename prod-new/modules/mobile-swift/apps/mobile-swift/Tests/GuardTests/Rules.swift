@@ -113,11 +113,14 @@ enum Rules {
       name: "layering", applies: { under($0, ["Sources/"]) && $0.hasSuffix(".swift") },
       check: { f in
         let target = f.path.split(separator: "/")[1]
+        // a file may name ONE more system module when a platform needs it: nothing else, nowhere else
+        let extra: [String: [String]] = ["Sources/App/A11y.swift": ["Accessibility"]]
         let allowed: [String: [String]] = [
           "Core": [], "DesignTokens": [], "Data": ["Core", "Foundation", "FoundationNetworking"],
           "Presentation": ["Core", "Data", "DesignTokens"], "App": ["Presentation", "DesignTokens", "SwiftUI"],
         ]
-        guard let ok = allowed[String(target)] else { return [1] }
+        guard let base = allowed[String(target)] else { return [1] }
+        let ok = base + (extra[f.path] ?? [])
         var out: [Int] = []
         for (i, line) in f.code.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
           let t = line.trimmingCharacters(in: .whitespaces)
@@ -140,6 +143,7 @@ enum Rules {
         out += lines("(?<![\\w.])switch\\b(?!\\s+[A-Za-z_][\\w.]*\\s*\\{)", in: code)
         out += lines("\\bcase\\b[^:\\n]*[(,]", in: code)
         out += lines("\\.\\.", in: code)
+        out += conditionListViolations(code)
         out += lines("\\bTask\\s*\\{(?!\\s*await\\s+intents\\.\\w+\\(\\)\\s*\\})", in: code)
         // 2. every operator run: only `=` and `->`, and `?` only as optional chaining (`x?.y`)
         out += operatorViolations(code)
@@ -154,6 +158,9 @@ enum Rules {
         }
         return out
       }),
+    Rule(
+      name: "availability", applies: Scope.prod,
+      check: { f in lines(AvailabilityDeny.pattern, in: f.code) }),
     Rule(
       name: "theme-resolver", applies: { Scope.prod($0) && $0 != "Sources/Presentation/Palette.swift" },
       check: { f in lines("\\bTokens\\s*\\.\\s*(Light|Dark)\\b|Theme\\.palette\\(\\s*\\.(light|dark)\\s*\\)", in: f.code) }),
@@ -207,6 +214,44 @@ func operatorViolations(_ code: String) -> [Int] {
       && [")", ",", "=", "{", "\n", ""].contains(next)
     if run == "=" || run == "->" || chaining || optionalType { continue }
     out.append(ns.substring(to: m.range.location).reduce(1) { $1 == "\n" ? $0 + 1 : $0 })
+  }
+  return out
+}
+
+/// Symbols the code may not name because they are newer than the declared minimum (iOS 17 / macOS 14): a Linux build has no
+/// availability gate and would stay green, a Mac build would fail. Add a symbol here when a review finds one.
+enum AvailabilityDeny {
+  static let pattern =
+    "String\\(\\s*validating\\s*:|\\bimport\\s+Synchronization\\b|\\bMutex\\s*<|\\bAtomic\\s*<|\\bInlineArray\\b|\\bRawSpan\\b|\\bMutableSpan\\b|\\bSpan\\s*<|\\bMeshGradient\\b|@Entry\\b|\\bObservations\\s*[<{(]|\\bTask\\s*\\(\\s*name\\s*:|\\.addTask\\s*\\(\\s*name\\s*:|\\bTask\\.immediate\\b|\\bisolated\\s+deinit\\b"
+}
+
+/// Lines holding an `if` whose condition has a comma at nesting depth 0 before its `{`: a condition LIST decides in the view. A view
+/// `if` takes exactly one clause (`if let x = y` or `if case .z = y`).
+func conditionListViolations(_ code: String) -> [Int] {
+  let chars = Array(code)
+  var out: [Int] = []
+  var i = 0
+  var line = 1
+  func wordChar(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
+  while i < chars.count {
+    if chars[i] == "\n" { line += 1 }
+    let before = i == 0 ? " " : chars[i - 1]
+    let after = i + 2 < chars.count ? chars[i + 2] : " "
+    if chars[i] == "i", i + 1 < chars.count, chars[i + 1] == "f", !wordChar(before), before != "#", before != ".",
+      !wordChar(after)
+    {
+      var j = i + 2
+      var depth = 0
+      var comma = false
+      while j < chars.count, !(chars[j] == "{" && depth == 0) {
+        if chars[j] == "(" || chars[j] == "[" { depth += 1 }
+        if chars[j] == ")" || chars[j] == "]" { depth -= 1 }
+        if chars[j] == "," && depth == 0 { comma = true }
+        j += 1
+      }
+      if comma { out.append(line) }
+    }
+    i += 1
   }
   return out
 }

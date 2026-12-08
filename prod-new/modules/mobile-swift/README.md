@@ -30,7 +30,7 @@ proven" and nowhere implied.
 | `DesignTokens` | vendored values (colours as sRGB ints, lengths in points, times in seconds), `TokenColor` | `DesignTokensTests` + the module check's equality with the design system's source |
 | `Presentation` | view models (plain Swift, no `ObservableObject`), state to view-state mapping, accessibility labels / values / traits / identifiers as DATA (`A11y`), the live announcement for each state change (`AccountViewMapper.announcement`), the theme resolver (`Theme.palette(.light / .dark)`, the ONLY file that names `Tokens.Light` / `Tokens.Dark`), the Button contract (`ButtonViewState`, its look is `style(appearance)`), wording, the composition root | `PresentationTests` (view-state per state, the retry, a second tap while loading, every wording, every identifier, the Button contract, every colour role of both themes against the design system's token, the contrast of the drawn pairs in both themes, the announcements) |
 | `App` | the SwiftUI views, the ONLY code under `#if canImport(SwiftUI)` | NOT compiled on Linux (empty module there). Tied to the tested part by the thin-view and identifier rules below |
-| `Xcode/` (not a package target) | the `@main` entry (model built once, in `init`) and the Keychain `TokenStore` adapter (update-then-add; `errSecInteractionNotAllowed` is `unavailable`, never `none`) | nothing on Linux; the module check reads them |
+| `Xcode/` (not a package target) | the `@main` entry (model built once, in `init`) and the Keychain `TokenStore` adapter (a translator only: the decisions are `Core.TokenFlow`, tested on Linux: update first, add when missing, one more update when the add reports a duplicate, a locked device is `unavailable`, never `none`) | nothing on Linux; the module check reads them |
 | `Tests/GuardTests` | the guard (rules with a bad and a good fixture each, then the live tree) | itself |
 
 ### The Button contract (the design system's, as testable logic)
@@ -57,6 +57,18 @@ enabled look, the disabled look is another. Heights, paddings, radius, border an
 | App target | libraries `App`, `Presentation` and `Core` are products; the `@main` is the Xcode shell's | SwiftPM cannot build an iOS app; the shell imports `App`, `Presentation` and `Core`, and an app target links products only (a rule ties every non-system import under `Xcode/` to a declared product) |
 | Device family | iPhone only (`UIDeviceFamily [1]`, portrait) | an iPad build needs its own orientation list and layouts and fails store validation with a portrait-only list; stated, not left implicit |
 | Platforms | iOS 17, macOS 14 (so `swift build` of the views is possible on a Mac) | the views use no API newer than that |
+
+### Availability audit (API against the declared minimum, iOS 17 / macOS 14)
+
+A Linux build has no availability gate: an API newer than the declared minimum stays green here and is a compile error on a Mac. The code was
+audited and the minimum KEPT at iOS 17 / macOS 14 (not raised). What the non-UI and view code uses, and since when: `Duration`, `ContinuousClock`,
+`Task.sleep(for:)`, `Duration.components` (iOS 16); `withTaskGroup`, `Task`, `async` (back-deployed, iOS 13); `URLSession.data(for:)` (iOS 15);
+typed throws and `do throws(...)` (a language feature of Swift 6, no OS gate); `AccessibilityNotification.Announcement` (iOS 17, the reason for the
+floor); SwiftUI `foregroundStyle`, `task`, `ProgressView`, `accessibilityElement`, `ColorScheme` (iOS 15 or earlier). One use WAS above the minimum and is
+fixed: `String(validating:as:)` (iOS 18 / macOS 15), replaced by `String(decoding:)` plus a round-trip comparison. The module check and the guard carry a deny
+list of known post-minimum symbols (`String(validating:)`, `Synchronization`, `Mutex`, `Atomic`, `InlineArray`, `Span`, `MeshGradient`, `@Entry`,
+`Observations`, `Task(name:)`, `isolated deinit`); a symbol that is not on it is NOT caught on Linux, which is why "availability errors" is the first item
+of "Check on a Mac".
 
 ### Pins
 
@@ -114,6 +126,8 @@ nothing renders is red); the live announcement is posted there and nowhere else,
 check fails (rules `tokens` and `token-sync`) when any value or the file itself differs. 21 colours x 2 themes and 29 dimensions are vendored.
 A generated repository has no copy of the design system source next to this unit that a container could read, so the equality is enforced HERE
 (this repository's module check), not in the generated repository's CI: a team that changes the design system re-vendors with the command above.
+
+**Duplicate keys.** The strict JSON parser detects a duplicate object key by Swift `String` equality, which treats canonically equivalent Unicode (`\u00e9` and `e` + `\u0301`) as the same key: stricter than most parsers, intended, and tested. Keys equal only after unescaping (`"a"` and `"\u0061"`) are duplicates too; an integer beyond `Int` is never wrapped (it becomes a double, which an integer field refuses with a typed issue).
 
 **Wording and fixtures.** The error wording and the three recorded answers are COPIES of web-react's; the module check holds them equal.
 
@@ -184,6 +198,7 @@ Nothing below is proven by any gate of this module, and nothing above implies it
 
 The first person with Xcode verifies these, each of which the Linux gates could only make likely or could not see:
 
+0. **Availability errors first.** The first Mac build will show any API newer than iOS 17 / macOS 14 that the deny list does not know; fix each by lowering the use or raising the declared minimum (and this README).
 1. **The package's library products** (`App`, `Presentation`, `Core`) are enough for the Xcode app target to import everything the shell imports, with explicit modules on.
 2. **`.accessibilityElement(children: .contain)` on the screen root** keeps the children individually focusable and does not push the screen's label or identifier down to them (VoiceOver and the accessibility inspector).
 3. **The model is built once**: the `@main` struct builds it in `init`; confirm the root keeps observing the same model across scene changes.
@@ -191,7 +206,7 @@ The first person with Xcode verifies these, each of which the Linux gates could 
 5. **The Button action isolation**: `ButtonView.action` is `@MainActor () -> Void` passed to `Button(action:)`; confirm it compiles without a concurrency diagnostic in Swift 6 mode.
 6. **The delegate's Sendable near-miss**: `NoRedirects` (an `NSObject` task delegate) is handed to `URLSession`; confirm Swift 6 mode accepts it without a Sendable warning on Apple's Foundation (Linux accepted it), and that a real 3xx is surfaced as an `http` error, not followed.
 7. **Dark mode**: switch the simulator appearance; text, page and button colours follow `Theme.palette(.dark)` (the values and the contrast are tested on Linux, the environment mapping is not).
-8. **The live announcement**: `AccessibilityNotification.Announcement` is spoken for loading, an error and a loaded account, once per change.
+8. **The live announcement**: whether `AccessibilityNotification` needs `import Accessibility` in `A11y.swift` (if the compiler cannot find it, add that import: the layering rule allows exactly that system import in that one file); then `AccessibilityNotification.Announcement` is spoken for loading, an error and a loaded account, once per change.
 9. **The Keychain adapter**: update-then-add, `errSecInteractionNotAllowed` before the first unlock gives the "device is locked" error and not a sign-out, and a Keychain item surviving an uninstall behaves as the first-launch note above says.
 
 ## Sources

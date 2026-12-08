@@ -97,7 +97,7 @@ SC=$A/Sources/App/AccountScreen.swift
 # ---- the control: the unmodified fixture is green
 if want "control: the live module is green"; then
   out="$(chk "$FIX")"; rc=$?
-  if [ "$rc" = 0 ] && grep -q '^mobile-swift-check: 25 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 0 ] && grep -q '^mobile-swift-check: 26 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
 fi
 # ---- closed-world
 redfile closed-world "a stray file" "echo x > $V/stray.txt"
@@ -239,13 +239,34 @@ red security "the device family is not iPhone only" $A/Config/Info.plist '<integ
 red security "CFBundleExecutable is gone" $A/Config/Info.plist '<key>CFBundleExecutable</key>' '<key>CFBundleExecutableX</key>'
 red xcode-shell "the model is built in body" $A/Xcode/MobileSwiftApp.swift '        switch built {' '        let again = Composition.makeAccountModel(baseURL: "", accountId: 1)
         switch built {'
-red xcode-shell "the Keychain deletes before it adds" $A/Xcode/KeychainTokenStore.swift 'let updated = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)' 'SecItemDelete(base as CFDictionary)
-      let updated = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)'
-red xcode-shell "a locked device reads as no token" $A/Xcode/KeychainTokenStore.swift '      default:
-        return .unavailable' '      default:
-        return .none'
+red xcode-shell "the Keychain deletes before it adds" $A/Xcode/KeychainTokenStore.swift 'var attributes = KeychainTokenStore.base()' 'SecItemDelete(KeychainTokenStore.base() as CFDictionary)
+        var attributes = KeychainTokenStore.base()'
+red xcode-shell "a locked device is no longer mapped" $A/Xcode/KeychainTokenStore.swift 'case errSecInteractionNotAllowed: return .interactionNotAllowed' 'case errSecInteractionNotAllowed: return .other'
 red docs "the check-on-a-Mac list loses the products item" $V/README.md '1. **The package'"'"'s library products**' '1. **The package**'
 red docs "the check-on-a-Mac list loses the delegate item" $V/README.md 'The delegate'"'"'s Sendable near-miss' 'The delegate'
+red views "a condition list in an if" $SC 'if let retry = viewState.retry {' 'if let retry = viewState.retry, case .error = viewState.kind {'
+red views "a case clause after a comma" $SC 'if let retry = viewState.retry {' 'if case .error = viewState.kind, let retry = viewState.retry {'
+red views "a call to a global function" $SC 'Text(viewState.heading)' 'Text(max(viewState.heading, viewState.title))'
+green "a comment that names a condition list" $SC 'struct AccountScreen: View {' '// if let a = b, case .c = d is refused
+  struct AccountScreen: View {'
+red availability "String(validating:)" $A/Sources/Data/JSONValue.swift 'let text = String(decoding: out, as: UTF8.self)' 'let text = String(validating: out, as: UTF8.self) ?? ""'
+red availability "Synchronization" $A/Sources/Data/ApiClient.swift 'import Foundation' 'import Foundation
+import Synchronization'
+red availability "Task with a name" $A/Sources/Data/ApiClient.swift 'let transport = self.transport' 'let transport = self.transport
+    let named = Task(name: "x") { 1 }'
+red availability "the declared minimum is lowered" $P '.iOS(.v17)' '.iOS(.v16)'
+green "Accessibility is allowed in the accessibility adapter only" $A/Sources/App/A11y.swift '  import Presentation' '  import Accessibility
+  import Presentation'
+red layering "Accessibility in another view" $A/Sources/App/RootView.swift '  import Presentation' '  import Accessibility
+  import Presentation'
+red xcode-shell "the adapter decides on its own" $A/Xcode/KeychainTokenStore.swift 'TokenFlow.save(token, backend: Backend())' 'TokenWrite.done'
+red xcode-shell "a duplicate is no longer mapped" $A/Xcode/KeychainTokenStore.swift 'case errSecDuplicateItem: return .duplicate' 'case errSecDuplicateItem: return .other'
+red xcode-shell "the flow stops retrying on a duplicate" $A/Sources/Core/TokenFlow.swift 'case .duplicate: return write(backend.update(data))' 'case .duplicate: return .failed'
+red xcode-shell "the flow reads anything unknown as no token" $A/Sources/Core/TokenFlow.swift 'case .duplicate, .interactionNotAllowed, .other:
+      return .unavailable' 'case .duplicate, .interactionNotAllowed, .other:
+      return .none'
+red docs "the check-on-a-Mac list loses the availability item" $V/README.md '0. **Availability errors first.**' '0. **Errors.**'
+redall guard "the availability rule loses its fixtures" $A/Tests/GuardTests/GuardTests.swift 'rule: "availability"' 'rule: "availability-x"'
 # ---- a11y
 red a11y "a literal identifier in a view" $A/Sources/App/ButtonView.swift '.disabled(state.isInert)' '.disabled(state.isInert)
       .accessibilityIdentifier("raw")'

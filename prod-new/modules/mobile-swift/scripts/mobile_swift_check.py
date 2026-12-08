@@ -151,7 +151,7 @@ def strip_swift(text):
 
 
 RULE_NAMES = ("closed-world", "module-json", "pins", "image-pin", "package", "layering", "tokens", "token-sync", "wrapper", "gates", "workflow",
-              "no-schedule", "views", "a11y", "security", "privacy", "dependencies", "guard", "fixtures", "wording", "no-skip", "docs", "xcode-shell", "theme", "xcode-products")
+              "no-schedule", "views", "a11y", "security", "privacy", "dependencies", "guard", "fixtures", "wording", "no-skip", "docs", "xcode-shell", "theme", "xcode-products", "availability")
 
 
 def swift_files(prefix):
@@ -260,6 +260,8 @@ def layering():
     for f in swift_files("Sources/"):
         target = f.split("/")[3]
         ok = ALLOWED_IMPORTS.get(target)
+        if ok is not None and f == APP + "/Sources/App/A11y.swift":
+            ok = ok | {"Accessibility"}  # the one system module a platform may need, in the one file that renders accessibility
         if ok is None:
             fail("layering", "%s is not in a known target" % f); continue
         for i, line in enumerate(strip_swift(m(f) or "").splitlines(), 1):
@@ -401,6 +403,11 @@ def view_tokens(code):
 
 def views():
     api = declared_names(("Presentation", "DesignTokens"))
+    allow = m(APP + "/Tests/GuardTests/AppAllowList.swift") or ""
+    calls_blk = re.search(r"static let calls: Set<String> = \[(.*?)\]", allow, re.S)
+    calls_ok = set(re.findall(r'"(\w+)"', calls_blk.group(1))) if calls_blk else set()
+    if not calls_ok:
+        fail("views", "AppAllowList.swift has no calls allow list")
     for f in swift_files("Sources/App/"):
         raw = m(f) or ""
         code = strip_swift(raw)
@@ -422,13 +429,22 @@ def views():
                 fail("views", "%s: `%s` is logic; a view reads view-state and calls intents" % (where, t))
             elif t == "if" and prev not in (".", "#") and nxt not in ("let", "case"):
                 fail("views", "%s: a plain `if` is logic (only `if let` / `if case`)" % where)
+            elif t == "if" and prev not in (".", "#"):
+                depth, j = 0, i + 1
+                while j < len(toks) and not (toks[j][0] == "{" and depth == 0):
+                    depth += toks[j][0] in ("(", "[")
+                    depth -= toks[j][0] in (")", "]")
+                    if toks[j][0] == "," and depth == 0:
+                        fail("views", "%s: an `if` takes exactly ONE clause: a condition list (`,`) decides in the view" % where)
+                        break
+                    j += 1
             elif t == "switch" and prev != ".":
                 j = i + 1
                 while j < len(toks) and (re.fullmatch(r"\w+", toks[j][0]) or toks[j][0] == "."):
                     j += 1
                 if j >= len(toks) or toks[j][0] != "{" or j == i + 1:
                     fail("views", "%s: a switch subject must be a plain path of names (no tuple, call or expression)" % where)
-            elif t == "case" and prev not in ("if", ","):
+            elif t == "case" and prev != "if":
                 j = i + 1
                 pat = []
                 while j < len(toks) and toks[j][0] != ":":
@@ -442,6 +458,10 @@ def views():
                     fail("views", "%s: .reduce is data work (only A11y.swift, the renderer of trait data, may)" % where)
             elif t == ".." or (t == "." and nxt == "." ):
                 fail("views", "%s: a range" % where)
+        for i, (t, ln) in enumerate(toks):
+            if re.fullmatch(r"[A-Za-z_]\w*", t) and i + 1 < len(toks) and toks[i + 1][0] == "(" and (i == 0 or toks[i - 1][0] not in (".", "func", "struct", "var", "let")):
+                if t not in calls_ok and t not in ("if", "switch", "case", "in"):
+                    fail("views", "%s:%d: the call `%s(` is not on the allow list of AppAllowList.swift: a view calls SwiftUI initialisers and the intents only" % (f, ln, t))
         joined = " ".join(t for t, _ in toks)
         for mm in re.finditer(r"\bTask \{(.*?)\}", joined):
             if not re.fullmatch(r" await intents \. \w+ \( \) ", mm.group(1)):
@@ -474,6 +494,25 @@ def views():
             fail("views", "AccountScreen.swift draws no `case .%s` of the view-state kinds" % k)
     if not kinds:
         fail("views", "AccountViewState.Kind not found")
+
+
+AVAILABILITY_DENY = (r"String\(\s*validating\s*:", r"\bimport\s+Synchronization\b", r"\bMutex\s*<", r"\bAtomic\s*<", r"\bInlineArray\b", r"\bRawSpan\b", r"\bMutableSpan\b",
+                     r"\bSpan\s*<", r"\bMeshGradient\b", r"@Entry\b", r"\bObservations\s*[<{(]", r"\bTask\s*\(\s*name\s*:", r"\.addTask\s*\(\s*name\s*:",
+                     r"\bTask\.immediate\b", r"\bisolated\s+deinit\b")
+
+
+def availability():
+    """The package declares iOS 17 / macOS 14. A Linux build has no availability gate, so an API newer than that stays green here and fails
+    on a Mac: this deny list names the known post-minimum symbols used near this code. Add one when a review finds one."""
+    pkg = m(APP + "/Package.swift") or ""
+    if ".iOS(.v17)" not in pkg or ".macOS(.v14)" not in pkg:
+        fail("availability", "Package.swift must declare iOS 17 and macOS 14 (the minimum the deny list is written against)")
+    for f in all_files():
+        if f.endswith(".swift") and (f.startswith(APP + "/Sources/") or f.startswith(APP + "/Xcode/")):
+            code = strip_swift(m(f) or "")
+            for rx in AVAILABILITY_DENY:
+                for mm in re.finditer(rx, code):
+                    fail("availability", "%s:%d: `%s` needs an OS newer than the declared iOS 17 / macOS 14" % (f, code.count("\n", 0, mm.start()) + 1, mm.group(0)))
 
 
 def theme():
@@ -612,7 +651,7 @@ def guard():
     rules = m(APP + "/Tests/GuardTests/Rules.swift") or ""
     tree = m(APP + "/Tests/GuardTests/TreeRules.swift") or ""
     gt = m(APP + "/Tests/GuardTests/GuardTests.swift") or ""
-    want = ("secrets", "http-endpoint", "ats", "no-userdefaults", "no-print", "no-force", "no-dynamic-code", "layering", "thin-views", "no-raw-values")
+    want = ("secrets", "http-endpoint", "ats", "no-userdefaults", "no-print", "no-force", "no-dynamic-code", "layering", "thin-views", "no-raw-values", "availability", "theme-resolver")
     for r in want:
         if 'name: "%s"' % r not in rules:
             fail("guard", "the Swift guard lost the rule %s" % r)
@@ -683,7 +722,7 @@ def docs():
         if item.lower() not in np.lower():
             fail("docs", "README Not proven does not list: %s" % item)
     cm = r.split("### Check on a Mac", 1)[-1].split("\n## ", 1)[0]
-    for item in ("library products", "children: .contain", "built once", "Info.plist", "Button action", "Sendable near-miss", "dark mode", "announcement"):
+    for item in ("library products", "children: .contain", "built once", "Info.plist", "Button action", "Sendable near-miss", "dark mode", "announcement", "availability", "import Accessibility"):
         if item.lower() not in cm.lower():
             fail("docs", "README `Check on a Mac` does not list: %s" % item)
     ar = m(APP + "/README.md") or ""
@@ -702,14 +741,18 @@ def xcode_shell():
     if "makeAccountModel" in body or "makeAccountModel" not in t.split("var body", 1)[0]:
         fail("xcode-shell", "the model must be built once in init, never inside body")
     k = m(APP + "/Xcode/KeychainTokenStore.swift") or ""
-    ksave = k.split("func save", 1)[-1].split("func clear", 1)[0]
-    if "SecItemUpdate" not in ksave or ksave.index("SecItemUpdate") > (ksave.index("SecItemAdd") if "SecItemAdd" in ksave else 10**9) or "SecItemDelete" in ksave:
-        fail("xcode-shell", "the Keychain save must update first and add only when the item is missing; it must never delete before it adds")
-    kread = k.split("func read", 1)[-1].split("func save", 1)[0]
-    if "errSecInteractionNotAllowed" not in k or not re.search(r"default:\s*return \.unavailable", kread) or "errSecItemNotFound" not in kread:
-        fail("xcode-shell", "the Keychain adapter must tell a locked device (.unavailable) from no token (.none)")
     if "#if canImport(Security)" not in k or "TokenStore" not in k:
         fail("xcode-shell", "the Keychain adapter must implement TokenStore inside #if canImport(Security)")
+    if "TokenFlow.save" not in k or "TokenFlow.read" not in k:
+        fail("xcode-shell", "the Keychain adapter must delegate its decisions to Core.TokenFlow (tested on Linux): it only translates statuses")
+    for sym, st in (("errSecItemNotFound", "notFound"), ("errSecDuplicateItem", "duplicate"), ("errSecInteractionNotAllowed", "interactionNotAllowed")):
+        if not re.search(r"case %s:\s*return \.%s" % (sym, st), k):
+            fail("xcode-shell", "the Keychain adapter must map %s to ItemStatus.%s" % (sym, st))
+    if "SecItemDelete" in k.split("func clear", 1)[0]:
+        fail("xcode-shell", "SecItemDelete may appear only in clear(): a save never deletes before it replaces")
+    flow = m(APP + "/Sources/Core/TokenFlow.swift") or ""
+    if not re.search(r"case \.duplicate: return write\(backend\.update\(data\)\)", flow) or not re.search(r"case \.duplicate, \.interactionNotAllowed, \.other:\s*return \.unavailable", flow):
+        fail("xcode-shell", "TokenFlow must retry the update once on a duplicate and answer unavailable (never none) for anything it cannot tell")
 
 
 def main():
@@ -720,7 +763,7 @@ def main():
         print("mobile-swift-check: no module.json at %s" % MOD, file=sys.stderr)
         return 2
     for rule in (closed_world, module_json, pins, image_pin, package, layering, tokens, token_sync, wrapper, gates, workflow, no_schedule, views, a11y,
-                 security, privacy, dependencies, guard, fixtures, wording, no_skip, docs, xcode_shell, theme, xcode_products):
+                 security, privacy, dependencies, guard, fixtures, wording, no_skip, docs, xcode_shell, theme, xcode_products, availability):
         rule()
     for f in findings:
         print(f)

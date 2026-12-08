@@ -16,6 +16,7 @@ apps/mobile-swift/Sources/Core/Account.swift
 apps/mobile-swift/Sources/Core/AccountState.swift
 apps/mobile-swift/Sources/Core/ApiError.swift
 apps/mobile-swift/Sources/Core/MoneyFormat.swift
+apps/mobile-swift/Sources/Core/TokenFlow.swift
 apps/mobile-swift/Sources/Data/AccountSchema.swift
 apps/mobile-swift/Sources/Data/ApiClient.swift
 apps/mobile-swift/Sources/Data/JSONValue.swift
@@ -31,8 +32,10 @@ apps/mobile-swift/Sources/Presentation/Palette.swift
 apps/mobile-swift/Sources/Presentation/ScreenModel.swift
 apps/mobile-swift/Tests/CoreTests/MachineTests.swift
 apps/mobile-swift/Tests/CoreTests/MoneyTests.swift
+apps/mobile-swift/Tests/CoreTests/TokenFlowTests.swift
 apps/mobile-swift/Tests/DataTests/ApiClientTests.swift
 apps/mobile-swift/Tests/DataTests/Fixtures.swift
+apps/mobile-swift/Tests/DataTests/ParserTests.swift
 apps/mobile-swift/Tests/DataTests/Support.swift
 apps/mobile-swift/Tests/DataTests/URLSessionTransportTests.swift
 apps/mobile-swift/Tests/DesignTokensTests/TokensTests.swift

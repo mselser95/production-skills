@@ -118,6 +118,23 @@ let fixtures: [Fixture] = [
     good: "Button { Task { await intents.refresh() } }\n"),
   Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a...b\n", good: "let v = a\n"),
   Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "if let retry = viewState.retry, case .error = viewState.kind { x }\n",
+    good: "if let retry = viewState.retry { x }\n"),
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "if case .error = viewState.kind, let r = viewState.retry { x }\n",
+    good: "if case .error = viewState.kind { x }\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "Text(max(row.text, row.caption))\n", good: "Text(row.text)\n"),
+  Fixture(
+    rule: "availability", path: "Sources/Data/X.swift", bad: "let s = String(validating: b, as: UTF8.self)\n",
+    good: "let s = String(decoding: b, as: UTF8.self)\n"),
+  Fixture(rule: "availability", path: "Sources/Data/X.swift", bad: "import Synchronization\n", good: "import Foundation\n"),
+  Fixture(rule: "availability", path: "Sources/Data/X.swift", bad: "let m = Mutex<Int>(0)\n", good: "let m = NSLock()\n"),
+  Fixture(rule: "availability", path: "Sources/Data/X.swift", bad: "let t = Task(name: \"x\") { }\n", good: "let t = Task { }\n"),
+  Fixture(
+    rule: "layering", path: "Sources/App/A11y.swift", bad: "import Data\n",
+    good: "import Accessibility\nimport Presentation\nimport SwiftUI\n"),
+  Fixture(rule: "layering", path: "Sources/App/RootView.swift", bad: "import Accessibility\n", good: "import SwiftUI\n"),
+  Fixture(
     rule: "theme-resolver", path: "Sources/App/X.swift", bad: "let c = Tokens.Light.textPrimary\n",
     good: "let c = Theme.palette(a).textPrimary\n"),
   Fixture(
