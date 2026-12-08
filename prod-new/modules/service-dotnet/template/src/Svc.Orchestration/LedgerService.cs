@@ -17,7 +17,14 @@ public sealed class LedgerService
         ArgumentNullException.ThrowIfNull(metrics);
         _log = log;
         _metrics = metrics;
-        _state = LedgerRules.Replay(log.Load());
+        var recovery = LedgerRules.Recover(log.Load());
+        if (recovery.Fault is { } f)
+        {
+            throw new RecoveryException(
+                $"journal is corrupt: entry {f.Index}{(f.Id is null ? string.Empty : $" (id {f.Id})")} is refused by the rules ({f.Outcome}); refusing to serve a partial ledger");
+        }
+
+        _state = recovery.State!;
         metrics.BindBalance(() => Balance);
     }
 

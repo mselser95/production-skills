@@ -115,23 +115,26 @@ class ModelStore:
         for i in [i for i, o in self.w.locks.items() if o == self.owner]:
             del self.w.locks[i]
 
-    def finish(self, ok_ids, failures, max_attempts, backoff):
+    def finish(self, ok_ids, failures, max_attempts, backoff, busy_delay=None):
         w = self.w
         if w.crash_at == "finish":
             w.crash_at = None
             raise Crash("killed between publish and mark")
         by = {r["id"]: r for r in w.rows}
-        busy = 0
+        busy = []
         for i in ok_ids:
             assert w.locks.get(i) == self.owner, "marked a row this session did not lock"
             r = by[i]
             if w.key_lock_enabled and w.key_locks.get(r["key"]) is not None:
-                busy += 1                      # an open writer holds the key: try_lock_key fails, the row stays unpublished
+                busy.append(i)                 # an open writer holds the key: try_lock_key fails, the row stays unpublished
                 continue
             r["published_at"], r["head"] = w.now, False
             nxt = sorted((e for e in w.rows if e["key"] == r["key"] and e["visible"] and e["published_at"] is None), key=lambda e: e["seq"])
             if nxt:
                 nxt[0]["head"] = True          # the promotion: only rows visible now can be promoted
+        if busy and busy_delay is not None:
+            for i, d in busy_delay(busy).items():
+                by[i]["next_attempt_at"] = w.now + d
         for row, err in failures:
             r = by[row["id"]]
             r["attempts"] += 1
@@ -152,7 +155,7 @@ class ModelStore:
             w.rows.remove(r)
         return len(gone)
 
-    def headless_keys(self):
+    def headless_keys(self, timeout=5.0):
         w = self.w
         keys = {r["key"] for r in w.rows if r["visible"] and r["published_at"] is None}
         return sum(1 for k in keys if not any(r["head"] for r in w.rows if r["key"] == k and r["visible"] and r["published_at"] is None))

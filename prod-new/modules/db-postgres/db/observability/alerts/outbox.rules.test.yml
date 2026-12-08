@@ -180,6 +180,56 @@ tests:
     alert_rule_test:
       - {eval_time: 18m, alertname: OutboxPublishFailing, exp_alerts: []}
 
+  # a key held by a writer that does not finish
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_key_busy_total{instance="relay"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: OutboxKeyBusy, exp_alerts: []}
+      - eval_time: 30m
+        alertname: OutboxKeyBusy
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: relay}
+            exp_annotations:
+              summary: "An outbox key is held by a writer that does not finish"
+              description: "The relay has found a key's writer still open at the mark for 10m (more than one busy mark per 100 s): that key's head is delivered again on every backoff window and nothing behind it moves."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxkeybusy"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_key_busy_total{instance="relay"}'
+        values: '0 40 40x40'                    # a burst (writers briefly open at once), then nothing
+    alert_rule_test:
+      - {eval_time: 30m, alertname: OutboxKeyBusy, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_key_busy_total{instance="relay"}'
+        values: '0+1x4 5x40'                    # one writer open for 4 minutes, then gone
+    alert_rule_test:
+      - {eval_time: 30m, alertname: OutboxKeyBusy, exp_alerts: []}
+
+  # the headless-key probe keeps timing out
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_invariant_skipped_total{instance="relay"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: OutboxInvariantProbeSkipped, exp_alerts: []}
+      - eval_time: 30m
+        alertname: OutboxInvariantProbeSkipped
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: relay}
+            exp_annotations:
+              summary: "The outbox invariant probe keeps timing out"
+              description: "The headless-key probe exceeded its statement timeout more than 5 times in 15m: outbox_headless_keys is stale, so OutboxHeadlessKeys cannot be trusted."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxinvariantprobeskipped"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_invariant_skipped_total{instance="relay"}'
+        values: '0 1 2 2x40'                    # two timeouts under a heavy moment, then healthy
+    alert_rule_test:
+      - {eval_time: 30m, alertname: OutboxInvariantProbeSkipped, exp_alerts: []}
+
   # poison
   - interval: 1m
     input_series:

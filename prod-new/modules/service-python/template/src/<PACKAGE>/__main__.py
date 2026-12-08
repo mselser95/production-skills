@@ -6,7 +6,8 @@ and SIGHUP to a flag that ``interrupted()`` reads (a handler that took a lock co
 
 Shutdown sequence: stop accepting, close the listening socket (new connections are refused),
 let in-flight requests finish for up to ``SHUTDOWN_GRACE_SECONDS``, then exit. Exit codes:
-0 drained (or idle), 2 configuration refused, 3 requests were abandoned at the grace deadline.
+0 drained (or idle), 2 configuration refused, 3 requests were abandoned at the grace deadline,
+4 recovery refused (the journal holds an entry the rules refuse: nothing was ever served).
 SIGHUP drains like SIGTERM (there is no config reload). A second signal during the drain is
 ignored: it does not shorten the grace period.
 """
@@ -30,6 +31,9 @@ from <PACKAGE>.adapters.outbound.memory_store import (
 from <PACKAGE>.app.ledger_service import (
     LedgerService,
 )
+from <PACKAGE>.domain.errors import (
+    RecoveryError,
+)
 from <PACKAGE>.platform import (
     config as configuration,
 )
@@ -50,6 +54,7 @@ SHUTDOWN_GRACE_SECONDS = 10.0  # in-flight requests get this long to finish afte
 EXIT_OK = 0
 EXIT_CONFIG = 2
 EXIT_ABANDONED = 3
+EXIT_RECOVERY = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +130,11 @@ def main() -> int:
     signalled = [False]  # the handler takes no lock: it only stores into this list
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda _signum, _frame: signalled.__setitem__(0, True))
-    return run(cfg, stop, interrupted=lambda: signalled[0])
+    try:
+        return run(cfg, stop, interrupted=lambda: signalled[0])
+    except RecoveryError as err:  # raised by build(), before a socket exists
+        _LOG.error("recovery refused: %s", err)
+        return EXIT_RECOVERY
 
 
 if __name__ == "__main__":

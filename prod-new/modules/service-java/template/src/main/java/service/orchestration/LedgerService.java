@@ -23,6 +23,8 @@ public final class LedgerService {
   private final SeenWindow seen;
   private Ledger ledger = Ledger.empty();
   private boolean unrecovered;
+  // recovered and unrecovered each flip at most once and never back: once recover has finished, the
+  // service's state is final
   private boolean recovered;
   private boolean used;
 
@@ -43,35 +45,48 @@ public final class LedgerService {
    * balance is published once at the end. An entry the core refuses (an invalid event, or a
    * withdrawal or deposit the balance could not have taken) means the journal is corrupt: this
    * throws {@link IllegalStateException} naming the entry, and the service then refuses every
-   * command instead of serving a ledger rebuilt from part of the journal.
+   * command instead of serving a ledger rebuilt from part of the journal. The service FAILS CLOSED:
+   * {@link #apply} and {@link #balance} throw {@link NotServingException} unless recovery has
+   * SUCCEEDED, and a failure INSIDE the fold leaves the service not serving for good. A second call
+   * throws before touching anything: a recovered service stays recovered, a failed one stays
+   * failed.
    */
   public synchronized void recover(Iterable<Event> journaled) {
-    if (used || recovered) {
-      // folding a journal onto existing state would double the balance: refuse, do not reset
-      throw new IllegalStateException(
-          "recover runs once, on a fresh service, before the first command");
+    if (used) {
+      // thrown BEFORE any state change: a second call leaves the service exactly as it was
+      // (recovered stays
+      // recovered, failed stays failed); folding a journal onto existing state would double the
+      // balance
+      throw new IllegalStateException("recover runs once, on a fresh service, before any command");
     }
     used = true;
-    int index = 0;
-    for (Event e : journaled) {
-      Decision d = ledger.decide(e, false);
-      if (d.outcome() != Outcome.APPLIED) {
-        unrecovered = true;
-        throw new IllegalStateException(
-            "corrupt journal: entry " + index + " (id=" + e.id() + ") replays as " + d.outcome());
+    boolean ok = false;
+    try {
+      int index = 0;
+      for (Event e : journaled) {
+        Decision d = ledger.decide(e, false);
+        if (d.outcome() != Outcome.APPLIED) {
+          throw new IllegalStateException(
+              "corrupt journal: entry " + index + " (id=" + e.id() + ") replays as " + d.outcome());
+        }
+        ledger = d.next();
+        seen.refresh(e.id());
+        index++;
       }
-      ledger = d.next();
-      seen.refresh(e.id());
-      index++;
+      telemetry.balance(ledger.balance());
+      ok = true;
+      recovered = true;
+    } finally {
+      if (!ok) {
+        // a failure INSIDE the fold leaves the service not serving, for good
+        unrecovered = true;
+      }
     }
-    recovered = true;
-    telemetry.balance(ledger.balance());
   }
 
   /** Applies one event; the whole command runs in one span named svc.deposit or svc.withdraw. */
   public synchronized Outcome apply(Event event) {
     requireRecovered();
-    used = true;
     String command = event.kind().name().toLowerCase(Locale.ROOT);
     return telemetry.span(
         "svc." + command,
@@ -110,9 +125,10 @@ public final class LedgerService {
   }
 
   private void requireRecovered() {
-    if (unrecovered) {
-      throw new IllegalStateException(
-          "recovery from the journal failed: the service must not serve");
+    if (!recovered || unrecovered) {
+      // fail closed: an empty ledger and an empty window are not a state to serve from
+      throw new NotServingException(
+          unrecovered ? "recovery from the journal failed" : "recovery has not completed");
     }
   }
 }

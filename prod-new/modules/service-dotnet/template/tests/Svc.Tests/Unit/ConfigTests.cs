@@ -1,5 +1,6 @@
-// verifies: units_ledger/refuses_bad_config
+// verifies: units_ledger/refuses_bad_config, units_ledger/recovery_rebuild_from_log
 using Microsoft.Extensions.Logging;
+using Svc.Orchestration;
 using Svc.Shell.Platform;
 
 namespace Svc.Tests.Unit;
@@ -58,5 +59,13 @@ public class ConfigTests
     {
         var e = Assert.Throws<ConfigException>(() => ServiceConfig.Load(new Dictionary<string, string?>()));
         Assert.Contains("SVC_API_TOKEN", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_config_error_exits_2_and_a_recovery_error_exits_3_each_with_its_own_stderr_line()
+    {
+        Assert.Equal((2, "config error: bad"), BootFailure.Of(new ConfigException("bad")));
+        Assert.Equal((3, "recovery error: entry 1"), BootFailure.Of(new RecoveryException("entry 1")));
+        Assert.Null(BootFailure.Of(new InvalidOperationException("other")));
     }
 }

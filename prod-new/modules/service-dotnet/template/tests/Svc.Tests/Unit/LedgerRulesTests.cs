@@ -1,4 +1,4 @@
-// verifies: units_ledger/no_overdraft, units_ledger/event_validity, units_ledger/idempotency
+// verifies: units_ledger/no_overdraft, units_ledger/event_validity, units_ledger/idempotency, units_ledger/recovery_rebuild_from_log
 using Svc.Core;
 
 namespace Svc.Tests.Unit;
@@ -91,6 +91,48 @@ public class LedgerRulesTests
     {
         Assert.Throws<ArgumentNullException>(() => LedgerRules.Apply(null!, Dep("a", 1)));
         Assert.Throws<ArgumentNullException>(() => LedgerRules.Apply(LedgerState.Empty, null!));
-        Assert.Throws<ArgumentNullException>(() => LedgerRules.Replay(null!));
+        Assert.Throws<ArgumentNullException>(() => LedgerRules.Recover(null!));
+    }
+
+    [Fact]
+    public void Recovering_a_clean_journal_returns_the_state_and_no_fault()
+    {
+        var r = LedgerRules.Recover([Dep("a", 100), Wd("b", 40)]);
+        Assert.Null(r.Fault);
+        Assert.Equal(60, r.State!.Balance);
+        Assert.Equal(LedgerState.Empty, LedgerRules.Recover([]).State);
+    }
+
+    [Theory]
+    [InlineData(Outcome.Invalid)]
+    [InlineData(Outcome.Rejected)]
+    [InlineData(Outcome.Duplicate)]
+    public void Recovering_stops_at_the_first_refused_entry_and_returns_no_state(Outcome refused)
+    {
+        var bad = refused switch
+        {
+            Outcome.Invalid => Dep("x", 0),
+            Outcome.Rejected => Wd("x", 1_000),
+            _ => Dep("a", 1),
+        };
+        var r = LedgerRules.Recover([Dep("a", 10), bad, Dep("never-reached", 1)]);
+        Assert.Null(r.State);
+        Assert.Equal(new RecoveryFault(1, bad.Id, refused), r.Fault);
+    }
+
+    [Fact]
+    public void A_refused_entry_with_an_invalid_id_is_reported_without_the_id()
+    {
+        var r = LedgerRules.Recover([new LedgerEvent("has space", CommandKind.Deposit, 1)]);
+        Assert.Equal(new RecoveryFault(0, null, Outcome.Invalid), r.Fault);
+        Assert.Null(LedgerRules.Recover([new LedgerEvent(null!, CommandKind.Deposit, 1)]).Fault!.Value.Id);
+    }
+
+    [Fact]
+    public void A_null_journal_entry_is_a_fault_at_its_index_with_no_id()
+    {
+        var r = LedgerRules.Recover([Dep("a", 1), null!, Dep("c", 1)]);
+        Assert.Null(r.State);
+        Assert.Equal(new RecoveryFault(1, null, Outcome.Invalid), r.Fault);
     }
 }

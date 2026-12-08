@@ -71,7 +71,7 @@ public class LedgerPropertyTests
                 state = d.State;
             }
 
-            var rebuilt = LedgerRules.Replay(admitted);
-            return rebuilt.Balance == state.Balance && rebuilt.Seen.SetEquals(state.Seen);
+            var rebuilt = LedgerRules.Recover(admitted).State;
+            return rebuilt is not null && rebuilt.Balance == state.Balance && rebuilt.Seen.SetEquals(state.Seen);
         });
 }

@@ -20,6 +20,7 @@ import org.jspecify.annotations.Nullable;
 import service.core.Event;
 import service.core.Outcome;
 import service.orchestration.LedgerService;
+import service.orchestration.NotServingException;
 
 /**
  * The HTTP surface on the JDK's built-in server, one virtual thread per request. Routes: GET
@@ -102,6 +103,10 @@ public final class HttpApi {
           .getTextMapPropagator()
           .inject(Context.current(), ex, SET);
       route(ex, path);
+    } catch (NotServingException e) {
+      // the same class as readiness: up, and not serving until recovery has succeeded; no detail
+      // leaves the process
+      reply(ex, 503, "unavailable\n");
     } catch (RuntimeException e) {
       logs.error("request failed", Map.of("path", path, "error", e.getClass().getSimpleName()));
       reply(ex, 500, "internal error\n");

@@ -9,7 +9,7 @@ each guarantee against a real server. It adds nothing to the base module unless 
 
 | Path | What it is |
 |---|---|
-| `migrations/0001_outbox.sql`, `0002_outbox_guards.sql` | the table, its three partial indexes, the autovacuum options; the three triggers that make the rules hold for every writer |
+| `migrations/0001_outbox.sql`, `0002_outbox_guards.sql`, `0003_outbox_lock_acl.sql` | the table, its three partial indexes, the autovacuum options; the three triggers that make the rules hold for every writer; who may execute the key-lock functions |
 | `bootstrap/15-ledger.sql`, `outbox-roles.sql`, `16-outbox-roles.sh` | the migration ledger (schema `app_meta`, owner `app_ledger`); the relay role, the `outbox` schema, default privileges (applied through `../compose.outbox.yml`) |
 | `relay/relay.py` | the reference relay (stdlib; psql session); sinks `file:`, `stdout`, `plugin:` |
 | `relay/model.py`, `test_relay_model.py` | an in-memory stand-in for the table and its locks, and the relay's hermetic tests |
@@ -75,18 +75,84 @@ and `guard_update` refuses a direct change of `head` unless it comes from a nest
 level deeper than any role's statement, and a role cannot create triggers) or from the table owner repairing it (RUNBOOK, OutboxHeadlessKeys).
 The relay exports `outbox_headless_keys` (keys with unpublished rows and no head) every `--invariant-seconds`; the alert pages on it.
 
-Cost of a writer holding a key: the relay publishes to the sink FIRST and marks after, so its mark must not wait for a writer. `PgStore.finish`
-tries each key's lock (`outbox.try_lock_key`, never waits, so no relay-writer or relay-relay deadlock) and marks only the keys it got. A key whose
-writer is still open stays unpublished, its row is delivered again on a later cycle with the same `dedup_key` (a duplicate, never a loss), and the
-rest of the batch commits and other keys flow (live case `a_key_held_by_an_open_writer_…`; counter `outbox_relay_key_busy_total`). Locking before the
-publish instead would hold writers of those keys for the length of the sink call, so it was not chosen. A writer that inserts several keys must lock
-them in a fixed order (sort them): opposite orders deadlock, and the server aborts one with `deadlock detected` (live case).
+Cost of a writer holding a key, and the order that costs least. The relay publishes to the sink FIRST and marks after, so its mark must not wait for
+a writer: `PgStore.finish` tries each key's lock (`outbox.try_lock_key`, never waits, so no relay-writer or relay-relay deadlock) and marks only the keys
+it got. A key whose writer is still open stays unpublished and its row is delivered again (a duplicate with the same `dedup_key`, never a loss) while the
+rest of the batch commits and other keys flow (live case `a_key_held_by_an_open_writer_…`; counter `outbox_relay_key_busy_total`).
+
+The alternative, taken on review, is to try-lock BEFORE publishing and skip a busy key this cycle (no duplicate at all). It was measured and rejected
+(live case `a_writer_of_a_claimed_key_is_not_delayed_by_a_slow_sink`, a sink that takes 3 s per message, mutant `lock-held-across-the-sink`): the lock would
+then be held from the claim to the commit, across the sink call, and a writer that inserts into a claimed key waits for it. Measured on 18.7:
+
+| order | a writer inserting into the key the relay has claimed, during a 3 s sink call |
+|---|---|
+| publish, then try-lock at the mark (shipped) | 0.005-0.009 s, no error |
+| try-lock at claim, held across the sink | failed after 2.01 s: `canceling statement due to lock timeout` (the writer's 2 s `lock_timeout`), its whole business transaction rolled back |
+
+A duplicate delivery is something the consumer already has to tolerate; a business transaction that fails because an event sink is slow is not.
+What shipped instead bounds the duplicates. A key whose writer stays open is delivered again after a per-key backoff, `--busy-backoff-base`
+(1 s) doubling per consecutive busy mark of the key up to `--busy-backoff-cap` (30 s): the delay is written to the head row's `next_attempt_at`
+(`attempts` is not touched, so this never poisons a row), so the claim itself skips the key, every relay honours it, and a relay that restarts
+forgets nothing but the doubling (its next busy mark starts again at the base delay; the in-memory map is bounded and cleared past 10,000 keys).
+With a writer open for 3.5 s the key's head is delivered 3 times (at about 0, 1 and 3 s); the unbounded behaviour it replaces delivered it 1,208 times
+(live case `a_key_held_by_a_writer_that_stays_open_is_republished_at_most_once_per_backoff_window`, red on the previous release). The alert `OutboxKeyBusy`
+fires on the RATE of `outbox_relay_key_busy_total` and the runbook section of that name has the query that names the backend holding the key.
+A writer that inserts several keys must lock them in a fixed order (sort them): opposite orders deadlock, and the server aborts one with `deadlock detected` (live case).
+
+The mark's lock statement reads the batch rows first (a MATERIALIZED CTE, ordered by key) and only then tries each key's lock. The previous
+statement `WHERE id = ANY(..) AND try_lock_key(key)` relied on the planner testing the id first: on PostgreSQL 18.7 with index and bitmap scans disabled
+it did so (40 and 600 ids, default and 0.0001 function cost: the reviewer's plan could NOT be reproduced), but a statement with the same two conditions in
+the other textual order held advisory locks on all 1,200 keys of the test table until commit (mutant `lock-before-id-test`), so the safety rested on an
+evaluation order nothing promises. The explicit form is kept as defence.
+
+### Upgrading
+
+From the previous release (migrations 0001 and 0002 applied, commit ce80fda1) the runner applies exactly one migration, `0003_outbox_lock_acl.sql`: the
+key-lock WRAPPERS `outbox.lock_key` and `outbox.try_lock_key` were executable by PUBLIC. 0003 revokes that and grants EXECUTE to the relay role only (the mark's try-lock, and the promote
+trigger that runs as the role that marks); the writer role needs no grant because the insert guard is SECURITY DEFINER and takes the lock as its owner, and the function owner (the migrator,
+which repairs a key under its lock) holds it as owner. That alone is NOT access control on the lock (see "Who can hold a key's lock": the built-in advisory functions are public): re-run
+`outbox-roles.sql` (step 2 of "Existing cluster") to revoke those. Live cases `lock_functions_are_not_callable_by_public_…` (the exact ACL and
+a denial per role) and `upgrade_from_the_previous_release_closes_the_lock_acl_…`; `db-outbox-live.sh --upgrade` stops the setup at 0002 and applies 0003 through the runner.
+Roll the relay AFTER the migration: the new relay calls nothing the old ACL forbids, but the migration is what closes the hole.
 
 ### Upgrading from an earlier draft
 
 Migrations 0001 and 0002 were edited in place while unreleased. A database that applied an earlier draft is refused by the runner
 (`checksum: ... changed after it was applied`) and must be rebuilt (drop the `outbox` schema and the `outbox` rows of `app_meta.schema_migrations`, then run
 the runner again); after release a change is always a new migration.
+
+### Who can hold a key's lock
+
+A key's lock is a transaction-scoped PostgreSQL advisory lock (`pg_advisory_xact_lock(outbox.key_lock_id(key))`). Revoking the `outbox.lock_key` wrapper (0003) hides nothing by
+itself: the built-in advisory functions are executable by every role, `key_lock_id` is a public hash anyone can compute, and so a role that can connect could run
+`pg_advisory_xact_lock(outbox.key_lock_id('k'))` (or the hash by hand), hold it, block that key's writers (their 2 s `lock_timeout`, then a rolled-back business
+transaction) and make the relay report the key busy for ever (live case `a_role_cannot_take_a_keys_lock_through_the_built_in_advisory_functions`, red before the change).
+The control is `bootstrap/outbox-roles.sql`: the sixteen built-ins that TAKE an advisory lock (`pg_[try_]advisory_[xact_]lock[_shared]`, both the `bigint` and the
+`integer, integer` signatures; the unlock functions only release the caller's own) are revoked from PUBLIC in the application database and granted back to exactly the relay
+(`pg_advisory_xact_lock(bigint)`, `pg_try_advisory_xact_lock(bigint)`: the mark's try-lock and the promote trigger) and the migrator (those, plus `pg_advisory_lock(bigint)`, which the
+migration runner takes for the whole run; the migrator also owns the definer insert guard and repairs keys under the lock). Superusers are unaffected. What I checked: the ACL of a
+`pg_catalog` function is per database, so the revoke is per-database-effective (`template1` is not touched); `pg_dump --schema-only` on the pinned server DOES print it
+(`REVOKE ALL ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM PUBLIC;` and the grants; live case `pg_dump_schema_only_carries_the_advisory_lock_revoke`), so a dump-and-restore
+keeps it, and a cluster built from the overlay's init hooks gets it at first boot; `db_outbox_check.py` rule ROLES requires all 16 revokes and exactly those grants. Nothing else in
+the module takes advisory locks (the live and selftests only through those roles). A major upgrade by `pg_upgrade` carries catalog ACLs of this kind through `pg_init_privs`/the dump;
+this was not exercised here.
+What it costs: an application that uses advisory locks of its own in the same database now needs its own grant on the function it uses
+(`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO app_rw`) and must keep its lock ids out of the outbox's id space (a 64-bit hash of the key: unguessable by accident,
+not by intent). Advisory locks stay cooperative: any role you grant them to can stall a key. Detection is unchanged: the `OutboxKeyBusy` alert and the holder query in the RUNBOOK.
+An existing cluster at the previous release gets this by re-running step 2 of "Existing cluster" (`outbox-roles.sql`, idempotent), not by a migration: a migration runs as the migrator, which may not
+change `pg_catalog` ACLs.
+
+### The headless probe
+
+`outbox_headless_keys` (keys with unpublished rows and no head) is computed by a statement that reads every unpublished row. It is O(backlog) by nature: at
+200,000 unpublished rows it takes 3,279 buffers and 97-173 ms (temp spill of the grouping included) for the shipped shape. An index-served anti-join
+(`DISTINCT key ... NOT EXISTS` a head) cost 2,262-6,558 buffers and 133-190 ms, the difference of two counts (keys with unpublished rows minus heads) 6,558 buffers and
+158-194 ms, a recursive walk over the distinct keys 1.2-1.6 million buffers and 1.9-2.3 s (0.2 ms for one hot key but ruinous for 200,000 keys): none is
+cheaper where it matters, so the query is unchanged and the probe is bounded instead. It already ran on its own slow cadence, independent of the stats refresh
+(`--invariant-seconds`, 60 s). It now also runs in its own transaction under its own statement timeout (`--invariant-timeout-seconds`, 5 s): a probe that
+exceeds it is skipped, counted in `outbox_relay_invariant_skipped_total` (alert `OutboxInvariantProbeSkipped`) and logged, never a failed cycle, and the gauge keeps its
+last value. Live case `headless_probe_sees_a_planted_headless_key_…`: 200,003 rows, a headless key planted through the owner path, the gauge reads 1; with a 1 ms timeout
+the relay keeps running and the skip counter moves.
 
 ### SECURITY DEFINER and the guards
 
@@ -97,6 +163,19 @@ EXECUTE from PUBLIC on it (`db_outbox_check.py` rule GUARDS requires that statem
 The guard refuses an insert under REPEATABLE READ or SERIALIZABLE (the maximum it reads could predate the lock wait). One transaction
 that inserts several keys takes their locks in insertion order: two such transactions in opposite orders deadlock and the server
 aborts one with `deadlock detected`; a writer inserting several keys sorts them by key first.
+
+### An existing index that is not the file's
+
+A no-transaction migration builds its index CONCURRENTLY and, if a VALID index of that name already exists (a run died after the build), records the file
+instead of building again, but only when the existing definition is what the file would create. The runner asks the server: it builds the file's statement on an
+empty scratch copy of the table inside one rolled-back transaction and compares both definitions as `pg_get_indexdef` prints them (from `USING` on, and the
+uniqueness prefix). An implicit `USING btree`, default operator classes, `ASC NULLS LAST`, quoting, case, the cast and parentheses of a predicate and schema-qualified
+operator classes are therefore equal; another column, column order, predicate, uniqueness, access method, operator class, collation, ordering or NULLS, `INCLUDE` or
+storage parameter is refused loudly with both definitions (live case `runner_index_match_accepts_harmless_spellings_and_refuses_every_real_difference`: 9 harmless
+spellings accepted, 14 real differences refused; the previous comparison decided 9 of those 23 wrongly: it refused 3 harmless spellings (a file that names `btree`, an operator class, `ASC NULLS LAST`) and accepted the 6 real differences that
+`pg_get_indexdef(oid, n)` does not print: descending, NULLS FIRST, operator class, collation, INCLUDE, storage parameters). The operator's way out is in the RUNBOOK
+(section "An existing index is not the one a migration file creates"): inspect with `pg_get_indexdef`, `DROP INDEX CONCURRENTLY`, run again, or rename the file's index.
+The probe needs `CREATE` on the schema (the migrator has it) and fails closed, saying why, when it cannot run.
 
 ### The runner is outbox-scoped in this pass
 
@@ -189,11 +268,13 @@ changes. This module does not ship the CDC variant (below).
 
 ## Measured here (PostgreSQL 18.7, the module's pinned image; python 3.14.4 and PyYAML 6.0.2 in the CI image)
 
-The live lane starts the module's own compose stack with this overlay: `scripts/db-outbox-live.sh` runs 19 cases
-(about 20 s on an idle machine, several times that on a busy one) and `--mutants` five behaviour mutants, each a patched copy of the relay that must turn one named live
-case red after an unpatched copy of the same case ran green:
-`mark-before-publish` (the crash case), `no-skip-locked` (two relays), `cleanup-without-published-predicate` (the cleanup
-case), `order-by-id-without-horizon` (the commit-order case), `no-head-of-line` (the per-key case). The hermetic selftest
+The live lane starts the module's own compose stack with this overlay: `scripts/db-outbox-live.sh` runs every case of `live_test.py` (split with `--cases` to stay under
+two minutes per command) and `--mutants` the behaviour mutants listed by `relay/mutants.py` (twenty), each a patched copy of the relay, a migration or the runner that must turn one named live
+case red after an unpatched copy of the same case ran green. Besides the first five (`mark-before-publish`, `no-skip-locked`, `cleanup-without-published-predicate`,
+`order-by-id-without-horizon`, `no-head-of-line`): `lock-before-id-test`, `lock-held-across-the-sink`, `no-busy-backoff`, `headless-probe-without-timeout`, `lock-functions-left-public`,
+`index-compare-accepts-any-index`, `index-compare-whole-definition`, and `promote-without-key-lock-stress`: the stress case (writers that hold their transaction open across a relay
+cycle, two relays, an operator thread discarding heads by marking them published, the cleanup) is red against the lock-removed promotion in every run it was tried (8 of 8; before the
+change it was green in 8 of 8, because the relay's own try-lock stands in front of the promotion and only a mark that does not go through the relay reaches the trigger unprotected). The hermetic selftest
 (`scripts/tests/db-outbox-selftest.sh`) breaks every rule of the static check and asserts correct variants stay green.
 
 ## Threat model
@@ -214,4 +295,13 @@ the business table apply to the outbox.
 - **Several events per key per batch**: one head row per key per cycle.
 - **Production sinks** (Kafka, NATS, SQS): a sink is a class with `publish(msg)`; only a file, stdout and test sinks ship.
 - **A relay container image and a Prometheus scrape of the metrics file** (the textfile is written; serving it is yours).
-- The timescale variant of the base bootstrap and the overlay together was not exercised.
+- The overlay's live suite runs against the module's pinned Timescale image too (`db-outbox-live.sh --variant timescale`: `timescale/timescaledb:2.32.1-pg18`, its own conf with
+  `timescaledb` preloaded, extension 2.32.1 asserted by case `the_server_is_the_variant_the_run_asked_for_…`; 47 of 47 cases passed, no difference found). NOT done: the outbox table as a
+  hypertable (it is a plain table on both images), the Timescale variant's mutants and `--upgrade`, and `db-bootstrap-test.sh --variant timescale` with the overlay mounted.
+- A hang was observed ONCE (the control of mutant `index-compare-whole-definition` ran past the 110 s cap at host load around 175; one rerun passed in 26 s): cause unknown, thought environmental
+  (a stalled `docker exec`/psql start); the runner's database waits are bounded by the migrator role's 5 s `lock_timeout` and the session timeout, and no database wait unbounded by those was found.
+  If it recurs, capture `pg_stat_activity`, `pg_locks` and the harness process list before killing anything.
+- The relay's metrics file is not scraped here, so the two new alerts are proven by promtool on synthetic series (firing and quiet cases, both turn red when the rule is broken) and the
+  counters by live cases; no end-to-end alert delivery was run.
+- The duplicate-delivery bound is per key and per relay process: N relays that each find the same busy key still publish once each per window (the delay in `next_attempt_at` is shared, the
+  race between two relays claiming the same head in one instant is not), and a relay restart forgets the doubling (see above).

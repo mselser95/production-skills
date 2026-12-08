@@ -62,8 +62,18 @@ ORDER BY o.txid, o.id
 LIMIT {limit}
 FOR UPDATE OF o SKIP LOCKED;"""
 
-LOCK_SQL = """SELECT o.id FROM outbox.outbox AS o
-WHERE o.id = ANY(ARRAY[{ids}]::bigint[]) AND outbox.try_lock_key(o.key);"""
+# The batch rows are read FIRST (MATERIALIZED, so the planner cannot fold the try-lock into the scan and evaluate it on rows that are
+# not in the batch: with `WHERE o.id = ANY(..) AND try_lock_key(o.key)` a sequential scan may run the lock function first and keep
+# advisory locks on unrelated keys until commit), in key order, and only then is each key's lock tried.
+LOCK_SQL = """WITH b AS MATERIALIZED (SELECT o.id, o.key FROM outbox.outbox AS o
+  WHERE o.id = ANY(ARRAY[{ids}]::bigint[]) ORDER BY o.key, o.id)
+SELECT b.id FROM b WHERE outbox.try_lock_key(b.key);"""
+
+# a key whose writer was still open at the mark: its head row is not eligible again until the key's backoff has passed (attempts is NOT
+# touched: this is not a delivery failure and must never poison a row)
+BUSY_SQL = """UPDATE outbox.outbox AS o SET next_attempt_at = now() + make_interval(secs => v.delay)
+FROM (VALUES {values}) AS v(id, delay)
+WHERE o.id = v.id AND o.published_at IS NULL;"""
 
 MARK_SQL = """UPDATE outbox.outbox SET published_at = now()
 WHERE id = ANY(ARRAY[{ids}]::bigint[]) AND published_at IS NULL;"""
@@ -80,6 +90,9 @@ WHERE id IN (SELECT d.id FROM outbox.outbox AS d
   AND published_at IS NOT NULL
 RETURNING 1;"""
 
+# O(unpublished rows) by nature (measured at 200000 rows: ~90-170 ms, ~3300 buffers, for this shape and for the anti-join and difference-of-counts
+# shapes alike; README, "The headless probe"): what bounds it is that it runs on its own slow cadence (--invariant-seconds) under its own statement
+# timeout (--invariant-timeout-seconds) and that a timeout is skipped and counted, never a cycle failure.
 HEADLESS_SQL = """SELECT count(*) FROM (SELECT u.key FROM outbox.outbox AS u WHERE u.published_at IS NULL GROUP BY u.key HAVING NOT bool_or(u.head)) AS h;"""
 
 STATS_SQL = """SELECT json_build_object(
@@ -140,17 +153,21 @@ class PgStore:
         lines = self.s.query(CLAIM_SQL.format(limit=int(limit)))
         return [json.loads(x) for x in lines if x.startswith("{")]
 
-    def finish(self, ok_ids, failures, max_attempts, backoff):
-        """failures: [(row, error_text)]. Marks and commits in one transaction."""
-        parts, busy = [], 0
+    def finish(self, ok_ids, failures, max_attempts, backoff, busy_delay=None):
+        """failures: [(row, error_text)]. Marks and commits in one transaction. -> the ids whose key was busy (left unpublished);
+        busy_delay(ids) -> {id: seconds}: how long each busy head stays out of the claim."""
+        parts, busy = [], []
         if ok_ids:
             # publishing a key's head promotes the key's next row, which takes the key's advisory lock (the same one an inserting writer
             # holds until it commits). The relay must NOT wait for a writer while holding its batch's other locks and rows: it tries each
             # key's lock and marks only the keys it got. A key whose writer is still open is left unpublished (its row is delivered again
             # on a later cycle: a duplicate, never a loss) and the rest of the batch commits. try-locks never wait, so they never deadlock.
             got = {int(x) for x in self.s.query(LOCK_SQL.format(ids=",".join(str(int(i)) for i in ok_ids))) if x.strip().isdigit()}
-            busy = len(ok_ids) - len(got)
+            busy = [i for i in ok_ids if i not in got]
             ok_ids = [i for i in ok_ids if i in got]
+            if busy and busy_delay is not None:
+                delays = busy_delay(busy)
+                parts.append(BUSY_SQL.format(values=",".join("(%d::bigint, %r::double precision)" % (int(i), float(delays[i])) for i in busy)))
             if ok_ids:
                 parts.append(MARK_SQL.format(ids=",".join(str(int(i)) for i in ok_ids)))
         for row, err in failures:
@@ -175,8 +192,21 @@ class PgStore:
         # psql -q hides the `DELETE n` tag, so the statement RETURNs one row per deleted row and they are counted
         return sum(1 for x in lines if x == "1")
 
-    def headless_keys(self):
-        for x in self.s.query(HEADLESS_SQL):
+    def headless_keys(self, timeout=5.0):
+        """-> the number of keys with unpublished rows and no head, or None when the probe hit its own statement timeout (skipped, not failed)."""
+        self.s.query("BEGIN;")
+        self.in_tx = True
+        try:
+            self.s.query("SET LOCAL statement_timeout = %d;" % max(1, int(float(timeout) * 1000)))
+            lines = self.s.query(HEADLESS_SQL)
+        except pgsession.PsqlError as e:
+            if "statement timeout" not in str(e) or e.gone:
+                raise
+            self.rollback()
+            return None
+        self.s.query("COMMIT;")
+        self.in_tx = False
+        for x in lines:
             if x.strip().isdigit():
                 return int(x)
         raise pgsession.PsqlError("headless query returned no row")
@@ -197,7 +227,8 @@ class Metrics:
     def __init__(self):
         self.c = {"outbox_relay_published_total": 0, "outbox_relay_publish_failures_total": 0,
                   "outbox_relay_cycle_errors_total": 0, "outbox_relay_poisoned_total": 0,
-                  "outbox_relay_cleaned_total": 0, "outbox_relay_key_busy_total": 0}
+                  "outbox_relay_cleaned_total": 0, "outbox_relay_key_busy_total": 0,
+                  "outbox_relay_invariant_skipped_total": 0}
         self.g = {"outbox_relay_up": 1, "outbox_relay_last_cycle_timestamp_seconds": 0.0,
                   "outbox_oldest_unpublished_age_seconds": 0.0, "outbox_backlog_rows": 0, "outbox_poison_rows": 0, "outbox_headless_keys": 0}
 
@@ -222,7 +253,7 @@ class Metrics:
 # ---- the relay -----------------------------------------------------------------------------------------------
 class Relay:
     def __init__(self, store, sink, batch=100, max_attempts=10, backoff_base=1.0, backoff_cap=300.0,
-                 max_batch_seconds=10.0, clock=time.monotonic):
+                 max_batch_seconds=10.0, clock=time.monotonic, busy_base=1.0, busy_cap=30.0):
         if not 1 <= batch <= HARD_BATCH_CAP:
             raise ValueError("--batch must be 1..%d" % HARD_BATCH_CAP)
         if max_attempts < 1:
@@ -230,11 +261,26 @@ class Relay:
         self.store, self.sink, self.batch = store, sink, batch
         self.max_attempts, self.base, self.cap = max_attempts, backoff_base, backoff_cap
         self.max_batch_seconds, self.clock = max_batch_seconds, clock
+        self.busy_base, self.busy_cap, self.busy_n = busy_base, busy_cap, {}
         self.m = Metrics()
 
     def backoff(self, attempts):
         """seconds before the next attempt of a row that has failed `attempts` times before this failure."""
         return min(self.cap, self.base * (2 ** min(attempts, 30)))
+
+    def busy_delays(self, ids, idkey):
+        """per-key backoff of a key whose writer stays open: base * 2^n (n = consecutive busy marks of the key), capped. IN MEMORY: a relay
+        restart forgets the count (the next busy mark starts again at the base delay) but not the delay already written to the row's
+        next_attempt_at, which every relay honours."""
+        if len(self.busy_n) > 10000:
+            self.busy_n.clear()                           # bounded: a restart-equivalent forget, never unbounded growth
+        out = {}
+        for i in ids:
+            k = idkey[i]
+            n = self.busy_n.get(k, 0)
+            out[i] = min(self.busy_cap, self.busy_base * (2 ** min(n, 30)))
+            self.busy_n[k] = n + 1
+        return out
 
     def cycle(self):
         """One claim -> publish -> mark -> commit. Returns the number of rows claimed (0 = idle)."""
@@ -255,12 +301,16 @@ class Relay:
                     parked.add(r["key"])
                 else:
                     ok.append(r["id"])
-            busy = self.store.finish(ok, failed, self.max_attempts, self.backoff) or 0
+            idkey = {r["id"]: r["key"] for r in rows}
+            busy = self.store.finish(ok, failed, self.max_attempts, self.backoff, lambda ids: self.busy_delays(ids, idkey)) or []
+            for i in ok:
+                if i not in busy:
+                    self.busy_n.pop(idkey[i], None)         # the key's writer is gone: its next busy episode starts at the base delay
         except BaseException:
             self.store.rollback()
             raise
-        self.m.c["outbox_relay_published_total"] += len(ok) - busy
-        self.m.c["outbox_relay_key_busy_total"] += busy
+        self.m.c["outbox_relay_published_total"] += len(ok) - len(busy)
+        self.m.c["outbox_relay_key_busy_total"] += len(busy)
         self.m.c["outbox_relay_publish_failures_total"] += len(failed)
         self.m.c["outbox_relay_poisoned_total"] += sum(1 for r, _ in failed if r["attempts"] + 1 >= self.max_attempts)
         return len(rows)
@@ -286,6 +336,9 @@ def main(argv):
     ap.add_argument("--poll-seconds", type=float, default=1.0)
     ap.add_argument("--stats-seconds", type=float, default=5.0)
     ap.add_argument("--invariant-seconds", type=float, default=60.0, help="how often the headless-key invariant is evaluated (it reads every unpublished row)")
+    ap.add_argument("--invariant-timeout-seconds", type=float, default=5.0, help="statement timeout of the headless-key probe: a probe that exceeds it is skipped and counted (outbox_relay_invariant_skipped_total), never a cycle failure")
+    ap.add_argument("--busy-backoff-base", type=float, default=1.0, help="seconds a head whose key has an open writer stays out of the claim; doubles per consecutive busy mark")
+    ap.add_argument("--busy-backoff-cap", type=float, default=30.0)
     ap.add_argument("--cleanup-seconds", type=float, default=60.0)
     ap.add_argument("--cleanup-batch", type=int, default=1000)
     ap.add_argument("--max-cycles", type=int, default=0, help="stop after this many claim cycles (0 = no limit); for tests and drills")
@@ -308,7 +361,8 @@ def main(argv):
     fails = 0
     cycles = 0
     try:
-        relay = Relay(None, sink, a.batch, a.max_attempts, a.backoff_base, a.backoff_cap, a.max_batch_seconds)
+        relay = Relay(None, sink, a.batch, a.max_attempts, a.backoff_base, a.backoff_cap, a.max_batch_seconds,
+                      busy_base=a.busy_backoff_base, busy_cap=a.busy_backoff_cap)
     except ValueError as e:
         print("usage: %s" % e, file=sys.stderr)
         return 2
@@ -323,7 +377,12 @@ def main(argv):
                 relay.refresh_stats()
                 last_stats = now
             if now - last_inv >= a.invariant_seconds:
-                relay.m.g["outbox_headless_keys"] = store.headless_keys()
+                hk = store.headless_keys(a.invariant_timeout_seconds)
+                if hk is None:
+                    relay.m.c["outbox_relay_invariant_skipped_total"] += 1
+                    print("relay: the headless-key probe exceeded %.1fs and was skipped (outbox_headless_keys keeps its last value)" % a.invariant_timeout_seconds, file=sys.stderr)
+                else:
+                    relay.m.g["outbox_headless_keys"] = hk
                 last_inv = now
             if now - last_clean >= a.cleanup_seconds:
                 relay.m.c["outbox_relay_cleaned_total"] += store.cleanup(a.retention_seconds, a.cleanup_batch)
