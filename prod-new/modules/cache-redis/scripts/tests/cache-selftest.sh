@@ -151,6 +151,16 @@ m_notdone()    { sub redis/README.md 's/^## Not done$/## Later/'; }
 m_clientlink() { sub redis/CLIENT.md 's/contracts\/swr\.md/contracts\/swrx.md/'; }
 m_clientfail() { sub redis/CLIENT.md 's/[Ff]ail open/give up/g'; }
 m_clientfn()   { sub redis/CLIENT.md 's/put_if_newer/put_x/g'; }
+m_selall()     { sub redis/conf/users.acl.example '/^user app /s/$/ (~app:* +@all)/'; }
+m_selfcall()   { sub redis/conf/users.acl.example '/^user app /s/$/ (~app:* +fcall)/'; }
+m_selscript()  { sub redis/conf/users.acl.example '/^user app /s/$/ (~app:* +@scripting)/'; }
+m_selspaced()  { sub redis/conf/users.acl.example '/^user app /s/$/ ( ~app:* +eval )/'; }
+m_selmon()     { sub redis/conf/users.acl.example '/^user monitor /s/$/ (~* +@all)/'; }
+m_selloader()  { sub redis/conf/users.acl.example '/^user loader /s/$/ (~app:* +get)/'; }
+m_fnspace1()   { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call ('FLUSHALL')/"; }
+m_fnbare()     { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call'FLUSHALL'/"; }
+m_fndq()       { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call(\"FLUSHALL\")/"; }
+m_fndqok()     { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call(\"GET\", keys[2])/"; }
 m_ports()      { after redis/compose.yml '^    restart:' '    ports: ["0.0.0.0:6379:6379"]'; }
 m_capdrop()    { sub redis/compose.yml 's/cap_drop: \[ALL\]/cap_add: [NET_ADMIN]/'; }
 m_readonly()   { sub redis/compose.yml 's/read_only: true/read_only: false/'; }
@@ -280,6 +290,16 @@ mut "README loses Not done"            DOC-NOTDONE     m_notdone
 mut "CLIENT.md drops a contract link"  DOC-CLIENT      m_clientlink
 mut "CLIENT.md loses fail open"        DOC-CLIENT      m_clientfail
 mut "CLIENT.md loses put_if_newer"     DOC-CLIENT      m_clientfn
+mut "app selector (~app:* +@all)"      ACL-SELECTOR    m_selall
+mut "app selector (~app:* +fcall)"     ACL-SELECTOR    m_selfcall
+mut "app selector (~app:* +@scripting)" ACL-SELECTOR   m_selscript
+mut "app selector written with spaces" ACL-SELECTOR    m_selspaced
+mut "monitor selector"                 ACL-SELECTOR    m_selmon
+mut "loader selector"                  ACL-SELECTOR    m_selloader
+mut "function runs redis.call ('FLUSHALL')" FUNC-CMD   m_fnspace1
+mut "function runs redis.call'FLUSHALL'" FUNC-CMD      m_fnbare
+mut "function runs redis.call(\"FLUSHALL\")" FUNC-CMD   m_fndq
+gmut "control: double-quoted redis.call(\"GET\", ...)" func m_fndqok
 gmut "control: the two +fcall grants in the other order" acl m_swapfcall
 gmut "control: a comment that names FLUSHALL and loadstring" func m_fncomment
 gmut "control: redis.call( 'GET', ... ) with spaces" func m_fnspace

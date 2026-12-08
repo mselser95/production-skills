@@ -13,13 +13,13 @@ contract, then the row for it below.
 | Server certificate | verify it against the CA the unit was issued from (`tls_ca`) | never skip verification |
 | Client certificate | not required (`tls-auth-clients optional`); send one only when the deployment sets `yes` | the ACL password is always required |
 | User | the service's own ACL user (the template names it `app`), password from the secret store | `default` is off; one user per service, key prefix `<user>:` |
-| Keys | `<user>:<schema-version>:<entity>:<id>`, every key under the user's prefix | any other key is `NOPERM` |
+| Keys | value `<user>:<schema-version>:<entity>:{<id>}`, lease `<user>:<schema-version>:<entity>:lease:{<id>}`; every key under the user's prefix | any other key is `NOPERM`. The `{<id>}` hash tag puts a value, its lease and its lock in ONE slot, so `UNLINK value lease` works on a cluster (cluster mode itself has not been run) |
 | Database | 0, no `SELECT` | |
 | Connect timeout | 1-2 s | README: short timeouts, an error is a miss |
 | Read and write timeout | 100-500 ms | same; set both, a missing timeout turns a slow cache into an outage |
 | Pool | size = peak concurrent cache calls per process, not more; (processes x pool size) x 2 stays well under `maxclients` (10000) | pool exhaustion shows as `CacheClientsNearMax` and `CacheRejectedConnections` |
 | Idle connections | recycle below the server `timeout` (300 s) | the server closes idle sockets; a pooled dead socket is a first-call error |
-| Commands | `GET SET HGET HMGET HSET DEL UNLINK EXISTS EXPIRE PEXPIRE TTL PTTL TOUCH FCALL fill_if_lease FCALL put_if_newer` | the whole app allowlist (see `conf/users.acl.example`) |
+| Commands the client uses | `GET SET HGET HMGET HSET DEL UNLINK EXISTS PEXPIRE PTTL FCALL fill_if_lease FCALL put_if_newer` | what the ACL actually grants is wider: ALL of `@string` and `@hash`, `@connection` minus `CLIENT TRACKING/CACHING`, `DEL UNLINK EXISTS EXPIRE PEXPIRE EXPIREAT PEXPIREAT TTL PTTL PERSIST TYPE TOUCH`, and the two `FCALL` names (see `conf/users.acl.example`) |
 | Not available | `EVAL*`, `SCRIPT`, `FUNCTION`, `WATCH/MULTI/EXEC`, `SCAN/KEYS/DBSIZE`, pub/sub, `CLIENT TRACKING` | denied on purpose; a client that needs one is asking for a different design |
 
 Pipelining independent commands is fine. Do not pipeline `FCALL` calls whose results you must read before the next
@@ -36,6 +36,13 @@ Pipelining independent commands is fine. Do not pipeline `FCALL` calls whose res
 - A restart also empties the function library; the `functions` sidecar restores it within seconds. A guarded call in that window
   returns an error (`Function not found`): treat it as "no fill", count it, do not retry in a loop.
 
+## What the guards do NOT stop
+
+The guards close RACES between honest clients (a late fill after a delete, an older version after a newer one). They are not an access control:
+commands inside a function run under the CALLER's ACL, so the app role holds `SET`, `HSET` and `DEL` itself, and a plain `SET <user>:...` skips every
+guard. A client that bypasses the functions, or a bug that writes without them, is outside what the store enforces; keep every write of a guarded
+key behind the one helper that calls the functions.
+
 ## What a client does on an error
 
 1. A store error (timeout, connection reset, `LOADING`, `OOM`, `Function not found`, any `-ERR`) is NEVER a cached absence, never a hit and
@@ -50,7 +57,7 @@ Pipelining independent commands is fine. Do not pipeline `FCALL` calls whose res
 
 ## Per contract
 
-Lease key naming: `<value key prefix>:lease:<id>` under the same user prefix. A WRITE voids every lease with one `UNLINK value_key lease_key`
+Lease key naming: `<user>:<schema-version>:<entity>:lease:{<id>}` next to the value key `<user>:<schema-version>:<entity>:{<id>}` (same `{<id>}` hash tag, so one slot on a cluster). A WRITE voids every lease with one `UNLINK value_key lease_key`
 (one command, atomic). Taking a lease is `SET lease_key <token> NX PX <lease_ms>` (a fresh random token per attempt): `OK` = you hold it; nil = held by
 someone else. Never take a lease with a TTL of 0 or without one.
 

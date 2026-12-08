@@ -46,7 +46,7 @@ Every sequence below that says "proven" is run against the real pinned server by
 ## The guarded fill, two ways
 
 Classic text commands (any client). The value is an envelope whose first byte says what it is, so a lease can never be mistaken for data:
-`L:<token>` is a lease, `V:<payload>` is a value (the version guard uses `<version>|<payload>`, empty payload = tombstone).
+`L:<token>` is a lease, `V:<payload>` is a value, `N:` is an absence marker (a third tag, never a `V:` value) (the version guard uses `<version>|<payload>`, empty payload = tombstone).
 
 - Miss: `gets k` returns nothing. Take the lease: `add k L:<token> <lease_s>`. `STORED` = you won; `NOT_STORED` = another reader holds it
   (or the value arrived): re-read; if it is a lease, load from the origin, serve, do NOT fill.
@@ -66,7 +66,7 @@ wins the refill with `W`). A fill carrying a token from before the `md` is refus
 | `cache-patterns/patterns/contracts/aside.md` | the guarded fill above | the stale-set race is closed while the lease item exists | a lost delete; a lease or value evicted; a lease TTL shorter than the load (the fill is refused, the loaded value is served) |
 | `cache-patterns/patterns/contracts/write_through.md` | absent entry: `add k <ver>\|<value> <ttl_s>`; present: `gets k`, compare versions in the client, `cas` with the token; `NOT_STORED` or `EXISTS` = re-read and compare again; a tombstone is `<ver>\|` stored the same way | an older version never replaces a newer one while the entry or tombstone exists (proven: two writers, stale token refused) | `delete`, expiry and eviction forget the version: an older fill can win for up to the TTL (proven) |
 | `cache-patterns/patterns/contracts/stampede.md` | use the item's own lease (the guarded fill): there is no atomic check of a lock key against a value key, so a separate `lock:k` plus `set k` is a check-then-set with a narrow window | single-flight per item through `add` | a late setter whose lease was voided by nothing but expiry: the TTL |
-| `cache-patterns/patterns/contracts/negative.md` | the marker is `V:` with a distinct tag (for example `N:`) under its own short `neg_ttl_s`, filled under the same lease as aside; create: `delete k` | a marker computed before a create is refused | a row created behind the cache's back: `neg_ttl_s` |
+| `cache-patterns/patterns/contracts/negative.md` | the marker is the item `N:` (not `V:`) stored with its own short `neg_ttl_s`, filled with the same lease-then-`cas` sequence as aside; create: `delete k` | a marker computed before a create is refused (proven for the fill sequence with `V:` payloads; a marker-specific case is NOT in the lane) | a row created behind the cache's back: `neg_ttl_s` |
 | `cache-patterns/patterns/contracts/two_tier.md` | L2 exactly as aside; L1 in process; the invalidation bus is NOT memcached (it has no pub/sub) | a refused L2 fill fills neither tier | a lost or delayed bus message: `l1_ttl_ms`, never past the L2 entry |
 | `cache-patterns/patterns/contracts/guards.md` | replicas `k#0 .. k#N-1`, each its own item with its own lease; a write is N `delete` commands (NOT atomic); value cap checked in the client | each replica fill is guarded | a delete that reached some replicas only: stale for up to `ttl_ms` on the others |
 | `cache-patterns/patterns/contracts/swr.md` | meta: `md k I T<s>` marks stale and keeps the item; `mg k v c t` returns `X` (stale) with `W` to ONE refresher; or an envelope with `stored_at` and a longer retention `T` | one refresher per stale item | the served age is bounded by the contract |

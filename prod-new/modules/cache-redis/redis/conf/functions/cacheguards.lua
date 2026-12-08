@@ -4,7 +4,8 @@
 -- names below (ACL `+fcall|<name>`), never load, list, delete or replace a library, never EVAL.
 -- Every redis.call here is checked against the CALLER's ACL, so the functions cannot reach a key
 -- or a command the caller could not use directly. Every key is passed in KEYS (declared), none is
--- built from ARGV. No loops, no unbounded work: the cost of a call is a handful of commands.
+-- built from ARGV. Name the keys of one entry with ONE hash tag ({id}: value `app:v1:user:{42}`, lease
+-- `app:v1:user:lease:{42}`) so they share a slot on a cluster. No loops, no unbounded work: the cost of a call is a handful of commands.
 
 -- Canonical non-negative decimal: digits only, no leading zero (except "0" itself), at most 40 digits.
 -- Versions compare by length, then byte-wise: exact for any size (a double loses precision past 2^53).

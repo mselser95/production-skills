@@ -111,6 +111,17 @@ within seconds; until then a guarded fill errors and the client fills nothing, w
 - The `loader` user is the one account that can load ARBITRARY libraries (FUNCTION LOAD accepts any code). Its password is held only by the `functions` sidecar
   (a compose secret mounted in that one container) and by the operator who generates the secrets; it has no key access, no data command and no channels, and the
   `app` role cannot authenticate as it or use its commands (proven live: app FUNCTION LOAD is NOPERM). Treat it like `admin` when rotating.
+- What the guards are not: they stop races between honest clients. Commands inside a function run under the caller's ACL, so the `app` role holds SET/HSET/DEL
+  itself and a plain `SET app:x` skips the guard; the store does not enforce use of the functions.
+- Loader risks: whoever holds the `loader` password can `FUNCTION LOAD REPLACE` the library and so change what the app's two allowed calls do, and can stall the
+  server with a function that never returns (the app role cannot). `FUNCTION LOAD REPLACE` cannot be denied by an ACL while `FUNCTION LOAD` is allowed. An
+  administrator must never `FCALL` a library function by hand: it would run with admin rights.
+- ACL selectors: a selector `( ... )` on a user is a second permission set; proven live that `(~app:* +eval)` on the app user lets EVAL run, so the check refuses any
+  token that starts with `(` or ends with `)` on a non-admin user (rule `ACL-SELECTOR`).
+- The `+fcall|<name>` form is a first-argument rule; it is reported as a deprecated ACL form (not verified here against the server's own documentation). If a
+  future server dropped it, the ACL file would be rejected at load, which is a loud start-up failure rather than a silent grant (an invalid ACL file refusing to
+  load is the behaviour this module relies on for permission errors; an unknown-rule rejection was NOT tested). No selector-free way to name the allowed
+  function is known today; re-evaluate on the next major version and keep the pinned version until then.
 - Threat model of the `FUNC-*` checks: they are regex-based and guard against HONEST DRIFT (someone adds a command, drops a TTL, renames a function); they do not
   defend against a deliberately obfuscated library. Review a change to `cacheguards.lua` as a change to the trusted base.
 - Taking a lease needs no function: `SET lease token NX PX ttl` (the contract's SET-if-absent).
@@ -127,12 +138,12 @@ start. The durable overlay switches to `noeviction` and AOF; mixing durable data
 
 ## Not done
 
-- No Redis Cluster / replication profile: the guard functions take every key from `KEYS`, so on a cluster the value, lease and tombstone keys of one entry must share a hash tag; nothing here is proven on a cluster.
+- No Redis Cluster / replication profile: the guard functions take every key from `KEYS`, and `CLIENT.md` names keys with a `{<id>}` hash tag so a value, its lease and its lock share one slot (`app:v1:user:{42}`, `app:v1:user:lease:{42}`); cluster mode itself has NOT been run.
 - Not proven: the functions on any engine or version other than the pinned Valkey 9.2.1; on a managed service that forbids FUNCTION, use option (a) and prove it there.
 - A restart empties the function library: the `functions` sidecar restores it (live-proven within a bounded wait), but there is no alert on "library missing" yet (the exporter metric for it was not verified); a guarded fill during that window errors and fills nothing.
 - No atomic multi-key delete across hash slots, no client library: `CLIENT.md` gives the commands and the rules, the service writes the thin port.
 - The `functions` service holds the `loader` password; rotating it is the same operator step as the other passwords and is not automated.
-- Persistence is off in the cache profile; with the durable overlay the library is persisted with the data and the loop only reloads when absent (not proven live).
+- Persistence is off in the cache profile; with the durable overlay the library is persisted with the data; the loop does `FUNCTION LOAD REPLACE` on its first pass after the sidecar starts (so a new release of the file takes effect) and reloads later only when the library is absent (not proven live).
 - Host kernel settings, managed-service parameter groups and certificate rotation against a real CA are not provable here.
 
 ## Gates

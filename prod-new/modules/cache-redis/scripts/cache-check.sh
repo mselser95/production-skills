@@ -116,6 +116,7 @@ grep -E '^user ' "$A" | grep -qE '(^| )(nopass|>)' && fail ACL-NOPASS 'ACL users
 # no scripting, and no key-enumeration command for a service user
 while read -r _ uname urest; do
   case "$uname" in default|admin) continue;; esac
+  for t in $urest; do case "$t" in '('*|*')') fail ACL-SELECTOR "user $uname carries the selector token '$t': a selector is a second permission set this module neither uses nor checks (it would bypass every rule below)";; esac; done
   if [ "$uname" = loader ]; then   # the function loader: exactly these tokens, no key, no category, no data command
     for t in $urest; do case "$t" in on|'#'*|resetkeys|resetchannels|-@all|+function\|load|+function\|list|+ping) ;; *) fail ACL-LOADER "user loader carries '$t': it may only FUNCTION LOAD / LIST (and PING)";; esac; done
     case " $urest " in *" resetkeys "*) ;; *) fail ACL-LOADER 'user loader must carry resetkeys (no key access)';; esac
@@ -168,11 +169,11 @@ done
 while IFS= read -r rf; do
   case " $FUNCS " in *" $rf "*) ;; *) fail FUNC-MISSING "cacheguards.lua registers $rf, which the ACL and the check do not know";; esac
 done < <(printf '%s\n' "$lact" | grep -oE "redis\.register_function\('[a-z_]+'" | sed "s/.*('//; s/'//")
-for c in $(printf '%s\n' "$lact" | grep -oE 'redis\.p?call\([^,)]*' | sed -E 's/^redis\.p?call\(//; s/[[:space:]]//g'); do
+for c in $(printf '%s\n' "$lact" | grep -oE 'redis\.p?call[[:space:]]*[(]?[^,)]*' | sed -E 's/^redis\.p?call[[:space:]]*[(]?//; s/[[:space:]]//g; s/"/'"'"'/g'); do
   case "$c" in "'GET'"|"'SET'"|"'DEL'"|"'HGET'"|"'HSET'"|"'PEXPIRE'") ;; *) fail FUNC-CMD "cacheguards.lua runs $c: only GET SET DEL HGET HSET PEXPIRE with a literal name are allowed";; esac
 done
-printf '%s\n' "$lact" | grep -E "redis\.p?call\('SET'" | grep -qvE "'PX'" && fail FUNC-TTL 'a SET in cacheguards.lua carries no PX: every filled key needs a TTL'
-printf '%s\n' "$lact" | grep -qE "redis\.call\('PEXPIRE'" || fail FUNC-TTL 'put_if_newer never sets a TTL (PEXPIRE)'
+printf '%s\n' "$lact" | grep -E "redis\.p?call[[:space:]]*[(]?[[:space:]]*['\"]SET['\"]" | grep -qvE "['\"]PX['\"]" && fail FUNC-TTL 'a SET in cacheguards.lua carries no PX: every filled key needs a TTL'
+printf '%s\n' "$lact" | grep -qE "redis\.call[[:space:]]*[(]?[[:space:]]*['\"]PEXPIRE['\"]" || fail FUNC-TTL 'put_if_newer never sets a TTL (PEXPIRE)'
 printf '%s\n' "$lact" | grep -qE 'loadstring|dofile|setfenv|getfenv|require|os\.|io\.' && fail FUNC-CMD 'cacheguards.lua uses a dynamic-code or system facility'
 
 fi
