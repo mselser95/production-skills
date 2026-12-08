@@ -343,13 +343,50 @@ case_ wire-drill-only-in-heredoc $LV "@sub:${DRL}=>  cat <<EOT >/dev/null${NL}${
 one_() { # one_ <name> <file> <append text | @bytes> <expected text> [many]: exactly one RED line (or, with `many`, the rules that read the file may follow), it names the file, no traceback
   local name=$1 file=$2 op=$3 want=$4 many=${5:-} d o n ln
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
-  if [ "$op" = @bytes ]; then printf '\xff\xfe\n' > "$d/$file"; else printf '%s\n' "$op" >> "$d/$file"; fi
+  case $op in
+    @bytes) printf '\xff\xfe\n' > "$d/$file";;
+    @rm) rm -f "$d/$file";;
+    @unread) chmod 000 "$d/$file"; if [ -r "$d/$file" ]; then echo "note  $name: skipped (this user reads a mode-000 file)"; return; fi;;
+    @sub:*) c=$(<"$d/$file"); o=${op#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$file"
+      if cmp -s "$d/$file" "$tmp/ctl/$file"; then no "$name: mutation changed nothing"; return; fi;;
+    *) printf '%s\n' "$op" >> "$d/$file";;
+  esac
   o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); n=0; while IFS= read -r ln; do [[ $ln == RED* ]] && n=$((n+1)); done <<< "$o"
   if { [ "$n" = 1 ] || [ -n "$many" ]; } && [[ $o == *"$want"* ]] && [[ $o != *Traceback* ]]; then ok "$name: names the file, no traceback"; else no "$name: $n RED, wanted one with '$want': $(echo "$o" | head -n 3 | tr '\n' '|')"; fi
 }
 one_ probe-syntax-error  $PR 'def (:' 'scripts/amqp_probe.py does not parse'
 one_ probe-not-utf8      $PR @bytes 'scripts/amqp_probe.py is not UTF-8 text'
 one_ readme-not-utf8     $RD @bytes 'rabbitmq/README.md is not UTF-8 text' many
+# an unterminated heredoc is ONE finding naming its delimiter and its opening line, at the end of the file and early in it, and the findings that
+# depend on the lost text are not emitted
+LVN=$(wc -l < "$tmp/ctl/$LV"); INVN=$(awk '/^inv\(\) \{/{print NR; exit}' "$tmp/ctl/$LV")
+one_ heredoc-unterminated-end   $LV 'cat <<EOT' "unterminated heredoc EOT opened at line $((LVN+1))"
+one_ heredoc-unterminated-early $LV "@sub:inv() {=>inv() {${NL}  cat <<EOT >/dev/null" "unterminated heredoc EOT opened at line $((INVN+1))"
+# an opener on a line that already holds `$((` is still an opener once the arithmetic closed; a pure shift is not one
+green_ ctl-heredoc-after-arith  $LV "@sub:inv() {=>inv() {${NL}  x=\$((1<<2)); cat <<EOT >/dev/null${NL}it's }${NL}EOT"
+green_ ctl-heredoc-after-arith2 $LV "@sub:inv() {=>inv() {${NL}  : \$(( 1 << 2 )) && cat <<-EOT >/dev/null${NL}${TAB}it's }${NL}${TAB}EOT"
+green_ ctl-arith-shift-only     $LV "@sub:inv() {=>inv() {${NL}  x=\$((1<<2)); : 'a'"
+# a SyntaxWarning of the probe (an invalid escape becomes an error in a later Python) is one finding with its line
+PRN=$(wc -l < "$tmp/ctl/$PR")
+one_ probe-invalid-escape $PR 'X = "\d"' "scripts/amqp_probe.py:$((PRN+1)): "
+green_ ctl-probe-raw-string $PR '@append:X = r"\d"'
+# inv(): judged by what it DOES (a failed read, a failed read with output, an empty read), not by how it is spelled
+IQ='  q=$(rc list_queues -p app name 2>/dev/null) || return 1'; IE='  e=$(rc list_exchanges -p app name 2>/dev/null) || return 1'; IN='  [ -n "$q" ] && [ -n "$e" ] || return 1'
+green_ ctl-inv-if-not-queue  $LV "@sub:$IQ=>  if ! q=\$(rc list_queues -p app name 2>/dev/null); then return 1; fi"
+green_ ctl-inv-if-not-exch   $LV "@sub:$IE=>  if ! e=\$(rc list_exchanges -p app name 2>/dev/null); then return 3; fi"
+green_ ctl-inv-brace-nonempty $LV "@sub:$IN=>  { [ -n \"\$q\" ] && [ -n \"\$e\" ]; } || return 1"
+green_ ctl-inv-dbracket-nonempty $LV "@sub:$IN=>  [[ -n \$q && -n \$e ]] || return 1"
+case_ wire-inv-if-not-swallowed $LV "@sub:$IQ=>  if ! q=\$(rc list_queues -p app name 2>/dev/null); then :; fi" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the queue listing'
+case_ wire-inv-dbracket-unchecked $LV "@sub:$IN=>  [[ -n \$q && -n \$e ]]" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the non-empty test'
+case_ wire-inv-only-queue-tested $LV "@sub:$IN=>  [ -n \"\$q\" ] || return 1" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the non-empty test'
+# a missing or unreadable file is ONE finding naming it; the rules that read it are not run
+one_ gone-probe  $PR @rm 'missing script scripts/amqp_probe.py'
+one_ gone-live   $LV @rm 'missing script scripts/rabbitmq-live.sh'
+one_ gone-readme $RD @rm 'missing file rabbitmq/README.md'
+one_ unread-probe  $PR @unread 'scripts/amqp_probe.py cannot be read'
+one_ unread-live   $LV @unread 'scripts/rabbitmq-live.sh cannot be read'
+one_ unread-readme $RD @unread 'rabbitmq/README.md cannot be read'
+one_ live-not-utf8 $LV @bytes 'scripts/rabbitmq-live.sh is not UTF-8 text'
 # alert-rule cases in BLOCK style read like the one-line flow ones (and like the other modules' alert_cases)
 bi() { printf '      - eval_time: 4m\n        alertname: RabbitDown\n%s' "$1"; }
 U='RabbitDown: 1 promtool case(s) with no exp_alerts value'
