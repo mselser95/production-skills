@@ -157,11 +157,23 @@ done <"$allow"
 # ---- scope: real files only (find -type f never matches a symlink) ----
 cd "$root" || die2 "cannot enter $root"
 files="$work/files"
-{
-  find . -path './prod-new/modules' -prune -o -path './prod-*' -type f -name '*.md' -print 2>/dev/null
-  find agents -maxdepth 1 -name '*.md' -type f 2>/dev/null | sed 's|^|./|'
-  find _shared -name '*.md' -type f 2>/dev/null | sed 's|^|./|'
-} | sed 's|^\./||' | grep -v '^_shared/hosts\.md$' | sort -u >"$files"
+# The list is built TWICE, each find into its own file with its exit status CHECKED, and the two lists must be identical: a lister that died
+# half way (SIGPIPE under load, a signal) used to leave a shorter list that was scanned and reported ok. No pipeline's early exit feeds it.
+build_list() { # $1 = output file
+  local t="$1.parts"
+  find . -path './prod-new/modules' -prune -o -path './prod-*' -type f -name '*.md' -print >"$t.a" 2>/dev/null || return 1
+  find agents -maxdepth 1 -name '*.md' -type f >"$t.b" 2>/dev/null || [[ ! -d agents ]] || return 1
+  find _shared -name '*.md' -type f >"$t.c" 2>/dev/null || [[ ! -d _shared ]] || return 1
+  { cat "$t.a"; sed 's|^|./|' "$t.b"; sed 's|^|./|' "$t.c"; } >"$t.d" || return 1
+  sed 's|^\./||' "$t.d" >"$t.e" || return 1
+  grep -v '^_shared/hosts\.md$' "$t.e" >"$t.f" || [[ $? -eq 1 ]] || return 1   # 1 = nothing left, judged below
+  sort -u "$t.f" >"$1" || return 1
+}
+build_list "$files" || die2 "the file lister failed (a find or a filter exited non-zero): nothing was checked"
+build_list "$files.again" || die2 "the file lister failed on its second pass: nothing was checked"
+cmp -s "$files" "$files.again" || die2 "the file list is not stable between two passes (a truncated listing?): nothing was checked"
+# a floor from the tree itself: every agents/*.md the shell can see must be in the list
+agents_floor=0; for f in agents/*.md; do [[ -f "$f" ]] && agents_floor=$((agents_floor + 1)); done
 if [[ -n "$only" ]]; then
   while IFS= read -r f; do
     # shellcheck disable=SC2254 # --only and allowlist globs are meant to glob
@@ -171,6 +183,7 @@ if [[ -n "$only" ]]; then
 fi
 nfiles=$(wc -l <"$files"); nfiles=$((nfiles + 0))
 [[ $nfiles -gt 0 ]] || die2 "no core text files under $root: nothing was checked"
+[[ -n "$only" || $nfiles -ge $agents_floor ]] || die2 "only $nfiles core text file(s) listed but agents/ alone holds $agents_floor: the listing is truncated"
 
 applies="$work/applies"; : >"$applies"
 while IFS="$TAB" read -r idx kind glob ere; do
