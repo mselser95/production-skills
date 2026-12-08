@@ -295,3 +295,128 @@ TEST(a_silent_or_half_sent_connection_stalls_neither_accepting_nor_the_next_prob
   close(idle);
   close(half);
 }
+
+namespace {
+
+std::string probe_request(const std::string& path) {
+  return "GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n";
+}
+
+long long ms_since(std::chrono::steady_clock::time_point t) {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t).count();
+}
+
+}  // namespace
+
+TEST(connections_that_send_a_probe_prefix_and_stall_do_not_starve_a_real_probe) {
+  App app(3000ms);
+  std::vector<int> stallers;
+  for (int i = 0; i < 24; ++i) {
+    const int fd = connect_to(app.port());
+    const std::string prefix = "GET /healthz";
+    send(fd, prefix.data(), prefix.size(), MSG_NOSIGNAL);
+    stallers.push_back(fd);
+  }
+  long long worst = 0;
+  int answered = 0;
+  const auto end =
+      std::chrono::steady_clock::now() + 2500ms;  // longer than one probe deadline and than the triage wait
+  while (std::chrono::steady_clock::now() < end) {
+    const auto t = std::chrono::steady_clock::now();
+    if (has(roundtrip(app.port(), probe_request("/healthz")), "200 OK")) {
+      ++answered;
+    }
+    worst = std::max(worst, ms_since(t));
+    std::this_thread::sleep_for(100ms);
+  }
+  CHECK_MSG(answered >= 20, "answered " + std::to_string(answered) + " of about 25 probes");
+  CHECK_MSG(worst < 300, "worst probe latency " + std::to_string(worst) + " ms");
+  for (const int fd : stallers) {
+    close(fd);
+  }
+}
+
+TEST(a_flood_of_complete_probes_does_not_stop_real_probes_or_ordinary_traffic) {
+  App app(3000ms);
+  CHECK(app.ledger.recover({}).has_value());
+  std::atomic<bool> stop{false};
+  std::atomic<long> flooded{0};
+  std::vector<std::thread> flooders;
+  for (int t = 0; t < 3; ++t) {
+    flooders.emplace_back([&] {
+      const std::string req = probe_request("/healthz");
+      while (!stop.load()) {
+        const int fd = connect_to(app.port());
+        if (fd >= 0) {
+          send(fd, req.data(), req.size(), MSG_NOSIGNAL);
+          close(fd);  // never reads the answer
+          ++flooded;
+        }
+      }
+    });
+  }
+  long long worst = 0;
+  int ok = 0;
+  int answered = 0;
+  int ordinary_ok = 0;
+  for (int i = 0; i < 30; ++i) {
+    const auto t = std::chrono::steady_clock::now();
+    const std::string r = roundtrip(app.port(), probe_request("/readyz"));
+    worst = std::max(worst, ms_since(t));
+    answered += has(r, "HTTP/1.1 ") ? 1 : 0;
+    ok += has(r, "200 OK") ? 1 : 0;
+    ordinary_ok += has(post(app.port(), "/deposit?id=f" + std::to_string(i) + "&amount=1"), "applied") ? 1 : 0;
+    std::this_thread::sleep_for(40ms);
+  }
+  stop = true;
+  for (auto& th : flooders) {
+    th.join();
+  }
+  std::printf("flood: %ld fake probes, 30 real probes, worst latency %lld ms, %d ok, %d ordinary ok\n", flooded.load(),
+              worst, ok, ordinary_ok);
+  CHECK_MSG(answered == 30, "answered " + std::to_string(answered) + " of 30");
+  CHECK_MSG(ok >= 27, "200 OK " + std::to_string(ok) + " of 30");
+  CHECK_MSG(worst < 3000, "worst probe latency " + std::to_string(worst) + " ms");
+  CHECK_MSG(
+      ordinary_ok >= 15,  // valid probes are real load: they may crowd the ordinary queue, but traffic keeps flowing
+      "ordinary requests answered " + std::to_string(ordinary_ok) + " of 30");
+}
+
+TEST(a_probe_that_arrives_in_two_segments_is_answered) {
+  App app(3000ms);
+  const int fd = connect_to(app.port());
+  const std::string first = "GET /healthz HT";
+  send(fd, first.data(), first.size(), MSG_NOSIGNAL);
+  std::this_thread::sleep_for(60ms);  // inside the triage wait
+  const std::string rest = "TP/1.1\r\nHost: x\r\n\r\n";
+  send(fd, rest.data(), rest.size(), MSG_NOSIGNAL);
+  std::string got;
+  std::array<char, 512> buf{};
+  for (;;) {
+    const ssize_t n = recv(fd, buf.data(), buf.size(), 0);
+    if (n <= 0) {
+      break;
+    }
+    got.append(buf.data(), static_cast<std::size_t>(n));
+  }
+  close(fd);
+  CHECK(has(got, "200 OK"));
+}
+
+TEST(only_an_exact_complete_probe_is_served_by_the_probe_lane) {
+  App app(3000ms);
+  CHECK(app.ledger.recover({}).has_value());
+  CHECK_EQ(app.server->probe_lane_served(), std::uint64_t{0});
+  CHECK(has(roundtrip(app.port(), probe_request("/healthzXYZ")), "404"));
+  CHECK(has(roundtrip(app.port(), probe_request("/healthz/../balance")), "404"));
+  CHECK(has(roundtrip(app.port(), "POST /healthz HTTP/1.1\r\nContent-Length: 0\r\n\r\n"), "405"));
+  CHECK(has(roundtrip(app.port(), "GET /healthz?x=1 HTTP/1.1\r\n\r\n"), "200 OK"));
+  CHECK(has(roundtrip(app.port(), "GET /healthz HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd"), "200 OK"));
+  CHECK(has(roundtrip(app.port(), "GET /healthz HTTP/1.1\r\nX: " + std::string(9000, 'a') + "\r\n\r\n"), "431"));
+  CHECK(has(roundtrip(app.port(), "GET /healthz HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"), "501"));
+  CHECK_EQ(app.server->probe_lane_served(),
+           std::uint64_t{0});  // every shape above went through the ordinary lane and its limits
+  CHECK(has(roundtrip(app.port(), probe_request("/healthz")), "200 OK"));
+  CHECK(has(roundtrip(app.port(), probe_request("/readyz")), "200 OK"));
+  CHECK_EQ(app.server->probe_lane_served(), std::uint64_t{2});
+}

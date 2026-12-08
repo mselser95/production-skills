@@ -42,6 +42,8 @@ class Router {
         lifecycle_(lifecycle) {}
 
   [[nodiscard]] Response handle(const Request& request);
+  /// The surface of the optional probe-only listener: GET /healthz and GET /readyz, everything else 404.
+  [[nodiscard]] Response handle_probe_only(const Request& request);
 
  private:
   [[nodiscard]] Response dispatch(const Request& request);

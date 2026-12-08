@@ -61,6 +61,13 @@ Response Router::handle(const Request& request) {
   return response;
 }
 
+Response Router::handle_probe_only(const Request& request) {
+  if (request.path != "/healthz" && request.path != "/readyz") {
+    return text(404, "not found\n");
+  }
+  return handle(request);
+}
+
 Response Router::dispatch(const Request& request) {
   const std::string& path = request.path;
   const bool get = request.method == "GET";

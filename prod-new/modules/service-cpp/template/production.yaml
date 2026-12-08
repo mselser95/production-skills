@@ -61,6 +61,10 @@ implemented:
   accept_backoff: test_server.cpp::accept_failures_back_off_are_counted_and_the_listener_recovers
   probes_not_queued: test_server.cpp::probes_answer_while_every_worker_and_the_queue_are_held_by_slow_clients
   probe_lane_slow_clients: test_server.cpp::a_silent_or_half_sent_connection_stalls_neither_accepting_nor_the_next_probe
+  probe_prefix_stall_resistant: test_server.cpp::connections_that_send_a_probe_prefix_and_stall_do_not_starve_a_real_probe
+  probe_flood_resistant: test_server.cpp::a_flood_of_complete_probes_does_not_stop_real_probes_or_ordinary_traffic
+  probe_lane_exactness: test_server.cpp::only_an_exact_complete_probe_is_served_by_the_probe_lane
+  probe_only_listener: test_router.cpp::the_probe_only_surface_serves_the_two_probes_and_nothing_else
 
 driven:
   composition_root: src/shell/main.cpp#main

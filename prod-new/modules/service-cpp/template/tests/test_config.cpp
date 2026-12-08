@@ -54,3 +54,14 @@ TEST(the_drain_is_shorter_than_the_shutdown) {
   CHECK(!config_from({{"SVC_DRAIN_MILLIS", "5000"}, {"SVC_SHUTDOWN_MILLIS", "5000"}}).has_value());
   CHECK(config_from({{"SVC_DRAIN_MILLIS", "4999"}, {"SVC_SHUTDOWN_MILLIS", "5000"}}).has_value());
 }
+
+TEST(the_optional_probe_listener_is_off_by_default_and_validated) {
+  const auto off = config_from({});
+  CHECK(off.has_value() && off->probe_port == 0);
+  const auto on = config_from({{"SVC_PROBE_PORT", "9090"}, {"SVC_PROBE_HOST", "10.0.0.5"}});
+  CHECK(on.has_value() && on->probe_port == 9090 && on->probe_host == "10.0.0.5");
+  CHECK(!config_from({{"SVC_PROBE_PORT", "0"}}).has_value());
+  CHECK(!config_from({{"SVC_PROBE_PORT", "99999"}}).has_value());
+  CHECK(!config_from({{"SVC_PROBE_HOST", "localhost"}}).has_value());
+  CHECK(!config_from({{"SVC_PORT", "9090"}, {"SVC_PROBE_PORT", "9090"}}).has_value());
+}

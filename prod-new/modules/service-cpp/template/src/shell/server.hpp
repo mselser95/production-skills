@@ -29,11 +29,13 @@ struct ServerOptions {
   std::size_t queue_limit{64};
   std::chrono::milliseconds io_timeout{5000};
   /// Probes (`GET /healthz`, `GET /readyz`) are recognised by the first bytes of a connection and served by their own
-  /// small pool and queue, so they never wait behind slow traffic. A client that has sent nothing yet is not held
-  /// against the probe lane: it waits at most `triage_wait` in the triage thread, then joins the ordinary queue.
+  /// small pool and queue, so they never wait behind slow traffic. Only a connection whose COMPLETE head is already
+  /// received (and small) is a probe candidate; the probe workers never read from the client, `probe_deadline` bounds
+  /// only the one non-blocking-in-practice send of the answer. A client that has sent nothing yet is not held against
+  /// the probe lane: it waits at most `triage_wait` in the triage thread, then joins the ordinary queue.
   std::size_t probe_workers{2};
   std::size_t probe_queue_limit{16};
-  std::chrono::milliseconds probe_deadline{1000};
+  std::chrono::milliseconds probe_deadline{250};
   std::chrono::milliseconds triage_wait{200};
   /// Seams. `accept_fn(listen_fd)` replaces accept4 (tests inject descriptor exhaustion); `on_accept_error(errno,
   /// first_of_burst)` is called for every accept failure that makes the loop back off (EMFILE, ENFILE, ENOBUFS,
@@ -59,6 +61,8 @@ class Server {
   ~Server();
 
   [[nodiscard]] std::uint16_t port() const noexcept { return port_; }
+  /// Requests answered by the probe lane (tests tell the lanes apart with it).
+  [[nodiscard]] std::uint64_t probe_lane_served() const noexcept { return probe_served_.load(); }
 
   /// Stops accepting, lets in-flight requests finish for up to `grace`, then cuts the rest. Idempotent.
   void stop(std::chrono::milliseconds grace);
@@ -69,6 +73,7 @@ class Server {
   struct Pending {
     int fd{-1};
     std::chrono::steady_clock::time_point deadline;
+    std::chrono::steady_clock::time_point recheck;
   };
   enum class Lane : unsigned char { Undecided, Probe, Ordinary };
 
@@ -78,13 +83,18 @@ class Server {
   void serve(int fd, std::chrono::milliseconds io_timeout);
   void enqueue_ordinary(int fd);
   void enqueue_probe(int fd);
+  void reject_inline(int fd);
+  bool serve_probe(int fd);
   static Lane classify(int fd);
 
   ServerOptions options_;
   Handler handler_;
   int listen_fd_;
   std::uint16_t port_;
+  int wake_fd_{-1};
+  std::atomic<bool> intake_stopped_{false};
   std::atomic<bool> stopping_{false};
+  std::atomic<std::uint64_t> probe_served_{0};
   std::mutex mutex_;
   std::condition_variable work_;
   std::condition_variable idle_;

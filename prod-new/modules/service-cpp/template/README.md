@@ -43,14 +43,33 @@ GCC leg and the architecture gate all read those files.
   (417); obsolete header folding, a malformed header name or value, a conflicting `Content-Length` (400); lengths and amounts
   parse with `std::from_chars` (overflow is an error, never a wrap); money is `int64` minor units. Read and write deadlines
   on every connection; a bounded accept queue (a full queue is answered 503); a fixed worker pool; SIGPIPE never raised.
-  The probes `GET /healthz` and `GET /readyz` do not share that pool: the acceptor hands every new connection to a triage
-  thread that polls (never blocks on) the connections that have not sent their first bytes, recognises a probe by its first
-  bytes and gives it to two dedicated probe workers with their own 16-slot queue and a 1 s deadline; a connection that
-  stays silent for 200 ms joins the ordinary queue, so a silent client never stalls the acceptor and never occupies a probe
-  worker. Cost: a probe whose request line is split across segments and delayed can hold a probe worker up to 1 s (two
-  workers), and a probe that connects and sends nothing for more than 200 ms queues like traffic. When `accept` fails with
+  The probes `GET /healthz` and `GET /readyz` do not share that pool, and the probe lane cannot be used to starve them. The
+  acceptor hands every new connection to a triage thread that sleeps in `poll()` until a connection arrives, a socket is
+  readable or the earliest deadline passes (no idle wake-ups, no blocking call). A connection is a PROBE CANDIDATE only
+  when its COMPLETE head (through the blank line, at most 1024 bytes) is already in the kernel buffer and starts with `GET
+  /healthz` or `GET /readyz`; the two probe workers then re-parse it with the real parser, serve it only if it is exactly
+  `GET /healthz` or `/readyz` with no query, no body and nothing after the head, and never read from the client. Everything
+  else, including a probe-looking prefix that never completes (it waits at most 200 ms in triage), goes to the ORDINARY
+  lane, where every limit and route rule applies; a candidate the probe workers refuse is handed to the ordinary lane the
+  same way. Queue policy: a full probe queue (16) falls back to the ordinary queue, and a full ordinary queue is answered
+  `503 busy` inline with one non-blocking send; nothing is closed silently. Measured with 3 flooding threads on 2 cores
+  (100,000 to 150,000 complete fake probes in 1.5 s) the worst latency of 30 real probes was 63 to 69 ms, one of the 30 was
+  answered 503 once, and 30 of 30 ordinary requests were applied. No per-source limit: behind a proxy or NAT every client
+  has the same address, so a per-address cap would be either useless or an outage; resource bounds (queue sizes, 256 pending
+  connections, deadlines) are the protection. For a hostile network use the stronger option, which is implemented:
+  `SVC_PROBE_PORT` (and `SVC_PROBE_HOST`, default 127.0.0.1) starts a second listener that serves ONLY `/healthz` and
+  `/readyz` (everything else is 404); bind it to an address the untrusted clients cannot reach and point the orchestrator
+  at it. Off by default.
   EMFILE, ENFILE, ENOBUFS or ENOMEM the acceptor sleeps 100 ms per failure instead of spinning, counts it in
   `svc_accept_errors_total` and logs once per burst.
+- **The toolchain image cannot write your repository.** `gates/in-toolchain.sh` mounts the unit READ-ONLY and only `build/`
+  writable (in a single-unit repo the unit is the repository root, `.git` included). Each writable mount source must be a
+  real directory of the unit: a symlink named `build` (a committed `build -> .` would hand the whole repository to the
+  image, because docker follows a symlink in a mount source) is refused by the wrapper before docker runs and by the module
+  check (`readable` fails any symlink, also under the names the walk otherwise skips). Rewriting sources is the explicit
+  argument `--fix` (only `make fmt` passes it; it adds `src/`, `tests/` and `fuzz/`, never `.git`, `gates/` or a build file);
+  an exported `IN_TOOLCHAIN_FIX` is refused, not obeyed. The wrapper has no `timeout docker run`, no removal by name, no
+  cidfile and no detached run, and the check refuses all four.
 - **Recovery, built to the rules the sibling templates learned** (each has a test and a red control in the selftest):
   a journal entry the core refuses fails recovery naming its index and id, never an amount; replay applies EVERY entry
   whatever the window says; a re-seen id ends at its LAST occurrence in the rebuilt window (live window 1, journal `[a, b, a]`,
@@ -73,16 +92,16 @@ GCC leg and the architecture gate all read those files.
 | `toolchain` | compiler and CMake are the versions in `image.lock` | a lock edited by hand fails | 1 s |
 | `fmt-check` | `clang-format --dry-run -Werror` against `.clang-format` | mis-spaced declaration | 1 s |
 | `compile` | Clang 21, `-std=c++23`, `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Wnull-dereference -Wformat=2 -Woverloaded-virtual -Wdouble-promotion -Wimplicit-fallthrough -Wcast-qual -Wunused -Wundef -Wthread-safety -Wcomma ...` `-Werror`, from clean | unused variable | 19 s |
-| `test` | 73 unit, property and socket tests; the runner's summary line is the verdict (zero tests, a failure or a skip is red) | a flipped expectation; a runner printing `0 run` or `1 skipped` | 1 s |
+| `test` | 79 unit, property and socket tests; the runner's summary line is the verdict (zero tests, a failure or a skip is red) | a flipped expectation; a runner printing `0 run` or `1 skipped` | 1 s |
 | `architecture` | `gates/arch-check.py`: the compiler's own `-H` include tree per core file plus `nm` over the core's objects, with 26 planted-violation fixtures and a clean control | `<chrono>` in the core; a `getenv` call; a writable global | 10 s |
 | `gcc-test` | the same sources and flags with GCC 15.3, `-Werror`, same tests | a `static_cast` to the same type: GCC red, Clang green | 15 s |
-| `tidy` | clang-tidy over `src/` (bugprone, cert, concurrency, cppcoreguidelines, misc, modernize, performance, readability), warnings as errors, `.clang-tidy` lists what is disabled and why | a raw `new` in the shell | 64 s |
-| `tidy-tests` | the same over `tests/` and `fuzz/` (from the compile databases of the dev and fuzz presets) with `tests/.clang-tidy` listing what it relaxes and why (macro-shaped checks, test scaffolding); a separate step so each stays under two minutes | a raw `new` in a test | 50 s |
+| `tidy` | clang-tidy over `src/` (bugprone, cert, concurrency, cppcoreguidelines, misc, modernize, performance, readability), warnings as errors, `.clang-tidy` lists what is disabled and why | a raw `new` in the shell | 78 s |
+| `tidy-tests` | the same over `tests/` and `fuzz/` (from the compile databases of the dev and fuzz presets) with `tests/.clang-tidy` listing what it relaxes and why (macro-shaped checks, test scaffolding); a separate step so each stays under two minutes | a raw `new` in a test | 77 s |
 | `asan` | the whole suite under AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer, halting on the first report | a leak, a heap overread, a signed overflow | 23 s |
 | `tsan` | the whole suite under ThreadSanitizer (8 client threads against a 4-thread pool) | an unsynchronised counter | 20 s |
-| `hardening` | release build with `-D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS -fstack-protector-strong -fstack-clash-protection -fPIE -fno-plt`, `-pie -z relro -z now -z noexecstack` `-ftrivial-auto-var-init=zero` and the branch protection of the CPU, then `readelf` ON THE BINARY: PIE, full RELRO, non-executable stack, `__stack_chk_fail`, a `__*_chk` import, the GNU property note (BTI and PAC on aarch64), and `compile_commands.json` for every unit (fortify, `_GLIBCXX_ASSERTIONS`, stack protector, stack clash, trivial init) | no stack protector; no `-z now`; `-no-pie` | 7 s |
+| `hardening` | release build with `-D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS -fstack-protector-strong -fstack-clash-protection -fPIE`, `-pie -z relro -z now -z noexecstack` `-ftrivial-auto-var-init=zero` and the branch protection of the CPU, then `readelf` ON THE BINARY: PIE, full RELRO, non-executable stack, `__stack_chk_fail`, a `__*_chk` import, the GNU property note (BTI and PAC on aarch64), and `compile_commands.json` for every unit (fortify, `_GLIBCXX_ASSERTIONS`, stack protector, stack clash, trivial init) | no stack protector; no `-z now`; `-no-pie` | 7 s |
 | `fuzz` | libFuzzer on the HTTP parser and the journal decoder (with recovery) from checked-in seed corpora, ASan+UBSan, 10 s each | a planted null write on one input byte | 24 s |
-| `image` | `docker build --network none` of the Dockerfile; its build stage runs `gates/hardening-check.py` on the binary IT ships (same release preset), so the shipped artifact is read, not a look-alike | `-DSVC_HARDEN=OFF` in the Dockerfile fails the build | 14 s |
+| `image` | `docker build --network none` of the Dockerfile; its build stage runs `gates/hardening-check.py` on the binary IT ships (same release preset), so the shipped artifact is read, not a look-alike | `-DSVC_HARDEN=OFF` in the Dockerfile fails the build | 30 s |
 | `sbom` | CycloneDX of the toolchain and runtime images and the (empty) third-party ledger | n/a | 0 s |
 
 Measured on a laptop (Apple Silicon, Docker Desktop, two cores per container, images already pulled): `check-fast` about
@@ -107,16 +126,20 @@ over `pattern`: the shipped binary should turn an uninitialised read into a dete
 bytes); `pattern` is the better bug-finder and belongs in a debug run, not in what ships. Clang CFI is not enabled (it needs LTO and a
 hidden-visibility link).
 
-On aarch64 the branch flags are `-mbranch-protection=standard` (BTI and PAC) AND `-mno-outline-atomics`. The first pass
-shipped `pac-ret` only, because with `standard` the service died with SIGILL on its first command. The diagnosis the
-reviewer asked for was run in the pinned images, offline: `readelf -n` shows BTI and PAC on every startup object of the
-toolchain image (`crt1.o`, `crti.o`, `crtn.o`, `crtbeginS.o`, `crtendS.o`) and on the runtime image's `libc.so.6`,
-`libstdc++.so.6`, `libgcc_s.so.1`, `libm.so.6` and `ld-linux-aarch64.so.1`, and a link with `-z bti-report=error` passed, so
-no linked object was unmarked and the runtime image's libraries are NOT the culprit. A SIGILL handler in a BTI test build put
-the fault at `__aarch64_ldadd8_relax`, called from `Metrics::command`: the outline-atomics helpers that `libgcc.a` links
-statically have no `bti` landing pad, and `-fno-plt` makes the call indirect (`blr` through the GOT), which a BTI binary
-refuses. `-mno-outline-atomics` removes the helpers; with it all 73 tests pass in a BTI+PAC binary and the property note shows
-`BTI, PAC`. On x86_64 the flag is `-fcf-protection=full` (IBT, SHSTK); that path was NOT executed here (the proof ran on
+On aarch64 the branch flag is `-mbranch-protection=standard` (BTI and PAC). The first pass shipped `pac-ret` only, because with
+`standard` the service died with SIGILL on its first command. The diagnosis was run in the pinned images, offline: `readelf
+-n` shows BTI and PAC on every startup object of the toolchain image and on the runtime image's `libc.so.6`,
+`libstdc++.so.6`, `libgcc_s.so.1`, `libm.so.6` and `ld-linux-aarch64.so.1`, and a link with `-z bti-report=error` passes, so
+no linked object was unmarked and the runtime libraries are NOT the culprit. A SIGILL handler in a BTI test build put the
+fault at `__aarch64_ldadd8_relax`, called from `Metrics::command`: the outline-atomics helpers that `libgcc.a` links statically
+have no `bti` landing pad, and `-fno-plt` made the call indirect (`blr` through the GOT), which a BTI binary refuses. Two
+fixes were measured: `-mno-outline-atomics` (all tests pass, but every atomic becomes an LL/SC loop, correct and slower under
+contention, and the runtime loses LSE selection) and dropping `-fno-plt`. The second is taken: with outline atomics ON and
+`-fno-plt` removed the link passes with `-z bti-report=error`, the property note shows `BTI, PAC`, all tests pass and the
+binary runs in the distroless image, and nothing depended on `-fno-plt` (with `-z now`, full RELRO, already proven by the
+gate, every symbol is bound at load, so `-fno-plt` bought nothing; the module check refuses it back). The helper
+symbols stay linked and are called directly.
+On x86_64 the flag is `-fcf-protection=full` (IBT, SHSTK); that path was NOT executed here (the proof ran on
 aarch64), only CI's x86_64 runner exercises it.
 
 ## Trust decision: the community Clang image

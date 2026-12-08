@@ -219,7 +219,7 @@ open(p, "w", encoding="utf-8").write(s)' "$U/$1" "$2"; }
 m_rm_file() { [ -f "$U/$1" ] && rm "${U:?}/$1"; }
 m_rm_tests_tidy() { m_rm_file tests/.clang-tidy; }
 m_h_trivial() { py cmake/hardening.txt 's = s.replace("-ftrivial-auto-var-init=zero\n", "", 1)'; }
-m_h_arm_atomics() { py cmake/hardening-aarch64.txt 's = s.replace("-mno-outline-atomics\n", "", 1)'; }
+m_h_arm_atomics() { printf -- '-mbranch-protection=standard\n-mno-outline-atomics\n' >"$U/cmake/hardening-aarch64.txt"; }
 m_h_bti() { py gates/hardening-check.py 's = s.replace("if \"BTI\" not in notes or \"PAC\" not in notes:", "if \"PAC\" not in notes:", 1)'; }
 m_h_asserts() { py gates/hardening-check.py 's = s.replace("\"-D_GLIBCXX_ASSERTIONS\", ", "", 1)'; }
 m_h_trivial_check() { py gates/hardening-check.py 's = s.replace("\n                     \"-ftrivial-auto-var-init=zero\"):", "):", 1)'; }
@@ -233,8 +233,8 @@ m_i_fix_dirs() { py gates/in-toolchain.sh 's = s.replace("for d in src tests fuz
 m_i_orphan() { py gates/in-toolchain.sh 's = s.replace("exec \"${cmd[@]}\"", "exec timeout 600 \"${cmd[@]}\"\n# docker run --rm\ntimeout 5 docker run --rm x", 1)'; }
 m_i_rm() { py gates/in-toolchain.sh 's = s.replace("exec \"${cmd[@]}\"", "docker rm -f \"${IN_TOOLCHAIN_NAME:-x}\"\nexec \"${cmd[@]}\"", 1)'; }
 m_i_cid() { py gates/in-toolchain.sh 's = s.replace("--cap-drop ALL --security-opt", "--cidfile /tmp/cid --cap-drop ALL --security-opt", 1)'; }
-m_i_fix_test() { py unit.mk 's = s.replace("\t$(CLANG) bash gates/run-tests.sh build/dev/service_tests\n", "\tIN_TOOLCHAIN_FIX=1 $(CLANG) bash gates/run-tests.sh build/dev/service_tests\n", 1)'; }
-m_i_fix_fmt() { py unit.mk 's = s.replace("IN_TOOLCHAIN_FIX=1 $(CLANG) sh -c", "$(CLANG) sh -c", 1)'; }
+m_i_fix_test() { py unit.mk 's = s.replace("\t$(CLANG) bash gates/run-tests.sh build/dev/service_tests\n", "\t$(UNIT_DIR)gates/in-toolchain.sh --fix clang bash gates/run-tests.sh build/dev/service_tests\n", 1)'; }
+m_i_fix_fmt() { py unit.mk 's = s.replace("$(UNIT_DIR)gates/in-toolchain.sh --fix clang sh -c", "$(CLANG) sh -c", 1)'; }
 m_i_image_net() { py unit.mk 's = s.replace("docker build --network none ", "docker build ", 1)'; }
 m_p_enomem() { py src/shell/server.cpp 's = s.replace(" || err == ENOMEM", "", 1)'; }
 m_p_backoff() { py src/shell/server.cpp 's = s.replace("std::this_thread::sleep_for(std::chrono::milliseconds(100));", "(void)0;", 1)'; }
@@ -242,6 +242,19 @@ m_p_readyz() { py src/shell/server.cpp 's = s.replace("std::string_view(\"GET /r
 m_p_probeworkers() { py src/shell/server.cpp 's = s.replace("probe_workers", "probe_workerz")'; }
 m_o_acceptmetric() { py src/shell/metrics.cpp 's = s.replace("# TYPE svc_accept_errors_total counter", "# TYPE svc_accept_errors_total gauge", 1)'; }
 m_o_acceptyaml() { py observability/emitted-metrics.yaml 's = s.replace("- name: svc_accept_errors_total", "- name: svc_accept_errors", 1)'; }
+m_ln_build() { ln -s .. "$U/build"; }
+m_ln_cache() { ln -s .. "$U/.cache"; }
+m_ln_git() { ln -s .. "$U/.git"; }
+m_file_build() { printf 'x\n' >"$U/build"; }
+m_h_noplt() { py cmake/hardening.txt 's = s.replace("-fPIE\n", "-fPIE\n-fno-plt\n", 1)'; }
+m_p_triage_sleep() { py src/shell/server.cpp 's = s.replace("    poll(fds.data(), fds.size(), timeout_ms);", "    poll(fds.data(), fds.size(), timeout_ms);\n    std::this_thread::sleep_for(std::chrono::milliseconds(5));", 1)'; }
+m_p_probe_wait() { py src/shell/server.cpp 's = s.replace("  if (recv(fd, buf.data(), len, MSG_DONTWAIT) != n) {", "  if (!wait_fd(fd, POLLIN, Clock::now() + options_.probe_deadline) || recv(fd, buf.data(), len, MSG_DONTWAIT) != n) {", 1)'; }
+m_p_probe_query() { py src/shell/server.cpp 's = s.replace(" || !complete->request.query.empty()", "", 1)'; }
+m_p_probe_prefix() { py src/shell/server.cpp 's = s.replace("      if (seen.find(\"\\r\\n\\r\\n\") != std::string_view::npos) {", "      if (true) {", 1)'; }
+m_p_probe_deadline() { py src/shell/server.hpp 's = s.replace("probe_deadline{250}", "probe_deadline{1000}", 1)'; }
+m_e_probe_var() { py src/shell/config.cpp 's = s.replace("\"SVC_PROBE_PORT\"", "\"SVC_PROBE_PRT\"")'; }
+m_i_realdir() { py gates/in-toolchain.sh 's = s.replace("real_dir build\n", "", 1)'; }
+m_i_envfix() { py gates/in-toolchain.sh 's = s.replace("[ -z \"${IN_TOOLCHAIN_FIX+x}\" ] || ", "", 1)'; }
 m_rm_sbom() { m_rm_file gates/sbom.py; }
 m_rm_clean_fixture() { m_rm_file tests/archfixtures/clean/bad.cpp; }
 m_img_junk() { printf 'not a pin\n' >>"$U/image.lock"; }
@@ -289,7 +302,7 @@ m_w_permissive() { py gates/gcc-leg.sh 's = s.replace("cxx=(g++ -std=c++23 -O1 -
 m_w_comment() { py cmake/warnings.txt 's = s.replace("-Werror\n", "# -Wno-error is refused, here only text\n-Werror\n", 1)'; }
 m_h_clash() { py cmake/hardening.txt 's = s.replace("-fstack-clash-protection\n", "", 1)'; }
 m_h_now() { py cmake/hardening-link.txt 's = s.replace("-Wl,-z,now\n", "", 1)'; }
-m_h_arm() { printf -- '-mbranch-protection=standard\n' >"$U/cmake/hardening-aarch64.txt"; }
+m_h_arm() { printf -- '-mbranch-protection=pac-ret\n' >"$U/cmake/hardening-aarch64.txt"; }
 m_h_x86() { printf -- '-fcf-protection=none\n' >"$U/cmake/hardening-x86_64.txt"; }
 m_h_apply() { py CMakeLists.txt 's = s.replace("  svc_read_list(hardening-link.txt HARDEN_LINK)\n", "", 1)'; }
 m_h_check() { py gates/hardening-check.py 's = s.replace("fail(\"fortify\"", "fail(\"fortif\"", 1)'; }
@@ -322,7 +335,7 @@ m_i_ro() { py gates/in-toolchain.sh 's = s.replace("--network none --read-only -
 m_i_caps() { py gates/in-toolchain.sh 's = s.replace("--cap-drop ALL --security-opt", "--security-opt", 1)'; }
 m_i_pids() { py gates/in-toolchain.sh 's = s.replace("--cpus 2 --memory 4g --pids-limit 512", "--cpus 2 --memory 4g", 1)'; }
 m_i_user() { py gates/in-toolchain.sh 's = s.replace("--user \"${CPP_USER:-$(id -u):$(id -g)}\"", "--user \"0:0\"", 1)'; }
-m_i_bare() { py unit.mk 's = s.replace("$(CLANG) sh -c '"'"'find src tests fuzz -name \"*.cpp\" -o -name \"*.hpp\" | sort | xargs clang-format -i'"'"'", "clang-format -i src/core/event.cpp", 1)'; }
+m_i_bare() { py unit.mk 's = s.replace("$(UNIT_DIR)gates/in-toolchain.sh --fix clang sh -c", "clang-format -i src/core/event.cpp; true", 1)'; }
 m_j_regex() { py gates/run-tests.sh 's = s.replace("^tests: [1-9][0-9]* run, 0 failed, 0 skipped$", "^tests: [0-9]* run, 0 failed, 0 skipped$", 1)'; }
 m_j_main() { py tests/main.cpp 's = s.replace("(run > 0 && failed == 0 && registry.skipped == 0)", "(failed == 0 && registry.skipped == 0)", 1)'; }
 m_j_asan() { py unit.mk 's = s.replace("bash gates/run-tests.sh build/asan-ubsan/service_tests", "build/asan-ubsan/service_tests", 1)'; }
@@ -410,7 +423,7 @@ m_x_seed() { py tests/test_journal.cpp 's = s.replace("std::mt19937_64 rng(testi
 m_x_envseed() { py tests/main.cpp 's = s.replace("\"TEST_SEED\"", "\"TEST_SEEDX\"", 1)'; }
 m_x_if0() { printf '\n#if 0\nTEST(planted_dead) {\n}\n#endif\n' >>"$U/tests/test_core.cpp"; }
 m_x_words() { printf '\n// exit(1) and SKIP_TEST() would be refused; here they are only words\nTEST(planted_words) {\n  const char* s = "exit(1) SKIP_TEST() random_device";\n  CHECK(s != nullptr);\n}\n' >>"$U/tests/test_core.cpp"; }
-m_x_few() { py tests/test_http_parser.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_seen_window.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_journal.cpp 's = "#include \"harness.hpp\"\n"'; }
+m_x_few() { py tests/test_http_parser.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_seen_window.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_journal.cpp 's = "#include \"harness.hpp\"\n"' && py tests/test_config.cpp 's = "#include \"harness.hpp\"\n"'; }
 m_f_job() { py .github/workflows/cpp-unit.yml 's = s + "\n  extra:\n    name: another job\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"'; }
 m_f_sched() { py .github/workflows/cpp-unit.yml 's = s.replace("  workflow_call:\n", "  schedule:\n    - cron: \"0 0 * * *\"\n  workflow_call:\n", 1)'; }
 m_f_pathdiff() { py .github/workflows/cpp-unit.yml 'i = s.rindex("      - \"fuzz/**\"\n"); s = s[:i] + s[i + len("      - \"fuzz/**\"\n"):]'; }
@@ -443,7 +456,7 @@ m_d_dl() { printf 'file(DOWNLOAD https://example.invalid/x /tmp/x)\n' >>"$U/CMak
 # files
 mutfn files "missing tests/.clang-tidy" "missing tests/.clang-tidy" m_rm_tests_tidy
 mutfn hardening "no trivial auto var init" "hardening.txt lacks -ftrivial-auto-var-init=zero" m_h_trivial
-mutfn hardening "aarch64 without -mno-outline-atomics" "is not exactly -mbranch-protection=standard" m_h_arm_atomics
+mutfn hardening "aarch64 with the atomics workaround back" "is not exactly -mbranch-protection=standard" m_h_arm_atomics
 mutfn hardening "the gate stops requiring BTI" "does not read .BTI. not in notes" m_h_bti
 mutfn hardening "the gate stops reading _GLIBCXX_ASSERTIONS per unit" "does not read .-D_GLIBCXX_ASSERTIONS" m_h_asserts
 mutfn hardening "the gate stops reading the trivial-init flag per unit" "does not read .-ftrivial-auto-var-init=zero" m_h_trivial_check
@@ -457,7 +470,7 @@ mutfn isolation "the fix mode mounts more than the sources" "mounts something ot
 mutfn isolation "timeout docker run" "orphan-prone pattern" m_i_orphan
 mutfn isolation "removal by name" "orphan-prone pattern" m_i_rm
 mutfn isolation "a cidfile" "orphan-prone pattern" m_i_cid
-mutfn isolation "a gate in the fix mode" "target test uses IN_TOOLCHAIN_FIX" m_i_fix_test
+mutfn isolation "a gate in the fix mode" "target test uses --fix" m_i_fix_test
 mutfn isolation "fmt outside the explicit fix mode" "fmt target does not run in the explicit fix mode" m_i_fix_fmt
 mutfn isolation "an image build with a network" "image build does not run with --network none" m_i_image_net
 mutfn endpoints "ENOMEM is not a back-off error" "lacks ENOMEM" m_p_enomem
@@ -466,6 +479,19 @@ mutfn endpoints "readyz is not a probe" "lacks std::string_view" m_p_readyz
 mutfn endpoints "no probe workers" "lacks probe_workers" m_p_probeworkers
 mutfn observability "the accept metric loses its TYPE" "does not expose # TYPE svc_accept_errors_total counter" m_o_acceptmetric
 mutfn observability "the accept metric is not declared as emitted" "svc_accept_errors is declared but" m_o_acceptyaml
+mutfn readable "a symlink named build" "build is a symlink" m_ln_build
+mutfn readable "a symlink named .cache" "\.cache is a symlink" m_ln_cache
+mutfn readable "a symlink named .git" "\.git is a symlink" m_ln_git
+mutfn closed-world "a regular file named build" "build is not a known file" m_file_build
+mutfn hardening "-fno-plt back" "has -fno-plt" m_h_noplt
+mutfn endpoints "the triage thread sleeps" "triage thread has a blocking or polling-loop call" m_p_triage_sleep
+mutfn endpoints "the probe lane waits on the client" "serve_probe must never wait on the client" m_p_probe_wait
+mutfn endpoints "the probe lane accepts a query" "serve_probe must never wait on the client" m_p_probe_query
+mutfn endpoints "a probe is a mere prefix" "classify must call a connection a probe only when its complete head" m_p_probe_prefix
+mutfn endpoints "a long probe deadline" "probe deadline is missing or above 250 ms" m_p_probe_deadline
+mutfn env-one-place "the probe port no longer read" "does not read SVC_PROBE_PORT" m_e_probe_var
+mutfn isolation "build/ is not checked to be real" "lacks real_dir build" m_i_realdir
+mutfn isolation "the fix mode read from the environment" "lacks \[ -z" m_i_envfix
 mutfn files "missing gates/sbom.py" "missing gates/sbom.py" m_rm_sbom
 mutfn files "missing the clean fixture" "missing tests/archfixtures/clean/bad.cpp" m_rm_clean_fixture
 mut files "image.lock repeats a key" "image.lock repeats CLANG_VERSION" image.lock $'CLANG_VERSION=21.1.8\n' $'CLANG_VERSION=21.1.8\nCLANG_VERSION=21.1.8\n'
@@ -706,6 +732,35 @@ mutfn gate-copy "a gate not executable" "gates/arch-check.py is not executable" 
 mutfn service-name "a bad service name" "not the <SERVICE> slot or lower kebab-case" m_n_name
 mutfn service-name "another CMake project" "CMakeLists.txt project is not" m_n_project
 green "a lower kebab-case service name" m_n_kebab
+# the wrapper itself, run in dry mode (it validates, then prints the docker command instead of running it)
+_wrap_refuse() { local name="$1" setup="$2" want="$3" args="$4" out rc
+  ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
+  fresh; "$setup" || { bad "$name: the setup did not apply"; return; }
+  # shellcheck disable=SC2086
+  out="$(IN_TOOLCHAIN_DRY=1 "$U/gates/in-toolchain.sh" $args clang true 2>&1)"; rc=$?
+  if [ "$rc" -eq 2 ] && grep -q -e "$want" <<<"$out"; then ok; else bad "$name: expected exit 2 and '$want', got rc $rc: $(head -c 200 <<<"$out")"; fi; }
+wrap_refuse() { dispatch "wrapper $1" _wrap_refuse "$@"; }
+w_build_link() { ln -s .. "$U/build"; }
+w_build_file() { printf x >"$U/build"; }
+w_build_outside() { mkdir "$W/elsewhere" && ln -s "$W/elsewhere" "$U/build"; }
+w_src_link() { mkdir -p "$U/build" && mv "$U/src" "$W/src-moved" && ln -s "$W/src-moved" "$U/src"; }
+w_fuzz_link() { mkdir -p "$U/build" && mv "$U/fuzz" "$W/fuzz-moved" && ln -s "$W/fuzz-moved" "$U/fuzz"; }
+wrap_refuse "refuses a build symlink to the parent" w_build_link "build/ must be a real directory" ""
+wrap_refuse "refuses a build symlink outside the unit" w_build_outside "build/ must be a real directory" ""
+wrap_refuse "refuses a build that is a file" w_build_file "build/ must be a real directory" ""
+wrap_refuse "refuses a src symlink in fix mode" w_src_link "src/ must be a real directory" "--fix"
+wrap_refuse "refuses a fuzz symlink in fix mode" w_fuzz_link "fuzz/ must be a real directory" "--fix"
+_wrap_env() { ctl control _runctl || { bad "wrapper env: the unmutated control is not green"; return; }
+  fresh; local out rc; out="$(IN_TOOLCHAIN_FIX=1 IN_TOOLCHAIN_DRY=1 "$U/gates/in-toolchain.sh" clang true 2>&1)"; rc=$?
+  if [ "$rc" -eq 2 ] && grep -q 'IN_TOOLCHAIN_FIX is not read' <<<"$out"; then ok; else bad "wrapper env: an exported IN_TOOLCHAIN_FIX was not refused (rc $rc)"; fi; }
+dispatch "wrapper refuses an exported IN_TOOLCHAIN_FIX" _wrap_env
+_wrap_green() { ctl control _runctl || { bad "wrapper green: the unmutated control is not green"; return; }
+  fresh; local gate fix
+  gate="$(IN_TOOLCHAIN_DRY=1 "$U/gates/in-toolchain.sh" clang true 2>&1)"; fix="$(IN_TOOLCHAIN_DRY=1 "$U/gates/in-toolchain.sh" --fix clang true 2>&1)"
+  if grep -q -e ':/work:ro' <<<"$gate" && grep -q -e '/work/build' <<<"$gate" && ! grep -q -e '/work/src' -e '/work/tests' -e '/work/fuzz' <<<"$gate" && grep -q '/work/src' <<<"$fix" && ! grep -q -e 'gates:/work' <<<"$fix"; then ok
+  else bad "wrapper green: gate mode must mount the unit read-only plus build/, fix mode add only src, tests, fuzz: $(head -c 300 <<<"$gate")"; fi; }
+dispatch "wrapper green gate mode is read-only, fix mode adds only the sources" _wrap_green
+
 # manifest (only in the module tree: an assembled repository has no module.json)
 m_manifest_setup() { local m="$W/m/service-cpp"; rm -rf "${W:?}/m"; mkdir -p "$m/scripts"; cp "$MOD/module.json" "$m/module.json"; cp "$CHECK" "$m/scripts/service-cpp-check.sh"; cp -R "$U" "$m/template"; }
 _manifest() { local rule="$1" name="$2" msg="$3" old="$4" new="$5" out m="$W/m/service-cpp"

@@ -1,3 +1,3 @@
-# BTI and PAC. -mno-outline-atomics: the outline-atomics helpers of the static libgcc (__aarch64_ldadd8_relax and kin) have no BTI landing pad, and -fno-plt reaches them with an indirect call, which a BTI binary kills with SIGILL.
+# BTI and PAC. Outline atomics stay ON (the runtime picks LSE where the CPU has it): -fno-plt is NOT used, because it makes calls to
+# the static libgcc outline-atomics helpers (which have no BTI landing pad) indirect, and a BTI binary refuses that with SIGILL.
 -mbranch-protection=standard
--mno-outline-atomics

@@ -133,7 +133,9 @@ def walk():
     """Every path under the unit, relative, skipping only the build directory (named by gitignore and build-outputs)."""
     out = []
     for root, dirs, files in os.walk(d):
-        dirs[:] = sorted(x for x in dirs if x not in (".git", "build", ".cache"))
+        # the skipped names are skipped only when they are real directories: a SYMLINK named build, .cache or .git is reported
+        # (readable fails it), never silently passed over
+        dirs[:] = sorted(x for x in dirs if x not in (".git", "build", ".cache") or os.path.islink(os.path.join(root, x)))
         for n in sorted(files + [x for x in dirs if os.path.islink(os.path.join(root, x))]):
             out.append(os.path.relpath(os.path.join(root, n), d))
         for x in dirs:
@@ -432,7 +434,7 @@ STD_HEADERS = {"algorithm", "array", "atomic", "cerrno", "charconv", "chrono", "
                "cstdint", "cstdio", "cstdlib", "cstring", "ctime", "deque", "expected", "fstream", "functional", "iterator", "limits", "map",
                "memory", "mutex", "optional", "random", "set", "span", "sstream", "string", "string_view", "thread", "type_traits", "unordered_set",
                "utility", "variant", "vector"}
-POSIX_HEADERS = {"arpa/inet.h", "netinet/in.h", "poll.h", "pthread.h", "sys/socket.h", "unistd.h"}
+POSIX_HEADERS = {"arpa/inet.h", "netinet/in.h", "poll.h", "pthread.h", "sys/eventfd.h", "sys/socket.h", "unistd.h"}
 
 
 @rule("zero-deps")
@@ -610,6 +612,8 @@ def _():
     for f in HARD_REQ:
         if f not in comp:
             fail("hardening", "cmake/hardening.txt lacks %s" % f)
+    if "-fno-plt" in comp:
+        fail("hardening", "cmake/hardening.txt has -fno-plt: it makes calls to the BTI-unmarked static libgcc atomics helpers indirect, and a BTI binary dies with SIGILL on them (and with -z now it buys nothing)")
     for f in HARD_LINK_REQ:
         if f not in link:
             fail("hardening", "cmake/hardening-link.txt lacks %s" % f)
@@ -617,8 +621,8 @@ def _():
     arm, _b = flag_list(rd("cmake/hardening-aarch64.txt"))
     if x86 != ["-fcf-protection=full"]:
         fail("hardening", "cmake/hardening-x86_64.txt is not exactly -fcf-protection=full")
-    if arm != ["-mbranch-protection=standard", "-mno-outline-atomics"]:
-        fail("hardening", "cmake/hardening-aarch64.txt is not exactly -mbranch-protection=standard and -mno-outline-atomics (BTI needs the second: the static libgcc outline-atomics helpers have no landing pad)")
+    if arm != ["-mbranch-protection=standard"]:
+        fail("hardening", "cmake/hardening-aarch64.txt is not exactly -mbranch-protection=standard")
     for needle in ("svc_read_list(hardening.txt HARDEN_COMPILE)", "svc_read_list(hardening-link.txt HARDEN_LINK)",
                    "svc_read_list(hardening-${CMAKE_SYSTEM_PROCESSOR}.txt HARDEN_ARCH)", "list(APPEND common_link ${HARDEN_LINK})"):
         if needle not in CMAKEC:
@@ -758,10 +762,18 @@ def _():
     if re.search(r"\btimeout\b[^\n]*\bdocker\b|docker\s+(?:rm|kill|stop|container\s+rm)\b|--cidfile|--rm=false|\bdocker\s+run\b[^\n]*\s-d\b", t):
         fail("isolation", "gates/in-toolchain.sh has an orphan-prone pattern (timeout docker run, removal by name, a cidfile or a detached run)")
     for tname, (_p, rec) in RULESET.items():
-        if tname != "fmt" and any("IN_TOOLCHAIN_FIX" in r for r in rec):
-            fail("isolation", "target %s uses IN_TOOLCHAIN_FIX: only fmt may rewrite sources" % tname)
-    if not any("IN_TOOLCHAIN_FIX=1" in r for r in RULESET.get("fmt", ([], []))[1]):
-        fail("isolation", "the fmt target does not run in the explicit fix mode (IN_TOOLCHAIN_FIX=1)")
+        if tname != "fmt" and any(re.search(r"--fix(?!tures)", r) or "IN_TOOLCHAIN_FIX" in r for r in rec):
+            fail("isolation", "target %s uses --fix: only fmt may rewrite sources" % tname)
+    if not any("gates/in-toolchain.sh --fix clang" in r for r in RULESET.get("fmt", ([], []))[1]):
+        fail("isolation", "the fmt target does not run in the explicit fix mode (gates/in-toolchain.sh --fix clang)")
+    # the writable mount sources are real directories of the unit (a committed `build -> .` would hand the repository to the image),
+    # and the fix mode is an argument, never an environment variable
+    for tok in ('real_dir() {', '[ -L "$unit/$1" ]', 'pwd -P', 'real_dir build', 'real_dir "$d"', '[ -L "$unit/build" ]', 'resolves outside the unit',
+                '[ "${1:-}" = "--fix" ]', '[ -z "${IN_TOOLCHAIN_FIX+x}" ]'):
+        if tok not in t:
+            fail("isolation", "gates/in-toolchain.sh lacks %s (symlinked writable mounts, fix mode only as an argument)" % tok)
+    if re.search(r"\$\{?IN_TOOLCHAIN_FIX:", t):
+        fail("isolation", "gates/in-toolchain.sh reads IN_TOOLCHAIN_FIX as a mode switch")
     if "--network none" not in recipe_text("image"):
         fail("isolation", "the image build does not run with --network none")
     # every compiler, analyser or CMake call of the Makefiles goes through the image
@@ -770,7 +782,7 @@ def _():
             if not ln.startswith("\t") or ln.lstrip("\t").startswith(("@echo", "docker build", "$(UNIT_DIR)gates/unit-check.sh")):
                 continue
             body = ln.lstrip("\t").lstrip("@")
-            if re.match(r"(?:IN_TOOLCHAIN_ENV=\S+ |IN_TOOLCHAIN_FIX=1 )?\$\((?:CLANG|GCC)\) ", body) or body.startswith("$(MAKE) "):
+            if re.match(r"(?:IN_TOOLCHAIN_ENV=\S+ )?\$\((?:CLANG|GCC)\) |\$\(UNIT_DIR\)gates/in-toolchain\.sh --fix clang ", body) or body.startswith("$(MAKE) "):
                 continue
             fail("isolation", "%s: a recipe line runs outside the toolchain image: %s" % (name, body[:70]))
     for f in ("gates/in-toolchain.sh",):
@@ -911,7 +923,7 @@ def _():
         elif n:
             fail("env-one-place", "%s reads the environment: only src/shell/config.cpp may" % p)
     cfg = strip_cpp(raw("src/shell/config.cpp"))
-    for var in ("SVC_HOST", "SVC_PORT", "SVC_REVISION", "SVC_DRAIN_MILLIS", "SVC_SHUTDOWN_MILLIS", "SVC_IDEMPOTENCY_WINDOW", "SVC_IO_TIMEOUT_MILLIS", "SVC_WORKERS", "SVC_JOURNAL_FILE"):
+    for var in ("SVC_PROBE_HOST", "SVC_PROBE_PORT", "SVC_HOST", "SVC_PORT", "SVC_REVISION", "SVC_DRAIN_MILLIS", "SVC_SHUTDOWN_MILLIS", "SVC_IDEMPOTENCY_WINDOW", "SVC_IO_TIMEOUT_MILLIS", "SVC_WORKERS", "SVC_JOURNAL_FILE"):
         if '"%s"' % var not in strip_cpp(raw("src/shell/config.cpp"), True):
             fail("env-one-place", "src/shell/config.cpp does not read %s" % var)
     if not re.search(r"int_in\(env, \"SVC_IDEMPOTENCY_WINDOW\", 100000, 1, 1000000\)", strip_cpp(raw("src/shell/config.cpp"), True)):
@@ -943,7 +955,7 @@ def _():
     if not am or "if (!recovered())" not in am.group(1) or am.group(1).find("if (!recovered())") > am.group(1).find("store_"):
         fail("endpoints", "LedgerService::apply does not refuse with `if (!recovered())` before it touches the journal")
     mn = strip_cpp(raw("src/shell/main.cpp"), True)
-    marks = ["config_from_environment()", "pthread_sigmask(SIG_BLOCK", "Server::start(", "ledger.recover(", "sigwait(&signals", "lifecycle.draining.store(true)", "->stop("]
+    marks = ["config_from_environment()", "pthread_sigmask(SIG_BLOCK", "Server::start(options,", "ledger.recover(", "sigwait(&signals", "lifecycle.draining.store(true)", "->stop("]
     pos = [mn.find(x) for x in marks]
     if min(pos) < 0 or pos != sorted(pos):
         fail("endpoints", "src/shell/main.cpp does not run in the order: config, block signals, listener, recovery, sigwait, drain flag, stop (positions %s)" % pos)
@@ -951,10 +963,25 @@ def _():
         fail("endpoints", "src/shell/main.cpp does not record a failed recovery (readiness false) and spend the recovery")
     sv = strip_cpp(raw("src/shell/server.cpp"), True)
     for tok in ("wait_fd(fd, POLLIN, deadline)", "options_.io_timeout", "MSG_NOSIGNAL", "SOCK_CLOEXEC", "Connection: close", "queue_limit", "shutdown(fd, SHUT_RDWR)", "EMFILE", "ENFILE", "ENOBUFS", "ENOMEM", "options_.accept_fn",
-                "options_.on_accept_error", "std::this_thread::sleep_for(std::chrono::milliseconds(100))", "triage_loop", "probe_workers",
+                "options_.on_accept_error", "intake_stopped_", "serve_probe", "reject_inline", "eventfd", "kProbePeek", "std::this_thread::sleep_for(std::chrono::milliseconds(100))", "triage_loop", "probe_workers",
                 "std::string_view(\"GET /healthz\")", "std::string_view(\"GET /readyz\")", "kMaxPending"):
         if tok not in sv:
             fail("endpoints", "src/shell/server.cpp lacks %s (timeouts, bounded queue, graceful cut)" % tok)
+    tri = re.search(r"void Server::triage_loop\(\) \{(.*?)\n\}\n", sv, re.S)
+    if not tri or re.search(r"sleep_for|usleep|poll\(nullptr|send_all|\bsend\(|wait_fd|\brecv\(", tri.group(1)):
+        fail("endpoints", "the triage thread has a blocking or polling-loop call (it must sleep in poll() until a connection, a socket or the earliest deadline)")
+    prb = re.search(r"bool Server::serve_probe\(int fd\) \{(.*?)\n\}\n", sv, re.S)
+    if not prb or "wait_fd" in prb.group(1) or prb.group(1).count("MSG_DONTWAIT") < 2 or '"/healthz"' not in prb.group(1) or '"/readyz"' not in prb.group(1) \
+            or "head_bytes" not in prb.group(1) or "content_length != 0" not in prb.group(1) or "query.empty()" not in prb.group(1):
+        fail("endpoints", "serve_probe must never wait on the client and must serve only an exact GET /healthz or /readyz (no query, no body, nothing after the head)")
+    cls = re.search(r"Server::Lane Server::classify\(int fd\) \{(.*?)\n\}\n", sv, re.S)
+    if not cls or '"\\r\\n\\r\\n"' not in cls.group(1) or "Lane::Probe" not in cls.group(1) or "MSG_DONTWAIT" not in cls.group(1):
+        fail("endpoints", "classify must call a connection a probe only when its complete head (the blank line) is already received")
+    ph = re.search(r"probe_deadline\{(\d+)\}", strip_cpp(raw("src/shell/server.hpp"), True))
+    if not ph or int(ph.group(1)) > 250:
+        fail("endpoints", "the probe deadline is missing or above 250 ms")
+    if "enqueue_ordinary(fd);  // not an exact probe" not in sv and "enqueue_ordinary(fd);" not in sv:
+        fail("endpoints", "a connection refused by the probe lane does not go to the ordinary lane")
     if "ScopedTrace" not in rt or "trace_from_header(request.traceparent, ids_)" not in rt or "to_header(trace)" not in rt:
         fail("endpoints", "the router does not continue and return the traceparent")
 

@@ -93,6 +93,23 @@ int main() {
     return 1;
   }
   logger.info("listening", {{"port", std::to_string((*server)->port())}});
+  std::unique_ptr<shell::Server> probe_server;
+  if (config->probe_port != 0) {
+    shell::ServerOptions probe_options;
+    probe_options.host = config->probe_host;
+    probe_options.port = config->probe_port;
+    probe_options.workers = 1;
+    probe_options.queue_limit = 16;
+    probe_options.io_timeout = config->io_timeout;
+    auto started =
+        shell::Server::start(probe_options, [&router](const shell::Request& r) { return router.handle_probe_only(r); });
+    if (!started) {
+      logger.error("cannot start the probe listener", {{"error", started.error()}});
+      return 1;
+    }
+    probe_server = std::move(*started);
+    logger.info("probe listener", {{"port", std::to_string(probe_server->port())}});
+  }
 
   // Recovery runs with the listener already up: every route but /healthz and /metrics answers 503 until it succeeds.
   auto journal = load_journal(config->journal_file);
@@ -124,6 +141,9 @@ int main() {
   lifecycle.draining.store(true);  // readiness drops first
   std::this_thread::sleep_for(config->drain);
   (*server)->stop(config->shutdown - config->drain);
+  if (probe_server) {
+    probe_server->stop(std::chrono::milliseconds(0));
+  }
   logger.info("stopped");
   return 0;
 }

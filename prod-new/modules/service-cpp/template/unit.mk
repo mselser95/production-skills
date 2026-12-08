@@ -16,7 +16,7 @@ toolchain:
 	@echo "toolchain: ok"
 
 fmt:
-	IN_TOOLCHAIN_FIX=1 $(CLANG) sh -c 'find src tests fuzz -name "*.cpp" -o -name "*.hpp" | sort | xargs clang-format -i'
+	$(UNIT_DIR)gates/in-toolchain.sh --fix clang sh -c 'find src tests fuzz -name "*.cpp" -o -name "*.hpp" | sort | xargs clang-format -i'
 	@echo "fmt: ok"
 
 fmt-check:
