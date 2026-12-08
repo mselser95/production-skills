@@ -133,6 +133,7 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	35
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	64
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	30
 prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	20
+prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh	28
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	25
 scripts/tests/validate-demo-selftest.sh	2
 scripts/tests/card-lint-selftest.sh	2

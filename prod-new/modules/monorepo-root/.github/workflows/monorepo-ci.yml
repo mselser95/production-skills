@@ -310,6 +310,14 @@ jobs:
         run: |
           cd "${UNIT_PATH:?}"
           gosec -exclude-generated ./...
+      - name: rust gates (as rust-unit.yml runs them, the unit's gate image then the locked fetch then make gates, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'rust'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: |
+          make -C "$UNIT_PATH" image
+          make -C "$UNIT_PATH" fetch
+          make -C "$UNIT_PATH" gates
 
   audit:
     # The dependency audit of the TypeScript workspace, ONCE per workspace (not per leg): the production dependencies of every pnpm unit are one

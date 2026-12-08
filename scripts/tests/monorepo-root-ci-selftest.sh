@@ -838,7 +838,7 @@ WFTEXT = open(m + "/.github/workflows/monorepo-ci.yml").read()
 root = load_yaml(WFTEXT)
 DIRS = {"go": "template/.github/workflows", "python": "modules/service-python/template/.github/workflows",
         "rust": "modules/service-rust/.github/workflows"}
-EXPECT = {"go": ["ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": []}
+EXPECT = {"go": ["ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": ["rust-unit.yml"]}
 MAKEFILE = {"go": "template/Makefile", "python": "modules/service-python/template/Makefile", "rust": "modules/service-rust/Makefile"}
 TARGETS = {"go": "verify", "python": "verify", "rust": "verify", "ts": "test"}
 EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step): ONE occurrence each
@@ -868,7 +868,8 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('uses actions/attest-build-provenance', 'uses actions/attest-build-provenance', 'pr.yaml', 'attest-build', '#3'),
         ('uses docker/build-push-action', 'uses docker/build-push-action', 'ci.yaml', 'docker-build', '#1'),
         ], "python": [], "rust": []}
-PLUMB_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache"}
+# actions/cache/restore and /save: the Rust unit workflow caches its fetched crates between runs; the root leg refetches (make fetch) every time, which changes the time and no verdict
+PLUMB_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache", "actions/cache/restore", "actions/cache/save"}
 PLUMB_CMDS = {"echo", "exit", "mkdir", "set", "true", "[", "[["}
 PLUMB_VARS = {"CHANGED_LINE_COVERAGE_BASE"}
 TOOLS = ("govulncheck", "gosec", "gitleaks", "golangci-lint", "gremlins", "actionlint", "syft")
@@ -1365,15 +1366,16 @@ is "e2e job: pnpm is installed at the packageManager version under a prefix in R
 is "e2e job: prepare (only when declared) runs before e2e, a failing prepare stops before e2e, a failing e2e fails the step; a shard runs as e2e --project=<shard> (no --), an empty shard as before, a bad shard value stops" 0 e2erun "$R"
 is "required: the completeness step passes only when the e2e legs that succeeded equal e2e_legs (missing, extra, failed, skipped, cancelled, non-numeric, has_e2e inconsistent, gh failing: all red)" 0 legs_run "$R"
 # the unit workflows as the repository has them, and as scratch trees the mutants edit
-pn_base="$tmp/pn-source"; mkdir -p "$pn_base/template/.github/workflows" "$pn_base/modules/service-python/template/.github/workflows" "$pn_base/modules/service-rust"
+pn_base="$tmp/pn-source"; mkdir -p "$pn_base/template/.github/workflows" "$pn_base/modules/service-python/template/.github/workflows" "$pn_base/modules/service-rust/.github/workflows"
 cp "$here/prod-new/template/.github/workflows/"*.y*ml "$pn_base/template/.github/workflows/"
 cp "$here/prod-new/template/Makefile" "$pn_base/template/Makefile"
 cp "$here/prod-new/modules/service-python/template/.github/workflows/"*.y*ml "$pn_base/modules/service-python/template/.github/workflows/"
 cp "$here/prod-new/modules/service-python/template/Makefile" "$pn_base/modules/service-python/template/Makefile"
 cp "$here/prod-new/modules/service-rust/Makefile" "$here/prod-new/modules/service-rust/rust-toolchain.toml" "$pn_base/modules/service-rust/"
+cp "$here/prod-new/modules/service-rust/.github/workflows/"*.y*ml "$pn_base/modules/service-rust/.github/workflows/"
 pn_real() { local d="$tmp/pn-$1"; rm -rf "$d"; mkdir -p "$d" && cp -R "$pn_base/." "$d/"; echo "$d"; }
 PN="$(pn_real base)"
-is "parity: each language's root leg runs what its own single-repo workflow runs (go, python; rust has none), exceptions pinned" 0 parity "$R" "$PN"
+is "parity: each language's root leg runs what its own single-repo workflow runs (go, python, rust), exceptions pinned" 0 parity "$R" "$PN"
 
 # ---- 3. discovery on assembled trees (the real assembler)
 mixed="$tmp/mixed"; two="$tmp/two"; zero="$tmp/zero"
@@ -1755,6 +1757,10 @@ GOWF="template/.github/workflows/ci.yaml"; PYWF="modules/service-python/template
 # --- parity (the blocker): root-leg edits (the call log must show the run), unit-workflow edits (items), exceptions, README
 PROBE='run: make -C "$UNIT_PATH" probe-selftests'
 mutn "go: the unit's own workflow runs .make probe-selftests" "go leg without probe-selftests" "$WF" "$PROBE" 'run: "true"' parity "$PN"
+mutn "rust: the unit's own workflow runs .make gates" "rust leg without make gates" "$WF" '          make -C "$UNIT_PATH" gates' '          true' parity "$PN"
+mutn "rust: the unit's own workflow runs .make fetch" "rust leg without make fetch" "$WF" '          make -C "$UNIT_PATH" fetch' '          true' parity "$PN"
+mutn "rust: the unit's own workflow runs .make image" "rust leg without make image" "$WF" '          make -C "$UNIT_PATH" image' '          true' parity "$PN"
+mutn "rust: the unit's own workflow runs .make gates" "a MENTION is not a run: echo make gates (rust)" "$WF" '          make -C "$UNIT_PATH" gates' '          echo make -C "$UNIT_PATH" gates' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a MENTION is not a run: echo make probe-selftests" "$WF" "$PROBE" 'run: echo make -C "$UNIT_PATH" probe-selftests' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a dry run is not a run: make -n probe-selftests" "$WF" "$PROBE" 'run: make -n -C "$UNIT_PATH" probe-selftests' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a heredoc is not a run: make probe-selftests inside cat <<EOF" "$WF" "$PROBE" 'run: |
