@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import service.orchestration.LedgerService;
 
 class ServiceTest {
   private static HttpResponse<String> call(int port, String method, String path, String... headers)
@@ -61,6 +62,38 @@ class ServiceTest {
     assertEquals(503, call(p, "GET", "/readyz").statusCode());
     assertEquals(200, call(p, "GET", "/healthz").statusCode());
     r.close();
+  }
+
+  @Test
+  void readinessReportsRecoveringRecoveredAndFailedRecovery() throws Exception {
+    Config cfg = Config.from(Map.of("SVC_PORT", "0", "SVC_DRAIN_MILLIS", "0"));
+    Logs logs = new Logs(new PrintStream(new ByteArrayOutputStream()));
+    Observability obs = Observability.create(cfg);
+    LedgerService ledger = new LedgerService(e -> {}, obs, 4);
+    HttpApi api = new HttpApi(cfg, ledger, obs, logs);
+    api.start();
+    int p = api.port();
+    assertEquals(503, call(p, "GET", "/readyz").statusCode());
+    assertEquals("recovering\n", call(p, "GET", "/readyz").body());
+    ledger.recover(java.util.List.of());
+    assertEquals(200, call(p, "GET", "/readyz").statusCode());
+    api.stop(1);
+
+    LedgerService bad = new LedgerService(e -> {}, obs, 4);
+    HttpApi api2 = new HttpApi(cfg, bad, obs, logs);
+    api2.start();
+    int p2 = api2.port();
+    try {
+      bad.recover(
+          java.util.List.of(new service.core.Event("a", service.core.Event.Kind.WITHDRAW, 1)));
+    } catch (IllegalStateException expected) {
+      // the journal is corrupt: the service must say so on readiness
+    }
+    assertEquals(503, call(p2, "GET", "/readyz").statusCode());
+    assertEquals("recovery failed\n", call(p2, "GET", "/readyz").body());
+    assertEquals(200, call(p2, "GET", "/healthz").statusCode());
+    api2.stop(1);
+    obs.close();
   }
 
   @Test

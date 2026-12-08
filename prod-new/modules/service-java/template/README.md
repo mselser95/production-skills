@@ -35,6 +35,22 @@ apply on replay). This template's journal is `MemoryStore` (process lifetime) an
 the window starts empty until a durable store feeds `recover`: a duplicate that spans a restart is not detected unless the
 store replays. `recover` publishes the rebuilt balance to telemetry once, when the replay ends, so the balance gauge is right before the first
 event after a recovery (no span and no command counter: nothing was applied).
+A journal entry the core refuses on replay (an invalid event, or a withdrawal the rebuilt balance cannot cover) is corruption:
+`recover` throws `IllegalStateException` naming the entry and the service then refuses `apply` and `balance`, so it never serves
+a ledger rebuilt from part of the journal (`aCorruptJournalFailsTheRecoveryAndTheServiceDoesNotServe`). Replay trusts the journal over
+the window: an id journaled twice (applied again after it left the window) is replayed twice even if the window has grown since.
+Restart behaviour is pinned by `aRestartedWriterRebuildsTheBalanceAndTheSeenIdsFromTheJournal` (balance, duplicates, one balance
+publication), `afterRecoveryExactlyTheMostRecentIdsAreRememberedInOrder` (window of N, journal longer than N) and
+`anAppendThatLandedBeforeTheCrashIsVisibleAfterTheRestart`; `theJournalIsAppendedBeforeTheStateAdvances` pins the write order.
+After replay the window is ordered by each id's LAST journaled application (`SeenWindow.refresh`, recovery only; the live path is
+unchanged), so an id journaled twice sits at the back as it did live (`anIdJournaledTwiceSitsAtItsLastApplicationAfterRecovery`;
+properties in `RecoveryWindowProperties`: the same window rebuilds the live window in order, a larger one keeps the last distinct
+ids by last occurrence). `recover` runs ONCE, on a fresh service: a second call, or one after a command, throws instead of folding
+the journal onto existing state (which would double the balance); it never resets. Readiness includes recovery: `/readyz` answers
+503 `recovering` until `recover` has succeeded, 503 `recovery failed` after a failed one (liveness stays 200), 503 `draining` while
+draining; `Main` calls `recover` over `MemoryStore.entries()` at boot (a no-op here), the shape a durable store keeps.
+Not proven: recovery against a durable store (none ships here), and a crash BETWEEN the journal append and a reply to the caller
+is seen by the caller as an error while the event is in the journal: a retry with the same id is then a duplicate, as intended.
 
 Memory: an event id is at most 64 characters (`Event.MAX_ID_LENGTH`, enforced by `Event.valid()` before any id reaches the
 index, so a longer id is INVALID), about 200-300 bytes of heap per remembered id with the hash-set and deque overhead; the
@@ -62,7 +78,7 @@ NullAway at error level, JUnit and jqwik tests, the architecture test, and final
 (tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured in a 2-CPU container: on the PREVIOUS head (the whole Gradle home copied for the test run) `make deps` (the one online step) 208 s cold and
 `make check-fast` 102 s, then 83 s on the next run; on an EARLIER head (PR #140, before the ledger change; read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
 (host artifact cache warm) and one `make check-fast` 60 s with the cache filled, with `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red
-as required. On THIS head (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with
+as required. On THIS head (restart tests added): `architectureTest` 13 tests and `test` 43 tests, 0 failures; `make check-fast` ok in 70 s with the cache filled and the network off, run through `make` (the canary failed as required). On the head before it (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with
 the network off, with the Gradle steps assembled by hand in the JDK image (the same invocations as the Makefile) rather than run through
 `make check-fast`; the canary was checked by hand (the planted ledger defect failed 22 of 31 tests); the neuter script was not run on this head (it did
 not finish inside the two-minute limit). The preflight alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,
@@ -86,6 +102,8 @@ google-java-format in a DETACHED configuration, which neither dependency locking
 metadata asks for guava 33.6.0-jre. A component metadata rule in `build.gradle.kts` moves that one request to 33.7.2-jre (the locked
 annotation-processor configuration still resolves 33.8.0); the formatter's classpath stays UNLOCKED, which is a limit of Spotless, and is
 checksum-verified. The rewrite also swapped `error_prone_annotations` 2.47.0 for 2.50.0 and dropped `jspecify` 1.0.0, which only the old guava needed.
+`make audit` (osv-scanner, online) is the audit, and it covers more than the locks: tool classpaths that dependency locking cannot reach (Spotless's google-java-format classpath, a detached configuration) are checksum-verified in `gradle/verification-metadata.xml` but are in no lockfile, so the recipe first runs `gates/audit-components.py`, which reads that metadata with an XML parser and writes every component that has a JAR artifact (parents, BOMs and module-only components hold no code and are skipped) as a Gradle-lockfile-format list under `build/audit/` (generated, git-ignored, never committed), and then scans that list in the SAME scanner run as the locks. An advisory in a tool-only component fails the audit exactly like one in a locked dependency. The unlocked tool classpaths are therefore still UNLOCKED (a limit of the build tool) but checksum-verified AND audited. Rule `lock-reach` refuses an audit recipe that no longer generates and scans the list, and runs the generator to prove it lists exactly the JAR components of the metadata. The list is as good as the scanner's database: it finds published advisories for exact Maven coordinates, nothing else.
+Measured on this tree (host python for the generator, the pinned scanner image, online): the generator found 242 components, 160 with a JAR (159 of them also locked, 1 tool-only: `error_prone_annotations` 2.50.0), 82 without; the audit over both locks and the list reported "No issues found" (160 packages in the list). Planting `logback-core` 1.3.16 as a JAR component in a scratch copy of the metadata made the audit fail with GHSA-jhq6-gfmj-v8fx, GHSA-p47f-322f-whfh and GHSA-qqpg-mvqg-649v (rc 1 from the scanner). Selftest 410 ok, 0 failed (395 before, 15 new cases: audit-recipe mutations, 2 generator mutations caught by the pin, 1 case that a tampered generator is not executed, 4 direct generator cases, 1 green control, 2 logback cases; the check never runs the unit's generator).
 Measured (CI image, `--cpus 2`, load about 56): selftest 395 ok (385 before, 10 known-bad cases), 87 s; `make check-fast`
 equivalent on a cold-filled cache with verification on, network off: 13 architecture and 31 unit tests, 15 s and 14 s;
 SBOM 13 s. With the dependency cache filled once,
@@ -227,5 +245,8 @@ not edited day to day; when one must change, change it AND re-pin in the same ch
 
 ## Not done in this module (stated, not hidden)
 
+- Not proven about the audit of tool classpaths: it sees only components that the checksum file lists with a JAR artifact (a tool jar Gradle has never written there is not scanned, and verification would refuse it anyway); it matches exact Maven coordinates against the scanner's advisory database, so an advisory not published there, a vulnerable shaded copy inside a jar, and a vulnerable version range not yet marked in the database are not found; the audit is online and was run here once per module on this tree, the workflow's own `make audit` step was not run; the tool classpaths remain unlocked, so a new tool version is caught only after `make lock-write`.
+- Two more limits of the coordinate-based audit: (a) multiplatform ROOT components that carry only a `.module` file (for example the root artifact ids of clikt, mordant and colormath) are not listed, only their `-jvm` siblings are, so an advisory filed against the root id would be missed; (b) a compiler distribution that bundles shaded third-party code (the embeddable Kotlin compiler) is invisible to it.
+- `security/known-bad-versions.tsv` lists `logback-classic` and `logback-core` 1.3.16 (the version `ktlint-cli` asks for): the offline check refuses a metadata that still trusts them, so dropping the component rule in `build.gradle.kts` is caught without the online audit. Two selftest cases prove it.
 - No alert rules, promtool tests or RUNBOOK ship with this template; the other service modules now carry them. Not done in this pass.
 - `--limit-modules` and `-XX:+DisableAttachMechanism` apply to the TEST JVMs only (`build.gradle.kts`, `tasks.test` and `architectureTest`). The runtime image's entrypoint does not set them.

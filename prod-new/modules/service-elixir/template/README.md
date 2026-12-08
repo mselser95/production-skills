@@ -9,7 +9,7 @@ every gate wired in `make` and in CI. Replace the ledger with your own domain; k
 | zone | where | what it may use |
 |---|---|---|
 | core | `lib/service/core` | pure functions and values: `Ledger.decide/3`, `Event`. No process, no clock, no I/O, no environment |
-| orchestration | `lib/service/orchestration` | the core, OTP (`GenServer`) and two ports (`EventStore`, `Telemetry`): the single-writer `LedgerServer` and its bounded FIFO `SeenWindow` |
+| orchestration | `lib/service/orchestration` | the core, OTP (`GenServer`) and three ports (`EventStore`, `Telemetry`, `Readiness`): the single-writer `LedgerServer` and its bounded FIFO `SeenWindow` |
 | shell | `lib/service/shell` | everything else: Plug and Bandit (HTTP), `:telemetry`, logs, config, the supervision tree, the application |
 
 The rules are judged on COMPILED code (`test/support/arch.ex` reads every module's BEAM imports chunk, so a call with no
@@ -23,11 +23,16 @@ plants a violation of each family and requires it to be caught, with an honest m
 - `LedgerServer` journals BEFORE it advances the state; a failing journal leaves the state unchanged (`{:error, {:journal, _}}`,
   counted as `failed`, HTTP 503) and never takes the writer down; a failing counter neither hides that failure nor undoes
   an applied command. Recovery is ONE code path: when the writer starts, and so after a crash, it folds the store's
-  `events/1` into the balance and the window (the window keeps the journal's last N applied ids, in order), journals nothing
-  and publishes the balance once; `recover/2` is the same fold. The supervision tree is `:one_for_one` over metrics,
+  `events/1` into the balance and the window and publishes the balance once, journaling nothing. The journal is the truth:
+  EVERY entry is applied, the idempotency window is not consulted (an id may legitimately appear twice, having left the
+  window between its two applications), and an id seen again moves to the back, so the window keeps the last N distinct ids in
+  the order of their LAST occurrence. An entry the core does not admit (an invalid event, an overdraft, a deposit past the cap,
+  something that is not an event) stops the writer with `{:journal_refused, index, id}` (position and id, never amounts) and
+  publishes nothing. `recover/2` is the same fold, run from an empty ledger and window (it RESETS: it never folds onto
+  existing state, so recovering the same journal twice is harmless) and returns that error before stopping the writer. The supervision tree is `:one_for_one` over metrics,
   readiness, a data supervisor and the listener, so a crash of the metrics or readiness agent never touches the journal;
   the data supervisor is `:rest_for_one` over [store, writer]: a crashed store restarts the writer too, a crashed writer
-  leaves the store alone. FAIL FAST: a journal the writer cannot fold (a corrupt event) crashes it on every start; after
+  leaves the store alone. FAIL FAST: a journal the writer cannot fold (any entry the core refuses) crashes it on every start; after
   3 restarts in 5 s the data supervisor gives up, then the top one does, and the application stops (a release exits non-zero)
   rather than serving an empty ledger. The operator sees the writer's "terminating" reports repeat, then the application stopping. The journal here is an in-memory stand-in (unbounded, lost with its process, so a store crash
   rebuilds an empty ledger); a real store must append durably before `:ok`, return events in order and keep recovery bounded.
@@ -39,7 +44,7 @@ plants a violation of each family and requires it to be caught, with an honest m
   span's `parent_id` is the HTTP span's id, whose own `parent_id` is the caller's span from `traceparent`.
 - The idempotency window is a bounded FIFO of applied ids (`SVC_IDEMPOTENCY_WINDOW`, default 100000, at most 1000000);
   size it above your clients' retry horizon, counted in events, not seconds.
-- HTTP: `GET /healthz`, `/readyz` (503 while draining), `/metrics` (Prometheus text), `/balance`; `POST /deposit` and
+- HTTP: `GET /healthz`, `/readyz` (503 while the writer is recovering or after a recovery failed, and while draining; 200 only once the journal is folded), `/metrics` (Prometheus text), `/balance`; `POST /deposit` and
   `/withdraw` with `?id=&amount=` answer 200 (applied, duplicate), 409 (rejected), 400 (invalid), 503 (journal down);
   405 and 404 otherwise. `traceparent` is continued and returned.
 - SIGTERM: readiness drops first, `SVC_DRAIN_MILLIS` passes, then the listener stops accepting and finishes the requests in
@@ -74,6 +79,13 @@ property tests), `sbom` (dev only: the CycloneDX SBOM; its `hex_core` is forced 
 
 ## Not done in this module
 
+- Recovery is NOT proven against a real store: a journal larger than memory, a store that returns events out of order or with
+  gaps, or a partial write at its tail are not modelled (the in-memory stand-in cannot lose a tail). A re-seen id costs O(window)
+  in the replay (queue filter), so a journal that repeats ids a lot against a large window is slow to recover. A refused
+  `recover/2` stops the writer and the supervisor's crash report prints the call's last message, which is the journal itself
+  (amounts included): do not send a sensitive journal through `recover/2`; the startup path never logs one.
+- Readiness during recovery is proven for the writer's own start and `recover/2`; the supervisor-level behaviour of a store crash
+  mid-recovery and the time recovery takes on a large journal are not measured.
 - No exporter for spans or metrics beyond `/metrics`: spans are `:telemetry` events, nothing leaves the process.
 - No coverage figure and no mutation score are claimed. The tests prove behaviours, the check proves they are cited.
 - Unlike the Kotlin template, `check-fast` does not run the contributor tests with the unit mounted read-only, and has no

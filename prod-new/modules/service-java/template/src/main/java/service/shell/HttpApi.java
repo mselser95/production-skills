@@ -23,10 +23,10 @@ import service.orchestration.LedgerService;
 
 /**
  * The HTTP surface on the JDK's built-in server, one virtual thread per request. Routes: GET
- * /healthz (liveness), GET /readyz (readiness, 503 while draining), GET /metrics (Prometheus text),
- * GET /balance, POST /deposit and /withdraw with query parameters id and amount. An incoming W3C
- * traceparent becomes the parent of the request span and the response carries the span's own
- * traceparent.
+ * /healthz (liveness), GET /readyz (readiness, 503 while draining, before recovery and after a
+ * failed one), GET /metrics (Prometheus text), GET /balance, POST /deposit and /withdraw with query
+ * parameters id and amount. An incoming W3C traceparent becomes the parent of the request span and
+ * the response carries the span's own traceparent.
  */
 public final class HttpApi {
   private static final int MAX_QUERY = 512;
@@ -122,7 +122,12 @@ public final class HttpApi {
     String method = ex.getRequestMethod();
     switch (path) {
       case "/healthz" -> reply(ex, 200, "ok\n");
-      case "/readyz" -> reply(ex, ready.get() ? 200 : 503, ready.get() ? "ready\n" : "draining\n");
+      case "/readyz" -> {
+        boolean ok = ready.get() && ledger.recovered();
+        String body =
+            !ready.get() ? "draining" : ledger.recovered() ? "ready" : ledger.notReadyReason();
+        reply(ex, ok ? 200 : 503, body + "\n");
+      }
       case "/metrics" -> reply(ex, 200, obs.scrape());
       case "/balance" -> reply(ex, 200, ledger.balance() + "\n");
       case "/deposit", "/withdraw" -> {

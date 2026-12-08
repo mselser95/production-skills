@@ -74,16 +74,23 @@ not promoted). Documented here, not run.
 
 The pinned exporter (v1.99.0) with `--check-single-streams=q:jobs,dlq:jobs` exposes `redis_stream_length`,
 `redis_stream_group_lag`, `redis_stream_group_messages_pending`, per-consumer pending and idle seconds
-(live scrape, `observability/required-metrics.txt`); lag is exposed, so no sidecar probe is shipped. Edit the
-list in the compose file to your streams (a fixed list: the exporter never SCANs keys). Alerts in
-`../observability/alerts/`, each with a firing and a quiet promtool case and a RUNBOOK section.
+(live scrape, `observability/required-metrics.txt`); lag is exposed, so no sidecar probe is shipped. The streams you
+serve are declared in ONE file, `observability/expected-streams.txt`: `bootstrap/render-expected-streams.sh --write` renders the
+absent-stream alert from it, and `scripts/cache-check.sh` fails if the alert, the file or the exporter's
+`--check-single-streams` flag in the compose file disagree (a fixed list: the exporter never SCANs keys). Alerts in
+`../observability/alerts/`, each with a firing and a quiet promtool case and a RUNBOOK section. "No live consumer" reads the
+SMALLEST consumer idle time of a group (dead names stay registered until the janitor's `sweep_consumers` removes them, so the
+registered count alone never reaches zero); a group whose lag the server cannot compute loses its lag series and is reported by
+StreamsLagUnknown (verified in the live scrape).
 
 ## Proofs
 
-`scripts/cache-streams-live.sh` (about 85 s), `--durability` (about 60 s), `--mutants` (about 80 s):
+`scripts/cache-streams-live.sh` (about 55 s), `--durability` (about 40 s), `--mutants [name-regex]` (two halves, about 60 s and 45 s):
 redelivery after min-idle, exactly one dead letter after the cap, no double holding, trim safety plus the
-blind-MAXLEN control, role denials with controls, dedup, deregistration with the DELCONSUMER control, OOM
-backpressure, `kill -9` under everysec / always / AOF off, scrape contract, promtool; sixteen mutants (fifteen behaviour mutants of the client in `client/mutants.py`, each applied exactly once outside comments; the sixteenth, the ACL one, is applied at run time by the lane with `ACL SETUSER producer +xdel` and is not in `mutants.py`), each RED with its case, and the unmutated control green (`--mutants [name-regex]`, two halves of about 40 s).
+blind-MAXLEN control, role denials with controls, dedup, deregistration with the DELCONSUMER control, the consumer sweep (dead
+names removed, pending held, the recheck, the reported residual), the claim page bound, the dead-letter crash and its reader dedup, the
+janitor-versus-delivery stress, OOM backpressure, `kill -9` under everysec / always / AOF off, scrape contract (including the lag series
+dropped after an XDEL), promtool; twenty-six mutants (twenty-three behaviour mutants of the client and two of the sweep function in `client/mutants.py`, each applied exactly once outside comments; the last, the ACL one, is applied at run time by the lane with `ACL SETUSER producer +xdel` and is not in `mutants.py`), each RED with its case, and the unmutated control green. Split the mutants with the name regex (for example `'^(claim-w|claim-unb|claim-cursor|sweep|fn-|dlq-reader)'` and its complement plus `acl`).
 The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK_ONLY=streams`).
 
 ## Not done / Not proven
@@ -93,11 +100,19 @@ The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK
 - Replication, `WAIT` and failover are documented, not run. No replica is shipped; Sentinel/cluster are out of scope.
 - Ownership re-check and XACK are two commands: a claim between them still runs a handler twice (CLIENT.md; the effect store's uniqueness is the protection).
 - The exporter exposes no oldest-pending age; StreamsPendingStuck uses pending-flat plus deliveries-flat. A sharp-drop alert was replaced by the invariant StreamsEntriesLost (length < undelivered + pending), which detects deletion of work, not of already-consumed entries.
-- No exactly-once. A dead letter can be written twice after a crash between its XADD and the XACK of the original.
-- The janitor's MINID rule is proven for sequential runs and for the read order; a concurrent-janitor-vs-delivery
-  race is argued (CLIENT.md), not stress-tested.
+- No exactly-once. A dead letter can be written twice after a crash between its XADD and the XACK of the original; the dead-letter
+  READER dedups by (`orig_stream`, `group`, `orig_id`) (`streamq.dead_letters`, `dlqcrash` live case). The writer cannot: its roles read nothing on `dlq:*`.
+- The janitor's MINID rule is stress-tested (`stress` live case: 20 short iterations of concurrent producers, consumers and
+  the trim, never an unacknowledged entry trimmed) and argued for the read order (CLIENT.md). It is a bounded random test:
+  it can miss a rarer interleaving, and a mutant that reads the bound in the unsafe order turns it RED.
+- The consumer sweep deletes through a server function that checks pending and idle atomically (no client-side window; proven by the
+  `sweep` case and the `sweepstress` case, which on the previous client-side version lost 2 delivered entries in one of three runs). It
+  needs the library loaded once as admin (`FUNCTION LOAD REPLACE`; persisted in the AOF, proven across `kill -9`); a missing library makes the sweep fail
+  and delete nothing. A deletion by hand, or by the janitor credential directly, can still discard pending records: RUNBOOK, "A consumer was deleted with pending entries".
 - A group created AFTER trimming with id `0` sees only what is left; the janitor knows only existing groups.
-- `XDEL` is never used, so lag stays valid; an operator XDEL makes the server report lag as nil.
+- `XDEL` is never used, so lag stays valid; an operator XDEL makes the server report lag as nil and the exporter drops the lag series:
+  StreamsLagUnknown reports that, the lag-based alerts are blind for that group meanwhile (RUNBOOK).
+- The "no live consumer" alert counts a single worker inside one handler for over 5 minutes as not live (its idle does not reset mid-handler).
 - The ACL cannot split MAXLEN from the append (see Security): the producer can delete the queue, the `deadletter` user the dead letters, and the janitor can trim blindly. Residual, not closed.
 - One database, one slot: no cluster hash tags or multi-key rules. Memory, not disk, bounds the backlog (maxmemory).
 - The ACL mutant is applied at run time (`ACL SETUSER`), the template mutations are proven by the selftest.

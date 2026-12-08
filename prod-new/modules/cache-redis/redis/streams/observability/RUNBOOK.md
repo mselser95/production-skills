@@ -41,7 +41,8 @@ Raise `maxmemory` (and the container memory limit) only after finding why it gre
 `redis_stream_group_lag` (entries added, not yet delivered to the group) stayed above 100 for 15 minutes and is
 still growing: consumers are down or slower than the producers. `XINFO CONSUMERS S G` for each consumer's `idle`;
 scale consumers or fix the handler. Entries are safe: the janitor never trims undelivered entries. A large backlog
-that is shrinking does not fire this alert.
+that is shrinking does not fire this alert. Blind spot: when the server cannot compute the group's lag (an operator
+XDEL in its unread range) the lag series disappears and this alert goes silent for that group: StreamsLagUnknown reports it.
 
 ## StreamsPendingStuck
 The group has had pending entries for 30 minutes and delivered NOTHING in that time: nobody claims or acks them.
@@ -51,9 +52,22 @@ delivery count. If no consumer runs the claim loop (XAUTOCLAIM) nothing moves: s
 dead letters at the cap. The janitor cannot trim past the oldest pending entry, so a stuck entry also holds memory.
 
 ## StreamsGroupNoConsumers
-A group has undelivered or pending entries and zero consumers registered: every consumer was deregistered, or none ever
-started. Start consumers. Consumer names are unique per process start, so a restarted worker is a NEW name; dead names are
-removed by the janitor only after their pending is claimed (see StreamsConsumerStalled).
+A group has undelivered or pending entries and NO LIVE consumer: none is registered, or the smallest idle time of the
+group's consumers is above 5 minutes (a live worker polls, even an empty read resets its idle). Consumer names are unique per
+process start, so a restarted worker is a NEW name and the dead one stays registered: the registered count alone never
+reaches zero, which is why the alert reads idle time. Start workers. The janitor's `sweep_consumers` removes names with no
+pending entry and idle for an hour (default); a name that still holds pending entries is kept until a live consumer
+claims them after min-idle (see StreamsConsumerStalled). A single worker inside one handler for over 5 minutes also
+trips it (its idle does not reset mid-handler): raise the handler's time budget or add a second worker. Blind spot: its
+lag leg is silent while the lag is unknown (StreamsLagUnknown); the pending leg still works.
+
+## StreamsLagUnknown
+The group exists (`redis_stream_group_last_delivered_id` is exported) but its `redis_stream_group_lag` series is not: the
+server answers lag as nil after an XDEL tombstone in the group's unread range, or for a group created at an arbitrary id
+mid-stream, and the exporter drops the series (observed in the live scrape). While it lasts StreamsBacklogLag,
+StreamsEntriesLost (its lag term) and the lag leg of StreamsGroupNoConsumers cannot fire for that group. Find who ran
+XDEL (ACL log, slow log; no shipped role has +xdel), and check by hand: `XINFO GROUPS S` and `XLEN S` against what the
+producers wrote. The lag becomes valid again once the group has read past the deleted entry.
 
 ## StreamsNoGroup
 A stream under `q:` has no consumer group: nobody consumes it and the janitor never trims it (no group means nothing is
@@ -61,8 +75,10 @@ known to be consumed). A producer with `+xadd` can create such a stream with a r
 not an ACL one). Create the group (`XGROUP CREATE S G $` as admin) or delete the stray stream.
 
 ## StreamsStreamAbsent
-The stream named in the alert has no series: it was deleted, never created, or is not in the exporter's
-`--check-single-streams` list. Edit the selector and the list to your streams.
+A stream declared in `observability/expected-streams.txt` has no series: it was deleted, never created, or is not in the
+exporter's `--check-single-streams` list. The declared list is the ONE place to edit: add or remove a `q:<name>` line, run
+`bootstrap/render-expected-streams.sh --write` to re-render the alert, and list the same stream (and its `dlq:` twin) in
+the exporter flag; `scripts/cache-check.sh` fails when the rule, the list or the flag disagree.
 
 ## StreamsEntriesLost
 A stream holds fewer entries than its groups still owe (undelivered + pending): entries were DELETED. Causes: a producer
@@ -76,7 +92,20 @@ A consumer holds pending entries and has not read for over 5 minutes: it is hung
 entries are claimed by the other consumers after min-idle. To remove a dead consumer name from the
 group, FIRST make sure its pending is zero (`XINFO CONSUMERS S G`; let a live consumer
 XAUTOCLAIM them), THEN `XGROUP DELCONSUMER S G <name>` (the janitor role's `deregister` refuses
-otherwise): DELCONSUMER discards the consumer's pending entries and they are never redelivered.
+otherwise): DELCONSUMER discards the consumer's pending entries and they are never redelivered. The periodic
+`Janitor.sweep_consumers` does this for every name with no pending entry and a long idle, through the atomic server function
+`sweep_consumer` (it refuses a consumer that holds pending entries or was active a moment ago). A worker must poll at least once per sweep idle
+bound (an empty read counts) or it is swept while alive: harmless, its next read re-creates it. If the sweep errors with "Function not found" the
+library was never loaded (or was deleted): `FUNCTION LOAD REPLACE "$(cat conf/functions/streamguards.lua)"` as admin; nothing was deleted.
+
+## A consumer was deleted with pending entries
+(Only reachable by a manual `XGROUP DELCONSUMER`, the janitor credential used directly, or a bug: the sweep itself cannot do it.) The deleted
+consumer's pending records are gone for good: the entries sit below the group's last-delivered id, `>` and XAUTOCLAIM never return them, and the next
+janitor trim removes them. Recovery, as admin: 1) pause the janitor (its trim and sweep); 2) note the id from before the deletion (the
+group's last-delivered id at that time, or the oldest id the deleted consumer could hold: your handled-effects store tells which `idem` keys landed);
+3) `XGROUP SETID <stream> <group> <that id>` (or `0` for a full replay): every consumer then re-reads everything after it, and the consumers' idempotency
+(`idem` in the effect store's own transaction) absorbs the duplicates; 4) wait until lag returns to zero, then restart the janitor. If the entries were
+already trimmed, re-enqueue them from the producers' record of truth with the same `idem`. SETID is a break-glass grant: no service role holds it.
 
 ## StreamsDeadLetters
 Entries exceeded the delivery cap or the handler rejected them. Each dead-letter entry carries
@@ -84,4 +113,6 @@ Entries exceeded the delivery cap or the handler rejected them. Each dead-letter
 Inspect `XRANGE dlq:X - + COUNT 20`. Fix the cause, then re-enqueue by hand with a NEW XADD
 carrying the same `idem` (the effect store dedups if the effect had landed) and remove the
 dead letter with `XDEL` as admin only after the re-enqueue succeeded. A crash between the
-dead-letter XADD and the XACK of the original can produce two dead letters for one `orig_id`: dedup by it.
+dead-letter XADD and the XACK of the original can produce two dead letters for one `orig_id`: read them with
+`streamq.dead_letters` (dedup by `orig_stream`, `group`, `orig_id`, first wins) or dedup the same way in your own reader,
+and remove both with the XDEL.
