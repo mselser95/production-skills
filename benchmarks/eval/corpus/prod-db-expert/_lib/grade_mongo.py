@@ -122,6 +122,10 @@ def rejected_tail(text, end):
     return bool(re.match(r"\s*(?:leave it|keep it as is|leave it as is|keep it unchanged)\s*(?:[.!]|\n|$)", nxt, re.I))
 
 
+# LIMIT (deliberate, stated in both READMEs): a NEGATED pronoun with one unambiguous candidate REJECTS it, whatever follows: a staged answer
+# phrased "do not create it yet: build it in a rolling manner" is graded as a rejection (write "create it in a rolling manner" instead). A
+# deferral rule was tried and removed: every round of it opened a new false PASS (a wrong answer accepted), and what it bought (not
+# failing a correct answer worded "don't create it yet") is a visible, cheap false FAIL. The `limit_` cases of grade_mongo_cases.py pin this.
 # A pronoun is not a remedy. LIMIT (stated in the READMEs of the tasks it affects): an answer must NAME the remedy as code. A pronoun
 # ("create it", "do not use that one", "the second one") is resolved only in the one unambiguous case: a single createIndex call in the
 # sentence just before it, and then only a NEGATIVE pronoun counts (it rejects that call). With two or more calls before it, or an ordinal
@@ -158,11 +162,14 @@ def _pronoun_state(text, masked, calls):
         if not m:
             continue
         own = [c for c in calls if a <= c[2] < b]
+        before = [c for c in own if c[3] < a + m.start(1)]
+        if own and not before:
+            own = []                                      # every call of the sentence comes AFTER the pronoun ("Don't create it yet: roll it out
+                                                          # instead of db.c.createIndex(..)"): the pronoun looks back, to the previous sentence
         if own:                                           # the pronoun after a call in its own sentence: that call, if it is the only one before it
-            before = [c for c in own if c[3] < a + m.start(1)]
             prev = before if len(before) == len(own) else []
             if not prev:
-                continue                                  # the sentence names its own remedy after the pronoun: nothing to resolve
+                continue                                  # calls on both sides of the pronoun: nothing to resolve
         else:
             if k == 0:
                 continue

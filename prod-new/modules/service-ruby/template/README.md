@@ -161,3 +161,9 @@ There is no `rubocop:disable`, `steep:ignore`, `T.unsafe`, `# typed:`, `.rubocop
 fails the check; fix the code or change the template. Tracked `vendor/`, `coverage/`, `.steep/`, `.advisory-db/` fail it.
 The environment of every gate command is cleared except PATH, HOME, LANG, TMPDIR, BUNDLE_PATH and ADVISORY_DB
 (`gates/in-ruby.sh`), so `RUBYOPT`, `BUNDLE_*`, `GEM_HOME` in the caller cannot change a gate.
+
+## What the wrappers remove, and what they do not
+
+- **Containers.** A container a wrapper created is removed on exit, INT and TERM, by the id its `--cidfile` holds (validated as 64 hex digits, the file in a private temporary directory no container mounts); never by name, never with a prune. On INT or TERM the wrapper passes TERM to the docker client and exits 130 or 143; a second signal while the first is being handled ends it at once with the first signal's code.
+- **Images (`gates/live.sh`).** `gates/live.sh` (the runtime image it runs) removes the image THIS run built, once it is finished with it, by the id its build wrote to `--iidfile` (validated as `sha256:<64 hex>`) or by the label only this run puts on its build; it never removes an image by name or tag, and never one it did not build. The build is the only step that can be cut short by a signal: under the current builder (BuildKit) an interrupted build leaves no image behind, but its BUILD CACHE stays. Pruning is deliberately never used: a prune would also remove cache and images that belong to other work on the same machine.
+- **Clearing the cache by hand.** `docker builder prune` removes the unused build cache of this machine (add `--filter until=24h` to keep what is recent); with the legacy builder, leftover dangling images go with `docker image prune`. Run them yourself, knowing what else the machine builds.

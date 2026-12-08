@@ -704,10 +704,10 @@ if 'trap \'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null |
 # container cleanup, on the real wrapper text: every `docker run` in the gates carries a --cidfile whose path lies under no -v/--mount source (a
 # container could write another container's id there), and the only `docker rm` is `docker rm -f "$id"` of the id read from that file (validated as
 # 64 hex digits first); no other command removes a docker object (by name it could be someone else's)
-# the container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}, $(DOCKER) in a recipe); `run` may follow
-# `container`; a line continuation between the words is joined before matching
-_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?|\$\(DOCKER\w*\))"""
-_DRUN = _DK + r"\s+(?:container\s+)?run\b"
+# the container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}, $(DOCKER) in a recipe); `run`/`create` may follow
+# `container` or `compose`; a line continuation between the words is joined before matching
+_DK = r"""(?:\bdocker(?:-compose)?|\bpodman|\bnerdctl|"?\$\{?DOCKER\w*\}?"?|\$\(DOCKER\w*\))"""
+_DRUN = _DK + r"\s+(?:(?:container|compose)\s+)?(?:run|create)\b"
 def _logical(t):
     out, cur, n0 = [], "", 0
     for n, l in enumerate(t.splitlines(), 1):
@@ -730,6 +730,8 @@ for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d
         _e = re.search(r"\n(?=[^ \t])", _stmt)
         _stmt = _stmt[:_e.start()] if _e else _stmt
         _cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', _stmt)
+        if "compose" in _m.group(0):
+            fail("gradle-shape", _grel + ": a `docker compose run` can never comply: it has no way to record its container id, so nothing could remove it by id; use `docker run --cidfile`")
         if not _cf:
             fail("gradle-shape", _grel + ": a `docker run` without --cidfile (a timeout or a signal would leave its container running)")
         for _v in _cf:

@@ -48,13 +48,25 @@ unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_IN_GATE EVIDENCE_MAX_AGE EVIDENC
   GATE_CACHE GATE_CACHE_DIR GATE_CACHE_LOG GATE_CACHE_EPOCH XDG_CACHE_HOME \
   GATE_CACHE_TEST_FORMAT GATE_CACHE_TEST_BASHV GATE_CACHE_TEST_UNAME GATE_CACHE_TEST_TODAY
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/gate-cache-wiring.XXXXXX") || exit 2
-cleanup() { case $T in */gate-cache-wiring.*) rm -rf -- "$T" ;; esac; }
+# The scratch root must be OUTSIDE the repository: the wrapper refuses a cache directory inside the work tree it keys (cache directory refused), and the
+# pool gives every suite a private TMPDIR under the recorder's own TMPDIR, so a recorder started with TMPDIR inside the checkout (a local run) made the
+# real-table case fail while the suite passes alone. CI's TMPDIR is outside the checkout, which is the only reason it never showed there.
+# The base is CANONICAL (pwd -P: no trailing slash, no symlink): macOS TMPDIR ends with `/`, and "$TMPDIR/x" then holds `//`, which the wrapper refuses.
+{ b_abs=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P); } || b_abs=""
+base=${b_abs:-/tmp}
+root_p=$(cd "$root" && pwd -P)
+case "$base/" in "$root_p"/*|"$root"/*) base=/tmp ;; esac
+case $base in /*) ;; *) base=/tmp ;; esac
+base=$(cd "$base" && pwd -P)
+T=$(mktemp -d "$base/gate-cache-wiring.XXXXXX") || exit 2
+PROBE_D=""
+cleanup() { case $T in */gate-cache-wiring.*) rm -rf -- "$T" ;; esac; case $PROBE_D in */.evidence/wiring-tmpdir-probe.*) rm -rf -- "$PROBE_D" ;; esac; }
 trap cleanup EXIT
 mkdir -p "$T/home" "$T/tmp"; export HOME="$T/home" TMPDIR="$T/tmp"
 
 TAB=$'\t'
-CASES=0; FAILED=0
+CASES=0; FAILED=0; SKIPS=()
+skip() { SKIPS+=("$1 ($2)"); printf '  skip %s (%s)\n' "$1" "$2"; } # a skipped case is NOT an ok: it is counted apart and named at the end
 check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-72s %s\n' "$1" "$3"
   else printf '  FAIL %-72s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1))
     [ -s "${C:-/nonexistent}/err" ] && { echo "       stderr of the last run:"; head -n 6 "$C/err" | cut -c1-200 | sed 's/^/         /'; }; fi; }
@@ -399,7 +411,10 @@ t_real_table() {
   # NOT a scratch table: the REAL CACHED_SUITES of the recorder under test, at the real repository root (read-only use), is fed
   # to the wrapper's --explain. The entries come from `evidence-record.sh --list cached` (the recorder's own table and its own
   # argument builder), never from a regex over its text.
-  local e="$T/realtable" out lrc suite args n=0 nmiss=0 bad="" rc av=()
+  local e="$T/realtable" out lrc suite args n=0 nmiss=0 bad="" rc av=() noprobe=0
+  # The key probes `<tool> --version` for the tools the table's rows declare (env, seq, mv ...): BSD tools (macOS) have no --version, the wrapper then refuses (117),
+  # which is the KEY doing its job, not a defect of the table. The Linux key is not weakened for that: this check is declared Linux-only, visibly.
+  env --version >/dev/null 2>&1 || noprobe=1
   rm -rf "$e"; mkdir -p "$e/home" "$e/xdg"
   out=$(cd "$root" && capped 30 bash "$ER_SUBJECT" --list cached </dev/null 2>"$e/lerr"); lrc=$?
   check "real table: evidence-record.sh --list cached exits 0" 0 "$lrc"
@@ -414,7 +429,8 @@ t_real_table() {
   done <<<"$out"
   check "real table: at least one entry was listed (the check is not vacuous)" yes "$([ "$n" -gt 0 ] && echo yes || echo no)"
   check "real table: every suite named in the table exists" 0 "$nmiss"
-  check "real table: gate-run-cached.sh --explain on every real entry exits 119 (keyable, nothing run), never 116/117" "" "${bad# }"
+  if [ "$noprobe" = 1 ]; then skip "real table: --explain on every real entry exits 119" "this host's env has no --version (BSD): the tool-version key cannot be probed, Linux only"
+  else check "real table: gate-run-cached.sh --explain on every real entry exits 119 (keyable, nothing run), never 116/117" "" "${bad# }"; fi
 }
 t_degrade_dir() {
   # the advice in the wrapper's message works: GATE_CACHE_DIR must survive the recorder's clean start
@@ -490,11 +506,28 @@ t_degrade_fails() {
   check "default + HOME unset + a failing suite: degraded, the suite ran once (uncached), the step FAILS" "1 1 yes 1" "$RC $(cnt) $(suiteline FAIL) $(errlines)"
 }
 
-CASE_LIST="default off empty garbage ci_value readonly nesting nesting_unset attest ingate_attest ingate_attest_env ingate_runonce ingate_direct reason cached input_change run_id ci verify not_in_table refused failing degrade degrade_explicit degrade_dir degrade_116 degrade_ask degrade_shim degrade_cachedir degrade_fails typo real_table"
+t_scratch_outside_tree() { # a recorder whose TMPDIR is INSIDE the checkout (a local run): the suite still passes (proof the scratch root is moved out)
+  # The probe lives in .evidence/: inside the checkout (the suite's prefix test sees it) but dropped by run-once's tree_id (own_dirs_out and the untracked filter),
+  # so a suite running beside this one never sees an untracked file and no `+unstable` line can come from it. Proved below: the identity is equal before, during, after.
+  local d out rc made=0 before during during2 after
+  [ -d "$root/.evidence" ] || made=1
+  d="$root/.evidence/wiring-tmpdir-probe.$$"; PROBE_D=$d
+  before=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  mkdir -p "$d"; : > "$d/x"
+  during=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  out=$(TMPDIR="$d" WIRING_ONLY=real_table capped 100 bash "$SELF" 2>&1 </dev/null); rc=$?
+  during2=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  rm -rf -- "$d"; PROBE_D=""; [ "$made" = 0 ] || rmdir "$root/.evidence" 2>/dev/null || :
+  after=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  check "scratch root: with TMPDIR inside the checkout the real-table case still passes (rc 0, no refused cache directory)" "0 no" "$rc $(has "$out" 'cache directory refused')"
+  check "scratch root: the probe never changes the tree identity (before = during = after the nested run = after cleanup)" "same" "$([ "$before" = "$during" ] && [ "$before" = "$during2" ] && [ "$before" = "$after" ] && echo same || echo "differs: $before | $during | $during2 | $after")"
+}
+CASE_LIST="scratch_outside_tree default off empty garbage ci_value readonly nesting nesting_unset attest ingate_attest ingate_attest_env ingate_runonce ingate_direct reason cached input_change run_id ci verify not_in_table refused failing degrade degrade_explicit degrade_dir degrade_116 degrade_ask degrade_shim degrade_cachedir degrade_fails typo real_table"
 run_cases() {
   local c
   for c in ${WIRING_ONLY:-$CASE_LIST}; do "t_$c"; done
-  echo "$((CASES-FAILED)) ok, $FAILED failed"
+  local s; for s in ${SKIPS[@]+"${SKIPS[@]}"}; do printf 'skipped: %s\n' "$s"; done # BEFORE the summary: the count readers take the LAST `N ok`
+  echo "$((CASES-FAILED)) ok, $FAILED failed, ${#SKIPS[@]} skipped"
   [ "$CASES" -gt 0 ] || exit 2
   [ "$FAILED" -eq 0 ]
 }
