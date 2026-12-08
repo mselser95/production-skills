@@ -205,7 +205,23 @@ RED = [
  ("dc() keeps COMPOSE_FILE", "COMPOSE", sub(SH + "lib.sh", "env -u COMPOSE_FILE ", "env "), "hostile env", False),
  ("a direct docker compose call", "COMPOSE", append(SH + "dc.sh", "docker compose up"), "calls docker compose directly", False),
  ("runner loses the applock", "RUNNER", sub(SH + "migrate.sh", "sp_getapplock", "sp_noop"), "sp_getapplock", False),
- ("runner loses the receipt comparison", "RUNNER", sub(SH + "migrate.sh", "MIGRATE_POLICY_RECEIPT", "MIGRATE_X", True), "MIGRATE_POLICY_RECEIPT", False),
+ ("runner loses the verdict path", "RUNNER", sub(SH + "migrate.sh", "verdict=/verdict/verdict", "verdict=/nowhere/verdict"), "must keep verdict=/verdict/verdict", False),
+ ("runner drops its verdict refusal text", "RUNNER", sub(SH + "migrate.sh", "does not list exactly the migration files", "does not match", True), "does not list exactly the migration files", False),
+ ("the receipt variable returns in the runner", "RUNNER", append(SH + "migrate.sh", ': "${MIGRATE_POLICY_RECEIPT:-}"'), "MIGRATE_POLICY_RECEIPT is gone", False),
+ ("the receipt variable returns in compose", "RUNNER", sub(CO, "      MIGRATIONS_DIR: /migrations\n", "      MIGRATIONS_DIR: /migrations\n      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}\n"), "MIGRATE_POLICY_RECEIPT is gone", False),
+ ("a database session opens before the verdict is read", "RUNNER", sub(SH + "migrate.sh", 'i=0\nfor f in "${files[@]}"; do\n  i=$((i+1))', 'bash "$boot/sql.sh" app_migrator -Q x\ni=0\nfor f in "${files[@]}"; do\n  i=$((i+1))'), "before the first database session", False),
+ ("the runner checks the files against the verdict only once", "RUNNER", sub(SH + "migrate.sh", '  [ "$C" = "${vsums[$k]}" ] ||', '  [ -n "$C" ] ||'), "twice", False),
+ ("the policy service gets a network", "HARDENING", sub(CO, 'network_mode: "none"', 'network_mode: "service:sqlserver"'), "network_mode none", False),
+ ("the policy service image digest drifts", "IMAGE-PIN", sub(CO, "python:3.12-slim-bookworm@sha256:44cf", "python:3.12-slim-bookworm@sha256:aaaa"), "differs from image.lock", False),
+ ("the policy image is on latest", "IMAGE-PIN", sub(S + "image.lock", "policy.tag = 3.12-slim-bookworm", "policy.tag = latest"), "policy image", False),
+ ("the policy service runs as root", "HARDENING", sub(CO, 'network_mode: "none"\n    restart: "no"\n    user: "10001:10001"', 'network_mode: "none"\n    restart: "no"\n    user: "0:0"'), "non-root", False),
+ ("the policy service gets a writable root filesystem", "HARDENING", sub(CO, 'network_mode: "none"\n    restart: "no"\n    user: "10001:10001"\n    read_only: true', 'network_mode: "none"\n    restart: "no"\n    user: "10001:10001"\n    read_only: false'), "read_only must be true", False),
+ ("the policy service writes the verdict somewhere else", "HARDENING", sub(CO, "/var/tmp/verdict", "/tmp/verdict"), "entrypoint must be", False),
+ ("the runner mounts the verdict volume read-write", "HARDENING", sub(CO, "policy_verdict:/verdict:ro", "policy_verdict:/verdict"), "only the policy service may mount", False),
+ ("the backup job mounts the verdict volume read-write", "HARDENING", sub(CO, 'pids_limit: 100\n    environment:\n      HOME: /tmp\n    tmpfs: ["/tmp"]\n    volumes:\n', 'pids_limit: 100\n    environment:\n      HOME: /tmp\n    tmpfs: ["/tmp"]\n    volumes:\n      - policy_verdict:/x\n'), "only the policy service may mount", False),
+ ("the runner no longer waits for the policy service", "HARDENING", sub(CO, "      policy:\n        condition: service_completed_successfully\n", ""), "depends_on must be exactly", False),
+ ("the runner waits for the policy service only until it starts", "HARDENING", sub(CO, "condition: service_completed_successfully", "condition: service_started"), "depends_on must be exactly", False),
+ ("the policy service is renamed away", "HARDENING", sub(CO, "  policy:\n", "  policy2:\n"), "services must be exactly", False),
  ("runner acts as ops_admin", "RUNNER", append(SH + "migrate.sh", "bash /bootstrap/sql.sh ops_admin -Q x"), "only act as app_migrator", False),
  ("ledger insert after COMMIT", "RUNNER", sub(SH + "migrate.sh", "'COMMIT TRANSACTION;' 'GO'", "'GO'"), "COMMIT TRANSACTION", False),
  ("backup without CHECKSUM", "BACKUP", sub(SH + "backup.sh", "WITH CHECKSUM, COMPRESSION", "WITH COMPRESSION"), "CHECKSUM, COMPRESSION", False),
@@ -259,7 +275,7 @@ RED += [
  ("README TrustServerCertificate = 1", "CLIENT", append(RM, "Or `TrustServerCertificate = 1`."), "never suggest", False),
  ("README loses TrustServerCertificate=False", "CLIENT", sub(RM, "Encrypt=True;TrustServerCertificate=False;", "Encrypt=True;"), "client guidance", False),
  ("sql.sh loses -x", "RUNNER", sub(SQLSH, "SUBST=(-x);", "SUBST=();"), "must pass -x", False),
- ("migrate.sh turns substitution on", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh", "if out=$(bash /bootstrap/sql.sh --subst"), "may pass", False),
+ ("migrate.sh turns substitution on", "RUNNER", sub(MIGSH, 'if out=$(bash "$boot/sql.sh"', 'if out=$(bash "$boot/sql.sh" --subst'), "may pass", False),
  ("migrate.sh echoes the server's error text", "RUNNER", sub(MIGSH, 'echo "migrate: $applied applied, ${#files[@]} total"', 'echo "migrate: $applied applied, ${#files[@]} total"; echo "$out"'), "echoes the server", False),
  ("migrate.sh loses the directive refusal", "RUNNER", sub(MIGSH, "grep -qE", "grep -qF"), "refuse client directives", False),
  # --- ledger owner ---
@@ -334,7 +350,7 @@ RED += [
  ("export SQLSH_ with a split name in migrate.sh", "RUNNER", sub(MIGSH, "set -uo pipefail", 'set -uo pipefail\nexport SQLSH_SUB""ST=1'), "SQLSH_", False),
  ("declare -x with a split name in lib.sh", "RUNNER", append(SH + "lib.sh", 'declare -x "SQLSH_ALLOW"_SA=1'), "SQLSH_", False),
  ("--subst passed by the backup script", "RUNNER", append(SH + "backup.sh", "bash /bootstrap/sql.sh --subst app_backup -Q x"), "may pass", False),
- ("--allow-sa passed by migrate.sh", "RUNNER", sub(MIGSH, "if out=$(bash /bootstrap/sql.sh app_migrator", "if out=$(bash /bootstrap/sql.sh --allow-sa app_migrator"), "may pass", False),
+ ("--allow-sa passed by migrate.sh", "RUNNER", sub(MIGSH, 'if out=$(bash "$boot/sql.sh" app_migrator', 'if out=$(bash "$boot/sql.sh" --allow-sa app_migrator'), "may pass", False),
  ("sql.sh stops reading its caller", "RUNNER", sub(SQLSH, "/proc/$PPID/cmdline", "/proc/self/cmdline"), "by CALLER", False),
  ("init.sh passes --subst to a non-bootstrap file", "RUNNER", sub(INITSH, "sq ops_admin -i /bootstrap/20-database.sql", "sq --subst ops_admin -i /bootstrap/20-database.sql"), "variable substitution is allowed only", False),
  ("the collector runs EXEC", "METRICS", sub(CO2, "FROM sys.dm_exec_connections WHERE encrypt_option", "FROM sys.dm_exec_connections EXEC('x') WHERE encrypt_option"), "a query uses EXEC", False),
@@ -403,12 +419,21 @@ def pol_copy(tag, edits):
         t = t.replace(old, new)
     if edits and t == t0: print("FAIL pol edit changed nothing"); sys.exit(1)
     open(os.path.join(d, "migration_policy.py"), "w", encoding="utf-8").write(t); return d
+def expect_verdict(d, md):
+    """the verdict a correct policy writes for md: its own file's sha256, then sha256 + name per migration (hashed from the files' bytes)"""
+    me = hashlib.sha256(open(os.path.join(d, "migration_policy.py"), "rb").read()).hexdigest()
+    return "%s  migration_policy.py\n" % me + "".join("%s  %s\n" % (hashlib.sha256(open(os.path.join(md, f), "rb").read()).hexdigest(), f) for f in sorted(os.listdir(md)) if f.endswith(".sql"))
 def pol_case(tag, setup, pre, mut, rc, text):
+    """runs the real policy CLI (`--verdict`) over a copy of the migrations with a STALE verdict already in place: exit code, message, and the verdict itself
+    (exit 0: exactly the expected content and no temp file; any other exit: no verdict at all, so the stale one is gone)"""
     def run(mutate):
         d = pol_copy(tag, pre + (mut if mutate else []))
         md = os.path.join(d, "mig"); shutil.copytree(os.path.join(MOD, S, "migrations"), md); setup(md)
-        r = subprocess.run(["python3", "-I", os.path.join(d, "migration_policy.py"), "--receipt", md], capture_output=True, text=True, timeout=60)
-        return r.returncode == rc and text in (r.stdout + r.stderr)
+        vf = os.path.join(d, "verdict"); open(vf, "w").write("stale verdict of an earlier run\n")
+        r = subprocess.run(["python3", "-I", os.path.join(d, "migration_policy.py"), "--verdict", md, vf], capture_output=True, text=True, timeout=60)
+        if r.returncode != rc or text not in (r.stdout + r.stderr): return False
+        if rc == 0: return os.path.exists(vf) and open(vf).read() == expect_verdict(d, md) and not os.path.exists(vf + ".tmp")
+        return not os.path.exists(vf)
     return run
 def s_none(md): pass
 def s_empty(md):
@@ -418,32 +443,114 @@ def s_bad(md): open(os.path.join(md, "0006_x.sql"), "wb").write(b"SET XACT_ABORT
 def s_dir(md): os.mkdir(os.path.join(md, "0006_x.sql"))
 def s_finding(md): open(os.path.join(md, "0006_x.sql"), "w").write("SET XACT_ABORT ON;\nDROP TABLE app.customers;\n")
 FAULT_MIG = [("    out = []\n    control_findings(text, where, out)\n", "    out = []\n    raise IndexError('injected')\n")]
-FAULT_RECEIPT = [("def receipt(mig_dir, names):\n", "def receipt(mig_dir, names):\n    raise IndexError('injected')\n")]
+FAULT_RECEIPT = [("def verdict_text(digests, names):\n", "def verdict_text(digests, names):\n    raise IndexError('injected')\n")]
 EXC_MIG = [("        try: out += classify_migration(text, f)\n        except Exception as e:", "        try: out += classify_migration(text, f)\n        except ZeroDivisionError as e:")]
 EXC_MAIN = [("        except Exception as e:  # noqa: BLE001\n            print(\"FAIL POLICY", "        except ZeroDivisionError as e:  # noqa: BLE001\n            print(\"FAIL POLICY")]
 def live_case(n):
-    """the live script's `X=$(rcpt) || ...` lines, run with a fake classifier exiting n: the line must stop the script (never reach the marker)"""
+    """the live script's `pol || ...` lines, run with a fake policy service exiting n: the line must stop the script (never reach the marker)"""
     def run(mutate):
         src = open(os.path.join(MOD, "scripts", "sqlserver-live.sh"), encoding="utf-8").read().split("\n")
-        ls = [l for l in src if "$(rcpt)" in l]
+        ls = [l for l in src if l.startswith("pol ||")]
         if len(ls) < 4: return False
         for l in ls:
             if mutate: l = re.sub(r"\s*\|\|\s*\{[^}]*\}", "", l, count=1)
-            snippet = "rcpt() { return %d; }\nMIGRATE_POLICY_RECEIPT=\n%s\necho REACHED\n" % (n, l)
+            snippet = "pol() { return %d; }\n%s\necho REACHED\n" % (n, l)
             r = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True, timeout=20)
             if "REACHED" in r.stdout or r.returncode == 0: return False
         return True
     return run
-POLC = [
- ("policy: a clean directory exits 0 and prints a receipt", pol_case("ok", s_none, [], [("print(receipt(argv[1], names)); return 0", "print(receipt(argv[1], names)); return 3")], 0, "")),
- ("policy: an empty migrations directory exits 2 (P-SELF), never a receipt", pol_case("empty", s_empty, [], [("    if not files: raise SelfError(", "    if False: raise SelfError(")], 2, "P-SELF")),
- ("policy: undecodable bytes exit 2 (P-SELF)", pol_case("bad", s_bad, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (OSError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),
- ("policy: a .sql that is a directory exits 2 (P-SELF)", pol_case("dir", s_dir, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (UnicodeDecodeError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),
- ("policy: findings exit 1, not the self-error code", pol_case("find", s_finding, [], [("                return 1\n            print(receipt", "                return 2\n            print(receipt")], 1, "DROP")),
+# ---- the RUNNER, driven for real: the shipped migrate.sh (two path assignments pointed at scratch dirs) over scratch migrations, a verdict written by the REAL policy,
+# and a FAKE sql.sh that records every call (no server, no docker). A case passes when the right behaviour holds on the shipped runner AND fails on its mutant.
+FAKE_SQL = """#!/usr/bin/env bash
+# fake client: count every call; on `-i FILE` keep a copy of what would be sent; FAKE_SWAP="NAME:TEXT" rewrites that migration at the FIRST call (a swap between the policy run and the send)
+echo "$*" >>"$FAKE_DIR/calls"
+if [ -n "${FAKE_SWAP:-}" ] && [ ! -e "$FAKE_DIR/swapped" ]; then : >"$FAKE_DIR/swapped"; printf '%s\\n' "${FAKE_SWAP#*:}" >"$MIGRATIONS_DIR/${FAKE_SWAP%%:*}"; fi
+while [ "$#" -gt 0 ]; do [ "$1" = -i ] && { cat -- "$2" >>"$FAKE_DIR/sent"; break; }; shift; done
+exit 0
+"""
+def run_policy(d, md, vf):
+    return subprocess.run(["python3", "-I", os.path.join(d, "boot", "migration_policy.py"), "--verdict", md, vf], capture_output=True, text=True, timeout=60)
+def runner_case(tag, setup, edits, want_rc0, text, calls, swap=None, env_extra=None, sent_absent=None):
+    """setup(d, md, vf) after the real policy ran (the verdict exists iff the policy accepted); edits: the mutant's (old, new) pairs on a copy of migrate.sh.
+    Right behaviour: exit status (0 iff want_rc0), `text` in the output, exactly `calls` fake-client calls (None: at least one), `sent_absent` never sent."""
+    def run(mutate):
+        d = tempfile.mkdtemp(prefix="run_" + tag, dir=T)
+        for sub_ in ("boot", "vol", "fake"): os.mkdir(os.path.join(d, sub_))
+        shutil.copy(os.path.join(MOD, S, "bootstrap", "migration_policy.py"), os.path.join(d, "boot", "migration_policy.py"))
+        md = os.path.join(d, "mig"); shutil.copytree(os.path.join(MOD, S, "migrations"), md)
+        open(os.path.join(d, "boot", "sql.sh"), "w").write(FAKE_SQL)
+        vf = os.path.join(d, "vol", "verdict")
+        src = open(os.path.join(MOD, S, "bootstrap", "migrate.sh"), encoding="utf-8").read()
+        anchor = "boot=/bootstrap; verdict=/verdict/verdict"
+        if src.count(anchor) != 1: print("FAIL runner anchor %r not unique" % anchor); sys.exit(1)
+        ms = src.replace(anchor, "boot=%s; verdict=%s" % (os.path.join(d, "boot"), vf))
+        if mutate:
+            for old, new in edits:
+                if ms.count(old) != 1: print("FAIL runner mutation anchor not unique (%d): %r" % (ms.count(old), old)); sys.exit(1)
+                ms = ms.replace(old, new)
+            if ms == src.replace(anchor, "boot=%s; verdict=%s" % (os.path.join(d, "boot"), vf)): print("FAIL runner mutation changed nothing"); sys.exit(1)
+        rp = os.path.join(d, "migrate.sh"); open(rp, "w").write(ms)
+        if subprocess.run(["bash", "-n", rp], capture_output=True).returncode != 0: print("FAIL harness: the mutated runner does not parse (%s)" % tag); sys.exit(1)
+        r0 = run_policy(d, md, vf); setup(d, md, vf)
+        env = dict(os.environ, MIGRATIONS_DIR=md, FAKE_DIR=os.path.join(d, "fake"), TMPDIR=os.path.join(d, "vol"), **(env_extra or {}))
+        if swap: env["FAKE_SWAP"] = swap
+        r = subprocess.run(["bash", rp], capture_output=True, text=True, timeout=60, env=env)
+        out = r.stdout + r.stderr
+        if r.returncode in (126, 127) or "syntax error" in out or "unbound variable" in out: print("FAIL harness: the runner crashed (%s): %s" % (tag, out[:200])); sys.exit(1)
+        cf = os.path.join(d, "fake", "calls"); n = len(open(cf).read().splitlines()) if os.path.exists(cf) else 0
+        sent = open(os.path.join(d, "fake", "sent")).read() if os.path.exists(os.path.join(d, "fake", "sent")) else ""
+        if (r.returncode == 0) != want_rc0 or text not in out: return False
+        if calls is None and n == 0: return False
+        if calls is not None and n != calls: return False
+        return not (sent_absent and sent_absent in sent)
+    return run
+def r_none(d, md, vf): pass
+def r_finding(d, md, vf): s_finding(md); os.unlink(vf) if os.path.exists(vf) else None; run_policy(d, md, vf)   # the policy refuses: it leaves no verdict
+def r_bad(d, md, vf): s_bad(md); run_policy(d, md, vf)
+def r_empty(d, md, vf): s_empty(md); run_policy(d, md, vf)
+def r_empty_verdict(d, md, vf): open(vf, "w").close()
+def r_no_policy_file(d, md, vf): os.unlink(os.path.join(d, "boot", "migration_policy.py"))
+def r_other_policy(d, md, vf): open(os.path.join(d, "boot", "migration_policy.py"), "a").write("# a different policy file\n")
+def r_drop_last_line(d, md, vf): ls = open(vf).read().splitlines(); open(vf, "w").write("\n".join(ls[:-1]) + "\n")
+def r_extra_line(d, md, vf): open(vf, "a").write("%s  0006_not_here.sql\n" % ("a" * 64))
+def r_malformed(d, md, vf): open(vf, "a").write("not a verdict line\n")
+def r_edit_last(d, md, vf): open(os.path.join(md, "0005_customer_order_totals.sql"), "a").write("-- edited after the policy ran\n")
+def r_unlisted_file(d, md, vf): open(os.path.join(md, "0006_x.sql"), "w").write("SET XACT_ABORT ON;\n")
+SET_OFF = [('[ "${vnames[*]-}" = "${files[*]}" ] && [ "${#vnames[@]}" -eq "${#files[@]}" ] ||', "true ||"),   # the file-set comparison off; the later lookups default, so the mutant runs instead of crashing
+           ('= "${vsums[$k]}" ] || { echo "REFUSE: policy: ${files[$k]}', '= "${vsums[$k]-$(sha256sum <"${files[$k]}" | cut -d\' \' -f1)}" ] || { echo "REFUSE: policy: ${files[$k]}'),
+           ('  [ "$C" = "${vsums[$k]}" ] ||', '  [ "$C" = "${vsums[$k]-$C}" ] ||')]
+GATE_OFF = ('[ -f "$verdict" ] && [ -s "$verdict" ] ||', "true ||")
+RUNNERS = [
+ ("runner: files the policy accepted are applied (the fake client is called for every file)", runner_case("clean", r_none, [('[ "$vfirst" = "$mypol  migration_policy.py" ] ||', "false ||")], True, "migrate: 5 applied, 5 total", None)),
+ ("runner: a file the policy refuses leaves no verdict: refused, the client is never called", runner_case("refused", r_finding, [GATE_OFF], False, "no verdict at", 0)),
+ ("runner: a forged MIGRATE_POLICY_RECEIPT does not help a refused file", runner_case("forged", r_finding, [('[ -f "$verdict" ] && [ -s "$verdict" ] ||', '[ -f "$verdict" ] && [ -s "$verdict" ] || [ -n "${MIGRATE_POLICY_RECEIPT:-}" ] ||')], False, "no verdict at", 0, env_extra={"MIGRATE_POLICY_RECEIPT": "f" * 64})),
+ ("runner: a policy self-error (undecodable file) leaves no verdict: refused, the client is never called", runner_case("selferr", r_bad, [GATE_OFF], False, "no verdict at", 0)),
+ ("runner: an empty migrations directory is refused, the client is never called", runner_case("emptydir", r_empty, [('[ "${#files[@]}" -gt 0 ] ||', "true ||")], False, "no migrations", 0)),
+ ("runner: a missing verdict is refused (fail closed), the client is never called", runner_case("noverdict", lambda d, md, vf: os.unlink(vf), [GATE_OFF], False, "no verdict at", 0)),
+ ("runner: an empty verdict is refused, the client is never called", runner_case("emptyverdict", r_empty_verdict, [('[ -s "$verdict" ]', '[ -e "$verdict" ]')], False, "no verdict at", 0)),
+ ("runner: an unreadable policy file is refused (never skipped), the client is never called", runner_case("nopolicy", r_no_policy_file, [('[ -n "$mypol" ] ||', "true ||")], False, "is unreadable", 0)),
+ ("runner: a verdict written by another policy file is refused", runner_case("otherpolicy", r_other_policy, [('[ "$vfirst" = "$mypol  migration_policy.py" ] ||', "true ||")], False, "was not written by this runner", 0)),
+ ("runner: a present file the verdict does not list is refused, the client is never called", runner_case("unlisted", r_unlisted_file, SET_OFF, False, "does not list exactly", 0)),
+ ("runner: a verdict entry without a file is refused, the client is never called", runner_case("stale", r_extra_line, SET_OFF, False, "does not list exactly", 0)),
+ ("runner: a verdict missing a present file is refused, the client is never called", runner_case("short", r_drop_last_line, SET_OFF, False, "does not list exactly", 0)),
+ ("runner: a malformed verdict line is refused, the client is never called", runner_case("malformed", r_malformed, [('{ echo "REFUSE: policy: malformed verdict line" >&2; exit 1; }', "{ vsums+=(0); vnames+=(0); continue; }")], False, "malformed verdict line", 0)),
+ ("runner: a file edited after the policy ran is refused BEFORE any session (earlier files untouched)", runner_case("edited", r_edit_last, [('for k in "${!files[@]}"; do\n  [ "$(sha256sum', 'for k in ; do\n  [ "$(sha256sum')], False, "differs from the bytes the policy accepted", 0)),
+ ("runner: a file swapped between the up-front check and its send is refused; the swapped bytes are never sent", runner_case("swap", r_none, [('  [ "$C" = "${vsums[$k]}" ] ||', '  [ -n "$C" ] ||')], False, "differs from the bytes the policy accepted", 2, swap="0002_orders.sql:SET XACT_ABORT ON; -- SWAPPED-BYTES", sent_absent="SWAPPED-BYTES")),
+]
+POLC = RUNNERS + [
+ ("policy: a clean directory exits 0 and writes exactly the verdict (policy sha256, then sha256 + name per file), replacing a stale one", pol_case("ok", s_none, [], [("            os.replace(tmp, path)\n", "            pass\n")], 0, "verdict written")),
+ ("policy: the verdict is renamed into place, never written in place", pol_case("atomic", s_none, [("            os.replace(tmp, path)\n", "            print('MID', os.path.exists(path)); os.replace(tmp, path)\n")], [("            tmp = path + \".tmp\"\n", "            tmp = path\n")], 0, "MID False")),
+ ("policy: the verdict names the policy file's own bytes", pol_case("me", s_none, [], [('me = hashlib.sha256(fh.read()).hexdigest()', 'me = "0" * 64')], 0, "verdict written")),
+ ("policy: the verdict hashes the bytes that were classified", pol_case("bytes", s_none, [], [("digests[f] = hashlib.sha256(raw).hexdigest()", "digests[f] = hashlib.sha256(b\"\").hexdigest()")], 0, "verdict written")),
+ ("policy: a stale verdict is removed before classifying, on findings", pol_case("stale", s_finding, [], [("            remove_stale(path)\n            digests = {}", "            digests = {}")], 1, "DROP")),
+ ("policy: an empty migrations directory exits 2 (P-SELF), no verdict", pol_case("empty", s_empty, [], [("    if not files: raise SelfError(", "    if False: raise SelfError(")], 2, "P-SELF")),
+ ("policy: undecodable bytes exit 2 (P-SELF), no verdict", pol_case("bad", s_bad, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (OSError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),
+ ("policy: a .sql that is a directory exits 2 (P-SELF), no verdict", pol_case("dir", s_dir, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (UnicodeDecodeError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),
+ ("policy: findings exit 1, not the self-error code, no verdict", pol_case("find", s_finding, [], [("                return 1\n            tmp", "                return 2\n            tmp")], 1, "DROP")),
  ("policy: an exception while classifying one file is a named finding (P-INTERNAL), exit 1", pol_case("int", s_none, FAULT_MIG, EXC_MIG, 1, "P-INTERNAL")),
- ("policy: an exception outside classification exits 2 with a named message", pol_case("main", s_none, FAULT_RECEIPT, EXC_MAIN, 2, "P-SELF: internal error")),
- ("caller: sqlserver-live.sh stops when the classifier exits 1 on every receipt line", live_case(1)),
- ("caller: sqlserver-live.sh stops when the classifier exits 2 on every receipt line", live_case(2)),
+ ("policy: an exception outside classification exits 2 with a named message and leaves no verdict", pol_case("main", s_none, FAULT_RECEIPT, EXC_MAIN, 2, "P-SELF: internal error")),
+ ("caller: sqlserver-live.sh stops when the policy service exits 1 on every policy line", live_case(1)),
+ ("caller: sqlserver-live.sh stops when the policy service exits 2 on every policy line", live_case(2)),
 ]
 CTRL_NAME, META_NAME = "control: the unmutated module is green", "selftest-count: the count hook equals this run, every case reported once"
 REG = []
