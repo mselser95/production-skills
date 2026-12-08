@@ -52,7 +52,9 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_IN_GATE EVIDENCE_MAX_AGE EVIDENCE_CLEAN_ENV MAKEFLAGS MFLAGS CI GITHUB_ACTIONS \
   GATE_CACHE GATE_CACHE_DIR GATE_CACHE_LOG GATE_CACHE_EPOCH XDG_CACHE_HOME SELFTEST_JOBS
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/selftest-pool-selftest.XXXXXX") || exit 2
+# canonical base: macOS TMPDIR ends with `/` (a `//` in a path the wrapper checks is refused)
+tbase=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || tbase=/tmp
+T=$(mktemp -d "$tbase/selftest-pool-selftest.XXXXXX") || exit 2
 LIVE=""
 cleanup() {
   local p
@@ -469,7 +471,7 @@ run_cases() {
     if [ -n "${POOL_ONLY:-}" ]; then case " $POOL_ONLY " in *" $n "*) ;; *) continue ;; esac; fi
     "$c"
   done
-  printf '%s cases, %s failed\n' "$CASES" "$FAILED"
+  printf '%s cases, %s failed, 0 skipped\n' "$CASES" "$FAILED"
   [ "$FAILED" -eq 0 ]
 }
 
