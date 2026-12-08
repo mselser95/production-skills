@@ -241,6 +241,9 @@ scen() {
   cat "$B/.prod/evidence"/*.json > "$T/last.rec" 2>/dev/null
 }
 # exp: the scenario runs in THIS shell (its verdict goes to a file) so ATT_OUT, the full record text, survives for the checks that follow
+# diag: what a message check compared, printed on its FAIL line (run-once shows FAIL lines): the verdict the scenario returned, the record
+# files the attest left, their length and the head of the evidence text. A failure that cannot be reproduced must name its own cause.
+diag() { printf 'no: verdict=[%s] files=[%s] rec_len=%s probe_selftests_evidence=[%s]' "$(cat "$T/last.v" 2>/dev/null)" "$(cd "$B/.prod/evidence" 2>/dev/null && printf '%s ' *.json)" "${#ATT_OUT}" "$(printf '%s\n' "$ATT_OUT" | grep '"evidence"' | grep -E 'refused|manifest|suite-list' | head -c 800)"; }
 exp() { local v; scen "$3" > "$T/last.v"; v=$(cat "$T/last.v"); ATT_OUT=$(cat "$T/last.rec"); check "attest: $1" "$2" "$v"; }
 exp "CI, the concatenation of both shards' lines + both manifests -> PASS attested, nothing executed" "0 PASS/attested ran=0" full_ci
 exp "CI, shard 1's lines dropped -> FAIL (rejected), the suites are NOT re-executed" "1 FAIL/rejected ran=0" drop_ci
@@ -257,9 +260,9 @@ exp "manifests present but CI unset, shard 1's lines dropped -> FAIL (manifests 
 exp "manifest of index 1 missing -> FAIL" "1 FAIL/rejected ran=0" man_missing
 check "attest: ...naming index 1 of 2" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'missing for index 1 of 2' && echo yes || echo no)"
 exp "manifest with another run id -> FAIL" "1 FAIL/rejected ran=0" man_runid
-check "attest: ...naming the stale manifest file and saying how to clear it" "yes" "$(printf '%s' "$ATT_OUT" | grep -qF "shard-0-of-2.tsv: run id 'rZ' is not this run's 'rA' (a stale manifest of another run or CI attempt: in CI re-run ALL jobs, never only the failed ones; locally delete .evidence/shard-*-of-*.tsv)" && echo yes || echo no)"
+check "attest: ...naming the stale manifest file and saying how to clear it" "yes" "$(printf '%s' "$ATT_OUT" | grep -qF "shard-0-of-2.tsv: run id 'rZ' is not this run's 'rA' (a stale manifest of another run or CI attempt: in CI re-run ALL jobs, never only the failed ones; locally delete .evidence/shard-*-of-*.tsv)" && echo yes || diag)"
 exp "CI re-run of FAILED jobs only: manifests and lines of attempt rA-1 kept, attest under rA -> FAIL (fail closed)" "1 FAIL/rejected ran=0" man_attempt
-check "attest: ...and the message says to re-run ALL jobs" "yes" "$(printf '%s' "$ATT_OUT" | grep -q "run id 'rA-1' is not this run's 'rA'.*re-run ALL jobs" && echo yes || echo no)"
+check "attest: ...and the message says to re-run ALL jobs" "yes" "$(printf '%s' "$ATT_OUT" | grep -q "run id 'rA-1' is not this run's 'rA'.*re-run ALL jobs" && echo yes || diag)"
 check "stale manifests: a shard of run rS deletes the manifest of run rA, and never the other shard's manifest of its own run" "after0=[shard-0-of-2.tsv:rS] after1=[shard-0-of-2.tsv:rS shard-1-of-2.tsv:rS]" "$(scen stale)"
 exp "manifest with another HEAD -> FAIL" "1 FAIL/rejected ran=0" man_head
 exp "manifests with a different N (shard-0-of-2 and shard-1-of-3) -> FAIL" "1 FAIL/rejected ran=0" man_n
