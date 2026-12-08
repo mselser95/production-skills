@@ -219,11 +219,44 @@ PY
 )"
 if [[ "$owners_of_nv" == dynamic ]]; then ok "E invariants-non-vacuity is expected of exactly one group: dynamic"; else bad "E invariants-non-vacuity expected of: '$owners_of_nv'"; fi
 lock="$TMPDIR/prod-probe-$(cd "$fx" && pwd -P | shasum | cut -c1-12).lock"
-mkdir "$lock"
+( set -C; : >"$lock" )
 out="$(PROBE_LOCK_TRIES=1 runp --group static --out "$work/locked.json" 2>&1)"; rc=$?
-if (( rc == 2 )) && grep -qF "refusing to run beside it" <<<"$out" && [[ ! -e "$work/locked.json" ]] && [[ -d "$lock" ]]; then ok "E a held lock -> exit 2, nothing run, the holder's lock left in place"
-else bad "E held lock: rc=$rc, results written: $([[ -e "$work/locked.json" ]] && echo yes || echo no), lock still there: $([[ -d "$lock" ]] && echo yes || echo no)"; fi
-rmdir "$lock" 2>/dev/null
+if (( rc == 2 )) && grep -qF "refusing to run beside it" <<<"$out" && [[ ! -e "$work/locked.json" ]] && [[ -f "$lock" ]]; then ok "E a held lock -> exit 2, nothing run, the holder's lock left in place"
+else bad "E held lock: rc=$rc, results written: $([[ -e "$work/locked.json" ]] && echo yes || echo no), lock still there: $([[ -f "$lock" ]] && echo yes || echo no)"; fi
+rm -f "$lock"
+
+# E2. the lock is ATOMIC: N racers, exactly one winner, repeated. `mkdir` from
+# uutils coreutils (the CI image's) reported success to several racers (46 of 100
+# rounds had 2+ winners), so two probes mutated one tree at once. The acquire is
+# EXTRACTED from the probe (never re-typed here) and run by N concurrent shells
+# released together by a barrier file, `sleep` stubbed (a loser would wait 5 s).
+acq="$(awk '/^_locked=0$/{f=1} f{print} f&&/^for _ in .*PROBE_LOCK_TRIES/{exit}' "${PROBE:-$probe}")"
+if ! grep -q 'PROBE_LOCK_TRIES' <<<"$acq"; then bad "E2 could not extract the lock acquire from the probe"
+else
+  racer="$work/racer.sh"
+  { printf '%s\n' 'sleep() { :; }' 'export PROBE_LOCK_TRIES=1' 'until [[ -e "$GO_FILE" ]]; do :; done'
+    printf '%s\n' "$acq" 'echo "$_locked" > "$OUT_FILE"'; } > "$racer"
+  race_n=8; race_rounds="${RACE_ROUNDS:-100}"; race_multi=0; race_none=0
+  for ((rd=0; rd<race_rounds; rd++)); do
+    rdir="$work/race/$rd"; mkdir -p "$rdir"; pids=()
+    for ((k=0; k<race_n; k++)); do
+      LOCK="$rdir/lock" GO_FILE="$rdir/go" OUT_FILE="$rdir/out.$k" bash "$racer" 2>/dev/null & pids+=($!)
+    done
+    : > "$rdir/go"; wait "${pids[@]}" 2>/dev/null
+    winners="$(cat "$rdir"/out.* 2>/dev/null | grep -c '^1$')"
+    (( winners > 1 )) && race_multi=$((race_multi+1))
+    (( winners == 0 )) && race_none=$((race_none+1))
+    rm -rf "$rdir"
+  done
+  if (( race_multi == 0 && race_none == 0 )); then ok "E2 ${race_n} racers x ${race_rounds} rounds: exactly one winner every round"
+  else bad "E2 lock race: ${race_multi} round(s) with 2+ winners, ${race_none} with none (of ${race_rounds})"; fi
+  # A FIFO planted at the lock path is a HELD lock: refused, never a hang on open.
+  ffo="$work/ffo.lock"; mkfifo "$ffo"
+  fout="$(LOCK="$ffo" timeout 20 bash -c "sleep() { :; }; PROBE_LOCK_TRIES=1; ${acq}; echo locked=\$_locked" 2>&1)"; frc=$?
+  if (( frc == 0 )) && grep -qx 'locked=0' <<<"$fout"; then ok "E2 a FIFO planted at the lock path is a held lock: refused, no hang"
+  else bad "E2 FIFO at the lock path: rc=${frc} out='${fout}'"; fi
+  rm -f "$ffo"
+fi
 
 scenario "F. bad flags are refused"
 out="$(runp --group bogus 2>&1)"; rc=$?

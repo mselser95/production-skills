@@ -138,7 +138,7 @@ cd "$root" || exit 2
 # production code and restores it). They are group `dynamic`; a group runs as
 # ONE process, strictly sequentially, and one invocation runs at most one group
 # (`--group` twice is refused). Two probe processes on ONE checkout serialise on
-# the LOCK directory below -- and a process that cannot take it within the wait
+# the LOCK file below -- and a process that cannot take it within the wait
 # EXITS rather than running beside a mutation. In CI every group is its own job
 # with its own checkout, so no two groups ever share a tree.
 #
@@ -281,7 +281,7 @@ if [[ "$PROD_LANG" != go ]]; then
 fi
 
 # Two concurrent probe runs in the same repo fight over Go's fuzz cache and
-# produce a spurious "setup failed" — serialize on a lock dir instead of
+# produce a spurious "setup failed" — serialize on a lock file instead of
 # reporting a false FAIL.
 #
 # The key is the PHYSICAL path of the checkout, not the argument as typed: `.`,
@@ -292,9 +292,11 @@ fi
 # and its EXIT trap then deleted the lock it never held.
 LOCK="${TMPDIR:-/tmp}/prod-probe-$(pwd -P | shasum | cut -c1-12).lock"
 _locked=0
-for _ in $(seq 1 "${PROBE_LOCK_TRIES:-120}"); do mkdir "$LOCK" 2>/dev/null && { _locked=1; break; }; sleep 5; done
+# The lock is a FILE taken by an exclusive create (noclobber opens with O_EXCL), not `mkdir`: uutils mkdir can report success to several racers.
+# The existence test comes first because noclobber refuses only a REGULAR file: a FIFO planted here would hang the open.
+for _ in $(seq 1 "${PROBE_LOCK_TRIES:-120}"); do [[ ! -e "$LOCK" && ! -L "$LOCK" ]] && ( set -C; : >"$LOCK" ) 2>/dev/null && { _locked=1; break; }; sleep 5; done
 if (( ! _locked )); then
-  echo "verify-standard: another probe holds $LOCK on this checkout; refusing to run beside it (a non-vacuity row may be mutating source). Remove the directory if no probe is running." >&2
+  echo "verify-standard: another probe holds $LOCK on this checkout; refusing to run beside it (a non-vacuity row may be mutating source). Remove the file if no probe is running." >&2
   exit 2
 fi
 # Restore any in-flight mutation before anything else. The non-vacuity check
@@ -315,7 +317,7 @@ restore_mutations() {
     mv -f "$bak" "${bak%.nvbak}" 2>/dev/null
   done < <(find . -name '*.nvbak' -type f 2>/dev/null)
 }
-trap 'restore_mutations; rmdir "$LOCK" 2>/dev/null' EXIT INT TERM
+trap 'restore_mutations; rm -f "$LOCK"' EXIT INT TERM
 
 # ...and ACTUALLY run it now, which the comment above has promised since it was
 # written while the function had exactly two references: its definition and the
