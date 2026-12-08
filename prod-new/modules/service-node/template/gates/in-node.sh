@@ -75,10 +75,32 @@ cleanup() {
   rm -rf "$cidd"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# A signal reaches this script while the docker client runs: the client runs as a BACKGROUND job that this script `wait`s for, because a trap
+# cannot run while a FOREGROUND child does (the signal would be held until the container finished, and lost to a KILL). The trap passes TERM
+# to the client (bash starts background jobs with INT ignored, so INT is passed on as TERM), which proxies it to the container; if the
+# container ignores it, after 10 s this script exits and the EXIT trap removes the container by id. A second signal exits at once. stdin stays
+# the caller's (`<&0`: a background job would otherwise get /dev/null).
+child=""
+run_fg() { # <command...>: run it as a background job and wait for it
+  "$@" <&0 &
+  child=$!
+  local r=0
+  wait "$child" || r=$?
+  child=""
+  return "$r"
+}
+on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then exit (the EXIT trap removes the container)
+  trap 'exit 143' TERM INT
+  if [ -n "$child" ]; then
+    kill -s TERM "$child" 2>/dev/null || true
+    for _ in $(seq 1 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.2; done
+  fi
+  exit "$1"
+}
+trap 'on_signal 143' TERM
+trap 'on_signal 130' INT
 rc=0
-timeout "${IN_NODE_TIMEOUT:-300}" docker run --rm --init --cpus 1 --memory 1g --pids-limit 800 --user "$(id -u):$(id -g)" \
+run_fg timeout "${IN_NODE_TIMEOUT:-300}" docker run --rm --init --cpus 1 --memory 1g --pids-limit 800 --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e CI=true -e npm_config_ignore_pnpmfile=true ${IN_NODE_WRITEBACK:+-e IN_NODE_WRITEBACK} --cidfile "$cidd/cid" --name "$name" \
   -v "$src_mount" -w /src "$NODE_IMAGE" sh -c "$boot" sh "$pnpm_version" "$@" || rc=$?
 exit "$rc"
