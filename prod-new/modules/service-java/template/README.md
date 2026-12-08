@@ -33,7 +33,8 @@ retry horizon (events per retry period). `LedgerService.recover(journal)` rebuil
 journaled events (the journal is the source of truth, so a crash between the append and the index update cannot double
 apply on replay). This template's journal is `MemoryStore` (process lifetime) and `Main` starts empty, so across a restart
 the window starts empty until a durable store feeds `recover`: a duplicate that spans a restart is not detected unless the
-store replays.
+store replays. `recover` does not publish the rebuilt balance to telemetry (the Kotlin sibling does): the balance gauge
+reads from the first applied event after the recovery.
 
 Memory: an event id is at most 64 characters (`Event.MAX_ID_LENGTH`, enforced by `Event.valid()` before any id reaches the
 index, so a longer id is INVALID), about 200-300 bytes of heap per remembered id with the hash-set and deque overhead; the
@@ -59,10 +60,12 @@ failed append throws with the balance and the index untouched (`aFailingJournalL
 set, image, zones, test sources parsed), then the Gradle part: Spotless (google-java-format), Error Prone with
 NullAway at error level, JUnit and jqwik tests, the architecture test, and finally the runner's XML totals
 (tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured in a 2-CPU container: on the PREVIOUS head (the whole Gradle home copied for the test run) `make deps` (the one online step) 208 s cold and
-`make check-fast` 102 s, then 83 s on the next run; on THIS head (read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
-(host artifact cache warm) and one `make check-fast` 60 s with the cache filled (an unsaved earlier run on this head read 42 s), the same tests as
-before: `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red as required. The preflight
-alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,
+`make check-fast` 102 s, then 83 s on the next run; on an EARLIER head (PR #140, before the ledger change; read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
+(host artifact cache warm) and one `make check-fast` 60 s with the cache filled, with `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red
+as required. On THIS head (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with
+the network off, with the Gradle steps assembled by hand in the JDK image (the same invocations as the Makefile) rather than run through
+`make check-fast`; the canary was checked by hand (the planted ledger defect failed 22 of 31 tests); the neuter script was not run on this head (it did
+not finish inside the two-minute limit). The preflight alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,
 osv-scanner audit), `make image` (the runtime image) and the scanner image; their descriptions below are the design, not a measurement.
 `make verify`: check-fast, PIT mutation threshold (core and orchestration), CycloneDX SBOM, osv-scanner audit.
 Not gated: line coverage, load, the network edge.
