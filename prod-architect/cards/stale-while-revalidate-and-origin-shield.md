@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether an expired cache entry is served stale while it refreshes in the background, and whether edge caches fetch through one shield tier to protect the origin
 tools: cache-redis
-related: edge-cache-keys-and-ttl-policy, cache-consistency-at-scale, cache-aside-and-invalidation, backpressure-and-overload, stampede-protection-choice, ttl-budget-and-jitter, conditional-requests-and-targeted-purge
+related: edge-cache-keys-and-ttl-policy, cache-consistency-at-scale, cache-aside-and-invalidation, backpressure-and-overload, stampede-protection-choice, ttl-budget-and-jitter, conditional-requests-and-targeted-purge, read-through-and-refresh-ahead-choice
 ---
 ## When
 Preconditions: Brief staleness is acceptable for the content class (a stated bound in seconds), and an origin fetch is slow or costly enough that waiting users and simultaneous refreshes matter. [own: staleness bound must come from the product, not the cache]
@@ -17,6 +17,8 @@ Scale: A popular object expiring with more than 100 concurrent requests per seco
 - Add jitter to lifetimes of objects created together so they do not all expire in the same second. [own: synchronised expiry produces a periodic miss storm]
 - Choose the freshness lifetime and the stale window together so that their sum, plus a typical origin fetch time, stays within the product's staleness bound; the worst age a user sees is the lifetime plus the stale window plus the revalidation fetch time. [own: age is lifetime plus window plus fetch time]
 - Compute the age of a stored response, and whether it is still fresh, by the standard freshness rules (lifetime from the response header, age since the response was generated) so every tier agrees on when an entry is stale. [cite: paper:rfc9111]
+- Where serving a stale copy is not allowed, recompute a little before expiry instead: a probability that rises as expiry nears, scaled by the stored recompute time, spreads the refreshes with no lock and no stale answer. [cite: paper:optimal-probabilistic-stampede-prevention]
+
 ## Avoid
 - Stale serving for prices, balances, permissions or any response where an old value causes a wrong action. [own: an outdated permission can grant access after removal]
 - A shield tier with no failure path; when it is down, edges must fall back to the origin with a rate limit. [own: otherwise the shield is a single point of failure]
