@@ -60,14 +60,15 @@ ADMIN_CMDS = {"setParameter", "shutdown", "replSetReconfig", "replSetStepDown", 
               "setDefaultRWConcern", "replSetInitiate", "replSetFreeze", "compact"}
 SERVER_JS_FNS = {"eval", "Function", "mapReduce", "load"}
 SERVER_JS_KEYS = {"$where", "$function", "$accumulator"}
+REGEX_OR_CONTEXTUAL = {"return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await", "async", "let", "static", "get", "set"}
 PUNCT_BEFORE_REGEX = set("(,=:[!&|?{};+-*%<>~^") | {"return", "typeof", "case", "in", "of", "void", "delete", "throw", "else", "do"}
 
 
 class Tok:
-    __slots__ = ("kind", "text", "line")
+    __slots__ = ("kind", "text", "line", "ctrl")
 
-    def __init__(self, kind, text, line):
-        self.kind, self.text, self.line = kind, text, line
+    def __init__(self, kind, text, line, ctrl=False):
+        self.kind, self.text, self.line, self.ctrl = kind, text, line, ctrl
 
 
 def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
@@ -75,6 +76,7 @@ def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
     toks, i, n, line = [], i0, len(raw), line0
     depth = 0
     code_on_line = False
+    pstack = []
     while i < n:
         c = raw[i]
         if c == "\n":
@@ -95,11 +97,14 @@ def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
                 buf.append(raw[j]); j += 1
             toks.append(Tok("str", "".join(buf), line)); code_on_line = True; i = j + 1; continue
         if c == "`":
+            if i > i0 and re.match(r"[\w$)\]]", raw[i - 1]):
+                toks.append(Tok("tmpl", "tagged", line))   # a tagged template runs a function on the text: refused by the closed-world pass
             j = i + 1; buf = []; start_line = line
             while j < n and raw[j] != "`":
                 if raw[j] == "\\" and j + 1 < n:
                     buf.append(raw[j + 1]); j += 2; continue
                 if raw.startswith("${", j):
+                    toks.append(Tok("tmpl", "${", line))   # a substitution is code the lint reads (below) AND something the closed-world pass refuses
                     sub, j2 = tokenize(raw, comments, line, j + 2, True)
                     toks.append(Tok("punct", "(", line)); toks.extend(sub); toks.append(Tok("punct", ")", line))
                     line += raw.count("\n", j, j2); j = j2; continue
@@ -107,21 +112,17 @@ def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
                 buf.append(raw[j]); j += 1
             toks.append(Tok("str", "".join(buf), start_line)); code_on_line = True; i = j + 1; continue
         if c == "/":
+            # `/` is a division only where JavaScript's grammar makes that certain from the previous token; everywhere else it may start a regular expression, and a regex
+            # LITERAL is refused outright (guessing hides the rest of a line): after a number/string/identifier (not a keyword or contextual word), `]`, and a `)` that does not close an
+            # if/while/for/with head, it is a division; after `++`/`--`, `}`, an operator, `(`, `,`, `=`, a keyword or at the start, it is AMBIGUOUS-SYNTAX (refused)
             prev = toks[-1] if toks else None
-            if prev is None or (prev.kind == "punct" and prev.text in PUNCT_BEFORE_REGEX) or (prev.kind == "ident" and prev.text in PUNCT_BEFORE_REGEX):
-                j = i + 1; incls = False
-                while j < n and raw[j] != "\n":
-                    if raw[j] == "\\": j += 2; continue
-                    if raw[j] == "[": incls = True
-                    elif raw[j] == "]": incls = False
-                    elif raw[j] == "/" and not incls: break
-                    j += 1
-                if j < n and raw[j] == "/":   # closed on this line: a regex literal. Not closed: a division (a "regex" would swallow the rest of the line and hide what follows)
-                    if prev is not None and prev.kind == "punct" and prev.text == "}":
-                        toks.append(Tok("ambig", "/", line))   # after a `}` only the parser knows (`{} / 2` or a regex statement): refused
-                    j += 1
-                    while j < n and (raw[j].isalpha()): j += 1
-                    toks.append(Tok("regex", "", line)); code_on_line = True; i = j; continue
+            division = False   # (after `++` / `--` the previous token is a `+` / `-`, which is not on the division list below: refused)
+            if prev is not None:
+                if prev.kind in ("num", "str"): division = True
+                elif prev.kind == "ident": division = prev.text not in REGEX_OR_CONTEXTUAL
+                elif prev.kind == "punct": division = prev.text == "]" or (prev.text == ")" and not prev.ctrl)
+            if not division:
+                toks.append(Tok("ambig", "/", line))
         m = re.match(r"[A-Za-z_$][\w$]*", raw[i:i + 200])
         if m:
             toks.append(Tok("ident", m.group(0), line)); code_on_line = True; i += m.end(); continue
@@ -134,6 +135,10 @@ def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
                 if depth == 0:
                     return toks, i + 1
                 depth -= 1
+        if c == "(":
+            pstack.append(bool(toks) and toks[-1].kind == "ident" and toks[-1].text in ("if", "while", "for", "with"))
+        elif c == ")":
+            toks.append(Tok("punct", c, line, pstack.pop() if pstack else False)); code_on_line = True; i += 1; continue
         toks.append(Tok("punct", c, line)); code_on_line = True; i += 1
     return toks, i
 
@@ -218,6 +223,80 @@ def key_doc(toks):
     return tuple(pairs)
 
 
+# ---- the closed world (a script is judged only where the lint can read what runs) ----
+FORBIDDEN_IDENTS = {"eval", "Function", "load", "require", "import", "process", "globalThis", "global", "this", "Reflect", "Proxy", "constructor", "__proto__", "prototype",
+                    "arguments", "module", "exports", "with", "setTimeout", "setInterval", "Object"}
+KEYWORD_HEADS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof", "else", "do", "in", "of", "new", "delete", "void", "throw", "case", "await", "yield",
+                 "class", "super", "async", "let", "const", "var"}
+FREE_ALLOW = {"print", "printjson", "sleep", "cat", "ObjectId", "ISODate", "NumberLong", "NumberInt", "NumberDecimal", "UUID", "BinData", "Timestamp", "MinKey", "MaxKey",
+              "Date", "parseInt", "parseFloat", "isNaN", "Number", "String", "Boolean", "Array", "Error"}
+NEW_ALLOW = {"Date", "ObjectId", "Timestamp", "UUID", "BinData", "Error"}
+HANDLE_MAKERS = {"getSiblingDB", "getCollection", "getDB"}
+
+
+def chain_from(toks, k):
+    """the member chain `root . a . b(...) . c ...` starting at toks[k] -> ([(name, call_args_tokens | None, index)], index after the chain)"""
+    els, j = [], k + 1
+    while j + 1 < len(toks) and toks[j].text == "." and toks[j + 1].kind == "ident":
+        nm = toks[j + 1].text
+        if j + 2 < len(toks) and toks[j + 2].text == "(":
+            cl = match_paren(toks, j + 2)
+            if cl < 0: break
+            els.append((nm, toks[j + 3:cl], j + 1)); j = cl + 1
+        else:
+            els.append((nm, None, j + 1)); j += 2
+    return els, j
+
+
+def closed_world(toks, add, known_ops):
+    n = len(toks)
+    roots, decl = {"db"}, set()
+    for k in range(n - 3):   # `const NAME = db.getSiblingDB("lit")` / `... .getCollection("lit")`: NAME is another root, bound by the same rules
+        if toks[k].kind == "ident" and toks[k].text == "const" and toks[k + 1].kind == "ident" and toks[k + 2].text == "=" and toks[k + 3].kind == "ident" and toks[k + 3].text in roots:
+            els, end = chain_from(toks, k + 3)
+            calls = [e for e in els if e[1] is not None]
+            if els and els[-1][1] is not None and els[-1][0] in HANDLE_MAKERS and all(e[1] is not None for e in els) and all(len(e[1]) == 1 and e[1][0].kind == "str" for e in calls if e[0] in HANDLE_MAKERS):
+                roots.add(toks[k + 1].text); decl.add(k + 1)
+    for k, t in enumerate(toks):
+        prev = toks[k - 1] if k else None
+        if t.kind == "tmpl":
+            add(k, "a template literal with a ${...} substitution or a tag: the text is built at run time, the lint does not follow it")
+        if t.kind == "punct" and t.text == "?" and k + 1 < n and toks[k + 1].kind == "punct" and toks[k + 1].text == ".":
+            add(k, "optional chaining (`?.`): a chain the lint cannot follow call by call")
+        if t.kind == "ident":
+            if t.text in FORBIDDEN_IDENTS:
+                add(k, "`%s`: it can reach any operation (or other code) without naming it; refused wherever it appears" % t.text)
+            if k + 1 < n and toks[k + 1].text == "(" and not (prev is not None and prev.text == "."):
+                if t.text not in KEYWORD_HEADS and t.text not in FREE_ALLOW and t.text not in roots and t.text not in FORBIDDEN_IDENTS and not (prev is not None and prev.text == "function"):
+                    add(k, "a call of %s(): a free function the lint does not know (the allowed ones: %s)" % (t.text, ", ".join(sorted(FREE_ALLOW))))
+            if prev is not None and prev.text == "new" and t.text not in NEW_ALLOW and t.text not in FORBIDDEN_IDENTS:
+                add(k, "new %s: a constructor the lint does not know (the allowed ones: %s)" % (t.text, ", ".join(sorted(NEW_ALLOW))))
+            if prev is not None and prev.text == "." and t.text in ("call", "apply", "bind"):
+                add(k, ".%s(): calls a function through another, so what is called is not written down" % t.text)
+        if t.kind == "punct" and t.text == "[" and prev is not None:
+            member = (prev.kind == "ident" and prev.text not in KEYWORD_HEADS) or prev.kind == "str" or (prev.kind == "punct" and prev.text in ")]")
+            if member:
+                cl = match_paren(toks, k)
+                inner = toks[k + 1:cl] if cl > 0 else []
+                if not (len(inner) == 1 and inner[0].kind in ("num", "str")):
+                    add(k, "a computed member access x[expr]: only a literal number or string may index (the name decides which operation runs)")
+        if t.kind == "ident" and t.text in roots and k not in decl and not (prev is not None and prev.text == "."):
+            if k + 1 >= n or toks[k + 1].text != ".":
+                add(k, "the database handle `%s` used as a value (assigned, passed, returned, spread, destructured, parenthesised): it may only start a direct call chain" % t.text)
+                continue
+            els, end = chain_from(toks, k)
+            calls = [e for e in els if e[1] is not None]
+            if not calls:
+                add(k, "`%s.%s` read without a call: a handle's member may only be called" % (t.text, els[0][0] if els else "?"))
+            for nm, args, ix in calls:
+                if nm in HANDLE_MAKERS and not (len(args) == 1 and args[0].kind == "str"):
+                    add(ix, "%s() with a name that is not a string literal: the lint cannot tell which database or collection" % nm)
+                if nm not in known_ops:
+                    pass   # reported by the method allowlist pass
+            if calls and calls[-1][0] in HANDLE_MAKERS and not (k > 0 and toks[k - 1].text == "="):
+                add(k, "a chain that ends in a handle (%s(...)) is neither called nor bound by `const NAME = ...`" % calls[-1][0])
+
+
 def lint_file(path, raw, declared, out):
     comments = []
     toks, _ = tokenize(raw, comments)
@@ -250,9 +329,10 @@ def lint_file(path, raw, declared, out):
             if ok: aliases.add(toks[k + 1].text)
     for k, t in enumerate(toks):
         if t.kind == "ambig":
-            add("AMBIGUOUS-SYNTAX", k, "a `/` after a `}`: a regular expression or a division, only the parser knows; the lint cannot tell what the rest of the line is")
+            add("AMBIGUOUS-SYNTAX", k, "a `/` whose meaning (division or a regular-expression literal) depends on context the lint does not track; regular-expression literals are refused")
         if t.kind == "punct" and t.text == "\\":
             add("IDENT-ESCAPE", k, "a backslash outside a string, regex or comment: a \\u escape can spell any identifier (`.\\u0064rop()` is `.drop()`), the lint cannot read it")
+    closed_world(toks, lambda i_, msg_: add("UNRECOGNISED-OPERATION", i_, msg_), SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"})
     # closed world: a method called on the database handle (or a collection of it) that the lint does not know is a finding
     KNOWN_OPS = SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"}
     for k, t in enumerate(toks):
@@ -270,8 +350,6 @@ def lint_file(path, raw, declared, out):
                 else:
                     last_call = None
                     j += 2
-            if j < len(toks) and toks[j].text == "[" and (toks[j - 1].kind == "ident" or last_call in ("getSiblingDB", "getCollection", "getDB")):
-                add("UNRECOGNISED-OPERATION", j, "a computed member access on the database handle (`db[name]`): the name is not a literal, so the lint cannot tell which operation it is")
 
     for i, t in enumerate(toks):
         if t.kind not in ("ident", "str"):

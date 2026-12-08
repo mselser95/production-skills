@@ -64,7 +64,11 @@ RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-
 MIN_REASON = 10
 SERVER_LWT = None   # set by --server-config FILE: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
 KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SELECT", "SHOW", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
-               "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "FLUSH", "LOAD", "USE", "EXPLAIN", "DESCRIBE", "DESC", "OPTIMIZE"}
+               "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "FLUSH", "LOAD", "EXPLAIN", "DESCRIBE", "DESC", "OPTIMIZE"}
+# the mariadb client's own commands (`help` on the pinned client lists them): at the START of a statement the client runs them as commands and then reads the next line as a NEW statement,
+# so a lint that sees one statement ("use mysql\nDROP TABLE user;") is wrong about what runs. Verified one by one against the real client; refused
+CLIENT_WORDS = {"charset", "clear", "connect", "delimiter", "edit", "ego", "exit", "go", "help", "nopager", "notee", "nowarning", "pager", "print", "prompt", "quit", "costs", "rehash",
+                "sandbox", "source", "status", "system", "tee", "use", "warnings"}
 CREATE_KINDS = {"TABLE", "INDEX", "VIEW", "PROCEDURE", "FUNCTION", "TRIGGER", "EVENT", "DATABASE", "SCHEMA", "SEQUENCE"}
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 ALLOW = re.compile(r"ddl-lint:\s*allow\b\s*(\S*)\s*(.*)$", re.I)
@@ -306,6 +310,8 @@ def lint_file(path, raw, out):
             add("CLIENT-COMMAND", idx, sl, "a backslash outside a string: a mysql client command (\\g ends the statement, \\! runs a shell command, seen): the text after it is a different statement than the lint reads")
         if w0 == "SET" and any("SQL_MODE" in x for x in ws):
             add("SQL-MODE-CHANGE", idx, sl, "SET sql_mode changes how the client and server read the text that follows (NO_BACKSLASH_ESCAPES: the client then splits `'a\\'; SELECT 2;` differently from this lint, seen)")
+        if w0.lower() in CLIENT_WORDS:
+            add("CLIENT-COMMAND", idx, sl, "`%s` at the start of a statement is a mysql CLIENT command (seen against the pinned client): it runs as a command and the next line starts a new statement the lint does not see" % w0.lower()); continue
         if w0 not in KNOWN_FIRST:
             add("UNRECOGNISED-STATEMENT", idx, sl, "a statement this lint does not know (%s ...): it cannot be judged, so it is refused until acknowledged" % w0); continue
         # transaction state
@@ -575,7 +581,7 @@ def main(argv):
             except (OSError, ImportError) as e:
                 print("mysql-migration-lint: --server-config: %s" % e, file=sys.stderr); return 2
             items, problems = mysql_cnf.entries(text)
-            opts, more = mysql_cnf.effective(items, {"mysqld", "server"})
+            opts, more = mysql_cnf.effective(items, {"mysqld", "server"}, ("lock_wait_timeout",))
             if problems + more:
                 print("mysql-migration-lint: --server-config refused: %s" % "; ".join(problems + more), file=sys.stderr); return 2
             v_ = opts.get("lock_wait_timeout")

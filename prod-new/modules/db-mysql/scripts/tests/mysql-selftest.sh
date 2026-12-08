@@ -513,20 +513,35 @@ lintc() { local name=$1 want=$2; shift 2; n=$((n+1)); [ -z "$CNT" ] || return 0;
   esac
   : > "$T/r.$n.bad"; echo "FAIL lint: $name (wanted $want, rc $rc): $(head -n 2 <<<"$o" | head -c 240)"; }
 # lintm NAME 'old' 'new' EXPECT FILE : the lint with ONE edit must now FAIL the expectation that the real lint meets (so the fixture is what notices the edit)
-lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; n=$((n+1)); [ -z "$CNT" ] || return 0; local d="$T/lintm.$n" m o rc; m="$d/mysql_migration_lint.py"; mkdir -p "$d"; cp "$MOD/scripts/mysql_cnf.py" "$d/"
-  if ! python3 -I - "$LINT" "$m" "$old" "$new" <<'PYM'
+# lm_apply OLD NEW FILE: the lint with ONE edit applied to a copy placed like the real one (mysql_cnf.py beside it); sets LM_O / LM_RC; returns 1 when the edit did not apply
+lm_apply() { local d="$T/lintm.$n"; mkdir -p "$d"; cp "$MOD/scripts/mysql_cnf.py" "$d/"; LM_M="$d/mysql_migration_lint.py"
+  python3 -I - "$LINT" "$LM_M" "$1" "$2" <<'PYM' || return 1
 import sys
 src = open(sys.argv[1]).read()
 if sys.argv[3] not in src: sys.exit(1)
 open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
 PYM
-  then : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name: the edit did not apply"; return; fi
-  o=$(python3 -B -I "$m" "$file" 2>&1); rc=$?
-  # a mutant that crashes (traceback, or an exit code outside the lint's 0/1) is a harness failure, never a kill: the changed detector must still RUN and give another verdict
-  if grep -q "Traceback" <<<"$o" || { [ "$rc" != 0 ] && [ "$rc" != 1 ]; }; then : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name crashed (rc $rc): $(tail -n 1 <<<"$o" | head -c 160)"; return; fi
-  if [ "$want" = clean ]; then [ "$rc" != 0 ] && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }
-  else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }; fi
-  : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name stayed green"; }
+  LM_O=$(python3 -B -I "$LM_M" "$3" 2>&1); LM_RC=$?; }
+# lm_judge WANT: 0 = the mutant changed the verdict (killed), 1 = it still gives the real verdict (survived), 2 = it crashed (harness failure, not a kill)
+lm_judge() { local want=$1
+  if grep -q "Traceback" <<<"$LM_O" || { [ "$LM_RC" != 0 ] && [ "$LM_RC" != 1 ]; }; then return 2; fi
+  if [ "$want" = clean ]; then [ "$LM_RC" != 0 ] && return 0; return 1; fi
+  { [ "$LM_RC" != 1 ] || ! grep -q "^FAIL $want " <<<"$LM_O"; } && return 0; return 1; }
+LM_CTL=0
+# the CONTROL: the unmutated copy, placed the same way, must give the right verdict on every bad fixture of the pair list and on every good fixture; else the harness is broken and no mutant row is judged
+lm_control() { n=$((n+1)); [ -z "$CNT" ] || return 0; local d="$T/lintm.ctl" f bad_=0 pr w o rc; mkdir -p "$d"; cp "$LINT" "$MOD/scripts/mysql_cnf.py" "$d/"
+  for pr in $PAIRS; do f="$FXD/bad/${pr%%:*}.sql"; w=${pr#*:}
+    o=$(python3 -B -I "$d/mysql_migration_lint.py" "$f" 2>&1); grep -q "^FAIL $w " <<<"$o" || { bad_=1; echo "control: $f lost $w"; }; done
+  for f in "$FXD"/good/*.sql; do o=$(python3 -B -I "$d/mysql_migration_lint.py" "$f" 2>&1); rc=$?; [ "$rc" = 0 ] || { bad_=1; echo "control: $f is not clean"; }; done
+  if [ "$bad_" = 0 ]; then LM_CTL=1; : > "$T/r.$n.ok"; echo "RED  lint mutants: the unmutated copy gives the right verdict on every fixture (control)"; else : > "$T/r.$n.bad"; echo "FAIL lint mutants: the mutation harness is broken (control)"; fi; }
+lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; n=$((n+1)); [ -z "$CNT" ] || return 0
+  [ "$LM_CTL" = 1 ] || { : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name: the control failed, so no row is judged"; return; }
+  lm_apply "$old" "$new" "$file" || { : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name: the edit did not apply"; return; }
+  lm_judge "$want"; case $? in 0) : > "$T/r.$n.ok"; echo "RED  lint mutant: $name";; 2) : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name crashed (rc $LM_RC): $(tail -n 1 <<<"$LM_O" | head -c 160)";; *) : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name stayed green";; esac; }
+# the self-check row: an edit that applies but changes nothing must be reported as SURVIVED (so the judge can tell a dead mutant from a live one)
+lintm_selfcheck() { n=$((n+1)); [ -z "$CNT" ] || return 0
+  lm_apply 'MIN_REASON = 10' 'MIN_REASON = 10' "$FXD/bad/suppression_reason_too_short.sql" || { : > "$T/r.$n.bad"; echo "FAIL lint mutants: self-check: the no-op edit did not apply"; return; }
+  lm_judge NO-REASON; if [ $? = 1 ]; then : > "$T/r.$n.ok"; echo "RED  lint mutants: a no-op edit is reported as survived (self-check)"; else : > "$T/r.$n.bad"; echo "FAIL lint mutants: self-check: a no-op edit was not reported as survived"; fi; }
 # cnfm NAME 'old' 'new' CNF-CONTENT WANT-RC FIXTURE: the shared option-file parser (mysql_cnf.py) with ONE edit, run through the lint on that file: the real verdict is WANT-RC, the mutant must still run
 # (no traceback, rc 0/1/2) and end with another rc
 cnfm() { local name=$1 old=$2 new=$3 cnf=$4 want=$5 file=$6; n=$((n+1)); [ -z "$CNT" ] || return 0; local d="$T/cnfm.$n" o rc rc0; mkdir -p "$d"; cp "$LINT" "$MOD/scripts/mysql_cnf.py" "$d/"; printf '%b' "$cnf" > "$d/c.cnf"
@@ -542,20 +557,8 @@ PYM
   o=$(python3 -B -I "$d/mysql_migration_lint.py" --server-config="$d/c.cnf" "$file" 2>&1); rc=$?
   if grep -q "Traceback" <<<"$o" || [ "$rc" -gt 2 ]; then : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name crashed (rc $rc): $(tail -n 1 <<<"$o" | head -c 160)"; return; fi
   if [ "$rc" != "$want" ]; then : > "$T/r.$n.ok"; echo "RED  cnf mutant: $name"; else : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name stayed green"; fi; }
-for pair in client_command_backslash_g:CLIENT-COMMAND client_command_shell:CLIENT-COMMAND exec_comment_semicolon_hides_drop:DROP-WITHOUT-ACK unterminated_executable_comment:UNTERMINATED-COMMENT \
-  unterminated_block_comment_mid_statement:UNTERMINATED-COMMENT sql_mode_no_backslash_escapes:SQL-MODE-CHANGE sql_mode_session_concat:SQL-MODE-CHANGE \
-  fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT \
-  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED \
-  account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING \
-  alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK \
-  create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION \
-  ddl_with_data:DDL-WITH-DATA definer_object:DEFINER-OBJECT delimiter_routine:DEFINER-OBJECT drop_index_no_algorithm:ALGORITHM-MISSING drop_without_ack:DROP-WITHOUT-ACK \
-  engine_charset_change:ENGINE-CHARSET-CHANGE exec_comment:EXEC-COMMENT file_access:FILE-ACCESS fk_add_copies:FK-ADD-COPIES hash_comment_before_statement:DROP-WITHOUT-ACK \
-  hash_marker_inside_a_string:TRUNCATE-WITHOUT-ACK lock_missing:LOCK-MISSING lock_wait_timeout_global:DDL-NO-LOCK-WAIT-TIMEOUT lock_wait_timeout_global:SET-GLOBAL \
-  lock_wait_timeout_too_large:DDL-NO-LOCK-WAIT-TIMEOUT mariadb_exec_comment:EXEC-COMMENT no_lock_wait_timeout:DDL-NO-LOCK-WAIT-TIMEOUT quoted_default_is_not_a_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT \
-  rename_without_ack:RENAME-WITHOUT-ACK set_global:SET-GLOBAL suppression_leaks_to_next_statement:DROP-WITHOUT-ACK suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON \
-  suppression_without_reason:DROP-WITHOUT-ACK trigger_always_definer:DEFINER-OBJECT truncate_without_ack:TRUNCATE-WITHOUT-ACK unbounded_dml:UNBOUNDED-DML versioned_exec_comment:EXEC-COMMENT \
-  versioned_exec_comment:DROP-WITHOUT-ACK where_only_in_a_comment:UNBOUNDED-DML; do
+PAIRS="use_swallows_the_drop:CLIENT-COMMAND use_at_file_start:CLIENT-COMMAND client_command_backslash_g:CLIENT-COMMAND client_command_shell:CLIENT-COMMAND exec_comment_semicolon_hides_drop:DROP-WITHOUT-ACK unterminated_executable_comment:UNTERMINATED-COMMENT  unterminated_block_comment_mid_statement:UNTERMINATED-COMMENT sql_mode_no_backslash_escapes:SQL-MODE-CHANGE sql_mode_session_concat:SQL-MODE-CHANGE  fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED  account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING  alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK  create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION  ddl_with_data:DDL-WITH-DATA definer_object:DEFINER-OBJECT delimiter_routine:DEFINER-OBJECT drop_index_no_algorithm:ALGORITHM-MISSING drop_without_ack:DROP-WITHOUT-ACK  engine_charset_change:ENGINE-CHARSET-CHANGE exec_comment:EXEC-COMMENT file_access:FILE-ACCESS fk_add_copies:FK-ADD-COPIES hash_comment_before_statement:DROP-WITHOUT-ACK  hash_marker_inside_a_string:TRUNCATE-WITHOUT-ACK lock_missing:LOCK-MISSING lock_wait_timeout_global:DDL-NO-LOCK-WAIT-TIMEOUT lock_wait_timeout_global:SET-GLOBAL  lock_wait_timeout_too_large:DDL-NO-LOCK-WAIT-TIMEOUT mariadb_exec_comment:EXEC-COMMENT no_lock_wait_timeout:DDL-NO-LOCK-WAIT-TIMEOUT quoted_default_is_not_a_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT  rename_without_ack:RENAME-WITHOUT-ACK set_global:SET-GLOBAL suppression_leaks_to_next_statement:DROP-WITHOUT-ACK suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON  suppression_without_reason:DROP-WITHOUT-ACK trigger_always_definer:DEFINER-OBJECT truncate_without_ack:TRUNCATE-WITHOUT-ACK unbounded_dml:UNBOUNDED-DML versioned_exec_comment:EXEC-COMMENT  versioned_exec_comment:DROP-WITHOUT-ACK where_only_in_a_comment:UNBOUNDED-DML"
+for pair in $PAIRS; do
   lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.sql"
 done
 for g in fk_with_orphan_count qualified_names_done_right 0001_all_good 1_data_only decoys_in_comments_and_strings delimiter_and_dashes delimiter_routine_invoker new_table_in_the_same_file suppressions_on_their_own_statement views_with_invoker; do
@@ -586,7 +589,19 @@ lintc "section names are case-insensitive and a trailing # comment is dropped" c
 lintc "an !include line is refused (the included file cannot be seen)" exit:2 --server-config="$T/cnf_include" "$NLW"
 lintc "two different assignments of the option are refused" exit:2 --server-config="$T/cnf_dup" "$NLW"
 lintc "[server] is a server group" clean --server-config="$T/cnf_server" "$NLW"
-lintc "a group the lint does not count ([mariadbd]) bounds nothing" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnf_other_group" "$NLW"
+for w in charset clear connect edit ego exit go help nopager notee nowarning pager print prompt quit costs rehash sandbox source status system tee use warnings; do
+  printf 'SELECT 1;\n%s x\nDROP TABLE orders;\n' "$w" > "$T/cw_$w.sql"
+  lintc "the client command word $w at the start of a statement is refused" CLIENT-COMMAND "$T/cw_$w.sql"
+done
+printf '[mariadbd]\nlock_wait_timeout = 10\n' > "$T/cnf_g1"; printf '[mysqld-12.3]\nlock_wait_timeout = 10\n' > "$T/cnf_g2"; printf '[client-server]\nlock_wait_timeout = 10\n' > "$T/cnf_g3"; printf '[galera]\nlock_wait_timeout = 10\n' > "$T/cnf_g4"
+printf '[mysqld]\nlock_wait_time = 86400\n' > "$T/cnf_prefix"; printf '[mysqld]\nlock_wait_timeout = 10\nlock_wait = 86400\n' > "$T/cnf_prefix2"
+lintc "[mariadbd] is read by the server: a bound there is refused, not ignored" exit:2 --server-config="$T/cnf_g1" "$NLW"
+lintc "[mysqld-12.3] is read by the server: refused" exit:2 --server-config="$T/cnf_g2" "$NLW"
+lintc "[client-server] is read by the server: refused" exit:2 --server-config="$T/cnf_g3" "$NLW"
+lintc "[galera] is read by the server: refused" exit:2 --server-config="$T/cnf_g4" "$NLW"
+lintc "an abbreviated lock_wait_time is refused (the server accepts unambiguous prefixes)" exit:2 --server-config="$T/cnf_prefix" "$NLW"
+lintc "lock_wait next to the real option is refused" exit:2 --server-config="$T/cnf_prefix2" "$NLW"
+
 cnfm "conflicting assignments not detected" 'if key in opts and opts[key] != v:' 'if False:' '[mysqld]\nlock_wait_timeout = 10\nlock_wait_timeout = 86400\n' 2 "$NLW"
 cnfm "the section filter is dropped" 'if sec not in groups:' 'if False:' '[client]\nlock_wait_timeout = 10\n' 1 "$NLW"
 cnfm "dashes are no longer underscores" '.replace("-", "_")' '.replace("-", "-")' '[mysqld]\nlock-wait-timeout = 10\n' 0 "$NLW"
@@ -601,6 +616,8 @@ mkdir -p "$T/emptydir"
 lintc "a directory with no .sql file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
 lintc "--allow-empty says so and exits 0" exit:0 --allow-empty "$T/emptydir"
 lintc "a missing path is a usage error" exit:2 "$MOD/scripts/tests/no-such-dir"
+lm_control
+lintm_selfcheck
 lintm "comments are no longer comments" 'if c == "#" or (raw.startswith("--", i)' 'if c == "#" and (raw.startswith("--", i)' DROP-WITHOUT-ACK "$FXD/bad/hash_comment_before_statement.sql"
 lintm "backslash escapes in strings ignored" 'if raw[j] == "\\" and j + 1 < n:' 'if False:' DROP-WITHOUT-ACK "$FXD/bad/backslash_escape_hides_statement.sql"
 lintm "executable comments read as plain comments" 'm = re.match(r"(!|M!)(\d{5,6})?", body)' 'm = None' EXEC-COMMENT "$FXD/bad/exec_comment.sql"
@@ -636,6 +653,9 @@ lintm "a backslash command is not noticed" 'if any(t.kind == "op" and t.text == 
 lintm "an unterminated comment is not noticed" 'if any(t.kind == "bad" for t in toks):' 'if False:' UNTERMINATED-COMMENT "$FXD/bad/unterminated_block_comment_mid_statement.sql"
 lintm "SET sql_mode is not noticed" 'if w0 == "SET" and any("SQL_MODE" in x for x in ws):' 'if False:' SQL-MODE-CHANGE "$FXD/bad/sql_mode_no_backslash_escapes.sql"
 lintm "a ; inside an executable comment does not end a statement" 'if body[m.end():].rstrip().endswith(delim):' 'if False:' DROP-WITHOUT-ACK "$FXD/bad/exec_comment_semicolon_hides_drop.sql"
+cnfm "a bound in another server group is ignored, not refused" 'if sec and SERVER_READ_GROUPS.fullmatch(sec) and' 'if False and' '[mariadbd]\nlock_wait_timeout = 10\n' 2 "$NLW"
+cnfm "an abbreviated option name is accepted" 'if key != w and len(key) >= 4 and w.startswith(key):' 'if False:' '[mysqld]\nlock_wait_time = 86400\n' 2 "$NLW"
+lintm "a client command word is not refused" 'if w0.lower() in CLIENT_WORDS:' 'if False:' CLIENT-COMMAND "$FXD/bad/use_swallows_the_drop.sql"
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----

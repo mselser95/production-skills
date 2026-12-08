@@ -39,13 +39,24 @@ def entries(text):
     return items, problems
 
 
-def effective(items, groups):
+# every option group the pinned server reads (mariadbd --help --verbose: mysqld server mysqld-12.3 mariadb mariadb-12.3 mariadb-12 mariadbd mariadbd-12.3 mariadbd-12 client-server galera)
+SERVER_READ_GROUPS = re.compile(r"(?:mysqld|mariadbd?|server|client-server|galera)(?:-\d+(?:\.\d+)*)?")
+
+
+def effective(items, groups, watched=()):
+    """groups: the ones whose values COUNT. A watched option set in ANOTHER group the server also reads is refused (not ignored: the server would use it), and so is an
+    abbreviated spelling of a watched option (the server accepts any unambiguous prefix: `lock_wait_time = 86400`)."""
     opts, problems = {}, []
     for sec, raw, key, v, no in items:
-        if sec not in groups:
-            continue
         if key.startswith("loose_"):
             key = key[len("loose_"):]
+        if sec not in groups:
+            if sec and SERVER_READ_GROUPS.fullmatch(sec) and any(key == w or (len(key) >= 4 and w.startswith(key)) for w in watched):
+                problems.append("line %d: %s is set in [%s], a group the server reads too: refused (only %s count here)" % (no, key, sec, "/".join(sorted(groups))))
+            continue
+        for w in watched:
+            if key != w and len(key) >= 4 and w.startswith(key):
+                problems.append("line %d: %s is an abbreviation of %s (the server accepts unambiguous prefixes): refused" % (no, key, w))
         if key in opts and opts[key] != v:
             problems.append("line %d: %s is set to %r and to %r: refused, the lint does not guess which one the server ends with" % (no, key, opts[key], v))
         opts[key] = v
