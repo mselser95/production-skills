@@ -84,6 +84,9 @@ cmut gradle-shape "agent and module-opening flags no longer refused" 'if re.sear
 cmut main-purity "the text allowlist no longer judges names" 'if not main_name_ok(_n, rel in MAIN_HALT_OK):' 'if False:'
 cmut test-sources "tests may call main" 'BAN += [(r"\.\s*main\s*\(|::\s*main\b|' 'BAN += [(r"\.\s*NOTmain\s*\(|::\s*NOTmain\b|'
 cmut self-count "the end markers are no longer required" '    if _unfinished:' '    if False:'
+cmut gradle-shape "a docker run in a make recipe is allowed" 'if not _ml.lstrip().startswith("#") and re.search(r"docker\s+run\b", _ml):' 'if False:'
+cmut gradle-shape "a docker run without --cidfile is allowed" 'if not _cf:' 'if False:'
+cmut gradle-shape "the audit script's shape is no longer judged" 'if _grel == "gates/audit.sh" and (' 'if False and ('
 echo "check mutants: $cm_total, $cm_killed killed"
 [ "$cm_killed" -eq "$cm_total" ] || survived=$((survived + 1))
 echo "wrapper mutants: $wm_total, $wm_killed killed"

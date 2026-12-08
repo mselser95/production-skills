@@ -55,6 +55,9 @@ cmut exact-pins "a range requirement is allowed" 'if not re.fullmatch(r"== \d+\.
 cmut zones "the core allowlist no longer sees System" 'CORE_BAN = [r"\bSystem\.", ' 'CORE_BAN = ['
 cmut env-one-place "the environment reads are no longer searched" 'm = re.search(ENV_PAT, code)' 'm = None'
 cmut workflow-paths "a schedule is allowed" 'if re.search(r"^\s*schedule:|\bcron:", WF, re.M):' 'if False:'
+cmut offline "a docker run in a make recipe is allowed" 'if not ml.lstrip().startswith("#") and re.search(r"docker\s+run\b", ml):' 'if False:'
+cmut offline "a docker run without --cidfile is allowed" 'if not cf:' 'if False:'
+cmut offline "the audit script's shape is no longer judged" 'if grel == "gates/audit.sh" and (' 'if False and ('
 cmut test-sources "a pending test is allowed" "for m in re.finditer(r'^\s*(?:test|property)\s+\"[^\"]*\"\s*\$', t, re.M):" "for m in []:"
 echo "check mutants: $cm_total, $cm_killed killed"
 [ "$cm_killed" -eq "$cm_total" ] || survived=$((survived + 1))
