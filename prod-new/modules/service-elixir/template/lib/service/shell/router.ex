@@ -68,7 +68,7 @@ defmodule Service.Shell.Router do
     if Lifecycle.ready?(ctx.lifecycle), do: recovered_or_not(conn, ctx), else: reply(conn, 503, "draining\n")
   end
 
-  defp dispatch("GET", ["metrics"], conn, ctx), do: reply(conn, 200, Metrics.scrape(ctx.metrics))
+  defp dispatch("GET", ["metrics"], conn, ctx), do: reply(conn, 200, Metrics.scrape(ctx.metrics) <> ready_series(ctx))
 
   defp dispatch("GET", ["balance"], conn, ctx),
     do: reply(conn, 200, "#{LedgerServer.balance(ctx.ledger, timeout(ctx))}\n")
@@ -123,6 +123,12 @@ defmodule Service.Shell.Router do
     conn
     |> put_resp_content_type("text/plain")
     |> send_resp(status, body)
+  end
+
+  # svc_ready is 1 exactly when /readyz answers 200: serving (not draining) and the writer has recovered; read at scrape time
+  defp ready_series(ctx) do
+    ready = Lifecycle.ready?(ctx.lifecycle) and Recovery.recovered?(ctx.recovery)
+    "# TYPE svc_ready gauge\nsvc_ready #{if ready, do: 1, else: 0}\n"
   end
 
   # not ready while the writer has not finished rebuilding from the journal, nor after a recovery that failed

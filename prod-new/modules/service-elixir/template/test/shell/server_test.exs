@@ -35,6 +35,7 @@ defmodule Service.Shell.ServerTest do
     assert metrics =~ ~s(svc_commands_total{command="deposit",outcome="applied"} 1)
     assert metrics =~ ~s(svc_commands_total{command="deposit",outcome="duplicate"} 1)
     assert metrics =~ "svc_ledger_balance_minor 5"
+    assert metrics =~ ~s(svc_commands_total{command="deposit",outcome="failed"} 0)
   end
 
   test "a query past the bound yields no parameters" do
@@ -176,15 +177,21 @@ defmodule Service.Shell.ServerTest do
 
       assert_receive {:recovering, gate}, 2000
       assert %{status: 503, body: "recovering\n"} = TestHttp.request(port, "GET", "/readyz")
+      assert %{body: recovering_metrics} = TestHttp.request(port, "GET", "/metrics")
+      assert recovering_metrics =~ "\nsvc_ready 0\n"
       assert %{status: 200} = TestHttp.request(port, "GET", "/healthz")
 
       send(gate, :release)
       # a call queues behind the recovery, so this returns only once it finished
       assert Service.Orchestration.LedgerServer.balance(:"Elixir.ready_t.Ledger") == 0
       assert %{status: 200, body: "ready\n"} = TestHttp.request(port, "GET", "/readyz")
+      assert %{body: ready_metrics} = TestHttp.request(port, "GET", "/metrics")
+      assert ready_metrics =~ "\nsvc_ready 1\n"
 
       Server.drain(config, sup)
       assert %{status: 503, body: "draining\n"} = TestHttp.request(port, "GET", "/readyz")
+      assert %{body: draining_metrics} = TestHttp.request(port, "GET", "/metrics")
+      assert draining_metrics =~ "\nsvc_ready 0\n"
     end
 
     test "not ready after a recovery that failed, and a restarted writer is not ready until it has recovered again" do

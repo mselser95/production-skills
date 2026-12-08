@@ -19,3 +19,8 @@
   type: gauge
   labels: []
   note: balance in minor units after the last applied command.
+
+- name: svc_ready
+  type: gauge
+  labels: []
+  note: 1 exactly when /readyz answers 200 (the writer has recovered and the service is not draining), else 0; read at scrape time.

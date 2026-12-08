@@ -18,6 +18,7 @@ import service.core.Outcome
 import service.orchestration.Telemetry
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Binds the Telemetry port: OpenTelemetry SDK for traces (W3C trace context in and out) and
@@ -32,6 +33,10 @@ class Observability(
     private val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
     private val tracer: Tracer = otel.getTracer("service")
     private val balance = AtomicLong()
+
+    // readiness as /readyz answers it, read at scrape time; the shell binds both once the HTTP API exists (until then: not ready)
+    private val readySource = AtomicReference<() -> Boolean> { false }
+    private val failedSource = AtomicReference<() -> Boolean> { false }
 
     init {
         register(config.revision)
@@ -48,6 +53,8 @@ class Observability(
         info.setLabelValues(revision)
         registry.prometheusRegistry.register(info)
         Gauge.builder("svc_ledger_balance_minor", balance) { it.toDouble() }.register(registry)
+        Gauge.builder("svc_ready", readySource) { if (it.get()()) 1.0 else 0.0 }.register(registry)
+        Gauge.builder("svc_recovery_failed", failedSource) { if (it.get()()) 1.0 else 0.0 }.register(registry)
         for (command in listOf("deposit", "withdraw")) {
             for (o in Outcome.entries) {
                 Counter
@@ -67,6 +74,15 @@ class Observability(
     fun openTelemetry(): OpenTelemetry = otel
 
     fun tracer(): Tracer = tracer
+
+    /** Binds the two readiness gauges: [ready] is true exactly when /readyz answers 200, [failed] after a recovery that threw. */
+    fun bindReadiness(
+        ready: () -> Boolean,
+        failed: () -> Boolean,
+    ) {
+        readySource.set(ready)
+        failedSource.set(failed)
+    }
 
     fun scrape(): String = registry.scrape()
 

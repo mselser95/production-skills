@@ -55,6 +55,32 @@ Environment (read in `lib/service/shell/config.ex` only; a bad value names the v
 `SVC_IDEMPOTENCY_WINDOW` (100000, at most 1000000), `SVC_CALL_TIMEOUT_MILLIS` (5000, between 100 and 60000: how long an HTTP
 request waits for the writer before it is answered 503).
 
+## Alert rules
+
+Alert rules (promtool-tested, pinned in `observability/image.lock`): `observability/alerts/elixir.rules.yml` with its tests in `elixir.rules.test.yml`; one runbook section per alert in `observability/RUNBOOK.md`.
+The set is the same in every service template, so one dashboard or alert file serves them all; thresholds are conventions, tune them per service. Run the tests (the pin is `observability/image.lock`):
+
+`docker run --rm --network none -v "$PWD/observability/alerts:/t:ro" --entrypoint promtool quay.io/prometheus/prometheus:v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd test rules /t/elixir.rules.test.yml`
+
+Required metrics (the series the rules select; each is in `observability/emitted-metrics.yaml` and exported by this template):
+
+- `svc_build_info`
+- `svc_commands_total`
+- `svc_ready`
+
+| Alert | Series | Severity |
+|-------|--------|----------|
+| SvcMetricsAbsent | `svc_build_info` | page |
+| SvcNotReady | `svc_ready` | warning |
+| SvcCommandsFailedRatioHigh | `svc_commands_total` | page |
+| SvcJournalAppendFailing | `svc_commands_total` | page |
+| SvcCommandsRejectedRatioHigh | `svc_commands_total` | warning |
+| SvcCommandsInvalidRatioHigh | `svc_commands_total` | warning |
+
+No latency alert: the template exports no histogram or summary, and none is invented here. No restart or crash-loop alert: the runtime exposes no process start-time series (the exposition carries no JVM or process series); a crash loop shows as restarts in your orchestrator and as `SvcMetricsAbsent` flapping.
+No duplicate-ratio alert: a re-delivered id is the idempotency contract working. No idempotency-window alert: the window is a count, and no metric reports its fill.
+
+
 ## Gates
 
 Everything runs in the Elixir image pinned by digest in `image.lock`, through `gates/in-elixir.sh`: non-root, read-only
