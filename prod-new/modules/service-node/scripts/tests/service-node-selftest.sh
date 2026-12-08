@@ -41,6 +41,21 @@ minimumReleaseAgeExclude: [zod]'
 mutant "overrides block"        exact-pins      package.json 's/"devDependencies": {/"overrides": {"zod": "1.0.0"},\
   "devDependencies": {/'
 mutant "dependencies emptied"   exact-pins      package.json '/"zod": /d;/"pino": /d;/"vitest": /d;/"eslint": /d;/"prettier": /d;/"fast-check": /d'
+# a schedule inserted into the workflow: the anchor occurs exactly once and exactly one `schedule:` key results (control: the green template above has none)
+fresh; wfn=.github/workflows/node-unit.yml
+if [ "$(grep -c '^  workflow_call:$' "$work/u/$wfn")" = 1 ] && [ "$(grep -c '^  schedule:$' "$work/u/$wfn")" = 0 ]; then
+  sub "$wfn" '/^  workflow_call:$/i\
+  schedule:\
+    - cron: "1 2 * * *"'
+  out="$("$check" "$work/u" || true)"
+  if [ "$(grep -c '^  schedule:$' "$work/u/$wfn")" != 1 ]; then bad "a schedule trigger: the mutation did not apply exactly once"
+  elif grep -q "^FAIL workflow-schedule" <<<"$out"; then ok "a schedule trigger in the workflow -> RED (workflow-schedule)"; else bad "a schedule trigger stayed green: $out"; fi
+else bad "a schedule trigger: the anchor is not exactly once in the template workflow"; fi
+fresh; sub "$wfn" '/^  workflow_call:$/a\
+    cron: "1 2 * * *"'
+out="$("$check" "$work/u" || true)"
+if [ "$(grep -c '^    cron:' "$work/u/$wfn")" != 1 ]; then bad "a bare cron key: the mutation did not apply exactly once"
+elif grep -q "^FAIL workflow-schedule" <<<"$out"; then ok "a bare cron key in the workflow -> RED (workflow-schedule)"; else bad "a bare cron key stayed green: $out"; fi
 mutant "second FROM floating"   dockerfile      Dockerfile '$a\
 FROM node:latest'
 mutant "USER root last"         dockerfile      Dockerfile '$a\

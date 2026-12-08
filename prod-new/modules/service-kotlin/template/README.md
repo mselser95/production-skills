@@ -180,6 +180,8 @@ vouches for. A PR that only moves pins gets them printed as annotations. Not cod
 CODEOWNERS on `gates/`, the workflow, `image.lock` and the pin table with required reviews, so that re-pinning is not
 self-approving; and branch protection so the workflow cannot be edited away in the same PR.
 
+No scheduled runs: the workflow `kotlin-unit.yml` has no `schedule:` trigger, and the module check (rule `workflow-paths`) refuses one. The dependency audit that a nightly run used to repeat runs inside `make verify` (`verify: check-fast sbom audit`) on every pull request and push, so an advisory published after the last push is not caught until the next one. A team that wants a nightly audit adds a schedule in its OWN repository, knowingly (the check refuses it until that clause is dropped there).
+
 ## How a test run is judged
 
 The design is `service-java`'s, unchanged in shape: the verdict is never read from files the tests can write. Before

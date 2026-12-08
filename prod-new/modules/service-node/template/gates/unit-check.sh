@@ -2,7 +2,8 @@
 # service-node-check.sh [unit-dir]: hermetic static check of the Node service template (no docker, no
 # network, seconds). Default dir: the module's template/. Prints `FAIL <rule>: <why>` per violation and
 # `service-node-check: ok|FAIL n`. Rules: exact pins, digest-pinned images, install policy, strict
-# tsconfig, lint preset, non-root image, no secrets in tree, env read in one place, manifest names, alert rules.
+# tsconfig, lint preset, non-root image, no secrets in tree, env read in one place, manifest names, alert rules,
+# no scheduled workflow (workflow-schedule).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -n "${1:-}" ]; then d="$1"; elif [ -d "$here/template" ]; then d="$here/template"; else d="$here"; fi
@@ -461,5 +462,17 @@ PYAR
 )" || arbad="the alert-rules parse did not run"
   [ -z "$arbad" ] || fail alert-rules "$arbad"
 fi
+
+# workflow-schedule: the unit workflow defines no `schedule:` or `cron:` trigger (no scheduled workflows anywhere: the dependency audit
+# runs in `make verify`, which the workflow runs on every pull request and push). The workflow sits in the unit (single layout) or at the
+# repository root two levels above it (monorepo); a unit with neither has nothing to check here.
+for wfc in "$d/.github/workflows/node-unit.yml" "$d/../../.github/workflows/node-unit.yml"; do
+  if [ -f "$wfc" ]; then
+    if grep -Eq '^[[:space:]]*schedule:|\bcron:' "$wfc"; then
+      fail workflow-schedule "the workflow defines a schedule (no scheduled workflows: the audit runs in make verify on every pull request and push)"
+    fi
+    break
+  fi
+done
 
 if [ "$fails" -eq 0 ]; then echo "service-node-check: ok"; else echo "service-node-check: FAIL $fails"; exit 1; fi
