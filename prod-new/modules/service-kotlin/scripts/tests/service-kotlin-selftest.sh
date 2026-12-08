@@ -877,6 +877,7 @@ _KB_STALE='<components>
          </artifact>
       </component>'
 mut lock-reach "known-bad: the metadata still trusts a listed version" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.7.1-jre" gradle/verification-metadata.xml '<components>' "$_KB_STALE"
+mut lock-reach "known-bad: the metadata still trusts the formatter's 33.6.0-jre" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.6.0-jre" gradle/verification-metadata.xml '<components>' "${_KB_STALE//33.7.1-jre/33.6.0-jre}"
 mut lock-reach "known-bad: the metadata still trusts a listed -android version" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.7.1-android" gradle/verification-metadata.xml '<components>' "${_KB_STALE//33.7.1-jre/33.7.1-android}"
 _kb_meta_green() { ctl control _runctl || { bad "known-bad metadata green: the unmutated control is not green"; return; }
   fresh; sub gradle/verification-metadata.xml '<components>' "$_KB_STALE" && sub security/known-bad-versions.tsv '33.7.1-jre,33.7.1-android' '9.9.9' || { bad "known-bad metadata green: mutation did not apply"; return; }

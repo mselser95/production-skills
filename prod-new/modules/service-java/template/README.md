@@ -81,6 +81,11 @@ still carries a listed version as a component, with no network. `make audit` (os
 old entries when `make lock-write` rewrites the metadata, so after moving a version rewrite the metadata from an empty
 `<components>` element and a cold Gradle home. The metadata in this tree was rewritten that way: the diff removes only
 `guava 33.7.1-jre` (jar, module) and `guava-parent 33.7.1-jre` (pom), adds nothing, and the lockfiles are byte-identical.
+A second pass removed `guava 33.6.0-jre` (jar, module, parent pom; the same advisory covers it, the scanner confirmed): Spotless resolves
+google-java-format in a DETACHED configuration, which neither dependency locking nor a `resolutionStrategy` reaches, and the formatter's
+metadata asks for guava 33.6.0-jre. A component metadata rule in `build.gradle.kts` moves that one request to 33.7.2-jre (the locked
+annotation-processor configuration still resolves 33.8.0); the formatter's classpath stays UNLOCKED, which is a limit of Spotless, and is
+checksum-verified. The rewrite also swapped `error_prone_annotations` 2.47.0 for 2.50.0 and dropped `jspecify` 1.0.0, which only the old guava needed.
 Measured (CI image, `--cpus 2`, load 15 to 20): selftest 394 ok (385 before, 9 known-bad cases), 76 s; `make check-fast`
 equivalent on a cold-filled cache with verification on, network off: 13 architecture and 31 unit tests, 15 s and 14 s;
 SBOM 13 s. With the dependency cache filled once,

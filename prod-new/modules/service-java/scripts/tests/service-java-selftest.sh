@@ -670,6 +670,7 @@ _KB_STALE='<components>
          </artifact>
       </component>'
 mut lock-reach "known-bad: the metadata still trusts a listed version" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.7.1-jre" gradle/verification-metadata.xml '<components>' "$_KB_STALE"
+mut lock-reach "known-bad: the metadata still trusts the formatter's 33.6.0-jre" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.6.0-jre" gradle/verification-metadata.xml '<components>' "${_KB_STALE//33.7.1-jre/33.6.0-jre}"
 mut lock-reach "known-bad: the metadata still trusts a listed -android version" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.7.1-android" gradle/verification-metadata.xml '<components>' "${_KB_STALE//33.7.1-jre/33.7.1-android}"
 # green controls: a listed version that no lock pins, and the same stale component once its version is off the list
 if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = lock-reach ]; then
