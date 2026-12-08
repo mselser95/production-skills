@@ -58,6 +58,11 @@ What the module contributes (the human text of the former descriptive manifest):
 | `scripts/db-bootstrap-test.sh` | Docker test (`make db-test`, CI job `db`): starts the compose stack in a throwaway project and runs the SQL assertions; `--variant plain\|timescale` |
 | `scripts/db-pin-verify-live.sh` | opt-in, needs Docker: starts each pinned image and compares its runtime facts with the lock; run when bumping the pair |
 | `scripts/tests/db-pin-verify-live-selftest.sh` | hermetic selftest of the live verifier with a fake docker (`make selftests`) |
+| `db/py/migrate.py`, `sqlclass.py`, `pgsession.py` | the forward-only migration runner (`--stream NAME --dir DIR`, a ledger in schema `app_meta`, one transaction per migration, an advisory lock, refuses an edited applied file) and the two helpers it shares with the outbox check; see `db/outbox/README.md` and the "Migrations" section of `db/bootstrap/README.md` |
+| `db/compose.outbox.yml` | override: the outbox's relay secret and init hook (a fourth entry of `parity-check.sh`'s closed compose list; `scripts/db-outbox-check.sh` allows it only those two additions) |
+| `db/outbox/` | the transactional outbox overlay (`compose.outbox.yml`): migrations, roles, a reference relay, alerts, runbook, client contract; `db/outbox/README.md` says what is and is not guaranteed |
+| `scripts/db-outbox-check.sh` | static gate of the overlay (parses the SQL, the relay and the YAML; run by `db-bootstrap-test.sh` first), selftest `scripts/tests/db-outbox-selftest.sh` |
+| `scripts/db-outbox-live.sh` | opt-in, needs Docker: the outbox against a real server (`--mutants` for the relay's behaviour mutants); the migration runner's live cases ride in it |
 | `db/compose.observability.yml` | additive overlay: the postgres_exporter service (digest-pinned, read-only, non-root, no cap, no host port, monitor password as a file) |
 | `db/observability/image.lock` | the pinned exporter and promtool images (same line format as db/image.lock) |
 | `db/observability/exporter/exporter.env` | the exporter's non-secret connection settings (verify-full TLS, password file) |
