@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a team proves a derived copy (search index, cache, warehouse table, read model) still matches its source, instead of trusting the pipeline between them
 tools: db-postgres, broker-kafka
-related: derived-data-and-reprocessing, change-data-capture
+related: derived-data-and-reprocessing, change-data-capture, lambda-vs-kappa-reprocessing, data-contract-ownership-and-quality
 ---
 ## When
 Preconditions: Every derived store has a source of truth and a key that identifies the same record on both sides, plus a cheap way to compute a digest per key range on each side. [own: without a shared key the comparison cannot start]

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how derived copies (indexes, caches, search, warehouse tables) are kept in sync with the source of truth and rebuilt after a bug
 tools: broker-kafka, db-postgres, cache-redis, db-opensearch
-related: change-data-capture, event-sourcing-and-cqrs, batch-pipeline-design, stream-joins-and-state, audit-trail-privacy-and-erasure, change-stream-bootstrap-and-catch-up, essential-state-and-accidental-complexity, lineage-recompute-vs-replicate, read-your-writes-over-derived-views, materialised-view-refresh-strategy, derived-data-reconciliation-audit, incremental-processing-with-notifications, versioned-batch-merge-warehouse
+related: change-data-capture, event-sourcing-and-cqrs, batch-pipeline-design, stream-joins-and-state, audit-trail-privacy-and-erasure, change-stream-bootstrap-and-catch-up, essential-state-and-accidental-complexity, lineage-recompute-vs-replicate, read-your-writes-over-derived-views, materialised-view-refresh-strategy, derived-data-reconciliation-audit, incremental-processing-with-notifications, versioned-batch-merge-warehouse, lambda-vs-kappa-reprocessing, data-contract-ownership-and-quality
 ---
 ## When
 Preconditions: Each derived store has a named source of truth, a freshness budget in seconds and a rebuild procedure that has been run at least once. [own: an unrun rebuild has unknown duration]
@@ -20,6 +20,7 @@ Scale: A full rebuild takes log size / replay rate and must be shorter than the 
 - Treat caches as derived data and set a time to live as a backstop to invalidation. [own: invalidation can be missed, expiry cannot] [tools: cache-redis]
 - Keep the previous version of each rebuilt output beside the new one and run a comparison job (row counts, distribution of key fields) before the switch, so a bad derivation is undone by repointing to the old version, not by repairing rows. [cite: ddia1:ch10]
 - Decide which intermediate datasets of a rebuild are materialised: write one only when several later steps reuse it or when it is a restart point for a long rebuild, and let fusion remove the rest, since each persisted intermediate costs a full write and read of the data set. [cite: paper:flumejava]
+- When a derived view must be rebuilt after a logic change, prefer replaying one retained log through one job over keeping a second batch implementation, see lambda-vs-kappa-reprocessing for the retention and replay arithmetic. [cite: paper:questioning-the-lambda-architecture]
 ## Avoid
 - Writing to the database and the index in one request without a log. [own: a crash between the two writes leaves them different]
 - A derived store that accepts direct writes. [own: those writes vanish at the next rebuild]

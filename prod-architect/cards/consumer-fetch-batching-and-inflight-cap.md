@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how many messages a consumer pulls per request and may hold unacknowledged, and whether acknowledgement is per message or per batch
 tools: broker-nats, broker-sqs
-related: consumer-group-timeouts-and-rebalance-policy, backpressure-and-overload, poison-message-and-dead-letter-policy, job-queue-priority-lanes-and-leases
+related: consumer-group-timeouts-and-rebalance-policy, backpressure-and-overload, poison-message-and-dead-letter-policy, job-queue-priority-lanes-and-leases, dead-letter-and-poison-message-policy
 ---
 ## When
 Preconditions: A consumer pulls from the broker, per-message handling cost is known (p50 and p99), and the broker redelivers anything not acknowledged within a deadline. [own: the deadline bounds the batch]
