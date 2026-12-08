@@ -246,9 +246,18 @@ m_ln_build() { ln -s .. "$U/build"; }
 m_ln_cache() { ln -s .. "$U/.cache"; }
 m_ln_git() { ln -s .. "$U/.git"; }
 m_file_build() { printf 'x\n' >"$U/build"; }
+m_p_cap_check() { py src/shell/server.cpp 's = s.replace("if (held <= kTriageHardCap) {", "if (true) {", 1)'; }
+m_p_cap_dec() { py src/shell/server.cpp 's = s.replace("        in_triage_.fetch_sub(1);\n        enqueue_probe(pn.fd);", "        enqueue_probe(pn.fd);", 1)'; }
+m_p_cap_dec_stop() { py src/shell/server.cpp 's = s.replace("      in_triage_.fetch_sub(1);\n      enqueue_ordinary(pn.fd);", "      enqueue_ordinary(pn.fd);", 1)'; }
+m_p_short_read() { py src/shell/server.cpp 's = s.replace("  if (got != n) {", "  if (false) {", 1)'; }
+m_p_closing() { py src/shell/server.cpp 's = s.replace("closing = stopping_.load();", "closing = false;", 1)'; }
+m_h_noplt_other() { py cmake/warnings.txt 's = s.replace("-Werror\n", "-fno-plt\n-Werror\n", 1)'; }
+m_h_noplt_cmake() { py CMakeLists.txt 's = s.replace("set(common_compile ${WARNINGS} ${WARNINGS_EXTRA})", "set(common_compile ${WARNINGS} ${WARNINGS_EXTRA} -fno-plt)", 1)'; }
+m_h_noplt_preset() { py CMakePresets.json 's = s.replace("\"CMAKE_CXX_FLAGS_RELEASE\": \"-O2 -DNDEBUG\"", "\"CMAKE_CXX_FLAGS_RELEASE\": \"-O2 -DNDEBUG -fno-plt\"", 1)'; }
+m_h_noplt_comment() { py cmake/warnings.txt 's = s.replace("-Werror\n", "# -fno-plt is refused, here only text\n-Werror\n", 1)'; }
 m_h_noplt() { py cmake/hardening.txt 's = s.replace("-fPIE\n", "-fPIE\n-fno-plt\n", 1)'; }
 m_p_triage_sleep() { py src/shell/server.cpp 's = s.replace("    poll(fds.data(), fds.size(), timeout_ms);", "    poll(fds.data(), fds.size(), timeout_ms);\n    std::this_thread::sleep_for(std::chrono::milliseconds(5));", 1)'; }
-m_p_probe_wait() { py src/shell/server.cpp 's = s.replace("  if (recv(fd, buf.data(), len, MSG_DONTWAIT) != n) {", "  if (!wait_fd(fd, POLLIN, Clock::now() + options_.probe_deadline) || recv(fd, buf.data(), len, MSG_DONTWAIT) != n) {", 1)'; }
+m_p_probe_wait() { py src/shell/server.cpp 's = s.replace("  const ParseResult parsed = parse_request(std::string_view(buf.data(), len));", "  wait_fd(fd, POLLIN, Clock::now() + options_.probe_deadline);\n  const ParseResult parsed = parse_request(std::string_view(buf.data(), len));", 1)'; }
 m_p_probe_query() { py src/shell/server.cpp 's = s.replace(" || !complete->request.query.empty()", "", 1)'; }
 m_p_probe_prefix() { py src/shell/server.cpp 's = s.replace("      if (seen.find(\"\\r\\n\\r\\n\") != std::string_view::npos) {", "      if (true) {", 1)'; }
 m_p_probe_deadline() { py src/shell/server.hpp 's = s.replace("probe_deadline{250}", "probe_deadline{1000}", 1)'; }
@@ -484,6 +493,15 @@ mutfn readable "a symlink named .cache" "\.cache is a symlink" m_ln_cache
 mutfn readable "a symlink named .git" "\.git is a symlink" m_ln_git
 mutfn closed-world "a regular file named build" "build is not a known file" m_file_build
 mutfn hardening "-fno-plt back" "has -fno-plt" m_h_noplt
+mutfn endpoints "no triage cap check" "does not admit to triage only while" m_p_cap_check
+mutfn endpoints "the probe exit of triage leaks the cap" "does not decrement the triage counter" m_p_cap_dec
+mutfn endpoints "the stop exit of triage leaks the cap" "does not decrement the triage counter" m_p_cap_dec_stop
+mutfn endpoints "a short read is demoted" "does not close a connection whose head was only partly consumed" m_p_short_read
+mutfn endpoints "a connection handed over after stop is queued" "does not close a connection handed over after stop" m_p_closing
+mutfn hardening "-fno-plt in another flag list" "cmake/warnings.txt has -fno-plt" m_h_noplt_other
+mutfn hardening "-fno-plt in CMakeLists.txt" "CMakeLists.txt has -fno-plt" m_h_noplt_cmake
+mutfn hardening "-fno-plt in a preset" "CMakePresets.json has -fno-plt" m_h_noplt_preset
+green "-fno-plt named only in a comment of a flag list" m_h_noplt_comment
 mutfn endpoints "the triage thread sleeps" "triage thread has a blocking or polling-loop call" m_p_triage_sleep
 mutfn endpoints "the probe lane waits on the client" "serve_probe must never wait on the client" m_p_probe_wait
 mutfn endpoints "the probe lane accepts a query" "serve_probe must never wait on the client" m_p_probe_query

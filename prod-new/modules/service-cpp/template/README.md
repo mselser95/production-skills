@@ -51,10 +51,15 @@ GCC leg and the architecture gate all read those files.
   `GET /healthz` or `/readyz` with no query, no body and nothing after the head, and never read from the client. Everything
   else, including a probe-looking prefix that never completes (it waits at most 200 ms in triage), goes to the ORDINARY
   lane, where every limit and route rule applies; a candidate the probe workers refuse is handed to the ordinary lane the
-  same way. Queue policy: a full probe queue (16) falls back to the ordinary queue, and a full ordinary queue is answered
+  same way.
+  Connections still in triage are capped as a whole (256 with the 200 ms wait, plus 32 held only 20 ms, counted in the queue AND
+  in the triage thread's own batch); past the cap a connection skips triage, gets one immediate non-blocking look and goes to the
+  probe or ordinary lane. A probe worker whose consume of the peeked head comes up short closes the connection (never hands on a
+  half-read head), and a connection demoted after `stop()` is closed, not queued.
+  Queue policy: a full probe queue (16) falls back to the ordinary queue, and a full ordinary queue is answered
   `503 busy` inline with one non-blocking send; nothing is closed silently. Measured with 3 flooding threads on 2 cores
   (100,000 to 150,000 complete fake probes in 1.5 s) the worst latency of 30 real probes was 63 to 69 ms, one of the 30 was
-  answered 503 once, and 30 of 30 ordinary requests were applied. No per-source limit: behind a proxy or NAT every client
+  answered 503 once, and 30 of 30 ordinary requests were applied (14 runs: worst latency 48 to 73 ms in 11, about 1.0 to 1.15 s in 3, one SYN retransmit when the kernel backlog overflowed). No per-source limit: behind a proxy or NAT every client
   has the same address, so a per-address cap would be either useless or an outage; resource bounds (queue sizes, 256 pending
   connections, deadlines) are the protection. For a hostile network use the stronger option, which is implemented:
   `SVC_PROBE_PORT` (and `SVC_PROBE_HOST`, default 127.0.0.1) starts a second listener that serves ONLY `/healthz` and

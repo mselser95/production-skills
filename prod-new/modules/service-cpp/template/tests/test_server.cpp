@@ -2,6 +2,7 @@
 // file is what the ThreadSanitizer run exists for) and the graceful stop.
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -359,10 +360,13 @@ TEST(a_flood_of_complete_probes_does_not_stop_real_probes_or_ordinary_traffic) {
   int ok = 0;
   int answered = 0;
   int ordinary_ok = 0;
+  int slow = 0;
   for (int i = 0; i < 30; ++i) {
     const auto t = std::chrono::steady_clock::now();
     const std::string r = roundtrip(app.port(), probe_request("/readyz"));
-    worst = std::max(worst, ms_since(t));
+    const long long took = ms_since(t);
+    worst = std::max(worst, took);
+    slow += took > 500 ? 1 : 0;
     answered += has(r, "HTTP/1.1 ") ? 1 : 0;
     ok += has(r, "200 OK") ? 1 : 0;
     ordinary_ok += has(post(app.port(), "/deposit?id=f" + std::to_string(i) + "&amount=1"), "applied") ? 1 : 0;
@@ -374,12 +378,17 @@ TEST(a_flood_of_complete_probes_does_not_stop_real_probes_or_ordinary_traffic) {
   }
   std::printf("flood: %ld fake probes, 30 real probes, worst latency %lld ms, %d ok, %d ordinary ok\n", flooded.load(),
               worst, ok, ordinary_ok);
+  // Measured over 14 runs on 2 CPUs with 3 flooding threads (35k to 105k fake probes per run): real probes 30 of 30
+  // answered every run and 200 OK 29 to 30; worst latency 48 to 73 ms in 11 runs and 1.02 to 1.15 s in 3 (one SYN
+  // retransmit: the kernel's initial 1 s RTO when the accept backlog overflowed, nothing in the lanes); ordinary
+  // requests 29 to 30 of 30. The invariant that matters is strict: EVERY real probe is answered. The latency bounds
+  // allow ONE retransmit and no starvation (a stuck probe lane costs seconds); the ordinary-traffic bound is a sanity
+  // check, since valid fake probes that overflow the probe queue fall back into the ordinary queue and may crowd it.
   CHECK_MSG(answered == 30, "answered " + std::to_string(answered) + " of 30");
-  CHECK_MSG(ok >= 27, "200 OK " + std::to_string(ok) + " of 30");
-  CHECK_MSG(worst < 3000, "worst probe latency " + std::to_string(worst) + " ms");
-  CHECK_MSG(
-      ordinary_ok >= 15,  // valid probes are real load: they may crowd the ordinary queue, but traffic keeps flowing
-      "ordinary requests answered " + std::to_string(ordinary_ok) + " of 30");
+  CHECK_MSG(ok >= 28, "200 OK " + std::to_string(ok) + " of 30");
+  CHECK_MSG(worst < 2000, "worst probe latency " + std::to_string(worst) + " ms");
+  CHECK_MSG(slow <= 2, std::to_string(slow) + " probes took over 500 ms");
+  CHECK_MSG(ordinary_ok >= 25, "ordinary requests answered " + std::to_string(ordinary_ok) + " of 30");
 }
 
 TEST(a_probe_that_arrives_in_two_segments_is_answered) {
@@ -419,4 +428,124 @@ TEST(only_an_exact_complete_probe_is_served_by_the_probe_lane) {
   CHECK(has(roundtrip(app.port(), probe_request("/healthz")), "200 OK"));
   CHECK(has(roundtrip(app.port(), probe_request("/readyz")), "200 OK"));
   CHECK_EQ(app.server->probe_lane_served(), std::uint64_t{2});
+}
+
+namespace {
+
+// Open descriptors of this process: poll() flags a closed number with POLLNVAL.
+// The open descriptor numbers below 4096, for a failure message.
+std::string open_descriptor_list() {
+  std::vector<pollfd> fds(4096);
+  for (std::size_t i = 0; i < fds.size(); ++i) {
+    fds[i] = pollfd{static_cast<int>(i), 0, 0};
+  }
+  poll(fds.data(), fds.size(), 0);
+  std::string out;
+  for (const pollfd& p : fds) {
+    if ((p.revents & POLLNVAL) == 0) {
+      out += std::to_string(p.fd) + " ";
+    }
+  }
+  return out;
+}
+
+int open_descriptors() {
+  std::vector<pollfd> fds(4096);
+  for (std::size_t i = 0; i < fds.size(); ++i) {
+    fds[i] = pollfd{static_cast<int>(i), 0, 0};
+  }
+  poll(fds.data(), fds.size(), 0);
+  int open = 0;
+  for (const pollfd& p : fds) {
+    open += (p.revents & POLLNVAL) == 0 ? 1 : 0;
+  }
+  return open;
+}
+
+}  // namespace
+
+TEST(connections_waiting_in_triage_are_capped_and_the_descriptors_come_back) {
+  App app(3000ms);
+  const int baseline = open_descriptors();
+  constexpr int kBurst = 700;  // far beyond kMaxTriage, opened faster than the 200 ms triage wait
+  std::vector<int> silent;
+  for (int i = 0; i < kBurst; ++i) {
+    silent.push_back(connect_to(app.port()));
+  }
+  std::this_thread::sleep_for(100ms);  // inside the triage wait: the first 256 are still held
+  CHECK_MSG(app.server->triage_held() <= shell::Server::kTriageHardCap,
+            "held " + std::to_string(app.server->triage_held()));
+  const auto t = std::chrono::steady_clock::now();
+  CHECK(has(get(app.port(), "/healthz"), "200 OK"));  // a real probe during the burst, over the cap
+  CHECK_MSG(ms_since(t) < 1000, "probe took " + std::to_string(ms_since(t)) + " ms");
+  // the excess was refused inline (503 busy) by the ordinary path, not held: count the clients that already got an
+  // answer
+  int refused = 0;
+  for (const int fd : silent) {
+    std::array<char, 64> buf{};
+    pollfd p{fd, POLLIN, 0};
+    if (poll(&p, 1, 0) > 0 && recv(fd, buf.data(), buf.size(), MSG_DONTWAIT) > 0 &&
+        has(std::string(buf.data(), 12), "HTTP/1.1 503")) {
+      ++refused;
+    }
+  }
+  CHECK_MSG(refused >= 200, "refused inline: " + std::to_string(refused));
+  std::this_thread::sleep_for(400ms);  // past the triage wait: everything left triage
+  CHECK_EQ(app.server->triage_held(), std::size_t{0});
+  CHECK_MSG(app.server->triage_peak() <= shell::Server::kTriageHardCap,
+            "peak " + std::to_string(app.server->triage_peak()));
+  for (const int fd : silent) {
+    close(fd);
+  }
+  std::this_thread::sleep_for(1500ms);  // workers see the closed peers and close their ends
+  CHECK_MSG(open_descriptors() <= baseline,
+            "descriptors " + std::to_string(open_descriptors()) + " vs baseline " + std::to_string(baseline));
+}
+
+TEST(a_short_read_while_consuming_a_probe_closes_the_connection_never_demotes_it) {
+  App app(3000ms, [](shell::ServerOptions& o) {
+    // the peeked head is len bytes; this consume reads one byte less, as a racing reader or a kernel quirk could
+    o.probe_consume_fn = [](int fd, char* buf, std::size_t len) { return recv(fd, buf, len - 1, MSG_DONTWAIT); };
+  });
+  const auto started = std::chrono::steady_clock::now();
+  const std::string got = roundtrip(app.port(), probe_request("/healthz"));
+  CHECK_MSG(got.empty(), "a partly consumed probe was answered: " + got.substr(0, 40));  // closed, no response
+  // closed at once: a demoted connection would sit in the ordinary lane with a truncated head until the 3 s read
+  // deadline
+  CHECK_MSG(ms_since(started) < 1000, "closed after " + std::to_string(ms_since(started)) + " ms");
+  CHECK_EQ(app.server->probe_lane_served(), std::uint64_t{0});
+  CHECK(has(roundtrip(app.port(), "GET /nothing HTTP/1.1\r\n\r\n"), "404"));  // the server is fine
+}
+
+TEST(a_connection_demoted_by_a_busy_probe_worker_after_stop_is_closed_not_leaked) {
+  std::atomic<bool> inside{false};
+  std::atomic<bool> release{false};
+  auto app = std::make_unique<App>(3000ms, [&](shell::ServerOptions& o) {
+    o.probe_workers = 1;
+    o.on_probe_begin = [&] {
+      inside = true;
+      while (!release.load()) {
+        std::this_thread::sleep_for(5ms);
+      }
+    };
+  });
+  const int baseline = open_descriptors();
+  const int client = connect_to(app->port());
+  // a complete head with bytes after it: a probe candidate that the probe lane refuses, so it is DEMOTED
+  const std::string request = "GET /healthz HTTP/1.1\r\n\r\nEXTRA";
+  send(client, request.data(), request.size(), MSG_NOSIGNAL);
+  for (int i = 0; i < 400 && !inside.load(); ++i) {
+    std::this_thread::sleep_for(5ms);
+  }
+  CHECK(inside.load());
+  std::thread stopper([&] { app->server->stop(0ms); });  // zero grace: the busy worker outlives the queues' clearing
+  std::this_thread::sleep_for(300ms);
+  release = true;  // now the worker demotes its connection into a stopped server
+  stopper.join();
+  close(client);
+  std::this_thread::sleep_for(300ms);
+  // stop() closed the listener and the wake descriptor (two); every other descriptor of the server, the demoted one
+  // included, must be gone too
+  CHECK_MSG(open_descriptors() == baseline - 2, "descriptors " + std::to_string(open_descriptors()) + ", expected " +
+                                                    std::to_string(baseline - 2) + ", open: " + open_descriptor_list());
 }

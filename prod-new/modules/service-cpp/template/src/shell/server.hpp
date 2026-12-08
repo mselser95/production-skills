@@ -42,6 +42,11 @@ struct ServerOptions {
   /// ENOMEM).
   std::function<int(int)> accept_fn;
   std::function<void(int, bool)> on_accept_error;
+  /// Test seams of the probe lane: `on_probe_begin` runs when a probe worker starts on a connection;
+  /// `probe_consume_fn(fd, buf, len)` replaces the recv that consumes the already-peeked head (a short read must close
+  /// the connection, never demote it).
+  std::function<void()> on_probe_begin;
+  std::function<long(int, char*, std::size_t)> probe_consume_fn;
 };
 
 using Handler = std::function<Response(const Request&)>;
@@ -61,6 +66,17 @@ class Server {
   ~Server();
 
   [[nodiscard]] std::uint16_t port() const noexcept { return port_; }
+  /// The most connections that may be in triage at once, counted in `pending_` AND in the triage thread's own batch:
+  /// kMaxTriage with the full triage wait, plus kTriageOverflow that are held only `kOverflowWait` (a probe whose bytes
+  /// are a moment behind its SYN still gets looked at while the cap is full). Past the sum a new connection skips
+  /// triage: one immediate non-blocking look decides probe lane or ordinary queue (503 inline when full).
+  static constexpr std::size_t kMaxTriage = 256;
+  static constexpr std::size_t kTriageOverflow = 32;
+  static constexpr std::size_t kTriageHardCap = kMaxTriage + kTriageOverflow;
+  static constexpr std::chrono::milliseconds kOverflowWait{20};
+  /// Connections in triage right now, and the highest number seen (test seams; both include the thread-local batch).
+  [[nodiscard]] std::size_t triage_held() const noexcept { return in_triage_.load(); }
+  [[nodiscard]] std::size_t triage_peak() const noexcept { return triage_peak_.load(); }
   /// Requests answered by the probe lane (tests tell the lanes apart with it).
   [[nodiscard]] std::uint64_t probe_lane_served() const noexcept { return probe_served_.load(); }
 
@@ -84,7 +100,8 @@ class Server {
   void enqueue_ordinary(int fd);
   void enqueue_probe(int fd);
   void reject_inline(int fd);
-  bool serve_probe(int fd);
+  enum class ProbeResult : unsigned char { Served, Demote, Close };
+  ProbeResult serve_probe(int fd);
   static Lane classify(int fd);
 
   ServerOptions options_;
@@ -95,6 +112,8 @@ class Server {
   std::atomic<bool> intake_stopped_{false};
   std::atomic<bool> stopping_{false};
   std::atomic<std::uint64_t> probe_served_{0};
+  std::atomic<std::size_t> in_triage_{0};
+  std::atomic<std::size_t> triage_peak_{0};
   std::mutex mutex_;
   std::condition_variable work_;
   std::condition_variable idle_;

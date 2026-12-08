@@ -18,7 +18,6 @@ namespace service::shell {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-constexpr std::size_t kMaxPending = 256;
 constexpr std::size_t kProbePeek = 1024;
 
 const char* reason_phrase(int status) {
@@ -173,15 +172,19 @@ void Server::reject_inline(int fd) {
 
 void Server::enqueue_ordinary(int fd) {
   bool queued = false;
+  bool closing = false;
   {
     const std::lock_guard lock(mutex_);
-    if (queue_.size() < options_.queue_limit) {
+    closing = stopping_.load();  // after stop() cleared the queues nothing would ever close a connection queued now
+    if (!closing && queue_.size() < options_.queue_limit) {
       queue_.push_back(fd);
       queued = true;
     }
   }
   if (queued) {
     work_.notify_one();
+  } else if (closing) {
+    close(fd);
   } else {
     reject_inline(fd);
   }
@@ -235,14 +238,25 @@ void Server::accept_loop() {
       bool pend = false;
       {
         const std::lock_guard lock(pending_mutex_);
-        if (pending_.size() < kMaxPending) {
-          pending_.push_back(Pending{fd, Clock::now() + options_.triage_wait, Clock::time_point{}});
+        // every connection still in triage counts, whether it waits in pending_ or in the triage thread's batch
+        const std::size_t held = in_triage_.load() + 1;
+        if (held <= kTriageHardCap) {
+          in_triage_.store(held);
+          if (held > triage_peak_.load()) {
+            triage_peak_.store(held);
+          }
+          const auto wait = held <= kMaxTriage ? options_.triage_wait
+                                               : std::min<Clock::duration>(options_.triage_wait, kOverflowWait);
+          pending_.push_back(Pending{fd, Clock::now() + wait, Clock::time_point{}});
           pend = true;
         }
       }
       if (pend) {
         const std::uint64_t one = 1;
         (void)write(wake_fd_, &one, sizeof one);  // wakes the triage thread: it sleeps until a connection or a deadline
+      } else if (classify(fd) == Lane::Probe) {
+        enqueue_probe(
+            fd);  // over the cap: one immediate, non-blocking look, so a real probe is not queued behind the burst
       } else {
         enqueue_ordinary(fd);
       }
@@ -280,11 +294,14 @@ Server::Lane Server::classify(int fd) {
 // The probe lane parses with the real parser and serves ONLY an exact probe: GET /healthz or GET /readyz, no query, no
 // body, nothing after the blank line. Anything else is handed to the ordinary lane untouched (the bytes were only
 // peeked), where every limit and route rule applies. It never reads from the client: the bytes are already here.
-bool Server::serve_probe(int fd) {
+Server::ProbeResult Server::serve_probe(int fd) {
+  if (options_.on_probe_begin) {
+    options_.on_probe_begin();
+  }
   std::array<char, kProbePeek> buf{};
   const ssize_t n = recv(fd, buf.data(), buf.size(), MSG_PEEK | MSG_DONTWAIT);
   if (n <= 0) {
-    return false;
+    return ProbeResult::Demote;  // nothing was consumed
   }
   const auto len = static_cast<std::size_t>(n);
   const ParseResult parsed = parse_request(std::string_view(buf.data(), len));
@@ -292,15 +309,18 @@ bool Server::serve_probe(int fd) {
   if (complete == nullptr || complete->head_bytes != len || complete->request.method != "GET" ||
       complete->request.content_length != 0 || !complete->request.query.empty() ||
       (complete->request.path != "/healthz" && complete->request.path != "/readyz")) {
-    return false;
+    return ProbeResult::Demote;  // only peeked: the ordinary lane sees the whole request
   }
-  if (recv(fd, buf.data(), len, MSG_DONTWAIT) != n) {
-    return false;
+  const long got = options_.probe_consume_fn ? options_.probe_consume_fn(fd, buf.data(), len)
+                                             : recv(fd, buf.data(), len, MSG_DONTWAIT);
+  if (got != n) {
+    return ProbeResult::Close;  // a partly consumed head must never be handed on: the ordinary parser would see a
+                                // truncated request
   }
   send_all(fd, serialize(handler_(complete->request)), Clock::now() + options_.probe_deadline);
   shutdown(fd, SHUT_WR);
   ++probe_served_;
-  return true;
+  return ProbeResult::Served;
 }
 
 // The triage thread owns connections that have not shown a complete head yet. It never blocks on one of them and it
@@ -352,8 +372,10 @@ void Server::triage_loop() {
         lane = Lane::Ordinary;
       }
       if (lane == Lane::Probe) {
+        in_triage_.fetch_sub(1);
         enqueue_probe(pn.fd);
       } else if (lane == Lane::Ordinary) {
+        in_triage_.fetch_sub(1);
         enqueue_ordinary(pn.fd);
       } else {
         keep.push_back(pn);
@@ -362,6 +384,7 @@ void Server::triage_loop() {
     batch.swap(keep);
   }
   for (const Pending& pn : batch) {
+    in_triage_.fetch_sub(1);
     enqueue_ordinary(pn.fd);  // still undecided at shutdown: the ordinary lane serves it within the grace period
   }
 }
@@ -383,7 +406,7 @@ void Server::worker_loop(bool probe_lane) {
     }
     bool demote = false;
     if (probe_lane) {
-      demote = !serve_probe(fd);
+      demote = serve_probe(fd) == ProbeResult::Demote;
     } else {
       serve(fd, options_.io_timeout);
     }
@@ -478,6 +501,7 @@ void Server::stop(std::chrono::milliseconds grace) {
       left.swap(pending_);
     }
     for (const Pending& pn : left) {
+      in_triage_.fetch_sub(1);
       enqueue_ordinary(pn.fd);
     }
   }

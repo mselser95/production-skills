@@ -612,8 +612,11 @@ def _():
     for f in HARD_REQ:
         if f not in comp:
             fail("hardening", "cmake/hardening.txt lacks %s" % f)
-    if "-fno-plt" in comp:
-        fail("hardening", "cmake/hardening.txt has -fno-plt: it makes calls to the BTI-unmarked static libgcc atomics helpers indirect, and a BTI binary dies with SIGILL on them (and with -z now it buys nothing)")
+    # -fno-plt in ANY place a flag can come from: every cmake/*.txt list, CMakeLists.txt, the presets, and the Makefiles (comments aside)
+    for rel in [x for x in ALL if x.startswith("cmake/") and x.endswith(".txt")] + ["CMakeLists.txt", "CMakePresets.json", "Makefile", "unit.mk"]:
+        live = "\n".join(re.sub(r"#.*$", "", ln) for ln in (rd(rel) or "").splitlines())
+        if re.search(r"-fno-plt\b", live):
+            fail("hardening", "%s has -fno-plt: it makes calls to the BTI-unmarked static libgcc atomics helpers indirect, and a BTI binary dies with SIGILL on them (and with -z now it buys nothing)" % rel)
     for f in HARD_LINK_REQ:
         if f not in link:
             fail("hardening", "cmake/hardening-link.txt lacks %s" % f)
@@ -963,14 +966,24 @@ def _():
         fail("endpoints", "src/shell/main.cpp does not record a failed recovery (readiness false) and spend the recovery")
     sv = strip_cpp(raw("src/shell/server.cpp"), True)
     for tok in ("wait_fd(fd, POLLIN, deadline)", "options_.io_timeout", "MSG_NOSIGNAL", "SOCK_CLOEXEC", "Connection: close", "queue_limit", "shutdown(fd, SHUT_RDWR)", "EMFILE", "ENFILE", "ENOBUFS", "ENOMEM", "options_.accept_fn",
-                "options_.on_accept_error", "intake_stopped_", "serve_probe", "reject_inline", "eventfd", "kProbePeek", "std::this_thread::sleep_for(std::chrono::milliseconds(100))", "triage_loop", "probe_workers",
-                "std::string_view(\"GET /healthz\")", "std::string_view(\"GET /readyz\")", "kMaxPending"):
+                "options_.on_accept_error", "intake_stopped_", "serve_probe", "reject_inline", "eventfd", "kProbePeek", "kMaxTriage", "in_triage_", "ProbeResult::Close", "closing = stopping_.load()", "std::this_thread::sleep_for(std::chrono::milliseconds(100))", "triage_loop", "probe_workers",
+                "std::string_view(\"GET /healthz\")", "std::string_view(\"GET /readyz\")"):
         if tok not in sv:
             fail("endpoints", "src/shell/server.cpp lacks %s (timeouts, bounded queue, graceful cut)" % tok)
+    # the triage cap counts EVERY connection still in triage (pending_ plus the thread's own batch): admission checks the shared counter,
+    # and each of the four exits (probe, ordinary, thread exit, stop) decrements it
+    if "const std::size_t held = in_triage_.load() + 1;" not in sv or "if (held <= kTriageHardCap) {" not in sv:
+        fail("endpoints", "the accept loop does not admit to triage only while the shared counter of connections in triage is under kTriageHardCap")
+    if sv.count("in_triage_.fetch_sub(1);") < 4:
+        fail("endpoints", "a way out of triage (probe, ordinary, the thread's exit, stop) does not decrement the triage counter: the cap would leak")
+    if "if (got != n) {" not in sv or "return ProbeResult::Close;" not in sv:
+        fail("endpoints", "serve_probe does not close a connection whose head was only partly consumed")
+    if "closing = stopping_.load();" not in sv or "} else if (closing) {" not in sv:
+        fail("endpoints", "enqueue_ordinary does not close a connection handed over after stop() (it would never be closed)")
     tri = re.search(r"void Server::triage_loop\(\) \{(.*?)\n\}\n", sv, re.S)
     if not tri or re.search(r"sleep_for|usleep|poll\(nullptr|send_all|\bsend\(|wait_fd|\brecv\(", tri.group(1)):
         fail("endpoints", "the triage thread has a blocking or polling-loop call (it must sleep in poll() until a connection, a socket or the earliest deadline)")
-    prb = re.search(r"bool Server::serve_probe\(int fd\) \{(.*?)\n\}\n", sv, re.S)
+    prb = re.search(r"Server::ProbeResult Server::serve_probe\(int fd\) \{(.*?)\n\}\n", sv, re.S)
     if not prb or "wait_fd" in prb.group(1) or prb.group(1).count("MSG_DONTWAIT") < 2 or '"/healthz"' not in prb.group(1) or '"/readyz"' not in prb.group(1) \
             or "head_bytes" not in prb.group(1) or "content_length != 0" not in prb.group(1) or "query.empty()" not in prb.group(1):
         fail("endpoints", "serve_probe must never wait on the client and must serve only an exact GET /healthz or /readyz (no query, no body, nothing after the head)")
