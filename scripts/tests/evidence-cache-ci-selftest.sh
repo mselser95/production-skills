@@ -55,7 +55,7 @@ newcase() { # NAME: C R, a committed scratch repo; $C/count has one line per exe
   export XDG_CACHE_HOME="$C/xdg"
   cp "$root/scripts/run-once.sh" "$R/scripts/run-once.sh"; cp "$WRAPPER" "$R/scripts/gate-run-cached.sh"
   mkrec "$R/scripts/evidence-record.sh"
-  printf '#!/usr/bin/env bash\necho x >> "%s"\nexit 0\n' "$C/count" > "$R/$SUITE"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho "5 ok, 0 failed"\nexit 0\n' "$C/count" > "$R/$SUITE"
   ( cd "$R" && git init -q . && git add -A && git commit -qm base ) >/dev/null 2>&1
 }
 cnt() { local n=0; while IFS= read -r _; do n=$((n + 1)); done < "$C/count"; echo "$n"; }
@@ -79,6 +79,20 @@ t_hit() { # a CI-mode HIT: cached, not executed, attested in the sidecar and abs
   check "the hit is NOT a results line (no executed line for it)" "0" "$(nlines "$(RES)")"
   check "the hit is ONE attested record: suite, key, run id, mode" "1 v1	scripts/tests/fake-selftest.sh	$(hitkey)	r1	readonly" "$(nlines "$(HITS)") $(<"$(HITS)")"
   check "the recorded key is 12 hex" "yes" "$([[ "$(hitkey)" =~ ^[0-9a-f]{12}$ ]] && echo yes || echo no)"
+  # the count the warm run stored comes back with the HIT, beside the hit record: the trend gate reads it instead of re-running the suite
+  check "the hit carries the stored count: ONE cache-counts record (suite, key, run id, count)" "1 v1	scripts/tests/fake-selftest.sh	$(hitkey)	r1	5" "$(nlines "$C/ev/cache-counts.tsv") $(<"$C/ev/cache-counts.tsv")"
+}
+t_hosttools() { # a count that depends on root, the installed locales or perl/pgrep must not be served to a runner that differs in them: they are keyed
+  newcase hosttools
+  check "the cache key covers uid, installed locales and perl/pgrep (three --tool words)" 3 "$(grep -oE -e '--tool "(id|locale|command)\\\$\{IFS\}' "$R/scripts/evidence-record.sh" | wc -l | tr -d ' ')"
+}
+t_hit_old_entry() { # an entry stored before counts existed (no count line) is not served: the suite RUNS in the shard, where its tools are
+  newcase holdentry; warm
+  local f; f=$(find "$C/xdg" -type f -name '[0-9a-f]*' | head -1)
+  sed -e 's/^gate-cache-entry v2/gate-cache-entry v1/' -e '/^count=/d' "$f" > "$f.new"; mv "$f.new" "$f"
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1 GITHUB_ACTIONS=true
+  check "old-format entry: executed (ok), not served" "0 2 yes" "$RC $(cnt) $(suiteline ok)"
+  check "old-format entry: an executed results line, no hit record, no cache count" "1 0 0" "$(nlines "$(RES)") $(nlines "$(HITS)") $(nlines "$C/ev/cache-counts.tsv")"
 }
 t_miss() { # a CI-mode MISS executes through run-once (an executed line) and readonly stores nothing
   newcase miss; warm
@@ -133,9 +147,9 @@ newcase2() { # NAME
   ( TABLE=""; mkrec "$R/scripts/evidence-record.sh" )
   printf 'one\n' > "$R/data/in.txt"; printf 'other\n' > "$R/data/other.txt"
   for s in fake dot norow; do
-    printf '#!/usr/bin/env bash\necho x >> "%s"\n[ -f data/in.txt ] && read -r _ < data/in.txt\n[ -f data/flag-%s.txt ] && exit 1\nexit 0\n' "$C/count.$s" "$s" > "$R/prod-new/modules/m1/scripts/tests/$s-selftest.sh"; : > "$C/count.$s"
+    printf '#!/usr/bin/env bash\necho x >> "%s"\n[ -f data/in.txt ] && read -r _ < data/in.txt\n[ -f data/flag-%s.txt ] && exit 1\necho "3 ok, 0 failed"\nexit 0\n' "$C/count.$s" "$s" > "$R/prod-new/modules/m1/scripts/tests/$s-selftest.sh"; : > "$C/count.$s"
   done
-  printf '#!/usr/bin/env bash\necho x >> "%s"\nexit 0\n' "$C/count.outside" > "$R/scripts/tests/outside-selftest.sh"; : > "$C/count.outside"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho "3 ok, 0 failed"\nexit 0\n' "$C/count.outside" > "$R/scripts/tests/outside-selftest.sh"; : > "$C/count.outside"
   printf '# test table\nscripts/tests/outside-selftest.sh\tdata/in.txt\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\nprod-new/modules/m1/scripts/tests/dot-selftest.sh\t.\n' > "$R/benchmarks/suite-inputs.tsv"
   ( cd "$R" && git init -q . && git add -A && git commit -qm base ) >/dev/null 2>&1
 }
@@ -204,7 +218,7 @@ t_dslice() { # a MEASURED row outside prod-new/modules/*/scripts/tests/ is cache
 t_dguard() { # (d) the guard for (c): suite-inputs-check fails a suite that reads a file no pathspec of its row covers
   if ! command -v strace >/dev/null 2>&1; then echo "  SKIP guard: strace is not installed here (not counted; run it in the CI image)"; return 0; fi
   newcase2 dguard
-  printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\n' > "$R/prod-new/modules/m1/scripts/tests/fake-selftest.sh"; printf '# test table\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\ttool:bash\n' > "$R/benchmarks/suite-inputs.tsv"; commit2 reads-other
+  printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\necho "3 ok, 0 failed"\n' > "$R/prod-new/modules/m1/scripts/tests/fake-selftest.sh"; printf '# test table\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\ttool:bash\n' > "$R/benchmarks/suite-inputs.tsv"; commit2 reads-other
   local o rc; o=$(cd "$R" && capped 120 bash scripts/suite-inputs-check.sh prod-new/modules/m1/scripts/tests/fake-selftest.sh </dev/null 2>&1); rc=$?
   check "suite-inputs-check: an undeclared read of data/other.txt fails the row" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
   printf '# test table\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\tdata/other.txt\ttool:bash\n' > "$R/benchmarks/suite-inputs.tsv"
@@ -228,7 +242,7 @@ newcase3() { # NAME: three module suites (a, b measured; dot unmeasured), warm c
   mkdir -p "$R/$M" "$R/scripts" "$R/benchmarks" "$R/data" "$R/gates" "$C/xdg" "$C/ev"; export XDG_CACHE_HOME="$C/xdg"
   cp "$root/scripts/run-once.sh" "$R/scripts/run-once.sh"; cp "$WRAPPER" "$R/scripts/gate-run-cached.sh"; mkrec3 "$R/scripts/evidence-record.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$R/gates/agg.sh"; printf 'one\n' > "$R/data/in.txt"
-  for s in a b dot; do printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/$M/$s-selftest.sh"; done
+  for s in a b dot; do printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\necho "3 ok, 0 failed"\nexit 0\n' > "$R/$M/$s-selftest.sh"; done
   printf '# test table\n%s/a-selftest.sh\tdata/in.txt\n%s/b-selftest.sh\tdata/in.txt\n%s/dot-selftest.sh\t.\n' "$M" "$M" "$M" > "$R/benchmarks/suite-inputs.tsv"
   printf '# w\n%s/a-selftest.sh\t5\n%s/b-selftest.sh\t4\n%s/dot-selftest.sh\t3\n' "$M" "$M" "$M" > "$R/benchmarks/selftest-weights.tsv"
   ( cd "$R" && git init -q . && printf '.evidence/\n.prod/\n' >> .git/info/exclude && git add -A && git commit -qm base ) >/dev/null 2>&1
@@ -270,7 +284,7 @@ t_attestkeyrun() { # the lookup-key line of ANOTHER run must not satisfy a hit: 
 }
 t_attestoutside() { # the attest accepts a hit for a measured suite OUTSIDE the module glob (the rule is the row), and still refuses a `.` one
   newcase3 attestoutside
-  mkdir -p "$R/scripts/tests"; printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/scripts/tests/o-selftest.sh"
+  mkdir -p "$R/scripts/tests"; printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\necho "3 ok, 0 failed"\nexit 0\n' > "$R/scripts/tests/o-selftest.sh"
   printf 'scripts/tests/o-selftest.sh\tdata/in.txt\n' >> "$R/benchmarks/suite-inputs.tsv"; printf 'scripts/tests/o-selftest.sh\t2\n' >> "$R/benchmarks/selftest-weights.tsv"
   ( cd "$R" && git add -A && git commit -qm outside ) >/dev/null 2>&1
   ( cd "$R" && capped 60 env GATE_CACHE=on bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/warm2.out" 2>&1
@@ -293,7 +307,7 @@ newcase4() { # NAME: a scratch repo with the CI script, two module suites with r
   cp "$CI_SUBJECT" "$R/scripts/suite-inputs-ci.sh"; cp "$root/scripts/suite-inputs-check.sh" "$R/scripts/"
   : > "$R/scripts/evidence-record.sh"; : > "$R/scripts/gate-run-cached.sh"; : > "$R/scripts/run-once.sh"
   printf 'one\n' > "$R/data/in.txt"; printf 'two\n' > "$R/data/other.txt"
-  for s in a b; do printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/$M/$s-selftest.sh"; done
+  for s in a b; do printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\necho "3 ok, 0 failed"\nexit 0\n' > "$R/$M/$s-selftest.sh"; done
   printf '# t\n@tools\ttool:bash\n%s/a-selftest.sh\t%s/a-selftest.sh\tdata/in.txt\ttool:bash\n%s/b-selftest.sh\t%s/b-selftest.sh\tdata/other.txt\ttool:bash\n' "$M" "$M" "$M" "$M" > "$R/benchmarks/suite-inputs.tsv"
   ( cd "$R" && git init -q . && git add -A && git commit -qm base && git tag base ) >/dev/null 2>&1
 }
@@ -310,7 +324,7 @@ t_cilist() { # which rows are traced: none when nothing relevant changed, the ch
 }
 t_cishard() { # --shard I/N splits the traced rows (each suite in exactly one shard); a suite outside prod-new/modules is traced too
   newcase4 cishard
-  mkdir -p "$R/scripts/tests"; printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nexit 0\n' > "$R/scripts/tests/c-selftest.sh"
+  mkdir -p "$R/scripts/tests"; printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\necho "3 ok, 0 failed"\nexit 0\n' > "$R/scripts/tests/c-selftest.sh"
   printf 'scripts/tests/c-selftest.sh\tscripts/tests/c-selftest.sh\tdata/in.txt\ttool:bash\n' >> "$R/benchmarks/suite-inputs.tsv"; ( cd "$R" && git add -A && git commit -qm c && git tag base2 && printf '# c\n' >> benchmarks/suite-inputs.tsv && git commit -qam tsv ) >/dev/null 2>&1
   local all s0 s1 s2
   all=$(cd "$R" && capped 60 bash scripts/suite-inputs-ci.sh --base base2 --list 2>&1 </dev/null | sed 's#prod-new/modules/m1/scripts/tests/##' | tr '\n' ' ')
@@ -348,7 +362,7 @@ t_ciall() { # the files whose change traces EVERY row: the list as the script de
 t_citrace() { # the step is RED naming the file when a suite reads something its row does not declare (needs strace; a missing strace is exit 2)
   if ! command -v strace >/dev/null 2>&1; then echo "  SKIP citrace: strace is not installed here (not counted; the CI job installs it)"; return 0; fi
   newcase4 citrace
-  printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\nexit 0\n' > "$R/prod-new/modules/m1/scripts/tests/a-selftest.sh"; ( cd "$R" && git commit -qam leak ) >/dev/null 2>&1
+  printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\necho "3 ok, 0 failed"\nexit 0\n' > "$R/prod-new/modules/m1/scripts/tests/a-selftest.sh"; ( cd "$R" && git commit -qam leak ) >/dev/null 2>&1
   local o rc; o=$(cd "$R" && capped 120 bash scripts/suite-inputs-ci.sh --base base 2>&1 </dev/null); rc=$?
   check "a changed cached suite that reads an undeclared file: RED, names the file" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
 }
@@ -385,7 +399,7 @@ t_shardempty() { # --shard given with an EMPTY value (an unset CI matrix variabl
   o=$(ci_run --all --list); rc=$?
   check "no --shard at all still lists the suites (exit 0)" "0 yes" "$rc $([[ "$o" == *selftest.sh* ]] && echo yes || echo no)"
 }
-CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig shardzero shardempty"
+CASE_LIST="hit hit_old_entry hosttools miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig shardzero shardempty"
 
 run_cases() {
   local c
@@ -399,6 +413,8 @@ MUTATIONS='ci-flag-not-required@@cicond=  :@@flag hit
 ci-any-gate-cache-mode@@cimodes=  return 0@@unset flag
 ci-mode-never-lifts-the-refusal@@cilift=  :@@hit verify
 hit-not-recorded@@cirecord=      :@@hit
+hit-count-not-recorded@@cicount=  :@@hit
+host-tools-not-keyed@@hosttools=  :@@hosttools
 hit-recorded-as-executed@@cisink=  printf "v3\t%s\t%s\n" "$1" "$key" >>"${EVIDENCE_RESULTS:-.evidence/results.tsv}"@@hit
 in-gate-check-removed@@ingate=  :@@ingate
 dot-row-accepted@@tsvdot=  :@@ddot
