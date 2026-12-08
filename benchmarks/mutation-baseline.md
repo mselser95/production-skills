@@ -110,9 +110,10 @@ here would be a threshold nobody derived.
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
 | `token-report-selftest.sh` | 20 |
+| `undefined-helper-check-selftest.sh` | 19 |
 | `validate-demo-selftest.sh` | 6 |
 | `web-api-client-selftest.sh` | 131 |
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8485** |
+| **total** | **8504** |
