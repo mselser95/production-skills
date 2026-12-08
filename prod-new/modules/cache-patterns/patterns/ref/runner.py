@@ -40,6 +40,8 @@ def load_ref(ref_dir):
     spec.loader.exec_module(pkg)
     mod = importlib.import_module(name + ".patterns")
     mod.http_cache = importlib.import_module(name + ".http_cache")  # the shared-cache simulator (pattern `http`), see run_http
+    mod.matview = importlib.import_module(name + ".matview")  # the materialized-view model (pattern `materialized_view`), see run_sim
+    mod.inproc = importlib.import_module(name + ".inproc")  # the in-process cache model (pattern `in_process`), see run_sim
     return mod
 
 
@@ -52,6 +54,118 @@ HTTP_RESPONSE_KEYS = {"status", "body", "source", "age", "headers"}
 HTTP_ORIGIN_KEYS = {"calls", "conditional", "bodies_sent"}
 HTTP_RESOURCE_KEYS = {"status", "headers", "body", "body_by", "etag_by", "unsafe_status"}
 HTTP_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH"}
+
+
+# The two patterns that are scripts over their own model (like http, not get/write over a store). Each is declared here, strictly:
+# subject -> (pattern, module, required config, optional config, {op: (allowed keys, required keys)}, expect keys, label key)
+SIM_TOP = {"id", "title", "subject", "config", "origin", "steps", "expect", "expect_config_error", "demonstrates"}
+SIMS = {
+    "materialized_view": ("materialized_view", "matview",
+        {"mode"}, {"cursor", "exclusion", "view", "aggregate", "period_ms", "duration_ms", "auto_refresh", "wait_fallback", "poll_ms"},
+        {"tick": ({"ms"}, {"ms"}), "begin": ({"tx", "writes"}, {"tx", "writes"}), "commit": ({"tx", "as"}, {"tx"}), "abort": ({"tx"}, {"tx"}),
+         "write": ({"writes", "as"}, {"writes"}), "refresh_start": ({"r", "mode", "as"}, {"r"}), "refresh_step": ({"r", "n"}, {"r", "n"}),
+         "refresh_finish": ({"r", "as"}, {"r"}), "refresh_abandon": ({"r"}, {"r"}), "fail_refresh": ({"times"}, set()),
+         "redeliver": ({"ids", "as"}, {"ids"}), "read": ({"key", "as"}, set()),
+         "read_wait": ({"key", "position", "timeout_ms", "as"}, {"key", "position", "timeout_ms"})},
+        {"results", "view", "source", "metrics"}, "as"),
+    "in_process_cache": ("in_process", "inproc",
+        {"max_entries"}, {"max_weight", "weigher", "ttl_ms", "expiry", "max_age_ms", "negative_ttl_ms", "max_negative_entries",
+                          "cache_failures", "normalize", "max_key_len", "copy", "nodes"},
+        {"tick": ({"ms"}, {"ms"}), "get": ({"key", "node", "as"}, {"key", "as"}), "start_get": ({"caller", "key", "node"}, {"caller", "key"}),
+         "complete_load": ({"key", "node", "fail"}, {"key"}), "origin_set": ({"key", "value"}, {"key", "value"}),
+         "invalidate": ({"key", "node", "broadcast"}, {"key"}), "sweep": ({"node"}, set()),
+         "fault": ({"on", "mode", "times"}, {"on", "mode"}), "mutate_result": ({"label", "set"}, {"label", "set"})},
+        {"results", "nodes"}, "caller"),
+}
+SIM_PATTERNS = {v[0]: k for k, v in SIMS.items()}
+SIM_METRICS = {
+    "materialized_view": {"refreshes_ok", "refresh_failures", "refresh_skipped", "refresh_discarded", "consecutive_failures", "last_success_ms",
+                          "last_rows_changed", "last_duration_ms", "as_of_age_ms", "stale_alert", "alert_after_ms", "source_scans", "fallbacks",
+                          "rows_changed_total"},
+    "in_process_cache": {"hits", "misses", "loads", "load_failures", "joined", "rejected", "bypassed", "negative_hits", "evictions_capacity",
+                         "evictions_expired", "evictions_explicit", "size", "weight", "negative_entries"},
+}
+
+
+def validate_sim(doc, fname, subject):
+    """Schema errors of a file of a pattern that is a script over its own model (see SIMS); strict like the others."""
+    pattern, _mod, req, opt, steps, expect_keys, _label = SIMS[subject]
+    errs, seen = [], set()
+    for v in doc["vectors"]:
+        vid = v.get("id") if isinstance(v, dict) else None
+        tag = "%s:%s" % (fname, vid)
+        if not isinstance(v, dict):
+            errs.append("%s: a vector must be an object" % fname)
+            continue
+        if not isinstance(vid, str) or not re.fullmatch(pattern + r"\.[a-z0-9-]+", vid) or vid in seen:
+            errs.append("%s: id must look like %s.slug and be unique" % (tag, pattern))
+        seen.add(vid)
+        for k in set(v) - SIM_TOP:
+            errs.append("%s: unknown key %r" % (tag, k))
+        for k in ("title", "subject", "config", "steps", "expect") if not v.get("expect_config_error") else ("title", "subject", "config"):
+            if k not in v:
+                errs.append("%s: missing %r" % (tag, k))
+        if v.get("subject") != subject:
+            errs.append("%s: subject must be %s" % (tag, subject))
+        if not isinstance(v.get("config"), dict) or not isinstance(v.get("steps", []), list) or not isinstance(v.get("expect", {}), dict):
+            errs.append("%s: config, expect must be objects and steps a list" % tag)
+            continue
+        for k in set(v["config"]) - req - opt:
+            errs.append("%s: unknown config key %r" % (tag, k))
+        for k in req - set(v["config"]):
+            errs.append("%s: missing config key %r" % (tag, k))
+        for k in set(v.get("origin") or {}) - {"rows"}:
+            errs.append("%s: unknown origin key %r" % (tag, k))
+        labels = set()
+        for i, s in enumerate(v.get("steps", [])):
+            op = s.get("op") if isinstance(s, dict) else None
+            if op not in steps:
+                errs.append("%s: step %d: unknown op %r" % (tag, i, op))
+                continue
+            allowed, required = steps[op]
+            for k in set(s) - allowed - {"op"}:
+                errs.append("%s: step %d (%s): unknown key %r" % (tag, i, op, k))
+            for k in required - set(s):
+                errs.append("%s: step %d (%s): missing %r" % (tag, i, op, k))
+            for f in ("ms", "n", "times", "timeout_ms", "position"):
+                if f in s and (not isinstance(s[f], int) or isinstance(s[f], bool) or s[f] < 0):
+                    errs.append("%s: step %d: %s must be a non-negative integer" % (tag, i, f))
+            for lab in (s.get("as"), s.get("caller")):
+                if lab is not None:
+                    if lab in labels:
+                        errs.append("%s: step %d: label %r is used twice" % (tag, i, lab))
+                    labels.add(lab)
+        for k in set(v.get("expect", {})) - expect_keys:
+            errs.append("%s: unknown expect key %r" % (tag, k))
+        for lab in v.get("expect", {}).get("results", {}):
+            if lab not in labels:
+                errs.append("%s: expect.results names %r, no step produces it" % (tag, lab))
+        for k in v.get("expect", {}).get("metrics", {}):
+            if k not in SIM_METRICS[subject]:
+                errs.append("%s: expect.metrics names %r, which the model does not report" % (tag, k))
+        for node, body in v.get("expect", {}).get("nodes", {}).items():
+            for k in (body.get("metrics", {}) if isinstance(body, dict) else {}):
+                if k not in SIM_METRICS[subject]:
+                    errs.append("%s: expect.nodes.%s.metrics names %r, which the model does not report" % (tag, node, k))
+    return errs
+
+
+def run_sim(vec, ref, core):
+    mod = getattr(ref, SIMS[vec["subject"]][1])
+    try:
+        obs = mod.simulate(vec)
+    except core.SchemaError as e:
+        return ["schema: %s" % e]
+    except core.ConfigError as e:
+        return [] if vec.get("expect_config_error") else ["config refused: %s" % e]
+    except Exception as e:  # a bug in the model: the vector fails, never the whole run
+        return ["crash %s: %s" % (type(e).__name__, e)]
+    if vec.get("expect_config_error"):
+        return ["config was accepted, the vector expects it refused"]
+    out = []
+    for k, want in vec["expect"].items():
+        match(want, obs[k], k, out)
+    return out
 
 
 def validate_http(doc, fname):
@@ -127,6 +241,9 @@ def validate(doc, subjects, fname="?"):
     if isinstance(doc, dict) and doc.get("pattern") == "http" and set(doc) == {"schema", "pattern", "vectors"} and doc["schema"] == SCHEMA_VERSION \
             and isinstance(doc["vectors"], list) and doc["vectors"]:
         return validate_http(doc, fname)
+    if isinstance(doc, dict) and doc.get("pattern") in SIM_PATTERNS and set(doc) == {"schema", "pattern", "vectors"} and doc["schema"] == SCHEMA_VERSION \
+            and isinstance(doc["vectors"], list) and doc["vectors"]:
+        return validate_sim(doc, fname, SIM_PATTERNS[doc["pattern"]])
     if not isinstance(doc, dict) or set(doc) != {"schema", "pattern", "vectors"}:
         return ["%s: top level must be exactly {schema, pattern, vectors}" % fname]
     if doc["schema"] != SCHEMA_VERSION:
@@ -255,6 +372,8 @@ def run_vector(vec, ref):
     core = sys.modules[ref.__name__.rsplit(".", 1)[0] + ".core"]
     if vec.get("subject") == HTTP_SUBJECT:
         return run_http(vec, ref, core)
+    if vec.get("subject") in SIMS:
+        return run_sim(vec, ref, core)
     world = ref.World(vec)
     try:
         subj = ref.SUBJECTS[vec["subject"]](world, vec["config"])

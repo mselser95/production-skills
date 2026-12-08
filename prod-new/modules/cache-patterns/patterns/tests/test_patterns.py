@@ -209,6 +209,62 @@ VECTOR_IDS = {
         'write_through.tombstone-blocks-an-older-fill-after-the-repair',
         'write_through.evicted-tombstone-lets-an-older-fill-win',
     ],
+    'in_process': [
+        'in_process.least-recently-used-entry-is-evicted-first',
+        'in_process.a-weight-bound-evicts-until-the-total-fits',
+        'in_process.an-entry-heavier-than-the-bound-is-never-admitted',
+        'in_process.expired-entries-go-before-live-ones',
+        'in_process.expire-after-write-ignores-reads',
+        'in_process.expire-after-access-extends-on-every-read',
+        'in_process.expire-after-access-is-capped-by-an-absolute-age',
+        'in_process.expire-after-access-without-an-absolute-age-is-refused',
+        'in_process.concurrent-misses-run-the-loader-once',
+        'in_process.a-load-failure-reaches-every-waiter-and-is-not-cached',
+        'in_process.a-failure-is-cached-only-when-configured-and-bounded',
+        'in_process.a-slow-load-does-not-block-another-key',
+        'in_process.a-finished-load-for-one-key-leaves-the-other-pending',
+        'in_process.invalidation-does-not-cross-processes',
+        'in_process.a-lost-broadcast-is-bounded-by-the-ttl',
+        'in_process.a-delivered-broadcast-clears-the-peers',
+        'in_process.a-caller-that-mutates-its-result-cannot-change-the-cache',
+        'in_process.without-copying-a-mutation-leaks-into-the-cache',
+        'in_process.keys-are-normalised-before-lookup',
+        'in_process.an-over-long-key-bypasses-the-cache',
+        'in_process.absent-keys-cannot-evict-real-entries',
+        'in_process.negative-caching-without-a-bound-is-refused',
+        'in_process.an-unbounded-cache-is-refused',
+        'in_process.metrics-count-hits-misses-loads-and-evictions-by-cause',
+        'in_process.size-and-weight-gauges-follow-the-contents',
+    ],
+    'materialized_view': [
+        'materialized_view.visibility-lag-is-at-most-period-plus-duration',
+        'materialized_view.every-read-reports-its-as-of-watermark',
+        'materialized_view.an-open-transaction-holds-the-as-of-back',
+        'materialized_view.full-rebuild-swaps-whole-or-not-at-all',
+        'materialized_view.incremental-batch-becomes-visible-as-a-unit',
+        'materialized_view.late-commit-with-an-earlier-position-is-not-skipped',
+        'materialized_view.naive-cursor-loses-the-late-commit-until-a-full-rebuild',
+        'materialized_view.aborted-transaction-does-not-hold-the-watermark',
+        'materialized_view.replayed-older-change-does-not-regress-a-row',
+        'materialized_view.delete-keeps-a-tombstone-that-blocks-a-replayed-insert',
+        'materialized_view.a-delete-in-the-log-removes-the-row',
+        'materialized_view.a-redelivered-aggregate-delta-is-fenced-by-the-watermark',
+        'materialized_view.a-second-refresher-is-excluded-by-the-lock',
+        'materialized_view.monotonic-swap-discards-a-regressing-refresh',
+        'materialized_view.no-exclusion-regresses-the-watermark-and-loses-a-change',
+        'materialized_view.a-plain-read-does-not-see-the-readers-own-write',
+        'materialized_view.waiting-for-the-watermark-serves-the-write',
+        'materialized_view.a-timeout-falls-back-to-the-source',
+        'materialized_view.wait-returns-at-once-when-the-watermark-is-already-there',
+        'materialized_view.the-error-fallback-never-serves-a-stale-value',
+        'materialized_view.failed-refresh-keeps-the-previous-view-serving',
+        'materialized_view.metrics-report-age-last-success-rows-and-duration',
+        'materialized_view.sum-is-maintained-from-deltas-alone',
+        'materialized_view.deleting-the-current-minimum-forces-a-recompute',
+        'materialized_view.lowering-the-current-maximum-forces-a-recompute',
+        'materialized_view.an-improving-insert-needs-no-scan',
+        'materialized_view.a-distinct-count-cannot-be-adjusted-from-a-delta',
+    ],
 }
 
 
@@ -374,6 +430,75 @@ class HttpStrictness(unittest.TestCase):
         self.assertTrue(any("rng must be" in e for e in errs))
 
 
+def _mv_vector(**over):
+    """A minimal valid materialized_view vector, with `over` applied."""
+    v = {"id": "materialized_view.x", "title": "t", "subject": "materialized_view", "config": {"mode": "incremental"}, "origin": {"rows": {"a": 1}},
+         "steps": [{"op": "refresh_start", "r": "r0"}, {"op": "refresh_finish", "r": "r0"}, {"op": "read", "key": "a", "as": "a"}],
+         "expect": {"results": {"a": {"value": 1}}}}
+    v.update(over)
+    return v
+
+
+def _ip_vector(**over):
+    """A minimal valid in_process vector, with `over` applied."""
+    v = {"id": "in_process.x", "title": "t", "subject": "in_process_cache", "config": {"max_entries": 2}, "origin": {"rows": {"a": "va"}},
+         "steps": [{"op": "get", "key": "a", "as": "a"}], "expect": {"results": {"a": {"value": "va", "source": "loaded"}}}}
+    v.update(over)
+    return v
+
+
+class SimStrictness(unittest.TestCase):
+    """The materialized_view and in_process vectors are strict like the others: a typo is a failure, never a green vector."""
+
+    def run_it(self, vec):
+        return runner.run_vector(vec, runner.load_ref(REF))
+
+    def errs(self, vec):
+        pattern = vec["id"].split(".")[0]
+        return runner.validate({"schema": 2, "pattern": pattern, "vectors": [vec]}, set(), pattern + ".json")
+
+    def test_the_minimal_vectors_are_green_and_valid(self):
+        for make in (_mv_vector, _ip_vector):
+            self.assertEqual(self.run_it(make()), [])
+            self.assertEqual(self.errs(make()), [])
+
+    def test_unknown_and_missing_config_keys_are_refused(self):
+        self.assertTrue(any("schema" in p for p in self.run_it(_mv_vector(config={"mode": "full", "cursr": "naive"}))))
+        self.assertTrue(any("schema" in p for p in self.run_it(_mv_vector(config={}))))
+        self.assertTrue(any("schema" in p for p in self.run_it(_ip_vector(config={"max_entries": 2, "ttl": 5}))))
+        self.assertTrue(any("unknown config key" in e for e in self.errs(_ip_vector(config={"max_entries": 2, "ttl": 5}))))
+        self.assertTrue(any("missing config key" in e for e in self.errs(_mv_vector(config={}))))
+
+    def test_unknown_op_step_key_expect_key_and_metric_are_refused_by_the_schema(self):
+        self.assertTrue(any("unknown op" in e for e in self.errs(_mv_vector(steps=[{"op": "sleep", "ms": 1}]))))
+        self.assertTrue(any("unknown key" in e for e in self.errs(_ip_vector(steps=[{"op": "get", "key": "a", "as": "a", "nod": "n0"}]))))
+        self.assertTrue(any("unknown expect key" in e for e in self.errs(_ip_vector(expect={"resutls": {}}))))
+        self.assertTrue(any("does not report" in e for e in self.errs(_mv_vector(expect={"metrics": {"refresh_failurez": 0}}))))
+        self.assertTrue(any("does not report" in e for e in self.errs(_ip_vector(expect={"nodes": {"n0": {"metrics": {"hitz": 1}}}}))))
+        self.assertTrue(any("no step produces" in e for e in self.errs(_ip_vector(expect={"results": {"zz": {}}}))))
+
+    def test_a_label_is_used_once(self):
+        self.assertTrue(any("used twice" in e for e in self.errs(_ip_vector(steps=[{"op": "get", "key": "a", "as": "a"}, {"op": "get", "key": "a", "as": "a"}]))))
+
+    def test_a_wrong_expectation_is_red(self):
+        self.assertTrue(self.run_it(_mv_vector(expect={"results": {"a": {"value": 2}}})))
+        self.assertTrue(self.run_it(_ip_vector(expect={"results": {"a": {"value": "vb"}}})))
+
+    def test_two_open_transactions_on_one_key_are_refused(self):
+        steps = [{"op": "begin", "tx": "t1", "writes": {"a": 2}}, {"op": "begin", "tx": "t2", "writes": {"a": 3}}]
+        self.assertTrue(any("schema" in p for p in self.run_it(_mv_vector(steps=steps, expect={"view": {"built": False}}))))
+
+    def test_an_automatic_refresher_owns_the_schedule(self):
+        v = _mv_vector(config={"mode": "full", "auto_refresh": True})
+        self.assertTrue(any("schema" in p for p in self.run_it(v)))
+
+    def test_a_refused_config_passes_only_when_the_vector_expects_it(self):
+        v = _ip_vector(config={"max_entries": 0})
+        self.assertTrue(any("config refused" in p for p in self.run_it(v)))
+        v = dict(_ip_vector(config={"max_entries": 0}), expect_config_error=True)
+        self.assertEqual(self.run_it(v), [])
+
+
 def _vector_test(vid):
     def t(self):
         ref = runner.load_ref(REF)
@@ -384,6 +509,7 @@ def _vector_test(vid):
 
 def _mutant_test(name, f, old, new, kills):
     def t(self):
+        self.assertFalse(old.lstrip().startswith("#"), name + ": the anchor starts inside a comment: a mutation must edit code")
         d, why = scratch_copy([(f, old, new)])
         self.assertIsNone(why, name + ": the mutation did not apply")
         try:

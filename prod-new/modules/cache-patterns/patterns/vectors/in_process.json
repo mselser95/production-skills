@@ -1,0 +1,204 @@
+{"schema": 2, "pattern": "in_process", "vectors": [
+ {"id": "in_process.least-recently-used-entry-is-evicted-first", "title": "with room for three entries, a hit moves its key to the most recent end, so the next insert evicts the key nobody touched", "subject": "in_process_cache", "config": {"max_entries": 3}, "origin": {"rows": {"a": "va", "b": "vb", "c": "vc", "d": "vd"}},
+  "steps": [
+   {"op": "get", "key": "a", "as": "r1"},
+   {"op": "get", "key": "b", "as": "r2"},
+   {"op": "get", "key": "c", "as": "r3"},
+   {"op": "get", "key": "a", "as": "r4"},
+   {"op": "get", "key": "d", "as": "r5"}
+  ],
+  "expect": {"results": {"r4": {"source": "hit"}}, "nodes": {"n0": {"keys": ["a", "c", "d"], "order": ["c", "a", "d"], "size": 3, "metrics": {"evictions_capacity": 1}}}}},
+ {"id": "in_process.a-weight-bound-evicts-until-the-total-fits", "title": "with a weight bound of 10, inserting a 4-weight entry beside two 4-weight entries evicts the least recent one; a 6-weight insert evicts again until the total is at most 10", "subject": "in_process_cache", "config": {"max_entries": 10, "max_weight": 10, "weigher": "length"}, "origin": {"rows": {"a": "aaaa", "b": "bbbb", "c": "cccc", "big": "123456"}},
+  "steps": [
+   {"op": "get", "key": "a", "as": "r1"},
+   {"op": "get", "key": "b", "as": "r2"},
+   {"op": "get", "key": "c", "as": "r3"},
+   {"op": "get", "key": "big", "as": "r4"}
+  ],
+  "expect": {"nodes": {"n0": {"keys": ["big", "c"], "weight": 10, "size": 2, "metrics": {"evictions_capacity": 2}}}}},
+ {"id": "in_process.an-entry-heavier-than-the-bound-is-never-admitted", "title": "a value heavier than the whole weight bound is returned to the caller and not stored; it evicts nothing", "subject": "in_process_cache", "config": {"max_entries": 5, "max_weight": 5, "weigher": "length"}, "origin": {"rows": {"small": "ab", "big": "abcdefgh"}},
+  "steps": [
+   {"op": "get", "key": "small", "as": "r0"},
+   {"op": "get", "key": "big", "as": "r1"}
+  ],
+  "expect": {"results": {"r1": {"value": "abcdefgh", "source": "loaded"}}, "nodes": {"n0": {"keys": ["small"], "metrics": {"rejected": 1, "evictions_capacity": 0}}}}},
+ {"id": "in_process.expired-entries-go-before-live-ones", "title": "when an insert goes over the bound, entries already past their expiry are removed first; a live entry that is merely older is kept", "subject": "in_process_cache", "config": {"max_entries": 2, "ttl_ms": 100}, "origin": {"rows": {"a": "va", "b": "vb", "c": "vc"}},
+  "steps": [
+   {"op": "get", "key": "a", "as": "r1"},
+   {"op": "tick", "ms": 50},
+   {"op": "get", "key": "b", "as": "r2"},
+   {"op": "tick", "ms": 10},
+   {"op": "get", "key": "a", "as": "r3"},
+   {"op": "tick", "ms": 50},
+   {"op": "get", "key": "c", "as": "r4"}
+  ],
+  "expect": {"results": {"r3": {"source": "hit"}}, "nodes": {"n0": {"keys": ["b", "c"], "metrics": {"evictions_expired": 1, "evictions_capacity": 0}}}}},
+ {"id": "in_process.expire-after-write-ignores-reads", "title": "with expire-after-write a read does not extend the life: the entry expires at write time plus ttl however often it is read", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 100}, "origin": {"rows": {"a": "va"}},
+  "steps": [
+   {"op": "get", "key": "a", "as": "r1"},
+   {"op": "tick", "ms": 60},
+   {"op": "get", "key": "a", "as": "r2"},
+   {"op": "tick", "ms": 40},
+   {"op": "get", "key": "a", "as": "r3"}
+  ],
+  "expect": {"results": {"r1": {"source": "loaded"}, "r2": {"source": "hit"}, "r3": {"source": "loaded"}}, "nodes": {"n0": {"metrics": {"loads": 2, "evictions_expired": 1}}}}},
+ {"id": "in_process.expire-after-access-extends-on-every-read", "title": "with expire-after-access each hit pushes the deadline to now plus ttl: an entry read every 60 ms outlives its first ttl, and dies a full ttl after its last read", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 100, "expiry": "after_access", "max_age_ms": 1000}, "origin": {"rows": {"a": "va"}},
+  "steps": [
+   {"op": "get", "key": "a", "as": "r1"},
+   {"op": "tick", "ms": 60},
+   {"op": "get", "key": "a", "as": "r2"},
+   {"op": "tick", "ms": 60},
+   {"op": "get", "key": "a", "as": "r3"},
+   {"op": "tick", "ms": 100},
+   {"op": "get", "key": "a", "as": "r4"}
+  ],
+  "expect": {"results": {"r2": {"source": "hit"}, "r3": {"source": "hit"}, "r4": {"source": "loaded"}}}},
+ {"id": "in_process.expire-after-access-is-capped-by-an-absolute-age", "title": "a sliding entry never lives past its write time plus max_age_ms, however often it is read", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 100, "expiry": "after_access", "max_age_ms": 250}, "origin": {"rows": {"a": "va"}},
+  "steps": [
+   {"op": "get", "key": "a", "as": "r1"},
+   {"op": "tick", "ms": 90},
+   {"op": "get", "key": "a", "as": "r2"},
+   {"op": "tick", "ms": 90},
+   {"op": "get", "key": "a", "as": "r3"},
+   {"op": "tick", "ms": 60},
+   {"op": "get", "key": "a", "as": "r4"},
+   {"op": "tick", "ms": 10},
+   {"op": "get", "key": "a", "as": "r5"}
+  ],
+  "expect": {"results": {"r2": {"source": "hit"}, "r3": {"source": "hit"}, "r4": {"source": "hit"}, "r5": {"source": "loaded"}}}},
+ {"id": "in_process.expire-after-access-without-an-absolute-age-is-refused", "title": "a sliding expiry with no absolute cap is refused at construction: a hot key would never expire", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 100, "expiry": "after_access"}, "expect_config_error": true},
+ {"id": "in_process.concurrent-misses-run-the-loader-once", "title": "three callers miss the same key before the load returns: one loader run, two joiners, all three get the value, the next read is a hit", "subject": "in_process_cache", "config": {"max_entries": 4}, "origin": {"rows": {"k": "v"}},
+  "steps": [
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "start_get", "caller": "c2", "key": "k"},
+   {"op": "start_get", "caller": "c3", "key": "k"},
+   {"op": "complete_load", "key": "k"},
+   {"op": "get", "key": "k", "as": "c4"}
+  ],
+  "expect": {"results": {"c1": {"source": "loaded", "value": "v"}, "c2": {"source": "joined", "value": "v"}, "c3": {"source": "joined", "value": "v"}, "c4": {"source": "hit"}}, "nodes": {"n0": {"metrics": {"loads": 1, "joined": 2, "misses": 3, "hits": 1}}}}},
+ {"id": "in_process.a-load-failure-reaches-every-waiter-and-is-not-cached", "title": "a failed load is delivered to the leader and every joiner; it is not stored as a not-found, and the next read runs the loader again", "subject": "in_process_cache", "config": {"max_entries": 4, "negative_ttl_ms": 100, "max_negative_entries": 2}, "origin": {"rows": {"k": "v"}},
+  "steps": [
+   {"op": "start_get", "caller": "c1", "key": "k"},
+   {"op": "start_get", "caller": "c2", "key": "k"},
+   {"op": "complete_load", "key": "k", "fail": true},
+   {"op": "get", "key": "k", "as": "c3"}
+  ],
+  "expect": {"results": {"c1": {"source": "error", "error": "load-failed", "value": null}, "c2": {"source": "error", "error": "load-failed"}, "c3": {"source": "loaded", "value": "v"}}, "nodes": {"n0": {"keys": ["k"], "metrics": {"load_failures": 1, "loads": 2, "negative_hits": 0}}}}},
+ {"id": "in_process.a-failure-is-cached-only-when-configured-and-bounded", "title": "with failure caching on, a failed key answers an error from the cache for negative_ttl_ms and then loads again; the failure entries are bounded by max_negative_entries", "subject": "in_process_cache", "config": {"max_entries": 4, "negative_ttl_ms": 100, "max_negative_entries": 1, "cache_failures": true}, "origin": {"rows": {"k1": "v1", "k2": "v2"}},
+  "steps": [
+   {"op": "fault", "on": "load", "mode": "fail", "times": 2},
+   {"op": "get", "key": "k1", "as": "e1"},
+   {"op": "get", "key": "k2", "as": "e2"},
+   {"op": "get", "key": "k2", "as": "e3"},
+   {"op": "tick", "ms": 100},
+   {"op": "get", "key": "k2", "as": "e4"}
+  ],
+  "expect": {"results": {"e2": {"source": "error"}, "e3": {"source": "negative", "error": "load-failed"}, "e4": {"source": "loaded", "value": "v2"}}, "nodes": {"n0": {"metrics": {"negative_hits": 1, "loads": 3, "load_failures": 2}}}}},
+ {"id": "in_process.a-slow-load-does-not-block-another-key", "title": "while the loader for one key is still running, a miss on a different key starts its own load at once", "subject": "in_process_cache", "config": {"max_entries": 4}, "origin": {"rows": {"a": "va", "b": "vb"}},
+  "steps": [
+   {"op": "start_get", "caller": "ca", "key": "a"},
+   {"op": "start_get", "caller": "cb", "key": "b"}
+  ],
+  "expect": {"results": {"ca": {"source": "pending"}, "cb": {"source": "pending"}}, "nodes": {"n0": {"inflight": ["a", "b"], "metrics": {"loads": 2, "joined": 0}}}}},
+ {"id": "in_process.a-finished-load-for-one-key-leaves-the-other-pending", "title": "the load that returns first answers its own callers and nobody else's; the slow key stays in flight until its loader returns", "subject": "in_process_cache", "config": {"max_entries": 4}, "origin": {"rows": {"a": "va", "b": "vb"}},
+  "steps": [
+   {"op": "start_get", "caller": "ca", "key": "a"},
+   {"op": "start_get", "caller": "cb", "key": "b"},
+   {"op": "complete_load", "key": "b"}
+  ],
+  "expect": {"results": {"ca": {"source": "pending"}, "cb": {"source": "loaded", "value": "vb"}}, "nodes": {"n0": {"inflight": ["a"], "keys": ["b"]}}}},
+ {"id": "in_process.invalidation-does-not-cross-processes", "title": "a local invalidation clears this process only: the other process keeps serving the old value", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000, "nodes": ["n0", "n1"]}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "get", "key": "k", "as": "w0", "node": "n0"},
+   {"op": "get", "key": "k", "as": "w1", "node": "n1"},
+   {"op": "origin_set", "key": "k", "value": "v2"},
+   {"op": "invalidate", "key": "k", "node": "n0"},
+   {"op": "get", "key": "k", "as": "a", "node": "n0"},
+   {"op": "get", "key": "k", "as": "b", "node": "n1"}
+  ],
+  "expect": {"results": {"a": {"source": "loaded", "value": "v2"}, "b": {"source": "hit", "value": "v1"}}}},
+ {"id": "in_process.a-lost-broadcast-is-bounded-by-the-ttl", "title": "when the invalidation message is lost the peer serves the old value until its entry's ttl and loads the new one the instant it expires", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000, "nodes": ["n0", "n1"]}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "get", "key": "k", "as": "w0", "node": "n0"},
+   {"op": "get", "key": "k", "as": "w1", "node": "n1"},
+   {"op": "origin_set", "key": "k", "value": "v2"},
+   {"op": "fault", "on": "broadcast", "mode": "drop"},
+   {"op": "invalidate", "key": "k", "node": "n0", "broadcast": true},
+   {"op": "get", "key": "k", "as": "s1", "node": "n1"},
+   {"op": "tick", "ms": 999},
+   {"op": "get", "key": "k", "as": "s2", "node": "n1"},
+   {"op": "tick", "ms": 1},
+   {"op": "get", "key": "k", "as": "s3", "node": "n1"}
+  ],
+  "expect": {"results": {"s1": {"source": "hit", "value": "v1"}, "s2": {"source": "hit", "value": "v1"}, "s3": {"source": "loaded", "value": "v2"}}}},
+ {"id": "in_process.a-delivered-broadcast-clears-the-peers", "title": "a broadcast that arrives clears the peer's entry, so its next read loads the new value without waiting for the ttl", "subject": "in_process_cache", "config": {"max_entries": 4, "ttl_ms": 1000, "nodes": ["n0", "n1"]}, "origin": {"rows": {"k": "v1"}},
+  "steps": [
+   {"op": "get", "key": "k", "as": "w0", "node": "n0"},
+   {"op": "get", "key": "k", "as": "w1", "node": "n1"},
+   {"op": "origin_set", "key": "k", "value": "v2"},
+   {"op": "invalidate", "key": "k", "node": "n0", "broadcast": true},
+   {"op": "get", "key": "k", "as": "b", "node": "n1"}
+  ],
+  "expect": {"results": {"b": {"source": "loaded", "value": "v2"}}, "nodes": {"n1": {"metrics": {"evictions_explicit": 1}}}}},
+ {"id": "in_process.a-caller-that-mutates-its-result-cannot-change-the-cache", "title": "every caller receives its own copy: changing a returned value changes neither the entry nor what the next caller gets", "subject": "in_process_cache", "config": {"max_entries": 4}, "origin": {"rows": {"k": {"n": 1}}},
+  "steps": [
+   {"op": "get", "key": "k", "as": "a"},
+   {"op": "mutate_result", "label": "a", "set": {"n": 99}},
+   {"op": "get", "key": "k", "as": "b"},
+   {"op": "mutate_result", "label": "b", "set": {"n": 7}},
+   {"op": "get", "key": "k", "as": "c"}
+  ],
+  "expect": {"results": {"b": {"source": "hit"}, "c": {"source": "hit", "value": {"n": 1}}}}},
+ {"id": "in_process.without-copying-a-mutation-leaks-into-the-cache", "title": "FAILURE MODE: with copy set to none the returned value is the stored one, so a caller's change is served to everyone after it", "subject": "in_process_cache", "config": {"max_entries": 4, "copy": "none"}, "origin": {"rows": {"k": {"n": 1}}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "get", "key": "k", "as": "a"},
+   {"op": "mutate_result", "label": "a", "set": {"n": 99}},
+   {"op": "get", "key": "k", "as": "b"},
+   {"op": "mutate_result", "label": "b", "set": {"n": 7}},
+   {"op": "get", "key": "k", "as": "c"}
+  ],
+  "expect": {"results": {"c": {"source": "hit", "value": {"n": 7}}}}},
+ {"id": "in_process.keys-are-normalised-before-lookup", "title": "keys that differ only by case or surrounding space share one entry, one load and one slot", "subject": "in_process_cache", "config": {"max_entries": 4, "normalize": "trim_lower"}, "origin": {"rows": {"user:1": "v"}},
+  "steps": [
+   {"op": "get", "key": " User:1 ", "as": "r1"},
+   {"op": "get", "key": "USER:1", "as": "r2"}
+  ],
+  "expect": {"results": {"r1": {"source": "loaded", "value": "v"}, "r2": {"source": "hit", "value": "v"}}, "nodes": {"n0": {"keys": ["user:1"], "metrics": {"loads": 1}}}}},
+ {"id": "in_process.an-over-long-key-bypasses-the-cache", "title": "a key longer than max_key_len is loaded every time and never stored, so a caller cannot grow memory by key length", "subject": "in_process_cache", "config": {"max_entries": 4, "max_key_len": 8}, "origin": {"rows": {"averyveryverylongkey": "v"}},
+  "steps": [
+   {"op": "get", "key": "averyveryverylongkey", "as": "r1"},
+   {"op": "get", "key": "averyveryverylongkey", "as": "r2"}
+  ],
+  "expect": {"results": {"r1": {"source": "loaded", "value": "v"}, "r2": {"source": "loaded", "value": "v"}}, "nodes": {"n0": {"keys": [], "metrics": {"bypassed": 2, "loads": 2}}}}},
+ {"id": "in_process.absent-keys-cannot-evict-real-entries", "title": "a stream of keys that do not exist fills only the bounded negative slots: the real entry stays, the oldest absent key is replaced", "subject": "in_process_cache", "config": {"max_entries": 3, "negative_ttl_ms": 1000, "max_negative_entries": 1}, "origin": {"rows": {"real": "v"}},
+  "steps": [
+   {"op": "get", "key": "real", "as": "r0"},
+   {"op": "get", "key": "m1", "as": "x1"},
+   {"op": "get", "key": "m2", "as": "x2"},
+   {"op": "get", "key": "m3", "as": "x3"},
+   {"op": "get", "key": "real", "as": "r1"}
+  ],
+  "expect": {"results": {"r1": {"source": "hit"}}, "nodes": {"n0": {"keys": ["m3", "real"], "negatives": 1, "metrics": {"evictions_capacity": 2}}}}},
+ {"id": "in_process.negative-caching-without-a-bound-is-refused", "title": "negative caching with no cap on negative entries is refused at construction", "subject": "in_process_cache", "config": {"max_entries": 4, "negative_ttl_ms": 100}, "expect_config_error": true},
+ {"id": "in_process.an-unbounded-cache-is-refused", "title": "a cache with no room for even one entry is refused at construction", "subject": "in_process_cache", "config": {"max_entries": 0}, "expect_config_error": true},
+ {"id": "in_process.metrics-count-hits-misses-loads-and-evictions-by-cause", "title": "hits, misses, loads, load failures and evictions are counted, and an eviction is counted under its own cause: capacity, expiry or an explicit invalidation", "subject": "in_process_cache", "config": {"max_entries": 2, "ttl_ms": 100}, "origin": {"rows": {"a": "va", "b": "vb", "c": "vc", "d": "vd"}},
+  "steps": [
+   {"op": "get", "key": "a", "as": "r1"},
+   {"op": "get", "key": "a", "as": "r2"},
+   {"op": "get", "key": "b", "as": "r3"},
+   {"op": "get", "key": "c", "as": "r4"},
+   {"op": "invalidate", "key": "b"},
+   {"op": "tick", "ms": 100},
+   {"op": "sweep"},
+   {"op": "fault", "on": "load", "mode": "fail"},
+   {"op": "get", "key": "d", "as": "r5"}
+  ],
+  "expect": {"nodes": {"n0": {"keys": [], "size": 0, "metrics": {"hits": 1, "misses": 4, "loads": 4, "load_failures": 1, "joined": 0, "evictions_capacity": 1, "evictions_explicit": 1, "evictions_expired": 1, "size": 0, "weight": 0}}}}},
+ {"id": "in_process.size-and-weight-gauges-follow-the-contents", "title": "the size and weight gauges report what is stored now, after inserts and after an invalidation", "subject": "in_process_cache", "config": {"max_entries": 5, "max_weight": 20, "weigher": "length"}, "origin": {"rows": {"aa": "xx", "bbb": "yyy"}},
+  "steps": [
+   {"op": "get", "key": "aa", "as": "r1"},
+   {"op": "get", "key": "bbb", "as": "r2"},
+   {"op": "invalidate", "key": "aa"}
+  ],
+  "expect": {"nodes": {"n0": {"size": 1, "weight": 3, "metrics": {"size": 1, "weight": 3}}}}}
+]}

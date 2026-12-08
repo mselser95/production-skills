@@ -8,7 +8,11 @@ cover that. It reads files only: it does not run the reference. The module's beh
 Rules (each failure prints `FAIL <RULE>: <message>`):
   INDEX      patterns.tsv lists every pattern with a contract file and a vectors file; neither directory holds a file the table lacks
   CONTRACT   a contract has its four sections and names every vector id of its pattern; a contract whose guarantee needs an atomic
-             store primitive (aside, write_through, negative, two_tier, stampede, guards) also has "## Store requirements" with the cache-redis sentence
+             store primitive (aside, write_through, negative, two_tier, stampede, guards) also has "## Store requirements" with the cache-redis sentence;
+             a contract that has no cache-redis function to name (materialized_view, in_process) has the section with its own required statement
+  CLAIMS     the (contract, claim, vector) table below: each claim a contract numbers (`1. [mv.a] ...`) is in the table and each table claim is
+             in its contract; every vector of a table pattern is listed under exactly one claim and every listed vector exists; every claim
+             has a vector and a mutant that a vector of THAT claim must catch (an orphan claim, an orphan vector or a missing mutant is red)
   VECTORS    each vector file is schema-valid (the runner's own validator), belongs to its pattern, uses only its pattern's subjects
              and asserts something
   SUBJECT    every subject the table names is registered in ref/patterns.py with a class (there or in ref/http_cache.py) that has `_get`, and every registered subject
@@ -28,7 +32,7 @@ import re
 import sys
 
 sys.dont_write_bytecode = True
-RULES = ("INDEX", "CONTRACT", "VECTORS", "SUBJECT", "TESTS", "TIME", "HERMETIC", "SHADOW")
+RULES = ("INDEX", "CONTRACT", "CLAIMS", "VECTORS", "SUBJECT", "TESTS", "TIME", "HERMETIC", "SHADOW")
 SECTIONS = ("## Contract", "## Failure modes", "## Bound", "## Vectors")
 # contracts whose guarantee needs an atomic compare-and-set from the store: they must say which primitive, per store
 STORE_GUARDED = ("aside", "write_through", "negative", "two_tier", "stampede", "guards")
@@ -39,6 +43,70 @@ REDIS_NOT_PROVIDED = "cache-redis does not provide this: the race is bounded onl
 REDIS_FUNCTION_FOR = {"write_through": "put_if_newer"}   # every other store-guarded contract relies on the lease-guarded fill
 REDIS_FUNCTION_DEFAULT = "fill_if_lease"
 REDIS_FUNCTIONS_FILE = ("cache-redis", "redis", "conf", "functions", "cacheguards.lua")
+# The (contract, claim, vector) table. A contract in this table numbers its rules with a claim id (`1. [mv.a] ...`); each claim is pinned by
+# the vectors listed for it and must be killed by at least one mutant of tests/mutants.py whose `kills` is one of them.
+# Contracts that predate claim ids (aside .. http) are not in the table: their rules are guarded by the CONTRACT and TESTS rules only.
+CLAIMS_TABLE = [
+    ("materialized_view", "mv.a", "materialized_view.visibility-lag-is-at-most-period-plus-duration"),
+    ("materialized_view", "mv.a", "materialized_view.every-read-reports-its-as-of-watermark"),
+    ("materialized_view", "mv.a", "materialized_view.an-open-transaction-holds-the-as-of-back"),
+    ("materialized_view", "mv.b", "materialized_view.full-rebuild-swaps-whole-or-not-at-all"),
+    ("materialized_view", "mv.b", "materialized_view.incremental-batch-becomes-visible-as-a-unit"),
+    ("materialized_view", "mv.c", "materialized_view.late-commit-with-an-earlier-position-is-not-skipped"),
+    ("materialized_view", "mv.c", "materialized_view.naive-cursor-loses-the-late-commit-until-a-full-rebuild"),
+    ("materialized_view", "mv.c", "materialized_view.aborted-transaction-does-not-hold-the-watermark"),
+    ("materialized_view", "mv.d", "materialized_view.replayed-older-change-does-not-regress-a-row"),
+    ("materialized_view", "mv.d", "materialized_view.delete-keeps-a-tombstone-that-blocks-a-replayed-insert"),
+    ("materialized_view", "mv.d", "materialized_view.a-delete-in-the-log-removes-the-row"),
+    ("materialized_view", "mv.d", "materialized_view.a-redelivered-aggregate-delta-is-fenced-by-the-watermark"),
+    ("materialized_view", "mv.e", "materialized_view.a-second-refresher-is-excluded-by-the-lock"),
+    ("materialized_view", "mv.e", "materialized_view.monotonic-swap-discards-a-regressing-refresh"),
+    ("materialized_view", "mv.e", "materialized_view.no-exclusion-regresses-the-watermark-and-loses-a-change"),
+    ("materialized_view", "mv.f", "materialized_view.a-plain-read-does-not-see-the-readers-own-write"),
+    ("materialized_view", "mv.f", "materialized_view.waiting-for-the-watermark-serves-the-write"),
+    ("materialized_view", "mv.f", "materialized_view.a-timeout-falls-back-to-the-source"),
+    ("materialized_view", "mv.f", "materialized_view.wait-returns-at-once-when-the-watermark-is-already-there"),
+    ("materialized_view", "mv.f", "materialized_view.the-error-fallback-never-serves-a-stale-value"),
+    ("materialized_view", "mv.g", "materialized_view.failed-refresh-keeps-the-previous-view-serving"),
+    ("materialized_view", "mv.g", "materialized_view.metrics-report-age-last-success-rows-and-duration"),
+    ("materialized_view", "mv.h", "materialized_view.sum-is-maintained-from-deltas-alone"),
+    ("materialized_view", "mv.h", "materialized_view.deleting-the-current-minimum-forces-a-recompute"),
+    ("materialized_view", "mv.h", "materialized_view.lowering-the-current-maximum-forces-a-recompute"),
+    ("materialized_view", "mv.h", "materialized_view.an-improving-insert-needs-no-scan"),
+    ("materialized_view", "mv.h", "materialized_view.a-distinct-count-cannot-be-adjusted-from-a-delta"),
+    ("in_process", "ip.a", "in_process.least-recently-used-entry-is-evicted-first"),
+    ("in_process", "ip.a", "in_process.a-weight-bound-evicts-until-the-total-fits"),
+    ("in_process", "ip.a", "in_process.an-entry-heavier-than-the-bound-is-never-admitted"),
+    ("in_process", "ip.a", "in_process.expired-entries-go-before-live-ones"),
+    ("in_process", "ip.b", "in_process.expire-after-write-ignores-reads"),
+    ("in_process", "ip.b", "in_process.expire-after-access-extends-on-every-read"),
+    ("in_process", "ip.b", "in_process.expire-after-access-is-capped-by-an-absolute-age"),
+    ("in_process", "ip.b", "in_process.expire-after-access-without-an-absolute-age-is-refused"),
+    ("in_process", "ip.c", "in_process.concurrent-misses-run-the-loader-once"),
+    ("in_process", "ip.c", "in_process.a-load-failure-reaches-every-waiter-and-is-not-cached"),
+    ("in_process", "ip.c", "in_process.a-failure-is-cached-only-when-configured-and-bounded"),
+    ("in_process", "ip.c", "in_process.a-slow-load-does-not-block-another-key"),
+    ("in_process", "ip.c", "in_process.a-finished-load-for-one-key-leaves-the-other-pending"),
+    ("in_process", "ip.d", "in_process.invalidation-does-not-cross-processes"),
+    ("in_process", "ip.d", "in_process.a-lost-broadcast-is-bounded-by-the-ttl"),
+    ("in_process", "ip.d", "in_process.a-delivered-broadcast-clears-the-peers"),
+    ("in_process", "ip.e", "in_process.a-caller-that-mutates-its-result-cannot-change-the-cache"),
+    ("in_process", "ip.e", "in_process.without-copying-a-mutation-leaks-into-the-cache"),
+    ("in_process", "ip.f", "in_process.keys-are-normalised-before-lookup"),
+    ("in_process", "ip.f", "in_process.an-over-long-key-bypasses-the-cache"),
+    ("in_process", "ip.f", "in_process.absent-keys-cannot-evict-real-entries"),
+    ("in_process", "ip.f", "in_process.negative-caching-without-a-bound-is-refused"),
+    ("in_process", "ip.f", "in_process.an-unbounded-cache-is-refused"),
+    ("in_process", "ip.g", "in_process.metrics-count-hits-misses-loads-and-evictions-by-cause"),
+    ("in_process", "ip.g", "in_process.size-and-weight-gauges-follow-the-contents"),
+]
+CLAIM_RULE = re.compile(r"^\s*\d+\. \[([a-z]+\.[a-z0-9]+)\]")
+# contracts whose store is not cache-redis: the Store requirements section says what the store is, and may not name a cache-redis function
+# (pattern -> (required statement, label every bullet of the section must carry or None))
+NON_REDIS_STORE = {
+    "materialized_view": ("No cache-redis function applies: the store is Postgres", "from documentation knowledge, not run here"),
+    "in_process": ("process memory; no store", None),
+}
 SLEEP_OPS = {"sleep", "wait", "delay", "pause", "real_time", "wall_clock"}
 BANNED_CORE = {"time", "random", "threading", "socket", "subprocess", "asyncio", "urllib", "http", "datetime", "os", "secrets",
                "multiprocessing", "select", "ssl", "requests", "signal", "sched"}
@@ -138,6 +206,13 @@ def store_section(lines):
     return " ".join(" ".join(lines[i + 1:j]).split())
 
 
+def store_lines(lines):
+    """The raw lines of the '## Store requirements' section (up to the next '## ')."""
+    i = lines.index("## Store requirements")
+    j = next((k for k in range(i + 1, len(lines)) if lines[k].startswith("## ")), len(lines))
+    return lines[i + 1:j]
+
+
 def check(root, only=None):
     out = []
     want = (lambda r: only is None or r == only)
@@ -202,16 +277,71 @@ def check(root, only=None):
                             for n in named:
                                 if n not in redis_fns:
                                     out.append("CONTRACT: %s names the cache-redis function `%s`, which cacheguards.lua does not register (it registers: %s)" % (c, n, ", ".join(sorted(redis_fns)) or "none"))
+            if p in NON_REDIS_STORE:
+                statement, label = NON_REDIS_STORE[p]
+                if "## Store requirements" not in lines:
+                    out.append("CONTRACT: %s lacks the section '## Store requirements'" % c)
+                else:
+                    raw = store_lines(lines)
+                    sec = " ".join(" ".join(raw).split())
+                    if statement not in sec:
+                        out.append("CONTRACT: %s's Store requirements do not say %r" % (c, statement))
+                    if REDIS_PROVIDES.search(sec):
+                        out.append("CONTRACT: %s's Store requirements name a cache-redis function, but this pattern has no cache-redis store" % c)
+                    if label:
+                        bullets = [ln for ln in raw if ln.startswith("- ")]
+                        if not bullets:
+                            out.append("CONTRACT: %s's Store requirements state nothing about the store (no bullet)" % c)
+                        for ln in bullets:
+                            if label not in ln:
+                                out.append("CONTRACT: %s's Store requirements: a statement is not labelled %r: %s" % (c, label, ln[:70]))
             for i in ids.get(p, []):
                 if i and ("`%s`" % i) not in text:
                     out.append("CONTRACT: %s does not name the vector `%s`" % (c, i))
+    if want("CLAIMS"):
+        tbl = {}
+        for tp, claim, vid in CLAIMS_TABLE:
+            tbl.setdefault(tp, {}).setdefault(claim, []).append(vid)
+        mp = os.path.join(pat, "tests", "mutants.py")
+        killed = set()
+        if os.path.isfile(mp):
+            try:
+                for n in ast.parse(read(mp)).body:
+                    if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTANTS" for t in n.targets):
+                        killed = {m[4] for m in ast.literal_eval(n.value)}
+            except (ValueError, SyntaxError):
+                pass  # TESTS reports an unreadable mutant table
+        for p, c, v, _ in rows:
+            if p not in tbl:
+                continue
+            cp = os.path.join(pat, c)
+            marked = [m.group(1) for ln in (read(cp).splitlines() if os.path.isfile(cp) else []) for m in [CLAIM_RULE.match(ln)] if m]
+            for claim in sorted(set(marked) - set(tbl[p])):
+                out.append("CLAIMS: %s numbers the claim %s and the table has no vector for it (orphan claim)" % (c, claim))
+            for claim in sorted(set(tbl[p]) - set(marked)):
+                out.append("CLAIMS: the table lists the claim %s for %s and the contract has no such numbered rule (orphan claim)" % (claim, p))
+            for claim in sorted({x for x in marked if marked.count(x) > 1}):
+                out.append("CLAIMS: %s numbers the claim %s twice" % (c, claim))
+            listed = [vid for vs in tbl[p].values() for vid in vs]
+            for vid in sorted(set(ids.get(p, [])) - set(listed)):
+                out.append("CLAIMS: vector %s is under no claim of %s (orphan vector)" % (vid, p))
+            for vid in sorted(set(listed) - set(ids.get(p, []))):
+                out.append("CLAIMS: the table lists vector %s for %s and no such vector exists" % (vid, p))
+            for vid in sorted({x for x in listed if listed.count(x) > 1}):
+                out.append("CLAIMS: vector %s is listed under more than one claim" % vid)
+            for claim, vs in sorted(tbl[p].items()):
+                if not any(vid in killed for vid in vs):
+                    out.append("CLAIMS: claim %s of %s has no mutant that one of its vectors must catch (missing mutant)" % (claim, p))
+        for p in sorted(set(tbl) - {r[0] for r in rows}):
+            out.append("CLAIMS: the table has claims for pattern %s, which patterns.tsv does not list" % p)
     reg_src = os.path.join(pat, "ref", "patterns.py")
     subj, classes = ({}, {})
     if os.path.isfile(reg_src):
         subj, classes = registered_subjects(read(reg_src))
-        hp = os.path.join(pat, "ref", "http_cache.py")  # the shared-cache subject is imported into SUBJECTS from its own file
-        if os.path.isfile(hp):
-            classes.update(registered_subjects(read(hp))[1])
+        for fn in ("http_cache.py", "matview.py", "inproc.py"):  # these subjects are imported into SUBJECTS from their own files
+            hp = os.path.join(pat, "ref", fn)
+            if os.path.isfile(hp):
+                classes.update(registered_subjects(read(hp))[1])
     if want("VECTORS"):
         try:
             runner = load_runner(root)

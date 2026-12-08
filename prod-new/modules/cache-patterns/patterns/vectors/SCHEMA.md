@@ -77,6 +77,44 @@ Same file shape (`{"schema": 2, "pattern": "http", "vectors": [...]}`) and the s
 
 A response is `{status, headers, body, source, age}`: `source` is one of `hit`, `miss` (no stored copy), `origin` (a stored copy was replaced), `revalidated` (a 304), `stale-while-revalidate`, `stale-if-error`, `gateway-timeout` (the origin was unreachable, status 504), `origin-error` (an origin 5xx passed through), `only-if-cached` (504); `age` is the Age the cache reports, null when the body came straight from the origin. `expect.responses` fields: `status, body, source, age, headers` (headers match as a subset). `expect.origin`: `calls`, `conditional` (calls carrying a validator), `bodies_sent` (answers that carried a body: a 304 carries none). `expect.stored`: `{url: number of stored variants}` for every URL the vector mentions. `expect.pending`: queued background validations.
 
+## The materialized_view and in_process patterns
+
+Same file shape (`{"schema": 2, "pattern": "materialized_view" or "in_process", "vectors": [...]}`) and the same subset matching, but each is a script over its own model, not over get/write and a store (like http, and routed the same way: by `subject`, `materialized_view` to `ref/matview.py`, `in_process_cache` to `ref/inproc.py`; `ref/runner.py` holds the strict key lists). Schema 2 was not bumped: no existing file changed meaning. Top-level keys: `id` (`<pattern>.<slug>`), `title`, `subject`, `config`, `origin` (`{"rows": {key: value}}`: the source table, or the loader's rows), `steps`, `expect`, `demonstrates`, `expect_config_error` (the config must be refused; such a vector has no steps and no `expect`). Time is a millisecond counter that only `tick` and a waiting read move. A script that is malformed (an unknown node, an undeclared refresher, two open transactions writing one key) fails the vector as `schema:`.
+
+**materialized_view.** `config`: `mode` (required, `full` or `incremental`), then optional `cursor` (`horizon` default, or `naive`), `exclusion` (`lock` default, `monotonic`, `none`), `view` (`rows` default, or `aggregate` with `aggregate` one of sum, count, min, max, count_distinct), `period_ms` (1000), `duration_ms` (100; must be below the period), `auto_refresh` (false: when true a refresher starts at every multiple of the period and finishes `duration_ms` later, and the manual refresh ops are refused), `wait_fallback` (`source` default, or `error`), `poll_ms` (10). Steps:
+
+| op | fields | does |
+|---|---|---|
+| `tick` | `ms` | advance the clock; automatic refresh events due on the way run in order |
+| `begin` / `commit` / `abort` | `tx`, `writes` {key: value or null (a delete)} / `tx`, `as`? / `tx` | a transaction takes its log position at `begin`; its entry is visible at `commit`; `commit` returns `{position, ts}` |
+| `write` | `writes`, `as`? | begin and commit at once |
+| `refresh_start` | `r`, `mode`? (override), `as`? | take the snapshot and the work; result `{status: started or skipped}` (`skipped` = the lock is held) |
+| `refresh_step` | `r`, `n` | apply `n` work items to the refresher's private copy; nothing is visible yet |
+| `refresh_finish` | `r`, `as`? | finish the work and swap; result `{status: ok, failed, or discarded}` |
+| `refresh_abandon` | `r` | the refresher dies; its lock is released and nothing is swapped |
+| `fail_refresh` | `times`? | the next `times` finishes fail (a source outage) |
+| `redeliver` | `ids`, `as`? | a duplicate delivery of those log entries to the live view; result `{rows_changed}` |
+| `read` | `key`?, `as`? | `{value, found, error (not-built or null), source, watermark, as_of_ms, age_ms, stale_alert}`; no key for an aggregate |
+| `read_wait` | `key`, `position`, `timeout_ms`, `as`? | wait (polling, the clock moves) for the watermark to reach `position`, else fall back; adds `waited_ms`; `source` is `view`, `source` or `error` |
+
+`expect` keys: `results` (by label), `view` (`built`, `watermark`, `as_of_ms`, `agg`, `rows` {key: value} of live rows, `tombstones`), `source` (`rows`, `open` transactions), `metrics` (refreshes_ok, refresh_failures, refresh_skipped, refresh_discarded, consecutive_failures, last_success_ms, last_rows_changed, last_duration_ms, as_of_age_ms, stale_alert, alert_after_ms, source_scans, fallbacks, rows_changed_total).
+
+**in_process.** `config`: `max_entries` (required, at least 1), then optional `max_weight`, `weigher` (`one` default, `length`: the length of a string), `ttl_ms`, `expiry` (`after_write` default, `after_access` which needs `ttl_ms` and `max_age_ms`), `negative_ttl_ms` (needs `max_negative_entries`), `cache_failures` (needs `negative_ttl_ms`), `normalize` (`identity`, `trim_lower`), `max_key_len`, `copy` (`on_read` default, `none`), `nodes` (default `["n0"]`: several caches that share the origin and nothing else). Steps:
+
+| op | fields | does |
+|---|---|---|
+| `tick` | `ms` | advance the clock |
+| `get` | `key`, `as`, `node`? | a whole read: a miss starts the load and finishes it at once (a load fault applies) |
+| `start_get` | `caller`, `key`, `node`? | begin a read; on a miss it becomes the loader or joins the load in flight; the caller's result is `{source: pending}` until `complete_load` |
+| `complete_load` | `key`, `node`?, `fail`? | the loader for `key` returns (or fails) and answers every caller waiting on it |
+| `origin_set` | `key`, `value` (null removes) | change the origin row |
+| `invalidate` | `key`, `node`?, `broadcast`? | drop the key here; with `broadcast`, tell every other node (a message that `fault` can drop) |
+| `sweep` | `node`? | remove the expired entries now |
+| `fault` | `on` (`load` or `broadcast`), `mode`, `times`? | the next `times` loads fail, or the next broadcasts are lost |
+| `mutate_result` | `label`, `set` | the caller changes the object it was given |
+
+A result is `{value, source, error}`; `source` is `hit`, `loaded` (the loader's caller), `joined`, `negative`, `error` or `pending`. `expect` keys: `results` (by `as` or `caller` label) and `nodes` (by node: `keys` sorted, `order` least to most recently used, `size`, `weight`, `negatives`, `inflight` keys, `metrics`: hits, misses, loads, load_failures, joined, rejected, bypassed, negative_hits, evictions_capacity, evictions_expired, evictions_explicit, size, weight, negative_entries).
+
 ## Fake store versus real servers
 
 The reference store is a model, not a server. A vector's verdict is about the contract; each difference below is a place a live lane
