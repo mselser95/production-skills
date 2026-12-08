@@ -54,6 +54,32 @@ allows `CREATE TABLE`, `CREATE INDEX` (plain), `ALTER TABLE ... ADD`, and `WITH`
 (`migrate.sh --destructive FILE|- --table app.T --expect-count N`) takes TRUNCATE, DROP TABLE, ALTER ... DROP, ALTER ... WITH on exactly the named
 table, and only when `SELECT count(*)` equals the operator's count. `DROP/ALTER KEYSPACE` is never run by the runner.
 
+## Migration lint
+`make lint-migrations` (run by `make verify`, and by `scripts/cassandra-check.sh` as rule `MIGRATION-LINT`, held at zero findings and zero suppressions on the shipped
+files) runs `gates/migration_lint.py --migrations migrations --indexes schemas/indexes.json`; paths are relative to the unit, the same in this tree and in an assembled
+repo. It tokenizes CQL (strings with doubled quotes, `$$` literals, quoted identifiers, `--`, `//` and `/* */` comments), so a keyword or `;` inside a literal or comment
+is never a rule hit. Closed world: an unrecognised statement or ALTER form is a finding. Exit 0 clean, 1 findings, 2 lint error (unreadable or undecodable file,
+unterminated literal or comment, bad index list, zero files). It sits BESIDE `bootstrap/cqlclass.py`, which stays the authority on what the runner executes.
+
+| Rule | Why (source) |
+|---|---|
+| `DESTRUCTIVE-OUTSIDE-LANE` | DROP TABLE/KEYSPACE/INDEX/MATERIALIZED VIEW/TYPE, TRUNCATE, ALTER ... DROP, ALTER ... WITH belong in `migrations/destructive/` (this README, Migrations) |
+| `ALTER-COLUMN-TYPE`, `RENAME-NON-KEY-COLUMN` | CQL 5.0 DDL, ALTER TABLE: the forms are ADD, DROP, RENAME, ALTER ... MASKED, WITH; "Non primary key columns cannot be renamed." A table not created by an earlier migration cannot be shown to have that column in its key, so it is a finding |
+| `INDEX-NOT-DECLARED`, `CUSTOM-INDEX`, `MATERIALIZED-VIEW` | `schemas/indexes.json` is the one allow-list (a 2i is local; "only recommended when used in conjunction with a partition key", CQL 5.0 Indexing concepts); custom indexes and views are off by guardrail; the docs list view limits (MV Limitations) |
+| `NOT-IDEMPOTENT` | the runner leaves a half-applied file `started` and an operator repairs by hand, so every CREATE/DROP needs IF [NOT] EXISTS (CQL 5.0 DDL). ALTER ... ADD/DROP column and RENAME need a guard only in a file with more than one statement: a lone statement has nothing to replay, and `cqlclass.py` does not accept ADD IF NOT EXISTS, so the way out is a file of its own |
+| `DATA-IN-MIGRATION`, `ALLOW-FILTERING`, `USING-TIMESTAMP` | INSERT/UPDATE/DELETE/SELECT/BATCH are not transactional with the DDL (CQL 5.0 DML, BATCH); ALLOW FILTERING "explicitly executes a full scan"; USING TIMESTAMP changes write ordering |
+| `KEYSPACE-SIMPLESTRATEGY`, `KEYSPACE-RF-BELOW-PRODUCTION`, `KEYSPACE-DURABLE-WRITES-OFF` | SimpleStrategy "is generally not a wise choice for production"; RF 3 per datacenter is the stance of "Going to 3+ nodes"; durable_writes false is "at your own risk" (CQL 5.0 DDL, CREATE KEYSPACE) |
+| `GC-GRACE-LOW`, `COMPACTION-REPLACED` | gc_grace_seconds below 3600 (the check's own floor) outruns repair; ALTER ... WITH compaction "will erase ALL previous compaction options" (CQL 5.0 DDL, ALTER TABLE) |
+| `UNRECOGNISED-STATEMENT`, `UNRECOGNISED-ALTER`, `UNTERMINATED-STATEMENT`, `EMPTY-MIGRATION` | the closed world; not suppressible |
+| `UNUSED-SUPPRESSION`, `UNKNOWN-SUPPRESSION`, `BAD-SUPPRESSION` | a suppression is `-- cassandra-lint-allow RULE: reason` (line comment) on or directly above ONE statement; it silences that rule on that statement, is counted in the summary line `cassandra-migration-lint: N file(s), M finding(s), K suppression(s)`, and an unused, unknown, reasonless or closed-world suppression is itself a finding |
+
+**What this lint does not catch.** The server's own refusals and the real schema (a column that does not exist, a type mismatch, an index on a partition key); whether a
+`default_time_to_live` change touches rows already written (not stated in the 5.0 pages read, so not a rule); a range DELETE's tombstones (DML is refused whole);
+re-adding a dropped column (5.0 DDL says a same-name column "can be re-added, unless the dropped column was a non-frozen column like a collection"; the corruption-on-different-type
+claim is not in the page, so there is no rule); one schema change per file (the runner already waits for schema agreement after EVERY statement, so a per-file rule has no basis);
+whether the table in a rename is a primary-key column when the table was created outside `migrations/`; anything in `bootstrap/*.cql`, roles and grants (`cqlclass.py` and the
+check judge those); a DROP KEYSPACE placed in `destructive/` (the lint allows the lane, the runner's classifier still refuses it); the content of a custom index class.
+
 ## Backup and restore drill
 `bootstrap/backup.sh backup ID` takes `nodetool snapshot` (JMX user `backup`), the schema (`DESCRIBE KEYSPACE`) and per-table rows + sha256 over the sorted
 rows into `/backups/ID`; `restore ID KEYSPACE` loads it into a FRESH keyspace on the node (`nodetool refresh`) and compares rows and checksum. The

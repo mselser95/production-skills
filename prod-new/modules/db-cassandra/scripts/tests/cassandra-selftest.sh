@@ -37,7 +37,7 @@ n=0; ok=0; bad=0
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; ok=$((ok+1)); else echo "FAIL control: $(head -n 6 <<<"$out")"; bad=$((bad+1)); fi
 # witness: the pin block (every hash the check holds) is attested HERE; a module change that repins moves it, so the diff shows it twice
-WITNESS=049c85d24f945468e28f4423d0831c06af3d247b9569f3f001d31b2d3103a48a
+WITNESS=fa04d8a220627047f3ff9d8fb8b9dc40e2cbd377465e52afe0dc3b96d17fe11e
 w=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" --witness 2>&1)
 if [ "$w" = "$WITNESS" ]; then echo "PASS witness: the pin block is the one this selftest attests"; ok=$((ok+1)); else echo "FAIL witness: the pin block moved ($w); if the repin is intended, update WITNESS in this file in the same change"; bad=$((bad+1)); fi
 hg=$(CASSANDRA_HEAP=384M bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q '^FAIL 0$' <<<"$hg"; then echo "GREEN heap 384M within bounds (env var, no edit)"; ok=$((ok+1)); else echo "FAIL GREEN heap 384M: $(grep -m1 '^FAIL' <<<"$hg")"; bad=$((bad+1)); fi
@@ -255,12 +255,132 @@ OBS|no exp_alerts value|add_case $AT 'exp_alerts: null'
 OBS|no exp_alerts value|add_case $AT 'exp_alerts: ~'
 R:GREEN|a quiet case written exp_alerts: [ ]|sub $AT 'exp_alerts: []' 'exp_alerts: [ ]'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 R:GREEN|a quiet case with a trailing comment|sub $AT 'exp_alerts: []' 'exp_alerts: []  # quiet'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
+MIGRATION-LINT|NOT-IDEMPOTENT|printf 'CREATE TABLE app.w (id uuid PRIMARY KEY);\n' > $C/migrations/0006_w.cql
+MIGRATION-LINT|DESTRUCTIVE-OUTSIDE-LANE|printf 'DROP TABLE IF EXISTS app.customers_by_id;\n' > $C/migrations/0006_x.cql
+MIGRATION-LINT|INDEX-NOT-DECLARED|printf 'CREATE INDEX IF NOT EXISTS w_idx ON app.orders_by_customer_month (total);\n' > $C/migrations/0006_w.cql
+MIGRATION-LINT|GC-GRACE-LOW|printf 'CREATE TABLE IF NOT EXISTS app.w (id uuid PRIMARY KEY) WITH gc_grace_seconds = 0;\n' > $C/migrations/0006_w.cql
+MIGRATION-LINT|1 suppression(s)|printf -- '-- cassandra-lint-allow NOT-IDEMPOTENT: a reason\nCREATE TABLE app.w (id uuid PRIMARY KEY);\n' > $C/migrations/0006_w.cql
+MIGRATION-LINT|lint error|printf "CREATE TABLE IF NOT EXISTS app.w (id uuid PRIMARY KEY) WITH comment = 'open;\n" > $C/migrations/0006_w.cql
+MIGRATION-LINT|lint error|printf '{"indexes": 3}\n' > $C/schemas/indexes.json
+PIN|differs from its pinned checksum|printf '# edit\n' >> $C/gates/migration_lint.py
+TREE|unexpected file|printf x > $C/gates/migration_lint.cfg
+GREEN|a column added by a guarded migration lints clean|printf 'ALTER TABLE app.customers_by_id ADD plan text;\n' > $C/migrations/0006_plan.cql
 MUTATIONS
 wait
+# ---- migration lint (cassandra/gates/migration_lint.py): data first, so the count hook below knows how many cases run ----
+# CASES: ID|EXPECT|TEXT. `\n` = newline, `@@` = next file (0001, 0002, ...), ids starting dz_ go to migrations/destructive/.
+# EXPECT: OK | RULE[,RULE] | ERR (exit 2); optional /K=n (suppressions in the summary) and /F=n (finding lines).
+read -r -d '' LINTCASES <<'LC'
+good_create|OK|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY, c text, status text) WITH comment = 'x';
+good_alter_add|OK|ALTER TABLE app.t ADD d text;
+good_index|OK|CREATE INDEX IF NOT EXISTS i ON app.t (status);
+good_ks|OK|CREATE KEYSPACE IF NOT EXISTS k WITH replication = {'class': 'NetworkTopologyStrategy', 'dc1': 3} AND durable_writes = true;
+good_gc|OK|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH gc_grace_seconds = 864000;
+good_rename_pk|OK|CREATE TABLE IF NOT EXISTS app.t (id uuid, c text, PRIMARY KEY (id));@@ALTER TABLE app.t RENAME id TO ident;
+good_rename_pk2|OK|CREATE TABLE IF NOT EXISTS app.t (a uuid, b text, c text, PRIMARY KEY ((a, b), c));@@ALTER TABLE app.t RENAME b TO bb AND c TO cc;
+good_alter_multi_guarded|OK|ALTER TABLE app.t ADD IF NOT EXISTS d text;\nALTER TABLE app.t ADD IF NOT EXISTS e text;
+dz_good_drop|OK|DROP TABLE IF EXISTS app.t;
+dz_good_truncate|OK|TRUNCATE app.t;
+dz_good_alter_drop|OK|ALTER TABLE app.t DROP c;
+bad_drop_table|DESTRUCTIVE-OUTSIDE-LANE|DROP TABLE IF EXISTS app.t;
+bad_drop_ks|DESTRUCTIVE-OUTSIDE-LANE|DROP KEYSPACE IF EXISTS k;
+bad_drop_index|DESTRUCTIVE-OUTSIDE-LANE|DROP INDEX IF EXISTS i;
+bad_drop_mv|DESTRUCTIVE-OUTSIDE-LANE|DROP MATERIALIZED VIEW IF EXISTS v;
+bad_drop_type|DESTRUCTIVE-OUTSIDE-LANE|DROP TYPE IF EXISTS ty;
+bad_truncate|DESTRUCTIVE-OUTSIDE-LANE|TRUNCATE TABLE app.t;
+bad_alter_drop|DESTRUCTIVE-OUTSIDE-LANE|ALTER TABLE app.t DROP c;
+bad_alter_with|DESTRUCTIVE-OUTSIDE-LANE|ALTER TABLE app.t WITH comment = 'x';
+bad_alter_type|ALTER-COLUMN-TYPE|ALTER TABLE app.t ALTER c TYPE blob;
+bad_rename_nonkey|RENAME-NON-KEY-COLUMN|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY, c text);@@ALTER TABLE app.t RENAME c TO d;
+bad_rename_unknown|RENAME-NON-KEY-COLUMN|ALTER TABLE app.zz RENAME id TO x;
+bad_index_undeclared|INDEX-NOT-DECLARED|CREATE INDEX IF NOT EXISTS i ON app.t (c);
+bad_index_collection|INDEX-NOT-DECLARED|CREATE INDEX IF NOT EXISTS i ON app.t (KEYS(status));
+bad_index_custom|CUSTOM-INDEX|CREATE CUSTOM INDEX IF NOT EXISTS i ON app.t (status) USING 'org.apache.cassandra.index.sasi.SASIIndex';
+bad_mv|MATERIALIZED-VIEW|CREATE MATERIALIZED VIEW IF NOT EXISTS app.v AS SELECT * FROM app.t WHERE id IS NOT NULL AND c IS NOT NULL PRIMARY KEY (c, id);
+bad_create_noguard|NOT-IDEMPOTENT|CREATE TABLE app.t (id uuid PRIMARY KEY);
+bad_index_noguard|NOT-IDEMPOTENT|CREATE INDEX i ON app.t (status);
+bad_alter_multi|NOT-IDEMPOTENT|ALTER TABLE app.t ADD d text;\nALTER TABLE app.t ADD e text;
+dz_bad_drop_noguard|NOT-IDEMPOTENT|DROP TABLE app.t;
+bad_insert|DATA-IN-MIGRATION|INSERT INTO app.t (id) VALUES (uuid());
+bad_update|DATA-IN-MIGRATION|UPDATE app.t SET c = 'x' WHERE id = uuid();
+bad_delete|DATA-IN-MIGRATION|DELETE FROM app.t WHERE id = uuid();
+bad_batch|DATA-IN-MIGRATION/F=1|BEGIN BATCH INSERT INTO app.t (id) VALUES (uuid()); INSERT INTO app.t (id) VALUES (uuid()); APPLY BATCH;
+bad_allow_filtering|ALLOW-FILTERING,DATA-IN-MIGRATION|SELECT * FROM app.t WHERE c = 'x' ALLOW FILTERING;
+bad_using_timestamp|USING-TIMESTAMP,DATA-IN-MIGRATION|INSERT INTO app.t (id) VALUES (uuid()) USING TTL 5 AND TIMESTAMP 7;
+bad_simple|KEYSPACE-SIMPLESTRATEGY|CREATE KEYSPACE IF NOT EXISTS k WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 3};
+bad_rf|KEYSPACE-RF-BELOW-PRODUCTION|CREATE KEYSPACE IF NOT EXISTS k WITH replication = {'class': 'NetworkTopologyStrategy', 'dc1': 1};
+bad_rf_alter|KEYSPACE-RF-BELOW-PRODUCTION|ALTER KEYSPACE k WITH replication = {'class': 'NetworkTopologyStrategy', 'dc1': '2'};
+bad_durable|KEYSPACE-DURABLE-WRITES-OFF|CREATE KEYSPACE IF NOT EXISTS k WITH replication = {'class': 'NetworkTopologyStrategy', 'dc1': 3} AND durable_writes = false;
+bad_gc0|GC-GRACE-LOW|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH gc_grace_seconds = 0;
+dz_bad_compaction|COMPACTION-REPLACED|ALTER TABLE app.t WITH compaction = {'class': 'LeveledCompactionStrategy'};
+bad_grant|UNRECOGNISED-STATEMENT|GRANT SELECT ON KEYSPACE app TO r;
+bad_use|UNRECOGNISED-STATEMENT|USE app;
+bad_create_role|UNRECOGNISED-STATEMENT|CREATE ROLE r WITH LOGIN = true;
+bad_alter_masked|UNRECOGNISED-ALTER|ALTER TABLE app.t ALTER c MASKED WITH DEFAULT;
+bad_alter_other|UNRECOGNISED-ALTER|ALTER TABLE app.t FROBNICATE c;
+bad_alter_role|UNRECOGNISED-ALTER|ALTER ROLE r WITH PASSWORD = 'x';
+bad_unterminated|UNTERMINATED-STATEMENT|ALTER TABLE app.t ADD d text
+bad_empty|EMPTY-MIGRATION|-- only a comment
+tok_string_kw|OK|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = 'DROP TABLE app.x; TRUNCATE app.y';
+tok_line_dash|OK|-- DROP TABLE app.x;\nCREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);
+tok_line_slash|OK|// TRUNCATE app.x; DROP TABLE app.y;\nCREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);
+tok_block|OK|/* DROP TABLE app.x;\nTRUNCATE app.y; */\nCREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);
+tok_dollar|OK|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = $$ DROP TABLE app.x; it's ; TRUNCATE app.y $$;
+tok_qid|OK|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY, "drop" text, "truncate table" text);
+tok_doubled_quote|OK|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = 'it''s; DROP TABLE x';
+tok_mixed_case|DESTRUCTIVE-OUTSIDE-LANE|dRoP TaBlE iF eXiStS app.t;
+tok_split_lines|DESTRUCTIVE-OUTSIDE-LANE|DROP\nTABLE\n  IF EXISTS\n  app.t\n;
+tok_after_string|DESTRUCTIVE-OUTSIDE-LANE/F=1|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = 'it''s';\nDROP TABLE IF EXISTS app.t;
+tok_after_comment|DESTRUCTIVE-OUTSIDE-LANE|/* x; */ -- y;\nDROP TABLE IF EXISTS app.t;
+tok_after_dollar|DESTRUCTIVE-OUTSIDE-LANE/F=1|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = $$ ; $$;\nDROP TABLE IF EXISTS app.t;
+tok_err_string|ERR|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = 'open;
+tok_err_block|ERR|/* never closed;\nCREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);
+tok_err_dollar|ERR|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = $$ open;
+tok_err_qid|ERR|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY, "open text);
+sup_ok|OK/K=1|-- cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE: one-off cleanup reviewed in the PR\nDROP TABLE IF EXISTS app.t;
+sup_slash|OK/K=1|// cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE: one-off cleanup reviewed in the PR\nDROP TABLE IF EXISTS app.t;
+sup_trailing|OK/K=1|DROP TABLE IF EXISTS app.t; -- cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE: reason given
+sup_scoped|DESTRUCTIVE-OUTSIDE-LANE/K=1/F=1|-- cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE: only the first\nDROP TABLE IF EXISTS app.t;\nDROP TABLE IF EXISTS app.u;
+sup_unused|UNUSED-SUPPRESSION|-- cassandra-lint-allow GC-GRACE-LOW: nothing here\nCREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);
+sup_wrong_rule|DESTRUCTIVE-OUTSIDE-LANE,UNUSED-SUPPRESSION|-- cassandra-lint-allow GC-GRACE-LOW: other rule\nDROP TABLE IF EXISTS app.t;
+sup_unknown|UNKNOWN-SUPPRESSION|-- cassandra-lint-allow NO-SUCH-RULE: reason\nCREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);
+sup_noreason|BAD-SUPPRESSION,DESTRUCTIVE-OUTSIDE-LANE|-- cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE:\nDROP TABLE IF EXISTS app.t;
+sup_fixed_rule|BAD-SUPPRESSION,UNRECOGNISED-STATEMENT|-- cassandra-lint-allow UNRECOGNISED-STATEMENT: reason\nGRANT SELECT ON KEYSPACE app TO r;
+sup_block|BAD-SUPPRESSION,DESTRUCTIVE-OUTSIDE-LANE|/* cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE: reason */\nDROP TABLE IF EXISTS app.t;
+sup_two_rules|BAD-SUPPRESSION,DESTRUCTIVE-OUTSIDE-LANE|-- cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE GC-GRACE-LOW: reason\nDROP TABLE IF EXISTS app.t;
+sup_in_string|DESTRUCTIVE-OUTSIDE-LANE/K=0|CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY) WITH comment = '-- cassandra-lint-allow DESTRUCTIVE-OUTSIDE-LANE: x';\nDROP TABLE IF EXISTS app.t;
+LC
+# MUTANTS: RULE|CASE. Disabling RULE in a copy of the lint must turn CASE red (the rule is absent from the output). The set must equal `--rules`.
+read -r -d '' LINTMUT <<'LM'
+DESTRUCTIVE-OUTSIDE-LANE|bad_drop_table
+ALTER-COLUMN-TYPE|bad_alter_type
+RENAME-NON-KEY-COLUMN|bad_rename_nonkey
+INDEX-NOT-DECLARED|bad_index_undeclared
+CUSTOM-INDEX|bad_index_custom
+MATERIALIZED-VIEW|bad_mv
+NOT-IDEMPOTENT|bad_create_noguard
+DATA-IN-MIGRATION|bad_insert
+ALLOW-FILTERING|bad_allow_filtering
+USING-TIMESTAMP|bad_using_timestamp
+KEYSPACE-SIMPLESTRATEGY|bad_simple
+KEYSPACE-RF-BELOW-PRODUCTION|bad_rf
+KEYSPACE-DURABLE-WRITES-OFF|bad_durable
+GC-GRACE-LOW|bad_gc0
+COMPACTION-REPLACED|dz_bad_compaction
+UNRECOGNISED-STATEMENT|bad_grant
+UNRECOGNISED-ALTER|bad_alter_masked
+UNTERMINATED-STATEMENT|bad_unterminated
+EMPTY-MIGRATION|bad_empty
+UNUSED-SUPPRESSION|sup_unused
+UNKNOWN-SUPPRESSION|sup_unknown
+BAD-SUPPRESSION|sup_noreason
+LM
+LINT_FIXED=7   # parity of the rule set (1) + invalid UTF-8, link named *.cql, bad index list, missing dir, empty dir, usage (6)
+lint_declared=$(( $(grep -c . <<<"$LINTCASES") + $(grep -c . <<<"$LINTMUT") + LINT_FIXED ))
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the same count the full run ends with) and stop before the batch checks run. N = the mutation
 # cases read above + the fixed cases (control, witness, heap, entrypoint guard) + the git-tree pair + the two layout cases.
 if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then
-  fixed=23; if [ -z "${ONLY_RULE:-}" ]; then command -v git >/dev/null 2>&1 && fixed=$((fixed+2)); [ "${#MF[@]}" -gt 0 ] && fixed=$((fixed+5)); fi
+  fixed=23; if [ -z "${ONLY_RULE:-}" ]; then command -v git >/dev/null 2>&1 && fixed=$((fixed+2)); [ "${#MF[@]}" -gt 0 ] && fixed=$((fixed+5)); fixed=$((fixed+lint_declared)); fi
   echo "would run: $((n + fixed)) ok"; exit 0
 fi
 t_cases=$SECONDS
@@ -307,6 +427,52 @@ if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
   mkdir -p "$T/asm2"; cp -R "$T/asm/." "$T/asm2/"; printf '#!/bin/bash\n' > "$T/asm2/scripts/cassandra-extra.sh"
   a=$(bash "$CHECK" --root "$T/asm2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled single repo"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a single repo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
   a=$(bash "$CHECK" --manifest --root "$T/mono" 2>&1); if grep -q 'FAIL TREE: unexpected file scripts/monorepo_check.py' <<<"$a"; then echo "RED  TREE: in the module tree (--manifest) a foreign scripts/ file is still refused"; ok=$((ok+1)); else echo "FAIL TREE: foreign scripts/ file accepted under --manifest"; bad=$((bad+1)); fi
+fi
+# ---- migration lint cases: one fixture set per case, generated at run time under $T (nothing outside this module is read) ----
+if [ -z "${ONLY_RULE:-}" ]; then
+  LINT=$MOD/cassandra/gates/migration_lint.py; lint_run=0
+  lint() { python3 -I "$LINT" "$@" 2>&1; }
+  lint_idx() { printf '{"indexes": [{"table": "t", "column": "status", "cardinality": "low", "note": "fixture"}]}\n' > "$1"; }
+  lint_found() { local line rules=" " r; while IFS= read -r line; do [[ $line =~ ^FINDING\ [^\ ]+:\ ([A-Z-]+): ]] || continue; r=${BASH_REMATCH[1]}; [[ $rules == *" $r "* ]] || rules+="$r "; done <<<"$1"; printf '%s' "$rules"; }
+  lint_mkcase() { local id=$1 text=$2 d=$T/lc.$1 rest seg k=0 sub=; mkdir -p "$d/mig/destructive"; lint_idx "$d/idx.json"; rest=$text; [[ $id == dz_* ]] && sub=destructive/
+    while :; do k=$((k+1)); seg=${rest%%@@*}; printf '%b\n' "$seg" > "$d/mig/${sub}000$k""_c.cql"; [[ $rest == *@@* ]] || break; rest=${rest#*@@}; done; }
+  while IFS='|' read -r id expect text; do
+    [ -n "$id" ] || continue; lint_run=$((lint_run+1)); lint_mkcase "$id" "$text"; d=$T/lc.$id
+    o=$(lint --migrations "$d/mig" --indexes "$d/idx.json"); rc=$?; spec=${expect%%/*}; extra=${expect#"$spec"}; found=$(lint_found "$o"); good=1
+    summ=$(grep -m1 '^cassandra-migration-lint: [0-9]* file' <<<"$o"); nf=$(grep -c '^FINDING ' <<<"$o")
+    if [ "$spec" = OK ]; then [ "$rc" = 0 ] && [ "$nf" = 0 ] && [ -n "$summ" ] || good=0
+    elif [ "$spec" = ERR ]; then [ "$rc" = 2 ] && grep -q '^cassandra-migration-lint: ERROR' <<<"$o" && [ -z "$summ" ] || good=0
+    else
+      [ "$rc" = 1 ] || good=0; want=0
+      for r in ${spec//,/ }; do want=$((want+1)); [[ $found == *" $r "* ]] || good=0; done
+      [ "$(wc -w <<<"$found" | tr -d ' ')" = "$want" ] || good=0
+    fi
+    if [[ $extra == */K=* ]]; then k=${extra#*/K=}; k=${k%%/*}; [[ $summ == *", $k suppression(s)" ]] || good=0; fi
+    if [[ $extra == */F=* ]]; then k=${extra#*/F=}; k=${k%%/*}; [ "$nf" = "$k" ] || good=0; fi
+    if [ "$good" = 1 ]; then echo "PASS lint $id ($spec)"; ok=$((ok+1)); else echo "FAIL lint $id: expected $expect, rc=$rc found=[$found] $(head -n 2 <<<"$o" | tr '\n' ' ')"; bad=$((bad+1)); fi
+  done <<<"$LINTCASES"
+  # mutation per rule: a copy of the lint with the rule filtered out of its findings must stop reporting it on that rule's bad case
+  seen=" "
+  while IFS='|' read -r rule cid; do
+    [ -n "$rule" ] || continue; lint_run=$((lint_run+1)); seen+="$rule "; d=$T/lc.$cid; cp "$LINT" "$T/lint_mut.py"
+    if ! sub "$T/lint_mut.py" '        n, findings, supp = run(mig, idx)' '        n, findings, supp = run(mig, idx)
+        findings = [x for x in findings if x[2] != "'"$rule"'"]' 2>"$T/lint_mut.err"; then echo "FAIL lint mutant $rule: did not apply: $(head -c 120 "$T/lint_mut.err")"; bad=$((bad+1)); continue; fi
+    pre=$(lint_found "$(lint --migrations "$d/mig" --indexes "$d/idx.json")"); post=$(lint_found "$(python3 -I "$T/lint_mut.py" --migrations "$d/mig" --indexes "$d/idx.json" 2>&1)")
+    if [[ $pre == *" $rule "* && $post != *" $rule "* ]]; then echo "RED  lint mutant: $rule disabled -> case $cid loses it"; ok=$((ok+1)); else echo "FAIL lint mutant $rule: case $cid before=[$pre] after=[$post]"; bad=$((bad+1)); fi
+  done <<<"$LINTMUT"
+  lint_run=$((lint_run+1)); have=" "; for r in $(lint --rules); do have+="$r "; done
+  same=1; for r in $have; do [[ $seen == *" $r "* ]] || same=0; done; for r in $seen; do [[ $have == *" $r "* ]] || same=0; done
+  if [ "$same" = 1 ]; then echo "PASS lint: every rule the lint reports has a mutant case"; ok=$((ok+1)); else echo "FAIL lint: rules [$have] != mutant table [$seen]"; bad=$((bad+1)); fi
+  # error cases that need more than a text file
+  lint_err() { local what=$1 want=$2 o rc; shift 2; o=$(lint "$@"); rc=$?; lint_run=$((lint_run+1)); if [ "$rc" = 2 ] && grep -q "$want" <<<"$o" && ! grep -q 'finding(s)' <<<"$o"; then echo "PASS lint error: $what (exit 2)"; ok=$((ok+1)); else echo "FAIL lint error: $what: rc=$rc $(head -n 2 <<<"$o")"; bad=$((bad+1)); fi; }
+  E=$T/lerr; mkdir -p "$E/u/mig" "$E/l/mig" "$E/e/mig" "$E/b/mig"; lint_idx "$E/idx.json"
+  printf '\377\376; DROP;\n' > "$E/u/mig/0001_x.cql"; lint_err "undecodable bytes" "cannot read" --migrations "$E/u/mig" --indexes "$E/idx.json"
+  ln -s "$E/nowhere" "$E/l/mig/0001_x.cql"; lint_err "a dangling link named *.cql" "not a regular file" --migrations "$E/l/mig" --indexes "$E/idx.json"
+  printf 'CREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);\n' > "$E/b/mig/0001_x.cql"; printf '{"indexes": 3}\n' > "$E/bad.json"; lint_err "a malformed index list" "indexes" --migrations "$E/b/mig" --indexes "$E/bad.json"
+  lint_err "a missing migrations directory" "not a directory" --migrations "$E/nodir" --indexes "$E/idx.json"
+  lint_err "no migration files" "no \*.cql files" --migrations "$E/e/mig" --indexes "$E/idx.json"
+  lint_err "usage" "usage" --bogus
+  if [ "$lint_run" = "$lint_declared" ]; then echo "PASS lint: $lint_run cases ran = $lint_declared declared"; else echo "FAIL lint: ran $lint_run, declared $lint_declared (the count hook is wrong)"; bad=$((bad+1)); fi
 fi
 echo "$ok ok, $bad failed"
 [ "$bad" = 0 ]
