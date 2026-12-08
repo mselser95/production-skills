@@ -58,8 +58,9 @@ def orphans(names, now, max_age):
 
 
 # ---- DENY-LIST -------------------------------------------------------------------------------------------------------
-# The lane runs fences as SUPERUSER, so a fence that leaves the scratch database or the SQL session is refused BEFORE
-# anything runs. Tokens, not substrings (prod-new/modules/db-postgres/db/py/sqlclass.py, the reader the static check uses):
+# Fences run as a role that owns only the scratch database (superuser only for a fence carrying the sql-live-superuser
+# marker, which gets this same refusal in full), and a fence that leaves the scratch database or the SQL session is refused
+# BEFORE anything runs. Tokens, not substrings (prod-new/modules/db-postgres/db/py/sqlclass.py, the reader the static check uses):
 # a forbidden word inside a string literal or a comment is not a token and does not trip it, and a keyword split across
 # lines or spaced oddly still is one. WHAT IT CANNOT CATCH (the residual, also stated in skill-sql-live.sh):
 #   * SQL built at run time in text the tokeniser sees as a string: `EXECUTE format(...)` and DO are refused, and a
@@ -77,6 +78,7 @@ FORBIDDEN_PREFIXES = ("pg_read_", "pg_ls_", "pg_file_", "dblink", "pg_logdir")
 BAD_EXTENSIONS = ("dblink", "postgres_fdw", "file_fdw", "adminpack", "plpython", "pltcl", "plperlu", "plsh", "plr")
 DDL = ("CREATE", "DROP", "ALTER")
 ADMIN_OBJECTS = ("DATABASE", "ROLE", "USER", "GROUP", "TABLESPACE", "SERVER", "SUBSCRIPTION", "LANGUAGE", "FOREIGN", "EVENT")
+SHARED_OBJECTS = ("DATABASE", "ROLE", "TABLESPACE")
 ALLOWED_LANGUAGES = ("sql", "plpgsql")
 COPY_OK_END = ("STDIN", "STDOUT")
 BUILDERS = ("format", "concat", "concat_ws", "quote_literal", "quote_ident", "quote_nullable")
@@ -156,10 +158,27 @@ def _statement_refusal(sc, stmt, nested):
                 if n.startswith(BAD_EXTENSIONS):
                     return "CREATE EXTENSION %s reaches files, other servers or untrusted code" % n
         if k[0] == "COPY":
-            ends = [j for j, w in enumerate(k) if w in ("TO", "FROM")]
-            tail = k[ends[-1] + 1] if ends and ends[-1] + 1 < len(k) else ""
+            depth, first = 0, None
+            for j, t in enumerate(stmt[i:]):
+                if t[0] == "punct" and t[1] == "(":
+                    depth += 1
+                elif t[0] == "punct" and t[1] == ")":
+                    depth -= 1
+                elif depth <= 0 and k[j] in ("TO", "FROM"):
+                    first = j
+                    break
+            tail = k[first + 1] if first is not None and first + 1 < len(k) else ""
             if tail not in COPY_OK_END:
                 return "COPY other than TO STDOUT / FROM STDIN touches server files or a program"
+        if k[0] in ("GRANT", "REVOKE"):
+            if "ON" not in k:
+                return "%s of a role membership changes who may do what outside the scratch database" % k[0]
+            nxt = k[k.index("ON") + 1:k.index("ON") + 2]
+            if nxt and nxt[0] in ("DATABASE", "TABLESPACE", "LANGUAGE", "FOREIGN", "LARGE"):
+                return "%s ON %s is a shared or server-level object" % (k[0], nxt[0])
+        if (k[0] == "COMMENT" and k[1:2] == ["ON"] and k[2:3] and k[2] in SHARED_OBJECTS) or \
+                (k[0] == "SECURITY" and k[1:2] == ["LABEL"] and "ON" in k and k[k.index("ON") + 1:k.index("ON") + 2] and k[k.index("ON") + 1] in SHARED_OBJECTS):
+            return "%s ON a database, role or tablespace writes a shared catalog" % k[0]
         if k[0] == "EXECUTE" and i == 0 and not nested:
             nxt = stmt[1] if len(stmt) > 1 else None
             if nxt is None or nxt[0] not in ("word", "qident") or nxt[1].lower() in BUILDERS:
@@ -350,6 +369,24 @@ def classify(output):
     return "OK", []
 
 
+def batch(directory):
+    """selftest helper: for every <n>.sql in `directory`, run the SAME extract() a one-fence references file would get and print
+    `<n> refused|runs|skipped`, so a hundred cases cost one interpreter instead of a hundred"""
+    import tempfile
+    for name in sorted(f for f in os.listdir(directory) if f.endswith(".sql")):
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            sql = f.read()
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/r")
+            os.makedirs(d + "/w")
+            with open(d + "/r/v.md", "w", encoding="utf-8") as f:
+                f.write("<!-- sql-parse -->\n```sql\n%s\n```\n" % sql)
+            extract(d + "/r", d + "/w")
+            got = "refused" if os.path.exists(d + "/w/refuse.000") else "runs" if os.path.exists(d + "/w/fence.000.sql") else "skipped"
+        print("%s %s" % (name[:-4], got))
+    return 0
+
+
 def main(argv):
     if len(argv) >= 4 and argv[1] == "extract":
         pgss = "--no-pgss" not in argv[4:]
@@ -363,6 +400,8 @@ def main(argv):
         for name in orphans(sys.stdin.read().split(), int(argv[2]), int(argv[3])):
             print(name)
         return 0
+    if len(argv) == 3 and argv[1] == "batch":
+        return batch(argv[2])
     if len(argv) == 3 and argv[1] == "sha256":
         with open(argv[2], newline="", encoding="utf-8") as f:
             print(sha256(f.read()))
