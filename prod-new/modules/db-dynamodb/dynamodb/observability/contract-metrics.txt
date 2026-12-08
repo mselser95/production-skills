@@ -1,0 +1,11 @@
+# contract-metrics.txt - the CLIENT-METRICS CONTRACT: series the SERVICE that uses this table must export. Nothing in this module produces them (the module has no service),
+# so the alerts over them are proven by promtool on synthetic series only (alerts/dynamodb.rules.test.yml), never against a scrape. Counters are initialised to 0 at start.
+# Labels on every series: table, operation (the DynamoDB API name); the scrape adds job and instance. Format: `name   # why`.
+dynamodb_client_requests_total                      # every request sent, retries NOT counted; the denominator of every ratio; alert DynamoDBClientMetricsAbsent
+dynamodb_client_throttled_total                     # requests answered with a throttle-class error (retry.NOT_APPLIED); alert DynamoDBClientThrottling
+dynamodb_client_system_errors_total                 # requests ended by a service-side 5xx / InternalFailure; alert DynamoDBClientSystemErrors
+dynamodb_client_retries_total                       # sends beyond the first of a call (what retry.call_with_retry re-sent); alert DynamoDBClientRetriesHigh
+dynamodb_client_retry_budget_exhausted_total        # calls that raised retry.BudgetExhausted (an uncertain write when ambiguous); alert DynamoDBClientRetryBudgetExhausted
+dynamodb_client_conditional_check_failures_total    # ConditionalCheckFailedException answers; alert DynamoDBClientConditionalFailuresHigh
+dynamodb_client_request_duration_seconds_bucket     # histogram of one call, retries and sleeps included; alert DynamoDBClientLatencyHigh
+dynamodb_client_expected                            # 1 when a service that uses this table is deployed: exported by the service, or a constant 1 the operator publishes; gates alert DynamoDBClientMetricsAbsent (silent where no client is declared)

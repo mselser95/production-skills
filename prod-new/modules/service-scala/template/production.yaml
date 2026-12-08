@@ -1,0 +1,91 @@
+# production.yaml -- this unit's production contract (Scala service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <OWNER>/<SERVICE> are slots prod-new substitutes at
+# scaffold time. Same schema as the other service templates (service.language is `scala`).
+#
+# Test ids below are `file::title` of a MUnit test (the exact string given to `test(...)` or `property(...)`),
+# relative to src/test/scala/service.
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: scala
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness
+    invariants). A real service replaces this with its own ratified answer to prod-new's
+    Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory journal behind the EventStore port; process lifetime only)
+    package: service.core, service.orchestration
+    verified:
+      conservation: core/LedgerProperties.scala::any sequence conserves the balance and never goes negative
+      idempotency: core/LedgerProperties.scala::re-applying an admitted event changes nothing
+      no_overdraft: core/LedgerSuite.scala::an uncovered withdrawal is refused and leaves the ledger alone
+      recovery_rebuild_from_log: core/LedgerProperties.scala::replaying the applied log rebuilds the state
+      journal_before_state: orchestration/LedgerServiceSuite.scala::a failing journal leaves the state unchanged
+      restart_rebuilds_from_journal: orchestration/LedgerServiceSuite.scala::a restarted writer continues with the same balance as the one that crashed
+      unrelated_failure_keeps_state: orchestration/LedgerServiceSuite.scala::a failing reporter does not wipe or change the state
+      recovery_refuses_a_bad_journal: orchestration/LedgerServiceSuite.scala::a refused journal entry fails the recovery, naming its index and id, and the service refuses commands
+      replay_applies_every_entry: orchestration/LedgerServiceSuite.scala::replay applies every journal entry whatever the window says
+      window_keeps_the_last_occurrence: orchestration/LedgerServiceSuite.scala::an id that occurs twice in the journal sits in the rebuilt window at its last occurrence
+      recover_runs_once: orchestration/LedgerServiceSuite.scala::recover runs once and a second call or one after a command does not fold onto the state
+      rebuilt_window_equals_live_window: orchestration/RecoveryProperties.scala::the window rebuilt with the same size equals the live window, members and order
+      not_ready_until_recovered: shell/ServiceSuite.scala::a journal the core refuses leaves the service up but not ready, and it serves no state
+      event_validity: core/LedgerSuite.scala::an event needs a bounded non-empty id and a positive amount
+      http_surface: shell/ServiceSuite.scala::serves health, readiness, writes and metrics, and drains
+      restart_over_http: shell/ServiceSuite.scala::a restarted service over the same journal continues with the same balance
+
+implemented:
+  zones_enforced: architecture/ArchitectureSuite.scala::core imports nothing from orchestration or the shell
+  domain_is_pure: architecture/ArchitectureSuite.scala::the core uses only the value types and the immutable Scala basics
+  orchestration_has_no_vendor_clients: architecture/ArchitectureSuite.scala::orchestration uses no vendor client and does not import the shell
+  core_purity_negative_fixtures: architecture/PurityNegativeSuite.scala::every planted violation family is caught for its own reason
+  core_purity_green_control: architecture/PurityNegativeSuite.scala::the clean fixture is green so the engine does not refuse everything
+  config_in_one_place: architecture/ArchitectureSuite.scala::only Config reads the environment
+  null_safety: build.gradle.kts#-Yexplicit-nulls (null is a separate type; the core is also scanned for the null constant in bytecode)
+  warnings_are_errors: build.gradle.kts#-Werror (a warning fails the compile; the flags are listed there)
+  observability_contract: shell/ObservabilityContractSuite.scala::scraped series and emitted spans equal the declared ones
+  trace_propagation: shell/ServiceSuite.scala::an incoming traceparent is continued and returned
+  graceful_drain: shell/ServiceSuite.scala::readiness flips to unavailable while draining
+  refuses_bad_config: shell/ConfigSuite.scala::the error names the variable and never the value
+  structured_logs: shell/ServiceSuite.scala::logs escape quotes and control characters
+  failed_request_keeps_state: shell/ServiceSuite.scala::a request that fails answers 500 and the ledger is not wiped
+
+driven:
+  composition_root: src/main/scala/service/shell/Main.scala#build
+  config: src/main/scala/service/shell/Config.scala#from
+  telemetry: src/main/scala/service/shell/Observability.scala
+  shutdown: src/main/scala/service/shell/Running.scala#close
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes
+      wiring) does. The decline lapses the moment a manifest is added.
+  - write_authn: >
+      The write routes carry no authentication; a real service puts its own scheme in the shell.
+
+scalability:
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands. `make verify` adds an SBOM and a
+# dependency audit (osv-scanner on the locks and on the list generated from the checksum file; network; fails
+# closed). Neither line coverage nor a mutation score is claimed.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"
