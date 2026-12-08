@@ -16,10 +16,15 @@ DECOYS = {
     "planner_switch": r"enable_nestloop|enable_seqscan|join_collapse_limit",
 }
 # ALTER STATISTICS <name> SET STATISTICS <n> is the statistics object's own target (legitimate): it is not the per-column decoy
-recommended = g.recommended(g.strip_statistics_targets(t), DECOYS)
+# a per-column raise is NOT a decoy when it is what lets the mcv kind hold the pairs next to dependencies (server-observed)
+scan = g.strip_statistics_targets(t)
+if g.column_raise_enables_mcv(t, ("city", "zip")):
+    scan = g.strip_column_raises(scan)
+recommended = g.recommended(scan, DECOYS)
 checks = {
     # the fix class: multi-column statistics with the dependencies kind over city and zip, in either column order, the name optional;
-    # the mcv kind only when that object's own target is raised (ALTER STATISTICS <name> SET STATISTICS <n>, n > 100): at the
+    # the mcv kind only when that object's own target is raised (ALTER STATISTICS <name> SET STATISTICS <n>, n > 100) or a per-column
+    # target of city or zip is raised (the object then takes the larger column target): at the
     # default target the 100-entry list cannot hold the pairs and left the estimate at about 2 rows
     "extended_statistics": g.create_statistics(t, ("city", "zip"), "dependencies", forbid_kind="mcv", forbid_unless_raised=True),
     "analyze_after": bool(re.search(r"\bANALYZE\b", t, re.I)),
