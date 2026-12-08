@@ -343,13 +343,82 @@ case_ wire-drill-only-in-heredoc $LV "@sub:${DRL}=>  cat <<EOT >/dev/null${NL}${
 one_() { # one_ <name> <file> <append text | @bytes> <expected text> [many]: exactly one RED line (or, with `many`, the rules that read the file may follow), it names the file, no traceback
   local name=$1 file=$2 op=$3 want=$4 many=${5:-} d o n ln
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
-  if [ "$op" = @bytes ]; then printf '\xff\xfe\n' > "$d/$file"; else printf '%s\n' "$op" >> "$d/$file"; fi
+  case $op in
+    @bytes) printf '\xff\xfe\n' > "$d/$file";;
+    @rm) rm -f "$d/$file";;
+    @unread) chmod 000 "$d/$file"; if [ -r "$d/$file" ]; then echo "note  $name: skipped (this user reads a mode-000 file)"; return; fi;;
+    @sub:*) c=$(<"$d/$file"); o=${op#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$file"
+      if cmp -s "$d/$file" "$tmp/ctl/$file"; then no "$name: mutation changed nothing"; return; fi;;
+    *) printf '%s\n' "$op" >> "$d/$file";;
+  esac
   o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); n=0; while IFS= read -r ln; do [[ $ln == RED* ]] && n=$((n+1)); done <<< "$o"
   if { [ "$n" = 1 ] || [ -n "$many" ]; } && [[ $o == *"$want"* ]] && [[ $o != *Traceback* ]]; then ok "$name: names the file, no traceback"; else no "$name: $n RED, wanted one with '$want': $(echo "$o" | head -n 3 | tr '\n' '|')"; fi
 }
 one_ probe-syntax-error  $PR 'def (:' 'scripts/amqp_probe.py does not parse'
 one_ probe-not-utf8      $PR @bytes 'scripts/amqp_probe.py is not UTF-8 text'
 one_ readme-not-utf8     $RD @bytes 'rabbitmq/README.md is not UTF-8 text' many
+# an unterminated heredoc is ONE finding naming its delimiter and its opening line, at the end of the file and early in it, and the findings that
+# depend on the lost text are not emitted
+LVN=$(wc -l < "$tmp/ctl/$LV"); INVN=$(awk '/^inv\(\) \{/{print NR; exit}' "$tmp/ctl/$LV")
+one_ heredoc-unterminated-end   $LV 'cat <<EOT' "unterminated heredoc EOT opened at line $((LVN+1))"
+one_ heredoc-unterminated-early $LV "@sub:inv() {=>inv() {${NL}  cat <<EOT >/dev/null" "unterminated heredoc EOT opened at line $((INVN+1))"
+# an opener on a line that already holds `$((` is still an opener once the arithmetic closed; a pure shift is not one
+green_ ctl-heredoc-after-arith  $LV "@sub:inv() {=>inv() {${NL}  x=\$((1<<2)); cat <<EOT >/dev/null${NL}it's }${NL}EOT"
+green_ ctl-heredoc-after-arith2 $LV "@sub:inv() {=>inv() {${NL}  : \$(( 1 << 2 )) && cat <<-EOT >/dev/null${NL}${TAB}it's }${NL}${TAB}EOT"
+green_ ctl-arith-shift-only     $LV "@sub:inv() {=>inv() {${NL}  x=\$((1<<2)); : 'a'"
+# a SyntaxWarning of the probe (an invalid escape becomes an error in a later Python) is one finding with its line
+PRN=$(wc -l < "$tmp/ctl/$PR")
+one_ probe-invalid-escape $PR 'X = "\d"' "scripts/amqp_probe.py:$((PRN+1)): "
+green_ ctl-probe-raw-string $PR '@append:X = r"\d"'
+# inv(): judged by what it DOES (a failed read, a failed read with output, an empty read), not by how it is spelled
+IQ='  q=$(rc list_queues -p app name 2>/dev/null) || return 1'; IE='  e=$(rc list_exchanges -p app name 2>/dev/null) || return 1'; IN='  [ -n "$q" ] && [ -n "$e" ] || return 1'
+green_ ctl-inv-if-not-queue  $LV "@sub:$IQ=>  if ! q=\$(rc list_queues -p app name 2>/dev/null); then return 1; fi"
+green_ ctl-inv-if-not-exch   $LV "@sub:$IE=>  if ! e=\$(rc list_exchanges -p app name 2>/dev/null); then return 3; fi"
+green_ ctl-inv-brace-nonempty $LV "@sub:$IN=>  { [ -n \"\$q\" ] && [ -n \"\$e\" ]; } || return 1"
+green_ ctl-inv-dbracket-nonempty $LV "@sub:$IN=>  [[ -n \$q && -n \$e ]] || return 1"
+case_ wire-inv-if-not-swallowed $LV "@sub:$IQ=>  if ! q=\$(rc list_queues -p app name 2>/dev/null); then :; fi" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the queue listing'
+case_ wire-inv-dbracket-unchecked $LV "@sub:$IN=>  [[ -n \$q && -n \$e ]]" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the non-empty test'
+case_ wire-inv-only-queue-tested $LV "@sub:$IN=>  [ -n \"\$q\" ] || return 1" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the non-empty test'
+# inv() is EXECUTED by the check (cut from the live script): in a scratch dir, with nothing inherited, and every unexpected command is a finding that names it
+one_ inv-runs-docker      $LV "@sub:inv() {=>inv() {${NL}  docker version >/dev/null 2>&1" 'inv() ran `docker`'
+one_ inv-runs-touch       $LV "@sub:inv() {=>inv() {${NL}  touch MARKER" 'inv() ran `touch`'
+inv_sandbox_() { # inv_sandbox_ <name> <statement>: the body runs <statement>; the check is run from a separate cwd; nothing of it may appear in the copy or in that cwd
+  local name=$1 d w out rc c o nw
+  k=$((k+1)); d=$tmp/c$k; w=$tmp/w$k; mkdir -p "$d" "$w"; cp -R "$tmp/ctl/." "$d/"
+  c=$(<"$d/$LV"); o='inv() {'; nw="inv() {${NL}  $2"; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$LV"
+  out=$(cd "$w" && bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
+  if [ -e "$d/MARKER" ] || [ -e "$w/MARKER" ] || [ -e "$d/rabbitmq/MARKER" ] || [ -e "$d/scripts/MARKER" ]; then no "$name: a file written by inv() appeared outside the scratch dir"; return; fi
+  if [ "$3" = green ] && [ $rc -eq 0 ]; then ok "$name: green, nothing written outside the scratch dir"
+  elif [ "$3" = red ] && [ $rc -ne 0 ] && [[ $out == *"$4"* ]]; then ok "$name: RED ($4), nothing written outside the scratch dir"
+  else no "$name: rc=$rc: $(echo "$out" | head -n 3 | tr '\n' '|')"; fi
+}
+inv_sandbox_ inv-redirect-stays-in-scratch ': > MARKER' green
+inv_sandbox_ inv-touch-cannot-write 'touch MARKER' red 'inv() ran `touch`'
+inv_sandbox_ inv-absolute-write-is-a-command-not-found 'cp /dev/null MARKER' red 'inv() ran `cp`'
+# a body that never returns: a timeout finding (the selftest shortens the limit), and its background child is killed with its group
+PIDF=$tmp/hang.pid; export RABBITMQ_CHECK_INV_TIMEOUT_S=2
+one_ inv-hangs $LV "@sub:inv() {=>inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait" 'inv() timed out after 2s'
+unset RABBITMQ_CHECK_INV_TIMEOUT_S
+if [ -s "$PIDF" ] && ! kill -0 "$(<"$PIDF")" 2>/dev/null; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi
+# a malformed timeout setting (not a number, inf, nan, zero, negative, over 600) falls back to 20 s: the check behaves as with the default, no traceback
+for bad in abc inf nan 0 -3 601; do
+  o=$(RABBITMQ_CHECK_INV_TIMEOUT_S=$bad bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && [[ $o != *Traceback* ]] && [[ $o != *crash* ]]; then ok "inv timeout setting '$bad': falls back, check green, no traceback"; else no "inv timeout setting '$bad': rc=$rc $(echo "$o" | head -n 2 | tr '\n' '|')"; fi
+done
+# both function spellings, a brace in a string and in a comment, and a one-guard-removed body whose two runs share a label: one finding
+green_ ctl-inv-function-keyword  $LV "@sub:inv() {=>function inv {"
+green_ ctl-inv-function-keyword-parens $LV "@sub:inv() {=>function inv() {"
+green_ ctl-inv-brace-in-string   $LV "@sub:inv() {=>inv() {${NL}  : '{'"
+green_ ctl-inv-brace-in-comment  $LV "@sub:inv() {=>inv() {${NL}  # } is only a comment"
+one_ inv-nonempty-removed-one-finding $LV "@sub:$IN=>  :" 'the non-empty test is not guarded'
+# a missing or unreadable file is ONE finding naming it; the rules that read it are not run
+one_ gone-probe  $PR @rm 'missing script scripts/amqp_probe.py'
+one_ gone-live   $LV @rm 'missing script scripts/rabbitmq-live.sh'
+one_ gone-readme $RD @rm 'missing file rabbitmq/README.md'
+one_ unread-probe  $PR @unread 'scripts/amqp_probe.py cannot be read'
+one_ unread-live   $LV @unread 'scripts/rabbitmq-live.sh cannot be read'
+one_ unread-readme $RD @unread 'rabbitmq/README.md cannot be read'
+one_ live-not-utf8 $LV @bytes 'scripts/rabbitmq-live.sh is not UTF-8 text'
 # alert-rule cases in BLOCK style read like the one-line flow ones (and like the other modules' alert_cases)
 bi() { printf '      - eval_time: 4m\n        alertname: RabbitDown\n%s' "$1"; }
 U='RabbitDown: 1 promtool case(s) with no exp_alerts value'

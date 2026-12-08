@@ -9,6 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "bootstrap"))
+import ddb  # noqa: E402
 import retry  # noqa: E402
 from ddb import DdbError  # noqa: E402
 
@@ -270,7 +271,8 @@ def test_one_slow_send_cannot_overshoot_the_deadline():
     assert r.now <= 3.0 + retry.DEADLINE_OVERSHOOT_S + 1e-9, "elapsed %.3f against a 3.0 s deadline (stated bound +%.3f)" % (r.now, retry.DEADLINE_OVERSHOOT_S)
     # every attempt carries min(ATTEMPT_TIMEOUT_S, remaining) as its transport timeout
     assert all(t is not None and 0 < t <= retry.ATTEMPT_TIMEOUT_S for t in r.timeouts), r.timeouts
-    assert r.timeouts[0] == 3.0 and abs(r.timeouts[-1] - 0.6) < 1e-9 and r.timeouts == sorted(r.timeouts, reverse=True), r.timeouts
+    # (the transport's own timeout is retried now, so a floor-sized attempt can follow the 0.6 s one)
+    assert r.timeouts[0] == 3.0 and abs(r.timeouts[2] - 0.6) < 1e-9 and r.timeouts == sorted(r.timeouts, reverse=True), r.timeouts
     # the configured attempt timeout caps it when the budget is large
     big = Rig([{}])
     retry.call_with_retry("GetItem", GET, **big.kw(deadline_s=100.0))
@@ -282,6 +284,99 @@ def test_one_slow_send_cannot_overshoot_the_deadline():
     except DdbError:
         pass
     assert r3.slept == [] and r3.now <= 3.0 + 1e-9, (r3.slept, r3.now)
+
+
+@test
+def test_the_per_send_timeout_floor_and_a_spent_budget():
+    """The code does NOT refuse a send when the budget is spent: it sends once more with the floor (DEADLINE_OVERSHOOT_S), the stated overshoot of the bound."""
+    assert retry.DEADLINE_OVERSHOOT_S == 0.05
+    # a send started with almost no budget (0.01 s left) carries exactly the floor, not 0.01
+    r = Rig([{}])
+    retry.call_with_retry("GetItem", GET, **r.kw(deadline_s=0.01))
+    assert r.timeouts == [retry.DEADLINE_OVERSHOOT_S], r.timeouts
+    # a budget already spent (2 s past a 1 s deadline) still sends, once, with exactly the floor: never a zero or negative timeout
+    r2 = Rig([{}])
+    b = retry.Budget(lambda: r2.now, retry.MAX_ATTEMPTS, 1.0)
+    r2.now = 3.0
+    assert retry.call_with_retry("GetItem", GET, budget=b, **r2.kw()) == {}
+    assert r2.timeouts == [retry.DEADLINE_OVERSHOOT_S] and len(r2.sent) == 1, (r2.timeouts, len(r2.sent))
+    # exactly spent (left == 0) is the floor too; a roomy budget is capped by ATTEMPT_TIMEOUT_S, a middling one passes through unchanged
+    for deadline, want in ((0.0, retry.DEADLINE_OVERSHOOT_S), (2.0, 2.0), (50.0, retry.ATTEMPT_TIMEOUT_S)):
+        rr = Rig([{}])
+        retry.call_with_retry("GetItem", GET, **rr.kw(deadline_s=deadline))
+        assert rr.timeouts == [want], (deadline, rr.timeouts)
+    # and a spent budget that then fails retries nothing: one send, then the end of the budget is reported
+    r3 = Rig([err("InternalServerError")] * 3)
+    b3 = retry.Budget(lambda: r3.now, retry.MAX_ATTEMPTS, 1.0)
+    r3.now = 3.0
+    e = raises(retry.BudgetExhausted, lambda: retry.call_with_retry("GetItem", GET, budget=b3, **r3.kw()))
+    assert len(r3.sent) == 1 and r3.slept == [] and e.attempts == 1, (len(r3.sent), r3.slept, e.attempts)
+
+
+def raises(cls, fn):
+    try:
+        fn()
+    except cls as e:
+        return e
+    raise AssertionError("expected %s" % cls.__name__)
+
+
+@test
+def test_the_end_of_the_budget_says_so_and_keeps_the_last_error_as_the_cause():
+    boom = err("ThrottlingException")
+    # attempts run out
+    r = Rig([boom] * 50)
+    e = raises(retry.BudgetExhausted, lambda: retry.call_with_retry("GetItem", GET, **r.kw(deadline_s=1e9)))
+    assert isinstance(e, DdbError) and e.code == "ThrottlingException", "a caller that matched DdbError or the code still works"
+    assert "ran out of budget after %d attempt(s)" % retry.MAX_ATTEMPTS in str(e) and "GetItem" in str(e) and e.attempts == retry.MAX_ATTEMPTS, str(e)
+    assert e.__cause__ is boom and e.last is boom and e.ambiguous is False, "a throttle proves the request was not applied"
+    # the deadline runs out
+    r2 = Rig([err("InternalServerError")] * 50)
+    e2 = raises(retry.BudgetExhausted, lambda: retry.call_with_retry("PutItem", PLAIN_PUT, **r2.kw(max_attempts=50, deadline_s=0.2, idempotent=True)))
+    assert e2.attempts == len(r2.sent) < 50 and "ran out of budget" in str(e2) and e2.code == "InternalServerError" and e2.ambiguous is True, (str(e2), e2.ambiguous)
+    # an error that is never retried is raised as it is, never as a budget end; so is a write that may not be repeated
+    for code in ("ValidationException", "ConditionalCheckFailedException"):
+        e3 = raises(DdbError, lambda: retry.call_with_retry("GetItem", GET, **Rig([err(code)]).kw()))
+        assert type(e3) is DdbError and e3.code == code, type(e3)
+    e4 = raises(DdbError, lambda: retry.call_with_retry("PutItem", PLAIN_PUT, **Rig([err("InternalServerError")]).kw()))
+    assert type(e4) is DdbError, type(e4)
+    # a batch that cannot finish still raises UnprocessedRemaining (its own contract), not a budget end
+    items = [put_req(1)]
+    rb = Rig([{"UnprocessedItems": {"t": items}}] * 50)
+    raises(retry.UnprocessedRemaining, lambda: retry.batch_write_all({"t": items}, **rb.kw()))
+
+
+TRANSPORT_FAULTS = (("socket.timeout", ddb.socket.timeout("timed out")), ("TimeoutError", TimeoutError("timed out")),
+                    ("URLError refused", ddb.urllib.error.URLError(ConnectionRefusedError(111, "refused"))), ("connection reset", ConnectionResetError(104, "reset")))
+
+
+@test
+def test_a_transport_error_is_ambiguous_like_a_500():
+    for label, fault in TRANSPORT_FAULTS:
+        # a read repeats it and succeeds
+        r = Rig([fault, {"Item": {}}])
+        assert retry.call_with_retry("GetItem", GET, **r.kw()) == {"Item": {}} and len(r.sent) == 2, label
+        # a write that may not be repeated raises the first transport error untouched, after ONE send
+        for op, payload in (("PutItem", PLAIN_PUT), ("UpdateItem", ADD_UPDATE), ("PutItem", COND_PUT)):
+            w = Rig([fault, {}])
+            got = raises(type(fault), lambda: retry.call_with_retry(op, payload, **w.kw()))
+            assert got is fault and len(w.sent) == 1 and w.slept == [], (label, op, len(w.sent))
+        # with a token, or declared idempotent, it repeats
+        t = Rig([fault, {}])
+        retry.call_with_retry("TransactWriteItems", {"TransactItems": [], "ClientRequestToken": "tok"}, **t.kw())
+        assert len(t.sent) == 2, label
+        i = Rig([fault, {}])
+        retry.call_with_retry("PutItem", PLAIN_PUT, **i.kw(idempotent=True))
+        assert len(i.sent) == 2, label
+        # forever: the end of the budget, naming the transport error as the cause, ambiguous
+        f = Rig([fault] * 50)
+        e = raises(retry.BudgetExhausted, lambda: retry.call_with_retry("PutItem", PLAIN_PUT, **f.kw(idempotent=True)))
+        assert e.__cause__ is fault and e.ambiguous is True and e.attempts == retry.MAX_ATTEMPTS and e.code == type(fault).__name__ and "ran out of budget" in str(e), label
+    # an unrelated exception is not a transport error: it surfaces untouched, after one send
+    for odd in (ValueError("nope"), KeyError("k"), RuntimeError("x")):
+        o = Rig([odd, {}])
+        got = raises(type(odd), lambda: retry.call_with_retry("GetItem", GET, **o.kw()))
+        assert got is odd and len(o.sent) == 1, type(odd)
 
 
 @test

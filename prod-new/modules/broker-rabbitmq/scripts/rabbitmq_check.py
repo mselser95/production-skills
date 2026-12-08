@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rabbitmq_check.py - the rules of scripts/rabbitmq-check.sh (hermetic: no docker, no network).
+"""rabbitmq_check.py - the rules of scripts/rabbitmq-check.sh (no docker, no network; one rule runs a cut-out function, see below, and is a guard against honest drift, not a sandbox).
 
   python3 -I -B rabbitmq_check.py <module-root> [--manifest]
 
@@ -10,15 +10,19 @@ with comments dropped and quoted strings blanked, and read function bodies and c
 scripts/amqp_probe.py (prefetch, confirms or transactions, manual ack) read its SYNTAX TREE (ast), not its text.
 Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate: they catch honest drift (a drill
 dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
+One rule executes code from the file it checks: the body of `inv()` is cut from rabbitmq-live.sh and run under `bash -c` with a stub `rc`, a reduced PATH
+(a scratch directory holding only the few coreutils the body names), that directory as cwd and a 20 s timeout, to judge what it does on a failed or empty
+read; nothing else is executed. A command the stub does not provide is a finding naming it, never a run; an absolute path or a redirection in the body is NOT confined (a guard against honest drift, not a sandbox).
+The timeout may be shortened by RABBITMQ_CHECK_INV_TIMEOUT_S (selftest only); anything that is not a number in (0, 600] (abc, inf, nan, 0, a negative) falls back to 20 s.
 Alert-test cases are read in both YAML styles: the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`) and the block form.
 """
-import ast, datetime, json, os, re, sys, warnings
+import ast, datetime, json, os, re, shutil, signal, subprocess, sys, tempfile, warnings
 
 root = os.path.abspath(sys.argv[1])
 manifest = "--manifest" in sys.argv[2:]
 rmq = os.path.join(root, "rabbitmq")
 out = []
-badtext = set()   # files slurp() found not to be UTF-8: reported once, and their dependent text rules are skipped
+unusable = set()   # files that are missing, unreadable, not UTF-8 or (the live script) cut off by an unterminated heredoc: ONE finding each, and the rules that read them are skipped
 
 
 def red(rule, why):
@@ -31,24 +35,35 @@ def rd(rel):
         with open(p, newline="") as fh:
             return fh.read()
     except OSError:
-        red("closed-world", "missing file rabbitmq/" + rel)
-        return ""
+        red("closed-world", ("rabbitmq/%s cannot be read" if os.path.exists(p) else "missing file rabbitmq/%s") % rel)
     except ValueError:
         red("closed-world", "rabbitmq/%s is not UTF-8 text" % rel)
-        return ""
+    unusable.add("rabbitmq/" + rel)
+    return ""
+
+
+_slurped = {}
 
 
 def slurp(rel):
-    """Text of <root>/<rel>: None when it cannot be opened, "" (and ONE finding naming the file) when it is not UTF-8; never a traceback."""
+    """Text of <root>/<rel> (read once, reported once): None when it cannot be opened (a missing file is the closed-world rule's finding; an unreadable
+    one gets ONE here), "" (and ONE finding naming the file) when it is not UTF-8; never a traceback. Either way the file joins `unusable`."""
+    if rel in _slurped:
+        return _slurped[rel]
+    path = os.path.join(root, rel)
     try:
-        with open(os.path.join(root, rel)) as fh:
-            return fh.read()
+        with open(path) as fh:
+            _slurped[rel] = fh.read()
     except OSError:
-        return None
+        if os.path.exists(path):
+            red("closed-world", "%s cannot be read" % rel)
+        unusable.add(rel)
+        _slurped[rel] = None
     except ValueError:
         red("closed-world", "%s is not UTF-8 text" % rel)
-        badtext.add(rel)
-        return ""
+        unusable.add(rel)
+        _slurped[rel] = ""
+    return _slurped[rel]
 
 
 def strip_hash(text):
@@ -547,13 +562,13 @@ for blk in alert_blocks:
 
 # ---- docs, wiring ---------------------------------------------------------------------------------
 readme = rd("README.md")
-for h in ("## Settings", "## Client contract", "## What is proven", "## What is NOT proven"):
+for h in () if "rabbitmq/README.md" in unusable else ("## Settings", "## Client contract", "## What is proven", "## What is NOT proven"):
     if h not in readme:
         red("docs", "README lacks the section %r" % h)
-for phrase in ("publisher confirms", "manual ack", "at-least-once", "idempotent", "dead-letter", "delivery-limit", "consumer_timeout", "memory alarm", "enforced", "client-side"):
+for phrase in () if "rabbitmq/README.md" in unusable else ("publisher confirms", "manual ack", "at-least-once", "idempotent", "dead-letter", "delivery-limit", "consumer_timeout", "memory alarm", "enforced", "client-side"):
     if phrase.lower() not in readme.lower():
         red("docs", "README must state %r" % phrase)
-for k in list(conf):
+for k in () if "rabbitmq/README.md" in unusable else list(conf):
     if "`%s`" % k not in readme:
         red("docs", "README Settings table does not explain %s" % k)
 for tok in ("auto_ack=True", "autoAck: true", "autoAck=true", "no_ack=True", "no-ack=true"):
@@ -579,16 +594,10 @@ for f in ("rabbitmq-live.sh", "rabbitmq-verify.sh"):
     sh = strip_hash(sh)
     if re.search(r"(^|\s)--password(\s|=)|guest:guest|RABBITMQ_DEFAULT_PASS", sh):
         red("secrets", "scripts/%s passes a password on the command line or env" % f)
-    if f == "rabbitmq-live.sh":
-        for tok, why in (("docker kill", "the restart drill (SIGKILL of the broker)"), ("plain-refused", "the plaintext-refused drill"), ("bad-auth", "the bad-credentials drill"),
-                         (" acl ", "the least-privilege drill"), (" publish ", "the publisher-confirm drill"), (" poison ", "the poison/DLQ drill"),
-                         (" blocked ", "the memory-alarm drill"), ("required-metrics.txt", "the metrics-contract drill")):
-            if tok not in sh:
-                red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
 probe_src = slurp("scripts/amqp_probe.py")
 probe = strip_hash(probe_src or "")
 for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked", "nack", "prefetch", "crash", "authz", "monitor", "reshape"):
-    if '"%s"' % sc not in probe and "scripts/amqp_probe.py" not in badtext:
+    if '"%s"' % sc not in probe and "scripts/amqp_probe.py" not in unusable:
         red("live-wiring", "amqp_probe.py lacks the scenario %s" % sc)
 
 # ---- the live lane's drills, client pin and probe discipline (text rules: honest drift, not a sandbox) ----
@@ -597,18 +606,19 @@ for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "bl
 HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
-def strip_heredocs(text):
+def strip_heredocs(text, unterminated=None):
     """The text with every heredoc BODY and its terminator line removed (the opener line stays, the line count is kept): `<<EOF`, `<<'EOF'`,
-    `<<"EOF"`, `<<-EOF` (tabs before the terminator allowed). Not a here-string (`<<<`) and not an arithmetic shift (`$(( 1 << X ))`)."""
-    out, delim, tabs = [], None, False
-    for ln in text.split("\n"):
+    `<<"EOF"`, `<<-EOF` (tabs before the terminator allowed). Not a here-string (`<<<`) and not an arithmetic shift (`$(( 1 << X ))`). A heredoc still open at the end of the text has swallowed everything after
+    its opener: it is appended to `unterminated` as (delimiter, opening line) when the caller passes a list."""
+    out, delim, tabs, opened = [], None, False, 0
+    for no, ln in enumerate(text.split("\n"), 1):
         if delim is not None:
             if (ln.lstrip("\t") if tabs else ln) == delim:
                 delim = None
             out.append("")
             continue
         out.append(ln)
-        q, j = "", 0   # the opener is looked for OUTSIDE quotes and comments (an Erlang `{<<"key">>, v}` in a '...' string is not a heredoc)
+        q, j, ar = "", 0, 0   # `ar`: parentheses still open of an arithmetic `((...))` / `$((...))` (a `<<` inside is a shift); the opener is looked for OUTSIDE quotes and comments (an Erlang `{<<"key">>, v}` in a '...' string is not a heredoc)
         while j < len(ln) and delim is None:
             c = ln[j]
             if q:
@@ -622,19 +632,28 @@ def strip_heredocs(text):
                 q = c
             elif c == "#" and (j == 0 or ln[j - 1] in " \t;&|("):
                 break
-            elif c == "<" and "((" not in ln[:j]:
+            elif c == "(":
+                if ar:
+                    ar += 1
+                elif ln.startswith("((", j):
+                    ar, j = 2, j + 1
+            elif c == ")" and ar:
+                ar -= 1
+            elif c == "<" and not ar:
                 m = HEREDOC.match(ln, j)
                 if m:
-                    delim, tabs = m.group(3), m.group(1) == "-"
+                    delim, tabs, opened = m.group(3), m.group(1) == "-", no
                     continue
             j += 1
+    if delim is not None and unterminated is not None:
+        unterminated.append((delim, opened))
     return "\n".join(out)
 
 
-def sh_clean(text):
+def sh_clean(text, unterminated=None):
     """Shell text with comments dropped and the CONTENT of '...' / "..." strings blanked (quotes kept), so an echo'd or quoted copy of a
     drill line can neither satisfy nor trip a rule that reads structure."""
-    text, i = strip_heredocs(text), 0
+    text, i = strip_heredocs(text, unterminated), 0
     out, n = [], len(text)
     while i < n:
         c = text[i]
@@ -648,7 +667,7 @@ def sh_clean(text):
             j = i + 1
             while j < n and text[j] != c:
                 j += 2 if (c == '"' and text[j] == "\\") else 1
-            out.append(c + "_" * max(0, j - i - 1) + c)
+            out.append(c + "".join("\n" if ch == "\n" else "_" for ch in text[i + 1:j]) + c)   # newlines kept: a line number means the same before and after
             i = j + 1
         else:
             out.append(c)
@@ -658,20 +677,31 @@ def sh_clean(text):
 
 live_raw = slurp("scripts/rabbitmq-live.sh") or ""
 live = strip_hash(live_raw)
-lives = sh_clean(live_raw)
-if "RABBITMQ_LIVE_CLIENT_IMAGE" in live:
-    red("pins", "rabbitmq-live.sh takes its client image from the environment: it must be the digest-pinned cli.* of image.lock")
-for key in ("cli.image", "cli.tag", "cli.digest"):
-    if key not in live:
-        red("pins", "rabbitmq-live.sh does not build the client image from %s in image.lock" % key)
-if "@sha256:" not in live:
-    red("pins", "rabbitmq-live.sh no longer refuses a client image that is not pinned by digest")
-for tok, why in (("cl nack ", "the overflow nack drill"), ("cl prefetch ", "the prefetch drill"), ("cl crash ", "the consumer-crash / redelivery / dedup drill"),
-                 ("cl authz ", "the app authorisation drill"), ("cl monitor ", "the monitor authorisation drill"), ("part_mutants()", "the policy live mutants"),
-                 ("part_mutants_drills()", "the drill live mutants"), ("part_mutants_prefetch()", "the prefetch live mutants"), ("part_mutants_consumers()", "the consumer live mutants"), ("part_mutants_authz()", "the authorisation live mutants"),
-                 ("import_definitions", "the restore of the declared definitions after a mutant"), ("expect_red", "the mutant/control bracket")):
-    if tok not in live:
-        red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
+unterm = []
+lives = sh_clean(live_raw, unterm)
+for dl, ln_no in unterm:
+    red("live-wiring", "scripts/rabbitmq-live.sh: unterminated heredoc %s opened at line %d (everything after it is heredoc text)" % (dl, ln_no))
+    unusable.add("scripts/rabbitmq-live.sh")
+live_ok = "scripts/rabbitmq-live.sh" not in unusable   # the rules that read the live script run only on a script that could be read whole
+if live_ok:
+    if "RABBITMQ_LIVE_CLIENT_IMAGE" in live:
+        red("pins", "rabbitmq-live.sh takes its client image from the environment: it must be the digest-pinned cli.* of image.lock")
+    for key in ("cli.image", "cli.tag", "cli.digest"):
+        if key not in live:
+            red("pins", "rabbitmq-live.sh does not build the client image from %s in image.lock" % key)
+    if "@sha256:" not in live:
+        red("pins", "rabbitmq-live.sh no longer refuses a client image that is not pinned by digest")
+    for tok, why in (("cl nack ", "the overflow nack drill"), ("cl prefetch ", "the prefetch drill"), ("cl crash ", "the consumer-crash / redelivery / dedup drill"),
+                     ("cl authz ", "the app authorisation drill"), ("cl monitor ", "the monitor authorisation drill"), ("part_mutants()", "the policy live mutants"),
+                     ("part_mutants_drills()", "the drill live mutants"), ("part_mutants_prefetch()", "the prefetch live mutants"), ("part_mutants_consumers()", "the consumer live mutants"), ("part_mutants_authz()", "the authorisation live mutants"),
+                     ("import_definitions", "the restore of the declared definitions after a mutant"), ("expect_red", "the mutant/control bracket")):
+        if tok not in live:
+            red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
+    for tok, why in (("docker kill", "the restart drill (SIGKILL of the broker)"), ("plain-refused", "the plaintext-refused drill"), ("bad-auth", "the bad-credentials drill"),
+                     (" acl ", "the least-privilege drill"), (" publish ", "the publisher-confirm drill"), (" poison ", "the poison/DLQ drill"),
+                     (" blocked ", "the memory-alarm drill"), ("required-metrics.txt", "the metrics-contract drill")):
+        if tok not in live:
+            red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
 
 
 def fn_body(text, name):
@@ -686,6 +716,90 @@ def fn_body(text, name):
     return text[m.end():i - 1] if depth == 0 else None
 
 
+def fn_source(raw, name):
+    """The RAW source lines of `name() {` / `function name {` / `function name() {` .. its closing brace, or None. Braces are counted on sh_clean text (heredoc
+    bodies, comments and the content of quotes blanked, newlines kept): a `}` or `'{'` in a string, comment or heredoc cannot move the end of the function.
+    The same lines are then cut from the raw text, so the function runs as written."""
+    lines = sh_clean(raw).split("\n")
+    rawl = raw.split("\n")
+    for i, l in enumerate(lines):
+        if re.match(r"\s*(function\s+%s(\s*\(\s*\))?|%s\s*\(\s*\))\s*\{" % (re.escape(name), re.escape(name)), l):
+            depth = 0
+            for j in range(i, len(lines)):
+                depth += lines[j].count("{") - lines[j].count("}")
+                if depth <= 0:
+                    return "\n".join(rawl[i:j + 1])
+            return None
+    return None
+
+
+# inv() is judged by what it DOES, not by how its guards are spelled: run it under bash with a stub `rc` (the list calls) and read its exit status
+INV_RUNS = (  # (what, queue out, queue rc, exchange out, exchange rc, must fail)
+    ("the queue listing", "orders.work", 1, "orders.ex", 0, True),     # a failed read that still printed something
+    ("the exchange listing", "orders.work", 0, "orders.ex", 1, True),
+    ("the non-empty test", "", 0, "orders.ex", 0, True),               # an empty queue list that "succeeded"
+    ("the non-empty test", "orders.work", 0, "", 0, True),
+    ("the good read", "orders.work", 0, "orders.ex", 0, False),
+)
+INV_STUB = "rc() { case $1 in list_queues) printf '%s' \"$QV\"; return \"$QF\";; list_exchanges) printf '%s' \"$EV\"; return \"$EF\";; esac; return 99; }\n"
+INV_TOOLS = ("sort", "uniq", "tr", "head", "tail", "cat", "cut", "wc", "grep", "sed")   # the only programs a body may use besides builtins and the stub; linked only when named
+def _inv_timeout():
+    """The 20 s default is the rule; RABBITMQ_CHECK_INV_TIMEOUT_S exists so the selftest can prove the timeout in a second. Anything but a number in (0, 600] is ignored."""
+    try:
+        v = float(os.environ.get("RABBITMQ_CHECK_INV_TIMEOUT_S", "20"))
+    except ValueError:
+        return 20.0
+    return v if 0 < v <= 600 else 20.0   # inf and nan fail the comparison
+
+
+INV_TIMEOUT_S = _inv_timeout()
+
+
+def inv_behaviour(src):
+    """(results, problem): results = [(what, must_fail, exit status)] of inv() under INV_RUNS; problem = a sentence when it could not be judged (it timed out,
+    ran a program the check does not provide, or bash could not run it). The body runs with NO inherited environment, in a scratch directory that is its cwd
+    and its whole PATH, in its own process group that is killed on timeout; an unknown command is a clean 127 that names itself."""
+    scratch = tempfile.mkdtemp(prefix="rmqcheck-")
+    try:
+        bindir = os.path.join(scratch, "bin")
+        os.mkdir(bindir)
+        for tool in INV_TOOLS:
+            real = shutil.which(tool)
+            if real and re.search(r"(?<![\w./-])%s(?![\w-])" % tool, src):
+                os.symlink(real, os.path.join(bindir, tool))
+        nf = os.path.join(scratch, "not-found")
+        script = "set -o pipefail\ncommand_not_found_handle() { printf '%s\\n' \"$1\" >> '" + nf + "'; return 127; }\n" + INV_STUB + src + "\n"
+        for _, qv, qf, ev, ef, _ in INV_RUNS:
+            script += "QV='%s' QF=%d EV='%s' EF=%d; inv >/dev/null 2>&1; echo $?\n" % (qv, qf, ev, ef)
+        bash = shutil.which("bash") or "/bin/bash"
+        try:
+            proc = subprocess.Popen([bash, "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=scratch,
+                                    env={"PATH": bindir}, start_new_session=True)
+        except OSError:
+            return None, "inv() cannot be run: bash did not start"
+        try:
+            out, _ = proc.communicate(timeout=INV_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)   # the whole group: a background child of the body dies with it
+            except OSError:
+                pass
+            proc.communicate()
+            return None, "inv() timed out after %gs under the check's stub (a body that does not return)" % INV_TIMEOUT_S
+        names = []
+        if os.path.exists(nf):
+            with open(nf) as fh:
+                names = sorted({ln.strip() for ln in fh if ln.strip()})
+        if names:
+            return None, "inv() ran %s: the check only provides the stub `rc` and %s" % (", ".join("`%s`" % x for x in names), "/".join(INV_TOOLS))
+        got = out.split()
+        if len(got) != len(INV_RUNS) or not all(g.isdigit() for g in got):
+            return None, "inv() cannot be run: it is not defined in rabbitmq-live.sh or does not run under bash with a stubbed `rc`"
+        return [(run[0], run[5], int(g)) for run, g in zip(INV_RUNS, got)], None
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def case_arms(text):
     """[(alternatives, body)] of every `case ... in ... esac` block: an arm ends at its `;;`, wherever the newlines fall."""
     arms = []
@@ -697,55 +811,65 @@ def case_arms(text):
     return arms
 
 
-# the drills must be CALLED by part_drills, and each lane must be dispatched (and `all` must run the four live parts)
-pd = fn_body(lives, "part_drills")
-for dn in ("d_nack", "d_poison", "d_prefetch", "d_crash", "d_authz", "d_monitor"):
-    if pd is None or not re.search(r'(?m)^\s*drill\s+"[^"]*"\s+%s\b' % dn, pd):
-        red("live-wiring", "part_drills() does not run the drill %s" % dn)
-for lane, fnname in (("auth", "part_auth"), ("delivery", "part_delivery"), ("alarm", "part_alarm"), ("drills", "part_drills"), ("mutants", "part_mutants"),
-                     ("mutants-drills", "part_mutants_drills"), ("mutants-prefetch", "part_mutants_prefetch"), ("mutants-consumers", "part_mutants_consumers"), ("mutants-authz", "part_mutants_authz")):
-    if not any(lane in alts and re.search(r"\b%s\b" % fnname, body) for alts, body in case_arms(lives)):
-        red("live-wiring", "rabbitmq-live.sh no longer dispatches the part %s to %s" % (lane, fnname))
-allm = [body for alts, body in case_arms(lives) if "all" in alts and "part_" in body]
-for fnname in ("part_auth", "part_delivery", "part_alarm", "part_drills"):
-    if not allm or not re.search(r"\b%s\b" % fnname, allm[0]):
-        red("live-wiring", "the `all` part no longer runs %s" % fnname)
-# each mutant lane must carry its mutants INSIDE its own function
-for fnname, toks in (("part_mutants_drills", ("d_nack", "d_poison")), ("part_mutants_prefetch", ("d_prefetch",)), ("part_mutants_consumers", ("d_crash",)), ("part_mutants_authz", ("d_authz", "d_monitor"))):
-    body = fn_body(lives, fnname)
-    for t in toks:
-        if body is None or not re.search(r'expect_red\s+"[^"]*"\s+%s\b' % t, body):
-            red("live-wiring", "%s() has no live mutant for %s" % (fnname, t))
-eb = fn_body(lives, "expect_red") or ""
-ib = fn_body(lives, "inv") or ""
-for v in ("before", "after"):
-    if not re.search(r"\b%s=\$\(inv\)\s*\|\|" % v, eb):
-        red("live-wiring", "expect_red() does not fail when the %s inventory read fails (two failed reads would compare equal)" % v)
-# each of the three guards on its own: the queue read, the exchange read, the non-empty test (removing any one lets a failed or empty read through)
-for pat, what in ((r"(?m)^\s*q=\$\(.*\blist_queues\b.*\)\s*\|\|\s*return\b", "the queue listing"), (r"(?m)^\s*e=\$\(.*\blist_exchanges\b.*\)\s*\|\|\s*return\b", "the exchange listing"),
-                  (r"(?m)^\s*\[\s*-n\s+\S+\s*\]\s*&&\s*\[\s*-n\s+\S+\s*\]\s*\|\|\s*return\b", "the non-empty test")):
-    if not re.search(pat, ib):
-        red("live-wiring", "inv() must fail when a list read fails or comes back empty: %s no longer ends in `|| return`" % what)
-body = fn_body(lives, "part_mutants")
-for t, n in (("restore_defs", 5), ("restore_queue", 2)):
-    if body is None or len(re.findall(r'expect_red\s+"[^"]*"\s+policy_ok\s+%s\b' % t, body)) < n:
-        red("live-wiring", "part_mutants() has fewer than %d policy mutants restored by %s" % (n, t))
-# the live POLICY assertion must expect exactly what definitions.json declares for the work queue
-for q, d in work:
-    for key in ("delivery-limit", "overflow", "dead-letter-exchange", "dead-letter-strategy"):
-        if key in d and '{<<"%s">>, %s}' % (key, d[key]) not in live:
-            red("live-policy", "rabbitmq-live.sh policy_ok does not expect {<<\"%s\">>, %s} for %s, as definitions.json declares" % (key, d[key], q.get("name")))
+if live_ok:
+    # the drills must be CALLED by part_drills, and each lane must be dispatched (and `all` must run the four live parts)
+    pd = fn_body(lives, "part_drills")
+    for dn in ("d_nack", "d_poison", "d_prefetch", "d_crash", "d_authz", "d_monitor"):
+        if pd is None or not re.search(r'(?m)^\s*drill\s+"[^"]*"\s+%s\b' % dn, pd):
+            red("live-wiring", "part_drills() does not run the drill %s" % dn)
+    for lane, fnname in (("auth", "part_auth"), ("delivery", "part_delivery"), ("alarm", "part_alarm"), ("drills", "part_drills"), ("mutants", "part_mutants"),
+                         ("mutants-drills", "part_mutants_drills"), ("mutants-prefetch", "part_mutants_prefetch"), ("mutants-consumers", "part_mutants_consumers"), ("mutants-authz", "part_mutants_authz")):
+        if not any(lane in alts and re.search(r"\b%s\b" % fnname, body) for alts, body in case_arms(lives)):
+            red("live-wiring", "rabbitmq-live.sh no longer dispatches the part %s to %s" % (lane, fnname))
+    allm = [body for alts, body in case_arms(lives) if "all" in alts and "part_" in body]
+    for fnname in ("part_auth", "part_delivery", "part_alarm", "part_drills"):
+        if not allm or not re.search(r"\b%s\b" % fnname, allm[0]):
+            red("live-wiring", "the `all` part no longer runs %s" % fnname)
+    # each mutant lane must carry its mutants INSIDE its own function
+    for fnname, toks in (("part_mutants_drills", ("d_nack", "d_poison")), ("part_mutants_prefetch", ("d_prefetch",)), ("part_mutants_consumers", ("d_crash",)), ("part_mutants_authz", ("d_authz", "d_monitor"))):
+        body = fn_body(lives, fnname)
+        for t in toks:
+            if body is None or not re.search(r'expect_red\s+"[^"]*"\s+%s\b' % t, body):
+                red("live-wiring", "%s() has no live mutant for %s" % (fnname, t))
+    eb = fn_body(lives, "expect_red") or ""
+    for v in ("before", "after"):
+        if not re.search(r"\b%s=\$\(inv\)\s*\|\|" % v, eb):
+            red("live-wiring", "expect_red() does not fail when the %s inventory read fails (two failed reads would compare equal)" % v)
+    # each guard on its own (the queue read, the exchange read, the non-empty test): inv() is RUN with a stub for the list calls, so any spelling that
+    # fails on a failed read and on an empty read passes, and removing any one guard lets one of the runs through
+    isrc = fn_source(live_raw, "inv")
+    res, problem = inv_behaviour(isrc) if isrc else (None, "inv() cannot be run: it is not defined in rabbitmq-live.sh or does not run under bash with a stubbed `rc`")
+    if res is None:
+        red("live-wiring", problem)
+    else:
+        said = set()   # two runs can share a label (the non-empty test): one finding per message
+        for what, must_fail, st in res:
+            msg = ("inv() must fail when a list read fails or comes back empty: %s is not guarded (inv returned 0)" % what if must_fail and st == 0 else
+                   "inv() must succeed when both lists are read and non-empty (it returned %d)" % st if not must_fail and st != 0 else None)
+            if msg and msg not in said:
+                said.add(msg)
+                red("live-wiring", msg)
+    body = fn_body(lives, "part_mutants")
+    for t, n in (("restore_defs", 5), ("restore_queue", 2)):
+        if body is None or len(re.findall(r'expect_red\s+"[^"]*"\s+policy_ok\s+%s\b' % t, body)) < n:
+            red("live-wiring", "part_mutants() has fewer than %d policy mutants restored by %s" % (n, t))
+    # the live POLICY assertion must expect exactly what definitions.json declares for the work queue
+    for q, d in work:
+        for key in ("delivery-limit", "overflow", "dead-letter-exchange", "dead-letter-strategy"):
+            if key in d and '{<<"%s">>, %s}' % (key, d[key]) not in live:
+                red("live-policy", "rabbitmq-live.sh policy_ok does not expect {<<\"%s\">>, %s} for %s, as definitions.json declares" % (key, d[key], q.get("name")))
+
 # probe discipline, decided on the AST of amqp_probe.py: a function that consumes needs a basic.qos on the channel somewhere in its call path
 # (itself, a caller or a callee in the module); one that publishes needs confirms OR transactions likewise; the consume frame must leave no-ack at 0
 PROBE_PATH = os.path.join(root, "scripts", "amqp_probe.py")
 tree = None
-if probe_src is None:
-    red("live-wiring", "scripts/amqp_probe.py cannot be read")
-elif probe_src:
+if probe_src:   # None / "" : missing, unreadable or not UTF-8: slurp() already reported the one cause
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")   # a SyntaxWarning of the probe is not a finding, and must not leak to stderr unnamed
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")   # a warning of the probe (an invalid escape is an error in a later Python) is a finding with its line, never silence
             tree = ast.parse(probe_src, filename=PROBE_PATH)
+        for w in caught:
+            red("live-wiring", "scripts/amqp_probe.py:%s: %s" % (w.lineno, w.message))
     except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
         red("live-wiring", "scripts/amqp_probe.py does not parse: %s" % e)
 if tree is not None:
