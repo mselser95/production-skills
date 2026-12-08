@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether a component that detects an internal error stops immediately and lets a peer or a restart take over, or tries to continue in a possibly corrupt state
 tools: infra-kubernetes, db-postgres
-related: reliability-and-fault-tolerance-budgeting, crash-only-design, incident-class-triage-and-prevention, fault-injection-in-production, actor-isolation-and-supervision
+related: reliability-and-fault-tolerance-budgeting, crash-only-design, incident-class-triage-and-prevention, fault-injection-in-production, actor-isolation-and-supervision, circuit-breaker-and-bulkhead-isolation
 ---
 ## When
 Preconditions: The component has a supervisor that restarts it or a standby that takes over, its durable state lives in a store with transactions or a log, and you can say what an inconsistent internal state would cost. [own: stopping is only safe with a takeover path]

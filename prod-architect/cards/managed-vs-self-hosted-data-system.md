@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a data store is run by a cloud provider as a managed service or operated by the team on its own machines
 tools: db-postgres, infra-terraform
-related: deployment-substrate-choice, single-node-before-distributed, oltp-vs-analytics-store
+related: deployment-substrate-choice, single-node-before-distributed, oltp-vs-analytics-store, disaster-recovery-and-backup-policy
 ---
 ## When
 Preconditions: You know the team's on-call capacity in people, the monthly bill of the managed option at your data size, and the features of the engine you must have (extensions, version pinning, access to disk). [own: the three inputs decide the comparison]
