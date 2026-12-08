@@ -250,18 +250,22 @@ def test_apply_is_idempotent_and_ttl_is_declared():
 
 
 def check_recorded_operations():
-    """Second line of defence under the static gate. The client RECORDED every operation it sent together with the test that sent it (ddb.SENT,
-    written only by ddb.py; this function only reads it). A declared pattern counts as exercised only if ITS OWN test sent the declared
-    operation on the declared index, so a decoy call in another test cannot stand in; an operation outside ALLOWED_OPS (a Scan, PartiQL) sent by
-    any test fails the run."""
+    """Second line of defence under the static gate, against HONEST drift (not a sandbox). The client recorded every request with the test that sent
+    it and the key / condition expressions it carried (ddb.SENT; this function only reads it). A declared pattern counts as exercised only if ITS OWN
+    test sent the declared operation on the declared index WITH the declared expression (patterns.json is the single source): a Query that lost its
+    begins_with, or a conditional write that lost its condition, leaves the pattern unexercised. An operation outside ALLOWED_OPS fails the run."""
     import json
-    sent = {(t, op, ix or "table") for t, op, _tbl, ix in SENT}
+    sent = {(t, op, ix or "table", ex) for t, op, _tbl, ix, ex in SENT}
     pats = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "access", "patterns.json")))["patterns"]
-    missing = [p["id"] for p in pats if (p["test"], p["operation"], p["index"]) not in sent]
-    scans = sorted({op for _t, op, _tbl, _ix in SENT if op not in ALLOWED_OPS})
-    print("ops-recorder: %d requests, %d (test, operation, index) triples" % (len(SENT), len(sent)))
+
+    def exercised(p):
+        want = " ".join(p["key_condition"].split())
+        return any(t == p["test"] and op == p["operation"] and ix == p["index"] and (op == "GetItem" or want in ex) for t, op, ix, ex in sent)
+    missing = [p["id"] for p in pats if not exercised(p)]
+    scans = sorted({op for _t, op, _tbl, _ix, _ex in SENT if op not in ALLOWED_OPS})
+    print("ops-recorder: %d requests, %d distinct (test, operation, index, expressions)" % (len(SENT), len(sent)))
     if missing or scans:
-        print("FAIL ops-recorder: patterns whose own test never sent the declared operation/index %s, forbidden operations sent %s" % (missing, scans))
+        print("FAIL ops-recorder: patterns whose own test never sent the declared operation/index/expression %s, forbidden operations sent %s" % (missing, scans))
         return 1
     return 0
 

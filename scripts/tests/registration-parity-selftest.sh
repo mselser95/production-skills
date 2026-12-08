@@ -48,7 +48,7 @@ class Tree:
         return open(os.path.join(ROOT, rel)).read()
 
     def exists(self, rel):
-        return os.path.exists(os.path.join(ROOT, rel))
+        return bool(self.overlay and os.path.exists(os.path.join(self.overlay, rel))) or os.path.exists(os.path.join(ROOT, rel))
 
 
 def table(src, name):
@@ -495,6 +495,13 @@ if hit:
     okn += 1; print("ok   mutation discovery stray dir -> RED: %s" % hit[0][:120])
 else:
     badn += 1; print("FAIL mutation discovery stray dir went GREEN")
+# the no-alerts exemption of db-dynamodb is witnessed HERE: an observability directory appearing makes the module-rules loop demand its entry
+ov = os.path.join(TMP, "alerts"); os.makedirs(os.path.join(ov, "prod-new/modules/db-dynamodb/dynamodb/observability"))
+hit = [f for f in run(ov)["fail"] if f.startswith("module-rules-test.loop:") and "db-dynamodb" in f]
+if hit:
+    okn += 1; print("ok   mutation db-dynamodb gains an observability directory -> RED: %s" % hit[0][:120])
+else:
+    badn += 1; print("FAIL mutation db-dynamodb observability directory went GREEN")
 print("%d ok, %d failed" % (okn, badn))
 sys.exit(1 if badn else 0)
 PY

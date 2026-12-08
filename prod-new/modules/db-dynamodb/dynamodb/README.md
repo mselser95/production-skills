@@ -10,6 +10,10 @@ here" say exactly which claim lives where. Production is the managed service; th
 - `make test`        the live run (`../scripts/dynamodb-live.sh`): the pinned emulator in a compose project, apply the table, run the behaviour tests.
 - manual lane: `../scripts/tests/dynamodb-live-mutants.sh` breaks each guarded behaviour in a copy of the tests and requires red.
 
+**What the gate is and is not.** `dynamodb-check.sh` and the behaviour run's recorder guard against honest drift: a pattern silently changed, a Scan slipping into application-path code, a test
+that stops exercising what it declares (each pattern must be sent by its own test with its declared operation, index and key/condition expression). They are NOT a sandbox against an author who
+deliberately evades them: process spawning by routes the check does not list, dynamic attribute or `sys.modules` tricks and conditions that only run time decides are not refused. The header of the script lists what is refused.
+
 **Emulator choice.** The test bed is DynamoDB Local, the official AWS emulator, because it is the closest to the service's API surface. It is referenced
 only by digest and pulled by whoever runs the tests: this repository redistributes nothing from it. Its use is governed by AWS's own terms for DynamoDB Local,
 which the user of a generated repo accepts by pulling the image; check those terms before you pull (they are not restated or paraphrased here). Telemetry is on by

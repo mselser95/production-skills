@@ -192,14 +192,69 @@ mut NO-SCAN "a forged record in a test" $BT 'def main(argv):' 'def _bad():
 def main(argv):'
 mut NO-SCAN "the record cleared by a test" $BT 'def test_item_over_400kb_is_refused():' 'def test_item_over_400kb_is_refused():
     SENT.clear()'
-mut NO-SCAN "the record written by the reader function" $BT '    sent = {(t, op, ix or "table") for t, op, _tbl, ix in SENT}' '    SENT.clear()
-    sent = {(t, op, ix or "table") for t, op, _tbl, ix in SENT}'
+mut NO-SCAN "the record written by the reader function" $BT '    sent = {(t, op, ix or "table", ex) for t, op, _tbl, ix, ex in SENT}' '    SENT.clear()
+    sent = {(t, op, ix or "table", ex) for t, op, _tbl, ix, ex in SENT}'
 mut NO-SCAN "the test name set by a test" $BT 'def test_item_over_400kb_is_refused():' 'def test_item_over_400kb_is_refused():
     begin_test("test_gsi_read_is_eventual_never_read_your_writes")'
 mut NO-SCAN "the recorder touched from another module" dynamodb/bootstrap/apply_tables.py 'from ddb import DdbError, call  # noqa: E402' 'from ddb import DdbError, call  # noqa: E402
 from ddb import SENT'
 mut NO-SCAN "the endpoint reached through http.client in apply" dynamodb/bootstrap/apply_tables.py 'import json' 'import json
 import http.client'
+mut ACCESS "the right Query after assert False" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    assert False
+    call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query after an if-True-return in the same block" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    if True:
+        return
+    call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut NO-SCAN "os.system in a test" $BT 'def main(argv):' 'def _bad():
+    os.system("true")
+
+
+def main(argv):'
+mut NO-SCAN "setattr on the client module in a test" $BT 'def main(argv):' 'def _bad():
+    import ddb as _d
+    setattr(_d, "call", None)
+
+
+def main(argv):'
+mut NO-SCAN "sys.modules in a test" $BT 'def main(argv):' 'def _bad():
+    sys.modules["ddb"] = None
+
+
+def main(argv):'
+mut NO-SCAN "an attribute store on an imported module in a test" $BT 'def main(argv):' 'def _bad():
+    import ddb
+    ddb.call = lambda *a, **k: {}
+
+
+def main(argv):'
+mut NO-SCAN "import pty" $BT 'def main(argv):' 'def _bad():
+    import pty
+
+
+def main(argv):'
+mut NO-SCAN "import multiprocessing" $BT 'def main(argv):' 'def _bad():
+    import multiprocessing
+
+
+def main(argv):'
+mut NO-SCAN "from os import system" $BT 'def main(argv):' 'def _bad():
+    from os import system
+
+
+def main(argv):'
+mut NO-SCAN "__dict__ of a module" $BT 'def main(argv):' 'def _bad():
+    return sys.__dict__
+
+
+def main(argv):'
+mut LIVE "the behaviour command inside a function nobody calls" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'never_called() {
+  run_client scripts/tests/dynamodb-behaviour-test.py
+}'
+mut README "the not-a-sandbox statement dropped" dynamodb/README.md 'NOT a sandbox' 'a sandbox'
 mut ACCESS "the right Query in a helper nothing calls" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
                                   "ScanIndexForward"' 'def main(argv):' 'def _never_called():
     call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
@@ -213,7 +268,7 @@ mut ACCESS "the right Query after a return" $BT "$A2Q" '"KeyConditionExpression"
 gmut ACCESS "a real call written with keyword arguments is read" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'page = call(op="Query", payload={"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,'
 mut ACCESS "TableName not the pinned constant" $BT 'call("PutItem", {"TableName": TABLE, "Item": order_item(cid, "edge"' 'call("PutItem", {"TableName": "other", "Item": order_item(cid, "edge"'
 jmut ACCESS "A1 declares an eventual read while its test reads consistently" $P 'd["patterns"][0]["consistent_read"] = False'
-mut ACCESS "the recorder call is dropped from ddb.call" dynamodb/bootstrap/ddb.py '    SENT.append((_current_test, op, payload.get("TableName"), payload.get("IndexName")))
+mut ACCESS "the recorder call is dropped from ddb.call" dynamodb/bootstrap/ddb.py '    SENT.append((_current_test, op, payload.get("TableName"), payload.get("IndexName"), _expressions(payload, [])))
 ' ''
 mut ACCESS "the recorder check is not run by main" $BT '        bad += check_recorded_operations()' '        bad += 0'
 mut ACCESS "decoy: the call is moved behind a variable" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'req_ = {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' '":prefix": s("ORDER#")}})
@@ -354,13 +409,20 @@ PY
   rc=$?
   if [ "$rc" = "$2" ]; then ok=$((ok+1)); echo "REC  $1 -> $rc"; else failed=$((failed+1)); echo "FAIL recorder $1: want $2 got $rc: $(head -c 200 <<<"$out")"; fi
 }
-ALL='for t, o, i in (("test_conditional_write_prevents_lost_update", "GetItem", None), ("test_pagination_returns_every_item_exactly_once", "Query", None), ("test_gsi_read_is_eventual_never_read_your_writes", "Query", "gsi1_order_id"), ("test_transaction_is_all_or_nothing", "GetItem", None), ("test_replay_with_same_token_is_refused_and_leaves_no_second_order", "TransactWriteItems", None), ("test_conditional_write_prevents_lost_update", "UpdateItem", None)): S.append((t, o, "app_orders", i))'
-rec "every pattern sent by its own test is accepted" 0 "$ALL"
+ALL='R = (("test_conditional_write_prevents_lost_update", "GetItem", None, ()), ("test_pagination_returns_every_item_exactly_once", "Query", None, ("PK = :pk AND begins_with(SK, :prefix)",)), ("test_gsi_read_is_eventual_never_read_your_writes", "Query", "gsi1_order_id", ("GSI1PK = :gpk",)), ("test_transaction_is_all_or_nothing", "GetItem", None, ()), ("test_replay_with_same_token_is_refused_and_leaves_no_second_order", "TransactWriteItems", None, ("attribute_not_exists(PK)", "attribute_not_exists(PK) OR expires_at < :now", "version = :expected")), ("test_conditional_write_prevents_lost_update", "UpdateItem", None, ("version = :expected",)))
+for t, o, i, e in R: S.append((t, o, "app_orders", i, e))'
+rec "every pattern sent by its own test with its expression is accepted" 0 "$ALL"
 rec "a pattern exercised only by a decoy in ANOTHER test is refused" 1 "$ALL
 S[:] = [x for x in S if x[0] != 'test_gsi_read_is_eventual_never_read_your_writes']
-S.append(('test_item_over_400kb_is_refused', 'Query', 'app_orders', 'gsi1_order_id'))"
+S.append(('test_item_over_400kb_is_refused', 'Query', 'app_orders', 'gsi1_order_id', ('GSI1PK = :gpk',)))"
 rec "an operation outside the allowlist is refused" 1 "$ALL
-S.append(('test_item_over_400kb_is_refused', 'Scan', 'app_orders', None))"
+S.append(('test_item_over_400kb_is_refused', 'Scan', 'app_orders', None, ()))"
+rec "a Query that lost its sort-key condition leaves its pattern unexercised" 1 "$ALL
+S[:] = [x for x in S if x[1] != 'Query' or x[3] is not None]
+S.append(('test_pagination_returns_every_item_exactly_once', 'Query', 'app_orders', None, ('PK = :pk',)))"
+rec "a conditional write that lost its condition leaves its pattern unexercised" 1 "$ALL
+S[:] = [x for x in S if x[1] != 'TransactWriteItems']
+S.append(('test_replay_with_same_token_is_refused_and_leaves_no_second_order', 'TransactWriteItems', 'app_orders', None, ()))"
 rec "an empty record is refused" 1 "pass"
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]

@@ -2,19 +2,22 @@
 # dynamodb-check.sh - hermetic static gate for the db-dynamodb module. bash + python3 standard library only: no docker, no network.
 #   dynamodb-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]     (MODULE_DIR holds module.json and dynamodb/)
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`. --only RULE prints only that rule's findings (the selftest uses it).
-# WHAT IT CAN SEE: python is parsed into a syntax tree; JSON is parsed with duplicate keys refused; compose and shell are read with comments stripped.
-# A pattern is tied to a call that is REACHABLE from its test: direct statements of the test, nested functions and module-level helpers it calls
-# by name, lambdas handed to eventually()/expect_error(). Treated as unreachable: a branch behind a CONSTANT condition (a literal, or a comparison /
-# boolean / not of literals, such as `if False`, `if 1 == 2`), statements after return/raise/break/continue in the same block, the else of a try whose
-# body ends in raise, a `while` on a constant false, a function never called, a lambda not handed to those two helpers. NOT decided: a comprehension over
-# an empty iterable, a condition that depends on run time. The operation and key condition are read from that call's actual arguments, positional or
-# keyword. Any use of `call` other than a direct call (alias, import-as, getattr), any operation that is not a string literal, and eval/exec/getattr/
-# __import__ are findings. Outside ddb.py no module may import urllib, http, socket, ssl, subprocess, requests, importlib or ctypes (no way round
-# the client), nor touch SENT / begin_test except the one read-only function check_recorded_operations and main().
-# WHAT IT CANNOT SEE: whatever the points above leave undecided, and whether the emulator or the service accepts a request. The run-time half is the
-# client's own recorder (ddb.SENT, written only by ddb.py, with the TEST that sent each request): the behaviour run fails if an operation outside the
-# allowlist (a Scan) was sent, or if a declared pattern's OWN test never sent its declared operation/index, so a decoy elsewhere cannot stand in.
-# None of this claims anything about the DynamoDB service.
+# THREAT MODEL. This check and the behaviour run's recorder guard against HONEST DRIFT: a pattern silently changed, a Scan slipping into
+# application-path code, a test that stops exercising what it declares. They are NOT a sandbox against an author who deliberately evades them.
+# WHAT IT READS: python as a syntax tree; JSON with duplicate keys refused; compose and shell with comments stripped. A pattern is tied to a call
+# REACHABLE from its test (its own statements, nested functions and module-level helpers it calls by name, lambdas handed to eventually()/expect_error());
+# the operation and key condition are read from that call's actual arguments, positional or keyword. Treated as unreachable: a branch behind a constant
+# condition (literals, or comparisons / not / and / or of literals), statements after return / raise / break / continue / `assert <constant false>` in
+# a block, a block ended by `if <constant true>: return|raise`, the else of a try whose body raises, `while` on a constant false, a function never called,
+# a lambda not handed to those two helpers.
+# REFUSED: a Scan or PartiQL operation, an operation that is not a string literal, any alias of `call`, eval/exec/compile/getattr/setattr/delattr/
+# __import__/globals/locals/vars, __dict__ / __builtins__ / sys.modules, an attribute STORE on an imported module, imports of urllib/http/socket/ssl/
+# subprocess/requests/importlib/ctypes/pty/multiprocessing/builtins/asyncio outside ddb.py, os.system/popen/exec*/spawn*/fork*, any touch of the request
+# recorder (SENT, begin_test) outside the functions that own it, required shell commands that are not at column 0 or sit under a constant `if`/heredoc.
+# NOT DECIDED / NOT REFUSED: a comprehension over an empty iterable, a condition that depends on run time, process spawning by other routes, dynamic
+# attribute or sys.modules tricks, and anything an author who means to evade builds. Run time adds the recorder (ddb.SENT, with the test, operation,
+# index and key/condition expressions of every request): the behaviour run fails if an operation outside the allowlist was sent or a declared pattern's
+# OWN test never sent its declared operation, index and expression. Nothing here claims anything about the DynamoDB service.
 #   HYGIENE       no __pycache__, .pyc, scratch or editor leftover in the tree
 #   FILES         the file set is exactly the expected one (closed world): no stray file, no missing file
 #   REPO-YAML     (assembled repo) repo.yaml registers this unit as database/dynamodb at path dynamodb
@@ -257,10 +260,16 @@ def falsy(t): k, v = const_value(t); return k and not v
 def truthy(t): k, v = const_value(t); return k and v
 def reachable_calls(entry):
     out, seen = [], set()
+    def ends(st):
+        if isinstance(st, (ast.Return, ast.Raise, ast.Continue, ast.Break)): return True
+        if isinstance(st, ast.Assert) and falsy(st.test): return True
+        if isinstance(st, ast.If) and truthy(st.test): return any(ends(x) for x in st.body)
+        if isinstance(st, ast.If) and falsy(st.test): return any(ends(x) for x in st.orelse)
+        return False
     def stmts(body, local):
         for st in body:
             visit(st, local)
-            if isinstance(st, (ast.Return, ast.Raise, ast.Continue, ast.Break)): return
+            if ends(st): return
     def enter(fn, local):
         inner = dict(local); stmts(fn.body, inner)
     def visit(nd, local):
@@ -270,6 +279,7 @@ def reachable_calls(entry):
         if isinstance(nd, ast.If) and falsy(nd.test): stmts(nd.orelse, local); return
         if isinstance(nd, ast.If) and truthy(nd.test): stmts(nd.body, local); return
         if isinstance(nd, ast.While) and falsy(nd.test): return
+        if isinstance(nd, ast.Assert): return
         if isinstance(nd, ast.Try):
             stmts(nd.body, local)
             for h in nd.handlers: stmts(h.body, local)
@@ -419,6 +429,10 @@ for h in pyfiles:
     except SyntaxError as e: fail("NO-SCAN", "%s does not parse: %s" % (h, e)); continue
     cm = comments_of(src)
     pmap = {ch: pn for pn in ast.walk(tree) for ch in ast.iter_child_nodes(pn)}
+    imported = set()
+    for nd in ast.walk(tree):
+        if isinstance(nd, ast.Import): imported |= {(a_.asname or a_.name).split(".")[0] for a_ in nd.names}
+        if isinstance(nd, ast.ImportFrom): imported |= {a_.asname or a_.name for a_ in nd.names}
     for nd in ast.walk(tree):
         bad = None
         if isinstance(nd, ast.Constant) and isinstance(nd.value, str) and re.search(r"(^|[.:_ ])scan$|^scan\b", nd.value.strip(), re.I) and len(nd.value) < 40: bad = "string %r" % nd.value
@@ -430,8 +444,15 @@ for h in pyfiles:
         if isinstance(nd, (ast.Import, ast.ImportFrom)) and h != "dynamodb/bootstrap/ddb.py" and h != "scripts/repo_units.py":
             mods_ = [a_.name for a_ in nd.names] if isinstance(nd, ast.Import) else [nd.module or ""]
             for m_ in mods_:
-                if m_.split(".")[0] in ("urllib", "http", "socket", "ssl", "subprocess", "requests", "importlib", "ctypes", "asyncio", "httpx", "aiohttp"): bad = "import of %s: the only way to reach the endpoint is ddb.call" % m_
-        if isinstance(nd, ast.Name) and nd.id in ("eval", "exec", "getattr", "__import__", "globals", "locals", "vars", "compile"): bad = "dynamic name %s: operation the check cannot read" % nd.id
+                if m_.split(".")[0] in ("urllib", "http", "socket", "ssl", "subprocess", "requests", "importlib", "ctypes", "asyncio", "httpx", "aiohttp", "pty", "multiprocessing", "builtins"): bad = "import of %s: the only way to reach the endpoint is ddb.call" % m_
+        OSBAN = r"(system|popen|exec[a-z]*|spawn[a-z]*|posix_spawn[a-z]*|fork[a-z]*|startfile)"
+        if isinstance(nd, ast.Attribute) and isinstance(nd.value, ast.Name) and nd.value.id == "os" and re.fullmatch(OSBAN, nd.attr): bad = "os.%s: process spawning goes round the client" % nd.attr
+        if isinstance(nd, ast.ImportFrom) and nd.module == "os" and any(re.fullmatch(OSBAN, a_.name) for a_ in nd.names): bad = "from os import a process-spawning function"
+        if isinstance(nd, ast.Attribute) and nd.attr in ("__dict__", "__builtins__", "__globals__"): bad = "%s: dynamic attribute access the check cannot read" % nd.attr
+        if isinstance(nd, ast.Name) and nd.id in ("__builtins__", "__dict__"): bad = "%s: dynamic access the check cannot read" % nd.id
+        if isinstance(nd, ast.Attribute) and nd.attr == "modules" and isinstance(nd.value, ast.Name) and nd.value.id == "sys": bad = "sys.modules: swapping a module round the check"
+        if isinstance(nd, ast.Attribute) and isinstance(nd.ctx, (ast.Store, ast.Del)) and isinstance(nd.value, ast.Name) and nd.value.id in imported: bad = "assignment to an attribute of the imported module %s" % nd.value.id
+        if isinstance(nd, ast.Name) and nd.id in ("eval", "exec", "getattr", "setattr", "delattr", "__import__", "globals", "locals", "vars", "compile"): bad = "dynamic name %s: operation the check cannot read" % nd.id
         if isinstance(nd, ast.Call) and ((isinstance(nd.func, ast.Name) and nd.func.id == "call") or (isinstance(nd.func, ast.Attribute) and nd.func.attr == "call")):
             o_ = callargs(nd)[0]
             if not (isinstance(o_, ast.Constant) and isinstance(o_.value, str)): bad = "operation the check cannot read (not a string literal, or passed with * / **)"
@@ -501,8 +522,8 @@ if os.path.exists(M + "/observability"): fail("ALARMS", "dynamodb/observability 
 live = re.sub(r"\\\n\s*", " ", "\n".join(lines_nocomment(rd(R + "/scripts/dynamodb-live.sh"))))
 if re.search(r"^\s*(if|while|until)\s+(false|:|true\s*&&\s*false|\[+\s*[\"0-9a-z]+\s*(=|==|!=|-eq|-ne)\s*[\"0-9a-z]+\s*\]+)\s*;|^\s*:\s*<<|^\s*\w[^\n]*<<\s*['\"]?(\w+)['\"]?\s*$", live, re.M):
     fail("LIVE", "dynamodb-live.sh wraps commands in a constant condition, a `: <<` or a heredoc: the required commands could be dead code")
-for rx, why in ((r"^\s*run_client\s+dynamodb/bootstrap/apply_tables\.py\b", "a run_client call of apply_tables.py at command position"),
-                (r"^\s*run_client\s+scripts/tests/dynamodb-behaviour-test\.py\s*$", "a run_client call of the behaviour tests at command position"),
+for rx, why in ((r"^run_client\s+dynamodb/bootstrap/apply_tables\.py\b", "a run_client call of apply_tables.py at column 0 (not inside a function or branch)"),
+                (r"^run_client\s+scripts/tests/dynamodb-behaviour-test\.py\s*$", "a run_client call of the behaviour tests at column 0 (not inside a function or branch)"),
                 (r"^\s*timeout 110 docker run\b[^\n]*--cap-drop ALL[^\n]*--pids-limit[^\n]*--cpus|^\s*timeout 110 docker run\b[^\n]*--cpus[^\n]*--pids-limit[^\n]*--cap-drop ALL", "the hardened client `timeout 110 docker run` line"),
                 (r"^\s*timeout 110 docker run\b[^\n]*--read-only", "--read-only on the client docker run"),
                 (r"^\s*cleanup\(\)\s*\{[^\n}]*\bdc down -v\b", "cleanup() running dc down -v"),
@@ -515,7 +536,7 @@ for need in ("dynamodb-check.sh", "dynamodb-selftest.sh", "dynamodb-live.sh"):
 # README
 for need in ("## Access patterns", "## Proven on the emulator", "## True only in the service", "## Not provable here", "## Alarms an operator must create", "## Settings",
              "capacity is not enforced", "accepts any credentials", "400 KB", "hot partition", "eventually consistent", "PAY_PER_REQUEST", "PROVISIONED",
-             "never validated against real IAM", "REAL concurrency", "Caller contract for a replay", "ReturnValuesOnConditionCheckFailure: ALL_OLD", "must therefore outlast", "does NOT send the API's own `ClientRequestToken`", "100 actions", "4 MB", "before a filter expression", "few days", "Emulator choice", "AWS's own terms", "Swap point", "acceptance test", "DynamoDB Local", "not DynamoDB", "Scan", "LastEvaluatedKey"):
+             "never validated against real IAM", "NOT a sandbox", "REAL concurrency", "Caller contract for a replay", "ReturnValuesOnConditionCheckFailure: ALL_OLD", "must therefore outlast", "does NOT send the API's own `ClientRequestToken`", "100 actions", "4 MB", "before a filter expression", "few days", "Emulator choice", "AWS's own terms", "Swap point", "acceptance test", "DynamoDB Local", "not DynamoDB", "Scan", "LastEvaluatedKey"):
     if need not in readme: fail("README", "README.md lacks `%s`" % need)
 am = re.search(r"## Alarms an operator must create\n(.*?)(?=\n## |\Z)", readme, re.S)
 for need in ("ThrottledRequests", "SystemErrors", "ConsumedReadCapacityUnits", "ConsumedWriteCapacityUnits", "ReadThrottleEvents", "WriteThrottleEvents", "GlobalSecondaryIndexName", "dynamodb-pitr-enabled"):

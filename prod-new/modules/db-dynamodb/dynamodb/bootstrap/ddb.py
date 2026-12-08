@@ -13,8 +13,22 @@ import urllib.parse
 import urllib.request
 
 ALLOWED_HOSTS = ("dynamodb", "localhost", "127.0.0.1")
-SENT = []   # (test, operation, TableName, IndexName) of every request this process sent: the behaviour run checks it. Only this file writes it.
+SENT = []   # (test, operation, TableName, IndexName, expressions) of every request this process sent: the behaviour run checks it.
 _current_test = None
+
+
+def _expressions(node, out):
+    """Every KeyConditionExpression / ConditionExpression in a request (also inside TransactItems), whitespace collapsed."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in ("KeyConditionExpression", "ConditionExpression") and isinstance(v, str):
+                out.append(" ".join(v.split()))
+            else:
+                _expressions(v, out)
+    elif isinstance(node, list):
+        for x in node:
+            _expressions(x, out)
+    return tuple(out)
 
 
 def begin_test(name):
@@ -36,7 +50,7 @@ def call(op, payload, endpoint=None):
     host = urllib.parse.urlparse(url).hostname
     if host not in ALLOWED_HOSTS:
         raise SystemExit("refusing endpoint host %r: this client talks to the local emulator only (%s)" % (host, ", ".join(ALLOWED_HOSTS)))
-    SENT.append((_current_test, op, payload.get("TableName"), payload.get("IndexName")))
+    SENT.append((_current_test, op, payload.get("TableName"), payload.get("IndexName"), _expressions(payload, [])))
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/x-amz-json-1.0", "X-Amz-Target": "DynamoDB_20120810." + op, "Authorization": DUMMY_AUTH})
