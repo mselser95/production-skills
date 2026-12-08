@@ -149,7 +149,56 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, stream: "q:jobs", group: g, instance: a}
             exp_annotations:
-              summary: "Group g of q:jobs has work and no consumer"
+              summary: "Group g of q:jobs has work and no live consumer (none registered, or every one idle for over 5m)"
+              runbook_anchor: "streamsgroupnoconsumers"
+
+  # Consumer names are unique per start: dead names stay registered, the COUNT never returns to zero, and the
+  # alert has to look at idle time. All workers died on a quiet queue (lag 0, nothing pending); an entry arrives at 10m.
+  - interval: 1m
+    name: every worker dead on a quiet queue fires when ONE new entry arrives, a live worker or an empty queue does not
+    input_series:
+      - series: 'redis_stream_group_consumers{stream="q:dead",group="g",instance="a"}'
+        values: '3x40'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:dead",group="g",consumer="c-1",instance="a"}'
+        values: '600+60x40'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:dead",group="g",consumer="c-2",instance="a"}'
+        values: '900+60x40'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:dead",group="g",consumer="c-3",instance="a"}'
+        values: '1200+60x40'
+      - series: 'redis_stream_group_lag{stream="q:dead",group="g",instance="a"}'
+        values: '0x10 1x30'
+      - series: 'redis_stream_group_messages_pending{stream="q:dead",group="g",instance="a"}'
+        values: '0x40'
+      # one live worker among dead ones: the group is served
+      - series: 'redis_stream_group_consumers{stream="q:mixed",group="g",instance="a"}'
+        values: '3x40'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:mixed",group="g",consumer="c-1",instance="a"}'
+        values: '3000x40'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:mixed",group="g",consumer="c-2",instance="a"}'
+        values: '2x40'
+      - series: 'redis_stream_group_lag{stream="q:mixed",group="g",instance="a"}'
+        values: '50x40'
+      - series: 'redis_stream_group_messages_pending{stream="q:mixed",group="g",instance="a"}'
+        values: '4x40'
+      # dead workers but nothing to do
+      - series: 'redis_stream_group_consumers{stream="q:empty",group="g",instance="a"}'
+        values: '2x40'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:empty",group="g",consumer="c-1",instance="a"}'
+        values: '5000x40'
+      - series: 'redis_stream_group_lag{stream="q:empty",group="g",instance="a"}'
+        values: '0x40'
+      - series: 'redis_stream_group_messages_pending{stream="q:empty",group="g",instance="a"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: StreamsGroupNoConsumers
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StreamsGroupNoConsumers
+        exp_alerts:
+          - exp_labels: {severity: critical, stream: "q:dead", group: g, instance: a}
+            exp_annotations:
+              summary: "Group g of q:dead has work and no live consumer (none registered, or every one idle for over 5m)"
               runbook_anchor: "streamsgroupnoconsumers"
 
   - interval: 1m
@@ -169,10 +218,12 @@ tests:
               runbook_anchor: "streamsnogroup"
 
   - interval: 1m
-    name: the stream series going absent fires, a present one does not
+    name: a declared stream's series going absent fires, a present one does not, another stream's series does not stand in
     input_series:
       - series: 'redis_stream_length{stream="q:jobs",instance="a"}'
         values: '5x4 _x20'
+      - series: 'redis_stream_length{stream="q:other",instance="a"}'
+        values: '5x24'
     alert_rule_test:
       - eval_time: 3m
         alertname: StreamsStreamAbsent
@@ -182,8 +233,41 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, stream: "q:jobs"}
             exp_annotations:
-              summary: "No series for stream q:jobs (edit this selector to your streams): deleted, never created, or not in --check-single-streams"
+              summary: "No series for stream q:jobs (declared in expected-streams.txt): deleted, never created, or missing from --check-single-streams"
               runbook_anchor: "streamsstreamabsent"
+
+  - interval: 1m
+    name: every sample of a declared stream present is quiet for the whole window
+    input_series:
+      - series: 'redis_stream_length{stream="q:jobs",instance="a"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: StreamsStreamAbsent
+        exp_alerts: []
+
+  - interval: 1m
+    name: lag unknown (the lag series is dropped while the group stays) fires, a group with a lag does not
+    input_series:
+      - series: 'redis_stream_group_last_delivered_id{stream="q:xdel",group="g",instance="a"}'
+        values: '1.79e12x30'
+      - series: 'redis_stream_group_lag{stream="q:xdel",group="g",instance="a"}'
+        values: '4x5 _x25'
+      - series: 'redis_stream_group_last_delivered_id{stream="q:fine",group="g",instance="a"}'
+        values: '1.79e12x30'
+      - series: 'redis_stream_group_lag{stream="q:fine",group="g",instance="a"}'
+        values: '4x30'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: StreamsLagUnknown
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: StreamsLagUnknown
+        exp_alerts:
+          - exp_labels: {severity: warning, stream: "q:xdel", group: g, instance: a}
+            exp_annotations:
+              summary: "Lag of group g of q:xdel is unknown (XDEL in its unread range): the lag-based alerts are blind for it"
+              runbook_anchor: "streamslagunknown"
 
   - interval: 1m
     name: a stream shorter than undelivered plus pending fires, a consistent one does not

@@ -74,6 +74,10 @@ def consumer_name(prefix="c"):
     return "%s-%s-%d-%s" % (prefix, socket.gethostname()[:20], os.getpid(), secrets.token_hex(3))
 
 
+SWEEP_FLOOR_MS = 60000           # the sweep idle bound is never below this, nor below 10 x the claim min-idle
+DEFAULT_SWEEP_IDLE_MS = 3600000   # 1 h: far above min-idle (1 s) and above any worker's poll period
+
+
 def idn(i):  # stream id -> (ms, seq) for ordering
     a, b = i.split("-")
     return (int(a), int(b))
@@ -97,38 +101,42 @@ class Producer:
 
 
 class Consumer:
-    """A group member. poll(): own pending ('0'), then idle entries of others (XAUTOCLAIM), then
-    new ones ('>'). Every delivery goes through handle(): dedup, delivery cap, handler, XACK."""
+    """A group member. poll(): idle entries (XAUTOCLAIM: a crashed consumer's, and this one's own failed
+    ones), then new ones ('>'). Every delivery goes through handle(): dedup, delivery cap, handler, XACK.
+    There is no "own pending" re-read: the name is new per process start, so a restart owns nothing."""
 
     def __init__(self, conn, dlq_conn, stream, group, name, dlq, effects, handler,
-                 max_deliveries=3, min_idle_ms=1000, count=10):
+                 max_deliveries=3, min_idle_ms=1000, count=10, max_claim_pages=10):
         # dlq_conn: a SECOND connection as the `deadletter` user. The consumer role holds no XADD
         # (XADD ... MAXLEN would let it delete unacknowledged entries), so the dead letter goes out on it.
         self.dlq_conn = dlq_conn
         self.c, self.stream, self.group, self.name, self.dlq = conn, stream, group, name, dlq
         self.effects, self.handler = effects, handler
         self.max_deliveries, self.min_idle_ms, self.count = max_deliveries, min_idle_ms, count
+        self.max_claim_pages, self._cursor = max_claim_pages, "0-0"
 
     # --- reads -------------------------------------------------------------------------
     def _entries(self, raw):
         # a trimmed-away entry that is still pending comes back with nil fields: (id, None)
         return [(e[0], pairs(e[1]) if e[1] is not None else None) for e in (raw or [])]
 
-    def read_own_pending(self):
-        r = self.c.cmd("XREADGROUP", "GROUP", self.group, self.name, "COUNT", self.count, "STREAMS", self.stream, "0")
-        return self._entries(r[0][1]) if r else []
-
     def claim_idle(self):
         """Claim up to `count` entries idle >= min_idle_ms. XAUTOCLAIM scans only about count*10 pending
         entries per call and returns a cursor: follow it, or busy entries at the head of the pending list
-        starve the idle ones behind them. r[2] (ids deleted from the stream) is dropped by the server itself."""
-        start = "0-0"
-        while True:
+        starve the idle ones behind them. r[2] (ids deleted from the stream) is dropped by the server itself.
+        At most `max_claim_pages` XAUTOCLAIM calls per invocation: a huge pending list must not hold the loop
+        (new entries wait behind it). A call that spends its pages without a find leaves the cursor, and the
+        next call resumes there; reaching the end of the list or a find restarts from the start."""
+        start = self._cursor
+        for _ in range(self.max_claim_pages):
             r = self.c.cmd("XAUTOCLAIM", self.stream, self.group, self.name, self.min_idle_ms, start, "COUNT", self.count)
             got = self._entries(r[1])
             if got or r[0] == "0-0":
+                self._cursor = "0-0"
                 return got
             start = r[0]
+        self._cursor = start
+        return []
 
     def read_new(self, block_ms=0):
         args = ["XREADGROUP", "GROUP", self.group, self.name, "COUNT", self.count]
@@ -190,15 +198,10 @@ class Consumer:
     def _run(self, batch):
         return [(eid, self.handle(eid, fields)) for eid, fields in batch()]
 
-    def recover(self):
-        """Once at start-up: re-deliver this consumer name's own pending (a previous incarnation
-        crashed before XACK). It counts as a delivery. Not part of poll(): re-reading '0' on every
-        poll would retry a failing entry with no delay."""
-        return self._run(self.read_own_pending)
-
     def poll(self):
         """One round: entries idle >= min_idle_ms (any owner, this consumer included: that idle time
-        IS the retry delay), then new entries."""
+        IS the retry delay; it is also how a crashed worker's entries come back, under the new name of
+        the restarted process), then new entries."""
         return self._run(self.claim_idle) + self._run(self.read_new)
 
 
@@ -208,8 +211,10 @@ class Janitor:
     group state is read BEFORE the pending summary: a delivery that happens in between has an id
     above the last-delivered we read, so the bound can only be too low, never too high."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, claim_min_idle_ms=1000, _unsafe_floor_override_for_tests=False):
         self.c = conn
+        self.claim_min_idle_ms = claim_min_idle_ms   # the consumers' configured min-idle: the sweep bound must dwarf it
+        self._floor_override = _unsafe_floor_override_for_tests
 
     def groups(self, stream):
         return [pairs(g) for g in self.c.cmd("XINFO", "GROUPS", stream)]
@@ -222,7 +227,9 @@ class Janitor:
         for g in gs:
             cand = [g["last-delivered-id"]]
             if int(g["pending"]) > 0:      # then: oldest pending
-                cand.append(self.c.cmd("XPENDING", stream, g["name"])[1])
+                oldest = self.c.cmd("XPENDING", stream, g["name"])[1]
+                if oldest is not None:     # None: every pending entry was acked since the group read; last-delivered bounds it
+                    cand.append(oldest)
             for c in cand:
                 if bound is None or idn(c) < idn(bound):
                     bound = c
@@ -242,3 +249,50 @@ class Janitor:
             if r["name"] == consumer and int(r["pending"]) > 0:
                 raise RespError("consumer %s still holds %s pending entries: claim them first" % (consumer, r["pending"]))
         return self.c.cmd("XGROUP", "DELCONSUMER", stream, group, consumer)
+
+    def sweep_consumers(self, stream, group, idle_ms=DEFAULT_SWEEP_IDLE_MS, _before_call=None):
+        """Remove registered consumers that are gone: ZERO pending entries and idle longer than `idle_ms`.
+        Consumer names are unique per process start, so every restart leaves a record behind; without this sweep
+        the list grows without bound and the group's consumer count never returns to zero.
+
+        The delete is ATOMIC on the server: the function `sweep_consumer` (conf/functions/streamguards.lua) re-reads
+        that consumer's pending count and idle time and deletes only if pending is 0 and idle >= idle_ms, in one step.
+        No delivery can land between the check and the delete, so no pending record is ever discarded (DELCONSUMER
+        discards them for good: an entry below last-delivered is never returned again). The list read here is only a
+        prefilter. A name that holds pending entries is reported as `held` and kept until a live consumer claims them.
+        A worker that does not poll for `idle_ms` may be swept while alive: harmless, its next read re-creates it.
+
+        `idle_ms` has a floor (SWEEP_FLOOR_MS and 10 x the claim min-idle the janitor was built with): a lower value
+        raises ValueError. Tests lower it with the explicitly named constructor override only."""
+        floor = max(SWEEP_FLOOR_MS, 10 * self.claim_min_idle_ms)
+        if idle_ms < floor and not self._floor_override:
+            raise ValueError("sweep idle bound %d ms is below the floor %d ms (max of %d ms and 10 x the claim min-idle %d ms)"
+                             % (idle_ms, floor, SWEEP_FLOOR_MS, self.claim_min_idle_ms))
+        removed, held = [], []
+        for row in self.c.cmd("XINFO", "CONSUMERS", stream, group):
+            r = pairs(row)
+            if int(r["idle"]) <= idle_ms:
+                continue
+            if _before_call is not None:
+                _before_call(r["name"])
+            res = self.c.cmd("FCALL", "sweep_consumer", 1, stream, group, r["name"], idle_ms)
+            if res == "deleted":
+                removed.append(r["name"])
+            elif res == "pending":
+                held.append(r["name"])
+        return {"removed": removed, "held": held}
+
+
+def dead_letters(conn, dlq):
+    """The dead-letter reader (an operator or a tool holding XRANGE on dlq:*). A crash between the dead-letter
+    XADD and the XACK of the original leaves the original pending; it is dead-lettered AGAIN, so one original id
+    can appear twice. The reader dedups by (orig_stream, group, orig_id), first one wins."""
+    seen, out = set(), []
+    for eid, flat in conn.cmd("XRANGE", dlq, "-", "+"):
+        f = pairs(flat)
+        key = (f.get("orig_stream"), f.get("group"), f.get("orig_id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((eid, f))
+    return out

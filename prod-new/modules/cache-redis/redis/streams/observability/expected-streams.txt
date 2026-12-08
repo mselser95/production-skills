@@ -1,0 +1,6 @@
+# expected-streams.txt - the work streams this queue must always show a series for. THE one place a
+# consumer of this module edits the list: StreamsStreamAbsent (alerts/streams.rules.yml) is rendered from it
+# by bootstrap/render-expected-streams.sh --write, and scripts/cache-check.sh (section streams) fails when
+# the rule drifts from this file or when a stream here is missing from the exporter's
+# --check-single-streams list (compose.streams-observability.yml). One name per line, `q:<name>`.
+q:jobs
