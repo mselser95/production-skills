@@ -228,14 +228,14 @@ refuse connect "CONNECT / AS SYSDBA\nCREATE TABLE IF NOT EXISTS r2 (a NUMBER(1))
 refuse bang "!touch /tmp/mk\nCREATE TABLE IF NOT EXISTS r3 (a NUMBER(1));\n" "SQL*Plus commands"
 refuse at "@/bootstrap/grants.sql\n" "SQL*Plus commands"
 refuse blankline "CREATE TABLE IF NOT EXISTS r4 (a NUMBER(1))\n\nHOST touch /tmp/mk\n;\n" "blank inside the statement"
-refuse prefix "CREATE TABLE IF NOT EXISTS r9 (\n#CONNECT / AS SYSDBA\n a NUMBER(1));\n" "starts with '#'"
+refuse prefix "CREATE TABLE IF NOT EXISTS r9 (\n#CONNECT / AS SYSDBA\n n NUMBER(1));\n" "starts with '#'"
 refuse prefixinliteral "INSERT INTO customers (email, name) VALUES ('x@example.test', 'a\n#connect / as sysdba\nb');\n" "starts with '#'"
 refuse prefixincomment "/* a\n#connect / as sysdba\n*/ CREATE TABLE IF NOT EXISTS r10 (a NUMBER(1));\n" "starts with '#'"
-refuse dotline "CREATE TABLE IF NOT EXISTS r11 (\n.\n a NUMBER(1));\n" "starts with '.'"
-refuse slashline "CREATE TABLE IF NOT EXISTS r12 (\n/\n a NUMBER(1));\n" "starts with \`/\`"
-refuse dollarline "CREATE TABLE IF NOT EXISTS r13 (\n\$id\n a NUMBER(1));\n" "starts with '\$'"
-refuse tildeline "CREATE TABLE IF NOT EXISTS r14 (\n~x\n a NUMBER(1));\n" "starts with '~'"
-refuse commandword "CREATE TABLE IF NOT EXISTS r15 (\nCONN / AS SYSDBA\n a NUMBER(1));\n" "SQL*Plus command word CONN"
+refuse dotline "CREATE TABLE IF NOT EXISTS r11 (\n.\n n NUMBER(1));\n" "starts with '.'"
+refuse slashline "CREATE TABLE IF NOT EXISTS r12 (\n/\n n NUMBER(1));\n" "starts with \`/\`"
+refuse dollarline "CREATE TABLE IF NOT EXISTS r13 (\n\$id\n n NUMBER(1));\n" "starts with '\$'"
+refuse tildeline "CREATE TABLE IF NOT EXISTS r14 (\n~x\n n NUMBER(1));\n" "starts with '~'"
+refuse commandword "CREATE TABLE IF NOT EXISTS r15 (\nCONN / AS SYSDBA\n n NUMBER(1));\n" "client command word CONN"
 refuse dashstring "SELECT '--' FROM dual; GRANT SELECT ON customers TO PUBLIC\n;\n" "REFUSE"
 refuse dashinmemory "CREATE TABLE IF NOT EXISTS r5 (c VARCHAR2(5 CHAR) DEFAULT '--') INMEMORY\n;\n" "INMEMORY"
 refuse qquote "CREATE TABLE IF NOT EXISTS r6 (c VARCHAR2(40 CHAR) DEFAULT q'[--;]') INMEMORY;\n" "INMEMORY"
@@ -243,6 +243,77 @@ refuse hintandcomment "CREATE TABLE IF NOT EXISTS r7 (a NUMBER(1)) /* x */ PARTI
 refuse notinfree "CREATE VIEW IF NOT EXISTS r8 AS SELECT DBMS_WORKLOAD_REPLAY.X FROM dual; -- free-only: x\n" "DBMS_WORKLOAD_REPLAY"
 d=$(mdir r_hint); printf '/*+ APPEND */ INSERT INTO customers (email, name) VALUES ('"'"'h@example.test'"'"', '"'"'H'"'"');\n' > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"
 want "a statement that BEGINS with a hint comment is accepted by the reader (a false refusal before)" "rc=0" "$(DCX run --rm -T -v "$d:/migrations:ro" --entrypoint bash migrate -c 'python3 -I -B /bootstrap/oracle_sql.py migration /migrations/0006_x.sql; echo rc=$?' 2>&1)"
+# --- abbreviations and the TERMINATOR differential ---------------------------------------------------------------------------------------------------------
+refuse abbrconne "CREATE TABLE IF NOT EXISTS r16 (\nCONNE / AS SYSDBA\n n NUMBER(1));\n" "client command word CONNE"
+refuse abbrdisc "CREATE TABLE IF NOT EXISTS r17 (\nDISC\n n NUMBER(1));\n" "client command word DISC"
+refuse abbrho "CREATE TABLE IF NOT EXISTS r18 (\nHO touch /tmp/mk\n n NUMBER(1));\n" "client command word HO"
+refuse abbrspo "CREATE TABLE IF NOT EXISTS r19 (\nSPO /tmp/x\n n NUMBER(1));\n" "client command word SPO"
+refuse abbrletter "CREATE TABLE IF NOT EXISTS r20 (\nL\n n NUMBER(1));\n" "client command word L"
+refuse helpmark "CREATE TABLE IF NOT EXISTS r21 (\n? set\n n NUMBER(1));\n" "starts with '?'"
+refuse termcomment "CREATE TABLE IF NOT EXISTS r22 (n NUMBER(1)) -- x;\nCONNE / AS SYSDBA\nCREATE TABLE IF NOT EXISTS r23 (n NUMBER(1));\n" "ends with \`;\` inside a comment"
+refuse termblock "CREATE TABLE IF NOT EXISTS r24 (n NUMBER(1)) /* x;\n*/ ;\n" "ends with \`;\` inside a comment"
+refuse termstring "INSERT INTO customers (email, name) VALUES ('a;\nb', 'c');\n" "ends with \`;\` inside a comment"
+cat >"$W/term.sh" <<'EOS'
+. /bootstrap/lib.sh
+pw=$(read_secret /run/secrets/oracle_migrator_password)
+t() { printf '== %s\n' "$1"; { printf 'whenever sqlerror continue\nset heading off feedback off pagesize 0\nset sqlprefix off\nset define off\nset sqlterminator on\nset sqlblanklines %s\n' "$2"; printf 'connect app_migrator/"%s"@//%s\n' "$pw" "$ORA_SVC"; printf '%b' "$3"; printf "select 'ALIVE' from dual;\n"; } | timeout 12 sqlplus -S -L -R 3 /nolog 2>&1 | sed "s/$pw/<r>/g" | grep -v '^$' | head -5 | cut -c1-120; }
+t "T1 line comment ending in ;" off 'select 1 as a\n-- note;\nfrom dual;\n'
+t "T2 block comment, ; at the end of its first line" off 'select 1 as a /* x;\n*/ from dual;\n'
+t "T3 string literal, ; at the end of its first line" off "select 'a;\nb' as a from dual;\n"
+t "T4 trailing comment holding the ;" off 'select 1 as a from dual -- ;\n'
+t "T5 blank line, blanklines off" off 'select 1 as a\n\nfrom dual;\n'
+t "T6 blank line, blanklines on" on 'select 1 as a\n\nfrom dual;\n'
+t "T7 ; inside a comment but NOT last on the line" off 'select 1 as a /* c; */\nfrom dual;\n'
+t "T8 sqlterminator" off 'show sqlterminator\n'
+EOS
+tt=$(DCX run --rm -T -v "$W/term.sh:/term.sh:ro" --entrypoint bash migrate /term.sh 2>&1)
+want "SQL*Plus ends a statement at a line-end ; inside a -- comment (the rest becomes a NEW line: SP2-0042)" "unknown command \"from dual\"" "$(sed -n '/^== T1/,/^== T2/p' <<<"$tt")"
+want "... inside a /* */ comment (ORA-01742) and the next line is read as a statement start" "ORA-01742" "$(sed -n '/^== T2/,/^== T3/p' <<<"$tt")"
+want "... inside a multi-line string literal (ORA-01756)" "ORA-01756" "$(sed -n '/^== T3/,/^== T4/p' <<<"$tt")"
+want "... for a trailing comment holding the ;" "ALIVE" "$(sed -n '/^== T4/,/^== T5/p' <<<"$tt")"
+want "a blank line ends a statement when SQLBLANKLINES is off (the runner's setting)" "unknown command \"from dual\"" "$(sed -n '/^== T5/,/^== T6/p' <<<"$tt")"
+want "with SQLBLANKLINES on it does not (control: why the reader also refuses blank lines)" "ALIVE" "$(sed -n '/^== T6/,/^== T7/p' <<<"$tt" | grep -v unknown)"
+want "a ; that is NOT last on its line does not end the statement" "ALIVE" "$(sed -n '/^== T7/,/^== T8/p' <<<"$tt")"
+want "SQLTERMINATOR is pinned to ; by the preamble" "sqlterminator \";\" (hex 3b)" "$tt"
+# RED control: the differential with an ABBREVIATED command (CONNE is not in the old whole-word list) in the SERVER container becomes SYS in the CDB root; the reader refuses the same file
+printf 'CREATE TABLE IF NOT EXISTS redterm (a NUMBER(1)) -- x;\nCONNE / AS SYSDBA\nCREATE TABLE IF NOT EXISTS redterm2 (a NUMBER(1));\n' > "$W/term.sql"; docker cp "$W/term.sql" "$ID:/tmp/term.sql" >/dev/null
+cat >"$W/ctlterm.sh" <<'EOS'
+. /bootstrap/lib.sh
+pw=$(read_secret /run/secrets/oracle_migrator_password)
+{ printf 'whenever sqlerror continue\nset heading off feedback off pagesize 0\nset sqlprefix off\nset define off\nset sqlblanklines off\n'; printf 'connect app_migrator/"%s"@//%s\n' "$pw" "$ORA_SVC"; cat /tmp/term.sql; printf "select 'now-user=' || user from dual;\n"; } | sqlplus -S -L -R 3 /nolog 2>&1 | grep -v '^$' | sed "s/$pw/<r>/g" | tail -3
+EOS
+docker cp "$W/ctlterm.sh" "$ID:/tmp/ctlterm.sh" >/dev/null
+want "CONTROL red (server container, runner settings, -R 3): a line-end ; in a comment, then CONNE, runs as SYS" "now-user=SYS" "$(dx bash /tmp/ctlterm.sh)"
+printf 'drop table if exists sys.redterm2 purge;\n' | dx bash -c '. /bootstrap/lib.sh; ora_root' >/dev/null 2>&1; printf 'drop table if exists app_migrator.redterm purge;\n' | sqs >/dev/null
+d=$(mdir r_term); cp "$W/term.sql" "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"; want "the reader (and so the runner) refuses that very file" "ends with \`;\` inside a comment" "$(mig "$d")"
+# the word list is TRUE: every word of SQLPLUS_CLIENT_WORDS is a client command at a statement start, and none is when it sits inside an open statement
+cat >"$W/words.sh" <<'EOS'
+. /bootstrap/lib.sh
+pw=$(read_secret /run/secrets/oracle_migrator_password)
+PRE='set heading off feedback off pagesize 0 linesize 300\nset sqlprefix off\nset blockterminator off\nset define off\nset escape off\nset cmdsep off\nset sqlterminator on\nset sqlblanklines off\n'
+probe() { { printf 'whenever sqlerror continue\n'; printf '%b' "$PRE"; printf 'connect app_migrator/"%s"@//%s\n' "$pw" "$ORA_SVC"; printf '%b' "$1"; printf "select 'ALIVE' from dual;\n"; } | timeout 60 sqlplus -S -L -R 3 /nolog 2>&1; }
+cls() { if grep -q 'SP2-0734\|SP2-0042' <<<"$1"; then echo UNK; elif grep -q 'ORA-00[0-9][0-9][0-9]' <<<"$1"; then echo SQL; else echo CLIENT; fi; }
+words=$(python3 -I -B -c 'import importlib.util;sp=importlib.util.spec_from_file_location("o","/bootstrap/oracle_sql.py");o=importlib.util.module_from_spec(sp);sp.loader.exec_module(o);print(" ".join(sorted(o.SQLPLUS_CLIENT_WORDS)))')
+n=0; skipped=0; notclient=""; notsql=""; timedout=""
+for w in $words; do
+  n=$((n+1))
+  case $w in
+    SQLPLUS) skipped=$((skipped+1)); continue;;      # documented only: it has no standalone effect to observe
+    ARCHIVE) c=$(cls "$(probe "archive log list\n")");;
+    WHENEVER) c=$(cls "$(probe "whenever sqlerror continue\n")");;
+    PASSW|PASSWO|PASSWOR|PASSWORD) if grep -q 'Changing password' <<<"$(probe "$w\n")"; then c=CLIENT; else c=NO; fi;;
+    *) c=$(cls "$(probe "$w x\n")"); [ "$c" = CLIENT ] || c=$(cls "$(probe "$w\n")");;
+  esac
+  [ "$c" = CLIENT ] || notclient="$notclient $w($c)"
+  o=$(probe "create table words_probe (\n$w\n n number(1));\n"); if [ -z "$o" ]; then timedout="$timedout $w"; elif ! { grep -q ALIVE <<<"$o" && grep -q 'ORA-0' <<<"$o"; }; then notsql="$notsql $w"; fi
+done
+printf 'drop table if exists words_probe purge;\n' | ora app_migrator /run/secrets/oracle_migrator_password >/dev/null 2>&1
+echo "words=$n (documented-only, not probed: $skipped) not-a-client-command-at-a-statement-start=[${notclient# }] client-like-inside-a-statement=[${notsql# }] timed-out=[${timedout# }]"
+EOS
+wd=$(DCX run --rm -T -v "$W/words.sh:/words.sh:ro" --entrypoint bash migrate /words.sh 2>&1 | tail -n 1)
+fact "$wd"
+want "every word the reader refuses IS a client command at a statement start (the list was measured, not copied)" "not-a-client-command-at-a-statement-start=[]" "$wd"
+want "and none of them is a client command in the middle of an open statement (SQLPREFIX off): there it is SQL text, and no probe timed out" "client-like-inside-a-statement=[] timed-out=[]" "$wd"
 want "no table of a refused migration exists, no GRANT to PUBLIC happened" "tables=0 grants=0" "$(printf "select 'tables=' || (select count(*) from dba_tables where owner = 'APP_MIGRATOR' and table_name in ('R1','R2','R3','R4','R5','R6','R7','R8','R9','R10','R11','R12','R13','R14','R15')) || ' grants=' || (select count(*) from dba_tab_privs where grantee = 'PUBLIC' and table_name = 'CUSTOMERS') from dual;\n" | sqs)"
 want "no object landed in the CDB root either" "root=0" "$(printf "select 'root=' || count(*) from cdb_objects where con_id = 1 and object_name like 'R%%' and owner = 'SYS' and created > sysdate - 1/24 and object_type = 'TABLE';\n" | dx bash -c '. /bootstrap/lib.sh; ora_root' 2>&1)"
 want "the ledger is untouched by the refusals (5 applied, none started)" "5|0" "$(printf "select (select count(*) from app_meta.schema_migrations where state = 'applied') || '|' || (select count(*) from app_meta.schema_migrations where state = 'started') from dual;\n" | sqs)"

@@ -34,7 +34,15 @@ if [ "$lm" = ARCHIVELOG ]; then
 fi
 for f in 10-roles 20-hardening ledger; do
   echo "init: $f.sql"
-  if ! o=$(printf '@/bootstrap/%s.sql\n' "$f" | ora_sys 2>&1); then printf '%s\n' "$o" | tail -n 12 >&2; echo "REFUSE: $f.sql failed" >&2; exit 1; fi
+  # Right after the instance opens (and, on a fresh image, right after the NOARCHIVELOG switch) Oracle's own jobs lock the dictionary rows these scripts touch: ORA-00060 was seen on 2 of
+  # about 7 fresh starts, in different statements. Every script here is idempotent, so a deadlock re-runs the WHOLE script, bounded to 4 tries 10 s apart; any other error stops.
+  tries=0
+  while :; do
+    tries=$((tries+1))
+    if o=$(printf '@/bootstrap/%s.sql\n' "$f" | ora_sys 2>&1); then break; fi
+    if grep -q 'ORA-00060' <<<"$o" && [ "$tries" -lt 4 ]; then echo "init: $f.sql hit a deadlock (ORA-00060), trying again in 10 s ($tries of 4)"; sleep 10; continue; fi
+    printf '%s\n' "$o" | tail -n 12 >&2; echo "REFUSE: $f.sql failed" >&2; exit 1
+  done
 done
 # the dump directory belongs to this module: one directory object, read/write for the owner account only
 printf "CREATE OR REPLACE DIRECTORY app_dump_dir AS '%s';\nGRANT READ, WRITE ON DIRECTORY app_dump_dir TO app_migrator;\n" "${DUMP_DIR:-/backup}" | ora_sys >/dev/null
