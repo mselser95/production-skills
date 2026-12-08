@@ -290,9 +290,11 @@ def navigation_sink():
     exports = re.findall(r"^export (\w+) ", nav, re.M)
     if not nav or "function" not in exports or any(e not in ("function", "type") for e in exports):
         fail("navigation-sink", "src/navigation.ts must exist and export only functions (and the Navigator type)")
-    for fn in re.findall(r"^export function \w+\(([^)]*)\)", nav, re.M):
-        if not fn.startswith("target: SafeTarget"):
-            fail("navigation-sink", "src/navigation.ts: an exported function whose first parameter is not `target: SafeTarget` (%s)" % fn[:40])
+    if "type NotAny<T> = 0 extends 1 & T ? never : T;" not in nav:
+        fail("navigation-sink", "src/navigation.ts lost NotAny: an `any` (JSON.parse, response.json()) would be assignable to a SafeTarget parameter")
+    for fn in re.findall(r"^export function \w+(.*)$", nav, re.M):
+        if not fn.startswith("<T extends SafeTarget>(target: T & NotAny<T>"):
+            fail("navigation-sink", "src/navigation.ts: an exported function whose signature is not `<T extends SafeTarget>(target: T & NotAny<T>, ...)` (%s)" % fn[:50])
     t = m(APP + "/test/safeTarget.test.ts") or ""
     if t.count("\n  it(") < 12 or "//evil.test" not in t or "%2Fevil" not in t or "JaVaScRiPt" not in t or "?cc=" not in t or "/..//evil" not in t:
         fail("navigation-sink", "test/safeTarget.test.ts must cover //evil, an encoded prefix, a mixed-case scheme, mailto parameters and a path that canonicalises to //")

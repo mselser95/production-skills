@@ -178,6 +178,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
         const bad = (why: string): number => out.push(hit(path, i + 1, why));
         const code = /^\s*(?:import\b|export\s*\{|export\s*\*)/.test(l) ? l.replace(/\b\w+\s+as\s+\w+/g, '') : l; // `import { a as b }` renames, it does not assert
         if (/\btypeof\s+(?:safeTarget|appTarget|linkTarget|navigate|replaceWith|openWindow|pushHistory|replaceHistory)\b/.test(l)) bad('typeof on a validator or a wrapper (ReturnType<typeof safeTarget>, Parameters<typeof navigate>[0]) names the brand indirectly: call the validator inline');
+        if (path !== 'src/navigation.ts' && /(?<![.\w])(?:navigate|replaceWith|openWindow|pushHistory|replaceHistory)\s*</.test(l)) bad('an explicit type argument on a wrapper: let the argument decide the type');
+        if (path !== 'src/navigation.ts' && !/^\s*(?:import|export)\b/.test(l) && /(?<![.\w])(?:navigate|replaceWith|openWindow|pushHistory|replaceHistory)\b(?!\s*[(<:])/.test(l)) bad('a wrapper used as a value (a callback, an alias): call it with a checked target');
         if (!ambient && path !== 'src/navigation.ts' && /\bSafeTarget\b/.test(l)) bad('SafeTarget is named only in src/safeTarget.ts and src/navigation.ts: call safeTarget(...) / appTarget(...) / linkTarget(...) inline');
         if (/\bas\s+(?!const\b)[A-Za-z_{(\[]/.test(code)) bad('a type assertion (x as T) forges or launders a type: narrow with a check (only `as const` is allowed)');
         if (!path.endsWith('.vue') && /(?:[=(,:?]|\breturn)\s*<\s*[A-Za-z_][\w.]*(?:\[\])?\s*>\s*[\w(\[{'"`]/.test(l)) bad('a type assertion (<T>x) forges or launders a type');
@@ -205,8 +207,9 @@ export const RULES: Readonly<Record<string, Rule>> = {
     for (const m of text.matchAll(/^export (function|type|const|let|class|interface|default|enum|async)\b[^\n]*/gm)) {
       const line = m[0];
       if (m[1] === 'type' && /^export type Navigator\b/.test(line)) continue;
-      if (m[1] !== 'function' || !/^export function \w+\(target: SafeTarget\b/.test(line)) out.push(`src/navigation.ts: \`${line.slice(0, 60)}\`: every export is a function taking \`target: SafeTarget\` first (or the Navigator type)`);
+      if (m[1] !== 'function' || !/^export function \w+<T extends SafeTarget>\(target: T & NotAny<T>/.test(line)) out.push(`src/navigation.ts: \`${line.slice(0, 60)}\`: every export is a generic function taking \`target: T & NotAny<T>\` first (or the Navigator type): a plain SafeTarget parameter would accept an any`);
     }
+    if (!text.includes('type NotAny<T> = 0 extends 1 & T ? never : T;')) out.push('src/navigation.ts: the NotAny type is missing: `any` would be assignable to a SafeTarget parameter');
     if (/\b(any|unknown|string)\b\s*[,)]/.test(text.replace(/\/\*[\s\S]*?\*\//g, ''))) out.push('src/navigation.ts: a parameter typed string, any or unknown reaches a sink');
     return out;
   },

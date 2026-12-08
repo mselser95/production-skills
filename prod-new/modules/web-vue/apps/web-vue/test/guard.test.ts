@@ -47,7 +47,7 @@ const FIXTURES: Record<string, { bad: Files; good: Files }> = {
   'blank-target': { bad: { 'src/A.vue': '<template><a href="/x" target="_blank">x</a></template>' }, good: { 'src/A.vue': '<template><a href="/x" target="_blank" rel="noopener noreferrer">x</a></template>' } },
   'url-binding': { bad: { 'src/A.vue': '<template><a :href="user.url">x</a></template>' }, good: { 'src/A.vue': '<template><a :href="appTarget(\'/accounts/{id}\', { id })">x</a><a :href="linkTarget(user.url)">y</a></template>' } },
   'navigation-sink': { bad: { 'src/a.ts': 'window.location = userInput;' }, good: { 'src/navigation.ts': 'window.location.assign(target);', 'src/a.ts': 'const kind = typeof value === "string"; const text = value.replace("a", "b"); reopen(x); isOpen(x);' } },
-  'navigation-wrapper': { bad: { 'src/navigation.ts': 'export function go(u: string): void { location.assign(u); }' }, good: { 'src/navigation.ts': 'export function go(target: SafeTarget): void { location.assign(target); }\nexport type Navigator = Pick<Location, "assign">;' } },
+  'navigation-wrapper': { bad: { 'src/navigation.ts': 'export function go(u: string): void { location.assign(u); }' }, good: { 'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function go<T extends SafeTarget>(target: T & NotAny<T>): void { location.assign(target); }\nexport type Navigator = Pick<Location, "assign">;' } },
   'v-bind-object': { bad: { 'src/screens/A.vue': '<template><a v-bind="attrs">x</a></template>' }, good: { 'src/ui/B.vue': '<template><a v-bind="attrs">x</a></template>' } },
   'dynamic-component': { bad: { 'src/A.vue': '<template><component :is="tag" /></template>' }, good: { 'src/A.vue': '<template><DataView /></template>' } },
   'dataview-slots': {
@@ -73,7 +73,16 @@ describe('the real tree', () => {
 
 /** More bypasses of the same rules, each of which must be refused (found by reading the rules; every one was run). */
 const MORE_BAD: Record<string, Files[]> = {
+  'navigation-wrapper': [
+    { 'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function go(target: SafeTarget): void { location.assign(target); }' },
+    { 'src/navigation.ts': 'export function go<T extends SafeTarget>(target: T & NotAny<T>): void { location.assign(target); }' },
+    { 'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function go<T extends SafeTarget>(target: T): void { location.assign(target); }' },
+  ],
   'navigation-sink': [
+    { 'src/a.ts': 'xs.forEach(navigate);' },
+    { 'src/a.ts': 'const go = openWindow; go(x);' },
+    { 'src/a.ts': 'navigate<any>(x);' },
+    { 'src/a.ts': 'pushHistory<Anything>(x);' },
     { 'src/a.ts': 'type R = ReturnType<typeof linkTarget>; const r = x as R;' },
     { 'src/a.ts': 'type P = Parameters<typeof navigate>[0];' },
     { 'src/a.ts': 'type N = NonNullable<ReturnType<typeof safeTarget>>;' },
@@ -185,7 +194,7 @@ describe('more bypasses are refused', () => {
   }
   it('the wrapper file may hold the sinks; checked bindings and plain code pass; literal in-app, https and mailto links are fine', () => {
     const good: Files = {
-      'src/navigation.ts': 'export function navigate(target: SafeTarget, nav: Navigator = window.location): void { nav.assign(target); }\nexport function openWindow(target: SafeTarget): void { window.open(target, "_blank", "noopener"); }\nexport type Navigator = Pick<Location, "assign">;',
+      'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function navigate<T extends SafeTarget>(target: T & NotAny<T>, nav: Navigator = window.location): void { nav.assign(target); }\nexport function openWindow<T extends SafeTarget>(target: T & NotAny<T>): void { window.open(target, "_blank", "noopener"); }\nexport type Navigator = Pick<Location, "assign">;',
       'src/a.ts': 'const text = value.replace("a", "b"); const opened = isOpen(x); reopen(x); if (a === 1) go();\nconst k = [1, 2] as const;\nconst gen = <T,>(x: T): T => x;',
       'src/b.ts': "import { a as b } from './x.ts';\\nexport { b as c };",
       'src/A.vue': '<template><a href="/accounts" :href="linkTarget(x)">x</a><a href="https://docs.example.test/">d</a><a href="mailto:a@b.test">m</a><a :src="appTarget(\'/a/{id}\', { id: linkTarget(y) })">z</a></template>',

@@ -185,7 +185,9 @@ red navigation-sink "the guard rule is dropped" $A/test/support/rules.ts "  'nav
 red navigation-sink "the binding rule is no longer anchored at the start" $A/test/support/rules.ts 'const CHECKED_BINDING = /^(?:linkTarget|appTarget)' 'const CHECKED_BINDING = /(?:linkTarget|appTarget)'
 red navigation-sink "the brand is removed (a plain string would compile)" $A/src/safeTarget.ts 'export type SafeTarget = string & { readonly [BRAND]: true };' 'export type SafeTarget = string;'
 red navigation-sink "the type proofs are gone" $A/test/safeTarget.types.test.ts 'export function typeProofs' 'export function proofsGone'
-red navigation-sink "a wrapper takes a plain string" $A/src/navigation.ts 'export function navigate(target: SafeTarget,' 'export function navigate(target: string,'
+red navigation-sink "a wrapper takes a plain string" $A/src/navigation.ts 'export function navigate<T extends SafeTarget>(target: T & NotAny<T>,' 'export function navigate(target: string,'
+red navigation-sink "a wrapper takes a plain SafeTarget again (an any would pass)" $A/src/navigation.ts 'export function navigate<T extends SafeTarget>(target: T & NotAny<T>,' 'export function navigate(target: SafeTarget,'
+red navigation-sink "NotAny stops collapsing any" $A/src/navigation.ts 'type NotAny<T> = 0 extends 1 & T ? never : T;' 'type NotAny<T> = T;'
 redfile navigation-sink "the wrapper file is deleted" "rm $A/src/navigation.ts"
 red navigation-sink "canonical paths are no longer re-checked for //" $A/src/safeTarget.ts "canonical.startsWith('//')" "canonical.startsWith('///')"
 red navigation-sink "mailto allows another parameter" $A/src/safeTarget.ts "['subject', 'body']" "['subject', 'body', 'cc']"

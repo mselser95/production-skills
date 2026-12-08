@@ -16,6 +16,10 @@ const real: Files = Object.fromEntries(
 /** The bad fixtures of each rule: a sink name, every forgery of the brand, and the other shapes. Each must produce at least one finding. */
 const BAD: Record<string, Files[]> = {
   'navigation-sink': [
+    { 'src/a.ts': 'xs.forEach(navigate);' },
+    { 'src/a.ts': 'const go = openWindow; go(x);' },
+    { 'src/a.ts': 'navigate<any>(x);' },
+    { 'src/a.ts': 'pushHistory<Anything>(x);' },
     { 'src/a.ts': 'window.location = userInput;' },
     { 'src/a.ts': 'location.href = next;' },
     { 'src/a.ts': 'window.location.assign(next);' },
@@ -67,6 +71,9 @@ const BAD: Record<string, Files[]> = {
     { 'index.html': '<meta http-equiv="refresh" content="0;url=https://evil.test">' },
   ],
   'navigation-wrapper': [
+    { 'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function go(target: SafeTarget): void { location.assign(target); }' },
+    { 'src/navigation.ts': 'export function go<T extends SafeTarget>(target: T & NotAny<T>): void { location.assign(target); }' },
+    { 'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function go<T extends SafeTarget>(target: T): void { location.assign(target); }' },
     { 'src/navigation.ts': 'export function go(u: string): void { location.assign(u); }' },
     { 'src/navigation.ts': 'export const go = (target: SafeTarget): void => undefined;' },
     { 'src/navigation.ts': 'export function go(target: SafeTarget, next: string): void { undefined; }\nexport function two(target: SafeTarget, x: any) {}' },
@@ -80,7 +87,7 @@ const BAD: Record<string, Files[]> = {
 
 const GOOD: Record<string, Files> = {
   'navigation-sink': {
-    'src/navigation.ts': 'export function navigate(target: SafeTarget, nav: Navigator = window.location): void { nav.assign(target); }\nexport function openWindow(target: SafeTarget): void { window.open(target, "_blank", "noopener"); }\nexport type Navigator = Pick<Location, "assign">;',
+    'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function navigate<T extends SafeTarget>(target: T & NotAny<T>, nav: Navigator = window.location): void { nav.assign(target); }\nexport function openWindow<T extends SafeTarget>(target: T & NotAny<T>): void { window.open(target, "_blank", "noopener"); }\nexport type Navigator = Pick<Location, "assign">;',
     'src/a.ts': 'const kind = typeof value === "string"; const text = value.replace("a", "b"); const opened = isOpen(x); reopen(x); if (a === 1) go();\nconst k = [1, 2] as const;',
     'src/b.ts': "import { a as b } from './x.ts';\nexport { b as c };",
     'src/main.tsx': "const host = document.getElementById('root');",
@@ -88,7 +95,7 @@ const GOOD: Record<string, Files> = {
     'src/env.d.ts': 'interface ImportMetaEnv { readonly VITE_API_BASE_URL?: string }',
     'src/A.tsx': 'export const A = () => <a href="/accounts" rel="noopener">x</a>;',
   },
-  'navigation-wrapper': { 'src/navigation.ts': 'export function go(target: SafeTarget): void { location.assign(target); }\nexport type Navigator = Pick<Location, "assign">;' },
+  'navigation-wrapper': { 'src/navigation.ts': 'type NotAny<T> = 0 extends 1 & T ? never : T;\nexport function go<T extends SafeTarget>(target: T & NotAny<T>): void { location.assign(target); }\nexport type Navigator = Pick<Location, "assign">;' },
   'brand-mint': { 'src/safeTarget.ts': 'const brand = (value: string): SafeTarget => value as SafeTarget;\nexport const ok = brand("/");' },
 };
 
