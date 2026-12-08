@@ -699,8 +699,29 @@ for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"',
 
 if 'if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--network none); fi' not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must run the container with --network none whenever GRADLE_OFFLINE=1 or IN_JDK_RO=1 (the network cut is the container's, not a Gradle flag)")
-if 'trap \'[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }\' EXIT' not in _ij or "\nrc=0; \"${cmd[@]}\" || rc=$?\nexit $rc" not in _ij:
+if 'trap \'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }\' EXIT' not in _ij or "\n\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in _ij or 'kill -"$1" "$child"' not in _ij or "trap 'exit 130' INT TERM" not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must remove its throwaway Gradle home on every exit (EXIT trap, and a failing container run must not skip it)")
+# container cleanup, on the real wrapper text: every `docker run` in the gates carries a --cidfile whose path lies under no -v/--mount source (a
+# container could write another container's id there), and the only `docker rm` is `docker rm -f "$id"` of the id read from that file (validated as
+# 64 hex digits first); no other command removes a docker object (by name it could be someone else's)
+for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d, "gates")) if os.path.isdir(os.path.join(d, "gates")) else []) if n.startswith("in-") and n.endswith(".sh")):
+    _gt = "\n".join(l for l in (rd(_grel) or "").splitlines() if not l.lstrip().startswith("#"))
+    _mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', _gt))
+    for _m in re.finditer(r"docker run\b", _gt):
+        _stmt = _gt[_m.start():]
+        _e = re.search(r"\n(?=[^ \t])", _stmt)
+        _stmt = _stmt[:_e.start()] if _e else _stmt
+        _cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', _stmt)
+        if not _cf:
+            fail("gradle-shape", _grel + ": a `docker run` without --cidfile (a timeout or a signal would leave its container running)")
+        for _v in _cf:
+            if _v in _mnt or _v in ("unit", "gh", "ghrun", "home", "work", "src"):
+                fail("gradle-shape", _grel + ": the --cidfile path is under a mounted directory ($" + _v + "): code in a container could write another container's id there")
+    for _m in re.finditer(r"docker\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", _gt):
+        if _m.group(0).split("&&")[0].split(";")[0].strip() != 'docker rm -f "$id" >/dev/null 2>&1':
+            fail("gradle-shape", _grel + ": `" + _m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
+    if re.search(r"docker rm\b", _gt) and not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', _gt):
+        fail("gradle-shape", _grel + ": `docker rm` without the one-line 64-hex validation of the id read from the cidfile")
 
 MAIN_LANG_DENY = {"Runtime", "Process", "ProcessBuilder", "ProcessHandle", "ClassLoader", "SecurityManager", "Compiler", "Module", "ModuleLayer", "StackWalker", "ScopedValue"}
 MAIN_UTIL_DENY = {"ServiceLoader", "Scanner", "Formatter", "Formattable", "ResourceBundle", "PropertyResourceBundle", "ListResourceBundle", "Properties"}
@@ -918,7 +939,7 @@ for rel in ("gates/in-jdk.sh",):
     t = rd(rel) or ""
     # the ONE exemption: the cleanup trap, whose `|| true` guards a chmod so a failing cleanup can never replace the exit code
     # (gradle-shape pins the whole trap text; any other `|| true` in the file is a swallowed failure)
-    if any(re.search(r"\|\|\s*(true\b|:(\s|$))", l.lower()) for l in t.splitlines() if "grep -E" not in l and not l.lstrip().startswith("#") and not l.startswith("trap '[ -z \"$ghrun\" ] || { chmod -R u+w \"$ghrun\" 2>/dev/null || true; ")):
+    if any(re.search(r"\|\|\s*(true\b|:(\s|$))", l.lower()) for l in t.splitlines() if "grep -E" not in l and not l.lstrip().startswith("#") and not l.startswith("trap 'cleanup_cid; [ -z \"$ghrun\" ] || { chmod -R u+w \"$ghrun\" 2>/dev/null || true; ")):
         fail("build-argv", rel + " swallows a failure")
 
 RAN_END.add("build-argv")
@@ -1010,7 +1031,7 @@ PINS = {
     "build.gradle.kts": "2c1c40479cb4588dd647e1894a4bf0162b3344a8c7258104efb90b44942c621c",
     "gates/audit-components.py": "05594dde2757ea10ca7b2e5731279bd009a13a835bdd935a3eca8b1001269f38",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "13a9742d6525d71783376b1d90d5555f81cd9407d4900d8bbcc957f7b839d060",
+    "gates/in-jdk.sh": "74e066fd8481d0310fddfedacd6b483f674886d0a57e1b7d155b4f4392dcbb88",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",
