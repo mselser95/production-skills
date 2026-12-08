@@ -37,5 +37,5 @@ Reverse when the tuned single node, on the largest affordable instance, misses t
 - Sharding is introduced and cross-shard queries dominate. Detect it with the share of queries touching more than one shard.
 ## Alternatives
 - Vertical scaling of one primary, built with db-postgres: wins while the tuned node has headroom.
-- Read replicas of the same engine, built with db-postgres: win when reads exceed writes by a wide margin and a few seconds of staleness is fine.
+- Read replicas of the same engine, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): win when reads exceed writes by a wide margin and a few seconds of staleness is fine.
 - Orchestrated horizontal scale of stateless tiers, built with infra-kubernetes: wins for the compute tier, which carries no durable state.

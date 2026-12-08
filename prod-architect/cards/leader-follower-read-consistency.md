@@ -43,6 +43,6 @@ Pinning to the leader buys freshness and costs leader capacity and a single poin
 - Reads go back in time after a replica switch. Detect with a client-side check that the returned position never decreases within a session.
 - All replicas are ejected and the leader is overloaded. Detect with leader read throughput above its baseline plus replica pool size at zero.
 ## Alternatives
-- Single node with vertical scaling and no replicas, built with db-postgres.
+- Single node with vertical scaling and no replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
 - A cache in front of the database for staleness-tolerant reads, built with cache-redis.
 - Quorum reads across replicas, see leaderless-quorum-stores; none in tree as a module.

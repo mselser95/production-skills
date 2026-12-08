@@ -29,5 +29,5 @@ Read-through concentrates the loader and its coalescing in one layer at the cost
 ## Alternatives
 - cache-redis with in-process single-flight and the stored recompute time: wins for few instances and one owning service.
 - Origin-side coalescing, none in tree: wins when the cache is a CDN you do not run.
-- Read replicas, built with db-postgres: win when the loader is a database read that a replica serves fast enough.
+- Read replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): win when the loader is a database read that a replica serves fast enough.
 - Read-through and refresh-ahead as contracts with test vectors, from cache-patterns: the contract's bound is the number your staleness budget must include, and the vectors run against a reference with a fake store and a scripted clock, so a service's own layer must adapt to them and run them in its CI; the library is not a deployable client.

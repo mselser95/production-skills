@@ -29,5 +29,5 @@ Frequent repair costs disk and network and competes with traffic. Rare repair ri
 - Repair overruns its interval. Detect with time since last successful repair per range against the interval.
 - Foreground latency spikes during repair. Detect with p99 read latency while repair streams are active.
 ## Alternatives
-- Leader-based replication in db-postgres, removing the divergence class at the cost of write availability under partition.
+- Leader-based replication, a PostgreSQL technique (the db-postgres module ships one server and no replication topology), removing the divergence class at the cost of write availability under partition.
 - Merge types without deletion markers per conflict-resolution-multi-writer; none in tree.

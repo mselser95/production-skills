@@ -30,6 +30,6 @@ Refusing keeps one history and costs errors during a cut; answering keeps servic
 - An operation behaves opposite to its written intent. Detect it with fault-injection tests of the cut, comparing refusal rate and conflict rate.
 - Staleness beyond the stated bound. Detect it with replica lag percentiles against the bound.
 ## Alternatives
-- Single-writer leader with synchronous follower in db-postgres.
+- Single-writer leader with synchronous follower, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
 - Quorum replication on a leaderless store; none in tree.
 - Replicated state machine for the few strict operations; none in tree.

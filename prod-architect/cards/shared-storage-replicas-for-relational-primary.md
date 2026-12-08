@@ -25,6 +25,6 @@ You gain fast replica creation and zone-loss survival and give up engine freedom
 - Replica reads that see old rows. Detect it with replica lag against the primary commit, alert above your lag bound.
 - Quorum loss after a zone plus a node failure. Detect it with write errors and storage node health per zone.
 ## Alternatives
-- Streaming replication on db-postgres.
-- Shared-nothing sharded relational store on db-mysql, replicas own their disks.
+- Streaming replication, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
+- Shared-nothing sharded relational store, a MySQL technique (the db-mysql module ships one server and no replication topology), replicas own their disks.
 - Managed shared storage engine; none in tree.

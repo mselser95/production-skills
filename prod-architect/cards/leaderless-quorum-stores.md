@@ -34,6 +34,6 @@ You gain write availability and no failover step, and pay with application-visib
 - Sibling versions grow without bound. Detect with a per-key sibling count histogram.
 - Deleted data comes back after a tombstone is garbage-collected before repair reached every replica. Detect by comparing the age of the last completed repair with the tombstone grace period.
 ## Alternatives
-- Single-leader relational database with synchronous standby, built with db-postgres.
+- Single-leader relational database with synchronous standby, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
 - Document store with replica sets and majority write concern, built with db-mongo.
 - Wide-column store with tunable quorums, built with db-cassandra as a single node for development and CI (the module ships no multi-node topology); it wins when writes must stay available across node loss and the access paths are known in advance, while replication factor, consistency levels and repair stay yours to design.

@@ -32,6 +32,6 @@ Crash-fault replication costs a majority round per command and gives availabilit
 - A slow leader or a lost quorum member stalls commit; one slow follower does not in a majority protocol. Detect with commit latency percentile and quorum membership.
 - Stale reads served by a follower. Detect with a read-after-write probe; fix by a read-index round through the leader or a leader lease.
 ## Alternatives
-- Single primary with replicas, built with db-postgres: wins when asynchronous or quorum-synchronous log shipping meets the recovery objective.
-- Log-based broker, built with broker-kafka: wins when ordered replay for consumers is the need, not a replicated service.
+- Single primary with replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins when asynchronous or quorum-synchronous log shipping meets the recovery objective.
+- Log-based broker, built with broker-kafka: wins when ordered replay for consumers is the need, not a replicated service; its 3-controller, 3-broker layout is documented and statically checked but NOT run locally, and development is one combined node.
 - Consensus library or coordination service: none in tree.
