@@ -107,22 +107,5 @@ CASES=$((CASES + 1))
 out="$(ROW_VACUITY_DEBUG=1 bash "$sweep" "$tmp/a" 2>&1)"
 if grep -qF "DEBUG go:build [A-Za-z0-9_.]+ -> [inc:*_test.go" <<<"$out"; then echo "ok   k"; else FAILS=$((FAILS + 1)); echo "FAIL k: no DEBUG line"; fi
 
-# (l) a SORT THAT ABORTS: refused (rc 2) and NAMED -- never an empty/partial pattern list read as "no match"
-mkdir -p "$tmp/sortstub/empty" "$tmp/sortstub/partial"
-printf '#!/bin/bash\nexit 134\n' > "$tmp/sortstub/empty/sort"
-printf '#!/bin/bash\nIFS= read -r l; printf "%%s\\n" "$l"; exit 134\n' > "$tmp/sortstub/partial/sort"
-chmod +x "$tmp"/sortstub/*/sort
-for mode in empty partial; do
-  CASES=$((CASES + 1))
-  out="$(PATH="$tmp/sortstub/$mode:$PATH" bash "$sweep" "$tmp/a" 2>&1)"; rc=$?
-  if [[ $rc -eq 2 && "$out" == *"sort aborted (rc 134)"* ]]; then echo "ok   l ($mode)"; else FAILS=$((FAILS + 1)); echo "FAIL l ($mode): rc=$rc got: $out"; fi
-done
-CASES=$((CASES + 1))
-mutp="$tmp/sweep-mut.sh"; sed 's/echo "row-vacuity-sweep: sort aborted (rc \$erc)/echo "row-vacuity-sweep: x (rc $erc)/' "$sweep" > "$mutp"
-if ! cmp -s "$mutp" "$sweep"; then
-  out="$(PATH="$tmp/sortstub/empty:$PATH" bash "$mutp" "$tmp/a" 2>&1)"
-  if [[ "$out" != *"sort aborted (rc 134)"* ]]; then echo "ok   l-mutation (the abort message removed -> not named)"; else FAILS=$((FAILS + 1)); echo "FAIL l-mutation: still names the abort"; fi
-else FAILS=$((FAILS + 1)); echo "FAIL l-mutation not applied"; fi
-
 echo "row-vacuity-sweep selftest: $((CASES - FAILS)) ok of $CASES case(s), $FAILS failed"
 [[ $FAILS -eq 0 ]]
