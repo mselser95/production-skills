@@ -6,6 +6,7 @@
 Prints `RED <rule>: <why>` per violation, nothing else. Exit 0 when none, 1 otherwise.
 Every rule reads COMMENT-STRIPPED text, so a phrase in a comment can neither satisfy nor trip it.
 Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate.
+Alert-test cases are read only in the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`); block-style cases are not seen.
 """
 import datetime, json, os, re, sys
 

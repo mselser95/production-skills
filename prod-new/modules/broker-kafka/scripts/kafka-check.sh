@@ -414,7 +414,11 @@ mk_recipe() { # mk_recipe <target>: REPLY = its recipe lines (tab-indented, plus
   REPLY="$out"
 }
 mk_recipe check-fast; cf="$REPLY"
-cfl=""; while IFS= read -r l; do [[ $l =~ ^check-fast:[[:space:]]*([^=#]*)$ ]] && { cfl="${BASH_REMATCH[1]}"; break; }; done <<<"$mk"
+cfl=""   # every `check-fast:` line adds prerequisites (GNU make merges them); a trailing comment is cut; `check-fast::` and a target-specific variable line (`check-fast: VAR = x`) are not prerequisite lines
+while IFS= read -r l; do
+  [[ $l =~ ^check-fast:([^:=]|$) ]] || continue
+  cutc "${l#check-fast:}"; [[ $REPLY == *=* ]] || cfl+=" $REPLY"
+done <<<"$mk"
 for p in ${cfl%%|*}; do [[ $p == check-fast || $p == .PHONY ]] && continue; mk_recipe "$p"; cf+="$REPLY"; done   # one level of prerequisite targets
 for g in 'kafka-check.sh' 'kafka-py.sh check' 'check rules' 'test rules' 'lint' 'format' 'config -q'; do
   [[ $cf == *"$g"* ]] || fail CI-WIRED "Makefile's check-fast recipe never runs '$g'"

@@ -235,6 +235,11 @@ keep Makefile '	$(BUF) lint' '	@echo "a # b"; $(BUF) lint'
 two ok "a gate behind a prerequisite target of check-fast" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates"
 two CI-WIRED "the gates target is not a prerequisite of check-fast" Makefile "$BL" '' Makefile '.PHONY: check-fast' "gates:${NL}${BL}${NL}.PHONY: check-fast"
 mut CI-WIRED Makefile '	$(BUF) lint' '	@echo x # $(BUF) lint'
+# check-fast prerequisites: a second `check-fast:` line, a trailing comment on one and a target-specific variable line stay green; a gates target no line names is red
+two ok "gates behind a second check-fast: line" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: static${NL}check-fast: gates${NL}check-fast:"
+two ok "a prerequisite line with a trailing comment" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates # deps${NL}check-fast:"
+two ok "a target-specific variable line next to the prerequisite line" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates${NL}check-fast: V = x${NL}check-fast:"
+two CI-WIRED "only a target-specific variable line names gates" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates = x${NL}check-fast:"
 ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: shared tree not restored exactly: ${ctl:0:200}"; fail=$((fail + 1)); }
 py="$(python3 -I -B "$here/kafka_selftest.py" "$root" "$t" 2>&1)"; echo "$py" | grep -vE '^kafka_selftest'
 pp="$(grep -c '^RED   ' <<<"$py")"; pass=$((pass + pp)); grep -q '^kafka_selftest.py: .* 0 failed' <<<"$py" || fail=$((fail + 1))
