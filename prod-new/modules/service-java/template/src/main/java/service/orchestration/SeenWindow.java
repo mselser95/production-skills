@@ -37,6 +37,24 @@ final class SeenWindow {
     }
   }
 
+  /**
+   * Recovery only: records the journaled APPLICATION of an id. If the id is already held, its older
+   * position is dropped and it moves to the back, because live a second application can only follow
+   * the eviction of the first, so the last application is the most recent one.
+   */
+  void refresh(String id) {
+    if (members.contains(id)) {
+      order.remove(id);
+      members.remove(id);
+    }
+    add(id);
+  }
+
+  /** The held ids, oldest first. */
+  java.util.List<String> ids() {
+    return java.util.List.copyOf(order);
+  }
+
   int size() {
     return order.size();
   }
