@@ -317,7 +317,7 @@ cat >"$T/b120_cases.py" <<'PYB'
 # that refusal must DISAPPEAR (the mutation is asserted applied; a traceback or a check that did not finish is a harness failure).
 # Part 2 (RUNNER): migrate.py / osclient.py run against an in-memory cluster (a fake Client) or two local HTTP sockets; each case lists what the runner
 # did wrong, [] when it behaved; each has a one-line un-fix under which it must report a problem.
-import concurrent.futures, contextlib, http.server, io, json, os, shutil, ssl, subprocess, sys, tempfile, threading
+import concurrent.futures, contextlib, http.client, http.server, io, json, os, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 
 CL = "opensearch/bootstrap/classify.py"
 MG = "opensearch/bootstrap/migrate.py"
@@ -379,7 +379,7 @@ CHECKS = [
     ("b120_json_bad_utf8", {M8: b'{"description":"\xff","ops":[{"method":"PUT","path":"/app-orders-000001","body":{}}]}'}, "not UTF-8", [(CL, 'text = raw.decode("utf-8")', 'text = raw.decode("utf-8", "replace")')]),
     ("b120_json_bigint", {M8: b'{"description":' + b"9" * 5000 + b',"ops":[{"method":"PUT","path":"/app-orders-000001","body":{}}]}'}, "an integer of 5000 digits", [(CL, "if len(t) > 40:", "if False:"), (CL, "except ValueError as e:", "except KeyError as e:")]),
     ("b120_json_deep", {M8: mig([put("/_component_template/app-orders-settings", {"_meta": DEEP})])}, "nested deeper", [(CL, 'if n > LIMITS["max_depth"]:', "if False:")]),
-    ("b120_json_too_large", {M8: mig([OK_OP], description="x" * (1 << 21))}, "too large", [(CL, 'if len(raw) > LIMITS["max_file_bytes"]:', "if False:")]),
+    ("b120_json_too_large", {M8: mig([OK_OP], description="x" * (1 << 21))}, "too large", [(CL, 'if len(raw) > LIMITS["max_file_bytes"]:', "if False:"), (MG, 'if os.path.getsize(path) > K.LIMITS["max_file_bytes"]:', "if False:")]),
     ("b120_too_many_ops", {M8: mig([OK_OP] * 51)}, "the pinned ceiling is 50", [(MG, 'if len(doc["ops"]) > K.LIMITS["max_ops"]:', "if False:")]),
     ("b120_stray_upper_json", {"opensearch/migrations/0008_x.JSON": mig([OK_OP])}, "stray entry", [(MG, 'files = [n for n in names if n != "README.md"]', "files = [n for n in names if FILE_RE.fullmatch(n)]")]),
     ("b120_stray_dotfile", {"opensearch/migrations/.0008_x.json": mig([OK_OP])}, "stray entry", [(MG, 'files = [n for n in names if n != "README.md"]', "files = [n for n in names if FILE_RE.fullmatch(n)]")]),
@@ -440,7 +440,9 @@ def check_case(check, pristine, work, mf, name, files, msg, fixes, rm_all=False)
             out.append("BAD %s: the check did not finish in 110 s" % label)
             continue
         hit = [l for l in text.splitlines() if l.startswith("FAIL MIGRATION:") and msg in l]
-        finished = "Traceback" not in text and any(l.startswith("FAIL ") for l in text.splitlines())
+        fails = [l for l in text.splitlines() if l.startswith("FAIL ")]
+        broken = [l for l in fails if l.startswith("FAIL MIGRATION: cannot load ") or "does not parse" in l or " lost '" in l]  # a SyntaxError / NameError in the edit is not a kill
+        finished = "Traceback" not in text and bool(fails) and not broken
         if phase == "red":
             out.append(("ok  %s -> MIGRATION: %s" % (label, msg)) if hit else "BAD %s: expected FAIL MIGRATION containing [%s]: %s" % (label, msg, text[:200].replace("\n", " ")))
         elif not finished:
@@ -453,8 +455,10 @@ def check_case(check, pristine, work, mf, name, files, msg, fixes, rm_all=False)
 # ------------------------------------------------------------------ part 2: the runner against an in-memory cluster
 class Fake:
     """An in-memory cluster behind the Client interface: `rules` answers a (method, path-prefix) before the default behaviour."""
-    def __init__(self, rules=None, docs=None, raise_on=None, total=None):
+    def __init__(self, rules=None, docs=None, raise_on=None, total=None, raise_exc=None, steal_on=None):
         self.log, self.docs, self.rules, self.raise_on, self.total = [], dict(docs or {}), rules or {}, raise_on, total
+        self.raise_exc = raise_exc or (lambda: OSError("connection reset"))
+        self.steal_on, self.lock = steal_on, None  # lock = (_seq_no, _primary_term) of the lock document, None when absent
 
     def __call__(self, *a, **k):
         return self
@@ -462,14 +466,25 @@ class Fake:
     def call(self, method, path, body=None, ndjson=None):
         self.log.append((method, path))
         if self.raise_on and (method, path.split("?")[0]) == self.raise_on:
-            raise OSError("connection reset")
+            raise self.raise_exc()
+        if self.steal_on and (method, path.split("?")[0]) == self.steal_on:
+            self.lock = ((self.lock or (0, 1))[0] + 10, 1)  # an operator ran --unlock and ANOTHER runner took the lock
         for (m, pfx), resp in self.rules.items():
             if m == method and path.startswith(pfx):
                 return resp
         if method == "PUT" and path == "/os_migrations":
             return 200, {"acknowledged": True}
         if "/_create/_lock" in path:
-            return 201, {}
+            self.lock = (7, 1)
+            return 201, {"_seq_no": 7, "_primary_term": 1}
+        if method == "DELETE" and "/os_migrations/_doc/_lock" in path:
+            if self.lock is None:
+                return 404, {}
+            q = dict(kv.split("=") for kv in path.partition("?")[2].split("&") if "=" in kv)
+            if "if_seq_no" in q and (int(q["if_seq_no"]), int(q["if_primary_term"])) != self.lock:
+                return 409, {"error": {"type": "version_conflict_engine_exception"}}
+            self.lock = None
+            return 200, {}
         if method == "PUT" and "/os_migrations/_doc/" in path:
             self.docs[path.split("/")[3].split("?")[0]] = body
             return 200, {}
@@ -478,13 +493,16 @@ class Fake:
             return 200, {"hits": {"total": {"value": self.total if self.total is not None else len(hits)}, "hits": hits}}
         if method == "GET":
             return 404, {}
-        return 200, {"acknowledged": True}
+        return 200, {"acknowledged": True, "shards_acknowledged": True}
 
     def writes(self):
         return [l for l in self.log if l[0] in ("PUT", "POST", "DELETE") and "os_migrations" not in l[1]]
 
 
-def drive(M, scratch, files, fake, guarded=False):
+TB = []  # the type of every exception the runner let escape in this process
+
+
+def drive(M, scratch, files, fake, guarded=False, args=()):
     d = tempfile.mkdtemp(dir=scratch)
     os.makedirs(d + "/migrations")
     for n, c in files.items():
@@ -497,7 +515,7 @@ def drive(M, scratch, files, fake, guarded=False):
             open(p, "wb").write(c if isinstance(c, bytes) else json.dumps(c).encode())
     open(d + "/pw", "w").write("x\n")
     M.Client = fake
-    sys.argv = ["migrate", "--url", "https://h", "--ca", "c", "--user", "u", "--password-file", d + "/pw", "--dir", d + "/migrations"]
+    sys.argv = ["migrate", "--url", "https://h", "--ca", "c", "--user", "u", "--password-file", d + "/pw", "--dir", d + "/migrations", *args]
     err = io.StringIO()
     try:
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
@@ -506,6 +524,7 @@ def drive(M, scratch, files, fake, guarded=False):
         rc = e.code
     except BaseException as e:  # a traceback out of the runner is itself the finding
         rc = "TRACEBACK %s" % type(e).__name__
+        TB.append(type(e).__name__)
     return rc, err.getvalue(), fake
 
 
@@ -521,6 +540,7 @@ def expect(label, got, want_rc, want_msg, problems, fake=None, writes=None, stat
 
 OK1 = {"description": "x", "ops": [OK_OP]}
 REINDEX = {"description": "x", "ops": [{"method": "POST", "path": "/_reindex", "body": {"source": {"index": "app-orders-000001"}, "dest": {"index": "app-orders-000002"}}}]}
+REINDEX_DEL = {"description": "x", "destructive": True, "guard": {"index": "app-orders-000001", "max_docs": 5}, "ops": [{"method": "DELETE", "path": "/app-orders-000001"}]}
 SNAP = {"description": "x", "ops": [{"method": "PUT", "path": "/_snapshot/r", "body": {"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots/r"}}}]}
 POL31 = {"description": "x", "ops": [ism([{"name": "a", "actions": [], "transitions": [{"state_name": "d", "conditions": {"min_index_age": "31d"}}]}, {"name": "d", "actions": [{"delete": {}}], "transitions": []}])]}
 TPL = {"description": "x", "ops": [comp({"index.number_of_replicas": 0})]}
@@ -620,6 +640,12 @@ def c_oserror(M, K, s):
     p = []
     got = drive(M, s, {"0001_x.json": SNAP}, Fake(raise_on=("PUT", "/_snapshot/r")), guarded=True)
     expect("a connection reset on a write", got, 1, "outcome is UNKNOWN", p, status="started")
+    import osclient
+    for exc in (osclient.ResponseRefused, osclient.DeadlineExceeded):
+        f = Fake(raise_on=("PUT", "/_snapshot/r"), raise_exc=lambda e=exc: e("x"))
+        expect("a write answered past the cap / deadline: %s" % exc.__name__, drive(M, s, {"0001_x.json": SNAP}, f, guarded=True), 1, "outcome is UNKNOWN", p, status="started")
+        if sum(1 for m, q in f.log if (m, q) == ("PUT", "/_snapshot/r")) != 1:
+            p.append("%s: the write was sent more than once" % exc.__name__)
     return p
 
 
@@ -706,24 +732,305 @@ def c_client_path(M, K, s):
     return p
 
 
+def _mk_client(s, port):
+    import osclient
+    pw = os.path.join(s, "pwc")
+    open(pw, "w").write("secret-not-real\n")
+    orig = ssl.create_default_context
+    ssl.create_default_context = lambda cafile=None, **k: orig()
+    try:
+        c = osclient.Client("https://127.0.0.1:1", "x", "u", pw)
+    finally:
+        ssl.create_default_context = orig
+    c.url = "http://127.0.0.1:%d" % port
+    return c
+
+
+def _serve(script):
+    """A raw local socket server: script(conn) answers each request; hits records every request line it saw."""
+    srv, hits = socket.socket(), []
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+
+    def handle(conn):
+        try:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                ch = conn.recv(4096)
+                if not ch:
+                    return
+                data += ch
+            hits.append(data.split(b"\r\n")[0])
+            script(conn)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def loop():
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=handle, args=(conn,), daemon=True).start()
+    threading.Thread(target=loop, daemon=True).start()
+    return srv, hits
+
+
+def _drip(raw, gap):
+    def script(conn):
+        for b in raw:
+            conn.sendall(bytes([b]))
+            time.sleep(gap)
+    return script
+
+
+def _timed(c, p, label, limit):
+    import osclient
+    t0 = time.monotonic()
+    try:
+        r = c.call("GET", "/x")
+        p.append("%s: returned %r instead of refusing" % (label, r[0]))
+    except osclient.DeadlineExceeded:
+        pass
+    except Exception as e:
+        p.append("%s: raised %s, not the deadline refusal" % (label, type(e).__name__))
+    if time.monotonic() - t0 > limit:
+        p.append("%s: took %.1fs (the deadline is %ss)" % (label, time.monotonic() - t0, c.deadline))
+
+
+def c_client_drip_header(M, K, s):
+    p = []
+    srv, hits = _serve(_drip(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 0.1))
+    try:
+        c = _mk_client(s, srv.getsockname()[1])
+        c.deadline = 1.0
+        _timed(c, p, "a status line dripped one byte per interval", 3.0)
+    finally:
+        srv.close()
+    return p
+
+
+def c_client_drip_body(M, K, s):
+    p = []
+    srv, hits = _serve(lambda conn: (conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"), _drip(b"x" * 40, 0.1)(conn)))
+    try:
+        c = _mk_client(s, srv.getsockname()[1])
+        c.deadline = 1.0
+        _timed(c, p, "a body dripped one byte per interval", 3.0)
+    finally:
+        srv.close()
+    return p
+
+
+def c_client_no_resend(M, K, s):
+    p = []
+    srv, hits = _serve(_drip(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 0.1))
+    try:
+        c = _mk_client(s, srv.getsockname()[1])
+        c.deadline = 1.0
+        try:
+            c.call("PUT", "/x", {})
+        except OSError:
+            pass
+        time.sleep(0.3)
+        if len(hits) != 1:
+            p.append("a write that hit the deadline reached the server %d times (it must be sent once)" % len(hits))
+    finally:
+        srv.close()
+    return p
+
+
+def c_client_oversize(M, K, s):
+    import osclient
+    p = []
+
+    def announced(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n" + b"x" * 5000)
+
+    def streamed(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+        for _ in range(30):
+            conn.sendall(b"y" * 100)
+
+    def small(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+    for label, fn, refused in (("an announced oversized body", announced, True), ("an unannounced oversized stream", streamed, True), ("a small answer", small, False)):
+        srv, hits = _serve(fn)
+        try:
+            c = _mk_client(s, srv.getsockname()[1])
+            c.max_bytes = 1000
+            try:
+                st = c.call("GET", "/x")[0]
+                if refused:
+                    p.append("%s was accepted (HTTP %s)" % (label, st))
+            except osclient.ResponseRefused:
+                if not refused:
+                    p.append("%s was refused" % label)
+            except Exception as e:
+                p.append("%s raised %s, not the size refusal" % (label, type(e).__name__))
+        finally:
+            srv.close()
+    return p
+
+
+def c_lock_ours(M, K, s):
+    p = []
+    f = Fake()
+    drive(M, s, {"0001_x.json": OK1}, f)
+    if not any(m == "DELETE" and "if_seq_no=7&if_primary_term=1" in q for m, q in f.log):
+        p.append("the lock was released without this run's if_seq_no / if_primary_term: %r" % [q for m, q in f.log if m == "DELETE"])
+    return p
+
+
+def c_lock_stolen(M, K, s):
+    p = []
+    f = Fake(steal_on=("PUT", "/_snapshot/r"))
+    got = drive(M, s, {"0001_x.json": SNAP}, f)
+    expect("a lock taken over mid-run", got, 1, "not ours any more", p)
+    if f.lock != (17, 1):
+        p.append("the other runner's lock was deleted (now %r)" % (f.lock,))
+    return p
+
+
+def c_lock_cleanup_keeps_code(M, K, s):
+    p, row = [], first_run_ledger(M, s)
+    gone = {"0001": row, "0002": {"version": "0002", "name": "0002_gone.json", "checksum": "z", "status": "applied"}}
+    f = Fake(docs=gone, raise_on=("DELETE", "/os_migrations/_doc/_lock"))
+    expect("a failed lock release after an exit-4 condition", drive(M, s, {"0001_x.json": OK1}, f), 4, "has no file in the directory", p)
+    if "could not be released" not in drive(M, s, {"0001_x.json": OK1}, Fake(docs=gone, raise_on=("DELETE", "/os_migrations/_doc/_lock")))[1]:
+        p.append("the cleanup failure was not appended to the message")
+    return p
+
+
+def c_incomplete_read(M, K, s):
+    p = []
+    f = Fake(raise_on=("PUT", "/_snapshot/r"), raise_exc=lambda: http.client.IncompleteRead(b"x", 5))
+    expect("a truncated body", drive(M, s, {"0001_x.json": SNAP}, f, guarded=True), 1, "outcome is UNKNOWN", p, status="started")
+    return p
+
+
+def c_malformed_count(M, K, s):
+    p = []
+    g = dict(REINDEX_DEL)
+    for body in ({"count": "7"}, {"count": True}, [], {}):
+        f = Fake({("GET", "/app-orders-000001/_count"): (200, body)})
+        expect("a count answered %r" % (body,), drive(M, s, {"0001_x.json": g}, f, args=("--destructive", "--expect-docs", "10")), 1, "malformed answer", p, writes=0)
+    return p
+
+
+def c_malformed_ledger(M, K, s):
+    p = []
+    for body in ({"hits": {"hits": [], "total": "x"}}, {"hits": {"hits": [1], "total": {"value": 1}}}, {"hits": []}, []):
+        f = Fake({("POST", "/os_migrations/_search"): (200, body)})
+        expect("a ledger page %r" % (body,), drive(M, s, {"0001_x.json": OK1}, f), 1, "malformed answer", p, writes=0)
+    return p
+
+
+def c_malformed_ism_seq(M, K, s):
+    p = []
+    pol = POL31["ops"][0]["body"]["policy"]
+    for body in (dict(policy=pol, _seq_no="1", _primary_term=1), dict(policy=pol, _seq_no=1), dict(policy=pol, _seq_no=True, _primary_term=1)):
+        f = Fake({("GET", "/_plugins/_ism/policies"): (200, body)})
+        expect("an ISM read answered %r" % ({k: v for k, v in body.items() if k != "policy"},), drive(M, s, {"0001_x.json": POL31}, f), 1, "nothing of this op was sent", p, writes=0, status="started")
+    return p
+
+
+def c_malformed_shards(M, K, s):
+    p = []
+    for body in ({"acknowledged": True, "_shards": "x"}, {"acknowledged": True, "_shards": {"failed": "0"}}, {"acknowledged": True, "_shards": {"failed": 1}}):
+        expect("an answer %r" % (body,), drive(M, s, {"0001_x.json": SNAP}, Fake({("PUT", "/_snapshot"): (200, body)})), 1, "failed shards", p, writes=1, status="started")
+    return p
+
+
+def c_ack_strict(M, K, s):
+    p = []
+    for body in ({"acknowledged": "false"}, {"acknowledged": "true"}, {"acknowledged": 1}, {"acknowledged": None}, {}):
+        expect("an answer %r" % (body,), drive(M, s, {"0001_x.json": SNAP}, Fake({("PUT", "/_snapshot"): (200, body)})), 1, "acknowledged is not the JSON boolean true", p, writes=1, status="started")
+    expect("a create without shards_acknowledged", drive(M, s, {"0001_x.json": OK1}, Fake({("PUT", "/app-orders-000001"): (200, {"acknowledged": True})})), 1, "shards_acknowledged", p, writes=1, status="started")
+    return p
+
+
+def c_errors_strict(M, K, s):
+    p = []
+    for body in ({"acknowledged": True, "errors": "false"}, {"acknowledged": True, "errors": True}, {"acknowledged": True, "timed_out": "false"}):
+        expect("an answer %r" % (body,), drive(M, s, {"0001_x.json": SNAP}, Fake({("PUT", "/_snapshot"): (200, body)})), 1, "is not the JSON boolean false", p, writes=1, status="started")
+    return p
+
+
+def c_failures_strict(M, K, s):
+    p = []
+    for body in ({"acknowledged": True, "failures": "none"}, {"acknowledged": True, "failures": True}, {"acknowledged": True, "failures": [1]}, {"acknowledged": True, "failed_indices": [1]}):
+        expect("an answer %r" % (body,), drive(M, s, {"0001_x.json": SNAP}, Fake({("PUT", "/_snapshot"): (200, body)})), 1, "errors / failures / a timeout", p, writes=1, status="started")
+    return p
+
+
+def c_bounded_read(M, K, s):
+    p, opened = [], []
+    d = tempfile.mkdtemp(dir=s)
+    os.makedirs(d + "/migrations")
+    os.makedirs(d + "/schemas")
+    with open(d + "/schemas/big.json", "wb") as fh:
+        fh.truncate(3 << 20)
+    open(d + "/migrations/0001_x.json", "w").write(json.dumps({"description": "x", "ops": [{"method": "PUT", "path": "/app-orders-000001", "body_file": "schemas/big.json"}]}))
+    real = open
+    M.open = lambda path, *a, **k: (opened.append(str(path)) if str(path).endswith("big.json") else None, real(path, *a, **k))[1]
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            M.load(d, d + "/migrations/0001_x.json")
+        p.append("an oversized body_file was loaded")
+    except SystemExit as e:
+        if e.code != 2 or "too large" not in err.getvalue():
+            p.append("exit %r / %r instead of a size refusal" % (e.code, err.getvalue()[-80:]))
+    finally:
+        del M.open
+    if opened:
+        p.append("the oversized body_file was opened (read whole) before its size was checked")
+    return p
+
+
 RUNNER = {n[2:]: f for n, f in list(globals().items()) if n.startswith("c_") and callable(f)}
-RMUT = [  # case, file, old, new
-    ("empty_dir", MG, "if not files:", "if False:"),
-    ("dir_entry", MG, "if os.path.islink(p) or not os.path.isfile(p):", "if False:"),
-    ("stray", MG, 'files = [n for n in names if n != "README.md"]', "files = [n for n in names if FILE_RE.fullmatch(n)]"),
-    ("body_file", MG, 'if "body" in op or not isinstance(op["body_file"], str):', 'if not isinstance(op["body_file"], str):'),
-    ("ledger_deleted", MG, "for ver, row in sorted(led.items()):", "for ver, row in []:"),
-    ("ledger_name", MG, 'or row.get("name") != planned[ver]', "or False"),
-    ("ledger_status", MG, 'row.get("status") not in ("started", "applied")', "False"),
-    ("ledger_partial", MG, 'if r["hits"]["total"]["value"] > len(led):', "if False:"),
-    ("ack_false", MG, 'if r.get("acknowledged") is False or r.get("shards_acknowledged") is False:', "if False:"),
-    ("reindex_failures", MG, 'if r.get("errors") is True or r.get("timed_out") is True or r.get("failures"):', "if False:"),
-    ("non_json_200", MG, 'return "the answer is not a JSON object"', "return None"),
-    ("unreadable", MG, "if s not in (200, 404):", "if False:"),
-    ("oserror", MG, "except OSError as e:  # URLError", "except KeyError as e:  # URLError"),
-    ("redirect", OC, "build_opener(_NoRedirect, ", "build_opener("),
-    ("client_url", OC, 'raise SystemExit("osclient: the url must be https://host[:port] with no userinfo, path or query")', "pass"),
-    ("client_path", OC, 'raise ValueError("osclient: refusing method', 'print("osclient: refusing method'),
+RMUT = [  # (case, [(file, old, new), ...], the ONE exception type a traceback out of the mutated runner may be, or None when none may escape)
+    ('empty_dir', [(MG, 'if not files:', 'if False:')], None),
+    ('dir_entry', [(MG, 'if os.path.islink(p) or not os.path.isfile(p):', 'if False:')], None),
+    ('stray', [(MG, 'files = [n for n in names if n != "README.md"]', 'files = [n for n in names if FILE_RE.fullmatch(n)]')], None),
+    ('body_file', [(MG, 'if "body" in op or not isinstance(op["body_file"], str):', 'if not isinstance(op["body_file"], str):')], None),
+    ('ledger_deleted', [(MG, 'for ver, row in sorted(led.items()):', 'for ver, row in []:')], None),
+    ('ledger_name', [(MG, 'or row.get("name") != planned[ver]', 'or False')], None),
+    ('ledger_status', [(MG, 'row.get("status") not in ("started", "applied")', 'False')], None),
+    ('ledger_partial', [(MG, 'if total > len(led):', 'if False:')], None),
+    ('ack_false', [(MG, 'if kind in ACK_KINDS and r.get("acknowledged") is not True or "acknowledged" in r and r["acknowledged"] is not True:', 'if False:')], None),
+    ('ack_false', [(MG, 'if kind == "create_index" and r.get("shards_acknowledged") is not True or "shards_acknowledged" in r and r["shards_acknowledged"] is not True:', 'if False:')], None),
+    ('reindex_failures', [(MG, 'if kind == "reindex" and (r.get("failures") != [] or r.get("timed_out") is not False):', 'if False:'), (MG, 'if "failures" in r and r["failures"] != [] and r["failures"] is not False:', 'if False:')], None),
+    ('non_json_200', [(MG, 'return "the answer is not a JSON object"', 'return None')], None),
+    ('unreadable', [(MG, 'if s not in (200, 404):', 'if False:')], None),
+    ('oserror', [(MG, 'except (OSError, http.client.HTTPException) as e:  # URLError, a timeout', 'except KeyError as e:  # URLError, a timeout')], 'OSError,ResponseRefused,DeadlineExceeded'),
+
+    ('redirect', [(OC, 'build_opener(_NoRedirect, ', 'build_opener(')], None),
+    ('client_url', [(OC, 'raise SystemExit("osclient: the url must be https://host[:port] with no userinfo, path or query")', 'pass')], None),
+    ('client_path', [(OC, 'raise ValueError("osclient: refusing method', 'print("osclient: refusing method')], None),
+    ("incomplete_read", [(MG, "except (OSError, http.client.HTTPException) as e:  # URLError", "except OSError as e:  # URLError")], "IncompleteRead"),
+    ("malformed_count", [(MG, 'n = shape(r2, ("count", int))', "n = 0")], None),
+    ("malformed_ledger", [(MG, 'hits, total = shape(r, ("hits", dict), ("hits", list)), shape(r, ("hits", dict), ("total", dict), ("value", int))', "hits, total = [], 0")], None),
+    ("malformed_ism_seq", [(MG, 'shape(r, ("_seq_no", int))', 'int(r["_seq_no"])')], None),
+    ("malformed_shards", [(MG, 'if not isinstance(sh, dict) or ("failed" in sh and (type(sh["failed"]) is not int or sh["failed"] != 0)):', "if False:")], None),
+    ("ack_strict", [(MG, 'if kind in ACK_KINDS and r.get("acknowledged") is not True or "acknowledged" in r and r["acknowledged"] is not True:', 'if r.get("acknowledged") is False:')], None),
+    ("ack_strict", [(MG, 'if kind == "create_index" and r.get("shards_acknowledged") is not True or "shards_acknowledged" in r and r["shards_acknowledged"] is not True:', 'if r.get("shards_acknowledged") is False:')], None),
+    ("errors_strict", [(MG, "if k in r and r[k] is not False:", "if r.get(k) is True:")], None),
+    ("failures_strict", [(MG, 'if "failures" in r and r["failures"] != [] and r["failures"] is not False:', 'if r.get("failures") is True:')], None),
+    ("failures_strict", [(MG, 'if "failed_indices" in r and r["failed_indices"] != []:', "if False:")], None),
+    ("lock_stolen", [(MG, '"/%s/_doc/_lock?if_seq_no=%d&if_primary_term=%d&refresh=true" % (LEDGER, own[0], own[1])', '"/%s/_doc/_lock?refresh=true" % LEDGER')], None),
+    ("lock_ours", [(MG, '"/%s/_doc/_lock?if_seq_no=%d&if_primary_term=%d&refresh=true" % (LEDGER, own[0], own[1])', '"/%s/_doc/_lock?refresh=true" % LEDGER')], None),
+    ("lock_cleanup_keeps_code", [(MG, "raise first", "return 1")], None),
+    ("bounded_read", [(MG, "b = _bounded(bf)", 'b = open(bf, "rb").read()')], None),
+    ("client_drip_header", [(OC, "if done.wait(self.deadline):", "if True:")], None),
+    ("client_drip_body", [(OC, "if done.wait(self.deadline):", "if True:"), (OC, "if time.monotonic() > end:", "if False:")], None),
+    ("client_no_resend", [(OC, "except urllib.error.URLError as e:", "except (OSError, http.client.HTTPException) as e:"), (OC, "if not isinstance(e.reason, ConnectionRefusedError) or attempt == 3:", "if attempt == 3:")], None),
+    ("client_oversize", [(OC, 'if cl is not None and cl.strip().isdigit() and int(cl) > self.max_bytes:', "if False:"), (OC, "if len(buf) > self.max_bytes:", "if False:")], None),
+    ("client_oversize", [(OC, "if len(buf) > self.max_bytes:", "if False:")], None),
 ]
 
 
@@ -741,8 +1048,35 @@ def run_case(bootstrap, name, scratch):
         return r.returncode, None, r.stderr
 
 
+def judge(row, rc, out, err, expect_exc):
+    """-> ("killed"|"survived", detail) when the mutated copy RAN TO A VERDICT, else ("harness", why). A verdict needs: the case process finished, and every
+    exception the runner let escape is the ONE named type of the row (a SyntaxError / NameError from a broken substitution is a harness failure, not a kill)."""
+    if rc != 0 or out is None:
+        return "harness", "the case process crashed (%s)" % err[-160:].replace("\n", " ")
+    allowed = set((expect_exc or "").split(",")) - {""}
+    stray = [t for t in out["tb"] if t not in allowed]
+    if stray:
+        return "harness", "an unexpected exception escaped the runner: %s" % sorted(set(stray))[0]
+    if allowed and not set(out["tb"]) & allowed:
+        return "survived", "the named exception %s did not occur" % sorted(allowed)[0]
+    if out["problems"]:
+        return "killed", out["problems"][0][:90]
+    return "survived", "the case stayed green"
+
+
 def count():
-    return len(CHECKS) * 2 - sum(1 for c in CHECKS if not c[3]) + 2 + len(RUNNER) + len(RMUT)
+    return len(CHECKS) * 2 + 2 + 3 + len(RUNNER) + len(RMUT)
+
+
+def apply_row(work, pristine, tag, subs):
+    u = os.path.join(work, tag)
+    boot = unit_copy(pristine, u)
+    changed = False
+    for rel, old, new in subs:
+        before = open(os.path.join(u, rel)).read()
+        sub(os.path.join(u, rel), old, new)
+        changed = changed or open(os.path.join(u, rel)).read() != before
+    return boot, changed
 
 
 def run(check, pristine, work, mf):
@@ -752,31 +1086,45 @@ def run(check, pristine, work, mf):
         for f in futs:
             for line in f.result():
                 print(line)
-    unit = os.path.join(work, "unit_green")
-    boot = unit_copy(pristine, unit)
+    row = next(c for c in CHECKS if c[0] == "b120_delete_body")  # the self-check of the check-driven rows: a no-op "un-fix" must be reported as NOT having removed the refusal
+    lines = check_case(check, pristine, work, mf, "b123_selfcheck_noop", row[1], row[2], [(CL, 'bad("a DELETE carries no body")', 'bad("a DELETE carries no body")')])
+    print("ok  b123_check_selfcheck_noop -> a no-op edit that applies is reported as survived (the refusal stayed)" if len(lines) == 2 and lines[0].startswith("ok") and "stayed" in lines[1] else "BAD b123_check_selfcheck_noop: %s" % lines)
+    boot = unit_copy(pristine, os.path.join(work, "unit_green"))
     for name in sorted(RUNNER):
-        rc, probs, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
-        if rc != 0 or probs is None:
+        rc, out, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
+        if rc != 0 or out is None:
             print("BAD runner_%s: the case crashed (a harness failure): %s" % (name, err[-200:].replace("\n", " ")))
-        elif probs:
-            print("BAD runner_%s: the runner misbehaved: %s" % (name, "; ".join(probs)[:300]))
+        elif out["problems"] or out["tb"]:
+            print("BAD runner_%s: the runner misbehaved: %s %s" % (name, "; ".join(out["problems"])[:300], out["tb"]))
         else:
             print("ok  runner_%s -> the runner behaves" % name)
-    for i, (name, rel, old, new) in enumerate(RMUT):
-        u = os.path.join(work, "unit_mut%d" % i)
-        boot = unit_copy(pristine, u)
-        before = open(os.path.join(u, rel)).read() if os.path.exists(os.path.join(u, rel)) else None
-        sub(os.path.join(u, rel), old, new)
-        if open(os.path.join(u, rel)).read() == before:
-            print("BAD runner_mut_%s: the un-fix changed nothing" % name)
+    # the permanent CONTROL: an unmutated copy in the same placement as every mutant must give the right verdict on EVERY case, else the harness itself is broken
+    cboot, _ = apply_row(work, pristine, "unit_mut_control", [])
+    broken = []
+    for name in sorted(RUNNER):
+        rc, out, err = run_case(cboot, name, tempfile.mkdtemp(dir=work))
+        v = judge(name, rc, out, err, None)
+        if v[0] != "survived":
+            broken.append("%s: %s %s" % (name, v[0], v[1]))
+    print(("ok  runner_mut_control -> an unmutated copy in the mutants' placement is green on all %d cases" % len(RUNNER)) if not broken else "BAD runner_mut_control: the mutation harness is broken: %s" % "; ".join(broken)[:300])
+    # the SELF-CHECK: an edit that applies and changes nothing must be reported as SURVIVED, or a mutation row could never fail
+    boot, _ = apply_row(work, pristine, "unit_mut_noop", [(MG, "if not files:", "if not files:")])
+    rc, out, err = run_case(boot, "empty_dir", tempfile.mkdtemp(dir=work))
+    v = judge("noop", rc, out, err, None)
+    print("ok  runner_mut_selfcheck_noop -> a no-op edit that applies is reported as survived" if v[0] == "survived" else "BAD runner_mut_selfcheck_noop: a no-op edit was judged %s (%s)" % v)
+    for i, (name, subs, exc) in enumerate(RMUT):
+        boot, changed = apply_row(work, pristine, "unit_mut%d" % i, subs)
+        if not changed:
+            print("BAD runner_mut_%s#%d: the un-fix changed nothing" % (name, i))
             continue
-        rc, probs, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
-        if rc != 0 or probs is None:
-            print("BAD runner_mut_%s: the un-fixed copy crashed (a harness failure): %s" % (name, err[-200:].replace("\n", " ")))
-        elif probs:
-            print("ok  runner_mut_%s -> RED without the guard: %s" % (name, probs[0][:90]))
+        rc, out, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
+        v = judge(name, rc, out, err, exc)
+        if v[0] == "killed":
+            print("ok  runner_mut_%s#%d -> RED without the guard: %s" % (name, i, v[1]))
+        elif v[0] == "harness":
+            print("BAD runner_mut_%s#%d: a harness failure, not a kill: %s" % (name, i, v[1]))
         else:
-            print("BAD runner_mut_%s: the case stayed GREEN with the guard removed" % name)
+            print("BAD runner_mut_%s#%d: the mutant SURVIVED (%s)" % (name, i, v[1]))
 
 
 if __name__ == "__main__":
@@ -790,7 +1138,8 @@ if __name__ == "__main__":
         sys.path.insert(0, boot)
         import migrate as M
         import classify as K
-        print(json.dumps(RUNNER[name](M, K, scratch)))
+        probs = RUNNER[name](M, K, scratch)
+        print(json.dumps({"problems": probs, "tb": TB}))
 PYB
 B120_N=$(python3 -I "$T/b120_cases.py" count) || { echo "BAD b120: the case driver cannot count"; exit 1; }
 if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + $(grep -c . <<<"$ALERTGREENS") + 4 + DRILL_N + B120_N )) ok"; exit 0; fi
@@ -894,7 +1243,7 @@ for name, fn in CASES.items():
     if expect == "green": print(("ok  %s_%s -> the stub saw what the drill must send / refuse" % (label, name)) if not bad else "BAD %s_%s: %s" % (label, name, "; ".join(bad[:2])))
     else: print(("ok  %s_%s -> the stub test went RED under the mutation: %s" % (label, name, bad[0][:70])) if bad else "BAD %s_%s: the stub test stayed GREEN under the mutation" % (label, name))
 PYD
-  mkdrill() { local d="$T/dm/$1"; mkdir -p "$d/gates" "$d/bootstrap"; cp "$MOD/opensearch/gates/restore_drill.py" "$d/gates/"; cp "$MOD/opensearch/bootstrap/osclient.py" "$d/bootstrap/"
+  mkdrill() { local d="$T/dm/$1"; mkdir -p "$d/gates" "$d/bootstrap" "$d/conf"; cp "$MOD/opensearch/gates/restore_drill.py" "$d/gates/"; cp "$MOD/opensearch/bootstrap/osclient.py" "$d/bootstrap/"; cp "$MOD/opensearch/conf/migration-limits.json" "$d/conf/"
               sub "$d/gates/restore_drill.py" "$2" "$3" || echo "BAD $1: the mutation could not be applied"; }
   { DRILL="$MOD/opensearch/gates/restore_drill.py" python3 -I "$T/drivehttp.py" "$T/dh0" drill_http green || echo "BAD drill_http: the driver crashed"
     mkdrill nocancel '?cancel_after_time_interval=5m' '' >&2
