@@ -213,12 +213,26 @@ fn post_bodies_are_capped_with_a_503_and_health_stays_up() {
     server.finish();
 }
 
-struct PanicStore;
+/// Lets the ONE start-up recovery install its state, then panics on every
+/// later update (a request thread dying mid-command).
+struct PanicStore {
+    first: std::sync::atomic::AtomicBool,
+}
 impl EventStore for PanicStore {
     fn update(
         &self,
-        _change: &mut dyn FnMut(&mut State) -> Result<Outcome, LedgerError>,
+        change: &mut dyn FnMut(&mut State) -> Result<Outcome, LedgerError>,
     ) -> Result<(Outcome, Snapshot), LedgerError> {
+        if self.first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let outcome = change(&mut State::new())?;
+            return Ok((
+                outcome,
+                Snapshot {
+                    balance: 0,
+                    version: 0,
+                },
+            ));
+        }
         panic!("boom: a connection thread dies mid-request");
     }
     fn read(&self) -> Result<Snapshot, StoreError> {
@@ -233,7 +247,13 @@ impl EventStore for PanicStore {
 fn a_panicking_connection_frees_its_slot_and_the_server_keeps_serving() {
     let mut o = options();
     o.max_body_conns = 1; // a leaked body slot would turn request 2 into a 503
-    let server = start_with(o, Arc::new(PanicStore), Duration::from_secs(2));
+    let server = start_with(
+        o,
+        Arc::new(PanicStore {
+            first: std::sync::atomic::AtomicBool::new(true),
+        }),
+        Duration::from_secs(2),
+    );
     let addr = server.addr;
     for round in 0..3 {
         let req = format!(

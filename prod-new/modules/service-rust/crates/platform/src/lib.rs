@@ -3,6 +3,7 @@
 //! (Cargo enforces it).
 #![forbid(unsafe_code)]
 
+pub mod boot;
 pub mod buildinfo;
 pub mod clock;
 pub mod config;
