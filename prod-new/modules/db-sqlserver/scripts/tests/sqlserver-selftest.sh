@@ -7,19 +7,25 @@
 # It REFUSES to run on the host (run it in a container: the copies are many small files and the suite is part of the heavy gates); CI=true or
 # SQLSERVER_SELFTEST_HOST=1 override. Prints `N ok, M failed`; exit 1 on any failure.
 #   SELFTEST_ONLY_RULE=RULE runs only that rule's cases (the neuter script uses it);  SQLSERVER_CHECK=path uses another copy of the check.
+#   SELFTEST_ONLY=<regex> runs only the cases whose label ("<RULE> <name>" for a mutation, the name for any other case) matches, and FAILS when it matches none;
+#   a filtered run ends with a DISTINCT line (`filtered run: S of N selected, X passed, Y failed`, no `N ok`), so it is never read as the suite's count.
+#   SELFTEST_COUNT_ONLY=1 prints `would run: N ok` (N = every case a full run reports, the filters ignored; it may run on the host: it executes no case) and
+#   exits 0. Every case is one entry of ONE registry (REG), counted by the hook and iterated by the run; the last case checks the hook against the run.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=${SQLSERVER_CHECK:-$MOD/scripts/sqlserver-check.sh}
-if [ ! -f /.dockerenv ] && [ -z "${CI:-}" ] && [ "${SQLSERVER_SELFTEST_HOST:-}" != 1 ]; then
+if [ -z "${SELFTEST_COUNT_ONLY:-}" ] && [ ! -f /.dockerenv ] && [ -z "${CI:-}" ] && [ "${SQLSERVER_SELFTEST_HOST:-}" != 1 ]; then
   echo "REFUSED: this selftest does not run on the host; run it in a container (docker run --rm --user 1000:1000 -v <copy>:/w:ro ... bash /w/scripts/tests/sqlserver-selftest.sh)" >&2; exit 2
 fi
 if [ -f "$MOD/module.json" ]; then MF=1; echo "manifest cases: run"; else MF=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ "${SELFTEST_ANNOUNCE_ONLY:-}" = 1 ] && exit 0
 T=$(mktemp -d "${TMPDIR:-/tmp}/sqlserver-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
-exec python3 -I - "$MOD" "$CHECK" "$T" "$MF" "${SELFTEST_ONLY_RULE:-}" <<'PY'
-import hashlib, os, shutil, subprocess, sys
+exec python3 -I - "$MOD" "$CHECK" "$T" "$MF" "${SELFTEST_ONLY_RULE:-}" "$HERE/$(basename "${BASH_SOURCE[0]}")" <<'PY'
+import hashlib, os, re, shutil, subprocess, sys
 MOD, CHECK, T, MF, ONLY = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5]
+SELF = sys.argv[6]
+CNT, SEL = os.environ.get("SELFTEST_COUNT_ONLY"), os.environ.get("SELFTEST_ONLY")
 S = "sqlserver/"
 def digest(root):
     h = hashlib.sha256()
@@ -363,34 +369,43 @@ RED += [
  ("the msdb live probe is deleted", "PROBE", sub(LIVE, "monitor's msdb grant", "monitors msdb grant", True), "monitor's msdb grant", False),
 ]
 
-cases, n = [], 0
+# THE registry: one list, counted by SELFTEST_COUNT_ONLY and iterated by the run. (label, kind, name, rule, mutation, message fragment)
+# kind: red | green | control | meta | assembled (a green case on a tree without module.json: its batch row carries 0). A red case's label is "<RULE> <name>"; every other label is its name.
+def foreign_mut(d):   # foreign scripts in the shared root scripts/ directory, in an ASSEMBLED-like tree (no module.json): offending shapes must not turn the unit red
+    drop_module_json(d)
+    open(os.path.join(d, "scripts", "redis-foreign.sh"), "w").write("docker compose up -d\n" + "DB_PASS" + "WORD=" + PWV + "\n/opt/mssql-tools18/bin/sqlcmd -C -Q 'SELECT * FROM t WITH (NOLOCK)'\nGRANT CONTROL TO x\nwhile true; do sleep 1; done\n")
+    os.makedirs(os.path.join(d, "scripts", "tests"), exist_ok=True); open(os.path.join(d, "scripts", "tests", "redis-foreign-selftest.sh"), "w").write("docker compose down\n")
+def repoyaml_mut(d):
+    drop_module_json(d)
+    open(os.path.join(d, "repo.yaml"), "w").write('units:\n  - id: "catalog"\n    kind: "service"\n    language: "go"\n    path: "catalog"\n  - id: "sqlserver"\n    path: "sqlserver"\n    kind: "database"\n    language: "sqlserver"\n')
+CTRL_NAME, META_NAME = "control: the unmutated module is green", "selftest-count: the count hook equals this run, every case reported once"
+REG = []
 for name, rule, mut, frag, mfonly in RED:
-    if ONLY and rule != ONLY: continue
     if mfonly and not MF: continue
-    cases.append(("red", name, rule, mut, frag))
-if not ONLY:
-    cases += [("green", name, "", mut, "") for name, mut in OKS]
-    cases.append(("control", "control: the unmutated module is green", "", None, ""))
-elif True:
-    cases.append(("control", "control: the unmutated module is green", "", None, ""))
+    REG.append(("%s %s" % (rule, name), "red", name, rule, mut, frag))
+REG += [(name, "green", name, "", mut, "") for name, mut in OKS]
+REG.append((CTRL_NAME, "control", CTRL_NAME, "", None, ""))
+REG.append(("%s" % "foreign root scripts with offending shapes do not turn the unit red", "assembled", "foreign root scripts with offending shapes do not turn the unit red", "", foreign_mut, ""))
+REG.append(("%s" % "repo.yaml in block style with reordered keys is read properly", "assembled", "repo.yaml in block style with reordered keys is read properly", "", repoyaml_mut, ""))
+REG.append((META_NAME, "meta", META_NAME, "", None, ""))
+if CNT: print("would run: %d ok" % len(REG)); sys.exit(0)   # before any copy: nothing executes
+if ONLY: sel = [e for e in REG if (e[1] == "red" and e[3] == ONLY) or e[1] == "control"]   # the neuter script's rule filter
+else: sel = list(REG)
+if SEL: sel = [e for e in sel if re.search(SEL, e[0])]
+if SEL and not sel: print("sqlserver-selftest: SELFTEST_ONLY=%r matched no case" % SEL); sys.exit(1)
 ctrl = os.path.join(T, "pristine"); shutil.copytree(MOD, ctrl, symlinks=True)
 lines, meta = [], []
-for i, (kind, name, rule, mut, frag) in enumerate(cases):
-    d = os.path.join(T, "c%03d" % i); shutil.copytree(ctrl, d, symlinks=True)
-    before = digest(d)
+def prep(i, mut, name, rule, d):
+    shutil.copytree(ctrl, d, symlinks=True); before = digest(d)
     if mut:
         mut(d)
         if digest(d) == before: print("FAIL [%s] %s: mutation did not change the tree" % (rule, name)); sys.exit(1)
+for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] not in ("meta", "assembled")):
+    d = os.path.join(T, "c%03d" % i); prep(i, mut, name, rule, d)
     lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
-# foreign scripts in the shared root scripts/ directory, in an ASSEMBLED-like tree (no module.json): offending shapes must not turn the unit red
-if not ONLY:
-    d = os.path.join(T, "foreign"); shutil.copytree(ctrl, d, symlinks=True); drop_module_json(d)
-    open(os.path.join(d, "scripts", "redis-foreign.sh"), "w").write("docker compose up -d\n" + "DB_PASS" + "WORD=" + PWV + "\n/opt/mssql-tools18/bin/sqlcmd -C -Q 'SELECT * FROM t WITH (NOLOCK)'\nGRANT CONTROL TO x\nwhile true; do sleep 1; done\n")
-    os.makedirs(os.path.join(d, "scripts", "tests"), exist_ok=True); open(os.path.join(d, "scripts", "tests", "redis-foreign-selftest.sh"), "w").write("docker compose down\n")
-    lines.append("%s\t0\t" % d); meta.append(("green", "foreign root scripts with offending shapes do not turn the unit red", "", "", d))
-    d = os.path.join(T, "repoyaml"); shutil.copytree(ctrl, d, symlinks=True); drop_module_json(d)
-    open(os.path.join(d, "repo.yaml"), "w").write('units:\n  - id: "catalog"\n    kind: "service"\n    language: "go"\n    path: "catalog"\n  - id: "sqlserver"\n    path: "sqlserver"\n    kind: "database"\n    language: "sqlserver"\n')
-    lines.append("%s\t0\t" % d); meta.append(("green", "repo.yaml in block style with reordered keys is read properly", "", "", d))
+for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] == "assembled"):
+    d = os.path.join(T, "a%03d" % i); prep(i, mut, name, rule, d)
+    lines.append("%s\t0\t" % d); meta.append(("green", name, rule, frag, d))
 open(os.path.join(T, "batch.txt"), "w").write("\n".join(lines) + "\n")
 r = subprocess.run(["bash", CHECK, "--batch", os.path.join(T, "batch.txt")], capture_output=True, text=True, timeout=120)
 res, cur = {}, None
@@ -407,5 +422,15 @@ for kind, name, rule, frag, d in meta:
         want = "FAIL %s:" % rule
         if rc == 1 and want in text and (frag in text if frag else True): ok += 1
         else: print("FAIL [%s] %s: rc=%s, wanted %r containing %r; got %s" % (rule, name, rc, want, frag, text.strip()[:300])); bad += 1
-print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as the registry holds, and every selected case must have
+# reported exactly once (a case that reaches the batch without the registry, or is registered and never reported, turns this red)
+if any(e[1] == "meta" for e in sel):
+    h = subprocess.run(["bash", SELF], capture_output=True, text=True, timeout=60, env=dict(os.environ, SELFTEST_COUNT_ONLY="1"))
+    m = re.search(r"^would run: ([0-9]+) ok$", h.stdout, re.M)
+    nsel = sum(1 for e in sel if e[1] != "meta")
+    if m and int(m.group(1)) == len(REG) and ok + bad == nsel == len(meta): ok += 1
+    else: print("FAIL [COUNT] %s: hook says %r, the registry holds %d; selected %d, batch ran %d, reported %d" % (META_NAME, m and m.group(1), len(REG), nsel, len(meta), ok + bad)); bad += 1
+if SEL: print("sqlserver-selftest: filtered run: %d of %d selected, %d passed, %d failed" % (len(sel), len(REG), ok, bad))   # distinct from "N ok": never a suite count
+else: print("%d ok, %d failed" % (ok, bad))
+sys.exit(1 if bad else 0)
 PY
