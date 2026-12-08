@@ -413,6 +413,60 @@ yaml_case green reordered-block 'units:\n  - path: mysql\n    id: mysql\n    lan
 yaml_case red block-wrong-language 'units:\n  - id: "mysql"\n    kind: "database"\n    language: "zz"\n    path: "mysql"\n'
 yaml_case red flow-wrong-path 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "zz" }\n'
 yaml_case red no-units 'name: demo\n'
+# ---- live_sh unit cases: the reducer driven DIRECTLY (mysql-check.sh --live-sh), table-driven; each case is one ok/failed. `K` markers must survive, `D` markers must be gone. ----
+# The last case is a property over the real bootstrap scripts: every non-comment line survives except those in a provably dead block (expected dropped count per file: 0 today).
+LVPY=$T/lv.py
+cat > "$LVPY" <<'PYE'
+import os, subprocess, sys
+CASES = [  # (name, snippet, must keep, must drop)
+ ("while-false", "while false; do\nD1\ndone\nK1", ["K1"], ["D1"]),
+ ("else-of-if-true", "if true; then\nK1\nelse\nD1\nfi", ["K1"], ["D1"]),
+ ("printed-heredoc", "cat <<'X'\nD1\nX\nK1", ["K1"], ["D1"]),
+ ("colon-heredoc", ": <<X\nD1\nX\nK1", ["K1"], ["D1"]),
+ ("if-false", "if false; then\nD1\nfi\nK1", ["K1"], ["D1"]),
+ ("control-lines-live-text", "if ! mig app < \"$f\"; then\nK1\nfi\nwhile read -r x; do\nK2\ndone < <(led -N K3)\nfor f in K4; do\nK5\ndone\ncase $x in\n a) K6;;\nesac", ["K1", "mig app", "K2", "K3", "K4", "K5", "K6"], []),
+ ("heredoc-word-in-quotes", "echo \"use <<END\"\nK1\nK2", ["K1", "K2"], []),
+ ("arith-shift", "x=$((1<<3))\nK1\n3\nif false; then\nD1\nfi\nK2", ["K1", "K2"], ["D1"]),
+ ("dash-heredoc-tabs", "cat <<-X\n\tD1\n\tX\nK1", ["K1"], ["D1"]),
+ ("heredoc-writes-file", "cat > /f <<'X'\nK1\nX\nK2", ["K1", "K2"], []),
+ ("heredoc-piped", "cat <<X | mariadb\nK1\nX\nK2", ["K1", "K2"], []),
+ ("heredoc-feeds-command", "mariadb <<SQL\nK1\nSQL\nK2", ["K1", "K2"], []),
+ ("one-liner-fi-comment", "if true; then K1; fi # c\nif false; then\nD1\nfi\nK2", ["K1", "K2"], ["D1"]),
+ ("loop-done-redirect", "while false; do\nD1\ndone < f\nK1", ["K1"], ["D1"]),
+ ("fi-comment-pops", "if false; then\nD1\nfi # c\nK1", ["K1"], ["D1"]),
+ ("one-line-false-else-live", "if false; then D1; else K1; fi\nK2", ["K1", "K2"], []),
+ ("one-line-false-dead", "if false; then D1; fi\nK1", ["K1"], ["D1"]),
+ ("elif-is-live", "if false; then\nD1\nelif x; then\nK1\nfi", ["K1"], ["D1"]),
+ ("nested-dead", "if true; then\nif false; then\nD1\nfi\nK1\nelse\nD2\nfi", ["K1"], ["D1", "D2"]),
+]
+REAL = {"backup.sh": 0, "healthcheck.sh": 0, "migrate.sh": 0, "tls-init.sh": 0, "lib.sh": 0}   # dropped non-comment lines expected per real bootstrap script
+if sys.argv[1] == "count": print(len(CASES) + 1); sys.exit(0)
+check, T, bootstrap = sys.argv[2:5]
+d = T + "/lv"; os.makedirs(d, exist_ok=True)
+files = []
+for i, (name, snip, _, _) in enumerate(CASES): p = "%s/%02d.sh" % (d, i); open(p, "w").write(snip + "\n"); files.append(p)
+real = sorted(f for f in os.listdir(bootstrap) if f.endswith(".sh")); files += [bootstrap + "/" + f for f in real]
+raw = subprocess.run(["bash", check, "--live-sh"] + files, capture_output=True, text=True).stdout
+got = {}; cur = None
+for ln in raw.split("\n"):
+    if ln.startswith("### "): cur = ln[4:]; got[cur] = []
+    elif cur is not None: got[cur].append(ln)
+def done(i, ok, msg):
+    open("%s/r.lv%d.%s" % (T, i, "ok" if ok else "bad"), "w").close(); print(("RED  live_sh " if ok else "FAIL live_sh ") + msg)
+for i, (name, snip, keep, drop) in enumerate(CASES):
+    out = "\n".join(got.get(files[i], []))
+    bad = ["lost " + k for k in keep if k not in out] + ["kept " + k for k in drop if k in out]
+    done(i, not bad, name + ("" if not bad else ": " + ", ".join(bad)))
+diffs = []
+for f in real:
+    src = [l for l in open(bootstrap + "/" + f).read().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    kept = [l for l in got.get(bootstrap + "/" + f, []) if l.strip()]
+    lost = [l for l in src if l not in kept]
+    if len(lost) != REAL.get(f, 0): diffs.append("%s: dropped %d (want %s): %s" % (f, len(lost), REAL.get(f, 0), lost[:3]))
+done(len(CASES), not diffs, "real bootstrap scripts keep every live line" + ("" if not diffs else ": " + "; ".join(diffs)))
+PYE
+LVN=$(python3 -I "$LVPY" count); n=$((n + LVN))
+if [ -z "$CNT" ]; then python3 -I "$LVPY" run "$CHECK" "$T" "$MOD/mysql/bootstrap"; fi
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----
@@ -428,7 +482,7 @@ cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ if (f != "") close(f); id=
 for jf in "$T"/job.*; do
   [ -e "$jf" ] || continue
   id=${jf##*/job.}; rule=$(<"$jf"); rc=$(cat "$T/rc.$id" 2>/dev/null || echo missing); o=$(cat "$T/out.$id" 2>/dev/null || true)
-  if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -q "^FAIL $rule:" <<<"$o"; then echo "RED  $rule"; : > "$T/r.$id.ok"; else echo "FAIL $rule: stayed green or wrong rule [$(head -c 90 "$T/cmd.$id")]: $(grep -m1 '^FAIL' <<<"$o")"; : > "$T/r.$id.bad"; fi
+  if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -q "^FAIL $rule:" <<<"$o"; then echo "RED  $rule"; : > "$T/r.$id.ok"; else echo "FAIL $rule: stayed green or wrong rule [$(head -c 160 "$T/cmd.$id")]: $(grep -m1 '^FAIL' <<<"$o")"; : > "$T/r.$id.bad"; fi
 done
 
 ok=$(find "$T" -maxdepth 1 -name 'r.*.ok' | wc -l | tr -d ' '); bad=$(find "$T" -maxdepth 1 -name 'r.*.bad' | wc -l | tr -d ' ')

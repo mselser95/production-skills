@@ -2,6 +2,7 @@
 # mysql-check.sh - hermetic static gate for the db-mysql module (MariaDB). No docker, no network, seconds.
 #   mysql-check.sh [--root MODULE_DIR] [--manifest]     (MODULE_DIR holds mysql/; module.json too when --manifest)
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`.
+# Dead-code reduction (live_sh) is a drift guard, not a sandbox: see THREAT MODEL above live_sh().
 # Rules:
 #   MODULE-JSON  manifest is exactly the database/mysql unit, placement mysql/** and scripts/**
 #   IMAGE-PIN    every image (compose, overlay, locks) is tag@sha256 digest and equals image.lock; no latest
@@ -29,19 +30,70 @@
 #   CLIENT       CLIENT.md DSN requires TLS verification and carries connect/read/write timeouts
 set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
-MANIFEST=0; ONLY=; BATCH=
+MANIFEST=0; ONLY=; BATCH=; LIVE=
 while [ "$#" -gt 0 ]; do
   case $1 in
     --root) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2;;
     --manifest) MANIFEST=1; shift;;
+    --live-sh) shift; LIVE=1; break;;
     --batch) [ "$#" -ge 2 ] || exit 2; BATCH=$2; shift 2;;
     --only) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; ONLY=$2; shift 2;;
     *) echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2;;
   esac
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
+[ -z "$LIVE" ] || PYARGS=(--live-sh "$@")
 exec python3 -I - "${PYARGS[@]}" <<'PY'
 import sys
+# live_sh(text): the lines of a shell file that can RUN, decided on its STRUCTURE, not on one regex per statement: comments dropped; the body of a heredoc that is only
+# PRINTED (`: <<X`, or cat/echo/printf with no pipe and no redirect on its command line) dropped (one that feeds a command or writes a file stays); the body of a block that
+# cannot run dropped (then-branch of `if false`, else-branch of `if true`, body of `while false` / `until true`; if/while/until/for/case nesting counted; a one-line
+# `if false; then ..; fi` too). The control lines themselves are KEPT whenever the state around them is live (`if ! f; then`, `done < <(cmd)` carry live text).
+# WHEN IN DOUBT THE LINE IS KEPT: dropping live code is the worse error (a false red the day a rule reads it), keeping a decoy is the documented limit.
+# THREAT MODEL: a guard against honest drift and plausible mistakes, not a sandbox against an author who hides code on purpose. KNOWN LIMITS (not detected): `then` on
+# its own line, other always-false conditions, `exit` before the statement, a function defined and never called, `|| true` tails, an `elif` branch of a dead `if`.
+FALSE_C = r"(?:false|/bin/false|!\s*true|\[\s+0\s+-eq\s+1\s+\]|\[\s+1\s+-eq\s+0\s+\])"; TRUE_C = r"(?:true|/bin/true|:|\[\s+1\s+-eq\s+1\s+\]|\[\s+0\s+-eq\s+0\s+\])"
+def live_sh(text):
+    import re
+    out = []; stack = []; hd = None   # stack frame: [kind, body_dead_now, else_dead]
+    for l in text.splitlines():
+        dead = any(st[1] for st in stack)
+        if hd is not None:
+            if l.strip() == hd[0]: hd = None
+            elif not hd[1] and not dead: out.append(l)
+            continue
+        if re.match(r"\s*#", l): continue
+        c = re.sub(r"\s#\s.*$", "", l)
+        bare = re.sub(r"(<<-?\s*)([\"'])(\w+)\2|\$\(\(.*?\)\)|\"[^\"]*\"|'[^']*'", lambda mm: mm.group(1) + mm.group(3) if mm.group(3) else "", c)   # quotes and $(( )) cannot hold a heredoc operator
+        hm = re.search(r"(?<![<\w])<<-?\s*['\"]?([A-Za-z_]\w*)", bare)
+        if hm:
+            head = bare[:hm.start()].strip()
+            hd = (hm.group(1), (head == ":" or re.match(r"(?:cat|echo|printf)\b", head) is not None) and "|" not in bare and ">" not in bare)
+        m = re.match(r"\s*(if|while|until)\s+(.*?)\s*;\s*(?:then|do)\b", c)
+        one = re.search(r";\s*(?:fi|done)\b[^;]*$", c) is not None
+        if one:   # opener and closer on one line: no frame; kept unless it is ENTIRELY a dead branch
+            k = "?"
+            if m: k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
+            entirely_dead = m is not None and not re.search(r"\b(?:else|elif)\b", c) and (k == "t" if m.group(1) == "until" else k == "f")
+            if not dead and not entirely_dead: out.append(l)
+            continue
+        if m:
+            k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
+            if not dead: out.append(l)
+            stack.append([m.group(1), (k == "t") if m.group(1) == "until" else (k == "f"), (k == "t") and m.group(1) == "if"]); continue
+        if re.match(r"\s*(?:if|while|until|for|select)\b", c) or (re.match(r"\s*case\b", c) and not re.search(r"\besac\b", c)):
+            if not dead: out.append(l)
+            stack.append(["x", False, False]); continue
+        if re.match(r"\s*(?:else|elif)\b", c) and stack:
+            if stack[-1][0] == "if": stack[-1][1] = stack[-1][2] if re.match(r"\s*else\b", c) else False
+            if not any(st[1] for st in stack[:-1]): out.append(l)
+            continue
+        if re.match(r"\s*(?:fi|done|esac)\b", c) and stack:
+            stack.pop()
+            if not any(st[1] for st in stack): out.append(l)
+            continue
+        if not dead: out.append(l)
+    return "\n".join(out)
 def _main(R, MANIFEST, ONLY):
     import json, os, re, sys, datetime
     M = R + "/mysql"; O = M + "/observability"
@@ -335,39 +387,6 @@ def _main(R, MANIFEST, ONLY):
                 if ENVPW.search(s) or "MYSQL_PWD" in s: fail("SECRETS", "%s: a password in env or argv: %s" % (w, s[:60]))
                 for tok in s.split():
                     if re.match(r"^-p\S", tok) or re.match(r"^--pass(wor)?d?(=|$)", tok): fail("SECRETS", "%s: password option on argv: %s" % (w, tok[:30]))
-    # live_sh(text): the lines of a shell file that can RUN, decided on its STRUCTURE, not on one regex per statement: comments dropped; the body of a heredoc that is only
-    # PRINTED (`: <<X`, cat/echo/printf with no pipe) dropped (one that feeds a command, `mariadb <<SQL`, stays); the body of a block that cannot run dropped (then-branch of
-    # `if false`, else-branch of `if true`, body of `while false` / `until true`; if/while/until/for/case nesting counted; a one-line `if false; then ..; fi` too).
-    # THREAT MODEL: a guard against honest drift and plausible mistakes, not a sandbox against an author who hides code on purpose. KNOWN LIMITS (not detected): `then` on
-    # its own line, other always-false conditions, `exit` before the statement, a function defined and never called, `|| true` tails.
-    FALSE_C = r"(?:false|/bin/false|!\s*true|\[\s+0\s+-eq\s+1\s+\]|\[\s+1\s+-eq\s+0\s+\])"; TRUE_C = r"(?:true|/bin/true|:|\[\s+1\s+-eq\s+1\s+\]|\[\s+0\s+-eq\s+0\s+\])"
-    def live_sh(text):
-        out = []; stack = []; hd = None   # stack frame: [kind, body_dead_now, else_dead]
-        for l in text.splitlines():
-            dead = any(st[1] for st in stack)
-            if hd is not None:
-                if l.strip() == hd[0]: hd = None
-                elif not hd[1] and not dead: out.append(l)
-                continue
-            if re.match(r"\s*#", l): continue
-            hm = re.search(r"<<-?\s*['\"]?(\w+)['\"]?", l)
-            if hm and "<<<" not in l:
-                head = l[:hm.start()].strip()
-                hd = (hm.group(1), head == ":" or (re.match(r"(?:cat|echo|printf)\b", head) is not None and "|" not in head))
-            m = re.match(r"\s*(if|while|until)\s+(.*?)\s*;\s*(?:then|do)\b", l)
-            one = re.search(r";\s*(?:fi|done)\s*$", l) is not None
-            if m:
-                k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
-                bd = (k == "t") if m.group(1) == "until" else (k == "f"); ed = (k == "t") and m.group(1) == "if"
-                if one:
-                    if not dead and not bd: out.append(l)
-                else: stack.append([m.group(1), bd, ed])
-                continue
-            if re.match(r"\s*(?:for|case)\b", l) and not one and not re.search(r"\besac\b", l): stack.append(["for", False, False]); continue
-            if re.match(r"\s*else\b", l) and stack and stack[-1][0] == "if": stack[-1][1] = stack[-1][2]; continue
-            if re.match(r"\s*(?:fi|done|esac)\b", l) and stack: stack.pop(); continue
-            if not dead: out.append(l)
-        return "\n".join(out)
     srv = svcs.get(("compose.yml", "mysql"), {})
     hs = rd(M + "/bootstrap/healthcheck.sh"); hs_code = live_sh(re.sub(r"(?m)^\s*#.*$|\s#.*$", "", hs))
     if "SELECT 1" not in hs_code or "--ssl-verify-server-cert" not in hs_code or "--protocol=tcp" not in hs_code: fail("HARDENING", "healthcheck.sh must run SELECT 1 over TCP with --ssl-verify-server-cert (comments do not count)")
@@ -815,7 +834,10 @@ def _main(R, MANIFEST, ONLY):
 
     print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1 if fails else 0)
 import contextlib, io
-if sys.argv[1] == "--batch":
+if sys.argv[1] == "--live-sh":
+    # --live-sh FILE...: print what live_sh keeps of each file (the selftest drives the reducer directly with it)
+    for f_ in sys.argv[2:]: print("### " + f_); print(live_sh(open(f_).read()))
+elif sys.argv[1] == "--batch":
     # --batch FILE: lines "ROOT<TAB>MANIFEST<TAB>ONLY"; one process checks them all (the selftest's speed path). Output per root: "### ROOT rc" then the check's lines.
     for ln_ in open(sys.argv[2]):
         root_, man_, only_ = ln_.rstrip("\n").split("\t"); buf_ = io.StringIO(); rc_ = 0
