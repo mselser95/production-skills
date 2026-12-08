@@ -49,7 +49,8 @@
 #                            PRIVILEGES, GRANT/REVOKE of a role membership, GRANT to PUBLIC: who may do what is the bootstrap's business
 #   SETTING-CHANGE           SET / RESET of any setting except lock_timeout, statement_timeout, idle_in_transaction_session_timeout, client_min_messages
 #                            (search_path and standard_conforming_strings change how the rest is read), RESET ALL, ALTER SYSTEM
-#   FUNCTION-NOT-ALLOWLISTED   a function CALLED anywhere in any statement (SELECT list, FROM incl. set-returning functions, VALUES, SET, WHERE,
+#   FUNCTION-NOT-ALLOWLISTED   (plus a CREATE TRIGGER ... EXECUTE FUNCTION|PROCEDURE f() whose f no earlier migration of the set creates)
+#                            a function CALLED anywhere in any statement (SELECT list, FROM incl. set-returning functions, VALUES, SET, WHERE,
 #                            DEFAULT, CHECK, index expressions, USING, CTAS and view bodies) that is not on ALLOWED_FUNCS below (71 pure built-ins
 #                            and the ones the shipped migrations use); `pg_catalog.<name>` counts, any other schema does not; a quoted name is the
 #                            same name; OPERATOR(...) and a cast to regproc/regprocedure/regoper/regoperator never count. A data-modifying WITH
@@ -71,7 +72,8 @@
 # UNUSED-SUPPRESSION. Every suppression that silenced something is printed (`SUPPRESSED <rule> file:line: reason`) and counted in the last line.
 # There is no file-wide, environment or flag switch.
 #
-# WHAT IT CANNOT SEE: the body of a DO block or routine (a dollar body is one opaque token; only EXECUTE in it is looked for); that a table is big or
+# WHAT IT CANNOT SEE: attribute notation `SELECT t.fn FROM t` (a composite-type function called with no parentheses); a user-defined operator (`'x' ### 'y'`; only
+# OPERATOR(schema.op) is caught); CAST(x AS user_type) running that type's input function; generate_series(1, huge) as a size risk; the body of a DO block or routine (a dollar body is one opaque token; only EXECUTE in it is looked for); that a table is big or
 # busy; a statement split across files; "created in the same migration" means the same FILE; search_path and schema aliases (`t` vs `public.t`); a
 # tool that wraps files in a transaction; a goose/dbmate NO TRANSACTION directive; whether VALIDATE CONSTRAINT follows a NOT VALID; a lock_timeout set
 # in a way other than a SET statement; WHERE true; DROP of several objects (the first name is reported); ROLLBACK TO SAVEPOINT undoing a SET; CREATE
@@ -99,6 +101,9 @@ VOLATILE = ("random", "gen_random_uuid", "uuid_generate_v1", "uuid_generate_v1mc
             "timeofday", "nextval", "setseed")
 SERIALS = ("SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL2", "SERIAL4", "SERIAL8")
 LOCK_MAX_MS = 300000   # a lock_timeout above five minutes is a queue, not a bound
+
+
+FN_SEEN = set()    # functions CREATEd by the migrations scanned so far, in scan order (a trigger may only run one of these)
 
 
 class LexError(Exception):
@@ -343,12 +348,66 @@ ALLOWED_FUNCS = frozenset((
     "coalesce nullif greatest least cast extract abs round floor ceil ceiling mod power sqrt "
     "to_char date_trunc date_part age make_interval timezone md5 "
     "jsonb_build_object jsonb_build_array to_jsonb jsonb_typeof jsonb_array_length array_length cardinality unnest generate_series "
-    "count sum min max avg bool_and bool_or array_agg string_agg row_number rank dense_rank lag lead first_value last_value").split())
-TYPE_MODS = frozenset("varchar char character varying bpchar numeric decimal timestamp timestamptz time timetz interval bit varbit float".split())
-KW_BEFORE_PAREN = frozenset((
-    "CHECK IN NOT AND OR WHERE ON VALUES UNIQUE KEY REFERENCES AS EXISTS ANY ALL SOME SET RESET WITH INCLUDE GENERATED DEFAULT SELECT INSERT UPDATE "
-    "WHEN THEN ELSE CASE RETURNING FROM JOIN USING OVER FILTER BY RANGE LIST HASH IDENTITY NULL TABLE ENUM DISTINCT EXCLUDE ARRAY ROW UNION "
-    "INTERSECT EXCEPT BETWEEN IS LATERAL GROUP MATERIALIZED INHERITS TO LIMIT OFFSET HAVING RETURNS BEGIN").split())
+    "count sum min max avg bool_and bool_or array_agg string_agg row_number rank dense_rank lag lead first_value last_value "
+    "trunc ln log exp sign to_number to_date lpad rpad split_part regexp_replace jsonb_agg json_agg to_json array_to_string string_to_array array_append array_cat "
+    "normalize treat merge_action json_object json_array json_objectagg json_arrayagg json_scalar json_serialize json_value json_query json_exists json_table "
+    "xmlelement xmlforest xmlconcat xmlagg xmlpi xmlroot xmlserialize xmlparse xmlexists xmltable xmlcomment").split())
+TYPE_MODS = frozenset("varchar char character bpchar numeric decimal timestamp timestamptz time timetz interval bit varbit float".split())
+# SQL SYNTAX that is followed by a parenthesis and is NOT a function call (PostgreSQL 18, "SQL Key Words"). Two kinds:
+# KW_SYNTAX: reserved and col_name keywords. They cannot be a function name unquoted, so `<word> (` is syntax wherever it stands.
+# KW_CONTEXT: unreserved or type_func_name keywords. A function MAY be called that (`cube(1)`, `like('x')`), so `<word> (` is syntax only in the grammar
+#   position ctx_ok() names, and a call anywhere else.
+KW_SYNTAX = frozenset((
+    "ALL AND ANY ARRAY AS ASYMMETRIC BETWEEN CASE CHECK CURRENT_TIME CURRENT_TIMESTAMP DEFAULT DISTINCT ELSE EXCEPT EXISTS FETCH FOR FOREIGN FROM GROUP "
+    "GROUPING HAVING IN INTERSECT LATERAL LIMIT LOCALTIME LOCALTIMESTAMP NOT NULL OFFSET ON ONLY OR PRIMARY REFERENCES RETURNING ROW SELECT SOME "
+    "SYMMETRIC TABLE THEN TO UNION UNIQUE USING VALUES WHEN WHERE WINDOW WITH").split())
+KW_CONTEXT = frozenset((
+    "CONFLICT SETS ROLLUP CUBE KEY INCLUDE FILTER OVER REPEATABLE RANGE LIST HASH IDENTITY ENUM INHERITS EXCLUDE COLUMNS BERNOULLI SYSTEM VARYING ZONE "
+    "LIKE ILIKE OVERLAPS JOIN SIMILAR IS COLLATION SET RESET MATERIALIZED INSERT UPDATE").split())
+CLAUSE_WORDS = frozenset(
+    "SELECT WHERE AND OR ON THEN ELSE WHEN BY AS FROM IN SET VALUES RETURNING DEFAULT USING CASE HAVING DISTINCT ALL UNION INTERSECT EXCEPT WITH LIMIT OFFSET "
+    "INTO IS ANY SOME EXISTS BETWEEN".split())
+
+
+def ctx_ok(up, t, j, W):
+    """True when the keyword at t[j] (followed by a parenthesis) stands where the grammar puts it, i.e. it is syntax and not a call of a function of that name"""
+    p = t[j - 1] if j > 0 else None
+    pu = p.v.upper() if p is not None and p.k == "w" else None
+    if up == "CONFLICT":
+        return pu == "ON"
+    if up == "SETS":
+        return pu == "GROUPING"
+    if up in ("ROLLUP", "CUBE"):
+        return "GROUP" in W
+    if up == "KEY":
+        return pu in ("PRIMARY", "FOREIGN")
+    if up in ("INCLUDE", "FILTER", "OVER", "REPEATABLE"):
+        return p is not None and p.k == "p" and p.v == ")"
+    if up in ("RANGE", "LIST", "HASH"):
+        return pu == "BY"
+    if up in ("IDENTITY", "ENUM", "MATERIALIZED"):
+        return pu == "AS"
+    if up in ("INHERITS", "EXCLUDE"):
+        return W[0] in ("CREATE", "ALTER")
+    if up == "COLUMNS":
+        return "JSON_TABLE" in W
+    if up in ("BERNOULLI", "SYSTEM"):
+        return pu == "TABLESAMPLE"
+    if up == "VARYING":
+        return pu in ("CHARACTER", "CHAR", "BIT", "NCHAR", "NATIONAL")
+    if up == "ZONE":
+        return pu == "TIME"
+    if up in ("INSERT", "UPDATE"):
+        return W[0] in ("GRANT", "REVOKE")
+    # LIKE ILIKE OVERLAPS JOIN SIMILAR IS COLLATION SET RESET: syntax only right after an operand (`b LIKE (...)`, `t JOIN (...)`, `UPDATE t SET (a, b)`)
+    if pu == "NOT" and j > 1:
+        p = t[j - 2]
+        pu = p.v.upper() if p.k == "w" else None
+    if p is None:
+        return False
+    return p.k in ("q", "n", "s", "d") or (p.k == "p" and p.v in ")]") or (p.k == "w" and pu not in CLAUSE_WORDS)
+
+
 NAME_PREV = frozenset("AS TABLE INTO REFERENCES ONLY VIEW INDEX EXISTS SEQUENCE TYPE DOMAIN SCHEMA FUNCTION PROCEDURE ROUTINE TRIGGER OF".split())
 INDEX_METHODS = frozenset("btree hash gist spgist gin brin bloom hnsw ivfflat".split())
 REGPROCISH = frozenset("regproc regprocedure regoper regoperator".split())
@@ -372,7 +431,7 @@ def call_findings(t, W):
         if single and up == "OPERATOR":
             bad.append("OPERATOR(...)")
             continue
-        if single and up in KW_BEFORE_PAREN:
+        if single and (up in KW_SYNTAX or (up in KW_CONTEXT and ctx_ok(up, t, k - 1, W))):
             continue
         if single and last.k == "w" and parts[0] in TYPE_MODS:
             continue
@@ -588,7 +647,16 @@ def lint(path, raw):
                         existing_ddl = True
                         if not conc:
                             flag("INDEX-NOT-CONCURRENTLY", "CREATE INDEX on existing table %s without CONCURRENTLY blocks its writes for the whole build" % tbl)
+            elif kind == "TRIGGER":
+                for k2 in range(len(t) - 2):
+                    if W[k2] == "EXECUTE" and W[k2 + 1] in ("FUNCTION", "PROCEDURE"):
+                        fkey, _ = qname(t, k2 + 2)
+                        if fkey not in FN_SEEN:
+                            flag("FUNCTION-NOT-ALLOWLISTED", "the trigger runs %s, which no earlier migration of this set creates: a trigger can attach ANY existing function to a table" % (".".join(fkey) if fkey else "?"))
             elif kind in ("FUNCTION", "PROCEDURE"):
+                fkey, _ = qname(t, i + 1)
+                if fkey is not None:
+                    FN_SEEN.add(fkey)
                 if has_seq(W, "SECURITY", "DEFINER"):
                     pinned = any(W[k] == "SET" and k + 2 < len(t) and t[k + 1].k in ("w", "q") and fold(t[k + 1]).lower() == "search_path"
                                  and ((t[k + 2].k == "p" and t[k + 2].v == "=") or W[k + 2] == "TO") and k + 3 < len(t) and W[k + 3] not in ("DEFAULT", "FROM")
@@ -599,7 +667,7 @@ def lint(path, raw):
                     flag("DYNAMIC-SQL", "the routine body runs EXECUTE: the statement it builds is never seen by this lint")
                 if "ATOMIC" in W:
                     unknown("a BEGIN ATOMIC body (psql and this lint split it differently)")
-            elif kind not in ("SEQUENCE", "VIEW", "TYPE", "DOMAIN", "SCHEMA", "TRIGGER"):
+            elif kind not in ("SEQUENCE", "VIEW", "TYPE", "DOMAIN", "SCHEMA"):
                 unknown("CREATE %s" % (kind or "?"))
             if existing_ddl and not (loc if loc is not None else sess):
                 pending_lock.append((first, last))

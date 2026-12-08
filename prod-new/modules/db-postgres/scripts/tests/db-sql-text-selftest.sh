@@ -242,6 +242,11 @@ done
 only "lint: VALIDATE CONSTRAINT in the transaction of its own ADD ... NOT VALID" CONSTRAINT-NOT-VALID "$b/validate_in_the_transaction_of_its_not_valid.sql"
 only "lint: ROLLBACK TO SAVEPOINT undoes a SET LOCAL lock_timeout" NO-LOCK-TIMEOUT "$b/lock_timeout_undone_by_rollback_to_savepoint.sql"
 only "lint: an array slice [1:2] is read as a psql variable (as psql does)" PSQL-META "$b/array_slice_is_a_psql_variable.sql"
+for f in function_next_to_on_conflict function_next_to_grouping_sets function_next_to_current_timestamp function_next_to_like_and_window function_named_like_a_keyword trigger_runs_a_function_not_created_here; do
+  only "lint: $f: the lookalike is syntax, the real unknown function beside it is still flagged" FUNCTION-NOT-ALLOWLISTED "$b/$f.sql"
+done
+run "$lint" "$fx/good/realistic_seed_and_ddl_syntax.sql"
+[[ $rc == 0 && $out == *"(1 files, 0 suppressed)"* ]] && pass "lint: a realistic seed/DDL migration with 54 keyword-then-parenthesis forms and 6 type modifiers is clean with zero suppressions" || flunk "lint: the realistic syntax migration" "rc=$rc ${out:0:200}"
 # inputs that are bytes, not text: generated here
 g="$tmp/gen"; mkdir -p "$g"
 P="SET lock_timeout = '5s';"
@@ -360,6 +365,16 @@ mutant "VALIDATE in the ADD transaction not flagged" "$lint" '                  
 mutant "an ADD ... NOT VALID is not remembered for its transaction" "$lint" '                        if in_tx and has_seq(d0, "NOT", "VALID"):' '                        if False:' "FAIL CONSTRAINT-NOT-VALID " "$b/validate_in_the_transaction_of_its_not_valid.sql"
 mutant "ROLLBACK TO SAVEPOINT does not restore the SETs" "$lint" '                    _, sess, loc = sp[hit[-1]]' '                    pass' "FAIL NO-LOCK-TIMEOUT " "$b/lock_timeout_undone_by_rollback_to_savepoint.sql"
 imutant "stable pg_current_xact_id() in ADD COLUMN DEFAULT read as volatile" "$lint" '"timeofday", "nextval", "setseed")' '"timeofday", "nextval", "setseed", "pg_current_xact_id")' "$fx/good/closed_world_safe_forms.sql"
+imutant "LOCALTIMESTAMP removed from the syntax keywords" "$lint" 'LOCALTIME LOCALTIMESTAMP NOT' 'LOCALTIME NOT' "$fx/good/realistic_seed_and_ddl_syntax.sql"
+imutant "VALUES removed from the syntax keywords" "$lint" 'VALUES WHEN WHERE' 'WHEN WHERE' "$fx/good/realistic_seed_and_ddl_syntax.sql"
+imutant "LATERAL removed from the syntax keywords" "$lint" 'LATERAL LIMIT' 'LIMIT' "$fx/good/realistic_seed_and_ddl_syntax.sql"
+imutant "TO removed from the syntax keywords" "$lint" 'THEN TO UNION' 'THEN UNION' "$fx/good/realistic_seed_and_ddl_syntax.sql"
+imutant "ON CONFLICT no longer syntax" "$lint" '        return pu == "ON"' '        return False' "$fx/good/realistic_seed_and_ddl_syntax.sql"
+imutant "ROLLUP/CUBE no longer syntax" "$lint" '        return "GROUP" in W' '        return False' "$fx/good/realistic_seed_and_ddl_syntax.sql"
+imutant "LIKE/JOIN/OVERLAPS/SET after an operand no longer syntax" "$lint" '    return p.k in ("q", "n", "s", "d") or (p.k == "p" and p.v in ")]") or (p.k == "w" and pu not in CLAUSE_WORDS)' '    return False' "$fx/good/realistic_seed_and_ddl_syntax.sql"
+mutant "a keyword-named function is syntax anywhere" "$lint" '(up in KW_CONTEXT and ctx_ok(up, t, k - 1, W))' '(up in KW_CONTEXT)' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/function_named_like_a_keyword.sql"
+mutant "a trigger may run any function" "$lint" '                        if fkey not in FN_SEEN:' '                        if False:' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/trigger_runs_a_function_not_created_here.sql"
+imutant "created functions are not remembered for triggers" "$lint" '                    FN_SEEN.add(fkey)' '                    pass' "$fx/good/realistic_seed_and_ddl_syntax.sql"
 imutant "a U&\"...\" identifier read as three tokens" "$lint" 'if i >= 2 and raw[i - 1] == "&" and raw[i - 2] in "uU" and (i < 3 or not isid(raw[i - 3])):' 'if False:' "$fx/good/closed_world_safe_forms.sql"
 imutant "a comment-like or backslash text inside a string read as code" "$lint" '        if c == "'"'"'":' '        if c == "\x01":' "$fx/good/closed_world_safe_forms.sql"
 
