@@ -50,7 +50,7 @@ HTTP_STEPS = {"request": ({"method", "url", "headers", "as"}, {"url"}), "tick": 
 HTTP_EXPECT = {"responses", "origin", "stored", "pending"}
 HTTP_RESPONSE_KEYS = {"status", "body", "source", "age", "headers"}
 HTTP_ORIGIN_KEYS = {"calls", "conditional", "bodies_sent"}
-HTTP_RESOURCE_KEYS = {"status", "headers", "body", "body_by", "unsafe_status"}
+HTTP_RESOURCE_KEYS = {"status", "headers", "body", "body_by", "etag_by", "unsafe_status"}
 HTTP_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH"}
 
 

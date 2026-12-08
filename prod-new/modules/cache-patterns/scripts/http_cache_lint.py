@@ -22,7 +22,9 @@ Rules (each finding names the rule and the fix):
   VALIDATORS-MISSING    the route is meant to be revalidated and the response has neither ETag nor Last-Modified
   UNDECLARED-ROUTE      a sample for a route the routes file does not declare
   NO-SAMPLE             a declared route with no sample: its headers were never checked
-NOTEs are printed, never counted: `s-maxage` next to `stale-while-revalidate` / `stale-if-error` (a specification-following shared cache gives the
+  TARGETED-CACHE-CONTROL a per-user or never-cache route whose `CDN-Cache-Control` or `Surrogate-Control` makes it cacheable (max-age or s-maxage above 0
+                        without `private` / `no-store` IN THAT HEADER): a CDN that implements targeted cache control obeys it instead of `Cache-Control`
+NOTEs are printed, never counted: any route carrying `CDN-Cache-Control` or `Surrogate-Control` (targeted cache control is outside this lint: a CDN may follow it instead of Cache-Control), `s-maxage` next to `stale-while-revalidate` / `stale-if-error` (a specification-following shared cache gives the
 stale window no effect on such a response; see contracts/http.md rule 10), and a validator next to `no-store` on a route that did not declare validators.
 Input hygiene: a duplicate JSON key (also two header names that differ only in case) is INVALID, never "the last one wins"; a header value may be a
 string or a LIST of strings (joined with ", "); header and directive names are case-insensitive. A field-qualified `private="x"` or `no-cache="x"` is NOT
@@ -149,6 +151,13 @@ def lint_one(route, hdrs):
         bad = sorted(vary_names(h) & {"cookie", "authorization", "*"})
         out.append(("VARY-ON-PUBLIC", "a public route varies on %s: one copy per visitor, or never a hit (`*`)" % ", ".join(bad),
                     "vary only on headers that change the body for everyone (Accept-Encoding, Accept-Language), or declare the route per-user"))
+    for tname in ("cdn-cache-control", "surrogate-control"):
+        if tname in h:
+            notes.append("targeted cache control is outside this lint: a CDN may follow %s instead of Cache-Control" % tname)
+            tcc = parse_cc(h[tname])
+            if aud in ("per-user", "never") and not (plain(tcc, "private") or "no-store" in tcc) and (seconds(tcc, "max-age") > 0 or seconds(tcc, "s-maxage") > 0):
+                out.append(("TARGETED-CACHE-CONTROL", "a %s route carries %s: %s, which a CDN that implements targeted cache control obeys over Cache-Control" % (aud, tname, h[tname]),
+                            "remove the header, or make it `no-store` / `private` like Cache-Control"))
     if "no-store" in cc and route.get("validators"):
         out.append(("NO-STORE-VALIDATORS", "`no-store` on a route declared with validators: nothing is kept, so the ETag / Last-Modified can never be used",
                     "declare validators: false, or replace `no-store` with `private, no-cache` if revalidation is the intent"))

@@ -258,7 +258,9 @@ def check(root, only=None):
                 banned = BANNED_RUNNER if f == "runner.py" else BANNED_CORE
                 for m in sorted(imports_of(read(os.path.join(rd, f))) & banned):
                     out.append("HERMETIC: ref/%s imports %s (the reference reads no clock, random source, thread, process or network)" % (f, m))
-    if want("SHADOW"):
+    if want("SHADOW") and not hasattr(sys, "stdlib_module_names"):
+        out.append("SHADOW: needs Python 3.10 or newer to check standard-library names (sys.stdlib_module_names is missing); run the check on the CI image's Python")
+    elif want("SHADOW"):
         for sub in (("patterns", "ref"), ("patterns", "tests"), ("scripts",)):
             base = os.path.join(root, *sub)
             for dirpath, dirnames, filenames in os.walk(base):

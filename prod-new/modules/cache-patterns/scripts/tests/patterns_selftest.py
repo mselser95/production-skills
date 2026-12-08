@@ -286,6 +286,8 @@ lint_red("the Vary a declared header needs is missing", "MISSING-VARY", _drop("/
 lint_red("public route varies on Cookie", "VARY-ON-PUBLIC", _hdr("/catalog", vary="accept-language, cookie"))
 lint_red("public route with Vary: *", "VARY-ON-PUBLIC", _hdr("/catalog", vary="*"))
 lint_red("no-store on a never route that declares validators", "NO-STORE-VALIDATORS", lambda routes, samples: routes["routes"][5].update(validators=True))
+lint_red("a per-user route made cacheable by CDN-Cache-Control", "TARGETED-CACHE-CONTROL", _hdr("/account", **{"CDN-Cache-Control": "max-age=600"}))
+lint_red("a never-cache route made cacheable by Surrogate-Control", "TARGETED-CACHE-CONTROL", _hdr("/health", **{"surrogate-control": "max-age=60"}))
 lint_red("a field-qualified private does not protect a per-user route", "PER-USER-SHARED", _hdr("/account", **{"cache-control": 'private="set-cookie", max-age=60'}))
 lint_red("a field-qualified private in capitals does not protect a per-user route", "PER-USER-SHARED", _hdr("/account", **{"cache-control": 'PRIVATE="x", max-age=60'}))
 lint_red("a list-valued Cache-Control is read, not taken as empty", "PERSONALISED-DIRECTIVE", _hdr("/account", **{"cache-control": ["private", "s-maxage=600", "max-age=60"]}))
@@ -301,6 +303,14 @@ def _lint_note():
     _sample(samples, "/health")["etag"] = '"h-1"'
     found, notes = lint.lint(routes, samples)
     return None if not found and any(n[0] == "/health" for n in notes) else "findings=%r notes=%r" % (found, notes)
+
+
+@case("lint note: any route carrying a targeted cache-control header gets a note")
+def _lint_targeted_note():
+    routes, samples = _lint_docs()
+    _sample(samples, "/catalog")["cdn-cache-control"] = "max-age=300"
+    found, notes = lint.lint(routes, samples)
+    return None if not found and any(n[0] == "/catalog" and "targeted cache control is outside this lint" in n[1] for n in notes) else "findings=%r notes=%r" % (found, notes)
 
 
 def _cli(routes_text, samples_text):
@@ -341,6 +351,8 @@ def _lint_dup_control():
 
 lint_red("a sample for an undeclared route", "UNDECLARED-ROUTE", lambda routes, samples: samples["responses"].append({"route": "/x", "headers": {"cache-control": "no-store"}}))
 lint_red("a declared route has no sample", "NO-SAMPLE", lambda routes, samples: samples["responses"].pop())
+lint_green("a public route with a targeted header", _hdr("/catalog", **{"cdn-cache-control": "max-age=300"}))
+lint_green("a per-user route whose targeted header says no-store", _hdr("/account", **{"cdn-cache-control": "no-store"}))
 lint_green("a list-valued Cache-Control that is honest", _hdr("/account", **{"cache-control": ["private", "max-age=60"]}))
 lint_green("mixed-case header and directive names", lambda routes, samples: (_sample(samples, "/account").clear(), _sample(samples, "/account").update({"Cache-Control": "PRIVATE, Max-Age=60", "ETag": '"a-9"'})))
 lint_green("header names in capitals and the directive order changed", lambda routes, samples: _sample(samples, "/account").update({"Cache-Control": "max-age=60, private"}) or _sample(samples, "/account").pop("cache-control"))

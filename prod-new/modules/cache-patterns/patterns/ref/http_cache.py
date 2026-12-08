@@ -63,6 +63,9 @@ class Origin:
             return self._answer(404, {}, "not found")
         hdrs = {k.lower(): v for k, v in res.get("headers", {}).items()}
         hdrs.setdefault("date", str(self.clock.ms))
+        eby = res.get("etag_by")  # a different representation has its own strong validator
+        if eby:
+            hdrs["etag"] = eby["values"].get(headers.get(eby["header"]), eby.get("default", ""))
         status = res.get("status", 200)
         if status == 200:
             if "if-none-match" in headers:
