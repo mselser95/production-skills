@@ -78,7 +78,7 @@ def _live(entry, now):
 
 
 class FakeStore:
-    """A key-value store with TTLs, miss leases and two atomic guarded writes. No eviction is modelled: a key lives until its TTL."""
+    """A key-value store with TTLs, miss leases and two atomic guarded writes. Nothing is evicted by itself: a key lives until its TTL, a delete or an overwrite, unless a vector injects `evict`."""
 
     def __init__(self, clock, faults, latency_ms=0, lease_ttl_ms=10000):
         self.clock, self.faults, self.latency_ms, self.lease_ttl_ms = clock, faults, latency_ms, lease_ttl_ms

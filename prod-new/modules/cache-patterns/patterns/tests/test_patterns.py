@@ -7,6 +7,7 @@ Run: python3 -I -B patterns/tests/test_patterns.py   (standard library only; it 
   * every honest variant (a behaviour-preserving edit) must leave every vector green;
   * VECTOR_IDS below must equal the ids in vectors/*.json, so a vector with no test (or a test for a vector that is gone) fails.
 """
+import functools
 import json
 import os
 import shutil
@@ -47,8 +48,73 @@ VECTOR_IDS = {
         'guards.write-deletes-every-replica',
         'guards.cold-key-uses-the-plain-key',
         'guards.stale-replica-fill-is-refused-by-the-lease',
+        'guards.reader-told-the-lease-is-held-serves-without-filling',
         'guards.unguarded-replica-fill-bound-is-the-ttl',
         'guards.undeleted-replica-is-stale-for-at-most-the-ttl',
+    ],
+    'http': [
+        'http.fresh-response-is-a-hit',
+        'http.private-response-is-never-served-to-a-second-user',
+        'http.no-store-is-never-stored',
+        'http.no-cache-is-stored-but-never-used-unvalidated',
+        'http.no-cache-revalidation-304-sends-no-body',
+        'http.response-with-set-cookie-is-not-stored-under-the-house-rule',
+        'http.set-cookie-storage-leaks-the-cookie-to-the-next-user',
+        'http.non-200-status-is-not-stored',
+        'http.authorized-request-response-without-permission-is-not-stored',
+        'http.authorized-request-response-with-public-may-be-shared',
+        'http.stored-response-is-not-reused-for-an-authorized-request',
+        'http.vary-separates-variants',
+        'http.request-lacking-the-varied-header-gets-its-own-variant',
+        'http.vary-star-never-matches',
+        'http.header-not-named-by-vary-does-not-split-the-cache',
+        'http.validation-304-extends-freshness',
+        'http.validation-304-updates-the-stored-headers',
+        'http.validation-200-replaces-the-stored-response',
+        'http.last-modified-validator-is-used-without-an-etag',
+        'http.non-storable-replacement-evicts-the-old-copy',
+        'http.no-explicit-freshness-is-stale-at-once',
+        'http.must-revalidate-forbids-stale-when-the-origin-is-down',
+        'http.proxy-revalidate-forbids-stale-serving-too',
+        'http.stale-if-error-serves-stale-within-its-window',
+        'http.stale-if-error-ends-with-its-window',
+        'http.origin-5xx-counts-as-an-error-for-stale-if-error',
+        'http.must-revalidate-passes-an-origin-5xx-through',
+        'http.no-cache-response-is-never-served-stale-on-error',
+        'http.stale-while-revalidate-serves-stale-then-refreshes-in-the-background',
+        'http.stale-while-revalidate-asks-the-origin-only-after-the-drain',
+        'http.stale-while-revalidate-window-is-bounded',
+        'http.stale-while-revalidate-queues-one-validation-per-entry',
+        'http.stale-while-revalidate-is-refused-by-must-revalidate',
+        'http.failed-background-validation-keeps-the-stale-copy',
+        'http.s-maxage-stale-window-needs-the-opt-out',
+        'http.s-maxage-forbids-the-stale-window-by-default',
+        'http.s-maxage-beats-max-age',
+        'http.max-age-beats-expires',
+        'http.expires-alone-gives-the-lifetime',
+        'http.age-header-reduces-the-remaining-freshness',
+        'http.date-header-in-the-past-ages-the-response',
+        'http.unsafe-method-invalidates-the-url',
+        'http.failed-unsafe-method-invalidates-nothing',
+        'http.origin-change-is-invisible-until-the-lifetime-ends',
+        'http.request-no-cache-forces-a-validation',
+        'http.request-max-age-0-forces-a-validation',
+        'http.request-max-age-limits-the-age-served',
+        'http.only-if-cached-never-contacts-the-origin',
+        'http.only-if-cached-is-not-answered-from-a-stale-copy',
+        'http.forced-validation-is-never-answered-with-stale',
+        'http.request-no-store-bypasses-the-cache-and-stores-nothing',
+        'http.request-no-store-leaves-a-stored-copy-untouched',
+        'http.authorized-request-response-with-only-s-maxage-may-be-shared',
+        'http.authorized-request-response-with-only-must-revalidate-may-be-shared',
+        'http.unsafe-method-removes-every-variant-of-the-url',
+        'http.validation-304-refreshes-only-the-matching-variant',
+        'http.response-arriving-older-than-its-lifetime-is-stale-at-once',
+        'http.stale-while-revalidate-serves-one-second-before-the-edge',
+        'http.stale-while-revalidate-edge-is-already-outside',
+        'http.stale-while-revalidate-one-second-past-the-edge',
+        'http.stale-if-error-serves-one-second-before-the-edge',
+        'http.stale-if-error-edge-is-already-outside',
     ],
     'negative': [
         'negative.notfound-is-cached-under-its-own-ttl',
@@ -151,7 +217,9 @@ def load(path):
         return json.load(f)
 
 
+@functools.lru_cache(maxsize=None)
 def all_vectors():
+    """The vector files, read once per run (the tests only read the result)."""
     return {fn[:-5]: load(os.path.join(VEC, fn))["vectors"] for fn in sorted(os.listdir(VEC)) if fn.endswith(".json")}
 
 
@@ -159,6 +227,12 @@ def failing(ref_dir):
     """ids of the vectors that fail on the reference found in ref_dir."""
     ref = runner.load_ref(ref_dir)
     return {v["id"]: p for vs in all_vectors().values() for v in vs for p in [runner.run_vector(v, ref)] if p}
+
+
+def run_one(ref_dir, vid):
+    """The problems the reference in ref_dir reports for ONE vector (a mutant only has to be red on the vector it names: cheap by construction)."""
+    vec = next(v for vs in all_vectors().values() for v in vs if v["id"] == vid)
+    return runner.run_vector(vec, runner.load_ref(ref_dir))
 
 
 def scratch_copy(edits):
@@ -251,6 +325,55 @@ class Strictness(unittest.TestCase):
         self.assertTrue(any("unknown counter" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
 
 
+def _http_vector(**over):
+    """A minimal valid http vector, with `over` applied."""
+    v = {"id": "http.x", "title": "t", "subject": "http_shared_cache", "config": {"strict_s_maxage": False, "set_cookie": "never-store"},
+         "origin": {"resources": {"/a": {"headers": {"cache-control": "public, max-age=60"}, "body": "b"}}},
+         "steps": [{"op": "request", "url": "/a", "as": "a"}], "expect": {"responses": {"a": {"body": "b"}}}}
+    v.update(over)
+    return v
+
+
+class HttpStrictness(unittest.TestCase):
+    """The http vectors are strict like the others: a typo is a failure, never a green vector. The ttl_jitter random script is range-checked."""
+
+    def run_it(self, vec):
+        return runner.run_vector(vec, runner.load_ref(REF))
+
+    def errs(self, vec):
+        return runner.validate({"schema": 2, "pattern": "http", "vectors": [vec]}, set(), "http.json")
+
+    def test_the_minimal_vector_is_green_and_valid(self):
+        self.assertEqual(self.run_it(_http_vector()), [])
+        self.assertEqual(self.errs(_http_vector()), [])
+
+    def test_unknown_config_key_is_refused(self):
+        self.assertTrue(any("schema" in p for p in self.run_it(_http_vector(config={"strict_s_maxage": False, "set_cookie": "never-store", "vary": 1}))))
+
+    def test_missing_config_key_is_refused(self):
+        self.assertTrue(any("schema" in p for p in self.run_it(_http_vector(config={"set_cookie": "never-store"}))))
+
+    def test_unknown_step_key_op_and_expect_field_are_refused_by_the_schema(self):
+        self.assertTrue(any("unknown key" in e for e in self.errs(_http_vector(steps=[{"op": "request", "url": "/a", "hdrs": {}}]))))
+        self.assertTrue(any("unknown op" in e for e in self.errs(_http_vector(steps=[{"op": "sleep", "s": 1}]))))
+        self.assertTrue(any("unknown field" in e for e in self.errs(_http_vector(expect={"responses": {"a": {"bdy": "b"}}}))))
+        self.assertTrue(any("unknown expect key" in e for e in self.errs(_http_vector(expect={"resposes": {}}))))
+        self.assertTrue(any("unknown field" in e for e in self.errs(_http_vector(expect={"origin": {"call": 1}}))))
+
+    def test_upper_case_header_names_and_unknown_methods_are_refused(self):
+        self.assertTrue(any("lower case" in e for e in self.errs(_http_vector(steps=[{"op": "request", "url": "/a", "headers": {"Vary": "x"}}]))))
+        self.assertTrue(any("method" in e for e in self.errs(_http_vector(steps=[{"op": "request", "url": "/a", "method": "HEAD"}]))))
+
+    def test_a_wrong_expectation_is_red(self):
+        self.assertTrue(self.run_it(_http_vector(expect={"responses": {"a": {"body": "other"}}})))
+
+    def test_a_random_script_outside_zero_one_is_refused(self):
+        v = {"id": "ttl_jitter.x", "title": "t", "subject": "ttl_jitter", "config": {"base_ttl_ms": 1000, "jitter_frac": 0.15}, "origin": {"rows": {"k": "v"}},
+             "rng": [1.5], "steps": [{"op": "get", "key": "k", "as": "a"}], "expect": {"store": {"k": {}}}}
+        errs = runner.validate({"schema": 2, "pattern": "ttl_jitter", "vectors": [v]}, set(runner.load_ref(REF).SUBJECTS))
+        self.assertTrue(any("rng must be" in e for e in errs))
+
+
 def _vector_test(vid):
     def t(self):
         ref = runner.load_ref(REF)
@@ -264,10 +387,15 @@ def _mutant_test(name, f, old, new, kills):
         d, why = scratch_copy([(f, old, new)])
         self.assertIsNone(why, name + ": the mutation did not apply")
         try:
-            red = failing(os.path.join(d, "ref"))
+            problems = run_one(os.path.join(d, "ref"), kills)
         finally:
             shutil.rmtree(d)
-        self.assertIn(kills, red, "%s: the mutant is green on %s (red on: %s)" % (name, kills, sorted(red)))
+        self.assertTrue(problems, "%s: the mutant is green on %s" % (name, kills))
+        by_assertion = [p for p in problems if not p.startswith("crash ")]
+        if name in mutants.CRASH_EXPECTED:
+            self.assertFalse(by_assertion, "%s: annotated crash-expected, but it fails an expectation now: remove it from CRASH_EXPECTED" % name)
+        else:
+            self.assertTrue(by_assertion, "%s: red only by a crash (%s): make it fail an expectation, or annotate it in CRASH_EXPECTED" % (name, problems[0][:120]))
     return t
 
 

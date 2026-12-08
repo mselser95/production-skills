@@ -1,0 +1,8 @@
+{"schema": 1, "responses": [
+ {"route": "/assets/app.js", "headers": {"cache-control": "public, max-age=31536000, immutable"}},
+ {"route": "/catalog", "headers": {"cache-control": "public, s-maxage=60, stale-while-revalidate=30", "etag": "\"c-17\"", "vary": "accept-language"}},
+ {"route": "/account", "headers": {"cache-control": "private, max-age=60", "etag": "\"a-9\""}},
+ {"route": "/orders", "headers": {"cache-control": "private, no-cache", "etag": "\"o-4\""}},
+ {"route": "/login", "headers": {"cache-control": "no-store", "set-cookie": "sid=abc; HttpOnly; Secure"}},
+ {"route": "/health", "headers": {"cache-control": "no-store"}}
+]}
