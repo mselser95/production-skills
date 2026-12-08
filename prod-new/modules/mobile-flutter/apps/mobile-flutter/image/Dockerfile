@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # The Flutter toolchain image of this unit: Debian (pinned by digest) plus Google's own Flutter archive (pinned by sha256).
 # Build only through gates/in-flutter.sh --build-image (it passes the three build args from image.lock). The Android SDK, a JDK and
 # Xcode are NOT in this image on purpose: see the README ("What was built").
@@ -63,4 +63,4 @@ ENV PATH=/opt/flutter/bin:/opt/flutter/bin/cache/dart-sdk/bin:${PATH} \
 COPY precache-verify.sh /usr/local/bin/precache-verify.sh
 ARG CACHE_BUST=
 ARG PRECACHE_TREE_SHA256
-RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"
+RUN --network=none /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"

@@ -289,12 +289,33 @@ def apt_snapshot():
             fail("apt-snapshot", "gates/in-flutter.sh must pass %s to the build" % why)
     if not re.fullmatch(r"[0-9a-f]{64}", d.get("PRECACHE_TREE_SHA256", "")):
         fail("apt-snapshot", "image.lock needs PRECACHE_TREE_SHA256 (the digest of everything `flutter precache` wrote)")
-    if 'RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' not in dock or "COPY precache-verify.sh" not in dock or "flutter precache" in code:
+    if 'RUN --network=none /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' not in dock or "COPY precache-verify.sh" not in dock or "flutter precache" in code:
         fail("apt-snapshot", "the Dockerfile must run image/precache-verify.sh (which runs `flutter precache` itself) and nothing else may precache")
+    if not re.match(r"# syntax=docker/dockerfile:1@sha256:[0-9a-f]{64}\n", dock):
+        fail("apt-snapshot", "the Dockerfile's first line must pin the BuildKit frontend by digest (`# syntax=docker/dockerfile:1@sha256:...`): `RUN --network=none` and `ADD --checksum` need it")
     pv = m(A + "/image/precache-verify.sh") or ""
-    for needle in ("export LC_ALL=C", "find $roots -type l | while", "readlink", "lnk ", "comm -13", "comm -23", "the first-use commands wrote files outside the expected set:", "the first-use commands removed files that were there before:", "EXPECTED_REMOVED='^/opt/flutter/\\.pub-preload-cache/", 'gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"', 'comm -13 "$work/before" "$work/after" > "$work/delta"', '-newer "$work/marker"', "did not create", "-printf '%m %p", "find / -xdev \\( -path /proc", "-newer", 'roots="/opt/flutter $HOME"', 'sed "/\\"generated\\":/d"'):
+    for needle in ("export LC_ALL=C", "find $roots -type l | while", "readlink", "lnk ", "comm -13", "comm -23", "the first-use commands wrote files outside the expected set:", "the first-use commands removed files that were there before:", "EXPECTED_REMOVED='^$'", "dart pub cache preload /opt/flutter/.pub-preload-cache/*.tar.gz", "get --offline --example", 'gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"', 'comm -13 "$work/before" "$work/after" > "$work/delta"', '-newer "$work/marker"', "did not create", "-printf '%m %p", "find / -xdev \\( -path /proc", "-newer", 'roots="/opt/flutter $HOME"',
+                   'find $roots -type f -print0 | sort -z > "$work/files0"',
+                   'xargs -0 -r sha256sum < "$work/files0" | sed \'s/^\\([0-9a-f]*\\)  /\\1 /\' | sort -k2 > "$work/hashes"',
+                   "find $roots -type f -printf '%m %p\\n' > \"$work/modes\""):
         if needle not in pv:
             fail("apt-snapshot", "image/precache-verify.sh lacks %r (delta of bin/cache, modes, symlinks as text, vanished files, expected set)" % needle)
+    # NO exclusion: the three lines that build the digest input are exact (above), and no line may filter anything out beyond the enumerated ones.
+    allowed_filters = (
+        '''unexpected="$( { cat "$work/delta.paths"; printf '%s\\n' "$stray"; } | grep -v '^$' | sort -u | grep -v -E "$EXPECTED" || true)"''',
+        'gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"',
+        'find / -xdev \\( -path /proc -o -path /sys -o -path /dev -o -path "$work" \\) -prune -o',
+    )
+    excl = re.compile(r"grep\s+(-\S+\s+)*-\S*v|-not\s+-path|!\s+-path|-prune|\bsed\b[^|]*['\"]\s*/[^'\"]*/\s*d\b|\bsed\b[^|]*['\"]\s*\d+\s*d\b")
+    for ln in pv.splitlines():
+        code_ln = re.sub(r" #.*$", "", ln).strip()
+        if code_ln.startswith("#") or not excl.search(code_ln):
+            continue
+        if not any(code_ln.startswith(a) for a in allowed_filters):
+            fail("apt-snapshot", "image/precache-verify.sh filters something out of the digest (no exclusion is allowed beyond the enumerated ones): %s" % code_ln[:90])
+    for tok, n in (('"$work/files0"', 2), ('"$work/hashes"', 2), ('"$work/modes"', 2)):
+        if pv.count(tok) != n:
+            fail("apt-snapshot", "image/precache-verify.sh uses %s %d times, expected %d (the digest input is built by the three exact lines and read once)" % (tok, pv.count(tok), n))
     pvcode = "\n".join(re.sub(r" #.*$", "", l) for l in pv.splitlines() if not l.lstrip().startswith("#"))
     if "mtime" in pvcode or "%T" in pvcode or "%Y" in pvcode or "%t" in pvcode:
         fail("apt-snapshot", "the precache digest must not contain a timestamp")

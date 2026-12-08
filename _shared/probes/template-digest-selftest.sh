@@ -137,7 +137,7 @@ for mode in nohash short nth; do
     cp "$d/prod-new/TEMPLATE-DIGEST" "$work/digest.keep"; rm -f "$work/nth.count"
     if [[ $m = write ]]; then args=(--write); else args=(); fi
     PATH="$stubs/$mode:$PATH" check "a hash program that fails ($mode), $m mode: REFUSES (rc 2) naming shasum" 2 "$d" "shasum" "${args[@]}"
-    if cmp -s "$work/digest.keep" "$d/prod-new/TEMPLATE-DIGEST" && [[ ! -e "$d/prod-new/TEMPLATE-DIGEST.tmp" ]]; then printf '  ok    %-58s\n' "hash failure ($mode), $m: the digest file is byte-identical and no .tmp is left"; ok=$((ok+1))
+    if cmp -s "$work/digest.keep" "$d/prod-new/TEMPLATE-DIGEST" && ! compgen -G "$d/prod-new/TEMPLATE-DIGEST.*" >/dev/null; then printf '  ok    %-58s\n' "hash failure ($mode), $m: the digest file is byte-identical and no .tmp is left"; ok=$((ok+1))
     else printf '  FAIL  %-58s\n' "hash failure ($mode), $m: the digest file changed or a .tmp was left"; failed=$((failed+1)); fi
   done
 done
@@ -148,6 +148,20 @@ if sed -i.bak -e 's/^  \[\[ "\$h" =~ \$HEX64 \]\] || .*$/  :/' -e 's/^\[\[ "\$di
   if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the per-file hash-shape check removed -> a truncated hash is accepted (RED)"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "mutation: the hash-shape check removed still refuses"; failed=$((failed+1)); fi
 else printf '  FAIL  %-58s\n' "mutation not applied (hash shape)"; failed=$((failed+1)); fi
+# 7. THE TEMP NAME IS UNIQUE AND EXCLUSIVE: a symlink planted at the old fixed name (TEMPLATE-DIGEST.tmp) is not followed, and two --write runs in parallel both end with a correct digest.
+d=$(fixture tmpname scripts/a.sh scripts/b.sh)
+printf 'victim\n' > "$work/victim"; ln -s "$work/victim" "$d/prod-new/TEMPLATE-DIGEST.tmp"
+( cd "$d" && bash scripts/template-digest.sh --write >/dev/null 2>&1 )
+if [[ "$(cat "$work/victim")" == victim ]]; then printf '  ok    %-58s\n' "a planted TEMPLATE-DIGEST.tmp symlink is not followed (the victim is untouched)"; ok=$((ok+1))
+else printf '  FAIL  %-58s\n' "the planted symlink was followed"; failed=$((failed+1)); fi
+check "...and the written digest is in step" 0 "$d" "in step"
+rm -f "$d/prod-new/TEMPLATE-DIGEST.tmp"
+d=$(fixture parallel scripts/a.sh scripts/b.sh scripts/c.sh)
+pids=(); for _ in 1 2 3 4 5 6; do ( cd "$d" && bash scripts/template-digest.sh --write >/dev/null 2>&1 ) & pids+=($!); done
+bad=0; for p in "${pids[@]}"; do wait "$p" || bad=$((bad+1)); done
+if (( bad == 0 )) && ! compgen -G "$d/prod-new/TEMPLATE-DIGEST.*" >/dev/null; then printf '  ok    %-58s\n' "six parallel --write runs all succeed and leave no temp file"; ok=$((ok+1))
+else printf '  FAIL  %-58s\n' "parallel --write: $bad failed or a temp was left"; failed=$((failed+1)); fi
+check "...and the digest they left is in step" 0 "$d" "in step"
 # mutation: without the status check the same stub cases must turn red (a copy of the subject with the check disabled)
 mut="$work/mut"; rm -rf "$mut"; cp -R "$d" "$mut"
 if sed -i.bak -e 's/^if (( sort_rc != 0 )).*$/if false; then/' -e 's/^(( ${#HH\[@\]} == ${#FILES\[@\]} )).*$/:/' "$mut/scripts/template-digest.sh" && ! cmp -s "$mut/scripts/template-digest.sh" "$d/scripts/template-digest.sh"; then

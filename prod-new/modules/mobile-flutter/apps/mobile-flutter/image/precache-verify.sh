@@ -16,24 +16,19 @@ export LC_ALL=C
 roots="/opt/flutter $HOME"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-# NOT pinned, by name: pub keeps a cache of the pub.dev API's version listings (`<package>-versions.json`) while it resolves. They come from the network at
-# build time, hold "latest version" data that changes with the day, and a different SET of them appears from run to run (measured: 102 and 103 files, the
-# only difference between two from-scratch runs). They are metadata for resolution, not package content (the packages are unpacked from the archives that ship
-# in the Flutter archive); they are listed in the expected set and left out of the digest.
-VOLATILE="^$HOME/\\.pub-cache/hosted/pub\\.dev/\\.cache/[^/]+-versions\\.json\$"
 snap() { # mode, sha256 and path of every file under the roots, sorted bytewise; no mtimes. A symlink is hashed by its TARGET TEXT, never followed.
   # A path may hold spaces (a path is the rest of the line); a newline in a path is refused. Three tool runs over the whole tree, not one process per file.
   # shellcheck disable=SC2086
   if [ "$(find $roots \( -type f -o -type l \) -name '*
 *' | wc -l)" != 0 ]; then echo "a newline in a path under $roots: not supported" >&2; return 1; fi
   # shellcheck disable=SC2086
-  find $roots -type f -print0 | sort -z | grep -z -v -E "$VOLATILE" > "$work/files0" || true
-  # One file is hashed WITHOUT its timestamp line: pub writes `"generated": "<time>"` into .dart_tool/package_config.json on every run. Every other
-  # file is hashed whole.
-  grep -z -v '/\.dart_tool/package_config\.json$' "$work/files0" | xargs -0 -r sha256sum | sed 's/^\([0-9a-f]*\)  /\1 /' > "$work/hashes"
-  grep -z '/\.dart_tool/package_config\.json$' "$work/files0" | xargs -0 -r -n1 sh -c 'printf "%s %s\n" "$(sed "/\"generated\":/d" "$1" | sha256sum | cut -d" " -f1)" "$1"' sh >> "$work/hashes"
+  find $roots -type f -print0 | sort -z > "$work/files0"
+  # EVERY file is hashed whole: there is no exclusion of any file or line. (An earlier version stripped a `"generated": "<time>"` line from
+  # `.dart_tool/package_config.json`; measured on the pinned SDK, none of the three package_config.json files holds that key, so it never removed
+  # anything and is gone. If a future SDK writes a timestamp, two from-scratch builds differ and the proof fails: that is the signal, not a filter.)
+  xargs -0 -r sha256sum < "$work/files0" | sed 's/^\([0-9a-f]*\)  /\1 /' | sort -k2 > "$work/hashes"
   # shellcheck disable=SC2086
-  find $roots -type f -printf '%m %p\n' | grep -v -E "$VOLATILE" > "$work/modes" || true
+  find $roots -type f -printf '%m %p\n' > "$work/modes"
   awk 'NR == FNR { m[substr($0, index($0, " ") + 1)] = $1; next }
        { h = $1; p = substr($0, index($0, " ") + 1); if (!(p in m)) { print "no mode for " p > "/dev/stderr"; bad = 1; next } print m[p], h, p }
        END { exit bad }' "$work/modes" "$work/hashes"
@@ -43,7 +38,14 @@ snap() { # mode, sha256 and path of every file under the roots, sorted bytewise;
 snap > "$work/before.raw"
 sort "$work/before.raw" > "$work/before"
 : > "$work/marker"
-# The first-use commands: the FIRST flutter command compiles the tool and may download artefacts; precache fetches the rest.
+# The Flutter tool runs `pub get` for ITS OWN dependencies (packages/flutter_tools) on first use. ONLINE that contacts pub.dev for the version listings
+# (about 100 `<package>-versions.json` files that differ from run to run), and OFFLINE it retries for tens of minutes and fails (measured: 43 minutes in
+# `flutter precache`, then "Failed to update packages"). So the dependencies are installed from the package archives that ship inside the hash-pinned
+# Flutter archive (`dart pub cache preload`) and resolved with `--offline`, BEFORE the tool asks: it then finds its package config current and never
+# opens a connection. The Dockerfile runs this script with `RUN --network=none`, so a download cannot happen at all.
+dart pub cache preload /opt/flutter/.pub-preload-cache/*.tar.gz
+dart pub --directory /opt/flutter/packages/flutter_tools get --offline --example
+# The first-use commands: the FIRST flutter command compiles the tool; precache (the web SDK and engine artefacts are already in the archive) checks it.
 git config --global --add safe.directory /opt/flutter
 flutter config --no-analytics --no-cli-animations >/dev/null
 dart --disable-analytics >/dev/null
@@ -54,11 +56,11 @@ sort "$work/after.raw" > "$work/after"
 comm -13 "$work/before" "$work/after" > "$work/delta"
 cut -d' ' -f3- "$work/before" | sort > "$work/before.paths"
 cut -d' ' -f3- "$work/after" | sort > "$work/after.paths"
-# A removal counts like a write: the tool CONSUMES the preloaded package archives that ship in the Flutter archive (they are unpacked into the pub
-# cache and deleted). Each removed file enters the digest as `rm <mode> <sha256> <path>` and must be in the expected-removal set; any other removal fails.
+# A removal counts like a write: each removed file would enter the digest as `rm <mode> <sha256> <path>`, and the expected-removal set is EMPTY, so any
+# removal fails the build (online, the tool used to consume the preloaded package archives; offline with `dart pub cache preload` it does not).
 comm -23 "$work/before.paths" "$work/after.paths" > "$work/removed.paths"
 awk 'NR == FNR { r[$0] = 1; next } { p = substr($0, index(substr($0, index($0, " ") + 1), " ") + index($0, " ") + 1); if (p in r) print "rm", $0 }' "$work/removed.paths" "$work/before" | sort > "$work/removed"
-EXPECTED_REMOVED='^/opt/flutter/\.pub-preload-cache/[A-Za-z0-9_.+-]+\.tar\.gz$'
+EXPECTED_REMOVED='^$' # nothing may be removed (the preloaded package archives stay where they are)
 gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"
 if [ -n "$gone" ]; then
   echo "the first-use commands removed files that were there before:" >&2; echo "$gone" | head -50 >&2; exit 1

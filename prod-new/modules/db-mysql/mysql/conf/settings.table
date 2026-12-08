@@ -43,6 +43,7 @@ innodb_flush_log_at_trx_commit|1|1|=|eq:1
 innodb_flush_method|1|O_DIRECT|=|has:O_DIRECT
 innodb_file_per_table|1|ON|=|eq:1
 innodb_lock_wait_timeout|1|10|=|eq:10
+lock_wait_timeout|1|10|=|eq:10
 skip_symbolic_links|1|ON|have_symlink|eq:DISABLED
 general_log|1|OFF|=|eq:0
 log_bin_trust_function_creators|1|OFF|=|eq:0

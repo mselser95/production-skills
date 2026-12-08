@@ -307,8 +307,8 @@ ARG DEBIAN_SNAPSHOT' 'FROM ${BASE_IMAGE}
 ARG FLUTTER_VERSION
 ARG FLUTTER_ARCHIVE_SHA256
 ARG DEBIAN_SNAPSHOT_X'
-red apt-snapshot "a malformed precache hash" $IL 'PRECACHE_TREE_SHA256=e731' 'PRECACHE_TREE_SHA256=zzzz'
-red apt-snapshot "the precache verification is dropped" $A/image/Dockerfile 'RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' 'RUN true'
+red apt-snapshot "a malformed precache hash" $IL 'PRECACHE_TREE_SHA256=90c9' 'PRECACHE_TREE_SHA256=zzzz'
+red apt-snapshot "the precache verification is dropped" $A/image/Dockerfile 'RUN --network=none /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' 'RUN true'
 red apt-snapshot "the build does not pass the snapshot" $WRP '--build-arg "DEBIAN_SNAPSHOT=$snapshot"' ''
 red image-cache "the cache action is not pinned" $WF 'actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57' 'actions/cache/restore@v4'
 red image-cache "the save step is gone" $WF "if: steps.image.outputs.built == 'true'" "if: always()"
@@ -390,8 +390,16 @@ ARG DEBIAN_INRELEASE_SHA256
 red apt-snapshot "symlinks are no longer hashed" $A/image/precache-verify.sh 'find $roots -type l | while' 'find $roots -type f | while'
 red apt-snapshot "HOME is no longer snapshotted" $A/image/precache-verify.sh 'roots="/opt/flutter $HOME"' 'roots="/opt/flutter"'
 red apt-snapshot "the whole-filesystem net is dropped" $A/image/precache-verify.sh 'find / -xdev \( -path /proc' 'find /opt -xdev \( -path /proc'
-red apt-snapshot "a removal is no longer limited to the preload archives" $A/image/precache-verify.sh "EXPECTED_REMOVED='^/opt/flutter/\\.pub-preload-cache/" "EXPECTED_REMOVED='^/opt/flutter/"
-red apt-snapshot "the timestamp line is no longer excluded from the one file that has it" $A/image/precache-verify.sh 'sed "/\"generated\":/d"' 'cat'
+red apt-snapshot "a removal is no longer limited to the preload archives" $A/image/precache-verify.sh "EXPECTED_REMOVED='^\$'" "EXPECTED_REMOVED='.'"
+red apt-snapshot "the first-use step gets the network back" $A/image/Dockerfile 'RUN --network=none /usr/local/bin/precache-verify.sh' 'RUN /usr/local/bin/precache-verify.sh'
+red apt-snapshot "the BuildKit frontend is not pinned" $A/image/Dockerfile '# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183' '# syntax=docker/dockerfile:1'
+red apt-snapshot "the offline pub step is dropped" $A/image/precache-verify.sh 'dart pub --directory /opt/flutter/packages/flutter_tools get --offline --example' 'true'
+red apt-snapshot "the package archives are no longer preloaded" $A/image/precache-verify.sh 'dart pub cache preload /opt/flutter/.pub-preload-cache/*.tar.gz' 'true'
+red apt-snapshot "the volatile-file exclusion is re-added on the files line" $A/image/precache-verify.sh 'find $roots -type f -print0 | sort -z > "$work/files0"' 'find $roots -type f -print0 | sort -z | grep -z -v -E "/\.cache/[^/]+-versions\.json$" > "$work/files0"'
+red apt-snapshot "the volatile-file exclusion is re-added on the modes line" $A/image/precache-verify.sh "find \$roots -type f -printf '%m %p\\n' > \"\$work/modes\"" "find \$roots -type f -printf '%m %p\\n' | grep -v -E '-versions[.]json' > \"\$work/modes\""
+red apt-snapshot "a line is deleted from the hashed content" $A/image/precache-verify.sh "| sort -k2 > \"\$work/hashes\"" "| sed '/generated/d' | sort -k2 > \"\$work/hashes\""
+red apt-snapshot "a path is pruned from the snapshot" $A/image/precache-verify.sh ': > "$work/marker"' ': > "$work/marker"; find $roots -not -path "*/x" > /dev/null'
+red apt-snapshot "a grep -v is added anywhere else" $A/image/precache-verify.sh ': > "$work/marker"' ': > "$work/marker"; grep -v x "$work/after" > /dev/null'
 red apt-snapshot "the marker net no longer compares" $A/image/precache-verify.sh '-newer "$work/marker"' '-newer "$work/before"'
 red apt-snapshot "the delta is no longer taken" $A/image/precache-verify.sh 'comm -13 "$work/before" "$work/after" > "$work/delta"' 'cp "$work/after" "$work/delta"'
 red apt-snapshot "an unexpected path is no longer refused" $A/image/precache-verify.sh 'the first-use commands wrote files outside the expected set:' 'the first-use commands wrote files:'

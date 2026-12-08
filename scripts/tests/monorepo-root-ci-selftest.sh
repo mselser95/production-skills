@@ -1455,7 +1455,7 @@ d_nk() { local r out; r="$(fx_nk)"; out="$(disc "$1" "$r" 2>/dev/null)" || retur
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
 want = {"api": ("service","node","services/api","verify"), "ledger": ("service","php","services/ledger","verify"), "billing": ("service","dotnet","services/billing","verify"), "books": ("service","ruby","services/books","verify"), "jvmsvc": ("service","java","services/jvmsvc","verify"), "ktsvc": ("service","kotlin","services/ktsvc","verify"), "exsvc": ("service","elixir","services/exsvc","verify"), "scsvc": ("service","scala","services/scsvc","verify"), "cppsvc": ("service","cpp","services/cppsvc","verify"), "mongo": ("database","mongodb","mongo","verify test"), "mysql": ("database","mysql","mysql","verify test"),
-        "sqlite": ("database","sqlite","sqlite","verify test"), "clickhouse": ("database","clickhouse","clickhouse","verify test"), "opensearch": ("database","opensearch","opensearch","verify test"), "cassandra": ("database","cassandra","cassandra","verify test"), "sqlserver": ("database","sqlserver","sqlserver","verify test"), "oracle": ("database","oracle","oracle","verify"), "dynamodb": ("database","dynamodb","dynamodb","verify test"),
+        "sqlite": ("database","sqlite","sqlite","verify test"), "clickhouse": ("database","clickhouse","clickhouse","verify test"), "opensearch": ("database","opensearch","opensearch","verify test"), "cassandra": ("database","cassandra","cassandra","verify test"), "sqlserver": ("database","sqlserver","sqlserver","verify"), "oracle": ("database","oracle","oracle","verify"), "dynamodb": ("database","dynamodb","dynamodb","verify test"),
         "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
         "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"), "rabbitmq": ("broker","rabbitmq","rabbitmq","check-fast verify"),
         "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","verify"),
@@ -1492,12 +1492,13 @@ d_swift_missing() { local r out rc; r="$(mkinv swiftmiss '{ id: "mob", kind: "ap
 is "swift app: a unit of kind app and language swift is driven by its DECLARED language: the targets check-fast and test from its Makefile (no pnpm steps)" 0 d_swift "$R"
 is "swift app: a swift app without a Makefile test target is refused (mandatory target test missing)" 0 d_swift_missing "$R"
 # the Oracle live lane: `make test` pulls the vendor image under the vendor's terms and runs for minutes, so the leg asks check-fast / verify only, even though the Makefile has a `test`
-d_oracle_live() { local r out; r="$(mkinv oraclelive '{ id: "oracle", kind: "database", language: "oracle", path: "oracle" }')"
-  mkunit "$r" oracle $'.PHONY: check-fast verify rules-test test\ncheck-fast:\n\t@true\nverify: check-fast rules-test\n\t@true\nrules-test:\n\t@true\ntest:\n\t@false'
+d_oracle_live() { local l="${2:-oracle}" r out; r="$(mkinv "livelane-$l" "{ id: \"$l\", kind: \"database\", language: \"$l\", path: \"$l\" }")"
+  mkunit "$r" "$l" $'.PHONY: check-fast verify rules-test test\ncheck-fast:\n\t@true\nverify: check-fast rules-test\n\t@true\nrules-test:\n\t@true\ntest:\n\t@false'
   out="$(disc "$1" "$r" 2>/dev/null)" || return 1
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: u["targets"] for u in json.loads(sys.argv[1])["include"]}
-sys.exit(0 if inc == {"oracle": "verify"} else 1)' "$out"; }
+sys.exit(0 if inc == {sys.argv[2]: "verify"} else 1)' "$out" "$l"; }
+is "sqlserver: the matrix leg asks verify (its live lane needs ACCEPT_EULA=Y and exits 1 without it) and never the live-lane test target" 0 d_oracle_live "$R" sqlserver
 is "oracle: the matrix leg asks verify (static check + alert-rule tests) and never the live-lane test target, even when the Makefile defines it" 0 d_oracle_live "$R"
 is "dart app: a unit of kind app and language dart is driven by its DECLARED language: the targets check-fast and test from its Makefile (no pnpm steps)" 0 d_swift "$R" dart
 is "kinds: an unknown language under kind app (bun) is refused" 0 d_nk_unknown "$R" app bun apps/x
@@ -2435,7 +2436,8 @@ mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ g
 
 # ---- 3c mutants (they need mut(), defined above)
 CK="scripts/monorepo_check.py"
-mut "oracle: the live lane is no longer excluded from the leg (make test would pull the vendor image in CI)" "$DISC" 'LIVE_LANE_LANGUAGES = ("oracle",)' 'LIVE_LANE_LANGUAGES = ()' d_oracle_live
+mut "oracle: the live lane is no longer excluded from the leg (make test would pull the vendor image in CI)" "$DISC" 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")' 'LIVE_LANE_LANGUAGES = ("sqlserver",)' d_oracle_live
+mut "sqlserver: the live lane is no longer excluded from the leg (make test exits 1 at the licence check: a red root job)" "$DISC" 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")' 'LIVE_LANE_LANGUAGES = ("oracle",)' d_oracle_live sqlserver
 mut "kind registry: app loses swift -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "dart")),' d_swift
 mut "kind registry: app loses dart -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "swift")),' d_swift dart
 mut "make_driven: a swift app is a pnpm unit again (MAKE_APP_LANGUAGES emptied) -> RED" "$CK" 'MAKE_APP_LANGUAGES = ("swift", "dart")' 'MAKE_APP_LANGUAGES = ()' d_swift

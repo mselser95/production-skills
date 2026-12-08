@@ -91,10 +91,15 @@ KNOWN_UNSCORED="
 # An incomplete inventory turns an existing row into an absence, and the absence
 # then gets explained rather than checked. Same denominator defect that inflated
 # a coverage claim earlier the same day.
-rows="$(grep -oE 'row "[a-zA-Z0-9:_ ()-]+"' "$PROBE" | sed 's/row "//;s/"$//' | sort -u)"
+# a sort that aborted (the image's Rust coreutils sort does, rc 134, under a low container pids limit) leaves a PARTIAL list, and a partial inventory turns a covered row into an absence:
+# the status of the sort and of the grep/awk feeding it is READ, not assumed
+sort_refuse() { echo "policy-coverage: $1 aborted (rc $2): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result" >&2; exit 2; }
+rows="$(grep -oE 'row "[a-zA-Z0-9:_ ()-]+"' "$PROBE" | sed 's/row "//;s/"$//' | sort -u; exit "${PIPESTATUS[2]}")"; src=$?
+[[ $src -eq 0 ]] || sort_refuse sort "$src"
 [[ -n "$rows" ]] || { echo "policy-coverage: extracted ZERO rows from $PROBE -- a comparison against nothing is not a comparison." >&2; exit 2; }
 
-keys="$(awk '/^defaults: &defaults/{f=1;next} /^tiers:/{f=0} f && /^  [a-z_]+:/{gsub(/:.*/,"");gsub(/ /,"");print}' "$POLICY" | sort -u)"
+keys="$(awk '/^defaults: &defaults/{f=1;next} /^tiers:/{f=0} f && /^  [a-z_]+:/{gsub(/:.*/,"");gsub(/ /,"");print}' "$POLICY" | sort -u; exit $(( ${PIPESTATUS[0]} + ${PIPESTATUS[1]} )))"; krc=$?
+[[ $krc -eq 0 ]] || sort_refuse "awk or sort" "$krc"
 [[ -n "$keys" ]] || { echo "policy-coverage: extracted ZERO keys from $POLICY." >&2; exit 2; }
 
 # THE REVERSE DIRECTION, added 2026-08-29. Everything above this point asks
