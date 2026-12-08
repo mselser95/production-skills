@@ -3431,3 +3431,22 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
   --print-golden); alerts + rule tests + runbook for java/kotlin/elixir/scala.
 - Lesson: a deny-list that checks one text and executes another is no check; least privilege first, the list second.
 - Owner questions open: digest bump (verify-standard lock + Go recovery); temp-dir entries; Oracle licence; daily cron in five template workflows.
+
+## 2026-12-08 — batch 54 (master green on 356bd144)
+- Merged: #192 mutation gate never re-executes acd61b92 (proven on a real cache hit: 17 hits carried their counts);
+  #193 live SQL lane least privilege 7c727829; #194 node/python follow-ups e651642e; #195 rust journal + recovery e2c255ca;
+  #196 service-cpp e9c6cceb (twelfth backend); #197 alerts for java/kotlin/scala/elixir 5abdd106; #198 queue follow-ups 356bd144.
+- Recovery rules now hold in ten service templates + cpp. Left: go (owner: protected zone).
+- Open: #199 SQL lane pass 3 (CI green, Opus reading); #200 dotnet/php/ruby wrapper cleanup (NOT OK: signals no longer forwarded
+  to the client; CI red on grep -q under pipefail; both being fixed).
+- In progress: jvm/elixir/scala wrapper cleanup (.wt/b60-jvm-wrapper-cleanup); db-expert MongoDB playbooks (.wt/b58-dbexpert-mongo);
+  cpp pass 2 (.wt/b59-cpp-pass2); web-vue, second frontend, sole registration agent (.wt/b61-web-vue).
+- Gap audit correction: db-mysql already runs MariaDB; "MariaDB absent" was a misreading. A MySQL (Oracle server) module does not exist.
+- Lessons: (1) a wrapper cleanup went through four defects in a row: orphan, remove-by-name, id file inside a mount, signals
+  no longer forwarded once `exec` was dropped. The end state: background client + forwarded signal + removal by validated id from a
+  private unmounted dir. (2) an agent's "shellcheck clean" is not the hygiene gate: require the gate's last line in every hand-back.
+  (3) check a brief's premise against the tree before dispatch (module names, what a module really runs).
+- Follow-ups noted: node/python wrappers need the signal-forwarding shape too; count hooks for java/kotlin/scala selftests;
+  rust pinned image + module check; cpp x86_64 never run; binary-level corrupt-journal tests need a journal injection point.
+- Owner questions open: digest bump (verify-standard lock + Go recovery); temp-dir entries; Oracle licence; daily cron in five
+  template workflows; Vue as the second frontend (assumed, in progress).
