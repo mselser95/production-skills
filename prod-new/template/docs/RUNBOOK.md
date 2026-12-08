@@ -343,3 +343,22 @@ whole content of the signal is that the two disagree.
 `observability/alerts.md` until the divergence stops firing. An alert edited
 until it is quiet has been deleted with extra steps, and this is the one
 alert in this repo that fires on a condition no other signal here can see.
+
+## The process exits 5 with `recovery refused: ...` on stderr
+
+**Severity:** page. The event log holds an entry the rules cannot have
+admitted: a refused withdrawal, a malformed amount, an unknown event type, or
+an id that appears twice. Boot rebuilds the balance from EVERY entry and
+refuses to serve a partial ledger, so the pod never became ready
+(`/readyz` was never reachable: the process ended first) and a restart will
+fail the same way. Exit code 5 is distinct from 1 (failed to start) so a
+supervisor does not treat it as a retryable start-up fault.
+
+1. Read the ONE stderr line: `recovery refused: ... entry N (id "...") ...`.
+   `N` is the 0-based position of the record in the log (snapshot records
+   count), the id is quoted. No amount is ever printed.
+2. Do NOT edit or truncate the log to make the pod boot. The entry is
+   history; the question is how a state-changing path journaled something
+   `domain.Apply` did not admit (the ledger journals only admitted events).
+   Treat it as a defect or disk corruption and escalate per `prod-incident`.
+3. Restore the log from the last known-good copy, or keep the pod down.

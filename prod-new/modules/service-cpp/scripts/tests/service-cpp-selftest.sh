@@ -250,6 +250,8 @@ m_p_cap_check() { py src/shell/server.cpp 's = s.replace("while (held < kTriageH
 m_p_two_step() { py src/shell/server.cpp 's = s.replace("if (in_triage_.compare_exchange_weak(held, held + 1)) {", "if ((in_triage_.store(held + 1), true)) {", 1)'; }
 m_p_peak_store() { py src/shell/server.cpp 's = s.replace("!triage_peak_.compare_exchange_weak(peak, held)", "!(triage_peak_.store(held), true)", 1)'; }
 m_p_seam_in_main() { py src/shell/main.cpp 's = s.replace("  options.on_accept_error =", "  options.accept_fn = nullptr;\n  options.on_accept_error =", 1)'; }
+m_p_seam_arrow() { py src/shell/main.cpp 's = s.replace("  options.on_accept_error =", "  auto* via_pointer = &options;\n  via_pointer->on_probe_begin = nullptr;\n  options.on_accept_error =", 1)'; }
+m_p_seam_designated() { py src/shell/main.cpp 's = s.replace("  options.on_accept_error =", "  const shell::ServerOptions seeded{.accept_fn = nullptr};\n  (void)seeded;\n  options.on_accept_error =", 1)'; }
 m_p_seam_comment() { py src/shell/main.cpp 's = s.replace("  options.on_accept_error =", "  // options.accept_fn = ... is for tests only; so is options.on_probe_begin = ...\n  options.on_accept_error =", 1)'; }
 m_o_triage_type() { py src/shell/metrics.cpp 's = s.replace("# TYPE svc_triage_pending gauge", "# TYPE svc_triage_pending counter", 1)'; }
 m_p_cap_dec() { py src/shell/server.cpp 's = s.replace("        in_triage_.fetch_sub(1);\n        enqueue_probe(pn.fd);", "        enqueue_probe(pn.fd);", 1)'; }
@@ -429,6 +431,13 @@ m_y_gate() { py production.yaml 's = s.replace("cheap: \"make check-fast\"", "ch
 m_y_driven() { py production.yaml 's = s.replace("composition_root: src/shell/main.cpp#main", "composition_root: src/shell/main.cpp#nothing", 1)'; }
 m_y_decline() { py production.yaml 's = s.replace("  - dependency_audit: >", "  - dependency_audi: >", 1)'; }
 m_y_cites() { py production.yaml 's = "\n".join(l for l in s.split("\n") if "::" not in l or "test_core" in l)'; }
+m_x_lane_taken() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "", 1)'; }
+m_x_lane_taken_line_comment() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  // CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);\n", 1)'; }
+m_x_lane_taken_block_comment() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  /* CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25); */\n", 1)'; }
+m_x_lane_taken_string() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  const char* quoted = \"CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);\";\n  (void)quoted;\n", 1)'; }
+m_x_lane_answered_line_comment() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_answered(), answered0 + 25);\n", "  // CHECK_EQ(app.server->probe_lane_answered(), answered0 + 25);\n", 1)'; }
+m_x_lane_extra_text() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  // CHECK_EQ(app.server->probe_lane_taken(), taken0 + 99); is only a remark\n  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", 1)'; }
+m_x_lane_served() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_answered(), answered0 + 25);\n", "", 1)'; }
 m_x_exit() { printf '\nTEST(planted_exit) {\n  std::exit(1);\n}\n' >>"$U/tests/test_core.cpp"; }
 m_x_skip() { printf '\nTEST(planted_skip) {\n  SKIP_TEST();\n}\n' >>"$U/tests/test_core.cpp"; }
 m_x_dup() { printf '\nTEST(a_seen_id_is_a_duplicate) {\n}\n' >>"$U/tests/test_core.cpp"; }
@@ -502,6 +511,8 @@ mutfn endpoints "no triage cap check" "does not admit to triage only while" m_p_
 mutfn endpoints "triage admission as a load and a store" "triage admission is not ONE atomic compare-exchange" m_p_two_step
 mutfn endpoints "the triage peak updated with a store" "triage peak is not raised with a compare-exchange" m_p_peak_store
 mutfn suppressions "a test seam assigned in production code" "assigns a test seam" m_p_seam_in_main
+mutfn suppressions "a test seam assigned through a pointer in production code" "assigns a test seam" m_p_seam_arrow
+mutfn suppressions "a test seam in a designated initialiser in production code" "assigns a test seam" m_p_seam_designated
 green "a test seam named in a comment of production code" m_p_seam_comment
 mutfn observability "the triage gauge is exposed as a counter" "does not expose # TYPE svc_triage_pending gauge" m_o_triage_type
 mutfn endpoints "the probe exit of triage leaks the cap" "does not decrement the triage counter" m_p_cap_dec
@@ -731,6 +742,13 @@ mutfn production-yaml "a driven anchor that is not there" "driven anchor nothing
 mutfn production-yaml "the audit decline removed" "dependency-audit decline is not recorded" m_y_decline
 mutfn production-yaml "too few cited tests" "cites [0-9]+ tests, fewer than 15" m_y_cites
 # test-sources
+mutfn test-sources "a probe-lane test that no longer asserts the taken delta" "does not assert the lane" m_x_lane_taken
+mutfn test-sources "the taken assertion commented out with //" "does not assert the lane in its body" m_x_lane_taken_line_comment
+mutfn test-sources "the taken assertion commented out with /* */" "does not assert the lane in its body" m_x_lane_taken_block_comment
+mutfn test-sources "the taken assertion moved into a string literal" "does not assert the lane in its body" m_x_lane_taken_string
+mutfn test-sources "the answered assertion commented out" "does not assert the lane in its body" m_x_lane_answered_line_comment
+green "a remark that quotes an assertion beside the real one" m_x_lane_extra_text
+mutfn test-sources "a probe-lane test that no longer asserts the served delta" "does not assert the lane" m_x_lane_served
 mutfn test-sources "a test that exits" "uses a process-ending" m_x_exit
 mutfn test-sources "a skipped test" "uses SKIP_TEST" m_x_skip
 mutfn test-sources "a duplicate test name" "TEST name a_seen_id_is_a_duplicate is declared twice" m_x_dup

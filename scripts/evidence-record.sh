@@ -236,7 +236,7 @@ GATES=(
   "row-vacuity|bash _shared/probes/row-vacuity-sweep.sh"
   "row-catalogue|bash _shared/probes/row-catalogue.sh"
   "liability-registries|bash _shared/probes/check-registries.sh"
-  "gate-hygiene|bash prod-new/template/scripts/gate-hygiene-fitness.sh _shared/probes prod-new/template/scripts prod-new/modules/*/scripts"
+  "gate-hygiene|bash prod-new/template/scripts/gate-hygiene-fitness.sh scripts _shared/probes prod-new/template/scripts prod-new/modules/*/scripts"
   "gates-are-driven-template|bash _shared/probes/probe-wiring.sh prod-new/template/scripts"
   "gates-are-driven|bash _shared/probes/probe-wiring.sh"
   "gates-are-driven-scripts|bash _shared/probes/probe-wiring.sh scripts"

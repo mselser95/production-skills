@@ -82,8 +82,14 @@ class Server {
   [[nodiscard]] std::size_t triage_peak() const noexcept { return triage_peak_.load(); }
   /// The live counter itself, for the `svc_triage_pending` gauge.
   [[nodiscard]] const std::atomic<std::size_t>& triage_counter() const noexcept { return in_triage_; }
-  /// Requests answered by the probe lane (tests tell the lanes apart with it).
-  [[nodiscard]] std::uint64_t probe_lane_served() const noexcept { return probe_served_.load(); }
+  /// Probe-lane answers STARTED: the count is taken just before the response is sent, so a send that then fails is still counted.
+  /// Counted before, not after, because a client that has read the reply must already see the count (counting after the send
+  /// raced the tests that compare it, 1 failure in 50 under TSan). It is a test seam only: nothing in production code reads it,
+  /// and it is not exported as a metric.
+  [[nodiscard]] std::uint64_t probe_lane_answered() const noexcept { return probe_answers_.load(); }
+  /// Connections a probe worker TOOK (served, demoted or closed): the lane assignment itself, whatever became of the
+  /// connection.
+  [[nodiscard]] std::uint64_t probe_lane_taken() const noexcept { return probe_taken_.load(); }
 
   /// Stops accepting, lets in-flight requests finish for up to `grace`, then cuts the rest. Idempotent.
   void stop(std::chrono::milliseconds grace);
@@ -116,7 +122,8 @@ class Server {
   int wake_fd_{-1};
   std::atomic<bool> intake_stopped_{false};
   std::atomic<bool> stopping_{false};
-  std::atomic<std::uint64_t> probe_served_{0};
+  std::atomic<std::uint64_t> probe_answers_{0};
+  std::atomic<std::uint64_t> probe_taken_{0};
   std::atomic<std::size_t> in_triage_{0};
   std::atomic<std::size_t> triage_peak_{0};
   std::mutex mutex_;

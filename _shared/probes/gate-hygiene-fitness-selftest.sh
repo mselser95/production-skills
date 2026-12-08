@@ -244,6 +244,108 @@ for sh in "${shells[@]}"; do
   sigcase "tmp_removed_on_TERM_mid_scan_bash$v" TERM "$sh"
   sigcase "tmp_removed_on_INT_mid_scan_bash$v" INT "$sh"
 done
+
+# ---------------------------------------------------------------------------
+# Nested quotes, and the EXEMPTION marker. Every case is a function of the subject
+# path, so a MUTANT of the gate can be run through the very same case: a case counts
+# only if the unmutated copy (the control) is GREEN and the mutant is RED.
+# provenance: derived -- from the 2026-12-08 review of the gate (a pipeline inside
+# "$( ... )" was invisible; the gate had no way to record a legitimate exception).
+# ---------------------------------------------------------------------------
+echo "gate-hygiene-fitness selftest (nested quotes, exemptions, mutants)"
+
+# gate_run SUBJECT BODY [ENV=VAL...] -- scan a one-file fixture; sets g_out g_rc.
+gate_run() {
+  local subj="$1" body="$2"; shift 2
+  local d="$work/gr"; rm -rf "$d"; mkdir -p "$d/scripts"
+  printf '%s\n' "$body" > "$d/scripts/fixture.sh"
+  # The assignments are exported inside the substitution's own subshell: no external env, which would be an
+  # undeclared tool of this suite.
+  g_out=$( cd "$d" && { local a; for a in "$@"; do export "${a?}"; done; bash "$subj" scripts 2>&1; } ); g_rc=$?
+}
+nl=$'\n'
+H='#!/usr/bin/env bash'${nl}'set -uo pipefail'
+BN='bash -n "$m"'
+# A reason of exactly 12 characters, and one of 11.
+R12='twelve chars'; R11='eleven char'
+n_count() { grep -c "$1" <<<"$g_out" || true; }
+
+# each case: return 0 when the property holds, else echo why and return 1.
+c_nested_flagged() { gate_run "$1" "$H${nl}OUT=\$(cat /dev/null)${nl}"'r="$(printf "%s" "$OUT" | grep -q a && echo no || echo yes)"'
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:4 ' <<<"$g_out" && grep -qF GREPQ-UNDER-PIPEFAIL <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_nested_clean_stays_clean() { gate_run "$1" "$H${nl}"'r="$(printf "%s" "$OUT")"'"${nl}"'grep -q a <<<"$r" && echo hit'"${nl}"'echo "a | grep -q b"'
+  (( g_rc == 0 )) || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_exempt_same_line() { gate_run "$1" "$H${nl}$BN # hygiene-ok: BASH-N-AS-VALIDATION $R12"
+  (( g_rc == 0 )) && grep -qE 'exempt .*fixture.sh:3' <<<"$g_out" && grep -qF '1 exemption(s)' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_exempt_line_above() { gate_run "$1" "$H${nl}# hygiene-ok: BASH-N-AS-VALIDATION $R12${nl}$BN"
+  (( g_rc == 0 )) && grep -qF '1 exemption(s)' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_exempt_exactly_one_rule() { gate_run "$1" "$H${nl}"'pkill -x a; produce | grep -q x # hygiene-ok: PKILL-X-FALSE-SUCCESS '"$R12"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  GREPQ-UNDER-PIPEFAIL' <<<"$g_out" && ! grep -qE '^  scripts/fixture.sh:3  PKILL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_exempt_exactly_one_line() { gate_run "$1" "$H${nl}# hygiene-ok: BASH-N-AS-VALIDATION $R12${nl}$BN${nl}$BN"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:5 ' <<<"$g_out" && ! grep -qF 'fixture.sh:4 ' <<<"$g_out" && grep -qF '1 exemption(s)' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_trailing_marker_not_next_line() { gate_run "$1" "$H${nl}$BN # hygiene-ok: BASH-N-AS-VALIDATION $R12${nl}$BN"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:4 ' <<<"$g_out" && ! grep -qE '^  scripts/fixture.sh:3 ' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_no_reason_is_a_finding() { gate_run "$1" "$H${nl}$BN # hygiene-ok: BASH-N-AS-VALIDATION"
+  (( g_rc == 1 )) && grep -qF HYGIENE-OK-INVALID <<<"$g_out" && grep -qF BASH-N-AS-VALIDATION <<<"$g_out" && grep -qF 'fixture.sh:3  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_short_reason_is_a_finding() { gate_run "$1" "$H${nl}$BN # hygiene-ok: BASH-N-AS-VALIDATION $R11"
+  (( g_rc == 1 )) && grep -qF HYGIENE-OK-INVALID <<<"$g_out" && grep -qF 'fixture.sh:3  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_unknown_rule_is_a_finding() { gate_run "$1" "$H${nl}$BN # hygiene-ok: NO-SUCH-RULE $R12"
+  (( g_rc == 1 )) && grep -qF HYGIENE-OK-INVALID <<<"$g_out" && grep -qF 'fixture.sh:3  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_other_rule_does_not_exempt() { gate_run "$1" "$H${nl}$BN # hygiene-ok: GREPQ-UNDER-PIPEFAIL $R12"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_exemptions_listed_and_counted() { gate_run "$1" "$H${nl}$BN # hygiene-ok: BASH-N-AS-VALIDATION $R12${nl}# hygiene-ok: BASH-N-AS-VALIDATION second one ok${nl}$BN"
+  (( g_rc == 0 )) && grep -qF '2 exemption(s)' <<<"$g_out" && (( $(grep -c '  exempt  ' <<<"$g_out") == 2 )) && grep -qF "$R12" <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_zero_exemptions_reported() { gate_run "$1" "$H${nl}echo hi"
+  (( g_rc == 0 )) && grep -qF '0 exemption(s)' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_marker_in_a_string_is_no_marker() { gate_run "$1" "$H${nl}"'echo "x # hygiene-ok: BASH-N-AS-VALIDATION '"$R12"'"; '"$BN"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  BASH-N' <<<"$g_out" && grep -qF '0 exemption(s)' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_exempt_in_line_by_line_mode() { gate_run "$1" "$H${nl}$BN # hygiene-ok: BASH-N-AS-VALIDATION $R12" TMPDIR=/nonexistent/none
+  (( g_rc == 0 )) && grep -qF '1 exemption(s)' <<<"$g_out" && (( $(grep -c '  exempt  ' <<<"$g_out") == 1 )) || { echo "rc=$g_rc: $g_out"; return 1; }; }
+
+new_cases="nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"
+for c in $new_cases; do
+  if why=$("c_$c" "$SUBJECT"); then pass "$c"; else fail "$c" "$(printf '%s' "$why" | head -3 | tr '\n' '|')"; fi
+done
+
+# A marker above a file with invalid bytes: the lockstep fallback rescans the file, and
+# an exemption must be listed once, not once per pass.
+if real_loc=$(loc_name C.UTF-8) || real_loc=$(loc_name en_US.UTF-8); then
+  d=$(fx exempt_rescan); printf '%s\n' 'set -uo pipefail' > "$d/scripts/fixture.sh"; printf 'printf \xff\xfe x\n' >> "$d/scripts/fixture.sh"
+  printf '%s\n' "$BN # hygiene-ok: BASH-N-AS-VALIDATION $R12" >> "$d/scripts/fixture.sh"
+  out=$( cd "$d" && LC_ALL="$real_loc" bash "$SUBJECT" scripts 2>&1 ); rc=$?
+  if (( rc == 0 )) && (( $(grep -c '  exempt  ' <<<"$out") == 1 )) && grep -qF '1 exemption(s)' <<<"$out"; then pass exempt_listed_once_across_rescan
+  else fail exempt_listed_once_across_rescan "rc=$rc: $(tr '\n' '|' <<<"$out" | cut -c1-300)"; fi
+else printf '  skip  %-62s no UTF-8 locale installed\n' exempt_listed_once_across_rescan; skipped=$((skipped+1)); fi
+
+# --- mutants of the gate. expect_red CASE NAME OLD NEW: the control copy must pass the
+# case, the mutant (OLD replaced by NEW, verified to differ) must fail it. -------------
+mutdir="$work/mut"; mkdir -p "$mutdir"
+subj_text="$(cat "$SUBJECT")"
+expect_red() {
+  local cs="$1" name="$2" old="$3" new="$4" ctl="$mutdir/ctl-$2.sh" mut="$mutdir/mut-$2.sh" mt
+  printf '%s\n' "$subj_text" > "$ctl"
+  # a literal first-occurrence replace without ${//} quoting (bash 3.2 keeps the quotes of a quoted replacement)
+  if [[ "$subj_text" != *"$old"* ]]; then fail "mutant_$name" "the patch target is not in the gate (vacuous mutant)"; return; fi
+  mt="${subj_text%%"$old"*}${new}${subj_text#*"$old"}"
+  if [[ "$mt" == "$subj_text" ]]; then fail "mutant_$name" "the patch did not change the gate (vacuous mutant)"; return; fi
+  printf '%s\n' "$mt" > "$mut"
+  if ! "c_$cs" "$ctl" >/dev/null; then fail "mutant_$name" "control (unmutated copy) is not green for $cs"; return; fi
+  if "c_$cs" "$mut" >/dev/null; then fail "mutant_$name" "mutant survived: $cs still passes"; else pass "mutant_${name}_RED_with_green_control"; fi
+}
+expect_red nested_flagged nested_prefix_removed 's/\"\$(/ \$(/g; s/)\"/) /g; ' ''
+expect_red exempt_same_line exempt_check_removed '[[ "$ex_here" == *" $3 "* ]] && return' ':'
+expect_red exempt_exactly_one_rule exempt_any_rule '[[ "$ex_here" == *" $3 "* ]] && return' '[[ -n "$ex_here" ]] && return'
+expect_red no_reason_is_a_finding reason_not_required '(( ${#m_reason} < 12 ))' '(( ${#m_reason} < 0 ))'
+expect_red short_reason_is_a_finding reason_threshold_off_by_one '(( ${#m_reason} < 12 ))' '(( ${#m_reason} < 11 ))'
+expect_red unknown_rule_is_a_finding unknown_rule_accepted '[[ -z "$m_id" || "$KNOWN_RULES" != *" $m_id "* ]]' '[[ -z "$m_id" ]]'
+expect_red exemptions_listed_and_counted not_listed 'list_exempt "$f" "$n" "$m_id" "$m_reason"' ':'
+expect_red exemptions_listed_and_counted count_missing_clean_line '0 findings, %d exemption(s).\n'"'"' "${#files[@]}" "$exempts"' '0 findings, %d exemption(s).\n'"'"' "${#files[@]}" 0'
+expect_red exempt_exactly_one_line count_missing_failing_line '"$findings" "${#files[@]}" "$exempts"' '"$findings" "${#files[@]}" 0'
+expect_red exempt_line_above above_marker_ignored 'ex_here="$ex_next"; ex_next=""' 'ex_here=""; ex_next=""'
+expect_red exempt_exactly_one_line above_marker_sticks 'ex_here="$ex_next"; ex_next=""' 'ex_here="$ex_next"'
+expect_red trailing_marker_not_next_line trailing_marker_leaks 'else ex_here="${ex_here:- }${m_id} "; fi' 'else ex_here="${ex_here:- }${m_id} "; ex_next="$ex_here"; fi'
+expect_red marker_in_a_string_is_no_marker quote_balance_removed '&& q="${pre//[^\"]/}" && (( ${#q} % 2 == 0 ))' ''
+expect_red exempt_in_line_by_line_mode per_line_list_dropped 'printf '"'"'  exempt  %s:%s  %-22s %s\n'"'"' "$1" "$2" "$3" "$4"; exempts=$((exempts+1))' ':'
 (( skipped == 0 )) || echo "  note: $skipped case(s) skipped explicitly above"
 
 echo "$ok ok, $failed failed"
