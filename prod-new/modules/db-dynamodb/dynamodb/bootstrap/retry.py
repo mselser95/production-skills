@@ -12,6 +12,10 @@ THE CONTRACT (the numbers are the constants below; the static check reads them a
   backoff          capped exponential with FULL jitter: sleep = random(0, min(MAX_DELAY_S, BASE_DELAY_S * 2**(attempt-1)))
   bounds           at most MAX_ATTEMPTS sends, and a retry is not started if elapsed + its sleep would pass TOTAL_DEADLINE_S. ONE call has ONE budget:
                    a batch re-drive shares the attempts and the deadline of its first send (a Budget), it does not start a new one per round.
+  deadline bound   EVERY send carries a transport timeout of min(ATTEMPT_TIMEOUT_S, what is left of the call's deadline), floored at DEADLINE_OVERSHOOT_S
+                   (urllib applies it to the connect and to each socket read). So a call ends no later than TOTAL_DEADLINE_S + DEADLINE_OVERSHOOT_S, provided
+                   the transport honours its timeout: a stated bound, tested on the injected clock. It is a per-socket-operation timeout, not a wall-clock cap:
+                   a server that trickles bytes inside the timeout can still stretch one send. A sleep that would pass the deadline is not started.
   writes           a write (Put/Update/Delete/TransactWrite/BatchWrite) is retried by what the ERROR says. A throttling-class error (NOT_APPLIED:
                    throttling, throughput exceeded, a transaction cancelled by a conflict) means the request was not applied: any write may retry.
                    An ambiguous error (500, 503, in-progress) may have landed: the write retries ONLY with a ClientRequestToken or when the caller
@@ -35,6 +39,8 @@ MAX_ATTEMPTS = 5
 BASE_DELAY_S = 0.05
 MAX_DELAY_S = 2.0
 TOTAL_DEADLINE_S = 10.0
+ATTEMPT_TIMEOUT_S = 5.0
+DEADLINE_OVERSHOOT_S = 0.05
 
 RETRYABLE = frozenset({"ThrottlingException", "ProvisionedThroughputExceededException", "RequestLimitExceeded", "InternalServerError", "ServiceUnavailable",
                        "TransactionInProgressException"})
@@ -98,8 +104,9 @@ def call_with_retry(op, payload, *, endpoint=None, send=None, sleep=time.sleep, 
     budget = budget or Budget(clock, max_attempts, deadline_s)
     while True:
         budget.attempts += 1
+        left = budget.deadline_s - (budget.clock() - budget.started)
         try:
-            return send(op, payload, endpoint)
+            return send(op, payload, endpoint, timeout=max(DEADLINE_OVERSHOOT_S, min(ATTEMPT_TIMEOUT_S, left)))
         except DdbError as e:
             if not is_retryable(e) or not write_is_retry_safe(op, payload, e, idempotent):
                 raise

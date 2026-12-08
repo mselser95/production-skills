@@ -645,10 +645,13 @@ def _main(R, MANIFEST, ONLY):
     used = set(); anchors = {re.sub(r"[^a-z0-9 _-]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)$", rb, re.M)}
     overlay = " ".join(str(x) for x in (services.get("exporter", (0, {}))[1].get("command") or []))
     alerts = [r for g in (rules.get("groups") or []) for r in (g.get("rules") or [])] if isinstance(rules, dict) else []
-    fired = {}; quiet = {}
+    fired = {}; quiet = {}; undecl = set()
     for t in (tests.get("tests") or []) if isinstance(tests, dict) else []:
         for a in t.get("alert_rule_test") or []:
-            (fired if a.get("exp_alerts") else quiet).setdefault(a.get("alertname"), []).append(a)
+            ex = a.get("exp_alerts")
+            if ex is None: undecl.add(a.get("alertname"))   # omitted key, bare key, null and ~ all read as [] to the rule tool: the case must be STATED
+            else: (fired if ex else quiet).setdefault(a.get("alertname"), []).append(a)
+    for nm in sorted(str(x) for x in undecl): fail("ALERT-TEST", "the alert_rule_test for %s has no exp_alerts value in opensearch.rules.test.yml: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % nm)
     for a in alerts:
         nm = a.get("alert"); ex = str(a.get("expr", ""))
         for mt in re.findall(r"elasticsearch_[a-z_]+", ex):

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a read path uses only a shared cache, an in-process cache in front of it, or both tiers, and how the process tier stays correct and affordable
 tools:
-related: cache-sizing-and-admission, cache-aside-and-invalidation, cache-consistency-at-scale, cache-key-design-and-versioning
+related: cache-sizing-and-admission, cache-aside-and-invalidation, cache-consistency-at-scale, cache-key-design-and-versioning, cache-replacement-policy-choice, cache-invalidation-strategy-choice
 ---
 ## When
 Preconditions: A shared cache already serves the path, its network hop (for example 0.5 ms median, 3 ms at p99) is a visible part of the read latency, and a small set of keys takes most reads. [own: the 0.5 and 3 ms are assumed intra-zone hop times to be replaced by measurement]

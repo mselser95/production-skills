@@ -24,6 +24,16 @@ open(f, "w").write(s.replace(old, new))
 PY
 }
 mkdir -p "$T/pristine"; cp -R "$MOD/." "$T/pristine/"
+# add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):
+# a case whose exp_alerts the rule tool would read as [] but nobody STATED (omitted, bare, null, ~). Fails when no such anchor exists.
+add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)exp_alerts:[[:space:]]*\[\][[:space:]]*$' are='^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)'
+  while IFS= read -r l || [[ -n $l ]]; do
+    out+="$l"$'\n'; [[ $l =~ $are ]] && name="${BASH_REMATCH[1]}"
+    if ((done_ == 0)) && [[ $l =~ $re ]]; then ind="${BASH_REMATCH[1]}"; done_=1
+      out+="${ind%??}- eval_time: 1m"$'\n'"${ind}alertname: $name"$'\n'; [[ -z $line ]] || out+="${ind}${line}"$'\n'; fi
+  done <"$f"
+  [[ $done_ == 1 && -n $name ]] || { echo "add_case: no quiet case in $f" >&2; return 1; }
+  printf '%s' "$out" >"$f"; }
 utc_minus() { python3 -I -c 'import datetime,sys;print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
 # CLOCK: the suite must not expire with the real locks. Every case, the pristine control included, runs on a copy whose BOTH image.lock files carry
 # verified_utc = LOCKDATE (UTC yesterday), whatever date the real locks hold: no case depends on today's date or on the real lock's literal, so a lock bump needs
@@ -247,6 +257,10 @@ lint_size|QUERY|negative gates/negative/unbounded_size.json is not refused b|sub
 orphan_metric|METRICS|elasticsearch_orphan_total is used by no alert and is not ma|printf 'elasticsearch_orphan_total   # nothing\n' >> opensearch/observability/required-metrics.txt
 unknown_metric|METRICS|OpenSearchDown uses elasticsearch_made_up which is not in re|sub opensearch/observability/alerts/opensearch.rules.yml 'expr: elasticsearch_clusterinfo_up == 0' 'expr: elasticsearch_made_up == 0'
 no_alert_test|ALERT-TEST|OpenSearchDownX has no test where it fires|sub opensearch/observability/alerts/opensearch.rules.yml 'alert: OpenSearchDown' 'alert: OpenSearchDownX'
+undecl_omitted|ALERT-TEST|has no exp_alerts value|add_case opensearch/observability/alerts/opensearch.rules.test.yml ''
+undecl_bare|ALERT-TEST|has no exp_alerts value|add_case opensearch/observability/alerts/opensearch.rules.test.yml 'exp_alerts:'
+undecl_null|ALERT-TEST|has no exp_alerts value|add_case opensearch/observability/alerts/opensearch.rules.test.yml 'exp_alerts: null'
+undecl_tilde|ALERT-TEST|has no exp_alerts value|add_case opensearch/observability/alerts/opensearch.rules.test.yml 'exp_alerts: ~'
 no_annotation|ALERT-TEST|OpenSearchDown lacks annotation summary|sub opensearch/observability/alerts/opensearch.rules.yml '          summary: "OpenSearch is not reachable by its exporter"' '          sum: "x"'
 runbook_anchor|RUNBOOK|OpenSearchDown: runbook anchor is not a heading of RUNBOOK.m|sub opensearch/observability/RUNBOOK.md '## OpenSearchDown' '## OpenSearchDownn'
 no_restore|BACKUP|README.md lost 'rename_pattern'|sub opensearch/README.md 'rename_pattern' 'rename'
@@ -263,6 +277,24 @@ sibling_cred|services/catalog/scripts/tests/load-rows-selftest.sh|curl -u \$CRED
 foreign_compose|scripts/root-tool.sh|docker compose ps
 foreign_cred|scripts/cache-live.sh|curl -u \$CRED https://x"
 DRILL_N=0; command -v openssl >/dev/null 2>&1 && DRILL_N=6  # the drill-http cases run only with openssl; the hook and the real run count them under this ONE condition
+# GREEN controls for the alert test file: honest spellings of a quiet case must stay green
+ALERTGREENS=$(cat <<'LIST'
+g_quiet_space|exp_alerts: []|exp_alerts: [ ]
+g_quiet_comment|exp_alerts: []|exp_alerts: []  # quiet
+LIST
+)
+run_green_t() {  # run_green_t NAME OLD NEW (every quiet case respelled)
+  local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
+  python3 -I - "$d/opensearch/observability/alerts/opensearch.rules.test.yml" "$2" "$3" <<'PY' || { echo "BAD $1: the respelling could not be applied"; return 1; }
+import sys
+f, old, new = sys.argv[1:4]
+s = open(f).read()
+if old not in s: sys.exit("anchor not found")
+open(f, "w").write(s.replace(old, new))
+PY
+  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> an honest spelling stays green"; else echo "BAD $1: an honest spelling turned red: $(head -c 200 <<<"$out")"; return 1; fi
+}
 # GREEN controls: honest spellings of the two drill tests must NOT turn the unit red (each is the real restore_drill.py with that one line respelled).
 GREENS=$(cat <<'LIST'
 g_shards_get_default|'if (r.get("_shards") or {}).get("failed"):' 'if r.get("_shards", {}).get("failed"):'
@@ -274,7 +306,7 @@ g_timed_out_default|'if r.get("timed_out"):' 'if r.get("timed_out", False):'
 g_timed_out_subscript|'if r.get("timed_out"):' 'if r["timed_out"]:'
 LIST
 )
-if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + 4 + DRILL_N )) ok"; exit 0; fi
+if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + $(grep -c . <<<"$ALERTGREENS") + 4 + DRILL_N )) ok"; exit 0; fi
 run_green() {  # run_green NAME OLD NEW
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   sub "$d/opensearch/gates/restore_drill.py" "$2" "$3" || { echo "BAD $1: the respelling could not be applied"; return 1; }
@@ -282,6 +314,7 @@ run_green() {  # run_green NAME OLD NEW
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> an honest spelling stays green"; else echo "BAD $1: an honest spelling turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 while IFS='|' read -r name old new; do [ -n "$name" ] || continue; eval "run_green $name $old $new" >"$T/m/$name.res" 2>&1; done <<<"$GREENS"
+while IFS='|' read -r name old new; do [ -n "$name" ] || continue; run_green_t "$name" "$old" "$new" >"$T/m/$name.res" 2>&1; done <<<"$ALERTGREENS"
 # a migrate.py that does not parse gives ONE 'does not parse' finding from the token rule and no "lost <token>" cascade (the loader rule reports its own, separate load failure)
 run_parse() {
   local d=$T/m/parse_one_finding out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"

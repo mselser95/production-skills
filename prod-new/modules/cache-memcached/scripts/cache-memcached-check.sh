@@ -269,7 +269,7 @@ except OSError:
 rules = [r for g in (load(os.path.join(obs, "alerts", "memcached.rules.yml")).get("groups") or []) for r in g.get("rules", [])]
 tests = load(os.path.join(obs, "alerts", "memcached.rules.test.yml")).get("tests") or []
 anchors = {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+\s+(.*)$", runbook, re.M)}
-used, fires, quiet, known = set(), set(), set(), {r["alert"] for r in rules}
+used, fires, quiet, undecl, known = set(), set(), set(), set(), {r["alert"] for r in rules}
 for r in rules:
     names = set(re.findall(r"\bmemcached_[a-z_]+", r["expr"]))
     used |= names
@@ -290,7 +290,11 @@ for t in tests:
     for a in t.get("alert_rule_test") or []:
         if a["alertname"] not in known:
             fail("TEST-ORPHAN", f"test {t.get('name')} names unknown alert {a['alertname']}")
-        (fires if a.get("exp_alerts") else quiet).add(a["alertname"])
+        ex = a.get("exp_alerts")
+        if ex is None: undecl.add(a["alertname"])   # omitted key, bare key, null and ~ all read as [] to the rule tool: the case must be STATED
+        else: (fires if ex else quiet).add(a["alertname"])
+for al in sorted(undecl):
+    fail("NO-QUIET-TEST", f"the alert_rule_test for {al} has no exp_alerts value in memcached.rules.test.yml: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)")
 for al in sorted(known):
     if al not in fires:
         fail("NO-FIRING-TEST", f"{al} has no test case in which it fires")

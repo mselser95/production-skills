@@ -104,7 +104,7 @@ class Fake:
     def __init__(self, describe):
         self.describe, self.sent, self.slept = describe, [], []
 
-    def send(self, op, payload, endpoint=None):
+    def send(self, op, payload, endpoint=None, timeout=None):
         self.sent.append((op, payload))
         if op == "DescribeTable":
             return {"Table": self.describe(sum(1 for o, _ in self.sent if o == "DescribeTable"))}
@@ -151,6 +151,25 @@ def test_the_fingerprint_covers_the_files_a_step_references():
             migrate.SCHEMA_PATH = old
 
 
+@test(False)
+def test_a_missing_schema_file_or_a_step_that_is_not_json_is_a_clear_refusal():
+    with tempfile.TemporaryDirectory() as d:
+        old, migrate.SCHEMA_PATH = migrate.SCHEMA_PATH, os.path.join(d, "orders.table.json")     # the file does not exist
+        try:
+            e = raises(migrate.MigrationError, lambda: migrate.fingerprint(step(1, "baseline", "apply_schema", {})))
+            assert "0001" in str(e) and "orders.table.json" in str(e), "the refusal names the step and the missing file: %s" % e
+            open(migrate.SCHEMA_PATH, "w").write("{")                                          # exists, unreadable as a schema: still hashed as bytes
+            migrate.fingerprint(step(1, "baseline", "apply_schema", {}))
+        finally:
+            migrate.SCHEMA_PATH = old
+        for fname, body in (("0001_a.json", "{not json"), ("0001_b.json", ""), ("0001_c.json", "[1, 2]")):
+            for f in os.listdir(d):
+                os.remove(os.path.join(d, f))
+            open(os.path.join(d, fname), "w").write(body)
+            e = raises(migrate.MigrationError, lambda: migrate.load_steps(d))
+            assert fname in str(e), "the refusal names the step file: %s" % e
+
+
 class LedgerFake(Fake):
     """A scripted client with a model of the two conditions that matter: a put fails when the item exists, an update fails unless the claim token matches
     a STARTED item. faults[op] is a list of (landed, exception): the request is applied first when landed is true, then the exception is raised."""
@@ -158,7 +177,7 @@ class LedgerFake(Fake):
         super().__init__(lambda k: table_desc(None))
         self.items, self.faults = {}, faults or {}
 
-    def send(self, op, payload, endpoint=None):
+    def send(self, op, payload, endpoint=None, timeout=None):
         q = self.faults.get(op)
         if q:
             landed, exc = q.pop(0)
@@ -184,7 +203,11 @@ class LedgerFake(Fake):
             it, v = self.items.get(k), payload["ExpressionAttributeValues"]
             if not it or it["state"]["S"] != "STARTED" or it.get("claim_token") != v.get(":tok"):
                 raise DdbError("ConditionalCheckFailedException", "not yours", {})
+            if ":newlease" in v and int(it["lease_until"]["N"]) <= int(v[":now"]["N"]):
+                raise DdbError("ConditionalCheckFailedException", "lease already over", {})
             it["state"] = v[":applied"] if ":applied" in v else it["state"]
+            if ":newlease" in v:
+                it["lease_until"] = v[":newlease"]
             if ":zero" in v:
                 it["lease_until"] = v[":zero"]
             return {}
@@ -344,6 +367,101 @@ def test_the_claim_is_rechecked_before_the_action_runs():
     ec = migrate.Env(clock=lambda: clock2[0])
     raises(migrate.MigrationError, lambda: migrate.run(steps, t2, "rc", env=ec, actions=acts2, on_claimed=lambda sid: clock2.__setitem__(0, clock2[0] + migrate.LEASE_S + 5)))
     assert seen2 == []
+
+
+class Clocked:
+    """A mutable clock for the lease tests."""
+    def __init__(self, now):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, s_):
+        self.now += s_
+
+
+def lease_left(fk, clk):
+    return int(fk.items["0001"]["lease_until"]["N"]) - clk.now
+
+
+@test(False)
+def test_a_lease_shorter_than_the_action_bound_is_renewed_before_the_action():
+    st = step(1, "a", "create_table", KEYS)
+    clk, fk, at_action = Clocked(1000), LedgerFake(), []
+    env = migrate.Env(send=fk.send, sleep=fk.slept.append, clock=clk)
+    ledger = "t_ledger"
+    tok = migrate._claim(ledger, st, "r1", env)
+    clk.now += migrate.LEASE_S - migrate.ACTION_BOUND_S + 5          # 55 s of lease left: less than the action may take (60 s)
+    assert lease_left(fk, clk) < migrate.ACTION_BOUND_S
+    migrate._still_mine(ledger, st, tok, env)
+    assert lease_left(fk, clk) == migrate.LEASE_S, "the lease was extended to a full term before the action"
+    renews = [p for o, p in fk.sent if o == "UpdateItem" and ":newlease" in p["ExpressionAttributeValues"]]
+    assert len(renews) == 1 and "claim_token = :tok" in renews[0]["ConditionExpression"] and "#st = :started" in renews[0]["ConditionExpression"], renews
+    # through run(): at the moment the action starts the lease outlasts the action's own bound
+    fk2, clk2 = LedgerFake(), Clocked(5000)
+    env2 = migrate.Env(send=fk2.send, sleep=fk2.slept.append, clock=clk2)
+    out = migrate.run([st], "t", "r1", env=env2, actions={"create_table": lambda p, t_, e: at_action.append(lease_left(fk2, clk2))},
+                      on_claimed=lambda sid: clk2.advance(migrate.LEASE_S - migrate.ACTION_BOUND_S + 5))
+    assert out == [("0001", "applied")] and at_action and at_action[0] > migrate.ACTION_BOUND_S, at_action
+    # a lease with room to spare is left alone: no renewal write
+    fk3, clk3 = LedgerFake(), Clocked(9000)
+    env3 = migrate.Env(send=fk3.send, sleep=fk3.slept.append, clock=clk3)
+    tok3 = migrate._claim(ledger, st, "r1", env3)
+    clk3.now += 10
+    migrate._still_mine(ledger, st, tok3, env3)
+    assert not [1 for o, p in fk3.sent if o == "UpdateItem"], "enough lease left: nothing to renew"
+
+
+@test(False)
+def test_a_renewal_with_a_stale_token_is_refused_and_the_action_does_not_run():
+    st, ledger = step(1, "a", "create_table", KEYS), "t_ledger"
+    clk, fk = Clocked(1000), LedgerFake()
+    env = migrate.Env(send=fk.send, sleep=fk.slept.append, clock=clk)
+    migrate._claim(ledger, st, "r1", env)
+    before = dict(fk.items["0001"]["lease_until"])
+    e = raises(migrate.MigrationError, lambda: migrate._renew(ledger, st, "stale-token", env))
+    assert "lost its claim" in str(e) and fk.items["0001"]["lease_until"] == before, "the lease of the real holder is untouched"
+    # the claim changes hands between the check read and the renewal: refused, and the action never starts
+    seen = []
+
+    class Steals(LedgerFake):
+        def apply(self, op, payload):
+            if op == "UpdateItem" and ":newlease" in payload["ExpressionAttributeValues"]:
+                self.items["0001"]["claim_token"] = {"S": "someone-else"}
+            return super().apply(op, payload)
+    fk2, clk2 = Steals(), Clocked(5000)
+    env2 = migrate.Env(send=fk2.send, sleep=fk2.slept.append, clock=clk2)
+    e = raises(migrate.MigrationError, lambda: migrate.run([st], "t", "r1", env=env2, actions={"create_table": lambda p, t_, x: seen.append(1)},
+                                                            on_claimed=lambda sid: clk2.advance(migrate.LEASE_S - 5)))
+    assert "lost its claim" in str(e) and seen == [], (str(e), seen)
+    assert fk2.items["0001"]["claim_token"]["S"] == "someone-else", "nothing overwrote the new holder's claim"
+
+
+@test(True)
+def test_renewal_on_the_emulator_extends_only_our_own_live_claim():
+    t, seen, acts = new_table(), *counting()
+    steps = plan()[:1]
+    clock = [200_000]
+    env = migrate.Env(clock=lambda: clock[0])
+    ledger = migrate.ensure_ledger(t, env)
+    st = steps[0]
+    tok = migrate._claim(ledger, st, "ra", env)
+    clock[0] += migrate.LEASE_S - 5
+    migrate._renew(ledger, st, tok, env)
+    assert int(migrate._record(ledger, st["step"], env)["lease_until"]["N"]) == clock[0] + migrate.LEASE_S
+    assert "lost its claim" in str(raises(migrate.MigrationError, lambda: migrate._renew(ledger, st, "stale-token", env)))
+    clock[0] += migrate.LEASE_S + 1          # our lease is over: even our own token may not revive it
+    assert "lost its claim" in str(raises(migrate.MigrationError, lambda: migrate._renew(ledger, st, tok, env)))
+    # a run whose claim is short of lease at the check renews it and applies exactly once
+    t2, seen2, acts2 = new_table(), *counting()
+    clock2 = [300_000]
+    env2 = migrate.Env(clock=lambda: clock2[0])
+    ledger2, at_action = t2 + migrate.LEDGER_SUFFIX, []
+    watch = {"create_table": lambda p, t_, e: (at_action.append(int(migrate._record(ledger2, "0001", e)["lease_until"]["N"]) - clock2[0]), acts2["create_table"](p, t_, e))}
+    out = migrate.run(steps, t2, "rb", env=env2, actions=watch, on_claimed=lambda sid: clock2.__setitem__(0, clock2[0] + migrate.LEASE_S - 5))
+    assert out == [("0001", "applied")] and seen2 == ["create_table"], (out, seen2)
+    assert at_action and at_action[0] > migrate.ACTION_BOUND_S, "the lease left when the action starts outlasts its bound: %s" % at_action
 
 
 @test(True)

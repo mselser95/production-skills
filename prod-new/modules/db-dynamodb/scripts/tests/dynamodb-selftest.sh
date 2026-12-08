@@ -477,8 +477,8 @@ mut LIVE "the live run no longer runs the retry tests" scripts/dynamodb-live.sh 
 # BEHAVIOUR of retry.py / migrate.py: the hermetic suites run on an unmutated copy (control: green) and on the mutated copy (must be RED on a named test)
 RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
-RETRY_CASES=11
-MIG_CASES=17
+RETRY_CASES=12
+MIG_CASES=21
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
   cnt && continue
   n=$(python3 -I -B "$MOD/scripts/tests/${spec%%:*}" --list 2>&1 | wc -l | tr -d ' ')
@@ -505,10 +505,16 @@ tmut "retry: a batch round starts a fresh budget" $RTT "" $RT 'idempotent=True, 
 tmut "retry: UnprocessedItems dropped" $RTT "" $RT 'pending = {t: v for t, v in (out.get("UnprocessedItems") or {}).items() if v}' 'pending = {}'
 tmut "retry: UnprocessedKeys dropped" $RTT "" $RT 'pending = {t: v for t, v in (out.get("UnprocessedKeys") or {}).items() if v.get("Keys")}' 'pending = {}'
 tmut "retry: leftover batch work returned as done" $RTT "" $RT 'raise UnprocessedRemaining(pending, rounds)' 'return rounds'
+tmut "retry: an attempt is not bounded by what is left of the deadline" $RTT "" $RT 'timeout=max(DEADLINE_OVERSHOOT_S, min(ATTEMPT_TIMEOUT_S, left))' 'timeout=ATTEMPT_TIMEOUT_S'
 tmut "retry: no jitter" $RTT "" $RT 'delay = rng() * min(' 'delay = 1.0 * min('
 tmut "retry: no delay cap" $RTT "" $RT 'min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (budget.attempts - 1))' 'BASE_DELAY_S * 2 ** (budget.attempts - 1)'
 tmut "retry: a transaction conflict is not retried" $RTT "" $RT '"TransactionConflict", ' ''
 tmut "migrate: index wait is not bounded as declared" $MTT --hermetic $MG 'for _ in range(GSI_WAIT_ATTEMPTS):' 'for _ in range(GSI_WAIT_ATTEMPTS * 2):'
+tmut "migrate: a short lease is not renewed before the action" $MTT --hermetic $MG 'if left <= ACTION_BOUND_S:' 'if False:'
+tmut "migrate: a refused renewal lets the action start" $MTT --hermetic $MG 'if not (_mine(rec, token) and rec["state"]["S"] == "STARTED" and int(rec["lease_until"]["N"]) >= new):' 'if False:'
+tmut "migrate: the renewal is not conditional on the claim token" $MTT --hermetic $MG 'claim_token = :tok AND #st = :started AND lease_until > :now' '#st = :started AND lease_until > :now'
+tmut "migrate: a missing schema file crashes with a traceback" $MTT --hermetic $MG 'except OSError as e:' 'except KeyError as e:'
+tmut "migrate: a step file that is not JSON crashes with a traceback" $MTT --hermetic $MG 'except (OSError, ValueError) as e:' 'except KeyError as e:'
 tmut "migrate: the claim loses its condition" $MTT --hermetic $MG 'attribute_not_exists(step_id) OR ' ''
 tmut "migrate: the record names the runner, not the claim token" $MTT --hermetic $MG "$FIN" ':applied, applied_at = :at",
                                        "ConditionExpression": "runner = :me AND #st = :started"'

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether and where per-user data and authorization decisions may be cached, under which key and for how long, without showing one user another's data or honouring a revoked right
 tools:
-related: authorization-model-choice, edge-cache-keys-and-ttl-policy, cache-key-design-and-versioning, cache-consistency-at-scale
+related: authorization-model-choice, edge-cache-keys-and-ttl-policy, cache-key-design-and-versioning, cache-consistency-at-scale, read-through-and-refresh-ahead-choice
 ---
 ## When
 Preconditions: A permission check costs more than a few milliseconds (a graph walk or a remote call), runs on most requests, and you have a revocation budget: how long a removed user may keep access. [own: the budget is a product rule, not an engineering one]

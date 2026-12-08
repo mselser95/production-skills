@@ -69,6 +69,8 @@ fmutant "ledger: the record names the runner, not the claim token (shared pid-1 
                                        "ConditionExpression": "runner = :me AND #st = :started"' test_same_runner_id_cannot_record_over_another_claim
 fmutant "ledger: the claim is not rechecked before the action" $MG '            _still_mine(ledger, st, token, env)
 ' '' test_the_claim_is_rechecked_before_the_action_runs
+fmutant "ledger: a short lease is not renewed before the action" $MG 'if left <= ACTION_BOUND_S:' 'if False:' test_renewal_on_the_emulator_extends_only_our_own_live_claim
+fmutant "ledger: the renewal revives an expired lease" $MG ' AND lease_until > :now"' '"' test_renewal_on_the_emulator_extends_only_our_own_live_claim
 fmutant "ledger: a failed action keeps its claim for the whole lease" $MG '            _release(ledger, st, token, env)
             raise' '            raise' test_a_failed_action_releases_the_claim_at_once
 fmutant "ledger: a ledger row with no step file is ignored" $MG 'if _record(ledger, extra, env):' 'if False:' test_ledger_rows_without_a_step_file_are_refused

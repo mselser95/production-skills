@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: when writes go through the cache layer (write-through) or are acknowledged from it and flushed later (write-behind), and what each loses on a crash; delete-after-commit is the default in cache-aside-and-invalidation
 tools: cache-redis
-related: cache-aside-and-invalidation, cache-consistency-at-scale
+related: cache-aside-and-invalidation, cache-consistency-at-scale, read-through-and-refresh-ahead-choice
 ---
 ## When
 Preconditions: You know the write rate per key, the share of writes that are read back within the staleness budget, and whether a lost acknowledged write is acceptable (almost never for money or inventory). [own: write-behind is only safe for data a replay or a user retry can rebuild]
