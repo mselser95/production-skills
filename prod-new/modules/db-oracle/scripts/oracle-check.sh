@@ -272,6 +272,13 @@ def run(R, MANIFEST, ONLY):
     ex = rdo("bootstrap/Exec.java", "MIGRATION"); exn = re.sub(r"(?m)//.*$", "", ex)
     for need in ("setEscapeProcessing(false)", "s.execute(sql)", "COUNT [0-9]", "more input than COUNT", "input ended after", "Files.readAllBytes", "setAutoCommit(true)", "setQueryTimeout", "ddl_lock_timeout"):
         if need not in ex: fail("MIGRATION", "bootstrap/Exec.java lost %r (the executor's contract: framing verified first, one execute per statement, no client-side rewriting, a statement timeout)" % need)
+    for need in ('"oracle.net.encryption_client", "REQUIRED"', '"oracle.net.encryption_types_client", "( AES256 )"', '"oracle.net.crypto_checksum_client", "REQUIRED"', '"oracle.net.crypto_checksum_types_client", "( SHA256 )"'):
+        if need not in ex: fail("MIGRATION", "bootstrap/Exec.java lost %s: the driver session must REQUIRE AES256 and SHA256 itself (the thin driver otherwise accepts whatever the server settles on, clear text included)" % need)
+    for need in ("return 3;", "return bad(", "pw.endsWith(\"\\r\\n\")", "secret file is empty", "secret file holds more than one line"):
+        if need not in ex: fail("MIGRATION", "bootstrap/Exec.java lost %r (distinct exit codes: 2 refused input, 3 could not connect, 1 statement failed; the secret file's one trailing line end is stripped, an empty or multi-line value refused)" % need)
+    if not re.search(r'return 3;', ex[ex.index("could not connect"):] if "could not connect" in ex else ""): fail("MIGRATION", "bootstrap/Exec.java: a connection failure must exit 3, not 1")
+    for need in ('[ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]', "DELETE FROM app_meta.schema_migrations WHERE version = %d AND state = 'started'", "did not run (executor exit"):
+        if need not in ms: fail("MIGRATION", "bootstrap/migrate.sh lost %r (exit 2/3 mean nothing ran: the started row is removed; exit 1 and any other code keep it)" % need)
     for bad_ in ("executeBatch", "addBatch", "getenv", "getProperty(\"password", "split(", "replace(\"&\"", "prepareCall", "nativeSQL"):
         if bad_ in exn.replace(".replace(pw,", ""): fail("MIGRATION", "bootstrap/Exec.java uses %r: the executor must send each statement unchanged, with the credential read from the file only" % bad_)
     if re.search(r"\bsqlplus\b|\bora_r\b|\bora\b\s+app_migrator[^\n]*<\s*\"?\$f|cat \"\$f\"", re.sub(r"(?m)^\s*#.*$", "", ms.replace("take_lock()", "take_lock()"))) and "sqlplus -S -L /nolog" not in ms: fail("MIGRATION", "migrate.sh hands a migration to SQL*Plus")

@@ -11,7 +11,12 @@
 //            The count is verified BEFORE anything runs: a short, long or malformed input executes nothing (exit 2).
 //   effect : connect as USER (autoCommit on: DDL commits implicitly, DML commits per statement), `ALTER SESSION SET ddl_lock_timeout`, then for each statement, in order, ONE
 //            Statement.execute(text) with escape processing OFF (no `{call}`, `{fn}`, `{d}` rewriting). No executeBatch, no substitution, no splitting, no interpretation.
-//   exit   : 0 all executed; 1 a statement or the connection failed (the ORA- line is printed, nothing after it runs); 2 bad framing or arguments.
+//   exit   : 0 all statements executed.
+//            1 a STATEMENT failed on the server (or the connection broke while one ran): the ORA- line is printed, nothing after it runs, and the outcome of that statement is UNKNOWN.
+//            2 refused input (bad arguments, framing, count, base64, empty statement, bad secret file): nothing was connected, nothing ran.
+//            3 could not CONNECT or set the session up (refused, closed port, bad login, encryption not agreed): nothing of the migration ran.
+//            Any other code (a killed or crashed JVM) means the outcome is unknown. migrate.sh treats 2 and 3 as `nothing ran` and every other non-zero code as `possibly ran`.
+//   session: the connection REQUIRES AES256 encryption and a SHA256 checksum (properties below); a server that does not offer them is a connect failure (3), never a clear-text fallback.
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.CharacterCodingException;
@@ -71,7 +76,11 @@ public class Exec {
         if (in.readLine() != null) return bad("more input than COUNT " + n);
 
         // the credential: a file read here, never argv, never the environment; same shape rule as lib.sh read_secret
+        // exactly one trailing line end (`\n` or `\r\n`) is the file's own; like lib.sh read_secret, an empty value, an interior line break or a bad character is refused
         String pw = new String(Files.readAllBytes(Paths.get(a[2])), StandardCharsets.UTF_8);
+        if (pw.endsWith("\r\n")) pw = pw.substring(0, pw.length() - 2); else if (pw.endsWith("\n")) pw = pw.substring(0, pw.length() - 1);
+        if (pw.isEmpty()) return bad("secret file is empty");
+        if (pw.indexOf('\n') >= 0 || pw.indexOf('\r') >= 0) return bad("secret file holds more than one line");
         if (!Pattern.matches("[A-Za-z0-9_#.+-]{12,128}", pw)) return bad("secret file: 12-128 characters from [A-Za-z0-9_#.+-] on one line");
 
         Properties p = new Properties();
@@ -79,13 +88,26 @@ public class Exec {
         p.setProperty("password", pw);
         p.setProperty("oracle.jdbc.timezoneAsRegion", "false");
         p.setProperty("oracle.net.CONNECT_TIMEOUT", "20000");
+        // REQUIRED on the client side too: without these the thin driver ACCEPTS whatever the server settles on (a server that stopped requiring encryption would get a clear-text session)
+        p.setProperty("oracle.net.encryption_client", "REQUIRED");
+        p.setProperty("oracle.net.encryption_types_client", "( AES256 )");
+        p.setProperty("oracle.net.crypto_checksum_client", "REQUIRED");
+        p.setProperty("oracle.net.crypto_checksum_types_client", "( SHA256 )");
         p.setProperty("oracle.jdbc.ReadTimeout", String.valueOf((stmtTimeout + 30) * 1000));
-        try (Connection c = DriverManager.getConnection("jdbc:oracle:thin:@//" + svc, p)) {
+        Connection c;
+        try {
+            c = DriverManager.getConnection("jdbc:oracle:thin:@//" + svc, p);
             c.setAutoCommit(true);
             try (Statement s = c.createStatement()) {
                 s.setEscapeProcessing(false);
                 s.execute("ALTER SESSION SET ddl_lock_timeout = " + ddlWait);
             }
+        } catch (SQLException e) {
+            System.out.println(firstLine(e.getMessage()).replace(pw, "<redacted>"));
+            System.err.println("REFUSE: executor: could not connect (nothing ran): ORA-" + String.format("%05d", e.getErrorCode()));
+            return 3;
+        }
+        try {
             int done = 0;
             for (String sql : stmts) {
                 try (Statement s = c.createStatement()) {
@@ -101,10 +123,8 @@ public class Exec {
             }
             System.out.println("executed " + done + " of " + n);
             return 0;
-        } catch (SQLException e) {
-            System.out.println(firstLine(e.getMessage()).replace(pw, "<redacted>"));
-            System.err.println("REFUSE: executor: could not connect or run: ORA-" + String.format("%05d", e.getErrorCode()));
-            return 1;
+        } finally {
+            try { c.close(); } catch (SQLException ignored) { /* every statement already has its verdict */ }
         }
     }
 }

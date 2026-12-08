@@ -161,6 +161,15 @@ RED = [
  ("the executor stopped verifying the count", "MIGRATION", sub(O + "bootstrap/Exec.java", 'return bad("more input than COUNT " + n);', 'System.err.print("");'), "more input than COUNT", False),
  ("the executor takes the credential from the environment", "MIGRATION", sub(O + "bootstrap/Exec.java", "new String(Files.readAllBytes(Paths.get(a[2])), StandardCharsets.UTF_8)", "System.getenv(\"PW\")"), "getenv", False),
  ("the executor lost its statement timeout", "MIGRATION", sub(O + "bootstrap/Exec.java", "s.setQueryTimeout(stmtTimeout);", ""), "setQueryTimeout", False),
+ ("the executor stopped requiring encryption", "MIGRATION", sub(O + "bootstrap/Exec.java", 'p.setProperty("oracle.net.encryption_client", "REQUIRED");', ""), "oracle.net.encryption_client", False),
+ ("the executor accepts any encryption type", "MIGRATION", sub(O + "bootstrap/Exec.java", 'p.setProperty("oracle.net.encryption_types_client", "( AES256 )");', ""), "encryption_types_client", False),
+ ("the executor stopped requiring the checksum", "MIGRATION", sub(O + "bootstrap/Exec.java", 'p.setProperty("oracle.net.crypto_checksum_client", "REQUIRED");', ""), "crypto_checksum_client", False),
+ ("the executor accepts any checksum type", "MIGRATION", sub(O + "bootstrap/Exec.java", 'p.setProperty("oracle.net.crypto_checksum_types_client", "( SHA256 )");', ""), "crypto_checksum_types_client", False),
+ ("a connection failure exits 1 again", "MIGRATION", sub(O + "bootstrap/Exec.java", "            return 3;", "            return 1;"), "must exit 3", False),
+ ("the secret file's trailing newline is refused again", "MIGRATION", sub(O + "bootstrap/Exec.java", 'if (pw.endsWith("\\r\\n"))', 'if (false)'), "endsWith", False),
+ ("an empty secret file is no longer named", "MIGRATION", sub(O + "bootstrap/Exec.java", 'return bad("secret file is empty");', 'return bad("secret file");'), "secret file is empty", False),
+ ("a multi-line secret file is no longer named", "MIGRATION", sub(O + "bootstrap/Exec.java", 'return bad("secret file holds more than one line");', 'return bad("secret file");'), "more than one line", False),
+ ("the runner keeps the started row when nothing ran", "MIGRATION", sub(MG, '[ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]', '[ "$rc" -eq 98 ]'), "lost", False),
  ("the executor file is gone", "CLOSED-WORLD", delete(O + "bootstrap/Exec.java"), "Exec.java", False),
  ("unterminated string", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a VARCHAR2(5 CHAR) DEFAULT 'x);\n"), "unterminated string", False),
  ("unbalanced parenthesis", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1);\n"), "unbalanced (", False),
@@ -234,6 +243,19 @@ def label_ok(l): return (not SEL) or re.search(SEL, l)
 REG = []   # (label, kind, payload)
 for n, f in GREEN: REG.append((n, "green", f))
 for n, rule, mut, frag, mo in RED: REG.append(("%s %s" % (rule, n), "red", (rule, mut, frag, mo)))
+RUN = [  # (label, executor exit code, does the fake ledger delete find the row, mutation of migrate.sh or None, expected violations substring or None)
+ ("exit 0: the ledger row becomes applied", 0, 1, None, None),
+ ("exit 1 (a statement failed): the started row STAYS, dirty", 1, 1, None, None),
+ ("exit 2 (refused input): nothing ran, the started row is removed", 2, 1, None, None),
+ ("exit 3 (cannot connect): nothing ran, the started row is removed", 3, 1, None, None),
+ ("exit 137 (killed JVM): outcome unknown, the started row STAYS", 137, 1, None, None),
+ ("exit 3 but the cleanup finds no row: refuses and says dirty", 3, 0, None, None),
+ ("MUTANT every failure cleans the row (a failed statement would hide)", 1, 1, ('[ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]', '[ "$rc" -ne 0 ]'), "removed the row of a statement that failed"),
+ ("MUTANT nothing ever cleans the row (a closed port leaves a false DIRTY)", 3, 1, ('[ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]', '[ "$rc" -eq 98 ]'), "left the row"),
+ ("MUTANT the cleanup result is not checked", 3, 0, ('[ "$cleared" = "DELETED=1" ] ||', 'true ||'), "claimed success"),
+ ("MUTANT a killed JVM counts as nothing ran", 137, 1, ('[ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]', '[ "$rc" -ge 2 ]'), "removed the row of a statement that failed"),
+]
+for lab, rc, dele, mutn, viol in RUN: REG.append(("run: migrate.sh " + lab, "run", (rc, dele, mutn, viol)))
 REG.append(("meta: every rule has a mutation", "meta1", None))
 REG.append(("meta: the count hook equals the run", "meta2", None))
 REG.append(("meta: a filter matching nothing fails", "meta3", None))
@@ -279,6 +301,53 @@ for label, kind, pay, root in jobs:
         other = {f.split(":")[0] for f in fs} - {"FAIL " + rule} - {"FAIL " + a for a in ALSO.get(label, ())}
         say(bool(hit) and not other, label, "wanted %s ~ %r, got %s" % (rule, frag, "; ".join(fs[:3]) or "nothing"))
 shutil.rmtree(T + "/batch.txt", ignore_errors=True)
+FAKE_SQLPLUS = "#!/usr/bin/env bash\necho LOCKED\ncat >/dev/null\n"
+FAKE_JAVA = "#!/usr/bin/env bash\ncat >/dev/null\necho 'fake executor output'\nexit ${FAKE_RC:-0}\n"
+FAKE_LIB = r'''ORA_SVC=fake:1521/X
+read_secret() { cat "$1"; }
+ora() { local sql; sql=$(cat); printf '%s :: %s\n--\n' "$1" "$sql" >>"$FAKE_LOG"
+  case $sql in *LEDGER_OK*) echo LEDGER_OK;; *"BEGIN DELETE"*) [ "${FAKE_DELETE:-1}" = 1 ] && echo "DELETED=1" || echo "DELETED=0";; esac; return 0; }
+'''
+def run_case(label, pay):
+    rc, dele, mutn, viol = pay
+    d = os.path.join(T, "run_%d" % abs(hash(label))); os.makedirs(d + "/home/jdk/bin"); os.makedirs(d + "/bin"); os.makedirs(d + "/mig"); os.makedirs(d + "/sec")
+    for f, body in (("bin/sqlplus", FAKE_SQLPLUS), ("home/jdk/bin/java", FAKE_JAVA)): open(os.path.join(d, f), "w").write(body); os.chmod(os.path.join(d, f), 0o755)
+    open(d + "/lib.sh", "w").write(FAKE_LIB); open(d + "/sec/oracle_migrator_password", "w").write("x"); open(d + "/sec/oracle_ledger_password", "w").write("x")
+    open(d + "/mig/0001_a.sql", "w").write("CREATE TABLE IF NOT EXISTS a (n NUMBER(1));\n")
+    src = open(os.path.join(MOD, "oracle/bootstrap/migrate.sh")).read()
+    src = src.replace(". /bootstrap/lib.sh", ". " + d + "/lib.sh").replace("/bootstrap/oracle_sql.py", os.path.join(MOD, "oracle/bootstrap/oracle_sql.py")).replace("/bootstrap/Exec.java", "Exec.java")
+    src = src.replace("[ -f /bootstrap/grants.sql ]", "false")
+    if mutn:
+        if src.count(mutn[0]) != 1: return ["the mutation anchor %r occurs %d times" % (mutn[0][:30], src.count(mutn[0]))]
+        src = src.replace(mutn[0], mutn[1])
+    open(d + "/migrate.sh", "w").write(src)
+    env = dict(os.environ, PATH=d + "/bin:" + os.environ.get("PATH", ""), ORACLE_HOME=d + "/home", MIGRATIONS_DIR=d + "/mig", SECRETS_DIR=d + "/sec", FAKE_RC=str(rc), FAKE_DELETE=str(dele), FAKE_LOG=d + "/log")
+    open(d + "/log", "w").write("")
+    p = subprocess.run(["bash", d + "/migrate.sh"], capture_output=True, text=True, env=env, timeout=60)
+    log = open(d + "/log").read(); out = p.stdout + p.stderr
+    deleted = "DELETE FROM app_meta.schema_migrations" in log; applied = "SET state = 'applied'" in log; started = "'started');" in log
+    v = []
+    if not started: v.append("the started row was never written (the harness is vacuous)")
+    if rc == 0:
+        if p.returncode != 0 or not applied or deleted: v.append("a successful executor did not end applied")
+    else:
+        if p.returncode == 0 or applied: v.append("a failed executor was reported as success")
+        if rc in (2, 3):
+            if dele == 1 and not deleted: v.append("an executor that ran nothing (exit %d) left the row" % rc)
+            if dele == 1 and "did not run" not in out: v.append("exit %d did not say that nothing ran" % rc)
+            if dele == 0 and "could not be removed" not in out: v.append("a failed cleanup claimed success")
+        else:
+            if deleted: v.append("removed the row of a statement that failed (exit %d)" % rc)
+            if "(dirty)" not in out: v.append("exit %d did not say dirty" % rc)
+    if viol and viol == "left the row" and any("left the row" in x for x in v): return v
+    return v
+for label, kind, pay in REG:
+    if kind == "run" and label_ok(label):
+        try: v = run_case(label, pay)
+        except Exception as e: say(False, label, "harness error: %r" % (e,)); continue
+        viol = pay[3]
+        if viol is None: say(not v, label, "; ".join(v[:3]))
+        else: say(bool(v) and any(viol in x for x in v) , label, "the mutant was NOT caught (violations %r)" % v)
 for label, kind, pay in REG:
     if kind == "meta1" and label_ok(label):
         rules = {r for _, r, *_ in RED}

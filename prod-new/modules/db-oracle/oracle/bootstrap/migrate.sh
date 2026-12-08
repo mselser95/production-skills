@@ -106,9 +106,18 @@ for ((v=maxv+1; v<=n; v++)); do
   f=${files[$((v-1))]}; b=${f##*/}
   sum=$(sha256sum "$f" | cut -d' ' -f1)
   printf "INSERT INTO app_meta.schema_migrations (version, name, checksum, state) VALUES (%d, '%s', '%s', 'started');\nCOMMIT;\n" "$v" "${b%.sql}" "$sum" | led >/dev/null
-  if ! o=$(printf '%s\n' "${frames[$v]}" | execute 2>&1); then
+  rc=0; o=$(printf '%s\n' "${frames[$v]}" | execute 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
     printf '%s\n' "$o" | tail -n 8 >&2
-    die "failed: $b stopped with an error; the ledger keeps version $v as 'started' (dirty) until you resolve it"
+    # Exec.java exit codes (its header): 2 = refused input, 3 = could not connect: NOTHING of the migration ran, so the `started` row would be a false DIRTY; it is removed (only this
+    # version's started row). 1 = a statement failed or the connection broke while one ran, and any other code (killed or crashed JVM) = unknown: the row STAYS (dirty) for an operator.
+    if [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; then
+      cleared=$(printf "set serveroutput on\nBEGIN DELETE FROM app_meta.schema_migrations WHERE version = %d AND state = 'started'; DBMS_OUTPUT.PUT_LINE('DELETED=' || SQL%%ROWCOUNT); COMMIT; END;\n/\n" "$v" | led | grep -o 'DELETED=[0-9]*' | tail -n 1) || cleared=""
+      [ "$cleared" = "DELETED=1" ] || die "failed: $b did not run (executor exit $rc) but its 'started' row could not be removed: the ledger keeps version $v as 'started' (dirty); check it and run repair $v"
+      why="refused input"; [ "$rc" -ne 3 ] || why="could not connect"
+      die "failed: $b did not run (executor exit $rc: $why); nothing was executed and the ledger holds no row for version $v"
+    fi
+    die "failed: $b stopped with an error (executor exit $rc); the ledger keeps version $v as 'started' (dirty) until you resolve it"
   fi
   printf "UPDATE app_meta.schema_migrations SET state = 'applied', applied_at = SYSTIMESTAMP WHERE version = %d;\nCOMMIT;\n" "$v" | led >/dev/null
   echo "applied $b"; applied=$((applied+1))

@@ -270,6 +270,71 @@ want "framing: a long input executes nothing (exit 2)" "more input than COUNT 1"
 want "framing: a bad base64 line executes nothing" "is not base64" "$(rawfeed 'COUNT 1\n@@@\n')"
 want "framing: no COUNT line executes nothing" "the first line must be" "$(rawfeed "$B64\n")"
 want "the executor reads the password from the file: a wrong file is a login error, not a prompt" "ORA-01017" "$(printf 'COUNT 1\n%s\n' "$B64" | DCX run --rm -T --entrypoint bash migrate -c 'printf "Wrong_pw_0123456789" > /tmp/pw; $ORACLE_HOME/jdk/bin/java -Xmx256m -cp $ORACLE_HOME/jdbc/lib/ojdbc11.jar /bootstrap/Exec.java "$ORA_SVC" APP_MIGRATOR /tmp/pw 5 60' 2>&1)"
+# EXIT CODES of the executor (Exec.java header) and what the runner does with them: 2 refused input and 3 could not connect mean NOTHING ran, so no `started` row may be left (a false DIRTY);
+# 1 a statement failed keeps the row (dirty, proved by the ATTACK cases above)
+want "executor exit 2: refused framing" "exit=2" "$(rawfeed "COUNT 2\n$B64\n")"
+want "executor exit 1: a statement failed on the server" "exit=1" "$(feed 'select nothing from nowhere')"
+sed 's#String svc = a\[0\], user = a\[1\];#String svc = "oracle:1999/FREEPDB1", user = a[1];#' "$OR/bootstrap/Exec.java" > "$W/ExecBadPort.java"; chmod a+r "$W/ExecBadPort.java"
+grep -q 'oracle:1999/FREEPDB1' "$W/ExecBadPort.java" && ok "the closed-port executor copy was built (non-vacuous)" || bad "the closed-port copy was not built"
+atk_reset; d=$(mdir cc); printf 'CREATE TABLE ATK20 (a NUMBER(1));\n' > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"
+cc=$(DCX run --rm -T -v "$d:/migrations:ro" -v "$W/ExecBadPort.java:/bootstrap/Exec.java:ro" -e MIGRATE_LOCK_WAIT=3 migrate 2>&1)
+want "CANNOT CONNECT (closed port): executor exit 3, the runner says nothing was executed" "did not run (executor exit 3: could not connect)" "$cc"
+want "... and the ledger holds NO row for version 6 (not a false DIRTY)" "l6=0" "$(printf "select 'l6=' || count(*) from app_meta.schema_migrations where version = 6;\n" | sqs | tr -d ' \t' | tail -n 1)"
+want "... so the very next run applies the file with no repair" "migrate: 1 applied, 6 total" "$(mig "$d")"
+atk_reset
+# ENCRYPTION ON THE EXECUTOR'S OWN SESSION. A migration that waits for a table lock keeps its JDBC session open; the banner of THAT session is read as SYS.
+d=$(mdir enc); printf 'ALTER TABLE customers PCTFREE 10;\n' > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"
+( printf 'lock table app_migrator.customers in exclusive mode;\nexec dbms_session.sleep(55)\n' | sqs >/dev/null 2>&1 ) & hold=$!
+sleep 4
+( mig "$d" 3 120 >"$W/enc.log" 2>&1 ) & encpid=$!
+nses=""; for _ in $(seq 1 30); do nses=$(printf "select 'n=' || count(*) from v\$session where username = 'APP_MIGRATOR';\n" | sqs | tr -d ' \t' | grep -o 'n=[0-9]*' | tail -n 1); [ "$nses" = "n=1" ] && break; sleep 3; done
+ban=$(printf "select i.network_service_banner from v\$session s join v\$session_connect_info i on i.sid = s.sid and i.serial# = s.serial# where s.username = 'APP_MIGRATOR';\n" | sqs)
+want "the executor's own session exists while its migration waits (non-vacuous)" "n=1" "$nses"
+want "EXECUTOR SESSION: AES256 encryption service on its connection" "AES256 Encryption service adapter" "$ban"
+want "EXECUTOR SESSION: SHA256 crypto-checksumming service on its connection" "SHA256 Crypto-checksumming service adapter" "$ban"
+wait "$hold" 2>/dev/null; wait "$encpid" 2>/dev/null
+want "... and that waiting migration applied once the lock ended" "migrate: 1 applied, 6 total" "$(cat "$W/enc.log")"
+atk_reset
+# NEGATIVE CONTROL: a server that REJECTS encryption. The executor (client side REQUIRED) must fail to connect; a copy without the four properties connects in CLEAR TEXT (why they matter).
+grep -v 'oracle.net.encryption_\|oracle.net.crypto_checksum_' "$OR/bootstrap/Exec.java" > "$W/ExecNoEnc.java"; chmod a+r "$W/ExecNoEnc.java"
+[ "$(grep -c 'oracle.net.' "$W/ExecNoEnc.java")" -lt "$(grep -c 'oracle.net.' "$OR/bootstrap/Exec.java")" ] && ok "the no-encryption executor copy differs (non-vacuous)" || bad "the no-encryption copy is identical"
+dx bash -c 'cp "$ORACLE_HOME/network/admin/sqlnet.ora" /tmp/sqlnet.keep && sed -i "s/^SQLNET.ENCRYPTION_SERVER.*/SQLNET.ENCRYPTION_SERVER=REJECTED/; s/^SQLNET.CRYPTO_CHECKSUM_SERVER.*/SQLNET.CRYPTO_CHECKSUM_SERVER=REJECTED/" "$ORACLE_HOME/network/admin/sqlnet.ora"'
+want "the server was switched to REJECTED for the control" "ENCRYPTION_SERVER=REJECTED" "$(dx grep -h ENCRYPTION_SERVER /opt/oracle/product/26ai/dbhomeFree/network/admin/sqlnet.ora)"
+d=$(mdir rej); printf 'CREATE TABLE ATK21 (a NUMBER(1));\n' > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"
+rj=$(mig "$d")
+want "SERVER REJECTS ENCRYPTION: the executor fails to connect (ORA-12660), exit 3, nothing ran" "did not run (executor exit 3: could not connect)" "$rj"
+want "... with the encryption-negotiation error, not a fallback" "ORA-12660" "$rj"
+want "... and no table was created and no ledger row exists" "t=0 l6=0" "$(printf "select 't=' || (select count(*) from dba_tables where table_name = 'ATK21') || ' l6=' || (select count(*) from app_meta.schema_migrations where version = 6) from dual;\n" | sqs | tr -d '\t' | sed 's/ \{2,\}/ /g' | tail -n 1)"
+nenc=$(DCX run --rm -T -v "$d:/migrations:ro" -v "$W/ExecNoEnc.java:/bootstrap/Exec.java:ro" -e MIGRATE_LOCK_WAIT=3 migrate 2>&1)
+want "CONTROL red: the same executor WITHOUT the four properties connects to that server and runs the migration in clear text" "migrate: 1 applied, 6 total" "$nenc"
+atk_reset
+dx bash -c 'cp /tmp/sqlnet.keep "$ORACLE_HOME/network/admin/sqlnet.ora"'
+want "the server's encryption setting is restored" "ENCRYPTION_SERVER=REQUIRED" "$(dx grep -h ENCRYPTION_SERVER /opt/oracle/product/26ai/dbhomeFree/network/admin/sqlnet.ora)"
+want "after the restore the executor connects again, encrypted" "migrate: 0 applied, 5 total" "$(mig "$BASE")"
+# THE SECRET FILE: exactly one trailing line end is the file's own (like lib.sh read_secret), an empty value or an interior line break is refused
+cat >"$W/pwcases.sh" <<'EOT'
+. /bootstrap/lib.sh
+real=$(read_secret /run/secrets/oracle_migrator_password)
+ex() { printf 'COUNT 1\nc2VsZWN0IDEgZnJvbSBkdWFs\n' | $ORACLE_HOME/jdk/bin/java -Xmx256m -XX:+UseSerialGC -cp $ORACLE_HOME/jdbc/lib/ojdbc11.jar /bootstrap/Exec.java "$ORA_SVC" APP_MIGRATOR "$1" 5 60 2>&1 | tr '\n' ' '; echo "exit=${PIPESTATUS[1]}"; }
+printf '%s\n' "$real" > /tmp/pw_nl;        echo "CASE nl:      $(ex /tmp/pw_nl)"
+printf '%s\r\n' "$real" > /tmp/pw_crlf;   echo "CASE crlf:    $(ex /tmp/pw_crlf)"
+printf '%s' "$real" > /tmp/pw_bare;        echo "CASE bare:    $(ex /tmp/pw_bare)"
+: > /tmp/pw_empty;                         echo "CASE empty:   $(ex /tmp/pw_empty)"
+printf '\n' > /tmp/pw_onlynl;              echo "CASE onlynl:  $(ex /tmp/pw_onlynl)"
+printf '%s\n\n' "$real" > /tmp/pw_two;     echo "CASE twonl:   $(ex /tmp/pw_two)"
+printf '%s\n%s\n' "$real" "$real" > /tmp/pw_int; echo "CASE interior: $(ex /tmp/pw_int)"
+printf '%s\r\r\n' "$real" > /tmp/pw_cr;   echo "CASE cr:      $(ex /tmp/pw_cr)"
+EOT
+chmod a+r "$W/pwcases.sh"
+pc=$(DCX run --rm -T -v "$W/pwcases.sh:/pwcases.sh:ro" --entrypoint bash migrate /pwcases.sh 2>&1)
+want "secret file with ONE trailing newline: accepted (the same file lib.sh read_secret accepts)" "CASE nl:      executed 1 of 1" "$pc"
+want "secret file with one trailing CRLF: accepted" "CASE crlf:    executed 1 of 1" "$pc"
+want "secret file with no trailing newline: accepted" "CASE bare:    executed 1 of 1" "$pc"
+want "empty secret file: refused (exit 2)" "CASE empty:   REFUSE: executor: secret file is empty" "$pc"
+want "a file holding only a newline: refused as empty" "CASE onlynl:  REFUSE: executor: secret file is empty" "$pc"
+want "TWO trailing newlines: refused (only one is stripped)" "CASE twonl:   REFUSE: executor: secret file holds more than one line" "$pc"
+want "an interior newline: refused" "CASE interior: REFUSE: executor: secret file holds more than one line" "$pc"
+want "a stray CR before the line end: refused" "CASE cr:      REFUSE: executor: secret file holds more than one line" "$pc"
 want "no table of a refused migration exists, no GRANT to PUBLIC happened" "tables=0 grants=0" "$(printf "select 'tables=' || (select count(*) from dba_tables where owner = 'APP_MIGRATOR' and table_name in ('R1','R2','R3','R4','R5','R6','R7','R8','R9','R10','R11','R12','R13','R14','R15')) || ' grants=' || (select count(*) from dba_tab_privs where grantee = 'PUBLIC' and table_name = 'CUSTOMERS') from dual;\n" | sqs)"
 want "no object landed in the CDB root either" "root=0" "$(printf "select 'root=' || count(*) from cdb_objects where con_id = 1 and object_name like 'R%%' and owner = 'SYS' and created > sysdate - 1/24 and object_type = 'TABLE';\n" | dx bash -c '. /bootstrap/lib.sh; ora_root' 2>&1)"
 want "the ledger is untouched by the refusals (5 applied, none started)" "5|0" "$(printf "select (select count(*) from app_meta.schema_migrations where state = 'applied') || '|' || (select count(*) from app_meta.schema_migrations where state = 'started') from dual;\n" | sqs)"
