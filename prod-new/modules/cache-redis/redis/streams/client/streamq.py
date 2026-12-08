@@ -92,8 +92,11 @@ class Consumer:
     """A group member. poll(): own pending ('0'), then idle entries of others (XAUTOCLAIM), then
     new ones ('>'). Every delivery goes through handle(): dedup, delivery cap, handler, XACK."""
 
-    def __init__(self, conn, stream, group, name, dlq, effects, handler,
+    def __init__(self, conn, dlq_conn, stream, group, name, dlq, effects, handler,
                  max_deliveries=3, min_idle_ms=1000, count=10):
+        # dlq_conn: a SECOND connection as the `deadletter` user. The consumer role holds no XADD
+        # (XADD ... MAXLEN would let it delete unacknowledged entries), so the dead letter goes out on it.
+        self.dlq_conn = dlq_conn
         self.c, self.stream, self.group, self.name, self.dlq = conn, stream, group, name, dlq
         self.effects, self.handler = effects, handler
         self.max_deliveries, self.min_idle_ms, self.count = max_deliveries, min_idle_ms, count
@@ -128,7 +131,7 @@ class Consumer:
                 "reason", reason, "deliveries", count]
         for k, v in fields.items():
             args += ["orig." + k, v]
-        self.c.cmd(*args)
+        self.dlq_conn.cmd(*args)
         self.c.cmd("XACK", self.stream, self.group, eid)
 
     def handle(self, eid, fields):

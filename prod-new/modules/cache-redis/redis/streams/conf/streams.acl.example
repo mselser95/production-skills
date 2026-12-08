@@ -7,19 +7,25 @@
 # check a token the server does not load). The baseline +ping +hello +client|setname +client|setinfo
 # is what every client library sends on connect.
 # 1. `default` is OFF.
-# 2. producer: XADD only. It cannot read, ack, trim or delete: a leaked producer credential can add
-#    work but not destroy any. (A producer cannot create a stream: XADD uses NOMKSTREAM.)
-# 3. consumer: read its group, ack, claim idle entries, inspect its own pending, and XADD the
-#    dead letter. No XDEL, XTRIM, DEL, XGROUP. Residual: the pattern ~q:* is READ-WRITE, so a
-#    consumer can also XADD into q:* (forge work); key patterns cannot be split by command
-#    without selectors, which this module forbids.
+# 2. producer: XADD only on q:*. It cannot read, ack, XTRIM or XDEL, BUT XADD ... MAXLEN 0 trims:
+#    a leaked producer credential can delete the whole queue. Residual, unavoidable with ACLs alone:
+#    treat the producer as a writer of the whole stream (README, Security). (A producer cannot create a stream: XADD uses NOMKSTREAM.)
+# 3. consumer: read its group, ack, claim idle entries, inspect its own pending. NO XADD at all:
+#    XADD carries MAXLEN/MINID, so any role holding it can delete every unacknowledged entry
+#    (`XADD q:x MAXLEN 0 * a b`), and the ACL cannot split the append from the trim. (A function gate
+#    `+fcall|<name>` does not help on this server: commands inside a function run under the CALLER's
+#    ACL, so the function needs +xadd too; observed in scripts/cache-streams-live.sh notes.)
+#    No XDEL, XTRIM, DEL, XGROUP.
+# 3b. deadletter: the consumer's second connection. XADD on dlq:* ONLY: the consumer role itself
+#    can append nothing. Residual: this user can wipe dlq:* (MAXLEN 0).
 # 4. janitor: trim by MINID and deregister a consumer; it reads the group state to compute the safe
 #    bound. No XADD, no XDEL, no XACK, no read of entries.
 # 5. monitor: the exporter, read-only (%R~) on the queue keys.
 # 6. admin: break-glass and provisioning (XGROUP CREATE); never given to a service.
 user default off
 user producer on #__PRODUCER_SHA256__ ~q:* resetchannels -@all +xadd +ping +hello +client|setname +client|setinfo
-user consumer on #__CONSUMER_SHA256__ ~q:* ~dlq:* resetchannels -@all +xreadgroup +xack +xautoclaim +xpending +xadd +ping +hello +client|setname +client|setinfo
+user consumer on #__CONSUMER_SHA256__ ~q:* resetchannels -@all +xreadgroup +xack +xautoclaim +xpending +ping +hello +client|setname +client|setinfo
+user deadletter on #__DEADLETTER_SHA256__ ~dlq:* resetchannels -@all +xadd +ping +hello +client|setname +client|setinfo
 user janitor on #__JANITOR_SHA256__ ~q:* resetchannels -@all +xinfo|stream +xinfo|groups +xinfo|consumers +xpending +xtrim +xgroup|delconsumer +ping +hello +client|setname +client|setinfo
 user monitor on #__MONITOR_SHA256__ %R~q:* %R~dlq:* resetchannels -@all +ping +info +config|get +slowlog|get +slowlog|len +latency|latest +client|list +dbsize +hello +client|setname +client|setinfo +select +command|info +latency|histogram +xinfo|stream +xinfo|groups +xinfo|consumers +commandlog|len +commandlog|get
 user admin on #__ADMIN_SHA256__ ~* &* +@all -debug

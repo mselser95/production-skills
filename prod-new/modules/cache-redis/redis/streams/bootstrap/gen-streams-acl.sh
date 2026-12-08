@@ -9,7 +9,7 @@ umask 077
 mode="${SECRET_MODE:-0600}"
 sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 out="$(grep "^user " "$root/conf/streams.acl.example")"
-for u in producer consumer janitor monitor admin; do
+for u in producer consumer deadletter janitor monitor admin; do
   f="$sec/streams_${u}_password"
   [ -s "$f" ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$f"
   h="$(tr -d '\n' < "$f" | sha)"

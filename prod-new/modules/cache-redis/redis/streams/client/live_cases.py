@@ -43,6 +43,11 @@ def denied(c, *args):
         return e.text.startswith("NOPERM")
 
 
+def mkc(stream, group, name, dlq, effects, handler, **kw):
+    """A consumer: the `consumer` role for reads and acks, a second connection as `deadletter` for the dead letter."""
+    return q.Consumer(conn("consumer"), conn("deadletter"), stream, group, name, dlq, effects, handler, **kw)
+
+
 def LBL(cmd):
     return " ".join(x for x in cmd[:3] if not str(x).startswith(("q:", "dlq:")))
 
@@ -77,7 +82,7 @@ def case_happy(admin):
     p, eff = q.Producer(conn("producer")), Effects()
     for i in range(5):
         p.add(s, "k%d" % i, {"n": i})
-    cons = q.Consumer(conn("consumer"), s, "g", "c1", dlq, eff, apply_effect)
+    cons = mkc(s, "g", "c1", dlq, eff, apply_effect)
     got = cons.poll()
     ok(c, [r for _, r in got] == ["acked"] * 5, "5 entries delivered and acked")
     ok(c, [e for e in sorted(eff)] == ["k0", "k1", "k2", "k3", "k4"] and all(v == 1 for v in eff.values()), "each effect applied once")
@@ -96,8 +101,8 @@ def case_crash_redelivery(admin):
     s, dlq = fresh(admin, "crash")
     q.Producer(conn("producer")).add(s, "job1", {"n": 1})
     eff = Effects()
-    c1 = q.Consumer(conn("consumer"), s, "g", "c1", dlq, eff, apply_effect, min_idle_ms=1500)
-    c2 = q.Consumer(conn("consumer"), s, "g", "c2", dlq, eff, apply_effect, min_idle_ms=1500)
+    c1 = mkc(s, "g", "c1", dlq, eff, apply_effect, min_idle_ms=1500)
+    c2 = mkc(s, "g", "c2", dlq, eff, apply_effect, min_idle_ms=1500)
     held = c1.read_new()   # c1 receives the entry and "dies": never handles, never acks
     ok(c, len(held) == 1, "c1 holds the entry")
     ok(c, c2.poll() == [], "c2 does NOT get an entry c1 received a moment ago (idle < min-idle): no double holding")
@@ -118,7 +123,7 @@ def case_two_consumers_disjoint(admin):
     seen = {"a": [], "b": []}
 
     def run(name):
-        cons = q.Consumer(conn("consumer"), s, "g", name, dlq, Effects(), apply_effect, count=7)
+        cons = mkc(s, "g", name, dlq, Effects(), apply_effect, count=7)
         while True:
             b = cons.read_new()
             if not b:
@@ -150,7 +155,7 @@ def case_poison(admin):
             raise ValueError("cannot parse")
         apply_effect(eid, fields, effects)
 
-    cs = [q.Consumer(conn("consumer"), s, "g", n, dlq, eff, handler, max_deliveries=3, min_idle_ms=300) for n in ("c1", "c2")]
+    cs = [mkc(s, "g", n, dlq, eff, handler, max_deliveries=3, min_idle_ms=300) for n in ("c1", "c2")]
     first = cs[0].poll()
     ok(c, dict((r for r in first)).get(bad) == "failed" and eff.get("good") == 1, "the poison entry does not block the group: the good entry behind it is handled in the same round")
     for _ in range(12):   # both consumers keep polling; every claim after min-idle is one more delivery
@@ -176,14 +181,14 @@ def case_trim(admin):
     s, dlq = fresh(admin, "trim", groups=("gA", "gB"))
     p = q.Producer(conn("producer"))
     eids = [p.add(s, "t%d" % i, {"n": i}) for i in range(20)]
-    cons = q.Consumer(conn("consumer"), s, "gA", "c1", dlq, Effects(), apply_effect, count=10)
+    cons = mkc(s, "gA", "c1", dlq, Effects(), apply_effect, count=10)
     got = cons.read_new()                       # gA delivers 10
     for eid, _ in got[:4]:
         cons.c.cmd("XACK", s, "gA", eid)       # acks 4, leaves 6 pending, 10 undelivered
     j = q.Janitor(conn("janitor"))
     # gB has delivered nothing: its last-delivered is 0-0, so NOTHING may go
     ok(c, j.trim(s) == 0 and len(ids(admin, s)) == 20, "a second group that has read nothing holds the whole stream")
-    gb = q.Consumer(conn("consumer"), s, "gB", "b1", dlq, Effects(), apply_effect, count=100)
+    gb = mkc(s, "gB", "b1", dlq, Effects(), apply_effect, count=100)
     for eid, _ in gb.read_new():
         gb.c.cmd("XACK", s, "gB", eid)         # gB acks everything
     j.trim(s)
@@ -196,7 +201,7 @@ def case_trim(admin):
     s2, _ = fresh(admin, "trimblind")
     p2 = q.Producer(conn("producer"))
     e2 = [p2.add(s2, "b%d" % i, {"n": i}) for i in range(10)]
-    cc = q.Consumer(conn("consumer"), s2, "g", "c1", dlq, Effects(), apply_effect, count=10)
+    cc = mkc(s2, "g", "c1", dlq, Effects(), apply_effect, count=10)
     cc.read_new()
     admin.cmd("XTRIM", s2, "MAXLEN", 3)
     gone = [i for i in e2 if i not in ids(admin, s2)]
@@ -220,7 +225,20 @@ def case_acl(admin):
                 ("XGROUP", "CREATE", s, "h", "$"), ("XGROUP", "SETID", s, "g", "0"), ("XADD", "other:x", "*", "a", "b"), ("FLUSHALL",), ("KEYS", "*"), ("EVAL", "return 1", "0")):
         ok(c, denied(cons, *cmd), "consumer denied: %s" % LBL(cmd))
     ok(c, cons.cmd("XACK", s, "g", pid) == 1, "control: consumer XACK works")
-    ok(c, bool(cons.cmd("XADD", dlq, "*", "a", "b")), "control: consumer XADD to dlq:* works")
+    for cmd in (("XADD", s, "*", "a", "b"), ("XADD", s, "MAXLEN", 0, "*", "a", "b"), ("XADD", dlq, "*", "a", "b"), ("XADD", dlq, "MAXLEN", 0, "*", "a", "b")):
+        ok(c, denied(cons, *cmd), "consumer has no append of any kind: %s" % LBL(cmd))
+    dl = conn("deadletter")
+    ok(c, bool(dl.cmd("XADD", dlq, "*", "a", "b")), "control: the deadletter user XADD to dlq:* works")
+    for cmd in (("XADD", s, "*", "a", "b"), ("XDEL", dlq, "1-1"), ("XTRIM", dlq, "MAXLEN", 0), ("XREADGROUP", "GROUP", "g", "d", "STREAMS", s, ">"), ("XACK", s, "g", pid),
+                ("XRANGE", dlq, "-", "+"), ("DEL", dlq), ("FLUSHALL",)):
+        ok(c, denied(dl, *cmd), "deadletter denied: %s" % LBL(cmd))
+    # RESIDUAL, observed (not a closed hole): XADD carries MAXLEN, the ACL cannot split it from the append, so the
+    # producer role (+xadd on q:*) can delete the queue; the janitor design cannot protect against a writer.
+    s3, _ = fresh(admin, "residual")
+    e3 = q.Producer(prod).add(s3, "r", {"n": 1})
+    cons.cmd("XREADGROUP", "GROUP", "g", "c1", "STREAMS", s3, ">")
+    prod.cmd("XADD", s3, "NOMKSTREAM", "MAXLEN", 0, "*", "a", "b")
+    ok(c, admin.cmd("XLEN", s3) == 0 and e3 not in ids(admin, s3), "RESIDUAL (observed): a producer XADD ... MAXLEN 0 deleted a delivered, unacknowledged entry")
     for cmd in (("XADD", s, "*", "a", "b"), ("XDEL", s, pid), ("XACK", s, "g", pid), ("XREADGROUP", "GROUP", "g", "j", "STREAMS", s, ">"), ("XAUTOCLAIM", s, "g", "j", 0, "0-0"),
                 ("XRANGE", s, "-", "+"), ("DEL", s), ("XGROUP", "DESTROY", s, "g"), ("XGROUP", "CREATE", s, "h", "$"), ("XTRIM", dlq, "MINID", "0"), ("FLUSHALL",)):
         ok(c, denied(jan, *cmd), "janitor denied: %s" % LBL(cmd))
@@ -243,7 +261,7 @@ def case_dedup(admin):
             crashed.append(eid)
             raise RuntimeError("crash after the effect, before the ack")
 
-    cons = q.Consumer(conn("consumer"), s, "g", "c1", dlq, eff, handler, min_idle_ms=300, max_deliveries=5)
+    cons = mkc(s, "g", "c1", dlq, eff, handler, min_idle_ms=300, max_deliveries=5)
     cons.poll()
     time.sleep(0.4)
     cons.poll()
@@ -260,8 +278,8 @@ def case_deregister(admin):
     for i in range(2):
         p.add(s, "r%d" % i, {"n": i})
     eff = Effects()
-    c1 = q.Consumer(conn("consumer"), s, "g", "c1", dlq, eff, apply_effect, min_idle_ms=300)
-    c2 = q.Consumer(conn("consumer"), s, "g", "c2", dlq, eff, apply_effect, min_idle_ms=300)
+    c1 = mkc(s, "g", "c1", dlq, eff, apply_effect, min_idle_ms=300)
+    c2 = mkc(s, "g", "c2", dlq, eff, apply_effect, min_idle_ms=300)
     c1.read_new()
     j = q.Janitor(conn("janitor"))
     try:
@@ -276,7 +294,7 @@ def case_deregister(admin):
     # control: the blind XGROUP DELCONSUMER of a consumer with pending entries loses them
     s2, _ = fresh(admin, "deregblind")
     q.Producer(conn("producer")).add(s2, "lost", {"n": 1})
-    q.Consumer(conn("consumer"), s2, "g", "c1", dlq, Effects(), apply_effect).read_new()
+    mkc(s2, "g", "c1", dlq, Effects(), apply_effect).read_new()
     lost = admin.cmd("XGROUP", "DELCONSUMER", s2, "g", "c1")
     ok(c, lost == 1 and admin.cmd("XPENDING", s2, "g")[0] == 0 and ids(admin, s2) != [], "control: a blind DELCONSUMER discarded the pending record of an entry nobody handled (%d lost)" % lost)
 
@@ -293,7 +311,7 @@ def case_ack_after_effect(admin):
             raise OSError("crash before the effect")
         apply_effect(eid, fields, effects)
 
-    cons = q.Consumer(conn("consumer"), s, "g", "c1", dlq, eff, handler, min_idle_ms=300, max_deliveries=5)
+    cons = mkc(s, "g", "c1", dlq, eff, handler, min_idle_ms=300, max_deliveries=5)
     for _ in range(3):
         cons.poll()
         time.sleep(0.4)
@@ -305,7 +323,7 @@ def case_oom(admin):
     s, dlq = fresh(admin, "oom")
     p = q.Producer(conn("producer"))
     p.add(s, "before", {"n": 1})
-    cons = q.Consumer(conn("consumer"), s, "g", "c1", dlq, Effects(), apply_effect)
+    cons = mkc(s, "g", "c1", dlq, Effects(), apply_effect)
     cons.read_new()
     admin.cmd("CONFIG", "SET", "maxmemory", 1048576)
     try:
@@ -346,7 +364,7 @@ def main():
             p.add("q:jobs", "m%d" % i, {"n": i})
         cons = conn("consumer")
         cons.cmd("XREADGROUP", "GROUP", "g", "c1", "COUNT", 2, "STREAMS", "q:jobs", ">")
-        cons.cmd("XADD", "dlq:jobs", "*", "orig_id", "0-1", "reason", "seed")
+        conn("deadletter").cmd("XADD", "dlq:jobs", "*", "orig_id", "0-1", "reason", "seed")
         print("seeded scrape fixtures")
         return 0
     if args[:1] == ["count"]:

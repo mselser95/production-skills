@@ -29,7 +29,7 @@ What a service must do to use this queue correctly. The reference implementation
 3. The producer NEVER trims (no MAXLEN, no MINID). Trimming by length drops unacknowledged entries.
    Backpressure is `OOM`, not data loss.
 
-## Consumer (role `consumer`: XREADGROUP, XACK, XAUTOCLAIM, XPENDING, XADD on the dead letter)
+## Consumer (role `consumer`: XREADGROUP, XACK, XAUTOCLAIM, XPENDING; NO append)
 
 Each consumer has a stable name per process (`host-pid`) and loops:
 
@@ -44,7 +44,7 @@ Each consumer has a stable name per process (`host-pid`) and loops:
    3): dead-letter. Else if `idem` is already in the effect store: XACK and skip. Else run the handler; on
    success XACK AFTER the effect (never before: a crash between would lose the work); on failure leave it
    pending, and at the cap dead-letter right away.
-5. Dead-letter: `XADD dlq:<name> * orig_id <id> orig_stream <s> group <g> reason <text> deliveries <n>
+5. Dead-letter, on a SECOND connection as the `deadletter` user (the consumer role has no XADD): `XADD dlq:<name> * orig_id <id> orig_stream <s> group <g> reason <text> deliveries <n>
    orig.<field> <value> ...` then XACK the original. A poison entry therefore never blocks the group: the
    entries behind it are read in the same round.
 6. Stopping: finish or leave pending; a pending entry is claimed by the others after min-idle. Do not
@@ -71,6 +71,8 @@ Each consumer has a stable name per process (`host-pid`) and loops:
 ## Roles
 
 `conf/streams.acl.example`: command allowlists per role, key prefixes `q:*` / `dlq:*`. Denied by the
-server and proven live: producer (XDEL, XTRIM, DEL, XRANGE, XREADGROUP, other prefixes), consumer (XDEL,
+server and proven live: producer (XDEL, XTRIM, DEL, XRANGE, XREADGROUP, other prefixes), consumer (XADD of any form, XDEL,
 XTRIM, DEL, XGROUP, other prefixes), janitor (XADD, XACK, XDEL, XREADGROUP, XAUTOCLAIM, the dlq prefix).
-Residual: the consumer's `~q:*` pattern is read-write, so it can also XADD into `q:*`.
+The consumer holds no XADD, so it can neither forge work nor `XADD ... MAXLEN 0` the queue (live: refused). The
+`deadletter` user (XADD on `dlq:*` only) can wipe `dlq:*`. The producer can `XADD q:x MAXLEN 0 ...` and delete every
+unacknowledged entry: see README, Security.

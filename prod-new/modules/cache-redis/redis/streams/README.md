@@ -9,7 +9,7 @@ unless you start it.
 |---|---|
 | `compose.streams.yml`, `compose.streams-observability.yml` | the persistent instance; the exporter with `--check-single-streams` |
 | `conf/valkey-streams.conf`, `expected-config.txt` | the profile and its declared effective values |
-| `conf/streams.acl.example`, `bootstrap/gen-streams-acl.sh` | producer / consumer / janitor / monitor / admin; renders `../secrets/streams.acl` (hashes only) |
+| `conf/streams.acl.example`, `bootstrap/gen-streams-acl.sh` | producer / consumer / deadletter / janitor / monitor / admin; renders `../secrets/streams.acl` (hashes only) |
 | `client/streamq.py` | reference client: Producer, Consumer (claim, dead letter, dedup), Janitor (MINID trim, safe deregister) |
 | `client/live_cases.py`, `client/mutants.py` | the adversarial cases and the behaviour mutants |
 | `observability/` | required metrics, `RUNBOOK.md`; the alert rules and their promtool cases are `../observability/alerts/streams.rules.yml` and `streams.rules.test.yml`, beside the cache's own (so the repo-wide rules test finds the unit's prometheus pin) |
@@ -34,6 +34,19 @@ used because it deletes unacknowledged entries; the live lane shows both: the ja
 undelivered entry, and a blind `XTRIM MAXLEN 3` deleted 7 delivered-and-unacked ones (control). The cost is
 that one stuck entry holds the whole stream behind it (alert StreamsPendingStuck); the producer sees `OOM` at
 maxmemory instead of silent loss.
+
+## Security (read this)
+
+XADD takes `MAXLEN`/`MINID`, and an ACL cannot grant the append without the trim. Observed on the pinned server:
+a user with `+xadd` on `q:*` runs `XADD q:x MAXLEN 0 * a b` and every entry, delivered-and-unacknowledged ones
+included, is gone. A function gate does not close it: a function granted with `+fcall|q_append` and no `+xadd`
+fails (`ACL failure in script: User ... has no permissions to run the 'xadd' command`), because commands inside a
+function run under the CALLER's ACL; so the function needs `+xadd` and the caller keeps the raw command.
+What is shipped instead: **the producer credential is a writer of the whole stream and can delete the queue; treat it
+as such** (a leaked producer secret loses work, it does not read it). The consumer holds NO append at all (live: its
+`XADD`, with or without MAXLEN, is refused); its dead letters go through a second connection as the `deadletter` user, which
+has `XADD` on `dlq:*` only and can wipe the dead letters. The janitor trims but cannot append. Proven live
+(`acl` case, including the producer MAXLEN 0 residual shown as PASS of the destruction).
 
 ## Durability (what a crash loses)
 
@@ -63,7 +76,7 @@ list in the compose file to your streams (a fixed list: the exporter never SCANs
 `scripts/cache-streams-live.sh` (about 85 s), `--durability` (about 60 s), `--mutants` (about 80 s):
 redelivery after min-idle, exactly one dead letter after the cap, no double holding, trim safety plus the
 blind-MAXLEN control, role denials with controls, dedup, deregistration with the DELCONSUMER control, OOM
-backpressure, `kill -9` under everysec / always / AOF off, scrape contract, promtool; nine mutants (eight in
+backpressure, `kill -9` under everysec / always / AOF off, scrape contract, promtool; ten mutants (nine in
 the client, one ACL) each RED with its case, applied exactly once outside comments, and the unmutated control green.
 The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK_ONLY=streams`).
 
@@ -77,8 +90,7 @@ The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK
   race is argued (CLIENT.md), not stress-tested.
 - A group created AFTER trimming with id `0` sees only what is left; the janitor knows only existing groups.
 - `XDEL` is never used, so lag stays valid; an operator XDEL makes the server report lag as nil.
-- The ACL cannot split MAXLEN from MINID, nor a consumer's XADD to `q:*` from its XADD to `dlq:*` (selectors are
-  forbidden by the check); both are residual and written in CLIENT.md.
+- The ACL cannot split MAXLEN from the append (see Security): the producer can delete the queue, the `deadletter` user the dead letters, and the janitor can trim blindly. Residual, not closed.
 - One database, one slot: no cluster hash tags or multi-key rules. Memory, not disk, bounds the backlog (maxmemory).
 - The ACL mutant is applied at run time (`ACL SETUSER`), the template mutations are proven by the selftest.
 - Alert thresholds are conventions to tune. The instance alerts select `job="valkey-streams"`.

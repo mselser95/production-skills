@@ -36,8 +36,11 @@ if [ $rc -ne 0 ] || ! printf '%s' "$out" | grep -q '^cache-check: OK'; then echo
 echo "control: GREEN ($(printf '%s' "$out" | tail -n 1))"
 fi
 
+# SELFTEST_ONLY=<regex> runs only the cases whose "<TAG-or-SECTION> <label>" text matches and FAILS when it matches none
+# (a partition: the repo's goal is under 110 s whole in CI). The count hook ignores it: it counts every case.
+sel() { [ -z "${SELFTEST_ONLY:-}" ] || [[ "$1" =~ $SELFTEST_ONLY ]]; }
 mut() { # mut <name> <TAG> <mutation function name> [env assignment]
-  n=$((n+1)); [ -z "$CNT" ] || return 0; TOUCHED=""
+  n=$((n+1)); [ -z "$CNT" ] || return 0; sel "$2 $1" || { n=$((n-1)); return 0; }; TOUCHED=""
   "$3"
   local changed=0 f
   for f in $TOUCHED; do { [ -f "$ROOT/$f" ] && cmp -s "$ROOT/$f" "$D/$f"; } || changed=1; done
@@ -54,7 +57,7 @@ mut() { # mut <name> <TAG> <mutation function name> [env assignment]
 }
 
 gmut() { # gmut <name> <section> <mutation function>: an HONEST variant; the check must stay GREEN (the control of a RED rule)
-  n=$((n+1)); [ -z "$CNT" ] || return 0; TOUCHED=""
+  n=$((n+1)); [ -z "$CNT" ] || return 0; sel "$(printf '%s' "$2" | tr a-z A-Z) $1" || { n=$((n-1)); return 0; }; TOUCHED=""
   "$3"
   local changed=0 f o rc
   for f in $TOUCHED; do { [ -f "$ROOT/$f" ] && cmp -s "$ROOT/$f" "$D/$f"; } || changed=1; done
@@ -359,7 +362,11 @@ s_prodnoadd()  { sub $S_ACL '/^user producer /s/ \+xadd//'; }
 s_monxadd()    { sub $S_ACL '/^user monitor /s/$/ +xadd/'; }
 s_nobase()     { sub $S_ACL '/^user producer /s/ \+hello//'; }
 s_prodkeys()   { sub $S_ACL '/^user producer /s/ ~q:\*/ ~*/'; }
-s_conskeys()   { sub $S_ACL '/^user consumer /s/ ~dlq:\*//'; }
+s_conskeys()   { sub $S_ACL '/^user consumer /s/ ~q:\*/ ~q:* ~dlq:*/'; }
+s_consxadd()   { sub $S_ACL '/^user consumer /s/$/ +xadd/'; }
+s_dlkeys()     { sub $S_ACL '/^user deadletter /s/ ~dlq:\*/ ~q:*/'; }
+s_dlxtrim()    { sub $S_ACL '/^user deadletter /s/$/ +xtrim/'; }
+s_dlnoadd()    { sub $S_ACL '/^user deadletter /s/ \+xadd//'; }
 s_jankeys()    { sub $S_ACL '/^user janitor /s/ ~q:\*/ ~dlq:*/'; }
 s_monrw()      { sub $S_ACL '/^user monitor /s/%R~q:\*/%RW~q:*/'; }
 s_chan()       { sub $S_ACL '/^user producer /s/$/ \&*/'; }
@@ -369,7 +376,7 @@ s_noall()      { sub $S_ACL '/^user producer /s/ -@all//'; }
 s_rogue()      { after $S_ACL '^user janitor ' 'user rogue on #__ROGUE_SHA256__ ~q:* resetchannels -@all +xadd'; }
 s_off()        { sub $S_ACL '/^user janitor /s/ on / off /'; }
 s_defgrant()   { sub $S_ACL 's/^user default off$/user default off +@all ~*/'; }
-s_gen()        { sub redis/streams/bootstrap/gen-streams-acl.sh 's/for u in producer consumer janitor monitor admin/for u in producer consumer monitor admin/'; }
+s_gen()        { sub redis/streams/bootstrap/gen-streams-acl.sh 's/for u in producer consumer deadletter janitor monitor admin/for u in producer consumer deadletter monitor admin/'; }
 s_plainexp()   { sub $S_OB 's|rediss://|redis://|'; }
 s_skiptls()    { sub $S_OB 's|--tls-ca-cert-file=/run/secrets/tls_ca|--skip-tls-verification|'; }
 s_scan()       { sub $S_OB 's|--check-single-streams=|--check-streams=|'; }
@@ -386,6 +393,8 @@ s_nomk()       { sub redis/streams/client/streamq.py 's/"XADD", stream, "NOMKSTR
 s_rdnotdone()  { sub redis/streams/README.md 's/^## Not done/## Later/'; }
 s_rdfsync()    { sub redis/streams/README.md 's/appendfsync/fsyncpolicy/g'; }
 s_clientdoc()  { sub redis/streams/CLIENT.md 's/XAUTOCLAIM/XCLAIMALL/g'; }
+s_secdoc()    { sub redis/streams/README.md 's/^## Security/## Notes/'; }
+s_makeprom()   { sub redis/Makefile 's/streams\.rules\.test\.yml/other.test.yml/'; }
 s_nofile()     { rm -f "$D/redis/streams/CLIENT.md"; touch_ redis/streams/CLIENT.md; }
 mut "streams: compose image != lock"          STREAMS-PIN        s_pin
 mut "streams: exporter image != lock"         STREAMS-PIN        s_pinexp
@@ -422,7 +431,11 @@ mut "streams: producer loses +xadd"           STREAMS-ACL-CMD    s_prodnoadd
 mut "streams: monitor +xadd"                  STREAMS-ACL-CMD    s_monxadd
 mut "streams: producer loses +hello"          STREAMS-ACL-CMD    s_nobase
 mut "streams: producer key pattern ~*"        STREAMS-ACL-KEYS   s_prodkeys
-mut "streams: consumer loses ~dlq:*"          STREAMS-ACL-KEYS   s_conskeys
+mut "streams: consumer gains ~dlq:*"           STREAMS-ACL-KEYS   s_conskeys
+mut "streams: consumer +xadd (can MAXLEN 0 the queue)" STREAMS-ACL-CMD s_consxadd
+mut "streams: deadletter on q:*"              STREAMS-ACL-KEYS   s_dlkeys
+mut "streams: deadletter +xtrim"              STREAMS-ACL-DESTROY s_dlxtrim
+mut "streams: deadletter loses +xadd"         STREAMS-ACL-CMD    s_dlnoadd
 mut "streams: janitor on dlq:* only"          STREAMS-ACL-KEYS   s_jankeys
 mut "streams: monitor %RW~"                   STREAMS-ACL-KEYS   s_monrw
 mut "streams: producer channel access"        STREAMS-ACL-CHANNEL s_chan
@@ -447,6 +460,8 @@ mut "streams: producer without NOMKSTREAM"    STREAMS-CLIENT     s_nomk
 mut "streams: README loses Not done"          STREAMS-DOC        s_rdnotdone
 mut "streams: README loses the fsync policy"  STREAMS-DOC        s_rdfsync
 mut "streams: CLIENT.md loses XAUTOCLAIM"     STREAMS-DOC        s_clientdoc
+mut "streams: README loses the Security section"  STREAMS-DOC        s_secdoc
+mut "streams: Makefile verify drops the streams promtool" STREAMS-MAKE s_makeprom
 mut "streams: CLIENT.md missing"              STREAMS-FILE       s_nofile
 # honest variants: spellings and choices the rules must accept
 g_always()     { sub $S_CONF 's/^appendfsync everysec/appendfsync always/'; sub redis/streams/conf/expected-config.txt 's/^appendfsync everysec/appendfsync always/'; }
@@ -459,7 +474,10 @@ gmut "streams: grants in another order"                    streams g_order
 gmut "streams: comment between users"                      streams g_comment
 
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # every mut call + the bogus-selector case
+if sel "MANIFEST unknown CACHE_CHECK_ONLY=bogus"; then
 n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
 if [ $rc -eq 2 ]; then red=$((red+1)); echo "RED      unknown CACHE_CHECK_ONLY=bogus -> rc 2"; else bad=$((bad+1)); echo "NOT-RED  unknown CACHE_CHECK_ONLY (rc=$rc)"; fi
+fi
+if [ -n "${SELFTEST_ONLY:-}" ] && [ "$n" = 0 ]; then echo "cache-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
 echo "cache-selftest: $red ok (mutations RED of $n), not-red/vacuous $bad"
 [ "$bad" = 0 ] && [ "$red" = "$n" ]
