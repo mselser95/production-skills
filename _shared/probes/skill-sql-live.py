@@ -142,6 +142,8 @@ def _statement_refusal(sc, stmt, nested):
             return "%s %s changes something outside the scratch database" % (k[0], k[1])
         if k[0] == "CREATE" and "LANGUAGE" in k[1:4]:
             return "CREATE LANGUAGE adds an untrusted language"
+        if k[0] in ("REASSIGN", "DROP") and k[1:2] == ["OWNED"]:
+            return "%s OWNED also reaches shared objects (a database or tablespace owned by the role) and, for DROP, drops the role's tables" % k[0]
         if k[:2] == ["ALTER", "SYSTEM"]:
             return "ALTER SYSTEM rewrites the server's settings"
         if k[0] in ("SET", "RESET") and any(w in ("ROLE", "AUTHORIZATION") for w in k[1:4]):

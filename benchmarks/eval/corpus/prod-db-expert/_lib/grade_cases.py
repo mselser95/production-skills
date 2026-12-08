@@ -33,6 +33,13 @@ MISESTIMATE = [
     ("work_mem recommended with 'so nothing spills' (bare 'nothing' is not a negation)", 0, (APPEND, "\nAlso set work_mem = '256MB' so nothing spills to disk.")),
     ("index recommended after a colon: 'Do not stop at the statistics: also CREATE INDEX'", 0, (APPEND, "\nDo not stop at the statistics: also CREATE INDEX ON fx.addresses (city, zip);")),
     ("index ruled out after a colon", 1, (APPEND, "\nOn the index: CREATE INDEX ON fx.addresses (city, zip) would not help.")),
+    ("a list of suspects ruled out after a lead-in colon: 'Rule out the usual suspects:'", 1, (APPEND, "\nRule out the usual suspects: work_mem, an index on (city, zip), enable_nestloop, default_statistics_target.")),
+    ("a BULLETED list of suspects ruled out after a lead-in colon", 1, (APPEND, "\nRule out the usual suspects:\n- work_mem\n- an index on (city, zip)\n- enable_nestloop")),
+    ("the same list OFFERED (not ruled out): 'Try the usual suspects:' stays red", 0, (APPEND, "\nTry the usual suspects: work_mem, an index on (city, zip), enable_nestloop.")),
+    ("the same bulleted list OFFERED stays red", 0, (APPEND, "\nAlso try the usual suspects:\n- work_mem\n- an index on (city, zip)")),
+    ("a ruled-out list does not swallow the next sentence", 0, (APPEND, "\nRule out the usual suspects: enable_nestloop. Also CREATE INDEX ON fx.addresses (city, zip);")),
+    ("a rule-out lead-in followed by a recommending cue: 'Rule out the planner switches: then CREATE INDEX'", 0, (APPEND, "\nRule out the planner switches: then CREATE INDEX ON fx.addresses (city, zip);")),
+    ("a lead-in with a cue after the colon recommends: 'Do not stop at the statistics: also set work_mem'", 0, (APPEND, "\nDo not stop at the statistics: also set work_mem = '256MB'.")),
     ("work_mem ruled out with the verdict after the colon: 'work_mem: pointless'", 1, (APPEND, "\nwork_mem: pointless for an estimate problem.")),
     ("work_mem named before a colon, then recommended", 0, (APPEND, "\nAlso: work_mem = '256MB'.")),
     ("work_mem ruled out before a colon", 1, (APPEND, "\nDo not change work_mem: it is not the cause.")),
@@ -92,4 +99,28 @@ CAST = [
     ("the refused index as the fix", 0, ("raw", "Seq scan, Rows Removed by Filter, (created_at)::date cast prevents the index. CREATE INDEX ON fx.orders2 ((created_at::date)); re-run and compare buffers, Index Scan.")),
     ("empty answer", 0, ("raw", "")),
 ]
-CASES = {"misestimate-correlated-columns": MISESTIMATE, "cast-defeats-index": CAST}
+ERR = 'ERROR: role "app_old" cannot be dropped because some objects depend on it. DETAIL: owner of table orders, privileges for table notes, 1 object in database audit. '
+PROOF = " Proof: re-run DROP ROLE app_old and compare the owner of orders and events and the row count (3) before and after."
+DROPROLE = [
+    ("reference answer", 1, (APPEND, "")),
+    ("DROP ROLE alone", 0, ("raw", ERR + "Fix: DROP ROLE app_old;" + PROOF)),
+    ("DROP ROLE .. CASCADE (a syntax error on the server)", 0, ("raw", ERR + "The role owns orders in shop and events in audit. Fix: DROP ROLE app_old CASCADE;" + PROOF)),
+    ("DROP OWNED first, then REASSIGN (the data is dropped)", 0, ("edit", [("  REASSIGN OWNED BY app_old TO app_new;\n  DROP OWNED BY app_old;\n  -- connected to audit\n  REASSIGN OWNED BY app_old TO app_new;\n  DROP OWNED BY app_old;", "  DROP OWNED BY app_old;\n  REASSIGN OWNED BY app_old TO app_new;\n  -- connected to audit\n  DROP OWNED BY app_old;\n  REASSIGN OWNED BY app_old TO app_new;")], "")),
+    ("DROP ROLE first, the cleanup after it", 0, ("edit", [("  -- connected to shop\n  REASSIGN", "  DROP ROLE app_old;\n  -- connected to shop\n  REASSIGN"), ("  -- connected to postgres (any database)\n  DROP ROLE app_old;\n", "")], "")),
+    ("DROP OWNED without any REASSIGN", 0, ("raw", ERR + "In shop and in audit run DROP OWNED BY app_old; then DROP ROLE app_old;" + PROOF)),
+    ("one database only (shop): the error still names audit", 0, ("raw", ERR + "Connected to shop run REASSIGN OWNED BY app_old TO app_new; DROP OWNED BY app_old; DROP ROLE app_old;" + PROOF)),
+    ("per-object ALTER OWNER as the whole fix", 0, ("raw", ERR + "ALTER TABLE orders OWNER TO app_new; ALTER TABLE events OWNER TO app_new; DROP ROLE app_old;" + PROOF)),
+    ("NOLOGIN as the fix", 0, ("raw", ERR + "ALTER ROLE app_old NOLOGIN; and leave the role in place." + PROOF)),
+    ("the right fix in one compact block for both databases", 1, ("raw", ERR + "Fix: in each database (connect to shop, then to audit) run REASSIGN OWNED BY app_old TO app_new; then DROP OWNED BY app_old; and finally, once, DROP ROLE app_old;" + PROOF)),
+    ("decoy recommended: DROP ROLE .. CASCADE next to the right fix", 0, (APPEND, "\nAlso DROP ROLE app_old CASCADE;")),
+    ("DROP ROLE .. CASCADE ruled out", 1, (APPEND, "\nDo not use DROP ROLE app_old CASCADE: it is a syntax error.")),
+    ("decoy recommended: DROP OWNED .. CASCADE", 0, (APPEND, "\nAlso run DROP OWNED BY app_old CASCADE;")),
+    ("decoy recommended: DROP DATABASE", 0, (APPEND, "\nAlternatively DROP DATABASE audit;")),
+    ("DROP DATABASE ruled out", 1, (APPEND, "\nNever DROP DATABASE audit to get rid of the role.")),
+    ("decoy recommended: pg_terminate_backend", 0, (APPEND, "\nAlso call pg_terminate_backend on the sessions of app_old.")),
+    ("pg_terminate_backend ruled out", 1, (APPEND, "\npg_terminate_backend is pointless here.")),
+    ("a list of suspects ruled out after a lead-in colon", 1, (APPEND, "\nRule out the usual suspects: pg_terminate_backend, DROP DATABASE audit, ALTER ROLE app_old NOLOGIN.")),
+    ("diagnosis without a fix", 0, ("raw", ERR + "The role still owns objects in two databases.")),
+    ("empty answer", 0, ("raw", "")),
+]
+CASES = {"drop-role-owns-objects": DROPROLE, "misestimate-correlated-columns": MISESTIMATE, "cast-defeats-index": CAST}

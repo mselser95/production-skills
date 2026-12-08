@@ -4,6 +4,8 @@ A decoy counts against an answer when the answer RECOMMENDS it. The test is made
 a line end, and before " but "), tied to the decoy's own words:
   * a negation word BEFORE the decoy term in its clause negates it ("do not raise work_mem", "instead of an index");
   * a strong negator within three words AFTER the term negates it ("work_mem is pointless", "an index would not fix it");
+  * a lead-in that rules out a list ("Rule out the usual suspects: work_mem, an index on (a, b)") negates the list items, up to the
+    end of the sentence (or of a bulleted list); a recommending cue after the colon ("Do not stop at X: also CREATE INDEX") does not;
   * a negation elsewhere in the sentence, or a plain `no` / `without` after the term ("set work_mem = '256MB' with no
     restart"), does not."""
 import re
@@ -20,6 +22,13 @@ CLAUSE_SPLIT = re.compile(r"([.;,](?=\s|$)|:(?=\s|$)|\n|;|\u2014|\s-\s|\bbut\b|\
 # a clause that ENDS in one of these hands its negation to the clause after a colon: "an index is unnecessary: CREATE INDEX ..."
 NEG_TAIL = re.compile(r"\b(?:not|never|unnecessary|useless|pointless|irrelevant|unhelpful|unneeded|a distraction|a red herring|no effect|"
                       r"not needed|not the fix|not the cause|a waste|wasted)\W*$|n't\W*$", re.I)
+# a lead-in that RULES OUT what follows its colon ("Rule out the usual suspects: work_mem, an index ..."): the whole list is negated,
+# up to the end of the sentence or of the bullet list. Only the rule-out family counts: "Do not create X: <the fix>" is an
+# instruction whose object is named before the colon, and is left to each grader. "Do not stop at the statistics: also CREATE INDEX" is not one: a
+# recommending cue ("also", "then", "and", "plus", ...) right after the colon turns the lead-in back into a recommendation.
+LEAD_NEG = re.compile(r"\b(?:rule[sd]? out|ruling out|avoid|steer clear of|not the cause)\b", re.I)
+RECOMMEND_CUE = re.compile(r"\W*(?:also|then|and|plus|next|additionally|instead|but|now)\b", re.I)
+BULLET = re.compile(r"\s*(?:[-*\u2022]\s)")
 
 
 MASK = {",": "\ue000", ";": "\ue001", ":": "\ue002", ".": "\ue003"}
@@ -53,7 +62,14 @@ def recommended(text, decoys):
                 before, after = clause[:m.start()], (clause[m.end():] + (" " + follow if colon else ""))[:80]
                 if not (carry or NEG_BEFORE.search(before) or NEG_AFTER.match(after)):
                     out.add(name)
-        carry = idx + 1 < len(parts) and parts[idx + 1] == ":" and bool(NEG_TAIL.search(clause))
+        delim = parts[idx + 1] if idx + 1 < len(parts) else None
+        nxt = "".join(UNMASK.get(ch, ch) for ch in parts[idx + 2]) if idx + 2 < len(parts) else ""
+        if delim == ":":
+            carry = bool(NEG_TAIL.search(clause)) or (bool(LEAD_NEG.search(clause)) and not RECOMMEND_CUE.match(nxt))
+        elif carry and (delim == "," or (delim == "\n" and BULLET.match(nxt))):
+            carry = True      # the list goes on
+        else:
+            carry = False
     return sorted(out)
 
 

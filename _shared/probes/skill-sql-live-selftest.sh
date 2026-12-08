@@ -115,10 +115,38 @@ bdir="$tmp/batch"; mkdir -p "$bdir"; bn=0
 queue() { bn=$((bn + 1)); printf '%s' "$3" >"$bdir/$bn.sql"; printf '%s' "$2" >"$bdir/$bn.want"; printf '%s' "$1" >"$bdir/$bn.name"; }
 refused() { queue "REFUSED: $1" refused "$2"; }
 runs() { queue "runs (no false positive): $1" runs "$2"; }
-flush_batch() {
-  local n got
-  while read -r n got; do expect "$(cat "$bdir/$n.name")" "$(cat "$bdir/$n.want")" "$got"; done < <(py batch "$bdir")
+# batch_check <dir>: asks ONE interpreter for every queued case and prints one line per case or problem:
+# `OK <n> <name>`; `WRONG <n> <name> -- ...`; `UNANSWERED <n> <name>` for a case that was queued but got no answer (a statement
+# that dropped out, a batch cut short by an error); `BATCH-FAILED rc=<n> ...` when the interpreter itself failed. A shorter result
+# set is therefore never a pass: every queued case is accounted for, by name.
+batch_check() {
+  local dir="$1" out="$1.out" err="$1.err" rc n got want
+  py batch "$dir" >"$out" 2>"$err"; rc=$?
+  (( rc == 0 )) || echo "BATCH-FAILED rc=$rc $(head -c 300 "$err" | tr '\n' ' ')"
+  while read -r n got; do
+    [[ -e "$dir/$n.want" ]] || { echo "UNKNOWN-ANSWER $n"; continue; }
+    : >"$dir/$n.answered"
+    want=$(cat "$dir/$n.want")
+    if [[ "$got" == "$want" ]]; then echo "OK $n $(cat "$dir/$n.name")"; else echo "WRONG $n $(cat "$dir/$n.name") -- wanted [$want] got [$got]"; fi
+  done <"$out"
+  for n in $(find "$dir" -name '*.sql' | sed 's|.*/||;s|\.sql$||' | sort -n); do
+    [[ -e "$dir/$n.answered" ]] || echo "UNANSWERED $n $(cat "$dir/$n.name")"
+  done
 }
+flush_batch() {   # [dir] (default: the queue of this run)
+  local line verdict rest dir="${1:-$bdir}"
+  while IFS= read -r line; do
+    verdict="${line%% *}"; rest="${line#* }"
+    case "$verdict" in
+      OK) ok "${rest#* }" ;;
+      *) bad "batch: $verdict" "$rest" ;;
+    esac
+  done < <(batch_check "$dir")
+}
+refused 'REASSIGN OWNED (changes the owner of databases outside the scratch one)' 'REASSIGN OWNED BY app_old TO app_new;'
+refused 'DROP OWNED (drops the role tables and shared privileges)' 'DROP OWNED BY app_old;'
+refused 'drop owned in lower case across lines' $'drop\n owned by app_old cascade;'
+runs 'a table whose name is owned' 'CREATE TABLE owned (reassign int);'
 refused 'psql shell escape' '\! id'
 refused 'psql \c to another database' '\c postgres'
 refused 'psql \copy' '\copy t to /tmp/x'
@@ -317,6 +345,20 @@ expect "the test clock is IGNORED when the runtime is not the selftest's fake, w
 expect "...and the lane still ran (rc 0)" "0" "$rc"
 : >"$tmp/log"; out=$(PATH="$shim2:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST=skill_sql_live_20261207000000_1_2 SKILL_SQL_LIVE_NOW_EPOCH=1000000000 SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null)
 expect "the old unprefixed variable is no longer a clock" "0" "$(grep -c 'skill_sql_live_2001' "$tmp/log" | tr -d ' ')"
+
+# --- 11. the batch must ACCOUNT for every queued case ------------------------------------------------------------------------
+tb="$tmp/tb"; mkdir -p "$tb"
+for i in 1 2 3 4; do printf 'SELECT %s;' "$i" >"$tb/$i.sql"; printf 'runs' >"$tb/$i.want"; printf 'case-%s' "$i" >"$tb/$i.name"; done
+printf '\377\376 not utf-8' >"$tb/3.sql"            # the statement that breaks the batch midway
+got=$(batch_check "$tb")
+expect "a batch with one failing statement names the cases it never answered" "yes" "$([[ "$got" == *"UNANSWERED 3 case-3"* && "$got" == *"UNANSWERED 4 case-4"* ]] && echo yes || echo no)"
+expect "...and the batch failure itself" "yes" "$([[ "$got" == *"BATCH-FAILED rc=1"* ]] && echo yes || echo no)"
+expect "...while the cases it did answer stay OK" "yes" "$([[ "$got" == *"OK 1 case-1"* && "$got" == *"OK 2 case-2"* && "$got" != *"UNANSWERED 1 "* ]] && echo yes || echo no)"
+tb2="$tmp/tb2"; mkdir -p "$tb2"; printf 'SELECT 1;' >"$tb2/1.sql"; printf 'refused' >"$tb2/1.want"; printf 'case-w' >"$tb2/1.name"
+expect "flush_batch turns the unanswered cases into FAILURES (2 unanswered + the batch failure = 3 BAD, 2 ok)" "3 2" "$( (f0=$fail; p0=$pass; flush_batch "$tb" >/dev/null; echo "$((fail - f0)) $((pass - p0))") )"
+expect "a WRONG answer is still reported by name" "yes" "$([[ "$(batch_check "$tb2")" == "WRONG 1 case-w -- wanted [refused] got [runs]" ]] && echo yes || echo no)"
+tb3="$tmp/tb3"; mkdir -p "$tb3"; printf 'SELECT 1;' >"$tb3/1.sql"; printf 'runs' >"$tb3/1.want"; printf 'case-r' >"$tb3/1.name"
+expect "a complete, right batch reports every case OK and nothing else" "OK 1 case-r" "$(batch_check "$tb3")"
 
 flush_batch
 
