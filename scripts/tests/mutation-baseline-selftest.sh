@@ -10,6 +10,18 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MB="${MB_SCRIPT:-$root/scripts/mutation-baseline.sh}"
 TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
+# SMALL SCRATCH ROOT. Both scripts under test `cd` to their own parent directory and run-once.sh computes a tree identity
+# (`git rev-parse` + `git status` over the whole work tree) on EVERY call; the cases below make ~200 such calls, so against the real
+# checkout (thousands of tracked files, far slower over a bind mount) the suite cost minutes. The REAL scripts are copied here at
+# run time from the tree under test (MB_SCRIPT still overrides the baseline script) into a throwaway one-commit git repo, so `git status` walks a
+# handful of files and nothing can drift: no case reads any other file of the real repository.
+SR="$TMP/sroot"; mkdir -p "$SR/scripts"
+cp "$root/scripts/run-once.sh" "$SR/scripts/run-once.sh" || exit 2
+cp "$MB" "$SR/scripts/mutation-baseline.sh" || exit 2
+if ! { git -C "$SR" init -q && git -C "$SR" add -A && git -C "$SR" -c user.email=selftest@example.invalid -c user.name=selftest -c commit.gpgsign=false commit -q -m scratch; } >/dev/null 2>&1; then
+  echo "mutation-baseline selftest: cannot build the scratch git root" >&2; exit 2
+fi
+MB="$SR/scripts/mutation-baseline.sh"
 printf '#!/usr/bin/env bash\necho "fake selftest: 3 case(s) passed"\n' > "$TMP/a-selftest.sh"
 printf '#!/usr/bin/env bash\necho "fake selftest: 4 case(s) passed"\n' > "$TMP/b-selftest.sh"
 export MUTATION_BASELINE_SELFTEST=1
@@ -20,7 +32,7 @@ check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-62s %s\n
   else printf '  FAIL %-62s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
 # Check mode never runs a suite: it reads counts from a recorded pass. So `run` first records a real run of every fake suite
 # (scripts/run-once.sh, run id mbseed) and hands that results file to the gate; --write still executes, as it always did.
-RO="$root/scripts/run-once.sh"; SEEDEV="$TMP/seed.tsv"
+RO="$SR/scripts/run-once.sh"; SEEDEV="$TMP/seed.tsv"
 seedall() { local t; rm -f "$SEEDEV"; for t in $MUTATION_BASELINE_SUITES; do EVIDENCE_RESULTS="$SEEDEV" EVIDENCE_RUN_ID=mbseed bash "$RO" --quiet --count "selftest:$t" -- bash "$t" >/dev/null 2>&1; done; }
 run() { seedall; EVIDENCE_RESULTS="$SEEDEV" EVIDENCE_RUN_ID=mbseed bash "$MB" "$@" >"$TMP/out" 2>&1; echo $?; }
 
