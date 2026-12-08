@@ -1,7 +1,7 @@
 defmodule Service.Shell.Server do
   @moduledoc """
   The composition root: metrics, readiness, the journal, the ledger writer and the HTTP listener, in that start order
-  (so the listener stops first). Every process has a name derived from the `:prefix` option, so several servers can run
+  (so the listener stops first). `/readyz` is 200 only once the writer finished recovery (`Service.Shell.Recovery`). Every process has a name derived from the `:prefix` option, so several servers can run
   in one VM (the tests do). Draining flips readiness BEFORE anything stops; the listener then finishes the requests
   in flight (`shutdown_timeout`) and refuses new connections.
 
@@ -14,7 +14,7 @@ defmodule Service.Shell.Server do
   use Supervisor
 
   alias Service.Orchestration.LedgerServer
-  alias Service.Shell.{Config, Lifecycle, MemoryStore, Metrics, Observability, Router}
+  alias Service.Shell.{Config, Lifecycle, MemoryStore, Metrics, Observability, Recovery, Router}
 
   @doc """
   Options: `:prefix` (an atom naming the processes), `:logs` (an IO device, default `:stdio`), `:store`
@@ -36,6 +36,7 @@ defmodule Service.Shell.Server do
       ledger: name.(Ledger),
       metrics: name.(Metrics),
       lifecycle: name.(Lifecycle),
+      recovery: name.(Recovery),
       logs: Keyword.get(opts, :logs, :stdio),
       call_timeout: config.call_timeout_millis
     }
@@ -44,12 +45,14 @@ defmodule Service.Shell.Server do
 
     data = [
       child(:store, {MemoryStore, name: name.(MemoryStore)}),
+      child(:recovery, {Recovery, name: ctx.recovery}),
       child(
         :ledger,
         {LedgerServer,
          name: ctx.ledger,
          store: store,
          telemetry: {Observability, ctx.metrics},
+         readiness: {Recovery, ctx.recovery},
          idempotency_window: config.idempotency_window}
       )
     ]

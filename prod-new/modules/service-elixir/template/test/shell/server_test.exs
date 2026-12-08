@@ -8,7 +8,12 @@ defmodule Service.Shell.ServerTest do
     {:ok, config} = Config.from(Map.merge(%{"SVC_PORT" => "0", "SVC_DRAIN_MILLIS" => "0"}, env))
     prefix = :"svc#{System.unique_integer([:positive])}"
     {:ok, device} = StringIO.open("")
-    sup = start_supervised!({Server, [config, Keyword.merge([prefix: prefix, logs: device], opts)]})
+    opts = Keyword.merge([prefix: prefix, logs: device], opts)
+    sup = start_supervised!({Server, [config, opts]})
+    # the writer recovers after it started: wait for it (a call queues behind the recovery) before reading readiness
+    unless Keyword.has_key?(opts, :store),
+      do: Service.Orchestration.LedgerServer.balance(Module.concat(opts[:prefix], Ledger))
+
     {config, sup, Server.port(sup), device}
   end
 
@@ -155,5 +160,49 @@ defmodule Service.Shell.ServerTest do
     end)
 
     refute Process.whereis(:"Elixir.corrupt_t.Ledger")
+  end
+
+  describe "readiness follows the writer's recovery" do
+    test "503 while the journal is being folded, 200 once it is, 503 once draining" do
+      {:ok, config} = Config.from(%{"SVC_PORT" => "0", "SVC_DRAIN_MILLIS" => "0"})
+      {:ok, device} = StringIO.open("")
+
+      sup =
+        start_supervised!(
+          {Server, [config, [prefix: :ready_t, logs: device, store: {Service.Fakes.GatedStore, self()}]]}
+        )
+
+      port = Server.port(sup)
+
+      assert_receive {:recovering, gate}, 2000
+      assert %{status: 503, body: "recovering\n"} = TestHttp.request(port, "GET", "/readyz")
+      assert %{status: 200} = TestHttp.request(port, "GET", "/healthz")
+
+      send(gate, :release)
+      # a call queues behind the recovery, so this returns only once it finished
+      assert Service.Orchestration.LedgerServer.balance(:"Elixir.ready_t.Ledger") == 0
+      assert %{status: 200, body: "ready\n"} = TestHttp.request(port, "GET", "/readyz")
+
+      Server.drain(config, sup)
+      assert %{status: 503, body: "draining\n"} = TestHttp.request(port, "GET", "/readyz")
+    end
+
+    test "not ready after a recovery that failed, and a restarted writer is not ready until it has recovered again" do
+      Process.flag(:trap_exit, true)
+      {:ok, agent} = Service.Shell.Recovery.start_link([])
+      refute Service.Shell.Recovery.recovered?(agent)
+
+      opts = [telemetry: {Service.Fakes.Telemetry, self()}, readiness: {Service.Shell.Recovery, agent}]
+      bad = [%Service.Core.Event{id: "a", kind: :withdraw, amount: 1}]
+      {:ok, pid} = Service.Orchestration.LedgerServer.start_link([store: {Service.Fakes.FixedStore, bad}] ++ opts)
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, {:journal_refused, 0, "a"}}, 2000
+      refute Service.Shell.Recovery.recovered?(agent)
+
+      good = [%Service.Core.Event{id: "a", kind: :deposit, amount: 1}]
+      {:ok, pid} = Service.Orchestration.LedgerServer.start_link([store: {Service.Fakes.FixedStore, good}] ++ opts)
+      assert Service.Orchestration.LedgerServer.balance(pid) == 1
+      assert Service.Shell.Recovery.recovered?(agent)
+    end
   end
 end
