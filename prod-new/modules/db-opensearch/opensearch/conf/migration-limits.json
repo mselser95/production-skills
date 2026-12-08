@@ -1,5 +1,21 @@
 {
  "alias_regex": "app-orders(-[a-z0-9_-]+)?",
+ "analysis": {
+  "filters": [
+   "asciifolding",
+   "lowercase",
+   "trim",
+   "uppercase"
+  ],
+  "tokenizers": [
+   "keyword",
+   "standard",
+   "whitespace"
+  ],
+  "types": [
+   "custom"
+  ]
+ },
  "component_names": [
   "app-orders-settings",
   "app-orders-mappings"
@@ -42,6 +58,17 @@
   "app-orders"
  ],
  "ism": {
+  "action_keys": {
+   "delete": [],
+   "read_only": [],
+   "rollover": [
+    "copy_alias",
+    "min_doc_count",
+    "min_index_age",
+    "min_primary_shard_size",
+    "min_size"
+   ]
+  },
   "allowed_actions": [
    "rollover",
    "read_only",
@@ -52,6 +79,11 @@
     "app-orders-*"
    ]
   },
+  "condition_keys": [
+   "min_doc_count",
+   "min_index_age",
+   "min_size"
+  ],
   "min_retention_seconds": 2592000,
   "policy_names": [
    "app-orders-lifecycle"
@@ -61,6 +93,9 @@
   ],
   "template_priority": 100
  },
+ "max_depth": 32,
+ "max_file_bytes": 1048576,
+ "max_ops": 50,
  "priority": 100,
  "template_settings": {
   "index.auto_expand_replicas": [
@@ -103,8 +138,5 @@
   "index.search.slowlog.threshold.query.warn": [
    "2s"
   ]
- },
- "template_settings_prefixes": [
-  "index.analysis."
- ]
+ }
 }
