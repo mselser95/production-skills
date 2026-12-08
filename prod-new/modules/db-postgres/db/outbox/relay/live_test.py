@@ -798,6 +798,14 @@ def acl_check(role="app_ro"):
     return p.returncode, p.stdout
 
 
+def run_as(role, password, sql):
+    """one statement as a real login (a password connection): (exit code, output)"""
+    p = subprocess.run(["docker", "exec", "-i", "-e", "PGPASSWORD=" + password, ARGS.container, "sh", "-c",
+                        'PGSSLMODE=require exec psql -X -q -At -h 127.0.0.1 -U %s -d app -c "$1" 2>&1' % role, "sh", sql],
+                       capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout
+
+
 def lock_acl_closed():
     """the state outbox-roles.sql leaves: the lock-taking functions are not PUBLIC's"""
     su("DO $b$ DECLARE f text; BEGIN FOR f IN %s LOOP EXECUTE format('REVOKE EXECUTE ON FUNCTION %%s FROM PUBLIC', f); END LOOP; END $b$;" % LOCK_TAKERS)
@@ -831,7 +839,7 @@ def the_acl_check_passes_after_the_bootstrap_and_names_the_role_and_function_whe
         su("GRANT EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock_shared(integer, integer) TO PUBLIC;")
         rc, out = acl_check()
         assert rc == 3 and "role app_rw can execute pg_try_advisory_xact_lock_shared(integer,integer) (via PUBLIC)" in out, (rc, out)
-        assert len([x for x in out.splitlines() if x.startswith("role ")]) == out.count("pg_try_advisory_xact_lock_shared(integer,integer) (via PUBLIC)"), out
+        assert len([x for x in out.splitlines() if x.startswith("role ")]) == out.count("pg_try_advisory_xact_lock_shared(integer,integer) (via PUBLIC"), out
         lock_acl_closed()
         # (3) a role with INHERITED membership of a group that holds the grant; then the same membership without inheritance, then none
         su("CREATE ROLE obx_grp NOLOGIN; CREATE ROLE obx_member NOLOGIN; GRANT INSERT ON outbox.outbox TO obx_member;"
@@ -881,9 +889,33 @@ def the_acl_check_passes_after_the_bootstrap_and_names_the_role_and_function_whe
                      "role app_migrator may execute pg_advisory_lock(bigint) (allowed by design)"):
             assert line in out, (line, out)
         assert "role app_rw may" not in out and "role app_ro may" not in out, out
+        # (8) reachable by SET ROLE: a NOLOGIN group holds a function; a login role is a member WITHOUT inheritance but WITH the SET option
+        su("CREATE ROLE obx_sg NOLOGIN; CREATE ROLE obx_lg LOGIN PASSWORD 'obxpw'; GRANT CONNECT ON DATABASE app TO obx_lg; GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO obx_sg;"
+           "GRANT obx_sg TO obx_lg WITH INHERIT FALSE, SET TRUE;")
+        assert val("SELECT has_function_privilege('obx_lg', 'pg_catalog.pg_advisory_lock(bigint)', 'EXECUTE')") == "f"      # no inheritance: the plain test says no
+        assert val("SELECT pg_has_role('obx_lg', 'obx_sg', 'SET')") == "t"
+        rc, out = run_as("obx_lg", "obxpw", "SELECT pg_advisory_lock(7)")
+        assert "permission denied" in out, out                                                                        # as itself the login role cannot take a lock ...
+        rc, out = run_as("obx_lg", "obxpw", "SET ROLE obx_sg; SELECT pg_advisory_lock(7); SELECT 'held'")
+        assert rc == 0 and "held" in out, (rc, out)                                                       # ... after SET ROLE it does
+        rc, out = acl_check()
+        assert rc == 3 and "role obx_sg can execute pg_advisory_lock(bigint) (via a direct grant; reachable by SET ROLE from obx_lg)" in out, (rc, out)
+        # the same membership with SET FALSE: no path, not flagged
+        su("REVOKE obx_sg FROM obx_lg; GRANT obx_sg TO obx_lg WITH INHERIT FALSE, SET FALSE;")
+        assert val("SELECT pg_has_role('obx_lg', 'obx_sg', 'SET')") == "f"
+        assert acl_check()[0] == 0, acl_check()[1]
+        # a chain: login -> group A -> group B, B holds the function, neither membership inherits, both allow SET
+        su("REVOKE obx_sg FROM obx_lg; DROP OWNED BY obx_sg; DROP ROLE obx_sg; CREATE ROLE obx_ga NOLOGIN; CREATE ROLE obx_gb NOLOGIN;"
+           "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO obx_gb; GRANT obx_ga TO obx_lg WITH INHERIT FALSE, SET TRUE;"
+           "GRANT obx_gb TO obx_ga WITH INHERIT FALSE, SET TRUE;")
+        rc, out = acl_check()
+        assert rc == 3 and "role obx_gb can execute pg_advisory_lock(bigint) (via a direct grant; reachable by SET ROLE from obx_lg)" in out, (rc, out)
+        assert "role obx_ga " not in out, out
+        su("REVOKE obx_gb FROM obx_ga;")
+        assert acl_check()[0] == 0                          # a holder no login role can reach stays out
     finally:
         lock_acl_closed()
-        su("DO $d$ DECLARE r text; BEGIN FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('obx_grp', 'obx_member', 'obx_new', 'obx_col') LOOP "
+        su("DO $d$ DECLARE r text; BEGIN FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('obx_grp', 'obx_member', 'obx_new', 'obx_col', 'obx_sg', 'obx_lg', 'obx_ga', 'obx_gb') LOOP "
            "EXECUTE format('DROP OWNED BY %I', r); EXECUTE format('DROP ROLE %I', r); END LOOP; END $d$;")
     rc, out = acl_check()
     assert rc == 0, out

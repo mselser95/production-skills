@@ -11,11 +11,12 @@
 --   functions : every pg_catalog function whose name matches ^pg_(try_)?advisory_(xact_)?lock(_shared)?$ (pg_proc: every overload, any
 --               future one too). These TAKE a lock. The unlock functions (^pg_advisory_unlock) only release the caller's own locks:
 --               they are counted and listed, never a failure.
---   roles     : every non-superuser, non-pg_* role that can log in and CONNECT to this database (PUBLIC holds CONNECT by default, so in practice every
---               login role), plus every role that has DELETE or TRUNCATE, or INSERT or UPDATE on ANY column, of a table of the `outbox` schema, INCLUDING
---               through membership (has_*_privilege follow inheritance). Not only writers: the PR #178 demonstration stalled keys from read-only, monitor and
---               backup roles, because any role that can run a lock function can hold another key's lock. A pure group role without login or table rights
---               is not a subject; its members are, and they are reported when they inherit its grant.
+--   roles     : every non-superuser, non-pg_* role that can log in and has CONNECT on this database, or can be reached by SET ROLE from such a non-superuser login
+--               role (pg_has_role(login, role, 'SET'), PostgreSQL 16+: true for a membership WITH SET TRUE even when it does not inherit, false for SET FALSE,
+--               and it follows a chain of groups), plus every role that has DELETE or TRUNCATE, or INSERT or UPDATE on ANY column, of a table of the `outbox`
+--               schema. Not only writers: the PR #178 demonstration stalled keys from read-only, monitor and backup roles, because any role that can run a lock
+--               function can hold another key's lock. A group nobody can log in to or SET ROLE into, and that has no outbox table rights, is not a subject. A holder
+--               reached only by SET ROLE is reported with `reachable by SET ROLE from <login roles>`.
 --   verdict   : has_function_privilege(role, function, 'EXECUTE') is the effective right, inheritance and PUBLIC included. Allowed: the relay
 --               may hold pg_advisory_xact_lock(bigint) and pg_try_advisory_xact_lock(bigint); the migrator those two and pg_advisory_lock(bigint)
 --               (exactly what outbox-roles.sql grants). Everything else, for every role, is a violation, and `via` says where it came from
@@ -38,10 +39,11 @@ WITH fns AS (
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'pg_catalog' AND p.proname ~ '^pg_(try_)?advisory_(xact_)?lock(_shared)?$'
 ), roles AS (
-  SELECT r.oid, r.rolname
+  SELECT r.oid, r.rolname, r.rolcanlogin
     FROM pg_roles r
    WHERE NOT r.rolsuper AND r.rolname !~ '^pg_'
-     AND ((r.rolcanlogin AND has_database_privilege(r.oid, current_database(), 'CONNECT'))
+     AND (EXISTS (SELECT 1 FROM pg_roles u WHERE u.rolcanlogin AND NOT u.rolsuper AND has_database_privilege(u.oid, current_database(), 'CONNECT')
+                     AND (u.oid = r.oid OR pg_has_role(u.oid, r.oid, 'SET')))
           OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                       WHERE n.nspname = 'outbox' AND c.relkind IN ('r', 'p')
                         AND (has_table_privilege(r.oid, c.oid, 'DELETE,TRUNCATE') OR has_any_column_privilege(r.oid, c.oid, 'INSERT,UPDATE'))))
@@ -51,7 +53,9 @@ WITH fns AS (
               WHEN EXISTS (SELECT 1 FROM aclexplode(f.acl) a WHERE a.grantee = w.oid AND a.privilege_type = 'EXECUTE') THEN 'a direct grant'
               ELSE 'membership of ' || coalesce((SELECT string_agg(g.rolname, ', ' ORDER BY g.rolname)
                                                    FROM aclexplode(f.acl) a JOIN pg_roles g ON g.oid = a.grantee
-                                                  WHERE a.privilege_type = 'EXECUTE' AND pg_has_role(w.oid, g.oid, 'USAGE')), 'a role') END AS via,
+                                                  WHERE a.privilege_type = 'EXECUTE' AND pg_has_role(w.oid, g.oid, 'USAGE')), 'a role') END
+         || coalesce((SELECT '; reachable by SET ROLE from ' || string_agg(u.rolname, ', ' ORDER BY u.rolname)
+                        FROM pg_roles u WHERE NOT w.rolcanlogin AND u.rolcanlogin AND NOT u.rolsuper AND u.oid <> w.oid AND pg_has_role(u.oid, w.oid, 'SET')), '') AS via,
          (   (w.rolname = :'relay_role' AND f.sig IN ('pg_advisory_xact_lock(bigint)', 'pg_try_advisory_xact_lock(bigint)'))
           OR (w.rolname = :'migrator_role' AND f.sig IN ('pg_advisory_xact_lock(bigint)', 'pg_try_advisory_xact_lock(bigint)', 'pg_advisory_lock(bigint)'))) AS by_design
     FROM roles w CROSS JOIN fns f
