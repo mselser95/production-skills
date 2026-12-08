@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how an application cache key is composed (service, schema version, tenant, entity, id) so that deploys, tenants and key classes cannot collide, and how classes are separated
 tools: cache-redis, cache-memcached
-related: cache-aside-and-invalidation, edge-cache-keys-and-ttl-policy, two-tier-process-and-shared-cache, negative-caching-and-poisoning, per-user-and-authorization-caching
+related: cache-aside-and-invalidation, edge-cache-keys-and-ttl-policy, two-tier-process-and-shared-cache, negative-caching-and-poisoning, per-user-and-authorization-caching, cache-invalidation-strategy-choice
 ---
 ## When
 Preconditions: More than one service or more than one binary version reads the same cache, values are serialised objects whose shape changes with releases, and some key groups differ in churn or miss cost. [own: any one of the three breaks an unversioned flat key space]
