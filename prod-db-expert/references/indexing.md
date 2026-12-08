@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Index design rules (PostgreSQL)
 
 Decision basis: the card `index-and-access-path-choice`. This file is the mechanics. An index is a trade: reads get faster,

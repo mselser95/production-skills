@@ -1,0 +1,12 @@
+Nested Loop  (cost=1.15..412.60 rows=3 width=40) (actual time=0.09..9120.44 rows=1890000 loops=1)
+  Buffers: shared hit=8120411 read=2210
+  ->  Nested Loop  (cost=0.85..160.10 rows=1 width=24) (actual time=0.05..61.30 rows=48000 loops=1)
+        ->  Seq Scan on addresses a  (cost=0.00..151.20 rows=1 width=8) (actual time=0.02..22.10 rows=48000 loops=1)
+              Filter: ((city = 'Springfield'::text) AND (zip = '62704'::text))
+              Rows Removed by Filter: 1952000
+        ->  Index Scan using customers_pkey on customers c  (cost=0.43..8.45 rows=1 width=24) (actual time=0.0008..0.0008 rows=1 loops=48000)
+              Index Cond: (id = a.customer_id)
+  ->  Index Scan using orders_customer_idx on orders o  (cost=0.29..4.25 rows=3 width=20) (actual time=0.0009..0.17 rows=39 loops=48000)
+        Index Cond: (customer_id = c.id)
+Planning Time: 0.9 ms
+Execution Time: 9210.8 ms

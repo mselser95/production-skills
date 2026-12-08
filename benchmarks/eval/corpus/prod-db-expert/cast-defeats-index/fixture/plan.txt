@@ -1,0 +1,6 @@
+Seq Scan on orders  (cost=0.00..352411.00 rows=24000 width=16) (actual time=2410.5..4602.1 rows=51210 loops=1)
+  Filter: ((created_at)::date = '2026-01-05'::date)
+  Rows Removed by Filter: 4948790
+  Buffers: shared hit=1200 read=151211
+Planning Time: 0.2 ms
+Execution Time: 4611.9 ms

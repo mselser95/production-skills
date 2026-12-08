@@ -173,6 +173,47 @@ print("DESC %s" % ("" if s_ is None else str(s_).replace("\n", " ")))
     [[ -e "$link" ]] || fail "$s" "dangling symlink ${link#"$root/"} -- points at a file that does not exist, and a reference resolves to nothing only when a run needs it"
   done < <(find "$dir" -type l 2>/dev/null)
 
+  # SQL BLOCKS in opted-in references. A references/*.md whose text carries the line
+  # `<!-- sql-parse -->` has every ```sql fence tokenised and split with the database module's ONE
+  # SQL reader (db/py/sqlclass.py, the one the migration runner executes): each fence must tokenise,
+  # hold balanced parentheses and end every statement with `;`. This catches the playbook whose
+  # example was never even parseable; it does NOT prove the SQL is right for any schema (that
+  # needs a database). The marker with ZERO sql fences fails: a rule that matched nothing is not a
+  # pass. Skipped without the module (an installed copy ships no prod-new tree).
+  sqlpy="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/prod-new/modules/db-postgres/db/py"
+  if [[ -d "$dir/references" && -f "$sqlpy/sqlclass.py" ]]; then
+    sqlout=$(find "$dir/references" -maxdepth 1 -name '*.md' -type f | sort | python3 -I -B -c '
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import sqlclass
+MARK = "<!-- sql-parse -->"
+for path in sys.stdin.read().split("\n"):
+    if not path:
+        continue
+    text = open(path, encoding="utf-8").read()
+    if MARK not in text:
+        continue
+    name = path.rsplit("/", 1)[-1]
+    blocks = re.findall(r"^```sql[ \t]*\n(.*?)^```[ \t]*$", text, re.S | re.M)
+    if not blocks:
+        print("FAIL %s carries %s but holds no sql fence: the marker checks nothing" % (name, MARK))
+    for i, b in enumerate(blocks, 1):
+        try:
+            toks = sqlclass.tokenize(b)
+            depth = sum(1 if t[0] == "punct" and t[1] == "(" else -1 if t[0] == "punct" and t[1] == ")" else 0 for t in toks)
+            if depth != 0:
+                print("FAIL %s sql block %d: unbalanced parentheses (net %+d)" % (name, i, depth))
+                continue
+            if not sqlclass.split_statements(toks):
+                print("FAIL %s sql block %d: no statement" % (name, i))
+        except Exception as e:
+            print("FAIL %s sql block %d: %s" % (name, i, e))
+' "$sqlpy" 2>&1)
+    while IFS= read -r l; do
+      [[ -n "$l" ]] && fail "$s" "references/${l#FAIL }"
+    done <<<"$sqlout"
+  fi
+
   if [[ "$orchestrators" == *" $s "* ]]; then
     grep -q 'dispatch-message\.md' "$md" || fail "$s" "SKILL.md does not reference dispatch-message.md -- an orchestrator skill that dispatches agents must point at the dispatch message format"
     link="$dir/references/dispatch-message.md"

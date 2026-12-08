@@ -1,0 +1,5 @@
+pg_stats for app.addresses (2,000,000 rows, analyzed 2 minutes ago, default_statistics_target = 100)
+attname  n_distinct  null_frac  correlation
+city     -0.0012     0          0.02        -- about 2400 cities; 'Springfield' est. frequency 0.004
+zip      -0.012      0          0.01        -- about 24000 zips; '62704' est. frequency 0.0001
+No rows in pg_statistic_ext. Every city/zip pair that exists is consistent: a zip belongs to exactly one city.

@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Statistics and the planner
 
 Decision basis: the card `query-planner-trust-and-limits`. The planner chooses by estimated cost from table size and per-column

@@ -1,0 +1,2 @@
+app.orders: 5,000,000 rows, created_at timestamptz NOT NULL, btree index orders_created_at_idx ON app.orders (created_at), pg_stats correlation for created_at = 0.99.
+The table is append-mostly; the query runs from a dashboard many times a minute.

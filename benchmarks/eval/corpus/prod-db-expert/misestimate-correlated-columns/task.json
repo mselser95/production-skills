@@ -1,0 +1,11 @@
+{
+  "id": "misestimate-correlated-columns",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "dev",
+  "prompt": "A PostgreSQL 18 query is slow. The query is in query.sql, its EXPLAIN (ANALYZE, BUFFERS) output in plan.txt and the relevant column statistics in stats.txt. Do not modify any file. Diagnose the single root cause using evidence quoted from the plan and the statistics, then give the cheapest, safest fix as exact SQL, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

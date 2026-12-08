@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Query rewrites (PostgreSQL)
 
 Rewrite only after the plan names the cause. A rewrite must return the same rows: compare counts and a checksum on the same parameters (e.g. `SELECT count(*), sum(hashtext(id::text)) FROM (<query>) q;`) before comparing timing.
