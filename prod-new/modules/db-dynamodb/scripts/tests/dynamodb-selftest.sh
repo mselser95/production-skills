@@ -774,7 +774,7 @@ mut1 LIVE "the live run no longer runs the probe tests" scripts/dynamodb-live.sh
 RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
 RETRY_CASES=16
-MIG_CASES=38
+MIG_CASES=40
 PROBE_CASES=28
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES" "dynamodb-probe-test.py:$PROBE_CASES"; do
   cnt && continue
@@ -973,6 +973,41 @@ mut IAM "a grant the runner never uses (UpdateTimeToLive no longer called)" $AT 
 mut IAM "a call nobody granted (the policy lost UpdateContinuousBackups)" dynamodb/iam/migrator.policy.json '"dynamodb:UpdateContinuousBackups", ' ''
 mut IAM "the client's closed set carries DeleteTable" $DD '"UpdateTimeToLive", "UpdateContinuousBackups"})' '"UpdateTimeToLive", "UpdateContinuousBackups", "DeleteTable"})'
 mut IAM "the client's closed set is not a literal" $DD 'OPERATIONS = frozenset({' 'OPERATIONS = frozenset(set() | {'
+
+# FOLLOW-UPS of the audit review: the real deadline (a watchdog on the sockets), the live protections, the IAM drift rule that cannot pass on nothing, the emulator-only statement
+T_DRIP=test_a_server_that_drips_the_body_or_the_headers_ends_at_the_deadline_and_a_write_is_never_resent
+T_LOW=test_apply_schema_refuses_to_lower_a_protection_of_the_live_table_whatever_the_file_says
+nmut "deadline: the watchdog is never started (a server that drips headers holds the call)" $MTH --hermetic $DD $T_DRIP '    watch.timer.start()' '    pass'
+nmut "deadline: a body the watchdog cut is read as a short answer" $MTH --hermetic $DD $T_DRIP '            if watch.fired.is_set():   # an end of body that the watchdog caused' '            if False:   # an end of body that the watchdog caused'
+nmut "deadline: a watchdog cut is not reported as a timeout" $MTH --hermetic $DD $T_DRIP '        if watch.fired.is_set():   # the watchdog shut the socket' '        if False:   # the watchdog shut the socket'
+nmut "deadline: the watchdog does not shut the socket" $MTH --hermetic $DD $T_DRIP '                sk.shutdown(socket.SHUT_RDWR)' '                pass'
+nmut "deadline: an uncertain write is sent again" $MTH --hermetic $RT $T_DRIP '    return op not in WRITE_OPS or idempotent or "ClientRequestToken" in payload' '    return True'
+nmut "protections: the runner lets deletion protection down" $MTH --hermetic $AT $T_LOW 'if live.get("DeletionProtectionEnabled") and schema.get("deletion_protection") is not True:' 'if False:'
+nmut "protections: the runner lets point-in-time recovery down" $MTH --hermetic $AT $T_LOW 'if pitr_status in ("ENABLED", "ENABLING") and' 'if False and'
+nmut "protections: the runner lets SSE down" $MTH --hermetic $AT $T_LOW 'if live.get("SSEDescription", {}).get("Status") in ("ENABLED", "ENABLING") and' 'if False and'
+nmut "protections: the runner switches the billing mode" $MTH --hermetic $AT $T_LOW 'if mode is not None and mode != schema.get("billing_mode"):' 'if False:'
+nmut "protections: apply() never asks for the lowerings" $MTH --hermetic $AT $T_LOW '    low = lowerings(schema, cur, pre_pitr)' '    low = []'
+nmut "protections: the live PITR status is never read" $MTH --hermetic $AT $T_LOW 'None if fresh else _backups(name, endpoint)' 'None'
+mut IAM "an operation added to the runner but not to the policy" $AT 'def _backups(name, endpoint):' 'def _extra(name, endpoint):
+    return call("ListTables", {}, endpoint)
+
+
+def _backups(name, endpoint):'
+mut IAM "an operation sent through an ATTRIBUTE call is still counted" $MG 'def _describe(table, env):' 'def _extra(env):
+    return retry.call_with_retry("ListTables", {}, **env.kw)
+
+
+def _describe(table, env):'
+mut IAM "a non-literal operation is a finding naming the line" $AT 'def _backups(name, endpoint):' 'def _extra(op, endpoint):
+    return call(op, {}, endpoint)
+
+
+def _backups(name, endpoint):'
+mut IAM "the extraction returns nothing (the comparison would pass on an empty set)" scripts/dynamodb-check.sh 'if callee_ in ("call", "call_with_retry"):' 'if callee_ in ("zzz",):'
+shmut IAM "extraction empty AND comparison removed: only the emptiness guard can still fail" 'edit1 "$PWD" scripts/dynamodb-check.sh "if callee_ in (\"call\", \"call_with_retry\"):" "if callee_ in (\"zzz\",):" && edit1 "$PWD" scripts/dynamodb-check.sh "if runner_ops != granted:" "if False:"'
+mut README "the migrations section lost its emulator-only statement" dynamodb/README.md '**Emulator-only.**' '**Local only.**'
+mut README "the migrations section no longer says the policies are a contract" dynamodb/README.md 'a CONTRACT for a future signing client' 'a description of a client'
+mut README "the migrations section no longer says production needs a signing client" dynamodb/README.md 'needs a request-signing client' 'needs a client'
 
 # the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
 # BEHAVIOUR of probe.py: the hermetic part of dynamodb-probe-test.py is green on an unmutated copy (control) and RED on a named test for each mutation of probe.py. Each anchor must occur
