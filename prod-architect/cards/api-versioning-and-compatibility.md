@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how to evolve an API, an event schema or a database schema without breaking consumers you do not deploy together with
 tools: service-go, service-node, service-python, service-rust
-related: online-schema-change, idempotency-and-retries, encoding-and-schema-evolution, schema-change-snapshot-versions
+related: online-schema-change, idempotency-and-retries, encoding-and-schema-evolution, schema-change-snapshot-versions, data-contract-ownership-and-quality
 ---
 ## When
 Preconditions: The interface has consumers that deploy on a different schedule than the producer (other teams, mobile clients, stored events, a database read by several services). Check it by listing consumers per interface and the oldest version still seen in traffic.

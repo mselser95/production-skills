@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: whether a work queue is bounded by its length or by how long an item waits, and what is dropped when waiting passes the limit
 tools: none
-related: rate-limiting-and-admission-control, backpressure-and-overload, latency-percentiles-and-slo-budgets, staged-event-driven-concurrency, job-queue-priority-lanes-and-leases, queue-backlog-based-worker-scaling, durable-stream-consumer-groups-vs-broker
+related: rate-limiting-and-admission-control, backpressure-and-overload, latency-percentiles-and-slo-budgets, staged-event-driven-concurrency, job-queue-priority-lanes-and-leases, queue-backlog-based-worker-scaling, durable-stream-consumer-groups-vs-broker, queueing-utilisation-and-littles-law, dead-letter-and-poison-message-policy
 ---
 ## When
 Preconditions: A queue sits in front of a worker pool, you can stamp each item at enqueue, and you know the wait a caller still tolerates in milliseconds. [own: the stamp makes sojourn time measurable]
@@ -26,6 +26,6 @@ A delay target sheds earlier than a length cap under slow requests and may rejec
 - Standing queue with every caller timing out. Detect it with minimum queue wait per interval above target.
 - Rejection storms from retries. Detect it with the retry share of arrivals and the rejection rate.
 ## Alternatives
-- Priority shedding in rate-limiting-and-admission-control on cache-redis counters.
+- Priority shedding in rate-limiting-and-admission-control; none in tree as a module (cache-redis ships no rate counters).
 - Concurrency caps in service-go worker pools.
 - Active queue management in the network layer; none in tree.

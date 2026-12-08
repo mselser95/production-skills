@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a state change and its outgoing event leave one database through a transactional outbox with a polling relay, through log-based change capture, or as a dual write, and what delivery promise the outbox gives
 tools: db-postgres
-related: queue-in-the-database, change-data-capture, cross-service-transactions, idempotency-and-retries
+related: queue-in-the-database, change-data-capture, cross-service-transactions, idempotency-and-retries, webhook-delivery-to-third-parties
 ---
 ## When
 Preconditions: The event is a business message that must leave with the change (not a mirror of rows), you know the events per second, the number of consumers, the longest transaction the application runs, and whether a consumer can dedupe on a key. [own: the outbox promises at-least-once per key, so the consumer's dedupe is part of the design]
