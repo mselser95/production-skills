@@ -13,6 +13,8 @@
 #   --upgrade   an EXISTING cluster: start the base stack WITHOUT the overlay's init hooks (only the relay secret is mounted),
 #               then apply the overlay in the documented order (db/outbox/README.md, "Existing cluster"): 15-ledger.sql,
 #               outbox-roles.sql with the password on stdin, the runner; then run the grant, writer, relay and runner cases
+#   --repeat N  run the selected cases (or, with --mutants, the mutated cell) N times in the same server; every failure is printed and
+#               the server log tail is shown when a failure is not an assertion (a flake is a finding, never retried)
 #   --cases     comma-separated live case names: run only these (the setup always runs); for iteration
 #   --mutant    with --mutants: only these mutants (each run pays the server start; the full set is five)
 #   --db-dir    the db directory (default ../db next to this script; point it at a scratch copy to test a mutation)
@@ -31,6 +33,7 @@ upgrade=0
 promtool=0
 only=""
 cases=""
+repeat=1
 while (($#)); do
   case "$1" in
     --mutants) mutants=1 ;;
@@ -38,6 +41,7 @@ while (($#)); do
     --upgrade) upgrade=1 ;;
     --mutant) only=",${2:-},"; shift ;;
     --cases) cases="${2:-}"; shift ;;
+    --repeat) repeat="${2:-1}"; shift ;;
     --db-dir) dbdir="${2:-}"; shift ;;
     *) echo "usage: db-outbox-live.sh [--mutants [--mutant NAMES] | --promtool | --upgrade | --cases NAMES] [--db-dir DIR]" >&2; exit 2 ;;
   esac
@@ -133,7 +137,7 @@ fi
 
 if ((!mutants)); then
   if [[ -n $cases ]]; then
-    python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup --only "$cases"
+    python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup --only "$cases" --repeat "$repeat"
   else
     python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup
   fi
@@ -167,10 +171,14 @@ while IFS=$'\t' read -r name cell file; do
     sqlmut=1
     python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --apply-sql "$mut/outbox/$file" >"$scratch/apply.log" 2>&1 || { echo "FAIL MUTANT $name: cannot apply the mutated functions"; tail -n 3 "$scratch/apply.log"; fail=1; continue; }
   fi
-  if python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$mut/outbox/relay/relay.py" --only "$cell" >"$scratch/mut.log" 2>&1; then
+  if python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$mut/outbox/relay/relay.py" --only "$cell" --repeat "$repeat" >"$scratch/mut.log" 2>&1; then
     echo "MUTANT $name SURVIVED: $cell stayed green on the mutated code"; fail=1
   else
     echo "MUTANT $name RED: $( { grep -m1 '^FAIL' "$scratch/mut.log" || tail -n 2 "$scratch/mut.log"; } | tr '\n' ' ' | cut -c1-240)"
+    if ((repeat > 1)); then
+      echo "  distinct failures over $repeat runs:"; grep '^FAIL' "$scratch/mut.log" | cut -c1-200 | sort | uniq -c | sort -rn | head -5
+      grep -q 'PsqlError' "$scratch/mut.log" && { echo "  server log tail:"; docker logs --tail 15 "$cid" 2>&1 | cut -c1-200; }
+    fi
   fi
   if ((sqlmut)); then   # put the real functions back for the next mutant
     python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --apply-sql "$dbdir/outbox/$file" >"$scratch/apply.log" 2>&1 || { echo "FAIL MUTANT $name: cannot restore the functions"; fail=1; }

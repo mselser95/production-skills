@@ -256,6 +256,21 @@ def rule_index(allsql):
             fail("INDEX", "migrations", "missing a partial index on outbox.outbox (%s) WHERE %s: %s" % (", ".join(want_cols), want_pred, why))
 
 
+def rule_one_head(allsql):
+    ok_ = False
+    for ok in allsql.values():
+        for kind, st in ok:
+            if kind == "CREATE INDEX" and "UNIQUE" in st.words()[:3]:
+                try:
+                    n, c, p = index_of(st)
+                except (ValueError, IndexError):
+                    continue
+                if n == "outbox.outbox" and c == ["key"] and p == "head and published_at is null":
+                    ok_ = True
+    if not ok_:
+        fail("INDEX", "migrations", "missing CREATE UNIQUE INDEX ... ON outbox.outbox (key) WHERE head AND published_at IS NULL: two heads of one key would publish it out of order")
+
+
 def rule_vacuum(allsql):
     rules_run.add("VACUUM")
     opts = {}
@@ -319,12 +334,15 @@ def rule_guards(allsql):
                     trig[ev[0]] = (on, fnn)
     if not any(k == "REVOKE EXECUTE (definer)" and "guard_insert" in N(st.toks) for ok in allsql.values() for k, st in ok):
         fail("GUARDS", "migrations", "the migration must REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC (a new function is PUBLIC-executable by default)")
+    for helper, want in (("outbox.key_lock_id", "hashtextextended(k,0)"), ("outbox.lock_key", "pg_advisory_xact_lock(outbox.key_lock_id(k))"), ("outbox.try_lock_key", "pg_try_advisory_xact_lock(outbox.key_lock_id(k))")):
+        if helper not in fns or want not in N(fns[helper][0]):
+            fail("GUARDS", "migrations", "%s must be the one derivation of the key lock (%s)" % (helper, want))
     if "outbox.promote_head" not in fns:
         fail("GUARDS", "migrations", "function outbox.promote_head is not created (it moves `head` to the key's next row when a head is published)")
     else:
         pb = N(fns["outbox.promote_head"][0])
-        if "set head=true" not in pb or "n.published_at is null" not in pb or "order by n.seq limit 1" not in pb:
-            fail("GUARDS", fns["outbox.promote_head"][1], "promote_head must set head on the key's earliest unpublished row (order by seq limit 1)")
+        if not pb.startswith("begin perform outbox.lock_key(new.key);") or "set head=true" not in pb or "n.published_at is null" not in pb or "order by n.seq limit 1" not in pb:
+            fail("GUARDS", fns["outbox.promote_head"][1], "promote_head must take outbox.lock_key(NEW.key) FIRST and set head on the key's earliest unpublished row (order by seq limit 1)")
     if not any(k == "CREATE TRIGGER" and "AFTER" in st.words() and "UPDATE" in st.words() and "outbox.promote_head" in N(st.toks) for ok in allsql.values() for k, st in ok):
         fail("GUARDS", "migrations", "no AFTER UPDATE trigger executes outbox.promote_head")
     want = {"INSERT": "outbox.guard_insert", "UPDATE": "outbox.guard_update", "DELETE": "outbox.guard_delete"}
@@ -343,9 +361,9 @@ def rule_guards(allsql):
         bt = N(b)
         if not definer_pinned(allsql, "guard_insert"):
             fail("GUARDS", where, "guard_insert must be the allowlisted SECURITY DEFINER function (sqlclass.DEFINER_ALLOWED) with exactly SET search_path = pg_catalog, pg_temp and a dollar-quoted body (the writer role cannot read the table)")
-        if ("pg_advisory_xact_lock(hashtextextended(new.key,0))" not in bt or "if new.seq<=(select max(o.seq)from outbox.outbox as o where o.key=new.key)then" not in bt
+        if ("perform outbox.lock_key(new.key)" not in bt or "if new.seq<=(select max(o.seq)from outbox.outbox as o where o.key=new.key)then" not in bt
                 or "raise exception" not in bt):
-            fail("GUARDS", where, "guard_insert must take pg_advisory_xact_lock on the key and refuse a seq not above the key's maximum")
+            fail("GUARDS", where, "guard_insert must take outbox.lock_key(NEW.key) and refuse a seq not above the key's maximum")
         if "current_setting('transaction_isolation')<>'read committed'" not in bt:
             fail("GUARDS", where, "guard_insert must refuse any isolation level but read committed (it reads max(seq) after the key lock wait)")
         need = {"txid", "created_at", "status", "attempts", "next_attempt_at", "last_error", "published_at", "head"}
@@ -359,6 +377,10 @@ def rule_guards(allsql):
                     and b[i + 6][1].upper() == "OLD" and b[i + 7][1] == "." and b[i + 8][1].lower() == b[i + 2][1].lower()):
                 cmp_.add(b[i + 2][1].lower())
         immutable = {"id", "txid", "key", "seq", "topic", "event_type", "payload", "headers", "dedup_key", "created_at"}
+        gb = N(b)
+        if "pg_trigger_depth()<2" not in gb or "pg_has_role(current_user,'app_owner','member')" not in gb or "new.head is distinct from old.head" not in gb:
+            fail("GUARDS", where, "guard_update must refuse a direct change of head (pg_trigger_depth() < 2 and not the table owner)")
+        cmp_.discard("head")
         if cmp_ != immutable:
             fail("GUARDS", where, "guard_update must compare exactly the immutable columns %s; compares %s" % (sorted(immutable), sorted(cmp_)))
     if "outbox.guard_delete" in fns:
@@ -580,7 +602,7 @@ def rule_relay_sql():
     if tree is None:
         return
     c = sql_consts(tree)
-    for k in ("CLAIM_SQL", "MARK_SQL", "FAIL_SQL", "CLEANUP_SQL", "STATS_SQL"):
+    for k in ("CLAIM_SQL", "LOCK_SQL", "MARK_SQL", "FAIL_SQL", "CLEANUP_SQL", "STATS_SQL", "HEADLESS_SQL"):
         if k not in c:
             fail("RELAY-SQL", rel(path), "the relay has no module-level %s string" % k)
     if "CLAIM_SQL" in c:
@@ -599,6 +621,12 @@ def rule_relay_sql():
             fail("RELAY-SQL", where, "the claim has no LIMIT: the batch is unbounded")
         if N(cl.get("FOR", [])) != "update of o skip locked":
             fail("RELAY-SQL", where, "the claim must end FOR UPDATE OF o SKIP LOCKED (found %r)" % N(cl.get("FOR", [])))
+    if "LOCK_SQL" in c:
+        lcl = S.top_clauses(sql_toks(c["LOCK_SQL"][0]))
+        if "outbox.try_lock_key(o.key)" not in conjuncts(lcl.get("WHERE", [])):
+            fail("RELAY-SQL", "%s:%d" % (rel(path), c["LOCK_SQL"][1]), "LOCK_SQL must try the key lock (outbox.try_lock_key(o.key)) of every row it returns: the mark may only touch keys whose lock the relay holds")
+    if "HEADLESS_SQL" in c and "not bool_or(u.head)" not in N(sql_toks(c["HEADLESS_SQL"][0])):
+        fail("RELAY-SQL", "%s:%d" % (rel(path), c["HEADLESS_SQL"][1]), "HEADLESS_SQL must find keys whose unpublished rows have no head (HAVING NOT bool_or(head))")
     for name, allowed in (("MARK_SQL", {"published_at"}), ("FAIL_SQL", {"attempts", "last_error", "next_attempt_at", "status"})):
         if name in c:
             text, ln = c[name]
@@ -662,6 +690,21 @@ def rule_relay_flow():
         fail("RELAY-FLOW", where, "Relay.cycle must mark through exactly one store.finish call (found %d): a second mark path is how a row gets marked before its ack" % len(calls["finish"]))
     elif calls["publish"] and calls["finish"][0] <= max(calls["publish"]):
         fail("RELAY-FLOW", where, "store.finish (the mark) comes before sink.publish: a crash between them LOSES the event")
+    pgfin = None
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ClassDef) and n.name == "PgStore":
+            for f in n.body:
+                if isinstance(f, ast.FunctionDef) and f.name == "finish":
+                    pgfin = f
+    if pgfin is None:
+        fail("RELAY-FLOW", rel(path), "PgStore.finish is missing")
+    else:
+        pos = {}
+        for x in ast.walk(pgfin):
+            if isinstance(x, ast.Name) and x.id in ("LOCK_SQL", "MARK_SQL"):
+                pos.setdefault(x.id, x.lineno)
+        if "LOCK_SQL" not in pos or "MARK_SQL" not in pos or pos["LOCK_SQL"] > pos["MARK_SQL"]:
+            fail("RELAY-FLOW", "%s:%d" % (rel(path), pgfin.lineno), "PgStore.finish must take the key locks (LOCK_SQL) before the mark (MARK_SQL) and mark only the ids it got")
     tries = [n for n in ast.walk(cyc) if isinstance(n, ast.Try)]
     guarded = [t for t in tries if any(h.type is not None and isinstance(h.type, ast.Name) and h.type.id == "BaseException" and has_call(h, "rollback") for h in t.handlers)]
     if not guarded:
@@ -857,6 +900,7 @@ def rule_claims():
 allsql = rule_migrations()
 rule_table(allsql)
 rule_index(allsql)
+rule_one_head(allsql)
 rule_vacuum(allsql)
 rule_guards(allsql)
 rule_roles()

@@ -25,7 +25,13 @@ MUTANTS = {
         ("WHERE d.published_at IS NOT NULL AND d.published_at < now()", "WHERE d.created_at < now()"),
         ("\n  AND published_at IS NOT NULL\nRETURNING 1;", "\nRETURNING 1;")]),
     "insert-guard-removed": ("two_writers_racing_on_one_key_commit_in_seq_order_or_the_loser_is_refused", [
-        ("  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.key, 0));\n  IF NEW.seq <= (SELECT max(o.seq) FROM outbox.outbox AS o WHERE o.key = NEW.key) THEN", "  IF false THEN")], "migrations/0002_outbox_guards.sql"),
+        ("  PERFORM outbox.lock_key(NEW.key);\n  IF NEW.seq <= (SELECT max(o.seq) FROM outbox.outbox AS o WHERE o.key = NEW.key) THEN", "  IF false THEN")], "migrations/0002_outbox_guards.sql"),
+    "promote-without-key-lock": ("lost_promotion_a_publish_racing_an_open_writer_never_leaves_a_key_without_a_head", [
+        ("  PERFORM outbox.lock_key(NEW.key);\n  UPDATE outbox.outbox SET head = true", "  UPDATE outbox.outbox SET head = true")], "migrations/0002_outbox_guards.sql"),
+    "unique-head-index-removed": ("two_heads_of_one_key_are_impossible_and_the_relay_cannot_set_head", [
+        ("CREATE UNIQUE INDEX outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;\n", "")], "migrations/0001_outbox.sql"),
+    "head-guard-rule-removed": ("two_heads_of_one_key_are_impossible_and_the_relay_cannot_set_head", [
+        ("IF NEW.head IS DISTINCT FROM OLD.head AND pg_trigger_depth() < 2 AND NOT pg_has_role(current_user, 'app_owner', 'member') THEN", "IF false THEN")], "migrations/0002_outbox_guards.sql"),
     "claim-walks-the-whole-backlog": ("hot_key_backlog_does_not_stall_other_keys_and_the_claim_stays_fast", [
         ("  AND o.head\n", "  AND NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)\n")]),
     "claim-walks-every-key": ("claim_is_bounded_with_200000_distinct_pending_keys", [

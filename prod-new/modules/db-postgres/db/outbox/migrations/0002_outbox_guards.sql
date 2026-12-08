@@ -23,9 +23,16 @@
 -- SECURITY DEFINER (search_path pinned, as the runner requires): the application role has no SELECT on the table, and the
 -- guard must read the key's maximum seq. It runs as the table's owner, it is not executable by PUBLIC (the schema's default
 -- privileges revoke that) and a trigger function needs no EXECUTE by the invoking role.
+-- ONE derivation of the per-key lock, used by the insert guard, the promotion and the relay's mark, so they cannot drift apart:
+-- inserting under a key, promoting the key's next head and publishing the key's head are serialised per key (a hash collision of two
+-- keys only serialises them a little more).
+CREATE FUNCTION outbox.key_lock_id(k text) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$ SELECT hashtextextended(k, 0) $$;
+CREATE FUNCTION outbox.lock_key(k text) RETURNS void LANGUAGE sql AS $$ SELECT pg_advisory_xact_lock(outbox.key_lock_id(k)) $$;
+CREATE FUNCTION outbox.try_lock_key(k text) RETURNS boolean LANGUAGE sql AS $$ SELECT pg_try_advisory_xact_lock(outbox.key_lock_id(k)) $$;
+
 CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.key, 0));
+  PERFORM outbox.lock_key(NEW.key);
   IF NEW.seq <= (SELECT max(o.seq) FROM outbox.outbox AS o WHERE o.key = NEW.key) THEN
     RAISE EXCEPTION 'outbox: seq % of key % is not greater than the key''s current maximum (a writer must take seq under the aggregate lock)', NEW.seq, NEW.key
       USING ERRCODE = 'check_violation';
@@ -64,6 +71,11 @@ BEGIN
     RAISE EXCEPTION 'outbox rows are immutable: only published_at (set once, never cleared), status, attempts, next_attempt_at, last_error and head may change'
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;
+  IF NEW.head IS DISTINCT FROM OLD.head AND pg_trigger_depth() < 2 AND NOT pg_has_role(current_user, 'app_owner', 'member') THEN
+    -- `head` moves only through the table's own triggers (promote_head runs one trigger level deeper than a statement of a role),
+    -- or by the table owner repairing it under the key lock (README, runbook). A role holding plain UPDATE (the relay) cannot set it.
+    RAISE EXCEPTION 'outbox: head is maintained by the table''s triggers and cannot be set directly' USING ERRCODE = 'insufficient_privilege';
+  END IF;
   IF NEW.published_at IS NOT NULL THEN
     NEW.head := false;                 -- a published row is no longer a head (promote_head moves the flag to the key's next row)
   END IF;
@@ -91,6 +103,10 @@ CREATE TRIGGER outbox_guard_delete BEFORE DELETE ON outbox.outbox
 -- transaction, so there is never a moment in which a key with unpublished rows has no head that a relay could claim.
 CREATE FUNCTION outbox.promote_head() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  -- Take the key's lock FIRST: a writer that inserted this key's next row and has not committed holds it, so the promotion waits for
+  -- that writer and then sees its row; a writer that arrives later waits for us and then sees this row published (head = true).
+  -- Without the lock the promotion could run while the new row is invisible, and the key would never get a head again.
+  PERFORM outbox.lock_key(NEW.key);
   UPDATE outbox.outbox SET head = true
    WHERE id = (SELECT n.id FROM outbox.outbox AS n WHERE n.key = NEW.key AND n.published_at IS NULL ORDER BY n.seq LIMIT 1)
      AND NOT head;

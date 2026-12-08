@@ -8,4 +8,5 @@ outbox_poison_rows                        # alert OutboxPoisonRows: rows that ex
 outbox_relay_publish_failures_total       # alert OutboxPublishFailing: sink refusals, counted per failed delivery
 outbox_relay_up                           # alert OutboxRelayNotRunning: 1 while running, 0 after a graceful stop
 outbox_relay_last_cycle_timestamp_seconds # alert OutboxRelayNotRunning: unix time of the last completed loop; a killed relay stops updating it
+outbox_headless_keys                      # alert OutboxHeadlessKeys: keys with unpublished rows and no head (the relay evaluates it every --invariant-seconds)
 outbox_relay_expected                     # alert OutboxRelayNotRunning: written by the OPERATOR, not the relay: 0 while a relay is deliberately scaled to zero; absent or 1 means a relay must run

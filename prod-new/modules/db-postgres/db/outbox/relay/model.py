@@ -2,8 +2,10 @@
 
 It implements the store interface of relay.PgStore (claim / finish / rollback / cleanup / stats) over a list of rows,
 with the pieces of PostgreSQL behaviour the relay's control flow depends on: row locks held until the claiming
-transaction ends, SKIP LOCKED, rollback on a crash, rows that are invisible until their writer commits, and the
-horizon rule. It is a MODEL: it does not run the relay's SQL. What the SQL does (ordering, locking, the cleanup
+transaction ends, SKIP LOCKED, rollback on a crash, rows that are invisible until their writer commits, the
+horizon rule, the `head` flag (set by the insert guard, moved by the promotion when a head is published) and the per-key advisory
+lock a writer holds until it commits (world.key_lock_enabled=False models a table WITHOUT that lock: the lost-promotion interleaving
+then leaves a key with no head, which test_relay_model.py shows). It is a MODEL: it does not run the relay's SQL. What the SQL does (ordering, locking, the cleanup
 predicate) is proven against a real server by scripts/db-outbox-live.sh; this file proves the relay's own control
 flow (what it does on a sink failure, on a crash between publish and mark, with two relays, at the batch bound).
 
@@ -25,7 +27,9 @@ class World:
         self.locks = {}             # row id -> owner
         self.now = 1000.0
         self.crash_at = None
-        self.head_of_line = True    # False: the claim hands out several rows of one key (exercises the relay's own parking)
+        self.all_heads = False      # True: every row is a head (exercises the relay's own parking of a key after a failure)
+        self.key_lock_enabled = True
+        self.key_locks = {}         # key -> xid of the open writer holding it
 
     def writer(self):
         xid = self.next_xid
@@ -45,13 +49,22 @@ class World:
         return ModelStore(self, owner)
 
 
+class Blocked(Exception):
+    """a writer that would WAIT for the key's lock (the model does not block: the test decides the order)"""
+
+
 class Writer:
     def __init__(self, world, xid):
         self.w, self.xid, self.mine = world, xid, []
 
     def insert(self, key, seq, payload="{}", topic="t"):
         w = self.w
-        r = {"id": w.next_id, "txid": str(self.xid), "key": key, "seq": seq, "topic": topic, "event_type": "e",
+        if w.key_lock_enabled:
+            if w.key_locks.get(key, self.xid) != self.xid:
+                raise Blocked(key)
+            w.key_locks[key] = self.xid
+        head = w.all_heads or not any(e["key"] == key and e["visible"] and e["published_at"] is None for e in w.rows)
+        r = {"head": head, "id": w.next_id, "txid": str(self.xid), "key": key, "seq": seq, "topic": topic, "event_type": "e",
              "payload": payload, "headers": "{}", "dedup_key": "00000000-0000-4000-8000-%012d" % w.next_id,
              "attempts": 0, "created_at": "t%d" % w.next_id, "created": w.now, "status": "pending",
              "next_attempt_at": 0.0, "published_at": None, "visible": False}
@@ -63,11 +76,15 @@ class Writer:
         for r in self.mine:
             r["visible"] = True
         self.w.open_xids.discard(self.xid)
+        for k in [k for k, x in self.w.key_locks.items() if x == self.xid]:
+            del self.w.key_locks[k]
 
     def abort(self):
         for r in self.mine:
             self.w.rows.remove(r)
         self.w.open_xids.discard(self.xid)
+        for k in [k for k, x in self.w.key_locks.items() if x == self.xid]:
+            del self.w.key_locks[k]
 
 
 class ModelStore:
@@ -80,9 +97,7 @@ class ModelStore:
         for r in w.rows:
             if not r["visible"] or r["published_at"] is not None or r["status"] != "pending" or r["next_attempt_at"] > w.now:
                 continue
-            if int(r["txid"]) >= w.horizon():
-                continue
-            if w.head_of_line and any(e["key"] == r["key"] and e["published_at"] is None and e["seq"] < r["seq"] for e in w.rows if e["visible"]):
+            if int(r["txid"]) >= w.horizon() or not r["head"]:
                 continue
             elig.append(r)
         elig.sort(key=lambda r: (int(r["txid"]), r["id"]))
@@ -106,9 +121,17 @@ class ModelStore:
             w.crash_at = None
             raise Crash("killed between publish and mark")
         by = {r["id"]: r for r in w.rows}
+        busy = 0
         for i in ok_ids:
             assert w.locks.get(i) == self.owner, "marked a row this session did not lock"
-            by[i]["published_at"] = w.now
+            r = by[i]
+            if w.key_lock_enabled and w.key_locks.get(r["key"]) is not None:
+                busy += 1                      # an open writer holds the key: try_lock_key fails, the row stays unpublished
+                continue
+            r["published_at"], r["head"] = w.now, False
+            nxt = sorted((e for e in w.rows if e["key"] == r["key"] and e["visible"] and e["published_at"] is None), key=lambda e: e["seq"])
+            if nxt:
+                nxt[0]["head"] = True          # the promotion: only rows visible now can be promoted
         for row, err in failures:
             r = by[row["id"]]
             r["attempts"] += 1
@@ -117,6 +140,7 @@ class ModelStore:
             if r["attempts"] >= max_attempts:
                 r["status"] = "poison"
         self._release()
+        return busy
 
     def rollback(self):
         self._release()
@@ -127,6 +151,11 @@ class ModelStore:
         for r in gone:
             w.rows.remove(r)
         return len(gone)
+
+    def headless_keys(self):
+        w = self.w
+        keys = {r["key"] for r in w.rows if r["visible"] and r["published_at"] is None}
+        return sum(1 for k in keys if not any(r["head"] for r in w.rows if r["key"] == k and r["visible"] and r["published_at"] is None))
 
     def stats(self):
         w = self.w

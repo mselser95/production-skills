@@ -99,6 +99,67 @@ def index_state(s, schema, name):
     return rows[0] if rows else None
 
 
+def _canon(x):
+    """compare index text loosely: lower case, no whitespace, parentheses or quotes, no ::cast"""
+    x = re.sub(r"::[a-z_ ]+", "", x.lower())
+    return re.sub(r"[\s()\"]", "", x)
+
+
+def index_matches(s, schema, name, stmt):
+    """Does the existing VALID index schema.name equal what the file's statement would create? Compares table, uniqueness, access
+    method, the key columns / expressions and the predicate (loosely normalised: whitespace, parentheses, quotes and casts ignored).
+    -> None when it matches, else the first difference."""
+    t = stmt.toks
+    uniq = t[1][1].upper() == "UNIQUE"
+    i = [k for k, x in enumerate(t) if x[0] == "word" and x[1].upper() == "ON"][0] + 1
+    if t[i][1].upper() == "ONLY":
+        i += 1
+    table = (t[i][1] + "." + t[i + 2][1]).lower()
+    j = i + 3
+    method = "btree"
+    if j < len(t) and t[j][1].upper() == "USING":
+        method = t[j + 1][1].lower()
+        j += 2
+    d, k, cols, cur = 0, j, [], []
+    while k < len(t):
+        x = t[k]
+        if x[0] == "punct" and x[1] == "(":
+            d += 1
+            if d == 1:
+                k += 1
+                continue
+        elif x[0] == "punct" and x[1] == ")":
+            d -= 1
+            if d == 0:
+                cols.append(cur)
+                k += 1
+                break
+        if d == 1 and x[0] == "punct" and x[1] == ",":
+            cols.append(cur)
+            cur = []
+        else:
+            cur.append(x)
+        k += 1
+    pred = ""
+    for q in range(k, len(t)):
+        if t[q][0] == "word" and t[q][1].upper() == "WHERE":
+            pred = " ".join(("'" + y[1][1:-1] + "'") if y[0] == "string" else y[1] for y in t[q + 1:])
+    rows = s.query("SELECT json_build_object('table', (SELECT tn.nspname || '.' || tc.relname FROM pg_class tc JOIN pg_namespace tn ON tn.oid = tc.relnamespace WHERE tc.oid = i.indrelid), 'unique', i.indisunique, 'am', a.amname, 'nkeys', i.indnkeyatts, "
+                   "'cols', (SELECT json_agg(pg_get_indexdef(i.indexrelid, n, true) ORDER BY n) FROM generate_series(1, i.indnkeyatts) n), "
+                   "'pred', coalesce(pg_get_expr(i.indpred, i.indrelid), ''))::text FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                   "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_am a ON a.oid = c.relam WHERE n.nspname = %s AND c.relname = %s;" % (pgsession.lit(schema.lower()), pgsession.lit(name.lower())))
+    row = json.loads([x for x in rows if x.startswith("{")][0])
+    want = {"table": table, "unique": uniq, "am": method, "nkeys": len(cols), "pred": _canon(pred)}
+    got = {"table": row["table"].lower(), "unique": row["unique"], "am": row["am"], "nkeys": row["nkeys"], "pred": _canon(row["pred"])}
+    for key in want:
+        if want[key] != got[key]:
+            return "%s differs: the file says %r, the existing index has %r" % (key, want[key], got[key])
+    for n_, (c_file, c_db) in enumerate(zip(cols, row["cols"]), 1):
+        if _canon(" ".join(x[1] for x in c_file if x[1].upper() not in ("ASC",))) != _canon(c_db):
+            return "key column %d differs: the file says %r, the existing index has %r" % (n_, " ".join(x[1] for x in c_file), c_db)
+    return None
+
+
 def run_no_tx(s, stream, v, b, sha, ok_stmts, text):
     (schema, name), _ = sqlclass.concurrent_index_target(ok_stmts)
     st = index_state(s, schema, name)
@@ -107,7 +168,10 @@ def run_no_tx(s, stream, v, b, sha, ok_stmts, text):
         s.query('DROP INDEX CONCURRENTLY IF EXISTS "%s"."%s";' % (schema.replace('"', '""'), name.replace('"', '""')))
     if st == "valid":
         # the run died after a successful build and before the ledger row: do not build again, only record
-        print("migrate: %s.%s already exists and is valid (an earlier run died before recording it): recording %s" % (schema, name, b))
+        why = index_matches(s, schema, name, [st for k, st in ok_stmts if k == "CREATE INDEX CONCURRENTLY"][0])
+        if why:
+            raise Refuse("failed: %s: an index named %s.%s exists and is valid but is NOT the one this file creates (%s); nothing was recorded" % (b, schema, name, why))
+        print("migrate: %s.%s already exists, is valid and matches the file (an earlier run died before recording it): recording %s" % (schema, name, b))
     else:
         s.query(text)
         s.query(RESET_TIMEOUTS)

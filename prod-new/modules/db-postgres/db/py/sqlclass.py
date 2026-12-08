@@ -209,12 +209,13 @@ def function_header(stmt):
             i += 2
     if i >= len(t) or t[i][1] != "(":
         return None
-    d = 0
+    d, p0 = 0, i
     while i < len(t):
         d += (t[i][1] == "(") - (t[i][1] == ")") if t[i][0] == "punct" else 0
         i += 1
         if d == 0:
             break
+    nargs = 0 if i - p0 == 2 else 1 + sum(1 for x in t[p0:i] if x[0] == "punct" and x[1] == ",")    # `()` is two tokens
     clauses, cur, definer, body_kind = [], None, False, None
     while i < len(t):
         k, x = t[i][0], t[i][1]
@@ -233,7 +234,7 @@ def function_header(stmt):
             definer = True
         i += 1
     sets = [c for c in clauses if c[0].upper() == "SET"]
-    return {"name": name, "definer": definer, "sets": sets, "body_kind": body_kind}
+    return {"name": name, "definer": definer, "sets": sets, "body_kind": body_kind, "nargs": nargs}
 
 
 def definer_refusal(hdr):
@@ -241,6 +242,8 @@ def definer_refusal(hdr):
     want = DEFINER_ALLOWED.get(hdr["name"])
     if want is None:
         return "SECURITY DEFINER is allowed only for %s (this one is %s): a definer function is a privilege boundary, not a migration convenience" % (", ".join(sorted(DEFINER_ALLOWED)), hdr["name"] or "an unreadable name")
+    if hdr["nargs"] != 0:
+        return "%s must be declared with no arguments: an overload (%d argument(s)) is a different function and is not allowlisted" % (hdr["name"], hdr["nargs"])
     exp = ["SET", "search_path", "=", want[0], ",", want[1]]
     if len(hdr["sets"]) != 1 or [x.lower() if i != 0 else x.upper() for i, x in enumerate(hdr["sets"][0])] != [e.lower() if i else e for i, e in enumerate(exp)]:
         return "%s must carry exactly one `SET search_path = %s, %s` (found %s)" % (hdr["name"], want[0], want[1], hdr["sets"])

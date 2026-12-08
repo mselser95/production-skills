@@ -67,6 +67,18 @@ groups:
           description: "At least one outbox row is poison: it will not be retried and every later event of its key waits behind it."
           runbook: "db/outbox/observability/RUNBOOK.md#outboxpoisonrows"
 
+      - alert: OutboxHeadlessKeys
+        # The invariant of the head flag: a key with unpublished rows has exactly one head. A key without one never publishes again, silently.
+        # The relay evaluates it every --invariant-seconds (default 60) and writes outbox_headless_keys.
+        expr: outbox_headless_keys > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox keys have unpublished rows but no head"
+          description: "At least one outbox key has unpublished rows and no head row for 10m: nothing of that key will be published until it is repaired."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxheadlesskeys"
+
       - alert: OutboxTableBloat
         # The outbox is inserted, updated once and deleted: it makes dead tuples by design. The general 20% alert
         # (PostgresDeadTuplesHigh) is too late for a table whose live part is small; this one watches it alone.

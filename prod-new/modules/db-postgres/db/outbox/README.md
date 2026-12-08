@@ -65,6 +65,29 @@ it 110 buffers, 0.3 ms. The two designs it replaced cost 150,000+ buffers and 1.
 buffers and 3.4 s (a recursive walk over every key, 200,000 keys): both are mutants that must turn those cases red. Heads that are backing
 off stay in the index until published or poisoned: 200,000 of them cost 3,291 buffers and 35 ms per claim (sequential scan).
 
+### The head flag, the key lock, and what a writer-held key costs
+
+`head` is maintained by triggers and protected three ways: the insert guard sets it under the key's advisory lock; `promote_head` takes the SAME lock
+first (one SQL derivation, `outbox.lock_key`, used by the guard, the promotion and the relay), so a promotion waits for an open writer of
+the key and then sees its row, and a writer arriving after a publish sees the row published and becomes head (the lost-promotion interleaving,
+which left a key stuck for ever, is live case `lost_promotion_a_publish_racing_an_open_writer_…`); a UNIQUE partial index allows one head per key;
+and `guard_update` refuses a direct change of `head` unless it comes from a nested trigger (`pg_trigger_depth() >= 2`: the promotion runs one
+level deeper than any role's statement, and a role cannot create triggers) or from the table owner repairing it (RUNBOOK, OutboxHeadlessKeys).
+The relay exports `outbox_headless_keys` (keys with unpublished rows and no head) every `--invariant-seconds`; the alert pages on it.
+
+Cost of a writer holding a key: the relay publishes to the sink FIRST and marks after, so its mark must not wait for a writer. `PgStore.finish`
+tries each key's lock (`outbox.try_lock_key`, never waits, so no relay-writer or relay-relay deadlock) and marks only the keys it got. A key whose
+writer is still open stays unpublished, its row is delivered again on a later cycle with the same `dedup_key` (a duplicate, never a loss), and the
+rest of the batch commits and other keys flow (live case `a_key_held_by_an_open_writer_…`; counter `outbox_relay_key_busy_total`). Locking before the
+publish instead would hold writers of those keys for the length of the sink call, so it was not chosen. A writer that inserts several keys must lock
+them in a fixed order (sort them): opposite orders deadlock, and the server aborts one with `deadlock detected` (live case).
+
+### Upgrading from an earlier draft
+
+Migrations 0001 and 0002 were edited in place while unreleased. A database that applied an earlier draft is refused by the runner
+(`checksum: ... changed after it was applied`) and must be rebuilt (drop the `outbox` schema and the `outbox` rows of `app_meta.schema_migrations`, then run
+the runner again); after release a change is always a new migration.
+
 ### SECURITY DEFINER and the guards
 
 The insert guard must read the key's maximum seq and the writer role has no SELECT, so `outbox.guard_insert` is `SECURITY DEFINER`. Migrations

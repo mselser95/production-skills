@@ -202,6 +202,28 @@ tests:
     alert_rule_test:
       - {eval_time: 8m, alertname: OutboxPoisonRows, exp_alerts: []}
 
+  # headless keys
+  - interval: 1m
+    input_series:
+      - series: 'outbox_headless_keys{instance="relay"}'
+        values: '0 0 2x14'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: OutboxHeadlessKeys, exp_alerts: []}
+      - eval_time: 15m
+        alertname: OutboxHeadlessKeys
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: relay}
+            exp_annotations:
+              summary: "Outbox keys have unpublished rows but no head"
+              description: "At least one outbox key has unpublished rows and no head row for 10m: nothing of that key will be published until it is repaired."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxheadlesskeys"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_headless_keys{instance="relay"}'
+        values: '0x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: OutboxHeadlessKeys, exp_alerts: []}
+
   # table bloat: 8000 dead of 10000 total
   - interval: 1m
     input_series:

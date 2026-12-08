@@ -38,6 +38,9 @@ CREATE TABLE outbox.outbox (
 -- published). The relay's poll reads ONLY heads, in (txid, id) order, through this partial index: a claim costs O(batch), whatever the
 -- number of keys and however large one key's backlog is (poison rows leave the index through the status predicate).
 CREATE INDEX outbox_head_idx ON outbox.outbox (txid, id) WHERE published_at IS NULL AND head AND status = 'pending';
+-- at most ONE head per key: two heads would be claimed in one batch and publish a key out of order. A published row leaves this
+-- predicate in the same statement that publishes it (guard_update clears its head), before the next row is promoted.
+CREATE UNIQUE INDEX outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;
 -- finds a key's next unpublished row when its head is published, and the key's maximum seq at insert
 CREATE INDEX outbox_pending_key_idx ON outbox.outbox (key, seq) WHERE published_at IS NULL;
 -- the cleanup's range: oldest published rows first

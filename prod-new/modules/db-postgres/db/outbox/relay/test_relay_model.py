@@ -125,7 +125,7 @@ def two_relays_never_take_the_same_row():
 @case
 def a_failing_key_does_not_block_other_keys_and_parks_its_own():
     w, b = model.World(), Broker()
-    w.head_of_line = False                      # the claim hands out both rows of "bad": the relay must park the second itself
+    w.all_heads = True                          # the claim hands out both rows of "bad": the relay must park the second itself
     w.insert("bad", 1)
     w.insert("bad", 2)
     w.insert("good", 1)
@@ -222,6 +222,28 @@ def an_uncommitted_writer_holds_back_later_rows_the_relay_never_sees_them():
     slow.commit()
     drain(r)
     assert b.ids() == [1, 2], "after the long transaction commits, its earlier row goes first: %s" % b.ids()
+
+
+@case
+def lost_promotion_without_the_key_lock_leaves_a_key_headless_and_with_it_does_not():
+    for lock, expect_headless in ((False, 1), (True, 0)):
+        w, b = model.World(), Broker()
+        w.key_lock_enabled = lock
+        w.insert("K", 1)                          # K/1 is the head, committed
+        wr = w.writer()
+        wr.insert("K", 2)                         # an open writer inserts K/2: head=False (K/1 is unpublished), still invisible
+        r = mk(w, b)
+        r.cycle()                                 # the relay publishes K/1 and tries to mark it while the writer is open
+        wr.commit()
+        r.cycle()                                 # a later cycle (with the lock: the retry that now succeeds)
+        r.cycle()
+        st = w.store("probe")
+        if lock:
+            assert sorted(x["seq"] for x in w.rows if x["published_at"] is not None) == [1, 2], "with the lock K/1 is marked after the writer commits and K/2 follows: %s" % [(x["seq"], x["published_at"]) for x in w.rows]
+            assert [e["seq"] for e in b.got] == [1, 1, 2], "K/1 is delivered again (a duplicate, never a loss), then K/2: %s" % [e["seq"] for e in b.got]
+        else:
+            assert [x["seq"] for x in w.rows if x["published_at"] is not None] == [1] and st.headless_keys() == 1, "without the lock K/2 never gets a head: it is stuck forever"
+        assert st.headless_keys() == expect_headless
 
 
 @case

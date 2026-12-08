@@ -74,6 +74,31 @@ SELECT id, key, seq, topic, attempts, last_error, created_at FROM outbox.outbox 
   The cleanup deletes it after the retention. A DELETE of an unpublished row is refused by the table on purpose.
   Discarding event N of a key leaves a gap in that key's `seq`; consumers that require contiguous seq must be told.
 
+## OutboxHeadlessKeys
+
+A key has unpublished rows and none of them is flagged `head`, so the relay never claims it. The table's triggers and the key lock keep
+this from happening (the live stress and race cases attack it); if it fires, something bypassed them (a superuser with
+`session_replication_role = replica`, a restore, a direct edit of `head`). Find the keys (it reads every unpublished row: the cost is one
+index scan of the partial `(key, seq)` index, fine at the sizes this table is for, and the relay runs it only every `--invariant-seconds`):
+
+```sql
+SELECT u.key, count(*) AS unpublished, min(u.seq) AS first_seq
+FROM outbox.outbox AS u WHERE u.published_at IS NULL GROUP BY u.key HAVING NOT bool_or(u.head);
+```
+
+Repair, one key at a time, as `app_migrator` (the table owner: the relay role cannot set `head`), under the key's lock so no writer or
+publish interleaves; it promotes the key's earliest unpublished row:
+
+```sql
+BEGIN;
+SELECT outbox.lock_key('<key>');
+UPDATE outbox.outbox SET head = true
+ WHERE id = (SELECT n.id FROM outbox.outbox AS n WHERE n.key = '<key>' AND n.published_at IS NULL ORDER BY n.seq LIMIT 1);
+COMMIT;
+```
+
+Then find out what bypassed the triggers before it happens again.
+
 ## OutboxTableBloat
 
 More than 10% of `outbox.outbox` is dead tuples for 15 minutes. Every published row is an update (a new row version,

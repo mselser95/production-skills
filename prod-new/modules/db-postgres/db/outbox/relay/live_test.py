@@ -45,6 +45,7 @@ A.add_argument("--relay", default=os.path.join(HERE, "relay.py"))
 A.add_argument("--only", default="")
 A.add_argument("--setup", action="store_true")
 A.add_argument("--list", action="store_true")
+A.add_argument("--repeat", type=int, default=1)
 A.add_argument("--apply-sql", default="")
 ARGS = A.parse_args()
 
@@ -485,6 +486,181 @@ def the_definer_guard_is_not_callable_by_the_writer_and_a_pg_temp_shadow_cannot_
     w.query("COMMIT;")
     assert held != "0", "the guard's advisory lock was not taken (shadow created: %s)" % shadow
     w.close()
+
+
+def in_thread(fn):
+    import threading
+    box = {}
+
+    def run():
+        try:
+            box["r"] = fn()
+        except PsqlError as e:
+            box["e"] = str(e)
+    t = threading.Thread(target=run)
+    t.start()
+    return t, box
+
+
+def wait_blocked_or_done(t, app, secs=3.0):
+    """True if the thread finished, False if its backend is waiting on a lock (checked for up to `secs`)."""
+    end = time.time() + secs
+    while time.time() < end:
+        t.join(0.1)
+        if not t.is_alive():
+            return True
+        if val("SELECT count(*) FROM pg_stat_activity WHERE application_name = '%s' AND wait_event_type = 'Lock'" % app) == "1":
+            return False
+    return not t.is_alive()
+
+
+@case
+def lost_promotion_a_publish_racing_an_open_writer_never_leaves_a_key_without_a_head():
+    reset()
+    w0 = sess("app_rw", "w0")
+    w0.query("BEGIN;" + ins("K", 1) + "COMMIT;")                       # K/1 is the head
+    # interleaving 1: the writer is open (K/2 inserted, head=false because K/1 is unpublished), then the relay marks K/1
+    w = sess("app_rw", "wopen")
+    w.query("BEGIN;" + ins("K", 2))
+    r = sess("app_outbox_relay", "rmark")
+    t, box = in_thread(lambda: r.query("BEGIN; UPDATE outbox.outbox SET published_at = now() WHERE key = 'K' AND seq = 1; COMMIT;"))
+    done = wait_blocked_or_done(t, "rmark")
+    w.query("COMMIT;")
+    t.join(30)
+    assert "e" not in box, box
+    assert val("SELECT string_agg(seq::text, ',') FROM outbox.outbox WHERE key = 'K' AND published_at IS NULL AND head") == "2", \
+        "interleaving 1: K/2 was committed after K/1 was published and no head was promoted (the key is stuck): relay_finished_without_waiting=%s" % done
+    # interleaving 2: the relay marks first and is still open when the writer inserts K/3
+    r.query("BEGIN; UPDATE outbox.outbox SET published_at = now() WHERE key = 'K' AND seq = 2;")
+    w2 = sess("app_rw", "wopen2")
+    t2, box2 = in_thread(lambda: w2.query("BEGIN;" + ins("K", 3) + "COMMIT;"))
+    done2 = wait_blocked_or_done(t2, "wopen2")
+    r.query("COMMIT;")
+    t2.join(30)
+    assert "e" not in box2, box2
+    assert val("SELECT string_agg(seq::text, ',') FROM outbox.outbox WHERE key = 'K' AND published_at IS NULL AND head") == "3", \
+        "interleaving 2: the writer inserted K/3 while K/2's publish was uncommitted and it never became head: writer_finished_without_waiting=%s" % done2
+    for x in (w0, w, r, w2):
+        x.close()
+
+
+@case
+def a_key_held_by_an_open_writer_is_delivered_again_and_never_lost_while_other_keys_flow():
+    reset()
+    w0 = sess("app_rw", "w0")
+    w0.query("BEGIN;" + ins("K", 1) + ins("J1", 1) + ins("J2", 1) + "COMMIT;")
+    w = sess("app_rw", "whold")
+    w.query("BEGIN;" + ins("K", 2))                                    # the writer holds K's lock, uncommitted
+    prom = os.path.join(WORK, "m.prom")
+    rc, out = run_relay("rbusy", ("--max-cycles", "1", "--batch", "10", "--metrics-file", prom))
+    assert rc == 0, out
+    m = metrics_of(prom)
+    assert m["outbox_relay_key_busy_total"] == 1 and m["outbox_relay_published_total"] == 2, m
+    assert val("SELECT string_agg(key, ',' ORDER BY key) FROM outbox.outbox WHERE published_at IS NULL") == "K", "K/1 stays unpublished (and K/2 uncommitted is invisible to the relay): %s" % m
+    assert sorted(e["key"] for e in events()) == ["J1", "J2", "K"], "K/1 reached the sink once already"
+    first = [e for e in events() if e["key"] == "K"][0]
+    w.query("COMMIT;")
+    rc, out = run_relay("rbusy2", ("--once", "--batch", "10"))
+    assert rc == 0, out
+    ks = [e for e in events() if e["key"] == "K"]
+    assert [e["seq"] for e in ks] == [1, 1, 2] and ks[0]["dedup_key"] == ks[1]["dedup_key"] == first["dedup_key"], "K/1 is delivered again with the same dedup_key, then K/2: %s" % [(e["seq"], e["dedup_key"][:8]) for e in ks]
+    assert val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") == "0", "nothing is lost"
+    w0.close()
+    w.close()
+
+
+@case
+def stress_writers_two_relays_and_cleanup_keep_one_head_per_key_and_per_key_order():
+    import itertools
+    import random
+    import threading
+    iters = int(os.environ.get("STRESS_N", "1"))
+    for it in range(iters):
+        reset()
+        keys = ["s%d" % i for i in range(8)]
+        counters = {k: itertools.count(1) for k in keys}
+        committed, errs, viol = [], [], []
+        stop = threading.Event()
+
+        def writer(i):
+            c = sess("app_rw", "sw%d" % i)
+            rnd = random.Random(i * 1000 + it)
+            while not stop.is_set():
+                ks = sorted(rnd.sample(keys, rnd.choice([1, 2])))        # several keys always in the SAME order: no writer-writer deadlock
+                seqs = [(k, next(counters[k])) for k in ks]
+                try:
+                    c.query("BEGIN;" + "".join(ins(k, q) for k, q in seqs) + "COMMIT;")
+                    committed.extend(seqs)
+                except PsqlError as e:
+                    if "not greater than" in str(e) or "deadlock" in str(e) or "lock timeout" in str(e):     # expected contention outcomes: the loser rolled back
+                        try:
+                            c.query("ROLLBACK;")
+                        except PsqlError:
+                            pass
+                    else:
+                        errs.append(str(e))
+                        return
+            c.close()
+        ws = [threading.Thread(target=writer, args=(i,)) for i in range(4)]
+        extra = ("--poll-seconds", "0.02", "--batch", "50", "--cleanup-seconds", "1", "--invariant-seconds", "1")
+        procs = [subprocess.Popen(relay_cmd("sr%d" % i, extra, retention="1"), env=relay_env("sr%d" % i), stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i in range(2)]
+        for t in ws:
+            t.start()
+        t_end = time.time() + 3
+        while time.time() < t_end:
+            n = val("SELECT count(*) FROM (SELECT key FROM outbox.outbox WHERE published_at IS NULL GROUP BY key HAVING NOT bool_or(head)) x")
+            if n != "0":
+                viol.append(n)
+            time.sleep(0.25)
+        stop.set()
+        for t in ws:
+            t.join(30)
+        end = time.time() + 60
+        while val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") != "0" and time.time() < end:
+            time.sleep(0.2)
+        left = val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL")
+        for p in procs:
+            p.send_signal(signal.SIGTERM)
+        for p in procs:
+            p.wait(timeout=30)
+        assert not errs, "iteration %d: a writer failed with an unexpected error: %s" % (it, errs[:1])
+        assert not viol, "iteration %d: a key with unpublished rows had NO head while the system ran: %s" % (it, viol[:3])
+        assert left == "0", "iteration %d: %s rows still unpublished after 60 s" % (it, left)
+        assert all(p.returncode == 0 for p in procs), "iteration %d: a relay exited %s" % (it, [p.returncode for p in procs])
+        assert val("SELECT count(*) FROM (SELECT key FROM outbox.outbox WHERE head AND published_at IS NULL GROUP BY key HAVING count(*) > 1) x") == "0"
+        ev = events()
+        seen, first = set(), {}
+        for e in ev:
+            seen.add((e["key"], e["seq"]))
+            first.setdefault(e["key"], [])
+            if (e["key"], e["seq"]) not in first[e["key"]]:
+                first[e["key"]].append((e["key"], e["seq"]))
+        missing = [x for x in committed if x not in seen]
+        assert not missing, "iteration %d: %d committed events never reached the sink, e.g. %s" % (it, len(missing), missing[:3])
+        for k, lst in first.items():
+            sq = [q for _, q in lst]
+            assert sq == sorted(sq), "iteration %d: key %s first-delivered out of seq order: %s" % (it, k, sq[:12])
+        print("  stress %d: %d committed, %d deliveries (%d duplicates), %d rows cleaned by the relays" % (it, len(committed), len(ev), len(ev) - len(seen), len(committed) - int(val("SELECT count(*) FROM outbox.outbox"))))
+
+
+@case
+def two_heads_of_one_key_are_impossible_and_the_relay_cannot_set_head():
+    reset()
+    w = sess("app_rw", "w")
+    w.query("BEGIN;" + ins("T", 1) + ins("T", 2) + "COMMIT;")
+    w.close()
+    r = sess("app_outbox_relay", "rhead")
+    expect_error(r, "UPDATE outbox.outbox SET head = true WHERE key = 'T' AND seq = 2;", "cannot be set directly")
+    r.close()
+    try:                 # with the triggers out of the way (replica role) the UNIQUE index alone must still stop a second head
+        su("SET session_replication_role = replica; UPDATE outbox.outbox SET head = true WHERE key = 'T' AND seq = 2;")
+        raise AssertionError("two heads of one key were accepted by the table")
+    except PsqlError as e:
+        assert "duplicate key" in str(e) or "unique" in str(e).lower(), str(e)
+    m = sess("app_migrator", "mrepair")        # the table owner may repair a head, under the key lock
+    m.query("BEGIN; SELECT outbox.lock_key('T'); UPDATE outbox.outbox SET head = false WHERE key = 'T' AND seq = 1; UPDATE outbox.outbox SET head = true WHERE key = 'T' AND seq = 2; COMMIT;")
+    assert val("SELECT string_agg(seq::text, ',') FROM outbox.outbox WHERE key = 'T' AND head") == "2"
+    m.close()
 
 
 @case
@@ -955,12 +1131,21 @@ def runner_records_a_valid_index_left_by_a_run_that_died_before_the_ledger_row_w
     su("CREATE INDEX CONCURRENTLY rt_valid_idx ON app.live_orders (status);")      # the state after a run died between the build and the ledger insert
     d = mkdir_with("idx2", {"0001_valid.sql": "-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS rt_valid_idx ON app.live_orders (status);\n"})
     rc, out = migrate("rtvalid", d)
-    assert rc == 0 and "already exists and is valid" in out and "applied 0001_valid.sql" in out, "rc=%s %s" % (rc, out)
+    assert rc == 0 and "is valid and matches the file" in out and "applied 0001_valid.sql" in out, "rc=%s %s" % (rc, out)
     assert val("SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'rt\\_valid\\_idx%'") == "1", "no second index may be built"
     assert val("SELECT count(*) FROM app_meta.schema_migrations WHERE stream = 'rtvalid'") == "1"
     rc, out = migrate("rtvalid", d)
     assert rc == 0 and "0 applied" in out, out
     su("DROP INDEX IF EXISTS app.rt_valid_idx;")
+    # a DIFFERENT valid index under the file's name must be refused loudly, not recorded
+    for stmt in ("CREATE INDEX CONCURRENTLY rt_valid_idx ON app.live_orders (id);", "CREATE UNIQUE INDEX CONCURRENTLY rt_valid_idx ON app.live_orders (status);",
+                 "CREATE INDEX CONCURRENTLY rt_valid_idx ON app.live_orders (status) WHERE id > 5;"):
+        runner_reset()
+        su(stmt)
+        rc, out = migrate("rtvalid2", d)
+        assert rc == 1 and "NOT the one this file creates" in out, "%s -> rc=%s %s" % (stmt, rc, out)
+        assert val("SELECT count(*) FROM app_meta.schema_migrations WHERE stream = 'rtvalid2'") == "0"
+        su("DROP INDEX IF EXISTS app.rt_valid_idx;")
 
 
 # ---- graceful stop ---------------------------------------------------------------------------------------------
@@ -989,7 +1174,13 @@ def main():
     WORK = ARGS.workdir
     if ARGS.apply_sql:     # mutant mode for a migration-defined function: redefine the functions of the file as the superuser, no triggers
         import re
-        t = re.sub(r"CREATE TRIGGER[^;]*;", "", open(ARGS.apply_sql).read()).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+        t = open(ARGS.apply_sql).read()
+        if "CREATE TABLE" in t:          # 0001: only the one-head index is (re)applied or dropped
+            su("DROP INDEX IF EXISTS outbox.outbox_one_head_idx;" if "outbox_one_head_idx" not in t else
+               "TRUNCATE outbox.outbox; CREATE UNIQUE INDEX IF NOT EXISTS outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;")
+            print("applied index state of %s" % ARGS.apply_sql)
+            return 0
+        t = re.sub(r"CREATE TRIGGER[^;]*;", "", re.sub(r"REVOKE EXECUTE[^;]*;", "", t)).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
         su(t)
         print("applied functions of %s" % ARGS.apply_sql)
         return 0
@@ -1006,17 +1197,18 @@ def main():
         print("FAIL --only names a case that does not exist: " + ARGS.only)
         return 1
     ok = bad = 0
-    for f in sel:
-        t0 = time.time()
-        try:
-            f()
-            print("PASS %s (%.1fs)" % (f.__name__, time.time() - t0))
-            ok += 1
-        except (AssertionError, PsqlError, subprocess.TimeoutExpired, OSError, KeyError) as e:
-            print("FAIL %s: %s: %s" % (f.__name__, type(e).__name__, str(e).replace("\n", " | ")[:600]))
-            bad += 1
-    print("live: %d passed, %d failed (expected %d)" % (ok, bad, len(sel)))
-    return 0 if bad == 0 and ok == len(sel) and ok > 0 else 1
+    for _ in range(max(1, ARGS.repeat)):
+        for f in sel:
+            t0 = time.time()
+            try:
+                f()
+                print("PASS %s (%.1fs)" % (f.__name__, time.time() - t0))
+                ok += 1
+            except (AssertionError, PsqlError, subprocess.TimeoutExpired, OSError, KeyError) as e:
+                print("FAIL %s: %s: %s" % (f.__name__, type(e).__name__, str(e).replace("\n", " | ")[:600]))
+                bad += 1
+    print("live: %d passed, %d failed (expected %d)" % (ok, bad, len(sel) * max(1, ARGS.repeat)))
+    return 0 if bad == 0 and ok == len(sel) * max(1, ARGS.repeat) and ok > 0 else 1
 
 
 WORK = ""

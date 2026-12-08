@@ -123,14 +123,22 @@ MUT = [
     ("mig: SECURITY DEFINER with a writable search_path", [(MIG2, "SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS", "SECURITY DEFINER AS")], "MIG-FILES", "exactly one `SET search_path"),
     ("guards: the isolation refusal dropped", [(MIG2, "IF current_setting('transaction_isolation') <> 'read committed' THEN", "IF false THEN")], "GUARDS", "isolation level"),
     ("guards: head no longer set at insert", [(MIG2, "  NEW.head := NOT EXISTS (SELECT 1 FROM outbox.outbox AS u WHERE u.key = NEW.key AND u.published_at IS NULL);\n", "")], "GUARDS", "guard_insert must force"),
+    ("guards: the promotion stops taking the key lock (the lost-promotion race)", [(MIG2, "  PERFORM outbox.lock_key(NEW.key);\n  UPDATE outbox.outbox SET head = true", "  UPDATE outbox.outbox SET head = true")], "GUARDS", "FIRST"),
+    ("guards: any role may set head directly", [(MIG2, "IF NEW.head IS DISTINCT FROM OLD.head AND pg_trigger_depth() < 2 AND NOT pg_has_role(current_user, 'app_owner', 'member') THEN", "IF false THEN")], "GUARDS", "refuse a direct change of head"),
+    ("guards: the key lock derivation drifts in the helper", [(MIG2, "SELECT pg_advisory_xact_lock(outbox.key_lock_id(k))", "SELECT pg_advisory_xact_lock(hashtextextended(k, 1))")], "GUARDS", "one derivation of the key lock"),
+    ("index: the one-head unique index dropped", [(MIG1, "CREATE UNIQUE INDEX outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;\n", "")], "INDEX", "two heads"),
+    ("index: the one-head index is not unique", [(MIG1, "CREATE UNIQUE INDEX outbox_one_head_idx", "CREATE INDEX outbox_one_head_idx")], "INDEX", "two heads"),
+    ("relay-sql: the mark does not try the key lock", [(RELAY, "AND outbox.try_lock_key(o.key);", "AND true;")], "RELAY-SQL", "try the key lock"),
+    ("relay-flow: the mark before the lock", [(RELAY, "self.s.query(LOCK_SQL.format(", "self.s.query(MARK_SQL.format(")], "RELAY-FLOW", "key locks (LOCK_SQL)"),
+    ("mig: an overload of the definer guard", [("outbox/migrations/0003_ovl.sql", None, "CREATE FUNCTION outbox.guard_insert(i integer) RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ BEGIN RETURN NULL; END $fn$;\n")], "MIG-FILES", "no arguments"),
     ("guards: the promote trigger dropped", [(MIG2, "CREATE TRIGGER outbox_promote_head AFTER UPDATE OF published_at ON outbox.outbox\n  FOR EACH ROW WHEN (OLD.published_at IS NULL AND NEW.published_at IS NOT NULL) EXECUTE FUNCTION outbox.promote_head();\n", "")], "GUARDS", "promote_head"),
-    ("guards: the promote function picks the wrong row", [(MIG2, "ORDER BY n.seq LIMIT 1", "ORDER BY n.seq DESC LIMIT 1")], "GUARDS", "promote_head must set head"),
+    ("guards: the promote function picks the wrong row", [(MIG2, "ORDER BY n.seq LIMIT 1", "ORDER BY n.seq DESC LIMIT 1")], "GUARDS", "promote_head must take"),
     ("guards: the definer guard is executable by PUBLIC (the REVOKE dropped)", [(MIG2, "REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;\n", "")], "GUARDS", "REVOKE EXECUTE ON FUNCTION outbox.guard_insert"),
     ("mig: a REVOKE of something else", [(MIG2, "REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;", "REVOKE ALL ON TABLE outbox.outbox FROM app_rw;")], "MIG-FILES", "REVOKE"),
     ("mig: a definer function that is not the allowlisted guard", [("outbox/migrations/0003_def.sql", None, "CREATE FUNCTION outbox.other() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;\n")], "MIG-FILES", "SECURITY DEFINER is allowed only for"),
     ("mig: the guard's search_path widened to public", [(MIG2, "SET search_path = pg_catalog, pg_temp AS $fn$\nBEGIN\n  PERFORM", "SET search_path = pg_catalog, public AS $fn$\nBEGIN\n  PERFORM")], "MIG-FILES", "exactly one `SET search_path"),
     ("mig: the guard body single-quoted", [("outbox/migrations/0003_sq.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'BEGIN RETURN NEW; END';\n")], "MIG-FILES", "dollar-quoted"),
-    ("guards: the insert guard stops serialising a key", [(MIG2, "  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.key, 0));\n", "")], "GUARDS", "advisory_xact_lock"),
+    ("guards: the insert guard stops serialising a key", [(MIG2, "  PERFORM outbox.lock_key(NEW.key);\n  IF NEW.seq <=", "  IF NEW.seq <=")], "GUARDS", "outbox.lock_key(NEW.key)"),
     ("guards: the insert guard stops refusing a low seq", [(MIG2, "IF NEW.seq <= (SELECT max(o.seq)", "IF NEW.seq < 0 AND NEW.seq <= (SELECT max(o.seq)")], "GUARDS", "not above"),
     ("guards: the delete trigger dropped", [(MIG2, "CREATE TRIGGER outbox_guard_delete BEFORE DELETE ON outbox.outbox\n  FOR EACH ROW EXECUTE FUNCTION outbox.guard_delete();\n", "")], "GUARDS", "BEFORE DELETE"),
     ("guards: the delete function refuses the wrong rows", [(MIG2, "IF OLD.published_at IS NULL THEN", "IF OLD.published_at IS NOT NULL THEN")], "GUARDS", "guard_delete must RAISE"),
@@ -250,13 +258,14 @@ def section_relay_mutants():
     cells = [x.split("\t")[:2] for x in ln]
     files = {x.split("\t")[0]: x.split("\t")[2] for x in ln}
     live = subprocess.run([sys.executable, "-B", "-I", os.path.join(DB, "outbox", "relay", "live_test.py"), "--list"], capture_output=True, text=True).stdout.split()
-    say("ok" if len(cells) == 9 else "fail", "mutants.py lists the nine behaviour mutants", str(len(cells)))
+    say("ok" if len(cells) == 12 else "fail", "mutants.py lists the twelve behaviour mutants", str(len(cells)))
     say("ok" if len(set(live)) == len(live) and live else "fail", "live_test.py lists its cases once each (%d)" % len(live))
     for name, cell in cells:
         say("ok" if cell in live else "fail", "mutant %s attacks a live case that exists" % name, cell)
     expect = {"mark-before-publish": ("RELAY-FLOW", "store.finish"), "no-skip-locked": ("RELAY-SQL", "SKIP LOCKED"),
               "cleanup-without-published-predicate": ("RELAY-SQL", "cleanup"), "order-by-id-without-horizon": ("RELAY-SQL", "pg_snapshot_xmin"),
-              "no-head-of-line": ("RELAY-SQL", "o.head"), "cleanup-own-predicate-trigger-off": ("RELAY-SQL", "cleanup"), "claim-walks-the-whole-backlog": ("RELAY-SQL", "o.head"), "claim-walks-every-key": ("RELAY-SQL", "read the table directly"), "insert-guard-removed": ("GUARDS", "guard_insert")}
+              "no-head-of-line": ("RELAY-SQL", "o.head"), "cleanup-own-predicate-trigger-off": ("RELAY-SQL", "cleanup"), "claim-walks-the-whole-backlog": ("RELAY-SQL", "o.head"), "claim-walks-every-key": ("RELAY-SQL", "read the table directly"), "insert-guard-removed": ("GUARDS", "guard_insert"),
+              "promote-without-key-lock": ("GUARDS", "FIRST"), "unique-head-index-removed": ("INDEX", "two heads"), "head-guard-rule-removed": ("GUARDS", "direct change")}
     for name, cell in cells:
         d = os.path.join(tmp, "rm_" + name)
         shutil.copytree(base, d)
@@ -277,7 +286,7 @@ def section_relay_mutants():
     say("ok" if p.returncode == 1 and any("crash_between_publish_and_mark" in x or "crash_during_publish" in x or "publishes_each_row" in x for x in red) else "fail",
         "mutant mark-before-publish turns a model case RED (the loss vector)", "rc=%d %s" % (p.returncode, red[:2]))
     p = subprocess.run([sys.executable, "-B", "-I", os.path.join(base, "db", "outbox", "relay", "test_relay_model.py")], capture_output=True, text=True)
-    say("ok" if p.returncode == 0 and re.search(r"\b13 passed, 0 failed", p.stdout) else "fail", "the model tests are green on the unmutated copy (control)", p.stdout.strip().splitlines()[-1] if p.stdout else p.stderr[:200])
+    say("ok" if p.returncode == 0 and re.search(r"\b14 passed, 0 failed", p.stdout) else "fail", "the model tests are green on the unmutated copy (control)", p.stdout.strip().splitlines()[-1] if p.stdout else p.stderr[:200])
 
 
 def section_wrapper_lint():
@@ -324,6 +333,7 @@ def section_sql_and_runner():
                        ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
                        ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
                        ("REVOKE EXECUTE ON FUNCTION outbox.other() FROM PUBLIC;", "only `REVOKE EXECUTE"),
+                       ("CREATE FUNCTION outbox.guard_insert(i integer) RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NULL; END $$;", "no arguments"),
                        ("-- migrate:no-transaction\nCREATE TABLE index_concurrently (a int);\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "not CREATE [UNIQUE] INDEX CONCURRENTLY"),
                        ("-- migrate:no-transaction\nCREATE INDEX x ON app.t (a) WHERE note = 'CONCURRENTLY';", "not CREATE [UNIQUE] INDEX CONCURRENTLY"),
                        ("-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS x ON other_schema.t (a);", "only app, outbox"),
@@ -446,7 +456,7 @@ def section_session():
 def section_model_and_promtool():
     p = subprocess.run([sys.executable, "-B", "-I", os.path.join(DB, "outbox", "relay", "test_relay_model.py")], capture_output=True, text=True)
     last = p.stdout.strip().splitlines()[-1] if p.stdout.strip() else p.stderr[:200]
-    say("ok" if p.returncode == 0 and "13 passed, 0 failed" in last else "fail", "relay model tests: %s" % last)
+    say("ok" if p.returncode == 0 and "14 passed, 0 failed" in last else "fail", "relay model tests: %s" % last)
     pt = shutil.which("promtool")
     if not pt:
         say("skip", "promtool test rules on the outbox alerts", "no promtool on PATH; scripts/db-outbox-live.sh runs it in the pinned image")
