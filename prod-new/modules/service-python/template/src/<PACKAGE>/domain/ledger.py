@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from <PACKAGE>.domain.errors import (
+    DomainError,
     InvalidEvent,
+    RecoveryError,
     ZeroAmount,
 )
 from <PACKAGE>.domain.money import (
@@ -74,10 +76,51 @@ def apply(state: State, event: Event) -> Decision:
 
 
 def replay(events: Iterable[Event]) -> State:
-    """Rebuild the state from an event log."""
+    """Fold already-valid events into a state, skipping a repeated id; this is not recovery."""
     state = State()
     for event in events:
         state = apply(state, event).state
+    return state
+
+
+def _valid_id(value: object) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= MAX_EVENT_ID_LENGTH
+
+
+def _well_formed(entry: object) -> bool:
+    return (
+        isinstance(entry, Event)
+        and _valid_id(entry.id)
+        and isinstance(entry.type, EventType)
+        and isinstance(entry.amount, Amount)
+        and entry.amount.minor > 0
+    )
+
+
+def recover(journal: Iterable[object]) -> State:
+    """Rebuild the state from the journal on start.
+
+    Only admitted events are ever journalled and the applied-id set is unbounded, so EVERY entry
+    must apply: the first one that is malformed, that the rules refuse, or whose id was already
+    folded is corruption. Raises RecoveryError naming the entry index and its id (an id that is
+    not a valid id is not echoed), never an amount; no partial state is returned.
+    """
+    state = State()
+    for index, entry in enumerate(journal):
+        named = f" (id {entry.id!r})" if isinstance(entry, Event) and _valid_id(entry.id) else ""
+        prefix = f"journal is corrupt: entry {index}{named}"
+        suffix = "refusing to serve a partial ledger"
+        if not _well_formed(entry) or not isinstance(entry, Event):
+            raise RecoveryError(f"{prefix} is malformed; {suffix}")
+        try:
+            decision = apply(state, entry)
+        except DomainError as error:
+            raise RecoveryError(
+                f"{prefix} is refused by the rules ({type(error).__name__}); {suffix}"
+            ) from error
+        if decision.outcome is not Outcome.APPLIED:
+            raise RecoveryError(f"{prefix} repeats an id already in the journal; {suffix}")
+        state = decision.state
     return state
 
 

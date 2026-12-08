@@ -25,6 +25,25 @@ Config (read only in `src/platform/config.ts`): `SVC_HOST` (127.0.0.1), `SVC_POR
 `SHUTDOWN_TIMEOUT_MS` (10000). SIGTERM/SIGINT: `/readyz` flips to 503, wait the drain, `server.close()`, wait up
 to the timeout, then `closeAllConnections()`; an uncaught error drains and exits 1, never resumes.
 
+## Recovery
+
+At start `LedgerService` rebuilds its state from the journal (`EventStore.load()`) with `recover` (`src/domain/ledger.ts`). Only
+admitted events are ever appended and the applied-id set is unbounded (no window, no trimming), so every entry must apply: the first
+one that is malformed (null, wrong shape or types, an unknown event type), that the rules refuse (invalid id or amount, an uncovered
+withdrawal, past the ceiling) or whose id was already folded is corruption. Recovery throws `RecoveryError` naming the entry index
+and its id, never an amount (an id that is not a valid id is not echoed), and returns no partial state.
+
+Failure mode at boot: `build` recovers before any server exists, and `main` runs `build` before it installs a handler or listens, so
+a corrupt journal ends the process exactly like a bad configuration: the error is uncaught, Node prints it on stderr and exits 1,
+nothing ever listens. There is no state in which the service is up with a partial ledger. During a long recovery the process is
+alive but nothing listens yet, so an orchestrator's liveness, readiness and startup probes all see connection refused, not a 503:
+size the startup probe to `auto_recovery.recovery_bound` in `production.yaml`. After a failed recovery the probes keep failing and
+the restart loop begins; fix the journal, do not raise the probe's tolerance.
+
+Not proven: a durable `EventStore` adapter (the shipped `MemoryStore` cannot be corrupt across processes; the corrupt journals in
+the tests are injected through the port), and a crash between the journal append and the state advance (the in-memory state is lost
+with the process; the journal is the truth on the next start).
+
 ## Layout
 
 ```
