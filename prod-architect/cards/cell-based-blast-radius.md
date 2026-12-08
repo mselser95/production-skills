@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a control or data plane runs as one large shared cluster, or as many small independent cells, each owning a slice of keys or customers, placed near the clients that depend on it
 tools: infra-terraform, infra-kubernetes, db-postgres
-related: reliability-and-fault-tolerance-budgeting, multi-tenancy-data-isolation, configuration-and-safe-rollout
+related: reliability-and-fault-tolerance-budgeting, multi-tenancy-data-isolation, configuration-and-safe-rollout, disaster-recovery-and-backup-policy
 ---
 ## When
 Preconditions: Work can be divided by a key (customer, volume, account) with little cross-key coordination, and the business cost of an outage grows with the share of customers affected. [own: a divisible key is what makes cells possible]

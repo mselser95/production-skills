@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether a log topic keeps messages for a time or size window, keeps the latest message per key (compaction), or keeps everything, given who must be able to rebuild from it
 tools: broker-kafka
-related: change-stream-bootstrap-and-catch-up, log-vs-queue-messaging, search-index-lifecycle-and-refresh, topic-granularity-and-event-routing
+related: change-stream-bootstrap-and-catch-up, log-vs-queue-messaging, search-index-lifecycle-and-refresh, topic-granularity-and-event-routing, lambda-vs-kappa-reprocessing
 ---
 ## When
 Preconditions: You can name every consumer of the topic, the longest outage or redeploy it must survive in hours, and whether any consumer rebuilds state by reading from the start. [own: the longest absence sets the minimum retention]
