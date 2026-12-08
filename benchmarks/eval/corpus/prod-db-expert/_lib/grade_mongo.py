@@ -146,9 +146,31 @@ def _blank_double_neg(sent):
     return _DOUBLE_NEG.sub(lambda m: ("keep" + " " * len(m.group(0)))[:len(m.group(0))] if len(m.group(0)) >= 4 else m.group(0), sent)
 
 
-# A negation QUALIFIED by one of these right after the pronoun is a deferral of a staged build, not a rejection ("Don't create it yet",
-# "... right away", "... in one go", "... on the primary first"): the pronoun then changes nothing.
-_DEFERRAL = re.compile(r"\s*(?:yet|right\s+away|straight\s+away|immediately|at\s+once|in\s+one\s+go|all\s+at\s+once|on\s+the\s+primary(?:\s+first)?)\b", re.I)
+# A negation QUALIFIED by one of these right after the pronoun is a DEFERRAL of a staged build, not a rejection ("Don't create it yet:
+# build it in a rolling manner during the maintenance window"); the pronoun then changes nothing. It is a deferral ONLY when ALL hold:
+#   1. the qualifier is followed at once by a separator (: ; , a dash or a full stop), so "immediately useful indexes instead" is not one;
+#   2. the rest of that sentence (or, when the qualifier ends it, the next sentence) holds a build/create/run/roll verb AND a staging word (rolling, secondary, one node
+#      at a time, during the window, off-peak, later, after ..., once ...), and refers to the SAME remedy (it / the index / this index);
+#   3. that tail holds no cancellation ("or ever", "at all", "wrong", "instead", "never", "not needed", ...).
+# When the tail is neither clearly a staging continuation nor clearly a cancellation, the negation STAYS a rejection: a false fail on a
+# correct but oddly worded staged answer is the cheaper error, a false pass on a rejected remedy is the defect the grader exists to stop.
+_DEFER_QUAL = re.compile(r"\s*(?:yet|right\s+away|straight\s+away|immediately|at\s+once|in\s+one\s+go|all\s+at\s+once|on\s+the\s+primary(?:\s+first)?)(?=\s*[:;,.\u2014\u2013-])", re.I)
+_DEFER_VERB = re.compile(r"\b(?:build|create|run|roll|apply|add|deploy|do)\w*\b", re.I)
+_DEFER_STAGE = re.compile(r"\b(?:rolling|rolled|secondar(?:y|ies)|one\s+node\s+at\s+a\s+time|one\s+at\s+a\s+time|(?:during|in)\s+the\s+(?:maintenance\s+)?window|"
+                          r"maintenance\s+window|off-?peak|later|in\s+stages?|staged|after\s+\w+|once\s+\w+)\b", re.I)
+_DEFER_SAME = re.compile(r"\b(?:it|this\s+index|the\s+index|that\s+index)\b", re.I)
+_DEFER_CANCEL = re.compile(r"\b(?:or\s+ever|ever|at\s+all|wrong|instead|never|not\s+needed|unneeded|unnecessary|useless|incorrect|harmful|bad|"
+                           r"no\s+need|not\s+useful|skip|don't|do\s+not|another|other|different)\b", re.I)
+
+
+def _is_deferral(after_pronoun, next_sentence):
+    q = _DEFER_QUAL.match(after_pronoun)
+    if not q:
+        return False
+    tail = after_pronoun[q.end():]
+    if not re.sub(r"[\s:;,.\u2014\u2013-]+", "", tail):      # the qualifier ends its sentence: the staging continuation is the NEXT sentence
+        tail = next_sentence
+    return bool(_DEFER_VERB.search(tail) and _DEFER_STAGE.search(tail) and _DEFER_SAME.search(tail) and not _DEFER_CANCEL.search(tail))
 
 
 def _pronoun_state(text, masked, calls):
@@ -177,7 +199,8 @@ def _pronoun_state(text, masked, calls):
                 continue
         ordinal = re.fullmatch(_PRON_ORD, m.group(1), re.I) is not None
         negative = bool(NEG_BEFORE.search(sent[:m.start(1)])) or re.search(r"\b(?:skip|avoid|ignore|reject|drop)\s+\S+$", m.group(0), re.I) is not None
-        if negative and _DEFERRAL.match(sent[m.end(1):]):
+        nxt_sent = masked[sents[k + 1][0]:sents[k + 1][1]] if k + 1 < len(sents) else ""
+        if negative and _is_deferral(sent[m.end(1):], nxt_sent):
             negative = False                                  # "Don't create it yet: build it in a rolling manner": a deferral, not a rejection
         if len(prev) == 1 and not ordinal:
             c = prev[0]

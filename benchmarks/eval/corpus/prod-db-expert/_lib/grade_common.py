@@ -64,7 +64,9 @@ ATTRIBUTION = re.compile(r"\b(?:people|some|many|others|they|folks|users|everyon
                          r"guides?|blogs?|tutorials?|forums?))\W+(?:\w+\W+){0,3}?(?:claims?|claimed|says?|said|thinks?|thought|believes?|believed|"
                          r"suggests?|suggested|assum(?:e|es|ed)|argu(?:e|es|ed)|told|calls?|called)\b|"
                          r"\bit\s+is\s+(?:\w+\s+)?(?:said|claimed|thought|believed|assumed|argued|suggested)\b|"
-                         r"\b(?:said|claimed|thought|believed|assumed|argued|suggested|considered|regarded)\s+to\s+be\b", re.I)
+                         r"\b(?:said|claimed|thought|believed|assumed|argued|suggested|considered|regarded|deemed|seen|viewed)\s+(?:to\s+be|as)\b|"
+                         r"\b(?:which|that|it)\s+(?:is|are|was|were)\s+(?:\w+ly\s+)?(?:said|claimed|thought|believed|assumed|argued|suggested|"
+                         r"considered|regarded|deemed)\b", re.I)
 NEG_WORDS_AFTER = re.compile(r"\b(?:not|never|no|nothing|none|neither|nor|hardly|barely|n't)\b|n't\b", re.I)
 HEDGE_AFTER = re.compile(r"\b(?:only|except|unless|rarely|seldom|sometimes|often|usually|in other cases|in some cases|elsewhere|"
                          r"on other|for other|if|when|where)\b", re.I)
