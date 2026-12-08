@@ -15,11 +15,9 @@ Scale: Choose per key class once writes to cached rows exceed about 1 per second
 - For HTTP responses the freshness lifetime is the staleness contract: a stored response may be reused until its age exceeds the lifetime, so the lifetime is the number to set. [cite: paper:rfc9111]
 - Versioned keys: put a version in the key, bump it on write, and let old entries age out; readers see the new data as soon as they read the version, at the price of one extra lookup per read and memory held by orphans until they expire. [own: staleness = age of the version lookup; see cache-key-design-and-versioning]
 - Event-driven delete: derive the deletes from the database commit log rather than from the writer, so a delete is replayable and staleness equals the pipeline lag. [cite: paper:memcache-at-scale] [tools: cache-memcached]
-- Guard the fill with a lease or a version check, so a slow reader cannot store an old value after the delete. [cite: paper:memcache-at-scale] [tools: cache-redis]
 - If the fill can read a replica that lags by L seconds, a delete at commit can be followed by a refill of the old row; fill from the primary for the key group, or repeat the delete after more than L seconds. [own: the delete can run before the replica has the write]
 - Combine: an event-driven delete for the budget you promise and an expiry for the budget you survive, set to the larger staleness you can tolerate when the event path loses a message. [own: expiry backstops a lost message]
 ## Avoid
-- Event-driven invalidation with no expiry on the key. [own: a lost message makes the entry stale forever]
 - Writing the new value into the cache from the writer instead of deleting it, because two writers can leave the older value cached. [cite: paper:memcache-at-scale]
 - A routine whole-cache flush as the invalidation mechanism: the next minute sends the full miss rate to the origin; see cache-outage-fail-open-and-warmup. [own: a flush is a cold start on purpose]
 ## Trade-offs
