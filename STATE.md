@@ -3476,3 +3476,16 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
   leaks its temp dir; `monorepo-root-ci` selftest 105–216 s and JVM selftests ~100 s vs the 2-minute rule.
 - Owner questions open: digest bump (verify-standard lock + Go recovery + hygiene gate); temp-dir entries; Oracle licence;
   daily cron in five template workflows; Vue as the second frontend (in PR #205).
+
+## 2026-12-08 — owner decisions (his words: "si a todo. , quiero react native, flutter y swift")
+- YES to the seven open questions: (1)+(4) ONE template-digest bump for three protected-zone patches (verify-standard lock,
+  hygiene gate blind spot + exemption mechanism, Go template eventlog recovery): agent in .wt/b71-protected-zone.
+  (2) temp-dir entries: DONE — 13 Gradle home copies and all go-build caches older than an hour deleted; the 38 `wf-gen-*`
+  dirs were NOT deleted (origin unknown; I had not recommended it). (3) Oracle module wanted, vendor licence terms authorised
+  for Oracle Database Free ONLY: .wt/b72-db-oracle. This does NOT cover SQL Server or any other vendor licence.
+  (5) daily cron removed from five template workflows: .wt/b71-no-cron. (6) Vue as second frontend: confirmed (merged).
+  (7) mobile = THREE modules: React Native (.wt/b69-mobile-rn, holds registration), Flutter (.wt/b72-mobile-flutter) and
+  Swift (.wt/b72-mobile-swift); Flutter, Swift and Oracle build WITHOUT touching registration and hand back a registration
+  list; one registration pass wires them after React Native lands.
+- Merged: #199 SQL lane pass 3 b455058f; #207 selftest hooks 797433ff; #210 JVM audit wrapper 12b78b97; #211 hygiene selftest
+  signal cases (see log).
