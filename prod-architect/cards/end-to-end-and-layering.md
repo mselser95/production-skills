@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: place a guarantee such as retry, integrity check, dedup or authorization at the endpoints, and keep lower layers as optimizations
 tools: service-cpp, service-dotnet, service-elixir, service-go, service-java, service-kotlin, service-node, service-php, service-python, service-ruby, service-rust, service-scala
-related: tail-latency-and-fanout, monolith-first-module-boundaries, authorization-model-choice, infrastructure-as-code-boundaries, service-runtime-choice
+related: tail-latency-and-fanout, monolith-first-module-boundaries, authorization-model-choice, infrastructure-as-code-boundaries, service-runtime-choice, api-gateway-vs-service-mesh
 ---
 ## When
 Preconditions: A request crosses at least 2 hops [own: two hops is where lower layers lose sight] (client, gateway, queue, service, store) and a correctness property must hold for the whole path. Check which hop can actually observe success: only the endpoints know whether the operation did what the user meant.

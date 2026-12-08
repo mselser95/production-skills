@@ -12,7 +12,8 @@ validated against an exact schema (unknown keys refused). Never a hand parser: p
 grammar, so a second grammar is a bypass. No PyYAML -> exit 2, never a skip.
 
   every snapshot is keyed by its FULL key (peer suffix included); every edge and every importer version
-  resolves to an existing full snapshot key, and each peer-suffix member is itself an edge of that snapshot.
+  resolves to an existing full snapshot key, and each peer-suffix member is a direct edge of that snapshot (same name@version) or a peer
+  of a dependency bubbled up into the key (declared as a peer by a package of its reachable subtree, resolved there to the same name@version).
   for every locked name@version, from the registry packument:
     * resolution.integrity == dist.integrity of that exact version
     * published at least minimumReleaseAge minutes ago (time[version]); minimumReleaseAgeExclude names are exempt
@@ -443,6 +444,42 @@ def verify(lock, ws, registry):
             raise Fail("%s: %s is not a locked package" % (label, key))
         return s['name'], s['ver']
 
+    def child_keys(sn):
+        out = []
+        for d, val in sn['deps'].items():
+            try:
+                ck = edge_key(d, val)
+            except Fail:
+                continue
+            if ck in snaps:
+                out.append(ck)
+        return out
+
+    def propagated(key, pn, bv):
+        """True when the member `pn@bv` of `key`'s peer suffix is a peer of a dependency that pnpm bubbled up into this key: a snapshot REACHABLE through
+        `key`'s dependencies carries `pn@bv` in its own key's suffix AND its package declares `pn` in peerDependencies (the registry manifest), and EVERY
+        snapshot on the way (between `key` and that package) carries the same member in its own key too, which is how a peer is bubbled up. The walk only
+        goes through snapshots that carry the member, so a deep declarer behind an intermediate that does not carry it never counts."""
+        seen, stack = {key}, child_keys(snaps[key])
+        while stack:
+            ck = stack.pop()
+            if ck in seen:
+                continue
+            seen.add(ck)
+            cs = snaps[ck]
+            carries = False
+            for m2 in cs['members']:
+                k2 = m2.find('@', 1)
+                if k2 > 0 and m2[:k2] == pn and m2[k2 + 1:].split('(', 1)[0] == bv:
+                    carries = True
+                    d2 = docs.get(cs['name'])
+                    mm = ((d2 or {}).get('versions') or {}).get(cs['ver']) if isinstance(d2, dict) else None
+                    if isinstance(mm, dict) and isinstance(mm.get('peerDependencies'), dict) and pn in mm['peerDependencies']:
+                        return True
+            if carries:
+                stack.extend(child_keys(cs))
+        return False
+
     edges = 0
     for key, s in sorted(snaps.items()):
         n, v = s['name'], s['ver']
@@ -456,9 +493,16 @@ def verify(lock, ws, registry):
                 if k < 0:
                     raise Fail("%s: unparsable peer suffix member %r" % (label, mem))
                 pn, pv = mem[:k], mem[k + 1:]
+                bv = pv.split('(', 1)[0]
                 val = s['deps'].get(pn)
-                if val is None or val not in (pv, mem):
-                    raise Fail("%s: peer suffix member %r is not an edge of this snapshot" % (label, mem))
+                # (a) a DIRECT edge to the same name@version (the edge value may carry its own nested suffix, which is that
+                # snapshot's own business: it is a full key that is verified in its own turn); else (b) a peer of a dependency that
+                # pnpm bubbled up into this key: declared as a peer by a package of this snapshot's reachable subtree, resolved there
+                # to the same name@version
+                if val is not None and val.split('(', 1)[0] in (bv, mem.split('(', 1)[0]):
+                    pass
+                elif not propagated(key, pn, bv):
+                    raise Fail("%s: peer suffix member %r is not an edge of this snapshot, and no package reachable through its dependencies declares %s as a peer resolved to %s@%s" % (label, mem, pn, pn, bv))
             except Fail as e:
                 errs.append("FAIL " + str(e))
         m = manifest(n, v) if n in docs else None
@@ -488,6 +532,11 @@ def verify(lock, ws, registry):
                     raise Fail("%s: edge %s -> %s@%s, but its manifest declares %s (%s)" % (label, d, tn, tv, want, decl[d][0]))
                 if not satisfies(tv, rng):
                     raise Fail("%s: edge %s -> %s@%s does not satisfy the declared range %r" % (label, d, tn, tv, rng))
+                # a name declared as a dependency AND as a peer must satisfy BOTH ranges: which one pnpm resolved it by is lockfile-controlled
+                # (the key's peer suffix), so the lock never picks the looser one
+                prng = (m.get('peerDependencies') or {}).get(d)
+                if isinstance(prng, str) and prng != decl[d][0] and not prng.startswith('npm:') and not satisfies(tv, prng):
+                    raise Fail("%s: edge %s -> %s@%s does not satisfy the declared peer range %r" % (label, d, tn, tv, prng))
             except Fail as e:
                 errs.append("FAIL " + str(e))
         bl = m.get('bundleDependencies') or m.get('bundledDependencies') or []
@@ -595,7 +644,7 @@ def main(argv):
     if errs:
         for e in errs[:40]:
             print("lock-verify: " + e, file=sys.stderr)
-        print("lock-verify: FAIL (%d finding(s))" % len(errs), file=sys.stderr)
+        print("lock-verify: FAIL (%d finding(s)%s)" % (len(errs), "" if len(errs) <= 40 else ", showing 40 of %d" % len(errs)), file=sys.stderr)
         return 1
     print("lock-verify: ok (%d packages, %d edges proven against the registry)" % (npk, ned))
     return 0
