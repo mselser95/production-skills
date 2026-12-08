@@ -785,6 +785,79 @@ def lock_functions_are_not_callable_by_public_and_each_role_that_needs_them_has_
     m.close()
     assert val("SELECT has_function_privilege('public', 'outbox.lock_key(text)', 'EXECUTE')") == "f"
 
+ACL_CHECK = "/bootstrap-outbox/outbox-acl-check.sql"
+LOCK_TAKERS = ("SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+               "WHERE n.nspname = 'pg_catalog' AND p.proname ~ '^pg_(try_)?advisory_(xact_)?lock(_shared)?$' ORDER BY 1")
+
+
+def acl_check(role="app_ro"):
+    """outbox/bootstrap/outbox-acl-check.sql as a role that only reads the catalog: (exit code, output)"""
+    p = subprocess.run(["docker", "exec", "-i", ARGS.container, "sh", "-c",
+                        'PGPASSWORD="$(cat /run/secrets/%s)" PGSSLMODE=require exec psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U %s -d app -f %s 2>&1'
+                        % (ROLES[role], role, ACL_CHECK)], capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout
+
+
+def lock_acl_closed():
+    """the state outbox-roles.sql leaves: the lock-taking functions are not PUBLIC's"""
+    su("DO $b$ DECLARE f text; BEGIN FOR f IN %s LOOP EXECUTE format('REVOKE EXECUTE ON FUNCTION %%s FROM PUBLIC', f); END LOOP; END $b$;" % LOCK_TAKERS)
+
+
+@case
+def the_acl_check_passes_after_the_bootstrap_and_names_the_role_and_function_when_a_lock_is_open():
+    reset()
+    taking = [x for x in su(LOCK_TAKERS) if x]
+    assert len(taking) == 16, taking                       # every overload of the sixteen, found through the catalog
+    rc, out = acl_check()
+    assert rc == 0 and "outbox-acl-check: OK" in out, (rc, out)
+    assert acl_check("app_migrator")[0] == 0               # the verdict does not depend on who asks
+    try:
+        # (1) the bootstrap was skipped: the built-ins keep PUBLIC's default execute (state-identical to a database that never ran the revoke)
+        for f in taking:
+            su("GRANT EXECUTE ON FUNCTION %s TO PUBLIC;" % f)
+        rc, out = acl_check()
+        assert rc == 3 and "FAILED" in out, (rc, out)
+        for f in taking:
+            assert "role app_rw can execute %s (via PUBLIC)" % f in out, (f, out)
+        assert "role app_outbox_relay can execute pg_advisory_lock(bigint) (via PUBLIC)" in out, out
+        for ok_pair in ("app_outbox_relay can execute pg_advisory_xact_lock(bigint)", "app_outbox_relay can execute pg_try_advisory_xact_lock(bigint)",
+                        "app_migrator can execute pg_advisory_lock(bigint)", "app_migrator can execute pg_try_advisory_xact_lock(bigint)"):
+            assert ok_pair not in out, (ok_pair, out)      # exactly what outbox-roles.sql grants is not reported
+        assert "role app_ro " not in out and "role app_monitor " not in out, out    # a role that cannot write the outbox is not the question
+        lock_acl_closed()
+        assert acl_check()[0] == 0
+        # (2) a later GRANT of ONE overload to PUBLIC re-opens it for every writer
+        su("GRANT EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock_shared(integer, integer) TO PUBLIC;")
+        rc, out = acl_check()
+        assert rc == 3 and "role app_rw can execute pg_try_advisory_xact_lock_shared(integer,integer) (via PUBLIC)" in out, (rc, out)
+        assert len([x for x in out.splitlines() if x.startswith("role ")]) == out.count("pg_try_advisory_xact_lock_shared(integer,integer) (via PUBLIC)"), out
+        lock_acl_closed()
+        # (3) a role with INHERITED membership of a group that holds the grant; then the same membership without inheritance, then none
+        su("CREATE ROLE obx_grp NOLOGIN; CREATE ROLE obx_member NOLOGIN; GRANT INSERT ON outbox.outbox TO obx_member;"
+           "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO obx_grp; GRANT obx_grp TO obx_member;")
+        rc, out = acl_check()
+        assert rc == 3 and "role obx_member can execute pg_advisory_lock(bigint) (via membership of obx_grp)" in out, (rc, out)
+        assert "role obx_grp " not in out, out             # the group itself cannot write the outbox
+        su("REVOKE obx_grp FROM obx_member; GRANT obx_grp TO obx_member WITH INHERIT FALSE;")
+        assert acl_check()[0] == 0, acl_check()[1]         # no inheritance, no effective right
+        su("REVOKE obx_grp FROM obx_member; GRANT obx_grp TO obx_member WITH INHERIT TRUE;")
+        assert acl_check()[0] == 3
+        su("REVOKE obx_grp FROM obx_member;")
+        assert acl_check()[0] == 0
+        # (4) a new writer holding the relay's own function directly: the relay's grant is the relay's
+        su("CREATE ROLE obx_new NOLOGIN; GRANT INSERT ON outbox.outbox TO obx_new;")
+        assert acl_check()[0] == 0                          # a new writer with nothing granted is fine
+        su("GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO obx_new;")
+        rc, out = acl_check()
+        assert rc == 3 and "role obx_new can execute pg_advisory_xact_lock(bigint) (via a direct grant)" in out, (rc, out)
+    finally:
+        lock_acl_closed()
+        su("DO $d$ DECLARE r text; BEGIN FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('obx_grp', 'obx_member', 'obx_new') LOOP "
+           "EXECUTE format('DROP OWNED BY %I', r); EXECUTE format('DROP ROLE %I', r); END LOOP; END $d$;")
+    rc, out = acl_check()
+    assert rc == 0, out
+
+
 @case
 def the_server_is_the_variant_the_run_asked_for_and_the_overlay_works_on_it():
     want = os.environ.get("DBOUTBOX_VARIANT", "plain")

@@ -281,7 +281,7 @@ Z="$U/streams"; zmiss=0
 zref() { echo "$(lockv "$1" "$2.image"):$(lockv "$1" "$2.tag")@$(lockv "$1" "$2.digest")"; }
 zrefs() { grep -E '^[[:space:]]*image:' "$1" | sed 's/^[[:space:]]*image:[[:space:]]*//' | sort -u; }
 for f in compose.streams.yml compose.streams-observability.yml conf/valkey-streams.conf conf/expected-config.txt conf/streams.acl.example bootstrap/gen-streams-acl.sh bootstrap/render-expected-streams.sh observability/expected-streams.txt conf/functions/streamguards.lua \
-         client/streamq.py client/live_cases.py client/mutants.py CLIENT.md README.md observability/required-metrics.txt observability/RUNBOOK.md \
+         client/streamq.py client/live_cases.py client/mutants.py CLIENT.md README.md observability/required-metrics.txt observability/required-metrics-janitor.txt observability/RUNBOOK.md \
          ../observability/alerts/streams.rules.yml ../observability/alerts/streams.rules.test.yml; do
   [ -f "$Z/$f" ] || { fail STREAMS-FILE "missing redis/streams/$f"; zmiss=1; }
 done
@@ -339,7 +339,7 @@ zusers="$(printf '%s\n' "$za" | awk '{print $2}' | grep -vx default | sort | tr 
 zexp_producer='xadd'
 zexp_consumer='xack xautoclaim xpending xreadgroup'
 zexp_deadletter='xadd'
-zexp_janitor='fcall|sweep_consumer xgroup|delconsumer xinfo|consumers xinfo|groups xinfo|stream xpending xtrim'
+zexp_janitor='fcall|streamguards_version fcall|sweep_consumer xgroup|delconsumer xinfo|consumers xinfo|groups xinfo|stream xpending xtrim'
 zexp_monitor='client|list command|info commandlog|get commandlog|len config|get dbsize info latency|histogram latency|latest select slowlog|get slowlog|len xinfo|consumers xinfo|groups xinfo|stream'
 zbase=' ping hello client|setname client|setinfo '
 while read -r _ uname urest; do
@@ -398,7 +398,7 @@ for a in $(grep -E '^[[:space:]]+- alert:' "$ZR" | sed 's/.*alert: *//'); do
   grep -qE "alertname: $a\$" "$U/observability/alerts/streams.rules.test.yml" || fail STREAMS-OBS "alert $a has no case in streams.rules.test.yml"
   grep -q "runbook_anchor: \"$(printf '%s' "$a" | tr A-Z a-z)\"" "$ZR" || fail STREAMS-OBS "alert $a lacks runbook_anchor"
 done
-for a in StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsGroupNoConsumers StreamsNoGroup StreamsStreamAbsent StreamsEntriesLost StreamsConsumerStalled StreamsDeadLetters StreamsLagUnknown; do
+for a in StreamsSweepStale StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsGroupNoConsumers StreamsNoGroup StreamsStreamAbsent StreamsEntriesLost StreamsConsumerStalled StreamsDeadLetters StreamsLagUnknown; do
   grep -qE "alert: $a\$" "$ZR" || fail STREAMS-OBS "required alert $a is missing"
 done
 # the expected streams: ONE list (observability/expected-streams.txt) the absent-stream alert is rendered from and the exporter lists
@@ -413,10 +413,14 @@ while IFS= read -r zs; do
 done < "$Z/observability/expected-streams.txt"
 # the sweep function: ONE name, guarded by pending and idle, registered under the name the janitor's ACL grants
 ZF="$Z/conf/functions/streamguards.lua"
-[ "$(grep -c "register_function" "$ZF")" = 1 ] && grep -q "register_function('sweep_consumer'" "$ZF" || fail STREAMS-FUNC 'streamguards.lua must register exactly one function, sweep_consumer'
+[ "$(grep -c "register_function" "$ZF")" = 2 ] && grep -q "register_function('sweep_consumer'" "$ZF" && grep -q "register_function('streamguards_version'" "$ZF" || fail STREAMS-FUNC 'streamguards.lua must register exactly two functions, sweep_consumer and streamguards_version'
 grep -q 'if r.pending > 0 then return' "$ZF" && grep -q 'if r.idle < min_idle then return' "$ZF" || fail STREAMS-FUNC 'sweep_consumer must keep the pending and idle guards before DELCONSUMER'
 awk '/DELCONSUMER/ {d=NR} /r.pending > 0/ {p=NR} /r.idle < min_idle/ {i=NR} END {exit !(p && i && d && p < d && i < d)}' "$ZF" || fail STREAMS-FUNC 'the guards of sweep_consumer must come BEFORE the DELCONSUMER call'
 grep -qE '^user janitor .* \+fcall\|sweep_consumer( |$)' "$Z/conf/streams.acl.example" || fail STREAMS-FUNC 'the janitor ACL must grant +fcall|sweep_consumer by name'
+grep -qE '^user janitor .* \+fcall\|streamguards_version( |$)' "$Z/conf/streams.acl.example" || fail STREAMS-FUNC 'the janitor ACL must grant +fcall|streamguards_version by name (the client checks the library version before a sweep)'
+# the library reports a version and the client expects the same one: a changed file with an unchanged client number is a stale library nobody notices
+zlv="$(sed -nE 's/^local LIB_VERSION = ([0-9]+)[[:space:]]*$/\1/p' "$ZF")"; zcv="$(sed -nE 's/^LIB_VERSION = ([0-9]+)( .*)?$/\1/p' "$Z/client/streamq.py")"
+{ [ -n "$zlv" ] && [ "$zlv" = "$zcv" ]; } || fail STREAMS-FUNC "streamguards.lua LIB_VERSION ($zlv) and streamq.py LIB_VERSION ($zcv) must be the same number"
 # reference client: the trim policy and the producer contract are properties of the code
 ZC="$Z/client/streamq.py"; zcode="$(grep -vE '^[[:space:]]*#' "$ZC")"
 printf '%s\n' "$zcode" | grep -qE '"XTRIM", stream, "MINID"' || fail STREAMS-CLIENT 'the janitor must trim with XTRIM ... MINID <safe bound>'
@@ -428,6 +432,29 @@ printf '%s\n' "$zcode" | grep -qE '"NOMKSTREAM"' || fail STREAMS-CLIENT 'the pro
 printf '%s\n' "$zcode" | grep -qE '^SWEEP_FLOOR_MS = (6[0-9]{4}|[7-9][0-9]{4}|[0-9]{6,})( |$)' || fail STREAMS-SWEEP-FLOOR 'streamq.py SWEEP_FLOOR_MS must be at least 60000'
 printf '%s\n' "$zcode" | grep -qE 'floor = max\(SWEEP_FLOOR_MS, 10 \* self\.claim_min_idle_ms\)' && printf '%s\n' "$zcode" | grep -qE 'if idle_ms < floor and not self\._floor_override' && printf '%s\n' "$zcode" | grep -qE 'raise ValueError' || fail STREAMS-SWEEP-FLOOR 'sweep_consumers must refuse an idle bound below max(SWEEP_FLOOR_MS, 10 x claim min-idle)'
 printf '%s\n' "$zcode" | grep -qE '^    def sweep_consumers\(self, stream, group, idle_ms=DEFAULT_SWEEP_IDLE_MS(, _before_call=None)?\):' || fail STREAMS-SWEEP-FLOOR 'sweep_consumers must default its bound to DEFAULT_SWEEP_IDLE_MS and take no floor override as a parameter'
+# the sweep never runs against an absent or foreign-version library: the version is checked before the list is read, and a reload retries once
+printf '%s\n' "$zcode" | grep -qE '^    def library_version\(self\):' && printf '%s\n' "$zcode" | grep -qE '"FCALL", "streamguards_version", 0' || fail STREAMS-LIBVER 'streamq.py must read the library version with FCALL streamguards_version 0'
+awk '/^    def _sweep\(/ {f=1} f && /self\.ensure_library\(\)/ {e=NR} f && /XINFO", "CONSUMERS"/ {x=NR} END {exit !(e && x && e < x)}' "$ZC" || fail STREAMS-LIBVER 'Janitor._sweep must call ensure_library() BEFORE it reads the consumer list (a missing library must not read as "nothing to do")'
+printf '%s\n' "$zcode" | grep -qE 'if have == LIB_VERSION:' && printf '%s\n' "$zcode" | grep -qE 'raise LibraryError' && printf '%s\n' "$zcode" | grep -qE 'FUNCTION", "LOAD", "REPLACE"' || fail STREAMS-LIBVER 'streamq.py must compare the version, raise LibraryError and load with FUNCTION LOAD REPLACE'
+# the sweep's own metrics: names, producer, alert, runbook, firing AND quiet promtool case
+ZJM="$Z/observability/required-metrics-janitor.txt"
+zjused="$(grep -vE '^[[:space:]]*#' "$ZR" | grep -oE 'streams_janitor_[a-z_]+' | sort -u)"
+zjreq="$(sed 's/[[:space:]]*#.*$//' "$ZJM" | grep -oE '^streams_janitor_[a-z_]+' | sort -u)"
+[ -n "$zjused" ] || fail STREAMS-SWEEPMETRIC 'no alert reads a streams_janitor_* series: a failing sweep would page nobody'
+for m in $zjused; do printf '%s\n' "$zjreq" | grep -qx "$m" || fail STREAMS-SWEEPMETRIC "alert rules use $m which is not in required-metrics-janitor.txt"; done
+while IFS= read -r line; do
+  case "$line" in streams_janitor_*) ;; *) continue;; esac
+  m="${line%%[[:space:]]*}"
+  printf '%s\n' "$zjused" | grep -qx "$m" || printf '%s' "$line" | grep -q 'dashboard-only' || fail STREAMS-SWEEPMETRIC "$m is listed but no alert uses it and the comment lacks dashboard-only"
+  grep -qF "$m" "$ZC" || fail STREAMS-SWEEPMETRIC "$m is not produced by streamq.py (an alert on a series nobody exports can never fire)"
+done < "$ZJM"
+grep -qE '^    def (ok|failed)\(self\):' "$ZC" && awk '/^    def sweep_consumers\(/ {f=1} /^    def _sweep\(/ {f=0} f && /self\.metrics\.failed\(\)/ {a=1} f && /self\.metrics\.ok\(\)/ {b=1} END {exit !(a && b)}' "$ZC" || fail STREAMS-SWEEPMETRIC 'Janitor.sweep_consumers must count a failure and mark a success on its SweepMetrics'
+awk '/alert: StreamsSweepStale$/ {f=1; next} /^      - alert:/ {f=0} f' "$ZR" | grep -qE '^[[:space:]]+for: ([1-9][0-9]*m|[1-9][0-9]*h)$' || fail STREAMS-SWEEPMETRIC 'StreamsSweepStale needs a for: clause'
+awk '/alert: StreamsSweepStale$/ {f=1; next} /^      - alert:/ {f=0} f' "$ZR" | grep -qE 'severity: (warning|critical)$' || fail STREAMS-SWEEPMETRIC 'StreamsSweepStale needs a severity'
+awk '/alert: StreamsSweepStale$/ {f=1; next} /^      - alert:/ {f=0} f' "$ZR" | grep -qE 'absent\(streams_janitor_sweep_last_success_timestamp_seconds' || fail STREAMS-SWEEPMETRIC 'StreamsSweepStale must also fire when the series is absent'
+zrt="$U/observability/alerts/streams.rules.test.yml"
+zfire="$(awk '/alertname: StreamsSweepStale$/ {a=1; next} a {if ($0 ~ /exp_alerts: \[\]/) q++; else if ($0 ~ /exp_alerts:/) fi++; a=0} END {print fi+0, q+0}' "$zrt")"
+{ [ "${zfire% *}" -ge 1 ] && [ "${zfire#* }" -ge 1 ]; } || fail STREAMS-SWEEPMETRIC "StreamsSweepStale needs a firing AND a quiet promtool case (firing/quiet found: $zfire)"
 # docs
 ZD="$Z/README.md"; ZCL="$Z/CLIENT.md"
 for w in 'at-least-once' 'exactly-once' 'appendfsync' 'kill -9' 'WAIT' 'asynchronous' 'MAXLEN 0' 'deadletter'; do grep -qi -- "$w" "$ZD" || fail STREAMS-DOC "streams README lacks $w"; done

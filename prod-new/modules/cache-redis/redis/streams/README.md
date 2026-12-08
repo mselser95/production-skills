@@ -10,9 +10,9 @@ unless you start it.
 | `compose.streams.yml`, `compose.streams-observability.yml` | the persistent instance; the exporter with `--check-single-streams` |
 | `conf/valkey-streams.conf`, `expected-config.txt` | the profile and its declared effective values |
 | `conf/streams.acl.example`, `bootstrap/gen-streams-acl.sh` | producer / consumer / deadletter / janitor / monitor / admin; renders `../secrets/streams.acl` (hashes only) |
-| `client/streamq.py` | reference client: Producer, Consumer (claim, dead letter, dedup), Janitor (MINID trim, safe deregister) |
+| `client/streamq.py` | reference client: Producer, Consumer (claim, dead letter, dedup), Janitor (MINID trim, safe deregister, versioned sweep library, `SweepMetrics`) |
 | `client/live_cases.py`, `client/mutants.py` | the adversarial cases and the behaviour mutants |
-| `observability/` | required metrics, `RUNBOOK.md`; the alert rules and their promtool cases are `../observability/alerts/streams.rules.yml` and `streams.rules.test.yml`, beside the cache's own (so the repo-wide rules test finds the unit's prometheus pin) |
+| `observability/` | required metrics (`required-metrics.txt` from the exporter, `required-metrics-janitor.txt` from the janitor's own `SweepMetrics`: alert StreamsSweepStale), `RUNBOOK.md`; the alert rules and their promtool cases are `../observability/alerts/streams.rules.yml` and `streams.rules.test.yml`, beside the cache's own (so the repo-wide rules test finds the unit's prometheus pin) |
 | `CLIENT.md` | the contract per step: commands, guarantees, degraded modes |
 | `../../scripts/cache-streams-live.sh` | the live lane (default, `--durability`, `--mutants`) |
 
@@ -90,7 +90,7 @@ redelivery after min-idle, exactly one dead letter after the cap, no double hold
 blind-MAXLEN control, role denials with controls, dedup, deregistration with the DELCONSUMER control, the consumer sweep (dead
 names removed, pending held, the recheck, the reported residual), the claim page bound, the dead-letter crash and its reader dedup, the
 janitor-versus-delivery stress, OOM backpressure, `kill -9` under everysec / always / AOF off, scrape contract (including the lag series
-dropped after an XDEL), promtool; twenty-six mutants (twenty-three behaviour mutants of the client and two of the sweep function in `client/mutants.py`, each applied exactly once outside comments; the last, the ACL one, is applied at run time by the lane with `ACL SETUSER producer +xdel` and is not in `mutants.py`), each RED with its case, and the unmutated control green. Split the mutants with the name regex (for example `'^(claim-w|claim-unb|claim-cursor|sweep|fn-|dlq-reader)'` and its complement plus `acl`).
+dropped after an XDEL), promtool; thirty-one mutants (twenty-eight behaviour mutants of the client and two of the sweep function in `client/mutants.py`, each applied exactly once outside comments; the last, the ACL one, is applied at run time by the lane with `ACL SETUSER producer +xdel` and is not in `mutants.py`), each RED with its case, and the unmutated control green. Split the mutants with the name regex (for example `'^(claim-w|claim-unb|claim-cursor|sweep|fn-|dlq-reader)'` and its complement plus `acl`).
 The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK_ONLY=streams`).
 
 ## Not done / Not proven
@@ -107,8 +107,11 @@ The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK
   it can miss a rarer interleaving, and a mutant that reads the bound in the unsafe order turns it RED.
 - The consumer sweep deletes through a server function that checks pending and idle atomically (no client-side window; proven by the
   `sweep` case and the `sweepstress` case, which on the previous client-side version lost 2 delivered entries in one of three runs). It
-  needs the library loaded once as admin (`FUNCTION LOAD REPLACE`; persisted in the AOF, proven across `kill -9`); a missing library makes the sweep fail
-  and delete nothing. A deletion by hand, or by the janitor credential directly, can still discard pending records: RUNBOOK, "A consumer was deleted with pending entries".
+  needs the library loaded once as admin (`FUNCTION LOAD REPLACE`; persisted in the AOF, proven across `kill -9`); a missing, unversioned or foreign-version library is detected before every sweep (`FCALL streamguards_version 0`, the `libver` case) and is replaced through an operator-side `library_loader` (atomic `FUNCTION LOAD REPLACE`; 16 parallel loaders proven) or raises `LibraryError` and deletes nothing. The janitor credential cannot load, so a janitor with no loader needs an operator to load the library. Proven on one server; a replica failover is NOT run here. A deletion by hand, or by the janitor credential directly, can still discard pending records: RUNBOOK, "A consumer was deleted with pending entries".
+- StreamsSweepStale reads series the janitor renders itself (`SweepMetrics.render()`); this module ships no HTTP endpoint, textfile writer or
+  scrape job for them: the host process serves the text and a scrape job named `streams-janitor` must exist (otherwise the `absent()` leg fires, by design).
+  Proven: a real failing sweep (library deleted on the server) leaves the timestamp and counts a failure, the next real sweep moves it, `promtool check metrics`
+  accepts the text, and the rule fires/stays quiet on synthetic series in promtool. NOT run: a Prometheus scraping a janitor, the alert end to end. The 2 h bound is a convention.
 - A group created AFTER trimming with id `0` sees only what is left; the janitor knows only existing groups.
 - `XDEL` is never used, so lag stays valid; an operator XDEL makes the server report lag as nil and the exporter drops the lag series:
   StreamsLagUnknown reports that, the lag-based alerts are blind for that group meanwhile (RUNBOOK).

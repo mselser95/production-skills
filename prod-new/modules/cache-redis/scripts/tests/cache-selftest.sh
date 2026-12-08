@@ -370,6 +370,21 @@ s_floorpub()   { sub redis/streams/client/streamq.py 's/idle_ms=DEFAULT_SWEEP_ID
 s_fnpend()     { sub redis/streams/conf/functions/streamguards.lua "s/if r\.pending > 0 then return 'pending' end//"; }
 s_fnidle()     { sub redis/streams/conf/functions/streamguards.lua "s/if r\.idle < min_idle then return 'idle' end//"; }
 s_fnmulti()    { sub redis/streams/conf/functions/streamguards.lua "s/^redis.register_function\('sweep_consumer', sweep_consumer\)/redis.register_function('sweep_consumer', sweep_consumer)\nredis.register_function('sweep_all', sweep_consumer)/"; }
+s_fnverdrift() { sub redis/streams/conf/functions/streamguards.lua 's/^local LIB_VERSION = 2/local LIB_VERSION = 3/'; }
+s_fnnover()    { sub redis/streams/conf/functions/streamguards.lua "/register_function\('streamguards_version'/d"; }
+s_janvernoacl() { sub $S_ACL '/^user janitor /s/ \+fcall\|streamguards_version//'; }
+s_ensurelate() { sub redis/streams/client/streamq.py '/^        self\.ensure_library\(\)  /d'; }
+s_vernocmp()   { sub redis/streams/client/streamq.py 's/if have == LIB_VERSION:/if have is not None:/'; }
+s_swalert()    { sub redis/observability/alerts/streams.rules.yml 's/alert: StreamsSweepStale$/alert: StreamsSweepGone/'; }
+s_swnofor()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepStale$/,/runbook_anchor/{/for: 10m/d}'; }
+s_swnoabsent() { sub redis/observability/alerts/streams.rules.yml 's/ or absent\(streams_janitor_sweep_last_success_timestamp_seconds[^)]*\)\)?//'; }
+s_swnosev()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepStale$/,/runbook_anchor/{/severity:/d}'; }
+s_swnocase()   { sub redis/observability/alerts/streams.rules.test.yml 's/alertname: StreamsSweepStale$/alertname: StreamsSweepStaleX/'; }
+s_swnoquiet()  { sub redis/observability/alerts/streams.rules.test.yml '/alertname: StreamsSweepStale$/{n;s/exp_alerts: \[\]/exp_alerts:\n          - exp_labels: {severity: warning}/}'; }
+s_swnorun()    { sub redis/streams/observability/RUNBOOK.md 's/^## StreamsSweepStale/## StreamsSweepStaleGone/'; }
+s_swghost()    { printf 'streams_janitor_ghost_total   # dashboard-only\n' >> "$D/redis/streams/observability/required-metrics-janitor.txt"; touch_ redis/streams/observability/required-metrics-janitor.txt; }
+s_swunlisted() { sub redis/streams/observability/required-metrics-janitor.txt '/^streams_janitor_sweep_last_success_timestamp_seconds/d'; }
+s_swnofail()   { sub redis/streams/client/streamq.py '/^                self\.metrics\.failed\(\)/d'; }
 s_janfcallgone() { sub $S_ACL '/^user janitor /s/ \+fcall\|sweep_consumer//'; }
 s_janfcallbare() { sub $S_ACL '/^user janitor /s/\+fcall\|sweep_consumer/+fcall/'; }
 s_janeval()    { sub $S_ACL '/^user janitor /s/$/ +eval/'; }
@@ -459,6 +474,21 @@ mut "streams: sweep floor override as a public parameter" STREAMS-SWEEP-FLOOR s_
 mut "streams: sweep function loses the pending guard" STREAMS-FUNC s_fnpend
 mut "streams: sweep function loses the idle guard"    STREAMS-FUNC s_fnidle
 mut "streams: sweep library registers a second function" STREAMS-FUNC s_fnmulti
+mut "streams: library version differs between the Lua file and the client" STREAMS-FUNC s_fnverdrift
+mut "streams: library stops reporting a version"       STREAMS-FUNC s_fnnover
+mut "streams: janitor loses +fcall|streamguards_version" STREAMS-FUNC s_janvernoacl
+mut "streams: sweep reads the consumer list before the library check" STREAMS-LIBVER s_ensurelate
+mut "streams: library presence is accepted without comparing the version" STREAMS-LIBVER s_vernocmp
+mut "streams: required alert StreamsSweepStale renamed away" STREAMS-OBS s_swalert
+mut "streams: StreamsSweepStale loses its for:"        STREAMS-SWEEPMETRIC s_swnofor
+mut "streams: StreamsSweepStale loses its absent() leg" STREAMS-SWEEPMETRIC s_swnoabsent
+mut "streams: StreamsSweepStale loses its severity"    STREAMS-SWEEPMETRIC s_swnosev
+mut "streams: StreamsSweepStale has no promtool case"  STREAMS-OBS s_swnocase
+mut "streams: StreamsSweepStale has no quiet promtool case" STREAMS-SWEEPMETRIC s_swnoquiet
+mut "streams: StreamsSweepStale has no RUNBOOK section" STREAMS-OBS s_swnorun
+mut "streams: a listed sweep series nothing produces"  STREAMS-SWEEPMETRIC s_swghost
+mut "streams: the alert reads a series the list lacks" STREAMS-SWEEPMETRIC s_swunlisted
+mut "streams: a failed sweep is not counted"           STREAMS-SWEEPMETRIC s_swnofail
 mut "streams: janitor loses +fcall|sweep_consumer"    STREAMS-ACL-CMD s_janfcallgone
 mut "streams: janitor gets a bare +fcall"             STREAMS-ACL-CMD s_janfcallbare
 mut "streams: janitor +eval"                          STREAMS-ACL-DESTROY s_janeval

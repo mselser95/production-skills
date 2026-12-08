@@ -711,9 +711,181 @@ def case_no_group(admin):
     ok(c, n1 != n2 and str(os.getpid()) in n1, "consumer names are unique per start (host-pid-random): %s / %s" % (n1, n2))
 
 
+def case_libver(admin):
+    """The server-side function library on a server that has not got it, got an older one, or loses it mid-sweep."""
+    c = "libver"
+    lua = open(os.environ.get("QLUA", "/w/streams/conf/functions/streamguards.lua")).read()
+    v_old = lua.replace("local LIB_VERSION = %d" % q.LIB_VERSION, "local LIB_VERSION = %d" % (q.LIB_VERSION - 1))
+    unversioned = "\n".join(ln for ln in lua.splitlines() if "register_function('streamguards_version'" not in ln) + "\n"
+    ok(c, v_old != lua and unversioned != lua, "fixtures: an older-version and an unversioned copy of the library were derived from the shipped file")
+    loads = []
+
+    def loader():
+        loads.append(1)
+        q.load_library(conn("admin"), lua)
+
+    seq = [0]
+
+    def stream_with_idle(tag, n=2):
+        seq[0] += 1
+        s, dlq = fresh(admin, "%s%d" % (tag, seq[0]))
+        eff = Effects()
+        ks = [mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=300) for _ in range(n)]
+        for k in ks:
+            k.poll()
+        time.sleep(0.4)
+        return s, ks
+
+    def names(s):
+        return [q.pairs(r)["name"] for r in admin.cmd("XINFO", "CONSUMERS", s, "g")]
+
+    def drop():
+        try:
+            admin.cmd("FUNCTION", "DELETE", q.LIB_NAME)
+        except q.RespError:
+            pass
+
+    def version_on_server():
+        return conn("janitor").cmd("FCALL", "streamguards_version", 0)
+
+    # A. a server that never got the library (fresh volume, replica that missed it)
+    drop()
+    s, ks = stream_with_idle("lv-a")
+    j = tj()
+    try:
+        j.sweep_consumers(s, "g", idle_ms=300)
+        raised = None
+    except q.LibraryError as e:
+        raised = e
+    ok(c, raised is not None and "absent" in str(raised) and len(names(s)) == 2, "A: no library, no loader: the sweep raises LibraryError ('absent or unversioned'), deletes nothing")
+    try:
+        r = tj().sweep_consumers(s, "g", idle_ms=10 ** 9)
+    except q.LibraryError:
+        r = "raised"
+    ok(c, r == "raised", "A: even with NOTHING idle enough to sweep the missing library is reported, not read as 'nothing to do'")
+    jl = q.Janitor(conn("janitor"), claim_min_idle_ms=100, _unsafe_floor_override_for_tests=True, library_loader=loader)
+    r = jl.sweep_consumers(s, "g", idle_ms=300)
+    ok(c, len(loads) == 1 and sorted(r["removed"]) == sorted(k.name for k in ks) and version_on_server() == q.LIB_VERSION,
+       "A: with a loader the library is provisioned once, the sweep proceeds and removes %d names; the server reports version %s" % (len(r["removed"]), version_on_server()))
+    jl.sweep_consumers(s, "g", idle_ms=300)
+    ok(c, len(loads) == 1, "A: a second sweep finds the right version and loads nothing (idempotent)")
+    # B. an older version, and one from before versioning, is replaced, never used
+    for label, text in (("older version", v_old), ("unversioned library", unversioned)):
+        admin.cmd("FUNCTION", "LOAD", "REPLACE", text)
+        s, ks = stream_with_idle("lv-b")
+        try:
+            tj().sweep_consumers(s, "g", idle_ms=300)
+            raised = None
+        except q.LibraryError as e:
+            raised = e
+        ok(c, raised is not None and len(names(s)) == 2, "B: %s on the server, no loader: LibraryError, the stale library deleted nothing" % label)
+        n0 = len(loads)
+        r = jl.sweep_consumers(s, "g", idle_ms=300)
+        ok(c, len(loads) == n0 + 1 and len(r["removed"]) == 2 and version_on_server() == q.LIB_VERSION, "B: %s replaced by the loader, then used (version %s)" % (label, version_on_server()))
+    # C. the library vanishes between the version check and the call (restart without it, failover): reload once, retry once
+    s, ks = stream_with_idle("lv-c", 3)
+    n0, hit = len(loads), []
+
+    def vanish(name):
+        if not hit:
+            hit.append(name)
+            drop()
+    r = jl.sweep_consumers(s, "g", idle_ms=300, _before_call=vanish)
+    ok(c, hit and len(loads) == n0 + 1 and len(r["removed"]) == 3, "C: the library deleted mid-sweep: one reload, the call retried, all 3 names removed (%d loads)" % (len(loads) - n0))
+    # D. a failing load is loud, and does not damage what is there
+    try:
+        admin.cmd("FUNCTION", "LOAD", "REPLACE", "#!lua name=streamguards\nredis.register_function('x', function(")
+        broke = False
+    except q.RespError:
+        broke = True
+    ok(c, broke and version_on_server() == q.LIB_VERSION, "D: a library that fails to compile is refused by the server and the working one stays (atomic replace)")
+
+    def bad_loader():
+        q.load_library(conn("admin"), "#!lua name=streamguards\nredis.register_function('x', function(")
+    drop()
+    s, ks = stream_with_idle("lv-d")
+    jb = q.Janitor(conn("janitor"), claim_min_idle_ms=100, _unsafe_floor_override_for_tests=True, library_loader=bad_loader)
+    try:
+        jb.sweep_consumers(s, "g", idle_ms=300)
+        raised = None
+    except q.RespError as e:
+        raised = e
+    ok(c, raised is not None and len(names(s)) == 2, "D: the loader's failure surfaces from the sweep (%s), nothing deleted" % (str(raised)[:50],))
+    # E. N loaders at once, while a sweeper keeps calling: no error, one library, the right version
+    drop()
+    loader()
+    errs, stop, calls = [], threading.Event(), [0]
+
+    def sweeper():
+        jc = conn("janitor")
+        while not stop.is_set():
+            try:
+                jc.cmd("FCALL", "sweep_consumer", 1, "q:none-%s" % RUN, "g", "x", 100)
+            except q.RespError as e:
+                if "Function not found" in str(e):
+                    errs.append(str(e))
+            calls[0] += 1
+
+    def loadn():
+        try:
+            a = conn("admin")
+            for _ in range(8):
+                q.load_library(a, lua)
+        except Exception as e:  # noqa: BLE001
+            errs.append("loader: %s" % e)
+    th = threading.Thread(target=sweeper)
+    th.start()
+    ws = [threading.Thread(target=loadn) for _ in range(16)]
+    for w in ws:
+        w.start()
+    for w in ws:
+        w.join()
+    stop.set()
+    th.join()
+    libs = [x for x in admin.cmd("FUNCTION", "LIST", "LIBRARYNAME", q.LIB_NAME)]
+    ok(c, not errs and len(libs) == 1 and version_on_server() == q.LIB_VERSION,
+       "E: 16 parallel loaders (8 loads each) replace the library with no error; a sweeper that called %d times never met 'Function not found'; one library, version %s" % (calls[0], version_on_server()))
+    loader()
+
+
+def sweep_metrics_run(admin):
+    """A real failing sweep (the library deleted on the server), then a real good one; returns the SweepMetrics after each."""
+    lua = open(os.environ.get("QLUA", "/w/streams/conf/functions/streamguards.lua")).read()
+    s, dlq = fresh(admin, "swm%s" % uuid.uuid4().hex[:4])
+    eff = Effects()
+    k = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=300)
+    k.poll()
+    time.sleep(0.4)
+    m = q.SweepMetrics()
+    j = q.Janitor(conn("janitor"), claim_min_idle_ms=100, _unsafe_floor_override_for_tests=True, metrics=m)
+    q.load_library(conn("admin"), lua)
+    j.sweep_consumers(s, "g", idle_ms=300)
+    t_ok = m.last_success
+    time.sleep(0.05)
+    admin.cmd("FUNCTION", "DELETE", q.LIB_NAME)
+    try:
+        j.sweep_consumers(s, "g", idle_ms=300)
+        raised = False
+    except q.LibraryError:
+        raised = True
+    after_fail = (m.last_success, m.failures, raised, m.render())
+    q.load_library(conn("admin"), lua)
+    time.sleep(0.05)
+    j.sweep_consumers(s, "g", idle_ms=300)
+    return t_ok, after_fail, (m.last_success, m.failures, m.render())
+
+
+def case_sweepmetrics(admin):
+    c = "sweepmetrics"
+    t_ok, (t_f, n_f, raised, text_f), (t_2, n_2, text_2) = sweep_metrics_run(admin)
+    ok(c, raised and n_f == 1 and t_f == t_ok, "a sweep that cannot run (library deleted on the server) counts 1 failure and leaves the last-success timestamp where it was")
+    ok(c, "streams_janitor_sweep_failures_total 1\n" in text_f and "streams_janitor_sweep_last_success_timestamp_seconds %.3f\n" % t_ok in text_f, "the exposition text shows both series after the failure")
+    ok(c, t_2 > t_ok and n_2 == 1, "the next sweep that completes moves the last-success timestamp forward (+%.2fs) and the failure count stays 1" % (t_2 - t_ok))
+
+
 CASES = [("happy", case_happy), ("crash", case_crash_redelivery), ("disjoint", case_two_consumers_disjoint), ("poison", case_poison),
          ("trim", case_trim), ("acl", case_acl), ("dedup", case_dedup), ("deregister", case_deregister), ("ackorder", case_ack_after_effect), ("oom", case_oom), ("ownerlost", case_owner_lost), ("claimcursor", case_claim_cursor), ("crashloop", case_crash_loop_cap), ("dlqfail", case_dlq_append_fails), ("nogroup", case_no_group),
-         ("sweep", case_sweep), ("sweepstress", case_sweep_stress), ("claimpages", case_claim_pages), ("dlqcrash", case_dlq_crash), ("stress", case_stress)]
+         ("sweep", case_sweep), ("sweepstress", case_sweep_stress), ("claimpages", case_claim_pages), ("dlqcrash", case_dlq_crash), ("stress", case_stress), ("libver", case_libver), ("sweepmetrics", case_sweepmetrics)]
 
 
 def main():
@@ -740,6 +912,9 @@ def main():
         conn("deadletter").cmd("XADD", "dlq:jobs", "*", "orig_id", "0-1", "reason", "seed")
         print("seeded scrape fixtures")
         return 0
+    if args[:1] == ["metrics-sample"]:   # the sweep's own exposition text after a real failure and a real success, for promtool check metrics
+        print(sweep_metrics_run(conn("admin"))[2][2], end="")
+        return 0
     if args[:1] == ["count"]:
         print(conn("admin").cmd("XLEN", args[1]))
         return 0
@@ -755,6 +930,9 @@ def main():
                 global failed
                 failed += 1
                 print("FAIL %s: case raised %s: %s" % (name, type(e).__name__, e))
+            finally:
+                if name in ("libver", "sweepmetrics"):   # these cases delete and replace the library: leave the server as the lane provisioned it
+                    q.load_library(admin, open(os.environ.get("QLUA", "/w/streams/conf/functions/streamguards.lua")).read())
     print("live-cases: PASS %d FAIL %d" % (passed, failed))
     return 0 if failed == 0 and passed > 0 else 1
 

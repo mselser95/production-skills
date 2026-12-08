@@ -131,3 +131,16 @@ groups:
         annotations:
           summary: "Dead-letter stream {{ $labels.stream }} holds {{ $value }} entries: poison messages need a human"
           runbook_anchor: "streamsdeadletters"
+
+      # The sweep reports itself (streamq.SweepMetrics, rendered by the janitor's host process; NOT the exporter): the
+      # timestamp stands still while sweeps fail (missing library, refused call, lost connection) or are not run at all,
+      # and absent() covers a janitor nobody scrapes. The 2h bound is a convention: the sweep is meant to run hourly
+      # or more often. Series names: ../../streams/observability/required-metrics-janitor.txt; job label `streams-janitor`.
+      - alert: StreamsSweepStale
+        expr: (time() - streams_janitor_sweep_last_success_timestamp_seconds{job="streams-janitor"} > 7200) or absent(streams_janitor_sweep_last_success_timestamp_seconds{job="streams-janitor"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The consumer sweep has not completed for over 2h, or its metrics are not scraped: dead consumer names pile up and the no-consumer alerts go blind ({{ $labels.instance }})"
+          runbook_anchor: "streamssweepstale"

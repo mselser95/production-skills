@@ -56,6 +56,11 @@ statements stay transactional. A later migration may `CREATE OR REPLACE` a guard
 judges the LAST definition of each guard, so a weaker redefinition turns it red. psql variables (`:name`, `:'name'`) are refused
 in migrations because psql would interpolate them.
 
+The runner takes ONE session advisory lock (`hashtext('app_meta.schema_migrations')`) per run, not one per step, and a writer never waits on it: writers take the per-key
+lock of the outbox, a different id. Measured on the pinned server, a six-migration stream (three transactional, two `CREATE INDEX CONCURRENTLY` over 100,000 outbox rows, one
+repeat run that found both indexes already built and compared them): one acquisition per run (counted in the server log), held for the run (0.35 s fresh, 0.17 s repeat), a concurrent
+writer committed 17 and 8 inserts with a worst latency of 25 ms and 4 ms and no error. Nothing here batches steps under one lock because nothing takes it more than once.
+
 ### Claim cost, measured
 
 The poll reads a partial index of heads, so a claim of 100 rows costs the same whatever the data (live cases `claim_is_bounded_*`,
@@ -141,6 +146,18 @@ What it costs: an application that uses advisory locks of its own in the same da
 not by intent). Advisory locks stay cooperative: any role you grant them to can stall a key. Detection is unchanged: the `OutboxKeyBusy` alert and the holder query in the RUNBOOK.
 An existing cluster at the previous release gets this by re-running step 2 of "Existing cluster" (`outbox-roles.sql`, idempotent), not by a migration: a migration runs as the migrator, which may not
 change `pg_catalog` ACLs.
+
+**Detecting a missing or reopened revoke.** Nothing in the migrations can notice that `outbox-roles.sql` was never applied (it is superuser work), that a later
+`GRANT ... TO PUBLIC` reopened a function, or that a role added since carries the grant through a membership. `psql -X -v ON_ERROR_STOP=1 -f outbox/bootstrap/outbox-acl-check.sql`
+(any role that can read the catalogs; `-v relay_role=... -v migrator_role=...` when they are not named `app_outbox_relay` / `app_migrator`) asks the server: it lists every
+`pg_catalog` function matching `^pg_(try_)?advisory_(xact_)?lock(_shared)?$` (all overloads, so a new one is covered without an edit), every non-superuser role that can INSERT, UPDATE,
+DELETE or TRUNCATE a table of the `outbox` schema, and tests `has_function_privilege(role, function, 'EXECUTE')`, which follows inheritance and PUBLIC. Allowed: what `outbox-roles.sql`
+grants, nothing more. A violation prints `role <name> can execute <function> (via PUBLIC | a direct grant | membership of <group>)` and the script exits 3; it also fails when it
+found fewer than 16 functions or no writer (it checked nothing). Run it after the migrations and after every change of roles or grants (a deploy step, or a periodic job).
+Live case `the_acl_check_passes_after_the_bootstrap_and_names_the_role_and_function_when_a_lock_is_open` proves it on the pinned server: it passes after the bootstrap, names
+every writer and every one of the 16 functions when they are PUBLIC's again (the state of a database that never ran the revoke), names one overload granted to PUBLIC later,
+a role that inherits the grant through a group (and passes again with `WITH INHERIT FALSE` or without the membership), and a new writer holding a function directly.
+Not covered: a role that could `SET ROLE` into a holder without inheriting its rights, superusers, and a role that can write the outbox only through a SECURITY DEFINER function of another schema.
 
 ### The headless probe
 
