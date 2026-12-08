@@ -339,8 +339,104 @@ def case_oom(admin):
     ok(c, bool(p.add(s, "after", {"n": 3})), "after maxmemory is restored XADD works again")
 
 
+def case_owner_lost(admin):
+    c = "ownerlost"
+    s, dlq = fresh(admin, "ownerlost")
+    p = q.Producer(conn("producer"))
+    e1 = p.add(s, "o1", {"n": 1})
+    e2 = p.add(s, "o2", {"n": 2})
+    calls = []
+
+    def slow_then_fast(name):
+        def h(eid, fields, effects):
+            calls.append((name, fields["idem"]))
+            if name == "c1" and fields["idem"] == "o1":
+                time.sleep(1.6)            # c1 is still on entry 1 when entry 2 has idled past min-idle
+            if name == "c2" and fields["idem"] == "o1":
+                time.sleep(1.5)            # c2 holds entry 1 while c1 finishes it
+            apply_effect(eid, fields, effects)
+        return h
+
+    eff1, eff2 = Effects(), Effects()
+    c1 = mkc(s, "g", "c1", dlq, eff1, slow_then_fast("c1"), min_idle_ms=1000, count=2)
+    c2 = mkc(s, "g", "c2", dlq, eff2, slow_then_fast("c2"), min_idle_ms=1000, count=2)
+    res = {}
+    t1 = threading.Thread(target=lambda: res.__setitem__("c1", c1.poll()))
+    t1.start()
+    time.sleep(1.2)                         # both entries are now idle >= min-idle, c1 is inside the handler of entry 1
+    t2 = threading.Thread(target=lambda: res.__setitem__("c2", c2.poll()))
+    t2.start()
+    time.sleep(0.8)                         # t ~ 2.0 s: c1 has finished entry 1 (1.6 s) and decided about its ack; c2 is inside entry 1
+    pend = {r[0]: r[1] for r in admin.cmd("XPENDING", s, "g", "-", "+", 10)}
+    ok(c, pend.get(e1) == "c2", "a late owner's XACK did not drop the new owner's pending record while the new owner is still on the entry (owner %s)" % pend.get(e1))
+    t1.join()
+    t2.join()
+    ok(c, [n for n, i in calls if i == "o2"] == ["c2"], "entry 2 ran once, on its new owner: the old owner skipped it ('lost') instead of running it concurrently (runs: %s)" % [n for n, i in calls if i == "o2"])
+    ok(c, dict(res.get("c1", [])).get(e2) == "lost" and dict(res.get("c1", [])).get(e1) == "lost-after-effect", "c1 reports lost / lost-after-effect: %s" % res.get("c1"))
+    ok(c, admin.cmd("XPENDING", s, "g")[0] == 0, "everything is acked in the end, by the owner")
+
+
+def case_claim_cursor(admin):
+    c = "claimcursor"
+    s, dlq = fresh(admin, "cursor")
+    p = q.Producer(conn("producer"))
+    eids = [p.add(s, "k%d" % i, {"n": i}) for i in range(151)]
+    c1 = mkc(s, "g", "c1", dlq, Effects(), apply_effect, count=200)
+    c1.read_new()                           # 151 delivered to c1
+    time.sleep(1.3)
+    admin.cmd("XCLAIM", s, "g", "c9", 0, *eids[:150])   # the first 150 are busy again (idle reset), entry 151 stays idle
+    eff = Effects()
+    c2 = mkc(s, "g", "c2", dlq, eff, apply_effect, min_idle_ms=1000, count=10)
+    got = c2.claim_idle()
+    ok(c, [i for i, _ in got] == [eids[150]], "the idle entry behind 150 busy pending ones is claimed (XAUTOCLAIM cursor followed): %s" % [i for i, _ in got])
+
+
+def case_crash_loop_cap(admin):
+    c = "crashloop"
+    s, dlq = fresh(admin, "crashloop")
+    q.Producer(conn("producer")).add(s, "loop", {"n": 1})
+    calls = []
+    cons = mkc(s, "g", "c1", dlq, Effects(), lambda e, f, ef: calls.append(e), max_deliveries=2, min_idle_ms=300)
+    cons.read_new()                         # delivery 1, the consumer "crashes"
+    cons.read_own_pending()                 # restart recovery: delivery 2
+    cons.read_own_pending()                 # another crash-restart: delivery 3
+    time.sleep(0.4)
+    got = cons.poll()                       # the claim is delivery 4 > cap 2
+    dl = admin.cmd("XRANGE", dlq, "-", "+")
+    ok(c, [r for _, r in got] == ["dead"] and calls == [], "a crash-looping entry past the cap is dead-lettered WITHOUT running the handler (results %s, handler calls %d)" % (got, len(calls)))
+    ok(c, len(dl) == 1 and "max-deliveries-exceeded" in q.pairs(dl[0][1]).get("reason", ""), "one dead letter with reason max-deliveries-exceeded")
+    ok(c, admin.cmd("XPENDING", s, "g")[0] == 0, "the original is acked")
+
+
+def case_dlq_append_fails(admin):
+    c = "dlqfail"
+    s, dlq = fresh(admin, "dlqfail")
+    p = q.Producer(conn("producer"))
+    bad = p.add(s, "bad", {"n": 1})
+
+    def boom(eid, fields, effects):
+        raise ValueError("poison")
+
+    # the dead-letter connection is the CONSUMER role, which has no XADD: the append is refused
+    cons = q.Consumer(conn("consumer"), conn("consumer"), s, "g", "c1", dlq, Effects(), boom, max_deliveries=1, min_idle_ms=300)
+    first = cons.poll()
+    ok(c, [r for _, r in first] == ["dead-failed"], "a failing dead-letter append is reported, not raised: %s" % first)
+    ok(c, pending_ids(admin, s, "g") == [bad] and admin.cmd("XLEN", dlq) == 0, "the original stays PENDING (never acked unarchived) and no dead letter exists")
+
+
+def case_no_group(admin):
+    c = "nogroup"
+    s = "q:nogroup-" + RUN
+    for i in range(5):
+        admin.cmd("XADD", s, "*", "idem", "x%d" % i, "n", i)   # a raw XADD (what a producer role CAN do) creates a stream with no group
+    j = q.Janitor(conn("janitor"))
+    ok(c, j.safe_bound(s) is None and j.trim(s) == 0 and admin.cmd("XLEN", s) == 5, "a stream with ZERO groups is never trimmed (nothing is known consumed)")
+    n1, n2 = q.consumer_name(), q.consumer_name()
+    ok(c, n1 != n2 and str(os.getpid()) in n1, "consumer names are unique per start (host-pid-random): %s / %s" % (n1, n2))
+
+
 CASES = [("happy", case_happy), ("crash", case_crash_redelivery), ("disjoint", case_two_consumers_disjoint), ("poison", case_poison),
-         ("trim", case_trim), ("acl", case_acl), ("dedup", case_dedup), ("deregister", case_deregister), ("ackorder", case_ack_after_effect), ("oom", case_oom)]
+         ("trim", case_trim), ("acl", case_acl), ("dedup", case_dedup), ("deregister", case_deregister), ("ackorder", case_ack_after_effect), ("oom", case_oom), ("ownerlost", case_owner_lost), ("claimcursor", case_claim_cursor), ("crashloop", case_crash_loop_cap), ("dlqfail", case_dlq_append_fails), ("nogroup", case_no_group)]
 
 
 def main():

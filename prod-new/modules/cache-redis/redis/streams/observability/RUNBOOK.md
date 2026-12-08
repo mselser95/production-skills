@@ -13,7 +13,11 @@ The instance or its login is down. `docker compose ps`, then the server log. Pro
 connection errors: they must retry with the SAME `idem` key (a retry after a lost reply may create a
 second entry; consumers absorb it). On restart the AOF is replayed: acknowledged writes
 survive a process crash; after a HOST crash up to ~1 s under `everysec` is gone (see README, Durability).
-If the volume is lost the queue is lost: producers must re-enqueue from their own record of truth.
+The server REFUSES to start with `Bad file format reading the append only file` when the AOF tail is truncated
+(`aof-load-truncated no`, a deliberate choice: the default would start and drop the tail silently). Do not delete
+the volume. Copy the volume first, run `valkey-check-aof --fix` on the COPY (it truncates to the last valid command and
+reports how many bytes go), inspect, then replace the file; the entries in the cut tail are lost, producers
+re-send with the same `idem`. If the volume is lost the queue is lost: producers must re-enqueue from their own record of truth.
 
 ## StreamsExporterAbsent
 No `redis_up` for the job `valkey-streams`: the exporter is down or the scrape job has another
@@ -34,17 +38,38 @@ janitor running? its bound is held back by a group with `pending > 0`, see Strea
 Raise `maxmemory` (and the container memory limit) only after finding why it grew.
 
 ## StreamsBacklogLag
-`redis_stream_group_lag` (entries added but not yet delivered to the group) stays above 1000:
-consumers are down or too slow. `XINFO CONSUMERS S G` for each consumer's `idle`; scale consumers
-or fix the handler. Entries are safe: the janitor never trims undelivered entries.
+`redis_stream_group_lag` (entries added, not yet delivered to the group) stayed above 100 for 15 minutes and is
+still growing: consumers are down or slower than the producers. `XINFO CONSUMERS S G` for each consumer's `idle`;
+scale consumers or fix the handler. Entries are safe: the janitor never trims undelivered entries. A large backlog
+that is shrinking does not fire this alert.
 
 ## StreamsPendingStuck
-The group's pending list never reached zero in 15 minutes: entries are delivered and not acked.
-`XPENDING S G - + 20` shows id, owner, idle ms and the delivery count. High delivery counts with
-failing handlers become dead letters at the cap (StreamsDeadLetters). Idle owner with low counts:
-the owner died; another consumer claims after min-idle (XAUTOCLAIM). If no consumer is running the
-claim loop, nothing moves: start one. The janitor cannot trim past the oldest pending entry, so a
-stuck entry also holds memory.
+The group has had pending entries for 30 minutes and delivered NOTHING in that time: nobody claims or acks them.
+The exporter exposes no oldest-pending age, and "pending > 0" alone is normal under load, so this alert needs pending to
+stay above zero AND `redis_stream_group_entries_read` to stay flat. `XPENDING S G - + 20` shows id, owner, idle ms and
+delivery count. If no consumer runs the claim loop (XAUTOCLAIM) nothing moves: start one. High delivery counts become
+dead letters at the cap. The janitor cannot trim past the oldest pending entry, so a stuck entry also holds memory.
+
+## StreamsGroupNoConsumers
+A group has undelivered or pending entries and zero consumers registered: every consumer was deregistered, or none ever
+started. Start consumers. Consumer names are unique per process start, so a restarted worker is a NEW name; dead names are
+removed by the janitor only after their pending is claimed (see StreamsConsumerStalled).
+
+## StreamsNoGroup
+A stream under `q:` has no consumer group: nobody consumes it and the janitor never trims it (no group means nothing is
+known to be consumed). A producer with `+xadd` can create such a stream with a raw XADD (NOMKSTREAM is a client property,
+not an ACL one). Create the group (`XGROUP CREATE S G $` as admin) or delete the stray stream.
+
+## StreamsStreamAbsent
+The stream named in the alert has no series: it was deleted, never created, or is not in the exporter's
+`--check-single-streams` list. Edit the selector and the list to your streams.
+
+## StreamsEntriesLost
+A stream holds fewer entries than its groups still owe (undelivered + pending): entries were DELETED. Causes: a producer
+(or any role with `+xadd`) ran `XADD ... MAXLEN`/`MINID`, a janitor trimmed blindly, or an operator ran XDEL. This is the
+detection for the producer-trim residual (README, Security): the ACL cannot prevent it. Find the writer in the slow log and
+ACL log, rotate the producer credential, and re-enqueue from the producers' own record of truth with the same `idem` keys;
+`XPENDING S G - + 50` lists pending ids whose payload is gone (`XRANGE` returns nothing for them).
 
 ## StreamsConsumerStalled
 A consumer holds pending entries and has not read for over 5 minutes: it is hung or dead. Its

@@ -6,6 +6,8 @@ consumer's job: the entry carries an idempotency key (field `idem`) and `Consume
 entry whose key the effect store already holds. Ordering holds per stream in id order for first
 delivery only; a redelivered entry arrives after later ones and possibly at another consumer.
 """
+import os
+import secrets
 import socket
 import ssl
 
@@ -66,6 +68,12 @@ def pairs(flat):
     return {flat[i]: flat[i + 1] for i in range(0, len(flat), 2)}
 
 
+def consumer_name(prefix="c"):
+    """A consumer name that is UNIQUE per process start: host-pid-random. A name reused by a new process would
+    inherit the old one's pending entries and make Janitor.deregister's check-then-delete lose fresh ones."""
+    return "%s-%s-%d-%s" % (prefix, socket.gethostname()[:20], os.getpid(), secrets.token_hex(3))
+
+
 def idn(i):  # stream id -> (ms, seq) for ordering
     a, b = i.split("-")
     return (int(a), int(b))
@@ -111,8 +119,16 @@ class Consumer:
         return self._entries(r[0][1]) if r else []
 
     def claim_idle(self):
-        r = self.c.cmd("XAUTOCLAIM", self.stream, self.group, self.name, self.min_idle_ms, "0-0", "COUNT", self.count)
-        return self._entries(r[1])
+        """Claim up to `count` entries idle >= min_idle_ms. XAUTOCLAIM scans only about count*10 pending
+        entries per call and returns a cursor: follow it, or busy entries at the head of the pending list
+        starve the idle ones behind them. r[2] (ids deleted from the stream) is dropped by the server itself."""
+        start = "0-0"
+        while True:
+            r = self.c.cmd("XAUTOCLAIM", self.stream, self.group, self.name, self.min_idle_ms, start, "COUNT", self.count)
+            got = self._entries(r[1])
+            if got or r[0] == "0-0":
+                return got
+            start = r[0]
 
     def read_new(self, block_ms=0):
         args = ["XREADGROUP", "GROUP", self.group, self.name, "COUNT", self.count]
@@ -121,9 +137,10 @@ class Consumer:
         r = self.c.cmd(*(args + ["STREAMS", self.stream, ">"]))
         return self._entries(r[0][1]) if r else []
 
-    def deliveries(self, eid):
+    def pending_info(self, eid):
+        """(owner, delivery count) of an entry in the group's pending list, (None, 0) if it is not pending."""
         r = self.c.cmd("XPENDING", self.stream, self.group, eid, eid, 1)
-        return r[0][3] if r else 0
+        return (r[0][1], r[0][3]) if r else (None, 0)
 
     # --- one delivery ------------------------------------------------------------------
     def dead_letter(self, eid, fields, reason, count):
@@ -134,14 +151,26 @@ class Consumer:
         self.dlq_conn.cmd(*args)
         self.c.cmd("XACK", self.stream, self.group, eid)
 
+    def _dead(self, eid, fields, reason, n):
+        try:
+            self.dead_letter(eid, fields, reason, n)
+        except (RespError, OSError):   # the append failed: the original stays pending (never acked unarchived)
+            return "dead-failed"
+        return "dead"
+
     def handle(self, eid, fields):
+        # A batch of `count` entries starts idling when DELIVERED and is handled one after another: entry k can be
+        # claimed by another consumer while this one is still on entry k-1. Never run, dead-letter or ack an
+        # entry this consumer no longer owns. The check and the act are two commands: a claim between them is
+        # still possible, so keep min_idle_ms > count x the longest handler time (or count=1) and make the effect idempotent.
+        owner, n = self.pending_info(eid)
+        if owner != self.name:
+            return "lost"
         if fields is None:  # deleted or trimmed while pending: nothing to process, drop the pending record
             self.c.cmd("XACK", self.stream, self.group, eid)
             return "gone"
-        n = self.deliveries(eid)
         if n > self.max_deliveries:
-            self.dead_letter(eid, fields, "max-deliveries-exceeded", n)
-            return "dead"
+            return self._dead(eid, fields, "max-deliveries-exceeded", n)
         idem = fields.get("idem")
         if idem is not None and idem in self.effects:
             self.c.cmd("XACK", self.stream, self.group, eid)
@@ -150,9 +179,11 @@ class Consumer:
             self.handler(eid, fields, self.effects)
         except Exception as exc:  # poison or crash-like failure: leave it pending
             if n >= self.max_deliveries:
-                self.dead_letter(eid, fields, "handler-failed: %s" % type(exc).__name__, n)
-                return "dead"
+                return self._dead(eid, fields, "handler-failed: %s" % type(exc).__name__, n)
             return "failed"
+        owner, _ = self.pending_info(eid)   # an XACK by a non-owner succeeds and would drop the NEW owner's pending record
+        if owner != self.name:
+            return "lost-after-effect"
         self.c.cmd("XACK", self.stream, self.group, eid)
         return "acked"
 
@@ -186,6 +217,8 @@ class Janitor:
     def safe_bound(self, stream):
         bound = None
         gs = self.groups(stream)          # first: last-delivered
+        if not gs:  # no group at all: nothing was delivered to anyone, nothing is known consumed
+            return None
         for g in gs:
             cand = [g["last-delivered-id"]]
             if int(g["pending"]) > 0:      # then: oldest pending

@@ -58,10 +58,15 @@ up && ok "stack healthy (valkey-streams + exporter)" || { bad "stack did not bec
 CLIENT="$S/redis/streams/client"
 
 if [ "$MODE" = --mutants ]; then
-  out="$(PY "$CLIENT")"; echo "$out" | grep '^FAIL' | head -n 5
-  echo "$out" | tail -n 1 | grep -qE 'FAIL 0$' && ok "control: the unmutated client passes every case ($(echo "$out" | tail -n 1))" || { bad "control suite is not green: no mutant result means anything"; exit 1; }
+  MF="${2:-.}"   # optional name filter (ERE) so the mutants can run in two halves under the 110 s cap; the control runs the selected cases
+  sel_cases="$(python3 -I -B "$CLIENT/mutants.py" list | while read -r mn mc; do echo "$mn" | grep -qE "$MF" && echo "$mc"; done | sort -u | tr '\n' ',' | sed 's/,$//')"
+  echo acl | grep -qE "$MF" && sel_cases="${sel_cases:+$sel_cases,}acl"
+  [ -n "$sel_cases" ] || { echo "FAIL  mutant filter '$MF' matched nothing"; exit 1; }
+  out="$(PY "$CLIENT" --only "$sel_cases")"; echo "$out" | grep '^FAIL' | head -n 5
+  echo "$out" | tail -n 1 | grep -qE 'FAIL 0$' && ok "control: the unmutated client passes the selected cases ($sel_cases): $(echo "$out" | tail -n 1)" || { bad "control suite is not green: no mutant result means anything"; exit 1; }
   nm=0
   while read -r name cs; do
+    echo "$name" | grep -qE "$MF" || continue
     nm=$((nm+1)); d="$S/mut/$name"; mkdir -p "$d"; cp "$CLIENT/live_cases.py" "$d/"
     if ! am="$(python3 -I -B "$CLIENT/mutants.py" apply "$name" "$CLIENT" "$d" 2>&1)"; then bad "mutant $name was NOT applied: $am"; continue; fi
     cmp -s "$CLIENT/streamq.py" "$d/streamq.py" && { bad "mutant $name: file identical to the original"; continue; }
@@ -70,12 +75,14 @@ if [ "$MODE" = --mutants ]; then
     else bad "mutant $name survived case $cs: $(printf '%s' "$o" | tail -n 1)"; fi
   done < <(python3 -I -B "$CLIENT/mutants.py" list)
   # ACL mutant, at runtime: grant the producer XDEL, the denial case must go RED; ACL LOAD restores the file
+  if echo acl | grep -qE "$MF"; then
   vc admin ACL SETUSER producer +xdel >/dev/null
   vc admin ACL GETUSER producer | grep -q xdel && ok "ACL mutant applied (producer +xdel shows in ACL GETUSER)" || bad "ACL mutant NOT applied"
   o="$(PY "$CLIENT" --only acl)"; nm=$((nm+1))
   printf '%s' "$o" | grep -q '^FAIL acl: producer denied: XDEL' && ok "ACL mutant (producer +xdel) -> RED: $(printf '%s' "$o" | grep -m1 '^FAIL acl' | cut -c1-100)" || bad "ACL mutant survived: $(printf '%s' "$o" | tail -n 1)"
   vc admin ACL LOAD >/dev/null
   o="$(PY "$CLIENT" --only acl)"; printf '%s' "$o" | tail -n 1 | grep -q 'FAIL 0$' && ok "after ACL LOAD the acl case is green again (control)" || bad "acl case still red after ACL LOAD"
+  fi
   echo "cache-streams-live: mutants $nm PASS $pass FAIL $fail"
   [ "$fail" = 0 ]; exit $?
 fi
@@ -120,7 +127,7 @@ docker exec "$CT" valkey-cli -h localhost -p 6379 PING 2>&1 | grep -q PONG && ba
 out="$(PY "$CLIENT")"; echo "$out" | grep '^FAIL' | head -n 10
 rl="$(echo "$out" | tail -n 1)"
 echo "$rl" | grep -qE '^live-cases: PASS [0-9]+ FAIL 0$' && ok "adversarial cases: $rl" || bad "adversarial cases: $rl"
-for c in happy crash disjoint poison trim acl dedup deregister ackorder oom; do echo "$out" | grep -q "^PASS $c:" || bad "case $c produced no PASS line (a silent skip)"; done
+for c in happy crash disjoint poison trim acl dedup deregister ackorder oom ownerlost claimcursor crashloop dlqfail nogroup; do echo "$out" | grep -q "^PASS $c:" || bad "case $c produced no PASS line (a silent skip)"; done
 
 # 4. exporter scrape
 PY "$CLIENT" scrape-seed | tail -n 1 | grep -q seeded && ok "scrape fixtures seeded" || bad "scrape fixtures"

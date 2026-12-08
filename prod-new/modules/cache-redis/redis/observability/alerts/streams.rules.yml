@@ -43,22 +43,58 @@ groups:
           runbook_anchor: "streamsmemorynearmax"
 
       - alert: StreamsBacklogLag
-        expr: redis_stream_group_lag{stream=~"q:.*"} > 1000
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has {{ $value }} undelivered entries"
-          runbook_anchor: "streamsbackloglag"
-
-      - alert: StreamsPendingStuck
-        expr: min_over_time(redis_stream_group_messages_pending{stream=~"q:.*"}[15m]) > 0
+        expr: min_over_time(redis_stream_group_lag{stream=~"q:.*"}[15m]) > 100 and delta(redis_stream_group_lag{stream=~"q:.*"}[15m]) > 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "Group {{ $labels.group }} of {{ $labels.stream }} never drained its pending list in 15m: entries are delivered and not acked"
+          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has been above 100 undelivered entries for 15m and is still growing"
+          runbook_anchor: "streamsbackloglag"
+
+      - alert: StreamsPendingStuck
+        expr: (min_over_time(redis_stream_group_messages_pending{stream=~"q:.*"}[30m]) > 0) and on(stream, group, instance) (increase(redis_stream_group_entries_read{stream=~"q:.*"}[30m]) == 0)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has had pending entries for 30m and delivered nothing: nobody claims or acks them"
           runbook_anchor: "streamspendingstuck"
+
+      - alert: StreamsGroupNoConsumers
+        expr: redis_stream_group_consumers{stream=~"q:.*"} == 0 and on(stream, group, instance) ((redis_stream_group_lag > 0) or (redis_stream_group_messages_pending > 0))
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has work and no consumer"
+          runbook_anchor: "streamsgroupnoconsumers"
+
+      - alert: StreamsNoGroup
+        expr: redis_stream_groups{stream=~"q:.*"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stream {{ $labels.stream }} has no consumer group: nothing consumes it and the janitor never trims it"
+          runbook_anchor: "streamsnogroup"
+
+      - alert: StreamsStreamAbsent
+        expr: absent(redis_stream_length{stream="q:jobs"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No series for stream q:jobs (edit this selector to your streams): deleted, never created, or not in --check-single-streams"
+          runbook_anchor: "streamsstreamabsent"
+
+      - alert: StreamsEntriesLost
+        expr: redis_stream_length{stream=~"q:.*"} < on(stream, instance) max by (stream, instance) (redis_stream_group_lag{stream=~"q:.*"} + on(stream, group, instance) redis_stream_group_messages_pending{stream=~"q:.*"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stream {{ $labels.stream }} holds fewer entries than its groups still owe (undelivered + pending): entries were deleted, see the producer MAXLEN residual"
+          runbook_anchor: "streamsentrieslost"
 
       - alert: StreamsConsumerStalled
         expr: redis_stream_group_consumer_messages_pending{stream=~"q:.*"} > 0 and redis_stream_group_consumer_idle_seconds{stream=~"q:.*"} > 300

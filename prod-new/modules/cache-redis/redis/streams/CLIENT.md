@@ -36,19 +36,35 @@ Each consumer has a stable name per process (`host-pid`) and loops:
 1. At start-up only: `XREADGROUP GROUP <g> <name> STREAMS q:<name> 0` (its own pending from a previous
    incarnation). It counts as a delivery. Not part of the loop: re-reading `0` each round would retry a
    failing entry with no delay.
-2. `XAUTOCLAIM q:<name> <g> <name> <min-idle-ms> 0-0 COUNT n`: entries idle at least `min-idle`, whoever
-   owns them (crashed consumers, and this consumer's own failed ones: min-idle IS the retry delay). Choose
-   min-idle above the longest legitimate handler time, or a slow consumer's entry is stolen and run twice.
+2. `XAUTOCLAIM q:<name> <g> <name> <min-idle-ms> <cursor> COUNT n`: entries idle at least `min-idle`, whoever
+   owns them (crashed consumers, and this consumer's own failed ones: min-idle IS the retry delay). It scans only about
+   `n x 10` pending entries per call and returns a cursor: FOLLOW it until it returns `0-0`, or busy entries at the head of the pending
+   list starve the idle ones behind them. **Sizing:** a batch of `COUNT` entries starts idling when it is DELIVERED and is handled one
+   after another, so entry k can be claimed by another consumer while this one is still on entry k-1. Keep
+   `min-idle > COUNT x the longest handler time`, or use `COUNT 1`. The client re-checks OWNERSHIP (`XPENDING` of that id: the owner must be
+   this consumer) before the handler and again before XACK, and reports `lost` (no effect, no ack) or `lost-after-effect` (no ack: an XACK by a
+   non-owner succeeds on this server and would drop the NEW owner's pending record). The check and the act are two commands: a claim in
+   between still runs the handler twice, so the effect must be idempotent regardless.
 3. `XREADGROUP GROUP <g> <name> COUNT n [BLOCK ms] STREAMS q:<name> >` for new entries.
-4. For each entry: `XPENDING q:<name> <g> <id> <id> 1` gives the delivery count. Above the cap (default
+4. For each entry: `XPENDING q:<name> <g> <id> <id> 1` gives the owner and the delivery count. Not the owner: skip. Above the cap (default
    3): dead-letter. Else if `idem` is already in the effect store: XACK and skip. Else run the handler; on
    success XACK AFTER the effect (never before: a crash between would lose the work); on failure leave it
    pending, and at the cap dead-letter right away.
 5. Dead-letter, on a SECOND connection as the `deadletter` user (the consumer role has no XADD): `XADD dlq:<name> * orig_id <id> orig_stream <s> group <g> reason <text> deliveries <n>
    orig.<field> <value> ...` then XACK the original. A poison entry therefore never blocks the group: the
    entries behind it are read in the same round.
-6. Stopping: finish or leave pending; a pending entry is claimed by the others after min-idle. Do not
+6. Never `NOACK` on XREADGROUP (it drops at-least-once: the entry is never pending, so never redelivered). The client does not send it.
+7. Consumer name: UNIQUE per process start (`consumer_name()`: host-pid-random). A reused name inherits the old pending list and
+   makes the janitor's check-then-delete lose fresh entries.
+8. Stopping: finish or leave pending; a pending entry is claimed by the others after min-idle. Do not
    call `XGROUP DELCONSUMER` (the consumer role cannot).
+
+## Dedup: where the record lives
+
+The `idem` record lives in the CONSUMER'S OWN store (its database), never in the queue, and it must be written in the SAME transaction as
+the effect (`INSERT ... ON CONFLICT DO NOTHING` plus the business write, or a unique key on the effect). The client's
+check-then-act (`if idem in effects`) is only a fast path: it gives NO protection when two consumers run one entry at once (the
+blocker above, a claim between check and act, a producer retry delivered to two consumers): only the effect store's uniqueness does.
 
 ## Janitor (role `janitor`: trim and deregister, nothing else)
 
@@ -58,9 +74,11 @@ Each consumer has a stable name per process (`host-pid`) and loops:
   only be too low, never too high. Never `MAXLEN`: it deletes by count and takes unacknowledged entries.
   A group that has read nothing holds the whole stream. Exact trim (`=`, the default) is used;
   `~` is cheaper and only ever trims less.
+- A zero-group stream is never trimmed (no group: nothing is known consumed); alert StreamsNoGroup reports it.
 - A consumer name that is gone: first make sure it holds no pending entries (XINFO CONSUMERS); a live
   consumer claims them with XAUTOCLAIM; only then `XGROUP DELCONSUMER`, which DISCARDS the consumer's
-  pending records (they are never redelivered).
+  pending records (they are never redelivered). The check and the delete are two commands: with unique consumer names per start
+  (step 7) nothing can add to a dead name in between; a name reused by a live process can lose entries (residual).
 - ACL cannot tell MAXLEN from MINID: a janitor credential could still trim blindly. That is residual risk
   of the janitor role, bounded by it having no XADD, XDEL or read of entries.
 

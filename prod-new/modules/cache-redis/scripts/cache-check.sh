@@ -303,6 +303,7 @@ zm="$(zc maxmemory)"; { [[ "$zm" =~ ^[0-9]+$ ]] && [ "$zm" -gt 0 ]; } || fail ST
 [ "$(zc maxmemory-policy)" = noeviction ] || fail STREAMS-POLICY "a queue must never evict: maxmemory-policy must be noeviction, got '$(zc maxmemory-policy)'"
 [ "$(zc appendonly)" = yes ] || fail STREAMS-PERSIST 'a queue must persist: appendonly must be yes'
 case "$(zc appendfsync)" in everysec|always) ;; *) fail STREAMS-PERSIST "appendfsync must be everysec or always, got '$(zc appendfsync)' (no = the OS decides, up to 30 s of loss)";; esac
+[ "$(zc aof-load-truncated)" = no ] || fail STREAMS-PERSIST 'aof-load-truncated must be pinned to no: yes starts and drops a truncated tail silently'
 [ "$(zc no-appendfsync-on-rewrite)" = no ] || fail STREAMS-PERSIST 'no-appendfsync-on-rewrite must be no (yes widens the loss window to tens of seconds during every rewrite)'
 zns=$'\n'; while IFS= read -r l; do zns="$zns${l%"${l##*[![:space:]]}"}"$'\n'; done <<< "$zn"
 while IFS= read -r line; do
@@ -397,13 +398,15 @@ for a in $(grep -E '^[[:space:]]+- alert:' "$ZR" | sed 's/.*alert: *//'); do
   grep -qE "alertname: $a\$" "$U/observability/alerts/streams.rules.test.yml" || fail STREAMS-OBS "alert $a has no case in streams.rules.test.yml"
   grep -q "runbook_anchor: \"$(printf '%s' "$a" | tr A-Z a-z)\"" "$ZR" || fail STREAMS-OBS "alert $a lacks runbook_anchor"
 done
-for a in StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsConsumerStalled StreamsDeadLetters; do
+for a in StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsGroupNoConsumers StreamsNoGroup StreamsStreamAbsent StreamsEntriesLost StreamsConsumerStalled StreamsDeadLetters; do
   grep -qE "alert: $a\$" "$ZR" || fail STREAMS-OBS "required alert $a is missing"
 done
 # reference client: the trim policy and the producer contract are properties of the code
 ZC="$Z/client/streamq.py"; zcode="$(grep -vE '^[[:space:]]*#' "$ZC")"
 printf '%s\n' "$zcode" | grep -qE '"XTRIM", stream, "MINID"' || fail STREAMS-CLIENT 'the janitor must trim with XTRIM ... MINID <safe bound>'
 printf '%s\n' "$zcode" | grep -qE '"(MAXLEN|XDEL)"' && fail STREAMS-CLIENT 'streamq.py uses MAXLEN or XDEL: a blind trim drops unacknowledged entries, a queue never deletes'
+printf '%s\n' "$zcode" | grep -qi 'NOACK' && fail STREAMS-CLIENT 'streamq.py sends NOACK: XREADGROUP NOACK silently drops at-least-once'
+printf '%s\n' "$zcode" | grep -qE 'pending_info\(eid\)' && printf '%s\n' "$zcode" | grep -qE 'owner != self\.name' || fail STREAMS-CLIENT 'the consumer must re-check ownership (XPENDING owner == self) before running and before XACK'
 printf '%s\n' "$zcode" | grep -qE '"NOMKSTREAM"' || fail STREAMS-CLIENT 'the producer must XADD with NOMKSTREAM'
 # docs
 ZD="$Z/README.md"; ZCL="$Z/CLIENT.md"
@@ -411,6 +414,7 @@ for w in 'at-least-once' 'exactly-once' 'appendfsync' 'kill -9' 'WAIT' 'asynchro
 grep -qE '^## Security' "$ZD" || fail STREAMS-DOC 'streams README must carry a `## Security` section naming the producer MAXLEN residual'
 grep -q 'streams.rules.test.yml' "$U/Makefile" || fail STREAMS-MAKE 'redis/Makefile verify must run promtool on the streams rules'
 grep -qE '^## Not done' "$ZD" || fail STREAMS-DOC 'streams README must carry an honest `## Not done / Not proven` section'
+for w in 'same transaction' 'NOACK' 'COUNT x the longest handler time' 'consumer_name' 'ownership' 'cursor'; do grep -qi -- "$w" "$ZCL" || fail STREAMS-DOC "streams CLIENT.md lacks $w"; done
 for w in XADD NOMKSTREAM XREADGROUP XACK XAUTOCLAIM XPENDING 'XTRIM' MINID 'DELCONSUMER' 'dead-letter' idem 'at-least-once'; do grep -qi -- "$w" "$ZCL" || fail STREAMS-DOC "streams CLIENT.md lacks $w"; done
 fi
 fi

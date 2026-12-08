@@ -9,7 +9,7 @@
 # 1. `default` is OFF.
 # 2. producer: XADD only on q:*. It cannot read, ack, XTRIM or XDEL, BUT XADD ... MAXLEN 0 trims:
 #    a leaked producer credential can delete the whole queue. Residual, unavoidable with ACLs alone:
-#    treat the producer as a writer of the whole stream (README, Security). (A producer cannot create a stream: XADD uses NOMKSTREAM.)
+#    treat the producer as a writer of the whole stream (README, Security). NOMKSTREAM is a property of the shipped CLIENT, not of the ACL: a raw XADD from this role CREATES a stream with no group, which the janitor never trims (no group: nothing is known consumed) and the StreamsNoGroup alert reports.
 # 3. consumer: read its group, ack, claim idle entries, inspect its own pending. NO XADD at all:
 #    XADD carries MAXLEN/MINID, so any role holding it can delete every unacknowledged entry
 #    (`XADD q:x MAXLEN 0 * a b`), and the ACL cannot split the append from the trim. (A function gate

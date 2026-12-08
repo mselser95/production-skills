@@ -393,6 +393,11 @@ s_nomk()       { sub redis/streams/client/streamq.py 's/"XADD", stream, "NOMKSTR
 s_rdnotdone()  { sub redis/streams/README.md 's/^## Not done/## Later/'; }
 s_rdfsync()    { sub redis/streams/README.md 's/appendfsync/fsyncpolicy/g'; }
 s_clientdoc()  { sub redis/streams/CLIENT.md 's/XAUTOCLAIM/XCLAIMALL/g'; }
+s_trunc()      { sub $S_CONF 's/^aof-load-truncated no/aof-load-truncated yes/'; }
+s_noack()      { sub redis/streams/client/streamq.py 's/^class Janitor:/NOACK_X = "NOACK"\n\nclass Janitor:/'; }
+s_noowner()    { sub redis/streams/client/streamq.py 's/owner != self\.name/owner == self.name/g'; }
+s_dedupdoc()   { sub redis/streams/CLIENT.md 's/SAME transaction/same step/g'; }
+s_nogroupgone() { sub redis/observability/alerts/streams.rules.yml 's/- alert: StreamsNoGroup/- alert: StreamsNoGroupRenamed/'; }
 s_secdoc()    { sub redis/streams/README.md 's/^## Security/## Notes/'; }
 s_makeprom()   { sub redis/Makefile 's/streams\.rules\.test\.yml/other.test.yml/'; }
 s_nofile()     { rm -f "$D/redis/streams/CLIENT.md"; touch_ redis/streams/CLIENT.md; }
@@ -460,6 +465,11 @@ mut "streams: producer without NOMKSTREAM"    STREAMS-CLIENT     s_nomk
 mut "streams: README loses Not done"          STREAMS-DOC        s_rdnotdone
 mut "streams: README loses the fsync policy"  STREAMS-DOC        s_rdfsync
 mut "streams: CLIENT.md loses XAUTOCLAIM"     STREAMS-DOC        s_clientdoc
+mut "streams: aof-load-truncated yes"           STREAMS-PERSIST    s_trunc
+mut "streams: client sends NOACK"             STREAMS-CLIENT     s_noack
+mut "streams: client drops the ownership check" STREAMS-CLIENT   s_noowner
+mut "streams: CLIENT.md loses the dedup transaction rule" STREAMS-DOC s_dedupdoc
+mut "streams: required alert StreamsNoGroup renamed away" STREAMS-OBS   s_nogroupgone
 mut "streams: README loses the Security section"  STREAMS-DOC        s_secdoc
 mut "streams: Makefile verify drops the streams promtool" STREAMS-MAKE s_makeprom
 mut "streams: CLIENT.md missing"              STREAMS-FILE       s_nofile

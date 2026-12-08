@@ -13,4 +13,5 @@ maxmemory-policy noeviction
 appendonly yes
 appendfsync everysec
 no-appendfsync-on-rewrite no
+aof-load-truncated no
 save 

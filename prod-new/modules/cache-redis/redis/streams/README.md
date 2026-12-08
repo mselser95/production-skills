@@ -48,6 +48,13 @@ as such** (a leaked producer secret loses work, it does not read it). The consum
 has `XADD` on `dlq:*` only and can wipe the dead letters. The janitor trims but cannot append. Proven live
 (`acl` case, including the producer MAXLEN 0 residual shown as PASS of the destruction).
 
+Inherent to consumer groups, and not something this module can close: (a) `+xreadgroup` allows `NOACK`, which silently
+drops at-least-once (the shipped client never sends it; a static rule forbids it in the client source); (b) a consumer can `XACK` ids it never
+processed, removing them from every pending list; (c) a consumer can steal any idle entry (`XAUTOCLAIM` with min-idle 0) and run it.
+A consumer credential is a trusted worker of its whole stream. Also: a producer's raw `XADD` creates a stream with no group, which
+the janitor never trims (zero groups: nothing known consumed) and the StreamsNoGroup alert reports; `NOMKSTREAM` is a client property,
+not an ACL one.
+
 ## Durability (what a crash loses)
 
 | Setting | Process crash (`kill -9`) | Host crash or power loss | Cost |
@@ -76,8 +83,7 @@ list in the compose file to your streams (a fixed list: the exporter never SCANs
 `scripts/cache-streams-live.sh` (about 85 s), `--durability` (about 60 s), `--mutants` (about 80 s):
 redelivery after min-idle, exactly one dead letter after the cap, no double holding, trim safety plus the
 blind-MAXLEN control, role denials with controls, dedup, deregistration with the DELCONSUMER control, OOM
-backpressure, `kill -9` under everysec / always / AOF off, scrape contract, promtool; ten mutants (nine in
-the client, one ACL) each RED with its case, applied exactly once outside comments, and the unmutated control green.
+backpressure, `kill -9` under everysec / always / AOF off, scrape contract, promtool; sixteen mutants (fifteen behaviour mutants of the client in `client/mutants.py`, each applied exactly once outside comments; the sixteenth, the ACL one, is applied at run time by the lane with `ACL SETUSER producer +xdel` and is not in `mutants.py`), each RED with its case, and the unmutated control green (`--mutants [name-regex]`, two halves of about 40 s).
 The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK_ONLY=streams`).
 
 ## Not done / Not proven
@@ -85,6 +91,8 @@ The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK
 - Host crash / power loss is not simulated: the `everysec` loss window (about 1 s) and the `always` zero are stated
   from the documented behaviour, not proven here. `kill -9` of the process is proven.
 - Replication, `WAIT` and failover are documented, not run. No replica is shipped; Sentinel/cluster are out of scope.
+- Ownership re-check and XACK are two commands: a claim between them still runs a handler twice (CLIENT.md; the effect store's uniqueness is the protection).
+- The exporter exposes no oldest-pending age; StreamsPendingStuck uses pending-flat plus deliveries-flat. A sharp-drop alert was replaced by the invariant StreamsEntriesLost (length < undelivered + pending), which detects deletion of work, not of already-consumed entries.
 - No exactly-once. A dead letter can be written twice after a crash between its XADD and the XACK of the original.
 - The janitor's MINID rule is proven for sequential runs and for the read order; a concurrent-janitor-vs-delivery
   race is argued (CLIENT.md), not stress-tested.
