@@ -41,7 +41,7 @@ no web app, and nothing in the monorepo root, the architect cards or the demo ch
 | Device e2e | **Maestro** flows, opt in, never run by a gate | see "End to end on a device" |
 | Updates | Expo's over-the-air updates are OFF: `expo-updates` is not a dependency, `app.json` has `updates.enabled: false` | see "Over-the-air updates" |
 | Budget | `scripts/bundle-check.ts` after `expo export` on both platforms, at the end of the unit's `test` | measured: the Hermes bundle is 981,943 bytes gzip (android) and 978,395 (ios), 2.25 MB raw; the budget is 1,080,000 (10% headroom); the metadata file 144 bytes, budget 300. A file class with no budget is red |
-| Dependency audit | `pnpm audit --prod --audit-level=high` as the `audit` script (no CI job runs it: the root workflow has an audit step for Python only), plus the deny list in the module check (no navigation, state, HTTP, date, utility, styling, storage, WebView or updates library) | `audit` needs the registry |
+| Dependency audit | `pnpm audit --prod --audit-level=high` as the `audit` script (the root workflow's `audit` job runs it once for the whole workspace, fatal; see the root README, "Dependency audit"), plus the deny list in the module check (no navigation, state, HTTP, date, utility, styling, storage, WebView or updates library) | `audit` needs the registry |
 | Workflow | none of its own | the root's `monorepo-ci.yml` (read-only permissions, actions pinned by SHA, no schedule) discovers the unit |
 
 Sources: the Expo documentation pages linked above and [Expo environment variables](https://docs.expo.dev/guides/environment-variables/) (only `EXPO_PUBLIC_` names are inlined, only as static
@@ -68,6 +68,7 @@ eslint-plugin-react-hooks 7.1.1
 expo 58.1.0
 expo-build-properties 58.0.12
 expo-secure-store 58.0.3
+expo-system-ui 58.0.7
 jest 30.5.2
 jest-expo 58.0.16
 react 19.3.0
@@ -158,7 +159,7 @@ local address, a release build may not), then `maestro test apps/mobile/e2e/maes
 
 Things the gates cannot see and a person with a phone must look at once (none was run):
 
-- **Dark mode on Android needs `expo-system-ui`, which this template does NOT install.** `app.json` sets `userInterfaceStyle: "automatic"`, and the Expo documentation says the property is ignored on Android without that package ([color themes](https://docs.expo.dev/develop/user-interface/color-themes/): in a development build "you must install `expo-system-ui`"; [SystemUI](https://docs.expo.dev/versions/latest/sdk/system-ui/): the config plugin applies the setting, and it cannot change at run time). Adding it is a catalog entry in the root `pnpm-workspace.yaml` (the install policy is strict: one version, in the catalog), the dependency, the README pins and the catalog lists of the assembly selftest, all outside this module; SDK 58 pins `~58.0.7`. Until then every screen paints the theme's page background itself (`ui/Screen`), so the screens follow the system appearance through the JavaScript side (`useColorScheme`); what can still look wrong is the native root view behind them (a flash on start, the area behind the keyboard).
+- **Dark mode on Android: `expo-system-ui` 58.0.7 IS installed** (the SDK 58 pin, a catalog entry like every dependency). `app.json` sets `userInterfaceStyle: "automatic"`, and the Expo documentation says the property is ignored on Android without that package ([color themes](https://docs.expo.dev/develop/user-interface/color-themes/): in a development build "you must install `expo-system-ui`"; [SystemUI](https://docs.expo.dev/versions/latest/sdk/system-ui/): the config plugin applies the setting, and it cannot change at run time). What is proven here is the dependency, its pin and the SDK compatibility test; NOT that Android follows the system appearance: that needs a development build on a device or an emulator. Every screen still paints the theme's page background itself (`ui/Screen`), so the screens follow the system appearance through the JavaScript side (`useColorScheme`); what can still look wrong is the native root view behind them (a flash on start, the area behind the keyboard).
 - Large text: set the system font size to the maximum and open each screen: the content scrolls and nothing is clipped; no `allowFontScaling={false}` or `maxFontSizeMultiplier` exists in the source (guard rule `font-scaling`, ESLint).
 - A notched phone: the title is below the status bar on every screen (`Screen` is a safe-area view).
 - Both appearances, on both platforms, for the start-up error and the crash screen too (no AppBoundary crash can be provoked from the UI; the tests render it).
@@ -184,7 +185,7 @@ Things the gates cannot see and a person with a phone must look at once (none wa
 - `expo install --check` and `expo-doctor` do not validate offline (the first says so); `sdk-compat.test.ts` is the offline stand-in for the version ranges, not for the doctor's other checks (native config, duplicate native modules, app config schema).
 - The bundle scan's limits: the scan reads the bytes of the export for secret-looking strings (private key blocks, cloud and token prefixes, JWTs, bearer strings, credentials in URLs). It has two limits, stated plainly: a secret split across strings, or built at run time (`['AK', 'IA'].join('')`), is out of reach, and the patterns are used without word anchors (Hermes packs its strings back to back, so an anchored pattern missed a planted key), which means the Bearer and credential-in-URL patterns can match across two neighbouring strings of the packed table once a team adds sign-in. That fails closed: the cost is noise, not a hole.
 - The guard is text recognition, not analysis. Residual: a template literal's `${}` parts are not scanned; a value built from pieces can still name a forbidden API; a style value computed from a variable that holds a number is not seen.
-- `pnpm audit` is not wired into any CI job, and the 7-day release age is the only protection against a fresh malicious release beyond the lockfile.
+- `pnpm audit --prod` runs in the root workflow's `audit` job (production dependencies only; dev dependencies are not audited), and the 7-day release age is the only protection against a fresh malicious release beyond the lockfile.
 - The root's CI job for the unit: measured in containers only, as for web-react (this is not a claim about the platform).
 - A single flaky observation: a bind-mounted directory read right after it was deleted and recreated served a stale listing twice in the author's container loop; a pause after the sync removed it. It is the harness, not the app, and is not proven beyond that.
 - `make lock` is not shipped: the lockfile is the repository's, generated after assembly, as for every module.

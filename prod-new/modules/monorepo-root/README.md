@@ -116,7 +116,8 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   of that name written first does not mislead it).
 - `repo.yaml` (`repo-yaml`, `unit-path`), `unit-unlisted` (a directory under `apps/`, `packages/`,
   `services/`, or `db/`, that is not in `repo.yaml`), `unit-target` (a unit lacks a mandatory target, or its
-  Makefile answers for any target name).
+  Makefile answers for any target name), `unit-language` (a `swift` app without `Package.swift`, a `dart` app without `pubspec.yaml`, or either with a
+  `package.json` at its root: the declared language decides that no pnpm rule applies, so it is checked against the files).
 
 ## Mandatory and optional unit targets
 
@@ -281,6 +282,12 @@ with `paths:` filters relative to the repository root, and a nightly schedule) a
 does not call it and nothing else does. At a monorepo root those triggers can fire (a change to the root `Makefile` or to the file
 itself matches), but its guard step finds no Python unit there (no `ci/uv-requirements.txt`) and skips every later step. So a Python
 unit's `check-fast` and `verify` run once, from the matrix leg; the nightly audit runs nowhere in a monorepo.
+
+Dependency audit. The root workflow's `audit` job runs `pnpm audit --prod --audit-level=high --json` ONCE for the whole workspace (one lockfile covers every
+TypeScript unit), on push and on pull request, and a high or critical advisory fails it; `required` needs it. The JSON must carry `metadata.vulnerabilities`: an unreachable
+registry or an error response has no verdict and fails the job with a message, it never reads as clean. NOT audited: development dependencies (`--prod`), advisories below `high`,
+and the `swift` and `dart` units (a Swift package or a pub package is outside pnpm, and no advisory scan for either is wired in this workflow; the mobile-swift
+module has zero third-party packages, which is its protection). A repository with no `pnpm-lock.yaml` skips the step. It reads the lockfile and installs nothing.
 
 The `ts` leg installs with `pnpm install --frozen-lockfile --ignore-scripts`. Which setting governs: `strictDepBuilds` and
 `onlyBuiltDependencies: []` in `pnpm-workspace.yaml` govern the DEPENDENCIES' install scripts only; a workspace package's own

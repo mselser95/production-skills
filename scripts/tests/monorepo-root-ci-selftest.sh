@@ -371,7 +371,7 @@ if set(req.get("needs") or []) != others:
 renv = {}
 rrun = ""
 RSTEPS = [("every job succeeded", {"DISCOVER_RESULT": "${{ needs.discover.result }}", "ROOT_RESULT": "${{ needs.root.result }}",
-                                   "UNITS_RESULT": "${{ needs.units.result }}", "E2E_RESULT": "${{ needs.e2e.result }}",
+                                   "AUDIT_RESULT": "${{ needs.audit.result }}", "UNITS_RESULT": "${{ needs.units.result }}", "E2E_RESULT": "${{ needs.e2e.result }}",
                                    "HAS_E2E": "${{ needs.discover.outputs.has_e2e }}"}),
           ("e2e legs that succeeded equal the legs discovery emitted",
            {"HAS_E2E": "${{ needs.discover.outputs.has_e2e }}", "E2E_LEGS": "${{ needs.discover.outputs.e2e_legs }}",
@@ -498,7 +498,7 @@ for ev in ("pull_request", "push"):
 # every job that has a checkout today (listed explicitly: a NEW job is not constrained by this rule): step 0 IS the checkout (exact
 # case, SHA-pinned, no run), its `with` is EXACTLY persist-credentials: false (`units` also fetches full history: its run step
 # resolves a base commit), and no other step of the job uses anything that looks like a checkout (second, case variant, sub-path)
-for j in ("discover", "root", "units", "e2e"):
+for j in ("discover", "root", "audit", "units", "e2e"):
     jsteps = (d["jobs"].get(j) or {}).get("steps") or []
     if not jsteps:
         bad.append("job %s: no steps (its first step must be the checkout)" % j)
@@ -577,7 +577,7 @@ E
 agg() { local m="$1"
   step_run "$m" required "every job" >"$tmp/agg.sh" || return 99
   local dec; dec="$(step_env "$m" required "every job")" || return 99
-  scoped "$dec" DISCOVER_RESULT="$2" ROOT_RESULT="$3" UNITS_RESULT="$4" E2E_RESULT="$5" HAS_E2E="$6" -- bash "$tmp/agg.sh" >/dev/null 2>&1; }
+  scoped "$dec" DISCOVER_RESULT="$2" ROOT_RESULT="$3" UNITS_RESULT="$4" E2E_RESULT="$5" HAS_E2E="$6" AUDIT_RESULT="${7-success}" -- bash "$tmp/agg.sh" >/dev/null 2>&1; }
 # agg_ok <module>: success only for the all-success scenario, failure for every other result of any one job; 0 when exactly that.
 # e2e is judged against has_e2e: success always passes; skipped passes ONLY with has_e2e exactly `false`; anything else is red.
 agg_ok() { local m="$1" r h
@@ -590,6 +590,7 @@ agg_ok() { local m="$1" r h
     agg "$m" "$r" success success success false && return 1
     agg "$m" success "$r" success success false && return 1
     agg "$m" success success "$r" success false && return 1
+    agg "$m" success success success success false "$r" && return 1
   done
   return 0; }
 # pathstep <module>: the unit-path step accepts a unit directory and refuses the rest
@@ -1310,6 +1311,44 @@ else skip "actionlint on the root workflow" "actionlint not installed (CI has it
 
 # ---- 2. static rules, then the other checks on the real module
 is "static: permissions, triggers, pinned uses, no \${{ }} in run:, aggregate shape" 0 static "$R"
+# ---- the dependency audit job: once per workspace, fatal, and a missing verdict is never a clean audit
+audit_run() { # <module> <lockfile yes|no> <fake pnpm exit code> <fake pnpm stdout>: the audit step's own script against a fake pnpm
+  local m="$1" r="$tmp/audit-run"; step_run "$m" audit "pnpm audit" >"$tmp/audit.sh" || return 99
+  rm -rf "$r"; mkdir -p "$r/bin" "$r/t"; [[ "$2" == yes ]] && : >"$r/pnpm-lock.yaml"
+  printf '#!/bin/sh\nprintf %%s "$FAKE_BODY"\nexit "$FAKE_RC"\n' >"$r/bin/pnpm"; chmod +x "$r/bin/pnpm"
+  (cd "$r" && env PATH="$r/bin:$PATH" RUNNER_TEMP="$r/t" FAKE_RC="$3" FAKE_BODY="$4" bash "$tmp/audit.sh" >/dev/null 2>&1); }
+d_audit_behaviour() { local m="$1" clean='{"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":0,"critical":0}}}' hi='{"metadata":{"vulnerabilities":{"high":2,"critical":0}}}'
+  audit_run "$m" yes 0 "$clean" || return 1
+  audit_run "$m" no 0 "" || return 1
+  audit_run "$m" yes 1 "$hi" && return 1
+  audit_run "$m" yes 1 "ERR_PNPM_AUDIT_BAD_RESPONSE getaddrinfo ENOTFOUND registry.npmjs.org" && return 1
+  audit_run "$m" yes 0 "not json at all" && return 1
+  audit_run "$m" yes 1 '{"error":{"code":"ERR_PNPM_AUDIT_BAD_RESPONSE"}}' && return 1
+  audit_run "$m" yes 0 '{"error":{"code":"ERR_PNPM_AUDIT_BAD_RESPONSE"}}' && return 1
+  audit_run "$m" yes 0 '{"metadata":{"vulnerabilities":"none"}}' && return 1
+  return 0; }
+d_audit_static() { "$py" -I -B - "$1/$WF" <<'E'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])); j = (d.get("jobs") or {}).get("audit"); bad = []
+if not j:
+    print("no audit job"); sys.exit(1)
+if j.get("needs") not in ("discover", ["discover"]): bad.append("audit needs %r, want discover" % (j.get("needs"),))
+if "if" in j or "continue-on-error" in j or "permissions" in j or "strategy" in j: bad.append("the audit job has an if, continue-on-error, permissions or a strategy (once per workspace, fatal, nothing new)")
+for s in j.get("steps", []):
+    if "continue-on-error" in s: bad.append("step %r has continue-on-error" % s.get("name"))
+st = [s for s in j.get("steps", []) if s.get("name", "").startswith("pnpm audit")]
+if len(st) != 1: bad.append("want exactly one `pnpm audit` step, found %d" % len(st))
+else:
+    run = st[0].get("run", "")
+    for need in ("pnpm audit --prod --audit-level=high --json", '["metadata"]["vulnerabilities"]', '[ "$rc" = 0 ]', "exit 1"):
+        if need not in run: bad.append("the audit step lacks %r" % need)
+if "audit" not in (d["jobs"].get("required", {}).get("needs") or []): bad.append("required does not need audit")
+for b in bad: print(b)
+sys.exit(1 if bad else 0)
+E
+}
+is "audit: the job exists, needs discover only, no continue-on-error, one pnpm audit step with --prod --audit-level=high --json, the verdict guard and the rc test; required needs it" 0 d_audit_static "$R"
+is "audit: behaviour on a fake pnpm: clean passes; high findings, an unreachable registry, non-JSON, an error body and a malformed verdict are all RED; no lockfile is skipped" 0 d_audit_behaviour "$R"
 is "SC2015 recogniser: every shape it claims is flagged, every shape it must not flag is not" 0 sc2015_shapes
 is "aggregate: all success passes; a failed, cancelled, skipped or missing result of discover, root or units fails; e2e may be skipped only when has_e2e is exactly false" 0 agg_ok "$R"
 is "unit-path step: a unit directory passes; .., an absolute path, a missing directory, a space all fail" 0 pathstep "$R"
@@ -1447,9 +1486,9 @@ d_swift_missing() { local r out rc; r="$(mkinv swiftmiss '{ id: "mob", kind: "ap
   mkunit "$r" apps/mob $'.PHONY: check-fast\ncheck-fast:\n\t@echo ok'
   out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
   [[ $rc -ne 0 ]] && grep -q "mandatory target test is missing" <<<"$out"; }
-is "swift app: a unit of kind app and language swift is discovered by its Makefile with the targets check-fast and test (no package.json, no pnpm steps)" 0 d_swift "$R"
+is "swift app: a unit of kind app and language swift is driven by its DECLARED language: the targets check-fast and test from its Makefile (no pnpm steps)" 0 d_swift "$R"
 is "swift app: a swift app without a Makefile test target is refused (mandatory target test missing)" 0 d_swift_missing "$R"
-is "dart app: a unit of kind app and language dart is discovered by its Makefile with the targets check-fast and test (no package.json, no pnpm steps)" 0 d_swift "$R" dart
+is "dart app: a unit of kind app and language dart is driven by its DECLARED language: the targets check-fast and test from its Makefile (no pnpm steps)" 0 d_swift "$R" dart
 is "kinds: an unknown language under kind app (bun) is refused" 0 d_nk_unknown "$R" app bun apps/x
 CK="scripts/monorepo_check.py"
 # the CI workflow: every new language has a toolchain step, a run branch and an allowed `if` (langtable above), and the unit-path step takes every fixed path
@@ -1865,12 +1904,23 @@ mut "a job-level if on units" "$WF" "    needs: discover
     runs-on: ubuntu-latest" static
 
 # --- warnings and missing tests
-mut "required without root in needs" "$WF" "needs: [discover, root, units, e2e]" "needs: [discover, units, e2e]" static
+mut "required without root in needs" "$WF" "needs: [discover, root, audit, units, e2e]" "needs: [discover, audit, units, e2e]" static
 mut "required does not test the root result" "$WF" '          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
 ' "" static
 mut "required does not test the root result (behaviour: a failed root passes)" "$WF" '          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
 ' "" agg_ok
 mut "required env wiring crossed (UNITS_RESULT reads discover)" "$WF" 'UNITS_RESULT: ${{ needs.units.result }}' 'UNITS_RESULT: ${{ needs.discover.result }}' static
+mut "audit: continue-on-error on the job (a finding would not fail the run)" "$WF" '  audit:
+    # The dependency audit' '  audit:
+    continue-on-error: true
+    # The dependency audit' d_audit_static
+mut "audit: --prod dropped (dev dependencies would be audited)" "$WF" 'pnpm audit --prod --audit-level=high --json' 'pnpm audit --audit-level=high --json' d_audit_static
+mut "audit: level raised to critical" "$WF" '--audit-level=high --json' '--audit-level=critical --json' d_audit_static
+mut "audit: the verdict guard reads no verdict (metadata only)" "$WF" '["metadata"]["vulnerabilities"]' '["metadata"]' d_audit_behaviour
+mut "audit: the verdict guard no longer stops the job (an error response reads as clean)" "$WF" 'this is not a clean audit"; exit 1; }' 'this is not a clean audit"; }' d_audit_behaviour
+mut "audit: the exit status of pnpm is ignored (high findings pass)" "$WF" '[ "$rc" = 0 ] || {' 'true || {' d_audit_behaviour
+mut "audit: pnpm failure is swallowed at the call (|| rc=\$? becomes || true)" "$WF" '--json > "$RUNNER_TEMP/audit.json" || rc=$?' '--json > "$RUNNER_TEMP/audit.json" || true' d_audit_behaviour
+mut "audit: required stops needing the audit job" "$WF" 'needs: [discover, root, audit, units, e2e]' 'needs: [discover, root, units, e2e]' d_audit_static
 mut "continue-on-error on units" "$WF" "    timeout-minutes: 60
 " "    timeout-minutes: 60
     continue-on-error: true
@@ -2044,7 +2094,7 @@ mut "e2e: a container on the units job with a literal image" "$WF" "    name: un
       image: ubuntu:latest
       options: --user 1001 --ipc=host
 " static
-mut "e2e: required does not need e2e" "$WF" "    needs: [discover, root, units, e2e]" "    needs: [discover, root, units]" static
+mut "e2e: required does not need e2e" "$WF" "    needs: [discover, root, audit, units, e2e]" "    needs: [discover, root, audit, units]" static
 mut "e2e: required accepts skipped unconditionally" "$WF" '|| { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; }' '|| [ "$E2E_RESULT" = skipped ]' agg_ok
 mut "e2e: required accepts skipped when has_e2e is not exactly false (!= true)" "$WF" '[ "$HAS_E2E" = false ]' '[ "$HAS_E2E" != true ]' agg_ok
 mut "e2e: required never reads e2e (failure passes)" "$WF" '[ "$E2E_RESULT" = success ] ||' '[ "$E2E_RESULT" != cancelled ] ||' agg_ok

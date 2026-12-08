@@ -26,7 +26,7 @@ describe('Expo SDK compatibility', () => {
   const mine = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).filter((n) => n in bundled);
 
   it('checks the packages that matter (a compat check over nothing proves nothing)', () => {
-    for (const n of ['react', 'react-native', 'react-dom', 'expo-secure-store', 'expo-build-properties', 'react-native-safe-area-context', 'jest-expo']) expect(mine).toContain(n);
+    for (const n of ['react', 'react-native', 'react-dom', 'expo-secure-store', 'expo-system-ui', 'expo-build-properties', 'react-native-safe-area-context', 'jest-expo']) expect(mine).toContain(n);
   });
 
   it.each(mine)('%s is a version the SDK accepts', (name) => {

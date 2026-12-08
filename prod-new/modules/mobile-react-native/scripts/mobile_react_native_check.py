@@ -135,7 +135,7 @@ SCRIPTS = {
     "doctor": "expo-doctor",
     "audit": "pnpm audit --prod --audit-level=high",
 }
-DEPS = ["@ds-scope/api-client", "@ds-scope/format", "@ds-scope/tokens", "expo", "expo-build-properties", "expo-secure-store", "react", "react-dom", "react-native",
+DEPS = ["@ds-scope/api-client", "@ds-scope/format", "@ds-scope/tokens", "expo", "expo-build-properties", "expo-secure-store", "expo-system-ui", "react", "react-dom", "react-native",
         "react-native-safe-area-context"]
 DENY = re.compile(r"^(react-native-web|@react-native-async-storage/.*|react-native-mmkv|react-native-keychain|react-native-webview|@expo/dom-webview|expo-web-browser|expo-updates|expo-dev-client|expo-linking|"
                   r"expo-router|expo-constants|expo-file-system|expo-sqlite|expo-notifications|expo-auth-session|@react-navigation/.*|react-navigation|redux|@reduxjs/.*|zustand|mobx.*|recoil|jotai|swr|@tanstack/.*|axios|ky|got|"
