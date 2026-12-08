@@ -14,6 +14,19 @@ S="$(mktemp -d "${TMPDIR:-/tmp}/cache-selftest.XXXXXX")"
 trap 'rm -r "$S"' EXIT
 export CACHE_CHECK_NOW=2026-12-04
 n=0; red=0; bad=0
+# POOL. The cases are independent but share ONE mutable tree, so the pool is a set of whole-script workers, each with its OWN scratch copy: worker w
+# of W runs the cases whose position among the matched cases (idx) satisfies idx % W == w, writes each case's lines to $CS_OUT/<idx>.txt and its tally to
+# $CS_OUT/tally.<w>; the parent runs the control once, then prints the case files in idx order (the serial order) and the same summary. SELFTEST_JOBS=<W> (default 2;
+# 1 = the old serial run, byte for byte). The count hook and SELFTEST_ONLY see every case in both modes.
+W=${SELFTEST_JOBS:-2}; case $W in '' | *[!0-9]* | 0) W=2 ;; esac
+CSW=${CS_WORKER:-}; idx=0
+mine() { idx=$((idx+1)); [ -z "$CSW" ] || [ $((idx % W)) = "$CSW" ]; }   # after sel: is this matched case mine?
+say() { if [ -n "$CSW" ]; then printf '%s\n' "$1" >> "$CS_OUT/$(printf '%05d' "$idx").txt"; else printf '%s\n' "$1"; fi; }
+finish() {
+  if [ -n "${SELFTEST_ONLY:-}" ] && [ "$n" = 0 ]; then echo "cache-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
+  echo "cache-selftest: $red ok (mutations RED of $n), not-red/vacuous $bad"
+  [ "$bad" = 0 ] && [ "$red" = "$n" ]
+}
 
 # ONE shared tree; a mutation edits files in it, the files it touched are restored from the real
 # module after each run (no per-mutant copy of the tree).
@@ -30,42 +43,53 @@ restore() { local f; for f in $TOUCHED; do if [ -f "$ROOT/$f" ]; then cp "$ROOT/
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
 CNT=${SELFTEST_COUNT_ONLY:-}
-if [ -z "$CNT" ]; then
+if [ -z "$CNT" ] && [ -z "$CSW" ]; then
 out="$(bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
 if [ $rc -ne 0 ] || ! printf '%s' "$out" | grep -q '^cache-check: OK'; then echo "CONTROL RED (fix the module first):"; printf '%s\n' "$out" | head -n 15; exit 1; fi
 echo "control: GREEN ($(printf '%s' "$out" | tail -n 1))"
+fi
+if [ -z "$CNT" ] && [ -z "$CSW" ] && [ "$W" -gt 1 ]; then
+  CS_OUT="$S/out"; mkdir -p "$CS_OUT"; export CS_OUT; wp=(); w=0
+  while [ "$w" -lt "$W" ]; do CS_WORKER=$w SELFTEST_JOBS=$W bash "${BASH_SOURCE[0]}" > "$CS_OUT/w$w.log" 2>&1 < /dev/null & wp+=("$!"); w=$((w+1)); done
+  for p in "${wp[@]}"; do wait "$p"; done
+  for f in "$CS_OUT"/[0-9]*.txt; do [ -e "$f" ] && cat "$f"; done
+  for ((w = 0; w < W; w++)); do
+    if read -r tn tr tb < "$CS_OUT/tally.$w" 2> /dev/null; then n=$((n+tn)); red=$((red+tr)); bad=$((bad+tb))
+    else bad=$((bad+1)); echo "WORKER $w ended without a tally: $(tail -n 3 "$CS_OUT/w$w.log" | tr '\n' '|' | cut -c1-200)"; fi
+  done
+  finish; exit $?
 fi
 
 # SELFTEST_ONLY=<regex> runs only the cases whose "<TAG-or-SECTION> <label>" text matches and FAILS when it matches none
 # (a partition: the repo's goal is under 110 s whole in CI). The count hook ignores it: it counts every case.
 sel() { [ -z "${SELFTEST_ONLY:-}" ] || [[ "$1" =~ $SELFTEST_ONLY ]]; }
 mut() { # mut <name> <TAG> <mutation function name> [env assignment]
-  n=$((n+1)); [ -z "$CNT" ] || return 0; sel "$2 $1" || { n=$((n-1)); return 0; }; TOUCHED=""
+  n=$((n+1)); [ -z "$CNT" ] || return 0; sel "$2 $1" && mine || { n=$((n-1)); return 0; }; TOUCHED=""
   "$3"
   local changed=0 f
   for f in $TOUCHED; do { [ -f "$ROOT/$f" ] && cmp -s "$ROOT/$f" "$D/$f"; } || changed=1; done
   if [ "$changed" = 0 ] && [ -z "${4:-}" ]; then
-    bad=$((bad+1)); echo "VACUOUS  $1 (the patch changed nothing)"; restore; return
+    bad=$((bad+1)); say "VACUOUS  $1 (the patch changed nothing)"; restore; return
   fi
   local o rc
   local sec
   case "$2" in STREAMS*) sec=streams;; PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; FUNC*) sec=func;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
   o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
   restore
-  if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); echo "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
-  else bad=$((bad+1)); echo "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
+  if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); say "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
+  else bad=$((bad+1)); say "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
 }
 
 gmut() { # gmut <name> <section> <mutation function>: an HONEST variant; the check must stay GREEN (the control of a RED rule)
-  n=$((n+1)); [ -z "$CNT" ] || return 0; sel "$(printf '%s' "$2" | tr a-z A-Z) $1" || { n=$((n-1)); return 0; }; TOUCHED=""
+  n=$((n+1)); [ -z "$CNT" ] || return 0; sel "$(printf '%s' "$2" | tr a-z A-Z) $1" && mine || { n=$((n-1)); return 0; }; TOUCHED=""
   "$3"
   local changed=0 f o rc
   for f in $TOUCHED; do { [ -f "$ROOT/$f" ] && cmp -s "$ROOT/$f" "$D/$f"; } || changed=1; done
-  if [ "$changed" = 0 ]; then bad=$((bad+1)); echo "VACUOUS  $1 (the patch changed nothing)"; restore; return; fi
+  if [ "$changed" = 0 ]; then bad=$((bad+1)); say "VACUOUS  $1 (the patch changed nothing)"; restore; return; fi
   o="$(CACHE_CHECK_ONLY="$2" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
   restore
-  if [ $rc -eq 0 ] && printf '%s' "$o" | grep -q '^cache-check: OK'; then red=$((red+1)); echo "GREEN    $1"
-  else bad=$((bad+1)); echo "NOT-GREEN $1 (rc=$rc, got: $(printf '%s' "$o" | head -n 2 | tr '\n' '|' | cut -c1-160))"; fi
+  if [ $rc -eq 0 ] && printf '%s' "$o" | grep -q '^cache-check: OK'; then red=$((red+1)); say "GREEN    $1"
+  else bad=$((bad+1)); say "NOT-GREEN $1 (rc=$rc, got: $(printf '%s' "$o" | head -n 2 | tr '\n' '|' | cut -c1-160))"; fi
 }
 
 m_latest()   { sub redis/image.lock 's/^valkey.tag = .*/valkey.tag = latest/'; }
@@ -566,10 +590,9 @@ gmut "streams: grants in another order"                    streams g_order
 gmut "streams: comment between users"                      streams g_comment
 
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # every mut call + the bogus-selector case
-if sel "MANIFEST unknown CACHE_CHECK_ONLY=bogus"; then
+if sel "MANIFEST unknown CACHE_CHECK_ONLY=bogus" && mine; then
 n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
-if [ $rc -eq 2 ]; then red=$((red+1)); echo "RED      unknown CACHE_CHECK_ONLY=bogus -> rc 2"; else bad=$((bad+1)); echo "NOT-RED  unknown CACHE_CHECK_ONLY (rc=$rc)"; fi
+if [ $rc -eq 2 ]; then red=$((red+1)); say "RED      unknown CACHE_CHECK_ONLY=bogus -> rc 2"; else bad=$((bad+1)); say "NOT-RED  unknown CACHE_CHECK_ONLY (rc=$rc)"; fi
 fi
-if [ -n "${SELFTEST_ONLY:-}" ] && [ "$n" = 0 ]; then echo "cache-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
-echo "cache-selftest: $red ok (mutations RED of $n), not-red/vacuous $bad"
-[ "$bad" = 0 ] && [ "$red" = "$n" ]
+if [ -n "$CSW" ]; then echo "$n $red $bad" > "$CS_OUT/tally.$CSW"; exit 0; fi
+finish
