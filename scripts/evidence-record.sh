@@ -37,6 +37,12 @@
 #   evidence-record.sh --run gates       every `main` gate of GATES, in order, stop at the first failure
 #   evidence-record.sh --run selftests   every suite of the ONE suite list below, in a bounded pool (SELFTEST_JOBS, below)
 #   evidence-record.sh --run check-fast  the `pre` gates, then the `main` ones
+#                                        (running the CI image locally: `--pids-limit 2048`. MEASURED in a fresh container that ran only `make check-fast`, the peak
+#                                        (processes AND threads, /sys/fs/cgroup/pids.peak) is 527 at --cpus 2, 580 at 4 and 604 at 16: it grows with the CPU count
+#                                        through the parallel lint and the pool, but weakly. 640 passes, 512 FAILS (a gate that uses `sort` is the first casualty, then
+#                                        "failed to spawn thread"): the image's Rust coreutils `sort` ABORTS (rc 134) when it cannot start a thread. 2048 is the next power
+#                                        of two above twice the worst peak. The gates that use sort now refuse with "sort aborted", and the last line of a
+#                                        check-fast run prints the pids peak and max: that line, not `PASS  template-workflow-pins`, is now the LAST line of a green run)
 #   evidence-record.sh --run <id>...     named gates, in the order given (unknown id: exit 2, nothing run)
 #
 # A Makefile target is one line calling this. Each gate runs as its argv through
@@ -881,10 +887,23 @@ if (( run_mode )); then
     esac
   done
   (( ${#PLAN[@]} > 0 )) || { echo "evidence-record: nothing to run" >&2; exit 2; }
+  # pids_report: the container's process high-water mark next to its limit, on ONE line, whenever the cgroup says (cgroup v2). Within 10 % of a finite limit is a WARNING
+  # (a thread-starved tool aborts: the Rust coreutils sort does, with rc 134), never a failure of its own.
+  pids_report() {
+    local pk="" mx=""
+    [[ -r /sys/fs/cgroup/pids.peak && -r /sys/fs/cgroup/pids.max ]] || return 0
+    read -r pk </sys/fs/cgroup/pids.peak 2>/dev/null || return 0; read -r mx </sys/fs/cgroup/pids.max 2>/dev/null || return 0
+    printf 'evidence-record: pids peak %s of max %s\n' "$pk" "$mx"
+    if [[ "$pk" =~ ^[0-9]+$ && "$mx" =~ ^[0-9]+$ ]] && (( mx > 0 && pk * 10 >= mx * 9 )); then
+      local need=64; while (( need <= pk * 2 )); do need=$((need * 2)); done # the next power of two above twice the peak
+      printf 'evidence-record: WARNING the pids peak %s is within 10%% of the limit %s: a tool that cannot start a thread aborts (sort: rc 134). Use --pids-limit %s or more\n' "$pk" "$mx" "$need" >&2
+    fi
+  }
   for step in "${PLAN[@]}"; do
     if [[ "$step" == suites ]]; then run_suites; rc=$?; else run_one_gate "${step#gate:}"; rc=$?; fi
-    (( rc == 0 )) || exit "$rc"
+    (( rc == 0 )) || { case " ${TARGETS[*]} " in *" check-fast "*) pids_report ;; esac; exit "$rc"; }
   done
+  case " ${TARGETS[*]} " in *" check-fast "*) pids_report ;; esac
   exit 0
 fi
 
