@@ -17,7 +17,7 @@ Scale: Matters once a fleet has more than about 10 nodes behind a balancer, wher
 - Use outlier ejection at the balancer: remove a node whose error rate or latency is far worse than its peers, with a cap on how many nodes can be ejected at once. [own: the cap stops a shared fault from ejecting every node]
 - Feed the same caller-side signals into the orchestrator's readiness, so a node that fails its users stops getting traffic before a human sees the graph. [own: readiness removes the node from traffic automatically] [tools: infra-kubernetes]
 - Watch for degraded states that persist and spread: a slow node can trigger retries and timeouts that move the problem to its neighbours. [cite: paper:gray-failure]
-- Put a performance fault in the fault model next to the crash: a component that keeps answering at a fraction of its normal rate. Record a throughput baseline per component and shift work away in proportion to the rate it currently delivers, instead of treating it as only up or down; a static equal split is acceptable only while components are alike and stable. [cite: paper:fail-stutter-fault-tolerance]
+- Put a performance fault in the fault model next to the crash: a component that keeps answering at a fraction of its normal rate. Record a throughput baseline per component so that a slowdown is measured against its own normal, not against a fixed up or down verdict. [cite: paper:fail-stutter-fault-tolerance]
 ## Avoid
 - Liveness checks that restart a process when a downstream dependency is slow; it turns one slow dependency into a fleet of restarting pods. [own: restarts do not fix the remote cause]
 - Health signals averaged across the fleet only; the mean hides one bad node. [own: one node in 50 barely moves the mean]

@@ -191,7 +191,7 @@ paper:zab-primary-backup-broadcast	Zab: High-performance Broadcast for Primary-B
 paper:vector-timestamps-fidge	Timestamps in Message-Passing Systems That Preserve the Partial Ordering	Fidge	1988	Australian Computer Science Conference	https://zoo.cs.yale.edu/classes/cs426/2012/lab/bib/fidge88timestamps.pdf	distributed	replication
 paper:virtual-time-global-states-mattern	Virtual Time and Global States of Distributed Systems	Mattern	1989	Workshop on Parallel and Distributed Algorithms (North-Holland)	https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf	distributed	replication
 paper:eventually-consistent-vogels	Eventually Consistent	Vogels	2009	Communications of the ACM	https://doi.org/10.1145/1435417.1435432	distributed	replication
-paper:fail-stutter-fault-tolerance	Fail-Stutter Fault Tolerance	Arpaci-Dusseau and Arpaci-Dusseau	2001	HotOS	https://research.cs.wisc.edu/adsl/Publications/	distributed	reliability/ops
+paper:fail-stutter-fault-tolerance	Fail-Stutter Fault Tolerance	Arpaci-Dusseau and Arpaci-Dusseau	2001	HotOS	n/a (no stable direct link verified)	distributed	reliability/ops
 paper:canopy-performance-tracing	Canopy: An End-to-End Performance Tracing and Analysis System	Kaldor et al.	2017	SOSP	https://doi.org/10.1145/3132747.3132749	distributed	observability
 paper:bw-tree	The Bw-Tree: A B-tree for New Hardware Platforms	Levandoski, Lomet and Sengupta	2013	ICDE	https://doi.org/10.1109/ICDE.2013.6544834	monolith	storage
 paper:hekaton-memory-optimized-oltp	Hekaton: SQL Server's Memory-Optimized OLTP Engine	Diaconu et al.	2013	SIGMOD	https://doi.org/10.1145/2463676.2463710	monolith	transactions
@@ -200,6 +200,4 @@ paper:monetdb-x100	MonetDB/X100: Hyper-Pipelining Query Execution	Boncz, Zukowsk
 paper:volcano-exchange-parallelism	Encapsulation of Parallelism in the Volcano Query Processing System	Graefe	1990	SIGMOD	https://doi.org/10.1145/93597.98720	monolith	databases/query
 paper:spark-sql	Spark SQL: Relational Data Processing in Spark	Armbrust et al.	2015	SIGMOD	https://doi.org/10.1145/2723372.2742797	distributed	analytics
 paper:one-size-fits-all	One Size Fits All: An Idea Whose Time Has Come and Gone	Stonebraker and Cetintemel	2005	ICDE	https://doi.org/10.1109/ICDE.2005.1	monolith	databases/query
-paper:arc-self-tuning-cache	ARC: A Self-Tuning, Low Overhead Replacement Cache	Megiddo and Modha	2003	FAST	https://www.usenix.org/conference/fast-03/arc-self-tuning-low-overhead-replacement-cache	distributed	caching
-paper:lirs-replacement-policy	LIRS: An Efficient Low Inter-reference Recency Set Replacement Policy to Improve Buffer Cache Performance	Jiang and Zhang	2002	SIGMETRICS	https://doi.org/10.1145/511334.511340	distributed	caching
 paper:flumejava	FlumeJava: Easy, Efficient Data-Parallel Pipelines	Chambers et al.	2010	PLDI	https://doi.org/10.1145/1806596.1806638	distributed	batch

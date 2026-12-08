@@ -16,7 +16,6 @@ Scale: More than 1000 requests per second per service, where tracing every reque
 - Instrument the shared libraries (HTTP client and server, RPC, queue producer and consumer, thread pool) once, so application code carries context without per-call edits. [cite: paper:dapper-large-scale-distributed]
 - Always keep traces of failed or slow requests by deciding after completion (tail-based) in a collector, accepting the buffering cost. [own: head sampling cannot know a request will be slow]
 - Pass context through message queues as a header or field, and link, not parent, a batch consumer's span to each producer. [own: one consumer span serves many producers]
-- Let each question have its own sampling policy set at the entry point, so a rare path can be traced fully without raising the rate of the high-volume path, and record on each kept trace which policy chose it so counts can be re-weighted afterwards. [cite: paper:canopy-performance-tracing]
 ## Avoid
 - Starting a new trace in each service. [own: the path of a request then cannot be joined]
 - Putting personal data or full payloads into span attributes. [own: trace stores usually have longer retention and wider access than the source]
