@@ -108,6 +108,17 @@ mut TLS-USER "memcached runs as root in the prod overlay" $T '${MEMCACHED_UID:-1
 mut TLS-USER "exporter user dropped" $OT 'user: "${MEMCACHED_UID:-65534}:${MEMCACHED_GID:-65534}"' 'user: "${MEMCACHED_UID}:${MEMCACHED_GID}"'
 reset; printf 'x' >"$work/m/memcached/secrets/server.key"; expect_red SECRET-FILE "a real file in secrets/"
 reset; printf -- '-----BEGIN %s-----\n' "EC PRIVATE KEY" >"$work/m/memcached/tls/leak.pem"; expect_red SECRET-PEM "a private key in the tree"
+# an exp_alerts nobody STATED (omitted, bare, null, ~) is one finding per alert; [ ] and a trailing comment are still a quiet case
+Q=$'    exp_alerts: []\n'; X=$'  - eval_time: 1m\n    alertname: MemcachedDown\n'
+mut NO-QUIET-TEST "a case with exp_alerts omitted" memcached/observability/alerts/memcached.rules.test.yml "$Q" "$Q$X"
+mut NO-QUIET-TEST "a case with a bare exp_alerts" memcached/observability/alerts/memcached.rules.test.yml "$Q" "$Q$X"$'    exp_alerts:\n'
+mut NO-QUIET-TEST "a case with exp_alerts null" memcached/observability/alerts/memcached.rules.test.yml "$Q" "$Q$X"$'    exp_alerts: null\n'
+mut NO-QUIET-TEST "a case with exp_alerts ~" memcached/observability/alerts/memcached.rules.test.yml "$Q" "$Q$X"$'    exp_alerts: ~\n'
+green() { # green label file old new: a LEGITIMATE respelling; the check must stay green
+  reset; rep "$2" "$3" "$4"; local out last; out="$(run)"; total=$((total + 1)); last=$(echo "$out" | tail -1)
+  if grep -q ": OK$" <<<"$last"; then pass=$((pass + 1)); echo "GREEN $1"; else bad=$((bad + 1)); echo "NOT-GREEN $1"; echo "$out" | tail -3; fi; }
+green "a quiet case written exp_alerts: [ ]" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: [ ]'
+green "a quiet case with a trailing comment" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: []  # quiet'
 
 echo "cache-memcached-selftest: $pass/$total ok"
 [ "$bad" = 0 ] && exit 0 || exit 1

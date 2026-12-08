@@ -16,6 +16,16 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
   printf '%s\n' "$s" > "$f"; }
 fresh() { rm -rf "$T/m"; mkdir -p "$T/m"; cp -R "$MOD/." "$T/m/"; }
+# add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):
+# a case whose exp_alerts the rule tool would read as [] but nobody STATED (omitted, bare, null, ~). Fails when no such anchor exists.
+add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)exp_alerts:[[:space:]]*\[\][[:space:]]*$' are='^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)'
+  while IFS= read -r l || [[ -n $l ]]; do
+    out+="$l"$'\n'; [[ $l =~ $are ]] && name="${BASH_REMATCH[1]}"
+    if ((done_ == 0)) && [[ $l =~ $re ]]; then ind="${BASH_REMATCH[1]}"; done_=1
+      out+="${ind%??}- eval_time: 1m"$'\n'"${ind}alertname: $name"$'\n'; [[ -z $line ]] || out+="${ind}${line}"$'\n'; fi
+  done <"$f"
+  [[ $done_ == 1 && -n $name ]] || { echo "add_case: no quiet case in $f" >&2; return 1; }
+  printf '%s' "$out" >"$f"; }
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
 CNT=${SELFTEST_COUNT_ONLY:-}
@@ -69,6 +79,15 @@ mut UNKNOWN-METRIC 'sub mongo/observability/alerts/mongo.rules.yml "expr: mongod
 mut ORPHAN-METRIC  'printf "mongodb_orphan_x   # nobody uses me\n" >> mongo/observability/required-metrics.txt'
 mut NO-FIRING-TEST 'sub mongo/observability/alerts/mongo.rules.test.yml "alertname: MongoDown" "alertname: MongoDownX" all'
 mut NO-QUIET-TEST  'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_alerts: [{}]" all'
+# an exp_alerts nobody STATED (omitted, bare, null, ~) is one finding per alert; [ ] and a trailing comment are still a quiet case
+mut NO-QUIET-TEST  'add_case mongo/observability/alerts/mongo.rules.test.yml ""'
+mut NO-QUIET-TEST  'add_case mongo/observability/alerts/mongo.rules.test.yml "exp_alerts:"'
+mut NO-QUIET-TEST  'add_case mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: null"'
+mut NO-QUIET-TEST  'add_case mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: ~"'
+mut NO-QUIET-TEST  'add_case mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: # nothing"'
+keep 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_alerts: [ ]" all'
+keep 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_alerts: []  # quiet" all'
+keep 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_alerts: [] # quiet" all'
 mut ANNOTATION     'sub mongo/observability/alerts/mongo.rules.yml "summary:" "sumary:"'
 mut RUNBOOK-ANCHOR 'sub mongo/observability/RUNBOOK.md "## MongoDown" "## MongoDownn"'
 mut RUNBOOK-BACKUP 'sub mongo/observability/RUNBOOK.md "--oplog" "--nope" all'

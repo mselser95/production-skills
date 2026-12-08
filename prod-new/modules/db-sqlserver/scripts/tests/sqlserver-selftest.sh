@@ -264,6 +264,10 @@ RED += [
  ("a required metric no alert uses", "METRICS", append(OREQ, "mssql_orphan_thing   # no reason"), "used by no alert", False),
  ("a required metric the collector does not define", "METRICS", sub(OREQ, "mssql_connections ", "mssql_connections_x "), "not defined by mssql.collector.yml", False),
  ("an alert without its firing test", "ALERT-TEST", sub(OT, "alertname: MssqlDown", "alertname: MssqlDownX"), "no test where it fires", False),
+ ("a case whose exp_alerts is omitted", "ALERT-TEST", sub(OT, "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: MssqlDown\n"), "the alert_rule_test for MssqlDown has no exp_alerts value", False),
+ ("a case whose exp_alerts is bare", "ALERT-TEST", sub(OT, "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: MssqlDown\n        exp_alerts:\n"), "the alert_rule_test for MssqlDown has no exp_alerts value", False),
+ ("a case whose exp_alerts is null", "ALERT-TEST", sub(OT, "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: MssqlDown\n        exp_alerts: null\n"), "the alert_rule_test for MssqlDown has no exp_alerts value", False),
+ ("a case whose exp_alerts is ~", "ALERT-TEST", sub(OT, "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: MssqlDown\n        exp_alerts: ~\n"), "the alert_rule_test for MssqlDown has no exp_alerts value", False),
  ("an alert whose runbook anchor is gone", "RUNBOOK", sub(RB, "## mssqlquerystoreoff", "## querystoreoff"), "runbook anchor", False),
  ("observability image on latest", "IMAGE-PIN", sub(OL, "prometheus.tag = v3.16.0", "prometheus.tag = latest"), "prometheus", False),
  ("overlay image drifts from the lock", "IMAGE-PIN", sub(OC, "prometheus:v3.16.0@", "prometheus:v3.15.0@"), "overlay prometheus image", False),
@@ -276,6 +280,9 @@ RED += [
 ]
 
 OKS = [
+ ("ordinary: a quiet case written exp_alerts: [ ]", sub(OT, "exp_alerts: []", "exp_alerts: [ ]", True)),
+ ("ordinary: a quiet case with a trailing comment", sub(OT, "exp_alerts: []", "exp_alerts: []  # quiet", True)),
+ ("ordinary: a firing list under a key with a comment", sub(OT, "exp_alerts:\n", "exp_alerts: # fires\n", True)),
  ("ordinary: a new table migration", mig(6, "CREATE TABLE app.notes (note_id bigint IDENTITY(1,1) NOT NULL, body nvarchar(400) NOT NULL, CONSTRAINT pk_notes PRIMARY KEY CLUSTERED (note_id));\n")),
  ("ordinary: a new column migration", mig(6, "ALTER TABLE app.orders ADD note nvarchar(100) NULL;\n")),
  ("ordinary: a new index migration", mig(6, "CREATE NONCLUSTERED INDEX ix_orders_status ON app.orders (status, created_at DESC) INCLUDE (total_amount);\n")),

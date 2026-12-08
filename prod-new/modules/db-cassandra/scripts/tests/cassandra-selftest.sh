@@ -20,6 +20,16 @@ sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   t=${s/"$old"/"$new"}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
 appendf() { printf '%s\n' "$2" >> "$1"; }
+# add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):
+# a case whose exp_alerts the rule tool would read as [] but nobody STATED (omitted, bare, null, ~). Fails when no such anchor exists.
+add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)exp_alerts:[[:space:]]*\[\][[:space:]]*$' are='^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)'
+  while IFS= read -r l || [[ -n $l ]]; do
+    out+="$l"$'\n'; [[ $l =~ $are ]] && name="${BASH_REMATCH[1]}"
+    if ((done_ == 0)) && [[ $l =~ $re ]]; then ind="${BASH_REMATCH[1]}"; done_=1
+      out+="${ind%??}- eval_time: 1m"$'\n'"${ind}alertname: $name"$'\n'; [[ -z $line ]] || out+="${ind}${line}"$'\n'; fi
+  done <"$f"
+  [[ $done_ == 1 && -n $name ]] || { echo "add_case: no quiet case in $f" >&2; return 1; }
+  printf '%s' "$out" >"$f"; }
 C=cassandra; CNF=$C/conf/cassandra.yaml; CMP=$C/compose.yml; OBS=$C/compose.observability.yml; RL=$C/bootstrap/10-roles.cql; QC=$C/bootstrap/cqlclass.py
 AL=$C/observability/alerts/cassandra.rules.yml; AT=$C/observability/alerts/cassandra.rules.test.yml
 DG=sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5
@@ -239,6 +249,12 @@ ROLE|shares secret|appendf $RL "CREATE ROLE IF NOT EXISTS app_twin WITH PASSWORD
 ROLE|duplicate row|appendf $C/conf/grants.table "app_rw | true | false | MODIFY | <keyspace app>"
 GREEN|the README's example migration, dropped in as the next version|sed -n '/example-migration:begin/,/example-migration:end/p' $C/README.md | grep -v 'example-migration\|^```' > $C/migrations/0006_widgets.cql; test -s $C/migrations/0006_widgets.cql
 MIGRATION|state the compaction class|sed -n '/example-migration:begin/,/example-migration:end/p' $C/README.md | grep -v 'example-migration\|^```' | sed "s/^) WITH.*/);/; /AND comment/d" > $C/migrations/0006_widgets.cql; test -s $C/migrations/0006_widgets.cql
+OBS|has no exp_alerts value|add_case $AT ''
+OBS|has no exp_alerts value|add_case $AT 'exp_alerts:'
+OBS|has no exp_alerts value|add_case $AT 'exp_alerts: null'
+OBS|has no exp_alerts value|add_case $AT 'exp_alerts: ~'
+R:GREEN|a quiet case written exp_alerts: [ ]|sub $AT 'exp_alerts: []' 'exp_alerts: [ ]'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
+R:GREEN|a quiet case with a trailing comment|sub $AT 'exp_alerts: []' 'exp_alerts: []  # quiet'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 MUTATIONS
 wait
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the same count the full run ends with) and stop before the batch checks run. N = the mutation

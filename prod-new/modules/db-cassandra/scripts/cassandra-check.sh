@@ -591,7 +591,9 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
             for c_ in t.get("alert_rule_test") or []:
                 if c_.get("alertname") == n:
                     ex = c_.get("exp_alerts")
-                    if ex:
+                    if ex is None:   # omitted key, bare key, null and ~ all read as [] to the rule tool: the case must be STATED
+                        fail("OBS", "%s: an alert_rule_test case in cassandra.rules.test.yml has no exp_alerts value: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % n)
+                    elif ex:
                         fire += 1
                         if mins(c_.get("eval_time")) < mins(a.get("for", "0m")): fail("OBS", "%s: the firing case evaluates before the `for` elapses" % n)
                         if any((e_.get("exp_annotations") or {}) != (a.get("annotations") or {}) for e_ in ex): fail("OBS", "%s: the firing case does not carry the rule's annotations" % n)
