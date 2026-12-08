@@ -58,10 +58,24 @@ COMMIT;
 SELECT EXISTS (SELECT 1 FROM app.events WHERE NOT migrated) AS work_left;
 ```
 Loop in the application or a job: pass `last_id` back as `$1` (start at 0). If a batch fails with `canceling statement due to lock timeout` (observed: the error names the locked tuple),
-roll back and retry the SAME batch with the same `$1` after a short backoff; never advance the mark past a batch that did not commit. Commit per batch. Between batches sleep while
-replica lag (`pg_stat_replication`, `replay_lag`) exceeds the owner's bound, and let autovacuum or a separate `VACUUM (ANALYZE) app.events` (not inside the batch transaction) keep up.
-Terminate on the explicit check: when a batch returns `n = 0`, run the `work_left` query; `false` ends the job, `true` means rows remain below the mark (inserted late or changed
-back), so restart from `$1 = 0`. The `id > $1` order needs the primary-key index; keyset beats `OFFSET`.
+roll back and retry the SAME batch with the same `$1` after a short backoff, never advancing the mark past a batch that did not commit, but BOUND the retries: at most 3 to 5 attempts per batch,
+then stop the job and escalate with the holder, because a session idle in a transaction that holds one row would otherwise stall the loop forever. After the lock timeout the waiter is gone, so find
+the holder from the oldest open transactions:
+```sql
+SELECT pid, usename, state, now() - xact_start AS xact_age, left(query, 80) AS last_query
+FROM pg_stat_activity
+WHERE xact_start IS NOT NULL AND pid <> pg_backend_pid()
+ORDER BY xact_start LIMIT 5;
+```
+Observed on PostgreSQL 18.7, 2026-12-08, with a second session holding row 3 and 3 attempts allowed: three `lock timeout` attempts, then the escalation query listed that session first. Do not terminate it
+without its owner. Commit per batch. Between batches sleep while replica lag (`pg_stat_replication`, `replay_lag`) exceeds the owner's bound, and let autovacuum or a separate `VACUUM (ANALYZE) app.events`
+(not inside the batch transaction) keep up. Terminate on the explicit check: when a batch returns `n = 0`, run the `work_left` query; `false` ends the job, `true` means rows remain below the mark
+(inserted late or changed back), so restart from `$1 = 0`, but bound the full passes too (say 3): a table that keeps producing unmigrated rows below the mark is a design finding, not a loop to run forever.
+The `id > $1` order needs the primary-key index, and a partial index on the not-yet-migrated predicate keeps every rescan and the `work_left` check cheap as the migrated share grows:
+```sql
+CREATE INDEX CONCURRENTLY events_unmigrated ON app.events (id) WHERE NOT migrated;
+```
+Keyset beats `OFFSET`; drop the partial index when the job ends.
 Fixes ranked: batch the existing statement; for a rewrite of most of the table, build a new table and swap (`references/partitioning.md`, shadow table); `ALTER TABLE ... ADD COLUMN`
 with a constant default is metadata-only, a volatile default or a type change rewrites: `references/locks-vacuum-bloat.md`.
 Risks: batches are not atomic as a whole: the job must be idempotent and resumable (the `migrated` flag or the high-water `id`); readers see a half-migrated table, so

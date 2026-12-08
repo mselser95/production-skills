@@ -1,5 +1,6 @@
--- throwaway schema the skill's SQL fences are run against by skill-sql-live.sh; every table the fences name lives here
-CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+-- throwaway schema the skill's SQL fences are run against by skill-sql-live.sh, ONLY inside the database that script
+-- created for itself (never the server's default database); every table the fences name lives here.
+-- The extension pg_stat_statements is created by the script, and only when the server preloads it.
 DROP SCHEMA IF EXISTS app CASCADE;
 DROP SCHEMA IF EXISTS fx CASCADE;
 DROP TABLE IF EXISTS public.events, public.groups, public.t, public.addresses;
