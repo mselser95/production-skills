@@ -3368,3 +3368,15 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Lessons: (45) a non-compliant DEFAULT in a contract is a defect even when flagged: default to the specification, make the deviation a named opt-in; (46) a lint that reads JSON must reject duplicate keys (the last one wins silently); (47) a mutant red only because the module crashes is not a kill: the harness must tell an expectation failure from a crash; (48) agents fetch from the network to "verify" unless told plainly not to; when they cannot verify, have them mark citations as unverified rather than fetch; (49) when a review dictates the exact fix and it is a few lines, merge on the author's run plus CI without another read — but say so in the report; (50) an agent cut off mid-task leaves unread background results and uncleaned images: resume it with an ordered list (state first, then unfinished proofs, then cleanup by exact name).
 - Follow-ups added: skill WARNs left as they are (prod-curate/prod-test-synth share two trigger words without a cross-reference; prod-bootstrap 422 and prod-new 473 lines) because editing SKILL.md moves the protected weight baseline — owner's call; cache-patterns contracts still say "cache-redis as shipped cannot do this": update once the cache-clients PR lands; Redis/Valkey Streams queue (part 2 of the outbox brief); cache-patterns: materialized-view refresh contract, metrics and alert rules, live lanes; backends still missing: Elixir, C++, Scala; `mv` undeclared on the pool suites' `.` rows; install.sh leaves an empty lock file if the pid write fails on a full disk.
 - Owner questions open: (1) digest bump for `verify-standard.sh` (patch ready and read by Opus: `notes/patch-verify-standard-lock.md`); (2) temp dir entries not created by this job (13 `in-jdk-home.*`, ~375 `go-build*`, 38 `wf-gen-*`), untouched. Disk rose to ~140 GB free on its own (not freed by this job).
+
+## 2026-12-08 — batches 43-45 (continued)
+- Merged: #167 db-dynamodb pass 4 (6458743f), #166 broker-rabbitmq pass 4 (1298e08f).
+- Open: #168 postgres outbox (Opus NOT OK on 8c187f5e: global-order promise false; B1 + W1-W6 with author);
+  #169 cache guards + client guides (Opus OK on 2f9bd69f; quoted ACL token gap being closed);
+  #170 JVM checksum files drop guava 33.7.1 + Java deny list (a19bd667; Opus read in progress).
+  #170 author got a harness "security weaken" flag: diff verified by me = 0 added / 13 removed per metadata file,
+  only the advisory version; verify-metadata untouched.
+- Dispatched: service-elixir (b45/service-elixir, sole registration agent), Valkey Streams queue overlay (b45/streams-queue).
+- Follow-ups: dynamodb pass 5 (comment "changes nothing" -> "converges"; count-based _release rule -> try/handler rule);
+  C++ and Scala backends after Elixir; cache-patterns materialized-view contract; JVM neuter/canary unproven.
+- Owner questions still open: digest bump for verify-standard.sh lock patch; temp-dir entries not created by this job.
