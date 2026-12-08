@@ -513,7 +513,7 @@ lintc() { local name=$1 want=$2; shift 2; n=$((n+1)); [ -z "$CNT" ] || return 0;
   esac
   : > "$T/r.$n.bad"; echo "FAIL lint: $name (wanted $want, rc $rc): $(head -n 2 <<<"$o" | head -c 240)"; }
 # lintm NAME 'old' 'new' EXPECT FILE : the lint with ONE edit must now FAIL the expectation that the real lint meets (so the fixture is what notices the edit)
-lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; n=$((n+1)); [ -z "$CNT" ] || return 0; local m="$T/lintm.$n.py" o rc
+lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; n=$((n+1)); [ -z "$CNT" ] || return 0; local d="$T/lintm.$n" m o rc; m="$d/mysql_migration_lint.py"; mkdir -p "$d"; cp "$MOD/scripts/mysql_cnf.py" "$d/"
   if ! python3 -I - "$LINT" "$m" "$old" "$new" <<'PYM'
 import sys
 src = open(sys.argv[1]).read()
@@ -522,10 +522,29 @@ open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
 PYM
   then : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name: the edit did not apply"; return; fi
   o=$(python3 -B -I "$m" "$file" 2>&1); rc=$?
+  # a mutant that crashes (traceback, or an exit code outside the lint's 0/1) is a harness failure, never a kill: the changed detector must still RUN and give another verdict
+  if grep -q "Traceback" <<<"$o" || { [ "$rc" != 0 ] && [ "$rc" != 1 ]; }; then : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name crashed (rc $rc): $(tail -n 1 <<<"$o" | head -c 160)"; return; fi
   if [ "$want" = clean ]; then [ "$rc" != 0 ] && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }
   else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }; fi
   : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name stayed green"; }
-for pair in fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT \
+# cnfm NAME 'old' 'new' CNF-CONTENT WANT-RC FIXTURE: the shared option-file parser (mysql_cnf.py) with ONE edit, run through the lint on that file: the real verdict is WANT-RC, the mutant must still run
+# (no traceback, rc 0/1/2) and end with another rc
+cnfm() { local name=$1 old=$2 new=$3 cnf=$4 want=$5 file=$6; n=$((n+1)); [ -z "$CNT" ] || return 0; local d="$T/cnfm.$n" o rc rc0; mkdir -p "$d"; cp "$LINT" "$MOD/scripts/mysql_cnf.py" "$d/"; printf '%b' "$cnf" > "$d/c.cnf"
+  python3 -B -I "$LINT" --server-config="$d/c.cnf" "$file" >/dev/null 2>&1; rc0=$?
+  if [ "$rc0" != "$want" ]; then : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name: the real lint gives rc $rc0, wanted $want"; return; fi
+  if ! python3 -I - "$MOD/scripts/mysql_cnf.py" "$d/mysql_cnf.py" "$old" "$new" <<'PYM'
+import sys
+src = open(sys.argv[1]).read()
+if sys.argv[3] not in src: sys.exit(1)
+open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
+PYM
+  then : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name: the edit did not apply"; return; fi
+  o=$(python3 -B -I "$d/mysql_migration_lint.py" --server-config="$d/c.cnf" "$file" 2>&1); rc=$?
+  if grep -q "Traceback" <<<"$o" || [ "$rc" -gt 2 ]; then : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name crashed (rc $rc): $(tail -n 1 <<<"$o" | head -c 160)"; return; fi
+  if [ "$rc" != "$want" ]; then : > "$T/r.$n.ok"; echo "RED  cnf mutant: $name"; else : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name stayed green"; fi; }
+for pair in client_command_backslash_g:CLIENT-COMMAND client_command_shell:CLIENT-COMMAND exec_comment_semicolon_hides_drop:DROP-WITHOUT-ACK unterminated_executable_comment:UNTERMINATED-COMMENT \
+  unterminated_block_comment_mid_statement:UNTERMINATED-COMMENT sql_mode_no_backslash_escapes:SQL-MODE-CHANGE sql_mode_session_concat:SQL-MODE-CHANGE \
+  fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT \
   qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED \
   account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING \
   alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK \
@@ -554,6 +573,29 @@ printf "[mysqld]\nlock_wait_timeout = 86400\n" > "$T/cnf86400"; printf "[mysqld]
 lintc "a server lock_wait_timeout of 86400 bounds nothing" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnf86400" "$FXD/bad/no_lock_wait_timeout.sql"
 lintc "innodb_lock_wait_timeout is not lock_wait_timeout" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnfother" "$FXD/bad/no_lock_wait_timeout.sql"
 lintc "an unreadable --server-config is a usage error" exit:2 --server-config="$T/no-such.cnf" "$FXD/bad/no_lock_wait_timeout.sql"
+NLW="$FXD/bad/no_lock_wait_timeout.sql"
+printf '[mysqld]\nlock_wait_timeout = 10\nlock_wait_timeout = 86400\n' > "$T/cnf_override"; printf '[client]\nlock_wait_timeout = 10\n[mysqld]\nmax_connections = 5\n' > "$T/cnf_client"
+printf '[mysqld]\nlock-wait-timeout = 10\n' > "$T/cnf_dash"; printf '[mysqld]\nloose-lock-wait-timeout = 10\n' > "$T/cnf_loose"; printf '[MySQLD]\nlock_wait_timeout = 10 # ten\n' > "$T/cnf_case"
+printf '[mysqld]\nlock_wait_timeout = 10\n!include /etc/mysql/extra.cnf\n' > "$T/cnf_include"; printf '[mysqld]\nlock_wait_timeout = 10\nlock_wait_timeout = 20\n' > "$T/cnf_dup"
+printf '[server]\nlock_wait_timeout = 10\n' > "$T/cnf_server"; printf '[mariadbd]\nlock_wait_timeout = 10\n' > "$T/cnf_other_group"
+lintc "a later lock_wait_timeout = 86400 is refused, not taken from the first assignment" exit:2 --server-config="$T/cnf_override" "$NLW"
+lintc "a value under [client] bounds nothing" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnf_client" "$NLW"
+lintc "lock-wait-timeout with dashes is the same option" clean --server-config="$T/cnf_dash" "$NLW"
+lintc "the loose- prefix is read as the option" clean --server-config="$T/cnf_loose" "$NLW"
+lintc "section names are case-insensitive and a trailing # comment is dropped" clean --server-config="$T/cnf_case" "$NLW"
+lintc "an !include line is refused (the included file cannot be seen)" exit:2 --server-config="$T/cnf_include" "$NLW"
+lintc "two different assignments of the option are refused" exit:2 --server-config="$T/cnf_dup" "$NLW"
+lintc "[server] is a server group" clean --server-config="$T/cnf_server" "$NLW"
+lintc "a group the lint does not count ([mariadbd]) bounds nothing" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnf_other_group" "$NLW"
+cnfm "conflicting assignments not detected" 'if key in opts and opts[key] != v:' 'if False:' '[mysqld]\nlock_wait_timeout = 10\nlock_wait_timeout = 86400\n' 2 "$NLW"
+cnfm "the section filter is dropped" 'if sec not in groups:' 'if False:' '[client]\nlock_wait_timeout = 10\n' 1 "$NLW"
+cnfm "dashes are no longer underscores" '.replace("-", "_")' '.replace("-", "-")' '[mysqld]\nlock-wait-timeout = 10\n' 0 "$NLW"
+cnfm "the loose- prefix is not read" 'if key.startswith("loose_"):' 'if False:' '[mysqld]\nloose-lock-wait-timeout = 10\n' 0 "$NLW"
+cnfm "an !include line is not noticed" 'if ln.startswith(INCLUDE):' 'if False:' '[mysqld]\nlock_wait_timeout = 10\n!include /etc/mysql/extra.cnf\n' 2 "$NLW"
+cnfm "section names are case-sensitive" 'sec = m.group(1).strip().lower()' 'sec = m.group(1).strip()' '[MySQLD]\nlock_wait_timeout = 10\n' 0 "$NLW"
+cnfm "a trailing comment stays in the value" 'v = re.sub(r"\s+#.*$", "", v).strip()' 'v = v.strip()' '[mysqld]\nlock_wait_timeout = 10 # ten\n' 0 "$NLW"
+cnfm "an option outside a group is accepted" 'if sec is None:' 'if False:' 'lock_wait_timeout = 10\n[mysqld]\nmax_connections = 5\n' 2 "$NLW"
+
 lintc "the summary counts the suppressions" clean "$FXD/good/suppressions_on_their_own_statement.sql"
 mkdir -p "$T/emptydir"
 lintc "a directory with no .sql file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
@@ -590,6 +632,10 @@ lintm "CREATE TABLE AS SELECT accepted" 'if "SELECT" in ws:
                     add("CREATE-TABLE-AS-SELECT"' CREATE-TABLE-AS-SELECT "$FXD/bad/create_table_as_select.sql"
 lintm "INSERT ... SELECT unbounded accepted" 'if w0 in ("INSERT", "REPLACE") and "SELECT" in ws and' 'if False and' INSERT-SELECT-UNBOUNDED "$FXD/bad/insert_select_unbounded.sql"
 lintm "a UNIQUE index on a populated table accepted" 'if "UNIQUE" in ws[:4]:' 'if False:' UNIQUE-ADD-ON-POPULATED "$FXD/bad/unique_index_on_populated_table.sql"
+lintm "a backslash command is not noticed" 'if any(t.kind == "op" and t.text == "\\" for t in toks):' 'if False:' CLIENT-COMMAND "$FXD/bad/client_command_backslash_g.sql"
+lintm "an unterminated comment is not noticed" 'if any(t.kind == "bad" for t in toks):' 'if False:' UNTERMINATED-COMMENT "$FXD/bad/unterminated_block_comment_mid_statement.sql"
+lintm "SET sql_mode is not noticed" 'if w0 == "SET" and any("SQL_MODE" in x for x in ws):' 'if False:' SQL-MODE-CHANGE "$FXD/bad/sql_mode_no_backslash_escapes.sql"
+lintm "a ; inside an executable comment does not end a statement" 'if body[m.end():].rstrip().endswith(delim):' 'if False:' DROP-WITHOUT-ACK "$FXD/bad/exec_comment_semicolon_hides_drop.sql"
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----

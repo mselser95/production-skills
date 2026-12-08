@@ -27,6 +27,8 @@
 #   FK-ADD-UNVALIDATED       ADD FOREIGN KEY with foreign_key_checks off (the only way to run it INPLACE) and no orphan-count step on that table earlier in the file: the key is then
 #                            added over existing orphan rows without a word (seen). An orphan-count step is a SELECT with COUNT and either NOT EXISTS or LEFT JOIN ... IS NULL, with the table in a FROM or JOIN and every foreign-key column
 #                            named somewhere in it (LIMIT: it does not check that the column sits in the predicate, nor that the count is acted on: the migration cannot branch)
+#   CLIENT-COMMAND / UNTERMINATED-COMMENT / SQL-MODE-CHANGE   places where the mysql client reads the text differently from this lint (seen against the pinned client): a backslash command
+#                            (\\g ends the statement, \\! runs a shell command), an unterminated /* comment, SET sql_mode (NO_BACKSLASH_ESCAPES changes where a string ends)
 #   ALTER-IGNORE             ALTER IGNORE TABLE: silently DELETES rows that violate a new unique key (seen with ALGORITHM=COPY; INPLACE is refused)
 #   UNRECOGNISED-ALTER       an ALTER TABLE specification this lint does not know (FORCE, PARTITION BY, REMOVE PARTITIONING, ...) on an existing table: closed world, it is refused until acknowledged
 #   UNRECOGNISED-STATEMENT   a statement kind outside the lint's allow list (CALL, PREPARE/EXECUTE, ALTER VIEW, CREATE SERVER, ...): it cannot be judged
@@ -58,7 +60,7 @@ RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-
          "TRUNCATE-WITHOUT-ACK", "RENAME-WITHOUT-ACK", "DDL-IN-TRANSACTION", "DDL-WITH-DATA", "FK-ADD-COPIES", "ENGINE-CHARSET-CHANGE",
          "ACCOUNT-STATEMENT", "SET-GLOBAL", "DEFINER-OBJECT", "UNBOUNDED-DML", "EXEC-COMMENT", "FILE-ACCESS", "DDL-NO-LOCK-WAIT-TIMEOUT",
          "ALTER-IGNORE", "UNRECOGNISED-ALTER", "UNRECOGNISED-STATEMENT", "FK-ADD-UNVALIDATED", "OPTIMIZE-TABLE", "CREATE-TABLE-AS-SELECT", "INSERT-SELECT-UNBOUNDED",
-         "UNIQUE-ADD-ON-POPULATED")
+         "UNIQUE-ADD-ON-POPULATED", "CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE")
 MIN_REASON = 10
 SERVER_LWT = None   # set by --server-config FILE: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
 KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SELECT", "SHOW", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
@@ -122,9 +124,14 @@ def tokenize(raw, comments, findings_exec):
                 findings_exec.append(line)
                 sub_comments = []
                 inner = tokenize(body[m.end():], sub_comments, [])
-                for _, _, toks in inner:
+                for k_, (_, _, toks) in enumerate(inner):
                     for t in toks:
                         cur.append(Tok(t.kind, t.text, line))
+                    last_line = line
+                    if k_ < len(inner) - 1:
+                        end_stmt()   # the client splits at a `;` inside /*! ... */ too (seen): so does the lint
+                if body[m.end():].rstrip().endswith(delim):
+                    end_stmt()   # the last `;` of the comment ends a statement as well
                 line_has_code = True; last_line = line
             else:
                 comments.append((line, raw[i:j + 2], line_has_code))
@@ -293,6 +300,12 @@ def lint_file(path, raw, out):
         if not ws:
             continue
         w0 = ws[0]
+        if any(t.kind == "bad" for t in toks):
+            add("UNTERMINATED-COMMENT", idx, sl, "an unterminated /* ... */ comment: the client sends the text after it, the lint cannot see where the statement ends")
+        if any(t.kind == "op" and t.text == "\\" for t in toks):
+            add("CLIENT-COMMAND", idx, sl, "a backslash outside a string: a mysql client command (\\g ends the statement, \\! runs a shell command, seen): the text after it is a different statement than the lint reads")
+        if w0 == "SET" and any("SQL_MODE" in x for x in ws):
+            add("SQL-MODE-CHANGE", idx, sl, "SET sql_mode changes how the client and server read the text that follows (NO_BACKSLASH_ESCAPES: the client then splits `'a\\'; SELECT 2;` differently from this lint, seen)")
         if w0 not in KNOWN_FIRST:
             add("UNRECOGNISED-STATEMENT", idx, sl, "a statement this lint does not know (%s ...): it cannot be judged, so it is refused until acknowledged" % w0); continue
         # transaction state
@@ -556,10 +569,17 @@ def main(argv):
         elif a.startswith("--server-config="):
             global SERVER_LWT
             try:
-                m = re.search(r"(?m)^\s*lock_wait_timeout\s*=\s*(\d+)\s*(?:#.*)?$", open(a.split("=", 1)[1], encoding="utf-8").read())
-            except OSError as e:
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                import mysql_cnf   # the ONE option-file parser, shared with mysql-check.sh
+                text = open(a.split("=", 1)[1], encoding="utf-8").read()
+            except (OSError, ImportError) as e:
                 print("mysql-migration-lint: --server-config: %s" % e, file=sys.stderr); return 2
-            SERVER_LWT = int(m.group(1)) if m else None
+            items, problems = mysql_cnf.entries(text)
+            opts, more = mysql_cnf.effective(items, {"mysqld", "server"})
+            if problems + more:
+                print("mysql-migration-lint: --server-config refused: %s" % "; ".join(problems + more), file=sys.stderr); return 2
+            v_ = opts.get("lock_wait_timeout")
+            SERVER_LWT = int(v_) if v_ is not None and v_.isdigit() else None
         elif a.startswith("-"): print("usage: mysql_migration_lint.py [--allow-empty] DIR_OR_FILE ...", file=sys.stderr); return 2
         else: paths.append(a)
     if not paths:

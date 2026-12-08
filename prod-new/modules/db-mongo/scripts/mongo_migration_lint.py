@@ -40,7 +40,7 @@ import json, os, re, sys
 
 RULES = ("BACKGROUND-OPTION", "DROP-INDEX-DECLARED", "DROP-ALL-INDEXES", "COLLMOD-VALIDATOR-NO-STAGING", "UPDATE-MANY-UNBOUNDED", "RENAME-COLLECTION",
          "DROP-DATABASE", "DROP-COLLECTION", "ROLE-USER-CHANGE", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "SERVER-ADMIN", "SERVER-JS",
-         "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION")
+         "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION", "IDENT-ESCAPE", "AMBIGUOUS-SYNTAX")
 MIN_REASON = 10
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 WARNINGS = ("BACKGROUND-OPTION",)   # printed as WARN, never failing
@@ -58,7 +58,7 @@ WRITE_FNS = {"insertOne", "insertMany", "updateOne", "updateMany", "replaceOne",
              "findOneAndDelete", "findAndModify", "remove", "update", "save", "insert"}
 ADMIN_CMDS = {"setParameter", "shutdown", "replSetReconfig", "replSetStepDown", "setFeatureCompatibilityVersion", "fsync", "killOp", "killAllSessions", "setClusterParameter",
               "setDefaultRWConcern", "replSetInitiate", "replSetFreeze", "compact"}
-SERVER_JS_FNS = {"eval", "Function", "mapReduce"}
+SERVER_JS_FNS = {"eval", "Function", "mapReduce", "load"}
 SERVER_JS_KEYS = {"$where", "$function", "$accumulator"}
 PUNCT_BEFORE_REGEX = set("(,=:[!&|?{};+-*%<>~^") | {"return", "typeof", "case", "in", "of", "void", "delete", "throw", "else", "do"}
 
@@ -116,9 +116,12 @@ def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
                     elif raw[j] == "]": incls = False
                     elif raw[j] == "/" and not incls: break
                     j += 1
-                j += 1
-                while j < n and (raw[j].isalpha()): j += 1
-                toks.append(Tok("regex", "", line)); code_on_line = True; i = j; continue
+                if j < n and raw[j] == "/":   # closed on this line: a regex literal. Not closed: a division (a "regex" would swallow the rest of the line and hide what follows)
+                    if prev is not None and prev.kind == "punct" and prev.text == "}":
+                        toks.append(Tok("ambig", "/", line))   # after a `}` only the parser knows (`{} / 2` or a regex statement): refused
+                    j += 1
+                    while j < n and (raw[j].isalpha()): j += 1
+                    toks.append(Tok("regex", "", line)); code_on_line = True; i = j; continue
         m = re.match(r"[A-Za-z_$][\w$]*", raw[i:i + 200])
         if m:
             toks.append(Tok("ident", m.group(0), line)); code_on_line = True; i += m.end(); continue
@@ -245,21 +248,30 @@ def lint_file(path, raw, declared, out):
                     j += 2; continue
                 break
             if ok: aliases.add(toks[k + 1].text)
+    for k, t in enumerate(toks):
+        if t.kind == "ambig":
+            add("AMBIGUOUS-SYNTAX", k, "a `/` after a `}`: a regular expression or a division, only the parser knows; the lint cannot tell what the rest of the line is")
+        if t.kind == "punct" and t.text == "\\":
+            add("IDENT-ESCAPE", k, "a backslash outside a string, regex or comment: a \\u escape can spell any identifier (`.\\u0064rop()` is `.drop()`), the lint cannot read it")
     # closed world: a method called on the database handle (or a collection of it) that the lint does not know is a finding
     KNOWN_OPS = SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"}
     for k, t in enumerate(toks):
         if t.kind == "ident" and t.text in aliases and (k == 0 or toks[k - 1].text != "."):
-            j = k + 1
+            j = k + 1; last_call = None
             while j + 1 < len(toks) and toks[j].text == "." and toks[j + 1].kind == "ident":
                 nm = toks[j + 1].text
                 if j + 2 < len(toks) and toks[j + 2].text == "(":
+                    last_call = nm
                     if nm not in KNOWN_OPS:
                         add("UNRECOGNISED-OPERATION", j + 1, "%s() is not an operation this lint knows: it cannot be judged, so it is refused until acknowledged" % nm)
                     cl = match_paren(toks, j + 2)
                     if cl < 0: break
                     j = cl + 1
                 else:
+                    last_call = None
                     j += 2
+            if j < len(toks) and toks[j].text == "[" and (toks[j - 1].kind == "ident" or last_call in ("getSiblingDB", "getCollection", "getDB")):
+                add("UNRECOGNISED-OPERATION", j, "a computed member access on the database handle (`db[name]`): the name is not a literal, so the lint cannot tell which operation it is")
 
     for i, t in enumerate(toks):
         if t.kind not in ("ident", "str"):

@@ -275,10 +275,14 @@ open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
 PYM
   then bad=1; echo "FAIL lint mutant: $name: the edit did not apply"; return; fi
   o=$(python3 -B -I "$m" "${DECL[@]}" "$file" 2>&1); rc=$?
+  # a mutant that crashes (traceback, or an exit code outside the lint's 0/1) is a harness failure, never a kill: the changed detector must still RUN and give another verdict
+  if grep -q "Traceback" <<<"$o" || { [ "$rc" != 0 ] && [ "$rc" != 1 ]; }; then bad=1; echo "FAIL lint mutant: $name crashed (rc $rc): $(tail -n 1 <<<"$o" | head -c 160)"; return; fi
   if [ "$want" = clean ]; then [ "$rc" != 0 ] && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }
   else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }; fi
   bad=1; echo "FAIL lint mutant: $name stayed green"; }
-for pair in suppression_covers_two_drops_on_one_line:DROP-COLLECTION suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON command_drop_indexes_star:DROP-ALL-INDEXES command_drop_indexes_declared:DROP-INDEX-DECLARED admin_command_drop_database:DROP-DATABASE convert_to_capped_method:CONVERT-TO-CAPPED convert_to_capped_command:CONVERT-TO-CAPPED aggregate_out:AGG-WRITE-STAGE aggregate_merge:AGG-WRITE-STAGE reindex:REINDEX unique_index_literal:UNIQUE-INDEX-ON-EXISTING delete_many_trivially_true_filter:UPDATE-MANY-UNBOUNDED update_many_ne_null_filter:UPDATE-MANY-UNBOUNDED majority_without_wtimeout:WRITE-CONCERN-NO-TIMEOUT bracket_access_drop:DROP-COLLECTION unknown_method_on_a_collection:UNRECOGNISED-OPERATION unknown_method_through_an_alias:UNRECOGNISED-OPERATION unknown_command:UNRECOGNISED-OPERATION command_insert_without_concern:WRITE-WITHOUT-CONCERN \
+for pair in division_after_object_literal_hides_the_line:DROP-DATABASE regex_or_division_after_a_closing_brace:AMBIGUOUS-SYNTAX unicode_escape_spells_an_identifier:IDENT-ESCAPE \
+  computed_member_concatenation:UNRECOGNISED-OPERATION computed_member_variable:UNRECOGNISED-OPERATION load_another_script:SERVER-JS \
+  suppression_covers_two_drops_on_one_line:DROP-COLLECTION suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON command_drop_indexes_star:DROP-ALL-INDEXES command_drop_indexes_declared:DROP-INDEX-DECLARED admin_command_drop_database:DROP-DATABASE convert_to_capped_method:CONVERT-TO-CAPPED convert_to_capped_command:CONVERT-TO-CAPPED aggregate_out:AGG-WRITE-STAGE aggregate_merge:AGG-WRITE-STAGE reindex:REINDEX unique_index_literal:UNIQUE-INDEX-ON-EXISTING delete_many_trivially_true_filter:UPDATE-MANY-UNBOUNDED update_many_ne_null_filter:UPDATE-MANY-UNBOUNDED majority_without_wtimeout:WRITE-CONCERN-NO-TIMEOUT bracket_access_drop:DROP-COLLECTION unknown_method_on_a_collection:UNRECOGNISED-OPERATION unknown_method_through_an_alias:UNRECOGNISED-OPERATION unknown_command:UNRECOGNISED-OPERATION command_insert_without_concern:WRITE-WITHOUT-CONCERN \
   background_in_create_indexes_command:warn:BACKGROUND-OPTION background_option:warn:BACKGROUND-OPTION block_comment_before_statement:DROP-DATABASE call_inside_a_template:DROP-DATABASE \
   collmod_quoted_keys:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_explicit_strict_error:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_no_staging:COLLMOD-VALIDATOR-NO-STAGING \
   comment_marker_inside_a_string:DROP-DATABASE delete_many_unbounded:UPDATE-MANY-UNBOUNDED drop_all_indexes:DROP-ALL-INDEXES drop_collection_command:DROP-COLLECTION \
@@ -290,7 +294,7 @@ for pair in suppression_covers_two_drops_on_one_line:DROP-COLLECTION suppression
   write_without_concern:WRITE-WITHOUT-CONCERN; do
   lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.js"
 done
-for g in commands_and_aliases_done_right 0001_all_good decoys_in_comments_and_strings dynamic_options_are_not_judged reads_and_unrelated_names; do lintc "good $g is clean" clean "$FXD/good/$g.js"; done
+for g in indexing_data_is_fine commands_and_aliases_done_right 0001_all_good decoys_in_comments_and_strings dynamic_options_are_not_judged reads_and_unrelated_names; do lintc "good $g is clean" clean "$FXD/good/$g.js"; done
 lintc "the module's own migrations are clean" clean "$MOD/mongo/migrations"
 mkdir -p "$T/emptydir"
 lintc "a directory with no .js file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
@@ -324,12 +328,18 @@ lintm "an unknown method passes" 'if nm not in KNOWN_OPS:' 'if False:' UNRECOGNI
 lintm "aliases of the database handle not followed" 'aliases.add(toks[k + 1].text)' 'pass' UNRECOGNISED-OPERATION "$FXD/bad/unknown_method_through_an_alias.js"
 lintm "bracket access not normalised" 'toks = normalise_brackets(toks)' 'pass' DROP-COLLECTION "$FXD/bad/bracket_access_drop.js"
 lintm "an unknown command passes" 'if cmd is not None and cmd not in known:' 'if False:' UNRECOGNISED-OPERATION "$FXD/bad/unknown_command.js"
-lintm "a trivially true filter is bounded" 'bool(re.fullmatch(' 'bool(re.fullmatch(r"NEVER", ' UPDATE-MANY-UNBOUNDED "$FXD/bad/delete_many_trivially_true_filter.js"
+lintm "a trivially true filter is bounded" 'or bool(re.fullmatch(' 'or False and bool(re.fullmatch(' UPDATE-MANY-UNBOUNDED "$FXD/bad/delete_many_trivially_true_filter.js"
 lintm "majority needs no wtimeout" 'if len(v) == 1 and v[0].text == "majority" and not' 'if False and not' WRITE-CONCERN-NO-TIMEOUT "$FXD/bad/majority_without_wtimeout.js"
 lintm "an unused suppression accepted" 'if not a[4]:' 'if False:' UNUSED-SUPPRESSION "$FXD/bad/suppression_unused.js"
 lintm "a one-word reason accepted" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_reason_too_short.js"
 lintm "reIndex accepted" 'if name == "reIndex":' 'if False:' REINDEX "$FXD/bad/reindex.js"
 lintm "a unique index on existing data accepted" 'if k_ == "unique":' 'if False:' UNIQUE-INDEX-ON-EXISTING "$FXD/bad/unique_index_literal.js"
+lintm "a regex that never closes swallows the line" 'if j < n and raw[j] == "/":' 'if True:' DROP-DATABASE "$FXD/bad/division_after_object_literal_hides_the_line.js"
+lintm "a / after } is not refused" 'if t.kind == "ambig":' 'if False:' AMBIGUOUS-SYNTAX "$FXD/bad/regex_or_division_after_a_closing_brace.js"
+lintm "an escape in an identifier is not noticed" 'if t.kind == "punct" and t.text == "\\":' 'if False:' IDENT-ESCAPE "$FXD/bad/unicode_escape_spells_an_identifier.js"
+lintm "a computed member access passes" 'if j < len(toks) and toks[j].text == "[" and' 'if False and' UNRECOGNISED-OPERATION "$FXD/bad/computed_member_variable.js"
+lintm "load() is accepted" 'SERVER_JS_FNS = {"eval", "Function", "mapReduce", "load"}' 'SERVER_JS_FNS = {"eval", "Function", "mapReduce"}' SERVER-JS "$FXD/bad/load_another_script.js"
+lintm "indexing data returned by a call is refused" 'toks[j - 1].kind == "ident" or last_call in' 'True or last_call in' clean "$FXD/good/indexing_data_is_fine.js"
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]
