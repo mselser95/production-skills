@@ -57,6 +57,9 @@ fx good
 cat >"$tmp/good/scripts/tests/lib/helpers.sh" <<'EOF'
 lib_helper() { echo lib; }
 EOF
+cat >"$tmp/good/scripts/target-lib.sh" <<'EOF'
+target_only_fn() { echo target; }
+EOF
 cat >"$tmp/good/scripts/lifted-src.sh" <<'EOF'
 lifted() { echo lifted; }
 EOF
@@ -70,6 +73,9 @@ local_helper() { echo local; }
 function kw_helper { echo kw; }
 eval "$(sed -n '/^lifted() {/,/^}/p' "$here/../lifted-src.sh")"
 local_helper; lib_helper; kw_helper; lifted
+lib="$here/../target-lib.sh"
+. "$lib"
+target_only_fn
 if command -v exotic-tool >/dev/null; then exotic-tool --x; fi
 for ((i = 0; i < 3; i++)); do :; done
 env -u SOMEVAR local_helper
@@ -120,10 +126,12 @@ early_one
 early_one() { echo late; }
 later_ok
 in_body
+same_line; same_line() { :; }
 EOF
 run "$chk" "$tmp/early"
 if [[ "$RC" -eq 1 && "$(has "$OUT" "e-selftest.sh:4 'early_one' is called at top level before its definition")" -eq 1 \
-  && "$(grep -c 'undefined-helper: ' <<<"$OUT" || true)" -eq 1 ]]; then ok; else bad "early: want exactly early_one:4, got rc=$RC: $OUT"; fi
+  && "$(has "$OUT" "e-selftest.sh:8 'same_line' is called")" -eq 1 \
+  && "$(grep -c 'undefined-helper: ' <<<"$OUT" || true)" -eq 2 ]]; then ok; else bad "early: want exactly early_one:4, same_line:8, got rc=$RC: $OUT"; fi
 
 # ---- arg: a function that runs an argument as a command
 fx arg
@@ -175,6 +183,17 @@ if [[ "$RC" -eq 1 && "$(has "$OUT" "u-selftest.sh:2 untokenizable")" -eq 1 ]]; t
 run "$chk" "$tmp/untok" --files scripts/tests/gone-selftest.sh
 if [[ "$RC" -eq 2 && "$(has "$OUT" "cannot read")" -eq 1 && "$(has "$OUT" "Traceback")" -eq 0 ]]; then ok; else bad "unreadable: want exit 2, one line, no traceback, got rc=$RC: $OUT"; fi
 
+# ---- a relative or symlinked --root gives the same verdict as the absolute one (bad and good fixtures)
+ln -s "$tmp/good" "$tmp/goodlink"
+for fxn in bad good; do
+  run "$chk" "$tmp/$fxn"; abs_out="$OUT"; abs_rc="$RC"
+  OUT=$(cd "$tmp/$fxn" && python3 -B -I "$chk" --root . --ci-commands "$ci" 2>&1); rc1=$?; out1="$OUT"
+  OUT=$(cd "$tmp" && python3 -B -I "$chk" --root "$fxn" --ci-commands "$ci" 2>&1); rc2=$?; out2="$OUT"
+  if [[ "$rc1" -eq "$abs_rc" && "$rc2" -eq "$abs_rc" && "$out1" == "$abs_out" && "$out2" == "$abs_out" ]]; then ok; else bad "relative root ($fxn): abs rc=$abs_rc, '--root .' rc=$rc1, parent-relative rc=$rc2: $out1 / $out2"; fi
+done
+run "$chk" "$tmp/goodlink"
+if [[ "$RC" -eq 0 ]]; then ok; else bad "symlinked root: want exit 0 like the real path, got rc=$RC: $OUT"; fi
+
 # ---- header of the CI snapshot: provenance of what the allow list is made from
 if [[ "$(grep -c -E '^# image: [a-z0-9.:-]+$' "$ci" || true)" -eq 1 \
   && "$(grep -c -E '^# digest: sha256:[0-9a-f]{64}$' "$ci" || true)" -eq 1 \
@@ -205,6 +224,10 @@ mutate untok untok 'findings.add((rel, ln, "untok", what))' 'pass' && { [[ "$RC"
 # the blocker of review 1: any `name()` text anywhere counts as a definition
 mutate textdef tok '    lx.text = text' '    lx.text = text; lx.defs |= set(re.findall(r"(?<![\w$])([A-Za-z_][A-Za-z0-9_]*)\(\)", text))' \
   && { [[ "$(has "$OUT" "command 'undefA'")" -eq 0 && "$(has "$OUT" "command 'undefC'")" -eq 0 ]] && ok || bad "mutation textdef: the text-harvest mutant was not caught by the tokens case"; }
+
+# the relative-root verdict depends on the root being normalised: without it the good fixture goes red from inside itself
+mutate norm good 'root = os.path.realpath(root)' 'pass' \
+  && { OUT=$(cd "$tmp/good" && python3 -B -I "$tmp/mut-norm.py" --root . --ci-commands "$ci" 2>&1); [[ $? -ne 0 ]] && ok || bad "mutation norm: without root normalisation a relative root still passed (the case is vacuous)"; }
 
 printf '%d ok, %d failed\n' "$pass" "$failed"
 if [[ $((pass + failed)) -eq 0 ]]; then exit 2; fi

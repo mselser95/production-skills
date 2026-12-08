@@ -31,7 +31,9 @@ a fast gate): retake it when ps-ci changes.
 
 Named limits (out of static reach): a helper defined only inside `if false`
 or any branch not taken; a name built at run time ("$prefix_x"); a function
-passed through TWO layers of dispatch; a helper called only via `trap`
+passed through TWO layers of dispatch; an early call that reaches the late
+definition THROUGH another function (`g() { h; }; g; h() {}`: a name-keyed walk
+reported 30 false findings on redefined helpers such as `fail()`); a helper called only via `trap`
 or `xargs bash -c`; a definition a here-doc writes into a file the selftest
 later runs (only `/^name() {/` sed ranges and `eval "name() ..."` are seen).
 
@@ -86,6 +88,7 @@ class Lexer:
         self.eval_seen = False
         self.eval_sites = []  # lines of `eval` (a lift of code at run time)
         self.probed = set()   # words the file probes: `command -v X`, `type X`
+        self.defpos = {}      # function name -> offset of its definition
         self.deflines = {}    # function name -> first definition line
         self.untok = []       # (line, what): the tokenizer lost its place
         self.fn_depth = 0     # inside a function body (shared with $( ) recursion)
@@ -93,8 +96,10 @@ class Lexer:
         self.dispatch = {}    # function -> absolute arg positions it runs as a command
         self.lifted = set()
 
-    def define(self, name, line):
+    def define(self, name, line, pos=None):
         self.defs.add(name)
+        if pos is not None:
+            self.defpos.setdefault(name, pos)
         self.deflines.setdefault(name, line)
 
     def line(self, i):
@@ -253,7 +258,7 @@ class Lexer:
         sub.fstack = self.fstack
         sub.parse_list(0, None)
         base = self.line(i) - 1
-        self.cmds += [[w, ln + base, a, t] for w, ln, a, t in sub.cmds]
+        self.cmds += [[w, ln + base, a, t, None, e] for w, ln, a, t, _p, e in sub.cmds]
         self.defs |= sub.defs
         for k, v in sub.deflines.items():
             self.deflines.setdefault(k, v + base)
@@ -398,7 +403,7 @@ class Lexer:
                 continue
             if fn_next:
                 fn_next = False
-                self.define(w, self.line(start))
+                self.define(w, self.line(start), start)
                 pending_fn = w
                 # optional () after the name
                 k = self.skip_ws(i)
@@ -476,7 +481,7 @@ class Lexer:
             k = self.skip_ws(i)
             if (not dyn and NAME.match(w) and s.startswith("(", k)
                     and s[self.skip_ws(k + 1):self.skip_ws(k + 1) + 1] == ")"):
-                self.define(w, self.line(start))
+                self.define(w, self.line(start), start)
                 pending_fn = w
                 i = self.skip_ws(k + 1) + 1
                 cmdpos = True
@@ -511,7 +516,8 @@ class Lexer:
             if w == "shift" and not dyn:
                 self.shift_by(1)
             pending_fn = ""
-            cur = [w, self.line(start), [], self.fn_depth == 0]
+            cur = [w, self.line(start), [], self.fn_depth == 0, start,
+                   self.fstack[-1]["name"] if self.fstack else ""]
             cur_name = w
             self.cmds.append(cur)
             if w in WRAPPERS and not dyn:
@@ -817,6 +823,8 @@ def main(argv):
         elif x == "--files":
             files = a
             a = []
+    root = os.path.realpath(root)
+    files = [os.path.realpath(f if os.path.isabs(f) else os.path.join(root, f)) for f in files]
     if ci_file is None:
         ci_file = os.path.join(root, "scripts", "undefined-helper-ci-commands.txt")
     ci = load_ci(ci_file) | KEYWORDS | set(OTHER_IMAGE_TOOLS)
@@ -875,14 +883,18 @@ def main(argv):
             for q in repo.closure(p)[2]:
                 for k, v in repo.get(q).dispatch.items():
                     disp.setdefault(k, set()).update(v)
-            for w, ln, args, top in lx.cmds:
+            def later(h, ln, pos):
+                if pos is not None and h in lx.defpos:
+                    return lx.defpos[h] > pos
+                return lx.deflines.get(h, 0) > ln
+            for w, ln, args, top, pos, encl in lx.cmds:
                 known = lambda x: (x in defs or x in ci or "/" in x or "\0" in x
                                    or x == "" or ASSIGN.match(x))
                 if not known(w):
                     findings.add((rel, ln, "undef", w))
-                elif (top and w in lx.defs and w not in other and w not in ci
-                      and lx.deflines.get(w, 0) > ln):
-                    findings.add((rel, ln, "early", "%s|%d" % (w, lx.deflines[w])))
+                elif top and w in lx.defs and w not in other and w not in ci:
+                    if later(w, ln, pos):
+                        findings.add((rel, ln, "early", "%s|%d" % (w, lx.deflines[w])))
                 if w in disp and w in defs:
                     for idx in disp[w]:
                         if idx - 1 < len(args):
