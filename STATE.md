@@ -3395,3 +3395,24 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
   as the writer; "rc 0 without the row" must be the CI invocation, not a sibling one (probe wiring).
 - Next after Elixir lands: service-cpp, service-scala (one registration agent at a time).
 - Owner questions still open: digest bump for verify-standard.sh lock patch; temp-dir entries not created by this job.
+
+## 2026-12-08 — batches 47-52
+- Merged: #175 JVM tool-classpath audit (2e819e4e), #174 cache contracts mv + in-process (89c08582),
+  #177 rabbitmq selftest zombie (f349e196), #176 streams pass 2 (6906f21f), #179 claims table for all 13 contracts
+  (bed4a1f7), #181 selftest filter + count hook x5 (77ee2ff5), #180 Java recovery (0fe1962d), #183 Elixir recovery (52b3e610).
+- Open: #178 outbox pass 2 (Opus OK on b1b87001; CI red by integration-train-c flake, not re-run);
+  #182 prod-db-expert (3rd Opus read on 63f8e28b; SQL proven on PG 18.7; live lane made non-destructive);
+  #184 dynamodb observability (Opus OK on b2830286, awaiting CI); #185 dotnet recovery (Opus OK on c2bf9a89; CI red:
+  mutation-trend "1 suite fewer than recorded", suite unknown, agent diagnosing — never re-record to pass);
+  #186 kotlin recovery (fail-open before recovery found by the security review; fixing; also checking Java on master);
+  #187 train flake diagnostic (dump invisible under run-once --quiet: adding a FAIL-prefixed line);
+  #188 service-scala (Opus read in progress).
+- In progress: node+python and ruby+php journalled-duplicate recovery (b51/*).
+- Findings worth keeping: a defect found in one sibling lives in the others (recovery: Java, Kotlin, Elixir, .NET, Go);
+  reviewers reading without running missed things a server showed (db-expert: 7 wrong claims + 3 more by running);
+  an agent that edits a shared script must run that script's selftest, not just the script (probe-wiring, parity);
+  CI shows only `FAIL`-prefixed lines and the last 20 of a failing suite (run-once --quiet).
+- Go template recovery defect (prod-new/template/internal/platform/eventlog/eventlog.go) needs a digest bump: owner.
+- Rust template has no journal/recovery, no module check, no audit: its own piece of work.
+- Notes: notes/gap-audit-2026-12-08.md (ordered next work).
+- Owner questions open: digest bump (verify-standard lock + Go recovery); temp-dir entries; Oracle licence.
