@@ -390,6 +390,7 @@ sup_unused|UNUSED-SUPPRESSION|-- cassandra-lint-allow GC-GRACE-LOW: nothing here
 sup_wrong_rule|NOT-IDEMPOTENT,UNUSED-SUPPRESSION|-- cassandra-lint-allow GC-GRACE-LOW: other rule\nCREATE TABLE app.t (id uuid PRIMARY KEY);
 sup_unknown|UNKNOWN-SUPPRESSION|-- cassandra-lint-allow NO-SUCH-RULE: reason\nCREATE TABLE IF NOT EXISTS app.t (id uuid PRIMARY KEY);
 sup_noreason|BAD-SUPPRESSION,NOT-IDEMPOTENT|-- cassandra-lint-allow NOT-IDEMPOTENT:\nCREATE TABLE app.t (id uuid PRIMARY KEY);
+sup_nospace|BAD-SUPPRESSION,NOT-IDEMPOTENT|-- cassandra-lint-allowNOT-IDEMPOTENT: reason\nCREATE TABLE app.t (id uuid PRIMARY KEY);
 sup_noprefix_colon|BAD-SUPPRESSION,NOT-IDEMPOTENT|-- cassandra-lint-allow NOT-IDEMPOTENT reason\nCREATE TABLE app.t (id uuid PRIMARY KEY);
 sup_fixed_rule|BAD-SUPPRESSION,UNRECOGNISED-STATEMENT|-- cassandra-lint-allow UNRECOGNISED-STATEMENT: reason\nGRANT SELECT ON KEYSPACE app TO r;
 sup_runner_rule|BAD-SUPPRESSION,RUNNER-REFUSES|-- cassandra-lint-allow RUNNER-REFUSES: reason\nCREATE TABLE IF NOT EXISTS other.t1 (id uuid PRIMARY KEY);
@@ -406,7 +407,7 @@ DESTRUCTIVE-OUTSIDE-LANE|bad_drop_table,bad_alter_drop|dz_good_drop|        if l
 DESTRUCTIVE-OUTSIDE-LANE|bad_alter_with|dz_good_alter_comment|            lane_check("ALTER TABLE ... WITH")|            pass
 ALTER-COLUMN-TYPE|bad_alter_type|bad_alter_masked|W(toks, j + 2) == "type"|W(toks, j + 2) == "types"
 RENAME-NON-KEY-COLUMN|bad_rename_nonkey,bad_rename_nonkey2|good_rename_pk,good_rename_pk2,good_rename_inline_pk|                elif s not in known:|                elif s in known:
-RENAME-NON-KEY-COLUMN|bad_rename_unknown|good_rename_pk|                if known is None:|                if False:
+RENAME-NON-KEY-COLUMN|bad_rename_unknown|good_rename_pk|                if known is None:|                if known is None:\n                    continue\n                if False:
 INDEX-NOT-DECLARED|bad_index_undeclared,bad_index_other_table|good_index|not in ctx["declared"]:|in ctx["declared"]:
 INDEX-NOT-DECLARED|bad_index_other_table|good_index|if (tbl.lower(), inner[0][1].lower()) not in|if (inner[0][1].lower()) not in [c for _, c in ctx["declared"]] and (tbl.lower(), inner[0][1].lower()) not in
 INDEX-NOT-DECLARED|bad_index_collection|good_index|            else:\n                add("INDEX-NOT-DECLARED", "an index on a collection form|            elif False:\n                add("INDEX-NOT-DECLARED", "an index on a collection form
@@ -430,15 +431,15 @@ ALLOW-FILTERING|bad_allow_filtering|bad_select|seq(toks, i, "allow", "filtering"
 KEYSPACE-SIMPLESTRATEGY|bad_simple|rf_3|cls.endswith("simplestrategy")|cls.endswith("simplestrategyx")
 KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_2,bad_rf_1|rf_3,rf_5|elif n < PRODUCTION_RF:|elif n < 2:
 KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_2|rf_3|elif n < PRODUCTION_RF:|elif n <= PRODUCTION_RF:
-KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_str1|rf_str3|val.isascii() and val.isdigit() else None|val.isascii() and val.isdigit() else 99
-KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_neg,bad_rf_frac,bad_rf_word|rf_3|                if n is None:|                if False:
+KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_word,bad_rf_frac|rf_3|val.isascii() and val.isdigit() else None|val.isascii() and val.isdigit() else 99
+KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_neg,bad_rf_frac,bad_rf_word|rf_3|                if n is None:|                if n is None:\n                    continue\n                if False:
 KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_missing|rf_3|            if not rfs:|            if False:
 KEYSPACE-RF-BELOW-PRODUCTION|bad_rf_one_dc|rf_5|            for key, val in rfs:|            for key, val in rfs[:1]:
 KEYSPACE-DURABLE-WRITES-OFF|bad_durable,bad_durable_junk|durable_true|if W(toks, i + 2) != "true":|if W(toks, i + 2) == "true":
 KEYSPACE-DURABLE-WRITES-OFF|bad_durable_junk|durable_true|if W(toks, i + 2) != "true":|if W(toks, i + 2) == "false":
 GC-GRACE-LOW|bad_gc_3599|gc_3600|GC_GRACE_FLOOR = 3600|GC_GRACE_FLOOR = 3599
 GC-GRACE-LOW|bad_gc_3599|gc_3600|GC_GRACE_FLOOR = 3600|GC_GRACE_FLOOR = 3601
-GC-GRACE-LOW|bad_gc_neg,bad_gc_frac,bad_gc_word|gc_3600|                if v is None:|                if False:
+GC-GRACE-LOW|bad_gc_neg,bad_gc_frac,bad_gc_word|gc_3600|                if v is None:|                if v is None:\n                    continue\n                if False:
 GC-GRACE-LOW|bad_gc0|gc_col_name|and toks[i + 1][:2] == ("p", "="):   # `name =`|and toks[i + 1][:2] == ("p", "x"):   # `name =`
 COMPACTION-REPLACED|dz_bad_compaction|dz_good_alter_comment|if alter and W(toks, i) == "compaction"|if alter and W(toks, i) == "compactionx"
 RUNNER-REFUSES|refuse_type,refuse_unqualified,refuse_foreign_keyspace|good_create|    for ln, why in runner_verdict(cq, text, lane):|    for ln, why in []:
@@ -450,14 +451,15 @@ UNTERMINATED-STATEMENT|bad_unterminated|good_create|    if left:|    if False:
 EMPTY-MIGRATION|bad_empty|good_create|    if not stmts and not left:|    if False:
 UNUSED-SUPPRESSION|sup_unused,sup_wrong_rule|sup_ok|        if not hit:|        if False:
 UNUSED-SUPPRESSION|sup_trailing|sup_ok|            if sp[0] <= cl <= sp[1]:|            if False:
-UNUSED-SUPPRESSION|sup_scoped|sup_ok|        target[2][:] = [x for x in target[2] if x[0] != rule_]|        for sp_ in spans:\n            sp_[2][:] = [x for x in sp_[2] if x[0] != rule_]
+NOT-IDEMPOTENT|sup_scoped|sup_ok|        target[2][:] = [x for x in target[2] if x[0] != rule_]|        for sp_ in spans:\n            sp_[2][:] = [x for x in sp_[2] if x[0] != rule_]
 UNKNOWN-SUPPRESSION|sup_unknown|sup_ok|        if rule_ not in RULES:|        if False:
 BAD-SUPPRESSION|sup_fixed_rule,sup_runner_rule|sup_ok|        if rule_ in FIXED:|        if False:
 BAD-SUPPRESSION|sup_block|sup_ok|        if style != "line":|        if False:
 BAD-SUPPRESSION|sup_noreason,sup_two_rules|sup_ok|        if not reason.strip() or " " in rule_ or not rule_:|        if False:
-BAD-SUPPRESSION|sup_noprefix_colon|sup_ok|        if not rest[:1].isspace() or ":" not in rest:|        if False:
+BAD-SUPPRESSION|sup_nospace|sup_ok|        if not rest[:1].isspace() or ":" not in rest:|        if ":" not in rest:
+BAD-SUPPRESSION|sup_nospace|sup_ok|        if not rest[:1].isspace() or ":" not in rest:|        if not rest[:1].isspace() or ":" in rest:
 LM
-LINT_FIXED=7   # parity of the rule set (1) + invalid UTF-8, link named *.cql, bad index list, missing dir, empty dir, usage (6)
+LINT_FIXED=10   # harness control (1) + harness self-check (1) + tokenizer differential (1) + parity of the rule set (1) + invalid UTF-8, link named *.cql, bad index list, missing dir, empty dir, usage (6)
 lint_declared=$(( $(grep -c . <<<"$LINTCASES") + $(grep -c . <<<"$LINTMUT") + LINT_FIXED ))
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the same count the full run ends with) and stop before the batch checks run. N = the mutation
 # cases read above + the fixed cases (control, witness, heap, entrypoint guard) + the git-tree pair + the two layout cases.
@@ -552,20 +554,81 @@ PY
     if [ "$good" = 1 ]; then echo "PASS lint $id ($spec)"; ok=$((ok+1)); else echo "FAIL lint $id: expected $expect, rc=$rc found=[$found] runner=$rv: $(head -n 2 <<<"$o" | tr '\n' ' ')"; bad=$((bad+1)); fi
   done <<<"$LINTCASES"
   # DETECTOR-LEVEL mutants: the condition itself is changed in a copy of the lint; the mutation must apply, and the rule's fixtures (bad AND nearest good side) must then
-  # behave differently from the real lint on at least one of them
-  seen=" "; muts=0
+  # have the rule's OWN finding appear or disappear on at least one of them; the mutated lint must still RUN (exit 0 or 1, no traceback): a crash is a harness failure
+  seen=" "; muts=0; MUTD=$T/mutunit; mkdir -p "$MUTD/gates" "$MUTD/bootstrap"; cp "$CQ" "$MUTD/bootstrap/cqlclass.py"   # the copy sits in a unit-shaped tree: the lint finds the runner's classifier relative to itself
+  lint_judge() { local jr=$1 cid rf mo mrc mf ra rb; jred=0; jcrash=   # judge the mutated copy in $MUTD against the real lint on the given cases
+    for cid in $2; do [ -d "$T/lc.$cid" ] || { jcrash="no case $cid"; break; }
+      rf=$(lint_found "$(python3 -I "$LINT" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1)")
+      mo=$(python3 -I "$MUTD/gates/migration_lint.py" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1); mrc=$?
+      if [ "$mrc" -gt 1 ] || [[ $mo == *Traceback* ]]; then jcrash="the mutated lint crashed on $cid (rc $mrc): $(head -n 1 <<<"$mo" | cut -c1-100)"; break; fi
+      mf=$(lint_found "$mo"); [[ $rf == *" $jr "* ]] && ra=1 || ra=0; [[ $mf == *" $jr "* ]] && rb=1 || rb=0
+      [ "$ra" = "$rb" ] || jred=1; done; }
+  # CONTROL: the UNMUTATED lint copied into the mutants' own tree must give the real lint's exact output and exit code on every fixture; otherwise no row can be judged
+  lint_run=$((lint_run+1)); harness_ok=1; cp "$LINT" "$MUTD/gates/migration_lint.py"
+  for d in "$T"/lc.*/; do d=${d%/}; [ -d "$d/mig" ] || continue
+    a1=$(python3 -I "$LINT" --migrations "$d/mig" --indexes "$d/idx.json" 2>&1); r1=$?; a2=$(python3 -I "$MUTD/gates/migration_lint.py" --migrations "$d/mig" --indexes "$d/idx.json" 2>&1); r2=$?
+    if [ "$r1" != "$r2" ] || [ "$a1" != "$a2" ]; then harness_ok=0; echo "FAIL lint: the mutation harness is broken: the unmutated copy does not behave like the lint (${d##*/}: rc $r1 vs $r2)"; bad=$((bad+1)); break; fi; done
+  [ "$harness_ok" = 0 ] || { echo "PASS lint: the unmutated copy in the mutants' tree behaves exactly like the lint on every fixture"; ok=$((ok+1)); }
   while IFS='|' read -r rule badids goodids anchor repl; do
-    [ -n "$rule" ] || continue; lint_run=$((lint_run+1)); muts=$((muts+1)); seen+="$rule "; cp "$LINT" "$T/lint_mut.py"
+    [ -n "$rule" ] || continue; lint_run=$((lint_run+1)); muts=$((muts+1)); seen+="$rule "; [ "$harness_ok" = 1 ] || continue; cp "$LINT" "$MUTD/gates/migration_lint.py"
     anchor=$(printf '%b' "$anchor"); repl=$(printf '%b' "$repl")
-    if ! sub "$T/lint_mut.py" "$anchor" "$repl" 2>"$T/lint_mut.err"; then echo "FAIL lint mutant $rule [$anchor]: did not apply: $(head -c 120 "$T/lint_mut.err")"; bad=$((bad+1)); continue; fi
-    if ! python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$T/lint_mut.py" 2>/dev/null; then echo "FAIL lint mutant $rule [$anchor]: the mutated lint is not valid python"; bad=$((bad+1)); continue; fi
-    red=0; for cid in ${badids//,/ } ${goodids//,/ }; do [ -d "$T/lc.$cid" ] || { echo "FAIL lint mutant $rule: no case $cid"; red=-1; break; }
-      [ "$(lint_verdict "$T/lc.$cid")" = "$(lint_verdict "$T/lc.$cid" "$T/lint_mut.py")" ] || red=1; done
-    if [ "$red" = 1 ]; then echo "RED  lint mutant $rule: [$anchor] -> [$repl]"; ok=$((ok+1)); else echo "FAIL lint mutant $rule [$anchor]: no fixture noticed (bad: $badids; good: $goodids)"; bad=$((bad+1)); fi
+    if ! sub "$MUTD/gates/migration_lint.py" "$anchor" "$repl" 2>"$T/lint_mut.err"; then echo "FAIL lint mutant $rule [$anchor]: did not apply: $(head -c 120 "$T/lint_mut.err")"; bad=$((bad+1)); continue; fi
+    if ! python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$MUTD/gates/migration_lint.py" 2>/dev/null; then echo "FAIL lint mutant $rule [$anchor]: the mutated lint is not valid python"; bad=$((bad+1)); continue; fi
+    lint_judge "$rule" "${badids//,/ } ${goodids//,/ }"; red=$jred; crash=$jcrash
+    if [ -n "$crash" ]; then echo "FAIL lint mutant $rule [$anchor]: $crash"; bad=$((bad+1)); elif [ "$red" = 1 ]; then echo "RED  lint mutant $rule: [$anchor] -> [$repl]"; ok=$((ok+1)); else echo "FAIL lint mutant $rule [$anchor]: the rule's finding did not appear or disappear on any fixture (bad: $badids; good: $goodids)"; bad=$((bad+1)); fi
   done <<<"$LINTMUT"
+  # HARNESS SELF-CHECK: a no-op edit that APPLIES (a comment) must be judged SURVIVED (no crash, no finding moved): the harness can say "not killed"
+  lint_run=$((lint_run+1)); cp "$LINT" "$MUTD/gates/migration_lint.py"
+  if ! sub "$MUTD/gates/migration_lint.py" 'PREFIX = "cassandra-lint-allow"' 'PREFIX = "cassandra-lint-allow"  # no-op edit' 2>"$T/lint_mut.err"; then echo "FAIL lint harness self-check: the no-op edit did not apply"; bad=$((bad+1))
+  else lint_judge GC-GRACE-LOW "bad_gc_3599 gc_3600"
+    if [ -z "$jcrash" ] && [ "$jred" = 0 ]; then echo "PASS lint harness self-check: a no-op edit that applies SURVIVES (the harness can report 'not killed')"; ok=$((ok+1)); else echo "FAIL lint harness self-check: a no-op edit was judged killed ($jcrash)"; bad=$((bad+1)); fi; fi
   lint_run=$((lint_run+1)); have=" "; for r in $(lint --rules); do have+="$r "; done
   same=1; for r in $have; do [[ $seen == *" $r "* ]] || same=0; done; for r in $seen; do [[ $have == *" $r "* ]] || same=0; done
   if [ "$same" = 1 ]; then echo "PASS lint: every rule the lint reports has a detector mutant ($muts mutants)"; ok=$((ok+1)); else echo "FAIL lint: rules [$have] != mutant table [$seen]"; bad=$((bad+1)); fi
+  # TOKENIZER DIFFERENTIAL: the lint's lexer and cqlclass's splitter are two tokenizers. Over every fixture file plus a generated corpus (each fixture wrapped in each
+  # comment style, with a `;` inside a string, a `$$` literal and a quoted identifier, and every 3-atom combination of hostile pieces) they must agree on the NUMBER of
+  # statements, or the runner's classifier must refuse the text (then the lint reports RUNNER-REFUSES) or one of them must refuse to tokenize.
+  lint_run=$((lint_run+1))
+  td=$(python3 -I - "$LINT" "$CQ" "$T" <<'PY'
+import glob, importlib.util, itertools, sys
+sys.dont_write_bytecode = True
+def load(n, p):
+    sp = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m); return m
+L, Q = load("ml", sys.argv[1]), load("cq", sys.argv[2])
+def counts(text):
+    try:
+        toks, _ = L.tokenize(text); st, left = L.split_statements(toks); a = len(st) + (1 if left else 0)
+    except L.LintError:
+        return None, None, "lint-refuses"
+    try: b = len(Q.statements(text))
+    except Q.Refuse: return a, None, "cqlclass-refuses"
+    return a, b, ""
+def runner_refuses(text):
+    return bool(L.runner_verdict(Q, text, "normal"))
+corpus = []
+for f in sorted(glob.glob(sys.argv[3] + "/lc.*/mig/*.cql") + glob.glob(sys.argv[3] + "/lc.*/mig/destructive/*.cql")):
+    corpus.append(open(f, encoding="utf-8").read())
+base = list(corpus)
+wraps = ["-- it's; \"x\" $$\n%s", "// it's; $$ \"\n%s", "/* ; ' $$ \" */ %s", "%s\n-- ; '\n", "%s\n// ; $$\n", "%s\n/* ; */",
+         "%s\nCREATE TABLE IF NOT EXISTS app.g (id uuid PRIMARY KEY) WITH comment = 'a;b''c;';", "%s\nCREATE TABLE IF NOT EXISTS app.g (id uuid PRIMARY KEY) WITH comment = $$ a;b ' $$;",
+         "%s\nCREATE TABLE IF NOT EXISTS app.g (id uuid PRIMARY KEY, \"a;b\" text);"]
+for t in base:
+    for w in wraps:
+        corpus.append((w % t).replace("\\n", "\n"))
+atoms = ["'a;b'", "$$;$$", "\"x;y\"", "-- ;\n", "// ;\n", "/* ; */", ";", "''", "'it''s;'", "$$ ' $$", "/* ' */", "-- '\n", "-- $$\n", "-- \"\n", "'--'", "'/*'", "$$--$$", "\"\"\"\"", "1--2\n", "a/*b*/c"]
+for combo in itertools.product(atoms, repeat=3):
+    corpus.append("SELECT " + " ".join(combo) + ";")
+bad = []
+for t in corpus:
+    a, b, why = counts(t)
+    if a is not None and b is not None and a != b and not runner_refuses(t):
+        bad.append((a, b, t))
+print("DISAGREE %d of %d" % (len(bad), len(corpus)))
+for a, b, t in bad[:5]:
+    print("  lint=%d cqlclass=%d: %r" % (a, b, t[:140]))
+PY
+)
+  if [ "${td%%$'\n'*}" = "DISAGREE 0 of ${td##*of }" ] && [ "${td#DISAGREE 0 of }" -gt 3000 ] 2>/dev/null; then echo "PASS lint: the lexer and cqlclass's splitter agree on the statement count (or the runner refuses) over ${td#DISAGREE 0 of } texts"; ok=$((ok+1)); else echo "FAIL lint tokenizer differential: $td"; bad=$((bad+1)); fi
   # error cases that need more than a text file
   lint_err() { local what=$1 want=$2 o rc; shift 2; o=$(lint "$@"); rc=$?; lint_run=$((lint_run+1)); if [ "$rc" = 2 ] && grep -q "$want" <<<"$o" && ! grep -q 'finding(s)' <<<"$o"; then echo "PASS lint error: $what (exit 2)"; ok=$((ok+1)); else echo "FAIL lint error: $what: rc=$rc $(head -n 2 <<<"$o")"; bad=$((bad+1)); fi; }
   E=$T/lerr; mkdir -p "$E/u/mig" "$E/l/mig" "$E/e/mig" "$E/b/mig"; lint_idx "$E/idx.json"
