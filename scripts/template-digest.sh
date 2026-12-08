@@ -95,7 +95,11 @@ short="${digest:0:12}"
 
 if [[ "${1:-}" == "--write" ]]; then
   # built into a sibling temp file and moved into place: a failure leaves the existing file byte-identical and no temp behind
-  tmp_out="$DIGEST_FILE.tmp"; trap 'rm -f "$tmp_out"' EXIT
+  # mktemp: a UNIQUE name made with an exclusive create in the digest's own directory, so two concurrent --write runs never share a temp, one run's trap never deletes
+  # the other's, and a symlink planted at a predictable name is never followed
+  tmp_out=$(mktemp "$DIGEST_FILE.XXXXXX") || { echo "template-digest: cannot create a temp file beside $DIGEST_FILE (the existing file is untouched)" >&2; exit 2; }
+  trap 'rm -f "$tmp_out"' EXIT
+  chmod 644 "$tmp_out" 2>/dev/null || true
   {
     printf '# TEMPLATE DIGEST — the version a scaffolded repo pins to.\n'
     printf '#\n'

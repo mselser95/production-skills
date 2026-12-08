@@ -1,0 +1,2 @@
+SET SESSION lock_wait_timeout = 5;
+ALTER TABLE orders ADD COLUMN note VARCHAR(10) NULL, LOCK=NONE;

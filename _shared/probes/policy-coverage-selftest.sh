@@ -109,6 +109,24 @@ check "zero rows extracted -> 2, not 0" 2 "$d" "ZERO rows"
 d=$(fixture nokeys); printf 'tiers:\n' > "$d/_shared/tier-policy.yaml"
 check "zero keys extracted -> 2, not 0" 2 "$d" "ZERO keys"
 
+# 8. A SORT THAT ABORTS leaves a PARTIAL (or empty) inventory: refused with rc 2 and named, never a comparison against what is left.
+mkdir -p "$work/sortstub/empty" "$work/sortstub/partial"
+printf '#!/bin/bash\nexit 134\n' > "$work/sortstub/empty/sort"
+printf '#!/bin/bash\nIFS= read -r l; printf "%%s\\n" "$l"; exit 134\n' > "$work/sortstub/partial/sort"
+chmod +x "$work"/sortstub/*/sort
+d=$(fixture sortabort)
+for mode in empty partial; do
+  out=$( cd "$d" && PATH="$work/sortstub/$mode:$PATH" bash _shared/probes/policy-coverage.sh 2>&1 ); rc=$?
+  if (( rc == 2 )) && [[ "$out" == *"sort aborted (rc 134)"* ]]; then printf '  ok    %-58s\n' "sort abort ($mode): refused (rc 2), named"; ok=$((ok+1))
+  else printf '  FAIL  %-58s rc=%s\n' "sort abort ($mode): refused (rc 2), named" "$rc"; failed=$((failed+1)); fi
+done
+mut=$(mktemp -d "$work/pcmut.XXXXXX"); cp -R "$d/_shared" "$mut/_shared"; sed -i.bak 's/^\[\[ \$src -eq 0 \]\] || sort_refuse sort "\$src"$/:/; s/^\[\[ \$krc -eq 0 \]\] || sort_refuse "awk or sort" "\$krc"$/:/' "$mut/_shared/probes/policy-coverage.sh"
+if ! cmp -s "$mut/_shared/probes/policy-coverage.sh" "$d/_shared/probes/policy-coverage.sh"; then
+  out=$( cd "$mut" && PATH="$work/sortstub/empty:$PATH" bash _shared/probes/policy-coverage.sh 2>&1 ); rc=$?
+  if [[ "$out" != *"sort aborted (rc 134)"* ]]; then printf '  ok    %-58s\n' "mutation: the status checks removed -> the abort is no longer named (RED)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s\n' "mutation: status checks removed still name the abort"; failed=$((failed+1)); fi
+else printf '  FAIL  %-58s\n' "mutation not applied (policy-coverage)"; failed=$((failed+1)); fi
+
 echo
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1

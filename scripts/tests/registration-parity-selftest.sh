@@ -180,6 +180,17 @@ def run(overlay=None):
     is_make = lambda u: u["kind"] in make_kinds or (u["kind"] == "app" and u["lang"] in make_app_langs)
     exp_vr = by(lambda u: u["lang"], lambda u: is_make(u) and verify_runs_check_fast(unit_makefile(t, u)))
     compare("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", exp_vr, table(mx, "VERIFY_RUNS_CHECK_FAST"))
+    # the live lane: a database unit whose `test` target runs a script that opens with an OPT-IN or LICENCE gate (`[ "${ACCEPT_EULA:-}" = Y ] ||` or
+    # `[ "${<NAME>_LIVE:-}" = 1 ] ||`) cannot pass in the root's CI, so its language is in LIVE_LANE_LANGUAGES (the leg never asks `test`); and every language listed
+    # there has such a gate (an exclusion with no reason is a lane silently dropped from CI)
+    LIVE_GATE = re.compile(r'\[ "\$\{(?:ACCEPT_EULA|[A-Z][A-Z0-9_]*_LIVE):-\}" = (?:Y|1) \] \|\|')
+    exp_live = {}
+    for u in mods:
+        mk = unit_makefile(t, u) if u["kind"] == "database" else None
+        tm = re.search(r"(?m)^test:[^\n]*\n\t@?bash \$\(SCRIPTS\)/(\S+)", mk) if mk else None
+        if tm and t.exists(u["dir"] + "/scripts/" + tm.group(1)) and LIVE_GATE.search(t.rd(u["dir"] + "/scripts/" + tm.group(1))):
+            exp_live.setdefault(u["lang"], []).append(u["mod"])
+    compare("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", exp_live, table(mx, "LIVE_LANE_LANGUAGES"))
     # the generated workflow: unit-path regex
     m = re.search(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf)
     if not m:
@@ -480,6 +491,10 @@ MUT += [
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "oracle", "ansible"', "dart", "remove"),
     ("monorepo-ci.yml language case", F_WF, '              dart) make -C "$UNIT_PATH" "$t";;\n', "", "dart", "remove"),
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "dart", "ansible"', "oracle", "remove"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)', "sqlserver", "remove"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("sqlserver",)', "oracle", "remove"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle", "mongodb")', "mongodb", "phantom"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[ "${ACCEPT_EULA:-}" = Z ] ||', "sqlserver", "phantom"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
     ("repo-schema.md app row (languages)", MR + "/docs/repo-schema.md", "| app | dart |", "| app | dartX |", "dart", "remove"),
