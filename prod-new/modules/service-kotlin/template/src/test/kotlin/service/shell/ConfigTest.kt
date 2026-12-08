@@ -46,4 +46,12 @@ class ConfigTest {
         assertEquals("dev", Config.from(mapOf()).revision)
         assertNull(Config.from(mapOf("OTEL_EXPORTER_OTLP_ENDPOINT" to "")).otlpEndpoint)
     }
+
+    @Test
+    fun theIdempotencyWindowHasADefaultAndABound() {
+        assertEquals(100_000, Config.from(mapOf()).idempotencyWindow)
+        assertEquals(7, Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "7")).idempotencyWindow)
+        assertThrows(ConfigException::class.java) { Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "0")) }
+        assertThrows(ConfigException::class.java) { Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "10000001")) }
+    }
 }

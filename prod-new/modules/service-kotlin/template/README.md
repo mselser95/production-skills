@@ -9,8 +9,8 @@ comparable. Only what differs is described in depth here.
 
 | Zone | Package | May import | Holds |
 |------|---------|------------|-------|
-| core | `service.core` | `kotlin.collections`, `java.lang`/`java.util`/`java.time` value types | the pure ledger rules, no I/O |
-| orchestration | `service.orchestration` | core, and its own ports | the single writer, the `EventStore` and `Telemetry` ports |
+| core | `service.core` | `kotlin.collections`, `java.lang`/`java.util`/`java.time` value types | the pure ledger rules (a balance and a decision, no collection, no I/O) |
+| orchestration | `service.orchestration` | core, and its own ports | the single writer, the bounded idempotency window (`SeenWindow`), the `EventStore` and `Telemetry` ports |
 | shell | `service.shell` | everything | HTTP, config, logs, OpenTelemetry, Micrometer, `main` |
 
 `ArchitectureTest` (ArchUnit, over bytecode) fails the build when core reaches the shell, when orchestration names a
@@ -21,7 +21,21 @@ unit: a stray one fails the closed-world rule.
 ## Configuration (`Config`, the only reader of the environment)
 
 `SVC_HOST` (default `127.0.0.1`), `SVC_PORT` (8080), `SVC_REVISION` (`dev`), `SVC_DRAIN_MILLIS` (2000),
-`SVC_SHUTDOWN_MILLIS` (10000), `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: spans are created and propagated but not exported).
+`SVC_SHUTDOWN_MILLIS` (10000), `SVC_IDEMPOTENCY_WINDOW` (100000, 1 to 10000000), `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: spans are created and propagated but not exported).
+
+## Idempotency window
+
+A re-delivered event id is answered `duplicate` and not applied, but only while the id is inside the window: the ids of
+the last `SVC_IDEMPOTENCY_WINDOW` APPLIED events (default 100000; memory is one set entry per id). When the window is full
+the oldest id is forgotten, so **a retry older than the window is treated as a new event and applied again**. Size the
+window above your clients' maximum retry horizon, counted in applied events (events per horizon, not seconds). Why a
+count and not a time window: the memory bound is exact and needs no clock in the service. Why the index is not in the
+core: a core value that carried the set would copy it on every applied event (quadratic in the number of events) and
+could never forget an id; the core only receives `alreadySeen` as an argument (`ArchitectureTest` and `CorePurity` refuse
+any collection field in core). The duplicate check, the journal append and the index update run under one lock;
+`LedgerService.recover(journal)` rebuilds balance and window from the journal, which is the source of truth, so a crash
+between the append and the index update cannot apply an event twice on replay. The template's in-memory journal is
+process-lifetime only, so nothing calls `recover` yet: a durable `EventStore` adapter must.
 
 ## Surface
 
@@ -64,12 +78,15 @@ mutation score, load, the network edge.
 
 **Measured timings** (this module's first run, a 2-CPU Linux container, `docker run` as the gates do; the host was a
 shared Mac running other containers, so read them as one sample, not a distribution):
-- `make deps` (online, empty Gradle home, the wrapper distribution downloaded too): 106 s.
-- `make check-fast` right after it (network off for both Gradle invocations, dependency cache read-only): 92 s, of which the canary run was 20 s; 12 architecture tests and 21 contributor tests, 0 failures.
-- A second `make check-fast` on the filled cache: 482 s (canary 17 s). That number is not the gate's cost: the host load average was about 125 (other agents' containers) and the same run took 72 s of wall time before it failed on a cleanup error described below. Treat 90 s as the best sample and the 482 s as proof that the gate is load-sensitive.
+Each number says which tree it was measured on. "Pre-PR tree" = master 71afc91f plus the uncommitted module (before commit 47c38b52); "fix tree" = 47c38b52 plus the idempotency-window change and the trap fix (uncommitted when measured).
+- Pre-PR tree, `make deps` (online, empty Gradle home, wrapper distribution downloaded too): 106 s.
+- Pre-PR tree, `make check-fast` right after it (network off for both Gradle invocations, dependency cache read-only): 92 s, canary run 20 s; 12 architecture and 21 contributor tests, 0 failures.
+- Pre-PR tree, a second `make check-fast` on the filled cache: it FAILED after 72 s, on the cleanup error described below (the tests had passed).
+- Pre-PR tree, the same run repeated after the first trap fix: green, but 482 s wall time, because the host load average was about 125 (other agents' containers): a load-sensitivity sample, not the gate's cost.
+- Fix tree, `make check-fast` on a filled cache (network off): 54 s, canary 10 s; 12 architecture and 28 contributor tests, 0 failures. One sample on a shared host.
 - NOT measured: a cold `make check-fast` that includes its own dependency download (it refuses a cold cache by design), `make verify`, `make image`, `make audit`.
 
-A first warm run failed with `rm: ...: Permission denied` on the throwaway Gradle home: a bind-mount point inside it was still held when the EXIT trap of `gates/in-jdk.sh` ran, and under `set -e` the failing `rm` turned a green run red. The trap now retries once after 3 s and reports instead of failing. The race was seen once; its cause (Docker releasing the mount point late) is inferred, not proven. `service-java/template/gates/in-jdk.sh` has the same trap.
+A warm run failed with `rm: ...: Permission denied` on the throwaway Gradle home: a bind-mount point inside it was still held when the EXIT trap of `gates/in-jdk.sh` ran, and under `set -e` a failing command in a trap replaces the script's exit code. Every cleanup command in the trap is now guarded (chmod `|| true`, rm retried once after 3 s, then a stderr line) and the command's own exit code wins; the selftest drives it with a stub docker. The race was seen once; its cause (Docker releasing the mount point late) is inferred, not proven. `service-java/template/gates/in-jdk.sh` has the same trap.
 
 ## Dependencies, locks, offline
 
@@ -142,6 +159,7 @@ change, change it AND re-pin in the same change: `gates/unit-check.sh --repin` (
 - No mutation score and no coverage floor (reasons in `PRACTICES.md`): the selftest proves the CHECK by mutation, nothing proves the template's tests by mutation.
 - The architecture rules cover fewer families than `service-java`'s (18 core, 18 test-code and 12 main-code families, each with a planted fixture, against 14 core and 33 test-code families in the Java version); the test-code families omit, for example, the method-reference and `PrintWriter`-on-a-path rules of the Java version (the text rule in the check still refuses those).
 - `--limit-modules` carries `java.xml`, `java.naming`, `jdk.unsupported` and `jdk.crypto.ec` as in `service-java`; the tests pass with them, nobody removed them one by one to see which are needed.
+- The neuter script (`scripts/tests/service-kotlin-neuter.sh`, a selftest run per rule) was never run for this module, and `make offline-test` was not run from a cold cache (check-fast's two Gradle invocations are offline, but the whole-check offline target was not exercised).
 - `--limit-modules` and `-XX:+DisableAttachMechanism` apply to the TEST JVMs only; the runtime image does not set them.
 - No detekt, no Kover, no Arcmutate, no ktor, no coroutines dependency, no JSON library: each is a decision in `PRACTICES.md`, not an omission.
 - No alert rules, promtool tests or RUNBOOK ship with this template (as in `service-java`).

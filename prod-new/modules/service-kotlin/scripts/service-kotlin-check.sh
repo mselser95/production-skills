@@ -778,7 +778,7 @@ for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"',
 
 if 'if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--network none); fi' not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must run the container with --network none whenever GRADLE_OFFLINE=1 or IN_JDK_RO=1 (the network cut is the container's, not a Gradle flag)")
-if 'trap \'[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null; if ! rm -rf "$ghrun" 2>/dev/null; then' not in _ij or "\nrc=0; \"${cmd[@]}\" || rc=$?\nexit $rc" not in _ij:
+if 'trap \'[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || {' not in _ij or "\nrc=0; \"${cmd[@]}\" || rc=$?\nexit $rc" not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must remove its throwaway Gradle home on every exit (EXIT trap, and a failing container run must not skip it)")
 
 MAIN_LANG_DENY = {"Runtime", "Process", "ProcessBuilder", "ProcessHandle", "ClassLoader", "SecurityManager", "Compiler", "Module", "ModuleLayer", "StackWalker", "ScopedValue"}
@@ -1013,7 +1013,7 @@ if not ot or not all("--offline" in l for l in ot):
     fail("build-argv", "offline-test must run with GRADLE_OFFLINE=1 and --offline")
 for rel in ("gates/in-jdk.sh",):
     t = rd(rel) or ""
-    if any(re.search(r"\|\|\s*(true\b|:(\s|$))", l.lower()) for l in t.splitlines() if "grep -E" not in l and not l.lstrip().startswith("#")):
+    if any(re.search(r"\|\|\s*(true\b|:(\s|$))", l.lower()) for l in t.splitlines() if "grep -E" not in l and not l.lstrip().startswith("#") and 'chmod -R u+w "$ghrun" 2>/dev/null || true;' not in l):
         fail("build-argv", rel + " swallows a failure")
 
 RAN_END.add("build-argv")
@@ -1105,7 +1105,7 @@ PINS = {
     "Makefile": "454d0f2e24599b6dcab0130f3d74b78377ebb34f08d8d49cdb4ee822b24a6231",
     "build.gradle.kts": "13669701242c9ace9322d8cfc2905672a3fce5d157a52d39ad44413e421c1eec",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "a631d9e390309b05e33da9387fc38f139dfc4b132e26b3ac30e7c7105b29d265",
+    "gates/in-jdk.sh": "ce5c8c86742fbd082d0faf68b841aef8ecdd0bee0898560a3793c1f218d50142",
     "gradle.properties": "cff3d722253cde2d6f9fd575c4f60e3e07d36b2b7c3e8ccc0837843b3a19e764",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",
@@ -1114,8 +1114,8 @@ PINS = {
     "image.lock": "da37c91115773e2f055ae65a51ce6c2d3f8dc0aa79ab9d397b131f7433905f4c",
     "settings.gradle.kts": "a7932bbaa4f2ed58cd2e82a77c0ed13bb2e6749c9029795e4e2be88c63109378",
     "src/test/kotlin/service/architecture/ArchitectureTest.kt": "7d85c26e1e4e297832666c96c89aa0b04b9349e648aad1b7b17ee71ed679113c",
-    "src/test/kotlin/service/architecture/CorePurity.kt": "86192e11a9b96c5cabce1b546e59d48235ab0f79bc7617d13896bc73056198b2",
-    "src/test/kotlin/service/architecture/PurityNegativeTest.kt": "567e5db9c679800c2296c468bca8e0c89c89dee396543b5d8a2cd0523a26c466",
+    "src/test/kotlin/service/architecture/CorePurity.kt": "2d269d49b1f159eb81a3bd8602d9d43285f5d82d7b1888f7d3102decaac3f2bb",
+    "src/test/kotlin/service/architecture/PurityNegativeTest.kt": "6a946ac960711072d760d325dbdc57db46c1bbbbe3c13033a9db9856a6d60c7f",
     "src/test/kotlin/service/architecture/TestPurity.kt": "d083cf71c5d281da2f2ffe83e0336b29de4bdf4634584d58eb686d4d87c75f33",
     "src/test/kotlin/service/architecture/TestPurityTest.kt": "98db11c493bb2c65d5756ac867164c2b9bdbb3245d52980e68060dd841c526da",
     "src/test/resources/jqwik.properties": "de0961a430a01e9c1a66133dc730aca79ae6d47c50b90300b2ad9989dd968a33",
@@ -1547,7 +1547,7 @@ for f in kt_files("src/main/kotlin/service/core"):
         if re.search(r"\bvar\b|\b(mutableListOf|mutableSetOf|mutableMapOf|arrayListOf|hashMapOf|hashSetOf|arrayOf|intArrayOf|longArrayOf)\b|\b%s" % MUT, m.group(1)):
             fail("core-purity", "%s declares mutable state in an object or companion (a var, a mutable collection or an array)" % rel)
 CORE_FAMILIES = ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable",
-                 "entropy", "dataarray", "exitprocess", "kotlinthread", "todo", "jvmstatic")
+                 "entropy", "dataarray", "collectionstate", "exitprocess", "kotlinthread", "todo", "jvmstatic")
 TEST_FAMILIES = ("exit", "halt", "exitprocess", "forname", "reflect", "invoke", "abort", "assume", "filewrite", "process", "fileread", "sysprop", "getenv",
                  "stdout", "println", "threadhook", "callmain", "kotlinfile")
 MAIN_FAMILIES = ("files", "exit", "halt", "process", "reflect", "printstream", "kotlinio", "sysset", "serviceloader", "management", "exitprocess", "println")

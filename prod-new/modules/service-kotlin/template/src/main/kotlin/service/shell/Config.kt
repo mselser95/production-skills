@@ -16,6 +16,7 @@ data class Config(
     val otlpEndpoint: String?,
     val drainMillis: Long,
     val shutdownMillis: Long,
+    val idempotencyWindow: Int,
 ) {
     companion object {
         const val ENV_HOST: String = "SVC_HOST"
@@ -24,6 +25,7 @@ data class Config(
         const val ENV_OTLP: String = "OTEL_EXPORTER_OTLP_ENDPOINT"
         const val ENV_DRAIN: String = "SVC_DRAIN_MILLIS"
         const val ENV_SHUTDOWN: String = "SVC_SHUTDOWN_MILLIS"
+        const val ENV_WINDOW: String = "SVC_IDEMPOTENCY_WINDOW"
 
         /** Reads the real process environment: the single call site of System.getenv in this service. */
         fun fromEnvironment(): Config = from(System.getenv())
@@ -41,6 +43,7 @@ data class Config(
                 otlpEndpoint = env[ENV_OTLP]?.takeIf { it.isNotEmpty() },
                 drainMillis = drain,
                 shutdownMillis = shutdown,
+                idempotencyWindow = intIn(env, ENV_WINDOW, 100_000, 1, 10_000_000),
             )
         }
 

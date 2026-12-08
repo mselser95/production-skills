@@ -24,6 +24,7 @@ class PurityNegativeTest {
             "staticmutable" to "no static mutable",
             "entropy" to "no entropy",
             "dataarray" to "no array state",
+            "collectionstate" to "no collection state",
             "exitprocess" to "allowlist",
             "kotlinthread" to "allowlist",
             "todo" to "allowlist",

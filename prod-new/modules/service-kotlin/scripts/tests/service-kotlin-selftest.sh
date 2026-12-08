@@ -197,7 +197,7 @@ mut zones "orchestration imports a vendor" "orchestration imports io.micrometer"
 import io.micrometer.core.instrument.Counter'
 mut zones "orchestration imports java.io" "orchestration imports java.io" src/main/kotlin/service/orchestration/EventStore.kt 'import service.core.Event' 'import java.io.IOException
 import service.core.Event'
-mut zones "core bang-bang" "lateinit" src/main/kotlin/service/core/Ledger.kt 'fun has(id: String): Boolean = seen.contains(id)' 'fun has(id: String): Boolean = seen.contains(id)!!'
+mut zones "core bang-bang" "lateinit" src/main/kotlin/service/core/Ledger.kt 'fun empty(): Ledger = EMPTY' 'fun empty(): Ledger = EMPTY!!'
 mut zones "wrong package for the path" "is not in package service.core" src/main/kotlin/service/core/Ledger.kt 'package service.core' 'package service.shell'
 mutfn zones "zone deleted" "has no source" m_no_zone
 # arch-test
@@ -696,34 +696,34 @@ import java.io.File'
 mut core-purity "wildcard import" "wildcard import of java.util" $CORE 'package service.core' 'package service.core
 
 import java.util.*'
-mut core-purity "System in core" "uses java.lang System" $CORE '    fun has(id: String)' '    fun t(): Long = System.nanoTime()
+mut core-purity "System in core" "uses java.lang System" $CORE '    fun decide(' '    fun t(): Long = System.nanoTime()
 
-    fun has(id: String)'
-mut core-purity "Thread in core" "uses java.lang Thread" $CORE '    fun has(id: String)' '    fun t() = Thread.sleep(1)
+    fun decide('
+mut core-purity "Thread in core" "uses java.lang Thread" $CORE '    fun decide(' '    fun t() = Thread.sleep(1)
 
-    fun has(id: String)'
-mut core-purity "inline qualified Random" "names java.util.Random inline" $CORE '    fun has(id: String)' '    fun r(): Int = java.util.Random().nextInt()
+    fun decide('
+mut core-purity "inline qualified Random" "names java.util.Random inline" $CORE '    fun decide(' '    fun r(): Int = java.util.Random().nextInt()
 
-    fun has(id: String)'
-mut core-purity "clock read" "a clock read" $CORE '    fun has(id: String)' '    fun c(): Any = java.time.Instant.now()
+    fun decide('
+mut core-purity "clock read" "a clock read" $CORE '    fun decide(' '    fun c(): Any = java.time.Instant.now()
 
-    fun has(id: String)'
-mut core-purity "reflection" "reflection" $CORE '    fun has(id: String)' '    fun c(): Any = Class.forName("x")
+    fun decide('
+mut core-purity "reflection" "reflection" $CORE '    fun decide(' '    fun c(): Any = Class.forName("x")
 
-    fun has(id: String)'
+    fun decide('
 mut core-purity "top-level var" "top-level var" $CORE 'package service.core' 'package service.core
 
 var counter: Int = 0'
 mut core-purity "mutable collection in an object" "mutable state in an object" $CORE 'package service.core' 'package service.core
 
 object Holder { val log = mutableListOf<String>() }'
-mut core-purity "println in core" "console, exit, thread or coroutine call" $CORE '    fun has(id: String)' '    fun p() = println("x")
+mut core-purity "println in core" "console, exit, thread or coroutine call" $CORE '    fun decide(' '    fun p() = println("x")
 
-    fun has(id: String)'
-mut core-purity "JvmStatic in core" "JVM-shape annotation" $CORE '    fun has(id: String)' '    @JvmStatic
+    fun decide('
+mut core-purity "JvmStatic in core" "JVM-shape annotation" $CORE '    fun decide(' '    @JvmStatic
     fun p() = 1
 
-    fun has(id: String)'
+    fun decide('
 mut core-purity "kotlin.io import in core" "imports kotlin.io.println" $CORE 'package service.core' 'package service.core
 
 import kotlin.io.println'
@@ -1005,6 +1005,26 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
   sed '/^trap .\[ -z "\$ghrun" \]/d' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-notrap.sh"; chmod +x "$U/gates/in-jdk-notrap.sh"
   if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-notrap.sh"; then bad "in-jdk.sh: the trap-removal mutation did not apply"
   else r_bad="$(leak "$U/gates/in-jdk-notrap.sh" b)"; if [ "$r_bad" = "7 1" ]; then ok; else bad "in-jdk.sh: with the EXIT trap removed the leak must show (non-vacuity), got $r_bad"; fi; fi
+  # the cleanup may fail without changing the result: under set -e a failing command in an EXIT trap replaces the exit code
+  tstub() { # SCRIPT TAG DOCKER-RC FAILING-COMMANDS...: prints "rc|first stderr line"
+    local script="$1" t="$W/tr.$2" drc="$3"; shift 3; rm -rf "$t"; mkdir -p "$t/bin" "$t/tmp" "$t/gh/caches/modules-2"
+    printf '#!/bin/sh\nexit %s\n' "$drc" >"$t/bin/docker"; chmod +x "$t/bin/docker"
+    local c; for c in "$@"; do printf '#!/bin/sh\nexit 1\n' >"$t/bin/$c"; chmod +x "$t/bin/$c"; done
+    ( cd "$U" && PATH="$t/bin:$PATH" TMPDIR="$t/tmp" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1 "$script" true >/dev/null 2>"$t/err"; echo "$?" >"$t/rc" )
+    echo "$(cat "$t/rc")|$(head -n 1 "$t/err")"; }
+  t_a="$(tstub "$U/gates/in-jdk.sh" a 0 chmod)"
+  if [ "$t_a" = "0|" ]; then ok; else bad "in-jdk.sh: a failing chmod in the cleanup must not change a green exit code (got $t_a)"; fi
+  t_b="$(tstub "$U/gates/in-jdk.sh" b 0 rm)"
+  if [[ "$t_b" == "0|in-jdk: could not remove "* ]]; then ok; else bad "in-jdk.sh: a cleanup whose rm fails twice must exit 0 and say so on stderr (got $t_b)"; fi
+  t_c="$(tstub "$U/gates/in-jdk.sh" c 3 chmod rm)"
+  if [[ "$t_c" == "3|in-jdk: could not remove "* ]]; then ok; else bad "in-jdk.sh: the command's own exit code (3) must win over a failing cleanup (got $t_c)"; fi
+  sed 's#2>/dev/null || true; rm -rf#2>/dev/null; rm -rf#' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-m1.sh"; chmod +x "$U/gates/in-jdk-m1.sh"
+  sed 's#rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }#rm -rf "$ghrun"; }#' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-m2.sh"; chmod +x "$U/gates/in-jdk-m2.sh"
+  if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-m1.sh" || cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-m2.sh"; then bad "in-jdk.sh: a trap mutation did not apply"
+  else
+    m_a="$(tstub "$U/gates/in-jdk-m1.sh" ma 0 chmod)"; if [ "$m_a" != "0|" ]; then ok; else bad "in-jdk.sh: without '|| true' after chmod the failing-chmod case must go RED (got $m_a)"; fi
+    m_b="$(tstub "$U/gates/in-jdk-m2.sh" mb 0 rm)"; if [ "${m_b%%|*}" != 0 ]; then ok; else bad "in-jdk.sh: without the retry guard the failing-rm case must go RED (got $m_b)"; fi
+  fi
 fi
 
 # native mode never produces a verdict that counts: advisory, and refused under CI=true

@@ -39,8 +39,8 @@ if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--netw
 mounts=(-v "$unit:/work" -v "$gh:/gradle-home")
 ghrun=""
 # the throwaway home is removed on EVERY exit (a failing run, Ctrl-C, the dry run): chmod first, a read-only bit must not keep it; a
-# bind-mount point docker has not released yet makes the first rm fail, so it is retried once (under set -e a failing rm in a trap would turn a green run red)
-trap '[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null; if ! rm -rf "$ghrun" 2>/dev/null; then /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; fi; }' EXIT
+# bind-mount point docker has not released yet makes the first rm fail, so it is retried once (under set -e a failing command in a trap, chmod included, would turn a green run red)
+trap '[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }' EXIT
 trap 'exit 130' INT TERM
 if [ "${IN_JDK_RO:-0}" = 1 ]; then
   mkdir -p "$unit/build" "$unit/.gradle"

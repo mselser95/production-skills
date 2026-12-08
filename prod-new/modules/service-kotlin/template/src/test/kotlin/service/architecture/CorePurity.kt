@@ -182,8 +182,21 @@ object CorePurity {
         return composite
     }
 
+    private val collections =
+        assignableTo(Collection::class.java).or(assignableTo(Map::class.java))
+
     private fun more(zone: String): List<ArchRule> =
         listOf(
+            noFields()
+                .that()
+                .areDeclaredInClassesThat()
+                .resideInAPackage("$zone..")
+                .and()
+                .doNotHaveName("\$ENTRIES")
+                .should()
+                .haveRawType(collections)
+                .`as`("no collection state: a Set, List or Map held by a value is copied per event, in $zone")
+                .allowEmptyShould(true),
             noClasses()
                 .that()
                 .resideInAPackage("$zone..")

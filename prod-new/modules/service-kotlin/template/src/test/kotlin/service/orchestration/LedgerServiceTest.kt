@@ -62,4 +62,33 @@ class LedgerServiceTest {
         assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
         assertEquals(0, s.balance())
     }
+
+    @Test
+    fun aDuplicateInsideTheWindowIsNotAppliedAndOneOutsideIsAppliedAgain() {
+        val journal = ArrayList<Event>()
+        val s = LedgerService({ journal.add(it) }, Spy(), 2)
+        s.apply(Event("a", Kind.DEPOSIT, 1))
+        s.apply(Event("b", Kind.DEPOSIT, 1))
+        assertEquals(Outcome.DUPLICATE, s.apply(Event("a", Kind.DEPOSIT, 1)))
+        assertEquals(2, s.balance())
+        s.apply(Event("c", Kind.DEPOSIT, 1))
+        // "a" was the oldest of two: the window forgot it, so a retry that late is a NEW event (documented in the README)
+        assertEquals(Outcome.APPLIED, s.apply(Event("a", Kind.DEPOSIT, 1)))
+        assertEquals(4, s.balance())
+        assertEquals(4, journal.size)
+    }
+
+    @Test
+    fun recoveringFromTheJournalRebuildsBalanceAndWindowWithoutJournalingAgain() {
+        val journal = ArrayList<Event>()
+        journal.add(Event("a", Kind.DEPOSIT, 5))
+        journal.add(Event("b", Kind.WITHDRAW, 2))
+        val fresh = ArrayList<Event>()
+        val s = LedgerService({ fresh.add(it) }, Spy(), 10)
+        s.recover(journal)
+        assertEquals(3, s.balance())
+        assertEquals(0, fresh.size)
+        assertEquals(Outcome.DUPLICATE, s.apply(Event("a", Kind.DEPOSIT, 5)))
+        assertEquals(3, s.balance())
+    }
 }

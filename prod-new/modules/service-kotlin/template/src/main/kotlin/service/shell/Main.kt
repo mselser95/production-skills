@@ -8,7 +8,7 @@ fun build(
     logs: Logs,
 ): Running {
     val obs = Observability.create(config)
-    val ledger = LedgerService(MemoryStore(), obs)
+    val ledger = LedgerService(MemoryStore(), obs, config.idempotencyWindow)
     val api = HttpApi(config, ledger, obs, logs)
     api.start()
     logs.info("started", mapOf("port" to api.port().toString(), "revision" to config.revision))

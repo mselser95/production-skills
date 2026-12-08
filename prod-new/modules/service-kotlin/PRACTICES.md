@@ -55,6 +55,16 @@ never on `Default`; the OpenTelemetry context does not cross `launch` by itself 
 The check refuses `GlobalScope`, `runBlocking` and `kotlinx.coroutines` in the template's main code, so a service that
 adopts coroutines changes the check on purpose, in a reviewed change. Reversal: a service with fan-out per request.
 
+### What virtual threads without coroutines give up
+
+There is no structured cancellation. A request's work is a plain call chain on one virtual thread: when the client
+disconnects or a timeout fires, nothing cancels it, the handler runs to its end and its result is dropped. For this
+template (a bounded in-memory ledger, no downstream call) that is harmless; the cost appears when a handler fans out
+to several downstream calls or holds a slow one. Add coroutines when (a) a request fans out and the siblings must be
+cancelled when one fails, or (b) a timeout or a client disconnect must stop work already started. Until then a
+downstream call needs its own client-side timeout, and the drain timeout (`SVC_SHUTDOWN_MILLIS`) is the only bound on
+in-flight work at shutdown.
+
 ## HTTP: the JDK server, not Ktor
 
 `com.sun.net.httpserver` is part of the JDK (zero dependencies) and already has the graceful-shutdown and readiness

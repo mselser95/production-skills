@@ -20,36 +20,49 @@ class LedgerProperties {
         return one.list().ofMaxSize(40)
     }
 
+    /** The caller's side of the contract: the ids of the applied events, unbounded here because the lists are short. */
+    private class Model {
+        var ledger = Ledger.empty()
+        val seen = HashSet<String>()
+
+        fun step(e: Event): Decision {
+            val d = ledger.decide(e, seen.contains(e.id))
+            if (d.outcome == Outcome.APPLIED) {
+                seen.add(e.id)
+            }
+            ledger = d.next
+            return d
+        }
+    }
+
     @Property
     fun anySequenceConservesAndNeverGoesNegative(
         @ForAll("events") events: List<Event>,
     ) {
-        var l = Ledger.empty()
+        val m = Model()
         var expected = 0L
         for (e in events) {
-            val d = l.decide(e)
+            val d = m.step(e)
             if (d.outcome == Outcome.APPLIED) {
                 expected += if (e.kind == Kind.DEPOSIT) e.amount else -e.amount
             }
-            l = d.next
-            assertTrue(l.balance >= 0)
+            assertTrue(m.ledger.balance >= 0)
         }
-        assertEquals(expected, l.balance)
+        assertEquals(expected, m.ledger.balance)
     }
 
     @Property
     fun reapplyingAnAdmittedEventChangesNothing(
         @ForAll("events") events: List<Event>,
     ) {
-        var l = Ledger.empty()
+        val m = Model()
         for (e in events) {
-            val first = l.decide(e)
-            l = first.next
-            val again = l.decide(e)
+            val first = m.step(e)
+            val again = m.step(e)
             if (first.outcome == Outcome.APPLIED) {
                 assertEquals(Outcome.DUPLICATE, again.outcome)
             }
-            assertEquals(l.balance, again.next.balance)
+            assertEquals(m.ledger.balance, again.next.balance)
         }
     }
 
@@ -57,15 +70,13 @@ class LedgerProperties {
     fun replayingTheAppliedLogRebuildsTheState(
         @ForAll("events") events: List<Event>,
     ) {
-        var live = Ledger.empty()
-        var replay = Ledger.empty()
+        val live = Model()
+        val replay = Model()
         for (e in events) {
-            val d = live.decide(e)
-            if (d.outcome == Outcome.APPLIED) {
-                replay = replay.decide(e).next
+            if (live.step(e).outcome == Outcome.APPLIED) {
+                replay.step(e)
             }
-            live = d.next
         }
-        assertEquals(live.balance, replay.balance)
+        assertEquals(live.ledger.balance, replay.ledger.balance)
     }
 }
