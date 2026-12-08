@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 
 ALLOWED_HOSTS = ("dynamodb", "localhost", "127.0.0.1")
+SENT = []   # (operation, TableName, IndexName) of every request this process sent: the behaviour tests check it
 ENDPOINT = os.environ.get("DDB_ENDPOINT", "http://dynamodb:8000")
 DUMMY_AUTH = "AWS4-HMAC-SHA256 Credential=local/20260101/us-east-1/dynamodb/aws4_request, SignedHeaders=host, Signature=" + "0" * 64
 
@@ -28,6 +29,7 @@ def call(op, payload, endpoint=None):
     host = urllib.parse.urlparse(url).hostname
     if host not in ALLOWED_HOSTS:
         raise SystemExit("refusing endpoint host %r: this client talks to the local emulator only (%s)" % (host, ", ".join(ALLOWED_HOSTS)))
+    SENT.append((op, payload.get("TableName"), payload.get("IndexName")))
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/x-amz-json-1.0", "X-Amz-Target": "DynamoDB_20120810." + op, "Authorization": DUMMY_AUTH})

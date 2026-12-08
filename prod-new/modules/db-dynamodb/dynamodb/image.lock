@@ -2,9 +2,10 @@
 # Read by scripts/dynamodb-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
 #
 # This is DynamoDB LOCAL, a developer emulator from AWS. It is NOT the DynamoDB service (see README).
-# Licence: NOT VERIFIED. AWS documents it as a free download for development and testing; no licence text was found on the
-# AWS pages or on the Docker Hub page. Owner decision D1 (brief-next-db-dynamodb.md): accept it, or switch the test bed to
-# ExtendDB (Apache-2.0). Telemetry is on by default in the image; compose.yml passes -disableTelemetry.
+# Emulator choice: DynamoDB Local, the official AWS emulator, referenced by digest only (nothing is redistributed by this repository). Its use is
+# governed by AWS's own terms for DynamoDB Local, which the user of a generated repo accepts by pulling the image: check them, they are not paraphrased here.
+# Swap point to another emulator (README, "Emulator choice"): these three keys and the image line of compose.yml; the behaviour tests are the acceptance test.
+# Telemetry is on by default in the image; compose.yml passes -disableTelemetry.
 #
 # Resolved 2026-12-07 from the registry: 3.3.2 was published 2026-10-15 (53 days old, newer than the 7 day floor).
 # Digest = index digest, `docker buildx imagetools inspect amazon/dynamodb-local:3.3.2`, equal to the Docker Hub tag digest.

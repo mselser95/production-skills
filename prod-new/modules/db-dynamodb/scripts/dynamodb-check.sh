@@ -2,11 +2,19 @@
 # dynamodb-check.sh - hermetic static gate for the db-dynamodb module. bash + python3 standard library only: no docker, no network.
 #   dynamodb-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]     (MODULE_DIR holds module.json and dynamodb/)
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`. --only RULE prints only that rule's findings (the selftest uses it).
-# Every rule reads the real artefact: python is walked as a syntax tree (a comment, a dead constant or a decoy dict cannot satisfy it),
-# JSON is parsed with duplicate keys refused, compose is read with comments stripped. This module is a DESIGN-AND-CONTRACT template: none of
-# these rules claims anything about the DynamoDB service.
+# WHAT IT CAN SEE: python is parsed into a syntax tree; JSON is parsed with duplicate keys refused; compose and shell are read with comments stripped.
+# A pattern is tied to a call that is REACHABLE from its test: direct statements of the test, nested functions and module-level helpers it calls
+# by name, lambdas handed to eventually()/expect_error(); code under `if False`/`if 0`/`while 0`, after return/raise, in a function never called, or
+# in a lambda never handed to those two is NOT reachable. The operation and the key condition are read from that call's actual arguments, positional
+# or keyword. Any use of `call` other than a direct call (alias, import-as, getattr), any operation that is not a string literal, and eval/exec/
+# getattr/__import__ are findings ("operation the check cannot read").
+# WHAT IT CANNOT SEE: a condition that is true or false only at run time (`if flag:`), a payload built outside a dict literal, an operation sent by
+# code outside the .py/.sh files of this tree, and whether the emulator or the service accepts the request. The run-time half is the client's own
+# recorder (ddb.SENT): the behaviour run fails if a Scan was sent or a declared pattern's operation/index never was. None of this claims anything
+# about the DynamoDB service.
 #   HYGIENE       no __pycache__, .pyc, scratch or editor leftover in the tree
 #   FILES         the file set is exactly the expected one (closed world): no stray file, no missing file
+#   REPO-YAML     (assembled repo) repo.yaml registers this unit as database/dynamodb at path dynamodb
 #   MODULE-JSON   (--manifest) module.json declares unit database/database/dynamodb at path dynamodb
 #   IMAGE-PIN     image.lock: amazon/dynamodb-local, tag, index digest, fresh verified_utc; compose image == lock, never latest
 #   COMPOSE       non-root, read_only, cap_drop ALL, no-new-privileges, cpus/mem/pids limits, healthcheck, no published port off loopback,
@@ -57,7 +65,7 @@ def strict_json(path, rule="JSON"):
     except ValueError as e: fail(rule, "%s: %s" % (rel(path), e)); return None
 
 EXPECTED = """module.json
-scripts/dynamodb-check.sh scripts/dynamodb-live.sh scripts/tests/dynamodb-selftest.sh scripts/tests/dynamodb-behaviour-test.py
+scripts/dynamodb-check.sh scripts/dynamodb-live.sh scripts/repo_units.py scripts/tests/dynamodb-selftest.sh scripts/tests/dynamodb-behaviour-test.py
 scripts/tests/dynamodb-live-mutants.sh
 dynamodb/Makefile dynamodb/README.md dynamodb/.gitignore dynamodb/image.lock dynamodb/compose.yml
 dynamodb/schemas/orders.table.json dynamodb/access/patterns.json
@@ -72,9 +80,9 @@ for dp, dn, fn in os.walk(R):
             fail("HYGIENE", "%s does not belong in the tree" % rel(full))
     for n in fn: have.append(rel(os.path.join(dp, n)))
 have = [h for h in have if not h.endswith((".pyc", ".bak", ".orig", ".swp", ".partial", "~")) and "__pycache__" not in h]
-if os.path.isfile(R + "/repo.yaml"):
-    have = [h for h in have if h not in ("repo.yaml",) and not h.startswith(("scripts/repo_units", "Makefile"))]
 manifest_mode = bool(os.environ.get("DYNAMODB_CHECK_MANIFEST"))
+if not manifest_mode:   # an assembled repository holds other units and the root files: the closed world is this unit's own paths only
+    have = [h for h in have if h.startswith("dynamodb/") or os.path.basename(h).startswith("dynamodb-") or h == "scripts/repo_units.py"]
 want = [e for e in EXPECTED if manifest_mode or e != "module.json"]
 for e in want:
     if e not in have: fail("FILES", "missing %s" % e)
@@ -94,6 +102,17 @@ def lines_nocomment(text):
         if l.lstrip().startswith("#"): continue
         out.append(re.sub(r"\s+#\s.*$", "", l))
     return out
+
+# REPO-YAML: an assembled monorepo has repo.yaml at its root; its unit entry must be this unit
+if os.path.isfile(R + "/repo.yaml"):
+    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts")
+    try: import repo_units
+    except Exception as e: repo_units = None; fail("REPO-YAML", "scripts/repo_units.py is missing or unreadable (%s)" % e)
+    if repo_units is not None:
+        try:
+            if not repo_units.registered(rd(R + "/repo.yaml"), {"id": "dynamodb", "kind": "database", "language": "dynamodb", "path": "dynamodb"}):
+                fail("REPO-YAML", "repo.yaml has no unit dynamodb database/database/dynamodb path dynamodb")
+        except repo_units.RepoYamlError as e: fail("REPO-YAML", "repo.yaml refused: %s" % e)
 
 # IMAGE-PIN
 lock = {}
@@ -171,6 +190,26 @@ if bm not in ("PAY_PER_REQUEST", "PROVISIONED"): fail("TABLE", "billing_mode mus
 if len(tab.get("billing_decision", "")) < 120 or "PROVISIONED" not in tab.get("billing_decision", ""): fail("TABLE", "billing_decision must state the on-demand vs provisioned rule")
 if bm == "PROVISIONED" and not (tab.get("provisioned_throughput") and tab.get("autoscaling")): fail("TABLE", "PROVISIONED needs provisioned_throughput and autoscaling min/max/target")
 if not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", TNAME): fail("TABLE", "table_name invalid")
+ap = rd(M + "/bootstrap/apply_tables.py")
+try:
+    at = ast.parse(ap); sent_ops = set(); dkeys = set(); subs = set()
+    for nd in ast.walk(at):
+        if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name) and nd.func.id == "call" and nd.args and isinstance(nd.args[0], ast.Constant): sent_ops.add(nd.args[0].value)
+        if isinstance(nd, ast.Dict): dkeys |= {k.value for k in nd.keys if isinstance(k, ast.Constant)}
+        if isinstance(nd, ast.Subscript) and isinstance(nd.slice, ast.Constant): subs.add(nd.slice.value)
+    for need in ("CreateTable", "UpdateTable", "DescribeTable", "UpdateTimeToLive", "DescribeTimeToLive", "UpdateContinuousBackups", "DescribeContinuousBackups"):
+        if need not in sent_ops: fail("TABLE", "apply_tables.py never calls %s although the definition declares what it sets" % need)
+    for need in ("DeletionProtectionEnabled", "BillingMode", "PointInTimeRecoveryEnabled", "TimeToLiveSpecification", "GlobalSecondaryIndexes"):
+        if need not in dkeys: fail("TABLE", "apply_tables.py never sends %s" % need)
+    for need in ("billing_mode", "deletion_protection", "point_in_time_recovery", "ttl", "global_secondary_indexes", "key_schema"):
+        if need not in subs: fail("TABLE", "apply_tables.py never reads schema[%r]" % need)
+    for nd in ast.walk(at):
+        if isinstance(nd, ast.ExceptHandler) and isinstance(nd.type, ast.Name) and nd.type.id == "DdbError":
+            raises = [x for x in ast.walk(nd) if isinstance(x, ast.Raise)]
+            guarded = [i_ for i_ in ast.walk(nd) if isinstance(i_, ast.If) and any(isinstance(x, ast.Raise) for x in ast.walk(i_))]
+            if not raises: fail("TABLE", "apply_tables.py line %d: an `except DdbError` that never re-raises hides real service errors (only a named code may be ignored)" % nd.lineno)
+            elif not guarded and not any(isinstance(x, ast.Raise) and x.exc is None for x in raises) and len(raises) == 0: fail("TABLE", "unreachable")
+except SyntaxError as e: fail("TABLE", "apply_tables.py does not parse: %s" % e)
 INDEXES = {"table"} | {g.get("IndexName") for g in gsis}
 
 # ACCESS
@@ -198,10 +237,44 @@ def dict_get(dn, key):
         if isinstance(k, ast.Constant) and k.value == key: return v
     return None
 def cons(nd): return nd.value if isinstance(nd, ast.Constant) else None
+modfuncs = {f.name: f for f in bttree.body if isinstance(f, ast.FunctionDef)}
+def falsy(t): return isinstance(t, ast.Constant) and not t.value
+def truthy(t): return isinstance(t, ast.Constant) and bool(t.value)
+def callargs(c):
+    op = c.args[0] if c.args and not isinstance(c.args[0], ast.Starred) else next((k.value for k in c.keywords if k.arg == "op"), None)
+    pl = c.args[1] if len(c.args) > 1 and not isinstance(c.args[1], ast.Starred) else next((k.value for k in c.keywords if k.arg == "payload"), None)
+    return op, pl
+def reachable_calls(entry):
+    out, seen = [], set()
+    def stmts(body, local):
+        for st in body:
+            visit(st, local)
+            if isinstance(st, (ast.Return, ast.Raise, ast.Continue, ast.Break)): return
+    def enter(fn, local):
+        inner = dict(local); stmts(fn.body, inner)
+    def visit(nd, local):
+        if isinstance(nd, (ast.FunctionDef, ast.Lambda)): 
+            if isinstance(nd, ast.FunctionDef): local[nd.name] = nd
+            return
+        if isinstance(nd, ast.If) and falsy(nd.test): stmts(nd.orelse, local); return
+        if isinstance(nd, ast.If) and truthy(nd.test): stmts(nd.body, local); return
+        if isinstance(nd, ast.While) and falsy(nd.test): return
+        if isinstance(nd, ast.Call):
+            fname = nd.func.id if isinstance(nd.func, ast.Name) else ""
+            for ch in ast.iter_child_nodes(nd):
+                if isinstance(ch, ast.Lambda) and fname in ("eventually", "expect_error"): visit(ch.body, local)
+                else: visit(ch, local)
+            if fname == "call": out.append(nd)
+            tgt = local.get(fname) or modfuncs.get(fname)
+            if tgt is not None and tgt not in seen: seen.add(tgt); enter(tgt, local)
+            return
+        for ch in ast.iter_child_nodes(nd): visit(ch, local)
+    enter(entry, {})
+    return out
 def calls_in(f, op):
-    for c in ast.walk(f):
-        if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "call" and c.args and cons(c.args[0]) == op \
-           and len(c.args) >= 2 and isinstance(c.args[1], ast.Dict): yield c.args[1]
+    for c in reachable_calls(f):
+        o, pl = callargs(c)
+        if o is not None and cons(o) == op and isinstance(pl, ast.Dict): yield pl
 def within(nd, names):
     p = parent.get(nd)
     while p is not None:
@@ -228,20 +301,42 @@ for p in pat:
     if pid not in covers_of(f): fail("ACCESS", "%s: %s is not tagged @covers(%r)" % (pid, p["test"], pid)); continue
     ok = False
     for dn in calls_in(f, op):
+        cr = dict_get(dn, "ConsistentRead"); cr_ok = (cons(cr) is True) == bool(p.get("consistent_read")) if cr is not None else not p.get("consistent_read")
         if op == "Query":
             ix = dict_get(dn, "IndexName"); kx = dict_get(dn, "KeyConditionExpression"); lim = dict_get(dn, "Limit")
             ok = ok or (kx is not None and cons(kx) is not None and norm(cons(kx)) == norm(kc) and (cons(ix) == idx if idx != "table" else ix is None)
-                        and lim is not None and cons(lim) == p.get("page_limit"))
-        elif op == "GetItem": ok = ok or (dict_get(dn, "Key") is not None and dict_get(dn, "TableName") is not None)
+                        and lim is not None and cons(lim) == p.get("page_limit") and cr_ok)
+        elif op == "GetItem": ok = ok or (dict_get(dn, "Key") is not None and dict_get(dn, "TableName") is not None and cr_ok)
+        elif op == "TransactWriteItems":
+            ti = dict_get(dn, "TransactItems")
+            ok = ok or (has_cond(dn, kc) and isinstance(ti, ast.List) and len(ti.elts) == p.get("page_limit"))
         else: ok = ok or has_cond(dn, kc)
     if not ok: fail("ACCESS", "%s: %s makes no literal call(%r, {...}) with the pattern's %s%s" % (pid, p["test"], op, "key condition " + kc if op == "Query" else "condition " + kc if op != "GetItem" else "Key", " and IndexName " + idx if idx != "table" else ""))
 for f in funcs.values():
     for pid in covers_of(f):
         if pid not in ids: fail("ACCESS", "%s tags @covers(%r) which is no pattern" % (f.name, pid))
 for c in ast.walk(bttree):
-    if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "call" and c.args and cons(c.args[0]) == "Query" and len(c.args) >= 2 \
-       and isinstance(c.args[1], ast.Dict) and dict_get(c.args[1], "IndexName") is not None and not within(c, ("eventually", "expect_error")):
+    if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "call" and callargs(c)[0] is not None and cons(callargs(c)[0]) == "Query" \
+       and isinstance(callargs(c)[1], ast.Dict) and dict_get(callargs(c)[1], "IndexName") is not None and not within(c, ("eventually", "expect_error")):
         fail("ACCESS", "behaviour test line %d: an index Query outside eventually()/expect_error() asserts read-your-writes on a GSI" % c.lineno)
+for nd in ast.walk(bttree):
+    if isinstance(nd, ast.Dict):
+        tn = dict_get(nd, "TableName")
+        if tn is not None and not (isinstance(tn, ast.Name) and tn.id == "TABLE"): fail("ACCESS", "behaviour test line %d: TableName must be the pinned TABLE constant" % nd.lineno)
+for nd in bttree.body:
+    if isinstance(nd, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TABLE" for t in nd.targets) and cons(nd.value) != TNAME:
+        fail("ACCESS", "behaviour test TABLE is %r, the table definition says %r" % (cons(nd.value), TNAME))
+# the run-time half: the client records what it sends and the behaviour run checks it
+ddsrc = rd(M + "/bootstrap/ddb.py")
+try:
+    ddt = ast.parse(ddsrc)
+    rec = [c for fn_ in ast.walk(ddt) if isinstance(fn_, ast.FunctionDef) and fn_.name == "call" for c in ast.walk(fn_)
+           if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "append" and isinstance(c.func.value, ast.Name) and c.func.value.id == "SENT"]
+    if not rec: fail("ACCESS", "ddb.call does not record the operations it sends (SENT.append): the run-time recorder is gone")
+except SyntaxError: pass
+main_fn = funcs.get("main")
+if not (main_fn and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "check_recorded_operations" for c in ast.walk(main_fn))):
+    fail("ACCESS", "main() of the behaviour test does not run check_recorded_operations()")
 for g in gsis:
     if not any(p.get("index") == g.get("IndexName") for p in pat): fail("ACCESS", "GSI %s is referenced by no access pattern (an orphan index costs every write)" % g.get("IndexName"))
 readme = rd(M + "/README.md")
@@ -268,7 +363,9 @@ def comments_of(src):
             if t.type == tokenize.COMMENT: out[t.start[0]] = t.string
     except (tokenize.TokenError, IndentationError): pass
     return out
-def marked(cm, ln):
+OFFLINE_DIR = "dynamodb/offline/"   # the only place an offline job may live; application code (bootstrap/, scripts/) never may carry the marker
+def marked(cm, ln, path=""):
+    if not path.startswith(OFFLINE_DIR): return False
     for k in (ln, ln - 1):
         m = re.match(r"#\s*offline-job:\s*(.{8,})$", cm.get(k, ""))
         if m: return True
@@ -279,18 +376,24 @@ for h in pyfiles:
     try: tree = ast.parse(src)
     except SyntaxError as e: fail("NO-SCAN", "%s does not parse: %s" % (h, e)); continue
     cm = comments_of(src)
+    pmap = {ch: pn for pn in ast.walk(tree) for ch in ast.iter_child_nodes(pn)}
     for nd in ast.walk(tree):
         bad = None
         if isinstance(nd, ast.Constant) and isinstance(nd.value, str) and re.search(r"(^|[.:_ ])scan$|^scan\b", nd.value.strip(), re.I) and len(nd.value) < 40: bad = "string %r" % nd.value
         if isinstance(nd, ast.Call):
             fn = nd.func.id if isinstance(nd.func, ast.Name) else nd.func.attr if isinstance(nd.func, ast.Attribute) else ""
             if re.fullmatch(r"(scan|scan_table|paginate_scan)", fn, re.I): bad = "call %s()" % fn
-            if fn == "call" and nd.args and not (isinstance(nd.args[0], ast.Constant) and isinstance(nd.args[0].value, str)): bad = "call() with a non-literal operation name (cannot be shown not to be Scan)"
-        if bad and not marked(cm, nd.lineno): fail("NO-SCAN", "%s:%d: %s; Scan is refused unless the line carries `# offline-job: <reason>`" % (h, nd.lineno, bad))
+        if isinstance(nd, ast.Name) and nd.id == "call" and not (isinstance(pmap.get(nd), ast.Call) and pmap[nd].func is nd): bad = "`call` used as a value (alias): operations sent through it cannot be read"
+        if isinstance(nd, ast.ImportFrom) and any(a.name == "call" and a.asname for a in nd.names): bad = "`call` imported under another name"
+        if isinstance(nd, ast.Name) and nd.id in ("eval", "exec", "getattr", "__import__", "globals", "locals", "vars", "compile"): bad = "dynamic name %s: operation the check cannot read" % nd.id
+        if isinstance(nd, ast.Call) and ((isinstance(nd.func, ast.Name) and nd.func.id == "call") or (isinstance(nd.func, ast.Attribute) and nd.func.attr == "call")):
+            o_ = callargs(nd)[0]
+            if not (isinstance(o_, ast.Constant) and isinstance(o_.value, str)): bad = "operation the check cannot read (not a string literal, or passed with * / **)"
+        if bad and not marked(cm, nd.lineno, h): fail("NO-SCAN", "%s:%d: %s; Scan is refused unless the line carries `# offline-job: <reason>` AND the file is under %s" % (h, nd.lineno, bad, OFFLINE_DIR))
 for h in [x for x in have if x.endswith(".sh") and x not in ("scripts/dynamodb-check.sh", "scripts/tests/dynamodb-selftest.sh")]:   # these two name Scan as data
     for i, l in enumerate(rd(R + "/" + h).splitlines(), 1):
         if l.lstrip().startswith("#"): continue
-        if re.search(r"dynamodb\s+scan\b|DynamoDB_20120810\.Scan|\"Scan\"", l) and not re.search(r"#\s*offline-job:\s*\S.{7,}", l): fail("NO-SCAN", "%s:%d: Scan in shell without `# offline-job: <reason>`" % (h, i))
+        if re.search(r"dynamodb\s+scan\b|DynamoDB_20120810\.Scan|\"Scan\"", l) and not (h.startswith(OFFLINE_DIR) and re.search(r"#\s*offline-job:\s*\S.{7,}", l)): fail("NO-SCAN", "%s:%d: Scan in shell without `# offline-job: <reason>`" % (h, i))
 if "Scan" not in readme or "offline" not in readme: fail("README", "README must state the no-Scan rule and the offline-job exception")
 
 # EMULATOR-ONLY
@@ -328,7 +431,7 @@ for role, allowed in ROLES.items():
     for x in sts:
         sid = x.get("Sid")
         if x.get("Effect") != "Allow": fail("IAM", "%s/%s: Effect must be Allow" % (role, sid))
-        for forbidden in ("NotAction", "NotResource", "Principal", "Condition"):
+        for forbidden in ("NotAction", "NotResource", "Principal", "NotPrincipal", "Condition"):
             if forbidden in x: fail("IAM", "%s/%s: %s is not allowed (Condition keys such as dynamodb:LeadingKeys are a second-pass decision)" % (role, sid, forbidden))
         acts = x.get("Action"); acts = [acts] if isinstance(acts, str) else acts
         ress = x.get("Resource"); ress = [ress] if isinstance(ress, str) else ress
@@ -346,9 +449,14 @@ if os.path.isfile(M + "/iam/app.policy.json"):
     if not (IARNS and any(r_ in IARNS for x in (strict_json(M + "/iam/app.policy.json", "IAM") or {}).get("Statement", []) for r_ in ([x["Resource"]] if isinstance(x.get("Resource"), str) else x.get("Resource", [])))): fail("IAM", "app role reaches no index ARN although a GSI exists")
 
 # LIVE
-live = "\n".join(lines_nocomment(rd(R + "/scripts/dynamodb-live.sh")))
-for need in ("apply_tables.py", "dynamodb-behaviour-test.py", "--cap-drop ALL", "--pids-limit", "--cpus", "--read-only", "timeout 110", "down -v"):
-    if need not in live: fail("LIVE", "dynamodb-live.sh lacks `%s`" % need)
+live = re.sub(r"\\\n\s*", " ", "\n".join(lines_nocomment(rd(R + "/scripts/dynamodb-live.sh"))))
+for rx, why in ((r"^\s*run_client\s+dynamodb/bootstrap/apply_tables\.py\b", "a run_client call of apply_tables.py at command position"),
+                (r"^\s*run_client\s+scripts/tests/dynamodb-behaviour-test\.py\s*$", "a run_client call of the behaviour tests at command position"),
+                (r"^\s*timeout 110 docker run\b[^\n]*--cap-drop ALL[^\n]*--pids-limit[^\n]*--cpus|^\s*timeout 110 docker run\b[^\n]*--cpus[^\n]*--pids-limit[^\n]*--cap-drop ALL", "the hardened client `timeout 110 docker run` line"),
+                (r"^\s*timeout 110 docker run\b[^\n]*--read-only", "--read-only on the client docker run"),
+                (r"^\s*cleanup\(\)\s*\{[^\n}]*\bdc down -v\b", "cleanup() running dc down -v"),
+                (r"^\s*trap cleanup EXIT\s*$", "trap cleanup EXIT")):
+    if not re.search(rx, live, re.M): fail("LIVE", "dynamodb-live.sh lacks %s" % why)
 mk = rd(M + "/Makefile")
 for need in ("dynamodb-check.sh", "dynamodb-selftest.sh", "dynamodb-live.sh"):
     if need not in mk: fail("LIVE", "Makefile does not drive %s" % need)
@@ -356,11 +464,12 @@ for need in ("dynamodb-check.sh", "dynamodb-selftest.sh", "dynamodb-live.sh"):
 # README
 for need in ("## Access patterns", "## Proven on the emulator", "## True only in the service", "## Not provable here", "## Alarms an operator must create", "## Settings",
              "capacity is not enforced", "accepts any credentials", "400 KB", "hot partition", "eventually consistent", "PAY_PER_REQUEST", "PROVISIONED",
-             "never validated against real IAM", "Licence", "D1", "DynamoDB Local", "not DynamoDB", "Scan", "LastEvaluatedKey"):
+             "never validated against real IAM", "REAL concurrency", "does NOT send the API's own `ClientRequestToken`", "100 actions", "4 MB", "before a filter expression", "few days", "Emulator choice", "AWS's own terms", "Swap point", "acceptance test", "DynamoDB Local", "not DynamoDB", "Scan", "LastEvaluatedKey"):
     if need not in readme: fail("README", "README.md lacks `%s`" % need)
 am = re.search(r"## Alarms an operator must create\n(.*?)(?=\n## |\Z)", readme, re.S)
 for need in ("ThrottledRequests", "SystemErrors", "ConsumedReadCapacityUnits", "ConsumedWriteCapacityUnits", "ReadThrottleEvents", "WriteThrottleEvents", "GlobalSecondaryIndexName", "dynamodb-pitr-enabled"):
-    if not am or need not in am.group(1): fail("README", "the alarm section lacks %s" % need)
+    if not am or need not in "\n".join(l for l in am.group(1).splitlines() if l.startswith("|")): fail("README", "the alarm TABLE (not the prose) lacks %s" % need)
+if not am or am.group(1).count("TableName AND Operation") < 2: fail("README", "the alarm section must say SystemErrors and ThrottledRequests are per TableName AND Operation (an alarm on TableName alone never fires)")
 for sec, toks in (("Proven on the emulator", ("conditional", "transaction", "LastEvaluatedKey", "400 KB")), ("True only in the service", ("TTL", "GSI", "throttl", "PITR", "IAM")),
                   ("Not provable here", ("hot partition", "SigV4", "encryption"))):
     sm = re.search(r"## %s\n(.*?)(?=\n## |\Z)" % sec, readme, re.S)

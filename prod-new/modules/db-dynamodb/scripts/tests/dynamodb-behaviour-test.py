@@ -14,9 +14,11 @@ import time
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "bootstrap"))
-from ddb import DdbError, call  # noqa: E402
+from ddb import SENT, DdbError, call  # noqa: E402
 
 TABLE = "app_orders"
+ALLOWED_OPS = {"GetItem", "Query", "PutItem", "UpdateItem", "TransactWriteItems", "BatchWriteItem", "DescribeTable", "CreateTable", "UpdateTable",
+               "DescribeTimeToLive", "UpdateTimeToLive", "DescribeContinuousBackups", "UpdateContinuousBackups"}
 TESTS = []
 
 
@@ -67,7 +69,7 @@ def order_item(cid, oid, status="NEW", version=1, pad=""):
     return it
 
 
-@covers("A1", "A7")
+@covers("A1", "A6")
 def test_conditional_write_prevents_lost_update():
     cid, oid = "c" + uuid.uuid4().hex[:8], "o" + uuid.uuid4().hex[:8]
     call("PutItem", {"TableName": TABLE, "Item": order_item(cid, oid), "ConditionExpression": "attribute_not_exists(PK)"})
@@ -92,43 +94,76 @@ def test_conditional_write_prevents_lost_update():
     assert lost["status"] == s("CANCELLED"), "control: an unconditional put must overwrite (else this test proves nothing)"
 
 
+def new_customer(cid):
+    call("PutItem", {"TableName": TABLE, "Item": {"PK": s("CUSTOMER#" + cid), "SK": s("PROFILE"), "order_count": n(0), "version": n(1)},
+                     "ConditionExpression": "attribute_not_exists(PK)"})
+
+
+def place_order(cid, oid, token, expected_version, now, ttl=3600):
+    """The ONE write path for an order: order item, idempotency token and profile counter in one TransactWriteItems. It sends no
+    ClientRequestToken (README says how that differs); the token here is an item, durable and expiring with the TTL attribute."""
+    return call("TransactWriteItems", {"TransactItems": [
+        {"Put": {"TableName": TABLE, "Item": order_item(cid, oid), "ConditionExpression": "attribute_not_exists(PK)"}},
+        {"Put": {"TableName": TABLE, "Item": {"PK": s("IDEMP#" + token), "SK": s("IDEMP"), "order_id": s(oid), "expires_at": n(now + ttl)},
+                 "ConditionExpression": "attribute_not_exists(PK) OR expires_at < :now", "ExpressionAttributeValues": {":now": n(now)}}},
+        {"Update": {"TableName": TABLE, "Key": {"PK": s("CUSTOMER#" + cid), "SK": s("PROFILE")},
+                    "UpdateExpression": "SET order_count = order_count + :one, version = :next",
+                    "ConditionExpression": "version = :expected",
+                    "ExpressionAttributeValues": {":one": n(1), ":next": n(expected_version + 1), ":expected": n(expected_version)}}}]})
+
+
+def item_of(pk, sk):
+    return call("GetItem", {"TableName": TABLE, "Key": {"PK": s(pk), "SK": s(sk)}, "ConsistentRead": True}).get("Item")
+
+
 @covers("A5")
-def test_idempotent_write_with_client_token():
-    token = "t" + uuid.uuid4().hex
-    expires = int(time.time()) + 3600
-    call("PutItem", {"TableName": TABLE, "ConditionExpression": "attribute_not_exists(PK)", "ReturnValuesOnConditionCheckFailure": "ALL_OLD",
-                     "Item": {"PK": s("IDEMP#" + token), "SK": s("IDEMP"), "order_id": s("first"), "expires_at": n(expires)}})
-    err = expect_error("ConditionalCheckFailedException", lambda: call("PutItem", {
-        "TableName": TABLE, "ConditionExpression": "attribute_not_exists(PK)", "ReturnValuesOnConditionCheckFailure": "ALL_OLD",
-        "Item": {"PK": s("IDEMP#" + token), "SK": s("IDEMP"), "order_id": s("second"), "expires_at": n(expires)}}))
-    assert err.body.get("Item", {}).get("order_id") == s("first"), "the refused retry must be answered with the stored result"
-    got = call("GetItem", {"TableName": TABLE, "Key": {"PK": s("IDEMP#" + token), "SK": s("IDEMP")}, "ConsistentRead": True})["Item"]
-    assert got["order_id"] == s("first")
+def test_replay_with_same_token_is_refused_and_leaves_no_second_order():
+    cid, token, now = "c" + uuid.uuid4().hex[:8], "t" + uuid.uuid4().hex, int(time.time())
+    new_customer(cid)
+    place_order(cid, "o-first", token, 1, now)
+    err = expect_error("TransactionCanceledException", lambda: place_order(cid, "o-second", token, 2, now))
+    assert [r.get("Code") for r in err.body.get("CancellationReasons", [])] == ["None", "ConditionalCheckFailed", "None"]
+    assert item_of("CUSTOMER#" + cid, "ORDER#o-second") is None, "a replay must not leave a second order"
+    assert item_of("IDEMP#" + token, "IDEMP")["order_id"] == s("o-first"), "the token still names the first order"
+    prof = item_of("CUSTOMER#" + cid, "PROFILE")
+    assert prof["order_count"] == n(1) and prof["version"] == n(2), "the counter moved once"
 
 
-@covers("A4", "A6")
+@covers("A5")
+def test_failed_order_put_leaves_no_token_item():
+    cid, token, now = "c" + uuid.uuid4().hex[:8], "t" + uuid.uuid4().hex, int(time.time())
+    new_customer(cid)
+    call("PutItem", {"TableName": TABLE, "Item": order_item(cid, "o-taken")})   # the order id is already used: the FIRST action of the transaction fails
+    err = expect_error("TransactionCanceledException", lambda: place_order(cid, "o-taken", token, 1, now))
+    assert [r.get("Code") for r in err.body.get("CancellationReasons", [])] == ["ConditionalCheckFailed", "None", "None"]
+    assert item_of("IDEMP#" + token, "IDEMP") is None, "all-or-nothing includes the token: none may be left behind"
+    assert item_of("CUSTOMER#" + cid, "PROFILE")["version"] == n(1)
+
+
+@covers("A5")
+def test_expired_token_can_be_reclaimed():
+    cid, token, now = "c" + uuid.uuid4().hex[:8], "t" + uuid.uuid4().hex, int(time.time())
+    new_customer(cid)
+    # an expired token that TTL has NOT deleted yet (in the service that lag is days): it must not block a new claim
+    call("PutItem", {"TableName": TABLE, "Item": {"PK": s("IDEMP#" + token), "SK": s("IDEMP"), "order_id": s("o-old"), "expires_at": n(now - 10)}})
+    place_order(cid, "o-new", token, 1, now)
+    assert item_of("IDEMP#" + token, "IDEMP")["order_id"] == s("o-new")
+    assert item_of("CUSTOMER#" + cid, "ORDER#o-new") is not None
+
+
+@covers("A4", "A5")
 def test_transaction_is_all_or_nothing():
-    cid = "c" + uuid.uuid4().hex[:8]
-    pkey = {"PK": s("CUSTOMER#" + cid), "SK": s("PROFILE")}
-    call("PutItem", {"TableName": TABLE, "Item": dict(pkey, order_count=n(0), version=n(1)), "ConditionExpression": "attribute_not_exists(PK)"})
-
-    def place(oid, expected_version):
-        return call("TransactWriteItems", {"TransactItems": [
-            {"Put": {"TableName": TABLE, "Item": order_item(cid, oid), "ConditionExpression": "attribute_not_exists(PK)"}},
-            {"Update": {"TableName": TABLE, "Key": pkey, "UpdateExpression": "SET order_count = order_count + :one, version = :next",
-                        "ConditionExpression": "version = :expected",
-                        "ExpressionAttributeValues": {":one": n(1), ":next": n(expected_version + 1), ":expected": n(expected_version)}}}]})
-
-    place("o-ok", 1)
-    prof = call("GetItem", {"TableName": TABLE, "Key": pkey, "ConsistentRead": True})["Item"]
+    cid, token, now = "c" + uuid.uuid4().hex[:8], "t" + uuid.uuid4().hex, int(time.time())
+    new_customer(cid)
+    place_order(cid, "o-ok", "ok" + token, 1, now)
+    prof = call("GetItem", {"TableName": TABLE, "Key": {"PK": s("CUSTOMER#" + cid), "SK": s("PROFILE")}, "ConsistentRead": True})["Item"]
     assert prof["order_count"] == n(1) and prof["version"] == n(2)
-    # second item's condition fails (stale version) -> the FIRST item (a brand-new order) must not exist either
-    err = expect_error("TransactionCanceledException", lambda: place("o-never", 1))
-    reasons = [r.get("Code") for r in err.body.get("CancellationReasons", [])]
-    assert reasons == ["None", "ConditionalCheckFailed"], reasons
-    gone = call("GetItem", {"TableName": TABLE, "Key": {"PK": s("CUSTOMER#" + cid), "SK": s("ORDER#o-never")}, "ConsistentRead": True})
-    assert "Item" not in gone, "a cancelled transaction left its first write behind"
-    prof = call("GetItem", {"TableName": TABLE, "Key": pkey, "ConsistentRead": True})["Item"]
+    # the profile's condition (stale version) fails: the order AND the token written by the other actions must not exist
+    err = expect_error("TransactionCanceledException", lambda: place_order(cid, "o-never", token, 1, now))
+    assert [r.get("Code") for r in err.body.get("CancellationReasons", [])] == ["None", "None", "ConditionalCheckFailed"]
+    assert item_of("CUSTOMER#" + cid, "ORDER#o-never") is None, "a cancelled transaction left its order behind"
+    assert item_of("IDEMP#" + token, "IDEMP") is None, "a cancelled transaction left its token behind"
+    prof = item_of("CUSTOMER#" + cid, "PROFILE")
     assert prof["order_count"] == n(1) and prof["version"] == n(2), "the profile must be untouched"
 
 
@@ -175,8 +210,8 @@ def test_gsi_read_is_eventual_never_read_your_writes():
     # NO assertion that the index sees the write immediately: in the service it may not for a while. Poll to convergence, then assert.
     got = eventually(lambda: call("Query", {"TableName": TABLE, "IndexName": "gsi1_order_id", "KeyConditionExpression": "GSI1PK = :gpk",
                                             "Limit": 1, "ExpressionAttributeValues": {":gpk": s("ORDER#" + oid)}})["Items"])
-    assert len(got) == 1 and got[0]["customer_id"] == s(cid) and got[0]["status"] == s("NEW"), "converged index read must return the projected attributes"
-    assert "total_cents" not in got[0], "INCLUDE projection must not carry attributes outside the list"
+    assert len(got) == 1 and got[0]["PK"] == s("CUSTOMER#" + cid) and got[0]["status"] == s("NEW"), "converged index read returns the keys and the projected status"
+    assert "total_cents" not in got[0], "INCLUDE projection must not carry attributes outside the list: a full order is a table GetItem (A1)"
     # a consistent read on an index is refused by the service; the emulator must agree
     expect_error("ValidationException", lambda: call("Query", {
         "TableName": TABLE, "IndexName": "gsi1_order_id", "ConsistentRead": True, "KeyConditionExpression": "GSI1PK = :gpk",
@@ -210,6 +245,21 @@ def test_apply_is_idempotent_and_ttl_is_declared():
         raise AssertionError("a changed key schema must be refused")
 
 
+def check_recorded_operations():
+    """Second line of defence under the static gate: the client RECORDED every operation it sent (ddb.SENT). A Scan sent by any test, or a declared
+    pattern whose operation/index was never sent, fails the run whatever the source looks like."""
+    import json
+    sent = {(op, ix or "table") for op, _tbl, ix in SENT}
+    pats = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "access", "patterns.json")))["patterns"]
+    missing = [p["id"] for p in pats if (p["operation"], p["index"]) not in sent]
+    scans = sorted({op for op, _tbl, _ix in SENT if op not in ALLOWED_OPS})
+    print("ops-recorder: sent %s" % sorted(sent))
+    if missing or scans:
+        print("FAIL ops-recorder: patterns never sent %s, forbidden operations sent %s" % (missing, scans))
+        return 1
+    return 0
+
+
 def main(argv):
     if argv[1:] == ["--list"]:
         for fn in TESTS:
@@ -229,6 +279,8 @@ def main(argv):
         except Exception as e:  # a failing test is reported with its reason, never retried
             bad += 1
             print("FAIL %s (%.2fs): %s: %s" % (fn.__name__, time.monotonic() - t0, type(e).__name__, e))
+    if only is None:
+        bad += check_recorded_operations()
     print("behaviour: %d ok, %d failed" % (len(run) - bad, bad))
     return 1 if bad else 0
 

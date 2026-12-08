@@ -73,6 +73,8 @@ def apply(schema, endpoint):
             call("UpdateContinuousBackups", {"TableName": name, "PointInTimeRecoverySpecification": {"PointInTimeRecoveryEnabled": schema["point_in_time_recovery"]}}, endpoint)
             steps.append("update point-in-time recovery %s" % schema["point_in_time_recovery"])
     except DdbError as e:
+        if e.code != "UnknownOperationException":
+            raise   # only "the emulator does not implement it" is ignorable; AccessDenied, Validation, throttling are real
         steps.append("emulator-ignored point-in-time recovery (%s)" % e.code)
     return steps
 

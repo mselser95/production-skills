@@ -35,14 +35,30 @@ PY
 mutant "lost-update: loser update carries no version condition" test_conditional_write_prevents_lost_update '"ConditionExpression": "version = :expected", "ExpressionAttributeNames": {"#st": "status"},
         "ExpressionAttributeValues": {":new": s("CANCELLED")' '"ExpressionAttributeNames": {"#st": "status"},
         "ExpressionAttributeValues": {":new": s("CANCELLED")'
-mutant "idempotency: the second claim is not conditional" test_idempotent_write_with_client_token '"ConditionExpression": "attribute_not_exists(PK)", "ReturnValuesOnConditionCheckFailure": "ALL_OLD",
-        "Item": {"PK": s("IDEMP#" + token), "SK": s("IDEMP"), "order_id": s("second")' '"ReturnValuesOnConditionCheckFailure": "ALL_OLD",
-        "Item": {"PK": s("IDEMP#" + token), "SK": s("IDEMP"), "order_id": s("second")'
+mutant "replay: the token condition accepts a live token" test_replay_with_same_token_is_refused_and_leaves_no_second_order 'expires_at < :now' 'expires_at > :now'
+mutant "expired: an expired token blocks a new claim" test_expired_token_can_be_reclaimed '"attribute_not_exists(PK) OR expires_at < :now"' '"attribute_not_exists(PK)"'
+mutant "token rollback: the order put is unconditional" test_failed_order_put_leaves_no_token_item '"Item": order_item(cid, oid), "ConditionExpression": "attribute_not_exists(PK)"}},' '"Item": order_item(cid, oid)}},'
 mutant "transaction: stale-version condition removed from the profile update" test_transaction_is_all_or_nothing '"ConditionExpression": "version = :expected",
-                        "ExpressionAttributeValues": {":one"' '"ExpressionAttributeValues": {":one"'
+                    "ExpressionAttributeValues"' '"ExpressionAttributeValues"'
 mutant "pagination: the cursor is never passed on" test_pagination_returns_every_item_exactly_once '**({"ExclusiveStartKey": start} if start else {}),' ''
 mutant "pagination: a partial page is dropped" test_pagination_returns_every_item_exactly_once 'seen += [it["SK"]["S"] for it in page["Items"]]' 'seen += [it["SK"]["S"] for it in page["Items"]][:9]'
 mutant "size: the oversized item is only 300 KB" test_item_over_400kb_is_refused '"x" * 409600' '"x" * 300000'
 mutant "gsi: wrong index key" test_gsi_read_is_eventual_never_read_your_writes '":gpk": s("ORDER#" + oid)}})["Items"])' '":gpk": s("ORDER#x" + oid)}})["Items"])'
+# full-run mutant: the recorder, not the per-test assertions, must catch an operation outside the allowlist sent by a test
+n=$((n+1)); d=$T/m$n; mkdir -p "$d"; cp -R "$R/." "$d/"
+if ! python3 - "$d/scripts/tests/dynamodb-behaviour-test.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = 'call("PutItem", {"TableName": TABLE, "Item": order_item(cid, "edge", pad="x" * 399000)})'
+if old not in s:
+    sys.exit("anchor not found")
+open(p, "w").write(s.replace(old, old + '\n    call("S" + "can", {"TableName": TABLE})', 1))
+PY
+then echo "FAIL recorder: mutation did not apply"; bad=$((bad+1))
+else
+  out=$(client "$d" scripts/tests/dynamodb-behaviour-test.py 2>&1)
+  case "$out" in *"FAIL ops-recorder"*) echo "RED  recorder: a Scan built at run time is caught by the client's own record of what it sent" ;; *) echo "FAIL recorder: stayed green: $(tail -n 3 <<<"$out")"; bad=$((bad+1)) ;; esac
+fi
 echo "mutants: $n run, $bad not red"
 [ "$bad" = 0 ]
