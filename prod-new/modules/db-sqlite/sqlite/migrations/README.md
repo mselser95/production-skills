@@ -10,13 +10,25 @@ It refuses a gap, an out-of-order file, a changed checksum and a database whose 
 ledger. SQLite DDL is transactional, so a failing file leaves no trace. Statements that cannot run inside a
 transaction (changing `journal_mode`, `VACUUM`) do not belong in a migration.
 
-## What a migration file may not contain
+## What a migration file may contain (closed world)
 
-`BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE` (a `BEGIN ... END` inside `CREATE TRIGGER` is fine), every
-`PRAGMA` (the runner owns `foreign_keys` and `user_version`; nothing else belongs in a migration), `ATTACH`, `DETACH`, `VACUUM`,
-dot commands (`.read`) and `load_extension`: the runner owns the transaction and the one database, and a stray `COMMIT` would persist half a file
-while the ledger stays behind. The check and the runner read the file with a tokenizer, so the same words in comments and
-string literals are not a problem. A bad file is refused before anything is applied.
+Only these statements: `CREATE [UNIQUE] INDEX`, `CREATE TABLE`, `CREATE VIEW`, `CREATE TRIGGER`, `ALTER TABLE`, `DROP TABLE|INDEX|VIEW|TRIGGER`,
+`INSERT`, `REPLACE`, `UPDATE`, `DELETE` (also behind a `WITH`). Every statement ends with `;`. Everything else is refused before anything runs, by name:
+`BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE` (a `BEGIN ... END` inside `CREATE TRIGGER` is fine), every `PRAGMA` (the runner owns
+`foreign_keys` and `user_version`), `ATTACH`, `DETACH`, `VACUUM`, dot commands (`.read`), `CREATE TEMP ...`, `CREATE VIRTUAL TABLE`, `EXPLAIN`, a bare
+`SELECT`, `ANALYZE`, `REINDEX`, `load_extension` and the other file-reaching functions, and any mention of `schema_migrations` or a `sqlite_*` name:
+the runner owns the transaction, the ledger and the one database, and a stray `COMMIT` would persist half a file while the ledger stays behind.
+The same words in comments and string literals are not a problem. The file must be UTF-8 without a byte-order mark, without control characters
+(TAB, LF, CR before LF and form feed are fine), without a lone CR and without an unterminated `/*` or quote. A bad file is refused before anything is applied.
+
+A bare `SELECT`, an `ANALYZE` or a `REINDEX` is allowed one statement at a time by a comment alone on the line before it, with a reason:
+
+    -- policy-allow: REINDEX the collation of sku changed in this file
+    REINDEX items_sku_uq;
+
+The runner prints how many such suppressions a file used. A suppression naming an unknown rule, with no reason, that the next statement does not
+need, placed after the statement began or after the last statement is a finding. The migrations directory holds only `NNNN_name.sql` files and this
+`README.md`; a stray, a `.SQL`, a directory or a symlink named like a migration, or an empty directory is refused.
 
 ## Rebuilding a table (the only way to change most column definitions)
 

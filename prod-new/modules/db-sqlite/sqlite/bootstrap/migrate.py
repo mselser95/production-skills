@@ -6,9 +6,13 @@ runner is the only thing that begins or ends a transaction; executescript is nev
 together with its ledger row and PRAGMA user_version. The ledger is read AFTER the write lock is taken, so two
 migrators started together serialise and each file is applied once.
 Refused before anything is applied: a gap, a duplicate or out-of-order number, an applied file whose SHA-256 changed,
-an applied version with no file, a user_version that disagrees with the ledger, and any migration file that contains
-BEGIN / COMMIT / END / ROLLBACK / SAVEPOINT / RELEASE, any PRAGMA, ATTACH, DETACH, VACUUM, a dot command or load_extension
-(comments and string literals are ignored; a CREATE TRIGGER body may use BEGIN ... END).
+an applied version with no file, a user_version that disagrees with the ledger, a stray entry in the migrations directory, and any
+migration file that is not on the closed statement allowlist (CREATE TABLE/INDEX/VIEW/TRIGGER, ALTER TABLE, DROP of those, INSERT, REPLACE,
+UPDATE, DELETE): BEGIN / COMMIT / END / ROLLBACK / SAVEPOINT / RELEASE, any PRAGMA, ATTACH, DETACH, VACUUM, a dot command, TEMP objects, virtual
+tables, a bare SELECT, ANALYZE, REINDEX, load_extension, the ledger or a sqlite_* name; a BOM, a control character, a lone CR, an unterminated
+comment or quote (comments and string literals are otherwise ignored; a CREATE TRIGGER body may use BEGIN ... END). The same function judges the
+bytes again at apply time and an sqlite3 authorizer (migrate_policy.Guard) refuses at run time whatever the engine would do beyond the allowlist.
+Exit codes: 0 applied, 1 a refusal or finding, 2 usage or self-error (bad database path, unreadable file, broken install).
 Normal mode also refuses DROP TABLE of a table another table references (a cascade would delete the children).
 A file whose FIRST line is `-- migrate: rebuild` runs in REBUILD mode: foreign_keys is OFF outside the transaction,
 and before COMMIT the runner requires PRAGMA foreign_key_check to be empty. In BOTH modes every table must end with
@@ -16,57 +20,43 @@ at least the rows it started with, or the file must declare the loss (`-- migrat
 DELETE/UPDATE/DROP statement naming the table also counts); otherwise ROLLBACK. foreign_keys is switched back ON afterwards.
 BUSY/LOCKED on open, journal switch and the first BEGIN IMMEDIATE are retried with backoff for at most 30 s, then a clean error.
 After applying, runs foreign_key_check and integrity_check; any row is a failure (exit 1). Exit 2 = usage."""
-import hashlib, os, random, re, sqlite3, sys, time
+import collections, hashlib, importlib.util, os, random, re, sqlite3, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class SelfError(SystemExit):
+    """The runner cannot do its job (bad path, unreadable file, broken install): exit 2, never confusable with a refusal (exit 1)."""
+
+
+def _load_policy():
+    path = os.path.join(HERE, "migrate_policy.py")           # by path, never by name: nothing on sys.path can shadow it
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True     # a migration tree never holds a __pycache__
+    try:
+        spec = importlib.util.spec_from_file_location("migrate_policy", path); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    except (OSError, ImportError, SyntaxError) as e: raise SelfError("migrate: cannot load %s: %s" % (path, e))
+    finally: sys.dont_write_bytecode = keep
+    return mod
+
+
+P = _load_policy()
+Step = collections.namedtuple("Step", "sql head extra suppressed")   # one statement of a file: what to run, its kind, the engine actions one suppression allows, and whether one applies
 LEDGER = ("CREATE TABLE IF NOT EXISTS schema_migrations ("
           "version INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT")
-NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
+NAME = re.compile(r"(\d{4})_[a-z0-9_]+\.sql")   # used with fullmatch: `$` would also match before a trailing newline
 TXN_WORDS = {"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"}
 REBUILD_DIRECTIVE = "-- migrate: rebuild"
 
 
 def tokens(sql):
-    """Tokenise SQL into (kind, text): kind w=bare word, i=quoted identifier ("x" `x` [x]), s=string literal, p=punctuation.
-    Comments are dropped. Single quotes are strings; double quotes, backticks and brackets are identifiers."""
-    out, i, n = [], 0, len(sql)
-    while i < n:
-        c = sql[i]
-        if c.isspace(): i += 1
-        elif sql.startswith("--", i):
-            j = sql.find("\n", i); i = n if j < 0 else j + 1
-        elif sql.startswith("/*", i):
-            j = sql.find("*/", i + 2); i = n if j < 0 else j + 2
-        elif c in "'\"`":
-            j = i + 1
-            while j < n:
-                if sql[j] == c:
-                    if j + 1 < n and sql[j + 1] == c: j += 2; continue
-                    break
-                j += 1
-            out.append(("s" if c == "'" else "i", sql[i + 1:j].replace(c + c, c))); i = j + 1
-        elif c == "[":
-            j = sql.find("]", i); j = n if j < 0 else j
-            out.append(("i", sql[i + 1:j])); i = j + 1
-        elif c.isalnum() or c == "_":
-            j = i
-            while j < n and (sql[j].isalnum() or sql[j] == "_"): j += 1
-            out.append(("w", sql[i:j])); i = j
-        else:
-            out.append(("p", c)); i += 1
-    return out
+    """Tokenise SQL into (kind, text): kind w=bare word or number, i=quoted identifier ("x" `x` [x]), s=string literal, p=punctuation.
+    Comments are dropped. One lexer for the runner, the check and explain-check: migrate_policy.lex (SQLite's own lexical rules)."""
+    return [P.legacy(t) for t in P.lex(sql)[0] if t[0] != "c"]
 
 
 def split_statements(text):
-    """Split at every `;` that completes a statement (strings, comments and CREATE TRIGGER bodies handled by SQLite itself),
-    so several statements on one line are separate statements too."""
-    buf, out = "", []
-    for ch in text:
-        buf += ch
-        if ch == ";" and sqlite3.complete_statement(buf):
-            out.append(buf); buf = ""
-    if tokens(buf): raise ValueError("incomplete statement at end of file")
-    return out
+    """Every statement of `text`, split where the ENGINE ends it (a CREATE TRIGGER body is one statement); see migrate_policy.split."""
+    return [st.sql for st in P.split(text)[0]]
 
 
 def ident(tk, j):
@@ -89,23 +79,109 @@ def dropped_tables(text):
     return out
 
 
-def validate_file(text):
-    """Static rules for one migration file; returns a list of problems (empty = fine). Shared with sqlite-check.sh.
-    Refused: transaction statements, every PRAGMA (the runner owns foreign_keys and user_version), ATTACH, DETACH, VACUUM,
-    dot commands, load_extension. A CREATE TRIGGER body may use BEGIN ... END."""
+def head_of(tk):
+    """(head, rule, message) of one statement's tokens (comments already dropped). The statement-head ALLOWLIST: a CREATE of a TABLE / INDEX /
+    VIEW / TRIGGER, an ALTER TABLE, a DROP of one of those, INSERT / REPLACE / UPDATE / DELETE (also behind a WITH). Anything else is a named
+    refusal. head is the guard's context; rule is None when the statement is allowed."""
+    w = [t[1].upper() if t[0] == "w" else "" for t in tk] + ["", ""]
+    f = w[0]
+    if f == "CREATE":
+        if w[1] in ("TEMP", "TEMPORARY"): return f, "TEMP-OBJECT", "CREATE TEMP is refused: a temporary object vanishes with the connection and is not part of the schema"
+        if w[1] == "VIRTUAL": return f, "VIRTUAL-TABLE", "CREATE VIRTUAL TABLE is refused: a virtual table module can reach files and is not a STRICT table"
+        if w[1 + (w[1] == "UNIQUE")] in ("TABLE", "INDEX", "VIEW", "TRIGGER"): return f, None, ""
+    elif f == "ALTER" and w[1] == "TABLE": return f, None, ""
+    elif f == "DROP" and w[1] in ("TABLE", "INDEX", "VIEW", "TRIGGER"): return f, None, ""
+    elif f in ("INSERT", "REPLACE", "UPDATE", "DELETE"): return f, None, ""
+    elif f == "WITH":
+        depth = 0
+        for t in tk[1:]:
+            if t == ("p", "("): depth += 1
+            elif t == ("p", ")"): depth -= 1
+            elif depth == 0 and t[0] == "w" and t[1].upper() in ("INSERT", "REPLACE", "UPDATE", "DELETE"): return t[1].upper(), None, ""
+            elif depth == 0 and t[0] == "w" and t[1].upper() == "SELECT": break
+        return "SELECT", "SELECT", "a bare SELECT does nothing in a migration and a function in it can have side effects"
+    elif f in ("SELECT", "VALUES"): return "SELECT", "SELECT", "a bare SELECT does nothing in a migration and a function in it can have side effects"
+    elif f == "EXPLAIN": return f, "EXPLAIN", "EXPLAIN is refused: it executes nothing, so the file would be recorded as applied and do nothing"
+    elif f in ("ANALYZE", "REINDEX"): return f, f, "%s rewrites planner statistics or an index outside the schema change" % f
+    return f, "UNKNOWN-STATEMENT", "this statement is not one of the allowed ones (CREATE TABLE/INDEX/VIEW/TRIGGER, ALTER TABLE, DROP TABLE/INDEX/VIEW/TRIGGER, INSERT, REPLACE, UPDATE, DELETE)"
+
+
+SUPPRESSION = re.compile(r"--\s*policy-allow:\s*([A-Z-]+)\s+(\S.*?)\s*\Z")
+
+
+def plan(text):
+    """-> (problems, steps): the ONE reading of a migration file. problems: [str] (empty = the file may run). steps: [Step] one
+    per statement, exactly what the runner executes under the guard. validate_file, the runner's static pass, its apply-time pass and the
+    module check all come through here."""
     probs = directive_problems(text)
-    try: stmts = split_statements(text)
-    except ValueError as e: return [str(e)]
-    for st in stmts:
-        tk = tokens(st)
+    tp = P.text_problems(text)
+    if tp: return probs + tp, []
+    try: stmts, dangling = P.split(text)
+    except ValueError as e: return [str(e)], []
+    steps, real = [], 0
+    for stm in stmts:
+        st, tk = stm.sql, stm.toks
         if not tk: continue
+        real += 1
         first = tk[0][1].upper() if tk[0][0] == "w" else ""
+        head, rule, why = first, None, ""
         if first in TXN_WORDS: probs.append("%s is a transaction statement: the runner owns the transaction" % first)
         elif first == "PRAGMA": probs.append("PRAGMA is refused in migration files (the runner owns foreign_keys and user_version; use `-- migrate: rebuild`)")
         elif first in ("ATTACH", "DETACH", "VACUUM"): probs.append("%s is refused in migration files (it reaches outside the one database or cannot run in a transaction)" % first)
         elif tk[0] == ("p", "."): probs.append("a dot command is refused: migration files are plain SQL")
-        if any(t[0] == "w" and t[1].lower() == "load_extension" for t in tk): probs.append("load_extension is refused in migration files")
-    return probs
+        else: head, rule, why = head_of(tk)
+        if any(t[0] in ("w", "i") and t[1].lower() == "load_extension" for t in tk): probs.append("load_extension is refused in migration files")
+        for t in tk:
+            if t[0] in ("w", "i") and (t[1].lower() in LEDGER_TABLES or t[1].lower().startswith("sqlite_")):
+                probs.append("LEDGER: line %d names `%s`: the migration ledger and SQLite's internal tables are the runner's, a migration never touches them" % (stm.line, t[1])); break
+        for t in tk:
+            if t[0] in ("w", "i") and t[1].lower() in FUNC_DENY_STATIC: probs.append("FUNCTION: line %d uses %s, which is refused in migration files" % (stm.line, t[1])); break
+        extra = frozenset()
+        sup = _suppression(text, stm, rule, probs)
+        if rule is not None:
+            if sup: extra = P.EXTRA_FOR[rule]
+            else: probs.append("%s: line %d: %s%s" % (rule, stm.line, why, "" if rule not in P.SUPPRESSIBLE else " (one statement may be allowed with `-- policy-allow: %s reason` on the line before it)" % rule))
+        steps.append(Step(st, head, extra, bool(sup)))
+    for c in dangling:
+        if "policy-allow" in c[1]: probs.append("SUPPRESSION: line %d: a `-- policy-allow:` after the last statement covers nothing" % (text.count("\n", 0, c[2]) + 1))
+    if not real and not tp: probs.append("EMPTY: the file holds no statement: it would be recorded as applied and do nothing")
+    return probs, steps
+
+
+def _suppression(text, st, rule, probs):
+    """The `-- policy-allow: RULE reason` comments of one statement; returns True when one valid suppression covers `rule`. Every other shape
+    (unknown rule, no reason, not on its own line, not directly before the statement, covering a rule the statement does not break) is a problem."""
+    hit = False
+    for kind, ctext, pos in st.lead + st.later:
+        if "policy-allow" not in ctext: continue
+        line = text.count("\n", 0, st.start + pos) + 1
+        m = SUPPRESSION.fullmatch(ctext.rstrip())
+        ls = text.rfind("\n", 0, st.start + pos) + 1
+        if (kind, ctext, pos) in st.later: probs.append("SUPPRESSION: line %d: a `-- policy-allow:` must come before the statement it covers" % line)
+        elif text[ls:st.start + pos].strip(): probs.append("SUPPRESSION: line %d: a `-- policy-allow:` must be alone on its line" % line)
+        elif not m: probs.append("SUPPRESSION: line %d: `%s` is not `-- policy-allow: RULE reason` (a reason is required)" % (line, ctext.strip()))
+        elif m.group(1) not in P.SUPPRESSIBLE: probs.append("SUPPRESSION: line %d: unknown or unsuppressible rule %s (suppressible: %s)" % (line, m.group(1), ", ".join(P.SUPPRESSIBLE)))
+        elif m.group(1) != rule: probs.append("SUPPRESSION: line %d: unused, the statement does not break %s" % (line, m.group(1)))
+        else: hit = True
+    return hit
+
+
+def validate_file(text):
+    """Static rules for one migration file; returns a list of problems (empty = fine). Shared with sqlite-check.sh.
+    Refused: transaction statements, every PRAGMA (the runner owns foreign_keys and user_version), ATTACH, DETACH, VACUUM, dot commands,
+    load_extension, and (closed world) every statement that is not on the head allowlist; see plan()."""
+    return plan(text)[0]
+
+
+def validate_bytes(raw):
+    """validate_file over the bytes of a file, decoded strictly (no newline translation): the text the runner executes."""
+    try: text = raw.decode("utf-8")
+    except UnicodeDecodeError as e: return ["ENCODING: not valid UTF-8 (%s)" % e]
+    return validate_file(text)
+
+
+LEDGER_TABLES = P.LEDGER_NAMES
+FUNC_DENY_STATIC = P.FUNC_DENY - {"load_extension"}   # load_extension has its own named line above
 
 
 VALID_DIRECTIVES = ("valid directives: `-- migrate: rebuild` (line 1 only) and `-- migrate: may-delete TABLE` "
@@ -180,9 +256,14 @@ def exempt_targets(text):
 
 def load_pragmas(path):
     out = []
-    for line in open(path, encoding="utf-8"):
+    try: lines = open(path, encoding="utf-8").read().splitlines()
+    except (OSError, UnicodeError) as e: raise SelfError("migrate: cannot read the pragma file %s: %s" % (path, e))
+    for line in lines:
         s = line.split("--")[0].strip()
-        if s: out.append(s)
+        if not s: continue
+        bad = P.pragma_file_problem(s)
+        if bad: raise SelfError("migrate: pragma file %s: %s" % (path, bad))
+        out.append(s)
     return out
 
 
@@ -198,19 +279,33 @@ def retry(fn, what, limit=30.0):
 
 
 def files(mdir):
+    """The migration directory, closed world: only NNNN_name.sql regular files and README.md; anything else (a stray, a .SQL, a .bak, a
+    directory or symlink named like a migration) is refused, and so is an empty directory. Every file is validated here, before anything runs."""
+    if not os.path.isdir(mdir): raise SelfError("migrate: the migrations directory %s does not exist or is not a directory" % mdir)
     found = []
     for f in sorted(os.listdir(mdir)):
-        if f.endswith(".sql"):
-            m = NAME.match(f)
-            if not m: raise SystemExit("migrate: bad file name %s (want NNNN_name.sql)" % f)
-            found.append((int(m.group(1)), f))
+        full = os.path.join(mdir, f)
+        if f == "README.md" and os.path.isfile(full): continue
+        m = NAME.fullmatch(f)
+        if not m: raise SystemExit("migrate: bad file name %r (want NNNN_name.sql; README.md is the only other entry allowed)" % f)
+        if os.path.islink(full) or not os.path.isfile(full): raise SystemExit("migrate: %s is not a regular file (a directory or a symlink named like a migration)" % f)
+        found.append((int(m.group(1)), f))
+    if not found: raise SystemExit("migrate: no migration files in %s (a mistyped --dir would report success with nothing applied)" % mdir)
     nums = [n for n, _ in found]
     if len(set(nums)) != len(nums): raise SystemExit("migrate: duplicate migration number")
     if nums != list(range(1, len(nums) + 1)): raise SystemExit("migrate: numbers must be contiguous from 0001, got %s" % nums)
     for _, f in found:
-        for p in validate_file(open(os.path.join(mdir, f), encoding="utf-8").read()):
+        try: raw = open(os.path.join(mdir, f), "rb").read()
+        except OSError as e: raise SelfError("migrate: cannot read %s: %s" % (f, e))
+        for p in validate_bytes(raw):
             raise SystemExit("migrate: %s: %s" % (f, p))
     return found
+
+
+def read_text(path):
+    """A migration file's text exactly as it is executed (bytes, strict UTF-8, no newline translation)."""
+    try: return open(path, "rb").read().decode("utf-8")
+    except OSError as e: raise SelfError("migrate: cannot read %s: %s" % (path, e))
 
 
 def read_ledger(conn, fl, mdir):
@@ -240,7 +335,16 @@ def referenced_tables(conn):
     return out
 
 
+def plan_bytes(raw):
+    """plan() over the bytes of a file: (problems, steps)."""
+    try: text = raw.decode("utf-8")
+    except UnicodeDecodeError as e: return ["ENCODING: not valid UTF-8 (%s)" % e], []
+    return plan(text)
+
+
 def apply_one(conn, v, name, raw):
+    problems, steps = plan_bytes(raw)          # the apply-time pass over the exact bytes about to run (the file may have changed since files())
+    if problems: raise SystemExit("migrate: %s: %s" % (name, problems[0]))
     text = raw.decode("utf-8"); rebuild, declared = directives(text)
     if not rebuild:
         hit = sorted(set(dropped_tables(text)) & referenced_tables(conn))
@@ -251,8 +355,13 @@ def apply_one(conn, v, name, raw):
     before = table_counts(conn)
     for t in sorted(declared - {k.lower() for k in before}):
         raise SystemExit("migrate: %s: `-- migrate: may-delete %s` names a table that does not exist before the file runs (existing tables: %s)" % (name, t, ", ".join(sorted(before)) or "none"))
+    guard = P.Guard()
     try:
-        for st in split_statements(text): conn.execute(st)
+        conn.set_authorizer(guard)
+        for step in steps:
+            guard.head, guard.extra = step.head, step.extra
+            conn.execute(step.sql)
+        conn.set_authorizer(None)
         conn.execute("INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?,?,?,?)",
                      (v, name, hashlib.sha256(raw).hexdigest(), int(time.time())))
         conn.execute("PRAGMA user_version = %d" % v)
@@ -267,16 +376,21 @@ def apply_one(conn, v, name, raw):
                 raise RuntimeError("table %s lost rows (%d -> %d) that the file did not declare: a cascade or a filtering copy. "
                                    "Declare an intended loss with `-- migrate: may-delete %s`" % (t, n, max(gone, 0), t))
         conn.execute("COMMIT")
+        if any(s.suppressed for s in steps): print("policy suppressions in %s: %d" % (name, sum(1 for s in steps if s.suppressed)))
     except BaseException as e:
+        try: conn.set_authorizer(None)
+        except sqlite3.Error: pass
         try: conn.execute("ROLLBACK")
         except sqlite3.Error: pass
-        raise SystemExit("migrate: %s failed and was rolled back: %s" % (name, e))
+        raise SystemExit("migrate: %s failed and was rolled back: %s%s" % (name, e, " (refused by the engine guard: %s)" % "; ".join(guard.denied) if guard.denied else ""))
 
 
 def main(argv):
     if not argv or argv[0].startswith("-"):
         print(__doc__.split("\n")[0], file=sys.stderr); return 2
     db, mdir, prag = argv[0], os.path.join(HERE, "..", "migrations"), os.path.join(HERE, "..", "pragmas.sql")
+    bad = P.db_path_problem(db)
+    if bad: raise SelfError("migrate: %s" % bad)
     i = 1
     while i < len(argv):
         if argv[i] == "--dir" and i + 1 < len(argv): mdir = argv[i + 1]; i += 2
@@ -284,13 +398,15 @@ def main(argv):
         else: return 2
     fl = files(mdir)                      # static refusals first: nothing is touched when a file is bad
     conn = sqlite3.connect(db, isolation_level=None)
+    P.harden(conn)                        # no extension loading, DEFENSIVE (no writable_schema), no ATTACH: each only where this python has the API
     for p in load_pragmas(prag): retry(lambda p=p: conn.execute(p).fetchall(), "open")
+    retry(lambda: conn.execute("PRAGMA trusted_schema = OFF").fetchall(), "open")   # whatever the pragma file says
     while True:
         # peek (no lock) only to learn which mode the next file needs; the decision is re-made under the lock
         try: peek = {v for (v,) in retry(lambda: conn.execute("SELECT version FROM schema_migrations").fetchall(), "ledger read")}
         except sqlite3.OperationalError: peek = set()
         nxt = next(((v, n) for v, n in fl if v not in peek), None)
-        rebuild = nxt is not None and is_rebuild(open(os.path.join(mdir, nxt[1]), encoding="utf-8").read())
+        rebuild = nxt is not None and is_rebuild(read_text(os.path.join(mdir, nxt[1])))
         conn.execute("PRAGMA foreign_keys = %s" % ("OFF" if rebuild else "ON"))   # a no-op inside a transaction
         retry(lambda: conn.execute("BEGIN IMMEDIATE"), "write lock")
         try:
@@ -298,7 +414,7 @@ def main(argv):
             applied = read_ledger(conn, fl, mdir)
             todo = next(((v, n) for v, n in fl if v not in applied), None)
             if todo is None: conn.execute("COMMIT"); break
-            if is_rebuild(open(os.path.join(mdir, todo[1]), encoding="utf-8").read()) != rebuild:
+            if is_rebuild(read_text(os.path.join(mdir, todo[1]))) != rebuild:
                 conn.execute("ROLLBACK"); continue          # another migrator moved the ledger: redo with the right mode
         except BaseException:
             try: conn.execute("ROLLBACK")
@@ -320,5 +436,9 @@ def main(argv):
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
     try: sys.exit(main(sys.argv[1:]))
+    except SelfError as e:
+        print(e.code, file=sys.stderr); sys.exit(2)
     except sqlite3.Error as e:
         print("migrate: database error: %s" % e, file=sys.stderr); sys.exit(1)
+    except (OSError, ValueError, RuntimeError, ImportError, AttributeError, TypeError, LookupError) as e:
+        print("migrate: self-error: %s: %s" % (type(e).__name__, e), file=sys.stderr); sys.exit(2)
