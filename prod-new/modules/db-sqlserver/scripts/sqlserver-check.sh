@@ -26,7 +26,7 @@
 #   VIEW-STAR    no SELECT * in a view or a query file        NOLOCK  no NOLOCK / READUNCOMMITTED / READ UNCOMMITTED anywhere in the unit's SQL
 #   TREE         the unit's directory listing is a closed allowlist (compose reads .env and override files)
 #   COMPOSE      lib.sh dc() is the only `docker compose`; proved with a fake docker under a hostile COMPOSE_* environment and a hostile .env
-#   RUNNER       migrate.sh keeps the applock, the receipt comparison, the ledger insert in the same transaction, the checksum drift refusal
+#   RUNNER       migrate.sh keeps the applock, the policy-verdict gate, the ledger insert in the same transaction, the checksum drift refusal
 #   BACKUP       backup.sh runs WITH CHECKSUM, COMPRESSION as app_backup only
 #   PROBE        the live script keeps every required probe name; the live-mutants lane has at least eight mutants
 #   LIVE-WAITS   every wait in the live scripts has a deadline; every compose call there goes through a timeout
@@ -218,7 +218,7 @@ def _main(R, MANIFEST, ONLY):
         if rel not in present: fail("TREE", "%s is missing" % rel)
     def sqltxt(rel): return rd(M + "/" + rel)
 
-    # ---------- the one classifier, loaded from the unit (the runner's receipt comes from the same file) ----------
+    # ---------- the one classifier, loaded from the unit (the policy service's verdict comes from the same file) ----------
     MP = None
     try:
         spec = importlib.util.spec_from_file_location("migration_policy", M + "/bootstrap/migration_policy.py")
@@ -251,6 +251,8 @@ def _main(R, MANIFEST, ONLY):
     il = lock(M + "/image.lock")
     if not il.get("sqlserver.image") or il.get("sqlserver.tag", "latest") in ("latest", "") or not DIG.match(il.get("sqlserver.digest", "")):
         fail("IMAGE-PIN", "image.lock needs image, a non-latest tag and a sha256 digest")
+    if not il.get("policy.image") or il.get("policy.tag", "latest") in ("latest", "") or not DIG.match(il.get("policy.digest", "")):
+        fail("IMAGE-PIN", "image.lock needs the policy image, a non-latest tag and a sha256 digest")
     try:
         if (datetime.date.today() - datetime.date.fromisoformat(il["verified_utc"])).days > 365: fail("STALE", "image.lock verified_utc is over 365 days old")
     except Exception: fail("STALE", "image.lock has no valid verified_utc")
@@ -271,17 +273,20 @@ def _main(R, MANIFEST, ONLY):
         if v != {"file": "${SQLSERVER_SECRETS_DIR:-./secrets}/" + k}: fail("SECRETS", "secret %s must be exactly {file: ${SQLSERVER_SECRETS_DIR:-./secrets}/%s}" % (k, k))
     SVC_KEYS = {"image", "user", "read_only", "cap_drop", "cap_add", "security_opt", "cpus", "mem_limit", "pids_limit", "ports", "environment", "tmpfs", "volumes", "secrets", "healthcheck", "depends_on", "restart", "entrypoint", "profiles", "network_mode"}
     SVC_NEED = ("image", "user", "read_only", "cap_drop", "security_opt", "cpus", "mem_limit", "pids_limit")
-    ENV_ALLOW = {"HOME": r"/tmp", "MIGRATIONS_DIR": r"/migrations", "MIGRATE_POLICY_RECEIPT": r"\$\{MIGRATE_POLICY_RECEIPT:-\}", "ACCEPT_EULA": r"\$\{ACCEPT_EULA:-\}", "MSSQL_PID": r"Developer"}
-    ENV_SVC = {"ACCEPT_EULA": {"sqlserver"}, "MSSQL_PID": {"sqlserver"}, "MIGRATIONS_DIR": {"bootstrap"}, "MIGRATE_POLICY_RECEIPT": {"bootstrap"}}
-    ENTRYPOINTS = {"sqlserver": ["bash", "/bootstrap/entrypoint.sh"], "bootstrap": ["bash", "/bootstrap/init.sh"], "backup": ["bash", "/bootstrap/backup.sh"]}
+    ENV_ALLOW = {"HOME": r"/tmp", "MIGRATIONS_DIR": r"/migrations", "ACCEPT_EULA": r"\$\{ACCEPT_EULA:-\}", "MSSQL_PID": r"Developer"}
+    ENV_SVC = {"ACCEPT_EULA": {"sqlserver"}, "MSSQL_PID": {"sqlserver"}, "MIGRATIONS_DIR": {"bootstrap"}}
+    ENTRYPOINTS = {"sqlserver": ["bash", "/bootstrap/entrypoint.sh"], "bootstrap": ["bash", "/bootstrap/init.sh"], "backup": ["bash", "/bootstrap/backup.sh"],
+                   "policy": ["python3", "-I", "-B", "/bootstrap/migration_policy.py", "--verdict", "/migrations", "/var/tmp/verdict"]}
     VOL_ALLOW = {"sqlserver": ["mssql-data:/var/opt/mssql", "./conf/mssql.conf:/var/opt/mssql/mssql.conf:ro", "./bootstrap:/bootstrap:ro"],
-                 "bootstrap": ["./bootstrap:/bootstrap:ro", "./migrations:/migrations:ro"], "backup": ["./bootstrap:/bootstrap:ro"]}
+                 "bootstrap": ["./bootstrap:/bootstrap:ro", "./migrations:/migrations:ro", "policy_verdict:/verdict:ro"], "backup": ["./bootstrap:/bootstrap:ro"],
+                 "policy": ["./bootstrap:/bootstrap:ro", "./migrations:/migrations:ro", "policy_verdict:/var/tmp"]}
     SEC_ALLOW = {"sqlserver": {"mssql_ca", "mssql_server_cert", "mssql_server_key", "mssql_sa_password", "mssql_ops_admin_password", "mssql_monitor_password"},
                  "bootstrap": {"mssql_ca", "mssql_sa_password", "mssql_ops_admin_password", "mssql_app_rw_password", "mssql_app_ro_password", "mssql_app_migrator_password", "mssql_app_backup_password", "mssql_monitor_password"},
-                 "backup": {"mssql_ca", "mssql_app_backup_password"}}
+                 "backup": {"mssql_ca", "mssql_app_backup_password"}, "policy": set()}
     PORTS_OK = ["127.0.0.1:${SQLSERVER_PORT:-}:1433"]
     ENVPW = re.compile(r"\b\w*(?:PWD|PASSWORD|PASSWD|SECRET|TOKEN)\w*=\S", re.I)
     want_img = "%s:%s@%s" % (il.get("sqlserver.image"), il.get("sqlserver.tag"), il.get("sqlserver.digest"))
+    want_pol = "%s:%s@%s" % (il.get("policy.image"), il.get("policy.tag"), il.get("policy.digest"))
     sv_all = d.get("services")
     if not isinstance(sv_all, dict) or set(sv_all) != set(ENTRYPOINTS): fail("HARDENING", "services must be exactly %s" % sorted(ENTRYPOINTS)); sv_all = sv_all if isinstance(sv_all, dict) else {}
     mem_mb = 0
@@ -292,7 +297,7 @@ def _main(R, MANIFEST, ONLY):
             if k not in SVC_KEYS: fail("HARDENING", "%s: key %r is not on the allowlist" % (w, k))
         for k in SVC_NEED:
             if sv.get(k) in (None, 0, "0", [], ""): fail("HARDENING", "%s: %s is required" % (w, k))
-        if sv.get("image") != want_img: fail("IMAGE-PIN", "%s: image %r differs from image.lock (image:tag@digest)" % (w, sv.get("image")))
+        if sv.get("image") != (want_pol if name == "policy" else want_img): fail("IMAGE-PIN", "%s: image %r differs from image.lock (image:tag@digest)" % (w, sv.get("image")))
         if sv.get("cap_drop") != ["ALL"]: fail("HARDENING", "%s: cap_drop must be exactly [ALL]" % w)
         if sv.get("cap_add") != (["NET_BIND_SERVICE"] if name == "sqlserver" else None): fail("HARDENING", "%s: cap_add must be exactly [NET_BIND_SERVICE] on the server (sqlservr's file capability) and absent on the jobs" % w)
         if sv.get("read_only") is not True: fail("HARDENING", "%s: read_only must be true" % w)
@@ -300,7 +305,9 @@ def _main(R, MANIFEST, ONLY):
         if not re.fullmatch(r"[1-9]\d*:[1-9]\d*", str(sv.get("user", "0"))): fail("HARDENING", "%s: user must be a non-root uid:gid (gid non-zero too)" % w)
         if sv.get("restart", "no") != "no": fail("HARDENING", "%s: restart must be \"no\" or absent" % w)
         if not set(sv.get("profiles") or []) <= {"backup"}: fail("HARDENING", "%s: unknown profile" % w)
-        if sv.get("network_mode") not in (None, "service:sqlserver") or (sv.get("network_mode") and name == "sqlserver"): fail("HARDENING", "%s: network_mode may only be service:sqlserver on the jobs (never host)" % w)
+        if name == "policy":
+            if sv.get("network_mode") != "none": fail("HARDENING", "%s: the policy service must have network_mode none (it reads files and writes one; no network)" % w)
+        elif sv.get("network_mode") not in (None, "service:sqlserver") or (sv.get("network_mode") and name == "sqlserver"): fail("HARDENING", "%s: network_mode may only be service:sqlserver on the jobs (never host)" % w)
         if sv.get("ports") not in (None, PORTS_OK) or (sv.get("ports") and name != "sqlserver"): fail("PORTS", "%s: ports must be exactly %s on the server only, got %r" % (w, PORTS_OK, sv.get("ports")))
         if sv.get("tmpfs") != ["/tmp"]: fail("HARDENING", "%s: tmpfs must be exactly [/tmp]" % w)
         vols = sv.get("volumes") or []
@@ -317,7 +324,9 @@ def _main(R, MANIFEST, ONLY):
             elif k in ENV_SVC and name not in ENV_SVC[k]: fail("SECRETS", "%s: environment %s does not belong here" % (w, k))
         if name == "sqlserver" and set(env) != {"ACCEPT_EULA", "MSSQL_PID", "HOME"}: fail("HARDENING", "%s: environment must be exactly ACCEPT_EULA (passed through), MSSQL_PID=Developer, HOME" % w)
         dep = sv.get("depends_on")
-        if (name == "sqlserver") != (dep is None) or (dep is not None and dep != {"sqlserver": {"condition": "service_healthy"}}): fail("HARDENING", "%s: depends_on must be {sqlserver: {condition: service_healthy}} on the jobs only" % w)
+        DEP_WANT = {"bootstrap": {"sqlserver": {"condition": "service_healthy"}, "policy": {"condition": "service_completed_successfully"}}, "backup": {"sqlserver": {"condition": "service_healthy"}}}
+        if dep != DEP_WANT.get(name): fail("HARDENING", "%s: depends_on must be exactly %s (the runner starts only after the policy service completed successfully; the server and the policy service depend on nothing)" % (w, DEP_WANT.get(name)))
+        if any("policy_verdict" in str(v_) and not str(v_).endswith(":ro") for v_ in vols) and name != "policy": fail("HARDENING", "%s: only the policy service may mount policy_verdict read-write" % w)
         hcd = sv.get("healthcheck")
         if (name == "sqlserver") != (hcd is not None) or (hcd is not None and (not isinstance(hcd, dict) or set(hcd) - {"test", "interval", "timeout", "retries", "start_period"} or hcd.get("test") != ["CMD", "bash", "/bootstrap/healthcheck.sh"])):
             fail("HARDENING", "%s: only the server has a healthcheck and it is the verified-TLS /bootstrap/healthcheck.sh" % w)
@@ -563,12 +572,18 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- RUNNER / BACKUP ----------
     mg = code(rd(M + "/bootstrap/migrate.sh"))
-    for tok in ("sp_getapplock", "N'Exclusive'", "N'Transaction'", "SET XACT_ABORT ON", "MIGRATE_POLICY_RECEIPT", "sha256sum", "ALREADY-APPLIED", "migrations.ledger", "REFUSE:", "sql.sh app_migrator", "changed after it was applied", "COMMIT TRANSACTION"):
+    for tok in ("sp_getapplock", "N'Exclusive'", "N'Transaction'", "SET XACT_ABORT ON", "verdict=/verdict/verdict", "migration_policy.py", "differs from the bytes the policy accepted", "does not list exactly the migration files", "sha256sum", "ALREADY-APPLIED", "migrations.ledger", "REFUSE:", 'sql.sh" app_migrator', "changed after it was applied", "COMMIT TRANSACTION"):
         if tok not in mg: fail("RUNNER", "migrate.sh must keep %s" % tok)
     if not re.search(r"SUBST=\(-x\); \[ \"\$subst\" = 1 \] && SUBST=\(\)", sqlsh) or '${SUBST[@]+"${SUBST[@]}"}' not in sqlsh: fail("RUNNER", "sql.sh must pass -x (no variable substitution) unless --subst from init.sh")
     if any(re.search(r"(echo|printf|cat)\b[^\n]*\$\{?out\b", l_) and "grep -o" not in l_ for l_ in code(mg).split("\n")): fail("RUNNER", "migrate.sh echoes the server's error text (it can quote file contents)")
     if "grep -qE" not in mg or "$(|!!" not in mg.replace("\\$\\(", "$("): fail("RUNNER", "migrate.sh must refuse client directives before running a file")
-    if re.search(r"sql\.sh (ops_admin|sa|app_rw)", mg): fail("RUNNER", "migrate.sh may only act as app_migrator")
+    if "MIGRATE_POLICY_RECEIPT" in mg or "MIGRATE_POLICY_RECEIPT" in rd(M + "/compose.yml"): fail("RUNNER", "MIGRATE_POLICY_RECEIPT is gone: the runner trusts the verdict volume the policy service writes, never an environment variable")
+    gate_at, first_sql = mg.find("the verdict does not list exactly"), mg.find("sql.sh\" app_migrator")
+    if not 0 <= gate_at < first_sql or mg.find("no verdict at") < 0 or mg.find("no verdict at") > first_sql: fail("RUNNER", "the verdict checks must come before the first database session (sql.sh app_migrator)")
+    if mg.count('= "${vsums[$k]}"') < 2: fail("RUNNER", "migrate.sh must verify every file against the verdict twice: up front and again right before sending it")
+    cw_ = re.search(r"cw='([^']*)'", mg)
+    if MP is None or not cw_ or cw_.group(1) != "|".join(getattr(MP, "CLIENT_WORDS", ())): fail("RUNNER", "migrate.sh's cw= list must equal migration_policy.CLIENT_WORDS (the client's colon-less commands)")
+    if re.search(r"sql\.sh\"? (ops_admin|sa|app_rw)", mg): fail("RUNNER", "migrate.sh may only act as app_migrator")
     if mg.count("INSERT INTO migrations.ledger") != 1 or "COMMIT TRANSACTION" not in mg or mg.index("INSERT INTO migrations.ledger") > mg.index("COMMIT TRANSACTION"): fail("RUNNER", "the ledger row must be inserted before COMMIT in the same transaction as the file")
     bk = code(rd(M + "/bootstrap/backup.sh"))
     if "WITH CHECKSUM, COMPRESSION" not in bk or "sql.sh app_backup" not in bk or re.search(r"sql\.sh (ops_admin|sa)", bk): fail("BACKUP", "backup.sh must run BACKUP DATABASE ... WITH CHECKSUM, COMPRESSION as app_backup only")

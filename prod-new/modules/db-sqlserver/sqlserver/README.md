@@ -39,8 +39,8 @@ The reasons behind every setting are in `PRACTICES.md`.
 ```
 bash sqlserver/bootstrap/tls-init.sh /path/to/secrets        # throwaway CA, server certificate, random passwords (dev only)
 export SQLSERVER_SECRETS_DIR=/path/to/secrets ACCEPT_EULA=Y   # you accept the licence terms
-export MIGRATE_POLICY_RECEIPT=$(python3 -I sqlserver/bootstrap/migration_policy.py --receipt sqlserver/migrations)
 bash sqlserver/bootstrap/dc.sh up -d --wait sqlserver
+bash sqlserver/bootstrap/dc.sh run --rm policy                # classify the migrations; writes the verdict only when every file is accepted
 bash sqlserver/bootstrap/dc.sh run --rm bootstrap             # admin, sa disabled, database, roles, migrations
 bash sqlserver/bootstrap/dc.sh --profile backup run --rm backup
 bash sqlserver/bootstrap/dc.sh down -v
@@ -76,7 +76,27 @@ ledger row is inserted in the same transaction. DDL is transactional on SQL Serv
 Two migrators queue on an exclusive application lock; the second finds the version applied and skips. An applied file that is edited later is refused.
 Only an allowlist of statements is accepted (CREATE TABLE app.x with a named PRIMARY KEY stating CLUSTERED or NONCLUSTERED, ALTER TABLE app.x ADD one
 item, CREATE INDEX, CREATE VIEW without `*`); there is no destructive mode. Rebuilds and drops are a reviewed operator job outside the runner.
-`MIGRATE_POLICY_RECEIPT` makes the runner refuse files the classifier did not see.
+
+### What enforces the migration policy
+
+- The compose service `policy` (`compose.yml`, a digest-pinned python image, `network_mode: none`, read-only root) runs `bootstrap/migration_policy.py --verdict` over
+  the mounted `migrations/`. It deletes any verdict of an earlier run FIRST, classifies, and only when every file is accepted writes the verdict (temp file, then
+  rename): its own sha256, then `sha256  name` for each file, hashed from the bytes it classified. On a finding (exit 1) or a self-error (exit 2: empty
+  directory, undecodable file, internal error) it writes nothing and the service exits non-zero. It is the ONLY service that mounts the `policy_verdict` volume read-write.
+- `bootstrap` depends on `policy` with `service_completed_successfully` and mounts the volume `:ro`. `bootstrap/migrate.sh` (the verdict block, before the first
+  `sql.sh app_migrator`) fails closed unless the verdict exists, is non-empty, was written by the very `migration_policy.py` it has mounted, lists EXACTLY the files
+  present (a file without an entry, or an entry without a file, is refused) and every file hashes to its entry. It checks every file once before any database session
+  and again on the private copy it is about to send, so the bytes verified are the bytes applied. It never reads an environment variable for this
+  (`MIGRATE_POLICY_RECEIPT` no longer exists). The ledger checksum for an already applied file is unchanged.
+- Run `dc.sh run --rm policy` after any change to `migrations/`. Compose is documented to start and wait for a `depends_on` service on `run`; this module's
+  selftest does not prove that, and a policy container that already completed may not be re-run. Neither matters for safety: a stale verdict lists a different file
+  set or different hashes and the runner refuses it. The runner's refusal is the guarantee, not the ordering.
+- Not caught by the policy: whatever the allowlist grammar permits (it judges statements, not intent or data volume, and a `CREATE INDEX` on a large table still
+  locks and costs); anything outside `migrations/*.sql`; and the privileges of the database login the runner uses (`app_migrator`, see Roles) bound what an accepted file can do.
+- Not defended against: whoever can edit `compose.yml`, the mounted `bootstrap/` directory (policy, runner, `sql.sh`) or write the `policy_verdict` volume (in practice the
+  operator of the Docker host) can bypass or replace the gate; the boundary is the same as for the runner itself. The verdict is a file, not a signature.
+- Never run against a server in the hermetic suite: the selftest drives the real `migrate.sh` with a fake client, and the policy service and volume permissions are proven
+  only by the licence-gated live lane (`make test`), which has not been run for this change.
 
 ## Backup and restore
 
