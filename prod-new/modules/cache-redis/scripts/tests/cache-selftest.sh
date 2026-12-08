@@ -358,6 +358,16 @@ s_delcons()    { sub $S_ACL '/^user consumer /s/$/ +del/'; }
 s_xgroupcons() { sub $S_ACL '/^user consumer /s/$/ +xgroup|destroy/'; }
 s_janxadd()    { sub $S_ACL '/^user janitor /s/$/ +xadd/'; }
 s_jannotrim()  { sub $S_ACL '/^user janitor /s/ \+xtrim//'; }
+s_jandestroy() { sub $S_ACL '/^user janitor /s/$/ +xgroup|destroy/'; }
+s_jansetid()   { sub $S_ACL '/^user janitor /s/$/ +xgroup|setid/'; }
+s_jancreate()  { sub $S_ACL '/^user janitor /s/$/ +xgroup|create/'; }
+s_jangroupall() { sub $S_ACL '/^user janitor /s/ \+xgroup\|delconsumer/ +xgroup/'; }
+s_jannosweep() { sub $S_ACL '/^user janitor /s/ \+xgroup\|delconsumer//'; }
+s_expdrift()   { sub redis/streams/observability/expected-streams.txt 's/^q:jobs$/q:jobs\nq:mail/'; }
+s_expflag()    { sub $S_OB 's/--check-single-streams=q:jobs,dlq:jobs/--check-single-streams=dlq:jobs/'; }
+s_exphard()    { sub redis/observability/alerts/streams.rules.yml 's/summary: "No series for stream \{\{ \$labels.stream \}\}/summary: "No series for stream q:jobs {{ $labels.stream }}/'; }
+s_lagunk()     { sub redis/observability/alerts/streams.rules.yml 's/- alert: StreamsLagUnknown/- alert: StreamsLagUnknownRenamed/'; }
+s_lagmetric()  { sub redis/streams/observability/required-metrics.txt '/^redis_stream_group_last_delivered_id/d'; }
 s_prodnoadd()  { sub $S_ACL '/^user producer /s/ \+xadd//'; }
 s_monxadd()    { sub $S_ACL '/^user monitor /s/$/ +xadd/'; }
 s_nobase()     { sub $S_ACL '/^user producer /s/ \+hello//'; }
@@ -432,6 +442,16 @@ mut "streams: consumer +del"                  STREAMS-ACL-DESTROY s_delcons
 mut "streams: consumer +xgroup|destroy"       STREAMS-ACL-DESTROY s_xgroupcons
 mut "streams: janitor +xadd"                  STREAMS-ACL-CMD    s_janxadd
 mut "streams: janitor loses +xtrim"           STREAMS-ACL-CMD    s_jannotrim
+mut "streams: janitor +xgroup|destroy"        STREAMS-ACL-DESTROY s_jandestroy
+mut "streams: janitor +xgroup|setid"          STREAMS-ACL-DESTROY s_jansetid
+mut "streams: janitor +xgroup|create"         STREAMS-ACL-DESTROY s_jancreate
+mut "streams: janitor +xgroup (every subcommand)" STREAMS-ACL-DESTROY s_jangroupall
+mut "streams: janitor loses +xgroup|delconsumer (the sweep)" STREAMS-ACL-CMD s_jannosweep
+mut "streams: expected-streams.txt drifts from the alert" STREAMS-EXPECTED s_expdrift
+mut "streams: expected stream not in the exporter flag"  STREAMS-EXPECTED s_expflag
+mut "streams: absent alert names a stream by hand"       STREAMS-EXPECTED s_exphard
+mut "streams: required alert StreamsLagUnknown renamed away" STREAMS-OBS s_lagunk
+mut "streams: alert metric last_delivered_id not required"   STREAMS-OBS s_lagmetric
 mut "streams: producer loses +xadd"           STREAMS-ACL-CMD    s_prodnoadd
 mut "streams: monitor +xadd"                  STREAMS-ACL-CMD    s_monxadd
 mut "streams: producer loses +hello"          STREAMS-ACL-CMD    s_nobase

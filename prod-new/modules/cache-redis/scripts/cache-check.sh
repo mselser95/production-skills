@@ -280,7 +280,7 @@ if want streams; then
 Z="$U/streams"; zmiss=0
 zref() { echo "$(lockv "$1" "$2.image"):$(lockv "$1" "$2.tag")@$(lockv "$1" "$2.digest")"; }
 zrefs() { grep -E '^[[:space:]]*image:' "$1" | sed 's/^[[:space:]]*image:[[:space:]]*//' | sort -u; }
-for f in compose.streams.yml compose.streams-observability.yml conf/valkey-streams.conf conf/expected-config.txt conf/streams.acl.example bootstrap/gen-streams-acl.sh \
+for f in compose.streams.yml compose.streams-observability.yml conf/valkey-streams.conf conf/expected-config.txt conf/streams.acl.example bootstrap/gen-streams-acl.sh bootstrap/render-expected-streams.sh observability/expected-streams.txt \
          client/streamq.py client/live_cases.py client/mutants.py CLIENT.md README.md observability/required-metrics.txt observability/RUNBOOK.md \
          ../observability/alerts/streams.rules.yml ../observability/alerts/streams.rules.test.yml; do
   [ -f "$Z/$f" ] || { fail STREAMS-FILE "missing redis/streams/$f"; zmiss=1; }
@@ -398,9 +398,19 @@ for a in $(grep -E '^[[:space:]]+- alert:' "$ZR" | sed 's/.*alert: *//'); do
   grep -qE "alertname: $a\$" "$U/observability/alerts/streams.rules.test.yml" || fail STREAMS-OBS "alert $a has no case in streams.rules.test.yml"
   grep -q "runbook_anchor: \"$(printf '%s' "$a" | tr A-Z a-z)\"" "$ZR" || fail STREAMS-OBS "alert $a lacks runbook_anchor"
 done
-for a in StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsGroupNoConsumers StreamsNoGroup StreamsStreamAbsent StreamsEntriesLost StreamsConsumerStalled StreamsDeadLetters; do
+for a in StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsGroupNoConsumers StreamsNoGroup StreamsStreamAbsent StreamsEntriesLost StreamsConsumerStalled StreamsDeadLetters StreamsLagUnknown; do
   grep -qE "alert: $a\$" "$ZR" || fail STREAMS-OBS "required alert $a is missing"
 done
+# the expected streams: ONE list (observability/expected-streams.txt) the absent-stream alert is rendered from and the exporter lists
+zex="$(bash "$Z/bootstrap/render-expected-streams.sh" --print 2>&1)" || fail STREAMS-EXPECTED "expected-streams.txt does not render: $zex"
+zgot="$(grep -A1 -F 'expected-streams: rendered' "$ZR" | sed -n 2p | sed -E 's/^[[:space:]]*expr:[[:space:]]*//')"
+[ "$(grep -c -F 'expected-streams: rendered' "$ZR")" = 1 ] && [ "$zgot" = "$zex" ] || fail STREAMS-EXPECTED 'StreamsStreamAbsent drifted from observability/expected-streams.txt: run bootstrap/render-expected-streams.sh --write'
+zblk="$(awk '/alert: StreamsStreamAbsent$/ {f=1; next} /^      - alert:/ {f=0} f' "$ZR" | grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*expr:' | grep -E 'q:[A-Za-z0-9_]' || true)"
+[ -z "$zblk" ] || fail STREAMS-EXPECTED 'StreamsStreamAbsent names a stream outside its rendered expr line'
+while IFS= read -r zs; do
+  zs="${zs%%#*}"; zs="${zs//[[:space:]]/}"; [ -n "$zs" ] || continue
+  printf '%s\n' "$zeact" | grep -qE -- "--check-single-streams=([^ ,]+,)*$zs(,|[[:space:]]|\$)" || fail STREAMS-EXPECTED "expected stream $zs is not in the exporter's --check-single-streams list: the absent-stream alert would fire forever"
+done < "$Z/observability/expected-streams.txt"
 # reference client: the trim policy and the producer contract are properties of the code
 ZC="$Z/client/streamq.py"; zcode="$(grep -vE '^[[:space:]]*#' "$ZC")"
 printf '%s\n' "$zcode" | grep -qE '"XTRIM", stream, "MINID"' || fail STREAMS-CLIENT 'the janitor must trim with XTRIM ... MINID <safe bound>'

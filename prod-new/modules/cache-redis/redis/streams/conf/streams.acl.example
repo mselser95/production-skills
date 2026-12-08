@@ -18,8 +18,10 @@
 #    No XDEL, XTRIM, DEL, XGROUP.
 # 3b. deadletter: the consumer's second connection. XADD on dlq:* ONLY: the consumer role itself
 #    can append nothing. Residual: this user can wipe dlq:* (MAXLEN 0).
-# 4. janitor: trim by MINID and deregister a consumer; it reads the group state to compute the safe
-#    bound. No XADD, no XDEL, no XACK, no read of entries.
+# 4. janitor: trim by MINID and remove dead consumers (the sweep: XINFO CONSUMERS, then
+#    XGROUP DELCONSUMER only; the other XGROUP subcommands DESTROY / SETID / CREATE / CREATECONSUMER stay denied,
+#    live and by the static rule); it reads the group state to compute the safe bound. No XADD, no XDEL, no XACK,
+#    no read of entries.
 # 5. monitor: the exporter, read-only (%R~) on the queue keys.
 # 6. admin: break-glass and provisioning (XGROUP CREATE); never given to a service.
 user default off

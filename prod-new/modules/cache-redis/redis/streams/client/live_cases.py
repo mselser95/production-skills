@@ -240,7 +240,8 @@ def case_acl(admin):
     prod.cmd("XADD", s3, "NOMKSTREAM", "MAXLEN", 0, "*", "a", "b")
     ok(c, admin.cmd("XLEN", s3) == 0 and e3 not in ids(admin, s3), "RESIDUAL (observed): a producer XADD ... MAXLEN 0 deleted a delivered, unacknowledged entry")
     for cmd in (("XADD", s, "*", "a", "b"), ("XDEL", s, pid), ("XACK", s, "g", pid), ("XREADGROUP", "GROUP", "g", "j", "STREAMS", s, ">"), ("XAUTOCLAIM", s, "g", "j", 0, "0-0"),
-                ("XRANGE", s, "-", "+"), ("DEL", s), ("XGROUP", "DESTROY", s, "g"), ("XGROUP", "CREATE", s, "h", "$"), ("XTRIM", dlq, "MINID", "0"), ("FLUSHALL",)):
+                ("XRANGE", s, "-", "+"), ("DEL", s), ("XGROUP", "DESTROY", s, "g"), ("XGROUP", "CREATE", s, "h", "$"), ("XGROUP", "SETID", s, "g", "0"),
+                ("XGROUP", "CREATECONSUMER", s, "g", "zz"), ("XTRIM", dlq, "MINID", "0"), ("FLUSHALL",)):
         ok(c, denied(jan, *cmd), "janitor denied: %s" % LBL(cmd))
     ok(c, isinstance(jan.cmd("XTRIM", s, "MINID", "0"), int), "control: janitor XTRIM on q:* works")
     ok(c, jan.cmd("XGROUP", "DELCONSUMER", s, "g", "nobody") == 0, "control: janitor XGROUP DELCONSUMER works")
@@ -397,9 +398,11 @@ def case_crash_loop_cap(admin):
     q.Producer(conn("producer")).add(s, "loop", {"n": 1})
     calls = []
     cons = mkc(s, "g", "c1", dlq, Effects(), lambda e, f, ef: calls.append(e), max_deliveries=2, min_idle_ms=300)
-    cons.read_new()                         # delivery 1, the consumer "crashes"
-    cons.read_own_pending()                 # restart recovery: delivery 2
-    cons.read_own_pending()                 # another crash-restart: delivery 3
+    cons.read_new()                         # delivery 1, the consumer "crashes" before its handler
+    time.sleep(0.4)
+    cons.claim_idle()                       # a restarted worker (new name in real life) claims it, crashes: delivery 2
+    time.sleep(0.4)
+    cons.claim_idle()                       # and again: delivery 3
     time.sleep(0.4)
     got = cons.poll()                       # the claim is delivery 4 > cap 2
     dl = admin.cmd("XRANGE", dlq, "-", "+")
@@ -424,6 +427,189 @@ def case_dlq_append_fails(admin):
     ok(c, pending_ids(admin, s, "g") == [bad] and admin.cmd("XLEN", dlq) == 0, "the original stays PENDING (never acked unarchived) and no dead letter exists")
 
 
+def names_of(admin, s, g="g"):
+    return sorted(q.pairs(r)["name"] for r in admin.cmd("XINFO", "CONSUMERS", s, g))
+
+
+def case_sweep(admin):
+    c = "sweep"
+    s, dlq = fresh(admin, "sweep")
+    p, eff = q.Producer(conn("producer")), Effects()
+    j = q.Janitor(conn("janitor"))
+    gens = [mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=300) for _ in range(5)]
+    for k in gens:
+        k.poll()                                     # five process starts, five registered names
+    ok(c, len(names_of(admin, s)) == 5, "every restart leaves a consumer record behind: %d registered after 5 starts" % len(names_of(admin, s)))
+    p.add(s, "w1", {"n": 1})
+    wd = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=300)
+    wd.read_new()                                    # wd receives w1 and dies
+    time.sleep(0.5)
+    live = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
+    live.poll()
+    r = j.sweep_consumers(s, "g", idle_ms=300)
+    ok(c, sorted(r["removed"]) == sorted(k.name for k in gens) and r["lost"] == 0, "the sweep removed the 5 dead names with nothing pending (%d removed)" % len(r["removed"]))
+    ok(c, r["held"] == [wd.name] and wd.name in names_of(admin, s) and len(pending_ids(admin, s, "g")) == 1, "a dead consumer that holds a pending entry is NOT removed: its entry stays pending")
+    ok(c, live.name in names_of(admin, s) and live.name not in r["removed"], "a consumer that polled a moment ago is kept")
+    cl = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=300)
+    time.sleep(0.4)
+    cl.poll()                                        # a live consumer claims w1 after min-idle
+    r = j.sweep_consumers(s, "g", idle_ms=300)
+    ok(c, eff == {"w1": 1} and wd.name in r["removed"] and cl.name not in r["removed"] and r["lost"] == 0, "after a live consumer claimed and handled it, the emptied name is removed: nothing lost (effects %s)" % dict(eff))
+    # race A: an entry is delivered to an idle consumer AFTER the list, BEFORE the recheck; and another consumer wakes
+    r1 = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
+    r2 = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
+    r1.poll()
+    r2.poll()
+    time.sleep(0.4)
+
+    def before(name):
+        if name == r1.name:
+            p.add(s, "w2", {"n": 2})
+            r1.read_new()                            # receives w2 now (r2's read is empty whichever of the two the sweep meets first)
+        if name == r2.name:
+            r2.read_new()                            # an empty read: it is alive again
+
+    r = j.sweep_consumers(s, "g", idle_ms=300, _before_recheck=before)
+    ok(c, r1.name in r["held"] and r1.name in names_of(admin, s) and r["lost"] == 0 and len(pending_ids(admin, s, "g")) == 1, "recheck: a consumer that received an entry after the list was read is held, not deleted")
+    ok(c, r2.name in names_of(admin, s) and r2.name not in r["removed"], "recheck: a consumer that woke up after the list was read is kept")
+    # race B (the residual): the entry arrives between the recheck and the DELCONSUMER
+    r3 = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
+    r3.poll()
+    time.sleep(0.4)
+    w3 = p.add(s, "w3", {"n": 3})
+
+    def between(name):
+        if name == r3.name:
+            r3.read_new()
+
+    r = j.sweep_consumers(s, "g", idle_ms=300, _between=between)
+    ok(c, r["lost"] == 1 and w3 not in pending_ids(admin, s, "g") and w3 in ids(admin, s), "RESIDUAL (observed): an entry delivered between the recheck and the delete loses its pending record; the sweep REPORTS it (lost=%d), never silent" % r["lost"])
+    # control: the blind delete of a consumer with pending is what the recheck prevents (case deregister shows it too)
+
+
+def case_claim_pages(admin):
+    c = "claimpages"
+    s, dlq = fresh(admin, "pages")
+    p = q.Producer(conn("producer"))
+    eids = [p.add(s, "k%d" % i, {"n": i}) for i in range(1001)]
+    c1 = mkc(s, "g", "c1", dlq, Effects(), apply_effect, count=2000)
+    c1.read_new()
+    time.sleep(2.2)
+    admin.cmd("XCLAIM", s, "g", "c9", 0, *eids[:1000])   # 1000 busy again, the last one stays idle
+    cnt = {"n": 0}
+
+    class Counting:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def cmd(self, *a):
+            if a[0] == "XAUTOCLAIM":
+                cnt["n"] += 1
+            return self.inner.cmd(*a)
+
+    eff = Effects()
+    c2 = q.Consumer(Counting(conn("consumer")), conn("deadletter"), s, "g", "c2", dlq, eff, apply_effect, min_idle_ms=2000, count=10, max_claim_pages=3)
+    p.add(s, "fresh", {"n": -1})
+    got = c2.poll()
+    ok(c, cnt["n"] == 3, "one poll spends at most max_claim_pages (3) XAUTOCLAIM calls on a 1000-entry busy pending list (spent %d)" % cnt["n"])
+    ok(c, [r for _, r in got] == ["acked"] and eff == {"fresh": 1}, "and a NEW entry is still delivered in that same poll: the long pending list does not monopolise the loop (%s)" % got)
+    calls, found, worst = 0, [], 0
+    while not found and calls < 8:
+        cnt["n"] = 0
+        found = c2.claim_idle()
+        calls += 1
+        worst = max(worst, cnt["n"])
+    ok(c, [i for i, _ in found] == [eids[1000]] and worst <= 3, "the idle entry at the END of the list is found on a later cycle (call %d), every call within 3 pages (worst %d)" % (calls + 1, worst))
+
+
+def case_dlq_crash(admin):
+    c = "dlqcrash"
+    s, dlq = fresh(admin, "dlqcrash")
+    p = q.Producer(conn("producer"))
+    b1, b2 = p.add(s, "bad1", {"n": 1}), p.add(s, "bad2", {"n": 2})
+
+    def boom(eid, fields, effects):
+        raise ValueError("poison")
+
+    class AckFlaky:    # the consumer dies between the dead-letter XADD and the XACK of the original: the first XACK never lands
+        def __init__(self, inner):
+            self.inner, self.armed = inner, True
+
+        def cmd(self, *a):
+            if a[0] == "XACK" and self.armed:
+                self.armed = False
+                raise OSError("crash between the dead-letter append and the ack")
+            return self.inner.cmd(*a)
+
+    cons = q.Consumer(AckFlaky(conn("consumer")), conn("deadletter"), s, "g", "c1", dlq, Effects(), boom, max_deliveries=1, min_idle_ms=300)
+    first = cons.poll()
+    ok(c, sorted(r for _, r in first) == ["dead", "dead-failed"] and admin.cmd("XLEN", dlq) == 2, "the crash between the dead-letter append and the ack leaves the original pending (%s)" % [r for _, r in first])
+    time.sleep(0.4)
+    cons.poll()
+    raw = admin.cmd("XRANGE", dlq, "-", "+")
+    ok(c, len(raw) == 3 and admin.cmd("XPENDING", s, "g")[0] == 0, "it is dead-lettered again and then acked: the dead-letter stream holds a DUPLICATE (%d entries for 2 originals)" % len(raw))
+    uniq = q.dead_letters(admin, dlq)
+    ok(c, sorted(f["orig_id"] for _, f in uniq) == sorted([b1, b2]), "the dead-letter reader dedups by (orig_stream, group, orig_id): exactly one entry per original (%d)" % len(uniq))
+
+
+def case_stress(admin):
+    """The janitor's trim against concurrent producers and consumers, 20 short iterations: an entry is never trimmed
+    while unacknowledged. A violation shows as a consumer meeting a trimmed-but-pending entry ('gone'), a produced
+    entry never applied, or a janitor error. Stops at the first bad iteration; a flake is a finding, never retried."""
+    c = "stress"
+    iters, bad, trimmed, total, t0 = 20, [], 0, 0, time.time()
+    for it in range(iters):
+        s, dlq = fresh(admin, "stress%d" % it)
+        eff, gone, errs, stop, tr = Effects(), [], [], threading.Event(), [0]
+        want = set()
+
+        def produce(t):
+            p = q.Producer(conn("producer"))
+            for i in range(150):
+                p.add(s, "p%d-%d" % (t, i), {"n": i})
+
+        def consume(n):
+            k = mkc(s, "g", "w%d" % n, dlq, eff, apply_effect, count=5, min_idle_ms=400)
+            while not stop.is_set():
+                try:
+                    res = k.poll()
+                except Exception as e:  # noqa: BLE001
+                    errs.append("consumer %s" % e)
+                    return
+                gone.extend(r for r in res if r[1] == "gone")
+                if not res:
+                    time.sleep(0.003)
+
+        def janitor():
+            j = q.Janitor(conn("janitor"))
+            while not stop.is_set():
+                try:
+                    tr[0] += j.trim(s)
+                except Exception as e:  # noqa: BLE001
+                    errs.append("janitor %s" % e)
+                    return
+
+        for t in range(2):
+            want |= {"p%d-%d" % (t, i) for i in range(150)}
+        ps = [threading.Thread(target=produce, args=(t,)) for t in range(2)]
+        cs = [threading.Thread(target=consume, args=(n,)) for n in range(3)] + [threading.Thread(target=janitor)]
+        [t.start() for t in cs + ps]
+        [t.join() for t in ps]
+        end = time.time() + 6
+        while time.time() < end and set(eff) != want and not errs:
+            time.sleep(0.02)
+        stop.set()
+        [t.join() for t in cs]
+        trimmed += tr[0]
+        total += len(want)
+        missing = want - set(eff)
+        if gone or missing or errs:
+            bad.append("iteration %d: %d trimmed-while-pending, %d never applied, errors %s" % (it, len(gone), len(missing), errs[:2]))
+            break
+    ok(c, not bad, "%d iterations (%.1f s), %d entries: an unacknowledged entry was never trimmed, every one applied, no janitor error%s" % (it + 1, time.time() - t0, total, "" if not bad else " -- " + bad[0]))
+    ok(c, trimmed > 0, "non-vacuous: the janitor trimmed %d entries while the producers and consumers ran" % trimmed)
+
+
 def case_no_group(admin):
     c = "nogroup"
     s = "q:nogroup-" + RUN
@@ -436,7 +622,8 @@ def case_no_group(admin):
 
 
 CASES = [("happy", case_happy), ("crash", case_crash_redelivery), ("disjoint", case_two_consumers_disjoint), ("poison", case_poison),
-         ("trim", case_trim), ("acl", case_acl), ("dedup", case_dedup), ("deregister", case_deregister), ("ackorder", case_ack_after_effect), ("oom", case_oom), ("ownerlost", case_owner_lost), ("claimcursor", case_claim_cursor), ("crashloop", case_crash_loop_cap), ("dlqfail", case_dlq_append_fails), ("nogroup", case_no_group)]
+         ("trim", case_trim), ("acl", case_acl), ("dedup", case_dedup), ("deregister", case_deregister), ("ackorder", case_ack_after_effect), ("oom", case_oom), ("ownerlost", case_owner_lost), ("claimcursor", case_claim_cursor), ("crashloop", case_crash_loop_cap), ("dlqfail", case_dlq_append_fails), ("nogroup", case_no_group),
+         ("sweep", case_sweep), ("claimpages", case_claim_pages), ("dlqcrash", case_dlq_crash), ("stress", case_stress)]
 
 
 def main():

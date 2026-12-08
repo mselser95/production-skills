@@ -127,7 +127,7 @@ docker exec "$CT" valkey-cli -h localhost -p 6379 PING 2>&1 | grep -q PONG && ba
 out="$(PY "$CLIENT")"; echo "$out" | grep '^FAIL' | head -n 10
 rl="$(echo "$out" | tail -n 1)"
 echo "$rl" | grep -qE '^live-cases: PASS [0-9]+ FAIL 0$' && ok "adversarial cases: $rl" || bad "adversarial cases: $rl"
-for c in happy crash disjoint poison trim acl dedup deregister ackorder oom ownerlost claimcursor crashloop dlqfail nogroup; do echo "$out" | grep -q "^PASS $c:" || bad "case $c produced no PASS line (a silent skip)"; done
+for c in happy crash disjoint poison trim acl dedup deregister ackorder oom ownerlost claimcursor crashloop dlqfail nogroup sweep claimpages dlqcrash stress; do echo "$out" | grep -q "^PASS $c:" || bad "case $c produced no PASS line (a silent skip)"; done
 
 # 4. exporter scrape
 PY "$CLIENT" scrape-seed | tail -n 1 | grep -q seeded && ok "scrape fixtures seeded" || bad "scrape fixtures"
@@ -145,6 +145,12 @@ aclog="$(vc admin ACL LOG | tr -d '\r')"
 mon="$(printf '%s\n' "$aclog" | grep -A1 '^username$' | grep -c '^monitor$' || true)"
 [ "${mon:-0}" = 0 ] && ok "monitor user produced no ACL denial during a scrape" || bad "monitor denied $mon time(s): $(printf '%s\n' "$aclog" | grep -A1 '^object$' | grep -v -e '^object$' -e '^--$' | tr '\n' ' ')"
 grep -qE '^redis_stream_group_lag\{[^}]*stream="q:jobs"' "$S/scrape.txt" && ok "lag is exposed by the pinned exporter (redis_stream_group_lag), no sidecar needed" || bad "redis_stream_group_lag absent"
+# an operator XDEL in the unread range makes the server's lag nil: the exporter must DROP the lag series while the group's
+# other series stay (StreamsLagUnknown is exactly "last_delivered_id present, lag absent"; a rename in a later exporter turns this RED)
+vc admin XADD q:jobs '*' idem xdel n 1 >/dev/null
+vc admin XDEL q:jobs "$(vc admin XREVRANGE q:jobs + - COUNT 1 | head -n 1)" >/dev/null
+docker exec "$EX" wget -qO- http://localhost:9121/metrics > "$S/scrape2.txt" 2>/dev/null
+grep -qE '^redis_stream_group_last_delivered_id\{[^}]*stream="q:jobs"' "$S/scrape2.txt" && ! grep -qE '^redis_stream_group_lag\{[^}]*stream="q:jobs"' "$S/scrape2.txt" && ok "after an XDEL in the unread range the lag series is DROPPED and last_delivered_id stays (what StreamsLagUnknown reads)" || bad "XDEL scrape: lag series still present or last_delivered_id gone"
 
 # 5. alert rules
 RULES="$U/observability/alerts"

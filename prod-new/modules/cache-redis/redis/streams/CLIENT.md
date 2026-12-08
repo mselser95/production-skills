@@ -17,7 +17,7 @@ What a service must do to use this queue correctly. The reference implementation
   asynchronous replica can lose acknowledged writes; `WAIT` narrows it and does not remove it.
 - **Degraded modes.** At maxmemory XADD answers `OOM` (noeviction): retry with backoff, same `idem`. If
   nothing runs the claim loop, a crashed consumer's entries wait. A dead letter can be written twice
-  after a crash between its XADD and the XACK of the original: dedup on `orig_id`.
+  after a crash between its XADD and the XACK of the original: the reader dedups on (`orig_stream`, `group`, `orig_id`), see Janitor below.
 
 ## Producer (role `producer`: XADD only)
 
@@ -31,12 +31,11 @@ What a service must do to use this queue correctly. The reference implementation
 
 ## Consumer (role `consumer`: XREADGROUP, XACK, XAUTOCLAIM, XPENDING; NO append)
 
-Each consumer has a stable name per process (`host-pid`) and loops:
+Each consumer has a name unique per process START (`consumer_name()`: `host-pid-random`) and loops. There is no
+start-up re-read of "own pending": a restarted process has a new name and owns nothing, so what the previous
+incarnation left comes back through the claim below, after min-idle.
 
-1. At start-up only: `XREADGROUP GROUP <g> <name> STREAMS q:<name> 0` (its own pending from a previous
-   incarnation). It counts as a delivery. Not part of the loop: re-reading `0` each round would retry a
-   failing entry with no delay.
-2. `XAUTOCLAIM q:<name> <g> <name> <min-idle-ms> <cursor> COUNT n`: entries idle at least `min-idle`, whoever
+1. `XAUTOCLAIM q:<name> <g> <name> <min-idle-ms> <cursor> COUNT n`: entries idle at least `min-idle`, whoever
    owns them (crashed consumers, and this consumer's own failed ones: min-idle IS the retry delay). It scans only about
    `n x 10` pending entries per call and returns a cursor: FOLLOW it until it returns `0-0`, or busy entries at the head of the pending
    list starve the idle ones behind them. **Sizing:** a batch of `COUNT` entries starts idling when it is DELIVERED and is handled one
@@ -44,19 +43,24 @@ Each consumer has a stable name per process (`host-pid`) and loops:
    `min-idle > COUNT x the longest handler time`, or use `COUNT 1`. The client re-checks OWNERSHIP (`XPENDING` of that id: the owner must be
    this consumer) before the handler and again before XACK, and reports `lost` (no effect, no ack) or `lost-after-effect` (no ack: an XACK by a
    non-owner succeeds on this server and would drop the NEW owner's pending record). The check and the act are two commands: a claim in
-   between still runs the handler twice, so the effect must be idempotent regardless.
-3. `XREADGROUP GROUP <g> <name> COUNT n [BLOCK ms] STREAMS q:<name> >` for new entries.
-4. For each entry: `XPENDING q:<name> <g> <id> <id> 1` gives the owner and the delivery count. Not the owner: skip. Above the cap (default
+   between still runs the handler twice, so the effect must be idempotent regardless. A call spends at most `max_claim_pages` (default
+   10) XAUTOCLAIM calls: a huge pending list must not hold the loop while new entries wait. A call that finds nothing within its pages
+   leaves the cursor and the next call resumes there (a find, or the end of the list, restarts from `0-0`).
+2. `XREADGROUP GROUP <g> <name> COUNT n [BLOCK ms] STREAMS q:<name> >` for new entries.
+3. For each entry: `XPENDING q:<name> <g> <id> <id> 1` gives the owner and the delivery count. Not the owner: skip. Above the cap (default
    3): dead-letter. Else if `idem` is already in the effect store: XACK and skip. Else run the handler; on
    success XACK AFTER the effect (never before: a crash between would lose the work); on failure leave it
    pending, and at the cap dead-letter right away.
-5. Dead-letter, on a SECOND connection as the `deadletter` user (the consumer role has no XADD): `XADD dlq:<name> * orig_id <id> orig_stream <s> group <g> reason <text> deliveries <n>
+4. Dead-letter, on a SECOND connection as the `deadletter` user (the consumer role has no XADD): `XADD dlq:<name> * orig_id <id> orig_stream <s> group <g> reason <text> deliveries <n>
    orig.<field> <value> ...` then XACK the original. A poison entry therefore never blocks the group: the
    entries behind it are read in the same round.
-6. Never `NOACK` on XREADGROUP (it drops at-least-once: the entry is never pending, so never redelivered). The client does not send it.
-7. Consumer name: UNIQUE per process start (`consumer_name()`: host-pid-random). A reused name inherits the old pending list and
-   makes the janitor's check-then-delete lose fresh entries.
-8. Stopping: finish or leave pending; a pending entry is claimed by the others after min-idle. Do not
+5. Never `NOACK` on XREADGROUP (it drops at-least-once: the entry is never pending, so never redelivered). The client does not send it.
+6. Consumer name: UNIQUE per process start (`consumer_name()`: host-pid-random). A reused name inherits the old pending list and
+   makes the janitor's check-then-delete lose fresh entries. The price is that every restart leaves a registered consumer
+   record: the janitor's sweep (below) removes them, and a worker must poll at least once per sweep idle bound (an empty
+   read counts) or its record can be swept while it waits (it is re-created by the next read; only an entry delivered inside
+   the sweep's check-to-delete gap is lost, and the sweep reports it).
+7. Stopping: finish or leave pending; a pending entry is claimed by the others after min-idle. Do not
    call `XGROUP DELCONSUMER` (the consumer role cannot).
 
 ## Dedup: where the record lives
@@ -66,7 +70,7 @@ the effect (`INSERT ... ON CONFLICT DO NOTHING` plus the business write, or a un
 check-then-act (`if idem in effects`) is only a fast path: it gives NO protection when two consumers run one entry at once (the
 blocker above, a claim between check and act, a producer retry delivered to two consumers): only the effect store's uniqueness does.
 
-## Janitor (role `janitor`: trim and deregister, nothing else)
+## Janitor (role `janitor`: trim, sweep and deregister, nothing else)
 
 - Trim `XTRIM q:<name> MINID <bound>` where `bound` is the smaller of, over every group, the
   `last-delivered-id` (XINFO GROUPS) and the oldest pending id (XPENDING summary). Read the group state
@@ -78,7 +82,20 @@ blocker above, a claim between check and act, a producer retry delivered to two 
 - A consumer name that is gone: first make sure it holds no pending entries (XINFO CONSUMERS); a live
   consumer claims them with XAUTOCLAIM; only then `XGROUP DELCONSUMER`, which DISCARDS the consumer's
   pending records (they are never redelivered). The check and the delete are two commands: with unique consumer names per start
-  (step 7) nothing can add to a dead name in between; a name reused by a live process can lose entries (residual).
+  (step 6) nothing can add to a dead name in between; a name reused by a live process can lose entries (residual).
+- **Sweep** `Janitor.sweep_consumers(stream, group, idle_ms)` (run it on the janitor's schedule, default idle bound one hour: far
+  above min-idle and above any worker's poll period): `XINFO CONSUMERS`, then for each name idle longer than the bound it reads
+  that consumer's pending count and idle AGAIN and deletes only if pending is zero and it is still idle. A name with pending
+  entries is reported as `held` and kept: a live consumer must claim them first (min-idle), a later sweep removes the emptied
+  name. RESIDUAL: a consumer idle for over the bound that wakes and receives an entry between the recheck and the
+  `XGROUP DELCONSUMER` loses that entry's pending record (the entry stays in the stream until trimmed, never redelivered).
+  It is detected, not silent: DELCONSUMER answers how many pending entries it discarded and the sweep returns it as `lost`;
+  treat `lost > 0` as an incident and re-enqueue from the producers' record with the same `idem`. A hung process (alive, not
+  polling) past the bound is also swept: its next read re-registers it.
+- **Dead-letter reader.** A crash between the dead-letter XADD and the XACK of the original leaves the original pending, and it is
+  dead-lettered AGAIN: one `orig_id` appears twice. Every entry carries `orig_id`, `orig_stream` and `group`; a reader dedups on
+  that triple, first one wins (`streamq.dead_letters`, proven by the `dlqcrash` live case). The writer cannot dedup: the consumer
+  and deadletter roles cannot read `dlq:*`.
 - ACL cannot tell MAXLEN from MINID: a janitor credential could still trim blindly. That is residual risk
   of the janitor role, bounded by it having no XADD, XDEL or read of entries.
 
@@ -90,7 +107,7 @@ blocker above, a claim between check and act, a producer retry delivered to two 
 
 `conf/streams.acl.example`: command allowlists per role, key prefixes `q:*` / `dlq:*`. Denied by the
 server and proven live: producer (XDEL, XTRIM, DEL, XRANGE, XREADGROUP, other prefixes), consumer (XADD of any form, XDEL,
-XTRIM, DEL, XGROUP, other prefixes), janitor (XADD, XACK, XDEL, XREADGROUP, XAUTOCLAIM, the dlq prefix).
+XTRIM, DEL, XGROUP, other prefixes), janitor (XADD, XACK, XDEL, XREADGROUP, XAUTOCLAIM, the dlq prefix, and of XGROUP everything but DELCONSUMER: DESTROY, SETID, CREATE, CREATECONSUMER).
 The consumer holds no XADD, so it can neither forge work nor `XADD ... MAXLEN 0` the queue (live: refused). The
 `deadletter` user (XADD on `dlq:*` only) can wipe `dlq:*`. The producer can `XADD q:x MAXLEN 0 ...` and delete every
 unacknowledged entry: see README, Security.
