@@ -16,6 +16,9 @@ interface Telemetry {
         outcome: Outcome,
     )
 
+    /** Counts one command whose journal append threw: nothing was applied, the state is unchanged. */
+    fun commandFailed(command: String)
+
     /** Publishes the balance after the last applied command. */
     fun balance(minorUnits: Long)
 }

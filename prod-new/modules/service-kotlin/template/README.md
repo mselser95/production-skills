@@ -21,21 +21,21 @@ unit: a stray one fails the closed-world rule.
 ## Configuration (`Config`, the only reader of the environment)
 
 `SVC_HOST` (default `127.0.0.1`), `SVC_PORT` (8080), `SVC_REVISION` (`dev`), `SVC_DRAIN_MILLIS` (2000),
-`SVC_SHUTDOWN_MILLIS` (10000), `SVC_IDEMPOTENCY_WINDOW` (100000, 1 to 10000000), `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: spans are created and propagated but not exported).
+`SVC_SHUTDOWN_MILLIS` (10000), `SVC_IDEMPOTENCY_WINDOW` (100000, 1 to 1000000), `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: spans are created and propagated but not exported).
 
 ## Idempotency window
 
 A re-delivered event id is answered `duplicate` and not applied, but only while the id is inside the window: the ids of
-the last `SVC_IDEMPOTENCY_WINDOW` APPLIED events (default 100000; memory is one set entry per id). When the window is full
+the last `SVC_IDEMPOTENCY_WINDOW` APPLIED events (default 100000; memory is one set entry plus one queue entry per id: about 200 to 300 bytes for an id of the maximum 64 characters, so the cap of 1000000 is about 200 to 300 MB of heap, estimated, not measured; the JVM's default heap is a quarter of the container memory, so size the window and the memory together). When the window is full
 the oldest id is forgotten, so **a retry older than the window is treated as a new event and applied again**. Size the
 window above your clients' maximum retry horizon, counted in applied events (events per horizon, not seconds). Why a
 count and not a time window: the memory bound is exact and needs no clock in the service. Why the index is not in the
 core: a core value that carried the set would copy it on every applied event (quadratic in the number of events) and
 could never forget an id; the core only receives `alreadySeen` as an argument (`ArchitectureTest` and `CorePurity` refuse
-any collection field in core). The duplicate check, the journal append and the index update run under one lock;
+any `Collection` or `Map` field in core; arrays and sequences are not checked, and a value that needs a fixed list of items changes the rule in a reviewed change). The duplicate check, the journal append and the index update run under one lock;
 `LedgerService.recover(journal)` rebuilds balance and window from the journal, which is the source of truth, so a crash
-between the append and the index update cannot apply an event twice on replay. The template's in-memory journal is
-process-lifetime only, so nothing calls `recover` yet: a durable `EventStore` adapter must.
+between the append and the index update cannot apply an event twice on replay. The template's in-memory journal (`MemoryStore`) is
+process-lifetime only AND unbounded: it grows by one event per applied command and is never trimmed, so it is a stand-in for tests and demos, not a store; nothing calls `recover` yet: a durable `EventStore` adapter must. When the journal append throws, the state is unchanged, the failure is counted as `svc_commands_total{outcome="failed"}` for that command, and the exception propagates.
 
 ## Surface
 
@@ -84,7 +84,16 @@ Each number says which tree it was measured on. "Pre-PR tree" = master 71afc91f 
 - Pre-PR tree, a second `make check-fast` on the filled cache: it FAILED after 72 s, on the cleanup error described below (the tests had passed).
 - Pre-PR tree, the same run repeated after the first trap fix: green, but 482 s wall time, because the host load average was about 125 (other agents' containers): a load-sensitivity sample, not the gate's cost.
 - Fix tree, `make check-fast` on a filled cache (network off): 54 s, canary 10 s; 12 architecture and 28 contributor tests, 0 failures. One sample on a shared host.
-- NOT measured: a cold `make check-fast` that includes its own dependency download (it refuses a cold cache by design), `make verify`, `make image`, `make audit`.
+- Second-pass tree (the working tree of branch b39/kotlin-pass2, rendered with the service name `app`; the JDK image of `image.lock`, as `gates/in-jdk.sh` runs it; the host load average, shown per line, came from other agents' containers). The `make` targets were NOT invoked as such: their host-side check steps (`python3 -I`) were run in the CI image instead, and the Gradle steps through `gates/in-jdk.sh` with the Makefile's own arguments.
+  - `make deps` equivalent (online, Gradle home created in that run): 42 s, load 5 to 11 (the first attempt stopped at `spotlessCheck` after 41 s because a new test was not ktlint-formatted: the formatter works).
+  - `make check-fast` equivalent on that filled cache, network off for both Gradle invocations: preflight and snapshot 11 s, architecture Gradle 18 s, test Gradle 39 s, verdict 1 s, 69 s in all, load 12 to 18; 12 architecture and 29 contributor tests, 0 failures, skips or errors. The CANARY step was not run (it drives docker from the check, which may not run on the host in that setup).
+  - Mutation proof of the new tests: with the window cap put back to 10000000 and the `commandFailed` call removed, `ConfigTest.theIdempotencyWindowHasADefaultAndABound`, `LedgerServiceTest.aFailingJournalLeavesTheStateUnchanged` and `ObservabilityContractTest.aJournalFailureIsCountedAsAFailedCommandAndNothingElse` went red; restored, green.
+  - `make offline-test` equivalent (`build/` and `.gradle/` removed, Gradle home filled by the step above, `--network none`): BUILD SUCCESSFUL in 24 s, load 56 to 42 (the load inflates it).
+  - `make sbom` equivalent: 16 s, BUILD SUCCESSFUL, `build/reports/cyclonedx/bom.json` written.
+  - `make audit` equivalent (osv-scanner image pulled by digest, 14 s, removed afterwards): FAILED in 2 s with exit 1. It needs the network (it queries the OSV database); the Makefile does not isolate it. Finding: `com.google.guava:guava 33.7.1-jre` in `buildscript-gradle.lockfile` (a build-time dependency of the Gradle plugins), GHSA-xxph-c9ww-hj94, CVSS 8.2, fixed in 33.7.2-android. Fixing it is a `make lock-write` and review change that this pass did not make. So `make verify` as a whole is RED today at its audit step; `check-fast` and `sbom` are green.
+  - The neuter script, in its two halves (`NEUTER_PHASE=rules`, `NEUTER_PHASE=mutants`; the whole run is longer than 110 s on a loaded machine): rules 45 of 45 killed, 0 survived (50 s, load 8); check mutants 9 of 9 and wrapper mutants 6 of 6 killed (73 s, load 8). It proves that with one rule's reports dropped from a copy of the check, that rule's selftest cases go green-instead-of-red, and that each listed weakening of the shipped wrapper or of one clause is caught.
+- The module selftest (401 cases, CI image, `--cpus 2`), alone on one machine whose load average was 5 to 37 (other agents' containers): before the pool (16 cases at a time) 61, 62, 96 and 107 s; through the job pool (`SELFTEST_JOBS`, default `nproc` capped at 4) 41, 50, 56 and 60 s at width 3 or 4, and 109 s once at load 36 and above. At width 1 the whole suite took longer than 110 s at load 15 and finished under it once at lower load. One sample set, not a distribution.
+- NOT measured: a cold `make check-fast` that includes its own dependency download (it refuses a cold cache by design), `make image`, the canary, and `make verify` as one target (see the audit line).
 
 A warm run failed with `rm: ...: Permission denied` on the throwaway Gradle home: a bind-mount point inside it was still held when the EXIT trap of `gates/in-jdk.sh` ran, and under `set -e` a failing command in a trap replaces the script's exit code. Every cleanup command in the trap is now guarded (chmod `|| true`, rm retried once after 3 s, then a stderr line) and the command's own exit code wins; the selftest drives it with a stub docker. The race was seen once; its cause (Docker releasing the mount point late) is inferred, not proven. `service-java/template/gates/in-jdk.sh` has the same trap.
 
@@ -155,11 +164,11 @@ change, change it AND re-pin in the same change: `gates/unit-check.sh --repin` (
 
 ## Not done in this module (stated, not hidden)
 
-- `make verify` was never run as one target. The pieces: the CycloneDX SBOM task ran inside the lock-write run; `make audit` (osv-scanner image) and `make image` (distroless runtime image) were not run, so the image and the audit scan are the design, not a measurement.
+- `make verify` as one target was not run; its steps were (see the timings): `check-fast` and `sbom` pass, `audit` FAILS on a vulnerable build-script dependency (guava). `make image` (distroless runtime image) was not run, so the image is the design, not a measurement.
 - No mutation score and no coverage floor (reasons in `PRACTICES.md`): the selftest proves the CHECK by mutation, nothing proves the template's tests by mutation.
 - The architecture rules cover fewer families than `service-java`'s (18 core, 18 test-code and 12 main-code families, each with a planted fixture, against 14 core and 33 test-code families in the Java version); the test-code families omit, for example, the method-reference and `PrintWriter`-on-a-path rules of the Java version (the text rule in the check still refuses those).
 - `--limit-modules` carries `java.xml`, `java.naming`, `jdk.unsupported` and `jdk.crypto.ec` as in `service-java`; the tests pass with them, nobody removed them one by one to see which are needed.
-- The neuter script (`scripts/tests/service-kotlin-neuter.sh`, a selftest run per rule) was never run for this module, and `make offline-test` was not run from a cold cache (check-fast's two Gradle invocations are offline, but the whole-check offline target was not exercised).
+- The neuter script and `make offline-test` were run in this pass (see the timings); the canary step of `check-fast` and a run of the real `make` targets with their host-side steps were not.
 - `--limit-modules` and `-XX:+DisableAttachMechanism` apply to the TEST JVMs only; the runtime image does not set them.
 - No detekt, no Kover, no Arcmutate, no ktor, no coroutines dependency, no JSON library: each is a decision in `PRACTICES.md`, not an omission.
 - No alert rules, promtool tests or RUNBOOK ship with this template (as in `service-java`).

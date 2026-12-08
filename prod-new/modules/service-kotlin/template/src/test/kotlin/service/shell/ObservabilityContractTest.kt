@@ -7,6 +7,8 @@ import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter
 import io.opentelemetry.sdk.trace.SdkTracerProvider
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import service.core.Event
 import service.core.Kind
@@ -57,6 +59,22 @@ class ObservabilityContractTest {
         val want = declared("observability/spans.yaml")
         want.remove("http route")
         assertEquals(want, emitted)
+        obs.close()
+    }
+
+    @Test
+    fun aJournalFailureIsCountedAsAFailedCommandAndNothingElse() {
+        val obs =
+            Observability(
+                Config.from(mapOf()),
+                OpenTelemetrySdk.builder().setTracerProvider(SdkTracerProvider.builder().build()).build(),
+            )
+        val s = LedgerService({ throw IllegalStateException("disk") }, obs)
+        assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 3)) }
+        val text = obs.scrape()
+        assertTrue(text.contains("svc_commands_total{command=\"deposit\",outcome=\"failed\"} 1.0"))
+        assertTrue(text.contains("svc_commands_total{command=\"deposit\",outcome=\"applied\"} 0.0"))
+        assertEquals(0L, s.balance())
         obs.close()
     }
 }
