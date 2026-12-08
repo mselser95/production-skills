@@ -152,11 +152,20 @@ t_count_verify_lie() {
   echo 9 > "$CV_FILE"
   GATE_CACHE=verify g --name cv --inputs src -- flip.sh; eq "differing count: rc" "$RC" 118; eq "re-ran" "$(cnt)" 2
   has "msg" "$(<"$C/stderr")" "cv: COUNT LIE: the count depends on an undeclared input (stored 7, re-run 9)"
-  outc; eq log "$OUTC" "LIE"; eq "entry deleted" "$(entries)" 0
-  g --name cv --inputs src -- flip.sh; eq "next run rc" "$RC" 0; eq "next run executes" "$(cnt)" 3; outc; eq "next run stores" "$OUTC" "MISS STORE"
-  g --name cv --inputs src -- flip.sh; eq "then a HIT with the new count" "$(sed -n 2p "$C/stdout")" "gate-cache: COUNT 9"
+  outc; has "log" "$OUTC" "LIE"
+  # the re-run really executed the suite: its result REPLACES the lying entry in the same run, and the run is marked so the workflow saves the repair
+  eq "entry replaced, not just deleted" "$(entries)" 1; eq "with the re-run's count" "$(grep '^count=' "$(entry_file)")" "count=9"
+  [ -e "${CACHE%/}.lie" ] || fail "no lie marker beside the cache dir"
+  g --name cv --inputs src -- flip.sh; eq "next run rc" "$RC" 0; eq "next run is a HIT, nothing runs" "$(cnt)" 2
+  eq "with the new count" "$(sed -n 2p "$C/stdout")" "gate-cache: COUNT 9"
 }
 # a COUNTED gate (`--count` in its command) is cached only with a count: none printed = not stored; an entry with an empty count = a MISS
+t_count_lie_readonly_no_marker() { # readonly never writes: no marker, no entry change
+  echo 7 > "$CV_FILE"; g --name cv --inputs src -- flip.sh; echo 9 > "$CV_FILE"
+  GATE_CACHE="readonly" g --name cv --inputs src -- flip.sh; eq "readonly serves the hit" "$(sed -n 2p "$C/stdout")" "gate-cache: COUNT 7"
+  [ ! -e "${CACHE%/}.lie" ] || fail "readonly wrote a lie marker"
+  eq "entry untouched" "$(grep '^count=' "$(entry_file)")" "count=7"
+}
 t_count_counted_empty() {
   g --name nc --inputs src -- nocount.sh --count; eq rc "$RC" 0; eq "not cached" "$(entries)" 0
   has "msg" "$(<"$C/stderr")" "nc: not cached — a counted gate printed no gate-count line"
@@ -198,6 +207,7 @@ t_failing_not_cached() {
     eq "ran again $n" "$(cnt)" $((c + 2)); outc; eq "log again $n" "$OUTC" "MISS"
   done
   eq "entries" "$(entries)" 0
+  [ ! -e "${CACHE%/}.lie" ] || fail "an ordinary failing suite left a lie marker (the workflow would save the cache)"
 }
 # shellcheck disable=SC2120
 gl() { g --name lie --inputs src "$@" -- lie.sh; }
@@ -210,6 +220,7 @@ t_undeclared_input_lie() {
   has "verify msg" "$(<"$C/stderr")" "lie: CACHE LIE — cached PASS for key "
   has "verify msg2" "$(<"$C/stderr")" " but the command fails now; an input is undeclared"
   outc; eq "verify log" "$OUTC" "LIE"; eq "entry deleted" "$(entries)" 0
+  [ -e "${CACHE%/}.lie" ] || fail "a PASS lie leaves no marker: the workflow would not save the bundle without the entry"
   gl; eq "after lie rc" "$RC" 1; eq "after lie ran" "$(cnt)" 3; outc; eq "after lie log" "$OUTC" "MISS"
 }
 t_verify_confirms() {
@@ -1169,7 +1180,7 @@ t_cache_dir_excluded() { # the files a run writes into an in-tree cache dir are 
   g --name ce --inputs . -- sh -c 'echo x >> "$COUNT_FILE"'; has "second run is a HIT" "$(<"$C/stdout")" "ce: cached PASS"
 }
 
-CASES="signal_grace signal_badsleep count_replayed v1_entry_miss count_verify_equal count_verify_lie count_counted_empty miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
+CASES="signal_grace signal_badsleep count_replayed v1_entry_miss count_verify_equal count_verify_lie count_lie_readonly_no_marker count_counted_empty miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
  ignored_file_change different_name different_argv tool_change epoch self_change failing_not_cached
  undeclared_input_lie verify_confirms no_cache off_env readonly zero_match usage corrupt_entry corrupt_entry_b corrupt_entry_c concurrent
  subdir_default_dir outside_git symlink_input odd_paths fork_count sha256sum_fallback explain passthrough
@@ -1269,6 +1280,8 @@ entry-count-unchecked@@entcount=  :@@corrupt_entry_b
 count-not-stored@@gcount=  gcount=@@count_replayed
 count-not-replayed@@cnthit=  :@@count_replayed
 count-lie-undetected@@countlie=      if false; then@@count_verify_lie
+lie-not-replaced@@liereplace=        :@@count_verify_lie
+lie-not-marked@@liemarker=lie_marker() { :; }@@count_verify_lie undeclared_input_lie
 counted-empty-entry-valid@@entcounted=  :@@count_counted_empty
 counted-without-count-stored@@nocountstore=if false; then@@count_counted_empty
 no-cache-reads-cache@@nocache=if [ "$nocache" = 1 ]; then bypass=1; fi@@no_cache
