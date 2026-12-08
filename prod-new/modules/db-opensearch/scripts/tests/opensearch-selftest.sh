@@ -42,7 +42,8 @@ internal_users|LISTING|unexpected file opensearch/secrets/os_internal_users|prin
 manifest|MODULE-JSON|module.json is not the database/opensearch unit|sub module.json '"language": "opensearch"' '"language": "mysql"'
 pin_digest|IMAGE-PIN|opensearch: image opensearchproject/opensearch:3.10.1@sha256|sub opensearch/compose.yml 02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464 0000000000000000000000000000000000000000000000000000000000000000
 pin_latest|IMAGE-PIN|image.lock: opensearch.tag is 'latest'|sub opensearch/image.lock 'opensearch.tag = 3.10.1' 'opensearch.tag = latest'
-stale|STALE|image.lock verified_utc is 2532 days old|sub opensearch/image.lock 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
+stale|STALE|image.lock verified_utc is |sub opensearch/image.lock 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
+stale_edge_over|STALE|days old|sub opensearch/image.lock 'verified_utc = 2026-12-07' "verified_utc = $(python3 -I -c 'import datetime;print(datetime.date.today()-datetime.timedelta(days=367))')"
 env_password|SECRETS|opensearch: environment variable OPENSEARCH_INITIAL_ADMIN_PA|sub opensearch/compose.yml '      DISABLE_INSTALL_DEMO_CONFIG: "true"' '      DISABLE_INSTALL_DEMO_CONFIG: "true"\n      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "x"'
 argv_password|SECRETS|exporter: a credential-looking string in '--password=abc'|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --password=abc'
 url_password|SECRETS|exporter: a credential-looking string in '--es.uri=https://u|sub opensearch/compose.observability.yml '--es.uri=https://opensearch:9200' '--es.uri=https://u:p@opensearch:9200'
@@ -243,7 +244,7 @@ sibling_cred|services/catalog/scripts/tests/load-rows-selftest.sh|curl -u \$CRED
 foreign_compose|scripts/root-tool.sh|docker compose ps
 foreign_cred|scripts/cache-live.sh|curl -u \$CRED https://x"
 DRILL_N=0; command -v openssl >/dev/null 2>&1 && DRILL_N=6  # the drill-http cases run only with openssl; the hook and the real run count them under this ONE condition
-if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + 1 + DRILL_N )) ok"; exit 0; fi
+if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + 2 + DRILL_N )) ok"; exit 0; fi
 ctl=$(bash "$CHECK" --root "$T/pristine" "${MF[@]}" 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
 run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending file in a sibling directory must stay green
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"; mkdir -p "$d/$(dirname "$2")"; printf '%s\n' "$3" > "$d/$2"
@@ -251,6 +252,15 @@ run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending f
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> a sibling's $(basename "$2") does not turn the unit red"; else echo "BAD $1: a sibling file turned the unit red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 while IFS='|' read -r name rel line; do [ -n "$name" ] && { run_sib "$name" "$rel" "$line" >"$T/m/$name.res" 2>&1; }; done <<<"$SIBS"
+# STALE cases in MUTS carry no day count (it depends on today's date); the edge cases use dates derived from today, 2 days apart around the 365 limit
+# a lock verified 364 days ago is INSIDE the 365-day limit (one day of slack each side of the edge keeps a midnight from flipping it): no STALE
+run_fresh() {
+  local d=$T/m/stale_edge_under out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
+  sub "$d/opensearch/image.lock" 'verified_utc = 2026-12-07' "verified_utc = $(python3 -I -c 'import datetime;print(datetime.date.today()-datetime.timedelta(days=364))')" || { echo "BAD stale_edge_under: the mutation could not be applied"; return 1; }
+  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  if [ "$out" = "FAIL 0" ]; then echo "ok  stale_edge_under -> a lock 364 days old is not STALE"; else echo "BAD stale_edge_under: a lock inside the limit turned red: $(head -c 200 <<<"$out")"; return 1; fi
+}
+run_fresh >"$T/m/stale_edge_under.res" 2>&1
 N=0
 while IFS='|' read -r name rule msg cmd; do
   [ -n "$name" ] || continue
