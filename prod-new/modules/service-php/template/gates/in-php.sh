@@ -34,8 +34,18 @@ rm_created() { # <cidfile>: remove the container THIS run created, by the id the
   id="$(cat "$1" 2>/dev/null)" || return 0
   if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
 }
+lab="pskl.run=${cidd##*.}"
 cleanup() {
+  local ids img
   [ ! -s "$cidd/cid" ] || rm_created "$cidd/cid"
+  # a build of the cached dev image cut short by a signal leaves a partial image: remove what THIS run's build made, by the label only this run
+  # puts on it (never by name or tag, never prune). A finished build wrote --iidfile and is the cache, which stays.
+  if [ ! -s "$cidd/iid" ]; then
+    ids="$(docker image ls -q --no-trunc --filter "label=$lab" 2>/dev/null)"
+    for img in $ids; do
+      if [[ $img =~ ^sha256:[0-9a-f]{64}$ ]]; then docker rmi "$img" >/dev/null 2>&1 || true; fi
+    done
+  fi
   rm -rf "$cidd" || true
 }
 trap cleanup EXIT
@@ -64,7 +74,7 @@ on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then e
 trap 'on_signal 143' TERM
 trap 'on_signal 130' INT
 case "$(cd "$cidd" && pwd -P)/" in "$(cd "$unit" && pwd -P)"/*) echo "in-php: TMPDIR is inside the mounted unit; the cidfile would be writable from the container" >&2; exit 2 ;; esac
-docker image inspect "$tag" >/dev/null 2>&1 || run_fg docker build -q --target dev --build-arg "PHP_IMAGE=$php_image" --build-arg "COMPOSER_IMAGE=$composer_image" -t "$tag" -f "$unit/Dockerfile" "$unit" >/dev/null
+docker image inspect "$tag" >/dev/null 2>&1 || run_fg docker build -q --target dev --build-arg "PHP_IMAGE=$php_image" --build-arg "COMPOSER_IMAGE=$composer_image" -t "$tag" --label "$lab" --iidfile "$cidd/iid" -f "$unit/Dockerfile" "$unit" >/dev/null
 rc=0
 run_fg docker run --rm --init --cidfile "$cidd/cid" --cpus "${IN_PHP_CPUS:-2}" --memory "${IN_PHP_MEM:-2g}" --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges \
   --network "${IN_PHP_NETWORK:-bridge}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer ${INFECTION_TIMEOUT:+-e INFECTION_TIMEOUT="$INFECTION_TIMEOUT"} \

@@ -1291,6 +1291,34 @@ JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: remove by n
 JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
 JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: no cleanup trap" "/^trap cleanup_cid EXIT\$/d"
 JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+au_arg_cases() { # <wrapper>: every bad argument list is refused with rc 2 before any container starts; a valid one is not
+  local w="$1" ok=0 t="$W/au" rc
+  au_one() { # <label> <args...>
+    local label="$1"; shift; rm -rf "$t"; mkdir -p "$t/tmp"; : >"$t/log"
+    ( cd "$U" && env PATH="$JB:$PATH" TMPDIR="$t/tmp" FAKE_DOCKER_LOG="$t/log" FAKE_SLEEP=0 timeout 5 "$w" "$@" </dev/null >/dev/null 2>&1 ); rc=$?
+    if [ "$rc" != 2 ] || grep -q '^run ' "$t/log"; then echo "audit: $label was not refused with rc 2 before any container (rc $rc)"; ok=1; fi
+  }
+  au_one "no argument"
+  au_one "an empty argument" ""
+  au_one "an option-shaped argument" -x
+  au_one "a lockfile outside /src" --lockfile=/etc/passwd
+  au_one "a lockfile with .." --lockfile=/src/../etc/passwd
+  au_one "a valid lockfile followed by an option" --lockfile=/src/gradle.lockfile --evil
+  rm -rf "$t"; mkdir -p "$t/tmp"; : >"$t/log"
+  ( cd "$U" && env PATH="$JB:$PATH" TMPDIR="$t/tmp" FAKE_DOCKER_LOG="$t/log" FAKE_SLEEP=0 timeout 5 "$w" --lockfile=/src/gradle.lockfile </dev/null >/dev/null 2>&1 ); rc=$?
+  if [ "$rc" != 0 ] || ! grep -q '^run ' "$t/log"; then echo "audit: a valid --lockfile argument was refused (rc $rc)"; ok=1; fi
+  return $ok
+}
+JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: TMPDIR guard not canonical" 's/pwd -P/pwd/g'
+fresh
+if o="$(au_arg_cases "$U/gates/audit.sh")"; then ok; else bad "$o"; fi
+au_mut() { # <name> <sed expression>: a mutated audit.sh must fail the argument cases
+  fresh; sed "$2" "$U/gates/audit.sh" >"$U/gates/audit-mut.sh"; chmod +x "$U/gates/audit-mut.sh"
+  if cmp -s "$U/gates/audit.sh" "$U/gates/audit-mut.sh"; then bad "audit.sh mutation '$1' did not apply"
+  elif au_arg_cases "$U/gates/audit-mut.sh" >/dev/null; then bad "audit.sh mutation '$1' stayed green"; else ok; fi
+}
+au_mut "audit: no argument count check" '/^\[ "\$#" -ge 1 \]/d'
+au_mut "audit: no per-argument validation" '/^for a in "\$@"; do$/,/^done$/d'
 jw_mut_done
 fi
 mut gradle-shape "in-jdk.sh docker run without --cidfile" "docker run. without --cidfile" gates/in-jdk.sh '--cidfile "$cidd/cid" --cap-drop ALL' '--cap-drop ALL'
@@ -1311,6 +1339,14 @@ mut gradle-shape "audit.sh lost the inner timeout" "does not remove its scanner 
 mut gradle-shape "audit.sh mounts the unit writable" "does not remove its scanner container on every exit" gates/audit.sh '-v "$unit:/src:ro"' '-v "$unit:/src"'
 mut gradle-shape "audit.sh lost the signal forward" "does not remove its scanner container on every exit" gates/audit.sh "trap 'fwd TERM 143' TERM" ':'
 mut gradle-shape "a docker run in the audit recipe" "a .docker run. in a make recipe" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' 'docker run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: docker container run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker container run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: a line continuation between docker and run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker \\\n\t  run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: podman run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'podman run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'audit recipe: a $(DOCKER) variable-held binary' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'$(DOCKER) run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape 'in-jdk.sh: docker container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker container run --rm x true'
+mut gradle-shape 'in-jdk.sh: a line continuation between docker and run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker \\\n  run --rm x true'
+mut gradle-shape 'in-jdk.sh: podman run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\npodman run --rm x true'
+mut gradle-shape 'in-jdk.sh: a "$DOCKER" variable-held binary without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\n"$DOCKER" run --rm x true'
 mut gradle-shape "a docker run in the Makefile" "a .docker run. in a make recipe" Makefile $'\n.PHONY:' $'\n\tdocker run --rm x true\n.PHONY:'
 mut lock-reach "the audit recipe bypasses gates/audit.sh" "the recipe runs no .gates/audit.sh" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' 'true --lockfile=/src/gradle.lockfile'
 # usage errors are exit 2, not a silent green

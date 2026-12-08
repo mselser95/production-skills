@@ -442,8 +442,8 @@ fi
 # on PATH. The fake records every call, honours --cidfile (writes a 64-hex id only after a successful create; refuses an existing file; `rm -f`
 # kills the fake "container"), and can simulate a name conflict (FAKE_CONFLICT), a hang (FAKE_SLEEP), a foreign id written into every mounted
 # path (FAKE_FOREIGN=<id>), a corrupt cidfile (FAKE_CIDCONTENT=garbage|two), a failing build (FAKE_BUILDFAIL), an existing image tag
-# (FAKE_TAG_EXISTS), a run that records the signals it receives (FAKE_SIGLOG) or ignores TERM (FAKE_IGNORE_TERM), and the run's exit code
-# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img sig stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
+# (FAKE_TAG_EXISTS), a build that takes FAKE_BUILD_SLEEP seconds and leaves a labelled partial image the moment it starts, a run that records the signals it receives (FAKE_SIGLOG) or ignores TERM (FAKE_IGNORE_TERM), and the run's exit code
+# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img build sig stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
 cleanup_cases() {
   local work="$1" unit="$2" label="$3" groups="${4:-}" fb="$1/fakebin" log="$1/docker.log" created="$1/created" tmpd="$1/tmpd" sig="$1/siglog" pidf="$1/fake.pid"
   mkdir -p "$fb" "$tmpd"
@@ -462,7 +462,22 @@ for a in "$@"; do
   fi
   prev="$a"
 done
-if [ "$1" = build ] && [ -n "${FAKE_BUILDFAIL:-}" ]; then exit 1; fi
+if [ "$1" = build ]; then
+  [ -z "${FAKE_BUILDFAIL:-}" ] || exit 1
+  lab=""; iid=""; p=""
+  for a in "$@"; do [ "$p" = --label ] && lab="$a"; [ "$p" = --iidfile ] && iid="$a"; p="$a"; done
+  img="sha256:$(printf '%064x' "$$")"
+  [ -z "$lab" ] || echo "$lab $img" >>"$FAKE_IMGS"   # a build leaves a labelled (partial) image as soon as it starts
+  trap 'exit 143' TERM; trap 'exit 130' INT
+  n=0; while [ "$n" -lt $((${FAKE_BUILD_SLEEP:-0} * 5)) ]; do sleep 0.2; n=$((n + 1)); done
+  [ -z "$iid" ] || printf '%s' "$img" >"$iid"        # the runtime writes it only when the build FINISHED
+  exit 0
+fi
+if [ "$1" = image ] && [ "$2" = ls ]; then          # image ls -q --no-trunc --filter label=KEY=VALUE
+  want=""; for a in "$@"; do case "$a" in label=*) want="${a#label=}" ;; esac; done
+  [ -z "$want" ] || [ ! -s "$FAKE_IMGS" ] || while read -r l i; do [ "$l" != "$want" ] || echo "$i"; done <"$FAKE_IMGS"
+  exit 0
+fi
 if [ "$1" = image ] && [ "$2" = inspect ]; then [ -n "${FAKE_TAG_EXISTS:-}" ]; exit; fi
 if [ "$1" = rm ] && [ -s "$FAKE_PIDFILE" ]; then kill -9 "$(cat "$FAKE_PIDFILE")" 2>/dev/null; exit 0; fi
 if [ "$1" = run ]; then
@@ -489,12 +504,13 @@ fi
 exit 0
 FAKE
   chmod +x "$fb/docker"
+  export FAKE_IMGS="$work/imgs"
   local foreign=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee id64='^rm -f [0-9a-f]{64}$' rc o
   local -a extra=()
   case "$label" in in-ruby) extra=(IN_RUBY_TIMEOUT=1) ;; esac
   want() { [ -z "$groups" ] && return 0; case " $groups " in *" $1 "*) return 0 ;; esac; return 1; }
   go() { # <env...>: run the wrapper once under a 1 s timeout, against the fake; sets rc
-    : >"$log"; rm -f "$created" "$pidf"; rm -rf "$tmpd"; mkdir -p "$tmpd"
+    : >"$log"; : >"$FAKE_IMGS"; rm -f "$created" "$pidf"; rm -rf "$tmpd"; mkdir -p "$tmpd"
     env TMPDIR="$tmpd" FAKE_PIDFILE="$pidf" "$@" "${extra[@]}" PATH="$fb:$PATH" FAKE_DOCKER_LOG="$log" FAKE_CREATED="$created" \
       timeout 1 bash "$unit/gates/$label.sh" true >/dev/null 2>&1; rc=$?
   }
@@ -512,6 +528,20 @@ FAKE
     kill -s "$s" "$wp"; wait "$wp"; rc=$?
     kill "$wdp" 2>/dev/null; wait "$wdp" 2>/dev/null
     [ ! -s "$pidf" ] || kill -9 "$(cat "$pidf")" 2>/dev/null
+    return 0
+  }
+  buildsig() { # a signal during the build: start the wrapper with a slow build, wait until the build has begun, TERM only the wrapper; sets rc
+    local wp wdp
+    : >"$log"; : >"$FAKE_IMGS"; rm -f "$created" "$pidf"; rm -rf "$tmpd"; mkdir -p "$tmpd"
+    python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+      env TMPDIR="$tmpd" FAKE_PIDFILE="$pidf" FAKE_BUILD_SLEEP=30 FAKE_SLEEP=0 "${extra[@]}" PATH="$fb:$PATH" FAKE_DOCKER_LOG="$log" FAKE_CREATED="$created" \
+      bash "$unit/gates/$label.sh" true >/dev/null 2>&1 </dev/null &
+    wp=$!
+    for _ in $(seq 1 50); do [ -s "$FAKE_IMGS" ] && break; sleep 0.1; done
+    ( sleep 4; kill -9 "$wp" 2>/dev/null ) >/dev/null 2>&1 &
+    wdp=$!
+    kill -s TERM "$wp"; wait "$wp"; rc=$?
+    kill "$wdp" 2>/dev/null; wait "$wdp" 2>/dev/null
     return 0
   }
   local name=""; case "$label" in in-ruby) name=IN_RUBY_NAME=someone-elses ;; esac
@@ -545,11 +575,22 @@ FAKE
   if want img; then
     case "$label" in
       image | live) # the image removed is the one THIS run built, under a tag no other run shares; none when the build failed
-        local t1 t2
-        go FAKE_SLEEP=0; t1="$(sed -n 's/^build .* -t \([^ ]*\) .*/\1/p' "$log" | head -1)"; o="$(grep '^rmi ' "$log")"
-        go FAKE_SLEEP=0; t2="$(sed -n 's/^build .* -t \([^ ]*\) .*/\1/p' "$log" | head -1)"
-        if [ -n "$t1" ] && [ "$o" = "rmi $t1" ] && [ "$t1" != "$t2" ]; then echo "ok $label: removes only the image it built, under a tag unique to the run"; else echo "FAIL $label: tag '$t1' vs '$t2', removal '$o'"; fi
+        local t1 t2 i1
+        go FAKE_SLEEP=0; t1="$(sed -n 's/^build .* -t \([^ ]*\) .*/\1/p' "$log" | head -1)"; o="$(grep '^rmi ' "$log")"; read -r _ i1 <"$FAKE_IMGS"
+        go FAKE_SLEEP=0; t2="$(sed -n 's/^build .* -t \([^ ]*\) .*/\1/p' "$log" | head -1)"; 
+        if [ -n "$t1" ] && [ -n "$i1" ] && [ "$o" = "rmi $i1" ] && [ "$t1" != "$t2" ]; then echo "ok $label: removes only the image it built (by its id, never by tag), under a tag unique to the run"; else echo "FAIL $label: tag '$t1' vs '$t2', image '$i1', removal '$o'"; fi
         go FAKE_SLEEP=0 FAKE_BUILDFAIL=1; if grep -q '^rmi ' "$log"; then echo "FAIL $label: removed an image after its own build failed"; else echo "ok $label: no image is removed when the build failed"; fi ;;
+    esac
+  fi
+  if want build; then
+    case "$label" in
+      image | live | in-php) # (k) a signal DURING the build: the partial image this run began is removed by its label, nothing by name or tag, no container touched
+        local i1; buildsig; read -r _ i1 <"$FAKE_IMGS"
+        if [ "$rc" = 143 ] && [ -n "$i1" ] && [ "$(grep '^rmi ' "$log")" = "rmi $i1" ] && ! grep -q '^rm ' "$log"; then echo "ok $label: a signal during the build removes the partial image by its label (143), not by name or tag"; else echo "FAIL $label: interrupted build: rc $rc (want 143), image '$i1', removals '$(grep -E '^rmi? ' "$log" | head -2 | tr '\n' '|')'"; fi ;;
+    esac
+    case "$label" in
+      in-php) # a FINISHED build of the cached dev image stays (it is the cache)
+        go FAKE_SLEEP=0; if [ "$rc" = 0 ] && grep -q '^build ' "$log" && ! grep -q '^rmi ' "$log"; then echo "ok $label: a finished build of the cache image is kept"; else echo "FAIL $label: the cache image was removed or the run failed (rc $rc)"; fi ;;
     esac
   fi
   if want guard; then
@@ -620,6 +661,11 @@ if [ -z "${ONLY_RULE:-}" ] && command -v timeout >/dev/null; then
   wait "$child" || r=$?' '  local r=0
   "$@" <&0 || r=$?' &
   cc_job 'image-noguard' image 'guard' gates/image.sh 'if docker image inspect "$tag" >/dev/null 2>&1; then' 'if false; then' &
+  cc_job 'in-php-rmitag' in-php 'build' gates/in-php.sh 'docker rmi "$img"' 'docker rmi "$tag"' &
+  cc_job 'in-php-nolabel' in-php 'build' gates/in-php.sh '--filter "label=$lab"' '--filter "label=none"' &
+  cc_job 'in-php-nokeep' in-php 'build' gates/in-php.sh 'if [ ! -s "$cidd/iid" ]; then' 'if true; then' &
+  cc_job 'image-rmitag' image 'img build' gates/image.sh 'docker rmi "$img"' 'docker rmi "$tag"' &
+  cc_job 'image-nolabel' image 'build' gates/image.sh '--filter "label=$lab"' '--filter "label=none"' &
   wait
   if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.in-php-real"; then no "in-php: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.in-php-real" | head -2 | tr '\n' '|')"; else ok "in-php: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.in-php-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-name"; then no "in-php: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.in-php-name"; then ok "in-php: a trap that removes by name -> RED (behaviour)"; else no "in-php: a trap that removes by name stayed green"; fi
@@ -638,6 +684,11 @@ if [ -z "${ONLY_RULE:-}" ] && command -v timeout >/dev/null; then
   if grep -q 'SELFTEST BUG' "$work/cc.image-nofwd"; then no "image: mutant did not apply (nofwd)"; elif grep -q '^FAIL' "$work/cc.image-nofwd"; then ok "image: a signal that is not forwarded to the client -> RED (behaviour)"; else no "image: a signal that is not forwarded to the client stayed green"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-fg"; then no "image: mutant did not apply (fg)"; elif grep -q '^FAIL' "$work/cc.image-fg"; then ok "image: the client back in the foreground -> RED (behaviour)"; else no "image: the client back in the foreground stayed green"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-noguard"; then no "image: mutant did not apply (noguard)"; elif grep -q '^FAIL' "$work/cc.image-noguard"; then ok "image: no refusal of a pre-existing image tag -> RED (behaviour)"; else no "image: no refusal of a pre-existing image tag stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.in-php-rmitag"; then no "in-php: mutant did not apply (rmitag)"; elif grep -q '^FAIL' "$work/cc.in-php-rmitag"; then ok "in-php: the partial dev image removed by tag, not by id -> RED (behaviour)"; else no "in-php: the partial dev image removed by tag, not by id stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.in-php-nolabel"; then no "in-php: mutant did not apply (nolabel)"; elif grep -q '^FAIL' "$work/cc.in-php-nolabel"; then ok "in-php: no removal of the partial image by label -> RED (behaviour)"; else no "in-php: no removal of the partial image by label stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.in-php-nokeep"; then no "in-php: mutant did not apply (nokeep)"; elif grep -q '^FAIL' "$work/cc.in-php-nokeep"; then ok "in-php: a finished cache image removed too -> RED (behaviour)"; else no "in-php: a finished cache image removed too stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.image-rmitag"; then no "image: mutant did not apply (rmitag)"; elif grep -q '^FAIL' "$work/cc.image-rmitag"; then ok "image: an image removed by tag, not by id -> RED (behaviour)"; else no "image: an image removed by tag, not by id stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.image-nolabel"; then no "image: mutant did not apply (nolabel)"; elif grep -q '^FAIL' "$work/cc.image-nolabel"; then ok "image: no removal of the partial image by label -> RED (behaviour)"; else no "image: no removal of the partial image by label stayed green"; fi
 fi
 case_ 'in-php: a cidfile under the mounted unit' container-cleanup 'not the private' 'gates/in-php.sh' '--cidfile "$cidd/cid" ' '--cidfile "$unit/cid" '
 case_ 'in-php: a run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' '--cidfile "$cidd/cid" ' ''
@@ -651,6 +702,13 @@ case_ 'image: a removal by name' container-cleanup 'only .docker rm -f' 'gates/i
 case_ 'image: no 64-hex validation' container-cleanup 'not validated' 'gates/image.sh' '[[ $id =~ ^[0-9a-f]{64}$ ]]' 'true'
 case_ 'image: no exit trap' container-cleanup 'no trap on EXIT' 'gates/image.sh' 'trap cleanup EXIT' ':'
 case_ 'image: rm -rf of something that is not its own mktemp path' container-cleanup 'own mktemp path' 'gates/image.sh' 'rm -rf "$cidd"' 'rm -rf "$unit"'
+case_ 'in-php: `docker container run` without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg docker container run --rm --init '
+case_ 'in-php: a line continuation between docker and run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg docker \
+  run --rm --init '
+case_ 'in-php: `podman run` without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg podman run --rm --init '
+case_ 'in-php: a variable-held binary ("$DOCKER" run) without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg "$DOCKER" run --rm --init '
+case_ 'image: a `podman rm` by name' container-cleanup 'only .docker rm -f' 'gates/image.sh' 'docker rm -f "$id"' 'podman rm -f "by-name"'
+case_ 'image: a `docker image prune`' container-cleanup 'prune' 'gates/image.sh' 'rm -rf "$cidd"' 'docker image prune -f; rm -rf "$cidd"'
 echo "service-php-selftest: $((SECONDS - t0)) s"
 echo "service-php-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]

@@ -704,11 +704,29 @@ if 'trap \'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null |
 # container cleanup, on the real wrapper text: every `docker run` in the gates carries a --cidfile whose path lies under no -v/--mount source (a
 # container could write another container's id there), and the only `docker rm` is `docker rm -f "$id"` of the id read from that file (validated as
 # 64 hex digits first); no other command removes a docker object (by name it could be someone else's)
+# the container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}, $(DOCKER) in a recipe); `run` may follow
+# `container`; a line continuation between the words is joined before matching
+_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?|\$\(DOCKER\w*\))"""
+_DRUN = _DK + r"\s+(?:container\s+)?run\b"
+def _logical(t):
+    out, cur, n0 = [], "", 0
+    for n, l in enumerate(t.splitlines(), 1):
+        if not cur:
+            n0 = n
+        if l.endswith("\\"):
+            cur += l[:-1] + " "
+            continue
+        out.append((n0, cur + l))
+        cur = ""
+    if cur:
+        out.append((n0, cur))
+    return out
 for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d, "gates")) if os.path.isdir(os.path.join(d, "gates")) else []) if n.endswith(".sh") and n != "unit-check.sh"):
     _gt = "\n".join(l for l in (rd(_grel) or "").splitlines() if not l.lstrip().startswith("#"))
+    _gtj = re.sub(r"\\\n[ \t]*", " ", _gt)
     _mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', _gt))
-    for _m in re.finditer(r"docker run\b", _gt):
-        _stmt = _gt[_m.start():]
+    for _m in re.finditer(_DRUN, _gtj):
+        _stmt = _gtj[_m.start():]
         _e = re.search(r"\n(?=[^ \t])", _stmt)
         _stmt = _stmt[:_e.start()] if _e else _stmt
         _cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', _stmt)
@@ -717,7 +735,7 @@ for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d
         for _v in _cf:
             if _v in _mnt or _v in ("unit", "gh", "ghrun", "home", "work", "src"):
                 fail("gradle-shape", _grel + ": the --cidfile path is under a mounted directory ($" + _v + "): code in a container could write another container's id there")
-    for _m in re.finditer(r"docker\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", _gt):
+    for _m in re.finditer(_DK + r"\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", _gtj):
         if _m.group(0).split("&&")[0].split(";")[0].strip() != 'docker rm -f "$id" >/dev/null 2>&1':
             fail("gradle-shape", _grel + ": `" + _m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
     if re.search(r"docker rm\b", _gt) and not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', _gt):
@@ -727,8 +745,8 @@ for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d
         fail("gradle-shape", "gates/audit.sh does not remove its scanner container on every exit (EXIT trap, the client in the background with its signal forwarded, an inner timeout, the unit mounted read-only)")
 # a `docker run` in a make recipe has no cleanup and no signal forwarding: containers run only through a gates/*.sh script that removes its own by id
 for _mk in ("Makefile", "unit.mk"):
-    for _mn, _ml in enumerate((rd(_mk) or "").splitlines(), 1):
-        if not _ml.lstrip().startswith("#") and re.search(r"docker\s+run\b", _ml):
+    for _mn, _ml in _logical(rd(_mk) or ""):
+        if not _ml.lstrip().startswith("#") and re.search(_DRUN, _ml):
             fail("gradle-shape", "%s:%d: a `docker run` in a make recipe (no cidfile, no cleanup, no signal forwarding): run containers only through a gates/*.sh script that removes its own container by id" % (_mk, _mn))
 
 MAIN_LANG_DENY = {"Runtime", "Process", "ProcessBuilder", "ProcessHandle", "ClassLoader", "SecurityManager", "Compiler", "Module", "ModuleLayer", "StackWalker", "ScopedValue"}

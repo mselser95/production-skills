@@ -574,7 +574,7 @@ run_suites_seq() { # the sequential loop: one suite after another, stops at the 
   print_summary "$n" "$nc"
 }
 # ---- the pool (two or more suites at once). State is global so the signal handler and the helpers share it. ----
-POOL_D=""; POOL_PID=(); POOL_START=(); POOL_DONE=()
+POOL_D=""; POOL_PID=(); POOL_START=(); POOL_DONE=(); POOL_T0=(); POOL_WHY=()
 POOL_NEXT=0 POOL_RUNNING=0 POOL_CURSOR=0 POOL_N=0 POOL_NC=0 POOL_F=0 POOL_SKIP=0
 pool_exit() { # EXIT (every path): close the wake-up pipe, remove the private directory
   exec 3>&-
@@ -637,20 +637,31 @@ pool_launch() { # INDEX: start the suite in a process group of its own (job cont
   pool_worker "$k" "${SUITES[k]}" &
   POOL_PID[k]=$!
   set +m
+  POOL_T0[k]=$SECONDS
   POOL_START[k]=1; POOL_NEXT=$((k+1)); POOL_RUNNING=$((POOL_RUNNING+1))
   printf '%s\n' "${POOL_PID[k]}" > "$POOL_D/$k.pid"
 }
-pool_gone() { # INDEX: this worker is finished; a finish with no verdict file stops new suites too
-  POOL_DONE[$1]=1; POOL_RUNNING=$((POOL_RUNNING-1))
-  [[ -f "$POOL_D/$1.verdict" ]] || : > "$POOL_D/stop"
-}
-pool_event() { # block for one worker to report (at most a second), then account for every worker that is gone without reporting (killed: its EXIT trap never ran)
-  local line k
-  if read -r -t 1 line <&3 2>/dev/null; then
-    case $line in ''|*[!0-9]*) ;; *) if (( line < POOL_NEXT )) && [[ -z "${POOL_DONE[line]:-}" ]]; then pool_gone "$line"; fi ;; esac
+pool_gone() { # INDEX: this worker is finished; a finish with no verdict file stops new suites too, and says what was OBSERVED about it
+  local k=$1 alive=no st="" sg=""
+  POOL_DONE[k]=1; POOL_RUNNING=$((POOL_RUNNING-1))
+  if [[ ! -f "$POOL_D/$k.verdict" ]]; then
+    : > "$POOL_D/stop"
+    if kill -0 "${POOL_PID[k]}" 2>/dev/null; then alive=yes; st="not reaped"; else
+      wait "${POOL_PID[k]}" 2>/dev/null; st=$?   # the status of a worker that already ended (127: not ours to wait for any more) # MUT:poolwait
+      if (( st > 128 && st < 193 )); then sg=$(kill -l $((st - 128)) 2>/dev/null) || sg=""; fi
+    fi
+    POOL_WHY[k]="pid ${POOL_PID[k]}, still alive: $alive, wait status: ${st:-n/a}, $([[ -n "$sg" ]] && echo "signal observed: $sg" || echo "no signal observed"), ran $((SECONDS - ${POOL_T0[k]:-$SECONDS}))s"
   fi
+}
+pool_event() { # block until a worker may have reported (at most a second), then decide from STATE which workers are finished
+  local line k
+  # THE WAKE-UP LINE IS NEVER AN IDENTITY. `read -t` can return half a line (`1` of `17`, rc 142) and the next read the rest (`7`): a number taken from
+  # the pipe once marked a RUNNING worker 7 dead. The read only wakes the scheduler; what is discarded cannot glue to anything, because nothing is kept.
+  read -r -t "${POOL_WAKE_T:-1}" line <&3 2>/dev/null || : # MUT:poolwake
   for (( k = 0; k < POOL_NEXT; k++ )); do
     [[ -z "${POOL_DONE[k]:-}" ]] || continue
+    # a worker writes its verdict BEFORE its exit trap wakes us: the verdict file, not the pipe, says it reported
+    if [[ -f "$POOL_D/$k.verdict" ]]; then pool_gone "$k"; continue; fi # MUT:poolverdictstate
     if ! kill -0 "${POOL_PID[k]}" 2>/dev/null; then # MUT:poolscan
       pool_gone "$k"
       kill -KILL -- "-${POOL_PID[k]}" 2>/dev/null # what the dead worker left running
@@ -676,7 +687,7 @@ pool_flush() { # FINAL: replay, in LIST order, every suite whose worker is finis
           cat "$POOL_D/$k.err" >&2; cat "$POOL_D/$k.out"
           case $kind in ok) POOL_N=$((POOL_N+1)) ;; cached) POOL_N=$((POOL_N+1)); POOL_NC=$((POOL_NC+1)) ;; *) POOL_F=$((POOL_F+1)) ;; esac # MUT:poolfailcount
         else echo "FAIL"; printf 'selftest-pool: the output files of %s are gone: a verdict without its output is a failure\n' "$t"; POOL_F=$((POOL_F+1)); fi ;; # MUT:poolgone
-      *) echo "FAIL"; printf 'selftest-pool: no verdict for %s: its worker ended without one (%s): a suite without a verdict is a failure\n' "$t" "${kind:-killed}"; POOL_F=$((POOL_F+1)) ;; # MUT:poolnoverdict
+      *) echo "FAIL"; printf 'selftest-pool: no verdict for %s: its worker ended without one (%s): a suite without a verdict is a failure\n' "$t" "${POOL_WHY[k]:-${kind:-no observation recorded}}"; POOL_F=$((POOL_F+1)) ;; # MUT:poolnoverdict
     esac
   done
 }
@@ -704,7 +715,7 @@ pool_guard() { # THE EXACTLY-ONCE GUARD: the verdict files must be exactly the l
 }
 pool_main() { # JOBS: the pool; returns the step's exit status
   local jobs=$1 total=${#SUITES[@]} k guard_bad=0 line signame
-  POOL_PID=(); POOL_START=(); POOL_DONE=()
+  POOL_PID=(); POOL_START=(); POOL_DONE=(); POOL_T0=(); POOL_WHY=()
   POOL_NEXT=0 POOL_RUNNING=0 POOL_CURSOR=0 POOL_N=0 POOL_NC=0 POOL_F=0 POOL_SKIP=0 POOL_SIG="" POOL_INTR=0 POOL_KILLED=0
   POOL_D="" # the traps first: no window between the directory's creation and its cleanup (pool_exit copes with an empty POOL_D)
   trap pool_exit EXIT

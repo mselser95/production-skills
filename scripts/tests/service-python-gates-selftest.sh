@@ -1116,10 +1116,13 @@ sigrun() {
   pid=$!
   while [ ! -s "$SIGW/pid" ] && [ "$i" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.1; i=$((i + 1)); done
   sig_secs=0
-  if [ "$sig" != none ]; then kill -s "$sig" "$pid" 2>/dev/null; fi
+  if [ "$sig" != none ]; then
+    kill -s "${sig%%+*}" "$pid" 2>/dev/null
+    if [[ $sig == *+* ]]; then /bin/sleep 0.5; kill -s "${sig#*+}" "$pid" 2>/dev/null; fi   # "TERM+INT": a second signal while the first is being handled
+  fi
   i=0
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((dog * 10)) ]; do /bin/sleep 0.1; i=$((i + 1)); done
-  sig_secs=$((i / 10))
+  sig_secs=$((i / 10)); sig_ds=$i   # tenths of a second from the LAST signal to the exit
   if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null; sig_rc=KILLED; wait "$pid" 2>/dev/null; else wait "$pid"; sig_rc=$?; fi
   [ ! -s "$SIGW/pid" ] || kill -9 "$(cat "$SIGW/pid")" 2>/dev/null
   return 0
@@ -1148,10 +1151,19 @@ sig_ignore() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a client tha
   if [ "$sig_rc" = 143 ] && [ "$sig_secs" -le 14 ] && sig_removed_ok "$4"; then return 0; fi
   echo "$1: a client that ignores TERM: rc=$sig_rc after ${sig_secs}s rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',')"; return 1
 }
+sig_second() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a SECOND signal while the first is being handled (the client ignores TERM, so the first only starts the bounded wait) ends the wrapper at once: 143, container removed by id
+  local s out=""
+  for s in TERM+TERM INT+INT TERM+INT; do
+    sigrun "$2" "$s" 5 "$3" FAKE_IGNORE_TERM=1
+    if [ "$sig_rc" = 143 ] && [ "$sig_ds" -le 8 ] && sig_removed_ok "$4"; then :; else out="$out $s: rc=$sig_rc ${sig_ds}ds after the second signal (want 143 within 8) rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',');"; break; fi
+  done
+  [ -z "$out" ] || { echo "$1:$out"; return 1; }
+}
 
 if o="$(sig_suite in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: TERM and INT during the gate step reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else fail "signals" "$o"; fi
 if o="$(sig_suite in-python:sync "$A/gates/in-python.sh" sync 1)"; then pass "in-python.sh: TERM and INT during the sync step reach the client at once (143 / 130, removed by id)"; else fail "signals" "$o"; fi
 if o="$(sig_ignore in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: a client that ignores TERM is bounded (143), then removed by id"; else fail "signals" "$o"; fi
+if o="$(sig_second in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: a second signal while the first is handled ends it at once (143, removed by id)"; else fail "signals" "$o"; fi
 sigmut() { # <label> <sed expr>: a mutated wrapper must make the suite RED
   mkdir -p "$T/sigmut/gates"; cp "$A/gates/image.lock" "$T/sigmut/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$T/sigmut/" 2>/dev/null
   sed "$2" "$A/gates/in-python.sh" >"$T/sigmut/gates/in-python.sh"; chmod +x "$T/sigmut/gates/in-python.sh"
@@ -1160,6 +1172,10 @@ sigmut() { # <label> <sed expr>: a mutated wrapper must make the suite RED
 }
 sigmut "in-python.sh: a signal that is not forwarded to the client -> RED" '/kill -s TERM "\$child"/d'
 sigmut "in-python.sh: the client back in the foreground -> RED" 's/^run_fg timeout/timeout/'
+mkdir -p "$T/sigmut/gates"; cp "$A/gates/image.lock" "$T/sigmut/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$T/sigmut/" 2>/dev/null
+sed "/^  trap 'exit 143' TERM INT\$/d" "$A/gates/in-python.sh" >"$T/sigmut/gates/in-python.sh"; chmod +x "$T/sigmut/gates/in-python.sh"
+if cmp -s "$A/gates/in-python.sh" "$T/sigmut/gates/in-python.sh"; then fail "in-python.sh: the second-signal mutation did not apply"
+elif SIGDOG=2 sig_second m "$T/sigmut/gates/in-python.sh" run 2 >/dev/null; then fail "in-python.sh: no immediate exit on a second signal stayed green"; else pass "in-python.sh: no immediate exit on a second signal -> RED"; fi
 
 # ---------------------------------------------------------------- the locked environment
 # Offline from the uv cache first; else online, bounded by 60 s. In CI uv must be installed first
