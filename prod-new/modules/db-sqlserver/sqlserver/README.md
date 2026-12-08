@@ -130,6 +130,11 @@ Every client session goes through `bootstrap/sql.sh`, which passes `-x` (no `$(v
 three bootstrap SQL files, which receive hex-encoded passwords as variables, opt out. The classifier refuses `$(`, `!!` and a line starting with `:` in a
 migration, and the runner never prints the server's error text (only the file, the error number and the line).
 
+## Selftest
+
+`SELFTEST_ONLY=<regex>` runs only the selftest cases whose label (`<RULE> <name>` for a mutation) matches; it fails when none does and ends with a `filtered run:` line, never an `N ok` count.
+`SELFTEST_COUNT_ONLY=1` prints `would run: N ok` without executing a case; a last case in the suite fails when the hook and the run disagree.
+
 ## Limits
 
 Single node (no availability group, no failover); Developer edition; dev-only throwaway CA; backups on the data disk; recovery model SIMPLE (use FULL plus log backups for point-in-time
