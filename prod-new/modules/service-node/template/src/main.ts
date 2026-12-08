@@ -8,6 +8,7 @@ import { Api } from "./adapters/inbound/httpApi.ts";
 import { createHttpServer } from "./adapters/inbound/httpServer.ts";
 import { MemoryStore } from "./adapters/outbound/memoryStore.ts";
 import { LedgerService } from "./app/ledgerService.ts";
+import type { EventStore } from "./app/ports.ts";
 import { SystemClock } from "./platform/clock.ts";
 import { type Config, load } from "./platform/config.ts";
 import { UuidGenerator } from "./platform/ids.ts";
@@ -21,16 +22,14 @@ export interface App {
   readonly shutdown: (reason: string, code?: number) => Promise<void>;
 }
 
-/** Wire the service. Nothing listens and no handler is installed: `main` does that. */
-export function build(config: Config, logger: Logger): App {
+/**
+ * Wire the service. Nothing listens and no handler is installed: `main` does that. The ledger
+ * recovers from the journal here, before any server exists: a corrupt journal throws RecoveryError.
+ */
+export function build(config: Config, logger: Logger, store: EventStore = new MemoryStore()): App {
   const recorder = new MetricsRecorder();
   recorder.gauge("svc_build_info", 1, { revision: config.revision });
-  const service = new LedgerService(
-    new MemoryStore(),
-    new SystemClock(),
-    new UuidGenerator(),
-    recorder,
-  );
+  const service = new LedgerService(store, new SystemClock(), new UuidGenerator(), recorder);
   let ready = true;
   const api = new Api(
     service,
@@ -59,10 +58,17 @@ export function build(config: Config, logger: Logger): App {
   return { server, recorder, shutdown };
 }
 
-export function main(environ: Readonly<Record<string, string | undefined>> = process.env): void {
+/**
+ * A bad configuration or a corrupt journal throws here, before a signal handler or a listener
+ * exists: the error is uncaught, Node prints it and exits 1, nothing is ever served.
+ */
+export function main(
+  environ: Readonly<Record<string, string | undefined>> = process.env,
+  store?: EventStore,
+): void {
   const config = load(environ);
   const logger = createLogger(config.logLevel);
-  const { server, shutdown } = build(config, logger);
+  const { server, shutdown } = build(config, logger, store);
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   process.once("SIGINT", () => void shutdown("SIGINT"));
   // Never resume after an uncaught error: log once, drain, exit non-zero.

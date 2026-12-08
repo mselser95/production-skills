@@ -109,6 +109,25 @@ anything shorter or with other characters, whitespace included, refuses to start
 `POST /v1/deposits` and `POST /v1/withdrawals` (bearer token; body
 `{"amount": "12.34", "event_id": "optional-idempotency-key"}`, amount as a string).
 
+## Recovery
+
+At start `LedgerService` rebuilds its state from the journal (`EventStore.load()`) with `recover` (`domain/ledger.py`). Only
+admitted events are ever appended and the applied-id set is unbounded (no window, no trimming), so every entry must apply: the
+first one that is malformed (`None`, wrong shape or types, an unknown event type), that the rules refuse (invalid id or amount, an
+uncovered withdrawal, past the ceiling) or whose id was already folded is corruption. Recovery raises `RecoveryError` naming the
+entry index and its id, never an amount (an id that is not a valid id is not echoed), and returns no partial state.
+
+Failure mode at boot: `build` recovers before a socket exists, so a corrupt journal ends the process like a refused
+configuration: `recovery refused: ...` on the log, exit code `4` (`2` is a bad configuration, `3` abandoned requests), nothing ever
+listens. There is no state in which the service is up with a partial ledger. During a long recovery the process is alive but
+nothing listens yet, so an orchestrator's liveness, readiness and startup probes all see connection refused, not a 503: size the
+startup probe to `auto_recovery.recovery_bound` in `production.yaml`. After a failed recovery the probes keep failing and the
+restart loop begins; fix the journal, do not raise the probe's tolerance.
+
+Not proven: a durable `EventStore` adapter (the shipped `InMemoryEventStore` cannot be corrupt across processes; the corrupt
+journals in the tests are injected through the port), and a crash between the journal append and the state advance (the in-memory
+state is lost with the process; the journal is the truth on the next start).
+
 ## The HTTP surface: what is bounded and what is not
 
 The inbound adapter is stdlib `http.server`. It is **not hardened for the open internet**.
@@ -130,7 +149,7 @@ Bounded by the adapter (constants in `adapters/inbound/http_server.py`):
 Shutdown: SIGTERM, SIGINT or SIGHUP (there is no config reload, so a hangup drains like a
 term) closes the listener (new connections are refused), lets in-flight requests finish for
 up to 10 s, then exits `0` if drained, `3` if requests were abandoned at the grace deadline
-(`2` is a refused configuration). A second signal during the drain is ignored: it does not
+(`2` is a refused configuration, `4` a refused recovery, below). A second signal during the drain is ignored: it does not
 shorten the 10 s.
 
 NOT provided: TLS, per-client rate limits, per-client connection limits, slow-read
