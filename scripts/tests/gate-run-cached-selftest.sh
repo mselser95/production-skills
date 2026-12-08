@@ -33,7 +33,9 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 unset GATE_CACHE GATE_CACHE_DIR GATE_CACHE_LOG GATE_CACHE_EPOCH XDG_CACHE_HOME \
   GATE_CACHE_TEST_FORMAT GATE_CACHE_TEST_BASHV GATE_CACHE_TEST_UNAME GATE_CACHE_TEST_TODAY GC_FOO
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/gate-cache-selftest.XXXXXX") || exit 2
+# canonical base: macOS TMPDIR ends with `/`, and "$TMPDIR/x" then holds `//` (refused by the wrapper's GATE_CACHE_DIR check)
+tbase=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || tbase=/tmp
+T=$(mktemp -d "$tbase/gate-cache-selftest.XXXXXX") || exit 2
 PROBE_D=""
 cleanup() { case $T in */gate-cache-selftest.*) rm -rf -- "$T" ;; esac; case $PROBE_D in */.evidence/grc-tmpdir-probe.*) rm -rf -- "$PROBE_D" ;; esac; }
 trap cleanup EXIT
@@ -1222,7 +1224,7 @@ one_case() { # runs in its own subshell; prints one result line
   if [ -z "$FAILS" ]; then printf '__VERDICT__ ok   %s%s\n' "$n" "$want"; else printf '__VERDICT__ FAIL %s:%s\n' "$n" "$FAILS"; fi
 }
 run_cases() { # cases are independent (own repo, cache, counters): run them in parallel batches
-  local n ok=0 bad=0 jobs_max todo="" line
+  local n ok=0 bad=0 nskip=0 skipped="" jobs_max todo="" line
   # nproc honours a container's CPU limit; getconf (macOS) does not exist there with nproc
   jobs_max=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4); [ "$jobs_max" -le 8 ] || jobs_max=8
   mkdir -p "$T/res"
@@ -1256,10 +1258,15 @@ run_cases() { # cases are independent (own repo, cache, counters): run them in p
     done < "$T/res/$n"
     [ -n "$line" ] || line="FAIL $n: no verdict line (case died; first output line: ${noise:-none})"
     printf '%s\n' "$line"
-    case $line in ok*) ok=$((ok + 1)) ;; *) bad=$((bad + 1)) ;; esac
+    case $line in
+      *"(skipped:"*) nskip=$((nskip + 1)); skipped="$skipped${skipped:+, }${line#ok   }" ;; # a skip is not an executed case: counted apart, named below
+      ok*) ok=$((ok + 1)) ;;
+      *) bad=$((bad + 1)) ;;
+    esac
   done
-  printf '%s ok, %s failed\n' "$ok" "$bad"
-  [ $((ok + bad)) -gt 0 ] || { echo "no case ran" >&2; exit 2; }
+  [ -z "$skipped" ] || printf 'skipped: %s\n' "$skipped" # BEFORE the summary: the count readers take the LAST `N ok`
+  printf '%s ok, %s failed, %s skipped\n' "$ok" "$bad" "$nskip"
+  [ $((ok + bad + nskip)) -gt 0 ] || { echo "no case ran" >&2; exit 2; }
   [ "$bad" -eq 0 ]
 }
 
