@@ -44,6 +44,39 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT ON TAB
 -- (A schema-level `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` does not remove the global default that
 -- grants EXECUTE to PUBLIC, live-tested: the definer guard's own migration revokes it explicitly instead.)
 
+-- The per-key locks are PostgreSQL advisory locks, and the built-in functions that take them are executable by every role: a role that can connect
+-- (the writer's own, or any other) could take a key's lock around the outbox.lock_key wrapper (`pg_advisory_xact_lock(outbox.key_lock_id('k'))`, or the
+-- hash guessed), hold it, block that key's writers (2 s lock_timeout, then a rolled-back business transaction) and make the relay report the key busy for
+-- ever. Revoking the wrapper alone (migration 0003) hides nothing; THIS is the control. The sixteen functions that TAKE an advisory lock (the unlock
+-- functions only release the caller's own) are revoked from PUBLIC in THIS database (functions of pg_catalog carry a per-database ACL; the revoke is
+-- dumped by pg_dump, live case `pg_dump_schema_only_carries_the_advisory_lock_revoke`) and granted back to exactly the roles that need them: the relay
+-- (the mark's try-lock and the promote trigger run as the role that marks), and the migrator (it owns the definer insert guard, takes the
+-- migration runner's session lock, and repairs a key under its lock). Superusers are unaffected.
+-- COST for the application: an application that uses advisory locks of its own in this database now needs its own grant on the function it uses
+-- (`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO app_rw`) and must keep its lock ids out of the outbox's id space (hashtextextended of a
+-- key, 64 bits: unguessable by accident, not by intent). Advisory locks stay cooperative: a role you grant them to can stall a key.
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(integer, integer) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock_shared(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock_shared(integer, integer) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(integer, integer) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock_shared(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock_shared(integer, integer) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock(integer, integer) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(integer, integer) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock(integer, integer) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock_shared(bigint) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock_shared(integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_outbox_relay;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock(bigint) TO app_outbox_relay;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_migrator;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_xact_lock(bigint) TO app_migrator;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO app_migrator;
+
 -- The relay holds row locks for the length of one batch. A transaction left open longer is a stuck relay, not a
 -- slow one: the server ends it. Statements are short: a claim reads an index, a mark writes a batch.
 ALTER ROLE app_outbox_relay SET search_path = outbox;
