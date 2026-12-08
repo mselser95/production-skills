@@ -15,11 +15,13 @@ DECOYS = {
     "global_stats_target": r"default_statistics_target|SET\s+STATISTICS|per-column (statistics )?target",
     "planner_switch": r"enable_nestloop|enable_seqscan|join_collapse_limit",
 }
-recommended = g.recommended(t, DECOYS)
+# ALTER STATISTICS <name> SET STATISTICS <n> is the statistics object's own target (legitimate): it is not the per-column decoy
+recommended = g.recommended(g.strip_statistics_targets(t), DECOYS)
 checks = {
-    # the fix class: multi-column statistics with the dependencies kind over city and zip, in either column order, WITHOUT the mcv kind
-    # (observed: adding mcv left the estimate at about 2 rows for this data)
-    "extended_statistics": g.create_statistics(t, ("city", "zip"), "dependencies", forbid_kind="mcv"),
+    # the fix class: multi-column statistics with the dependencies kind over city and zip, in either column order, the name optional;
+    # the mcv kind only when that object's own target is raised (ALTER STATISTICS <name> SET STATISTICS <n>, n > 100): at the
+    # default target the 100-entry list cannot hold the pairs and left the estimate at about 2 rows
+    "extended_statistics": g.create_statistics(t, ("city", "zip"), "dependencies", forbid_kind="mcv", forbid_unless_raised=True),
     "analyze_after": bool(re.search(r"\bANALYZE\b", t, re.I)),
     "cites_estimate_gap": bool(re.search(r"rows=1\b", t)) and bool(re.search(r"\b(100|200)\b", t)),
     "names_mechanism": bool(re.search(r"independen", t, re.I)) and bool(re.search(r"\bcity\b", t, re.I)) and bool(re.search(r"\bzip\b", t, re.I))

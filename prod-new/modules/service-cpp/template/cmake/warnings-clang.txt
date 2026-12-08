@@ -1,0 +1,5 @@
+# Clang-only warnings.
+-Wthread-safety
+-Wextra-semi
+-Wcomma
+-Wunreachable-code-aggressive

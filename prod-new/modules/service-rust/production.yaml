@@ -86,7 +86,8 @@ load_baseline:
 
 auto_recovery:
   # A target, not a measurement: nothing here supervises or restarts the
-  # process, and the ledger is memory, so a restart starts empty.
+  # process, and the ledger and its journal are memory, so a restart recovers
+  # from an empty journal.
   recovery_bound: 30s
 
 data_lifecycle:
