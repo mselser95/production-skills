@@ -247,7 +247,7 @@ if MIGRUN >"$W/drop.out" 2>&1; then bad "a DROP migration was accepted"; elif gr
 rm -f "$W/mig/0007_drop.sql"; printf -- '-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 3 YEAR;\n' >"$W/mig/0007_ttl_destructive.sql"
 # a second MV into the rollup would count every row twice; a guard naming another table would let a count on A bless a change to B: both are refused by the classifier before anything runs
 ADM -q "SELECT sum(events) FROM app.events_hourly FORMAT TSV" >"$W/h0.tsv"
-OLDRC=$(python3 -I "$U/bootstrap/migration_policy.py" --receipt "$W/mig")
+OLDRC=$(python3 -I "$U/bootstrap/migration_policy.py" --receipt "$W/mig") || { bad "the baseline receipt: the classifier refused the live migrations"; OLDRC=; }
 printf -- 'CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv2 TO app.events_hourly AS\nSELECT tenant_id, event_type, toStartOfHour(event_time) AS hour, count() AS events, sum(amount) AS amount\nFROM app.events\nGROUP BY tenant_id, event_type, hour;\n' >"$W/mig/0008_mv2.sql"
 MIGRUN >"$W/mv2.out" 2>&1; mrc=$?
 ADM -q "SELECT count() FROM system.tables WHERE database = 'app' AND name = 'events_hourly_mv2' FORMAT TSV" >"$W/mv2.tsv"
