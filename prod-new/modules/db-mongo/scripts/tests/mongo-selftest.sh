@@ -266,43 +266,55 @@ lintc() { local name=$1 want=$2; shift 2; total=$((total+1)); [ -z "$CNT" ] || r
   esac
   bad=1; echo "FAIL lint: $name (wanted $want, rc $rc): $(head -n 2 <<<"$o" | head -c 240)"; }
 # lintm NAME 'old' 'new' EXPECT FILE : the lint with ONE edit must now fail the expectation the real lint meets (the fixture is what notices the edit)
-lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; total=$((total+1)); [ -z "$CNT" ] || return 0; local m="$T/lintm.$total.py" o rc
-  if ! python3 -I - "$LINT" "$m" "$old" "$new" <<'PYM'
+# lm_apply NAME OLD NEW FILE: the lint with ONE edit applied to a copy placed like the real one; sets LM_O / LM_RC; returns 1 when the edit did not apply
+lm_apply() { local d="$T/lintm.$total" ; mkdir -p "$d"; LM_M="$d/mongo_migration_lint.py"
+  python3 -I - "$LINT" "$LM_M" "$2" "$3" <<'PYM' || return 1
 import sys
 src = open(sys.argv[1]).read()
 if sys.argv[3] not in src: sys.exit(1)
 open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
 PYM
-  then bad=1; echo "FAIL lint mutant: $name: the edit did not apply"; return; fi
-  o=$(python3 -B -I "$m" "${DECL[@]}" "$file" 2>&1); rc=$?
-  if [ "$want" = clean ]; then [ "$rc" != 0 ] && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }
-  else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }; fi
-  bad=1; echo "FAIL lint mutant: $name stayed green"; }
-for pair in suppression_covers_two_drops_on_one_line:DROP-COLLECTION suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON command_drop_indexes_star:DROP-ALL-INDEXES command_drop_indexes_declared:DROP-INDEX-DECLARED admin_command_drop_database:DROP-DATABASE convert_to_capped_method:CONVERT-TO-CAPPED convert_to_capped_command:CONVERT-TO-CAPPED aggregate_out:AGG-WRITE-STAGE aggregate_merge:AGG-WRITE-STAGE reindex:REINDEX unique_index_literal:UNIQUE-INDEX-ON-EXISTING delete_many_trivially_true_filter:UPDATE-MANY-UNBOUNDED update_many_ne_null_filter:UPDATE-MANY-UNBOUNDED majority_without_wtimeout:WRITE-CONCERN-NO-TIMEOUT bracket_access_drop:DROP-COLLECTION unknown_method_on_a_collection:UNRECOGNISED-OPERATION unknown_method_through_an_alias:UNRECOGNISED-OPERATION unknown_command:UNRECOGNISED-OPERATION command_insert_without_concern:WRITE-WITHOUT-CONCERN \
-  background_in_create_indexes_command:warn:BACKGROUND-OPTION background_option:warn:BACKGROUND-OPTION block_comment_before_statement:DROP-DATABASE call_inside_a_template:DROP-DATABASE \
-  collmod_quoted_keys:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_explicit_strict_error:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_no_staging:COLLMOD-VALIDATOR-NO-STAGING \
-  comment_marker_inside_a_string:DROP-DATABASE delete_many_unbounded:UPDATE-MANY-UNBOUNDED drop_all_indexes:DROP-ALL-INDEXES drop_collection_command:DROP-COLLECTION \
-  drop_collection_method:DROP-COLLECTION drop_database:DROP-DATABASE drop_index_declared_by_key:DROP-INDEX-DECLARED drop_index_declared_by_name:DROP-INDEX-DECLARED \
-  drop_index_star:DROP-ALL-INDEXES line_comment_contains_a_block_opener:DROP-DATABASE line_comment_ends_at_newline:DROP-DATABASE regex_literal_looks_like_a_comment:DROP-DATABASE rename_collection_command:RENAME-COLLECTION \
-  rename_collection_method:RENAME-COLLECTION role_grant:ROLE-USER-CHANGE role_user_change:ROLE-USER-CHANGE server_admin:SERVER-ADMIN server_js_eval:SERVER-JS server_js_where:SERVER-JS \
-  suppression_leaks_to_next_statement:DROP-COLLECTION suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON suppression_without_reason:DROP-COLLECTION \
-  update_many_unbounded:UPDATE-MANY-UNBOUNDED update_multi_empty_filter:UPDATE-MANY-UNBOUNDED write_concern_weak_w0:WRITE-CONCERN-WEAK write_concern_weak_w1:WRITE-CONCERN-WEAK \
-  write_without_concern:WRITE-WITHOUT-CONCERN; do
+  LM_O=$(python3 -B -I "$LM_M" "${DECL[@]}" "$4" 2>&1); LM_RC=$?; }
+# lm_judge WANT: 0 = the mutant changed the verdict (killed), 1 = it still gives the real verdict (survived), 2 = it crashed (harness failure, not a kill)
+lm_judge() { local want=$1
+  if grep -q "Traceback" <<<"$LM_O" || { [ "$LM_RC" != 0 ] && [ "$LM_RC" != 1 ]; }; then return 2; fi
+  if [ "$want" = clean ]; then [ "$LM_RC" != 0 ] && return 0; return 1; fi
+  { [ "$LM_RC" != 1 ] || ! grep -q "^FAIL $want " <<<"$LM_O"; } && return 0; return 1; }
+LM_CTL=0
+# the CONTROL: the unmutated copy, placed the same way, must give the right verdict on every fixture of the pair list and on every good fixture; else the harness is broken and no mutant row is judged
+lm_control() { total=$((total+1)); [ -z "$CNT" ] || return 0; local d="$T/lintm.ctl" f bad_=0 pr; mkdir -p "$d"; cp "$LINT" "$d/mongo_migration_lint.py"
+  for pr in $PAIRS; do f="$FXD/bad/${pr%%:*}.js"; w=${pr#*:}; case $w in warn:*) continue;; esac
+    o=$(python3 -B -I "$d/mongo_migration_lint.py" "${DECL[@]}" "$f" 2>&1); grep -q "^FAIL $w " <<<"$o" || { bad_=1; echo "control: $f lost $w"; }; done
+  for f in "$FXD"/good/*.js; do o=$(python3 -B -I "$d/mongo_migration_lint.py" "${DECL[@]}" "$f" 2>&1); rc=$?; [ "$rc" = 0 ] || { bad_=1; echo "control: $f is not clean"; }; done
+  if [ "$bad_" = 0 ]; then LM_CTL=1; pass=$((pass+1)); echo "RED  lint mutants: the unmutated copy gives the right verdict on every fixture (control)"; else bad=1; echo "FAIL lint mutants: the mutation harness is broken (control)"; fi; }
+lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; total=$((total+1)); [ -z "$CNT" ] || return 0
+  [ "$LM_CTL" = 1 ] || { bad=1; echo "FAIL lint mutant: $name: the control failed, so no row is judged"; return; }
+  lm_apply "$name" "$old" "$new" "$file" || { bad=1; echo "FAIL lint mutant: $name: the edit did not apply"; return; }
+  lm_judge "$want"; case $? in 0) pass=$((pass+1)); echo "RED  lint mutant: $name";; 2) bad=1; echo "FAIL lint mutant: $name crashed (rc $LM_RC): $(tail -n 1 <<<"$LM_O" | head -c 160)";; *) bad=1; echo "FAIL lint mutant: $name stayed green";; esac; }
+# the self-check row: an edit that applies but changes nothing must be reported as SURVIVED (so the judge can tell a dead mutant from a live one)
+lintm_selfcheck() { total=$((total+1)); [ -z "$CNT" ] || return 0
+  lm_apply selfcheck 'MIN_REASON = 10' 'MIN_REASON = 10' "$FXD/bad/suppression_reason_too_short.js" || { bad=1; echo "FAIL lint mutants: self-check: the no-op edit did not apply"; return; }
+  lm_judge NO-REASON; if [ $? = 1 ]; then pass=$((pass+1)); echo "RED  lint mutants: a no-op edit is reported as survived (self-check)"; else bad=1; echo "FAIL lint mutants: self-check: a no-op edit was not reported as survived"; fi; }
+PAIRS="suppression_cannot_admit_require:FORBIDDEN-IDENTIFIER suppression_cannot_admit_fs:FORBIDDEN-IDENTIFIER suppression_cannot_admit_process:FORBIDDEN-IDENTIFIER suppression_names_an_unsuppressible_rule:BAD-SUPPRESSION collection_run_command_drop:DROP-COLLECTION collection_run_command_compact:SERVER-ADMIN command_name_not_a_literal:DYNAMIC-COMMAND bulk_write_delete_many_empty_filter:UPDATE-MANY-UNBOUNDED bulk_write_update_many_without_filter:UPDATE-MANY-UNBOUNDED bulk_write_operations_not_literal:BULKWRITE-UNRESOLVED bulk_write_unknown_operation:UNRECOGNISED-OPERATION root_replica_set_helper:ROOT-IDENTIFIER root_sharding_helper:ROOT-IDENTIFIER root_connection_constructor:ROOT-IDENTIFIER root_connect_function:ROOT-IDENTIFIER root_quit:ROOT-IDENTIFIER root_bare_value:ROOT-IDENTIFIER user_defined_function_call:UNRECOGNISED-OPERATION call_through_another_function:CALL-APPLY-BIND optional_chaining_on_plain_data:OPTIONAL-CHAIN alias_passed_as_an_argument:HANDLE-AS-VALUE destructured_handle_method:HANDLE-AS-VALUE reflect_apply_on_a_handle_method:FORBIDDEN-IDENTIFIER optional_chain_call:OPTIONAL-CHAIN optional_chain_computed:OPTIONAL-CHAIN parenthesised_handle_computed:COMPUTED-MEMBER require_child_process:FORBIDDEN-IDENTIFIER alias_of_load:FORBIDDEN-IDENTIFIER dynamic_import:FORBIDDEN-IDENTIFIER process_exit:FORBIDDEN-IDENTIFIER handle_passed_as_an_argument:HANDLE-AS-VALUE handle_returned_from_a_function:HANDLE-AS-VALUE handle_member_read_without_a_call:HANDLE-AS-VALUE handle_member_bound:CALL-APPLY-BIND database_name_not_a_literal:HANDLE-AS-VALUE template_substitution:TEMPLATE-SUBSTITUTION tagged_template:TEMPLATE-SUBSTITUTION computed_member_on_a_plain_object:COMPUTED-MEMBER free_function_not_on_the_list:UNRECOGNISED-OPERATION constructor_not_on_the_list:UNRECOGNISED-OPERATION this_at_top_level:FORBIDDEN-IDENTIFIER constructor_chain:FORBIDDEN-IDENTIFIER slash_after_postfix_increment:AMBIGUOUS-SYNTAX slash_after_a_control_paren:AMBIGUOUS-SYNTAX regex_literal_after_an_equals_sign:AMBIGUOUS-SYNTAX  division_after_object_literal_hides_the_line:DROP-DATABASE regex_or_division_after_a_closing_brace:AMBIGUOUS-SYNTAX unicode_escape_spells_an_identifier:IDENT-ESCAPE  computed_member_concatenation:COMPUTED-MEMBER computed_member_variable:COMPUTED-MEMBER load_another_script:SERVER-JS  suppression_covers_two_drops_on_one_line:DROP-COLLECTION suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON command_drop_indexes_star:DROP-ALL-INDEXES command_drop_indexes_declared:DROP-INDEX-DECLARED admin_command_drop_database:DROP-DATABASE convert_to_capped_method:CONVERT-TO-CAPPED convert_to_capped_command:CONVERT-TO-CAPPED aggregate_out:AGG-WRITE-STAGE aggregate_merge:AGG-WRITE-STAGE reindex:REINDEX unique_index_literal:UNIQUE-INDEX-ON-EXISTING delete_many_trivially_true_filter:UPDATE-MANY-UNBOUNDED update_many_ne_null_filter:UPDATE-MANY-UNBOUNDED majority_without_wtimeout:WRITE-CONCERN-NO-TIMEOUT bracket_access_drop:DROP-COLLECTION unknown_method_on_a_collection:UNRECOGNISED-OPERATION unknown_method_through_an_alias:UNRECOGNISED-OPERATION unknown_command:UNRECOGNISED-OPERATION command_insert_without_concern:WRITE-WITHOUT-CONCERN  background_in_create_indexes_command:warn:BACKGROUND-OPTION background_option:warn:BACKGROUND-OPTION block_comment_before_statement:DROP-DATABASE call_inside_a_template:DROP-DATABASE  collmod_quoted_keys:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_explicit_strict_error:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_no_staging:COLLMOD-VALIDATOR-NO-STAGING  comment_marker_inside_a_string:DROP-DATABASE delete_many_unbounded:UPDATE-MANY-UNBOUNDED drop_all_indexes:DROP-ALL-INDEXES drop_collection_command:DROP-COLLECTION  drop_collection_method:DROP-COLLECTION drop_database:DROP-DATABASE drop_index_declared_by_key:DROP-INDEX-DECLARED drop_index_declared_by_name:DROP-INDEX-DECLARED  drop_index_star:DROP-ALL-INDEXES line_comment_contains_a_block_opener:DROP-DATABASE line_comment_ends_at_newline:DROP-DATABASE regex_literal_looks_like_a_comment:AMBIGUOUS-SYNTAX rename_collection_command:RENAME-COLLECTION  rename_collection_method:RENAME-COLLECTION role_grant:ROLE-USER-CHANGE role_user_change:ROLE-USER-CHANGE server_admin:SERVER-ADMIN server_js_eval:SERVER-JS server_js_where:SERVER-JS  suppression_leaks_to_next_statement:DROP-COLLECTION suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON suppression_without_reason:DROP-COLLECTION  update_many_unbounded:UPDATE-MANY-UNBOUNDED update_multi_empty_filter:UPDATE-MANY-UNBOUNDED write_concern_weak_w0:WRITE-CONCERN-WEAK write_concern_weak_w1:WRITE-CONCERN-WEAK  write_without_concern:WRITE-WITHOUT-CONCERN shadow_global_rs_in_function:SHADOWS-GLOBAL shadow_global_sh_var_in_dead_if:SHADOWS-GLOBAL shadow_global_fs_const_in_block:SHADOWS-GLOBAL shadow_global_fs_let_in_block:SHADOWS-GLOBAL shadow_global_fs_arrow_param:SHADOWS-GLOBAL shadow_global_runner_schemas:SHADOWS-GLOBAL shadow_global_top_level_const:SHADOWS-GLOBAL shadow_global_for_of_binding:SHADOWS-GLOBAL nested_declaration_in_function:NESTED-DECLARATION nested_declaration_in_block:NESTED-DECLARATION nested_declaration_class:NESTED-DECLARATION nested_declaration_catch:NESTED-DECLARATION nested_declaration_classic_for:NESTED-DECLARATION nested_declaration_two_declarators:NESTED-DECLARATION declared_name_dead_scope_is_not_visible:ROOT-IDENTIFIER redeclared_name:REDECLARED-NAME redeclared_name_arrow_param_shadows:REDECLARED-NAME use_before_declaration:ROOT-IDENTIFIER arrow_param_used_outside_its_body:ROOT-IDENTIFIER deref_of_an_unresolved_binding:UNRESOLVED-BINDING deref_of_a_function_binding:UNRESOLVED-BINDING reassigned_let_binding:REASSIGNED-BINDING assignment_to_a_global:REASSIGNED-BINDING assignment_into_declared:REASSIGNED-BINDING destructuring_assignment:REASSIGNED-BINDING filter_identifier_delete_many:FILTER-UNRESOLVED filter_json_parse_delete_many:FILTER-UNRESOLVED filter_json_parse_update_many:FILTER-UNRESOLVED filter_declared_member_delete_many:FILTER-UNRESOLVED filter_identifier_in_bulk_write:FILTER-UNRESOLVED filter_empty_delete_one:FILTER-UNRESOLVED filter_only_empty_objects:FILTER-UNRESOLVED filter_or_of_empty_objects:FILTER-UNRESOLVED filter_spread:FILTER-UNRESOLVED filter_call_result:FILTER-UNRESOLVED filter_remove_without_arguments:FILTER-UNRESOLVED filter_find_one_and_delete_identifier:FILTER-UNRESOLVED command_delete_empty_q:FILTER-UNRESOLVED command_delete_q_identifier:FILTER-UNRESOLVED command_delete_deletes_not_literal:FILTER-UNRESOLVED command_update_empty_q_multi:FILTER-UNRESOLVED command_find_and_modify_remove:FILTER-UNRESOLVED command_findandmodify_lowercase:FILTER-UNRESOLVED method_find_and_modify_empty_query:FILTER-UNRESOLVED command_bulk_write_empty_filter:FILTER-UNRESOLVED command_apply_ops:SERVER-ADMIN command_aggregate_pipeline_not_literal:AGG-WRITE-STAGE command_aggregate_command_pipeline_not_literal:AGG-WRITE-STAGE command_unknown_is_not_suppressible:BAD-SUPPRESSION duplicate_key_in_bulk_write_filter:OBJECT-UNRESOLVED duplicate_key_in_a_filter:OBJECT-UNRESOLVED duplicate_key_in_write_concern:OBJECT-UNRESOLVED duplicate_key_quoted_and_bare:OBJECT-UNRESOLVED computed_key_in_an_object:OBJECT-UNRESOLVED spread_in_an_object:OBJECT-UNRESOLVED spread_in_a_command_object:OBJECT-UNRESOLVED getter_in_an_object:OBJECT-UNRESOLVED method_in_an_object:OBJECT-UNRESOLVED proto_key_in_an_object:OBJECT-UNRESOLVED bulk_write_operation_with_two_keys:BULKWRITE-UNRESOLVED bulk_write_operation_body_not_literal:BULKWRITE-UNRESOLVED command_name_hex_escape:NAME-ESCAPE command_name_hex_escape_with_allow:NAME-ESCAPE command_key_unicode_escape:NAME-ESCAPE command_name_non_ascii:NAME-ESCAPE object_key_non_ascii:NAME-ESCAPE collection_name_escape:NAME-ESCAPE database_name_escape:NAME-ESCAPE member_string_escape:NAME-ESCAPE drop_index_name_escape:NAME-ESCAPE bulk_write_operation_name_escape:NAME-ESCAPE identifier_non_ascii:NAME-ESCAPE suppression_cannot_admit_drop_collection:BAD-SUPPRESSION suppression_cannot_admit_unbounded_update:BAD-SUPPRESSION suppression_cannot_admit_unrecognised_operation:BAD-SUPPRESSION suppression_cannot_admit_filter_unresolved:BAD-SUPPRESSION suppression_covers_two_writes_on_one_line:WRITE-WITHOUT-CONCERN suppression_unused_suppressible:UNUSED-SUPPRESSION shadow_global_fs_arrow_param_bare:SHADOWS-GLOBAL command_collection_value_escape:NAME-ESCAPE command_first_entry_is_a_spread:DYNAMIC-COMMAND filter_or_with_an_empty_branch:FILTER-UNRESOLVED"
+for pair in $PAIRS; do
   lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.js"
 done
-for g in commands_and_aliases_done_right 0001_all_good decoys_in_comments_and_strings dynamic_options_are_not_judged reads_and_unrelated_names; do lintc "good $g is clean" clean "$FXD/good/$g.js"; done
+for g in roots_callbacks_and_injected_data indexing_data_is_fine commands_and_aliases_done_right 0001_all_good decoys_in_comments_and_strings dynamic_options_are_not_judged reads_and_unrelated_names; do lintc "good $g is clean" clean "$FXD/good/$g.js"; done
 lintc "the module's own migrations are clean" clean "$MOD/mongo/migrations"
 mkdir -p "$T/emptydir"
 lintc "a directory with no .js file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
 lintc "--allow-empty says so and exits 0" exit:0 --allow-empty "$T/emptydir"
 lintc "a missing path is a usage error" exit:2 "$T/no-such-dir"
+lm_control
+lintm_selfcheck
 lintm "comments are no longer comments" 'if raw.startswith("//", i):' 'if False:' DROP-DATABASE "$FXD/bad/line_comment_contains_a_block_opener.js"
 lintm "template expressions not read as code" 'if raw.startswith("${", j):' 'if False:' DROP-DATABASE "$FXD/bad/call_inside_a_template.js"
-lintm "regex literals not recognised" 'if prev is None or (prev.kind == "punct" and prev.text in PUNCT_BEFORE_REGEX)' 'if False and (prev.kind == "punct" and prev.text in PUNCT_BEFORE_REGEX)' DROP-DATABASE "$FXD/bad/regex_literal_looks_like_a_comment.js"
 lintm "string escapes ignored" 'if raw[j] == "\\" and j + 1 < n:
-                    buf.append(raw[j + 1]); j += 2; continue
+                    buf.append(raw[j + 1]); j += 2; esc_ = True; continue
+                if ord(raw[j]) > 127: esc_ = True
                 buf.append' 'if False:
-                    buf.append(raw[j + 1]); j += 2; continue
+                    buf.append(raw[j + 1]); j += 2; esc_ = True; continue
+                if ord(raw[j]) > 127: esc_ = True
                 buf.append' clean "$FXD/good/decoys_in_comments_and_strings.js"
 lintm "a suppression needs no reason" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_without_reason.js"
 lintm "declared indexes ignored" 'if (nm is not None and nm == d["name"]) or (kd is not None and kd == d["key"]):
@@ -315,8 +327,7 @@ lintm "a warn action no longer stages" 'a != "warn" and l != "moderate"' 'True' 
 lintm "an empty filter is accepted" 'if empty and multi:' 'if False:' UPDATE-MANY-UNBOUNDED "$FXD/bad/update_many_unbounded.js"
 lintm "a write concern of w 1 is accepted" 'in ("0", "1"):' 'in ("0",):' WRITE-CONCERN-WEAK "$FXD/bad/write_concern_weak_w1.js"
 lintm "a write with a concern is flagged anyway" 'if not wc:' 'if True:' clean "$FXD/good/0001_all_good.js"
-lintm "unrelated functions named update/remove flagged" 'if name in WRITE_FNS and i > 0 and toks[i - 1].text == ".":' 'if name in WRITE_FNS:' clean "$FXD/good/reads_and_unrelated_names.js"
-lintm "a suppression covers every statement on its line" 'if a[0] == rule and a[1] == sid' 'if a[0] == rule' DROP-COLLECTION "$FXD/bad/suppression_covers_two_drops_on_one_line.js"
+lintm "a suppression covers every statement on its line" 'if a[0] == rule and a[1] == sid' 'if a[0] == rule' WRITE-WITHOUT-CONCERN "$FXD/bad/suppression_covers_two_writes_on_one_line.js"
 lintm "the dropIndexes command is not read" 'if cmd == "dropIndexes":' 'if False:' DROP-ALL-INDEXES "$FXD/bad/command_drop_indexes_star.js"
 lintm "convertToCapped accepted" 'if name == "convertToCapped":' 'if False:' CONVERT-TO-CAPPED "$FXD/bad/convert_to_capped_method.js"
 lintm "\$out accepted" 'if name in ("$out", "$merge") and' 'if False and' AGG-WRITE-STAGE "$FXD/bad/aggregate_out.js"
@@ -324,12 +335,124 @@ lintm "an unknown method passes" 'if nm not in KNOWN_OPS:' 'if False:' UNRECOGNI
 lintm "aliases of the database handle not followed" 'aliases.add(toks[k + 1].text)' 'pass' UNRECOGNISED-OPERATION "$FXD/bad/unknown_method_through_an_alias.js"
 lintm "bracket access not normalised" 'toks = normalise_brackets(toks)' 'pass' DROP-COLLECTION "$FXD/bad/bracket_access_drop.js"
 lintm "an unknown command passes" 'if cmd is not None and cmd not in known:' 'if False:' UNRECOGNISED-OPERATION "$FXD/bad/unknown_command.js"
-lintm "a trivially true filter is bounded" 'bool(re.fullmatch(' 'bool(re.fullmatch(r"NEVER", ' UPDATE-MANY-UNBOUNDED "$FXD/bad/delete_many_trivially_true_filter.js"
+lintm "a trivially true filter is bounded" 'or bool(re.fullmatch(' 'or False and bool(re.fullmatch(' UPDATE-MANY-UNBOUNDED "$FXD/bad/delete_many_trivially_true_filter.js"
 lintm "majority needs no wtimeout" 'if len(v) == 1 and v[0].text == "majority" and not' 'if False and not' WRITE-CONCERN-NO-TIMEOUT "$FXD/bad/majority_without_wtimeout.js"
-lintm "an unused suppression accepted" 'if not a[4]:' 'if False:' UNUSED-SUPPRESSION "$FXD/bad/suppression_unused.js"
+lintm "an unused suppression accepted" 'if not a[4]:' 'if False:' UNUSED-SUPPRESSION "$FXD/bad/suppression_unused_suppressible.js"
 lintm "a one-word reason accepted" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_reason_too_short.js"
 lintm "reIndex accepted" 'if name == "reIndex":' 'if False:' REINDEX "$FXD/bad/reindex.js"
 lintm "a unique index on existing data accepted" 'if k_ == "unique":' 'if False:' UNIQUE-INDEX-ON-EXISTING "$FXD/bad/unique_index_literal.js"
+lintm "a / after } is not refused" 'if t.kind == "ambig":' 'if False:' AMBIGUOUS-SYNTAX "$FXD/bad/regex_or_division_after_a_closing_brace.js"
+lintm "an escape in an identifier is not noticed" 'if t.kind == "punct" and t.text == "\\":' 'if False:' IDENT-ESCAPE "$FXD/bad/unicode_escape_spells_an_identifier.js"
+lintm "load() is accepted" 'SERVER_JS_FNS = {"eval", "Function", "mapReduce", "load"}' 'SERVER_JS_FNS = {"eval", "Function", "mapReduce"}' SERVER-JS "$FXD/bad/load_another_script.js"
+lintm "a forbidden identifier is accepted" 'if t.text in FORBIDDEN_IDENTS:' 'if False:' FORBIDDEN-IDENTIFIER "$FXD/bad/process_exit.js"
+lintm "a constructor outside the list is accepted" 'if prev is not None and prev.text == "new" and t.text not in NEW_ALLOW' 'if False and t.text not in NEW_ALLOW' UNRECOGNISED-OPERATION "$FXD/bad/constructor_not_on_the_list.js"
+lintm "call/apply/bind accepted" 'if member and t.text in ("call", "apply", "bind"):' 'if False:' CALL-APPLY-BIND "$FXD/bad/call_through_another_function.js"
+lintm "a computed member access is accepted" '            if mem:
+' '            if False:
+' UNRECOGNISED-OPERATION "$FXD/bad/computed_member_on_a_plain_object.js"
+lintm "a template substitution is accepted" 'if t.kind == "tmpl":' 'if False:' TEMPLATE-SUBSTITUTION "$FXD/bad/template_substitution.js"
+lintm "a tagged template is not marked" 'if i > i0 and re.match(r"[\w$)\]]", raw[i - 1]):' 'if False:' TEMPLATE-SUBSTITUTION "$FXD/bad/tagged_template.js"
+lintm "optional chaining is accepted" 'if t.kind == "punct" and t.text == "?" and k + 1 < n' 'if False and k + 1 < n' OPTIONAL-CHAIN "$FXD/bad/optional_chaining_on_plain_data.js"
+lintm "a handle used as a value is accepted" 'if t.kind == "ident" and t.text in roots and k not in decl and not member:' 'if False and t.text in roots and k not in decl and not member:' HANDLE-AS-VALUE "$FXD/bad/handle_passed_as_an_argument.js"
+lintm "a handle member read without a call is accepted" '            if not calls:
+' '            if False:
+' UNRECOGNISED-OPERATION "$FXD/bad/handle_member_read_without_a_call.js"
+lintm "a database name that is not a literal is accepted" 'if nm in HANDLE_MAKERS and not (len(args) == 1 and args[0].kind == "str"):' 'if False:' HANDLE-AS-VALUE "$FXD/bad/database_name_not_a_literal.js"
+lintm "a const alias is not tracked as a handle" 'roots.add(toks[k + 1].text); decl.add(k + 1)' 'pass' HANDLE-AS-VALUE "$FXD/bad/alias_passed_as_an_argument.js"
+lintm "every / is a division" 'if not division:' 'if False:' AMBIGUOUS-SYNTAX "$FXD/bad/regex_literal_after_an_equals_sign.js"
+lintm "a ) that closes an if head is a division" 'prev.text == ")" and not prev.ctrl' 'prev.text == ")"' AMBIGUOUS-SYNTAX "$FXD/bad/slash_after_a_control_paren.js"
+lintm "a command named by a string is not read" 'string_form = len(first_) == 1 and first_[0].kind == "str"' 'string_form = False' DROP-COLLECTION "$FXD/bad/collection_run_command_drop.js"
+lintm "a non-literal command is accepted" 'add("DYNAMIC-COMMAND", i, "a command that is not a literal string or an object literal with a literal first key: the lint cannot tell which command runs")' 'pass' DYNAMIC-COMMAND "$FXD/bad/command_name_not_a_literal.js"
+lintm "bulkWrite operations are not read" 'if name == "bulkWrite" and i > 0 and toks[i - 1].text == ".":' 'if False:' UPDATE-MANY-UNBOUNDED "$FXD/bad/bulk_write_delete_many_empty_filter.js"
+lintm "a bulkWrite without a filter is accepted" 'if not fk or is_empty_filter(value_after(body_, fk[0][2])):' 'if False:' UPDATE-MANY-UNBOUNDED "$FXD/bad/bulk_write_update_many_without_filter.js"
+lintm "a non-literal bulkWrite array is accepted" 'if not (ops and ops[0].text == "[" and ops[-1].text == "]"):' 'if False:' BULKWRITE-UNRESOLVED "$FXD/bad/bulk_write_operations_not_literal.js"
+lintm "an unknown root identifier is accepted" 'if not member and not is_key and k not in bind and k not in decl and t.text not in allowed_roots' 'if False and not is_key and k not in bind and k not in decl and t.text not in allowed_roots' ROOT-IDENTIFIER "$FXD/bad/root_replica_set_helper.js"
+lintm "a suppression of an unsuppressible rule is honoured" 'if rule in UNSUPPRESSIBLE:' 'if False:' BAD-SUPPRESSION "$FXD/bad/suppression_names_an_unsuppressible_rule.js"
+lintm "a user-defined function may be called" 'if t.text not in KEYWORD_HEADS and t.text not in FREE_ALLOW and t.text not in roots and t.text not in FORBIDDEN_IDENTS and not (prev is not None and prev.text == "function"):' 'if False:' UNRECOGNISED-OPERATION "$FXD/bad/user_defined_function_call.js"
+lintm "a declared name is not a root" 'and not sc.visible(t.text, k) and t.text not in roots' 'and True and t.text not in roots' clean "$FXD/good/roots_callbacks_and_injected_data.js"
+lintm "the injected DECLARED is not a root" 'INJECTED_ROOTS = {"DECLARED"}' 'INJECTED_ROOTS = set()' clean "$FXD/good/roots_callbacks_and_injected_data.js"
+# ---- mutants of the scope / binding / filter / object / name rules of the review rounds: each edits the lint where THAT rule's detector lives, and its own finding must vanish on its fixture ----
+lintm "SHADOWS-GLOBAL: a top-level declaration may take a global name" 'if name in RESERVED_NAMES:' 'if False:' SHADOWS-GLOBAL "$FXD/bad/shadow_global_top_level_const.js"
+lintm "SHADOWS-GLOBAL: a nested declaration may take a global name" 'if ix not in sc.bindk and toks[ix].text in RESERVED_NAMES:' 'if False:' SHADOWS-GLOBAL "$FXD/bad/shadow_global_fs_const_in_block.js"
+lintm "SHADOWS-GLOBAL: the enumerated mongosh globals are not consulted" 'RESERVED_NAMES = MONGOSH_GLOBALS | RUNNER_GLOBALS' 'RESERVED_NAMES = RUNNER_GLOBALS' SHADOWS-GLOBAL "$FXD/bad/shadow_global_fs_arrow_param.js"
+lintm "SHADOWS-GLOBAL: the runner names are not consulted" 'RESERVED_NAMES = MONGOSH_GLOBALS | RUNNER_GLOBALS' 'RESERVED_NAMES = MONGOSH_GLOBALS' SHADOWS-GLOBAL "$FXD/bad/shadow_global_runner_schemas.js"
+lintm "SHADOWS-GLOBAL: a bare arrow parameter may take a global name" 'declare(toks[k - 1].text, k - 1, k - 1, end, "data")' 'sc.rng.setdefault(toks[k - 1].text, []).append((k - 1, end)); sc.kind[toks[k - 1].text] = "data"; sc.bindk.add(k - 1)' SHADOWS-GLOBAL "$FXD/bad/shadow_global_fs_arrow_param_bare.js"
+lintm "SHADOWS-GLOBAL: a parenthesised arrow parameter may take a global name" 'declare(nm, ix, m, end, "data")' 'sc.rng.setdefault(nm, []).append((m, end)); sc.kind[nm] = "data"; sc.bindk.add(ix)' SHADOWS-GLOBAL "$FXD/bad/shadow_global_fs_arrow_param.js"
+lintm "SHADOWS-GLOBAL: a for-of binding may take a global name" 'for nm, ix in names: declare(nm, ix, cl + 1, bend, kd)' 'for nm, ix in names: sc.rng.setdefault(nm, []).append((cl + 1, bend)); sc.kind[nm] = kd; sc.bindk.add(ix)' SHADOWS-GLOBAL "$FXD/bad/shadow_global_for_of_binding.js"
+lintm "NESTED-DECLARATION: a declaration inside a block is accepted" 'if nest[k] != 0 and not forhead:' 'if False:' NESTED-DECLARATION "$FXD/bad/nested_declaration_in_block.js"
+lintm "NESTED-DECLARATION: a function, class or catch is accepted" 'if t.kind == "ident" and t.text in ("function", "class", "catch") and not (k > 0 and toks[k - 1].text == "."):' 'if False:' NESTED-DECLARATION "$FXD/bad/nested_declaration_class.js"
+lintm "NESTED-DECLARATION: a classic for head that declares is accepted" 'if j < n and toks[j].kind == "ident" and toks[j].text in ("of", "in"):' 'if True:' NESTED-DECLARATION "$FXD/bad/nested_declaration_classic_for.js"
+lintm "NESTED-DECLARATION: two declarators in one statement are accepted" 'if multi: add(k, "NESTED-DECLARATION"' 'if False: add(k, "NESTED-DECLARATION"' NESTED-DECLARATION "$FXD/bad/nested_declaration_two_declarators.js"
+lintm "REDECLARED-NAME: a name declared twice is accepted" 'if name in sc.first:' 'if False:' REDECLARED-NAME "$FXD/bad/redeclared_name.js"
+lintm "REDECLARED-NAME: an arrow parameter may shadow a declared name" 'if name in sc.first:' 'if name in sc.first and False:' REDECLARED-NAME "$FXD/bad/redeclared_name_arrow_param_shadows.js"
+lintm "a name is usable before its declaration" 'return any(s <= k <= e for s, e in self.rng.get(name, ()))' 'return bool(self.rng.get(name))' ROOT-IDENTIFIER "$FXD/bad/use_before_declaration.js"
+lintm "an arrow parameter is usable outside its arrow" 'return any(s <= k <= e for s, e in self.rng.get(name, ()))' 'return bool(self.rng.get(name))' ROOT-IDENTIFIER "$FXD/bad/arrow_param_used_outside_its_body.js"
+lintm "UNRESOLVED-BINDING: a binding of unknown content may be dereferenced" 'sc.kind.get(t.text) == "bad" and sc.visible(t.text, k) and k + 1 < n' 'False and sc.visible(t.text, k) and k + 1 < n' UNRESOLVED-BINDING "$FXD/bad/deref_of_an_unresolved_binding.js"
+lintm "UNRESOLVED-BINDING: every initialiser is classified as data" 'elif is_data(init, j + 1): kd = "data"' 'elif True: kd = "data"' UNRESOLVED-BINDING "$FXD/bad/deref_of_an_unresolved_binding.js"
+lintm "UNRESOLVED-BINDING: a chain from the handle is data whatever it calls" 'if not els or any(e[1] is not None and e[0] not in READ_METHODS for e in els): return False' 'pass' UNRESOLVED-BINDING "$FXD/bad/deref_of_an_unresolved_binding.js"
+lintm "UNRESOLVED-BINDING: a function is classified as data" 'if t.text == "=" and nxt is not None and nxt.text == ">" and nest[base + idx] == nest[base]: return False' 'pass' UNRESOLVED-BINDING "$FXD/bad/deref_of_a_function_binding.js"
+lintm "REASSIGNED-BINDING: a declared name may be assigned again" 'if not member and nm in sc.first:' 'if False:' REASSIGNED-BINDING "$FXD/bad/reassigned_let_binding.js"
+lintm "REASSIGNED-BINDING: a global may be assigned into" 'elif nm in sc.first and sc.kind.get(nm) == "data": continue' 'elif True: continue' REASSIGNED-BINDING "$FXD/bad/assignment_to_a_global.js"
+lintm "REASSIGNED-BINDING: DECLARED may be assigned into" 'elif nm in sc.first and sc.kind.get(nm) == "data": continue' 'elif True: continue' REASSIGNED-BINDING "$FXD/bad/assignment_into_declared.js"
+lintm "REASSIGNED-BINDING: a destructuring assignment is accepted" 'if m <= 0 or toks[m - 1].kind not in ("ident",)' 'if False and toks[m - 1].kind not in ("ident",)' REASSIGNED-BINDING "$FXD/bad/destructuring_assignment.js"
+lintm "REASSIGNED-BINDING: a declaration is read as an assignment" 'if root in sc.bindk: continue' 'pass' clean "$FXD/good/roots_callbacks_and_injected_data.js"
+lintm "FILTER-UNRESOLVED: write methods are not given a filter check" 'if name in FILTER_METHODS and i > 0 and toks[i - 1].text == ".":' 'if False:' FILTER-UNRESOLVED "$FXD/bad/filter_identifier_delete_many.js"
+lintm "FILTER-UNRESOLVED: an identifier is a filter" 'return "the filter is not an object literal (an identifier, a call or a member expression is not read: write the filter inline)"' 'return None' FILTER-UNRESOLVED "$FXD/bad/filter_identifier_delete_many.js"
+lintm "FILTER-UNRESOLVED: a call result is a filter" 'return "the filter is not an object literal (an identifier, a call or a member expression is not read: write the filter inline)"' 'return None' FILTER-UNRESOLVED "$FXD/bad/filter_json_parse_delete_many.js"
+lintm "FILTER-UNRESOLVED: a member of DECLARED is a filter" 'return "the filter is not an object literal (an identifier, a call or a member expression is not read: write the filter inline)"' 'return None' FILTER-UNRESOLVED "$FXD/bad/filter_declared_member_delete_many.js"
+lintm "FILTER-UNRESOLVED: deleteOne({}) is accepted" 'return "no key bounds the filter (every value is the empty object): it matches every document"' 'return None' FILTER-UNRESOLVED "$FXD/bad/filter_empty_delete_one.js"
+lintm "FILTER-UNRESOLVED: an unresolvable filter object is accepted" 'if probs: return "the filter object cannot be resolved: " + probs[0][1]' 'if probs: return None' FILTER-UNRESOLVED "$FXD/bad/filter_spread.js"
+lintm "FILTER-UNRESOLVED: a filter of empty objects is accepted" 'if len(v) == 2 and v[0].text == "{" and v[1].text == "}": continue' 'if False: continue' FILTER-UNRESOLVED "$FXD/bad/filter_only_empty_objects.js"
+lintm "FILTER-UNRESOLVED: an \$or of empty objects is accepted" 'if key in ("$and", "$or", "$nor") and v and' 'if False and v and' FILTER-UNRESOLVED "$FXD/bad/filter_or_of_empty_objects.js"
+lintm "FILTER-UNRESOLVED: remove() with no argument is accepted" 'why_ = filter_verdict(parts[0] if parts else [])' 'why_ = filter_verdict(parts[0]) if parts else None' FILTER-UNRESOLVED "$FXD/bad/filter_remove_without_arguments.js"
+lintm "FILTER-UNRESOLVED: findOneAndDelete is not a write method" 'FILTER_METHODS = {"updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany", "findOneAndUpdate", "findOneAndReplace", "findOneAndDelete",' 'FILTER_METHODS = {"updateOne", "updateMany", "replaceOne", "deleteOne", "deleteMany", "findOneAndUpdate", "findOneAndReplace",' FILTER-UNRESOLVED "$FXD/bad/filter_find_one_and_delete_identifier.js"
+lintm "FILTER-UNRESOLVED: a bulkWrite filter is not judged" 'why_ = filter_verdict(value_after(body_, fk[0][2]))' 'why_ = None' FILTER-UNRESOLVED "$FXD/bad/filter_identifier_in_bulk_write.js"
+lintm "FILTER-UNRESOLVED: the command forms are not judged" 'for fr, fm in command_findings(cmd, first_): add(fr, i, fm)' 'pass' FILTER-UNRESOLVED "$FXD/bad/command_delete_empty_q.js"
+lintm "FILTER-UNRESOLVED: the q of a delete command is not judged" 'why = filter_verdict(m["q"]) if "q" in m else "an element without a `q`"' 'why = None' FILTER-UNRESOLVED "$FXD/bad/command_delete_empty_q.js"
+lintm "FILTER-UNRESOLVED: the q of an update command is not judged" 'why = filter_verdict(m["q"]) if "q" in m else "an element without a `q`"' 'why = None' FILTER-UNRESOLVED "$FXD/bad/command_update_empty_q_multi.js"
+lintm "FILTER-UNRESOLVED: a q that is an identifier is accepted" 'why = filter_verdict(m["q"]) if "q" in m else "an element without a `q`"' 'why = None' FILTER-UNRESOLVED "$FXD/bad/command_delete_q_identifier.js"
+lintm "FILTER-UNRESOLVED: a deletes array that is not a literal is accepted" 'els = literal_array(cmd + "s")' 'els = []' FILTER-UNRESOLVED "$FXD/bad/command_delete_deletes_not_literal.js"
+lintm "FILTER-UNRESOLVED: findAndModify remove with no query is accepted" 'why = filter_verdict(d["query"]) if "query" in d else "no `query`: the command takes an arbitrary document"' 'why = None' FILTER-UNRESOLVED "$FXD/bad/command_find_and_modify_remove.js"
+lintm "FILTER-UNRESOLVED: the lowercase findandmodify is not judged" 'elif cmd in ("findAndModify", "findandmodify"):' 'elif cmd in ("findAndModify",):' FILTER-UNRESOLVED "$FXD/bad/command_findandmodify_lowercase.js"
+lintm "FILTER-UNRESOLVED: the findAndModify method is not judged" 'if name == "findAndModify" and i > 0 and toks[i - 1].text == ".":' 'if False:' FILTER-UNRESOLVED "$FXD/bad/method_find_and_modify_empty_query.js"
+lintm "FILTER-UNRESOLVED: the bulkWrite command is not judged" 'elif cmd == "bulkWrite":' 'elif False:' FILTER-UNRESOLVED "$FXD/bad/command_bulk_write_empty_filter.js"
+lintm "AGG-WRITE-STAGE: a pipeline that is not a literal is accepted" 'if name == "aggregate" and i > 0 and toks[i - 1].text == "." and parts:' 'if False:' AGG-WRITE-STAGE "$FXD/bad/command_aggregate_pipeline_not_literal.js"
+lintm "AGG-WRITE-STAGE: the pipeline of the aggregate command is not checked" 'if cmd == "aggregate":' 'if False:' AGG-WRITE-STAGE "$FXD/bad/command_aggregate_command_pipeline_not_literal.js"
+lintm "SERVER-ADMIN: applyOps is not an admin command" 'ADMIN_CMDS = {"applyOps", "setParameter",' 'ADMIN_CMDS = {"setParameter",' SERVER-ADMIN "$FXD/bad/command_apply_ops.js"
+lintm "BAD-SUPPRESSION: UNRECOGNISED-OPERATION can be suppressed" 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE' 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE - {"UNRECOGNISED-OPERATION"}' BAD-SUPPRESSION "$FXD/bad/suppression_cannot_admit_unrecognised_operation.js"
+lintm "BAD-SUPPRESSION: an unknown command can be suppressed" 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE' 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE - {"UNRECOGNISED-OPERATION"}' BAD-SUPPRESSION "$FXD/bad/command_unknown_is_not_suppressible.js"
+lintm "BAD-SUPPRESSION: DROP-COLLECTION can be suppressed" 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE' 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE - {"DROP-COLLECTION"}' BAD-SUPPRESSION "$FXD/bad/suppression_cannot_admit_drop_collection.js"
+lintm "BAD-SUPPRESSION: UPDATE-MANY-UNBOUNDED can be suppressed" 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE' 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE - {"UPDATE-MANY-UNBOUNDED"}' BAD-SUPPRESSION "$FXD/bad/suppression_cannot_admit_unbounded_update.js"
+lintm "BAD-SUPPRESSION: FILTER-UNRESOLVED can be suppressed" 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE' 'UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE - {"FILTER-UNRESOLVED"}' BAD-SUPPRESSION "$FXD/bad/suppression_cannot_admit_filter_unresolved.js"
+lintm "a dead suppression of an unsuppressible rule is not reported as unused" 'if not any(f[0] == rule and f[2] == sid_ for f in found):' 'if False:' UNUSED-SUPPRESSION "$FXD/bad/suppression_unused.js"
+lintm "OBJECT-UNRESOLVED: the objects of the script are not read" 'if not is_object_start(toks, k): continue' 'if True: continue' OBJECT-UNRESOLVED "$FXD/bad/duplicate_key_in_bulk_write_filter.js"
+lintm "OBJECT-UNRESOLVED: a duplicate key is accepted" 'if key in seen: problems.append(' 'if False: problems.append(' OBJECT-UNRESOLVED "$FXD/bad/duplicate_key_in_bulk_write_filter.js"
+lintm "OBJECT-UNRESOLVED: a key written twice, bare and quoted, is accepted" 'if key in seen: problems.append(' 'if False: problems.append(' OBJECT-UNRESOLVED "$FXD/bad/duplicate_key_quoted_and_bare.js"
+lintm "OBJECT-UNRESOLVED: a duplicate key in the write concern is accepted" 'if key in seen: problems.append(' 'if False: problems.append(' OBJECT-UNRESOLVED "$FXD/bad/duplicate_key_in_write_concern.js"
+lintm "OBJECT-UNRESOLVED: a computed key is accepted" 'for ix, msg in probs: add(ix, "OBJECT-UNRESOLVED", msg)' 'pass' OBJECT-UNRESOLVED "$FXD/bad/computed_key_in_an_object.js"
+lintm "OBJECT-UNRESOLVED: a spread is accepted" 'for ix, msg in probs: add(ix, "OBJECT-UNRESOLVED", msg)' 'pass' OBJECT-UNRESOLVED "$FXD/bad/spread_in_an_object.js"
+lintm "OBJECT-UNRESOLVED: a spread in a command object is accepted" 'for ix, msg in probs: add(ix, "OBJECT-UNRESOLVED", msg)' 'pass' OBJECT-UNRESOLVED "$FXD/bad/spread_in_a_command_object.js"
+lintm "OBJECT-UNRESOLVED: a getter is accepted" 'elif e - s == 1 and t0.kind == "ident":' 'elif True:' OBJECT-UNRESOLVED "$FXD/bad/getter_in_an_object.js"
+lintm "OBJECT-UNRESOLVED: a method is accepted" 'elif e - s == 1 and t0.kind == "ident":' 'elif True:' OBJECT-UNRESOLVED "$FXD/bad/method_in_an_object.js"
+lintm "OBJECT-UNRESOLVED: a __proto__ key is accepted" 'if key == "__proto__":' 'if False:' OBJECT-UNRESOLVED "$FXD/bad/proto_key_in_an_object.js"
+lintm "BULKWRITE-UNRESOLVED: an operation with two keys is accepted" 'if len(ek) != 1 or match_paren(el, 0) != len(el) - 1:' 'if False:' BULKWRITE-UNRESOLVED "$FXD/bad/bulk_write_operation_with_two_keys.js"
+lintm "BULKWRITE-UNRESOLVED: an operation body that is not a literal is accepted" 'if not body_ or body_[0].text != "{" or match_paren(body_, 0) != len(body_) - 1:' 'if False:' BULKWRITE-UNRESOLVED "$FXD/bad/bulk_write_operation_body_not_literal.js"
+lintm "NAME-ESCAPE: a string with an escape is not marked" 'toks.append(Tok("str", "".join(buf), line, esc=esc_))' 'toks.append(Tok("str", "".join(buf), line, esc=False))' NAME-ESCAPE "$FXD/bad/command_name_hex_escape.js"
+lintm "NAME-ESCAPE: a non-ASCII string is not marked" 'if ord(raw[j]) > 127: esc_ = True' 'pass' NAME-ESCAPE "$FXD/bad/command_name_non_ascii.js"
+lintm "NAME-ESCAPE: names given to a name-taking call are not checked" 'if name in NAME_CALLS:' 'if False:' NAME-ESCAPE "$FXD/bad/command_name_hex_escape.js"
+lintm "NAME-ESCAPE: an escaped command name passes with an allow comment" 'if name in NAME_CALLS:' 'if False:' NAME-ESCAPE "$FXD/bad/command_name_hex_escape_with_allow.js"
+lintm "NAME-ESCAPE: a collection name with an escape is accepted" 'if name in NAME_CALLS:' 'if False:' NAME-ESCAPE "$FXD/bad/collection_name_escape.js"
+lintm "NAME-ESCAPE: a database name with an escape is accepted" 'if name in NAME_CALLS:' 'if False:' NAME-ESCAPE "$FXD/bad/database_name_escape.js"
+lintm "NAME-ESCAPE: an index name with an escape is accepted" 'if name in NAME_CALLS:' 'if False:' NAME-ESCAPE "$FXD/bad/drop_index_name_escape.js"
+lintm "NAME-ESCAPE: an object key with an escape is accepted" 'if toks[ks].kind == "str" and toks[ks].esc:' 'if False:' NAME-ESCAPE "$FXD/bad/command_key_unicode_escape.js"
+lintm "NAME-ESCAPE: a non-ASCII object key is accepted" 'if toks[ks].kind == "str" and toks[ks].esc:' 'if False:' NAME-ESCAPE "$FXD/bad/object_key_non_ascii.js"
+lintm "NAME-ESCAPE: a bulkWrite operation name with an escape is accepted" 'if toks[ks].kind == "str" and toks[ks].esc:' 'if False:' NAME-ESCAPE "$FXD/bad/bulk_write_operation_name_escape.js"
+lintm "NAME-ESCAPE: the value of the first command key is not checked" 'if len(cv) == 1 and cv[0].kind == "str" and cv[0].esc:' 'if False:' NAME-ESCAPE "$FXD/bad/command_collection_value_escape.js"
+lintm "NAME-ESCAPE: a member string with an escape is not checked" 'and toks[k + 1].esc and toks[k + 2].text == "]" and k > 0' 'and False and toks[k + 2].text == "]" and k > 0' NAME-ESCAPE "$FXD/bad/member_string_escape.js"
+lintm "NAME-ESCAPE: an escaped member string is normalised away" 'and not toks[k + 1].esc' 'and True' NAME-ESCAPE "$FXD/bad/member_string_escape.js"
+lintm "NAME-ESCAPE: a non-ASCII identifier is accepted" 'if not t.text.isascii():' 'if False:' NAME-ESCAPE "$FXD/bad/identifier_non_ascii.js"
+lintm "a command whose first entry is a spread is accepted" 'if cprobs or not cents:' 'if False:' DYNAMIC-COMMAND "$FXD/bad/command_first_entry_is_a_spread.js"
+lintm "FILTER-UNRESOLVED: an \$or with one empty branch bounds the filter" 'if (key == "$or" and any(empties)) or all(empties): continue' 'if all(empties): continue' FILTER-UNRESOLVED "$FXD/bad/filter_or_with_an_empty_branch.js"
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]

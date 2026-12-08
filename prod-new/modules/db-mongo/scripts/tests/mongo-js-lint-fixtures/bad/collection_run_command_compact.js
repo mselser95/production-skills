@@ -1,0 +1,1 @@
+db.items.runCommand("compact");

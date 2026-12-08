@@ -7,5 +7,5 @@ appdb.runCommand({ collMod: "things", validator: { qty: { $gte: 0 } }, validatio
 appdb.things.updateMany({ qty: { $lt: 0 } }, { $set: { qty: 0 } }, { writeConcern: { w: "majority", wtimeout: 5000 } });
 appdb.things.insertOne({ a: 1 }, { writeConcern: { w: "majority", j: true, wtimeout: 5000 } });
 appdb.things.dropIndex("old_unused_idx");
-// ddl-lint: allow DROP-COLLECTION the staging collection is rebuilt by every release
-appdb.staging.drop();
+// ddl-lint: allow WRITE-WITHOUT-CONCERN the scratch collection is written by this migration only
+appdb.scratch.insertOne({ a: 1 });
