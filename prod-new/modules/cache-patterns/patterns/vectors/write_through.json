@@ -50,5 +50,29 @@
    {"op": "tick", "ms": 1000},
    {"op": "get", "key": "u:1", "as": "healed"}
   ],
-  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}, "metrics": {"older_refused": 0}}}
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}, "metrics": {"older_refused": 0}}},
+ {"id": "write_through.two-writers-whose-puts-arrive-out-of-order-keep-the-newer", "title": "two writers commit versions 2 and 3, and the older put arrives last: the guarded put refuses it, so the cache keeps the newer version", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "w1", "do": "write", "key": "u:1", "value": "v2"}, {"name": "w2", "do": "write", "key": "u:1", "value": "v3"}], "order": ["w1", "w2", "w2", "w1"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v3", "source": "hit"}}, "metrics": {"older_refused": 1}}},
+ {"id": "write_through.a-tombstone-is-a-miss-and-the-reader-refills-over-it", "title": "after a failed put leaves a tombstone, a reader treats it as a miss, loads the origin and refills at the version it read; the next read is a hit on that value", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2"},
+   {"op": "get", "key": "u:1", "as": "miss"},
+   {"op": "get", "key": "u:1", "as": "hit"}
+  ],
+  "expect": {"results": {"miss": {"value": "v2", "source": "origin"}, "hit": {"value": "v2", "source": "hit"}}, "calls": {"origin_load": 1}, "store": {"u:1": {"value": {"v": 2, "val": "v2"}}}}},
+ {"id": "write_through.a-failed-repair-leaves-the-old-value-until-the-ttl", "title": "if the put AND the tombstone both fail the write still succeeds, and the old value is served until the TTL: the TTL is the only bound left", "subject": "write_through", "config": {"ttl_ms": 1000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 2},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "u:1", "as": "healed"}
+  ],
+  "expect": {"results": {"w": {"source": "committed", "error": null}, "stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}, "metrics": {"store_error": 1, "tombstone_failed": 1}}}
 ]}

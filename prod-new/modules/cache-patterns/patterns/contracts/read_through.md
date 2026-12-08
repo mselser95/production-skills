@@ -6,11 +6,11 @@ Reference subject: `read_through`. Vectors: `patterns/vectors/read_through.json`
 
 ## Contract
 
-1. The loader runs only on a miss, and its result is stored under the TTL.
-2. A loader error propagates to the caller and is NEVER stored. The next call tries the loader again.
-3. A row that does not exist is returned as not found and is not stored by this pattern; remembering absence is the negative-caching contract, with its own TTL and marker.
-4. Fail open: a store that fails on read or on write still yields the loader's value.
-5. The fill is UNGUARDED: a plain set after the load. A write path that deletes the key (commit, then delete, as in the aside contract) can race a reader's fill, and the reader's older value then stays for at most the TTL (vector `read_through.unguarded-fill-race-bound-is-the-ttl`). Where that bound is too loose, use the cache-aside contract with its lease: this pattern does not offer the guard.
+1. [rt.a] The loader runs only on a miss, and its result is stored under the TTL.
+2. [rt.b] A loader error propagates to the caller and is NEVER stored. The next call tries the loader again.
+3. [rt.c] A row that does not exist is returned as not found and is not stored by this pattern; remembering absence is the negative-caching contract, with its own TTL and marker.
+4. [rt.d] Fail open: a store that fails on read or on write still yields the loader's value.
+5. [rt.e] The fill is UNGUARDED: a plain set after the load. A write path that deletes the key (commit, then delete, as in the aside contract) can race a reader's fill, and the reader's older value then stays for at most the TTL (vector `read_through.unguarded-fill-race-bound-is-the-ttl`). Where that bound is too loose, use the cache-aside contract with its lease: this pattern does not offer the guard.
 
 ## Failure modes
 
