@@ -82,7 +82,7 @@ PJ=$A/package.json
 # ---- the control: the unmodified fixture is green
 if want "control: the live module is green"; then
   out="$(chk "$FIX")"; rc=$?
-  if [ "$rc" = 0 ] && grep -q '^web-vue-check: 22 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 0 ] && grep -q '^web-vue-check: 23 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
 fi
 # ---- closed-world
 redfile closed-world "a stray file" "echo x > $V/stray.txt"
@@ -168,6 +168,17 @@ red lint-config "the object v-bind is no longer refused in app code" $A/eslint.c
 red lint-config "<component> is no longer refused" $A/eslint.config.js "VElement[name='component']" "VElement[name='componentx']"
 red ds-consumption "Button lets the caller's aria win while loading" $A/src/ui/Button.vue 'defineOptions({ inheritAttrs: false });' ''
 red guard "a rule the guard must keep is dropped (v-bind-object)" $A/test/support/rules.ts "  'v-bind-object': (f) =>" "  'v-bind-object-x': (f) =>"
+# ---- navigation sinks
+red navigation-sink "the validator stops refusing protocol-relative forms" $A/src/safeTarget.ts "form.startsWith('//')" "form.startsWith('///')"
+red navigation-sink "the validator stops checking decoded control characters" $A/src/safeTarget.ts ': FORBIDDEN_DECODED).test(form)' ': FORBIDDEN).test(form)'
+red navigation-sink "the validator accepts any https origin" $A/src/safeTarget.ts 'allowed.includes(url.origin)' 'true'
+red navigation-sink "the validator drops the scheme allow-list on decoded forms" $A/src/safeTarget.ts "name !== 'https' && name !== 'mailto'" "name !== 'javascript' && name !== 'mailto'"
+red navigation-sink "the validator tests are thinned (no encoded prefix case)" $A/test/safeTarget.test.ts '%2Fevil' '%2Fgood'
+red navigation-sink "ESLint stops refusing unchecked sinks" $A/eslint.config.js "...NAV_SINKS]" "]"
+red navigation-sink "the guard rule is dropped" $A/test/support/rules.ts "  'navigation-sink': (f) => {" "  'navigation-sink-x': (f) => {"
+red navigation-sink "url-binding stops allowing safeTarget (the allowance is part of the contract)" $A/test/support/rules.ts '(appPath|safeTarget)\(/.test(value)' '(appPath)\(/.test(value)'
+redfile navigation-sink "the validator tests are deleted" "rm $A/test/safeTarget.test.ts"
+red guard "a navigation-sink fixture is dropped" $A/test/guard.test.ts "  'navigation-sink': { bad:" "  'navigation-sink-x': { bad:"
 # ---- tests discipline
 red provenance "a test without the header" $A/test/Button.test.ts '// provenance: candidate;' '// note: candidate;'
 red no-skip "a skipped test" $A/test/Button.test.ts "it('type is passed through (submit)'" "it.skip('type is passed through (submit)'"

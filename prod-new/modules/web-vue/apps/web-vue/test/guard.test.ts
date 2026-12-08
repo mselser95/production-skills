@@ -46,6 +46,7 @@ const FIXTURES: Record<string, { bad: Files; good: Files }> = {
   'raw-css': { bad: { 'src/app.css': 'p { color: #fff; }' }, good: { 'src/app.css': 'p { color: var(--ds-color-text-primary); margin: 0; }' } },
   'blank-target': { bad: { 'src/A.vue': '<template><a href="/x" target="_blank">x</a></template>' }, good: { 'src/A.vue': '<template><a href="/x" target="_blank" rel="noopener noreferrer">x</a></template>' } },
   'url-binding': { bad: { 'src/A.vue': '<template><a :href="user.url">x</a></template>' }, good: { 'src/A.vue': '<template><a :href="appPath(\'/accounts/{id}\', { id })">x</a></template>' } },
+  'navigation-sink': { bad: { 'src/a.ts': 'window.location = userInput;' }, good: { 'src/a.ts': 'window.location = safeTarget(userInput) ?? "/";' } },
   'v-bind-object': { bad: { 'src/screens/A.vue': '<template><a v-bind="attrs">x</a></template>' }, good: { 'src/ui/B.vue': '<template><a v-bind="attrs">x</a></template>' } },
   'dynamic-component': { bad: { 'src/A.vue': '<template><component :is="tag" /></template>' }, good: { 'src/A.vue': '<template><DataView /></template>' } },
   'dataview-slots': {
@@ -71,6 +72,31 @@ describe('the real tree', () => {
 
 /** More bypasses of the same rules, each of which must be refused (found by reading the rules; every one was run). */
 const MORE_BAD: Record<string, Files[]> = {
+  'navigation-sink': [
+    { 'src/a.ts': 'location.href = next;' },
+    { 'src/a.ts': 'window.location.href = next;' },
+    { 'src/a.ts': 'document.location = next;' },
+    { 'src/a.ts': 'top.location.hash = next;' },
+    { 'src/a.ts': 'window.location.assign(next);' },
+    { 'src/a.ts': 'location.replace(next + "/x");' },
+    { 'src/a.ts': 'window.open(next, "_blank");' },
+    { 'src/a.ts': 'globalThis.open(next);' },
+    { 'src/a.ts': 'history.pushState({}, "", next);' },
+    { 'src/a.ts': 'router.push(next);' },
+    { 'src/a.ts': 'router.replace({ path: next });' },
+    { 'src/a.ts': 'router.push({ name: "x", query: q });' },
+    { 'src/a.ts': 'el.href = next;' },
+    { 'src/a.ts': 'form.action = next;' },
+    { 'src/a.ts': "el.setAttribute('href', next);" },
+    { 'src/A.vue': '<template><a href="javascript:alert(1)">x</a></template>' },
+    { 'src/A.vue': '<template><a href=" JaVa\tScRiPt:alert(1)">x</a></template>' },
+    { 'src/A.vue': '<template><a href="//evil.test">x</a></template>' },
+    { 'src/A.vue': '<template><form action="data:text/html,x">x</form></template>' },
+    { 'src/A.vue': '<template><img src="vbscript:x" /></template>' },
+    { 'src/A.vue': '<template><a :href="next">x</a></template>' },
+    { 'src/A.vue': "<template><a :formaction='next'>x</a></template>" },
+    { 'src/A.vue': '<template><form :action="next">x</form></template>' },
+  ],
   'url-binding': [
     { 'src/A.vue': "<template><a :href='user.url'>x</a></template>" },
     { 'src/A.vue': '<template><a :href>x</a></template>' },
@@ -99,6 +125,23 @@ describe('more bypasses are refused', () => {
       });
     });
   }
+  it('a checked target passes every sink; a literal in-app link and an external https literal are fine', () => {
+    const good: Files = {
+      'src/a.ts': [
+        'window.location = safeTarget(x) ?? "/";',
+        'location.href = safeTarget(x, { origins });',
+        'window.location.assign(safeTarget(x) ?? "/");',
+        'window.open(safeTarget(x) ?? "/", "_blank", "noopener");',
+        'history.pushState({}, "", appPath("/a/{id}", { id }));',
+        "el.setAttribute('href', safeTarget(x) ?? '/');",
+        'const text = value.replace("a", "b"); const opened = isOpen(x); reopen(x);',
+        'if (a === location.href) go();',
+      ].join('\n'),
+      'src/A.vue': '<template><a href="/accounts" :href="safeTarget(x)">x</a><a href="https://docs.example.test/">d</a><a href="mailto:a@b.test">m</a></template>',
+    };
+    expect(RULES['navigation-sink']?.(good)).toEqual([]);
+    expect(RULES['url-binding']?.(good)).toEqual([]);
+  });
   it('an honest appPath binding, a literal href and an event handler pass the url and style rules', () => {
     const good: Files = { 'src/A.vue': `<template><a :href="appPath('/a/{id}', { id })" href="/x" @click="go">x</a></template>` };
     expect(RULES['url-binding']?.(good)).toEqual([]);

@@ -52,7 +52,7 @@ def all_files():
 
 # ---- rules ------------------------------------------------------------------------------------------------------------------------
 RULE_NAMES = ("closed-world", "module-json", "manifest", "deny-list", "pins", "image-pin", "copy-sync", "ds-consumption", "no-v-html", "no-dynamic-code",
-              "lint-config", "csp", "bundle-exposure", "budget", "provenance", "no-skip", "guard", "docs", "default-react", "cards", "no-schedule", "tsconfig")
+              "lint-config", "csp", "bundle-exposure", "navigation-sink", "budget", "provenance", "no-skip", "guard", "docs", "default-react", "cards", "no-schedule", "tsconfig")
 
 
 def closed_world():
@@ -273,6 +273,23 @@ def security():
                     fail("bundle-exposure", "%s reads the build environment other than by the one name in main.ts" % rel)
 
 
+def navigation_sink():
+    """The navigation-sink policy: ONE validator (src/safeTarget.ts) with its unit tests, ESLint selectors and a guard rule that refuse any other value at a sink."""
+    st = m(APP + "/src/safeTarget.ts") or ""
+    for need in ("export function safeTarget(", "form.startsWith('//')", "form.includes('\\\\')", "FORBIDDEN_DECODED).test(form)", "name !== 'https' && name !== 'mailto'", "url.username !== ''", "allowed.includes(url.origin)", "MAX_DECODES"):
+        if need not in st:
+            fail("navigation-sink", "src/safeTarget.ts lost `%s`: the validator must refuse protocol-relative and backslash forms, control characters, decoded forms, credentials and unlisted origins" % need)
+    t = m(APP + "/test/safeTarget.test.ts") or ""
+    if t.count("\n  it(") < 10 or "//evil.test" not in t or "%2Fevil" not in t or "JaVaScRiPt" not in t:
+        fail("navigation-sink", "test/safeTarget.test.ts must cover //evil, an encoded prefix, a mixed-case scheme and the other refused shapes")
+    es = m(APP + "/eslint.config.js") or ""
+    if "...NAV_SINKS]" not in es or "'no-restricted-syntax'" not in es or es.count("NOT_CHECKED(") < 6 or "safeTarget|appPath" not in es:
+        fail("navigation-sink", "eslint.config.js must refuse a navigation sink fed anything but safeTarget(...) or appPath(...) (NAV_SINKS)")
+    rules = m(APP + "/test/support/rules.ts") or ""
+    if "'navigation-sink': (f) =>" not in rules or "(appPath|safeTarget)\\(" not in rules:
+        fail("navigation-sink", "test/support/rules.ts lost the navigation-sink rule or the safeTarget allowance of url-binding")
+
+
 def budget():
     try:
         b = json.loads(m(APP + "/scripts/budget.json") or "")
@@ -310,12 +327,14 @@ def tests_discipline():
     guard = m(APP + "/test/guard.test.ts") or ""
     rules = re.findall(r"^  (?:'([a-z-]+)'|([a-z]+)): \(f\) =>", m(APP + "/test/support/rules.ts") or "", re.M)
     names = sorted(a or b for a, b in rules)
-    if len(names) < 23:
-        fail("guard", "test/support/rules.ts lists %d rules, the guard has at least 23" % len(names))
+    if len(names) < 24:
+        fail("guard", "test/support/rules.ts lists %d rules, the guard has at least 24" % len(names))
     for n in names:
         if ("'%s':" % n not in guard) and (("  %s: {" % n) not in guard):
             fail("guard", "rule %s has no bad/good fixture in test/guard.test.ts" % n)
-    for must in ("dangerous-html", "dynamic-code", "inline-style", "raw-css", "url-binding", "import-specifier", "no-skip", "fetch-reference", "import-meta", "v-bind-object", "dynamic-component"):
+    if "'navigation-sink': { bad:" not in guard:
+        fail("guard", "rule navigation-sink has no bad/good fixture in FIXTURES of test/guard.test.ts")
+    for must in ("dangerous-html", "dynamic-code", "inline-style", "raw-css", "url-binding", "import-specifier", "no-skip", "fetch-reference", "import-meta", "v-bind-object", "dynamic-component", "navigation-sink"):
         if must not in names:
             fail("guard", "the guard lost the rule %s" % must)
 
@@ -378,6 +397,7 @@ def main():
     copies()
     ds_consumption(d if isinstance(d, dict) else {})
     security()
+    navigation_sink()
     budget()
     tests_discipline()
     docs()

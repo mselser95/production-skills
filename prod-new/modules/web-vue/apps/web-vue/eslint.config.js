@@ -13,10 +13,25 @@ const NO_DYNAMIC = [
 ];
 const NO_OBJECT_BIND = { selector: "VAttribute[directive=true][key.name.name='bind'][key.argument=null]", message: 'v-bind="object" is refused outside src/ui: write each attribute' };
 
+// Navigation sinks: where the browser leaves or replaces the page (location, window.open, history, a router push, a bound href/src/action).
+// Every sink takes `safeTarget(...)` (src/safeTarget.ts, the one validator) or `appPath(...)`, optionally `?? 'fallback'`; any other expression is refused.
+const CHECKED = '/^(safeTarget|appPath)$/';
+const NOT_CHECKED = (arg) => `:not(:matches([${arg}.callee.name=${CHECKED}], [${arg}.left.callee.name=${CHECKED}]))`;
+const NAV_SINKS = [
+  { selector: `AssignmentExpression[left.name='location']${NOT_CHECKED('right')}`, message: 'location = x: pass safeTarget(x)' },
+  { selector: `AssignmentExpression[left.property.name=/^(location|href|pathname|search|hash|src|action|formAction|srcdoc|poster|ping)$/]${NOT_CHECKED('right')}`, message: 'a navigation sink assigned an unchecked value: pass safeTarget(x) or appPath(...)' },
+  { selector: `CallExpression[callee.property.name=/^(assign|replace|push|open)$/][callee.object.name=/^(location|router|\$router|window|self|top|globalThis)$/]${NOT_CHECKED('arguments.0')}`, message: 'a navigation call with an unchecked target: pass safeTarget(x) or appPath(...)' },
+  { selector: `CallExpression[callee.property.name=/^(assign|replace|open)$/][callee.object.property.name='location']${NOT_CHECKED('arguments.0')}`, message: 'a navigation call with an unchecked target: pass safeTarget(x) or appPath(...)' },
+  { selector: `CallExpression[callee.property.name=/^(pushState|replaceState)$/]${NOT_CHECKED('arguments.2')}`, message: 'history.pushState/replaceState with an unchecked URL: pass safeTarget(x) or appPath(...)' },
+  { selector: `CallExpression[callee.property.name='setAttribute'][arguments.0.value=/^(href|src|action|formaction|srcdoc|xlink:href|poster|ping)$/]${NOT_CHECKED('arguments.1')}`, message: 'setAttribute on a navigation attribute with an unchecked value: pass safeTarget(x) or appPath(...)' },
+  { selector: "CallExpression[callee.property.name=/^(push|replace)$/][callee.object.name=/^\\$?router$/] > ObjectExpression", message: 'router.push with an object: pass safeTarget(x) or appPath(...)' },
+];
+
 export default defineConfigWithVueTs(
   { ignores: ['dist/**', '.e2e-out/**', '.e2e-report/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
+  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/safeTarget.ts'], rules: { 'no-restricted-syntax': ['error', ...NAV_SINKS] } },
   { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND] } },
   { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC] } },
   {
