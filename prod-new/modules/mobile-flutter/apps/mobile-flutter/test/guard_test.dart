@@ -302,6 +302,28 @@ final List<({String rule, String label, Files bad})> _bypasses =
       ),
       (
         rule: 'raw-colour',
+        label: 'HSLColor to a colour',
+        bad: <String, String>{
+          'lib/ui/a.dart': 'final c = HSLColor.fromAHSL(1, 0, 0, 0).toColor();',
+        },
+      ),
+      (
+        rule: 'raw-colour',
+        label: 'a MaterialColor',
+        bad: <String, String>{
+          'lib/ui/a.dart': 'final Object c = MaterialColor(1, <int, Color>{});',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'an interpolation into ://',
+        bad: <String, String>{
+          'lib/data/a.dart':
+              "const s = 'http';\nfinal u = Uri.parse('\$s://x.test');",
+        },
+      ),
+      (
+        rule: 'raw-colour',
         label: 'a Color.fromARGB tear-off',
         bad: <String, String>{'lib/ui/a.dart': 'final f = Color.fromARGB;'},
       ),

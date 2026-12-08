@@ -10,7 +10,7 @@ FLUTTER_ARCHIVE_SHA256=4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62c
 DART_VERSION=3.14.0
 DEBIAN_SNAPSHOT=20261201T000000Z
 DEBIAN_INRELEASE_SHA256=bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870
-PRECACHE_TREE_SHA256=4eab55906e1830399d3af3adff9dcf59af7e7debe56b929bc9c288d20d55c8ee
+PRECACHE_TREE_SHA256=e7310cf6ba88e11f573ea976ad0aac5a7945ec7ef47e341cb3d5910821d16b15
 # OSV_IMAGE (osv-scanner, published by google/osv-scanner, v2.7.1 of 2026-11-09): reads pubspec.lock for gates/audit.sh. Needs network to
 # reach the advisory database (api.osv.dev); no other gate does.
 OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde

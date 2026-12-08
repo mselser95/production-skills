@@ -125,7 +125,7 @@ final Map<String, Rule> rules = <String, Rule>{
   'raw-colour': (Files f) => _scan(
     f,
     RegExp(
-      r'\bColor\s*\(|\bColor\.(from\w*|new)\b|\bColors\.|\bCupertinoColors\.',
+      r'\bColor\s*\(|\bColor\.(from\w*|new)\b|\bColors\.|\bCupertinoColors\.|\b(HSLColor|HSVColor|ColorSwatch|MaterialColor)\b',
     ),
     'a raw colour: read it from the tokens (lib/tokens/tokens.dart)',
     _libNotTokens,
@@ -255,7 +255,7 @@ final Map<String, Rule> rules = <String, Rule>{
     final out = _scan(
       <String, String>{for (final e in f.entries) e.key: joinLiterals(e.value)},
       RegExp(
-        r'''['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]''',
+        r'''['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]|\$(\{[^}]*\}|\w+)://''',
         caseSensitive: false,
       ),
       'a plain http:// address in the app source',

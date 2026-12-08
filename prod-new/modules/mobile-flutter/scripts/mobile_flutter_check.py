@@ -292,7 +292,7 @@ def apt_snapshot():
     if 'RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' not in dock or "COPY precache-verify.sh" not in dock or "flutter precache" in code:
         fail("apt-snapshot", "the Dockerfile must run image/precache-verify.sh (which runs `flutter precache` itself) and nothing else may precache")
     pv = m(A + "/image/precache-verify.sh") or ""
-    for needle in ("export LC_ALL=C", "-type f -o -type l", "readlink", "lnk ", "comm -13", 'comm -23 "$work/before.paths" "$work/after.paths" >&2', "precache wrote files outside the expected set:", "did not create", "-printf '%m %p"):
+    for needle in ("export LC_ALL=C", "find $roots -type l | while", "readlink", "lnk ", "comm -13", "comm -23", "the first-use commands wrote files outside the expected set:", "the first-use commands removed files that were there before:", "EXPECTED_REMOVED='^/opt/flutter/\\.pub-preload-cache/", 'gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"', 'comm -13 "$work/before" "$work/after" > "$work/delta"', '-newer "$work/marker"', "did not create", "-printf '%m %p", "find / -xdev \\( -path /proc", "-newer", 'roots="/opt/flutter $HOME"', 'sed "/\\"generated\\":/d"'):
         if needle not in pv:
             fail("apt-snapshot", "image/precache-verify.sh lacks %r (delta of bin/cache, modes, symlinks as text, vanished files, expected set)" % needle)
     pvcode = "\n".join(re.sub(r" #.*$", "", l) for l in pv.splitlines() if not l.lstrip().startswith("#"))
@@ -404,12 +404,12 @@ def ui_source():
 
 
 DESIGN_LINE_RULES = (
-    ("raw-colour", re.compile(r"\bColor\s*\(|\bColor\.(from\w*|new)\b|\bColors\.|\bCupertinoColors\."), "a Color constructed or torn off outside lib/tokens/tokens.dart (only the tokens file constructs a colour)", None),
+    ("raw-colour", re.compile(r"\bColor\s*\(|\bColor\.(from\w*|new)\b|\bColors\.|\bCupertinoColors\.|\b(HSLColor|HSVColor|ColorSwatch|MaterialColor)\b"), "a Color constructed or torn off outside lib/tokens/tokens.dart (only the tokens file constructs a colour)", None),
     ("magic-number", re.compile(r"\b(fontSize|width|height|dimension|horizontal|vertical|minWidth|minHeight|strokeWidth)\s*[:=]\s*-?\d|\b(EdgeInsets\.(all|only)|BorderRadius\.circular|Radius\.circular|SizedBox\.square|Size\.square|Size)\s*\(\s*-?\d"), "a number where a design token exists", "/lib/ui/platform_metrics.dart"),
     ("no-dynamic-code", re.compile(r"dart:mirrors|dart:ffi|DynamicLibrary|Isolate\.spawnUri|loadLibrary\s*\("), "dynamic code (mirrors, ffi, spawnUri, deferred loading)", None),
     ("plain-storage", re.compile(r"shared_preferences|SharedPreferences|\bhive\b|sqflite|get_storage|webview|dart:html", re.I), "a plain on-device store or a web view in the app source", None),
     ("no-secret-define", re.compile(r"""fromEnvironment\(\s*['"][^'"]*(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL)""", re.I), "a define whose name says it is a secret (a define is compiled into the app)", None),
-    ("platform-manifests", re.compile(r"""['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]""", re.I), "a plain http:// address in the app source", None),
+    ("platform-manifests", re.compile(r"""['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]|\$(\{[^}]*\}|\w+)://""", re.I), "a plain http:// address in the app source", None),
     ("print", re.compile(r"\b(print|debugPrint|debugPrintStack|dumpErrorToConsole)\b|\bdeveloper\.log\b|\b(stdout|stderr)\b|dart:developer"), "printing outside lib/log.dart (stdout, stderr, print): logs carry an event name only", "/lib/log.dart"),
     ("no-secret-define", re.compile(r"\bdefaultValue\s*:"), "a baked default on a define: configuration comes from the allowlisted --dart-define names only", None),
     ("http-boundary", re.compile(r"package:http/|\bHttpClient\b"), "the HTTP client is built in lib/wiring.dart and used only in lib/data/api_client.dart", ("/lib/wiring.dart", "/lib/data/api_client.dart")),
@@ -650,7 +650,7 @@ def guard():
     for n in fx:
         if n not in names:
             fail("guard", "fixture %s names no rule" % n)
-    for needle in ("cleartext in a profile source set", "a release network security config", "a permission added in the release manifest", "adjacent string literals", "a Color.fromARGB tear-off", "a debugPrint tear-off", "HttpClient.new", "dart:io without a prefix"):
+    for needle in ("cleartext in a profile source set", "a release network security config", "a permission added in the release manifest", "adjacent string literals", "a Color.fromARGB tear-off", "HSLColor to a colour", "an interpolation into ://", "a debugPrint tear-off", "HttpClient.new", "dart:io without a prefix"):
         if needle not in gt:
             fail("guard", "test/guard_test.dart lost the bypass fixture %r" % needle)
     need = {"raw-colour", "dart-io", "magic-number", "no-dynamic-code", "no-webview", "plain-storage", "print", "log-argument", "error-in-text", "define-names", "secret-name",
@@ -709,12 +709,16 @@ def ci_path():
             fail("ci-path", "the workflow does not run `%s`" % needle)
     if len(re.findall(r"^  [a-z][\w-]*:\n    runs-on:", wf, re.M)) != 1:
         fail("ci-path", "the workflow must be ONE job (the ~2 GB toolchain image exists once per run, and the guard test runs once)")
-    cache = re.search(r"uses: actions/cache@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+path: [^\n]*mobile-flutter-sdk\.tar\n\s+key: [^\n]*hashFiles\('apps/mobile-flutter/image\.lock', 'apps/mobile-flutter/image/Dockerfile'\)", wf)
-    if not cache:
-        fail("image-cache", "the workflow must cache the image tar with actions/cache pinned by SHA, keyed by hashFiles(image.lock, image/Dockerfile)")
-    for needle in ('docker load -i "$IMAGE_TAR"', 'rm -f "$IMAGE_TAR"', "docker save", "gates/in-flutter.sh --print-tag", "make image"):
+    key = r"hashFiles\('apps/mobile-flutter/image\.lock', 'apps/mobile-flutter/image/Dockerfile'\)"
+    if not re.search(r"uses: actions/cache/restore@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+path: [^\n]*mobile-flutter-sdk\.tar\n\s+key: [^\n]*" + key + r"[^\n]*run_id[^\n]*\n\s+restore-keys: \|\n\s+mobile-flutter-sdk-\$\{\{ " + key, wf):
+        fail("image-cache", "the workflow must RESTORE the image tar with actions/cache/restore pinned by SHA: a key carrying the run id and restore-keys on the hashFiles(image.lock, image/Dockerfile) prefix (the newest entry wins)")
+    if not re.search(r"if: steps\.image\.outputs\.built == 'true'\n\s+uses: actions/cache/save@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+path: [^\n]*mobile-flutter-sdk\.tar\n\s+key: [^\n]*run_id", wf):
+        fail("image-cache", "a rebuilt image must be SAVED under a key of its own (actions/cache/save pinned by SHA, only when built=true), so a bad entry does not stay the newest")
+    if re.search(r"^\s+actions: write", wf, re.M):
+        fail("image-cache", "the workflow must not ask for actions: write (document the manual `gh cache delete` instead)")
+    for needle in ('docker load -i "$IMAGE_TAR"', 'rm -f "$IMAGE_TAR"', "docker save", "gates/in-flutter.sh --print-tag", "make image", "gh cache delete"):
         if needle not in wf:
-            fail("image-cache", "the workflow lacks `%s` (restore on a hit, build and save on a miss)" % needle)
+            fail("image-cache", "the workflow lacks `%s` (restore on a hit, rebuild and save on a miss or a bad tar, the manual step documented)" % needle)
     for tgt in ("image", "deps", "format", "analyze", "test", "guard", "selftest-tools", "build", "audit", "check-fast", "verify", "lock", "release-apk"):
         if not re.search(r"^%s:" % re.escape(tgt), mk, re.M):
             fail("ci-path", "the Makefile has no target %s" % tgt)
