@@ -41,8 +41,9 @@ ok=0; bad=0; skipped=0
 # A job's scratch dir is a copy of the parent's top-level scratch entries made when the job starts: directories are SYMLINKED (the
 # fixtures: real, mixed, zero, pn-source ... are only read; every scratch helper does rm -rf then re-creates, which replaces the
 # link), files are copied. `tmp`, TMPDIR and HOME point at it inside the job, so fixed names such as $tmp/out never collide.
-JD="$tmp/jobs"; mkdir -p "$JD/ctl"
+JD="$tmp/jobs"; mkdir -p "$JD/ctl"; CTL_WHY=""
 FARM="$JD/farm"; FSTAMP="$JD/farm.stamp"; CTLD="$JD/ctl"
+[[ -z "${SELFTEST_TIMING:-}" || -n "${EPOCHREALTIME:-}" ]] || { echo "selftest: SELFTEST_TIMING needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
 INJOB=0; JN=0; QK=(T); QV=(""); QP=1; JP=(); JDESC=(); JMS=(); T0="${EPOCHREALTIME:-0}"
 width="${SELFTEST_JOBS:-}"
 if [[ ! "$width" =~ ^[1-9][0-9]*$ ]]; then
@@ -79,29 +80,42 @@ farm_refresh() { [[ -e "$FSTAMP" && "$FSTAMP" -nt "$tmp" ]] && return 0
   : >"$FSTAMP"; }
 job_body() { local n="$1"; shift; local jt="$JD/j$n"
   local t0="${EPOCHREALTIME:-0}"
+  [[ -L "$jt/home" ]] && rm -f "$jt/home"   # the farm links the parent's home: a job gets its OWN
   INJOB=1; ok=0; bad=0; skipped=0; tmp="$jt"; export TMPDIR="$jt" HOME="$jt/home"; mkdir -p "$HOME"
   "$@"
   chmod -R u+rwx "$jt" 2>/dev/null; rm -rf "$jt"
   local t1="${EPOCHREALTIME:-0}"
   printf '%s %s %s %s\n' "$ok" "$bad" "$skipped" "$(( (${t1/./} - ${t0/./}) / 1000 ))" >"$JD/$n.tmp" && mv "$JD/$n.tmp" "$JD/$n.res"; }
+# take_token: one pool token. A job killed with SIGKILL cannot return its token: when the read times out and no job process is alive
+# any more, the token is lost for good; say so (a FAIL) and put a new one in, so the suite goes on and ends red instead of hanging.
+take_token() { local v
+  until read -r -n 1 -t 5 -u 3 _; do
+    for v in "${!JP[@]}"; do kill -0 "${JP[v]}" 2>/dev/null && continue 2; done
+    bad=$((bad + 1)); emit "FAIL harness: the pool lost a token (a job was killed without returning it)"; printf x >&3
+  done; }
 # dispatch <function> <args...>: in a job, call it; in the parent, start it as a pooled job (blocks while the pool is full)
 dispatch() { if [[ $INJOB == 1 ]]; then "$@"; return; fi
   [[ -z "${SELFTEST_ONLY:-}" || "$*" =~ $SELFTEST_ONLY ]] || return 0
   local n=$JN; JN=$((n + 1)); QK+=(J); QV+=("$n"); JDESC[n]="${2:-$1}"
   drain 0
-  read -r -n 1 -u 3 _ || { echo "FAIL harness: a pool token could not be read" >&2; exit 2; }
+  take_token
   farm_refresh; cp -a "$FARM" "$JD/j$n" || { echo "FAIL harness: the job scratch dir could not be made" >&2; exit 2; }
-  ( ( job_body "$n" "$@" >"$JD/$n.out" 2>&1 ); printf x >&3 ) &
+  ( trap 'printf x >&3' EXIT; job_body "$n" "$@" >"$JD/$n.out" 2>&1 ) &   # the EXIT trap returns the token on exit, failure and SIGTERM
   JP[n]=$!; }
 # ctl <check> <module-copy> [args]: the control. The same check on the unmutated copy must be GREEN; it is asked ONCE per distinct
 # (check, args) across all jobs (the first job to ask runs it, the others wait for its verdict in $CTLD), which keeps the suite cheap
-ctl() { local k="$1|${*:3}|" h d i
-  h="$(printf '%s' "$k" | cksum)"; d="$CTLD/${h%% *}"
-  if mkdir "$d" 2>/dev/null; then
-    if "$@" >/dev/null 2>&1; then : >"$d/ok"; return 0; fi
-    : >"$d/bad"; return 1; fi
-  for ((i = 0; i < 1500; i++)); do [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1; sleep 0.1; done
-  return 1; }
+ctl() { local k="$1|${*:3}|" h d i me="${BASHPID:-$$}" op; CTL_WHY=""
+  h="$(printf '%s' "$k" | cksum)"; h="${h// /-}"; d="$CTLD/$h"
+  if mkdir "$d" 2>/dev/null; then echo "$me" >"$d/pid"; ctl_run "$d" "$@"; return; fi
+  for ((i = 0; i < 3000; i++)); do
+    [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1
+    op="$(cat "$d/pid" 2>/dev/null)"
+    # the job running the control is gone without a verdict: one waiter takes the control over (the claim dir is per dead pid)
+    if [[ -n "$op" ]] && ! kill -0 "$op" 2>/dev/null && mkdir "$d/claim-$op" 2>/dev/null; then echo "$me" >"$d/pid"; ctl_run "$d" "$@"; return; fi
+    sleep 0.1
+  done
+  CTL_WHY="control for $1 did not finish within 300 s (its job is slow or hung)"; return 1; }
+ctl_run() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then : >"$d/ok"; return 0; fi; : >"$d/bad"; return 1; }
 pass() { ok=$((ok + 1)); emit "ok   $1"; }
 fail() { bad=$((bad + 1)); emit "FAIL $1${2:+ -- $2}"; }
 skip() { skipped=$((skipped + 1)); emit "SKIP $1 -- $2"; }
@@ -1610,7 +1624,7 @@ mi=0
 # mut <name> <file-in-module> <old> <new> <check-fn> [args...]: the check must pass before the edit and fail after
 _mut() { local name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5; mi=$((mi + 1)); local m="$tmp/mut$mi"
   cpmod "mut$mi"
-  if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "the unmutated copy fails the check"; return; fi
+  if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "${CTL_WHY:-the unmutated copy fails the check}"; return; fi
   if ! "$py" -I -B - "$m/$f" "$old" "$new" <<'E'
 import sys
 p, old, new = sys.argv[1:4]
@@ -1653,7 +1667,7 @@ mut "the run step has no failing default branch (an unknown language is skipped)
 # mutn <pattern> ...: like mut, and the RED output must also match the pattern (the finding names the thing)
 _mutn() { local pat="$1"; shift; mi=$((mi + 1)); local m="$tmp/mut$mi" name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5
   cpmod "mut$mi"
-  if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "the unmutated copy fails the check"; return; fi
+  if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "${CTL_WHY:-the unmutated copy fails the check}"; return; fi
   if ! "$py" -I -B -c 'import sys
 p, old, new = sys.argv[1:4]
 s = open(p).read()
@@ -1662,7 +1676,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
   if [[ $rc -eq 0 ]]; then fail "mutant: $name" "still GREEN after the edit"; elif ! grep -Eq -- "$pat" <<<"$out"; then fail "mutant: $name" "RED but the output lacks /$pat/: $(head -c 200 <<<"$out")"; else pass "mutant: $name -> RED naming it (control GREEN)"; fi; }
 # parity checks over a scratch prod-new tree edited in place: pmut <name> <pattern> <file-in-pn> <old> <new>
 _pmut() { local name="$1" pat="$2" f="$3" old="$4" new="$5"; mi=$((mi + 1)); local d; d="$(pn_real "m$mi")"
-  ctl parity "$R" "$PN" || { fail "control for mutant: $name" "the unmutated tree fails parity"; return; }
+  ctl parity "$R" "$PN" || { fail "control for mutant: $name" "${CTL_WHY:-the unmutated tree fails parity}"; return; }
   if ! "$py" -I -B -c 'import sys
 p, old, new = sys.argv[1:4]
 s = open(p).read()
@@ -2421,6 +2435,7 @@ is "VERIFY_RUNS_CHECK_FAST pin: redis verify without check-fast is RED" 1 vrcf_m
 is "VERIFY_RUNS_CHECK_FAST pin: terraform verify without check-fast is RED" 1 vrcf_mutated_tf "$R"
 
 drain 1
+[[ -z "${SELFTEST_ONLY:-}" || $JN -gt 0 ]] || { bad=$((bad + 1)); echo "FAIL harness: SELFTEST_ONLY matched no case"; }
 if [[ -n "${SELFTEST_TIMING:-}" ]]; then
   sum=0; for v in "${!JMS[@]}"; do sum=$((sum + JMS[v])); done
   echo "timing: ${JN} jobs, width ${width}, wall $(( (${EPOCHREALTIME/./} - ${T0/./}) / 1000000 )) s, summed job time $((sum / 1000)) s; slowest:" >&2
