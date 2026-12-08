@@ -11,11 +11,12 @@
 # a block, a block ended by `if <constant true>: return|raise`, the else of a try whose body raises, `while` on a constant false, a function never called,
 # a lambda not handed to those two helpers.
 # REFUSED: a Scan or PartiQL operation, an operation that is not a string literal, any alias of `call`, eval/exec/compile/getattr/setattr/delattr/
-# __import__/globals/locals/vars, __dict__ / __builtins__ / sys.modules, an attribute STORE on an imported module, imports of urllib/http/socket/ssl/
+# __import__/globals/locals/vars, __dict__ / __builtins__ / sys.modules, an attribute STORE on the ddb client module (a store on `sys` or `logging` is fine), imports of urllib/http/socket/ssl/
 # subprocess/requests/importlib/ctypes/pty/multiprocessing/builtins/asyncio outside ddb.py, os.system/popen/exec*/spawn*/fork*, any touch of the request
 # recorder (SENT, begin_test) outside the functions that own it, required shell commands that are not at column 0 or sit under a constant `if`/heredoc.
-# NOT DECIDED / NOT REFUSED: a comprehension over an empty iterable, a condition that depends on run time, process spawning by other routes, dynamic
-# attribute or sys.modules tricks, and anything an author who means to evade builds. Run time adds the recorder (ddb.SENT, with the test, operation,
+# A call inside an `assert` does not count (asserts vanish under -O).
+# NOT DECIDED / NOT REFUSED: a comprehension over an empty iterable, a condition that depends on run time, process spawning by other routes, an
+# aliased `sys` (`import sys as s; s.modules`) or other dynamic attribute tricks, and anything an author who means to evade builds. Run time adds the recorder (ddb.SENT, with the test, operation,
 # index and key/condition expressions of every request): the behaviour run fails if an operation outside the allowlist was sent or a declared pattern's
 # OWN test never sent its declared operation, index and expression. Nothing here claims anything about the DynamoDB service.
 #   HYGIENE       no __pycache__, .pyc, scratch or editor leftover in the tree
@@ -429,10 +430,10 @@ for h in pyfiles:
     except SyntaxError as e: fail("NO-SCAN", "%s does not parse: %s" % (h, e)); continue
     cm = comments_of(src)
     pmap = {ch: pn for pn in ast.walk(tree) for ch in ast.iter_child_nodes(pn)}
-    imported = set()
+    ddb_names = set()   # the names `import ddb [as x]` / `from ... import ddb [as x]` bind in this file
     for nd in ast.walk(tree):
-        if isinstance(nd, ast.Import): imported |= {(a_.asname or a_.name).split(".")[0] for a_ in nd.names}
-        if isinstance(nd, ast.ImportFrom): imported |= {a_.asname or a_.name for a_ in nd.names}
+        if isinstance(nd, ast.Import): ddb_names |= {a_.asname or a_.name for a_ in nd.names if a_.name == "ddb"}
+        if isinstance(nd, ast.ImportFrom): ddb_names |= {a_.asname or a_.name for a_ in nd.names if a_.name == "ddb"}
     for nd in ast.walk(tree):
         bad = None
         if isinstance(nd, ast.Constant) and isinstance(nd.value, str) and re.search(r"(^|[.:_ ])scan$|^scan\b", nd.value.strip(), re.I) and len(nd.value) < 40: bad = "string %r" % nd.value
@@ -451,12 +452,12 @@ for h in pyfiles:
         if isinstance(nd, ast.Attribute) and nd.attr in ("__dict__", "__builtins__", "__globals__"): bad = "%s: dynamic attribute access the check cannot read" % nd.attr
         if isinstance(nd, ast.Name) and nd.id in ("__builtins__", "__dict__"): bad = "%s: dynamic access the check cannot read" % nd.id
         if isinstance(nd, ast.Attribute) and nd.attr == "modules" and isinstance(nd.value, ast.Name) and nd.value.id == "sys": bad = "sys.modules: swapping a module round the check"
-        if isinstance(nd, ast.Attribute) and isinstance(nd.ctx, (ast.Store, ast.Del)) and isinstance(nd.value, ast.Name) and nd.value.id in imported: bad = "assignment to an attribute of the imported module %s" % nd.value.id
+        if isinstance(nd, ast.Attribute) and isinstance(nd.ctx, (ast.Store, ast.Del)) and isinstance(nd.value, ast.Name) and nd.value.id in ddb_names: bad = "store on the ddb client module (%s.%s): the client cannot be replaced from a test" % (nd.value.id, nd.attr)
         if isinstance(nd, ast.Name) and nd.id in ("eval", "exec", "getattr", "setattr", "delattr", "__import__", "globals", "locals", "vars", "compile"): bad = "dynamic name %s: operation the check cannot read" % nd.id
         if isinstance(nd, ast.Call) and ((isinstance(nd.func, ast.Name) and nd.func.id == "call") or (isinstance(nd.func, ast.Attribute) and nd.func.attr == "call")):
             o_ = callargs(nd)[0]
             if not (isinstance(o_, ast.Constant) and isinstance(o_.value, str)): bad = "operation the check cannot read (not a string literal, or passed with * / **)"
-        if bad and not marked(cm, nd.lineno, h): fail("NO-SCAN", "%s:%d: %s; Scan is refused unless the line carries `# offline-job: <reason>` AND the file is under %s" % (h, nd.lineno, bad, OFFLINE_DIR))
+        if bad and not marked(cm, nd.lineno, h): fail("NO-SCAN", "%s:%d: %s; Scan is refused unless the line carries `# offline-job: <reason>` AND the file is under %s" % (h, nd.lineno, bad, OFFLINE_DIR) if not bad.startswith("store on the ddb") else "%s:%d: %s" % (h, nd.lineno, bad))
 for h in [x for x in have if x.endswith(".sh") and x not in ("scripts/dynamodb-check.sh", "scripts/tests/dynamodb-selftest.sh")]:   # these two name Scan as data
     for i, l in enumerate(rd(R + "/" + h).splitlines(), 1):
         if l.lstrip().startswith("#"): continue

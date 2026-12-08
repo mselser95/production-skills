@@ -225,6 +225,16 @@ mut NO-SCAN "sys.modules in a test" $BT 'def main(argv):' 'def _bad():
 
 
 def main(argv):'
+gmut NO-SCAN "a store on sys (dont_write_bytecode) is not the client module" $BT 'def main(argv):' 'def _ok():
+    sys.dont_write_bytecode = True
+
+
+def main(argv):'
+mut ACCESS "a call inside an assert does not count" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk", "Limit": 10,' 'def main(argv):' 'def _decoy():
+    assert call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+
+
+def main(argv):'
 mut NO-SCAN "an attribute store on an imported module in a test" $BT 'def main(argv):' 'def _bad():
     import ddb
     ddb.call = lambda *a, **k: {}
