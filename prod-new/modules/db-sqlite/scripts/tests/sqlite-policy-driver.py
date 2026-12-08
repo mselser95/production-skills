@@ -320,7 +320,131 @@ for name, args, files, rc in (("x-clean-is-0", ["@DB", "--dir", "@DIR", "--pragm
         def _(): return "rc %d" % run_exit(args, files, {"p.sql": b"PRAGMA busy_timeout = 5000;\nATTACH DATABASE 'x' AS y;\n"})
     mk()
 
-EXACT = {"clean", "refused", "allowed", "accepted", "ok"}
+# ---- engine limits (class: resource bounds). Each limit is read back from the engine, and an input between our value and SQLite's default is refused by the ENGINE.
+LIMIT_WANT = {"LENGTH": 16777216, "SQL_LENGTH": 4194304, "COMPOUND_SELECT": 100, "EXPR_DEPTH": 200, "VDBE_OP": 100000, "FUNCTION_ARG": 32,
+              "LIKE_PATTERN_LENGTH": 10000, "TRIGGER_DEPTH": 100, "WORKER_THREADS": 0, "ATTACHED": 0}
+
+
+def limit_row(name, want):
+    @row("l-" + name.lower().replace("_", "-"), "ok")
+    def _():
+        c = sqlite3.connect(":memory:", isolation_level=None); P.harden(c, P.Budget())
+        got = c.getlimit(getattr(sqlite3, "SQLITE_LIMIT_" + name))
+        return "ok" if got == want else "limit %s is %d, want %d" % (name, got, want)
+
+
+for _n, _v in LIMIT_WANT.items(): limit_row(_n, _v)
+
+
+def over_limit_row(name, sql, trigger=False):
+    @row("l-refused-" + name, "refused")
+    def _():
+        c = sqlite3.connect(":memory:", isolation_level=None); P.harden(c, P.Budget()); c.execute("CREATE TABLE t(a)")
+        if trigger:
+            c.execute("PRAGMA recursive_triggers = ON"); c.execute("CREATE TRIGGER g AFTER INSERT ON t WHEN new.a < 500 BEGIN INSERT INTO t VALUES (new.a + 1); END")
+        try: c.execute(sql() if callable(sql) else sql).fetchall()
+        except Exception: return "refused"                    # the engine's own refusal (python raises MemoryError for the op-count limit)
+        return "allowed"
+
+
+over_limit_row("length", "SELECT randomblob(20000000)")
+over_limit_row("sql-length", lambda: "SELECT '" + "a" * (5 * 1024 * 1024) + "'")
+over_limit_row("compound-select", " UNION ALL ".join(["SELECT 1"] * 200))
+over_limit_row("expr-depth", "SELECT " + "+".join(["1"] * 400))
+over_limit_row("vdbe-op", "INSERT INTO t VALUES " + ",".join("(%d)" % i for i in range(60000)))
+over_limit_row("function-arg", "SELECT max(" + ",".join(["1"] * 40) + ")")
+over_limit_row("like-pattern", "SELECT 'a' LIKE '" + "a" * 11000 + "'")
+over_limit_row("trigger-depth", "INSERT INTO t VALUES (1)", trigger=True)
+
+
+# ---- the three reviewer inputs and the budgets, through the real runner on a copy of a migrated database
+def dump_hash(db):
+    import hashlib
+    c = sqlite3.connect(db); h = hashlib.sha256("\n".join(c.iterdump()).encode()).hexdigest(); ic = c.execute("PRAGMA integrity_check").fetchone()[0]; c.close()
+    return h, ic
+
+
+def runner_case(sqls, args=(), timeout=15):
+    """Migrate the shipped files, then apply `sqls` (name -> text) as 0004..: -> (rc, seconds, stderr, ledger rows before/after, state unchanged)."""
+    import shutil, time
+    d = tempfile.mkdtemp(dir=TMP); md = d + "/m"; shutil.copytree(TREE + "/sqlite/migrations", md); db = d + "/t.db"
+    base = [sys.executable, "-I", "-B", B + "/migrate.py", db, "--dir", md, "--pragmas", PRAG]
+    assert subprocess.run(base, capture_output=True).returncode == 0
+    for k, (n, text) in enumerate(sqls.items()): open("%s/%04d_%s.sql" % (md, 4 + k, n), "w").write(text)
+    before = dump_hash(db); t0 = time.monotonic()
+    try: r = subprocess.run(base + list(args), capture_output=True, text=True, timeout=timeout); rc, err = r.returncode, r.stderr + r.stdout
+    except subprocess.TimeoutExpired: rc, err = "TIMEOUT", ""
+    secs = time.monotonic() - t0; after = dump_hash(db)
+    c = sqlite3.connect(db); led = c.execute("SELECT count(*) FROM schema_migrations").fetchone()[0]; c.close()
+    return rc, secs, err, led, before == after, os.path.getsize(db)
+
+
+def refused_unchanged(name, sqls, args, why, limit_s):
+    @row(name, "refused, unchanged")
+    def _():
+        rc, secs, err, led, same, _sz = runner_case(sqls, args)
+        if rc != 1 or why not in err or led != 3 or not same or secs > limit_s: return "rc=%s %.1fs ledger=%d unchanged=%s want %r in %r" % (rc, secs, led, same, why, err[-100:])
+        return "refused, unchanged"
+
+
+RUNAWAY = "CREATE TABLE z (a INTEGER);\nINSERT INTO z WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c;\n"
+refused_unchanged("r-runaway-recursive-cte-ends-in-budget", {"z": RUNAWAY}, ["--max-seconds", "2"], "BUDGET", 2 + 6)
+refused_unchanged("r-randomblob-900mb-refused", {"z": "CREATE TABLE z (a BLOB);\nINSERT INTO z SELECT randomblob(900000000);\n"}, [], "string or blob too big", 10)
+refused_unchanged("r-printf-900mb-refused-when-column-not-null", {"z": "CREATE TABLE z (a TEXT NOT NULL);\nINSERT INTO z SELECT printf('%.*c', 900000000, 'x');\n"}, [], "NOT NULL", 10)
+refused_unchanged("r-growth-ceiling-rolls-back", {"z": "CREATE TABLE z (a BLOB);\nINSERT INTO z SELECT randomblob(1000) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 8000) SELECT x FROM c);\n"},
+                  ["--max-growth-mb", "1"], "GROWTH", 10)
+
+
+@row("r-printf-900mb-nullable-stays-small", "applied, small")
+def _():
+    rc, secs, err, led, same, size = runner_case({"z": "CREATE TABLE z (a TEXT);\nINSERT INTO z SELECT printf('%.*c', 900000000, 'x');\n"})
+    return "applied, small" if rc == 0 and size < 2000000 and led == 4 else "rc=%s size=%d ledger=%d %s" % (rc, size, led, err[-80:])
+
+
+@row("r-slow-but-legitimate-migration-applies", "applied")
+def _():
+    sql = "CREATE TABLE z (a INTEGER);\nINSERT INTO z WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 300000) SELECT x FROM c;\n"
+    rc, secs, err, led, same, size = runner_case({"z": sql}, ["--max-seconds", "30"])
+    return "applied" if rc == 0 and led == 4 and secs < 30 else "rc=%s %.1fs ledger=%d %s" % (rc, secs, led, err[-80:])
+
+
+@row("r-growth-ceiling-is-per-file", "applied")
+def _():
+    one = lambda n: "CREATE TABLE z%s (a BLOB);\nINSERT INTO z%s SELECT randomblob(1000) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 600) SELECT x FROM c);\n" % (n, n)
+    rc, secs, err, led, same, size = runner_case({"a": one("a"), "b": one("b"), "c": one("c")}, ["--max-growth-mb", "1"])
+    return "applied" if rc == 0 and led == 6 else "rc=%s ledger=%d %s" % (rc, led, err[-100:])
+
+
+# ---- exit codes of the new paths
+for name, args, rc in (("x-readonly-path-is-2", ["/proc/policy-ro.db", "--dir", "@DIR", "--pragmas", PRAG], 2),
+                       ("x-budget-infinite-is-2", ["@DB", "--dir", "@DIR", "--pragmas", PRAG, "--max-seconds", "inf"], 2),
+                       ("x-budget-not-a-number-is-2", ["@DB", "--dir", "@DIR", "--pragmas", PRAG, "--max-seconds", "soon"], 2),
+                       ("x-budget-zero-is-2", ["@DB", "--dir", "@DIR", "--pragmas", PRAG, "--max-growth-mb", "0"], 2)):
+    def mk2(name=name, args=args, rc=rc):
+        @row(name, "rc %d" % rc)
+        def _(): return "rc %d" % run_exit(args, {"0001_a.sql": T1.encode()})
+    mk2()
+
+
+def cli_row(name, exc, expect):
+    @row(name, expect)
+    def _():
+        import contextlib, io
+        def boom(argv): raise exc
+        real, migrate.main = migrate.main, boom
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err): rc = migrate.run_cli([])
+        finally: migrate.main = real
+        named = [w for w in ("OSError", "ValueError") if w in err.getvalue()] + (["sqlite"] if "database error" in err.getvalue() else [])
+        return "rc %d %s" % (rc, named[0] if named else "unnamed")
+
+
+cli_row("x-unexpected-oserror-is-2-and-named", OSError("boom"), "rc 2 OSError")
+cli_row("x-unexpected-valueerror-is-2", ValueError("boom"), "rc 2 ValueError")
+cli_row("x-database-error-is-1", sqlite3.OperationalError("boom"), "rc 1 sqlite")
+
+EXACT = {"clean", "refused", "allowed", "accepted", "ok", "applied", "applied, small", "refused, unchanged"}
 for name, expect, fn in ROWS:
     if FAMILY and name.split("-")[0] != FAMILY: continue
     try: got = fn()

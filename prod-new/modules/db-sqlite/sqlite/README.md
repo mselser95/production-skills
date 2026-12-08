@@ -101,6 +101,21 @@ a migration, a missing directory or an empty one is refused. Exit codes: 0 appli
 unreadable file, a missing install file, a crash). Each file is applied inside one `BEGIN IMMEDIATE` with its ledger row and `user_version`
 (DDL is transactional): a failing statement, or a SIGKILL half way, leaves neither the earlier statements nor the ledger row.
 
+Resource bounds, per migration file: a wall-clock budget (`--max-seconds`, default 60 s, monotonic clock, a progress handler every 1000 VM
+operations); on expiry the statement is interrupted, the whole file rolls back, no ledger row is written, the message starts `BUDGET` and the exit
+code is 1 (the migration is the problem, not the environment). A growth allowance (`--max-growth-mb`, default 256 MiB, `PRAGMA max_page_count`
+set to pages + allowance while the file runs and restored after; hitting it rolls back with `GROWTH`, exit 1). Engine limits on the runner's
+connection, read back by the selftest: string/blob 16 MiB (a 900 MB `randomblob()` is refused, and SQLite's `printf('%.*c', 900000000, 'x')` returns
+NULL instead of a string, so it is a NOT NULL violation or a stored NULL, never a disk-filling value), SQL text 4 MiB, compound select 100,
+expression depth 200, 100000 VDBE ops, 32 function arguments, LIKE pattern 10000, trigger depth 100, no worker threads, no ATTACH. Waiting for the
+write lock is retried for at most 30 s, then a clean refusal (exit 1). A single C call that does not return to the VM (a huge `zeroblob` within the
+limit, a big sort) is bounded by the limits, not by the budget; the budget is checked between VM operations.
+
+Triggers and views a migration creates run LATER, under the APPLICATION's connection and settings, outside the runner's authorizer, limits and
+budget: `CREATE TRIGGER ... BEGIN DELETE FROM items; END;` is accepted (only the static denylist applies to its body). The application should set
+`PRAGMA trusted_schema = OFF` on every connection, `enable_load_extension(False)`, and ideally its own authorizer. A top-level
+`DELETE FROM items;` is allowed by design (only the row-count guard, which a `-- migrate: may-delete` or a direct `DELETE FROM t` satisfies).
+
 What this does NOT catch: a function that is not on the denylist but is used inside a trigger or view body is not vetted by the allowlist
 (the CREATE TRIGGER statement is what the guard sees, the body runs later; the denylist above is the static answer, and
 `trusted_schema=OFF` on the application connection is the runtime one); data content (an `UPDATE` that sets every price to 0 is legal SQL; only
