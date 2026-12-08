@@ -581,6 +581,8 @@ def _main(R, MANIFEST, ONLY):
     gate_at, first_sql = mg.find("the verdict does not list exactly"), mg.find("sql.sh\" app_migrator")
     if not 0 <= gate_at < first_sql or mg.find("no verdict at") < 0 or mg.find("no verdict at") > first_sql: fail("RUNNER", "the verdict checks must come before the first database session (sql.sh app_migrator)")
     if mg.count('= "${vsums[$k]}"') < 2: fail("RUNNER", "migrate.sh must verify every file against the verdict twice: up front and again right before sending it")
+    cw_ = re.search(r"cw='([^']*)'", mg)
+    if MP is None or not cw_ or cw_.group(1) != "|".join(getattr(MP, "CLIENT_WORDS", ())): fail("RUNNER", "migrate.sh's cw= list must equal migration_policy.CLIENT_WORDS (the client's colon-less commands)")
     if re.search(r"sql\.sh\"? (ops_admin|sa|app_rw)", mg): fail("RUNNER", "migrate.sh may only act as app_migrator")
     if mg.count("INSERT INTO migrations.ledger") != 1 or "COMMIT TRANSACTION" not in mg or mg.index("INSERT INTO migrations.ledger") > mg.index("COMMIT TRANSACTION"): fail("RUNNER", "the ledger row must be inserted before COMMIT in the same transaction as the file")
     bk = code(rd(M + "/bootstrap/backup.sh"))

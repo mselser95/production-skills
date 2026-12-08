@@ -207,6 +207,8 @@ RED = [
  ("runner loses the applock", "RUNNER", sub(SH + "migrate.sh", "sp_getapplock", "sp_noop"), "sp_getapplock", False),
  ("runner loses the verdict path", "RUNNER", sub(SH + "migrate.sh", "verdict=/verdict/verdict", "verdict=/nowhere/verdict"), "must keep verdict=/verdict/verdict", False),
  ("runner drops its verdict refusal text", "RUNNER", sub(SH + "migrate.sh", "does not list exactly the migration files", "does not match", True), "does not list exactly the migration files", False),
+ ("the runner's directive list drops a word", "RUNNER", sub(SH + "migrate.sh", "cw='reset|ed|quit|exit'", "cw='reset|ed|quit'"), "must equal migration_policy.CLIENT_WORDS", False),
+ ("the policy's directive list drops a word", "RUNNER", sub(SH + "migration_policy.py", 'CLIENT_WORDS = ("reset", "ed", "quit", "exit")', 'CLIENT_WORDS = ("reset", "ed", "quit")'), "must equal migration_policy.CLIENT_WORDS", False),
  ("the receipt variable returns in the runner", "RUNNER", append(SH + "migrate.sh", ': "${MIGRATE_POLICY_RECEIPT:-}"'), "MIGRATE_POLICY_RECEIPT is gone", False),
  ("the receipt variable returns in compose", "RUNNER", sub(CO, "      MIGRATIONS_DIR: /migrations\n", "      MIGRATIONS_DIR: /migrations\n      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}\n"), "MIGRATE_POLICY_RECEIPT is gone", False),
  ("a database session opens before the verdict is read", "RUNNER", sub(SH + "migrate.sh", 'i=0\nfor f in "${files[@]}"; do\n  i=$((i+1))', 'bash "$boot/sql.sh" app_migrator -Q x\ni=0\nfor f in "${files[@]}"; do\n  i=$((i+1))'), "before the first database session", False),
@@ -436,6 +438,15 @@ def pol_case(tag, setup, pre, mut, rc, text):
         return not os.path.exists(vf)
     return run
 def s_none(md): pass
+def s_col(line):
+    """0006 = the reviewed exploit shape: a table whose column line is `line` (a client command word at the start of a raw line)"""
+    def f(md): open(os.path.join(md, "0006_x.sql"), "w", newline="").write("SET XACT_ABORT ON;\nCREATE TABLE app.t_x (\n  id bigint NOT NULL,\n%s\n  CONSTRAINT pk_t_x PRIMARY KEY CLUSTERED (id)\n);\n" % line)
+    return f
+def s_raw(body):
+    def f(md): open(os.path.join(md, "0006_x.sql"), "w", newline="").write(body)
+    return f
+WORDS = '("reset", "ed", "quit", "exit")'
+def drop_word(w): return [("CLIENT_WORDS = " + WORDS, "CLIENT_WORDS = " + WORDS.replace('"%s", ' % w, "").replace(', "%s"' % w, ""))]
 def s_empty(md):
     for f in os.listdir(md):
         if f.endswith(".sql"): os.unlink(os.path.join(md, f))
@@ -465,6 +476,7 @@ FAKE_SQL = """#!/usr/bin/env bash
 # fake client: count every call; on `-i FILE` keep a copy of what would be sent; FAKE_SWAP="NAME:TEXT" rewrites that migration at the FIRST call (a swap between the policy run and the send)
 echo "$*" >>"$FAKE_DIR/calls"
 if [ -n "${FAKE_SWAP:-}" ] && [ ! -e "$FAKE_DIR/swapped" ]; then : >"$FAKE_DIR/swapped"; printf '%s\\n' "${FAKE_SWAP#*:}" >"$MIGRATIONS_DIR/${FAKE_SWAP%%:*}"; fi
+case " $* " in *" -Q "*) if [ -n "${FAKE_REWRITE:-}" ] && [ ! -e "$FAKE_DIR/rewritten" ]; then : >"$FAKE_DIR/rewritten"; printf '%s\\n' "${FAKE_REWRITE#*:}" >"$MIGRATIONS_DIR/${FAKE_REWRITE%%:*}"; fi;; esac
 while [ "$#" -gt 0 ]; do [ "$1" = -i ] && { cat -- "$2" >>"$FAKE_DIR/sent"; break; }; shift; done
 exit 0
 """
@@ -505,6 +517,13 @@ def runner_case(tag, setup, edits, want_rc0, text, calls, swap=None, env_extra=N
         return not (sent_absent and sent_absent in sent)
     return run
 def r_none(d, md, vf): pass
+def forge(body):
+    """a verdict a hostile or buggy policy could have written for a file the runner's own directive grep must still refuse: right policy hash, right file hashes"""
+    def f(d, md, vf):
+        open(os.path.join(md, "0006_x.sql"), "w", newline="").write(body)
+        me = hashlib.sha256(open(os.path.join(d, "boot", "migration_policy.py"), "rb").read()).hexdigest()
+        open(vf, "w").write("%s  migration_policy.py\n" % me + "".join("%s  %s\n" % (hashlib.sha256(open(os.path.join(md, x), "rb").read()).hexdigest(), x) for x in sorted(os.listdir(md)) if x.endswith(".sql")))
+    return f
 def r_finding(d, md, vf): s_finding(md); os.unlink(vf) if os.path.exists(vf) else None; run_policy(d, md, vf)   # the policy refuses: it leaves no verdict
 def r_bad(d, md, vf): s_bad(md); run_policy(d, md, vf)
 def r_empty(d, md, vf): s_empty(md); run_policy(d, md, vf)
@@ -535,6 +554,10 @@ RUNNERS = [
  ("runner: a verdict missing a present file is refused, the client is never called", runner_case("short", r_drop_last_line, SET_OFF, False, "does not list exactly", 0)),
  ("runner: a malformed verdict line is refused, the client is never called", runner_case("malformed", r_malformed, [('{ echo "REFUSE: policy: malformed verdict line" >&2; exit 1; }', "{ vsums+=(0); vnames+=(0); continue; }")], False, "malformed verdict line", 0)),
  ("runner: a file edited after the policy ran is refused BEFORE any session (earlier files untouched)", runner_case("edited", r_edit_last, [('for k in "${!files[@]}"; do\n  [ "$(sha256sum', 'for k in ; do\n  [ "$(sha256sum')], False, "differs from the bytes the policy accepted", 0)),
+ ("runner: the runner's own grep refuses a `reset` line even when a verdict lists the file", runner_case("w_reset", forge("SET XACT_ABORT ON;\nreset int;\n"), [("cw='reset|ed|quit|exit'", "cw='ed|quit|exit'")], False, "holds a client directive", 10)),
+ ("runner: the runner's own grep is case-insensitive and tolerates a leading tab", runner_case("w_case", forge("SET XACT_ABORT ON;\n\tExit\n"), [(" | tr 'A-Z' 'a-z'", "")], False, "holds a client directive", 10)),
+ ("runner: the runner's own grep treats a lone CR as a line end", runner_case("w_cr", forge("SET XACT_ABORT ON;\rquit\n"), [("tr '\\r' '\\n' <\"$body\" | ", "cat \"$body\" | ")], False, "holds a client directive", 10)),
+ ("runner: the bytes sent are the verified private copy, not the mounted file rewritten after the copy was made", runner_case("copy", r_none, [('    cat "$body"; printf', '    cat "$f"; printf')], True, "migrate: 5 applied", None, env_extra={"FAKE_REWRITE": "0001_customers.sql:-- REWRITTEN-AFTER-COPY"}, sent_absent="REWRITTEN-AFTER-COPY")),
  ("runner: a file swapped between the up-front check and its send is refused; the swapped bytes are never sent", runner_case("swap", r_none, [('  [ "$C" = "${vsums[$k]}" ] ||', '  [ -n "$C" ] ||')], False, "differs from the bytes the policy accepted", 2, swap="0002_orders.sql:SET XACT_ABORT ON; -- SWAPPED-BYTES", sent_absent="SWAPPED-BYTES")),
 ]
 POLC = RUNNERS + [
@@ -543,6 +566,15 @@ POLC = RUNNERS + [
  ("policy: the verdict names the policy file's own bytes", pol_case("me", s_none, [], [('me = hashlib.sha256(fh.read()).hexdigest()', 'me = "0" * 64')], 0, "verdict written")),
  ("policy: the verdict hashes the bytes that were classified", pol_case("bytes", s_none, [], [("digests[f] = hashlib.sha256(raw).hexdigest()", "digests[f] = hashlib.sha256(b\"\").hexdigest()")], 0, "verdict written")),
  ("policy: a stale verdict is removed before classifying, on findings", pol_case("stale", s_finding, [], [("            remove_stale(path)\n            digests = {}", "            digests = {}")], 1, "DROP")),
+ ("policy: `reset` at the start of a line is refused (the reviewed exploit file: it clears the client's buffer)", pol_case("w_reset", s_col("reset int NULL,"), [], drop_word("reset"), 1, "command word")),
+ ("policy: `Quit` after a tab is refused (mixed case, leading tab)", pol_case("w_quit", s_col("\tQuit int NULL,"), [], drop_word("quit"), 1, "command word")),
+ ("policy: `EXIT(` is refused (the client runs the query)", pol_case("w_exit", s_col("  EXIT(SELECT 1) int NULL,"), [], drop_word("exit"), 1, "command word")),
+ ("policy: `ed` is refused", pol_case("w_ed", s_col("ed int NULL,"), [], drop_word("ed"), 1, "command word")),
+ ("policy: a command word alone on a line inside a string literal is refused (the client matches by line)", pol_case("w_str", s_raw("SET XACT_ABORT ON;\nCREATE VIEW app.v_x AS SELECT 'a\nquit\nb' AS c;\n"), [], drop_word("quit"), 1, "command word")),
+ ("policy: a command word alone on a line inside a block comment is refused", pol_case("w_cmt", s_raw("SET XACT_ABORT ON;\n/* note\n  Reset\n*/\nCREATE TABLE app.t_x (id bigint NOT NULL, CONSTRAINT pk_t_x PRIMARY KEY CLUSTERED (id));\n"), [], drop_word("reset"), 1, "command word")),
+ ("policy: a lone CR before a command word is a line start", pol_case("w_cr", s_raw("SET XACT_ABORT ON;\rexit\nCREATE TABLE app.t_x (id bigint NOT NULL, CONSTRAINT pk_t_x PRIMARY KEY CLUSTERED (id));\n"), [], drop_word("exit"), 1, "command word")),
+ ("policy: a command word as a column name NOT at the line start is accepted", pol_case("w_mid", s_col("  a int, reset int NULL,"), [], [("(?:^|[\\r\\n])[^\\S\\r\\n]*(%s)", "(%s)")], 0, "verdict written")),
+ ("policy: an identifier that merely starts with a command word is accepted", pol_case("w_pre", s_col("reset_at datetime2 NULL,"), [], [("(?![A-Za-z0-9_])", "")], 0, "verdict written")),
  ("policy: an empty migrations directory exits 2 (P-SELF), no verdict", pol_case("empty", s_empty, [], [("    if not files: raise SelfError(", "    if False: raise SelfError(")], 2, "P-SELF")),
  ("policy: undecodable bytes exit 2 (P-SELF), no verdict", pol_case("bad", s_bad, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (OSError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),
  ("policy: a .sql that is a directory exits 2 (P-SELF), no verdict", pol_case("dir", s_dir, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (UnicodeDecodeError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),

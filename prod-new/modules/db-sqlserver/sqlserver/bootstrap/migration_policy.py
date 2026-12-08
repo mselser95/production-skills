@@ -370,6 +370,10 @@ def classify_migration(text, where):
             out.append(("MIGRATION", "%s: line %d: a `:` token outside `::` (a sqlcmd directive) is refused" % (where, t[2]))); break
     if "$(" in text: out.append(("MIGRATION", "%s: `$(` (sqlcmd variable substitution) is refused anywhere, strings and comments included" % where))
     if "!!" in text: out.append(("MIGRATION", "%s: `!!` (sqlcmd shell escape) is refused anywhere" % where))
+    # the client matches commands BY LINE (not by SQL token): bare command words at the start of a raw line, in code, strings and comments alike, case-insensitive.
+    # `reset_at` is one identifier (no match); `reset int`, `reset,` and `EXIT(...)` are refused. A lone CR also ends a line for this purpose. migrate.sh holds the same list.
+    m_ = re.search(r"(?:^|[\r\n])[^\S\r\n]*(%s)(?![A-Za-z0-9_])" % "|".join(CLIENT_WORDS), text, re.I)
+    if m_: out.append(("MIGRATION", "%s: a line starting with the sqlcmd command word `%s` is refused (the client would act on it, strings and comments included)" % (where, m_.group(1))))
     if re.search(r"(?m)^[^\S\n]*:", text): out.append(("MIGRATION", "%s: a line starting with `:` (a sqlcmd directive such as :r) is refused" % where))
     items, comments, problems = split(text)
     for p in problems: out.append(("MIGRATION", "%s: %s" % (where, p)))
@@ -434,6 +438,9 @@ def classify_ledger(text, where):
             continue
         out.append(("SCHEMA", "%s: statement outside the ledger file's allowlist: %s" % (where, c[:60])))
     return out
+
+
+CLIENT_WORDS = ("reset", "ed", "quit", "exit")   # sqlcmd commands that need no colon; `GO` is handled by the batch splitter; migrate.sh's `cw=` must equal this list
 
 
 class SelfError(Exception):

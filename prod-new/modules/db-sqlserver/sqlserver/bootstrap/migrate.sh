@@ -47,7 +47,8 @@ for k in "${!files[@]}"; do
   C=$(sha256sum <"$body" | cut -d' ' -f1)
   [ "$C" = "${vsums[$k]}" ] || { echo "REFUSE: policy: $f differs from the bytes the policy accepted" >&2; exit 1; }
   # defence in depth, same patterns as migration_policy.py: client directives and variable substitution never reach the server connection
-  if grep -qE '\$\(|!!|^[[:space:]]*:' "$body"; then echo "REFUSE: $f holds a client directive or variable" >&2; exit 1; fi
+  cw='reset|ed|quit|exit'   # the client's colon-less commands (the policy's CLIENT_WORDS); matched per raw line, any case, a lone CR counts as a line end
+  if tr '\r' '\n' <"$body" | tr 'A-Z' 'a-z' | grep -qE '\$\(|!!|^[[:space:]]*:|^[[:space:]]*('"$cw"')([^a-z0-9_]|$)'; then echo "REFUSE: $f holds a client directive or variable" >&2; exit 1; fi
   V=$((10#${f%%_*})); N=${f%.sql}
   have=$(bash "$boot/sql.sh" app_migrator -h -1 -Q "SET NOCOUNT ON; SELECT checksum FROM migrations.ledger WHERE version = $V" 2>/dev/null) || { echo "migrate: ledger unreadable" >&2; exit 1; }
   if [ -n "$have" ]; then [ "$have" = "$C" ] || { echo "REFUSE: $f changed after it was applied" >&2; exit 1; }; continue; fi
