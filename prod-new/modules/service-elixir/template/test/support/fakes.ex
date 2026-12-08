@@ -5,7 +5,7 @@ defmodule Service.Fakes do
     @behaviour Service.Orchestration.Telemetry
 
     @impl true
-    def span(pid, name, body) do
+    def span(pid, name, _meta, body) do
       send(pid, {:span, name})
       body.()
     end
@@ -20,12 +20,25 @@ defmodule Service.Fakes do
     def balance(pid, units), do: send(pid, {:balance, units}) && :ok
   end
 
+  defmodule ListStore do
+    @moduledoc "A journal in an Agent: the reference is the Agent's name. Survives a writer crash, not its own."
+    @behaviour Service.Orchestration.EventStore
+
+    def start_link(name), do: Agent.start_link(fn -> [] end, name: name)
+
+    @impl true
+    def append(name, event), do: Agent.update(name, &[event | &1])
+
+    @impl true
+    def events(name), do: name |> Agent.get(& &1) |> Enum.reverse()
+  end
+
   defmodule BrokenTelemetry do
     @moduledoc "Counters that raise: the writer must neither crash nor hide the journal's own failure."
     @behaviour Service.Orchestration.Telemetry
 
     @impl true
-    def span(_pid, _name, body), do: body.()
+    def span(_pid, _name, _meta, body), do: body.()
 
     @impl true
     def command(_pid, _command, _outcome), do: raise("counter down")
@@ -42,6 +55,9 @@ defmodule Service.Fakes do
 
     @impl true
     def append(pid, event), do: send(pid, {:append, event}) && :ok
+
+    @impl true
+    def events(_pid), do: []
   end
 
   defmodule FailingStore do
@@ -49,6 +65,9 @@ defmodule Service.Fakes do
 
     @impl true
     def append(_pid, _event), do: {:error, :disk_full}
+
+    @impl true
+    def events(_pid), do: []
   end
 
   defmodule RaisingStore do
@@ -56,5 +75,8 @@ defmodule Service.Fakes do
 
     @impl true
     def append(_pid, _event), do: raise("journal exploded")
+
+    @impl true
+    def events(_pid), do: []
   end
 end

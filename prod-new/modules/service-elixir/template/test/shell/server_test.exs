@@ -75,4 +75,67 @@ defmodule Service.Shell.ServerTest do
     %{body: metrics} = TestHttp.request(port, "GET", "/metrics")
     assert metrics =~ ~s(svc_commands_total{command="deposit",outcome="failed"} 1)
   end
+
+  defp wait_new(name, old, 0), do: flunk("#{inspect(name)} did not restart (still #{inspect(old)})")
+
+  defp wait_new(name, old, n) do
+    case Process.whereis(name) do
+      pid when is_pid(pid) and pid != old -> pid
+      _ -> Process.sleep(20) && wait_new(name, old, n - 1)
+    end
+  end
+
+  test "a crashed writer comes back with the journal's state: same balance, a replayed id is a duplicate" do
+    {_config, sup, port, _device} = boot(%{}, prefix: :crash_t)
+    assert %{body: "applied\n"} = TestHttp.request(port, "POST", "/deposit?id=a&amount=5")
+    assert %{body: "applied\n"} = TestHttp.request(port, "POST", "/deposit?id=b&amount=2")
+    old = Process.whereis(:"Elixir.crash_t.Ledger")
+    Process.exit(old, :kill)
+    wait_new(:"Elixir.crash_t.Ledger", old, 100)
+    # the listener restarts behind the writer (rest_for_one): ask the supervisor for its new port
+    port = wait_port(sup, port, 100)
+    assert %{status: 200, body: "7\n"} = TestHttp.request(port, "GET", "/balance")
+    assert %{status: 200, body: "duplicate\n"} = TestHttp.request(port, "POST", "/deposit?id=a&amount=5")
+    assert %{status: 200, body: "7\n"} = TestHttp.request(port, "GET", "/balance")
+  end
+
+  defp wait_port(_sup, _old, 0), do: flunk("the listener did not come back")
+
+  defp wait_port(sup, old, n) do
+    port = try_port(sup)
+
+    if is_integer(port) and port != old do
+      port
+    else
+      Process.sleep(20)
+      wait_port(sup, old, n - 1)
+    end
+  end
+
+  defp try_port(sup) do
+    Server.port(sup)
+  catch
+    _kind, _reason -> nil
+  end
+
+  test "a store crash restarts the writer behind it (rest_for_one), so the two never disagree" do
+    {_config, _sup, _port, _device} = boot(%{}, prefix: :store_crash_t)
+    writer = :"Elixir.store_crash_t.Ledger"
+    old = Process.whereis(writer)
+    Process.exit(Process.whereis(Module.concat(:store_crash_t, Service.Shell.MemoryStore)), :kill)
+    assert wait_new(writer, old, 100) != old
+  end
+
+  def forward(_event, _measure, meta, test_pid), do: send(test_pid, {:span, meta})
+
+  test "the ledger span carries the incoming trace id and is parented to the http span" do
+    {_config, _sup, port, _device} = boot()
+    id = {__MODULE__, System.unique_integer()}
+    :telemetry.attach(id, [:service, :span, :stop], &__MODULE__.forward/4, self())
+    on_exit(fn -> :telemetry.detach(id) end)
+    trace = "0af7651916cd43dd8448eb211c80319c"
+    TestHttp.request(port, "POST", "/deposit?id=tr1&amount=1", [{"traceparent", "00-#{trace}-b7ad6b7169203331-01"}])
+    assert_receive {:span, %{name: "http POST /deposit", trace_id: ^trace, span_id: http_span}}, 2000
+    assert_receive {:span, %{name: "svc.deposit", trace_id: ^trace, parent_id: ^http_span}}, 2000
+  end
 end

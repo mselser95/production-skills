@@ -8,6 +8,9 @@ defmodule Service.Shell.ShutdownTest do
     @behaviour Service.Orchestration.EventStore
 
     @impl true
+    def events(_test_pid), do: []
+
+    @impl true
     def append(test_pid, _event) do
       send(test_pid, {:in_flight, self()})
 

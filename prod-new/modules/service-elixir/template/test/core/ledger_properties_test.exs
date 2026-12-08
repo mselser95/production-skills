@@ -40,7 +40,8 @@ defmodule Service.Core.LedgerPropertiesTest do
     check all(events <- list_of(events(), max_length: 60), replay <- events()) do
       {ledger, seen, applied} = run(events)
 
-      if Enum.any?(applied, &(&1.id == replay.id)) do
+      # an invalid event is :invalid whether or not its id was seen: only a valid replay is a duplicate
+      if Event.valid?(replay) and Enum.any?(applied, &(&1.id == replay.id)) do
         assert {:duplicate, ^ledger} = Ledger.decide(ledger, replay, MapSet.member?(seen, replay.id))
       end
     end

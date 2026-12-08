@@ -38,8 +38,10 @@
 #   known-bad        the deny list has its header, five columns per row, a date and non-empty versions
 #   toolchain        mix.exs `elixir: "== X"` is the Elixir version of ELIXIR_IMAGE and RUNTIME_IMAGE (same OTP)
 #   image-digest     every image.lock *_IMAGE is name@sha256:<64 hex>, never latest; Dockerfile FROM only via build args
-#   install-pins     image.lock has HEX_VERSION and REBAR3_SHA256 and gates/deps.sh compares both and fails closed
-#   dockerfile       multi-stage, MIX_ENV=prod release, --check-locked, non-root numeric final USER, no ADD url
+#   install-pins     image.lock has HEX_VERSION and REBAR3_SHA256 and gates/install-tools.sh compares both and fails closed;
+#                    gates/deps.sh installs only through it
+#   dockerfile       multi-stage, MIX_ENV=prod release, --check-locked, non-root numeric final USER, no ADD url, no unpinned
+#                    `mix local.*` (Hex and rebar3 come from gates/install-tools.sh, which checks the pins first)
 #   targets          check-fast and verify exist; verify needs check-fast, sbom and audit; check-fast runs format, compile,
 #                    lock check, architecture and test; no `mutation` target; every target prints its final ok line;
 #                    no recipe line starts with `-` or ends in `|| true` / `|| :`
@@ -59,7 +61,8 @@
 #   production-yaml  every `file::test name` names a real test; gates are the Makefile targets; language is elixir
 #   test-sources     tests may not halt, stop the VM, skip, exclude, leave a test pending or shell out
 #   workflow-paths   the workflow `paths` filters cover every build file and agree between triggers; no schedule; actions
-#                    pinned by commit; read-only token; no secrets
+#                    pinned by commit; read-only token; no secrets; ONE job with a timeout of at most 15 minutes and a cache of
+#                    .mix-home, deps and _build keyed on mix.exs, mix.lock and image.lock
 #   gate-copy        (module tree only) gates/unit-check.sh is byte-identical to scripts/service-elixir-check.sh
 #   service-name     production.yaml `name` is the slot or lower kebab-case
 #   manifest         (--manifest only) module.json: id == directory, language elixir, every template file matches a placement glob
@@ -332,7 +335,7 @@ WF = rd(".github/workflows/elixir-unit.yml") or ""
 PROD = rd("production.yaml") or ""
 
 REQUIRED = ["mix.exs", "mix.lock", ".formatter.exs", "Makefile", "unit.mk", "Dockerfile", "image.lock", "production.yaml", "README.md",
-            ".gitignore", ".dockerignore", ".editorconfig", ".github/workflows/elixir-unit.yml", "gates/in-elixir.sh", "gates/deps.sh",
+            ".gitignore", ".dockerignore", ".editorconfig", ".github/workflows/elixir-unit.yml", "gates/in-elixir.sh", "gates/deps.sh", "gates/install-tools.sh",
             "gates/unit-check.sh", "observability/spans.yaml", "observability/emitted-metrics.yaml", "security/known-bad-versions.tsv",
             "test/test_helper.exs", "test/support/arch.ex", "test/architecture/architecture_test.exs", "test/architecture/negative_test.exs"]
 
@@ -408,7 +411,7 @@ def _():
 
 KNOWN_DIRS = ("lib/service/core/", "lib/service/orchestration/", "lib/service/shell/", "test/core/", "test/orchestration/", "test/shell/",
               "test/architecture/", "test/support/")
-KNOWN_FILES = set(REQUIRED) | {"gates/in-elixir.sh", "gates/deps.sh", "lib/service/"}
+KNOWN_FILES = set(REQUIRED) | {"lib/service/"}
 
 
 @rule("closed-world")
@@ -555,16 +558,19 @@ def _():
         fail("install-pins", "image.lock HEX_VERSION is missing or not X.Y.Z")
     if not re.fullmatch(r"[0-9a-f]{64}", IMG.get("REBAR3_SHA256", "")):
         fail("install-pins", "image.lock REBAR3_SHA256 is missing or not 64 hex")
-    t = rd("gates/deps.sh") or ""
+    t = rd("gates/install-tools.sh") or ""
     code = "\n".join(x for x in t.splitlines() if not x.lstrip().startswith("#"))
     if "s/^HEX_VERSION=//p" not in code or "s/^REBAR3_SHA256=//p" not in code:
-        fail("install-pins", "gates/deps.sh does not read HEX_VERSION and REBAR3_SHA256 from image.lock")
+        fail("install-pins", "gates/install-tools.sh does not read HEX_VERSION and REBAR3_SHA256 from image.lock")
     if not re.search(r'\[ "\$got" = "\$want_rebar" \] \|\| \{[^}]*exit 1', code):
-        fail("install-pins", "gates/deps.sh does not fail closed on a rebar3 checksum mismatch")
+        fail("install-pins", "gates/install-tools.sh does not fail closed on a rebar3 checksum mismatch")
     if not re.search(r'archives/hex-\$want_hex"? \]; then echo[^;]*>&2; exit 1', code):
-        fail("install-pins", "gates/deps.sh does not fail closed on a Hex version mismatch")
+        fail("install-pins", "gates/install-tools.sh does not fail closed on a Hex version mismatch")
     if "set -eu" not in code:
-        fail("install-pins", "gates/deps.sh does not run under set -eu")
+        fail("install-pins", "gates/install-tools.sh does not run under set -eu")
+    d_code = "\n".join(x for x in (rd("gates/deps.sh") or "").splitlines() if not x.lstrip().startswith("#"))
+    if "sh gates/install-tools.sh" not in d_code or re.search(r"mix local\.", d_code):
+        fail("install-pins", "gates/deps.sh must install Hex and rebar3 only through gates/install-tools.sh")
 
 
 @rule("dockerfile")
@@ -586,6 +592,13 @@ def _():
     for x in code:
         if re.match(r"ADD\s+https?://", x):
             fail("dockerfile", "ADD of a URL: %s" % x[:60])
+    for x in code:
+        if re.search(r"\bmix\s+local\.", x):
+            fail("dockerfile", "the Dockerfile runs an unpinned `mix local.*`: install Hex and rebar3 through gates/install-tools.sh: %s" % x[:60])
+    if not any(re.search(r"\bsh gates/install-tools\.sh\b", x) and x.startswith("RUN") for x in code):
+        fail("dockerfile", "the build does not RUN gates/install-tools.sh before it fetches packages")
+    if not any(x.startswith("COPY") and "install-tools.sh" in x for x in code) or not any(x.startswith("COPY") and "image.lock" in x for x in code):
+        fail("dockerfile", "the build does not COPY gates/install-tools.sh and image.lock (the pins it checks)")
     if not any(x.startswith("STOPSIGNAL SIGTERM") for x in code):
         fail("dockerfile", "no STOPSIGNAL SIGTERM (the drain starts on SIGTERM)")
 
@@ -611,6 +624,8 @@ def _():
     for need in ("fmt-check", "compile", "lock-check", "architecture", "test"):
         if need not in steps:
             fail("targets", "check-fast does not run %s" % need)
+    if re.search(r"rm -rf [^\n]*_build(?!/\*/lib/service)", cf):
+        fail("targets", "check-fast removes the whole _build: only this application's own build (_build/*/lib/service) may go, the compiled dependencies are cached")
     if "preflight" not in RULESET.get("check-fast", ([], []))[0]:
         fail("targets", "check-fast does not depend on preflight")
     for t, (_pre, rec) in RULESET.items():
@@ -641,7 +656,8 @@ def mix_invocations(text):
 
 @rule("mix-argv")
 def _():
-    srcs = [("Makefile", MAKE), ("unit.mk", UMK), ("Dockerfile", rd("Dockerfile") or ""), ("gates/deps.sh", "\n".join(x for x in (rd("gates/deps.sh") or "").splitlines() if not x.lstrip().startswith("#")))]
+    srcs = [("Makefile", MAKE), ("unit.mk", UMK), ("Dockerfile", rd("Dockerfile") or ""), ("gates/deps.sh", "\n".join(x for x in (rd("gates/deps.sh") or "").splitlines() if not x.lstrip().startswith("#"))),
+            ("gates/install-tools.sh", "\n".join(x for x in (rd("gates/install-tools.sh") or "").splitlines() if not x.lstrip().startswith("#")))]
     for name, t in srcs:
         lines = "\n".join(x for x in t.splitlines() if not x.lstrip().startswith("#"))
         for task, args in mix_invocations(lines):
@@ -672,7 +688,7 @@ def _():
         for r in runs:
             if "$(OFFLINE)" not in r:
                 fail("offline", "target %s has an in-container run without $(OFFLINE): %s" % (t, r[:50]))
-    online = [t for t, (_p, rec) in RULESET.items() if any(re.search(r"deps\.get(?! --check-locked)|local\.hex|gates/deps\.sh|deps\.unlock", r) for r in rec)]
+    online = [t for t, (_p, rec) in RULESET.items() if any(re.search(r"deps\.get(?! --check-locked)|local\.hex|gates/deps\.sh|gates/install-tools\.sh|deps\.unlock", r) for r in rec)]
     for t in online:
         if t not in ("deps", "lock-write"):
             fail("offline", "target %s fetches code online: only deps and lock-write may" % t)
@@ -742,7 +758,8 @@ def camel(path):
 CORE_BAN = [r"\bSystem\.", r"\bIO\.", r"\bFile\.", r":os\.", r"\bProcess\.", r"\bTask\b", r"\bAgent\b", r"\bGenServer\b", r"\bSupervisor\b", r"\bApplication\.",
             r"\bLogger\b", r"\bDateTime\.", r"\bNaiveDateTime\.", r"\bDate\.", r"\bTime\.", r":rand\b", r":crypto\b", r"\bEnum\.random", r"\bspawn", r"\bsend\(",
             r":ets\b", r":erlang\.(?:system_time|monotonic_time|unique_integer|make_ref)", r"\bmake_ref\(", r"\bService\.(?:Orchestration|Shell)\b",
-            r"\bPlug\b", r"\bBandit\b", r":telemetry\.", r"\buse\s+", r"\bapply\(", r"\bimport\s", r"\balias\s+Service\.(?:Orchestration|Shell)"]
+            r"\bPlug\b", r"\bBandit\b", r":telemetry\.", r"\buse\s+", r"\bapply\(", r"\bimport\s", r"\bEnum\.(?:random|shuffle|take_random)\b", r"\bString\.to_(?:existing_)?atom\b", r"\bself\(", r"\bnode\(",
+            r":erlang\.(?:timestamp|universaltime|localtime|date|time|whereis|start_timer|node|binary_to_atom|list_to_atom)\b", r"\balias\s+Service\.(?:Orchestration|Shell)"]
 ORCH_BAN = [r"\bSystem\.", r"\bIO\.", r"\bFile\.", r":os\.", r"\bApplication\.", r"\bLogger\.", r"\bService\.Shell\b", r"\bPlug\b", r"\bBandit\b",
             r":telemetry\.", r"\bThousandIsland\b", r":gen_tcp\b", r":inet\b", r":httpc\b", r":crypto\b", r"\bProcess\.sleep"]
 
@@ -777,14 +794,14 @@ def _():
         if need not in t:
             fail("arch-test", "architecture_test.exs does not mention %s" % need)
     a = strip_ex(rd("test/support/arch.ex") or "")
-    for need in (":beam_lib.chunks", "[:imports]", "@pure", "@erlang_effects", "@env_readers", "Service.Shell.Config"):
+    for need in (":beam_lib.chunks", "[:imports]", "@pure", "@erlang_effects", "@core_erlang_pure", "@impure_functions", "@env_readers", "Service.Shell.Config"):
         if need not in a:
             fail("arch-test", "test/support/arch.ex does not hold %s (the compiled-code rules)" % need)
     n = rd("test/architecture/negative_test.exs") or ""
     fam = re.search(r"@core_families \[(.*?)\n  \]", n, re.S)
-    if not fam or len(re.findall(r"^    \{\"[^\"]+\"", fam.group(1), re.M)) < 15:
-        fail("arch-test", "negative_test.exs plants fewer than 15 core violation families")
-    for need in ("judge_source", "the honest core module stays clean", "orchestration violation caught", "outside Service.Shell.Config"):
+    if not fam or len(re.findall(r"^    \{\"[^\"]+\"", fam.group(1), re.M)) < 30:
+        fail("arch-test", "negative_test.exs plants fewer than 30 core violation families")
+    for need in ("judge_source", "the honest core module stays clean", "orchestration violation caught", "outside Service.Shell.Config", "stay clean in the core"):
         if need not in n:
             fail("arch-test", "negative_test.exs lacks %r" % need)
     if "xref graph --format cycles" not in recipe_text("architecture"):
@@ -961,10 +978,26 @@ def _():
         for c in cover:
             if ps is not None and c not in ps:
                 fail("workflow-paths", "the %s path filter does not cover %s" % (trig, c))
-    for c in ("make deps", "make check-fast", "make verify"):
-        if c not in WF:
+    wf_code = "\n".join(x for x in WF.splitlines() if not x.lstrip().startswith("#"))
+    for c in ("make deps", "make verify"):
+        if not re.search(r"^\s+(?:- )?run: %s$" % re.escape(c), wf_code, re.M):
             fail("workflow-paths", "the workflow never runs `%s`" % c)
-    if not re.search(r"workflow_call:\n    inputs:\n      working-directory:\n", WF):
+    if "make check-fast" in wf_code or len(re.findall(r"^  [a-z-]+:\n    runs-on:", WF, re.M)) != 1:
+        fail("workflow-paths", "the workflow must be ONE job running `make verify` (which includes check-fast), not a second cold runner")
+    mt = re.search(r"^    timeout-minutes: (\d+)$", WF, re.M)
+    if not mt or int(mt.group(1)) > 15:
+        fail("workflow-paths", "the job has no timeout-minutes, or one above 15")
+    cm = re.search(r"uses: actions/cache@[0-9a-f]{40}[^\n]*\n        with:\n          path: \|\n((?:            [^\n]+\n)+)          key: ([^\n]+)\n", WF)
+    if not cm:
+        fail("workflow-paths", "the workflow has no actions/cache step with a path list and a key")
+    else:
+        for need in (".mix-home", "deps", "_build"):
+            if not re.search(r"/%s$" % re.escape(need), cm.group(1), re.M):
+                fail("workflow-paths", "the cache does not hold %s" % need)
+        for need in ("mix.exs", "mix.lock", "image.lock"):
+            if need not in cm.group(2):
+                fail("workflow-paths", "the cache key does not hash %s" % need)
+    if "workflow_call" not in WF or not re.search(r"workflow_call:\n    inputs:\n      working-directory:\n", WF):
         fail("workflow-paths", "the workflow cannot be called with a working-directory")
 
 

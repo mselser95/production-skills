@@ -190,16 +190,36 @@ _green() { local name="$1" fn="$2" out
   if ! "$fn"; then bad "$name: the honest variant did not apply"; return; fi
   out="$(runcheck)"; if [ "$out" = "service-elixir-check: ok" ]; then ok; else bad "honest variant '$name' went red: $(head -c 300 <<<"$out")"; fi; }
 green() { dispatch "green $1" _green "$@"; }
-# py FILE PYTHON-BODY: edit a file of $U with python (variables: p = path, s = text); the body must change s
+# py FILE PYTHON-BODY: edit a file of $U with python (variables: p = path, s = text); the body must change s. `s.replace(old, new, 1)`
+# is checked like `sub`: the anchor must occur EXACTLY once and not only in comment lines; `s.replace(old, new)` (every
+# occurrence) needs at least one occurrence outside a comment. A vacuous or ambiguous anchor is an AssertionError, i.e. the case fails.
 py() { python3 -I -B -c '
 import sys
-p = sys.argv[1]; s = open(p, encoding="utf-8").read(); o = s
+class S(str):
+    def replace(self, old, new, count=-1):
+        n = self.count(old)
+        assert n >= 1, "anchor absent: %r" % old[:60]
+        if count == 1:
+            assert n == 1, "anchor occurs %d times (must be exactly once): %r" % (n, old[:60])
+        live, pos = False, -1
+        while True:
+            pos = str.find(self, old, pos + 1)
+            if pos < 0: break
+            a = pos
+            while a < len(self) and self[a] == chr(10): a += 1
+            line = self[self.rfind(chr(10), 0, a) + 1:(self.find(chr(10), a) if self.find(chr(10), a) >= 0 else len(self))]
+            live = live or not line.lstrip().startswith("#")
+        assert live, "anchor only in comments: %r" % old[:60]
+        return S(str.replace(self, old, new, count))
+p = sys.argv[1]; s = S(open(p, encoding="utf-8").read()); o = str(s)
 exec(sys.argv[2])
-assert s != o, "the python edit changed nothing"
+assert str(s) != o, "the python edit changed nothing"
 open(p, "w", encoding="utf-8").write(s)' "$U/$1" "$2"; }
 
 m_rm_file() { [ -f "$U/$1" ] && rm "${U:?}/$1"; }
 m_rm_deps_sh() { m_rm_file gates/deps.sh; }
+m_rm_install_tools() { m_rm_file gates/install-tools.sh; }
+m_wf_second_job() { py .github/workflows/elixir-unit.yml 's = s + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check-fast\n"'; }
 m_symlink() { ln -s README.md "$U/link.md"; }
 m_binary() { printf '\377\376x' >"$U/lib/service/core/bad.ex"; }
 m_nonascii() { printf 'caf\303\251\n' >>"$U/README.md"; }
@@ -250,7 +270,7 @@ m_os_getenv() { py lib/service/shell/server.ex 's = s.replace("    prefix = Keyw
 m_wf_pathdiff() { py .github/workflows/elixir-unit.yml 'i = s.rindex("      - \"lib/**\"\n"); s = s[:i] + s[i + len("      - \"lib/**\"\n"):]'; }
 m_wf_reorder() { py .github/workflows/elixir-unit.yml 'a = "      - \"lib/**\"\n      - \"test/**\"\n"; assert a in s; s = s.replace(a, "      - \"test/**\"\n      - \"lib/**\"\n")'; }
 m_mix_comment() { py mix.exs 's = s.replace("  def project do\n", "  # elixir: \"~> 1.0\" and warnings_as_errors: false would be bad, in a comment they are text\n  def project do\n", 1)'; }
-m_arch_neg() { py test/architecture/negative_test.exs 's = s.replace("    {\"system\", ", "    {\"system call\", ", 1)'; }
+m_arch_neg() { py test/architecture/negative_test.exs 's = s.replace("@core_families [\n    {\"system\", ", "@core_families [\n    {\"system call\", ", 1)'; }
 m_manifest_setup() { local m="$W/m/service-elixir"; rm -rf "${W:?}/m"; mkdir -p "$m/scripts"; cp "$MOD/module.json" "$m/module.json"; cp "$CHECK" "$m/scripts/service-elixir-check.sh"; cp -R "$U" "$m/template"; }
 _manifest() { local rule="$1" name="$2" msg="$3" old="$4" new="$5" out m="$W/m/service-elixir"
   ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
@@ -269,6 +289,7 @@ manifest() { dispatch "manifest $1" _manifest "$@"; }
 
 # files
 mutfn files "missing gates/deps.sh" "missing gates/deps.sh" m_rm_deps_sh
+mutfn files "missing gates/install-tools.sh" "missing gates/install-tools.sh" m_rm_install_tools
 mutfn files "an image.lock with no pin" "image.lock holds no KEY=VALUE pin" m_img_empty
 mut files "image.lock repeats a key" "image.lock repeats HEX_VERSION" image.lock $'HEX_VERSION=2.8.0\n' $'HEX_VERSION=2.8.0\nHEX_VERSION=2.8.0\n'
 # readable / ascii / secrets
@@ -331,11 +352,15 @@ mut image-digest "a literal FROM" "not a build arg" Dockerfile 'FROM ${ELIXIR_IM
 # install-pins
 mut install-pins "a loose Hex version" "HEX_VERSION is missing" image.lock 'HEX_VERSION=2.8.0' 'HEX_VERSION=2.8'
 mut install-pins "a short rebar3 checksum" "REBAR3_SHA256 is missing" image.lock 'REBAR3_SHA256=4df37f2f' 'REBAR3_SHA256=4df3'
-mut install-pins "rebar3 mismatch does not fail" "rebar3 checksum mismatch" gates/deps.sh '[ "$got" = "$want_rebar" ] || { echo "deps: rebar3 sha256 is not the one in image.lock" >&2; exit 1; }' '[ "$got" = "$want_rebar" ] || true'
-mut install-pins "Hex mismatch does not fail" "Hex version mismatch" gates/deps.sh '(see image.lock HEX_VERSION)" >&2; exit 1; fi' '(see image.lock HEX_VERSION)" >&2; fi'
-mut install-pins "no set -e" "does not run under set -eu" gates/deps.sh 'set -eu' 'set -u'
-mut install-pins "the pins are not read" "does not read HEX_VERSION" gates/deps.sh 's/^HEX_VERSION=//p' 's/^HEX_VERSIONX=//p'
+mut install-pins "rebar3 mismatch does not fail" "rebar3 checksum mismatch" gates/install-tools.sh '[ "$got" = "$want_rebar" ] || { echo "install-tools: rebar3 sha256 is not the one in image.lock" >&2; exit 1; }' '[ "$got" = "$want_rebar" ] || true'
+mut install-pins "Hex mismatch does not fail" "Hex version mismatch" gates/install-tools.sh '(see image.lock HEX_VERSION)" >&2; exit 1; fi' '(see image.lock HEX_VERSION)" >&2; fi'
+mut install-pins "no set -e" "does not run under set -eu" gates/install-tools.sh 'set -eu' 'set -u'
+mut install-pins "the pins are not read" "does not read HEX_VERSION" gates/install-tools.sh 's/^HEX_VERSION=//p' 's/^HEX_VERSIONX=//p'
 # dockerfile
+mut dockerfile "an unpinned mix local.hex" "unpinned .mix local" Dockerfile 'RUN sh gates/install-tools.sh && mix deps.get' 'RUN mix local.hex --force && mix deps.get'
+mut dockerfile "the installer is not run" "does not RUN gates/install-tools.sh" Dockerfile 'RUN sh gates/install-tools.sh && mix deps.get' 'RUN mix deps.get'
+mut dockerfile "the installer is not copied" "does not COPY gates/install-tools.sh" Dockerfile 'COPY gates/install-tools.sh ./gates/install-tools.sh' 'COPY mix.exs ./x.exs'
+mut install-pins "deps.sh installs on its own" "only through gates/install-tools.sh" gates/deps.sh $'sh gates/install-tools.sh\n' $'mix local.hex --force\n'
 mut dockerfile "single stage" "not multi-stage" Dockerfile 'FROM ${RUNTIME_IMAGE}' 'RUN true'
 mut dockerfile "dev build" "does not set MIX_ENV=prod" Dockerfile 'ENV MIX_ENV=prod' 'ENV MIX_ENV=dev'
 mut dockerfile "no release" "does not run .mix release" Dockerfile 'RUN mix release --path /out' 'RUN mix compile'
@@ -355,6 +380,7 @@ mut targets "a target without its ok line" "target fmt does not end" unit.mk '@e
 mut targets "a recipe that cannot fail" "cannot fail" unit.mk $'\t$(IN) mix format\n' $'\t$(IN) mix format || true\n'
 mut targets "a dash-prefixed recipe" "cannot fail" unit.mk $'\t$(OFFLINE) $(TESTENV) $(IN) mix compile --force --warnings-as-errors\n' $'\t-$(OFFLINE) $(TESTENV) $(IN) mix compile --force --warnings-as-errors\n'
 mut targets "no preflight target" "no .preflight. target" Makefile $'preflight:\n\t$(UNIT_DIR)gates/unit-check.sh' $'preflightx:\n\t$(UNIT_DIR)gates/unit-check.sh'
+mut targets "the whole _build removed" "removes the whole _build" Makefile 'rm -rf $(UNIT_DIR)_build/*/lib/service' 'rm -rf $(UNIT_DIR)_build'
 # mix-argv
 mut mix-argv "the tests skip the dependency check" "weakens the check" unit.mk 'mix test --warnings-as-errors >' 'mix test --warnings-as-errors --no-deps-check >'
 mut mix-argv "the architecture run is narrowed" "narrows or weakens" unit.mk 'mix test test/architecture' 'mix test test/architecture --only never'
@@ -397,6 +423,9 @@ mut zones "the core names the shell" "uses Service.Shell" lib/service/core/event
 mut zones "the core names the orchestration" "uses Service.Orchestration" lib/service/core/event.ex $'  @max_id_length 64\n' $'  @max_id_length 64\n  @x Service.Orchestration.SeenWindow\n'
 mut zones "the core reads the clock" "uses System" lib/service/core/event.ex 'def max_id_length, do: @max_id_length' 'def max_id_length, do: System.system_time() && @max_id_length'
 mut zones "the core prints" "uses IO" lib/service/core/ledger.ex 'def empty, do: %__MODULE__{}' 'def empty, do: IO.puts("x") && %__MODULE__{}'
+mut zones "the core draws a random number" "uses Enum.random" lib/service/core/ledger.ex 'def empty, do: %__MODULE__{}' 'def empty, do: Enum.random([1]) && %__MODULE__{}'
+mut zones "the core reads its own pid" "uses self" lib/service/core/ledger.ex 'def empty, do: %__MODULE__{}' 'def empty, do: self() && %__MODULE__{}'
+mut zones "the core makes atoms from data" "uses String.to_atom" lib/service/core/ledger.ex 'def empty, do: %__MODULE__{}' 'def empty, do: String.to_atom("x") && %__MODULE__{}'
 mut zones "the core spawns" "uses spawn" lib/service/core/ledger.ex 'def empty, do: %__MODULE__{}' 'def empty, do: spawn(fn -> :ok end) && %__MODULE__{}'
 mut zones "the core imports" "uses import" lib/service/core/ledger.ex '  alias Service.Core.Event' '  import Enum'
 mut zones "the core logs" "uses Logger" lib/service/core/ledger.ex 'def empty, do: %__MODULE__{}' 'def empty, do: Logger.info("x") && %__MODULE__{}'
@@ -419,8 +448,11 @@ mut arch-test "the zone test lost its reads" "does not mention Arch.application_
 mut arch-test "the zone names" "does not mention :orchestration" test/architecture/architecture_test.exs ':orchestration' ':orchestratio' all
 mut arch-test "the compiled-code reader" "does not hold :beam_lib.chunks" test/support/arch.ex ':beam_lib.chunks' ':beam_lib.chunkz'
 mut arch-test "the effects deny list" "does not hold @erlang_effects" test/support/arch.ex '@erlang_effects' '@erlang_effectz' all
+mut arch-test "the core :erlang allowlist" "does not hold @core_erlang_pure" test/support/arch.ex '@core_erlang_pure' '@core_erlang_pur' all
+mut arch-test "the function-level denials" "does not hold @impure_functions" test/support/arch.ex '@impure_functions' '@impure_functionz' all
+mut arch-test "the honest-core control for the allowlist" "lacks .stay clean in the core" test/architecture/negative_test.exs 'stay clean in the core' 'stay fine'
 mut arch-test "the env readers" "does not hold @env_readers" test/support/arch.ex '@env_readers' '@env_readerz' all
-mutfn arch-test "too few planted families" "fewer than 15 core violation families" m_arch_families
+mutfn arch-test "too few planted families" "fewer than 30 core violation families" m_arch_families
 mut arch-test "the honest control" "lacks .the honest core module stays clean" test/architecture/negative_test.exs 'the honest core module stays clean' 'an honest module'
 mut arch-test "no cycle check" "xref graph --format cycles" unit.mk 'mix xref graph --format cycles --fail-above 0' 'mix xref graph --format stats'
 mut arch-test "the architecture target skips the test" "does not run test/architecture" unit.mk 'mix test test/architecture' 'mix compile'
@@ -469,6 +501,10 @@ mut test-sources "a narrowed run" "narrows the run" test/test_helper.exs 'timeou
 mut test-sources "the runner reconfigured" "ExUnit.configure" test/shell/logs_test.exs $'  alias Service.Shell.Logs\n' $'  alias Service.Shell.Logs\n  ExUnit.configure(exclude: [:x])\n'
 green "words skip and halt in a comment and a string of a test" m_test_word_skip
 # workflow-paths
+mutfn workflow-paths "a second job" "ONE job" m_wf_second_job
+mut workflow-paths "no job timeout" "no timeout-minutes, or one above 15" .github/workflows/elixir-unit.yml '    timeout-minutes: 10' '    timeout-minutes: 25'
+mut workflow-paths "_build not cached" "cache does not hold _build" .github/workflows/elixir-unit.yml $'            ${{ inputs.working-directory || \'.\' }}/_build\n' ''
+mut workflow-paths "the cache key ignores the lock" "key does not hash mix.lock" .github/workflows/elixir-unit.yml "hashFiles('**/mix.exs', '**/mix.lock', '**/image.lock')" "hashFiles('**/mix.exs', '**/image.lock')"
 mut workflow-paths "a schedule" "defines a schedule" .github/workflows/elixir-unit.yml $'  workflow_call:\n    inputs:' $'  schedule:\n    - cron: "1 2 * * *"\n  workflow_call:\n    inputs:'
 mutfn workflow-paths "filters that differ" "differ|does not cover lib" m_wf_pathdiff
 mut workflow-paths "a build file left out" "does not cover security" .github/workflows/elixir-unit.yml '      - "security/**"' '      - "securityx/**"' all

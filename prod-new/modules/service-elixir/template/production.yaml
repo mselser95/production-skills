@@ -46,6 +46,12 @@ implemented:
   graceful_drain: shell/shutdown_test.exs::a request in flight across shutdown completes, readiness drops first, new connections are refused
   refuses_bad_config: shell/config_test.exs::the error names the variable and never the value
   structured_logs: shell/logs_test.exs::logs escape quotes, backslashes and control characters
+  crash_recovery: orchestration/ledger_server_test.exs::a crashed writer restarts from the journal: the balance matches it and a replayed id is a duplicate
+  crash_recovery_window: orchestration/ledger_server_test.exs::the window is rebuilt from the journal's last ids in order, so the bound applies
+  crash_recovery_end_to_end: shell/server_test.exs::a crashed writer comes back with the journal's state: same balance, a replayed id is a duplicate
+  store_crash_restarts_writer: shell/server_test.exs::a store crash restarts the writer behind it (rest_for_one), so the two never disagree
+  writer_unavailable_is_503: shell/router_exit_test.exs::a writer that does not answer in time answers 503 with a JSON body and a log line
+  span_carries_trace: shell/server_test.exs::the ledger span carries the incoming trace id and is parented to the http span
 
 driven:
   composition_root: lib/service/shell/server.ex#init

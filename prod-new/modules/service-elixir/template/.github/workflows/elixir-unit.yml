@@ -3,7 +3,13 @@
 # through gates/in-elixir.sh in the Elixir image pinned by digest in image.lock (docker is preinstalled on the
 # runner). No secrets are used or referenced and no schedule is defined. The `paths` filters list every
 # build-relevant file the check (scripts/service-elixir-check.sh, rule `workflow-paths`) knows, so a change to any
-# of them triggers the run and an unrelated path does not; the Mix home is cached by the CONTENT of mix.lock and image.lock.
+# of them triggers the run and an unrelated path does not.
+# ONE job: `make verify` is check-fast plus the SBOM and the audit, so a second job would run check-fast again on a second
+# cold runner. The Mix home, the fetched packages (deps/) and their compiled build (_build/) are cached by the CONTENT of
+# mix.exs, mix.lock and image.lock (which carries the toolchain image digest and the Hex and rebar3 pins); check-fast removes
+# only this application's own build, never the dependencies'. Cost, measured on a laptop through Docker Desktop: a COLD
+# run (`make deps` compiling every dependency) took about 4 to 5 minutes, a run with the cache restored about 15 seconds
+# of gates plus the container starts; hence the 10-minute job timeout, which covers a cold run with margin.
 name: elixir-unit
 
 on:
@@ -61,43 +67,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check-fast:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory || '.' }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: guard
-        id: guard
-        env:
-          UNIT_DIR: ${{ inputs.working-directory }}
-        run: |
-          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
-          elif [ -f mix.exs ] && [ -f image.lock ] && [ -f mix.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
-          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
-          else echo "::error::no Elixir unit at the repository root: the unit files are missing"; exit 1; fi
-      - name: mix home
-        if: steps.guard.outputs.unit == 'true'
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        with:
-          path: |
-            ${{ inputs.working-directory || '.' }}/.mix-home
-            ${{ inputs.working-directory || '.' }}/deps
-          key: mix-${{ runner.os }}-${{ hashFiles('**/mix.lock', '**/image.lock') }}
-      - name: deps (the only online step)
-        if: steps.guard.outputs.unit == 'true'
-        run: make deps
-      - if: steps.guard.outputs.unit == 'true'
-        run: make check-fast
-
   verify:
-    needs: check-fast
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: ${{ inputs.working-directory || '.' }}
@@ -114,15 +86,16 @@ jobs:
           elif [ -f mix.exs ] && [ -f image.lock ] && [ -f mix.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
           elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
           else echo "::error::no Elixir unit at the repository root: the unit files are missing"; exit 1; fi
-      - name: mix home
+      - name: mix home, packages and compiled dependencies
         if: steps.guard.outputs.unit == 'true'
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
             ${{ inputs.working-directory || '.' }}/.mix-home
             ${{ inputs.working-directory || '.' }}/deps
-          key: mix-${{ runner.os }}-${{ hashFiles('**/mix.lock', '**/image.lock') }}
-      - name: deps (the only online step)
+            ${{ inputs.working-directory || '.' }}/_build
+          key: mix-${{ runner.os }}-${{ hashFiles('**/mix.exs', '**/mix.lock', '**/image.lock') }}
+      - name: deps (the only online step; a no-op rebuild when the cache was restored)
         if: steps.guard.outputs.unit == 'true'
         run: make deps
       - if: steps.guard.outputs.unit == 'true'

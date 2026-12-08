@@ -10,7 +10,10 @@ defmodule Service.Orchestration.LedgerServerTest do
 
   defp start(opts \\ []) do
     base = [store: {Fakes.Store, self()}, telemetry: {Fakes.Telemetry, self()}]
-    start_supervised!(Supervisor.child_spec({LedgerServer, Keyword.merge(base, opts)}, id: make_ref()))
+    pid = start_supervised!(Supervisor.child_spec({LedgerServer, Keyword.merge(base, opts)}, id: make_ref()))
+    # starting recovers from the (empty) journal and publishes the balance once
+    if Keyword.has_key?(opts, :telemetry), do: :ok, else: assert_receive({:balance, 0})
+    pid
   end
 
   defp drain_mailbox(acc \\ []) do
@@ -97,5 +100,103 @@ defmodule Service.Orchestration.LedgerServerTest do
     assert {:ok, :duplicate} = LedgerServer.apply_event(server, dep("a", 10))
     assert {:ok, :duplicate} = LedgerServer.apply_event(server, wd("b", 3))
     refute {:append, dep("a", 10)} in drain_mailbox()
+  end
+
+  describe "supervised recovery" do
+    defp boot_pair(window) do
+      n = System.unique_integer([:positive])
+      store = :"rs_store_#{n}"
+      writer = :"rs_writer_#{n}"
+
+      children = [
+        %{id: :store, start: {Fakes.ListStore, :start_link, [store]}},
+        %{
+          id: :writer,
+          start:
+            {LedgerServer, :start_link,
+             [
+               [
+                 name: writer,
+                 store: {Fakes.ListStore, store},
+                 telemetry: {Fakes.Telemetry, self()},
+                 idempotency_window: window
+               ]
+             ]}
+        }
+      ]
+
+      start_supervised!(%{
+        id: make_ref(),
+        start: {Supervisor, :start_link, [children, [strategy: :rest_for_one]]},
+        type: :supervisor
+      })
+
+      {store, writer}
+    end
+
+    defp kill_and_wait(name) do
+      old = Process.whereis(name)
+      Process.exit(old, :kill)
+      wait_new(name, old, 100)
+    end
+
+    defp wait_new(_name, _old, 0), do: flunk("the process did not restart")
+
+    defp wait_new(name, old, n) do
+      case Process.whereis(name) do
+        pid when is_pid(pid) and pid != old -> pid
+        _ -> Process.sleep(20) && wait_new(name, old, n - 1)
+      end
+    end
+
+    test "a crashed writer restarts from the journal: the balance matches it and a replayed id is a duplicate" do
+      {store, writer} = boot_pair(100)
+
+      for {id, amount} <- [{"a", 1}, {"b", 2}, {"c", 3}],
+          do: {:ok, :applied} = LedgerServer.apply_event(writer, dep(id, amount))
+
+      assert LedgerServer.balance(writer) == 6
+      drain_mailbox()
+
+      kill_and_wait(writer)
+
+      assert LedgerServer.balance(writer) == Enum.sum(for e <- Fakes.ListStore.events(store), do: e.amount)
+      assert LedgerServer.balance(writer) == 6
+      assert {:ok, :duplicate} = LedgerServer.apply_event(writer, dep("a", 1))
+      assert LedgerServer.balance(writer) == 6
+      assert_received {:balance, 6}
+    end
+
+    test "the rebuilt balance is published exactly once" do
+      {_store, writer} = boot_pair(100)
+      {:ok, :applied} = LedgerServer.apply_event(writer, dep("a", 5))
+      drain_mailbox()
+      kill_and_wait(writer)
+      assert LedgerServer.balance(writer) == 5
+      msgs = drain_mailbox()
+      assert Enum.count(msgs, &match?({:balance, _}, &1)) == 1
+      assert {:balance, 5} in msgs
+    end
+
+    test "the window is rebuilt from the journal's last ids in order, so the bound applies" do
+      {_store, writer} = boot_pair(2)
+      for id <- ["a", "b", "c"], do: {:ok, :applied} = LedgerServer.apply_event(writer, dep(id, 1))
+      kill_and_wait(writer)
+      assert LedgerServer.balance(writer) == 3
+      assert {:ok, :duplicate} = LedgerServer.apply_event(writer, dep("c", 1))
+      assert {:ok, :duplicate} = LedgerServer.apply_event(writer, dep("b", 1))
+      # "a" left the window of two before the crash, so it is a new event after it too
+      assert {:ok, :applied} = LedgerServer.apply_event(writer, dep("a", 1))
+    end
+
+    test "a store crash restarts the writer too, and its balance is the journal's" do
+      {store, writer} = boot_pair(100)
+      {:ok, :applied} = LedgerServer.apply_event(writer, dep("a", 5))
+      old = Process.whereis(writer)
+      Process.exit(Process.whereis(store), :kill)
+      new = wait_new(writer, old, 100)
+      assert new != old
+      assert LedgerServer.balance(writer) == Enum.sum(for e <- Fakes.ListStore.events(store), do: e.amount)
+    end
   end
 end

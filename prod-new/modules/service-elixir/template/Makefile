@@ -19,12 +19,12 @@ preflight:
 # HEX_OFFLINE=1): nothing a dependency, a macro or a test does can fetch code at run time. A cold dependency cache fails
 # fast and says to run `make deps` once, online. check-fast = preflight, then in order: format check, compile with
 # warnings as errors, the lock check (mix.lock agrees with mix.exs), the architecture test over compiled code, and every
-# unit and property test; the test run's own summary is read (see `test`). _build/ is removed first, so a local re-run
-# starts from sources.
+# unit and property test; the test run's own summary is read (see `test`). This application's own build
+# (_build/*/lib/service) is removed first, so a re-run compiles from sources; the compiled dependencies stay (CI caches them).
 check-fast: preflight
 	@if [ -n "$$ELIXIR_NATIVE" ]; then echo "check-fast: ADVISORY: ELIXIR_NATIVE=1 runs the tests as the gate's own user with the network up; this result does not count" >&2; if [ "$$CI" = true ]; then echo "check-fast: ELIXIR_NATIVE=1 is refused under CI=true" >&2; exit 1; fi; fi
 	@if [ ! -d "$(UNIT_DIR).mix-home/hex" ] || [ ! -d "$(UNIT_DIR)deps" ]; then echo "check-fast: the dependency cache is cold: run 'make deps' once (online) so the checks can run offline" >&2; exit 1; fi
-	rm -rf $(UNIT_DIR)_build
+	rm -rf $(UNIT_DIR)_build/*/lib/service
 	$(MAKE) --no-print-directory -C $(UNIT_DIR) fmt-check compile lock-check architecture test
 	@echo "check-fast: ok (preflight, mix format, compile with warnings as errors, lock check, architecture, exunit + stream_data)"
 

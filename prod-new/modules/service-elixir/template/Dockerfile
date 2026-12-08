@@ -7,8 +7,9 @@ ARG RUNTIME_IMAGE
 FROM ${ELIXIR_IMAGE} AS build
 ENV MIX_ENV=prod
 WORKDIR /src
-COPY mix.exs mix.lock ./
-RUN mix local.hex --force && mix local.rebar --force && mix deps.get --only prod --check-locked
+COPY mix.exs mix.lock image.lock ./
+COPY gates/install-tools.sh ./gates/install-tools.sh
+RUN sh gates/install-tools.sh && mix deps.get --only prod --check-locked
 COPY lib ./lib
 RUN mix release --path /out
 

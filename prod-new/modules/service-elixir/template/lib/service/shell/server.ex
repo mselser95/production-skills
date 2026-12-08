@@ -31,7 +31,8 @@ defmodule Service.Shell.Server do
       ledger: name.(Ledger),
       metrics: name.(Metrics),
       lifecycle: name.(Lifecycle),
-      logs: Keyword.get(opts, :logs, :stdio)
+      logs: Keyword.get(opts, :logs, :stdio),
+      call_timeout: 5000
     }
 
     store = Keyword.get(opts, :store, {MemoryStore, name.(MemoryStore)})
@@ -60,7 +61,9 @@ defmodule Service.Shell.Server do
       )
     ]
 
-    Supervisor.init(children, strategy: :one_for_one)
+    # rest_for_one: the order above is the dependency order. A crashed store restarts the writer behind it (and the
+    # listener), a crashed writer restarts the listener; the writer rebuilds itself from the store when it starts.
+    Supervisor.init(children, strategy: :rest_for_one)
   end
 
   @doc "The port the listener is bound to (the real one when the configured port is 0)."

@@ -30,7 +30,12 @@ defmodule Service.Shell.Router do
   end
 
   defp serve(conn, ctx, trace) do
-    dispatch(conn.method, conn.path_info, conn, ctx)
+    dispatch(
+      conn.method,
+      conn.path_info,
+      conn,
+      Map.put(ctx, :trace, %{trace_id: trace.trace_id, parent_id: trace.span_id})
+    )
   rescue
     exception ->
       Logs.error(ctx.logs, "request failed", %{
@@ -40,7 +45,22 @@ defmodule Service.Shell.Router do
       })
 
       reply(conn, 500, "internal error\n")
+  catch
+    # the writer is restarting (:noproc) or did not answer within the call timeout: the request is shed, never queued here
+    :exit, reason ->
+      Logs.error(ctx.logs, "ledger unavailable", %{
+        "path" => conn.request_path,
+        "reason" => inspect(elem_reason(reason)),
+        "trace_id" => trace.trace_id
+      })
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(503, ~s({"error":"unavailable"}))
   end
+
+  defp elem_reason({reason, {GenServer, _call, _args}}), do: reason
+  defp elem_reason(reason), do: reason
 
   defp dispatch("GET", ["healthz"], conn, _ctx), do: reply(conn, 200, "ok\n")
 
@@ -49,7 +69,10 @@ defmodule Service.Shell.Router do
   end
 
   defp dispatch("GET", ["metrics"], conn, ctx), do: reply(conn, 200, Metrics.scrape(ctx.metrics))
-  defp dispatch("GET", ["balance"], conn, ctx), do: reply(conn, 200, "#{LedgerServer.balance(ctx.ledger)}\n")
+
+  defp dispatch("GET", ["balance"], conn, ctx),
+    do: reply(conn, 200, "#{LedgerServer.balance(ctx.ledger, timeout(ctx))}\n")
+
   defp dispatch("POST", ["deposit"], conn, ctx), do: write(conn, ctx, :deposit)
   defp dispatch("POST", ["withdraw"], conn, ctx), do: write(conn, ctx, :withdraw)
 
@@ -63,11 +86,13 @@ defmodule Service.Shell.Router do
     id = if is_binary(params["id"]), do: params["id"], else: ""
     event = %Event{id: id, kind: kind, amount: amount(params["amount"])}
 
-    case LedgerServer.apply_event(ctx.ledger, event) do
+    case LedgerServer.apply_event(ctx.ledger, event, ctx.trace, timeout(ctx)) do
       {:ok, outcome} -> reply(conn, status(outcome), Atom.to_string(outcome) <> "\n")
       {:error, {:journal, _reason}} -> reply(conn, 503, "journal unavailable\n")
     end
   end
+
+  defp timeout(ctx), do: Map.get(ctx, :call_timeout, 5000)
 
   defp status(:applied), do: 200
   defp status(:duplicate), do: 200

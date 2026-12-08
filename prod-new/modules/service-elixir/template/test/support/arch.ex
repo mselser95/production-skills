@@ -63,7 +63,121 @@ defmodule Service.Arch do
     :process_info,
     :monitor,
     :link,
-    :unlink
+    :unlink,
+    :timestamp,
+    :universaltime,
+    :localtime,
+    :date,
+    :time,
+    :node,
+    :nodes,
+    :whereis,
+    :registered,
+    :start_timer,
+    :cancel_timer,
+    :read_timer,
+    :binary_to_atom,
+    :list_to_atom,
+    :binary_to_existing_atom,
+    :list_to_existing_atom,
+    :function_exported,
+    :statistics,
+    :memory,
+    :get_cookie,
+    :ports
+  ]
+
+  # `:erlang` as the CORE may call it: an ALLOWLIST of pure BIFs. Arithmetic, bit and comparison operators, type guards,
+  # term and tuple accessors, list and binary construction, `error` and `throw` (control flow, no I/O), the compiler's
+  # `get_module_info` boilerplate and the deterministic `phash2`. What the core's compiled modules import today is a
+  # subset (>=, +, -, byte_size, error, get_module_info). Everything else, and above all anything that reads the clock,
+  # the node, a registry, the process dictionary or the atom table, or sends or spawns, is refused by omission.
+  @core_erlang_pure [
+    :+,
+    :-,
+    :*,
+    :/,
+    :div,
+    :rem,
+    :band,
+    :bor,
+    :bxor,
+    :bnot,
+    :bsl,
+    :bsr,
+    :==,
+    :"/=",
+    :"=<",
+    :<,
+    :>=,
+    :>,
+    :"=:=",
+    :"=/=",
+    :not,
+    :and,
+    :or,
+    :xor,
+    :++,
+    :--,
+    :abs,
+    :min,
+    :max,
+    :trunc,
+    :round,
+    :float,
+    :ceil,
+    :floor,
+    :element,
+    :setelement,
+    :tuple_size,
+    :size,
+    :byte_size,
+    :bit_size,
+    :map_size,
+    :map_get,
+    :length,
+    :hd,
+    :tl,
+    :tuple_to_list,
+    :list_to_tuple,
+    :list_to_binary,
+    :binary_to_list,
+    :iolist_to_binary,
+    :iolist_size,
+    :integer_to_binary,
+    :integer_to_list,
+    :binary_to_integer,
+    :float_to_binary,
+    :atom_to_binary,
+    :binary_part,
+    :is_atom,
+    :is_binary,
+    :is_bitstring,
+    :is_boolean,
+    :is_float,
+    :is_function,
+    :is_integer,
+    :is_list,
+    :is_map,
+    :is_map_key,
+    :is_number,
+    :is_tuple,
+    :is_pid,
+    :is_reference,
+    :error,
+    :throw,
+    :get_module_info,
+    :phash2
+  ]
+
+  # impure functions of otherwise pure modules: randomness, and the atom table (a program that makes atoms from data can
+  # exhaust it, and `to_existing_atom` depends on which atoms the VM happens to hold)
+  @impure_functions [
+    {Enum, :random},
+    {Enum, :shuffle},
+    {Enum, :take_random},
+    {String, :to_atom},
+    {String, :to_existing_atom}
   ]
 
   @env_readers [
@@ -118,10 +232,12 @@ defmodule Service.Arch do
 
   defp zone_violations(_zone, _module, _calls), do: []
 
+  defp allowed?(module, function, _zones, _modules) when {module, function} in @impure_functions, do: false
+  defp allowed?(:erlang, function, [Service.Core], _modules), do: function in @core_erlang_pure
   defp allowed?(:erlang, function, _zones, _modules), do: function not in @erlang_effects
   # `rescue` and `raise` compile to exception constructors and a stacktrace read: data, not an effect
   defp allowed?(Exception, _function, _zones, _modules), do: true
-  defp allowed?(Process, :info, _zones, _modules), do: true
+  defp allowed?(Process, :info, zones, _modules), do: Service.Orchestration in zones
   # emitted by the compiler for a remote type in a typespec; no run-time effect
   defp allowed?(:elixir_erl_pass, :no_parens_remote, _zones, _modules), do: true
   # what `use GenServer` injects: the default child_spec and the "unexpected message" log of its default handle_info

@@ -10,7 +10,7 @@ defmodule Service.Shell.Observability do
   alias Service.Shell.Metrics
 
   @impl true
-  def span(_metrics, name, body), do: traced(name, %{}, body)
+  def span(_metrics, name, meta, body), do: traced(name, meta, body)
 
   @doc "A span with extra metadata (the HTTP shell adds the trace ids)."
   @spec traced(String.t(), map(), (-> result)) :: result when result: var
