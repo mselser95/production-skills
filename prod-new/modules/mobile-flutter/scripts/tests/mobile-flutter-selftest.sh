@@ -395,7 +395,11 @@ red apt-snapshot "the first-use step gets the network back" $A/image/Dockerfile 
 red apt-snapshot "the BuildKit frontend is not pinned" $A/image/Dockerfile '# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183' '# syntax=docker/dockerfile:1'
 red apt-snapshot "the offline pub step is dropped" $A/image/precache-verify.sh 'dart pub --directory /opt/flutter/packages/flutter_tools get --offline --example' 'true'
 red apt-snapshot "the package archives are no longer preloaded" $A/image/precache-verify.sh 'dart pub cache preload /opt/flutter/.pub-preload-cache/*.tar.gz' 'true'
-red apt-snapshot "the timestamp line is no longer excluded from the one file that has it" $A/image/precache-verify.sh 'sed "/\"generated\":/d"' 'cat'
+red apt-snapshot "the volatile-file exclusion is re-added on the files line" $A/image/precache-verify.sh 'find $roots -type f -print0 | sort -z > "$work/files0"' 'find $roots -type f -print0 | sort -z | grep -z -v -E "/\.cache/[^/]+-versions\.json$" > "$work/files0"'
+red apt-snapshot "the volatile-file exclusion is re-added on the modes line" $A/image/precache-verify.sh "find \$roots -type f -printf '%m %p\\n' > \"\$work/modes\"" "find \$roots -type f -printf '%m %p\\n' | grep -v -E '-versions[.]json' > \"\$work/modes\""
+red apt-snapshot "a line is deleted from the hashed content" $A/image/precache-verify.sh "| sort -k2 > \"\$work/hashes\"" "| sed '/generated/d' | sort -k2 > \"\$work/hashes\""
+red apt-snapshot "a path is pruned from the snapshot" $A/image/precache-verify.sh ': > "$work/marker"' ': > "$work/marker"; find $roots -not -path "*/x" > /dev/null'
+red apt-snapshot "a grep -v is added anywhere else" $A/image/precache-verify.sh ': > "$work/marker"' ': > "$work/marker"; grep -v x "$work/after" > /dev/null'
 red apt-snapshot "the marker net no longer compares" $A/image/precache-verify.sh '-newer "$work/marker"' '-newer "$work/before"'
 red apt-snapshot "the delta is no longer taken" $A/image/precache-verify.sh 'comm -13 "$work/before" "$work/after" > "$work/delta"' 'cp "$work/after" "$work/delta"'
 red apt-snapshot "an unexpected path is no longer refused" $A/image/precache-verify.sh 'the first-use commands wrote files outside the expected set:' 'the first-use commands wrote files:'
