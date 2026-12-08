@@ -12,6 +12,8 @@ PostgreSQL 19 is deliberately not used yet (liability `pg19-reevaluate`).
   `build:`, `extends:`, `include:`, a `$` in an image and duplicate YAML keys are refused. A service with
   `build:` is accepted only when the invoker names it with `--non-db-build`. A missing parser is exit 2.
 - `bash scripts/tests/db-pin-check-selftest.sh` - selftest plus mutation proof (run by `make selftests`).
+  `SELFTEST_ONLY=<regex>` runs only the cases whose label matches (it fails when none does, and ends with a `filtered run:` line, never an `N ok` count).
+  `SELFTEST_COUNT_ONLY=1` prints `would run: N ok` without executing a case; a last case in the suite fails when the hook and the run disagree.
 - `bash scripts/db-pin-verify-live.sh [--pull] [lock]` - OPT-IN, needs Docker, NOT in `make gates`. Starts each
   image (`--cpus 1 --memory 1g`, no ports, container `dbpin-<pid>-<key>`, always removed) and compares
   `SHOW server_version`, `SHOW data_directory` and the Timescale `default_version` with the lock. Exit 0 / 1
