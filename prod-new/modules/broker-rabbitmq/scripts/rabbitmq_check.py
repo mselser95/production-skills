@@ -10,14 +10,15 @@ with comments dropped and quoted strings blanked, and read function bodies and c
 scripts/amqp_probe.py (prefetch, confirms or transactions, manual ack) read its SYNTAX TREE (ast), not its text.
 Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate: they catch honest drift (a drill
 dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
-Alert-test cases are read only in the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`); block-style cases are not seen.
+Alert-test cases are read in both YAML styles: the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`) and the block form.
 """
-import ast, datetime, json, os, re, sys
+import ast, datetime, json, os, re, sys, warnings
 
 root = os.path.abspath(sys.argv[1])
 manifest = "--manifest" in sys.argv[2:]
 rmq = os.path.join(root, "rabbitmq")
 out = []
+badtext = set()   # files slurp() found not to be UTF-8: reported once, and their dependent text rules are skipped
 
 
 def red(rule, why):
@@ -31,6 +32,22 @@ def rd(rel):
             return fh.read()
     except OSError:
         red("closed-world", "missing file rabbitmq/" + rel)
+        return ""
+    except ValueError:
+        red("closed-world", "rabbitmq/%s is not UTF-8 text" % rel)
+        return ""
+
+
+def slurp(rel):
+    """Text of <root>/<rel>: None when it cannot be opened, "" (and ONE finding naming the file) when it is not UTF-8; never a traceback."""
+    try:
+        with open(os.path.join(root, rel)) as fh:
+            return fh.read()
+    except OSError:
+        return None
+    except ValueError:
+        red("closed-world", "%s is not UTF-8 text" % rel)
+        badtext.add(rel)
         return ""
 
 
@@ -428,7 +445,8 @@ for m in req:
     if not re.fullmatch(r"rabbitmq_[a-z0-9_]+", m):
         red("metrics", "bad metric name %r" % m)
 rules = strip_hash(rd("observability/alerts/rabbitmq.rules.yml"))
-tests = strip_hash(rd("observability/alerts/rabbitmq.rules.test.yml"))
+tests_raw = rd("observability/alerts/rabbitmq.rules.test.yml")
+tests = strip_hash(tests_raw)
 rb = rd("observability/RUNBOOK.md")
 for m in sorted(set(re.findall(r"\b(rabbitmq_[a-z0-9_]+)", rules)) - set(req)):
     red("alert-metric", "alert rules use %s, which is not in required-metrics.txt" % m)
@@ -437,19 +455,71 @@ if len(alert_blocks) < 6:
     red("alerts", "%d alerts (< 6)" % len(alert_blocks))
 if "rule_files" not in tests or "rabbitmq.rules.yml" not in tests:
     red("alert-tested", "rabbitmq.rules.test.yml must list rule_files: rabbitmq.rules.yml")
-# per alertname, the one-line flow cases (`- {eval_time: .., alertname: A, exp_alerts: ..}`, keys in any order): `[]`/`[ ]` quiet, a `[` list firing,
-# anything else (key omitted, bare, null, ~) UNDECLARED: the rule tool reads those like `[]`, the module wants the case stated
+# per alertname, the alert_rule_test cases (one-line flow `- {eval_time: .., alertname: A, exp_alerts: ..}` or block style, keys in any order; the same
+# reading as db-mongo's alert_cases): `[]`/`[ ]` quiet, a `[` list or a block list under the key (a comment on the key line allowed) firing, anything
+# else (key omitted, bare, null, ~) UNDECLARED: the rule tool reads those like `[]`, the module wants the case stated
+def alert_cases(src):
+    tl = []
+    for x in src.splitlines():
+        if x.strip() and not x.lstrip().startswith("#"):
+            t = re.sub(r"(^|\s)#.*", "", x).strip()
+            if t:
+                tl.append((len(x) - len(x.lstrip()), t))
+    found, i = [], 0
+    while i < len(tl):
+        if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not re.match(r"-(\s|$)", tl[i + 1][1]):
+            i += 1
+            continue
+        ii, k, items = tl[i + 1][0], i + 1, []
+        while k < len(tl):
+            ind, tx = tl[k]
+            dash = re.match(r"-(\s|$)", tx) is not None
+            if ind < ii or (ind == ii and not dash):
+                break
+            if ind == ii and dash:
+                items.append([])
+            items[-1].append(k)
+            k += 1
+        for it in items:
+            first = tl[it[0]][1]
+            m = re.match(r"-\s*", first)
+            if first[m.end():].startswith("{"):
+                mn, me = re.search(r"\balertname:\s*([A-Za-z0-9_]+)", first), re.search(r"\bexp_alerts:\s*(\[\s*\]|\[|[^,}\s]*)", first)
+                if mn:
+                    state = "undecl" if not me or not me.group(1).startswith("[") else ("quiet" if re.fullmatch(r"\[\s*\]", me.group(1)) else "fire")
+                    found.append((mn.group(1), state))
+                continue
+            name, state, kc = None, "undecl", ii + m.end()
+            for k2 in it:
+                ind, tx = tl[k2]
+                if k2 == it[0]:
+                    tx, ind = first[m.end():], kc
+                if ind != kc:
+                    continue
+                mn = re.fullmatch(r"alertname:\s*(\S+)", tx)
+                if mn:
+                    name = mn.group(1).strip("\"'")
+                if tx.startswith("exp_alerts:"):
+                    rest = tx[len("exp_alerts:"):].strip()
+                    nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                    if re.fullmatch(r"\[\s*\]", rest):
+                        state = "quiet"
+                    elif rest.startswith("["):
+                        state = "fire"
+                    elif rest == "" and re.match(r"-(\s|$)", nxt[1]) and nxt[0] >= kc:
+                        state = "fire"
+                    else:
+                        state = "undecl"
+            if name is not None:
+                found.append((name, state))
+        i = k
+    return found
+
+
 case_state = {}
-for ln in tests.split("\n"):
-    if not re.match(r"\s*-\s*\{", ln):
-        continue
-    mn = re.search(r"\balertname:\s*([A-Za-z0-9_]+)", ln)
-    if not mn:
-        continue
-    me = re.search(r"\bexp_alerts:\s*(\[\s*\]|\[|[^,}\s]*)", ln)
-    kind = "undecl" if not me or not me.group(1).startswith("[") else ("quiet" if re.fullmatch(r"\[\s*\]", me.group(1)) else "fire")
-    case_state.setdefault(mn.group(1), {}).setdefault(kind, 0)
-    case_state[mn.group(1)][kind] += 1
+for an, kind in alert_cases(tests_raw):
+    case_state.setdefault(an, {}).setdefault(kind, 0)
+    case_state[an][kind] += 1
 for blk in alert_blocks:
     a = blk.split("\n", 1)[0].strip()
     firing = case_state.get(a, {}).get("fire")
@@ -503,11 +573,10 @@ for rx, why in ((r"(?m)^umask 077", "gen-secrets.sh must run with umask 077"), (
 if re.search(r"chmod\s+(0?(644|755|777|664|666)|[ago]\+r)", gen):
     red("secrets", "gen-secrets.sh makes a secret group/world readable")
 for f in ("rabbitmq-live.sh", "rabbitmq-verify.sh"):
-    p = os.path.join(root, "scripts", f)
-    try:
-        sh = strip_hash(open(p).read())
-    except OSError:
+    sh = slurp("scripts/" + f)
+    if sh is None:
         continue
+    sh = strip_hash(sh)
     if re.search(r"(^|\s)--password(\s|=)|guest:guest|RABBITMQ_DEFAULT_PASS", sh):
         red("secrets", "scripts/%s passes a password on the command line or env" % f)
     if f == "rabbitmq-live.sh":
@@ -516,18 +585,57 @@ for f in ("rabbitmq-live.sh", "rabbitmq-verify.sh"):
                          (" blocked ", "the memory-alarm drill"), ("required-metrics.txt", "the metrics-contract drill")):
             if tok not in sh:
                 red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
-probe = strip_hash(open(os.path.join(root, "scripts", "amqp_probe.py")).read()) if os.path.isfile(os.path.join(root, "scripts", "amqp_probe.py")) else ""
+probe_src = slurp("scripts/amqp_probe.py")
+probe = strip_hash(probe_src or "")
 for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked", "nack", "prefetch", "crash", "authz", "monitor", "reshape"):
-    if '"%s"' % sc not in probe:
+    if '"%s"' % sc not in probe and "scripts/amqp_probe.py" not in badtext:
         red("live-wiring", "amqp_probe.py lacks the scenario %s" % sc)
 
 # ---- the live lane's drills, client pin and probe discipline (text rules: honest drift, not a sandbox) ----
 
 
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
+def strip_heredocs(text):
+    """The text with every heredoc BODY and its terminator line removed (the opener line stays, the line count is kept): `<<EOF`, `<<'EOF'`,
+    `<<"EOF"`, `<<-EOF` (tabs before the terminator allowed). Not a here-string (`<<<`) and not an arithmetic shift (`$(( 1 << X ))`)."""
+    out, delim, tabs = [], None, False
+    for ln in text.split("\n"):
+        if delim is not None:
+            if (ln.lstrip("\t") if tabs else ln) == delim:
+                delim = None
+            out.append("")
+            continue
+        out.append(ln)
+        q, j = "", 0   # the opener is looked for OUTSIDE quotes and comments (an Erlang `{<<"key">>, v}` in a '...' string is not a heredoc)
+        while j < len(ln) and delim is None:
+            c = ln[j]
+            if q:
+                j += 2 if (c == "\\" and q == '"') else 1
+                q = "" if c == q else q
+                continue
+            if c == "\\":
+                j += 2
+                continue
+            if c in "'\"":
+                q = c
+            elif c == "#" and (j == 0 or ln[j - 1] in " \t;&|("):
+                break
+            elif c == "<" and "((" not in ln[:j]:
+                m = HEREDOC.match(ln, j)
+                if m:
+                    delim, tabs = m.group(3), m.group(1) == "-"
+                    continue
+            j += 1
+    return "\n".join(out)
+
+
 def sh_clean(text):
     """Shell text with comments dropped and the CONTENT of '...' / "..." strings blanked (quotes kept), so an echo'd or quoted copy of a
     drill line can neither satisfy nor trip a rule that reads structure."""
-    out, i, n = [], 0, len(text)
+    text, i = strip_heredocs(text), 0
+    out, n = [], len(text)
     while i < n:
         c = text[i]
         if c == "\\":
@@ -548,10 +656,7 @@ def sh_clean(text):
     return "".join(out)
 
 
-try:
-    live_raw = open(os.path.join(root, "scripts", "rabbitmq-live.sh")).read()
-except OSError:
-    live_raw = ""
+live_raw = slurp("scripts/rabbitmq-live.sh") or ""
 live = strip_hash(live_raw)
 lives = sh_clean(live_raw)
 if "RABBITMQ_LIVE_CLIENT_IMAGE" in live:
@@ -616,8 +721,11 @@ ib = fn_body(lives, "inv") or ""
 for v in ("before", "after"):
     if not re.search(r"\b%s=\$\(inv\)\s*\|\|" % v, eb):
         red("live-wiring", "expect_red() does not fail when the %s inventory read fails (two failed reads would compare equal)" % v)
-if ib.count("|| return") < 2 or "-n" not in ib:
-    red("live-wiring", "inv() must fail when a list read fails or comes back empty")
+# each of the three guards on its own: the queue read, the exchange read, the non-empty test (removing any one lets a failed or empty read through)
+for pat, what in ((r"(?m)^\s*q=\$\(.*\blist_queues\b.*\)\s*\|\|\s*return\b", "the queue listing"), (r"(?m)^\s*e=\$\(.*\blist_exchanges\b.*\)\s*\|\|\s*return\b", "the exchange listing"),
+                  (r"(?m)^\s*\[\s*-n\s+\S+\s*\]\s*&&\s*\[\s*-n\s+\S+\s*\]\s*\|\|\s*return\b", "the non-empty test")):
+    if not re.search(pat, ib):
+        red("live-wiring", "inv() must fail when a list read fails or comes back empty: %s no longer ends in `|| return`" % what)
 body = fn_body(lives, "part_mutants")
 for t, n in (("restore_defs", 5), ("restore_queue", 2)):
     if body is None or len(re.findall(r'expect_red\s+"[^"]*"\s+policy_ok\s+%s\b' % t, body)) < n:
@@ -629,11 +737,17 @@ for q, d in work:
             red("live-policy", "rabbitmq-live.sh policy_ok does not expect {<<\"%s\">>, %s} for %s, as definitions.json declares" % (key, d[key], q.get("name")))
 # probe discipline, decided on the AST of amqp_probe.py: a function that consumes needs a basic.qos on the channel somewhere in its call path
 # (itself, a caller or a callee in the module); one that publishes needs confirms OR transactions likewise; the consume frame must leave no-ack at 0
-try:
-    tree = ast.parse(open(os.path.join(root, "scripts", "amqp_probe.py")).read())
-except (OSError, SyntaxError) as e:
-    tree = None
-    red("live-wiring", "amqp_probe.py does not parse: %s" % e)
+PROBE_PATH = os.path.join(root, "scripts", "amqp_probe.py")
+tree = None
+if probe_src is None:
+    red("live-wiring", "scripts/amqp_probe.py cannot be read")
+elif probe_src:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")   # a SyntaxWarning of the probe is not a finding, and must not leak to stderr unnamed
+            tree = ast.parse(probe_src, filename=PROBE_PATH)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
+        red("live-wiring", "scripts/amqp_probe.py does not parse: %s" % e)
 if tree is not None:
     top = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 

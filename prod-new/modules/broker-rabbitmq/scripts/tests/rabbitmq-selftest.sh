@@ -324,6 +324,53 @@ case_ wire-all-lane-in-string   $LV "s/part_alarm; down; part_drills;;/part_alar
 case_ wire-inv-before-unchecked $LV 's/before=$(inv) ||/before=$(inv); true ||/' 'RED live-wiring: expect_red() does not fail when the before inventory read fails'
 case_ wire-inv-after-unchecked  $LV 's/after=$(inv) ||/after=$(inv); true ||/' 'RED live-wiring: expect_red() does not fail when the after inventory read fails'
 case_ wire-inv-swallows-failure $LV 's/ || return 1$//' 'RED live-wiring: inv() must fail when a list read fails or comes back empty'
+# inv(): each of its three guards on its own (the queue read, the exchange read, the non-empty test); removing any ONE must be red
+case_ wire-inv-queue-read-unchecked    $LV '/^  q=\$(rc list_queues/s/ || return 1$//' 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the queue listing'
+case_ wire-inv-exchange-read-unchecked $LV '/^  e=\$(rc list_exchanges/s/ || return 1$//' 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the exchange listing'
+case_ wire-inv-nonempty-unchecked      $LV '/^  \[ -n "\$q" \]/s/ || return 1$//' 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the non-empty test'
+# heredocs in the live script: a body is not shell text (an apostrophe, a `}` or a drill-looking line in it neither trips nor satisfies a rule);
+# `<<<` and `$(( 1 << X ))` are not heredocs and must not swallow the lines after them
+TAB=$'\t'; DRL='  drill "overflow: publishes beyond max-length are NACKED (reject-publish) and the client surfaces it" d_nack'
+green_ ctl-heredoc-apostrophe   $LV "@sub:inv() {=>inv() {${NL}  cat <<EOT >/dev/null${NL}it's a body${NL}EOT"
+green_ ctl-heredoc-brace        $LV "@sub:inv() {=>inv() {${NL}  cat <<'EOT' >/dev/null${NL}}${NL}EOT"
+green_ ctl-heredoc-dq-delim     $LV "@sub:inv() {=>inv() {${NL}  cat <<\"EOT\" >/dev/null${NL}it's }${NL}EOT"
+green_ ctl-heredoc-dash-tabs    $LV "@sub:inv() {=>inv() {${NL}  cat <<-EOT >/dev/null${NL}${TAB}it's }${NL}${TAB}EOT"
+green_ ctl-heredoc-drill-line   $LV "@sub:inv() {=>inv() {${NL}  cat <<EOT >/dev/null${NL}${DRL}${NL}EOT"
+green_ ctl-here-string          $LV "@sub:inv() {=>inv() {${NL}  cat <<<EOT >/dev/null${NL}  : 'a'"
+green_ ctl-arith-shift          $LV "@sub:inv() {=>inv() {${NL}  : \$(( 1 << EOT ))"
+case_ wire-drill-only-in-heredoc $LV "@sub:${DRL}=>  cat <<EOT >/dev/null${NL}${DRL}${NL}EOT" 'RED live-wiring: part_drills() does not run the drill d_nack'
+# a probe that does not parse is ONE finding naming the file, and no code path prints a traceback for an unreadable file
+one_() { # one_ <name> <file> <append text | @bytes> <expected text> [many]: exactly one RED line (or, with `many`, the rules that read the file may follow), it names the file, no traceback
+  local name=$1 file=$2 op=$3 want=$4 many=${5:-} d o n ln
+  k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
+  if [ "$op" = @bytes ]; then printf '\xff\xfe\n' > "$d/$file"; else printf '%s\n' "$op" >> "$d/$file"; fi
+  o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); n=0; while IFS= read -r ln; do [[ $ln == RED* ]] && n=$((n+1)); done <<< "$o"
+  if { [ "$n" = 1 ] || [ -n "$many" ]; } && [[ $o == *"$want"* ]] && [[ $o != *Traceback* ]]; then ok "$name: names the file, no traceback"; else no "$name: $n RED, wanted one with '$want': $(echo "$o" | head -n 3 | tr '\n' '|')"; fi
+}
+one_ probe-syntax-error  $PR 'def (:' 'scripts/amqp_probe.py does not parse'
+one_ probe-not-utf8      $PR @bytes 'scripts/amqp_probe.py is not UTF-8 text'
+one_ readme-not-utf8     $RD @bytes 'rabbitmq/README.md is not UTF-8 text' many
+# alert-rule cases in BLOCK style read like the one-line flow ones (and like the other modules' alert_cases)
+bi() { printf '      - eval_time: 4m\n        alertname: RabbitDown\n%s' "$1"; }
+U='RabbitDown: 1 promtool case(s) with no exp_alerts value'
+case_ alert-block-undecl-omitted $RT "@sub:$RQ=>$RQ${NL}$(bi '')" "$U"
+case_ alert-block-undecl-bare    $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts:')" "$U"
+case_ alert-block-undecl-bare-c  $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: # c')" "$U"
+case_ alert-block-undecl-null    $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: null')" "$U"
+case_ alert-block-undecl-tilde   $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: ~')" "$U"
+green_ ctl-alert-block-quiet         $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: []')"
+green_ ctl-alert-block-quiet-space   $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: [ ]')"
+green_ ctl-alert-block-quiet-comment $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: []  # c')"
+green_ ctl-alert-block-fire-flow     $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: [{exp_labels: {a: b}}]')"
+green_ ctl-alert-block-fire-block    $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: {a: b}")"
+green_ ctl-alert-block-fire-comment  $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts: # c${NL}          - exp_labels: {a: b}")"
+# non-vacuity of the block reader: with the flow cases of RabbitDown renamed away, a block firing case + a block quiet case satisfy the rule
+# (green), and the block quiet case ALONE leaves it with no FIRING case (red)
+BQ="      - eval_time: 4m\\${NL}        alertname: RabbitDown\\${NL}        exp_alerts: []"
+BF="      - eval_time: 4m\\${NL}        alertname: RabbitDown\\${NL}        exp_alerts: # c\\${NL}          - exp_labels: {a: b}"
+RN='s/alertname: RabbitDown,/alertname: Other,/g'
+green_ ctl-alert-block-only-cases $RT "$RN;/alertname: Other, exp_alerts: \[\]}\$/a\\${NL}$BQ\\${NL}$BF"
+case_ alert-block-only-quiet $RT "$RN;/alertname: Other, exp_alerts: \[\]}\$/a\\${NL}$BQ" 'RED alert-tested: RabbitDown has no FIRING'
 # staleness of the server and client pins: 365 days (UTC) is the last green day, 366 the first red one; every date is computed from today
 case_ pins-stale-edge-over $LK "$(lockdates 366)" 'RED pins: image.lock verified_utc is 366 days old (limit 365)'
 green_ ctl-stale-edge-under $LK "$(lockdates 365)"
