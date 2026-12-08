@@ -6,10 +6,10 @@ Reference subject: `ttl_jitter`. Vectors: `patterns/vectors/ttl_jitter.json`. Re
 
 ## Contract
 
-1. ttl = base * (1 + frac * (2u - 1)) for u uniform in [0, 1): a symmetric band of +-frac around the base.
+1. ttl = base * (1 + frac * (2u - 1)) for u drawn from the CLOSED range [0, 1]: a symmetric band of +-frac around the base, both edges reachable. The range is closed on purpose: the random source is injected, and the generators a caller may inject include ones that can return exactly 1 (an integer scaled by its maximum, a scripted test value); the reference cannot make a half-open promise on the caller's behalf, and the bound below holds at u = 1 too. Typical language generators return [0, 1), which is a subset and changes nothing. A value outside [0, 1] would leave the band, so the runner refuses to run a vector whose script has one; the reference itself does not clamp.
 2. frac is within [0.1, 0.2], the range the cache-architect decision card states. The reference refuses a configuration outside it: 0 is the synchronised expiry the pattern prevents, more makes the staleness bound too loose to state.
 3. The jitter applies to every fill, on the read path as well as in bulk loads.
-4. The random source is injected. Tests script it (a list, or an even sweep); a production implementation uses its language's generator.
+4. The random source is injected and must stay within [0, 1] (rule 1). Tests script it (a list, or an even sweep); a production implementation uses its language's generator.
 
 ## Failure modes
 

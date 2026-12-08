@@ -614,6 +614,7 @@ if mg is not None:
     ap = fn_of(mg, "act_apply_schema")
     if ap is None or "SystemExit" not in names_in(ap) or not raises_name(ap, "MigrationError"): fail("MIGRATIONS", "migrate.py act_apply_schema must turn apply_tables' SystemExit into MigrationError")
     if fn_of(mg, "run") is not None and not {"_still_mine", "_release", "_changed"} <= names_in(fn_of(mg, "run")): fail("MIGRATIONS", "migrate.py run() must recheck the claim before the action, release it when the action fails, and compare each applied step's fingerprint")
+    if fn_of(mg, "run") is not None and sum(1 for x_ in ast.walk(fn_of(mg, "run")) if isinstance(x_, ast.Name) and x_.id == "_release") < 2: fail("MIGRATIONS", "migrate.py run() must release the claim both when the action fails and when recording the step fails (an applied but unrecorded step must not stay blocked for the lease)")
     fp_ = fn_of(mg, "fingerprint")
     if fp_ is None or "step_files" not in names_in(fp_): fail("MIGRATIONS", "migrate.py fingerprint must hash the files a step references (step_files), not only the step JSON")
     rf = fn_of(mg, "run")
