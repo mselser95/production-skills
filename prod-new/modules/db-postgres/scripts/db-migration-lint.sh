@@ -32,6 +32,9 @@
 #   CONSTRAINT-NOT-VALID     ADD [CONSTRAINT x] FOREIGN KEY / CHECK without a top-level NOT VALID on an existing table
 #   ADD-UNIQUE-PK-BUILDS-INDEX   ADD UNIQUE / PRIMARY KEY / EXCLUDE on an existing table without USING INDEX
 #   SET-NOT-NULL-SCANS       ALTER COLUMN ... SET NOT NULL, or ADD [CONSTRAINT x] NOT NULL (PostgreSQL 18) without NOT VALID, on an existing table
+#   (CONSTRAINT-NOT-VALID also flags VALIDATE CONSTRAINT in the same explicit transaction as the ADD ... NOT VALID on that table;
+#    ENABLE/DISABLE forms other than ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY and ENABLE TRIGGER <name> are PRIVILEGED-STATEMENT;
+#    ROLLBACK TO SAVEPOINT restores the lock_timeout the savepoint saw)
 #   ALTER-COLUMN-TYPE        ALTER COLUMN ... [SET DATA] TYPE: usually rewrites the table under ACCESS EXCLUSIVE
 #   NO-LOCK-TIMEOUT          DDL on an existing table with no EFFECTIVE `lock_timeout` in force before it: 0, DEFAULT, RESET, an unreadable value
 #                            or one over 300 s do not count; SET LOCAL counts only inside BEGIN..COMMIT and ends at COMMIT/ROLLBACK; a SET undone
@@ -46,6 +49,11 @@
 #                            PRIVILEGES, GRANT/REVOKE of a role membership, GRANT to PUBLIC: who may do what is the bootstrap's business
 #   SETTING-CHANGE           SET / RESET of any setting except lock_timeout, statement_timeout, idle_in_transaction_session_timeout, client_min_messages
 #                            (search_path and standard_conforming_strings change how the rest is read), RESET ALL, ALTER SYSTEM
+#   FUNCTION-NOT-ALLOWLISTED   a function CALLED anywhere in any statement (SELECT list, FROM incl. set-returning functions, VALUES, SET, WHERE,
+#                            DEFAULT, CHECK, index expressions, USING, CTAS and view bodies) that is not on ALLOWED_FUNCS below (71 pure built-ins
+#                            and the ones the shipped migrations use); `pg_catalog.<name>` counts, any other schema does not; a quoted name is the
+#                            same name; OPERATOR(...) and a cast to regproc/regprocedure/regoper/regoperator never count. A data-modifying WITH
+#                            item (`(DELETE ...)`, `(UPDATE ...)`) at any depth gets the UNBOUNDED-DML rule; a nested MERGE is unrecognised
 #   DYNAMIC-SQL              DO, PREPARE, EXECUTE, CALL, and a CREATE FUNCTION/PROCEDURE whose body runs EXECUTE: SQL this lint never reads
 #   FILE-ACCESS              COPY (server files, PROGRAM, or inline data this lint cannot tokenise)
 #   DEFINER-WITHOUT-SEARCH-PATH   a SECURITY DEFINER routine without `SET search_path = ...` in its header
@@ -79,7 +87,7 @@ RULES = ("INDEX-NOT-CONCURRENTLY", "CONCURRENTLY-IN-TRANSACTION", "ADD-COLUMN-NO
          "CONSTRAINT-NOT-VALID", "ALTER-COLUMN-TYPE", "NO-LOCK-TIMEOUT", "DROP-WITHOUT-ACK",
          "ADD-UNIQUE-PK-BUILDS-INDEX", "SET-NOT-NULL-SCANS", "ADD-COLUMN-REWRITES", "RENAME-WITHOUT-ACK",
          "UNBOUNDED-DML", "BLOCKING-MAINTENANCE", "PRIVILEGED-STATEMENT", "SETTING-CHANGE", "DYNAMIC-SQL",
-         "FILE-ACCESS", "DEFINER-WITHOUT-SEARCH-PATH", "UNRECOGNISED-STATEMENT")
+         "FILE-ACCESS", "DEFINER-WITHOUT-SEARCH-PATH", "UNRECOGNISED-STATEMENT", "FUNCTION-NOT-ALLOWLISTED")
 MIN_REASON = 10
 ALLOW = re.compile(r"ddl-lint:\s*allow\b\s*(\S*)\s*(.*)$", re.I)
 WORD = re.compile(r"[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_$\x80-\U0010ffff]*")
@@ -88,7 +96,7 @@ NUM = re.compile(r"[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|\.[0-9]+")
 DOWN = re.compile(r"^\s*(\+goose\s+down\b|migrate:down\b)", re.I)
 GUC_OK = ("lock_timeout", "statement_timeout", "idle_in_transaction_session_timeout", "client_min_messages")
 VOLATILE = ("random", "gen_random_uuid", "uuid_generate_v1", "uuid_generate_v1mc", "uuid_generate_v4", "clock_timestamp",
-            "timeofday", "nextval", "txid_current", "pg_current_xact_id", "pg_backend_pid", "setseed")
+            "timeofday", "nextval", "setseed")
 SERIALS = ("SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL2", "SERIAL4", "SERIAL8")
 LOCK_MAX_MS = 300000   # a lock_timeout above five minutes is a queue, not a bound
 
@@ -325,6 +333,77 @@ def lock_value(vt):
     return 0 < ms <= LOCK_MAX_MS
 
 
+# The function allowlist (closed world for EXPRESSIONS): every function CALLED anywhere in a statement (SELECT list, FROM incl. set-returning
+# functions, VALUES, SET, WHERE, DEFAULT, CHECK, index expressions, USING, generated columns, CTAS and view bodies) must be one of these pure built-ins
+# or one the shipped migrations use. Anything else (pg_read_file, dblink, pg_terminate_backend, a user function) is FUNCTION-NOT-ALLOWLISTED. A
+# schema-qualified name counts only as pg_catalog.<name>; a quoted name is the same name; OPERATOR(...) and a regproc-family type never count.
+ALLOWED_FUNCS = frozenset((
+    "now gen_random_uuid pg_current_xact_id clock_timestamp statement_timestamp transaction_timestamp random "
+    "octet_length char_length length lower upper btrim ltrim rtrim trim substr substring replace concat concat_ws left right position overlay "
+    "coalesce nullif greatest least cast extract abs round floor ceil ceiling mod power sqrt "
+    "to_char date_trunc date_part age make_interval timezone md5 "
+    "jsonb_build_object jsonb_build_array to_jsonb jsonb_typeof jsonb_array_length array_length cardinality unnest generate_series "
+    "count sum min max avg bool_and bool_or array_agg string_agg row_number rank dense_rank lag lead first_value last_value").split())
+TYPE_MODS = frozenset("varchar char character varying bpchar numeric decimal timestamp timestamptz time timetz interval bit varbit float".split())
+KW_BEFORE_PAREN = frozenset((
+    "CHECK IN NOT AND OR WHERE ON VALUES UNIQUE KEY REFERENCES AS EXISTS ANY ALL SOME SET RESET WITH INCLUDE GENERATED DEFAULT SELECT INSERT UPDATE "
+    "WHEN THEN ELSE CASE RETURNING FROM JOIN USING OVER FILTER BY RANGE LIST HASH IDENTITY NULL TABLE ENUM DISTINCT EXCLUDE ARRAY ROW UNION "
+    "INTERSECT EXCEPT BETWEEN IS LATERAL GROUP MATERIALIZED INHERITS TO LIMIT OFFSET HAVING RETURNS BEGIN").split())
+NAME_PREV = frozenset("AS TABLE INTO REFERENCES ONLY VIEW INDEX EXISTS SEQUENCE TYPE DOMAIN SCHEMA FUNCTION PROCEDURE ROUTINE TRIGGER OF".split())
+INDEX_METHODS = frozenset("btree hash gist spgist gin brin bloom hnsw ivfflat".split())
+REGPROCISH = frozenset("regproc regprocedure regoper regoperator".split())
+
+
+def call_findings(t, W):
+    """-> [description] of every function call in t that is not allowlisted (closed world over expressions)"""
+    bad = []
+    is_index = W[0] == "CREATE" and "INDEX" in W[:5]
+    for k, x in enumerate(t):
+        if x.k == "w" and x.v.lower() in REGPROCISH:
+            bad.append("a cast to %s" % x.v)
+        if not (x.k == "p" and x.v == "(" and k > 0 and t[k - 1].k in ("w", "q", "u")):
+            continue
+        j, parts = k - 1, [fold(t[k - 1])]
+        while j >= 2 and t[j - 1].k == "p" and t[j - 1].v == "." and t[j - 2].k in ("w", "q", "u"):
+            parts.insert(0, fold(t[j - 2]))
+            j -= 2
+        last, single = t[k - 1], len(parts) == 1
+        up = last.v.upper() if last.k == "w" else None
+        if single and up == "OPERATOR":
+            bad.append("OPERATOR(...)")
+            continue
+        if single and up in KW_BEFORE_PAREN:
+            continue
+        if single and last.k == "w" and parts[0] in TYPE_MODS:
+            continue
+        prev = t[j - 1] if j > 0 else None
+        pu = prev.v.upper() if prev is not None and prev.k == "w" else None
+        if pu in NAME_PREV or (pu == "ON" and is_index) or (pu == "USING" and parts[-1] in INDEX_METHODS):
+            continue
+        if last.k in ("w", "q") and ((single and parts[0] in ALLOWED_FUNCS) or (len(parts) == 2 and parts[0] == "pg_catalog" and parts[1] in ALLOWED_FUNCS)):
+            continue
+        bad.append(".".join(parts))
+    return bad
+
+
+def nested_dml(t, W):
+    """-> [(kind, tokens)] of every INSERT/UPDATE/DELETE/MERGE that opens a parenthesis (a data-modifying WITH item or subquery), at any depth"""
+    out = []
+    for k, x in enumerate(t):
+        if x.k == "p" and x.v == "(" and W[k + 1] in ("INSERT", "UPDATE", "DELETE", "MERGE"):
+            depth, j = 0, k
+            while j < len(t):
+                if t[j].k == "p" and t[j].v == "(":
+                    depth += 1
+                elif t[j].k == "p" and t[j].v == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            out.append((W[k + 1], t[k + 1:j]))
+    return out
+
+
 def lint(path, raw):
     toks, comments = tokenize(raw)
     stmts = split_statements(toks)
@@ -384,6 +463,7 @@ def lint(path, raw):
         findings.append((1, "EMPTY-MIGRATION", "the file holds no statement (only comments or nothing): a migration that does nothing is a mistake or a truncation"))
 
     created, in_tx, pending_lock = set(), False, []
+    sp, nv_tx = [], set()    # savepoints (name, sess, loc); tables with an ADD ... NOT VALID in the open transaction
     sess, loc, snap = None, None, None    # lock_timeout: session value, SET LOCAL value, session value when the transaction began
     for idx, t in enumerate(stmts):
         W = words(t)
@@ -401,24 +481,44 @@ def lint(path, raw):
             flag("UNRECOGNISED-STATEMENT", "%s: this lint judges only the statement kinds it knows (closed world); acknowledge with -- ddl-lint: allow unrecognised-statement <reason> after reading it" % why)
 
         w0 = W[0]
+        if w0 not in ("ANALYZE", "VACUUM", "REINDEX", "CLUSTER", "LOCK"):
+            names = call_findings(t, W)
+            if names:
+                flag("FUNCTION-NOT-ALLOWLISTED", "%s: a function this lint does not know to be pure may read files, kill sessions or reach other servers; %d allowlisted built-ins exist (README), acknowledge any other with -- ddl-lint: allow function-not-allowlisted <reason>" % (", ".join(sorted(set(names))), len(ALLOWED_FUNCS)))
+        for dk, sub in nested_dml(t, W):
+            if dk == "MERGE":
+                unknown("a MERGE inside a WITH item or subquery")
+            elif dk in ("UPDATE", "DELETE"):
+                dkey, _ = qname(sub, 2 if dk == "DELETE" and sub[1:2] and sub[1].v.upper() == "FROM" else 1)
+                if dkey not in created and not any(x.k == "w" and x.v.upper() == "WHERE" for x in depth0(sub)):
+                    flag("UNBOUNDED-DML", "%s inside a WITH item or subquery has no WHERE: it rewrites or empties the whole table, like the top-level form" % dk)
         if w0 in ("BEGIN", "START"):
             if w0 == "START" and W[1:2] != ["TRANSACTION"]:
                 unknown("START without TRANSACTION")
-            in_tx, snap, loc = True, sess, None
+            in_tx, snap, loc, sp, nv_tx = True, sess, None, [], set()
             continue
         if w0 in ("COMMIT", "END", "ROLLBACK", "ABORT"):
             if W[1:2] == ["PREPARED"]:
                 unknown("%s PREPARED" % w0)
-            elif w0 in ("ROLLBACK",) and W[1:2] == ["TO"]:
-                pass
+            elif w0 == "ROLLBACK" and "TO" in W[1:4]:
+                hit = [i for i, e in enumerate(sp) if e[0] == fold(t[-1])]
+                if hit:     # ROLLBACK TO SAVEPOINT undoes every SET made since it
+                    _, sess, loc = sp[hit[-1]]
+                    del sp[hit[-1] + 1:]
             else:
                 if w0 in ("ROLLBACK", "ABORT") and in_tx:
                     sess = snap
-                loc = None
+                loc, sp, nv_tx = None, [], set()
                 chain = W[1:3] == ["AND", "CHAIN"]
                 in_tx, snap = chain and in_tx, sess
             continue
-        if w0 in ("SAVEPOINT", "RELEASE"):
+        if w0 == "SAVEPOINT":
+            sp.append((fold(t[-1]), sess, loc))
+            continue
+        if w0 == "RELEASE":
+            hit = [i for i, e in enumerate(sp) if e[0] == fold(t[-1])]
+            if hit:
+                del sp[hit[-1]:]
             continue
         if w0 in ("SET", "RESET"):
             i, scope = 1, None
@@ -541,6 +641,8 @@ def lint(path, raw):
                             flag("SET-NOT-NULL-SCANS", "ADD NOT NULL on existing table %s scans it under ACCESS EXCLUSIVE; add it NOT VALID, then VALIDATE CONSTRAINT" % tbl)
                         elif head not in ("FOREIGN", "CHECK", "UNIQUE", "PRIMARY", "EXCLUDE", "NOT"):
                             unknown("ADD CONSTRAINT %s of a kind this lint does not read" % (head or "?"))
+                        if in_tx and has_seq(d0, "NOT", "VALID"):
+                            nv_tx.add(key)
                     elif not on_new:
                         d0 = words(depth0(a[j + 1:]))
                         if has_seq(d0, "NOT", "NULL") and "DEFAULT" not in Wa and "GENERATED" not in Wa:
@@ -569,7 +671,16 @@ def lint(path, raw):
                     flag("BLOCKING-MAINTENANCE", "ALTER TABLE %s SET %s rewrites the table under ACCESS EXCLUSIVE" % (tbl, Wa[1]))
                 elif a0 == "OWNER":
                     flag("PRIVILEGED-STATEMENT", "OWNER TO changes who owns %s" % tbl)
-                elif a0 in ("VALIDATE", "ENABLE", "DISABLE", "RESET", "REPLICA", "CLUSTER") or (a0 == "SET" and (Wa[1:2] == ["WITHOUT"] or (len(a) > 1 and a[1].k == "p" and a[1].v == "("))):
+                elif a0 == "VALIDATE":
+                    if in_tx and key in nv_tx:
+                        flag("CONSTRAINT-NOT-VALID", "VALIDATE CONSTRAINT in the same transaction as the ADD ... NOT VALID on %s keeps the strong lock of the ADD through the whole validation scan: COMMIT first" % tbl)
+                elif a0 == "ENABLE" and (Wa[1:4] == ["ROW", "LEVEL", "SECURITY"] or (Wa[1:2] == ["TRIGGER"] and len(a) == 3 and a[2].k in ("w", "q") and Wa[2] not in ("ALL", "USER"))):
+                    pass
+                elif a0 == "FORCE" and Wa[1:4] == ["ROW", "LEVEL", "SECURITY"]:
+                    pass
+                elif a0 in ("ENABLE", "DISABLE") or (a0 == "NO" and Wa[1:2] == ["FORCE"]):
+                    flag("PRIVILEGED-STATEMENT", "ALTER TABLE %s %s: it switches off (or weakens, or changes the mode of) row security, a trigger, a rule or foreign-key enforcement; only ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY and ENABLE TRIGGER <name> are allowed" % (tbl, " ".join(x for x in Wa[:4] if x)))
+                elif a0 in ("RESET", "REPLICA", "CLUSTER") or (a0 == "SET" and (Wa[1:2] == ["WITHOUT"] or (len(a) > 1 and a[1].k == "p" and a[1].v == "("))):
                     pass
                 else:
                     unknown("ALTER TABLE action %s" % (a0 or "?"))

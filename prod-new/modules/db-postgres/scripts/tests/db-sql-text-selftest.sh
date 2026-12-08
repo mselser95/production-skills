@@ -16,11 +16,18 @@ realconf="$here/../../db/conf"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 ok=0; bad=0
-pass() { echo "ok   $1"; ok=$((ok + 1)); }
-flunk() { echo "FAIL $1${2:+ ($2)}"; bad=$((bad + 1)); }
+# SELFTEST_COUNT_ONLY=1: a DRY run. Every case reports exactly once through pass/flunk, which then only COUNT (N) and print nothing; run() executes
+# nothing. It prints `would run: N ok` and exits 0. The last case compares that count with this run's (ok + bad): a case that reports twice, or
+# not at all, or only on one path, turns it red.
+CNT="${SELFTEST_COUNT_ONLY:-}"; N=0
+pass() { N=$((N + 1)); [[ -z $CNT ]] || return 0; echo "ok   $1"; ok=$((ok + 1)); }
+flunk() { N=$((N + 1)); [[ -z $CNT ]] || return 0; echo "FAIL $1${2:+ ($2)}"; bad=$((bad + 1)); }
 
 # run SCRIPT ARGS... -> $out, $rc
-run() { out="$(bash "$@" 2>&1)"; rc=$?; }
+run() { if [[ -n $CNT ]]; then out=""; rc=0; return 0; fi; out="$(bash "$@" 2>&1)"; rc=$?; }
+# broken: the MUTATED script is not a working script (a Python SyntaxError prints no Traceback): any `Traceback` or `Error` in its output, or an exit
+# other than 0/1 (2 only on a row that sets M2=1 because it expects the self-error). Such a mutant is a HARNESS FAILURE, never a kill.
+broken() { [[ $out == *Traceback* || $out == *Error* ]] && return 0; [[ $rc == 0 || $rc == 1 || ( ${M2:-} == 1 && $rc == 2 ) ]] && return 1; return 0; }
 # red NAME WANT-SUBSTRING SCRIPT ARGS...: exit 1 and the output names WANT
 red() {
   local name="$1" want="$2"; shift 2
@@ -57,6 +64,7 @@ mutant() {
   run "$ctl" "$@"
   if [[ $rc != 1 || $out != *"$want"* ]]; then flunk "mutant $name" "its control is not red: rc=$rc ${out:0:120}"; return; fi
   run "$mut" "$@"
+  if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
   if [[ $rc == 0 ]]; then pass "mutant $name: the red case goes green"; else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
 }
 
@@ -69,7 +77,8 @@ imutant() {
   run "$ctl" "$@"
   if [[ $rc != 0 ]]; then flunk "mutant $name" "its control is not green: rc=$rc ${out:0:120}"; return; fi
   run "$mut" "$@"
-  if [[ $rc == 1 ]]; then pass "mutant $name: the green case goes red"; else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
+  if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
+  if [[ $rc == 1 && $out == *"FAIL "* ]]; then pass "mutant $name: the green case goes red"; else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
 }
 
 # smutant NAME SCRIPT OLD NEW WANT FILE...: for a mutation the detector FAILS CLOSED on (exit 2, or another rule's finding): the control carries WANT,
@@ -82,8 +91,8 @@ smutant() {
   run "$ctl" "$@"
   if [[ $rc != 1 || $out != *"$want"* ]]; then flunk "mutant $name" "its control is not red: rc=$rc ${out:0:120}"; return; fi
   run "$mut" "$@"
-  if [[ $out == *Traceback* ]]; then flunk "mutant $name" "the mutated copy crashed: a crash is a harness failure, not a kill"
-  elif [[ $out != *"$want"* ]]; then pass "mutant $name: the finding is gone"
+  if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
+  if [[ $out != *"$want"* ]]; then pass "mutant $name: the finding is gone"
   else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
 }
 
@@ -97,8 +106,8 @@ emutant() {
   run "$ctl" "$@"
   if [[ $rc != 2 ]]; then flunk "mutant $name" "its control is not exit 2: rc=$rc ${out:0:120}"; return; fi
   run "$mut" "$@"
-  if [[ $out == *Traceback* ]]; then flunk "mutant $name" "the mutated copy crashed: a crash is a harness failure, not a kill"
-  elif [[ $rc != 2 ]]; then pass "mutant $name: exit 2 is gone"
+  if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
+  if [[ $rc != 2 ]]; then pass "mutant $name: exit 2 is gone"
   else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
 }
 
@@ -111,7 +120,7 @@ rules=(INDEX-NOT-CONCURRENTLY:index_not_concurrently CONCURRENTLY-IN-TRANSACTION
   ADD-COLUMN-REWRITES:add_column_volatile_default RENAME-WITHOUT-ACK:rename_column UNBOUNDED-DML:update_without_where
   BLOCKING-MAINTENANCE:reindex_blocks PRIVILEGED-STATEMENT:create_role SETTING-CHANGE:set_search_path DYNAMIC-SQL:do_block
   FILE-ACCESS:copy_from_program DEFINER-WITHOUT-SEARCH-PATH:definer_without_search_path UNRECOGNISED-STATEMENT:unrecognised_statement
-  PSQL-META:psql_meta_command EMPTY-MIGRATION:empty_migration UNUSED-SUPPRESSION:suppression_unused)
+  FUNCTION-NOT-ALLOWLISTED:function_pg_read_file_in_insert PSQL-META:psql_meta_command EMPTY-MIGRATION:empty_migration UNUSED-SUPPRESSION:suppression_unused)
 for pair in "${rules[@]}"; do
   rule="${pair%%:*}"; file="$fx/bad/${pair#*:}.sql"
   red "lint: $rule is refused" "FAIL $rule " "$lint" "$file"
@@ -161,7 +170,7 @@ run "$tmp/ctl$n.sh" "$fx/good/decoys_in_comments_and_strings.sql"
 ctl_rc=$rc
 if patch "$lint" "$tmp/mut$n.sh" '        if c == "'"'"'":' '        if False:'; then
   run "$tmp/mut$n.sh" "$fx/good/decoys_in_comments_and_strings.sql"
-  [[ $ctl_rc == 0 && $rc == 1 ]] && pass "mutant string-literal blanking removed: the decoy file goes red (control green)" || flunk "mutant string-literal blanking removed" "control rc=$ctl_rc, mutant rc=$rc"
+  [[ $ctl_rc == 0 && $rc == 1 ]] && ! broken && pass "mutant string-literal blanking removed: the decoy file goes red (control green)" || flunk "mutant string-literal blanking removed" "control rc=$ctl_rc, mutant rc=$rc"
 else flunk "mutant string-literal blanking removed" "the patch did not apply exactly once"; fi
 
 # ---- the second round: false negatives and false positives
@@ -173,7 +182,7 @@ red "lint: a DROP in the up section of a goose file is flagged" "FAIL DROP-WITHO
 green "lint: a goose Down section's DROP, NOT NULL / UNIQUE / SET NOT NULL on a table made in the same file: clean" "$lint" "$fx/good/goose_down_section.sql"
 green "lint: the safe forms (USING INDEX, suppressions on their own statement, nested comment, E-string) are clean" "$lint" "$fx/good/safe_forms_for_new_rules.sql"
 mutant "IF NOT EXISTS tables counted as new" "$lint" '                elif not ine:' '                elif True:' "FAIL INDEX-NOT-CONCURRENTLY " "$fx/bad/create_table_if_not_exists_then_index.sql"
-smutant "E-string backslash escapes ignored (the file no longer tokenises: it fails closed, exit 2)" "$lint" 'esc = i > 0 and raw[i - 1] in "eE"' 'esc = False and raw[i - 1] in "eE"' "FAIL INDEX-NOT-CONCURRENTLY " "$fx/bad/escape_string_hides_statement.sql"
+M2=1 smutant "E-string backslash escapes ignored (the file no longer tokenises: it fails closed, exit 2)" "$lint" 'esc = i > 0 and raw[i - 1] in "eE"' 'esc = False and raw[i - 1] in "eE"' "FAIL INDEX-NOT-CONCURRENTLY " "$fx/bad/escape_string_hides_statement.sql"
 mutant "a suppression also covers the following statement" "$lint" 'a["rule"] == rule and a["tgt"] == idx' 'a["rule"] == rule and a["tgt"] in (idx, idx - 1)' "FAIL DROP-WITHOUT-ACK " "$fx/bad/suppression_leaks_to_next_statement.sql"
 mutant "lock_timeout = 0 accepted" "$lint" '    return 0 < ms <= LOCK_MAX_MS' '    return True' "FAIL NO-LOCK-TIMEOUT " "$fx/bad/lock_timeout_zero.sql"
 imutant "the goose Down marker not recognised" "$lint" 'if DOWN.search(ctext) and down_line is None:' 'if False:' "$fx/good/goose_down_section.sql"
@@ -213,13 +222,26 @@ only "lint: GRANT to PUBLIC is a privileged statement" PRIVILEGED-STATEMENT "$b/
 only "lint: SET ROLE is a privileged statement" PRIVILEGED-STATEMENT "$b/set_role.sql"
 only "lint: ALTER SYSTEM is a setting change" SETTING-CHANGE "$b/alter_system.sql"
 only "lint: a function body that EXECUTEs is dynamic SQL" DYNAMIC-SQL "$b/function_body_executes.sql"
-only "lint: a SELECT that calls a function is not a statement the lint knows" UNRECOGNISED-STATEMENT "$b/select_calls_a_function.sql"
+red "lint: a SELECT that calls a function is not a statement the lint knows" "FAIL UNRECOGNISED-STATEMENT " "$lint" "$b/select_calls_a_function.sql"
+only "lint: a SELECT that is not bare literals is not a statement the lint knows" UNRECOGNISED-STATEMENT "$b/select_not_bare_literals.sql"
 only "lint: a :variable is psql, not SQL" PSQL-META "$b/psql_variable.sql"
 red "lint: a suppression with a 7-character reason is NO-REASON" "FAIL NO-REASON " "$lint" "$b/suppression_reason_too_short.sql"
 red "lint: that too-short suppression leaves the DROP it sat on flagged" "FAIL DROP-WITHOUT-ACK " "$lint" "$b/suppression_reason_too_short.sql"
 red "lint: the suppression that leaked past its statement is itself UNUSED" "FAIL UNUSED-SUPPRESSION " "$lint" "$b/suppression_leaks_to_next_statement.sql"
 red "lint: a BOM glues to the first statement and the statement is refused" "FAIL UNRECOGNISED-STATEMENT " "$lint" "$b/bom_glues_to_first_statement.sql"
 green "lint: every safe form of the new rules, and decoys of a backslash, a :name, a \$ in names and a prefix dollar tag, are clean" "$lint" "$fx/good/closed_world_safe_forms.sql"
+# the function allowlist (closed world over expressions), nested data-modifying statements, ENABLE/DISABLE, VALIDATE, savepoints
+for f in function_in_insert_values function_dblink_in_from function_in_ctas function_in_matview function_schema_qualified_name function_quoted_name function_operator_call function_regproc_cast function_unknown_in_add_column_default function_in_check_constraint function_in_index_expression function_in_join_on; do
+  only "lint: $f is a function outside the allowlist" FUNCTION-NOT-ALLOWLISTED "$b/$f.sql"
+done
+only "lint: a data-modifying WITH item inside INSERT without WHERE is as unbounded as the top-level form" UNBOUNDED-DML "$b/data_modifying_cte_in_insert.sql"
+only "lint: a data-modifying WITH item inside a materialized view without WHERE" UNBOUNDED-DML "$b/data_modifying_cte_in_matview.sql"
+for f in disable_row_level_security disable_trigger_all enable_always_trigger disable_rule no_force_row_level_security; do
+  only "lint: $f switches enforcement off" PRIVILEGED-STATEMENT "$b/$f.sql"
+done
+only "lint: VALIDATE CONSTRAINT in the transaction of its own ADD ... NOT VALID" CONSTRAINT-NOT-VALID "$b/validate_in_the_transaction_of_its_not_valid.sql"
+only "lint: ROLLBACK TO SAVEPOINT undoes a SET LOCAL lock_timeout" NO-LOCK-TIMEOUT "$b/lock_timeout_undone_by_rollback_to_savepoint.sql"
+only "lint: an array slice [1:2] is read as a psql variable (as psql does)" PSQL-META "$b/array_slice_is_a_psql_variable.sql"
 # inputs that are bytes, not text: generated here
 g="$tmp/gen"; mkdir -p "$g"
 P="SET lock_timeout = '5s';"
@@ -266,6 +288,22 @@ red "lint: a suppression inside a string or a block comment is not a suppression
 # the shipped migrations stay clean (the runner checksums them: their bytes are never edited to please a rule)
 green "lint: the shipped outbox migrations are clean under every rule" "$lint" "$here/../../db/outbox/migrations"
 
+# ---- the harness checks itself (strict rule): a no-op edit that APPLIES must be reported as survived, and an edit that BREAKS the script must be a harness failure
+expect_flunk() { # NAME HELPER ARGS...: the helper must report exactly one FAILURE (which is then the pass of this case)
+  local name="$1"; shift
+  if [[ -n $CNT ]]; then pass "self-check: $name"; return 0; fi
+  local b0=$bad o0=$ok; "$@" >/dev/null
+  if ((bad == b0 + 1 && ok == o0)); then bad=$b0; pass "self-check: $name"; else flunk "self-check: $name" "the harness did not report the edit"; fi
+}
+expect_flunk "mutant: an edit that changes nothing survives" mutant "noop" "$lint" '    if not stmts:' '    if not stmts:  # noop' "FAIL INDEX-NOT-CONCURRENTLY " "$b/index_not_concurrently.sql"
+expect_flunk "mutant: an edit that breaks the script is a harness failure" mutant "broken" "$lint" '    if not stmts:' '    if not stmts ::' "FAIL INDEX-NOT-CONCURRENTLY " "$b/index_not_concurrently.sql"
+expect_flunk "imutant: an edit that changes nothing survives" imutant "noop" "$lint" '    if not stmts:' '    if not stmts:  # noop' "$fx/good/0001_all_good.sql"
+expect_flunk "imutant: an edit that breaks the script is a harness failure" imutant "broken" "$lint" '    if not stmts:' '    if not stmts ::' "$fx/good/0001_all_good.sql"
+expect_flunk "smutant: an edit that changes nothing survives" smutant "noop" "$lint" '    if not stmts:' '    if not stmts:  # noop' "FAIL INDEX-NOT-CONCURRENTLY " "$b/index_not_concurrently.sql"
+expect_flunk "smutant: an edit that breaks the script is a harness failure" smutant "broken" "$lint" '    if not stmts:' '    if not stmts ::' "FAIL INDEX-NOT-CONCURRENTLY " "$b/index_not_concurrently.sql"
+expect_flunk "emutant: an edit that changes nothing survives" emutant "noop" "$lint" '    if not stmts:' '    if not stmts:  # noop' "$g/e1.sql"
+expect_flunk "emutant: an edit that breaks the script is a harness failure" emutant "broken" "$lint" '    if not stmts:' '    if not stmts ::' "$g/e1.sql"
+
 # ---- mutations of the closed-world pass (each: the red case loses its finding, control red)
 mutant "\$ no longer an identifier character (a \$tag\$ inside a name opens a quote again)" "$lint" 'WORD = re.compile(r"[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_$\x80-\U0010ffff]*")' 'WORD = re.compile(r"[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_\x80-\U0010ffff]*")' "FAIL INDEX-NOT-CONCURRENTLY " "$b/dollar_in_identifier_hides_statement.sql"
 mutant "a BOM / no-break space read as whitespace" "$lint" '        if c in " \t\r\f\v":' '        if c in " \t\r\f\v﻿":' "FAIL UNRECOGNISED-STATEMENT " "$b/bom_glues_to_first_statement.sql"
@@ -282,8 +320,9 @@ smutant "the * after the table name not skipped" "$lint" 'if i < len(t) and t[i]
 mutant "SET LOCAL counted outside a transaction" "$lint" '                        if in_tx:
                             loc = ok' '                        if True:
                             loc = ok' "FAIL NO-LOCK-TIMEOUT " "$b/set_local_outside_transaction.sql"
-mutant "SET LOCAL survives COMMIT" "$lint" '                loc = None
-                chain =' '                chain =' "FAIL NO-LOCK-TIMEOUT " "$b/set_local_ends_at_commit.sql"
+mutant "SET LOCAL survives COMMIT" "$lint" '                loc, sp, nv_tx = None, [], set()
+                chain =' '                sp, nv_tx = [], set()
+                chain =' "FAIL NO-LOCK-TIMEOUT " "$b/set_local_ends_at_commit.sql"
 mutant "ROLLBACK does not undo a SET" "$lint" '                    sess = snap' '                    pass' "FAIL NO-LOCK-TIMEOUT " "$b/lock_timeout_set_then_rolled_back.sql"
 mutant "RESET lock_timeout ignored" "$lint" '                if w0 == "RESET":
                     sess, loc = False, None' '                if w0 == "RESET":
@@ -294,7 +333,7 @@ mutant "NOT VALID searched inside parentheses too" "$lint" 'd0 = words(depth0(a)
 mutant "ADD NOT NULL not read" "$lint" 'elif head == "NOT" and Wa[k + 1:k + 2] == ["NULL"]' 'elif False and Wa[k + 1:k + 2] == ["NULL"]' "FAIL SET-NOT-NULL-SCANS " "$b/add_not_null_constraint_scans.sql"
 mutant "EXCLUDE not read as an index build" "$lint" 'head in ("UNIQUE", "PRIMARY", "EXCLUDE")' 'head in ("UNIQUE", "PRIMARY")' "FAIL ADD-UNIQUE-PK-BUILDS-INDEX " "$b/add_exclude_builds_index.sql"
 mutant "the closed world: an unknown statement is a pass" "$lint" '            unknown("a statement starting with' '            (lambda *a: None)("a statement starting with' "FAIL UNRECOGNISED-STATEMENT " "$b/unrecognised_statement.sql"
-mutant "a SELECT of anything is a pass" "$lint" 'elif w0 == "SELECT" and all(' 'elif w0 == "SELECT" or all(' "FAIL UNRECOGNISED-STATEMENT " "$b/select_calls_a_function.sql"
+mutant "a SELECT of anything is a pass" "$lint" 'elif w0 == "SELECT" and all(' 'elif w0 == "SELECT" or all(' "FAIL UNRECOGNISED-STATEMENT " "$b/select_not_bare_literals.sql"
 smutant "the :variable check removed" "$lint" 'elif x.k == "p" and x.v == ":" and nxt is not None and nxt.pos == x.pos + 1:' 'elif False:' "FAIL PSQL-META " "$b/psql_variable.sql"
 emutant "an unterminated block comment is a pass" "$lint" 'raise LexError("unterminated /* comment (opened at line %d)" % ln0)' 'pass' "$g/e1.sql"
 emutant "an unterminated string is a pass" "$lint" 'raise LexError("unterminated string literal (opened at line %d)" % ln0)' 'break' "$g/e2.sql"
@@ -307,6 +346,20 @@ emutant "an error ends in exit 0" "$lint" 'a lint that could not read is not a p
     sys.exit(0)' "$g/d"
 emutant "a directory named *.sql is not an error" "$lint" '                elif d.lower().endswith(".sql"):' '                elif False:' "$g/d"
 emutant "a symlinked directory is not an error" "$lint" '                if os.path.islink(full):' '                if False:' "$g/s"
+mutant "the function scan removed" "$lint" '            names = call_findings(t, W)' '            names = []' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/function_pg_read_file_in_insert.sql"
+mutant "a schema-qualified name counts as the bare one" "$lint" '(single and parts[0] in ALLOWED_FUNCS) or ' '(parts[-1] in ALLOWED_FUNCS) or ' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/function_schema_qualified_name.sql"
+mutant "a quoted function name is not a call" "$lint" 'if not (x.k == "p" and x.v == "(" and k > 0 and t[k - 1].k in ("w", "q", "u")):' 'if not (x.k == "p" and x.v == "(" and k > 0 and t[k - 1].k in ("w",)):' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/function_quoted_name.sql"
+mutant "OPERATOR(...) is no function call" "$lint" '            bad.append("OPERATOR(...)")' '            pass' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/function_operator_call.sql"
+mutant "a cast to regproc is harmless" "$lint" '            bad.append("a cast to %s" % x.v)' '            pass' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/function_regproc_cast.sql"
+mutant "the word after ON is a table name in a JOIN too" "$lint" '(pu == "ON" and is_index)' '(pu == "ON")' "FAIL FUNCTION-NOT-ALLOWLISTED " "$b/function_in_join_on.sql"
+mutant "data-modifying WITH items not looked for" "$lint" '        for dk, sub in nested_dml(t, W):' '        for dk, sub in []:' "FAIL UNBOUNDED-DML " "$b/data_modifying_cte_in_insert.sql"
+imutant "a nested DELETE with WHERE is flagged" "$lint" 'and not any(x.k == "w" and x.v.upper() == "WHERE" for x in depth0(sub)):' 'and True:' "$fx/good/closed_world_safe_forms.sql"
+smutant "ENABLE/DISABLE forms not refused" "$lint" 'elif a0 in ("ENABLE", "DISABLE") or (a0 == "NO" and Wa[1:2] == ["FORCE"]):' 'elif False:' "FAIL PRIVILEGED-STATEMENT " "$b/disable_row_level_security.sql"
+imutant "ENABLE ROW LEVEL SECURITY / ENABLE TRIGGER <name> not allowed" "$lint" 'elif a0 == "ENABLE" and (Wa[1:4] == ["ROW", "LEVEL", "SECURITY"] or' 'elif False and (Wa[1:4] == ["ROW", "LEVEL", "SECURITY"] or' "$fx/good/closed_world_safe_forms.sql"
+mutant "VALIDATE in the ADD transaction not flagged" "$lint" '                    if in_tx and key in nv_tx:' '                    if False:' "FAIL CONSTRAINT-NOT-VALID " "$b/validate_in_the_transaction_of_its_not_valid.sql"
+mutant "an ADD ... NOT VALID is not remembered for its transaction" "$lint" '                        if in_tx and has_seq(d0, "NOT", "VALID"):' '                        if False:' "FAIL CONSTRAINT-NOT-VALID " "$b/validate_in_the_transaction_of_its_not_valid.sql"
+mutant "ROLLBACK TO SAVEPOINT does not restore the SETs" "$lint" '                    _, sess, loc = sp[hit[-1]]' '                    pass' "FAIL NO-LOCK-TIMEOUT " "$b/lock_timeout_undone_by_rollback_to_savepoint.sql"
+imutant "stable pg_current_xact_id() in ADD COLUMN DEFAULT read as volatile" "$lint" '"timeofday", "nextval", "setseed")' '"timeofday", "nextval", "setseed", "pg_current_xact_id")' "$fx/good/closed_world_safe_forms.sql"
 imutant "a U&\"...\" identifier read as three tokens" "$lint" 'if i >= 2 and raw[i - 1] == "&" and raw[i - 2] in "uU" and (i < 3 or not isid(raw[i - 3])):' 'if False:' "$fx/good/closed_world_safe_forms.sql"
 imutant "a comment-like or backslash text inside a string read as code" "$lint" '        if c == "'"'"'":' '        if c == "\x01":' "$fx/good/closed_world_safe_forms.sql"
 
@@ -341,7 +394,7 @@ green "conf: a trailing comment after the value is ignored" "$conf" "$tmp/c/trai
 n=$((n + 1)); cp "$conf" "$tmp/ctl$n.sh"
 if patch "$conf" "$tmp/mut$n.sh" '        if ch == "#" and not q:' '        if False:'; then
   run "$tmp/mut$n.sh" "$tmp/c/trailing"
-  [[ $rc == 1 ]] && pass "mutant conf checker: comments not stripped: the trailing-comment file goes red (control green)" || flunk "mutant conf checker: comments not stripped" "survived rc=$rc"
+  [[ $rc == 1 ]] && ! broken && pass "mutant conf checker: comments not stripped: the trailing-comment file goes red (control green)" || flunk "mutant conf checker: comments not stripped" "survived rc=$rc"
 else flunk "mutant conf checker: comments not stripped" "the patch did not apply exactly once"; fi
 # the checker's own mutations: the red case goes green
 cred="$tmp/c/auto_explain removed from the Timescale list only"
@@ -354,5 +407,12 @@ mutant "conf checker: the FIRST-position rule removed" "$conf" 'if t and t[0] !=
 run "$conf" "$tmp/does-not-exist"
 [[ $rc == 2 ]] && pass "conf: an unreadable directory is exit 2 (nothing checked), not a pass" || flunk "conf: unreadable directory" "rc=$rc"
 
+# the count hook is this run: a nested DRY run (it executes no check) must count as many cases as this run reported, this case included
+if [[ -n $CNT ]]; then pass "selftest-count: the count hook equals this run"
+else
+  hook="$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')"
+  if [[ $hook == $((ok + bad + 1)) ]]; then pass "selftest-count: the count hook equals this run ($hook cases)"; else flunk "selftest-count: the count hook equals this run" "hook says '$hook', this run reported $((ok + bad + 1))"; fi
+fi
+[[ -z $CNT ]] || { echo "would run: $N ok"; exit 0; }
 echo "$ok ok, $bad failed"
 [[ $bad == 0 ]]
