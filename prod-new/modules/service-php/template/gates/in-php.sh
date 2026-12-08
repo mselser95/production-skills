@@ -23,7 +23,50 @@ case "${IN_PHP_NETWORK:-bridge}" in bridge | none) ;; *) echo "in-php: IN_PHP_NE
 sum="$( (cat "$unit/Dockerfile" "$unit/image.lock" | { shasum -a 256 2>/dev/null || sha256sum; }) | cut -c1-12)"
 tag="php-unit-dev:$sum"
 [ -z "${IN_PHP_DRY:-}" ] || { echo "$tag $php_image $composer_image"; exit 0; }
-docker image inspect "$tag" >/dev/null 2>&1 || docker build -q --target dev --build-arg "PHP_IMAGE=$php_image" --build-arg "COMPOSER_IMAGE=$composer_image" -t "$tag" -f "$unit/Dockerfile" "$unit" >/dev/null
-exec docker run --rm --init --cpus "${IN_PHP_CPUS:-2}" --memory "${IN_PHP_MEM:-2g}" --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges \
+# Remove only the container THIS invocation created: by the id the runtime wrote to --cidfile (only after the create succeeded), never by
+# name (a name can belong to someone else's container). The cidfile lives in a private mktemp directory that no container mounts (code in
+# the container can write to the mounted unit, not here) and its content must be exactly one line of 64 lowercase hex digits before
+# `docker rm -f`. A signal or timeout above this script kills only the docker CLIENT, so the exit trap (also INT and TERM) removes the
+# container; the trap never changes the exit code. $cidd is this script's own mktemp path.
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-php-cid.XXXXXX")"
+rm_created() { # <cidfile>: remove the container THIS run created, by the id the runtime wrote there
+  local id
+  id="$(cat "$1" 2>/dev/null)" || return 0
+  if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+}
+cleanup() {
+  [ ! -s "$cidd/cid" ] || rm_created "$cidd/cid"
+  rm -rf "$cidd" || true
+}
+trap cleanup EXIT
+# A signal reaches this script while the docker client runs: the client runs as a BACKGROUND job that this script `wait`s for, because a trap
+# cannot run while a FOREGROUND child does (the signal would be held until the container finished, and lost to a KILL). The trap passes TERM
+# to the client (bash starts background jobs with INT ignored, so INT is passed on as TERM), which proxies it to the container; if the
+# container ignores it, after 10 s this script exits and the EXIT trap removes the container by id. A second signal exits at once. stdin stays
+# the caller's (`<&0`: a background job would otherwise get /dev/null).
+child=""
+run_fg() { # <command...>: run it as a background job and wait for it
+  "$@" <&0 &
+  child=$!
+  local r=0
+  wait "$child" || r=$?
+  child=""
+  return "$r"
+}
+on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then exit (the EXIT trap removes the container)
+  trap 'exit 143' TERM INT
+  if [ -n "$child" ]; then
+    kill -s TERM "$child" 2>/dev/null || true
+    for _ in $(seq 1 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.2; done
+  fi
+  exit "$1"
+}
+trap 'on_signal 143' TERM
+trap 'on_signal 130' INT
+case "$(cd "$cidd" && pwd -P)/" in "$(cd "$unit" && pwd -P)"/*) echo "in-php: TMPDIR is inside the mounted unit; the cidfile would be writable from the container" >&2; exit 2 ;; esac
+docker image inspect "$tag" >/dev/null 2>&1 || run_fg docker build -q --target dev --build-arg "PHP_IMAGE=$php_image" --build-arg "COMPOSER_IMAGE=$composer_image" -t "$tag" -f "$unit/Dockerfile" "$unit" >/dev/null
+rc=0
+run_fg docker run --rm --init --cidfile "$cidd/cid" --cpus "${IN_PHP_CPUS:-2}" --memory "${IN_PHP_MEM:-2g}" --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges \
   --network "${IN_PHP_NETWORK:-bridge}" --user "$(id -u):$(id -g)" -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer ${INFECTION_TIMEOUT:+-e INFECTION_TIMEOUT="$INFECTION_TIMEOUT"} \
-  -v "$unit:/app" -w /app "$tag" "$@"
+  -v "$unit:/app" -w /app "$tag" "$@" || rc=$?
+exit "$rc"
