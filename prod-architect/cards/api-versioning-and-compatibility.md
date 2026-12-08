@@ -45,3 +45,4 @@ Reverse to a major version when the accumulated deprecated surface makes the mod
 - Expand and contract schema change, built with db-postgres: wins for shared tables.
 - Versioned parallel endpoint, built with service-node: wins when a break is unavoidable.
 - Schema registry with compatibility checks, none in tree: wins when many teams publish events.
+- Typed client with a strict response schema, built with web-react (its api-client unit): a response is either a value that passed the schema or a typed error, which catches a renamed field or a number sent as a string, and also means an added field breaks the client until its schema is widened, so an additive server change needs the client schema updated in the same release train.

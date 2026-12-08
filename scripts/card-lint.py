@@ -5,9 +5,9 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
   --index TSV    cite index; first column = id (ddia2:ch03, paper:<id>); every cite must be a row
   --no-index     explicit opt-out of the index check (without one of the two the lint FAILS)
   --also DIR     extra cards dir whose ids satisfy related/superseded_by links (repeatable)
-  --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by<TAB>header_cite<TAB>bullet_cites<TAB>bullet_hashes" line per card of
+  --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by<TAB>header_cite<TAB>bullet_cites<TAB>bullet_hashes<TAB>decision_tools" line per card of
                  CARDS_DIR (comma-joined; cites = header cite + Choose/Avoid cites, base before the first '.'; tools = header,
-                 [tools:] and Alternatives ids; header_cite = the header cite's base; bullet_cites = src:N, N = distinct
+                 [tools:] and Alternatives ids; decision_tools = header and Choose-bullet [tools:] ids only; header_cite = the header cite's base; bullet_cites = src:N, N = distinct
                  Choose/Avoid/Failure-modes bullets citing src)
   Library-wide [own:] checks over CARDS_DIR (rules in SCHEMA.md "Reasons"): no tail of >= 4 words shared by more than
   TAIL_MAX reasons, and filler reasons capped by '# max-filler: N' in CARDS_DIR/ratchet.tsv (absent = 0).
@@ -173,13 +173,15 @@ ARITH_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([x\u00d7*/+-])\s*(\d+(?:\.\d+)?)")
 
 
 def card_refs(hdr, body, mids):
-    cites, tools = [], []
+    cites, tools, dtools = [], [], []
     def add(lst, x):
         if x and x not in lst:
             lst.append(x)
     add(cites, hdr.get("cite", "").split(".")[0])
     for t in csv(hdr.get("tools", "")):
-        add(tools, t)
+        if t != "none":  # the explicit "no template applies" marker names no module
+            add(tools, t)
+            add(dtools, t)
     sec = sections(body)
     for s in ("Choose", "Avoid"):
         for b in (bullets(sec[s]) if sec[s] else []):
@@ -188,12 +190,14 @@ def card_refs(hdr, body, mids):
             for tl in BULLET_TOOLS_RE.findall(b):
                 for t in csv(tl):
                     add(tools, t)
+                    if s == "Choose":  # a tool on an Avoid bullet is what NOT to use there: it is no implementation of the choice
+                        add(dtools, t)
     if sec["Alternatives"]:
         for b in bullets(sec["Alternatives"]):
             for m in sorted(mids):
                 if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(m), b):
                     add(tools, m)
-    return cites, tools
+    return cites, tools, dtools
 
 
 def decision_bullets(body):
@@ -531,8 +535,13 @@ def check_card(rel, hdr, body, ctx, findings):
         add("thresholds %r not one of stated|derived" % hdr["thresholds"])
     if "evidence" in hdr and hdr["evidence"] not in EVIDENCE:
         add("evidence %r not one of %s" % (hdr["evidence"], "|".join(sorted(EVIDENCE))))
-    for t in csv(hdr.get("tools", "")):
-        if t not in mids:
+    tl = csv(hdr.get("tools", ""))
+    if "tools" in hdr and not tl:
+        add("tools is empty: list the module ids that implement the choice, or write `none` when no template applies")
+    elif "none" in tl and len(tl) > 1:
+        add("tools: `none` must stand alone, not beside module ids")
+    for t in tl:
+        if t not in mids and t != "none":
             add("unknown module id %s" % t)
     for k in ("related", "superseded_by"):
         for r in csv(hdr.get(k, "")):
@@ -696,11 +705,12 @@ def run(argv, findings):
             if r in rel_of and hdr.get("id", "") not in rel_of[r]:
                 findings.append("%s: related %s is one-way: card %s does not list %s back" % (rel, r, r, hdr.get("id", "")))
         if dump:
-            cs, ts = card_refs(hdr, body, mids)
-            DUMP.append("CARD\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", ""),
+            cs, ts, dts = card_refs(hdr, body, mids)
+            DUMP.append("CARD\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s" % (hdr.get("id", ""), ",".join(cs), ",".join(ts), hdr.get("superseded_by", ""),
                         hdr.get("cite", "").split(".")[0],
                         ",".join("%s:%d" % kv for kv in sorted(decision_cites(body).items())),
-                        ",".join("%s=%s" % (h, "+".join(cs)) for h, cs in decision_bullets(body) if cs)))
+                        ",".join("%s=%s" % (h, "+".join(cs)) for h, cs in decision_bullets(body) if cs),
+                        ",".join(dts)))
         x, steps = hdr.get("id", ""), 0
         while x and sup.get(x) and steps <= len(sup):
             x, steps = sup[x], steps + 1

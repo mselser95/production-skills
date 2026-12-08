@@ -28,6 +28,6 @@ You keep local write latency and availability during partitions, and you remove 
 - Dependency metadata grows with long-lived sessions. Detect with bytes of metadata per write.
 - Concurrent writes resolved differently in two regions after a rule change. Detect with a periodic cross-region digest comparison per key range.
 ## Alternatives
-- Home-region writes with read replicas, built with db-postgres: wins when each record has one writing region.
+- Home-region writes with read replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins when each record has one writing region.
 - Globally consensus-replicated database: none in tree; wins when an invariant spans regions.
 - Plain eventual consistency with last-writer-wins: none in tree; wins only for data where order and loss do not matter.

@@ -30,5 +30,5 @@ A columnar replica from the same log gives fresh, consistent analytics with isol
 - Analytical load leaks onto transactional nodes. Detect with CPU and I/O on transactional replicas during analytical peaks.
 ## Alternatives
 - Change data capture into a column store, built with broker-kafka and db-clickhouse: wins for most teams.
-- Read replica of the relational primary for moderate reporting, built with db-postgres: wins for small scans.
+- Read replica of the relational primary for moderate reporting, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins for small scans.
 - Raft-based HTAP database with columnar learners: none in tree.

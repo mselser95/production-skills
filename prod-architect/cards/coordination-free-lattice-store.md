@@ -26,4 +26,4 @@ Scaling with cores and nodes without waiting on locks buys throughput and elasti
 - Hot key hidden behind averages. Detect with per-key request counts and per-core queue depth.
 ## Alternatives
 - Leaderless quorum store, see leaderless-quorum-stores, built with db-cassandra.
-- In-memory single-writer cache with replicas, built with cache-redis, when updates are not mergeable.
+- In-memory single-writer cache with replicas, a Redis technique (the cache-redis module ships no replication or cluster profile), when updates are not mergeable.

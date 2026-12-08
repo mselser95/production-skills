@@ -4,7 +4,7 @@ cite: paper:wisckey
 evidence: moderate
 thresholds: derived
 decision: whether an LSM store keeps values inside its sorted files or moves large values to a separate log and keeps only key plus pointer in the tree
-tools:
+tools: none
 related: lsm-compaction-strategy-choice, btree-vs-lsm, lsm-compaction-and-cleaning-budget, blob-and-object-storage
 ---
 ## When

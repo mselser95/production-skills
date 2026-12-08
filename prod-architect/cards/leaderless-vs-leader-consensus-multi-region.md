@@ -4,7 +4,7 @@ cite: paper:epaxos
 evidence: moderate
 thresholds: derived
 decision: whether a replicated log spread over several regions uses one stable leader, a leaderless protocol where any replica commits non-conflicting commands, or asymmetric quorums
-tools:
+tools: none
 related: multi-region-write-topology, consensus-when-you-need-it, replication-protocol-fault-model, replicated-state-machine-scope
 ---
 ## When

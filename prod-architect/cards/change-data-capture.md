@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how row changes leave the database for other systems, and how a full snapshot and the live change stream are combined without a gap
 tools: db-postgres, broker-kafka
-related: queue-in-the-database, log-vs-queue-messaging, online-schema-change, idempotency-and-retries, change-stream-bootstrap-and-catch-up, derived-data-and-reprocessing, encoding-and-schema-evolution, event-sourcing-and-cqrs, stream-joins-and-state, htap-replica-for-analytics, replica-apply-capacity-and-lag-ceiling, derived-data-reconciliation-audit, replication-log-format-choice
+related: queue-in-the-database, log-vs-queue-messaging, online-schema-change, idempotency-and-retries, change-stream-bootstrap-and-catch-up, derived-data-and-reprocessing, encoding-and-schema-evolution, event-sourcing-and-cqrs, stream-joins-and-state, htap-replica-for-analytics, replica-apply-capacity-and-lag-ceiling, derived-data-reconciliation-audit, replication-log-format-choice, outbox-relay-delivery-contract
 ---
 ## When
 Preconditions: Another system (search index, cache, warehouse, another service) must follow the rows of a database you own, you need every committed change without losing any, and you can name how long a consumer may lag in seconds and how large the biggest table is. [own: lag budget and table size decide the snapshot method]
@@ -52,3 +52,4 @@ Log capture buys completeness, commit order and no write amplification in the ap
 - Log reader producing to a broker, built with broker-kafka: wins when several consumers need the same changes and replay.
 - Outbox table in the database, built with db-postgres: wins when events are business messages and one consumer reads them.
 - Warehouse-side polling of snapshots: none in tree.
+- Transactional outbox overlay of db-postgres: see outbox-relay-delivery-contract for when it wins and what it does not promise.

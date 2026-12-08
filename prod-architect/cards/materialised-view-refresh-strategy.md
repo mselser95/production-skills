@@ -4,7 +4,7 @@ cite: paper:large-scale-incremental-processing
 evidence: moderate
 thresholds: derived
 decision: whether a precomputed table (rollup, summary, search document) is rebuilt in full on a schedule, updated incrementally from changes, or not precomputed at all
-tools: db-postgres, db-clickhouse, broker-kafka
+tools: db-postgres, db-clickhouse, broker-kafka, cache-patterns
 related: derived-data-and-reprocessing, batch-pipeline-design, incremental-processing-with-notifications
 ---
 ## When
@@ -31,3 +31,4 @@ Full rebuild is simple and correct and costs compute; incremental is cheap and f
 - Native materialised views and refresh, in db-postgres.
 - Incremental aggregating tables, in db-clickhouse.
 - Stream-fed incremental view, see stream-joins-and-state, on broker-kafka.
+- Materialised view as a cache, as a contract in cache-patterns (refresh bound, atomic swap, change-log horizon, idempotent apply, read-your-writes wait, aggregates, 27 vectors): wins when the question is what a precomputed view may promise a reader; it does not refresh anything, and the reference is an oracle for the vectors, not a library to ship.

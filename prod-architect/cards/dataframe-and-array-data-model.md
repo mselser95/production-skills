@@ -4,7 +4,7 @@ cite: paper:duckdb
 evidence: moderate
 thresholds: derived
 decision: whether analysis of tabular or n-dimensional data runs in an in-memory dataframe or array library, or in a SQL engine over columnar files
-tools:
+tools: db-postgres
 related: columnar-storage-layout, analytical-query-execution, oltp-vs-analytics-store, batch-pipeline-design
 ---
 ## When
