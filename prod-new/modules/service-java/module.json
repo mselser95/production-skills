@@ -48,6 +48,7 @@
     "README.md": "unit",
     "src/**": "unit",
     "observability/**": "unit",
+    "security/**": "unit",
     "verification/**": "unit",
     "regressions/**": "unit",
     "benchmarks/**": "unit",

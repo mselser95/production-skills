@@ -1,0 +1,18 @@
+# compose.outbox.yml - overlay: the transactional outbox's relay role and schema.
+#
+#   docker compose -f compose.yml -f compose.outbox.yml up -d
+#
+# Adds one secret (the relay role's password) and two init files (the migration ledger, the relay role); touches nothing else. Compose with the
+# Timescale overlay the same way (-f compose.yml -f compose.timescale.yml -f compose.outbox.yml). The table
+# itself comes from outbox/migrations/ through the migration runner, as app_migrator (see outbox/README.md).
+services:
+  db:
+    secrets:
+      - db_outbox_relay_password
+    volumes:
+      - ./outbox/bootstrap:/bootstrap-outbox:ro
+      - ./outbox/bootstrap/15-ledger.sql:/docker-entrypoint-initdb.d/15-ledger.sql:ro
+      - ./outbox/bootstrap/16-outbox-roles.sh:/docker-entrypoint-initdb.d/16-outbox-roles.sh:ro
+secrets:
+  db_outbox_relay_password:
+    file: ${DB_SECRETS_DIR:-./secrets}/db_outbox_relay_password

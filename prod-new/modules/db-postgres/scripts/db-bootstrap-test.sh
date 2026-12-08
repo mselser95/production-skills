@@ -46,6 +46,8 @@ bash "$here/db-conf-check.sh" "$dbdir/conf" || { echo "FAIL START: db-conf-check
 # --allow-empty: the module ships no migrations (db/migrations is a service's directory, T24); a service that
 # adopts the module points its own gate at its migrations WITHOUT the flag, so zero files is loud there
 bash "$here/db-migration-lint.sh" --allow-empty "$dbdir/migrations" || { echo "FAIL START: db-migration-lint.sh" >&2; exit 2; }
+# the outbox overlay (db/outbox): its migrations, roles, relay SQL, client contract and alerts, parsed (no server needed)
+bash "$here/db-outbox-check.sh" --db-dir "$dbdir" || { echo "FAIL START: db-outbox-check.sh found the outbox overlay wrong" >&2; exit 2; }
 
 proj="dbboot-$$"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/dbboot.XXXXXX")" || exit 2
