@@ -10,6 +10,7 @@ import service.core.Event
 import service.core.Kind
 import service.core.Outcome
 import service.orchestration.LedgerService
+import service.orchestration.NotServingException
 import java.net.InetSocketAddress
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -17,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The HTTP surface on the JDK's built-in server, one virtual thread per request. Routes: GET
- * /healthz (liveness), GET /readyz (readiness, 503 while draining), GET /metrics (Prometheus text),
+ * /healthz (liveness), GET /readyz (readiness, 503 until recovery has succeeded and while draining), GET /metrics (Prometheus text),
  * GET /balance, POST /deposit and /withdraw with query parameters id and amount. An incoming W3C
  * traceparent becomes the parent of the request span and the response carries the span's own
  * traceparent. Every value that comes from the JDK server is wrapped at this edge: a platform type
@@ -63,6 +64,9 @@ class HttpApi(
                 propagator.inject(Context.current(), ex, SET)
                 route(ex, method, path)
             }
+        } catch (e: NotServingException) {
+            // same class as readiness: the service is up and will not serve until recovery has succeeded; no detail leaves the process
+            reply(ex, 503, "unavailable\n")
         } catch (e: RuntimeException) {
             logs.error("request failed", mapOf("path" to path, "error" to e.javaClass.simpleName))
             reply(ex, 500, "internal error\n")
@@ -83,7 +87,15 @@ class HttpApi(
             }
 
             "/readyz" -> {
-                if (ready.get()) reply(ex, 200, "ready\n") else reply(ex, 503, "draining\n")
+                if (ledger.recoveryFailed()) {
+                    reply(ex, 503, "recovery failed\n")
+                } else if (!ledger.recovered()) {
+                    reply(ex, 503, "recovering\n")
+                } else if (ready.get()) {
+                    reply(ex, 200, "ready\n")
+                } else {
+                    reply(ex, 503, "draining\n")
+                }
             }
 
             "/metrics" -> {

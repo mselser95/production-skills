@@ -13,4 +13,7 @@ class MemoryStore : EventStore {
     }
 
     fun size(): Int = log.size
+
+    /** A snapshot of the journal, oldest first: what a restarted service recovers from. */
+    fun entries(): List<Event> = synchronized(log) { ArrayList(log) }
 }

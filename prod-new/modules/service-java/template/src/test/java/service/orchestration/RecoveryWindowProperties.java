@@ -27,6 +27,7 @@ class RecoveryWindowProperties {
   /** Applies the history live; returns the journal (what was APPLIED) and the live service. */
   private static LedgerService live(List<String> history, int window, List<Event> journal) {
     LedgerService s = new LedgerService(journal::add, new LedgerServiceTest.Spy(), window);
+    s.recover(List.of());
     for (String id : history) {
       s.apply(dep(id));
     }

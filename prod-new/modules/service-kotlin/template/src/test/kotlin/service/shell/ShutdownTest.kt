@@ -51,6 +51,7 @@ class ShutdownTest {
                 },
                 obs,
             )
+        ledger.recover(emptyList())
         val api = HttpApi(cfg, ledger, obs, logs)
         api.start()
         val running = Running(api, obs, cfg.drainMillis, cfg.shutdownMillis)

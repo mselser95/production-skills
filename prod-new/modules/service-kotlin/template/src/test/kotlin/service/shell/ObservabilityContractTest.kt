@@ -40,6 +40,7 @@ class ObservabilityContractTest {
                 .build()
         val obs = Observability(Config.from(mapOf()), sdk)
         val s = LedgerService({}, obs)
+        s.recover(emptyList())
         s.apply(Event("a", Kind.DEPOSIT, 3))
         s.apply(Event("b", Kind.WITHDRAW, 1))
         val series = TreeSet<String>()
@@ -70,6 +71,7 @@ class ObservabilityContractTest {
                 OpenTelemetrySdk.builder().setTracerProvider(SdkTracerProvider.builder().build()).build(),
             )
         val s = LedgerService({ throw IllegalStateException("disk") }, obs)
+        s.recover(emptyList())
         assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 3)) }
         val text = obs.scrape()
         assertTrue(text.contains("svc_commands_total{command=\"deposit\",outcome=\"failed\"} 1.0"))
