@@ -309,3 +309,89 @@ tests:
       - eval_time: 10m
         alertname: OracleUndoPressure
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_userdata_bytes{instance="a"}'
+        values: '11000000000x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleUserDataNearFreeCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "User data is above 80 percent of the Free edition's 12 GB cap"
+              description: "The permanent user tablespaces hold over 10.3 GB (80 percent of 12 GiB) for 10m: the Free edition refuses growth past 12 GB. TUNABLE: 80 percent."
+              runbook: "oracle/observability/RUNBOOK.md#oracleuserdatanearfreecap"
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_userdata_bytes{instance="a"}'
+        values: '1000000000x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleUserDataNearFreeCap
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_tablespace_used_percent{instance="a",tablespace="TEMP"}'
+        values: '90x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleTempHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+              tablespace: TEMP
+            exp_annotations:
+              summary: "The temporary tablespace is more than 80 percent used"
+              description: "TEMP used_percent is above 80 for 10m: a sort, hash join or index build is spilling; the next one may fail with ORA-01652. TUNABLE: 80."
+              runbook: "oracle/observability/RUNBOOK.md#oracletemphigh"
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_tablespace_used_percent{instance="a",tablespace="TEMP"}'
+        values: '10x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleTempHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_redo_switches_1h{instance="a"}'
+        values: '50x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleRedoSwitchRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "More than 30 redo log switches in the last hour"
+              description: "v$log_history shows over 30 switches in an hour (one every 2 minutes): a bulk load or a log group that is too small. TUNABLE: 30."
+              runbook: "oracle/observability/RUNBOOK.md#oracleredoswitchratehigh"
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_redo_switches_1h{instance="a"}'
+        values: '5x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleRedoSwitchRateHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_tablespace_used_percent{instance="a",tablespace="TEMP"}'
+        values: '97x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleTablespaceFull
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_tablespace_used_percent{instance="a",tablespace="TEMP"}'
+        values: '90x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleTablespaceHigh
+        exp_alerts: []

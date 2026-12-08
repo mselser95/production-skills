@@ -38,16 +38,16 @@ select cast(round((sysdate - startup_time) * 86400) as binary_double) as uptime_
 
 [[metric]]
 context = "locks"
-metricsdesc = { blocked_sessions = "Sessions waiting on a blocker (v$session.blocking_session).", longest_wait_seconds = "Longest wait of a blocked session, in seconds." }
+metricsdesc = { blocked_sessions = "Sessions waiting on a blocker (v$session.blocking_session).", longest_wait_seconds = "Longest current wait of a blocked session, in seconds, from v$session.wait_time_micro." }
 request = '''
-select count(*) as blocked_sessions, nvl(max(seconds_in_wait), 0) as longest_wait_seconds from v$session where blocking_session is not null and state = 'WAITING'
+select count(*) as blocked_sessions, nvl(max(round(wait_time_micro / 1000000)), 0) as longest_wait_seconds from v$session where blocking_session is not null and state = 'WAITING'
 '''
 
 [[metric]]
 context = "transactions"
 metricsdesc = { oldest_seconds = "Age in seconds of the oldest open transaction (v$transaction).", open = "Open transactions." }
 request = '''
-select nvl(max(round((sysdate - to_date(start_time, 'MM/DD/YY HH24:MI:SS')) * 86400)), 0) as oldest_seconds, count(*) as open from v$transaction
+select nvl(max(round((sysdate - start_date) * 86400)), 0) as oldest_seconds, count(*) as open from v$transaction
 '''
 
 [[metric]]
@@ -59,9 +59,9 @@ select nvl(sum(ssolderrcnt), 0) as snapshot_too_old_errors, nvl(sum(nospaceerrcn
 
 [[metric]]
 context = "logons"
-metricsdesc = { failed_5m = "Failed logon attempts in the last 5 minutes (unified audit policy APP_LOGON_FAILED)." }
+metricsdesc = { failed_5m = "Failed logon attempts in the last 5 minutes (unified audit policy APP_LOGON_FAILED), read through the narrow view sys.app_failed_logons_5m." }
 request = '''
-select count(*) as failed_5m from unified_audit_trail where action_name = 'LOGON' and return_code <> 0 and event_timestamp > systimestamp - interval '5' minute
+select failed_5m from sys.app_failed_logons_5m
 '''
 
 [[metric]]
@@ -71,4 +71,20 @@ labels = [ "name" ]
 metricstype = { value = "counter" }
 request = '''
 select name, value from v$sysstat where name in ('execute count', 'user commits', 'user rollbacks', 'parse count (total)', 'parse count (hard)')
+'''
+
+[[metric]]
+context = "redo"
+metricsdesc = { switches_1h = "Online redo log switches in the last hour (v$log_history)." }
+request = '''
+select count(*) as switches_1h from v$log_history where first_time > sysdate - 1 / 24
+'''
+
+[[metric]]
+context = "userdata"
+metricsdesc = { bytes = "Bytes in use in the permanent user tablespaces (everything but SYSTEM and SYSAUX): compare with the Free edition's 12 GB cap on user data." }
+request = '''
+select nvl(sum(m.used_space * t.block_size), 0) as bytes
+from dba_tablespace_usage_metrics m join dba_tablespaces t on t.tablespace_name = m.tablespace_name
+where t.contents = 'PERMANENT' and t.tablespace_name not in ('SYSTEM', 'SYSAUX')
 '''

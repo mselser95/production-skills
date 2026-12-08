@@ -38,8 +38,8 @@ Processes above 80 percent of the `processes` limit: the next connection fails w
 
 ## OracleBlockedSessions
 A session has waited over a minute for a lock held by another.
-1. `SELECT sid, serial#, blocking_session, seconds_in_wait, event, sql_id FROM v$session WHERE blocking_session IS NOT NULL;`
-2. `SELECT s.sid, s.serial#, s.username, s.status, s.program, t.start_time FROM v$session s JOIN v$transaction t ON t.addr = s.taddr;`
+1. `SELECT sid, serial#, blocking_session, ROUND(wait_time_micro/1000000) AS waited_s, event, sql_id FROM v$session WHERE blocking_session IS NOT NULL;`
+2. `SELECT s.sid, s.serial#, s.username, s.status, s.program, t.start_date FROM v$session s JOIN v$transaction t ON t.addr = s.taddr;`
 3. `SELECT sql_text FROM v$sql WHERE sql_id = '<sql_id of the blocker>';`
 Fix: commit or roll back the blocker's application; as the last resort `ALTER SYSTEM KILL SESSION 'sid,serial#' IMMEDIATE;` (the blocker's transaction rolls back).
 
@@ -60,8 +60,8 @@ Fix: ORA-01017 from one host is a wrong password in a deployment; from many host
 
 ## OracleLongTransaction
 A transaction has been open for over 15 minutes.
-1. `SELECT s.sid, s.serial#, s.username, s.status, s.program, t.start_time, t.used_ublk FROM v$transaction t JOIN v$session s ON s.taddr = t.addr ORDER BY t.start_time;`
-2. `SELECT sid, event, seconds_in_wait FROM v$session WHERE status = 'ACTIVE' AND type = 'USER';`
+1. `SELECT s.sid, s.serial#, s.username, s.status, s.program, t.start_date, t.used_ublk FROM v$transaction t JOIN v$session s ON s.taddr = t.addr ORDER BY t.start_date;`
+2. `SELECT sid, event, ROUND(wait_time_micro/1000000) AS waited_s FROM v$session WHERE status = 'ACTIVE' AND type = 'USER';`
 Fix: an application that holds a transaction open across a user pause or a retry loop; it holds row locks and undo. Fix the application; kill the session only as a last resort.
 
 ## OracleUndoPressure
@@ -75,3 +75,21 @@ The exporter's last scrape had an error: one of the metric queries failed.
 1. `bash bootstrap/dc.sh --obs logs --tail 50 exporter | grep -i error`
 2. `SELECT table_name, privilege FROM dba_tab_privs WHERE grantee = 'ORA_MONITOR' ORDER BY 1;` (compare with bootstrap/10-roles.sql)
 Fix: re-run `bash bootstrap/dc.sh exec oracle bash /bootstrap/init.sh`, which re-applies every grant.
+
+## OracleUserDataNearFreeCap
+Permanent user tablespaces hold over 80 percent of the Free edition's 12 GB cap on user data.
+1. `SELECT tablespace_name, ROUND(used_space * 8192 / 1048576) AS used_mb FROM dba_tablespace_usage_metrics ORDER BY 2 DESC;`
+2. `SELECT owner, segment_name, ROUND(SUM(bytes)/1048576) AS mb FROM dba_segments WHERE owner NOT IN ('SYS','SYSTEM') GROUP BY owner, segment_name ORDER BY 3 DESC FETCH FIRST 10 ROWS ONLY;`
+Fix: archive or delete data (and `PURGE RECYCLEBIN`: dropped tables still count until purged), or move to a licensed edition: the cap is part of the Free terms and the server enforces it.
+
+## OracleTempHigh
+The temporary tablespace is more than 80 percent used.
+1. `SELECT tablespace_name, ROUND(used_percent,1) FROM dba_tablespace_usage_metrics WHERE tablespace_name LIKE 'TEMP%';`
+2. `SELECT s.sid, s.username, s.sql_id, u.tablespace, u.blocks FROM v$tempseg_usage u JOIN v$session s ON s.saddr = u.session_addr ORDER BY u.blocks DESC FETCH FIRST 10 ROWS ONLY;`
+Fix: a query sorting or hashing more than the PGA target holds (`pga_aggregate_target`): add the missing index or limit the result; raise the temp file's MAXSIZE only after that.
+
+## OracleRedoSwitchRateHigh
+More than 30 online redo log switches in the last hour.
+1. `SELECT TO_CHAR(first_time,'YYYY-MM-DD HH24') AS hour, COUNT(*) AS switches FROM v$log_history WHERE first_time > SYSDATE - 1 GROUP BY TO_CHAR(first_time,'YYYY-MM-DD HH24') ORDER BY 1;`
+2. `SELECT group#, bytes/1048576 AS mb, status FROM v$log;`
+Fix: a bulk load or a mass update (batch it, commit in chunks), or redo groups that are too small for the write rate (add larger groups: `ALTER DATABASE ADD LOGFILE ...`, drop the small ones once INACTIVE).

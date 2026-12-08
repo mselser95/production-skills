@@ -47,9 +47,10 @@ SELECT 'ACL-FAIL ' || msg FROM (
      AND NOT (
           (a.username = 'APP_RW' AND t.owner = 'APP_MIGRATOR' AND t.privilege IN ('SELECT','INSERT','UPDATE','DELETE'))
        OR (a.username = 'APP_RO' AND t.owner = 'APP_MIGRATOR' AND t.privilege = 'SELECT')
-       OR (a.username = 'ORA_MONITOR' AND t.privilege = 'SELECT' AND ((t.owner = 'AUDSYS' AND t.table_name = 'UNIFIED_AUDIT_TRAIL') OR t.owner = 'SYS' AND t.table_name IN ('V_$SESSION','V_$PROCESS','V_$SYSSTAT','V_$INSTANCE','V_$TRANSACTION','V_$UNDOSTAT','V_$PARAMETER','DBA_TABLESPACE_USAGE_METRICS','DBA_TABLESPACES','DBA_TEMP_FREE_SPACE')))
+       OR (a.username = 'ORA_MONITOR' AND t.privilege = 'SELECT' AND ((t.owner = 'SYS' AND t.table_name = 'APP_FAILED_LOGONS_5M') OR t.owner = 'SYS' AND t.table_name IN ('V_$SESSION','V_$PROCESS','V_$LOG_HISTORY','V_$SYSSTAT','V_$INSTANCE','V_$TRANSACTION','V_$UNDOSTAT','V_$PARAMETER','DBA_TABLESPACE_USAGE_METRICS','DBA_TABLESPACES','DBA_TEMP_FREE_SPACE')))
        OR (a.username = 'APP_LEDGER' AND t.owner = 'APP_META' AND t.privilege IN ('SELECT','INSERT','UPDATE','DELETE'))
-       OR (a.username = 'APP_MIGRATOR' AND t.owner = 'SYS' AND t.table_name = 'APP_DUMP_DIR' AND t.privilege IN ('READ','WRITE')))
+       OR (a.username = 'APP_MIGRATOR' AND t.owner = 'SYS' AND t.table_name = 'APP_DUMP_DIR' AND t.privilege IN ('READ','WRITE'))
+       OR (a.username = 'APP_MIGRATOR' AND t.owner = 'SYS' AND t.table_name = 'DBMS_FLASHBACK' AND t.privilege = 'EXECUTE'))
   UNION ALL
   SELECT t.grantee || ': GRANT OPTION on ' || t.owner || '.' || t.table_name FROM dba_tab_privs t WHERE t.grantable = 'YES' AND t.grantee IN (SELECT username FROM accts)
   UNION ALL
@@ -61,6 +62,8 @@ SELECT 'ACL-FAIL ' || msg FROM (
   SELECT u.username || ': can be logged into (authentication ' || u.authentication_type || ')' FROM dba_users u WHERE u.username = 'APP_META' AND u.authentication_type <> 'NONE'
   UNION ALL
   SELECT u.username || ': account status ' || u.account_status FROM dba_users u JOIN accts a ON a.username = u.username WHERE a.username <> 'APP_META' AND u.account_status <> 'OPEN'
+  UNION ALL
+  SELECT u.username || ': account is OPEN with password authentication but is not on the allow list (SYS and the five app accounts)' FROM dba_users u WHERE u.account_status = 'OPEN' AND u.authentication_type = 'PASSWORD' AND u.username NOT IN ('SYS','APP_MIGRATOR','APP_LEDGER','APP_RW','APP_RO','ORA_MONITOR')
   UNION ALL
   SELECT t.username || ': unlimited quota on ' || t.tablespace_name FROM dba_ts_quotas t WHERE t.username IN (SELECT username FROM accts) AND t.max_bytes = -1
 ) ORDER BY 1;

@@ -29,6 +29,8 @@ CREATE ROLE IF NOT EXISTS app_ro_role;
 CREATE USER IF NOT EXISTS app_migrator IDENTIFIED BY "&pw_migrator" DEFAULT TABLESPACE app_data TEMPORARY TABLESPACE temp QUOTA 3G ON app_data PROFILE app_profile;
 ALTER USER app_migrator IDENTIFIED BY "&pw_migrator" ACCOUNT UNLOCK;
 GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE VIEW TO app_migrator;
+-- the owner reads the CURRENT SCN for a consistent export (backup.sh): EXECUTE on this one package, which PUBLIC does not hold on the pinned image (ORA-00904 without it, observed)
+GRANT EXECUTE ON sys.dbms_flashback TO app_migrator;
 
 CREATE USER IF NOT EXISTS app_ledger IDENTIFIED BY "&pw_ledger" DEFAULT TABLESPACE app_data TEMPORARY TABLESPACE temp PROFILE app_profile;
 ALTER USER app_ledger IDENTIFIED BY "&pw_ledger" ACCOUNT UNLOCK;
@@ -60,5 +62,5 @@ GRANT SELECT ON sys.v_$parameter TO ora_monitor;
 GRANT SELECT ON sys.dba_tablespace_usage_metrics TO ora_monitor;
 GRANT SELECT ON sys.dba_tablespaces TO ora_monitor;
 GRANT SELECT ON sys.dba_temp_free_space TO ora_monitor;
-GRANT SELECT ON audsys.unified_audit_trail TO ora_monitor;
+GRANT SELECT ON sys.v_$log_history TO ora_monitor;
 exit 0

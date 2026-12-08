@@ -12,7 +12,7 @@ MOD=$(cd "$HERE/../.." && pwd)
 CHECK=${ORACLE_CHECK:-$MOD/scripts/oracle-check.sh}
 if [ -f "$MOD/module.json" ]; then MF=1; else MF=0; fi
 T=$(mktemp -d "${TMPDIR:-/tmp}/oracle-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
-exec python3 -I - "$MOD" "$CHECK" "$T" "$MF" "$HERE/$(basename "${BASH_SOURCE[0]}")" <<'PY'
+exec python3 -I -B - "$MOD" "$CHECK" "$T" "$MF" "$HERE/$(basename "${BASH_SOURCE[0]}")" <<'PY'
 import hashlib, os, re, shutil, subprocess, sys
 MOD, CHECK, T, MF, SELF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5]
 CNT, SEL = os.environ.get("SELFTEST_COUNT_ONLY"), os.environ.get("SELFTEST_ONLY")
@@ -58,6 +58,35 @@ M1, RB, RM, LV = O + "migrations/0001_customers.sql", O + "observability/RUNBOOK
 def mig(n, body): return write(O + "migrations/%04d_x_%d.sql" % (n, n), body)
 # (label, rule, mutation, message fragment, manifest-only)
 RED = [
+ ("HOST before a CREATE", "MIGRATION", mig(6, "HOST touch /tmp/m\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n"), "starts with 'HOST'", False),
+ ("CONNECT / AS SYSDBA in a migration", "MIGRATION", mig(6, "CONNECT / AS SYSDBA\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n"), "starts with 'CONNECT'", False),
+ ("a bang command", "MIGRATION", mig(6, "!id\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n"), "SQL*Plus commands", False),
+ ("HOST after a blank line", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1))\n\nHOST id\n;\n"), "blank inside the statement", False),
+ ("a dash literal hides a GRANT", "MIGRATION", mig(6, "SELECT '--' FROM dual; GRANT SELECT ON customers TO PUBLIC\n;\n"), "exactly one statement", False),
+ ("INMEMORY after a dash literal", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (c VARCHAR2(5 CHAR) DEFAULT '--') INMEMORY\n;\n"), "INMEMORY", False),
+ ("INMEMORY after a q-quoted literal", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (c VARCHAR2(40 CHAR) DEFAULT q'[--;]') INMEMORY;\n"), "INMEMORY", False),
+ ("PARTITION BY after a block comment", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1)) /* x */ PARTITION BY HASH (a) PARTITIONS 2;\n"), "PARTITION BY", False),
+ ("a hint naming a refused feature", "MIGRATION", mig(6, "INSERT /*+ PARALLEL(4) */ INTO t SELECT 1 FROM dual;\n"), "PARALLEL(", False),
+ ("a dash literal then a refused name in a query", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT '--' FROM dual INMEMORY;\n"), "INMEMORY", False),
+ ("free-only does not excuse a name that is NOT in Free (sql)", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT 1 FROM dual; -- DATA GUARD free-only: x\n"), "DATA GUARD", False),
+ ("free-only does not excuse a name that is NOT in Free (doc)", "FORBIDDEN-FEATURE", append(RB, "use DGMGRL here free-only: because"), "DGMGRL", False),
+ ("the restricted sqlplus is gone", "MIGRATION", sub(O + "bootstrap/lib.sh", "sqlplus -S -L -R 3 /nolog", "sqlplus -S -L /nolog"), "restricted sqlplus", False),
+ ("the runner runs migrations unrestricted", "MIGRATION", sub(MG, "mig() { ora_r app_migrator", "mig() { ora app_migrator"), "mig() { ora_r app_migrator", False),
+ ("the DIRTY message lost the running-statement warning", "MIGRATION", sub(MG, "FROM v\\$session WHERE username = 'APP_MIGRATOR'", "FROM v\\$sessionx"), "APP_MIGRATOR'", False),
+ ("PDBADMIN no longer locked", "ACL-CHECK", sub(HD, "ALTER USER pdbadmin ACCOUNT LOCK;", "-- nothing"), "ALTER USER pdbadmin ACCOUNT LOCK", False),
+ ("SYSTEM no longer locked in the root", "ACL-CHECK", sub(O + "bootstrap/init.sh", "ALTER USER system ACCOUNT LOCK CONTAINER=ALL", "ALTER USER system IDENTIFIED"), "does not lock SYSTEM", False),
+ ("acl-check lost the root account audit", "ACL-CHECK", sub(O + "bootstrap/acl-check.sh", "ROOT-DONE", "R-DONE", True), "CDB-root account audit", False),
+ ("acl-check lost the OPEN-account allow list", "ACL-CHECK", sub(O + "bootstrap/acl-check.sql", "u.username NOT IN ('SYS','APP_MIGRATOR','APP_LEDGER','APP_RW','APP_RO','ORA_MONITOR')", "u.username NOT IN ('SYS')"), "OPEN-account allow list", False),
+ ("the monitor is granted the base audit trail", "ACL-CHECK", sub(RO, "GRANT SELECT ON sys.v_$log_history TO ora_monitor;", "GRANT SELECT ON sys.v_$log_history TO ora_monitor;\nGRANT SELECT ON audsys.unified_audit_trail TO ora_monitor;"), "grants the audit trail", False),
+ ("the PUBLIC re-check is gone", "ACL-CHECK", sub(HD, "-20010", "-20099"), "-20010", False),
+ ("metrics read the base audit trail", "METRICS", sub(MT, "from sys.app_failed_logons_5m", "from audsys.unified_audit_trail"), "base audit trail", False),
+ ("metrics use the deprecated seconds_in_wait", "METRICS", sub(MT, "wait_time_micro / 1000000", "seconds_in_wait"), "seconds_in_wait", False),
+ ("a new alert lost its quiet case", "ALERT-TEST", rsub(RT, r'  - interval: 1m\n    input_series:\n      - series: .oracledb_redo_switches_1h\{instance="a"\}.\n        values: .5x12.\n    alert_rule_test:\n      - eval_time: 10m\n        alertname: OracleRedoSwitchRateHigh\n        exp_alerts: \[\]\n', ""), "OracleRedoSwitchRateHigh has no quiet case", False),
+ ("the export lost its flashback time", "ROLE", sub(O + "bootstrap/backup.sh", '"flashback_scn=$scn"', '"parallel=1"'), "flashback_scn=$scn", False),
+ ("the restore logs in with the SYS password", "ROLE", sub(O + "bootstrap/backup.sh", 'userid="/ as sysdba"', 'userid=sys/x'), "OS-authenticated restore", False),
+ ("the drill stopped using the module's own export", "ROLE", sub(O + "bootstrap/backup.sh", "exp=$(do_export)", "exp=$(echo x)"), "module's own export", False),
+ ("the bootstrap exports passwords in the environment", "SECRETS", sub(O + "bootstrap/init.sh", "export ORA_DEFINES_FILE=$DF", "export ORA_DEFINES=$DF"), "environment variable", False),
+ ("ARCHIVELOG switched on", "HARDENING", sub(CO, 'ENABLE_ARCHIVELOG: "false"', 'ENABLE_ARCHIVELOG: "true"'), "turns ARCHIVELOG on", False),
  ("manifest names another unit", "MODULE-JSON", sub("module.json", '"unit_kind": "database"', '"unit_kind": "service"'), "module.json must be exactly", True),
  ("a script that no rule scans", "MODULE-JSON", write("scripts/extra.sh", "echo hi\n"), "not on MODULE_SCRIPTS", True),
  ("required file missing", "CLOSED-WORLD", delete(O + "observability/external-metrics.txt"), "observability/external-metrics.txt is missing", False),
@@ -86,16 +115,16 @@ RED = [
  ("Data Guard in a script", "FORBIDDEN-FEATURE", append(O + "bootstrap/sql.sh", "# dgmgrl switchover"), "DGMGRL", False),
  ("parallel in a query", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT /*+ PARALLEL(4) */ 1 FROM dual;\n"), "PARALLEL", False),
  ("README refusal list lost a name", "FORBIDDEN-FEATURE", sub(RM, "DBMS_SQLTUNE", "DBMS_SQL_TUNE_X", True), "README.md's refusal list lacks DBMS_SQLTUNE", False),
- ("runner refusal list lost a name", "FORBIDDEN-FEATURE", sub(MG, "DBMS_ADDM|", "", True), "migrate.sh's refusal list lacks DBMS_ADDM", False),
+ ("runner stopped using the shared SQL reader", "FORBIDDEN-FEATURE", sub(MG, "oracle_sql.py migration", "oracle_sql.py nothing"), "does not run the shared reader", False),
  ("unterminated string", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a VARCHAR2(5 CHAR) DEFAULT 'x);\n"), "unterminated string", False),
  ("unbalanced parenthesis", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1);\n"), "unbalanced (", False),
  ("missing terminator", "SQL-SYNTAX", write(O + "queries/q2.sql", "SELECT 1 FROM dual\n"), "no terminating ;", False),
  ("migration gap", "MIGRATION", mig(7, "CREATE TABLE IF NOT EXISTS t7 (a NUMBER(1));\n"), "contiguous", False),
  ("two statements in a file", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\nCREATE TABLE IF NOT EXISTS t7 (a NUMBER(1));\n"), "exactly one statement", False),
  ("CREATE without IF NOT EXISTS", "MIGRATION", mig(6, "CREATE TABLE t6 (a NUMBER(1));\n"), "without IF NOT EXISTS", False),
- ("GRANT in a migration", "MIGRATION", mig(6, "GRANT SELECT ON customers TO app_ro_role;\n"), "account, grant or container DDL", False),
- ("DROP without ack", "MIGRATION", mig(6, "DROP TABLE IF EXISTS customers;\n"), "destructive without", False),
- ("shrinking MODIFY without ack", "MIGRATION", mig(6, "ALTER TABLE customers MODIFY (name VARCHAR2(10 CHAR));\n"), "destructive without", False),
+ ("GRANT in a migration", "MIGRATION", mig(6, "GRANT SELECT ON customers TO app_ro_role;\n"), "forbidden statement or word", False),
+ ("DROP without ack", "MIGRATION", mig(6, "DROP TABLE IF EXISTS customers;\n"), "destructive statement without", False),
+ ("shrinking MODIFY without ack", "MIGRATION", mig(6, "ALTER TABLE customers MODIFY (name VARCHAR2(10 CHAR));\n"), "destructive statement without", False),
  ("float money", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a BINARY_DOUBLE);\n"), "floating-point", False),
  ("VARCHAR2 without semantics", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a VARCHAR2(10));\n"), "without CHAR/BYTE", False),
  ("DATE column", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a DATE);\n"), "uses DATE", False),
@@ -112,7 +141,7 @@ RED = [
  ("acl-check lost its end marker", "ACL-CHECK", sub(O + "bootstrap/acl-check.sh", "grep -qx 'ACL-DONE accounts=6'", "grep -qx 'ACL-DONE'"), "ACL-DONE accounts=6'", False),
  ("acl-check lost the PUBLIC path", "ACL-CHECK", sub(O + "bootstrap/acl-check.sql", "UNION SELECT username, 'PUBLIC', 'PUBLIC' FROM accts", ""), "UNION SELECT username, 'PUBLIC'", False),
  ("acl-check forgot UTL_HTTP", "ACL-CHECK", sub(O + "bootstrap/acl-check.sql", "'UTL_HTTP',", ""), "UTL_HTTP among the dangerous", False),
- ("hardening stopped revoking UTL_TCP", "ACL-CHECK", sub(HD, "'UTL_TCP',", ""), "does not revoke UTL_TCP", False),
+ ("hardening stopped revoking UTL_TCP", "ACL-CHECK", sub(HD, "odcivarchar2list('UTL_TCP',", "odcivarchar2list("), "does not revoke UTL_TCP", False),
  ("alert on an unknown series", "METRICS", sub(RR, "oracledb_locks_longest_wait_seconds > 60", "oracledb_locks_nonexistent > 60"), "not in required-metrics.txt", False),
  ("orphan required metric", "METRICS", append(O + "observability/required-metrics.txt", "oracledb_orphan_total   # nothing uses it"), "no alert uses it", False),
  ("required metric no query produces", "METRICS", sub(MT, "oldest_seconds = ", "oldest_secs = "), "no query of metrics.toml produces", False),
@@ -135,11 +164,15 @@ GREEN = [
  ("a longer README", append(RM, "\nMore prose about the module. Nothing in it changes a rule.")),
  ("an annotated Free-only line", append(O + "queries/stats_demo.sql", "-- free-only: a note that mentions DBMS_WORKLOAD_REPOSITORY to explain why it is refused")),
  ("a new query file", write(O + "queries/q2.sql", "SELECT id FROM customers WHERE email = :email;\n")),
+ ("a refused name inside a string literal", write(O + "queries/q2.sql", "SELECT 'DBMS_WORKLOAD_REPOSITORY and INMEMORY and -- x' FROM dual;\n")),
+ ("free-only excuses a pack name, per name", write(O + "queries/q2.sql", "SELECT 1 FROM dual; -- DBMS_WORKLOAD_REPOSITORY free-only: Free licence covers it\n")),
+ ("DBMS_CRYPTO.ENCRYPT is not Advanced Security", mig(6, "CREATE VIEW IF NOT EXISTS v6 AS SELECT DBMS_CRYPTO.ENCRYPT(a, 1, 2) AS c FROM dual;\n")),
+ ("a destructive migration whose ack is a real comment", mig(6, "-- destructive-ack: unused since release 4\nDROP TABLE IF EXISTS payments;\n")),
  ("a comment added to a script", append(O + "bootstrap/lib.sh", "# a harmless comment")),
 ]
 GREEN[5] = ("an annotated Free-only line", append(O + "queries/stats_demo.sql", "SELECT 1 FROM dual; -- free-only: DBMS_WORKLOAD_REPOSITORY is named here to explain why the module refuses it"))
 # a lock edit is also visible to README (it carries the tag and digest of the lock): named, so a surprise rule still fails the case
-ALSO = {"FORBIDDEN-FEATURE ASH view in the runbook": ("RUNBOOK",), "RUNBOOK pack view in runbook": ("FORBIDDEN-FEATURE",), "IMAGE-PIN lock tag latest": ("README",), "IMAGE-PIN lite variant": ("README",), "IMAGE-PIN a repackaged image": ("README",)}
+ALSO = {"FORBIDDEN-FEATURE Partitioning in a migration": ("MIGRATION",), "MIGRATION INMEMORY after a dash literal": ("FORBIDDEN-FEATURE",), "MIGRATION INMEMORY after a q-quoted literal": ("FORBIDDEN-FEATURE",), "MIGRATION PARTITION BY after a block comment": ("FORBIDDEN-FEATURE",), "MIGRATION a hint naming a refused feature": ("FORBIDDEN-FEATURE",), "SQL-SYNTAX unterminated string": ("MIGRATION",), "FORBIDDEN-FEATURE ASH view in the runbook": ("RUNBOOK",), "RUNBOOK pack view in runbook": ("FORBIDDEN-FEATURE",), "IMAGE-PIN lock tag latest": ("README",), "IMAGE-PIN lite variant": ("README",), "IMAGE-PIN a repackaged image": ("README",)}
 def label_ok(l): return (not SEL) or re.search(SEL, l)
 REG = []   # (label, kind, payload)
 for n, f in GREEN: REG.append((n, "green", f))

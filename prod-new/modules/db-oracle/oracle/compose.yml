@@ -12,7 +12,7 @@ services:
     pids_limit: 2048
     environment:
       ORACLE_CHARACTERSET: AL32UTF8
-      ENABLE_ARCHIVELOG: "true"
+      ENABLE_ARCHIVELOG: "false"
       ENABLE_FORCE_LOGGING: "true"
     # the root filesystem stays writable on purpose: the database writes its diagnostic and trace directories under /opt/oracle (measured, README)
     tmpfs:

@@ -23,7 +23,10 @@ S=${SECRETS_DIR:-/run/secrets}
 [[ $WAIT =~ ^[0-9]+$ ]] || { echo "REFUSE: MIGRATE_LOCK_WAIT must be a whole number of seconds" >&2; exit 1; }
 [[ $DDLWAIT =~ ^[0-9]+$ ]] || { echo "REFUSE: MIGRATE_DDL_LOCK_TIMEOUT must be a whole number of seconds" >&2; exit 1; }
 die() { echo "REFUSE: $*" >&2; exit 1; }
-mig() { ora app_migrator "$S/oracle_migrator_password"; }
+# migration FILES run through a RESTRICTED sqlplus (-R 3: no HOST, no @/START, no SPOOL, no file access) as defence in depth behind the static reader
+mig() { ora_r app_migrator "$S/oracle_migrator_password"; }
+# the module's own grants.sql is trusted, mounted read-only, and runs in a separate unrestricted call (it needs @-free PL/SQL only, but not -R 3's limits)
+grantcall() { ora app_migrator "$S/oracle_migrator_password"; }
 led() { ora app_ledger "$S/oracle_ledger_password"; }
 LOCKPID=""
 trap '[ -z "$LOCKPID" ] || kill "$LOCKPID" 2>/dev/null || true' EXIT
@@ -53,9 +56,6 @@ if [ "${1:-}" = "repair" ]; then
 fi
 
 # ---- static checks of the files (no database needed) ----
-FORBID='\b(GRANT|REVOKE|CREATE[[:space:]]+(OR[[:space:]]+REPLACE[[:space:]]+)?(USER|ROLE|PROFILE|TABLESPACE|DIRECTORY|PLUGGABLE|DATABASE[[:space:]]+LINK|AUDIT)|ALTER[[:space:]]+(USER|ROLE|PROFILE|TABLESPACE|SYSTEM|DATABASE|PLUGGABLE)|DROP[[:space:]]+(USER|ROLE|PROFILE|TABLESPACE|PLUGGABLE|DIRECTORY|DATABASE)|AUDIT|NOAUDIT|CONTAINER|ADMINISTER|SHUTDOWN|STARTUP)\b'
-OPTPACK='DGMGRL|DATA[[:space:]]+GUARD|STANDBY[[:space:]]+DATABASE|LOG_ARCHIVE_DEST|ACTIVE_DATA_GUARD|CLUSTER_DATABASE|SRVCTL|RAC[[:space:]]+ONE[[:space:]]+NODE|APPLICATION[[:space:]]+CONTINUITY|DBMS_WORKLOAD_CAPTURE|DBMS_WORKLOAD_REPLAY|DBMS_SQLPA|DBMS_RESOURCE_MANAGER|DBMS_FLASHBACK\.TRANSACTION_BACKOUT|FLASHBACK_TRANSACTION_QUERY|MOVE[[:space:]]+DATAFILE|POINT[[:space:]]+IN[[:space:]]+TIME|RECOVER[[:space:]]+TABLE|HEAT_MAP|DBMS_ILM|ILM[[:space:]]+POLICY|ZONEMAP|DBMS_AUTO_INDEX|AUTOMATIC[[:space:]]+INDEXING|DBMS_SQLQ|OPTIMIZER_REAL_TIME_STATISTICS|DBMS_GOLDENGATE|ENABLE_GOLDENGATE_REPLICATION|COMPRESS[[:space:]]+FOR[[:space:]]+QUERY|COMPRESS[[:space:]]+FOR[[:space:]]+ARCHIVE|PARALLEL\(|PARALLEL_DEGREE|ENABLE[[:space:]]+PARALLEL|PARALLEL[[:space:]]+DML|PARALLEL[[:space:]]+QUERY|DBMS_PARALLEL_EXECUTE|CONNECTION[[:space:]]+MANAGER|DBMS_LIFECYCLE_MANAGEMENT|DBMS_WORKLOAD_REPOSITORY|DBA_HIST_|V\$ACTIVE_SESSION_HISTORY|GV\$ACTIVE_SESSION_HISTORY|DBMS_SQLTUNE|DBMS_ADDM|DBMS_ADVISOR|DBMS_AUTO_SQLTUNE|DBMS_SQLDIAG|DBA_SQLSET|DBMS_SQLSET|V\$SQL_MONITOR|DBMS_SQL_MONITOR|PARTITION[[:space:]]+BY|SUBPARTITION|INMEMORY|ENCRYPT|TABLESPACE[[:space:]]+GROUP|ROW[[:space:]]+STORE[[:space:]]+COMPRESS[[:space:]]+ADVANCED|COMPRESS[[:space:]]+FOR[[:space:]]+OLTP|DBMS_MACADM|DBMS_LBAC|DBMS_RLS|DBMS_REDACT|DBMS_FGA|DBMS_DATAPUMP_ENCRYPT|DBMS_DATAPUMP|DBMS_SCHEDULER|DBMS_JOB|UTL_FILE|UTL_HTTP|UTL_TCP|UTL_SMTP|UTL_INADDR|DBMS_LDAP|DBMS_JAVA'
-DESTR='\b(DROP|TRUNCATE|PURGE|MODIFY|RENAME)\b|\bALTER[[:space:]]+TABLE\b.*\bDROP\b|\bDELETE[[:space:]]+FROM\b'
 files=(); declare -A seen=(); n=0
 for f in "$M"/*.sql; do
   [ -e "$f" ] || die "gap: no migration files in $M"
@@ -65,17 +65,9 @@ for f in "$M"/*.sql; do
   [ -z "${seen[$v]:-}" ] || die "duplicate: version $v appears twice"
   seen[$v]=1; n=$((n+1))
   [ "$v" -eq "$n" ] || die "gap: expected version $n, found $v ($b)"
-  body=$(grep -vE '^[[:space:]]*--' "$f" | sed -E 's/--.*$//' | tr -s '[:space:]' ' ' || true)
-  grep -q '/\*' <<<"$body" && die "statements: $b holds a /* block comment */, which the runner does not read; use -- comments"
-  semis=${body//[!;]/}
-  [ "${#semis}" -eq 1 ] || die "statements: $b must hold exactly one statement ending in ';' (found ${#semis} semicolons)"
-  [[ $body == *\; ]] || [[ $body == *\;\  ]] || die "statements: $b must END with the ';'"
-  up=${body^^}
-  grep -qE "$FORBID" <<<"$up" && die "forbidden: $b holds an account, grant, audit or container statement; those belong to bootstrap/, not to a migration"
-  grep -qE "$OPTPACK" <<<"$up" && die "forbidden: $b names an option, pack or package this module refuses (not in the Free edition, or a licensed pack, or a PUBLIC-revoked package)"
-  if grep -qE "$DESTR" <<<"$up"; then
-    grep -qE '^[[:space:]]*--[[:space:]]*destructive-ack:[[:space:]]*[^[:space:]]' "$f" || die "destructive: $b drops, truncates, purges, modifies, renames or deletes; add a '-- destructive-ack: <reason>' line if that is intended (the recycle bin is not a rollback of a migration: README, Backup)"
-  fi
+  # the ONE SQL reader (oracle_sql.py, shared with the module check): tokenises literals/comments first, allowlists the statement start, refuses SQL*Plus commands,
+  # more than one statement, account/grant/container DDL, refused features and an un-acked destructive statement
+  if ! o=$(python3 -I -B /bootstrap/oracle_sql.py migration "$f" 2>&1); then die "$b: $(printf '%s' "$o" | sed 's/^REFUSE: //' | paste -sd ';' - | cut -c1-600)"; fi
   files+=("$f")
 done
 
@@ -84,7 +76,7 @@ take_lock
 dirty=$(printf "SELECT version || '|' || name || '|' || TO_CHAR(started_at,'YYYY-MM-DD\"T\"HH24:MI:SS') FROM app_meta.schema_migrations WHERE state = 'started' ORDER BY version FETCH FIRST 1 ROWS ONLY;\n" | led | grep -E '^[0-9]+\|' || true)
 if [ -n "$dirty" ]; then
   IFS='|' read -r dv dn dt <<<"$dirty"
-  die "DIRTY: ${dn}.sql (version $dv) was started at $dt and never finished. Its DDL may be partly applied: inspect the schema, make sure the file is safe to run again, then run: bash /bootstrap/migrate.sh repair $dv   and run the migrator again"
+  die "DIRTY: ${dn}.sql (version $dv) was started at $dt and never finished. The killed runner does NOT stop its statement on the server: FIRST check that none is still running (SELECT sid, serial#, status, sql_id FROM v\$session WHERE username = 'APP_MIGRATOR';) and wait for it or end it; THEN inspect the schema, make sure the file is safe to run again, and run: bash /bootstrap/migrate.sh repair $dv   and run the migrator again"
 fi
 declare -A have=(); maxv=0
 while IFS='|' read -r v sum; do
@@ -109,5 +101,5 @@ for ((v=maxv+1; v<=n; v++)); do
   printf "UPDATE app_meta.schema_migrations SET state = 'applied', applied_at = SYSTIMESTAMP WHERE version = %d;\nCOMMIT;\n" "$v" | led >/dev/null
   echo "applied $b"; applied=$((applied+1))
 done
-if [ -f /bootstrap/grants.sql ]; then printf '@/bootstrap/grants.sql\n' | mig >/dev/null || die "grants: grants.sql failed"; fi
+if [ -f /bootstrap/grants.sql ]; then grantcall </bootstrap/grants.sql >/dev/null || die "grants: grants.sql failed"; fi
 echo "migrate: $applied applied, $n total"

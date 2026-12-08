@@ -38,29 +38,24 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "$BATCH" ] || PYARGS=(--batch "$BATCH")
-exec python3 -I - "${PYARGS[@]}" <<'PY'
+exec python3 -I -B - "${PYARGS[@]}" <<'PY'
 import sys, os, re, json, datetime
 MODULE_SCRIPTS = ["scripts/oracle-check.sh", "scripts/oracle-live.sh", "scripts/tests/oracle-selftest.sh"]
 SECRET_NAMES = ["sys", "migrator", "ledger", "rw", "ro", "monitor"]
 REQUIRED = ["README.md", "CLIENT.md", ".gitignore", "image.lock", "compose.yml", "compose.observability.yml", "conf/settings.table", "conf/sqlnet.ora",
-  "bootstrap/lib.sh", "bootstrap/dc.sh", "bootstrap/sql.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/migrate.sh", "bootstrap/backup.sh",
+  "bootstrap/lib.sh", "bootstrap/oracle_sql.py", "bootstrap/dc.sh", "bootstrap/sql.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/migrate.sh", "bootstrap/backup.sh",
   "bootstrap/exporter-config.sh", "bootstrap/acl-check.sh", "bootstrap/acl-check.sql", "bootstrap/10-roles.sql", "bootstrap/20-hardening.sql",
   "bootstrap/ledger.sql", "bootstrap/grants.sql", "migrations/README.md", "queries/orders_by_customer_recent.sql", "queries/stats_demo.sql",
   "observability/RUNBOOK.md", "observability/image.lock", "observability/metrics.toml", "observability/required-metrics.txt", "observability/external-metrics.txt",
   "observability/alerts/oracle.rules.yml", "observability/alerts/oracle.rules.test.yml", "secrets/.gitignore", "secrets/README.md", "backups/.gitignore", "backups/README.md"] + \
   ["secrets/oracle_%s_password.example" % n for n in SECRET_NAMES]
 OPEN = [r"^migrations/\d{4}_[a-z0-9_]+\.sql$", r"^queries/[a-z0-9_]+\.sql$"]
-# ---- the feature lists (README and bootstrap/migrate.sh must carry every token) -------------------------------------------------
-NOT_IN_FREE = ["DGMGRL", "DATA GUARD", "STANDBY DATABASE", "LOG_ARCHIVE_DEST", "ACTIVE_DATA_GUARD", "CLUSTER_DATABASE", "SRVCTL", "RAC ONE NODE", "APPLICATION CONTINUITY",
-  "DBMS_WORKLOAD_CAPTURE", "DBMS_WORKLOAD_REPLAY", "DBMS_SQLPA", "DBMS_RESOURCE_MANAGER", "DBMS_FLASHBACK.TRANSACTION_BACKOUT", "FLASHBACK_TRANSACTION_QUERY",
-  "MOVE DATAFILE", "POINT IN TIME", "RECOVER TABLE", "HEAT_MAP", "DBMS_ILM", "ILM POLICY", "ZONEMAP", "DBMS_AUTO_INDEX", "AUTOMATIC INDEXING", "DBMS_SQLQ",
-  "OPTIMIZER_REAL_TIME_STATISTICS", "DBMS_GOLDENGATE", "ENABLE_GOLDENGATE_REPLICATION", "COMPRESS FOR QUERY", "COMPRESS FOR ARCHIVE", "PARALLEL(", "PARALLEL_DEGREE", "ENABLE PARALLEL", "PARALLEL DML", "PARALLEL QUERY", "DBMS_PARALLEL_EXECUTE",
-  "CONNECTION MANAGER", "DBMS_LIFECYCLE_MANAGEMENT"]
-PACK_OR_OPTION = ["DBMS_WORKLOAD_REPOSITORY", "DBA_HIST_", "V$ACTIVE_SESSION_HISTORY", "GV$ACTIVE_SESSION_HISTORY", "DBMS_SQLTUNE", "DBMS_ADDM", "DBMS_ADVISOR",
-  "DBMS_AUTO_SQLTUNE", "DBMS_SQLDIAG", "DBA_SQLSET", "DBMS_SQLSET", "V$SQL_MONITOR", "DBMS_SQL_MONITOR", "PARTITION BY", "SUBPARTITION", "INMEMORY", "ENCRYPT",
-  "TABLESPACE GROUP", "ROW STORE COMPRESS ADVANCED", "COMPRESS FOR OLTP", "DBMS_MACADM", "DBMS_LBAC", "DBMS_RLS", "DBMS_REDACT", "DBMS_FGA", "DBMS_DATAPUMP_ENCRYPT"]
-FEATURES = NOT_IN_FREE + PACK_OR_OPTION
-DANGEROUS = ["UTL_FILE", "UTL_HTTP", "UTL_TCP", "UTL_SMTP", "UTL_INADDR", "HTTPURITYPE", "DBMS_LDAP", "DBMS_JAVA", "DBMS_JOB", "DBMS_ADVISOR", "DBMS_SCHEDULER"]
+# the feature lists and the SQL reader live in oracle/bootstrap/oracle_sql.py (ONE copy: the runner executes the same file)
+def load_sql(root):
+    import importlib.util
+    p = root + "/oracle/bootstrap/oracle_sql.py"
+    if not os.path.isfile(p): return None
+    sp = importlib.util.spec_from_file_location("oracle_sql", p); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m); return m
 DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
 def rd(p):
     with open(p, encoding="utf-8") as f: return f.read()
@@ -103,6 +98,12 @@ def run(R, MANIFEST, ONLY):
     def fail(rule, msg):
         if not ONLY or ONLY == rule: out.append("FAIL %s: %s" % (rule, msg))
     O = R + "/oracle"
+    OSQL = None
+    try: OSQL = load_sql(R)
+    except Exception as e: fail("CLOSED-WORLD", "bootstrap/oracle_sql.py does not load: %s" % e)
+    if OSQL is None:
+        fail("CLOSED-WORLD", "bootstrap/oracle_sql.py (the shared SQL reader) is missing"); return out
+    NOT_IN_FREE, PACK_OR_OPTION, FEATURES, DANGEROUS = OSQL.NOT_IN_FREE, OSQL.PACK_OR_OPTION, OSQL.FEATURES, OSQL.PUBLIC_REVOKED
     def rdo(rel, rule):
         try: return rd(O + "/" + rel)
         except OSError as e: fail(rule, "%s is unreadable: %s" % (rel, e.strerror)); return ""
@@ -178,64 +179,86 @@ def run(R, MANIFEST, ONLY):
     if "[A-Za-z0-9_#.+-]{12,128}" not in lib: fail("SECRETS", "lib.sh read_secret lost its charset/length rule")
     if "umask 077" not in rdo("bootstrap/exporter-config.sh", "SECRETS") and "exporter-config" in have.__repr__(): fail("SECRETS", "exporter-config.sh must write under umask 077")
     # ---------- FORBIDDEN-FEATURE ----------
-    exempt = {"README.md", "bootstrap/migrate.sh", "CLIENT.md"}
+    exempt = {"README.md", "CLIENT.md", "bootstrap/oracle_sql.py"}
+    def free_only_lines(comments):
+        return {ln for c, ln in comments if "free-only:" in c} | {ln + 1 for c, ln in comments if "free-only:" in c}
     for rel in sorted(have):
-        if rel in exempt or rel.endswith((".example", ".gitignore")) or not rel.endswith((".sql", ".sh", ".yml", ".toml", ".md", ".txt", ".table", ".lock")): continue
+        if rel in exempt or rel.endswith((".example", ".gitignore")) or not rel.endswith((".sql", ".sh", ".yml", ".toml", ".md", ".txt", ".table", ".lock", ".py", ".ora")): continue
         try: t = rd(O + "/" + rel)
         except (OSError, UnicodeDecodeError): continue
+        if rel.endswith(".sql"):
+            # SQL is TOKENISED first (literals, quoted identifiers and comments are masked), so a name in a string is not code and a `--` in a string hides nothing
+            try: toks, comments = OSQL.tokenize(t)
+            except OSQL.SQLError as e: fail("SQL-SYNTAX", "%s: %s" % (rel, e)); continue
+            ct, first = OSQL.code_text(toks); fo = free_only_lines(comments)
+            # the code, and ALSO the comments (a name in a comment is documentation, but a comment must not smuggle a name past the rule: names in STRING literals are the only masked ones)
+            seen = [(name, first + ct.count("\n", 0, off)) for name, off in OSQL.feature_hits(ct)]
+            for c, cl in comments:
+                seen += [(name, cl + c[:off].count("\n")) for name, off in OSQL.feature_hits(re.sub(r"\s+", " ", c.upper()))]
+            for name, ln in seen:
+                if name in PACK_OR_OPTION and ln in fo: continue          # the escape is PER NAME and only for the included-but-paid set
+                kind = "is NOT in the Free edition (no escape)" if name in NOT_IN_FREE else "is a pack or option that is separately licensed outside the Free edition (add `free-only: <reason>` on the line or the line above only if it must be here)"
+                fail("FORBIDDEN-FEATURE", "%s:%d names %s, which %s" % (rel, ln, name, kind))
+            continue
         for ln, l in enumerate(t.splitlines(), 1):
-            if "free-only:" in l: continue
             up = l.upper()
             for tok in FEATURES:
-                if re.search(r"(?<![A-Z0-9_$])" + re.escape(tok) + (r"(?![A-Z0-9_])" if re.match(r"[A-Z0-9]", tok[-1]) else ""), up):
-                    kind = "is NOT in the Free edition" if tok in NOT_IN_FREE else "is a pack or option that is separately licensed outside the Free edition (add `free-only: <reason>` on the line only if it must be here)"
-                    fail("FORBIDDEN-FEATURE", "%s:%d names %s, which %s" % (rel, ln, tok, kind)); break
+                if re.search(r"(?<![A-Z0-9_$.])" + re.escape(tok) + (r"(?![A-Z0-9_])" if re.match(r"[A-Z0-9]", tok[-1]) else ""), up):
+                    if tok in PACK_OR_OPTION and "free-only:" in l: continue          # per name: never for a name that is not in Free
+                    kind = "is NOT in the Free edition (no escape)" if tok in NOT_IN_FREE else "is a pack or option that is separately licensed outside the Free edition (add `free-only: <reason>` on the line only if it must be here)"
+                    fail("FORBIDDEN-FEATURE", "%s:%d names %s, which %s" % (rel, ln, tok, kind))
     for rel in sorted(have):
         if rel.endswith(".sh"):
             try: t = rd(O + "/" + rel)
             except (OSError, UnicodeDecodeError): continue
             for ln, l in enumerate(t.splitlines(), 1):
                 if re.search(r"(?i)\bparallel\s*=\s*(?!1\b)\d+", l): fail("FORBIDDEN-FEATURE", "%s:%d asks for Data Pump PARALLEL > 1 (parallel Data Pump is NOT in the Free edition)" % (rel, ln))
-    mig_sh = rdo("bootstrap/migrate.sh", "FORBIDDEN-FEATURE").upper().replace("\\", ""); rm = rdo("README.md", "README").upper()
+    rm = rdo("README.md", "README").upper()
     for tok in FEATURES:
-        if tok not in mig_sh and tok.replace(" ", "[[:SPACE:]]+") not in mig_sh: fail("FORBIDDEN-FEATURE", "bootstrap/migrate.sh's refusal list lacks %s" % tok)
         if tok not in rm: fail("FORBIDDEN-FEATURE", "README.md's refusal list lacks %s" % tok)
+    ms0 = rdo("bootstrap/migrate.sh", "FORBIDDEN-FEATURE")
+    if "oracle_sql.py migration" not in ms0: fail("FORBIDDEN-FEATURE", "bootstrap/migrate.sh does not run the shared reader (oracle_sql.py migration): the runner and the check would drift")
     # ---------- SQL-SYNTAX ----------
-    sqlfiles = [r for r in have if r.endswith(".sql")]
     texts = {}
-    for rel in sqlfiles:
+    for rel in [r for r in have if r.endswith(".sql")]:
         try: texts[rel] = rd(O + "/" + rel)
         except (OSError, UnicodeDecodeError): fail("SQL-SYNTAX", "%s is unreadable" % rel)
     try:
         for i, b in enumerate(re.findall(r"```sql\n(.*?)```", rd(O + "/README.md"), flags=re.S)): texts["README.md#sql%d" % i] = b
     except OSError: pass
     for rel, t in texts.items():
-        e = sql_tokens_ok(t)
-        if e: fail("SQL-SYNTAX", "%s: %s" % (rel, e))
+        try: toks, comments = OSQL.tokenize(t)
+        except OSQL.SQLError as e: fail("SQL-SYNTAX", "%s: %s" % (rel, e)); continue
+        depth = 0
+        for k, v, ln in toks:
+            if k == "punct" and v == "(": depth += 1
+            elif k == "punct" and v == ")":
+                depth -= 1
+                if depth < 0: fail("SQL-SYNTAX", "%s:%d: unbalanced )" % (rel, ln)); depth = 0
+            elif k == "punct" and v == ";" and depth > 0 and rel.startswith(("migrations/", "queries/")): fail("SQL-SYNTAX", "%s:%d: `;` inside parentheses" % (rel, ln))
+        if depth: fail("SQL-SYNTAX", "%s: unbalanced (" % rel)
         if re.search(r"(?i)\b(create|alter|drop)\t", t): fail("SQL-SYNTAX", "%s: a tab inside a statement keyword" % rel)
-        body = strip_sql_comments(t)
-        if rel.startswith(("migrations/", "queries/")):
-            stm = [s for s in body.split(";") ]
-            if body.strip() and not body.rstrip().endswith(";"): fail("SQL-SYNTAX", "%s: the last statement has no terminating ;" % rel)
+        if rel.startswith(("migrations/", "queries/")) and toks and not (toks[-1][0] == "punct" and toks[-1][1] == ";"): fail("SQL-SYNTAX", "%s: the last statement has no terminating ;" % rel)
     # ---------- MIGRATION ----------
     migs = sorted(r for r in have if re.match(r"^migrations/\d{4}_", r))
     for i, rel in enumerate(migs, 1):
         if int(rel.split("/")[1][:4]) != i: fail("MIGRATION", "migration numbers must be contiguous from 0001 (%s is at position %d)" % (rel, i))
-        t = texts.get(rel, ""); body = strip_sql_comments(t)
-        if body.count(";") != 1: fail("MIGRATION", "%s must hold exactly one statement (found %d semicolons)" % (rel, body.count(";")))
-        up = re.sub(r"\s+", " ", body.upper())
-        if re.match(r"\s*CREATE (TABLE|INDEX|UNIQUE INDEX|SEQUENCE|VIEW|OR REPLACE)", up) and not re.search(r"IF NOT EXISTS|OR REPLACE", up): fail("MIGRATION", "%s: CREATE without IF NOT EXISTS (the one-statement re-run rule needs it)" % rel)
+        t = texts.get(rel, "")
+        for msg in OSQL.check_migration(t): fail("MIGRATION", "%s: %s" % (rel, msg))
+        try: toks, comments = OSQL.tokenize(t)
+        except OSQL.SQLError: continue
+        ct, _ = OSQL.code_text(toks); up = re.sub(r"\s+", " ", ct)
+        if re.match(r"\s*CREATE (TABLE|INDEX|UNIQUE INDEX|SEQUENCE|VIEW)", up) and not re.search(r"IF NOT EXISTS|OR REPLACE", up): fail("MIGRATION", "%s: CREATE without IF NOT EXISTS (the one-statement re-run rule needs it)" % rel)
         if re.match(r"\s*DROP ", up) and "IF EXISTS" not in up: fail("MIGRATION", "%s: DROP without IF EXISTS" % rel)
-        if re.search(r"\b(GRANT|REVOKE|CREATE USER|ALTER USER|DROP USER|CREATE ROLE|CREATE PROFILE|CREATE TABLESPACE|PLUGGABLE|ALTER SYSTEM|CONTAINER)\b", up): fail("MIGRATION", "%s holds account, grant or container DDL (that is bootstrap/'s job)" % rel)
-        if re.search(r"\b(DROP|TRUNCATE|PURGE|MODIFY|RENAME)\b|\bDELETE FROM\b", up) and not re.search(r"(?m)^\s*--\s*destructive-ack:\s*\S", t): fail("MIGRATION", "%s is destructive without a `-- destructive-ack: <reason>` line" % rel)
-        if re.search(r"(?i)\b(FLOAT|BINARY_FLOAT|BINARY_DOUBLE|REAL|DOUBLE PRECISION)\b", body): fail("MIGRATION", "%s uses a floating-point column type (money is NUMBER(p,s))" % rel)
-        if re.search(r"(?i)\bVARCHAR2\s*\(\s*\d+\s*\)", body): fail("MIGRATION", "%s: VARCHAR2(n) without CHAR/BYTE (the default semantics is BYTE; state it)" % rel)
-        if re.search(r"(?i)\bDATE\b", body) and not re.search(r"(?m)^\s*--\s*date-ok:", t): fail("MIGRATION", "%s uses DATE (it carries a time part; use TIMESTAMP WITH TIME ZONE or add `-- date-ok: <reason>`)" % rel)
-    ms = rdo("bootstrap/migrate.sh", "MIGRATION")
-    for need in ("FOR UPDATE WAIT %s", "exit 75", "die \"DIRTY:", "checksum", "destructive-ack", "out of order", "repair", "gap:", "duplicate:", "ddl_lock_timeout"):
+        if re.search(r"\b(FLOAT|BINARY_FLOAT|BINARY_DOUBLE|REAL|DOUBLE PRECISION)\b", up): fail("MIGRATION", "%s uses a floating-point column type (money is NUMBER(p,s))" % rel)
+        if re.search(r"\bVARCHAR2 \( \d+ \)", up) or re.search(r"\bVARCHAR2\(\d+\)", up): fail("MIGRATION", "%s: VARCHAR2(n) without CHAR/BYTE (the default semantics is BYTE; state it)" % rel)
+        if re.search(r"\bDATE\b", up) and not any(c[0].strip().startswith("date-ok:") for c in comments): fail("MIGRATION", "%s uses DATE (it carries a time part; use TIMESTAMP WITH TIME ZONE or add `-- date-ok: <reason>`)" % rel)
+    ms = rdo("bootstrap/migrate.sh", "MIGRATION"); lb = rdo("bootstrap/lib.sh", "MIGRATION")
+    for need in ("FOR UPDATE WAIT %s", "exit 75", "die \"DIRTY:", "checksum", "out of order", "repair", "gap:", "duplicate:", "ddl_lock_timeout", "mig() { ora_r app_migrator", "grantcall", "v\\$session WHERE username = 'APP_MIGRATOR'"):
         if need not in ms: fail("MIGRATION", "bootstrap/migrate.sh lost %r" % need)
+    if "sqlplus -S -L -R 3 /nolog" not in lb or "sqlblanklines on" not in lb: fail("MIGRATION", "bootstrap/lib.sh ora_r lost the restricted sqlplus (-R 3) or sqlblanklines on: a migration file would run with HOST available")
     ledg = rdo("bootstrap/ledger.sql", "MIGRATION")
-    if "checksum" not in ledg or "state" not in ledg or "FOR UPDATE" in ledg and False: fail("MIGRATION", "ledger.sql needs checksum and state columns")
+    if "checksum" not in ledg or "state" not in ledg: fail("MIGRATION", "ledger.sql needs checksum and state columns")
     # ---------- ROLE ----------
     roles = rdo("bootstrap/10-roles.sql", "ROLE"); rb = strip_sql_comments(roles); ru = re.sub(r"\s+", " ", rb.upper())
     if re.search(r"\bTO [A-Z_, ]*\bDBA\b|GRANT DBA\b|GRANT [A-Z_, ]*\bDBA\b", ru): fail("ROLE", "10-roles.sql grants DBA")
@@ -267,9 +290,29 @@ def run(R, MANIFEST, ONLY):
         if need not in asq: fail("ACL-CHECK", "acl-check.sql lost %r" % need)
     for p in DANGEROUS:
         if "'%s'" % p not in asq: fail("ACL-CHECK", "acl-check.sql does not list %s among the dangerous packages" % p)
-        if p in ("DBMS_ADVISOR",) : continue
-        if "'%s'" % p not in rdo("bootstrap/20-hardening.sql", "ACL-CHECK") and p != "DBMS_SCHEDULER": fail("ACL-CHECK", "20-hardening.sql does not revoke %s from PUBLIC" % p)
-    if "'DBMS_SCHEDULER'" not in rdo("bootstrap/20-hardening.sql", "ACL-CHECK"): fail("ACL-CHECK", "20-hardening.sql does not revoke DBMS_SCHEDULER from PUBLIC")
+        hlist = re.search(r"odcivarchar2list\(([^)]*)\)", rdo("bootstrap/20-hardening.sql", "ACL-CHECK"))
+        if not hlist or "'%s'" % p not in hlist.group(1): fail("ACL-CHECK", "20-hardening.sql does not revoke %s from PUBLIC (it is not in the revoke loop's list)" % p)
+
+    # ---------- ACCOUNTS (inside ACL-CHECK) ----------
+    hd = rdo("bootstrap/20-hardening.sql", "ACL-CHECK"); ini = rdo("bootstrap/init.sh", "ACL-CHECK")
+    for need in ("ALTER USER pdbadmin ACCOUNT LOCK", "ALTER USER system ACCOUNT LOCK", "app_failed_logons_5m", "-20010"):
+        if need not in hd: fail("ACL-CHECK", "20-hardening.sql lost %r (PDBADMIN/SYSTEM stay locked; the monitor reads the audit trail through the narrow view; the PUBLIC revokes are re-verified)" % need)
+    if "ALTER USER system ACCOUNT LOCK CONTAINER=ALL" not in ini: fail("ACL-CHECK", "init.sh does not lock SYSTEM in the root")
+    if "ROOT-OPEN" not in ash or "ROOT-DONE" not in ash: fail("ACL-CHECK", "acl-check.sh lost the CDB-root account audit")
+    if "NOT IN ('SYS','APP_MIGRATOR','APP_LEDGER','APP_RW','APP_RO','ORA_MONITOR')" not in asq: fail("ACL-CHECK", "acl-check.sql lost the OPEN-account allow list")
+    if "unified_audit_trail" in rdo("bootstrap/10-roles.sql", "ACL-CHECK").lower(): fail("ACL-CHECK", "10-roles.sql grants the audit trail (the monitor gets the narrow view only)")
+    if re.search(r"(?i)unified_audit_trail", rdo("observability/metrics.toml", "METRICS")): fail("METRICS", "metrics.toml reads the base audit trail (use sys.app_failed_logons_5m)")
+    if "seconds_in_wait" in rdo("observability/metrics.toml", "METRICS"): fail("METRICS", "metrics.toml uses seconds_in_wait (deprecated; use wait_time_micro)")
+    # ---------- BACKUP (inside ROLE) ----------
+    bks = rdo("bootstrap/backup.sh", "ROLE")
+    for need in ("flashback_scn=$scn", "get_system_change_number", "userid=\"/ as sysdba\"", "remap_schema=APP_MIGRATOR:$n", "exp=$(do_export)", "do_restore \"$f\""):
+        if need not in bks: fail("ROLE", "backup.sh lost %r (a consistent export, OS-authenticated restore, a drill that restores the module's own export)" % need)
+    # ---------- ENV (inside SECRETS) ----------
+    for rel in ("bootstrap/init.sh", "bootstrap/lib.sh"):
+        t = rdo(rel, "SECRETS")
+        if re.search(r"export\s+ORA_(DEFINES|SECRETS)\b|ORA_SECRETS=|\bORA_DEFINES=", t): fail("SECRETS", "%s puts the bootstrap passwords in an environment variable (use ORA_DEFINES_FILE)" % rel)
+    if "ORA_DEFINES_FILE" not in rdo("bootstrap/init.sh", "SECRETS"): fail("SECRETS", "init.sh does not pass the passwords through ORA_DEFINES_FILE")
+    if re.search(r"ENABLE_ARCHIVELOG:\s*\"?true", comp): fail("HARDENING", "compose.yml turns ARCHIVELOG on: nothing deletes archives here, the recovery area fills and every write stops on ORA-00257 (README, Backup)")
     # ---------- METRICS / ALERT-TEST / RUNBOOK ----------
     rules = rdo("observability/alerts/oracle.rules.yml", "METRICS"); tests = rdo("observability/alerts/oracle.rules.test.yml", "ALERT-TEST")
     mt = rdo("observability/metrics.toml", "METRICS"); rb2 = rdo("observability/RUNBOOK.md", "RUNBOOK"); req = rdo("observability/required-metrics.txt", "METRICS")

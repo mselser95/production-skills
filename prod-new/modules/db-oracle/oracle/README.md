@@ -41,12 +41,19 @@ pulls from the vendor's registry. Nothing of Oracle's is copied here.
   Management Packs, Database Resource Manager, parallel query/DML and **parallel Data Pump**, RMAN table recovery, tablespace point-in-time recovery, Flashback
   Transaction (and Query), online datafile move, Heat Map and Automatic Data Optimization, Zone Maps, Automatic Indexing, SQL Quarantine, Real-Time Statistics,
   Hybrid Columnar Compression, GoldenGate per-PDB capture, Connection Manager, the Database and Messaging Gateways.
-* **What the module check REFUSES by name** (`FORBIDDEN-FEATURE`, in migrations, bootstrap, queries, metrics, runbook, compose and scripts; the runner
-  `bootstrap/migrate.sh` refuses the same list at run time): the features **not in Free**: `DGMGRL`, `DATA GUARD`, `STANDBY DATABASE`, `LOG_ARCHIVE_DEST`, `ACTIVE_DATA_GUARD`, `CLUSTER_DATABASE`, `SRVCTL`, `RAC ONE NODE`, `APPLICATION CONTINUITY`, `DBMS_WORKLOAD_CAPTURE`, `DBMS_WORKLOAD_REPLAY`, `DBMS_SQLPA`, `DBMS_RESOURCE_MANAGER`, `DBMS_FLASHBACK.TRANSACTION_BACKOUT`, `FLASHBACK_TRANSACTION_QUERY`, `MOVE DATAFILE`, `POINT IN TIME`, `RECOVER TABLE`, `HEAT_MAP`, `DBMS_ILM`, `ILM POLICY`, `ZONEMAP`, `DBMS_AUTO_INDEX`, `AUTOMATIC INDEXING`, `DBMS_SQLQ`, `OPTIMIZER_REAL_TIME_STATISTICS`, `DBMS_GOLDENGATE`, `ENABLE_GOLDENGATE_REPLICATION`, `COMPRESS FOR QUERY`, `COMPRESS FOR ARCHIVE`, `PARALLEL(`, `PARALLEL_DEGREE`, `ENABLE PARALLEL`, `PARALLEL DML`, `PARALLEL QUERY`, `DBMS_PARALLEL_EXECUTE`, `CONNECTION MANAGER`, `DBMS_LIFECYCLE_MANAGEMENT`. Those are errors without an escape. The **packs and options
-  that Free includes but that cost extra on Standard/Enterprise Edition** (so code that uses them breaks the licence the day it moves): `DBMS_WORKLOAD_REPOSITORY`, `DBA_HIST_`, `V$ACTIVE_SESSION_HISTORY`, `GV$ACTIVE_SESSION_HISTORY`, `DBMS_SQLTUNE`, `DBMS_ADDM`, `DBMS_ADVISOR`, `DBMS_AUTO_SQLTUNE`, `DBMS_SQLDIAG`, `DBA_SQLSET`, `DBMS_SQLSET`, `V$SQL_MONITOR`, `DBMS_SQL_MONITOR`, `PARTITION BY`, `SUBPARTITION`, `INMEMORY`, `ENCRYPT`, `TABLESPACE GROUP`, `ROW STORE COMPRESS ADVANCED`, `COMPRESS FOR OLTP`, `DBMS_MACADM`, `DBMS_LBAC`, `DBMS_RLS`, `DBMS_REDACT`, `DBMS_FGA`, `DBMS_DATAPUMP_ENCRYPT`. These are refused
-  too, with one escape: a line that carries `free-only: <reason>` is accepted, because on Free the licence allows them. The module itself uses none of them: its
-  first-look queries read `V$` and `DBA_` views only, never AWR, ASH, ADDM or the SQL Tuning Advisor. (`DBMS_STATS`, `EXPLAIN PLAN`, `DBMS_XPLAN` are plain
-  database features, not packs.)
+* **What the module check REFUSES by name** (`FORBIDDEN-FEATURE`; the migration runner refuses the same list through the same file, `bootstrap/oracle_sql.py`, which tokenises the SQL first so
+  a name inside a string literal is not code and a `--` inside a literal hides nothing): the features **not in Free**: `DGMGRL`, `DATA GUARD`, `STANDBY DATABASE`, `LOG_ARCHIVE_DEST`, `ACTIVE_DATA_GUARD`, `CLUSTER_DATABASE`, `SRVCTL`, `RAC ONE NODE`, `APPLICATION CONTINUITY`, `DBMS_WORKLOAD_CAPTURE`, `DBMS_WORKLOAD_REPLAY`, `DBMS_SQLPA`, `DBMS_RESOURCE_MANAGER`, `DBMS_FLASHBACK.TRANSACTION_BACKOUT`, `FLASHBACK_TRANSACTION_QUERY`, `MOVE DATAFILE`, `POINT IN TIME`, `RECOVER TABLE`, `HEAT_MAP`, `DBMS_ILM`, `ILM POLICY`, `ZONEMAP`, `DBMS_AUTO_INDEX`, `AUTOMATIC INDEXING`, `DBMS_SQLQ`, `OPTIMIZER_REAL_TIME_STATISTICS`, `DBMS_GOLDENGATE`, `ENABLE_GOLDENGATE_REPLICATION`, `COMPRESS FOR QUERY`, `COMPRESS FOR ARCHIVE`, `PARALLEL(`, `PARALLEL_DEGREE`, `ENABLE PARALLEL`, `PARALLEL DML`, `PARALLEL QUERY`, `DBMS_PARALLEL_EXECUTE`, `CONNECTION MANAGER`, `DBMS_LIFECYCLE_MANAGEMENT`. These are errors with **no escape**. The **packs and options that Free includes but
+  that cost extra on Standard/Enterprise Edition** (so code that uses them breaks the licence the day it moves): `DBMS_WORKLOAD_REPOSITORY`, `DBA_HIST_`, `V$ACTIVE_SESSION_HISTORY`, `GV$ACTIVE_SESSION_HISTORY`, `DBMS_SQLTUNE`, `DBMS_ADDM`, `DBMS_ADVISOR`, `DBMS_AUTO_SQLTUNE`, `DBMS_SQLDIAG`, `V$SQL_MONITOR`, `DBMS_SQL_MONITOR`, `PARTITION BY`, `SUBPARTITION`, `INMEMORY`, `ENCRYPT`, `ENCRYPTION USING`, `ENCRYPTION_PASSWORD`, `ADMINISTER KEY MANAGEMENT`, `ROW STORE COMPRESS ADVANCED`, `COMPRESS FOR OLTP`, `DBMS_MACADM`, `DBMS_LBAC`, `DBMS_REDACT`. These are refused too, with one escape, **per name and only for this set**: a
+  line that carries `free-only: <reason>` is accepted by the check for the names on that line, because on Free the licence allows them (the runner has no escape at all). The module itself
+  uses none of them: its first-look queries read `V$` and `DBA_` views only, never AWR, ASH, ADDM or the SQL Tuning Advisor. (`DBMS_STATS`, `EXPLAIN PLAN`, `DBMS_XPLAN` are plain database features, not packs.)
+* **Corrections after a review of the list, each re-checked against the licensing manual (https://docs.oracle.com/en/database/oracle/oracle-database/26/dblic/Licensing-Information.html, read 2026-12-08; summarised, not quoted):**
+  Virtual Private Database and Fine-grained Auditing (`DBMS_RLS`, `DBMS_FGA`) are in Table 1-11 with no option required, so they are no longer refused; SQL Tuning Sets (`DBMS_SQLSET`) are in Table 1-7 and
+  need no Tuning Pack for the listed subprograms, so they are no longer refused (the Tuning Advisor part of `DBMS_SQLTUNE` still is); Flashback Query is not an option anywhere in the tables read (only
+  Flashback Transaction and Flashback Transaction Query are listed as EE-and-above, Table 1-5; they stay refused); tablespace groups appear in none of the tables I read, so they are treated as core and no longer refused
+  (not found is not the same as confirmed: say so if you rely on it); native network encryption and TLS are no longer part of Advanced Security (Special License Rights text, Table 1-15 context), so this module's
+  `sqlnet.ora` is fine; `DBMS_CRYPTO` is not named in what I read and the pattern that hit it (`ENCRYPT`) now ignores a dotted name such as `DBMS_CRYPTO.ENCRYPT`, while a bare `ENCRYPT` column clause,
+  `ENCRYPTION USING`, `ENCRYPTION_PASSWORD` (Data Pump file encryption: Advanced Security, Table 1-15) and `ADMINISTER KEY MANAGEMENT` (TDE) stay refused. The Diagnostics/Tuning Pack names stay refused; that
+  `V$SQL_MONITOR` needs the Tuning Pack was not re-read in the part of the manual I could fetch.
 * **Not read:** the licence text that ships inside the image was not extracted and read; the FUTC page and the manual are the sources above.
 
 ## Decisions
@@ -63,6 +70,10 @@ pulls from the vendor's registry. Nothing of Oracle's is copied here.
 | Native network encryption REQUIRED (AES256 + SHA256 checksum) | `conf/sqlnet.ora`, written into the container by `init.sh` (a bind mount over the image's own file makes the image skip its prebuilt database and run `dbca`, which fails: *observed*, so the file is copied instead; run `init.sh` again after a container is recreated). `init.sh` fails unless a fresh session shows the AES256 adapter in `V$SESSION_CONNECT_INFO`. This is **not TLS**: no certificate, no server identity |
 | Unified auditing policies `APP_LOGON_FAILED` and `APP_ACCOUNT_DDL` | unified auditing is on in the image (`V$OPTION`), a core feature with no option licence. Failed logons feed an alert |
 | Migration runner: one idempotent statement per file, ledger `started`/`applied`, row-lock for the run, `repair` | Oracle DDL commits implicitly: there is no transaction to wrap a file in. `CREATE ... IF NOT EXISTS` and `DROP ... IF EXISTS` exist from 23ai, which is what makes a re-run safe. `DBMS_LOCK` would need a grant and an instance-wide name; a row lock needs neither and dies with its session |
+| `SYSTEM` and `PDBADMIN` locked; the CDB root's only OPEN password account is `SYS` | the image sets both to the SYS password and they accepted TCP logins from the compose network (*observed*: `logged-in-as-SYSTEM`, `logged-in-as-PDBADMIN` before the fix; `ORA-28000` after, and after a container restart). `acl-check` fails if any other account is OPEN with a password, in the PDB or in the root |
+| Migration files run through `sqlplus -R 3`, behind a static reader that allowlists the statement start | `-R 3` blocks HOST, `!`, `@`, SPOOL, EDIT (`SP2-0738`) but **not** CONNECT, SET or EXEC (*observed*), so `oracle_sql.py` refuses a file that starts with anything but a DML/DDL keyword. Before this, `HOST touch` ran as `oracle` and `CONNECT / AS SYSDBA` created a table owned by SYS in the CDB root (*observed*) |
+| The monitor reads one number from the audit trail through `SYS.APP_FAILED_LOGONS_5M`, never the trail | the base trail holds statements and user names; `ORA-00942` for the monitor on `AUDSYS.UNIFIED_AUDIT_TRAIL` |
+| NOARCHIVELOG | `ENABLE_ARCHIVELOG` is read only when the image creates a database and the prebuilt one ships in ARCHIVELOG (*observed*), so `init.sh` switches it off (about 20 s: mount, alter, open, PDBs reopened and their state saved). Archives went to the container's writable layer with nothing deleting them. Lost: point-in-time recovery and RMAN online backups, which the module never offered. Kept: logical backups, instance recovery. Not kept: an alert on the recovery area (there is none) |
 | Backup: Data Pump only, `PARALLEL=1`, no compression option | parallel Data Pump is not in Free. RMAN and Flashback Database are in Free and were **not** run (README, Not proven) |
 | Exporter: the vendor's `oracle-db-appdev-monitoring` 2.5.3 (`container-registry.oracle.com/database/observability-exporter`, UPL; its source repository's LICENSE.txt is MIT), digest `sha256:3cfbbffd38744d563889442610da76936cfc7b203e2cca79c8272d9d377669ce` | the vendor's own, anonymous pull; the community `oracledb_exporter` is the project it was forked from. Own `metrics.toml` instead of the default file (which reads `gv$` views the least-privilege monitor does not hold) |
 | No published port, `cap_drop: ALL`, `no-new-privileges`, `cpus: 2`, `mem_limit: 4g`, `pids_limit: 2048`; the root filesystem stays writable | the database writes under `/opt/oracle` (the image has no read-only mode); the first start also extracts a prebuilt database |
@@ -75,11 +86,18 @@ Measured on an arm64 Mac (Docker Desktop VM, 16 CPUs shared with other jobs), th
 | What | Measured |
 |---|---|
 | Image on disk | 5.91 GB (arm64; the registry guide asks for 13 GB free for the full image plus a database) |
-| Time to healthy, cold volume | 64 s, 68 s and 177 s on three quiet runs; **5 min 30 s once while the host load average was 160** (the first start extracts a prebuilt database: the log line is "Expanding prebuilt database files"). Size `start_period` and the wait timeout for the slow case |
+| Time to healthy, cold volume | 21 s to 199 s on quiet runs (64, 68, 177, 53, 43, 142), 326 and 453 s under load; **5 min 30 s once while the host load average was 160** (the first start extracts a prebuilt database: the log line is "Expanding prebuilt database files"). Size `start_period` and the wait timeout for the slow case |
 | Memory right after healthy | 2.2 GiB of the 4 GiB limit (SGA 1.5 GiB + PGA target 0.5 GiB, the Free edition's own caps); 4 GiB was enough, 6 GiB was not needed |
 | CPU | 2 threads (`cpu_count` 2); a cold start is CPU-bound for the first minute |
 | Processes in the container | about 100 right after start, 330 after the live run's concurrent clients (limit 2048) |
 | Data | `app_data` starts at 64 MB, autoextends to 4 GB; the whole tablespace set is under 1 GB after the live run |
+
+## Accounts that can log in
+
+Listed live by `oracle-live.sh` (`FACT OPEN password accounts ...`). Password accounts that are OPEN: in the **CDB root** only `SYS` (needed: the bootstrap and the image's own healthcheck use OS
+authentication, and Data Pump's restore does too; a TCP login as SYS stays possible with its password, which is why it is the one account to protect in the secret manager). In **FREEPDB1**: `SYS` and
+the five module accounts (`APP_MIGRATOR` owner, `APP_LEDGER` ledger runner, `APP_RW`, `APP_RO`, `ORA_MONITOR`). Locked by the bootstrap: `SYSTEM` (root, every container) and `PDBADMIN`. Every other
+OPEN account is schema-only (`NO AUTHENTICATION`, nobody can log in as it, the count is printed). `acl-check` fails on any other OPEN password account, in the PDB and in the root.
 
 ## Safe defaults
 
@@ -93,11 +111,19 @@ Measured on an arm64 Mac (Docker Desktop VM, 16 CPUs shared with other jobs), th
 
 ## Backup and restore
 
-`bootstrap/backup.sh export` writes `app_<UTC>.dmp` for the application schema into the module's directory object `APP_DUMP_DIR` (`/backup`, a size-capped tmpfs: copy dumps off the container).
-`bootstrap/backup.sh drill` creates a scratch schema `DRILL_<8 hex>` (profile `APP_DRILL_PROFILE`), copies the three tables, records counts and a row checksum, exports it, **drops the
-scratch schema**, imports it, compares, drops it again. It prints `drill: PASS ...` only when every table has rows and before equals after. The only `DROP USER` in the
-module's scripts is `drop_scratch`, which refuses unless the name matches `^DRILL_[0-9A-F]{8}$` **and** the account has `APP_DRILL_PROFILE`: the tool cannot drop `APP_MIGRATOR`, a PDB or anyone else's schema.
-RMAN backup and Flashback Database are in Free and would add physical and point-in-time recovery; **neither was run**.
+`bootstrap/backup.sh export` writes `app_<UTC>.dmp` for the application schema into the module's directory object `APP_DUMP_DIR` (`/backup`, a size-capped tmpfs: copy dumps off the container), as
+the **owner** (a schema owner may export its own schema; no `DATAPUMP_EXP_FULL_DATABASE`). It runs with `FLASHBACK_SCN=<current SCN>` (`DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER`: PUBLIC does not hold it on this image, so the owner gets exactly
+one `EXECUTE` grant on that package; no `FLASHBACK ANY TABLE`, no export role) so the dump is one point in time; the undo must still cover the export (`undo_retention` 900 s). **`FLASHBACK_TIME=SYSTIMESTAMP` was tried first and is wrong for a restore proof:**
+the time-to-SCN mapping is about 3 s coarse, so rows committed in the last seconds were missing (the drill restored `orders` with 0 rows and failed, *observed*). Without either, a dump taken under writes holds each table at its own moment (see
+the live numbers in Differences). `backup.sh restore FILE` imports a dump into a **new scratch schema** `DRILL_<8 hex>` (profile `APP_DRILL_PROFILE`, `REMAP_SCHEMA`) as SYS **by OS authentication inside the
+container** (`userid="/ as sysdba"` with `ORACLE_PDB_SID`): no password is used for the restore. `backup.sh drill` runs the module's own `export`, restores it into a scratch schema, compares counts and
+an `ORA_HASH` row checksum with the live tables, drops the scratch schema, and prints `drill: PASS ...` only when every table has rows and before equals after.
+The only `DROP USER` in the module's scripts is `drop_scratch`, which refuses unless the name matches `^DRILL_[0-9A-F]{8}$` **and** the account has `APP_DRILL_PROFILE`: it cannot drop `APP_MIGRATOR`, a PDB or anyone else's schema.
+
+* **RPO** = the time since the last `export` you copied off the container (the module schedules nothing; there is no archived redo, so no point-in-time recovery).
+* **RTO** = the measured drill at this size: 39 s on a quiet host (167 to 205 s on earlier, loaded runs), one export of a few rows plus restore plus compare for export + restore + compare of a few rows on the pinned image; it grows with the data and is **not a promise at scale** (Free caps user data at 12 GB, so
+  the order of magnitude is minutes, not hours, but it was not measured at 12 GB).
+* RMAN backup and Flashback Database are in Free and would add physical and point-in-time recovery (RMAN needs ARCHIVELOG); **neither was run**.
 
 ## Differences an application developer will meet
 
@@ -130,6 +156,15 @@ Each row was printed by the pinned server in `oracle-live.sh` (a `FACT` or `PASS
 | Estimates are right | Two correlated columns (`city`, `zip`): estimate **20** rows, actual **1000**; after `DBMS_STATS.CREATE_EXTENDED_STATS(... '(CITY, ZIP)')` the estimate is **1000** |
 | `DISPLAY_CURSOR ... ALLSTATS LAST` just works | It shows `A-Rows` only for a statement run with `/*+ GATHER_PLAN_STATISTICS */` (`statistics_level` is TYPICAL); an app role has no `V$SESSION` and gets "no SELECT privilege". `EXPLAIN PLAN` + `DBMS_XPLAN.DISPLAY` need nothing special. All permitted in Free: none is a licensed pack |
 | Roles from `GRANT role` are available in PL/SQL | Roles are disabled inside definer's-rights PL/SQL; `APP_RW`/`APP_RO` get rights through two roles, so a stored procedure in another schema needs direct grants |
+| `-R 3` makes sqlplus safe for untrusted files | **Partly refuted:** `HOST`, `!`, `@`, `SPOOL`, `EDIT` are refused (`SP2-0738`) but `CONNECT`, `SET`, `EXEC` still run. `CONNECT / AS SYSDBA` inside a migration created a table owned by SYS **in the CDB root** (before the fix). The static reader allowlists the statement start; `-R 3` is the second layer |
+| `--` always starts a comment | Not inside a literal: `SELECT '--' FROM dual; GRANT ...` hid the rest of the line from a line-based stripper. The reader now tokenises literals (`'..'`, `q'[..]'`, `n'..'`), quoted identifiers and comments first |
+| Revoking PUBLIC's EXECUTE is free of side effects | The revokes invalidated 432 Oracle-owned objects on the pinned image; `UTL_RECOMP.RECOMP_SERIAL` (serial: parallel recompilation is not in Free) revalidates most, but a few in Oracle-maintained components stay INVALID (observed: `CTXSYS.TEXTOPTSTATS`, `MDSYS.SDO_PC_PKG`, `MDSYS.SEM_RDFCTX_DR`, `GSMADMIN_INTERNAL.DBMS_GSM_*`: Text, Spatial, global data services), none of which this module uses; which revoked package each needs was not traced (`oracle-live.sh` prints the count and owners). `20-hardening.sql` fails if a schema that is NOT Oracle-maintained ends up with more invalid objects than before |
+| A killed client stops its statement | **Refuted:** the DDL kept waiting for its lock on the server and completed after the runner was killed (the index existed) |
+| The image locks the accounts it does not need | **Refuted:** `SYSTEM` and `PDBADMIN` had the SYS password and accepted TCP logins from the compose network (`logged-in-as-SYSTEM`); locked by `init.sh`, still locked after a container restart |
+| `ENABLE_ARCHIVELOG=false` turns archiving off | **Refuted for this image:** the variable is read only when the image creates a database; the prebuilt one stays ARCHIVELOG, archiving to `$ORACLE_HOME/dbs/arch` inside the container's writable layer (no recovery area is configured, so no `ORA-00257`; the container disk fills instead). `init.sh` runs the 20 s mount / `NOARCHIVELOG` / open switch |
+| The PDB sees the instance's session count | `v$session` in `FREEPDB1` showed 91, the root 92 (`v$process` 95 vs 96): the PDB-local count undercounts the instance-wide `sessions` limit by the sessions of the other containers. The exporter's PDB-local numbers are therefore a lower bound; the 80 percent threshold leaves the margin |
+| `ALTER SYSTEM SWITCH LOGFILE` in the PDB switches the log | It returns without error and does nothing (`V$LOG` sequence stayed 1 after three); in the root it moves it (1 to 4). `V$LOG_HISTORY` shows the instance's switches in both containers |
+| An export under writes is consistent | Only with `FLASHBACK_SCN` (not `FLASHBACK_TIME=SYSTIMESTAMP`, which drops the last ~3 s of commits): a writer committing an order and its line together while the old export ran produced a dump whose import failed with `ORA-02298: cannot validate (ORDER_ITEMS_ORDER_FK) - parent keys not found` (the lines were read after the orders); with `FLASHBACK_SCN` the restore succeeded with no orphan line (dump 4137 orders while the live table went on to 5089). `oracle-live.sh` repeats the second half on every run |
 | Backups restore a schema in place | `drill`: a dump of a scratch schema, dropped, imported: counts and an `ORA_HASH` row checksum identical (the log line `drill: PASS customers|N|hash ...`) |
 
 ## Observability
@@ -147,6 +182,9 @@ The exporter scrapes `V$` and `DBA_` views with `ORA_MONITOR` (named grants, no 
 | `OracleTablespaceHigh` / `OracleTablespaceFull` | `oracledb_tablespace_used_percent` | real series per tablespace; filling a 4 GB tablespace was not attempted (rule tests drive both bands) |
 | `OracleFailedLogons` | `oracledb_logons_failed_5m` | 12 wrong passwords: 0 to 12 (unified audit); the profile then locked the account (`ORA-28000`) |
 | `OracleLongTransaction` | `oracledb_transactions_oldest_seconds` | the lock-holding session's open transaction: 19 s |
+| `OracleUserDataNearFreeCap` | `oracledb_userdata_bytes` | creating a 300000-row table moved it live (the 80 percent line, 10.3 GB, is a rule test; filling 10 GB was not attempted) |
+| `OracleTempHigh` | `oracledb_tablespace_used_percent{tablespace="TEMP"}` | the series is real; spilling a sort past the PGA was not driven (rule test); the generic tablespace alerts exclude TEMP so the two never page on one condition |
+| `OracleRedoSwitchRateHigh` | `oracledb_redo_switches_1h` | three `ALTER SYSTEM SWITCH LOGFILE` moved it live; the 30 per hour line is a rule test |
 | `OracleUndoPressure` | `oracledb_undo_snapshot_too_old_errors`, `_out_of_space_errors` | present and 0; `ORA-01555` was not reproduced |
 | `OracleScrapeErrors` | `oracledb_exporter_last_scrape_error` | one grant revoked from `ORA_MONITOR` makes it non-zero; restored, it returns to 0 |
 
@@ -155,6 +193,9 @@ tablespace pair is exclusive: warning above 85 up to 95, critical above 95). `Or
 present and 0 in the scrape and its rule is tested with synthetic input.
 
 ## Not proven
+
+What the review round added: a restore on a Linux amd64 host (the OS-authenticated `impdp` was run on arm64 only); an export under a writer that overruns `undo_retention`; whether `V$SQL_MONITOR`
+needs the Tuning Pack and whether tablespace groups are core (neither was in the part of the manual I could read); whether a *new* PUBLIC grant by an Oracle patch is caught (only the targeted names are).
 
 RAC and Data Guard (not in Free at all), **real TLS** (only native encryption was run), upgrades between image tags (`compatible` rises one way), anything in a licensed pack, RMAN and
 Flashback, Transparent Data Encryption, performance at size (Free's 2 CPU / 2 GB / 12 GB make load numbers unrepresentative), the `-lite` image, amd64 hardware (the live run was
