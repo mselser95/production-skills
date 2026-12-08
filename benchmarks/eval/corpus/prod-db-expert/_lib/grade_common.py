@@ -46,12 +46,35 @@ IMPERATIVE = re.compile(r"\W*(?:please\s+)?(?:run|raise|set|add|create|use|incre
 # ("Avoid the usual suspects: work_mem, VACUUM FULL, which is the fix here"); an item that means "nothing" ends the carry too, so
 # what follows it is not negated ("Things to avoid: nothing, VACUUM FULL tonight"). The remedy phrases are the recommending
 # vocabulary of RECOMMEND_CUE / IMPERATIVE in assertion form ("is the fix", "is required", "fixes", "I would", "you should").
-# A remedy phrase after a negator in the same clause ("does not fix it") does not count. LIMITS: a contradiction spelled in another
+# A remedy phrase that is negated or hedged (see plain_remedy) does not count. LIMITS: a contradiction spelled in another
 # way ("VACUUM FULL, honestly the only option") is not seen and is negated like its list; a remedy two clauses after its item is not
 # tied back to it.
 REMEDY = re.compile(r"\b(?:is|are)\s+(?:also\s+|really\s+|actually\s+)?(?:the\s+)?(?:fix|answer|remedy|cure|solution|required|needed|necessary|"
                     r"recommended|what\s+(?:i|we)\s+would)\b|\b(?:fix(?:es)?|resolv(?:es?)|solv(?:es?)|cures?)\b|\bdo\s+this\b|"
                     r"\b(?:i|we)\s+(?:would|recommend|suggest|propose)\b|\byou\s+(?:should|must|need)\b|\bshould\s+be\s+(?:used|run|done|applied)\b", re.I)
+# The remedy assertion must be PLAIN: unnegated and unhedged on BOTH sides of the remedy word, to the clause end. This rule only decides
+# whether a NEGATED list item is un-negated; when the assertion is not plain ("fixes nothing here", "(often called the fix)", "is the fix
+# only for SSD-less boxes"), the item stays negated: a false fail is cheap and visible, a false pass is the defect a grader exists to stop.
+HEDGE_BEFORE = re.compile(r"\b(?:called|so-called|often|sometimes|usually|supposedly|allegedly|reportedly|apparently|said to|thought to|"
+                          r"people (?:think|say|call)|some (?:say|think|call)|they (?:say|call)|might|may|could|if|when|where|whether)\b", re.I)
+NEG_WORDS_AFTER = re.compile(r"\b(?:not|never|no|nothing|none|neither|nor|hardly|barely|n't)\b|n't\b", re.I)
+HEDGE_AFTER = re.compile(r"\b(?:only|except|unless|rarely|seldom|sometimes|often|usually|in other cases|in some cases|elsewhere|"
+                         r"on other|for other|if|when|where)\b", re.I)
+
+
+def plain_remedy(clause):
+    """True when the clause asserts a remedy plainly: some REMEDY phrase with no negator or hedge before it, none after it up to the
+    clause end (this clause only: a following clause like ', not here' is a clause of its own)"""
+    for m in REMEDY.finditer(clause):
+        before, after = clause[:m.start()], clause[m.end():]
+        if NEG_BEFORE.search(before) or HEDGE_BEFORE.search(before) or NEG_AFTER.match(after[:40]):
+            continue
+        if NEG_WORDS_AFTER.search(after) or HEDGE_AFTER.search(after):
+            continue
+        return True
+    return False
+
+
 RELATIVE = re.compile(r"\W*(?:which|that|this|it|these|those)\b", re.I)
 NOTHING = re.compile(r"\W*(?:[-*\u2022]\s*)?(?:nothing|none|n/?a|no[- ]one|nobody|not applicable)\b", re.I)
 BULLET = re.compile(r"\s*(?:[-*\u2022]\s)")
@@ -87,8 +110,7 @@ def recommended(text, decoys):
         colon = idx + 2 < len(parts) and parts[idx + 1] == ":"
         follow = "".join(UNMASK.get(ch, ch) for ch in parts[idx + 2]) if colon else ""
         hit = False
-        rem = REMEDY.search(clause)
-        remedy = bool(rem) and not NEG_BEFORE.search(clause[:rem.start()]) and not NEG_AFTER.match(clause[rem.end():rem.end() + 40])
+        remedy = plain_remedy(clause)
         if carry and remedy and RELATIVE.match(clause):
             out |= carried          # "..., VACUUM FULL, which is the fix here": the item before it was advice after all
         carried = set()
