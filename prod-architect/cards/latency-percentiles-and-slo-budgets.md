@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: which latency number a service puts in its promise and its alerts, where that number is measured, and when to change it
 tools: db-postgres
-related: tail-latency-and-fanout, rate-limiting-and-admission-control, observability-from-day-one, backpressure-and-overload, maintainability-requirements-as-checks, queue-delay-target-and-drop-policy, slo-error-budget-alerting
+related: tail-latency-and-fanout, rate-limiting-and-admission-control, observability-from-day-one, backpressure-and-overload, maintainability-requirements-as-checks, queue-delay-target-and-drop-policy, slo-error-budget-alerting, queueing-utilisation-and-littles-law
 ---
 ## When
 Preconditions: Each user-facing route has a written promise (percentile, threshold, window), a latency histogram, and a measurement point whose clock starts before any queue. [own: an alert is computed from exactly these three artifacts]

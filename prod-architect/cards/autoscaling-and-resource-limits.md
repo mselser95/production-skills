@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether container resource requests, limits and replica counts are set by hand, or recommended and applied automatically from observed usage
 tools: infra-kubernetes, service-go
-related: load-parameters-and-scaling-path, deployment-substrate-choice, cold-start-and-image-distribution, queue-backlog-based-worker-scaling
+related: load-parameters-and-scaling-path, deployment-substrate-choice, cold-start-and-image-distribution, queue-backlog-based-worker-scaling, queueing-utilisation-and-littles-law
 ---
 ## When
 Preconditions: Services run on a shared orchestrator with per-container requests and limits, you keep at least a few days of per-container usage history, and you can tolerate occasional restarts when limits change. [own: changing vertical limits usually restarts the container]

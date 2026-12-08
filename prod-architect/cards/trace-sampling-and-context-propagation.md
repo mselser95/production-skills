@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: what share of requests is traced, where the sampling decision is made, and how trace context crosses every thread, queue and service boundary
 tools: service-go
-related: observability-from-day-one, tail-latency-and-fanout, metrics-cardinality-budget, gray-failure-and-differential-observability
+related: observability-from-day-one, tail-latency-and-fanout, metrics-cardinality-budget, gray-failure-and-differential-observability, api-gateway-vs-service-mesh
 ---
 ## When
 Preconditions: A request crosses several services or queues, a latency or error question needs the path of one request, and a trace store has a fixed ingest and storage budget. [own: storage per trace times request rate must fit the budget]
