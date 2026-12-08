@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how to handle a key or partition that receives disproportionate load
 tools: cache-redis, db-postgres
-related: partitioning-and-rebalancing, cache-aside-and-invalidation, load-balancing-strategy, rate-limiting-and-admission-control, lsm-compaction-strategy-choice, parallel-scan-work-distribution, sampled-load-choice-and-stale-signal, shard-assignment-function, sharded-secondary-indexes-and-routing, auto-sharding-service, per-tenant-capacity-and-admission, read-repair-and-anti-entropy-cadence, shard-key-choice-by-access-pattern, partition-count-and-size-targets, batch-join-and-skew-strategy, consumer-parallelism-and-partition-count, stream-partition-key-and-ordering-scope, coordination-free-lattice-store, read-from-any-chain-replica, stampede-protection-choice
+related: partitioning-and-rebalancing, cache-aside-and-invalidation, load-balancing-strategy, rate-limiting-and-admission-control, lsm-compaction-strategy-choice, parallel-scan-work-distribution, sampled-load-choice-and-stale-signal, shard-assignment-function, sharded-secondary-indexes-and-routing, auto-sharding-service, per-tenant-capacity-and-admission, read-repair-and-anti-entropy-cadence, shard-key-choice-by-access-pattern, partition-count-and-size-targets, batch-join-and-skew-strategy, consumer-parallelism-and-partition-count, stream-partition-key-and-ordering-scope, coordination-free-lattice-store, read-from-any-chain-replica, stampede-protection-choice, cache-effectiveness-and-when-not-to-cache
 ---
 ## When
 Preconditions: You have per-partition request and byte counters and can name the top keys by traffic. [own: skew cannot be treated without seeing it]
@@ -18,6 +18,7 @@ Scale: A key is hot when its rate r exceeds one partition's capacity c at your t
 - Rate limit or shed the heaviest callers before the hot partition saturates. [own: admission control protects shared capacity]
 - If load is range skewed, split the hot range; stores that partition by key range do this by splitting a tablet on size or load, while hashing alone does not help a single hot key. [cite: paper:bigtable]
 - Keep a small registry of which keys are split and add the random suffix only to those, since suffixing every key multiplies reads for no gain; readers consult the registry and fan out only for registered keys. [cite: ddia1:ch06]
+- Cap the size of a cached value and split larger ones into chunks under a manifest key, because one very large value blocks the cache's single-threaded command loop while it is read or deleted and concentrates network load on one node. [own: the cost of a read grows with its bytes and the engine serves commands one at a time] [tools: cache-redis]
 
 ## Avoid
 - Adding nodes to relieve one hot key. [own: the key still maps to one partition]

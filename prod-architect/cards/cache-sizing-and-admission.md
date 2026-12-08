@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how big a cache is, what it admits and evicts, and whether it lives in process or remote
 tools: cache-redis, cache-memcached
-related: cache-aside-and-invalidation, backpressure-and-overload, cold-start-and-image-distribution, load-parameters-and-scaling-path, vector-similarity-index-choice, edge-cache-keys-and-ttl-policy, small-object-packing-and-in-memory-index, warm-blob-tiering-by-temperature, two-tier-process-and-shared-cache, cache-outage-fail-open-and-warmup
+related: cache-aside-and-invalidation, backpressure-and-overload, cold-start-and-image-distribution, load-parameters-and-scaling-path, vector-similarity-index-choice, edge-cache-keys-and-ttl-policy, small-object-packing-and-in-memory-index, warm-blob-tiering-by-temperature, two-tier-process-and-shared-cache, cache-outage-fail-open-and-warmup, cache-replacement-policy-choice, cache-effectiveness-and-when-not-to-cache
 ---
 ## When
 Preconditions: You can measure the access distribution (hit ratio versus cache size from a trace or counters), the working set per key group, and the latency of a miss. [own: sizing needs a measured trace, not a guess]
@@ -24,6 +24,9 @@ cache:
   negative_filter:
     target_false_positive_rate: 0.01
 ```
+- When the mix of recently used and frequently used keys shifts over the day and you cannot tune a policy parameter per workload, use a self-tuning replacement policy that keeps one list of keys seen once and one of keys seen at least twice, plus a history of recently evicted keys of each list: a hit in a history list shows which side was cut too small and moves the boundary toward it. [cite: paper:arc-self-tuning-cache]
+- Under LRU, memory below the size of a repeated loop buys no hits, because each entry is evicted just before its next use; replay a policy ranked by reuse distance (other distinct entries touched between two uses) before adding memory. [cite: paper:lirs-replacement-policy]
+
 ## Avoid
 - Plain LRU alone on scan-heavy or one-hit-wonder traffic, which lets a scan flush the hot set. [cite: paper:tinylfu]
 - A negative filter on data that is deleted often, since a plain filter cannot remove entries. [cite: paper:space-time-trade-offs]

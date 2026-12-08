@@ -165,6 +165,19 @@ case_ secrets-argv        scripts/rabbitmq-live.sh '@append:docker exec x rabbit
 case_ alert-metric-unlisted $RU 's/rabbitmq_alarms_memory_used_watermark/rabbitmq_bogus_metric/g' 'RED alert-metric'
 case_ alert-untested      $RT 's/alertname: RabbitDown,/alertname: Other,/g' 'RED alert-tested: RabbitDown has no FIRING'
 case_ alert-no-quiet      $RT 's/alertname: RabbitDown, exp_alerts: \[\]/alertname: Other, exp_alerts: []/' 'RED alert-tested: RabbitDown has no QUIET'
+# an exp_alerts nobody STATED (omitted, null, ~) is one finding per alert; `[ ]` and a trailing comment are still quiet cases
+keep_() { # keep_ <name> <file> <old> <new>: a LEGITIMATE respelling (literal, every occurrence); the check must stay green
+  local name=$1 file=$2 d c o; k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$file")
+  [[ $c == *"$3"* ]] || { no "$name: anchor not found"; return; }
+  printf '%s\n' "${c//"$3"/"$4"}" > "$d/$file"; o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1)
+  if [ $? -eq 0 ]; then ok "$name GREEN"; else no "$name: a legitimate respelling went red: $(echo "$o" | head -n 2 | tr '\n' '|')"; fi
+}
+RQ='alertname: RabbitDown, exp_alerts: []}'
+case_ alert-undecl-omitted $RT "@sub:$RQ=>$RQ${NL}      - {eval_time: 4m, alertname: RabbitDown}" 'RabbitDown: 1 promtool case(s) with no exp_alerts value'
+case_ alert-undecl-null    $RT "@sub:$RQ=>$RQ${NL}      - {eval_time: 4m, alertname: RabbitDown, exp_alerts: null}" 'RabbitDown: 1 promtool case(s) with no exp_alerts value'
+case_ alert-undecl-tilde   $RT "@sub:$RQ=>$RQ${NL}      - {eval_time: 4m, alertname: RabbitDown, exp_alerts: ~}" 'RabbitDown: 1 promtool case(s) with no exp_alerts value'
+keep_ quiet-space          $RT 'exp_alerts: []}' 'exp_alerts: [ ]}'
+keep_ quiet-comment        $RT 'exp_alerts: []}' 'exp_alerts: []}  # quiet'
 case_ alert-no-runbook    $RB 's/^## RabbitDown$/## Other/' 'RED alert-runbook: RUNBOOK.md has no section for RabbitDown'
 case_ alert-no-annotation $RU 's/RUNBOOK.md#RabbitDown/RUNBOOK.md#Other/' 'RED alert-runbook: RabbitDown lacks'
 case_ alert-by-no-job     $RU 's/by (job, instance) (rabbitmq_alarms_memory_used_watermark)/by (instance) (rabbitmq_alarms_memory_used_watermark)/' 'RED alert-by'
