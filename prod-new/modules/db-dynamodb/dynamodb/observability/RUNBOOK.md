@@ -162,11 +162,11 @@ never delete and recreate a table to clear drift (deletion protection and PITR e
 
 ## DynamoDBClientMetricsAbsent
 
-**Symptom.** No `dynamodb_client_requests_total` series: the service does not export the client-metrics contract.
+**Symptom.** `dynamodb_client_expected` is 1 (a deployment declared that a service uses this table) but no `dynamodb_client_requests_total` series: the service does not export the client-metrics contract. Silent where no client is declared.
 **First look.** The service's metrics endpoint; `contract-metrics.txt` for the names and labels it must export (counters initialised to 0 at start).
 **Likely causes.** the service was deployed without the metrics wrapper; the scrape job lost the service; the service is idle and exports counters only after the first request.
 **Fix.** Export the contract names (zero-initialised) and check the scrape.
-**Do not.** Do not remove this alert because the service is quiet: a service that exports nothing makes the six client alerts unable to fire.
+**Do not.** Do not set `dynamodb_client_expected` to 0 to quiet it while a service uses the table: a service that exports nothing makes the six client alerts unable to fire.
 
 ## DynamoDBCloudThrottledRequests
 

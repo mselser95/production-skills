@@ -774,7 +774,7 @@ RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
 RETRY_CASES=15
 MIG_CASES=29
-PROBE_CASES=25
+PROBE_CASES=28
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES" "dynamodb-probe-test.py:$PROBE_CASES"; do
   cnt && continue
   dispatch "${spec%%:*} list" _listcheck "${spec%%:*} list" "${spec%%:*}" "${spec##*:}"
@@ -884,7 +884,9 @@ ptmut "a lease ending exactly now counts as expired" 'lease >= now' 'lease > now
 ptmut "a released claim is not told apart" 'lease == 0' 'lease == -1'
 ptmut "key-schema drift is never computed" '"key_schema": d.get("KeySchema") != schema["key_schema"],' '"key_schema": False,'
 ptmut "billing-mode drift is never computed" '"billing_mode": d.get("BillingModeSummary", {}).get("BillingMode", "PROVISIONED") != schema["billing_mode"],' '"billing_mode": False,'
-ptmut "index-set drift is never computed" '"indexes": sorted(g["IndexName"] for g in live) != sorted(g["IndexName"] for g in schema["global_secondary_indexes"]),' '"indexes": False,'
+ptmut "index-set drift is never computed" '"indexes": sorted(map(_ix, live), key=str) != sorted(map(_ix, schema["global_secondary_indexes"]), key=str),' '"indexes": False,'
+ptmut "an index is compared by name only" '"indexes": sorted(map(_ix, live), key=str) != sorted(map(_ix, schema["global_secondary_indexes"]), key=str),' '"indexes": sorted(g["IndexName"] for g in live) != sorted(g["IndexName"] for g in schema["global_secondary_indexes"]),'
+ptmut "a malformed ledger row crashes the probe" 'except (DdbError, KeyError, ValueError, TypeError, migrate.MigrationError, *retry.TRANSPORT_ERRORS):   # a malformed ledger row or reply is a failed read too' 'except (DdbError, *retry.TRANSPORT_ERRORS):'
 ptmut "deletion-protection drift is never computed" '"deletion_protection": bool(d.get("DeletionProtectionEnabled", False)) != schema["deletion_protection"]}' '"deletion_protection": False}'
 ptmut "TTL drift is never computed" 'drift["ttl"] = _enabled_ttl(ttl) != want["enabled"] or (want["enabled"] and ttl.get("AttributeName") != want["attribute"])' 'drift["ttl"] = False'
 ptmut "any error on the backup read counts as not reported" 'if e.code != "UnknownOperationException":' 'if True:'

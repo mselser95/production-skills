@@ -6,7 +6,7 @@ a point-in-time recovery setting): the module selftest runs them and mutates pro
 (DDB_ENDPOINT) and produce each state-based alert's condition FOR REAL, then compare the exported value with it: a table that does not exist, an index mid-creation and
 mid-deletion (DynamoDB Local shows CREATING for about a second after UpdateTable, longer with more data; the probe reads right after the call), a deleted index (set drift),
 deletion protection and TTL changed behind the declaration, a migration step left STARTED with an expired lease, a step released by a failed action, a pending step, an edited
-history, an orphan ledger row, and an endpoint that does not answer. A live test that reads the state AFTER it ended fails, it is never retried and never made lenient.
+history, an orphan ledger row, and an endpoint that does not answer. A live test that never SEES the transient state (the emulator finished the build before DescribeTable showed it) is reported SKIP, counted in the footer, never a pass and never retried; the value is asserted only when DescribeTable shows the state before AND after the probe read.
 What this does NOT prove: that the SERVICE reports the same fields in the same way (README, "Probe series"), and any client-metrics series (contract only).
 """
 import json
@@ -125,7 +125,7 @@ class Fake:
 def good_table(**over):
     d = {"TableName": SCHEMA["table_name"], "TableStatus": "ACTIVE", "KeySchema": SCHEMA["key_schema"], "ItemCount": 7, "TableSizeBytes": 700,
          "BillingModeSummary": {"BillingMode": SCHEMA["billing_mode"]}, "DeletionProtectionEnabled": SCHEMA["deletion_protection"],
-         "GlobalSecondaryIndexes": [{"IndexName": g["IndexName"], "IndexStatus": "ACTIVE"} for g in SCHEMA["global_secondary_indexes"]]}
+         "GlobalSecondaryIndexes": [dict(g, IndexStatus="ACTIVE") for g in SCHEMA["global_secondary_indexes"]]}
     d.update(over)
     return d
 
@@ -189,6 +189,9 @@ def test_an_index_that_is_not_active_is_reported_per_index():
 def test_each_declared_setting_that_differs_is_flagged_alone():
     cases = (("deletion_protection", good_table(DeletionProtectionEnabled=False), {}), ("billing_mode", good_table(BillingModeSummary={"BillingMode": "PROVISIONED"}), {}),
              ("key_schema", good_table(KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}]), {}), ("indexes", good_table(GlobalSecondaryIndexes=[]), {}),
+             ("indexes", good_table(GlobalSecondaryIndexes=[dict(good_table()["GlobalSecondaryIndexes"][0], KeySchema=[{"AttributeName": "GSI1PK", "KeyType": "HASH"}])]), {}),
+             ("indexes", good_table(GlobalSecondaryIndexes=[dict(good_table()["GlobalSecondaryIndexes"][0], Projection={"ProjectionType": "ALL"})]), {}),
+             ("indexes", good_table(GlobalSecondaryIndexes=[dict(good_table()["GlobalSecondaryIndexes"][0], Projection={"ProjectionType": "INCLUDE", "NonKeyAttributes": ["other"]})]), {}),
              ("indexes", good_table(GlobalSecondaryIndexes=good_table()["GlobalSecondaryIndexes"] + [{"IndexName": "extra", "IndexStatus": "ACTIVE"}]), {}),
              ("ttl", good_table(), {"ttl": {"TimeToLiveStatus": "DISABLED"}}), ("ttl", good_table(), {"ttl": {"TimeToLiveStatus": "ENABLED", "AttributeName": "other"}}))
     for setting, tbl, kw in cases:
@@ -254,6 +257,16 @@ def test_a_failed_read_is_probe_up_0_and_nothing_else():
     def down(op, payload):
         raise ConnectionRefusedError("refused")
     assert scrape(down, SCHEMA, steps3(), NOW) == m
+
+
+@test(False)
+def test_a_malformed_ledger_row_is_probe_up_0_not_a_crash():
+    st = [step(1)]
+    for rows in ({"0001": {"state": {"S": "STARTED"}, "step_id": {"S": "0001"}}},                                   # no lease_until
+                 {"0001": {"state": {"S": "APPLIED"}, "step_id": {"S": "0001"}}},                                   # no checksum: the change detection raises
+                 {"0001": {"state": {"S": "STARTED"}, "lease_until": {"N": "soon"}, "step_id": {"S": "0001"}}}):    # not a number
+        m = scrape(Fake(good_table(), ledger=rows), SCHEMA, st, NOW)
+        assert val(m, "dynamodb_probe_up") == 0 and "dynamodb_migration_steps" not in names(m), rows
 
 
 @test(False)
@@ -331,19 +344,48 @@ def idx(m):
     return val(m, "dynamodb_index_active", index="gsi1_order_id")
 
 
+class Skip(Exception):
+    """The state this test needs was never observed: reported as SKIP and counted, never a silent pass and never a failure of the probe."""
+
+
+def raw_index(t):
+    d = call("DescribeTable", {"TableName": t})["Table"]
+    return [g.get("IndexStatus") for g in d.get("GlobalSecondaryIndexes", []) if g["IndexName"] == "gsi1_order_id"]
+
+
+def observe(t, sch, want, after):
+    """Right after `after` ran, wait (50 ms polls, 5 s at most) until DescribeTable itself shows the index in state `want`; then bracket ONE probe read between two raw reads.
+    The probe's value is asserted only when both raw reads show `want` (the state held across the probe). If the build finished before it was ever seen, Skip."""
+    for _ in range(100):
+        st = raw_index(t)
+        if st == [want]:
+            m = scrape(live_read, sch, [], int(time.time()))
+            if raw_index(t) == [want]:
+                return m
+            raise Skip("window not observed: the %s state ended during the probe read" % want)
+        if (want == "CREATING" and st == ["ACTIVE"]) or (want == "DELETING" and not st):
+            break   # the build or the delete finished before DescribeTable ever showed the transient state
+        time.sleep(0.05)
+    raise Skip("window not observed: DescribeTable never showed the index %s" % want)
+
+
+def wait_active(t, sch):
+    for _ in range(150):
+        if idx(scrape(live_read, sch, [], int(time.time()))) == 1:
+            return
+        time.sleep(0.2)
+    raise AssertionError("the index never became ACTIVE")
+
+
 @test(True)
 def test_live_an_index_in_creation_is_not_active_and_becomes_active():
     t = table_with_items()
     sch = sch_for(t)
     add_index(t)
-    m = scrape(live_read, sch, [], int(time.time()))   # right after the call: the emulator shows CREATING for about a second on this much data
-    assert idx(m) == 0, "the index was not CREATING when the probe read it (DynamoDB Local finished the build before the read): %s" % call("DescribeTable", {"TableName": t})["Table"].get("GlobalSecondaryIndexes")
+    m = observe(t, sch, "CREATING", None)   # the emulator shows CREATING for about a second on this much data
+    assert idx(m) == 0, "DescribeTable showed CREATING before and after the probe read, the probe said %s" % idx(m)
     assert drift(m, "indexes") == 0 and val(m, "dynamodb_table_active") == 1   # the emulator keeps TableStatus ACTIVE while an index builds: only the index series shows it
-    for _ in range(150):
-        time.sleep(0.2)
-        if idx(scrape(live_read, sch, [], int(time.time()))) == 1:
-            return
-    raise AssertionError("the index never became ACTIVE")
+    wait_active(t, sch)
 
 
 @test(True)
@@ -351,15 +393,10 @@ def test_live_a_deleted_index_is_deleting_then_set_drift():
     t = table_with_items(20)
     sch = sch_for(t)
     add_index(t)
-    for _ in range(150):
-        time.sleep(0.2)
-        if idx(scrape(live_read, sch, [], int(time.time()))) == 1:
-            break
-    else:
-        raise AssertionError("the index never became ACTIVE")
+    wait_active(t, sch)
     call("UpdateTable", {"TableName": t, "GlobalSecondaryIndexUpdates": [{"Delete": {"IndexName": "gsi1_order_id"}}]})
-    m = scrape(live_read, sch, [], int(time.time()))
-    assert idx(m) == 0 and drift(m, "indexes") == 0, "the index was not DELETING when the probe read it: %s" % call("DescribeTable", {"TableName": t})["Table"].get("GlobalSecondaryIndexes")
+    m = observe(t, sch, "DELETING", None)
+    assert idx(m) == 0 and drift(m, "indexes") == 0, "DescribeTable showed DELETING before and after the probe read, the probe said %s" % idx(m)
     for _ in range(150):
         time.sleep(0.2)
         m = scrape(live_read, sch, [], int(time.time()))
@@ -368,6 +405,33 @@ def test_live_a_deleted_index_is_deleting_then_set_drift():
     else:
         raise AssertionError("the index never disappeared")
     assert drift(m, "indexes") == 1 and val(m, "dynamodb_index_active") is None
+
+
+@test(True)
+def test_live_an_index_with_another_key_schema_or_projection_is_set_drift():
+    t = table_with_items(5)
+    other = dict(SCHEMA["global_secondary_indexes"][0], Projection={"ProjectionType": "ALL"})   # same name, another projection
+    call("UpdateTable", {"TableName": t, "AttributeDefinitions": SCHEMA["attribute_definitions"], "GlobalSecondaryIndexUpdates": [{"Create": other}]})
+    sch = sch_for(t)
+    wait_active(t, sch)
+    assert drift(scrape(live_read, sch, [], int(time.time())), "indexes") == 1
+    t2 = table_with_items(5)
+    other2 = dict(SCHEMA["global_secondary_indexes"][0], KeySchema=[{"AttributeName": "GSI1PK", "KeyType": "HASH"}])   # same name, another key schema
+    call("UpdateTable", {"TableName": t2, "AttributeDefinitions": SCHEMA["attribute_definitions"], "GlobalSecondaryIndexUpdates": [{"Create": other2}]})
+    sch2 = sch_for(t2)
+    wait_active(t2, sch2)
+    assert drift(scrape(live_read, sch2, [], int(time.time())), "indexes") == 1
+    t3, sch3 = applied_table()
+    assert drift(scrape(live_read, sch3, [], int(time.time())), "indexes") == 0   # the declared index, applied by the converge, is not drift
+
+
+@test(True)
+def test_live_a_malformed_ledger_row_is_probe_up_0():
+    t = new_table()
+    ledger = migrate.ensure_ledger(t, migrate.Env())
+    call("PutItem", {"TableName": ledger, "Item": {"step_id": {"S": "0001"}, "state": {"S": "STARTED"}}})   # a STARTED row without lease_until
+    m = scrape(live_read, sch_for(t), [step(1)], int(time.time()))
+    assert val(m, "dynamodb_probe_up") == 0 and "dynamodb_migration_steps" not in names(m)
 
 
 @test(True)
@@ -476,15 +540,18 @@ def main(argv):
     if not run:
         print("no test named %s" % only, file=sys.stderr)
         return 2
-    bad = 0
+    bad, skipped = 0, 0
     for fn in run:
         try:
             fn()
             print("PASS %s" % fn.__name__)
+        except Skip as e:
+            skipped += 1
+            print("SKIP %s: %s" % (fn.__name__, e))
         except (Exception, SystemExit) as e:  # a failing test is reported with its reason, never retried
             bad += 1
             print("FAIL %s: %s: %s" % (fn.__name__, type(e).__name__, e))
-    print("probe: %d ok, %d failed" % (len(run) - bad, bad))
+    print("probe: %d ok, %d failed, %d skipped" % (len(run) - bad - skipped, bad, skipped))
     return 1 if bad else 0
 
 

@@ -520,6 +520,8 @@ tests:
         exp_alerts: []
   - interval: 1m
     input_series:
+      - series: 'dynamodb_client_expected{job="svc"}'
+        values: '1x60'
       - series: 'dynamodb_other{job="svc"}'
         values: '1x60'
     alert_rule_test:
@@ -529,13 +531,31 @@ tests:
           - exp_labels:
               severity: warning
             exp_annotations:
-              summary: "The service exports no DynamoDB client metrics"
-              description: "absent() of dynamodb_client_requests_total has been true for 15m: the service does not export the client-metrics contract (required-metrics contract, contract-metrics.txt)."
+              summary: "A DynamoDB client is expected but exports no client metrics"
+              description: "dynamodb_client_expected is 1 (a deployment declared that a service uses this table) and dynamodb_client_requests_total has been absent for 15m: the service does not export the client-metrics contract (contract-metrics.txt). Silent where no client is declared."
               runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientmetricsabsent"
   - interval: 1m
     input_series:
+      - series: 'dynamodb_client_expected{job="svc"}'
+        values: '1x60'
       - series: 'dynamodb_client_requests_total{job="svc",table="app_orders",operation="Query"}'
         values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBClientMetricsAbsent
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'dynamodb_other{job="svc"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBClientMetricsAbsent
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'dynamodb_client_expected{job="svc"}'
+        values: '0x60'
     alert_rule_test:
       - eval_time: 30m
         alertname: DynamoDBClientMetricsAbsent

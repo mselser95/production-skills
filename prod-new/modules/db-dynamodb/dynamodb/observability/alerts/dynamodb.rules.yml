@@ -188,11 +188,11 @@ groups:
           runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientlatencyhigh"
 
       - alert: DynamoDBClientMetricsAbsent
-        expr: absent(dynamodb_client_requests_total)
+        expr: max(dynamodb_client_expected) == 1 unless on() dynamodb_client_requests_total
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "The service exports no DynamoDB client metrics"
-          description: "absent() of dynamodb_client_requests_total has been true for 15m: the service does not export the client-metrics contract (required-metrics contract, contract-metrics.txt)."
+          summary: "A DynamoDB client is expected but exports no client metrics"
+          description: "dynamodb_client_expected is 1 (a deployment declared that a service uses this table) and dynamodb_client_requests_total has been absent for 15m: the service does not export the client-metrics contract (contract-metrics.txt). Silent where no client is declared."
           runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientmetricsabsent"

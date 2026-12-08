@@ -1,6 +1,6 @@
-# NOT RUN HERE: names from documentation knowledge. Alert rules over the series the standard CloudWatch exporter (cloudwatch_exporter / YACE) is documented to expose for
+# NOT RUN HERE: names from documentation knowledge. Alert rules over the series the prometheus/cloudwatch_exporter is documented to expose for
 # AWS/DynamoDB. No exporter, no service and no AWS call ran in this repository: the metric names, the label names (snake_case of the CloudWatch dimension: table_name, operation,
-# global_secondary_index_name, receiving_region) and the 60 s period assumed by the capacity rules come from reading the documentation, and a different exporter or
+# global_secondary_index_name, receiving_region) and the 60 s period assumed by the capacity rules come from reading the documentation, and a different exporter (YACE names its labels dimension_TableName, dimension_Operation, dimension_GlobalSecondaryIndexName and needs different labels here) or
 # configuration renames them. They are checked only by promtool syntax and unit tests over SYNTHETIC series, never against a real scrape. Nothing in the live lane uses this file.
 # Every description says UNVERIFIED. Single-line expr.
 groups:
@@ -27,23 +27,23 @@ groups:
           runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudsystemerrors"
 
       - alert: DynamoDBCloudReadCapacityHigh
-        expr: sum by (table_name) (aws_dynamodb_consumed_read_capacity_units_sum) / 60 / max by (table_name) (aws_dynamodb_provisioned_read_capacity_units_average) > 0.8
+        expr: sum by (table_name) (aws_dynamodb_consumed_read_capacity_units_sum{global_secondary_index_name=""}) / 60 / max by (table_name) (aws_dynamodb_provisioned_read_capacity_units_average{global_secondary_index_name=""}) > 0.8
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "UNVERIFIED: read capacity use is above 80 percent of provisioned"
-          description: "UNVERIFIED, names from documentation knowledge, not run here: consumed read capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the 60 s period is an assumption about the exporter's configuration."
+          description: "UNVERIFIED, names from documentation knowledge, not run here: consumed read capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the table's own series only (the index series are excluded, indexes have no capacity rule here); the 60 s period is an assumption about the exporter's configuration."
           runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudreadcapacityhigh"
 
       - alert: DynamoDBCloudWriteCapacityHigh
-        expr: sum by (table_name) (aws_dynamodb_consumed_write_capacity_units_sum) / 60 / max by (table_name) (aws_dynamodb_provisioned_write_capacity_units_average) > 0.8
+        expr: sum by (table_name) (aws_dynamodb_consumed_write_capacity_units_sum{global_secondary_index_name=""}) / 60 / max by (table_name) (aws_dynamodb_provisioned_write_capacity_units_average{global_secondary_index_name=""}) > 0.8
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "UNVERIFIED: write capacity use is above 80 percent of provisioned"
-          description: "UNVERIFIED, names from documentation knowledge, not run here: consumed write capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the 60 s period is an assumption about the exporter's configuration."
+          description: "UNVERIFIED, names from documentation knowledge, not run here: consumed write capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the table's own series only (the index series are excluded, indexes have no capacity rule here); the 60 s period is an assumption about the exporter's configuration."
           runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudwritecapacityhigh"
 
       - alert: DynamoDBCloudIndexWriteThrottle

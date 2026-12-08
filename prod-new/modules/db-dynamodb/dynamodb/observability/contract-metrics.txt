@@ -8,3 +8,4 @@ dynamodb_client_retries_total                       # sends beyond the first of 
 dynamodb_client_retry_budget_exhausted_total        # calls that raised retry.BudgetExhausted (an uncertain write when ambiguous); alert DynamoDBClientRetryBudgetExhausted
 dynamodb_client_conditional_check_failures_total    # ConditionalCheckFailedException answers; alert DynamoDBClientConditionalFailuresHigh
 dynamodb_client_request_duration_seconds_bucket     # histogram of one call, retries and sleeps included; alert DynamoDBClientLatencyHigh
+dynamodb_client_expected                            # 1 when a service that uses this table is deployed: exported by the service, or a constant 1 the operator publishes; gates alert DynamoDBClientMetricsAbsent (silent where no client is declared)

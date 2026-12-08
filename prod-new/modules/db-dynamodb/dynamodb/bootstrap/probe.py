@@ -33,7 +33,7 @@ FAMILIES = (
     ("dynamodb_table_size_bytes", "gauge", "TableSizeBytes of DescribeTable (the service refreshes it about every six hours)"),
     ("dynamodb_index_active", "gauge", "1 when the index is ACTIVE, 0 when CREATING, UPDATING or DELETING; one series per live index"),
     ("dynamodb_setting_reported", "gauge", "1 when the endpoint reports the setting, 0 when it does not (point-in-time recovery on the emulator)"),
-    ("dynamodb_setting_drift", "gauge", "1 when the live setting differs from the declared one; only for settings the endpoint reports"),
+    ("dynamodb_setting_drift", "gauge", "1 when the live setting differs from the declared one (an index differs by name, key schema or projection); only for settings the endpoint reports"),
     ("dynamodb_migration_ledger_present", "gauge", "1 when the ledger table exists"),
     ("dynamodb_migration_steps", "gauge", "declared steps by ledger state: applied, pending (no row), started_live (lease running), started_expired (lease over, never released), released (failed, lease set to 0)"),
     ("dynamodb_migration_checksum_mismatch", "gauge", "applied steps whose recorded fingerprint differs from the step file and the files it applies (an edited history)"),
@@ -41,6 +41,12 @@ FAMILIES = (
 )
 SETTINGS = ("key_schema", "billing_mode", "indexes", "ttl", "deletion_protection", "point_in_time_recovery")
 STEP_STATES = ("applied", "pending", "started_live", "started_expired", "released")
+
+
+def _ix(g):
+    """What makes an index the declared one: its name, key schema and projection (type and included attributes)."""
+    pr = g.get("Projection", {})
+    return (g["IndexName"], json.dumps(g.get("KeySchema"), sort_keys=True), pr.get("ProjectionType"), sorted(pr.get("NonKeyAttributes", [])))
 
 
 def _enabled_ttl(d):
@@ -71,7 +77,7 @@ def collect(read, schema, steps, now):
         reported = {"key_schema": True, "billing_mode": True, "indexes": True, "deletion_protection": True}
         drift = {"key_schema": d.get("KeySchema") != schema["key_schema"],
                  "billing_mode": d.get("BillingModeSummary", {}).get("BillingMode", "PROVISIONED") != schema["billing_mode"],
-                 "indexes": sorted(g["IndexName"] for g in live) != sorted(g["IndexName"] for g in schema["global_secondary_indexes"]),
+                 "indexes": sorted(map(_ix, live), key=str) != sorted(map(_ix, schema["global_secondary_indexes"]), key=str),
                  "deletion_protection": bool(d.get("DeletionProtectionEnabled", False)) != schema["deletion_protection"]}
         ttl = read("DescribeTimeToLive", {"TableName": table}).get("TimeToLiveDescription", {})
         reported["ttl"] = True
@@ -145,7 +151,7 @@ def probe(read, schema, steps, now):
     """The text of one scrape: collect(), or `dynamodb_probe_up 0` when the read failed (a failed read is a series, never a crash and never a stale file)."""
     try:
         return render(collect(read, schema, steps, now))
-    except (DdbError, *retry.TRANSPORT_ERRORS):
+    except (DdbError, KeyError, ValueError, TypeError, migrate.MigrationError, *retry.TRANSPORT_ERRORS):   # a malformed ledger row or reply is a failed read too
         return render([("dynamodb_probe_up", {}, 0), ("dynamodb_probe_scrape_timestamp_seconds", {}, now)])
 
 
