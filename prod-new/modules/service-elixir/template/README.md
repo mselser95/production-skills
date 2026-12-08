@@ -72,7 +72,6 @@ Required metrics (the series the rules select; each is in `observability/emitted
 |-------|--------|----------|
 | SvcMetricsAbsent | `svc_build_info` | page |
 | SvcNotReady | `svc_ready` | warning |
-| SvcCommandsFailedRatioHigh | `svc_commands_total` | page |
 | SvcJournalAppendFailing | `svc_commands_total` | page |
 | SvcCommandsRejectedRatioHigh | `svc_commands_total` | warning |
 | SvcCommandsInvalidRatioHigh | `svc_commands_total` | warning |

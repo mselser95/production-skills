@@ -74,47 +74,6 @@ tests:
   - eval_time: 25m
     alertname: SvcCommandsInvalidRatioHigh
     exp_alerts: []
-# 0.1 failed/s vs 0.5 applied/s: ratio 0.167 > 0.05, total 0.6/s > 0.1; true from t=1m, pending 5m, firing by 7m.
-- name: failed-ratio-fires
-  interval: 1m
-  input_series:
-  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
-    values: 0+6x30
-  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
-    values: 0+30x30
-  alert_rule_test:
-  - eval_time: 15m
-    alertname: SvcCommandsFailedRatioHigh
-    exp_alerts:
-    - exp_labels:
-        severity: page
-        job: svc
-      exp_annotations:
-        summary: "More than 5% of the ledger commands of job svc fail to reach the journal"
-        description: "outcome=failed means the journal append threw: nothing was applied and the state is unchanged, so the caller got a server error. This is a fault of the journal, not a client mistake. Only fires above 0.1 commands/s; SvcJournalAppendFailing catches a failing journal at low traffic."
-        runbook: "RUNBOOK.md#svccommandsfailedratiohigh"
-# no failed command: the counter stays at 0 (every template registers the failed series at 0).
-- name: failed-ratio-quiet
-  interval: 1m
-  input_series:
-  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
-    values: 0x30
-  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
-    values: 0+30x30
-  alert_rule_test:
-  - eval_time: 15m
-    alertname: SvcCommandsFailedRatioHigh
-    exp_alerts: []
-# Ratio 1.0 but 1/60 s = 0.0167/s < 0.1: the traffic guard holds the ratio alert quiet (SvcJournalAppendFailing covers this case).
-- name: failed-ratio-low-traffic-quiet
-  interval: 1m
-  input_series:
-  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
-    values: 0+1x30
-  alert_rule_test:
-  - eval_time: 15m
-    alertname: SvcCommandsFailedRatioHigh
-    exp_alerts: []
 # Three failures in the window: increase over 10m > 0 from t=1m, firing after 2m.
 - name: journal-append-failing-fires
   interval: 1m
@@ -130,7 +89,7 @@ tests:
         job: svc
       exp_annotations:
         summary: "The journal append failed for job svc in the last 10 minutes"
-        description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the ratio alert needs traffic, this one does not."
+        description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
         runbook: "RUNBOOK.md#svcjournalappendfailing"
 # The counter never moves: increase is 0.
 - name: journal-append-failing-quiet
@@ -142,6 +101,44 @@ tests:
   - eval_time: 15m
     alertname: SvcJournalAppendFailing
     exp_alerts: []
+# One failure in a quiet service (30 applied/min around it): the page fires at once, no ratio and no traffic floor is needed. Failure lands at t=5m, pending 2m, so it fires at 8m (and stops being an increase once the 10m window no longer contains the step).
+- name: journal-append-failing-one-failure-in-a-quiet-service-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
+    values: 0x4 1x25
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+30x30
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: SvcJournalAppendFailing
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        job: svc
+      exp_annotations:
+        summary: "The journal append failed for job svc in the last 10 minutes"
+        description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
+        runbook: "RUNBOOK.md#svcjournalappendfailing"
+# 10% of the commands fail (3 failed/min against 27 applied/min): the SAME one alert fires, and it is the only alert of this file that selects the failed series, so the extent never pages a second time.
+- name: journal-append-failing-ten-percent-failures-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
+    values: 0+3x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+27x30
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SvcJournalAppendFailing
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        job: svc
+      exp_annotations:
+        summary: "The journal append failed for job svc in the last 10 minutes"
+        description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
+        runbook: "RUNBOOK.md#svcjournalappendfailing"
 # Not ready from the start: true from t=0, firing at 5m.
 - name: not-ready-fires
   interval: 1m

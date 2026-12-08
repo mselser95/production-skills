@@ -26,25 +26,18 @@ Meaning: for one job, over 10 minutes more than half of the ledger commands ende
 
 Likely causes: a client bug (wrong unit, a float where an integer is required), a bad deploy of a caller. Fix: fix or roll back the caller. Do not: loosen the validation to make the alert go quiet.
 
-## SvcCommandsFailedRatioHigh
+## SvcJournalAppendFailing
 
-Meaning: more than 5% of the ledger commands of a job ended `outcome="failed"` over 10 minutes, at more than 0.1 commands/s, for 5 minutes. `failed` means the journal append threw:
+Meaning: at least one command ended `outcome="failed"` in the last 10 minutes, for 2 minutes. There is no traffic floor: one failure in a quiet service pages. `failed` means the journal append threw:
 nothing was applied, the state is unchanged, and the caller got a server error (HTTP 500).
 
-1. `sum by (command) (rate(svc_commands_total{outcome="failed"}[10m]))`, and the process stderr for the exception the failing append threw, and the HTTP 500 answers in your edge logs.
+1. `sum by (command) (increase(svc_commands_total{outcome="failed"}[10m]))` against `sum by (command) (increase(svc_commands_total[10m]))` for the extent, and the process stderr for the exception the failing append threw, and the HTTP 500 answers in your edge logs.
 2. Look at the journal: the durable `EventStore` your service plugs in (disk full, connection lost, a lock). The template's in-memory journal cannot fail by itself.
 3. A caller's retry with the same id is safe: a failed command was not applied and its id was not recorded.
 
 Likely causes: the journal store is full, unreachable or read-only. Fix: restore the store; failed commands can be retried with the SAME id. Do not: restart in a loop or delete journal entries to free space.
 
-## SvcJournalAppendFailing
-
-Meaning: at least one command ended `outcome="failed"` in the last 10 minutes, for 2 minutes. This is the low-traffic twin of SvcCommandsFailedRatioHigh (the ratio alert needs 0.1 commands/s).
-
-1. `increase(svc_commands_total{outcome="failed"}[10m])` by `command`; the process stderr for the exception the failing append threw, and the HTTP 500 answers in your edge logs.
-2. Same checks as SvcCommandsFailedRatioHigh: the journal store first.
-
-Likely causes and fix: as SvcCommandsFailedRatioHigh. Do not: treat one failure as noise when the store is degraded; the next command can fail too.
+There is no separate ratio alert: in this template `outcome="failed"` has no other source than the journal append (the one call that counts it), so a ratio of it would page a second time for the same condition. Read the extent from the query in step 1.
 
 ## Corrupt journal at boot
 

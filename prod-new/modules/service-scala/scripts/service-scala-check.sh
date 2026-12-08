@@ -1335,7 +1335,7 @@ def _alert_rules():
     for ln in (rd("observability/emitted-metrics.yaml") or "").splitlines():
         m = re.fullmatch(r"- name: (\S+)", ln.strip())
         if m: declared.add(m.group(1))
-    used, alerts_all, exprs, sevs = set(), [], {}, {}
+    used, alerts_all, exprs, sevs, sels = set(), [], {}, {}, {}
     if not rules:
         bad.append("observability/alerts/ has no <name>.rules.yml: this module ships alert rules")
     else:
@@ -1397,9 +1397,15 @@ def _alert_rules():
             for nm, b in body.items():
                 ex = re.search(r"(?ms)^\s*expr:\s*(.*?)^\s*for:", b)
                 exprs[nm] = set(re.findall(r"\bsvc_[a-z0-9_]+", ex.group(1) if ex else ""))
+                sels[nm] = set(re.findall(r"\bsvc_[a-z0-9_]+\{[^}]*\}", ex.group(1) if ex else ""))
                 for s in exprs[nm]:
                     used.add(s)
                     if s not in declared: bad.append("alert %s selects %s, which emitted-metrics.yaml does not declare" % (nm, s))
+    pages = sorted(n for n in sels if sevs.get(n) == "page")
+    for i, n1 in enumerate(pages):
+        for n2 in pages[i + 1:]:
+            for sl in sorted(sels[n1] & sels[n2]):
+                bad.append("alerts %s and %s are both page and select the same series %s: one condition would page twice (make one a warning, or give it a distinguishing condition)" % (n1, n2, sl))
     rm = rd("README.md") or ""
     mm = re.search(r"(?ms)^Required metrics[^\n]*\n\n((?:- `[^`]+`\n)+)", rm)
     req = set(re.findall(r"- `([^`]+)`", mm.group(1))) if mm else None

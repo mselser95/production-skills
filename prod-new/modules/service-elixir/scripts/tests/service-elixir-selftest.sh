@@ -528,6 +528,17 @@ mut alert-rules "README alert row dropped" "README alert table has no row for Sv
 mut alert-rules "README alert row for a ghost alert" "README alert table names SvcGhost, which no rule defines" README.md '| SvcMetricsAbsent |' '| SvcGhost |'
 mut alert-rules "README row series differ" "the series of SvcMetricsAbsent differ" README.md '| SvcMetricsAbsent | `svc_build_info` |' '| SvcMetricsAbsent | `svc_commands_total` |'
 mut alert-rules "README row severity differs" "the severity of SvcMetricsAbsent is warning" README.md '| SvcMetricsAbsent | `svc_build_info` | page |' '| SvcMetricsAbsent | `svc_build_info` | warning |'
+m_ar_double_page() { python3 -I -B -c '
+import sys
+f = sys.argv[1]
+s = open(f, encoding="utf-8").read()
+i = s.index("- alert: SvcJournalAppendFailing"); j = s.index("- alert:", i + 5) if "- alert:" in s[i + 5:] else len(s)
+k = s.index("- alert: SvcCommandsInvalidRatioHigh"); k2 = s.index("- alert:", k + 5) if "- alert:" in s[k + 5:] else len(s)
+blk = s[k:k2]
+nb = blk.replace("outcome=\"invalid\"", "outcome=\"failed\"").replace("severity: warning", "severity: page")
+if nb == blk or "failed" not in nb: sys.exit(1)
+open(f, "w", encoding="utf-8").write(s[:k] + nb + s[k2:])' "$U/$AR"; }
+mutfn alert-rules "two page alerts select the failed series" "both page and select the same series" m_ar_double_page
 # endpoints
 mut endpoints "no readiness route" "no dispatch clause for /readyz" lib/service/shell/router.ex 'defp dispatch("GET", ["readyz"], conn, ctx) do' 'defp dispatch("GET", ["readyzz"], conn, ctx) do'
 mut endpoints "no liveness route" "no dispatch clause for /healthz" lib/service/shell/router.ex 'defp dispatch("GET", ["healthz"], conn, _ctx)' 'defp dispatch("GET", ["healthzz"], conn, _ctx)'

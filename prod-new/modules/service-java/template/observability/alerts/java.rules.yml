@@ -29,26 +29,13 @@ groups:
           summary: "More than half of the ledger commands of job {{ $labels.job }} carry an invalid amount"
           description: "outcome=invalid is an unparseable, zero or over-the-bound amount sent by the caller: a client bug, not load. Only fires above 0.1 commands/s, so an idle service never alerts."
           runbook: "RUNBOOK.md#svccommandsinvalidratiohigh"
-      - alert: SvcCommandsFailedRatioHigh
-        expr: |
-          (
-            sum by (job) (rate(svc_commands_total{outcome="failed"}[10m]))
-            / sum by (job) (rate(svc_commands_total[10m]))
-          ) > 0.05
-          and sum by (job) (rate(svc_commands_total[10m])) > 0.1
-        for: 5m
-        labels: {severity: page}
-        annotations:
-          summary: "More than 5% of the ledger commands of job {{ $labels.job }} fail to reach the journal"
-          description: "outcome=failed means the journal append threw: nothing was applied and the state is unchanged, so the caller got a server error. This is a fault of the journal, not a client mistake. Only fires above 0.1 commands/s; SvcJournalAppendFailing catches a failing journal at low traffic."
-          runbook: "RUNBOOK.md#svccommandsfailedratiohigh"
       - alert: SvcJournalAppendFailing
         expr: sum by (job) (increase(svc_commands_total{outcome="failed"}[10m])) > 0
         for: 2m
         labels: {severity: page}
         annotations:
           summary: "The journal append failed for job {{ $labels.job }} in the last 10 minutes"
-          description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the ratio alert needs traffic, this one does not."
+          description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
           runbook: "RUNBOOK.md#svcjournalappendfailing"
       # Fleet-wide as written: every language template exports svc_build_info, so on a shared Prometheus this fires only when
       # EVERY service is gone. Scope it in your deployment, e.g. absent(svc_build_info{job="<your job>"}); per-instance liveness is `up`.
