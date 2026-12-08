@@ -1274,7 +1274,7 @@ jw_mut() { # <name> <sed-expression...>; JW_T=<gate script> (default in-jdk.sh),
     rm -rf "$W" ) &
   [ $((id % 4)) -ne 0 ] || wait
 }
-jw_mut_done() { local f _i; wait; for ((_i = 1; _i <= JWN; _i++)); do [ -f "$JWRES/jmr$_i" ] || bad "harness: wrapper mutant #$_i was launched and never reported a verdict"; done; for f in "$JWRES"/jmr[0-9]*; do if [ "$(cat "$f")" = ok ]; then ok; else bad "$(cat "$f")"; fi; done; }
+jw_mut_done() { local f _i; wait; for ((_i = 1; _i <= JWN; _i++)); do [ -f "$JWRES/jmr$_i" ] || bad "harness: wrapper mutant #$_i was launched and never reported a verdict"; done; for f in "$JWRES"/jmr[0-9]*; do if [ "$(cat "$f")" = ok ]; then ok; else bad "$(cat "$f")"; fi; done; _jwn1=$JWN; }
 jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
 jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
 jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
@@ -1378,5 +1378,7 @@ sz=$(du -sk "$W" | cut -f1); [ "$sz" -lt 51200 ] && ok || bad "selftest temp roo
 if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
 # a case added after the second collection would be launched and never counted: the highest id launched must be the one collected
 if [ "$n" -ne "$_n1" ]; then failed=$((failed + 1)); echo "FAIL harness: cases launched after the last collection ($((n - _n1)) of $n) are never counted: move the second collection below them"; fi
+# a wrapper mutant launched after jw_mut_done is never collected: the highest id launched must be the one collected
+if [ "${JWN:-0}" -ne "${_jwn1:-0}" ]; then failed=$((failed + 1)); echo "FAIL harness: wrapper mutants launched after the last collection ($((JWN - _jwn1)) of $JWN) are never counted: move jw_mut_done below them"; fi
 echo "service-java-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]
