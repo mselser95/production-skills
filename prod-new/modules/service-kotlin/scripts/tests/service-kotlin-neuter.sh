@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016
 # service-kotlin-neuter.sh: proves every rule of service-kotlin-check.sh is KILLED when neutered. For each rule,
 # a copy of the check is made in which that rule can never report a failure; the selftest, restricted to
-# that rule's cases (SELFTEST_ONLY), must then FAIL. A rule whose cases all stay green with the rule
+# that rule's cases (SELFTEST_ONLY="^RULE ", a regex on the case's rule-and-label text), must then FAIL. A rule whose cases all stay green with the rule
 # neutered guards nothing. Prints `neuter: N rules, K killed, M survived`; exit 0 only when M == 0.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,6 +11,8 @@ CHECK="$MOD/scripts/service-kotlin-check.sh"
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-kotlin-neuter.XXXXXX")"; trap 'rm -rf "$W"' EXIT
 mapfile_rules() { awk '/^RULES = \[/{on=1} on{print} on&&/\]$/{exit}' "$CHECK" | grep -o '"[a-z-]*"' | tr -d '"'; }
 rules="$(mapfile_rules | sort -u)"
+# NEUTER_PHASE=rules|mutants runs one half (each half fits a 110 s run on a loaded machine); unset runs both and is the verdict
+phase="${NEUTER_PHASE:-all}"; [ "$phase" != mutants ] || rules=""
 total=0; killed=0; survived=0
 for r in $rules; do
   total=$((total + 1))
@@ -28,7 +30,7 @@ PY
   chmod +x "$n"
   if cmp -s "$CHECK" "$n"; then echo "neuter: the edit for $r did not apply" >&2; exit 2; fi
   # the neutered copy must not be a no-op: it must still be green on the template
-  out="$(SELFTEST_ONLY="$r" SELFTEST_CHECK="$n" "$MOD/scripts/tests/service-kotlin-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY="^$r " SELFTEST_CHECK="$n" "$MOD/scripts/tests/service-kotlin-selftest.sh" 2>&1)"; rc=$?
   cases="$(grep -c 'stayed green' <<<"$out")"
   if [ $rc -ne 0 ] && [ "$cases" -ge 1 ]; then killed=$((killed + 1)); echo "killed   $r ($cases case(s) went green-instead-of-red)"
   else survived=$((survived + 1)); echo "SURVIVED $r"; fi
@@ -36,6 +38,7 @@ done
 # ---- the shipped check (gates/unit-check.sh) must not be mutable: each wrapper mutant turns the selftest RED
 wm_total=0; wm_killed=0
 wmut() { # NAME OLD NEW  (patch a copy of the shipped script; the selftest's `shipped` cases must then FAIL)
+  [ "$phase" != rules ] || return 0
   wm_total=$((wm_total + 1)); local f="$W/wrapper-$wm_total.sh"
   python3 -I -B - "$MOD/template/gates/unit-check.sh" "$f" "$2" "$3" <<'PY' || { echo "wrapper mutant $1 did not apply" >&2; exit 2; }
 import sys
@@ -45,7 +48,7 @@ assert old in s, "anchor missing"
 open(dst, "w").write(s.replace(old, new, 1))
 PY
   chmod +x "$f"
-  out="$(SELFTEST_ONLY=shipped SELFTEST_SHIPPED="$f" "$MOD/scripts/tests/service-kotlin-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY="^shipped " SELFTEST_SHIPPED="$f" "$MOD/scripts/tests/service-kotlin-selftest.sh" 2>&1)"; rc=$?
   if [ $rc -ne 0 ] && grep -q '^FAIL shipped:' <<<"$out"; then wm_killed=$((wm_killed + 1)); echo "killed   wrapper mutant: $1"; else echo "SURVIVED wrapper mutant: $1"; fi
 }
 wmut "swallows the failure exit code" 'sys.exit(0 if not fails else 1)
@@ -59,6 +62,7 @@ wmut "prints ok whatever happened" 'print("service-kotlin-check: ok" if not fail
 # ---- check-level mutants: weaken ONE clause of one rule in a copy of the check; that rule's cases must then go green-instead-of-red
 cm_total=0; cm_killed=0
 cmut() { # RULE NAME OLD NEW
+  [ "$phase" != rules ] || return 0
   cm_total=$((cm_total + 1)); local f="$W/cmut-$cm_total.sh"
   python3 -I -B - "$CHECK" "$f" "$3" "$4" <<'PY' || { echo "check mutant $2 did not apply" >&2; exit 2; }
 import sys
@@ -68,7 +72,7 @@ assert s.count(old) == 1, "anchor missing or ambiguous"
 open(dst, "w").write(s.replace(old, new, 1))
 PY
   chmod +x "$f"
-  out="$(SELFTEST_ONLY="$1" SELFTEST_CHECK="$f" "$MOD/scripts/tests/service-kotlin-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY="^$1 " SELFTEST_CHECK="$f" "$MOD/scripts/tests/service-kotlin-selftest.sh" 2>&1)"; rc=$?
   if [ $rc -ne 0 ] && grep -q 'stayed green' <<<"$out"; then cm_killed=$((cm_killed + 1)); echo "killed   check mutant: $2"; else echo "SURVIVED check mutant: $2"; fi
 }
 cmut gradle-shape "--offline no longer required" 'if "--offline" not in _t:' 'if False:'
@@ -85,4 +89,4 @@ echo "check mutants: $cm_total, $cm_killed killed"
 echo "wrapper mutants: $wm_total, $wm_killed killed"
 [ "$wm_killed" -eq "$wm_total" ] || survived=$((survived + 1))
 echo "neuter: $total rules, $killed killed, $survived survived"
-[ "$survived" -eq 0 ] && [ "$total" -ge 20 ]
+[ "$survived" -eq 0 ] && { [ "$phase" = mutants ] || [ "$total" -ge 20 ]; }
