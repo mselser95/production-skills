@@ -1,0 +1,2 @@
+SET SESSION lock_wait_timeout = 5;
+ALTER TABLE orders ADD UNIQUE INDEX ux_o_ref (ref), ALGORITHM=INPLACE, LOCK=NONE;

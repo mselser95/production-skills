@@ -1,0 +1,2 @@
+SET SESSION lock_wait_timeout = 5;
+ALTER TABLE users PARTITION BY HASH(id) PARTITIONS 4;

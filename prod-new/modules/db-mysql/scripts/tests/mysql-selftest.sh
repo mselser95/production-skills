@@ -333,6 +333,12 @@ mut REPO-YAML    'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
 mut REPO-YAML    'printf "units:\n  - id: other\n    kind: database\n    language: mysql\n    path: mysql\n    meta:\n      id: mysql\n" > repo.yaml'
 # ---- round 4: the files compose and the server read besides the ones the check parses ----
 mut TREE         'printf "services:\n  mysql:\n    privileged: true\n" > mysql/compose.override.yml'
+mutm TREE        'printf "x\n" > scripts/tests/mysql-ddl-lint-fixtures/bad/stray.sh'
+mutm PLACEMENT-PREFIX 'mkdir -p scripts/tests/ddl-lint-fixtures/bad && printf "SELECT 1;\n" > scripts/tests/ddl-lint-fixtures/bad/x.sql'
+mutm TREE        'mkdir -p scripts/tests/mysql-ddl-lint-fixtures/other && printf "SELECT 1;\n" > scripts/tests/mysql-ddl-lint-fixtures/other/x.sql'
+mut MIGRATION-LINT 'printf "DROP TABLE IF EXISTS orders;\n" > mysql/migrations/0006_drop.sql'
+mut MIGRATION-LINT 'sub mysql/migrations/0004_idx_orders_customer_created.sql " ALGORITHM=INPLACE LOCK=NONE;" ";"'
+mut MIGRATION-LINT 'rm scripts/mysql_migration_lint.py'
 mut TREE         'cp mysql/compose.yml mysql/compose.yaml'
 mut TREE         'printf "COMPOSE_FILE=compose.yml:evil.yml\n" > mysql/.env'
 mut TREE         'printf "COMPOSE_FILE=compose.yml\n" > mysql/.env.local'
@@ -495,6 +501,95 @@ done(len(CASES), not diffs, "real bootstrap scripts keep every live line" + ("" 
 PYE
 LVN=$(python3 -I "$LVPY" count); n=$((n + LVN))
 if [ -z "$CNT" ]; then python3 -I "$LVPY" run "$CHECK" "$T" "$MOD/mysql/bootstrap"; fi
+# ---- the migration lint (scripts/mysql_migration_lint.py): one bad and one good fixture per rule, the tokeniser's evasions, mutants of the lint itself ----
+LINT="$MOD/scripts/mysql_migration_lint.py"; FXD="$MOD/scripts/tests/mysql-ddl-lint-fixtures"
+# lintc NAME EXPECT FILE... : EXPECT is a rule name (the run must exit 1 and print `FAIL <rule> `), `clean` (exit 0, no FAIL), or `exit:N`
+lintc() { local name=$1 want=$2; shift 2; n=$((n+1)); [ -z "$CNT" ] || return 0; local o rc
+  o=$(python3 -B -I "$LINT" "$@" 2>&1); rc=$?
+  case $want in
+    clean) [ "$rc" = 0 ] && ! grep -q '^FAIL ' <<<"$o" && { : > "$T/r.$n.ok"; echo "RED  lint: $name"; return; };;
+    exit:*) [ "$rc" = "${want#exit:}" ] && { : > "$T/r.$n.ok"; echo "RED  lint: $name"; return; };;
+    *) [ "$rc" = 1 ] && grep -q "^FAIL $want " <<<"$o" && { : > "$T/r.$n.ok"; echo "RED  lint: $name"; return; };;
+  esac
+  : > "$T/r.$n.bad"; echo "FAIL lint: $name (wanted $want, rc $rc): $(head -n 2 <<<"$o" | head -c 240)"; }
+# lintm NAME 'old' 'new' EXPECT FILE : the lint with ONE edit must now FAIL the expectation that the real lint meets (so the fixture is what notices the edit)
+lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; n=$((n+1)); [ -z "$CNT" ] || return 0; local m="$T/lintm.$n.py" o rc
+  if ! python3 -I - "$LINT" "$m" "$old" "$new" <<'PYM'
+import sys
+src = open(sys.argv[1]).read()
+if sys.argv[3] not in src: sys.exit(1)
+open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
+PYM
+  then : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name: the edit did not apply"; return; fi
+  o=$(python3 -B -I "$m" "$file" 2>&1); rc=$?
+  if [ "$want" = clean ]; then [ "$rc" != 0 ] && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }
+  else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }; fi
+  : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name stayed green"; }
+for pair in fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT \
+  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED \
+  account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING \
+  alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK \
+  create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION \
+  ddl_with_data:DDL-WITH-DATA definer_object:DEFINER-OBJECT delimiter_routine:DEFINER-OBJECT drop_index_no_algorithm:ALGORITHM-MISSING drop_without_ack:DROP-WITHOUT-ACK \
+  engine_charset_change:ENGINE-CHARSET-CHANGE exec_comment:EXEC-COMMENT file_access:FILE-ACCESS fk_add_copies:FK-ADD-COPIES hash_comment_before_statement:DROP-WITHOUT-ACK \
+  hash_marker_inside_a_string:TRUNCATE-WITHOUT-ACK lock_missing:LOCK-MISSING lock_wait_timeout_global:DDL-NO-LOCK-WAIT-TIMEOUT lock_wait_timeout_global:SET-GLOBAL \
+  lock_wait_timeout_too_large:DDL-NO-LOCK-WAIT-TIMEOUT mariadb_exec_comment:EXEC-COMMENT no_lock_wait_timeout:DDL-NO-LOCK-WAIT-TIMEOUT quoted_default_is_not_a_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT \
+  rename_without_ack:RENAME-WITHOUT-ACK set_global:SET-GLOBAL suppression_leaks_to_next_statement:DROP-WITHOUT-ACK suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON \
+  suppression_without_reason:DROP-WITHOUT-ACK trigger_always_definer:DEFINER-OBJECT truncate_without_ack:TRUNCATE-WITHOUT-ACK unbounded_dml:UNBOUNDED-DML versioned_exec_comment:EXEC-COMMENT \
+  versioned_exec_comment:DROP-WITHOUT-ACK where_only_in_a_comment:UNBOUNDED-DML; do
+  lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.sql"
+done
+for g in fk_with_orphan_count qualified_names_done_right 0001_all_good 1_data_only decoys_in_comments_and_strings delimiter_and_dashes delimiter_routine_invoker new_table_in_the_same_file suppressions_on_their_own_statement views_with_invoker; do
+  lintc "good $g is clean" clean "$FXD/good/$g.sql"
+done
+# the unit's Makefile target, run where this selftest runs (the module tree AND an assembled repo: mysql/ and scripts/ side by side in both)
+n=$((n+1)); if [ -z "$CNT" ]; then
+  # no `make` here (a tool outside the repo that the suite's declared inputs do not list): read the recipe line and the two defaults from the Makefile and run that line from the unit directory
+  mk="$MOD/mysql/Makefile"; sc=$(awk '/^SCRIPTS \?=/{print $3}' "$mk"); mg=$(awk '/^MIGRATIONS \?=/{print $3}' "$mk")
+  rc_=$(awk '/^lint-migrations:/{f=1;next} f&&/^\t/{sub(/^\t/,"");print;exit}' "$mk"); rc_=${rc_//\$(SCRIPTS)/$sc}; rc_=${rc_//\$(MIGRATIONS)/$mg}
+  if o=$(cd "$MOD/mysql" && bash -c "$rc_" 2>&1); then : > "$T/r.$n.ok"; echo "RED  lint: the Makefile target lint-migrations is clean in this layout"; else : > "$T/r.$n.bad"; echo "FAIL lint: the Makefile target lint-migrations in this layout ($rc_): $(head -c 240 <<<"$o")"; fi; fi
+lintc "the module's own migrations are clean when the server bounds lock_wait_timeout (conf/10-hardening.cnf)" clean --server-config="$MOD/mysql/conf/10-hardening.cnf" "$MOD/mysql/migrations"
+lintc "without that bound the module's own migrations are refused" DDL-NO-LOCK-WAIT-TIMEOUT "$MOD/mysql/migrations"
+printf "[mysqld]\nlock_wait_timeout = 86400\n" > "$T/cnf86400"; printf "[mysqld]\ninnodb_lock_wait_timeout = 10\n" > "$T/cnfother"
+lintc "a server lock_wait_timeout of 86400 bounds nothing" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnf86400" "$FXD/bad/no_lock_wait_timeout.sql"
+lintc "innodb_lock_wait_timeout is not lock_wait_timeout" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnfother" "$FXD/bad/no_lock_wait_timeout.sql"
+lintc "an unreadable --server-config is a usage error" exit:2 --server-config="$T/no-such.cnf" "$FXD/bad/no_lock_wait_timeout.sql"
+lintc "the summary counts the suppressions" clean "$FXD/good/suppressions_on_their_own_statement.sql"
+mkdir -p "$T/emptydir"
+lintc "a directory with no .sql file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
+lintc "--allow-empty says so and exits 0" exit:0 --allow-empty "$T/emptydir"
+lintc "a missing path is a usage error" exit:2 "$MOD/scripts/tests/no-such-dir"
+lintm "comments are no longer comments" 'if c == "#" or (raw.startswith("--", i)' 'if c == "#" and (raw.startswith("--", i)' DROP-WITHOUT-ACK "$FXD/bad/hash_comment_before_statement.sql"
+lintm "backslash escapes in strings ignored" 'if raw[j] == "\\" and j + 1 < n:' 'if False:' DROP-WITHOUT-ACK "$FXD/bad/backslash_escape_hides_statement.sql"
+lintm "executable comments read as plain comments" 'm = re.match(r"(!|M!)(\d{5,6})?", body)' 'm = None' EXEC-COMMENT "$FXD/bad/exec_comment.sql"
+lintm "CREATE TABLE IF NOT EXISTS counted as new" 'created_new = False' 'created_new = True' ALGORITHM-MISSING "$FXD/bad/create_table_if_not_exists_counts_existing.sql"
+lintm "a suppression needs no reason" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_without_reason.sql"
+lintm "a suppression also covers the previous statement" 'k is not None and a[1] == k)' 'k is not None and a[1] in (k, k - 1))' DROP-WITHOUT-ACK "$FXD/bad/suppression_leaks_to_next_statement.sql"
+lintm "lock_wait_timeout has no upper bound" '1 <= int(nums[-1]) <= 300' '1 <= int(nums[-1])' DDL-NO-LOCK-WAIT-TIMEOUT "$FXD/bad/lock_wait_timeout_too_large.sql"
+lintm "SET GLOBAL lock_wait_timeout satisfies the rule" 'and "GLOBAL" not in ws:' ':' DDL-NO-LOCK-WAIT-TIMEOUT "$FXD/bad/lock_wait_timeout_global.sql"
+lintm "DELIMITER ignored" 'if not cur and raw[i:i + 9].lower() == "delimiter"' 'if False and raw[i:i + 9].lower() == "delimiter"' clean "$FXD/good/delimiter_routine_invoker.sql"
+lintm "quoted identifiers read as keywords" 'add("ident", "".join(buf), line)' 'add("word", "".join(buf), line)' ADD-COLUMN-NOT-NULL-NO-DEFAULT "$FXD/bad/quoted_default_is_not_a_default.sql"
+lintm "transactions not tracked" 'in_tx = True; continue' 'continue' DDL-IN-TRANSACTION "$FXD/bad/ddl_in_transaction.sql"
+lintm "DDL with data not reported" 'if ddl_lines and dml_lines:' 'if False:' DDL-WITH-DATA "$FXD/bad/ddl_with_data.sql"
+lintm "the FK orphan step may name any word of the table" 'any(tbl in tabs and all(c in wset for c in fk_cols(sp)) for tabs, wset in orphan_steps)' 'any(True for tabs, wset in orphan_steps)' FK-ADD-UNVALIDATED "$FXD/bad/fk_orphan_count_on_another_column.sql"
+lintm "a table created in the file counts as existing" 'on_new = tbl in created' 'on_new = False' clean "$FXD/good/new_table_in_the_same_file.sql"
+lintm "unbounded DML needs no WHERE check" 'if "WHERE" not in depth0 and "LIMIT" not in depth0:' 'if False:' UNBOUNDED-DML "$FXD/bad/unbounded_dml.sql"
+lintm "a qualified table name is read as its first part" 'if k < len(toks) and toks[k].kind == "op" and toks[k].text == ".":
+            k += 1; continue' 'if False:
+            k += 1; continue' ALGORITHM-MISSING "$FXD/bad/qualified_name_alter.sql"
+lintm "an unrecognised ALTER spec passes" 'if kd == "OTHER":' 'if False:' UNRECOGNISED-ALTER "$FXD/bad/alter_force.sql"
+lintm "ALTER IGNORE accepted" 'if "IGNORE" in ws[1:3]:' 'if False:' ALTER-IGNORE "$FXD/bad/alter_ignore.sql"
+lintm "an unknown statement kind passes" 'if w0 not in KNOWN_FIRST:' 'if False:' UNRECOGNISED-STATEMENT "$FXD/bad/unknown_statement_call.sql"
+lintm "an FK added with checks off needs no orphan count" 'elif not any(tbl in tabs' 'elif False and any(tbl in tabs' FK-ADD-UNVALIDATED "$FXD/bad/fk_checks_off_without_orphan_count.sql"
+lintm "the orphan-count step is not recognised" 'orphan_steps.append((tabs,' '_unused = ((tabs,' clean "$FXD/good/fk_with_orphan_count.sql"
+lintm "OPTIMIZE TABLE accepted" 'if w0 == "OPTIMIZE":' 'if False:' OPTIMIZE-TABLE "$FXD/bad/optimize_table.sql"
+lintm "an unused suppression accepted" 'if not a[4]:' 'if False:' UNUSED-SUPPRESSION "$FXD/bad/suppression_unused.sql"
+lintm "a one-word reason accepted" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_reason_too_short.sql"
+lintm "CREATE TABLE AS SELECT accepted" 'if "SELECT" in ws:
+                    add("CREATE-TABLE-AS-SELECT"' 'if False:
+                    add("CREATE-TABLE-AS-SELECT"' CREATE-TABLE-AS-SELECT "$FXD/bad/create_table_as_select.sql"
+lintm "INSERT ... SELECT unbounded accepted" 'if w0 in ("INSERT", "REPLACE") and "SELECT" in ws and' 'if False and' INSERT-SELECT-UNBOUNDED "$FXD/bad/insert_select_unbounded.sql"
+lintm "a UNIQUE index on a populated table accepted" 'if "UNIQUE" in ws[:4]:' 'if False:' UNIQUE-ADD-ON-POPULATED "$FXD/bad/unique_index_on_populated_table.sql"
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----
