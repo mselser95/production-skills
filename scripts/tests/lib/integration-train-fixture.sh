@@ -542,29 +542,45 @@ quarantine() {
     done
 }
 # How many entries are in this job's private TMPDIR, for an "expect none" assertion. A non-zero answer ALSO writes
-# what is there (names, times, the owning processes) to stderr, so a red run says WHAT was left and who made it
-# instead of only "no itrain-* left" (the CI flake of 2026-12-08 could not be told apart from a stray non-itrain
-# entry, a late child or a failed fork). stdout stays the bare count.
-tmp_left() {
-    local n
+# what is there to stderr, FIRST as one `FAIL: tmp_left: ...` line (run-once.sh --quiet prints only FAIL lines and the
+# last 20, so the evidence must ride on a FAIL line), then the detail. `ls` counts EVERY entry of $S/tmp, which is
+# per job and never cleared between cases: ONE stray entry (an itrain-* root the tool did not remove, or a fixture-side
+# temp file) fails every later assertion, so the first call site that saw one is named once and a later call that
+# sees the same entries says so. The entry NAMES tell the two apart. stdout stays the bare count. Linux /proc scans
+# degrade silently where /proc is absent.
+tmp_left() { # runs in a command substitution: what it remembers lives in files under $S
+    local n ent tool procs h pid cwd line f TL_FIRST TL_SEEN
     n=$(ls "$S/tmp" | wc -l | tr -d ' ')
     if [ "$n" != 0 ]; then
+        ent=$(find "$S/tmp" -mindepth 1 -maxdepth 1 -printf '%f@%TT ' 2>/dev/null)
+        tool=$(grep -a -e 'could not remove' -e '"leftover"' "$S/out.txt" 2>/dev/null | head -n 1 | cut -c1-120)
+        procs=
+        for h in /proc/[0-9]*; do
+            pid=${h#/proc/}
+            [ "$pid" = "$$" ] && continue
+            cwd=$(readlink "$h/cwd" 2>/dev/null) || continue
+            line=
+            case $cwd in "$S"/*) line=cwd ;; esac
+            if [ -z "$line" ] && [ -d "$h/fd" ]; then
+                for f in "$h"/fd/*; do
+                    case $(readlink "$f" 2>/dev/null) in "$S"/*) line=fd; break ;; esac
+                done
+            fi
+            [ -n "$line" ] && procs="$procs$pid:$(cat "$h/comm" 2>/dev/null)($line) "
+        done
+        [ -e "$S/tl.first" ] || echo "fixture line ${BASH_LINENO[0]}" >"$S/tl.first"
+        TL_FIRST=$(<"$S/tl.first")
+        TL_SEEN=$(cat "$S/tl.seen" 2>/dev/null)
         {
-            echo "tmp_left: n=${n:-<none>} in $S/tmp at $(date +%T)"
+            if [ "${ent% }" = "${TL_SEEN% }" ]; then
+                echo "FAIL: tmp_left: n=$n rc=${RC:-?} same entries as the first failure (first seen at $TL_FIRST)"
+            else
+                echo "FAIL: tmp_left: n=$n rc=${RC:-?} first seen at $TL_FIRST entries=[${ent:0:300}] tool=[$tool] procs=[${procs:0:200}]"
+            fi
             find "$S/tmp" -maxdepth 3 -printf '  %p %TT %u\n' 2>&1 | head -n 20
             ps -eo pid,ppid,etime,args 2>&1 | grep -F -e "$S" -e itrain | grep -v -e 'ps -eo' -e grep | head -n 10
-            # the last tool run: its exit status and what it said about the root (a root it could not remove is
-            # named on stderr and in the JSON "leftover" with the exit code UNCHANGED), and who still holds a
-            # cwd or an open file under $S (a detached child of a verify can recreate the root after cleanup)
-            echo "  last tool run: rc=${RC:-?}; $(grep -a -e 'could not remove' -e '"leftover"' "$S/out.txt" 2>/dev/null | cut -c1-200 | head -n 2)"
-            local h cwd
-            for h in /proc/[0-9]*; do
-                cwd=$(readlink "$h/cwd" 2>/dev/null) || continue
-                case $cwd in
-                "$S"/*) echo "  holds cwd under S: pid ${h#/proc/} $(tr '\0' ' ' <"$h/cmdline" 2>/dev/null | cut -c1-120)" ;;
-                esac
-            done
         } >&2
+        printf '%s' "$ent" >"$S/tl.seen"
     fi
     printf '%s\n' "$n"
 }
