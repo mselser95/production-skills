@@ -181,7 +181,7 @@ PINS = {
     ".config/dotnet-tools.json": "8fdaae41f6a50eb3df9ce205782b1498120061aee6a5854cd05d3c1a7923725f",
     "tests/Svc.Tests/stryker-core.json": "f40d20ab8d919372cad14408b01e9be36cfa2da15c3b996bd2d4b5c10dbc0fdb",
     "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
-    "gates/in-dotnet.sh": "850959357971bd9741af93a2bc904dadc7b73c6f474015ddb39558b167ee653c",
+    "gates/in-dotnet.sh": "81c8d68972fe9c6794af6f14b586d47200aa6dcc5a5fd9c11a93f09c3584995a",
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
     "gates/canary.sh": "65cd5d0b62ac64430415c6612eb5920a6ae82a408f8ef0718a5e55484156e9af",
     "gates/base-check.sh": "e03a7f5c12ff854b91cf5eb3a0ce85be74202ab78976c16d5720acab938aff51",

@@ -17,10 +17,34 @@ cleanup() {
   rm -rf "$cidd" || true
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-docker build -q --target runtime --build-arg "PHP_IMAGE=$(val PHP_IMAGE)" --build-arg "COMPOSER_IMAGE=$(val COMPOSER_IMAGE)" -t "$tag" -f "$unit/Dockerfile" "$unit" >/dev/null
+# A signal reaches this script while the docker client runs: the client runs as a BACKGROUND job that this script `wait`s for, because a trap
+# cannot run while a FOREGROUND child does (the signal would be held until the container finished, and lost to a KILL). The trap passes TERM
+# to the client (bash starts background jobs with INT ignored, so INT is passed on as TERM), which proxies it to the container; if the
+# container ignores it, after 10 s this script exits and the EXIT trap removes the container by id. A second signal exits at once. stdin stays
+# the caller's (`<&0`: a background job would otherwise get /dev/null).
+child=""
+run_fg() { # <command...>: run it as a background job and wait for it
+  "$@" <&0 &
+  child=$!
+  local r=0
+  wait "$child" || r=$?
+  child=""
+  return "$r"
+}
+on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then exit (the EXIT trap removes the container)
+  trap 'exit 143' TERM INT
+  if [ -n "$child" ]; then
+    kill -s TERM "$child" 2>/dev/null || true
+    for _ in $(seq 1 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.2; done
+  fi
+  exit "$1"
+}
+trap 'on_signal 143' TERM
+trap 'on_signal 130' INT
+if docker image inspect "$tag" >/dev/null 2>&1; then echo "image: the image tag $tag already exists; refusing to build over it" >&2; exit 1; fi
+run_fg docker build -q --target runtime --build-arg "PHP_IMAGE=$(val PHP_IMAGE)" --build-arg "COMPOSER_IMAGE=$(val COMPOSER_IMAGE)" -t "$tag" -f "$unit/Dockerfile" "$unit" >/dev/null
 built=1
-uid="$(docker run --rm --cidfile "$cidd/cid" --entrypoint id "$tag" -u)"
+run_fg docker run --rm --cidfile "$cidd/cid" --entrypoint id "$tag" -u >"$cidd/uid"
+uid="$(cat "$cidd/uid")"
 [ "$uid" != 0 ] || { echo "image: the runtime image runs as root" >&2; exit 1; }
 echo "image: runs as uid $uid, $(docker image inspect "$tag" --format '{{.Size}}') bytes"
