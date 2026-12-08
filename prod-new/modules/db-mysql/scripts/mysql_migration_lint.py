@@ -31,7 +31,10 @@
 #                            (\\g ends the statement, \\! runs a shell command), an unterminated /* comment, SET sql_mode (NO_BACKSLASH_ESCAPES changes where a string ends)
 #                            SQL-MODE-CHANGE reads the NAME of every assigned variable (quoted or not, any scope spelling, any item of a list, SET STATEMENT, `:=`) and refuses sql_mode,
 #                            character_set_client / _connection / _results, collation_connection, SET NAMES / CHARACTER SET / CHARSET, and a SET whose name it cannot read
-#   UNSUPPRESSIBLE: CLIENT-COMMAND, UNTERMINATED-COMMENT, SQL-MODE-CHANGE, UNRECOGNISED-STATEMENT, UNRECOGNISED-ALTER (the lint did not read what runs): an `allow` naming one is BAD-SUPPRESSION and waives nothing
+#   UNTERMINATED-LITERAL     an open '...', "..." or `...`; INTEGRITY-SWITCH-OFF  SET sql_log_bin / unique_checks / foreign_key_checks / innodb_strict_mode / sql_safe_updates / autocommit to 0|OFF|FALSE
+#                            (suppressible; foreign_key_checks = 0 around an ADD FOREIGN KEY, restored to 1, is exempt). `SET STATEMENT ... FOR <stmt>` lints <stmt> as its own statement.
+#                            A suppression is a `--` / `#` LINE comment only (inside /* */ it is a BAD-SUPPRESSION).
+#   UNSUPPRESSIBLE: CLIENT-COMMAND, UNTERMINATED-COMMENT, UNTERMINATED-LITERAL, SQL-MODE-CHANGE, UNRECOGNISED-STATEMENT, UNRECOGNISED-ALTER (the lint did not read what runs): an `allow` naming one is BAD-SUPPRESSION and waives nothing
 #   ALTER-IGNORE             ALTER IGNORE TABLE: silently DELETES rows that violate a new unique key (seen with ALGORITHM=COPY; INPLACE is refused)
 #   UNRECOGNISED-ALTER       an ALTER TABLE specification this lint does not know (FORCE, PARTITION BY, REMOVE PARTITIONING, ...) on an existing table: closed world, it is refused until acknowledged
 #   UNRECOGNISED-STATEMENT   a statement kind outside the lint's allow list (CALL, PREPARE/EXECUTE, ALTER VIEW, CREATE SERVER, ...): it cannot be judged
@@ -63,7 +66,7 @@ RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-
          "TRUNCATE-WITHOUT-ACK", "RENAME-WITHOUT-ACK", "DDL-IN-TRANSACTION", "DDL-WITH-DATA", "FK-ADD-COPIES", "ENGINE-CHARSET-CHANGE",
          "ACCOUNT-STATEMENT", "SET-GLOBAL", "DEFINER-OBJECT", "UNBOUNDED-DML", "EXEC-COMMENT", "FILE-ACCESS", "DDL-NO-LOCK-WAIT-TIMEOUT",
          "ALTER-IGNORE", "UNRECOGNISED-ALTER", "UNRECOGNISED-STATEMENT", "FK-ADD-UNVALIDATED", "OPTIMIZE-TABLE", "CREATE-TABLE-AS-SELECT", "INSERT-SELECT-UNBOUNDED",
-         "UNIQUE-ADD-ON-POPULATED", "CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE")
+         "UNIQUE-ADD-ON-POPULATED", "CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNTERMINATED-LITERAL", "INTEGRITY-SWITCH-OFF")
 MIN_REASON = 10
 SERVER_LWT = None   # set by --server-config FILE: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
 KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SELECT", "SHOW", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
@@ -74,7 +77,14 @@ CLIENT_WORDS = {"charset", "clear", "connect", "delimiter", "edit", "ego", "exit
                 "sandbox", "source", "status", "system", "tee", "use", "warnings", "?", "resetconnection", "query_attributes"}
 # the rules that mean "the client will run something other than what this lint read", or "the lint could not classify what it read": a parser differential. NO comment waives them
 # (an `allow` naming one is a BAD-SUPPRESSION finding and silences nothing): a human can judge a risk the lint understood, never one it did not see
-UNSUPPRESSIBLE = ("CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER")
+UNSUPPRESSIBLE = ("CLIENT-COMMAND", "UNTERMINATED-COMMENT", "UNTERMINATED-LITERAL", "SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER")
+# integrity switches: a SET of one of these to 0 / OFF in a migration (the message says why each matters)
+INTEGRITY_SWITCHES = {"sql_log_bin": "the change is NOT written to the binary log: replicas and point-in-time recovery diverge from the primary",
+                      "unique_checks": "unique keys are not checked: duplicate rows are stored and the index is then wrong",
+                      "foreign_key_checks": "foreign keys are not checked: orphan rows can be written or kept",
+                      "innodb_strict_mode": "invalid table options are downgraded to warnings and silently changed",
+                      "sql_safe_updates": "the guard against UPDATE / DELETE without a key or LIMIT is off",
+                      "autocommit": "every following statement joins one open transaction instead of committing: a failure rolls back or leaves work uncommitted"}
 # the variables that change how the client and the server READ the text that follows: a SET of one is a parser differential
 LEXING_VARS = {"sql_mode", "character_set_client", "character_set_connection", "character_set_results", "collation_connection"}
 SCOPE_WORDS = {"GLOBAL", "SESSION", "LOCAL", "PERSIST", "PERSIST_ONLY", "ONE_SHOT"}
@@ -160,7 +170,10 @@ def tokenize(raw, comments, findings_exec):
                         j += 2; continue
                     break
                 j += 1
-            add("str", "", line); line += raw.count("\n", i, min(j + 1, n)); i = j + 1; continue
+            add("str", "", line)
+            if j >= n:
+                add("badlit", c, line)
+            line += raw.count("\n", i, min(j + 1, n)); i = j + 1; continue
         if c == "`":
             j = i + 1; buf = []
             while j < n:
@@ -169,7 +182,10 @@ def tokenize(raw, comments, findings_exec):
                         buf.append("`"); j += 2; continue
                     break
                 buf.append(raw[j]); j += 1
-            add("ident", "".join(buf), line); line += raw.count("\n", i, min(j + 1, n)); i = j + 1; continue
+            add("ident", "".join(buf), line)
+            if j >= n:
+                add("badlit", c, line)
+            line += raw.count("\n", i, min(j + 1, n)); i = j + 1; continue
         m = re.match(r"[A-Za-z_$\u0080-￿][\w$\u0080-￿]*", raw[i:])
         if m:
             add("word", m.group(0), line); i += m.end(); continue
@@ -185,7 +201,7 @@ def words(st):
     """upper-cased keywords; strings, quoted identifiers and numbers become placeholders that no keyword test can match"""
     out = []
     for t in st:
-        out.append(t.text.upper() if t.kind == "word" else ("<ID>" if t.kind == "ident" else ("<STR>" if t.kind == "str" else ("<N>" if t.kind == "num" else t.text))))
+        out.append((t.text.upper() if t.text.isascii() else "<NONASCII>") if t.kind == "word" else ("<ID>" if t.kind == "ident" else ("<STR>" if t.kind == "str" else ("<N>" if t.kind == "num" else t.text))))
     return out
 
 
@@ -208,6 +224,8 @@ def split_top(toks):
 def _sys_name(nt):
     """the tokens of ONE assigned name -> (kind, name): kind 'sys' (lower-cased, `@@`, scope prefix and backticks removed), 'user' (@x) or None (cannot be read)"""
     nt = list(nt)
+    if any(not t.text.isascii() for t in nt):   # the server's case folding of a name is not python's: refuse, never normalise
+        return None, ""
     while len(nt) > 1 and nt[0].kind == "word" and nt[0].text.upper() in SCOPE_WORDS:
         nt = nt[1:]
     if not nt or any(not (t.kind in ("word", "ident") or (t.kind == "op" and t.text in ".@")) for t in nt):
@@ -249,7 +267,10 @@ def lexing_change(toks):
         body = body[1:end]
     for part in split_top(body):
         p = list(part)
-        up = [t.text.upper() if t.kind == "word" else "" for t in p[:2]]
+        q = p
+        while len(q) > 1 and q[0].kind == "word" and q[0].text.upper() in SCOPE_WORDS:
+            q = q[1:]
+        up = [t.text.upper() if t.kind == "word" else "" for t in q[:2]]
         if up[:1] in (["NAMES"], ["CHARSET"]) or up == ["CHARACTER", "SET"]:
             return "SET NAMES / CHARACTER SET / CHARSET changes the character set the client and server read the text with"
         if up[:1] and up[0] in NO_VARIABLE_FIRST:
@@ -262,6 +283,74 @@ def lexing_change(toks):
             return "a SET whose assigned variable cannot be determined"
         if kind == "sys" and name in LEXING_VARS:
             return "SET %s changes how the client and server read the text that follows" % name
+    return None
+
+
+def expand_set_statement(stmts):
+    """`SET STATEMENT v = x FOR <stmt>` is TWO statements for the rules: the SET part and the inner <stmt> (recursively). -> (statements, origin) where origin[i] is the index of the first entry of i's group (the suppression target)"""
+    out, orig = [], []
+    for sl, el, toks in stmts:
+        first, cur = len(out), toks
+        while True:
+            fk = None
+            if len(cur) >= 2 and cur[0].kind == "word" and cur[0].text.upper() == "SET" and cur[1].kind == "word" and cur[1].text.upper() == "STATEMENT":
+                depth = 0
+                for k, t in enumerate(cur):
+                    if t.kind == "op" and t.text == "(": depth += 1
+                    elif t.kind == "op" and t.text == ")": depth -= 1
+                    elif depth == 0 and k >= 2 and t.kind == "word" and t.text.upper() == "FOR": fk = k; break
+            if fk is None:
+                out.append((sl, el, cur)); orig.append(first); break
+            out.append((sl, el, cur[:fk])); orig.append(first)
+            cur = cur[fk + 1:] or [Tok("word", "FOR", sl)]   # an empty inner statement is unrecognised
+    return out, orig
+
+
+def routine_set_slices(toks):
+    """every SET token at any depth of a routine / trigger / event definition -> the tokens from it to the next `;`, one slice per SET (an UPDATE ... SET is an assignment list of columns, not the statement)"""
+    out = []
+    for k, t in enumerate(toks):
+        if t.kind == "word" and t.text.upper() == "SET" and k > 0:
+            prev = [x.text.upper() for x in toks[max(0, k - 5):k] if x.kind == "word"]
+            if "UPDATE" in prev and not any(x.kind == "op" and x.text == ";" for x in toks[max(0, k - 5):k]):
+                continue
+            e = next((j for j in range(k, len(toks)) if toks[j].kind == "op" and toks[j].text == ";"), len(toks))
+            out.append(toks[k:e])
+    return out
+
+
+def set_assignments(toks):
+    """-> [(name, value_tokens)] of the readable `name = value` items of a SET (SET STATEMENT ... FOR included); unreadable items are skipped (lexing_change refuses them)"""
+    if not toks or toks[0].kind != "word" or toks[0].text.upper() != "SET":
+        return []
+    body = toks[1:]
+    if body and body[0].kind == "word" and body[0].text.upper() == "STATEMENT":
+        depth, end = 0, len(body)
+        for k, t in enumerate(body):
+            if t.kind == "op" and t.text == "(": depth += 1
+            elif t.kind == "op" and t.text == ")": depth -= 1
+            elif depth == 0 and t.kind == "word" and t.text.upper() == "FOR": end = k; break
+        body = body[1:end]
+    out = []
+    for p in split_top(body):
+        eq = next((k for k, t in enumerate(p) if t.kind == "op" and (t.text == "=" or (t.text == ":" and k + 1 < len(p) and p[k + 1].text == "="))), None)
+        if eq is None:
+            continue
+        kind, name = _sys_name(p[:eq])
+        if kind == "sys":
+            out.append((name, [t for t in p[eq + 1:] if not (t.kind == "op" and t.text == "=")]))
+    return out
+
+
+def switch_value(vt):
+    """'off' / 'on' / None of the value tokens of an integrity switch"""
+    if len(vt) != 1:
+        return None
+    t = vt[0].text.upper()
+    if vt[0].kind in ("num", "word") and t in ("0", "OFF", "FALSE"):
+        return "off"
+    if vt[0].kind in ("num", "word") and t in ("1", "ON", "TRUE"):
+        return "on"
     return None
 
 
@@ -355,6 +444,7 @@ def fk_cols(sp):
 def lint_file(path, raw, out):
     comments, ex = [], []
     stmts = tokenize(raw, comments, ex)
+    stmts, orig = expand_set_statement(stmts)
     findings = []   # (rule, stmt_index or None, line, reason)
     created, lock_set_line = set(), None
     fk_off = False
@@ -369,16 +459,32 @@ def lint_file(path, raw, out):
     for line in ex:
         add("EXEC-COMMENT", None, line, "an executable comment (/*! or /*M!): the server RUNS its content, it is not a comment")
     first_existing_ddl = None
+    switch_offs, switch_ons = [], []   # (stmt, line, name) / (stmt, name)
+    fk_adds = [i_ for i_, (_, _, tk) in enumerate(stmts) if "FOREIGN" in words(tk) and "KEY" in words(tk) and "ADD" in words(tk)]
     for idx, (sl, el, toks) in enumerate(stmts):
         ws = words(toks)
         if not ws:
             continue
         w0 = ws[0]
+        if any(t.kind == "badlit" for t in toks):
+            add("UNTERMINATED-LITERAL", idx, sl, "an unterminated '...', \"...\" or `...`: the client waits for the closing quote and the lint cannot see where the statement ends")
         if any(t.kind == "bad" for t in toks):
             add("UNTERMINATED-COMMENT", idx, sl, "an unterminated /* ... */ comment: the client sends the text after it, the lint cannot see where the statement ends")
         if any(t.kind == "op" and t.text == "\\" for t in toks):
             add("CLIENT-COMMAND", idx, sl, "a backslash outside a string: a mysql client command (\\g ends the statement, \\! runs a shell command, seen): the text after it is a different statement than the lint reads")
+        for nm, vt in set_assignments(toks):
+            if nm in INTEGRITY_SWITCHES:
+                sw = switch_value(vt)
+                if sw == "off":
+                    switch_offs.append((idx, sl, nm))
+                elif sw == "on":
+                    switch_ons.append((idx, nm))
         lex = lexing_change(toks)
+        if not lex and w0 in ("CREATE", "ALTER") and any(x in ("PROCEDURE", "FUNCTION", "TRIGGER", "EVENT") for x in ws[1:8]) and not any(x in ("TABLE", "VIEW", "INDEX", "DATABASE", "SCHEMA", "SEQUENCE", "UNIQUE", "FULLTEXT", "TEMPORARY") for x in ws[1:4]):
+            for sl_toks in routine_set_slices(toks):   # the body is not entered, but a SET in it that changes how text is read is
+                lex = lexing_change(sl_toks)
+                if lex:
+                    lex = "in a routine / trigger / event body: " + lex; break
         if lex:
             add("SQL-MODE-CHANGE", idx, sl, "%s (NO_BACKSLASH_ESCAPES: the client then splits `'a\\'; SELECT 2;` differently from this lint, seen)" % lex)
         if w0.lower() in CLIENT_WORDS:
@@ -386,6 +492,8 @@ def lint_file(path, raw, out):
         if w0 not in KNOWN_FIRST:
             add("UNRECOGNISED-STATEMENT", idx, sl, "a statement this lint does not know (%s ...): it cannot be judged, so it is refused until acknowledged" % w0); continue
         # transaction state
+        if w0 == "BEGIN" and ws not in (["BEGIN"], ["BEGIN", "WORK"]):
+            add("UNRECOGNISED-STATEMENT", idx, sl, "BEGIN followed by more than WORK (BEGIN NOT ATOMIC ...): a compound statement whose body this lint does not read"); continue
         if w0 == "START" and ws[1:2] == ["TRANSACTION"] or (w0 == "BEGIN" and (len(ws) == 1 or ws[1:2] == ["WORK"])):
             in_tx = True; continue
         if w0 in ("COMMIT", "ROLLBACK"):
@@ -570,6 +678,11 @@ def lint_file(path, raw, out):
     # DDL-WITH-DATA: the first DML after a DDL
     if ddl_lines and dml_lines:
         add("DDL-WITH-DATA", None, dml_lines[0], "DDL and data changes in one file: DDL is not transactional, a failing data step leaves the DDL applied")
+    # integrity switches off. The one documented form is exempt: foreign_key_checks = 0 around an ADD FOREIGN KEY, restored to 1 afterwards (FK-ADD-UNVALIDATED judges what it adds)
+    for si, sl_, nm in switch_offs:
+        if nm == "foreign_key_checks" and any(f_ > si for f_ in fk_adds) and any(o_ > min(f_ for f_ in fk_adds if f_ > si) and n_ == nm for o_, n_ in switch_ons):
+            continue
+        add("INTEGRITY-SWITCH-OFF", si, sl_, "%s is turned off: %s" % (nm, INTEGRITY_SWITCHES[nm]))
     # lock_wait_timeout
     if saw_ddl_existing and first_existing_ddl is not None:
         if (lock_set_line is None or lock_set_line > first_existing_ddl[1]) and not (SERVER_LWT is not None and 1 <= SERVER_LWT <= 300):
@@ -581,6 +694,8 @@ def lint_file(path, raw, out):
         m = ALLOW.search(text)
         if not m:
             continue
+        if text.startswith("/*"):
+            out.append(("BAD-SUPPRESSION", path, ln, "a suppression is a `--` or `#` line comment: inside a /* */ block comment it waives nothing")); continue
         rule, reason = m.group(1), m.group(2).strip().rstrip("*/").strip()
         if rule not in RULES:
             out.append(("UNKNOWN-RULE", path, ln, "suppression names an unknown rule %r" % rule)); continue
@@ -599,7 +714,7 @@ def lint_file(path, raw, out):
                     if s_ > ln: tgt = k; break
         allows.append([rule, tgt, ln, reason, False])
     for rule, idx, line, reason in findings:
-        k = idx
+        k = orig[idx] if idx is not None else None
         if idx is None and rule != "DDL-NO-LOCK-WAIT-TIMEOUT":
             k = next((k_ for k_, (s_, e_) in enumerate(spans) if s_ <= line <= e_), None)
         hit = next((a for a in allows if a[0] == rule and (a[1] == "file" or (k is not None and a[1] == k))), None)

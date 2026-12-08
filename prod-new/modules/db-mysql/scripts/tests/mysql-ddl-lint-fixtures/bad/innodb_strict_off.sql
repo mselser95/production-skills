@@ -1,0 +1,1 @@
+SET innodb_strict_mode = 0;
