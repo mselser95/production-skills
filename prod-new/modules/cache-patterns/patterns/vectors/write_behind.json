@@ -1,4 +1,4 @@
-{"schema": 1, "pattern": "write_behind", "vectors": [
+{"schema": 2, "pattern": "write_behind", "vectors": [
  {"id": "write_behind.queue-bound-rejects-with-backpressure", "title": "the queue holds at most max_queue keys; the next distinct key is refused to its caller, not dropped", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 2, "flush_interval_ms": 1000, "flush_batch": 10},
   "steps": [
    {"op": "write", "key": "k:a", "value": "va"},
@@ -42,5 +42,44 @@
    {"op": "write", "key": "k:a", "value": "v1"},
    {"op": "get", "key": "k:a", "as": "a"}
   ],
-  "expect": {"results": {"a": {"value": "v1", "source": "hit"}}, "calls": {"origin_commit": 0, "origin_load": 0}}}
+  "expect": {"results": {"a": {"value": "v1", "source": "hit"}}, "calls": {"origin_commit": 0, "origin_load": 0}}},
+ {"id": "write_behind.backlog-drains-one-batch-per-interval", "title": "with a batch of 1 a backlog of 3 reaches the origin at one, two and three intervals, in first-enqueue order", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 5, "flush_interval_ms": 1000, "flush_batch": 1},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "va"},
+   {"op": "write", "key": "k:b", "value": "vb"},
+   {"op": "write", "key": "k:c", "value": "vc"},
+   {"op": "tick", "ms": 3000}
+  ],
+  "expect": {"calls": {"origin_commit": 3}, "origin": {"k:a": "va", "k:b": "vb", "k:c": "vc"}, "metrics": {"flush_order": ["k:a", "k:b", "k:c"], "queue_len": 0}}},
+ {"id": "write_behind.crash-at-the-bound-loses-the-remaining-backlog", "title": "one tick before the second flush is due, a crash loses the two writes still queued and the number is observable", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 5, "flush_interval_ms": 1000, "flush_batch": 1},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "va"},
+   {"op": "write", "key": "k:b", "value": "vb"},
+   {"op": "write", "key": "k:c", "value": "vc"},
+   {"op": "tick", "ms": 1999},
+   {"op": "crash"}
+  ],
+  "expect": {"origin": {"k:a": "va", "k:b": null, "k:c": null}, "metrics": {"lost_writes": 2, "queue_len": 0}}},
+ {"id": "write_behind.big-tick-does-not-delay-the-drain", "title": "flushes happen at their scheduled times however the clock is advanced: 1500 then 500 equals 2000", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 5, "flush_interval_ms": 1000, "flush_batch": 1},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "va"},
+   {"op": "write", "key": "k:b", "value": "vb"},
+   {"op": "write", "key": "k:c", "value": "vc"},
+   {"op": "tick", "ms": 1500},
+   {"op": "tick", "ms": 500}
+  ],
+  "expect": {"calls": {"origin_commit": 2}, "origin": {"k:a": "va", "k:b": "vb", "k:c": null}}},
+ {"id": "write_behind.partial-flushes-keep-order-and-coalescing", "title": "across partial flushes a coalesced key keeps its place and its original age, a re-enqueued key goes to the back, and each key is written once per entry", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 5, "flush_interval_ms": 1000, "flush_batch": 1},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "va"},
+   {"op": "write", "key": "k:b", "value": "vb"},
+   {"op": "write", "key": "k:c", "value": "vc"},
+   {"op": "tick", "ms": 1000},
+   {"op": "write", "key": "k:a", "value": "va2"},
+   {"op": "write", "key": "k:b", "value": "vb2"},
+   {"op": "tick", "ms": 1000},
+   {"op": "tick", "ms": 1000},
+   {"op": "tick", "ms": 1000}
+  ],
+  "expect": {"calls": {"origin_commit": 4}, "origin": {"k:a": "va2", "k:b": "vb2", "k:c": "vc"}, "metrics": {"flush_order": ["k:a", "k:b", "k:c", "k:a"], "queue_len": 0}}}
 ]}

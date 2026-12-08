@@ -127,15 +127,20 @@ red("patterns.tsv is gone", "INDEX", lambda d: os.remove(os.path.join(d, "patter
 red("a contract loses its Bound section", "CONTRACT", lambda d: edit(d, "patterns/contracts/negative.md", "## Bound\n", "## Limit\n"))
 red("a contract stops naming a vector", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "`aside.write-deletes-never-sets`", "aside.write-deletes-never-sets", count=1))
 red("a contract has no numbered rule", "CONTRACT", lambda d: wr(d, "patterns/contracts/guards.md", re.sub(r"(?m)^\d+\. ", "- ", rd(d, "patterns/contracts/guards.md"))))
+red("a guarded contract loses its Store requirements", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "## Store requirements\n", "## Notes\n"))
+red("a Store requirements section drops the cache-redis sentence", "CONTRACT", lambda d: edit(d, "patterns/contracts/write_through.md", "cache-redis as shipped cannot do this", "cache-redis cannot do this"))
 # ---- VECTORS
-red("a vector step has an unknown op", "VECTORS", lambda d: edit(d, "patterns/vectors/aside.json", '{"op": "tick", "ms": 1000}', '{"op": "advance", "ms": 1000}'))
+red("a vector step has an unknown op", "VECTORS", lambda d: edit(d, "patterns/vectors/aside.json", '{"op": "tick", "ms": 1000}', '{"op": "advance", "ms": 1000}', count=2))
 red("a vector file declares another pattern", "VECTORS", lambda d: edit(d, "patterns/vectors/swr.json", '"pattern": "swr"', '"pattern": "negative"'))
 red("a vector uses a subject its pattern does not list", "VECTORS", lambda d: jedit(d, "patterns/vectors/swr.json", lambda j: j["vectors"][0].update(subject="negative")))
 red("a vector asserts nothing", "VECTORS", lambda d: edit(d, "patterns/vectors/negative.json", '"expect": {"store": {"u:1": {"value": {"val": "v1"}, "ttl_ms": 600000}}}', '"expect": {}'))
 red("an id is used twice", "VECTORS", lambda d: edit(d, "patterns/vectors/guards.json", '"id": "guards.cold-key-uses-the-plain-key"', '"id": "guards.value-at-the-cap-is-cached"'))
 red("expect names a label no step produces", "VECTORS", lambda d: edit(d, "patterns/vectors/read_through.json", '"results": {"a": {"value": "v1", "source": "origin"}, "b": {"source": "hit"}}', '"results": {"a": {"value": "v1", "source": "origin"}, "zz": {"source": "hit"}}'))
 red("a vector carries an unknown key", "VECTORS", lambda d: edit(d, "patterns/vectors/aside.json", '"id": "aside.miss-fills-then-hits", ', '"id": "aside.miss-fills-then-hits", "retries": 3, '))
-red("a vector file is not JSON", "VECTORS", lambda d: edit(d, "patterns/vectors/ttl_jitter.json", '{"schema": 1,', '{schema: 1,'))
+red("a vector file is still schema 1", "VECTORS", lambda d: edit(d, "patterns/vectors/swr.json", '{"schema": 2,', '{"schema": 1,'))
+red("an interleave names its tasks as an object", "VECTORS", lambda d: jedit(d, "patterns/vectors/aside.json", lambda j: next(s for v in j["vectors"] for s in v["steps"] if s["op"] == "interleave").update(tasks={"r": {"do": "get", "key": "u:1"}})))
+red("expect misspells a result field", "VECTORS", lambda d: edit(d, "patterns/vectors/read_through.json", '"b": {"source": "hit"}', '"b": {"sorce": "hit"}'))
+red("a vector file is not JSON", "VECTORS", lambda d: edit(d, "patterns/vectors/ttl_jitter.json", '{"schema": 2,', '{schema: 2,'))
 # ---- SUBJECT
 red("a registered subject is removed", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", '"lease": LeaseFlight, ', ''))
 red("a registered subject no pattern names", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", '"swr": StaleCache,', '"swr": StaleCache, "ghost": CacheAside,'))
@@ -146,7 +151,7 @@ red("a mutant kills a vector that does not exist", "TESTS", lambda d: edit(d, "p
 red("a pattern has no mutant", "TESTS", lambda d: sub_all(d, "patterns/tests/mutants.py", "'guards.", "'guardz."))
 red("the mutant table is missing", "TESTS", lambda d: os.remove(os.path.join(d, "patterns/tests/mutants.py")))
 # ---- TIME
-red("a vector sleeps", "TIME", lambda d: edit(d, "patterns/vectors/aside.json", '{"op": "tick", "ms": 1000}', '{"op": "sleep", "ms": 1000}'))
+red("a vector sleeps", "TIME", lambda d: edit(d, "patterns/vectors/aside.json", '{"op": "tick", "ms": 1000}', '{"op": "sleep", "ms": 1000}', count=2))
 red("the reference calls sleep", "TIME", lambda d: wr(d, "patterns/ref/core.py", rd(d, "patterns/ref/core.py") + "\n\ndef _zz(sleep):\n    sleep(1)\n"))
 red("a test calls sleep", "TIME", lambda d: wr(d, "patterns/tests/test_patterns.py", rd(d, "patterns/tests/test_patterns.py") + "\n\ndef _zz(clock):\n    clock.sleep(1)\n"))
 # ---- HERMETIC
@@ -164,6 +169,33 @@ green("an unregistered helper class is added", lambda d: wr(d, "patterns/ref/pat
 green("the reference imports json", lambda d: edit(d, "patterns/ref/core.py", "MAX_STEPS = 20000", "import json\n\nMAX_STEPS = 20000"))
 green("a README sits beside the contracts folder", lambda d: wr(d, "patterns/NOTES.md", "# notes\n"))
 green("patterns.tsv has trailing blank lines", lambda d: wr(d, "patterns/patterns.tsv", rd(d, "patterns/patterns.tsv") + "\n\n"))
+
+
+def _assembled():
+    """The repo's own assembler builds the module alone (layout single) and the assembled copy's check is clean: CI assembles this
+    module nowhere else, because it is a library with no runtime unit. Skipped, and counted, where the assembler is absent
+    (inside an assembled repository)."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(MOD)))
+    asm = os.path.join(root, "scripts", "assemble.py")
+    if not os.path.isfile(asm) or os.path.basename(os.path.dirname(MOD)) != "modules":
+        print("  (skipped: no scripts/assemble.py above the module: this is an assembled repository)")
+        return None
+    d = tempfile.mkdtemp(prefix="patterns-asm-")
+    try:
+        dest = os.path.join(d, "out")
+        r = subprocess.run([sys.executable, "-I", "-B", asm, "--dest", dest, "--layout", "single", "--module", "cache-patterns",
+                            "--modules-dir", os.path.dirname(MOD)], capture_output=True, text=True)
+        if r.returncode != 0:
+            return "assemble rc=%d: %s" % (r.returncode, (r.stdout + r.stderr)[-300:])
+        c = subprocess.run(["bash", os.path.join(dest, "scripts", "patterns-check.sh")], capture_output=True, text=True)
+        if c.returncode != 0 or not c.stdout.rstrip().endswith("patterns-check: FAIL 0"):
+            return "the assembled copy's check: rc=%d %s" % (c.returncode, c.stdout[-300:])
+        return None
+    finally:
+        shutil.rmtree(d)
+
+
+CASES.append(("assembled: the repo's assembler builds the module alone and its check is clean", _assembled))
 
 
 def main():

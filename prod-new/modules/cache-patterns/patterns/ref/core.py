@@ -16,7 +16,11 @@ class OriginError(Exception):
 
 
 class ConfigError(Exception):
-    """A pattern refused its configuration."""
+    """A pattern refused its configuration (a value outside what the contract allows)."""
+
+
+class SchemaError(Exception):
+    """A vector's configuration names a key the subject does not have, or lacks one it needs: a typo, never a pass."""
 
 
 class Livelock(Exception):
@@ -69,14 +73,17 @@ class Faults:
 
 
 def _live(entry, now):
+    """An entry is live strictly BEFORE its expiry instant: at the exact expiry time it is already gone (see vectors/SCHEMA.md)."""
     return entry is not None and (entry[1] is None or entry[1] > now)
 
 
 class FakeStore:
-    def __init__(self, clock, faults, latency_ms=0):
-        self.clock, self.faults, self.latency_ms = clock, faults, latency_ms
+    """A key-value store with TTLs, miss leases and two atomic guarded writes. No eviction is modelled: a key lives until its TTL."""
+
+    def __init__(self, clock, faults, latency_ms=0, lease_ttl_ms=10000):
+        self.clock, self.faults, self.latency_ms, self.lease_ttl_ms = clock, faults, latency_ms, lease_ttl_ms
         self.data = {}      # key -> [value, expires_at_ms or None]
-        self.leases = {}    # key -> token, the miss lease of the memcached meta protocol / a Redis lease key
+        self.leases = {}    # key -> (token, expires_at_ms): the miss lease of the memcached meta protocol
         self.token = 0
         self.calls = {}
 
@@ -100,6 +107,9 @@ class FakeStore:
             return None
         return e
 
+    def _exp(self, ttl_ms):
+        return None if ttl_ms is None else self.clock.ms + ttl_ms
+
     def get(self, key):
         self._io("get")
         e = self._entry(key)
@@ -112,7 +122,7 @@ class FakeStore:
     def set(self, key, value, ttl_ms=None):
         if self._io("set") == "drop":
             return
-        self.data[key] = [value, None if ttl_ms is None else self.clock.ms + ttl_ms]
+        self.data[key] = [value, self._exp(ttl_ms)]
 
     def delete(self, key):
         if self._io("delete") == "drop":
@@ -120,38 +130,59 @@ class FakeStore:
         self.data.pop(key, None)
         self.leases.pop(key, None)  # a delete invalidates every outstanding lease on the key
 
-    def set_nx(self, key, value, ttl_ms=None):
-        self._io("set_nx")
+    def acquire(self, key, ttl_ms):
+        """SET-if-absent with an expiry; the value is a fresh token. -> the token, or None when the key is held."""
+        if self._io("set_nx") == "drop":
+            self.token += 1
+            return self.token  # a lost write: the caller believes it holds the lease
         if self._entry(key) is not None:
-            return False
-        self.data[key] = [value, None if ttl_ms is None else self.clock.ms + ttl_ms]
-        return True
+            return None
+        self.token += 1
+        self.data[key] = [self.token, self._exp(ttl_ms)]
+        return self.token
 
     def lease_get(self, key):
-        """("hit", value) or ("miss", token): a miss hands out a lease token."""
+        """("hit", value) | ("miss", token) | ("held", None): a miss hands out a lease, a second miss is told it is held."""
         self._io("get")
         e = self._entry(key)
         if e is not None:
             return "hit", e[0]
+        held = self.leases.get(key)
+        if held is not None and held[1] > self.clock.ms:
+            return "held", None
         self.token += 1
-        self.leases[key] = self.token
+        self.leases[key] = (self.token, self.clock.ms + self.lease_ttl_ms)
         return "miss", self.token
 
     def set_with_lease(self, key, value, token, ttl_ms):
-        self._io("set")
-        if self.leases.get(key) != token:
+        """ATOMIC compare-and-set: stores only while the lease `token` is still the key's live lease."""
+        if self._io("set") == "drop":
+            return True
+        held = self.leases.get(key)
+        if held is None or held[0] != token or held[1] <= self.clock.ms:
             return False  # the key was deleted (or leased again) since the miss: the fill is stale
-        self.leases.pop(key, None)
-        self.data[key] = [value, self.clock.ms + ttl_ms]
+        del self.leases[key]
+        self.data[key] = [value, self._exp(ttl_ms)]
+        return True
+
+    def set_if_held(self, key, value, lease_key, token, ttl_ms):
+        """ATOMIC across two keys: stores only while `lease_key` still holds `token` (a lock taken with acquire)."""
+        if self._io("set") == "drop":
+            return True
+        e = self._entry(lease_key)
+        if e is None or e[0] != token:
+            return False
+        self.data[key] = [value, self._exp(ttl_ms)]
         return True
 
     def set_if_newer(self, key, envelope, ttl_ms):
-        """envelope {"v": version, "val": ...}: refuse to replace a higher version with a lower one."""
-        self._io("set")
+        """ATOMIC compare-and-set on the stored envelope's version {"v": n, ...}: a lower version never replaces a higher one."""
+        if self._io("set") == "drop":
+            return True
         e = self._entry(key)
         if e is not None and isinstance(e[0], dict) and e[0].get("v", -1) > envelope["v"]:
             return False
-        self.data[key] = [envelope, self.clock.ms + ttl_ms]
+        self.data[key] = [envelope, self._exp(ttl_ms)]
         return True
 
     def live_items(self):

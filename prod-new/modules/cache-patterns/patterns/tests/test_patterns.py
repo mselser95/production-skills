@@ -35,6 +35,10 @@ VECTOR_IDS = {
         'aside.lost-delete-heals-at-ttl',
         'aside.store-outage-never-fails-a-read',
         'aside.failed-commit-invalidates-nothing',
+        'aside.second-reader-does-not-steal-the-lease',
+        'aside.dead-lease-holder-expires',
+        'aside.unguarded-stale-set-heals-at-ttl',
+        'aside.dropped-fill-is-not-an-error',
     ],
     'guards': [
         'guards.big-value-is-served-but-never-cached',
@@ -49,6 +53,10 @@ VECTOR_IDS = {
         'negative.create-clears-the-marker',
         'negative.origin-error-is-not-not-found',
         'negative.positive-entries-keep-the-long-ttl',
+        'negative.create-racing-a-marker-write-is-refused',
+        'negative.unguarded-marker-bound-is-the-negative-ttl',
+        'negative.store-error-is-never-cached-as-absence',
+        'negative.store-error-on-a-missing-row-writes-no-marker',
     ],
     'read_through': [
         'read_through.loads-once-then-hits',
@@ -68,6 +76,9 @@ VECTOR_IDS = {
         'stampede.xfetch-only-one-refresher-in-a-herd',
         'stampede.xfetch-rand-zero-is-clamped',
         'stampede.xfetch-failed-refresh-serves-the-cached-value',
+        'stampede.write-voids-the-lease',
+        'stampede.late-setter-with-a-voided-lease-is-refused',
+        'stampede.lease-fails-open-when-the-lease-service-errors',
     ],
     'swr': [
         'swr.fresh-entry-is-served-without-the-origin',
@@ -79,6 +90,7 @@ VECTOR_IDS = {
         'swr.stale-if-error-never-serves-past-its-bound',
         'swr.revalidation-failure-keeps-the-entry',
         'swr.miss-with-origin-down-is-an-error',
+        'swr.outage-inside-a-longer-swr-window-serves-up-to-the-swr-bound',
     ],
     'ttl_jitter': [
         'ttl_jitter.ttl-stays-inside-the-band',
@@ -88,6 +100,7 @@ VECTOR_IDS = {
         'ttl_jitter.read-path-fill-uses-jitter',
         'ttl_jitter.no-jitter-config-is-refused',
         'ttl_jitter.jitter-above-the-band-is-refused',
+        'ttl_jitter.upper-edge-reaches-the-top',
     ],
     'two_tier': [
         'two_tier.second-read-is-served-by-l1',
@@ -98,6 +111,10 @@ VECTOR_IDS = {
         'two_tier.l1-is-bounded',
         'two_tier.writer-sees-its-own-write-at-once',
         'two_tier.l1-longer-than-l2-is-refused',
+        'two_tier.stale-l2-fill-is-refused-by-the-lease',
+        'two_tier.unguarded-l2-fill-leaves-the-old-value-until-the-l2-ttl',
+        'two_tier.delayed-invalidation-is-bounded-by-the-l1-ttl',
+        'two_tier.delayed-invalidation-arriving-in-time-clears-l1',
     ],
     'write_behind': [
         'write_behind.queue-bound-rejects-with-backpressure',
@@ -106,12 +123,18 @@ VECTOR_IDS = {
         'write_behind.origin-failure-keeps-the-entry-for-the-next-flush',
         'write_behind.crash-loses-exactly-the-unflushed-writes',
         'write_behind.read-sees-the-acknowledged-write',
+        'write_behind.backlog-drains-one-batch-per-interval',
+        'write_behind.crash-at-the-bound-loses-the-remaining-backlog',
+        'write_behind.big-tick-does-not-delay-the-drain',
+        'write_behind.partial-flushes-keep-order-and-coalescing',
     ],
     'write_through': [
         'write_through.write-populates-cache',
         'write_through.failed-commit-leaves-cache-untouched',
         'write_through.older-version-never-replaces-newer',
         'write_through.cache-set-failure-deletes-the-old-value',
+        'write_through.unguarded-put-bound-is-the-ttl',
+        'write_through.tombstone-blocks-an-older-fill-after-the-repair',
     ],
 }
 
@@ -167,6 +190,58 @@ class Mutants(unittest.TestCase):
             self.assertEqual(failing(os.path.join(d, "ref")), {})
         finally:
             shutil.rmtree(d)
+
+
+def _bad_vector(**over):
+    """A minimal valid aside vector, with `over` applied: the runner must refuse every typo below, never run it green."""
+    v = {"id": "aside.x", "title": "t", "subject": "aside", "config": {"ttl_ms": 1000}, "origin": {"rows": {"k": "v"}},
+         "steps": [{"op": "get", "key": "k", "as": "a"}], "expect": {"results": {"a": {"value": "v"}}}}
+    v.update(over)
+    return v
+
+
+class Strictness(unittest.TestCase):
+    """A typo is a failure, never a green vector."""
+
+    def run_it(self, vec):
+        return runner.run_vector(vec, runner.load_ref(REF))
+
+    def test_the_minimal_vector_is_green(self):
+        self.assertEqual(self.run_it(_bad_vector()), [])
+
+    def test_unknown_config_key_is_refused(self):
+        self.assertTrue(any("schema" in p for p in self.run_it(_bad_vector(config={"ttl_ms": 1000, "gaurd": "none"}))))
+
+    def test_missing_config_key_is_refused(self):
+        self.assertTrue(any("schema" in p for p in self.run_it(_bad_vector(config={}))))
+
+    def test_unknown_op_is_refused(self):
+        self.assertTrue(any("unknown op" in p for p in self.run_it(_bad_vector(steps=[{"op": "sleep", "ms": 5}]))))
+
+    def test_unknown_expect_key_is_refused(self):
+        self.assertTrue(any("unknown expect key" in p for p in self.run_it(_bad_vector(expect={"metricz": {}}))))
+
+    def test_unknown_metric_is_refused_even_when_expected_zero(self):
+        self.assertTrue(any("unknown metric" in p for p in self.run_it(_bad_vector(expect={"metrics": {"fill_refusd": 0}}))))
+
+    def test_misspelt_result_field_is_refused_by_the_schema(self):
+        doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(expect={"results": {"a": {"eror": None}}})]}
+        self.assertTrue(any("unknown field" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+
+    def test_unknown_store_key_is_refused_by_the_schema(self):
+        doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(store={"latency": 5})]}
+        self.assertTrue(any("unknown store key" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+
+    def test_tasks_must_be_a_list_and_the_schema_version_is_2(self):
+        step = {"op": "interleave", "tasks": {"r": {"do": "get", "key": "k"}}, "order": ["r"]}
+        doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(steps=[step], expect={})]}
+        self.assertTrue(any("LIST" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+        doc = {"schema": 1, "pattern": "aside", "vectors": [_bad_vector()]}
+        self.assertTrue(any("schema must be 2" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
+
+    def test_unknown_call_counter_is_refused_by_the_schema(self):
+        doc = {"schema": 2, "pattern": "aside", "vectors": [_bad_vector(expect={"calls": {"origin_loads": 1}})]}
+        self.assertTrue(any("unknown counter" in e for e in runner.validate(doc, set(runner.load_ref(REF).SUBJECTS))))
 
 
 def _vector_test(vid):

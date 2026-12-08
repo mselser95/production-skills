@@ -1,4 +1,4 @@
-{"schema": 1, "pattern": "guards", "vectors": [
+{"schema": 2, "pattern": "guards", "vectors": [
  {"id": "guards.big-value-is-served-but-never-cached", "title": "a value over the cap is returned to the caller, not stored, and is not an error", "subject": "guards", "config": {"ttl_ms": 60000, "max_value_bytes": 10, "hot_keys": ["h:1"], "replicas": 4}, "origin": {"rows": {"b:1": "aaaaaaaaaaa"}},
   "steps": [
    {"op": "get", "key": "b:1", "as": "a"}

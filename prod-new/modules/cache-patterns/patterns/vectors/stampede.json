@@ -1,4 +1,4 @@
-{"schema": 1, "pattern": "stampede", "vectors": [
+{"schema": 2, "pattern": "stampede", "vectors": [
  {"id": "stampede.single-flight-collapses-a-herd-to-one-load", "title": "100 concurrent callers on one cold key cause one origin load and all receive its value", "subject": "single_flight", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 50},
   "steps": [
    {"op": "herd", "key": "u:1", "callers": 100, "as": "h"}
@@ -19,19 +19,19 @@
   "expect": {"herd": {"h": {"count": 5, "errors": 5}}, "results": {"a": {"value": "v1", "source": "origin", "error": null}}, "calls": {"origin_load": 2}}},
  {"id": "stampede.lease-lets-one-process-load", "title": "of two processes missing the same key one takes the lease and loads; the other polls and receives the filled value", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 50},
   "steps": [
-   {"op": "interleave", "tasks": {"a": {"do": "get", "key": "u:1", "node": "A"}, "b": {"do": "get", "key": "u:1", "node": "B"}}, "order": ["a", "b", "b", "a", "b"]}
+   {"op": "interleave", "tasks": [{"name": "a", "do": "get", "key": "u:1", "node": "A"}, {"name": "b", "do": "get", "key": "u:1", "node": "B"}], "order": ["a", "b", "b", "a", "b"]}
   ],
-  "expect": {"results": {"a": {"source": "origin", "waited_ms": 0}, "b": {"value": "v1", "source": "waited", "waited_ms": 200}}, "calls": {"origin_load": 1, "store_set_nx": 2}, "store": {"lease:u:1": {"value": "A"}}}},
+  "expect": {"results": {"a": {"source": "origin", "waited_ms": 0}, "b": {"value": "v1", "source": "waited", "waited_ms": 200}}, "calls": {"origin_load": 1, "store_set_nx": 2}, "store": {"lease:u:1": {"value": 1}}}},
  {"id": "stampede.lease-has-a-ttl-so-a-dead-winner-cannot-block", "title": "when the lease holder dies, the lease expires on its own and the next caller loads at once", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 50},
   "steps": [
-   {"op": "interleave", "tasks": {"a": {"do": "get", "key": "u:1", "node": "A"}}, "order": ["a"], "abandon": ["a"]},
+   {"op": "interleave", "tasks": [{"name": "a", "do": "get", "key": "u:1", "node": "A"}], "order": ["a"], "abandon": ["a"]},
    {"op": "tick", "ms": 5000},
    {"op": "get", "key": "u:1", "as": "b", "node": "B"}
   ],
-  "expect": {"results": {"b": {"value": "v1", "source": "origin", "waited_ms": 0}}, "calls": {"origin_load": 2}, "store": {"lease:u:1": {"value": "B", "ttl_ms": {"gt": 0, "le": 5000}}}}},
+  "expect": {"results": {"b": {"value": "v1", "source": "origin", "waited_ms": 0}}, "calls": {"origin_load": 2}, "store": {"lease:u:1": {"value": 2, "ttl_ms": {"gt": 0, "le": 5000}}}}},
  {"id": "stampede.lease-loser-fails-open-after-the-cap", "title": "a caller that waits max_wait_ms for a live lease holder loads for itself instead of failing", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}},
   "steps": [
-   {"op": "interleave", "tasks": {"a": {"do": "get", "key": "u:1", "node": "A"}}, "order": ["a"], "abandon": ["a"]},
+   {"op": "interleave", "tasks": [{"name": "a", "do": "get", "key": "u:1", "node": "A"}], "order": ["a"], "abandon": ["a"]},
    {"op": "get", "key": "u:1", "as": "b", "node": "B"}
   ],
   "expect": {"results": {"b": {"value": "v1", "source": "origin-after-wait", "waited_ms": 1000}}, "metrics": {"wait_cap": 1}, "calls": {"origin_load": 2}}},
@@ -41,7 +41,7 @@
    {"op": "tick", "ms": 7600},
    {"op": "get", "key": "u:1", "as": "b"}
   ],
-  "expect": {"results": {"b": {"source": "hit"}}, "calls": {"origin_load": 1}, "metrics": {"refreshed": null}}},
+  "expect": {"results": {"b": {"source": "hit"}}, "calls": {"origin_load": 1}, "metrics": {"refreshed": 0}}},
  {"id": "stampede.xfetch-refreshes-early-near-expiry", "title": "2300 ms before expiry the same entry is inside the early window and is refreshed", "subject": "xfetch", "config": {"ttl_ms": 10000, "beta": 1.0}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 1000}, "rng": [0.1],
   "steps": [
    {"op": "get", "key": "u:1", "as": "a"},
@@ -69,5 +69,24 @@
    {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
    {"op": "get", "key": "u:1", "as": "b"}
   ],
-  "expect": {"results": {"b": {"value": "v1", "source": "hit", "error": null}}, "metrics": {"refresh_failed": 1}}}
+  "expect": {"results": {"b": {"value": "v1", "source": "hit", "error": null}}, "metrics": {"refresh_failed": 1}}},
+ {"id": "stampede.write-voids-the-lease", "title": "a write deletes the lease with the key: a reader right after it takes the lease and loads at once instead of waiting out the old holder's lease", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "write", "key": "u:1", "value": "v2", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"}
+  ],
+  "expect": {"results": {"b": {"value": "v2", "source": "origin", "waited_ms": 0}}}},
+ {"id": "stampede.late-setter-with-a-voided-lease-is-refused", "title": "a holder that loaded before a write cannot fill after it: its lease token was voided by the write", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "a", "do": "get", "key": "u:1", "node": "A"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2", "node": "B"}], "order": ["a", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "after", "node": "B"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "origin", "waited_ms": 0}}, "metrics": {"fill_refused": 1}, "store": {"u:1": {"value": "v2"}}}},
+ {"id": "stampede.lease-fails-open-when-the-lease-service-errors", "title": "if the lease write itself fails the caller loads directly instead of failing or waiting", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "set_nx", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin", "waited_ms": 0, "error": null}}, "metrics": {"lease_unavailable": 1}}}
 ]}

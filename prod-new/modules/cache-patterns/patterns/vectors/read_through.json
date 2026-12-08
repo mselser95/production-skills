@@ -1,4 +1,4 @@
-{"schema": 1, "pattern": "read_through", "vectors": [
+{"schema": 2, "pattern": "read_through", "vectors": [
  {"id": "read_through.loads-once-then-hits", "title": "the cache layer loads on a miss and serves the next read from the store", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
   "steps": [
    {"op": "get", "key": "u:1", "as": "a"},

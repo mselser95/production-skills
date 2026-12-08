@@ -29,3 +29,4 @@ Staleness is at most base*(1+frac); the mean is the base.
 - `ttl_jitter.read-path-fill-uses-jitter`: a fill on a miss draws its TTL from the same band (random source 0 gives the lower edge)
 - `ttl_jitter.no-jitter-config-is-refused`: a jitter fraction of 0 is refused: it is the thundering expiry the pattern exists to prevent
 - `ttl_jitter.jitter-above-the-band-is-refused`: a jitter fraction above 0.2 is refused: it makes the staleness bound too loose to state
+- `ttl_jitter.upper-edge-reaches-the-top`: a random draw of 1 gives exactly base*(1+frac): the band is closed at the top

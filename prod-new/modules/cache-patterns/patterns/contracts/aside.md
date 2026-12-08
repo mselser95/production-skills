@@ -8,10 +8,18 @@ Reference subject: `aside`. Vectors: `patterns/vectors/aside.json`. Reading the 
 
 1. Order on write: commit to the origin first, delete second. A delete before the commit lets a reader repopulate the old value between the two.
 2. A write never sets the cache. Two writers whose invalidations reach the store in either order must leave the key absent, never the older value.
-3. A fill that began before an invalidation must be refused. Guard options: a lease handed out on the miss and voided by the delete (what the reference does), or a version compare on the stored value. With no guard the stale-set race below is open.
+3. A fill that began before an invalidation must be refused. The guard is a lease handed out on the miss and voided by the delete: the fill is accepted only while its lease is still the key's lease. A reader that misses while another holds a live lease is told it is HELD: it loads from the origin, serves its caller, and does not fill. A lease expires (a store setting), so a reader that died holding it blocks fills only that long. With no guard (`guard: none`) the stale-set race below is open.
 4. A failed commit invalidates nothing. A failed or lost delete is not an error to the caller; the TTL is the bound.
 5. Every filled key has a TTL. It is the only thing that heals a delete that never arrived.
-6. Fail open: an unreachable store is a miss for reads and a no-op fill, never a failed request.
+6. Fail open: an unreachable store is a miss for reads and a no-op fill, never a failed request. A fill the store loses silently costs a later origin read and nothing else.
+
+## Store requirements
+
+Rule 3 needs one ATOMIC compare-and-set from the store: "write this value only if the lease issued on my miss is still the key's current lease; a delete voids every lease on the key".
+- memcached: the meta commands (a miss that vivifies the item returns a win flag and a CAS token, a delete marks it invalidated, the set carries the CAS token), or classic `gets` / `cas` with `add`. The cache-memcached module's README describes the lease flags.
+- Redis / Valkey: a server-side script, or WATCH / MULTI / EXEC around a lease or version key. cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL. (Its README offers `SET NX PX` as a lock; that is the stampede lock, not this guard.)
+- Without the primitive configure `guard: none`: the race is open and a stale value is served for at most the TTL (vector `aside.unguarded-stale-set-heals-at-ttl`). The TTL is then the whole consistency bound, so size it from the staleness budget.
+The fake store implements the primitive as `lease_get` / `set_with_lease`. It models neither eviction nor the real servers' time resolution (see `vectors/SCHEMA.md`, "Fake store versus real servers").
 
 ## Failure modes
 
@@ -22,7 +30,7 @@ Reference subject: `aside`. Vectors: `patterns/vectors/aside.json`. Reading the 
 
 ## Bound
 
-Staleness is bounded by the TTL when the delete is lost, and by nothing but the race window when the guard is on and every delete arrives.
+Guard on and every delete arrives: no stale fill survives the race. A lost delete, or no guard: stale for at most the TTL.
 
 ## Vectors
 
@@ -35,3 +43,7 @@ Staleness is bounded by the TTL when the delete is lost, and by nothing but the 
 - `aside.lost-delete-heals-at-ttl`: a delete that never reaches the store leaves a stale value for at most the TTL
 - `aside.store-outage-never-fails-a-read`: an unreachable store is a miss: the read is served from the origin and nothing is filled
 - `aside.failed-commit-invalidates-nothing`: a write that failed to commit leaves the cache as it was
+- `aside.second-reader-does-not-steal-the-lease`: a reader that misses while another holds the lease is told it is held: it loads but does not fill, and the holder's fill is accepted
+- `aside.dead-lease-holder-expires`: a reader that died holding the lease blocks fills only until the lease expires (a fake-store setting, 10000 ms here)
+- `aside.unguarded-stale-set-heals-at-ttl`: FAILURE MODE, the specified fallback when the store cannot do the guarded fill: the stale value is served until the TTL and not longer
+- `aside.dropped-fill-is-not-an-error`: a fill the store silently loses costs a later origin read and nothing else

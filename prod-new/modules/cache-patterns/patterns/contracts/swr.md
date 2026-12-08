@@ -7,11 +7,11 @@ Reference subject: `swr`. Vectors: `patterns/vectors/swr.json`. Reading the vect
 ## Contract
 
 1. Fresh entries never touch the origin.
-2. A stale read inside the swr window returns the stale value immediately, marked, and queues ONE revalidation per key per process, however many readers arrive.
+2. A stale read inside the swr window returns the stale value immediately, marked, and queues ONE revalidation per key per process, however many readers arrive. This holds during an origin outage too: the stale read does not ask the origin.
 3. The stale read itself performs no origin call; the revalidation runs in the background (the reference's `drain`).
-4. A failed revalidation leaves the entry as it is.
+4. A failed revalidation leaves the entry as it is: it does not delete it and does not extend its window.
 5. Past the swr window the load is synchronous, and the caller is not served stale unless the load fails.
-6. Stale-if-error is a bound the code enforces: past fresh + sie_ms the stale value is not served, even though the store still holds it (retention is longer than the bound on purpose). The error surfaces.
+6. Stale-if-error is a bound the code enforces: past fresh + sie_ms the stale value is not served by the error path, even though the store still holds it (retention is longer than the bound on purpose). The error surfaces.
 7. With nothing cached and the origin down there is nothing to serve: an error.
 
 ## Failure modes
@@ -22,7 +22,7 @@ Reference subject: `swr`. Vectors: `patterns/vectors/swr.json`. Reading the vect
 
 ## Bound
 
-Served age is at most fresh + swr_ms normally and at most fresh + sie_ms during an origin outage.
+Served age is at most fresh + max(swr_ms, sie_ms): inside the swr window stale is served without asking the origin, and the sie window extends it only when sie_ms is the larger. Set sie_ms at least swr_ms if the outage bound is meant to be sie_ms.
 
 ## Vectors
 
@@ -35,3 +35,4 @@ Served age is at most fresh + swr_ms normally and at most fresh + sie_ms during 
 - `swr.stale-if-error-never-serves-past-its-bound`: at fresh + sie the stale value is no longer served although the store still holds it: the error surfaces
 - `swr.revalidation-failure-keeps-the-entry`: a failed revalidation leaves the entry untouched
 - `swr.miss-with-origin-down-is-an-error`: with nothing cached and the origin down there is nothing to serve
+- `swr.outage-inside-a-longer-swr-window-serves-up-to-the-swr-bound`: when swr_ms exceeds sie_ms an outage still serves stale until fresh + swr_ms, and an error from then on: the bound is the larger window

@@ -24,6 +24,10 @@ STEP_KEYS = {
 }
 EXPECT_KEYS = {"results", "herd", "calls", "store", "origin", "metrics", "elapsed_ms"}
 TOP_KEYS = {"id", "title", "subject", "config", "store", "origin", "rng", "steps", "expect", "expect_config_error", "demonstrates"}
+RESULT_KEYS = {"value", "source", "error", "waited_ms"}
+HERD_KEYS = {"count", "errors", "values", "sources"}
+STORE_CFG, ORIGIN_CFG = {"latency_ms", "lease_ttl_ms"}, {"rows", "load_latency_ms"}
+SCHEMA_VERSION = 2
 CALLS = ("origin_load", "origin_commit", "store_get", "store_set", "store_delete", "store_set_nx")
 
 
@@ -43,8 +47,8 @@ def validate(doc, subjects, fname="?"):
     errs = []
     if not isinstance(doc, dict) or set(doc) != {"schema", "pattern", "vectors"}:
         return ["%s: top level must be exactly {schema, pattern, vectors}" % fname]
-    if doc["schema"] != 1:
-        errs.append("%s: schema must be 1" % fname)
+    if doc["schema"] != SCHEMA_VERSION:
+        errs.append("%s: schema must be %d" % (fname, SCHEMA_VERSION))
     if not isinstance(doc["pattern"], str) or not isinstance(doc["vectors"], list) or not doc["vectors"]:
         return errs + ["%s: pattern must be a string and vectors a non-empty list" % fname]
     seen = set()
@@ -63,6 +67,9 @@ def validate(doc, subjects, fname="?"):
         seen.add(vid)
         for k in set(v) - TOP_KEYS:
             errs.append("%s: unknown key %r" % (tag, k))
+        for key, allowed in (("store", STORE_CFG), ("origin", ORIGIN_CFG)):
+            for k in set(v.get(key) or {}) - allowed:
+                errs.append("%s: unknown %s key %r" % (tag, key, k))
         for k in ("title", "subject", "config", "steps", "expect"):
             if k not in v:
                 errs.append("%s: missing %r" % (tag, k))
@@ -94,22 +101,31 @@ def validate(doc, subjects, fname="?"):
                 labels.add(lab)
             if op == "interleave":
                 tasks = s.get("tasks")
-                if not isinstance(tasks, dict) or not tasks:
-                    errs.append("%s: step %d: tasks must be a non-empty object" % (tag, i))
+                if not isinstance(tasks, list) or not tasks:
+                    errs.append("%s: step %d: tasks must be a non-empty LIST of {name, do, key, ...} (order is the list order)" % (tag, i))
                     continue
-                for name, t in tasks.items():
-                    if not isinstance(t, dict) or t.get("do") not in ("get", "write") or "key" not in t or set(t) - {"do", "key", "value", "node"}:
-                        errs.append("%s: step %d: task %r must be {do: get|write, key, [value], [node]}" % (tag, i, name))
-                    labels.add(name)
+                names = []
+                for t in tasks:
+                    if not isinstance(t, dict) or "name" not in t or t.get("do") not in ("get", "write") or "key" not in t or set(t) - {"name", "do", "key", "value", "node"}:
+                        errs.append("%s: step %d: a task must be {name, do: get|write, key, [value], [node]}: %r" % (tag, i, t))
+                        continue
+                    if t["name"] in names:
+                        errs.append("%s: step %d: task name %r is used twice" % (tag, i, t["name"]))
+                    names.append(t["name"])
+                    labels.add(t["name"])
                 for name in list(s.get("order", [])) + list(s.get("abandon", [])):
-                    if name not in tasks:
+                    if name not in names:
                         errs.append("%s: step %d: %r is not a task" % (tag, i, name))
         for k in set(v["expect"]) - EXPECT_KEYS:
             errs.append("%s: unknown expect key %r" % (tag, k))
-        for k in ("results", "herd"):
-            for lab in v["expect"].get(k, {}):
+        for k, allowed in (("results", RESULT_KEYS), ("herd", HERD_KEYS)):
+            for lab, want in v["expect"].get(k, {}).items():
                 if lab not in labels:
                     errs.append("%s: expect.%s names %r, no step produces it" % (tag, k, lab))
+                for f in set(want if isinstance(want, dict) else {}) - allowed:
+                    errs.append("%s: expect.%s.%s: unknown field %r" % (tag, k, lab, f))
+        for c in set(v["expect"].get("calls", {})) - set(CALLS):
+            errs.append("%s: expect.calls: unknown counter %r" % (tag, c))
         if v.get("expect_config_error") and v["steps"]:
             errs.append("%s: a config-error vector has no steps" % tag)
         rng = v.get("rng", [0.5])
@@ -143,11 +159,19 @@ def run_vector(vec, ref):
     world = ref.World(vec)
     try:
         subj = ref.SUBJECTS[vec["subject"]](world, vec["config"])
+    except core.SchemaError as e:
+        return ["schema: %s" % e]
     except core.ConfigError as e:
         return [] if vec.get("expect_config_error") else ["config refused: %s" % e]
     if vec.get("expect_config_error"):
         return ["config was accepted, the vector expects it refused"]
     results, herd = {}, {}
+    for s in vec["steps"]:
+        if s.get("op") not in STEP_KEYS:
+            return ["schema: unknown op %r" % s.get("op")]
+    for k in vec["expect"]:
+        if k not in EXPECT_KEYS:
+            return ["schema: unknown expect key %r" % k]
     try:
         for s in vec["steps"]:
             op = s["op"]
@@ -163,7 +187,7 @@ def run_vector(vec, ref):
             elif op == "fault":
                 world.faults.add(s["target"], s["on"], s["mode"], s.get("times", 1), s.get("ms", 0))
             elif op == "interleave":
-                tasks = {n: _task(subj, world, t) for n, t in s["tasks"].items()}
+                tasks = {t["name"]: _task(subj, world, t) for t in s["tasks"]}
                 for n in s["order"]:
                     tasks[n].step()
                 for n in s.get("abandon", []):
@@ -201,7 +225,7 @@ def run_vector(vec, ref):
              "store_delete": world.store.calls.get("delete", 0), "store_set_nx": world.store.calls.get("set_nx", 0)}
     obs = {"results": results, "herd": herd, "calls": calls, "store": world.store.live_items(), "origin": dict(world.origin.rows),
            "metrics": subj.observe(), "elapsed_ms": world.clock.ms}
-    out = []
+    out = ["metrics: unknown metric %r (this subject reports %s)" % (m, sorted(obs["metrics"])) for m in vec["expect"].get("metrics", {}) if m not in obs["metrics"]]
     for k, want in vec["expect"].items():
         match(want, obs[k], k, out)
     return out

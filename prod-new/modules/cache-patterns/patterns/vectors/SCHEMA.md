@@ -1,8 +1,8 @@
-# Vector schema (version 1)
+# Vector schema (version 2)
 
-A vector file is `{"schema": 1, "pattern": "<name>", "vectors": [ ... ]}`. Any language can reuse the JSON: write a runner that
-builds the world below, plays the steps, builds the observation and matches `expect` against it. `ref/runner.py` is the reference
-runner; `ref/runner.py --validate` checks a file against this schema (unknown keys and ops are errors, never ignored).
+A vector file is `{"schema": 2, "pattern": "<name>", "vectors": [ ... ]}`. Any language can reuse the JSON: write a runner that
+builds the world below (version 2 made `tasks` a list: version 1 relied on the key order of a JSON object), plays the steps, builds the observation and matches `expect` against it. `ref/runner.py` is the reference
+runner; `ref/runner.py --validate` checks a file against this schema (unknown keys, ops, expectation keys, call counters and result fields are errors, never ignored; the runner also refuses an unknown or missing `config` key and an expected metric the subject does not report).
 
 ## A vector
 
@@ -13,7 +13,7 @@ runner; `ref/runner.py --validate` checks a file against this schema (unknown ke
 | `subject` | which pattern implementation is under test (a name the implementation registers; the reference's are in `ref/patterns.py` `SUBJECTS`) |
 | `config` | the subject's configuration (TTLs in ms, bounds, flags); documented in the pattern's contract |
 | `origin` | `{"rows": {key: value}, "load_latency_ms": n}`: the database. A missing key is not found. Values are never `null`. Every row starts at version 1; each commit adds 1 |
-| `store` | `{"latency_ms": n}` simulated cost of each store call (default 0) |
+| `store` | `{"latency_ms": n, "lease_ttl_ms": n}`: simulated cost of each store call (default 0) and how long a miss lease lives (default 10000, a fake-store setting) |
 | `rng` | the random source: a list of numbers in [0, 1] returned in order and cycled, or `{"sweep": n}` meaning `i/n` for i in 0..n-1 |
 | `steps` | the script, below |
 | `expect` | what must hold at the end, below |
@@ -32,7 +32,7 @@ real sleep is invalid.
 | `get` | `key`, `node`?, `as`? | one caller reads to completion; `as` records its result |
 | `write` | `key`, `value`, `node`?, `as`? | one caller writes to completion |
 | `fault` | `target` store/origin/bus, `on` (an operation: get, set, delete, set_nx, load, commit, deliver), `mode` fail/drop/slow, `times`?, `ms`? | arm a fault for the next `times` (default 1) matching calls. `fail` raises, `drop` pretends it worked (a lost delete, a lost bus message), `slow` advances the clock by `ms` |
-| `interleave` | `tasks` {name: {do get/write, key, value?, node?}}, `order` [names], `abandon`? [names] | start the named callers and advance them one POINT at a time in `order`; then close the `abandon`ed ones (a crash); then run the rest to completion in declaration order |
+| `interleave` | `tasks` LIST of {name, do get/write, key, value?, node?}, `order` [names], `abandon`? [names] | start the named callers and advance them one POINT at a time in `order`; then close the `abandon`ed ones (a crash); then run the rest to completion in the order of the `tasks` list |
 | `herd` | `key`, `callers`, `nodes`?, `as` | `callers` simultaneous reads, advanced one POINT each per round in turn, caller i on `nodes[i % len]` |
 | `drain` | | run the subject's background work (revalidations) |
 | `flush` | | force the subject's queue to flush |
@@ -58,6 +58,25 @@ has read the origin and before it fills the cache). Between two POINTs everythin
 - `calls`: `origin_load, origin_commit, store_get, store_set, store_delete, store_set_nx`, each a count (0 when never called).
 - `store`: every live key as `{value, ttl_ms}` (`ttl_ms` null for no expiry). Expecting `null` means the key is absent.
 - `origin`: the rows; `null` means absent.
-- `metrics`: the subject's counters and gauges (named in its contract); an absent counter is `null`.
+- `metrics`: the subject's counters and gauges. Every counter the subject declares is reported, 0 when it never fired, so `0` is a real expectation; naming a metric the subject does not report fails the vector (a typo cannot pass as null).
 - Matching: an object matches as a subset (extra keys in the observation are ignored); a scalar or list must be equal; an object
   whose keys are all among `eq, ne, ge, le, gt, lt` compares a number.
+
+## Fake store versus real servers
+
+The reference store is a model, not a server. A vector's verdict is about the contract; each difference below is a place a live lane
+must confirm the real server before the contract is trusted on it.
+
+- Expiry instant: an entry is live strictly BEFORE its expiry time and gone AT it (`expires_at > now`). Redis and memcached differ by
+  one time unit at that instant, so every bound in a contract is "at most the TTL, give or take one unit"; no vector sits on the edge
+  except where a contract states the edge (`negative` expires at exactly the TTL).
+- TTL resolution: the fake takes milliseconds. memcached takes whole seconds: a client rounds a millisecond TTL UP to the next whole
+  second (never shorter than asked, so a bound is never undershot) and states the rounded value in its staleness budget.
+- Eviction: none is modelled. An entry lives until its TTL, a delete or an overwrite. A real store may drop any entry early, which
+  only turns a hit into a miss: every contract is safe under early loss, and no vector asserts that an entry is still there past
+  what the contract promises.
+- Leases: a miss hands out a token; a second miss while it is live is told "held" and gets no token; a delete, or the lease's expiry,
+  voids it; a guarded set is accepted only with the live token. A fault of mode `drop` on a set (plain, guarded or lease-taking)
+  makes it return success without storing.
+- Atomic compare-and-set (`set_with_lease`, `set_if_held`, `set_if_newer`) is one step in the fake. See each contract's "Store
+  requirements" for what a real store must offer.

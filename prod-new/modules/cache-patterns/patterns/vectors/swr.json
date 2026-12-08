@@ -1,4 +1,4 @@
-{"schema": 1, "pattern": "swr", "vectors": [
+{"schema": 2, "pattern": "swr", "vectors": [
  {"id": "swr.fresh-entry-is-served-without-the-origin", "title": "inside the fresh window the entry is a plain hit", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
   "steps": [
    {"op": "get", "key": "u:1", "as": "a"},
@@ -68,5 +68,17 @@
    {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
    {"op": "get", "key": "u:1", "as": "a"}
   ],
-  "expect": {"results": {"a": {"value": null, "error": "origin"}}}}
+  "expect": {"results": {"a": {"value": null, "error": "origin"}}}},
+ {"id": "swr.outage-inside-a-longer-swr-window-serves-up-to-the-swr-bound", "title": "when swr_ms exceeds sie_ms an outage still serves stale until fresh + swr_ms, and an error from then on: the bound is the larger window", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 6000, "sie_ms": 2000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 4000},
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "b"},
+   {"op": "drain"},
+   {"op": "tick", "ms": 3000},
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "c"}
+  ],
+  "expect": {"results": {"b": {"value": "v1", "source": "stale-while-revalidate"}, "c": {"value": null, "error": "origin"}}, "metrics": {"revalidate_failed": 1}}}
 ]}

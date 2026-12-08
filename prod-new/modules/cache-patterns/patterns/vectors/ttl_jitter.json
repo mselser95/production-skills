@@ -1,4 +1,4 @@
-{"schema": 1, "pattern": "ttl_jitter", "vectors": [
+{"schema": 2, "pattern": "ttl_jitter", "vectors": [
  {"id": "ttl_jitter.ttl-stays-inside-the-band", "title": "every assigned TTL lies within base*(1-frac) .. base*(1+frac)", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "rng": {"sweep": 100},
   "steps": [
    {"op": "fill_many", "count": 100, "prefix": "j:", "value": "x"}
@@ -33,5 +33,10 @@
  {"id": "ttl_jitter.jitter-above-the-band-is-refused", "title": "a jitter fraction above 0.2 is refused: it makes the staleness bound too loose to state", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.6}, "expect_config_error": true,
   "steps": [
   ],
-  "expect": {}}
+  "expect": {}},
+ {"id": "ttl_jitter.upper-edge-reaches-the-top", "title": "a random draw of 1 gives exactly base*(1+frac): the band is closed at the top", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "origin": {"rows": {"u:1": "v1"}}, "rng": [1.0],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"store": {"u:1": {"ttl_ms": 69000}}}}
 ]}
