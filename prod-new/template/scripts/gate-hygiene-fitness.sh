@@ -39,6 +39,22 @@
 #                           It parses and executes nothing; a script that dies
 #                           on its first line passes it.
 #
+# EXEMPTIONS. A rule is a measured hazard, but a few lines are the legitimate
+# exception (a `bash -n` that tells an unparsable MUTANT from one the cases
+# catch guards a mutation; it validates nothing). The only way to say so is an
+# inline marker, on the same line or on the comment line directly above it:
+#
+#     # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation
+#     if ! bash -n "$mutant"; then ...
+#
+# It exempts exactly ONE named rule on exactly ONE line. A marker with no reason
+# of at least 12 characters, or naming a rule that does not exist, is itself a
+# finding (HYGIENE-OK-INVALID) and exempts nothing. EVERY exemption is printed
+# (`exempt  file:line  RULE  reason`) and counted in the summary line, so they
+# cannot accumulate unseen. A marker below a trailing `code # hygiene-ok: ...`
+# applies to that line only, never to the next one; a marker whose `#` sits
+# inside an open quote is not a marker (a string that merely mentions one).
+#
 # HONEST SCOPE, because a check that overclaims is worse than one that scopes
 # itself. This is a TEXT pass over shell sources, not a parse. Known false
 # negatives, none of which anything here claims to cover:
@@ -91,7 +107,14 @@ guarded='(\|\||&&|if |while |until |\$\(|`)'
 prefix_assign='^[[:space:]]*([A-Za-z_][A-Za-z_0-9]*)=[^[:space:];&|]+[[:space:]]+([^;&|]*)$'
 pkill_x='pkill[[:space:]]+(-[a-zA-Z0-9]+[[:space:]]+)*-[a-zA-Z]*x'
 grepq_pipe='(^|[^|])\|[[:space:]]*grep[[:space:]]+(-[a-zA-Z]*[[:space:]]+)*-[a-zA-Z]*q'
-findings=0
+findings=0; exempts=0
+KNOWN_RULES=' PKILL-X-FALSE-SUCCESS PREFIX-ASSIGN-EXPAND BARE-GREP-UNDER-SET-E GREPQ-UNDER-PIPEFAIL BASH-N-AS-VALIDATION '
+hygiene_ok='#[[:space:]]*hygiene-ok:[[:space:]]*([^[:space:]]*)[[:space:]]*(.*)$'
+# The quote stripper. A `"` pair NESTED inside `"$( ... )"` used to pair wrongly
+# and delete the pipeline inside the substitution, so `r="$(p | grep -q a ...)"`
+# was reported clean. The two leading substitutions open the substitution up
+# first (`"$(` -> ` $(`, `)"` -> `) `); the plain quote pairs are removed after.
+strip_sed="s/\"\$(/ \$(/g; s/)\"/) /g; s/'[^']*'//g; s/\"[^\"]*\"//g"
 # GREPQ-UNDER-PIPEFAIL WAS ADVISORY until 2026-11-27, and the reason it gave was
 # "latent, not broken": whether the writer takes SIGPIPE depends on whether it is
 # still writing when grep exits, so a small `printf` rarely trips it. That was
@@ -117,21 +140,31 @@ trap '[[ -n "$strip_tmp" ]] && rm -f "$strip_tmp"' EXIT
 # In one-pass mode a file's findings are held until the file is known to be in
 # lockstep with its stripped copy (see scan_file), so a rescan cannot report twice.
 report() {
+  # An exemption applies to this line and this rule only (set by scan_file).
+  [[ "$ex_here" == *" $3 "* ]] && return
   if (( per_line )); then
     printf '  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; findings=$((findings+1))
   else
     printf -v one '  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; file_out+="$one"; file_findings=$((file_findings+1))
   fi
 }
-no_tmp=0; per_line=0; file_out=""; file_findings=0; one=""
+# list_exempt FILE LINE RULE REASON -- every exemption is shown, never silent.
+list_exempt() {
+  if (( per_line )); then
+    printf '  exempt  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; exempts=$((exempts+1))
+  else
+    printf -v one '  exempt  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; file_out+="$one"; file_exempts=$((file_exempts+1))
+  fi
+}
+no_tmp=0; per_line=0; file_out=""; file_findings=0; file_exempts=0; one=""; ex_here=""
 
 # One file, scanned in lockstep with its quote-stripped copy on fd 3 (or, when
 # per_line is set, stripping each line itself). Returns 1 if the two went out of
 # step -- fd 3 short of the source, or lines left over at the end -- so the caller
 # can rescan that file per line instead of judging lines against the wrong text.
 scan_file() {
-  local n=0 line unquoted var rest
-  file_out=""; file_findings=0
+  local n=0 line unquoted var rest m_id m_reason pre q ex_next=""
+  file_out=""; file_findings=0; file_exempts=0
   {
   while IFS= read -r line || [[ -n "$line" ]]; do
     n=$((n+1))
@@ -139,6 +172,32 @@ scan_file() {
       # fd 3 ran dry before the source did: out of lockstep, rescan per line.
       IFS= read -r unquoted <&3 || [[ -n "$unquoted" ]] || return 1
     fi
+
+    # Exemption marker (see EXEMPTIONS). ex_here = rules exempted on THIS line.
+    ex_here="$ex_next"; ex_next=""
+    if [[ "$line" == *hygiene-ok:* && "$line" =~ $hygiene_ok ]]; then
+      m_id="${BASH_REMATCH[1]}"; m_reason="${BASH_REMATCH[2]}"
+      m_reason="${m_reason%"${m_reason##*[![:space:]]}"}"
+      pre="${line:0:${#line}-${#BASH_REMATCH[0]}}"
+      if [[ "$pre" =~ ^[[:space:]]*$ ]] || { [[ "$pre" =~ [[:space:]]$ && ! "$pre" =~ ^[[:space:]]*# ]] \
+           && q="${pre//[^\"]/}" && (( ${#q} % 2 == 0 )) && q="${pre//[^\']/}" && (( ${#q} % 2 == 0 )); }; then
+        if [[ -z "$m_id" || "$KNOWN_RULES" != *" $m_id "* ]]; then
+          report "$f" "$n" "HYGIENE-OK-INVALID" "exempts nothing: '$m_id' is not a rule of this gate"
+        elif (( ${#m_reason} < 12 )); then
+          report "$f" "$n" "HYGIENE-OK-INVALID" "exempts nothing: $m_id needs a reason of at least 12 characters"
+        else
+          list_exempt "$f" "$n" "$m_id" "$m_reason"
+          if [[ "$pre" =~ ^[[:space:]]*$ ]]; then ex_next="${ex_next:- }${m_id} "   # a marker on its own line: the NEXT line
+          else ex_here="${ex_here:- }${m_id} "; fi                                     # a trailing marker: this line
+        fi
+        # The marker's own text is not code: judge the line without it.
+        if [[ ! "$pre" =~ ^[[:space:]]*$ ]]; then
+          line="$pre"
+          [[ "$unquoted" =~ ^(.*)[[:space:]]#[[:space:]]*hygiene-ok:.*$ ]] && unquoted="${BASH_REMATCH[1]}"
+        fi
+      fi
+    fi
+
     [[ "$line" =~ ^[[:space:]]*# ]] && continue
 
     # `-[a-zA-Z0-9]+`, not `-[a-zA-Z]+`: the first version of this rule could
@@ -206,7 +265,7 @@ scan_file() {
     # positives it was written to remove.
     # (`unquoted` came from the one-pass sed on fd 3, unless sed refused the file.)
     if (( per_line )); then
-      unquoted=$(printf '%s' "$line" | sed "s/'[^']*'//g; s/\"[^\"]*\"//g")
+      unquoted=$(printf '%s' "$line" | sed "$strip_sed")
     fi
     if (( uses_pipefail )) && [[ "$unquoted" =~ $grepq_pipe ]]; then
       report "$f" "$n" "GREPQ-UNDER-PIPEFAIL" "grep -q kills the writer with SIGPIPE (141); pipefail turns the MATCH into a false. Capture the output and match the variable"
@@ -270,7 +329,7 @@ for f in "${files[@]}"; do
   fd3src=/dev/null
   if (( ! no_tmp )); then
     if strip_tmp=$(mktemp "${TMPDIR:-/tmp}/hygiene-fitness.XXXXXX" 2>/dev/null); then
-      if sed "s/'[^']*'//g; s/\"[^\"]*\"//g" "$f" > "$strip_tmp" 2>/dev/null; then
+      if sed "$strip_sed" "$f" > "$strip_tmp" 2>/dev/null; then
         fd3src=$strip_tmp
       else
         per_line=1
@@ -281,13 +340,13 @@ for f in "${files[@]}"; do
     fi
   fi
   if ! scan_file; then per_line=1; fd3src=/dev/null; scan_file; fi
-  printf '%s' "$file_out"; findings=$((findings+file_findings))
+  printf '%s' "$file_out"; findings=$((findings+file_findings)); exempts=$((exempts+file_exempts))
   if [[ -n "$strip_tmp" ]]; then rm -f "$strip_tmp"; strip_tmp=""; fi
 done
 
 if (( findings )); then
-  printf 'gate-hygiene-fitness: %d finding(s) across %d shell file(s).\n' "$findings" "${#files[@]}" >&2
+  printf 'gate-hygiene-fitness: %d finding(s) across %d shell file(s), %d exemption(s).\n' "$findings" "${#files[@]}" "$exempts" >&2
   printf 'Each is a shape measured reporting SUCCESS while doing nothing (see _shared/preamble.md §4b).\n' >&2
   exit 1
 fi
-printf 'gate-hygiene-fitness: clean -- %d shell file(s), 0 findings.\n' "${#files[@]}"
+printf 'gate-hygiene-fitness: clean -- %d shell file(s), 0 findings, %d exemption(s).\n' "${#files[@]}" "$exempts"

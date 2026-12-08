@@ -44,10 +44,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/<OWNER>/<SERVICE>/internal/domain"
@@ -553,8 +555,20 @@ type RecoverStats struct {
 // falls back to an older snapshot or, failing that, to a full replay from
 // genesis, and reports how many it rejected. Refusing to boot because a
 // performance optimization is corrupt would turn a slow start into an
-// outage. A corrupt EVENT record is still fatal, because that is history,
-// and quietly continuing past it is how a ledger loses money.
+// outage. A corrupt EVENT record is fatal, because that is history, and
+// quietly continuing past it is how a ledger loses money.
+//
+// WHAT "CORRUPT EVENT" MEANS HERE. The log holds ONLY events the service
+// admitted (app.Ledger journals an event only when domain.Apply advanced the
+// state), and the applied-id set is unbounded, so EVERY event record must
+// apply and advance the state exactly once. The first one that does not -- a
+// withdrawal the rules refuse, a malformed amount, an id already applied
+// (whether or not the content differs), an event type this build does not
+// know -- fails recovery with a *RecoveryError naming the record's index and
+// id, never an amount, and returns NO partial state. Before this, the fold
+// was `state, _ = domain.Apply(...)`: it threw the effects away, so a refused
+// or repeated record was skipped, counted as replayed, and the service
+// started on a balance the log does not support.
 func Recover(path string) (domain.State, RecoverStats, error) {
 	var stats RecoverStats
 
@@ -583,14 +597,157 @@ func Recover(path string) (domain.State, RecoverStats, error) {
 	}
 
 	state := base
-	for _, rec := range records[start:] {
+	for i := start; i < len(records); i++ {
+		rec := records[i]
 		if rec.kindOf() != kindEvent {
 			continue
 		}
-		state, _ = domain.Apply(state, eventFrom(rec))
+		next, effects := domain.Apply(state, eventFrom(rec))
+		if fault := admissionFault(effects); fault != "" {
+			return domain.State{}, RecoverStats{}, &RecoveryError{Index: i, ID: rec.ID, Fault: fault}
+		}
+		state = next
 		stats.EventsReplayed++
 	}
 	return state, stats, nil
+}
+
+// Fault says what is wrong with a journal entry that failed recovery.
+type Fault string
+
+const (
+	// FaultMalformed: an amount that is not a valid decimal, or an event
+	// type this build does not know. There is no default branch that
+	// swallows an unknown kind.
+	FaultMalformed Fault = "is malformed"
+	// FaultRefused: a well-formed entry the rules refuse (an uncovered
+	// withdrawal).
+	FaultRefused Fault = "is refused by the rules"
+	// FaultRepeated: its id is already applied -- the same content or not.
+	FaultRepeated Fault = "repeats an id already in the journal"
+	// FaultUnknown: an outcome this build has no rule for. Anything that is
+	// not exactly one deposit or one withdrawal is corruption, so a new
+	// effect added to domain.Apply cannot be quietly accepted here.
+	FaultUnknown Fault = "has an outcome recovery does not recognise"
+)
+
+// RecoveryError is returned when one journal entry cannot be replayed. It
+// names the entry's position and id and NEVER an amount: the message goes to
+// the one stderr line a refused boot leaves behind, and an amount is data.
+type RecoveryError struct {
+	// Index is the 0-based position of the record in the log (snapshot
+	// records count, blank lines do not).
+	Index int
+	// ID is the entry's idempotency id as stored.
+	ID    string
+	Fault Fault
+}
+
+func (e *RecoveryError) Error() string {
+	return fmt.Sprintf("eventlog: journal is corrupt: entry %d (id %s) %s; refusing to serve a partial ledger",
+		e.Index, quoteID(e.ID), e.Fault)
+}
+
+// quoteID renders an id on ONE line, whatever bytes it holds, and bounds it:
+// the id of a corrupt entry is untrusted text on its way into a log line.
+func quoteID(id string) string {
+	const max = 64
+	if len(id) > max {
+		id = id[:max] + "..."
+	}
+	return fmt.Sprintf("%q", id)
+}
+
+// admissionFault classifies the effects domain.Apply produced for a journal
+// entry. The ONLY acceptable outcomes are a single deposit or a single
+// withdrawal; every other effect, including one this function has never heard
+// of, is a fault. An allow-list, so adding an effect to Apply fails closed.
+func admissionFault(effects []domain.Effect) Fault {
+	if len(effects) != 1 {
+		return FaultUnknown
+	}
+	switch effects[0].(type) {
+	case domain.EffectDeposited, domain.EffectWithdrawn:
+		return ""
+	case domain.EffectDuplicateIgnored:
+		return FaultRepeated
+	case domain.EffectWithdrawalRejected:
+		return FaultRefused
+	case domain.EffectMalformedAmount, domain.EffectUnknownEventType:
+		return FaultMalformed
+	default:
+		return FaultUnknown
+	}
+}
+
+// CheckAdmitted reports whether replaying the journal entry at index
+// produced exactly one admitted effect, as a *RecoveryError when not. It is
+// the check Recover applies, exported for the one other place that folds the
+// whole log (the boot-time outbox rebuild), so the two cannot disagree about
+// what a corrupt entry is.
+func CheckAdmitted(index int, event domain.Event, effects []domain.Effect) error {
+	if fault := admissionFault(effects); fault != "" {
+		return &RecoveryError{Index: index, ID: event.ID, Fault: fault}
+	}
+	return nil
+}
+
+// ErrRecoveryAlreadyRan is returned by Recovery.Run on every call after the
+// first, whether the first succeeded or failed. Recovery is not retried: a
+// failed one is corruption a retry cannot repair, and a second successful one
+// would rebuild state under a process that is already serving.
+var ErrRecoveryAlreadyRan = errors.New("eventlog: recovery already ran in this process")
+
+// RecoveryRefusedError wraps whatever made recovery fail. It is what the
+// composition root maps to its distinct exit code, and its text is ONE line.
+type RecoveryRefusedError struct{ Cause error }
+
+func (e *RecoveryRefusedError) Error() string {
+	return "recovery refused: " + strings.Join(strings.Fields(e.Cause.Error()), " ")
+}
+func (e *RecoveryRefusedError) Unwrap() error { return e.Cause }
+
+// Recovery is the process's one recovery, and the positive guard behind
+// "nothing is served until it succeeded". Its zero value is "not recovered":
+// Ready is true only after Run returned nil, so a nil Recovery, an
+// unstarted one and a failed one all read as not ready.
+type Recovery struct {
+	mu     sync.Mutex
+	ran    bool
+	failed bool
+}
+
+// Run recovers once. The precondition (it has not run yet) is checked and
+// recorded BEFORE anything is read, so a second call is refused without
+// touching the log or the first outcome.
+func (r *Recovery) Run(path string) (domain.State, RecoverStats, error) {
+	r.mu.Lock()
+	if r.ran {
+		r.mu.Unlock()
+		return domain.State{}, RecoverStats{}, ErrRecoveryAlreadyRan
+	}
+	r.ran = true
+	r.failed = true // until the recovery below says otherwise
+	r.mu.Unlock()
+
+	state, stats, err := Recover(path)
+	if err != nil {
+		return domain.State{}, RecoverStats{}, &RecoveryRefusedError{Cause: err}
+	}
+	r.mu.Lock()
+	r.failed = false
+	r.mu.Unlock()
+	return state, stats, nil
+}
+
+// Ready is true only after Run succeeded.
+func (r *Recovery) Ready() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ran && !r.failed
 }
 
 // CompactStats describes what a Compact did.

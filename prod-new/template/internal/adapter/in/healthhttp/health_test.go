@@ -3,6 +3,7 @@ package healthhttp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -84,7 +85,7 @@ func TestReadyz_NoLogIsNotReady(t *testing.T) {
 // provenance: derived
 // verifies: /readyz multi-gate (writable log + no violation -> ready)
 func TestReadyz_WritableLogNoViolation_IsReady(t *testing.T) {
-	srv := New(fakeLedger{}, Options{Log: fakeLog{writable: true}})
+	srv := New(fakeLedger{}, Options{Log: fakeLog{writable: true}, Recovered: recovered})
 	base := serveTest(t, srv)
 
 	resp, err := http.Get(base + "/readyz")
@@ -97,6 +98,57 @@ func TestReadyz_WritableLogNoViolation_IsReady(t *testing.T) {
 	}
 }
 
+// recovered is the Options.Recovered of a pod whose boot recovery succeeded.
+func recovered() bool { return true }
+
+// provenance: derived
+// verifies: readiness is FAIL-CLOSED on recovery -- a POSITIVE guard. A healthy
+// log and no violation are not enough: nil Recovered (never wired), a recovery
+// that has not succeeded, and one that failed all read as not ready, on the
+// endpoint and on ReadinessAt; only an explicit true opens it. Each control is
+// the same server with only Recovered changed, so a gate that ignored Recovered
+// would pass the "true" row and fail the others.
+func TestReadyz_RecoveryIsAPositiveGuard(t *testing.T) {
+	cases := []struct {
+		name      string
+		recovered func() bool
+		want      bool
+	}{
+		{"nil: never wired", nil, false},
+		{"false: not recovered yet, or failed", func() bool { return false }, false},
+		{"true: recovered", func() bool { return true }, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := New(fakeLedger{}, Options{Log: fakeLog{writable: true}, Recovered: c.recovered})
+			ready, checks := srv.ReadinessAt(time.Now())
+			if ready != c.want || checks.Recovered != c.want || !checks.LogWritable || !checks.NoRecentInvariantViolation {
+				t.Fatalf("ready=%v checks=%+v, want ready=%v with only the recovery gate moving", ready, checks, c.want)
+			}
+			base := serveTest(t, srv)
+			resp, err := http.Get(base + "/readyz")
+			if err != nil {
+				t.Fatalf("get /readyz: %v", err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			wantStatus := http.StatusServiceUnavailable
+			if c.want {
+				wantStatus = http.StatusOK
+			}
+			if resp.StatusCode != wantStatus {
+				t.Fatalf("/readyz status = %d, want %d", resp.StatusCode, wantStatus)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			if !strings.Contains(string(body), fmt.Sprintf(`"recovered":%t`, c.want)) {
+				t.Fatalf("/readyz body %s does not report recovered=%t", body, c.want)
+			}
+			if srv.StaleReadyAudits() != 0 {
+				t.Fatalf("the readiness audit found a mismatch: %d", srv.StaleReadyAudits())
+			}
+		})
+	}
+}
+
 // provenance: ratified
 // verifies: readiness gate honors the invariant-violation cooldown --
 // evaluated via ReadinessAt(now) so an arbitrary `now` (not the wall clock)
@@ -104,7 +156,7 @@ func TestReadyz_WritableLogNoViolation_IsReady(t *testing.T) {
 // template's reference implementation used for its own ratified invariant.
 func TestReadinessAt_RecentViolationGatesReadiness_ThenClearsAfterCooldown(t *testing.T) {
 	violatedAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	srv := New(fakeLedger{lastViolation: violatedAt}, Options{Log: fakeLog{writable: true}, ViolationCooldown: time.Minute})
+	srv := New(fakeLedger{lastViolation: violatedAt}, Options{Log: fakeLog{writable: true}, Recovered: recovered, ViolationCooldown: time.Minute})
 
 	readyImmediately, checksImmediately := srv.ReadinessAt(violatedAt.Add(time.Second))
 	if readyImmediately || checksImmediately.NoRecentInvariantViolation {

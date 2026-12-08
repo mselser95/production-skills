@@ -276,8 +276,8 @@ expect "...and there were such calls (the check is not vacuous)" "yes" "$([[ $(g
 expect "the role is dropped on exit" "1" "$(grep -c 'DROP ROLE IF EXISTS skill_sql_live_r' "$tmp/log" | tr -d ' ')"
 mkdir -p "$tmp/r6"; printf '<!-- sql-parse -->\n<!-- sql-live-superuser: reads the superuser-only pg_stat_statements settings -->\n```sql\nSELECT 11;\n```\n```sql\nSELECT 22;\n```\n<!-- sql-live-superuser: x -->\n```sql\nSELECT 33;\n```\n' >"$tmp/r6/p.md"
 : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r6" 2>&1 </dev/null); rc=$?
-expect "a fence with a reasoned superuser marker runs as postgres, and the output says so" "yes" "$([[ "$out" == *"ok    p#1  (run as SUPERUSER: reads the superuser-only"* ]] && grep -B1 'SELECT 11' "$tmp/log" | grep -q -e '-U postgres' && echo yes || echo no)"
-expect "an unmarked fence runs as the role" "yes" "$(grep -B1 'SELECT 22' "$tmp/log" | grep -q -e '-U skill_sql_live_r' && echo yes || echo no)"
+expect "a fence with a reasoned superuser marker runs as postgres, and the output says so" "yes" "$(c11=$(grep -B1 'SELECT 11' "$tmp/log"); [[ "$out" == *"ok    p#1  (run as SUPERUSER: reads the superuser-only"* ]] && grep -q -e '-U postgres' <<<"$c11" && echo yes || echo no)"
+expect "an unmarked fence runs as the role" "yes" "$(c22=$(grep -B1 'SELECT 22' "$tmp/log"); grep -q -e '-U skill_sql_live_r' <<<"$c22" && echo yes || echo no)"
 expect "a superuser marker without a reason is REFUSED, the fence does not run" "yes" "$([[ "$out" == *"REFUSED  p#3"*"superuser marker carries no reasoned"* ]] && ! grep -q 'SELECT 33' "$tmp/log" && echo yes || echo no)"
 d="$tmp/su"; mkdir -p "$d/r" "$d/w"; printf '<!-- sql-parse -->\n<!-- sql-live-superuser: needs superuser for a setting -->\n```sql\n\\! id\n```\n' >"$d/r/p.md"; py extract "$d/r" "$d/w"
 expect "a superuser-marked fence still gets the full refusal" "yes" "$([[ -f "$d/w/refuse.000" && ! -f "$d/w/fence.000.sql" ]] && echo yes || echo no)"
