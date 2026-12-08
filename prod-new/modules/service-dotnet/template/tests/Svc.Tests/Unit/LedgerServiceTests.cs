@@ -113,6 +113,7 @@ public class LedgerServiceTests
         { "an unknown command kind", [new("k", (CommandKind)99, 8484)], "entry 0 (id k)", ["8484"] },
         { "a withdrawal the balance cannot cover", [new("a", CommandKind.Deposit, 5), new("w", CommandKind.Withdraw, 9191)], "entry 1 (id w)", ["9191"] },
         { "a duplicate id", [new("a", CommandKind.Deposit, 5), new("a", CommandKind.Deposit, 3131)], "entry 1 (id a)", ["3131"] },
+        { "a null entry", [new("a", CommandKind.Deposit, 5), null!], "entry 1", ["(id"] },
         { "an id that is not a valid id", [new("has space\nx", CommandKind.Deposit, 6262)], "entry 0", ["has space", "6262"] },
     };
 

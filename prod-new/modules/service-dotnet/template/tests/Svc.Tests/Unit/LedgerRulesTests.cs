@@ -127,4 +127,12 @@ public class LedgerRulesTests
         Assert.Equal(new RecoveryFault(0, null, Outcome.Invalid), r.Fault);
         Assert.Null(LedgerRules.Recover([new LedgerEvent(null!, CommandKind.Deposit, 1)]).Fault!.Value.Id);
     }
+
+    [Fact]
+    public void A_null_journal_entry_is_a_fault_at_its_index_with_no_id()
+    {
+        var r = LedgerRules.Recover([Dep("a", 1), null!, Dep("c", 1)]);
+        Assert.Null(r.State);
+        Assert.Equal(new RecoveryFault(1, null, Outcome.Invalid), r.Fault);
+    }
 }

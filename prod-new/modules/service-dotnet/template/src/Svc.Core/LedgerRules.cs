@@ -60,10 +60,15 @@ public static class LedgerRules
         var index = 0;
         foreach (var ev in log)
         {
+            if (ev is null)
+            {
+                return new Recovery(null, new RecoveryFault(index, null, Outcome.Invalid));
+            }
+
             var d = Apply(state, ev);
             if (d.Outcome != Outcome.Applied)
             {
-                return new Recovery(null, new RecoveryFault(index, IsValidId(ev?.Id) ? ev!.Id : null, d.Outcome));
+                return new Recovery(null, new RecoveryFault(index, IsValidId(ev.Id) ? ev.Id : null, d.Outcome));
             }
 
             state = d.State;

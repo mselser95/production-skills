@@ -28,13 +28,9 @@ try
     await app.RunAsync();
     return 0;
 }
-catch (ConfigException e)
+catch (Exception e) when (BootFailure.Of(e) is not null)
 {
-    await Console.Error.WriteLineAsync($"config error: {e.Message}");
-    return 2;
-}
-catch (RecoveryException e)
-{
-    await Console.Error.WriteLineAsync($"recovery error: {e.Message}");
-    return 3;
+    var failure = BootFailure.Of(e)!.Value;
+    await Console.Error.WriteLineAsync(failure.Message);
+    return failure.Code;
 }
