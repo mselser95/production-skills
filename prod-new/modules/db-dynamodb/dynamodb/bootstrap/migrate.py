@@ -30,6 +30,7 @@ import time
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ddb  # noqa: E402
 from ddb import DdbError  # noqa: E402
 import retry  # noqa: E402
 from retry import BudgetExhausted  # noqa: E402
@@ -47,6 +48,15 @@ ACTIONS = ("apply_schema", "create_table", "create_gsi", "delete_gsi")
 DESTRUCTIVE_ACTIONS = ("delete_gsi",)
 STEP_KEYS = {"step", "name", "action", "destructive", "params"}
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schemas", "orders.table.json")
+EXIT_REFUSED, EXIT_FAILED, EXIT_USAGE = 1, 3, 2   # a refused migration / a self-error (unreadable, malformed, service or transport failure) / a usage error: three different codes
+MAX_STEP_BYTES = 64 * 1024
+TABLE_NAME = re.compile(r"[A-Za-z0-9_.-]{1,255}")   # the service's grammar (it also refuses a name under 3 characters itself): no ':' and no '/', so an ARN (another account or region) is never a name
+LEDGER_NAME_MAX = 255 - len(LEDGER_SUFFIX)
+ATTR_NAME = re.compile(r"[A-Za-z0-9_.#$-]{1,255}")
+STEP_FILE = re.compile(r"(\d{4})_([a-z0-9_]+)\.json")
+PROJECTIONS = ("KEYS_ONLY", "INCLUDE")   # ALL doubles every write: the TABLE rule of the module check refuses it in the schema, and so is it here
+ATTR_TYPES = ("S", "N", "B")
+KEY_TYPES = ("HASH", "RANGE")
 
 
 class MigrationError(Exception):
@@ -90,29 +100,171 @@ def fingerprint(st):
     return hashlib.sha256(body.encode("utf-8")).hexdigest(), files
 
 
+def _strict_pairs(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError("duplicate key %r" % k)
+        out[k] = v
+    return out
+
+
+def _refuse_constant(name):
+    raise ValueError("%s is not a JSON number this runner accepts" % name)
+
+
+def _int(text):
+    if len(text) > 15:
+        raise ValueError("an integer of %d digits" % len(text))
+    return int(text)
+
+
+def _float(text):
+    raise ValueError("a non-integer number (%s): no migration parameter is one" % text)
+
+
+def parse_step_bytes(raw, label):
+    """Strict JSON of one step file: UTF-8 only (no BOM, no UTF-16), no duplicate key, no NaN / Infinity, no float, no integer past 15 digits, bounded size and depth."""
+    if len(raw) > MAX_STEP_BYTES:
+        raise MigrationRefused("%s: larger than %d bytes" % (label, MAX_STEP_BYTES))
+    try:
+        text = raw.decode("utf-8")
+        return json.loads(text, object_pairs_hook=_strict_pairs, parse_constant=_refuse_constant, parse_int=_int, parse_float=_float)
+    except RecursionError:
+        raise MigrationRefused("%s: nested too deeply" % label) from None
+    except ValueError as e:   # JSONDecodeError and UnicodeDecodeError
+        raise MigrationError("%s: the step file cannot be read as strict JSON: %s" % (label, e)) from None
+
+
+def _exact(d, keys, what, optional=()):
+    if not isinstance(d, dict) or not set(keys) <= set(d) <= set(keys) | set(optional):
+        raise MigrationRefused("%s: keys must be exactly %s%s" % (what, sorted(keys), " (optional: %s)" % sorted(optional) if optional else ""))
+
+
+def _name(v, rx, what):
+    if not isinstance(v, str) or not rx.fullmatch(v):
+        raise MigrationRefused("%s: %r is not a valid name (%s)" % (what, v, rx.pattern))
+
+
+def _attr_defs(defs, what):
+    if not isinstance(defs, list) or not 1 <= len(defs) <= 20:
+        raise MigrationRefused("%s: attribute_definitions is a list of 1 to 20 entries" % what)
+    names = []
+    for d in defs:
+        _exact(d, ("AttributeName", "AttributeType"), what + " attribute definition")
+        _name(d["AttributeName"], ATTR_NAME, what)
+        if d["AttributeType"] not in ATTR_TYPES:
+            raise MigrationRefused("%s: AttributeType must be one of %s" % (what, ATTR_TYPES))
+        names.append(d["AttributeName"])
+    if len(set(names)) != len(names):
+        raise MigrationRefused("%s: an attribute is defined twice" % what)
+    return set(names)
+
+
+def _key_schema(ks, what):
+    if not isinstance(ks, list) or not 1 <= len(ks) <= 2:
+        raise MigrationRefused("%s: a key schema is one HASH key, optionally a RANGE key" % what)
+    for i, k in enumerate(ks):
+        _exact(k, ("AttributeName", "KeyType"), what + " key")
+        _name(k["AttributeName"], ATTR_NAME, what)
+        if k["KeyType"] != KEY_TYPES[i]:
+            raise MigrationRefused("%s: key %d must be %s" % (what, i, KEY_TYPES[i]))
+    if len({k["AttributeName"] for k in ks}) != len(ks):
+        raise MigrationRefused("%s: the same attribute is both keys" % what)
+    return {k["AttributeName"] for k in ks}
+
+
+def _gsi_def(g, what):
+    _exact(g, ("IndexName", "KeySchema", "Projection"), what + " gsi")
+    _name(g["IndexName"], TABLE_NAME, what + " IndexName")
+    keys = _key_schema(g["KeySchema"], what + " gsi")
+    p = g["Projection"]
+    _exact(p, ("ProjectionType",), what + " Projection", optional=("NonKeyAttributes",))
+    if p["ProjectionType"] not in PROJECTIONS:
+        raise MigrationRefused("%s: a projection is KEYS_ONLY or INCLUDE (ALL doubles every write), got %r" % (what, p["ProjectionType"]))
+    nk = p.get("NonKeyAttributes")
+    if (p["ProjectionType"] == "INCLUDE") != (nk is not None):
+        raise MigrationRefused("%s: NonKeyAttributes belong to an INCLUDE projection and only to it" % what)
+    if nk is not None:
+        if not isinstance(nk, list) or not 1 <= len(nk) <= 20 or len(set(map(str, nk))) != len(nk):
+            raise MigrationRefused("%s: NonKeyAttributes is 1 to 20 distinct names" % what)
+        for a in nk:
+            _name(a, ATTR_NAME, what + " NonKeyAttributes")
+    return keys
+
+
+def validate_params(action, params, label="step"):
+    """THE closed world of a step's parameters, per action: exact keys, every name in its grammar, every enum in its list. A key it does not name is refused, whatever the service would do with it."""
+    if action == "apply_schema":
+        _exact(params, (), label + " apply_schema params")
+    elif action == "create_table":
+        _exact(params, ("key_schema", "attribute_definitions"), label + " create_table params", optional=("billing_mode",))
+        if params.get("billing_mode", "PAY_PER_REQUEST") != "PAY_PER_REQUEST":
+            raise MigrationRefused("%s: create_table creates an on-demand table (no capacity is ever sent); billing_mode is PAY_PER_REQUEST" % label)
+        if _key_schema(params["key_schema"], label) != _attr_defs(params["attribute_definitions"], label):
+            raise MigrationRefused("%s: attribute_definitions must define exactly the key attributes" % label)
+    elif action == "create_gsi":
+        _exact(params, ("gsi", "attribute_definitions"), label + " create_gsi params")
+        keys = _gsi_def(params["gsi"], label)
+        if not keys <= _attr_defs(params["attribute_definitions"], label):
+            raise MigrationRefused("%s: attribute_definitions must define every attribute of the index key" % label)
+    elif action == "delete_gsi":
+        _exact(params, ("index_name",), label + " delete_gsi params")
+        _name(params["index_name"], TABLE_NAME, label + " index_name")
+    else:
+        raise MigrationRefused("%s: unknown action %r" % (label, action))
+
+
+def validate_step(st, fname):
+    """ONE validation of one step document against its file name: the loader (apply time) and the module check both call this."""
+    m = STEP_FILE.fullmatch(fname)
+    if not m:
+        raise MigrationRefused("%s: a step file is NNNN_name.json" % fname)
+    if not isinstance(st, dict):
+        raise MigrationRefused("%s: a step file holds one JSON object" % fname)
+    if set(st) != STEP_KEYS or st["step"] != m.group(1):
+        raise MigrationRefused("%s: keys must be exactly %s and `step` must equal the file number" % (fname, sorted(STEP_KEYS)))
+    if st["name"] != m.group(2):
+        raise MigrationRefused("%s: `name` must equal the name in the file name (%r)" % (fname, m.group(2)))
+    if not isinstance(st["action"], str) or st["action"] not in ACTIONS:
+        raise MigrationRefused("%s: unknown action %r" % (fname, st["action"]))
+    if st["destructive"] is not (st["action"] in DESTRUCTIVE_ACTIONS):
+        raise MigrationRefused("%s: `destructive` must be %s for action %s" % (fname, st["action"] in DESTRUCTIVE_ACTIONS, st["action"]))
+    validate_params(st["action"], st["params"], fname)
+
+
+def check_table(table):
+    """A table NAME, never an ARN (another account or region), never longer than its ledger name allows."""
+    if not isinstance(table, str) or not TABLE_NAME.fullmatch(table) or len(table) > LEDGER_NAME_MAX:
+        raise MigrationRefused("table %r is not a table name: %s, at most %d characters (an ARN is never a name)" % (table, TABLE_NAME.pattern, LEDGER_NAME_MAX))
+
+
 def load_steps(directory):
-    """Reads the step files: strict keys, a name that matches its number, no gap from 0001, a known action, a destructive flag that matches the action."""
-    files = sorted(f for f in os.listdir(directory) if f.endswith(".json"))
+    """Reads the step files: every entry of the directory is a regular, non-symlink file named NNNN_name.json (anything else is REFUSED, never skipped), at least one,
+    numbered from 0001 with no gap, strict JSON, and each one valid by validate_step."""
+    try:
+        entries = sorted(os.listdir(directory))
+    except OSError as e:
+        raise MigrationError("%s: the migrations directory cannot be listed: %s" % (directory, e.strerror or type(e).__name__)) from None
+    if not entries:
+        raise MigrationError("%s: the migrations directory holds no step file" % directory)
     steps = []
-    for i, f in enumerate(files, 1):
-        m = re.fullmatch(r"(\d{4})_[a-z0-9_]+\.json", f)
+    for i, f in enumerate(entries, 1):
+        m = STEP_FILE.fullmatch(f)
+        path = os.path.join(directory, f)
         if not m:
-            raise MigrationError("%s: a step file is NNNN_name.json" % f)
+            raise MigrationRefused("%s: a step file is NNNN_name.json (every entry of the directory is one; nothing is skipped)" % f)
         if int(m.group(1)) != i:
-            raise MigrationError("%s: step numbers start at 0001 and have no gap (expected %04d)" % (f, i))
+            raise MigrationRefused("%s: step numbers start at 0001 and have no gap (expected %04d)" % (f, i))
         try:
-            with open(os.path.join(directory, f), encoding="utf-8") as fh:
-                st = json.load(fh)
-        except (OSError, ValueError) as e:   # ValueError covers JSONDecodeError and UnicodeDecodeError
-            raise MigrationError("%s: the step file cannot be read as JSON: %s" % (f, e)) from None
-        if not isinstance(st, dict):
-            raise MigrationError("%s: a step file holds one JSON object" % f)
-        if set(st) != STEP_KEYS or st["step"] != m.group(1):
-            raise MigrationError("%s: keys must be exactly %s and `step` must equal the file number" % (f, sorted(STEP_KEYS)))
-        if st["action"] not in ACTIONS:
-            raise MigrationError("%s: unknown action %r" % (f, st["action"]))
-        if st["destructive"] is not (st["action"] in DESTRUCTIVE_ACTIONS):
-            raise MigrationError("%s: `destructive` must be %s for action %s" % (f, st["action"] in DESTRUCTIVE_ACTIONS, st["action"]))
+            if os.path.islink(path) or not os.path.isfile(path):
+                raise MigrationRefused("%s: a step file is a regular file, not a symlink or a directory" % f)
+            with open(path, "rb") as fh:
+                raw = fh.read(MAX_STEP_BYTES + 1)
+        except OSError as e:
+            raise MigrationError("%s: the step file cannot be read: %s" % (f, e.strerror or type(e).__name__)) from None
+        st = parse_step_bytes(raw, f)
+        validate_step(st, f)
         steps.append(st)
     return steps
 
@@ -151,9 +303,14 @@ def _active(d):
 
 def act_apply_schema(params, table, env):
     import apply_tables
+    schema = apply_tables.load(SCHEMA_PATH)
+    if schema.get("table_name") != table:
+        raise MigrationRefused("apply_schema acts on the table of the schema file (%r), not on the target table %r: a ledger for one table must never record the definition of another" % (schema.get("table_name"), table))
     try:
-        apply_tables.apply(apply_tables.load(SCHEMA_PATH), env.endpoint)
-    except SystemExit as e:   # apply_tables refuses with SystemExit; here it is an ordinary failure the runner reports (FAILED:) and releases the claim for
+        apply_tables.apply(schema, env.endpoint)
+    except SystemExit as e:   # apply_tables refuses with SystemExit; here it is an ordinary failure the runner reports and releases the claim for (REFUSED: ... stays a refusal)
+        if str(e).startswith("REFUSED"):
+            raise MigrationRefused(str(e)) from None
         raise MigrationError(str(e)) from None
 
 
@@ -161,18 +318,30 @@ def act_create_table(params, table, env):
     if not _exists(table, env):
         try:
             call_with_retry("CreateTable", {"TableName": table, "KeySchema": params["key_schema"], "AttributeDefinitions": params["attribute_definitions"],
-                                            "BillingMode": params.get("billing_mode", "PAY_PER_REQUEST")}, **env.kw)
+                                            "BillingMode": params.get("billing_mode", "PAY_PER_REQUEST")}, idempotent=True, **env.kw)   # a repeat answers ResourceInUse, handled below
         except DdbError as e:
             if e.code != "ResourceInUseException":
                 raise   # another runner created it first: fine; anything else is real
-    _wait(table, env, _active, "table %s ACTIVE" % table)
+    d = _wait(table, env, _active, "table %s ACTIVE" % table)
+    if "KeySchema" in d and d["KeySchema"] != params["key_schema"]:
+        raise MigrationError("table %s exists with another key schema %s than the step's %s: a key schema is immutable, a table of another shape is not a converge" % (table, d["KeySchema"], params["key_schema"]))
 
 
 def act_create_gsi(params, table, env):
     g = params["gsi"]
-    if not _gsi(_describe(table, env), g["IndexName"]):
+    live = _gsi(_describe(table, env), g["IndexName"])
+    if live:
+        _same_index(live[0], g)
+    else:
         call_with_retry("UpdateTable", {"TableName": table, "AttributeDefinitions": params["attribute_definitions"], "GlobalSecondaryIndexUpdates": [{"Create": g}]}, **env.kw)
     _wait(table, env, lambda d: bool(_gsi(d, g["IndexName"])) and _active(d), "index %s ACTIVE" % g["IndexName"])
+
+
+def _same_index(live, want):
+    """An index of that name already exists: it is a converge only when it IS the step's index (key schema and projection type, whenever the description carries them)."""
+    if ("KeySchema" in live and live["KeySchema"] != want["KeySchema"]) or ("Projection" in live and live["Projection"].get("ProjectionType") != want["Projection"]["ProjectionType"]):
+        raise MigrationError("index %s exists with another definition (%s / %s) than the step's (%s / %s)" % (
+            want["IndexName"], live.get("KeySchema"), live.get("Projection"), want["KeySchema"], want["Projection"]))
 
 
 def act_delete_gsi(params, table, env):
@@ -191,11 +360,13 @@ def ensure_ledger(table, env):
     if not _exists(name, env):
         try:
             call_with_retry("CreateTable", {"TableName": name, "KeySchema": [{"AttributeName": "step_id", "KeyType": "HASH"}],
-                                            "AttributeDefinitions": [{"AttributeName": "step_id", "AttributeType": "S"}], "BillingMode": "PAY_PER_REQUEST"}, **env.kw)
+                                            "AttributeDefinitions": [{"AttributeName": "step_id", "AttributeType": "S"}], "BillingMode": "PAY_PER_REQUEST"}, idempotent=True, **env.kw)
         except DdbError as e:
             if e.code != "ResourceInUseException":
                 raise   # two runners creating the ledger at once: the loser carries on
-    _wait(name, env, _active, "ledger table %s ACTIVE" % name)
+    d = _wait(name, env, _active, "ledger table %s ACTIVE" % name)
+    if "KeySchema" in d and d["KeySchema"] != [{"AttributeName": "step_id", "KeyType": "HASH"}]:
+        raise MigrationRefused("%s exists but is not a migration ledger (key schema %s): a table of another shape is never written to" % (name, d["KeySchema"]))
     return name
 
 
@@ -296,6 +467,15 @@ def _finish(ledger, st, token, env):
         raise MigrationError("step %s: this runner lost its claim before it could record it (lease expired, another runner took over)" % st["step"]) from None
 
 
+def _check_row(sid, rec):
+    """A ledger row this runner did not write (a hand edit, another tool) is refused by name: a missing or unknown state, a row without checksum or claim token."""
+    if rec is None:
+        return
+    st = rec.get("state", {}).get("S") if isinstance(rec.get("state"), dict) else None
+    if st not in ("STARTED", "APPLIED") or not isinstance(rec.get("checksum", {}).get("S"), str) or not isinstance(rec.get("claim_token", {}).get("S"), str):
+        raise MigrationRefused("the ledger row for step %s is not one this runner wrote (state %r, checksum and claim token required): fix or remove it by hand, the runner will not guess" % (sid, st))
+
+
 def _changed(rec, st):
     """Why a recorded step no longer matches: the file names whose hash differs, or the step itself."""
     checksum, files = fingerprint(st)
@@ -309,17 +489,24 @@ def _changed(rec, st):
 def run(steps, table, runner, *, allow_destructive=False, env=None, actions=None, on_claimed=None):
     """Applies every pending step in order; returns [(step, 'applied'|'skipped'|'busy')]. on_claimed(step) is a test hook between claim and apply."""
     env, actions = env or Env(), actions or ACTION_FUNCS
+    check_table(table)
     ledger = ensure_ledger(table, env)
     recorded = {st["step"]: _record(ledger, st["step"], env) for st in steps}
+    for sid, rec in recorded.items():
+        _check_row(sid, rec)
     for st in steps:
         rec = recorded[st["step"]]
         why = _changed(rec, st) if rec and rec["state"]["S"] == "APPLIED" else None
         if why:
             raise MigrationRefused("step %s was applied with other content (%s): a history is edited by adding a step, never by changing one" % (st["step"], why))
     extra = "%04d" % (len(steps) + 1)
-    if _record(ledger, extra, env):
+    extra_rec = _record(ledger, extra, env)
+    _check_row(extra, extra_rec)
+    if extra_rec:
         raise MigrationRefused("the ledger holds step %s but there is no step file for it: a step file was deleted, history is never deleted" % extra)
     pending = [st for st in steps if not (recorded[st["step"]] and recorded[st["step"]]["state"]["S"] == "APPLIED")]
+    for st in pending:   # the same validation the loader ran, again at the point of use: a step handed to run() directly is no looser than one read from a file
+        validate_step(st, "%s_%s.json" % (st["step"], st["name"]))
     bad = [st["step"] for st in pending if st["destructive"]]
     if bad and not allow_destructive:
         raise MigrationRefused("destructive step(s) %s pending: pass allow_destructive (--allow-destructive) to run them; nothing was applied" % bad)
@@ -372,19 +559,29 @@ def main(argv):
                 else (endpoint, directory, v, runner) if argv[i] == "--table" else (endpoint, directory, table, v)
             i += 2
         else:
-            print("usage: migrate.py [--endpoint URL] [--dir DIR] [--table NAME] [--runner ID] [--allow-destructive]", file=sys.stderr); return 2
-    if table is None:
-        with open(SCHEMA_PATH, encoding="utf-8") as f:
-            table = json.load(f)["table_name"]
+            print("usage: migrate.py [--endpoint URL] [--dir DIR] [--table NAME] [--runner ID] [--allow-destructive]", file=sys.stderr); return EXIT_USAGE
     try:
+        problem = ddb.endpoint_problem(endpoint or ddb.ENDPOINT)
+        if problem:
+            raise MigrationRefused("endpoint: " + problem)
+        if table is None:
+            try:
+                with open(SCHEMA_PATH, encoding="utf-8") as f:
+                    table = json.load(f)["table_name"]
+            except (OSError, ValueError, KeyError, TypeError) as e:   # the schema file the default table name comes from: unreadable or not a schema
+                raise MigrationError("the schema file %s cannot give the table name: %s: %s" % (os.path.basename(SCHEMA_PATH), type(e).__name__, e)) from None
+        check_table(table)
         for step, outcome in run(load_steps(directory), table, runner, allow_destructive=allow, env=Env(endpoint=endpoint)):
             print("%s %s" % (step, outcome))
-    except MigrationError as e:
-        print("REFUSED: %s" % e if isinstance(e, MigrationRefused) else "FAILED: %s" % e, file=sys.stderr)
-        return 1
+    except MigrationRefused as e:   # the content is refused (a rule, a destructive step without its flag, an edited history): exit 1
+        print("REFUSED: %s" % e, file=sys.stderr)
+        return EXIT_REFUSED
+    except MigrationError as e:     # the run could not finish (unreadable or malformed input, an action that failed): exit 3, never the same code as a refusal
+        print("FAILED: %s" % e, file=sys.stderr)
+        return EXIT_FAILED
     except (DdbError, *retry.TRANSPORT_ERRORS) as e:   # a service error, a BudgetExhausted (names the call, the attempts and the last error) or a transport error nobody could retry: one line, never a traceback
         print("FAILED: %s: %s" % (type(e).__name__, e), file=sys.stderr)
-        return 1
+        return EXIT_FAILED
     return 0
 
 

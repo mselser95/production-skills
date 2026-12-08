@@ -8,12 +8,14 @@ built by hand (a hook between claim and apply); the threaded race asserts only a
 The emulator builds an index in about a second (CREATING is visible for that long, README "Probe series"): how long a real index takes to build, and what a build costs, is NOT shown here.
 """
 import contextlib
+import email.message
 import io
 import json
 import os
 import sys
 import tempfile
 import threading
+import time
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "bootstrap"))
@@ -473,6 +475,7 @@ def test_main_prints_one_line_and_exits_non_zero_for_a_refusal_a_budget_end_or_a
                  ("an un-retried service error", DdbError("ValidationException", "bad", {}), "ValidationException"),
                  ("a transport error", ddb.socket.timeout("timed out"), "timed out"), ("a refused connection", ddb.urllib.error.URLError(ConnectionRefusedError(111, "refused")), "refused"))
         for label, exc, want in cases:
+            want_rc = 1 if isinstance(exc, migrate.MigrationRefused) else 3   # a refused migration and a self-error never share an exit code
             def boom(*a, **k):
                 raise exc
             migrate.run = boom
@@ -480,7 +483,7 @@ def test_main_prints_one_line_and_exits_non_zero_for_a_refusal_a_budget_end_or_a
             with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
                 rc = migrate.main(["migrate.py"])
             lines = err.getvalue().splitlines()
-            assert rc == 1 and len(lines) == 1 and want in lines[0] and "Traceback" not in err.getvalue() and out.getvalue() == "", (label, rc, err.getvalue())
+            assert rc == want_rc and len(lines) == 1 and want in lines[0] and "Traceback" not in err.getvalue() and out.getvalue() == "", (label, rc, err.getvalue())
         # an unrelated exception is a bug, not a result: it still surfaces
         def odd(*a, **k):
             raise ValueError("a bug")
@@ -778,6 +781,322 @@ def test_an_edited_history_is_refused():
     edited[0]["params"] = dict(KEYS, billing_mode="PROVISIONED")
     e = raises(migrate.MigrationRefused, lambda: migrate.run(edited, t, "r1"))
     assert "adding a step" in str(e)
+
+
+# ---- the audit of the migration machinery (FAIL-OPEN CLASSES): every input below was ACCEPTED, forwarded or crashed before its rule existed -------------------------------------
+
+def _files(files):
+    """Writes {name: bytes | str | dict} into a fresh directory and loads it with the runner's own loader; returns (steps or the exception)."""
+    with tempfile.TemporaryDirectory() as d:
+        for fname, doc in files.items():
+            raw = doc if isinstance(doc, bytes) else (doc if isinstance(doc, str) else json.dumps(doc)).encode("utf-8")
+            with open(os.path.join(d, fname), "wb") as f:
+                f.write(raw)
+        return migrate.load_steps(d)
+
+
+def _refused(files, want):
+    e = raises(migrate.MigrationError, lambda: _files(files))
+    assert want in str(e), (want, str(e))
+    return e
+
+
+GOOD = step(1, "a", "create_table", dict(KEYS))
+
+
+@test(False)
+def test_the_loader_refuses_every_unprovable_file_and_entry():
+    ok = json.dumps(GOOD)
+    dup = '{"step":"0001","name":"a","action":"apply_schema","action":"create_table","destructive":false,"params":{}}'
+    cases = (("a duplicate key", {"0001_a.json": dup}, "duplicate key"),
+             ("NaN", {"0001_a.json": ok.replace('"S"', "NaN", 1)}, "NaN"),
+             ("Infinity", {"0001_a.json": ok.replace('"S"', "Infinity", 1)}, "Infinity"),
+             ("a float", {"0001_a.json": ok.replace('"S"', "1.5", 1)}, "non-integer"),
+             ("an integer of 40 digits", {"0001_a.json": ok.replace('"S"', "9" * 40, 1)}, "digits"),
+             ("a BOM", {"0001_a.json": b"\xef\xbb\xbf" + ok.encode()}, "strict JSON"),
+             ("UTF-16", {"0001_a.json": ok.encode("utf-16")}, "strict JSON"),
+             ("invalid UTF-8", {"0001_a.json": b"\xff\xfe\xfa" + ok.encode()}, "strict JSON"),
+             ("nesting 65000 deep", {"0001_a.json": b"[" * 65000}, ""),
+             ("a file past the size cap", {"0001_a.json": b" " * (migrate.MAX_STEP_BYTES + 1) + ok.encode()}, "larger than"),
+             ("a top-level array", {"0001_a.json": "[]"}, "one JSON object"),
+             ("a name that is not the file's", {"0001_a.json": step(1, "zzz", "create_table", dict(KEYS))}, "`name` must equal"),
+             ("a stray .sql", {"0001_a.json": ok, "0002_b.sql": "x"}, "nothing is skipped"),
+             ("a stray .JSON", {"0001_a.json": ok, "0002_b.JSON": ok}, "nothing is skipped"),
+             ("a stray .json.bak", {"0001_a.json": ok, "0001_a.json.bak": ok}, "nothing is skipped"),
+             ("a hidden file", {"0001_a.json": ok, ".hidden": "x"}, "nothing is skipped"),
+             ("a duplicate number", {"0001_a.json": ok, "0001_b.json": json.dumps(step(1, "b", "create_table", dict(KEYS)))}, "no gap"),
+             ("a directory with no entry", {}, "no step file"))
+    for label, files, want in cases:
+        try:
+            _refused(files, want)
+        except AssertionError as e:
+            raise AssertionError("%s: %s" % (label, e)) from None
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(os.path.join(d, "0001_a.json"))                                                    # a DIRECTORY named like a step
+        assert "regular file" in str(raises(migrate.MigrationError, lambda: migrate.load_steps(d)))
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as e_:
+        open(os.path.join(e_, "real.json"), "w").write(ok)
+        os.symlink(os.path.join(e_, "real.json"), os.path.join(d, "0001_a.json"))                    # a SYMLINK named like a step
+        assert "regular file" in str(raises(migrate.MigrationError, lambda: migrate.load_steps(d)))
+    assert "cannot be listed" in str(raises(migrate.MigrationError, lambda: migrate.load_steps("/nonexistent-migrations-dir")))   # not a FileNotFoundError traceback
+    assert len(_files({"0001_a.json": ok})) == 1
+
+
+@test(False)
+def test_the_params_of_every_action_are_a_closed_world():
+    g = dict(GSI)
+    bad = (("an unknown key", step(1, "a", "create_table", dict(KEYS, Evil=1)), "keys must be exactly"),
+           ("a missing key", step(1, "a", "create_gsi", {}), "keys must be exactly"),
+           ("apply_schema with a param", step(1, "a", "apply_schema", {"x": 1}), "keys must be exactly"),
+           ("PROVISIONED billing", step(1, "a", "create_table", dict(KEYS, billing_mode="PROVISIONED")), "PAY_PER_REQUEST"),
+           ("a string where a number belongs (capacity)", step(1, "a", "create_gsi", {"gsi": dict(g, ProvisionedThroughput={"ReadCapacityUnits": "5", "WriteCapacityUnits": 1}), "attribute_definitions": GSI_ATTRS}), "keys must be exactly"),
+           ("an unbounded capacity", step(1, "a", "create_gsi", {"gsi": dict(g, ProvisionedThroughput={"ReadCapacityUnits": 10 ** 12, "WriteCapacityUnits": 10 ** 12}), "attribute_definitions": GSI_ATTRS}), "keys must be exactly"),
+           ("an ALL projection", step(1, "a", "create_gsi", {"gsi": dict(g, Projection={"ProjectionType": "ALL"}), "attribute_definitions": GSI_ATTRS}), "KEYS_ONLY or INCLUDE"),
+           ("INCLUDE without attributes", step(1, "a", "create_gsi", {"gsi": dict(g, Projection={"ProjectionType": "INCLUDE"}), "attribute_definitions": GSI_ATTRS}), "NonKeyAttributes"),
+           ("an ARN as an index name", step(1, "a", "create_gsi", {"gsi": dict(g, IndexName="arn:aws:dynamodb:us-east-1:111122223333:table/x/index/y"), "attribute_definitions": GSI_ATTRS}), "not a valid name"),
+           ("an ARN as the index to delete", step(1, "a", "delete_gsi", {"index_name": "arn:aws:dynamodb:us-east-1:111122223333:table/x"}, destructive=True), "not a valid name"),
+           ("an attribute name past 255", step(1, "a", "create_table", {"key_schema": [{"AttributeName": "P" * 256, "KeyType": "HASH"}], "attribute_definitions": [{"AttributeName": "P" * 256, "AttributeType": "S"}]}), "not a valid name"),
+           ("a key type that is not HASH", step(1, "a", "create_table", {"key_schema": [{"AttributeName": "PK", "KeyType": "RANGE"}], "attribute_definitions": KEYS["attribute_definitions"]}), "must be HASH"),
+           ("an attribute type outside S/N/B", step(1, "a", "create_table", {"key_schema": KEYS["key_schema"], "attribute_definitions": [{"AttributeName": "PK", "AttributeType": "L"}]}), "AttributeType"),
+           ("an unused attribute definition", step(1, "a", "create_table", {"key_schema": KEYS["key_schema"], "attribute_definitions": GSI_ATTRS}), "exactly the key attributes"),
+           ("a gsi key attribute that is not defined", step(1, "a", "create_gsi", {"gsi": g, "attribute_definitions": KEYS["attribute_definitions"]}), "every attribute of the index key"),
+           ("an extra key inside an attribute definition", step(1, "a", "create_table", {"key_schema": KEYS["key_schema"], "attribute_definitions": [{"AttributeName": "PK", "AttributeType": "S", "X": 1}]}), "keys must be exactly"))
+    for label, st, want in bad:
+        try:
+            _refused({"0001_a.json": st}, want)
+        except AssertionError as e:
+            raise AssertionError("%s: %s" % (label, e)) from None
+    for st in (step(1, "a", "create_table", dict(KEYS)), step(1, "a", "create_gsi", {"gsi": GSI, "attribute_definitions": GSI_ATTRS}),
+               step(1, "a", "create_gsi", {"gsi": dict(GSI, Projection={"ProjectionType": "INCLUDE", "NonKeyAttributes": ["status"]}), "attribute_definitions": GSI_ATTRS}),
+               step(1, "a", "delete_gsi", {"index_name": "gsi_a"}, destructive=True), step(1, "a", "apply_schema", {})):
+        assert len(_files({"0001_a.json": st})) == 1, st["action"]
+    # run() validates a step handed to it directly as strictly as the loader: nothing is sent
+    fk = Fake(lambda n: table_desc(None))
+    raises(migrate.MigrationRefused, lambda: migrate.run([step(1, "a", "create_gsi", {"gsi": dict(GSI, Projection={"ProjectionType": "ALL"}), "attribute_definitions": GSI_ATTRS})], "tbl_x", "r", env=migrate.Env(send=fk.send)))
+    assert not [o for o, _ in fk.sent if o in ("UpdateTable", "PutItem")], fk.sent
+
+
+@test(False)
+def test_the_target_is_a_table_name_never_an_arn_and_the_endpoint_never_leaves_the_emulator():
+    arn = "arn:aws:dynamodb:us-east-1:111122223333:table/victim"
+    for bad in (arn, "a/b", "a b", "x" * 249, "tbl\n", "", "t:u"):
+        fk = Fake(lambda n: table_desc(None))
+        raises(migrate.MigrationRefused, lambda: migrate.run([GOOD], bad, "r", env=migrate.Env(send=fk.send)))
+        assert fk.sent == [], (bad, fk.sent)                        # refused BEFORE a request
+    for argv, want in ((["--table", arn], "not a table name"), (["--endpoint", "https://169.254.169.254"], "local emulator only"),
+                       (["--endpoint", "http://169.254.169.254:80"], "local emulator only"), (["--endpoint", "file://localhost/etc/hosts"], "local emulator only"),
+                       (["--endpoint", "http://user:pw@127.0.0.1:8000"], "no credentials"), (["--endpoint", "ftp://localhost/"], "scheme")):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = migrate.main(["migrate.py"] + argv)
+        assert rc == 1 and want in err.getvalue() and err.getvalue().startswith("REFUSED"), (argv, rc, err.getvalue())
+    for url in ("file://localhost/etc/hosts", "ftp://localhost/x", "http://127.0.0.1@evil.example/", "http://u:p@127.0.0.1/", "gopher://127.0.0.1/", "http://127.0.0.1:99999999/"):
+        seen, out = _go(lambda r: (200, b"{}", {}), endpoint=url)
+        assert isinstance(out, SystemExit) and seen == [], (url, out, seen)       # refused before the handler (so before any socket) saw a request
+
+
+@test(False)
+def test_apply_schema_acts_only_on_the_schemas_own_table():
+    fk = Fake(lambda n: table_desc(None))
+    schema = json.load(open(migrate.SCHEMA_PATH))
+    e = raises(migrate.MigrationRefused, lambda: migrate.act_apply_schema({}, "some_other_table", migrate.Env(send=fk.send)))
+    assert schema["table_name"] in str(e) and fk.sent == [], (str(e), fk.sent)
+
+
+class Shaped:
+    """A fake whose DescribeTable answers a given description for any table; every other call is recorded."""
+    def __init__(self, desc):
+        self.desc, self.sent = desc, []
+
+    def send(self, op, payload, endpoint=None, timeout=None):
+        self.sent.append((op, payload))
+        return {"Table": self.desc} if op == "DescribeTable" else {}
+
+
+@test(False)
+def test_an_existing_table_index_or_ledger_of_another_shape_is_not_a_converge():
+    env = lambda fk: migrate.Env(send=fk.send, sleep=lambda s_: None)
+    other = [{"AttributeName": "OTHER", "KeyType": "HASH"}]
+    fk = Shaped({"TableStatus": "ACTIVE", "KeySchema": other})
+    e = raises(migrate.MigrationError, lambda: migrate.act_create_table(dict(KEYS), "tbl_x", env(fk)))
+    assert "another key schema" in str(e), e
+    live = {"TableStatus": "ACTIVE", "KeySchema": KEYS["key_schema"], "GlobalSecondaryIndexes": [{"IndexName": "gsi_a", "IndexStatus": "ACTIVE", "KeySchema": other, "Projection": {"ProjectionType": "KEYS_ONLY"}}]}
+    fk = Shaped(live)
+    e = raises(migrate.MigrationError, lambda: migrate.act_create_gsi({"gsi": GSI, "attribute_definitions": GSI_ATTRS}, "tbl_x", env(fk)))
+    assert "another definition" in str(e) and not [o for o, _ in fk.sent if o == "UpdateTable"], (e, fk.sent)
+    live["GlobalSecondaryIndexes"][0].update(KeySchema=GSI["KeySchema"], Projection={"ProjectionType": "INCLUDE", "NonKeyAttributes": ["x"]})
+    raises(migrate.MigrationError, lambda: migrate.act_create_gsi({"gsi": GSI, "attribute_definitions": GSI_ATTRS}, "tbl_x", env(Shaped(live))))   # another projection
+    live["GlobalSecondaryIndexes"][0]["Projection"] = {"ProjectionType": "KEYS_ONLY"}
+    migrate.act_create_gsi({"gsi": GSI, "attribute_definitions": GSI_ATTRS}, "tbl_x", env(Shaped(live)))                                            # the SAME index converges
+    raises(migrate.MigrationRefused, lambda: migrate.ensure_ledger("tbl_x", env(Shaped({"TableStatus": "ACTIVE", "KeySchema": other}))))          # a table of another shape named like the ledger
+    import apply_tables
+    schema = apply_tables.load(migrate.SCHEMA_PATH)
+    g0 = schema["global_secondary_indexes"][0]
+    cur = {"TableStatus": "ACTIVE", "KeySchema": schema["key_schema"], "DeletionProtectionEnabled": True,
+           "GlobalSecondaryIndexes": [{"IndexName": g0["IndexName"], "IndexStatus": "ACTIVE", "KeySchema": other, "Projection": g0["Projection"]}]}
+    calls = []
+
+    def fake_call(op, payload, endpoint=None, timeout=20):
+        calls.append(op)
+        if op == "DescribeTable":
+            return {"Table": cur}
+        raise AssertionError("an index of another shape must be refused before any write: %s" % op)
+    real = apply_tables.call
+    try:
+        apply_tables.call = fake_call
+        e = raises(SystemExit, lambda: apply_tables.apply(schema, None))
+    finally:
+        apply_tables.call = real
+    assert "REFUSED" in str(e) and "another definition" in str(e), e
+    for key, val in (("deletion_protection", False), ("point_in_time_recovery", False), ("billing_mode", "PROVISIONED"), ("table_name", "arn:aws:dynamodb:us-east-1:111122223333:table/x")):
+        bad = dict(schema, **{key: val})
+        assert "REFUSED" in str(raises(SystemExit, lambda: apply_tables.validate_schema(bad))), key
+    raises(SystemExit, lambda: apply_tables.validate_schema(dict(schema, ttl={"enabled": False, "attribute": "expires_at"})))
+    raises(SystemExit, lambda: apply_tables.validate_schema(dict(schema, global_secondary_indexes=[dict(g0, Projection={"ProjectionType": "ALL"})])))
+    apply_tables.validate_schema(schema)
+
+
+class LedgerRows:
+    """A fake with ledger rows planted by hand: GetItem answers them, everything else is recorded."""
+    def __init__(self, rows):
+        self.rows, self.sent = rows, []
+
+    def send(self, op, payload, endpoint=None, timeout=None):
+        self.sent.append((op, payload))
+        if op == "DescribeTable":
+            return {"Table": {"TableStatus": "ACTIVE", "KeySchema": [{"AttributeName": "step_id", "KeyType": "HASH"}]}}
+        if op == "GetItem":
+            return {"Item": self.rows[payload["Key"]["step_id"]["S"]]} if payload["Key"]["step_id"]["S"] in self.rows else {}
+        return {}
+
+
+@test(False)
+def test_a_ledger_row_the_runner_did_not_write_is_refused_by_name_not_a_traceback_or_a_silent_busy():
+    full = {"step_id": {"S": "0001"}, "checksum": {"S": "x"}, "claim_token": {"S": "t"}, "lease_until": {"N": "1"}}
+    for label, row in (("a garbage state", dict(full, state={"S": "WEIRD"})), ("no state", dict(full)), ("a state of the wrong type", dict(full, state={"N": "1"})),
+                       ("no checksum", {k: v for k, v in dict(full, state={"S": "APPLIED"}).items() if k != "checksum"}), ("no claim token", {k: v for k, v in dict(full, state={"S": "STARTED"}).items() if k != "claim_token"})):
+        fk = LedgerRows({"0001": row})
+        e = raises(migrate.MigrationRefused, lambda: migrate.run([GOOD], "tbl_x", "r", env=migrate.Env(send=fk.send, sleep=lambda s_: None)))
+        assert "not one this runner wrote" in str(e), (label, e)
+        assert not [o for o, _ in fk.sent if o in ("PutItem", "UpdateItem", "CreateTable")], (label, fk.sent)
+    fk = LedgerRows({"0002": dict(full, state={"S": "WEIRD"})})                                       # the row just past the last step file
+    e = raises(migrate.MigrationRefused, lambda: migrate.run([GOOD], "tbl_x", "r", env=migrate.Env(send=fk.send, sleep=lambda s_: None)))
+    assert "not one this runner wrote" in str(e), e
+
+
+class _Handler:
+    """Builds a urllib handler over scripted answers: it sits after the ProxyHandler (order 101) and before the real HTTPHandler (500), so no socket is ever opened."""
+    @staticmethod
+    def make(answer, seen):
+        class H(ddb.urllib.request.BaseHandler):
+            handler_order = 101
+
+            def http_open(self, req):
+                seen.append((req.host, req.full_url))
+                code, body, headers = answer(req)
+                m = email.message.Message()
+                for k, v in headers.items():
+                    m[k] = v
+                r = ddb.urllib.response.addinfourl(body if hasattr(body, "read") else io.BytesIO(body), m, req.full_url, code)
+                r.msg = "scripted"
+                return r
+        return H()
+
+
+def _go(answer, endpoint="http://127.0.0.1:8000", timeout=5, send=None):
+    """ONE call through the scripted handler: returns (the requests that reached it, the response or the exception). `send(handlers)` makes the call when the operation under test is not DescribeTable."""
+    seen = []
+    handlers = [_Handler.make(answer, seen)]
+    try:
+        return seen, (send(handlers) if send else ddb.call("DescribeTable", {"TableName": "t"}, endpoint, timeout=timeout, _handlers=handlers))
+    except BaseException as e:
+        return seen, e
+
+
+@test(False)
+def test_the_client_never_follows_a_redirect_never_honours_a_proxy_and_never_trusts_a_body():
+    # a redirect (to the metadata service) is NOT followed: the second request is never made
+    seen, out = _go(lambda r: (302, b"", {"Location": "http://169.254.169.254/latest/meta-data/"}) if r.full_url.endswith(":8000") else (200, b'{"Table":{}}', {}))
+    assert isinstance(out, DdbError) and out.code == "RedirectRefused" and len(seen) == 1, (out, seen)
+    # an http_proxy in the environment does not reroute the request
+    old = os.environ.get("http_proxy")
+    os.environ["http_proxy"] = "http://127.0.0.1:3128"
+    try:
+        seen, out = _go(lambda r: (200, b"{}", {}))
+    finally:
+        os.environ.pop("http_proxy") if old is None else os.environ.__setitem__("http_proxy", old)
+    assert out == {} and seen == [("127.0.0.1:8000", "http://127.0.0.1:8000")], (out, seen)
+    # a 200 that is not JSON / not an object / not UTF-8 is a named error, never a ValueError
+    for label, body in (("html", b"<html>"), ("a list", b"[]"), ("a number", b"1"), ("invalid UTF-8", b"\xff\xfe"), ("empty", b"")):
+        _, out = _go(lambda r, b=body: (200, b, {}))
+        assert isinstance(out, DdbError) and out.code == "MalformedResponse", (label, out)
+    # an error status with a body that is not JSON is the same named error
+    _, out = _go(lambda r: (503, b"<html>bad gateway</html>", {}))
+    assert isinstance(out, DdbError) and out.code in ("MalformedResponse", "Unknown", "HTTPError"), out
+    # a body past the cap is refused, not buffered
+    _, out = _go(lambda r: (200, io.BytesIO(b"{" + b" " * (ddb.MAX_RESPONSE_BYTES + 10)), {}))
+    assert isinstance(out, DdbError) and out.code == "ResponseTooLarge", out
+    # a server that drips one byte at a time ends at the call's own deadline, not when the body ends
+    class Drip(io.RawIOBase):
+        def readable(self):
+            return True
+
+        def __init__(self):
+            self.left = 60
+
+        def read(self, n=-1):
+            time.sleep(0.05)
+            self.left -= 1
+            return b" " if self.left > 0 else b""
+    t0 = time.monotonic()
+    _, out = _go(lambda r: (200, Drip(), {}), timeout=0.4)
+    assert isinstance(out, TimeoutError) and time.monotonic() - t0 < 2, (out, time.monotonic() - t0)
+
+
+@test(False)
+def test_an_operation_outside_the_closed_world_is_refused_before_anything_is_sent():
+    ep = "http://127.0.0.1:8000"
+    refused = {"DeleteTable": lambda h: ddb.call("DeleteTable", {"TableName": "t"}, ep, _handlers=h),
+               "RestoreTableFromBackup": lambda h: ddb.call("RestoreTableFromBackup", {"TargetTableName": "t"}, ep, _handlers=h),
+               "CreateBackup": lambda h: ddb.call("CreateBackup", {"TableName": "t"}, ep, _handlers=h),
+               "PutResourcePolicy": lambda h: ddb.call("PutResourcePolicy", {"ResourceArn": "x"}, ep, _handlers=h),
+               "TagResource": lambda h: ddb.call("TagResource", {"ResourceArn": "x"}, ep, _handlers=h),
+               "UpdateGlobalTable": lambda h: ddb.call("UpdateGlobalTable", {"GlobalTableName": "t"}, ep, _handlers=h),
+               "DeleteItem": lambda h: ddb.call("DeleteItem", {"TableName": "t"}, ep, _handlers=h),
+               "a lower-case name": lambda h: ddb.call("updatetable", {"TableName": "t"}, ep, _handlers=h),
+               "a trailing space": lambda h: ddb.call("UpdateTable ", {"TableName": "t"}, ep, _handlers=h),
+               "an empty name": lambda h: ddb.call("", {"TableName": "t"}, ep, _handlers=h)}
+    for label, send in refused.items():
+        seen, out = _go(lambda r: (200, b"{}", {}), send=send)
+        assert isinstance(out, DdbError) and out.code == "OperationRefused" and seen == [], (label, out, seen)
+    # the closed set is exactly the reviewed one (the module check compares it with the IAM grants), and what it holds does go out
+    assert ddb.OPERATIONS == frozenset({"DescribeTable", "DescribeTimeToLive", "DescribeContinuousBackups", "GetItem", "Query", "BatchGetItem", "BatchWriteItem", "PutItem", "UpdateItem",
+                                        "TransactWriteItems", "CreateTable", "UpdateTable", "UpdateTimeToLive", "UpdateContinuousBackups"}), sorted(ddb.OPERATIONS)
+    seen, out = _go(lambda r: (200, b"{}", {}))
+    assert out == {} and len(seen) == 1
+    assert set(migrate.ACTIONS) == {"apply_schema", "create_table", "create_gsi", "delete_gsi"}      # a step names an action, never an operation
+
+
+@test(False)
+def test_main_gives_a_refusal_and_a_self_error_different_exit_codes_and_one_line_each():
+    def run_main(argv):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = migrate.main(["migrate.py"] + argv)
+        return rc, err.getvalue()
+    with tempfile.TemporaryDirectory() as d:
+        rc, err = run_main(["--dir", os.path.join(d, "absent")])
+        assert rc == 3 and err.startswith("FAILED") and "Traceback" not in err and len(err.splitlines()) == 1, (rc, err)       # unreadable: a self-error
+        open(os.path.join(d, "0001_a.json"), "w").write("{")
+        rc, err = run_main(["--dir", d])
+        assert rc == 3 and err.startswith("FAILED") and len(err.splitlines()) == 1, (rc, err)                                  # not JSON: a self-error
+        open(os.path.join(d, "0001_a.json"), "w").write(json.dumps(dict(GOOD, action="drop_everything")))
+        rc, err = run_main(["--dir", d])
+        assert rc == 1 and err.startswith("REFUSED") and len(err.splitlines()) == 1, (rc, err)                                  # a rule: a refusal
+        os.remove(os.path.join(d, "0001_a.json"))
+        rc, err = run_main(["--dir", d])
+        assert rc == 3 and "no step file" in err, (rc, err)                                                                      # an empty directory is not "nothing to do"
+    assert run_main(["--bogus"])[0] == 2
 
 
 def main(argv):
