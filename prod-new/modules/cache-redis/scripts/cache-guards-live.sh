@@ -27,7 +27,7 @@ ok()  { pass=$((pass+1)); echo "PASS  [${SECONDS}s] $*"; }
 bad() { fail=$((fail+1)); echo "FAIL  $*"; }
 lockv() { grep -E "^$2 *=" "$1" | head -1 | sed 's/^[^=]*= *//'; }
 DC() { (cd "$S/redis" && docker compose -p "$P" "$@"); }
-cleanup() { DC down -v --remove-orphans >/dev/null 2>&1; rm -r "$S" 2>/dev/null; }
+cleanup() { docker rm -f "$P-aclq" >/dev/null 2>&1; DC down -v --remove-orphans >/dev/null 2>&1; rm -r "$S" 2>/dev/null; }
 trap cleanup EXIT
 
 cp -R "$U" "$S/redis"
@@ -89,45 +89,67 @@ eq "selector control: an app line carrying (~app:* +eval) really lets the app EV
 vc admin ACL SETUSER app clearselectors >/dev/null
 has "selector control: EVAL refused again after clearselectors" NOPERM "$(vc app EVAL 'return 1' 0)"
 
+# a QUOTED token in the ACL FILE: what does the real file parser do? (observed, then asserted: see the README)
+aclq() { # aclq <label> <token> <want>: a throwaway server from the pinned image whose ACL file carries <token>; want = grant | rejected
+  local h; h="$(printf pw | docker run --rm -i --entrypoint sh "$VIMG" -c 'sha256sum | cut -d" " -f1')"
+  mkdir -p "$S/q"; printf 'user default off\nuser t on #%s ~app:* resetchannels -@all +ping %s\n' "$h" "$2" > "$S/q/q.acl"; chmod 644 "$S/q/q.acl"
+  docker rm -f "$P-aclq" >/dev/null 2>&1
+  docker run -d --name "$P-aclq" --cpus 1 --memory 256m --user 1000:1000 -v "$S/q:/q:ro" "$VIMG" valkey-server --port 6390 --save "" --aclfile /q/q.acl >/dev/null
+  sleep 1.5
+  local run lg ev
+  run="$(docker inspect -f '{{.State.Running}}' "$P-aclq")"; lg="$(docker logs "$P-aclq" 2>&1 | tail -n 3)"
+  if [ "$3" = grant ]; then
+    ev="$(docker exec "$P-aclq" valkey-cli --no-auth-warning -p 6390 --user t --pass pw EVAL 'return 1' 0 2>&1)"
+    eq "ACL file $1: the file loads and EVAL runs (the token is a real grant)" "true 1" "$run $ev"
+  else
+    eq "ACL file $1: the server REFUSES to start (the quoted token is not a grant)" false "$run"
+    has "ACL file $1: the log names an ACL error" "ACL errors" "$lg"
+  fi
+  docker rm -f "$P-aclq" >/dev/null 2>&1
+}
+aclq 'control, +eval unquoted' '+eval' grant
+aclq 'with "+eval" double-quoted' '"+eval"' rejected
+aclq "with '+eval' single-quoted" "'+eval'" rejected
+
 # 3. cache-aside stale-set race
-vc app UNLINK app:v1:t:{a1} app:v1:lease:{a1} app:v1:t:{a2} app:v1:lease:{a2} app:v1:t:{a3} app:v1:lease:{a3} >/dev/null
+vc app UNLINK app:v1:t:{a1} app:v1:t:lease:{a1} app:v1:t:{a2} app:v1:t:lease:{a2} app:v1:t:{a3} app:v1:t:lease:{a3} >/dev/null
 eq "aside control: reader misses" "" "$(vc app GET app:v1:t:{a1})"
-eq "aside control: reader takes the lease (SET NX PX)" OK "$(vc app SET app:v1:lease:{a1} tokR NX PX 30000)"
-eq "aside control: a second reader is told the lease is held" "" "$(vc app SET app:v1:lease:{a1} tokS NX PX 30000)"
-eq "aside control: no writer in between -> the fill lands" 1 "$(fcf app:v1:t:{a1} app:v1:lease:{a1} tokR old 60000 1)"
+eq "aside control: reader takes the lease (SET NX PX)" OK "$(vc app SET app:v1:t:lease:{a1} tokR NX PX 30000)"
+eq "aside control: a second reader is told the lease is held" "" "$(vc app SET app:v1:t:lease:{a1} tokS NX PX 30000)"
+eq "aside control: no writer in between -> the fill lands" 1 "$(fcf app:v1:t:{a1} app:v1:t:lease:{a1} tokR old 60000 1)"
 eq "aside control: the value is cached" old "$(vc app GET app:v1:t:{a1})"
 pt="$(vc app PTTL app:v1:t:{a1})"
 { [ "$pt" -gt 0 ] && [ "$pt" -le 60000 ]; } && ok "aside: the filled key has a TTL (pttl=$pt)" || bad "aside: filled key pttl=$pt"
-eq "aside: the lease was single-use (released by the fill)" 0 "$(vc app EXISTS app:v1:lease:{a1})"
-eq "aside: a duplicate fill with the same token is refused" 0 "$(fcf app:v1:t:{a1} app:v1:lease:{a1} tokR dup 60000 1)"
+eq "aside: the lease was single-use (released by the fill)" 0 "$(vc app EXISTS app:v1:t:lease:{a1})"
+eq "aside: a duplicate fill with the same token is refused" 0 "$(fcf app:v1:t:{a1} app:v1:t:lease:{a1} tokR dup 60000 1)"
 eq "aside: and did not overwrite" old "$(vc app GET app:v1:t:{a1})"
 # the race: reader loaded, writer committed and deleted, reader fills late
-eq "aside race: reader takes the lease" OK "$(vc app SET app:v1:lease:{a2} tokR NX PX 30000)"
-eq "aside race: writer deletes the key AND the lease (one UNLINK, atomic; only the lease existed)" 1 "$(vc app UNLINK app:v1:t:{a2} app:v1:lease:{a2})"
-eq "aside race: the reader's late fill is REFUSED" 0 "$(fcf app:v1:t:{a2} app:v1:lease:{a2} tokR stale 60000 1)"
+eq "aside race: reader takes the lease" OK "$(vc app SET app:v1:t:lease:{a2} tokR NX PX 30000)"
+eq "aside race: writer deletes the key AND the lease (one UNLINK, atomic; only the lease existed)" 1 "$(vc app UNLINK app:v1:t:{a2} app:v1:t:lease:{a2})"
+eq "aside race: the reader's late fill is REFUSED" 0 "$(fcf app:v1:t:{a2} app:v1:t:lease:{a2} tokR stale 60000 1)"
 eq "aside race: nothing was cached" 0 "$(vc app EXISTS app:v1:t:{a2})"
 # control: the same interleaving with a plain SET leaves the stale value (the race is real)
-eq "aside race control: reader takes the lease" OK "$(vc app SET app:v1:lease:{a3} tokR NX PX 30000)"
-vc app UNLINK app:v1:t:{a3} app:v1:lease:{a3} >/dev/null
+eq "aside race control: reader takes the lease" OK "$(vc app SET app:v1:t:lease:{a3} tokR NX PX 30000)"
+vc app UNLINK app:v1:t:{a3} app:v1:t:lease:{a3} >/dev/null
 vc app SET app:v1:t:{a3} stale EX 60 >/dev/null
 eq "aside race control: an UNGUARDED late SET caches the stale value" stale "$(vc app GET app:v1:t:{a3})"
 
 # 4. lease token (stampede) and input validation
-vc app UNLINK app:v1:t:{s1} app:v1:lock:{s1} app:v1:t:{s2} app:v1:lock:{s2} >/dev/null
-eq "lease: A takes the lease with a 300 ms TTL" OK "$(vc app SET app:v1:lock:{s1} tokA NX PX 300)"
+vc app UNLINK app:v1:t:{s1} app:v1:t:lock:{s1} app:v1:t:{s2} app:v1:t:lock:{s2} >/dev/null
+eq "lease: A takes the lease with a 300 ms TTL" OK "$(vc app SET app:v1:t:lock:{s1} tokA NX PX 300)"
 sleep 0.6
-eq "lease: B takes it after A's expired" OK "$(vc app SET app:v1:lock:{s1} tokB NX PX 30000)"
-eq "lease: A's late fill (old token) is REFUSED" 0 "$(fcf app:v1:t:{s1} app:v1:lock:{s1} tokA fromA 60000 0)"
+eq "lease: B takes it after A's expired" OK "$(vc app SET app:v1:t:lock:{s1} tokB NX PX 30000)"
+eq "lease: A's late fill (old token) is REFUSED" 0 "$(fcf app:v1:t:{s1} app:v1:t:lock:{s1} tokA fromA 60000 0)"
 eq "lease: nothing cached by the late setter" 0 "$(vc app EXISTS app:v1:t:{s1})"
-eq "lease: a wrong token is refused" 0 "$(fcf app:v1:t:{s1} app:v1:lock:{s1} tokX fromX 60000 0)"
-eq "lease: B's fill (release 0) lands" 1 "$(fcf app:v1:t:{s1} app:v1:lock:{s1} tokB fromB 60000 0)"
-eq "lease: release 0 keeps the lease for its TTL" tokB "$(vc app GET app:v1:lock:{s1})"
-vc app UNLINK app:v1:t:{s1} app:v1:lock:{s1} >/dev/null
-eq "lease: after the writer's DEL of both keys B's token fills nothing" 0 "$(fcf app:v1:t:{s1} app:v1:lock:{s1} tokB late 60000 0)"
-eq "lease: a lease that never existed refuses the fill" 0 "$(fcf app:v1:t:{s2} app:v1:lock:{s2} tokB x 60000 0)"
+eq "lease: a wrong token is refused" 0 "$(fcf app:v1:t:{s1} app:v1:t:lock:{s1} tokX fromX 60000 0)"
+eq "lease: B's fill (release 0) lands" 1 "$(fcf app:v1:t:{s1} app:v1:t:lock:{s1} tokB fromB 60000 0)"
+eq "lease: release 0 keeps the lease for its TTL" tokB "$(vc app GET app:v1:t:lock:{s1})"
+vc app UNLINK app:v1:t:{s1} app:v1:t:lock:{s1} >/dev/null
+eq "lease: after the writer's DEL of both keys B's token fills nothing" 0 "$(fcf app:v1:t:{s1} app:v1:t:lock:{s1} tokB late 60000 0)"
+eq "lease: a lease that never existed refuses the fill" 0 "$(fcf app:v1:t:{s2} app:v1:t:lock:{s2} tokB x 60000 0)"
 bad_fill() { # bad_fill <label> <token> <ttl_ms> <release> [lease_key]: the lease is held, the input is not valid
-  local lease="${5:-}"; [ -n "$lease" ] || lease="app:v1:lock:{s2}"
-  vc app SET app:v1:lock:{s2} tokB PX 30000 >/dev/null
+  local lease="${5:-}"; [ -n "$lease" ] || lease="app:v1:t:lock:{s2}"
+  vc app SET app:v1:t:lock:{s2} tokB PX 30000 >/dev/null
   has "fill_if_lease rejects $1" ERR "$(fcf app:v1:t:{s2} "$lease" "$2" x "$3" "$4")"
   eq "  and stored nothing ($1)" 0 "$(vc app EXISTS app:v1:t:{s2})"
 }
@@ -203,7 +225,7 @@ last="$(vc app HGET app:v1:t:{storm0} v)"
 # 7. the library comes back
 docker stop -t 1 "$FN" >/dev/null   # the sidecar must not reload it between the delete and the probe
 vc admin FUNCTION DELETE cacheguards >/dev/null
-has "lifecycle: with the library deleted a guarded fill ERRORS (fills nothing)" ERR "$(fcf app:v1:t:{z1} app:v1:lock:{z1} t v 1000 1)"
+has "lifecycle: with the library deleted a guarded fill ERRORS (fills nothing)" ERR "$(fcf app:v1:t:{z1} app:v1:t:lock:{z1} t v 1000 1)"
 eq "lifecycle: and nothing was cached" 0 "$(vc app EXISTS app:v1:t:{z1})"
 docker start "$FN" >/dev/null
 n=0; while [ "$n" -lt 15 ]; do case "$(vc admin FUNCTION LIST LIBRARYNAME cacheguards)" in *fill_if_lease*) break;; esac; n=$((n+1)); sleep 1; done

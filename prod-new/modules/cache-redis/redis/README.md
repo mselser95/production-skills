@@ -118,6 +118,9 @@ within seconds; until then a guarded fill errors and the client fills nothing, w
   administrator must never `FCALL` a library function by hand: it would run with admin rights.
 - ACL selectors: a selector `( ... )` on a user is a second permission set; proven live that `(~app:* +eval)` on the app user lets EVAL run, so the check refuses any
   token that starts with `(` or ends with `)` on a non-admin user (rule `ACL-SELECTOR`).
+- Quoted tokens: OBSERVED on the pinned Valkey 9.2.1 with a throwaway server (guards lane): an ACL file line carrying `"+eval"` or `'+eval'` is REJECTED, the server aborts
+  start-up with an ACL syntax error, and the same line with an unquoted `+eval` loads and EVAL runs. So a quoted token is not a silent grant on this version; the check
+  still refuses any token containing a quote character on a non-admin user (rule `ACL-QUOTE`), because another version might strip the quotes and grant.
 - The `+fcall|<name>` form is a first-argument rule; it is reported as a deprecated ACL form (not verified here against the server's own documentation). If a
   future server dropped it, the ACL file would be rejected at load, which is a loud start-up failure rather than a silent grant (an invalid ACL file refusing to
   load is the behaviour this module relies on for permission errors; an unknown-rule rejection was NOT tested). No selector-free way to name the allowed

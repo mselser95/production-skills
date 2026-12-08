@@ -117,6 +117,7 @@ grep -E '^user ' "$A" | grep -qE '(^| )(nopass|>)' && fail ACL-NOPASS 'ACL users
 while read -r _ uname urest; do
   case "$uname" in default|admin) continue;; esac
   for t in $urest; do case "$t" in '('*|*')') fail ACL-SELECTOR "user $uname carries the selector token '$t': a selector is a second permission set this module neither uses nor checks (it would bypass every rule below)";; esac; done
+  for t in $urest; do case "$t" in *\"*|*\'*) fail ACL-QUOTE "user $uname carries the quoted token $t: the ACL file parser may strip the quotes, so every rule here would be checking a different token than the server loads";; esac; done
   if [ "$uname" = loader ]; then   # the function loader: exactly these tokens, no key, no category, no data command
     for t in $urest; do case "$t" in on|'#'*|resetkeys|resetchannels|-@all|+function\|load|+function\|list|+ping) ;; *) fail ACL-LOADER "user loader carries '$t': it may only FUNCTION LOAD / LIST (and PING)";; esac; done
     case " $urest " in *" resetkeys "*) ;; *) fail ACL-LOADER 'user loader must carry resetkeys (no key access)';; esac

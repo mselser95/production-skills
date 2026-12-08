@@ -161,6 +161,13 @@ m_fnspace1()   { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET',
 m_fnbare()     { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call'FLUSHALL'/"; }
 m_fndq()       { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call(\"FLUSHALL\")/"; }
 m_fndqok()     { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call(\"GET\", keys[2])/"; }
+m_qdapp()      { sub redis/conf/users.acl.example '/^user app /s/$/ "+eval"/'; }
+m_qsapp()      { sub redis/conf/users.acl.example "/^user app /s/\$/ '+eval'/"; }
+m_qdmon()      { sub redis/conf/users.acl.example '/^user monitor /s/$/ "+eval"/'; }
+m_qsmon()      { sub redis/conf/users.acl.example "/^user monitor /s/\$/ '+eval'/"; }
+m_qdloader()   { sub redis/conf/users.acl.example '/^user loader /s/$/ "+get"/'; }
+m_qsloader()   { sub redis/conf/users.acl.example "/^user loader /s/\$/ '+get'/"; }
+m_qdkeys()     { sub redis/conf/users.acl.example '/^user app /s/ ~app:\*/ "~*"/'; }
 m_ports()      { after redis/compose.yml '^    restart:' '    ports: ["0.0.0.0:6379:6379"]'; }
 m_capdrop()    { sub redis/compose.yml 's/cap_drop: \[ALL\]/cap_add: [NET_ADMIN]/'; }
 m_readonly()   { sub redis/compose.yml 's/read_only: true/read_only: false/'; }
@@ -300,6 +307,13 @@ mut "function runs redis.call ('FLUSHALL')" FUNC-CMD   m_fnspace1
 mut "function runs redis.call'FLUSHALL'" FUNC-CMD      m_fnbare
 mut "function runs redis.call(\"FLUSHALL\")" FUNC-CMD   m_fndq
 gmut "control: double-quoted redis.call(\"GET\", ...)" func m_fndqok
+mut "app \"+eval\" (double-quoted token)" ACL-QUOTE    m_qdapp
+mut "app '+eval' (single-quoted token)" ACL-QUOTE    m_qsapp
+mut "monitor \"+eval\""                 ACL-QUOTE    m_qdmon
+mut "monitor '+eval'"                   ACL-QUOTE    m_qsmon
+mut "loader \"+get\""                   ACL-QUOTE    m_qdloader
+mut "loader '+get'"                     ACL-QUOTE    m_qsloader
+mut "app key pattern \"~*\" quoted"     ACL-QUOTE    m_qdkeys
 gmut "control: the two +fcall grants in the other order" acl m_swapfcall
 gmut "control: a comment that names FLUSHALL and loadstring" func m_fncomment
 gmut "control: redis.call( 'GET', ... ) with spaces" func m_fnspace
