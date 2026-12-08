@@ -29,6 +29,7 @@ read_routing:
 ```
 - When one user works from several devices, keep the last-write position in a central per-user store instead of on each device, and with replicas in several regions send every leader-bound read from all of that user's devices to the region holding the leader. [cite: ddia1:ch05]
 - A follower may serve a strongly consistent read of a key it holds an unapplied newer write for, if it first asks the leader which version is committed and returns that one. [cite: paper:craq]
+- Treat the inconsistency window as a quantity with known drivers, inter-replica communication delay, system load and replica count, and re-measure it per read endpoint after adding replicas, adding a region or shifting peak load; send an endpoint's reads to the leader when its staleness budget is below the window measured at peak. [cite: paper:eventually-consistent-vogels]
 
 ## Avoid
 - Sending a read that follows a write by the same user to a random replica. [cite: paper:session-guarantees-weakly-consistent]

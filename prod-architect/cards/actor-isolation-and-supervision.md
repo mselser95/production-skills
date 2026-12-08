@@ -16,6 +16,7 @@ Scale: More than 100000 concurrent entities per node, each mostly idle, where a 
 - On restart, reload an actor's state from durable storage rather than from the failed instance, and treat in-memory state as a cache of it. [own: a crashed instance's memory cannot be trusted]
 - Bound every mailbox, and decide the full-mailbox action per actor type: reject to the sender, drop oldest, or block the sender. [own: an unbounded mailbox converts overload into memory growth]
 - Make messages self-contained and idempotent, since delivery across nodes can duplicate or be lost. [own: a retry after a lost acknowledgement repeats the message]
+- Run each unit of user logic in its own process and not several packed into one shared worker: a crash, a memory blow-up or a hang then points at one unit and the supervisor restarts only that unit, at the price of more processes and more hops between them; pack units together only where the measured hop cost exceeds what the isolation buys. [cite: paper:twitter-heron]
 ## Avoid
 - Calling another actor synchronously from inside a handler in a cycle; two actors wait on each other forever. [own: circular waits are a deadlock whatever the primitive]
 - Treating actor isolation as a transaction boundary; an operation over two actors is a distributed operation, see cross-service-transactions. [own: state changes in two mailboxes commit separately]

@@ -19,6 +19,7 @@ Scale: A cluster of 2f+1 members tolerates f failures, so three members survive 
 - Attach a lease to every leadership or lock claim and a fencing token to every write the holder issues, so a paused or partitioned holder cannot act after its lease ended. [cite: paper:leases] [cite: paper:chubby-lock-service-loosely]
 - Set timeouts on the assumption that the network is only eventually well-behaved: safety must hold always, liveness only when timing holds. [cite: paper:consensus-presence-partial-synchrony]
 - Plan the voting group on purpose: the minority side of a cut stalls, membership change is the least proven path, and one flaky link can keep leadership bouncing between two members, so test with asymmetric network faults. [cite: ddia1:ch09 §Limitations of consensus]
+- Choose a primary-order broadcast over one consensus instance per slot when the primary pipelines several outstanding updates that each depend on the one before: after a leader change the new leader first adopts the most complete history seen in a quorum, brings followers up to it, and only then broadcasts new changes. Return to a slot-per-command log when commands are self-contained and independent. [cite: paper:zab-primary-backup-broadcast]
 ## Avoid
 - Building your own consensus layer for a feature that a coordination service already covers. [cite: paper:paxos-made-live]
 - Relying on a lock without a fencing token at the resource it guards. [cite: paper:chubby-lock-service-loosely]

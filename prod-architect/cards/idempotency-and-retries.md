@@ -28,6 +28,7 @@ CREATE TABLE applied_request (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ```
+- For append-style storage whose writers retry, expect duplicates and padding in the written data: give each record a unique id and a checksum and make readers skip repeats and invalid regions, because a retried append can leave an earlier copy behind. [cite: paper:google-file-system]
 ## Avoid
 - Keeping the key only in a cache that can evict it before the retry window ends. [own: eviction risk reasoned from cache semantics] [tools: cache-redis]
 - Check key, do effect, write key as separate steps; two racing duplicates both pass. [own: standard check-then-act race reasoning for concurrent duplicates]

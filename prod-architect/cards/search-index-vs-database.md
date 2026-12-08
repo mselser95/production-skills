@@ -26,6 +26,7 @@ CREATE INDEX CONCURRENTLY customer_name_trgm ON customer USING gin (name gin_trg
 SELECT id FROM article WHERE doc @@ websearch_to_tsquery('english', 'late payment');
 ```
 - Adding a stored generated column rewrites the table under an exclusive lock: do it in a maintenance window, or index an expression instead; build indexes with CREATE INDEX CONCURRENTLY, which cannot run inside a transaction block, so mark that migration non-transactional. The pg_trgm extension is not in the module's bootstrap, so CREATE EXTENSION must be added to it. [own: documented database behaviour and a module gap] [tools: db-postgres]
+- Treat a dedicated search engine as justified by a workload difference you have measured, not by the category: text relevance, facets and language analysis are such a difference, a keyword lookup over a modest table is not. [cite: paper:one-size-fits-all]
 ## Avoid
 - Making the search engine the only copy of any field; a lost or corrupt index must be a rebuild, not a data loss. [own: derived data is rebuilt, records are not]
 - Synchronous dual writes from the request to the database and the index; use an outbox so a failed index write is retried. [own: no atomic commit spans both stores]

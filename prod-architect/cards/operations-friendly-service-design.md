@@ -17,6 +17,7 @@ Scale: Apply from the first production release of any service expected to run pa
 - Control admission at the entry point so the service refuses work it cannot finish, instead of accepting everything and failing slowly. [cite: paper:designing-deploying-internet-scale-services]
 - Deploy in stages to a small fraction of capacity first and keep a tested rollback, so a bad version reaches few users. [cite: paper:designing-deploying-internet-scale-services] [tools: infra-kubernetes]
 - Write the runbook as code paths with names an on-call engineer can run (drain, disable, replay), not as prose steps. [own: named commands are tested, prose drifts] [tools: service-go]
+- Keep the unit of resource accounting equal to the unit of failure, one process per logical task, so per-task CPU, memory and logs can be read without sampling inside a shared process and an on-call engineer can attribute a slowdown without the author. [cite: paper:twitter-heron]
 ## Avoid
 - Recovery that needs the original author to be awake. [own: author availability is not an SLO input]
 - Optional features that share a thread pool, connection pool or quota with the critical path and cannot be turned off separately. [own: shared pools spread load from optional to critical]

@@ -16,6 +16,7 @@ Scale: More than 100000 active series per service, or any label whose values are
 - Aggregate at write time or in the collector for dimensions queries never use, so the store receives fewer series. [cite: paper:monarch]
 - Enforce the budget in the collector with a per-job series limit that drops or fails the scrape loudly, not silently. [own: silent drops hide the regression that caused them]
 - Use histograms with fixed buckets for latency instead of one series per percentile per label set. [own: buckets aggregate across instances, percentiles do not]
+- Take high-cardinality breakdowns (build version, customer cohort, feature flag) from sampled traces by extracting them as features of the stored trace and aggregating there, so the metrics store keeps only the bounded labels. [cite: paper:canopy-performance-tracing]
 ## Avoid
 - Labels built from free text, error messages, or ids. [own: each distinct value creates a series that never receives samples again]
 - Recording every route variant including path parameters. [own: ids in paths make the label unbounded]

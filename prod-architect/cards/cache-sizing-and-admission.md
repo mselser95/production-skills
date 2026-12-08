@@ -24,6 +24,8 @@ cache:
   negative_filter:
     target_false_positive_rate: 0.01
 ```
+- When the mix of recently used and frequently used keys shifts over the day and you cannot tune a policy parameter per workload, use a self-tuning replacement policy that keeps one list of keys seen once and one of keys seen at least twice, plus a history of recently evicted keys of each list: a hit in a history list shows which side was cut too small and moves the boundary toward it. [cite: paper:arc-self-tuning-cache]
+- When a loop over a data set slightly larger than the cache makes plain LRU miss on every access, rank entries by their reuse distance (how many other distinct entries were touched between two uses of it) instead of by recency, and keep those with short reuse distance; the loop then keeps a part of itself resident. [cite: paper:lirs-replacement-policy]
 ## Avoid
 - Plain LRU alone on scan-heavy or one-hit-wonder traffic, which lets a scan flush the hot set. [cite: paper:tinylfu]
 - A negative filter on data that is deleted often, since a plain filter cannot remove entries. [cite: paper:space-time-trade-offs]

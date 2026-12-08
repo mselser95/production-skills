@@ -20,6 +20,7 @@ Scale: Consider it when one node stays above 70 percent of CPU, disk or memory a
 - Make the partition the unit of transaction: keep what changes together inside one entity group. [cite: paper:megastore]
 - Reverse to fewer, larger partitions when cross-partition transactions dominate the workload. [own: reversal rule from operating practice]
 - Make replica placement failure-domain aware: state rules such as copies in different racks against a hierarchy of rows, cabinets and shelves, so one rack loss cannot take every copy. [cite: paper:crush]
+- Let the storage nodes carry out a rebalance themselves: when the cluster map changes, the nodes holding the affected groups copy data to the new owners peer to peer and clients refresh their map and retry, so no coordinator sits in the data path; throttle that recovery traffic against client traffic. [cite: paper:ceph-distributed-file-system]
 ## Avoid
 - A monotonically increasing shard key, such as a time-ordered id, which sends all writes to one partition. [own: standard hot-spot reasoning for sequential keys]
 - Raising a log topic's partition count while per-key order matters: keys remap and order breaks. [own: broker behaviour known from its documentation] [tools: broker-kafka]

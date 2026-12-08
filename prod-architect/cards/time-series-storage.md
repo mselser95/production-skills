@@ -32,6 +32,7 @@ CREATE INDEX metric_point_ts_brin ON metric_point USING brin (ts);
 ALTER TABLE metric_point DETACH PARTITION metric_point_2026_12;
 DROP TABLE metric_point_2026_12;
 ```
+- Adopt a specialised time-series engine when the load is append-heavy with reads on the newest window and bucketed aggregates, and the general database cannot meet the write rate or storage cost on your own data; below that, a partitioned table in the primary avoids a second system. [cite: paper:one-size-fits-all]
 ## Avoid
 - Unbounded labels such as user id or request id as a series dimension; each new value creates a series. [own: every label value adds a series to track]
 - A single un-partitioned table that is deleted from by date; the deletes bloat it and vacuum cannot keep up. [own: row deletes leave dead tuples]

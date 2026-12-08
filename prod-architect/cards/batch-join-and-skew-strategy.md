@@ -16,6 +16,7 @@ Scale: Shuffling a side moves nearly all of its bytes across the network once; 5
 - If both inputs are already stored sorted and partitioned by the join key (a previous job wrote them so), do a merge join with no shuffle at all; paying the sort once amortises over every later join. [own: the sort is a sunk cost across jobs]
 - When one key holds more than about 1 / partitions of all rows, split that key: spread the large side's hot rows over several salted sub-keys and replicate the other side's matching rows to each. [own: one task would otherwise hold more than its fair share] [tools: db-clickhouse]
 - For failure handling of long join pipelines see lineage-recompute-vs-replicate; for skewed keys beyond salting see hot-key-and-skew-mitigation. [own: those cards own the recovery and skew rules]
+- On one multi-core machine, partition both join inputs with the same hash function through an exchange step so equal keys meet in one worker; this inherits the skew weakness of fixed partitions, so check the largest partition against the average before trusting the speedup. [cite: paper:volcano-exchange-parallelism]
 ## Avoid
 - Joining before filtering; the shuffle cost is on rows you throw away. [own: shuffled bytes scale with rows kept before the join]
 - Broadcasting a side that grows with the data; it works until the day it does not fit. [own: the failure is a sudden out-of-memory, not a slow decay]
