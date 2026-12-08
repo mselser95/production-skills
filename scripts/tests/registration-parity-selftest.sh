@@ -25,7 +25,8 @@ F_MX = MR + "/scripts/monorepo-ci-matrix.py"
 F_WF = MR + "/.github/workflows/monorepo-ci.yml"
 # The only exception: a service language whose unit Makefile drives pinned containers (so the workflow installs no native
 # toolchain for it, only checks the Docker engine). go/rust/python install a native toolchain instead.
-SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go, rust and python install a native toolchain",
+SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned containers (native-run); go and python install a native toolchain",
+                            "rust": "service-rust's gates run through gates/in-rust.sh in the gate image built from image.lock (docker run); the leg asks image, fetch and gates and installs no native toolchain",
                             "dotnet": "service-dotnet's gates run through gates/in-dotnet.sh in the SDK image pinned by image.lock (docker run); no native toolchain",
                             "php": "service-php's gates run through gates/in-php.sh in the PHP image pinned by image.lock (docker run); no native toolchain",
                             "ruby": "service-ruby's gates run through gates/in-ruby.sh in the Ruby image pinned by image.lock (docker run); no native toolchain",
@@ -480,6 +481,7 @@ MUT += [
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "oracle", "ansible"', "dart", "remove"),
     ("monorepo-ci.yml language case", F_WF, '              dart) make -C "$UNIT_PATH" "$t";;\n', "", "dart", "remove"),
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "dart", "ansible"', "oracle", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'rust'", "if: matrix.language == 'rust' && false", "rust", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
     ("repo-schema.md app row (languages)", MR + "/docs/repo-schema.md", "| app | dart |", "| app | dartX |", "dart", "remove"),

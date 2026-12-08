@@ -40,6 +40,11 @@ ORDER = ("check-fast", "verify", "test")
 # Database languages whose `test` target is the MANUAL LIVE LANE (it pulls a vendor image under the vendor's licence terms and runs for minutes): the leg never
 # runs it, so `check-fast` / `verify` (the static check, the alert-rule tests) are all CI asks of such a unit.
 LIVE_LANE_LANGUAGES = ("oracle",)
+# Languages whose gates all run in the unit's own gate image through the unit's Makefile: the leg asks THESE targets, in this order, IN PLACE OF the
+# mandatory `check-fast` / `verify` (host cargo for rust). `make gates` is a superset of what the host `verify` runs (fmt, clippy, the whole test suite
+# are in it, judged by their summary lines, plus the unit's static rules and the dependency audit) and `verify` is `check-fast` alone, so asking both
+# would run the same tests twice. The mandatory targets must still exist (a unit without them is refused, as for every service).
+IMAGE_GATE_TARGETS = {"rust": ("image", "fetch", "gates")}
 # Languages whose unit Makefile has `verify: check-fast ...` (pinned against the real Makefiles by monorepo-root-ci-selftest.sh, section 3d,
 # and the three service templates in section 2). Left out ON PURPOSE: nats and rabbitmq (their verify scripts do not run check-fast, so both run).
 VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis", "memcached", "kafka", "sqs", "swift", "dart", "oracle", "ansible", "kubernetes", "terraform")
@@ -61,6 +66,10 @@ def targets(root, u, errors):
     # is those two, derived: emitting it as well would run both twice); a database asks every target of ORDER
     asked = ([t for t in ORDER if t in mandatory] if mc.make_driven(u) and mc.MANDATORY[u["kind"]] else
              [t for t in ORDER if t != "verify"] if mc.ts_unit(u) else list(ORDER))
+    gated = IMAGE_GATE_TARGETS.get(u["language"]) if u["kind"] == "service" else None
+    if gated:
+        asked = list(mandatory) + list(gated)
+        mandatory = tuple(mandatory) + tuple(gated)   # a missing gate target is refused like a missing mandatory one
     out = []
     for t in asked:
         if t == "test" and u["language"] in LIVE_LANE_LANGUAGES:
@@ -77,6 +86,8 @@ def targets(root, u, errors):
             errors.append("unit %s: path %s: mandatory target %s is missing (%s)" % (u["id"], u["path"], t, st))
         else:
             print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)
+    if gated:
+        out = [t for t in out if t in gated]   # the host check-fast / verify are not asked: `gates` covers them
     if mc.ts_unit(u):
         # the entries a TS leg runs are the package.json SCRIPT names behind the targets (monorepo_check.ts_steps, the one
         # table): `typecheck` then `test`, so the workflow's `pnpm run <entry>` needs no mapping of its own

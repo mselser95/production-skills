@@ -840,7 +840,7 @@ DIRS = {"go": "template/.github/workflows", "python": "modules/service-python/te
         "rust": "modules/service-rust/.github/workflows"}
 EXPECT = {"go": ["ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": ["rust-unit.yml"]}
 MAKEFILE = {"go": "template/Makefile", "python": "modules/service-python/template/Makefile", "rust": "modules/service-rust/Makefile"}
-TARGETS = {"go": "verify", "python": "verify", "rust": "verify", "ts": "test"}
+TARGETS = {"go": "verify", "python": "verify", "rust": "image fetch gates", "ts": "test"}
 EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step): ONE occurrence each
         ('go build', 'go build -trimpath -o svc-bin ./cmd/<SERVICE>', 'pr.yaml', 'attest-build', '#2'),
         ('go test', 'go test -race -count=25 -timeout=20m ./...', 'nightly.yaml', 'soak', '#2'),
@@ -1094,7 +1094,7 @@ def run_leg(lang, tmpd):
         open(path, "w").write("#!/bin/sh\n" + logger.replace("NAME", name) + extra); os.chmod(path, 0o755)
     if not os.path.isdir(b):   # the fakes do not depend on the run (the paths come from the environment): made once, a fresh executable costs ~0.15 s to the host's first-run scan
         os.makedirs(b + ".part")
-        for n in ("make", "govulncheck", "gosec", "gitleaks", "golangci-lint", "gremlins", "actionlint", "syft", "pnpm", "npm", "rustup", "cargo", "uv"):
+        for n in ("make", "govulncheck", "gosec", "gitleaks", "golangci-lint", "gremlins", "actionlint", "syft", "pnpm", "npm", "rustup", "cargo", "uv", "docker"):
             fake(b + ".part/" + n, n)
         fake(b + ".part/go", "go", 'if [ "${1-}" = env ]; then echo "$FK_ROOT/gopath"; fi\n')
         fake(b + ".part/pipfake", "pip")
@@ -1180,8 +1180,9 @@ for lang, d in DIRS.items():
     if fail:
         bad.append("%s: the root leg failed against the fakes: %s" % (lang, fail))
     got = root_items(log)
-    if "make verify" not in got:
-        bad.append("%s: the root leg never ran `make verify` in the unit's directory (call log)" % lang)
+    for t_ in (mcm.IMAGE_GATE_TARGETS.get(lang) or ("verify",)):
+        if "make " + t_ not in got:
+            bad.append("%s: the root leg never ran `make %s` in the unit's directory (call log)" % (lang, t_))
     called = {k.split(" ")[1] for k in got if k.startswith("make ") and "[" not in k}
     reach = closure(rules, called)
     for t in sorted(reach & set(risky)):
@@ -1239,12 +1240,10 @@ for lang, d in DIRS.items():
         if rw.get("cache") is True and rw.get("cache-dependency-path") != "${{ matrix.path }}/go.sum":
             bad.append("%s: setup-go caches but cache-dependency-path is not the unit's go.sum: the cache is not keyed per unit" % lang)
     if lang == "rust":
-        tc = os.path.join(pn, "modules/service-rust/rust-toolchain.toml")
-        prof = re.search(r'(?m)^profile\s*=\s*"(\w+)"', open(tc).read()) if os.path.exists(tc) else None
-        want = "rustup toolchain install --profile %s" % (prof.group(1) if prof else "?")
+        # the unit's gates run in its gate image: the leg installs NO host toolchain (host cargo would run the same tests a second time)
         have = sorted(k for k in got if k.startswith("rustup "))
-        if have != [want]:
-            bad.append("rust: the root leg's toolchain setup is %r, want exactly `%s` from the unit's rust-toolchain.toml (no version literal)" % (have, want))
+        if have:
+            bad.append("rust: the root leg installs a host toolchain %r: the unit's gates run in the image, so the leg needs none" % (have,))
 # ts has no unit workflow: its setup is pinned against the root package.json
 log, fail = run_leg("ts", os.environ.get("TMPDIR", "/tmp"))
 if fail:
@@ -1394,7 +1393,7 @@ if out.returncode:
 inc = json.loads(out.stdout)["include"]
 inv = yaml.safe_load(open(root + "/repo.yaml"))["units"]
 want_t = {"service": "verify", "package": "typecheck test", "app": "typecheck test", "database": ""}
-want = [{"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"], "targets": want_t[u["kind"]]} for u in inv]
+want = [{"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"], "targets": ("image fetch gates" if u["kind"] == "service" and u["language"] == "rust" else want_t[u["kind"]])} for u in inv]
 if inc != want:
     print("matrix %r != inventory %r" % (inc, want)); sys.exit(1)
 if not inc:
@@ -1501,6 +1500,18 @@ d_oracle_live() { local r out; r="$(mkinv oraclelive '{ id: "oracle", kind: "dat
 inc = {u["id"]: u["targets"] for u in json.loads(sys.argv[1])["include"]}
 sys.exit(0 if inc == {"oracle": "verify"} else 1)' "$out"; }
 is "oracle: the matrix leg asks verify (static check + alert-rule tests) and never the live-lane test target, even when the Makefile defines it" 0 d_oracle_live "$R"
+# the rust leg asks exactly the image gates, in order, and NOT the host check-fast / verify (gates is a superset: the tests would run twice)
+fx_rust() { local r; r="$(mkinv "rustgates-$1" '{ id: "r", kind: "service", language: "rust", path: "services/r" }')"
+  mkunit "$r" services/r "$2"; echo "$r"; }
+RMK=$'.PHONY: check-fast verify image fetch gates\ncheck-fast verify image fetch gates:\n\t@true'
+d_rust_targets() { local r out; r="$(fx_rust ok "$RMK")"; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
+  "$py" -I -B -c 'import json,sys
+inc = {u["id"]: u["targets"] for u in json.loads(sys.argv[1])["include"]}
+sys.exit(0 if inc == {"r": "image fetch gates"} else 1)' "$out"; }
+d_rust_nogates() { local r out rc; r="$(fx_rust nogates $'.PHONY: check-fast verify image fetch\ncheck-fast verify image fetch:\n\t@true')"
+  out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?; [[ $rc -ne 0 ]] && grep -q "mandatory target gates is missing" <<<"$out"; }
+is "rust: the leg asks exactly image, fetch, gates (the unit's gates run in its image) and never the host check-fast or verify" 0 d_rust_targets "$R"
+is "rust: a unit without a gates target is refused (mandatory target gates missing)" 0 d_rust_nogates "$R"
 is "dart app: a unit of kind app and language dart is driven by its DECLARED language: the targets check-fast and test from its Makefile (no pnpm steps)" 0 d_swift "$R" dart
 is "kinds: an unknown language under kind app (bun) is refused" 0 d_nk_unknown "$R" app bun apps/x
 CK="scripts/monorepo_check.py"
@@ -1765,10 +1776,9 @@ GOWF="template/.github/workflows/ci.yaml"; PYWF="modules/service-python/template
 # --- parity (the blocker): root-leg edits (the call log must show the run), unit-workflow edits (items), exceptions, README
 PROBE='run: make -C "$UNIT_PATH" probe-selftests'
 mutn "go: the unit's own workflow runs .make probe-selftests" "go leg without probe-selftests" "$WF" "$PROBE" 'run: "true"' parity "$PN"
-mutn "rust: the unit's own workflow runs .make gates" "rust leg without make gates" "$WF" '          make -C "$UNIT_PATH" gates' '          true' parity "$PN"
-mutn "rust: the unit's own workflow runs .make fetch" "rust leg without make fetch" "$WF" '          make -C "$UNIT_PATH" fetch' '          true' parity "$PN"
-mutn "rust: the unit's own workflow runs .make image" "rust leg without make image" "$WF" '          make -C "$UNIT_PATH" image' '          true' parity "$PN"
-mutn "rust: the unit's own workflow runs .make gates" "a MENTION is not a run: echo make gates (rust)" "$WF" '          make -C "$UNIT_PATH" gates' '          echo make -C "$UNIT_PATH" gates' parity "$PN"
+mutn "rust: the unit's own workflow runs .make gates" "a MENTION is not a run: the leg's make is an echo (rust, gates)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
+mutn "rust: the unit's own workflow runs .make fetch" "a MENTION is not a run: the leg's make is an echo (rust, fetch)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
+mutn "rust: the unit's own workflow runs .make image" "a MENTION is not a run: the leg's make is an echo (rust, image)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a MENTION is not a run: echo make probe-selftests" "$WF" "$PROBE" 'run: echo make -C "$UNIT_PATH" probe-selftests' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a dry run is not a run: make -n probe-selftests" "$WF" "$PROBE" 'run: make -n -C "$UNIT_PATH" probe-selftests' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a heredoc is not a run: make probe-selftests inside cat <<EOF" "$WF" "$PROBE" 'run: |
@@ -1790,7 +1800,9 @@ mutn "go: stale exception run gitleaks detect --source \. --no-banner --redact -
           bash scripts/retry.sh go install github.com/zricethezav/gitleaks/v8@v8.21.2
           gitleaks detect --source . --no-banner --redact --exit-code 1' parity "$PN"
 mutn "python: .*pip install -r ci/uv-requirements.txt" "python leg installs uv without --require-hashes" "$WF" '--require-hashes --only-binary=:all: -r ci/uv-requirements.txt' '--only-binary=:all: -r ci/uv-requirements.txt' parity "$PN"
-mutn "rust: the root leg's toolchain setup" "rust leg hard-codes a toolchain version" "$WF" 'rustup toolchain install --profile minimal' 'rustup toolchain install 1.99.1 --profile minimal' parity "$PN"
+mutn "rust: the root leg installs a host toolchain" "rust leg brings back a host toolchain" "$WF" "        if: matrix.language == 'rust'
+        run: docker version --format '{{.Server.Version}}'" "        if: matrix.language == 'rust'
+        run: rustup toolchain install --profile minimal" parity "$PN"
 mutn "ts: the leg does not install pnpm at the root package.json packageManager" "ts leg pins pnpm by a literal" "$WF" 'npm install --global "${pm%%+*}"
           pnpm install --frozen-lockfile --ignore-scripts' 'npm install --global pnpm@9.0.0
           pnpm install --frozen-lockfile --ignore-scripts' parity "$PN"
@@ -2441,6 +2453,8 @@ mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ g
 
 # ---- 3c mutants (they need mut(), defined above)
 CK="scripts/monorepo_check.py"
+mut "rust: the image-gated table is empty (the leg would run the host verify AND the gates: the tests twice)" "$DISC" 'IMAGE_GATE_TARGETS = {"rust": ("image", "fetch", "gates")}' 'IMAGE_GATE_TARGETS = {}' d_rust_targets
+mut "rust: the host verify is asked next to the gates" "$DISC" '        out = [t for t in out if t in gated]   # the host check-fast / verify are not asked: `gates` covers them' '        pass' d_rust_targets
 mut "oracle: the live lane is no longer excluded from the leg (make test would pull the vendor image in CI)" "$DISC" 'LIVE_LANE_LANGUAGES = ("oracle",)' 'LIVE_LANE_LANGUAGES = ()' d_oracle_live
 mut "kind registry: app loses swift -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "dart")),' d_swift
 mut "kind registry: app loses dart -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "swift")),' d_swift dart

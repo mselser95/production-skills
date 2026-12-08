@@ -129,13 +129,9 @@ jobs:
           bash scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
           bash scripts/retry.sh go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: rust toolchain (the unit's rust-toolchain.toml)
+      - name: rust toolchain (the unit's gates run in the gate image built from its image.lock through gates/in-rust.sh, the runner's Docker engine is the toolchain)
         if: matrix.language == 'rust'
-        env:
-          UNIT_PATH: ${{ matrix.path }}
-        run: |
-          cd "${UNIT_PATH:?}"
-          rustup toolchain install --profile minimal
+        run: docker version --format '{{.Server.Version}}'
       - name: dotnet toolchain (the unit's gates run in the SDK image pinned by its image.lock, the runner's Docker engine is the toolchain)
         if: matrix.language == 'dotnet'
         run: docker version --format '{{.Server.Version}}'
@@ -313,14 +309,6 @@ jobs:
         run: |
           cd "${UNIT_PATH:?}"
           gosec -exclude-generated ./...
-      - name: rust gates (as rust-unit.yml runs them, the unit's gate image then the locked fetch then make gates, the runner's Docker engine is the toolchain)
-        if: matrix.language == 'rust'
-        env:
-          UNIT_PATH: ${{ matrix.path }}
-        run: |
-          make -C "$UNIT_PATH" image
-          make -C "$UNIT_PATH" fetch
-          make -C "$UNIT_PATH" gates
 
   audit:
     # The dependency audit of the TypeScript workspace, ONCE per workspace (not per leg): the production dependencies of every pnpm unit are one

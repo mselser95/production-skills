@@ -179,6 +179,16 @@ for m in service-go service-rust service-python; do
     skip "single layout: $m tree equals the tree of the manifest at $mbase" "git history does not contain $mbase (squash-merged, shallow clone or no git); the all-root equivalence above still ran"
   else
     gitq -C "$here" show "$mbase:prod-new/modules/$m/module.json" > "$b/modules/$m/module.json"
+    # A module that gained files AFTER the base (service-rust: crates/**, deny.toml, image.lock, image/**, gates/**, an excluded scripts/**) is compared
+    # with its OLD manifest PLUS those later keys placed at root: every old key keeps its placement from the base commit (so this still proves that the
+    # per-unit placement moved none of the files that existed then), and a key the base never knew lands where the single layout puts everything, at the
+    # root. A module whose manifest at the base already knows every key and has no `exclude` is untouched by this step.
+    "$py" -c 'import json,sys
+cur=json.load(open(sys.argv[1])); p=sys.argv[2]; d=json.load(open(p))
+for k in cur["placement"]:
+    d["placement"].setdefault(k, "root")
+if "exclude" in cur: d["exclude"]=cur["exclude"]
+json.dump(d,open(p,"w"))' "$mods/$m/module.json" "$b/modules/$m/module.json"
     # shellcheck disable=SC2046
     A "$b/modules" --dest "$tmp/single-base-$m" --layout single --module "$m" $(slots_for "$m") >/dev/null 2>&1
     [[ -d "$tmp/single-base-$m" && "$(tree_hash "$tmp/single-$m")" == "$(tree_hash "$tmp/single-base-$m")" ]] \
