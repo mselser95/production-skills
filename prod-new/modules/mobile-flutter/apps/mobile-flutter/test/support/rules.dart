@@ -1,0 +1,366 @@
+/// The rules behind test/guard_test.dart: plain functions over the TEXT of the app's files, so each one can be tried on a bad fixture and a
+/// good one. Trust model: a guard against MISTAKES by people and generators writing this app, not against a deliberate adversary (a string
+/// built from pieces gets past any text recogniser). The analyzer (strict mode, zero issues) is the other layer; these rules cover what it
+/// does not know about this app: its layering, its design tokens, its configuration exposure, its storage, log and transport policy.
+library;
+
+typedef Files = Map<String, String>;
+typedef Rule = List<String> Function(Files files);
+
+/// The `--dart-define` names the app may read (config.dart's `allowedDefineNames`; test/config_test.dart keeps the two equal).
+const List<String> defineNames = <String>['API_BASE_URL'];
+
+bool _lib(String path) => path.startsWith('lib/') && path.endsWith('.dart');
+bool _libNotTokens(String path) =>
+    _lib(path) && path != 'lib/tokens/tokens.dart';
+
+/// Test files the skip and suppression rules read: all of them except the guard itself, whose fixtures and patterns quote what the rules refuse.
+bool _tests(String path) =>
+    (path.startsWith('test/') || path.startsWith('integration_test/')) &&
+    path.endsWith('.dart') &&
+    path != 'test/guard_test.dart' &&
+    path != 'test/support/rules.dart';
+
+/// Text without comments: block comments and line comments (a `//` right after a colon or a quote is kept: it is a URL inside a string).
+String stripComments(String text) => text
+    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+    .replaceAllMapped(
+      RegExp(r"(^|[^:'\x22\\])//[^\n]*"),
+      (Match m) => m.group(1)!,
+    );
+
+String _hit(String path, int line, String why) => '$path:$line: $why';
+
+List<String> _scan(
+  Files files,
+  RegExp pattern,
+  String why,
+  bool Function(String) only, {
+  bool raw = false,
+}) {
+  final out = <String>[];
+  for (final e in files.entries) {
+    if (!only(e.key)) {
+      continue;
+    }
+    final lines = (raw ? e.value : stripComments(e.value)).split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      if (pattern.hasMatch(lines[i])) {
+        out.add(_hit(e.key, i + 1, why));
+      }
+    }
+  }
+  return out;
+}
+
+const Map<String, Set<String>> _allowed = <String, Set<String>>{
+  'tokens': <String>{},
+  'format': <String>{'data'},
+  'data': <String>{},
+  'ui': <String>{'tokens'},
+  'shared': <String>{'ui', 'data', 'tokens', 'format'},
+  'features': <String>{'ui', 'data', 'shared', 'tokens', 'format'},
+};
+
+/// The layer of a path under lib/ ('top' for a file directly in lib/), and for a feature its name.
+({String layer, String? feature}) _layerOf(String libPath) {
+  final parts = libPath.split('/');
+  if (parts.length == 1) {
+    return (layer: 'top', feature: null);
+  }
+  return (
+    layer: parts[0],
+    feature: parts[0] == 'features' && parts.length > 2 ? parts[1] : null,
+  );
+}
+
+String? _resolve(String from, String target) {
+  if (target.startsWith('package:mobile_flutter/')) {
+    return target.substring('package:mobile_flutter/'.length);
+  }
+  if (target.startsWith('package:') || target.startsWith('dart:')) {
+    return null;
+  }
+  final segs = from.split('/')..removeLast();
+  for (final part in target.split('/')) {
+    if (part == '..') {
+      if (segs.isEmpty) {
+        return null;
+      }
+      segs.removeLast();
+    } else if (part != '.') {
+      segs.add(part);
+    }
+  }
+  return segs.join('/');
+}
+
+final RegExp _import = RegExp(
+  r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''',
+  multiLine: true,
+);
+
+final Map<String, Rule> rules = <String, Rule>{
+  // The design tokens are the only place a colour is written.
+  'raw-colour': (Files f) => _scan(
+    f,
+    RegExp(
+      r'\bColor\s*\(\s*0x|\bColor\.from(ARGB|RGBO)\s*\(|\bColors\.|\bCupertinoColors\.',
+    ),
+    'a raw colour: read it from the tokens (lib/tokens/tokens.dart)',
+    _libNotTokens,
+  ),
+  // No number written where a token exists: a spacing, a radius, a font size, a border width or a size is a token.
+  'magic-number': (Files f) => _scan(
+    f,
+    RegExp(
+      r'\b(fontSize|width|height|dimension|horizontal|vertical|top|bottom|left|right|minWidth|minHeight|maxWidth|maxHeight|strokeWidth|letterSpacing)\s*[:=]\s*-?\d|\b(EdgeInsets\.(all|only)|BorderRadius\.circular|Radius\.circular|SizedBox\.square|Size\.square|Size)\s*\(\s*-?\d|\bSizedBox\s*\([^)]*\b(width|height)\s*:\s*-?\d',
+    ),
+    'a number where a token exists (spacing, radius, size, border width, font size)',
+    _libNotTokens,
+  ),
+  // Nothing evaluates code it did not ship with.
+  'no-dynamic-code': (Files f) => _scan(
+    f,
+    RegExp(
+      r'dart:mirrors|dart:ffi|\bDynamicLibrary\b|Isolate\.spawnUri|\bloadLibrary\s*\(|\bFunction\.apply\s*\(',
+    ),
+    'dynamic code: mirrors, ffi, spawnUri, deferred loading',
+    _lib,
+  ),
+  'no-webview': (Files f) => _scan(
+    f,
+    RegExp(
+      r'webview|inappwebview|\bWebView\b|dart:html|dart:js_interop',
+      caseSensitive: false,
+    ),
+    'a web view or a browser API',
+    (String p) => _lib(p) || p == 'pubspec.yaml',
+  ),
+  // A credential never goes to a plain key-value store.
+  'plain-storage': (Files f) => _scan(
+    f,
+    RegExp(
+      r'shared_preferences|SharedPreferences|\bhive\b|sqflite|get_storage|\bisar\b|path_provider',
+      caseSensitive: false,
+    ),
+    'a plain on-device store: a credential goes through the SecureTokenStore port',
+    (String p) => _lib(p) || p == 'pubspec.yaml',
+  ),
+  // Logs carry an event name, never data.
+  'print': (Files f) => _scan(
+    f,
+    RegExp(
+      r'\bprint\s*\(|\bdebugPrint\s*\(|\bdeveloper\.log\s*\(|dart:developer|\bdebugPrintStack\b|\bdumpErrorToConsole\b',
+    ),
+    'printing outside lib/log.dart',
+    (String p) => _lib(p) && p != 'lib/log.dart',
+  ),
+  'log-argument': (Files f) => _scan(
+    f,
+    RegExp(r'\blogEvent\s*\((?!\s*LogEvent\.\w+\s*\))'),
+    'logEvent takes a LogEvent member and nothing else',
+    (String p) => _lib(p) && p != 'lib/log.dart',
+  ),
+  'error-in-text': (Files f) => _scan(
+    f,
+    RegExp(
+      r'''['"][^'"\n]*\$\{?\s*(error|err|e|ex|exception|stack|stackTrace|details|response|body)\b''',
+    ),
+    'an error or a response put into a string',
+    _lib,
+  ),
+  // Configuration: only allowlisted defines, read in main.dart, and no environment.
+  'define-names': (Files f) {
+    final out = <String>[];
+    final read = RegExp(
+      r'''\b(String|bool|int)\.fromEnvironment\(\s*(['"]([^'"]*)['"])?''',
+    );
+    for (final e in f.entries.where(
+      (MapEntry<String, String> e) => _lib(e.key),
+    )) {
+      final text = stripComments(e.value);
+      for (final m in read.allMatches(text)) {
+        final line = text.substring(0, m.start).split('\n').length;
+        if (e.key != 'lib/main.dart') {
+          out.add(_hit(e.key, line, 'a define is read only in lib/main.dart'));
+        } else if (m.group(3) == null || !defineNames.contains(m.group(3))) {
+          out.add(
+            _hit(e.key, line, 'a define name that is not on the allowlist'),
+          );
+        }
+      }
+    }
+    return out +
+        _scan(
+          f,
+          RegExp(r'Platform\.environment|\bPlatform\.executableArguments'),
+          'the process environment is not configuration',
+          _lib,
+        );
+  },
+  'secret-name': (Files f) => _scan(
+    f,
+    RegExp(
+      r'''(fromEnvironment\(\s*['"][^'"]*|--dart-define=)[A-Za-z_]*(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL)[A-Za-z_]*''',
+      caseSensitive: false,
+    ),
+    'a define whose name says it is a secret: a define is compiled into the app and readable by anyone',
+    (String p) =>
+        _lib(p) ||
+        p == 'Makefile' ||
+        p.startsWith('gates/') ||
+        p == '.env.example',
+    raw: true,
+  ),
+  'hardcoded-secret': (Files f) => _scan(
+    f,
+    RegExp(
+      r'''-----BEGIN [A-Z ]*PRIVATE KEY|\bAKIA[0-9A-Z]{16}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|(api[_-]?key|secret|passw(or)?d|token|bearer)\w*\s*[:=]\s*['"][^'"\s]{8,}['"]''',
+      caseSensitive: false,
+    ),
+    'something that looks like a secret compiled into the app',
+    _libNotTokens,
+    raw: true,
+  ),
+  // Transport: https only; one place builds the HTTP client; no native bridge.
+  'cleartext': (Files f) {
+    final out = _scan(
+      f,
+      RegExp(r'''['"]http://'''),
+      'a plain http:// address in the app source',
+      _lib,
+    );
+    for (final e in f.entries) {
+      if (e.key.endsWith('AndroidManifest.xml')) {
+        if (RegExp(r'usesCleartextTraffic\s*=\s*"true"').hasMatch(e.value) ||
+            e.value.contains('networkSecurityConfig')) {
+          out.add(_hit(e.key, 1, 'cleartext traffic is allowed on Android'));
+        }
+        if (!RegExp(r'usesCleartextTraffic\s*=\s*"false"').hasMatch(e.value)) {
+          out.add(
+            _hit(e.key, 1, 'android:usesCleartextTraffic="false" is not set'),
+          );
+        }
+      }
+      if (e.key.endsWith('Info.plist') &&
+          RegExp(
+            r'NSAllowsArbitraryLoads|NSExceptionAllowsInsecureHTTPLoads|NSAllowsLocalNetworking',
+          ).hasMatch(e.value)) {
+        out.add(
+          _hit(
+            e.key,
+            1,
+            'App Transport Security is relaxed on iOS (the default is https only)',
+          ),
+        );
+      }
+    }
+    return out;
+  },
+  'http-boundary': (Files f) => _scan(
+    f,
+    RegExp(r'package:http/|dart:io\b.*\bHttpClient|\bHttpClient\s*\('),
+    'the HTTP client is built in lib/wiring.dart and used only in lib/data/api_client.dart',
+    (String p) =>
+        _lib(p) && p != 'lib/wiring.dart' && p != 'lib/data/api_client.dart',
+  ),
+  'platform-channel': (Files f) => _scan(
+    f,
+    RegExp(
+      r'\b(MethodChannel|EventChannel|BasicMessageChannel|OptionalMethodChannel)\s*\(|\bProcess\.(run|start)\b|\bplatform_view\b|\bUiKitView\b|\bAndroidView\b',
+    ),
+    'a platform channel, a process or a native view: a native bridge is a decision, not a default',
+    _lib,
+  ),
+  'permissions': (Files f) {
+    final out = <String>[];
+    for (final e in f.entries) {
+      if (e.key.endsWith('AndroidManifest.xml')) {
+        for (final m in RegExp(
+          r'uses-permission[^>]*android:name\s*=\s*"([^"]+)"',
+        ).allMatches(e.value)) {
+          if (m.group(1) != 'android.permission.INTERNET') {
+            out.add(
+              _hit(e.key, 1, 'a permission beyond INTERNET: ${m.group(1)}'),
+            );
+          }
+        }
+        if (RegExp(r'android:allowBackup\s*=\s*"true"').hasMatch(e.value) ||
+            !RegExp(r'android:allowBackup\s*=\s*"false"').hasMatch(e.value)) {
+          out.add(_hit(e.key, 1, 'android:allowBackup="false" is not set'));
+        }
+      }
+    }
+    return out;
+  },
+  // Layers: tokens and data import no layer; ui imports tokens only; shared never a feature; a feature never another feature.
+  'import-boundary': (Files f) {
+    final out = <String>[];
+    for (final e in f.entries.where(
+      (MapEntry<String, String> e) => _lib(e.key),
+    )) {
+      final from = e.key.substring('lib/'.length);
+      final here = _layerOf(from);
+      if (here.layer == 'top') {
+        continue;
+      }
+      final text = stripComments(e.value);
+      for (final m in _import.allMatches(text)) {
+        final target = _resolve(e.key, m.group(1)!);
+        if (target == null) {
+          continue;
+        }
+        final rel = target.startsWith('lib/')
+            ? target.substring('lib/'.length)
+            : target;
+        final there = _layerOf(rel);
+        final line = text.substring(0, m.start).split('\n').length;
+        if (there.layer == 'top') {
+          out.add(
+            _hit(
+              e.key,
+              line,
+              '${here.layer} imports the app root (${m.group(1)})',
+            ),
+          );
+        } else if (there.layer == here.layer) {
+          if (here.layer == 'features' && there.feature != here.feature) {
+            out.add(
+              _hit(
+                e.key,
+                line,
+                'feature ${here.feature} imports feature ${there.feature}',
+              ),
+            );
+          }
+        } else if (!(_allowed[here.layer] ?? const <String>{}).contains(
+          there.layer,
+        )) {
+          out.add(
+            _hit(
+              e.key,
+              line,
+              '${here.layer} imports ${there.layer} (${m.group(1)})',
+            ),
+          );
+        }
+      }
+    }
+    return out;
+  },
+  // Tests: nothing skipped, nothing focused, no analyzer suppression anywhere.
+  'no-skip': (Files f) => _scan(
+    f,
+    RegExp(r'\bskip\s*:|@Skip\b|\bsolo\s*:|\bmarkTestSkipped\b|\bskip\s*\('),
+    'a skipped or soloed test',
+    _tests,
+  ),
+  'suppression': (Files f) => _scan(
+    f,
+    RegExp(r'//\s*ignore(_for_file)?\s*:|//\s*ignore\s*$'),
+    'an analyzer suppression comment',
+    (String p) => (_lib(p) && p != 'lib/tokens/tokens.dart') || _tests(p),
+    raw: true,
+  ),
+};

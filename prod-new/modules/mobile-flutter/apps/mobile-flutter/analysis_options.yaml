@@ -1,0 +1,47 @@
+# Strict analysis. The check (scripts/mobile_flutter_check.py) holds this file to the policy below; `flutter analyze` must report ZERO
+# issues of any severity (--fatal-infos --fatal-warnings), so every rule here that fires is a failed gate.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  errors:
+    missing_required_param: error
+    missing_return: error
+    todo: ignore
+    invalid_annotation_target: error
+    unused_import: error
+    unused_local_variable: error
+    dead_code: error
+    unnecessary_null_comparison: error
+    avoid_print: error
+    prefer_const_constructors: error
+    prefer_final_locals: error
+    unawaited_futures: error
+    cancel_subscriptions: error
+    close_sinks: error
+    use_build_context_synchronously: error
+    avoid_dynamic_calls: error
+    always_declare_return_types: error
+    prefer_single_quotes: error
+    require_trailing_commas: error
+    directives_ordering: error
+    avoid_catches_without_on_clauses: error
+
+linter:
+  rules:
+    - always_declare_return_types
+    - avoid_catches_without_on_clauses
+    - avoid_dynamic_calls
+    - avoid_print
+    - cancel_subscriptions
+    - close_sinks
+    - directives_ordering
+    - prefer_const_constructors
+    - prefer_final_locals
+    - prefer_single_quotes
+    - require_trailing_commas
+    - unawaited_futures
+    - use_build_context_synchronously

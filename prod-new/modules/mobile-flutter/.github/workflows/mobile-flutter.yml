@@ -1,0 +1,63 @@
+# mobile-flutter.yml: CI for the Flutter unit. NO schedule on purpose (the module check refuses one): it runs on the changes that matter and on a
+# call. Read-only permissions; every action is pinned by commit SHA; no secret is used or referenced. Every gate runs through
+# gates/in-flutter.sh in the toolchain image built from image.lock (the Flutter archive is verified by sha256 while it is built).
+name: mobile-flutter
+
+on:
+  pull_request:
+    paths:
+      - "apps/mobile-flutter/**"
+      - ".github/workflows/mobile-flutter.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile-flutter/**"
+      - ".github/workflows/mobile-flutter.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-flutter/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile-flutter
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: build the toolchain image
+        run: make image
+      - name: restore packages (the one step with network)
+        run: make deps
+      - name: format, analyze, tests
+        run: make check-fast
+      - name: guard test
+        run: make guard
+
+  build:
+    needs: check-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile-flutter
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: build the toolchain image
+        run: make image
+      - name: restore packages
+        run: make deps
+      - name: release build and size budget
+        run: make build
+      - name: dependency audit (needs the advisory database)
+        run: make audit

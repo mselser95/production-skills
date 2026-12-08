@@ -1,0 +1,24 @@
+{
+  "id": "mobile-flutter",
+  "requires": ["monorepo-root"],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "package",
+  "placement": {
+    ".github/workflows/mobile-flutter.yml": "root",
+    "apps/**": "root"
+  },
+  "exclude": [
+    "README.md",
+    "scripts/**"
+  ],
+  "units": [
+    {
+      "id": "mobile-flutter",
+      "kind": "app",
+      "language": "dart",
+      "path": "apps/mobile-flutter"
+    }
+  ]
+}
