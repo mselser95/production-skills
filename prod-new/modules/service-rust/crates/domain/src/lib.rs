@@ -10,7 +10,9 @@
 extern crate alloc;
 
 mod ledger;
+mod recovery;
 
 pub use self::ledger::{
     AppliedEvent, DomainError, Event, EventId, Kind, Outcome, State, MAX_ID_LEN,
 };
+pub use self::recovery::{recover, Fault, JournalEntry, RecoveryError};

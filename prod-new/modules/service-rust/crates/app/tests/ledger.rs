@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use svc_app::{
-    Clock, Counter, EventStore, Gauge, Ledger, LedgerError, Receipt, Snapshot, SpanId, SpanName,
-    StoreError, Telemetry,
+    Clock, Counter, EventStore, Gauge, Journal, JournalError, Ledger, LedgerError, Receipt,
+    Snapshot, SpanId, SpanName, StoreError, Telemetry,
 };
-use svc_domain::{DomainError, Outcome, State};
+use svc_domain::{DomainError, JournalEntry, Outcome, State};
 
 struct FixedClock;
 impl Clock for FixedClock {
@@ -47,19 +47,34 @@ impl Telemetry for Seen {
     }
 }
 
+struct FakeJournal;
+impl Journal for FakeJournal {
+    fn append(&self, _entry: &JournalEntry) -> Result<(), JournalError> {
+        Ok(())
+    }
+    fn read_all(&self) -> Result<Vec<JournalEntry>, JournalError> {
+        Ok(Vec::new())
+    }
+}
+
 struct FakeStore {
     state: Mutex<State>,
-    fail: bool,
+    fail: Mutex<bool>,
+    /// Corruption at rest AFTER recovery: replaces the state on the next update.
+    corrupt: Mutex<Option<State>>,
 }
 impl EventStore for FakeStore {
     fn update(
         &self,
         change: &mut dyn FnMut(&mut State) -> Result<Outcome, LedgerError>,
     ) -> Result<(Outcome, Snapshot), LedgerError> {
-        if self.fail {
+        if *self.fail.lock().unwrap() {
             return Err(StoreError("disk full".into()).into());
         }
         let mut g = self.state.lock().unwrap();
+        if let Some(bad) = self.corrupt.lock().unwrap().take() {
+            *g = bad;
+        }
         let outcome = change(&mut g)?;
         Ok((
             outcome,
@@ -78,16 +93,26 @@ impl EventStore for FakeStore {
     }
 }
 
+/// A RECOVERED ledger over an empty journal; `state` is then planted in the
+/// store (corruption at rest) and `fail` makes the store refuse every update.
 fn ledger(state: State, fail: bool) -> (Ledger, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
+    let store = Arc::new(FakeStore {
+        state: Mutex::new(State::new()),
+        fail: Mutex::new(false),
+        corrupt: Mutex::new(None),
+    });
     let l = Ledger::new(
-        Arc::new(FakeStore {
-            state: Mutex::new(state),
-            fail,
-        }),
+        store.clone(),
+        Arc::new(FakeJournal),
         seen.clone(),
         Arc::new(FixedClock),
     );
+    l.recover().unwrap();
+    seen.counters.lock().unwrap().clear();
+    seen.gauges.lock().unwrap().clear();
+    *store.corrupt.lock().unwrap() = Some(state);
+    *store.fail.lock().unwrap() = fail;
     (l, seen)
 }
 

@@ -256,7 +256,8 @@ fn every_declared_metric_is_scrapeable_right_after_start() {
     // Renderer format: `name{k="v",k="v"} value`; the gauge is set to 1 at start.
     assert!(out.contains("svc_build_info{revision=\""), "{out}");
     assert!(
-        out.lines().any(|l| l.starts_with("svc_build_info{revision=\"") && l.ends_with("\"} 1")),
+        out.lines()
+            .any(|l| l.starts_with("svc_build_info{revision=\"") && l.ends_with("\"} 1")),
         "{out}"
     );
 }
@@ -302,4 +303,35 @@ fn an_unused_connection_is_not_abandoned_at_shutdown() {
     probe.read_to_string(&mut out).unwrap();
     svc.sigterm();
     assert_eq!(svc.exit().code(), Some(0), "nothing was in flight");
+}
+
+fn get(addr: SocketAddr, path: &str) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: t\r\n\r\n").as_bytes())
+        .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    parse(&out).unwrap()
+}
+
+/// Recovery runs BEFORE the listener exists, so a started process that has
+/// printed its address is already recovered: ready, and the outcome is in
+/// the metrics. (A refused recovery cannot be driven through the real binary:
+/// no durable journal exists to corrupt; that path is tested in-process in
+/// `recovery_startup.rs`.)
+#[test]
+fn a_started_process_is_recovered_ready_and_says_so_in_its_metrics() {
+    let svc = spawn(&[]);
+    assert_eq!(get(svc.addr, "/healthz").0, 200);
+    assert_eq!(get(svc.addr, "/readyz").0, 200);
+    let (_, metrics) = get(svc.addr, "/metrics");
+    assert!(
+        metrics.contains("svc_recoveries_total{outcome=\"recovered\"} 1\n"),
+        "{metrics}"
+    );
+    assert!(metrics.contains("svc_recovery_ready 1\n"), "{metrics}");
+    assert!(
+        !metrics.contains("outcome=\"failed\""),
+        "no failed recovery on a clean start: {metrics}"
+    );
 }
