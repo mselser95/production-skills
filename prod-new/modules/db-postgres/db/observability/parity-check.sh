@@ -804,7 +804,7 @@ ov_services = {str(k) for k in ov["services"]}
 # EVERY compose-named file in db/ (the overlay aside) is judged by one rule: it may say nothing about a
 # service the overlay defines, extend one, or include another file. A CLOSED list of compose files may
 # exist at all: a new one is a visible change to this list, not a silent extra merge source.
-COMPOSE_CLOSED = ("compose.yml", "compose.timescale.yml", "compose.observability.yml")
+COMPOSE_CLOSED = ("compose.yml", "compose.timescale.yml", "compose.observability.yml", "compose.outbox.yml")
 AUTO_MERGED = ("compose.override.yml", "compose.override.yaml", "docker-compose.override.yml",
                "docker-compose.override.yaml", "docker-compose.yml", "docker-compose.yaml", "compose.yaml")
 ov_name = os.path.basename(overlay_path)

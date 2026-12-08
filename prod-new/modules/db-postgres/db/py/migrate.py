@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""migrate.py - forward-only migration runner for PostgreSQL, with a ledger.
+
+  python3 -I -B migrate.py --stream NAME --dir DIR --psql-argv-json '["psql", ...]' [--lock-wait SECONDS]
+
+Applies DIR/NNNN_name.sql in order to the database the argv connects to, as the role the argv names (the
+module's app_migrator). One SESSION runs the whole thing; the psql argv is the caller's (the live script
+starts it with `docker exec -i ... psql`; a service starts a plain psql with its own connection settings).
+
+What a file may be: any number of statements of the kinds sqlclass.classify allows (CREATE TABLE/INDEX/
+FUNCTION/TRIGGER/VIEW/SEQUENCE/TYPE, ALTER TABLE add column/constraint/set default/set storage options,
+COMMENT). No transaction control, GRANT/REVOKE, DROP, data changes, SET, DO, CREATE ... CONCURRENTLY or
+SECURITY DEFINER: the runner refuses the file before it connects (the same classifier the static check uses).
+
+Transactions: DDL is transactional on this engine, so each migration runs as ONE transaction that also
+records the migration in the ledger (app_meta.schema_migrations, via record_migration()). A migration that
+fails leaves NOTHING: no partial objects, no ledger row, no "dirty" state to repair. The failed file is named
+and the run stops; the earlier files stay applied.
+
+Refuses (exit 1, nothing applied by that run): a file not named NNNN_snake_case.sql, a duplicate number, a gap
+(the first must be 0001), a file the classifier refuses, an applied version whose file is missing or whose
+bytes changed (sha256 in the ledger), a ledger the migrator cannot read. Lock: one advisory lock for the whole
+run; a second migrator waits --lock-wait seconds (default 60) and then exits 75 with the holder named as
+"another migration is running"; it never runs two at once. Exit 2: usage. Exit 3: the database was unreachable.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pgsession  # noqa: E402
+import sqlclass  # noqa: E402
+
+NAME = re.compile(r"^([0-9]{4})_[a-z0-9_]+\.sql$")
+LOCK_KEY = "hashtext('app_meta.schema_migrations')"
+STREAM = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+class Refuse(Exception):
+    pass
+
+
+def load_files(d):
+    """-> [(version, filename, sha256, [(kind, Statement)], raw_text)], all validated. Raises Refuse."""
+    try:
+        names = sorted(os.listdir(d))
+    except OSError as e:
+        raise Refuse("dir: cannot read %s (%s)" % (d, e.strerror))
+    out, seen = [], set()
+    for b in names:
+        if b.startswith(".") or os.path.isdir(os.path.join(d, b)):
+            continue
+        m = NAME.match(b)
+        if not m:
+            if b.endswith(".md"):
+                continue
+            raise Refuse("name: %s is not NNNN_snake_case.sql" % b)
+        v = int(m.group(1))
+        if v in seen:
+            raise Refuse("duplicate: version %d appears twice" % v)
+        seen.add(v)
+        if v != len(out) + 1:
+            raise Refuse("gap: expected version %d, found %d (%s)" % (len(out) + 1, v, b))
+        with open(os.path.join(d, b), "rb") as fh:
+            raw = fh.read()
+        text = raw.decode("utf-8", "strict")
+        ok, bad = sqlclass.parse_migration(text)
+        if bad:
+            raise Refuse("statements: %s:%d: %s" % (b, bad[0][0], bad[0][1]))
+        out.append((v, b, hashlib.sha256(raw).hexdigest(), ok, text))
+    if not out:
+        raise Refuse("gap: no migration files in %s" % d)
+    return out
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="migrate.py")
+    ap.add_argument("--stream", required=True)
+    ap.add_argument("--dir", required=True)
+    ap.add_argument("--psql-argv-json", required=True)
+    ap.add_argument("--lock-wait", type=int, default=60)
+    a = ap.parse_args(argv)
+    if not STREAM.match(a.stream):
+        print("usage: --stream must match [a-z][a-z0-9_]{0,31}", file=sys.stderr)
+        return 2
+    try:
+        psql_argv = json.loads(a.psql_argv_json)
+        assert isinstance(psql_argv, list) and psql_argv and all(isinstance(x, str) for x in psql_argv)
+    except (ValueError, AssertionError):
+        print("usage: --psql-argv-json must be a JSON list of strings", file=sys.stderr)
+        return 2
+    try:
+        files = load_files(a.dir)
+    except Refuse as e:
+        print("REFUSE: %s" % e, file=sys.stderr)
+        return 1
+    except UnicodeDecodeError as e:
+        print("REFUSE: encoding: a migration is not UTF-8 (%s)" % e, file=sys.stderr)
+        return 1
+    try:
+        s = pgsession.Session(psql_argv, timeout=a.lock_wait + 30)
+    except pgsession.PsqlError as e:
+        print("migrate: database unreachable: %s" % e, file=sys.stderr)
+        return 3
+    try:
+        try:
+            s.query("SET lock_timeout = '%ds';" % a.lock_wait)
+            s.query("SELECT pg_advisory_lock(%s);" % LOCK_KEY)
+        except pgsession.PsqlError as e:
+            if "lock timeout" in str(e):
+                print("REFUSE: lock: another migration is running (waited %ds)" % a.lock_wait, file=sys.stderr)
+                return 75
+            raise
+        s.query("RESET lock_timeout;")
+        try:
+            rows = s.query("SELECT json_build_object('version', version, 'name', name, 'checksum', checksum)::text "
+                           "FROM app_meta.schema_migrations WHERE stream = %s ORDER BY version;" % pgsession.lit(a.stream))
+        except pgsession.PsqlError as e:
+            print("REFUSE: ledger: app_meta.schema_migrations is not readable (%s); the overlay bootstrap (outbox/bootstrap/15-ledger.sql) creates it" % e, file=sys.stderr)
+            return 1
+        have = {}
+        for ln in rows:
+            if ln.startswith("{"):
+                r = json.loads(ln)
+                have[r["version"]] = r
+        for v in sorted(have):
+            if v > len(files):
+                print("REFUSE: missing file: version %d is applied but has no file" % v, file=sys.stderr)
+                return 1
+            f = files[v - 1]
+            if f[2] != have[v]["checksum"] or f[1][:-4] != have[v]["name"]:
+                print("REFUSE: checksum: %s changed after it was applied (a migration is never edited; add a new one)" % f[1], file=sys.stderr)
+                return 1
+        if sorted(have) != list(range(1, len(have) + 1)):
+            print("REFUSE: out of order: the ledger holds versions %s" % sorted(have), file=sys.stderr)
+            return 1
+        applied = 0
+        for v, b, sha, _ok, text in files:
+            if v in have:
+                continue
+            block = "BEGIN;\n%s\nSELECT app_meta.record_migration(%s, %d, %s, %s);\nCOMMIT;" % (
+                text, pgsession.lit(a.stream), v, pgsession.lit(b[:-4]), pgsession.lit(sha))
+            try:
+                s.query(block)
+            except pgsession.PsqlError as e:
+                if not e.gone:
+                    try:
+                        s.query("ROLLBACK;")
+                    except pgsession.PsqlError:
+                        pass
+                print("REFUSE: failed: %s stopped with an error and was rolled back, nothing of it remains: %s" % (b, e), file=sys.stderr)
+                return 1
+            print("applied %s" % b)
+            applied += 1
+        print("migrate: %d applied, %d total (stream %s)" % (applied, len(files), a.stream))
+        return 0
+    finally:
+        s.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

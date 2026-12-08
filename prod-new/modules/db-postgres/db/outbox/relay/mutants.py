@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""mutants.py - the behaviour mutants of relay.py, as data, applied by scripts/db-outbox-live.sh and checked hermetically.
+
+  mutants.py list                     -> `NAME<TAB>CELL` per mutant (CELL = the live case that must turn red)
+  mutants.py apply NAME SRC DST       -> writes DST = SRC with the mutant applied; exit 1 if any edit did not apply
+                                         EXACTLY once (a patch that changes nothing is a failure, never a pass)
+
+A mutant breaks ONE guarded behaviour of the relay. Its CELL is the live case that attacks that behaviour with the
+interleaving that would expose it; the live script runs the cell on an UNMUTATED copy first (it must be green) and then
+on the mutated copy (it must be red). A mutant whose cell stays green is a hole in the test, not a clean relay.
+"""
+import sys
+
+MUTANTS = {
+    "mark-before-publish": ("crash_after_publish_before_mark_delivers_again_and_never_loses", [
+        ("        rows = self.store.claim(self.batch)\n        try:\n",
+         "        rows = self.store.claim(self.batch)\n"
+         "        self.store.finish([r[\"id\"] for r in rows], [], self.max_attempts, self.backoff)\n        try:\n")]),
+    "no-skip-locked": ("two_relays_second_one_skips_locked_rows_and_nothing_is_delivered_twice", [
+        ("FOR UPDATE OF o SKIP LOCKED;", "FOR UPDATE OF o;")]),
+    "cleanup-without-published-predicate": ("cleanup_removes_expired_published_rows_and_never_an_unpublished_one", [
+        ("WHERE d.published_at IS NOT NULL AND d.published_at < now()", "WHERE d.created_at < now()"),
+        ("\n  AND published_at IS NOT NULL;", ";")]),
+    "order-by-id-without-horizon": ("commit_order_an_earlier_id_committing_late_is_not_overtaken", [
+        ("  AND o.txid < pg_snapshot_xmin(pg_current_snapshot())\n", ""),
+        ("ORDER BY o.txid, o.id", "ORDER BY o.id")]),
+    "no-head-of-line": ("per_key_order_the_earlier_seq_in_the_later_transaction_still_goes_first", [
+        ("  AND NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)\n", "")]),
+}
+
+
+def apply(name, src):
+    cell, edits = MUTANTS[name]
+    for old, new in edits:
+        if src.count(old) != 1:
+            raise SystemExit("mutant %s: the text to replace occurs %d times (need exactly 1): %r" % (name, src.count(old), old[:70]))
+        src = src.replace(old, new)
+    return src
+
+
+def main(a):
+    if a[:1] == ["list"]:
+        for n, (cell, _) in MUTANTS.items():
+            print("%s\t%s" % (n, cell))
+        return 0
+    if len(a) == 4 and a[0] == "apply" and a[1] in MUTANTS:
+        with open(a[2]) as f:
+            src = f.read()
+        out = apply(a[1], src)
+        if out == src:
+            print("mutant %s changed nothing" % a[1], file=sys.stderr)
+            return 1
+        with open(a[3], "w") as f:
+            f.write(out)
+        return 0
+    print("usage: mutants.py list | apply NAME SRC DST", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

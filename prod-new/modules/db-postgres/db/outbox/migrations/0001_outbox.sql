@@ -1,0 +1,52 @@
+-- 0001_outbox.sql - the outbox table, its indexes and its storage settings.
+--
+-- One row = one event, written by the application INSIDE the same transaction as the business change it
+-- describes (outbox/CLIENT.md). The relay (outbox/relay/relay.py) reads committed rows and publishes them.
+--
+-- Ordering columns. `id` is an identity: ids are handed out when a row is INSERTED, not when its
+-- transaction COMMITS, so a long transaction can commit id 5 after id 6 was committed and published. Polling
+-- "id greater than the last id I saw" would skip it forever. The relay therefore never uses id as a
+-- cursor. It reads only rows whose `txid` (the inserting transaction's id) is below the oldest transaction
+-- still running (pg_snapshot_xmin), so every transaction older than a published row has already finished,
+-- and orders by (txid, id): a row can never appear BEHIND one already published. `key` + `seq` carry the
+-- per-aggregate order the writer assigns while holding the aggregate's own row lock (CLIENT.md); the relay
+-- publishes a key's rows in seq order, one head-of-line row per key per batch.
+CREATE TABLE outbox.outbox (
+  id              bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  txid            xid8        NOT NULL DEFAULT pg_current_xact_id(),
+  key             text        NOT NULL CHECK (key <> '' AND octet_length(key) <= 512),
+  seq             bigint      NOT NULL CHECK (seq >= 0),
+  topic           text        NOT NULL CHECK (topic <> ''),
+  event_type      text        NOT NULL CHECK (event_type <> ''),
+  payload         jsonb       NOT NULL,
+  headers         jsonb       NOT NULL DEFAULT '{}'::jsonb,
+  dedup_key       uuid        NOT NULL DEFAULT gen_random_uuid(),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  status          text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'poison')),
+  attempts        integer     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  last_error      text,
+  published_at    timestamptz,
+  CONSTRAINT outbox_dedup_key_key UNIQUE (dedup_key),
+  CONSTRAINT outbox_key_seq_key UNIQUE (key, seq),
+  CONSTRAINT outbox_payload_size CHECK (octet_length(payload::text) <= 262144)
+);
+
+-- the relay's poll: committed-and-unpublished rows in (txid, id) order. Partial, so published rows are not in it.
+CREATE INDEX outbox_pending_idx ON outbox.outbox (txid, id) WHERE published_at IS NULL;
+-- the head-of-line test: "is there an earlier unpublished row of this key"
+CREATE INDEX outbox_pending_key_idx ON outbox.outbox (key, seq) WHERE published_at IS NULL;
+-- the cleanup's range: oldest published rows first
+CREATE INDEX outbox_published_idx ON outbox.outbox (published_at) WHERE published_at IS NOT NULL;
+
+-- High-churn table: every row is inserted, updated once (published_at: a NON-HOT update, because the column is
+-- in an index predicate, so each publish writes new entries in the full indexes) and later deleted in batches.
+-- Autovacuum must run when ~1% of the table is dead, not 20%, and not be throttled by the global cost delay.
+-- TUNABLE starting points; the alert OutboxTableBloat says when they are not enough.
+ALTER TABLE outbox.outbox SET (
+  autovacuum_vacuum_scale_factor = 0.01,
+  autovacuum_vacuum_threshold = 1000,
+  autovacuum_vacuum_insert_scale_factor = 0.02,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_vacuum_cost_delay = 2
+);
