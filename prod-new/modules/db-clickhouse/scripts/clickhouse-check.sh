@@ -639,8 +639,10 @@ def _main(R, MANIFEST, ONLY):
     migd = M + "/migrations"; migs = ls(migd, ".sql"); mig_txt = {f: rd(migd + "/" + f) for f in migs}
     MIN_TTL = int(next((v for k, n, v in table if k == "schema" and n == "ttl_min_days"), "0"))
     if POL.MIN_TTL_DAYS != MIN_TTL: fail("MIGRATION", "migration_policy.py MIN_TTL_DAYS=%s must equal settings.table 'schema ttl_min_days'=%s" % (POL.MIN_TTL_DAYS, MIN_TTL))
-    _errs, _facts = POL.classify(mig_txt, MIN_TTL)
-    for _r, _m in _errs: fail(_r, _m)
+    # the SAME entry point the runner's main() calls (read, decode, classify, exit status): a file the runner could not read is a finding here too
+    _rc, _errs, _facts, _ = POL.verdict(migd, MIN_TTL)
+    for _r, _m in _errs: fail("MIGRATION" if _r == "POLICY" else _r, _m)
+    if _facts is None: _facts = {"tables": {}, "orderby": {}, "projections": {}, "skip_idx": set(), "guard_of": {}, "mig_txt": {}}
     tables, orderby, projections, skip_idx, guard_of = _facts["tables"], _facts["orderby"], _facts["projections"], _facts["skip_idx"], _facts["guard_of"]
     if not migs: fail("MIGRATION", "no migrations")
     if not any(re.search(r"(?i)^\s*PROJECTION\b|ADD\s+PROJECTION", t_, re.M) for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep one projection (the by_user path)")

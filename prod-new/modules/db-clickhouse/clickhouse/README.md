@@ -80,6 +80,30 @@ What a migration may be is decided by ONE file, `bootstrap/migration_policy.py` 
 file alters exactly ONE table, equal to its `-- guard:` table, with exactly ONE action. At most one materialized view writes into a table, and none
 writes into its own source or into another view's source.
 
+Rules the policy names in its refusals (each has a selftest case that fails without it): `P-LEX` (the scanner follows the server's lexer: `--`
+needs no space, `#` and `#!` are comments only before a space or `!`, `/* */` nests, a backslash escapes in `'` `"` and backtick, `$tag$...$tag$`
+is a literal; an unterminated literal or comment, a lone `#`, and any character outside printable ASCII outside a literal or comment are refused,
+because whether the server treats a no-break space as whitespace is not proven), `P-SHORT`, `P-ALTER-EMPTY` (no action, or an empty one from a doubled or
+trailing comma), `P-CLUSTER` (`ON CLUSTER` anywhere: this unit is one node, see "No Keeper"; `Replicated*` engines are already off the engine
+allowlist), `P-COLUMN-CLAUSE` (no column `TTL`, `EPHEMERAL`, `PRIMARY KEY`, `SETTINGS`; one type allowlist for `CREATE TABLE` columns and
+`ALTER ADD COLUMN`, so `DOUBLE`/`REAL` cannot smuggle a float money column), `P-TRAILING` (no per-query `SETTINGS`, `FORMAT`, `INTO OUTFILE` in an
+ALTER; a table `COMMENT` is one string), `P-MV-BODY` and `P-MV-COMMA-JOIN` (a view body has no `SETTINGS`, `FORMAT`, `INTO`, set operation, CTE, and
+no comma join, whose second table nobody checks), `P-INTERNAL` (an exception inside the classifier is a refusal, never a pass), and the
+existing closed-world refusals (head must be CREATE TABLE / CREATE MATERIALIZED VIEW / ALTER TABLE on `app.x`; every ALTER action is classified,
+each comma-separated one separately; engines, `SETTINGS`, `PARTITION BY`, `ORDER BY`, `TTL` are parsed, not matched; function calls are an
+allowlist). There is no suppression syntax and no environment switch that turns a rule off; `MIGRATE_POLICY_MODE=receipt` only makes the runner
+stricter. Exit status: 0 clean, 1 findings, 2 the policy could not judge (unreadable or undecodable file, a file with no statement, no migration,
+a `.sql` that is a directory); the runner and the check read the files through the same function (`verdict`), and the runner, `dc()` and the live
+script all stop on any nonzero status.
+
+What this policy does NOT catch: it is a text classifier, not the server's parser. Whether the pinned 26.8 server lexes exactly like the master
+`Lexer.cpp` this was written from, and whether it treats U+00A0 and other Unicode spaces as whitespace, is not proven (the policy refuses them
+instead). Expressions are checked for forbidden calls and subqueries, not for cost (a `DEFAULT` that is slow to evaluate, a skip index over a
+huge expression). A column `DEFAULT`/`MATERIALIZED` is metadata until a merge or `MATERIALIZE COLUMN`. A `CREATE TABLE IF NOT EXISTS` on a name
+that already exists with another shape is a no-op on the server and not detected. The names `events` / `events_hourly` are the only ones with a
+declared `ORDER BY` prefix. A forged receipt (see below) is a plain hash. The policy cannot see what is already on the server: a table created
+outside migrations. Everything above is static: no ClickHouse server was started to confirm a refusal matches a real server error.
+
 The pinned ClickHouse image has no python3 and the job needs `clickhouse-client`, which no python image carries; a second pinned job image would
 carry its own digest, lock and attack surface for this one step, so the job takes a RECEIPT instead: `dc()` (lib.sh) classifies on the host and
 passes `MIGRATE_POLICY_RECEIPT`, a sha256 over `name NUL length NUL content NUL` of the classifier and every migration, which the runner recomputes.
