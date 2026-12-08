@@ -1,0 +1,7 @@
+# Versions known to carry an advisory. A FLOOR, not an audit: it needs no network and knows only what is listed here;
+# `make audit` (osv-scanner on mix.lock, online) is the audit. The module check (rule lock-reach) fails when mix.lock
+# pins a listed version. Hex itself prints advisories and retirements on `mix deps.get`; copy what it names here.
+# Columns, TAB-separated: package, exact versions (comma-separated), advisory id, date added (YYYY-MM-DD), source.
+package	versions	advisory	added	source
+plug	1.20.0	EEF-CVE-2026-120287	2026-12-08	mix deps.get advisory output (also retired as an accidental breaking change); no advisory reported for 1.20.4
+hex_core	0.21.1	EEF-CVE-2026-141265	2026-12-08	mix deps.get advisory output (the OAuth token is sent to the API of any configured repository); none reported for 0.22.0

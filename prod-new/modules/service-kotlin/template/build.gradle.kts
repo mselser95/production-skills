@@ -16,6 +16,18 @@ buildscript {
     }
 }
 
+// Spotless resolves the ktlint CLI in a DETACHED configuration, which neither dependency locking nor a resolutionStrategy reaches, and the CLI's own
+// metadata asks for logback 1.3.16 (GHSA-jhq6-gfmj-v8fx, GHSA-p47f-322f-whfh, GHSA-qqpg-mvqg-649v, fixed in 1.5.34). A component metadata rule is
+// project-wide, so it moves the CLI's logback request to the fixed version (logback-core follows logback-classic). Drop it once ktlint ships a fixed logback.
+project.dependencies.components.withModule("com.pinterest.ktlint:ktlint-cli") {
+    allVariants {
+        withDependencies {
+            removeAll { it.group == "ch.qos.logback" }
+            add("ch.qos.logback:logback-classic") { version { require("1.5.34") } }
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     application

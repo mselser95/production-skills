@@ -106,7 +106,7 @@ prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	5
 prod-new/modules/broker-rabbitmq/scripts/tests/rabbitmq-selftest.sh	5
 prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh	2
 prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	4
-prod-new/modules/cache-patterns/scripts/tests/patterns-selftest.sh	23
+prod-new/modules/cache-patterns/scripts/tests/patterns-selftest.sh	6
 prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	4
 prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	4
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	11
@@ -123,6 +123,7 @@ prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	8
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	6
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	11
 prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	64
+prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	35
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	64
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	25
 scripts/tests/validate-demo-selftest.sh	2

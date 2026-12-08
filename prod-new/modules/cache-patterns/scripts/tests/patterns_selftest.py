@@ -118,7 +118,31 @@ def _control():
     return None if r.returncode == 0 and last[0] == "patterns-check: FAIL 0" else "rc=%d: %s" % (r.returncode, r.stdout[-300:])
 
 
-@case("unit tests: every vector passes, every mutant is red, every honest variant is green")
+def _digest(root):
+    """A hash of the content the unit tests read (reference, tests, vectors): the same content gives the same unit-test verdict."""
+    import hashlib
+    h = hashlib.sha256()
+    for sub in ("ref", "tests", "vectors"):
+        base = os.path.join(root, "patterns", sub)
+        for dirpath, dirs, files in sorted(os.walk(base)):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+            for fn in sorted(files):
+                if fn.endswith((".py", ".json")):
+                    h.update(os.path.relpath(os.path.join(dirpath, fn), root).encode())
+                    with open(os.path.join(dirpath, fn), "rb") as f:
+                        h.update(f.read())
+    return h.hexdigest()
+
+
+_UNIT_PASSED = []   # the digest the unit tests passed on in THIS process; the nested assembled selftest reuses it (same content, same verdict)
+
+
+def _unit_not_inherited():
+    """False (the unit tests are SKIPPED) only in a nested selftest, run by a parent selftest that already passed the unit tests on the very
+    same content: both PATTERNS_SELFTEST_NESTED (set by the parent) and the digest must be there. The digest alone, at top level, skips nothing."""
+    return not (os.environ.get("PATTERNS_SELFTEST_NESTED") and os.environ.get("PATTERNS_UNIT_DIGEST") == _digest(MOD))
+
+
 def _unit():
     r = subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "patterns", "tests", "test_patterns.py")], capture_output=True, text=True)
     tail = (r.stderr.strip().splitlines() or [""])[-1]
@@ -126,7 +150,11 @@ def _unit():
     if r.returncode != 0 or tail != "OK" or not m or int(m.group(1)) < 100:
         return "rc=%d: %s" % (r.returncode, r.stderr[-400:])
     print("  (%s tests ran)" % m.group(1))
+    _UNIT_PASSED.append(_digest(MOD))
     return None
+
+
+CASES.append(("unit tests: every vector passes, every mutant is red, every honest variant is green", _unit, _unit_not_inherited))
 
 
 # ---- INDEX
@@ -209,6 +237,57 @@ red("the runner imports threading", "HERMETIC", lambda d: edit(d, "patterns/ref/
 red("a ref module is named like a standard-library module", "SHADOW", lambda d: shutil.copy(os.path.join(d, "patterns/ref/core.py"), os.path.join(d, "patterns/ref/http.py")))
 red("a script is named like a standard-library module", "SHADOW", lambda d: shutil.copy(os.path.join(d, "scripts/patterns_check.py"), os.path.join(d, "scripts/json.py")))
 red("a ref package is named like a standard-library module", "SHADOW", lambda d: wr(d, "patterns/ref/random/__init__.py", ""))
+# ---- the materialized_view and in_process patterns: INDEX, CONTRACT (own store statement), CLAIMS (the (contract, claim, vector) table), SUBJECT, TIME, HERMETIC
+MV_C, IP_C = "patterns/contracts/materialized_view.md", "patterns/contracts/in_process.md"
+red("the materialized_view row is deleted", "INDEX", lambda d: edit(d, "patterns/patterns.tsv", "materialized_view\tcontracts/materialized_view.md\tvectors/materialized_view.json\tmaterialized_view\n", ""))
+red("the in_process vectors file is missing", "INDEX", lambda d: os.remove(os.path.join(d, "patterns/vectors/in_process.json")))
+red("the materialized_view contract stops naming a vector", "CONTRACT", lambda d: edit(d, MV_C, "`materialized_view.a-delete-in-the-log-removes-the-row`", "materialized_view.a-delete-in-the-log-removes-the-row"))
+red("the in_process contract stops saying its store is process memory", "CONTRACT", lambda d: edit(d, IP_C, "process memory; no store", "process memory; none"))
+red("the in_process contract has no Store requirements section", "CONTRACT", lambda d: edit(d, IP_C, "## Store requirements\n", "## Notes\n"))
+red("a Store requirements statement of the materialized_view contract is not labelled", "CONTRACT", lambda d: edit(d, MV_C, "not with the size of the change (from documentation knowledge, not run here)", "not with the size of the change"))
+red("the materialized_view Store requirements name a cache-redis function", "CONTRACT", lambda d: edit(d, MV_C, "What the database provides", "cache-redis provides `fill_if_lease`. What the database provides"))
+red("the materialized_view Store requirements stop saying what the store is", "CONTRACT", lambda d: edit(d, MV_C, "the store is Postgres (or any", "the store is something (or any"))
+green("a claim's rule is reworded and keeps its id", lambda d: edit(d, MV_C, "A failed refresh changes nothing readers see:", "When a refresh fails, readers see no change:"))
+red("a contract numbers a claim the table lacks", "CLAIMS", lambda d: edit(d, IP_C, "7. [ip.g]", "7. [ip.z]"))
+red("the table lists a claim the contract does not number", "CLAIMS", lambda d: edit(d, MV_C, "8. [mv.h]", "8."))
+red("a vector sits under no claim", "CLAIMS", lambda d: jedit(d, "patterns/vectors/in_process.json", lambda j: j["vectors"].append(dict(j["vectors"][0], id="in_process.not-in-the-table"))))
+red("the table lists a vector that does not exist", "CLAIMS", lambda d: edit(d, "patterns/vectors/in_process.json", '"id": "in_process.an-unbounded-cache-is-refused"', '"id": "in_process.an-unbounded-cache-is-refusedx"'))
+red("a claim has no mutant that one of its vectors must catch", "CLAIMS", lambda d: edit(d, "patterns/tests/mutants.py", "'in_process.a-caller-that-mutates-its-result-cannot-change-the-cache'", "'in_process.an-unbounded-cache-is-refused'"))
+red("a contract outside the table numbers claim ids", "CLAIMS", lambda d: edit(d, "patterns/contracts/two_tier.md", "1. L1 is bounded", "1. [tt.a] L1 is bounded"))
+red("the in_process fence claim loses its vectors from the table's contract", "CLAIMS", lambda d: edit(d, IP_C, "8. [ip.h]", "8."))
+def _digest_alone_skips_nothing():
+    """The digest variable without the nested marker (a stale variable in someone's shell) must not skip the unit tests; with both, it does."""
+    base = {k: v for k, v in os.environ.items() if k not in ("PATTERNS_SELFTEST_NESTED", "PATTERNS_UNIT_DIGEST")}
+    base["SELFTEST_COUNT_ONLY"] = "1"
+    dig = _digest(MOD)
+    def hook(extra):
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "scripts", "tests", "patterns_selftest.py")], capture_output=True, text=True, env=dict(base, **extra))
+        return (r.stdout.strip().splitlines() or [""])[-1]
+    base_n, nested_n = hook({}), hook({"PATTERNS_SELFTEST_NESTED": "1"})
+    alone, both = hook({"PATTERNS_UNIT_DIGEST": dig}), hook({"PATTERNS_UNIT_DIGEST": dig, "PATTERNS_SELFTEST_NESTED": "1"})
+    skipped = lambda line: int(re.search(r"(\d+) skipped", line).group(1))
+    if skipped(alone) != skipped(base_n):
+        return "the digest alone skipped something: %r against %r without it" % (alone, base_n)
+    if skipped(both) != skipped(nested_n) + 1:
+        return "the digest with the nested marker did not skip exactly the unit tests: %r against %r without the digest" % (both, nested_n)
+    return None
+
+
+CASES.append(("the unit-test skip needs both the nested marker and the digest: the digest alone at top level skips nothing", _digest_alone_skips_nothing, None))
+red("the materialized_view subject is unregistered", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", ' "materialized_view": MaterializedView,', ''))
+red("the materialized_view subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/matview.py", "    def _get(self, key):", "    def _gett(self, key):"))
+red("the in_process subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/inproc.py", "    def _get(self, node, caller, key):", "    def _gett(self, node, caller, key):"))
+red("a materialized_view vector has an unknown step key", "VECTORS", lambda d: jedit(d, "patterns/vectors/materialized_view.json", lambda j: j["vectors"][0]["steps"][0].update(zz=1)))
+red("a materialized_view vector expects a metric the model does not report", "VECTORS", lambda d: jedit(d, "patterns/vectors/materialized_view.json", lambda j: j["vectors"][0]["expect"]["metrics"].update(refresh_failurez=0)))
+red("an in_process vector has an unknown config key", "VECTORS", lambda d: jedit(d, "patterns/vectors/in_process.json", lambda j: j["vectors"][0]["config"].update(zz=1)))
+red("an in_process vector asserts nothing", "VECTORS", lambda d: jedit(d, "patterns/vectors/in_process.json", lambda j: j["vectors"][0].update(expect={})))
+red("a materialized_view vector sleeps", "TIME", lambda d: jedit(d, "patterns/vectors/materialized_view.json", lambda j: j["vectors"][0]["steps"].append({"op": "sleep", "ms": 1})))
+red("the materialized_view model calls sleep", "TIME", lambda d: wr(d, "patterns/ref/matview.py", rd(d, "patterns/ref/matview.py") + "\n\ndef _zz(sleep):\n    sleep(1)\n"))
+red("the in_process model calls sleep", "TIME", lambda d: wr(d, "patterns/ref/inproc.py", rd(d, "patterns/ref/inproc.py") + "\n\ndef _zz(sleep):\n    sleep(1)\n"))
+red("the materialized_view model imports random", "HERMETIC", lambda d: edit(d, "patterns/ref/matview.py", "from .core import Clock", "import random\nfrom .core import Clock"))
+red("the in_process model imports time", "HERMETIC", lambda d: edit(d, "patterns/ref/inproc.py", "import copy as _copy\n", "import time\nimport copy as _copy\n"))
+red("a materialized_view vector is named by no test", "TESTS", lambda d: edit(d, "patterns/tests/test_patterns.py", "'materialized_view.no-exclusion-regresses-the-watermark-and-loses-a-change'", "'materialized_view.no-exclusion-regresses-the-watermark-and-loses-a-chang'"))
+red("the in_process pattern has no mutant", "TESTS", lambda d: sub_all(d, "patterns/tests/mutants.py", "'in_process.", "'in_processz."))
 
 
 def _stdlib_imports():
@@ -399,7 +478,7 @@ def _can_assemble():
 def _assembled():
     """The repo's own assembler builds the module alone (layout single); the assembled copy's check is clean AND the assembled copy's
     own selftest passes. CI assembles this library module nowhere else. The nested selftest runs with PATTERNS_SELFTEST_NESTED set,
-    so its own copy of this case is skipped: it must report exactly 1 skipped, which proves it did not assemble again."""
+    so its own copy of this case is skipped, and it inherits the parent's passed unit tests (also skipped): it must report exactly 2 skipped, which proves it did not assemble again."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(MOD)))
     d = tempfile.mkdtemp(prefix="patterns-asm-")
     try:
@@ -412,10 +491,12 @@ def _assembled():
         if c.returncode != 0 or not c.stdout.rstrip().endswith("patterns-check: FAIL 0"):
             return "the assembled copy's check: rc=%d %s" % (c.returncode, c.stdout[-300:])
         env = dict(os.environ, PATTERNS_SELFTEST_NESTED="1", TMPDIR=d)
+        if _UNIT_PASSED:
+            env["PATTERNS_UNIT_DIGEST"] = _UNIT_PASSED[-1]
         n = subprocess.run(["bash", os.path.join(dest, "scripts", "tests", "patterns-selftest.sh")], capture_output=True, text=True, env=env)
         last = (n.stdout.strip().splitlines() or [""])[-1]
-        if n.returncode != 0 or not re.fullmatch(r"\d+ ok, 0 failed, 1 skipped", last):
-            return "the assembled copy's selftest: rc=%d last line %r (want '<N> ok, 0 failed, 1 skipped': the nested assemble case must be the one skipped)" % (n.returncode, last)
+        if n.returncode != 0 or not re.fullmatch(r"\d+ ok, 0 failed, 2 skipped", last):
+            return "the assembled copy's selftest: rc=%d last line %r (want '<N> ok, 0 failed, 2 skipped': the nested assemble case and the unit tests the parent already passed are the two skipped)" % (n.returncode, last)
         return None
     finally:
         shutil.rmtree(d)

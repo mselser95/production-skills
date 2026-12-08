@@ -10,3 +10,5 @@ negative	contracts/negative.md	vectors/negative.json	negative
 two_tier	contracts/two_tier.md	vectors/two_tier.json	two_tier
 guards	contracts/guards.md	vectors/guards.json	guards
 http	contracts/http.md	vectors/http.json	http_shared_cache
+materialized_view	contracts/materialized_view.md	vectors/materialized_view.json	materialized_view
+in_process	contracts/in_process.md	vectors/in_process.json	in_process_cache

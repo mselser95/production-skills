@@ -1,0 +1,7 @@
+_build
+deps
+.mix-home
+.git
+test
+bom.json
+cover
