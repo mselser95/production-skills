@@ -289,10 +289,12 @@ def apt_snapshot():
             fail("apt-snapshot", "gates/in-flutter.sh must pass %s to the build" % why)
     if not re.fullmatch(r"[0-9a-f]{64}", d.get("PRECACHE_TREE_SHA256", "")):
         fail("apt-snapshot", "image.lock needs PRECACHE_TREE_SHA256 (the digest of everything `flutter precache` wrote)")
-    if 'RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' not in dock or "COPY precache-verify.sh" not in dock or "flutter precache" in code:
+    if 'RUN --network=none /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' not in dock or "COPY precache-verify.sh" not in dock or "flutter precache" in code:
         fail("apt-snapshot", "the Dockerfile must run image/precache-verify.sh (which runs `flutter precache` itself) and nothing else may precache")
+    if not re.match(r"# syntax=docker/dockerfile:1@sha256:[0-9a-f]{64}\n", dock):
+        fail("apt-snapshot", "the Dockerfile's first line must pin the BuildKit frontend by digest (`# syntax=docker/dockerfile:1@sha256:...`): `RUN --network=none` and `ADD --checksum` need it")
     pv = m(A + "/image/precache-verify.sh") or ""
-    for needle in ("export LC_ALL=C", "find $roots -type l | while", "readlink", "lnk ", "comm -13", "comm -23", "the first-use commands wrote files outside the expected set:", "the first-use commands removed files that were there before:", "EXPECTED_REMOVED='^/opt/flutter/\\.pub-preload-cache/", 'gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"', 'comm -13 "$work/before" "$work/after" > "$work/delta"', '-newer "$work/marker"', "did not create", "-printf '%m %p", "find / -xdev \\( -path /proc", "-newer", 'roots="/opt/flutter $HOME"', 'sed "/\\"generated\\":/d"'):
+    for needle in ("export LC_ALL=C", "find $roots -type l | while", "readlink", "lnk ", "comm -13", "comm -23", "the first-use commands wrote files outside the expected set:", "the first-use commands removed files that were there before:", "EXPECTED_REMOVED='^$'", "dart pub cache preload /opt/flutter/.pub-preload-cache/*.tar.gz", "get --offline --example", 'gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"', 'comm -13 "$work/before" "$work/after" > "$work/delta"', '-newer "$work/marker"', "did not create", "-printf '%m %p", "find / -xdev \\( -path /proc", "-newer", 'roots="/opt/flutter $HOME"', 'sed "/\\"generated\\":/d"'):
         if needle not in pv:
             fail("apt-snapshot", "image/precache-verify.sh lacks %r (delta of bin/cache, modes, symlinks as text, vanished files, expected set)" % needle)
     pvcode = "\n".join(re.sub(r" #.*$", "", l) for l in pv.splitlines() if not l.lstrip().startswith("#"))
