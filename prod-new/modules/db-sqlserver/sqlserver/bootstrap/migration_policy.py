@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""migration_policy.py - the ONE classifier for SQL files of this unit. The hermetic check imports it; an operator runs
-`python3 -I migration_policy.py --receipt DIR` and passes the printed sha256 to the runner (MIGRATE_POLICY_RECEIPT), which recomputes it
-from the bytes it sees. Standard library only. Findings are (RULE, message) pairs.
+"""migration_policy.py - the ONE classifier for SQL files of this unit. The hermetic check imports it; the compose `policy` service runs `python3 -I migration_policy.py --verdict MIGRATIONS_DIR VERDICT_FILE`: it classifies the files and, only when they are all
+accepted, writes the verdict (the policy file's own sha256, then one `sha256  name` line per file, hashed from the bytes it classified) that migrate.sh
+checks before it opens a session. Standard library only. Findings are (RULE, message) pairs.
 
 A migration file is a GRAMMAR, not a list of bad words:
   * the scanner understands strings ('..' with '' and N'..'), bracket and quoted identifiers, `--` and NESTED `/* */` comments; an unterminated
@@ -370,6 +370,10 @@ def classify_migration(text, where):
             out.append(("MIGRATION", "%s: line %d: a `:` token outside `::` (a sqlcmd directive) is refused" % (where, t[2]))); break
     if "$(" in text: out.append(("MIGRATION", "%s: `$(` (sqlcmd variable substitution) is refused anywhere, strings and comments included" % where))
     if "!!" in text: out.append(("MIGRATION", "%s: `!!` (sqlcmd shell escape) is refused anywhere" % where))
+    # the client matches commands BY LINE (not by SQL token): bare command words at the start of a raw line, in code, strings and comments alike, case-insensitive.
+    # `reset_at` is one identifier (no match); `reset int`, `reset,` and `EXIT(...)` are refused. A lone CR also ends a line for this purpose. migrate.sh holds the same list.
+    m_ = re.search(r"(?:^|[\r\n])[^\S\r\n]*(%s)(?![A-Za-z0-9_])" % "|".join(CLIENT_WORDS), text, re.I)
+    if m_: out.append(("MIGRATION", "%s: a line starting with the sqlcmd command word `%s` is refused (the client would act on it, strings and comments included)" % (where, m_.group(1))))
     if re.search(r"(?m)^[^\S\n]*:", text): out.append(("MIGRATION", "%s: a line starting with `:` (a sqlcmd directive such as :r) is refused" % where))
     items, comments, problems = split(text)
     for p in problems: out.append(("MIGRATION", "%s: %s" % (where, p)))
@@ -436,12 +440,15 @@ def classify_ledger(text, where):
     return out
 
 
+CLIENT_WORDS = ("reset", "ed", "quit", "exit")   # sqlcmd commands that need no colon; `GO` is handled by the batch splitter; migrate.sh's `cw=` must equal this list
+
+
 class SelfError(Exception):
     """the policy could not judge (nothing to classify, or a file it cannot read): never a pass, never a finding; exit status 2"""
 
 
-def classify_dir(mig_dir):
-    """-> (findings, names). Raises SelfError when the directory cannot be listed, holds no NNNN_name.sql migration at all, or a migration cannot be
+def classify_dir(mig_dir, digests=None):
+    """-> (findings, names). When `digests` is a dict it receives name -> sha256 of the EXACT bytes that were classified. Raises SelfError when the directory cannot be listed, holds no NNNN_name.sql migration at all, or a migration cannot be
     read as UTF-8. An exception inside the scanner for one file is a named finding (P-INTERNAL), never a crash and never a pass."""
     out, files = [], []
     try: listing = sorted(os.listdir(mig_dir))
@@ -456,32 +463,52 @@ def classify_dir(mig_dir):
         if v != n: out.append(("MIGRATION", "%s: versions must be contiguous from 0001 (expected %04d)" % (f, n))); break
     for v, f in files:
         try:
-            with open(os.path.join(mig_dir, f), encoding="utf-8", newline="") as fh: text = fh.read()
+            with open(os.path.join(mig_dir, f), "rb") as fh: raw = fh.read()
+            text = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError) as e: raise SelfError("P-SELF: cannot read %s as UTF-8: %s" % (f, e))
+        if digests is not None: digests[f] = hashlib.sha256(raw).hexdigest()
         try: out += classify_migration(text, f)
         except Exception as e:  # noqa: BLE001 - fail closed on anything, name it
             out.append(("MIGRATION", "%s: P-INTERNAL: the classifier failed on this file (%s: %s); refused" % (f, type(e).__name__, e)))
     return out, [f for _, f in files]
 
 
-def receipt(mig_dir, names):
-    lines = "".join("%s  %s\n" % (hashlib.sha256(open(os.path.join(mig_dir, f), "rb").read()).hexdigest(), f) for f in names)
-    return hashlib.sha256(lines.encode()).hexdigest()
+def verdict_text(digests, names):
+    """the verdict: the policy file's own sha256 first, then one `sha256  name` line per migration, in name order"""
+    with open(os.path.abspath(__file__), "rb") as fh: me = hashlib.sha256(fh.read()).hexdigest()
+    return "%s  migration_policy.py\n" % me + "".join("%s  %s\n" % (digests[f], f) for f in names)
+
+
+def remove_stale(path):
+    """a verdict of an earlier run never survives: removed BEFORE anything is classified (a path that cannot be cleared is a self-error)"""
+    for q in (path, path + ".tmp"):
+        try: os.unlink(q)
+        except FileNotFoundError: pass
 
 
 def main(argv):
-    """exit 0 clean (receipt printed), 1 findings, 2 the policy could not judge (SelfError, an internal exception, usage)"""
-    if len(argv) == 2 and argv[0] == "--receipt":
+    """exit 0 clean (verdict written), 1 findings, 2 the policy could not judge (SelfError, an internal exception, usage). Only exit 0 leaves a verdict."""
+    if len(argv) == 3 and argv[0] == "--verdict":
+        mig_dir, path = argv[1], argv[2]
         try:
-            fs, names = classify_dir(argv[1])
+            remove_stale(path)
+            digests = {}
+            fs, names = classify_dir(mig_dir, digests)
             if fs:
                 for r, m in fs: print("FAIL %s: %s" % (r, m), file=sys.stderr)
                 return 1
-            print(receipt(argv[1], names)); return 0
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(verdict_text(digests, names)); fh.flush(); os.fsync(fh.fileno())
+            os.replace(tmp, path)
+            print("policy: %d migrations accepted, verdict written" % len(names)); return 0
         except SelfError as e: print("FAIL POLICY: %s" % e, file=sys.stderr); return 2
         except Exception as e:  # noqa: BLE001
-            print("FAIL POLICY: P-SELF: internal error %s: %s" % (type(e).__name__, e), file=sys.stderr); return 2
-    print("usage: migration_policy.py --receipt MIGRATIONS_DIR", file=sys.stderr); return 2
+            print("FAIL POLICY: P-SELF: internal error %s: %s" % (type(e).__name__, e), file=sys.stderr)
+            try: remove_stale(path)
+            except OSError: pass
+            return 2
+    print("usage: migration_policy.py --verdict MIGRATIONS_DIR VERDICT_FILE", file=sys.stderr); return 2
 
 
 if __name__ == "__main__": sys.exit(main(sys.argv[1:]))

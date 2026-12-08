@@ -40,8 +40,8 @@ bash "$U/bootstrap/tls-init.sh" "$SQLSERVER_SECRETS_DIR" || { echo "FAIL tls-ini
 # the weird password: & ' \ $ " and a space, through the hex path into CREATE USER and back through the login
 WEIRD="Aa1&'\\\$\"x y"
 chmod u+w "$SQLSERVER_SECRETS_DIR/mssql_app_rw_password"; printf '%s' "$WEIRD" >"$SQLSERVER_SECRETS_DIR/mssql_app_rw_password"; chmod 0400 "$SQLSERVER_SECRETS_DIR/mssql_app_rw_password"
-rcpt() { python3 -I "$U/bootstrap/migration_policy.py" --receipt "$U/migrations"; }
-MIGRATE_POLICY_RECEIPT=$(rcpt) || { echo "FAIL the classifier refused the migrations"; exit 1; }; export MIGRATE_POLICY_RECEIPT
+pol() { DC run --rm -T policy >"$W/policy.log" 2>&1 </dev/null; }   # the policy service writes (or removes) the verdict volume the runner reads
+pol || { echo "FAIL the policy service refused or could not judge the migrations"; exit 1; }
 NFILES=$(find "$U/migrations" -name '[0-9][0-9][0-9][0-9]_*.sql' | wc -l | tr -d ' ')
 if DC up -d --wait --wait-timeout 300 sqlserver >"$W/up.log" 2>&1; then ok "server healthy over verified TLS"; else bad "server did not become healthy"; tail -5 "$W/up.log"; dump_state; exit 1; fi
 if DC run --rm -T bootstrap >"$W/boot.log" 2>&1 </dev/null && grep -q "migrate: $NFILES applied, $NFILES total" "$W/boot.log"; then ok "bootstrap: roles + $NFILES migrations applied"; else bad "bootstrap failed"; tail -8 "$W/boot.log"; dump_state; exit 1; fi
@@ -203,7 +203,7 @@ ADM -Q "DROP DATABASE IF EXISTS app_restore" >/dev/null 2>&1
 dl "two migrators"
 # ---------- two migrators at once, and a migration failing halfway ----------
 printf 'SET XACT_ABORT ON;\nCREATE TABLE app.twomig (id int NOT NULL, CONSTRAINT pk_twomig PRIMARY KEY CLUSTERED (id));\n' >"$U/migrations/$(printf '%04d' $((NFILES+1)))_two_migrators.sql"
-export MIGRATE_POLICY_RECEIPT; MIGRATE_POLICY_RECEIPT=$(rcpt) || { echo "FAIL the classifier refused or could not judge the migrations"; exit 1; }
+pol || { echo "FAIL the policy service refused or could not judge the migrations"; exit 1; }
 ( DC run --rm -T --entrypoint bash bootstrap /bootstrap/migrate.sh >"$W/m1.log" 2>&1 </dev/null; echo $? >"$W/m1.rc" ) &
 ( DC run --rm -T --entrypoint bash bootstrap /bootstrap/migrate.sh >"$W/m2.log" 2>&1 </dev/null; echo $? >"$W/m2.rc" ) &
 wait
@@ -221,12 +221,12 @@ VC=$(DC exec -T sqlserver bash /bootstrap/sql.sh app_ro -Q "SELECT COUNT(*) FROM
 grep -qE "Msg 229" <<<"$VC" && ok "a dbo-owned app view over migrations.ledger does not chain ownership (the ledger has its own owner)" || bad "ownership chain into the ledger: $(echo "$VC" | head -c 160)"
 ADM -d app -Q "DROP VIEW IF EXISTS app.v_chain_probe" >/dev/null 2>&1
 M1F=$(find "$U/migrations" -name '0001_*.sql' | head -n 1); cp "$M1F" "$W/m1.orig"; printf '\n-- edited after it was applied\n' >>"$M1F"
-MIGRATE_POLICY_RECEIPT=$(rcpt) || { echo "FAIL the classifier refused or could not judge the migrations"; exit 1; }
+pol || { echo "FAIL the policy service refused or could not judge the migrations"; exit 1; }
 if DC run --rm -T --entrypoint bash bootstrap /bootstrap/migrate.sh >"$W/edit.log" 2>&1 </dev/null; then bad "an edited, already applied migration was accepted"; elif grep -q "changed after it was applied" "$W/edit.log"; then ok "an edited, already applied migration is refused (checksum drift)"; else bad "edited applied migration failed for another reason: $(head -c 160 "$W/edit.log")"; fi
 cp "$W/m1.orig" "$M1F"
 V=$((NFILES+2))
 printf 'SET XACT_ABORT ON;\nCREATE TABLE app.half_a (id int NOT NULL, CONSTRAINT pk_half_a PRIMARY KEY CLUSTERED (id));\nALTER TABLE app.no_such_table ADD zz int;\n' >"$U/migrations/$(printf '%04d' $V)_half.sql"
-MIGRATE_POLICY_RECEIPT=$(rcpt) || { echo "FAIL the classifier refused or could not judge the migrations"; exit 1; }
+pol || { echo "FAIL the policy service refused or could not judge the migrations"; exit 1; }
 if DC run --rm -T --entrypoint bash bootstrap /bootstrap/migrate.sh >"$W/half.log" 2>&1 </dev/null; then bad "migration failing halfway: the runner reported success"; else
   LEFT=$(ADM -d app -Q "SET NOCOUNT ON; SELECT (SELECT COUNT(*) FROM sys.tables WHERE name = N'half_a') + (SELECT COUNT(*) FROM migrations.ledger WHERE version = $V)" | tr -d '\r\n ')
   [ "$LEFT" = 0 ] && ok "migration failing halfway leaves nothing behind (no table, no ledger row)" || bad "migration failing halfway left $LEFT object(s)"

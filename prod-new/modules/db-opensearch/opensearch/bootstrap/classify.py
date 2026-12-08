@@ -30,14 +30,58 @@ SETTINGS_OK = {"index.refresh_interval", "index.number_of_replicas", "index.sear
 DUR = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
+def _depth(x, n=0):
+    if n > LIMITS["max_depth"]:
+        raise Refuse(2, "nested deeper than the pinned %d levels" % LIMITS["max_depth"])
+    for v in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ()):
+        _depth(v, n + 1)
+
+
 def strict_loads(raw):
-    """json.loads that REFUSES a duplicate key (the last one would silently win)."""
+    """json.loads that REFUSES what the server's parser might read differently or not at all: a duplicate key (the last would silently win), NaN / Infinity /
+    an overflowing float (json.dumps would send them as bare tokens), a byte-order mark or any encoding but UTF-8, a document over the pinned size or depth."""
+    if isinstance(raw, str):
+        try:
+            raw = raw.encode("utf-8")
+        except UnicodeEncodeError:
+            raise Refuse(2, "not UTF-8 (a lone surrogate)")
+    if len(raw) > LIMITS["max_file_bytes"]:
+        raise Refuse(2, "too large: %d bytes, the pinned ceiling is %d" % (len(raw), LIMITS["max_file_bytes"]))
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise Refuse(2, "starts with a byte-order mark (BOM)")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refuse(2, "not UTF-8")
+
     def hook(pairs):
         ks = [k for k, _ in pairs]
         if len(ks) != len(set(ks)):
             raise Refuse(2, "duplicate JSON key(s) %s" % sorted({k for k in ks if ks.count(k) > 1}))
         return dict(pairs)
-    return json.loads(raw, object_pairs_hook=hook)
+
+    def const(c):
+        raise Refuse(2, "the non-finite number %s is not JSON" % c)
+
+    def flt(t):
+        v = float(t)
+        if v != v or v in (float("inf"), float("-inf")):
+            raise Refuse(2, "the number %s overflows to a non-finite float" % t[:20])
+        return v
+    def integer(t):
+        if len(t) > 40:
+            raise Refuse(2, "an integer of %d digits" % len(t))
+        return int(t)
+    try:
+        doc = json.loads(text, object_pairs_hook=hook, parse_constant=const, parse_float=flt, parse_int=integer)
+        _depth(doc)
+    except RecursionError:
+        raise Refuse(2, "nested too deeply to parse")
+    except json.JSONDecodeError as e:
+        raise Refuse(2, "not valid JSON (%s)" % e)
+    except ValueError as e:
+        raise Refuse(2, "not valid JSON (%s)" % str(e)[:80])
+    return doc
 
 
 class Refuse(Exception):
@@ -77,13 +121,34 @@ def classify(name, op):
 
 
 def secs(x):
-    return int(x[:-1]) * DUR[x[-1]] if re.fullmatch(r"\d+[smhd]", str(x)) else None
+    return int(x[:-1]) * DUR[x[-1]] if re.fullmatch(r"[0-9]+[smhd]", str(x)) else None
+
+
+ANALYSIS_KEY = re.compile(r"index\.analysis\.(analyzer|normalizer)\.([a-z][a-z0-9_]{0,40})\.(type|tokenizer|filter)")
+
+
+def check_analysis(name, kind, k, v):
+    """Analysis is a GRAMMAR, not a prefix: only a custom analyzer / normalizer built from the pinned built-in tokenizer and filters. Anything that can name a
+    file (synonyms_path, stopwords_path, rules_path), run a script (predicate_token_filter) or a regex (pattern) lives in a filter / char_filter / tokenizer
+    DEFINITION, which is not expressible here."""
+    A = LIMITS["analysis"]
+    m = ANALYSIS_KEY.fullmatch(k)
+    ok = m is not None
+    if ok and m.group(3) == "type":
+        ok = isinstance(v, str) and v in A["types"]
+    elif ok and m.group(3) == "tokenizer":
+        ok = m.group(1) == "analyzer" and isinstance(v, str) and v in A["tokenizers"]
+    elif ok:
+        ok = isinstance(v, list) and all(isinstance(x, str) and x in A["filters"] for x in v)
+    if not ok:
+        raise Refuse(2, "%s: %s: analysis setting %s=%r is not in the pinned analysis grammar (custom analyzer/normalizer over tokenizers %s and filters %s; no filter/char_filter/tokenizer definitions)" % (name, kind, k, v, A["tokenizers"], A["filters"]))
 
 
 def check_settings(name, kind, s):
     fl = flat(s)
     for k, v in fl.items():
-        if any(k.startswith(p) for p in LIMITS["template_settings_prefixes"]):
+        if k.startswith("index.analysis."):
+            check_analysis(name, kind, k, v)
             continue
         rule = LIMITS["template_settings"].get(k)
         if rule is None:
@@ -118,6 +183,11 @@ def check_mappings(name, kind, m):
         if "properties" in d or t == "object":
             walk(d, path + "." + f)
     walk(m, "mappings")
+
+
+def same(a, b):
+    """Equality that does not read 100.0 as 100 or True as 1: the JSON texts must be identical."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
 def in_family(ix):
@@ -156,6 +226,8 @@ def check_body(name, kind, obj, op, doc):
     if op.get("ignore_error_types", ["resource_already_exists_exception"]) != ["resource_already_exists_exception"]:
         bad("ignore_error_types may only name resource_already_exists_exception")
     if kind == "delete_index":
+        if b is not None:
+            bad("a DELETE carries no body")
         g = doc.get("guard") or {}
         if doc.get("destructive") is not True or not isinstance(g.get("max_docs"), int) or g["max_docs"] < 0 or g.get("index") != obj:
             raise Refuse(5, "%s: DELETE needs destructive:true and guard {index: %s, max_docs}: a guard names the object it protects" % (name, obj))
@@ -213,7 +285,7 @@ def check_body(name, kind, obj, op, doc):
         if set(b) - keys:
             bad("keys %s are not allowed (data_stream, allow_auto_create, ...)" % sorted(set(b) - keys))
         if kind == "index_template":
-            if b.get("index_patterns") != LIMITS["index_patterns"] or b.get("priority") != LIMITS["priority"]:
+            if not same(b.get("index_patterns"), LIMITS["index_patterns"]) or not same(b.get("priority"), LIMITS["priority"]):
                 bad("index_patterns must be exactly %s with priority %s (no shadow or prefix patterns)" % (LIMITS["index_patterns"], LIMITS["priority"]))
             if not b.get("composed_of") or any(c not in LIMITS["component_names"] for c in b["composed_of"]):
                 bad("composed_of may only name %s" % LIMITS["component_names"])
@@ -239,11 +311,22 @@ def check_body(name, kind, obj, op, doc):
                 an = [k for k in a if k not in ("retry", "timeout")]
                 if len(an) != 1 or an[0] not in L["allowed_actions"]:
                     bad("action %s is not allowed (allowed: %s): close, shrink, force_merge, replica_count ... are refused" % (an, L["allowed_actions"]))
+                arg = a[an[0]]
+                if not isinstance(arg, dict) or set(arg) - set(L["action_keys"][an[0]]):
+                    bad("action %s carries keys outside %s" % (an[0], L["action_keys"][an[0]]))
+                if "retry" in a and (not isinstance(a["retry"], dict) or set(a["retry"]) - {"count", "backoff", "delay"}):
+                    bad("action %s: retry takes count, backoff, delay only" % an[0])
+                if "timeout" in a and secs(a["timeout"]) is None:
+                    bad("action %s: timeout must be a duration like 1h" % an[0])
+            for t in s.get("transitions", []):
+                c = t.get("conditions", {}) if isinstance(t, dict) else None
+                if not isinstance(t, dict) or set(t) - {"state_name", "conditions"} or not isinstance(c, dict) or set(c) - set(L["condition_keys"]):
+                    bad("a transition takes state_name and conditions over %s only" % L["condition_keys"])
         names = {s["name"] for s in pol.get("states", [])}
         if pol.get("default_state") not in names or any(t.get("state_name") not in names for s in pol["states"] for t in s.get("transitions", [])):
             bad("default_state / transitions name unknown states")
         for x in pol.get("ism_template", []):
-            if x.get("index_patterns") != L["template_patterns"] or x.get("priority") != L["template_priority"]:
+            if not same(x.get("index_patterns"), L["template_patterns"]) or not same(x.get("priority"), L["template_priority"]) or set(x) - {"index_patterns", "priority"}:
                 bad("ism_template must be exactly %s priority %s" % (L["template_patterns"], L["template_priority"]))
     elif kind == "ism_add":
         pid = b.get("policy_id") if set(b) == {"policy_id"} else None
