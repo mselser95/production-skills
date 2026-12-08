@@ -131,12 +131,32 @@ enum Rules {
       name: "thin-views", applies: Scope.views,
       check: { f in
         let adapter = f.path.hasSuffix("/A11y.swift")
-        let banned =
-          "(?<![#\\w.])(guard|for|while|repeat|defer|do|try|throw|catch|else)\\b|(?<![#\\w.])if\\b(?!\\s+(let|case)\\b)|==|!=|<=|>=|&&|\\|\\||\\s\\?\\s|\\s[-+*/%]\\s|\\s[<>]\\s|\\.\\.[.<]"
-        let calls =
-          "\\.(map|filter|flatMap|compactMap|sorted|sort|contains|first|last|count|isEmpty|min|max|joined|split|append|insert|remove\\w*|prefix|suffix|dropFirst)\\b"
-        return lines(banned, in: f.code) + lines(calls, in: f.code) + (adapter ? [] : lines("\\.reduce\\b", in: f.code))
+        let code = f.code
+        var out: [Int] = []
+        // 1. keywords that make a decision or leave the declared shapes (`where`, `as`, `is`, loops, a plain `if`, a switch on anything but a path)
+        out += lines(
+          "(?<![#\\w.])(guard|for|while|repeat|defer|do|try|throw|catch|else|where|as|is)\\b|(?<![#\\w.])if\\b(?!\\s+(let|case)\\b)",
+          in: code)
+        out += lines("(?<![\\w.])switch\\b(?!\\s+[A-Za-z_][\\w.]*\\s*\\{)", in: code)
+        out += lines("\\bcase\\b[^:\\n]*[(,]", in: code)
+        out += lines("\\.\\.", in: code)
+        out += lines("\\bTask\\s*\\{(?!\\s*await\\s+intents\\.\\w+\\(\\)\\s*\\})", in: code)
+        // 2. every operator run: only `=` and `->`, and `?` only as optional chaining (`x?.y`)
+        out += operatorViolations(code)
+        // 3. the allow-list of reachable names
+        for (name, line) in nameOccurrences("\\.([A-Za-z_]\\w*)", in: code)
+        where !(AppAllowList.members.contains(name) || (adapter && AppAllowList.adapterMembers.contains(name))) {
+          out.append(line)
+        }
+        for (name, line) in nameOccurrences("(?<![.\\w])([A-Za-z_]\\w*)\\s*\\(", in: code)
+        where !AppAllowList.calls.contains(name) {
+          out.append(line)
+        }
+        return out
       }),
+    Rule(
+      name: "theme-resolver", applies: { Scope.prod($0) && $0 != "Sources/Presentation/Palette.swift" },
+      check: { f in lines("\\bTokens\\s*\\.\\s*(Light|Dark)\\b|Theme\\.palette\\(\\s*\\.(light|dark)\\s*\\)", in: f.code) }),
     Rule(
       name: "no-raw-values", applies: Scope.views,
       check: { f in
@@ -156,4 +176,37 @@ enum Rules {
     }
     return out
   }
+}
+
+/// (name, line) of the first capture group of every match.
+func nameOccurrences(_ pattern: String, in text: String) -> [(String, Int)] {
+  guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return [("?", -1)] }
+  let ns = text as NSString
+  return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
+    let before = ns.substring(to: m.range.location)
+    return (ns.substring(with: m.range(at: 1)), before.reduce(1) { $1 == "\n" ? $0 + 1 : $0 })
+  }
+}
+
+/// Lines holding an operator run that a view may not use. Allowed: `=` (a binding), `->` (a function type), and `?` directly before `.`
+/// and directly after a name or `)` (optional chaining). Everything else (`==`, `??`, `!` in any position, `&&`, `+`, `<`, a ternary
+/// `?` in ANY spacing, `...`) is refused.
+func operatorViolations(_ code: String) -> [Int] {
+  guard let regex = try? NSRegularExpression(pattern: "[-+*/%<>=!&|?^~]+", options: []) else { return [-1] }
+  let ns = code as NSString
+  var out: [Int] = []
+  for m in regex.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
+    let run = ns.substring(with: m.range)
+    let next =
+      m.range.location + m.range.length < ns.length
+      ? ns.substring(with: NSRange(location: m.range.location + m.range.length, length: 1)) : ""
+    let prev = m.range.location > 0 ? ns.substring(with: NSRange(location: m.range.location - 1, length: 1)) : ""
+    let chaining = run == "?" && next == "." && prev.range(of: "[A-Za-z0-9_)\\]]", options: .regularExpression) != nil
+    let optionalType =
+      run == "?" && prev.range(of: "[A-Za-z0-9_\\]]", options: .regularExpression) != nil
+      && [")", ",", "=", "{", "\n", ""].contains(next)
+    if run == "=" || run == "->" || chaining || optionalType { continue }
+    out.append(ns.substring(to: m.range.location).reduce(1) { $1 == "\n" ? $0 + 1 : $0 })
+  }
+  return out
 }

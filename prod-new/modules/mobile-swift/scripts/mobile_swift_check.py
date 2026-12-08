@@ -151,7 +151,7 @@ def strip_swift(text):
 
 
 RULE_NAMES = ("closed-world", "module-json", "pins", "image-pin", "package", "layering", "tokens", "token-sync", "wrapper", "gates", "workflow",
-              "no-schedule", "views", "a11y", "security", "privacy", "dependencies", "guard", "fixtures", "wording", "no-skip", "docs", "xcode-shell")
+              "no-schedule", "views", "a11y", "security", "privacy", "dependencies", "guard", "fixtures", "wording", "no-skip", "docs", "xcode-shell", "theme", "xcode-products")
 
 
 def swift_files(prefix):
@@ -370,22 +370,89 @@ def no_schedule():
             fail("no-schedule", "%s declares a schedule: the module runs on pull requests and pushes only" % rel)
 
 
+TOKEN_RX = re.compile(r"[A-Za-z_]\w*|\$\d+|\d+|[-+*/%<>=!&|?^~]+|\.|[(){}\[\],:;@#\\]")
+SWIFTUI = {"accessibilityAddTraits", "accessibilityElement", "accessibilityHint", "accessibilityIdentifier", "accessibilityLabel",
+           "accessibilityValue", "background", "button", "clipShape", "colorScheme", "contain", "font", "foregroundStyle", "frame",
+           "header", "ignore", "infinity", "isButton", "isHeader", "isStaticText", "leading", "overlay", "padding", "post", "stroke",
+           "system", "task", "title2", "updatesFrequently", "horizontal", "vertical", "formUnion", "reduce", "Announcement", "red", "green", "blue", "appearance", "disabled", "_viewState", "init"}
+BANNED_KW = {"guard", "for", "while", "repeat", "defer", "do", "try", "throw", "catch", "else", "where", "as", "is"}
+
+
+def declared_names(prefixes):
+    names = set()
+    for f in all_files():
+        if f.endswith(".swift") and any(f.startswith(APP + "/Sources/" + p + "/") for p in prefixes):
+            code = strip_swift(m(f) or "")
+            names |= set(re.findall(r"\b(?:let|var|func|case|enum|struct|protocol|class|typealias)\s+(\w+)", code))
+            for grp in re.findall(r"\bcase\s+([\w, ]+?)\s*(?:\}|\n)", code):
+                names |= {x.strip() for x in grp.split(",")}
+    return names
+
+
+def view_tokens(code):
+    """Tokens (text, line) of the stripped code; `#if canImport(SwiftUI)` lines are dropped (the one allowed directive)."""
+    out = []
+    for ln, line in enumerate(code.splitlines(), 1):
+        if re.fullmatch(r"\s*#(if canImport\(SwiftUI\)|endif)\s*", line):
+            continue
+        out += [(t, ln) for t in TOKEN_RX.findall(line)]
+    return out
+
+
 def views():
+    api = declared_names(("Presentation", "DesignTokens"))
     for f in swift_files("Sources/App/"):
         raw = m(f) or ""
         code = strip_swift(raw)
+        adapter = f.endswith("/A11y.swift")
         if re.search(r"\\\(", raw):
             fail("views", "%s: no string interpolation in a view (it can hide logic)" % f)
-        banned = (r"(?<![#\w.])(guard|for|while|repeat|defer|do|try|throw|catch|else)\b|(?<![#\w.])if\b(?!\s+(let|case)\b)|==|!=|<=|>=|&&|\|\||\s\?\s|\s[-+*/%]\s|\s[<>]\s|\.\.[.<]")
-        for mm in re.finditer(banned, code):
-            fail("views", "%s:%d: `%s` is logic; a view reads view-state and calls intents (only `switch`, `if let`, ForEach)" % (f, code.count("\n", 0, mm.start()) + 1, mm.group(0).strip()))
-        for mm in re.finditer(r"\.(map|filter|flatMap|compactMap|sorted|sort|contains|first|last|count|isEmpty|min|max|joined|split|append|insert|prefix|suffix|dropFirst)\b", code):
-            fail("views", "%s:%d: .%s is data work: it belongs to the presentation layer" % (f, code.count("\n", 0, mm.start()) + 1, mm.group(1)))
-        if not f.endswith("/A11y.swift") and re.search(r"\.reduce\b", code):
-            fail("views", "%s: .reduce is data work (only A11y.swift, the renderer of trait data, may)" % f)
+        toks = view_tokens(code)
+        local = set(re.findall(r"\b(?:let|var|func)\s+(\w+)", code))
+        for i, (t, ln) in enumerate(toks):
+            prev = toks[i - 1][0] if i else ""
+            nxt = toks[i + 1][0] if i + 1 < len(toks) else ""
+            where = "%s:%d" % (f, ln)
+            if re.fullmatch(r"[-+*/%<>=!&|?^~]+", t):
+                chain = t == "?" and nxt == "." and re.fullmatch(r"\w+|\)|\]", prev or "x") is not None
+                opt_type = t == "?" and re.fullmatch(r"\w+|\]", prev or "-") is not None and nxt in (")", ",", "=", "{", "")
+                if t not in ("=", "->") and not chain and not opt_type:
+                    fail("views", "%s: the operator `%s` is logic; a view may only bind (=), type a function (->) and chain optionals (x?.y)" % (where, t))
+            elif t in BANNED_KW and prev not in (".", "#"):
+                fail("views", "%s: `%s` is logic; a view reads view-state and calls intents" % (where, t))
+            elif t == "if" and prev not in (".", "#") and nxt not in ("let", "case"):
+                fail("views", "%s: a plain `if` is logic (only `if let` / `if case`)" % where)
+            elif t == "switch" and prev != ".":
+                j = i + 1
+                while j < len(toks) and (re.fullmatch(r"\w+", toks[j][0]) or toks[j][0] == "."):
+                    j += 1
+                if j >= len(toks) or toks[j][0] != "{" or j == i + 1:
+                    fail("views", "%s: a switch subject must be a plain path of names (no tuple, call or expression)" % where)
+            elif t == "case" and prev not in ("if", ","):
+                j = i + 1
+                pat = []
+                while j < len(toks) and toks[j][0] != ":":
+                    pat.append(toks[j][0]); j += 1
+                if len(pat) != 2 or pat[0] != "." or not re.fullmatch(r"\w+", pat[1]):
+                    fail("views", "%s: a case pattern must be exactly `.name:` (no tuple, payload, where or list)" % where)
+            elif t == "." and nxt and re.fullmatch(r"[A-Za-z_]\w*", nxt) and (i == 0 or toks[i - 1][0] != "."):
+                if nxt not in api and nxt not in SWIFTUI and nxt not in local:
+                    fail("views", "%s: `.%s` is neither a Presentation/DesignTokens member nor a SwiftUI name this check knows: a view may not do data work" % (where, nxt))
+                if nxt == "reduce" and not adapter:
+                    fail("views", "%s: .reduce is data work (only A11y.swift, the renderer of trait data, may)" % where)
+            elif t == ".." or (t == "." and nxt == "." ):
+                fail("views", "%s: a range" % where)
+        joined = " ".join(t for t, _ in toks)
+        for mm in re.finditer(r"\bTask \{(.*?)\}", joined):
+            if not re.fullmatch(r" await intents \. \w+ \( \) ", mm.group(1)):
+                fail("views", "%s: a Task closure may hold one `await intents.<intent>()` and nothing else" % f)
+        if f.endswith("/RootView.swift"):
+            want = ". task { model . observe { update in viewState = update . viewState announce ( update . announcement ) } await model . load ( ) }"
+            if want not in joined:
+                fail("views", "%s: the .task closure must be exactly the observe/announce/load binding" % f)
         if re.search(r"(?<![\w.$])[0-9]", code):
             fail("views", "%s: a numeric literal: every metric is a token" % f)
-        if re.search(r"UIColor|NSColor|#colorLiteral|(?<![\w\)\]])\.(red|green|blue|yellow|orange|purple|pink|gray|grey|black|white|cyan|mint|teal|indigo|brown|clear)\b|\bColor\.(red|green|blue|yellow|orange|purple|pink|gray|grey|black|white|cyan|mint|teal|indigo|brown|clear|primary|secondary)\b", code):
+        if re.search(r"UIColor|NSColor|#colorLiteral|(?<![\w\)\]])\.(yellow|orange|purple|pink|gray|grey|black|white|cyan|mint|teal|indigo|brown|clear)\b|\bColor\.(red|green|blue|yellow|orange|purple|pink|gray|grey|black|white|cyan|mint|teal|indigo|brown|clear|primary|secondary)\b|(?<![\w\)\]])\.(red|green|blue)\b", code):
             fail("views", "%s: a raw colour: colours come from tokens" % f)
         if re.search(r"\.system\(\s*size\b|\.custom\(", code):
             fail("views", "%s: a fixed font size or custom font: text styles only (Dynamic Type)" % f)
@@ -409,6 +476,43 @@ def views():
         fail("views", "AccountViewState.Kind not found")
 
 
+def theme():
+    for f in all_files():
+        if f.endswith(".swift") and (f.startswith(APP + "/Sources/") or f.startswith(APP + "/Xcode/")):
+            if f == APP + "/Sources/Presentation/Palette.swift" or f == APP + "/Sources/DesignTokens/Tokens.swift":
+                continue
+            for mm in re.finditer(r"\bTokens\s*\.\s*(Light|Dark)\b", strip_swift(m(f) or "")):
+                fail("theme", "%s names Tokens.%s: only Palette.swift (Theme.palette) resolves a theme, so a view cannot hard-code one" % (f, mm.group(1)))
+    pal = m(APP + "/Sources/Presentation/Palette.swift") or ""
+    pairs = re.findall(r"(\w+): Tokens\.(Light|Dark)\.(\w+)", pal)
+    light = [n for r, t, n in pairs if t == "Light"]
+    dark = [n for r, t, n in pairs if t == "Dark"]
+    fields = re.findall(r"public let (\w+): TokenColor", pal)
+    if any(r != n for r, t, n in pairs) or light != dark or sorted(light) != sorted(fields) or not fields:
+        fail("theme", "Palette.swift must map every colour role to the SAME-named token of Tokens.Light and of Tokens.Dark (found %d light, %d dark, %d roles)" % (len(light), len(dark), len(fields)))
+    for f in all_files():
+        if f.endswith(".swift") and f.startswith(APP + "/Sources/") and re.search(r"Theme\.palette\(\s*\.(light|dark)\s*\)", strip_swift(m(f) or "")):
+            fail("theme", "%s resolves a fixed theme: the appearance is a parameter" % f)
+    screen = m(APP + "/Sources/App/AccountScreen.swift") or ""
+    bv = m(APP + "/Sources/App/ButtonView.swift") or ""
+    for rel, t in (("AccountScreen.swift", screen), ("ButtonView.swift", bv)):
+        if "@Environment(\\.colorScheme)" not in t or ".appearance" not in t:
+            fail("theme", "%s must read the colour scheme from the environment and map it to Appearance" % rel)
+    if "case .dark: return .dark" not in (m(APP + "/Sources/App/A11y.swift") or ""):
+        fail("theme", "A11y.swift must hold the one ColorScheme to Appearance mapping")
+
+
+def xcode_products():
+    pkg = m(APP + "/Package.swift") or ""
+    products = set(re.findall(r"\.library\(\s*name:\s*\"(\w+)\"", pkg))
+    system = {"Foundation", "FoundationNetworking", "SwiftUI", "Security", "UIKit", "Combine", "OSLog"}
+    for f in all_files():
+        if f.startswith(APP + "/Xcode/") and f.endswith(".swift"):
+            for mod in re.findall(r"(?m)^\s*(?:@\w+\s+)?import\s+(\w+)", strip_swift(m(f) or "")):
+                if mod not in system and mod not in products:
+                    fail("xcode-products", "%s imports %s, which is not a library product of Package.swift (an app target links products only)" % (f, mod))
+
+
 def a11y():
     ids_src = strip_swift(m(APP + "/Sources/Presentation/AccessibilityID.swift") or "")
     raw = m(APP + "/Sources/Presentation/AccessibilityID.swift") or ""
@@ -427,6 +531,19 @@ def a11y():
                 fail("a11y", "%s: accessibilityIdentifier(%s): only A11y.swift applies one, from `data.identifier`" % (f, mm.group(1)))
     if not names:
         fail("a11y", "no identifier constants found")
+    data = strip_swift(m(APP + "/Sources/Presentation/A11y.swift") or "")
+    adapter = strip_swift(m(APP + "/Sources/App/A11y.swift") or "")
+    fields = re.findall(r"public let (\w+)\s*:", data.split("public struct A11y", 1)[-1])
+    if not fields:
+        fail("a11y", "no A11y data fields found")
+    for fld in fields:
+        if not re.search(r"\bdata\.%s\b" % fld, adapter):
+            fail("a11y", "the A11y field `%s` is never rendered by Sources/App/A11y.swift: data nobody renders is a promise nobody keeps" % fld)
+    if "AccessibilityNotification" not in adapter or "announcement.text" not in adapter:
+        fail("a11y", "A11y.swift must post the live announcement (AccessibilityNotification, announcement.text)")
+    for f in swift_files("Sources/App/"):
+        if not f.endswith("/A11y.swift") and re.search(r"AccessibilityNotification|UIAccessibility", strip_swift(m(f) or "")):
+            fail("a11y", "%s posts a notification: only A11y.swift does" % f)
 
 
 def security():
@@ -437,6 +554,11 @@ def security():
     base = re.search(r"<key>ApiBaseURL</key>\s*<string>([^<]*)</string>", info)
     if not base or not base.group(1).startswith("https://"):
         fail("security", "Info.plist ApiBaseURL must be an https:// address")
+    for key in ("CFBundleExecutable", "CFBundlePackageType", "CFBundleName"):
+        if "<key>%s</key>" % key not in info:
+            fail("security", "Info.plist lacks %s (an explicit Info.plist needs it; or generate the plist and say so)" % key)
+    if not re.search(r"<key>UIDeviceFamily</key>\s*<array>\s*<integer>1</integer>\s*</array>", info):
+        fail("security", "Info.plist must declare UIDeviceFamily [1]: iPhone only, as the portrait-only orientation list assumes")
     if "<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>" not in info:
         fail("security", "Info.plist must declare ITSAppUsesNonExemptEncryption false (the app uses only the system's HTTPS)")
     for rel in all_files():
@@ -553,13 +675,17 @@ def no_skip():
 
 def docs():
     r = m("README.md") or ""
-    for h in ("## Use", "## Decisions", "### Pins", "## The Linux gates", "## The macOS lane", "## Not proven", "## Dependencies", "## Sources"):
+    for h in ("## Use", "## Decisions", "### Pins", "## The Linux gates", "## The macOS lane", "## Not proven", "### Check on a Mac", "## Dependencies", "## Sources"):
         if h not in r:
             fail("docs", "README.md lacks the section `%s`" % h)
-    np = r.split("## Not proven", 1)[-1].split("\n## ", 1)[0]
+    np = r.split("## Not proven", 1)[-1].split("### Check on a Mac", 1)[0]
     for item in ("SwiftUI views compile", "simulator", "VoiceOver", "code signing", "App Store", "Keychain adapter", "`xcodebuild`"):
         if item.lower() not in np.lower():
             fail("docs", "README Not proven does not list: %s" % item)
+    cm = r.split("### Check on a Mac", 1)[-1].split("\n## ", 1)[0]
+    for item in ("library products", "children: .contain", "built once", "Info.plist", "Button action", "Sendable near-miss", "dark mode", "announcement"):
+        if item.lower() not in cm.lower():
+            fail("docs", "README `Check on a Mac` does not list: %s" % item)
     ar = m(APP + "/README.md") or ""
     for item in ("xcodebuild", "Not proven", "make gates"):
         if item not in ar:
@@ -572,7 +698,16 @@ def xcode_shell():
         fail("xcode-shell", "the Xcode shell must hold the @main entry inside #if canImport(SwiftUI)")
     if re.search(r"@main", "".join(m(f) or "" for f in swift_files("Sources/"))):
         fail("xcode-shell", "@main belongs to the Xcode shell, not to a package target")
+    body = t.split("var body", 1)[-1]
+    if "makeAccountModel" in body or "makeAccountModel" not in t.split("var body", 1)[0]:
+        fail("xcode-shell", "the model must be built once in init, never inside body")
     k = m(APP + "/Xcode/KeychainTokenStore.swift") or ""
+    ksave = k.split("func save", 1)[-1].split("func clear", 1)[0]
+    if "SecItemUpdate" not in ksave or ksave.index("SecItemUpdate") > (ksave.index("SecItemAdd") if "SecItemAdd" in ksave else 10**9) or "SecItemDelete" in ksave:
+        fail("xcode-shell", "the Keychain save must update first and add only when the item is missing; it must never delete before it adds")
+    kread = k.split("func read", 1)[-1].split("func save", 1)[0]
+    if "errSecInteractionNotAllowed" not in k or not re.search(r"default:\s*return \.unavailable", kread) or "errSecItemNotFound" not in kread:
+        fail("xcode-shell", "the Keychain adapter must tell a locked device (.unavailable) from no token (.none)")
     if "#if canImport(Security)" not in k or "TokenStore" not in k:
         fail("xcode-shell", "the Keychain adapter must implement TokenStore inside #if canImport(Security)")
 
@@ -585,7 +720,7 @@ def main():
         print("mobile-swift-check: no module.json at %s" % MOD, file=sys.stderr)
         return 2
     for rule in (closed_world, module_json, pins, image_pin, package, layering, tokens, token_sync, wrapper, gates, workflow, no_schedule, views, a11y,
-                 security, privacy, dependencies, guard, fixtures, wording, no_skip, docs, xcode_shell):
+                 security, privacy, dependencies, guard, fixtures, wording, no_skip, docs, xcode_shell, theme, xcode_products):
         rule()
     for f in findings:
         print(f)

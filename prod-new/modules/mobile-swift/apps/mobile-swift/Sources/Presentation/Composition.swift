@@ -13,8 +13,7 @@ public enum Composition {
     title: "The app is not configured",
     detail: "The API address is missing or is not an https address.",
     a11y: A11y(
-      label: "The app is not configured", traits: [.staticText], identifier: AccessibilityID.startupError,
-      announcesChanges: true))
+      label: "The app is not configured", traits: [.staticText], identifier: AccessibilityID.startupError))
 
   /// The composition root: the one place the real transport meets the model. `baseURL` comes from the app's Info.plist.
   @MainActor

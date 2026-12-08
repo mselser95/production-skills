@@ -50,6 +50,8 @@ enum Wording {
       return Text(
         title: "The response was not understood",
         detail: "The service answered with data this app cannot read, so nothing is shown. Trying again will not help.")
+    case .deviceLocked:
+      return Text(title: "Your device is locked", detail: "Unlock it and try again. You are still signed in.")
     case .bug: return Text(title: "Something went wrong in the app", detail: "This is a defect, not a network problem.")
     }
   }
@@ -97,15 +99,33 @@ public enum AccountViewMapper {
           a11y: A11y(label: "Balance", value: balance, traits: [.staticText], identifier: AccessibilityID.balanceRow)),
       ]
     }
-    // ONE live region: the title line, announced when it changes (loading, empty, an error). An error is an alert.
-    let announces = kind != .ready
     return AccountViewState(
       kind: kind, heading: heading,
       headingA11y: A11y(label: heading, traits: [.header], identifier: AccessibilityID.heading),
       screenA11y: A11y(label: heading, traits: [], identifier: AccessibilityID.screen),
       refresh: refresh, title: text.title, detail: text.detail,
-      titleA11y: A11y(label: text.title, traits: [.staticText], identifier: titleId, announcesChanges: announces),
+      titleA11y: A11y(label: text.title, traits: [.staticText], identifier: titleId),
       detailA11y: A11y(label: text.detail, traits: [.staticText], identifier: AccessibilityID.errorDetail),
       rows: rows, retry: retry)
+  }
+}
+
+/// What a screen reader is told when the screen changes: ONE live announcement, posted by `A11y.swift`.
+public struct Announcement: Equatable, Sendable {
+  public let text: String
+}
+
+extension AccountViewMapper {
+  public static let loadedAnnouncement = "Account loaded."
+
+  /// The announcement for a change of view-state; `nil` when nothing changed that a person needs to hear (the same kind and the same
+  /// title). Loading, empty and an error say their title; an error adds its detail; a loaded account says so.
+  public static func announcement(from old: AccountViewState?, to new: AccountViewState) -> Announcement? {
+    if let old, old.kind == new.kind, old.title == new.title { return nil }
+    switch new.kind {
+    case .loading, .empty: return Announcement(text: new.title)
+    case .error: return Announcement(text: new.title + ". " + new.detail)
+    case .ready: return Announcement(text: loadedAnnouncement)
+    }
   }
 }

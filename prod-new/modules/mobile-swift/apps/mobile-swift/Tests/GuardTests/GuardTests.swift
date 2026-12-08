@@ -79,17 +79,53 @@ let fixtures: [Fixture] = [
     rule: "layering", path: "Sources/App/X.swift", bad: "import Core\n",
     good: "#if canImport(SwiftUI)\n  import SwiftUI\n#endif\n"),
   Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a == b\n", good: "let v = a\n"),
-  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a ? b : c\n", good: "let v = a?.b\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a ? b : c\n", good: "let v = a?.title\n"),
   Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a && b\n", good: "let v = \"a && b\"\n"),
   Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "if state.ready { x }\n", good: "if let r = state.retry { x }\n"),
   Fixture(
-    rule: "thin-views", path: "Sources/App/X.swift", bad: "for r in rows { x }\n", good: "ForEach(rows, id: \\.id) { x }\n"),
-  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = rows.filter { $0.x }\n", good: "let v = rows\n"),
-  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a + b\n", good: "let v = a -> b\n"),
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "for r in rows { x }\n", good: "ForEach(rows, id: \\.caption) { x }\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = rows.filter { $0 }\n", good: "let v = rows\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a + b\n", good: "let f = { (a: Int) -> Int in a }\n"),
   Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = rows.count\n", good: "#if canImport(SwiftUI)\n#endif\n"),
   Fixture(
-    rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = t.reduce(0) { $0 }\n", good: "switch k { case .a: x }\n"),
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = t.reduce(0) { $0 }\n",
+    good: "switch viewState.kind { case .loading: x }\n"),
   Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = \"\\(a == b)\"\n", good: "let v = \"\\(a)\"\n"),
+  // the six ways around the first rule, each now a bad fixture
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "case .loading where viewState.title.hasPrefix(\"x\"):\n",
+    good: "case .loading:\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a ?? b\n", good: "let v = a?.title\n"),
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "switch (a, b) { case (.loading, .ready): c }\n",
+    good: "switch viewState.kind { case .ready: c }\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = c ?a: b\n", good: "let v = c\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = !b\n", good: "let v = b\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = b!\n", good: "let v = b\n"),
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = viewState.title.hasPrefix(\"x\")\n",
+    good: "let v = viewState.title\n"),
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = viewState.title.uppercased()\n",
+    good: "let v = viewState.title\n"),
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = viewState.title.dropLast()\n",
+    good: "let v = viewState.title\n"),
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = viewState.rows.reversed()\n", good: "let v = viewState.rows\n"),
+  Fixture(
+    rule: "thin-views", path: "Sources/App/X.swift", bad: "Button { Task { await intents.refresh(); other() } }\n",
+    good: "Button { Task { await intents.refresh() } }\n"),
+  Fixture(rule: "thin-views", path: "Sources/App/X.swift", bad: "let v = a...b\n", good: "let v = a\n"),
+  Fixture(
+    rule: "theme-resolver", path: "Sources/App/X.swift", bad: "let c = Tokens.Light.textPrimary\n",
+    good: "let c = Theme.palette(a).textPrimary\n"),
+  Fixture(
+    rule: "theme-resolver", path: "Sources/Presentation/X.swift", bad: "let c = Theme.palette(.light)\n",
+    good: "let c = Theme.palette(appearance)\n"),
+  Fixture(
+    rule: "theme-resolver", path: "Sources/Presentation/X.swift", bad: "let c = Tokens.Dark.surfacePage\n",
+    good: "let c = Tokens.Space.insetMd\n"),
   Fixture(rule: "no-raw-values", path: "Sources/App/X.swift", bad: ".padding(8)\n", good: ".padding(Tokens.Space.insetMd)\n"),
   Fixture(
     rule: "no-raw-values", path: "Sources/App/X.swift", bad: ".foregroundColor(.red)\n",
@@ -125,7 +161,7 @@ struct GuardRuleTests {
 
   @Test func theAdapterFileMayReduceAndNoOtherView() {
     let rule = Rules.all.first { $0.name == "thin-views" }
-    let text = "let v = t.reduce(into: x) { $0.y($1) }\n"
+    let text = "let v = t.reduce(into: x) { $0.formUnion($1) }\n"
     #expect(rule?.check(SourceFile(path: "Sources/App/A11y.swift", text: text)).isEmpty == true)
     #expect(rule?.check(SourceFile(path: "Sources/App/RootView.swift", text: text)).isEmpty == false)
   }
@@ -169,7 +205,11 @@ struct LexerTests {
 // MARK: tree rules
 
 let goodTree: [String: String] = [
-  "Package.swift": "let package = Package(dependencies: [], targets: [])\n",
+  "Package.swift":
+    "let package = Package(products: [.library(name: \"App\", targets: [\"App\"]), .library(name: \"Core\", targets: [\"Core\"])], dependencies: [], targets: [])\n",
+  "Sources/Presentation/A11y.swift":
+    "public struct A11y {\n  public let label: String\n  public let identifier: String\n  public init() {}\n}\n",
+  "Xcode/Shell.swift": "import SwiftUI\nimport App\nimport Core\n",
   "Config/PrivacyInfo.xcprivacy":
     "<key>NSPrivacyTracking</key>\n<false/>\n<key>NSPrivacyTrackingDomains</key>\n<array/>\n<key>NSPrivacyCollectedDataTypes</key>\n<array/>\n<key>NSPrivacyAccessedAPITypes</key>\n<array/>\n",
   "Sources/Presentation/AccessibilityID.swift":
@@ -179,7 +219,8 @@ let goodTree: [String: String] = [
   "Sources/Presentation/ScreenModel.swift":
     "protocol ScreenIntents {\n  func refresh() async\n}\nprotocol ScreenModel {\n  var viewState: Int { get }\n}\n",
   "Sources/App/AccountScreen.swift": "switch k {\ncase .loading: a\ncase .ready: b\n}\nintents.refresh()\n",
-  "Sources/App/A11y.swift": "x.accessibilityIdentifier(data.identifier)\n",
+  "Sources/App/A11y.swift":
+    "x.accessibilityIdentifier(data.identifier).accessibilityLabel(data.label)\nAccessibilityNotification.Announcement(announcement.text).post()\n",
 ]
 
 struct TreeFixture: Sendable {
@@ -255,6 +296,25 @@ let treeFixtures: [TreeFixture] = [
   TreeFixture(
     rule: "a11y-identifiers", label: "a constant no test names",
     edit: replacing("Tests/PresentationTests/T.swift", "AccessibilityID.refresh", "AccessibilityID.screen")),
+  TreeFixture(
+    rule: "a11y-rendered", label: "a field nothing renders",
+    edit: replacing(
+      "Sources/Presentation/A11y.swift", "public let identifier: String",
+      "public let identifier: String\n  public let hint: String")),
+  TreeFixture(
+    rule: "a11y-rendered", label: "the adapter stops posting the announcement",
+    edit: replacing("Sources/App/A11y.swift", "AccessibilityNotification.Announcement(announcement.text).post()", "")),
+  TreeFixture(
+    rule: "a11y-rendered", label: "a view posts its own notification",
+    edit: {
+      var t = $0; t["Sources/App/V.swift"] = "AccessibilityNotification.Announcement(x).post()\n"; return t
+    }),
+  TreeFixture(
+    rule: "xcode-products", label: "the shell imports a target that is no product",
+    edit: replacing("Xcode/Shell.swift", "import Core", "import Data")),
+  TreeFixture(
+    rule: "xcode-products", label: "a product is removed",
+    edit: replacing("Package.swift", ", .library(name: \"Core\", targets: [\"Core\"])", "")),
   TreeFixture(
     rule: "view-contract", label: "a view-state kind the screen does not draw",
     edit: replacing("Sources/Presentation/AccountViewState.swift", "case loading, ready", "case loading, ready, empty")),

@@ -7,8 +7,10 @@
   struct ButtonView: View {
     let state: ButtonViewState
     let action: @MainActor () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+      let style = state.style(colorScheme.appearance)
       Button(action: action) {
         HStack(spacing: Tokens.Space.inlineSm) {
           if let spinner = state.spinner {
@@ -18,17 +20,17 @@
           Text(state.label)
             .font(.system(.body))
         }
-        .padding(.horizontal, state.style.paddingHorizontal)
-        .padding(.vertical, state.style.paddingVertical)
-        .frame(minHeight: state.style.minHeight)
-        .foregroundStyle(Color(token: state.style.foreground))
-        .background(Color(token: state.style.background))
-        .clipShape(RoundedRectangle(cornerRadius: state.style.cornerRadius))
+        .padding(.horizontal, style.paddingHorizontal)
+        .padding(.vertical, style.paddingVertical)
+        .frame(minHeight: style.minHeight)
+        .foregroundStyle(Color(token: style.foreground))
+        .background(Color(token: style.background))
+        .clipShape(RoundedRectangle(cornerRadius: style.cornerRadius))
         .overlay(
-          RoundedRectangle(cornerRadius: state.style.cornerRadius)
-            .stroke(Color(token: state.style.border), lineWidth: state.style.borderWidth))
+          RoundedRectangle(cornerRadius: style.cornerRadius)
+            .stroke(Color(token: style.border), lineWidth: style.borderWidth))
       }
-      .disabled(!state.isEnabled)
+      .disabled(state.isInert)
       .a11y(state.a11y)
     }
   }

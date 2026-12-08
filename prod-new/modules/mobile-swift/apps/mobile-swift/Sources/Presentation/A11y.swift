@@ -10,18 +10,14 @@ public struct A11y: Equatable, Sendable {
   public let hint: String
   public let traits: [A11yTrait]
   public let identifier: String
-  /// A live region: a change to this element is announced.
-  public let announcesChanges: Bool
 
   public init(
-    label: String, value: String = "", hint: String = "", traits: [A11yTrait], identifier: String,
-    announcesChanges: Bool = false
+    label: String, value: String = "", hint: String = "", traits: [A11yTrait], identifier: String
   ) {
     self.label = label
     self.value = value
     self.hint = hint
     self.traits = traits
     self.identifier = identifier
-    self.announcesChanges = announcesChanges
   }
 }

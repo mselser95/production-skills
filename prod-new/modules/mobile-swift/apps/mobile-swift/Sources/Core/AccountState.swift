@@ -61,10 +61,24 @@ public protocol AccountSource: Sendable {
   func account(id: Int) async -> Result<Account, ApiError>
 }
 
+/// What reading the credential found. `unavailable` is NOT `none`: a locked device (before the first unlock) cannot answer, and a
+/// caller that treated it as "signed out" would drop a session that is still there.
+public enum TokenRead: Equatable, Sendable {
+  case token(String)
+  case none
+  case unavailable
+}
+
+public enum TokenWrite: Equatable, Sendable {
+  case done
+  case unavailable
+  case failed
+}
+
 /// Where a credential lives. The port exists so that no code outside the device adapter names a storage API: the Keychain
-/// adapter is in `Xcode/`, the module check refuses `UserDefaults` anywhere.
+/// adapter is in `Xcode/`, the module check refuses `UserDefaults` anywhere. A failed write never loses the token already stored.
 public protocol TokenStore: Sendable {
-  func token() async -> String?
-  func save(_ token: String) async
-  func clear() async
+  func read() async -> TokenRead
+  func save(_ token: String) async -> TokenWrite
+  func clear() async -> TokenWrite
 }

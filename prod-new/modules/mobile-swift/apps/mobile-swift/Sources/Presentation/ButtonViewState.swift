@@ -18,8 +18,15 @@ public struct ButtonViewState: Equatable, Sendable {
   /// Present exactly while loading.
   public let spinner: SpinnerViewState?
   public var showsSpinner: Bool { spinner != nil }
-  public let style: ButtonStyleSpec
+  /// True while the control must not activate (busy or disabled): the one flag the view hands to `.disabled`.
+  public let isInert: Bool
+  private let lookDisabled: Bool
   public let a11y: A11y
+
+  /// The look in one theme.
+  public func style(_ appearance: Appearance) -> ButtonStyleSpec {
+    ButtonStyleSpec.make(variant: variant, size: size, disabled: lookDisabled, appearance: appearance)
+  }
 
   public init(
     label: String, variant: ButtonVariant = .primary, size: ButtonSize = .md, loading: Bool = false,
@@ -32,12 +39,12 @@ public struct ButtonViewState: Equatable, Sendable {
     self.isBusy = loading
     self.isEnabled = !loading && !disabled
     self.spinner = loading ? SpinnerViewState(size: Tokens.Space.inlineMd) : nil
-    self.style = ButtonStyleSpec.make(variant: variant, size: size, disabled: disabled && !loading)
+    self.isInert = loading || disabled
+    self.lookDisabled = disabled && !loading
     var traits: [A11yTrait] = [.button]
     if loading || disabled { traits.append(.notEnabled) }
     self.a11y = A11y(
-      label: label, value: loading ? "Busy" : "", traits: traits, identifier: identifier,
-      announcesChanges: false)
+      label: label, value: loading ? "Busy" : "", traits: traits, identifier: identifier)
   }
 }
 
@@ -53,24 +60,25 @@ public struct ButtonStyleSpec: Equatable, Sendable {
   public let borderWidth: Double
   public let fontSize: Double
 
-  /// Light theme values; the view takes the dark ones from `Tokens.Dark` by the same names through the environment.
-  static func make(variant: ButtonVariant, size: ButtonSize, disabled: Bool) -> ButtonStyleSpec {
+  /// The look for one theme: every colour comes from that theme's `Palette`.
+  static func make(variant: ButtonVariant, size: ButtonSize, disabled: Bool, appearance: Appearance) -> ButtonStyleSpec {
+    let palette = Theme.palette(appearance)
     let background: TokenColor
     switch (variant, disabled) {
-    case (.primary, false): background = Tokens.Light.actionPrimaryDefault
-    case (.primary, true): background = Tokens.Light.actionPrimaryDisabled
-    case (.secondary, false): background = Tokens.Light.actionSecondaryDefault
-    case (.secondary, true): background = Tokens.Light.actionSecondaryDisabled
-    case (.destructive, false): background = Tokens.Light.actionDestructiveDefault
-    case (.destructive, true): background = Tokens.Light.actionDestructiveDisabled
+    case (.primary, false): background = palette.actionPrimaryDefault
+    case (.primary, true): background = palette.actionPrimaryDisabled
+    case (.secondary, false): background = palette.actionSecondaryDefault
+    case (.secondary, true): background = palette.actionSecondaryDisabled
+    case (.destructive, false): background = palette.actionDestructiveDefault
+    case (.destructive, true): background = palette.actionDestructiveDisabled
     }
     let foreground: TokenColor
     switch (variant, disabled) {
-    case (_, true): foreground = Tokens.Light.textDisabled
-    case (.secondary, false): foreground = Tokens.Light.textPrimary
-    default: foreground = Tokens.Light.textOnAction
+    case (_, true): foreground = palette.textDisabled
+    case (.secondary, false): foreground = palette.textPrimary
+    default: foreground = palette.textOnAction
     }
-    let border = variant == .secondary ? Tokens.Light.borderDefault : background
+    let border = variant == .secondary ? palette.borderDefault : background
     let height: Double
     let horizontal: Double
     let font: Double
@@ -81,7 +89,7 @@ public struct ButtonStyleSpec: Equatable, Sendable {
     case .xl: (height, horizontal, font) = (Tokens.ControlHeight.xl, Tokens.Space.inlineLg, Tokens.FontSize.xl)
     }
     return ButtonStyleSpec(
-      background: background, foreground: foreground, border: border, focusRing: Tokens.Light.borderFocus,
+      background: background, foreground: foreground, border: border, focusRing: palette.borderFocus,
       minHeight: height, paddingHorizontal: horizontal, paddingVertical: Tokens.Space.insetXs,
       cornerRadius: Tokens.Radius.md, borderWidth: Tokens.BorderWidth.thin, fontSize: font)
   }

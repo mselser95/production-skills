@@ -2,7 +2,9 @@ import Foundation
 
 /// Rules over the WHOLE tree (they compare two places), as opposed to `Rules`, which look at one file.
 enum TreeRules {
-  static let names = ["dependencies", "privacy-manifest", "a11y-identifiers", "view-contract", "intents"]
+  static let names = [
+    "dependencies", "privacy-manifest", "a11y-identifiers", "a11y-rendered", "xcode-products", "view-contract", "intents",
+  ]
 
   static func run(_ files: [SourceFile], extraPaths: [String] = []) -> [Finding] {
     var out: [Finding] = []
@@ -73,6 +75,42 @@ enum TreeRules {
       let tests = files.filter { $0.path.hasPrefix("Tests/PresentationTests/") }.map(\.text).joined(separator: "\n")
       for name in Set(names) where lines("AccessibilityID\\.\(name)\\b", in: tests).isEmpty {
         out.append(Finding(rule: "a11y-identifiers", path: ids.path, line: 1))
+      }
+    }
+
+    // a11y-rendered: every field of the `A11y` data is rendered by `Sources/App/A11y.swift` (`data.<field>`), the live announcement is posted
+    // there and nowhere else, and the adapter reads `announcement.text`: a field nothing renders is a promise nobody keeps.
+    if let data = byPath["Sources/Presentation/A11y.swift"], let adapter = byPath["Sources/App/A11y.swift"] {
+      let body = data.code.components(separatedBy: "public struct A11y").last ?? ""
+      let fields = captures("public let (\\w+)\\s*:", in: body)
+      if fields.isEmpty { out.append(Finding(rule: "a11y-rendered", path: data.path, line: 1)) }
+      for field in fields where lines("\\bdata\\.\(field)\\b", in: adapter.code).isEmpty {
+        out.append(Finding(rule: "a11y-rendered", path: adapter.path, line: 1))
+      }
+      if lines("\\bannouncement\\.text\\b", in: adapter.code).isEmpty
+        || lines("AccessibilityNotification", in: adapter.code).isEmpty
+      {
+        out.append(Finding(rule: "a11y-rendered", path: adapter.path, line: 1))
+      }
+    } else {
+      out.append(Finding(rule: "a11y-rendered", path: "Sources/App/A11y.swift", line: 1))
+    }
+    for f in files where Scope.views(f.path) && f.path != "Sources/App/A11y.swift" {
+      for l in lines("AccessibilityNotification|UIAccessibility\\.post", in: f.code) {
+        out.append(Finding(rule: "a11y-rendered", path: f.path, line: l))
+      }
+    }
+
+    // xcode-products: every module the Xcode shell imports, other than a system one, is a library PRODUCT the package declares (the app
+    // target can only link products).
+    if let manifest = byPath["Package.swift"] {
+      let products = Set(captures("\\.library\\(\\s*name:\\s*\"(\\w+)\"", in: manifest.text))
+      let system: Set<String> = ["Foundation", "FoundationNetworking", "SwiftUI", "Security", "UIKit", "Combine", "OSLog"]
+      for f in files where f.path.hasPrefix("Xcode/") {
+        for module in captures("(?m)^\\s*(?:@\\w+\\s+)?import\\s+(\\w+)", in: f.code)
+        where !system.contains(module) && !products.contains(module) {
+          out.append(Finding(rule: "xcode-products", path: f.path, line: 1))
+        }
       }
     }
 

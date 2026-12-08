@@ -8,9 +8,12 @@ public struct ApiClient: Sendable {
   public struct Config: Sendable {
     public let baseURL: String
     public let timeout: Duration
-    public init(baseURL: String, timeout: Duration = .seconds(10)) {
+    /// The largest response body read as data. A bigger one is a typed `body` error: the schema is never run on it.
+    public let maxBodyBytes: Int
+    public init(baseURL: String, timeout: Duration = .seconds(10), maxBodyBytes: Int = 1_048_576) {
       self.baseURL = baseURL
       self.timeout = timeout
+      self.maxBodyBytes = maxBodyBytes
     }
   }
 
@@ -39,9 +42,16 @@ public struct ApiClient: Sendable {
       return .failure(.request(endpoint: endpoint, reason: .badTimeout))
     }
     var headers = ["accept": "application/json"]
-    if let tokens, let token = await tokens.token() {
-      guard Self.isHeaderSafe(token) else { return .failure(.request(endpoint: endpoint, reason: .badCredential)) }
-      headers["authorization"] = "Bearer " + token
+    if let tokens {
+      switch await tokens.read() {
+      case .token(let token):
+        guard Self.isHeaderSafe(token) else { return .failure(.request(endpoint: endpoint, reason: .badCredential)) }
+        headers["authorization"] = "Bearer " + token
+      case .none:
+        break
+      case .unavailable:
+        return .failure(.request(endpoint: endpoint, reason: .credentialUnavailable))
+      }
     }
     let request = HTTPRequest(method: "GET", url: url, headers: headers, body: nil, timeout: config.timeout)
     let transport = self.transport
@@ -58,12 +68,12 @@ public struct ApiClient: Sendable {
     }
     switch outcome {
     case .failure(let reason): return .failure(.network(endpoint: endpoint, reason: reason))
-    case .success(let response): return Self.read(response, endpoint: endpoint, schema: schema)
+    case .success(let response): return Self.read(response, endpoint: endpoint, maxBody: config.maxBodyBytes, schema: schema)
     }
   }
 
   static func read<T: Sendable>(
-    _ response: HTTPResponse, endpoint: String, schema: (JSONValue) -> Result<T, SchemaIssues>
+    _ response: HTTPResponse, endpoint: String, maxBody: Int, schema: (JSONValue) -> Result<T, SchemaIssues>
   ) -> Result<T, ApiError> {
     let requestId = Self.requestId(response.headers["x-request-id"])
     // A success status is declared, never guessed: the ONE 2xx the endpoint names. Any other status is an error and its body is
@@ -74,6 +84,9 @@ public struct ApiClient: Sendable {
     let type = (response.headers["content-type"] ?? "").lowercased()
     guard type == "application/json" || type.hasPrefix("application/json;") else {
       return .failure(.body(endpoint: endpoint, requestId: requestId, reason: .contentType))
+    }
+    guard response.body.count <= maxBody else {
+      return .failure(.body(endpoint: endpoint, requestId: requestId, reason: .tooLarge))
     }
     guard !response.body.isEmpty else {
       return .failure(.body(endpoint: endpoint, requestId: requestId, reason: .empty))

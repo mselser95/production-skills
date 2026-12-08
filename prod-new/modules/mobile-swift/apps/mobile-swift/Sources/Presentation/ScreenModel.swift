@@ -7,11 +7,17 @@ public protocol ScreenIntents: AnyObject {
   func refresh() async
 }
 
+/// One change of the screen: the new view-state and what to announce for it (`nil` for the first call and for a change nobody needs to hear).
+public struct ScreenUpdate: Equatable, Sendable {
+  public let viewState: AccountViewState
+  public let announcement: Announcement?
+}
+
 @MainActor
 public protocol ScreenModel: ScreenIntents {
   var viewState: AccountViewState { get }
-  /// The observer is called now with the current view-state, then after every change.
-  func observe(_ observer: @escaping @MainActor (AccountViewState) -> Void)
+  /// The observer is called now with the current view-state (no announcement), then after every change.
+  func observe(_ observer: @escaping @MainActor (ScreenUpdate) -> Void)
 }
 
 /// The view model: plain Swift (no `ObservableObject`, no Combine, nothing Apple-only), so it runs on Linux.
@@ -21,7 +27,7 @@ public final class AccountScreenModel: ScreenModel {
   private let accountId: Int
   private var state: AccountState = AccountMachine.initial
   private var started = false
-  private var observer: (@MainActor (AccountViewState) -> Void)?
+  private var observer: (@MainActor (ScreenUpdate) -> Void)?
 
   public init(source: any AccountSource, accountId: Int) {
     self.source = source
@@ -30,9 +36,9 @@ public final class AccountScreenModel: ScreenModel {
 
   public var viewState: AccountViewState { AccountViewMapper.map(state) }
 
-  public func observe(_ observer: @escaping @MainActor (AccountViewState) -> Void) {
+  public func observe(_ observer: @escaping @MainActor (ScreenUpdate) -> Void) {
     self.observer = observer
-    observer(viewState)
+    observer(ScreenUpdate(viewState: viewState, announcement: nil))
   }
 
   public func load() async {
@@ -55,8 +61,10 @@ public final class AccountScreenModel: ScreenModel {
   private func apply(_ event: AccountEvent) -> AccountEffect {
     let (next, effect) = AccountMachine.reduce(state, event)
     if next != state {
+      let before = viewState
       state = next
-      observer?(viewState)
+      let after = viewState
+      observer?(ScreenUpdate(viewState: after, announcement: AccountViewMapper.announcement(from: before, to: after)))
     }
     return effect
   }

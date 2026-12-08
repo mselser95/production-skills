@@ -72,3 +72,18 @@ struct ErrorViewTests {
     #expect(ApiError.request(endpoint: "e", reason: .badBaseUrl).view.kind == .bug)
   }
 }
+
+@Suite("Credential outcomes")
+struct CredentialTests {
+  @Test func aLockedDeviceIsATypedRetryableErrorNotASignOut() {
+    let view = ApiError.request(endpoint: "e", reason: .credentialUnavailable).view
+    #expect(view == ErrorView(kind: .deviceLocked, retryable: true))
+    #expect(ApiError.request(endpoint: "e", reason: .badCredential).view.kind == .bug)
+  }
+
+  @Test func theThreeReadOutcomesAreDistinct() {
+    #expect(TokenRead.none != TokenRead.unavailable)
+    #expect(TokenRead.token("") != TokenRead.none)
+    #expect(TokenWrite.done != TokenWrite.unavailable && TokenWrite.unavailable != TokenWrite.failed)
+  }
+}

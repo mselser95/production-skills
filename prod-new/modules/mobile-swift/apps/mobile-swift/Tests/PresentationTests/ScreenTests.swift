@@ -15,7 +15,6 @@ struct ScreenTests {
     #expect(view.title == "Loading the account.")
     #expect(view.refresh.isBusy && !view.refresh.isEnabled)
     #expect(view.retry == nil && view.rows.isEmpty)
-    #expect(view.titleA11y.announcesChanges)
   }
 
   @Test func successShowsTheRowsAndAnEnabledRefresh() async {
@@ -27,7 +26,7 @@ struct ScreenTests {
     #expect(view.rows.map(\.text) == ["Operating account", "€1,234,567.89"])
     #expect(view.rows[1].a11y.value == "€1,234,567.89")
     #expect(view.refresh.isEnabled && !view.refresh.isBusy)
-    #expect(view.title.isEmpty && !view.titleA11y.announcesChanges)
+    #expect(view.title.isEmpty)
   }
 
   @Test func aMalformedBalanceShowsThePlaceholderNotAGuess() async {
@@ -61,7 +60,6 @@ struct ScreenTests {
     #expect(view.title == title && view.detail == detail)
     #expect((view.retry != nil) == retry)
     #expect(view.rows.isEmpty)
-    #expect(view.titleA11y.announcesChanges)
   }
 
   @Test func everyErrorKindHasWording() {
@@ -84,7 +82,7 @@ struct ScreenTests {
   @Test func theObserverSeesLoadingThenTheAnswer() async {
     let model = AccountScreenModel(source: FakeSource([.success(account)]), accountId: 1)
     var seen: [AccountViewState.Kind] = []
-    model.observe { seen.append($0.kind) }
+    model.observe { seen.append($0.viewState.kind) }
     await model.load()
     #expect(seen == [.loading, .ready])
   }
@@ -114,7 +112,6 @@ struct CompositionTests {
       }
       #expect(startup == Composition.startupError)
     }
-    #expect(Composition.startupError.a11y.announcesChanges)
   }
 
   @Test func aGoodAddressBuildsTheModel() {

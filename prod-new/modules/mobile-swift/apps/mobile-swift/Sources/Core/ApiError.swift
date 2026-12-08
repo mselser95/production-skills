@@ -22,15 +22,15 @@ public struct SchemaIssue: Equatable, Sendable {
 }
 
 public enum NetworkReason: String, Error, Equatable, Sendable { case abort, timeout, failed }
-public enum BodyReason: String, Equatable, Sendable { case contentType, empty, invalidJson }
+public enum BodyReason: String, Equatable, Sendable { case contentType, empty, invalidJson, tooLarge }
 public enum RequestReason: String, Error, Equatable, Sendable {
-  case badBaseUrl, badPathParam, badTimeout, badCredential, urlEscaped
+  case badBaseUrl, badPathParam, badTimeout, badCredential, credentialUnavailable, urlEscaped
 }
 
 /// What a UI shows, and whether trying the same call again can help.
 public struct ErrorView: Equatable, Sendable {
   public enum Kind: String, Equatable, Sendable, CaseIterable {
-    case unexpectedData, signIn, forbidden, notFound, rejected, serverUnavailable, offline, timeout, cancelled, bug
+    case unexpectedData, signIn, forbidden, notFound, rejected, serverUnavailable, offline, timeout, cancelled, deviceLocked, bug
   }
   public let kind: Kind
   public let retryable: Bool
@@ -58,7 +58,8 @@ extension ApiError {
       case .abort: return ErrorView(kind: .cancelled, retryable: false)
       case .failed: return ErrorView(kind: .offline, retryable: true)
       }
-    case .request:
+    case .request(_, let reason):
+      if reason == .credentialUnavailable { return ErrorView(kind: .deviceLocked, retryable: true) }
       return ErrorView(kind: .bug, retryable: false)
     }
   }

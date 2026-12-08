@@ -7,8 +7,10 @@
   struct AccountScreen: View {
     let viewState: AccountViewState
     let intents: any ScreenIntents
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+      let palette = Theme.palette(colorScheme.appearance)
       VStack(alignment: .leading, spacing: Tokens.Space.stackSm) {
         Text(viewState.heading)
           .font(.system(.title2))
@@ -42,7 +44,9 @@
       }
       .padding(Tokens.Space.insetMd)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color(token: Tokens.Light.surfacePage))
+      .foregroundStyle(Color(token: palette.textPrimary))
+      .background(Color(token: palette.surfacePage))
+      .accessibilityElement(children: .contain)
       .a11y(viewState.screenA11y)
     }
   }

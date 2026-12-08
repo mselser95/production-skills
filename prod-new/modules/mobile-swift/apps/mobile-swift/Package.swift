@@ -12,7 +12,11 @@ let package = Package(
   name: "MobileSwift",
   platforms: [.iOS(.v17), .macOS(.v14)],
   products: [
-    .library(name: "App", targets: ["App"])
+    // The Xcode app target imports App, Presentation (Composition, view-states) and Core (the TokenStore port its Keychain adapter
+    // implements): each is a declared product, so Xcode's explicit modules can resolve it.
+    .library(name: "App", targets: ["App"]),
+    .library(name: "Presentation", targets: ["Presentation"]),
+    .library(name: "Core", targets: ["Core"]),
   ],
   dependencies: [],
   targets: [

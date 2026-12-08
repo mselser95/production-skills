@@ -97,7 +97,7 @@ SC=$A/Sources/App/AccountScreen.swift
 # ---- the control: the unmodified fixture is green
 if want "control: the live module is green"; then
   out="$(chk "$FIX")"; rc=$?
-  if [ "$rc" = 0 ] && grep -q '^mobile-swift-check: 23 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 0 ] && grep -q '^mobile-swift-check: 25 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
 fi
 # ---- closed-world
 redfile closed-world "a stray file" "echo x > $V/stray.txt"
@@ -200,7 +200,7 @@ red views "a comparison in a view" $SC 'switch viewState.kind {' 'let same = vie
 red views "a ternary" $SC 'Text(viewState.heading)' 'Text(viewState.heading.isEmpty ? "a" : "b")'
 red views "a filter in a view" $SC 'ForEach(viewState.rows,' 'ForEach(viewState.rows.filter { $0.text == "x" },'
 red views "a numeric literal" $SC '.padding(Tokens.Space.insetMd)' '.padding(8)'
-red views "a raw colour" $SC '.background(Color(token: Tokens.Light.surfacePage))' '.background(Color.red)'
+red views "a raw colour" $SC '.background(Color(token: palette.surfacePage))' '.background(Color.red)'
 red views "a plain if" $SC 'if let retry = viewState.retry {' 'if viewState.title.isEmpty {'
 red views "an unknown intent" $SC 'await intents.refresh() } }
             }' 'await intents.resetAll() } }
@@ -211,8 +211,43 @@ red views "the file is not wrapped" $A/Sources/App/Style.swift '#if canImport(Sw
 red views "a view reads the model beyond the protocols" $A/Sources/App/RootView.swift 'model.observe {' 'model.secret.observe {'
 green "a comment in a view that names logic" $SC 'struct AccountScreen: View {' '// no if/else/for here, only switch; a == b is not allowed either
   struct AccountScreen: View {'
+red views "a where clause on a case" $SC 'case .empty:' 'case .empty where viewState.heading:'
+red views "a nil-coalescing operator" $SC 'Text(viewState.heading)' 'Text(viewState.heading ?? viewState.title)'
+red views "a tuple switch subject" $SC 'switch viewState.kind {' 'switch (viewState.kind, viewState.heading) {'
+red views "an unspaced ternary" $SC 'Text(viewState.heading)' 'Text(viewState.heading ?viewState.title: viewState.heading)'
+red views "a prefix not" $A/Sources/App/ButtonView.swift '.disabled(state.isInert)' '.disabled(!state.isInert)'
+red views "a force unwrap" $SC 'if let retry = viewState.retry {' 'if let retry = viewState.retry! {'
+red views "a string method" $SC 'Text(viewState.heading)' 'Text(viewState.heading.uppercased())'
+red views "dropLast" $SC 'Text(viewState.heading)' 'Text(viewState.heading.dropLast())'
+red views "hasPrefix" $SC 'case .empty:' 'case .empty where viewState.heading.hasPrefix("x"):'
+red views "reversed" $SC 'ForEach(viewState.rows,' 'ForEach(viewState.rows.reversed(),'
+red views "a range" $SC 'Text(viewState.heading)' 'Text(viewState.heading...viewState.title)'
+red views "a Task closure with a second statement" $SC 'Task { await intents.refresh() } }
+        switch' 'Task { await intents.refresh(); await intents.load() } }
+        switch'
+red views "the root closure changes" $A/Sources/App/RootView.swift 'await model.load()' 'await model.refresh()'
+red theme "a view hard-codes the light theme" $SC '.background(Color(token: palette.surfacePage))' '.background(Color(token: Tokens.Light.surfacePage))'
+red theme "the screen stops reading the colour scheme" $SC '@Environment(\.colorScheme) private var colorScheme' ''
+red theme "the Button hard-codes a theme" $A/Sources/Presentation/ButtonViewState.swift 'let palette = Theme.palette(appearance)' 'let palette = Theme.palette(.light)'
+red theme "the resolver loses the dark tokens" $A/Sources/Presentation/Palette.swift 'Tokens.Dark.surfaceRaised' 'Tokens.Light.surfaceRaised'
+red a11y "a field nothing renders" $A/Sources/App/A11y.swift '.accessibilityHint(data.hint)' ''
+red a11y "the announcement is not posted" $A/Sources/App/A11y.swift 'AccessibilityNotification.Announcement(announcement.text).post()' 'announcement.text.count'
+red a11y "a view posts its own notification" $SC 'Text(viewState.heading)' 'Text(viewState.heading).accessibilityIdentifier(AccessibilityNotification.x)'
+red xcode-products "the shell imports a target that is no product" $A/Xcode/KeychainTokenStore.swift '  import Core' '  import Data'
+red xcode-products "a product is removed" $P '    .library(name: "Core", targets: ["Core"]),' ''
+red security "the device family is not iPhone only" $A/Config/Info.plist '<integer>1</integer>' '<integer>2</integer>'
+red security "CFBundleExecutable is gone" $A/Config/Info.plist '<key>CFBundleExecutable</key>' '<key>CFBundleExecutableX</key>'
+red xcode-shell "the model is built in body" $A/Xcode/MobileSwiftApp.swift '        switch built {' '        let again = Composition.makeAccountModel(baseURL: "", accountId: 1)
+        switch built {'
+red xcode-shell "the Keychain deletes before it adds" $A/Xcode/KeychainTokenStore.swift 'let updated = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)' 'SecItemDelete(base as CFDictionary)
+      let updated = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)'
+red xcode-shell "a locked device reads as no token" $A/Xcode/KeychainTokenStore.swift '      default:
+        return .unavailable' '      default:
+        return .none'
+red docs "the check-on-a-Mac list loses the products item" $V/README.md '1. **The package'"'"'s library products**' '1. **The package**'
+red docs "the check-on-a-Mac list loses the delegate item" $V/README.md 'The delegate'"'"'s Sendable near-miss' 'The delegate'
 # ---- a11y
-red a11y "a literal identifier in a view" $A/Sources/App/ButtonView.swift '.disabled(!state.isEnabled)' '.disabled(!state.isEnabled)
+red a11y "a literal identifier in a view" $A/Sources/App/ButtonView.swift '.disabled(state.isInert)' '.disabled(state.isInert)
       .accessibilityIdentifier("raw")'
 red a11y "the adapter applies something else" $A/Sources/App/A11y.swift 'accessibilityIdentifier(data.identifier)' 'accessibilityIdentifier(data.label)'
 red a11y "a constant no test names" $A/Sources/Presentation/AccessibilityID.swift 'public static let screen = "account.screen"' 'public static let screen = "account.screen"
@@ -229,7 +264,8 @@ red security "UserDefaults for a token" $A/Xcode/KeychainTokenStore.swift 'struc
     private let legacy = UserDefaults.standard'
 red security "print of a payload" $A/Sources/Data/ApiClient.swift 'let transport = self.transport' 'let transport = self.transport
     print(request)'
-red security "a force try" $A/Sources/Data/JSONValue.swift 'try? JSONDecoder().decode' 'try! JSONDecoder().decode'
+red security "a force try" $A/Sources/Data/ApiClient.swift 'let transport = self.transport' 'let transport = self.transport
+    let forced = try! Result<Int, Error>.success(1).get()'
 red security "a fatalError" $A/Sources/Data/ApiClient.swift 'let transport = self.transport' 'let transport = self.transport
     fatalError("x")'
 red security "dynamic loading" $A/Sources/Data/ApiClient.swift 'let transport = self.transport' 'let transport = self.transport
@@ -257,7 +293,7 @@ redfile privacy "no manifest" "rm $A/Config/PrivacyInfo.xcprivacy"
 red guard "a rule is dropped" $A/Tests/GuardTests/Rules.swift 'name: "no-force"' 'name: "no-force-gone"'
 redall guard "a rule loses all its fixtures" $A/Tests/GuardTests/GuardTests.swift 'rule: "ats"' 'rule: "ats-x"'
 red guard "the live-tree test is dropped" $A/Tests/GuardTests/GuardTests.swift 'func noFileRuleFindsAnything' 'func noFileRuleFindsAnythingGone'
-red guard "a tree rule is dropped" $A/Tests/GuardTests/TreeRules.swift '"view-contract", "intents"]' '"intents"]'
+redall guard "a tree rule is dropped" $A/Tests/GuardTests/TreeRules.swift '"view-contract"' '"view-contract-x"'
 redall guard "a tree rule loses its bad fixtures" $A/Tests/GuardTests/GuardTests.swift 'rule: "intents"' 'rule: "intents-x"'
 # ---- fixtures and wording (the web clients' contract)
 red fixtures "the recorded 200 drifts" $A/Tests/DataTests/Fixtures.swift '"amount": "1234567.8900"' '"amount": "1234567.8901"'

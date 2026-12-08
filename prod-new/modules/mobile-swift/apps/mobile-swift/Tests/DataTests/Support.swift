@@ -46,17 +46,25 @@ func json(
 
 func client(
   _ transport: any Transport, base: String = "https://api.example.test/v1", timeout: Duration = .seconds(5),
-  tokens: (any TokenStore)? = nil
+  tokens: (any TokenStore)? = nil, maxBody: Int = 1_048_576
 )
   -> ApiClient
 {
-  ApiClient(config: ApiClient.Config(baseURL: base, timeout: timeout), transport: transport, tokens: tokens)
+  ApiClient(
+    config: ApiClient.Config(baseURL: base, timeout: timeout, maxBodyBytes: maxBody), transport: transport, tokens: tokens)
 }
 
 actor MemoryTokens: TokenStore {
-  private var value: String?
-  init(_ value: String?) { self.value = value }
-  func token() async -> String? { value }
-  func save(_ token: String) async { value = token }
-  func clear() async { value = nil }
+  private var value: TokenRead
+  init(_ value: String?) { self.value = value.map(TokenRead.token) ?? .none }
+  init(read: TokenRead) { self.value = read }
+  func read() async -> TokenRead { value }
+  func save(_ token: String) async -> TokenWrite {
+    value = .token(token)
+    return .done
+  }
+  func clear() async -> TokenWrite {
+    value = .none
+    return .done
+  }
 }

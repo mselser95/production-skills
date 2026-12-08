@@ -109,6 +109,16 @@ struct ResponseTests {
     #expect(await run(json(500, "", requestId: nil)) == .failure(.http(endpoint: endpoint, requestId: nil, status: 500)))
   }
 
+  @Test func aBodyOverTheCapIsTypedAndNotParsed() async {
+    let small = AccountApi(client: client(ScriptedTransport([.respond(json(200, Fixtures.account200))]), maxBody: 10))
+    #expect(await small.account(id: 1) == .failure(.body(endpoint: endpoint, requestId: "req-7f3a9c2e41b8", reason: .tooLarge)))
+    let exact = Fixtures.account200.utf8.count
+    let fits = AccountApi(client: client(ScriptedTransport([.respond(json(200, Fixtures.account200))]), maxBody: exact))
+    #expect((try? await fits.account(id: 1).get()) != nil)
+    let over = AccountApi(client: client(ScriptedTransport([.respond(json(200, Fixtures.account200))]), maxBody: exact - 1))
+    #expect(await over.account(id: 1) == .failure(.body(endpoint: endpoint, requestId: "req-7f3a9c2e41b8", reason: .tooLarge)))
+  }
+
   @Test func theWrongContentTypeIsABodyError() async {
     #expect(
       await run(json(200, Fixtures.account200, type: "text/html"))
@@ -167,6 +177,42 @@ struct SchemaTests {
   ])
   func eachBadFieldIsOneIssue(from: String, to: String, path: String, code: IssueCode) {
     #expect(mutate(from, to) == .failure(SchemaIssues([SchemaIssue(path: path, code: code)])))
+  }
+
+  @Test(arguments: ["1.0", "1e0", "1E2", "4821.0", "-0", "0.0"])
+  func anIntegerFieldRefusesAnyNumberWrittenAsAFloat(number: String) {
+    let text = Fixtures.account200.replacingOccurrences(of: "4821", with: number)
+    guard case .failure(let issues) = validate(text) else { Issue.record("accepted \(number)"); return }
+    #expect(issues.list.first?.path == "$.id")
+  }
+
+  @Test func aDuplicateKeyIsRefusedAnywhere() {
+    #expect(JSONParser.parse(Array("{\"a\": 1, \"a\": 2}".utf8)) == nil)
+    let nested = Fixtures.account200.replacingOccurrences(
+      of: "\"currency\": \"EUR\"", with: "\"currency\": \"EUR\", \"currency\": \"USD\"")
+    #expect(JSONParser.parse(Array(nested.utf8)) == nil)
+  }
+
+  @Test(arguments: [
+    "{\"a\":1} x", "\u{FEFF}{}", "{\"a\":1,}", "[1,]", "{'a':1}", "{\"a\":01}", "{\"a\":.5}", "{\"a\":1.}", "{\"a\":+1}",
+    "\"\u{0001}\"", "\"\\ud800\"", "\"\\udc00\"", "nul", "", "  ", "{\"a\"}", "[1 2]", "NaN", "1e999",
+  ])
+  func theParserRefusesWhatJSONDecoderWouldFlatten(text: String) {
+    #expect(JSONParser.parse(Array(text.utf8)) == nil)
+  }
+
+  @Test func theParserReadsTheRestOfJSON() {
+    #expect(
+      JSONParser.parse(Array(" {\"a\": [1, -2, 3.5, 1e2, true, false, null, \"x\\n\\u00e9\\ud83d\\ude00\"]} ".utf8))
+        == .object([
+          "a": .array([
+            .int(1), .int(-2), .double(3.5), .double(100), .bool(true), .bool(false), .null, .string("x\n\u{e9}\u{1F600}"),
+          ])
+        ]))
+    #expect(
+      JSONParser.parse(Array(String(repeating: "[", count: 33).utf8) + Array(String(repeating: "]", count: 33).utf8)) == nil)
+    #expect(
+      JSONParser.parse(Array(String(repeating: "[", count: 32).utf8) + Array(String(repeating: "]", count: 32).utf8)) != nil)
   }
 
   @Test func unknownAndMissingKeys() {

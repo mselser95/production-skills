@@ -25,12 +25,12 @@ proven" and nowhere implied.
 
 | Target | Holds | Proven on Linux by |
 |---|---|---|
-| `Core` | the account types, the state machine (loading / empty / error / success; one action), typed `ApiError` and its `ErrorView` table, money formatting by string arithmetic, the ports `AccountSource` and `TokenStore`. Imports NOTHING | `CoreTests` (transitions incl. late answers and double taps, the HTTP status table, 15 money cases, the decimal grammar) |
-| `Data` | the `Transport` port, `ApiClient` (URL building, deadline race, cancellation, strict response reading), the strict `AccountSchema`, `URLSessionTransport` | `DataTests`: real request building and real decoding against a scripted transport, the recorded fixtures, every schema issue, timeout and cancellation, and the real `URLSession` (through `FoundationNetworking`) against a `URLProtocol` stub: headers, status, failure mapping (the redirect-refusing delegate is NOT exercised: see Not proven) |
+| `Core` | the account types, the state machine (loading / empty / error / success; one action), typed `ApiError` and its `ErrorView` table, money formatting by string arithmetic, the ports `AccountSource` and `TokenStore` (a read is `token`, `none` or `unavailable`: a locked device is not a signed-out user). Imports NOTHING | `CoreTests` (transitions incl. late answers and double taps, the HTTP status table, 15 money cases, the decimal grammar) |
+| `Data` | the `Transport` port, `ApiClient` (URL building, deadline race, cancellation, strict response reading), the strict `AccountSchema`, a strict JSON parser (duplicate keys, trailing bytes, lone surrogates, depth over 32 and a number written `1.0` or `1e0` where an integer is required are refused), a response-size cap (1 MiB, typed `tooLarge`), `URLSessionTransport` | `DataTests`: real request building and real decoding against a scripted transport, the recorded fixtures, every schema issue, timeout and cancellation, and the real `URLSession` (through `FoundationNetworking`) against a `URLProtocol` stub: headers, status, failure mapping (the redirect-refusing delegate is NOT exercised: see Not proven) |
 | `DesignTokens` | vendored values (colours as sRGB ints, lengths in points, times in seconds), `TokenColor` | `DesignTokensTests` + the module check's equality with the design system's source |
-| `Presentation` | view models (plain Swift, no `ObservableObject`), state to view-state mapping, accessibility labels / values / traits / identifiers as DATA (`A11y`), the Button contract (`ButtonViewState`), wording, the composition root | `PresentationTests` (view-state per state, the retry, a second tap while loading, every wording, every identifier, the Button contract) |
+| `Presentation` | view models (plain Swift, no `ObservableObject`), state to view-state mapping, accessibility labels / values / traits / identifiers as DATA (`A11y`), the live announcement for each state change (`AccountViewMapper.announcement`), the theme resolver (`Theme.palette(.light / .dark)`, the ONLY file that names `Tokens.Light` / `Tokens.Dark`), the Button contract (`ButtonViewState`, its look is `style(appearance)`), wording, the composition root | `PresentationTests` (view-state per state, the retry, a second tap while loading, every wording, every identifier, the Button contract, every colour role of both themes against the design system's token, the contrast of the drawn pairs in both themes, the announcements) |
 | `App` | the SwiftUI views, the ONLY code under `#if canImport(SwiftUI)` | NOT compiled on Linux (empty module there). Tied to the tested part by the thin-view and identifier rules below |
-| `Xcode/` (not a package target) | the `@main` entry and the Keychain `TokenStore` adapter | nothing on Linux; the module check reads them |
+| `Xcode/` (not a package target) | the `@main` entry (model built once, in `init`) and the Keychain `TokenStore` adapter (update-then-add; `errSecInteractionNotAllowed` is `unavailable`, never `none`) | nothing on Linux; the module check reads them |
 | `Tests/GuardTests` | the guard (rules with a bad and a good fixture each, then the live tree) | itself |
 
 ### The Button contract (the design system's, as testable logic)
@@ -52,9 +52,10 @@ enabled look, the disabled look is another. Heights, paddings, radius, border an
 | Deadline | a task-group race of the call against `Task.sleep`; the loser is cancelled | a `Transport` must honour cancellation (URLSession does): a call that ignores it holds the answer back. This is the difference from the web client, whose deadline is its own timer |
 | JSON | `JSONDecoder` into a small `JSONValue`, then a hand-written strict schema | `Codable` ignores unknown keys; the contract is strict (an unknown key, a number for a string, a bad decimal or timestamp is a typed `schema` error carrying paths and codes, never values) |
 | Money | decimal STRING end to end, formatted by digit arithmetic | no `Double`, no `Decimal`, no locale database: the same rule as the web `format` package (grammar, 128 chars) |
-| Credentials | `TokenStore` port in `Core`; the Keychain adapter lives in `Xcode/` (`ThisDeviceOnly`, after first unlock) | `UserDefaults` is refused everywhere; nothing in the package names a storage API |
+| Credentials | `TokenStore` port in `Core`; the Keychain adapter lives in `Xcode/` (`ThisDeviceOnly`, after first unlock). A Keychain item SURVIVES an uninstall of the app: a team that wants a fresh install to start signed out must keep a first-launch marker (a file in the app's container, NOT `UserDefaults`, which the module refuses) and clear the item when it is missing | `UserDefaults` is refused everywhere; nothing in the package names a storage API |
 | Views | `RootView` + `AccountScreen` + `ButtonView`, input = a view-state, output = `intents.refresh()` | the rule "views read view-state and call intents" is in the guard AND the module check |
-| App target | a library (`App` product); the `@main` is the Xcode shell's | SwiftPM cannot build an iOS app; the shell is 12 lines of wiring |
+| App target | libraries `App`, `Presentation` and `Core` are products; the `@main` is the Xcode shell's | SwiftPM cannot build an iOS app; the shell imports `App`, `Presentation` and `Core`, and an app target links products only (a rule ties every non-system import under `Xcode/` to a declared product) |
+| Device family | iPhone only (`UIDeviceFamily [1]`, portrait) | an iPad build needs its own orientation list and layouts and fails store validation with a portrait-only list; stated, not left implicit |
 | Platforms | iOS 17, macOS 14 (so `swift build` of the views is possible on a Mac) | the views use no API newer than that |
 
 ### Pins
@@ -91,14 +92,23 @@ there is no safe subset to define), `no-dynamic-code` (`dlopen`, `NSClassFromStr
 Every rule has a bad and a good fixture, and the live tree must produce no finding. Trust model: it guards against the mistakes of an ordinary
 maintainer, not a deliberate evasion.
 
-**Thin views, concretely.** In `Sources/App` a view may use `switch`, `if let` / `if case`, `ForEach`, and token and view-state members. Refused:
-`guard for while repeat defer do try throw catch else`, a plain `if`, comparison and logical operators, arithmetic, ternary, ranges, string
-interpolation, `.map .filter .sorted .contains .count .first ...`, any numeric literal, raw colours, fixed font sizes, any `#if` other than
-`#if canImport(SwiftUI)` around the whole file. The only receivers a view may call are `intents` and `model`, and only the members of the two
-protocols in `ScreenModel.swift`; the screen must draw a `case` for every `AccountViewState.Kind`.
+**Thin views, concretely.** An ALLOW list, not a ban list. In `Sources/App` a view may use `switch` over a plain path of names with `case .name:` arms,
+`if let` / `if case`, `ForEach`, and assignment. The only names it may reach through `.` or call are the ones listed in
+`Tests/GuardTests/AppAllowList.swift` (SwiftUI modifiers, Presentation view-state fields, tokens, the members of the two `ScreenModel` protocols);
+a new name is a red build until a reviewed diff adds it. Refused: `guard for while repeat defer do try throw catch else where as is`, a plain `if`,
+tuple patterns, every operator but `=`, `->` and optional chaining (so `==`, `??`, `!` in any position, a ternary `?` in any spacing), ranges, string
+interpolation, numeric literals, raw colours, fixed font sizes, a `Task` closure holding anything but one `await intents.<intent>()`, any `#if` other
+than `#if canImport(SwiftUI)` around the whole file. A view may name no theme: `Tokens.Light` / `Tokens.Dark` appear only in `Palette.swift`, and the
+view maps the system colour scheme to `Appearance` in one place (`ColorScheme.appearance`). The only receivers a view may call are `intents` and
+`model`, with members of the two protocols; the screen must draw a `case` for every `AccountViewState.Kind`. The rule is implemented TWICE, by
+different methods: the Swift guard uses the allow-list of names plus an operator-run scan; the Python module check tokenises the file and requires
+every `.name` to be declared by Presentation / DesignTokens, a local, or a short SwiftUI vocabulary. They enforce one rule in two places, so a bypass of
+one method must also pass the other; each of six known bypasses (`where`, `??`, a tuple pattern, an unspaced ternary, `!`, a method that was not on a
+ban list) is a bad fixture in both.
 
-**Identifiers.** `.accessibilityIdentifier` appears once, in `A11y.swift`, applying `data.identifier` of a view-state `A11y`; every constant of
-`AccessibilityID` must be named by a `PresentationTests` test.
+**Identifiers and rendering.** `.accessibilityIdentifier` appears once, in `A11y.swift`, applying `data.identifier` of a view-state `A11y`; every constant of
+`AccessibilityID` must be named by a `PresentationTests` test; every field of the `A11y` data must be rendered by `A11y.swift` (`data.<field>`: a field
+nothing renders is red); the live announcement is posted there and nowhere else, from `AccountViewMapper.announcement`, which Linux tests.
 
 **Tokens.** `Tokens.swift` is generated: `mobile-swift-check.sh --print-tokens` renders it from `design-system/packages/tokens/src/json`, and the
 check fails (rules `tokens` and `token-sync`) when any value or the file itself differs. 21 colours x 2 themes and 29 dimensions are vendored.
@@ -134,6 +144,8 @@ xcodebuild build -scheme MobileSwift-Package -destination 'generic/platform=iOS'
 xcodebuild test -scheme MobileSwift-Package -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
+Requirements (UNVERIFIED, not measured here): a Swift 6.2-or-newer toolchain for tools-version 6.2 (Xcode 26 ships Swift 6.2) and an iOS 17 SDK; the scheme name `MobileSwift-Package` and the simulator name `iPhone 16` are guesses to confirm with `xcodebuild -list` and `xcrun simctl list devices`.
+
 An app project in Xcode adds the package as a local dependency, the `App` product, `Xcode/MobileSwiftApp.swift`, `Xcode/KeychainTokenStore.swift`,
 `Config/Info.plist` and `Config/PrivacyInfo.xcprivacy`. A CI job for it, SKETCHED and not added to any workflow:
 
@@ -160,12 +172,27 @@ Nothing below is proven by any gate of this module, and nothing above implies it
   text only: Xcode's validation of them is not run.
 - **The Keychain adapter** (`Xcode/KeychainTokenStore.swift`): not compiled on Linux (no Security framework), not run anywhere.
 - **The Xcode shell** (`@main`, the Info.plist lookup of `ApiBaseURL`).
+- **Response size cap is applied after the body is buffered**: `URLSession.data(for:)` holds the whole answer before the client checks its length, so the cap protects the parser and the screen, not the memory of a hostile server's first megabytes; a streaming cap needs `URLSession.bytes`, which is not exercised here.
 - **Redirect refusal** (what a team must check on a device or simulator: that a 3xx from the API surfaces as an `http` error with status 3xx and is never followed, because the delegate below is the only thing guaranteeing it) (`URLSessionTransport` installs a task delegate that answers a redirect with `nil`). A redirect cannot be simulated on Linux (swift-corelibs-foundation traps on it, measured), so the delegate is not exercised on any platform here.
 - **TLS behaviour of a real server**, certificate pinning (none is configured), and the Apple platform's own ATS enforcement.
 - **That the token source equality holds in a generated repository** (it is checked in this one; see Tokens).
 - **x86_64 Linux**: the digest is a multi-architecture index and was measured on `aarch64` only; CI runs `x86_64`.
 - **Apple platform statements not read from Apple**: the privacy manifest keys and the five required-reason categories, the ATS rule (no exception keys, https only), the Keychain class `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and `ITSAppUsesNonExemptEncryption false` come from general knowledge, not from a page that could be read; verify them against Apple's current documentation before shipping.
 - Mutation testing of the Swift code (no Swift mutation tool is registered in this repository).
+
+### Check on a Mac
+
+The first person with Xcode verifies these, each of which the Linux gates could only make likely or could not see:
+
+1. **The package's library products** (`App`, `Presentation`, `Core`) are enough for the Xcode app target to import everything the shell imports, with explicit modules on.
+2. **`.accessibilityElement(children: .contain)` on the screen root** keeps the children individually focusable and does not push the screen's label or identifier down to them (VoiceOver and the accessibility inspector).
+3. **The model is built once**: the `@main` struct builds it in `init`; confirm the root keeps observing the same model across scene changes.
+4. **Info.plist**: `CFBundleExecutable`, `CFBundlePackageType`, `CFBundleName` and `UIDeviceFamily [1]` are accepted by the project (or set `GENERATE_INFOPLIST_FILE` and move the keys to build settings), and a scene manifest is not needed by the SwiftUI lifecycle.
+5. **The Button action isolation**: `ButtonView.action` is `@MainActor () -> Void` passed to `Button(action:)`; confirm it compiles without a concurrency diagnostic in Swift 6 mode.
+6. **The delegate's Sendable near-miss**: `NoRedirects` (an `NSObject` task delegate) is handed to `URLSession`; confirm Swift 6 mode accepts it without a Sendable warning on Apple's Foundation (Linux accepted it), and that a real 3xx is surfaced as an `http` error, not followed.
+7. **Dark mode**: switch the simulator appearance; text, page and button colours follow `Theme.palette(.dark)` (the values and the contrast are tested on Linux, the environment mapping is not).
+8. **The live announcement**: `AccessibilityNotification.Announcement` is spoken for loading, an error and a loaded account, once per change.
+9. **The Keychain adapter**: update-then-add, `errSecInteractionNotAllowed` before the first unlock gives the "device is locked" error and not a sign-out, and a Keychain item surviving an uninstall behaves as the first-launch note above says.
 
 ## Sources
 

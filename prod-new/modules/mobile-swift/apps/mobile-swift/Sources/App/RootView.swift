@@ -15,7 +15,10 @@
     public var body: some View {
       AccountScreen(viewState: viewState, intents: model)
         .task {
-          model.observe { viewState = $0 }
+          model.observe { update in
+            viewState = update.viewState
+            announce(update.announcement)
+          }
           await model.load()
         }
     }
