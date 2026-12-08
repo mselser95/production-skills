@@ -4,7 +4,9 @@
 # against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
 # and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
 #   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
-#   SELFTEST_ONLY=RULE       run only the cases of one rule (plus the control)
+#   SELFTEST_ONLY=REGEX      run only the cases whose call text (rule and label) matches; fails when it matches none
+#   SELFTEST_JOBS=N          pool width (default nproc, at most 4; 1 = serial)
+#   The pool's control lock is a noclobber file create, not `mkdir`: the CI image's mkdir (uutils coreutils 0.10.0) is not atomic under parallel callers.
 #   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,14 +17,115 @@ if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
 if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-kotlin-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
-W="$(mktemp -d "${TMPDIR:-/tmp}/service-kotlin-selftest.XXXXXX")"; trap 'rm -rf "$W"' EXIT
+W="$(mktemp -d "${TMPDIR:-/tmp}/service-kotlin-selftest.XXXXXX")"
+pass=0; failed=0
+cleanup() {
+  local p
+  for p in "${JP[@]:-}"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done   # a run cut short leaves no job behind
+  case $W in */service-kotlin-selftest.*) rm -rf -- "$W" ;; esac
+}
+trap cleanup EXIT
 # ONE pristine fixture, without any cache or build output; every case copies this, never the live template.
 FIX="$W/fixture"; mkdir "$FIX"; ( cd "$TPL" && tar -c --exclude=.gradle-home --exclude=.gradle --exclude=build --exclude=.git --exclude=.jqwik-database . ) | ( cd "$FIX" && tar -x )
-pass=0; failed=0
 ok() { pass=$((pass + 1)); }
 bad() { failed=$((failed + 1)); echo "FAIL $1"; }
 
-U="$W/u0"
+# ---- the job pool. Every case (a mutation, the control, an inline check) is a JOB: a background subshell with its OWN scratch directory ($JD/j<n>, removed when it ends) and
+# its own copy of the module, so no two jobs write the same path. A job prints to <n>.out and writes its tally (`pass failed`) to <n>.tmp, renamed to <n>.res as its LAST act; the parent replays
+# the outputs IN CALL ORDER (identical to the serial run) and adds the tallies to its own. A job that ends without a .res (crash, `exit`, SIGKILL) is a FAIL, and so is a .res that does not parse.
+# SELFTEST_JOBS=<n> is the width (default nproc, at most 4; 1 = serial). SELFTEST_ONLY=<regex> runs only the cases whose call text (rule and label) matches, and fails when it matches none.
+# The pool is a FIFO of tokens (no `wait -n`); a job's EXIT trap returns its token.
+# On a bash without BASHPID (3.2) the control takeover does not fire: a dead control owner ends in the 300 s "did not finish" message, loud and not silent.
+JD=$W/jobs; CTL_D=; JN=0; JP=(); JDESC=(); QK=(); QV=(); QP=0; CTLD=$JD/ctl; MAXKB=0
+mkdir -p "$CTLD"
+width=${SELFTEST_JOBS:-}
+if [[ ! $width =~ ^[1-9][0-9]*$ ]]; then
+  width=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+  [[ $width =~ ^[1-9][0-9]*$ ]] || width=2
+  [ "$width" -le 4 ] || width=4
+fi
+mkfifo "$JD/tok" && exec 3<>"$JD/tok" || { echo "FAIL harness: the job-pool fifo could not be made" >&2; exit 2; }
+rm -f "$JD/tok"
+for ((tokn = 0; tokn < width; tokn++)); do printf x >&3; done
+# emit TEXT: a line of the PARENT (a harness failure), queued so it prints in call order with the jobs' output
+emit() { QK+=(T); QV+=("$1"); drain 0; }
+# drain BLOCK: print the finished prefix of the queue; BLOCK=1 waits for every job
+drain() {
+  local block=$1 k v a b kb
+  while [ "$QP" -lt "${#QK[@]}" ]; do
+    k=${QK[QP]}; v=${QV[QP]}
+    if [ "$k" = T ]; then printf '%s\n' "$v"
+    else
+      if [ ! -e "$JD/$v.res" ]; then
+        [ "$block" = 1 ] || return 0
+        [ -z "${JP[v]:-}" ] || wait "${JP[v]}" 2>/dev/null
+      fi
+      if [ -e "$JD/$v.res" ] && read -r a b <"$JD/$v.res" && [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]]; then
+        cat "$JD/$v.out"; pass=$((pass + a)); failed=$((failed + b))
+        if read -r kb _ <"$JD/$v.sz" 2>/dev/null && [[ $kb =~ ^[0-9]+$ ]] && [ "$kb" -gt "$MAXKB" ]; then MAXKB=$kb; fi
+      else
+        cat "$JD/$v.out" 2>/dev/null
+        failed=$((failed + 1)); echo "FAIL harness: the job for '${JDESC[v]}' ended without a result (crashed, exited, or its result did not parse)"
+      fi
+      unset "JP[$v]"
+    fi
+    QP=$((QP + 1))
+  done
+}
+# take_token: one pool token. A job killed with SIGKILL cannot return its token: when the read times out and no job is alive any more the token is lost for good; say so and put a new one in
+take_token() {
+  local v
+  until read -r -n 1 -t 5 -u 3 _; do
+    for v in "${!JP[@]}"; do kill -0 "${JP[v]}" 2>/dev/null && continue 2; unset "JP[$v]"; done
+    failed=$((failed + 1)); emit "FAIL harness: the pool lost a token (a job was killed without returning it)"; printf x >&3
+  done
+}
+# job_body N FN ARGS: runs in the job, with its own scratch directory ($W is re-pointed at it), its own $U and its own tally; its size is recorded before it is removed
+job_body() {
+  local n=$1 jt=$JD/j$1; shift
+  pass=0; failed=0; W=$jt; U=$jt/u0; id=$n; export TMPDIR=$jt/tmp; mkdir -p "$TMPDIR"
+  "$@"
+  du -sk "$jt" >"$JD/$n.sz"
+  rm -rf -- "$jt"
+  printf '%s %s\n' "$pass" "$failed" >"$JD/$n.tmp" && mv "$JD/$n.tmp" "$JD/$n.res"
+}
+# dispatch DESC FN ARGS: start FN as a pooled job (blocks while the pool is full)
+dispatch() {
+  local desc=$1 n=$JN; shift
+  [ -z "${SELFTEST_ONLY:-}" ] || [[ $desc =~ $SELFTEST_ONLY ]] || return 0
+  JN=$((n + 1)); QK+=(J); QV+=("$n"); JDESC[n]=$desc
+  drain 0
+  take_token
+  mkdir -p "$JD/j$n"
+  ( trap 'printf x >&3' EXIT; job_body "$n" "$@" >"$JD/$n.out" 2>&1 ) &   # the EXIT trap returns the token on exit, failure and SIGTERM
+  JP[n]=$!
+}
+# flush_jobs: wait for every job, print what is left, and fail a SELFTEST_ONLY that matched nothing
+flush_jobs() {
+  drain 1
+  if [ -n "${SELFTEST_ONLY:-}" ] && [ "$JN" = 0 ]; then failed=$((failed + 1)); echo "FAIL harness: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; fi
+}
+# lock_take FILE: the mutex. A noclobber redirect creates the file with O_EXCL, so exactly one caller wins; it is NOT `mkdir`, because the CI image's mkdir (uutils coreutils 0.10.0) let several parallel callers "win" one path in 46 of 100 trials.
+lock_take() { ( set -C; : >"$1" ) 2>/dev/null; }
+# ctl KEY RUNFN ARGS: the control, asked ONCE per KEY across all jobs. The first job to ask runs RUNFN (and records its pid); the others wait for the verdict in $CTLD ($d/why holds the reason).
+# A job that owns the control and dies without a verdict is replaced: one waiter takes it over.
+ctl() {
+  local k=$1 h d i me=${BASHPID:-$$} op; shift
+  h=$(printf '%s' "$k" | cksum); h=${h// /-}; d=$CTLD/$h; CTL_D=$d; mkdir -p "$d"
+  if lock_take "$d/lock"; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+  for ((i = 0; i < 3000; i++)); do
+    [ -e "$d/ok" ] && return 0
+    [ -e "$d/bad" ] && return 1
+    op=$(cat "$d/pid" 2>/dev/null)
+    if [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null && lock_take "$d/claim-$op"; then [ -e "$d/ok" ] && return 0; [ -e "$d/bad" ] && return 1   # the owner may have finished and exited between the checks above
+      echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+    /bin/sleep 0.1
+  done
+  echo "control $k did not finish within 300 s (its job is slow or hung)" >"$d/why.late"; return 1
+}
+ctl_run() { local d=$1; shift; if "$@" >"$d/why.tmp" 2>&1; then : >"$d/ok"; return 0; fi; mv "$d/why.tmp" "$d/why"; : >"$d/bad"; return 1; }
+# ---- end of the job pool
+
 fresh() { rm -rf "$U"; cp -R "$FIX" "$U"; }
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation)
 sub() { local f="$U/$1" old="$2" new="$3" s; s=$(<"$f")
@@ -31,28 +134,27 @@ sub() { local f="$U/$1" old="$2" new="$3" s; s=$(<"$f")
   printf '%s\n' "$s" >"$f"; }
 runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
 
-fresh; out="$(runcheck)"
-if [ "$out" = "service-kotlin-check: ok" ]; then ok; else bad "control: the template is not green: $out"; fi
+# the control: the real template is green. It runs ONCE (ctl) however many jobs ask, and every mutation job asks first: a RED verdict on a mutation means nothing when the template is red too.
+_runctl() { fresh; local out; out="$(runcheck)"; [ "$out" = "service-kotlin-check: ok" ] || { printf '%s\n' "$out"; return 1; }; }
+_control() { if ctl control _runctl; then ok; else bad "control: the template is not green: $(cat "$CTL_D/why" "$CTL_D/why.late" 2>/dev/null | head -c 300)"; fi; }
+dispatch "control" _control
 
-# Cases run in parallel batches of SELFTEST_JOBS (16), each in its own copy ($W/cN) with its verdict in $W/rN.
-n=0
-batch() { n=$((n + 1)); if [ $((n % ${SELFTEST_JOBS:-16})) -eq 0 ]; then wait; rm -rf "$W"/c[0-9]* "$W"/guh*; fi; }
 # mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]
-mut() { local rule="$1" name="$2" msg="$3"; shift 3
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
-  batch; local id=$n
-  ( U="$W/c$id"; fresh
-    if ! sub "$@"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
-    out="$(runcheck)"
-    if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+_mut() { local rule="$1" name="$2" msg="$3" out; shift 3
+  ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
+  fresh
+  if ! sub "$@"; then bad "$name: mutation did not apply"; return; fi
+  out="$(runcheck)"
+  if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then ok; else bad "$name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")"; fi; }
+mut() { dispatch "$1 $2" _mut "$@"; }
 # mutfn RULE NAME MESSAGE-REGEX SHELL-FUNCTION: the function edits $U and must return 0 when it applied
-mutfn() { local rule="$1" name="$2" msg="$3" fn="$4"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
-  batch; local id=$n
-  ( U="$W/c$id"; fresh
-    if ! "$fn"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
-    out="$(runcheck)"
-    if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+_mutfn() { local rule="$1" name="$2" msg="$3" fn="$4" out
+  ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
+  fresh
+  if ! "$fn"; then bad "$name: mutation did not apply"; return; fi
+  out="$(runcheck)"
+  if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then ok; else bad "$name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")"; fi; }
+mutfn() { dispatch "$1 $2" _mutfn "$@"; }
 
 m_rm_dockerignore() { [ -f "$U/.dockerignore" ] && rm "$U/.dockerignore"; }
 m_jar_tamper() { [ -f "$U/gradle/wrapper/gradle-wrapper.jar" ] && printf 'x' >>"$U/gradle/wrapper/gradle-wrapper.jar"; }
@@ -405,7 +507,7 @@ m_anc_build() { local p="$U"; anc; printf 'plugins {}\n' >"$p/build.gradle.kts";
 m_anc_dotgradle() { local p="$U"; anc; mkdir "$p/.gradle"; }
 m_anc_initd() { local p="$U"; anc; mkdir "$p/init.d"; }
 m_anc_past_gitfile() { local p="$U"; anc; mkdir -p "$p/mid" && mv "$p/unit" "$p/mid/unit" && U="$p/mid/unit" && printf 'gitdir: /nowhere\n' >"$p/mid/.git" && printf 'org.gradle.caching=true\n' >"$p/gradle.properties"; }
-m_guh() { mkdir -p "$W/guh$n" && printf 'org.gradle.jvmargs=-Xmx1\n' >"$W/guh$n/gradle.properties"; export GRADLE_USER_HOME="$W/guh$n"; }
+m_guh() { mkdir -p "$W/guh" && printf 'org.gradle.jvmargs=-Xmx1\n' >"$W/guh/gradle.properties"; export GRADLE_USER_HOME="$W/guh"; }
 mutfn ancestors "settings.gradle.kts above" "settings.gradle.kts sits above the unit" m_anc_settings
 mutfn ancestors "gradle.properties above" "gradle.properties sits above the unit" m_anc_props
 mutfn ancestors "build.gradle.kts above" "build.gradle.kts sits above the unit" m_anc_build
@@ -584,16 +686,17 @@ mut main-purity "main code registers a shutdown hook outside Main" "registers a 
 
 class Evil { fun w() = Runtime.getRuntime().addShutdownHook(Thread()) }'
 # clean row: a string literal that only NAMES a class is not code (the allowlist reads stripped sources)
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = main-purity ]; then
+_mainpurity() {
   fresh
   if sub src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
 
 class Named { val n = "jdk.jshell.JShell and com.sun.tools.attach.VirtualMachine" }'; then
     out="$(runcheck)"; if grep -q '^FAIL main-purity' <<<"$out"; then bad "main-purity flagged a class name inside a string literal: $(head -c 200 <<<"$out")"; else ok; fi
   else bad "main-purity: the string-literal clean row did not apply"; fi
-fi
+}
+dispatch "main-purity a class name inside a string literal" _mainpurity
 # self-count: a rule section that reassigns the --only filter silently skips every later rule (the check must say so)
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = self-count ]; then
+_selfcount() {
   fresh; stray="$W/stray-check.sh"
   if python3 -I -B - "$CHECK" "$stray" <<'PY'
 import sys
@@ -629,7 +732,8 @@ PY
   then chmod +x "$early"; out="$(timeout 60 "$early" "$U" 2>&1 || true)"
     if grep -Eq '^FAIL self-count: .*never reached the end of their section \(.*\): .*zones' <<<"$out"; then ok; else bad "self-count early-exit rule stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
   else bad "self-count: the early-exit mutation did not apply"; fi
-fi
+}
+dispatch "self-count a rule that skips, reassigns the filter or exits early" _selfcount
 mut test-sources "wildcard import of java.nio.file" "wildcard import of java.nio.file" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
 import java.nio.file.*'
 mut test-sources "aliased import of Files" "aliased import" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
@@ -644,14 +748,13 @@ mkrep() { local tests="$2" fl="$3" er="$4" sk="$5" names="${6:-all}" dir="$U/bui
         case "$cls" in service.architecture.*) [ "$1" = architectureTest ] || continue ;; *) [ "$1" = test ] || continue ;; esac
         printf '<testcase classname="%s" name="%s()"/>\n' "$cls" "$m"; done <"$EXP"; fi
     printf '</testsuite>\n'; } >"$dir/TEST-s.xml"; }
-mutrep() { local name="$1" msg="$2" fn="$3" good="${4:-}"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = test-reports ] || return 0
-  batch; local id=$n
-  ( U="$W/c$id"; fresh; mkdir -p "$W/sn$id"; "$CHECK" --snapshot "$W/sn$id" "$U" >/dev/null 2>&1; EXP="$W/sn$id/expected.txt"; "$fn"
-    if [ -f "$W/sn$id/unit-check.sh" ]; then out="$("$W/sn$id/unit-check.sh" --test-reports --expected "${EXPOVERRIDE:-$EXP}" ${RESULTSDIR:+--results "$RESULTSDIR"} "$U" 2>&1 || true)"; else out="no snapshot copy"; fi
-    if [ -n "$good" ]; then
-      if [ "$out" = "service-kotlin-check: test-reports ok" ]; then echo ok >"$W/r$id"; else echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"; fi
-    elif grep -Eq "^FAIL test-reports: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (test-reports / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+_mutrep() { local name="$1" msg="$2" fn="$3" good="${4:-}" out
+  fresh; mkdir -p "$W/sn$id"; "$CHECK" --snapshot "$W/sn$id" "$U" >/dev/null 2>&1; EXP="$W/sn$id/expected.txt"; "$fn"
+  if [ -f "$W/sn$id/unit-check.sh" ]; then out="$("$W/sn$id/unit-check.sh" --test-reports --expected "${EXPOVERRIDE:-$EXP}" ${RESULTSDIR:+--results "$RESULTSDIR"} "$U" 2>&1 || true)"; else out="no snapshot copy"; fi
+  if [ -n "$good" ]; then
+    if [ "$out" = "service-kotlin-check: test-reports ok" ]; then ok; else bad "$name should be green: $(head -c 300 <<<"$out")"; fi
+  elif grep -Eq "^FAIL test-reports: .*$msg" <<<"$out"; then ok; else bad "$name stayed green or lost its message (test-reports / $msg): $(head -c 300 <<<"$out")"; fi; }
+mutrep() { dispatch "test-reports $1" _mutrep "$@"; }
 r_good() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; }
 r_zero() { mkrep test 0 0 0 0; mkrep architectureTest 3 0 0 0; }
 r_skip() { mkrep test 10 0 0 1; mkrep architectureTest 3 0 0 0; }
@@ -754,6 +857,19 @@ io.opentelemetry:opentelemetry-api:'
 mut lock-reach "locked version without a checksum" "has no sha256 in verification-metadata.xml" gradle.lockfile 'empty=' 'io.opentelemetry:ghost:1.0.0=compileClasspath
 empty='
 
+# known-bad versions: a dated in-repo floor, no network. The control (guava 33.7.2-jre locked, 33.7.1 listed) is the GREEN case.
+mut lock-reach "known-bad: the build-script lock pins a listed version" "known-bad: buildscript-gradle.lockfile: com.google.guava:guava:33.7.1-jre is on" buildscript-gradle.lockfile 'com.google.guava:guava:33.7.2-jre' 'com.google.guava:guava:33.7.1-jre'
+mut lock-reach "known-bad: the runtime lock pins a listed version" "known-bad: gradle.lockfile: com.google.guava:guava:33.7.1-android is on" gradle.lockfile 'empty=' 'com.google.guava:guava:33.7.1-android=compileClasspath
+empty='
+mut lock-reach "known-bad: a malformed row" "known-bad-versions.tsv:5 is not" security/known-bad-versions.tsv 'GHSA-xxph-c9ww-hj94' 'not-an-advisory'
+mut lock-reach "known-bad: a list without a version" "lists no version" security/known-bad-versions.tsv 'com.google.guava:guava' '# com.google.guava:guava'
+m_kb_missing() { [ -f "$U/security/known-bad-versions.tsv" ] && rm "$U/security/known-bad-versions.tsv"; }
+mutfn lock-reach "known-bad: the list is missing" "known-bad-versions.tsv is missing" m_kb_missing
+_kb_green() { ctl control _runctl || { bad "known-bad green: the unmutated control is not green"; return; }
+  fresh; sub security/known-bad-versions.tsv '33.7.1-jre,33.7.1-android' '9.9.9' || { bad "known-bad green: mutation did not apply"; return; }
+  local out; out="$(runcheck)"; [ "$out" = "service-kotlin-check: ok" ] && ok || bad "known-bad: a listed version that no lock pins must stay green: $(head -c 300 <<<"$out")"; }
+dispatch "lock-reach known-bad: a listed version that is not locked stays green" _kb_green
+
 # base ref and README
 mut base-ref "workflow without the base check" "does not run the base ref" .github/workflows/kotlin-unit.yml 'base-check.sh' 'base-check-x.sh' all
 mut base-ref "base-check without git show" "must take the check from the base ref" gates/base-check.sh 'git show "$ref:' 'git cat-file "$ref:'
@@ -763,16 +879,15 @@ mutfn service-name "illegal service name" "not lowercase kebab-case" m_name_bad
 
 # ---- fourth pass: one parser for the pin table, tests that cannot forge, packages, origins, the canary
 # base-ref comparison on REAL two-commit repositories: base = the template's check (the copy under test), PR = the mutation
-bcase() { local name="$1" want="$2" rx="$3" fn="$4" pre="${5:-}"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = base-split ] || return 0
-  batch; local id=$n
-  ( U="$W/c$id"; fresh; cp "$CHECK" "$U/gates/unit-check.sh"; chmod +x "$U"/gates/*.sh
-    g() { git -C "$U" -c user.name=t -c user.email=t@t "$@"; }
-    g init -q . >/dev/null 2>&1; g add -A >/dev/null 2>&1; g commit -qm base >/dev/null 2>&1
-    if [ -n "$pre" ]; then "$pre"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m repin >/dev/null 2>&1; fi
-    "$fn"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m pr >/dev/null 2>&1
-    out="$(cd "$U" && timeout 120 gates/base-check.sh HEAD~1 2>&1)"; rc=$?
-    if [ "$rc" = "$want" ] && grep -Eq "$rx" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL base-split: $name stayed green or lost its message (rc=$rc want $want / $rx): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+_bcase() { local name="$1" want="$2" rx="$3" fn="$4" pre="${5:-}" out rc
+  fresh; cp "$CHECK" "$U/gates/unit-check.sh"; chmod +x "$U"/gates/*.sh
+  g() { git -C "$U" -c user.name=t -c user.email=t@t "$@"; }
+  g init -q . >/dev/null 2>&1; g add -A >/dev/null 2>&1; g commit -qm base >/dev/null 2>&1
+  if [ -n "$pre" ]; then "$pre"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m repin >/dev/null 2>&1; fi
+  "$fn"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m pr >/dev/null 2>&1
+  out="$(cd "$U" && timeout 120 gates/base-check.sh HEAD~1 2>&1)"; rc=$?
+  if [ "$rc" = "$want" ] && grep -Eq "$rx" <<<"$out"; then ok; else bad "base-split: $name stayed green or lost its message (rc=$rc want $want / $rx): $(head -c 300 <<<"$out")"; fi; }
+bcase() { dispatch "base-split $1" _bcase "$@"; }
 uc() { python3 -I -B - "$U/gates/unit-check.sh" "$1" <<'PY'
 import re, sys
 p, mode = sys.argv[1:3]
@@ -847,12 +962,12 @@ mut verification "trusted-keys" "trusted-keys" gradle/verification-metadata.xml 
       <trusted-keys><trusted-key id="AAAA" group="x"/></trusted-keys>'
 
 # canary: the fixed edit must apply, and a run that never fails is red
-mutcan() { local name="$1" mode="$2" want="$3" fn="$4" good="${5:-}"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = canary ] || return 0
-  batch; local id=$n
-  ( U="$W/c$id"; fresh; "$fn"; out="$("$CHECK" "$mode" "$U" 2>&1 || true)"
-    if [ -n "$good" ]; then [ "$out" = "service-kotlin-check: canary ok" ] && echo ok >"$W/r$id" || echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"
-    elif grep -Eq "^FAIL canary: .*$want" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (canary / $want): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+_mutcan() { local name="$1" mode="$2" want="$3" fn="$4" good="${5:-}" out
+  fresh; "$fn"; out="$("$CHECK" "$mode" "$U" 2>&1 || true)"
+  if [ -n "$good" ]; then
+    if [ "$out" = "service-kotlin-check: canary ok" ]; then ok; else bad "$name should be green: $(head -c 300 <<<"$out")"; fi
+  elif grep -Eq "^FAIL canary: .*$want" <<<"$out"; then ok; else bad "$name stayed green or lost its message (canary / $want): $(head -c 300 <<<"$out")"; fi; }
+mutcan() { dispatch "canary $1" _mutcan "$@"; }
 c_nop() { :; }
 c_anchor() { sub src/main/kotlin/service/core/Ledger.kt 'next = balance + event.amount' 'next = event.amount + balance'; }
 c_green() { mkdir -p "$U/build/test-results/test"; printf '<testsuite name="s" tests="5" failures="0" errors="0"/>\n' >"$U/build/test-results/test/TEST-s.xml"; }
@@ -868,12 +983,10 @@ mutcan "canary: no report at all" --canary-verdict "the test run cannot fail" c_
 m_rm_entropy() { rm -rf "$U/src/test/kotlin/service/archfixtures/entropy"; }
 mutfn core-purity "an entropy fixture removed" "no planted violation fixture for the entropy family" m_rm_entropy
 mut core-purity "a test-code family not asserted" "does not assert the test-code family forname" src/test/kotlin/service/architecture/TestPurityTest.kt '"forname"' '"zz"'
-wait
-for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
 
 # the SHIPPED check (gates/unit-check.sh) end to end, and the shipped gate runner's environment hygiene
 SHIPPED="${SELFTEST_SHIPPED:-$TPL/gates/unit-check.sh}"
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = shipped ]; then
+_shipped() {
   sfresh() { rm -rf "${W:?}/$1"; cp -R "$FIX" "$W/$1"; cp "$SHIPPED" "$W/$1/gates/unit-check.sh"; chmod +x "$W/$1/gates/unit-check.sh"; }
   expect() { # NAME WANT-RC WANT-REGEX-OR-EMPTY CMD...
     local name="$1" want="$2" rx="$3"; shift 3; local o rc; o="$("$@" 2>&1)"; rc=$?
@@ -892,10 +1005,11 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = shipped ]; then
   if grep -Eq 'GRADLE_OPTS|ORG_GRADLE|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS' <<<"$hostile"; then bad "shipped: in-jdk.sh leaks a hostile variable: $(head -c 120 <<<"$hostile")"; elif grep -q '^GRADLE_USER_HOME=' <<<"$hostile"; then ok; else bad "shipped: in-jdk.sh native env lost GRADLE_USER_HOME"; fi
   mkdir -p "$W/s1/.gradle-home"; printf 'org.gradle.dependency.verification=off\n' >"$W/s1/.gradle-home/gradle.properties"
   expect "poisoned Gradle home is refused" 2 'refusing' bash -c "cd '$W/s1' && JAVA_NATIVE=1 gates/in-jdk.sh true"
-fi
+}
+dispatch "shipped unit-check end to end and gate runner hygiene" _shipped
 
 # manifest cases: the module tree only (module.json is never placed into an assembled repository)
-if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = manifest ]; }; then
+_manifest() {
   mfresh() { rm -rf "$W/m"; mkdir "$W/m"; cp -R "$FIX" "$W/m/template"; cp -R "$MOD/scripts" "$W/m/scripts"; cp "$MOD/module.json" "$W/m/module.json"; cp "$CHECK" "$W/m/scripts/service-kotlin-check.sh"; }
   mout() { "$W/m/scripts/service-kotlin-check.sh" --manifest 2>&1 || true; }
   mfresh
@@ -914,42 +1028,45 @@ if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = mani
   rm -rf "$W/service-kotlin"; cp -R "$W/m" "$W/service-kotlin"; printf 'x\n' >"$W/service-kotlin/template/stray.xyz"
   out="$("$W/service-kotlin/scripts/service-kotlin-check.sh" --manifest 2>&1 || true)"
   if grep -Eq "^FAIL manifest: stray.xyz matches no placement glob" <<<"$out"; then ok; else bad "stray template file stayed green: $out"; fi
-fi
+}
+if [ "$MANI" = 1 ]; then dispatch "manifest module.json cases" _manifest; fi
 
 # the shipped preflight is a byte copy of the module check
-if [ -z "${SELFTEST_ONLY:-}" ]; then
-  cmp -s "$MOD/scripts/service-kotlin-check.sh" "$TPL/gates/unit-check.sh" && ok || bad "gates/unit-check.sh drifted from scripts/service-kotlin-check.sh"
-fi
+_preflight() { cmp -s "$MOD/scripts/service-kotlin-check.sh" "$TPL/gates/unit-check.sh" && ok || bad "gates/unit-check.sh drifted from scripts/service-kotlin-check.sh"; }
+dispatch "shipped preflight is a byte copy of the module check" _preflight
 
 # a LEGAL service name must produce a green unit, including names that collide with pinned text
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = service-name ]; then
-  for nm in app gradle build lib install x1 a-b; do
+_svcname() {
+  local nm=$1 o
     fresh; (cd "$U" && grep -rlF "<SERVICE>" . 2>/dev/null | while read -r f; do sed "s/<SERVICE>/$nm/g" "$f" >"$f.n" && mv "$f.n" "$f"; done)
     chmod +x "$U/gradlew" "$U/gates/"*.sh
     o="$(runcheck)"; if [ "$o" = "service-kotlin-check: ok" ]; then ok; else bad "service name $nm gives a red unit: $(head -c 300 <<<"$o")"; fi
-  done
-fi
+}
+for nm in app gradle build lib install x1 a-b; do dispatch "service-name legal name $nm" _svcname "$nm"; done
 
 # a freshly assembled repository, in both layouts and with a sibling Go service in the monorepo, passes the unit's own gate
 ASM="$MOD/../../../scripts/assemble.py"
-if [ -f "$ASM" ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = ancestors ]; }; then
-  for lay in single monorepo; do
+_assembled() {
+  local lay=$1 ud o
     rm -rf "${W:?}/asm-$lay"
     if [ "$lay" = monorepo ]; then
-      if [ ! -d "$MOD/../service-go" ] || [ ! -d "$MOD/../monorepo-root" ]; then bad "assembled monorepo precondition: the sibling modules service-go and monorepo-root must be present beside service-kotlin in the tree (partial archive?)"; continue; fi
+      if [ ! -d "$MOD/../service-go" ] || [ ! -d "$MOD/../monorepo-root" ]; then bad "assembled monorepo precondition: the sibling modules service-go and monorepo-root must be present beside service-kotlin in the tree (partial archive?)"; return; fi
       python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout monorepo --module monorepo-root --unit service-go:catalog --unit service-kotlin:app --slot OWNER=acme --slot REPO=acme-repo --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay/services/app"
     else
       python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout single --module service-kotlin --slot SERVICE=app --slot OWNER=acme --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay"
     fi
     o="$("$ud/gates/unit-check.sh" 2>&1 || true)"
     if [ "$o" = "service-kotlin-check: ok" ]; then ok; else bad "assembled $lay (sibling service present for monorepo) fails its own gate: $(head -c 300 <<<"$o")"; fi
-  done
+}
+if [ -f "$ASM" ]; then
+  dispatch "ancestors assembled single" _assembled single
+  dispatch "ancestors assembled monorepo" _assembled monorepo
 else
   echo "assembled-repository cases: skipped (no scripts/assemble.py beside the module)"
 fi
 
 # the declared-set parser ignores a @Test in a comment and counts a real one after a block comment
-if [ -z "${SELFTEST_ONLY:-}" ]; then
+_declared() {
   fresh; f="$U/src/test/kotlin/service/core/LedgerTest.kt"
   python3 -I - "$f" <<'PY'
 import sys
@@ -977,18 +1094,20 @@ open(p, "w").write(s)
 PY
   mkdir -p "$W/snd"; "$CHECK" --snapshot "$W/snd" "$U" >/dev/null 2>&1
   if grep -q ' realAfterComment$' "$W/snd/expected.txt" && ! grep -Eq ' (lineDecoy|blockDecoy|docDecoy|nestedDecoy)$' "$W/snd/expected.txt"; then ok; else bad "declared-set parser: a commented @Test entered the set, or a real one after a comment did not: $(grep -E 'Decoy|realAfter' "$W/snd/expected.txt" | tr '\n' ' ')"; fi
-fi
+}
+dispatch "test-reports declared-set parser" _declared
 
 # the read-only mode of gates/in-jdk.sh: unit read-only, build/ and .gradle/ writable, throwaway Gradle home; absent without IN_JDK_RO
-if [ -z "${SELFTEST_ONLY:-}" ]; then
+_injdkro() {
   fresh; mkdir -p "$U/gh"
   ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
   rw="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 ./gates/in-jdk.sh true 2>&1)"
   if grep -q -- '--tmpfs /work' <<<"$ro" && grep -q '/work/src:ro' <<<"$ro" && grep -q '/work/gates:ro' <<<"$ro" && ! grep -q '/work/build:ro' <<<"$ro" && grep -q '/work/build' <<<"$ro" && grep -q '/work/.gradle' <<<"$ro" && ! grep -q "$U/gh:/gradle-home" <<<"$ro" && ! grep -q ':ro' <<<"$rw" && ! grep -q -- '--tmpfs /work' <<<"$rw"; then ok; else bad "in-jdk.sh read-only mode: $(head -c 400 <<<"$ro")"; fi
-fi
+}
+dispatch "gradle-shape in-jdk read-only mode" _injdkro
 
 # the container, not a Gradle flag, cuts the network and the throwaway Gradle home never outlives the call
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
+_gradleshape() {
   fresh; mkdir -p "$U/gh"
   d_ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
   d_off="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 GRADLE_OFFLINE=1 ./gates/in-jdk.sh true 2>&1)"
@@ -1025,31 +1144,41 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
     m_a="$(tstub "$U/gates/in-jdk-m1.sh" ma 0 chmod)"; if [ "$m_a" != "0|" ]; then ok; else bad "in-jdk.sh: without '|| true' after chmod the failing-chmod case must go RED (got $m_a)"; fi
     m_b="$(tstub "$U/gates/in-jdk-m2.sh" mb 0 rm)"; if [ "${m_b%%|*}" != 0 ]; then ok; else bad "in-jdk.sh: without the retry guard the failing-rm case must go RED (got $m_b)"; fi
   fi
-fi
+}
+dispatch "gradle-shape in-jdk network, mounts, cleanup" _gradleshape
 
 # native mode never produces a verdict that counts: advisory, and refused under CI=true
-if [ -z "${SELFTEST_ONLY:-}" ] && command -v make >/dev/null 2>&1; then
+_native() {
+  command -v make >/dev/null 2>&1 || return 0
   fresh; o="$(cd "$U" && JAVA_NATIVE=1 CI=true make check-fast 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q "ADVISORY" <<<"$o" && grep -q "refused under CI=true" <<<"$o"; then ok; else bad "native mode under CI=true is not refused (rc=$rc): $(head -c 300 <<<"$o")"; fi
-fi
+}
+dispatch "native-mode CI=true is refused" _native
 
 # the host guard: with no /.dockerenv (simulated by pointing the test at a path that does not exist) and no override it refuses
 # (exit 2); GITHUB_ACTIONS=true (a throwaway hosted runner) and SELFTEST_ALLOW_HOST=1 let it through
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = host-guard ]; then
+_hostguard() {
   gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-kotlin-selftest.sh")"
   if grep -q 'no-such-dockerenv' <<<"$gsrc"; then
-    env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
-    # "let through" = the guard does not fire AND the suite runs its control case and prints its own summary (SELFTEST_ONLY=zzz keeps the nested run to that one case)
-    gout="$(env GITHUB_ACTIONS=true SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") 2>&1)"; grc=$?
+    env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST SELFTEST_ONLY='^control$' SELFTEST_JOBS=1 bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
+    # "let through" = the guard does not fire AND the suite runs its control case and prints its own summary (SELFTEST_ONLY='^control$' keeps the nested run to that one case)
+    gout="$(env GITHUB_ACTIONS=true SELFTEST_ONLY='^control$' SELFTEST_JOBS=1 bash <(printf '%s\n' "$gsrc") 2>&1)"; grc=$?
     if [ "$grc" -eq 0 ] && grep -Eq '^service-kotlin-selftest: [1-9][0-9]* ok, 0 failed$' <<<"$gout" && ! grep -q 'run it inside' <<<"$gout"; then ok; else bad "host guard: a GitHub-hosted runner must be let through and run the control case (rc=$grc): $(head -c 200 <<<"$gout")"; fi
   else bad "host guard: the guard mutation did not apply"; fi
-fi
+}
+dispatch "host-guard the guard refuses, a hosted runner and the override pass" _hostguard
 
 # usage errors are exit 2, not a silent green
-"$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"
-"$CHECK" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown flag is not exit 2"
+_usage() {
+  fresh
+  "$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"
+  "$CHECK" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown flag is not exit 2"
+}
+dispatch "usage errors" _usage
+flush_jobs
 
-# the whole temp root stays small: no case may copy a cache or a build output
-sz=$(du -sk "$W" | cut -f1); [ "$sz" -lt 51200 ] && ok || bad "selftest temp root is ${sz} KB (limit 51200): a case copied a cache or build output"
+# the temp root stays small: no case may copy a cache or a build output (the largest job's scratch, measured before it was removed, and the fixture)
+read -r fixkb _ < <(du -sk "$FIX"); [ "$fixkb" -gt "$MAXKB" ] && MAXKB=$fixkb
+[ "$MAXKB" -lt 51200 ] && ok || bad "selftest scratch is ${MAXKB} KB (limit 51200): a case copied a cache or build output"
 echo "service-kotlin-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]

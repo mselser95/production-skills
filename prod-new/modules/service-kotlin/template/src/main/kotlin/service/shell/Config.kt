@@ -43,7 +43,7 @@ data class Config(
                 otlpEndpoint = env[ENV_OTLP]?.takeIf { it.isNotEmpty() },
                 drainMillis = drain,
                 shutdownMillis = shutdown,
-                idempotencyWindow = intIn(env, ENV_WINDOW, 100_000, 1, 10_000_000),
+                idempotencyWindow = intIn(env, ENV_WINDOW, 100_000, 1, 1_000_000),
             )
         }
 

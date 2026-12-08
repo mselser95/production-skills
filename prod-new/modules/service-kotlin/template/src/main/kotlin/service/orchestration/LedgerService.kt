@@ -7,7 +7,7 @@ import java.util.Locale
 
 /**
  * The single writer: decides with the pure core, journals BEFORE advancing the state, then reports. A failing
- * journal leaves the state untouched. The duplicate check, the journal append and the index update happen under one
+ * journal leaves the state untouched and is counted as a failed command before the exception propagates. The duplicate check, the journal append and the index update happen under one
  * lock. The journal is the source of truth: [recover] rebuilds the balance and the idempotency window from it, so a
  * crash between the append and the index update cannot apply an event twice.
  */
@@ -26,7 +26,17 @@ class LedgerService(
         return telemetry.span("svc.$command") {
             val decision = ledger.decide(event, seen.contains(event.id))
             if (decision.outcome == Outcome.APPLIED) {
-                store.append(event)
+                try {
+                    store.append(event)
+                } catch (e: Exception) {
+                    // the journal's exception is the one the caller must see: a failing counter is attached to it, never in its place
+                    try {
+                        telemetry.commandFailed(command)
+                    } catch (t: Exception) {
+                        e.addSuppressed(t)
+                    }
+                    throw e
+                }
                 ledger = decision.next
                 seen.add(event.id)
                 telemetry.balance(ledger.balance)

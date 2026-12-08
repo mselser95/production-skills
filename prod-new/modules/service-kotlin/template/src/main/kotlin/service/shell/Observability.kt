@@ -56,6 +56,11 @@ class Observability(
                     .tag("outcome", name(o))
                     .register(registry)
             }
+            Counter
+                .builder("svc_commands")
+                .tag("command", command)
+                .tag("outcome", FAILED)
+                .register(registry)
         }
     }
 
@@ -87,6 +92,10 @@ class Observability(
         registry.counter("svc_commands", "command", command, "outcome", name(outcome)).increment()
     }
 
+    override fun commandFailed(command: String) {
+        registry.counter("svc_commands", "command", command, "outcome", FAILED).increment()
+    }
+
     override fun balance(minorUnits: Long) {
         balance.set(minorUnits)
     }
@@ -114,6 +123,8 @@ class Observability(
                     .build()
             return Observability(config, sdk)
         }
+
+        private const val FAILED = "failed"
 
         private fun name(o: Outcome): String = o.name.lowercase(Locale.ROOT)
     }
