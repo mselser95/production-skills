@@ -110,12 +110,14 @@ github_root_ok() {
 # ---- each manifest is accepted by the assembler on its own (one case per module)
 # A package module REQUIRES monorepo-root (its manifest says so), and web-react also design-system (its app depends on
 # @SCOPE/ui and @SCOPE/theme): "alone" for them means with what the manifest requires and nothing else.
-for m in monorepo-root design-system web-react web-vue mobile-react-native service-go service-rust service-python db-postgres; do
+for m in monorepo-root design-system web-react web-vue mobile-react-native mobile-swift mobile-flutter service-go service-rust service-python db-postgres; do
   req=(); lbl="alone"
   case "$m" in
     design-system) req=(--module monorepo-root --slot REPO=demo-repo); lbl="with the root and nothing else" ;;
     web-react) req=(--module monorepo-root --module design-system --slot REPO=demo-repo); lbl="with the root and design-system and nothing else" ;;
     web-vue | mobile-react-native) req=(--module monorepo-root --module design-system --module web-react --slot REPO=demo-repo); lbl="with the root, design-system and web-react (the packages it shares) and nothing else" ;;
+    mobile-flutter) req=(--module monorepo-root --slot REPO=demo-repo); lbl="with the root and nothing else" ;;
+    mobile-swift) req=(--module monorepo-root --module design-system --slot REPO=demo-repo --slot SCOPE=demo); lbl="with the root and design-system (the tokens it vendors) and nothing else" ;;
   esac
   # shellcheck disable=SC2046
   expect "manifest of $m is accepted $lbl (layout monorepo)" 0 "slots remaining: 0" \
@@ -135,6 +137,16 @@ expect "web-vue with the root and design-system but WITHOUT web-react is refused
 expect "mobile-react-native with the root and design-system but WITHOUT web-react is refused (exit 1, the requires message names web-react)" 1 "module mobile-react-native requires module web-react, which is not selected" \
   A "$mods" --dest "$tmp/nowr-mobile" --layout monorepo --module monorepo-root --module design-system --module mobile-react-native --slot REPO=demo-repo --slot SCOPE=demo
 [[ ! -e "$tmp/nowr-mobile" ]] && pass "mobile-react-native without web-react: no tree written" || fail "mobile-react-native without web-react: $tmp/nowr-mobile exists"
+# NEGATIVE: the Swift app without the root is refused naming the root; with the root but WITHOUT design-system it is refused naming design-system (it vendors the tokens)
+expect "mobile-swift WITHOUT monorepo-root is refused (exit 1, requires message)" 1 "module mobile-swift requires module monorepo-root, which is not selected" \
+  A "$mods" --dest "$tmp/noroot-mobile-swift" --layout monorepo --module mobile-swift --slot REPO=demo-repo
+[[ ! -e "$tmp/noroot-mobile-swift" ]] && pass "mobile-swift without monorepo-root: no tree written" || fail "mobile-swift without monorepo-root: $tmp/noroot-mobile-swift exists"
+expect "mobile-swift with the root but WITHOUT design-system is refused (exit 1, the requires message names design-system)" 1 "module mobile-swift requires module design-system, which is not selected" \
+  A "$mods" --dest "$tmp/nods-mobile-swift" --layout monorepo --module monorepo-root --module mobile-swift --slot REPO=demo-repo
+[[ ! -e "$tmp/nods-mobile-swift" ]] && pass "mobile-swift without design-system: no tree written" || fail "mobile-swift without design-system: $tmp/nods-mobile-swift exists"
+expect "mobile-flutter WITHOUT monorepo-root is refused (exit 1, requires message)" 1 "module mobile-flutter requires module monorepo-root, which is not selected" \
+  A "$mods" --dest "$tmp/noroot-mobile-flutter" --layout monorepo --module mobile-flutter --slot REPO=demo-repo
+[[ ! -e "$tmp/noroot-mobile-flutter" ]] && pass "mobile-flutter without monorepo-root: no tree written" || fail "mobile-flutter without monorepo-root: $tmp/noroot-mobile-flutter exists"
 # NEGATIVE: web-react with the root but WITHOUT design-system is refused naming design-system (its app depends on @SCOPE/ui and @SCOPE/theme)
 expect "web-react with the root but WITHOUT design-system is refused (exit 1, the requires message names design-system)" 1 "module web-react requires module design-system, which is not selected" \
   A "$mods" --dest "$tmp/nods-web-react" --layout monorepo --module monorepo-root --module web-react --slot REPO=demo-repo --slot SCOPE=demo
@@ -288,6 +300,42 @@ diff <(cd "$DM" && find . -type f -not -path './apps/mobile/*' | sort) <(cd "$D"
   && pass "combined assembly: the only files the mobile app adds are under apps/mobile (the root files differ only by content: catalog, inventory)" || fail "combined assembly: the mobile app adds files outside apps/mobile"
 grep -q 'mobile' "$D/repo.yaml" && grep -q '{ id: "mobile", kind: "app", language: "ts", path: "apps/mobile" }' "$D/repo.yaml" \
   && pass "combined assembly: the generated repo.yaml lists the mobile unit (app, ts, apps/mobile)" || fail "combined assembly: repo.yaml has no mobile unit"
+# ---- the Swift app (a make-driven app: no package.json, no pnpm workspace member): where it lands, and that it moves nothing of what it sits beside
+SW="$tmp/repo-swift"; SWN="$tmp/repo-noswift"
+expect "assemble monorepo-root + design-system + web-react + mobile-swift" 0 "slots remaining: 0" \
+  A "$mods" --dest "$SW" --layout monorepo --module monorepo-root --module design-system --module web-react --module mobile-swift --slot REPO=demo-repo --slot SCOPE=demo
+expect "assemble the same without mobile-swift" 0 "slots remaining: 0" \
+  A "$mods" --dest "$SWN" --layout monorepo --module monorepo-root --module design-system --module web-react --slot REPO=demo-repo --slot SCOPE=demo
+if [[ -f "$SW/apps/mobile-swift/Package.swift" && -f "$SW/apps/mobile-swift/Makefile" && -f "$SW/apps/mobile-swift/image.lock" && -x "$SW/apps/mobile-swift/gates/in-swift.sh" \
+  && -f "$SW/.github/workflows/mobile-swift.yml" && ! -e "$SW/apps/mobile-swift/package.json" && ! -e "$SW/apps/README.md" ]]; then
+  pass "swift assembly: the Swift package, its Makefile, image.lock and gate wrapper are at apps/mobile-swift (no package.json) and its workflow is at the root"
+else fail "swift assembly: the Swift app is misplaced"; fi
+[[ ! -e "$SW/scripts/mobile-swift-check.sh" && ! -e "$SW/scripts/mobile_swift_check.py" && ! -e "$SW/scripts/tests/mobile-swift-selftest.sh" && ! -e "$SW/scripts/module-files.txt" ]] \
+  && pass "swift assembly: the module's own check, file list and selftest are not placed (exclude scripts/**)" || fail "swift assembly: a mobile-swift module script was placed"
+mv_out=""
+for p in apps/web apps/gallery packages/format packages/api-client packages/tokens packages/theme packages/ui; do
+  diff -r "$SWN/$p" "$SW/$p" >/dev/null 2>&1 || mv_out+=" $p"
+done
+[[ -z "$mv_out" ]] && pass "swift assembly: adding mobile-swift moves no file of the web app, web-react's packages or the design system (byte-identical to the assembly without it)" || fail "swift assembly: files moved by adding the Swift app:$mv_out"
+diff <(cd "$SWN" && find . -type f | sort) <(cd "$SW" && find . -type f -not -path './apps/mobile-swift/*' -not -path './.github/workflows/mobile-swift.yml' | sort) >/dev/null 2>&1 \
+  && pass "swift assembly: the only files the Swift app adds are under apps/mobile-swift and its one workflow" || fail "swift assembly: the Swift app adds files outside apps/mobile-swift"
+grep -qF '{ id: "mobile-swift", kind: "app", language: "swift", path: "apps/mobile-swift" }' "$SW/repo.yaml" \
+  && pass "swift assembly: the generated repo.yaml lists the Swift unit (app, swift, apps/mobile-swift)" || fail "swift assembly: repo.yaml has no mobile-swift unit"
+# ---- the Flutter app (a make-driven app, language dart): root + the app only, no slot; where it lands and that its workflow is placed once
+FL="$tmp/repo-flutter"; FLN="$tmp/repo-noflutter"
+expect "assemble monorepo-root + mobile-flutter (no slot but REPO)" 0 "slots remaining: 0" \
+  A "$mods" --dest "$FL" --layout monorepo --module monorepo-root --module mobile-flutter --slot REPO=demo-repo
+expect "assemble monorepo-root alone (the baseline of the Flutter assembly)" 0 "slots remaining: 0" \
+  A "$mods" --dest "$FLN" --layout monorepo --module monorepo-root --slot REPO=demo-repo
+if [[ -f "$FL/apps/mobile-flutter/Makefile" && -f "$FL/apps/mobile-flutter/image.lock" && -f "$FL/.github/workflows/mobile-flutter.yml" && ! -e "$FL/apps/mobile-flutter/package.json" && ! -e "$FL/apps/README.md" ]]; then
+  pass "flutter assembly: the Flutter app, its Makefile and image.lock are at apps/mobile-flutter (no package.json) and its workflow is at the root, once"
+else fail "flutter assembly: the Flutter app is misplaced"; fi
+[[ "$(find "$FL" -name 'mobile-flutter.yml' | wc -l | tr -d ' ')" == 1 && ! -e "$FL/scripts/mobile-flutter-check.sh" && ! -e "$FL/scripts/module-files.txt" && ! -e "$FL/scripts/tests/mobile-flutter-selftest.sh" ]] \
+  && pass "flutter assembly: the workflow lands exactly once and the module's own check, file list and selftest are not placed (exclude scripts/**)" || fail "flutter assembly: workflow count or a module script placed"
+diff <(cd "$FLN" && find . -type f | sort) <(cd "$FL" && find . -type f -not -path './apps/mobile-flutter/*' -not -path './.github/workflows/mobile-flutter.yml' | sort) >/dev/null 2>&1 \
+  && pass "flutter assembly: the only files the Flutter app adds are under apps/mobile-flutter and its one workflow" || fail "flutter assembly: the Flutter app adds files outside apps/mobile-flutter"
+grep -qF '{ id: "mobile-flutter", kind: "app", language: "dart", path: "apps/mobile-flutter" }' "$FL/repo.yaml" \
+  && pass "flutter assembly: the generated repo.yaml lists the Flutter unit (app, dart, apps/mobile-flutter)" || fail "flutter assembly: repo.yaml has no mobile-flutter unit"
 "$py" - "$D" "$G" "$S7" "$WR" <<'E' && pass "one root package.json with packageManager, one pnpm-workspace.yaml, no lockfile shipped (it is generated by make lock), all at the root" || fail "root files: see above"
 import os, sys, json
 bad = []
@@ -373,7 +421,8 @@ inv_ok "$S7/repo.yaml" && pass "repo.yaml lists exactly twelve units: db, tokens
 # network section below proves that with the generated lockfile). S6 has no JS package: GREEN with no lockfile.
 minlock() { printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$1/pnpm-lock.yaml"; }
 expect "settings check GREEN on the assembled tree ${S6##*/} (no JS package, so no lockfile needed), no manual edit" 0 "^OK monorepo-settings-check" check "$S6"
-for t in "$S7" "$D" "$G" "$DN" "$WR"; do
+expect "settings check GREEN on the assembled tree ${FL##*/} (no JS package, so no lockfile needed), no manual edit" 0 "^OK monorepo-settings-check" check "$FL"
+for t in "$S7" "$D" "$G" "$DN" "$WR" "$SW"; do
   out="$(check "$t" 2>&1)"; rc=$?; found="$(grep -E '^[^ :]+:[0-9]+: ' <<<"$out")"
   if [[ $rc -eq 1 && "$found" == "pnpm-lock.yaml:1: lockfile-missing "* && $(wc -l <<<"$found") -eq 1 ]]; then
     pass "settings check on the fresh assembled tree ${t##*/}: exactly ONE finding, lockfile-missing"

@@ -1,0 +1,10 @@
+{
+  "description": "GET /accounts/4821 through a failing gateway: an HTML error page",
+  "request": { "method": "GET", "path": "/accounts/4821" },
+  "status": 502,
+  "headers": {
+    "content-type": "text/html; charset=utf-8",
+    "x-request-id": "req-a14c6d03e7b2"
+  },
+  "bodyText": "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>"
+}

@@ -15,7 +15,7 @@ A service runs its mandatory targets only (check-fast, verify; `test` is part of
 unit's own CI does not run it separately), and when `verify` is there and the language's template
 `verify` has `check-fast` among its prerequisites (VERIFY_RUNS_CHECK_FAST; the selftest pins that
 against each language's Makefile) only `verify` is emitted: the template's CI runs it once, not twice.
-`check-fast` must still exist (a missing one is a failure). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
+`check-fast` must still exist (a missing one is a failure). A `swift` or `dart` app (no package.json) is driven like a service: `make check-fast` then `make test` in its directory (mc.make_driven). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
 package.json script names behind check-fast and test (`typecheck test`; `verify` is those two, so it is not emitted); a database runs every one of ORDER the unit has.
 With a second argument it appends FOUR lines: matrix=<json> (the line above, byte for byte what it was before the browser
 tier existed), e2e=<json>, has_e2e=true|false and e2e_legs=<N>. e2e is {"include":[{"id","path","image","prepare","shard","label"}]}
@@ -39,13 +39,13 @@ import monorepo_check as mc  # noqa: E402
 ORDER = ("check-fast", "verify", "test")
 # Languages whose unit Makefile has `verify: check-fast ...` (pinned against the real Makefiles by monorepo-root-ci-selftest.sh, section 3d,
 # and the three service templates in section 2). Left out ON PURPOSE: nats and rabbitmq (their verify scripts do not run check-fast, so both run).
-VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis", "memcached", "kafka", "sqs", "ansible", "kubernetes", "terraform")
+VERIFY_RUNS_CHECK_FAST = ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis", "memcached", "kafka", "sqs", "swift", "dart", "ansible", "kubernetes", "terraform")
 
 
 def state(root, u, target):
     """The checker's own verdict: 'present' | 'idle' | 'norule' | 'catch-all' | 'error' (+ why)."""
     p = os.path.join(root, u["path"])
-    if u["kind"] in mc.MAKE_KINDS:
+    if mc.make_driven(u):
         st = mc.make_target_state(p, target)
         return st, (mc.unit_why(p) or "") if st == "error" else ""
     return ("present" if mc.unit_has(root, u, target) else "norule"), ""
@@ -56,8 +56,8 @@ def targets(root, u, errors):
     mandatory = mc.MANDATORY[u["kind"]]
     # a service asks its mandatory targets; a TS unit asks check-fast (the type check) and test and NOT verify (verify
     # is those two, derived: emitting it as well would run both twice); a database asks every target of ORDER
-    asked = ([t for t in ORDER if t in mandatory] if u["kind"] in mc.MAKE_KINDS and mc.MANDATORY[u["kind"]] else
-             [t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS else list(ORDER))
+    asked = ([t for t in ORDER if t in mandatory] if mc.make_driven(u) and mc.MANDATORY[u["kind"]] else
+             [t for t in ORDER if t != "verify"] if mc.ts_unit(u) else list(ORDER))
     out = []
     for t in asked:
         st, why = state(root, u, t)
@@ -72,11 +72,11 @@ def targets(root, u, errors):
             errors.append("unit %s: path %s: mandatory target %s is missing (%s)" % (u["id"], u["path"], t, st))
         else:
             print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)
-    if u["kind"] in mc.TS_KINDS:
+    if mc.ts_unit(u):
         # the entries a TS leg runs are the package.json SCRIPT names behind the targets (monorepo_check.ts_steps, the one
         # table): `typecheck` then `test`, so the workflow's `pnpm run <entry>` needs no mapping of its own
         out = [sc for t in out for sc in mc.ts_steps(t)]
-    if u["kind"] in mc.MAKE_KINDS and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:
+    if mc.make_driven(u) and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:
         out = [t for t in out if t != "check-fast"]
     return out
 

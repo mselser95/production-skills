@@ -5,7 +5,7 @@ edition: 2e
 evidence: anecdotal
 thresholds: derived
 decision: whether a web UI is rendered on the server per request or built as a client-rendered application over a typed API, and where the shared design system and the response validation sit in that choice
-tools: web-react, web-vue, design-system, mobile-react-native
+tools: web-react, web-vue, design-system, mobile-react-native, mobile-swift, mobile-flutter
 related: local-first-client-data, design-token-and-theme-contract
 ---
 ## When
@@ -30,5 +30,7 @@ Server rendering gives fast first content and simple indexing but more server lo
 - Client-rendered application over a typed client, built with web-react. [tools: web-react]
 - The same client-rendered application on Vue 3 when the team already works in Vue, built with web-vue over the same typed client and design-system stylesheets; React stays the default. [tools: web-vue]
 - A store-distributed native client (React Native with Expo) over the same typed client and the same design tokens, when the product needs a mobile app and not only a web page; built with mobile-react-native, which has no server rendering and no web view; the default frontend of a new repository is still web-react. [tools: mobile-react-native]
+- A native iOS client (Swift 6 and SwiftUI) over the same typed API contract and the same design tokens, when the product is an iPhone or iPad app and a cross-platform runtime is not wanted; built with mobile-swift; the SwiftUI views are the one part not proven on Linux, so the logic sits in targets that are. [tools: mobile-swift]
+- A mobile client that draws its own widgets (Flutter and Dart) instead of using the platform's toolkit, when one codebase must look the same on iOS and Android; built with mobile-flutter (see its parity table and UI toolkit notes). [tools: mobile-flutter]
 - Shared tokens, theme contract and components consumed by either rendering model, built with design-system. [tools: design-system]
 - Server-rendered templates or a full-stack framework: none in tree; the repository ships no server-side rendering module.
