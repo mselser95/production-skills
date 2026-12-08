@@ -65,7 +65,7 @@ def mig(n, body): return write(O + "migrations/%04d_x_%d.sql" % (n, n), body)
 RED = [
  ("HOST before a CREATE", "MIGRATION", mig(6, "HOST touch /tmp/m\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n"), "starts with 'HOST'", False),
  ("CONNECT / AS SYSDBA in a migration", "MIGRATION", mig(6, "CONNECT / AS SYSDBA\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n"), "starts with 'CONNECT'", False),
- ("a bang command", "MIGRATION", mig(6, "!id\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n"), "SQL*Plus commands", False),
+ ("a bang command", "MIGRATION", mig(6, "!id\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n"), "not a client command", False),
  ("HOST after a blank line", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1))\n\nHOST id\n;\n"), "blank inside the statement", False),
  ("a dash literal hides a GRANT", "MIGRATION", mig(6, "SELECT '--' FROM dual; GRANT SELECT ON customers TO PUBLIC\n;\n"), "exactly one statement", False),
  ("INMEMORY after a dash literal", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (c VARCHAR2(5 CHAR) DEFAULT '--') INMEMORY\n;\n"), "INMEMORY", False),
@@ -75,8 +75,6 @@ RED = [
  ("a dash literal then a refused name in a query", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT '--' FROM dual INMEMORY;\n"), "INMEMORY", False),
  ("free-only does not excuse a name that is NOT in Free (sql)", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT 1 FROM dual; -- DATA GUARD free-only: x\n"), "DATA GUARD", False),
  ("free-only does not excuse a name that is NOT in Free (doc)", "FORBIDDEN-FEATURE", append(RB, "use DGMGRL here free-only: because"), "DGMGRL", False),
- ("the restricted sqlplus is gone", "MIGRATION", sub(O + "bootstrap/lib.sh", "sqlplus -S -L -R 3 /nolog", "sqlplus -S -L /nolog"), "restricted sqlplus", False),
- ("the runner runs migrations unrestricted", "MIGRATION", sub(MG, "mig() { ora_r app_migrator", "mig() { ora app_migrator"), "mig() { ora_r app_migrator", False),
  ("the DIRTY message lost the running-statement warning", "MIGRATION", sub(MG, "FROM v\\$session WHERE username = 'APP_MIGRATOR'", "FROM v\\$sessionx"), "APP_MIGRATOR'", False),
  ("PDBADMIN no longer locked", "ACL-CHECK", sub(HD, "ALTER USER pdbadmin ACCOUNT LOCK;", "-- nothing"), "ALTER USER pdbadmin ACCOUNT LOCK", False),
  ("SYSTEM no longer locked in the root", "ACL-CHECK", sub(O + "bootstrap/init.sh", "ALTER USER system ACCOUNT LOCK CONTAINER=ALL", "ALTER USER system IDENTIFIED"), "does not lock SYSTEM", False),
@@ -100,12 +98,9 @@ RED = [
  ("a line starting with $", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\n$id\n a NUMBER(1));\n"), "starts with '$'", False),
  ("a line starting with ~ (the moved prefix)", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\n~x\n a NUMBER(1));\n"), "starts with '~'", False),
  ("a line starting with @", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\n@x\n a NUMBER(1));\n"), "starts with '@'", False),
- ("a client command word inside a statement", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nCONN / AS SYSDBA\n a NUMBER(1));\n"), "command word CONN", False),
  ("the migrate service runs as the oracle user", "MIGRATION", sub(CO, 'user: "1000:1000"', 'user: "54321:54321"'), "non-oracle OS user", False),
  ("the migrate service holds the SYS secret", "MIGRATION", sub(CO, "      - oracle_migrator_password\n      - oracle_ledger_password\nvolumes:", "      - oracle_migrator_password\n      - oracle_sys_password\nvolumes:"), "must not hold the SYS secret", False),
  ("init.sh runs the migrations in the server container", "MIGRATION", sub(O + "bootstrap/init.sh", "# the MIGRATIONS do not run here", "bash /bootstrap/migrate.sh\n# the MIGRATIONS do not run here"), "inside the server container", False),
- ("the runner stopped moving SQLPREFIX", "MIGRATION", sub(O + "bootstrap/lib.sh", "set sqlprefix off", "set sqlprefix on"), "set sqlprefix off", False),
- ("the runner stopped turning DEFINE off", "MIGRATION", sub(O + "bootstrap/lib.sh", "set define off\\nset escape off", "set escape off"), "set define off", False),
  ("the exporter lost its connection lifetime", "METRICS", sub(O + "bootstrap/exporter-config.sh", "connMaxLifetime: 1m", "maxIdleConns: 2"), "connMaxLifetime", False),
  ("service accounts expire again", "ROLE", sub(RO, "PASSWORD_LIFE_TIME UNLIMITED PASSWORD_GRACE_TIME", "PASSWORD_LIFE_TIME 365 PASSWORD_GRACE_TIME"), "PASSWORD_LIFE_TIME UNLIMITED", False),
  ("the defines file is back on the disk layer", "SECRETS", sub(O + "bootstrap/init.sh", 'RUNDIR=${ORA_RUNDIR:-/run/ora}', 'RUNDIR=${ORA_RUNDIR:-/tmp}'), "/run/ora tmpfs", False),
@@ -116,17 +111,8 @@ RED = [
  ("a block comment ending in ; ends the statement for SQL*Plus", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (n NUMBER(1)) /* x;\n*/;\n"), "ends with `;` inside a comment", False),
  ("a string literal ending in ; ends the statement for SQL*Plus", "MIGRATION", mig(6, "INSERT INTO customers (email, name) VALUES ('a;\nb', 'c');\n"), "ends with `;` inside a comment", False),
  ("a trailing comment holding the terminator", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (n NUMBER(1)) -- ;\n;\n"), "ends with `;` inside a comment", False),
- ("an abbreviated CONNECT", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nCONNE / AS SYSDBA\n n NUMBER(1));\n"), "command word CONNE", False),
- ("an abbreviated DISCONNECT", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nDISC\n n NUMBER(1));\n"), "command word DISC", False),
- ("an abbreviated HOST", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nHO id\n n NUMBER(1));\n"), "command word HO", False),
- ("an abbreviated SPOOL", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nSPO /tmp/x\n n NUMBER(1));\n"), "command word SPO", False),
- ("a single-letter editor command", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nL\n n NUMBER(1));\n"), "command word L", False),
  ("the HELP shortcut ?", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\n? set\n n NUMBER(1));\n"), "starts with '?'", False),
- ("the word list lost CONNE", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", " CONNE ", " ", True), "client word CONNE", False),
- ("the word list lost DISC", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", " DISC ", " ", True), "client word DISC", False),
- ("the SQL leading words are no longer kept", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", 'SQL_LEADING_OK = {"SET", "COLUMN", "DESC", "IN"}', 'SQL_LEADING_OK = {"COLUMN"}'), "refuses ordinary SQL", False),
  ("the terminator rule is gone", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", '        if t.endswith(";"):', '        if False and t.endswith(";"):'), "does not refuse a line that ends with `;` inside", False),
- ("the runner lets a blank line end nothing", "MIGRATION", sub(O + "bootstrap/lib.sh", "set sqlblanklines off", "set sqlblanklines on"), "sqlblanklines off", False),
  ("Makefile missing", "CLOSED-WORLD", delete(O + "Makefile"), "oracle/Makefile is missing", False),
  ("check-fast no longer runs the check", "MAKEFILE", sub(O + "Makefile", "\tbash $(SCRIPTS)/oracle-check.sh", "\ttrue"), "check-fast must run", False),
  ("check-fast also runs the live lane", "MAKEFILE", sub(O + "Makefile", "\tbash $(SCRIPTS)/oracle-check.sh", "\tbash $(SCRIPTS)/oracle-check.sh\n\tbash $(SCRIPTS)/oracle-live.sh"), "must not depend on or run the live lane", False),
@@ -166,7 +152,16 @@ RED = [
  ("Data Guard in a script", "FORBIDDEN-FEATURE", append(O + "bootstrap/sql.sh", "# dgmgrl switchover"), "DGMGRL", False),
  ("parallel in a query", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT /*+ PARALLEL(4) */ 1 FROM dual;\n"), "PARALLEL", False),
  ("README refusal list lost a name", "FORBIDDEN-FEATURE", sub(RM, "DBMS_SQLTUNE", "DBMS_SQL_TUNE_X", True), "README.md's refusal list lacks DBMS_SQLTUNE", False),
- ("runner stopped using the shared SQL reader", "FORBIDDEN-FEATURE", sub(MG, "oracle_sql.py migration", "oracle_sql.py nothing"), "does not run the shared reader", False),
+ ("runner stopped using the shared SQL reader", "FORBIDDEN-FEATURE", sub(MG, "oracle_sql.py statements", "oracle_sql.py nothing"), "does not run the shared reader", False),
+ ("the runner hands the migration to SQL*Plus again", "MIGRATION", sub(MG, '"${frames[$v]}" | execute 2>&1', '"${frames[$v]}" | ora app_migrator "$S/oracle_migrator_password" 2>&1'), "lost", False),
+ ("the runner keeps the line rules on the executed path", "MIGRATION", sub(MG, 'statements "$f" --no-lint', 'statements "$f"'), "lost", False),
+ ("the old restricted SQL*Plus path is back in lib.sh", "MIGRATION", sub(O + "bootstrap/lib.sh", "# ora_sys:", "ora_r() { sqlplus -S -L -R 3 /nolog; }\n# ora_sys:"), "SQL*Plus migration path", False),
+ ("the executor lets the driver rewrite escapes", "MIGRATION", sub(O + "bootstrap/Exec.java", "s.setEscapeProcessing(false);", "", True), "setEscapeProcessing", False),
+ ("the executor batches raw text", "MIGRATION", sub(O + "bootstrap/Exec.java", "s.execute(sql);", "s.addBatch(sql); s.executeBatch();"), "executeBatch", False),
+ ("the executor stopped verifying the count", "MIGRATION", sub(O + "bootstrap/Exec.java", 'return bad("more input than COUNT " + n);', 'System.err.print("");'), "more input than COUNT", False),
+ ("the executor takes the credential from the environment", "MIGRATION", sub(O + "bootstrap/Exec.java", "new String(Files.readAllBytes(Paths.get(a[2])), StandardCharsets.UTF_8)", "System.getenv(\"PW\")"), "getenv", False),
+ ("the executor lost its statement timeout", "MIGRATION", sub(O + "bootstrap/Exec.java", "s.setQueryTimeout(stmtTimeout);", ""), "setQueryTimeout", False),
+ ("the executor file is gone", "CLOSED-WORLD", delete(O + "bootstrap/Exec.java"), "Exec.java", False),
  ("unterminated string", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a VARCHAR2(5 CHAR) DEFAULT 'x);\n"), "unterminated string", False),
  ("unbalanced parenthesis", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1);\n"), "unbalanced (", False),
  ("missing terminator", "SQL-SYNTAX", write(O + "queries/q2.sql", "SELECT 1 FROM dual\n"), "no terminating ;", False),
@@ -234,7 +229,7 @@ GREEN = [
 ]
 GREEN[5] = ("an annotated Free-only line", append(O + "queries/stats_demo.sql", "SELECT 1 FROM dual; -- free-only: DBMS_WORKLOAD_REPOSITORY is named here to explain why the module refuses it"))
 # a lock edit is also visible to README (it carries the tag and digest of the lock): named, so a surprise rule still fails the case
-ALSO = {"CLOSED-WORLD Makefile missing": ("MAKEFILE",), "FORBIDDEN-FEATURE Partitioning in a migration": ("MIGRATION",), "MIGRATION INMEMORY after a dash literal": ("FORBIDDEN-FEATURE",), "MIGRATION INMEMORY after a q-quoted literal": ("FORBIDDEN-FEATURE",), "MIGRATION PARTITION BY after a block comment": ("FORBIDDEN-FEATURE",), "MIGRATION a hint naming a refused feature": ("FORBIDDEN-FEATURE",), "SQL-SYNTAX unterminated string": ("MIGRATION",), "FORBIDDEN-FEATURE ASH view in the runbook": ("RUNBOOK",), "RUNBOOK pack view in runbook": ("FORBIDDEN-FEATURE",), "IMAGE-PIN lock tag latest": ("README",), "IMAGE-PIN lite variant": ("README",), "IMAGE-PIN a repackaged image": ("README",)}
+ALSO = {"CLOSED-WORLD the executor file is gone": ("MIGRATION",), "CLOSED-WORLD Makefile missing": ("MAKEFILE",), "FORBIDDEN-FEATURE Partitioning in a migration": ("MIGRATION",), "MIGRATION INMEMORY after a dash literal": ("FORBIDDEN-FEATURE",), "MIGRATION INMEMORY after a q-quoted literal": ("FORBIDDEN-FEATURE",), "MIGRATION PARTITION BY after a block comment": ("FORBIDDEN-FEATURE",), "MIGRATION a hint naming a refused feature": ("FORBIDDEN-FEATURE",), "SQL-SYNTAX unterminated string": ("MIGRATION",), "FORBIDDEN-FEATURE ASH view in the runbook": ("RUNBOOK",), "RUNBOOK pack view in runbook": ("FORBIDDEN-FEATURE",), "IMAGE-PIN lock tag latest": ("README",), "IMAGE-PIN lite variant": ("README",), "IMAGE-PIN a repackaged image": ("README",)}
 def label_ok(l): return (not SEL) or re.search(SEL, l)
 REG = []   # (label, kind, payload)
 for n, f in GREEN: REG.append((n, "green", f))
