@@ -75,7 +75,9 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   trimmed (whitespace is not a finding); a newline is refused. Nothing is chained or piped (`&&`, `||`, `;`, `|`,
   backticks, `$(`: all refused, so `|| true` cannot hide a failure).
   `<path>` is relative and inside the unit: characters `A-Za-z0-9_@.-` and `/`, no empty or `..` segment, no leading
-  `-`, not absolute. `""`, `null`, a number, `true`, `exit 0`, `echo skip` are refused. The check does not read the
+  `-`, not absolute. The compiler word is `tsc`, or `vue-tsc` for a Vue app (the `web-vue` module), with the same five families
+  and the same flags (`vue-tsc -p tsconfig.json`); a Vue app is still a TypeScript `app` unit, and React (`web-react`) remains the default frontend of
+  a new repository. `""`, `null`, a number, `true`, `exit 0`, `echo skip` are refused. The check does not read the
   unit's `tsconfig.json` (that `strict` and `noEmit` or an `outDir` are set is not checked).
   A flag the grammar does not have goes in `tsconfig.json`, not on the command line: `tsc --incremental --noEmit`
   becomes `"incremental": true` under `compilerOptions`, and `tsc --pretty --noEmit` becomes `"pretty": true`.

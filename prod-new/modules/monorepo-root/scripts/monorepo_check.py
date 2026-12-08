@@ -707,14 +707,15 @@ def _ts_path_ok(tok):
 
 def typecheck_problem(cmd):
     """None, or why a TypeScript unit's `typecheck` script is not a real compiler call. Grammar (runs of spaces and
-    tabs count as one space, ends trimmed; a newline is refused): `tsc --noEmit` | `tsc -p|--project PATH` | `tsc
+    tabs count as one space, ends trimmed; a newline is refused; the compiler is `tsc`, or `vue-tsc` for a Vue app, which
+    takes the same flags): `tsc --noEmit` | `tsc -p|--project PATH` | `tsc
     -p|--project PATH --noEmit` | `tsc --noEmit -p|--project PATH` | `tsc -b|--build [PATH]`; PATH is relative,
     inside the unit (no `..`, not absolute), made of A-Za-z0-9 _ @ . - and `/`."""
     if not isinstance(cmd, str) or not cmd.strip():
         return "must be a non-empty string"
     toks = re.sub(r"[ \t]+", " ", cmd).strip(" \t").split(" ")
     ok = False
-    if toks[0] == "tsc" and all(toks[1:]):
+    if toks[0] in ("tsc", "vue-tsc") and all(toks[1:]):
         r = toks[1:]
         flag = ("-p", "--project")
         if r == ["--noEmit"]:
@@ -729,7 +730,7 @@ def typecheck_problem(cmd):
             ok = True
     if not ok:
         return ("%r is not one of `tsc --noEmit`, `tsc -p|--project <path>`, `tsc -p|--project <path> --noEmit`, "
-                "`tsc --noEmit -p|--project <path>`, `tsc -b|--build [<path>]` (<path> relative, inside the unit, no "
+                "`tsc --noEmit -p|--project <path>`, `tsc -b|--build [<path>]`, or the same with `vue-tsc` (<path> relative, inside the unit, no "
                 "`..`; runs of spaces and tabs count as one space; nothing chained; a flag outside this list goes "
                 "in tsconfig.json)" % cmd)
     return None

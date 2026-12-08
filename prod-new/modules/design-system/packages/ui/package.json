@@ -6,7 +6,8 @@
   "description": "React components over the design-system theme contract: native elements, token-only CSS, no runtime styling library.",
   "engines": { "node": ">=24 <27" },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./css/*": "./src/components/*/*.css"
   },
   "files": ["src", "!src/**/*.test.tsx"],
   "sideEffects": ["**/*.css"],

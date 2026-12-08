@@ -417,7 +417,7 @@ expect "db-postgres: db-pin-check.sh finds its default lock ($here/../db/image.l
 # assembly (no web-react) the entries fast-check and zod are legitimately unused (the design-system's gallery uses the browser runner, the scanner, the bundler and its plugin), and the settings check has no unused-catalog
 # rule: that case is pinned below on $DN, so the difference between the two is explicit rather than a deleted check.
 "$py" - "$D" <<'E' && pass "design-system and web-react packages and the web app hold only catalog: / workspace:*; the catalog holds exact versions, covers every one, and every entry is used (assembly with every package-owning module)" || fail "catalog invariant"
-import sys, json, glob, re, yaml
+import sys, os, json, glob, re, yaml
 root = sys.argv[1]
 cat = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))["catalog"]
 names, bad = set(), []
@@ -431,12 +431,15 @@ for p in manifests:
             elif v != "workspace:*": bad.append("%s %s=%s" % (p, k, v))
 for k in sorted(names):
     if not re.fullmatch(r"\d+\.\d+\.\d+", str(cat.get(k))): bad.append("catalog %s=%r is not an exact version" % (k, cat.get(k)))
+# the entries only the web-vue module's app uses: unused in an assembly without web-vue, exactly as fast-check and zod are without web-react
+VUE_ONLY = ['@testing-library/vue', '@vitejs/plugin-vue', '@vue/compiler-sfc', '@vue/eslint-config-typescript', '@vue/test-utils', 'eslint', 'eslint-plugin-vue', 'typescript-eslint', 'vue', 'vue-eslint-parser', 'vue-tsc']
 for k in cat:
+    if k in VUE_ONLY and not os.path.isdir(root + "/apps/web-vue"): continue
     if k not in names: bad.append("catalog entry %s is used by no package" % k)
 for b in bad: print("  " + b)
 sys.exit(1 if bad or not names else 0)
 E
-"$py" - "$DN" <<'E' && pass "assembly WITHOUT web-react: the catalog entries used by no package are exactly fast-check and zod (the gallery of the design-system uses the browser runner, the scanner, the bundler and its plugin) (accepted: the settings check has no unused-catalog rule; the invariant above needs web-react)" || fail "catalog in the assembly without web-react"
+"$py" - "$DN" <<'E' && pass "assembly WITHOUT web-react: the catalog entries used by no package are exactly fast-check, zod and the entries only the web-vue app uses (the gallery of the design-system uses the browser runner, the scanner, the bundler and its plugin) (accepted: the settings check has no unused-catalog rule; the invariant above needs web-react)" || fail "catalog in the assembly without web-react"
 import sys, json, glob, yaml
 root = sys.argv[1]
 cat = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))["catalog"]
@@ -447,7 +450,9 @@ for p in glob.glob(root + "/packages/*/package.json") + glob.glob(root + "/apps/
         names.update(k for k, v in d.get(f, {}).items() if v == "catalog:")
 unused = sorted(k for k in cat if k not in names)
 print("  unused:", unused)
-sys.exit(0 if unused == ["fast-check", "zod"] else 1)
+# without web-vue the entries only its app uses are unused too (the same list as the invariant above)
+VUE_ONLY = ['@testing-library/vue', '@vitejs/plugin-vue', '@vue/compiler-sfc', '@vue/eslint-config-typescript', '@vue/test-utils', 'eslint', 'eslint-plugin-vue', 'typescript-eslint', 'vue', 'vue-eslint-parser', 'vue-tsc']
+sys.exit(0 if unused == sorted(["fast-check", "zod"] + VUE_ONLY) else 1)
 E
 
 # ---- the lockfile is GENERATED (never shipped): `make lock` writes it, `make lock-check` (frozen, lockfile-only,
