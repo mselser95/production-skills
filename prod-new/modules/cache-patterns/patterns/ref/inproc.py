@@ -145,13 +145,15 @@ class InProcessCache:
         if flight["bypass"]:
             n.m["bypassed"] += 1
         fenced = self.cfg["fill_fence"] == "generation" and flight["detached"]
-        if fenced:
-            flight["bypass"] = True  # the callers still get what they loaded; nothing is stored
-            n.m["fill_refused"] += 1
         failed = fail or self.fail_loads > 0
         if not fail and self.fail_loads > 0:
             self.fail_loads -= 1
         value = None if failed else flight["value"]
+        would_store = self.cfg["cache_failures"] if failed else (value is not None or self.cfg["negative_ttl_ms"] is not None)
+        if fenced:
+            if would_store and not flight["bypass"]:
+                n.m["fill_refused"] += 1  # counted only when the fence stopped a store that would have happened
+            flight["bypass"] = True  # the callers still get what they loaded; nothing is stored
         if failed:
             n.m["load_failures"] += 1
             if self.cfg["cache_failures"] and not flight["bypass"]:
