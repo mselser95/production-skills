@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # mysql-check.sh - hermetic static gate for the db-mysql module (MariaDB). No docker, no network, seconds.
 #   mysql-check.sh [--root MODULE_DIR] [--manifest]     (MODULE_DIR holds mysql/; module.json too when --manifest)
+#   mysql-check.sh --live-sh FILE...   (print what live_sh keeps of each file; for the selftest)
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`.
 # Dead-code reduction (live_sh) is a drift guard, not a sandbox: see THREAT MODEL above live_sh().
 # Rules:
@@ -33,12 +34,12 @@ R=$(cd "$(dirname "$0")/.." && pwd)
 MANIFEST=0; ONLY=; BATCH=; LIVE=
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --root) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2;;
+    --root) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE] | --live-sh FILE..." >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2;;
     --manifest) MANIFEST=1; shift;;
     --live-sh) shift; LIVE=1; break;;
     --batch) [ "$#" -ge 2 ] || exit 2; BATCH=$2; shift 2;;
-    --only) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; ONLY=$2; shift 2;;
-    *) echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2;;
+    --only) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE] | --live-sh FILE..." >&2; exit 2; }; ONLY=$2; shift 2;;
+    *) echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE] | --live-sh FILE..." >&2; exit 2;;
   esac
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
@@ -75,6 +76,9 @@ def live_sh(text):
             k = "?"
             if m: k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
             entirely_dead = m is not None and not re.search(r"\b(?:else|elif)\b", c) and (k == "t" if m.group(1) == "until" else k == "f")
+            if m and m.group(1) == "if" and k in "ft" and not re.search(r"\belif\b", c):   # one-line if/else: emit ONLY the live branch
+                em = re.match(r"(\s*if\s.*?;\s*then\b)(.*?)(;\s*else\b)(.*?)(;\s*fi\b.*)$", c)
+                if em: l = em[1] + (" :" if k == "f" else em[2]) + em[3] + (em[4] if k == "f" else " :") + em[5]
             if not dead and not entirely_dead: out.append(l)
             continue
         if m:

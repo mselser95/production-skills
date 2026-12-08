@@ -239,6 +239,7 @@ mut TLS          'dead_as mysql/bootstrap/migrate.sh "mk_cnf \"\$CNF_M\" app_mig
 mut TLS          'dead_as mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" whilefalse'
 mut TLS          'dead_as mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" heredoc'
 mut TLS          'dead_as mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" elsedead'
+mut TLS          'sub mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" "if false; then mk_cnf exporter_cnf monitor mysql_monitor_password exporter; else :; fi"'
 mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "time() - mysql_backup_last_success_timestamp_seconds > 90000" "time() - mysql_backup_other_seconds > 90000"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;" "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 60;" "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 0;"'
@@ -418,6 +419,7 @@ yaml_case red no-units 'name: demo\n'
 LVPY=$T/lv.py
 cat > "$LVPY" <<'PYE'
 import os, subprocess, sys
+from collections import Counter
 CASES = [  # (name, snippet, must keep, must drop)
  ("while-false", "while false; do\nD1\ndone\nK1", ["K1"], ["D1"]),
  ("else-of-if-true", "if true; then\nK1\nelse\nD1\nfi", ["K1"], ["D1"]),
@@ -434,7 +436,8 @@ CASES = [  # (name, snippet, must keep, must drop)
  ("one-liner-fi-comment", "if true; then K1; fi # c\nif false; then\nD1\nfi\nK2", ["K1", "K2"], ["D1"]),
  ("loop-done-redirect", "while false; do\nD1\ndone < f\nK1", ["K1"], ["D1"]),
  ("fi-comment-pops", "if false; then\nD1\nfi # c\nK1", ["K1"], ["D1"]),
- ("one-line-false-else-live", "if false; then D1; else K1; fi\nK2", ["K1", "K2"], []),
+ ("one-line-false-else-live", "if false; then D1; else K1; fi\nK2", ["K1", "K2"], ["D1"]),
+ ("one-line-true-else-dead", "if true; then K1; else D1; fi\nK2", ["K1", "K2"], ["D1"]),
  ("one-line-false-dead", "if false; then D1; fi\nK1", ["K1"], ["D1"]),
  ("elif-is-live", "if false; then\nD1\nelif x; then\nK1\nfi", ["K1"], ["D1"]),
  ("nested-dead", "if true; then\nif false; then\nD1\nfi\nK1\nelse\nD2\nfi", ["K1"], ["D1", "D2"]),
@@ -461,7 +464,7 @@ diffs = []
 for f in real:
     src = [l for l in open(bootstrap + "/" + f).read().splitlines() if l.strip() and not l.lstrip().startswith("#")]
     kept = [l for l in got.get(bootstrap + "/" + f, []) if l.strip()]
-    lost = [l for l in src if l not in kept]
+    lost = list((Counter(src) - Counter(kept)).elements())   # multiset: one of several identical `fi`/`done` lines may not vanish
     if len(lost) != REAL.get(f, 0): diffs.append("%s: dropped %d (want %s): %s" % (f, len(lost), REAL.get(f, 0), lost[:3]))
 done(len(CASES), not diffs, "real bootstrap scripts keep every live line" + ("" if not diffs else ": " + "; ".join(diffs)))
 PYE
