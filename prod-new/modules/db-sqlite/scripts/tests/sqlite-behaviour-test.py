@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """sqlite-behaviour-test.py [GROUP...]: behaviour tests for bootstrap/migrate.py, observability/collect.py and
-gates/explain-check.py (stdlib only). Groups: rebuild drop refuse race collector seed (default: all); `group:key` runs one scenario (race:two race:hook race:retry race:eight race:park seed:hard seed:unseedable seed:plan seed:scanok).
+gates/explain-check.py (stdlib only). Groups: rebuild drop refuse race collector seed policy (default: all); `group:key` runs one scenario (race:two race:hook race:retry race:eight race:park seed:hard seed:unseedable seed:plan seed:scanok).
 Each case prints `PASS name` or `FAIL name: why`; the last line is `behaviour: N ok, M failed`; exit 1 on any failure."""
 import hashlib, importlib.util, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 MOD = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 M = MOD + "/sqlite"
-_args = sys.argv[1:] or ["rebuild", "drop", "refuse", "race", "collector", "seed"]
+_args = sys.argv[1:] or ["rebuild", "drop", "refuse", "race", "collector", "seed", "policy"]
 GROUPS = {a for a in _args if ":" not in a} | {a.split(":")[0] for a in _args}
 KEYS = {tuple(a.split(":")) for a in _args if ":" in a}
 def W(g, k): return g in _args or (g, k) in KEYS
@@ -331,6 +331,16 @@ CREATE INDEX nodes_parent ON nodes (tenant, parent_code);
             case("plan-table-not-listed-fails", r.returncode != 0 and "stock_moves" in r.stdout, (r.stdout + r.stderr)[:200])
             r = gate("CREATE TABLE unused_z (id INTEGER PRIMARY KEY) STRICT;\n", query=JOIN, expect="table: items, stock_moves\nuses: items_sku_uq, stock_moves_item_moved\n")
             case("plan-all-tables-listed-passes", r.returncode == 0, (r.stdout + r.stderr)[:200])
+            # `uses:` must be an index the PLAN names: an alias that spells an index name proves nothing (the old gate matched any word of the plan)
+            r = gate("CREATE INDEX ix ON stock_moves (delta);\n", query="SELECT ix.id FROM items AS ix WHERE ix.sku = :sku;\n", expect="table: items\nuses: ix\n")
+            case("plan-uses-must-be-an-index-the-plan-names", r.returncode != 0 and "does not use index ix" in r.stdout, (r.stdout + r.stderr)[:200])
+            # a SEARCH over an AUTOMATIC index builds a throwaway index = a scan of the table on every execution
+            r = gate("CREATE TABLE unused_z (id INTEGER PRIMARY KEY) STRICT;\n", query="SELECT i.id FROM items i JOIN stock_moves m ON m.reason = i.currency WHERE i.sku >= :sku;\n",
+                     expect="table: items, stock_moves\nuses: items_sku_uq\n")
+            case("plan-automatic-index-counts-as-a-scan", r.returncode != 0 and "automatic index" in r.stdout and "stock_moves" in r.stdout, (r.stdout + r.stderr)[:260])
+            r = gate("CREATE TABLE unused_z (id INTEGER PRIMARY KEY) STRICT;\n", query="SELECT i.id FROM items i JOIN stock_moves m ON m.reason = i.currency WHERE i.sku >= :sku;\n",
+                     expect="table: items\nuses: items_sku_uq\nscan-ok: stock_moves - a waived scan stays waived\n")
+            case("plan-automatic-index-waived-by-scan-ok", r.returncode == 0, (r.stdout + r.stderr)[:200])
 
         if W("seed", "scanok"):
             SCANJ = "SELECT i.sku, m.delta FROM items i JOIN stock_moves m ON m.moved_at = i.created_at WHERE i.sku = :sku;\n"
@@ -338,4 +348,43 @@ CREATE INDEX nodes_parent ON nodes (tenant, parent_code);
             case("scan-ok-without-reason-fails", r.returncode != 0 and "reason" in r.stdout, (r.stdout + r.stderr)[:200])
             r = gate("CREATE TABLE unused_z (id INTEGER PRIMARY KEY) STRICT;\n", query=SCANJ, expect="table: items\nuses: items_sku_uq\nscan-ok: stock_moves - tiny reference table in this demo\n")
             case("scan-ok-with-reason-passes", r.returncode == 0, (r.stdout + r.stderr)[:200])
+
+if "policy" in GROUPS:
+    # The detector-level rows of the migration policy (sqlite-policy-driver.py), then the permanent mutations of the policy (sqlite-policy-mutants.py).
+    # MUTATION HARNESS RULES: (1) the unmutated control, placed exactly where the mutants are placed, must give every row OK, else the harness is broken
+    # and no row is judged; (2) each mutation asserts its anchor occurs exactly once and that the edit changed the file; (3) a mutant must still run to
+    # a normal verdict (exit 0, every row of its family printed, no CRASH in the kill row): anything else is a harness FAILURE naming the mutant, never
+    # a kill; (4) the kill is the SPECIFIC row turning DIFF; (5) a no-op edit that applies must be reported SURVIVED.
+    import concurrent.futures
+    DRIVER = MOD + "/scripts/tests/sqlite-policy-driver.py"
+    mut = load(MOD + "/scripts/tests/sqlite-policy-mutants.py", "policy_mutants")
+    with tempfile.TemporaryDirectory() as ptd:
+        def mktree(name):
+            tree = os.path.join(ptd, name); shutil.copytree(M, tree + "/sqlite", ignore=shutil.ignore_patterns("__pycache__")); return tree
+        def drive(tree, family=""):
+            r = subprocess.run([sys.executable, "-I", "-B", DRIVER, tree] + ([family] if family else []), capture_output=True, text=True, timeout=300)
+            rows = dict(l.split("\t", 1) for l in r.stdout.splitlines() if "\t" in l)
+            return r.returncode, rows, (r.stderr or "")[-200:]
+        def judge(mid, rel, old, new, kill, nofam=False):
+            """-> (verdict, why): killed | survived | harness (the harness, not the code under test, is at fault)."""
+            tree = mktree("m-" + mid); path = os.path.join(tree, rel); s = open(path, encoding="utf-8").read(); s2 = s
+            for o, n in (zip(old, new) if isinstance(old, tuple) else [(old, new)]):
+                if s2.count(o) != 1: return "harness", "anchor occurs %d times in %s (must be exactly once): %s" % (s2.count(o), rel, o[:60])
+                s2 = s2.replace(o, n)
+            if s2 == s and new != old: return "harness", "the edit did not change %s" % rel
+            open(path, "w", encoding="utf-8").write(s2)
+            rc, rows, err = drive(tree, kill.split("-")[0])
+            if rc != 0 or kill not in rows: return "harness", "the mutant did not run to a verdict (rc %d): %s" % (rc, err)
+            if rows[kill].startswith("DIFF CRASH") : return "harness", "the kill row crashed instead of giving a verdict: %s" % rows[kill][:100]
+            return ("survived" if rows[kill] == "OK" else "killed"), rows[kill][:100]
+        ctl = mktree("control"); rc, base, err = drive(ctl)
+        broken = rc != 0 or not base or any(v != "OK" for v in base.values())
+        case("policy-harness-control-every-row-ok", not broken, "the mutation harness is broken: the unmutated copy gives rc=%d %s %s" % (rc, [k for k, v in base.items() if v != "OK"][:4], err))
+        for k in sorted(base): case("policy-row-" + k, base[k] == "OK", base[k])
+        if not broken:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                results = list(ex.map(lambda m: (m, judge(*m)), mut.MUTANTS))
+            for m, (v, why) in results: case("policy-mutant-%s-kills-%s" % (m[0], m[4]), v == "killed", "%s: %s" % (v.upper(), why))
+            v, why = judge(*mut.NOOP)
+            case("policy-harness-selfcheck-noop-edit-is-reported-survived", v == "survived", "a no-op edit was judged %s (%s)" % (v, why))
 print("behaviour: %d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
