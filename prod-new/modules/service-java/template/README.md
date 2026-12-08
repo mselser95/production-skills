@@ -86,7 +86,7 @@ google-java-format in a DETACHED configuration, which neither dependency locking
 metadata asks for guava 33.6.0-jre. A component metadata rule in `build.gradle.kts` moves that one request to 33.7.2-jre (the locked
 annotation-processor configuration still resolves 33.8.0); the formatter's classpath stays UNLOCKED, which is a limit of Spotless, and is
 checksum-verified. The rewrite also swapped `error_prone_annotations` 2.47.0 for 2.50.0 and dropped `jspecify` 1.0.0, which only the old guava needed.
-Measured (CI image, `--cpus 2`, load 15 to 20): selftest 394 ok (385 before, 9 known-bad cases), 76 s; `make check-fast`
+Measured (CI image, `--cpus 2`, load about 56): selftest 395 ok (385 before, 10 known-bad cases), 87 s; `make check-fast`
 equivalent on a cold-filled cache with verification on, network off: 13 architecture and 31 unit tests, 15 s and 14 s;
 SBOM 13 s. With the dependency cache filled once,
 `make offline-test` runs the whole check under `--network none`. `check-fast` does the same for both of its Gradle invocations: `gates/in-jdk.sh` runs the container with `--network none` whenever `GRADLE_OFFLINE=1` or `IN_JDK_RO=1`, so the isolation is the container's, not the `--offline` flag's. The wrapper distribution and jar are pinned
