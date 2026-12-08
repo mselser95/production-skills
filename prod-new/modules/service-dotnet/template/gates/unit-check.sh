@@ -1046,11 +1046,17 @@ def _():
     runbook = rd("observability/RUNBOOK.md")
     if runbook is None:
         fail("alert-rules", "observability/RUNBOOK.md is missing")
-    anchors, fence = set(), False
+    anchors, fence = set(), None  # fence: (char, length) of the open CommonMark fence
     for ln in (runbook or "").splitlines():
-        if ln.lstrip().startswith("```"):
-            fence = not fence; continue
-        mt = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
+        if fence is not None:
+            fm = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", ln)
+            if fm and fm.group(1)[0] == fence[0] and len(fm.group(1)) >= fence[1]:
+                fence = None
+            continue
+        fm = re.match(r" {0,3}(`{3,}|~{3,})(.*)", ln)
+        if fm and not (fm.group(1)[0] == "`" and "`" in fm.group(2)):
+            fence = (fm.group(1)[0], len(fm.group(1))); continue
+        mt = re.fullmatch(r"## (.+?)\s*", ln)
         if mt:
             anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", mt.group(1).lower())))
     def list_items(lines, k):
@@ -1078,7 +1084,7 @@ def _():
     for rf in rules_files:
         tf, base = rf.replace(".rules.yml", ".rules.test.yml"), os.path.basename(rf)
         tsrc = rd(tf)
-        fired, quiet = set(), set()
+        fired, quiet, undecl = set(), set(), []
         if tsrc is None:
             fail("alert-rules", "%s has no sibling %s" % (rf, os.path.basename(tf)))
         else:
@@ -1105,13 +1111,17 @@ def _():
                         if mt:
                             name = mt.group(1)
                         if t2.startswith("exp_alerts:"):
-                            rest = t2[len("exp_alerts:"):].strip()
+                            rest = re.sub(r"(^|\s)#.*", "", t2[len("exp_alerts:"):]).strip()  # an inline comment is cut at the first " #" (also inside a quoted flow-list string: that can only leave a still-"[" value, never turn a list into "[ ]")
                             nxt = item[n + 1] if n + 1 < len(item) else (0, "")
-                            ea = "[]" if rest == "[]" else ("full" if (rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ki)) else "")
+                            ea = "[]" if re.fullmatch(r"\[\s*\]", rest) else ("full" if (rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ki)) else "")
                     if name and ea == "full":
                         fired.add(name)
                     elif name and ea == "[]":
                         quiet.add(name)
+                    elif name and name not in undecl:
+                        undecl.append(name)
+            for name in undecl:
+                fail("alert-rules", "%s: the alert_rule_test for %s has no exp_alerts: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the list of expected alerts (a firing case)" % (os.path.basename(tf), name))
         seen, sev = {}, {}
         rl = yml_lines(rd(rf) or "")
         for k, (ind, tx) in enumerate(rl):
@@ -1154,9 +1164,9 @@ def _():
                 fail("alert-rules", "alert %s links to %s, which is not its own heading (%s)" % (name, rb, name.lower()))
             if not sev.get(name):
                 fail("alert-rules", "alert %s has no severity (page|warning|critical) under its own labels:" % name)
-            if tsrc is not None and name not in fired:
+            if tsrc is not None and name not in undecl and name not in fired:
                 fail("alert-rules", "alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, os.path.basename(tf)))
-            if tsrc is not None and name not in quiet:
+            if tsrc is not None and name not in undecl and name not in quiet:
                 fail("alert-rules", "alert %s has no quiet case (a test with exp_alerts: []) in %s" % (name, os.path.basename(tf)))
 
 @rule("production-yaml")

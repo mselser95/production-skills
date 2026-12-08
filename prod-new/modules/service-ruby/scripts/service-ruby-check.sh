@@ -491,6 +491,36 @@ for e in spans:
 def yml_lines(src):
     """(indent, text) of non-blank, non-comment lines"""
     return [(len(x) - len(x.lstrip()), x.strip()) for x in src.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+def test_cases(tl):
+    """(alertname, fired) per alert_rule_test item, whatever the key order inside the item; fired is None when the item declares no exp_alerts"""
+    out, i = [], 0
+    while i < len(tl):
+        if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not tl[i + 1][1].startswith("- "):
+            i += 1; continue
+        ii, k, items = tl[i + 1][0], i + 1, []
+        while k < len(tl):
+            ind, tx = tl[k]
+            if ind < ii or (ind == ii and not tx.startswith("- ")): break
+            if ind == ii: items.append([])
+            items[-1].append(k)
+            k += 1
+        for it in items:
+            name, fired = None, None
+            for k2 in it:
+                ind, tx = tl[k2]
+                if k2 == it[0]: tx, ind = tx[2:], ii + 2
+                if ind != ii + 2: continue
+                m = re.fullmatch(r"alertname: (\S+)", tx)
+                if m: name = m.group(1)
+                if tx.startswith("exp_alerts:"):
+                    rest = re.sub(r"(^|\s)#.*", "", tx[len("exp_alerts:"):]).strip()  # an inline comment is cut at the first " #" (also inside a quoted flow-list string: that can only leave a still-"[" value, never turn a list into "[ ]")
+                    nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                    if re.fullmatch(r"\[\s*\]", rest): fired = False
+                    elif rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2): fired = True
+                    else: fired = None  # bare, null or ~: promtool reads them as "no alerts" but the module wants a stated quiet case
+            if name is not None: out.append((name, fired))
+        i = k
+    return out
 rules_files = [x for x in files_all if re.fullmatch(r"observability/alerts/[a-z-]+\.rules\.yml", x)]
 tests_files = [x for x in files_all if re.fullmatch(r"observability/alerts/[a-z-]+\.rules\.test\.yml", x)]
 for tf in tests_files:
@@ -506,15 +536,20 @@ if rules_files:
     if "latest" in lock.get("prometheus.tag", []): fail("alert-rules", "observability/image.lock prometheus.tag must not be latest")
     runbook = read("observability/RUNBOOK.md")
     if runbook is None: fail("alert-rules", "observability/RUNBOOK.md is missing")
-    anchors, fence = set(), False
+    anchors, fence = set(), None  # fence: (char, length) of the open CommonMark fence
     for ln in (runbook or "").splitlines():
-        if ln.lstrip().startswith("```"): fence = not fence; continue
-        mt = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
+        if fence is not None:
+            fm = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", ln)
+            if fm and fm.group(1)[0] == fence[0] and len(fm.group(1)) >= fence[1]: fence = None
+            continue
+        fm = re.match(r" {0,3}(`{3,}|~{3,})(.*)", ln)
+        if fm and not (fm.group(1)[0] == "`" and "`" in fm.group(2)): fence = (fm.group(1)[0], len(fm.group(1))); continue
+        mt = re.fullmatch(r"## (.+?)\s*", ln)
         if mt: anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", mt.group(1).lower())))
     for rf in rules_files:
         tf, base = rf.replace(".rules.yml", ".rules.test.yml"), os.path.basename(rf)
         tsrc = read(tf)
-        fired = set()
+        fired, quiet, undecl = set(), set(), []
         if tsrc is None: fail("alert-rules", "%s has no sibling %s" % (rf, os.path.basename(tf)))
         else:
             tl = yml_lines(tsrc)
@@ -524,17 +559,12 @@ if rules_files:
                 if inlist and ind == 0 and not tx.startswith("- "): inlist = False
                 if inlist and tx.startswith("- "): entries_rf.append(tx[2:].strip().strip("\"'"))
             if entries_rf != [base]: fail("alert-rules", "%s rule_files must list exactly %s (found %s)" % (tf, base, entries_rf))
-            for i, (ind, tx) in enumerate(tl):
-                mt = re.fullmatch(r"alertname: (\S+)", tx)
-                if not mt: continue
-                for ind2, tx2 in tl[i + 1:]:
-                    if re.fullmatch(r"alertname: \S+", tx2): break
-                    if tx2.startswith("exp_alerts:"):
-                        rest = tx2[len("exp_alerts:"):].strip()
-                        j = tl.index((ind2, tx2), i + 1)
-                        nxt = tl[j + 1] if j + 1 < len(tl) else (0, "")
-                        if (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ind2): fired.add(mt.group(1))
-                        break
+            for nm, fi in test_cases(tl):
+                if fi is None:
+                    if nm not in undecl: undecl.append(nm)
+                elif fi: fired.add(nm)
+                else: quiet.add(nm)
+            for nm in undecl: fail("alert-rules", "%s: the alert_rule_test for %s has no exp_alerts: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the list of expected alerts (a firing case)" % (os.path.basename(tf), nm))
         cur, ann, scal, seen = None, None, None, {}
         for ind, tx in yml_lines(read(rf) or ""):
             if scal is not None:
@@ -552,7 +582,8 @@ if rules_files:
             if rb is None or not rb.startswith("RUNBOOK.md#"): fail("alert-rules", "alert %s has no runbook annotation of the form RUNBOOK.md#anchor" % name)
             elif rb[len("RUNBOOK.md#"):] not in anchors: fail("alert-rules", "alert %s runbook anchor %s has no matching ## heading in RUNBOOK.md" % (name, rb))
             elif name.lower() not in anchors: fail("alert-rules", "alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
-            if tsrc is not None and name not in fired: fail("alert-rules", "alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, os.path.basename(tf)))
+            if tsrc is not None and name not in undecl and name not in fired: fail("alert-rules", "alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, os.path.basename(tf)))
+            if tsrc is not None and name not in undecl and name not in quiet: fail("alert-rules", "alert %s has no quiet case (a test with empty exp_alerts) in %s" % (name, os.path.basename(tf)))
 
 # ---- config-docs
 cfgsrc = read("lib/svc/shell/config.rb") or ""
