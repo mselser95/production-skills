@@ -6,12 +6,12 @@ Reference subject: `two_tier`. Vectors: `patterns/vectors/two_tier.json`. Readin
 
 ## Contract
 
-1. L1 is bounded by entry count. An implementation also weighs by bytes; the vectors pin the count.
-2. L1 entries expire: ttl <= `l1_ttl_ms`, and an L1 entry copied from L2 never outlives that L2 entry (it takes the L2 remaining life when that is shorter). The reference refuses `l1_ttl_ms` above `l2_ttl_ms`.
-3. The L2 fill is guarded like cache-aside's: lease on the miss, voided by the delete. A refused fill fills NEITHER tier, so a reader that loaded before a write cannot leave the old value in L2 or in its own L1. A reader told the lease is held loads and serves without filling.
-4. A write commits, deletes the L2 key, drops the writer's own L1 entry (before anything on the bus can fail), then publishes the invalidation.
-5. The bus is best effort: a message may be lost or DELAYED. Neither changes the bound: an L1 entry's staleness is at most min(`l1_ttl_ms`, the remaining life of its L2 entry), whatever the bus does. A delayed message that arrives inside that bound clears the entry when it arrives.
-6. A second read in one process is served by L1 and does not touch L2.
+1. [tt.a] L1 is bounded by entry count. An implementation also weighs by bytes; the vectors pin the count.
+2. [tt.b] L1 entries expire: ttl <= `l1_ttl_ms`, and an L1 entry copied from L2 never outlives that L2 entry (it takes the L2 remaining life when that is shorter). The reference refuses `l1_ttl_ms` above `l2_ttl_ms`.
+3. [tt.c] The L2 fill is guarded like cache-aside's: lease on the miss, voided by the delete. A refused fill fills NEITHER tier, so a reader that loaded before a write cannot leave the old value in L2 or in its own L1. A reader told the lease is held loads and serves without filling.
+4. [tt.d] A write commits, deletes the L2 key, drops the writer's own L1 entry (before anything on the bus can fail), then publishes the invalidation.
+5. [tt.e] The bus is best effort: a message may be lost or DELAYED. Neither changes the bound: an L1 entry's staleness is at most min(`l1_ttl_ms`, the remaining life of its L2 entry), whatever the bus does. A delayed message that arrives inside that bound clears the entry when it arrives.
+6. [tt.f] A second read in one process is served by L1 and does not touch L2.
 
 ## Store requirements
 
@@ -43,3 +43,4 @@ Lost or delayed bus message: at most `l1_ttl_ms` (and never past the L2 entry's 
 - `two_tier.unguarded-l2-fill-leaves-the-old-value-until-the-l2-ttl`: FAILURE MODE, the specified fallback without a guarded fill: the stale value sits in L2 for the whole L2 TTL and is copied into L1 each time
 - `two_tier.delayed-invalidation-is-bounded-by-the-l1-ttl`: a bus message delayed past the L1 TTL changes nothing: the L1 entry expires on its own, so the bound holds whatever the bus does
 - `two_tier.delayed-invalidation-arriving-in-time-clears-l1`: a delayed message that arrives inside the L1 TTL clears the L1 entry when it arrives
+- `two_tier.a-reader-told-the-lease-is-held-fills-neither-tier`: a reader told the lease is held loads and serves, fills neither the shared tier nor its own L1, and goes back to the shared tier on its next read

@@ -6,11 +6,11 @@ Reference subject: `write_through`. Vectors: `patterns/vectors/write_through.jso
 
 ## Contract
 
-1. Order: commit first, cache second. A failed commit leaves the cache untouched.
-2. Every cached value carries the version the origin gave it. The put is an atomic compare-and-set: a put of an older version never replaces a newer one. This closes the reader-fill race and two writers whose puts arrive out of order.
-3. Reads fill under the version they read, through the same guarded put. A tombstone is a miss for a reader.
-4. A put that fails after a successful commit does not fail the write. The repair writes a TOMBSTONE, an entry with the write's version and no value: it hides the old value from readers and still refuses an older fill that arrives after the repair. If the tombstone cannot be written either, the TTL is the bound.
-5. The guard compares only against a PRESENT entry. It holds across the repair (the tombstone), but not once the entry or the tombstone is gone: an EXPIRY or an EVICTION lets an older fill win (vector `write_through.evicted-tombstone-lets-an-older-fill-win`), and the older value is then served for at most the TTL. A reader that loads faster than the TTL avoids the expiry case only; nothing in the client avoids an eviction. Size the cache so entries are not evicted within their lifetime, or accept the TTL bound.
+1. [wt.a] Order: commit first, cache second. A failed commit leaves the cache untouched.
+2. [wt.b] Every cached value carries the version the origin gave it. The put is an atomic compare-and-set: a put of an older version never replaces a newer one. This closes the reader-fill race and two writers whose puts arrive out of order.
+3. [wt.c] Reads fill under the version they read, through the same guarded put. A tombstone is a miss for a reader.
+4. [wt.d] A put that fails after a successful commit does not fail the write. The repair writes a TOMBSTONE, an entry with the write's version and no value: it hides the old value from readers and still refuses an older fill that arrives after the repair. If the tombstone cannot be written either, the TTL is the bound.
+5. [wt.e] The guard compares only against a PRESENT entry. It holds across the repair (the tombstone), but not once the entry or the tombstone is gone: an EXPIRY or an EVICTION lets an older fill win (vector `write_through.evicted-tombstone-lets-an-older-fill-win`), and the older value is then served for at most the TTL. A reader that loads faster than the TTL avoids the expiry case only; nothing in the client avoids an eviction. Size the cache so entries are not evicted within their lifetime, or accept the TTL bound.
 
 ## Store requirements
 
@@ -39,3 +39,6 @@ Guard on: a write is visible to the next read, unless the guarding entry was los
 - `write_through.unguarded-put-bound-is-the-ttl`: FAILURE MODE, the specified fallback without an atomic version compare: the older reader's put wins and is served until the TTL
 - `write_through.tombstone-blocks-an-older-fill-after-the-repair`: after a failed put the repair leaves a tombstone carrying the version, so an older reader's fill arriving later is still refused
 - `write_through.evicted-tombstone-lets-an-older-fill-win`: FAILURE MODE: if the tombstone is evicted before an older reader's fill arrives the guard is gone and the stale value is served for at most the TTL
+- `write_through.two-writers-whose-puts-arrive-out-of-order-keep-the-newer`: two writers commit versions 2 and 3 and the older put arrives last: the guarded put refuses it
+- `write_through.a-tombstone-is-a-miss-and-the-reader-refills-over-it`: after a failed put left a tombstone a reader loads the origin and refills at the version it read; the next read is a hit
+- `write_through.a-failed-repair-leaves-the-old-value-until-the-ttl`: if the put and the tombstone both fail the write still succeeds and the old value is served until the TTL

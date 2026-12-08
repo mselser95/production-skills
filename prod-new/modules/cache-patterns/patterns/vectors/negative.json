@@ -58,5 +58,19 @@
    {"op": "fault", "target": "store", "on": "get", "mode": "fail", "times": 1},
    {"op": "get", "key": "u:9", "as": "a"}
   ],
-  "expect": {"results": {"a": {"value": null, "source": "origin-notfound"}}, "store": {"u:9": null}}}
+  "expect": {"results": {"a": {"value": null, "source": "origin-notfound"}}, "store": {"u:9": null}}},
+ {"id": "negative.an-empty-value-is-data-not-absence", "title": "a row whose value is the empty string is data: it is cached as a hit and returned as the empty string, while a missing row is a negative marker that answers not found", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": ""}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "found"},
+   {"op": "get", "key": "u:1", "as": "found-again"},
+   {"op": "get", "key": "u:9", "as": "missing"},
+   {"op": "get", "key": "u:9", "as": "missing-again"}
+  ],
+  "expect": {"results": {"found-again": {"value": "", "source": "hit"}, "missing-again": {"value": null, "source": "negative"}}, "store": {"u:1": {"value": {"val": ""}}, "u:9": {"value": {"neg": true}}}}},
+ {"id": "negative.a-reader-told-the-lease-is-held-does-not-fill-a-marker", "title": "a reader that misses a missing row while another holds the lease is told it is held: it serves not found from the origin and writes no marker, so a create is never hidden by it", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "holder", "do": "get", "key": "u:9"}], "order": ["holder"], "abandon": ["holder"]},
+   {"op": "get", "key": "u:9", "as": "told-held"}
+  ],
+  "expect": {"results": {"told-held": {"value": null, "source": "origin-notfound"}}, "store": {"u:9": null}, "calls": {"origin_load": 2}, "metrics": {"lease_held": 1, "fill_refused": 0}}}
 ]}

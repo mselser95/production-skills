@@ -6,13 +6,13 @@ Reference subject: `swr`. Vectors: `patterns/vectors/swr.json`. Reading the vect
 
 ## Contract
 
-1. Fresh entries never touch the origin.
-2. A stale read inside the swr window returns the stale value immediately, marked, and queues ONE revalidation per key per process, however many readers arrive. This holds during an origin outage too: the stale read does not ask the origin.
-3. The stale read itself performs no origin call; the revalidation runs in the background (the reference's `drain`).
-4. A failed revalidation leaves the entry as it is: it does not delete it and does not extend its window.
-5. Past the swr window the load is synchronous, and the caller is not served stale unless the load fails.
-6. Stale-if-error is a bound the code enforces: past fresh + sie_ms the stale value is not served by the error path, even though the store still holds it (retention is longer than the bound on purpose). The error surfaces.
-7. With nothing cached and the origin down there is nothing to serve: an error.
+1. [sw.a] Fresh entries never touch the origin.
+2. [sw.b] A stale read inside the swr window returns the stale value immediately, marked, and queues ONE revalidation per key per process, however many readers arrive. This holds during an origin outage too: the stale read does not ask the origin.
+3. [sw.c] The stale read itself performs no origin call; the revalidation runs in the background (the reference's `drain`).
+4. [sw.d] A failed revalidation leaves the entry as it is: it does not delete it and does not extend its window.
+5. [sw.e] Past the swr window the load is synchronous, and the caller is not served stale unless the load fails.
+6. [sw.f] Stale-if-error is a bound the code enforces: past fresh + sie_ms the stale value is not served by the error path, even though the store still holds it (retention is longer than the bound on purpose). The error surfaces.
+7. [sw.g] With nothing cached and the origin down there is nothing to serve: an error.
 
 ## Failure modes
 

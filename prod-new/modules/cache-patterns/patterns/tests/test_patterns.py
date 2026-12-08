@@ -8,6 +8,7 @@ Run: python3 -I -B patterns/tests/test_patterns.py   (standard library only; it 
   * VECTOR_IDS below must equal the ids in vectors/*.json, so a vector with no test (or a test for a vector that is gone) fails.
 """
 import functools
+import importlib.machinery
 import json
 import os
 import shutil
@@ -21,6 +22,22 @@ sys.path.insert(0, os.path.join(HERE, "..", "ref"))
 sys.dont_write_bytecode = True
 import mutants  # noqa: E402
 import runner  # noqa: E402
+
+# Every mutant and variant re-imports the whole reference from a scratch copy, and only ONE file of that copy differs from the original. Compiling
+# the other five again is most of a mutant's cost, so the compiled code is kept by the exact bytes of its source: a changed file is a different key
+# and is compiled again, an unchanged one is not. (The code object carries no module name; relative imports resolve from the importing package.)
+_COMPILED = {}
+_SOURCE_TO_CODE = importlib.machinery.SourceFileLoader.source_to_code
+
+
+def _source_to_code_once(self, data, path, *, _optimize=-1):
+    key = bytes(data)
+    if key not in _COMPILED:
+        _COMPILED[key] = _SOURCE_TO_CODE(self, data, path, _optimize=_optimize)
+    return _COMPILED[key]
+
+
+importlib.machinery.SourceFileLoader.source_to_code = _source_to_code_once
 
 REF = os.path.join(HERE, "..", "ref")
 VEC = os.path.join(HERE, "..", "vectors")
@@ -40,6 +57,7 @@ VECTOR_IDS = {
         'aside.dead-lease-holder-expires',
         'aside.unguarded-stale-set-heals-at-ttl',
         'aside.dropped-fill-is-not-an-error',
+        'aside.failed-delete-is-not-an-error',
     ],
     'guards': [
         'guards.big-value-is-served-but-never-cached',
@@ -126,6 +144,8 @@ VECTOR_IDS = {
         'negative.unguarded-marker-bound-is-the-negative-ttl',
         'negative.store-error-is-never-cached-as-absence',
         'negative.store-error-on-a-missing-row-writes-no-marker',
+        'negative.an-empty-value-is-data-not-absence',
+        'negative.a-reader-told-the-lease-is-held-does-not-fill-a-marker',
     ],
     'read_through': [
         'read_through.loads-once-then-hits',
@@ -172,6 +192,7 @@ VECTOR_IDS = {
         'ttl_jitter.no-jitter-config-is-refused',
         'ttl_jitter.jitter-above-the-band-is-refused',
         'ttl_jitter.upper-edge-reaches-the-top',
+        'ttl_jitter.the-injected-source-decides-each-ttl',
     ],
     'two_tier': [
         'two_tier.second-read-is-served-by-l1',
@@ -186,6 +207,7 @@ VECTOR_IDS = {
         'two_tier.unguarded-l2-fill-leaves-the-old-value-until-the-l2-ttl',
         'two_tier.delayed-invalidation-is-bounded-by-the-l1-ttl',
         'two_tier.delayed-invalidation-arriving-in-time-clears-l1',
+        'two_tier.a-reader-told-the-lease-is-held-fills-neither-tier',
     ],
     'write_behind': [
         'write_behind.queue-bound-rejects-with-backpressure',
@@ -208,6 +230,9 @@ VECTOR_IDS = {
         'write_through.unguarded-put-bound-is-the-ttl',
         'write_through.tombstone-blocks-an-older-fill-after-the-repair',
         'write_through.evicted-tombstone-lets-an-older-fill-win',
+        'write_through.two-writers-whose-puts-arrive-out-of-order-keep-the-newer',
+        'write_through.a-tombstone-is-a-miss-and-the-reader-refills-over-it',
+        'write_through.a-failed-repair-leaves-the-old-value-until-the-ttl',
     ],
     'in_process': [
         'in_process.least-recently-used-entry-is-evicted-first',
@@ -246,6 +271,7 @@ VECTOR_IDS = {
         'in_process.invalidating-before-the-commit-lets-a-load-store-the-old-value',
         'in_process.write-commits-then-invalidates',
         'in_process.expiry-or-eviction-during-a-load-does-not-fence-it',
+        'in_process.a-failed-detached-load-refuses-nothing',
     ],
     'materialized_view': [
         'materialized_view.visibility-lag-is-at-most-period-plus-duration',

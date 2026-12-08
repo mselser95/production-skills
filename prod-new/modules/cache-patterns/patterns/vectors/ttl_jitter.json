@@ -38,5 +38,11 @@
   "steps": [
    {"op": "get", "key": "u:1", "as": "a"}
   ],
-  "expect": {"store": {"u:1": {"ttl_ms": 69000}}}}
+  "expect": {"store": {"u:1": {"ttl_ms": 69000}}}},
+ {"id": "ttl_jitter.the-injected-source-decides-each-ttl", "title": "each fill takes its TTL from the next value of the injected source and nothing else: draws of 0.25 and 0.75 give exactly 92.5 % and 107.5 % of the base", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "origin": {"rows": {"u:1": "v1", "u:2": "v2"}}, "rng": [0.25, 0.75],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:2", "as": "b"}
+  ],
+  "expect": {"store": {"u:1": {"ttl_ms": 55500}, "u:2": {"ttl_ms": 64500}}}}
 ]}

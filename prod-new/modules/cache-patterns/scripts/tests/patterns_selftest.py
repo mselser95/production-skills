@@ -253,7 +253,9 @@ red("the table lists a claim the contract does not number", "CLAIMS", lambda d: 
 red("a vector sits under no claim", "CLAIMS", lambda d: jedit(d, "patterns/vectors/in_process.json", lambda j: j["vectors"].append(dict(j["vectors"][0], id="in_process.not-in-the-table"))))
 red("the table lists a vector that does not exist", "CLAIMS", lambda d: edit(d, "patterns/vectors/in_process.json", '"id": "in_process.an-unbounded-cache-is-refused"', '"id": "in_process.an-unbounded-cache-is-refusedx"'))
 red("a claim has no mutant that one of its vectors must catch", "CLAIMS", lambda d: edit(d, "patterns/tests/mutants.py", "'in_process.a-caller-that-mutates-its-result-cannot-change-the-cache'", "'in_process.an-unbounded-cache-is-refused'"))
-red("a contract outside the table numbers claim ids", "CLAIMS", lambda d: edit(d, "patterns/contracts/two_tier.md", "1. L1 is bounded", "1. [tt.a] L1 is bounded"))
+red("a contract is outside the table", "CLAIMS", lambda d: (wr(d, "patterns/contracts/extra.md", rd(d, "patterns/contracts/guards.md")), wr(d, "patterns/vectors/extra.json", rd(d, "patterns/vectors/guards.json")), edit(d, "patterns/patterns.tsv", "guards\tcontracts/guards.md\tvectors/guards.json\tguards\n", "guards\tcontracts/guards.md\tvectors/guards.json\tguards\nextra\tcontracts/extra.md\tvectors/extra.json\tguards\n")))
+red("a numbered rule of a table contract has no claim id", "CLAIMS", lambda d: edit(d, IP_C, "\n\n## Store requirements", "\n9. A rule nobody pinned.\n\n## Store requirements"))
+red("a claim's only mutant is one that dies by a crash", "CLAIMS", lambda d: edit(d, "patterns/tests/mutants.py", 'CRASH_EXPECTED = {"xfetch-no-clamp", ', 'CRASH_EXPECTED = {"xfetch-no-clamp", "xfetch-zero-draw-never-refreshes", '))
 red("the in_process fence claim loses its vectors from the table's contract", "CLAIMS", lambda d: edit(d, IP_C, "8. [ip.h]", "8."))
 def _digest_alone_skips_nothing():
     """The digest variable without the nested marker (a stale variable in someone's shell) must not skip the unit tests; with both, it does."""
