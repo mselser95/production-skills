@@ -1,0 +1,2 @@
+SET SESSION lock_wait_timeout = 5;
+CREATE SERVER s FOREIGN DATA WRAPPER mysql OPTIONS (HOST 'h');
