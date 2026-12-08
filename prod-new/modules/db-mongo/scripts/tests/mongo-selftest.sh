@@ -141,6 +141,42 @@ mut BACKUP         'sub mongo/compose.yml "mongo_monitor_password, mongo_backup_
 mut BACKUP         'sub mongo/bootstrap/backup.sh "chmod 0644" "chmod 0600"'
 mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "# mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js"'
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "featureCompatibilityVersion" "fcvX" all'
+# honest variants of the backup service's secrets (decided on the parsed structure, not the text): all stay green
+BKS='secrets: [mongo_ca, mongo_backup_password]'
+keep 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_extra_config]"'
+keep 'sub mongo/compose.yml "'"$BKS"'" "secrets:
+    - mongo_backup_password
+    - mongo_ca"'
+keep 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca,
+        mongo_backup_password,
+      ]"'
+keep 'sub mongo/compose.yml "'"$BKS"'" "secrets:
+      - source: mongo_ca
+      - source: \"mongo_backup_password\"
+        mode: 0400"'
+keep 'sub mongo/compose.yml "'"$BKS"'" "secrets: [\"mongo_ca\", '"'"'mongo_backup_password'"'"']   # the two it needs"'
+# ... and the same service mounting another role's password is a leak
+mut BACKUP         'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_root_password]"'
+# a secret the init service mounts but init.sh no longer reads, and one it reads but never exports to the role script
+mut BACKUP         'sub mongo/bootstrap/init.sh "; BAK_PW=\$(cat \"\$S/mongo_backup_password\")" ""'
+mut BACKUP         'sub mongo/bootstrap/init.sh "export ROOT_PW APP_PW RO_PW MIG_PW MON_PW BAK_PW" "export ROOT_PW APP_PW RO_PW MIG_PW BAK_PW"'
+mut BACKUP         'sub mongo/bootstrap/10-roles.js "process.env.MON_PW" "process.env.OTHER_PW" all'
+# heredoc / echo decoys of a statement that must RUN
+mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "cat <<EOD >/dev/null
+mongosh --file /bootstrap/15-limits.js
+EOD"'
+mut BACKUP         'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "cat <<EOD >/dev/null
+\$S/mongo_backup_password
+EOD
+:"'
+mut BACKUP         'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "echo \"for r in root backup; do\"
+for r in root app readonly migrator monitor; do"'
+mut BACKUP         'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "cat <<EOD >/dev/null
+for r in root app readonly migrator monitor backup; do
+EOD
+for r in root app readonly migrator monitor; do"'
+# the healthcheck test no longer asks for the primary, while a comment still names isWritablePrimary
+mut HEALTHCHECK    'sub mongo/compose.yml "db.hello().isWritablePrimary ? 0 : 1" "db.hello().ok ? 0 : 1"'
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]
