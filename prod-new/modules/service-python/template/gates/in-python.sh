@@ -29,15 +29,21 @@ done <"$lock"
 command -v docker >/dev/null || die "docker is needed"
 name="${IN_PYTHON_NAME:-in-python}-$$"
 work="$(mktemp -d "${TMPDIR:-/tmp}/in-python.XXXXXX")"
-mkdir "$work/app" "$work/tool" "$work/cid"
+mkdir "$work/app" "$work/tool"
+# the cidfiles live in their OWN private directory, never mounted: code inside a container can write to $work (it is mounted rw) but not here
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-python-cid.XXXXXX")"
 # Remove only what THIS invocation created: by container id from --cidfile (the runtime writes it only after it created the container),
-# never by name (a name can belong to someone else's container). $work is this script's own mktemp directory.
+# never by name (a name can belong to someone else's container). $work and $cidd are this script's own mktemp directories.
+rm_created() { # <cidfile>: remove the container THIS run created, by the id the runtime wrote there
+  local id
+  id="$(cat "$1" 2>/dev/null)" || return 0
+  # a container id is exactly one line of 64 lowercase hex digits: anything else (garbage, two lines) removes nothing
+  if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+}
 cleanup() {
-  local f
-  for f in "$work/cid/sync.cid" "$work/cid/run.cid"; do
-    if [ -s "$f" ]; then docker rm -f "$(cat "$f")" >/dev/null 2>&1 || true; fi
-  done
-  rm -rf "$work"
+  [ ! -s "$cidd/sync.cid" ] || rm_created "$cidd/sync.cid"
+  [ ! -s "$cidd/run.cid" ] || rm_created "$cidd/run.cid"
+  rm -rf "$work" "$cidd"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -49,9 +55,9 @@ limits=(--rm --init --cpus 2 --memory 3g --pids-limit 512 --user "$(id -u):$(id 
   -e UV_LOCKED=1 -e UV_PYTHON_DOWNLOADS=never -e UV_CACHE_DIR=/tmp/uvcache -e UV_LINK_MODE=copy
   -e PYTHONDONTWRITEBYTECODE=1 -v "$work:/w" -w /w/app)
 tool='export PATH=/w/tool/bin:$PATH PYTHONPATH=/w/tool;'
-timeout "${IN_PYTHON_SYNC_TIMEOUT:-300}" docker run "${limits[@]}" --cidfile "$work/cid/sync.cid" --name "$name-sync" "$image" sh -c \
+timeout "${IN_PYTHON_SYNC_TIMEOUT:-300}" docker run "${limits[@]}" --cidfile "$cidd/sync.cid" --name "$name-sync" "$image" sh -c \
   "set -e; pip install --quiet --disable-pip-version-check --target /w/tool --require-hashes --only-binary=:all: -r ci/uv-requirements.txt; $tool uv sync --locked --no-build"
 rc=0
-timeout "${IN_PYTHON_TIMEOUT:-110}" docker run "${limits[@]}" --network none -e UV_OFFLINE=1 --cidfile "$work/cid/run.cid" --name "$name-run" "$image" \
+timeout "${IN_PYTHON_TIMEOUT:-110}" docker run "${limits[@]}" --network none -e UV_OFFLINE=1 --cidfile "$cidd/run.cid" --name "$name-run" "$image" \
   sh -c "$tool exec \"\$@\"" sh "$@" || rc=$?
 exit "$rc"

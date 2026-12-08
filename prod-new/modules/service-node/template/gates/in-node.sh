@@ -66,7 +66,12 @@ src_mount="$unit:/src:ro"; [ "${IN_NODE_WRITABLE:-0}" != 1 ] || src_mount="$unit
 name="${IN_NODE_NAME:-in-node-$$}"
 cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-node.XXXXXX")"
 cleanup() {
-  if [ -s "$cidd/cid" ]; then docker rm -f "$(cat "$cidd/cid")" >/dev/null 2>&1 || true; fi
+  if [ -s "$cidd/cid" ]; then
+    local id
+    id="$(cat "$cidd/cid" 2>/dev/null)" || id=""
+    # a container id is exactly one line of 64 lowercase hex digits: anything else (garbage, two lines) removes nothing
+    if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+  fi
   rm -rf "$cidd"
 }
 trap cleanup EXIT

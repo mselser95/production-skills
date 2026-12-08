@@ -12,7 +12,12 @@ OSV_IMAGE="$(image_ref "$unit" OSV_IMAGE)"
 cfg="$(mktemp)"; cidd="$(mktemp -d "${TMPDIR:-/tmp}/audit.XXXXXX")"; name="${IN_NODE_NAME:-in-node-$$}-audit"
 # `timeout` kills only the docker client: remove the container THIS run created, by id from --cidfile (never by name: it may be someone else's)
 cleanup() {
-  if [ -s "$cidd/cid" ]; then docker rm -f "$(cat "$cidd/cid")" >/dev/null 2>&1 || true; fi
+  if [ -s "$cidd/cid" ]; then
+    local id
+    id="$(cat "$cidd/cid" 2>/dev/null)" || id=""
+    # a container id is exactly one line of 64 lowercase hex digits: anything else (garbage, two lines) removes nothing
+    if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+  fi
   rm -rf "$cfg" "$cidd"
 }
 trap cleanup EXIT

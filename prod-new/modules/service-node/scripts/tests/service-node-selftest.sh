@@ -212,38 +212,88 @@ fresh; sed -i.b '/gates\/lock-verify.py/d' "$work/u/unit.mk"; dry="$(make -n -C 
 bash "$here/scripts/tests/lock-verify-selftest.sh" >"$work/lv.out" 2>&1 && ok "lock-verify selftest ($(tail -1 "$work/lv.out"))" || { bad "lock-verify selftest failed"; tail -20 "$work/lv.out"; }
 
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
-# timeout (`timeout` kills only the docker CLIENT). A fake `docker` on PATH records its calls and honours --cidfile: it writes an id only
-# on a successful create and refuses to start when the file already exists; FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile).
+# timeout (`timeout` kills only the docker CLIENT); the cidfile is in a private directory that no container mounts (code in a container could
+# otherwise write a foreign id there), and its content must be exactly one 64-hex id. A fake `docker` on PATH records its calls and honours
+# --cidfile (an id only on a successful create; refuses an existing file); FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile);
+# FAKE_FOREIGN=<id> makes the "container" write that id into every mounted path it can see; FAKE_CIDCONTENT=garbage|two corrupts the cidfile.
 fakebin="$work/fakebin"; mkdir -p "$fakebin"
 cat >"$fakebin/docker" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_DOCKER_LOG"
 cid=""; prev=""
-for a in "$@"; do [ "$prev" = --cidfile ] && cid="$a"; prev="$a"; done
+for a in "$@"; do
+  [ "$prev" = --cidfile ] && cid="$a"
+  if [ "$prev" = -v ] && [ -n "${FAKE_FOREIGN:-}" ]; then
+    src="${a%%:*}"   # the "container" writes a foreign id into every mounted path it can see
+    if [ -d "$src" ]; then
+      mkdir -p "$src/cid"
+      for f in "$src/cid" "$src/sync.cid" "$src/run.cid"; do [ -d "$f" ] || echo "$FAKE_FOREIGN" >"$f"; done
+      echo "$FAKE_FOREIGN" >"$src/cid/sync.cid"; echo "$FAKE_FOREIGN" >"$src/cid/run.cid"
+      find "$src" -name '*cid*' -type f 2>/dev/null | while read -r f; do echo "$FAKE_FOREIGN" >"$f"; done
+    fi
+  fi
+  prev="$a"
+done
 if [ "$1" = run ]; then
   [ -z "${FAKE_CONFLICT:-}" ] || { echo "name conflict" >&2; exit 125; }
-  if [ -n "$cid" ]; then [ ! -e "$cid" ] || exit 125; echo "id$$" >"$cid"; fi
+  if [ -n "$cid" ]; then
+    [ ! -e "$cid" ] || exit 125
+    case "${FAKE_CIDCONTENT:-}" in
+      garbage) echo "not-a-container-id" >"$cid" ;;
+      two) printf '%s\n%s\n' "$(printf '%064x' 1)" "$(printf '%064x' 2)" >"$cid" ;;
+      *) printf '%048x%016x\n' 0 "$$" >"$cid" ;;
+    esac
+  fi
   sleep "${FAKE_SLEEP:-30}"
 fi
 exit 0
 FAKE
 chmod +x "$fakebin/docker"
-fakerun() { # <wrapper> <FAKE_CONFLICT> <FAKE_SLEEP> [env...]: runs it with a 1 s timeout against the fake, log in $work/docker.log
-  : >"$work/docker.log"; local w="$1" c="$2" sl="$3"; shift 3
-  env "$@" PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$work/docker.log" FAKE_CONFLICT="$c" FAKE_SLEEP="$sl" IN_NODE_TIMEOUT=1 "$w" true >/dev/null 2>&1
+FOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+fakerun() { # <wrapper> <env...>: runs it with a 1 s timeout against the fake, log in $work/docker.log
+  : >"$work/docker.log"; local w="$1"; shift
+  env "$@" PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$work/docker.log" IN_NODE_TIMEOUT=1 "$w" true >/dev/null 2>&1
 }
-node_cases() { # <label> <wrapper>: the three behaviours; returns 0 when all hold
-  local w="$2" ok=0
-  fakerun "$w" 1 0 IN_NODE_NAME=someone-elses; grep -q '^rm ' "$work/docker.log" && { echo "$1: a name conflict removed something: $(grep '^rm ' "$work/docker.log")"; ok=1; }
-  fakerun "$w" "" 30; grep -Eq '^rm -f id[0-9]+$' "$work/docker.log" && ! grep -Eq '^rm .*in-node-' "$work/docker.log" || { echo "$1: a timed-out run did not remove its own id (or removed by name)"; ok=1; }
-  fakerun "$w" "" 0 IN_NODE_NAME=named; { grep -Eq '^rm -f id[0-9]+$' "$work/docker.log" && ! grep -Eq '^rm .*named' "$work/docker.log"; } || { echo "$1: a normal exit did not remove its id (or removed by name)"; ok=1; }
+node_cases() { # <label> <wrapper>: the behaviours; prints each broken one, returns 0 when all hold
+  local w="$2" ok=0 id64='^rm -f [0-9a-f]{64}$'
+  fakerun "$w" FAKE_CONFLICT=1 FAKE_SLEEP=0 IN_NODE_NAME=someone-elses; grep -q '^rm ' "$work/docker.log" && { echo "$1: a name conflict removed something: $(grep '^rm ' "$work/docker.log")"; ok=1; }
+  fakerun "$w" FAKE_SLEEP=30; { grep -Eq "$id64" "$work/docker.log" && ! grep -Eq '^rm .*in-node-' "$work/docker.log"; } || { echo "$1: a timed-out run did not remove its own id (or removed by name)"; ok=1; }
+  fakerun "$w" FAKE_SLEEP=0 IN_NODE_NAME=named; { grep -Eq "$id64" "$work/docker.log" && ! grep -Eq '^rm .*named' "$work/docker.log"; } || { echo "$1: a normal exit did not remove its id (or removed by name)"; ok=1; }
+  fakerun "$w" FAKE_SLEEP=0 FAKE_FOREIGN="$FOREIGN"; if [[ "$(grep '^rm ' "$work/docker.log")" == *"$FOREIGN"* ]]; then echo "$1: removed a foreign id a container wrote into a mounted path"; ok=1; fi
+  fakerun "$w" FAKE_SLEEP=0 FAKE_CIDCONTENT=garbage; grep -q '^rm ' "$work/docker.log" && { echo "$1: removed something on a garbage cidfile"; ok=1; }
+  fakerun "$w" FAKE_SLEEP=0 FAKE_CIDCONTENT=two; grep -q '^rm ' "$work/docker.log" && { echo "$1: removed something on a two-line cidfile"; ok=1; }
   return $ok
 }
+# static rule on the wrapper text: no --cidfile path lies under a directory a -v mounts (the unit itself, or a scratch dir)
+cidmount() { # <wrapper>: exit 1 and print the offender when a cidfile path is under a mounted source
+  python3 -I -B - "$1" <<'PYX'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+src = {m for m in re.findall(r'-v\s+"?\$\{?(\w+)', t)}
+if "src_mount" in src:
+    src |= {"unit"}
+bad = [c for c in re.findall(r'--cidfile\s+"?\$\{?(\w+)', t) if c in src]
+if "--cidfile" not in t:
+    print("no --cidfile at all"); sys.exit(1)
+if bad:
+    print("cidfile under a mounted directory: " + ",".join(bad)); sys.exit(1)
+PYX
+}
 fresh
-if o="$(node_cases in-node "$work/u/gates/in-node.sh")"; then ok "in-node.sh: a name conflict removes nothing; a timeout and a normal exit remove only its own id"; else bad "$o"; fi
-fresh; sed -i.b 's/docker rm -f "$(cat "$cidd\/cid")"/docker rm -f "$name"/' "$work/u/gates/in-node.sh"
+if o="$(node_cases in-node "$work/u/gates/in-node.sh")"; then ok "in-node.sh: removes only its own id (conflict, timeout, normal exit, foreign id in a mounted path, garbage and two-line cidfiles)"; else bad "$o"; fi
+fresh; sed -i.b 's/docker rm -f "$id"/docker rm -f "$name"/' "$work/u/gates/in-node.sh"
 if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh by-name mutation did not apply"
 elif node_cases in-node "$work/u/gates/in-node.sh" >/dev/null; then bad "in-node.sh removing by name stayed green"; else ok "in-node.sh: a trap that removes by name -> RED"; fi
+fresh; sed -i.b 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/' "$work/u/gates/in-node.sh"
+if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh no-validation mutation did not apply"
+elif node_cases in-node "$work/u/gates/in-node.sh" >/dev/null; then bad "in-node.sh without the 64-hex check stayed green"; else ok "in-node.sh: no 64-hex check on the cidfile -> RED"; fi
+fresh
+for w in in-node audit; do
+  if cidmount "$work/u/gates/$w.sh" >/dev/null; then ok "$w.sh: no --cidfile path under a mounted directory"; else bad "$w.sh: $(cidmount "$work/u/gates/$w.sh")"; fi
+done
+fresh; sed -i.b 's/--cidfile "$cidd\/cid"/--cidfile "$unit\/cid"/' "$work/u/gates/in-node.sh"
+if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh cidfile-under-mount mutation did not apply"
+elif cidmount "$work/u/gates/in-node.sh" >/dev/null; then bad "in-node.sh with the cidfile under the mounted unit stayed green"; else ok "in-node.sh: a cidfile under the mounted unit -> RED"; fi
 
 echo "service-node-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]
