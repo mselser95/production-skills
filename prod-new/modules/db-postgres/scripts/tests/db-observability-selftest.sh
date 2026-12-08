@@ -38,6 +38,10 @@ parity="$obs/parity-check.sh"
 makefile="$scripts/../../../../Makefile"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/dbobs-selftest.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+# an interrupt or a TERM stops the jobs it started (they would outlive the scratch dir), then leaves with the usual 128+signal status
+JPIDS=()
+trap 'kill ${JPIDS[@]+"${JPIDS[@]}"} 2>/dev/null; exit 130' INT
+trap 'kill ${JPIDS[@]+"${JPIDS[@]}"} 2>/dev/null; exit 143' TERM
 ok=0; bad=0; skipped=0
 export TMPDIR="$tmp"   # the scrape test's scratch dir lands here, never in the real /tmp
 mkdir -p "$tmp/mut" "$tmp/runs" "$tmp/bin" "$tmp/empty"
@@ -97,10 +101,12 @@ replace_in() {
 JD="$tmp/jobs"; mkdir -p "$JD"
 JC=(); JSLOW=(); ITK=(); ITV=(); JI=0; DEFER_SLOW=0; JOBTAG=p   # JOBTAG: the job number inside a job (names its own run logs and canned files)
 # a SLOW job (DEFER_SLOW=1: a long wait or a long single process) starts at once, outside the pool, so its
-# wait overlaps the rest of the run; every other job starts from run_pool. State is forked at queue time either way.
+# wait overlaps the rest of the run; every other job starts from run_pool.
+# A slow job forks at QUEUE time (it sees the state of that moment); a pool job forks at FLUSH time: its arguments were captured by value
+# when it was queued, but globals and fixtures are read late, so a deferred case must not depend on state a later line changes.
 jadd() {
   local c; printf -v c '%q ' "$@"; JC+=("$c"); JI=$((${#JC[@]} - 1))
-  if [[ $DEFER_SLOW == 1 ]]; then JSLOW+=(started); ( ( job_body "$JI" ) ) & else JSLOW+=(pool); fi
+  if [[ $DEFER_SLOW == 1 ]]; then JSLOW+=(started); ( ( job_body "$JI" ) ) & JPIDS+=("$!"); else JSLOW+=(pool); fi
 }
 defer() { jadd "$@"; ITK+=(blk); ITV+=("$JI"); }
 job_body() { # IDX: runs in a subshell
@@ -110,13 +116,15 @@ job_body() { # IDX: runs in a subshell
   printf '%s %s %s\n' "$ok" "$bad" "$skipped" > "$JD/$i.tmp" && mv "$JD/$i.tmp" "$JD/$i.res"
 }
 run_pool() {
-  local fifo="$JD/tok" width="${SELFTEST_JOBS:-4}" i k lane tok
-  mkfifo "$fifo"; exec 3<>"$fifo"; rm -f "$fifo"
+  local fifo="$JD/tok" width="${SELFTEST_JOBS:-4}" i k
+  mkfifo "$fifo" && exec 3<>"$fifo" || { flunk "harness: the job-pool fifo could not be made, so no concurrency cap"; wait; return 1; }
+  rm -f "$fifo"
   for ((k = 0; k < width; k++)); do printf x >&3; done
   for i in "${!JC[@]}"; do
     [[ ${JSLOW[i]} == pool ]] || continue
-    read -r -n 1 -u 3 tok
+    read -r -n 1 -u 3 _ || { flunk "harness: a pool token could not be read (the concurrency cap would be lost)"; break; }
     ( ( job_body "$i" ); printf x >&3 ) &
+    JPIDS+=("$!")
   done
   wait
   exec 3>&-
@@ -169,9 +177,9 @@ flush_jobs() {
   for k in "${!ITK[@]}"; do
     v="${ITV[k]}"
     if [[ ${ITK[k]} == blk ]]; then
-      if [[ -r $JD/$v.res && -r $JD/$v.out ]] && read -r a b c < "$JD/$v.res" && [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]]; then
+      if [[ -r $JD/$v.res && -r $JD/$v.out ]] && read -r a b c < "$JD/$v.res" && [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] && ((a + b + c > 0)); then
         cat "$JD/$v.out"; ok=$((ok + a)); bad=$((bad + b)); skipped=$((skipped + c))
-      else flunk "harness: job $v left no result (it died before reporting)" "${JC[v]:0:100}"; fi
+      else flunk "harness: job $v left no result (it died before reporting, or counted no outcome at all)" "${JC[v]:0:100}"; fi
     else
       nm="${VM_NAME[v]}"; vjudge "$v"
       case "$VV" in
@@ -1272,7 +1280,7 @@ sc_hang() {
   out="$(tmo "${HANG_CEIL:-60}" env PATH="$tmp/bin:$PATH" FAKE_LOG="$hl" FAKE_HANG=1 FAKE_HANG_S="${HANGS:-120}" DB_SCRAPE_BUDGET_S=2 DB_SCRAPE_CLEANUP_S=1 bash "$1" ${SDB[@]+"${SDB[@]}"} 2>&1)"; rc=$?
   [[ $rc == 2 && $out == *"FAIL START"* && $out == *"(rc 124)"* ]]
 }
-sc_hang_short() { HANGS=3 HANG_CEIL=10 sc_hang "$1"; }
+sc_hang_short() { HANGS=3 HANG_CEIL=20 sc_hang "$1"; }
 # the exporter's own connection settings, read from its container (never printed whole)
 sc_tls() { # SCRIPT URI WANT-substring
   new_insp "$2"; srun "$1" "FAKE_INSPECT=$INSP"
@@ -1674,6 +1682,9 @@ STAMPLINE="printf 'postgres_backup_last_success_timestamp_seconds 0\\n' > \"\$pr
 bkm "backup.sh: a stamp written BEFORE the dump" "BK-ORDER" "$BS" "$TRAP" "$TRAP$STAMPLINE"
 bkm "backup.sh: an early stamp, then a decoy echo of the metric after the dump (the decoy must not rescue it)" "BK-ORDER" "$BS" "$TRAP" "$TRAP$STAMPLINE" 'mv "$dump_tmp" "$dump_final"' $'mv "$dump_tmp" "$dump_final"\necho postgres_backup_last_success_timestamp_seconds'
 bkm "backup.sh: the verification (pg_restore --list) moved AFTER the stamp" "BK-ORDER" "$BS" $'echo "backup.sh: wrote $dump_final ($entries entries) and the stamp"' $'echo "backup.sh: wrote $dump_final ($entries entries) and the stamp"\npg_restore --list "$dump_final" >/dev/null'
+bkm "backup.sh: umask 077 removed" "BK-UMASK" "$BS" $'umask 077\n' ''
+DUMPL='pg_dump --format=custom --lock-wait-timeout=60s --no-owner --no-password --file="$dump_tmp"'
+bkm "backup.sh: a SECOND real dump line (exactly one is allowed)" "BK-DUMP: want exactly one" "$BS" "$DUMPL"$'\n' "$DUMPL"$'\n'"$DUMPL"$'\n'
 bkm "backup.sh: the dump flag --lock-wait-timeout dropped" "BK-DUMP" "$BS" " --lock-wait-timeout=60s" ""
 bkm "backup.sh: the real dump command renamed (a variable holding the text is no dump)" "BK-DUMP" "$BS" 'pg_dump --format=custom' $'dumpcmd="pg_dump --format=custom --lock-wait-timeout=60s --file=$dump_tmp"\npg_dumpx --format=custom'
 bkm "backup.sh: the dump written straight to its final name" "BK-DUMP" "$BS" '--file="$dump_tmp"' '--file="$dump_final"'
