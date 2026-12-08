@@ -1,0 +1,18 @@
+# Flow F2. Needs: the fake API in `flaky` mode (the first answer is a 502, later ones the recorded 200).
+appId: com.example.accountmobile
+name: A failed load shows the error view, and Try again shows the account
+tags:
+  - account
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: error-notice
+- assertVisible: "The service is not available right now"
+- tapOn:
+    id: retry-button
+- assertVisible:
+    id: account-ready
+- assertVisible: "Operating account"
+- assertNotVisible:
+    id: error-notice

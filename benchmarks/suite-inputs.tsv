@@ -46,6 +46,7 @@ _shared/probes/skills-static-selftest.sh	.
 _shared/probes/skill-sql-live-selftest.sh	.
 _shared/probes/template-digest-selftest.sh	.
 _shared/probes/tests/probe-self-gate-selftest.sh	.
+prod-new/modules/mobile-react-native/scripts/tests/mobile-react-native-selftest.sh	.
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	.
 scripts/tests/assemble-multi-unit-selftest.sh	.
 scripts/tests/assemble-parity-selftest.sh	.

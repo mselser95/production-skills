@@ -4,7 +4,7 @@ cite: paper:local-first-software
 evidence: moderate
 thresholds: derived
 decision: whether an application's primary copy of user data lives on the user's devices with sync between them, or on a server with the client as a cache
-tools: web-react, web-vue, db-postgres
+tools: web-react, web-vue, db-postgres, mobile-react-native
 related: conflict-resolution-multi-writer, disconnected-writes-and-merge-procedures, embedded-vs-server-relational-store, crdt-state-vs-operation-and-invariant-limits, ui-rendering-model-choice
 ---
 ## When
@@ -30,4 +30,5 @@ Local-first gives instant interaction, offline work and data the user keeps, at 
 ## Alternatives
 - Client-side store with sync of a change log: none in tree; wins for single-user and small-group editing, and the tree has no device storage or sync module.
 - Server-primary web application, built with web-react (or web-vue) over its typed API client and db-postgres on the server: wins when cross-user queries and invariants dominate.
+- Server-primary native mobile client (React Native with Expo) over the same typed API client, built with mobile-react-native: the device holds nothing but secrets in its secure store and no copy of the user's data, so it sits on the server-primary side of this choice; the template has no offline store or sync. [tools: mobile-react-native]
 - Hosted sync engine for convergent types: none in tree.

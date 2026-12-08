@@ -1,0 +1,16 @@
+# Flow F1. Needs: a development build pointed at the fake API in `ready` mode (README, "End to end on a device").
+appId: com.example.accountmobile
+name: The account summary shows the name and the exact formatted balance
+tags:
+  - account
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: account-summary
+- assertVisible:
+    id: account-ready
+- assertVisible: "Operating account"
+- assertVisible: "€1,234,567.89"
+- assertNotVisible:
+    id: error-notice
