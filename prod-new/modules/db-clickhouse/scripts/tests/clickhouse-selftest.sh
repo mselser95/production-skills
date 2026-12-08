@@ -223,6 +223,68 @@ PARITY = [
  ("parity: DEFAULT dictGet", "SCHEMA", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt64 DEFAULT dictGet('d', 'a', toUInt64(1));\n")),
  ("parity: MATERIALIZED subquery", "SCHEMA", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt64 MATERIALIZED (SELECT 1);\n")),
  ("parity: DEFAULT call split from its parenthesis", "SCHEMA", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT file\n('/etc/passwd', 'RawBLOB');\n")),
+ ('parity: a heredoc quote hides a second statement (DROP)', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String COMMENT $$'$$; DROP TABLE app.events; ALTER TABLE app.events COMMENT COLUMN x $$'$$;\n")),
+ ('parity: a CREATE TABLE with nothing after the name (the classifier cannot parse it)', 'MIGRATION', write(M5, "CREATE TABLE app.x;\n")),
+ ('parity: a // comment hides a DROP from a client that stops at the first error', 'MIGRATION', write(M5, "ALTER TABLE app.events COMMENT COLUMN user_id 'x'; // ; DROP TABLE app.events;\n")),
+ ('parity: a // comment before CREATE', 'MIGRATION', write(M5, '// x\nCREATE TABLE IF NOT EXISTS app.events (tenant_id UInt64);\n')),
+ ('parity: a # comment', 'MIGRATION', write(M5, '# x\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n')),
+ ('parity: a #! comment', 'MIGRATION', write(M5, '#!x\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n')),
+ ("parity: a hex-escaped quoted system database in a projection", "MIGRATION", write(M5, "ALTER TABLE app.events ADD PROJECTION IF NOT EXISTS p9 (SELECT \"sy\\x73tem\".\"tables\".\"name\" ORDER BY tenant_id);\n")),
+ ("parity: a hex-escaped backtick system database in a DEFAULT", "MIGRATION", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT `sy\\x73tem`.`tables`.`name`;\n")),
+ ("parity: a hex-escaped quoted system database as a view source", "MIGRATION", write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id FROM \"sy\\x73tem\".\"numbers\";\n")),
+ ("parity: a hex-escaped function name", "MIGRATION", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT \"fi\\x6ce\"('/etc/passwd');\n")),
+ ("parity: a qualified name in a projection body", "SCHEMA", write(M5, "ALTER TABLE app.events ADD PROJECTION IF NOT EXISTS p9 (SELECT otherdb.t.x ORDER BY tenant_id);\n")),
+ ("parity: an unqualified view source", "SCHEMA", write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id FROM events;\n")),
+ ("parity: an unqualified view target", "SCHEMA", write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO events_hourly AS SELECT tenant_id FROM app.events;\n")),
+ ("parity: a view target in another database", "SCHEMA", write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO otherdb.t AS SELECT tenant_id FROM app.events;\n")),
+ ("parity: a view source in another database", "SCHEMA", write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id FROM otherdb.t;\n")),
+ ("parity: an unqualified ALTER target", "MIGRATION", write(M5, "ALTER TABLE events ADD COLUMN IF NOT EXISTS z String;\n")),
+ ('parity: a lone # is not a comment', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String #x\n;\n")),
+ ('parity: unterminated string literal', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String COMMENT 'abc;\n")),
+ ('parity: unterminated block comment', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String /* abc;\n")),
+ ('parity: no-break space between keywords', 'MIGRATION', write(M5, "ALTER\u00a0TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")),
+ ('parity: a byte order mark', 'MIGRATION', write(M5, "\ufeffALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")),
+ ('parity: ALTER with no action', 'MIGRATION', write(M5, "ALTER TABLE app.events;\n")),
+ ('parity: ALTER with a trailing comma', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String,;\n")),
+ ('parity: a one-word statement', 'MIGRATION', write(M5, "ALTER;\n")),
+ ('parity: ALTER ADD COLUMN with a column TTL', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String TTL event_time + INTERVAL 1 SECOND;\n")),
+ ('parity: CREATE TABLE column with a column TTL', 'SCHEMA', write(M5, "CREATE TABLE IF NOT EXISTS app.events (tenant_id UInt64, event_type String, event_time DateTime, z String TTL event_time + INTERVAL 1 SECOND) ENGINE = MergeTree PARTITION BY toYYYYMM(event_time) ORDER BY (tenant_id, event_type, event_time) TTL event_time + INTERVAL 13 MONTH DELETE;\n")),
+ ('parity: CREATE TABLE column EPHEMERAL', 'SCHEMA', write(M5, "CREATE TABLE IF NOT EXISTS app.events (tenant_id UInt64, event_type String, event_time DateTime, z String EPHEMERAL) ENGINE = MergeTree PARTITION BY toYYYYMM(event_time) ORDER BY (tenant_id, event_type, event_time) TTL event_time + INTERVAL 13 MONTH DELETE;\n")),
+ ('parity: ALTER-added DOUBLE money column', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS total_price DOUBLE;\n")),
+ ('parity: ALTER-added column of a type outside the allowlist', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z JSON;\n")),
+ ('parity: ALTER with per-query SETTINGS', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String SETTINGS mutations_sync = 2;\n")),
+ ('parity: ALTER ADD INDEX with a type outside the allowlist', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD INDEX IF NOT EXISTS i9 user_id TYPE hypothesis GRANULARITY 1;\n")),
+ ('parity: CREATE TABLE ON CLUSTER', 'MIGRATION', write(M5, "CREATE TABLE IF NOT EXISTS app.events ON CLUSTER c (tenant_id UInt64, event_type String, event_time DateTime, z String) ENGINE = MergeTree PARTITION BY toYYYYMM(event_time) ORDER BY (tenant_id, event_type, event_time) TTL event_time + INTERVAL 13 MONTH DELETE;\n")),
+ ('parity: MV with a comma join', 'SCHEMA', write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id, event_type, toStartOfHour(event_time) AS hour, count() AS events FROM app.events, otherdb.t;\n")),
+ ('parity: MV with SETTINGS', 'SCHEMA', write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id, event_type, toStartOfHour(event_time) AS hour, count() AS events FROM app.events GROUP BY tenant_id, event_type, hour SETTINGS max_threads = 1;\n")),
+ ('parity: MV with INTO OUTFILE', 'SCHEMA', write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id, event_type, toStartOfHour(event_time) AS hour, count() AS events FROM app.events INTO OUTFILE 'x';\n")),
+ ('parity: a CR ends the comment for the policy but not for the server (TRUNCATE hidden)', 'MIGRATION', write(M5, "-- a\rALTER TABLE app.events COMMENT COLUMN user_id 'x\nTRUNCATE TABLE app.events; --';\n")),
+ ('parity: a CRLF line ending', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\r\n")),
+ ('parity: a double-quoted function name (dictGet)', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT \"dictGet\"('d','a',toUInt64(1));\n")),
+ ('parity: a double-quoted function name (file)', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT \"file\"('/etc/passwd');\n")),
+ ('parity: a double-quoted function name (url)', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT \"url\"('http://x.invalid/a', 'CSV');\n")),
+ ('parity: a double-quoted system.tables name in a DEFAULT', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String DEFAULT \"system\".\"tables\".\"name\";\n")),
+ ('parity: a double-quoted function in a projection', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD PROJECTION IF NOT EXISTS p9 (SELECT \"file\"('/etc/passwd') ORDER BY tenant_id);\n")),
+ ('parity: a double-quoted other database', 'MIGRATION', write(M5, "ALTER TABLE \"app_meta\".\"schema_migrations\" ADD COLUMN IF NOT EXISTS z String;\n")),
+ ('parity: a double-quoted index type', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD INDEX IF NOT EXISTS i9 user_id TYPE \"hypothesis\" GRANULARITY 1;\n")),
+ ('parity: a double-quoted money column type', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS \"total_price\" Float64;\n")),
+ ('parity: an MV reading a double-quoted system table', 'MIGRATION', write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id FROM \"system\".\"numbers\";\n")),
+ ('parity: an MV with a double-quoted function in its body', 'SCHEMA', write(C + "migrations/0003_events_hourly_mv.sql", "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT \"file\"('x') FROM app.events;\n")),
+ ('parity: a $tag$ after a bare word (heredoc swallows a DROP)', 'MIGRATION', write(M5, "ALTER TABLE app.events COMMENT COLUMN user_id$b$ 'c' $b$; DROP TABLE app.events; $b$;\n")),
+ ('parity: garbage after the column type', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt8 garbage here;\n")),
+ ('parity: DEFAULT with IN over a table', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt8 DEFAULT 1 IN app.events;\n")),
+ ('parity: a column expression with a dotted name', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z UInt8 DEFAULT app.events.x;\n")),
+ ('parity: COMMENT COLUMN with a tail', 'MIGRATION', write(M5, "ALTER TABLE app.events COMMENT COLUMN user_id 'c' garbage;\n")),
+ ('parity: MATERIALIZE INDEX with a tail', 'MIGRATION', write(M5, "ALTER TABLE app.events MATERIALIZE INDEX i1 junk;\n")),
+ ('parity: ADD INDEX with a tail after GRANULARITY', 'SCHEMA', write(M5, "ALTER TABLE app.events ADD INDEX IF NOT EXISTS i9 user_id TYPE minmax GRANULARITY 1 junk;\n")),
+ ('parity: ADD PROJECTION with a tail after the body', 'MIGRATION', write(M5, "ALTER TABLE app.events ADD PROJECTION IF NOT EXISTS p9 (SELECT tenant_id ORDER BY tenant_id) junk;\n")),
+ ("parity ACCEPT: '//' and '#' inside a string", 'ACCEPT', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String COMMENT '// # x';\n")),
+ ('parity ACCEPT: // and # inside a block comment', 'ACCEPT', write(M5, 'ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String /* // # */;\n')),
+ ('parity ACCEPT: double-quoted app names', 'ACCEPT', write(M5, "ALTER TABLE \"app\".\"events\" ADD COLUMN IF NOT EXISTS z String;\n")),
+ ('parity ACCEPT: every column clause in order', 'ACCEPT', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z LowCardinality(String) DEFAULT '' COMMENT 'x' CODEC(ZSTD(1)) AFTER user_id;\n")),
+ ('parity ACCEPT: an index with args and AFTER', 'ACCEPT', write(M5, "ALTER TABLE app.events ADD INDEX IF NOT EXISTS i9 user_id TYPE bloom_filter(0.01) GRANULARITY 4 AFTER user_id;\n")),
+ ('parity ACCEPT: a nested block comment', 'ACCEPT', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String /* a /* b */ DROP TABLE x; */;\n")),
+ ('parity ACCEPT: a heredoc COMMENT', 'ACCEPT', write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String COMMENT $$it's; fine$$;\n")),
  ("parity ACCEPT: a plain ADD COLUMN", "ACCEPT", write(M5, "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS note String;\n")),
  ("parity ACCEPT: a guarded destructive file for its own table", "ACCEPT", write(M5D, "-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY;\n")),
 ]
@@ -401,6 +463,61 @@ MSG = {
  'SETTINGS on events: allow_nullable_key': "0001_events.sql: table SETTINGS may only set ['index_granularity', 'tt",
  'SETTINGS on events: ttl_only_drop_parts not a number': "0001_events.sql: table SETTINGS may only set ['index_granularity', 'tt",
  'SETTINGS on events: disk': "0001_events.sql: table SETTINGS may only set ['index_granularity', 'tt",
+ 'parity: a heredoc quote hides a second statement (DROP)': '0005_x.sql: exactly ONE statement per file (DDL is not transactional: ',
+ 'parity: a CREATE TABLE with nothing after the name (the classifier cannot parse it)': 'P-INTERNAL: the classifier failed on this input (IndexError: list index o',
+ 'parity: a // comment hides a DROP from a client that stops at the first error': "0005_x.sql: P-LEX: '//' outside a literal is refused (the pinned lexer reads",
+ 'parity: a // comment before CREATE': "0005_x.sql: P-LEX: '//' outside a literal is refused (the pinned lexer reads",
+ 'parity: a # comment': "0005_x.sql: P-LEX: '#' outside a literal is refused (the server reads '",
+ 'parity: a #! comment': "0005_x.sql: P-LEX: '#' outside a literal is refused (the server reads '",
+ 'parity: a lone # is not a comment': "0005_x.sql: P-LEX: '#' outside a literal is refused (the server reads '",
+ 'parity: unterminated string literal': "0005_x.sql: P-LEX: an unterminated ' literal (the server refuses it)",
+ 'parity: unterminated block comment': '0005_x.sql: P-LEX: an unterminated /* comment (the server refuses it)',
+ 'parity: no-break space between keywords': '0005_x.sql: P-LEX: character U+00A0 outside printable ASCII outside a ',
+ 'parity: a byte order mark': '0005_x.sql: P-LEX: character U+FEFF outside printable ASCII outside a ',
+ 'parity: ALTER with no action': '0005_x.sql: P-ALTER-EMPTY: an ALTER needs at least one action and no e',
+ 'parity: ALTER with a trailing comma': '0005_x.sql: P-ALTER-EMPTY: an ALTER needs at least one action and no e',
+ 'parity: a one-word statement': '0005_x.sql: P-SHORT: a statement of 1 tokens is neither CREATE nor ALT',
+ 'parity: ALTER ADD COLUMN with a column TTL': "0005_x.sql: P-COLUMN-CLAUSE: column z uses ['TTL'] (a column TTL delet",
+ 'parity: CREATE TABLE column with a column TTL': "0005_x.sql: P-COLUMN-CLAUSE: column z uses ['TTL'] (a column TTL delet",
+ 'parity: CREATE TABLE column EPHEMERAL': "0005_x.sql: P-COLUMN-CLAUSE: column z uses ['EPHEMERAL'] (a column TTL",
+ 'parity: ALTER-added DOUBLE money column': '0005_x.sql: column total_price has a type outside the allowlist',
+ 'parity: ALTER-added column of a type outside the allowlist': '0005_x.sql: column z has a type outside the allowlist',
+ 'parity: ALTER with per-query SETTINGS': "0005_x.sql: P-TRAILING: ['SETTINGS'] inside an ALTER action (no per-qu",
+ 'parity: ALTER ADD INDEX with a type outside the allowlist': '0005_x.sql: skip index must be INDEX name expr TYPE {BLOOM_FILTER|MINM',
+ 'parity: CREATE TABLE ON CLUSTER': '0005_x.sql: P-CLUSTER: ON CLUSTER is refused (README: a single node; r',
+ 'parity: MV with a comma join': '0003_events_hourly_mv.sql: P-MV-COMMA-JOIN: a comma join in FROM (the ',
+ 'parity: MV with SETTINGS': "0003_events_hourly_mv.sql: P-MV-BODY: ['SETTINGS'] in a materialized v",
+ 'parity: MV with INTO OUTFILE': "0003_events_hourly_mv.sql: P-MV-BODY: ['INTO', 'OUTFILE'] in a materia",
+ 'parity: a CR ends the comment for the policy but not for the server (TRUNCATE hidden)': '0005_x.sql: P-LEX: a carriage return inside a line comment (the server',
+ 'parity: a CRLF line ending': '0005_x.sql: P-LEX: a carriage return outside a literal (the server end',
+ 'parity: a double-quoted function name (dictGet)': '0005_x.sql: dictGet(...) is not an allowlisted pure function (no table',
+ 'parity: a double-quoted function name (file)': '0005_x.sql: file(...) is not an allowlisted pure function (no table fu',
+ 'parity: a double-quoted function name (url)': '0005_x.sql: url(...) is not an allowlisted pure function (no table fun',
+ 'parity: a double-quoted system.tables name in a DEFAULT': '0005_x.sql: a migration may not name app_meta, system, DEFINER or SQL ',
+ 'parity: a double-quoted function in a projection': '0005_x.sql: file(...) is not an allowlisted pure function (no table fu',
+ 'parity: a double-quoted other database': '0005_x.sql: a migration may not name app_meta, system, DEFINER or SQL ',
+ 'parity: a double-quoted index type': '0005_x.sql: skip index must be INDEX name expr TYPE {BLOOM_FILTER|MINM',
+ 'parity: a double-quoted money column type': '0005_x.sql: money-like column "total_price" must be Decimal, not Float',
+ 'parity: an MV reading a double-quoted system table': '0003_events_hourly_mv.sql: a migration may not name app_meta, system, ',
+ 'parity: an MV with a double-quoted function in its body': '0003_events_hourly_mv.sql: file(...) is not an allowlisted pure functi',
+ 'parity: a $tag$ after a bare word (heredoc swallows a DROP)': '0005_x.sql: P-ACTION-TAIL: COMMENT COLUMN is not in the exact shape th',
+ 'parity: garbage after the column type': '0005_x.sql: P-COLUMN-TAIL: column z: garbage here after the type is no',
+ 'parity: DEFAULT with IN over a table': '0005_x.sql: P-EXPR: column z DEFAULT expression contains the word IN (',
+ 'parity: a column expression with a dotted name': "0005_x.sql: P-EXPR: column z DEFAULT expression contains '.' (only !%(",
+ 'parity: COMMENT COLUMN with a tail': '0005_x.sql: P-ACTION-TAIL: COMMENT COLUMN is not in the exact shape th',
+ 'parity: MATERIALIZE INDEX with a tail': '0005_x.sql: P-ACTION-TAIL: MATERIALIZE INDEX is not in the exact shape',
+ 'parity: ADD INDEX with a tail after GRANULARITY': '0005_x.sql: P-INDEX-TAIL: an index is exactly name expr TYPE t[(args)]',
+ 'parity: ADD PROJECTION with a tail after the body': '0005_x.sql: P-ACTION-TAIL: ADD PROJECTION is not in the exact shape th',
+ 'parity: a hex-escaped quoted system database in a projection': '0005_x.sql: P-LEX: a backslash inside a quoted identifier is refused (',
+ 'parity: a hex-escaped backtick system database in a DEFAULT': '0005_x.sql: P-LEX: a backslash inside a quoted identifier is refused (',
+ 'parity: a hex-escaped quoted system database as a view source': '0003_events_hourly_mv.sql: P-LEX: a backslash inside a quoted identifi',
+ 'parity: a hex-escaped function name': '0005_x.sql: P-LEX: a backslash inside a quoted identifier is refused (',
+ 'parity: a qualified name in a projection body': '0005_x.sql: P-QUALIFIED: a dot outside the three allowed positions (th',
+ 'parity: an unqualified view source': '0003_events_hourly_mv.sql: a materialized view may only read FROM/JOIN',
+ 'parity: an unqualified view target': '0003_events_hourly_mv.sql: a materialized view must read TO app.<table',
+ 'parity: a view target in another database': '0003_events_hourly_mv.sql: a materialized view must read TO app.<table',
+ 'parity: a view source in another database': '0003_events_hourly_mv.sql: a materialized view may only read FROM/JOIN',
+ 'parity: an unqualified ALTER target': '0005_x.sql: the object must be named app.<name> (no default database, ',
 }
 #MSGEND
 PRIS = os.path.join(T, "pristine"); os.makedirs(PRIS)   # one real copy on the scratch filesystem; every mutant is a tree of hardlinks to it (own() breaks a link before a write)
@@ -484,6 +601,104 @@ def rc_case(name, want_refused, mutate, drop=False):
     got = rc_run(d, None if drop else r)
     if got == want_refused: ok += 1
     else: print("FAIL receipt case %r: runner refused=%s, expected %s" % (name, got, want_refused)); bad += 1
+# ---- the policy's exit status: 0 clean, 1 findings, 2 it could not judge (nothing readable to classify). The runner must refuse on every nonzero.
+def exit_case(name, want_rc, mutate, want_text):
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    d, _ = rc_dir("x" + str(abs(hash(name))))
+    if mutate: mutate(d)
+    pol = os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py")
+    pr = subprocess.run(["python3", "-I", pol, d], capture_output=True, text=True)
+    env = {"PATH": os.environ["PATH"], "HOME": T, "MIGRATIONS_DIR": d, "MIGRATE_LOCK_WAIT": "1"}
+    rr = subprocess.run(["bash", os.path.join(ctrl, "clickhouse/bootstrap/migrate.sh")], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    if pr.returncode == want_rc and want_text in pr.stderr and (want_rc == 0 or rr.returncode != 0): ok += 1
+    else: print("FAIL exit case %r: policy rc %s (want %s), stderr %r, runner rc %s" % (name, pr.returncode, want_rc, pr.stderr[:120], rr.returncode)); bad += 1
+def put_bytes(n, b):
+    def f(d): open(os.path.join(d, n), "wb").write(b)
+    return f
+def rm_all(d):
+    for f in os.listdir(d): os.remove(os.path.join(d, f))
+def sql_dir(d): os.mkdir(os.path.join(d, "0005_dir.sql"))
+# ---- PERMANENT detector-level mutations: each case feeds one input to the policy as it is (it must be judged as `want`), then feeds the SAME input
+# to a temp copy of the policy with ONE edit (each anchor asserted to occur exactly once, so the edit provably changed it): the copy must NOT be
+# judged the same way. A fix that nothing exercises, or an edit that changes nothing, turns the case red.
+AC = "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z "
+MVH = "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id FROM app.events"
+CTV = "CREATE TABLE IF NOT EXISTS app.events (tenant_id UInt64, event_type String, event_time DateTime, z String EPHEMERAL) ENGINE = MergeTree PARTITION BY toYYYYMM(event_time) ORDER BY (tenant_id, event_type, event_time) TTL event_time + INTERVAL 13 MONTH DELETE;\n"
+MV3 = "0003_events_hourly_mv.sql"
+MUTCASES = [
+ ("heredoc literal lexed", "0005_x.sql", AC + "String COMMENT $$'$$; DROP TABLE app.events; ALTER TABLE app.events COMMENT COLUMN x $$'$$;\n", [("if close >= 0:", "if False:")], 1, "exactly ONE statement"),
+ ("# outside a literal is refused", "0005_x.sql", "# x\n" + AC + "String;\n", [('        if c == "#": errs.append(', '        if False: errs.append(')], 1, "P-LEX: '#' outside"),
+ ("unterminated literal is refused", "0005_x.sql", AC + "String COMMENT 'abc;\n", [('if k >= n: errs.append("P-LEX: an unterminated %s', 'if False: errs.append("P-LEX: an unterminated %s')], 1, "an unterminated '"),
+ ("unterminated block comment is refused", "0005_x.sql", AC + "String /* abc;\n", [('if depth: errs.append("P-LEX: an unterminated /*', 'if False: errs.append("P-LEX: an unterminated /*')], 1, "unterminated /*"),
+ ("non-ASCII outside literals is refused", "0005_x.sql", "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n", [("elif not (32 <= ord(c) < 127):", "elif False:")], 1, "U+00A0"),
+ ("CR inside a line comment is refused", "0005_x.sql", "-- a\rALTER TABLE app.events COMMENT COLUMN user_id 'x\nTRUNCATE TABLE app.events; --';\n", [('if "\\r" in text[i:k]: errs.append("P-LEX: a carriage return inside a line comment', 'if False: errs.append("P-LEX: a carriage return inside a line comment')], 1, "carriage return inside a line comment"),
+ ("CR outside literals is refused", "0005_x.sql", AC + "String;\r\n", [('elif c == "\\r": errs.append', 'elif False: errs.append')], 1, "carriage return outside a literal"),
+ ("nested block comments nest", "0005_x.sql", AC + "String /* a /* b */ DROP TABLE x; */;\n", [('if text.startswith("/*", k): depth += 1; k += 2', 'if False: depth += 1; k += 2')], 0, ""),
+ ("// outside a literal is refused", "0005_x.sql", "ALTER TABLE app.events COMMENT COLUMN user_id 'x'; // ; DROP TABLE app.events;\n", [('        elif c == "/" and text[i + 1:i + 2] == "/": errs.append(', '        elif False: errs.append(')], 1, "P-LEX: '//' outside"),
+ ("double-quoted names are identifiers", "0005_x.sql", AC + "String DEFAULT \"file\"('/etc/passwd');\n", [('cur.append(("s" if c == "\'" else "b", text[i:k + 1]))', 'cur.append(("s", text[i:k + 1]))')], 1, "file(...) is not an allowlisted"),
+ ("a quoted system name is still system", "0005_x.sql", AC + "String DEFAULT \"system\".\"tables\".\"name\";\n", [('if any((unq(t).upper() if t[0] in "wb" else "") in', 'if any((t[1].upper() if t[0] == "w" else "") in')], 1, "a migration may not name"),
+ ("a backslash in a quoted identifier is refused", "0005_x.sql", "ALTER TABLE app.events ADD PROJECTION IF NOT EXISTS p9 (SELECT \"sy\\x73tem\".\"tables\".\"name\" ORDER BY tenant_id);\n", [('if c != "\'" and "\\\\" in text[i:k + 1]: errs.append(', 'if False: errs.append(')], 1, "P-LEX: a backslash inside a quoted identifier"),
+ ("a qualified name outside the three positions is refused", "0005_x.sql", "ALTER TABLE app.events ADD PROJECTION IF NOT EXISTS p9 (SELECT otherdb.t.x ORDER BY tenant_id);\n", [("        for q in dot_problems(st, W): fail(", "        for q in []: fail(")], 1, "P-QUALIFIED"),
+ ("the object's database must be the application database", "0005_x.sql", "ALTER TABLE otherdb.events ADD COLUMN IF NOT EXISTS z String;\n", [("unq(st[j]).lower() == APP_DB)", "True)")], 1, "the object must be named"),
+ ("a view target's database must be the application database", MV3, "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO otherdb.events_hourly AS SELECT tenant_id FROM app.events;\n", [("unq(st[j + 1]).lower() == APP_DB)", "True)")], 1, "must read TO app.<table>"),
+ ("a view source's database must be the application database", MV3, "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id FROM otherdb.events;\n", [("unq(st[k + 1]).lower() == APP_DB and", "True and")], 1, "may only read FROM/JOIN plain"),
+ ("a statement just under the minimum length", "0005_x.sql", "ALTER TABLE x;\n", [("if len(st) < 4:", "if len(st) < 3:")], 1, "P-SHORT"),
+ ("ALTER with no action", "0005_x.sql", "ALTER TABLE app.events;\n", [("if not st[j:] or any(not a for a in acts)", "if False")], 1, "P-ALTER-EMPTY"),
+ ("ADD COLUMN column TTL", "0005_x.sql", AC + "String TTL event_time + INTERVAL 1 SECOND;\n", [('        if bad: fail("SCHEMA", "%s: P-COLUMN-CLAUSE', '        if False: fail("SCHEMA", "%s: P-COLUMN-CLAUSE')], 1, "P-COLUMN-CLAUSE"),
+ ("CREATE column EPHEMERAL", "0005_x.sql", CTV, [('        if bad: fail("SCHEMA", "%s: P-COLUMN-CLAUSE', '        if False: fail("SCHEMA", "%s: P-COLUMN-CLAUSE')], 1, "EPHEMERAL"),
+ ("ADD COLUMN type allowlist", "0005_x.sql", "ALTER TABLE app.events ADD COLUMN IF NOT EXISTS total_price DOUBLE;\n", [("or U(el[k + 1]) not in COL_TYPES:", "or False:")], 1, "type outside the allowlist"),
+ ("ADD COLUMN tail is a closed world", "0005_x.sql", AC + "UInt8 garbage here;\n", [('        if junk: fail("SCHEMA", "%s: P-COLUMN-TAIL', '        if False: fail("SCHEMA", "%s: P-COLUMN-TAIL')], 1, "P-COLUMN-TAIL"),
+ ("a column expression may not use IN", "0005_x.sql", AC + "UInt8 DEFAULT user_id IN (2, 3);\n", [('if t[0] == "w" and (U(t) in EXPR_DENY or', 'if t[0] == "w" and (False or')], 1, "P-EXPR"),
+ ("a column expression may not use a dot", "0005_x.sql", AC + "UInt8 DEFAULT app.events.x;\n", [('if t[0] == "p" and t[1] not in EXPR_PUNCT:', 'if False:')], 1, "P-EXPR"),
+ ("ALTER per-query SETTINGS", "0005_x.sql", AC + "String SETTINGS mutations_sync = 2;\n", [("                if bt: fail(", "                if False: fail(")], 1, "P-TRAILING"),
+ ("ADD INDEX type allowlist", "0005_x.sql", "ALTER TABLE app.events ADD INDEX IF NOT EXISTS i9 user_id TYPE hypothesis GRANULARITY 1;\n", [("ew[ti + 1] not in SKIP_TYPES:", "False:")], 1, "skip index must be"),
+ ("ADD INDEX tail", "0005_x.sql", "ALTER TABLE app.events ADD INDEX IF NOT EXISTS i9 user_id TYPE minmax GRANULARITY 1 junk;\n", [("        if not (okgap and okt): fail(", "        if False: fail(")], 1, "P-INDEX-TAIL"),
+ ("COMMENT COLUMN tail", "0005_x.sql", "ALTER TABLE app.events COMMENT COLUMN user_id 'c' garbage;\n", [('        if bad: fail("MIGRATION", "%s: P-ACTION-TAIL', '        if False: fail("MIGRATION", "%s: P-ACTION-TAIL')], 1, "P-ACTION-TAIL"),
+ ("ON CLUSTER", "0005_x.sql", "ALTER TABLE app.events ON CLUSTER c ADD COLUMN IF NOT EXISTS z String;\n", [('if any(W[k] == "ON" and', 'if False and any(W[k] == "ON" and')], 1, "P-CLUSTER"),
+ ("MV body SETTINGS", MV3, MVH + " SETTINGS max_threads = 1;\n", [("            if bw: fail(", "            if False: fail(")], 1, "P-MV-BODY"),
+ ("MV body FORMAT", MV3, MVH + " FORMAT CSV;\n", [("            if bw: fail(", "            if False: fail(")], 1, "P-MV-BODY"),
+ ("MV body INTO OUTFILE", MV3, MVH + " INTO OUTFILE 'x';\n", [("            if bw: fail(", "            if False: fail(")], 1, "P-MV-BODY"),
+ ("MV comma join", MV3, MVH + ", otherdb.t;\n", [('                        elif d == 0 and t == ("p", ","):', "                        elif False:")], 1, "P-MV-COMMA-JOIN"),
+ ("a classifier exception is a refusal (P-INTERNAL)", "0005_x.sql", "CREATE TABLE app.x;\n", [("    except Exception as e:  # noqa: BLE001 - fail closed on anything, name it", "    except ZeroDivisionError as e:  # noqa: BLE001 - fail closed on anything, name it")], 1, "P-INTERNAL", True),
+ ("undecodable bytes exit 2, never the findings code", "0005_x.sql", b"ALTER TABLE app.events ADD COLUMN z String COMMENT '\xff\xfe';\n", [('    except SelfError as e: return 2, [("POLICY"', '    except SelfError as e: return 1, [("POLICY"')], 2, "P-SELF"),
+]
+def mut_outcome(name, fname, text, edits, want_rc, want_text, crash_ok=False):
+    """-> "killed" | "survived" | "crashed" | "anchor" | "nochange" | "control". A mutant is KILLED only if the edited policy returns a NORMAL verdict (no traceback, no
+    P-INTERNAL, rc not 2 unless the row expects 2) that differs from the expected one; a mutant that merely crashes is "crashed" (a harness failure naming the row)
+    unless the row is flagged crash_ok (the row that tests the P-INTERNAL wrapper itself)."""
+    src = open(os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), encoding="utf-8").read()
+    def run(policy_text, tag):
+        d = os.path.join(T, "mc_%d_%s" % (abs(hash(name)), tag))
+        os.makedirs(d, exist_ok=True); shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig", dirs_exist_ok=True)
+        open(d + "/pol.py", "w", encoding="utf-8").write(policy_text)
+        open(os.path.join(d, "mig", fname), "wb").write(text if isinstance(text, bytes) else text.encode("utf-8"))
+        r = subprocess.run(["python3", "-I", d + "/pol.py", d + "/mig"], capture_output=True, text=True)
+        return r.returncode, r.stderr
+    mut = src
+    for old, new in edits:
+        if mut.count(old) != 1: print("FAIL mutation case %r: anchor occurs %d times: %r" % (name, mut.count(old), old[:70])); return "anchor"
+        mut = mut.replace(old, new)
+    if mut == src: return "nochange"
+    rc0, err0 = run(src, "f")
+    if not (rc0 == want_rc and want_text in err0): return "control"
+    rc1, err1 = run(mut, "m")
+    if not crash_ok and (any(l.strip() and not l.startswith("REFUSE: ") for l in err1.splitlines()) or "P-INTERNAL" in err1 or (rc1 == 2 and want_rc != 2)): return "crashed"   # a normal verdict is REFUSE: lines only (a traceback or a SyntaxError prints other lines)
+    return "survived" if (rc1 == want_rc and want_text in err1) else "killed"
+def mut_case(name, fname, text, edits, want_rc, want_text, crash_ok=False):
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = mut_outcome(name, fname, text, edits, want_rc, want_text, crash_ok)
+    if o == "killed": ok += 1
+    elif o != "anchor": print("FAIL mutation case %r: %s" % (name, {"survived": "the edited policy still judged the input the same way (the mutant SURVIVED)", "crashed": "the edited policy CRASHED (traceback / P-INTERNAL / rc 2) instead of returning a normal different verdict: that is not a kill", "nochange": "the edit changed nothing", "control": "the real policy did not give the expected verdict"}[o])); bad += 1
+    else: bad += 1
+def mut_selfcheck():
+    """the harness itself: an edit that APPLIES but changes no behaviour must be reported as survived (else every row above could be a vacuous kill)"""
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = mut_outcome("selfcheck: a no-op edit survives", "0005_x.sql", "ALTER;\n", [("if len(st) < 4:", "if (len(st) < 4):")], 1, "P-SHORT")
+    if o == "survived": ok += 1
+    else: print("FAIL mutation harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
 def add_file(d): open(os.path.join(d, "0005_x.sql"), "w").write("ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")
 def rename_file(d): os.rename(os.path.join(d, "0004_events_add_country.sql"), os.path.join(d, "0004_events_add_countri.sql"))
 def move_bytes(d):
@@ -492,6 +707,15 @@ def move_bytes(d):
     open(a, "w").write(t3 + first + "\n"); open(b, "w").write(rest)
 def edit_file(d): open(os.path.join(d, "0004_events_add_country.sql"), "a").write("-- edited\n")
 if not DUMP:
+    for mc in MUTCASES: mut_case(*mc)
+    mut_selfcheck()
+    exit_case("exit: the control directory is clean (rc 0)", 0, None, "")
+    exit_case("exit: a finding is rc 1", 1, put_bytes("0005_x.sql", b"DROP TABLE app.events;\n"), "REFUSE: statements:")
+    exit_case("exit: undecodable bytes are rc 2", 2, put_bytes("0005_x.sql", b"ALTER TABLE app.events ADD COLUMN z String COMMENT '\xff\xfe';\n"), "P-SELF")
+    exit_case("exit: an empty migration file is rc 2", 2, put_bytes("0005_x.sql", b""), "P-SELF")
+    exit_case("exit: a comment-only migration file is rc 2", 2, put_bytes("0005_x.sql", b"-- nothing\n"), "P-SELF")
+    exit_case("exit: a directory with zero migrations is rc 2", 2, rm_all, "P-SELF")
+    exit_case("exit: a *.sql that is a directory is rc 2", 2, sql_dir, "P-SELF")
     rc_case("receipt: the receipt of exactly these files is accepted (control)", False, None)
     rc_case("receipt: missing receipt is refused", True, None, drop=True)
     rc_case("receipt: a file added after classification is refused", True, add_file)
