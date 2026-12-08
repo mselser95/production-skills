@@ -35,6 +35,22 @@ apply on replay). This template's journal is `MemoryStore` (process lifetime) an
 the window starts empty until a durable store feeds `recover`: a duplicate that spans a restart is not detected unless the
 store replays. `recover` publishes the rebuilt balance to telemetry once, when the replay ends, so the balance gauge is right before the first
 event after a recovery (no span and no command counter: nothing was applied).
+A journal entry the core refuses on replay (an invalid event, or a withdrawal the rebuilt balance cannot cover) is corruption:
+`recover` throws `IllegalStateException` naming the entry and the service then refuses `apply` and `balance`, so it never serves
+a ledger rebuilt from part of the journal (`aCorruptJournalFailsTheRecoveryAndTheServiceDoesNotServe`). Replay trusts the journal over
+the window: an id journaled twice (applied again after it left the window) is replayed twice even if the window has grown since.
+Restart behaviour is pinned by `aRestartedWriterRebuildsTheBalanceAndTheSeenIdsFromTheJournal` (balance, duplicates, one balance
+publication), `afterRecoveryExactlyTheMostRecentIdsAreRememberedInOrder` (window of N, journal longer than N) and
+`anAppendThatLandedBeforeTheCrashIsVisibleAfterTheRestart`; `theJournalIsAppendedBeforeTheStateAdvances` pins the write order.
+After replay the window is ordered by each id's LAST journaled application (`SeenWindow.refresh`, recovery only; the live path is
+unchanged), so an id journaled twice sits at the back as it did live (`anIdJournaledTwiceSitsAtItsLastApplicationAfterRecovery`;
+properties in `RecoveryWindowProperties`: the same window rebuilds the live window in order, a larger one keeps the last distinct
+ids by last occurrence). `recover` runs ONCE, on a fresh service: a second call, or one after a command, throws instead of folding
+the journal onto existing state (which would double the balance); it never resets. Readiness includes recovery: `/readyz` answers
+503 `recovering` until `recover` has succeeded, 503 `recovery failed` after a failed one (liveness stays 200), 503 `draining` while
+draining; `Main` calls `recover` over `MemoryStore.entries()` at boot (a no-op here), the shape a durable store keeps.
+Not proven: recovery against a durable store (none ships here), and a crash BETWEEN the journal append and a reply to the caller
+is seen by the caller as an error while the event is in the journal: a retry with the same id is then a duplicate, as intended.
 
 Memory: an event id is at most 64 characters (`Event.MAX_ID_LENGTH`, enforced by `Event.valid()` before any id reaches the
 index, so a longer id is INVALID), about 200-300 bytes of heap per remembered id with the hash-set and deque overhead; the
@@ -62,7 +78,7 @@ NullAway at error level, JUnit and jqwik tests, the architecture test, and final
 (tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured in a 2-CPU container: on the PREVIOUS head (the whole Gradle home copied for the test run) `make deps` (the one online step) 208 s cold and
 `make check-fast` 102 s, then 83 s on the next run; on an EARLIER head (PR #140, before the ledger change; read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
 (host artifact cache warm) and one `make check-fast` 60 s with the cache filled, with `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red
-as required. On THIS head (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with
+as required. On THIS head (restart tests added): `architectureTest` 13 tests and `test` 43 tests, 0 failures; `make check-fast` ok in 70 s with the cache filled and the network off, run through `make` (the canary failed as required). On the head before it (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with
 the network off, with the Gradle steps assembled by hand in the JDK image (the same invocations as the Makefile) rather than run through
 `make check-fast`; the canary was checked by hand (the planted ledger defect failed 22 of 31 tests); the neuter script was not run on this head (it did
 not finish inside the two-minute limit). The preflight alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,

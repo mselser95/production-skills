@@ -541,6 +541,49 @@ quarantine() {
         mv -- "$d" "$S/leftovers/$RANDOM-${d##*/}"
     done
 }
+# How many entries are in this job's private TMPDIR, for an "expect none" assertion. A non-zero answer ALSO writes
+# what is there to stderr, FIRST as one `FAIL: tmp_left: ...` line (run-once.sh --quiet prints only FAIL lines and the
+# last 20, so the evidence must ride on a FAIL line), then the detail. `ls` counts EVERY entry of $S/tmp, which is
+# per job and never cleared between cases: ONE stray entry (an itrain-* root the tool did not remove, or a fixture-side
+# temp file) fails every later assertion, so the first call site that saw one is named once and a later call that
+# sees the same entries says so. The entry NAMES tell the two apart. stdout stays the bare count. Linux /proc scans
+# degrade silently where /proc is absent.
+tmp_left() { # runs in a command substitution: what it remembers lives in files under $S
+    local n ent tool procs h pid cwd line f TL_FIRST TL_SEEN
+    n=$(ls "$S/tmp" | wc -l | tr -d ' ')
+    if [ "$n" != 0 ]; then
+        ent=$(find "$S/tmp" -mindepth 1 -maxdepth 1 -printf '%f@%TT ' 2>/dev/null)
+        tool=$(grep -a -e 'could not remove' -e '"leftover"' "$S/out.txt" 2>/dev/null | head -n 1 | cut -c1-120)
+        procs=
+        for h in /proc/[0-9]*; do
+            pid=${h#/proc/}
+            [ "$pid" = "$$" ] && continue
+            cwd=$(readlink "$h/cwd" 2>/dev/null) || continue
+            line=
+            case $cwd in "$S"/*) line=cwd ;; esac
+            if [ -z "$line" ] && [ -d "$h/fd" ]; then
+                for f in "$h"/fd/*; do
+                    case $(readlink "$f" 2>/dev/null) in "$S"/*) line=fd; break ;; esac
+                done
+            fi
+            [ -n "$line" ] && procs="$procs$pid:$(cat "$h/comm" 2>/dev/null)($line) "
+        done
+        [ -e "$S/tl.first" ] || echo "fixture line ${BASH_LINENO[0]}" >"$S/tl.first"
+        TL_FIRST=$(<"$S/tl.first")
+        TL_SEEN=$(cat "$S/tl.seen" 2>/dev/null)
+        {
+            if [ "${ent% }" = "${TL_SEEN% }" ]; then
+                echo "FAIL: tmp_left: n=$n rc=${RC:-?} same entries as the first failure (first seen at $TL_FIRST)"
+            else
+                echo "FAIL: tmp_left: n=$n rc=${RC:-?} first seen at $TL_FIRST entries=[${ent:0:300}] tool=[$tool] procs=[${procs:0:200}]"
+            fi
+            find "$S/tmp" -maxdepth 3 -printf '  %p %TT %u\n' 2>&1 | head -n 20
+            ps -eo pid,ppid,etime,args 2>&1 | grep -F -e "$S" -e itrain | grep -v -e 'ps -eo' -e grep | head -n 10
+        } >&2
+        printf '%s' "$ent" >"$S/tl.seen"
+    fi
+    printf '%s\n' "$n"
+}
 BEFORE=
 begin() { BEFORE=$(snap); }
 BR=
@@ -765,7 +808,7 @@ finish "cleanup after success"
 begin
 trn x1 g2
 finish "cleanup after red"
-check "cleanup: no train temp dir left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "cleanup: no train temp dir left" eq "$(tmp_left)" 0
 
 mkfifo "$S/fifo"
 begin
@@ -784,7 +827,7 @@ SRC=$?
 check "SIGTERM: exit 143" eq "$SRC" 143
 check "SIGTERM: verify child group killed" bash -c "! pgrep -f '[s]leep 28.41' >/dev/null"
 finish "cleanup after SIGTERM"
-check "SIGTERM: no train temp dir left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "SIGTERM: no train temp dir left" eq "$(tmp_left)" 0
 
 # ---- refusals -----------------------------------------------------------------
 trn nosuch-branch
@@ -819,7 +862,7 @@ check "git failure: one-line error" eq "$(count_of "$OUT" $'\n')" 0
 check "git failure: error names the failing git subcommand" has "$OUT" "error: git "
 check "git failure: under 3 s" test $((T2 - T1)) -le 3
 check "git failure: no verify child left" bash -c "! pgrep -f '[s]leep 27.77' >/dev/null"
-check "git failure: no temp dir left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "git failure: no temp dir left" eq "$(tmp_left)" 0
 finish "git failure"
 
 begin
@@ -971,7 +1014,7 @@ check "B4: only the private repository is kept (one itrain dir, no worktrees)" e
 check "B4: no ref but the colliding one reached the caller" eq "$("$REAL_GIT" -C "$BARE" for-each-ref --format='%(refname)' 'refs/heads/train-*')" "refs/heads/$CNAME"
 "$REAL_GIT" -C "$BARE" update-ref -d "refs/heads/$CNAME"
 mv "$KPRIV" "$S/kept-b4"
-check "B4: nothing else left in TMPDIR" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "B4: nothing else left in TMPDIR" eq "$(tmp_left)" 0
 BR=
 finish "B4"
 
@@ -1078,7 +1121,7 @@ trn --log-dir "$S/afile/sub" x1 g2
 check "W5 unexpected exception: exit 2" eq "$RC" 2
 check "W5 unexpected exception: the last line is JSON with an error" has "$JSON" '"error":"unexpected '
 check "W5 unexpected exception: one error line on stderr, no traceback" lacks "$OUT" Traceback
-check "W5 unexpected exception: temp dir cleaned" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "W5 unexpected exception: temp dir cleaned" eq "$(tmp_left)" 0
 finish "W5 unexpected"
 
 # ---- the recovery pass ------------------------------------------------------------------
@@ -1949,7 +1992,7 @@ check "partial clone: exit 2" eq "$RC" 2
 check "partial clone: one line" eq "$(count_of "$OUT" $'\n')" 0
 check "partial clone: says why" has "$OUT" "partial clone"
 check "partial clone: nothing ran (no uploadpack, no program)" plog_empty
-check "partial clone: no temp dir left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "partial clone: no temp dir left" eq "$(tmp_left)" 0
 # a shallow caller is refused the same way
 SH=$S/shallow
 "$REAL_GIT" clone -q --depth 1 "file://$S/pc" "$SH" 2>/dev/null
@@ -2034,7 +2077,7 @@ V='mkdir -p dd/ee "$TMPDIR/t"; echo x >dd/ee/f; ln -s '"$S"'/canary dd/link; ln 
 begin
 trn --keep g1
 check "unremovable leftovers: the run still lands" has "$JSON" '"landed":["g1"]'
-check "unremovable leftovers: the private root is removed anyway" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "unremovable leftovers: the private root is removed anyway" eq "$(tmp_left)" 0
 check "symlink canary: the file behind the link survives" test -f "$S/canary/sub/file"
 check "symlink canary: its mode was not touched (not followed by chmod)" eq "$(ls -ld "$S/canary" | cut -c1-10)" "dr-xr-xr-x"
 finish "unremovable leftovers"
@@ -2051,7 +2094,7 @@ V='echo x >>'"$S"'/ctr0; true' trn --state "$S/adir" g1
 check "--state a directory: exit 2" eq "$RC" 2
 check "--state a directory: refused AT THE START, verify never ran" eq "$(wc -c <"$S/ctr0" | tr -d ' ')" 0
 check "--state a directory: nothing was put inside it" eq "$(ls -A "$S/adir" | wc -l | tr -d ' ')" 0
-check "--state a directory: no temp dir left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "--state a directory: no temp dir left" eq "$(tmp_left)" 0
 mkdir -p "$S/rodir"
 chmod 0555 "$S/rodir"
 V='echo x >>'"$S"'/ctr0; true' trn --state "$S/rodir/state" g1
@@ -2198,7 +2241,7 @@ for sg in $SGS; do
     SIGOK=1 WRAPDIR=$S/sigbin REPOARG=$BIG TENV="HOOK_SUB=worktree HOOK_SCOPE=private HOOK_NTH=1 HOOK_MODE=delay HOOK_DELAY=0.05 HOOK_SIG=$sg HOOK_COUNT=$S/hc" V=true trn --keep bg1
     case $sg in TERM) want=143 ;; INT) want=130 ;; HUP) want=129 ;; esac
     check "signal $sg during worktree add on $NBIG files: exit $want" eq "$RC" "$want"
-    check "signal $sg during worktree add: no itrain-* left in TMPDIR" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+    check "signal $sg during worktree add: no itrain-* left in TMPDIR" eq "$(tmp_left)" 0
     "${HELPER[@]}" snap "$S/ba.json" "$BIG"
     check "signal $sg during worktree add: the caller (every file, .git included) is byte-identical" "${HELPER[@]}" cmp "$S/bb.json" "$S/ba.json" -
     check "signal $sg during worktree add: git worktree list identical, no locked wt1" eq "$("$REAL_GIT" -C "$BIG" worktree list)" "$BIGW"
@@ -2211,7 +2254,7 @@ check "signal between objects and ref: exit 143" eq "$RC" 143
 BR=
 ident_end "signal between objects and ref (only objects may differ)" "$AC" objects
 check "signal between objects and ref: no train-* ref in the caller" eq "$("$REAL_GIT" -C "$AC" for-each-ref 'refs/heads/train-*' | wc -l | tr -d ' ')" 0
-check "signal between objects and ref: no itrain-* left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "signal between objects and ref: no itrain-* left" eq "$(tmp_left)" 0
 ident_begin "$AC"
 REPOARG=$AC trn --keep hg g2
 check "signal between objects and ref: a rerun succeeds" has "$JSON" '"landed":["hg","g2"]'
@@ -2315,7 +2358,7 @@ for variant in config stash gitdir; do
     check "snapshot ($variant): nothing landed, nothing delivered" lacks "$OUT" '"landed":["'
     BR=
     ident_end "snapshot ($variant)" "$NC"
-    check "snapshot ($variant): no itrain-* left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+    check "snapshot ($variant): no itrain-* left" eq "$(tmp_left)" 0
 done
 ident_begin "$NC"
 REPOARG=$NC V='echo x >inside.txt; mkdir -p "$TMPDIR/own"; echo y >"$TMPDIR/own/f"; echo ok' trn --keep n1 n2
@@ -2331,7 +2374,7 @@ for bc in dotgit symgm; do
     check "uncheckoutable ($bc): the error field is one line without a raw control byte" has "$JSON" '"error":"'
     check "uncheckoutable ($bc): the console output carries no raw control byte" no_ctl "$OUT"
     ident_end "uncheckoutable ($bc)" "$NC"
-    check "uncheckoutable ($bc): no itrain-* left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+    check "uncheckoutable ($bc): no itrain-* left" eq "$(tmp_left)" 0
 done
 # the two inputs the first draft also claimed: measured, git does NOT fail for them, so they are
 # ordinary candidates (the claim was dead and is gone from the tool)
@@ -2351,7 +2394,7 @@ if [ "$(uname)" = Darwin ] && command -v chflags >/dev/null 2>&1; then
     ident_begin "$NC"
     REPOARG=$NC V='echo x >fl; chflags uchg fl; mkdir fd; echo y >fd/g; chflags uchg fd/g fd; echo ok' trn --keep n1 n2
     check "chflags uchg on a file and a directory: the run is green" has "$JSON" '"landed":["n1","n2"]'
-    check "chflags uchg: the private root is still removed" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+    check "chflags uchg: the private root is still removed" eq "$(tmp_left)" 0
     check "chflags uchg: no leftover field" lacks "$JSON" leftover
     ident_end "chflags uchg" "$NC"
     # a leftover that truly cannot be removed: an ACL that denies deleting a directory's children
@@ -2402,7 +2445,7 @@ import json, sys
 d = json.loads(sys.argv[1].rsplit("\n", 1)[-1])
 sys.exit(0 if d["branch"].startswith("train-") and d["landed"] == ["n1", "n2"] else 1)' "$OUT"
 check "signal after delivery: the delivered branch exists and the caller's objects are connected" bash -c "'$REAL_GIT' -C '$NC' rev-parse -q --verify refs/heads/$BR >/dev/null && '$REAL_GIT' -C '$NC' fsck --connectivity-only >/dev/null 2>&1"
-check "signal after delivery: no itrain-* left" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+check "signal after delivery: no itrain-* left" eq "$(tmp_left)" 0
 ident_end "signal after delivery" "$NC" objects
 
 endsec
@@ -2466,7 +2509,7 @@ for sg in HUP TERM INT; do
     quarantine
     ident_begin "$NC"
     check "early $sg: a normal exit $want (handler installed before the ready file)" eq "$(python3 -I -B "$S/early.py" "$SCRIPT" "$NC" "$S/ready" "$sg" "$want" "$WT")" ok
-    check "early $sg: no itrain-* created" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+    check "early $sg: no itrain-* created" eq "$(tmp_left)" 0
     BR=
     ident_end "early $sg" "$NC"
 done
@@ -2582,7 +2625,7 @@ for pair in TERM+INT INT+TERM HUP+INT INT+HUP; do
     case $a in HUP) wa=129 ;; TERM) wa=143 ;; INT) wa=130 ;; esac
     case $b in HUP) wb=129 ;; TERM) wb=143 ;; INT) wb=130 ;; esac
     check "early $pair: a normal exit 128+n of one of them" eq "$(python3 -I -B "$S/early.py" "$SCRIPT" "$NC" "$S/ready" "$pair" "$wa,$wb" "$WT")" ok
-    check "early $pair: no itrain-* created" eq "$(ls "$S/tmp" | wc -l | tr -d ' ')" 0
+    check "early $pair: no itrain-* created" eq "$(tmp_left)" 0
     rm -f "$S/hold"
     mkdir -p "$S/holdtmp"
     check "spawn $pair: exit 128+n of one of them and no itrain-* left" eq "$(python3 -I -B "$S/hold.py" "$SCRIPT" "$NC" "$S/hold" "$pair" "$S/holdtmp" "$WT")" "rc=ok left=0"

@@ -30,7 +30,7 @@ except ImportError:
           "so nothing is proven")
     sys.exit(2)
 
-KINDS = {"service": ("services", ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir")),
+KINDS = {"service": ("services", ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala")),
          "app": ("apps", ("ts",)),
          "package": ("packages", ("ts",)),
          "database": (None, ("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")),

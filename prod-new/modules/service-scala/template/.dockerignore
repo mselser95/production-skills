@@ -1,0 +1,9 @@
+.gradle/
+.gradle-home/
+build/
+.bsp/
+.idea/
+*.class
+.env
+.env.*
+.metals/
