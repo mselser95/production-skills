@@ -479,8 +479,12 @@ class Train:
             # test hook: the child sleeps first, so a signal in the pause finds it not yet written
             cmd = ["sh", "-c", 'sleep 0.8; exec "$@"', "sh"] + list(cmd)
         if hold == "update-ref" and ur_mode == "slowexit":
-            # test hook: update-ref writes the ref, then its wrapper lingers past the hard timeout
-            cmd = ["sh", "-c", '"$@"; sleep 4', "sh"] + list(cmd)
+            # test hook: update-ref writes the ref, then a lingering child outlives the hard timeout. The write is
+            # done HERE, to completion, BEFORE the child the timeout watches is started: "the timeout fired after
+            # the ref was written" is constructed, not raced (a wrapper `update-ref; sleep` raced the timeout
+            # against the start-up of sh + git on a loaded host, and lost it: the ref was never written).
+            subprocess.run(cmd, check=False, **{k: v for k, v in kw.items() if k != "input"})
+            cmd = ["sh", "-c", "sleep 30"]
         if hold == "update-ref" and ur_mode in ("stuck", "stuckready"):  # stuckready also pauses with READY (below)
             # test hook: a stuck update-ref: it holds <ref>.lock (as git does) and never finishes
             # (a lock that already exists is left byte-identical: git would fail or wait on it, not rewrite it)
