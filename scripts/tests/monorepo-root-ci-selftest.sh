@@ -29,11 +29,92 @@ trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 
 ok=0; bad=0; skipped=0
-pass() { ok=$((ok + 1)); echo "ok   $1"; }
-fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
-skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
-# is <name> <rc> <command...>: the command exits <rc>
-is() { local name="$1" want="$2" rc; shift 2; "$@" >"$tmp/out" 2>&1; rc=$?
+
+# ---- the job pool. Independent cases (every `is`, every mutant) run concurrently, each in its own subshell with its OWN scratch
+# directory; the parent replays their output IN CALL ORDER (so the output is deterministic and identical to the serial run) and
+# adds each job's tally to its own. A job writes its tally (<n>.res) as its LAST act: a job that dies without printing, or
+# `exit`s, has no .res and is reported as a FAIL, never as a silent pass. SELFTEST_JOBS=<n> sets the width (default: nproc, at
+# most 4; 1 = serial). The token FIFO needs no `wait -n`, so bash 3.2 works.
+# SELFTEST_ONLY=<regex> runs only the pooled cases (is, mutants) whose call text (name and arguments) matches it, for a quick check of one
+# registration; the inline cases still run and the count line is smaller. SELFTEST_TIMING=1 prints the wall time, the summed job time and
+# the five slowest jobs to stderr at the end (needs bash 5 for EPOCHREALTIME).
+# A job's scratch dir is a copy of the parent's top-level scratch entries made when the job starts: directories are SYMLINKED (the
+# fixtures: real, mixed, zero, pn-source ... are only read; every scratch helper does rm -rf then re-creates, which replaces the
+# link), files are copied. `tmp`, TMPDIR and HOME point at it inside the job, so fixed names such as $tmp/out never collide.
+JD="$tmp/jobs"; mkdir -p "$JD/ctl"
+FARM="$JD/farm"; FSTAMP="$JD/farm.stamp"; CTLD="$JD/ctl"
+INJOB=0; JN=0; QK=(T); QV=(""); QP=1; JP=(); JDESC=(); JMS=(); T0="${EPOCHREALTIME:-0}"
+width="${SELFTEST_JOBS:-}"
+if [[ ! "$width" =~ ^[1-9][0-9]*$ ]]; then
+  width="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+  [[ "$width" =~ ^[1-9][0-9]*$ ]] || width=2; [[ $width -le 4 ]] || width=4
+fi
+fifo="$JD/tok"; mkfifo "$fifo" && exec 3<>"$fifo" || { echo "FAIL harness: the job-pool fifo could not be made" >&2; exit 2; }
+rm -f "$fifo"; for ((tokn = 0; tokn < width; tokn++)); do printf x >&3; done
+# emit <text>: one output line of a case; queued (printed in call order) in the parent, written straight to the job's file in a job
+emit() { if [[ $INJOB == 1 ]]; then printf '%s\n' "$1"; else QK+=(T); QV+=("$1"); drain 0; fi; }
+# drain <block>: print the queue's finished prefix; block=1 waits for every job (and reports one that left no result)
+drain() { local block="$1" k v a b c ms
+  while [[ $QP -lt ${#QK[@]} ]]; do
+    k="${QK[QP]}"; v="${QV[QP]}"
+    if [[ $k == T ]]; then printf '%s\n' "$v"
+    else
+      if [[ ! -e "$JD/$v.res" ]]; then
+        [[ "$block" == 1 ]] || return 0
+        wait "${JP[v]}" 2>/dev/null
+      fi
+      if [[ -e "$JD/$v.res" ]] && read -r a b c ms <"$JD/$v.res" && [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ && "$c" =~ ^[0-9]+$ ]]; then
+        cat "$JD/$v.out"; ok=$((ok + a)); bad=$((bad + b)); skipped=$((skipped + c)); JMS[v]="${ms:-0}"
+      else
+        cat "$JD/$v.out" 2>/dev/null
+        bad=$((bad + 1)); echo "FAIL harness: the job for '${JDESC[v]}' ended without a result (crashed or exited)"
+      fi
+    fi
+    QP=$((QP + 1))
+  done; }
+farm_refresh() { [[ -e "$FSTAMP" && "$FSTAMP" -nt "$tmp" ]] && return 0
+  rm -rf "$FARM"; mkdir -p "$FARM"
+  find "$tmp" -mindepth 1 -maxdepth 1 -type d ! -name jobs -exec sh -c 'd=$1; shift; ln -s "$@" "$d"' _ "$FARM" {} +
+  find "$tmp" -mindepth 1 -maxdepth 1 ! -type d ! -name jobs -exec sh -c 'd=$1; shift; cp -pP "$@" "$d"' _ "$FARM" {} +
+  : >"$FSTAMP"; }
+job_body() { local n="$1"; shift; local jt="$JD/j$n"
+  local t0="${EPOCHREALTIME:-0}"
+  INJOB=1; ok=0; bad=0; skipped=0; tmp="$jt"; export TMPDIR="$jt" HOME="$jt/home"; mkdir -p "$HOME"
+  "$@"
+  chmod -R u+rwx "$jt" 2>/dev/null; rm -rf "$jt"
+  local t1="${EPOCHREALTIME:-0}"
+  printf '%s %s %s %s\n' "$ok" "$bad" "$skipped" "$(( (${t1/./} - ${t0/./}) / 1000 ))" >"$JD/$n.tmp" && mv "$JD/$n.tmp" "$JD/$n.res"; }
+# dispatch <function> <args...>: in a job, call it; in the parent, start it as a pooled job (blocks while the pool is full)
+dispatch() { if [[ $INJOB == 1 ]]; then "$@"; return; fi
+  [[ -z "${SELFTEST_ONLY:-}" || "$*" =~ $SELFTEST_ONLY ]] || return 0
+  local n=$JN; JN=$((n + 1)); QK+=(J); QV+=("$n"); JDESC[n]="${2:-$1}"
+  drain 0
+  read -r -n 1 -u 3 _ || { echo "FAIL harness: a pool token could not be read" >&2; exit 2; }
+  farm_refresh; cp -a "$FARM" "$JD/j$n" || { echo "FAIL harness: the job scratch dir could not be made" >&2; exit 2; }
+  ( ( job_body "$n" "$@" >"$JD/$n.out" 2>&1 ); printf x >&3 ) &
+  JP[n]=$!; }
+# ctl <check> <module-copy> [args]: the control. The same check on the unmutated copy must be GREEN; it is asked ONCE per distinct
+# (check, args) across all jobs (the first job to ask runs it, the others wait for its verdict in $CTLD), which keeps the suite cheap
+ctl() { local k="$1|${*:3}|" h d i
+  h="$(printf '%s' "$k" | cksum)"; d="$CTLD/${h%% *}"
+  if mkdir "$d" 2>/dev/null; then
+    if "$@" >/dev/null 2>&1; then : >"$d/ok"; return 0; fi
+    : >"$d/bad"; return 1; fi
+  for ((i = 0; i < 1500; i++)); do [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1; sleep 0.1; done
+  return 1; }
+pass() { ok=$((ok + 1)); emit "ok   $1"; }
+fail() { bad=$((bad + 1)); emit "FAIL $1${2:+ -- $2}"; }
+skip() { skipped=$((skipped + 1)); emit "SKIP $1 -- $2"; }
+# the pooled case functions: each name is the call, its body is `_<name>` below
+is() { dispatch _is "$@"; }
+mut() { dispatch _mut "$@"; }
+mutn() { dispatch _mutn "$@"; }
+pmut() { dispatch _pmut "$@"; }
+amut() { dispatch _amut "$@"; }
+nw_mutant_unit() { dispatch _nw_mutant_unit "$@"; }
+pgreen() { dispatch _pgreen; }
+# _is <name> <rc> <command...>: the command exits <rc>
+_is() { local name="$1" want="$2" rc; shift 2; "$@" >"$tmp/out" 2>&1; rc=$?
   if [[ $rc -eq $want ]]; then pass "$name"; else fail "$name" "exit $rc, want $want: $(head -c 240 "$tmp/out")"; fi; }
 
 WF=".github/workflows/monorepo-ci.yml"
@@ -1201,7 +1282,7 @@ al_hidden() { ( PATH="$tmp/nosc"; al_run "$@" ); }
 mkdir -p "$tmp/nosc"
 if [[ -n "$al" ]]; then
   is "actionlint (with shellcheck on PATH) is clean on the root workflow" 0 al_run "$R/$WF" "$al"
-  echo "     $(shellcheck --version 2>/dev/null | sed -n 's/^version: /actionlint linted with shellcheck /p')"
+  emit "     $(shellcheck --version 2>/dev/null | sed -n 's/^version: /actionlint linted with shellcheck /p')"
   is "actionlint present, shellcheck hidden from PATH: the case FAILS (exit 3), it does not pass" 3 al_hidden "$R/$WF" "$al"
 else skip "actionlint on the root workflow" "actionlint not installed (CI has it)"; fi
 
@@ -1359,7 +1440,7 @@ for nu in "database couchdb mongo" "cache valkey redis" "broker activemq kafka" 
   read -r nk nl np <<<"$nu"
   is "assembler: an unknown language under kind $nk ($nl) is refused (exit non-zero, named)" 0 asm_unknown "$asm" "$nk" "$nl" "$np"
 done
-amut() { local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
+_amut() { local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
   if ! "$chk" "$asm" "$@" >/dev/null 2>&1; then fail "control for assembler mutant: $name" "the unmutated assembler fails the check"; return; fi
   if ! "$py" -I -B - "$a" "$old" "$new" <<'E'
 import sys
@@ -1501,7 +1582,7 @@ vrcf_mutated_for() { local victim="$1" v="$tmp/vmods" f; local -a files=(service
   sed -e 's/^verify: check-fast/verify:/' "$v/$victim" >"$v/t" && mv "$v/t" "$v/$victim"; cmp -s "$v/$victim" "$mods/$victim" && return 2
   vrcf_pin "$2" "$v"; }
 is "VERIFY_RUNS_CHECK_FAST is pinned against the real unit Makefiles (every listed language's verify depends on check-fast)" 0 vrcf_pin "$R" "$mods"
-nw_mutant_unit() { local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
+_nw_mutant_unit() { local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
   "$py" -I -B - "$a" "$old" "$new" <<'E' || { fail "unit mutant: $name" "the edit changed nothing"; return; }
 import sys
 p, old, new = sys.argv[1:4]; s = open(p).read()
@@ -1526,13 +1607,8 @@ r="$(mkinv link "$(svc linked "services/linked")")"; mkdir -p "$r/real"; ln -s .
 
 # ---- 5. mutants: control (same check, unmutated copy, same place) GREEN, then the edit, then RED
 mi=0
-# ctl <check> <module-copy> [args]: the control. The same check on the unmutated copy must be GREEN; it is asked once per distinct
-# (check, args) and remembered (the unmutated module is the same for every mutant of that check), which keeps the suite cheap
-ctl_seen=" "
-ctl() { local k="$1|${*:3}|"; case "$ctl_seen" in *" $k "*) return 0;; esac
-  "$@" >/dev/null 2>&1 || return 1; ctl_seen+="$k "; return 0; }
 # mut <name> <file-in-module> <old> <new> <check-fn> [args...]: the check must pass before the edit and fail after
-mut() { local name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5; mi=$((mi + 1)); local m="$tmp/mut$mi"
+_mut() { local name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5; mi=$((mi + 1)); local m="$tmp/mut$mi"
   cpmod "mut$mi"
   if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "the unmutated copy fails the check"; return; fi
   if ! "$py" -I -B - "$m/$f" "$old" "$new" <<'E'
@@ -1575,7 +1651,7 @@ concurrency" "permissions:
 concurrency" static
 mut "the run step has no failing default branch (an unknown language is skipped)" "$WF" '*) echo "::error::unit $UNIT_PATH: language '"'"'$LANGUAGE'"'"' has no branch in this workflow"; exit 1;;' '*) :;;' runstep
 # mutn <pattern> ...: like mut, and the RED output must also match the pattern (the finding names the thing)
-mutn() { local pat="$1"; shift; mi=$((mi + 1)); local m="$tmp/mut$mi" name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5
+_mutn() { local pat="$1"; shift; mi=$((mi + 1)); local m="$tmp/mut$mi" name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5
   cpmod "mut$mi"
   if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "the unmutated copy fails the check"; return; fi
   if ! "$py" -I -B -c 'import sys
@@ -1585,7 +1661,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
   local out; out="$("$chk" "$m" "$@" 2>&1)"; local rc=$?
   if [[ $rc -eq 0 ]]; then fail "mutant: $name" "still GREEN after the edit"; elif ! grep -Eq -- "$pat" <<<"$out"; then fail "mutant: $name" "RED but the output lacks /$pat/: $(head -c 200 <<<"$out")"; else pass "mutant: $name -> RED naming it (control GREEN)"; fi; }
 # parity checks over a scratch prod-new tree edited in place: pmut <name> <pattern> <file-in-pn> <old> <new>
-pmut() { local name="$1" pat="$2" f="$3" old="$4" new="$5"; mi=$((mi + 1)); local d; d="$(pn_real "m$mi")"
+_pmut() { local name="$1" pat="$2" f="$3" old="$4" new="$5"; mi=$((mi + 1)); local d; d="$(pn_real "m$mi")"
   ctl parity "$R" "$PN" || { fail "control for mutant: $name" "the unmutated tree fails parity"; return; }
   if ! "$py" -I -B -c 'import sys
 p, old, new = sys.argv[1:4]
@@ -1678,7 +1754,7 @@ pmut "unit reader: a job-level uses (a reusable workflow)" "go: unknown step sha
   secret-scan:
     runs-on: ubuntu-latest"
 # pgreen: a harmless line (echo of a gate name is plumbing, never a gate) leaves parity GREEN
-pgreen() { local d; mi=$((mi + 1)); d="$(pn_real "g$mi")"
+_pgreen() { local d; mi=$((mi + 1)); d="$(pn_real "g$mi")"
   "$py" -I -B -c 'import sys
 p, old, new = sys.argv[1:4]
 s = open(p).read()
@@ -2241,8 +2317,9 @@ al_mod() { local o rc=0; o="$(al_run "$1/$WF" "$2" 2>&1)" || rc=$?
   { echo "actionlint exit $rc, no SC2015 in its output:"; head -n 3 <<<"$o"; } >"$tmp/al_mod.out"; return 0; }
 sc_probe=""; command -v shellcheck >/dev/null 2>&1 && sc_probe="$(printf '#!/bin/bash\n%s\n' "$OLDGUARD" | shellcheck -s bash - 2>&1)"
 if [[ -n "$al" && "$sc_probe" == *SC2015* ]]; then
-  mut "actionlint (shellcheck reporting SC2015): the zero-legs guard written A && B || C -> actionlint RED" "$WF" "$GUARD" "$OLDGUARD" al_mod "$al"
-  [[ -s "$tmp/al_mod.out" ]] && sed 's/^/     al_mod: /' "$tmp/al_mod.out"
+  al_mod_case() { mut "actionlint (shellcheck reporting SC2015): the zero-legs guard written A && B || C -> actionlint RED" "$WF" "$GUARD" "$OLDGUARD" al_mod "$al"
+    [[ -s "$tmp/al_mod.out" ]] && sed 's/^/     al_mod: /' "$tmp/al_mod.out"; return 0; }
+  dispatch al_mod_case   # one job: the case reads the file its own mutant leaves in the job's scratch dir
 else skip "actionlint mutant for SC2015" "this shellcheck does not report SC2015 for the old guard line [ ] && [ ] || { echo; exit 1; } (0.9.0 does, 0.11.0 does not), or no actionlint: the recogniser mutants above are the cover"; fi
 mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ github.token }}' '          GH_TOKEN: ${{ secrets.TOKEN }}' static
 
@@ -2343,6 +2420,12 @@ nw_mutant_unit "package.json: pnpm:* lifecycle scripts allowed" '|prepublish|pnp
 is "VERIFY_RUNS_CHECK_FAST pin: redis verify without check-fast is RED" 1 vrcf_mutated "$R"
 is "VERIFY_RUNS_CHECK_FAST pin: terraform verify without check-fast is RED" 1 vrcf_mutated_tf "$R"
 
+drain 1
+if [[ -n "${SELFTEST_TIMING:-}" ]]; then
+  sum=0; for v in "${!JMS[@]}"; do sum=$((sum + JMS[v])); done
+  echo "timing: ${JN} jobs, width ${width}, wall $(( (${EPOCHREALTIME/./} - ${T0/./}) / 1000000 )) s, summed job time $((sum / 1000)) s; slowest:" >&2
+  for v in "${!JMS[@]}"; do echo "${JMS[v]} ms  ${JDESC[v]:0:90}"; done | sort -rn | head -5 >&2
+fi
 echo
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"
 [[ $bad -eq 0 ]]
