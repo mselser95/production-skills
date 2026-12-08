@@ -1,0 +1,115 @@
+# Alert rules for the work-queue instance (redis_exporter names; see ../../streams/observability/required-metrics.txt).
+# The instance-level alerts select `job="valkey-streams"`: name your scrape job that way, or edit
+# the selector (the cache and the queue share metric names). Thresholds are conventions, not
+# sourced: tune per queue. Each alert has a runbook_anchor that resolves to a heading in
+# ../../streams/observability/RUNBOOK.md (checked by scripts/cache-check.sh section streams).
+groups:
+  - name: streams
+    rules:
+      - alert: StreamsDown
+        expr: redis_up{job="valkey-streams"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The work queue is down or the exporter cannot log in ({{ $labels.instance }})"
+          runbook_anchor: "streamsdown"
+
+      - alert: StreamsExporterAbsent
+        expr: absent(redis_up{job="valkey-streams"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No redis_up series for the work queue: the exporter is not scraped"
+          runbook_anchor: "streamsexporterabsent"
+
+      - alert: StreamsAofUnhealthy
+        expr: redis_aof_enabled{job="valkey-streams"} == 0 or redis_aof_last_write_status{job="valkey-streams"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The work queue is not persisting (AOF off or last write failed) ({{ $labels.instance }})"
+          runbook_anchor: "streamsaofunhealthy"
+
+      - alert: StreamsMemoryNearMax
+        expr: (redis_memory_used_bytes{job="valkey-streams"} / (redis_memory_max_bytes{job="valkey-streams"} > 0)) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue memory above 80% of maxmemory ({{ $labels.instance }}): XADD will answer OOM at 100%"
+          runbook_anchor: "streamsmemorynearmax"
+
+      - alert: StreamsBacklogLag
+        expr: min_over_time(redis_stream_group_lag{stream=~"q:.*"}[15m]) > 100 and delta(redis_stream_group_lag{stream=~"q:.*"}[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has been above 100 undelivered entries for 15m and is still growing"
+          runbook_anchor: "streamsbackloglag"
+
+      - alert: StreamsPendingStuck
+        expr: (min_over_time(redis_stream_group_messages_pending{stream=~"q:.*"}[30m]) > 0) and on(stream, group, instance) (increase(redis_stream_group_entries_read{stream=~"q:.*"}[30m]) == 0)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has had pending entries for 30m and delivered nothing: nobody claims or acks them"
+          runbook_anchor: "streamspendingstuck"
+
+      - alert: StreamsGroupNoConsumers
+        expr: redis_stream_group_consumers{stream=~"q:.*"} == 0 and on(stream, group, instance) ((redis_stream_group_lag > 0) or (redis_stream_group_messages_pending > 0))
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has work and no consumer"
+          runbook_anchor: "streamsgroupnoconsumers"
+
+      - alert: StreamsNoGroup
+        expr: redis_stream_groups{stream=~"q:.*"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stream {{ $labels.stream }} has no consumer group: nothing consumes it and the janitor never trims it"
+          runbook_anchor: "streamsnogroup"
+
+      - alert: StreamsStreamAbsent
+        expr: absent(redis_stream_length{stream="q:jobs"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No series for stream q:jobs (edit this selector to your streams): deleted, never created, or not in --check-single-streams"
+          runbook_anchor: "streamsstreamabsent"
+
+      - alert: StreamsEntriesLost
+        expr: redis_stream_length{stream=~"q:.*"} < on(stream, instance) max by (stream, instance) (redis_stream_group_lag{stream=~"q:.*"} + on(stream, group, instance) redis_stream_group_messages_pending{stream=~"q:.*"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stream {{ $labels.stream }} holds fewer entries than its groups still owe (undelivered + pending): entries were deleted, see the producer MAXLEN residual"
+          runbook_anchor: "streamsentrieslost"
+
+      - alert: StreamsConsumerStalled
+        expr: redis_stream_group_consumer_messages_pending{stream=~"q:.*"} > 0 and redis_stream_group_consumer_idle_seconds{stream=~"q:.*"} > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumer {{ $labels.consumer }} of {{ $labels.stream }} holds pending entries and has been idle for over 5m"
+          runbook_anchor: "streamsconsumerstalled"
+
+      - alert: StreamsDeadLetters
+        expr: redis_stream_length{stream=~"dlq:.*"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dead-letter stream {{ $labels.stream }} holds {{ $value }} entries: poison messages need a human"
+          runbook_anchor: "streamsdeadletters"

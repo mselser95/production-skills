@@ -1,0 +1,62 @@
+# compose.streams.yml - a DURABLE WORK QUEUE on Valkey Streams. A SEPARATE instance, never the
+# cache: own container, own volume, own ACL file, noeviction, AOF on. Same pinned image as
+# ../compose.yml (digest from ../image.lock).
+#
+#   bash ../bootstrap/tls-init.sh && bash bootstrap/gen-streams-acl.sh   # test certs + streams.acl (from this directory)
+#   docker compose -p streams -f compose.streams.yml up -d
+#
+# No `ports:` on purpose (compose network only; the TLS name `valkey` is a network alias, so the
+# test certificate of ../bootstrap/tls-init.sh verifies). Secrets are FILES in ../secrets.
+# Durability: AOF, `appendfsync everysec` (see conf/valkey-streams.conf for the loss window).
+# memory limit 384m = maxmemory 256 MiB + headroom (AOF rewrite fork, buffers).
+# The named volume must be writable by the container user: chown it to STREAMS_UID:STREAMS_GID
+# (scripts/cache-streams-live.sh shows how) when that differs from the image default 999:1000.
+services:
+  valkey-streams:
+    image: valkey/valkey:9.2.1-alpine@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742
+    command: ["valkey-server", "/etc/valkey/valkey-streams.conf"]
+    user: "${STREAMS_UID:-999}:${STREAMS_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 384m
+    pids_limit: 128
+    restart: unless-stopped
+    networks:
+      default:
+        aliases: [valkey]
+    volumes:
+      - ./conf/valkey-streams.conf:/etc/valkey/valkey-streams.conf:ro
+      - type: volume
+        source: streamsdata
+        target: /data
+    secrets:
+      - tls_cert
+      - tls_key
+      - tls_ca
+      - users_acl
+      - monitor_password
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'VALKEYCLI_USER=monitor VALKEYCLI_AUTH="$$(cat /run/secrets/monitor_password)" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost ping | grep -q PONG'
+      interval: 4s
+      timeout: 3s
+      retries: 5
+      start_period: 2s
+
+secrets:
+  tls_cert:
+    file: ../secrets/tls_cert
+  tls_key:
+    file: ../secrets/tls_key
+  tls_ca:
+    file: ../secrets/tls_ca
+  users_acl:
+    file: ../secrets/streams.acl
+  monitor_password:
+    file: ../secrets/streams_monitor_password
+
+volumes:
+  streamsdata:
