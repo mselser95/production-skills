@@ -371,13 +371,13 @@ case("production-yaml", "a header citing an undeclared clause", T + "tests/Svc.T
 
 # ---- workflow -----------------------------------------------------------------------------------------------------------------------------
 WF = T + ".github/workflows/dotnet-unit.yml"
-case("pins", "B15 job-level permissions write-all", WF, "  nightly:\n", "  nightly:\n    permissions: write-all\n", "is pinned infrastructure")
+case("pins", "B15 job-level permissions write-all", WF, "  verify:\n", "  verify:\n    permissions: write-all\n", "is pinned infrastructure")
 case("pins", "top-level permissions widened", WF, "  contents: read\n", "  contents: write\n", "is pinned infrastructure")
 case("pins", "B16 uses with two spaces and a tag", WF, "- uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", "- uses:  actions/checkout@v4", "is pinned infrastructure")
 case("pins", "B17 secrets['X']", WF, "    steps:\n", "    env:\n      T: ${{ secrets['X'] }}\n    steps:\n", "is pinned infrastructure")
 case("pins", "W2 secrets.NAME", WF, "    steps:\n", "    env:\n      T: ${{ secrets.NAME }}\n    steps:\n", "is pinned infrastructure")
 case("pins", "C10 continue-on-error", WF, "    steps:\n", "    continue-on-error: true\n    steps:\n", "is pinned infrastructure")
-case("pins", "C11 a job switched off with if: false", WF, "  nightly:\n    if: github.event_name == 'schedule'", "  nightly:\n    if: false", "is pinned infrastructure")
+case("pins", "C11 a job switched off with if: false", WF, "  verify:\n    needs: check-fast", "  verify:\n    if: false\n    needs: check-fast", "is pinned infrastructure")
 case("pins", "a run step that is not a make target", WF, "run: make check-fast", "run: make check-fast || true", "is pinned infrastructure")
 case("pins", "the paths filter loses nuget.config", WF, '      - "nuget.config"\n', "", "is pinned infrastructure")
 case("pins", "verify repeats check-fast", WF, "run: make verify-lanes", "run: make check-fast", "is pinned infrastructure")
@@ -860,6 +860,18 @@ def wf_cases():
     case("workflow-base-check", "W1 the base copy is not taken from the base ref", W, 'git show "origin/${BASE_REF}:${p}gates/base-check.sh" > "$RUNNER_TEMP/base-check.sh"', 'cp gates/base-check.sh "$RUNNER_TEMP/base-check.sh"', "BASE ref's copy")
     case("workflow-base-check", "W1 the base copy does not judge the unit in the tree", W, 'BASE_CHECK_UNIT="$PWD" bash', 'bash', "BASE ref's copy")
 wf_cases()
+
+def wf_schedule_cases():
+    if ONLY and ONLY != "workflow-schedule":
+        return
+    W = T + ".github/workflows/dotnet-unit.yml"
+    rc, out = run("workflow-schedule")
+    say(rc == 0, "S1 the shipped workflow defines no schedule (the honest variant is green)" + ("" if rc == 0 else " :: " + out.strip()[:160]))
+    anchor = "  workflow_call:\n    inputs:"
+    say(rd(W).count(anchor) == 1, "S1 the schedule mutation anchor occurs exactly once in the workflow (the insertion applies exactly once)")
+    case("workflow-schedule", "S1 a schedule trigger is inserted", W, anchor, '  schedule:\n    - cron: "1 2 * * *"\n' + anchor, "defines a schedule")
+    case("workflow-schedule", "S1 a bare cron key is inserted", W, anchor, anchor + '\n      cron: "1 2 * * *"', "defines a schedule")
+wf_schedule_cases()
 
 def console_cases():
     if ONLY and ONLY != "results":
