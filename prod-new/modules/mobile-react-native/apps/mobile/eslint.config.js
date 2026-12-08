@@ -1,10 +1,9 @@
 import reactNative from '@react-native/eslint-plugin';
-import expo from 'eslint-plugin-expo';
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
-// The official TypeScript config (typescript-eslint `recommended`), React's hooks rules, the React Native team's own rules and the Expo team's environment
-// rules, plus the boundary and security rules of this template. `eslint-config-expo` (the Expo preset) is NOT used: it cannot be installed under the root's
+// The official TypeScript config (typescript-eslint `recommended`), React's hooks rules, the React Native team's own rules and the
+// environment-by-name selectors below, plus the boundary and security rules of this template. `eslint-config-expo` (the Expo preset) is NOT used: it cannot be installed under the root's
 // `trustPolicy: no-downgrade` (pnpm refuses its dependency eslint-import-resolver-typescript@3.10.1 as a trust downgrade, measured on 2026-12-08), and the
 // repository's install policy is not loosened for one unit. Its rule sets are covered by the plugins above.
 // Inline config comments are refused (noInlineConfig): a rule cannot be switched off from the code it guards.
@@ -39,6 +38,14 @@ const NO_DYNAMIC_CODE = [
   { selector: "JSXAttribute[name.name='allowFontScaling'], JSXAttribute[name.name='maxFontSizeMultiplier']", message: 'font scaling (Dynamic Type) is never switched off or capped' },
 ];
 
+// The entry (index.ts) reads the environment BY NAME and in no other way: what `eslint-plugin-expo`'s `no-dynamic-env-var` and `no-env-var-destructuring` enforced.
+// That plugin is NOT installed: its latest release declares `eslint ^9.24.0` as a DEPENDENCY (and `>=8.10` as a peer), which the workspace's ESLint 10 cannot satisfy
+// (`make lock-verify` proves the locked graph against each manifest's declared ranges and cannot accept an edge outside one). Everywhere else `process.env` is refused outright (NO_DYNAMIC_CODE).
+const ENV_BY_NAME = [
+  { selector: "MemberExpression[computed=true][object.object.name='process'][object.property.name='env']", message: 'a dynamic environment read: name the variable, process.env.EXPO_PUBLIC_NAME' },
+  { selector: "MemberExpression[object.name='process'][property.name='env']:not(MemberExpression > .object)", message: 'process.env may only be read by name (process.env.EXPO_PUBLIC_NAME): no object, no spread, no destructuring' },
+];
+
 // Design values: a literal colour in any property or prop whose name has "color" in it. The token module is exempt (see the override below); the guard test has the number rules.
 const NO_RAW_COLOUR = [
   { selector: "Property[key.name=/[cC]olor/][value.type='Literal']", message: 'a literal colour: take it from the theme' },
@@ -55,13 +62,11 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   reactHooks.configs.flat.recommended,
   {
-    plugins: { '@react-native': reactNative, expo },
+    plugins: { '@react-native': reactNative },
     linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'error' },
     rules: {
       '@react-native/platform-colors': 'error',
       '@react-native/no-deep-imports': 'error',
-      'expo/no-dynamic-env-var': 'error',
-      'expo/no-env-var-destructuring': 'error',
       'no-eval': 'error',
       'no-new-func': 'error',
       'no-implied-eval': 'error',
@@ -76,7 +81,7 @@ export default tseslint.config(
   { files: ['src/shared/**'], rules: { 'no-restricted-imports': ['error', { patterns: [...EVERYWHERE, ...ZONES.shared] }] } },
   { files: ['src/features/**'], rules: { 'no-restricted-imports': ['error', { patterns: [...EVERYWHERE, ...ZONES.features] }] } },
   // the entry reads the environment, by name; the guard test checks that it reads exactly one
-  { files: ['index.ts'], rules: { 'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE.filter((r) => !r.selector.includes("'process'")), ...NO_RAW_COLOUR] } },
+  { files: ['index.ts'], rules: { 'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE.filter((r) => !r.selector.includes("'process'")), ...NO_RAW_COLOUR, ...ENV_BY_NAME] } },
   // the token module converts colours; the wiring names fetch (by reference, `globalThis.fetch.bind`), and nothing else may
   { files: ['src/ui/tokens.ts'], rules: { 'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE] } },
   { files: ['src/shared/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...GLOBALS.filter((g) => g.name !== 'fetch')] } },

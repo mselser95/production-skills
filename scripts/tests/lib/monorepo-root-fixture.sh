@@ -1976,17 +1976,35 @@ for ml in "swift Package.swift" "dart pubspec.yaml"; do
   expect "unit-language: a $mlang app without $mfile is RED (the declaration is checked against the files)" 1 "^apps/m/$mfile:1: unit-language unit m: declared language $mlang but $mfile is missing" check "$TP/ml-nomf-$mlang"
   fx_ml "$TP/ml-pj-$mlang" "$mlang" "$mfile" 1
   expect "unit-language: a TypeScript app relabelled $mlang (it has a package.json) is RED" 1 "^apps/m/package.json:1: unit-language unit m: declared language $mlang but it has a package.json" check "$TP/ml-pj-$mlang"
+  fx_ml "$TP/ml-link-$mlang" "$mlang" - 0; printf 'name: demo\n' > "$TP/ml-link-$mlang/apps/target.txt"; ln -s ../target.txt "$TP/ml-link-$mlang/apps/m/$mfile"
+  expect "unit-language: a $mlang app whose $mfile is a symlink is RED" 1 "^apps/m/$mfile:1: unit-language unit m: declared language $mlang but $mfile is not a regular file" check "$TP/ml-link-$mlang"
+  lowmf="$(tr '[:upper:]' '[:lower:]' <<<"$mfile")"
+  if [[ "$lowmf" != "$mfile" ]]; then
+    fx_ml "$TP/ml-case-$mlang" "$mlang" - 0; printf 'name: demo\n' > "$TP/ml-case-$mlang/apps/m/$lowmf"
+    expect "unit-language: a $mlang app whose manifest is spelled $lowmf (not $mfile) is RED, on any filesystem" 1 "^apps/m/$mfile:1: unit-language unit m: declared language $mlang but $mfile is missing" check "$TP/ml-case-$mlang"
+  fi
 done
 fx_ml "$TP/ml-ts-nopj" ts - 0
 expect "unit-language: the reverse, a ts app without its package.json, is RED (unit-target)" 1 "^apps/m/package.json:1: unit-target unit m: package.json missing" check "$TP/ml-ts-nopj"
+fx_mllink() { fx_ml "$1" swift - 0; printf 'name: demo\n' > "$1/apps/target.txt"; ln -s ../target.txt "$1/apps/m/Package.swift"; }
+fx_mlcase() { fx_ml "$1" swift - 0; printf 'name: demo\n' > "$1/apps/m/package.swift"; }
 fx_mlsw_no() { fx_ml "$1" swift - 0; }
 fx_mldart_no() { fx_ml "$1" dart - 0; }
 fx_mlpj() { fx_ml "$1" swift Package.swift 1; }
-vmut "unit-language: the manifest requirement removed" 'if not os.path.isfile(os.path.join(p, mf)):' 'if False:' fx_mlsw_no "declared language swift but Package.swift is missing"
+vmut "unit-language: the manifest requirement removed" 'if mf not in os.listdir(p):' 'if False:' fx_mlsw_no "declared language swift but Package.swift is missing"
+vmut "unit-language: a symlinked manifest is accepted (the islink test removed)" 'elif os.path.islink(os.path.join(p, mf)) or not os.path.isfile(os.path.join(p, mf)):' 'elif False:' fx_mllink "Package.swift is not a regular file"
+vmut "unit-language: the exact-name listing test removed (a wrong-case manifest would be judged by isfile alone: RED on this case-sensitive filesystem only through the other message)" 'if mf not in os.listdir(p):' 'if False:' fx_mlcase "declared language swift but Package.swift is missing"
 vmut "unit-language: the package.json refusal removed" 'if os.path.lexists(os.path.join(p, "package.json")):
                 f.append((u["path"] + "/package.json", 1, "unit-language"' 'if False:
                 f.append((u["path"] + "/package.json", 1, "unit-language"' fx_mlpj "declared language swift but it has a package.json"
 vmut "unit-language: dart is not a make-driven app language (the manifest rule keys on the registry)" 'APP_MANIFEST = {"swift": "Package.swift", "dart": "pubspec.yaml"}' 'APP_MANIFEST = {"swift": "Package.swift", "dart": "Package.swift"}' fx_mldart_no "declared language dart but pubspec.yaml is missing"
+
+# ---- audit exceptions: the root accepts NO `auditConfig` (ignoreCves / ignoreGhsas) at all, in either file: a waiver form (id, expiry, owner, reason,
+# as the service modules' audit-waivers.txt) does not exist for the root, so an ignore cannot be added quietly. Both refusals predate the audit job.
+cp -R "$D" "$TP/ac-ws"; printf 'auditConfig:\n  ignoreCves:\n    - CVE-2026-1\n' >> "$TP/ac-ws/pnpm-workspace.yaml"
+expect "audit exceptions: auditConfig.ignoreCves in the root pnpm-workspace.yaml is RED" 1 "root-settings key 'auditConfig' is not allowed" check "$TP/ac-ws"
+cp -R "$D" "$TP/ac-pj"; jedit "$TP/ac-pj/package.json" 'd["pnpm"] = {"auditConfig": {"ignoreGhsas": ["GHSA-xxxx-xxxx-xxxx"]}}'
+expect "audit exceptions: pnpm.auditConfig.ignoreGhsas in the root package.json is RED (the pnpm field)" 1 "supply-override the .pnpm. field is refused" check "$TP/ac-pj"
 fi # tail part
 
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"

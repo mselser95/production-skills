@@ -199,7 +199,7 @@ const TEXT:"
 red no-secrets "the secure store loses its accessibility level" $A/src/shared/expoSecureStore.ts 'keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY' 'keychainAccessible: undefined'
 # ---- lint-config
 red lint-config "inline config allowed" $A/eslint.config.js 'noInlineConfig: true' 'noInlineConfig: false'
-red lint-config "the env rule is off" $A/eslint.config.js "'expo/no-dynamic-env-var': 'error'," "'expo/no-dynamic-env-var': 'off',"
+red lint-config "the env-by-name selectors are not applied to the entry" $A/eslint.config.js "...NO_RAW_COLOUR, ...ENV_BY_NAME] } }," "...NO_RAW_COLOUR] } },"
 red lint-config "the ui zone is gone" $A/eslint.config.js '{ files: ['"'"'src/ui/**'"'"'], rules: { '"'"'no-restricted-imports'"'"': ['"'"'error'"'"', { patterns: [...EVERYWHERE, ...ZONES.ui] }] } },' ''
 red lint-config "the console ban is gone" $A/eslint.config.js "const GLOBALS = ['console', 'fetch'" "const GLOBALS = ['fetch'"
 red lint-config "the hooks rules are gone" $A/eslint.config.js "  reactHooks.configs.flat.recommended,

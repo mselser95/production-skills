@@ -522,7 +522,7 @@ for c, ent in named_cats.items():
         if not re.fullmatch(r"\d+\.\d+\.\d+", str(v)): bad.append("named catalog %s: %s=%r is not an exact version" % (c, k, v))
         if (c, k) not in used_named and os.path.isdir(root + "/apps/" + ("mobile" if c == "rn" else "web-vue")): bad.append("named catalog entry %s/%s is used by no package" % (c, k))
 # the entries only the mobile module's app uses: unused in an assembly without it, the same way
-MOBILE_ONLY = ['@babel/core', '@react-native/eslint-plugin', '@react-native/jest-preset', '@testing-library/react-native', '@types/jest', 'babel-preset-expo', 'eslint-plugin-expo', 'eslint-plugin-react-hooks', 'expo', 'expo-build-properties', 'expo-secure-store', 'expo-system-ui', 'jest', 'jest-expo', 'react-native', 'react-native-safe-area-context', 'react-server-dom-webpack', 'test-renderer']
+MOBILE_ONLY = ['@babel/core', '@react-native/eslint-plugin', '@react-native/jest-preset', '@testing-library/react-native', '@types/jest', 'babel-preset-expo', 'eslint-plugin-react-hooks', 'expo', 'expo-build-properties', 'expo-secure-store', 'expo-system-ui', 'jest', 'jest-expo', 'react-native', 'react-native-safe-area-context', 'react-server-dom-webpack', 'test-renderer']
 for k in cat:
     if k in MOBILE_ONLY and not os.path.isdir(root + "/apps/mobile"): continue
     if k in VUE_ONLY and not os.path.isdir(root + "/apps/web-vue"): continue
@@ -543,7 +543,7 @@ unused = sorted(k for k in cat if k not in names)
 print("  unused:", unused)
 # without web-vue and mobile the entries only their apps use are unused too (the same lists as the invariant above)
 VUE_ONLY = ['@testing-library/vue', '@vitejs/plugin-vue', '@vue/compiler-sfc', '@vue/eslint-config-typescript', '@vue/test-utils', 'eslint', 'eslint-plugin-vue', 'typescript-eslint', 'vue', 'vue-eslint-parser', 'vue-tsc']
-MOBILE_ONLY = ['@babel/core', '@react-native/eslint-plugin', '@react-native/jest-preset', '@testing-library/react-native', '@types/jest', 'babel-preset-expo', 'eslint-plugin-expo', 'eslint-plugin-react-hooks', 'expo', 'expo-build-properties', 'expo-secure-store', 'expo-system-ui', 'jest', 'jest-expo', 'react-native', 'react-native-safe-area-context', 'react-server-dom-webpack', 'test-renderer']
+MOBILE_ONLY = ['@babel/core', '@react-native/eslint-plugin', '@react-native/jest-preset', '@testing-library/react-native', '@types/jest', 'babel-preset-expo', 'eslint-plugin-react-hooks', 'expo', 'expo-build-properties', 'expo-secure-store', 'expo-system-ui', 'jest', 'jest-expo', 'react-native', 'react-native-safe-area-context', 'react-server-dom-webpack', 'test-renderer']
 sys.exit(0 if unused == sorted(["fast-check", "zod"] + VUE_ONLY + MOBILE_ONLY) else 1)
 E
 
