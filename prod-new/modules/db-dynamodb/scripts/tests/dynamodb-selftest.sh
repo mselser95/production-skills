@@ -136,6 +136,23 @@ for i in range(0, len(rest), 2):
 open(p, "w").write(s)
 PY
 }
+# edit1 DIR FILE OLD NEW [OLD NEW ...]: like edit, but each OLD must occur EXACTLY ONCE and not inside a comment (the text before it on its line has no `#`); anything else is an exit 1.
+edit1() {
+  python3 -I -B - "$@" <<'PY'
+import sys
+d, f, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
+p = d + "/" + f
+s = open(p).read()
+for i in range(0, len(rest), 2):
+    if s.count(rest[i]) != 1:
+        sys.exit("anchor occurs %d times (want exactly once) in %s: %s" % (s.count(rest[i]), f, rest[i]))
+    at = s.index(rest[i])
+    if "#" in s[s.rfind("\n", 0, at) + 1:at]:
+        sys.exit("anchor sits in a comment in %s: %s" % (f, rest[i]))
+    s = s.replace(rest[i], rest[i + 1], 1)
+open(p, "w").write(s)
+PY
+}
 # jedit DIR FILE 'python statements editing d': loads the JSON file as d, runs the statements, writes it back.
 jedit() {
   python3 -I -B - "$1" "$2" "$3" <<'PY'
@@ -162,6 +179,7 @@ _mutate() {
   d=$(fresh "$i")
   case $kind in
     edit) err=$(edit "$d" "$@" 2>&1) ;;
+    edit1) err=$(edit1 "$d" "$@" 2>&1) ;;
     jedit) err=$(jedit "$d" "$@" 2>&1) ;;
     sh) err=$(cd "$d" && eval "$1" 2>&1) ;;
   esac || { failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; }
@@ -169,6 +187,8 @@ _mutate() {
 }
 # mut RULE LABEL FILE OLD NEW [OLD NEW ...]   |   jmut RULE LABEL FILE 'code'   |   shmut RULE LABEL 'shell in the copy'   |   gmut/gshmut: like mut/shmut, expect green
 mut()    { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate red edit "$idx" "$@"; }
+mut1()   { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate red edit1 "$idx" "$@"; }
+gmut1()  { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate green edit1 "$idx" "$@"; }
 gmut()   { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate green edit "$idx" "$@"; }
 jmut()   { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate red jedit "$idx" "$@"; }
 gshmut() { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate green sh "$idx" "$@"; }
@@ -570,6 +590,63 @@ mut MIGRATIONS "the claim is no longer rechecked before the action" $MG '       
 ' ''
 mut MIGRATIONS "a failed action no longer releases the claim" $MG '            _release(ledger, st, token, env)
             raise' '            raise'
+mut1 MIGRATIONS "release removed from the action path only" $MG '            _release(ledger, st, token, env)
+            raise
+        try:
+            _finish(ledger, st, token, env)' '            raise
+        try:
+            _finish(ledger, st, token, env)'
+mut1 MIGRATIONS "release removed from the finish path only" $MG '            _release(ledger, st, token, env)
+            raise
+        out.append(' '            raise
+        out.append('
+mut1 MIGRATIONS "_finish moved outside its try" $MG '        try:
+            _finish(ledger, st, token, env)
+        except Exception:' '        _finish(ledger, st, token, env)
+        try:
+            pass
+        except Exception:'
+mut1 MIGRATIONS "the action path releases only in a narrow except" $MG '            actions[st["action"]](st["params"], table, env)
+        except Exception:
+            _release(ledger, st, token, env)
+            raise' '            actions[st["action"]](st["params"], table, env)
+        except KeyError:
+            _release(ledger, st, token, env)
+            raise'
+mut1 MIGRATIONS "the finish path releases only in a narrow except" $MG '            _finish(ledger, st, token, env)
+        except Exception:' '            _finish(ledger, st, token, env)
+        except KeyError:'
+gmut1 MIGRATIONS "a narrow handler plus a broad one that releases stays green" $MG '            _finish(ledger, st, token, env)
+        except Exception:' '            _finish(ledger, st, token, env)
+        except KeyError:
+            raise
+        except Exception:'
+gmut1 MIGRATIONS "an except tuple naming Exception stays green" $MG '            _finish(ledger, st, token, env)
+        except Exception:' '            _finish(ledger, st, token, env)
+        except (ValueError, Exception):'
+gmut1 MIGRATIONS "the two handlers merged into one except stay green" $MG '            actions[st["action"]](st["params"], table, env)
+        except Exception:
+            _release(ledger, st, token, env)
+            raise
+        try:
+            _finish(ledger, st, token, env)
+        except Exception:' '            actions[st["action"]](st["params"], table, env)
+            _finish(ledger, st, token, env)
+        except Exception:'
+gmut1 MIGRATIONS "one finally releasing for both stays green" $MG '            actions[st["action"]](st["params"], table, env)
+        except Exception:
+            _release(ledger, st, token, env)
+            raise
+        try:
+            _finish(ledger, st, token, env)
+        except Exception:' '            actions[st["action"]](st["params"], table, env)
+            _finish(ledger, st, token, env)
+        except Exception:' '            _release(ledger, st, token, env)
+            raise
+        out.append(' '            raise
+        finally:
+            _release(ledger, st, token, env)
+        out.append('
 mut MIGRATIONS "apply_schema lets SystemExit through" $MG 'except SystemExit as e:' 'except KeyError as e:'
 mut MIGRATIONS "the fingerprint stops hashing referenced files" $MG 'for name, path in sorted(step_files(st).items()):' 'for name, path in []:'
 mut MIGRATIONS "a conditional-check failure on the claim is no longer resolved by a read" $MG 'rec = _record(ledger, st["step"], env)   # our first attempt may have landed behind a lost response' 'rec = None   # our first attempt may have landed behind a lost response'
@@ -590,7 +667,7 @@ mut LIVE "the live run no longer runs the retry tests" scripts/dynamodb-live.sh 
 RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
 RETRY_CASES=15
-MIG_CASES=26
+MIG_CASES=29
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
   cnt && continue
   dispatch "${spec%%:*} list" _listcheck "${spec%%:*} list" "${spec%%:*}" "${spec##*:}"
@@ -660,6 +737,11 @@ tmut "migrate: a failed release says nothing" $MTT --hermetic $MG '        print
 tmut "migrate: main shows a traceback for a transport error" $MTT --hermetic $MG 'except (DdbError, *retry.TRANSPORT_ERRORS) as e:' 'except DdbError as e:'
 tmut "migrate: main shows a traceback for a budget end" $MTT --hermetic $MG 'except (DdbError, *retry.TRANSPORT_ERRORS) as e:' 'except retry.TRANSPORT_ERRORS as e:'
 tmut "migrate: a landed record is reported as lost" $MTT --hermetic $MG 'if _mine(rec, token) and rec["state"]["S"] == "APPLIED":' 'if False:'
+tmut "migrate: a delete is re-issued while the index is already DELETING" $MTT --hermetic $MG 'if live and live[0].get("IndexStatus") != "DELETING":' 'if live:'
+tmut "migrate: a create_gsi re-run writes again when the index exists" $MTT --hermetic $MG 'if not _gsi(_describe(table, env), g["IndexName"]):' 'if True:'
+tmut "apply_tables: CreateTable answering ResourceInUse fails the run" $MTT --hermetic dynamodb/bootstrap/apply_tables.py 'if e.code != "ResourceInUseException":
+                raise   # another runner created it first: carry on and verify it below; anything else is real' 'if True:
+                raise'
 tmut "migrate: a gap in the numbering is accepted" $MTT --hermetic $MG 'if int(m.group(1)) != i:' 'if False:'
 tmut "migrate: a destructive step may be declared harmless" $MTT --hermetic $MG 'if st["destructive"] is not (st["action"] in DESTRUCTIVE_ACTIONS):' 'if False:'
 
