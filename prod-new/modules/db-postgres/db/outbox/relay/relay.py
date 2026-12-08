@@ -14,11 +14,14 @@ module's other clients do. The CONTRACT this file implements, stated once:
             idempotency key it must use. Exactly-once is NOT offered.
   ORDER     (1) per key: rows of one `key` are published in `seq` order, because a row is eligible only when
             no EARLIER unpublished row of its key exists (a failing or poisoned row therefore parks its own
-            key and nothing else). (2) overall: rows are published in non-decreasing (txid, id), and a row
-            is eligible only when its inserting transaction is older than every transaction still open
-            (txid < pg_snapshot_xmin), so a row can never appear behind one already published. The overall
-            order is NOT commit order and NOT id order; with several relays it holds per claim, not across
-            relays. A retry after a failure re-publishes later than its neighbours: per key still in order.
+            key and nothing else); the head of a key is found with a recursive walk over the partial (key, seq) index, so a
+            claim costs O(distinct keys with unpublished rows), never O(rows): a key with a huge backlog costs one probe.
+            (2) eligibility only: a row becomes eligible once its inserting transaction
+            is older than every transaction still open (txid < pg_snapshot_xmin), so no row BECOMES eligible
+            after a row with a higher (txid, id) was claimed. That is NOT a publish order: head-of-line (one row
+            per key per batch), retries and several relays make the order rows reach the sink NON-MONOTONE in
+            txid and id (K/seq 1 txid 100, K/seq 2 txid 101, J txid 102 are published 100, 102, 101). A consumer
+            must deduplicate by `dedup_key`, keep no txid or id high-water mark, and order only within a key.
   LIVENESS  two relays never take the same row (FOR UPDATE SKIP LOCKED); a row locked by one is skipped, not
             waited for, by the other. A row is never skipped forever: skipped rows are claimed by a later poll.
   BOUNDS    a batch is at most --batch rows (hard cap 1000) and at most --max-batch-seconds long: the row
@@ -45,15 +48,21 @@ import pgsession  # noqa: E402
 HARD_BATCH_CAP = 1000
 
 # ---- the SQL, kept as whole statements so the static check can parse them ------------------------------------
-CLAIM_SQL = """SELECT json_build_object('id', o.id, 'txid', o.txid::text, 'key', o.key, 'seq', o.seq, 'topic', o.topic,
+CLAIM_SQL = """WITH RECURSIVE heads (key, seq) AS (
+  (SELECT p.key, p.seq FROM outbox.outbox AS p WHERE p.published_at IS NULL ORDER BY p.key, p.seq LIMIT 1)
+  UNION ALL
+  SELECT n.key, n.seq FROM heads AS h
+    CROSS JOIN LATERAL (SELECT p.key, p.seq FROM outbox.outbox AS p
+                        WHERE p.published_at IS NULL AND p.key > h.key ORDER BY p.key, p.seq LIMIT 1) AS n
+)
+SELECT json_build_object('id', o.id, 'txid', o.txid::text, 'key', o.key, 'seq', o.seq, 'topic', o.topic,
   'event_type', o.event_type, 'payload', o.payload::text, 'headers', o.headers::text, 'dedup_key', o.dedup_key,
   'attempts', o.attempts, 'created_at', o.created_at)::text
-FROM outbox.outbox AS o
+FROM heads AS h JOIN outbox.outbox AS o ON o.key = h.key AND o.seq = h.seq
 WHERE o.published_at IS NULL
   AND o.status = 'pending'
   AND o.next_attempt_at <= now()
   AND o.txid < pg_snapshot_xmin(pg_current_snapshot())
-  AND NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)
 ORDER BY o.txid, o.id
 LIMIT {limit}
 FOR UPDATE OF o SKIP LOCKED;"""
@@ -70,7 +79,8 @@ CLEANUP_SQL = """DELETE FROM outbox.outbox
 WHERE id IN (SELECT d.id FROM outbox.outbox AS d
              WHERE d.published_at IS NOT NULL AND d.published_at < now() - make_interval(secs => {retention})
              ORDER BY d.published_at LIMIT {limit} FOR UPDATE SKIP LOCKED)
-  AND published_at IS NOT NULL;"""
+  AND published_at IS NOT NULL
+RETURNING 1;"""
 
 STATS_SQL = """SELECT json_build_object(
   'backlog', count(*) FILTER (WHERE status = 'pending'),
@@ -153,10 +163,8 @@ class PgStore:
 
     def cleanup(self, retention, limit):
         lines = self.s.query("BEGIN;\n" + CLEANUP_SQL.format(retention=float(retention), limit=int(limit)) + "\nCOMMIT;")
-        for x in lines:
-            if x.startswith("DELETE "):
-                return int(x.split()[1])
-        return 0
+        # psql -q hides the `DELETE n` tag, so the statement RETURNs one row per deleted row and they are counted
+        return sum(1 for x in lines if x == "1")
 
     def stats(self):
         for x in self.s.query(STATS_SQL):
@@ -263,6 +271,7 @@ def main(argv):
     ap.add_argument("--stats-seconds", type=float, default=5.0)
     ap.add_argument("--cleanup-seconds", type=float, default=60.0)
     ap.add_argument("--cleanup-batch", type=int, default=1000)
+    ap.add_argument("--max-cycles", type=int, default=0, help="stop after this many claim cycles (0 = no limit); for tests and drills")
     ap.add_argument("--once", action="store_true", help="drain until a cycle claims nothing, then exit")
     a = ap.parse_args(argv)
     try:
@@ -280,6 +289,7 @@ def main(argv):
     relay = None
     last_stats = last_clean = float("-inf")
     fails = 0
+    cycles = 0
     try:
         relay = Relay(None, sink, a.batch, a.max_attempts, a.backoff_base, a.backoff_cap, a.max_batch_seconds)
     except ValueError as e:
@@ -301,6 +311,9 @@ def main(argv):
             relay.m.g["outbox_relay_last_cycle_timestamp_seconds"] = time.time()
             relay.m.write(a.metrics_file)
             fails = 0
+            cycles += 1
+            if a.max_cycles and cycles >= a.max_cycles:
+                break
             if n == 0:
                 if a.once:
                     break

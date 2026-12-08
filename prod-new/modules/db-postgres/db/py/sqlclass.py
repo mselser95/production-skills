@@ -161,9 +161,27 @@ def _skip(w, i, *opts):
     return i
 
 
-def classify(stmt):
-    """-> (kind, None) when allowed, else (None, reason)."""
+NO_TX_MARKER = "-- migrate:no-transaction"
+TIMEOUTS = ("LOCK_TIMEOUT", "STATEMENT_TIMEOUT", "IDLE_IN_TRANSACTION_SESSION_TIMEOUT")
+
+
+def migration_mode(text):
+    """"no-transaction" when the FIRST line is exactly the marker, else "transaction"."""
+    first = text.split("\n", 1)[0].strip()
+    return "no-transaction" if first == NO_TX_MARKER else "transaction"
+
+
+def classify(stmt, no_tx=False):
+    """-> (kind, None) when allowed, else (None, reason). no_tx: the file carries the no-transaction marker, so the
+    runner executes it OUTSIDE a transaction: only SET <timeout> and CREATE [UNIQUE] INDEX CONCURRENTLY are allowed there."""
     w = stmt.words()
+    if no_tx:
+        k, why = classify(stmt)
+        if k is None and w[:1] == ["CREATE"] and "INDEX" in w[:4] and "CONCURRENTLY" in w[:8]:
+            return "CREATE INDEX CONCURRENTLY", None
+        if k == "SET timeout":
+            return k, None
+        return None, why if k is None and w[:1] == ["CREATE"] and "CONCURRENTLY" in w[:8] else "a no-transaction file holds only SET <timeout> and CREATE INDEX CONCURRENTLY (found %s)" % (k or w[:1])
     if not w:
         return None, "empty statement"
     h = w[0]
@@ -174,14 +192,20 @@ def classify(stmt):
     if h == "CREATE":
         i = _skip(w, 1, "OR REPLACE", "UNIQUE", "TEMP", "TEMPORARY", "UNLOGGED")
         if "CONCURRENTLY" in w[:8]:
-            return None, "CREATE ... CONCURRENTLY cannot run inside the transaction the runner wraps around a migration"
+            return None, "CREATE ... CONCURRENTLY cannot run inside the transaction the runner wraps around a migration (start the file with `-- migrate:no-transaction` and hold nothing else but SET <timeout> and that one statement)"
         nxt = w[i] if i < len(w) else ""
         if nxt in ("TABLE", "INDEX", "TRIGGER", "VIEW", "SEQUENCE", "TYPE"):
             return "CREATE " + nxt, None
         if nxt == "FUNCTION":
-            for a, b in zip(w, w[1:]):
-                if a == "SECURITY" and b == "DEFINER":
-                    return None, "CREATE FUNCTION ... SECURITY DEFINER: a migration may not mint a privileged function"
+            definer = any(a == "SECURITY" and b == "DEFINER" for a, b in zip(w, w[1:]))
+            head = []
+            for t in stmt.toks:
+                if t[0] == "dollar":
+                    break
+                head.append(t)
+            pinned = "set search_path=pg_catalog" in norm(head)
+            if definer and not pinned:
+                return None, "CREATE FUNCTION ... SECURITY DEFINER without SET search_path = pg_catalog, pg_temp: a definer function with a writable search_path is a privilege escalation"
             return "CREATE FUNCTION", None
         return None, "CREATE %s is not an allowed migration statement (roles, schemas, databases, extensions are bootstrap work)" % nxt
     if h == "ALTER" and len(w) > 2 and w[1] == "TABLE":
@@ -204,7 +228,14 @@ def classify(stmt):
         return None, "%s: forward-only migrations do not destroy; a destructive change is a separate, acknowledged operation" % h
     if h in ("INSERT", "UPDATE", "DELETE", "MERGE", "COPY"):
         return None, "%s: data changes are not schema migrations" % h
-    if h in ("SET", "RESET", "DO", "CALL", "EXECUTE", "LOCK", "VACUUM", "ANALYZE", "CLUSTER", "REINDEX", "REFRESH", "NOTIFY", "LISTEN", "SELECT", "WITH", "ALTER", "SECURITY", "IMPORT"):
+    if h == "SET":
+        i = 1
+        if i < len(w) and w[i] in ("LOCAL", "SESSION"):
+            i += 1
+        if i < len(w) and w[i] in TIMEOUTS and i + 1 < len(w) and (w[i + 1] == "TO" or stmt.toks[i + 1][1] == "="):
+            return "SET timeout", None
+        return None, "SET is allowed only for lock_timeout, statement_timeout and idle_in_transaction_session_timeout (not roles, search_path or anything else)"
+    if h in ("RESET", "DO", "CALL", "EXECUTE", "LOCK", "VACUUM", "ANALYZE", "CLUSTER", "REINDEX", "REFRESH", "NOTIFY", "LISTEN", "SELECT", "WITH", "ALTER", "SECURITY", "IMPORT"):
         return None, "%s is not an allowed migration statement" % h
     return None, "unrecognised statement starting with %s" % h
 
@@ -223,15 +254,43 @@ def parse_migration(text):
     except SqlError as e:
         return [], [(0, str(e))]
     ok, bad = [], []
+    no_tx = migration_mode(text) == "no-transaction"
+    for i, t in enumerate(toks[:-1]):
+        nx = toks[i + 1]
+        if t[0] == "punct" and t[1] == ":" and nx[0] in ("word", "string", "qident") and not (i and toks[i - 1][1] == ":"):
+            bad.append((t[2], "a psql variable reference (:name, :'name', :\"name\"): psql would interpolate it; write the value out"))
+            break
     for s in stmts:
-        k, why = classify(s)
+        k, why = classify(s, no_tx)
         if k is None:
             bad.append((s.line, why))
         else:
             ok.append((k, s))
     if not stmts:
         bad.append((0, "the file holds no statement"))
+    if no_tx and not bad and [k for k, _ in ok].count("CREATE INDEX CONCURRENTLY") != 1:
+        bad.append((0, "a no-transaction file holds exactly ONE CREATE INDEX CONCURRENTLY (and SET <timeout> lines)"))
     return ok, bad
+
+
+def concurrent_index_target(ok):
+    """(schema, index name) of the one CREATE INDEX CONCURRENTLY of a no-transaction file, or (None, reason).
+    The table must be schema-qualified: the index lives in the table's schema."""
+    for kind, st in ok:
+        if kind != "CREATE INDEX CONCURRENTLY":
+            continue
+        w = st.words()
+        i = w.index("CONCURRENTLY") + 1
+        if w[i:i + 3] == ["IF", "NOT", "EXISTS"]:
+            i += 3
+        name = st.toks[i][1]
+        j = w.index("ON", i) + 1
+        if w[j] == "ONLY":
+            j += 1
+        if j + 2 < len(st.toks) and st.toks[j + 1][1] == ".":
+            return (st.toks[j][1], name), None
+        return None, "schema-qualify the table of a CREATE INDEX CONCURRENTLY (the index is created in the table's schema)"
+    return None, "no CREATE INDEX CONCURRENTLY"
 
 
 # ---- expression / clause helpers (used by the check on the relay's SQL) -------------------------------------

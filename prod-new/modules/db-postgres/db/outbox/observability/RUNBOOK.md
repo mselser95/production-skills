@@ -19,7 +19,9 @@ The oldest pending row has waited more than 60 s for 5 minutes. Causes, most to 
 1. A long transaction somewhere in the database. The relay only reads rows whose inserting transaction is older than
    every transaction still open (the horizon rule; a row newer than an open transaction could otherwise overtake an
    earlier id that has not committed yet). So ONE transaction left open anywhere stalls publishing of everything
-   newer. Find it: `SELECT pid, xact_start, state, left(query, 80) FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start LIMIT 5;`
+   newer. Find it with the column that answers "what stalls the outbox": `backend_xid`, the transaction id a session holds once it has written (the relay's horizon is the oldest of them):
+   `SELECT pid, age(backend_xid) AS xid_age, xact_start, state, left(query, 80) FROM pg_stat_activity WHERE backend_xid IS NOT NULL ORDER BY age(backend_xid) DESC LIMIT 5;`
+   A session that only READS inside a long transaction has no `backend_xid` and does NOT stall publishing; it holds `backend_xmin` (a snapshot), which holds back vacuum (see OutboxTableBloat), not the relay.
    Also check prepared transactions: `SELECT * FROM pg_prepared_xacts;`. End the offender (or roll back the
    prepared transaction) and the lag drains by itself. The existing alert PostgresLongRunningTransaction usually
    fires with it.
@@ -44,6 +46,10 @@ writing and the table grows, so act before the disk does. Start the relay; it re
 (rows stay unpublished until the sink acknowledged them). A relay killed mid-batch re-delivers that batch (same
 `dedup_key`): consumers must be idempotent. If the process is up but the file is stale, read its stderr: a failing
 database connection is retried with backoff and counted in `outbox_relay_cycle_errors_total`.
+
+Scaling the relay to zero on purpose: first publish `outbox_relay_expected 0` (a line in a text file of the textfile collector, or a
+recording rule) so this alert stays quiet, and delete it when you scale back up. A relay that stops with rows waiting and no such
+declaration pages, because nothing else would tell you.
 
 ## OutboxPublishFailing
 
@@ -74,7 +80,7 @@ More than 10% of `outbox.outbox` is dead tuples for 15 minutes. Every published 
 and new entries in the full indexes: `published_at` is in an index predicate, so the update is not HOT) and later a
 delete; the table makes dead tuples by design and relies on autovacuum running at a small dead fraction (storage
 options in migration 0001). Check that autovacuum is reaching it: `SELECT last_autovacuum, n_dead_tup, n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'outbox';`
-Causes: a long transaction (or a replication slot's xmin) holds the vacuum horizon back, so vacuum runs but removes
+Causes: anything holding the vacuum horizon back (`backend_xmin` of a long transaction even if it only reads, a prepared transaction, a replication slot's xmin: `SELECT slot_name, xmin, catalog_xmin FROM pg_replication_slots;`), so vacuum runs but removes
 nothing (see OutboxLagHigh, same cause); the cleanup is not running (is the relay up? is `--retention-seconds` too large
 for the write rate?); autovacuum workers are all busy (`autovacuum_max_workers`) or the cost limit throttles the table
 (lower `autovacuum_vacuum_cost_delay` on it further). Do NOT `VACUUM FULL` a busy outbox: it takes an ACCESS EXCLUSIVE

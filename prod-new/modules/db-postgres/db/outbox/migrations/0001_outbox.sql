@@ -8,9 +8,10 @@
 -- "id greater than the last id I saw" would skip it forever. The relay therefore never uses id as a
 -- cursor. It reads only rows whose `txid` (the inserting transaction's id) is below the oldest transaction
 -- still running (pg_snapshot_xmin), so every transaction older than a published row has already finished,
--- and orders by (txid, id): a row can never appear BEHIND one already published. `key` + `seq` carry the
--- per-aggregate order the writer assigns while holding the aggregate's own row lock (CLIENT.md); the relay
--- publishes a key's rows in seq order, one head-of-line row per key per batch.
+-- and orders the claim by (txid, id): no row BECOMES eligible after a row with a higher (txid, id) was claimed.
+-- That is eligibility, not publish order: publish order is NOT monotone (one head-of-line row per key per batch,
+-- retries). `key` + `seq` carry the per-aggregate order, enforced by the insert guard (0002); the relay
+-- publishes a key's rows in seq order.
 CREATE TABLE outbox.outbox (
   id              bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   txid            xid8        NOT NULL DEFAULT pg_current_xact_id(),

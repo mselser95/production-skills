@@ -69,7 +69,7 @@ tests:
           - exp_labels: {severity: critical, instance: relay}
             exp_annotations:
               summary: "No outbox relay is running"
-              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m: no event is leaving the outbox."
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
               runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
   # branch 2: a graceful stop writes up=0 with a fresh timestamp
   - interval: 1m
@@ -86,7 +86,7 @@ tests:
           - exp_labels: {severity: critical, instance: relay}
             exp_annotations:
               summary: "No outbox relay is running"
-              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m: no event is leaving the outbox."
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
               runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
   # branch 3: no relay series at all (an unrelated series keeps the evaluation alive)
   - interval: 1m
@@ -101,7 +101,7 @@ tests:
           - exp_labels: {severity: critical}
             exp_annotations:
               summary: "No outbox relay is running"
-              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m: no event is leaving the outbox."
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
               runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
   # quiet: a running relay with a fresh file
   - interval: 1m
@@ -112,6 +112,36 @@ tests:
         values: '0+60x12'
     alert_rule_test:
       - {eval_time: 10m, alertname: OutboxRelayNotRunning, exp_alerts: []}
+
+  # a DELIBERATE scale-down: the operator publishes outbox_relay_expected 0; the stopped relay (up 0, then a stale file) is quiet
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1 1 1 0x9'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x3 180x8'
+      - series: 'outbox_relay_expected{instance="ops"}'
+        values: '1 1 1 0x8'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: OutboxRelayNotRunning, exp_alerts: []}
+  # ... and the same stopped relay while a relay IS expected (1) keeps paging
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1 1 1 0x9'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x3 180x8'
+      - series: 'outbox_relay_expected{instance="ops"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OutboxRelayNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: relay}
+            exp_annotations:
+              summary: "No outbox relay is running"
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
 
   # publish failures
   - interval: 1m

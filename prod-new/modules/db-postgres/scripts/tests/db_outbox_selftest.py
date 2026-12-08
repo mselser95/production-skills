@@ -118,6 +118,10 @@ MUT = [
     ("guards: the update function stops comparing headers", [(MIG2, "OR NEW.headers IS DISTINCT FROM OLD.headers OR NEW.dedup_key", "OR NEW.dedup_key")], "GUARDS", "compares"),
     ("guards: the update function compares a bookkeeping column", [(MIG2, "OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN", "OR NEW.created_at IS DISTINCT FROM OLD.created_at OR NEW.attempts IS DISTINCT FROM OLD.attempts THEN")], "GUARDS", "compares"),
     ("guards: the insert function stops forcing published_at", [(MIG2, "  NEW.published_at := NULL;\n", "")], "GUARDS", "guard_insert must force"),
+    ("guards: the insert guard is no longer SECURITY DEFINER", [(MIG2, "LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$\nBEGIN\n  PERFORM", "LANGUAGE plpgsql AS $fn$\nBEGIN\n  PERFORM")], "GUARDS", "SECURITY DEFINER"),
+    ("mig: SECURITY DEFINER with a writable search_path", [(MIG2, "SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS", "SECURITY DEFINER AS")], "MIG-FILES", "SECURITY DEFINER"),
+    ("guards: the insert guard stops serialising a key", [(MIG2, "  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.key, 0));\n", "")], "GUARDS", "advisory_xact_lock"),
+    ("guards: the insert guard stops refusing a low seq", [(MIG2, "IF NEW.seq <= (SELECT max(o.seq)", "IF NEW.seq < 0 AND NEW.seq <= (SELECT max(o.seq)")], "GUARDS", "not above"),
     ("guards: the delete trigger dropped", [(MIG2, "CREATE TRIGGER outbox_guard_delete BEFORE DELETE ON outbox.outbox\n  FOR EACH ROW EXECUTE FUNCTION outbox.guard_delete();\n", "")], "GUARDS", "BEFORE DELETE"),
     ("guards: the delete function refuses the wrong rows", [(MIG2, "IF OLD.published_at IS NULL THEN", "IF OLD.published_at IS NOT NULL THEN")], "GUARDS", "guard_delete must RAISE"),
     ("guards: the update trigger is AFTER", [(MIG2, "CREATE TRIGGER outbox_guard_update BEFORE UPDATE", "CREATE TRIGGER outbox_guard_update AFTER UPDATE")], "GUARDS", "BEFORE UPDATE"),
@@ -141,14 +145,15 @@ MUT = [
     ("relay-sql: the pending status predicate dropped", [(RELAY, "  AND o.status = 'pending'\n", "")], "RELAY-SQL", "o.status='pending'"),
     ("relay-sql: the due-time predicate dropped", [(RELAY, "  AND o.next_attempt_at <= now()\n", "")], "RELAY-SQL", "next_attempt_at"),
     ("relay-sql: the horizon predicate dropped", [(RELAY, "  AND o.txid < pg_snapshot_xmin(pg_current_snapshot())\n", "")], "RELAY-SQL", "pg_snapshot_xmin"),
-    ("relay-sql: the head-of-line test dropped", [(RELAY, "  AND NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)\n", "")], "RELAY-SQL", "NOT EXISTS"),
-    ("relay-sql: the head-of-line test ignores seq", [(RELAY, "AND e.seq < o.seq)", "AND e.seq <> o.seq)")], "RELAY-SQL", "e.seq<o.seq"),
+    ("relay-sql: the head-of-line join accepts any row of the key", [(RELAY, "ON o.key = h.key AND o.seq = h.seq", "ON o.key = h.key")], "RELAY-SQL", "must read only the head rows"),
+    ("relay-sql: the head walk looks at published rows too", [(RELAY, "WHERE p.published_at IS NULL ORDER BY p.key, p.seq LIMIT 1)", "WHERE true ORDER BY p.key, p.seq LIMIT 1)")], "RELAY-SQL", "p.published_at is null"),
+    ("relay-sql: the head walk has no LIMIT 1 on the lateral step", [(RELAY, "AND p.key > h.key ORDER BY p.key, p.seq LIMIT 1) AS n", "AND p.key > h.key ORDER BY p.key, p.seq) AS n")], "RELAY-SQL", "order by p.key,p.seq limit 1"),
     ("relay-sql: ORDER BY id alone", [(RELAY, "ORDER BY o.txid, o.id\nLIMIT", "ORDER BY o.id\nLIMIT")], "RELAY-SQL", "ORDER BY o.txid, o.id"),
     ("relay-sql: the claim has no LIMIT", [(RELAY, "LIMIT {limit}\nFOR UPDATE OF o", "FOR UPDATE OF o")], "RELAY-SQL", "no LIMIT"),
     ("relay-sql: the mark also rewrites the payload", [(RELAY, "UPDATE outbox.outbox SET published_at = now()\n", "UPDATE outbox.outbox SET published_at = now(), payload = '{}'\n")], "RELAY-SQL", "MARK_SQL may set exactly"),
     ("relay-sql: the mark may touch a published row", [(RELAY, "WHERE id = ANY(ARRAY[{ids}]::bigint[]) AND published_at IS NULL;", "WHERE id = ANY(ARRAY[{ids}]::bigint[]);")], "RELAY-SQL", "MARK_SQL must guard"),
     ("relay-sql: the failure update may touch a published row", [(RELAY, "WHERE id = {id} AND published_at IS NULL;", "WHERE id = {id};")], "RELAY-SQL", "FAIL_SQL must guard"),
-    ("relay-sql: the cleanup drops its outer published predicate", [(RELAY, "\n  AND published_at IS NOT NULL;", ";")], "RELAY-SQL", "the cleanup's own WHERE lacks"),
+    ("relay-sql: the cleanup drops its outer published predicate", [(RELAY, "\n  AND published_at IS NOT NULL\nRETURNING 1;", "\nRETURNING 1;")], "RELAY-SQL", "the cleanup's own WHERE lacks"),
     ("relay-sql: the cleanup ages by created_at", [(RELAY, "WHERE d.published_at IS NOT NULL AND d.published_at < now()", "WHERE d.created_at < now()")], "RELAY-SQL", "subselect must hold"),
     ("relay-sql: the cleanup has no LIMIT", [(RELAY, "ORDER BY d.published_at LIMIT {limit} FOR UPDATE SKIP LOCKED)", "ORDER BY d.published_at FOR UPDATE SKIP LOCKED)")], "RELAY-SQL", "no LIMIT"),
     ("relay-sql: the cleanup is not skip-locked", [(RELAY, "LIMIT {limit} FOR UPDATE SKIP LOCKED)", "LIMIT {limit} FOR UPDATE)")], "RELAY-SQL", "FOR UPDATE SKIP LOCKED"),
@@ -158,6 +163,10 @@ MUT = [
     ("client: the example has no outbox INSERT", [(CLIENT, "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, dedup_key)", "INSERT INTO app.audit (key, seq, topic, event_type, payload, dedup_key)")], "CLIENT", "BOTH a business write"),
     ("client: the example sets a bookkeeping column", [(CLIENT, "(key, seq, topic, event_type, payload, dedup_key)\nVALUES ('order:42'", "(key, seq, topic, event_type, payload, dedup_key, published_at)\nVALUES ('order:42'")], "CLIENT", "bookkeeping columns"),
     ("client: the example is not in a transaction", [(CLIENT, "```sql\nBEGIN;\n-- 1.", "```sql\n-- 1.")], "CLIENT", "BOTH a business write"),
+    ("claims: README promises a monotone order again", [("outbox/README.md", "eligibility, not a publish order", "monotone (txid, id) publish order")], "CLAIMS", "monotone publish order"),
+    ("claims: relay.py promises it again", [(RELAY, "NOT a publish order", "non-decreasing (txid, id) order")], "CLAIMS", "monotone publish order"),
+    ("claims: CLIENT.md drops the high-water-mark warning", [(CLIENT, "keep **no high-water mark** on", "keep a mark on")], "CLAIMS", "high-water mark"),
+    ("guards: a later migration redefines guard_update weaker (the LAST definition is judged)", [("outbox/migrations/0003_weaker.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_update() RETURNS trigger LANGUAGE plpgsql AS $fn$\nBEGIN\n  IF NEW.id IS DISTINCT FROM OLD.id THEN\n    RAISE EXCEPTION 'x';\n  END IF;\n  RETURN NEW;\nEND\n$fn$;\n")], "GUARDS", "guard_update must compare"),
     ("compose: the overlay publishes a port", [(COMPOSE, "  db:\n", "  db:\n    ports: [\"5432:5432\"]\n")], "COMPOSE", "may only gain"),
     ("compose: the secret is not mounted", [(COMPOSE, "    secrets:\n      - db_outbox_relay_password\n", "")], "COMPOSE", "gain exactly the secret"),
     ("compose: a bootstrap mount is writable", [(COMPOSE, "./outbox/bootstrap:/bootstrap-outbox:ro", "./outbox/bootstrap:/bootstrap-outbox:rw")], "COMPOSE", "read-only outbox bootstrap mounts"),
@@ -220,27 +229,28 @@ def section_mutations():
     for kind, name, why in res:
         say("ok" if kind == "ok" else "fail", name, why)
     rules = {m[2] for m in MUT}
-    want = {"MIG-FILES", "TABLE", "INDEX", "VACUUM", "GUARDS", "ROLES", "LEDGER", "RELAY-SQL", "RELAY-FLOW", "CLIENT", "COMPOSE", "OBS"}
+    want = {"MIG-FILES", "TABLE", "INDEX", "VACUUM", "GUARDS", "ROLES", "LEDGER", "RELAY-SQL", "RELAY-FLOW", "CLIENT", "COMPOSE", "CLAIMS", "OBS"}
     say("ok" if rules == want else "fail", "every rule of the check has at least one mutation", "missing %s" % sorted(want - rules) if rules != want else "")
 
 
 def section_relay_mutants():
     mp = os.path.join(DB, "outbox", "relay", "mutants.py")
     ln = subprocess.run([sys.executable, "-B", "-I", mp, "list"], capture_output=True, text=True).stdout.strip().splitlines()
-    cells = [x.split("\t") for x in ln]
+    cells = [x.split("\t")[:2] for x in ln]
+    files = {x.split("\t")[0]: x.split("\t")[2] for x in ln}
     live = subprocess.run([sys.executable, "-B", "-I", os.path.join(DB, "outbox", "relay", "live_test.py"), "--list"], capture_output=True, text=True).stdout.split()
-    say("ok" if len(cells) == 5 else "fail", "mutants.py lists the five behaviour mutants", str(len(cells)))
+    say("ok" if len(cells) == 8 else "fail", "mutants.py lists the eight behaviour mutants", str(len(cells)))
     say("ok" if len(set(live)) == len(live) and live else "fail", "live_test.py lists its cases once each (%d)" % len(live))
     for name, cell in cells:
         say("ok" if cell in live else "fail", "mutant %s attacks a live case that exists" % name, cell)
     expect = {"mark-before-publish": ("RELAY-FLOW", "store.finish"), "no-skip-locked": ("RELAY-SQL", "SKIP LOCKED"),
               "cleanup-without-published-predicate": ("RELAY-SQL", "cleanup"), "order-by-id-without-horizon": ("RELAY-SQL", "pg_snapshot_xmin"),
-              "no-head-of-line": ("RELAY-SQL", "NOT EXISTS")}
+              "no-head-of-line": ("RELAY-SQL", "head rows"), "cleanup-own-predicate-trigger-off": ("RELAY-SQL", "cleanup"), "claim-walks-the-whole-backlog": ("RELAY-SQL", "head"), "insert-guard-removed": ("GUARDS", "guard_insert")}
     for name, cell in cells:
         d = os.path.join(tmp, "rm_" + name)
         shutil.copytree(base, d)
-        dst = os.path.join(d, "db", "outbox", "relay", "relay.py")
-        r = subprocess.run([sys.executable, "-B", "-I", mp, "apply", name, os.path.join(base, "db", "outbox", "relay", "relay.py"), dst], capture_output=True, text=True)
+        dst = os.path.join(d, "db", "outbox", files[name])
+        r = subprocess.run([sys.executable, "-B", "-I", mp, "apply", name, os.path.join(base, "db", "outbox", files[name]), dst], capture_output=True, text=True)
         if r.returncode != 0:
             say("fail", "mutant %s applies exactly once" % name, r.stderr.strip()[:200])
             continue
@@ -259,22 +269,38 @@ def section_relay_mutants():
     say("ok" if p.returncode == 0 and re.search(r"\b13 passed, 0 failed", p.stdout) else "fail", "the model tests are green on the unmutated copy (control)", p.stdout.strip().splitlines()[-1] if p.stdout else p.stderr[:200])
 
 
+def section_wrapper_lint():
+    cases = (("an index on the existing table, not concurrently, no lock_timeout", "CREATE INDEX outbox_x_idx ON outbox.outbox (topic);\n", 1, "INDEX-NOT-CONCURRENTLY"),
+             ("a non-transactional concurrent index with a lock_timeout", "-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS outbox_x_idx ON outbox.outbox (topic);\n", 0, "OK"),
+             ("a concurrent index without a lock_timeout", "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS outbox_x_idx ON outbox.outbox (topic);\n", 1, "NO-LOCK-TIMEOUT"))
+    for name, body, want_rc, frag in cases:
+        d, err = prepare("w_" + re.sub(r"[^a-z]+", "_", name)[:30], [("outbox/migrations/0003_x_idx.sql", None, body)])
+        p = subprocess.run(["bash", os.path.join(SCRIPTS, "db-outbox-check.sh"), "--db-dir", d], capture_output=True, text=True)
+        out = p.stdout + p.stderr
+        say("ok" if (p.returncode == want_rc and frag in out) else "fail", "wrapper (check + migration lint): %s -> rc %d" % (name, want_rc), "rc=%d %s" % (p.returncode, out.strip()[-160:]))
+
+
 def section_sql_and_runner():
     t = S.tokenize("create table a (x text default 'it''s; fine'); -- c;\n/* /* ; */ ; */ select E'a\\'b;' ; $f$ x; y $f$ ;")
     st = S.split_statements(t)
     say("ok" if [s.words()[0] for s in st] == ["CREATE", "SELECT", "?dollar"] else "fail", "tokenizer: semicolons in strings, nested comments, E'' and dollar quotes do not split", str([s.words()[:1] for s in st]))
     for text, kind in (("CREATE TABLE t (a int);", "CREATE TABLE"), ("create unique index i on t (a);", "CREATE INDEX"), ("CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;", "CREATE FUNCTION"),
                        ("ALTER TABLE s.t ADD COLUMN b int;", "ALTER TABLE ADD COLUMN"), ("ALTER TABLE t ALTER COLUMN b SET DEFAULT 1;", "ALTER TABLE ALTER COLUMN SET DEFAULT"),
-                       ("ALTER TABLE t SET (fillfactor = 70);", "ALTER TABLE SET ("), ("COMMENT ON TABLE t IS 'x';", "COMMENT"), ("CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();", "CREATE TRIGGER")):
+                       ("ALTER TABLE t SET (fillfactor = 70);", "ALTER TABLE SET ("), ("SET lock_timeout = '3s';", "SET timeout"), ("SET LOCAL statement_timeout TO '1min';", "SET timeout"),
+                       ("CREATE TABLE t (a int[], b int DEFAULT 1::int);", "CREATE TABLE"), ("CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;", "CREATE FUNCTION"),
+                       ("-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON s.t (a);", "CREATE INDEX CONCURRENTLY"), ("COMMENT ON TABLE t IS 'x';", "COMMENT"), ("CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();", "CREATE TRIGGER")):
         ok, bad = S.parse_migration(text)
-        say("ok" if not bad and ok[0][0] == kind else "fail", "classifier allows %s" % kind, str(bad))
+        say("ok" if not bad and kind in [k for k, _ in ok] else "fail", "classifier allows %s" % kind, str(bad))
     for text, frag in (("BEGIN;", "transaction control"), ("COMMIT;", "transaction control"), ("START TRANSACTION;", "transaction control"), ("SAVEPOINT a;", "transaction control"),
                        ("GRANT SELECT ON t TO x;", "GRANT"), ("REVOKE ALL ON t FROM x;", "REVOKE"), ("DROP TABLE t;", "DROP"), ("TRUNCATE t;", "TRUNCATE"),
                        ("DELETE FROM t;", "data changes"), ("INSERT INTO t VALUES (1);", "data changes"), ("UPDATE t SET a = 1;", "data changes"), ("COPY t FROM PROGRAM 'x';", "data changes"),
-                       ("SET ROLE postgres;", "not an allowed"), ("DO $$ BEGIN END $$;", "not an allowed"), ("ALTER SYSTEM SET x = 1;", "not an allowed"), ("CREATE ROLE r;", "bootstrap work"),
+                       ("SET ROLE postgres;", "SET is allowed only"), ("DO $$ BEGIN END $$;", "not an allowed"), ("ALTER SYSTEM SET x = 1;", "not an allowed"), ("CREATE ROLE r;", "bootstrap work"),
                        ("CREATE DATABASE d;", "bootstrap work"), ("CREATE EXTENSION e;", "bootstrap work"), ("ALTER TABLE t DROP COLUMN a;", "not allowed"), ("ALTER TABLE t RENAME TO u;", "not allowed"),
                        ("CREATE INDEX CONCURRENTLY i ON t (a);", "CONCURRENTLY"), ("CREATE FUNCTION f() RETURNS int SECURITY DEFINER LANGUAGE sql AS $$ SELECT 1 $$;", "SECURITY DEFINER"),
-                       ("SELECT 1;", "not an allowed"), ("VACUUM t;", "not an allowed"), ("\"BEGIN\";", "unrecognised"), ("CREATE TABLE t (a int)", "terminating"), ("CREATE TABLE t (a int); \\! x", "meta-command"),
+                       ("SELECT 1;", "not an allowed"), ("SET search_path = x;", "SET is allowed only"), ("CREATE TABLE t (a text DEFAULT :'DBNAME');", "psql variable"), ("CREATE TABLE t (a text DEFAULT :x);", "psql variable"),
+                       ('CREATE TABLE t (a text DEFAULT :"x");', "psql variable"), ("-- migrate:no-transaction\nCREATE TABLE t (a int);", "no-transaction file holds only"),
+                       ("-- migrate:no-transaction\nSET lock_timeout = '1s';", "exactly ONE"), ("-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY i ON s.t (a);\nCREATE INDEX CONCURRENTLY j ON s.t (b);", "exactly ONE"),
+                       ("SELECT 1;\n-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY i ON s.t (a);", "not an allowed"), ("VACUUM t;", "not an allowed"), ("\"BEGIN\";", "unrecognised"), ("CREATE TABLE t (a int)", "terminating"), ("CREATE TABLE t (a int); \\! x", "meta-command"),
                        ("", "no statement")):
         ok, bad = S.parse_migration(text)
         say("ok" if bad and frag in bad[0][1] else "fail", "classifier refuses %r (%s)" % (text[:36], frag), str(bad))
@@ -400,6 +426,7 @@ def section_model_and_promtool():
 try:
     section_mutations()
     section_relay_mutants()
+    section_wrapper_lint()
     section_sql_and_runner()
     section_session()
     section_model_and_promtool()

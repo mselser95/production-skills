@@ -30,6 +30,9 @@ Rules, each one a failure someone has had:
   loses the event; publish and then commit, and a rollback publishes an event for something that never happened.
   A trigger that swallows the error, or a second connection, brings the dual write back. The live test kills a writer
   between the two statements and a failing outbox INSERT must roll the business row back too.
+- **The table enforces it: an INSERT whose `seq` is not above the key's current maximum is refused** (`check_violation`, the
+  whole transaction rolls back), and inserts of one key are serialised by an advisory lock until commit. The rule below is
+  still how you get a correct `seq`.
 - **`seq` is per key and assigned while you hold the aggregate's row lock** (a `version` column on the aggregate is
   the usual source). `UNIQUE (key, seq)` rejects a reused value. Without the lock two concurrent writers of one key can
   take their `seq` in one order and commit in the other; the relay still publishes by `seq`, but the later writer's
@@ -67,6 +70,11 @@ deduplication window helps with quick producer retries; it is not a substitute f
 Order: events of one `key` arrive in `seq` order from one relay; after a redelivery a consumer can see seq N again
 after N+1. A consumer that needs strict per-key order keeps the last applied `seq` per key and ignores anything not
 newer (this also covers the duplicate). There is no order between keys.
+
+What a consumer may assume: at-least-once delivery, the same `dedup_key` on every copy, `seq` order within a key after
+de-duplication by last-applied `seq`. What it must NOT assume: any order between keys, ids or `txid`s increasing in the order
+messages arrive, or a gap-free `seq`. In particular it must keep **no high-water mark** on `txid` or `id`: the relay publishes
+one row per key per batch, so a row with a lower `txid` can arrive after one with a higher one, and a mark would drop it.
 
 ## Running it
 

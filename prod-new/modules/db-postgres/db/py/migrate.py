@@ -12,6 +12,13 @@ FUNCTION/TRIGGER/VIEW/SEQUENCE/TYPE, ALTER TABLE add column/constraint/set defau
 COMMENT). No transaction control, GRANT/REVOKE, DROP, data changes, SET, DO, CREATE ... CONCURRENTLY or
 SECURITY DEFINER: the runner refuses the file before it connects (the same classifier the static check uses).
 
+A file whose FIRST LINE is `-- migrate:no-transaction` runs OUTSIDE a transaction: it may hold `SET <timeout>` lines and exactly
+one `CREATE [UNIQUE] INDEX CONCURRENTLY` on a schema-qualified table (what the module's migration lint demands for an index on an
+existing table). It is recorded in the ledger only AFTER it succeeded and the index is valid. A run that dies mid-build leaves an INVALID
+index: the next run finds it (pg_index.indisvalid), drops it with DROP INDEX CONCURRENTLY and rebuilds; a valid index that exists
+(the run died after the build, before the ledger row) is accepted and recorded. SET lines in any file may set only the lock,
+statement and idle-in-transaction timeouts; the runner resets those three after each file and never before it.
+
 Transactions: DDL is transactional on this engine, so each migration runs as ONE transaction that also
 records the migration in the ledger (app_meta.schema_migrations, via record_migration()). A migration that
 fails leaves NOTHING: no partial objects, no ledger row, no "dirty" state to repair. The failed file is named
@@ -70,10 +77,38 @@ def load_files(d):
         ok, bad = sqlclass.parse_migration(text)
         if bad:
             raise Refuse("statements: %s:%d: %s" % (b, bad[0][0], bad[0][1]))
+        if sqlclass.migration_mode(text) == "no-transaction":
+            tgt, why = sqlclass.concurrent_index_target(ok)
+            if tgt is None:
+                raise Refuse("statements: %s: %s" % (b, why))
         out.append((v, b, hashlib.sha256(raw).hexdigest(), ok, text))
     if not out:
         raise Refuse("gap: no migration files in %s" % d)
     return out
+
+
+RESET_TIMEOUTS = "RESET lock_timeout; RESET statement_timeout; RESET idle_in_transaction_session_timeout;"
+
+
+def index_state(s, schema, name):
+    """'valid' | 'invalid' | None for the index schema.name"""
+    rows = s.query("SELECT CASE WHEN i.indisvalid AND i.indisready THEN 'valid' ELSE 'invalid' END FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                   "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname = %s;" % (pgsession.lit(schema.lower()), pgsession.lit(name.lower())))
+    rows = [x for x in rows if x in ("valid", "invalid")]
+    return rows[0] if rows else None
+
+
+def run_no_tx(s, stream, v, b, sha, ok_stmts, text):
+    (schema, name), _ = sqlclass.concurrent_index_target(ok_stmts)
+    st = index_state(s, schema, name)
+    if st == "invalid":
+        print("migrate: %s.%s is INVALID (an earlier build was interrupted): dropping it to rebuild" % (schema, name))
+        s.query('DROP INDEX CONCURRENTLY IF EXISTS "%s"."%s";' % (schema.replace('"', '""'), name.replace('"', '""')))
+    s.query(text)
+    s.query(RESET_TIMEOUTS)
+    if index_state(s, schema, name) != "valid":
+        raise Refuse("failed: %s: the index %s.%s is not valid after the build; nothing was recorded" % (b, schema, name))
+    s.query("SELECT app_meta.record_migration(%s, %d, %s, %s);" % (pgsession.lit(stream), v, pgsession.lit(b[:-4]), pgsession.lit(sha)))
 
 
 def main(argv):
@@ -114,7 +149,7 @@ def main(argv):
                 print("REFUSE: lock: another migration is running (waited %ds)" % a.lock_wait, file=sys.stderr)
                 return 75
             raise
-        s.query("RESET lock_timeout;")
+        s.query("RESET lock_timeout;")   # only undoes the lock wait set above, BEFORE any migration runs; a migration's own SET is never reset before it is used
         try:
             rows = s.query("SELECT json_build_object('version', version, 'name', name, 'checksum', checksum)::text "
                            "FROM app_meta.schema_migrations WHERE stream = %s ORDER BY version;" % pgsession.lit(a.stream))
@@ -138,8 +173,20 @@ def main(argv):
             print("REFUSE: out of order: the ledger holds versions %s" % sorted(have), file=sys.stderr)
             return 1
         applied = 0
-        for v, b, sha, _ok, text in files:
+        for v, b, sha, ok_stmts, text in files:
             if v in have:
+                continue
+            if sqlclass.migration_mode(text) == "no-transaction":
+                try:
+                    run_no_tx(s, a.stream, v, b, sha, ok_stmts, text)
+                except pgsession.PsqlError as e:
+                    print("REFUSE: failed: %s stopped with an error (the ledger has no row for it; an invalid index it left is dropped by the next run): %s" % (b, e), file=sys.stderr)
+                    return 1
+                except Refuse as e:
+                    print("REFUSE: %s" % e, file=sys.stderr)
+                    return 1
+                print("applied %s" % b)
+                applied += 1
                 continue
             block = "BEGIN;\n%s\nSELECT app_meta.record_migration(%s, %d, %s, %s);\nCOMMIT;" % (
                 text, pgsession.lit(a.stream), v, pgsession.lit(b[:-4]), pgsession.lit(sha))
@@ -153,6 +200,7 @@ def main(argv):
                         pass
                 print("REFUSE: failed: %s stopped with an error and was rolled back, nothing of it remains: %s" % (b, e), file=sys.stderr)
                 return 1
+            s.query(RESET_TIMEOUTS)
             print("applied %s" % b)
             applied += 1
         print("migrate: %d applied, %d total (stream %s)" % (applied, len(files), a.stream))

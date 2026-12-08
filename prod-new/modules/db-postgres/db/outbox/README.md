@@ -28,8 +28,41 @@ python3 -I -B py/migrate.py --stream outbox --dir outbox/migrations --psql-argv-
 python3 -I -B outbox/relay/relay.py --psql-argv-json '[...psql argv as app_outbox_relay...]' --sink file:/var/lib/events.jsonl --retention-seconds <n>
 ```
 
-Create `secrets/db_outbox_relay_password` from the `.example` like the other secrets. A running cluster needs
-`outbox-roles.sql` run once as the superuser (the init hook only runs on an empty data directory).
+Create `secrets/db_outbox_relay_password` from the `.example` like the other secrets.
+
+### Existing cluster (bootstrapped without the overlay)
+
+The init hooks only run on an EMPTY data directory, so a running cluster takes three ordered steps, as the superuser for
+1 and 2, then as `app_migrator` for 3 (`scripts/db-outbox-live.sh --upgrade` runs exactly this against a cluster started
+without the overlay, then the grant, writer, relay and runner cases):
+
+1. `psql -v ON_ERROR_STOP=1 -d app -f outbox/bootstrap/15-ledger.sql` (the migration ledger and its role);
+2. `printf '%s\n%s\n' "$pw" "$pw" | psql -v ON_ERROR_STOP=1 -d app -f outbox/bootstrap/outbox-roles.sql` (the relay role with its password on stdin
+   twice, the `outbox` schema and its default privileges; BEFORE the migrations, so the table is created with the right grants);
+3. the runner for stream `outbox`.
+
+Order matters: the runner needs the ledger, and the table must be created after the default privileges exist. Both SQL files
+are idempotent.
+
+### Changing the hot table later
+
+A migration that adds an index to a populated, busy table must not hold a lock for the whole build, and the module's migration lint
+(which `db-outbox-check.sh` now runs over `outbox/migrations`) requires `CONCURRENTLY` and a `lock_timeout`. A transaction cannot hold
+`CREATE INDEX CONCURRENTLY`, so the runner supports a file whose FIRST line is `-- migrate:no-transaction`: `SET <timeout>` lines and
+exactly one `CREATE INDEX CONCURRENTLY` on a schema-qualified table, run outside a transaction and recorded in the ledger only after
+the index is valid. A build that died leaves an INVALID index; the next run drops it and rebuilds (live case
+`runner_builds_an_index_on_a_populated_outbox_under_a_concurrent_writer_and_recovers_an_invalid_one`, with a writer running). Other
+statements stay transactional. A later migration may `CREATE OR REPLACE` a guard function (it needs no marker): the static check
+judges the LAST definition of each guard, so a weaker redefinition turns it red. psql variables (`:name`, `:'name'`) are refused
+in migrations because psql would interpolate them.
+
+### The runner is outbox-scoped in this pass
+
+`db/py/migrate.py` is generic (`--stream`), but its ledger is created only by the overlay (`15-ledger.sql`), so the base module
+does not ship a working migration layer yet. Moving the ledger into the base means putting it in `bootstrap/roles.sql` (or a
+new init file mounted by `compose.yml`), and `scripts/tests/db-observability-selftest.sh`'s backup text check
+refuses that today: it forbids dollar-quoted blocks in `roles.sql` and any new statement that names `app_backup`. That check
+would have to learn an allowlisted ledger section first; it is deliberately closed and was not loosened here.
 
 ## What is guaranteed, and what is not
 
@@ -47,7 +80,7 @@ Create `secrets/db_outbox_relay_password` from the `.example` like the other sec
 | NOT guaranteed | What to do |
 |---|---|
 | **Exactly once.** The same event can reach the sink twice | the consumer dedupes on `dedup_key` (CLIENT.md) |
-| **Global order, commit order or id order.** The promise is per key, plus the monotone (txid, id) order below | do not build on the order of different keys |
+| **Global order, commit order or id order.** The promise is per key; the horizon rule below governs eligibility, NOT publish order | do not build on the order of different keys |
 | Latency while any transaction is open | one long transaction anywhere stalls publishing of newer rows until it ends |
 | A single hot key's throughput | one row per key is published per batch (head of line) |
 | A sink that hangs for long | keep the sink's own timeout well below the relay role's `idle_in_transaction_session_timeout` (60 s): the server ends a longer batch transaction, the mark is lost, the batch is delivered again |
@@ -62,11 +95,13 @@ and just takes unpublished rows would still publish 6 before 5, reversing two ev
 
 So the relay has no id cursor, and it only reads rows whose inserting transaction (`txid`, an `xid8` the table forces
 from `pg_current_xact_id()`) is older than every transaction still running (`txid < pg_snapshot_xmin(pg_current_snapshot())`),
-ordered by `(txid, id)`. Everything older than a published row has finished, so a later row can never sort behind it.
+ordered by `(txid, id)`. Everything older than a claimed row has finished, so no row BECOMES eligible after a row with a higher `(txid, id)` was claimed. That is eligibility, not a publish order (see the first bullet).
 Rows from a transaction that is still open, and every row newer than it, wait. Honest consequences, each one tested live:
 
-- The overall order is `(txid, id)`, not id: a transaction that took its transaction id first can have the larger id
-  (the case `commit_order_overall_order_is_txid_then_id_not_id` shows it and asserts the published order is NOT id order).
+- Eligibility follows `(txid, id)`, not id: a transaction that took its transaction id first can have the larger id
+  (`commit_order_overall_order_is_txid_then_id_not_id`). **Publish order across rows is NOT monotone**: head-of-line (one row
+  per key per batch) and retries mean K/seq 1 (txid 100), K/seq 2 (txid 101) and J (txid 102) reach the sink as 100, 102, 101
+  (`publish_order_is_not_monotone_in_txid_head_of_line`). A consumer must not keep a txid or id high-water mark: it would drop events.
 - Two transactions that write the same key can have their transaction ids in the opposite order of their commits (the
   second to take a lock may have had the lower txid). That is why per-key order is not taken from `txid`: it comes from
   `seq`, assigned by the writer while it holds the aggregate's row lock, and the claim refuses a row while an earlier
@@ -84,7 +119,7 @@ deleted, and the update is not HOT (`published_at` is in an index predicate), so
 the full indexes. Dead tuples are part of the design, so migration 0001 sets storage options that make autovacuum
 run when about 1% of the table is dead and not wait on the global cost delay, the partial indexes keep the relay's poll
 small however many published rows remain, and the alert `OutboxTableBloat` says when that is not enough. The numbers are starting points; measure
-yours. Dead rows are also held back by any long transaction or replication slot (`xmin`), the same cause as lag.
+yours. Dead rows are held back from vacuum by any session holding a snapshot (`backend_xmin`, even a read-only one), by a prepared transaction and by a replication slot's `xmin`. Only sessions that hold a transaction id (`backend_xid`, writers) and prepared transactions also stall PUBLISHING; a replication slot does not: it holds vacuum back, not the relay's horizon.
 
 ### Roles
 

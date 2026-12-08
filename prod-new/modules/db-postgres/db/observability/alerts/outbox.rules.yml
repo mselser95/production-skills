@@ -31,16 +31,20 @@ groups:
       - alert: OutboxRelayNotRunning
         # Three ways to be dead: the relay reported down, its file went stale (a killed relay cannot say it died),
         # or the series is absent (no collector, file removed). The absent() branch carries no labels.
+        # A DELIBERATE scale-down is declared by the operator publishing outbox_relay_expected 0 (a recording rule or
+        # a text file kept by whoever scales the relay); while that series reads 0 the alert stays quiet. Absent or 1 pages.
         expr: |
-          (outbox_relay_up == 0)
-            or (time() - outbox_relay_last_cycle_timestamp_seconds > 120)
-            or absent(outbox_relay_up)
+          (
+            (outbox_relay_up == 0)
+              or (time() - outbox_relay_last_cycle_timestamp_seconds > 120)
+              or absent(outbox_relay_up)
+          ) unless on() (outbox_relay_expected == 0)
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "No outbox relay is running"
-          description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m: no event is leaving the outbox."
+          description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
           runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
 
       - alert: OutboxPublishFailing

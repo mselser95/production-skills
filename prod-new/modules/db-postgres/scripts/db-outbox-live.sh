@@ -10,6 +10,10 @@
 #               mutated copy (must be red). `MUTANT name RED` or `MUTANT name SURVIVED`; a red control is a FAIL.
 #   --promtool  no server: only `promtool test rules` on the outbox alert tests, in the module's pinned Prometheus image
 #               (no network, read-only); the hermetic selftest runs promtool only when it is on PATH
+#   --upgrade   an EXISTING cluster: start the base stack WITHOUT the overlay's init hooks (only the relay secret is mounted),
+#               then apply the overlay in the documented order (db/outbox/README.md, "Existing cluster"): 15-ledger.sql,
+#               outbox-roles.sql with the password on stdin, the runner; then run the grant, writer, relay and runner cases
+#   --cases     comma-separated live case names: run only these (the setup always runs); for iteration
 #   --mutant    with --mutants: only these mutants (each run pays the server start; the full set is five)
 #   --db-dir    the db directory (default ../db next to this script; point it at a scratch copy to test a mutation)
 #
@@ -23,15 +27,19 @@ set -uo pipefail
 here="${BASH_SOURCE[0]%/*}"; [[ $here == "${BASH_SOURCE[0]}" ]] && here="."
 dbdir="$here/../db"
 mutants=0
+upgrade=0
 promtool=0
 only=""
+cases=""
 while (($#)); do
   case "$1" in
     --mutants) mutants=1 ;;
     --promtool) promtool=1 ;;
+    --upgrade) upgrade=1 ;;
     --mutant) only=",${2:-},"; shift ;;
+    --cases) cases="${2:-}"; shift ;;
     --db-dir) dbdir="${2:-}"; shift ;;
-    *) echo "usage: db-outbox-live.sh [--mutants [--mutant NAMES] | --promtool] [--db-dir DIR]" >&2; exit 2 ;;
+    *) echo "usage: db-outbox-live.sh [--mutants [--mutant NAMES] | --promtool | --upgrade | --cases NAMES] [--db-dir DIR]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -65,13 +73,23 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/dbobx.XXXXXX")" || exit 2
 envf="$scratch/env"
 secdir="$scratch/secrets"
 work="$scratch/work"
-dc() { docker compose -p "$proj" --env-file "$envf" -f "$dbdir/compose.yml" -f "$dbdir/compose.outbox.yml" "$@"; }
+# test-only override: prepared transactions are off in the module's baseline; one case needs them to stall the horizon
+live_override="$scratch/compose.live.yml"
+if ((upgrade)); then
+  base_files=(-f "$dbdir/compose.yml" -f "$scratch/compose.secret-only.yml")
+else
+  base_files=(-f "$dbdir/compose.yml" -f "$dbdir/compose.outbox.yml")
+fi
+dc() { docker compose -p "$proj" --env-file "$envf" "${base_files[@]}" -f "$live_override" "$@"; }
 cleanup() {
   dc down -v --remove-orphans >/dev/null 2>&1
   rm -rf "$scratch"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+
+printf '%s\n' 'services:' '  db:' '    secrets: [db_outbox_relay_password]' '    volumes: ["${DBDIR}/outbox/bootstrap:/bootstrap-outbox:ro"]' 'secrets:' '  db_outbox_relay_password:' '    file: ${DB_SECRETS_DIR}/db_outbox_relay_password' > "$scratch/compose.secret-only.yml"
+printf '%s\n' 'services:' '  db:' '    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "max_prepared_transactions=5"]' > "$live_override"
 
 rnd() { head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 mkdir -m 700 "$secdir" "$work" || exit 2
@@ -80,7 +98,7 @@ for n in superuser migrator app readonly monitor backup outbox_relay; do
 done
 chmod 644 "$secdir"/db_*_password
 bkdir="$scratch/backups"; mkdir "$bkdir" && chmod 777 "$bkdir" || exit 2
-printf 'DB_SECRETS_DIR=%s\nDB_BACKUP_DIR=%s\n' "$secdir" "$bkdir" > "$envf"
+printf 'DB_SECRETS_DIR=%s\nDB_BACKUP_DIR=%s\nDBDIR=%s\n' "$secdir" "$bkdir" "$dbdir" > "$envf"
 
 if ! dc up -d >"$scratch/up.log" 2>&1; then
   echo "FAIL START: docker compose up failed:"; tail -n 8 "$scratch/up.log"; exit 2
@@ -101,8 +119,24 @@ if ((!healthy)); then
 fi
 lt="$dbdir/outbox/relay/live_test.py"
 
+if ((upgrade)); then
+  # the documented order for a cluster that already exists: (1) ledger, (2) relay role + schema + default privileges, (3) migrations
+  su() { docker exec -i "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" exec psql -X -q -v ON_ERROR_STOP=1 -h /var/run/postgresql -U postgres -d app "$@"' sh "$@"; }
+  [[ "$(echo "SELECT count(*) FROM pg_namespace WHERE nspname IN ('outbox', 'app_meta')" | su -At 2>&1)" == 0 ]] || { echo "FAIL upgrade: the base stack already has the overlay's schemas"; exit 1; }
+  su -f /bootstrap-outbox/15-ledger.sql >"$scratch/up1.log" 2>&1 || { echo "FAIL upgrade step 1 (15-ledger.sql)"; tail -n 5 "$scratch/up1.log"; exit 1; }
+  docker exec -i "$cid" sh -c 'pw="$(cat /run/secrets/db_outbox_relay_password)"; printf "%s\n%s\n" "$pw" "$pw" | PGPASSWORD="$(cat /run/secrets/db_superuser_password)" psql -X -q -v ON_ERROR_STOP=1 -h /var/run/postgresql -U postgres -d app -f /bootstrap-outbox/outbox-roles.sql' >"$scratch/up2.log" 2>&1 \
+    || { echo "FAIL upgrade step 2 (outbox-roles.sql)"; tail -n 5 "$scratch/up2.log"; exit 1; }
+  echo "PASS upgrade: ledger and roles applied to a running cluster that was bootstrapped without the overlay"
+  python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup --only roles_the_exact_grant_set_on_the_outbox_table,roles_denied_statements_for_the_application_role,roles_denied_statements_for_the_relay_role,same_transaction_commit_and_rollback_move_both_rows_together,crash_after_publish_before_mark_delivers_again_and_never_loses,runner_is_idempotent_and_records_the_real_outbox_migrations
+  exit $?
+fi
+
 if ((!mutants)); then
-  python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup
+  if [[ -n $cases ]]; then
+    python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup --only "$cases"
+  else
+    python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup
+  fi
   exit $?
 fi
 
@@ -115,22 +149,31 @@ place() { # place NAME: a tree shaped like the module (db/py, db/outbox/relay) u
   mkdir -p "$t/py" "$t/outbox/relay" && cp "$dbdir"/py/*.py "$t/py/" && cp "$dbdir"/outbox/relay/*.py "$t/outbox/relay/" || return 1
   echo "$t"
 }
-while IFS=$'\t' read -r name cell; do
+while IFS=$'\t' read -r name cell file; do
   [[ -n $name ]] || continue
   [[ -z $only || $only == *",$name,"* ]] || continue
   n=$((n + 1))
   ctl="$(place "ctl-$name")" || { echo "FAIL MUTANT $name: cannot place the control copy"; fail=1; continue; }
   mut="$(place "mut-$name")" || { echo "FAIL MUTANT $name: cannot place the mutated copy"; fail=1; continue; }
-  if ! python3 -I -B "$dbdir/outbox/relay/mutants.py" apply "$name" "$dbdir/outbox/relay/relay.py" "$mut/outbox/relay/relay.py"; then
+  mkdir -p "$mut/outbox/migrations" && cp "$dbdir"/outbox/migrations/*.sql "$mut/outbox/migrations/" || { echo "FAIL MUTANT $name: cannot copy migrations"; fail=1; continue; }
+  if ! python3 -I -B "$dbdir/outbox/relay/mutants.py" apply "$name" "$dbdir/outbox/$file" "$mut/outbox/$file"; then
     echo "FAIL MUTANT $name: the patch did not apply"; fail=1; continue
   fi
   if ! python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$ctl/outbox/relay/relay.py" --only "$cell" >"$scratch/ctl.log" 2>&1; then
     echo "FAIL MUTANT $name: its control is not green:"; tail -n 4 "$scratch/ctl.log"; fail=1; continue
   fi
+  sqlmut=0
+  if [[ $file == migrations/* ]]; then
+    sqlmut=1
+    python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --apply-sql "$mut/outbox/$file" >"$scratch/apply.log" 2>&1 || { echo "FAIL MUTANT $name: cannot apply the mutated functions"; tail -n 3 "$scratch/apply.log"; fail=1; continue; }
+  fi
   if python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$mut/outbox/relay/relay.py" --only "$cell" >"$scratch/mut.log" 2>&1; then
-    echo "MUTANT $name SURVIVED: $cell stayed green on the mutated relay"; fail=1
+    echo "MUTANT $name SURVIVED: $cell stayed green on the mutated code"; fail=1
   else
     echo "MUTANT $name RED: $(grep -m1 '^FAIL' "$scratch/mut.log" | cut -c1-200)"
+  fi
+  if ((sqlmut)); then   # put the real functions back for the next mutant
+    python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --apply-sql "$dbdir/outbox/$file" >"$scratch/apply.log" 2>&1 || { echo "FAIL MUTANT $name: cannot restore the functions"; fail=1; }
   fi
 done < <(python3 -I -B "$dbdir/outbox/relay/mutants.py" list)
 ((n > 0)) || { echo "FAIL: no mutants listed"; exit 1; }

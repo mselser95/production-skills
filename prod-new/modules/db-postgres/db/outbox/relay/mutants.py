@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mutants.py - the behaviour mutants of relay.py, as data, applied by scripts/db-outbox-live.sh and checked hermetically.
 
-  mutants.py list                     -> `NAME<TAB>CELL` per mutant (CELL = the live case that must turn red)
+  mutants.py list                     -> `NAME<TAB>CELL<TAB>FILE` per mutant (FILE relative to db/outbox) (CELL = the live case that must turn red)
   mutants.py apply NAME SRC DST       -> writes DST = SRC with the mutant applied; exit 1 if any edit did not apply
                                          EXACTLY once (a patch that changes nothing is a failure, never a pass)
 
@@ -20,17 +20,31 @@ MUTANTS = {
         ("FOR UPDATE OF o SKIP LOCKED;", "FOR UPDATE OF o;")]),
     "cleanup-without-published-predicate": ("cleanup_removes_expired_published_rows_and_never_an_unpublished_one", [
         ("WHERE d.published_at IS NOT NULL AND d.published_at < now()", "WHERE d.created_at < now()"),
-        ("\n  AND published_at IS NOT NULL;", ";")]),
+        ("\n  AND published_at IS NOT NULL\nRETURNING 1;", "\nRETURNING 1;")]),
+    "cleanup-own-predicate-trigger-off": ("cleanup_own_predicate_holds_with_the_delete_trigger_disabled", [
+        ("WHERE d.published_at IS NOT NULL AND d.published_at < now()", "WHERE d.created_at < now()"),
+        ("\n  AND published_at IS NOT NULL\nRETURNING 1;", "\nRETURNING 1;")]),
+    "insert-guard-removed": ("two_writers_racing_on_one_key_commit_in_seq_order_or_the_loser_is_refused", [
+        ("  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.key, 0));\n  IF NEW.seq <= (SELECT max(o.seq) FROM outbox.outbox AS o WHERE o.key = NEW.key) THEN", "  IF false THEN")], "migrations/0002_outbox_guards.sql"),
+    "claim-walks-the-whole-backlog": ("hot_key_backlog_does_not_stall_other_keys_and_the_claim_stays_fast", [
+        ("FROM heads AS h JOIN outbox.outbox AS o ON o.key = h.key AND o.seq = h.seq\nWHERE o.published_at IS NULL\n",
+         "FROM outbox.outbox AS o\nWHERE NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)\n  AND o.published_at IS NULL\n")]),
     "order-by-id-without-horizon": ("commit_order_an_earlier_id_committing_late_is_not_overtaken", [
         ("  AND o.txid < pg_snapshot_xmin(pg_current_snapshot())\n", ""),
         ("ORDER BY o.txid, o.id", "ORDER BY o.id")]),
     "no-head-of-line": ("per_key_order_the_earlier_seq_in_the_later_transaction_still_goes_first", [
-        ("  AND NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)\n", "")]),
+        ("ON o.key = h.key AND o.seq = h.seq", "ON o.key = h.key")]),
 }
 
 
+def target(name):
+    """the file (relative to db/outbox) the mutant edits: relay/relay.py unless a third element says otherwise"""
+    m = MUTANTS[name]
+    return m[2] if len(m) > 2 else "relay/relay.py"
+
+
 def apply(name, src):
-    cell, edits = MUTANTS[name]
+    cell, edits = MUTANTS[name][0], MUTANTS[name][1]
     for old, new in edits:
         if src.count(old) != 1:
             raise SystemExit("mutant %s: the text to replace occurs %d times (need exactly 1): %r" % (name, src.count(old), old[:70]))
@@ -40,8 +54,8 @@ def apply(name, src):
 
 def main(a):
     if a[:1] == ["list"]:
-        for n, (cell, _) in MUTANTS.items():
-            print("%s\t%s" % (n, cell))
+        for n in MUTANTS:
+            print("%s\t%s\t%s" % (n, MUTANTS[n][0], target(n)))
         return 0
     if len(a) == 4 and a[0] == "apply" and a[1] in MUTANTS:
         with open(a[2]) as f:

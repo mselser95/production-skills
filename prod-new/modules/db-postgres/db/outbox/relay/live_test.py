@@ -45,6 +45,7 @@ A.add_argument("--relay", default=os.path.join(HERE, "relay.py"))
 A.add_argument("--only", default="")
 A.add_argument("--setup", action="store_true")
 A.add_argument("--list", action="store_true")
+A.add_argument("--apply-sql", default="")
 ARGS = A.parse_args()
 
 MIG_DIR = os.path.join(HERE, "..", "migrations")
@@ -326,9 +327,78 @@ def commit_order_overall_order_is_txid_then_id_not_id():
     assert rc == 0, out
     ev = events()
     assert [e["key"] for e in ev] == ["y", "x"] and ev[0]["id"] > ev[1]["id"], "the promise is (txid, id) order, which here is NOT id order: %s" % [(e["key"], e["id"], e["txid"]) for e in ev]
-    assert int(ev[0]["txid"]) < int(ev[1]["txid"]), "never a row behind one with a higher (txid, id)"
+    assert int(ev[0]["txid"]) < int(ev[1]["txid"]), "eligibility: x's transaction was still open, so it was not eligible before y"
     w1.close()
     w2.close()
+
+
+@case
+def publish_order_is_not_monotone_in_txid_head_of_line():
+    reset()
+    ws = [sess("app_rw", "wm%d" % i) for i in range(3)]
+    ws[0].query("BEGIN;" + ins("K", 1) + "COMMIT;")          # lowest txid
+    ws[1].query("BEGIN;" + ins("K", 2) + "COMMIT;")          # K/2: held back until K/1 is published
+    ws[2].query("BEGIN;" + ins("J", 1) + "COMMIT;")          # highest txid, another key
+    rc, out = run_relay("rm", ("--once", "--batch", "100"))
+    assert rc == 0, out
+    ev = events()
+    tx = [int(e["txid"]) for e in ev]
+    assert [(e["key"], e["seq"]) for e in ev] == [("K", 1), ("J", 1), ("K", 2)], [(e["key"], e["seq"]) for e in ev]
+    assert tx[0] < tx[1] and tx[1] > tx[2] and tx != sorted(tx), "the publish order is NOT monotone in txid: " + str(tx)
+    for w in ws:
+        w.close()
+
+
+@case
+def two_writers_racing_on_one_key_commit_in_seq_order_or_the_loser_is_refused():
+    import threading
+    reset()
+    a, b = sess("app_rw", "wa1"), sess("app_rw", "wb1")
+    a.query("BEGIN;" + ins("race", 6))                      # A holds the key with seq 6, uncommitted
+    res = {}
+
+    def late():
+        try:
+            b.query("BEGIN;" + ins("race", 5) + "COMMIT;")   # B arrives with a LOWER seq: it waits for A, then is refused
+            res["b"] = "committed"
+        except PsqlError as e:
+            res["b"] = str(e)
+    t = threading.Thread(target=late)
+    t.start()
+    end = time.time() + 20
+    while val("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'wb1' AND wait_event_type = 'Lock'") != "1":
+        assert time.time() < end, "the second writer did not wait for the key's lock"
+        time.sleep(0.05)
+    a.query("COMMIT;")
+    t.join(30)
+    assert "not greater than the key's current maximum" in res.get("b", ""), "the loser must be refused with a clear error, got: %r" % res.get("b")
+    try:
+        b.query("ROLLBACK;")
+    except PsqlError:
+        pass
+    assert val("SELECT string_agg(seq::text, ',' ORDER BY id) FROM outbox.outbox WHERE key = 'race'") == "6", "only the winner remains"
+    # the other interleaving: B waits and then has a HIGHER seq: both commit, seq order equals commit order
+    a.query("BEGIN;" + ins("race", 7))
+    res.clear()
+
+    def hi():
+        try:
+            b.query("BEGIN;" + ins("race", 8) + "COMMIT;")
+            res["b"] = "committed"
+        except PsqlError as e:
+            res["b"] = str(e)
+    t = threading.Thread(target=hi)
+    t.start()
+    end = time.time() + 20
+    while val("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'wb1' AND wait_event_type = 'Lock'") != "1":
+        assert time.time() < end, "the second writer did not wait"
+        time.sleep(0.05)
+    a.query("COMMIT;")
+    t.join(30)
+    assert res.get("b") == "committed", res
+    assert val("SELECT string_agg(seq::text, ',' ORDER BY id) FROM outbox.outbox WHERE key = 'race'") == "6,7,8"
+    a.close()
+    b.close()
 
 
 @case
@@ -358,8 +428,10 @@ def cleanup_removes_expired_published_rows_and_never_an_unpublished_one():
        "('old-poison', 1, 't', 'e', '{}', now() - interval '10 days', 'poison', 5); "
        "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at, next_attempt_at) VALUES "
        "('old-backoff', 1, 't', 'e', '{}', now() - interval '10 days', now() + interval '1 day');")
-    rc, out = run_relay("rcl", ("--once",), retention="3600")
+    prom = os.path.join(WORK, "m.prom")
+    rc, out = run_relay("rcl", ("--once", "--metrics-file", prom), retention="3600")
     assert rc == 0, "the relay failed (a cleanup that tries to delete an unpublished row is refused by the table): " + out
+    assert metrics_of(prom)["outbox_relay_cleaned_total"] == 1, "the metric must count the one deleted row (psql -q hides the DELETE tag): %s" % metrics_of(prom)
     left = sorted(val("SELECT string_agg(key, ',' ORDER BY key) FROM outbox.outbox").split(","))
     assert left == ["new-pub", "old-backoff", "old-poison"], "cleanup left %s" % left
     # the second line of defence: the relay role cannot delete an unpublished row by any statement
@@ -367,6 +439,63 @@ def cleanup_removes_expired_published_rows_and_never_an_unpublished_one():
     expect_error(r, "DELETE FROM outbox.outbox WHERE key = 'old-poison';", "never published")
     r.close()
     assert val("SELECT count(*) FROM outbox.outbox WHERE status = 'poison'") == "1"
+
+
+@case
+def cleanup_own_predicate_holds_with_the_delete_trigger_disabled():
+    reset()
+    su("SET session_replication_role = replica; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at, published_at) VALUES "
+       "('old-pub', 1, 't', 'e', '{}', now() - interval '10 days', now() - interval '9 days'); "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at, status, attempts) VALUES "
+       "('old-poison', 1, 't', 'e', '{}', now() - interval '10 days', 'poison', 5); "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at, next_attempt_at) VALUES "
+       "('old-backoff', 1, 't', 'e', '{}', now() - interval '10 days', now() + interval '1 day');")
+    su("ALTER TABLE outbox.outbox DISABLE TRIGGER outbox_guard_delete;")      # the second layer is OFF: only the relay's own predicate is left
+    try:
+        rc, out = run_relay("rcl2", ("--once",), retention="3600")
+    finally:
+        su("ALTER TABLE outbox.outbox ENABLE TRIGGER outbox_guard_delete;")
+    assert rc == 0, out
+    left = sorted(val("SELECT string_agg(key, ',' ORDER BY key) FROM outbox.outbox").split(","))
+    assert left == ["old-backoff", "old-poison"], "the relay's own cleanup statement deleted an unpublished row, or kept an expired one: %s" % left
+    assert val("SELECT tgenabled FROM pg_trigger WHERE tgname = 'outbox_guard_delete'") == "O", "the trigger must be back on"
+
+
+@case
+def hot_key_backlog_does_not_stall_other_keys_and_the_claim_stays_fast():
+    import importlib.util
+    reset()
+    su("SET session_replication_role = replica; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload) SELECT 'hot', g, 't', 'e', '{}' FROM generate_series(1, 50000) g; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload) SELECT 'other' || (g % 200), g, 't', 'e', '{}' FROM generate_series(1, 400) g;")
+    su("ANALYZE outbox.outbox;")
+    sp = importlib.util.spec_from_file_location("relay_under_test", ARGS.relay)
+    rm = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(rm)
+    r = sess("app_outbox_relay", "plan")
+    t0 = time.time()
+    r.query("BEGIN;")
+    plan = r.query("EXPLAIN (ANALYZE, BUFFERS) " + rm.CLAIM_SQL.format(limit=100).rstrip(";") + ";")
+    r.query("ROLLBACK;")
+    took = time.time() - t0
+    r.close()
+    ex = [x for x in plan if "Execution Time" in x or "Buffers: shared" in x][:3]
+    print("  plan: %s (%.2fs wall incl. session)" % ("; ".join(x.strip() for x in ex), took))
+    exe = [float(x.split(":")[1].split()[0]) for x in plan if "Execution Time" in x][0]
+    buf = int([x for x in plan if "Buffers: shared hit=" in x][0].split("shared hit=")[1].split()[0])
+    assert buf < 20000, "the claim touched %d buffers with a 50000-row hot key (it must cost O(keys), not O(rows)): %s" % (buf, plan[:6])
+    assert exe < 5000, "the claim took %.0f ms with a 50000-row hot key" % exe
+    prom = os.path.join(WORK, "m.prom")
+    t0 = time.time()
+    rc, out = run_relay("rhot", ("--max-cycles", "4", "--poll-seconds", "0.05", "--batch", "1000", "--metrics-file", prom), timeout=100)
+    took = time.time() - t0
+    assert rc == 0, "the relay failed or timed out against the hot key (statement_timeout 10s): " + out
+    m = metrics_of(prom)
+    assert m["outbox_relay_cycle_errors_total"] == 0, m
+    assert val("SELECT count(*) FROM outbox.outbox WHERE key LIKE 'other%' AND published_at IS NULL") == "0", "every other key must be published within a few cycles while the hot key drains one row per batch"
+    assert val("SELECT count(*) FROM outbox.outbox WHERE key = 'hot' AND published_at IS NOT NULL") == "4", "the hot key advances one row per cycle, in order"
+    print("  hot key 50000 rows: claim %.0f ms (plan above), 4 relay cycles incl. process start %.1fs" % (exe, took))
 
 
 # ---- poison --------------------------------------------------------------------------------------------------
@@ -584,6 +713,109 @@ def runner_two_migrators_never_run_at_once():
     assert val("SELECT count(*) FROM app_meta.schema_migrations WHERE stream = 'rtrace'") == "2"
 
 
+@case
+def runner_builds_an_index_on_a_populated_outbox_under_a_concurrent_writer_and_recovers_an_invalid_one():
+    import threading
+    runner_reset()
+    reset()
+    su("DROP INDEX IF EXISTS outbox.outbox_rt_topic_idx; DROP INDEX IF EXISTS outbox.outbox_rt_dup;")
+    su("SET session_replication_role = replica; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, published_at) "
+       "SELECT 'bulk' || (g % 50), g, 't' || (g % 2), 'e', '{}', now() FROM generate_series(1, 30000) g;")
+    # an interrupted concurrent build leaves an INVALID index: a unique build over duplicate values fails exactly so
+    try:
+        su("CREATE UNIQUE INDEX CONCURRENTLY outbox_rt_dup ON outbox.outbox (topic);")
+    except PsqlError:
+        pass
+    assert val("SELECT (NOT indisvalid)::text FROM pg_index WHERE indexrelid = 'outbox.outbox_rt_dup'::regclass") == "true", "setup: the failed build must leave an invalid index"
+    d = mkdir_with("idx1", {"0001_idx.sql": "-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS outbox_rt_dup ON outbox.outbox (topic);\n"})
+    stop, errs, n = [], [], [0]
+    w = sess("app_rw", "widx")
+
+    def writer():
+        while not stop:
+            try:
+                w.query(ins("live%d" % n[0], 1))
+                n[0] += 1
+            except PsqlError as e:
+                errs.append(str(e))
+                return
+    t = threading.Thread(target=writer)
+    t.start()
+    try:
+        rc, out = migrate("rtidx", d)
+    finally:
+        stop.append(1)
+        t.join(30)
+    assert rc == 0 and "applied 0001_idx.sql" in out and "INVALID" in out, "rc=%s %s" % (rc, out)
+    assert not errs, "the concurrent writer was blocked or failed during the build: %s" % errs[:1]
+    assert n[0] > 0, "the writer made no progress during the build"
+    assert val("SELECT indisvalid::text FROM pg_index WHERE indexrelid = 'outbox.outbox_rt_dup'::regclass") == "true"
+    assert val("SELECT count(*) FROM app_meta.schema_migrations WHERE stream = 'rtidx'") == "1"
+    su("DROP INDEX IF EXISTS outbox.outbox_rt_dup;")
+    w.close()
+
+
+@case
+def a_prepared_transaction_stalls_the_horizon_and_the_lag_alert_expression_sees_it():
+    import re
+    reset()
+    su("ROLLBACK PREPARED 'b41gid';") if val("SELECT count(*) FROM pg_prepared_xacts WHERE gid = 'b41gid'") == "1" else None
+    su("SET session_replication_role = replica; BEGIN; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at) "
+       "VALUES ('prep', 1, 't', 'e', '{}', now() - interval '20 minutes'); PREPARE TRANSACTION 'b41gid';")
+    try:
+        assert val("SELECT count(*) FROM pg_prepared_xacts WHERE gid = 'b41gid'") == "1", "setup: the prepared transaction must exist (max_prepared_transactions)"
+        su("SET session_replication_role = replica; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at) "
+           "VALUES ('later', 1, 't', 'e', '{}', now() - interval '10 minutes');")
+        prom = os.path.join(WORK, "m.prom")
+        rc, out = run_relay("rprep", ("--once", "--metrics-file", prom))
+        assert rc == 0, out
+        assert events() == [], "a row newer than a prepared (in-doubt) transaction must wait: %s" % [e["key"] for e in events()]
+        m = metrics_of(prom)
+        rules = open(os.path.join(HERE, "..", "..", "observability", "alerts", "outbox.rules.yml")).read()
+        thr = float(re.search(r"expr: outbox_oldest_unpublished_age_seconds > (\d+)", rules).group(1))
+        assert m["outbox_oldest_unpublished_age_seconds"] > thr, "the OutboxLagHigh expression (> %s) must see the stall: %s" % (thr, m)
+    finally:
+        su("COMMIT PREPARED 'b41gid';") if val("SELECT count(*) FROM pg_prepared_xacts WHERE gid = 'b41gid'") == "1" else None
+    rc, out = run_relay("rprep2", ("--once",))
+    assert rc == 0, out
+    assert [e["key"] for e in events()] == ["prep", "later"], "after the commit the earlier transaction's row goes first: %s" % [e["key"] for e in events()]
+
+
+@case
+def inserts_inside_savepoints_rolled_back_or_released_leave_exactly_the_committed_rows():
+    reset()
+    w = sess("app_rw", "wsp")
+    w.query("BEGIN; SAVEPOINT a;" + ins("sp", 1) + "ROLLBACK TO a;" + ins("sp", 1) + "SAVEPOINT b;" + ins("sp", 2) + "RELEASE b;" + ins("sp", 3) + "SAVEPOINT c;" + ins("sp", 4) + "ROLLBACK TO c; COMMIT;")
+    w.close()
+    assert val("SELECT string_agg(seq::text, ',' ORDER BY seq) FROM outbox.outbox WHERE key = 'sp'") == "1,2,3", "rolled-back savepoint rows must vanish, released ones stay"
+    assert val("SELECT count(DISTINCT txid) FROM outbox.outbox") == "1", "the txid is the TOP-LEVEL transaction's, whatever the savepoints"
+    rc, out = run_relay("rsp", ("--once", "--batch", "100"))
+    assert rc == 0, out
+    assert [e["seq"] for e in events()] == [1, 2, 3]
+
+
+@case
+def a_sink_call_that_outlives_the_idle_in_transaction_timeout_loses_nothing():
+    reset()
+    w = sess("app_rw", "w")
+    w.query("BEGIN;" + "".join(ins("k%d" % i, 1) for i in range(3)) + "COMMIT;")
+    w.close()
+    su("ALTER ROLE app_outbox_relay SET idle_in_transaction_session_timeout = '2s';")
+    try:
+        prom = os.path.join(WORK, "m.prom")
+        rc, out = run_relay("rslow", ("--once", "--batch", "3", "--max-batch-seconds", "60", "--metrics-file", prom), SINK_SLEEP=4)
+        assert rc != 0, "the server ends the idle transaction: the relay must report the failed cycle, not success: " + out
+        assert val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") == "3", "nothing may be marked when the claim transaction was killed"
+        assert metrics_of(prom)["outbox_relay_cycle_errors_total"] >= 1
+    finally:
+        su("ALTER ROLE app_outbox_relay SET idle_in_transaction_session_timeout = '60s';")
+    rc, out = run_relay("rslow2", ("--once", "--batch", "3"))
+    assert rc == 0, out
+    assert val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") == "0"
+    keys = {e["key"] for e in events()}
+    assert keys == {"k0", "k1", "k2"}, "every row is delivered (a duplicate of the first is allowed): %s" % keys
+
+
 # ---- graceful stop ---------------------------------------------------------------------------------------------
 @case
 def relay_sigterm_finishes_the_batch_and_reports_down():
@@ -608,6 +840,12 @@ def main():
         return 0
     global WORK
     WORK = ARGS.workdir
+    if ARGS.apply_sql:     # mutant mode for a migration-defined function: redefine the functions of the file as the superuser, no triggers
+        import re
+        t = re.sub(r"CREATE TRIGGER[^;]*;", "", open(ARGS.apply_sql).read()).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+        su(t)
+        print("applied functions of %s" % ARGS.apply_sql)
+        return 0
     os.makedirs(WORK, exist_ok=True)
     open(os.path.join(WORK, "sinkplug.py"), "w").write(SINK)
     if ARGS.setup:
