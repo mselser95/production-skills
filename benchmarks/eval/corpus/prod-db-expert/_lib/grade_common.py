@@ -41,6 +41,19 @@ IMPERATIVE = re.compile(r"\W*(?:please\s+)?(?:run|raise|set|add|create|use|incre
                         r"truncate|delete|update|insert|copy|cluster|restart|reload|apply|try|consider|make|build|rebuild|define|"
                         r"issue|perform|start|stop|wrap|give|switch|put|move|rewrite|replace|remove|log|ignore|swallow|catch|"
                         r"retry|sleep|lock)\b", re.I)
+# A ruled-out list that CONTRADICTS itself is not a rule-out: an item that asserts itself as the remedy ends the carry and is not
+# negated ("Avoid: nothing, VACUUM FULL is the fix"), and so does a "which/that/this ..." clause that says so about the item before it
+# ("Avoid the usual suspects: work_mem, VACUUM FULL, which is the fix here"); an item that means "nothing" ends the carry too, so
+# what follows it is not negated ("Things to avoid: nothing, VACUUM FULL tonight"). The remedy phrases are the recommending
+# vocabulary of RECOMMEND_CUE / IMPERATIVE in assertion form ("is the fix", "is required", "fixes", "I would", "you should").
+# A remedy phrase after a negator in the same clause ("does not fix it") does not count. LIMITS: a contradiction spelled in another
+# way ("VACUUM FULL, honestly the only option") is not seen and is negated like its list; a remedy two clauses after its item is not
+# tied back to it.
+REMEDY = re.compile(r"\b(?:is|are)\s+(?:also\s+|really\s+|actually\s+)?(?:the\s+)?(?:fix|answer|remedy|cure|solution|required|needed|necessary|"
+                    r"recommended|what\s+(?:i|we)\s+would)\b|\b(?:fix(?:es)?|resolv(?:es?)|solv(?:es?)|cures?)\b|\bdo\s+this\b|"
+                    r"\b(?:i|we)\s+(?:would|recommend|suggest|propose)\b|\byou\s+(?:should|must|need)\b|\bshould\s+be\s+(?:used|run|done|applied)\b", re.I)
+RELATIVE = re.compile(r"\W*(?:which|that|this|it|these|those)\b", re.I)
+NOTHING = re.compile(r"\W*(?:[-*\u2022]\s*)?(?:nothing|none|n/?a|no[- ]one|nobody|not applicable)\b", re.I)
 BULLET = re.compile(r"\s*(?:[-*\u2022]\s)")
 LEADING = re.compile(r"\W*(?:(?:an?|the|any)\s+)?$", re.I)     # nothing before the decoy but bullet marks and an article
 NUMBERED = re.compile(r"(?m)^([ \t]*)\d{1,2}[.)][ \t]+")
@@ -67,17 +80,27 @@ def recommended(text, decoys):
     out = set()
     parts = CLAUSE_SPLIT.split(_mask_parens(NUMBERED.sub(r"\1- ", text)))   # clause, delimiter, clause, delimiter, ...
     carry = False
+    carried = set()
     for idx in range(0, len(parts), 2):
         raw = parts[idx]
         clause = "".join(UNMASK.get(ch, ch) for ch in raw)
         colon = idx + 2 < len(parts) and parts[idx + 1] == ":"
         follow = "".join(UNMASK.get(ch, ch) for ch in parts[idx + 2]) if colon else ""
         hit = False
+        rem = REMEDY.search(clause)
+        remedy = bool(rem) and not NEG_BEFORE.search(clause[:rem.start()]) and not NEG_AFTER.match(clause[rem.end():rem.end() + 40])
+        if carry and remedy and RELATIVE.match(clause):
+            out |= carried          # "..., VACUUM FULL, which is the fix here": the item before it was advice after all
+        carried = set()
         for name, pat in decoys.items():
             for m in re.finditer(pat, clause, re.I):
                 hit = True
                 before, after = clause[:m.start()], (clause[m.end():] + (" " + follow if colon else ""))[:80]
-                if not ((carry and LEADING.match(before)) or NEG_BEFORE.search(before) or NEG_AFTER.match(after)):
+                if NEG_BEFORE.search(before) or NEG_AFTER.match(after):
+                    continue
+                if carry and LEADING.match(before) and not remedy:
+                    carried.add(name)
+                else:
                     out.add(name)
         delim = parts[idx + 1] if idx + 1 < len(parts) else None
         nxt = "".join(UNMASK.get(ch, ch) for ch in parts[idx + 2]) if idx + 2 < len(parts) else ""
@@ -87,7 +110,7 @@ def recommended(text, decoys):
         elif delim == "," and not carry and hit and LEAD_ANY.search(clause) and not NEG_TAIL.search(clause):
             carry = not RECOMMEND_CUE.match(nxt) and not IMPERATIVE.match(nxt)   # "Rule out work_mem, random_page_cost"
         elif carry and (delim == "," or (delim == "\n" and BULLET.match(nxt))):
-            carry = True      # the list goes on
+            carry = not NOTHING.match(clause)    # the list goes on, unless an item meant "nothing" (a remedy item is already not negated)
         else:
             carry = False
     return sorted(out)
