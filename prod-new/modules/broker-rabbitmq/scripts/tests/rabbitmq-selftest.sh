@@ -19,7 +19,7 @@ no() { sel "$1" || return 0; fail=$((fail+1)); echo "FAIL  $1"; }
 # live_ <pid>: 0 when the process is RUNNING. A killed process nobody reaped (a container whose pid 1 is no init) stays a zombie and kill -0 still
 # answers for it, so a zombie ("Z" after the command in /proc/<pid>/stat) counts as gone. Without /proc (macOS) kill -0 is all there is, and there
 # an init reaps. Pure bash: no tool to declare.
-live_() { local s; kill -0 "$1" 2>/dev/null || return 1; [ -r "/proc/$1/stat" ] || return 0; s=$(<"/proc/$1/stat") || return 0; s=${s##*) }; [ "${s%% *}" != Z ]; }
+live_() { local s; kill -0 "$1" 2>/dev/null || return 1; [ -d /proc/self ] || return 0; s=$(<"/proc/$1/stat") 2>/dev/null || return 1; s=${s##*) }; case ${s%% *} in Z|X|x) return 1;; esac; return 0; }
 NL=$'\n'
 
 out=$(bash "$check" ${MANI:+"$MANI"} "$here" 2>&1); rc=$?
