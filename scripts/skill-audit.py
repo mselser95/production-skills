@@ -19,6 +19,11 @@ Also: desc-no-exclusion (description needs a 'not for'/'not to'/'do not use' phr
 stale-path (backticked `_shared/..`, `prod-*/..` or skill-relative `references/..` token must exist; placeholders, globs, $VARS,
 URLs, lines saying 'generated/writes/created', and X.example.Y optional files are skipped; scripts/ benchmarks/ etc. are the
 TARGET repo's layout too and are never checked).
+Added by the B41 pass (each rule's source in its comment; the table is scripts/skill-audit.md):
+ name-dir (name must equal the directory), name-hyphen (no leading/trailing hyphen, no '--'), desc-voice (third person),
+ desc-time (no dated wording in a description), trigger-overlap (two skills claim near-identical triggers with no cross-
+ reference). ADVISORY rules print 'WARN' lines and never change the exit code: trigger-overlap-warn, body-budget,
+ body-time. A correct skill must never be rejected by a new rule: they were calibrated on the real tree first.
 Accepted findings: benchmarks/skill-audit-ledger.tsv, columns path, rule, finding (the exact message), owner, reason,
 expires. A row matches ONE finding, so a second finding of the same rule in the same file is still RED. Owner must be a real
 owner, expiry <= today+90d, the header pins `# max-rows: N` (more rows FAIL; raising N is a visible diff); stale or expired
@@ -51,6 +56,30 @@ NS_RE = re.compile(r"^(?:prod-[a-z0-9-]+|_[a-z0-9-]+)$")
 # (scripts/verify-standard.sh, benchmarks/load/baseline.md), so a miss there is not evidence of staleness.
 STATS = [0, 0]  # stale-path tokens [checked, skipped]
 FINDINGS = []
+WARNINGS = []
+# desc-voice: first/second-person pronouns. Source [1] says to write the description in the third person, because it is
+# injected into a system prompt and a point-of-view clash makes discovery worse. Quoted trigger phrases are what a USER
+# says ("fix my build"), so they are blanked before the check, as are backticked tokens.
+VOICE_RE = re.compile(r"\b(?:i|i'm|i'll|i've|me|my|mine|we|we'll|our|ours|us|you|you'll|your|yours)\b", re.I)
+QUOTED_RE = re.compile(r'"[^"]*"|`[^`]*`')
+# desc-time / body-time: source [1] says not to put information that will become wrong (a date, "as of", "new in") in the
+# skill text; a date in a description never stops being a routing claim. Body hits are advisory (a dated note can be legit).
+TIME_RE = re.compile(r"\b(?:as of|new in|newly|currently|recently|now supports|at the moment|for now)\b|\b(?:19|20)\d{2}\b", re.I)
+# body text cites papers by year ("(2014)") and says "currently" about the present design: only the dated-claim phrases count there
+BODY_TIME_RE = re.compile(r"\b(?:as of (?:19|20)\d{2}|new in|newly (?:added|released)|recently|now supports|at the moment|for now)\b", re.I)
+BODY_WARN = 400  # body-budget: advisory at 80% of the 500-line cap in [1]; push long material to references/
+# trigger-overlap: pairwise keyword overlap of the 'Use when' clauses (a deterministic stand-in for the should/should-not
+# trigger tests of [1], which need a model). Overlap = shared / smaller set. Calibrated on the real tree: the closest real
+# pair without a cross-reference sits at 0.22 (2 shared words); cross-referenced pairs reach 0.27.
+OV_WARN, OV_WARN_N, OV_FAIL, OV_FAIL_N = 0.20, 2, 0.60, 4
+STOP_WORDS = set("the a an and or of to for in on with when use used this that from into than then its their it is are be as at by not no only any each every one new once also but who which what how while where have has been being will can may should must does do done via per such other another".split())
+GENERIC_WORDS = set("user users asks asked ask request wants needs need repo repos change changes task tasks prod service work skill".split())
+
+
+def warn(path, rule, msg):
+    if rule == "_off":
+        return
+    WARNINGS.append((path, rule, msg))
 
 
 def add(path, rule, msg):
@@ -192,6 +221,44 @@ def stale_paths(root, sd, rel_file, text, stats=None):
                     yield tok
 
 
+def _stem(w):
+    for suf in ("ing", "ed", "es", "s"):
+        if w.endswith(suf) and len(w) - len(suf) >= 4:
+            return w[:-len(suf)]
+    return w
+
+
+def trigger_keywords(desc):
+    """Normalised content words of the 'Use when ...' clause (cue to the first exclusion clause), stemmed crudely."""
+    m = WHEN_RE.search(desc)
+    if not m:
+        return set()
+    t = re.split(r"(?:^|[.;(,]\s*)(?:not for|not meant for|do not use|don't use|not when)\b", desc[m.start():], flags=re.I)[0]
+    return {_stem(w) for w in re.findall(r"[a-z][a-z0-9]{2,}", t.lower()) if w not in STOP_WORDS and w not in GENERIC_WORDS}
+
+
+def audit_overlap(descs):
+    """Pairwise trigger overlap. A pair that names the other skill in either description is disambiguated and quiet."""
+    names = sorted(descs)
+    kw = {n: trigger_keywords(descs[n]) for n in names}
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            shared = kw[a] & kw[b]
+            if not shared or not kw[a] or not kw[b]:
+                continue
+            ov = len(shared) / min(len(kw[a]), len(kw[b]))
+            xref = any(re.search(r"(?<![\w-])" + re.escape(o) + r"(?![\w-])", descs[x]) for x, o in ((a, b), (b, a)))
+            if xref:
+                continue
+            msg = "triggers overlap %.2f with %%s on %s, and neither description names the other" % (ov, ", ".join(sorted(shared)))
+            if ov >= OV_FAIL and len(shared) >= OV_FAIL_N:
+                add(a + "/SKILL.md", "trigger-overlap", msg % b)
+                add(b + "/SKILL.md", "trigger-overlap", msg % a)
+            elif ov >= OV_WARN and len(shared) >= OV_WARN_N:
+                warn(a + "/SKILL.md", "trigger-overlap-warn", msg % b)
+                warn(b + "/SKILL.md", "trigger-overlap-warn", msg % a)
+
+
 def has_exclusion(desc, me):
     """True when desc routes away: it names an EXISTING OTHER skill as a hand-off, or has an explicit 'not for <noun phrase>' clause."""
     others = sorted(SKILLSET - {me}, key=len, reverse=True)
@@ -226,9 +293,26 @@ def audit_skill(root, s, corpus):
             add(p, "desc-xml", "description contains an XML tag")
     if name and (len(name) > 64 or not re.fullmatch(r"[a-z0-9-]+", name) or re.search("anthropic|claude", name)):
         add(p, "name-format", "name %r breaks [a-z0-9-]{1,64} / reserved words" % name)
+    # [1] and the Agent Skills spec: the name is the directory name, and a hyphen is a separator, not an edge or a pair.
+    if name and name != os.path.basename(s):
+        add(p, "name-dir", "name %r != directory %r" % (name, os.path.basename(s)))
+    if not name:
+        add(p, "name-dir", "frontmatter has no name (the loader keys the skill on it)")
+    if name and (name.startswith("-") or name.endswith("-") or "--" in name):
+        add(p, "name-hyphen", "name %r has a leading/trailing hyphen or '--'" % name)
+    if desc:
+        if VOICE_RE.search(QUOTED_RE.sub(" ", desc)):
+            add(p, "desc-voice", "description uses first/second person (%r); write it in the third person" % VOICE_RE.search(QUOTED_RE.sub(" ", desc)).group(0))
+        if TIME_RE.search(QUOTED_RE.sub(" ", desc)):
+            add(p, "desc-time", "description has time-sensitive wording (%r)" % TIME_RE.search(QUOTED_RE.sub(" ", desc)).group(0))
     nlines = len(body.split("\n"))
     if nlines > BODY_MAX:
         add(p, "body-lines", "body %d lines > %d" % (nlines, BODY_MAX))
+    if BODY_WARN < nlines <= BODY_MAX:
+        warn(p, "body-budget", "body %d lines, over the %d advisory line (hard cap %d): push long material to references/" % (nlines, BODY_WARN, BODY_MAX))
+    tm = BODY_TIME_RE.search(QUOTED_RE.sub(" ", body))
+    if tm:
+        warn(p, "body-time", "body has time-sensitive wording (%r)" % tm.group(0))
     for r in local_refs(re.sub(r"-\n\s*", "-", text)):  # a path wrapped after a hyphen
         if not os.path.exists(os.path.join(sd, r)):
             add(p, "link-missing", "points at %s which does not exist" % r)
@@ -398,11 +482,14 @@ def main(argv):
         if len(ss) > 1:
             for s in ss:
                 add(s + "/SKILL.md", "trigger-dup", "trigger phrase %r is shared with %s" % (ph, ", ".join(x for x in ss if x != s)))
+    audit_overlap(descs)
     audit_agents(root)
     audit_install(root, skills)
     if show:
         for p, r, m in sorted(set(FINDINGS)):
             print("%s\t%s\t%s" % (p, r, m))
+        for p, r, m in sorted(set(WARNINGS)):
+            print("%s\tWARN:%s\t%s" % (p, r, m))
         return 0
     rows = load_ledger(ledger, today)
     uniq = sorted(set(FINDINGS))
@@ -411,6 +498,8 @@ def main(argv):
     for k, n in sorted(rows.items(), key=lambda kv: kv[1]):
         if k not in keys:
             err("ledger-stale", "ledger line %d: stale row %s %s matches no finding" % (n, k[0], k[1]))
+    for p, r, m in sorted(set(WARNINGS)):
+        print("WARN %s [%s] %s" % (p, r, m))
     for p, r, m in bad:
         print("FAIL %s [%s] %s" % (p, r, m))
     for tag, e in ERRS:
