@@ -47,6 +47,33 @@ def validate_schema(schema):
         raise SystemExit("REFUSED: the schema file is not applied: " + "; ".join(bad))
 
 
+def _backups(name, endpoint):
+    """The point-in-time-recovery status of an existing table, or None when the emulator does not implement the call (only that code is ignorable)."""
+    try:
+        d = call("DescribeContinuousBackups", {"TableName": name}, endpoint)["ContinuousBackupsDescription"]
+    except DdbError as e:
+        if e.code != "UnknownOperationException":
+            raise
+        return None
+    return d.get("PointInTimeRecoveryDescription", {}).get("PointInTimeRecoveryStatus")
+
+
+def lowerings(schema, live, pitr_status):
+    """What applying `schema` onto the LIVE table would LOWER: deletion protection, point-in-time recovery, SSE, or the billing mode (any switch: both directions cost, and this runner
+    never changes it). Read from the live description, not from the file: the static rule on the file is not the runner's protection. Empty when nothing would be lowered."""
+    out = []
+    if live.get("DeletionProtectionEnabled") and schema.get("deletion_protection") is not True:
+        out.append("deletion protection is ON and the schema turns it off")
+    if pitr_status in ("ENABLED", "ENABLING") and schema.get("point_in_time_recovery") is not True:
+        out.append("point-in-time recovery is ON and the schema turns it off")
+    if live.get("SSEDescription", {}).get("Status") in ("ENABLED", "ENABLING") and schema.get("sse_enabled", True) is not True:
+        out.append("server-side encryption is ON and the schema turns it off")
+    mode = live.get("BillingModeSummary", {}).get("BillingMode")
+    if mode is not None and mode != schema.get("billing_mode"):
+        out.append("the billing mode is %s and the schema says %s (this runner never switches it)" % (mode, schema.get("billing_mode")))
+    return out
+
+
 def settle(table, endpoint):
     """Wait until the table and every index are ACTIVE (the service takes seconds to minutes; the emulator is immediate)."""
     for _ in range(100):
@@ -67,6 +94,7 @@ def apply(schema, endpoint):
         if e.code != "ResourceNotFoundException":
             raise
         cur = None
+    fresh = cur is None
     if cur is None:
         req = {"TableName": name, "KeySchema": schema["key_schema"], "AttributeDefinitions": schema["attribute_definitions"],
                "BillingMode": schema["billing_mode"], "GlobalSecondaryIndexes": schema["global_secondary_indexes"],
@@ -79,6 +107,10 @@ def apply(schema, endpoint):
                 raise   # another runner created it first: carry on and verify it below; anything else is real
             steps.append("table %s created by another runner" % name)
         cur = settle(name, endpoint)
+    pre_pitr = None if fresh else _backups(name, endpoint)   # the live state BEFORE any write of this run
+    low = lowerings(schema, cur, pre_pitr)
+    if low:
+        raise SystemExit("REFUSED: applying the schema would lower a protection of the live table %s: %s; apply_schema never lowers one (there is no destructive path for it either)" % (name, "; ".join(low)))
     if cur["KeySchema"] != schema["key_schema"]:
         raise SystemExit("REFUSED: %s exists with another key schema %s; a key schema is immutable (new table + backfill)" % (name, cur["KeySchema"]))
     have = {g["IndexName"] for g in cur.get("GlobalSecondaryIndexes", [])}
