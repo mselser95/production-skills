@@ -12,7 +12,8 @@ import grade_mongo as gm
 t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 # accepted fix 1: an upsert whose filter is the unique key alone (a negated mention does not count)
 EQ_START = r"(?:updateOne|findOneAndUpdate)\s*\(\s*\{\s*k\s*:\s*[A-Za-z_$][\w$.]*\s*\}"
-eq_code = bool(re.search(EQ_START + r"\s*,[^;]*upsert\s*:\s*true", t, re.S)) and bool(gm.recommended(t, {"c": EQ_START}))
+eq_code = any(gm.recommended(t, {"c": EQ_START}) and not gm.rejected_tail(t, m.end())
+              for m in re.finditer(EQ_START + r"\s*,[^;]*upsert\s*:\s*true", t, re.S))
 eq_prose = bool(gm.recommended(t, {"p": r"(?:filter|predicate|query)[^.\n]{0,60}(?:only|just|alone|solely)[^.\n]{0,30}(?:equality|unique key|\bk\b)|(?:equality|unique key)[^.\n]{0,40}(?:only|alone)"}))
 eq_upsert = eq_code or eq_prose
 # accepted fix 2: retry the call on 11000, bounded; a negated or "driver will retry" mention does not count

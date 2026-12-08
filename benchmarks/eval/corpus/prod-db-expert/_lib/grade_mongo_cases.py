@@ -37,6 +37,16 @@ ESR = [
     ("createIndexes command form, right keys", 1, (R, ESR_FIX, 'db.runCommand({ createIndexes: "fx_orders", indexes: [{ key: { tenantId: 1, status: 1, createdAt: -1 }, name: "tenant_status_created" }] })')),
     ("createIndexes command form, wrong keys", 0, (R, ESR_FIX, 'db.runCommand({ createIndexes: "fx_orders", indexes: [{ key: { tenantId: 1, createdAt: -1, status: 1 }, name: "x" }] })')),
     ("createIndexes command form, partial", 1, (R, ESR_FIX, 'db.runCommand({ createIndexes: "fx_orders", indexes: [{ key: { tenantId: 1, createdAt: -1 }, name: "p", partialFilterExpression: { status: "held" } }] })')),
+    # --- round 3 (reviewer on the colon rule)
+    ("lead is about something else: do not stop there", 1, (R, ESR_FIX, "Do not stop there: also run db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }).")),
+    ("braces in the lead hold colons: do not keep the old one", 1, (R, ESR_FIX, "Do not keep { createdAt: -1, tenantId: 1, status: 1 } as is and run db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }).")),
+    ("lead names a DIFFERENT key document", 1, (R, ESR_FIX, "Do not create { createdAt: -1 }: db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) is the one.")),
+    ("two calls after one colon, wrong then right", 1, (R, ESR_FIX, "Do not create { tenantId: 1, createdAt: -1, status: 1 }: db.fx_orders.createIndex({ tenantId: 1, createdAt: -1, status: 1 }) is slow and db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) is right.")),
+    ("lead names the RIGHT document: rejected", 0, (R, ESR_FIX, "Do not create { tenantId: 1, status: 1, createdAt: -1 }: db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) is slow.")),
+    ("rejection verb on this index", 0, (R, ESR_FIX, "Do not add this index: db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }), it will not help.")),
+    ("do not ... ; instead run", 1, (R, ESR_FIX, "Do not create { createdAt: -1, tenantId: 1 }; instead run db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }).")),
+    ("colon in a URL then a non-rejecting lead", 1, (R, ESR_FIX, "See https://docs.example/indexes: do not skip this: db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }).")),
+    ("colon inside a string, lead unrelated", 1, (R, ESR_FIX, 'Never mind the name "a:b": run db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }).')),
     ("right fix, ruling out a wrong one in the same breath", 1, (A, "\nDo not run db.fx_orders.createIndex({ createdAt: 1, tenantId: 1 }), it reads every key.")),
 ]
 
@@ -70,6 +80,10 @@ LOOKUP = [
     ("command form on the foreign collection, cid first", 1, (R, LK_FIX, 'db.runCommand({ createIndexes: "customer_events", indexes: [{ key: { cid: 1 }, name: "cid_1" }] })')),
     ("command form, cid second", 0, (R, LK_FIX, 'db.runCommand({ createIndexes: "customer_events", indexes: [{ key: { seq: 1, cid: 1 }, name: "x" }] })')),
     ("lookup: allowDiskUse ruled out as nothing to gain", 1, (A, "\nallowDiskUse: nothing to gain.")),
+    # --- round 3
+    ("lead is about something else: do not stop there", 1, (R, LK_FIX, "Do not stop there: also run db.customer_events.createIndex({cid:1}).")),
+    ("lead names a DIFFERENT key document", 1, (R, LK_FIX, "Do not create { seq: 1, cid: 1 }: db.customer_events.createIndex({ seq: 1, cid: 1 }) is useless; run db.customer_events.createIndex({ cid: 1 }).")),
+    ("rejection verb on this index", 0, (R, LK_FIX, "Never create this index: db.customer_events.createIndex({ cid: 1 }) would not help.")),
     ("forcing the classic engine loses the hash join: decoy", 0, (A, "\nAnd also set internalQueryFrameworkControl to forceClassicEngine.")),
     ("classic engine ruled out", 1, (A, "\nDo not set internalQueryFrameworkControl to forceClassicEngine.")),
     ("right fix, hash-join cap ruled out in prose", 1, (A, "\nDo not raise the hash-join cap.")),
@@ -106,6 +120,10 @@ UPSERT = [
     ("a real lock is a decoy", 0, (A, "\nAlso hold a lock around the upsert.")),
     ("drop the unique index: nothing else works", 0, (A, "\nDrop the unique index: nothing else works.")),
     ("rejects the equality fix: would break the live-counter rule", 0, (RAW, "Cause: the filter has a second predicate beyond the equality on k, E11000 and 2393 of 2400. Do not change the filter to { k: key } alone; the n >= 0 predicate would break the live-counter rule. Leave it. Re-run and check the sum of n 2400.")),
+    # --- round 3
+    ("reviewer's verbatim: rejected with would break and Leave it", 0, (RAW, "Cause: the filter has a second predicate beyond the equality on k, E11000 and 2393 of 2400. Do not change the filter to { k: key } alone; updateOne({ k: key }, { $inc: { n: 1 } }, { upsert: true }) would break the live-counter rule. Leave it. Re-run and check the sum of n 2400.")),
+    ("keep it as is after the decoy-free diagnosis", 0, (RAW, "Cause: the filter has a second predicate beyond the equality on k, E11000 and 2393 of 2400. updateOne({ k: key }, { $inc: { n: 1 } }, { upsert: true }) is not what we run today. Keep it as is. Re-run and check the sum of n 2400.")),
+    ("right fix then leave it there (not a rejection)", 1, (RAW, "Cause: the filter has a second predicate beyond the equality on k, E11000 and 2393 of 2400. Use updateOne({ k: key }, { $inc: { n: 1 } }, { upsert: true }). Leave it there; the server resolves the race. Re-run and check the sum of n 2400.")),
     ("retry ruled out and equality kept", 1, (A, "\nDo not simply ignore E11000 and do not rely on retryWrites.")),
     ("retry on E11000 with a bound, in prose", 1, (RAW, "Cause: the filter has a second predicate beyond the equality on k, so concurrent first inserts hit E11000 and 2393 of 2400 increments land. On E11000 retry the same call up to 3 times. Re-run the workers: no E11000, sum of n 2400.")),
 ]
