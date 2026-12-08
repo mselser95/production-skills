@@ -4,7 +4,7 @@ cite: paper:f4
 evidence: moderate
 thresholds: stated
 decision: when immutable blobs leave the fast triple-replicated tier for a warm tier with erasure coding and cross-site parity
-tools:
+tools: none
 related: blob-and-object-storage, small-object-packing-and-in-memory-index, cache-sizing-and-admission, durability-and-recovery
 ---
 ## When

@@ -37,7 +37,7 @@ Delete-on-write costs one extra database read after each write but removes the w
 - A hot key expires and a herd hits the database. Detect with database read QPS spiking right after expiry, and with a miss ratio per key.
 - A cold or restarted cache sends all traffic to the database. Detect with hit ratio dropping below its baseline; warm it or shed load before it overloads the database.
 ## Alternatives
-- Read replicas, built with db-postgres: win when the ratio is below 20 to 1 or replica lag fits the staleness budget.
+- Read replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): win when the ratio is below 20 to 1 or replica lag fits the staleness budget.
 - Write-through into cache-redis: wins when writes are rare per key and a stale read is rarely acceptable, though the database and cache writes are not atomic so staleness remains possible, at the cost of coupling writers to the cache.
 - Materialized view, built with db-postgres: wins when one expensive aggregate is read often and the budget is minutes.
 - Cache-aside (chosen), built with cache-memcached: wins when the key space is large and the staleness budget is seconds.

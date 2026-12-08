@@ -1398,6 +1398,7 @@ run_mutations() {
       mutate_line "$d/gate-run-cached.sh" "$mid" "$repl"
     done
     if cmp -s "$subject" "$d/gate-run-cached.sh"; then printf 'ERROR %-28s mutation did not change the script (marker missing?)\n' "$id"; green=$((green + 1)); continue; fi
+    # a guard on the MUTATION, not a validation: a mutant that does not parse must be an ERROR here, never counted RED because every case failed on it
     if ! bash -n "$d/gate-run-cached.sh" 2>"$d/syntax"; then printf 'ERROR %-28s mutant does not parse: %s\n' "$id" "$(head -1 "$d/syntax")"; green=$((green + 1)); continue; fi
     out=$(GATE_CACHE_SUBJECT="$d/gate-run-cached.sh" GATE_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
     if [ "$base" -eq 1 ]; then printf 'RED   %-28s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-150)"; red=$((red + 1))

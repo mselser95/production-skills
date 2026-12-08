@@ -26,4 +26,4 @@ Large sequential writes and cheap reads trade for a visibility delay equal to th
 - Too few instances incorporate new versions, so the quorum stalls and visibility stops. Detect with latest committed version age and count of up-to-date instances.
 ## Alternatives
 - ClickHouse merge-tree tables with aggregating engines, built with db-clickhouse.
-- A replica of the transactional database for fresher but smaller-scale reads, built with db-postgres.
+- A replica of the transactional database for fresher but smaller-scale reads, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).

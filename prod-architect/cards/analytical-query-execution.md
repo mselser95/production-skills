@@ -41,6 +41,6 @@ Reverse when the separate engine's lag or upkeep exceeds the load it removes. [o
 - Replica serving reports lags. Detect with replication lag seconds against the staleness budget.
 - Parallel plan not chosen. Detect with EXPLAIN showing no Gather node on a large scan.
 ## Alternatives
-- Parallel query and replicas, built with db-postgres: wins while the data fits and the scan finishes in budget.
+- Parallel query and replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins while the data fits and the scan finishes in budget.
 - Columnar analytics engine: none in tree; wins when scan time or isolation fails on the primary.
 - Pre-aggregated tables, built with db-postgres: wins when the same aggregates repeat.

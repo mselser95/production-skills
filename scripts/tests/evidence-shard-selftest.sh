@@ -241,13 +241,19 @@ scen() {
   cat "$B/.prod/evidence"/*.json > "$T/last.rec" 2>/dev/null
 }
 # exp: the scenario runs in THIS shell (its verdict goes to a file) so ATT_OUT, the full record text, survives for the checks that follow
+# diag: what a message check compared, printed on its FAIL line (run-once shows FAIL lines): the verdict the scenario returned, the record
+# files the attest left, their length and the head of the evidence text. A failure that cannot be reproduced must name its own cause.
+# att_has [F] PATTERN: does the attest record text contain PATTERN? A here-string, never `printf | grep -q`: grep -q leaves at its first match and
+# the printf behind it dies of SIGPIPE, which `set -o pipefail` turns into "no" for a text that WAS there (measured: ~2 in 10^4 on a loaded runner).
+att_has() { local fl=$1; shift; if [ "$fl" = F ]; then grep -qF -- "$1" <<<"$ATT_OUT"; else grep -q -- "$1" <<<"$ATT_OUT"; fi; }
+diag() { printf 'no: verdict=[%s] files=[%s] rec_len=%s probe_selftests_evidence=[%s]' "$(cat "$T/last.v" 2>/dev/null)" "$(cd "$B/.prod/evidence" 2>/dev/null && printf '%s ' *.json)" "${#ATT_OUT}" "$(printf '%s\n' "$ATT_OUT" | grep '"evidence"' | grep -E 'refused|manifest|suite-list' | head -c 800)"; }
 exp() { local v; scen "$3" > "$T/last.v"; v=$(cat "$T/last.v"); ATT_OUT=$(cat "$T/last.rec"); check "attest: $1" "$2" "$v"; }
 exp "CI, the concatenation of both shards' lines + both manifests -> PASS attested, nothing executed" "0 PASS/attested ran=0" full_ci
 exp "CI, shard 1's lines dropped -> FAIL (rejected), the suites are NOT re-executed" "1 FAIL/rejected ran=0" drop_ci
-check "attest: ...and the message names what is missing" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'b-selftest.sh: ' && echo yes || echo "no: $ATT_OUT" | head -c 200)"
+check "attest: ...and the message names what is missing" "yes" "$(att_has "" 'b-selftest.sh: ' && echo yes || echo "no: ${ATT_OUT:0:200}")"
 exp "CI, one suite line duplicated (same exit) -> FAIL" "1 FAIL/rejected ran=0" dup_ci
 dupname=$(awk -F'\t' '{ sub(/^selftest:/, "", $2); print $2 }' "$T/line1")
-check "attest: ...and the message names the duplicated suite ($dupname) with its count" "yes" "$(printf '%s' "$ATT_OUT" | grep -qF "duplicate line(s) for this run, each suite must have exactly one: $dupname(x2)" && echo yes || echo no)"
+check "attest: ...and the message names the duplicated suite ($dupname) with its count" "yes" "$(att_has "F" "duplicate line(s) for this run, each suite must have exactly one: $dupname(x2)" && echo yes || echo no)"
 exp "local, run id set, no manifests, one suite line duplicated -> FAIL" "1 FAIL/rejected ran=0" dup_local
 exp "CI, no manifests, a suite line missing -> FAIL, never a fallback execution" "1 FAIL/rejected ran=0" miss_noman_ci
 exp "CI, no manifests, every suite has its line -> PASS attested" "0 PASS/attested ran=0" full_noman_ci
@@ -255,23 +261,23 @@ exp "local, no CI, no manifests, every suite has its line -> PASS attested (as b
 exp "local, no CI, no manifests, a suite line missing -> falls back to EXECUTING (as before)" "0 PASS/executed ran=1" miss_local
 exp "manifests present but CI unset, shard 1's lines dropped -> FAIL (manifests alone make it strict)" "1 FAIL/rejected ran=0" man_noci
 exp "manifest of index 1 missing -> FAIL" "1 FAIL/rejected ran=0" man_missing
-check "attest: ...naming index 1 of 2" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'missing for index 1 of 2' && echo yes || echo no)"
+check "attest: ...naming index 1 of 2" "yes" "$(att_has "" 'missing for index 1 of 2' && echo yes || echo no)"
 exp "manifest with another run id -> FAIL" "1 FAIL/rejected ran=0" man_runid
-check "attest: ...naming the stale manifest file and saying how to clear it" "yes" "$(printf '%s' "$ATT_OUT" | grep -qF "shard-0-of-2.tsv: run id 'rZ' is not this run's 'rA' (a stale manifest of another run or CI attempt: in CI re-run ALL jobs, never only the failed ones; locally delete .evidence/shard-*-of-*.tsv)" && echo yes || echo no)"
+check "attest: ...naming the stale manifest file and saying how to clear it" "yes" "$(att_has "F" "shard-0-of-2.tsv: run id 'rZ' is not this run's 'rA' (a stale manifest of another run or CI attempt: in CI re-run ALL jobs, never only the failed ones; locally delete .evidence/shard-*-of-*.tsv)" && echo yes || diag)"
 exp "CI re-run of FAILED jobs only: manifests and lines of attempt rA-1 kept, attest under rA -> FAIL (fail closed)" "1 FAIL/rejected ran=0" man_attempt
-check "attest: ...and the message says to re-run ALL jobs" "yes" "$(printf '%s' "$ATT_OUT" | grep -q "run id 'rA-1' is not this run's 'rA'.*re-run ALL jobs" && echo yes || echo no)"
+check "attest: ...and the message says to re-run ALL jobs" "yes" "$(att_has "" "run id 'rA-1' is not this run's 'rA'.*re-run ALL jobs" && echo yes || diag)"
 check "stale manifests: a shard of run rS deletes the manifest of run rA, and never the other shard's manifest of its own run" "after0=[shard-0-of-2.tsv:rS] after1=[shard-0-of-2.tsv:rS shard-1-of-2.tsv:rS]" "$(scen stale)"
 exp "manifest with another HEAD -> FAIL" "1 FAIL/rejected ran=0" man_head
 exp "manifests with a different N (shard-0-of-2 and shard-1-of-3) -> FAIL" "1 FAIL/rejected ran=0" man_n
-check "attest: ...naming the N mismatch" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'N=3 but another manifest says N=2' && echo yes || echo no)"
+check "attest: ...naming the N mismatch" "yes" "$(att_has "" 'N=3 but another manifest says N=2' && echo yes || echo no)"
 exp "index 0 in two manifests (shard-0-of-2 and shard-0-of-3) -> FAIL" "1 FAIL/rejected ran=0" man_twice
-check "attest: ...naming the N mismatch (one index twice is always an N mismatch: one file per i-of-N)" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'N=3 but another manifest says N=2' && echo yes || echo no)"
+check "attest: ...naming the N mismatch (one index twice is always an N mismatch: one file per i-of-N)" "yes" "$(att_has "" 'N=3 but another manifest says N=2' && echo yes || echo no)"
 exp "N=3 with indices 0 and 1 only (a whole list in 0, an empty slice in 1; every other check clean) -> FAIL" "1 FAIL/rejected ran=0" man_missing_sole
-check "attest: ...naming index 2 of 3" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'missing for index 2 of 3' && echo yes || echo no)"
+check "attest: ...naming index 2 of 3" "yes" "$(att_has "" 'missing for index 2 of 3' && echo yes || echo no)"
 exp "a suite in two slices (not disjoint) -> FAIL" "1 FAIL/rejected ran=0" man_overlap
-check "attest: ...naming the suite" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'a-selftest.sh is in more than one shard slice' && echo yes || echo no)"
+check "attest: ...naming the suite" "yes" "$(att_has "" 'a-selftest.sh is in more than one shard slice' && echo yes || echo no)"
 exp "a suite in no slice (union != the list) -> FAIL" "1 FAIL/rejected ran=0" man_union
-check "attest: ...naming the suite" "yes" "$(printf '%s' "$ATT_OUT" | grep -q 'in no shard slice: scripts/tests/e-selftest.sh' && echo yes || echo no)"
+check "attest: ...naming the suite" "yes" "$(att_has "" 'in no shard slice: scripts/tests/e-selftest.sh' && echo yes || echo no)"
 
 # ---- mutations: break the guarded thing, expect the case to turn; each has a control copy that must pass first ------------
 GREENM=""

@@ -4,7 +4,7 @@ cite: paper:flighttracker
 evidence: moderate
 thresholds: derived
 decision: how a cache in front of a replicated store bounds staleness and still gives a user their own writes
-tools: cache-redis, cache-memcached, db-postgres
+tools: cache-redis, cache-memcached, db-postgres, cache-patterns
 related: cache-aside-and-invalidation, leader-follower-read-consistency, consistency-model-choice, tail-latency-and-fanout, read-your-writes-over-derived-views, edge-cache-keys-and-ttl-policy, stale-while-revalidate-and-origin-shield, write-path-cache-pattern-choice, two-tier-process-and-shared-cache, negative-caching-and-poisoning, per-user-and-authorization-caching, cache-invalidation-strategy-choice
 ---
 ## When
@@ -38,4 +38,5 @@ The token buys read-your-writes for the writer only; other users still see data 
 ## Alternatives
 - Per-user token with a cache layer, built with cache-redis: wins when the token store and versioned values need atomic server-side updates.
 - Lease-based cache invalidated from the commit log, built with cache-memcached: wins when the read load is high and the cache is a simple key-value store.
-- Replica position checks, built with db-postgres: wins when the replica itself is the read source and no separate cache is used.
+- Replica position checks, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins when the replica itself is the read source and no separate cache is used.
+- Invalidation contracts with vectors, from cache-patterns (delete-on-write with the stale-set race, two tiers with invalidation fan-out, in-process cache bounds): wins when the argument is which interleaving may leave a stale value and how long; the vectors model concurrency with scripted yield points, so a real network race is not exercised.

@@ -29,5 +29,5 @@ Local reads give throughput that grows with member count at the price of stalene
 - Snapshot transfer saturating the leader. Detect with leader egress bandwidth during member join.
 ## Alternatives
 - A cluster scheduler's lease and configuration objects, built with infra-kubernetes: fine for election and config, not a general lock service.
-- A database row with an epoch column on one primary, built with db-postgres: simpler when one node suffices and failover is manual.
+- A database row with an epoch column on one primary, built with db-postgres (one server, no replicas): simpler when one node suffices and failover is manual.
 - Self-built protocol: none in tree.
