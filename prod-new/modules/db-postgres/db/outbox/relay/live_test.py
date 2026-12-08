@@ -47,10 +47,12 @@ A.add_argument("--setup", action="store_true")
 A.add_argument("--list", action="store_true")
 A.add_argument("--repeat", type=int, default=1)
 A.add_argument("--apply-sql", default="")
+A.add_argument("--migrate", default="")
+A.add_argument("--setup-upto", type=int, default=0, help="--setup applies only the migrations numbered up to this (a database at an earlier release)")
 ARGS = A.parse_args()
 
 MIG_DIR = os.path.join(HERE, "..", "migrations")
-MIGRATE = os.path.join(HERE, "..", "..", "py", "migrate.py")
+MIGRATE = ARGS.migrate or os.path.join(HERE, "..", "..", "py", "migrate.py")
 SINK = r'''
 import json, os, sys, time
 class Sink:
@@ -560,6 +562,7 @@ def a_key_held_by_an_open_writer_is_delivered_again_and_never_lost_while_other_k
     assert sorted(e["key"] for e in events()) == ["J1", "J2", "K"], "K/1 reached the sink once already"
     first = [e for e in events() if e["key"] == "K"][0]
     w.query("COMMIT;")
+    time.sleep(1.2)                                                    # the busy key's backoff (1 s) must pass: until then the head is not claimed again
     rc, out = run_relay("rbusy2", ("--once", "--batch", "10"))
     assert rc == 0, out
     ks = [e for e in events() if e["key"] == "K"]
@@ -567,6 +570,234 @@ def a_key_held_by_an_open_writer_is_delivered_again_and_never_lost_while_other_k
     assert val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") == "0", "nothing is lost"
     w0.close()
     w.close()
+
+
+def relay_module():
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("relay_under_test", ARGS.relay)
+    rm = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(rm)
+    return rm
+
+
+@case
+def lock_batch_holds_advisory_locks_only_on_the_batch_keys_even_on_a_sequential_scan():
+    reset()
+    su("INSERT INTO outbox.outbox (key, seq, topic, event_type, payload) SELECT 'lk' || g, 1, 't', 'e', '{}' FROM generate_series(1, 1200) g; ANALYZE outbox.outbox;")
+    rm = relay_module()
+    res = []
+    # With the table small and the plan forced to a sequential scan, PostgreSQL 18 (hashed `id = ANY(..)`) happens to test the id first at the default
+    # cost of the lock function, so the unprotected statement did not misbehave there (evidence: 40 and 600 ids, default cost). Its correctness depended
+    # on the planner's relative cost of two quals, which an operator or an inlined function changes: at COST 0.0001 the lock function is evaluated first.
+    # The statement must be immune to that: the batch rows are materialised before any lock is tried.
+    try:
+        for cost in ("100", "0.0001"):
+            su("ALTER FUNCTION outbox.try_lock_key(text) COST %s;" % cost)
+            for n in (40, 600):
+                ids = val("SELECT string_agg(id::text, ',' ORDER BY id) FROM (SELECT id FROM outbox.outbox ORDER BY id LIMIT %d) x" % n)
+                lock_sql = rm.LOCK_SQL.format(ids=ids)
+                r = sess("app_outbox_relay", "rlock")
+                try:
+                    r.query("BEGIN; SET LOCAL enable_indexscan = off; SET LOCAL enable_bitmapscan = off; SET LOCAL enable_indexonlyscan = off;")
+                    got = [x for x in r.query(lock_sql) if x.strip().isdigit()]
+                    held = r.query("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted")[0]
+                    r.query("ROLLBACK;")
+                finally:
+                    r.close()
+                res.append((cost, n, len(got), held))
+    finally:
+        su("ALTER FUNCTION outbox.try_lock_key(text) COST 100;")
+    print("  (try_lock_key cost, batch, ids returned, advisory locks held) on a forced sequential scan over 1200 keys: %s" % res)
+    bad = ["cost %s, batch %d: %d ids returned, %s advisory locks held (every other key's writer would block until commit)" % (c, n, g, h) for c, n, g, h in res if g != n or h != str(n)]
+    assert not bad, " || ".join(bad)
+
+
+@case
+def a_writer_of_a_claimed_key_is_not_delayed_by_a_slow_sink():
+    reset()
+    w0 = sess("app_rw", "w0")
+    w0.query("BEGIN;" + ins("K", 1) + "COMMIT;")
+    p = subprocess.Popen(relay_cmd("rslow", ("--once", "--batch", "10")), env=relay_env("rslow", SINK_SLEEP=3), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        end = time.time() + 20
+        while val("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'rslow' AND state = 'idle in transaction' AND state_change < now() - interval '0.5 seconds'") != "1":     # inside the sink call
+            assert time.time() < end and p.poll() is None, "the relay never reached its sink call"
+            time.sleep(0.05)
+        w = sess("app_rw", "wslow")
+        t0 = time.time()
+        try:
+            w.query("BEGIN;" + ins("K", 2) + "COMMIT;")
+            err = ""
+        except PsqlError as e:
+            err = str(e)
+        dt = time.time() - t0
+        w.close()
+        out = p.communicate(timeout=60)[0].decode()
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert not err, "a writer of the claimed key failed after %.2f s while the relay was inside a 3 s sink call: %s" % (dt, err)
+    assert dt < 1.0, "a writer of the claimed key waited %.2f s while the relay was inside a 3 s sink call" % dt
+    assert p.returncode == 0 and val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") == "0", out
+    print("  writer of a key claimed by a relay inside a 3 s sink call: %.3f s, no error" % dt)
+    w0.close()
+
+
+@case
+def a_key_held_by_a_writer_that_stays_open_is_republished_at_most_once_per_backoff_window():
+    reset()
+    w0 = sess("app_rw", "w0")
+    w0.query("BEGIN;" + ins("K", 1) + "COMMIT;")
+    w = sess("app_rw", "whold2")
+    w.query("BEGIN;" + ins("K", 2))                                    # the writer holds K's lock for the whole run
+    prom = os.path.join(WORK, "m.prom")
+    p = subprocess.Popen(relay_cmd("rbo", ("--poll-seconds", "0.05", "--metrics-file", prom, "--batch", "10")), env=relay_env("rbo"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        time.sleep(3.5)
+    finally:
+        p.send_signal(signal.SIGTERM)
+        out = p.communicate(timeout=30)[0].decode()
+    ks = [e for e in events() if e["key"] == "K"]
+    m = metrics_of(prom)
+    w.query("COMMIT;")
+    w.close()
+    w0.close()
+    assert p.returncode == 0, out
+    # base 1 s, doubling: deliveries at about 0 s, 1 s and 3 s inside the 3.5 s the writer stays open; without a backoff the head is delivered on every poll
+    assert 2 <= len(ks) <= 3, "K/1 was delivered %d times in 3.5 s while its writer stayed open (busy marks: %s)" % (len(ks), m["outbox_relay_key_busy_total"])
+    assert m["outbox_relay_key_busy_total"] == len(ks), m
+    print("  a writer open for 3.5 s: K/1 delivered %d times (backoff 1 s doubling), key_busy_total %d" % (len(ks), m["outbox_relay_key_busy_total"]))
+
+
+@case
+def headless_probe_sees_a_planted_headless_key_costs_little_at_200000_rows_and_a_timeout_is_skipped_not_fatal():
+    reset()
+    w = sess("app_rw", "w")
+    w.query("BEGIN;" + ins("H", 1) + ins("H", 2) + ins("G", 1) + "COMMIT;")
+    w.close()
+    su("SET session_replication_role = replica; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head) SELECT 'k' || g, 1, 't', 'e', '{}', true FROM generate_series(1, 200000) g;")
+    su("UPDATE outbox.outbox SET head = false WHERE key = 'H' AND seq = 1;")      # planted through the owner path: H has unpublished rows and no head
+    su("VACUUM (ANALYZE) outbox.outbox;")
+    rm = relay_module()
+    pr = sess("app_outbox_relay", "plan")
+    pr.query("BEGIN;")
+    plan = pr.query("EXPLAIN (ANALYZE, BUFFERS) " + rm.HEADLESS_SQL)
+    pr.query("ROLLBACK;")
+    pr.close()
+    buf = [x for x in plan if "Buffers:" in x][0].strip()
+    exe = [float(x.split(":")[1].split()[0]) for x in plan if "Execution Time" in x][0]
+    print("  headless probe at 200003 unpublished rows: %s, %.1f ms" % (buf, exe))
+    assert exe < 2000, "the probe took %.0f ms at 200000 rows" % exe
+    prom = os.path.join(WORK, "m.prom")
+    rc, out = run_relay("rhl", ("--max-cycles", "1", "--invariant-seconds", "0", "--batch", "10", "--metrics-file", prom))
+    assert rc == 0, out
+    assert metrics_of(prom)["outbox_headless_keys"] == 1, "the planted headless key must be counted: %s" % metrics_of(prom)
+    # a probe that exceeds its own timeout is skipped and counted: the relay keeps running and the gauge keeps its last value
+    prom2 = os.path.join(WORK, "m2.prom")
+    rc, out = run_relay("rhl2", ("--max-cycles", "2", "--invariant-seconds", "0", "--invariant-timeout-seconds", "0.001", "--batch", "10", "--metrics-file", prom2))
+    m2 = metrics_of(prom2)
+    assert rc == 0 and m2["outbox_relay_cycle_errors_total"] == 0 and m2["outbox_relay_invariant_skipped_total"] == 2, "rc=%s %s %s" % (rc, m2, out)
+    assert m2["outbox_headless_keys"] == 0, "no value was measured in this run"
+
+
+@case
+def the_runbook_query_names_the_writer_that_holds_a_key_for_a_positive_and_a_negative_lock_id():
+    import re
+    reset()
+    text = open(os.path.join(HERE, "..", "observability", "RUNBOOK.md")).read()
+    sec = text.split("## OutboxKeyBusy", 1)[1].split("\n## ", 1)[0]
+    sql = re.search(r"```sql\n(.*?)```", sec, re.S).group(1)
+    keys = {}
+    for i in range(60):
+        k = "rb%d" % i
+        keys.setdefault(val("SELECT (outbox.key_lock_id('%s') < 0)::text" % k), k)
+        if len(keys) == 2:
+            break
+    assert len(keys) == 2, "setup: need a key of each sign: %s" % keys
+    for sign, k in sorted(keys.items()):
+        w = sess("app_rw", "wrb")
+        w.query("BEGIN;" + ins(k, 1))
+        rows = [x for x in su(sql.replace("<key>", k)) if x]
+        w.query("ROLLBACK;")
+        w.close()
+        assert len(rows) == 1 and "|app_rw|wrb|idle in transaction|" in rows[0], "the RUNBOOK's holder query for a key with lock id negative=%s returned %s" % (sign, rows)
+        assert not [x for x in su(sql.replace("<key>", k)) if x], "no holder once the writer is gone"
+
+
+# ---- the lock functions' privileges (0003) -----------------------------------------------------------------
+LOCK_FNS = ("outbox.lock_key(text)", "outbox.try_lock_key(text)")
+
+
+def lock_acl_grantees(fn):
+    return set(x for x in su("SELECT string_agg(DISTINCT coalesce(nullif(a.grantee, 0)::regrole::text, 'PUBLIC'), ',') FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE p.oid = '%s'::regprocedure" % fn)[0].split(",") if x)
+
+
+def upgrade_state_is_the_previous_release():
+    """the state a database at ce80fda1 (0001 and 0002 only) has: rewound from a fully migrated one, left alone when --setup-upto 2 already made it"""
+    if val("SELECT coalesce(max(version), 0) FROM app_meta.schema_migrations WHERE stream = 'outbox'") == "2":
+        return
+    su("DELETE FROM app_meta.schema_migrations WHERE stream = 'outbox' AND version >= 3;"
+       "GRANT EXECUTE ON FUNCTION outbox.lock_key(text), outbox.try_lock_key(text) TO PUBLIC;"
+       "REVOKE EXECUTE ON FUNCTION outbox.lock_key(text), outbox.try_lock_key(text) FROM app_outbox_relay;")
+
+
+@case
+def upgrade_from_the_previous_release_closes_the_lock_acl_with_one_applied_migration():
+    upgrade_state_is_the_previous_release()
+    s = sess("app_rw", "up")
+    s.query("BEGIN; SELECT outbox.try_lock_key('hole'); ROLLBACK;")             # the hole 0003 closes: any role with USAGE on the schema can hold a key's lock
+    s.close()
+    rc, out = migrate("outbox", MIG_DIR)
+    assert rc == 0 and "1 applied" in out and "0003_" in out, out
+    s = sess("app_rw", "up2")
+    expect_error(s, "BEGIN; SELECT outbox.try_lock_key('hole');", "permission denied for function")
+    s.close()
+    assert val("SELECT count(*) FROM app_meta.schema_migrations WHERE stream = 'outbox'") == str(len([f for f in os.listdir(MIG_DIR) if f.endswith(".sql")]))
+    rc, out = migrate("outbox", MIG_DIR)
+    assert rc == 0 and "0 applied" in out, out
+    owner = val("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'outbox.lock_key(text)'::regprocedure")
+    for fn in LOCK_FNS:
+        assert lock_acl_grantees(fn) == {owner, "app_outbox_relay"}, (fn, lock_acl_grantees(fn))
+
+
+@case
+def lock_functions_are_not_callable_by_public_and_each_role_that_needs_them_has_exactly_that():
+    reset()
+    owner = val("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'outbox.lock_key(text)'::regprocedure")
+    for fn in LOCK_FNS:
+        got = lock_acl_grantees(fn)
+        assert got == {owner, "app_outbox_relay"}, "%s is executable by %s, expected exactly its owner %s and app_outbox_relay" % (fn, sorted(got), owner)
+    for role in ("app_rw", "app_ro", "app_monitor", "app_backup"):
+        s = sess(role, "lk")
+        for call in ("SELECT outbox.lock_key('x');", "SELECT outbox.try_lock_key('x');"):
+            expect_error(s, "BEGIN;" + call, "permission denied for function" if role == "app_rw" else "permission denied")   # the roles without USAGE on the schema stop one step earlier
+        s.close()
+    # the writer needs no direct grant: the definer guard takes the lock on its behalf
+    w = sess("app_rw", "wlk")
+    w.query("BEGIN;" + ins("lk", 1) + "COMMIT;")
+    w.close()
+    r = sess("app_outbox_relay", "rlk")
+    r.query("BEGIN; SELECT outbox.try_lock_key('x'); SELECT outbox.lock_key('y'); UPDATE outbox.outbox SET published_at = now() WHERE key = 'lk'; ROLLBACK;")   # the promote trigger takes lock_key as the relay
+    r.close()
+    m = sess("app_migrator", "mlk")
+    m.query("BEGIN; SELECT outbox.try_lock_key('x'); SELECT outbox.lock_key('y'); ROLLBACK;")
+    m.close()
+    assert val("SELECT has_function_privilege('public', 'outbox.lock_key(text)', 'EXECUTE')") == "f"
+
+@case
+def the_server_is_the_variant_the_run_asked_for_and_the_overlay_works_on_it():
+    want = os.environ.get("DBOUTBOX_VARIANT", "plain")
+    ext = val("SELECT coalesce(string_agg(extversion, ','), '') FROM pg_extension WHERE extname = 'timescaledb'")
+    assert (ext != "") == (want == "timescale"), "the run asked for the %s variant and the server has timescaledb %r" % (want, ext)
+    assert val("SHOW shared_preload_libraries").startswith("timescaledb") == (want == "timescale"), val("SHOW shared_preload_libraries")
+    # the overlay on this server: a writer's event commits with its business row, and the relay publishes it
+    reset()
+    w = sess("app_rw", "wv")
+    w.query("BEGIN;" + ins("V", 1) + "COMMIT;")
+    w.close()
+    rc, out = run_relay("rv", ("--once",))
+    assert rc == 0 and [e["key"] for e in events()] == ["V"], out
+    print("  variant %s: server %s, timescaledb %s" % (want, val("SHOW server_version"), ext or "-"))
 
 
 @case
@@ -589,7 +820,10 @@ def stress_writers_two_relays_and_cleanup_keep_one_head_per_key_and_per_key_orde
                 ks = sorted(rnd.sample(keys, rnd.choice([1, 2])))        # several keys always in the SAME order: no writer-writer deadlock
                 seqs = [(k, next(counters[k])) for k in ks]
                 try:
-                    c.query("BEGIN;" + "".join(ins(k, q) for k, q in seqs) + "COMMIT;")
+                    # the transaction stays OPEN across a relay cycle (the relays poll every 20 ms): a relay that publishes the key's previous
+                    # head meanwhile must wait for this writer's key lock, or the promotion cannot see the row inserted here and the key loses its head
+                    hold = rnd.choice([0.0, 0.03, 0.06, 0.12])
+                    c.query("BEGIN;" + "".join(ins(k, q) for k, q in seqs) + ("SELECT pg_sleep(%s);" % hold if hold else "") + "COMMIT;")
                     committed.extend(seqs)
                 except PsqlError as e:
                     if "not greater than" in str(e) or "deadlock" in str(e) or "lock timeout" in str(e):     # expected contention outcomes: the loser rolled back
@@ -601,7 +835,28 @@ def stress_writers_two_relays_and_cleanup_keep_one_head_per_key_and_per_key_orde
                         errs.append(str(e))
                         return
             c.close()
-        ws = [threading.Thread(target=writer, args=(i,)) for i in range(4)]
+        discarded = []
+
+        def discarder():
+            # an operator discarding heads by marking them published (README: poison rows): this path reaches promote_head WITHOUT the relay's own
+            # try-lock in front, so it is the stress participant that exercises the trigger's key lock against an open writer
+            c = sess("app_outbox_relay", "sd")
+            rnd = random.Random(7 + it)
+            while not stop.is_set():
+                try:
+                    out = c.query("UPDATE outbox.outbox SET published_at = now() WHERE id = (SELECT id FROM outbox.outbox WHERE key = %s AND head AND published_at IS NULL LIMIT 1) RETURNING key || '/' || seq;" % pgsession.lit(rnd.choice(keys)))
+                    discarded.extend(x for x in out if "/" in x)
+                except PsqlError as e:
+                    if "lock timeout" not in str(e) and "deadlock" not in str(e):
+                        errs.append(str(e))
+                        return
+                    try:
+                        c.query("ROLLBACK;")
+                    except PsqlError:
+                        pass
+                time.sleep(0.01)
+            c.close()
+        ws = [threading.Thread(target=writer, args=(i,)) for i in range(4)] + [threading.Thread(target=discarder)]
         extra = ("--poll-seconds", "0.02", "--batch", "50", "--cleanup-seconds", "1", "--invariant-seconds", "1")
         procs = [subprocess.Popen(relay_cmd("sr%d" % i, extra, retention="1"), env=relay_env("sr%d" % i), stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i in range(2)]
         for t in ws:
@@ -616,7 +871,8 @@ def stress_writers_two_relays_and_cleanup_keep_one_head_per_key_and_per_key_orde
         for t in ws:
             t.join(30)
         end = time.time() + 60
-        while val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") != "0" and time.time() < end:
+        end = min(end, time.time() + 15)                  # a healthy system drains in about a second; a stuck key is a failure, not a reason to wait a minute
+        while val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") != "0" and time.time() < end and not viol:
             time.sleep(0.2)
         left = val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL")
         for p in procs:
@@ -625,7 +881,7 @@ def stress_writers_two_relays_and_cleanup_keep_one_head_per_key_and_per_key_orde
             p.wait(timeout=30)
         assert not errs, "iteration %d: a writer failed with an unexpected error: %s" % (it, errs[:1])
         assert not viol, "iteration %d: a key with unpublished rows had NO head while the system ran: %s" % (it, viol[:3])
-        assert left == "0", "iteration %d: %s rows still unpublished after 60 s" % (it, left)
+        assert left == "0", "iteration %d: %s rows still unpublished after the drain (a key without a head never drains)" % (it, left)
         assert all(p.returncode == 0 for p in procs), "iteration %d: a relay exited %s" % (it, [p.returncode for p in procs])
         assert val("SELECT count(*) FROM (SELECT key FROM outbox.outbox WHERE head AND published_at IS NULL GROUP BY key HAVING count(*) > 1) x") == "0"
         ev = events()
@@ -635,12 +891,13 @@ def stress_writers_two_relays_and_cleanup_keep_one_head_per_key_and_per_key_orde
             first.setdefault(e["key"], [])
             if (e["key"], e["seq"]) not in first[e["key"]]:
                 first[e["key"]].append((e["key"], e["seq"]))
-        missing = [x for x in committed if x not in seen]
+        gone = {(x.split("/")[0], int(x.split("/")[1])) for x in discarded}
+        missing = [x for x in committed if x not in seen and x not in gone]
         assert not missing, "iteration %d: %d committed events never reached the sink, e.g. %s" % (it, len(missing), missing[:3])
         for k, lst in first.items():
             sq = [q for _, q in lst]
             assert sq == sorted(sq), "iteration %d: key %s first-delivered out of seq order: %s" % (it, k, sq[:12])
-        print("  stress %d: %d committed, %d deliveries (%d duplicates), %d rows cleaned by the relays" % (it, len(committed), len(ev), len(ev) - len(seen), len(committed) - int(val("SELECT count(*) FROM outbox.outbox"))))
+        print("  stress %d: %d committed, %d deliveries (%d duplicates), %d discarded by the operator thread, %d rows cleaned by the relays" % (it, len(committed), len(ev), len(ev) - len(seen), len(gone), len(committed) - int(val("SELECT count(*) FROM outbox.outbox"))))
 
 
 @case
@@ -1148,6 +1405,65 @@ def runner_records_a_valid_index_left_by_a_run_that_died_before_the_ledger_row_w
         su("DROP INDEX IF EXISTS app.rt_valid_idx;")
 
 
+# the runner decides "this existing valid index is the one the file creates" by asking the server to print both definitions; a spelling the server
+# normalises is accepted, a real difference is refused loudly (README, "An index that exists but is not the file's")
+INDEX_FILE = "CREATE INDEX CONCURRENTLY IF NOT EXISTS rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending';"
+INDEX_HARMLESS = (
+    ("an implicit btree written out", INDEX_FILE, "CREATE INDEX rt_ixm_idx ON app.rt_ixm USING btree (a, b) WHERE c = 'pending';"),
+    ("default operator classes written out", INDEX_FILE, "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a text_ops, b int4_ops) WHERE c = 'pending';"),
+    ("default ordering and NULLS written out", INDEX_FILE, "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a ASC NULLS LAST, b ASC NULLS LAST) WHERE c = 'pending';"),
+    ("the predicate as the server re-prints it", INDEX_FILE, "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE ((c)::text = 'pending'::text);"),
+    ("quoted columns, predicate and table", INDEX_FILE, "CREATE INDEX rt_ixm_idx ON app.\"rt_ixm\" (\"a\", \"b\") WHERE (\"c\" = 'pending');"),
+    ("the FILE spells btree, opclasses and a cast", "CREATE INDEX CONCURRENTLY IF NOT EXISTS rt_ixm_idx ON app.rt_ixm USING btree (a text_ops, b int4_ops) WHERE (c = 'pending'::text);", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending';"),
+    ("the FILE in upper case with extra white space", "CREATE INDEX CONCURRENTLY IF NOT EXISTS rt_ixm_idx ON app.rt_ixm (A,   B)\n   WHERE C = 'pending';", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending';"),
+    ("the FILE names a schema-qualified opclass", "CREATE INDEX CONCURRENTLY IF NOT EXISTS rt_ixm_idx ON app.rt_ixm (a pg_catalog.text_ops, b) WHERE c = 'pending';", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending';"),
+    ("the FILE writes ASC NULLS LAST", "CREATE INDEX CONCURRENTLY IF NOT EXISTS rt_ixm_idx ON app.rt_ixm (a ASC NULLS LAST, b) WHERE c = 'pending';", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending';"),
+)
+INDEX_REAL = (
+    ("columns in another order", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (b, a) WHERE c = 'pending';"),
+    ("another column", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, d) WHERE c = 'pending';"),
+    ("another predicate value", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'poison';"),
+    ("a wider predicate", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending' AND d IS NOT NULL;"),
+    ("no predicate", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b);"),
+    ("unique", "CREATE UNIQUE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WHERE c = 'pending';"),
+    ("another access method", "CREATE INDEX rt_ixm_idx ON app.rt_ixm USING brin (a, b) WHERE c = 'pending';"),
+    ("descending", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a DESC, b) WHERE c = 'pending';"),
+    ("NULLS FIRST", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a NULLS FIRST, b) WHERE c = 'pending';"),
+    ("another operator class", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a text_pattern_ops, b) WHERE c = 'pending';"),
+    ("another collation", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a COLLATE \"C\", b) WHERE c = 'pending';"),
+    ("an INCLUDE column", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) INCLUDE (d) WHERE c = 'pending';"),
+    ("a storage parameter", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (a, b) WITH (fillfactor = 50) WHERE c = 'pending';"),
+    ("an expression", "CREATE INDEX rt_ixm_idx ON app.rt_ixm (lower(a), b) WHERE c = 'pending';"),
+)
+
+
+def index_variant(i, file_stmt, existing):
+    runner_reset()
+    su("DROP TABLE IF EXISTS app.rt_ixm; CREATE TABLE app.rt_ixm (a text, b integer, c text, d timestamptz); ALTER TABLE app.rt_ixm OWNER TO app_migrator; " + existing)
+    d = mkdir_with("ixm%d" % i, {"0001_ix.sql": "-- migrate:no-transaction\nSET lock_timeout = '3s';\n" + file_stmt + "\n"})
+    return migrate("rtix%d" % i, d)
+
+
+@case
+def runner_index_match_accepts_harmless_spellings_and_refuses_every_real_difference():
+    bad = []
+    for i, (label, file_stmt, existing) in enumerate(INDEX_HARMLESS):
+        rc, out = index_variant(i, file_stmt, existing)
+        if not (rc == 0 and "is valid and matches the file" in out):
+            bad.append("ACCEPT %s: rc=%s %s" % (label, rc, out.replace("\n", " ")[:700]))
+    for j, (label, existing) in enumerate(INDEX_REAL, 100):
+        rc, out = index_variant(j, INDEX_FILE, existing)
+        if not (rc == 1 and "NOT the one this file creates" in out):
+            bad.append("REFUSE %s: rc=%s %s" % (label, rc, out.replace("\n", " ")[:700]))
+        elif "pg_get_indexdef" not in out and "differs" not in out:
+            bad.append("the refusal of %s does not say what differs: %s" % (label, out.replace("\n", " ")[:700]))
+    su("DROP TABLE IF EXISTS app.rt_ixm;")
+    assert val("SELECT count(*) FROM pg_class WHERE relname LIKE 'b46_idxprobe%'") == "0", "the probe's scratch table and index must be gone (one rolled-back transaction)"
+    for b in bad:
+        print("  wrong: " + b[:700])
+    assert not bad, "%d of %d variants decided wrongly: %s" % (len(bad), len(INDEX_HARMLESS) + len(INDEX_REAL), " || ".join(bad[:2]))
+
+
 # ---- graceful stop ---------------------------------------------------------------------------------------------
 @case
 def relay_sigterm_finishes_the_batch_and_reports_down():
@@ -1180,6 +1496,12 @@ def main():
                "TRUNCATE outbox.outbox; CREATE UNIQUE INDEX IF NOT EXISTS outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;")
             print("applied index state of %s" % ARGS.apply_sql)
             return 0
+        if "ON FUNCTION outbox.lock_key(text)" in t:      # 0003: the ACL itself; start from the previous release's ACL, then apply the file as written
+            su("GRANT EXECUTE ON FUNCTION outbox.lock_key(text), outbox.try_lock_key(text) TO PUBLIC;"
+               "REVOKE EXECUTE ON FUNCTION outbox.lock_key(text), outbox.try_lock_key(text) FROM app_outbox_relay;")
+            su(t)
+            print("applied ACL of %s" % ARGS.apply_sql)
+            return 0
         t = re.sub(r"CREATE TRIGGER[^;]*;", "", re.sub(r"REVOKE EXECUTE[^;]*;", "", t)).replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
         su(t)
         print("applied functions of %s" % ARGS.apply_sql)
@@ -1187,7 +1509,14 @@ def main():
     os.makedirs(WORK, exist_ok=True)
     open(os.path.join(WORK, "sinkplug.py"), "w").write(SINK)
     if ARGS.setup:
-        rc, out = migrate("outbox", MIG_DIR)
+        d = MIG_DIR
+        if ARGS.setup_upto:
+            d = os.path.join(WORK, "mig-upto")
+            os.makedirs(d, exist_ok=True)
+            for f in sorted(os.listdir(MIG_DIR)):
+                if f.endswith(".sql") and int(f.split("_")[0]) <= ARGS.setup_upto:
+                    shutil.copy(os.path.join(MIG_DIR, f), d)
+        rc, out = migrate("outbox", d)
         print(("PASS" if rc == 0 else "FAIL") + " setup-migrate-outbox" + ("" if rc == 0 else ": " + out.replace("\n", " | ")[:400]))
         if rc != 0:
             return 1

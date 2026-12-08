@@ -57,6 +57,29 @@ groups:
           description: "Publish failures have been occurring for 10m: rows are backing off, and after the attempt limit they become poison."
           runbook: "db/outbox/observability/RUNBOOK.md#outboxpublishfailing"
 
+      - alert: OutboxKeyBusy
+        # A key whose writer stays open is delivered again every busy-backoff window (1 s doubling to 30 s per key, relay.py), a duplicate each time
+        # with the same dedup key. A few busy marks are normal (a writer open for milliseconds); a sustained rate is a writer that does not commit.
+        expr: rate(outbox_relay_key_busy_total[10m]) > 0.01
+        for: 10m # TUNABLE: one key at the 30 s cap makes 0.033/s; the threshold is a third of that
+        labels:
+          severity: warning
+        annotations:
+          summary: "An outbox key is held by a writer that does not finish"
+          description: "The relay has found a key's writer still open at the mark for 10m (more than one busy mark per 100 s): that key's head is delivered again on every backoff window and nothing behind it moves."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxkeybusy"
+
+      - alert: OutboxInvariantProbeSkipped
+        # The headless-key probe runs under its own statement timeout; a probe that never finishes leaves outbox_headless_keys at its last value.
+        expr: increase(outbox_relay_invariant_skipped_total[15m]) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The outbox invariant probe keeps timing out"
+          description: "The headless-key probe exceeded its statement timeout more than 5 times in 15m: outbox_headless_keys is stale, so OutboxHeadlessKeys cannot be trusted."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxinvariantprobeskipped"
+
       - alert: OutboxPoisonRows
         expr: outbox_poison_rows > 0
         for: 1m

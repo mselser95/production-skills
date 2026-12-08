@@ -12,11 +12,13 @@
 #               (no network, read-only); the hermetic selftest runs promtool only when it is on PATH
 #   --upgrade   an EXISTING cluster: start the base stack WITHOUT the overlay's init hooks (only the relay secret is mounted),
 #               then apply the overlay in the documented order (db/outbox/README.md, "Existing cluster"): 15-ledger.sql,
-#               outbox-roles.sql with the password on stdin, the runner; then run the grant, writer, relay and runner cases
+#               outbox-roles.sql with the password on stdin, the runner; applying only 0001 and 0002 (the previous release's database), then 0003 through the runner (the upgrade case), then the grant, writer, relay and runner cases
 #   --repeat N  run the selected cases (or, with --mutants, the mutated cell) N times in the same server; every failure is printed and
 #               the server log tail is shown when a failure is not an assertion (a flake is a finding, never retried)
 #   --cases     comma-separated live case names: run only these (the setup always runs); for iteration
 #   --mutant    with --mutants: only these mutants (each run pays the server start; the full set is five)
+#   --variant   plain (default) | timescale: the module's own Timescale image (compose.timescale.yml, the digest pinned in db/image.lock) instead of plain
+#               PostgreSQL, with its own conf (timescaledb preloaded); every mode above works with either
 #   --db-dir    the db directory (default ../db next to this script; point it at a scratch copy to test a mutation)
 #
 # Docker: one compose project `dbobx-<pid>` (its containers, network and volumes carry that prefix), the image the
@@ -30,6 +32,7 @@ here="${BASH_SOURCE[0]%/*}"; [[ $here == "${BASH_SOURCE[0]}" ]] && here="."
 dbdir="$here/../db"
 mutants=0
 upgrade=0
+variant=plain
 promtool=0
 only=""
 cases=""
@@ -42,11 +45,13 @@ while (($#)); do
     --mutant) only=",${2:-},"; shift ;;
     --cases) cases="${2:-}"; shift ;;
     --repeat) repeat="${2:-1}"; shift ;;
+    --variant) variant="${2:-}"; shift ;;
     --db-dir) dbdir="${2:-}"; shift ;;
     *) echo "usage: db-outbox-live.sh [--mutants [--mutant NAMES] | --promtool | --upgrade | --cases NAMES] [--db-dir DIR]" >&2; exit 2 ;;
   esac
   shift
 done
+case "$variant" in plain | timescale) ;; *) echo "usage: --variant must be plain or timescale" >&2; exit 2 ;; esac
 dbdir="$(cd "$dbdir" 2>/dev/null && pwd)" || { echo "FAIL USAGE: db dir not found" >&2; exit 2; }
 command -v docker >/dev/null || { echo "FAIL START: docker not found" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "FAIL START: python3 not found" >&2; exit 2; }
@@ -72,17 +77,20 @@ if ((promtool)); then
   echo "FAIL promtool-test-rules: $(echo "$out" | tail -n 6 | tr '\n' ' ')"; exit 1
 fi
 
-proj="dbobx-$$"
+proj="${DBOBX_PROJECT:-dbobx-$$}"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/dbobx.XXXXXX")" || exit 2
 envf="$scratch/env"
 secdir="$scratch/secrets"
 work="$scratch/work"
 # test-only override: prepared transactions are off in the module's baseline; one case needs them to stall the horizon
 live_override="$scratch/compose.live.yml"
+export DBOUTBOX_VARIANT="$variant"
+ts_files=(); conf=postgresql.conf
+if [[ $variant == timescale ]]; then ts_files=(-f "$dbdir/compose.timescale.yml"); conf=postgresql.timescale.conf; fi
 if ((upgrade)); then
-  base_files=(-f "$dbdir/compose.yml" -f "$scratch/compose.secret-only.yml")
+  base_files=(-f "$dbdir/compose.yml" ${ts_files[@]+"${ts_files[@]}"} -f "$scratch/compose.secret-only.yml")
 else
-  base_files=(-f "$dbdir/compose.yml" -f "$dbdir/compose.outbox.yml")
+  base_files=(-f "$dbdir/compose.yml" ${ts_files[@]+"${ts_files[@]}"} -f "$dbdir/compose.outbox.yml")
 fi
 dc() { docker compose -p "$proj" --env-file "$envf" "${base_files[@]}" -f "$live_override" "$@"; }
 cleanup() {
@@ -93,7 +101,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 printf '%s\n' 'services:' '  db:' '    secrets: [db_outbox_relay_password]' '    volumes: ["${DBDIR}/outbox/bootstrap:/bootstrap-outbox:ro"]' 'secrets:' '  db_outbox_relay_password:' '    file: ${DB_SECRETS_DIR}/db_outbox_relay_password' > "$scratch/compose.secret-only.yml"
-printf '%s\n' 'services:' '  db:' '    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "max_prepared_transactions=5"]' > "$live_override"
+printf '%s\n' 'services:' '  db:' "    command: [\"postgres\", \"-c\", \"config_file=/etc/postgresql/$conf\", \"-c\", \"max_prepared_transactions=5\"]" > "$live_override"
 
 rnd() { head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 mkdir -m 700 "$secdir" "$work" || exit 2
@@ -131,7 +139,7 @@ if ((upgrade)); then
   docker exec -i "$cid" sh -c 'pw="$(cat /run/secrets/db_outbox_relay_password)"; printf "%s\n%s\n" "$pw" "$pw" | PGPASSWORD="$(cat /run/secrets/db_superuser_password)" psql -X -q -v ON_ERROR_STOP=1 -h /var/run/postgresql -U postgres -d app -f /bootstrap-outbox/outbox-roles.sql' >"$scratch/up2.log" 2>&1 \
     || { echo "FAIL upgrade step 2 (outbox-roles.sql)"; tail -n 5 "$scratch/up2.log"; exit 1; }
   echo "PASS upgrade: ledger and roles applied to a running cluster that was bootstrapped without the overlay"
-  python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup --only roles_the_exact_grant_set_on_the_outbox_table,roles_denied_statements_for_the_application_role,roles_denied_statements_for_the_relay_role,same_transaction_commit_and_rollback_move_both_rows_together,crash_after_publish_before_mark_delivers_again_and_never_loses,runner_is_idempotent_and_records_the_real_outbox_migrations
+  python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --setup --setup-upto 2 --only upgrade_from_the_previous_release_closes_the_lock_acl_with_one_applied_migration,lock_functions_are_not_callable_by_public_and_each_role_that_needs_them_has_exactly_that,roles_the_exact_grant_set_on_the_outbox_table,roles_denied_statements_for_the_application_role,roles_denied_statements_for_the_relay_role,same_transaction_commit_and_rollback_move_both_rows_together,crash_after_publish_before_mark_delivers_again_and_never_loses,runner_is_idempotent_and_records_the_real_outbox_migrations
   exit $?
 fi
 
@@ -163,7 +171,7 @@ while IFS=$'\t' read -r name cell file; do
   if ! python3 -I -B "$dbdir/outbox/relay/mutants.py" apply "$name" "$dbdir/outbox/$file" "$mut/outbox/$file"; then
     echo "FAIL MUTANT $name: the patch did not apply"; fail=1; continue
   fi
-  if ! python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$ctl/outbox/relay/relay.py" --only "$cell" >"$scratch/ctl.log" 2>&1; then
+  if ! python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$ctl/outbox/relay/relay.py" --migrate "$ctl/py/migrate.py" --only "$cell" >"$scratch/ctl.log" 2>&1; then
     echo "FAIL MUTANT $name: its control is not green:"; tail -n 4 "$scratch/ctl.log"; fail=1; continue
   fi
   sqlmut=0
@@ -171,11 +179,12 @@ while IFS=$'\t' read -r name cell file; do
     sqlmut=1
     python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --apply-sql "$mut/outbox/$file" >"$scratch/apply.log" 2>&1 || { echo "FAIL MUTANT $name: cannot apply the mutated functions"; tail -n 3 "$scratch/apply.log"; fail=1; continue; }
   fi
-  if python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$mut/outbox/relay/relay.py" --only "$cell" --repeat "$repeat" >"$scratch/mut.log" 2>&1; then
+  if python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$mut/outbox/relay/relay.py" --migrate "$mut/py/migrate.py" --only "$cell" --repeat "$repeat" >"$scratch/mut.log" 2>&1; then
     echo "MUTANT $name SURVIVED: $cell stayed green on the mutated code"; fail=1
   else
     echo "MUTANT $name RED: $( { grep -m1 '^FAIL' "$scratch/mut.log" || tail -n 2 "$scratch/mut.log"; } | tr '\n' ' ' | cut -c1-240)"
     if ((repeat > 1)); then
+      grep -m1 '^live:' "$scratch/mut.log" | sed 's/^/  /'
       echo "  distinct failures over $repeat runs:"; grep '^FAIL' "$scratch/mut.log" | cut -c1-200 | sort | uniq -c | sort -rn | head -5
       grep -q 'PsqlError' "$scratch/mut.log" && { echo "  server log tail:"; docker logs --tail 15 "$cid" 2>&1 | cut -c1-200; }
     fi

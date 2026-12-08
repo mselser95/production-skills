@@ -174,6 +174,14 @@ def migration_mode(text):
 # The ONLY SECURITY DEFINER functions a migration may create, by schema-qualified name, with the exact search_path each must pin.
 # (The insert guard of the outbox reads the key's maximum seq; the writer role has no SELECT on the table.) Anything else is refused.
 DEFINER_ALLOWED = {"outbox.guard_insert": ("pg_catalog", "pg_temp")}
+# The ONLY function privilege statements a migration may hold, by schema-qualified name and EXACT argument types (an overload is another function):
+#   REVOKE {EXECUTE | ALL [PRIVILEGES]} ON FUNCTION <name>(<types>) FROM PUBLIC      for every function below
+#   GRANT EXECUTE ON FUNCTION <name>(<types>) TO <role>                               for the key-lock functions and the role beside them
+# (a new function is executable by PUBLIC and a schema default privilege cannot take that away; the definer guard's own migration and the
+# key-lock functions' ACL migration therefore revoke it explicitly). Nothing else: no other privilege, object, grantee, GRANT OPTION or CASCADE.
+FUNCTION_ACL_REVOKE = {"outbox.guard_insert": (), "outbox.lock_key": ("text",), "outbox.try_lock_key": ("text",)}
+FUNCTION_ACL_GRANT = {"outbox.lock_key": ("text",), "outbox.try_lock_key": ("text",)}
+FUNCTION_ACL_GRANTEES = ("app_outbox_relay",)
 # The schemas a non-transactional index build may target: the ones the migrator owns and this module creates tables in.
 NO_TX_SCHEMAS = ("app", "outbox")
 DURATION = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(us|ms|s|min|h|d)?$")
@@ -330,6 +338,65 @@ def classify_no_tx(stmt):
     return None, "a no-transaction file holds only SET lock_timeout / statement_timeout and one CREATE INDEX CONCURRENTLY IF NOT EXISTS (found %s)" % (h or t[0][1] if t else "nothing")
 
 
+def parse_function_acl(stmt):
+    """REVOKE|GRANT <privilege> ON FUNCTION <schema>.<name>(<type>[, <type>]*) FROM PUBLIC | TO <role>, token by token, nothing after the last token
+    allowed. -> (verb, privilege, "schema.name", (types...), grantee) or None when the statement is not of exactly this shape. No substring tests:
+    every position is a word or punctuation token compared whole (a quoted identifier is never a keyword)."""
+    t = stmt.toks
+    wd = lambda j: j < len(t) and t[j][0] == "word"  # noqa: E731
+    up = lambda j: t[j][1].upper() if wd(j) else ""  # noqa: E731
+    pu = lambda j, c: j < len(t) and t[j][0] == "punct" and t[j][1] == c  # noqa: E731
+    verb = up(0)
+    if verb not in ("REVOKE", "GRANT"):
+        return None
+    i, priv = 1, up(1)
+    if priv == "ALL":
+        priv, i = "ALL", 2
+        if up(2) == "PRIVILEGES":
+            i = 3
+    elif priv == "EXECUTE":
+        i = 2
+    else:
+        return None
+    if [up(i), up(i + 1)] != ["ON", "FUNCTION"] or not (wd(i + 2) and pu(i + 3, ".") and wd(i + 4) and pu(i + 5, "(")):
+        return None
+    name = (t[i + 2][1] + "." + t[i + 4][1]).lower()
+    i += 6
+    types = []
+    while not pu(i, ")"):
+        if not wd(i):
+            return None
+        types.append(t[i][1].lower())
+        i += 1
+        if pu(i, ","):
+            i += 1
+            if pu(i, ")"):
+                return None
+    i += 1
+    if verb == "REVOKE":
+        ok = up(i) == "FROM" and up(i + 1) == "PUBLIC" and i + 2 == len(t)
+        who = "PUBLIC"
+    else:
+        ok = up(i) == "TO" and wd(i + 1) and i + 2 == len(t) and priv == "EXECUTE"
+        who = t[i + 1][1].lower() if wd(i + 1) else ""
+    return (verb, priv, name, tuple(types), who) if ok else None
+
+
+def classify_function_acl(stmt):
+    """-> (kind, None) for an allowlisted function privilege statement, else (None, reason)"""
+    a = parse_function_acl(stmt)
+    if a is not None:
+        verb, priv, name, types, who = a
+        if verb == "REVOKE" and FUNCTION_ACL_REVOKE.get(name) == types:
+            return ("REVOKE EXECUTE (definer)" if name in DEFINER_ALLOWED else "REVOKE EXECUTE (lock function)"), None
+        if verb == "GRANT" and FUNCTION_ACL_GRANT.get(name) == types and who in FUNCTION_ACL_GRANTEES:
+            return "GRANT EXECUTE (lock function)", None
+    return None, ("%s: only `REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC` and `GRANT EXECUTE ON FUNCTION %s TO %s` are allowed in a migration (exact function, exact argument "
+                  "types, exact role); other privileges belong to the bootstrap SQL (roles.sql, outbox-roles.sql)"
+                  % (stmt.words()[0], "|".join("%s(%s)" % (n, ", ".join(a)) for n, a in sorted(FUNCTION_ACL_REVOKE.items())),
+                     "|".join("%s(%s)" % (n, ", ".join(a)) for n, a in sorted(FUNCTION_ACL_GRANT.items())), "|".join(FUNCTION_ACL_GRANTEES)))
+
+
 def classify(stmt, no_tx=False):
     """-> (kind, None) when allowed, else (None, reason). no_tx: the file carries the no-transaction marker, so the
     runner executes it OUTSIDE a transaction: only SET <timeout> and CREATE [UNIQUE] INDEX CONCURRENTLY are allowed there."""
@@ -341,17 +408,8 @@ def classify(stmt, no_tx=False):
     h = w[0]
     if h in TXN:
         return None, "transaction control (%s): the runner wraps every migration in one transaction and records it in the same one" % h
-    if h == "REVOKE":
-        t = stmt.toks
-        ws = [x[1].upper() if x[0] == "word" else x[1] for x in t]
-        if ws[:1] == ["REVOKE"] and (ws[1:3] == ["ALL", "PRIVILEGES"] or ws[1:2] in (["ALL"], ["EXECUTE"])):
-            i = 3 if ws[1:3] == ["ALL", "PRIVILEGES"] else 2
-            if ws[i:i + 2] == ["ON", "FUNCTION"] and i + 7 <= len(t) and ws[i + 3] == "." and ws[i + 5:i + 7] == ["(", ")"] and ws[i + 7:] == ["FROM", "PUBLIC"] \
-                    and t[i + 2][0] == "word" and t[i + 4][0] == "word" and (t[i + 2][1] + "." + t[i + 4][1]).lower() in DEFINER_ALLOWED:
-                return "REVOKE EXECUTE (definer)", None
-        return None, "REVOKE: only `REVOKE EXECUTE ON FUNCTION <allowlisted definer>() FROM PUBLIC` is allowed in a migration; other privileges belong to the bootstrap SQL"
-    if h == "GRANT":
-        return None, "%s: privileges belong to the bootstrap SQL (roles.sql, outbox-roles.sql), never to a migration" % h
+    if h in ("REVOKE", "GRANT"):
+        return classify_function_acl(stmt)
     if h == "CREATE":
         i = _skip(w, 1, "OR REPLACE", "UNIQUE", "TEMP", "TEMPORARY", "UNLOGGED")
         if "CONCURRENTLY" in w[:8]:

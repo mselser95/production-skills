@@ -28,6 +28,28 @@ MUTANTS = {
         ("  PERFORM outbox.lock_key(NEW.key);\n  IF NEW.seq <= (SELECT max(o.seq) FROM outbox.outbox AS o WHERE o.key = NEW.key) THEN", "  IF false THEN")], "migrations/0002_outbox_guards.sql"),
     "promote-without-key-lock": ("lost_promotion_a_publish_racing_an_open_writer_never_leaves_a_key_without_a_head", [
         ("  PERFORM outbox.lock_key(NEW.key);\n  UPDATE outbox.outbox SET head = true", "  UPDATE outbox.outbox SET head = true")], "migrations/0002_outbox_guards.sql"),
+    "promote-without-key-lock-stress": ("stress_writers_two_relays_and_cleanup_keep_one_head_per_key_and_per_key_order", [
+        ("  PERFORM outbox.lock_key(NEW.key);\n  UPDATE outbox.outbox SET head = true", "  UPDATE outbox.outbox SET head = true")], "migrations/0002_outbox_guards.sql"),
+    "lock-before-id-test": ("lock_batch_holds_advisory_locks_only_on_the_batch_keys_even_on_a_sequential_scan", [
+        ('LOCK_SQL = """WITH b AS MATERIALIZED (SELECT o.id, o.key FROM outbox.outbox AS o\n  WHERE o.id = ANY(ARRAY[{ids}]::bigint[]) ORDER BY o.key, o.id)\nSELECT b.id FROM b WHERE outbox.try_lock_key(b.key);"""',
+         'LOCK_SQL = """SELECT o.id FROM outbox.outbox AS o\nWHERE outbox.try_lock_key(o.key) AND o.id = ANY(ARRAY[{ids}]::bigint[]);"""')]),
+    "lock-held-across-the-sink": ("a_writer_of_a_claimed_key_is_not_delayed_by_a_slow_sink", [
+        ('        return [json.loads(x) for x in lines if x.startswith("{")]\n\n    def finish',
+         '        rows = [json.loads(x) for x in lines if x.startswith("{")]\n'
+         '        if rows:      # the alternative order: try-lock the keys at claim time and hold them across the sink calls\n'
+         '            got = {int(x) for x in self.s.query(LOCK_SQL.format(ids=",".join(str(int(r["id"])) for r in rows))) if x.strip().isdigit()}\n'
+         '            rows = [r for r in rows if r["id"] in got]\n'
+         '        return rows\n\n    def finish')]),
+    "no-busy-backoff": ("a_key_held_by_a_writer_that_stays_open_is_republished_at_most_once_per_backoff_window", [
+        ("lambda ids: self.busy_delays(ids, idkey)", "None")]),
+    "headless-probe-without-timeout": ("headless_probe_sees_a_planted_headless_key_costs_little_at_200000_rows_and_a_timeout_is_skipped_not_fatal", [
+        ("max(1, int(float(timeout) * 1000))", "600000")]),
+    "lock-functions-left-public": ("lock_functions_are_not_callable_by_public_and_each_role_that_needs_them_has_exactly_that", [
+        ("REVOKE EXECUTE ON FUNCTION outbox.lock_key(text) FROM PUBLIC;\nREVOKE EXECUTE ON FUNCTION outbox.try_lock_key(text) FROM PUBLIC;\n", "")], "migrations/0003_outbox_lock_acl.sql"),
+    "index-compare-accepts-any-index": ("runner_index_match_accepts_harmless_spellings_and_refuses_every_real_difference", [
+        ('    if pre(row["want"]) != pre(row["have"]) or tail(row["want"]) != tail(row["have"]):', "    if False:")], "../py/migrate.py"),
+    "index-compare-whole-definition": ("runner_index_match_accepts_harmless_spellings_and_refuses_every_real_difference", [
+        ('    if pre(row["want"]) != pre(row["have"]) or tail(row["want"]) != tail(row["have"]):', '    if row["want"] != row["have"]:')], "../py/migrate.py"),
     "unique-head-index-removed": ("two_heads_of_one_key_are_impossible_and_the_relay_cannot_set_head", [
         ("CREATE UNIQUE INDEX outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;\n", "")], "migrations/0001_outbox.sql"),
     "head-guard-rule-removed": ("two_heads_of_one_key_are_impossible_and_the_relay_cannot_set_head", [

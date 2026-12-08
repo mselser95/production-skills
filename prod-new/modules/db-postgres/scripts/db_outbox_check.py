@@ -334,6 +334,12 @@ def rule_guards(allsql):
                     trig[ev[0]] = (on, fnn)
     if not any(k == "REVOKE EXECUTE (definer)" and "guard_insert" in N(st.toks) for ok in allsql.values() for k, st in ok):
         fail("GUARDS", "migrations", "the migration must REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC (a new function is PUBLIC-executable by default)")
+    acl = [S.parse_function_acl(st) for ok in allsql.values() for k, st in ok if k.startswith("REVOKE EXECUTE") or k.startswith("GRANT EXECUTE")]
+    for fn in ("outbox.lock_key", "outbox.try_lock_key"):
+        if not any(a and a[0] == "REVOKE" and a[2] == fn and a[3] == ("text",) for a in acl):
+            fail("GUARDS", "migrations", "the migrations must REVOKE EXECUTE ON FUNCTION %s(text) FROM PUBLIC: any role with USAGE on the schema could otherwise hold any key's lock" % fn)
+        if not any(a and a[0] == "GRANT" and a[2] == fn and a[3] == ("text",) and a[4] == "app_outbox_relay" for a in acl):
+            fail("GUARDS", "migrations", "the migrations must GRANT EXECUTE ON FUNCTION %s(text) TO app_outbox_relay (the mark's try-lock and the promote trigger run as the relay)" % fn)
     for helper, want in (("outbox.key_lock_id", "hashtextextended(k,0)"), ("outbox.lock_key", "pg_advisory_xact_lock(outbox.key_lock_id(k))"), ("outbox.try_lock_key", "pg_try_advisory_xact_lock(outbox.key_lock_id(k))")):
         if helper not in fns or want not in N(fns[helper][0]):
             fail("GUARDS", "migrations", "%s must be the one derivation of the key lock (%s)" % (helper, want))
@@ -623,8 +629,14 @@ def rule_relay_sql():
             fail("RELAY-SQL", where, "the claim must end FOR UPDATE OF o SKIP LOCKED (found %r)" % N(cl.get("FOR", [])))
     if "LOCK_SQL" in c:
         lcl = S.top_clauses(sql_toks(c["LOCK_SQL"][0]))
-        if "outbox.try_lock_key(o.key)" not in conjuncts(lcl.get("WHERE", [])):
-            fail("RELAY-SQL", "%s:%d" % (rel(path), c["LOCK_SQL"][1]), "LOCK_SQL must try the key lock (outbox.try_lock_key(o.key)) of every row it returns: the mark may only touch keys whose lock the relay holds")
+        where = "%s:%d" % (rel(path), c["LOCK_SQL"][1])
+        # the batch rows are read FIRST (a MATERIALIZED CTE: the planner may not fold the lock into the scan and try it on rows outside the batch),
+        # in key order, and only then is each key's lock tried; the outer query reads nothing but that CTE
+        want_cte = N(sql_toks("b AS MATERIALIZED (SELECT o.id, o.key FROM outbox.outbox AS o WHERE o.id = ANY(ARRAY[{ids}]::bigint[]) ORDER BY o.key, o.id)"))
+        if N(lcl.get("WITH", [])) != want_cte:
+            fail("RELAY-SQL", where, "LOCK_SQL must first read the batch rows in a MATERIALIZED CTE ordered by key (WITH %s): a lock tried inside the scan can be evaluated on rows outside the batch and held until commit" % want_cte)
+        if N(lcl.get("FROM", [])) != "b" or conjuncts(lcl.get("WHERE", [])) != ["outbox.try_lock_key(b.key)"] or N(lcl.get("SELECT", [])) != "b.id":
+            fail("RELAY-SQL", where, "LOCK_SQL must SELECT b.id FROM b WHERE outbox.try_lock_key(b.key): the mark may only touch keys whose lock the relay holds")
     if "HEADLESS_SQL" in c and "not bool_or(u.head)" not in N(sql_toks(c["HEADLESS_SQL"][0])):
         fail("RELAY-SQL", "%s:%d" % (rel(path), c["HEADLESS_SQL"][1]), "HEADLESS_SQL must find keys whose unpublished rows have no head (HAVING NOT bool_or(head))")
     for name, allowed in (("MARK_SQL", {"published_at"}), ("FAIL_SQL", {"attempts", "last_error", "next_attempt_at", "status"})):
@@ -705,6 +717,12 @@ def rule_relay_flow():
                 pos.setdefault(x.id, x.lineno)
         if "LOCK_SQL" not in pos or "MARK_SQL" not in pos or pos["LOCK_SQL"] > pos["MARK_SQL"]:
             fail("RELAY-FLOW", "%s:%d" % (rel(path), pgfin.lineno), "PgStore.finish must take the key locks (LOCK_SQL) before the mark (MARK_SQL) and mark only the ids it got")
+        # the key locks are held from the mark to the commit and no longer: a key lock taken anywhere else (at claim time) is held across the sink
+        # calls and blocks the key's writers for as long as the sink takes (their lock_timeout is 2 s)
+        inside = {id(x) for x in ast.walk(pgfin)}
+        stray = [x.lineno for x in ast.walk(tree) if isinstance(x, ast.Name) and x.id == "LOCK_SQL" and isinstance(x.ctx, ast.Load) and id(x) not in inside]
+        if stray:
+            fail("RELAY-FLOW", "%s:%d" % (rel(path), stray[0]), "LOCK_SQL is used outside PgStore.finish: the key locks must be taken at the mark, never at claim time (they would be held across the sink calls)")
     tries = [n for n in ast.walk(cyc) if isinstance(n, ast.Try)]
     guarded = [t for t in tries if any(h.type is not None and isinstance(h.type, ast.Name) and h.type.id == "BaseException" and has_call(h, "rollback") for h in t.handlers)]
     if not guarded:
