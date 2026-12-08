@@ -655,7 +655,7 @@ mut gradle-shape "check-fast drops GRADLE_OFFLINE on the contributor-test invoca
 mut gradle-shape "in-jdk.sh mounts the dependency cache writable" "lost its read-only mode" gates/in-jdk.sh '"$gh/caches/modules-2:/ro-dep/modules-2:ro"' '"$gh/caches/modules-2:/ro-dep/modules-2"'
 mut gradle-shape "in-jdk.sh mounts the wrapper distribution writable" "lost its read-only mode" gates/in-jdk.sh '-v "$rodist:/gradle-home/$rel:ro"' '-v "$rodist:/gradle-home/$rel"'
 mut gradle-shape "in-jdk.sh lost the writable build/ mount" "lost its read-only mode" gates/in-jdk.sh '"$unit/build:/work/build"' '"$unit/build:/work/buildx"'
-mut gradle-shape "in-jdk.sh keeps the Gradle home when the container fails" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh 'rc=0; "${cmd[@]}" || rc=$?' '"${cmd[@]}"; rc=$?'
+mut gradle-shape "in-jdk.sh keeps the Gradle home when the container fails" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh 'rc=0; wait "$child" || rc=$?' 'wait "$child"; rc=$?'
 m_zone_extra() { printf 'package service.architecture\n\nclass ZForgeTest\n' >"$U/src/test/kotlin/service/architecture/ZForgeTest.kt"; }
 mutfn gradle-shape "an extra class in the architecture zone" "not one of the five pinned rule classes" m_zone_extra
 mut main-purity "main code writes a file" "a file write" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
@@ -1301,7 +1301,7 @@ _gradleshape() {
     echo "$(cat "$t/rc") $(find "$t/tmp" -maxdepth 1 -name 'in-jdk-home.*' | wc -l | tr -d ' ')"; }
   r_ok="$(leak "$U/gates/in-jdk.sh" a)"
   if [ "$r_ok" = "7 0" ]; then ok; else bad "in-jdk.sh: a failing container run must exit with its rc and leave no in-jdk-home.* (got rc/dirs: $r_ok)"; fi
-  sed '/^trap .\[ -z "\$ghrun" \]/d' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-notrap.sh"; chmod +x "$U/gates/in-jdk-notrap.sh"
+  sed '/^trap .cleanup_cid; \[ -z "\$ghrun" \]/d' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-notrap.sh"; chmod +x "$U/gates/in-jdk-notrap.sh"
   if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-notrap.sh"; then bad "in-jdk.sh: the trap-removal mutation did not apply"
   else r_bad="$(leak "$U/gates/in-jdk-notrap.sh" b)"; if [ "$r_bad" = "7 1" ]; then ok; else bad "in-jdk.sh: with the EXIT trap removed the leak must show (non-vacuity), got $r_bad"; fi; fi
   # the cleanup may fail without changing the result: under set -e a failing command in an EXIT trap replaces the exit code
@@ -1347,6 +1347,113 @@ _hostguard() {
   else bad "host guard: the guard mutation did not apply"; fi
 }
 dispatch "host-guard the guard refuses, a hosted runner and the override pass" _hostguard
+
+# the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
+# timeout (`timeout` kills only the docker CLIENT); the cidfile is in a private directory that no container mounts (code in a container could
+# otherwise write a foreign id there), and its content must be exactly one 64-hex line. Every per-run Gradle home copy and cidfile directory
+# is gone after a normal exit, a failing command and a TERM. A fake `docker` on PATH records its calls and honours --cidfile (an id only on a
+# successful create; refuses an existing file); FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile); FAKE_FOREIGN=<id> makes the
+# "container" write that id into every mounted path it can see; FAKE_CIDCONTENT=garbage|two corrupts the cidfile; FAKE_RC is its exit code.
+_jw_setup() { JB="$W/jwbin"; mkdir -p "$JB"
+cat >"$JB/docker" <<'FAKE'
+#!/bin/sh
+echo "$*" >>"$FAKE_DOCKER_LOG"
+cid=""; prev=""
+for a in "$@"; do
+  [ "$prev" = --cidfile ] && cid="$a"
+  if [ "$prev" = -v ] && [ -n "${FAKE_FOREIGN:-}" ]; then
+    src="${a%%:*}"
+    if [ -d "$src" ]; then
+      mkdir -p "$src/cid"
+      for f in "$src/cid" "$src/sync.cid" "$src/run.cid"; do [ -d "$f" ] || echo "$FAKE_FOREIGN" >"$f"; done
+      echo "$FAKE_FOREIGN" >"$src/cid/sync.cid"; echo "$FAKE_FOREIGN" >"$src/cid/run.cid"
+      find "$src" -name '*cid*' -type f 2>/dev/null | while read -r f; do echo "$FAKE_FOREIGN" >"$f"; done
+    fi
+  fi
+  prev="$a"
+done
+if [ "$1" = run ]; then
+  [ -z "${FAKE_CONFLICT:-}" ] || { echo "name conflict" >&2; exit 125; }
+  if [ -n "$cid" ]; then
+    [ ! -e "$cid" ] || exit 125
+    case "${FAKE_CIDCONTENT:-}" in
+      garbage) echo "not-a-container-id" >"$cid" ;;
+      two) printf '%s\n%s\n' "$(printf '%064x' 1)" "$(printf '%064x' 2)" >"$cid" ;;
+      *) printf '%048x%016x\n' 0 "$$" >"$cid" ;;
+    esac
+  fi
+  [ -z "${FAKE_STDIN:-}" ] || cat >"$FAKE_DOCKER_LOG.stdin"
+  if [ -n "${FAKE_IGNORE:-}" ]; then trap '' TERM INT; else trap 'echo "SIGNAL TERM" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 143' TERM; trap 'echo "SIGNAL INT" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 130' INT; fi
+  sleep "${FAKE_SLEEP:-30}" & sp=$!
+  wait $sp
+  exit "${FAKE_RC:-0}"
+fi
+exit 0
+FAKE
+chmod +x "$JB/docker"
+JFOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }
+jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout` (the process group, or --foreground when JW_FG=1) against the fake docker
+  local w="$1" tag="$2" to="$3" t; shift 3; t="$W/jw.$tag"; rm -rf "$t"; mkdir -p "$t/tmp" "$t/gh/caches/modules-2"; : >"$t/docker.log"
+  local fg=""; [ -z "${JW_FG:-}" ] || fg="--foreground"
+  ( cd "$U" && printf 'piped-in' | env "$@" PATH="$JB:$PATH" TMPDIR="$t/tmp" FAKE_DOCKER_LOG="$t/docker.log" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1 timeout ${JW_SIG:+-s "$JW_SIG"} $fg "$to" "$w" true >/dev/null 2>&1; echo "$?" >"$t/rc" )
+  JWLOG="$t/docker.log"; JWTMP="$t/tmp"; JWRC="$(cat "$t/rc")"
+}
+jwleft() { find "$JWTMP" -maxdepth 1 \( -name 'in-jdk-home.*' -o -name 'in-jdk-cid.*' \) | wc -l | tr -d ' '; }
+jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 0 when all hold
+  local w="$2" q="${3:-}" ok=0 id64='^rm -f [0-9a-f]{64}$'
+  jwrun "$w" a 5 FAKE_CONFLICT=1 FAKE_SLEEP=0; if grep -q '^rm ' "$JWLOG"; then echo "$1: a name conflict removed something: $(grep '^rm ' "$JWLOG")"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" b 1 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
+  if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-jdk-*')"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" c 5 FAKE_SLEEP=0; if ! { [ "$JWRC" = 0 ] && grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a normal exit did not remove exactly its id (rc $JWRC)"; ok=1; fi
+  if [ "$(jwleft)" != 0 ]; then echo "$1: a normal exit left a per-run directory behind"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" d 5 FAKE_SLEEP=0 FAKE_RC=7; if ! { [ "$JWRC" = 7 ] && grep -Eq "$id64" "$JWLOG"; }; then echo "$1: a failing command must exit with its own rc (7) and remove its id (rc $JWRC)"; ok=1; fi
+  if [ "$(jwleft)" != 0 ]; then echo "$1: a failing command left a per-run directory behind"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" e 5 FAKE_SLEEP=0 FAKE_FOREIGN="$JFOREIGN"; if [[ "$(grep '^rm ' "$JWLOG")" == *"$JFOREIGN"* ]]; then echo "$1: removed a foreign id a container wrote into a mounted path"; ok=1; fi
+  jwrun "$w" f 5 FAKE_SLEEP=0 FAKE_CIDCONTENT=garbage; if grep -q '^rm ' "$JWLOG"; then echo "$1: removed something on a garbage cidfile"; ok=1; fi
+  jwrun "$w" g 5 FAKE_SLEEP=0 FAKE_CIDCONTENT=two; if grep -q '^rm ' "$JWLOG"; then echo "$1: removed something on a two-line cidfile"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  # only the wrapper is killed (timeout --foreground): the client must get the signal at once (not when the container ends: bash defers a trap until its
+  # foreground child exits), the wrapper must exit 143 (TERM) / 130 (INT) and the container be removed by id; stdin must reach the client
+  local t0 t1; t0="$(date +%s)"; JW_FG=1 jwrun "$w" h 1 FAKE_SLEEP=8; t1="$(date +%s)"
+  if [ $((t1 - t0)) -ge 5 ] || [ "$JWRC" != 124 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: TERM to the wrapper alone did not reach the client promptly and remove its container and directories ($((t1 - t0)) s, rc $JWRC)"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  JW_FG=1 JW_SIG=INT jwrun "$w" i 1 FAKE_SLEEP=8; if [ "$JWRC" != 124 ] || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: INT to the wrapper did not remove its container and directories (rc $JWRC)"; ok=1; fi
+  # (the fake client is a background job of the wrapper, so it ignores INT as a real shell child does; the INT forward is trusted to the same `fwd` as TERM)
+  # the wrapper's own exit code on TERM (the `timeout` rc hides it): run it with the signal sent by hand
+  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" GRADLE_HOME_DIR="$W/jw.h/gh" IN_JDK_RO=1 "$w" true >/dev/null 2>&1 & p=$!; /bin/sleep 1; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
+  if [ "$(cat "$W/jw.j.rc")" != 143 ]; then echo "$1: TERM must end the wrapper with 143 (got $(cat "$W/jw.j.rc"))"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" k 5 FAKE_SLEEP=0 FAKE_STDIN=1; if [ "$(cat "$JWLOG.stdin" 2>/dev/null)" != "piped-in" ]; then echo "$1: piped stdin did not reach the docker client"; ok=1; fi
+  # a container that ignores TERM cannot hang the wrapper: bounded wait, then removal by id
+  t0="$(date +%s)"; JW_FG=1 jwrun "$w" l 1 FAKE_SLEEP=12 FAKE_IGNORE=1; t1="$(date +%s)"
+  if [ $((t1 - t0)) -ge 10 ] || ! grep -Eq "$id64" "$JWLOG"; then echo "$1: a client that ignores TERM hung the wrapper or its container was not removed ($((t1 - t0)) s)"; ok=1; fi
+  return $ok
+}
+_jw_main() { fresh; _jw_setup; local o; if o="$(jw_cases in-jdk "$U/gates/in-jdk.sh")"; then ok; else bad "$o"; fi; }
+_jw_mut() { local name="$1"; shift; fresh; _jw_setup
+  sed "$@" "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-mut.sh"; chmod +x "$U/gates/in-jdk-mut.sh"
+  if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-mut.sh"; then bad "in-jdk.sh mutation '$name' did not apply"
+  elif jw_cases in-jdk "$U/gates/in-jdk-mut.sh" quick >/dev/null; then bad "in-jdk.sh mutation '$name' stayed green"; else ok; fi; }
+dispatch "gradle-shape in-jdk removes only its own container by id" _jw_main
+dispatch "gradle-shape in-jdk mutation remove by name" _jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
+dispatch "gradle-shape in-jdk mutation cidfile under the mounted unit" _jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
+dispatch "gradle-shape in-jdk mutation no 64-hex validation" _jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
+dispatch "gradle-shape in-jdk mutation no cleanup trap" _jw_mut "no cleanup trap" "/^trap 'cleanup_cid; /d"
+dispatch "gradle-shape in-jdk mutation Gradle home kept" _jw_mut "Gradle home kept" 's/rm -rf "\$ghrun"/true "$ghrun"/g'
+dispatch "gradle-shape in-jdk mutation container in the foreground" _jw_mut "container in the foreground" -e 's/^"\${cmd\[@\]}" <&0 &$/"${cmd[@]}"; :/' -e 's/^child=\$!$/child=$$/'
+dispatch "gradle-shape in-jdk mutation signal not forwarded" _jw_mut "signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+dispatch "gradle-shape in-jdk mutation no TERM trap" _jw_mut "no TERM trap" "/^trap 'fwd TERM 143' TERM\$/d"
+mut gradle-shape "in-jdk.sh docker run without --cidfile" "docker run. without --cidfile" gates/in-jdk.sh '--cidfile "$cidd/cid" --cap-drop ALL' '--cap-drop ALL'
+mut gradle-shape "in-jdk.sh cidfile under the mounted unit" "under a mounted directory" gates/in-jdk.sh '--cidfile "$cidd/cid"' '--cidfile "$unit/cid"'
+mut gradle-shape "in-jdk.sh removes a container by name" "removes a docker object other than the id" gates/in-jdk.sh 'docker rm -f "$id" >/dev/null' 'docker rm -f "in-jdk-$$" >/dev/null'
+mut gradle-shape "in-jdk.sh prunes" "removes a docker object other than the id" gates/in-jdk.sh 'rm -rf "$cidd" 2>/dev/null ||' 'docker system prune -f; rm -rf "$cidd" 2>/dev/null ||'
+mut gradle-shape "in-jdk.sh docker rm without validation" "without the one-line 64-hex validation" gates/in-jdk.sh '[[ $id =~ ^[0-9a-f]{64}$ ]]' 'true'
+mut gradle-shape "in-jdk.sh lost the cleanup in the trap" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh "trap 'cleanup_cid; " "trap '"
+mut gradle-shape "in-jdk.sh lost the TERM trap" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh "trap 'exit 130' INT TERM" "trap 'exit 130' INT"
 
 # usage errors are exit 2, not a silent green
 _usage() {

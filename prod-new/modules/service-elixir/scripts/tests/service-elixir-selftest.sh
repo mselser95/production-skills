@@ -655,6 +655,111 @@ _rule_coverage() {
   done
   if [ -z "$missing" ]; then ok; else bad "rules with no mutation case:$missing"; fi; }
 dispatch "rules every rule has a mutation case" _rule_coverage
+# the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
+# timeout (`timeout` kills only the docker CLIENT) and a signal sent to the wrapper alone; the cidfile is in a private directory that no container
+# mounts (code in a container could otherwise write a foreign id there), and its content must be exactly one 64-hex line; the client runs in the
+# background with stdin kept so a TERM/INT is forwarded at once. A fake `docker` on PATH records its calls and honours --cidfile (an id only on a
+# successful create; refuses an existing file); FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile); FAKE_FOREIGN=<id> makes the "container"
+# write that id into every mounted path it can see; FAKE_CIDCONTENT=garbage|two corrupts the cidfile; FAKE_RC is its exit code.
+_ew_setup() { JB="$W/jwbin"; mkdir -p "$JB"
+cat >"$JB/docker" <<'FAKE'
+#!/bin/sh
+echo "$*" >>"$FAKE_DOCKER_LOG"
+cid=""; prev=""
+for a in "$@"; do
+  [ "$prev" = --cidfile ] && cid="$a"
+  if [ "$prev" = -v ] && [ -n "${FAKE_FOREIGN:-}" ]; then
+    src="${a%%:*}"
+    if [ -d "$src" ]; then
+      mkdir -p "$src/cid"
+      for f in "$src/cid" "$src/sync.cid" "$src/run.cid"; do [ -d "$f" ] || echo "$FAKE_FOREIGN" >"$f"; done
+      echo "$FAKE_FOREIGN" >"$src/cid/sync.cid"; echo "$FAKE_FOREIGN" >"$src/cid/run.cid"
+      find "$src" -name '*cid*' -type f 2>/dev/null | while read -r f; do echo "$FAKE_FOREIGN" >"$f"; done
+    fi
+  fi
+  prev="$a"
+done
+if [ "$1" = run ]; then
+  [ -z "${FAKE_CONFLICT:-}" ] || { echo "name conflict" >&2; exit 125; }
+  if [ -n "$cid" ]; then
+    [ ! -e "$cid" ] || exit 125
+    case "${FAKE_CIDCONTENT:-}" in
+      garbage) echo "not-a-container-id" >"$cid" ;;
+      two) printf '%s\n%s\n' "$(printf '%064x' 1)" "$(printf '%064x' 2)" >"$cid" ;;
+      *) printf '%048x%016x\n' 0 "$$" >"$cid" ;;
+    esac
+  fi
+  [ -z "${FAKE_STDIN:-}" ] || cat >"$FAKE_DOCKER_LOG.stdin"
+  if [ -n "${FAKE_IGNORE:-}" ]; then trap '' TERM INT; else trap 'echo "SIGNAL TERM" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 143' TERM; trap 'echo "SIGNAL INT" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 130' INT; fi
+  sleep "${FAKE_SLEEP:-30}" & sp=$!
+  wait $sp
+  exit "${FAKE_RC:-0}"
+fi
+exit 0
+FAKE
+chmod +x "$JB/docker"
+JFOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }
+jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout` (the process group, or --foreground when JW_FG=1) against the fake docker
+  local w="$1" tag="$2" to="$3" t; shift 3; t="$W/jw.$tag"; rm -rf "$t"; mkdir -p "$t/tmp"; : >"$t/docker.log"
+  local fg=""; [ -z "${JW_FG:-}" ] || fg="--foreground"
+  ( cd "$U" && printf 'piped-in' | env "$@" PATH="$JB:$PATH" TMPDIR="$t/tmp" FAKE_DOCKER_LOG="$t/docker.log" timeout ${JW_SIG:+-s "$JW_SIG"} $fg "$to" "$w" true >/dev/null 2>&1; echo "$?" >"$t/rc" )
+  JWLOG="$t/docker.log"; JWTMP="$t/tmp"; JWRC="$(cat "$t/rc")"
+}
+jwleft() { find "$JWTMP" -maxdepth 1 -name 'in-elixir-cid.*' | wc -l | tr -d ' '; }
+jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 0 when all hold
+  local w="$2" q="${3:-}" ok=0 id64='^rm -f [0-9a-f]{64}$'
+  jwrun "$w" a 5 FAKE_CONFLICT=1 FAKE_SLEEP=0 IN_ELIXIR_NAME=someone-elses; if grep -q '^rm ' "$JWLOG"; then echo "$1: a name conflict removed something: $(grep '^rm ' "$JWLOG")"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" b 1 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ] && ! grep -Eq '^rm .*(named|in-elixir)' "$JWLOG"; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
+  if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-elixir-cid.*')"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" c 5 FAKE_SLEEP=0 IN_ELIXIR_NAME=named; if ! { [ "$JWRC" = 0 ] && grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ] && ! grep -Eq '^rm .*(named|in-elixir)' "$JWLOG"; }; then echo "$1: a normal exit did not remove exactly its id (rc $JWRC)"; ok=1; fi
+  if [ "$(jwleft)" != 0 ]; then echo "$1: a normal exit left a per-run directory behind"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" d 5 FAKE_SLEEP=0 FAKE_RC=7; if ! { [ "$JWRC" = 7 ] && grep -Eq "$id64" "$JWLOG"; }; then echo "$1: a failing command must exit with its own rc (7) and remove its id (rc $JWRC)"; ok=1; fi
+  if [ "$(jwleft)" != 0 ]; then echo "$1: a failing command left a per-run directory behind"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" e 5 FAKE_SLEEP=0 FAKE_FOREIGN="$JFOREIGN"; if [[ "$(grep '^rm ' "$JWLOG")" == *"$JFOREIGN"* ]]; then echo "$1: removed a foreign id a container wrote into a mounted path"; ok=1; fi
+  jwrun "$w" f 5 FAKE_SLEEP=0 FAKE_CIDCONTENT=garbage; if grep -q '^rm ' "$JWLOG"; then echo "$1: removed something on a garbage cidfile"; ok=1; fi
+  jwrun "$w" g 5 FAKE_SLEEP=0 FAKE_CIDCONTENT=two; if grep -q '^rm ' "$JWLOG"; then echo "$1: removed something on a two-line cidfile"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  # only the wrapper is killed (timeout --foreground): the client must get the signal at once (not when the container ends: bash defers a trap until its
+  # foreground child exits), the wrapper must exit 143 (TERM) / 130 (INT) and the container be removed by id; stdin must reach the client
+  local t0 t1; t0="$(date +%s)"; JW_FG=1 jwrun "$w" h 1 FAKE_SLEEP=8; t1="$(date +%s)"
+  if [ $((t1 - t0)) -ge 5 ] || [ "$JWRC" != 124 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: TERM to the wrapper alone did not reach the client promptly and remove its container and directories ($((t1 - t0)) s, rc $JWRC)"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  JW_FG=1 JW_SIG=INT jwrun "$w" i 1 FAKE_SLEEP=8; if [ "$JWRC" != 124 ] || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: INT to the wrapper did not remove its container and directories (rc $JWRC)"; ok=1; fi
+  # (the fake client is a background job of the wrapper, so it ignores INT as a real shell child does; the INT forward is trusted to the same `fwd` as TERM)
+  # the wrapper's own exit code on TERM (the `timeout` rc hides it): run it with the signal sent by hand
+  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" "$w" true >/dev/null 2>&1 & p=$!; /bin/sleep 1; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
+  if [ "$(cat "$W/jw.j.rc")" != 143 ]; then echo "$1: TERM must end the wrapper with 143 (got $(cat "$W/jw.j.rc"))"; ok=1; fi
+  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  jwrun "$w" k 5 FAKE_SLEEP=0 FAKE_STDIN=1; if [ "$(cat "$JWLOG.stdin" 2>/dev/null)" != "piped-in" ]; then echo "$1: piped stdin did not reach the docker client"; ok=1; fi
+  # a container that ignores TERM cannot hang the wrapper: bounded wait, then removal by id
+  t0="$(date +%s)"; JW_FG=1 jwrun "$w" l 1 FAKE_SLEEP=12 FAKE_IGNORE=1; t1="$(date +%s)"
+  if [ $((t1 - t0)) -ge 10 ] || ! grep -Eq "$id64" "$JWLOG"; then echo "$1: a client that ignores TERM hung the wrapper or its container was not removed ($((t1 - t0)) s)"; ok=1; fi
+  return $ok
+}
+_ew_main() { fresh; _ew_setup; local o; if o="$(jw_cases in-elixir "$U/gates/in-elixir.sh")"; then ok; else bad "$o"; fi; }
+_ew_mut() { local name="$1"; shift; fresh; _ew_setup
+  sed "$@" "$U/gates/in-elixir.sh" >"$U/gates/in-elixir-mut.sh"; chmod +x "$U/gates/in-elixir-mut.sh"
+  if cmp -s "$U/gates/in-elixir.sh" "$U/gates/in-elixir-mut.sh"; then bad "in-elixir.sh mutation '$name' did not apply"
+  elif jw_cases in-elixir "$U/gates/in-elixir-mut.sh" quick >/dev/null; then bad "in-elixir.sh mutation '$name' stayed green"; else ok; fi; }
+dispatch "wrapper removes only its own container by id" _ew_main
+dispatch "wrapper mutation remove by name" _ew_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-elixir-$$"/'
+dispatch "wrapper mutation cidfile under the mounted unit" _ew_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
+dispatch "wrapper mutation no 64-hex validation" _ew_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
+dispatch "wrapper mutation no cleanup trap" _ew_mut "no cleanup trap" '/^trap cleanup_cid EXIT$/d'
+dispatch "wrapper mutation container in the foreground" _ew_mut "container in the foreground" -e 's/^"\${cmd\[@\]}" <&0 &$/"${cmd[@]}"; :/' -e 's/^child=\$!$/child=$$/'
+dispatch "wrapper mutation signal not forwarded" _ew_mut "signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+dispatch "wrapper mutation no TERM forward trap" _ew_mut "no TERM trap" "/^trap 'fwd TERM 143' TERM\$/d"
+mut offline "in-elixir.sh docker run without --cidfile" "docker run. without --cidfile" gates/in-elixir.sh '--cidfile "$cidd/cid" ${IN_ELIXIR_NAME' '${IN_ELIXIR_NAME'
+mut offline "in-elixir.sh cidfile under the mounted unit" "under a mounted directory" gates/in-elixir.sh '--cidfile "$cidd/cid"' '--cidfile "$unit/cid"'
+mut offline "in-elixir.sh removes a container by name" "removes a docker object other than the id" gates/in-elixir.sh 'docker rm -f "$id" >/dev/null' 'docker rm -f "in-elixir-$$" >/dev/null'
+mut offline "in-elixir.sh prunes" "removes a docker object other than the id" gates/in-elixir.sh 'rm -rf "$cidd" 2>/dev/null ||' 'docker system prune -f; rm -rf "$cidd" 2>/dev/null ||'
+mut offline "in-elixir.sh docker rm without validation" "without the one-line 64-hex validation" gates/in-elixir.sh '[[ $id =~ ^[0-9a-f]{64}$ ]]' 'true'
+mut offline "in-elixir.sh lost the cleanup trap" "does not remove its container on every exit" gates/in-elixir.sh 'trap cleanup_cid EXIT' 'trap : EXIT'
+mut offline "in-elixir.sh lost the signal forward" "does not remove its container on every exit" gates/in-elixir.sh "trap 'fwd INT 130' INT" ":"
 # the module's gate copy is the check itself
 _copy() { if cmp -s "$CHECK" "$TPL/gates/unit-check.sh"; then ok; else bad "gates/unit-check.sh is not byte-identical to scripts/service-elixir-check.sh"; fi; }
 [ "$MANI" = 1 ] && [ -z "${SELFTEST_CHECK:-}" ] && dispatch "copy gates/unit-check.sh is the check" _copy

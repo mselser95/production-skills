@@ -38,10 +38,23 @@ if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--netw
 # init scripts a test could poison are never the real ones); the copy is discarded when the run ends.
 mounts=(-v "$unit:/work" -v "$gh:/gradle-home")
 ghrun=""
+# The container this run creates is removed on EVERY exit (also INT, TERM, a caller's `timeout`): BY ID, read from --cidfile, never by name
+# (a name may be another container's, and `timeout` kills only the docker CLIENT, the container would keep running). The cidfile is in its
+# own private directory that no container mounts (code in a container could otherwise write another container's id there), and its
+# content must be exactly one line of 64 lowercase hex digits; anything else (none created, garbage, two lines) removes nothing.
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-jdk-cid.XXXXXX")"
+case "$cidd/" in "$unit"/*|"$gh"/*) echo "in-jdk: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
+# shellcheck disable=SC2317  # run from the EXIT trap
+cleanup_cid() {
+  local id=""
+  if [ -s "$cidd/cid" ]; then id="$(cat "$cidd/cid" 2>/dev/null)" || id=""; fi
+  if [[ $id =~ ^[0-9a-f]{64}$ ]]; then if docker rm -f "$id" >/dev/null 2>&1; then :; fi; fi
+  rm -rf "$cidd" 2>/dev/null || echo "in-jdk: could not remove $cidd" >&2
+}
 # the throwaway home is removed on EVERY exit (a failing run, Ctrl-C, the dry run): chmod first, a read-only bit must not keep it.
 # Under set -e a failing command inside an EXIT trap REPLACES the script's exit code, so no command here may fail: chmod is
 # guarded, rm is retried once after 3 s (a bind mount can be released late) and a final failure is a stderr line, never an exit code.
-trap '[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }' EXIT
+trap 'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }' EXIT
 trap 'exit 130' INT TERM
 if [ "${IN_JDK_RO:-0}" = 1 ]; then
   mkdir -p "$unit/build" "$unit/.gradle"
@@ -75,10 +88,22 @@ if [ "${IN_JDK_RO:-0}" = 1 ]; then
 fi
 # shellcheck disable=SC2054
 cmd=(docker run --rm --cpus 2 --memory 2g --pids-limit 512 --read-only --tmpfs /tmp:exec,size=512m
-  --cap-drop ALL --security-opt no-new-privileges
+  --cidfile "$cidd/cid" --cap-drop ALL --security-opt no-new-privileges
   --user "$(id -u):$(id -g)" -e HOME=/gradle-home -e GRADLE_USER_HOME=/gradle-home
   "${mounts[@]}" -w /work ${net[@]+"${net[@]}"} "$image" "$@")
 if [ -n "${IN_JDK_DRY:-}" ]; then printf '%q ' "${cmd[@]}"; echo; exit 0; fi
-if [ -z "$ghrun" ]; then exec "${cmd[@]}"; fi
-rc=0; "${cmd[@]}" || rc=$?
-exit $rc
+# The docker client runs in the BACKGROUND (stdin kept) and the wrapper `wait`s: bash defers a trap until its foreground child exits, so a TERM or
+# INT from the caller (`timeout`, a CI cancel) would otherwise be held until the container ended. The signal is forwarded to the client, the wait
+# is bounded (1.5 s: a container that ignores TERM cannot hang the wrapper), then `exit` runs the EXIT trap, which removes the container by id.
+# shellcheck disable=SC2317  # run from the INT and TERM traps
+fwd() { # SIGNAL EXIT-CODE
+  if kill -"$1" "$child" 2>/dev/null; then :; fi
+  for _ in 1 2 3; do if ! kill -0 "$child" 2>/dev/null; then break; fi; /bin/sleep 0.5; done
+  exit "$2"
+}
+"${cmd[@]}" <&0 &
+child=$!
+trap 'fwd TERM 143' TERM
+trap 'fwd INT 130' INT
+rc=0; wait "$child" || rc=$?
+exit "$rc"
