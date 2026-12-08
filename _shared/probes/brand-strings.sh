@@ -42,6 +42,9 @@ set -uo pipefail
 export LC_ALL=C
 
 die2() { printf 'brand-strings: refusing -- %s\n' "$1" >&2; exit 2; }
+# A verdict-deciding list is only a result if the program that built it FINISHED: the image's Rust coreutils `sort` aborts (rc 134) when it cannot start a thread under
+# a low container --pids-limit, and an empty findings list reads as `ok`. chk_prog NAME RC refuses on a non-zero status.
+chk_prog() { [[ "$2" -eq 0 ]] || die2 "$1 aborted (rc $2): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result"; }
 
 tree="" list="${BRAND_DENYLIST:-}"
 while [[ $# -gt 0 ]]; do
@@ -99,14 +102,18 @@ nbin=$((nany - ntext))   # files with lines that `grep -I` will not read
 
 # findings: content hits are `path:line:matched-text` (lowercased text == the entry);
 # path hits come from one awk pass over the file list
-{
-  [[ -z "$hits" ]] || printf '%s\n' "$hits" | awk '
-    { if (match($0, /:[0-9]+:/)) printf "%s:%s: %s\n", substr($0, 1, RSTART - 1), substr($0, RSTART + 1, RLENGTH - 2), tolower(substr($0, RSTART + RLENGTH)) }'
-  printf '%s\n' "$files" | awk '
+: >"$work/f.content"
+if [[ -n "$hits" ]]; then
+  printf '%s\n' "$hits" | awk '
+    { if (match($0, /:[0-9]+:/)) printf "%s:%s: %s\n", substr($0, 1, RSTART - 1), substr($0, RSTART + 1, RLENGTH - 2), tolower(substr($0, RSTART + RLENGTH)) }' >"$work/f.content"
+  chk_prog awk "${PIPESTATUS[1]}"
+fi
+printf '%s\n' "$files" | awk '
     NR == FNR { e[++n] = $0; next }
     { p = tolower($0); for (i = 1; i <= n; i++) if (index(p, e[i])) print $0 ": " e[i] " (in path)" }
-  ' "$clean" -
-} | sort -u >"$work/findings"
+  ' "$clean" - >"$work/f.path"
+chk_prog awk "${PIPESTATUS[1]}"
+sort -u "$work/f.content" "$work/f.path" >"$work/findings"; chk_prog sort $?
 
 nf=$(wc -l <"$work/findings"); nf=$((nf + 0))
 cat "$work/findings"

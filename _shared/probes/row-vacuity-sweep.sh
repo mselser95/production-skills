@@ -146,9 +146,15 @@ extract() {
           [[ $flg == *i* ]] && scope+="icase "
           printf '%s\t%s\n' "$pat" "${scope:--}"
         done
-      done | sort -u
+      done | sort -u; ps=("${PIPESTATUS[@]}"); return "${ps[${#ps[@]}-1]}" # the LAST stage: the sort
 }
-mapfile -t recs < <(extract)
+# the sort's status is READ: an aborted sort (the image's Rust coreutils sort does, rc 134, under a low container pids limit) would hand on an empty or partial pattern list
+ext=$(extract); erc=$?
+if (( erc != 0 )); then
+  echo "row-vacuity-sweep: sort aborted (rc $erc): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result" >&2
+  exit 2
+fi
+recs=(); [[ -z "$ext" ]] || mapfile -t recs <<<"$ext"
 
 if (( ${#recs[@]} == 0 )); then
   echo "row-vacuity-sweep: extracted ZERO patterns from $probe -- a sweep with no subjects is not a clean sweep" >&2
@@ -198,9 +204,14 @@ for rec in "${recs[@]}"; do
     sdesc="$sdesc (scope not determinable)"; note=" [scope not fully determinable: readable parts used, rest defaulted]"
   fi
   (( ${#paths[@]} )) || paths=(.)
-  hits=$( { grep -rn  "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
+  allmatches=$( { grep -rn  "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
             grep -rnE "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
-          } | sort -u | head -200)
+          } | sort -u; exit "${PIPESTATUS[1]}"); hrc=$?
+  if (( hrc != 0 )); then
+    echo "row-vacuity-sweep: sort aborted (rc $hrc): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result" >&2
+    exit 2
+  fi
+  hits=$(head -n 200 <<<"$allmatches")
   [[ -n "$hits" ]] || { [[ -n "${ROW_VACUITY_DEBUG:-}" ]] && printf 'DEBUG %s -> [%s] -> no match\n' "$p" "$sdesc" >&2; nomatch=$((nomatch + 1)); continue; }
   checked=$((checked + 1))
   # A comment line here is `path:NN:<whitespace>//...` (or `#...` outside .go files), unless it is a directive

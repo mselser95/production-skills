@@ -131,5 +131,20 @@ mutate "empty-list guard removed" "comments-only" 's/^\[\[ \$entries -gt 0 \]\] 
 mutate "binary files not counted" "counted as skipped" 's/^nbin=.*$/nbin=0/'
 mutate "node_modules exclusion removed" "node_modules/ and" 's/-o -name node_modules/-o -name .git/; s/ --exclude-dir=node_modules//g'
 
+# ---- a SORT THAT ABORTS (the image's Rust coreutils sort, rc 134, under a low container pids limit) must not read as "no findings" ----
+mkdir -p "$tmp/sortstub/empty" "$tmp/sortstub/partial"
+printf '#!/bin/bash\nexit 134\n' > "$tmp/sortstub/empty/sort"
+printf '#!/bin/bash\nIFS= read -r l; printf "%%s\\n" "$l"; exit 134\n' > "$tmp/sortstub/partial/sort"
+chmod +x "$tmp"/sortstub/*/sort
+for mode in empty partial; do
+  out=$(env "PATH=$tmp/sortstub/$mode:$PATH" bash "$real_probe" "$comment" --denylist "$deny" 2>&1); rc=$?
+  if [[ $rc -eq 2 && "$out" == *"sort aborted (rc 134)"* && "$out" != *"ok --"* ]]; then pass=$((pass + 1)); else bad=$((bad + 1)); echo "FAIL [sort abort ($mode): refuses with rc 2 and names the sort]: rc=$rc got: $out"; fi
+done
+mutp="$tmp/probe-sortmut.sh"; sed 's/^chk_prog() {.*$/chk_prog() { :; }/' "$real_probe" > "$mutp"
+if ! cmp -s "$mutp" "$real_probe"; then
+  out=$(env "PATH=$tmp/sortstub/empty:$PATH" bash "$mutp" "$comment" --denylist "$deny" 2>&1); rc=$?
+  if [[ "$out" != *"sort aborted (rc 134)"* ]]; then pass=$((pass + 1)); else bad=$((bad + 1)); echo "FAIL [mutation: chk_prog no-op still names the abort]"; fi
+else bad=$((bad + 1)); echo "FAIL [mutation not applied: chk_prog]"; fi
+
 echo "$pass ok, $bad failed"
 [[ $bad -eq 0 ]]
