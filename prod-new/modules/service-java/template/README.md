@@ -33,8 +33,8 @@ retry horizon (events per retry period). `LedgerService.recover(journal)` rebuil
 journaled events (the journal is the source of truth, so a crash between the append and the index update cannot double
 apply on replay). This template's journal is `MemoryStore` (process lifetime) and `Main` starts empty, so across a restart
 the window starts empty until a durable store feeds `recover`: a duplicate that spans a restart is not detected unless the
-store replays. `recover` does not publish the rebuilt balance to telemetry (the Kotlin sibling does): the balance gauge
-reads from the first applied event after the recovery.
+store replays. `recover` publishes the rebuilt balance to telemetry once, when the replay ends, so the balance gauge is right before the first
+event after a recovery (no span and no command counter: nothing was applied).
 
 Memory: an event id is at most 64 characters (`Event.MAX_ID_LENGTH`, enforced by `Event.valid()` before any id reaches the
 index, so a longer id is INVALID), about 200-300 bytes of heap per remembered id with the hash-set and deque overhead; the
@@ -74,7 +74,16 @@ Not gated: line coverage, load, the network edge.
 
 Versions are exact in `gradle/libs.versions.toml`. `gradle.lockfile` (and the buildscript and settings
 lockfiles) lock every resolved configuration; `gradle/verification-metadata.xml` carries a SHA-256 for every
-artifact and plugin. `make lock-write` is the only way they change. With the dependency cache filled once,
+artifact and plugin. `make lock-write` is the only way they change.
+`security/known-bad-versions.tsv` is a dated, in-repo FLOOR, not an audit (same format and rule as the Kotlin module): the
+check (rule `lock-reach`) fails when a lockfile pins an exact version listed there, or when `gradle/verification-metadata.xml`
+still carries a listed version as a component, with no network. `make audit` (osv-scanner, online) is the audit. Gradle keeps
+old entries when `make lock-write` rewrites the metadata, so after moving a version rewrite the metadata from an empty
+`<components>` element and a cold Gradle home. The metadata in this tree was rewritten that way: the diff removes only
+`guava 33.7.1-jre` (jar, module) and `guava-parent 33.7.1-jre` (pom), adds nothing, and the lockfiles are byte-identical.
+Measured (CI image, `--cpus 2`, load 15 to 20): selftest 394 ok (385 before, 9 known-bad cases), 76 s; `make check-fast`
+equivalent on a cold-filled cache with verification on, network off: 13 architecture and 31 unit tests, 15 s and 14 s;
+SBOM 13 s. With the dependency cache filled once,
 `make offline-test` runs the whole check under `--network none`. `check-fast` does the same for both of its Gradle invocations: `gates/in-jdk.sh` runs the container with `--network none` whenever `GRADLE_OFFLINE=1` or `IN_JDK_RO=1`, so the isolation is the container's, not the `--offline` flag's. The wrapper distribution and jar are pinned
 by checksum (`gradle-wrapper.properties`, `image.lock`).
 

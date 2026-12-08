@@ -80,8 +80,8 @@
 #   repositories     only mavenCentral() and gradlePluginPortal(); no mavenLocal/flatDir/http/ivy, no substitution,
 #                    resolutionStrategy, includeBuild or init script anywhere in the build files
 #   lock-reach       a locked group must be declared or in the recorded transitive closure; a declared artifact is locked at
-#                    its declared (or forced) version; every locked version has a sha256 in verification-metadata.xml; no locked version is on
-#                    security/known-bad-versions.tsv (a dated in-repo floor of versions with a known advisory, not an audit)
+#                    its declared (or forced) version; every locked version has a sha256 in verification-metadata.xml; no locked version, and no component of
+#                    verification-metadata.xml, is on security/known-bad-versions.tsv (a dated in-repo floor of versions with a known advisory, not an audit)
 #   base-ref         the workflow runs the BASE ref's gates/base-check.sh on pull_request; the README names what protects the gates
 #   service-name     rootProject.name is lowercase kebab-case; pins normalise only the slot's own contexts so a name such as
 #                    app or gradle gives a green unit
@@ -1656,6 +1656,10 @@ else:
             KNOWN_BAD[(_c[0], _v)] = (_c[2], _c[3])
     if not KNOWN_BAD:
         fail("lock-reach", "known-bad-versions.tsv lists no version: an empty list proves nothing")
+# a known-bad artifact must not be TRUSTED either: a component the metadata still carries (Gradle keeps old entries on an incremental rewrite) is refused
+for (_g, _a, _v) in sorted(verified, key=str):
+    if ("%s:%s" % (_g, _a), _v) in KNOWN_BAD:
+        fail("lock-reach", "known-bad: verification-metadata.xml still trusts %s:%s:%s, which is on security/known-bad-versions.tsv (%s, added %s): rewrite the metadata from scratch with make lock-write" % ((_g, _a, _v) + KNOWN_BAD[("%s:%s" % (_g, _a), _v)]))
 for lf in ("gradle.lockfile", "settings-gradle.lockfile", "buildscript-gradle.lockfile"):
     for ln in (rd(lf) or "").splitlines():
         m = re.match(r"([\w.-]+):([\w.-]+):([^=\s]+)=", ln)
