@@ -33,7 +33,8 @@ mutm() { # mutm RULE 'finding text' 'shell mutation': like mut, and one finding 
   total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
   if ! (cd "$T/m" && eval "$3") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
-  if grep -F "FAIL $1: " <<<"$o" | grep -qF -- "$2"; then pass=$((pass+1)); echo "RED  $1 ($2)"; else echo "FAIL $1: no finding carrying '$2'"; bad=1; fi
+  f=$(grep -F "FAIL $1: " <<<"$o" || true)
+  if grep -qF -- "$2" <<<"$f"; then pass=$((pass+1)); echo "RED  $1 ($2)"; else echo "FAIL $1: no finding carrying '$2'"; bad=1; fi
 }
 keep() { # keep 'shell edit': a LEGITIMATE edit; the check must stay green (guards a rule against false reds)
   total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
@@ -165,7 +166,7 @@ mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bo
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "featureCompatibilityVersion" "fcvX" all'
 # honest variants of the backup service's secrets (decided on the parsed structure, not the text): all stay green
 BKS='secrets: [mongo_ca, mongo_backup_password]'
-keep 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_extra_config]"'
+keep 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, extra_config]"'
 keep 'sub mongo/compose.yml "'"$BKS"'" "secrets:
     - mongo_backup_password
     - mongo_ca"'
@@ -183,6 +184,12 @@ keep 'sub mongo/compose.yml "'"$BKS"'" "secrets:
       - target: pw
         source: mongo_backup_password"'
 keep 'sub mongo/compose.yml "  mongo-backup:" "  \"mongo-backup\":"'
+keep 'sub mongo/bootstrap/init.sh "export ROOT_PW" "true; export ROOT_PW"'
+keep 'sub mongo/bootstrap/tls-init.sh "\"mongo_\${r}_password\"; done" "\"mongo_\$r\"_password; done"'
+mutm BACKUP "tls-init.sh must create the backup password" 'sub mongo/bootstrap/tls-init.sh "\"mongo_\${r}_password\"; done" "mongo_\$r_password; done"'
+keep 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat" "X=\"a #b\"; BAK_PW=\$(cat"'
+mutm BACKUP "reads mongo_backup_password into BAK_PW but it is not exported" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat" "X=\"a #b\"; BAK_PW=\$(cat" && sub mongo/bootstrap/init.sh "MON_PW BAK_PW" "MON_PW"'
+mutm BACKUP "service mongo-backup mounts mongo_ secrets that compose.yml does not declare" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_undeclared]"'
 # ... a declared mongo_ secret that is not its own is a leak, whatever its name ends with; a flow list of maps is refused in plain words
 mutm BACKUP "it also mounts ['mongo_root_password']" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_root_password]"'
 mutm BACKUP "it also mounts ['mongo_exporter_env']" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_exporter_env]" && printf "  mongo_exporter_env: { file: ./exporter.env }\n" >> mongo/compose.yml'

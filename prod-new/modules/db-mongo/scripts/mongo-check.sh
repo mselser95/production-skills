@@ -38,8 +38,20 @@ def lock(p):
         if l.strip() and not l.lstrip().startswith("#") and " = " in l:
             k, v = l.split(" = ", 1); d[k.strip()] = v.strip()
     return d
-def code(t, c="#"):  # source without full-line and trailing comments: a comment must never satisfy a rule
-    return "\n".join(re.sub(r"(^|\s)" + re.escape(c) + r".*$", "", l).rstrip() for l in t.splitlines())
+def code(t, c="#"):  # source without full-line and trailing comments: a comment must never satisfy a rule. Quote-aware: a `#` inside "..." / '...' / `...` is text
+    out = []
+    for l in t.splitlines():
+        q = None; k = 0; cut = len(l)
+        while k < len(l):
+            ch = l[k]
+            if q:
+                if ch == "\\" and q == '"': k += 1
+                elif ch == q: q = None
+            elif ch in "\"'`": q = ch
+            elif l.startswith(c, k) and (k == 0 or l[k-1].isspace()): cut = k; break
+            k += 1
+        out.append(l[:cut].rstrip())
+    return "\n".join(out)
 DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 # MODULE-JSON
@@ -293,6 +305,9 @@ if not dm or not sm or sm.start() < dm.start(): fail("BACKUP", "backup.sh must w
 if not re.search(r"chmod 0644[^\n]*backup_last_success", bk): fail("BACKUP", "backup.sh must chmod 0644 the stamp (umask 077 would hide it from the collector)")
 if not re.search(r"backupNoLimit:\s*\[\{\s*resource:\s*\{\s*cluster:\s*true\s*\},\s*actions:\s*\[\"bypassDefaultMaxTimeMS\"\]\s*\}\]", rcode): fail("BACKUP", "10-roles.js needs role backupNoLimit with exactly the bypassDefaultMaxTimeMS action (mongodump cannot pass maxTimeMS)")
 if re.search(r"^\s*(extends:|<<:)", cc, re.M): fail("BACKUP", "the check does not follow `extends:` or `<<:` merge keys in compose.yml: write each service's secrets as a plain list")
+for sn, sbk in SERVICES.items():  # a mongo_ secret a service mounts must be declared at the top level
+    und = sorted(x for x in (svc_secrets(sbk) or set()) if x.startswith("mongo_") and x not in DECLARED)
+    if und: fail("BACKUP", "service %s mounts mongo_ secrets that compose.yml does not declare under its top-level secrets: %s" % (sn, und))
 sb = SERVICES.get("mongo-backup")
 if not sb: fail("BACKUP", "compose.yml needs the mongo-backup service")
 else:
@@ -318,7 +333,7 @@ else:
     if svc_unfollowed(isv[0]): pass
     elif need - ihave: fail("BACKUP", "the init service lacks secrets that init.sh reads: %s" % sorted(need - ihave))
     if ihave - need and not svc_unfollowed(isv[0]): fail("BACKUP", "the init service mounts secrets that init.sh never reads (a dropped read?): %s" % sorted(ihave - need))
-    envs = "\n".join(re.findall(r"^\s*export\b[^\n]*", ic, re.M)); js = "\n".join(code(rd(os.path.join(M, "bootstrap", f)), "//") for f in sorted(os.listdir(M + "/bootstrap")) if f.endswith(".js")) + ic
+    envs = "\n".join(re.findall(r"(?:^\s*|[;&|]\s*)export\b[^\n]*", ic, re.M)); js = "\n".join(code(rd(os.path.join(M, "bootstrap", f)), "//") for f in sorted(os.listdir(M + "/bootstrap")) if f.endswith(".js")) + ic
     SP = r"[\"']?(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)"
     wired = set()
     for var, sec, sec2 in re.findall(r"\b(\w+)=[\"']?\$\(\s*(?:cat\s+" + SP + r"|<\s*" + SP + r")", ic):
@@ -328,7 +343,7 @@ else:
     if loose: fail("BACKUP", "read secrets as VAR=$(cat \"$S/<secret>\") so the check can follow them into the environment; not followable: %s" % loose)
 tl = shsrc(rd(M + "/bootstrap/tls-init.sh"))
 loops = [m for m in re.finditer(r"^\s*for\s+(\w+)\s+in\s+([^;\n]*?)\s*(?:;|\n)\s*do\b(.*?)\bdone\b", tl, re.M | re.S)]
-if not any(re.search(r"\bbackup\b", m.group(2)) and re.search(r"mongo_\$\{%s\}_password" % m.group(1), m.group(3)) for m in loops): fail("BACKUP", "tls-init.sh must create the backup password: a `for <var> in ... backup ...` loop (outside any heredoc body) whose body writes mongo_${<var>}_password")
+if not any(re.search(r"\bbackup\b", m.group(2)) and re.search(r"mongo_(?:\$\{%s\}[\"']?|\$%s[\"'])_password" % (m.group(1), m.group(1)), m.group(3)) for m in loops): fail("BACKUP", "tls-init.sh must create the backup password: a `for <var> in ... backup ...` loop (outside any heredoc body) whose body writes mongo_${<var>}_password")
 
 # ALERTS / PARITY
 rules = rd(O + "/alerts/mongo.rules.yml"); tests = rd(O + "/alerts/mongo.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")
