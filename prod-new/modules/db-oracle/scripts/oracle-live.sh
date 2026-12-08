@@ -281,6 +281,13 @@ cc=$(DCX run --rm -T -v "$d:/migrations:ro" -v "$W/ExecBadPort.java:/bootstrap/E
 want "CANNOT CONNECT (closed port): executor exit 3, the runner says nothing was executed" "did not run (executor exit 3: could not connect)" "$cc"
 want "... and the ledger holds NO row for version 6 (not a false DIRTY)" "l6=0" "$(printf "select 'l6=' || count(*) from app_meta.schema_migrations where version = 6;\n" | sqs | tr -d ' \t' | tail -n 1)"
 want "... so the very next run applies the file with no repair" "migrate: 1 applied, 6 total" "$(mig "$d")"
+# an exception BEFORE the connect (the secret path is unreadable): exit 2 by PHASE, nothing ran, so no `started` row either (not a false DIRTY)
+mkdir -p "$W/usec"; cp "$S/oracle_ledger_password" "$W/usec/"; chmod 444 "$W/usec/oracle_ledger_password"; : >"$W/usec/oracle_migrator_password"; chmod 000 "$W/usec/oracle_migrator_password"; chmod 755 "$W/usec"
+atk_reset; d=$(mdir up); printf 'CREATE TABLE ATK22 (a NUMBER(1));\n' > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"
+up=$(DCX run --rm -T -v "$d:/migrations:ro" -v "$W/usec:/usec:ro" -e SECRETS_DIR=/usec -e MIGRATE_LOCK_WAIT=3 migrate 2>&1)
+want "UNREADABLE secret path: executor exit 2 (a phase, not a SQL error), the runner says nothing was executed" "did not run (executor exit 2: refused input)" "$up"
+want "... with the exception named, not a stack trace and not exit 1" "bad local input or configuration (nothing ran)" "$up"
+want "... and the ledger holds NO row for version 6" "l6=0" "$(printf "select 'l6=' || count(*) from app_meta.schema_migrations where version = 6;\n" | sqs | tr -d ' \t' | tail -n 1)"
 atk_reset
 # ENCRYPTION ON THE EXECUTOR'S OWN SESSION. A migration that waits for a table lock keeps its JDBC session open; the banner of THAT session is read as SYS.
 d=$(mdir enc); printf 'ALTER TABLE customers PCTFREE 10;\n' > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"
@@ -323,6 +330,7 @@ printf '%s' "$real" > /tmp/pw_bare;        echo "CASE bare:    $(ex /tmp/pw_bare
 printf '\n' > /tmp/pw_onlynl;              echo "CASE onlynl:  $(ex /tmp/pw_onlynl)"
 printf '%s\n\n' "$real" > /tmp/pw_two;     echo "CASE twonl:   $(ex /tmp/pw_two)"
 printf '%s\n%s\n' "$real" "$real" > /tmp/pw_int; echo "CASE interior: $(ex /tmp/pw_int)"
+echo "CASE missing:   $(ex /tmp/no-such-secret)"
 printf '%s\r\r\n' "$real" > /tmp/pw_cr;   echo "CASE cr:      $(ex /tmp/pw_cr)"
 EOT
 chmod a+r "$W/pwcases.sh"
@@ -334,6 +342,8 @@ want "empty secret file: refused (exit 2)" "CASE empty:   REFUSE: executor: secr
 want "a file holding only a newline: refused as empty" "CASE onlynl:  REFUSE: executor: secret file is empty" "$pc"
 want "TWO trailing newlines: refused (only one is stripped)" "CASE twonl:   REFUSE: executor: secret file holds more than one line" "$pc"
 want "an interior newline: refused" "CASE interior: REFUSE: executor: secret file holds more than one line" "$pc"
+want "a MISSING secret file: the exception is named, by phase (nothing ran)" "bad local input or configuration (nothing ran): NoSuchFileException" "$pc"
+want "... and the exit code is 2, not 1" "exit=2" "$(grep "CASE missing" <<<"$pc")"
 want "a stray CR before the line end: refused" "CASE cr:      REFUSE: executor: secret file holds more than one line" "$pc"
 want "no table of a refused migration exists, no GRANT to PUBLIC happened" "tables=0 grants=0" "$(printf "select 'tables=' || (select count(*) from dba_tables where owner = 'APP_MIGRATOR' and table_name in ('R1','R2','R3','R4','R5','R6','R7','R8','R9','R10','R11','R12','R13','R14','R15')) || ' grants=' || (select count(*) from dba_tab_privs where grantee = 'PUBLIC' and table_name = 'CUSTOMERS') from dual;\n" | sqs)"
 want "no object landed in the CDB root either" "root=0" "$(printf "select 'root=' || count(*) from cdb_objects where con_id = 1 and object_name like 'R%%' and owner = 'SYS' and created > sysdate - 1/24 and object_type = 'TABLE';\n" | dx bash -c '. /bootstrap/lib.sh; ora_root' 2>&1)"
