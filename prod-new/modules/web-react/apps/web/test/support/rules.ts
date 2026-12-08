@@ -102,6 +102,7 @@ export interface AllowEntry {
  */
 export const ALLOW: readonly AllowEntry[] = [
   { file: 'useRemote.ts', rule: 'arithmetic', text: 'const reload = useCallback(() => setRound((r) => r + 1), []);', why: 'the reload counter: it counts calls and is never shown, never money' },
+  { file: 'safeTarget.ts', rule: 'type-assertion', text: 'const brand = (value: string): SafeTarget => value as SafeTarget;', why: 'the ONE place that mints the SafeTarget brand: every other file is refused an assertion (test/nav-guard.test.ts counts this cast)' },
 ];
 export const MIN_WHY_LENGTH = 20;
 /** Whole reasons that say nothing. */
@@ -158,7 +159,7 @@ export const APP_GLOBALS: Readonly<Record<string, string>> = {
 };
 const APP_GLOBAL_NAMES: ReadonlySet<string> = new Set(Object.keys(APP_GLOBALS));
 /** Globals a file may use ON TOP of APP_GLOBALS, per file. */
-export const ALLOWED_AMBIENT: Readonly<Record<string, readonly string[]>> = { 'main.tsx': ['document'], 'wiring.ts': ['globalThis'] };
+export const ALLOWED_AMBIENT: Readonly<Record<string, readonly string[]>> = { 'main.tsx': ['document'], 'wiring.ts': ['globalThis'], 'safeTarget.ts': ['decodeURIComponent'], 'navigation.ts': ['history', 'window'] };
 /** The build variables the app reads, by name, in main.tsx (`import.meta.env.<NAME>`). `src/env.d.ts` declares exactly these (a test compares). */
 export const ENV_NAMES = ['VITE_API_BASE_URL'] as const;
 /** Helpers that may produce a URL for `src` / `href`, called with a string literal path as the whole expression. Add one here, with its reason, in the same change. */
