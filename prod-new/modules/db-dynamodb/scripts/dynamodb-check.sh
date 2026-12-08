@@ -393,6 +393,9 @@ if not (main_fn and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
 for g in gsis:
     if not any(p.get("index") == g.get("IndexName") for p in pat): fail("ACCESS", "GSI %s is referenced by no access pattern (an orphan index costs every write)" % g.get("IndexName"))
 readme = rd(M + "/README.md")
+mig_sec_ = readme.split("\n## Migrations ledger\n", 1)[1].split("\n## ", 1)[0] if "\n## Migrations ledger\n" in readme else ""
+for need_ in ("Emulator-only", "fixed dummy", "request-signing client", "CONTRACT"):   # a reader deciding to use migrations must see, IN that section, that nothing here signs a request
+    if need_ not in mig_sec_: fail("README", "the Migrations ledger section must say the runner is emulator-only and that production needs a request-signing client (missing %r)" % need_)
 tm_ = re.search(r"<!-- access-patterns:begin -->(.*?)<!-- access-patterns:end -->", readme, re.S)
 rows = {}
 if not tm_: fail("README", "README.md lacks the <!-- access-patterns:begin/end --> table")
@@ -695,12 +698,14 @@ for fn_, rel_ in (("migrate.py", "bootstrap/migrate.py"), ("apply_tables.py", "b
     try: tr_ = ast.parse(rd(M + "/" + rel_))
     except SyntaxError: continue
     for nd in ast.walk(tr_):
-        if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name) and nd.func.id in ("call", "call_with_retry"):
+        callee_ = nd.func.id if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name) else nd.func.attr if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Attribute) else ""
+        if callee_ in ("call", "call_with_retry"):   # a bare call(...) AND an attribute call (retry.call_with_retry(...), ddb.call(...)): the final name decides
             if nd.args and isinstance(nd.args[0], ast.Constant) and isinstance(nd.args[0].value, str): runner_ops.add(nd.args[0].value)
-            else: fail("IAM", "%s:%d: the operation of a %s call is not a string literal, so the policy cannot be compared with it" % (fn_, nd.lineno, nd.func.id))
+            else: fail("IAM", "%s:%d: the operation of a %s call is not a string literal, so the policy cannot be compared with it" % (fn_, nd.lineno, callee_))
 mig_pol = strict_json(M + "/iam/migrator.policy.json", "IAM") or {}
 granted = {a_[len("dynamodb:"):] for x_ in (mig_pol.get("Statement") or []) if isinstance(x_, dict) for a_ in ([x_.get("Action")] if isinstance(x_.get("Action"), str) else (x_.get("Action") or [])) if isinstance(a_, str)}
-if runner_ops and runner_ops != granted:
+if not runner_ops: fail("IAM", "no operation was extracted from the calls of migrate.py and apply_tables.py: the policy-versus-runner comparison would pass on nothing (an extraction that finds nothing is a finding)")
+if runner_ops != granted:
     fail("IAM", "migrator policy and the runner's calls differ: granted but never sent %s; sent but not granted %s" % (sorted(granted - runner_ops), sorted(runner_ops - granted)))
 ddb_src = rd(M + "/bootstrap/ddb.py")
 try: dtree_ = ast.parse(ddb_src)
