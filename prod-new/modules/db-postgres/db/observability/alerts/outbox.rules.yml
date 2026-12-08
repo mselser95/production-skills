@@ -1,0 +1,95 @@
+# Prometheus alert rules for the transactional outbox. The relay writes the outbox_* series to a text file
+# (relay.py --metrics-file); the bloat alert reads the database exporter's own pg_stat_user_tables series.
+# Thresholds marked TUNABLE are starting points, not facts about any deployment.
+# Every alert: severity, summary, description, runbook (a section of ../RUNBOOK.md), and at least one firing and
+# one quiet case in outbox.rules.test.yml. scripts/db-outbox-check.sh enforces all of that.
+groups:
+  - name: outbox
+    rules:
+      - alert: OutboxLagHigh
+        # The oldest pending row has waited this long. It also grows when a long transaction elsewhere holds the
+        # relay's horizon back (rows newer than the oldest open transaction are not published): see the runbook.
+        expr: outbox_oldest_unpublished_age_seconds > 60
+        for: 5m # TUNABLE: the delivery SLO of the events, not a property of the database
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox events are delivered late"
+          description: "The oldest unpublished outbox row has waited more than 60s for 5m: the relay is slow, stuck behind a long transaction, or the sink is refusing."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxlaghigh"
+
+      - alert: OutboxBacklogHigh
+        expr: outbox_backlog_rows > 10000
+        for: 10m # TUNABLE: a backlog the relay is not draining
+        labels:
+          severity: warning
+        annotations:
+          summary: "The outbox backlog is large"
+          description: "More than 10000 pending outbox rows for 10m: the relay publishes slower than the application writes."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxbackloghigh"
+
+      - alert: OutboxRelayNotRunning
+        # Three ways to be dead: the relay reported down, its file went stale (a killed relay cannot say it died),
+        # or the series is absent (no collector, file removed). The absent() branch carries no labels.
+        # A DELIBERATE scale-down is declared by the operator publishing outbox_relay_expected 0 (a recording rule or
+        # a text file kept by whoever scales the relay); while that series reads 0 the alert stays quiet. Absent or 1 pages.
+        expr: |
+          (
+            (outbox_relay_up == 0)
+              or (time() - outbox_relay_last_cycle_timestamp_seconds > 120)
+              or absent(outbox_relay_up)
+          ) unless on() (outbox_relay_expected == 0)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No outbox relay is running"
+          description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
+
+      - alert: OutboxPublishFailing
+        expr: rate(outbox_relay_publish_failures_total[5m]) > 0
+        for: 10m # TUNABLE: a single refusal is retried; ten minutes of them is an outage of the sink
+        labels:
+          severity: warning
+        annotations:
+          summary: "The sink keeps refusing outbox events"
+          description: "Publish failures have been occurring for 10m: rows are backing off, and after the attempt limit they become poison."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxpublishfailing"
+
+      - alert: OutboxPoisonRows
+        expr: outbox_poison_rows > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox rows exhausted their delivery attempts"
+          description: "At least one outbox row is poison: it will not be retried and every later event of its key waits behind it."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxpoisonrows"
+
+      - alert: OutboxHeadlessKeys
+        # The invariant of the head flag: a key with unpublished rows has exactly one head. A key without one never publishes again, silently.
+        # The relay evaluates it every --invariant-seconds (default 60) and writes outbox_headless_keys.
+        expr: outbox_headless_keys > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox keys have unpublished rows but no head"
+          description: "At least one outbox key has unpublished rows and no head row for 10m: nothing of that key will be published until it is repaired."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxheadlesskeys"
+
+      - alert: OutboxTableBloat
+        # The outbox is inserted, updated once and deleted: it makes dead tuples by design. The general 20% alert
+        # (PostgresDeadTuplesHigh) is too late for a table whose live part is small; this one watches it alone.
+        expr: |
+          (pg_stat_user_tables_n_dead_tup{schemaname="outbox",relname="outbox"} > 5000)
+            / on (instance, datname, schemaname, relname)
+          (pg_stat_user_tables_n_live_tup{schemaname="outbox",relname="outbox"} + pg_stat_user_tables_n_dead_tup{schemaname="outbox",relname="outbox"}) > 0.1
+        for: 15m # TUNABLE
+        labels:
+          severity: warning
+        annotations:
+          summary: "The outbox table is bloating"
+          description: "More than 10% of outbox.outbox is dead tuples for 15m: autovacuum is not keeping up with the publish and cleanup churn."
+          runbook: "db/outbox/observability/RUNBOOK.md#outboxtablebloat"

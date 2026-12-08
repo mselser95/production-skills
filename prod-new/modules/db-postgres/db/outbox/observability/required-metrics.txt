@@ -1,0 +1,12 @@
+# required-metrics.txt (outbox) - the series the relay writes (relay.py --metrics-file, a Prometheus text file the
+# operator's textfile collector serves) that the alerts in ../../observability/alerts/outbox.rules.yml use. Format: `name   # why`.
+# scripts/db-outbox-check.sh requires every name an outbox alert uses to be listed here or in the database
+# module's own db/observability/required-metrics.txt, and every name here to be used by an alert.
+outbox_oldest_unpublished_age_seconds     # alert OutboxLagHigh: age of the oldest PENDING row (poison rows are counted apart)
+outbox_backlog_rows                       # alert OutboxBacklogHigh: pending rows not yet published
+outbox_poison_rows                        # alert OutboxPoisonRows: rows that exhausted their attempts; each one parks its key
+outbox_relay_publish_failures_total       # alert OutboxPublishFailing: sink refusals, counted per failed delivery
+outbox_relay_up                           # alert OutboxRelayNotRunning: 1 while running, 0 after a graceful stop
+outbox_relay_last_cycle_timestamp_seconds # alert OutboxRelayNotRunning: unix time of the last completed loop; a killed relay stops updating it
+outbox_headless_keys                      # alert OutboxHeadlessKeys: keys with unpublished rows and no head (the relay evaluates it every --invariant-seconds)
+outbox_relay_expected                     # alert OutboxRelayNotRunning: written by the OPERATOR, not the relay: 0 while a relay is deliberately scaled to zero; absent or 1 means a relay must run
