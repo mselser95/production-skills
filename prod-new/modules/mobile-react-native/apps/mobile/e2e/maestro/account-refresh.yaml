@@ -1,0 +1,15 @@
+# Flow F3. Needs: the fake API in `ready` mode.
+appId: com.example.accountmobile
+name: Refresh asks again and shows the account again
+tags:
+  - account
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: account-ready
+- tapOn:
+    id: refresh-button
+- assertVisible:
+    id: account-ready
+- assertVisible: "Operating account"

@@ -14,7 +14,7 @@ lacks an OPTIONAL target is a visible skip (a `notice:` line on stderr), never a
 A service runs its mandatory targets only (check-fast, verify; `test` is part of verify and the
 unit's own CI does not run it separately), and when `verify` is there and the language's template
 `verify` has `check-fast` among its prerequisites (VERIFY_RUNS_CHECK_FAST; the selftest pins that
-against the three Makefiles) only `verify` is emitted: the template's CI runs it once, not twice.
+against each language's Makefile) only `verify` is emitted: the template's CI runs it once, not twice.
 `check-fast` must still exist (a missing one is a failure). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
 package.json script names behind check-fast and test (`typecheck test`; `verify` is those two, so it is not emitted); a database runs every one of ORDER the unit has.
 With a second argument it appends FOUR lines: matrix=<json> (the line above, byte for byte what it was before the browser

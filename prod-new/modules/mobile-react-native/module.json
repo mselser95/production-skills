@@ -1,0 +1,28 @@
+{
+  "id": "mobile-react-native",
+  "requires": ["monorepo-root", "design-system", "web-react"],
+  "conflicts": [],
+  "source": ".",
+  "slots": {
+    "SCOPE": {
+      "literal": "ds-scope",
+      "description": "npm scope WITHOUT the leading @, for package names (@ds-scope/mobile). The literal is a valid package name on purpose. Assembly replaces every occurrence of the literal in file contents and paths. The same slot design-system and web-react declare: give it once."
+    }
+  },
+  "unit_kind": "package",
+  "placement": {
+    "apps/**": "root"
+  },
+  "exclude": [
+    "README.md",
+    "scripts/**"
+  ],
+  "units": [
+    {
+      "id": "mobile",
+      "kind": "app",
+      "language": "ts",
+      "path": "apps/mobile"
+    }
+  ]
+}

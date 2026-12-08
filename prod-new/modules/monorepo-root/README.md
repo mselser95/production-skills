@@ -189,7 +189,7 @@ Measured on GNU make 3.81 (macOS), 4.3 (Debian bookworm) and 4.4.1 (Ubuntu 26.04
 
 ## The root CI workflow (`.github/workflows/monorepo-ci.yml`)
 
-In a monorepo the Go and Rust unit workflows under `services/<id>/.github/` are not read by GitHub, and this root workflow
+In a monorepo the workflows a service unit ships under `services/<id>/.github/` are not read by GitHub, and this root workflow
 runs a SUBSET of what a unit's own workflows run: on a pull request a Go unit gets `make verify` (which includes `check-fast`
 and `e2e`), `make probe-selftests`, `govulncheck ./...` and `gosec -exclude-generated ./...`, each from the unit's directory
 at the version the Go template pins; a Python or Rust unit gets `make verify`; a TS package gets its package targets. What a
@@ -257,8 +257,8 @@ it is pinned against the root `package.json` (`packageManager` for pnpm, `.nvmrc
 | NATS, RabbitMQ, Terraform (broker, infra units) | `make check-fast` then `make verify` (their `verify` does not include `check-fast`; Terraform's Makefile is not in the tree yet, so it is treated the same until it lands); pinned containers | none exists |
 | TS | the package's `pnpm run` targets, after node (the major in `.nvmrc`) and pnpm (`packageManager`) | none exists |
 
-Discovery emits only `verify` for a service whose template `verify` has `check-fast` as a prerequisite (all three service languages;
-the suite reads the three Makefiles), so `check-fast` is not run twice; a missing `check-fast` is still a discovery failure.
+Discovery emits only `verify` for a service whose template `verify` has `check-fast` as a prerequisite (every service language in `VERIFY_RUNS_CHECK_FAST` of `scripts/monorepo-ci-matrix.py`;
+the suite reads each language's Makefile), so `check-fast` is not run twice; a missing `check-fast` is still a discovery failure.
 
 ### Pinned exceptions
 The root leg does NOT run these, on purpose (the list lives in the selftest; each line is one item of the Go template's workflows):
@@ -302,7 +302,8 @@ Needs PyYAML on the runner's `python3` (the module already requires it). Tested 
 ## Browser tiers
 
 A TypeScript unit of kind `app` HAS a browser tier iff its `package.json` has a script named `e2e`. The contract, which the web
-app of a repository implements and this root only runs:
+app of a repository implements and this root only runs (a mobile app, `mobile-react-native`, is a TypeScript `app` with NO `e2e` script: its device lane is opt in and has no
+runner image, so the root discovers it as `typecheck` and `test` only):
 
 - `e2e/runner-image` in the unit directory: exactly one line, a container image reference pinned by digest
   (`<registry>/<path>:<tag>@sha256:<64 hex>`; a registry port, when present, is 1-65535 with no leading zero). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.

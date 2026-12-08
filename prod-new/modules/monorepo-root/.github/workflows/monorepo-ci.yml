@@ -1,5 +1,5 @@
 # monorepo-ci.yml -- the ROOT workflow of a monorepo: it runs every unit of repo.yaml. In a
-# monorepo the Go and Rust unit workflows live under services/<id>/.github/, where GitHub never
+# monorepo the workflows a service unit ships live under services/<id>/.github/, where GitHub never
 # reads them; this file, at the repository root, is what runs those units' gates.
 # Shape: discover (repo.yaml -> matrix, fails on an empty or broken inventory) + root (the root
 # gate: `make settings-check`, workspace and catalog rules) -> units (one leg per unit: toolchain,

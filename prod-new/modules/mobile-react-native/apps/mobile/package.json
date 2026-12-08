@@ -1,0 +1,49 @@
+{
+  "name": "@ds-scope/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "description": "The smallest real mobile application over the web-react and design-system packages: one account screen (React Native, Expo), typed results from the api-client, formatting from the format package, values from the design-system tokens.",
+  "engines": { "node": ">=24 <27" },
+  "scripts": {
+    "start": "expo start",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "pnpm --filter @ds-scope/tokens run build && eslint . && jest --ci && node scripts/bundle-check.ts",
+    "bundle": "node scripts/bundle-check.ts",
+    "doctor": "expo-doctor",
+    "audit": "pnpm audit --prod --audit-level=high"
+  },
+  "dependencies": {
+    "@ds-scope/api-client": "workspace:*",
+    "@ds-scope/format": "workspace:*",
+    "@ds-scope/tokens": "workspace:*",
+    "expo": "catalog:",
+    "expo-build-properties": "catalog:",
+    "expo-secure-store": "catalog:",
+    "react": "catalog:rn",
+    "react-dom": "catalog:rn",
+    "react-native": "catalog:",
+    "react-native-safe-area-context": "catalog:"
+  },
+  "devDependencies": {
+    "@babel/core": "catalog:",
+    "@react-native/eslint-plugin": "catalog:",
+    "@react-native/jest-preset": "catalog:",
+    "@testing-library/react-native": "catalog:",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "babel-preset-expo": "catalog:",
+    "eslint": "catalog:",
+    "eslint-plugin-expo": "catalog:",
+    "eslint-plugin-react-hooks": "catalog:",
+    "jest": "catalog:",
+    "jest-expo": "catalog:",
+    "react-server-dom-webpack": "catalog:",
+    "test-renderer": "catalog:",
+    "typescript": "catalog:ts6",
+    "typescript-eslint": "catalog:"
+  }
+}
