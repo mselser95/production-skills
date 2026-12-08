@@ -153,3 +153,23 @@ groups:
           summary: "More than 30 redo log switches in the last hour"
           description: "v$log_history shows over 30 switches in an hour (one every 2 minutes): a bulk load or a log group that is too small. TUNABLE: 30."
           runbook: "oracle/observability/RUNBOOK.md#oracleredoswitchratehigh"
+
+      - alert: OracleAccountExpiry
+        expr: oracledb_accounts_min_days_to_expiry < 14
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A module account's password expires within 14 days"
+          description: "dba_users shows a module account whose password expires in under 14 days (or already did). The service profile has no life time, so this means someone changed the profile. TUNABLE: 14."
+          runbook: "oracle/observability/RUNBOOK.md#oracleaccountexpiry"
+
+      - alert: OracleAccountNotOpen
+        expr: oracledb_accounts_not_open > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A module account is locked or expired"
+          description: "A module account (migrator, ledger, rw, ro or monitor) is not OPEN for 5m: locked by failed logons (ORA-28000), expired, or locked by an operator. Pooled sessions keep working until they are recycled, then the application cannot connect."
+          runbook: "oracle/observability/RUNBOOK.md#oracleaccountnotopen"

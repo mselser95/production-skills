@@ -17,6 +17,8 @@ services:
     # the root filesystem stays writable on purpose: the database writes its diagnostic and trace directories under /opt/oracle (measured, README)
     tmpfs:
       - /backup:size=1g,uid=54321,gid=54321,mode=0750
+      # the bootstrap's password file and Data Pump's parameter file live here (RAM, mode 0700): a SIGKILLed script cannot leave a password on the container's disk layer
+      - /run/ora:size=1m,uid=54321,gid=54321,mode=0700
     volumes:
       - oracle-data:/opt/oracle/oradata
       - ./bootstrap:/bootstrap:ro
@@ -37,6 +39,33 @@ services:
       timeout: 20s
       retries: 30
       start_period: 40s
+  # THE MIGRATION BOUNDARY: migrations run in THIS container, not in the server's. Same image (the client tools), but another OS user (1000: not `oracle`, not in `dba`, so
+  # `CONNECT / AS SYSDBA` has no OS authentication to use: ORA-12547, observed), no SYS secret, no data volume, no /backup, read-only root, no capabilities, network only.
+  # Start it with `bash bootstrap/dc.sh run --rm migrate` (or `... migrate repair N`); it is not part of `up`.
+  migrate:
+    image: container-registry.oracle.com/database/free:23.26.4.0@sha256:f5a1791bf5628fd1a97e07584ff5ac5537da5021c23e70f5083f48c8fcd6476e
+    profiles: ["migrate"]
+    entrypoint: ["bash", "/bootstrap/migrate.sh"]
+    command: []
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 200
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    environment:
+      ORA_SVC: "oracle:1521/FREEPDB1"
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+    depends_on:
+      oracle:
+        condition: service_healthy
+    secrets:
+      - oracle_migrator_password
+      - oracle_ledger_password
 volumes:
   oracle-data: {}
 secrets:

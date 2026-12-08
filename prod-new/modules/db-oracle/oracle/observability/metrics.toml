@@ -59,9 +59,9 @@ select nvl(sum(ssolderrcnt), 0) as snapshot_too_old_errors, nvl(sum(nospaceerrcn
 
 [[metric]]
 context = "logons"
-metricsdesc = { failed_5m = "Failed logon attempts in the last 5 minutes (unified audit policy APP_LOGON_FAILED), read through the narrow view sys.app_failed_logons_5m." }
+metricsdesc = { failed_5m = "Failed logon attempts in the last 5 minutes (unified audit policy APP_LOGON_FAILED), read through the narrow view app_obs.failed_logons_5m (owned by a locked schema)." }
 request = '''
-select failed_5m from sys.app_failed_logons_5m
+select failed_5m from app_obs.failed_logons_5m
 '''
 
 [[metric]]
@@ -87,4 +87,11 @@ request = '''
 select nvl(sum(m.used_space * t.block_size), 0) as bytes
 from dba_tablespace_usage_metrics m join dba_tablespaces t on t.tablespace_name = m.tablespace_name
 where t.contents = 'PERMANENT' and t.tablespace_name not in ('SYSTEM', 'SYSAUX')
+'''
+
+[[metric]]
+context = "accounts"
+metricsdesc = { min_days_to_expiry = "Days until the first password expiry among the module's five accounts (99999 = none expires: the service profile has no life time); negative = already expired.", not_open = "Module accounts whose status is not OPEN (locked, expired, expired and locked)." }
+request = '''
+select nvl(min(days_to_expiry), 99999) as min_days_to_expiry, nvl(sum(not_open), 0) as not_open from app_obs.account_state
 '''

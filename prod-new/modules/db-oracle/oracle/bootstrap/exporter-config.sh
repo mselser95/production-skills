@@ -9,7 +9,7 @@ out=${1:?usage: exporter-config.sh OUTFILE}
 pw=$(read_secret "${ORACLE_SECRETS_DIR:-$here/../secrets}/oracle_monitor_password")
 umask 077
 {
-  printf 'databases:\n  default:\n    username: ora_monitor\n    password: "%s"\n    url: oracle:1521/FREEPDB1\n    queryTimeout: 5\n    maxOpenConns: 2\n    maxIdleConns: 2\n' "$pw"
+  printf 'databases:\n  default:\n    username: ora_monitor\n    password: "%s"\n    url: oracle:1521/FREEPDB1\n    queryTimeout: 5\n    connMaxLifetime: 1m\n    maxOpenConns: 2\n    maxIdleConns: 2\n' "$pw"
   printf 'metrics:\n  default: /etc/exporter/metrics.toml\nlog:\n  level: info\n  format: logfmt\n  destination: /dev/stderr\nweb:\n  listenAddresses: [":9161"]\n'
 } >"$out"
 chmod 0444 "$out"

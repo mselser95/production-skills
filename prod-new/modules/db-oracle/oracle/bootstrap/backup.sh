@@ -21,7 +21,7 @@ set -euo pipefail
 S=${SECRETS_DIR:-/run/secrets}
 DUMP=${DUMP_DIR:-/backup}
 TS=$(date -u +%Y%m%dT%H%M%SZ)
-PF=$(umask 077; mktemp "${TMPDIR:-/tmp}/dp.XXXXXX")
+PF=$(umask 077; mktemp "${ORA_RUNDIR:-/run/ora}/dp.XXXXXX")   # tmpfs: the parameter file holds a password
 trap 'rm -f "$PF"' EXIT
 LASTDP=""
 die() { echo "REFUSE: $*" >&2; [ -z "$LASTDP" ] || printf '%s\n' "$LASTDP" | tail -n 15 >&2; exit 1; }

@@ -7,7 +7,8 @@ tests, a runbook, and a static check with a mutation-tested selftest. Everything
 
 ```
 bash bootstrap/dc.sh up -d --wait oracle        # secrets first: secrets/README.md. Cold start: see Resources
-bash bootstrap/dc.sh exec oracle bash /bootstrap/init.sh
+bash bootstrap/dc.sh exec oracle bash /bootstrap/init.sh   # accounts, hardening, ledger (as SYS, inside the server)
+bash bootstrap/dc.sh run --rm migrate                      # the migrations, in the client container (another OS user, network only)
 bash bootstrap/dc.sh --obs up -d exporter       # after bootstrap/exporter-config.sh secrets/exporter_config.yaml
 ```
 
@@ -71,8 +72,11 @@ pulls from the vendor's registry. Nothing of Oracle's is copied here.
 | Unified auditing policies `APP_LOGON_FAILED` and `APP_ACCOUNT_DDL` | unified auditing is on in the image (`V$OPTION`), a core feature with no option licence. Failed logons feed an alert |
 | Migration runner: one idempotent statement per file, ledger `started`/`applied`, row-lock for the run, `repair` | Oracle DDL commits implicitly: there is no transaction to wrap a file in. `CREATE ... IF NOT EXISTS` and `DROP ... IF EXISTS` exist from 23ai, which is what makes a re-run safe. `DBMS_LOCK` would need a grant and an instance-wide name; a row lock needs neither and dies with its session |
 | `SYSTEM` and `PDBADMIN` locked; the CDB root's only OPEN password account is `SYS` | the image sets both to the SYS password and they accepted TCP logins from the compose network (*observed*: `logged-in-as-SYSTEM`, `logged-in-as-PDBADMIN` before the fix; `ORA-28000` after, and after a container restart). `acl-check` fails if any other account is OPEN with a password, in the PDB or in the root |
-| Migration files run through `sqlplus -R 3`, behind a static reader that allowlists the statement start | `-R 3` blocks HOST, `!`, `@`, SPOOL, EDIT (`SP2-0738`) but **not** CONNECT, SET or EXEC (*observed*), so `oracle_sql.py` refuses a file that starts with anything but a DML/DDL keyword. Before this, `HOST touch` ran as `oracle` and `CONNECT / AS SYSDBA` created a table owned by SYS in the CDB root (*observed*) |
-| The monitor reads one number from the audit trail through `SYS.APP_FAILED_LOGONS_5M`, never the trail | the base trail holds statements and user names; `ORA-00942` for the monitor on `AUDSYS.UNIFIED_AUDIT_TRAIL` |
+| Migrations run in a separate CLIENT container (`migrate`), as another OS user, over the network only | **This is the boundary** (see Migration boundary below). Before it, a migration ran in the server container as `oracle`, which can `CONNECT / AS SYSDBA`: `HOST touch` ran, `CONNECT / AS SYSDBA` and a `#CONNECT / AS SYSDBA` line in the middle of a statement each created a table owned by SYS in the CDB root (*observed*, with `-R 3` on). In the client container (uid 1000, not in `dba`, no SYS secret, read-only root) the same command fails with `ORA-12547` |
+| The monitor reads two narrow views, `APP_OBS.FAILED_LOGONS_5M` and `APP_OBS.ACCOUNT_STATE`, never the trail or the dictionary | `APP_OBS` is a schema nobody can log into (`NO AUTHENTICATION`, locked) that holds exactly two `SELECT`s, both `WITH GRANT OPTION`: without the option a view owner cannot let another user read through it (`ORA-41900`, *observed*), so `acl-check` lists that pair as the one allowed grant option. The views are not `SYS`-owned (the vendor advises against objects in SYS). The monitor gets `ORA-00942` on the base trail |
+| Service accounts: `PASSWORD_LIFE_TIME UNLIMITED` (lockout after 5 failures and the verify function stay); alerts `OracleAccountExpiry` and `OracleAccountNotOpen` as a net | with a life time, the pooled sessions of a service survive the expiry and a year after the last bootstrap every NEW connection fails: an outage nothing announces. Rotation is a procedure (below) |
+| The exporter recycles its connections (`connMaxLifetime: 1m`) | its pooled sessions SURVIVE `ALTER USER ... ACCOUNT LOCK` (*observed*: 2 INACTIVE sessions, reused by every scrape, `oracledb_up` stayed 1 for 90 s and more). With the lifetime, a locked or expired monitor turns `oracledb_up` to 0 within about a minute (63 s measured; the live lane asserts 150 s) |
+| The bootstrap's password file and Data Pump's parameter file live on a tmpfs (`/run/ora`) | a SIGKILLed script cannot leave a password on the container's disk layer; `oracle-live.sh` kills a bootstrap and scans the layer for the module's passwords |
 | NOARCHIVELOG | `ENABLE_ARCHIVELOG` is read only when the image creates a database and the prebuilt one ships in ARCHIVELOG (*observed*), so `init.sh` switches it off (about 20 s: mount, alter, open, PDBs reopened and their state saved). Archives went to the container's writable layer with nothing deleting them. Lost: point-in-time recovery and RMAN online backups, which the module never offered. Kept: logical backups, instance recovery. Not kept: an alert on the recovery area (there is none) |
 | Backup: Data Pump only, `PARALLEL=1`, no compression option | parallel Data Pump is not in Free. RMAN and Flashback Database are in Free and were **not** run (README, Not proven) |
 | Exporter: the vendor's `oracle-db-appdev-monitoring` 2.5.3 (`container-registry.oracle.com/database/observability-exporter`, UPL; its source repository's LICENSE.txt is MIT), digest `sha256:3cfbbffd38744d563889442610da76936cfc7b203e2cca79c8272d9d377669ce` | the vendor's own, anonymous pull; the community `oracledb_exporter` is the project it was forked from. Own `metrics.toml` instead of the default file (which reads `gv$` views the least-privilege monitor does not hold) |
@@ -125,6 +129,24 @@ The only `DROP USER` in the module's scripts is `drop_scratch`, which refuses un
   the order of magnitude is minutes, not hours, but it was not measured at 12 GB).
 * RMAN backup and Flashback Database are in Free and would add physical and point-in-time recovery (RMAN needs ARCHIVELOG); **neither was run**.
 
+## Migration boundary
+
+**In one sentence: the migrator account's privileges are the boundary of what a migration can do (it cannot create a synonym into another schema, read `dba_users`, or touch the ledger, whatever the reader allows, and dynamic SQL cannot even appear in a migration); the static reader and restricted mode are nets.** Together with the OS boundary:
+
+| Layer | What it does | Strength |
+|---|---|---|
+| The `migrate` client container: OS user 1000 (not `oracle`, not in `dba`), the same image only for its client tools, no SYS secret, no data volume, no `/backup`, read-only root, no capabilities, network only | there is no OS authentication to use: `CONNECT / AS SYSDBA` fails (`ORA-12547`), even smuggled with the default client settings; a TCP login as SYS needs a password the container does not have | **boundary** (proved live, with the server container as the red control: there the same line becomes SYS) |
+| The migrator account's privileges (`CREATE SESSION/TABLE/SEQUENCE/VIEW`, quota, `EXECUTE` on `DBMS_FLASHBACK`, read/write on the dump directory) | bound what a migration can do over the network; the ledger is another account's | **boundary** |
+| `sqlplus -R 3` | refuses `HOST`, `!`, `@`, `START`, `SPOOL`, `EDIT` (`SP2-0738`); it does NOT refuse `CONNECT`, `SET`, `EXEC` | net |
+| The client settings of the runner (`SQLPREFIX` off, `BLOCKTERMINATOR` off, `DEFINE` off, `ESCAPE` off, `CMDSEP` off) | SQL*Plus reads some lines by their first character even inside a statement: `#` (the default prefix) ran `CONNECT / AS SYSDBA` in the middle of a `CREATE TABLE` as SYS in the root (*observed*). Each setting has a live red control | net |
+| `oracle_sql.py`, the one reader used by the runner and the check | tokenises literals and comments, allowlists the first word, and refuses every LINE that starts with `#`, `.`, `/` (other than a `/*` comment opener: a migration holds no PL/SQL block, so there is no allowed use of a `/` line), `@`, `!`, `$`, `~`, or a SQL*Plus command word, wherever it sits, including inside a literal or a comment | net |
+
+The reader refuses `.5` at the start of a line and a column named `host` or `start` at the start of a line (false refusals: put the first token on the previous line, or quote the name).
+
+## Rotating a password
+
+Service accounts do not expire. To rotate: write the new value into `secrets/oracle_<account>_password` (the rules in `secrets/README.md`), `bash bootstrap/dc.sh exec oracle bash /bootstrap/init.sh` (it re-applies every password, unlocks the accounts and re-checks them; reuse limits are off so the same value is accepted too), restart the application and the exporter (regenerate `exporter_config.yaml` with `bootstrap/exporter-config.sh` for the monitor). Pooled sessions keep the old password until recycled; a new connection needs the new one. `OracleAccountNotOpen` fires if an account ends up locked or expired.
+
 ## Differences an application developer will meet
 
 Each row was printed by the pinned server in `oracle-live.sh` (a `FACT` or `PASS` line). **Refuted** rows are things this module expected or Postgres/MySQL habits would suggest, and the server said otherwise.
@@ -158,7 +180,7 @@ Each row was printed by the pinned server in `oracle-live.sh` (a `FACT` or `PASS
 | Roles from `GRANT role` are available in PL/SQL | Roles are disabled inside definer's-rights PL/SQL; `APP_RW`/`APP_RO` get rights through two roles, so a stored procedure in another schema needs direct grants |
 | `-R 3` makes sqlplus safe for untrusted files | **Partly refuted:** `HOST`, `!`, `@`, `SPOOL`, `EDIT` are refused (`SP2-0738`) but `CONNECT`, `SET`, `EXEC` still run. `CONNECT / AS SYSDBA` inside a migration created a table owned by SYS **in the CDB root** (before the fix). The static reader allowlists the statement start; `-R 3` is the second layer |
 | `--` always starts a comment | Not inside a literal: `SELECT '--' FROM dual; GRANT ...` hid the rest of the line from a line-based stripper. The reader now tokenises literals (`'..'`, `q'[..]'`, `n'..'`), quoted identifiers and comments first |
-| Revoking PUBLIC's EXECUTE is free of side effects | The revokes invalidated 432 Oracle-owned objects on the pinned image; `UTL_RECOMP.RECOMP_SERIAL` (serial: parallel recompilation is not in Free) revalidates most, but a few in Oracle-maintained components stay INVALID (observed: `CTXSYS.TEXTOPTSTATS`, `MDSYS.SDO_PC_PKG`, `MDSYS.SEM_RDFCTX_DR`, `GSMADMIN_INTERNAL.DBMS_GSM_*`: Text, Spatial, global data services), none of which this module uses; which revoked package each needs was not traced (`oracle-live.sh` prints the count and owners). `20-hardening.sql` fails if a schema that is NOT Oracle-maintained ends up with more invalid objects than before |
+| Revoking PUBLIC's EXECUTE is free of side effects | The revokes invalidated 432 Oracle-owned objects on the pinned image; most revalidate after `UTL_RECOMP.RECOMP_SERIAL` (serial: parallel recompilation is not in Free). 7 did not, and `dba_dependencies` named why: `CTXSYS.TEXTOPTSTATS` needs `HTTPURITYPE`; `MDSYS.SDO_PC_PKG` and `MDSYS.SEM_RDFCTX_DR` need `HTTPURITYPE`, `UTL_FILE`, `UTL_HTTP`, `UTL_TCP`; `GSMADMIN_INTERNAL.DBMS_GSM_*` need `DBMS_SCHEDULER`, `UTL_TCP`. Those three Oracle schemas now get exactly those `EXECUTE`s directly (they had them through PUBLIC; no module account does, and `acl-check` keeps proving it): the live lane then finds **zero** invalid objects. The alternative, keeping `DBMS_SCHEDULER`, `DBMS_JOB` and `DBMS_ADVISOR` out of the revoke list, would not have fixed `HTTPURITYPE`, `UTL_*`. `20-hardening.sql` fails if the revokes leave more invalid objects than before |
 | A killed client stops its statement | **Refuted:** the DDL kept waiting for its lock on the server and completed after the runner was killed (the index existed) |
 | The image locks the accounts it does not need | **Refuted:** `SYSTEM` and `PDBADMIN` had the SYS password and accepted TCP logins from the compose network (`logged-in-as-SYSTEM`); locked by `init.sh`, still locked after a container restart |
 | `ENABLE_ARCHIVELOG=false` turns archiving off | **Refuted for this image:** the variable is read only when the image creates a database; the prebuilt one stays ARCHIVELOG, archiving to `$ORACLE_HOME/dbs/arch` inside the container's writable layer (no recovery area is configured, so no `ORA-00257`; the container disk fills instead). `init.sh` runs the 20 s mount / `NOARCHIVELOG` / open switch |
@@ -174,7 +196,7 @@ The exporter scrapes `V$` and `DBA_` views with `ORA_MONITOR` (named grants, no 
 
 | Alert | Series | Behaviour that moves it (driven live) |
 |---|---|---|
-| `OracleDown` | `oracledb_up` | the monitor account locked and its sessions killed: `oracledb_up` went 1 to 0 |
+| `OracleDown` | `oracledb_up` | the monitor account LOCKED, its pooled sessions left alone: `oracledb_up` went 1 to 0 in 63 s (`connMaxLifetime: 1m`); before that setting it stayed 1 indefinitely |
 | `OracleExporterAbsent` | `absent(oracledb_up)` | the exporter stopped (rule test; not driven live) |
 | `OracleRestarted` | `oracledb_instance_uptime_seconds` | a restart (rule test; the live series is the real uptime) |
 | `OracleSessionsHigh` / `OracleProcessesHigh` | `oracledb_resource_current_utilization` / `_limit_value` | 30 idle sessions took sessions from 91 to 121 of 322 (the alert needs 258; the series is proven to move, the 80 percent line is a rule test) |
@@ -185,6 +207,7 @@ The exporter scrapes `V$` and `DBA_` views with `ORA_MONITOR` (named grants, no 
 | `OracleUserDataNearFreeCap` | `oracledb_userdata_bytes` | creating a 300000-row table moved it live (the 80 percent line, 10.3 GB, is a rule test; filling 10 GB was not attempted) |
 | `OracleTempHigh` | `oracledb_tablespace_used_percent{tablespace="TEMP"}` | the series is real; spilling a sort past the PGA was not driven (rule test); the generic tablespace alerts exclude TEMP so the two never page on one condition |
 | `OracleRedoSwitchRateHigh` | `oracledb_redo_switches_1h` | three `ALTER SYSTEM SWITCH LOGFILE` moved it live; the 30 per hour line is a rule test |
+| `OracleAccountExpiry` / `OracleAccountNotOpen` | `oracledb_accounts_min_days_to_expiry`, `oracledb_accounts_not_open` | locking `APP_RO`, then expiring it (`password expire`), moved `not_open` to 1 live; re-applying the password cleared it |
 | `OracleUndoPressure` | `oracledb_undo_snapshot_too_old_errors`, `_out_of_space_errors` | present and 0; `ORA-01555` was not reproduced |
 | `OracleScrapeErrors` | `oracledb_exporter_last_scrape_error` | one grant revoked from `ORA_MONITOR` makes it non-zero; restored, it returns to 0 |
 
@@ -193,6 +216,8 @@ tablespace pair is exclusive: warning above 85 up to 95, critical above 95). `Or
 present and 0 in the scrape and its rule is tested with synthetic input.
 
 ## Not proven
+
+From the migration-boundary round: the client container was proved on Docker Desktop (arm64) with `user: 1000:1000`; on a Linux host the same uid needs the image's `ORACLE_HOME` readable by others (it was, here) and the secret files readable by uid 1000 (`0444` in a `0700` directory); a client container on another host, and TLS between it and the server, were not run; `sqlplus -R 3` was verified for the commands listed, not for every SQL*Plus command; whether SQL*Plus has line-start features beyond the ones listed in older or newer releases.
 
 What the review round added: a restore on a Linux amd64 host (the OS-authenticated `impdp` was run on arm64 only); an export under a writer that overruns `undo_retention`; whether `V$SQL_MONITOR`
 needs the Tuning Pack and whether tablespace groups are core (neither was in the part of the manual I could read); whether a *new* PUBLIC grant by an Oracle patch is caught (only the targeted names are).

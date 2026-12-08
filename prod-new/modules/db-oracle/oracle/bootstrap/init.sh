@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init.sh - the bootstrap, run inside the server container as the image's `oracle` user: SYS by OS authentication creates the tablespace, profile,
-# accounts, roles, hardening, audit policies, ledger and the dump directory; then the migrations run (migrate.sh) and the ACL check must pass.
+# accounts, roles, hardening, audit policies, ledger and the dump directory; then the ACL check must pass (the migrations run afterwards in the `migrate` client container).
 # Idempotent: a second run converges. Passwords come from /run/secrets files and reach sqlplus as DEFINEs on STDIN (never argv).
 set -euo pipefail
 # shellcheck source=/dev/null
@@ -8,8 +8,14 @@ set -euo pipefail
 S=${SECRETS_DIR:-/run/secrets}
 # the passwords go into a mode-0600 file as `define` lines, removed on exit: no environment variable and no argv ever holds one (oracle-live.sh checks
 # /proc/<pid>/environ and cmdline of every process while this runs)
-DF=$(umask 077; mktemp "${TMPDIR:-/tmp}/ora-defines.XXXXXX")
+# The file lives on a TMPFS (RAM, /run/ora, declared in compose, mode 0700) and is removed on every exit path this shell can catch (EXIT, TERM, INT, HUP); a SIGKILL cannot be caught, but
+# then the file is in RAM only: it never reaches the container's disk layer (oracle-live.sh kills a bootstrap and scans that layer).
+RUNDIR=${ORA_RUNDIR:-/run/ora}
+[ -d "$RUNDIR" ] && [ -w "$RUNDIR" ] || { echo "REFUSE: $RUNDIR is not a writable tmpfs (compose declares it); the password file would land on a disk layer" >&2; exit 1; }
+DF=$(umask 077; mktemp "$RUNDIR/defines.XXXXXX")
 trap 'rm -f "$DF"' EXIT
+trap 'rm -f "$DF"; exit 143' TERM
+trap 'rm -f "$DF"; exit 130' INT HUP
 for r in migrator ledger rw ro monitor; do
   v=$(read_secret "$S/oracle_${r}_password") || exit 1
   printf 'define pw_%s = "%s"\n' "$r" "$v" >>"$DF"
@@ -38,9 +44,10 @@ printf "CREATE OR REPLACE DIRECTORY app_dump_dir AS '%s';\nGRANT READ, WRITE ON 
 cat /conf/sqlnet.ora >"$ORACLE_HOME/network/admin/sqlnet.ora"
 enc=$(printf "select network_service_banner from v\$session_connect_info where sid = sys_context('userenv','sid');\n" | ora app_ro "$S/oracle_ro_password")
 case $enc in *"AES256 Encryption service adapter"*) echo "init: network encryption AES256 negotiated";; *) echo "REFUSE: a new session is not AES256 encrypted" >&2; exit 1;; esac
-bash /bootstrap/migrate.sh
+# the MIGRATIONS do not run here: they run in the `migrate` client container (another OS user, network only; compose.yml), because a migration is untrusted SQL and the
+# `oracle` user of this container can `CONNECT / AS SYSDBA`. Run them next: bash bootstrap/dc.sh run --rm migrate
 # SYSTEM is a common DBA user with the SYS password: lock it in the root (and in every container)
 printf 'ALTER USER system ACCOUNT LOCK CONTAINER=ALL;\n' | ora_root >/dev/null || { echo "REFUSE: could not lock SYSTEM in the root" >&2; exit 1; }
 echo "init: acl-check"
 bash /bootstrap/acl-check.sh
-echo "init: ok"
+echo "init: ok (next: bash bootstrap/dc.sh run --rm migrate)"

@@ -149,15 +149,16 @@ def run(R, MANIFEST, ONLY):
     want = {"oracle": "%s:%s@%s" % (il.get("oracle.image"), il.get("oracle.tag"), il.get("oracle.digest")),
             "exporter": "%s:%s@%s" % (ol.get("exporter.image"), ol.get("exporter.tag"), ol.get("exporter.digest"))}
     ci, oi = images(comp), images(obs)
-    if ci != [want["oracle"]]: fail("IMAGE-PIN", "compose.yml image %s must equal image.lock %s" % (ci, want["oracle"]))
+    if ci != [want["oracle"]] * 2: fail("IMAGE-PIN", "compose.yml has the services oracle and migrate, both on the image of image.lock: %s must equal 2 x %s" % (ci, want["oracle"]))
     if oi != [want["exporter"]]: fail("IMAGE-PIN", "compose.observability.yml image %s must equal observability/image.lock %s" % (oi, want["exporter"]))
     # ---------- compose rules ----------
     for nm, t in (("compose.yml", comp), ("compose.observability.yml", obs)):
         if re.search(r"^\s*ports:", t, flags=re.M): fail("NO-PORTS", "%s publishes a port (use the compose network or docker exec)" % nm)
         for key, pat in (("cap_drop ALL", r"cap_drop:\s*\[\s*ALL\s*\]"), ("no-new-privileges", r"no-new-privileges:true"), ("cpus", r"^\s*cpus:\s*[0-9.]+"), ("mem_limit", r"^\s*mem_limit:\s*\d+[mg]")):
-            if not re.search(pat, t, flags=re.M): fail("HARDENING", "%s lacks %s" % (nm, key))
-        m = re.search(r"pids_limit:\s*(\d+)", t)
-        if not m or int(m.group(1)) > 2048: fail("HARDENING", "%s needs pids_limit <= 2048" % nm)
+            need_n = 2 if nm == "compose.yml" else 1          # the server AND the migrate client are both hardened
+            if len(re.findall(pat, t, flags=re.M)) < need_n: fail("HARDENING", "%s lacks %s (every service needs it)" % (nm, key))
+        pl = [int(x) for x in re.findall(r"pids_limit:\s*(\d+)", t)]
+        if len(pl) < (2 if nm == "compose.yml" else 1) or any(x > 2048 for x in pl): fail("HARDENING", "%s needs pids_limit <= 2048 on every service" % nm)
         for bad in (r"privileged:\s*true", r"cap_add:", r"docker\.sock", r"network_mode:\s*host", r"pid:\s*host", r"ipc:\s*host", r"userns_mode:\s*host"):
             if re.search(bad, t): fail("HARDENING", "%s has %s" % (nm, bad))
         if re.search(r"^\s*(ORACLE_PWD|[A-Z_]*PASSWORD[A-Z_]*|DB_PASSWORD)\s*:", t, flags=re.M): fail("SECRETS", "%s puts a password in the environment (use a file secret)" % nm)
@@ -270,7 +271,7 @@ def run(R, MANIFEST, ONLY):
     if re.search(r"WITH (ADMIN|GRANT) OPTION", ru): fail("ROLE", "10-roles.sql grants WITH ADMIN/GRANT OPTION")
     for m in re.finditer(r"CREATE USER IF NOT EXISTS (\w+)([^;]*);", ru):
         if "NO AUTHENTICATION" not in m.group(2) and "PROFILE APP_PROFILE" not in m.group(2): fail("ROLE", "account %s has no PROFILE APP_PROFILE" % m.group(1))
-        if "QUOTA" not in m.group(2) and m.group(1) not in ("APP_LEDGER", "APP_RW", "APP_RO", "ORA_MONITOR"): fail("ROLE", "account %s has no explicit QUOTA" % m.group(1))
+        if "QUOTA" not in m.group(2) and m.group(1) not in ("APP_LEDGER", "APP_RW", "APP_RO", "ORA_MONITOR", "APP_OBS"): fail("ROLE", "account %s has no explicit QUOTA" % m.group(1))
     if "PASSWORD_VERIFY_FUNCTION" not in ru or "FAILED_LOGIN_ATTEMPTS" not in ru: fail("ROLE", "the password profile needs a verify function and a lockout")
     for rel in sorted(have):
         if not rel.endswith((".sql", ".sh")) or rel in ("bootstrap/10-roles.sql", "bootstrap/backup.sh", "bootstrap/acl-check.sql", "bootstrap/acl-check.sh"): continue
@@ -284,9 +285,9 @@ def run(R, MANIFEST, ONLY):
     if sum(l.count("DROP USER") for l in bk.splitlines() if not l.lstrip().startswith("#")) != 1 or "DRILL_[0-9A-F]{8}" not in bk or "profile = 'APP_DRILL_PROFILE'" not in bk: fail("ROLE", "backup.sh must hold exactly one DROP USER, guarded by the DRILL_ name pattern AND the APP_DRILL_PROFILE marker")
     # ---------- ACL-CHECK ----------
     ash = rdo("bootstrap/acl-check.sh", "ACL-CHECK"); asq = rdo("bootstrap/acl-check.sql", "ACL-CHECK")
-    for need in ("grep -qx 'ACL-DONE accounts=6'", "ACL-FAIL", "rc", "exit 1"):
+    for need in ("grep -qx 'ACL-DONE accounts=7'", "ACL-FAIL", "rc", "exit 1"):
         if need not in ash: fail("ACL-CHECK", "acl-check.sh lost %r (it must pass only on a positive end marker)" % need)
-    for need in ("dba_sys_privs", "dba_role_privs", "dba_tab_privs", "UNION SELECT username, 'PUBLIC', 'PUBLIC' FROM accts", "closure", "admin_option", "LIKE '%ANY%'", "UNLIMITED TABLESPACE"):
+    for need in ("dba_sys_privs", "dba_role_privs", "dba_tab_privs", "UNION SELECT username, 'PUBLIC', 'PUBLIC' FROM accts", "closure", "admin_option", "SELECT 'APP_OBS'", "LIKE '%ANY%'", "UNLIMITED TABLESPACE"):
         if need not in asq: fail("ACL-CHECK", "acl-check.sql lost %r" % need)
     for p in DANGEROUS:
         if "'%s'" % p not in asq: fail("ACL-CHECK", "acl-check.sql does not list %s among the dangerous packages" % p)
@@ -295,18 +296,32 @@ def run(R, MANIFEST, ONLY):
 
     # ---------- ACCOUNTS (inside ACL-CHECK) ----------
     hd = rdo("bootstrap/20-hardening.sql", "ACL-CHECK"); ini = rdo("bootstrap/init.sh", "ACL-CHECK")
-    for need in ("ALTER USER pdbadmin ACCOUNT LOCK", "ALTER USER system ACCOUNT LOCK", "app_failed_logons_5m", "-20010"):
+    for need in ("ALTER USER pdbadmin ACCOUNT LOCK", "ALTER USER system ACCOUNT LOCK", "app_obs.failed_logons_5m", "app_obs.account_state", "-20010", "HTTPURITYPE", "UTL_RECOMP.RECOMP_SERIAL"):
         if need not in hd: fail("ACL-CHECK", "20-hardening.sql lost %r (PDBADMIN/SYSTEM stay locked; the monitor reads the audit trail through the narrow view; the PUBLIC revokes are re-verified)" % need)
     if "ALTER USER system ACCOUNT LOCK CONTAINER=ALL" not in ini: fail("ACL-CHECK", "init.sh does not lock SYSTEM in the root")
     if "ROOT-OPEN" not in ash or "ROOT-DONE" not in ash: fail("ACL-CHECK", "acl-check.sh lost the CDB-root account audit")
     if "NOT IN ('SYS','APP_MIGRATOR','APP_LEDGER','APP_RW','APP_RO','ORA_MONITOR')" not in asq: fail("ACL-CHECK", "acl-check.sql lost the OPEN-account allow list")
     if "unified_audit_trail" in rdo("bootstrap/10-roles.sql", "ACL-CHECK").lower(): fail("ACL-CHECK", "10-roles.sql grants the audit trail (the monitor gets the narrow view only)")
-    if re.search(r"(?i)unified_audit_trail", rdo("observability/metrics.toml", "METRICS")): fail("METRICS", "metrics.toml reads the base audit trail (use sys.app_failed_logons_5m)")
+    if re.search(r"(?i)unified_audit_trail", rdo("observability/metrics.toml", "METRICS")): fail("METRICS", "metrics.toml reads the base audit trail (use app_obs.failed_logons_5m)")
     if "seconds_in_wait" in rdo("observability/metrics.toml", "METRICS"): fail("METRICS", "metrics.toml uses seconds_in_wait (deprecated; use wait_time_micro)")
     # ---------- BACKUP (inside ROLE) ----------
     bks = rdo("bootstrap/backup.sh", "ROLE")
     for need in ("flashback_scn=$scn", "get_system_change_number", "userid=\"/ as sysdba\"", "remap_schema=APP_MIGRATOR:$n", "exp=$(do_export)", "do_restore \"$f\""):
         if need not in bks: fail("ROLE", "backup.sh lost %r (a consistent export, OS-authenticated restore, a drill that restores the module's own export)" % need)
+    # ---------- MIGRATION BOUNDARY (inside MIGRATION) ----------
+    ms2 = re.search(r"\n  migrate:\n(.*?)(?=\nvolumes:)", comp, flags=re.S); mg = ms2.group(1) if ms2 else ""
+    if not mg: fail("MIGRATION", "compose.yml has no `migrate` service: migrations must run in a client container that is not the server (another OS user, network only)")
+    else:
+        if not re.search(r'user:\s*"?1000:1000"?', mg): fail("MIGRATION", "the migrate service must run as a non-oracle OS user (1000:1000), or `CONNECT / AS SYSDBA` works again")
+        if "oracle_sys_password" in mg or "oracle_pwd" in mg: fail("MIGRATION", "the migrate service must not hold the SYS secret")
+        if "oracle-data" in mg or "/backup" in mg or "/run/ora" in mg: fail("MIGRATION", "the migrate service must not mount the data volume, /backup or the bootstrap's tmpfs")
+        if not re.search(r"read_only:\s*true", mg) or "bootstrap/migrate.sh" not in mg: fail("MIGRATION", "the migrate service must be read-only and run bootstrap/migrate.sh")
+    if re.search(r"bash /bootstrap/migrate\.sh|\bmigrate\.sh\b", re.sub(r"(?m)^\s*#.*$", "", rdo("bootstrap/init.sh", "MIGRATION"))): fail("MIGRATION", "init.sh runs the migrations inside the server container (the oracle user there can CONNECT / AS SYSDBA)")
+    for need in ("set sqlprefix off", "set blockterminator off", "set define off", "set escape off", "set cmdsep off", "set sqlterminator on"):
+        if need not in lb: fail("MIGRATION", "lib.sh ora_r lost %r (a client feature that reads a LINE as a command)" % need)
+    if "connMaxLifetime: 1m" not in rdo("bootstrap/exporter-config.sh", "METRICS"): fail("METRICS", "exporter-config.sh lost connMaxLifetime: pooled sessions survive a locked account and oracledb_up stays 1")
+    if "PASSWORD_LIFE_TIME UNLIMITED" not in rdo("bootstrap/10-roles.sql", "ROLE"): fail("ROLE", "10-roles.sql: service accounts need PASSWORD_LIFE_TIME UNLIMITED (an expiry is a silent outage a year later)")
+    if "/run/ora:" not in comp or "RUNDIR=${ORA_RUNDIR:-/run/ora}" not in rdo("bootstrap/init.sh", "SECRETS") or "${ORA_RUNDIR:-/run/ora}" not in rdo("bootstrap/backup.sh", "SECRETS"): fail("SECRETS", "the password file and the Data Pump parameter file must live on the /run/ora tmpfs")
     # ---------- ENV (inside SECRETS) ----------
     for rel in ("bootstrap/init.sh", "bootstrap/lib.sh"):
         t = rdo(rel, "SECRETS")

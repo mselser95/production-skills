@@ -14,6 +14,8 @@ oracledb_undo_snapshot_too_old_errors            # alert OracleUndoPressure
 oracledb_undo_out_of_space_errors                # alert OracleUndoPressure
 oracledb_userdata_bytes                          # alert OracleUserDataNearFreeCap: the Free edition caps user data at 12 GB
 oracledb_redo_switches_1h                        # alert OracleRedoSwitchRateHigh
+oracledb_accounts_min_days_to_expiry            # alert OracleAccountExpiry (a password close to its expiry; with the service profile none expires, so this is a net)
+oracledb_accounts_not_open                       # alert OracleAccountNotOpen (a module account locked or expired)
 oracledb_sessions_value                          # dashboard-only: sessions by status and type
 oracledb_locks_blocked_sessions                  # dashboard-only: how many sessions are blocked
 oracledb_transactions_open                       # dashboard-only: open transactions

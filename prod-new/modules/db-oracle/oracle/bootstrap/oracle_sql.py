@@ -36,6 +36,15 @@ FEATURES = NOT_IN_FREE + PACK_OR_OPTION
 # packages the PUBLIC revoke in 20-hardening.sql targets (the runner refuses a migration naming them too)
 PUBLIC_REVOKED = ["UTL_FILE", "UTL_HTTP", "UTL_TCP", "UTL_SMTP", "UTL_INADDR", "HTTPURITYPE", "DBMS_LDAP", "DBMS_JAVA", "DBMS_JOB", "DBMS_ADVISOR", "DBMS_SCHEDULER"]
 DANGEROUS = PUBLIC_REVOKED + ["DBMS_DATAPUMP"]
+# SQL*Plus reads some lines by their FIRST character or word even in the middle of a statement, a literal that spans lines or a comment: the SQLPREFIX character (`#`) runs a
+# client command at once (observed live: `#CONNECT / AS SYSDBA` inside an open CREATE TABLE ran as SYS in the CDB root, under -R 3), BLOCKTERMINATOR (`.`) ends input, `/` runs the
+# buffer, `@ ! $` start a script / shell command, and `~` is the character the runner's preamble moves SQLPREFIX to. A migration holds no PL/SQL block, so NO line may start with
+# any of them (the only `/` allowed is the opener of a block comment, `/*`); a line that starts with a client command word is refused too, as a second net (a column named `host`
+# at the start of a line is a false refusal: indent after the paren or quote the name).
+LINE_FIRST_CHARS = "#.@!$~"
+SQLPLUS_WORDS = ["HOST", "CONNECT", "CONN", "DISCONNECT", "SPOOL", "EXEC", "EXECUTE", "DEFINE", "ACCEPT", "PROMPT", "PAUSE", "START", "STA", "SAVE", "STORE", "GET",
+  "EDIT", "ED", "PASSWORD", "PASSW", "COPY", "SHUTDOWN", "STARTUP", "WHENEVER", "REMARK", "REM", "SQLPLUS", "RUN", "RECOVER", "ARCHIVE", "ATTRIBUTE", "TIMING", "TTITLE",
+  "BTITLE", "REPHEADER", "REPFOOTER", "XQUERY", "VARIABLE", "VAR", "PRINT", "CLEAR", "BREAK", "COMPUTE", "COLUMN", "COL", "SHOW", "DESCRIBE", "DESC"]
 STARTERS = {"CREATE", "ALTER", "DROP", "INSERT", "UPDATE", "DELETE", "MERGE", "COMMENT", "TRUNCATE", "RENAME"}
 FORBID = [r"\bGRANT\b", r"\bREVOKE\b", r"\bCREATE (OR REPLACE )?(USER|ROLE|PROFILE|TABLESPACE|DIRECTORY|PLUGGABLE|DATABASE LINK|AUDIT|SYNONYM PUBLIC|PUBLIC)\b",
   r"\bALTER (USER|ROLE|PROFILE|TABLESPACE|SYSTEM|DATABASE|PLUGGABLE|SESSION)\b", r"\bDROP (USER|ROLE|PROFILE|TABLESPACE|PLUGGABLE|DIRECTORY|DATABASE|PUBLIC)\b",
@@ -123,6 +132,24 @@ def feature_hits(codeu, dangerous=False):
     return hits
 
 
+def check_lines(text):
+    """One finding per LINE (not statement) that SQL*Plus would read as a client command wherever it sits, literals and comments included."""
+    out = []
+    for n, raw in enumerate(text.split("\n"), 1):
+        t = raw.strip()
+        if not t: continue
+        c = t[0]
+        if c in LINE_FIRST_CHARS:
+            out.append("line %d starts with %r, which SQL*Plus reads as a client command (SQLPREFIX, block terminator, script, shell) even inside a statement, a literal or a comment" % (n, c))
+        elif c == "/" and not t.startswith("/*"):
+            out.append("line %d starts with `/`, which runs the SQL*Plus buffer (no PL/SQL block is allowed in a migration, so there is no allowed use of it; only a `/*` comment opener may start a line)" % n)
+        else:
+            m = re.match(r"([A-Za-z]+)(?=[\s;]|$)", t)
+            if m and m.group(1).upper() in SQLPLUS_WORDS:
+                out.append("line %d starts with the SQL*Plus command word %s (a client command even in the middle of a statement)" % (n, m.group(1).upper()))
+    return out
+
+
 def split_statements(toks):
     stmts, cur = [], []
     for t in toks:
@@ -139,13 +166,17 @@ def check_migration(text):
     stmts, tail = split_statements(toks)
     if tail: out.append("text after the last `;` (line %d): a migration is exactly one statement ending in `;`" % tail[0][2])
     if len(stmts) != 1: out.append("a migration must hold exactly one statement (found %d terminated by `;`)" % len(stmts))
-    first = toks[0]
+    out += check_lines(text)
+    body = [t for t in toks]
+    while body and body[0][0] == "hint": body = body[1:]          # a leading /*+ hint */ is allowed before the statement
+    if not body: return out + ["the file holds no statement"]
+    first = body[0]
     if not (first[0] == "word" and first[1].upper() in STARTERS):
         out.append("line %d starts with %r, which is not an allowed SQL statement start %s: SQL*Plus commands (HOST, !, $, @, START, CONNECT, SET, SPOOL, EXEC...) are not SQL and are refused" % (first[2], first[1], sorted(STARTERS)))
     lines = text.split("\n")
     for t in toks:
         if t[0] == "punct" and t[1] == "/" and not [u for u in toks if u[2] == t[2] and u is not t]: out.append("line %d is a lone `/` (it would run the buffer)" % t[2])
-    lo, hi = toks[0][2], toks[-1][2]
+    lo, hi = first[2], toks[-1][2]
     for ln in range(lo, hi + 1):
         if ln - 1 < len(lines) and not lines[ln - 1].strip(): out.append("line %d is blank inside the statement (sqlplus ends a statement at a blank line)" % ln)
     ct, base = code_text(toks); cu = re.sub(r"\s+", " ", ct)

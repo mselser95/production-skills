@@ -35,13 +35,16 @@ ora() {
   out=$({ printf 'whenever sqlerror exit failure rollback\nwhenever oserror exit failure\nset heading off feedback off pagesize 0 linesize 500 trimspool on verify off define off\nconnect %s/"%s"@//%s\n' "$u" "$pw" "$ORA_SVC"; cat; } | sqlplus -S -L /nolog 2>&1); rc=$?
   _ora_post "$out" "$rc" "$pw"
 }
-# ora_r USER PWFILE: like ora, for UNTRUSTED SQL files (migrations): `sqlplus -R 3` disables HOST, !, @, @@, START, SPOOL, EDIT, GET, SAVE, STORE (verified live by
-# scripts/oracle-live.sh; -R 3 does NOT block CONNECT, SET, DEFINE, EXEC: the static reader in oracle_sql.py refuses a file that starts a statement with any of them).
-# `set sqlblanklines on` keeps a blank line from ending a statement early.
+# ora_r USER PWFILE: like ora, for UNTRUSTED SQL files (migrations). LAYERS, in order of strength (README, Migration boundary):
+#  1. THE BOUNDARY: the runner calls this from the `migrate` client container: another OS user (not oracle, not in dba), no SYS secret, no bequeath, network only. A smuggled
+#     `CONNECT / AS SYSDBA` fails there (ORA-12547), and the migrator account's privileges bound what it can do over the network.
+#  2. NETS: `sqlplus -R 3` (HOST, !, @, @@, START, SPOOL, EDIT, GET, SAVE, STORE refused; NOT CONNECT, SET, EXEC), the client settings below, and the static reader (oracle_sql.py).
+# The settings turn off the client features that read a LINE as a command: SQLPREFIX (default `#`, runs a command in the middle of a statement; OFF is accepted), BLOCKTERMINATOR
+# (`.`), DEFINE (`&x` prompts and swallows the next input line), ESCAPE, CMDSEP; sqlblanklines on keeps a blank line from ending a statement.
 ora_r() {
   local u=$1 pf=$2 pw out rc
   pw=$(read_secret "$pf") || return 1
-  out=$({ printf 'whenever sqlerror exit failure rollback\nwhenever oserror exit failure\nset heading off feedback off pagesize 0 linesize 500 trimspool on verify off define off sqlblanklines on\nconnect %s/"%s"@//%s\n' "$u" "$pw" "$ORA_SVC"; cat; } | sqlplus -S -L -R 3 /nolog 2>&1); rc=$?
+  out=$({ printf 'whenever sqlerror exit failure rollback\nwhenever oserror exit failure\nset heading off feedback off pagesize 0 linesize 500 trimspool on verify off\nset sqlprefix off\nset blockterminator off\nset define off\nset escape off\nset cmdsep off\nset sqlterminator on\nset sqlblanklines on\nconnect %s/"%s"@//%s\n' "$u" "$pw" "$ORA_SVC"; cat; } | sqlplus -S -L -R 3 /nolog 2>&1); rc=$?
   _ora_post "$out" "$rc" "$pw"
 }
 # ora_sys: SQL on stdin, run as SYS by OS authentication (no password) with the current container = the PDB. The bootstrap's passwords reach sqlplus as `define`

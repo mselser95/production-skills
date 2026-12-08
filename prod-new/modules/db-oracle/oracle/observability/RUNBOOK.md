@@ -93,3 +93,16 @@ More than 30 online redo log switches in the last hour.
 1. `SELECT TO_CHAR(first_time,'YYYY-MM-DD HH24') AS hour, COUNT(*) AS switches FROM v$log_history WHERE first_time > SYSDATE - 1 GROUP BY TO_CHAR(first_time,'YYYY-MM-DD HH24') ORDER BY 1;`
 2. `SELECT group#, bytes/1048576 AS mb, status FROM v$log;`
 Fix: a bulk load or a mass update (batch it, commit in chunks), or redo groups that are too small for the write rate (add larger groups: `ALTER DATABASE ADD LOGFILE ...`, drop the small ones once INACTIVE).
+
+## OracleAccountExpiry
+A module account's password expires within 14 days (or has expired). The service profile `APP_PROFILE` has `PASSWORD_LIFE_TIME UNLIMITED`, so this fires only if someone changed the profile or an account.
+1. `SELECT username, account_status, expiry_date, profile FROM dba_users WHERE username IN ('APP_MIGRATOR','APP_LEDGER','APP_RW','APP_RO','ORA_MONITOR');`
+2. `SELECT limit FROM dba_profiles WHERE profile = 'APP_PROFILE' AND resource_name = 'PASSWORD_LIFE_TIME';`
+Fix: put the account back on `APP_PROFILE` (`ALTER USER ... PROFILE app_profile`) and re-run `init.sh`, or rotate the password (README, Rotating a password).
+
+## OracleAccountNotOpen
+A module account is locked or expired. Existing pooled sessions keep working until the pool recycles them, then the application cannot connect: act before that.
+1. `SELECT username, account_status, lock_date, expiry_date FROM dba_users WHERE username IN ('APP_MIGRATOR','APP_LEDGER','APP_RW','APP_RO','ORA_MONITOR');`
+2. `SELECT event_timestamp, dbusername, userhost, return_code FROM unified_audit_trail WHERE action_name = 'LOGON' AND return_code <> 0 ORDER BY event_timestamp DESC FETCH FIRST 10 ROWS ONLY;`
+Fix: `LOCKED(TIMED)` (ORA-28000) after 5 wrong passwords opens by itself after 15 minutes, or `ALTER USER x ACCOUNT UNLOCK`; find the client with the wrong password first (userhost above).
+

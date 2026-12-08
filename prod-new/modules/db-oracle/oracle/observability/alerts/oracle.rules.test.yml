@@ -395,3 +395,49 @@ tests:
       - eval_time: 10m
         alertname: OracleTablespaceHigh
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_accounts_min_days_to_expiry{instance="a"}'
+        values: '5x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleAccountExpiry
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "A module account's password expires within 14 days"
+              description: "dba_users shows a module account whose password expires in under 14 days (or already did). The service profile has no life time, so this means someone changed the profile. TUNABLE: 14."
+              runbook: "oracle/observability/RUNBOOK.md#oracleaccountexpiry"
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_accounts_min_days_to_expiry{instance="a"}'
+        values: '99999x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleAccountExpiry
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_accounts_not_open{instance="a"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleAccountNotOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: a
+            exp_annotations:
+              summary: "A module account is locked or expired"
+              description: "A module account (migrator, ledger, rw, ro or monitor) is not OPEN for 5m: locked by failed logons (ORA-28000), expired, or locked by an operator. Pooled sessions keep working until they are recycled, then the application cannot connect."
+              runbook: "oracle/observability/RUNBOOK.md#oracleaccountnotopen"
+  - interval: 1m
+    input_series:
+      - series: 'oracledb_accounts_not_open{instance="a"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OracleAccountNotOpen
+        exp_alerts: []

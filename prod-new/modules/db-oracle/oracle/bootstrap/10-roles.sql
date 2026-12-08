@@ -9,6 +9,8 @@ set define on verify off feedback off
 CREATE TABLESPACE IF NOT EXISTS app_data DATAFILE '/opt/oracle/oradata/FREE/FREEPDB1/app_data01.dbf' SIZE 64M AUTOEXTEND ON NEXT 32M MAXSIZE 4G;
 
 -- a password policy for a template: lock after 5 failures for 15 minutes, a complexity function, a bounded session count
+-- SERVICE accounts: PASSWORD_LIFE_TIME is UNLIMITED on purpose. With a life time, the pooled sessions of a service survive the expiry and then every NEW connection fails a year after the
+-- last bootstrap (an outage that nothing announces); rotation is a procedure (README, Rotating a password), watched by the OracleAccountExpiry / OracleAccountNotOpen alerts.
 -- Password reuse is UNLIMITED on purpose: init.sh re-applies the secret files on every run and a reuse limit makes that fail with ORA-28007 (observed).
 -- CREATE PROFILE has no IF NOT EXISTS (ORA-11600, observed): create-if-missing in a block, then ALTER to converge
 BEGIN
@@ -17,11 +19,14 @@ EXCEPTION WHEN OTHERS THEN IF SQLCODE != -2379 THEN RAISE; END IF;   -- ORA-0237
 END;
 /
 ALTER PROFILE app_profile LIMIT
-  FAILED_LOGIN_ATTEMPTS 5 PASSWORD_LOCK_TIME 15/1440 PASSWORD_LIFE_TIME 365 PASSWORD_GRACE_TIME 14
+  FAILED_LOGIN_ATTEMPTS 5 PASSWORD_LOCK_TIME 15/1440 PASSWORD_LIFE_TIME UNLIMITED PASSWORD_GRACE_TIME 14
   PASSWORD_REUSE_MAX UNLIMITED PASSWORD_REUSE_TIME UNLIMITED PASSWORD_VERIFY_FUNCTION ora12c_strong_verify_function
   SESSIONS_PER_USER 40 IDLE_TIME 60;
 -- the application schema owner and the ledger owner cannot be logged into: they own objects, nothing connects as them
 CREATE USER IF NOT EXISTS app_meta NO AUTHENTICATION DEFAULT TABLESPACE app_data TEMPORARY TABLESPACE temp QUOTA 10M ON app_data;
+
+-- the owner of the monitor's two narrow views (20-hardening.sql): locked and NO AUTHENTICATION, so nobody can log in as it; it owns no table and has no quota
+CREATE USER IF NOT EXISTS app_obs NO AUTHENTICATION ACCOUNT LOCK DEFAULT TABLESPACE app_data TEMPORARY TABLESPACE temp;
 
 CREATE ROLE IF NOT EXISTS app_rw_role;
 CREATE ROLE IF NOT EXISTS app_ro_role;

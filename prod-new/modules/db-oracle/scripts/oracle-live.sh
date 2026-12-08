@@ -29,6 +29,7 @@ fact() { echo "FACT $1"; }
 want() { case "$3" in *"$2"*) ok "$1";; *) bad "$1 (wanted '$2', got '$(printf %s "$3" | tail -n 4 | tr '\n' ' ' | cut -c1-260)')";; esac; }
 rm_created() { # remove what THIS run created, by the ids recorded in $IDS (kind id), each validated as 64 hex
   local kind id pass
+  for id in $(docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$P" 2>/dev/null); do [[ $id =~ ^[0-9a-f]{64}$ ]] && echo "c $id" >>"$IDS"; done   # compose run containers carry OUR project label
   for pass in c v n; do       # containers first, then their volumes, then the network they were attached to
   while read -r kind id; do
     [ "$kind" = "$pass" ] || continue
@@ -62,7 +63,12 @@ sq() { local u=$1 a=${2:-}; [ -n "$a" ] || a=$(account "$u"); dx bash -c '. /boo
 sqs() { dx bash -c '. /bootstrap/lib.sh; ora_sys' 2>&1 || true; }          # as SYS in the PDB
 account() { case $1 in app_migrator) echo migrator;; app_ledger) echo ledger;; app_rw) echo rw;; app_ro) echo ro;; ora_monitor) echo monitor;; esac; }
 sqa() { sq "$1" "$(account "$1")"; }
-mig() { dx bash -c 'MIGRATIONS_DIR=$1 MIGRATE_LOCK_WAIT=${2:-3} bash /bootstrap/migrate.sh' _ "$1" "${2:-3}" 2>&1; }
+# MIGRATIONS run in the `migrate` CLIENT container (another OS user, network only), never in the server container. A directory of migrations is a HOST directory mounted over /migrations.
+MIGD=$W/mig; mkdir -p "$MIGD"
+mdir() { rm -rf "${MIGD:?}/$1"; mkdir -p "$MIGD/$1"; cp "$OR"/migrations/*.sql "$MIGD/$1/"; chmod -R a+rX "$MIGD"; echo "$MIGD/$1"; }
+mig() { DCX run --rm -T -v "$1:/migrations:ro" -e MIGRATE_LOCK_WAIT="${2:-3}" ${3:+-e MIGRATE_DDL_LOCK_TIMEOUT="$3"} migrate 2>&1; }
+migc() { DCX run --rm -T --entrypoint bash migrate -c "$1" 2>&1; }          # any shell command inside the client container
+mig_cid() { docker ps -q --no-trunc --filter "label=com.docker.compose.project=$P" --filter "label=com.docker.compose.service=migrate" | head -n 1; }
 if [ "${ORACLE_LIVE_ATTACH:-}" = 1 ]; then
   ID=$(DCX ps -q oracle) || exit 1
 else
@@ -77,8 +83,10 @@ else
   for n in $(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$v.NetworkID}} {{end}}' "$ID"); do echo "n $n" >>"$IDS"; done
   fact "image $IMG"; fact "cpus/memory/pids: $(docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' "$ID")"
   fact "memory in use right after healthy: $(docker stats --no-stream --format '{{.MemUsage}}' "$ID")"
-  run_fg dx bash /bootstrap/init.sh >"$W/init.log" 2>&1 && ok "bootstrap (accounts, hardening, ledger, migrations, acl-check) exits 0" || { bad "bootstrap"; tail -n 20 "$W/init.log"; exit 1; }
-  # while the bootstrap runs, every process's environment and command line is scanned for the passwords' shape (they are generated as Aa1_<hex>#Xz_): none may show
+  run_fg dx bash /bootstrap/init.sh >"$W/init.log" 2>&1 && ok "bootstrap (accounts, hardening, ledger, acl-check) exits 0" || { bad "bootstrap"; tail -n 20 "$W/init.log"; exit 1; }
+  BASE=$(mdir base)
+  m1=$(mig "$BASE" 3); want "migrations apply in the migrate client container" "migrate: 5 applied, 5 total" "$m1"
+  # while the bootstrap runs, every process's environment and command line is scanned for the MODULE passwords: none may show (the vendor image's own SYS password in its own processes is reported separately)
   ( dx bash -c 'pws=(); for r in migrator ledger rw ro monitor; do pws+=("$(cat /run/secrets/oracle_${r}_password)"); done; sys=$(cat /run/secrets/oracle_pwd); declare -A syspids=(); end=$((SECONDS+45)); seen=0; hits=0; while [ $SECONDS -lt $end ]; do for p in /proc/[0-9]*; do c=$(tr "\0" " " <"$p/cmdline" 2>/dev/null); case $c in *sqlplus*) seen=$((seen+1));; esac; for f in environ cmdline; do v=$(tr "\0" "\n" <"$p/$f" 2>/dev/null); for x in "${pws[@]}"; do if [[ $v == *"$x"* ]]; then hits=$((hits+1)); echo "HIT $f ${c:0:80}"; fi; done; if [[ $v == *"$sys"* && $p != /proc/self && $p != /proc/$$ ]]; then syspids[$p]=1; fi; done; done; sleep 0.05; done; echo "scan seen_sqlplus=$seen hits=$hits sys_password_in_${#syspids[@]}_processes"' >"$W/scan.out" 2>&1 ) & scanner=$!
   sleep 2
   b2=$(dx bash /bootstrap/init.sh 2>&1) && ok "second bootstrap is idempotent" || bad "second bootstrap failed: $(tail -n 3 <<<"$b2")"
@@ -86,7 +94,7 @@ else
   want "no process environment or command line held a MODULE password (migrator, ledger, rw, ro, monitor) while the bootstrap ran" "hits=0" "$(tail -n 1 "$W/scan.out")"
   fact "the vendor image itself exports the SYS password from /run/secrets/oracle_pwd into its own server processes: $(tail -n 1 "$W/scan.out" | grep -o 'sys_password_in_[0-9]*_processes') (readable by the oracle user and root only; not shown by docker inspect)"
   seen=$(grep -o 'seen_sqlplus=[0-9]*' "$W/scan.out" | cut -d= -f2); [ "${seen:-0}" -gt 0 ] && ok "the scan was not vacuous: it saw a sqlplus process $seen times" || bad "the scan never saw a sqlplus process"
-  want "second bootstrap applies nothing" "migrate: 0 applied, 5 total" "$b2"
+  want "second migrate applies nothing" "migrate: 0 applied, 5 total" "$(mig "$BASE" 3)"
 fi
 # --- server facts: every row of conf/settings.table is read back ---------------------------------------------------------------------------
 while IFS='|' read -r opt _req _note live; do
@@ -108,7 +116,18 @@ want "free-edition option check: Data Guard is off" "FALSE" "$(printf "select va
 syslogin() { dx bash -c '. /bootstrap/lib.sh; pw=$(read_secret /run/secrets/oracle_pwd); printf "whenever sqlerror continue\nconnect %s/\"%s\"@//%s\nselect 1 from dual;\n" "$1" "$pw" "$ORA_SVC" | sqlplus -S -L /nolog 2>&1 | sed "s/$pw/<redacted>/g"' _ "$1" 2>&1 || true; }
 want "SYSTEM is locked: a TCP login with the SYS password is refused (ORA-28000)" "ORA-28000" "$(syslogin system)"
 want "PDBADMIN is locked: a TCP login with the SYS password is refused (ORA-28000)" "ORA-28000" "$(syslogin pdbadmin)"
-fact "INVALID objects left by the PUBLIC revokes, by owner (Oracle-maintained components the module does not use): $(printf "select listagg(owner || ':' || n, ', ') within group (order by owner) from (select owner, count(*) n from dba_objects where status = 'INVALID' group by owner);\n" | sqs | tail -n 1)"
+want "no invalid object remains after the PUBLIC revokes (the Oracle components that needed them were granted directly)" "invalid=0" "$(printf "select 'invalid=' || count(*) from dba_objects where status = 'INVALID';\n" | sqs)"
+want "the password file of the bootstrap lives on a tmpfs" "tmpfs" "$(dx sh -c 'df -T /run/ora | tail -n 1')"
+# a SIGKILLed bootstrap leaves no module password on the container's disk layer (the password file is on the /run/ora tmpfs)
+( dx bash /bootstrap/init.sh >/dev/null 2>&1 ) & ib=$!
+sleep 1.5; dx bash -c 'pkill -9 -f "bash /bootstrap/init.sh"; pkill -9 sqlplus; true' >/dev/null 2>&1; wait "$ib" 2>/dev/null
+fact "after the SIGKILL: $(dx bash -c 'echo "files left in /run/ora (a tmpfs, RAM only): $(ls -A /run/ora | wc -l); filesystem: $(df -T /run/ora | tail -n 1 | tr -s " " | cut -d" " -f2)"')"
+left=$(dx bash -c 'ls -A /run/ora | wc -l' | tr -d ' \r'); [ "${left:-0}" -ge 1 ] && ok "non-vacuous: the kill caught the bootstrap mid-run (its password file was left behind, in RAM)" || bad "the kill missed the bootstrap (no password file left): the layer scan below would prove nothing"
+leak=$(dx bash -c 'pws=$(for r in migrator ledger rw ro monitor; do cat /run/secrets/oracle_${r}_password; echo; done); n=0; while IFS= read -r f; do n=$((n+1)); grep -qFf <(printf "%s\n" "$pws") "$f" 2>/dev/null && echo "LEAK $f"; done < <(find / -xdev \( -path /proc -o -path /sys -o -path /run/secrets \) -prune -o -type f -mmin -180 -size -3000k -print 2>/dev/null); echo "scanned=$n"')
+case $leak in *LEAK*) bad "a module password sits on the container's writable layer after a killed bootstrap: $(grep LEAK <<<"$leak" | head -n 3)";; *scanned=[1-9]*) ok "after a SIGKILLed bootstrap NO file on the container's writable layer holds a module password ($(grep -o 'scanned=[0-9]*' <<<"$leak"))";; *) bad "the layer scan did not run ($leak)";; esac
+want "the bootstrap still converges after the kill" "init: ok" "$(dx bash /bootstrap/init.sh 2>&1 | tail -n 1)"
+want "APP_OBS (the owner of the monitor's views) is locked and cannot log in" "LOCKED NONE" "$(printf "select account_status || ' ' || authentication_type from dba_users where username = 'APP_OBS';\n" | sqs)"
+fact "APP_OBS holds exactly: $(printf "select listagg(privilege || ' ' || owner || '.' || table_name || case when grantable = 'YES' then ' WITH GRANT OPTION' else '' end, '; ') within group (order by table_name) from dba_tab_privs where grantee = 'APP_OBS';\n" | sqs | tail -n 1)"
 fact "OPEN password accounts in the PDB: $(printf "select listagg(username, ',') within group (order by username) from dba_users where account_status = 'OPEN' and authentication_type = 'PASSWORD';\n" | sqs | tail -n 1)"
 fact "OPEN password accounts in the CDB root: $(printf "select listagg(username, ',') within group (order by username) from dba_users where account_status = 'OPEN' and authentication_type = 'PASSWORD';\n" | dx bash -c '. /bootstrap/lib.sh; ora_root' 2>&1 | tail -n 1)"
 fact "OPEN accounts WITHOUT a password (schema-only, cannot log in): $(printf "select count(*) from dba_users where account_status = 'OPEN' and authentication_type = 'NONE';\n" | sqs | tail -n 1 | tr -d ' \t')"
@@ -121,7 +140,7 @@ want "after a container RESTART PDBADMIN is still locked" "ORA-28000" "$(syslogi
 want "after a container RESTART the acl-check is green" "acl-check: ok" "$(dx bash /bootstrap/acl-check.sh 2>&1)"
 # the audit-trail view: the monitor reads one number, never the trail
 want "monitor cannot read the base audit trail" "ORA-00942" "$(printf 'whenever sqlerror continue\nselect count(*) from audsys.unified_audit_trail;\n' | sqa ora_monitor)"
-want "monitor reads the narrow view" "" "$(printf 'select failed_5m from sys.app_failed_logons_5m;\n' | sqa ora_monitor)"
+want "monitor reads the narrow view" "" "$(printf 'select failed_5m from app_obs.failed_logons_5m;\n' | sqa ora_monitor)"
 # --- roles: allowed and refused, each with its ORA- code ------------------------------------------------------------------------------------
 ref() { local who=$1 code=$2 desc=$3 sql=$4; local o; o=$(printf 'whenever sqlerror continue\n%s\n' "$sql" | sqa "$who"); want "$who refused: $desc ($code)" "$code" "$o"; }
 want "app_ro: SELECT allowed" "rows=" "$(printf "select 'rows=' || count(*) from app_migrator.customers;\n" | sqa app_ro)"
@@ -167,77 +186,98 @@ for how in "grant create any table to app_rw" "grant select on app_migrator.cust
   undo=${how/grant /revoke }; undo=${undo/ to / from }; printf '%s;\n' "$undo" | sqs >/dev/null
 done
 want "acl-check green again after the revokes" "acl-check: ok" "$(dx bash /bootstrap/acl-check.sh 2>&1)"
-# --- migrations -------------------------------------------------------------------------------------------------------------------------
-mkdir -p "$W/m" && cp "$OR"/migrations/*.sql "$W/m/" && chmod -R a+rX "$W/m"
-docker cp "$W/m" "$ID:/tmp/m" >/dev/null
-want "migrate: nothing to do on an unchanged set" "migrate: 0 applied, 5 total" "$(mig /tmp/m)"
-dx bash -c 'cp -R /tmp/m /tmp/m_chk && echo "-- edited" >> /tmp/m_chk/0001_customers.sql'; want "a changed applied file is refused (checksum)" "checksum" "$(mig /tmp/m_chk)"
-dx bash -c 'cp -R /tmp/m /tmp/m_gap && printf "CREATE TABLE IF NOT EXISTS g7 (a NUMBER(1));\n" > /tmp/m_gap/0007_gap.sql'; want "a gap is refused" "gap" "$(mig /tmp/m_gap)"
-dx bash -c 'cp -R /tmp/m /tmp/m_two && printf "CREATE TABLE IF NOT EXISTS g6 (a NUMBER(1));\nCREATE TABLE IF NOT EXISTS g7 (a NUMBER(1));\n" > /tmp/m_two/0006_two.sql'; want "two statements in one file are refused" "exactly one statement" "$(mig /tmp/m_two)"
-dx bash -c 'cp -R /tmp/m /tmp/m_drop && printf "DROP TABLE IF EXISTS customers;\n" > /tmp/m_drop/0006_drop.sql'; want "a DROP without an ack is refused" "destructive" "$(mig /tmp/m_drop)"
-dx bash -c 'cp -R /tmp/m /tmp/m_gr && printf "GRANT SELECT ON customers TO app_ro_role;\n" > /tmp/m_gr/0006_grant.sql'; want "a GRANT in a migration is refused" "forbidden" "$(mig /tmp/m_gr)"
-dx bash -c 'cp -R /tmp/m /tmp/m_awr && printf "CREATE VIEW v_awr AS SELECT * FROM dba_hist_snapshot;\n" > /tmp/m_awr/0006_awr.sql'; want "a licensed-pack view in a migration is refused" "licensed separately" "$(mig /tmp/m_awr)"
-# --- a migration FILE must not reach the OS or the ledger -----------------------------------------------------------------------------------------------------
-MK=/tmp/b72-marker
-dx rm -f "$MK"
-o=$(printf 'HOST touch %s\n' "$MK" | dx bash -c '. /bootstrap/lib.sh; ora_r app_migrator /run/secrets/oracle_migrator_password' 2>&1 || true)
-want "sqlplus -R 3 refuses HOST (SP2-0738)" "SP2-0738" "$o"
-dx test -e "$MK" && bad "the restricted sqlplus ran HOST: the marker exists" || ok "restricted sqlplus: HOST did not run (marker absent)"
-printf 'HOST touch %s\n' "$MK" | dx bash -c '. /bootstrap/lib.sh; ora app_migrator /run/secrets/oracle_migrator_password' >/dev/null 2>&1 || true
-dx test -e "$MK" && ok "control: the UNRESTRICTED sqlplus does run HOST (so the marker proves something)" || bad "control failed: HOST did not run even unrestricted"
-dx rm -f "$MK"
-for cmd in '@/bootstrap/grants.sql' '!touch /tmp/b72-marker' 'SPOOL /tmp/b72-spool' 'EDIT /tmp/b72-edit'; do
-  o=$(printf '%s\n' "$cmd" | dx bash -c '. /bootstrap/lib.sh; ora_r app_migrator /run/secrets/oracle_migrator_password' 2>&1 || true); fact "-R 3 and ${cmd%% *}: $(printf '%s' "$o" | grep -m1 -o 'SP2-[0-9]*: [^.]*' | head -n 1)"
+# --- the migration BOUNDARY (the client container), the nets, and the reader ----------------------------------------------------------------------------
+BASE=$(mdir base)
+want "migrate: nothing to do on an unchanged set" "migrate: 0 applied, 5 total" "$(mig "$BASE")"
+fact "the migrate client container runs as: $(migc 'echo "uid=$(id -u) groups=$(id -Gn)"' | tail -n 1) ; the server's oracle user: uid=$(dx id -u) groups=$(dx id -Gn)"
+want "BOUNDARY: in the client container CONNECT / AS SYSDBA fails (no OS authentication for this user: ORA-12547)" "ORA-12547" "$(migc "printf 'whenever sqlerror continue\nconnect / as sysdba\nselect user from dual;\n' | sqlplus -S -L -R 3 /nolog")"
+want "BOUNDARY: a #CONNECT smuggled inside a statement with the DEFAULT client settings is not SYS either" "ORA-12547" "$(migc "printf 'whenever sqlerror continue\nset heading off\ncreate table smuggled (\n#connect / as sysdba\n a number(1));\nselect user from dual;\n' | sqlplus -S -L -R 3 /nolog")"
+want "control: the same smuggled line in the SERVER container (oracle user, default settings) becomes SYS" "SYS" "$(dx bash -c "printf 'set heading off\ncreate table smuggled (\n#connect / as sysdba\n a number(1));\nselect user from dual;\n' | sqlplus -S -L -R 3 /nolog" 2>&1)"
+printf 'drop table if exists sys.smuggled purge;\n' | dx bash -c '. /bootstrap/lib.sh; ora_root' >/dev/null 2>&1
+want "the client container has no SYS secret and no bequeath path" "ORA-01017" "$(migc "printf 'whenever sqlerror continue\nconnect sys/nope@//oracle:1521/FREEPDB1 as sysdba\n' | sqlplus -S -L -R 3 /nolog; ls /run/secrets | tr '\n' ' '")"
+want "the client container sees only the migrator and ledger secrets" "oracle_ledger_password oracle_migrator_password" "$(migc 'ls /run/secrets | tr "\n" " "')"
+# the client features that read a LINE as a command, each with a red control (default settings) and a green one (the runner's preamble)
+cat >"$W/ctl.sh" <<'EOS'
+. /bootstrap/lib.sh
+pw=$(read_secret /run/secrets/oracle_migrator_password)
+{ printf 'whenever sqlerror continue\nset heading off feedback off pagesize 0\n'; printf '%b' "$1"; printf 'connect app_migrator/"%s"@//%s\n' "$pw" "$ORA_SVC"; printf '%b' "$2"; printf "select 'now-user=' || user from dual;\n"; } | sqlplus -S -L -R 3 /nolog 2>&1 | sed "s/$pw/<r>/g"
+EOS
+docker cp "$W/ctl.sh" "$ID:/tmp/ctl.sh" >/dev/null
+ctl() { dx bash /tmp/ctl.sh "$1" "$2"; }
+PFX='create table ctl1 (\n#connect / as sysdba\n a number(1));\n'
+want "CONTROL red: SQLPREFIX default (#) runs a client command in the middle of a statement (-R 3 does not stop CONNECT)" "now-user=SYS" "$(ctl '' "$PFX")"
+want "SQLPREFIX OFF (the runner's setting) turns the line into SQL text (ORA-00911)" "ORA-00911" "$(ctl 'set sqlprefix off\n' "$PFX")"
+want "CONTROL red: a multi-line string with a #-line is read as a command by default" "now-user=SYS" "$(ctl '' "select 'a\n#connect / as sysdba\nb' from dual;\n")"
+want "SQLPREFIX OFF: the same literal stays a literal" "now-user=APP_MIGRATOR" "$(ctl 'set sqlprefix off\n' "select 'a\n#connect / as sysdba\nb' from dual;\n")"
+DOT='create table ctl2 (\n.\n a number(1));\n'
+want "CONTROL red: BLOCKTERMINATOR default (.) ends input and rewrites the statement" "create table ctl2 (number(1))" "$(ctl '' "$DOT")"
+want "BLOCKTERMINATOR OFF: the dot is an error, nothing is rewritten (ORA-03050)" "ORA-03050" "$(ctl 'set blockterminator off\n' "$DOT")"
+want "CONTROL red: DEFINE default prompts and swallows the next line" "Enter value for x" "$(ctl '' "select '&x' from dual;\n")"
+want "DEFINE OFF: an & is just a character" "&x" "$(ctl 'set define off\n' "select '&x' from dual;\n")"
+printf 'drop table if exists sys.ctl1 purge;\ndrop table if exists sys.ctl2 purge;\n' | dx bash -c '. /bootstrap/lib.sh; ora_root' >/dev/null 2>&1; printf 'drop table if exists ctl2 purge;\ndrop table if exists app_migrator.ctl2 purge;\n' | sqs >/dev/null
+# -R 3 inside the client container: refused commands leave nothing behind
+want "-R 3 refuses HOST (SP2-0738) and the marker is absent" "marker-absent" "$(migc ". /bootstrap/lib.sh; printf 'HOST touch /tmp/mk\n' | ora_r app_migrator /run/secrets/oracle_migrator_password | grep -o 'SP2-0738'; test -e /tmp/mk && echo MARKER-EXISTS || echo marker-absent")"
+want "control: the UNRESTRICTED sqlplus does run HOST (so the marker proves something)" "MARKER-EXISTS" "$(migc ". /bootstrap/lib.sh; printf 'HOST touch /tmp/mk\n' | ora app_migrator /run/secrets/oracle_migrator_password >/dev/null 2>&1; test -e /tmp/mk && echo MARKER-EXISTS || echo marker-absent")"
+for cmd in '@/bootstrap/grants.sql' '!touch /tmp/mk' 'SPOOL /tmp/sp' 'EDIT /tmp/ed'; do
+  fact "-R 3 and ${cmd%% *}: $(migc ". /bootstrap/lib.sh; printf '%s\n' '$cmd' | ora_r app_migrator /run/secrets/oracle_migrator_password | grep -m1 -o 'SP2-[0-9]*: [^.]*'" | head -n 1)"
 done
-o=$(printf 'CONNECT / AS SYSDBA\nselect user from dual;\n' | dx bash -c '. /bootstrap/lib.sh; ora_r app_migrator /run/secrets/oracle_migrator_password' 2>&1 || true); fact "-R 3 does NOT block CONNECT (the static reader does): $(printf '%s' "$o" | tr '\n\t' '  ' | cut -c1-110)"
-dx test -e /tmp/b72-marker -o -e /tmp/b72-spool -o -e /tmp/b72-edit && bad "a restricted command left a file behind" || ok "-R 3: no file was created by touch, SPOOL or EDIT"
-refuse() { # NAME CONTENT FRAGMENT: the file must be refused by the runner, nothing may have run
-  local n=$1 out
-  dx bash -c 'rm -rf "/tmp/mr_$1" && cp -R /tmp/m "/tmp/mr_$1" && printf "%b" "$2" > "/tmp/mr_$1/0006_x.sql"' _ "$n" "$2"
-  out=$(mig "/tmp/mr_$n")
-  want "migration refused: $n" "$3" "$out"
-}
-refuse host "HOST touch $MK\nCREATE TABLE IF NOT EXISTS r1 (a NUMBER(1));\n" "starts with 'HOST'"
+# the reader: every refused LINE form and statement form, each through the runner, nothing may have run
+refuse() { local n=$1 d; d=$(mdir "r_$n"); printf '%b' "$2" > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"; want "migration refused: $n" "$3" "$(mig "$d")"; }
+refuse host "HOST touch /tmp/mk\nCREATE TABLE IF NOT EXISTS r1 (a NUMBER(1));\n" "starts with 'HOST'"
 refuse connect "CONNECT / AS SYSDBA\nCREATE TABLE IF NOT EXISTS r2 (a NUMBER(1));\n" "starts with 'CONNECT'"
-refuse bang "!touch $MK\nCREATE TABLE IF NOT EXISTS r3 (a NUMBER(1));\n" "SQL*Plus commands"
+refuse bang "!touch /tmp/mk\nCREATE TABLE IF NOT EXISTS r3 (a NUMBER(1));\n" "SQL*Plus commands"
 refuse at "@/bootstrap/grants.sql\n" "SQL*Plus commands"
-refuse blankline "CREATE TABLE IF NOT EXISTS r4 (a NUMBER(1))\n\nHOST touch $MK\n;\n" "blank inside the statement"
+refuse blankline "CREATE TABLE IF NOT EXISTS r4 (a NUMBER(1))\n\nHOST touch /tmp/mk\n;\n" "blank inside the statement"
+refuse prefix "CREATE TABLE IF NOT EXISTS r9 (\n#CONNECT / AS SYSDBA\n a NUMBER(1));\n" "starts with '#'"
+refuse prefixinliteral "INSERT INTO customers (email, name) VALUES ('x@example.test', 'a\n#connect / as sysdba\nb');\n" "starts with '#'"
+refuse prefixincomment "/* a\n#connect / as sysdba\n*/ CREATE TABLE IF NOT EXISTS r10 (a NUMBER(1));\n" "starts with '#'"
+refuse dotline "CREATE TABLE IF NOT EXISTS r11 (\n.\n a NUMBER(1));\n" "starts with '.'"
+refuse slashline "CREATE TABLE IF NOT EXISTS r12 (\n/\n a NUMBER(1));\n" "starts with \`/\`"
+refuse dollarline "CREATE TABLE IF NOT EXISTS r13 (\n\$id\n a NUMBER(1));\n" "starts with '\$'"
+refuse tildeline "CREATE TABLE IF NOT EXISTS r14 (\n~x\n a NUMBER(1));\n" "starts with '~'"
+refuse commandword "CREATE TABLE IF NOT EXISTS r15 (\nCONN / AS SYSDBA\n a NUMBER(1));\n" "SQL*Plus command word CONN"
 refuse dashstring "SELECT '--' FROM dual; GRANT SELECT ON customers TO PUBLIC\n;\n" "REFUSE"
 refuse dashinmemory "CREATE TABLE IF NOT EXISTS r5 (c VARCHAR2(5 CHAR) DEFAULT '--') INMEMORY\n;\n" "INMEMORY"
 refuse qquote "CREATE TABLE IF NOT EXISTS r6 (c VARCHAR2(40 CHAR) DEFAULT q'[--;]') INMEMORY;\n" "INMEMORY"
 refuse hintandcomment "CREATE TABLE IF NOT EXISTS r7 (a NUMBER(1)) /* x */ PARTITION BY HASH (a) PARTITIONS 2;\n" "PARTITION BY"
 refuse notinfree "CREATE VIEW IF NOT EXISTS r8 AS SELECT DBMS_WORKLOAD_REPLAY.X FROM dual; -- free-only: x\n" "DBMS_WORKLOAD_REPLAY"
-dx test -e "$MK" && bad "a refused migration still created the marker" || ok "no refused migration ran anything (marker absent)"
-want "no table of a refused migration exists, no GRANT to PUBLIC happened" "tables=0 grants=0" "$(printf "select 'tables=' || (select count(*) from dba_tables where owner = 'APP_MIGRATOR' and table_name in ('R1','R2','R3','R4','R5','R6','R7','R8')) || ' grants=' || (select count(*) from dba_tab_privs where grantee = 'PUBLIC' and table_name = 'CUSTOMERS') from dual;\n" | sqs)"
+d=$(mdir r_hint); printf '/*+ APPEND */ INSERT INTO customers (email, name) VALUES ('"'"'h@example.test'"'"', '"'"'H'"'"');\n' > "$d/0006_x.sql"; chmod a+r "$d/0006_x.sql"
+want "a statement that BEGINS with a hint comment is accepted by the reader (a false refusal before)" "rc=0" "$(DCX run --rm -T -v "$d:/migrations:ro" --entrypoint bash migrate -c 'python3 -I -B /bootstrap/oracle_sql.py migration /migrations/0006_x.sql; echo rc=$?' 2>&1)"
+want "no table of a refused migration exists, no GRANT to PUBLIC happened" "tables=0 grants=0" "$(printf "select 'tables=' || (select count(*) from dba_tables where owner = 'APP_MIGRATOR' and table_name in ('R1','R2','R3','R4','R5','R6','R7','R8','R9','R10','R11','R12','R13','R14','R15')) || ' grants=' || (select count(*) from dba_tab_privs where grantee = 'PUBLIC' and table_name = 'CUSTOMERS') from dual;\n" | sqs)"
+want "no object landed in the CDB root either" "root=0" "$(printf "select 'root=' || count(*) from cdb_objects where con_id = 1 and object_name like 'R%%' and owner = 'SYS' and created > sysdate - 1/24 and object_type = 'TABLE';\n" | dx bash -c '. /bootstrap/lib.sh; ora_root' 2>&1)"
 want "the ledger is untouched by the refusals (5 applied, none started)" "5|0" "$(printf "select (select count(*) from app_meta.schema_migrations where state = 'applied') || '|' || (select count(*) from app_meta.schema_migrations where state = 'started') from dual;\n" | sqs)"
+want "plain migration refusals: a changed applied file (checksum)" "checksum" "$(d=$(mdir chk); echo '-- edited' >> "$d/0001_customers.sql"; mig "$d")"
+want "a gap is refused" "gap" "$(d=$(mdir gap); printf 'CREATE TABLE IF NOT EXISTS g7 (a NUMBER(1));\n' > "$d/0007_gap.sql"; mig "$d")"
+want "a DROP without an ack is refused" "destructive" "$(d=$(mdir drp); printf 'DROP TABLE IF EXISTS customers;\n' > "$d/0006_drop.sql"; mig "$d")"
+want "a GRANT in a migration is refused" "forbidden" "$(d=$(mdir gr); printf 'GRANT SELECT ON customers TO app_ro_role;\n' > "$d/0006_grant.sql"; mig "$d")"
+want "a licensed-pack view in a migration is refused" "licensed separately" "$(d=$(mdir awr); printf 'CREATE VIEW v_awr AS SELECT * FROM dba_hist_snapshot;\n' > "$d/0006_awr.sql"; mig "$d")"
 # two concurrent runners: one holds the lock row (a migration blocked on a row lock keeps it busy), the second exits 75
-dx bash -c 'cp -R /tmp/m /tmp/m_c && printf "ALTER TABLE customers ADD (phone VARCHAR2(30 CHAR));\n" > /tmp/m_c/0006_phone.sql'
+DC=$(mdir c); printf 'ALTER TABLE customers ADD (phone VARCHAR2(30 CHAR));\n' > "$DC/0006_phone.sql"; chmod a+r "$DC/0006_phone.sql"
 ( printf 'select id from app_migrator.customers order by id fetch first 1 rows only for update;\nexec dbms_session.sleep(25);\n' | sqa app_rw >/dev/null 2>&1 ) & hold=$!
 sleep 4
-( mig /tmp/m_c 60 >"$W/r1.log" 2>&1 ) & r1=$!
-sleep 6
-o2=$(mig /tmp/m_c 3); rc2=$?
+( mig "$DC" 60 >"$W/r1.log" 2>&1 ) & r1=$!
+sleep 12
+o2=$(mig "$DC" 3); rc2=$?
 want "second concurrent runner is refused with the lock message" "REFUSE: lock: another migration is running" "$o2"
 [ "$rc2" = 75 ] && ok "second concurrent runner exits 75" || bad "second concurrent runner exit code $rc2 (wanted 75)"
 wait "$hold" 2>/dev/null; wait "$r1" 2>/dev/null
 want "the first runner applied the file once its blocking row lock ended" "applied 0006_phone.sql" "$(cat "$W/r1.log")"
 want "and the ledger holds exactly 6 applied rows" "6" "$(printf "select count(*) from app_meta.schema_migrations where state = 'applied';\n" | sqs)"
-# killed migration: the runner is killed while its DDL waits for a lock; the ledger stays 'started'; the next run refuses; repair; re-apply
-dx bash -c 'printf "CREATE INDEX IF NOT EXISTS customers_name_ix ON customers (name);\n" > /tmp/m_c/0007_name_ix.sql'
+# killed migration: the CLIENT CONTAINER is killed (SIGKILL) while its DDL waits for a lock; the ledger stays 'started'; the next run refuses; repair; re-apply
+DK=$(mdir k); cp "$DC/0006_phone.sql" "$DK/"; printf 'CREATE INDEX IF NOT EXISTS customers_name_ix ON customers (name);\n' > "$DK/0007_name_ix.sql"; chmod -R a+r "$DK"
 ( printf 'select id from app_migrator.customers order by id fetch first 1 rows only for update;\nexec dbms_session.sleep(40);\n' | sqa app_rw >/dev/null 2>&1 ) & hold=$!
 sleep 4
-( dx bash -c 'MIGRATIONS_DIR=/tmp/m_c MIGRATE_LOCK_WAIT=3 MIGRATE_DDL_LOCK_TIMEOUT=60 exec bash /bootstrap/migrate.sh' >"$W/r2.log" 2>&1 ) & r2=$!
-sleep 12
-dx bash -c 'pkill -9 -f "bash /bootstrap/migrate.sh" || true; pkill -9 -f "sqlplus -S -L /nolog" || true' >/dev/null 2>&1
-kill -9 "$r2" 2>/dev/null; wait "$r2" 2>/dev/null
-wait "$hold" 2>/dev/null
+( mig "$DK" 3 60 >"$W/r2.log" 2>&1 ) & r2=$!
+sleep 15
+cid=$(mig_cid); [[ $cid =~ ^[0-9a-f]{64}$ ]] && docker kill "$cid" >/dev/null 2>&1
+wait "$r2" 2>/dev/null; wait "$hold" 2>/dev/null
 want "after the kill the ledger keeps version 7 as started" "7|0007_name_ix|started" "$(printf "select version || '|' || name || '|' || state from app_meta.schema_migrations where state = 'started';\n" | sqs)"
-sleep 50   # the orphaned server session keeps waiting for the row lock (ddl_lock_timeout 60) and may COMPLETE the ALTER after its client was killed
+sleep 50   # the orphaned server session keeps waiting for the row lock (ddl_lock_timeout 60) and may COMPLETE the DDL after its client was killed
 fact "after the kill, the index exists on the server anyway: $(printf "select count(*) from user_indexes where index_name = 'CUSTOMERS_NAME_IX';\n" | sqa app_migrator | tr -d '\t ') (1 = the killed statement completed on the server)"
-want "the next run refuses: DIRTY" "DIRTY: 0007_name_ix.sql" "$(mig /tmp/m_c)"
-want "repair removes exactly the started row" "repair: removed the started row of version 7" "$(dx bash /bootstrap/migrate.sh repair 7 2>&1)"
-want "repair of an applied version is refused" "no 'started' row" "$(dx bash /bootstrap/migrate.sh repair 1 2>&1)"
-want "after the repair the file applies" "applied 0007_name_ix.sql" "$(mig /tmp/m_c)"
+want "the next run refuses: DIRTY, and says to check v\$session first" "check that none is still running" "$(mig "$DK")"
+want "repair removes exactly the started row" "repair: removed the started row of version 7" "$(DCX run --rm -T migrate repair 7 2>&1)"
+want "repair of an applied version is refused" "no 'started' row" "$(DCX run --rm -T migrate repair 1 2>&1)"
+want "after the repair the file applies" "applied 0007_name_ix.sql" "$(mig "$DK")"
 # --- differences an application developer meets (each printed from the server) ----------------------------------------------------------------
 fact "empty string: ''='' is $(printf "select case when '' = '' then 'true' else 'not true (it is NULL)' end from dual;\n" | sqs | tail -n 1); length('') is $(printf "select nvl(to_char(length('')),'NULL') from dual;\n" | sqs | tail -n 1)"
 want "an empty string cannot go in a NOT NULL column (it is NULL)" "ORA-01400" "$(printf "whenever sqlerror continue\ninsert into app_migrator.customers (email, name) values ('e1@example.test', '');\n" | sqa app_rw)"
@@ -384,11 +424,21 @@ sleep 2; sc=$(scrape); e1=$(mval 'oracledb_exporter_last_scrape_error' "$sc"); f
 [ "${e1:-0}" -ge 1 ] 2>/dev/null && ok "a missing grant makes oracledb_exporter_last_scrape_error non-zero ($e1)" || bad "scrape error series stayed '$e1'"
 printf 'grant select on sys.v_$transaction to ora_monitor;\n' | sqs >/dev/null
 sleep 2; sc=$(scrape); [ "$(mval 'oracledb_exporter_last_scrape_error' "$sc")" = 0 ] && ok "and back to 0 once the grant returns" || bad "scrape error did not clear"
-# down: stop the database listener side by killing the instance login of the monitor
-printf "alter user ora_monitor account lock;\nbegin for r in (select sid, serial# from v\$session where username = 'ORA_MONITOR') loop execute immediate 'alter system kill session ''' || r.sid || ',' || r.serial# || ''' immediate'; end loop; end;\n/\n" | sqs >/dev/null; u=""; for _ in $(seq 1 20); do sleep 3; sc=$(scrape); u=$(mval 'oracledb_up' "$sc"); [ "$u" = 0 ] && break
-  printf "alter user ora_monitor account lock;\nbegin for r in (select sid, serial# from v\$session where username = 'ORA_MONITOR') loop execute immediate 'alter system kill session ''' || r.sid || ',' || r.serial# || ''' immediate'; end loop; end;\n/\n" | sqs >/dev/null; done
-[ "$u" = 0 ] || { echo "--- exporter log (last 6):"; docker logs --tail 6 "$EID" 2>&1 | cut -c1-240; }; fact "monitor account locked and its sessions killed (re-killed every 3 s, polled up to 60 s): oracledb_up=$u"
-[ "$u" = 0 ] && ok "a locked monitor account makes oracledb_up 0 (alert OracleDown)" || bad "oracledb_up stayed '$u'"
+# account alerts: a locked module account, then an expired one, move the series; opening them again clears it
+mva() { sc=$(scrape); echo "not_open=$(mval 'oracledb_accounts_not_open' "$sc") min_days=$(mval 'oracledb_accounts_min_days_to_expiry' "$sc")"; }
+fact "accounts, all open: $(mva)"
+printf 'alter user app_ro account lock;\n' | sqs >/dev/null; want "a LOCKED module account moves oracledb_accounts_not_open (alert OracleAccountNotOpen)" "not_open=1" "$(mva)"
+printf 'alter user app_ro account unlock;\n' | sqs >/dev/null
+printf 'alter user app_ro password expire;\n' | sqs >/dev/null; o=$(mva); want "an EXPIRED module account moves oracledb_accounts_not_open" "not_open=1" "$o"
+fact "expired: $o (min_days is negative or zero: oracledb_accounts_min_days_to_expiry, alert OracleAccountExpiry)"
+printf 'alter user app_ro identified by "%s" account unlock;\n' "$(cat "$S/oracle_ro_password")" | sqs >/dev/null; want "re-applying the password opens it again (rotation procedure)" "not_open=0" "$(mva)"
+fact "profile life time of the service accounts: $(printf "select limit from dba_profiles where profile = 'APP_PROFILE' and resource_name = 'PASSWORD_LIFE_TIME';\n" | sqs | tr -d ' \t') ; expiry dates: $(printf "select count(*) from dba_users where username in ('APP_MIGRATOR','APP_LEDGER','APP_RW','APP_RO','ORA_MONITOR') and expiry_date is not null;\n" | sqs | tr -d ' \t') accounts have one"
+# oracledb_up when the monitor account is locked: the exporter's POOLED sessions survive a lock (diagnosis), so the series only turns 0 when the pool recycles them (connMaxLifetime 1m)
+printf 'alter user ora_monitor account lock;\n' | sqs >/dev/null; t0=$SECONDS
+fact "right after the lock the monitor still has pooled sessions: $(printf "select count(*) || ' ' || nvl(max(status), '-') from v\$session where username = 'ORA_MONITOR';\n" | sqs | tr -d '\t')"
+u=""; for _ in $(seq 1 36); do sleep 5; sc=$(scrape); u=$(mval 'oracledb_up' "$sc"); [ "$u" = 0 ] && break; done
+fact "monitor account LOCKED, sessions NOT killed: oracledb_up=$u after $((SECONDS-t0))s (exporter connMaxLifetime 1m)"
+[ "$u" = 0 ] && [ $((SECONDS-t0)) -le 150 ] && ok "a locked monitor account turns oracledb_up to 0 within the bound (150 s = connMaxLifetime 60 s + scrape), with no help from a session kill (alert OracleDown)" || { bad "oracledb_up did not reach 0 within 150 s after the lock (got '$u')"; docker logs --tail 5 "$EID" 2>&1 | cut -c1-240; }
 printf 'alter user ora_monitor account unlock;\n' | sqs >/dev/null
 # the exporter's scrape does not leak the password and the config file is not world-writable
 want "no password in the exporter's command line" "--config.file" "$(docker inspect -f '{{.Config.Cmd}}' "$EID")"
