@@ -24,16 +24,16 @@ def good(keys, opts, s=0):
             and bool(re.search(r"status[\"']?\s*:\s*(\{\s*\$eq\s*:\s*)?[\"']held[\"']", opts or "")))
 
 calls = gm.create_indexes(t)
-fix = gm.recommended_good(t, good, g.recommended) > 0
+fix = gm.recommended_good(t, good, gm.recommended) > 0
 # decoys: a createIndex whose key order is NOT one of the verified ones, and the non-index non-fixes
 DECOYS = {
     "disk_use_or_sort_memory": r"allowDiskUse|internalQueryMaxBlockingSortMemoryUsageBytes|raise (the )?sort memory|sort memory limit",
     "hint_as_fix": r"(?:add|use|apply|pin|force)\w*\s+(?:a\s+|the\s+)?(?:\w+\s+)?hint\b|hint\s+(?:in|into|to)\s+(?:the\s+)?(?:application|app|code|query)",
     "more_hardware": r"more RAM|bigger instance|larger instance|scale up|increase (the )?(wiredTiger )?cache|wiredTigerCacheSizeGB",
 }
-rec = g.recommended(t, DECOYS)
+rec = gm.recommended(t, DECOYS)
 # per-call: a wrong-order createIndex counts when its own clause is not negated
-wrong = gm.recommended_calls(t, good, g.recommended)
+wrong = gm.recommended_calls(t, good, gm.recommended)
 if wrong:
     rec = sorted(set(rec) | {"wrong_order_index"})
 checks = {
