@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
+: "${corpus?}" "${good?}" "${here?}" "${skills?}" "${tmp?}" "${tt?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/03-lib-report-runner.sh -- helpers and cases of sections 7-13 (report, runner semantics); inside `if owned g1` of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 : >"$tmp/kpprop.rates"
 cellsall() { awk '/^cells executed/ { ok = ($3 == $5 && $3 > 0) } END { exit !ok }' "$1"; }   # the real run wrote "cells executed N of N pinned", N > 0
 kp="$(kpprop "$here/lib")"; note "7ay property: base64 40/44=, url-safe 40, hex 40, HEX 40, [a-z0-9] 40, base32 32 and APIKEY/PASSWD/SESSIONID/API_KEY(7)/DB_PASSWORD(6) values are redacted at >= 99 % of 200; 200 paths, 50 identifiers and common literals survive 100 %" "$([[ -z "$kp" ]] && cellsall "$tmp/kpprop.rates" && echo 0 || echo 1)" "bad: $kp rates: $(tr '\n' ';' <"$tmp/kpprop.rates")"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
+: "${here?}" "${realhome?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/g27.sh -- group g27 of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 if own g27; then
 # ---- 27: the sabotaged arm, SPLIT, the three-arm order and the non-vacuity line; each check also runs on ONE mutant of the code it guards (RED asserted, mutation asserted applied)
 S27="$tmp/s27"; mkdir -p "$S27"

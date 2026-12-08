@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+: "${corpus?}" "${fb?}" "${frec?}" "${good?}" "${here?}" "${realcodex?}" "${realhome?}" "${skills?}" "${tmp?}" "${want_sandbox?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
+: "${nosb_default[*]-}"  # an array, possibly empty: referenced only
 # selftest.d/g14-g15p.sh -- groups g14 g15 g15p of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 if own g14; then
 for h in claude codex; do
   cfgvar=CLAUDE_CONFIG_DIR; [[ $h == codex ]] && cfgvar=CODEX_HOME

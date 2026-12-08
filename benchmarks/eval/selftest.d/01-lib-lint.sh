@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
+: "${here?}" "${skills?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/01-lib-lint.sh -- helpers and cases of sections 7 (lint, keepcell checks); inside `if owned g1` of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 mktask "$tmp/l-good" prod-review t-good heldout good >/dev/null
 lint_case "7a lint GREEN on a good task" "$tmp/l-good" 0 "lint: ok"
 mktask "$tmp/l-vac" prod-review t-vac heldout always0 >/dev/null

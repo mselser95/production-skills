@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
+: "${fb?}" "${frec?}" "${good?}" "${here?}" "${realcodex?}" "${realhome?}" "${skills?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/g18-g21.sh -- groups g18 g19 g21 of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 if own g18; then
 # ---- 18: per-kind reports (seeded recall vs clean false-positive control) --------------------
 mkkinds() { # mkkinds <file> <n-seeded-tasks> <n-clean-tasks>: skill WINS on seeded, LOSES on clean, 2 reps per arm

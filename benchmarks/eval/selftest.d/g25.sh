@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
+: "${good?}" "${here?}" "${skills?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/g25.sh -- group g25 of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 if own g25; then
 # ---- 25: a result row never reports usage or a pass the stream did not establish (lib/parse_codex.py, lib/parse_claude.py, run.sh) --------
 # provenance: candidate (TTL 2027-06-01), pinning: false -- the contract is the parsers' docstrings; the streams below are written here, not

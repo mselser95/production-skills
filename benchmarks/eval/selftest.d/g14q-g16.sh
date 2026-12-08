@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+: "${corpusfile?}" "${fb?}" "${frec?}" "${good?}" "${here?}" "${realclaude?}" "${realcodex?}" "${realhome?}" "${skills?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
+if owned g15 && owned g15p; then : "${nosb?}" "${fbs?}" "${ttask?}" "${fu?}"; fi  # assigned by g14-g15p.sh in those groups, read here
 # selftest.d/g14q-g16.sh -- groups g14q g14q2 g16 of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 if own g14q; then
 # ---- 14q-14z: the Codex adapter runs under the SAME seatbelt profile as Claude (probe codex, REAL sandbox-exec) ----
 # 14q: the generator refuses a Codex re-allow that would contain what stays denied (pure python, runs on both platforms)

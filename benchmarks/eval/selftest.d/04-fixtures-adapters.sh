@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+: "${good?}" "${here?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
+: "${nosb_default[*]-}"  # an array, possibly empty: referenced only
 # selftest.d/04-fixtures-adapters.sh -- the section 14 fixtures (fake binaries, `adapter`) of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
-# shellcheck disable=SC2154  # $tmp, $here, $PLATFORM, note, own and the rest are assigned by selftest.sh, which sources this file
 # (the fixtures of section 14 -- fake claude/codex/security binaries, the caller's homes, `adapter` -- are built by EVERY part: the later
 # sections of other parts run the adapters through them; only section 14's own cases below are guarded)
 # ---- 14: the real adapters against FAKE claude/codex binaries ------------------

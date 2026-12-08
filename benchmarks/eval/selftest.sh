@@ -38,6 +38,18 @@ own() { # <group>: record that its guard was consulted; 0 iff this part owns it
 }
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# THE PARTS (selftest.d/) ARE THE `source "$here/selftest.d/<name>.sh"` LINES BELOW, and that is their one list. Before any case runs: a part that is
+# missing or unreadable (`source` would print an error and carry on, its cases silently gone) or a *.sh in selftest.d/ that nothing sources (an orphan)
+# refuses the whole suite, exit 2. No `source ... || exit`: a part may legitimately end non-zero.
+sd_listed="$(sed -n 's|^source "\$here/selftest\.d/\(.*\)\.sh"$|\1|p' "$here/selftest.sh")"
+[[ -n "$sd_listed" ]] || { echo "eval selftest: no selftest.d part is sourced by selftest.sh" >&2; exit 2; }
+for sd_p in $sd_listed; do
+  [[ -r "$here/selftest.d/$sd_p.sh" ]] || { echo "eval selftest: missing selftest.d/$sd_p.sh" >&2; exit 2; }
+done
+for sd_f in "$here"/selftest.d/*.sh; do
+  [[ -e "$sd_f" ]] || continue
+  case $'\n'"$sd_listed"$'\n' in *$'\n'"$(basename "$sd_f" .sh)"$'\n'*) ;; *) echo "eval selftest: selftest.d/$(basename "$sd_f") is not sourced by selftest.sh (orphan part)" >&2; exit 2 ;; esac
+done
 # HERMETIC FROM THE FIRST LINE: the suite root is created here (the ONE use of the caller's TMPDIR, a mktemp and nothing else) and
 # TMPDIR and HOME are re-exported under it BEFORE anything runs, so run.sh's startup sweep, every mktemp and every adapter act inside the
 # root and never in the caller's real temp dir or home. `inroot` (below) re-checks this in every helper that starts the harness.
