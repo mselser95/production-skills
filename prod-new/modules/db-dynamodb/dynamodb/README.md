@@ -8,7 +8,8 @@ here" say exactly which claim lives where. Production is the managed service; th
 - `make check-fast`  static gate (`../scripts/dynamodb-check.sh`), seconds, no docker.
 - `make verify`      check-fast + the mutation selftest (`../scripts/tests/dynamodb-selftest.sh`).
 - `make test`        the live run (`../scripts/dynamodb-live.sh`): the pinned emulator in a compose project, apply the table, run the behaviour tests.
-- manual lane: `../scripts/tests/dynamodb-live-mutants.sh` breaks each guarded behaviour in a copy of the tests and requires red.
+- manual lane: `../scripts/tests/dynamodb-live-mutants.sh` breaks each guarded behaviour in a copy of the tests (and of `migrate.py` and `probe.py`) and requires red.
+- alerts: `observability/alerts/*.rules.yml` with their tests, `observability/RUNBOOK.md`; `make verify` runs promtool on both files (README, "Alerts and the probe").
 
 **What the gate is and is not.** `dynamodb-check.sh` and the behaviour run's recorder guard against honest drift: a pattern silently changed, a Scan slipping into application-path code, a test
 that stops exercising what it declares (each pattern must be sent by its own test with its declared operation, index and key/condition expression). They are NOT a sandbox against an author who
@@ -124,8 +125,7 @@ The place-order transaction does NOT send the API's own `ClientRequestToken`. Th
 
 ## Alarms an operator must create
 
-No `observability/alerts` rules ship. The repo's convention for series that come from outside an exporter (`external-metrics.txt`, as in db-postgres and
-db-mongo) covers series the module's own scrape path produces; CloudWatch metrics need a CloudWatch exporter or CloudWatch Alarms, neither of which this module ships. Create these in the
+These are CloudWatch alarms the operator creates in the account that owns the table: this module ships no CloudWatch resource. The Prometheus rules the module DOES ship are the next section; the cloud-metric ones there are the same questions asked through a CloudWatch exporter, and are unverified. Create these in the
 account that owns the table (metric names and dimensions read from the CloudWatch DynamoDB metrics page on 2026-12-07: `SystemErrors` and `ThrottledRequests` list "TableName, Operation"; the throttle events list "TableName, GlobalSecondaryIndexName"; `ConsumedReadCapacityUnits` and `ConsumedWriteCapacityUnits` are table-level with TableName only and per index with TableName plus GlobalSecondaryIndexName):
 
 | alarm | metric / source | page when |
@@ -136,6 +136,66 @@ account that owns the table (metric names and dimensions read from the CloudWatc
 | system errors | `SystemErrors` per TableName AND Operation (one alarm per operation, or a metric-math SUM); an alarm on TableName alone stays in INSUFFICIENT_DATA | sum above 0 for 5 minutes |
 | capacity headroom | `ConsumedReadCapacityUnits`, `ConsumedWriteCapacityUnits` against provisioned (provisioned tables only) | above 80 percent for 15 minutes |
 | PITR off | AWS Config rule `dynamodb-pitr-enabled` (there is no CloudWatch metric for it) | non-compliant |
+
+## Alerts and the probe
+
+A managed service has no process this repository can scrape, and DynamoDB Local does not expose the service's operational metrics (throttling, consumed against provisioned capacity, system errors, replication latency, point-in-time recovery status). So the alerts come in three classes, and the class says how far each is proven. Rules live in `observability/alerts/`, the response to each alert in `observability/RUNBOOK.md` (one section per alert: Symptom, First look, Likely causes, Fix, Do not), the rule-test image in `observability/image.lock` (promtool, pinned by digest; there is no exporter image).
+
+1. **Probe series** (`required-metrics.txt`, rules in `dynamodb.rules.yml`): `bootstrap/probe.py` reads table, index and settings state through DescribeTable, DescribeTimeToLive and DescribeContinuousBackups, compares it with `schemas/orders.table.json`, and reads the migration ledger by GetItem per declared step (never a scan) against `migrations/`. `scripts/dynamodb-live.sh` runs `scripts/tests/dynamodb-probe-test.py` against the emulator: each state-based condition is produced for real and the exported value is compared. `dynamodb-live-mutants.sh` breaks the probe twelve ways (every index ACTIVE, ledger ignored, lease clock ignored, drift never computed, a failed read still up ...) and requires red.
+2. **Client-metrics contract** (`contract-metrics.txt`, rules in `dynamodb.rules.yml`): `dynamodb_client_*` series the SERVICE that uses this table must export (requests, throttled, system errors, retries, budget exhausted, conditional-check failures, duration histogram). Nothing in this module produces them: promtool on synthetic series only.
+3. **Documentation-only** (`cloud-metrics.txt`, rules in `dynamodb-cloud-unverified.rules.yml`): alerts over the metric names the standard CloudWatch exporter is documented to expose. NOT RUN HERE: names from documentation knowledge. No exporter, service or AWS call ran; the metric names, the snake_case label names and the 60 s capacity period are unverified, a different exporter renames them, and no live proof exists. They are checked by promtool syntax and unit tests over synthetic series, nothing more.
+
+Classes in the table: `live` = the condition is produced on the emulator and the exported value compared; `hermetic` = the probe's value is proven over a scripted fake of the API and the rule over synthetic series, because the emulator cannot show the state; `promtool-only` = rule over synthetic series; `contract` = client series, promtool only; `docs` = documentation-only. `dynamodb-check.sh` holds this table equal to the rules (same alerts, `for`, severity, class by file and name).
+
+| alert | class | series | for | severity |
+|---|---|---|---|---|
+| DynamoDBProbeDown | live | `dynamodb_probe_up` | 5m | critical |
+| DynamoDBProbeAbsent | promtool-only | `dynamodb_probe_up` (absent) | 10m | critical |
+| DynamoDBProbeStale | hermetic | `dynamodb_probe_scrape_timestamp_seconds` | 5m | warning |
+| DynamoDBTableMissing | live | `dynamodb_table_present` | 5m | critical |
+| DynamoDBTableNotActive | hermetic | `dynamodb_table_active`, `dynamodb_table_present` | 15m | critical |
+| DynamoDBIndexNotActive | live | `dynamodb_index_active` | 1h | warning |
+| DynamoDBDeletionProtectionOff | live | `dynamodb_setting_drift{setting="deletion_protection"}` | 5m | critical |
+| DynamoDBSettingDrift | live | `dynamodb_setting_drift` | 15m | warning |
+| DynamoDBMigrationStuck | live | `dynamodb_migration_steps{state="started_expired"}` | 10m | critical |
+| DynamoDBMigrationFailed | live | `dynamodb_migration_steps{state="released"}` | 10m | critical |
+| DynamoDBMigrationPending | live | `dynamodb_migration_steps{state="pending"}` | 1h | warning |
+| DynamoDBMigrationHistoryEdited | live | `dynamodb_migration_checksum_mismatch`, `dynamodb_migration_orphan_rows` | 5m | critical |
+| DynamoDBClientThrottling | contract | `dynamodb_client_throttled_total`, `dynamodb_client_requests_total` | 10m | warning |
+| DynamoDBClientSystemErrors | contract | `dynamodb_client_system_errors_total`, `dynamodb_client_requests_total` | 5m | critical |
+| DynamoDBClientRetriesHigh | contract | `dynamodb_client_retries_total`, `dynamodb_client_requests_total` | 15m | warning |
+| DynamoDBClientRetryBudgetExhausted | contract | `dynamodb_client_retry_budget_exhausted_total` | 0m | critical |
+| DynamoDBClientConditionalFailuresHigh | contract | `dynamodb_client_conditional_check_failures_total` | 15m | warning |
+| DynamoDBClientLatencyHigh | contract | `dynamodb_client_request_duration_seconds_bucket` | 10m | warning |
+| DynamoDBClientMetricsAbsent | contract | `dynamodb_client_requests_total` (absent) | 15m | warning |
+| DynamoDBCloudThrottledRequests | docs | `aws_dynamodb_throttled_requests_sum` | 10m | warning |
+| DynamoDBCloudSystemErrors | docs | `aws_dynamodb_system_errors_sum` | 5m | critical |
+| DynamoDBCloudReadCapacityHigh | docs | `aws_dynamodb_consumed_read_capacity_units_sum`, `aws_dynamodb_provisioned_read_capacity_units_average` | 15m | warning |
+| DynamoDBCloudWriteCapacityHigh | docs | `aws_dynamodb_consumed_write_capacity_units_sum`, `aws_dynamodb_provisioned_write_capacity_units_average` | 15m | warning |
+| DynamoDBCloudIndexWriteThrottle | docs | `aws_dynamodb_write_throttle_events_sum` | 5m | warning |
+| DynamoDBCloudReplicationLatencyHigh | docs | `aws_dynamodb_replication_latency_maximum` | 15m | warning |
+
+Every alert has a firing and a quiet promtool case and a `for:` that matches its meaning (a deletion-protection change pages after 5 minutes; an index build is allowed an hour, TUNABLE, because a real backfill of a large table takes hours; a budget-exhausted write pages at once because its outcome is uncertain). Run the rule tests with `scripts/module-rules-test.sh` (discovers both files, takes the image from `observability/image.lock`) or `make verify`.
+
+## Probe series
+
+What DynamoDB Local 3.3.2 was observed to report, and so what each probe series means HERE:
+
+- `DescribeTable` reports `TableStatus` (ACTIVE: the emulator never showed another value, also while an index builds), `ItemCount` and `TableSizeBytes` (updated at once on the emulator; the service refreshes them about every six hours, so they are dashboard-only), billing mode, key schema, deletion protection and every index with its `IndexStatus`. An index added with UpdateTable shows CREATING right after the call and ACTIVE after about a second on 6 MB of items (the earlier note that the emulator creates an index at once holds only for an empty or tiny table); after a delete it shows DELETING, then is gone. The probe test reads right after the call and fails, never retries, if the emulator has already finished.
+- `DescribeTimeToLive` reports ENABLED / DISABLED and the attribute; `UpdateTimeToLive` takes effect at once. `UpdateTable` with `DeletionProtectionEnabled` takes effect at once.
+- `DescribeContinuousBackups` and `UpdateContinuousBackups` answer `UnknownOperationException`: point-in-time recovery is NOT reported. The probe then exports `dynamodb_setting_reported{setting="point_in_time_recovery"} 0` and NO drift series for it (never a false 0); any other error on that read is a failed read (`dynamodb_probe_up 0`). Its drift is proven over a scripted fake only.
+- `UpdateTable` to PROVISIONED answered InternalFailure on the emulator, so billing-mode drift is produced by moving the DECLARATION, not the table.
+- The probe is stdlib python bound to `ddb.py`, which refuses every endpoint outside the compose service and loopback and sends a dummy non-SigV4 signature: it CANNOT read the real service. `probe.collect(read, schema, steps, now)` is the pure part and takes any `read(op, payload)`; a deployment that wants these series from the service feeds it a read bound to its own SDK client (needs DescribeTable, DescribeTimeToLive and DescribeContinuousBackups on the table and GetItem on the ledger table; no IAM policy file for that role ships and none was validated against real IAM). Output goes to stdout or, with `--out`, to a file written whole through a temp file and a rename, for a textfile collector.
+- Migration ledger series: a step is `applied`, `pending` (no row), `started_live` (STARTED, lease running), `started_expired` (STARTED, lease over: a runner died; `migrate.py` takes it over when `lease_until < now`) or `released` (STARTED with `lease_until` 0: its action raised and the claim was released). A step beyond the last file is `orphan_rows`; an applied step whose fingerprint differs from its files is `checksum_mismatch`. The ledger is read by key, so a row deleted from the middle is not seen (as in `migrate.py`).
+
+## What the observability pass does not prove
+
+- That the SERVICE reports the same fields the same way: every probe value was read from DynamoDB Local 3.3.2 only. The service shows UPDATING while an index builds (the emulator keeps the table ACTIVE), so `DynamoDBTableNotActive` is proven over a scripted fake and synthetic series, never on a live table; point-in-time recovery is never read live.
+- Any `dynamodb_client_*` series: no service exports them here. The contract is a requirement on the service, the alerts are promtool-tested only, and the client-side counts of throttles and retries were never produced by a real throttle.
+- The whole `dynamodb-cloud-unverified.rules.yml`: names, labels, the 60 s period and the unit of ReplicationLatency come from documentation knowledge. No live proof exists.
+- That the thresholds and `for:` values suit a real workload: they are starting points (TUNABLE ones say so) with no traffic behind them.
+- The probe under load, or against a table with a very large ledger; the CREATING and DELETING windows are about a second on the emulator, so those two live tests depend on the host being fast enough to read inside them (a flake is a finding).
+- `scripts/module-rules-test.sh` and the module's `make verify` run promtool for both files; neither proves the alerts fire in a monitoring system that is not Prometheus.
 
 ## Retry contract
 
@@ -174,7 +234,7 @@ two runners with the SAME runner name cannot record over each other (also throug
 
 - That the service throttles or fails the way the tests inject it: the errors are objects the test builds with the documented codes; the emulator was never made to throttle, so the wrapper has never seen a real throttle, only a scripted one. Which codes the service uses for "not applied" is taken from its documentation, not observed.
 - Transport failures (refused, reset, socket timeout, a broken HTTP exchange) are classified as ambiguous and retried by the rules above, but only against faults the tests INJECT (a fake `send` raising `TimeoutError`, `URLError`, `ConnectionResetError`): never against a real dropped or half-open socket, and an unrelated exception is neither classified nor retried. A transport error raised for a write that may not be repeated reaches the caller as the raw first error. The per-attempt timeout bounds each socket operation (connect, each read), not the wall clock of a send: a server that trickles bytes inside the timeout can stretch one send past the stated deadline bound, and the bound is shown on a transport that gives up when its timeout passes, not on a real socket. `idempotent=True` is a promise only the caller can keep.
-- Real index build time and cost: the emulator makes an index at once, so the 60-poll bound is a test value; a large table needs a longer, still bounded, wait (the check caps it at 600 polls) and a lease longer than that wait's bound (each poll costs up to one call budget of about 10 s beyond its 1 s sleep, so 60 polls can take 663 s and a poll of a slow service can spend most of its call budget). The bound covers the WAITS of an action, not its other calls (one `UpdateTable` call: up to about 10 s more).
+- Real index build time and cost: the emulator builds an index in about a second even on 6 MB of items (README, "Probe series"), so the 60-poll bound is a test value; a large table needs a longer, still bounded, wait (the check caps it at 600 polls) and a lease longer than that wait's bound (each poll costs up to one call budget of about 10 s beyond its 1 s sleep, so 60 polls can take 663 s and a poll of a slow service can spend most of its call budget). The bound covers the WAITS of an action, not its other calls (one `UpdateTable` call: up to about 10 s more).
 - Lease correctness under clock skew between runners (the lease uses each runner's wall clock). The claim is rechecked and its lease renewed before the action but not during it: a runner whose action outlasts its lease can still be working while another claims; the actions are idempotent and the slow runner's record is refused, but nothing stops both doing the same idempotent work.
 - Ledger deletion is detected only for the step number right after the last step file (the ledger is read by key, never scanned); a row deleted from the middle of the ledger shows as a missing record and is simply re-applied.
 - The ledger table has no point-in-time recovery, deletion protection or TTL rule (the TABLE rule covers `app_orders` only), and the live migration tests run in one process tree against one emulator.

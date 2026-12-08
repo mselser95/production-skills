@@ -1,0 +1,67 @@
+# NOT RUN HERE: names from documentation knowledge. Alert rules over the series the standard CloudWatch exporter (cloudwatch_exporter / YACE) is documented to expose for
+# AWS/DynamoDB. No exporter, no service and no AWS call ran in this repository: the metric names, the label names (snake_case of the CloudWatch dimension: table_name, operation,
+# global_secondary_index_name, receiving_region) and the 60 s period assumed by the capacity rules come from reading the documentation, and a different exporter or
+# configuration renames them. They are checked only by promtool syntax and unit tests over SYNTHETIC series, never against a real scrape. Nothing in the live lane uses this file.
+# Every description says UNVERIFIED. Single-line expr.
+groups:
+  - name: dynamodb-cloud-unverified
+    rules:
+      - alert: DynamoDBCloudThrottledRequests
+        expr: sum by (table_name, operation) (aws_dynamodb_throttled_requests_sum) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "UNVERIFIED: DynamoDB reports throttled requests"
+          description: "UNVERIFIED, names from documentation knowledge, not run here: ThrottledRequests above 0 for 10m through the CloudWatch exporter."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudthrottledrequests"
+
+      - alert: DynamoDBCloudSystemErrors
+        expr: sum by (table_name, operation) (aws_dynamodb_system_errors_sum) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "UNVERIFIED: DynamoDB reports system errors"
+          description: "UNVERIFIED, names from documentation knowledge, not run here: SystemErrors above 0 for 5m through the CloudWatch exporter."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudsystemerrors"
+
+      - alert: DynamoDBCloudReadCapacityHigh
+        expr: sum by (table_name) (aws_dynamodb_consumed_read_capacity_units_sum) / 60 / max by (table_name) (aws_dynamodb_provisioned_read_capacity_units_average) > 0.8
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "UNVERIFIED: read capacity use is above 80 percent of provisioned"
+          description: "UNVERIFIED, names from documentation knowledge, not run here: consumed read capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the 60 s period is an assumption about the exporter's configuration."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudreadcapacityhigh"
+
+      - alert: DynamoDBCloudWriteCapacityHigh
+        expr: sum by (table_name) (aws_dynamodb_consumed_write_capacity_units_sum) / 60 / max by (table_name) (aws_dynamodb_provisioned_write_capacity_units_average) > 0.8
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "UNVERIFIED: write capacity use is above 80 percent of provisioned"
+          description: "UNVERIFIED, names from documentation knowledge, not run here: consumed write capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the 60 s period is an assumption about the exporter's configuration."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudwritecapacityhigh"
+
+      - alert: DynamoDBCloudIndexWriteThrottle
+        expr: sum by (table_name, global_secondary_index_name) (aws_dynamodb_write_throttle_events_sum{global_secondary_index_name!=""}) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "UNVERIFIED: a global secondary index throttles writes"
+          description: "UNVERIFIED, names from documentation knowledge, not run here: WriteThrottleEvents with a GlobalSecondaryIndexName above 0 for 5m; a throttled index throttles the base table writes."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudindexwritethrottle"
+
+      - alert: DynamoDBCloudReplicationLatencyHigh
+        expr: max by (table_name, receiving_region) (aws_dynamodb_replication_latency_maximum) > 60000
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "UNVERIFIED: global table replication latency is above 60 s"
+          description: "UNVERIFIED, names from documentation knowledge, not run here: ReplicationLatency (milliseconds) above 60000 for 15m; global tables only, and this module declares none."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudreplicationlatencyhigh"
