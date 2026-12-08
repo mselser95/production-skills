@@ -97,6 +97,7 @@ job_body() {
   if [ "$failed" -gt 0 ]; then pass=0; failed=1; else pass=1; fi
   du -sk "$jt" >"$JD/$n.sz"
   rm -rf -- "$jt"
+  if [ "${SELFTEST_PLANT:-}" = drop ] && [ "$n" = 0 ]; then return 0; fi   # selftest-of-the-selftest (_collect_meta): this job's result never arrives
   printf '%s %s\n' "$pass" "$failed" >"$JD/$n.tmp" && mv "$JD/$n.tmp" "$JD/$n.res"
 }
 # dispatch DESC FN ARGS: start FN as a pooled job (blocks while the pool is full)
@@ -1484,7 +1485,18 @@ mut core-purity "a family not asserted" "does not assert the clock family" src/t
 m_rm_family_dir() { mkdir -p "$U/src/test/scala/service/archfixtures/zzz" && printf 'package service.archfixtures.zzz\n\nobject Bad:\n  val x = 1\n' >"$U/src/test/scala/service/archfixtures/zzz/Bad.scala"; }
 mutfn core-purity "a fixture directory without a family" "has no family in the pinned list" m_rm_family_dir
 
+# selftest-of-the-selftest: a case launched after the last collection (never read, never counted) and a job whose result never arrives must both turn the run RED,
+# naming the case. The nested runs plant exactly that (SELFTEST_PLANT, read nowhere else) and run one cheap case.
+_planted_late() { ok; }
+_collect_meta() { local o me; me="$HERE/$(basename "${BASH_SOURCE[0]}")"
+  o="$(SELFTEST_PLANT=late SELFTEST_ONLY='^(planted late case|usage errors)$' SELFTEST_JOBS=1 SELFTEST_COUNT_ONLY='' bash "$me" 2>&1)"
+  grep -q "FAIL harness: cases launched after the last collection are never counted: 'planted late case'" <<<"$o" || { bad "a case launched after the last collection did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
+  o="$(SELFTEST_PLANT=drop SELFTEST_ONLY='^(usage errors)$' SELFTEST_JOBS=1 SELFTEST_COUNT_ONLY='' bash "$me" 2>&1)"
+  grep -q "FAIL harness: the job for 'usage errors' ended without a result" <<<"$o" || { bad "a result that never arrives did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
+  ok; }
+dispatch "harness collection: a case launched after the last collection and a result that never arrives are both red" _collect_meta
 flush_jobs
+if [ "${SELFTEST_PLANT:-}" = late ]; then dispatch "planted late case" _planted_late; fi
 if [ -n "$CNT" ]; then echo "would run: $((JN + 1)) ok"; exit 0; fi
 
 # the temp root stays small: no case may copy a cache or a build output (the largest job's scratch, measured before it was removed, and the fixture)
@@ -1493,5 +1505,8 @@ read -r fixkb _ < <(du -sk "$FIX"); [ "$fixkb" -gt "$MAXKB" ] && MAXKB=$fixkb
 # the count the hook announces is the count the run made: every dispatch is exactly one ok
 if [ -z "${SELFTEST_ONLY:-}" ] && [ "$((pass + failed))" -ne "$((JN + 1))" ]; then failed=$((failed + 1)); echo "FAIL harness: $((pass + failed - 1)) cases counted, $((JN + 1)) dispatched (the count-only hook would lie)"; fi
 if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
+# every case launched must have been collected: the queue is drained to its end (a case launched after the last flush_jobs is named, never counted)
+_late=""; for ((_q = QP; _q < ${#QK[@]}; _q++)); do [ "${QK[_q]}" != J ] || _late="$_late '${JDESC[${QV[_q]}]}'"; done
+if [ -n "$_late" ]; then failed=$((failed + 1)); echo "FAIL harness: cases launched after the last collection are never counted:$_late"; fi
 echo "service-scala-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]
