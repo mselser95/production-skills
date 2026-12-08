@@ -103,5 +103,12 @@
    {"op": "tick", "ms": 3000},
    {"op": "get", "key": "u:1", "as": "fresh", "node": "B"}
   ],
-  "expect": {"results": {"s0": {"value": "v1", "source": "l1"}, "fresh": {"value": "v2", "source": "origin"}}}}
+  "expect": {"results": {"s0": {"value": "v1", "source": "l1"}, "fresh": {"value": "v2", "source": "origin"}}}},
+ {"id": "two_tier.a-reader-told-the-lease-is-held-fills-neither-tier", "title": "a reader that misses while another holds the lease is told it is held: it loads and serves, and fills neither the shared tier nor its own L1, so its next read goes back to the shared tier", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "holder", "do": "get", "key": "u:1", "node": "A"}], "order": ["holder"], "abandon": ["holder"]},
+   {"op": "get", "key": "u:1", "as": "told-held", "node": "B"},
+   {"op": "get", "key": "u:1", "as": "again", "node": "B"}
+  ],
+  "expect": {"results": {"told-held": {"value": "v1", "source": "origin"}, "again": {"value": "v1", "source": "origin"}}, "store": {"u:1": null}, "metrics": {"lease_held": 2}}}
 ]}

@@ -8,19 +8,19 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 
 | pattern | contract | vectors | decision card it makes executable |
 |---|---|---|---|
-| cache-aside with delete-on-write, stale-set race | `contracts/aside.md` | 13 | cache-aside-and-invalidation |
+| cache-aside with delete-on-write, stale-set race | `contracts/aside.md` | 14 | cache-aside-and-invalidation |
 | read-through | `contracts/read_through.md` | 5 | cache-aside-and-invalidation |
-| write-through, versioned values | `contracts/write_through.md` | 7 | write-path-cache-pattern-choice |
+| write-through, versioned values | `contracts/write_through.md` | 10 | write-path-cache-pattern-choice |
 | write-behind, bounded queue, loss window | `contracts/write_behind.md` | 11 | write-path-cache-pattern-choice |
-| TTL with jitter | `contracts/ttl_jitter.md` | 8 | ttl-budget-and-jitter |
+| TTL with jitter | `contracts/ttl_jitter.md` | 11 | ttl-budget-and-jitter |
 | stampede: single-flight, lease, early refresh | `contracts/stampede.md` | 15 | stampede-protection-choice |
 | stale-while-revalidate, stale-if-error | `contracts/swr.md` | 10 | stale-while-revalidate-and-origin-shield |
-| negative caching | `contracts/negative.md` | 9 | negative-caching-and-poisoning |
-| two tiers, L1 and L2, invalidation fan-out | `contracts/two_tier.md` | 12 | two-tier-process-and-shared-cache |
+| negative caching | `contracts/negative.md` | 11 | negative-caching-and-poisoning |
+| two tiers, L1 and L2, invalidation fan-out | `contracts/two_tier.md` | 13 | two-tier-process-and-shared-cache |
 | hot-key replicas, big-value cap | `contracts/guards.md` | 9 | hot-key-and-skew-mitigation |
 | HTTP caching in a shared cache (proxy, CDN): storing, Vary, validation, Age, stale windows | `contracts/http.md` | 62 | edge-cache-keys-and-ttl-policy, conditional-requests-and-targeted-purge |
 | materialized / precomputed view as a cache: refresh bound, atomic swap, change-log horizon, idempotent apply, read-your-writes wait, aggregates (claims `mv.a` to `mv.h`) | `contracts/materialized_view.md` | 27 | (no card yet) |
-| in-process cache: bounds and eviction, expiry, single-flight, per-process copies, mutation safety, key cardinality, metrics (claims `ip.a` to `ip.h`, the last is the fill fence against an invalidation during a load) | `contracts/in_process.md` | 36 | two-tier-process-and-shared-cache (the L1 half) |
+| in-process cache: bounds and eviction, expiry, single-flight, per-process copies, mutation safety, key cardinality, metrics (claims `ip.a` to `ip.h`, the last is the fill fence against an invalidation during a load) | `contracts/in_process.md` | 37 | two-tier-process-and-shared-cache (the L1 half) |
 
 `patterns/patterns.tsv` is the index (pattern, contract, vectors, reference subjects); the static check keeps the three in step.
 
@@ -44,7 +44,7 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 ```
 python3 -I -B patterns/ref/runner.py                 # every vector on the reference; "N ok, M failed"
 python3 -I -B patterns/ref/runner.py --only '^aside' # a subset by id regex
-python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (446 tests)
+python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (483 tests)
 python3 -I -B scripts/http_cache_lint.py --routes patterns/http/routes.cache.json --samples patterns/http/headers.sample.json
                                                      # the header lint over the example; "http-cache-lint: FINDINGS 0"
 bash scripts/patterns-check.sh                       # the static check: ends "patterns-check: FAIL 0"
@@ -55,13 +55,20 @@ Measured on the CI image (Python 3.14.4, GNU bash 5.3): the vector run and the u
 ## What is proven, and how
 
 - Every vector passes on the reference (one test per vector).
-- 178 mutants of the reference (patterns, the fake store, the http, view and in-process models), one edit each, run after a green control copy; each must turn its NAMED vector red BY A FAILED EXPECTATION (a mutant that is red only because it crashes must be listed in `CRASH_EXPECTED`: 2 are, `xfetch-no-clamp` and `lease-wait-unbounded`), and the edit must
+- 202 mutants of the reference (patterns, the fake store, the http, view and in-process models), one edit each, run after a green control copy; each must turn its NAMED vector red BY A FAILED EXPECTATION (a mutant that is red only because it crashes must be listed in `CRASH_EXPECTED`: 2 are, `xfetch-no-clamp` and `lease-wait-unbounded`), and the edit must
   apply exactly once. 15 honest variants (same behaviour, different code) must leave every vector green.
 - The runner is strict: an unknown config key, op, expectation key, metric, call counter or result field fails the vector, and `tasks` of an interleave is a list (schema 2).
 - The selftest also assembles the module alone with the repo's assembler and runs the assembled copy's check AND its selftest (CI assembles it nowhere else); a case that cannot run in an environment is reported as skipped, never as ok.
-- The HTTP pattern is its own vector shape (`vectors/SCHEMA.md`, "The http pattern") run on `ref/http_cache.py`; every rule of the contract has a vector for the adversarial case, and 47 of the 178 mutants edit that simulator. The HTTP contract's default is strict `s-maxage` (config `strict_s_maxage: true`: an `s-maxage` response is never served stale, not inside a stale window either); `strict_s_maxage: false` is the named opt-in deviation for a CDN documented to honour the windows, and has its own vector. `scripts/http_cache_lint.py` reports contradictions between a service's declared route policy and the headers it emits (12 rules and 3 notes; it refuses a duplicate JSON key, reads list-valued headers and mixed-case names, and does not take a field-qualified `private="x"` for protection; a control and a RED mutation per rule in the selftest, honest header sets that must stay clean).
-- The two newest patterns are scripts over their own model (`ref/matview.py`, `ref/inproc.py`; the vector shape is in `vectors/SCHEMA.md`, "The materialized_view and in_process patterns"). Their contracts number each rule with a claim id (`1. [mv.a] ...`), and the CLAIMS rule of the static check holds a (contract, claim, vector) table: an orphan claim, an orphan vector, a vector that does not exist, or a claim that no mutant of one of its vectors kills is red. Neither contract names a cache-redis function: the in-process one says `process memory; no store`, the view's one states what Postgres provides and what a hand-kept summary table must add, each statement labelled as documentation knowledge not run here, and the CONTRACT rule requires exactly that.
-- The eleven older contracts (aside, guards, http, negative, read-through, stampede, swr, ttl-jitter, two-tier, write-behind, write-through) are NOT in the CLAIMS table yet: their rules are not numbered with claim ids, and backfilling them is separate work. A contract that does number `[x.y]` claims while missing from the table is itself a finding. The static check (`scripts/patterns_check.py`, rules INDEX CONTRACT CLAIMS VECTORS SUBJECT TESTS TIME HERMETIC SHADOW; a contract whose guarantee needs an atomic store primitive must say which, per store) guards against honest
+- The HTTP pattern is its own vector shape (`vectors/SCHEMA.md`, "The http pattern") run on `ref/http_cache.py`; every rule of the contract has a vector for the adversarial case, and 48 of the 202 mutants edit that simulator. The HTTP contract's default is strict `s-maxage` (config `strict_s_maxage: true`: an `s-maxage` response is never served stale, not inside a stale window either); `strict_s_maxage: false` is the named opt-in deviation for a CDN documented to honour the windows, and has its own vector. `scripts/http_cache_lint.py` reports contradictions between a service's declared route policy and the headers it emits (12 rules and 3 notes; it refuses a duplicate JSON key, reads list-valued headers and mixed-case names, and does not take a field-qualified `private="x"` for protection; a control and a RED mutation per rule in the selftest, honest header sets that must stay clean).
+- The two newest patterns are scripts over their own model (`ref/matview.py`, `ref/inproc.py`; the vector shape is in `vectors/SCHEMA.md`, "The materialized_view and in_process patterns"). Neither contract names a cache-redis function: the in-process one says `process memory; no store`, the view's one states what Postgres provides and what a hand-kept summary table must add, each statement labelled as documentation knowledge not run here, and the CONTRACT rule requires exactly that.
+- Not modelled, by contract (the CLAIMS rule ties this list to the `## Not modelled` and `## Not proven` headings: the item count of each contract must equal the number below, so an item added under either heading without a line here is red):
+  - not modelled, `negative`: 2 items (the key-space bound for markers; a read from a lagging replica)
+  - not modelled, `in_process`: 3 items (expiry or eviction of a key's own entry during its load; origin read-your-writes; the fence across processes and origins)
+- Known loose spots of the claims mapping, kept here so they are not mistaken for proof:
+  - write-behind `[wb.b]`, "keys flush in first-enqueue order": the order is pinned by `write_behind.partial-flushes-keep-order-and-coalescing` (filed under `[wb.b]`, killed by the mutant `write-behind-coalesced-key-moves-to-the-back`) and, for the plain backlog, by `write_behind.backlog-drains-one-batch-per-interval`, which is filed under `[wb.c]` and killed by `write-behind-newest-first`. The enqueue TIME a coalesced write keeps (rule 2) is not pinned by that vector: a mutant that resets it on coalescing stays green on it.
+  - write-through `[wt.e]`: the guard is gone after an EVICTION (vector and mutant exist); no vector shows the EXPIRY of a tombstone, because the vector shape cannot move the clock inside an interleave between a reader's load and its fill.
+  - ttl-jitter `[tj.b]`: both inclusive edges (0.1 and 0.2) are pinned; the refusals are pinned only at 0 and at 0.6; a fraction just outside an edge (0.09, 0.21) has no vector.
+- The claims table covers all thirteen contracts: 89 numbered rules with an id, 235 table rows (one per vector, 235 vectors). Every numbered rule of a contract carries a claim id (`1. [mv.a] ...`, a short prefix per contract: `as rt wt wb tj st sw ng tt gd ht mv ip`), and the CLAIMS rule of the static check holds a (contract, claim, vector) table: an orphan claim, an orphan vector (each vector sits under exactly one claim), a vector that does not exist, a numbered rule with no id, a contract with no rows in the table, or a claim that no mutant of one of its vectors kills BY A FAILED EXPECTATION (a mutant listed in `CRASH_EXPECTED` does not count) is red. Statements a contract makes but the reference cannot pin (negative caching's key-space bound and replica-lag note) are kept under a `## Not modelled` heading, not as numbered rules. The static check (`scripts/patterns_check.py`, rules INDEX CONTRACT CLAIMS VECTORS SUBJECT TESTS TIME HERMETIC SHADOW; a contract whose guarantee needs an atomic store primitive must say which, per store) guards against honest
   drift: a pattern missing a contract, vectors or a reference subject; a contract that no longer names a vector; a vector no test
   names; a mutant that kills a vector that does not exist; a vector or reference that sleeps; a reference that imports a clock,
   random source, thread, process or network module. It is not a sandbox. Its selftest breaks each rule in a copy and requires
