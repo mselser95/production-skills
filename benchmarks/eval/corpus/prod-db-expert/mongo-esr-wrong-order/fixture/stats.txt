@@ -1,0 +1,22 @@
+// db.fx_orders.getIndexes()
+[
+  {
+    name: '_id_',
+    key: {
+      _id: 1
+    }
+  },
+  {
+    name: 'createdAt_-1_tenantId_1_status_1',
+    key: {
+      createdAt: -1,
+      tenantId: 1,
+      status: 1
+    }
+  }
+]
+// facts
+documents: 200000; distinct tenantId: 50; status values new/paid/shipped/closed/held, held is 948 documents
+documents matching tenantId 7 and status held: 19
+createdAt is the insertion timestamp: one per minute, increasing; the page asks for the 20 newest
+collection size 27799052 bytes, indexes 9732096 bytes

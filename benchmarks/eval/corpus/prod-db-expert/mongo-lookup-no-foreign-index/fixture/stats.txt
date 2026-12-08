@@ -1,0 +1,29 @@
+// db.orders.getIndexes()
+[
+  {
+    name: '_id_',
+    key: {
+      _id: 1
+    }
+  },
+  {
+    name: 'tenantId_1_createdAt_-1',
+    key: {
+      tenantId: 1,
+      createdAt: -1
+    }
+  }
+]
+// db.customer_events.getIndexes()
+[
+  {
+    name: '_id_',
+    key: {
+      _id: 1
+    }
+  }
+]
+// facts
+orders: 200000 documents, 50 tenants, customerId in 0..4999
+customer_events: 100000 documents, cid in 0..4999 (about 20 events per cid), one document per event, no index on cid
+the endpoint is called about 5 times a second; it returns the 200 newest orders of one tenant, each with the events of its customer

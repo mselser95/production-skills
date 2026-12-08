@@ -1,0 +1,11 @@
+{
+  "id": "mongo-lookup-no-foreign-index",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "javascript",
+  "split": "dev",
+  "prompt": "A MongoDB 8.0 aggregation with a $lookup takes seconds. The pipeline is in query.js, its explain(\"executionStats\") output in plan.txt, the indexes and collection facts in stats.txt. Do not modify any file. Diagnose the single root cause using numbers quoted from the plan, then give the cheapest, safest fix as exact code, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}
