@@ -43,10 +43,31 @@ if [ "${IN_DOTNET_RO_BUILD:-0}" = 1 ]; then
     if [ -e "$unit/$p" ]; then ro+=(-v "$unit/$p:/work/$p:ro"); fi
   done
 fi
-cmd=(docker run --rm --init --cpus 2 --memory 3g --pids-limit 1024 --network "$net"
+# Remove only the container THIS invocation created: by the id the runtime wrote to --cidfile (it writes it only after the create
+# succeeded), never by name (a name can belong to someone else's container). The cidfile lives in a private mktemp directory that
+# no container mounts (code in the container can write to the mounted unit, not here); its content must be exactly one line of 64
+# lowercase hex digits before `docker rm -f`. A signal or a timeout above this script kills only the docker CLIENT, so the exit
+# trap (also INT and TERM) removes the container; the trap never changes the exit code. $cidd is this script's own mktemp path.
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-dotnet-cid.XXXXXX")"
+rm_created() { # <cidfile>: remove the container THIS run created, by the id the runtime wrote there
+  local id
+  id="$(cat "$1" 2>/dev/null)" || return 0
+  if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+}
+cleanup() {
+  [ ! -s "$cidd/cid" ] || rm_created "$cidd/cid"
+  rm -rf "$cidd" || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+case "$(cd "$cidd" && pwd -P)/" in "$(cd "$unit" && pwd -P)"/*) echo "in-dotnet: TMPDIR is inside the mounted unit; the cidfile would be writable from the container" >&2; exit 2 ;; esac
+cmd=(docker run --rm --init --cidfile "$cidd/cid" --cpus 2 --memory 3g --pids-limit 1024 --network "$net"
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
   -e HOME=/work/.cache/home -e DOTNET_CLI_HOME=/work/.cache/home -e NUGET_PACKAGES=/work/.cache/nuget
   -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
   -v "$unit:/work" "${ro[@]}" -w /work "$image" "$@")
 if [ "${IN_DOTNET_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
-exec "${cmd[@]}"
+rc=0
+"${cmd[@]}" || rc=$?
+exit "$rc"

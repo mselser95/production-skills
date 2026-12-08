@@ -960,6 +960,139 @@ basecheck("a row that breaks the strict grammar", edit_file(lambda t: t.replace(
 basecheck("a pinned file added to the set", edit_file(lambda t: t.replace("\n}\n# END " + "PINS", '\n    "extra.sh": "' + "a" * 64 + '",\n}\n# END ' + "PINS", 1)), False, "pinned file set changed")
 basecheck("a pinned file removed from the set", edit_file(lambda t: re.sub(r'    "unit.mk": "[0-9a-f]{64}",\n', "", t, 1)), False, "pinned file set changed")
 
+# ---- the wrapper removes only the container THIS run created -----------------------------------------------------------------------------
+# By the id `docker run --cidfile` wrote (only after a successful create), never by name: a timeout or a signal above the wrapper kills only
+# the docker CLIENT, and a name may belong to someone else's container. The cidfile is in a private `mktemp -d` that no -v mounts and its
+# content must be exactly one 64-hex line. A fake `docker` on PATH records its calls (see cleanup_cases); each mutant of the wrapper must go
+# RED in the behaviour cases, and the static rule `container-cleanup` must go RED on the wrapper text.
+CC_HARNESS = r'''
+# cleanup-cases <work> <unit> <label> [quick]: (quick = only the timeout, normal-exit and garbage-cidfile behaviours, for mutants) behaviour of one container wrapper (gates/<label>.sh in the copy <unit>) against a fake `docker`
+# on PATH. The fake records every call, honours --cidfile (writes a 64-hex id only after a successful create; refuses an existing file),
+# can simulate a name conflict (FAKE_CONFLICT=1: rc 125, no cidfile), a hang (FAKE_SLEEP), a container that writes a foreign id into every
+# mounted path (FAKE_FOREIGN=<id>), a corrupt cidfile (FAKE_CIDCONTENT=garbage|two), a failing build (FAKE_BUILDFAIL=1) and the exit code
+# of the run (FAKE_RC). Prints `ok <msg>` / `FAIL <msg>` per behaviour; the caller counts them.
+cleanup_cases() {
+  local work="$1" unit="$2" label="$3" quick="${4:-}" fb="$1/fakebin" log="$1/docker.log" created="$1/created" tmpd="$1/tmpd"
+  mkdir -p "$fb" "$tmpd"
+  cat >"$fb/docker" <<'FAKE'
+#!/bin/sh
+echo "$*" >>"$FAKE_DOCKER_LOG"
+cid=""; prev=""
+for a in "$@"; do
+  [ "$prev" = --cidfile ] && cid="$a"
+  if [ "$prev" = -v ] && [ -n "${FAKE_FOREIGN:-}" ]; then
+    src="${a%%:*}"
+    if [ -d "$src" ]; then
+      for f in "$src/cid" "$src/sync.cid" "$src/run.cid"; do [ -e "$f" ] || echo "$FAKE_FOREIGN" >"$f"; done
+      find "$src" -name '*cid*' -type f 2>/dev/null | while read -r f; do echo "$FAKE_FOREIGN" >"$f"; done
+    fi
+  fi
+  prev="$a"
+done
+if [ "$1" = build ] && [ -n "${FAKE_BUILDFAIL:-}" ]; then exit 1; fi
+if [ "$1" = run ]; then
+  [ -z "${FAKE_CONFLICT:-}" ] || { echo "name conflict" >&2; exit 125; }
+  if [ -n "$cid" ]; then
+    [ ! -e "$cid" ] || exit 125
+    case "${FAKE_CIDCONTENT:-}" in
+      garbage) echo "not-a-container-id" >"$cid" ;;
+      two) printf '%s\n%s\n' "$(printf '%064x' 1)" "$(printf '%064x' 2)" >"$cid" ;;
+      *) id="$(printf '%048x%016x' 0 "$$")"; echo "$id" >"$cid"; echo "$id" >"$FAKE_CREATED" ;;
+    esac
+  fi
+  [ "${FAKE_SLEEP:-0}" = 0 ] || exec sleep "$FAKE_SLEEP"
+  case " $* " in *" --entrypoint "*) echo 1000 ;; esac
+  exit "${FAKE_RC:-0}"
+fi
+exit 0
+FAKE
+  chmod +x "$fb/docker"
+  local foreign=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee id64='^rm -f [0-9a-f]{64}$' rc o
+  local -a extra=()
+  case "$label" in in-ruby) extra=(IN_RUBY_TIMEOUT=1) ;; esac
+  go() { # <env...>: run the wrapper once under a 1 s timeout, against the fake; sets rc
+    : >"$log"; rm -f "$created"; rm -rf "$tmpd"; mkdir -p "$tmpd"
+    env TMPDIR="$tmpd" "$@" "${extra[@]}" PATH="$fb:$PATH" FAKE_DOCKER_LOG="$log" FAKE_CREATED="$created" \
+      timeout 1 bash "$unit/gates/$label.sh" true >/dev/null 2>&1; rc=$?
+  }
+  local name=""; case "$label" in in-ruby) name=IN_RUBY_NAME=someone-elses ;; esac
+  [ -n "$quick" ] || { # (a) a name conflict (no container was created): nothing is removed
+  go FAKE_CONFLICT=1 $name; if grep -q '^rm ' "$log"; then echo "FAIL $label: a name conflict removed something: $(grep '^rm ' "$log" | head -1)"; else echo "ok $label: a name conflict removes nothing"; fi; }
+  # (b) a timeout after the create: the container THIS run created is removed by its id, never by name
+  go FAKE_SLEEP=30 $name; if [ -s "$created" ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a timeout removes the created container by its id"; else echo "FAIL $label: a timed-out run did not remove exactly its own id: $(grep '^rm ' "$log" | head -2 | tr '\n' '|')"; fi
+  # (c) a normal exit: only the created id is ever removed, and the exit code is the run's own
+  go FAKE_RC=7 $name
+  if ! grep '^rm ' "$log" | grep -Eqv "$id64"; then echo "ok $label: a normal exit removes nothing by name"; else echo "FAIL $label: a normal exit removed by name or a non-id: $(grep '^rm ' "$log" | grep -Ev "$id64" | head -1)"; fi
+  case "$label" in image | live) ;; *) if [ "$rc" = 7 ]; then echo "ok $label: the exit trap keeps the run's exit code"; else echo "FAIL $label: the exit code was $rc, not the run's 7"; fi ;; esac
+  if [ -z "$(find "$tmpd" -mindepth 1 -print -quit)" ]; then echo "ok $label: nothing of its own is left in TMPDIR"; else echo "FAIL $label: left $(find "$tmpd" -mindepth 1 | head -1) in TMPDIR"; fi
+  [ -n "$quick" ] || { # (d) a container that writes a foreign id into every mounted path: that id is never removed
+  go FAKE_SLEEP=0 FAKE_FOREIGN="$foreign" $name; if grep '^rm ' "$log" | grep -q "$foreign"; then echo "FAIL $label: removed a foreign id a container wrote into a mounted path"; else echo "ok $label: a foreign id written into a mounted path is never removed"; fi; }
+  # (e) a garbage or two-line cidfile removes nothing
+  go FAKE_SLEEP=0 FAKE_CIDCONTENT=garbage $name; if grep -q '^rm ' "$log"; then echo "FAIL $label: removed something on a garbage cidfile"; else echo "ok $label: a garbage cidfile removes nothing"; fi
+  [ -n "$quick" ] || { go FAKE_SLEEP=0 FAKE_CIDCONTENT=two $name; if grep -q '^rm ' "$log"; then echo "FAIL $label: removed something on a two-line cidfile"; else echo "ok $label: a two-line cidfile removes nothing"; fi; }
+  [ -z "$quick" ] || return 0
+  case "$label" in
+    in-dotnet | in-php | in-ruby) # (g) a TMPDIR inside the mounted unit would make the cidfile writable from the container: refused before any run
+      mkdir -p "$unit/scratch-tmp"; go FAKE_SLEEP=0 TMPDIR="$unit/scratch-tmp" $name
+      if [ "$rc" = 2 ] && ! grep -q '^run ' "$log"; then echo "ok $label: a TMPDIR inside the mounted unit is refused (rc 2, no run)"; else echo "FAIL $label: ran with the cidfile directory inside the mounted unit (rc $rc)"; fi
+      rm -rf "$unit/scratch-tmp" ;;
+    image | live) # the image removed is the one THIS run built, under a tag no other run shares; none when the build failed
+      local t1 t2
+      go FAKE_SLEEP=0; t1="$(sed -n 's/^build .* -t \([^ ]*\) .*/\1/p' "$log" | head -1)"; o="$(grep '^rmi ' "$log")"
+      go FAKE_SLEEP=0; t2="$(sed -n 's/^build .* -t \([^ ]*\) .*/\1/p' "$log" | head -1)"
+      if [ -n "$t1" ] && [ "$o" = "rmi $t1" ] && [ "$t1" != "$t2" ]; then echo "ok $label: removes only the image it built, under a tag unique to the run"; else echo "FAIL $label: tag '$t1' vs '$t2', removal '$o'"; fi
+      go FAKE_SLEEP=0 FAKE_BUILDFAIL=1; if grep -q '^rmi ' "$log"; then echo "FAIL $label: removed an image after its own build failed"; else echo "ok $label: no image is removed when the build failed"; fi ;;
+  esac
+}
+'''
+
+def cc_cases():
+    import tempfile
+    if ONLY and ONLY != "container-cleanup":
+        pass
+    elif not ONLY and shutil.which("timeout"):
+        base = tempfile.mkdtemp(prefix="cc-")
+        hf = os.path.join(base, "harness.sh")
+        with open(hf, "w", encoding="utf-8") as fh:
+            fh.write(CC_HARNESS)
+        muts = {'name': ('docker rm -f "$id"', 'docker rm -f "by-name"'), 'valid': ('[[ $id =~ ^[0-9a-f]{64}$ ]]', 'true'), 'trap': ('trap cleanup EXIT', ':'), 'nocid': ('--cidfile "$cidd/cid" ', ''), 'mask': ('rm -rf "$cidd"', 'rm -rf "$cidd"; exit 0 #')}
+        jobs = {}
+        def job(jid, mutation=None):
+            d = os.path.join(base, jid)
+            os.makedirs(d + "/w")
+            shutil.copytree(os.path.join(M, "template"), d + "/unit", ignore=shutil.ignore_patterns("bin", "obj", ".cache"))
+            if mutation:
+                rel, old, new = mutation
+                s = open(os.path.join(d, "unit", rel), encoding="utf-8").read()
+                if old not in s:
+                    return None
+                open(os.path.join(d, "unit", rel), "w", encoding="utf-8").write(s.replace(old, new, 1))
+            q = " quick" if mutation else ""
+            return subprocess.Popen(["bash", "-c", '. "$1"; cleanup_cases "$2/w" "$2/unit" in-dotnet' + q, "cc", hf, d],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        jobs["real"] = job("real")
+        for k, (old, new) in muts.items():
+            jobs[k] = job(k, ("gates/in-dotnet.sh", old, new))
+        res = {k: (p.communicate()[0] if p else None) for k, p in jobs.items()}
+        shutil.rmtree(base, ignore_errors=True)
+        o = res["real"]
+        say("FAIL" not in o and o.count("ok ") >= 9, "in-dotnet: removes only the container it created (conflict, timeout, normal exit, foreign id in a mounted path, garbage and two-line cidfiles, TMPDIR inside the unit; %d behaviours)" % o.count("\nok ") if o else "no output")
+        desc = {'name': 'a trap that removes by name', 'valid': 'no 64-hex check on the cidfile', 'trap': 'no exit trap', 'nocid': 'no --cidfile on the run', 'mask': 'a trap that masks the exit code'}
+        for k in muts:
+            r = res[k]
+            if r is None:
+                say(False, "in-dotnet: %s: mutant did not apply" % k)
+            else:
+                say("\nFAIL" in "\n" + r, "in-dotnet: %s -> RED (behaviour)" % desc[k])
+    wrel = T + "gates/in-dotnet.sh"
+    case("container-cleanup", "in-dotnet.sh: a cidfile under the mounted unit", wrel, '--cidfile "$cidd/cid"', '--cidfile "$unit/cid"', "not the private")
+    case("container-cleanup", "in-dotnet.sh: a run without --cidfile", wrel, '--cidfile "$cidd/cid" ', '', "has no --cidfile")
+    case("container-cleanup", "in-dotnet.sh: a removal by name", wrel, 'docker rm -f "$id"', 'docker rm -f "by-name"', "only `docker rm -f")
+    case("container-cleanup", "in-dotnet.sh: no 64-hex validation", wrel, '[[ $id =~ ^[0-9a-f]{64}$ ]]', 'true', "not validated")
+    case("container-cleanup", "in-dotnet.sh: no exit trap", wrel, 'trap cleanup EXIT', ':', "no trap on EXIT")
+    case("container-cleanup", "in-dotnet.sh: rm -rf of something that is not its own mktemp path", wrel, 'rm -rf "$cidd"', 'rm -rf "$unit"', "own mktemp path")
+cc_cases()
+
 # ---- the header cannot drift ----------------------------------------------------------------------------------------------------------
 if not ONLY:
     src = open(CHECK, encoding="utf-8").read()

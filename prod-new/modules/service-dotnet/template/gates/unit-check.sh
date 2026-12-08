@@ -49,6 +49,8 @@
 #                    exp_alerts) AND a quiet case (exp_alerts: []) per alert; the cases themselves are run by promtool (scripts/module-rules-test.sh, CI)
 #   production-yaml  every cited test exists, is a public [Fact]/[Theory] (data for a theory) with no Skip/Explicit, in a public
 #                    non-abstract class (nesting included); every test file has a verifies header
+#   container-cleanup every gates/*.sh that runs `docker run` has a --cidfile in a private mktemp dir that no -v mounts, removes the container
+#                    by the validated 64-hex id (never by name) on EXIT, INT and TERM, and `rm -rf`s only its own mktemp path
 #   gitignore        build output and caches are ignored
 #   secrets          no secret-looking material in the tree
 #   manifest         (--manifest) module.json and the byte copy gates/unit-check.sh
@@ -179,7 +181,7 @@ PINS = {
     ".config/dotnet-tools.json": "8fdaae41f6a50eb3df9ce205782b1498120061aee6a5854cd05d3c1a7923725f",
     "tests/Svc.Tests/stryker-core.json": "f40d20ab8d919372cad14408b01e9be36cfa2da15c3b996bd2d4b5c10dbc0fdb",
     "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
-    "gates/in-dotnet.sh": "bbe82a821ecc3d59a0459a25364bbba8582814ccfbbf098b32e26e67652c2134",
+    "gates/in-dotnet.sh": "850959357971bd9741af93a2bc904dadc7b73c6f474015ddb39558b167ee653c",
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
     "gates/canary.sh": "65cd5d0b62ac64430415c6612eb5920a6ae82a408f8ef0718a5e55484156e9af",
     "gates/base-check.sh": "e03a7f5c12ff854b91cf5eb3a0ce85be74202ab78976c16d5720acab938aff51",
@@ -1202,6 +1204,54 @@ def _():
                 fail("production-yaml", "%s cites undeclared clause %s" % (f, c))
     for k in sorted(keys - cited):
         fail("production-yaml", "clause %s is declared but no test header cites it" % k)
+
+# ---- container-cleanup: every wrapper that runs `docker run` removes only the container IT created -------------------------------------
+# A timeout or a signal above the wrapper kills only the docker CLIENT; the container would live on. The wrapper removes it by ID from
+# --cidfile (never by name: a name can belong to someone else's container), from a private `mktemp -d` that no -v mounts (code in a
+# container could otherwise write another container's id there), after validating the id as 64 lowercase hex, on EXIT, INT and TERM.
+def cleanup_problems(txt):
+    code = [l for l in txt.splitlines() if not l.lstrip().startswith("#")]
+    body = "\n".join(code)
+    runs = len(re.findall(r"docker run\b|\(run ", body))
+    if runs == 0:
+        return []
+    bad = []
+    if len(re.findall(r"--cidfile\b", body)) < runs:
+        bad.append("a `docker run` has no --cidfile (%d runs, %d --cidfile)" % (runs, len(re.findall(r"--cidfile\b", body))))
+    mounts = set(re.findall(r"-v\s+\"?\$\{?(\w+)", body))
+    for v in re.findall(r"--cidfile\s+\"?\$\{?(\w+)", body):
+        if v in mounts or v != "cidd":
+            bad.append("--cidfile under $%s, not the private $cidd (a mounted directory would let a container write another container's id)" % v)
+    if not re.search(r"""^\s*cidd="\$\(mktemp -d\s""", body, re.M):
+        bad.append("$cidd is not a private `mktemp -d`")
+    for m in re.finditer(r"docker\s+rm\b([^\n;&|)>]*)", body):
+        if m.group(1).strip() != '-f "$id"':
+            bad.append("`docker rm%s`: only `docker rm -f \"$id\"` (the validated cidfile id) is allowed" % m.group(1).rstrip())
+    if re.search(r"docker\s+(rm|kill|stop)\b[^\n]*(--name|\$name|\$\{name)", body):
+        bad.append("a container is removed or stopped by name")
+    if re.search(r"docker\s+(rm\b|volume\s+rm|network\s+rm|system\s+prune|\w+\s+prune)", body) and not re.search(r"\$id\s*=~\s*\^\[0-9a-f\]\{64\}\$", body):
+        bad.append("the cidfile id is not validated as 64 lowercase hex before `docker rm`")
+    for m in re.finditer(r"docker\s+rmi\b([^\n;&|)>]*)", body):
+        if m.group(1).strip() != '"$tag"':
+            bad.append("`docker rmi%s`: only the image tag this run built (\"$tag\") may be removed" % m.group(1).rstrip())
+    for m in re.finditer(r"(?<![\w-])rm\s+-\w*r\w*\s+([^\n;&|]*)", body):
+        if m.group(1).split("2>")[0].strip() != '"$cidd"':
+            bad.append("`rm -rf %s`: only the wrapper's own mktemp path \"$cidd\" may be removed" % m.group(1).strip()[:40])
+    if "docker rm" in body or "docker rmi" in body:
+        for sig in ("EXIT", "INT", "TERM"):
+            if not re.search(r"^\s*trap\s+\S.*\s%s\s*$" % sig, body, re.M):
+                bad.append("no trap on %s" % sig)
+    elif not re.search(r"^\s*trap\s", body, re.M):
+        bad.append("no exit trap removes the container")
+    return bad
+
+@rule("container-cleanup")
+def _():
+    gd = os.path.join(D, "gates")
+    for f in sorted(os.listdir(gd)) if os.path.isdir(gd) else []:
+        if f.endswith(".sh") and f != "unit-check.sh":
+            for why in cleanup_problems(rd("gates/" + f, "container-cleanup") or ""):
+                fail("container-cleanup", "gates/%s: %s" % (f, why))
 
 @rule("gitignore")
 def _():

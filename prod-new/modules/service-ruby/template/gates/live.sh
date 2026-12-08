@@ -4,22 +4,37 @@
 # drains (readyz 503 first) and the process exits 0. Removes exactly its own container and image.
 set -euo pipefail
 unit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tag="svc-ruby-live:$$"; name="svc-ruby-live-$$"
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker rmi "$tag" >/dev/null 2>&1 || true; }
+# Removes exactly what THIS run created. The container: by the id `docker run --cidfile` wrote (only after the create succeeded), never
+# by name (a name, or a PID-derived one, can belong to someone else's container), from a private mktemp directory that nothing mounts,
+# validated as one line of 64 lowercase hex digits before `docker rm -f`. The image: only after THIS run's build succeeded, under a tag
+# unique to this run (the mktemp suffix). The trap (also INT and TERM) never changes the exit code; $cidd is this script's own mktemp path.
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/svc-ruby-live-cid.XXXXXX")"
+tag="svc-ruby-live:${cidd##*.}"; built=0; cid=""
+cleanup() {
+  local id
+  if [ -s "$cidd/cid" ] && id="$(cat "$cidd/cid" 2>/dev/null)" && [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+  if [ "$built" = 1 ]; then docker rmi "$tag" >/dev/null 2>&1 || true; fi
+  rm -rf "$cidd" 2>/dev/null || true
+}
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 lock() { sed -n "s/^$1=//p" "$unit/image.lock"; }
 docker build -q -t "$tag" --build-arg RUBY_BUILD_IMAGE="$(lock RUBY_BUILD_IMAGE)" --build-arg RUBY_IMAGE="$(lock RUBY_IMAGE)" "$unit" >/dev/null
+built=1
 echo "image size: $(docker image inspect "$tag" --format '{{.Size}}') bytes"
 token="live-token-0123456789abcdef"
-docker run -d --name "$name" --cpus 1 --memory 512m --pids-limit 200 --read-only --tmpfs /tmp:mode=1777,size=64m \
+docker run -d --cidfile "$cidd/cid" --cpus 1 --memory 512m --pids-limit 200 --read-only --tmpfs /tmp:mode=1777,size=64m \
   --cap-drop ALL --security-opt no-new-privileges -e SVC_WRITE_TOKEN="$token" -e SVC_DRAIN_DELAY=3 "$tag" >/dev/null
+cid="$(cat "$cidd/cid")"
+[[ $cid =~ ^[0-9a-f]{64}$ ]] || { echo "live: the runtime wrote no container id" >&2; exit 1; }
 # the container is probed from inside (no published port): a Ruby one-liner as the image's own user
-probe() { docker exec "$name" ruby -rnet/http -rjson -e "$1"; }
+probe() { docker exec "$cid" ruby -rnet/http -rjson -e "$1"; }
 for _ in $(seq 1 40); do
   if probe 'exit(Net::HTTP.get_response(URI("http://127.0.0.1:8080/healthz")).code == "200" ? 0 : 1)' 2>/dev/null; then break; fi
   sleep 0.5
 done
-echo "uid: $(docker exec "$name" id -u)"; [ "$(docker exec "$name" id -u)" != 0 ] || { echo "live: runs as root" >&2; exit 1; }
+echo "uid: $(docker exec "$cid" id -u)"; [ "$(docker exec "$cid" id -u)" != 0 ] || { echo "live: runs as root" >&2; exit 1; }
 echo "yjit: $(probe 'puts RubyVM::YJIT.enabled?')"
 probe 'puts "healthz=" + Net::HTTP.get_response(URI("http://127.0.0.1:8080/healthz")).code; puts "readyz=" + Net::HTTP.get_response(URI("http://127.0.0.1:8080/readyz")).code'
 probe '
@@ -28,13 +43,13 @@ req.body = %({"id":"live1","amount":"12.34"})
 res = Net::HTTP.start("127.0.0.1", 8080) { |h| h.request(req) }
 puts "deposit=#{res.code} #{res.body}"
 puts Net::HTTP.get(URI("http://127.0.0.1:8080/metrics")).lines.grep(/svc_/).first(4)'
-docker kill --signal TERM "$name" >/dev/null
+docker kill --signal TERM "$cid" >/dev/null
 sleep 1
 ready="$(probe 'puts Net::HTTP.get_response(URI("http://127.0.0.1:8080/readyz")).code' 2>/dev/null || echo gone)"
 echo "readyz after SIGTERM (during drain): $ready"
 [ "$ready" = 503 ] || { echo "live: readiness did not flip first" >&2; exit 1; }
-code="$(docker wait "$name")"
+code="$(docker wait "$cid")"
 echo "exit code: $code"
-docker logs "$name" 2>&1 | grep -E '"msg":"(listening|draining|stopped)"' | cut -c1-160
+docker logs "$cid" 2>&1 | grep -E '"msg":"(listening|draining|stopped)"' | cut -c1-160
 [ "$code" = 0 ] || { echo "live: unclean exit" >&2; exit 1; }
 echo "live: ok"

@@ -34,6 +34,8 @@
 #   build-outputs    tracked (or, outside git, present) vendor/, coverage/, .steep/, .advisory-db/, tmp/, log/ fail
 #   build-files      the DISCOVERED build-relevant file set equals the pinned list (extra nested configs fail)
 #   build-argv       Makefile/unit.mk/Dockerfile/gate commands match a pinned argv allowlist; `||`, swallowed failures fail
+#   container-cleanup every gates/*.sh that runs `docker run` has a --cidfile in a private mktemp dir that no -v mounts, removes the container
+#                    by the validated 64-hex id (never by name) on EXIT, INT and TERM, and `rm -rf`s only its own mktemp path
 #   suppression      NO suppression marker anywhere in lib/ test/ sig/ config/ Gemfile (raw text scan, no lexing: a superset of comments)
 #   closed-world     EVERY file of the unit (git-tracked + unignored, else the whole tree) is in a named class; symlinks, special files,
 #                    undecodable or binary files, and anything under vendor/ coverage/ .steep/ test/minitest/ fail
@@ -109,8 +111,8 @@ PINS = {
     "gates/coverage.rb": "ad92dfddded6e83a3ba9515686bd7ab2cb5e94d28210f8ea46cca649cc799418",
     "gates/coverage_floor.rb": "efacbf606a4b401028289eb6715cec107d72c797d2239a200fc1f84156c19fe3",
     "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
-    "gates/in-ruby.sh": "377c868c48df8ddf9fbd7eda1239eaf61c7c19e00d345f3795dbd3bdd9fc87aa",
-    "gates/live.sh": "cd65d8de33a75e63ac295d7c7009a9827cffd70bfb8665b6e222924411546296",
+    "gates/in-ruby.sh": "867714a4cc492ddc680587292f23328e08a787dd9f9ae22e9ba6a46d04a9a4ce",
+    "gates/live.sh": "8fe422f271c2d2f69d4c9a2ec10335a9a4e17c84e015f4d4ce9c63f81d921892",
     "gates/run_tests.rb": "7364705e96060f8171ff2e4f35768de9b05a8e06ee1adb51a07936040fb761c1",
     "gates/test_allowlist.rb": "4c2b8957a62add4df168b875cb1755cdd23dfb20c6195da36d9573bee0ae977f",
     "image.lock": "455b392d6a35f048813a7e897f031ef8b630b04ad142b095a97933a4c169e456",
@@ -670,6 +672,52 @@ for sh in ("gates/in-ruby.sh", "gates/live.sh", "gates/image-lock.sh"):
     txt = read(sh) or ""
     for ln in txt.splitlines():
         if re.search(r"\|\|\s*(true|:)\s*$", ln.strip()) and "cleanup" not in ln and "docker rm" not in ln and "docker rmi" not in ln and "2>/dev/null" not in ln: fail("build-argv", "%s swallows a failure: %s" % (sh, ln.strip()[:50]))
+
+# ---- container-cleanup: every wrapper that runs `docker run` removes only the container IT created -------------------------------------
+# A timeout or a signal above the wrapper kills only the docker CLIENT; the container would live on. The wrapper removes it by ID from
+# --cidfile (never by name: a name can belong to someone else's container), from a private `mktemp -d` that no -v mounts (code in a
+# container could otherwise write another container's id there), after validating the id as 64 lowercase hex, on EXIT, INT and TERM.
+def cleanup_problems(txt):
+    code = [l for l in txt.splitlines() if not l.lstrip().startswith("#")]
+    body = "\n".join(code)
+    runs = len(re.findall(r"docker run\b|\(run ", body))
+    if runs == 0:
+        return []
+    bad = []
+    if len(re.findall(r"--cidfile\b", body)) < runs:
+        bad.append("a `docker run` has no --cidfile (%d runs, %d --cidfile)" % (runs, len(re.findall(r"--cidfile\b", body))))
+    mounts = set(re.findall(r"-v\s+\"?\$\{?(\w+)", body))
+    for v in re.findall(r"--cidfile\s+\"?\$\{?(\w+)", body):
+        if v in mounts or v != "cidd":
+            bad.append("--cidfile under $%s, not the private $cidd (a mounted directory would let a container write another container's id)" % v)
+    if not re.search(r"""^\s*cidd="\$\(mktemp -d\s""", body, re.M):
+        bad.append("$cidd is not a private `mktemp -d`")
+    for m in re.finditer(r"docker\s+rm\b([^\n;&|)>]*)", body):
+        if m.group(1).strip() != '-f "$id"':
+            bad.append("`docker rm%s`: only `docker rm -f \"$id\"` (the validated cidfile id) is allowed" % m.group(1).rstrip())
+    if re.search(r"docker\s+(rm|kill|stop)\b[^\n]*(--name|\$name|\$\{name)", body):
+        bad.append("a container is removed or stopped by name")
+    if re.search(r"docker\s+(rm\b|volume\s+rm|network\s+rm|system\s+prune|\w+\s+prune)", body) and not re.search(r"\$id\s*=~\s*\^\[0-9a-f\]\{64\}\$", body):
+        bad.append("the cidfile id is not validated as 64 lowercase hex before `docker rm`")
+    for m in re.finditer(r"docker\s+rmi\b([^\n;&|)>]*)", body):
+        if m.group(1).strip() != '"$tag"':
+            bad.append("`docker rmi%s`: only the image tag this run built (\"$tag\") may be removed" % m.group(1).rstrip())
+    for m in re.finditer(r"(?<![\w-])rm\s+-\w*r\w*\s+([^\n;&|]*)", body):
+        if m.group(1).split("2>")[0].strip() != '"$cidd"':
+            bad.append("`rm -rf %s`: only the wrapper's own mktemp path \"$cidd\" may be removed" % m.group(1).strip()[:40])
+    if "docker rm" in body or "docker rmi" in body:
+        for sig in ("EXIT", "INT", "TERM"):
+            if not re.search(r"^\s*trap\s+\S.*\s%s\s*$" % sig, body, re.M):
+                bad.append("no trap on %s" % sig)
+    elif not re.search(r"^\s*trap\s", body, re.M):
+        bad.append("no exit trap removes the container")
+    return bad
+
+_gd = os.path.join(root, "gates")
+for _f in sorted(os.listdir(_gd)) if os.path.isdir(_gd) else []:
+    if _f.endswith(".sh") and _f != "unit-check.sh":
+        for _why in cleanup_problems(read("gates/" + _f) or ""):
+            fail("container-cleanup", "gates/%s: %s" % (_f, _why))
 
 # ---- suppressions: raw text, no lexing. A comment IS text, so a marker in any comment appears in the raw file; the scan is a
 # superset (it also flags a marker inside a string), which is fine for the lint, type and coverage switches below.
