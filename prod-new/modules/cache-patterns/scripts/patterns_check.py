@@ -8,7 +8,7 @@ cover that. It reads files only: it does not run the reference. The module's beh
 Rules (each failure prints `FAIL <RULE>: <message>`):
   INDEX      patterns.tsv lists every pattern with a contract file and a vectors file; neither directory holds a file the table lacks
   CONTRACT   a contract has its four sections and names every vector id of its pattern; a contract whose guarantee needs an atomic
-             store primitive (aside, write_through, negative, two_tier, stampede) also has "## Store requirements" with the cache-redis sentence
+             store primitive (aside, write_through, negative, two_tier, stampede, guards) also has "## Store requirements" with the cache-redis sentence
   VECTORS    each vector file is schema-valid (the runner's own validator), belongs to its pattern, uses only its pattern's subjects
              and asserts something
   SUBJECT    every subject the table names is registered in ref/patterns.py with a class that has `_get`, and every registered subject
@@ -29,7 +29,7 @@ sys.dont_write_bytecode = True
 RULES = ("INDEX", "CONTRACT", "VECTORS", "SUBJECT", "TESTS", "TIME", "HERMETIC")
 SECTIONS = ("## Contract", "## Failure modes", "## Bound", "## Vectors")
 # contracts whose guarantee needs an atomic compare-and-set from the store: they must say which primitive, per store
-STORE_GUARDED = ("aside", "write_through", "negative", "two_tier", "stampede")
+STORE_GUARDED = ("aside", "write_through", "negative", "two_tier", "stampede", "guards")
 REDIS_SENTENCE = "cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL"
 SLEEP_OPS = {"sleep", "wait", "delay", "pause", "real_time", "wall_clock"}
 BANNED_CORE = {"time", "random", "threading", "socket", "subprocess", "asyncio", "urllib", "http", "datetime", "os", "secrets",

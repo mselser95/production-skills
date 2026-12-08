@@ -18,7 +18,7 @@ Reference subject: `ttl_jitter`. Vectors: `patterns/vectors/ttl_jitter.json`. Re
 
 ## Bound
 
-Staleness is at most base*(1+frac); the mean is the base.
+Staleness is at most base*(1+frac).
 
 ## Vectors
 

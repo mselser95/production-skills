@@ -36,6 +36,7 @@ real sleep is invalid.
 | `herd` | `key`, `callers`, `nodes`?, `as` | `callers` simultaneous reads, advanced one POINT each per round in turn, caller i on `nodes[i % len]` |
 | `drain` | | run the subject's background work (revalidations) |
 | `flush` | | force the subject's queue to flush |
+| `evict` | `key` | the store drops the entry early (see "Fake store versus real servers") |
 | `crash` | `node`? | the process loses its in-memory state (queue, local cache, in-flight loads) |
 | `fill_many` | `count`, `prefix`, `value` | `count` fills `<prefix>0..` through the subject's normal TTL rule |
 
@@ -72,9 +73,11 @@ must confirm the real server before the contract is trusted on it.
   except where a contract states the edge (`negative` expires at exactly the TTL).
 - TTL resolution: the fake takes milliseconds. memcached takes whole seconds: a client rounds a millisecond TTL UP to the next whole
   second (never shorter than asked, so a bound is never undershot) and states the rounded value in its staleness budget.
-- Eviction: none is modelled. An entry lives until its TTL, a delete or an overwrite. A real store may drop any entry early, which
-  only turns a hit into a miss: every contract is safe under early loss, and no vector asserts that an entry is still there past
-  what the contract promises.
+- Eviction: none happens by itself; an entry lives until its TTL, a delete or an overwrite. A vector can inject one with the `evict`
+  step (or `{"evict": key}` in an interleave `order`), which drops the entry and leaves leases alone. Early loss only turns a hit into
+  a miss, which is safe for most contracts, but NOT for those whose guard depends on an entry surviving: write-through (the version
+  entry and the tombstone: an evicted one lets an older fill win, vector `write_through.evicted-tombstone-lets-an-older-fill-win`) and
+  write-behind (an evicted acknowledged value is re-read from the old row, vector `write_behind.evicted-entry-reads-the-old-row-until-the-ttl`).
 - Leases: a miss hands out a token; a second miss while it is live is told "held" and gets no token; a delete, or the lease's expiry,
   voids it; a guarded set is accepted only with the live token. A fault of mode `drop` on a set (plain, guarded or lease-taking)
   makes it return success without storing.

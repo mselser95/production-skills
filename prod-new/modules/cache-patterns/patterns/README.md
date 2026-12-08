@@ -9,15 +9,15 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 | pattern | contract | vectors | decision card it makes executable |
 |---|---|---|---|
 | cache-aside with delete-on-write, stale-set race | `contracts/aside.md` | 13 | cache-aside-and-invalidation |
-| read-through | `contracts/read_through.md` | 4 | cache-aside-and-invalidation |
-| write-through, versioned values | `contracts/write_through.md` | 6 | write-path-cache-pattern-choice |
-| write-behind, bounded queue, loss window | `contracts/write_behind.md` | 10 | write-path-cache-pattern-choice |
+| read-through | `contracts/read_through.md` | 5 | cache-aside-and-invalidation |
+| write-through, versioned values | `contracts/write_through.md` | 7 | write-path-cache-pattern-choice |
+| write-behind, bounded queue, loss window | `contracts/write_behind.md` | 11 | write-path-cache-pattern-choice |
 | TTL with jitter | `contracts/ttl_jitter.md` | 8 | ttl-budget-and-jitter |
-| stampede: single-flight, lease, early refresh | `contracts/stampede.md` | 14 | stampede-protection-choice |
+| stampede: single-flight, lease, early refresh | `contracts/stampede.md` | 15 | stampede-protection-choice |
 | stale-while-revalidate, stale-if-error | `contracts/swr.md` | 10 | stale-while-revalidate-and-origin-shield |
 | negative caching | `contracts/negative.md` | 9 | negative-caching-and-poisoning |
 | two tiers, L1 and L2, invalidation fan-out | `contracts/two_tier.md` | 12 | two-tier-process-and-shared-cache |
-| hot-key replicas, big-value cap | `contracts/guards.md` | 5 | hot-key-and-skew-mitigation |
+| hot-key replicas, big-value cap | `contracts/guards.md` | 8 | hot-key-and-skew-mitigation |
 
 `patterns/patterns.tsv` is the index (pattern, contract, vectors, reference subjects); the static check keeps the three in step.
 
@@ -41,7 +41,7 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 ```
 python3 -I -B patterns/ref/runner.py                 # every vector on the reference; "N ok, M failed"
 python3 -I -B patterns/ref/runner.py --only '^aside' # a subset by id regex
-python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (173 tests)
+python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (187 tests)
 bash scripts/patterns-check.sh                       # the static check: ends "patterns-check: FAIL 0"
 bash scripts/tests/patterns-selftest.sh              # proves the check can fail; "N ok, M failed"
 ```
@@ -50,10 +50,10 @@ Measured on the CI image (Python 3.14.4, GNU bash 5.3): the vector run and the u
 ## What is proven, and how
 
 - Every vector passes on the reference (one test per vector).
-- 62 mutants of the reference (patterns and the fake store), one edit each, run after a green control copy; each must turn its NAMED vector red, and the edit must
+- 69 mutants of the reference (patterns and the fake store), one edit each, run after a green control copy; each must turn its NAMED vector red, and the edit must
   apply exactly once. 7 honest variants (same behaviour, different code) must leave every vector green.
 - The runner is strict: an unknown config key, op, expectation key, metric, call counter or result field fails the vector, and `tasks` of an interleave is a list (schema 2).
-- The selftest also assembles the module alone with the repo's assembler and runs the assembled copy's check (CI assembles it nowhere else).
+- The selftest also assembles the module alone with the repo's assembler and runs the assembled copy's check AND its selftest (CI assembles it nowhere else); a case that cannot run in an environment is reported as skipped, never as ok.
 - The static check (`scripts/patterns_check.py`, rules INDEX CONTRACT VECTORS SUBJECT TESTS TIME HERMETIC; a contract whose guarantee needs an atomic store primitive must say which, per store) guards against honest
   drift: a pattern missing a contract, vectors or a reference subject; a contract that no longer names a vector; a vector no test
   names; a mutant that kills a vector that does not exist; a vector or reference that sleeps; a reference that imports a clock,
@@ -63,7 +63,7 @@ Measured on the CI image (Python 3.14.4, GNU bash 5.3): the vector run and the u
 
 ## What the stores must provide
 
-Four contracts (aside, negative, two-tier, write-through) and the stampede lease need an ATOMIC guarded write: a fill accepted
+Five contracts (aside, negative, two-tier, write-through, hot-key replicas) and the stampede lease need an ATOMIC guarded write: a fill accepted
 only while a lease is still held, or only if the stored version is not newer. memcached has it (meta commands with a CAS token, or
 `gets`/`cas`); Redis needs a server-side script or WATCH/MULTI. `cache-redis` as shipped cannot do this: its application role has no
 Lua and no MULTI/WATCH. Each contract has a "Store requirements" section, and a vector for the UNGUARDED variant that shows the bound

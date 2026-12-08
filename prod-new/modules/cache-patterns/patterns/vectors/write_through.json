@@ -41,5 +41,14 @@
    {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2"}], "order": ["r", "w", "w"]},
    {"op": "get", "key": "u:1", "as": "after"}
   ],
-  "expect": {"results": {"after": {"value": "v2", "source": "origin"}}, "metrics": {"store_error": 1, "older_refused": 1}}}
+  "expect": {"results": {"after": {"value": "v2", "source": "origin"}}, "metrics": {"store_error": 1, "older_refused": 1}}},
+ {"id": "write_through.evicted-tombstone-lets-an-older-fill-win", "title": "FAILURE MODE: if the tombstone is evicted before an older reader's fill arrives the guard is gone and the stale value is served for at most the TTL", "subject": "write_through", "config": {"ttl_ms": 1000}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2"}], "order": ["r", "w", "w", {"evict": "u:1"}]},
+   {"op": "get", "key": "u:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "u:1", "as": "healed"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}, "metrics": {"older_refused": 0}}}
 ]}

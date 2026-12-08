@@ -15,12 +15,13 @@ spec = importlib.util.spec_from_file_location("patterns_check_under_test", os.pa
 chk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(chk)
 
-CASES = []  # (name, function returning None when the case holds, else the reason it does not)
+CASES = []  # (name, function returning None when the case holds else the reason it does not, precondition or None)
+# A case with a precondition that is false is SKIPPED: counted as skipped, never as ok, in the summary and in the count-only hook.
 
 
 def case(name):
     def deco(fn):
-        CASES.append((name, fn))
+        CASES.append((name, fn, None))
         return fn
     return deco
 
@@ -79,7 +80,7 @@ def red(name, rule, mutate):
             return None
         finally:
             shutil.rmtree(os.path.dirname(d))
-    CASES.append(("%s: %s" % (rule, name), fn))
+    CASES.append(("%s: %s" % (rule, name), fn, None))
 
 
 def green(name, mutate):
@@ -94,7 +95,7 @@ def green(name, mutate):
             return None if not found else "an honest edit failed the check: %r" % found[:3]
         finally:
             shutil.rmtree(os.path.dirname(d))
-    CASES.append(("GREEN %s" % name, fn))
+    CASES.append(("GREEN %s" % name, fn, None))
 
 
 @case("control: the real module is clean, through the shell wrapper")
@@ -128,6 +129,7 @@ red("a contract loses its Bound section", "CONTRACT", lambda d: edit(d, "pattern
 red("a contract stops naming a vector", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "`aside.write-deletes-never-sets`", "aside.write-deletes-never-sets", count=1))
 red("a contract has no numbered rule", "CONTRACT", lambda d: wr(d, "patterns/contracts/guards.md", re.sub(r"(?m)^\d+\. ", "- ", rd(d, "patterns/contracts/guards.md"))))
 red("a guarded contract loses its Store requirements", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "## Store requirements\n", "## Notes\n"))
+red("the guards contract loses its Store requirements", "CONTRACT", lambda d: edit(d, "patterns/contracts/guards.md", "## Store requirements\n", "## Notes\n"))
 red("a Store requirements section drops the cache-redis sentence", "CONTRACT", lambda d: edit(d, "patterns/contracts/write_through.md", "cache-redis as shipped cannot do this", "cache-redis cannot do this"))
 # ---- VECTORS
 red("a vector step has an unknown op", "VECTORS", lambda d: edit(d, "patterns/vectors/aside.json", '{"op": "tick", "ms": 1000}', '{"op": "advance", "ms": 1000}', count=2))
@@ -144,7 +146,7 @@ red("a vector file is not JSON", "VECTORS", lambda d: edit(d, "patterns/vectors/
 # ---- SUBJECT
 red("a registered subject is removed", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", '"lease": LeaseFlight, ', ''))
 red("a registered subject no pattern names", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", '"swr": StaleCache,', '"swr": StaleCache, "ghost": CacheAside,'))
-red("a subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", "    def _get(self, node, key):\n        slot = self._slot(key)", "    def _gett(self, node, key):\n        slot = self._slot(key)"))
+red("a subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", "    def _get(self, node, key):\n        slot, token = self._slot(key), None", "    def _gett(self, node, key):\n        slot, token = self._slot(key), None"))
 # ---- TESTS
 red("a vector no test names", "TESTS", lambda d: edit(d, "patterns/tests/test_patterns.py", "'aside.miss-fills-then-hits'", "'aside.miss-fills-then-hit'"))
 red("a mutant kills a vector that does not exist", "TESTS", lambda d: edit(d, "patterns/tests/mutants.py", "'aside.write-deletes-never-sets'),", "'aside.write-deletes-never-set'),"))
@@ -171,45 +173,60 @@ green("a README sits beside the contracts folder", lambda d: wr(d, "patterns/NOT
 green("patterns.tsv has trailing blank lines", lambda d: wr(d, "patterns/patterns.tsv", rd(d, "patterns/patterns.tsv") + "\n\n"))
 
 
-def _assembled():
-    """The repo's own assembler builds the module alone (layout single) and the assembled copy's check is clean: CI assembles this
-    module nowhere else, because it is a library with no runtime unit. Skipped, and counted, where the assembler is absent
-    (inside an assembled repository)."""
+def _can_assemble():
+    """True inside the repo (the module sits under prod-new/modules and scripts/assemble.py exists above it) and not inside the
+    nested selftest of an assembled copy (which would otherwise assemble again)."""
+    if os.environ.get("PATTERNS_SELFTEST_NESTED"):
+        return False
     root = os.path.dirname(os.path.dirname(os.path.dirname(MOD)))
-    asm = os.path.join(root, "scripts", "assemble.py")
-    if not os.path.isfile(asm) or os.path.basename(os.path.dirname(MOD)) != "modules":
-        print("  (skipped: no scripts/assemble.py above the module: this is an assembled repository)")
-        return None
+    return os.path.isfile(os.path.join(root, "scripts", "assemble.py")) and os.path.basename(os.path.dirname(MOD)) == "modules"
+
+
+def _assembled():
+    """The repo's own assembler builds the module alone (layout single); the assembled copy's check is clean AND the assembled copy's
+    own selftest passes. CI assembles this library module nowhere else. The nested selftest runs with PATTERNS_SELFTEST_NESTED set,
+    so its own copy of this case is skipped: it must report exactly 1 skipped, which proves it did not assemble again."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(MOD)))
     d = tempfile.mkdtemp(prefix="patterns-asm-")
     try:
         dest = os.path.join(d, "out")
-        r = subprocess.run([sys.executable, "-I", "-B", asm, "--dest", dest, "--layout", "single", "--module", "cache-patterns",
-                            "--modules-dir", os.path.dirname(MOD)], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(root, "scripts", "assemble.py"), "--dest", dest, "--layout", "single",
+                            "--module", "cache-patterns", "--modules-dir", os.path.dirname(MOD)], capture_output=True, text=True)
         if r.returncode != 0:
             return "assemble rc=%d: %s" % (r.returncode, (r.stdout + r.stderr)[-300:])
         c = subprocess.run(["bash", os.path.join(dest, "scripts", "patterns-check.sh")], capture_output=True, text=True)
         if c.returncode != 0 or not c.stdout.rstrip().endswith("patterns-check: FAIL 0"):
             return "the assembled copy's check: rc=%d %s" % (c.returncode, c.stdout[-300:])
+        env = dict(os.environ, PATTERNS_SELFTEST_NESTED="1", TMPDIR=d)
+        n = subprocess.run(["bash", os.path.join(dest, "scripts", "tests", "patterns-selftest.sh")], capture_output=True, text=True, env=env)
+        last = (n.stdout.strip().splitlines() or [""])[-1]
+        if n.returncode != 0 or not re.fullmatch(r"\d+ ok, 0 failed, 1 skipped", last):
+            return "the assembled copy's selftest: rc=%d last line %r (want '<N> ok, 0 failed, 1 skipped': the nested assemble case must be the one skipped)" % (n.returncode, last)
         return None
     finally:
         shutil.rmtree(d)
 
 
-CASES.append(("assembled: the repo's assembler builds the module alone and its check is clean", _assembled))
+CASES.append(("assembled: the repo's assembler builds the module alone; its check and its selftest are clean", _assembled, _can_assemble))
 
 
 def main():
     only = os.environ.get("SELFTEST_ONLY", "")
-    cases = [(n, f) for n, f in CASES if not only or re.search(only, n)]
+    cases = [(n, f, pre) for n, f, pre in CASES if not only or re.search(only, n)]
+    runnable = [c for c in cases if c[2] is None or c[2]()]
+    skipped = len(cases) - len(runnable)
     if os.environ.get("SELFTEST_COUNT_ONLY") == "1":
-        print("would run: %d ok" % len(cases))
+        print("would run: %d ok, %d skipped" % (len(runnable), skipped))
         return 0
     if only and not cases:
         print("FAIL harness: SELFTEST_ONLY=%r matched no case" % only)
-        print("0 ok, 1 failed")
+        print("0 ok, 1 failed, 0 skipped")
         return 1
     ok = bad = 0
-    for name, fn in cases:
+    for name, fn, pre in cases:
+        if pre is not None and not pre():
+            print("SKIP %s" % name)
+            continue
         try:
             why = fn()
         except Exception as e:  # a crash inside a case is that case's failure, never the run's
@@ -220,7 +237,7 @@ def main():
         else:
             bad += 1
             print("FAIL %s: %s" % (name, why))
-    print("%d ok, %d failed" % (ok, bad))
+    print("%d ok, %d failed, %d skipped" % (ok, bad, skipped))
     return 1 if bad else 0
 
 

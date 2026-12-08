@@ -34,5 +34,29 @@
   "steps": [
    {"op": "get", "key": "u:1", "as": "a"}
   ],
-  "expect": {"store": {"u:1": {"value": "v1"}, "u:1#0": null}}}
+  "expect": {"store": {"u:1": {"value": "v1"}, "u:1#0": null}}},
+ {"id": "guards.stale-replica-fill-is-refused-by-the-lease", "title": "a reader that loaded a hot key before a write cannot refill its replica after the write deleted it", "subject": "guards", "config": {"max_value_bytes": 10, "hot_keys": ["h:1"], "replicas": 4, "ttl_ms": 60000}, "origin": {"rows": {"h:1": "v1"}}, "rng": [0.0],
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "h:1"}, {"name": "w", "do": "write", "key": "h:1", "value": "v2"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "h:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "origin"}}, "metrics": {"fill_refused": 1}, "store": {"h:1#0": {"value": "v2"}}}},
+ {"id": "guards.unguarded-replica-fill-bound-is-the-ttl", "title": "FAILURE MODE, the specified fallback without a guarded fill: a reader that loaded before a write refills a replica after the delete, stale for at most ttl_ms", "subject": "guards", "config": {"max_value_bytes": 10, "hot_keys": ["h:1"], "replicas": 4, "ttl_ms": 1000, "guard": "none"}, "origin": {"rows": {"h:1": "v1"}}, "rng": [0.0], "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "h:1"}, {"name": "w", "do": "write", "key": "h:1", "value": "v2"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "h:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "h:1", "as": "healed"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}}},
+ {"id": "guards.undeleted-replica-is-stale-for-at-most-the-ttl", "title": "a write whose deletes of the plain key and replica 0 are lost leaves that replica serving the old value for at most ttl_ms", "subject": "guards", "config": {"max_value_bytes": 10, "hot_keys": ["h:1"], "replicas": 4, "ttl_ms": 1000}, "origin": {"rows": {"h:1": "v1"}}, "rng": [0.0],
+  "steps": [
+   {"op": "get", "key": "h:1", "as": "a"},
+   {"op": "fault", "target": "store", "on": "delete", "mode": "drop", "times": 2},
+   {"op": "write", "key": "h:1", "value": "v2"},
+   {"op": "get", "key": "h:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "h:1", "as": "healed"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}}}
 ]}

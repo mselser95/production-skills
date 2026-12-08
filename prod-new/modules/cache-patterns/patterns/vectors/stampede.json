@@ -88,5 +88,13 @@
    {"op": "fault", "target": "store", "on": "set_nx", "mode": "fail", "times": 1},
    {"op": "get", "key": "u:1", "as": "a"}
   ],
-  "expect": {"results": {"a": {"value": "v1", "source": "origin", "waited_ms": 0, "error": null}}, "metrics": {"lease_unavailable": 1}}}
+  "expect": {"results": {"a": {"value": "v1", "source": "origin", "waited_ms": 0, "error": null}}, "metrics": {"lease_unavailable": 1}}},
+ {"id": "stampede.late-setter-after-the-wait-cap-is-bounded-by-the-ttl", "title": "FAILURE MODE, stated bound: a loser that waited out the cap loads and fills with no lease to check, so a write between its load and its fill leaves its value for at most the TTL", "subject": "lease", "config": {"ttl_ms": 2000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "a", "do": "get", "key": "u:1", "node": "A"}, {"name": "b", "do": "get", "key": "u:1", "node": "B"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2", "node": "B"}], "order": ["a", "b", "b", "b", "b", "b", "b", "b", "b", "b", "b", "b", "w", "w"], "abandon": ["a"]},
+   {"op": "get", "key": "u:1", "as": "stale", "node": "B"},
+   {"op": "tick", "ms": 2000},
+   {"op": "get", "key": "u:1", "as": "healed", "node": "B"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}, "metrics": {"wait_cap": 1}}}
 ]}

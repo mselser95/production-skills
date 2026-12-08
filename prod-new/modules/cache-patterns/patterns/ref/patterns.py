@@ -166,9 +166,10 @@ class CacheAside(Subject):
 
 
 class ReadThrough(Subject):
-    """The cache layer owns the loader. Errors propagate and are never stored; a cache outage never fails a read."""
+    """The cache layer owns the loader. Errors propagate and are never stored; a cache outage never fails a read.
+    The fill is UNGUARDED (a plain set): a write that deletes the key can race a reader's fill; the bound is the TTL."""
     REQUIRED = ("ttl_ms",)
-    METRICS = ("store_error",)
+    METRICS = ("store_error", "invalidate_failed")
 
     def __init__(self, world, cfg):
         super().__init__(world, cfg)
@@ -193,6 +194,15 @@ class ReadThrough(Subject):
         except StoreError:
             self.m("store_error")
         return res(value, "origin")
+
+    def _write(self, node, key, value):
+        self.origin.commit(key, value)
+        yield  # POINT: committed, the key not yet deleted
+        try:
+            self.store.delete(key)
+        except StoreError:
+            self.m("invalidate_failed")
+        return res(value, "committed")
 
 
 class WriteThrough(Subject):
@@ -714,25 +724,49 @@ class TwoTier(Subject):
 
 
 class Guards(Subject):
-    """Hot-key replicas (reads spread over N copies, a write deletes all of them) and a cap on cached value size."""
-    REQUIRED, OPTIONAL = ("ttl_ms", "max_value_bytes"), ("hot_keys", "replicas")
-    METRICS = ("store_error", "big_value_skipped", "invalidate_failed")
+    """Hot-key replicas (reads spread over N copies, a write deletes all of them) and a cap on cached value size.
+    Each replica is filled under the aside lease (a delete of that replica voids it), or unguarded with `guard: none`."""
+    REQUIRED, OPTIONAL = ("ttl_ms", "max_value_bytes"), ("hot_keys", "replicas", "guard")
+    METRICS = ("store_error", "big_value_skipped", "invalidate_failed", "fill_refused", "lease_held")
 
     def __init__(self, world, cfg):
         super().__init__(world, cfg)
         self.ttl, self.max_bytes = cfg["ttl_ms"], cfg["max_value_bytes"]
         self.hot, self.n = set(cfg.get("hot_keys", [])), cfg.get("replicas", 1)
+        self.guard = cfg.get("guard", "lease")
+        if self.guard not in ("lease", "none"):
+            raise ConfigError("guard must be lease or none")
 
     def _slot(self, key):
         if key in self.hot:
             return "%s#%d" % (key, min(self.n - 1, int(self.rng.next() * self.n)))
         return key
 
+    def _fill(self, slot, value, token):
+        try:
+            if self.guard == "lease":
+                if token is not None and not self.store.set_with_lease(slot, value, token, self.ttl): self.m("fill_refused")
+            else:
+                self.store.set(slot, value, self.ttl)
+        except StoreError:
+            self.m("store_error")
+
     def _get(self, node, key):
-        slot = self._slot(key)
-        val = self._read(slot)
-        if val is not None:
-            return res(val, "hit")
+        slot, token = self._slot(key), None
+        try:
+            if self.guard == "lease":
+                state, val = self.store.lease_get(slot)
+                if state == "hit":
+                    return res(val, "hit")
+                token = val  # None when another reader holds this replica's lease: serve from the origin, do not fill
+                if state == "held":
+                    self.m("lease_held")
+            else:
+                val = self.store.get(slot)
+                if val is not None:
+                    return res(val, "hit")
+        except StoreError:
+            self.m("store_error")
         value, _ver = self.origin.load(key)
         yield  # POINT: loaded, not yet stored
         if value is None:
@@ -740,10 +774,7 @@ class Guards(Subject):
         if len(value.encode("utf-8")) > self.max_bytes:
             self.m("big_value_skipped")
             return res(value, "origin-uncached")  # served, never stored, never an error
-        try:
-            self.store.set(slot, value, self.ttl)
-        except StoreError:
-            self.m("store_error")
+        self._fill(slot, value, token)
         return res(value, "origin")
 
     def _write(self, node, key, value):

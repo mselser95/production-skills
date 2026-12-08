@@ -81,5 +81,16 @@
    {"op": "tick", "ms": 1000},
    {"op": "tick", "ms": 1000}
   ],
-  "expect": {"calls": {"origin_commit": 4}, "origin": {"k:a": "va2", "k:b": "vb2", "k:c": "vc"}, "metrics": {"flush_order": ["k:a", "k:b", "k:c", "k:a"], "queue_len": 0}}}
+  "expect": {"calls": {"origin_commit": 4}, "origin": {"k:a": "va2", "k:b": "vb2", "k:c": "vc"}, "metrics": {"flush_order": ["k:a", "k:b", "k:c", "k:a"], "queue_len": 0}}},
+ {"id": "write_behind.evicted-entry-reads-the-old-row-until-the-ttl", "title": "FAILURE MODE, stated: if the cache entry is evicted before the flush, a read returns the old row and re-caches it, so the new value is invisible until that entry's TTL even after the flush", "subject": "write_behind", "config": {"ttl_ms": 5000, "max_queue": 5, "flush_interval_ms": 1000, "flush_batch": 5}, "origin": {"rows": {"k:a": "v0"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "v1"},
+   {"op": "evict", "key": "k:a"},
+   {"op": "get", "key": "k:a", "as": "a"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "k:a", "as": "c"},
+   {"op": "tick", "ms": 4000},
+   {"op": "get", "key": "k:a", "as": "d"}
+  ],
+  "expect": {"results": {"a": {"value": "v0", "source": "origin"}, "c": {"value": "v0", "source": "hit"}, "d": {"value": "v1", "source": "origin"}}, "origin": {"k:a": "v1"}}}
 ]}

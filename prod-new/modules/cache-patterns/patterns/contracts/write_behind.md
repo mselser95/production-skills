@@ -11,7 +11,7 @@ Reference subject: `write_behind`. Vectors: `patterns/vectors/write_behind.json`
 3. Flushes run at scheduled times, at most ONE BATCH (`flush_batch` keys) per `flush_interval_ms`: a flush is due at max(enqueue time of the oldest REMAINING entry + interval, previous flush + interval). A clock that jumps runs every flush due inside the jump; a partial flush does not restart the age of the entries left behind.
 4. A failed origin write keeps the entry queued and the next scheduled flush retries it. The entry is removed only after the origin accepted it.
 5. LOSS WINDOW, stated: a write that finds D entries ahead of it reaches the origin after at most interval + ceil(D / batch) * interval. A crash loses every write still queued, and the number lost is observable (`lost_writes`). Persisting the queue is the only way to remove this window and is not modelled here.
-6. Reads see the acknowledged value from the cache before the flush; if the cache entry is evicted before the flush, a read goes to the origin and sees the old row. Do not use this pattern where that matters.
+6. Reads see the acknowledged value from the cache before the flush. If that cache entry is evicted first, a read goes to the origin, sees the OLD row and re-caches it: the new value is then invisible to reads until that entry's TTL, even after the flush (vector `write_behind.evicted-entry-reads-the-old-row-until-the-ttl`). Do not use this pattern where that matters.
 
 ## Failure modes
 
@@ -38,3 +38,4 @@ Loss window = interval + ceil(depth / batch) * interval of acknowledged writes o
 - `write_behind.crash-at-the-bound-loses-the-remaining-backlog`: one tick before the second flush is due, a crash loses the two writes still queued and the number is observable
 - `write_behind.big-tick-does-not-delay-the-drain`: flushes happen at their scheduled times however the clock is advanced: 1500 then 500 equals 2000
 - `write_behind.partial-flushes-keep-order-and-coalescing`: across partial flushes a coalesced key keeps its place and its original age, a re-enqueued key goes to the back, and each key is written once per entry
+- `write_behind.evicted-entry-reads-the-old-row-until-the-ttl`: FAILURE MODE, stated: if the cache entry is evicted before the flush, a read returns the old row and re-caches it, so the new value is invisible until that entry's TTL even after the flush

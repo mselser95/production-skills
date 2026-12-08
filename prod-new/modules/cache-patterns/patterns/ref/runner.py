@@ -20,7 +20,7 @@ STEP_KEYS = {
     "tick": ({"ms"}, {"ms"}), "get": ({"key", "node", "as"}, {"key"}), "write": ({"key", "value", "node", "as"}, {"key", "value"}),
     "fault": ({"target", "on", "mode", "times", "ms"}, {"target", "on", "mode"}), "interleave": ({"tasks", "order", "abandon"}, {"tasks", "order"}),
     "herd": ({"key", "callers", "nodes", "as"}, {"key", "callers", "as"}), "drain": (set(), set()), "flush": (set(), set()),
-    "crash": ({"node"}, set()), "fill_many": ({"count", "prefix", "value"}, {"count", "prefix", "value"}),
+    "crash": ({"node"}, set()), "evict": ({"key"}, {"key"}), "fill_many": ({"count", "prefix", "value"}, {"count", "prefix", "value"}),
 }
 EXPECT_KEYS = {"results", "herd", "calls", "store", "origin", "metrics", "elapsed_ms"}
 TOP_KEYS = {"id", "title", "subject", "config", "store", "origin", "rng", "steps", "expect", "expect_config_error", "demonstrates"}
@@ -114,6 +114,8 @@ def validate(doc, subjects, fname="?"):
                     names.append(t["name"])
                     labels.add(t["name"])
                 for name in list(s.get("order", [])) + list(s.get("abandon", [])):
+                    if isinstance(name, dict) and set(name) == {"evict"} and isinstance(name["evict"], str):
+                        continue  # an eviction between two steps: {"evict": key}
                     if name not in names:
                         errs.append("%s: step %d: %r is not a task" % (tag, i, name))
         for k in set(v["expect"]) - EXPECT_KEYS:
@@ -189,7 +191,10 @@ def run_vector(vec, ref):
             elif op == "interleave":
                 tasks = {t["name"]: _task(subj, world, t) for t in s["tasks"]}
                 for n in s["order"]:
-                    tasks[n].step()
+                    if isinstance(n, dict):
+                        world.store.evict(n["evict"])
+                    else:
+                        tasks[n].step()
                 for n in s.get("abandon", []):
                     tasks[n].abandon()
                 for n, t in tasks.items():
@@ -214,6 +219,8 @@ def run_vector(vec, ref):
                 subj.drain()
             elif op == "flush":
                 subj.flush()
+            elif op == "evict":
+                world.store.evict(s["key"])
             elif op == "crash":
                 subj.crash(s.get("node", "n0"))
             elif op == "fill_many":

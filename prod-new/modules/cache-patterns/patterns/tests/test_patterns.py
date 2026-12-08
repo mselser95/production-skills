@@ -46,6 +46,9 @@ VECTOR_IDS = {
         'guards.hot-key-reads-spread-over-the-replicas',
         'guards.write-deletes-every-replica',
         'guards.cold-key-uses-the-plain-key',
+        'guards.stale-replica-fill-is-refused-by-the-lease',
+        'guards.unguarded-replica-fill-bound-is-the-ttl',
+        'guards.undeleted-replica-is-stale-for-at-most-the-ttl',
     ],
     'negative': [
         'negative.notfound-is-cached-under-its-own-ttl',
@@ -63,6 +66,7 @@ VECTOR_IDS = {
         'read_through.loader-error-propagates-and-is-not-cached',
         'read_through.cache-outage-fails-open',
         'read_through.notfound-is-not-cached-here',
+        'read_through.unguarded-fill-race-bound-is-the-ttl',
     ],
     'stampede': [
         'stampede.single-flight-collapses-a-herd-to-one-load',
@@ -79,6 +83,7 @@ VECTOR_IDS = {
         'stampede.write-voids-the-lease',
         'stampede.late-setter-with-a-voided-lease-is-refused',
         'stampede.lease-fails-open-when-the-lease-service-errors',
+        'stampede.late-setter-after-the-wait-cap-is-bounded-by-the-ttl',
     ],
     'swr': [
         'swr.fresh-entry-is-served-without-the-origin',
@@ -127,6 +132,7 @@ VECTOR_IDS = {
         'write_behind.crash-at-the-bound-loses-the-remaining-backlog',
         'write_behind.big-tick-does-not-delay-the-drain',
         'write_behind.partial-flushes-keep-order-and-coalescing',
+        'write_behind.evicted-entry-reads-the-old-row-until-the-ttl',
     ],
     'write_through': [
         'write_through.write-populates-cache',
@@ -135,6 +141,7 @@ VECTOR_IDS = {
         'write_through.cache-set-failure-deletes-the-old-value',
         'write_through.unguarded-put-bound-is-the-ttl',
         'write_through.tombstone-blocks-an-older-fill-after-the-repair',
+        'write_through.evicted-tombstone-lets-an-older-fill-win',
     ],
 }
 

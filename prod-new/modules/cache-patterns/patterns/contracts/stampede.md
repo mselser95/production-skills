@@ -39,7 +39,7 @@ memcached has no two-key atomic: use the item's own miss lease (the cache-aside 
 
 ## Bound
 
-A lease holder that dies delays others by at most `lease_ms`; a loser waits at most `max_wait_ms`; a stale late setter is refused while the store can check the token, else stale for at most the TTL.
+A lease holder that dies delays others by at most `lease_ms`; a loser waits at most `max_wait_ms`; a stale late setter is refused while the store can check the token, else stale for at most the TTL. A loser that waited out the cap fills with no token to check, so a write between its load and its fill leaves its value for at most the TTL (vector `stampede.late-setter-after-the-wait-cap-is-bounded-by-the-ttl`).
 
 ## Vectors
 
@@ -57,3 +57,4 @@ A lease holder that dies delays others by at most `lease_ms`; a loser waits at m
 - `stampede.write-voids-the-lease`: a write deletes the lease with the key: a reader right after it takes the lease and loads at once instead of waiting out the old holder's lease
 - `stampede.late-setter-with-a-voided-lease-is-refused`: a holder that loaded before a write cannot fill after it: its lease token was voided by the write
 - `stampede.lease-fails-open-when-the-lease-service-errors`: if the lease write itself fails the caller loads directly instead of failing or waiting
+- `stampede.late-setter-after-the-wait-cap-is-bounded-by-the-ttl`: FAILURE MODE, stated bound: a loser that waited out the cap loads and fills with no lease to check, so a write between its load and its fill leaves its value for at most the TTL

@@ -185,6 +185,10 @@ class FakeStore:
         self.data[key] = [envelope, self._exp(ttl_ms)]
         return True
 
+    def evict(self, key):
+        """The store drops an entry early (memory pressure). Leases are separate state and survive."""
+        self.data.pop(key, None)
+
     def live_items(self):
         out = {}
         for k in list(self.data):
