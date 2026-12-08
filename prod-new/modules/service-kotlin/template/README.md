@@ -34,12 +34,20 @@ core: a core value that carried the set would copy it on every applied event (qu
 could never forget an id; the core only receives `alreadySeen` as an argument (`ArchitectureTest` and `CorePurity` refuse
 any `Collection` or `Map` field in core; arrays and sequences are not checked, and a value that needs a fixed list of items changes the rule in a reviewed change). The duplicate check, the journal append and the index update run under one lock;
 `LedgerService.recover(journal)` rebuilds balance and window from the journal, which is the source of truth, so a crash
-between the append and the index update cannot apply an event twice on replay. The template's in-memory journal (`MemoryStore`) is
-process-lifetime only AND unbounded: it grows by one event per applied command and is never trimmed, so it is a stand-in for tests and demos, not a store; nothing calls `recover` yet: a durable `EventStore` adapter must. When the journal append throws, the state is unchanged, the failure is counted as `svc_commands_total{outcome="failed"}` for that command, and the exception propagates.
+between the append and the index update cannot apply an event twice on replay. Recovery replays EVERY journal entry as
+applied and never consults the window (only admitted events are journaled, and an id may be in the journal twice: it left
+the live window between its two applications); an id journaled twice sits where its LAST application was (`SeenWindow.moveToBack`;
+the live `add` is unchanged). An entry the core refuses (an invalid event, or one the balance cannot take) is a corrupt
+journal: `recover` throws `IllegalStateException` naming the entry index and id (never an amount), publishes nothing, and the
+service then refuses `apply` and `balance` (HTTP 500) instead of serving a partial ledger. `recover` is for a FRESH service:
+a second call, or one after an applied command, fails fast (`IllegalStateException`) and changes nothing. `GET /readyz` is 503
+until `recover` has succeeded and stays 503 after a failed one; `build` calls it at boot over `MemoryStore.entries()` (a no-op
+there), and a failure there is logged and leaves the process alive, unready and refusing, not crashed. The template's in-memory journal (`MemoryStore`) is
+process-lifetime only AND unbounded: it grows by one event per applied command and is never trimmed, so it is a stand-in for tests and demos, not a store; a durable `EventStore` adapter must supply the journal `build` recovers from. When the journal append throws, the state is unchanged, the failure is counted as `svc_commands_total{outcome="failed"}` for that command, and the exception propagates.
 
 ## Surface
 
-`GET /healthz`, `GET /readyz` (503 while draining), `GET /metrics` (Prometheus text), `GET /balance`,
+`GET /healthz`, `GET /readyz` (503 until recovery has succeeded, and while draining), `GET /metrics` (Prometheus text), `GET /balance`,
 `POST /deposit?id=&amount=`, `POST /withdraw?id=&amount=`. A W3C `traceparent` is continued and returned.
 
 ## Kotlin decisions, with their reasons
@@ -80,6 +88,7 @@ mutation score, load, the network edge.
 shared Mac running other containers, so read them as one sample, not a distribution):
 Each number says which tree it was measured on. "Pre-PR tree" = master 71afc91f plus the uncommitted module (before commit 47c38b52); "fix tree" = 47c38b52 plus the idempotency-window change and the trap fix (uncommitted when measured).
 - Pre-PR tree, `make deps` (online, empty Gradle home, wrapper distribution downloaded too): 106 s.
+- Recovery pass (restart tests and the recovery fixes; scratch copy with the slots filled, Gradle offline in the pinned JDK container): 12 architecture and 30 contributor tests before, 12 and 40 after, 0 failures, skips or errors.
 - Pre-PR tree, `make check-fast` right after it (network off for both Gradle invocations, dependency cache read-only): 92 s, canary run 20 s; 12 architecture and 21 contributor tests, 0 failures.
 - Pre-PR tree, a second `make check-fast` on the filled cache: it FAILED after 72 s, on the cleanup error described below (the tests had passed).
 - Pre-PR tree, the same run repeated after the first trap fix: green, but 482 s wall time, because the host load average was about 125 (other agents' containers): a load-sensitivity sample, not the gate's cost.
@@ -176,6 +185,7 @@ change, change it AND re-pin in the same change: `gates/unit-check.sh --repin` (
 
 ## Not done in this module (stated, not hidden)
 
+- Not proven about recovery: only the in-memory journal exists, so the restart tests re-create a service over a shared list, not over a durable store or a real process restart; the corrupt-journal path is reachable only through a test (nothing in this template can write a bad entry); a failed boot recovery keeps the process alive and unready (the orchestrator, not the process, decides to restart); the recovery tests were proven by mutation by hand, the selftest does not run them.
 - Not proven about the audit of tool classpaths: it sees only components that the checksum file lists with a JAR artifact (a tool jar Gradle has never written there is not scanned, and verification would refuse it anyway); it matches exact Maven coordinates against the scanner's advisory database, so an advisory not published there, a vulnerable shaded copy inside a jar, and a vulnerable version range not yet marked in the database are not found; the audit is online and was run here once per module on this tree, the workflow's own `make audit` step was not run; the tool classpaths remain unlocked, so a new tool version is caught only after `make lock-write`.
 - Two more limits of the coordinate-based audit: (a) multiplatform ROOT components that carry only a `.module` file (for example the root artifact ids of clikt, mordant and colormath) are not listed, only their `-jvm` siblings are, so an advisory filed against the root id would be missed; (b) a compiler distribution that bundles shaded third-party code (the embeddable Kotlin compiler) is invisible to it.
 - `security/known-bad-versions.tsv` lists `logback-classic` and `logback-core` 1.3.16 (the version `ktlint-cli` asks for): the offline check refuses a metadata that still trusts them, so dropping the component rule in `build.gradle.kts` is caught without the online audit. Two selftest cases prove it.

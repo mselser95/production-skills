@@ -19,9 +19,14 @@ class LedgerService(
     private var ledger: Ledger = Ledger.empty()
     private val seen = SeenWindow(idempotencyWindow)
 
+    private enum class Recovery { NONE, DONE, FAILED }
+
+    @Volatile private var recovery = Recovery.NONE
+
     /** Applies one event; the whole command runs in one span named svc.deposit or svc.withdraw. */
     @Synchronized
     fun apply(event: Event): Outcome {
+        requireServing()
         val command = event.kind.name.lowercase(Locale.ROOT)
         return telemetry.span("svc.$command") {
             val decision = ledger.decide(event, seen.contains(event.id))
@@ -46,21 +51,52 @@ class LedgerService(
         }
     }
 
-    /** Rebuilds the state from journaled events, in order, without journaling or reporting them again. */
+    /**
+     * Rebuilds the state from the journaled events, oldest first, on a FRESH service, without journaling or reporting
+     * them again. The journal is the truth: only events the core admitted were ever journaled, so every entry is
+     * replayed as applied and none is judged against the idempotency window (an id may legitimately be in the journal
+     * twice: it left the live window between its two applications). An id's window position is that of its LAST
+     * occurrence, as it was live. An entry the core refuses (an invalid event, or one the balance could not take) means
+     * the journal is corrupt: this throws [IllegalStateException] naming the entry's index and id (never an amount),
+     * publishes nothing, and the service then refuses [apply] and [balance] rather than serve a ledger rebuilt from
+     * part of the journal. Called a second time, or after a command was applied, it fails fast and changes nothing.
+     */
     @Synchronized
     fun recover(journal: Iterable<Event>) {
+        check(
+            recovery == Recovery.NONE && seen.size() == 0,
+        ) { "recover must be the first and only call on a fresh service" }
+        var index = 0
         for (event in journal) {
-            val decision = ledger.decide(event, seen.contains(event.id))
-            if (decision.outcome == Outcome.APPLIED) {
-                ledger = decision.next
-                seen.add(event.id)
+            val decision = ledger.decide(event, false)
+            if (decision.outcome != Outcome.APPLIED) {
+                recovery = Recovery.FAILED
+                throw IllegalStateException(
+                    "corrupt journal: entry $index (id=${event.id.take(
+                        Event.MAX_ID_LENGTH,
+                    )}) replays as ${decision.outcome}",
+                )
             }
+            ledger = decision.next
+            seen.moveToBack(event.id)
+            index++
         }
+        recovery = Recovery.DONE
         telemetry.balance(ledger.balance)
     }
 
+    /** True once [recover] has succeeded: the readiness signal (read without the lock, so a slow append never stalls a probe). */
+    fun recovered(): Boolean = recovery == Recovery.DONE
+
+    private fun requireServing() {
+        check(recovery != Recovery.FAILED) { "recovery from the journal failed: the service must not serve" }
+    }
+
     @Synchronized
-    fun balance(): Long = ledger.balance
+    fun balance(): Long {
+        requireServing()
+        return ledger.balance
+    }
 
     companion object {
         const val DEFAULT_WINDOW: Int = 100_000

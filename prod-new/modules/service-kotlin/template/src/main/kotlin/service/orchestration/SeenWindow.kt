@@ -9,8 +9,7 @@ package service.orchestration
 class SeenWindow(
     private val capacity: Int,
 ) {
-    private val order = ArrayDeque<String>()
-    private val ids = HashSet<String>()
+    private val ids = LinkedHashSet<String>()
 
     init {
         require(capacity >= 1) { "the idempotency window must hold at least one id" }
@@ -22,10 +21,15 @@ class SeenWindow(
         if (!ids.add(id)) {
             return
         }
-        order.addLast(id)
-        if (order.size > capacity) {
-            ids.remove(order.removeFirst())
+        if (ids.size > capacity) {
+            ids.remove(ids.first())
         }
+    }
+
+    /** Recovery only: puts [id] at the back whether or not it is a member (an id journaled twice sits where its LAST application was). */
+    fun moveToBack(id: String) {
+        ids.remove(id)
+        add(id)
     }
 
     fun size(): Int = ids.size

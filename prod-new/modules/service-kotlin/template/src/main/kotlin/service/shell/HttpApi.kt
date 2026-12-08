@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The HTTP surface on the JDK's built-in server, one virtual thread per request. Routes: GET
- * /healthz (liveness), GET /readyz (readiness, 503 while draining), GET /metrics (Prometheus text),
+ * /healthz (liveness), GET /readyz (readiness, 503 until recovery has succeeded and while draining), GET /metrics (Prometheus text),
  * GET /balance, POST /deposit and /withdraw with query parameters id and amount. An incoming W3C
  * traceparent becomes the parent of the request span and the response carries the span's own
  * traceparent. Every value that comes from the JDK server is wrapped at this edge: a platform type
@@ -83,7 +83,13 @@ class HttpApi(
             }
 
             "/readyz" -> {
-                if (ready.get()) reply(ex, 200, "ready\n") else reply(ex, 503, "draining\n")
+                if (!ledger.recovered()) {
+                    reply(ex, 503, "recovering\n")
+                } else if (ready.get()) {
+                    reply(ex, 200, "ready\n")
+                } else {
+                    reply(ex, 503, "draining\n")
+                }
             }
 
             "/metrics" -> {

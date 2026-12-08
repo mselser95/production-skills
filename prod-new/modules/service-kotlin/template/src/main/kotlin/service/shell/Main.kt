@@ -8,9 +8,17 @@ fun build(
     logs: Logs,
 ): Running {
     val obs = Observability.create(config)
-    val ledger = LedgerService(MemoryStore(), obs, config.idempotencyWindow)
+    val store = MemoryStore()
+    val ledger = LedgerService(store, obs, config.idempotencyWindow)
     val api = HttpApi(config, ledger, obs, logs)
     api.start()
+    // readiness is false until this succeeds; a durable store makes it a real replay. A corrupt journal leaves the process
+    // alive but unready, refusing every command (the message names the entry's index and id, never an amount).
+    try {
+        ledger.recover(store.entries())
+    } catch (e: IllegalStateException) {
+        logs.error("recovery failed", mapOf("error" to e.message.orEmpty()))
+    }
     logs.info("started", mapOf("port" to api.port().toString(), "revision" to config.revision))
     return Running(api, obs, config.drainMillis, config.shutdownMillis)
 }
