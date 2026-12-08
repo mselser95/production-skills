@@ -620,14 +620,15 @@ if mg is not None:
         # action and a failed record each release the claim (an applied but unrecorded step must not stay blocked for the lease); one `finally:` for both is as good as two `except`s.
         par_ = {c_: p_ for p_ in ast.walk(rn_) for c_ in ast.iter_child_nodes(p_)}
         def rel_(x_): return isinstance(x_, ast.Call) and isinstance(x_.func, ast.Name) and x_.func.id == "_release"
+        def broad_(h_): return h_.type is None or any(isinstance(x_, ast.Name) and x_.id in ("Exception", "BaseException") for x_ in ast.walk(h_.type))   # a narrow handler (except KeyError) is not reached on every failure
         def guarded_(c_):
             while c_ in par_:
                 ch_, c_ = c_, par_[c_]
-                if isinstance(c_, ast.Try) and ch_ in c_.body and any(rel_(x_) for part_ in c_.handlers + c_.finalbody for x_ in ast.walk(part_)): return True
+                if isinstance(c_, ast.Try) and ch_ in c_.body and (any(rel_(x_) for f_ in c_.finalbody for x_ in ast.walk(f_)) or any(broad_(h_) and any(rel_(x_) for x_ in ast.walk(h_)) for h_ in c_.handlers)): return True
             return False
         acts_ = [c_ for c_ in ast.walk(rn_) if isinstance(c_, ast.Call) and isinstance(c_.func, ast.Subscript) and isinstance(c_.func.value, ast.Name) and c_.func.value.id == "actions"]
         fins_ = [c_ for c_ in ast.walk(rn_) if isinstance(c_, ast.Call) and isinstance(c_.func, ast.Name) and c_.func.id == "_finish"]
-        if not acts_ or not fins_ or not all(guarded_(c_) for c_ in acts_ + fins_): fail("MIGRATIONS", "migrate.py run() must call the action (actions[...]) and _finish each inside a `try` whose handler or `finally` calls _release (a failed action and a failed record must both release the claim; an applied but unrecorded step must not stay blocked for the lease)")
+        if not acts_ or not fins_ or not all(guarded_(c_) for c_ in acts_ + fins_): fail("MIGRATIONS", "migrate.py run() must call the action (actions[...]) and _finish each inside a `try` whose `finally`, or whose bare / `except Exception` handler, calls _release (a failed action and a failed record must both release the claim; an applied but unrecorded step must not stay blocked for the lease)")
     fp_ = fn_of(mg, "fingerprint")
     if fp_ is None or "step_files" not in names_in(fp_): fail("MIGRATIONS", "migrate.py fingerprint must hash the files a step references (step_files), not only the step JSON")
     rf = fn_of(mg, "run")

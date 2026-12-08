@@ -606,6 +606,24 @@ mut1 MIGRATIONS "_finish moved outside its try" $MG '        try:
         try:
             pass
         except Exception:'
+mut1 MIGRATIONS "the action path releases only in a narrow except" $MG '            actions[st["action"]](st["params"], table, env)
+        except Exception:
+            _release(ledger, st, token, env)
+            raise' '            actions[st["action"]](st["params"], table, env)
+        except KeyError:
+            _release(ledger, st, token, env)
+            raise'
+mut1 MIGRATIONS "the finish path releases only in a narrow except" $MG '            _finish(ledger, st, token, env)
+        except Exception:' '            _finish(ledger, st, token, env)
+        except KeyError:'
+gmut1 MIGRATIONS "a narrow handler plus a broad one that releases stays green" $MG '            _finish(ledger, st, token, env)
+        except Exception:' '            _finish(ledger, st, token, env)
+        except KeyError:
+            raise
+        except Exception:'
+gmut1 MIGRATIONS "an except tuple naming Exception stays green" $MG '            _finish(ledger, st, token, env)
+        except Exception:' '            _finish(ledger, st, token, env)
+        except (ValueError, Exception):'
 gmut1 MIGRATIONS "the two handlers merged into one except stay green" $MG '            actions[st["action"]](st["params"], table, env)
         except Exception:
             _release(ledger, st, token, env)
