@@ -52,6 +52,8 @@ class ConfigTest {
         assertEquals(100_000, Config.from(mapOf()).idempotencyWindow)
         assertEquals(7, Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "7")).idempotencyWindow)
         assertThrows(ConfigException::class.java) { Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "0")) }
-        assertThrows(ConfigException::class.java) { Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "10000001")) }
+        assertEquals(1_000_000, Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "1000000")).idempotencyWindow)
+        assertThrows(ConfigException::class.java) { Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "1000001")) }
+        assertThrows(ConfigException::class.java) { Config.from(mapOf("SVC_IDEMPOTENCY_WINDOW" to "10000000")) }
     }
 }
