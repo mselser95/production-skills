@@ -1226,6 +1226,7 @@ def cc_cases():
     case("container-cleanup", 'in-dotnet.sh: docker create (the start comes after) without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(docker create --init ', "has no --cidfile")
     case("container-cleanup", 'in-dotnet.sh: nerdctl run without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(nerdctl run --init ', "has no --cidfile")
     case("container-cleanup", 'in-dotnet.sh: nerdctl container run without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(nerdctl container run --init ', "has no --cidfile")
+    case("container-cleanup", "in-dotnet.sh: a compose run says it can never comply", wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(docker compose run --init ', "can never comply")
 cc_cases()
 
 # ---- the header cannot drift ----------------------------------------------------------------------------------------------------------

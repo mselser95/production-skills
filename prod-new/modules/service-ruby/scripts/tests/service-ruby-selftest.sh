@@ -660,6 +660,7 @@ mutant 'live: docker-compose run without --cidfile' container-cleanup 'gates/liv
 mutant 'live: docker create (the start comes after) without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg docker create -d ' 'has no --cidfile'
 mutant 'live: nerdctl run without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg nerdctl run -d ' 'has no --cidfile'
 mutant 'live: nerdctl container run without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg nerdctl container run -d ' 'has no --cidfile'
+mutant 'live: a compose run says it can never comply' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg docker compose run -d ' 'can never comply'
 mutant 'live: a `podman rm` by name' container-cleanup 'gates/live.sh' 'docker rm -f "$id"' 'podman rm -f "by-name"' 'only .docker rm -f'
 mutant 'live: a `docker image prune`' container-cleanup 'gates/live.sh' 'rm -rf "$cidd"' 'docker image prune -f; rm -rf "$cidd"' 'prune'
 [ -z "${SELFTEST_RULE:-}" ] || { echo "service-ruby-selftest: $pass ok, $fail failed, $((SECONDS - t0))s"; [ "$fail" -eq 0 ]; exit; }

@@ -737,6 +737,8 @@ def _():
             e = re.search(r"\n(?=[^ \t])", stmt)
             stmt = stmt[:e.start()] if e else stmt
             cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', stmt)
+            if "compose" in m.group(0):
+                fail("offline", grel + ": a `docker compose run` can never comply: it has no way to record its container id, so nothing could remove it by id; use `docker run --cidfile`")
             if not cf:
                 fail("offline", grel + ": a `docker run` without --cidfile (a timeout or a signal would leave its container running)")
             for v in cf:

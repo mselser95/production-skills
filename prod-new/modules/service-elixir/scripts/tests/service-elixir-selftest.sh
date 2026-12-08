@@ -846,6 +846,7 @@ mut offline 'in-elixir.sh: docker-compose run without --cidfile' 'docker run. wi
 mut offline 'in-elixir.sh: docker create (the start comes after) without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker create --rm x true'
 mut offline 'in-elixir.sh: nerdctl run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\nnerdctl run --rm x true'
 mut offline 'in-elixir.sh: nerdctl container run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\nnerdctl container run --rm x true'
+mut offline 'in-elixir.sh: a compose run says it can never comply' 'can never comply' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker compose run --rm x true'
 # the module's gate copy is the check itself
 _copy() { if cmp -s "$CHECK" "$TPL/gates/unit-check.sh"; then ok; else bad "gates/unit-check.sh is not byte-identical to scripts/service-elixir-check.sh"; fi; }
 [ "$MANI" = 1 ] && [ -z "${SELFTEST_CHECK:-}" ] && dispatch "copy gates/unit-check.sh is the check" _copy

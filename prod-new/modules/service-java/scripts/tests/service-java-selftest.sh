@@ -1358,6 +1358,7 @@ mut gradle-shape 'in-jdk.sh: docker-compose run without --cidfile' 'docker run. 
 mut gradle-shape 'in-jdk.sh: docker create (the start comes after) without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker create --rm x true'
 mut gradle-shape 'in-jdk.sh: nerdctl run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl run --rm x true'
 mut gradle-shape 'in-jdk.sh: nerdctl container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl container run --rm x true'
+mut gradle-shape 'in-jdk.sh: a compose run says it can never comply' 'can never comply' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker compose run --rm x true'
 mut gradle-shape "a docker run in the Makefile" "a .docker run. in a make recipe" Makefile $'\n.PHONY:' $'\n\tdocker run --rm x true\n.PHONY:'
 mut lock-reach "the audit recipe bypasses gates/audit.sh" "the recipe runs no .gates/audit.sh" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' 'true --lockfile=/src/gradle.lockfile'
 # usage errors are exit 2, not a silent green
@@ -1370,9 +1371,12 @@ for ((_i = _n0 + 1; _i <= n; _i++)); do
   if [ -f "$W/r$_i" ]; then if [ "$(<"$W/r$_i")" = ok ]; then ok; else failed=$((failed + 1)); cat "$W/r$_i"; fi
   else failed=$((failed + 1)); echo "FAIL harness: case #$_i was launched and never reported a verdict"; fi
 done
+_n1=$n   # the highest id the second pass collected
 
 # the whole temp root stays small: no case may copy a cache or a build output
 sz=$(du -sk "$W" | cut -f1); [ "$sz" -lt 51200 ] && ok || bad "selftest temp root is ${sz} KB (limit 51200): a case copied a cache or build output"
 if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
+# a case added after the second collection would be launched and never counted: the highest id launched must be the one collected
+if [ "$n" -ne "$_n1" ]; then failed=$((failed + 1)); echo "FAIL harness: cases launched after the last collection ($((n - _n1)) of $n) are never counted: move the second collection below them"; fi
 echo "service-java-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]

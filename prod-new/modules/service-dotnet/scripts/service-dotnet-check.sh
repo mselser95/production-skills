@@ -1230,6 +1230,8 @@ def cleanup_problems(txt):
     if runs == 0:
         return []
     bad = []
+    if any("compose" in x.group(0) for x in re.finditer(_RUN, body)):
+        bad.append("a `docker compose run` can never comply: it has no way to record its container id, so nothing could remove it by id; use `docker run --cidfile`")
     if len(re.findall(r"--cidfile\b", body)) < runs:
         bad.append("a `docker run` has no --cidfile (%d runs, %d --cidfile)" % (runs, len(re.findall(r"--cidfile\b", body))))
     mounts = set(re.findall(r"-v\s+\"?\$\{?(\w+)", body))

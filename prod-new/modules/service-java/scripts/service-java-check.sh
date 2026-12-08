@@ -730,6 +730,8 @@ for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d
         _e = re.search(r"\n(?=[^ \t])", _stmt)
         _stmt = _stmt[:_e.start()] if _e else _stmt
         _cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', _stmt)
+        if "compose" in _m.group(0):
+            fail("gradle-shape", _grel + ": a `docker compose run` can never comply: it has no way to record its container id, so nothing could remove it by id; use `docker run --cidfile`")
         if not _cf:
             fail("gradle-shape", _grel + ": a `docker run` without --cidfile (a timeout or a signal would leave its container running)")
         for _v in _cf:

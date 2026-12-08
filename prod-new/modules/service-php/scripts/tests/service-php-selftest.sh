@@ -726,6 +726,7 @@ case_ 'in-php: docker-compose run without --cidfile' container-cleanup 'has no -
 case_ 'in-php: docker create (the start comes after) without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg docker create --init '
 case_ 'in-php: nerdctl run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg nerdctl run --init '
 case_ 'in-php: nerdctl container run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg nerdctl container run --init '
+case_ 'in-php: a compose run says it can never comply' container-cleanup 'can never comply' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg docker compose run --init '
 case_ 'image: a `podman rm` by name' container-cleanup 'only .docker rm -f' 'gates/image.sh' 'docker rm -f "$id"' 'podman rm -f "by-name"'
 case_ 'image: a `docker image prune`' container-cleanup 'prune' 'gates/image.sh' 'rm -rf "$cidd"' 'docker image prune -f; rm -rf "$cidd"'
 echo "service-php-selftest: $((SECONDS - t0)) s"
