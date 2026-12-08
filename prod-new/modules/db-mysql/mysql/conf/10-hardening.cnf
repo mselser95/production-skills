@@ -70,3 +70,5 @@ innodb_flush_method = O_DIRECT
 innodb_file_per_table = ON
 # A blocked writer should fail fast (error 1205) so the client can retry, not hang for the 50 s default.
 innodb_lock_wait_timeout = 10
+# Metadata-lock waits (a DDL queued behind a long transaction) end after 10 s, not after the 86400 s default: a migration that cannot get its lock fails and is retried.
+lock_wait_timeout = 10

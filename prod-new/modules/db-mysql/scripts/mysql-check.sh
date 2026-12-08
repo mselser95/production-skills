@@ -451,7 +451,7 @@ def _main(R, MANIFEST, ONLY):
         if not 0.1 <= float(eff.get("long_query_time", "x")) <= 10: fail("CONF", "long_query_time must be within 0.1..10 seconds (below it the slow log floods its 128 MB tmpfs)")
     except ValueError: fail("CONF", "long_query_time is not a number")
     import hashlib
-    TABLE_SHA = "111a9bf973aff83127024a8f161414bf26188dd05047545a4b7fe3d331a40ef4"
+    TABLE_SHA = "0000fc4a63300ec1c83dc8ffe513e3a815605330faad6d0ee4562563a4d28d2b"
     norm_rows = ["|".join(x.strip() for x in ln.split("|")) for ln in rd(M + "/conf/settings.table").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
     for r_ in norm_rows:
         if re.search(r"(?<!\\)\.[*+?]", r_.split("|")[2]): fail("CONF", "settings.table: pattern of %s contains an unanchored wildcard (.* .+ .?): each pattern must be as tight as the value allows" % r_.split("|")[0])
@@ -615,7 +615,7 @@ def _main(R, MANIFEST, ONLY):
         for dp, dn, fn in os.walk(R + "/scripts"):
             for f in fn:
                 rel = os.path.relpath(os.path.join(dp, f), R)
-                if re.fullmatch(r"scripts/tests/ddl-lint-fixtures/(bad|good)/[a-z0-9_]+\.sql", rel): continue   # the lint's fixtures: inert .sql text, never executed
+                if re.fullmatch(r"scripts/tests/mysql-ddl-lint-fixtures/(bad|good)/[a-z0-9_]+\.sql", rel): continue   # the lint's fixtures: inert .sql text, never executed
                 if rel not in MODULE_SCRIPTS: fail("TREE", "%s is placed by module.json (scripts/**) but is not on the module's script list in this check: add it there so it is scanned" % rel)
     if ONLY in ("", "TREE"):
         # backups/ is runtime output (git-ignored, EMPTY in a checkout): mariadb-backup --prepare reads backup-my.cnf from its target dir, so nothing under backups/ is trusted or listed here
@@ -758,7 +758,8 @@ def _main(R, MANIFEST, ONLY):
         lint = R + "/scripts/mysql_migration_lint.py"
         if not os.path.isfile(lint): fail("MIGRATION-LINT", "scripts/mysql_migration_lint.py is missing")
         else:
-            r = subprocess.run(["python3", "-B", "-I", lint, migd], capture_output=True, text=True)
+            lw = re.search(r"(?m)^\s*lock_wait_timeout\s*=\s*(\d+)\s*$", rd(M + "/conf/10-hardening.cnf"))   # the server's own bound on metadata-lock waits
+            r = subprocess.run(["python3", "-B", "-I", lint] + (["--server-lock-wait-timeout=" + lw.group(1)] if lw else []) + [migd], capture_output=True, text=True)
             if r.returncode == 2: fail("MIGRATION-LINT", "the lint could not run: %s" % (r.stderr.strip() or r.stdout.strip())[:200])
             for l in r.stdout.splitlines():
                 if l.startswith("FAIL "): fail("MIGRATION-LINT", l[5:])

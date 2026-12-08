@@ -253,13 +253,14 @@ keep 'sub mongo/compose.yml "      test: [\"CMD-SHELL\", \"mongosh --quiet --tls
         - mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --eval quit(db.hello().isWritablePrimary ? 0 : 1)"'
 mutm HEALTHCHECK "the mongo service needs a healthcheck whose test uses isWritablePrimary" 'sub mongo/compose.yml "db.hello().isWritablePrimary ? 0 : 1" "db.hello().ok ? 0 : 1"'
 # ---- the migration lint (scripts/mongo_migration_lint.py): one bad and one good fixture per rule, the tokeniser's evasions, mutants of the lint itself ----
-LINT="$MOD/scripts/mongo_migration_lint.py"; FXD="$MOD/scripts/tests/js-lint-fixtures"; DECL=(--declared "$MOD/mongo/indexes/items.json")
+LINT="$MOD/scripts/mongo_migration_lint.py"; FXD="$MOD/scripts/tests/mongo-js-lint-fixtures"; DECL=(--declared "$MOD/mongo/indexes/items.json")
 # lintc NAME EXPECT FILE... : EXPECT is a rule name (exit 1 and `FAIL <rule> `), `clean` (exit 0, no FAIL), or `exit:N`
 lintc() { local name=$1 want=$2; shift 2; total=$((total+1)); [ -z "$CNT" ] || return 0; local o rc
   o=$(python3 -B -I "$LINT" "${DECL[@]}" "$@" 2>&1); rc=$?
   case $want in
     clean) [ "$rc" = 0 ] && ! grep -q '^FAIL ' <<<"$o" && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
     exit:*) [ "$rc" = "${want#exit:}" ] && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
+    warn:*) [ "$rc" = 0 ] && grep -q "^WARN ${want#warn:} " <<<"$o" && ! grep -q '^FAIL ' <<<"$o" && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
     *) [ "$rc" = 1 ] && grep -q "^FAIL $want " <<<"$o" && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
   esac
   bad=1; echo "FAIL lint: $name (wanted $want, rc $rc): $(head -n 2 <<<"$o" | head -c 240)"; }
@@ -276,7 +277,8 @@ PYM
   if [ "$want" = clean ]; then [ "$rc" != 0 ] && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }
   else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }; fi
   bad=1; echo "FAIL lint mutant: $name stayed green"; }
-for pair in background_in_create_indexes_command:BACKGROUND-OPTION background_option:BACKGROUND-OPTION block_comment_before_statement:DROP-DATABASE call_inside_a_template:DROP-DATABASE \
+for pair in suppression_covers_two_drops_on_one_line:DROP-COLLECTION suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON command_drop_indexes_star:DROP-ALL-INDEXES command_drop_indexes_declared:DROP-INDEX-DECLARED admin_command_drop_database:DROP-DATABASE convert_to_capped_method:CONVERT-TO-CAPPED convert_to_capped_command:CONVERT-TO-CAPPED aggregate_out:AGG-WRITE-STAGE aggregate_merge:AGG-WRITE-STAGE reindex:REINDEX unique_index_literal:UNIQUE-INDEX-ON-EXISTING delete_many_trivially_true_filter:UPDATE-MANY-UNBOUNDED update_many_ne_null_filter:UPDATE-MANY-UNBOUNDED majority_without_wtimeout:WRITE-CONCERN-NO-TIMEOUT bracket_access_drop:DROP-COLLECTION unknown_method_on_a_collection:UNRECOGNISED-OPERATION unknown_method_through_an_alias:UNRECOGNISED-OPERATION unknown_command:UNRECOGNISED-OPERATION command_insert_without_concern:WRITE-WITHOUT-CONCERN \
+  background_in_create_indexes_command:warn:BACKGROUND-OPTION background_option:warn:BACKGROUND-OPTION block_comment_before_statement:DROP-DATABASE call_inside_a_template:DROP-DATABASE \
   collmod_quoted_keys:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_explicit_strict_error:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_no_staging:COLLMOD-VALIDATOR-NO-STAGING \
   comment_marker_inside_a_string:DROP-DATABASE delete_many_unbounded:UPDATE-MANY-UNBOUNDED drop_all_indexes:DROP-ALL-INDEXES drop_collection_command:DROP-COLLECTION \
   drop_collection_method:DROP-COLLECTION drop_database:DROP-DATABASE drop_index_declared_by_key:DROP-INDEX-DECLARED drop_index_declared_by_name:DROP-INDEX-DECLARED \
@@ -287,7 +289,7 @@ for pair in background_in_create_indexes_command:BACKGROUND-OPTION background_op
   write_without_concern:WRITE-WITHOUT-CONCERN; do
   lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.js"
 done
-for g in 0001_all_good decoys_in_comments_and_strings dynamic_options_are_not_judged reads_and_unrelated_names; do lintc "good $g is clean" clean "$FXD/good/$g.js"; done
+for g in commands_and_aliases_done_right 0001_all_good decoys_in_comments_and_strings dynamic_options_are_not_judged reads_and_unrelated_names; do lintc "good $g is clean" clean "$FXD/good/$g.js"; done
 lintc "the module's own migrations are clean" clean "$MOD/mongo/migrations"
 mkdir -p "$T/emptydir"
 lintc "a directory with no .js file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
@@ -301,8 +303,7 @@ lintm "string escapes ignored" 'if raw[j] == "\\" and j + 1 < n:
                 buf.append' 'if False:
                     buf.append(raw[j + 1]); j += 2; continue
                 buf.append' clean "$FXD/good/decoys_in_comments_and_strings.js"
-lintm "a suppression needs no reason" 'if not reason:' 'if False:' NO-REASON "$FXD/bad/suppression_without_reason.js"
-lintm "a suppression covers any later line" 'if ln == line: return True' 'if ln <= line: return True' DROP-COLLECTION "$FXD/bad/suppression_leaks_to_next_statement.js"
+lintm "a suppression needs no reason" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_without_reason.js"
 lintm "declared indexes ignored" 'if (nm is not None and nm == d["name"]) or (kd is not None and kd == d["key"]):
                         add("DROP-INDEX-DECLARED", i, "index %s is still declared and the explain gate'"'"'s queries need it" % d["name"]); break
         if name == "dropIndexes":' 'if False:
@@ -314,6 +315,53 @@ lintm "an empty filter is accepted" 'if empty and multi:' 'if False:' UPDATE-MAN
 lintm "a write concern of w 1 is accepted" 'in ("0", "1"):' 'in ("0",):' WRITE-CONCERN-WEAK "$FXD/bad/write_concern_weak_w1.js"
 lintm "a write with a concern is flagged anyway" 'if not wc:' 'if True:' clean "$FXD/good/0001_all_good.js"
 lintm "unrelated functions named update/remove flagged" 'if name in WRITE_FNS and i > 0 and toks[i - 1].text == ".":' 'if name in WRITE_FNS:' clean "$FXD/good/reads_and_unrelated_names.js"
+lintm "a suppression covers every statement on its line" 'if a[0] == rule and a[1] == sid' 'if a[0] == rule' DROP-COLLECTION "$FXD/bad/suppression_covers_two_drops_on_one_line.js"
+lintm "the dropIndexes command is not read" 'if cmd == "dropIndexes":' 'if False:' DROP-ALL-INDEXES "$FXD/bad/command_drop_indexes_star.js"
+lintm "convertToCapped accepted" 'if name == "convertToCapped":' 'if False:' CONVERT-TO-CAPPED "$FXD/bad/convert_to_capped_method.js"
+lintm "\$out accepted" 'if name in ("$out", "$merge") and' 'if False and' AGG-WRITE-STAGE "$FXD/bad/aggregate_out.js"
+lintm "an unknown method passes" 'if nm not in KNOWN_OPS:' 'if False:' UNRECOGNISED-OPERATION "$FXD/bad/unknown_method_on_a_collection.js"
+lintm "aliases of the database handle not followed" 'aliases.add(toks[k + 1].text)' 'pass' UNRECOGNISED-OPERATION "$FXD/bad/unknown_method_through_an_alias.js"
+lintm "bracket access not normalised" 'toks = normalise_brackets(toks)' 'pass' DROP-COLLECTION "$FXD/bad/bracket_access_drop.js"
+lintm "an unknown command passes" 'if cmd is not None and cmd not in known:' 'if False:' UNRECOGNISED-OPERATION "$FXD/bad/unknown_command.js"
+lintm "a trivially true filter is bounded" 'bool(re.fullmatch(' 'bool(re.fullmatch(r"NEVER", ' UPDATE-MANY-UNBOUNDED "$FXD/bad/delete_many_trivially_true_filter.js"
+lintm "majority needs no wtimeout" 'if len(v) == 1 and v[0].text == "majority" and not' 'if False and not' WRITE-CONCERN-NO-TIMEOUT "$FXD/bad/majority_without_wtimeout.js"
+lintm "an unused suppression accepted" 'if not a[4]:' 'if False:' UNUSED-SUPPRESSION "$FXD/bad/suppression_unused.js"
+lintm "a one-word reason accepted" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_reason_too_short.js"
+lintm "reIndex accepted" 'if name == "reIndex":' 'if False:' REINDEX "$FXD/bad/reindex.js"
+lintm "a unique index on existing data accepted" 'if k_ == "unique":' 'if False:' UNIQUE-INDEX-ON-EXISTING "$FXD/bad/unique_index_literal.js"
+# ---- placement: a path this module places in an assembled repo must not be placed with other content by another module (the assembler refuses it) ----
+total=$((total+1))
+if [ -z "$CNT" ]; then
+  o=$(python3 -I - "$MOD" "$HERE" <<'PYP'
+import json, os, sys
+mod, here = sys.argv[1], sys.argv[2]
+mods = os.path.dirname(mod)
+if not os.path.isfile(os.path.join(mod, "module.json")) or not os.path.isdir(mods):
+    print("skip"); sys.exit(0)
+def placed(m):
+    out = {}
+    d = json.load(open(os.path.join(m, "module.json")))
+    for pat in d.get("placement", {}):
+        base = pat[:-3] if pat.endswith("/**") else pat
+        root = os.path.join(m, base)
+        for dp, dn, fn in os.walk(root):
+            for f in fn:
+                p = os.path.join(dp, f)
+                out[os.path.relpath(p, m)] = open(p, "rb").read()
+    return out
+mine = placed(mod)
+bad = []
+for o in sorted(os.listdir(mods)):
+    om = os.path.join(mods, o)
+    if om == mod or not os.path.isfile(os.path.join(om, "module.json")): continue
+    theirs = placed(om)
+    for rel in sorted(set(mine) & set(theirs)):
+        if mine[rel] != theirs[rel]: bad.append("%s also places %s with other content" % (o, rel))
+print("\n".join(bad[:5]) if bad else "ok")
+sys.exit(1 if bad else 0)
+PYP
+  ) && { pass=$((pass+1)); echo "RED  placement: no placed path of this module collides with another module's"; } || { bad=1; echo "FAIL placement: $o"; }
+fi
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]

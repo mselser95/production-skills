@@ -11,7 +11,7 @@
 # `--declared FILE` (repeatable) is a declarative index list (the module's indexes/<collection>.json: [{collection, name, key}]): dropping an index it still declares is a finding.
 #
 # Rules (each finding: `FAIL <RULE> file:line: reason`; exit 1 if any). Observed on the pinned MongoDB 8.0.34 unless marked documented:
-#   BACKGROUND-OPTION        `background` in createIndex/createIndexes options: accepted and written into the index spec, with no effect on how the build runs (documented: one build path since 4.2), so it states a belief the server does not hold
+#   BACKGROUND-OPTION (WARNING)  `background` in createIndex/createIndexes options: printed as WARN, never failing. Accepted and written into the index spec, with no effect on how the build runs (documented: one build path since 4.2)
 #   DROP-INDEX-DECLARED      dropIndex(name | key) of an index the declared list still carries (the explain gate's queries need it: without it they scan the collection)
 #   DROP-ALL-INDEXES         dropIndexes() / dropIndexes("*"): every secondary index at once
 #   COLLMOD-VALIDATOR-NO-STAGING   collMod with a validator and neither validationAction "warn" nor validationLevel "moderate": it enforces at once; documents that already break it
@@ -24,8 +24,13 @@
 #   WRITE-WITHOUT-CONCERN    insert/update/replace/delete/bulkWrite/findOneAnd* without a `writeConcern` option: the deployment default decides, and it depends on the topology (documented)
 #   WRITE-CONCERN-WEAK       writeConcern with w 0 or 1: an acknowledged write that a failover can roll back
 #   SERVER-ADMIN             adminCommand/runCommand with setParameter, shutdown, replSetReconfig, replSetStepDown, setFeatureCompatibilityVersion, fsync, killOp, ...
+#   CONVERT-TO-CAPPED / REINDEX / UNIQUE-INDEX-ON-EXISTING   convertToCapped (deletes documents past the cap), reIndex (rebuilds and blocks), a literal `unique: true` build (fails on the first duplicate after a full scan)
+#   AGG-WRITE-STAGE         an aggregation with $out (REPLACES the target collection) or $merge (writes into it)
+#   WRITE-CONCERN-NO-TIMEOUT writeConcern w:"majority" without wtimeout: waits for the majority without bound when a member is down (documented)
+#   UNRECOGNISED-OPERATION  a method called on the database handle (or an alias of it) or a command the lint does not know: closed world, refused until acknowledged
 #   SERVER-JS                eval(), Function(), $where, $function, $accumulator, mapReduce: JavaScript executed by the server (or by the script from a string)
-# Suppression: `// ddl-lint: allow <rule> <reason>` on the same line as the call, or on the comment line(s) directly above the statement that holds it. The reason is mandatory:
+# Suppression: `// ddl-lint: allow <rule> <reason of 10+ characters>` silences ONE rule on ONE statement: the one with code on the comment's own line (the last statement ending there), or the next statement after an own-line
+# comment. Every suppression that silenced something is printed (`SUPPRESSED ...`) and counted in the last line; one that silences nothing is a finding (UNUSED-SUPPRESSION). The reason is mandatory:
 # one without it is itself a finding (NO-REASON) and suppresses nothing; an unknown rule name is a finding (UNKNOWN-RULE).
 #
 # WHAT IT CANNOT SEE: values held in variables or spreads (`{ collMod: c, ...opts }` has no literal validator, so no finding: the module's own gate checks the declarative schema files);
@@ -34,7 +39,18 @@
 import json, os, re, sys
 
 RULES = ("BACKGROUND-OPTION", "DROP-INDEX-DECLARED", "DROP-ALL-INDEXES", "COLLMOD-VALIDATOR-NO-STAGING", "UPDATE-MANY-UNBOUNDED", "RENAME-COLLECTION",
-         "DROP-DATABASE", "DROP-COLLECTION", "ROLE-USER-CHANGE", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "SERVER-ADMIN", "SERVER-JS")
+         "DROP-DATABASE", "DROP-COLLECTION", "ROLE-USER-CHANGE", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "SERVER-ADMIN", "SERVER-JS",
+         "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION")
+MIN_REASON = 10
+SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
+WARNINGS = ("BACKGROUND-OPTION",)   # printed as WARN, never failing
+SAFE_METHODS = {"find", "findOne", "countDocuments", "estimatedDocumentCount", "count", "distinct", "aggregate", "getIndexes", "getCollectionInfos", "getCollectionNames",
+                "getSiblingDB", "getCollection", "getDB", "createCollection", "stats", "isCapped", "explain", "hello", "version", "getName", "hideIndex", "unhideIndex",
+                "toArray", "forEach", "itcount", "hasNext", "next", "sort", "limit", "skip", "length", "map", "filter", "print", "printjson", "sleep", "getMongo",
+                "auth", "runCommand", "adminCommand", "createIndex", "createIndexes", "dropIndex", "dropIndexes", "drop", "dropDatabase", "renameCollection", "convertToCapped", "reIndex"}
+COMMAND_SAFE = {"find", "aggregate", "count", "distinct", "ping", "hello", "isMaster", "buildInfo", "listIndexes", "listCollections", "listDatabases", "collStats", "dbStats",
+                "serverStatus", "getParameter", "create", "hostInfo", "connectionStatus", "explain"}
+COMMAND_HANDLED = {"createIndexes", "collMod", "drop", "dropDatabase", "dropIndexes", "renameCollection", "convertToCapped", "reIndex", "insert", "update", "delete", "findAndModify"}
 ALLOW = re.compile(r"ddl-lint:\s*allow\b\s*(\S*)\s*(.*)$", re.I)
 ROLE_FNS = {"createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "grantRolesToUser", "revokeRolesFromUser", "changeUserPassword", "createRole",
             "updateRole", "dropRole", "dropAllRolesFromDatabase", "grantPrivilegesToRole", "revokePrivilegesFromRole", "grantRolesToRole", "revokeRolesFromRole"}
@@ -119,6 +135,18 @@ def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
     return toks, i
 
 
+def normalise_brackets(toks):
+    """obj["name"] with a literal identifier-like string -> obj.name (so db["items"]["drop"]() is the call drop())"""
+    out, k = [], 0
+    while k < len(toks):
+        t = toks[k]
+        if (t.kind == "punct" and t.text == "[" and k + 2 < len(toks) and toks[k + 1].kind == "str" and re.fullmatch(r"[A-Za-z_$][\w$]*", toks[k + 1].text or "")
+                and toks[k + 2].kind == "punct" and toks[k + 2].text == "]" and out and (out[-1].kind == "ident" or (out[-1].kind == "punct" and out[-1].text in ")]"))):
+            out.append(Tok("punct", ".", t.line)); out.append(Tok("ident", toks[k + 1].text, t.line)); k += 3; continue
+        out.append(t); k += 1
+    return out
+
+
 def match_paren(toks, i):
     """index of the ')' closing the '(' at toks[i]"""
     d = 0
@@ -190,8 +218,8 @@ def key_doc(toks):
 def lint_file(path, raw, declared, out):
     comments = []
     toks, _ = tokenize(raw, comments)
-    comment_only = {ln for ln, _, before in comments if not before}
-    found = []   # (rule, line, stmt_start_line, reason)
+    toks = normalise_brackets(toks)
+    found = []   # (rule, line, statement id, reason)
 
     def stmt_start(i):
         j = i
@@ -199,10 +227,39 @@ def lint_file(path, raw, declared, out):
             p = toks[j - 1]
             if p.kind == "punct" and p.text in ";{}": break
             j -= 1
-        return toks[j].line if j < len(toks) else toks[i].line
+        return j
 
     def add(rule, i, reason):
         found.append((rule, toks[i].line, stmt_start(i), reason))
+
+    # aliases of the database handle: `const appdb = db.getSiblingDB("app")`, `const items = appdb.items`
+    aliases = {"db"}
+    for k in range(len(toks) - 3):
+        if toks[k].kind == "ident" and toks[k].text in ("const", "let", "var") and toks[k + 1].kind == "ident" and toks[k + 2].text == "=" and toks[k + 3].kind == "ident" and toks[k + 3].text in aliases:
+            j, ok = k + 4, True
+            while j < len(toks) and toks[j].text not in (";",) and toks[j].line == toks[k + 3].line:
+                if toks[j].text == "." and j + 1 < len(toks) and toks[j + 1].kind == "ident":
+                    if j + 2 < len(toks) and toks[j + 2].text == "(":
+                        if toks[j + 1].text not in ("getSiblingDB", "getCollection", "getDB"): ok = False; break
+                        j = match_paren(toks, j + 2) + 1; continue
+                    j += 2; continue
+                break
+            if ok: aliases.add(toks[k + 1].text)
+    # closed world: a method called on the database handle (or a collection of it) that the lint does not know is a finding
+    KNOWN_OPS = SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"}
+    for k, t in enumerate(toks):
+        if t.kind == "ident" and t.text in aliases and (k == 0 or toks[k - 1].text != "."):
+            j = k + 1
+            while j + 1 < len(toks) and toks[j].text == "." and toks[j + 1].kind == "ident":
+                nm = toks[j + 1].text
+                if j + 2 < len(toks) and toks[j + 2].text == "(":
+                    if nm not in KNOWN_OPS:
+                        add("UNRECOGNISED-OPERATION", j + 1, "%s() is not an operation this lint knows: it cannot be judged, so it is refused until acknowledged" % nm)
+                    cl = match_paren(toks, j + 2)
+                    if cl < 0: break
+                    j = cl + 1
+                else:
+                    j += 2
 
     for i, t in enumerate(toks):
         if t.kind not in ("ident", "str"):
@@ -210,6 +267,8 @@ def lint_file(path, raw, declared, out):
         name = t.text
         # `name(` calls
         is_call = t.kind == "ident" and i + 1 < len(toks) and toks[i + 1].kind == "punct" and toks[i + 1].text == "("
+        if name in ("$out", "$merge") and i + 1 < len(toks) and toks[i + 1].text == ":":
+            add("AGG-WRITE-STAGE", i, "%s writes into a collection (%s)" % (name, "it REPLACES the target" if name == "$out" else "it merges into the target"))
         if name in SERVER_JS_KEYS and i + 1 < len(toks) and toks[i + 1].text == ":":
             add("SERVER-JS", i, "%s runs JavaScript on the server" % name)
         if not is_call:
@@ -253,6 +312,27 @@ def lint_file(path, raw, declared, out):
                         add("DROP-INDEX-DECLARED", i, "index %s is still declared and the explain gate's queries need it" % d["name"]); break
         if name in ("runCommand", "adminCommand") or "collMod" in keyset:
             top = {k for k, dpt, _ in allkeys if dpt <= 1}
+            if name in ("runCommand", "adminCommand"):
+                cmd = next((k for k, dpt, _ in allkeys if dpt <= 1), None)
+                known = COMMAND_SAFE | COMMAND_HANDLED | ADMIN_CMDS | ROLE_FNS | {"renameCollection"}
+                if cmd is not None and cmd not in known:
+                    add("UNRECOGNISED-OPERATION", i, "the command %s is not one this lint knows: it cannot be judged, so it is refused until acknowledged" % cmd)
+                if cmd == "dropIndexes":
+                    ik = [x for x in allkeys if x[0] == "index" and x[1] <= 1]
+                    iv = value_after(args, ik[0][2]) if ik else []
+                    nm = iv[0].text if len(iv) == 1 and iv[0].kind == "str" else None
+                    if nm == "*" or not ik:
+                        add("DROP-ALL-INDEXES", i, "dropIndexes command with index \"*\" (or none) drops every secondary index")
+                    else:
+                        kd = key_doc(iv)
+                        for d in declared:
+                            if (nm is not None and nm == d["name"]) or (kd is not None and kd == d["key"]):
+                                add("DROP-INDEX-DECLARED", i, "index %s is still declared and the explain gate's queries need it" % d["name"]); break
+                if cmd == "convertToCapped": add("CONVERT-TO-CAPPED", i, "convertToCapped deletes every document past the cap")
+                if cmd == "reIndex": add("REINDEX", i, "reIndex rebuilds every index of the collection")
+                if cmd == "drop": add("DROP-COLLECTION", i, "drop command destroys the collection")
+                if cmd in ("insert", "update", "delete", "findAndModify") and "writeConcern" not in top:
+                    add("WRITE-WITHOUT-CONCERN", i, "%s command without a writeConcern: the deployment default decides, and it depends on the topology" % cmd)
             if "collMod" in top:
                 vk = [x for x in allkeys if x[0] == "validator"]
                 if vk:
@@ -265,6 +345,16 @@ def lint_file(path, raw, declared, out):
                     a, l = lit(act), lit(lvl)
                     if a != "dynamic" and l != "dynamic" and a != "warn" and l != "moderate":
                         add("COLLMOD-VALIDATOR-NO-STAGING", i, "collMod validator with validationAction %s / validationLevel %s: enforced at once, without a warn or moderate stage first" % (a, l))
+        if name == "convertToCapped":
+            add("CONVERT-TO-CAPPED", i, "convertToCapped deletes every document past the cap")
+        if name == "reIndex":
+            add("REINDEX", i, "reIndex rebuilds every index of the collection (it blocks the collection)")
+        if name in ("createIndex", "createIndexes") or "createIndexes" in keyset:
+            for k_, d_, ix_ in allkeys:
+                if k_ == "unique":
+                    v_ = value_after(args, ix_)
+                    if len(v_) == 1 and v_[0].text == "true":
+                        add("UNIQUE-INDEX-ON-EXISTING", i, "a unique index built over existing data fails on the first duplicate after a full scan (an empty or new collection is the safe case: acknowledge it)")
         if name == "renameCollection":
             add("RENAME-COLLECTION", i, "renameCollection removes the old name for every running client")
         if name == "dropDatabase":
@@ -277,7 +367,9 @@ def lint_file(path, raw, declared, out):
             add("SERVER-JS", i, "%s executes JavaScript from a string or on the server" % name)
         if name in ("updateMany", "deleteMany", "remove", "update"):
             first = parts[0] if parts else []
-            empty = (not first) or (len(first) == 2 and first[0].text == "{" and first[1].text == "}")
+            compact = "".join(("%s" % (x.text if x.kind != "str" else '"s"')) for x in first)
+            empty = (not first) or (len(first) == 2 and first[0].text == "{" and first[1].text == "}") or bool(re.fullmatch(
+                r"\{(?:\"?[\w.$]+\"?:\{\$(?:exists:true|ne:null|gte?:MinKey\(\)|type:\"?\w+\"?)\},?)+\}|\{\$expr:true\}", compact.replace('"s"', "s")))
             multi = name != "update" or any(k == "multi" and v for k, _, v in [(k, d, any(x.text == "true" for x in value_after(args, ix))) for k, d, ix in allkeys])
             if empty and multi:
                 add("UPDATE-MANY-UNBOUNDED", i, "%s with an empty filter touches every document in one operation" % name)
@@ -293,8 +385,10 @@ def lint_file(path, raw, declared, out):
                     v = value_after(wv, wi[0][2])
                     if len(v) == 1 and v[0].text.strip("\"'") in ("0", "1"):
                         add("WRITE-CONCERN-WEAK", i, "writeConcern w:%s: acknowledged by the primary alone, a failover can roll it back" % v[0].text)
-    # suppressions
-    allows = []   # (line, rule)
+                    if len(v) == 1 and v[0].text == "majority" and not any(x[0] == "wtimeout" for x in wk):
+                        add("WRITE-CONCERN-NO-TIMEOUT", i, "writeConcern majority without wtimeout waits for the majority without bound when a member is down")
+    # suppressions: one rule on ONE statement; counted, listed, and an unused one is a finding
+    allows = []   # [rule, statement id, line, reason, used]
     for ln, text, before in comments:
         m = ALLOW.search(text)
         if not m:
@@ -302,22 +396,24 @@ def lint_file(path, raw, declared, out):
         rule, reason = m.group(1), m.group(2).strip().rstrip("*/").strip()
         if rule not in RULES:
             out.append(("UNKNOWN-RULE", path, ln, "suppression names an unknown rule %r" % rule)); continue
-        if not reason:
-            out.append(("NO-REASON", path, ln, "a suppression needs a reason; it suppresses nothing")); continue
-        allows.append((ln, rule))
-
-    def suppressed(rule, line, start):
-        for ln, r in allows:
-            if r != rule: continue
-            if ln == line: return True
-            k = start - 1
-            while k in comment_only:
-                if k == ln: return True
-                k -= 1
-        return False
-    for rule, line, start, reason in found:
-        if not suppressed(rule, line, start):
-            out.append((rule, path, line, reason))
+        if len(reason) < MIN_REASON:
+            out.append(("NO-REASON", path, ln, "a suppression needs a reason of at least %d characters; it suppresses nothing" % MIN_REASON)); continue
+        ti = None
+        if before:
+            same = [k for k, t in enumerate(toks) if t.line == ln]
+            ti = same[-1] if same else None
+        else:
+            nxt = [k for k, t in enumerate(toks) if t.line > ln]
+            ti = nxt[0] if nxt else None
+        allows.append([rule, stmt_start(ti) if ti is not None else None, ln, reason, False])
+    for rule, line, sid, reason in found:
+        hit = next((a for a in allows if a[0] == rule and a[1] == sid), None)
+        if hit:
+            hit[4] = True; SUPP.append((rule, path, hit[2], hit[3])); continue
+        out.append((rule, path, line, reason))
+    for a in allows:
+        if not a[4]:
+            out.append(("UNUSED-SUPPRESSION", path, a[2], "this suppression of %s matches no finding on its statement: remove it" % a[0]))
 
 
 def main(argv):
@@ -357,13 +453,19 @@ def main(argv):
         except OSError as e:
             print("mongo-migration-lint: %s: %s" % (f, e), file=sys.stderr); return 2
         lint_file(f, raw, declared, out)
+    warns = [x for x in out if x[0] in WARNINGS]
+    out = [x for x in out if x[0] not in WARNINGS]
     for rule, f, ln, why in sorted(out, key=lambda x: (x[1], x[2], x[0])):
         print("FAIL %s %s:%d: %s" % (rule, f, ln, why))
+    for rule, f, ln, why in sorted(warns, key=lambda x: (x[1], x[2])):
+        print("WARN %s %s:%d: %s" % (rule, f, ln, why))
+    for rule, f, ln, why in sorted(SUPP, key=lambda x: (x[1], x[2])):
+        print("SUPPRESSED %s %s:%d: %s" % (rule, f, ln, why))
     if not files:
         if allow_empty:
             print("mongo-migration-lint: no .js files scanned (--allow-empty)"); return 0
         print("FAIL NOTHING-SCANNED %s: no .js file under it" % " ".join(paths)); return 1
-    print("mongo-migration-lint: %d file(s), %d finding(s)" % (len(files), len(out)))
+    print("mongo-migration-lint: %d file(s), %d finding(s), %d warning(s), %d suppression(s)" % (len(files), len(out), len(warns), len(SUPP)))
     return 1 if out else 0
 
 

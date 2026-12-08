@@ -4,8 +4,8 @@ if (appdb.getCollectionInfos({ name: "things" }).length === 0) appdb.createColle
 appdb.things.createIndex({ a: 1 }, { name: "a_1" });
 appdb.runCommand({ collMod: "things", validator: { qty: { $gte: 0 } }, validationAction: "warn" });
 appdb.runCommand({ collMod: "things", validator: { qty: { $gte: 0 } }, validationLevel: "moderate" });
-appdb.things.updateMany({ qty: { $lt: 0 } }, { $set: { qty: 0 } }, { writeConcern: { w: "majority" } });
-appdb.things.insertOne({ a: 1 }, { writeConcern: { w: "majority", j: true } });
+appdb.things.updateMany({ qty: { $lt: 0 } }, { $set: { qty: 0 } }, { writeConcern: { w: "majority", wtimeout: 5000 } });
+appdb.things.insertOne({ a: 1 }, { writeConcern: { w: "majority", j: true, wtimeout: 5000 } });
 appdb.things.dropIndex("old_unused_idx");
 // ddl-lint: allow DROP-COLLECTION the staging collection is rebuilt by every release
 appdb.staging.drop();

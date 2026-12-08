@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # mysql_migration_lint.py - a TEXT lint of MariaDB/MySQL migrations for the DDL and statements that lock, rewrite, silently change or destroy.
 #
-#   python3 -B -I mysql_migration_lint.py [--allow-empty] DIR_OR_FILE [DIR_OR_FILE ...]
+#   python3 -B -I mysql_migration_lint.py [--allow-empty] [--server-lock-wait-timeout=N] DIR_OR_FILE [DIR_OR_FILE ...]
 #
 # Scans every *.sql file under each DIR (recursive) and each FILE given. The file is TOKENISED first (backtick identifiers, '...' and "..." strings with
 # backslash and doubled-quote escapes, `#`, `-- ` and `/* */` comments, `/*! ... */` and `/*M! ... */` executable comments, the client's DELIMITER command):
@@ -13,7 +13,7 @@
 # Rules (each finding: `FAIL <RULE> file:line: reason`; exit 1 if any). Observed on the pinned MariaDB 12.3.3 unless marked "documented":
 #   ALGORITHM-MISSING        ALTER TABLE / CREATE INDEX on a table not created earlier in the file, without ALGORITHM=INSTANT|INPLACE|NOCOPY: the server
 #                            picks one itself and falls back to a table COPY silently; an explicit ALGORITHM makes it refuse instead (error 1846)
-#   LOCK-MISSING             the same statements without LOCK=NONE|SHARED; the DROP INDEX statement has no such clauses (syntax error, seen) and is always a finding: use ALTER TABLE ... DROP INDEX (LOCK=EXCLUSIVE, DEFAULT: also a finding)
+#   LOCK-MISSING             the same statements without LOCK=NONE|SHARED; the DROP INDEX statement takes neither clause on MariaDB 12.3.3 (space- or comma-separated, `=` spaced or not, one clause or both: all error 1064, seen) and is always a finding here: use ALTER TABLE ... DROP INDEX (LOCK=EXCLUSIVE, DEFAULT: also a finding)
 #   ALGORITHM-COPY           ALGORITHM=COPY: an explicit table rebuild; needs an acknowledgement
 #   ADD-COLUMN-NOT-NULL-NO-DEFAULT   ADD COLUMN ... NOT NULL with no DEFAULT on an existing table: it SUCCEEDS and fills every row with the type's zero value (0, '')
 #   COLUMN-TYPE-CHANGE       MODIFY / CHANGE COLUMN on an existing table: INPLACE and INSTANT refuse a type change (error 1846), the default path copies the table
@@ -23,7 +23,14 @@
 #   RENAME-WITHOUT-ACK       RENAME TABLE / ALTER ... RENAME: a running application still uses the old name
 #   DDL-IN-TRANSACTION       DDL between START TRANSACTION / BEGIN and COMMIT: the server commits implicitly first (seen: the INSERT before the ALTER survives ROLLBACK)
 #   DDL-WITH-DATA            DDL and INSERT/UPDATE/DELETE/REPLACE (on a table not created in the file) in one file: DDL is not transactional, a failing data step leaves the DDL applied
-#   FK-ADD-COPIES            ADD FOREIGN KEY on an existing table with no `SET foreign_key_checks = 0` before it: ALGORITHM=INPLACE is refused (1846), the default path COPIES
+#   FK-ADD-COPIES           ADD FOREIGN KEY on an existing table with foreign_key_checks on: ALGORITHM=INPLACE is refused (1846), the default path COPIES
+#   FK-ADD-UNVALIDATED       ADD FOREIGN KEY with foreign_key_checks off (the only way to run it INPLACE) and no orphan-count step on that table earlier in the file: the key is then
+#                            added over existing orphan rows without a word (seen). An orphan-count step is a SELECT with COUNT and either NOT EXISTS or LEFT JOIN ... IS NULL that names the table
+#   ALTER-IGNORE             ALTER IGNORE TABLE: silently DELETES rows that violate a new unique key (seen with ALGORITHM=COPY; INPLACE is refused)
+#   UNRECOGNISED-ALTER       an ALTER TABLE specification this lint does not know (FORCE, PARTITION BY, REMOVE PARTITIONING, ...) on an existing table: closed world, it is refused until acknowledged
+#   UNRECOGNISED-STATEMENT   a statement kind outside the lint's allow list (CALL, PREPARE/EXECUTE, ALTER VIEW, CREATE SERVER, ...): it cannot be judged
+#   OPTIMIZE-TABLE / CREATE-TABLE-AS-SELECT / INSERT-SELECT-UNBOUNDED / UNIQUE-ADD-ON-POPULATED   a rebuild (seen: "recreate + analyze"), a whole-table copy in one statement,
+#                            an INSERT ... SELECT with neither WHERE nor LIMIT, a UNIQUE index or key added to an existing table (fails on the first duplicate, error 1062, after the build)
 #   ENGINE-CHARSET-CHANGE    ALTER TABLE ENGINE= / CONVERT TO CHARACTER SET / DEFAULT CHARSET / COLLATE, ALTER DATABASE CHARACTER SET / COLLATE: rebuilds or silently changes semantics
 #   ACCOUNT-STATEMENT        GRANT / REVOKE / CREATE|ALTER|DROP|RENAME USER / CREATE|DROP ROLE / SET PASSWORD / SET ROLE / FLUSH PRIVILEGES: accounts belong to the bootstrap, not a migration
 #   SET-GLOBAL               SET GLOBAL / PERSIST / @@global.: a server-wide setting changed by a schema migration
@@ -31,12 +38,14 @@
 #   UNBOUNDED-DML            UPDATE / DELETE with neither WHERE nor LIMIT (on a table not created in the file)
 #   EXEC-COMMENT             `/*! ... */` or `/*M! ... */`: the server executes the content (seen); not a comment
 #   FILE-ACCESS              LOAD DATA / LOAD XML / INTO OUTFILE / INTO DUMPFILE / LOAD_FILE()
-#   DDL-NO-LOCK-WAIT-TIMEOUT DDL on an existing table with no `SET [SESSION] lock_wait_timeout = N` (1..300) before the first one: the default is 86400 s (seen),
+#   DDL-NO-LOCK-WAIT-TIMEOUT DDL on an existing table with no `SET [SESSION] lock_wait_timeout = N` (1..300) before the first one, and no `--server-lock-wait-timeout=N` (the module's own check passes
+#                            the value of conf/10-hardening.cnf): the default is 86400 s (seen),
 #                            so the DDL queues behind any long transaction for a day and every later query queues behind it
 # A table made by `CREATE TABLE IF NOT EXISTS` counts as EXISTING (it may have been there already).
-# Suppression: `-- ddl-lint: allow <rule> <reason>` (or after `#`) belongs to exactly ONE statement: the one with code on the comment's own line, else the one
+# Suppression: `-- ddl-lint: allow <rule> <reason of 10+ characters>` (or after `#`) belongs to exactly ONE statement: the one with code on the comment's own line, else the one
 # whose lines contain it, else the NEXT one. For DDL-NO-LOCK-WAIT-TIMEOUT it may be anywhere in the file. A suppression without a reason is itself a finding
-# (NO-REASON) and suppresses nothing; an unknown rule name is a finding (UNKNOWN-RULE).
+# (NO-REASON) and suppresses nothing; an unknown rule name is a finding (UNKNOWN-RULE); a suppression that silences nothing is a finding (UNUSED-SUPPRESSION). Every suppression that
+# did silence a finding is printed (`SUPPRESSED <rule> file:line: reason`) and counted in the last line.
 #
 # WHAT IT CANNOT SEE: prepared statements and dynamic SQL (PREPARE ... FROM @s), routine bodies (read as one statement, not entered), a statement split
 # across files, a sql_mode of NO_BACKSLASH_ESCAPES or ANSI_QUOTES (strings are read with backslash escapes and "..." as a string), that a table is big or busy,
@@ -46,7 +55,15 @@ import os, re, sys
 
 RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-NULL-NO-DEFAULT", "COLUMN-TYPE-CHANGE", "DROP-WITHOUT-ACK",
          "TRUNCATE-WITHOUT-ACK", "RENAME-WITHOUT-ACK", "DDL-IN-TRANSACTION", "DDL-WITH-DATA", "FK-ADD-COPIES", "ENGINE-CHARSET-CHANGE",
-         "ACCOUNT-STATEMENT", "SET-GLOBAL", "DEFINER-OBJECT", "UNBOUNDED-DML", "EXEC-COMMENT", "FILE-ACCESS", "DDL-NO-LOCK-WAIT-TIMEOUT")
+         "ACCOUNT-STATEMENT", "SET-GLOBAL", "DEFINER-OBJECT", "UNBOUNDED-DML", "EXEC-COMMENT", "FILE-ACCESS", "DDL-NO-LOCK-WAIT-TIMEOUT",
+         "ALTER-IGNORE", "UNRECOGNISED-ALTER", "UNRECOGNISED-STATEMENT", "FK-ADD-UNVALIDATED", "OPTIMIZE-TABLE", "CREATE-TABLE-AS-SELECT", "INSERT-SELECT-UNBOUNDED",
+         "UNIQUE-ADD-ON-POPULATED")
+MIN_REASON = 10
+SERVER_LWT = None   # set by --server-lock-wait-timeout N: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
+KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SELECT", "SHOW", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
+               "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "FLUSH", "LOAD", "USE", "DO", "EXPLAIN", "DESCRIBE", "DESC", "OPTIMIZE"}
+CREATE_KINDS = {"TABLE", "INDEX", "VIEW", "PROCEDURE", "FUNCTION", "TRIGGER", "EVENT", "DATABASE", "SCHEMA", "SEQUENCE"}
+SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 ALLOW = re.compile(r"ddl-lint:\s*allow\b\s*(\S*)\s*(.*)$", re.I)
 
 
@@ -185,15 +202,17 @@ def name_of(toks):
 
 
 def table_after(ws, toks, start):
+    """-> (the last component of the (possibly db-qualified, quoted, spaced) table name, lower-cased; index after the name)"""
     j = start
-    while j < len(ws) and ws[j] in ("IF", "NOT", "EXISTS", "ONLINE", "IGNORE", "ONLY"):
+    while j < len(ws) and ws[j] in ("IF", "NOT", "EXISTS", "ONLINE", "IGNORE", "ONLY", "TEMPORARY"):
         j += 1
-    k = j
-    while k < len(toks) and (toks[k].kind in ("word", "ident") or (toks[k].kind == "op" and toks[k].text == ".")):
-        k += 1
-        if k < len(toks) and not (toks[k].kind == "op" and toks[k].text == "."):
-            break
-    return name_of(toks[j:k]), k
+    names, k = [], j
+    while k < len(toks) and toks[k].kind in ("word", "ident"):
+        names.append(toks[k].text.lower()); k += 1
+        if k < len(toks) and toks[k].kind == "op" and toks[k].text == ".":
+            k += 1; continue
+        break
+    return (names[-1] if names else ""), k
 
 
 DDL_START = {"CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME"}
@@ -231,6 +250,8 @@ def spec_kind(ws):
     if ws[0] == "ENGINE" or ws[:2] == ["CONVERT", "TO"] or ws[:2] == ["DEFAULT", "CHARACTER"] or ws[:2] == ["DEFAULT", "CHARSET"] or ws[:2] == ["DEFAULT", "COLLATE"] \
             or ws[0] in ("COLLATE", "CHARSET") or ws[:2] == ["CHARACTER", "SET"]:
         return "ENGINE-CHARSET"
+    if ws[0] == "ALTER": return "ALTER-ATTR"
+    if ws[0] in ("COMMENT", "AUTO_INCREMENT"): return "META"
     return "OTHER"
 
 
@@ -240,6 +261,7 @@ def lint_file(path, raw, out):
     findings = []   # (rule, stmt_index or None, line, reason)
     created, lock_set_line = set(), None
     fk_off = False
+    orphan_checked = set()
     saw_ddl_existing = False
     in_tx = False
     ddl_lines, dml_lines = [], []
@@ -255,6 +277,8 @@ def lint_file(path, raw, out):
         if not ws:
             continue
         w0 = ws[0]
+        if w0 not in KNOWN_FIRST:
+            add("UNRECOGNISED-STATEMENT", idx, sl, "a statement this lint does not know (%s ...): it cannot be judged, so it is refused until acknowledged" % w0); continue
         # transaction state
         if w0 == "START" and ws[1:2] == ["TRANSACTION"] or (w0 == "BEGIN" and (len(ws) == 1 or ws[1:2] == ["WORK"])):
             in_tx = True; continue
@@ -277,6 +301,8 @@ def lint_file(path, raw, out):
             add("ACCOUNT-STATEMENT", idx, sl, "accounts and grants belong to the bootstrap, not to a migration"); continue
         if "OUTFILE" in ws or "DUMPFILE" in ws or ws[:2] in (["LOAD", "DATA"], ["LOAD", "XML"]) or any(ws[i] == "LOAD_FILE" for i in range(len(ws))):
             add("FILE-ACCESS", idx, sl, "server-side file access (LOAD DATA / INTO OUTFILE / LOAD_FILE)")
+        if w0 == "SELECT" and "COUNT" in ws and (("NOT" in ws and "EXISTS" in ws) or ("LEFT" in ws and "JOIN" in ws and "NULL" in ws)):
+            orphan_checked |= {t.text.lower() for t in toks if t.kind in ("word", "ident")}   # an orphan-count step
         if "DEFINER" in ws:
             add("DEFINER-OBJECT", idx, sl, "DEFINER= makes the object run with that account's rights")
         is_ddl = w0 in DDL_START
@@ -288,11 +314,15 @@ def lint_file(path, raw, out):
                 if ws[j - 1] in ("ALGORITHM",):
                     j += 2 if ws[j:j + 1] == ["="] else 1
             kind = ws[j] if j < len(ws) else ""
+            if kind not in CREATE_KINDS:
+                kind = next((x for x in ws[j:j + 8] if x in CREATE_KINDS), kind)   # CREATE DEFINER=`u`@`h` VIEW ...: the account sits between
             if kind in ("VIEW", "PROCEDURE", "FUNCTION"):
                 if not has(ws, "SQL", "SECURITY", "INVOKER"):
                     add("DEFINER-OBJECT", idx, sl, "CREATE %s without SQL SECURITY INVOKER runs with the creator's rights" % kind)
             elif kind in ("TRIGGER", "EVENT"):
                 add("DEFINER-OBJECT", idx, sl, "a %s always runs with its definer's rights" % kind.lower())
+            if kind not in CREATE_KINDS:
+                add("UNRECOGNISED-STATEMENT", idx, sl, "CREATE %s: a kind this lint does not know" % (kind or "?")); continue
             if kind == "TABLE":
                 if ws[j + 1:j + 4] == ["IF", "NOT", "EXISTS"]:
                     nm, _ = table_after(ws, toks, j + 1)
@@ -300,6 +330,8 @@ def lint_file(path, raw, out):
                 else:
                     nm, _ = table_after(ws, toks, j + 1)
                     created_new = True
+                if "SELECT" in ws:
+                    add("CREATE-TABLE-AS-SELECT", idx, sl, "CREATE TABLE ... SELECT copies a whole table in one statement (no keys, no constraints, long lock on the source)")
                 if created_new:
                     created.add(nm)
                 continue
@@ -316,6 +348,8 @@ def lint_file(path, raw, out):
                     saw_ddl_existing = True
                     if first_existing_ddl is None: first_existing_ddl = (idx, sl)
                     online_clauses(ws, add, idx, sl, "CREATE INDEX")
+                    if "UNIQUE" in ws[:4]:
+                        add("UNIQUE-ADD-ON-POPULATED", idx, sl, "a UNIQUE index on a populated table fails on the first duplicate (error 1062) after a long build: count duplicates first")
                 if in_tx: add("DDL-IN-TRANSACTION", idx, sl, "DDL inside a transaction commits implicitly")
                 ddl_lines.append(sl); continue
         if w0 == "ALTER" and ws[1:2] in (["DATABASE"], ["SCHEMA"]):
@@ -323,6 +357,8 @@ def lint_file(path, raw, out):
                 add("ENGINE-CHARSET-CHANGE", idx, sl, "a database character set / collation change")
             ddl_lines.append(sl); continue
         if w0 == "ALTER" and any(ws[i] == "TABLE" for i in range(1, min(len(ws), 4))):
+            if "IGNORE" in ws[1:3]:
+                add("ALTER-IGNORE", idx, sl, "ALTER IGNORE silently DELETES rows that violate a new unique key (seen: ALGORITHM=COPY removed a duplicate row; INPLACE is refused)")
             ti = ws.index("TABLE")
             tbl, k = table_after(ws, toks, ti + 1)
             on_new = tbl in created
@@ -339,6 +375,10 @@ def lint_file(path, raw, out):
                 if real:
                     online_clauses_specs(kinds, add, idx, sl)
                 for kd, sw, sp in kinds:
+                    if kd == "OTHER":
+                        add("UNRECOGNISED-ALTER", idx, sl, "an alteration this lint does not know (%s ...): prove it is online or acknowledge it" % " ".join(sw[:3]))
+                    if kd == "ADD-INDEX" and ("UNIQUE" in sw[:4] or "PRIMARY" in sw[:3]):
+                        add("UNIQUE-ADD-ON-POPULATED", idx, sl, "a UNIQUE / PRIMARY KEY added to a populated table fails on the first duplicate (error 1062): count duplicates first")
                     if kd == "ADD-COLUMN" and has(sw, "NOT", "NULL") and not any(x in sw for x in ("DEFAULT", "AUTO_INCREMENT", "GENERATED", "AS", "SERIAL")):
                         add("ADD-COLUMN-NOT-NULL-NO-DEFAULT", idx, sl, "ADD COLUMN ... NOT NULL without DEFAULT fills every existing row with the zero value")
                     if kd == "TYPE":
@@ -349,8 +389,11 @@ def lint_file(path, raw, out):
                         add("RENAME-WITHOUT-ACK", idx, sl, "renaming a table in place breaks every running client")
                     if kd == "ENGINE-CHARSET":
                         add("ENGINE-CHARSET-CHANGE", idx, sl, "engine / character set / collation change rebuilds the table or changes comparisons")
-                    if kd == "ADD-FK" and not fk_off:
-                        add("FK-ADD-COPIES", idx, sl, "ADD FOREIGN KEY with foreign_key_checks=1 cannot run INPLACE: the table is copied (SET foreign_key_checks=0 first, validate separately)")
+                    if kd == "ADD-FK":
+                        if not fk_off:
+                            add("FK-ADD-COPIES", idx, sl, "ADD FOREIGN KEY with foreign_key_checks=1 cannot run INPLACE (error 1846): the table is copied. With foreign_key_checks=0 it runs INPLACE but checks NO existing row: count the orphans first (a SELECT COUNT ... LEFT JOIN ... IS NULL or NOT EXISTS on this table, earlier in the file)")
+                        elif tbl not in orphan_checked:
+                            add("FK-ADD-UNVALIDATED", idx, sl, "foreign_key_checks is off and no orphan-count step on %s precedes it: existing orphan rows are never checked (seen: the key was added over an orphan)" % tbl)
             continue
         if w0 == "DROP":
             kind = ws[1] if len(ws) > 1 else ""
@@ -362,7 +405,9 @@ def lint_file(path, raw, out):
                 if tbl and tbl not in created:
                     saw_ddl_existing = True
                     if first_existing_ddl is None: first_existing_ddl = (idx, sl)
-                    add("ALGORITHM-MISSING", idx, sl, "the DROP INDEX statement takes no ALGORITHM/LOCK clause (syntax error, seen): use ALTER TABLE ... DROP INDEX x, ALGORITHM=INPLACE, LOCK=NONE")
+                    add("ALGORITHM-MISSING", idx, sl, "a DROP INDEX statement cannot carry ALGORITHM/LOCK on MariaDB 12.3.3 (every spelling is error 1064, seen; MySQL 8 has the clause): use ALTER TABLE ... DROP INDEX x, ALGORITHM=INPLACE, LOCK=NONE")
+            elif kind != "INDEX" and kind not in ("TABLE", "DATABASE", "SCHEMA"):
+                add("DROP-WITHOUT-ACK", idx, sl, "DROP %s removes an object other code may rely on" % (kind or "?"))
             elif kind in ("TABLE", "DATABASE", "SCHEMA"):
                 tbl, _ = table_after(ws, toks, 2 + (1 if ws[2:3] == ["TEMPORARY"] else 0))
                 add("DROP-WITHOUT-ACK", idx, sl, "DROP %s destroys data" % kind)
@@ -372,6 +417,13 @@ def lint_file(path, raw, out):
             ddl_lines.append(sl)
             if in_tx: add("DDL-IN-TRANSACTION", idx, sl, "DDL inside a transaction commits implicitly")
             continue
+        if w0 == "ALTER":
+            add("UNRECOGNISED-STATEMENT", idx, sl, "ALTER %s: a kind this lint does not know" % (ws[1] if len(ws) > 1 else "?")); continue
+        if w0 == "OPTIMIZE":
+            add("OPTIMIZE-TABLE", idx, sl, "OPTIMIZE TABLE rebuilds the table (seen: \"doing recreate + analyze instead\") and locks it")
+            saw_ddl_existing = True
+            if first_existing_ddl is None: first_existing_ddl = (idx, sl)
+            ddl_lines.append(sl); continue
         if w0 == "TRUNCATE":
             add("TRUNCATE-WITHOUT-ACK", idx, sl, "TRUNCATE commits implicitly and cannot be rolled back")
             saw_ddl_existing = True
@@ -387,13 +439,15 @@ def lint_file(path, raw, out):
             if in_tx: add("DDL-IN-TRANSACTION", idx, sl, "DDL inside a transaction commits implicitly")
             continue
         if w0 in ("UPDATE", "DELETE", "INSERT", "REPLACE"):
+            depth0 = []
+            d = 0
+            for t, wd in zip(toks, ws):
+                if wd == "(": d += 1
+                elif wd == ")": d -= 1
+                elif d == 0: depth0.append(wd)
+            if w0 in ("INSERT", "REPLACE") and "SELECT" in ws and "WHERE" not in depth0 and "LIMIT" not in depth0:
+                add("INSERT-SELECT-UNBOUNDED", idx, sl, "%s ... SELECT with neither WHERE nor LIMIT copies every row of the source in one statement" % w0)
             if w0 in ("UPDATE", "DELETE"):
-                depth0 = []
-                d = 0
-                for t, wd in zip(toks, ws):
-                    if wd == "(": d += 1
-                    elif wd == ")": d -= 1
-                    elif d == 0: depth0.append(wd)
                 if "WHERE" not in depth0 and "LIMIT" not in depth0:
                     tgt, _ = table_after(ws, toks, 2 if w0 == "DELETE" and ws[1:2] == ["FROM"] else 1)
                     if tgt not in created:
@@ -406,11 +460,11 @@ def lint_file(path, raw, out):
         add("DDL-WITH-DATA", None, dml_lines[0], "DDL and data changes in one file: DDL is not transactional, a failing data step leaves the DDL applied")
     # lock_wait_timeout
     if saw_ddl_existing and first_existing_ddl is not None:
-        if lock_set_line is None or lock_set_line > first_existing_ddl[1]:
+        if (lock_set_line is None or lock_set_line > first_existing_ddl[1]) and not (SERVER_LWT is not None and 1 <= SERVER_LWT <= 300):
             add("DDL-NO-LOCK-WAIT-TIMEOUT", None, first_existing_ddl[1], "no `SET [SESSION] lock_wait_timeout = N` (1..300) before the first DDL on an existing table; the default is 86400 s")
-    # suppressions
-    allows = []   # (line, rule, target statement index or "file")
-    spans = [(s, e) for s, e, _ in stmts]
+    # suppressions: one rule on ONE statement; counted, listed, and an unused one is a finding
+    allows = []   # [rule, target, line, reason, used]
+    spans = [(s_, e_) for s_, e_, _ in stmts]
     for ln, text, before in comments:
         m = ALLOW.search(text)
         if not m:
@@ -418,30 +472,29 @@ def lint_file(path, raw, out):
         rule, reason = m.group(1), m.group(2).strip().rstrip("*/").strip()
         if rule not in RULES:
             out.append(("UNKNOWN-RULE", path, ln, "suppression names an unknown rule %r" % rule)); continue
-        if not reason:
-            out.append(("NO-REASON", path, ln, "a suppression needs a reason; it suppresses nothing")); continue
+        if len(reason) < MIN_REASON:
+            out.append(("NO-REASON", path, ln, "a suppression needs a reason of at least %d characters; it suppresses nothing" % MIN_REASON)); continue
         tgt = None
         if rule == "DDL-NO-LOCK-WAIT-TIMEOUT":
             tgt = "file"
-        elif before:
-            for k, (s, e) in enumerate(spans):
-                if s <= ln <= e: tgt = k; break
         else:
-            for k, (s, e) in enumerate(spans):
-                if s <= ln <= e: tgt = k; break
-            if tgt is None:
-                for k, (s, e) in enumerate(spans):
-                    if s > ln: tgt = k; break
-        allows.append((rule, tgt))
+            for k, (s_, e_) in enumerate(spans):
+                if s_ <= ln <= e_: tgt = k; break
+            if tgt is None and not before:
+                for k, (s_, e_) in enumerate(spans):
+                    if s_ > ln: tgt = k; break
+        allows.append([rule, tgt, ln, reason, False])
     for rule, idx, line, reason in findings:
-        if any(r == rule and (t == "file" or (idx is not None and t == idx)) for r, t in allows):
-            continue
-        if idx is None and rule not in ("DDL-NO-LOCK-WAIT-TIMEOUT",):
-            # file-level findings (EXEC-COMMENT, DDL-WITH-DATA): a suppression on the statement at that line
-            k = next((k for k, (s, e) in enumerate(spans) if s <= line <= e), None)
-            if any(r == rule and t == k and k is not None for r, t in allows):
-                continue
+        k = idx
+        if idx is None and rule != "DDL-NO-LOCK-WAIT-TIMEOUT":
+            k = next((k_ for k_, (s_, e_) in enumerate(spans) if s_ <= line <= e_), None)
+        hit = next((a for a in allows if a[0] == rule and (a[1] == "file" or (k is not None and a[1] == k))), None)
+        if hit:
+            hit[4] = True; SUPP.append((rule, path, hit[2], hit[3])); continue
         out.append((rule, path, line, reason))
+    for a in allows:
+        if not a[4]:
+            out.append(("UNUSED-SUPPRESSION", path, a[2], "this suppression of %s matches no finding on its statement: remove it" % a[0]))
 
 
 def online_clauses(ws, add, idx, sl, what):
@@ -478,6 +531,10 @@ def main(argv):
     paths = []
     for a in argv:
         if a == "--allow-empty": allow_empty = True
+        elif a.startswith("--server-lock-wait-timeout="):
+            global SERVER_LWT
+            try: SERVER_LWT = int(a.split("=", 1)[1])
+            except ValueError: print("usage: --server-lock-wait-timeout=N", file=sys.stderr); return 2
         elif a.startswith("-"): print("usage: mysql_migration_lint.py [--allow-empty] DIR_OR_FILE ...", file=sys.stderr); return 2
         else: paths.append(a)
     if not paths:
@@ -505,7 +562,9 @@ def main(argv):
         if allow_empty:
             print("mysql-migration-lint: no .sql files scanned (--allow-empty)"); return 0
         print("FAIL NOTHING-SCANNED %s: no .sql file under it" % " ".join(paths)); return 1
-    print("mysql-migration-lint: %d file(s), %d finding(s)" % (len(files), len(out)))
+    for rule, f, ln, why in sorted(SUPP, key=lambda x: (x[1], x[2])):
+        print("SUPPRESSED %s %s:%d: %s" % (rule, f, ln, why))
+    print("mysql-migration-lint: %d file(s), %d finding(s), %d suppression(s)" % (len(files), len(out), len(SUPP)))
     return 1 if out else 0
 
 
