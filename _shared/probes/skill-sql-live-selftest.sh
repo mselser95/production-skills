@@ -61,6 +61,7 @@ expect "an unmarked file is never read" "0" "$(grep -l never_read "$tmp"/w1/* 2>
 shim="$tmp/shim"; mkdir -p "$shim"
 cat >"$shim/docker" <<'SH'
 #!/usr/bin/env bash
+# skill-sql-live-selftest fake docker
 # fake docker: records every call; SHIM_LABEL is the label the "container" carries; SHIM_BAD makes a fence fail
 printf 'docker %s\n' "$*" >>"$SHIM_LOG"
 case "$1" in
@@ -108,15 +109,16 @@ expect "without the preload the pg_stat_statements fence is skipped visibly, the
 expect "the lane never alters the server settings" "0" "$(grep -c -i 'ALTER SYSTEM\|shared_preload_libraries=' "$tmp/log" | tr -d ' ')"
 
 # --- 4. the DENY-LIST: a refused fence is reported REFUSED and never reaches the server -------------------------------
-verdict() { # sql-text -> "refused: <reason>" | "runs" | "skipped"
-  local d="$tmp/v.$RANDOM$RANDOM"; mkdir -p "$d/r" "$d/w"
-  printf '<!-- sql-parse -->\n```sql\n%s\n```\n' "$1" >"$d/r/v.md"
-  py extract "$d/r" "$d/w"
-  if [[ -f "$d/w/refuse.000" ]]; then echo "refused"; elif [[ -f "$d/w/fence.000.sql" ]]; then echo "runs"; else echo "skipped"; fi
-  rm -rf "$d"
+# the pure-python cases are QUEUED here and answered by ONE interpreter (`py batch`) at the end: same names, same expectations,
+# one start-up instead of one per case
+bdir="$tmp/batch"; mkdir -p "$bdir"; bn=0
+queue() { bn=$((bn + 1)); printf '%s' "$3" >"$bdir/$bn.sql"; printf '%s' "$2" >"$bdir/$bn.want"; printf '%s' "$1" >"$bdir/$bn.name"; }
+refused() { queue "REFUSED: $1" refused "$2"; }
+runs() { queue "runs (no false positive): $1" runs "$2"; }
+flush_batch() {
+  local n got
+  while read -r n got; do expect "$(cat "$bdir/$n.name")" "$(cat "$bdir/$n.want")" "$got"; done < <(py batch "$bdir")
 }
-refused() { expect "REFUSED: $1" "refused" "$(verdict "$2")"; }
-runs() { expect "runs (no false positive): $1" "runs" "$(verdict "$2")"; }
 refused 'psql shell escape' '\! id'
 refused 'psql \c to another database' '\c postgres'
 refused 'psql \copy' '\copy t to /tmp/x'
@@ -211,7 +213,7 @@ expect "a database just inside the bound is not" "" "$(orph skill_sql_live_20261
 expect "a database just past the bound is" "skill_sql_live_20261208055900_1_2 " "$(orph skill_sql_live_20261208055900_1_2)"
 expect "names that merely resemble the prefix are never candidates" "" "$(orph postgres skill_sql_live_ skill_sql_live_old skill_sql_live_20261207000000 'skill_sql_live_20261207000000_1_2;DROP' skill_sql_live_99999999999999_1_1 skill_sql_live_20261207000000_1_2x other_skill_sql_live_20261207000000_1_2)"
 OLD=skill_sql_live_20261207000000_11_22; YOUNG=skill_sql_live_20261208115500_33_44
-run_reuse() { : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST="$1" SKILL_SQL_LIVE_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?; }
+run_reuse() { : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST="$1" _SKILL_SQL_LIVE_TEST_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?; }
 run_reuse "$OLD"$'\n'"$YOUNG"
 expect "reuse mode drops the old orphan" "1" "$(grep -c "DROP DATABASE IF EXISTS $OLD\$" "$tmp/log" | tr -d ' ')"
 expect "reuse mode does NOT drop a young database of a concurrent run" "0" "$(grep -c "$YOUNG" "$tmp/log" | tr -d ' ')"
@@ -222,7 +224,7 @@ expect "the lane's own database carries a UTC stamp of the run" "1" "$(grep -c '
 run_lane "" "pg_stat_statements" ""
 : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL="" SHIM_DBLIST="$OLD" SKILL_SQL_LIVE_CONTAINER=somebody-elses-db bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null)
 expect "a container without the label is refused BEFORE any sweep" "0" "$(grep -c 'pg_database' "$tmp/log" | tr -d ' ')"
-: >"$tmp/log"; out=$(env -u SKILL_SQL_LIVE_CONTAINER PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST="$OLD" SKILL_SQL_LIVE_NOW_EPOCH=$NOW bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
+: >"$tmp/log"; out=$(env -u SKILL_SQL_LIVE_CONTAINER PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST="$OLD" _SKILL_SQL_LIVE_TEST_NOW_EPOCH=$NOW bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
 expect "mode 1 (its own fresh container) never sweeps" "0" "$(grep -c -e 'pg_database' -e "DROP DATABASE IF EXISTS $OLD" "$tmp/log" | tr -d ' ')"
 expect "mode 1 still runs (rc 0) and removes its own container" "yes" "$([[ $rc -eq 0 ]] && grep -q '^docker rm -f skill-sql-live-' "$tmp/log" && echo yes || echo no)"
 
@@ -266,7 +268,7 @@ runs 'LANGUAGE sql (bare)' 'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ S
 runs "LANGUAGE 'plpgsql' (string)" "CREATE FUNCTION f() RETURNS void LANGUAGE 'plpgsql' AS \$\$ BEGIN NULL; END \$\$;"
 runs 'LANGUAGE "sql" (quoted) after the body' 'CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE "sql";'
 # --- 9. least privilege: fences run as a role that owns only the scratch database ------------------------------------------
-: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SKILL_SQL_LIVE_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
+: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 _SKILL_SQL_LIVE_TEST_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
 expect "the lane creates a role with no superuser, createdb, createrole, replication or RLS bypass" "1" "$(grep -c 'CREATE ROLE skill_sql_live_r20261208120000_.* NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS' "$tmp/log" | tr -d ' ')"
 expect "the scratch database is OWNED by that role" "1" "$(grep -c 'CREATE DATABASE skill_sql_live_20261208120000_[0-9_]* OWNER skill_sql_live_r20261208120000_' "$tmp/log" | tr -d ' ')"
 expect "every fence and every schema setup runs as the role, never as postgres" "0" "$(grep ' psql ' "$tmp/log" | grep -e 'ON_ERROR_STOP' | grep -c -e '-U postgres' | tr -d ' ')"
@@ -279,9 +281,44 @@ expect "an unmarked fence runs as the role" "yes" "$(grep -B1 'SELECT 22' "$tmp/
 expect "a superuser marker without a reason is REFUSED, the fence does not run" "yes" "$([[ "$out" == *"REFUSED  p#3"*"superuser marker carries no reasoned"* ]] && ! grep -q 'SELECT 33' "$tmp/log" && echo yes || echo no)"
 d="$tmp/su"; mkdir -p "$d/r" "$d/w"; printf '<!-- sql-parse -->\n<!-- sql-live-superuser: needs superuser for a setting -->\n```sql\n\\! id\n```\n' >"$d/r/p.md"; py extract "$d/r" "$d/w"
 expect "a superuser-marked fence still gets the full refusal" "yes" "$([[ -f "$d/w/refuse.000" && ! -f "$d/w/fence.000.sql" ]] && echo yes || echo no)"
-run_reuse_roles() { : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_ROLELIST="$1" SKILL_SQL_LIVE_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); }
+run_reuse_roles() { : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_ROLELIST="$1" _SKILL_SQL_LIVE_TEST_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); }
 run_reuse_roles $'skill_sql_live_r20261207000000_5_6\nskill_sql_live_r20261208115500_7_8'
 expect "an old orphan role is swept, a young one is not" "1:0" "$(grep -c 'DROP ROLE IF EXISTS skill_sql_live_r20261207000000_5_6$' "$tmp/log" | tr -d ' '):$(grep -c 'skill_sql_live_r20261208115500_7_8' "$tmp/log" | tr -d ' ')"
+
+# --- 10. pass 3: more refusals, superuser visibility, the test-only clock ---------------------------------------------------
+refused 'GRANT of a predefined role (membership)' 'GRANT pg_execute_server_program TO app_rw;'
+refused 'GRANT pg_signal_backend' 'GRANT pg_signal_backend TO app_rw;'
+refused 'REVOKE CONNECT ON DATABASE' 'REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;'
+refused 'GRANT ... ON TABLESPACE' 'GRANT CREATE ON TABLESPACE pg_default TO app_rw;'
+refused 'GRANT ... ON LANGUAGE' 'GRANT USAGE ON LANGUAGE plpgsql TO PUBLIC;'
+refused 'GRANT ... ON FOREIGN SERVER' 'GRANT USAGE ON FOREIGN SERVER s TO app_rw;'
+refused 'GRANT ... ON LARGE OBJECT' 'GRANT SELECT ON LARGE OBJECT 1 TO app_rw;'
+refused 'COPY FROM PROGRAM followed by a later FROM' "COPY t FROM PROGRAM 'id' WHERE a IS DISTINCT FROM stdin;"
+refused 'COPY with a column list, FROM a file' "COPY t (a, b) FROM '/etc/passwd';"
+refused 'COMMENT ON DATABASE' "COMMENT ON DATABASE postgres IS 'x';"
+refused 'COMMENT ON ROLE' "COMMENT ON ROLE postgres IS 'x';"
+refused 'SECURITY LABEL ON DATABASE' "SECURITY LABEL ON DATABASE postgres IS 'x';"
+runs 'GRANT on a table' 'GRANT SELECT ON app.orders TO app_rw;'
+runs 'GRANT on a schema' 'GRANT USAGE ON SCHEMA app TO app_rw;'
+runs 'REVOKE on all tables in a schema' 'REVOKE ALL ON ALL TABLES IN SCHEMA app FROM PUBLIC;'
+runs 'GRANT on a function' 'GRANT EXECUTE ON FUNCTION f() TO app_rw;'
+runs 'GRANT on a sequence' 'GRANT USAGE ON SEQUENCE s TO app_rw;'
+runs 'COPY (query) TO STDOUT with a FROM inside' 'COPY (SELECT 1 FROM t) TO STDOUT;'
+runs 'COMMENT ON TABLE' "COMMENT ON TABLE app.orders IS 'x';"
+mkdir -p "$tmp/r7"; printf '<!-- sql-parse -->\n<!-- sql-live-superuser: needs the superuser-only setting here -->\n```sql\nSELECT badcol_su;\n```\n```sql\nSELECT 2;\n```\n' >"$tmp/r7/p.md"
+: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_BAD=badcol_su SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r7" 2>&1 </dev/null); rc=$?
+expect "a FAILING superuser fence says it ran as SUPERUSER on its FAIL line" "yes" "$([[ "$out" == *"FAIL  p#1  (run as SUPERUSER: needs the superuser-only"*"SQLSTATE 42703"* ]] && echo yes || echo no)"
+expect "the last line counts superuser fences" "yes" "$([[ "$(printf '%s\n' "$out" | tail -1)" == *"superuser 1" ]] && echo yes || echo no)"
+: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null)
+expect "with no marker the last line says superuser 0" "yes" "$([[ "$(printf '%s\n' "$out" | tail -1)" == *"superuser 0" ]] && echo yes || echo no)"
+shim2="$tmp/shim2"; mkdir -p "$shim2"; grep -v '^# skill-sql-live-selftest fake docker$' "$shim/docker" >"$shim2/docker"; chmod +x "$shim2/docker"
+: >"$tmp/log"; out=$(PATH="$shim2:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 _SKILL_SQL_LIVE_TEST_NOW_EPOCH=1000000000 SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
+expect "the test clock is IGNORED when the runtime is not the selftest's fake, with a warning" "yes" "$([[ "$out" == *"WARNING _SKILL_SQL_LIVE_TEST_NOW_EPOCH"*"ignored"* ]] && ! grep -q 'skill_sql_live_2001' "$tmp/log" && echo yes || echo no)"
+expect "...and the lane still ran (rc 0)" "0" "$rc"
+: >"$tmp/log"; out=$(PATH="$shim2:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST=skill_sql_live_20261207000000_1_2 SKILL_SQL_LIVE_NOW_EPOCH=1000000000 SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null)
+expect "the old unprefixed variable is no longer a clock" "0" "$(grep -c 'skill_sql_live_2001' "$tmp/log" | tr -d ' ')"
+
+flush_batch
 
 echo
 if (( fail > 0 )); then echo "skill-sql-live selftest: ${fail} case(s) BAD, ${pass} ok" >&2; exit 1; fi

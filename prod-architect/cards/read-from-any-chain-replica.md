@@ -4,7 +4,7 @@ cite: paper:craq
 evidence: moderate
 thresholds: derived
 decision: in a chain-replicated store, whether reads go only to the tail, to any node with a commit check, or to any node with relaxed consistency
-tools:
+tools: none
 related: leader-failover-and-sync-replication, leader-follower-read-consistency, linearizability-scope-and-verification, hot-key-and-skew-mitigation
 ---
 ## When
@@ -27,5 +27,5 @@ Any-node reads scale read throughput with chain length; they cost version bookke
 - Stale reads past the stated bound. Detect with the age of the returned version against the bound, sampled.
 - Chain reconfiguration drops a node. Detect with membership change count and write latency during reconfiguration.
 ## Alternatives
-- Leader with followers and read routing as decided in leader-follower-read-consistency, built with db-postgres.
+- Leader with followers and read routing as decided in leader-follower-read-consistency, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
 - Quorum reads in db-cassandra, which trade the chain order for tunable levels.

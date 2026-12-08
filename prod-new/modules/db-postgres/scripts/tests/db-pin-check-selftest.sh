@@ -5,6 +5,11 @@
 # rule at a time in a scratch copy of the script and requires the matching case
 # to go RED (the case no longer sees the expected result).
 # Final line: `N ok, M failed`. Exit 1 if any failed.
+# SELFTEST_ONLY=<regex> runs only the cases whose label (the text after `ok   `/`FAIL `, `mutation <name>` for a mutation) matches, and FAILS when it matches
+# none; a filtered run ends with a DISTINCT line (`... filtered run: S of N selected, X passed, Y failed`, no `N ok`), so it can never be read as the suite's
+# count. SELFTEST_COUNT_ONLY=1 prints `would run: N ok` (N = every case a full run reports, the filter ignored) and exits 0 before any case executes. Every
+# case registers through reg_ (inside check, chk_stale, chk_env, mutate, or an inline `if reg_`) and reports exactly once; the last case checks both, and
+# the hook against this run.
 set -uo pipefail
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
 here="$(cd "${src%/*}" && pwd)"
@@ -17,6 +22,9 @@ export DB_PIN_TODAY="2026-11-27"
 unset DB_PIN_WARN_DAYS DB_PIN_FAIL_DAYS
 
 ok=0; bad=0
+CNT="${SELFTEST_COUNT_ONLY:-}"; N=0; S=0
+sel() { [[ -z ${SELFTEST_ONLY:-} || $1 =~ $SELFTEST_ONLY ]]; }
+reg_() { N=$((N + 1)); [[ -z $CNT ]] || return 1; sel "$1" || return 1; S=$((S + 1)); }
 PG_D=sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
 TS_D=sha256:70e6526ad8e31e3f4833f2c5863b50b92d7a6bee4d432ad1f660e2c6dd956d94
 PG_ARM="$(sed -n 's/^postgres.digest.linux\/arm64 = //p' "$real_lock")"
@@ -32,6 +40,7 @@ run() {
 }
 check() { # name rc sub args...
   local name="$1"; shift
+  reg_ "$name" || return 0
   if run "$script" "$@"; then echo "ok   $name"; ok=$((ok + 1)); else
     echo "FAIL $name"; bash "$script" "${@:3}" 2>&1 | tail -n 4 | sed 's/^/     | /'; bad=$((bad + 1)); fi
 }
@@ -95,7 +104,7 @@ check "pair_exception without reason is RED"  1 "without pair_exception_reason" 
 
 # staleness: verified 2026-11-27; thresholds 180 / 365
 stale() { DB_PIN_TODAY="$1" bash "$script" "$real_lock" 2>&1; echo "rc=$?"; }
-chk_stale() { local name="$1" today="$2" erc="$3" esub="$4" out; out="$(stale "$today")"
+chk_stale() { local name="$1" today="$2" erc="$3" esub="$4" out; reg_ "$name" || return 0; out="$(stale "$today")"
   if [[ $out == *"rc=$erc" && ( $esub == - || $out == *"$esub"* ) ]]; then echo "ok   $name"; ok=$((ok + 1)); else echo "FAIL $name"; echo "$out" | tail -n 3 | sed 's/^/     | /'; bad=$((bad + 1)); fi; }
 chk_stale "age 179 days: silent ok"           2027-05-25 0 "OK db-pin-check"
 chk_stale "age 180 days: WARN, exit 0"        2027-05-26 0 "WARN STALE"
@@ -104,9 +113,11 @@ chk_stale "age 365 days: FAIL"                2027-11-27 1 "FAIL STALE"
 chk_stale "verified date in the future: FAIL" 2026-11-26 1 "in the future"
 lockwith "$tmp/l-baddate" 's/^verified_utc = .*/verified_utc = 2026-02-30/'
 check "impossible verified date is RED"       1 "is not a date" "$tmp/l-baddate"
+if reg_ "env thresholds are honoured"; then
 envout="$(DB_PIN_WARN_DAYS=10 DB_PIN_FAIL_DAYS=20 DB_PIN_TODAY=2026-12-20 bash "$script" "$real_lock" 2>&1)"
 if [[ $envout == *"FAIL STALE"* ]]; then
   echo "ok   env thresholds are honoured"; ok=$((ok + 1)); else echo "FAIL env thresholds are honoured"; bad=$((bad + 1)); fi
+fi
 
 : > "$tmp/empty.lock"
 check "empty lock exits 2"                    2 "nothing checked" "$tmp/empty.lock"
@@ -379,6 +390,7 @@ printf 'raise ImportError("simulated: no PyYAML")\n' > "$tmp/noyaml/yaml.py"
 printf 'raise RuntimeError("simulated crash")\n' > "$tmp/crashyaml/yaml.py"
 chk_env() { # name rc sub  env-assignment...  -- args
   local name="$1" erc="$2" esub="$3"; shift 3; local out rc
+  reg_ "$name" || return 0
   out="$(env "$@" 2>&1)"; rc=$?
   if [[ $rc == "$erc" && $out == *"$esub"* ]]; then echo "ok   $name"; ok=$((ok + 1)); else echo "FAIL $name (rc=$rc)"; echo "$out" | tail -n 3 | sed 's/^/     | /'; bad=$((bad + 1)); fi
 }
@@ -393,6 +405,7 @@ chk_env "PyYAML missing does not affect Dockerfile" 0 "OK db-pin-check" PYTHONPA
 mkdir -p "$tmp/m"
 mutate() {
   local which="$1" name="$2" anchor="$3" repl="$4" erc="$5" esub="$6"; shift 6
+  reg_ "mutation $name" || return 0
   local src_f="$script"; [[ $which == py ]] && src_f="$helper"
   local body; body="$(cat "$src_f")"
   if [[ $body != *"$anchor"* ]]; then echo "FAIL mutation $name: anchor not found"; bad=$((bad + 1)); return; fi
@@ -452,5 +465,15 @@ mutate py "registry-prefix stripping removed" '"." in parts[0] or ":" in parts[0
 mutate py "registry-prefix stripping removed (ok case)" '"." in parts[0] or ":" in parts[0] or parts[0] == "localhost"' 'False' 0 "OK db-pin-check" "$L" --compose "$tmp/registry-ts-ok.yml"
 mutate py "library/ stripping removed"        'if parts[0] == "library" and len(parts) > 1:' 'if False:' 0 "OK db-pin-check" "$L" --compose "$tmp/registry-ok.yml"
 
-echo "$ok ok, $bad failed"
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered, and every selected case must
+# have reported exactly once (a case that reports without reg_, or registers twice or never reports, turns this red)
+if reg_ "selftest-count: the count hook equals this run, every case reported once"; then
+  hook="$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')"
+  if [[ $hook == "$N" && $((ok + bad + 1)) == "$S" ]]; then echo "ok   selftest-count: the count hook equals this run, every case reported once"; ok=$((ok + 1))
+  else echo "FAIL selftest-count: hook says '$hook', this run registered $N; selected $S, reported $((ok + bad))"; bad=$((bad + 1)); fi
+fi
+[[ -z $CNT ]] || { echo "would run: $N ok"; exit 0; }
+if [[ -n ${SELFTEST_ONLY:-} && $S == 0 ]]; then echo "db-pin-check-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
+if [[ -n ${SELFTEST_ONLY:-} ]]; then echo "db-pin-check-selftest: filtered run: $S of $N selected, $ok passed, $bad failed"
+else echo "$ok ok, $bad failed"; fi
 ((bad == 0))

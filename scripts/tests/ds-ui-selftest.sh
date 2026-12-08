@@ -373,7 +373,7 @@ say(d.get("engines") == {"node": rootpkg["engines"]["node"]}, "engines match the
 life = {"preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "preprepare", "postprepare"}
 say(not (set(d.get("scripts", {})) & life), "no lifecycle script")
 say(d.get("scripts") == {"test": "vitest run", "typecheck": "tsc -p tsconfig.json"}, "scripts equal the sibling packages' texts exactly (test: vitest run, typecheck: tsc -p tsconfig.json)")
-say(d.get("exports") == {".": "./src/index.ts"}, "exports is exactly the one entry ./src/index.ts")
+say(d.get("exports") == {".": "./src/index.ts", "./css/*": "./src/components/*/*.css"}, "exports is exactly the entry ./src/index.ts and the stylesheet pattern ./css/* (what a non-React consumer imports)")
 say(d.get("sideEffects") == ["**/*.css"], "sideEffects names the stylesheets only (**/*.css), so a bundler keeps the CSS imports and may drop the rest")
 say("dependencies" not in d and "optionalDependencies" not in d, "no runtime dependencies: only peers and dev dependencies")
 say(d.get("peerDependencies") == {"react": "catalog:", "react-dom": "catalog:"}, "react and react-dom are the peer dependencies, from the catalog (nothing else is a peer)")

@@ -4,7 +4,7 @@ cite: paper:crash-only-software
 evidence: moderate
 thresholds: derived
 decision: whether a component has separate clean-shutdown and startup paths, or treats every stop as a crash and every start as recovery, so the recovery path is the one tested daily
-tools: infra-kubernetes, db-postgres, broker-sqs
+tools: infra-kubernetes, db-postgres, broker-sqs, service-cpp, service-dotnet, service-elixir, service-java, service-kotlin, service-php, service-ruby, service-scala
 related: durability-and-recovery, failfast-and-restart-masking, idempotency-and-retries, actor-isolation-and-supervision
 ---
 ## When
@@ -31,3 +31,4 @@ Crash-only design makes restarts cheap and recovery well exercised, at the cost 
 - Stateless pods with state in a database, built with infra-kubernetes and db-postgres: wins for request-serving services.
 - Queue with visibility timeout for background work, built with broker-sqs: wins for long tasks.
 - Process with graceful drain and checkpoint on shutdown: none in tree; wins only for large in-memory state.
+- Recovery as part of boot in the service templates (service-cpp, service-dotnet, service-elixir, service-java, service-kotlin, service-php, service-ruby, service-scala): each rebuilds its ledger and idempotency window from the journal before the first command, so a restart is the same path as a start; their READMEs say recovery is proven against an in-memory or injected journal only, so a durable store, a journal larger than memory and a torn tail are yours to test.

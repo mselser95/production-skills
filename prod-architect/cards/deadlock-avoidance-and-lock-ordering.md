@@ -4,7 +4,7 @@ cite: paper:oltp-through-looking-glass
 evidence: anecdotal
 thresholds: derived
 decision: how to keep transactions that take several locks from deadlocking, and what to do when one still does
-tools: db-postgres, db-mysql
+tools: db-postgres, db-mysql, db-sqlserver
 related: isolation-level-choice, serializable-implementation-choice, transaction-unit-and-savepoints, queue-in-the-database, lock-granularity-and-intention-locks
 ---
 ## When
@@ -34,3 +34,4 @@ A strict order costs design discipline and breaks when a new path ignores it. Sh
 ## Alternatives
 - Optimistic version checks with no locks, built on db-postgres; see lost-update-prevention-choice.
 - Single-writer queue on broker-kafka per entity, none in tree for the ordering logic itself.
+- Client retry policy against SQL Server, built with db-sqlserver: its client guidance retries transient errors including deadlock victim 1205 and a timeout, and never retries a write that cannot be proved not to have committed; the server enforces no statement or lock timeout by default (the session's own LOCK_TIMEOUT is a client choice), so a bounded wait is set by the caller.

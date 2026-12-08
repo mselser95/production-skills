@@ -51,7 +51,7 @@ offline-test:
 audit:
 	mkdir -p $(UNIT_DIR)build/audit
 	python3 -E -s $(UNIT_DIR)gates/audit-components.py $(UNIT_DIR)gradle/verification-metadata.xml $(UNIT_DIR)build/audit/gradle.lockfile
-	docker run --rm --cpus 1 --memory 1g -v "$(abspath $(UNIT_DIR)):/src:ro" "$$(sed -n 's/^OSV_IMAGE=//p' $(UNIT_DIR)image.lock)" scan source --lockfile=/src/gradle.lockfile --lockfile=/src/buildscript-gradle.lockfile --lockfile=/src/build/audit/gradle.lockfile
+	$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile --lockfile=/src/buildscript-gradle.lockfile --lockfile=/src/build/audit/gradle.lockfile
 	@echo "audit: ok"
 
 image:

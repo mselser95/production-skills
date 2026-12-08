@@ -34,5 +34,5 @@ Fine-grained units balance load and cost scheduling overhead per unit and more s
 - One straggler ends the query. Detect with per-worker time spread in the plan.
 ## Alternatives
 - Columnar engine whose scans are already parallel, built with db-clickhouse.
-- Read replica for the analytical queries, built with db-postgres.
+- Read replica for the analytical queries, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
 - Embedded analytics engine: none in tree.

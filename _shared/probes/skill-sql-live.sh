@@ -12,11 +12,11 @@
 # script puts it on the containers it starts, but a person can add it by hand to anything. Point reuse mode only at a
 # throwaway instance you would not mind losing; an unlabelled container is refused (exit 2).
 #
-# DENY-LIST. Fences run as SUPERUSER, so before anything runs each fence is read as tokens (the db-postgres SQL reader,
+# DENY-LIST. Before anything runs (fences run as a least-privilege role; only a superuser-marked fence is a superuser) each fence is read as tokens (the db-postgres SQL reader,
 # so a word inside a string literal or a comment is not a hit) and REFUSED, not run, when it holds: a psql meta-command or
 # any backslash outside a string (\!, \c, \copy, \i, \o, \g | program); CREATE/DROP/ALTER DATABASE, ROLE, USER, GROUP,
 # TABLESPACE, SERVER, SUBSCRIPTION, LANGUAGE; ALTER SYSTEM; COPY other than TO STDOUT / FROM STDIN (files, PROGRAM); CREATE
-# EXTENSION dblink, postgres_fdw, file_fdw, adminpack, plpython*, pltcl*, plperlu; LOAD; SET/RESET ROLE or SESSION
+# EXTENSION dblink, postgres_fdw, file_fdw, adminpack, plpython*, pltcl*, plperlu; GRANT/REVOKE of a role membership or ON DATABASE/TABLESPACE/LANGUAGE/FOREIGN/LARGE; COMMENT or SECURITY LABEL ON DATABASE/ROLE/TABLESPACE; LOAD; SET/RESET ROLE or SESSION
 # AUTHORIZATION (also via set_config); pg_read_*, pg_ls_*, pg_file_*, pg_stat_file, lo_import, lo_export,
 # pg_terminate_backend, pg_cancel_backend, pg_reload_conf, pg_stat_statements_reset ...; VACUUM FULL; REINDEX DATABASE or
 # SYSTEM; DO blocks; EXECUTE of built text; a C or INTERNAL function; a CREATE FUNCTION/PROCEDURE body is scanned too.
@@ -103,7 +103,14 @@ else
     exit 2
   fi
 fi
-now="${SKILL_SQL_LIVE_NOW_EPOCH:-$(date -u +%s)}"
+# TEST-ONLY CLOCK: _SKILL_SQL_LIVE_TEST_NOW_EPOCH is honoured only when the `docker` on PATH is the selftest's fake runtime,
+# a script carrying the marker line below (a real docker binary cannot contain it by accident); otherwise it is ignored
+# with a warning, because a wrong "now" makes every scratch database look old enough to be swept.
+now="$(date -u +%s)"
+if [[ -n "${_SKILL_SQL_LIVE_TEST_NOW_EPOCH:-}" ]]; then
+  if grep -q -a '^# skill-sql-live-selftest fake docker$' "$(command -v docker)" 2>/dev/null; then now="$_SKILL_SQL_LIVE_TEST_NOW_EPOCH"
+  else echo "skill-sql-live: WARNING _SKILL_SQL_LIVE_TEST_NOW_EPOCH is set but the container runtime is not the selftest's fake: ignored" >&2; fi
+fi
 if [[ "$own" == "0" ]]; then
   maxage="${SKILL_SQL_LIVE_ORPHAN_AGE:-21600}"
   [[ "$maxage" =~ ^[0-9]+$ ]] || maxage=21600
@@ -128,7 +135,7 @@ pgss=1; [[ "$preload" == *pg_stat_statements* ]] || pgss=0
 work=$(mktemp -d "${TMPDIR:-/tmp}/skill-sql-live.XXXXXX") || exit 2
 flags=(); (( pgss )) || flags=(--no-pgss)
 python3 -I -B "$here/skill-sql-live.py" extract "$refs" "$work" ${flags[@]+"${flags[@]}"} || { echo "skill-sql-live: could not read the references" >&2; exit 2; }
-ran=0; bad=0; tolerated=0; skipped=0; refused=0
+ran=0; bad=0; tolerated=0; skipped=0; refused=0; su=0
 for f in "$work"/skip.*; do [[ -e "$f" ]] || continue; skipped=$((skipped + 1)); echo "  skip  $(cat "$f")"; done
 for f in "$work"/refuse.*; do [[ -e "$f" ]] || continue; refused=$((refused + 1)); echo "  REFUSED  $(cat "$f")"; done
 for f in "$work"/fence.*.sql; do
@@ -138,17 +145,17 @@ for f in "$work"/fence.*.sql; do
   fence_ -d "$db" -v ON_ERROR_STOP=1 -f - <"$here/skill-sql-live.schema.sql" >/dev/null 2>"$work/setup.err" || { echo "skill-sql-live: schema setup failed: $(head -c 300 "$work/setup.err")" >&2; exit 2; }
   (( pgss )) && psql_ -d "$db" -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements' >/dev/null 2>&1
   runner=fence_; who=""
-  if [[ -e "${f%.sql}.su" ]]; then runner=psql_; who="run as SUPERUSER: $(cat "${f%.sql}.su")"; fi
+  if [[ -e "${f%.sql}.su" ]]; then runner=psql_; who="run as SUPERUSER: $(cat "${f%.sql}.su")"; su=$((su + 1)); fi
   out=$($runner -d "$db" -v ON_ERROR_STOP=0 -v ON_ERROR_ROLLBACK=on <"$f" 2>&1 >/dev/null)
   ran=$((ran + 1))
   verdict=$(printf '%s\n' "$out" | python3 -I -B "$here/skill-sql-live.py" classify); rc=$?
   case "$verdict" in
-    FAIL*) bad=$((bad + 1)); echo "  FAIL  $tag  SQLSTATE ${verdict#FAIL }" ;;
-    TOLERATED*) tolerated=$((tolerated + 1)); echo "  ran   $tag  (tolerated data error ${verdict#TOLERATED }: class 22/23, not a text defect)" ;;
+    FAIL*) bad=$((bad + 1)); echo "  FAIL  $tag${who:+  ($who)}  SQLSTATE ${verdict#FAIL }" ;;
+    TOLERATED*) tolerated=$((tolerated + 1)); echo "  ran   $tag${who:+  ($who)}  (tolerated data error ${verdict#TOLERATED }: class 22/23, not a text defect)" ;;
     OK) echo "  ok    $tag${who:+  ($who)}" ;;
     *) echo "skill-sql-live: classifier failed (rc $rc)" >&2; exit 2 ;;
   esac
 done
 if (( ran == 0 && refused == 0 )); then echo "skill-sql-live: FAIL -- no fence ran; nothing checked is not a pass" >&2; exit 2; fi
-echo "skill-sql-live: PostgreSQL $ver (image tag $itag, database $db): ran $ran, tolerated $tolerated, failed $bad, refused $refused, skipped $skipped"
+echo "skill-sql-live: PostgreSQL $ver (image tag $itag, database $db): ran $ran, tolerated $tolerated, failed $bad, refused $refused, skipped $skipped, superuser $su"
 (( bad == 0 && refused == 0 ))

@@ -416,7 +416,7 @@ REQUIRED = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gra
             "gradle.lockfile", "gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.jar",
             "gradle/wrapper/gradle-wrapper.properties", "gradlew", "gradlew.bat", "buildscript-gradle.lockfile", "image.lock", "Dockerfile", "Makefile",
             "unit.mk", "production.yaml", "README.md", ".gitignore", ".dockerignore", ".editorconfig",
-            "gates/in-jdk.sh", "gates/audit-components.py", "gates/unit-check.sh", "observability/spans.yaml",
+            "gates/in-jdk.sh", "gates/audit.sh", "gates/audit-components.py", "gates/unit-check.sh", "observability/spans.yaml",
             "observability/alerts/scala.rules.yml", "observability/alerts/scala.rules.test.yml", "observability/RUNBOOK.md", "observability/image.lock", "observability/emitted-metrics.yaml", "security/known-bad-versions.tsv", "src/main/scala/service/shell/Main.scala",
             "src/main/scala/service/shell/Config.scala", "src/main/scala/service/shell/HttpApi.scala",
             "src/test/scala/service/architecture/ArchitectureSuite.scala", "src/test/scala/service/architecture/CorePurity.scala",
@@ -776,7 +776,7 @@ if 'trap \'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null |
 # container cleanup, on the real wrapper text: every `docker run` in the gates carries a --cidfile whose path lies under no -v/--mount source (a
 # container could write another container's id there), and the only `docker rm` is `docker rm -f "$id"` of the id read from that file (validated as
 # 64 hex digits first); no other command removes a docker object (by name it could be someone else's)
-for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d, "gates")) if os.path.isdir(os.path.join(d, "gates")) else []) if n.startswith("in-") and n.endswith(".sh")):
+for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d, "gates")) if os.path.isdir(os.path.join(d, "gates")) else []) if n.endswith(".sh") and n != "unit-check.sh"):
     _gt = "\n".join(l for l in (rd(_grel) or "").splitlines() if not l.lstrip().startswith("#"))
     _mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', _gt))
     for _m in re.finditer(r"docker run\b", _gt):
@@ -794,6 +794,14 @@ for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d
             fail("gradle-shape", _grel + ": `" + _m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
     if re.search(r"docker rm\b", _gt) and not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', _gt):
         fail("gradle-shape", _grel + ": `docker rm` without the one-line 64-hex validation of the id read from the cidfile")
+    if _grel == "gates/audit.sh" and ("trap cleanup_cid EXIT" not in _gt or "\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in _gt
+                                or 'kill -"$1" "$child"' not in _gt or 'timeout "${AUDIT_TIMEOUT' not in _gt or ':/src:ro"' not in _gt or "trap 'exit \"$2\"' TERM INT" not in _gt):
+        fail("gradle-shape", "gates/audit.sh does not remove its scanner container on every exit (EXIT trap, the client in the background with its signal forwarded, an inner timeout, the unit mounted read-only)")
+# a `docker run` in a make recipe has no cleanup and no signal forwarding: containers run only through a gates/*.sh script that removes its own by id
+for _mk in ("Makefile", "unit.mk"):
+    for _mn, _ml in enumerate((rd(_mk) or "").splitlines(), 1):
+        if not _ml.lstrip().startswith("#") and re.search(r"docker\s+run\b", _ml):
+            fail("gradle-shape", "%s:%d: a `docker run` in a make recipe (no cidfile, no cleanup, no signal forwarding): run containers only through a gates/*.sh script that removes its own container by id" % (_mk, _mn))
 
 RAN_END.add("gradle-shape")
 # ---- main-purity: main code writes no files, spawns nothing, never exits, except the named class that must
@@ -976,7 +984,7 @@ for root, dirs, _n in os.walk(d):
             fail("build-files", "included-build directory " + os.path.relpath(os.path.join(root, x), d))
 for gdir, _, gnames in os.walk(os.path.join(d, "gates")):
     for n in gnames:
-        if n not in ("in-jdk.sh", "unit-check.sh", "base-check.sh", "audit-components.py"):
+        if n not in ("in-jdk.sh", "audit.sh", "unit-check.sh", "base-check.sh", "audit-components.py"):
             fail("build-files", "unpinned gate script: gates/" + n)
 
 RAN_END.add("build-files")
@@ -1064,7 +1072,7 @@ def elide_dependencies(t):
         if depth == 0:
             return t[:j + 1] + t[k:], t[j + 1:k]
     return t, None
-PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", "gates/in-jdk.sh", "gates/audit-components.py", "gates/base-check.sh", "settings.gradle.kts", "gradle.properties", "gradlew",
+PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", "gates/in-jdk.sh", "gates/audit.sh", "gates/audit-components.py", "gates/base-check.sh", "settings.gradle.kts", "gradle.properties", "gradlew",
              "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar", "image.lock",
              ".dockerignore", ".gitignore", ".editorconfig", ".scalafmt.conf", "build.gradle.kts",
              "src/test/scala/service/architecture/ArchitectureSuite.scala", "src/test/scala/service/architecture/CorePurity.scala",
@@ -1104,6 +1112,7 @@ PINS = {
     "Makefile": "c486e72d4a07f46323290a42235211f0de5506d67c5888caec86ecb2b5995649",
     "build.gradle.kts": "f7be442975cffb3d2892bfbb3435906c55e09f9a99896e41a341779406428530",
     "gates/audit-components.py": "05594dde2757ea10ca7b2e5731279bd009a13a835bdd935a3eca8b1001269f38",
+    "gates/audit.sh": "e368d1b1130550bb566f4277355dee0b71b1f38fff14085337ef6ff9f04fed4b",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
     "gates/in-jdk.sh": "5b9a834af4c4078db7b35c1a22d8c4afd711746a0cecb2bd68bf439d18a750ec",
     "gradle.properties": "c60d56d5b7fa51c6682051b42fe2057fb864e016d40bc75ac8919fea31c2dab9",
@@ -1117,7 +1126,7 @@ PINS = {
     "src/test/scala/service/architecture/ArchitectureSuite.scala": "ebf625bd9a99957560e8bf4437583b2fb97ab3415a44490fd7eb1c8753148061",
     "src/test/scala/service/architecture/CorePurity.scala": "34642fcab06cdcac621122a12fd3d1079e616f12525f7fe2f67720e695c26183",
     "src/test/scala/service/architecture/PurityNegativeSuite.scala": "28c89193c2330a5cc7797cad7ee918bc730ee355c97c473467cd3f35847cdfa2",
-    "unit.mk": "39ce0c40aadb61113969e6d0536529d9ba3c14ae17e623738d4af024094e8246",
+    "unit.mk": "9e6fdd72d8eeba6c21d34446ef8d0afc8d569c75e19afdc9fc28995cce1345c9",
 }
 # END PINS
 if repin:
@@ -1543,7 +1552,7 @@ ZONE_SRC = re.compile(r"^src/main/scala/service/(core|orchestration|shell)/[\w/-
 TEST_SRC = re.compile(r"^src/test/scala/service/[\w/]*\w+\.scala$|^src/test/java/service/architecture/Opcodes\.java$")
 DOC = re.compile(r"^(README\.md|docs/[\w./-]+\.md)$")
 REG = re.compile(r"^(observability/(spans|emitted-metrics)\.yaml|observability/(RUNBOOK\.md|image\.lock)|observability/alerts/[a-z-]+\.rules(\.test)?\.yml|registries/[\w.-]+\.ya?ml|security/known-bad-versions\.tsv)$")
-GATE_FILES = {"gates/in-jdk.sh", "gates/unit-check.sh", "gates/base-check.sh", "gates/audit-components.py"}
+GATE_FILES = {"gates/in-jdk.sh", "gates/audit.sh", "gates/unit-check.sh", "gates/base-check.sh", "gates/audit-components.py"}
 CONVENTION = re.compile(r"(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties|init\.gradle(\.kts)?|lombok\.config|[\w.-]+\.gradle(\.kts)?|[\w.-]+\.versions\.toml|verification-metadata\.xml|junit-platform\.properties|logback[\w.-]*\.xml|application[\w.-]*\.(properties|ya?ml))$|(^|/)(buildSrc|init\.d|mockito-extensions|META-INF)(/|$)|\.(jar|class)$")
 tracked_all = None
 try:
@@ -1809,11 +1818,11 @@ if not _au:
     fail("lock-reach", "audit: unit.mk has no audit recipe")
 else:
     _gen = [_i for _i, _l in enumerate(_au) if re.match(r"@?python3 -E -s \S*gates/audit-components\.py \S*gradle/verification-metadata\.xml \S*build/audit/gradle\.lockfile$", _l)]
-    _scan = [_i for _i, _l in enumerate(_au) if re.match(r"@?docker run ", _l) and " scan source " in _l]
+    _scan = [_i for _i, _l in enumerate(_au) if re.match(r"@?\S*gates/audit\.sh ", _l)]
     if not _gen:
         fail("lock-reach", "audit: the recipe does not generate the component list from gradle/verification-metadata.xml (python3 -E -s gates/audit-components.py <metadata> build/audit/gradle.lockfile): tool classpaths would go unaudited")
     if not _scan:
-        fail("lock-reach", "audit: the recipe runs no `docker run ... scan source` line")
+        fail("lock-reach", "audit: the recipe runs no `gates/audit.sh --lockfile=...` line (the scanner runs only through that script: it removes its container by id)")
     else:
         for _lf in ("/src/gradle.lockfile", "/src/buildscript-gradle.lockfile", "/src/build/audit/gradle.lockfile"):
             if "--lockfile=" + _lf not in _au[_scan[0]].split():

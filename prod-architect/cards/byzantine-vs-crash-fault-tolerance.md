@@ -4,7 +4,7 @@ cite: paper:practical-byzantine-fault-tolerance
 evidence: strong
 thresholds: derived
 decision: whether a replicated service must tolerate lying replicas (Byzantine faults) or only crashed and slow ones, and what to build instead when the threat is a bad actor inside one trust domain
-tools:
+tools: none
 related: replicated-state-machine-scope, replication-protocol-fault-model, consensus-when-you-need-it
 ---
 ## When
@@ -28,6 +28,6 @@ Crash tolerance costs 2f+1 replicas and one majority round; Byzantine tolerance 
 - Repeated view changes under a faulty or slow primary stall throughput. Detect with view-change rate and commit latency per view.
 - Clients trusting the first reply instead of f+1 matching ones, which lets a single liar answer. Detect with a client-side assertion that counts matching replies, exercised by a test replica that answers wrongly.
 ## Alternatives
-- Crash-fault majority replication inside one trust domain, built with db-postgres synchronous standbys or a consensus store: wins in almost every single-organisation service.
+- Crash-fault majority replication inside one trust domain, a PostgreSQL technique (the db-postgres module ships one server and no replication topology), with synchronous standbys or a consensus store: wins in almost every single-organisation service.
 - Hash-chained audit trail on the existing database, built with db-postgres: wins when the need is to detect insider tampering rather than to keep serving through it.
 - Byzantine agreement library across organisations: none in tree.

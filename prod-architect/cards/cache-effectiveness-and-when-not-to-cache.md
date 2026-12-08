@@ -30,4 +30,4 @@ Per-class and per-byte metrics cost label cardinality and a thin client wrapper;
 ## Alternatives
 - cache-redis server metrics and its alerts (evictions, hit ratio, memory near max): wins as the global floor, with per-class counters added in the client.
 - cache-memcached server counters and alerts: wins for the same floor on a memcached fleet.
-- Read replicas, built with db-postgres: win when the path fails the not-to-cache conditions and the origin needs relief.
+- Read replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): win when the path fails the not-to-cache conditions and the origin needs relief.

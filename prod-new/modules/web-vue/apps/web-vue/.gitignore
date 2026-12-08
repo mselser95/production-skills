@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.e2e-out/
+.e2e-report/
+test-results/
+playwright-report/

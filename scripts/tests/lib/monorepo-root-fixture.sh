@@ -281,8 +281,13 @@ c="$tmp/cat1"; cp -R "$B" "$c"; sed -i.b 's/^  typescript: 7.0.2/  typescript: ^
 expect "a catalog entry that is a range is RED, at its line" 1 "^pnpm-workspace.yaml:$n: catalog-spec .*typescript" check "$c"
 c="$tmp/cat2"; cp -R "$B" "$c"; sed -i.b 's/^  typescript: 7.0.2/  typescript: npm:left-pad@1.3.0/' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/cat2.sedbak"
 expect "a catalog entry that is an npm: alias is RED" 1 "catalog-spec .*typescript" check "$c"
-c="$tmp/cat3"; cp -R "$B" "$c"; printf 'catalogs:\n  legacy:\n    left-pad: ">=1"\n' >> "$c/pnpm-workspace.yaml"
+# the file already has a `catalogs:` mapping (ts6), so a second `catalogs:` block would be a duplicate key: the new catalog goes INSIDE the mapping
+c="$tmp/cat3"; cp -R "$B" "$c"; sed -i.b $'s/^catalogs:$/catalogs:\\\n  legacy:\\\n    left-pad: ">=1"/' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/cat3.sedbak"
 expect "a named catalog entry that is a range is RED" 1 "catalog-spec catalogs.legacy left-pad" check "$c"
+c="$tmp/cat4"; cp -R "$B" "$c"; sed -i.b 's/^    typescript: 6.0.3/    typescript: ^6.0.3/' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/cat4.sedbak"
+expect "the ts6 named catalog's own entry that is a range is RED" 1 "catalog-spec catalogs.ts6 typescript" check "$c"
+c="$tmp/cat5"; cp -R "$B" "$c"; sed -i.b $'s/^catalogs:$/catalogs:\\\n  ts6:\\\n    left-pad: 1.3.0/' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/cat5.sedbak"
+expect "a second ts6 key in the catalogs mapping is RED (duplicate key)" 1 "duplicate key" check "$c"
 c="$tmp/glob"; cp -R "$B" "$c"; sed -i.b 's|^  - apps/\*|  - services/*|' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/glob.sedbak"
 expect "a workspace glob outside apps/* and packages/* is RED" 1 "workspace-glob .*services/\*" check "$c"
 

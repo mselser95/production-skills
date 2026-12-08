@@ -5,7 +5,7 @@ edition: 2e
 evidence: anecdotal
 thresholds: derived
 decision: whether a web UI is rendered on the server per request or built as a client-rendered application over a typed API, and where the shared design system and the response validation sit in that choice
-tools: web-react, design-system
+tools: web-react, web-vue, design-system
 related: local-first-client-data, design-token-and-theme-contract
 ---
 ## When
@@ -28,5 +28,6 @@ Server rendering gives fast first content and simple indexing but more server lo
 - The shared design package forks into per-screen overrides. Detect with a count of style declarations outside the package in a scheduled scan.
 ## Alternatives
 - Client-rendered application over a typed client, built with web-react. [tools: web-react]
+- The same client-rendered application on Vue 3 when the team already works in Vue, built with web-vue over the same typed client and design-system stylesheets; React stays the default. [tools: web-vue]
 - Shared tokens, theme contract and components consumed by either rendering model, built with design-system. [tools: design-system]
 - Server-rendered templates or a full-stack framework: none in tree; the repository ships no server-side rendering module.

@@ -578,6 +578,12 @@ tmp_left() { # runs in a command substitution: what it remembers lives in files 
                 echo "FAIL: tmp_left: n=$n rc=${RC:-?} first seen at $TL_FIRST entries=[${ent:0:300}] tool=[$tool] procs=[${procs:0:200}]"
             fi
             find "$S/tmp" -maxdepth 3 -printf '  %p %TT %u\n' 2>&1 | head -n 20
+            # type, size and first bytes of each stray: a Python tempfile probe is a 4-byte regular file holding `blat`
+            for f in "$S"/tmp/*; do
+                [ -e "$f" ] || continue
+                printf '  %s: type=%s size=%s head=[%s]\n' "${f##*/}" "$(find "$f" -maxdepth 0 -printf '%y')" \
+                    "$(find "$f" -maxdepth 0 -printf '%s')" "$([ -f "$f" ] && head -c 16 "$f" | tr -c '[:print:]' '?')"
+            done 2>&1 | head -n 10
             ps -eo pid,ppid,etime,args 2>&1 | grep -F -e "$S" -e itrain | grep -v -e 'ps -eo' -e grep | head -n 10
         } >&2
         printf '%s' "$ent" >"$S/tl.seen"
@@ -2298,6 +2304,31 @@ while IFS= read -r ol; do
     esac
 done <<<"$SWO"
 check "sweep: the planted-program log is EMPTY after $NSW random signals" plog_empty
+# Deterministic form of the same race: tempfile's first gettempdir() creates a bare 8-character file, writes `blat` and
+# unlinks it. A catchable signal inside that window used to unwind past the unlink and leave the file in the caller's
+# TMPDIR for good (the stray `2ywre1_5` of a CI run). The unlink is stretched here and a TERM lands inside it.
+PT=$S/ptmp
+mkdir -p "$PT"
+rm -f "$S/probing"
+(cd "$WT" && exec env TMPDIR="$PT" PROBING="$S/probing" python3 -I -B -c '
+import os, re, runpy, sys, time
+real = os.unlink
+def slow(p, *a, **k):
+    if re.fullmatch(r"[a-z0-9_]{8}", os.path.basename(str(p))) and os.path.dirname(str(p)) == os.environ["TMPDIR"]:
+        open(os.environ["PROBING"], "w").close()
+        time.sleep(1.5)
+    return real(p, *a, **k)
+os.unlink = slow
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$SCRIPT" --base main --repo "$AC" --verify true --log-dir "$S/logs" hg) >"$S/probe.out" 2>&1 &
+PPID_=$!
+for _ in $(seq 1 100); do [ -e "$S/probing" ] && break; sleep 0.05; done
+check "tempfile probe: the TERM was sent while the probe file existed" test -e "$S/probing"
+kill -TERM "$PPID_" 2>/dev/null
+wait "$PPID_"
+check "tempfile probe: a TERM inside the probe window exits 143" eq "$?" 143
+check "tempfile probe: nothing is left in TMPDIR (no stray bare-named probe file)" eq "$(find "$PT" -mindepth 1 | wc -l | tr -d ' ')" 0
 endsec
 fi
 
