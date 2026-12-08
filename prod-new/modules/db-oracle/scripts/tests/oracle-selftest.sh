@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# oracle-selftest.sh - hermetic: drives scripts/oracle-check.sh over scratch copies of the real module, one or more mutations per rule. Each mutation is asserted
+# APPLIED EXACTLY ONCE (the anchor occurs once, the tree differs afterwards) and must turn its rule RED with its message; the unmutated control and every
+# honest variant (a new table, a new index, a destructive migration WITH its ack, an annotated Free-only line...) must stay GREEN. One python process checks
+# every copy (--batch). bash, python3 and coreutils only; no docker, no network. Prints `N ok, M failed`; exit 1 on any failure.
+#   SELFTEST_ONLY=<regex>   runs only the cases whose label matches and FAILS when it matches none; its last line is `filtered run: S of N selected, X passed, Y failed`
+#   SELFTEST_COUNT_ONLY=1   prints `would run: N ok` (N = every case a full run reports; no case executes) and exits 0. Every case is one entry of ONE
+#                           registry (REG); the last case runs the hook and compares it with this run's own count.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+MOD=$(cd "$HERE/../.." && pwd)
+CHECK=${ORACLE_CHECK:-$MOD/scripts/oracle-check.sh}
+if [ -f "$MOD/module.json" ]; then MF=1; else MF=0; fi
+T=$(mktemp -d "${TMPDIR:-/tmp}/oracle-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
+exec python3 -I - "$MOD" "$CHECK" "$T" "$MF" "$HERE/$(basename "${BASH_SOURCE[0]}")" <<'PY'
+import hashlib, os, re, shutil, subprocess, sys
+MOD, CHECK, T, MF, SELF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5]
+CNT, SEL = os.environ.get("SELFTEST_COUNT_ONLY"), os.environ.get("SELFTEST_ONLY")
+O = "oracle/"
+def digest(root):
+    h = hashlib.sha256()
+    for dp, dn, fn in sorted(os.walk(root)):
+        dn.sort()
+        for f in sorted(fn):
+            p = os.path.join(dp, f); h.update(("%s %o %s\n" % (p[len(root):], os.lstat(p).st_mode, hashlib.sha256(open(p, "rb").read()).hexdigest())).encode())
+    return h.hexdigest()
+def sub(rel, old, new, all_=False):
+    def f(root):
+        p = os.path.join(root, rel); s = open(p).read()
+        n = s.count(old)
+        if n == 0: raise SystemExit("mutation anchor not found in %s: %r" % (rel, old))
+        if n > 1 and not all_: raise SystemExit("mutation anchor is not unique in %s (%d): %r" % (rel, n, old))
+        open(p, "w").write(s.replace(old, new))
+    return f
+def rsub(rel, pat, new, flags=re.S):
+    def f(root):
+        p = os.path.join(root, rel); s = open(p).read(); t, n = re.subn(pat, new, s, count=0, flags=flags)
+        if n != 1: raise SystemExit("regex mutation matched %d times in %s: %r" % (n, rel, pat))
+        open(p, "w").write(t)
+    return f
+def append(rel, text):
+    def f(root): open(os.path.join(root, rel), "a").write(text + "\n")
+    return f
+def write(rel, text):
+    def f(root):
+        p = os.path.join(root, rel); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(text)
+    return f
+def delete(rel):
+    def f(root): os.unlink(os.path.join(root, rel))
+    return f
+def many(*fs):
+    def f(root):
+        for g in fs: g(root)
+    return f
+CO, OB, RR, RT, MT = O + "compose.yml", O + "compose.observability.yml", O + "observability/alerts/oracle.rules.yml", O + "observability/alerts/oracle.rules.test.yml", O + "observability/metrics.toml"
+RO, HD, MG, LG = O + "bootstrap/10-roles.sql", O + "bootstrap/20-hardening.sql", O + "bootstrap/migrate.sh", O + "bootstrap/ledger.sql"
+M1, RB, RM, LV = O + "migrations/0001_customers.sql", O + "observability/RUNBOOK.md", O + "README.md", "scripts/oracle-live.sh"
+def mig(n, body): return write(O + "migrations/%04d_x_%d.sql" % (n, n), body)
+# (label, rule, mutation, message fragment, manifest-only)
+RED = [
+ ("manifest names another unit", "MODULE-JSON", sub("module.json", '"unit_kind": "database"', '"unit_kind": "service"'), "module.json must be exactly", True),
+ ("a script that no rule scans", "MODULE-JSON", write("scripts/extra.sh", "echo hi\n"), "not on MODULE_SCRIPTS", True),
+ ("required file missing", "CLOSED-WORLD", delete(O + "observability/external-metrics.txt"), "observability/external-metrics.txt is missing", False),
+ ("unlisted file", "CLOSED-WORLD", write(O + "notes.txt", "x\n"), "oracle/notes.txt is not a known file", False),
+ ("compose digest differs from the lock", "IMAGE-PIN", sub(CO, "sha256:f5a1791bf562", "sha256:aaaaaaaaaaaa"), "must equal image.lock", False),
+ ("lock tag latest", "IMAGE-PIN", sub(O + "image.lock", "oracle.tag = 23.26.4.0", "oracle.tag = latest"), "non-latest tag", False),
+ ("lite variant", "IMAGE-PIN", sub(O + "image.lock", "oracle.tag = 23.26.4.0", "oracle.tag = 23.26.4.0-lite"), "-lite variant", False),
+ ("a repackaged image", "IMAGE-PIN", sub(O + "image.lock", "oracle.image = container-registry.oracle.com/database/free", "oracle.image = docker.io/example/oracle-free"), "vendor's", False),
+ ("exporter digest differs", "IMAGE-PIN", sub(OB, "sha256:3cfbbffd3874", "sha256:bbbbbbbbbbbb"), "must equal observability/image.lock", False),
+ ("lock too old", "STALE", sub(O + "image.lock", "verified_utc = 2026-12-08", "verified_utc = 2019-01-01"), "over 365 days", False),
+ ("password literal", "SECRETS", append(O + "bootstrap/grants.sql", "-- password = \"Sup3rSecret1\""), "password literal", False),
+ ("password in compose env", "SECRETS", sub(CO, "ORACLE_CHARACTERSET: AL32UTF8", "ORACLE_PWD: abc"), "password in the environment", False),
+ ("user/password on a command line", "SECRETS", append(O + "bootstrap/sql.sh", "sqlplus scott/tiger@//localhost/FREEPDB1 @x"), "user/password on a command line", False),
+ ("expdp without parfile", "SECRETS", append(O + "bootstrap/sql.sh", "expdp userid=u schemas=x"), "without a parfile", False),
+ ("secret reader lost its charset", "SECRETS", sub(O + "bootstrap/lib.sh", "{12,128}", "{1,128}"), "charset/length rule", False),
+ ("cap_drop removed", "HARDENING", sub(CO, "cap_drop: [ALL]", "cap_drop: []"), "lacks cap_drop ALL", False),
+ ("privileged", "HARDENING", sub(CO, "    cpus: 2\n", "    cpus: 2\n    privileged: true\n"), "privileged", False),
+ ("pids over 2048", "HARDENING", sub(CO, "pids_limit: 2048", "pids_limit: 4096"), "pids_limit <= 2048", False),
+ ("docker socket", "HARDENING", sub(CO, "      - ./migrations:/migrations:ro", "      - /var/run/docker.sock:/s"), "docker", False),
+ ("published port", "NO-PORTS", sub(CO, "    cpus: 2\n", "    cpus: 2\n    ports: [\"127.0.0.1:1521:1521\"]\n"), "publishes a port", False),
+ ("AWR package in a migration", "FORBIDDEN-FEATURE", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1)); -- DBMS_WORKLOAD_REPOSITORY\n"), "DBMS_WORKLOAD_REPOSITORY", False),
+ ("DBA_HIST view in a query", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT * FROM dba_hist_sqlstat;\n"), "DBA_HIST_", False),
+ ("ASH view in the runbook", "FORBIDDEN-FEATURE", append(RB, "`SELECT * FROM v$active_session_history;`"), "ACTIVE_SESSION_HISTORY", False),
+ ("SQL Tuning in metrics", "FORBIDDEN-FEATURE", append(MT, "# DBMS_SQLTUNE"), "DBMS_SQLTUNE", False),
+ ("Partitioning in a migration", "FORBIDDEN-FEATURE", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1)) PARTITION BY HASH (a) PARTITIONS 2;\n"), "PARTITION BY", False),
+ ("Data Guard in a script", "FORBIDDEN-FEATURE", append(O + "bootstrap/sql.sh", "# dgmgrl switchover"), "DGMGRL", False),
+ ("parallel in a query", "FORBIDDEN-FEATURE", write(O + "queries/q2.sql", "SELECT /*+ PARALLEL(4) */ 1 FROM dual;\n"), "PARALLEL", False),
+ ("README refusal list lost a name", "FORBIDDEN-FEATURE", sub(RM, "DBMS_SQLTUNE", "DBMS_SQL_TUNE_X", True), "README.md's refusal list lacks DBMS_SQLTUNE", False),
+ ("runner refusal list lost a name", "FORBIDDEN-FEATURE", sub(MG, "DBMS_ADDM|", "", True), "migrate.sh's refusal list lacks DBMS_ADDM", False),
+ ("unterminated string", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a VARCHAR2(5 CHAR) DEFAULT 'x);\n"), "unterminated string", False),
+ ("unbalanced parenthesis", "SQL-SYNTAX", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1);\n"), "unbalanced (", False),
+ ("missing terminator", "SQL-SYNTAX", write(O + "queries/q2.sql", "SELECT 1 FROM dual\n"), "no terminating ;", False),
+ ("migration gap", "MIGRATION", mig(7, "CREATE TABLE IF NOT EXISTS t7 (a NUMBER(1));\n"), "contiguous", False),
+ ("two statements in a file", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\nCREATE TABLE IF NOT EXISTS t7 (a NUMBER(1));\n"), "exactly one statement", False),
+ ("CREATE without IF NOT EXISTS", "MIGRATION", mig(6, "CREATE TABLE t6 (a NUMBER(1));\n"), "without IF NOT EXISTS", False),
+ ("GRANT in a migration", "MIGRATION", mig(6, "GRANT SELECT ON customers TO app_ro_role;\n"), "account, grant or container DDL", False),
+ ("DROP without ack", "MIGRATION", mig(6, "DROP TABLE IF EXISTS customers;\n"), "destructive without", False),
+ ("shrinking MODIFY without ack", "MIGRATION", mig(6, "ALTER TABLE customers MODIFY (name VARCHAR2(10 CHAR));\n"), "destructive without", False),
+ ("float money", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a BINARY_DOUBLE);\n"), "floating-point", False),
+ ("VARCHAR2 without semantics", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a VARCHAR2(10));\n"), "without CHAR/BYTE", False),
+ ("DATE column", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (a DATE);\n"), "uses DATE", False),
+ ("runner lost its lock", "MIGRATION", sub(MG, "FOR UPDATE WAIT %s", "FOR SHARE WAIT %s"), "lost 'FOR UPDATE WAIT %s'", False),
+ ("runner lost the dirty refusal", "MIGRATION", sub(MG, "DIRTY:", "OOPS:"), "lost 'die \"DIRTY:'", False),
+ ("DBA granted", "ROLE", sub(RO, "GRANT CREATE SESSION TO app_ro;", "GRANT DBA TO app_ro;"), "grants DBA", False),
+ ("ANY privilege", "ROLE", sub(RO, "GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE VIEW TO app_migrator;", "GRANT CREATE SESSION, CREATE ANY TABLE TO app_migrator;"), "ANY privilege", False),
+ ("unlimited tablespace", "ROLE", sub(RO, "GRANT CREATE SESSION TO app_ledger;", "GRANT CREATE SESSION, UNLIMITED TABLESPACE TO app_ledger;"), "UNLIMITED TABLESPACE", False),
+ ("admin option", "ROLE", sub(RO, "GRANT app_rw_role TO app_rw;", "GRANT app_rw_role TO app_rw WITH ADMIN OPTION;"), "ADMIN/GRANT OPTION", False),
+ ("account without profile", "ROLE", sub(RO, 'QUOTA 3G ON app_data PROFILE app_profile;', 'QUOTA 3G ON app_data;'), "no PROFILE APP_PROFILE", False),
+ ("quota removed", "ROLE", sub(RO, 'TEMPORARY TABLESPACE temp QUOTA 3G ON app_data PROFILE app_profile;', 'TEMPORARY TABLESPACE temp PROFILE app_profile;'), "no explicit QUOTA", False),
+ ("DROP USER in a script", "ROLE", append(O + "bootstrap/sql.sh", "# x\necho 'DROP USER app_migrator CASCADE;' | sqlplus -S / as sysdba"), "drops a user", False),
+ ("drill guard removed", "ROLE", sub(O + "bootstrap/backup.sh", "AND profile = 'APP_DRILL_PROFILE'", ""), "guarded by the DRILL_", False),
+ ("acl-check lost its end marker", "ACL-CHECK", sub(O + "bootstrap/acl-check.sh", "grep -qx 'ACL-DONE accounts=6'", "grep -qx 'ACL-DONE'"), "ACL-DONE accounts=6'", False),
+ ("acl-check lost the PUBLIC path", "ACL-CHECK", sub(O + "bootstrap/acl-check.sql", "UNION SELECT username, 'PUBLIC', 'PUBLIC' FROM accts", ""), "UNION SELECT username, 'PUBLIC'", False),
+ ("acl-check forgot UTL_HTTP", "ACL-CHECK", sub(O + "bootstrap/acl-check.sql", "'UTL_HTTP',", ""), "UTL_HTTP among the dangerous", False),
+ ("hardening stopped revoking UTL_TCP", "ACL-CHECK", sub(HD, "'UTL_TCP',", ""), "does not revoke UTL_TCP", False),
+ ("alert on an unknown series", "METRICS", sub(RR, "oracledb_locks_longest_wait_seconds > 60", "oracledb_locks_nonexistent > 60"), "not in required-metrics.txt", False),
+ ("orphan required metric", "METRICS", append(O + "observability/required-metrics.txt", "oracledb_orphan_total   # nothing uses it"), "no alert uses it", False),
+ ("required metric no query produces", "METRICS", sub(MT, "oldest_seconds = ", "oldest_secs = "), "no query of metrics.toml produces", False),
+ ("quiet case removed", "ALERT-TEST", rsub(RT, r"  - interval: 1m\n    input_series:\n      - series: 'oracledb_up\{instance=\"a\"\}'\n        values: '1x10'\n    alert_rule_test:\n      - eval_time: 10m\n        alertname: OracleDown\n        exp_alerts: \[\]\n", ""), "OracleDown has no quiet case", False),
+ ("quiet case not explicit", "ALERT-TEST", sub(RT, "alertname: OracleRestarted\n        exp_alerts: []", "alertname: OracleRestarted\n        exp_alerts:\n          - exp_labels:\n              severity: warning"), "OracleRestarted: a firing case does not assert the summary", False),
+ ("two critical alerts share an expr", "ALERT-TEST", sub(RR, "expr: absent(oracledb_up)", "expr: oracledb_up == 0"), "share the expression", False),
+ ("runbook heading missing", "RUNBOOK", sub(RB, "## OracleLongTransaction", "## Long transactions"), "is not a heading", False),
+ ("pack view in runbook", "RUNBOOK", append(RB, "SELECT * FROM dba_hist_snapshot;"), "licensed-pack name", False),
+ ("README lost the approval sentence", "README", sub(RM, "owner approved accepting these terms on 2026-12-08 for building this module", "owner approved something"), "owner approved accepting", False),
+ ("README digest differs", "README", sub(RM, "sha256:f5a1791bf5628fd1a97e07584ff5ac5537da5021c23e70f5083f48c8fcd6476e", "sha256:00", True), "digest of image.lock", False),
+ ("README lost Not proven", "README", sub(RM, "## Not proven", "## Unknown"), "## Not proven", False),
+ ("live script lost the cidfile", "LIVE-LANE", sub(LV, "--cidfile", "--cid-file"), "--cidfile", False),
+ ("live script removes by name", "LIVE-LANE", append(LV, "docker rm -f $name"), "by name", False),
+]
+GREEN = [
+ ("control: the module as shipped", lambda r: None),
+ ("a new table", mig(6, "CREATE TABLE IF NOT EXISTS payments (id NUMBER(19) GENERATED ALWAYS AS IDENTITY NOT NULL, note VARCHAR2(100 CHAR), CONSTRAINT payments_pk PRIMARY KEY (id));\n")),
+ ("a new index", mig(6, "CREATE INDEX IF NOT EXISTS customers_name_ix ON customers (name);\n")),
+ ("a destructive migration with its ack", mig(6, "-- destructive-ack: the column is unused since release 4\nALTER TABLE customers DROP COLUMN active;\n")),
+ ("a longer README", append(RM, "\nMore prose about the module. Nothing in it changes a rule.")),
+ ("an annotated Free-only line", append(O + "queries/stats_demo.sql", "-- free-only: a note that mentions DBMS_WORKLOAD_REPOSITORY to explain why it is refused")),
+ ("a new query file", write(O + "queries/q2.sql", "SELECT id FROM customers WHERE email = :email;\n")),
+ ("a comment added to a script", append(O + "bootstrap/lib.sh", "# a harmless comment")),
+]
+GREEN[5] = ("an annotated Free-only line", append(O + "queries/stats_demo.sql", "SELECT 1 FROM dual; -- free-only: DBMS_WORKLOAD_REPOSITORY is named here to explain why the module refuses it"))
+# a lock edit is also visible to README (it carries the tag and digest of the lock): named, so a surprise rule still fails the case
+ALSO = {"FORBIDDEN-FEATURE ASH view in the runbook": ("RUNBOOK",), "RUNBOOK pack view in runbook": ("FORBIDDEN-FEATURE",), "IMAGE-PIN lock tag latest": ("README",), "IMAGE-PIN lite variant": ("README",), "IMAGE-PIN a repackaged image": ("README",)}
+def label_ok(l): return (not SEL) or re.search(SEL, l)
+REG = []   # (label, kind, payload)
+for n, f in GREEN: REG.append((n, "green", f))
+for n, rule, mut, frag, mo in RED: REG.append(("%s %s" % (rule, n), "red", (rule, mut, frag, mo)))
+REG.append(("meta: every rule has a mutation", "meta1", None))
+REG.append(("meta: the count hook equals the run", "meta2", None))
+REG.append(("meta: a filter matching nothing fails", "meta3", None))
+NFULL = len(REG)
+if CNT == "1":
+    print("would run: %d ok" % NFULL); sys.exit(0)
+if SEL and not any(label_ok(l) for l, _, _ in REG):
+    print("SELFTEST_ONLY=%r matched no case" % SEL); sys.exit(1)
+ok = bad = skipped = 0
+def say(good, label, why=""):
+    global ok, bad
+    if good: ok += 1; print("ok   " + label)
+    else: bad += 1; print("FAIL " + label + (" :: " + why if why else ""))
+# build the copies
+jobs = []; batch = []
+for i, (label, kind, pay) in enumerate(REG):
+    if kind not in ("green", "red") or not label_ok(label): continue
+    if kind == "red" and pay[3] and not MF: skipped += 1; continue
+    root = os.path.join(T, "c%d" % i); shutil.copytree(MOD, root, ignore=shutil.ignore_patterns("__pycache__"))
+    before = digest(root)
+    mut = pay if kind == "green" else pay[1]
+    try: mut(root)
+    except SystemExit as e: say(False, label, "the mutation could not apply: %s" % e); continue
+    if label.startswith("control") and digest(root) != before: say(False, label, "control changed"); continue
+    if not label.startswith("control") and digest(root) == before: say(False, label, "the mutation changed nothing"); continue
+    only = "" if kind == "green" else pay[0]
+    jobs.append((label, kind, pay, root)); batch.append("%s\t%d\t%s" % (root, 1 if MF else 0, ""))
+res = {}
+if batch:
+    bf = os.path.join(T, "batch.txt"); open(bf, "w").write("\n".join(batch) + "\n")
+    p = subprocess.run(["bash", CHECK, "--batch", bf], capture_output=True, text=True)
+    cur = None
+    for l in p.stdout.splitlines():
+        if l.startswith("== "): cur = l[3:]; res[cur] = []
+        elif cur is not None: res[cur].append(l)
+    if p.returncode != 0 or len(res) != len(batch): print("batch run failed rc=%d: %s" % (p.returncode, p.stderr[-400:])); sys.exit(1)
+for label, kind, pay, root in jobs:
+    fs = res.get(root, [])
+    if kind == "green": say(not fs, label, "; ".join(fs[:3]))
+    else:
+        rule, _, frag, _ = pay
+        hit = [f for f in fs if f.startswith("FAIL %s:" % rule) and frag in f]
+        other = {f.split(":")[0] for f in fs} - {"FAIL " + rule} - {"FAIL " + a for a in ALSO.get(label, ())}
+        say(bool(hit) and not other, label, "wanted %s ~ %r, got %s" % (rule, frag, "; ".join(fs[:3]) or "nothing"))
+shutil.rmtree(T + "/batch.txt", ignore_errors=True)
+for label, kind, pay in REG:
+    if kind == "meta1" and label_ok(label):
+        rules = {r for _, r, *_ in RED}
+        want = {"MODULE-JSON", "CLOSED-WORLD", "IMAGE-PIN", "STALE", "SECRETS", "HARDENING", "NO-PORTS", "FORBIDDEN-FEATURE", "SQL-SYNTAX", "MIGRATION", "ROLE", "ACL-CHECK", "METRICS", "ALERT-TEST", "RUNBOOK", "README", "LIVE-LANE"}
+        doc = set(re.findall(r"^#   ([A-Z-]+) ", open(CHECK).read(), flags=re.M)) if os.path.isfile(CHECK) else set()
+        say(rules == want and want <= doc, label, "mutated %s, documented %s" % (sorted(rules ^ want), sorted(want - doc)))
+    if kind == "meta2" and label_ok(label):
+        p = subprocess.run(["bash", SELF], capture_output=True, text=True, env=dict(os.environ, SELFTEST_COUNT_ONLY="1"))
+        say(p.stdout.strip() == "would run: %d ok" % NFULL, label, "hook said %r, registry holds %d" % (p.stdout.strip(), NFULL))
+    if kind == "meta3" and label_ok(label):
+        p = subprocess.run(["bash", SELF], capture_output=True, text=True, env=dict(os.environ, SELFTEST_ONLY="zz-no-such-case-zz"))
+        say(p.returncode != 0 and "matched no case" in p.stdout, label, "rc=%d out=%r" % (p.returncode, p.stdout[:80]))
+if SEL:
+    print("filtered run: %d of %d selected, %d passed, %d failed" % (ok + bad, NFULL, ok, bad)); sys.exit(1 if bad else 0)
+if skipped: print("skipped %d manifest-only cases (assembled repository)" % skipped)
+print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
+PY

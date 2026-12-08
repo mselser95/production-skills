@@ -1,0 +1,48 @@
+# Dev / CI topology: ONE Oracle Database Free node (a CDB with the PDB FREEPDB1). NO published port: clients join the compose network (service `oracle`,
+# port 1521) or use `docker exec`. Secrets are FILES under $ORACLE_SECRETS_DIR, never environment. The image's own entrypoint reads the SYS/SYSTEM password
+# from /run/secrets/oracle_pwd (the file below). Free limits: 2 CPU threads, 2 GB RAM for the database, 12 GB user data (README, Licence).
+name: dboracle
+services:
+  oracle:
+    image: container-registry.oracle.com/database/free:23.26.4.0@sha256:f5a1791bf5628fd1a97e07584ff5ac5537da5021c23e70f5083f48c8fcd6476e
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 4g
+    pids_limit: 2048
+    environment:
+      ORACLE_CHARACTERSET: AL32UTF8
+      ENABLE_ARCHIVELOG: "true"
+      ENABLE_FORCE_LOGGING: "true"
+    # the root filesystem stays writable on purpose: the database writes its diagnostic and trace directories under /opt/oracle (measured, README)
+    tmpfs:
+      - /backup:size=1g,uid=54321,gid=54321,mode=0750
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+      - ./conf:/conf:ro
+    secrets:
+      - source: oracle_sys_password
+        target: oracle_pwd
+      - oracle_migrator_password
+      - oracle_ledger_password
+      - oracle_rw_password
+      - oracle_ro_password
+      - oracle_monitor_password
+    healthcheck:
+      # the PDB is READ WRITE (the image's own check only looks at the CDB)
+      test: ["CMD", "bash", "/bootstrap/healthcheck.sh"]
+      interval: 10s
+      timeout: 20s
+      retries: 30
+      start_period: 40s
+volumes:
+  oracle-data: {}
+secrets:
+  oracle_sys_password: { file: "${ORACLE_SECRETS_DIR:-./secrets}/oracle_sys_password" }
+  oracle_migrator_password: { file: "${ORACLE_SECRETS_DIR:-./secrets}/oracle_migrator_password" }
+  oracle_ledger_password: { file: "${ORACLE_SECRETS_DIR:-./secrets}/oracle_ledger_password" }
+  oracle_rw_password: { file: "${ORACLE_SECRETS_DIR:-./secrets}/oracle_rw_password" }
+  oracle_ro_password: { file: "${ORACLE_SECRETS_DIR:-./secrets}/oracle_ro_password" }
+  oracle_monitor_password: { file: "${ORACLE_SECRETS_DIR:-./secrets}/oracle_monitor_password" }
