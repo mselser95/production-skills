@@ -92,6 +92,7 @@ int main() {
     logger.error("cannot start the listener", {{"error", server.error()}});
     return 1;
   }
+  metrics.attach_triage(&(*server)->triage_counter());
   logger.info("listening", {{"port", std::to_string((*server)->port())}});
   std::unique_ptr<shell::Server> probe_server;
   if (config->probe_port != 0) {

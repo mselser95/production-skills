@@ -57,7 +57,8 @@
 #                    privileges, non-root, bounded, no orphan-prone pattern (timeout docker, removal by name, cidfile, detached run); every
 #                    recipe line that compiles or analyses runs through it; the image build runs with --network none
 #   tests-judged     the runner's summary line is the verdict (N >= 1, 0 failed, 0 skipped) in every run: plain, sanitizer, GCC
-#   suppressions     no pragma that silences a diagnostic, no sanitizer opt-out, no bare or region NOLINT, none in the pure zones
+#   suppressions     no pragma that silences a diagnostic, no sanitizer opt-out, no bare or region NOLINT, none in the pure zones; production
+#                    sources never assign a test seam (accept_fn, probe_consume_fn, on_probe_begin, on_admission_gap)
 #   zones            core / orchestration / shell exist, each opens its namespace, and the core and the orchestration include only
 #                    their allowed headers and none of the impure constructs (text rules; the compiled gate is the real one)
 #   arch-test        gates/arch-check.py has its include, source and symbol families, a pure allowlist, the forbidden-symbol
@@ -828,6 +829,9 @@ def _():
                 fail("suppressions", "%s uses a blanket NOLINTBEGIN/NOLINTEND region" % p)
             elif not m.group(1):
                 fail("suppressions", "%s has a NOLINT that names no check" % p)
+        # production code never switches a TEST SEAM on: the seams are assigned by tests only
+        if re.search(r"\.\s*(?:accept_fn|probe_consume_fn|on_probe_begin|on_admission_gap)\s*=(?!=)", strip_cpp(t)) and p.startswith("src/"):
+            fail("suppressions", "%s assigns a test seam (accept_fn, probe_consume_fn, on_probe_begin, on_admission_gap): only tests may" % p)
         if p.startswith(("src/core/", "src/orchestration/")) and "NOLINT" in t:
             fail("suppressions", "%s is a pure zone and may not suppress a tidy check" % p)
     for p in ALL:
@@ -972,8 +976,12 @@ def _():
             fail("endpoints", "src/shell/server.cpp lacks %s (timeouts, bounded queue, graceful cut)" % tok)
     # the triage cap counts EVERY connection still in triage (pending_ plus the thread's own batch): admission checks the shared counter,
     # and each of the four exits (probe, ordinary, thread exit, stop) decrements it
-    if "const std::size_t held = in_triage_.load() + 1;" not in sv or "if (held <= kTriageHardCap) {" not in sv:
+    if "while (held < kTriageHardCap) {" not in sv:
         fail("endpoints", "the accept loop does not admit to triage only while the shared counter of connections in triage is under kTriageHardCap")
+    if "in_triage_.compare_exchange_weak(held, held + 1)" not in sv or re.search(r"in_triage_\.store\(", sv):
+        fail("endpoints", "triage admission is not ONE atomic compare-exchange against the triage thread's fetch_sub (a load and a store would let a concurrent decrement be overwritten: the counter drifts up for good)")
+    if "triage_peak_.compare_exchange_weak(peak, held)" not in sv or re.search(r"triage_peak_\.store\(", sv):
+        fail("endpoints", "the triage peak is not raised with a compare-exchange maximum (updates would be lost)")
     if sv.count("in_triage_.fetch_sub(1);") < 4:
         fail("endpoints", "a way out of triage (probe, ordinary, the thread's exit, stop) does not decrement the triage counter: the cap would leak")
     if "if (got != n) {" not in sv or "return ProbeResult::Close;" not in sv:
@@ -1138,7 +1146,7 @@ def _():
                     fail("observability", "span %s: %s does not create it" % (nm, eb))
     if "svc_build_info" not in raw("observability/emitted-metrics.yaml"):
         fail("observability", "svc_build_info is not declared")
-    for tok in ("# TYPE svc_build_info gauge", "# TYPE svc_commands_total counter", "# TYPE svc_accept_errors_total counter", "# TYPE svc_ledger_balance_minor gauge"):
+    for tok in ("# TYPE svc_build_info gauge", "# TYPE svc_commands_total counter", "# TYPE svc_accept_errors_total counter", "# TYPE svc_triage_pending gauge", "# TYPE svc_ledger_balance_minor gauge"):
         if tok not in metrics_src:
             fail("observability", "src/shell/metrics.cpp does not expose %s" % tok)
 

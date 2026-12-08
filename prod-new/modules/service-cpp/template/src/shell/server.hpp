@@ -46,6 +46,9 @@ struct ServerOptions {
   /// `probe_consume_fn(fd, buf, len)` replaces the recv that consumes the already-peeked head (a short read must close
   /// the connection, never demote it).
   std::function<void()> on_probe_begin;
+  /// Test seam: runs between the acceptor's read of the triage counter and its compare-exchange, to widen the window in
+  /// which the triage thread's decrement can land (the counter must not drift whatever happens there).
+  std::function<void()> on_admission_gap;
   std::function<long(int, char*, std::size_t)> probe_consume_fn;
 };
 
@@ -77,6 +80,8 @@ class Server {
   /// Connections in triage right now, and the highest number seen (test seams; both include the thread-local batch).
   [[nodiscard]] std::size_t triage_held() const noexcept { return in_triage_.load(); }
   [[nodiscard]] std::size_t triage_peak() const noexcept { return triage_peak_.load(); }
+  /// The live counter itself, for the `svc_triage_pending` gauge.
+  [[nodiscard]] const std::atomic<std::size_t>& triage_counter() const noexcept { return in_triage_; }
   /// Requests answered by the probe lane (tests tell the lanes apart with it).
   [[nodiscard]] std::uint64_t probe_lane_served() const noexcept { return probe_served_.load(); }
 

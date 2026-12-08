@@ -246,7 +246,12 @@ m_ln_build() { ln -s .. "$U/build"; }
 m_ln_cache() { ln -s .. "$U/.cache"; }
 m_ln_git() { ln -s .. "$U/.git"; }
 m_file_build() { printf 'x\n' >"$U/build"; }
-m_p_cap_check() { py src/shell/server.cpp 's = s.replace("if (held <= kTriageHardCap) {", "if (true) {", 1)'; }
+m_p_cap_check() { py src/shell/server.cpp 's = s.replace("while (held < kTriageHardCap) {", "while (true) {", 1)'; }
+m_p_two_step() { py src/shell/server.cpp 's = s.replace("if (in_triage_.compare_exchange_weak(held, held + 1)) {", "if ((in_triage_.store(held + 1), true)) {", 1)'; }
+m_p_peak_store() { py src/shell/server.cpp 's = s.replace("!triage_peak_.compare_exchange_weak(peak, held)", "!(triage_peak_.store(held), true)", 1)'; }
+m_p_seam_in_main() { py src/shell/main.cpp 's = s.replace("  options.on_accept_error =", "  options.accept_fn = nullptr;\n  options.on_accept_error =", 1)'; }
+m_p_seam_comment() { py src/shell/main.cpp 's = s.replace("  options.on_accept_error =", "  // options.accept_fn = ... is for tests only; so is options.on_probe_begin = ...\n  options.on_accept_error =", 1)'; }
+m_o_triage_type() { py src/shell/metrics.cpp 's = s.replace("# TYPE svc_triage_pending gauge", "# TYPE svc_triage_pending counter", 1)'; }
 m_p_cap_dec() { py src/shell/server.cpp 's = s.replace("        in_triage_.fetch_sub(1);\n        enqueue_probe(pn.fd);", "        enqueue_probe(pn.fd);", 1)'; }
 m_p_cap_dec_stop() { py src/shell/server.cpp 's = s.replace("      in_triage_.fetch_sub(1);\n      enqueue_ordinary(pn.fd);", "      enqueue_ordinary(pn.fd);", 1)'; }
 m_p_short_read() { py src/shell/server.cpp 's = s.replace("  if (got != n) {", "  if (false) {", 1)'; }
@@ -494,6 +499,11 @@ mutfn readable "a symlink named .git" "\.git is a symlink" m_ln_git
 mutfn closed-world "a regular file named build" "build is not a known file" m_file_build
 mutfn hardening "-fno-plt back" "has -fno-plt" m_h_noplt
 mutfn endpoints "no triage cap check" "does not admit to triage only while" m_p_cap_check
+mutfn endpoints "triage admission as a load and a store" "triage admission is not ONE atomic compare-exchange" m_p_two_step
+mutfn endpoints "the triage peak updated with a store" "triage peak is not raised with a compare-exchange" m_p_peak_store
+mutfn suppressions "a test seam assigned in production code" "assigns a test seam" m_p_seam_in_main
+green "a test seam named in a comment of production code" m_p_seam_comment
+mutfn observability "the triage gauge is exposed as a counter" "does not expose # TYPE svc_triage_pending gauge" m_o_triage_type
 mutfn endpoints "the probe exit of triage leaks the cap" "does not decrement the triage counter" m_p_cap_dec
 mutfn endpoints "the stop exit of triage leaks the cap" "does not decrement the triage counter" m_p_cap_dec_stop
 mutfn endpoints "a short read is demoted" "does not close a connection whose head was only partly consumed" m_p_short_read

@@ -56,6 +56,12 @@ GCC leg and the architecture gate all read those files.
   in the triage thread's own batch); past the cap a connection skips triage, gets one immediate non-blocking look and goes to the
   probe or ordinary lane. A probe worker whose consume of the peeked head comes up short closes the connection (never hands on a
   half-read head), and a connection demoted after `stop()` is closed, not queued.
+  The cap is a bounded heuristic, not a guarantee: above it, a probe whose bytes lag its SYN (nothing to see at the immediate look)
+  goes to the ORDINARY lane and can wait behind slow clients, and the two-tier wait (200 ms below 256, 20 ms for the 32 above) is one
+  counter and one hard cap of 288 with an occupancy-dependent wait, chosen because a single cap with only the immediate look starved
+  one real probe in 25 runs of the burst test. The counter is exposed as the gauge `svc_triage_pending`. Under hostile or heavy load
+  point the orchestrator's probes at the separate probe listener (`SVC_PROBE_PORT`, `SVC_PROBE_HOST`): that is the real fix, because
+  it is not reachable by the clients that cause the load.
   Queue policy: a full probe queue (16) falls back to the ordinary queue, and a full ordinary queue is answered
   `503 busy` inline with one non-blocking send; nothing is closed silently. Measured with 3 flooding threads on 2 cores
   (100,000 to 150,000 complete fake probes in 1.5 s) the worst latency of 30 real probes was 63 to 69 ms, one of the 30 was

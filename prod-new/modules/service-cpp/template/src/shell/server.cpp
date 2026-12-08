@@ -235,21 +235,29 @@ void Server::accept_loop() {
         break;
       }
       in_burst = false;
+      // Admission is ONE atomic step against the triage thread's concurrent fetch_sub: a compare-exchange loop, never a
+      // load and a store (a decrement landing between them would be overwritten and the counter would drift up for
+      // good). Every connection still in triage counts, whether it waits in pending_ or in the triage thread's batch.
       bool pend = false;
-      {
-        const std::lock_guard lock(pending_mutex_);
-        // every connection still in triage counts, whether it waits in pending_ or in the triage thread's batch
-        const std::size_t held = in_triage_.load() + 1;
-        if (held <= kTriageHardCap) {
-          in_triage_.store(held);
-          if (held > triage_peak_.load()) {
-            triage_peak_.store(held);
-          }
-          const auto wait = held <= kMaxTriage ? options_.triage_wait
-                                               : std::min<Clock::duration>(options_.triage_wait, kOverflowWait);
-          pending_.push_back(Pending{fd, Clock::now() + wait, Clock::time_point{}});
-          pend = true;
+      std::size_t held = in_triage_.load();
+      while (held < kTriageHardCap) {
+        if (options_.on_admission_gap) {
+          options_.on_admission_gap();
         }
+        if (in_triage_.compare_exchange_weak(held, held + 1)) {
+          ++held;
+          pend = true;
+          break;
+        }
+      }
+      if (pend) {
+        std::size_t peak = triage_peak_.load();
+        while (held > peak && !triage_peak_.compare_exchange_weak(peak, held)) {
+        }
+        const auto wait =
+            held <= kMaxTriage ? options_.triage_wait : std::min<Clock::duration>(options_.triage_wait, kOverflowWait);
+        const std::lock_guard lock(pending_mutex_);
+        pending_.push_back(Pending{fd, Clock::now() + wait, Clock::time_point{}});
       }
       if (pend) {
         const std::uint64_t one = 1;

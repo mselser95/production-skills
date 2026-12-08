@@ -20,6 +20,11 @@
   labels: []
   note: failed accepts the listener backed off from (EMFILE, ENFILE, ENOBUFS, ENOMEM); the loop sleeps 100 ms per failure and logs once per burst.
 
+- name: svc_triage_pending
+  type: gauge
+  labels: []
+  note: connections waiting in the listener's triage for their first bytes (at most 288); a value that stays above 0 with no traffic is a counter bug.
+
 - name: svc_ledger_balance_minor
   type: gauge
   labels: []
