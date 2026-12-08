@@ -17,6 +17,7 @@ Scale: Strategy matters once sustained writes keep the store merging more than h
 - Acknowledge a write once it is in the commit log and the memory buffer; the sorted files are flushed later, so recovery replays the log tail. [cite: paper:cassandra]
 - Rely on a membership filter per file so a read for an absent key skips files, as the Cassandra store does. [cite: paper:cassandra]
 - Reserve free space for merges: size-tiered needs room equal to the largest tier, worst case the whole data set, so keep the disk at or under 50 % full; leveled needs about one level's overlap, roughly 10 % of the data at fanout 10 (the general free-space margin is in lsm-compaction-and-cleaning-budget). [own: a merge of the largest tier briefly holds both inputs and the output]
+- Read the strategy as a point on the read, update and memory-overhead triangle: shrinking two of the three overheads raises the third, so name which one you are spending (tiering spends read cost, leveling spends update cost, filters and caches spend memory) before moving along it. [cite: paper:designing-access-methods]
 ## Avoid
 - Switching strategy on a full-size table without a rewrite budget: the change reorganizes all files at once. [own: the store must rewrite every file into the new layout]
 - Reading merge speed off the write rate alone, without the read file count. [own: a fast flush rate with slow merges raises files per read]

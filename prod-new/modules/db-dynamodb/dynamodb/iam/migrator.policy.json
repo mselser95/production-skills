@@ -4,6 +4,9 @@
     {"Sid": "OrdersTableDefinition", "Effect": "Allow",
      "Action": ["dynamodb:CreateTable", "dynamodb:UpdateTable", "dynamodb:DescribeTable", "dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive",
                 "dynamodb:UpdateContinuousBackups", "dynamodb:DescribeContinuousBackups"],
-     "Resource": ["arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders"]}
+     "Resource": ["arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders"]},
+    {"Sid": "MigrationLedgerTable", "Effect": "Allow",
+     "Action": ["dynamodb:CreateTable", "dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"],
+     "Resource": ["arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders_ledger"]}
   ]
 }

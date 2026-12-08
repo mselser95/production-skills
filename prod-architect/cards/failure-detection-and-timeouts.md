@@ -20,6 +20,7 @@ Scale: A safe timeout T satisfies T > longest pause + p99.99 round trip; with he
 - Give each remote call a deadline propagated downstream, each shorter than its caller's remaining time. [own: a downstream call that outlives its caller wastes capacity]
 - Use quick negative signals (a refused connection, a supervisor announcing a crash) to skip the wait, but count only a reply from the application as proof of success: a transport-level acknowledgement can arrive and the process still crash before it handled the request. [cite: ddia1:ch08 §Detecting Faults]
 - Lengthen or damp the dead-peer verdict while the fleet is loaded: handing a slow node's work to its peers loads nodes already near their limit, and when every node wrongly declares the others dead the whole group stops. [cite: ddia1:ch08 §Timeouts and Unbounded Delays]
+- Give the detector a third state between alive and dead: a component whose measured rate or latency falls below a threshold set under its dead-timeout is demoted (it gets less work) while it keeps answering, so a slow component is handled before it is declared dead and its work is dumped on its peers. [cite: paper:fail-stutter-fault-tolerance]
 ## Avoid
 - Infinite waits and library default timeouts. [own: an unbounded wait turns a peer fault into a local hang]
 - One shared timeout for every dependency. [own: dependencies differ in latency distribution]

@@ -24,6 +24,7 @@ COMMIT;
 -- on SQLSTATE 40001 or 40P01: roll back, retry the whole block
 ```
 - Retry only errors that can clear by themselves (deadlock, serialization failure, dropped connection, failover); a constraint violation fails again, and a commit whose acknowledgement was lost may already have applied, so carry a request id the database deduplicates and keep non-database side effects out of the retried block. [cite: ddia1:ch07]
+- In an optimistic multiversion engine the isolation level decides how much is checked at commit and not how long locks are held: snapshot needs no validation, repeatable read re-checks the rows read, serializable also re-checks scanned ranges for phantoms; so the stronger level costs commit-time work and aborts instead of blocking, and its abort rate is what to measure before choosing it. [cite: paper:hekaton-memory-optimized-oltp]
 
 ## Avoid
 - Trusting level names alone: the same name behaves differently across engines, so test the anomaly you care about on your engine. [cite: paper:ansi-sql-isolation-critique]

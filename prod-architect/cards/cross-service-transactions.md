@@ -19,6 +19,7 @@ Scale: Hard above 3 participants per operation, or when a hop costs more than 50
 - Buy a distributed SQL database when you need serializable multi-row transactions across partitions and accept commit latency that includes cross-replica agreement. [cite: paper:spanner] [cite: paper:cockroachdb]
 - Consider ordered deterministic execution only if read and write sets are known before execution starts. [cite: paper:calvin]
 - Reverse a saga to a single database when compensations become more complex than the data move. [own: reversal rule from operating practice]
+- Keep a flat atomic transaction inside one ownership and failure domain, and use savepoints inside it for partial rollback; once a unit of work spans domains or lasts long enough that holding its locks blocks others, replace it with separately committed steps plus compensation instead of stretching one transaction. [cite: paper:transaction-concept]
 ## Avoid
 - Sagas over steps with no compensation unless the irreversible step is placed last behind a pending state. [own: ordering rule from operating practice]
 - Publishing to a broker and writing the database as two independent calls. [cite: paper:queues-databases]

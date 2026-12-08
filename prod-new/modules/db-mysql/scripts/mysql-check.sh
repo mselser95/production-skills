@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # mysql-check.sh - hermetic static gate for the db-mysql module (MariaDB). No docker, no network, seconds.
 #   mysql-check.sh [--root MODULE_DIR] [--manifest]     (MODULE_DIR holds mysql/; module.json too when --manifest)
+#   mysql-check.sh --live-sh FILE...   (print what live_sh keeps of each file; for the selftest)
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`.
+# Dead-code reduction (live_sh) is a drift guard, not a sandbox: see THREAT MODEL above live_sh().
 # Rules:
 #   MODULE-JSON  manifest is exactly the database/mysql unit, placement mysql/** and scripts/**
 #   IMAGE-PIN    every image (compose, overlay, locks) is tag@sha256 digest and equals image.lock; no latest
@@ -29,19 +31,75 @@
 #   CLIENT       CLIENT.md DSN requires TLS verification and carries connect/read/write timeouts
 set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
-MANIFEST=0; ONLY=; BATCH=
+MANIFEST=0; ONLY=; BATCH=; LIVE=
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --root) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest]" >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2;;
+    --root) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE] | --live-sh FILE..." >&2; exit 2; }; R=$(cd "$2" && pwd); shift 2;;
     --manifest) MANIFEST=1; shift;;
+    --live-sh) shift; LIVE=1; break;;
     --batch) [ "$#" -ge 2 ] || exit 2; BATCH=$2; shift 2;;
-    --only) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2; }; ONLY=$2; shift 2;;
-    *) echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]" >&2; exit 2;;
+    --only) [ "$#" -ge 2 ] || { echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE] | --live-sh FILE..." >&2; exit 2; }; ONLY=$2; shift 2;;
+    *) echo "usage: mysql-check.sh [--root MODULE_DIR] [--manifest] [--only RULE] | --live-sh FILE..." >&2; exit 2;;
   esac
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
+[ -z "$LIVE" ] || PYARGS=(--live-sh "$@")
 exec python3 -I - "${PYARGS[@]}" <<'PY'
 import sys
+# live_sh(text): the lines of a shell file that can RUN, decided on its STRUCTURE, not on one regex per statement: comments dropped; the body of a heredoc that is only
+# PRINTED (`: <<X`, or cat/echo/printf with no pipe and no redirect on its command line) dropped (one that feeds a command or writes a file stays); the body of a block that
+# cannot run dropped (then-branch of `if false`, else-branch of `if true`, body of `while false` / `until true`; if/while/until/for/case nesting counted; a one-line
+# `if false; then ..; fi` too). The control lines themselves are KEPT whenever the state around them is live (`if ! f; then`, `done < <(cmd)` carry live text).
+# WHEN IN DOUBT THE LINE IS KEPT: dropping live code is the worse error (a false red the day a rule reads it), keeping a decoy is the documented limit.
+# THREAT MODEL: a guard against honest drift and plausible mistakes, not a sandbox against an author who hides code on purpose. KNOWN LIMITS (not detected): `then` on
+# its own line, other always-false conditions, `exit` before the statement, a function defined and never called, `|| true` tails, an `elif` branch of a dead `if`.
+FALSE_C = r"(?:false|/bin/false|!\s*true|\[\s+0\s+-eq\s+1\s+\]|\[\s+1\s+-eq\s+0\s+\])"; TRUE_C = r"(?:true|/bin/true|:|\[\s+1\s+-eq\s+1\s+\]|\[\s+0\s+-eq\s+0\s+\])"
+def live_sh(text):
+    import re
+    out = []; stack = []; hd = None   # stack frame: [kind, body_dead_now, else_dead]
+    for l in text.splitlines():
+        dead = any(st[1] for st in stack)
+        if hd is not None:
+            if l.strip() == hd[0]: hd = None
+            elif not hd[1] and not dead: out.append(l)
+            continue
+        if re.match(r"\s*#", l): continue
+        c = re.sub(r"\s#\s.*$", "", l)
+        bare = re.sub(r"(<<-?\s*)([\"'])(\w+)\2|\$\(\(.*?\)\)|\"[^\"]*\"|'[^']*'", lambda mm: mm.group(1) + mm.group(3) if mm.group(3) else "", c)   # quotes and $(( )) cannot hold a heredoc operator
+        hm = re.search(r"(?<![<\w])<<-?\s*['\"]?([A-Za-z_]\w*)", bare)
+        if hm:
+            head = bare[:hm.start()].strip()
+            hd = (hm.group(1), (head == ":" or re.match(r"(?:cat|echo|printf)\b", head) is not None) and "|" not in bare and ">" not in bare)
+        m = re.match(r"\s*(if|while|until)\s+(.*?)\s*;\s*(?:then|do)\b", c)
+        one = re.search(r";\s*(?:fi|done)\b[^;]*$", c) is not None
+        if one:   # opener and closer on one line: no frame; kept unless it is ENTIRELY a dead branch
+            k = "?"
+            if m: k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
+            entirely_dead = m is not None and not re.search(r"\b(?:else|elif)\b", c) and (k == "t" if m.group(1) == "until" else k == "f")
+            # one-line if/else: emit ONLY the live branch, and only for an UNAMBIGUOUS line (exactly one if/then/else/fi outside quotes, and exactly three `; then|else|fi`
+            # in the raw text, so no quoted `; else` and no nested if). Anything else is kept WHOLE: a decoy surviving on such a line is inside the stated limits, dropping live text is not.
+            if m and m.group(1) == "if" and k in "ft" and not re.search(r"\belif\b", c):
+                em = re.match(r"(\s*if\s.*?;\s*then\b)(.*?)(;\s*else\b)(.*?)(;\s*fi\b.*)$", c)
+                if em and re.findall(r"\b(?:if|then|elif|else|fi)\b", bare) == ["if", "then", "else", "fi"] and len(re.findall(r";\s*(?:then|else|fi)\b", c)) == 3: l = em[1] + (" :" if k == "f" else em[2]) + em[3] + (em[4] if k == "f" else " :") + em[5]
+            if not dead and not entirely_dead: out.append(l)
+            continue
+        if m:
+            k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
+            if not dead: out.append(l)
+            stack.append([m.group(1), (k == "t") if m.group(1) == "until" else (k == "f"), (k == "t") and m.group(1) == "if"]); continue
+        if re.match(r"\s*(?:if|while|until|for|select)\b", c) or (re.match(r"\s*case\b", c) and not re.search(r"\besac\b", c)):
+            if not dead: out.append(l)
+            stack.append(["x", False, False]); continue
+        if re.match(r"\s*(?:else|elif)\b", c) and stack:
+            if stack[-1][0] == "if": stack[-1][1] = stack[-1][2] if re.match(r"\s*else\b", c) else False
+            if not any(st[1] for st in stack[:-1]): out.append(l)
+            continue
+        if re.match(r"\s*(?:fi|done|esac)\b", c) and stack:
+            stack.pop()
+            if not any(st[1] for st in stack): out.append(l)
+            continue
+        if not dead: out.append(l)
+    return "\n".join(out)
 def _main(R, MANIFEST, ONLY):
     import json, os, re, sys, datetime
     M = R + "/mysql"; O = M + "/observability"
@@ -336,7 +394,7 @@ def _main(R, MANIFEST, ONLY):
                 for tok in s.split():
                     if re.match(r"^-p\S", tok) or re.match(r"^--pass(wor)?d?(=|$)", tok): fail("SECRETS", "%s: password option on argv: %s" % (w, tok[:30]))
     srv = svcs.get(("compose.yml", "mysql"), {})
-    hs = rd(M + "/bootstrap/healthcheck.sh"); hs_code = re.sub(r"(?m)^\s*#.*$|\s#.*$", "", hs)
+    hs = rd(M + "/bootstrap/healthcheck.sh"); hs_code = live_sh(re.sub(r"(?m)^\s*#.*$|\s#.*$", "", hs))
     if "SELECT 1" not in hs_code or "--ssl-verify-server-cert" not in hs_code or "--protocol=tcp" not in hs_code: fail("HARDENING", "healthcheck.sh must run SELECT 1 over TCP with --ssl-verify-server-cert (comments do not count)")
     tm = " ".join(srv.get("tmpfs") or [])
     if not re.search(r"/var/log/mysql:\S*size=\d+[mMgG]", tm): fail("CONF", "the slow log directory /var/log/mysql must be a size-capped tmpfs on the server")
@@ -431,10 +489,10 @@ def _main(R, MANIFEST, ONLY):
         if p.endswith("/healthcheck.sh") or p.endswith("/lib.sh"): continue
         for ln in t.splitlines():
             if CLIENT_CALL.search(ln.strip()) and "--defaults-extra-file=" not in ln: fail("TLS", "%s: client call without a mk_cnf option file: %s" % (rel, ln.strip()[:60]))
-    mig_sh = rd(M + "/bootstrap/migrate.sh"); mig_code = shell_code.get(M + "/bootstrap/migrate.sh", "")
+    mig_sh = rd(M + "/bootstrap/migrate.sh"); mig_code = live_sh(shell_code.get(M + "/bootstrap/migrate.sh", ""))
     for need in (r'mk_cnf "\$CNF_M" app_migrator \S+ tcp', r'mk_cnf "\$CNF_L" app_ledger \S+ tcp'):
         if not re.search(need, mig_code): fail("TLS", "migrate.sh must build its option files with mk_cnf ... tcp (verified server certificate)")
-    if not re.search(r'mk_cnf exporter_cnf monitor \S+ exporter', shell_code.get(M + "/bootstrap/tls-init.sh", "")): fail("TLS", "tls-init.sh must write exporter_cnf with mk_cnf ... exporter")
+    if not re.search(r'mk_cnf exporter_cnf monitor \S+ exporter', live_sh(shell_code.get(M + "/bootstrap/tls-init.sh", ""))): fail("TLS", "tls-init.sh must write exporter_cnf with mk_cnf ... exporter")
     if "--config.my-cnf" not in " ".join(ystrings(svcs.get(("compose.observability.yml", "exporter"), {}))): fail("TLS", "the exporter must read its login and CA from --config.my-cnf")
 
     # ---------- SECRETS (files) ----------
@@ -751,22 +809,12 @@ def _main(R, MANIFEST, ONLY):
         if mt not in used and not dash: fail("METRICS", "%s is used by no alert and is not marked dashboard-only" % mt)
     for mt in ext:
         if mt not in used: fail("METRICS", "external metric %s is used by no alert" % mt)
-    bk = [l for l in rd(M + "/bootstrap/backup.sh").splitlines() if l.strip() and not l.lstrip().startswith("#")]
-    # lines that never run: the body of `if false; then ... fi` (nesting counted) and of `: <<DELIM` heredocs. KNOWN LIMITS (not detected): `then` on its own line, `[ 0 = 1 ]`-style
-    # conditions beyond `false` / `[ 0 -eq 1 ]`, `exit` before the stamp, a function that is defined and never called, `|| true` tails.
-    dead_ = set(); ifd_ = 0; hd_ = None
-    for n_, l_ in enumerate(bk):
-        if hd_ is not None:
-            dead_.add(n_); hd_ = None if l_.strip() == hd_ else hd_; continue
-        if ifd_:
-            dead_.add(n_); ifd_ += 1 if re.match(r"\s*if\b", l_) else -1 if re.match(r"\s*fi\b", l_) else 0; continue
-        if re.match(r"\s*if\s+(?:false|/bin/false|\[\s+0\s+-eq\s+1\s+\])\s*;?\s*then\b", l_): dead_.add(n_); ifd_ = 1; continue
-        hm_ = re.match(r"\s*:\s*<<-?\s*['\"]?(\w+)['\"]?\s*$", l_)
-        if hm_: dead_.add(n_); hd_ = hm_.group(1)
+    # only lines that can RUN count (live_sh: comments, printed heredocs and dead if/while blocks are gone)
+    bk = [l for l in live_sh(rd(M + "/bootstrap/backup.sh")).splitlines() if l.strip()]
     # command position only: a quoted string assigned to a variable (X='mariadb-backup --prepare') is a decoy, not a command
-    ix_prep = [n for n, l in enumerate(bk) if n not in dead_ and re.match(r"\s*(?:\S*/)?mariadb-backup\b.*--prepare\b", l)]
-    ix_w = [n for n, l in enumerate(bk) if n not in dead_ and re.match(r"\s*(?:printf|echo)\b", l) and "mysql_backup_last_success_timestamp_seconds" in l and re.search(r">\s*\S*\.tmp\b", l)]
-    ix_mv = [n for n, l in enumerate(bk) if n not in dead_ and (re.match(r"\s*mv\s+\S*\.tmp\S*\s+\S*\.prom\S*\s*$", l) or re.match(r"\s*mv\s+\"?\$prom\.tmp\"?\s+\"?\$prom\"?\s*$", l))]
+    ix_prep = [n for n, l in enumerate(bk) if re.match(r"\s*(?:\S*/)?mariadb-backup\b.*--prepare\b", l)]
+    ix_w = [n for n, l in enumerate(bk) if re.match(r"\s*(?:printf|echo)\b", l) and "mysql_backup_last_success_timestamp_seconds" in l and re.search(r">\s*\S*\.tmp\b", l)]
+    ix_mv = [n for n, l in enumerate(bk) if (re.match(r"\s*mv\s+\S*\.tmp\S*\s+\S*\.prom\S*\s*$", l) or re.match(r"\s*mv\s+\"?\$prom\.tmp\"?\s+\"?\$prom\"?\s*$", l))]
     ix_wa = [n for n in ix_w if ix_prep and n > max(ix_prep)]  # only a stamp write AFTER the last real --prepare counts; earlier lines are decoys
     w_tmp = {n: re.search(r">\s*(\S*\.tmp\S*)", bk[n]).group(1).strip("\"'") for n in ix_wa}  # the temp file each write targets
     mv_src = {n: bk[n].split()[1].strip("\"'") for n in ix_mv}
@@ -792,7 +840,10 @@ def _main(R, MANIFEST, ONLY):
 
     print("\n".join(fails)); print("FAIL %d" % len(fails)); sys.exit(1 if fails else 0)
 import contextlib, io
-if sys.argv[1] == "--batch":
+if sys.argv[1] == "--live-sh":
+    # --live-sh FILE...: print what live_sh keeps of each file (the selftest drives the reducer directly with it)
+    for f_ in sys.argv[2:]: print("### " + f_); print(live_sh(open(f_).read()))
+elif sys.argv[1] == "--batch":
     # --batch FILE: lines "ROOT<TAB>MANIFEST<TAB>ONLY"; one process checks them all (the selftest's speed path). Output per root: "### ROOT rc" then the check's lines.
     for ln_ in open(sys.argv[2]):
         root_, man_, only_ = ln_.rstrip("\n").split("\t"); buf_ = io.StringIO(); rc_ = 0

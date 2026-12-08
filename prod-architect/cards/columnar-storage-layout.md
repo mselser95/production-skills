@@ -17,6 +17,7 @@ Scale: Bytes read per query are rows x width of the columns touched, so a query 
 - Partition by time (day) so old data drops by deleting a partition and queries prune by date. [own: partition drop is metadata only] [tools: db-postgres]
 - Keep the operational store row oriented and feed the column store from change capture. [own: keeps the two access patterns from fighting for one layout]
 - Process values in vectors sized to fit the CPU cache (a few thousand 8-byte values is tens of KB) rather than one row at a time. [cite: paper:everything-you-always-wanted]
+- Pick the vector length so that one operator step's input and output vectors fit in the cache level nearest the core: too short and the per-call interpretation cost returns, too long and intermediates spill to main memory and the gain is lost; measure throughput at several lengths on the target hardware. [cite: paper:monetdb-x100]
 ## Avoid
 - Point updates on a column store as the main workload. [own: one row update touches every column file]
 - Sorting by a unique id unrelated to filters. [own: block min and max become useless for pruning]

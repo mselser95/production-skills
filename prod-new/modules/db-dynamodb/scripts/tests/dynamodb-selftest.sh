@@ -11,6 +11,10 @@ MOD=$(cd "$HERE/../.." && pwd)
 CHECK=$MOD/scripts/dynamodb-check.sh
 if [ -f "$MOD/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; else MANI=""; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
+# SELFTEST_COUNT_ONLY=1: print `would run: N ok` and exit. N is counted by the SAME helpers that drive the full run (every verdict, mutation, behaviour case and recorder
+# case adds one to `would` instead of running), under the SAME --manifest condition, so the hook and the real "N ok" cannot drift apart.
+CNT=${SELFTEST_COUNT_ONLY:-}; would=0
+cnt() { [ "$CNT" = 1 ] || return 1; would=$((would+1)); return 0; }
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/dynamodb-selftest.XXXXXX")
 cleanup() { case $SCRATCH in */dynamodb-selftest.*) rm -rf -- "$SCRATCH" ;; esac; }
 trap cleanup EXIT
@@ -53,21 +57,23 @@ verdict() { # verdict LABEL RULE WANT(red|green) DIR
   fi
 }
 # mut RULE LABEL FILE OLD NEW [OLD NEW ...]   |   jmut RULE LABEL FILE 'code'   |   shmut RULE LABEL 'shell in the copy'   |   gmut: like mut, expects green
-mut()   { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
+mut()   { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
           if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
-gmut()  { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
+gmut()  { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
           if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" green "$d"; }
-jmut()  { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
+jmut()  { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
           if ! err=$(jedit "$d" "$3" "$4" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
-gshmut() { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
+gshmut() { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
           if ! err=$(cd "$d" && eval "$3" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" green "$d"; }
-shmut() { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
+shmut() { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
           if ! err=$(cd "$d" && eval "$3" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
 
+if cnt; then :; else
 out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
-if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "PASS control: the real module is green"; else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
+if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "PASS control: the real module is green"; else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi; fi
+if cnt; then :; else
 n=$(python3 -I -B "$MOD/scripts/tests/dynamodb-behaviour-test.py" --list 2>&1 | wc -l | tr -d ' ')
-if [ "$n" = "$BEHAVIOUR_CASES" ]; then ok=$((ok+1)); echo "PASS behaviour list: $n tests"; else failed=$((failed+1)); echo "FAIL behaviour list: $n tests, expected $BEHAVIOUR_CASES"; fi
+if [ "$n" = "$BEHAVIOUR_CASES" ]; then ok=$((ok+1)); echo "PASS behaviour list: $n tests"; else failed=$((failed+1)); echo "FAIL behaviour list: $n tests, expected $BEHAVIOUR_CASES"; fi; fi
 
 BT=scripts/tests/dynamodb-behaviour-test.py
 C=dynamodb/compose.yml
@@ -400,8 +406,126 @@ mut README "the concurrency caveat dropped" dynamodb/README.md 'under REAL concu
 mut README "the ClientRequestToken difference dropped" dynamodb/README.md 'The place-order transaction does NOT send the API' 'The place-order transaction sends the API'
 mut README "the no-credentials statement dropped" dynamodb/README.md 'The emulator accepts any credentials: the client sends' 'The emulator takes credentials: the client sends' 'the emulator accepts any credentials and never' 'the emulator takes credentials and never'
 
+# RETRY / BATCH / MIGRATIONS (static rules) and the behaviour of the code they guard.
+RT=dynamodb/bootstrap/retry.py
+MG=dynamodb/bootstrap/migrate.py
+MJ=dynamodb/migrations/0001_baseline.json
+mut RETRY "attempts bound far too high" $RT 'MAX_ATTEMPTS = 5' 'MAX_ATTEMPTS = 500'
+mut RETRY "attempts bound computed, not a literal" $RT 'MAX_ATTEMPTS = 5' 'MAX_ATTEMPTS = int(len("abc"))'
+mut RETRY "total deadline far too long" $RT 'TOTAL_DEADLINE_S = 10.0' 'TOTAL_DEADLINE_S = 1000.0'
+mut RETRY "base delay above the cap" $RT 'BASE_DELAY_S = 0.05' 'BASE_DELAY_S = 3.0'
+mut RETRY "a conditional-check failure is no longer never-retried" $RT 'NEVER_RETRY = frozenset({"ValidationException", "ConditionalCheckFailedException", ' 'NEVER_RETRY = frozenset({"ValidationException", '
+mut RETRY "a code is both retryable and never-retried" $RT 'RETRYABLE = frozenset({"ThrottlingException", ' 'RETRYABLE = frozenset({"ValidationException", "ThrottlingException", '
+mut RETRY "the retry loop stops asking whether the write is safe" $RT 'if not is_retryable(e) or not write_is_retry_safe(op, payload, e, idempotent):' 'if not is_retryable(e):'
+mut RETRY "the retry loop stops pausing within the deadline" $RT 'if budget.attempts >= budget.max_attempts or not _pause(budget, sleep, rng):' 'if budget.attempts >= budget.max_attempts:'
+mut RETRY "a direct time.sleep in the pause" $RT '    sleep(delay)
+    return True' '    time.sleep(delay)
+    return True'
+mut RETRY "the delay loses its cap" $RT 'min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (budget.attempts - 1))' 'BASE_DELAY_S * 2 ** (budget.attempts - 1)'
+mut RETRY "write safety no longer reads the idempotency token" $RT '"ClientRequestToken" in payload' '"Token" in payload'
+gmut RETRY "a bound moved inside its range stays green" $RT 'MAX_ATTEMPTS = 5' 'MAX_ATTEMPTS = 7'
+mut BATCH "batch_write_all returns with items left" $RT 'raise UnprocessedRemaining(pending, rounds)' 'return rounds'
+mut BATCH "batch_get_all stops reading UnprocessedKeys" $RT '(out.get("UnprocessedKeys") or {})' '(out.get("Unprocessed") or {})'
+mut BATCH "batch_write_all no longer loops" $RT 'while True:
+        rounds += 1
+        out = call_with_retry("BatchWriteItem"' 'if True:
+        rounds += 1
+        out = call_with_retry("BatchWriteItem"'
+mut BATCH "a test sends a bare BatchWriteItem" $BT 'batch_write_all({TABLE: batch})' 'call("BatchWriteItem", {"RequestItems": {TABLE: batch}})'
+mut NO-SCAN "an operation passed to call_with_retry that the check cannot read" $MG 'call_with_retry("DescribeTable", {"TableName": table}, **env.kw)' 'call_with_retry(OPX, {"TableName": table}, **env.kw)'
+mut NO-SCAN "call_with_retry imported under another name" $MG 'from retry import call_with_retry  # noqa: E402' 'from retry import call_with_retry as cwr  # noqa: E402'
+shmut MIGRATIONS "step numbering starts at 0002" 'mv dynamodb/migrations/0001_baseline.json dynamodb/migrations/0002_baseline.json && sed -i.x "s/0001/0002/" dynamodb/migrations/0002_baseline.json && rm dynamodb/migrations/0002_baseline.json.x'
+shmut MIGRATIONS "a gap between steps" 'sed "s/0001/0003/" dynamodb/migrations/0001_baseline.json > dynamodb/migrations/0003_next.json'
+shmut MIGRATIONS "no step file" 'rm dynamodb/migrations/0001_baseline.json'
+gshmut MIGRATIONS "a second step with no gap stays green" 'sed "s/0001/0002/" dynamodb/migrations/0001_baseline.json > dynamodb/migrations/0002_next.json'
+jmut MIGRATIONS "a destructive action not declared destructive" $MJ 'd["action"] = "delete_gsi"'
+jmut MIGRATIONS "an unknown action" $MJ 'd["action"] = "drop_table"'
+jmut MIGRATIONS "a step with an extra key" $MJ 'd["note"] = "x"'
+mut MIGRATIONS "index wait bound far too high" $MG 'GSI_WAIT_ATTEMPTS = 60' 'GSI_WAIT_ATTEMPTS = 100000'
+mut MIGRATIONS "index wait becomes unbounded" $MG 'for _ in range(GSI_WAIT_ATTEMPTS):' 'while True:'
+mut MIGRATIONS "claim loses its not-exists condition" $MG 'attribute_not_exists(step_id) OR ' ''
+FIN=':applied, applied_at = :at",
+                                       "ConditionExpression": "claim_token = :tok AND #st = :started"'
+mut MIGRATIONS "record names the runner, not the claim token" $MG "$FIN" ':applied, applied_at = :at",
+                                       "ConditionExpression": "runner = :me AND #st = :started"'
+mut MIGRATIONS "record loses its claim token condition" $MG "$FIN" ':applied, applied_at = :at",
+                                       "ConditionExpression": "#st = :started"'
+mut RETRY "write safety trusts a bare condition" $RT 'return idempotent or "ClientRequestToken" in payload' 'return idempotent or "ConditionExpression" in payload or "ClientRequestToken" in payload'
+mut RETRY "a cancelled transaction with no named reason is retryable" $RT 'return bool(codes) and all(c in CONFLICT_REASONS for c in codes)' 'return all(c in CONFLICT_REASONS for c in codes)'
+mut RETRY "a not-applied code outside the retryable set" $RT 'NOT_APPLIED = frozenset({"ThrottlingException", ' 'NOT_APPLIED = frozenset({"NovelException", "ThrottlingException", '
+mut RETRY "call_with_retry without a Budget" $RT 'budget = budget or Budget(clock, max_attempts, deadline_s)' 'budget = budget or object()'
+mut MIGRATIONS "the claim is no longer rechecked before the action" $MG '            _still_mine(ledger, st, token, env)
+' ''
+mut MIGRATIONS "a failed action no longer releases the claim" $MG '            _release(ledger, st, token, env)
+            raise' '            raise'
+mut MIGRATIONS "apply_schema lets SystemExit through" $MG 'except SystemExit as e:' 'except KeyError as e:'
+mut MIGRATIONS "the fingerprint stops hashing referenced files" $MG 'for name, path in sorted(step_files(st).items()):' 'for name, path in []:'
+mut MIGRATIONS "a conditional-check failure on the claim is no longer resolved by a read" $MG 'return token if _mine(_record(ledger, st["step"], env), token) else None' 'return None'
+mut MIGRATIONS "destructive refusal loses its flag test" $MG 'if bad and not allow_destructive:' 'if bad:'
+mut MIGRATIONS "an unconditioned ledger write appears" $MG 'def _record(ledger, step_id, env):' 'def _stray(ledger, env):
+    call_with_retry("PutItem", {"TableName": ledger, "Item": {}}, **env.kw)
+
+
+def _record(ledger, step_id, env):'
+# IAM for the ledger
+jmut IAM "migrator may write items in the data table" dynamodb/iam/migrator.policy.json 'd["Statement"][0]["Action"].append("dynamodb:PutItem")'
+jmut IAM "migrator may alter the ledger table" dynamodb/iam/migrator.policy.json 'd["Statement"][1]["Action"].append("dynamodb:UpdateTable")'
+jmut IAM "the app role reaches the ledger table" dynamodb/iam/app.policy.json 'd["Statement"][0]["Resource"].append("arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders_ledger")'
+mut LIVE "the live run no longer runs the migration tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-migrations-test.py || rc=1' 'true'
+mut LIVE "the live run no longer runs the retry tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-retry-test.py || rc=1' 'true'
+
+# BEHAVIOUR of retry.py / migrate.py: the hermetic suites run on an unmutated copy (control: green) and on the mutated copy (must be RED on a named test)
+RTT=dynamodb-retry-test.py
+MTT=dynamodb-migrations-test.py
+RETRY_CASES=11
+MIG_CASES=17
+for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
+  cnt && continue
+  n=$(python3 -I -B "$MOD/scripts/tests/${spec%%:*}" --list 2>&1 | wc -l | tr -d ' ')
+  if [ "$n" = "${spec##*:}" ]; then ok=$((ok+1)); echo "PASS ${spec%%:*} list: $n tests"; else failed=$((failed+1)); echo "FAIL ${spec%%:*} list: $n tests, expected ${spec##*:}"; fi
+done
+tmut() { # tmut LABEL TESTFILE FLAG MODFILE OLD NEW: control green on a fresh copy, then the mutated copy must be red with a FAIL line naming a test
+  cnt && return; idx=$((idx+1)); local c d out rc l=$1 tf=$2 fl=$3; shift 3
+  c=$(fresh "$idx"c); d=$(fresh "$idx")
+  out=$(python3 -I -B "$c/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
+  if [ "$rc" != 0 ]; then failed=$((failed+1)); echo "FAIL $l: the unmutated control is not green: $(tail -n 2 <<<"$out")"; return; fi
+  if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
+  out=$(python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
+  if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  behaviour: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
+}
+tmut "retry: attempts unbounded" $RTT "" $RT 'if budget.attempts >= budget.max_attempts or not _pause' 'if not _pause'
+tmut "retry: deadline ignored" $RTT "" $RT 'if budget.clock() - budget.started + delay > budget.deadline_s:' 'if False:'
+tmut "retry: any unknown error code is retried" $RTT "" $RT 'return err.code in RETRYABLE' 'return err.code not in NEVER_RETRY'
+tmut "retry: an ambiguous failure of an unprotected write is retried" $RTT "" $RT 'return idempotent or "ClientRequestToken" in payload' 'return True'
+tmut "retry: a bare condition counts as retry-safe" $RTT "" $RT 'return idempotent or "ClientRequestToken" in payload' 'return idempotent or "ConditionExpression" in payload or "ClientRequestToken" in payload'
+tmut "retry: a throttled write is not retried" $RTT "" $RT 'if op not in WRITE_OPS or request_not_applied(err):' 'if op not in WRITE_OPS:'
+tmut "retry: a failed condition beside a conflict is retried (all becomes any)" $RTT "" $RT 'return bool(codes) and all(c in CONFLICT_REASONS for c in codes)' 'return bool(codes) and any(c in CONFLICT_REASONS for c in codes)'
+tmut "retry: a cancellation naming no reason is retried" $RTT "" $RT 'return bool(codes) and all(c in CONFLICT_REASONS for c in codes)' 'return all(c in CONFLICT_REASONS for c in codes)'
+tmut "retry: a batch round starts a fresh budget" $RTT "" $RT 'idempotent=True, budget=budget)' 'idempotent=True)'
+tmut "retry: UnprocessedItems dropped" $RTT "" $RT 'pending = {t: v for t, v in (out.get("UnprocessedItems") or {}).items() if v}' 'pending = {}'
+tmut "retry: UnprocessedKeys dropped" $RTT "" $RT 'pending = {t: v for t, v in (out.get("UnprocessedKeys") or {}).items() if v.get("Keys")}' 'pending = {}'
+tmut "retry: leftover batch work returned as done" $RTT "" $RT 'raise UnprocessedRemaining(pending, rounds)' 'return rounds'
+tmut "retry: no jitter" $RTT "" $RT 'delay = rng() * min(' 'delay = 1.0 * min('
+tmut "retry: no delay cap" $RTT "" $RT 'min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (budget.attempts - 1))' 'BASE_DELAY_S * 2 ** (budget.attempts - 1)'
+tmut "retry: a transaction conflict is not retried" $RTT "" $RT '"TransactionConflict", ' ''
+tmut "migrate: index wait is not bounded as declared" $MTT --hermetic $MG 'for _ in range(GSI_WAIT_ATTEMPTS):' 'for _ in range(GSI_WAIT_ATTEMPTS * 2):'
+tmut "migrate: the claim loses its condition" $MTT --hermetic $MG 'attribute_not_exists(step_id) OR ' ''
+tmut "migrate: the record names the runner, not the claim token" $MTT --hermetic $MG "$FIN" ':applied, applied_at = :at",
+                                       "ConditionExpression": "runner = :me AND #st = :started"'
+tmut "migrate: the fingerprint ignores the schema file" $MTT --hermetic $MG 'return {os.path.basename(SCHEMA_PATH): SCHEMA_PATH} if st["action"] == "apply_schema" else {}' 'return {}'
+tmut "migrate: an ambiguous claim failure is reported as busy" $MTT --hermetic $MG 'return token if _mine(_record(ledger, st["step"], env), token) else None' 'return None'
+tmut "migrate: a landed record is reported as lost" $MTT --hermetic $MG 'if _mine(rec, token) and rec["state"]["S"] == "APPLIED":' 'if False:'
+tmut "migrate: a gap in the numbering is accepted" $MTT --hermetic $MG 'if int(m.group(1)) != i:' 'if False:'
+tmut "migrate: a destructive step may be declared harmless" $MTT --hermetic $MG 'if st["destructive"] is not (st["action"] in DESTRUCTIVE_ACTIONS):' 'if False:'
+
+mut README "the retry contract section removed" dynamodb/README.md '## Retry contract' '## Retries'
+mut README "the migrations ledger section removed" dynamodb/README.md '## Migrations ledger' '## Migrations'
+mut README "the honest limits of the second pass removed" dynamodb/README.md '## What the second pass does not prove' '## Caveats'
+mut README "the destructive flag undocumented" dynamodb/README.md '--allow-destructive' '--yes'
+mut README "the idempotent=True caveat dropped" dynamodb/README.md "is the caller's word" 'is fine'
 # the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
 rec() { # rec LABEL WANT(0|1) 'python statements filling ddb.SENT'
+  cnt && return
   local out rc
   out=$(python3 -I -B - "$MOD" "$3" 2>&1 <<'PY'
 import importlib.util, io, contextlib, sys
@@ -434,5 +558,6 @@ rec "a conditional write that lost its condition leaves its pattern unexercised"
 S[:] = [x for x in S if x[1] != 'TransactWriteItems']
 S.append(('test_replay_with_same_token_is_refused_and_leaves_no_second_order', 'TransactWriteItems', 'app_orders', None, ()))"
 rec "an empty record is refused" 1 "pass"
+if [ "$CNT" = 1 ]; then echo "would run: $would ok"; exit 0; fi
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]
