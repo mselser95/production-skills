@@ -222,7 +222,7 @@ t_dead() {
 # The functions are LIFTED from the subject and driven in a scratch shell with worker 7 still RUNNING and worker 17 finished with a verdict.
 t_wake() {
   local d="$T/wake"; rm -rf "$d"; mkdir -p "$d"; local drv="$d/drv.sh" fn
-  { for fn in pool_gone pool_event; do awk -v f="$fn" '$0 ~ "^" f "\\(\\) \\{" { on = 1 } on { print } on && /^}/ { exit }' "$ER_SUBJECT"; done; } > "$d/fns.sh"
+  { for fn in pool_ident pool_same pool_live pool_may_signal pool_gone pool_event; do awk -v f="$fn" '$0 ~ "^" f "\\(\\) \\{" { on = 1 } on { print } on && /^}/ { exit }' "$ER_SUBJECT"; done; } > "$d/fns.sh"
   cat >"$drv" <<'DRV'
 set -u
 D=$1; SECONDS=0
@@ -248,6 +248,24 @@ POOL_T0[0]=0; POOL_T0[1]=0; POOL_T0[2]=0
 pool_gone 0; pool_gone 1; pool_gone 2
 kill -KILL "${POOL_PID[2]}" 2>/dev/null
 printf 'W0=%s\nW1=%s\nW2=%s\n' "${POOL_WHY[0]}" "${POOL_WHY[1]}" "${POOL_WHY[2]}"
+# the wait is validated: 0, text and anything over 1 fall back to one second; a small positive number is honoured
+now_ms() { date +%s%N | cut -c1-13; }
+for v in 0 abc 5 0.2; do
+  POOL_WAKE_T=$v; t0=$(now_ms); pool_event; t1=$(now_ms); echo "T[$v]=$((t1 - t0))"
+done
+unset POOL_WAKE_T
+# PID REUSE: worker 3's pid is now held by a stranger with another start identity (the reader is faked): the worker is GONE, nothing is signalled
+POOL_DONE=(); POOL_NEXT=4; POOL_RUNNING=1; POOL_PID=(); POOL_ID=()
+for k in 0 1 2; do POOL_DONE[k]=1; done
+set -m; sleep 60 & POOL_PID[3]=$!; set +m           # its own process group, so a stray group kill would reach it
+POOL_T0[3]=0; POOL_ID[3]=orig-identity
+pool_ident() { printf 'stranger-identity'; }
+POOL_WAKE_T=0.05; pool_event
+echo "REUSE done3=${POOL_DONE[3]:-no} stranger_alive=$(kill -0 "${POOL_PID[3]}" 2>/dev/null && echo yes || echo no) why=${POOL_WHY[3]:-}"
+pool_ident() { printf 'orig-identity'; }                # the same identity: an alive worker stays alive
+POOL_DONE=(); for k in 0 1 2; do POOL_DONE[k]=1; done; POOL_RUNNING=1; pool_event
+echo "SAME done3=${POOL_DONE[3]:-no}"
+kill -KILL "${POOL_PID[3]}" 2>/dev/null; wait 2>/dev/null
 DRV
   local o; o=$(cd "$d" && capped 60 bash "$drv" "$d" 2>&1); 
   check "wake-up: a split read (1 then 7) never marks the RUNNING worker 7 finished; worker 17 (verdict) is; no stop marker" "done7=no done17=1 running=1 stop=no" "$(printf '%s\n' "$o" | grep '^done7=')"
@@ -255,6 +273,11 @@ DRV
   check "no verdict: a worker that merely exited says no signal was observed (never 'killed')" "yes yes" "$(has "$o" 'still alive: no, wait status: 0, no signal observed') $(has "$o" 'ran ')"
   check "no verdict: a worker still alive says so and claims no signal" "yes yes" "$(has "$o" 'W2=pid') $(has "$o" 'still alive: yes, wait status: not reaped, no signal observed')"
   check "no verdict: the message never says 'killed' without a signal" "0" "$(printf '%s\n' "$o" | grep '^W1=' | grep -c killed)"
+  ms() { printf '%s\n' "$o" | sed -n "s/^T\\[$1\\]=//p"; }
+  check "wake wait: POOL_WAKE_T=0, abc and 5 fall back to one second (not a spin); 0.2 is honoured" "yes yes yes yes" "$([ "$(ms 0)" -ge 800 ] && echo yes || echo no) $([ "$(ms abc)" -ge 800 ] && echo yes || echo no) $([ "$(ms 5)" -ge 800 ] && [ "$(ms 5)" -lt 1900 ] && echo yes || echo no) $([ "$(ms 0.2)" -lt 700 ] && echo yes || echo no)"
+  check "pid reuse: a pid held by another start identity is GONE and the stranger is NOT signalled" "done3=1 stranger_alive=yes" "$(printf '%s\n' "$o" | sed -n 's/^REUSE \(done3=[^ ]* stranger_alive=[^ ]*\).*/\1/p')"
+  check "pid reuse: the no-verdict text says the pid is held by another process" "yes" "$(has "$o" 'the pid is now held by another process')"
+  check "pid reuse: the SAME identity keeps an alive worker alive" "SAME done3=no" "$(printf '%s\n' "$o" | grep '^SAME')"
 }
 t_outgone() {
   newcase outgone
@@ -467,6 +490,8 @@ signal-unchecked-by-the-scheduler@@er@@poolsigcheck@@    :@@signals
 dead-worker-scan-removed@@er@@poolscan@@    if false; then@@dead
 wake-line-trusted-as-identity@@er@@poolwake@@  if read -r -t "${POOL_WAKE_T:-1}" line <&3 2>/dev/null; then case $line in ""|*[!0-9]*) ;; *) if (( line < POOL_NEXT )) && [[ -z "${POOL_DONE[line]:-}" ]]; then pool_gone "$line"; fi ;; esac; fi@@wake
 wait-status-dropped@@er@@poolwait@@      st=0@@wake
+reused-pid-trusted-alive@@er@@poolidlive@@  kill -0 "${POOL_PID[$1]}" 2>/dev/null@@wake
+reused-pid-signalled@@er@@poolidsignal@@  return 0@@wake
 guard-never-started-branch-removed@@er@@poolneverstarted@@    elif false; then :@@guard_never
 workers-share-tmpdir@@er@@pooltmp@@    :@@tmpdir
 invalid-jobs-accepted@@er@@badjobs@@  else :; fi@@jobs_invalid

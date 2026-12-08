@@ -42,25 +42,26 @@ const CAST_SYNTAX = [
   { selector: "TSTypeAliasDeclaration:has(TSTypeReference[typeName.name='SafeTarget'])", message: 'an alias of SafeTarget hides a cast from this rule: use the name SafeTarget' },
 ];
 // the type SafeTarget may be NAMED only by the validator and the wrapper file: any other file that takes or returns one could be handed an `any` by a caller
+const NO_BRAND_QUERY = { selector: "TSTypeQuery[exprName.name=/^(safeTarget|appTarget|linkTarget|navigate|replaceWith|openWindow|pushHistory|replaceHistory)$/]", message: 'typeof on a validator or a wrapper (ReturnType<typeof safeTarget>, Parameters<typeof navigate>[0]) names the brand indirectly: call the validator inline' };
 const NO_BRAND_NAME = { selector: "TSTypeReference[typeName.name='SafeTarget']", message: 'SafeTarget is named only in src/safeTarget.ts and src/navigation.ts: call safeTarget(...) / appTarget(...) / linkTarget(...) inline' };
 
 export default defineConfigWithVueTs(
   { ignores: ['dist/**', '.e2e-out/**', '.e2e-report/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
-  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts', 'src/**/*.d.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME] } },
+  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts', 'src/env.d.ts', 'src/shims.d.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY] } },
   // the two ambient declaration files (`declare module '*.css'`, the env interface) may declare; nothing else in them is a sink
-  { files: ['src/**/*.d.ts'], rules: { 'no-restricted-syntax': ['error', ...SINK_SYNTAX, NO_BRAND_NAME] } },
+  { files: ['src/env.d.ts', 'src/shims.d.ts'], rules: { 'no-restricted-syntax': ['error', ...SINK_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY] } },
   // exactly one global each: wiring hands over globalThis.fetch, main reads document.getElementById('root')
-  { files: ['src/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'globalThis')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME] } },
-  { files: ['src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'document')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME] } },
+  { files: ['src/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'globalThis')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY] } },
+  { files: ['src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'document')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY] } },
   // the wrapper file touches the sinks, and still may not cast; the validator is the one place that mints the brand (one private `brand()`; the module check counts it)
   { files: ['src/navigation.ts'], rules: { 'no-restricted-syntax': ['error', ...CAST_SYNTAX] } },
   // A .vue script is not covered by the type-aware pass (the Vue plugin crashes with type information), so it may not call a sink wrapper at all: wrappers are used from
   // .ts composables, where `any` into a SafeTarget parameter is refused. A template still binds `linkTarget(...)` / `appTarget(...)`, which VALIDATE what they are given.
   { files: ['src/**/*.vue'], rules: { 'no-restricted-imports': ['error', { patterns: [{ group: ['**/navigation.ts'], message: 'a .vue file may not import the navigation wrappers: call them from a .ts composable' }] }] } },
-  { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX, NO_BRAND_NAME] } },
-  { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, ...CAST_SYNTAX, NO_BRAND_NAME] } },
+  { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY] } },
+  { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, ...CAST_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY] } },
   {
     linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'error' },
     rules: {

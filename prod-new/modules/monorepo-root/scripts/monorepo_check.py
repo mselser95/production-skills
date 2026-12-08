@@ -51,6 +51,10 @@ MAKE_KINDS = ("service", "database", "cache", "broker", "infra")
 # directory, exactly like a service (its Makefile runs the gates in its own pinned image). Every place that asks "is this unit
 # make-driven" reads make_driven(u), never the kind alone.
 MAKE_APP_LANGUAGES = ("swift", "dart")
+# What a make-driven app MUST hold at its root to be what it declares (the DECLARED language decides how a unit is driven, so the
+# declaration is checked against the files): its language's manifest, and no package.json (a TypeScript app relabelled `swift` or `dart`
+# would otherwise skip every pnpm rule and need nothing but a Makefile). The reverse, a `ts` unit without its package.json, is `unit-target`.
+APP_MANIFEST = {"swift": "Package.swift", "dart": "pubspec.yaml"}
 ID_RX = re.compile(r"[a-z][a-z0-9-]*")
 NAME_RX = re.compile(r"[a-z0-9][a-z0-9._-]*")
 # ---- the allow-lists. Everything the root accepts is listed here; anything else is a finding.
@@ -1473,6 +1477,12 @@ def check(root):
         if not os.path.isdir(p):
             f.append(("repo.yaml", ln, "unit-path", "unit %s: path %s does not exist" % (u["id"], u["path"])))
             continue
+        if make_driven(u) and u["kind"] == "app":
+            mf = APP_MANIFEST[u["language"]]
+            if not os.path.isfile(os.path.join(p, mf)):
+                f.append((u["path"] + "/" + mf, 1, "unit-language", "unit %s: declared language %s but %s is missing: a %s app holds it at its root" % (u["id"], u["language"], mf, u["language"])))
+            if os.path.lexists(os.path.join(p, "package.json")):
+                f.append((u["path"] + "/package.json", 1, "unit-language", "unit %s: declared language %s but it has a package.json: a TypeScript unit is declared `ts` (it then follows the pnpm rules); a %s app has none" % (u["id"], u["language"], u["language"])))
         if ts_unit(u):
             pj = os.path.join(p, "package.json")
             if not os.path.isfile(pj):

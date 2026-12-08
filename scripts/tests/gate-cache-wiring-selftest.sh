@@ -48,8 +48,17 @@ unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_IN_GATE EVIDENCE_MAX_AGE EVIDENC
   GATE_CACHE GATE_CACHE_DIR GATE_CACHE_LOG GATE_CACHE_EPOCH XDG_CACHE_HOME \
   GATE_CACHE_TEST_FORMAT GATE_CACHE_TEST_BASHV GATE_CACHE_TEST_UNAME GATE_CACHE_TEST_TODAY
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/gate-cache-wiring.XXXXXX") || exit 2
-cleanup() { case $T in */gate-cache-wiring.*) rm -rf -- "$T" ;; esac; }
+# The scratch root must be OUTSIDE the repository: the wrapper refuses a cache directory inside the work tree it keys (cache directory refused), and the
+# pool gives every suite a private TMPDIR under the recorder's own TMPDIR, so a recorder started with TMPDIR inside the checkout (a local run) made the
+# real-table case fail while the suite passes alone. CI's TMPDIR is outside the checkout, which is the only reason it never showed there.
+base=${TMPDIR:-/tmp}
+{ b_abs=$(cd "$base" 2>/dev/null && pwd -P); } || b_abs=""
+root_p=$(cd "$root" && pwd -P)
+case "$b_abs/" in "$root_p"/*|"$root"/*) base=/tmp ;; esac
+case $base in /*) ;; *) base=/tmp ;; esac
+T=$(mktemp -d "$base/gate-cache-wiring.XXXXXX") || exit 2
+PROBE_D=""
+cleanup() { case $T in */gate-cache-wiring.*) rm -rf -- "$T" ;; esac; case $PROBE_D in */.evidence/wiring-tmpdir-probe.*) rm -rf -- "$PROBE_D" ;; esac; }
 trap cleanup EXIT
 mkdir -p "$T/home" "$T/tmp"; export HOME="$T/home" TMPDIR="$T/tmp"
 
@@ -490,7 +499,23 @@ t_degrade_fails() {
   check "default + HOME unset + a failing suite: degraded, the suite ran once (uncached), the step FAILS" "1 1 yes 1" "$RC $(cnt) $(suiteline FAIL) $(errlines)"
 }
 
-CASE_LIST="default off empty garbage ci_value readonly nesting nesting_unset attest ingate_attest ingate_attest_env ingate_runonce ingate_direct reason cached input_change run_id ci verify not_in_table refused failing degrade degrade_explicit degrade_dir degrade_116 degrade_ask degrade_shim degrade_cachedir degrade_fails typo real_table"
+t_scratch_outside_tree() { # a recorder whose TMPDIR is INSIDE the checkout (a local run): the suite still passes (proof the scratch root is moved out)
+  # The probe lives in .evidence/: inside the checkout (the suite's prefix test sees it) but dropped by run-once's tree_id (own_dirs_out and the untracked filter),
+  # so a suite running beside this one never sees an untracked file and no `+unstable` line can come from it. Proved below: the identity is equal before, during, after.
+  local d out rc made=0 before during during2 after
+  [ -d "$root/.evidence" ] || made=1
+  d="$root/.evidence/wiring-tmpdir-probe.$$"; PROBE_D=$d
+  before=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  mkdir -p "$d"; : > "$d/x"
+  during=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  out=$(TMPDIR="$d" WIRING_ONLY=real_table capped 100 bash "$SELF" 2>&1 </dev/null); rc=$?
+  during2=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  rm -rf -- "$d"; PROBE_D=""; [ "$made" = 0 ] || rmdir "$root/.evidence" 2>/dev/null || :
+  after=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
+  check "scratch root: with TMPDIR inside the checkout the real-table case still passes (rc 0, no refused cache directory)" "0 no" "$rc $(has "$out" 'cache directory refused')"
+  check "scratch root: the probe never changes the tree identity (before = during = after the nested run = after cleanup)" "same" "$([ "$before" = "$during" ] && [ "$before" = "$during2" ] && [ "$before" = "$after" ] && echo same || echo "differs: $before | $during | $during2 | $after")"
+}
+CASE_LIST="scratch_outside_tree default off empty garbage ci_value readonly nesting nesting_unset attest ingate_attest ingate_attest_env ingate_runonce ingate_direct reason cached input_change run_id ci verify not_in_table refused failing degrade degrade_explicit degrade_dir degrade_116 degrade_ask degrade_shim degrade_cachedir degrade_fails typo real_table"
 run_cases() {
   local c
   for c in ${WIRING_ONLY:-$CASE_LIST}; do "t_$c"; done

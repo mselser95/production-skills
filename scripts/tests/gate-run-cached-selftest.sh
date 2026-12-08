@@ -34,7 +34,8 @@ unset GATE_CACHE GATE_CACHE_DIR GATE_CACHE_LOG GATE_CACHE_EPOCH XDG_CACHE_HOME \
   GATE_CACHE_TEST_FORMAT GATE_CACHE_TEST_BASHV GATE_CACHE_TEST_UNAME GATE_CACHE_TEST_TODAY GC_FOO
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/gate-cache-selftest.XXXXXX") || exit 2
-cleanup() { case $T in */gate-cache-selftest.*) rm -rf -- "$T" ;; esac; }
+PROBE_D=""
+cleanup() { case $T in */gate-cache-selftest.*) rm -rf -- "$T" ;; esac; case $PROBE_D in */.evidence/grc-tmpdir-probe.*) rm -rf -- "$PROBE_D" ;; esac; }
 trap cleanup EXIT
 mkdir -p "$T/home"; export HOME="$T/home"   # the suite never reaches the real ~/.cache
 
@@ -468,11 +469,25 @@ t_nested_repo() { # an untracked nested repository (a directory entry in the lis
 t_unreadable() { # an unreadable file used to stay in the meta and vanish from the content
   if [ "$(id -u)" = 0 ]; then INFO="skipped: root reads everything"; return; fi
   prime; chmod 000 "$R/src/b.txt"
+  # a file system that does not enforce mode bits (a host directory bind-mounted into a container) leaves the file readable: nothing is unreadable there
+  if ( : < "$R/src/b.txt" ) 2>/dev/null; then chmod 644 "$R/src/b.txt"; INFO="skipped: this file system does not enforce chmod 000 here"; return; fi # MUT:permprobe
   local c; c=$(cnt); gd; eq rc "$RC" 117; eq ran "$(cnt)" "$c"; has msg "$(<"$C/stderr")" "src/b.txt"
   chmod 644 "$R/src/b.txt"; LBL=readable-again; expect_hit
 }
 
 # ---- finding 2: submodules are refused --------------------------------------------
+# the case does not depend on WHERE the scratch lives: with TMPDIR inside the checkout it gives the same verdict (it failed on a bind-mounted tree because mode bits
+# were not enforced there, never because of the location; this keeps both facts pinned)
+t_unreadable_intree() {
+  # inside the checkout but invisible to `git status` and to run-once's tree identity: .evidence/ is the tooling's own (ignored/dropped) directory
+  local top d out rc made=0; top=$(cd "$here/../.." && pwd)
+  [ -d "$top/.evidence" ] || made=1
+  d="$top/.evidence/grc-tmpdir-probe.$$"; PROBE_D=$d
+  mkdir -p "$d"
+  out=$(TMPDIR="$d" GATE_SELFTEST_ONLY=unreadable capped 100 "$BASH_BIN" "$SELF" 2>&1 </dev/null); rc=$?
+  rm -rf -- "$d"; PROBE_D=""; [ "$made" = 0 ] || rmdir "$top/.evidence" 2>/dev/null || :
+  eq "in-tree TMPDIR: the unreadable case passes (rc)" "$rc" 0
+}
 t_submodule() {
   local c; c=$(cnt)
   ( cd "$R" && git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,src/vendor" && git commit -qm sub )
@@ -1180,7 +1195,7 @@ t_cache_dir_excluded() { # the files a run writes into an in-tree cache dir are 
   g --name ce --inputs . -- sh -c 'echo x >> "$COUNT_FILE"'; has "second run is a HIT" "$(<"$C/stdout")" "ce: cached PASS"
 }
 
-CASES="signal_grace signal_badsleep count_replayed v1_entry_miss count_verify_equal count_verify_lie count_lie_readonly_no_marker count_counted_empty miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
+CASES="unreadable_intree signal_grace signal_badsleep count_replayed v1_entry_miss count_verify_equal count_verify_lie count_lie_readonly_no_marker count_counted_empty miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
  ignored_file_change different_name different_argv tool_change epoch self_change failing_not_cached
  undeclared_input_lie verify_confirms no_cache off_env readonly zero_match usage corrupt_entry corrupt_entry_b corrupt_entry_c concurrent
  subdir_default_dir outside_git symlink_input odd_paths fork_count sha256sum_fallback explain passthrough
