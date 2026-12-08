@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # opensearch-check.sh - hermetic static gate for the db-opensearch module. No docker, no network, seconds.
 #   opensearch-check.sh [--root MODULE_DIR] [--manifest] [--only RULE]     (MODULE_DIR holds opensearch/; module.json too when --manifest)
+# Threat model: this gate guards against HONEST DRIFT (a refactor, a copy-paste, a forgotten edit), not against a deliberate adversary or a sandbox escape. A rule
+# on code therefore reads STRUCTURE (parsed AST, comments and docstrings gone) rather than text, but a determined author can still satisfy any static rule.
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`. ALLOWLISTS fail closed; every YAML/JSON file is PARSED.
 # Rules:
 #   MODULE-JSON  (only with --manifest) manifest is exactly the database/opensearch unit, placement opensearch/** and scripts/**
@@ -239,7 +241,7 @@ def _main(R, MANIFEST, ONLY):
             if k.endswith(".digest") and not DIG.match(v): fail("IMAGE-PIN", "%s: %s is not a sha256 digest" % (nm, k))
             if k.endswith(".tag") and v in ("latest", ""): fail("IMAGE-PIN", "%s: %s is %r" % (nm, k, v))
         try:
-            age = (datetime.date.today() - datetime.date.fromisoformat(lk.get("verified_utc", ""))).days
+            age = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.date.fromisoformat(lk.get("verified_utc", ""))).days
             if age > 365: fail("STALE", "%s verified_utc is %d days old" % (nm, age))
         except ValueError: fail("STALE", "%s has no valid verified_utc" % nm)
     pins = {}
@@ -508,11 +510,22 @@ def _main(R, MANIFEST, ONLY):
                 g = d.get("guard") or {}
                 if why and (d.get("destructive") is not True or g.get("index") != kk.touched(kind, obj, op)): fail("MIGRATION", "%s: %s %s %s but the file is not destructive:true with a guard naming %s" % (f, op["method"], op["path"], why, kk.touched(kind, obj, op)))
         except Exception as e: fail("MIGRATION", "%s: not a migration file (%s: %s)" % (f, type(e).__name__, e))
-    mt = rd(U + "/bootstrap/migrate.py")
+    import ast
+    def code_of(rel):  # the file as CODE: parsed, docstrings dropped, unparsed (comments vanish; quotes normalise to ' so a token is matched with ' not ")
+        try: tr = ast.parse(rd(U + "/" + rel))
+        except SyntaxError as e: fail("MIGRATION" if "bootstrap" in rel else "QUERY", "%s does not parse (%s)" % (rel, e.msg)); return None
+        for nd in ast.walk(tr):
+            b = getattr(nd, "body", None)
+            if isinstance(nd, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and b and isinstance(b[0], ast.Expr) and isinstance(b[0].value, ast.Constant) and isinstance(b[0].value.value, str):
+                nd.body = b[1:] or [ast.Pass()]
+        return ast.unparse(tr)
+    def has(code, tok): return code is None or tok.replace('"', "'") in code
+    mt = code_of("bootstrap/migrate.py")
     for tok in ("_create/_lock", "--retry-dirty", "--destructive", "guard", "max_docs", '"status": "started"', "checksum", "os_migrations", "die(4", "def validate", '"dynamic": "strict"'):
-        if tok not in mt: fail("MIGRATION", "migrate.py lost %r" % tok)
-    if "NOTHING IS TRANSACTIONAL" not in mt or "transactional" not in rd(U + "/migrations/README.md"): fail("MIGRATION", "the non-transactional warning is missing")
-    if "https://" not in rd(U + "/bootstrap/osclient.py") or "create_default_context(cafile" not in rd(U + "/bootstrap/osclient.py"): fail("MIGRATION", "osclient.py must verify TLS and refuse http")
+        if not has(mt, tok): fail("MIGRATION", "migrate.py lost %r" % tok)
+    if "NOTHING IS TRANSACTIONAL" not in rd(U + "/bootstrap/migrate.py") or "transactional" not in rd(U + "/migrations/README.md"): fail("MIGRATION", "the non-transactional warning is missing")
+    oc = code_of("bootstrap/osclient.py")
+    if not has(oc, "https://") or not has(oc, "create_default_context(cafile"): fail("MIGRATION", "osclient.py must verify TLS and refuse http")
 
     # ---------- QUERY ----------
     ql = load_py(U + "/gates/query_lint.py", "os_query_lint")
@@ -531,9 +544,9 @@ def _main(R, MANIFEST, ONLY):
         n = jl(U + "/" + f) or {}
         if ql and not ql.lint(n.get("body")) and not (ql.fields(n.get("body") or {}) - set(MAPPING)): fail("QUERY", "negative %s is not refused by the lint" % f)
     if len([x for x in seen if x.startswith("gates/negative/")]) < 5: fail("QUERY", "fewer than five negative queries")
-    gt = rd(U + "/gates/query_gate.py")
+    gt = code_of("gates/query_gate.py")
     for tok in ("_validate/query?explain=true", "profile=True", "strict_dynamic_mapping_exception", "total_fields", "forbid_profile_types", "need(refused"):
-        if tok not in gt: fail("QUERY", "query_gate.py lost %r" % tok)
+        if not has(gt, tok): fail("QUERY", "query_gate.py lost %r" % tok)
     # restore_drill.py must carry its OWN time bounds and refuse a timed-out page. A real AST walk over the data flow (a string in a dead constant,
     # a comment or a docstring satisfies nothing): (a) EVERY `.call(` whose path expression (Constant, BinOp or f-string) mentions _search is counted and
     # exactly one may exist, a POST whose path carries cancel_after_time_interval=5m; (b) the dict literal bound ONCE to the name passed to that call has
@@ -541,7 +554,6 @@ def _main(R, MANIFEST, ONLY):
     # (c) an If among the DIRECT statements of the block holding the call, after it, tests exactly r.get("timed_out") on that call's response and raises
     # SystemExit (an If in a nested function that is never called does not count); (d) the client the call is made on is built (the call's receiver, traced
     # through the caller of the function when it is a parameter) by a Client(...) / <module>.Client(...) with timeout >= 330, and no Client is built without it.
-    import ast
     _dt = ast.parse(rd(U + "/gates/restore_drill.py"))
     def _sc(n): return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
     def _strs(n): return [x.value for x in ast.walk(n) if isinstance(x, ast.Constant) and isinstance(x.value, str)]
@@ -586,13 +598,23 @@ def _main(R, MANIFEST, ONLY):
         stmt = host[0][0][host[0][1]] if host else None
         rn = None
         if isinstance(stmt, ast.Assign) and stmt.value is call and isinstance(stmt.targets[0], ast.Tuple) and len(stmt.targets[0].elts) == 2 and isinstance(stmt.targets[0].elts[1], ast.Name): rn = stmt.targets[0].elts[1].id
-        def tests_timed_out(t): return (isinstance(t, ast.Call) and isinstance(t.func, ast.Attribute) and t.func.attr == "get" and isinstance(t.func.value, ast.Name)
-                                        and t.func.value.id == rn and rn is not None and len(t.args) == 1 and _sc(t.args[0]) == "timed_out")
+        def _acc(x, key):  # `B.get(key)`, `B.get(key, <constant or empty dict>)` or `B[key]` -> B, else None
+            if isinstance(x, ast.Subscript) and _sc(x.slice) == key: return x.value
+            if (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "get" and 1 <= len(x.args) <= 2 and not x.keywords and _sc(x.args[0]) == key
+                    and (len(x.args) == 1 or isinstance(x.args[1], ast.Constant) or (isinstance(x.args[1], ast.Dict) and not x.args[1].keys))): return x.func.value
+            return None
+        def _orempty(v):  # `(E or {})` -> E
+            return v.values[0] if isinstance(v, ast.BoolOp) and isinstance(v.op, ast.Or) and len(v.values) == 2 and isinstance(v.values[1], ast.Dict) and not v.values[1].keys else v
+        def _isrn(v): return isinstance(v, ast.Name) and rn is not None and v.id == rn
+        def tests_timed_out(t): return _isrn(_acc(t, "timed_out"))
         direct = host[0][0][host[0][1] + 1:] if host else []
         ifs = [i for i in direct if isinstance(i, ast.If) and tests_timed_out(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
         if not ifs: out.append('no `if <response>.get("timed_out"): raise SystemExit(...)` among the direct statements after the _search call (a partial page must fail the drill)')
-        def tests_shards(t): return "'_shards'" in ast.dump(t) and "'failed'" in ast.dump(t)  # (r.get("_shards") or {}).get("failed")
-        sifs = [i for i in direct if isinstance(i, ast.If) and tests_shards(i.test) and rn is not None and "'%s'" % rn in ast.dump(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
+        def tests_shards(t):  # the test IS `(<rn>.get("_shards") or {}).get("failed")`, also `.get("_shards", {})`, `.get("failed", 0)`, `r["_shards"]["failed"]`, optionally `> 0` / `!= 0`
+            if isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], (ast.Gt, ast.NotEq)) and isinstance(t.comparators[0], ast.Constant) and t.comparators[0].value == 0: t = t.left
+            f = _acc(t, "failed")
+            return f is not None and _isrn(_acc(_orempty(f), "_shards"))
+        sifs = [i for i in direct if isinstance(i, ast.If) and tests_shards(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
         if not sifs: out.append('no `if (<response>.get("_shards") or {}).get("failed"): raise SystemExit(...)` among the direct statements after the _search call (a page with a shard failure is partial)')
         cl = [n for n in ast.walk(tree) if _is_client(n)]
         if not cl or not all(_sock_ok(c_) for c_ in cl):
