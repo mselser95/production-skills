@@ -1,0 +1,165 @@
+# kotlin-unit.yml -- CI for this Kotlin unit: the ONE copy of the workflow, placed at the repository root by
+# the assembler. It never names a unit; it runs the same make targets a developer runs. Every gate runs
+# through gates/in-jdk.sh in the JDK image pinned by digest in image.lock (docker is preinstalled on the
+# runner). No secrets are used or referenced. The `paths` filters list every build-relevant file the
+# check (scripts/service-kotlin-check.sh, rule `workflow`) pins, so a change to any of them triggers the
+# run; the Gradle home is cached by the CONTENT of the locks and the verification metadata.
+name: kotlin-unit
+
+on:
+  pull_request:
+    paths:
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle.lockfile"
+      - "settings-gradle.lockfile"
+      - "buildscript-gradle.lockfile"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "src/**"
+      - "gates/**"
+      - "observability/**"
+      - ".github/workflows/kotlin-unit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradle.lockfile"
+      - "settings-gradle.lockfile"
+      - "buildscript-gradle.lockfile"
+      - "gradle/**"
+      - "gradlew"
+      - "gradlew.bat"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "src/**"
+      - "gates/**"
+      - "observability/**"
+      - ".github/workflows/kotlin-unit.yml"
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kotlin-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-fast:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f gradlew ] && [ -f image.lock ] && [ -f build.gradle.kts ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no Kotlin unit at the repository root: the unit files are missing"; exit 1; fi
+      - name: base-ref check
+        if: github.event_name == 'pull_request' && steps.guard.outputs.unit == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base="origin/$BASE_REF"
+          prefix="$(git rev-parse --show-prefix)"
+          if git show "$base:${prefix}gates/base-check.sh" > "$RUNNER_TEMP/base-check.sh" 2>/dev/null; then bash "$RUNNER_TEMP/base-check.sh" "$base"; else bash gates/base-check.sh "$base"; fi
+      - name: gradle home
+        if: steps.guard.outputs.unit == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ inputs.working-directory || '.' }}/.gradle-home
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/settings-gradle.lockfile', '**/buildscript-gradle.lockfile', '**/verification-metadata.xml', '**/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - if: steps.guard.outputs.unit == 'true'
+        run: make check-fast
+
+  verify:
+    if: github.event_name != 'schedule'
+    needs: check-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f gradlew ] && [ -f image.lock ] && [ -f build.gradle.kts ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no Kotlin unit at the repository root: the unit files are missing"; exit 1; fi
+      - name: gradle home
+        if: steps.guard.outputs.unit == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ inputs.working-directory || '.' }}/.gradle-home
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/settings-gradle.lockfile', '**/buildscript-gradle.lockfile', '**/verification-metadata.xml', '**/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify
+
+  nightly:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f gradlew ] && [ -f image.lock ] && [ -f build.gradle.kts ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no Kotlin unit at the repository root: the unit files are missing"; exit 1; fi
+      - if: steps.guard.outputs.unit == 'true'
+        run: make audit
