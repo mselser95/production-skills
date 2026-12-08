@@ -60,6 +60,7 @@ internal static class ServiceHost
 
         var app = builder.Build();
         _ = app.Services.GetRequiredService<PrometheusText>(); // listening BEFORE the first measurement
+        _ = app.Services.GetRequiredService<LedgerService>(); // recover NOW: a corrupt journal throws RecoveryException before anything listens
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Svc");
         app.Lifetime.ApplicationStarted.Register(() => Log.Listening(logger, config.Host, config.Port, config.Revision));
         app.Lifetime.ApplicationStopping.Register(() => Log.ShuttingDown(logger, config.ShutdownDrainMs));

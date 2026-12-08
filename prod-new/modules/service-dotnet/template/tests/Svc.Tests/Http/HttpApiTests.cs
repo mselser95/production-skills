@@ -1,6 +1,9 @@
-// verifies: units_ledger/http_surface, units_ledger/write_authn, units_ledger/http_hardening, units_ledger/trace_propagation
+// verifies: units_ledger/recovery_rebuild_from_log, units_ledger/http_surface, units_ledger/write_authn, units_ledger/http_hardening, units_ledger/trace_propagation
 using System.Diagnostics;
 using System.Net;
+using Svc.Core;
+using Svc.Orchestration;
+using Svc.Shell.Adapters;
 
 namespace Svc.Tests.Http;
 
@@ -67,5 +70,27 @@ public class HttpApiTests
         }
 
         Assert.Equal("0af7651916cd43dd8448eb211c80319c", span.TraceId.ToHexString());
+    }
+
+    [Fact]
+    public async Task A_service_started_over_a_journal_is_ready_and_serves_the_recovered_balance()
+    {
+        var log = new MemoryLog();
+        log.Append(new LedgerEvent("a", CommandKind.Deposit, 70));
+        await using var h = await Harness.StartAsync(log: log);
+        Assert.Equal(HttpStatusCode.OK, (await h.Client.GetAsync("/readyz")).StatusCode);
+        Assert.Contains("\"balance_minor\":70", await h.Client.GetStringAsync("/balance"), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await h.Client.SendAsync(h.Post("/deposit", """{"id":"a","amount":70}"""))).StatusCode);
+        Assert.Contains("\"balance_minor\":70", await h.Client.GetStringAsync("/balance"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_corrupt_journal_stops_the_start_so_no_listener_ever_answers_ready()
+    {
+        var log = new MemoryLog();
+        log.Append(new LedgerEvent("a", CommandKind.Deposit, 5));
+        log.Append(new LedgerEvent("w", CommandKind.Withdraw, 9191));
+        var failure = await Assert.ThrowsAsync<RecoveryException>(() => Harness.StartAsync(log: log));
+        Assert.Contains("entry 1 (id w)", failure.Message, StringComparison.Ordinal);
     }
 }

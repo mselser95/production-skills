@@ -1,3 +1,4 @@
+using Svc.Orchestration;
 using Svc.Shell;
 using Svc.Shell.Platform;
 
@@ -31,4 +32,9 @@ catch (ConfigException e)
 {
     await Console.Error.WriteLineAsync($"config error: {e.Message}");
     return 2;
+}
+catch (RecoveryException e)
+{
+    await Console.Error.WriteLineAsync($"recovery error: {e.Message}");
+    return 3;
 }

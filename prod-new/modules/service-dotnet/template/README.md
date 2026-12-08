@@ -33,6 +33,19 @@ script prove it from both sides.
 `GET /healthz` (liveness), `GET /readyz` (503 once shutdown starts), `GET /metrics` (Prometheus text),
 `GET /balance`, `POST /deposit` and `POST /withdraw` (JSON `{"id","amount"}`, bearer token).
 
+## Recovery
+
+At start `LedgerService` rebuilds its state from the journal (`ILedgerLog.Load`) with `LedgerRules.Recover`. Only admitted events are
+ever appended, so every entry must apply: the first one the rules refuse (invalid, an uncovered withdrawal, past the ceiling, or an
+id already seen) is corruption, and recovery fails with `RecoveryException` naming the entry index and id (never an amount; an id that
+is not a valid id is not echoed). `ServiceHost.Build` resolves the service before the listener exists, so a corrupt journal ends the
+process: stderr `recovery error: ...`, exit code 3 (a bad config is exit 2). There is no state in which the service is up with a
+partial ledger. The applied-id set is unbounded here, so a journalled duplicate is a contradiction of the service's own invariant,
+not something a window forgot.
+
+Not proven: a durable `ILedgerLog` adapter (the shipped `MemoryLog` cannot be corrupt across processes), and a crash between the
+journal append and the state advance (the in-memory state is lost with the process; the journal is the truth on the next start).
+
 ## Gates
 
 `make check-fast`: hermetic preflight, restore in locked mode, `dotnet format --verify-no-changes`, build
