@@ -1,0 +1,62 @@
+{"schema": 2, "pattern": "negative", "vectors": [
+ {"id": "negative.notfound-is-cached-under-its-own-ttl", "title": "a missing row is remembered with a marker and the short negative TTL, not the positive one", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "get", "key": "u:9", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": null, "source": "origin-notfound"}, "b": {"value": null, "source": "negative"}}, "calls": {"origin_load": 1}, "store": {"u:9": {"value": {"neg": true}, "ttl_ms": 30000}}}},
+ {"id": "negative.negative-entry-expires-at-the-short-ttl", "title": "one millisecond before the negative TTL the marker answers; at the TTL the origin is asked again", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "tick", "ms": 29999},
+   {"op": "get", "key": "u:9", "as": "b"},
+   {"op": "tick", "ms": 1},
+   {"op": "get", "key": "u:9", "as": "c"}
+  ],
+  "expect": {"results": {"b": {"source": "negative"}, "c": {"source": "origin-notfound"}}, "calls": {"origin_load": 2}}},
+ {"id": "negative.create-clears-the-marker", "title": "creating the row deletes the negative marker, so the new row is visible at once", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "write", "key": "u:9", "value": "new"},
+   {"op": "get", "key": "u:9", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"value": "new", "source": "origin"}}, "store": {"u:9": {"value": {"val": "new"}}}}},
+ {"id": "negative.origin-error-is-not-not-found", "title": "a failed load is never cached as 'does not exist': the next read finds the row", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"error": "origin"}, "b": {"value": "v1", "source": "origin"}}}},
+ {"id": "negative.positive-entries-keep-the-long-ttl", "title": "a found row is cached under the positive TTL", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"store": {"u:1": {"value": {"val": "v1"}, "ttl_ms": 600000}}}},
+ {"id": "negative.create-racing-a-marker-write-is-refused", "title": "a reader that found the row missing before a create cannot store its marker after it: the lease the create voided refuses the fill", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:9"}, {"name": "w", "do": "write", "key": "u:9", "value": "new"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:9", "as": "after"}
+  ],
+  "expect": {"results": {"r": {"value": null, "source": "origin-notfound"}, "after": {"value": "new", "source": "origin"}}, "metrics": {"fill_refused": 1}, "store": {"u:9": {"value": {"val": "new"}}}}},
+ {"id": "negative.unguarded-marker-bound-is-the-negative-ttl", "title": "FAILURE MODE, the specified fallback when the store has no guarded fill: the row is invisible for at most neg_ttl_ms", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000, "guard": "none"}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:9"}, {"name": "w", "do": "write", "key": "u:9", "value": "new"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:9", "as": "hidden"},
+   {"op": "tick", "ms": 30000},
+   {"op": "get", "key": "u:9", "as": "visible"}
+  ],
+  "expect": {"results": {"hidden": {"value": null, "source": "negative"}, "visible": {"value": "new", "source": "origin"}}}},
+ {"id": "negative.store-error-is-never-cached-as-absence", "title": "a failing store read is not a hit and not an absence: the origin answers and nothing is written", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "get", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin", "error": null}}, "store": {"u:1": null}, "metrics": {"store_error": 1}}},
+ {"id": "negative.store-error-on-a-missing-row-writes-no-marker", "title": "when the store read fails and the row is really missing, no marker is written without a lease", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "get", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:9", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": null, "source": "origin-notfound"}}, "store": {"u:9": null}}}
+]}

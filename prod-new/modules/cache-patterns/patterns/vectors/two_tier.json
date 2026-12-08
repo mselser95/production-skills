@@ -1,0 +1,107 @@
+{"schema": 2, "pattern": "two_tier", "vectors": [
+ {"id": "two_tier.second-read-is-served-by-l1", "title": "the second read in one process never reaches the shared store", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "A"}
+  ],
+  "expect": {"results": {"a": {"source": "origin"}, "b": {"source": "l1"}}, "calls": {"store_get": 1, "origin_load": 1}}},
+ {"id": "two_tier.l2-hit-fills-l1", "title": "a second process reads the shared tier once, then its own L1", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"},
+   {"op": "get", "key": "u:1", "as": "c", "node": "B"}
+  ],
+  "expect": {"results": {"b": {"source": "l2"}, "c": {"source": "l1"}}, "calls": {"origin_load": 1}}},
+ {"id": "two_tier.write-invalidates-every-l1-through-the-bus", "title": "a write deletes the shared entry and the other process's L1 entry via the bus", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"},
+   {"op": "write", "key": "u:1", "value": "v2", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "after", "node": "B"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "origin"}}}},
+ {"id": "two_tier.lost-bus-message-is-bounded-by-the-l1-ttl", "title": "when the invalidation message is lost the other process serves the old value until its L1 TTL, and not a moment longer", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"},
+   {"op": "fault", "target": "bus", "on": "deliver", "mode": "drop", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "s0", "node": "B"},
+   {"op": "tick", "ms": 4999},
+   {"op": "get", "key": "u:1", "as": "s1", "node": "B"},
+   {"op": "tick", "ms": 1},
+   {"op": "get", "key": "u:1", "as": "fresh", "node": "B"}
+  ],
+  "expect": {"results": {"s0": {"value": "v1", "source": "l1"}, "s1": {"value": "v1", "source": "l1"}, "fresh": {"value": "v2", "source": "origin"}}, "metrics": {"bus_dropped": 1}}},
+ {"id": "two_tier.l1-never-outlives-its-l2-entry", "title": "with both the shared delete and the bus message lost, staleness is still bounded by the L2 TTL because L1 inherits the remaining life", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 8000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "tick", "ms": 4000},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"},
+   {"op": "fault", "target": "store", "on": "delete", "mode": "drop", "times": 1},
+   {"op": "fault", "target": "bus", "on": "deliver", "mode": "drop", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "s0", "node": "B"},
+   {"op": "tick", "ms": 3999},
+   {"op": "get", "key": "u:1", "as": "s1", "node": "B"},
+   {"op": "tick", "ms": 1},
+   {"op": "get", "key": "u:1", "as": "fresh", "node": "B"}
+  ],
+  "expect": {"results": {"s0": {"value": "v1"}, "s1": {"value": "v1"}, "fresh": {"value": "v2", "source": "origin"}}}},
+ {"id": "two_tier.l1-is-bounded", "title": "an L1 never holds more than l1_max_entries entries", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"k:1": "a", "k:2": "b", "k:3": "c"}},
+  "steps": [
+   {"op": "get", "key": "k:1", "as": "a"},
+   {"op": "get", "key": "k:2", "as": "b"},
+   {"op": "get", "key": "k:3", "as": "c"}
+  ],
+  "expect": {"metrics": {"l1_size": {"n0": {"le": 2}}}}},
+ {"id": "two_tier.writer-sees-its-own-write-at-once", "title": "the writing process drops its own L1 entry before anything else can fail", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "write", "key": "u:1", "value": "v2", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "A"}
+  ],
+  "expect": {"results": {"b": {"value": "v2"}}}},
+ {"id": "two_tier.l1-longer-than-l2-is-refused", "title": "an L1 TTL above the L2 TTL is refused: L1 could outlive the entry it copies", "subject": "two_tier", "config": {"l1_ttl_ms": 9000, "l2_ttl_ms": 8000, "l1_max_entries": 2}, "expect_config_error": true,
+  "steps": [
+  ],
+  "expect": {}},
+ {"id": "two_tier.stale-l2-fill-is-refused-by-the-lease", "title": "a reader that loaded before a write cannot fill L2 (or its own L1) after it", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1", "node": "A"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2", "node": "B"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "after", "node": "A"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "origin"}}, "metrics": {"fill_refused": 1}, "store": {"u:1": {"value": "v2"}}}},
+ {"id": "two_tier.unguarded-l2-fill-leaves-the-old-value-until-the-l2-ttl", "title": "FAILURE MODE, the specified fallback without a guarded fill: the stale value sits in L2 for the whole L2 TTL and is copied into L1 each time", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2, "l2_guard": "none"}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1", "node": "A"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2", "node": "B"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "s0", "node": "A"},
+   {"op": "tick", "ms": 5000},
+   {"op": "get", "key": "u:1", "as": "s1", "node": "A"},
+   {"op": "tick", "ms": 55000},
+   {"op": "get", "key": "u:1", "as": "fresh", "node": "A"}
+  ],
+  "expect": {"results": {"s0": {"value": "v1", "source": "l1"}, "s1": {"value": "v1", "source": "l2"}, "fresh": {"value": "v2", "source": "origin"}}}},
+ {"id": "two_tier.delayed-invalidation-is-bounded-by-the-l1-ttl", "title": "a bus message delayed past the L1 TTL changes nothing: the L1 entry expires on its own, so the bound holds whatever the bus does", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"},
+   {"op": "fault", "target": "bus", "on": "deliver", "mode": "slow", "times": 1, "ms": 9999},
+   {"op": "write", "key": "u:1", "value": "v2", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "s0", "node": "B"},
+   {"op": "tick", "ms": 5000},
+   {"op": "get", "key": "u:1", "as": "fresh", "node": "B"}
+  ],
+  "expect": {"results": {"s0": {"value": "v1", "source": "l1"}, "fresh": {"value": "v2", "source": "origin"}}, "metrics": {"bus_delayed": 1}}},
+ {"id": "two_tier.delayed-invalidation-arriving-in-time-clears-l1", "title": "a delayed message that arrives inside the L1 TTL clears the L1 entry when it arrives", "subject": "two_tier", "config": {"l1_ttl_ms": 5000, "l2_ttl_ms": 60000, "l1_max_entries": 2}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"},
+   {"op": "fault", "target": "bus", "on": "deliver", "mode": "slow", "times": 1, "ms": 3000},
+   {"op": "write", "key": "u:1", "value": "v2", "node": "A"},
+   {"op": "get", "key": "u:1", "as": "s0", "node": "B"},
+   {"op": "tick", "ms": 3000},
+   {"op": "get", "key": "u:1", "as": "fresh", "node": "B"}
+  ],
+  "expect": {"results": {"s0": {"value": "v1", "source": "l1"}, "fresh": {"value": "v2", "source": "origin"}}}}
+]}

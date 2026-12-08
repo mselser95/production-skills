@@ -1,0 +1,54 @@
+{"schema": 2, "pattern": "write_through", "vectors": [
+ {"id": "write_through.write-populates-cache", "title": "a write commits, then caches the value under its version: the next read is a hit and loads nothing", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v2", "source": "hit"}}, "calls": {"origin_load": 0, "origin_commit": 1}, "store": {"u:1": {"value": {"v": 2, "val": "v2"}}}}},
+ {"id": "write_through.failed-commit-leaves-cache-untouched", "title": "a write that fails to commit never reaches the cache", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "origin", "on": "commit", "mode": "fail", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"w": {"error": "origin"}, "b": {"value": "v1", "source": "hit"}}, "store": {"u:1": {"value": {"v": 1, "val": "v1"}}}}},
+ {"id": "write_through.older-version-never-replaces-newer", "title": "a slow reader holding version 1 cannot overwrite the version 2 a writer cached meanwhile", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "hit"}}, "metrics": {"older_refused": 1}}},
+ {"id": "write_through.cache-set-failure-deletes-the-old-value", "title": "a write whose cache put fails still succeeds, and removes the old cached value so a read cannot serve it", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"w": {"source": "committed", "error": null}, "b": {"value": "v2", "source": "origin"}}, "metrics": {"store_error": 1}}},
+ {"id": "write_through.unguarded-put-bound-is-the-ttl", "title": "FAILURE MODE, the specified fallback without an atomic version compare: the older reader's put wins and is served until the TTL", "subject": "write_through", "config": {"ttl_ms": 1000, "guard": "none"}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "u:1", "as": "healed"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}}},
+ {"id": "write_through.tombstone-blocks-an-older-fill-after-the-repair", "title": "after a failed put the repair leaves a tombstone carrying the version, so an older reader's fill arriving later is still refused", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "origin"}}, "metrics": {"store_error": 1, "older_refused": 1}}},
+ {"id": "write_through.evicted-tombstone-lets-an-older-fill-win", "title": "FAILURE MODE: if the tombstone is evicted before an older reader's fill arrives the guard is gone and the stale value is served for at most the TTL", "subject": "write_through", "config": {"ttl_ms": 1000}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2"}], "order": ["r", "w", "w", {"evict": "u:1"}]},
+   {"op": "get", "key": "u:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "u:1", "as": "healed"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}, "metrics": {"older_refused": 0}}}
+]}

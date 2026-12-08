@@ -4,14 +4,14 @@ cite: paper:tao
 evidence: moderate
 thresholds: derived
 decision: when writes go through the cache layer (write-through) or are acknowledged from it and flushed later (write-behind), and what each loses on a crash; delete-after-commit is the default in cache-aside-and-invalidation
-tools: cache-redis
+tools: cache-patterns, cache-redis
 related: cache-aside-and-invalidation, cache-consistency-at-scale, read-through-and-refresh-ahead-choice
 ---
 ## When
 Preconditions: You know the write rate per key, the share of writes that are read back within the staleness budget, and whether a lost acknowledged write is acceptable (almost never for money or inventory). [own: write-behind is only safe for data a replay or a user retry can rebuild]
 Scale: Revisit when a key group takes more than 50 writes per second or when more than 30 percent of writes are read back within seconds. [own: both figures are assumed thresholds for when delete-after-commit costs one extra read per write]
 ## Choose
-- Start from delete-after-commit as cache-aside-and-invalidation decides, and leave it only for the cases below. [own: the default needs no second mechanism] [tools: cache-redis]
+- Start from delete-after-commit as cache-aside-and-invalidation decides, and leave it only for the cases below. [own: the default needs no second mechanism] [tools: cache-redis, cache-patterns]
 - Use write-through where one layer owns both the cache and the database for an object family: the write goes through that layer, which commits and then updates or invalidates its own copies, and that single owner serialises races. [cite: paper:tao]
 - Pick write-through over delete-after-commit only when the read-back share is high enough that the extra read after each delete matters: at 100 writes per second with 60 percent read back, deletion adds about 60 origin reads per second. [own: 100 x 0.6 = 60 extra reads per second]
 - Treat write-behind (acknowledge from the cache, flush to the database later) as a durability decision, not a latency trick: the loss window on a crash is the flush interval plus the queue depth divided by the drain rate, so bound all three and persist the queue. [own: at 500 writes per second, a 2 s flush and a backlog of 1000 drained at 500 per second, a crash loses up to 2000 acknowledged writes by 500 x 2 + 1000] [tools: cache-redis]

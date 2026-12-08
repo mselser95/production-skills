@@ -4,16 +4,16 @@ cite: paper:rfc9111
 evidence: moderate
 thresholds: derived
 decision: whether to cache a not-found or error answer, for how long, and how to keep a cached absence from hiding data that was just created
-tools: cache-redis
+tools: cache-patterns, cache-redis
 related: cache-consistency-at-scale, ttl-budget-and-jitter, cache-key-design-and-versioning
 ---
 ## When
 Preconditions: Lookups of keys that do not exist are a measurable share of reads (miss ratio on absent keys), and creates of the same keys happen within seconds of lookups (sign-up, then read). [own: negative caching only pays when absent keys are asked for repeatedly]
 Scale: Consider it when more than 5 percent of origin reads return not-found, or when one scanner can send over 1000 distinct absent keys per second. [own: both figures are assumed thresholds for origin cost and attack volume]
 ## Choose
-- Cache a confirmed not-found with a TTL much shorter than that of a hit, 30 to 60 s as the shipped README suggests, and always shorter than the time a user waits after creating the object. [own: the cap on a wrong absence equals the negative TTL] [tools: cache-redis]
-- Make a create delete the negative entry for its key after commit, the same rule as for updates, so only a lost delete is bounded by the short TTL. [own: create is a write and must invalidate]
-- Store the marker as a distinct sentinel value and never as an empty value, so a null result and a real empty record cannot be confused and a reader cannot treat absence as data. [own: an empty string stored as a hit would be returned as a valid object]
+- Cache a confirmed not-found with a TTL much shorter than that of a hit, 30 to 60 s as the shipped README suggests, and always shorter than the time a user waits after creating the object. [own: the cap on a wrong absence equals the negative TTL] [tools: cache-redis, cache-patterns]
+- Make a create delete the negative entry for its key after commit, the same rule as for updates, so only a lost delete is bounded by the short TTL. [own: create is a write and must invalidate] [tools: cache-patterns]
+- Store the marker as a distinct sentinel value and never as an empty value, so a null result and a real empty record cannot be confused and a reader cannot treat absence as data. [own: an empty string stored as a hit would be returned as a valid object] [tools: cache-patterns]
 - Cache only definitive absences (not-found from the source of truth); never cache a timeout, a 5xx or a read from a replica that has not caught up. [own: a timeout or 5xx says nothing about whether the data exists]
 - Against key-guessing floods, put a compact membership check in front instead of storing a sentinel per guessed key, so cache memory is not driven by the attacker. [own: 1000 absent keys per second x 60 s x 100 bytes = 6 MB per minute of junk]
 ## Avoid

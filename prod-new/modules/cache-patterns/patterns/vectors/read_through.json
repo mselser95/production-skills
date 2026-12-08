@@ -1,0 +1,36 @@
+{"schema": 2, "pattern": "read_through", "vectors": [
+ {"id": "read_through.loads-once-then-hits", "title": "the cache layer loads on a miss and serves the next read from the store", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin"}, "b": {"source": "hit"}}, "calls": {"origin_load": 1}, "store": {"u:1": {"ttl_ms": 60000}}}},
+ {"id": "read_through.loader-error-propagates-and-is-not-cached", "title": "a failed load is an error to the caller, stores nothing, and the next read tries again", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": null, "error": "origin"}, "b": {"value": "v1", "source": "origin", "error": null}}, "calls": {"origin_load": 2}}},
+ {"id": "read_through.cache-outage-fails-open", "title": "a store that fails on read and on write still yields the origin's value", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "get", "mode": "fail", "times": 1},
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin", "error": null}}, "store": {"u:1": null}, "metrics": {"store_error": 2}}},
+ {"id": "read_through.notfound-is-not-cached-here", "title": "plain read-through stores nothing for a missing row (negative caching is its own pattern)", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "get", "key": "u:9", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": null, "source": "origin-notfound"}, "b": {"source": "origin-notfound"}}, "calls": {"origin_load": 2}, "store": {"u:9": null}}},
+ {"id": "read_through.unguarded-fill-race-bound-is-the-ttl", "title": "FAILURE MODE, stated bound: the read-through fill has no guard, so a reader that loaded before a write can refill the key after the delete and is served stale for at most the TTL (use the cache-aside lease where that is not enough)", "subject": "read_through", "config": {"ttl_ms": 1000}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "u:1"}, {"name": "w", "do": "write", "key": "u:1", "value": "v2"}], "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "u:1", "as": "healed"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}}}
+]}

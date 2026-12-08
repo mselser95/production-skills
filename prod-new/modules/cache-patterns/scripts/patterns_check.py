@@ -1,0 +1,283 @@
+"""patterns_check.py -- static check of the cache-patterns module's own files.
+
+THREAT MODEL: a guard against honest drift (a pattern added without its contract or vectors, a vector nobody runs, a contract that
+names a vector that is gone, a reference that grew a sleep). It is not a sandbox and does not defend against a contributor who
+edits the check itself or writes a vector that passes for the wrong reason; the mutation tests (tests/mutants.py) and review
+cover that. It reads files only: it does not run the reference. The module's behaviour is proven by the vector tests, not here.
+
+Rules (each failure prints `FAIL <RULE>: <message>`):
+  INDEX      patterns.tsv lists every pattern with a contract file and a vectors file; neither directory holds a file the table lacks
+  CONTRACT   a contract has its four sections and names every vector id of its pattern; a contract whose guarantee needs an atomic
+             store primitive (aside, write_through, negative, two_tier, stampede, guards) also has "## Store requirements" with the cache-redis sentence
+  VECTORS    each vector file is schema-valid (the runner's own validator), belongs to its pattern, uses only its pattern's subjects
+             and asserts something
+  SUBJECT    every subject the table names is registered in ref/patterns.py with a class that has `_get`, and every registered subject
+             is named by some pattern
+  TESTS      every vector id appears in a test file; every mutant's `kills` names a real vector; every pattern has a mutant
+  TIME       no vector uses a sleeping op; no reference or test file calls a sleep function
+  HERMETIC   the reference imports no clock, random source, thread, process or network module
+usage: patterns_check.py [--root DIR] [--only RULE]      Final line: `patterns-check: FAIL <N>`. Exit 0 clean, 1 a rule failed, 2 usage.
+"""
+import ast
+import importlib.util
+import json
+import os
+import re
+import sys
+
+sys.dont_write_bytecode = True
+RULES = ("INDEX", "CONTRACT", "VECTORS", "SUBJECT", "TESTS", "TIME", "HERMETIC")
+SECTIONS = ("## Contract", "## Failure modes", "## Bound", "## Vectors")
+# contracts whose guarantee needs an atomic compare-and-set from the store: they must say which primitive, per store
+STORE_GUARDED = ("aside", "write_through", "negative", "two_tier", "stampede", "guards")
+REDIS_SENTENCE = "cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL"
+SLEEP_OPS = {"sleep", "wait", "delay", "pause", "real_time", "wall_clock"}
+BANNED_CORE = {"time", "random", "threading", "socket", "subprocess", "asyncio", "urllib", "http", "datetime", "os", "secrets",
+               "multiprocessing", "select", "ssl", "requests", "signal", "sched"}
+BANNED_RUNNER = BANNED_CORE - {"os"}
+SLEEP_CALL = re.compile(r"\bsleep\s*\(")
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def rd_json(path):
+    try:
+        return json.loads(read(path)), None
+    except (OSError, ValueError) as e:
+        return None, str(e)
+
+
+def imports_of(src):
+    out = set()
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.Import):
+            out |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+            out.add(n.module.split(".")[0])
+    return out
+
+
+def load_runner(root):
+    spec = importlib.util.spec_from_file_location("patterns_runner_under_check", os.path.join(root, "patterns", "ref", "runner.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def table(root):
+    """-> (rows, problems). rows: [(pattern, contract, vectors, [subjects])]"""
+    p = os.path.join(root, "patterns", "patterns.tsv")
+    if not os.path.isfile(p):
+        return [], ["INDEX: patterns/patterns.tsv is missing"]
+    lines = [ln for ln in read(p).splitlines() if ln.strip()]
+    if not lines or lines[0] != "pattern\tcontract\tvectors\tsubjects":
+        return [], ["INDEX: patterns.tsv must start with the header pattern<TAB>contract<TAB>vectors<TAB>subjects"]
+    rows, bad, seen = [], [], set()
+    for ln in lines[1:]:
+        c = ln.split("\t")
+        if len(c) != 4 or not all(c):
+            bad.append("INDEX: malformed patterns.tsv row %r" % ln)
+            continue
+        if c[0] in seen:
+            bad.append("INDEX: pattern %s is listed twice" % c[0])
+        seen.add(c[0])
+        rows.append((c[0], c[1], c[2], c[3].split(",")))
+    if not rows:
+        bad.append("INDEX: patterns.tsv lists no pattern")
+    return rows, bad
+
+
+def registered_subjects(src):
+    """{subject name: class name} from the SUBJECTS dict of ref/patterns.py, and {class name: set of method names}."""
+    tree = ast.parse(src)
+    subj, classes = {}, {}
+    for n in tree.body:
+        if isinstance(n, ast.ClassDef):
+            classes[n.name] = {m.name for m in n.body if isinstance(m, ast.FunctionDef)}
+            for b in n.bases:
+                if isinstance(b, ast.Name):
+                    classes[n.name].add("<base:%s>" % b.id)
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "SUBJECTS" for t in n.targets) and isinstance(n.value, ast.Dict):
+            for k, v in zip(n.value.keys, n.value.values):
+                if isinstance(k, ast.Constant) and isinstance(v, ast.Name):
+                    subj[k.value] = v.id
+    return subj, classes
+
+
+def has_get(classes, name, depth=0):
+    if name not in classes or name == "Subject" or depth > 5:  # the abstract base defines `_get` to raise: it is not an implementation
+        return False
+    if "_get" in classes[name]:
+        return True
+    return any(has_get(classes, m[6:-1], depth + 1) for m in classes[name] if m.startswith("<base:"))
+
+
+def check(root, only=None):
+    out = []
+    want = (lambda r: only is None or r == only)
+    rows, bad = table(root)
+    if want("INDEX"):
+        out += bad
+    pat = os.path.join(root, "patterns")
+    if want("INDEX") and rows:
+        for p, c, v, _ in rows:
+            for kind, rel in (("contract", c), ("vectors", v)):
+                if not os.path.isfile(os.path.join(pat, rel)):
+                    out.append("INDEX: pattern %s: %s file %s is missing" % (p, kind, rel))
+        listed_c, listed_v = {c for _, c, _, _ in rows}, {v for _, _, v, _ in rows}
+        for d, ext, listed in (("contracts", ".md", listed_c), ("vectors", ".json", listed_v)):
+            dp = os.path.join(pat, d)
+            for fn in sorted(os.listdir(dp)) if os.path.isdir(dp) else []:
+                if fn.endswith(ext) and "%s/%s" % (d, fn) not in listed:
+                    out.append("INDEX: %s/%s is in no row of patterns.tsv" % (d, fn))
+    docs, ids = {}, {}
+    for p, c, v, _ in rows:
+        vp = os.path.join(pat, v)
+        if os.path.isfile(vp):
+            d, err = rd_json(vp)
+            if err:
+                if want("VECTORS"):
+                    out.append("VECTORS: %s is not valid JSON: %s" % (v, err))
+            else:
+                docs[p] = d
+                ids[p] = [x.get("id") for x in d.get("vectors", []) if isinstance(x, dict)] if isinstance(d, dict) else []
+    if want("CONTRACT"):
+        for p, c, v, _ in rows:
+            cp = os.path.join(pat, c)
+            if not os.path.isfile(cp):
+                continue
+            text = read(cp)
+            lines = text.splitlines()
+            for s in SECTIONS:
+                if s not in lines:
+                    out.append("CONTRACT: %s lacks the section %r" % (c, s))
+            if "## Contract" in lines:
+                body = lines[lines.index("## Contract") + 1:]
+                if not any(re.match(r"\s*\d+\. ", ln) for ln in body):
+                    out.append("CONTRACT: %s has no numbered rule under '## Contract'" % c)
+            if p in STORE_GUARDED:
+                if "## Store requirements" not in lines:
+                    out.append("CONTRACT: %s lacks the section '## Store requirements'" % c)
+                elif REDIS_SENTENCE not in text.replace("\n", " "):
+                    out.append("CONTRACT: %s's Store requirements lack the cache-redis sentence" % c)
+            for i in ids.get(p, []):
+                if i and ("`%s`" % i) not in text:
+                    out.append("CONTRACT: %s does not name the vector `%s`" % (c, i))
+    reg_src = os.path.join(pat, "ref", "patterns.py")
+    subj, classes = ({}, {})
+    if os.path.isfile(reg_src):
+        subj, classes = registered_subjects(read(reg_src))
+    if want("VECTORS"):
+        try:
+            runner = load_runner(root)
+        except Exception as e:  # a runner that cannot even load is a finding, not a crash
+            out.append("VECTORS: ref/runner.py cannot be loaded: %s" % e)
+            runner = None
+        allids = {}
+        for p, c, v, subs in rows:
+            d = docs.get(p)
+            if d is None:
+                continue
+            if runner is not None:
+                out += ["VECTORS: " + e for e in runner.validate(d, set(subj) | set(subs), v)]
+            if isinstance(d, dict) and d.get("pattern") != p:
+                out.append("VECTORS: %s declares pattern %r, the table says %r" % (v, d.get("pattern"), p))
+            for x in d.get("vectors", []) if isinstance(d, dict) else []:
+                if not isinstance(x, dict):
+                    continue
+                if x.get("subject") not in subs:
+                    out.append("VECTORS: %s uses subject %r that pattern %s does not list" % (x.get("id"), x.get("subject"), p))
+                if not x.get("expect") and not x.get("expect_config_error"):
+                    out.append("VECTORS: %s asserts nothing (empty expect)" % x.get("id"))
+                if x.get("id") in allids:
+                    out.append("VECTORS: id %s appears in %s and %s" % (x["id"], allids[x["id"]], v))
+                allids[x.get("id")] = v
+    if want("SUBJECT"):
+        named = {s for _, _, _, subs in rows for s in subs}
+        if not os.path.isfile(reg_src):
+            out.append("SUBJECT: ref/patterns.py is missing")
+        else:
+            if not subj:
+                out.append("SUBJECT: ref/patterns.py registers no SUBJECTS")
+            for s in sorted(named - set(subj)):
+                out.append("SUBJECT: subject %s is named by patterns.tsv and not registered in SUBJECTS" % s)
+            for s in sorted(set(subj) - named):
+                out.append("SUBJECT: subject %s is registered and no pattern names it" % s)
+            for s, cls in sorted(subj.items()):
+                if not has_get(classes, cls):
+                    out.append("SUBJECT: subject %s (class %s) has no _get" % (s, cls))
+    tdir = os.path.join(pat, "tests")
+    tests = {fn: read(os.path.join(tdir, fn)) for fn in sorted(os.listdir(tdir)) if fn.endswith(".py")} if os.path.isdir(tdir) else {}
+    if want("TESTS"):
+        blob = "\n".join(tests.values())
+        for p in ids:
+            for i in ids[p]:
+                if i and ("'%s'" % i not in blob and '"%s"' % i not in blob):
+                    out.append("TESTS: vector %s is named by no test file" % i)
+        mp = os.path.join(tdir, "mutants.py")
+        kills = []
+        if os.path.isfile(mp):
+            try:
+                for n in ast.parse(read(mp)).body:
+                    if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "MUTANTS" for t in n.targets):
+                        kills = [m[4] for m in ast.literal_eval(n.value)]
+            except (ValueError, SyntaxError) as e:
+                out.append("TESTS: tests/mutants.py MUTANTS is not a literal list: %s" % e)
+        else:
+            out.append("TESTS: tests/mutants.py is missing")
+        every = {i for l in ids.values() for i in l}
+        for k in kills:
+            if k not in every:
+                out.append("TESTS: a mutant kills %r, which is no vector" % k)
+        for p in ids:
+            if not any(k in ids[p] for k in kills):
+                out.append("TESTS: pattern %s has no mutant that a vector of it must catch" % p)
+    if want("TIME"):
+        for p, d in docs.items():
+            for x in d.get("vectors", []) if isinstance(d, dict) else []:
+                for s in x.get("steps", []) if isinstance(x, dict) else []:
+                    if isinstance(s, dict) and (s.get("op") in SLEEP_OPS or any(k.startswith("sleep") for k in s)):
+                        out.append("TIME: vector %s uses the real-time step %r: time moves by `tick` only" % (x.get("id"), s.get("op")))
+        rd = os.path.join(pat, "ref")
+        files = [os.path.join(rd, f) for f in sorted(os.listdir(rd)) if f.endswith(".py")] if os.path.isdir(rd) else []
+        for f in files + [os.path.join(tdir, fn) for fn in tests]:
+            if SLEEP_CALL.search(read(f)):
+                out.append("TIME: %s calls a sleep function" % os.path.relpath(f, root))
+    if want("HERMETIC"):
+        rd = os.path.join(pat, "ref")
+        for f in sorted(os.listdir(rd)) if os.path.isdir(rd) else []:
+            if f.endswith(".py"):
+                banned = BANNED_RUNNER if f == "runner.py" else BANNED_CORE
+                for m in sorted(imports_of(read(os.path.join(rd, f))) & banned):
+                    out.append("HERMETIC: ref/%s imports %s (the reference reads no clock, random source, thread, process or network)" % (f, m))
+    return out
+
+
+def main(argv):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    only, i = None, 0
+    while i < len(argv):
+        if argv[i] == "--root" and i + 1 < len(argv):
+            root = os.path.abspath(argv[i + 1])
+            i += 2
+        elif argv[i] == "--only" and i + 1 < len(argv) and argv[i + 1] in RULES:
+            only = argv[i + 1]
+            i += 2
+        else:
+            print("patterns-check: usage: [--root DIR] [--only %s]" % "|".join(RULES))
+            return 2
+    try:
+        found = check(root, only)
+    except Exception as e:  # an unreadable tree is a failure, never a pass
+        found = ["INDEX: the check could not read the module: %s: %s" % (type(e).__name__, e)]
+    for f in found:
+        print("FAIL " + f)
+    print("patterns-check: FAIL %d" % len(found))
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
