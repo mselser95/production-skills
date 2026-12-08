@@ -11,7 +11,7 @@ CHECK=$MOD/scripts/clickhouse-check.sh
 if [ -f "$MOD/module.json" ]; then MF=1; echo "manifest cases: run"; else MF=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ "${SELFTEST_ANNOUNCE_ONLY:-}" = 1 ] && exit 0
 T=$(mktemp -d "${TMPDIR:-/tmp}/clickhouse-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
-exec python3 -I - "$MOD" "$CHECK" "$T" "$MF" <<'PY'
+python3 -I - "$MOD" "$CHECK" "$T" "$MF" <<'PY'
 import hashlib, os, shutil, subprocess, sys
 MOD, CHECK, T, MF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 C = "clickhouse/"
@@ -501,3 +501,9 @@ if not DUMP:
 if COUNT_ONLY: print("would run: %d ok" % would); sys.exit(0)
 print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
 PY
+rc=$?
+# END-OF-RUN ASSERTION: the trap that removes the temp dir only fires if this shell is still alive when the suite ends (an `exec` of the
+# interpreter used to replace the shell and leaked one directory per run, two with the hook-check re-run). Remove it here and fail loudly if it is still there.
+rm -rf "$T"; trap - EXIT
+if [ -e "$T" ]; then echo "FAIL [TMP] the suite's temp dir $T was not removed" >&2; rc=1; fi
+exit "$rc"

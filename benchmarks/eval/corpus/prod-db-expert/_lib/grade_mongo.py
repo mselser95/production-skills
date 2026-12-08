@@ -122,13 +122,60 @@ def rejected_tail(text, end):
     return bool(re.match(r"\s*(?:leave it|keep it as is|leave it as is|keep it unchanged)\s*(?:[.!]|\n|$)", nxt, re.I))
 
 
+# A pronoun is not a remedy. LIMIT (stated in the READMEs of the tasks it affects): an answer must NAME the remedy as code. A pronoun
+# ("create it", "do not use that one", "the second one") is resolved only in the one unambiguous case: a single createIndex call in the
+# sentence just before it, and then only a NEGATIVE pronoun counts (it rejects that call). With two or more calls before it, or an ordinal
+# ("the first", "the second", "the other", "the latter"), the grader does not guess: the right-fix calls of that sentence are NOT credited
+# (a wrong call stays counted against the answer). A positive pronoun ("then create it") credits nothing by itself.
+_PRON_SIMPLE = r"(?:it|that one|this one|that|this)"
+_PRON_ORD = r"(?:the\s+(?:first|second|third|other|latter|former|last)(?:\s+one)?|the\s+one\s+above|the\s+former|the\s+latter)"
+_PRON_ACT = re.compile(r"\b(?:(?:do\s+not|don't|never|please|then|now|just|also|simply)\s+)*(?:create|add|run|build|use|apply|choose|pick|keep|skip|ignore|reject|drop|avoid)\s+("
+                       + _PRON_ORD + "|" + _PRON_SIMPLE + r")(?![\w-])", re.I)
+
+
+def _pronoun_state(text, masked, calls):
+    """-> (rejected, uncredited): sets of call start offsets"""
+    from grade_common import NEG_BEFORE
+    rejected, uncredited = set(), set()
+    bounds = [0] + [m.end() for m in re.finditer(r"(?<=[.;])\s+|\n", masked)] + [len(masked)]
+    sents = [(bounds[k], bounds[k + 1]) for k in range(len(bounds) - 1)]
+    for k, (a, b) in enumerate(sents):
+        m = _PRON_ACT.search(masked[a:b])
+        if not m:
+            continue
+        own = [c for c in calls if a <= c[2] < b]
+        if own:                                           # the pronoun after a call in its own sentence: that call, if it is the only one before it
+            before = [c for c in own if c[3] < a + m.start(1)]
+            prev = before if len(before) == len(own) else []
+            if not prev:
+                continue                                  # the sentence names its own remedy after the pronoun: nothing to resolve
+        else:
+            if k == 0:
+                continue
+            pa, pb = sents[k - 1]
+            prev = [c for c in calls if pa <= c[2] < pb]
+            if not prev:
+                continue
+        ordinal = re.fullmatch(_PRON_ORD, m.group(1), re.I) is not None
+        negative = bool(NEG_BEFORE.search(masked[a:a + m.start(1)])) or re.search(r"\b(?:skip|avoid|ignore|reject|drop)\s+\S+$", m.group(0), re.I) is not None
+        if len(prev) == 1 and not ordinal:
+            if negative:
+                rejected.add(prev[0][2])
+        else:
+            uncredited.update(c[2] for c in prev)
+    return rejected, uncredited
+
+
 def recommended_calls(text, ok, recommended):
     """-> the createIndex calls (first 60 chars) for which ok(keys, opts, start) is False and that the answer recommends, i.e. whose
-    own clause carries no negation (grade_common.recommended, with braces masked so a key pattern stays inside one clause)"""
+    own clause carries no negation (grade_common.recommended, with braces masked so a key pattern stays inside one clause). A single-call
+    antecedent of a negative pronoun ("... it scans 4001 keys. Skip it.") is rejected; see the pronoun limit above."""
     masked = _mask_braces(text)
+    calls = create_indexes(text)
+    rejected, _ = _pronoun_state(text, masked, calls)
     bad = []
-    for keys, opts, s, e in create_indexes(text):
-        if ok(keys, opts, s):
+    for keys, opts, s, e in calls:
+        if ok(keys, opts, s) or s in rejected:
             continue
         if recommended(masked, {"w": re.escape(masked[s:e + 1])}) and not _lead_negated(text, masked, s, keys):
             bad.append(text[s:e + 1][:60])
@@ -136,11 +183,15 @@ def recommended_calls(text, ok, recommended):
 
 
 def recommended_good(text, ok, recommended):
-    """-> how many createIndex calls pass ok(keys, opts, start) AND are recommended (their own clause carries no negation).
-    "Do NOT run createIndex({...good...}); it would not help" counts for none."""
+    """-> how many createIndex calls pass ok(keys, opts, start) AND are recommended (their own clause carries no negation, no negative
+    pronoun resolves to them, and no ambiguous pronoun follows them). "Do NOT run createIndex({...good...}); it would not help" counts for none."""
     masked = _mask_braces(text)
+    calls = create_indexes(text)
+    rejected, uncredited = _pronoun_state(text, masked, calls)
     n = 0
-    for keys, opts, s, e in create_indexes(text):
+    for keys, opts, s, e in calls:
+        if s in rejected or s in uncredited:
+            continue
         if ok(keys, opts, s) and recommended(masked, {"w": re.escape(masked[s:e + 1])}) and not _lead_negated(text, masked, s, keys):
             n += 1
     return n
