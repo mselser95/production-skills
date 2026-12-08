@@ -18,6 +18,11 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
 if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-kotlin-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-kotlin-selftest.XXXXXX")"
+# a helper that is not defined ("command not found", status 127) must FAIL the suite, never be swallowed: the ERR trap is inherited by subshells, command
+# substitutions and pool jobs (set -E) and appends to a file by an absolute path, which the end of the run turns into a failure
+set -E
+HARNESS_CNF="$W/harness-cnf"
+trap 'rc=$?; if [ "$rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
 pass=0; failed=0
 cleanup() {
   local p
@@ -1514,5 +1519,6 @@ flush_jobs
 # the temp root stays small: no case may copy a cache or a build output (the largest job's scratch, measured before it was removed, and the fixture)
 read -r fixkb _ < <(du -sk "$FIX"); [ "$fixkb" -gt "$MAXKB" ] && MAXKB=$fixkb
 [ "$MAXKB" -lt 51200 ] && ok || bad "selftest scratch is ${MAXKB} KB (limit 51200): a case copied a cache or build output"
+if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
 echo "service-kotlin-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]
