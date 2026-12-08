@@ -1,0 +1,8 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "OfflineExportScanAndQuery", "Effect": "Allow", "Action": ["dynamodb:Scan", "dynamodb:Query"],
+     "Resource": ["arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders", "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders/index/gsi1_order_id"]},
+    {"Sid": "OfflineDescribe", "Effect": "Allow", "Action": ["dynamodb:DescribeTable"], "Resource": ["arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders"]}
+  ]
+}

@@ -49,6 +49,7 @@ RUN=(
  "db-opensearch|opensearch|opensearch-check.sh|opensearch-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"opensearch\"|\"language\": \"zz\"|flag|database|opensearch|norepo:the unit check-fast does not read repo.yaml (the root monorepo_check owns the unit entry)"
  "db-cassandra|cassandra|cassandra-check.sh|cassandra-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"cassandra\"|\"language\": \"zz\"|flag|database|cassandra|1"
  "db-sqlserver|sqlserver|sqlserver-check.sh|sqlserver-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"sqlserver\"|\"language\": \"zz\"|flag|database|sqlserver|1"
+ "db-dynamodb|dynamodb|dynamodb-check.sh|dynamodb-selftest.sh|^FAIL 0\$|image.lock|ONLY=\"\"; MANIFEST=\"\"|ONLY=\"\"; MANIFEST=1|\"language\":\"dynamodb\"|\"language\":\"zz\"|flag|database|dynamodb|1"
  "db-clickhouse|clickhouse|clickhouse-check.sh|clickhouse-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=0; ONLY=|MANIFEST=1; ONLY=|\"language\": \"clickhouse\"|\"language\": \"zz\"|flag|database|clickhouse|repo.yaml reader accepts flow style only until it adopts the shared parser"
  "broker-sqs|sqs|sqs-check.sh|-|^sqs-check: 0 FAIL\$|image.lock||||||||"
 )
@@ -271,6 +272,7 @@ ROWS=(
  "db-opensearch|opensearch|opensearch-selftest.sh|observability/image.lock|1|1|1"
  "db-cassandra|cassandra|cassandra-selftest.sh|observability/image.lock|1|1|1"
  "db-sqlserver|sqlserver|sqlserver-selftest.sh|observability/image.lock|1|1|0"
+ "db-dynamodb|dynamodb|dynamodb-selftest.sh||0|0|1"
 )
 au_verify_body() {
   local row=$1 sib

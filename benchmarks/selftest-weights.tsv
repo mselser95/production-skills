@@ -51,6 +51,7 @@ scripts/tests/assembled-unit-opensearch-selftest.sh	4
 scripts/tests/assembled-unit-opensearch-verify-selftest.sh	40
 scripts/tests/assembled-unit-cassandra-selftest.sh	4
 scripts/tests/assembled-unit-cassandra-verify-selftest.sh	27
+scripts/tests/assembled-unit-dynamodb-selftest.sh	3
 scripts/tests/assembled-unit-sqlserver-selftest.sh	2
 scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	20
 scripts/tests/assemble-parity-selftest.sh	22
@@ -111,6 +112,7 @@ prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	4
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	9
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	9
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	49
+prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	10
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	6
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	6

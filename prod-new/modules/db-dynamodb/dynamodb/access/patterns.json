@@ -1,0 +1,76 @@
+{
+ "patterns": [
+  {
+   "id": "A1",
+   "name": "get-order",
+   "operation": "GetItem",
+   "index": "table",
+   "key_condition": "PK = :pk AND SK = :sk",
+   "page_limit": 1,
+   "expected_items": "0 or 1",
+   "cost_class": "point read, 1 RCU strongly consistent per 4 KB (the test reads consistently)",
+   "consistent_read": true,
+   "test": "test_conditional_write_prevents_lost_update"
+  },
+  {
+   "id": "A2",
+   "name": "list-customer-orders-newest-first",
+   "operation": "Query",
+   "index": "table",
+   "key_condition": "PK = :pk AND begins_with(SK, :prefix)",
+   "page_limit": 10,
+   "expected_items": "0..n, one page of at most page_limit per call, caller follows LastEvaluatedKey",
+   "cost_class": "range read, cost grows with the bytes read (1 RCU per 8 KB eventually consistent), never the table size",
+   "consistent_read": false,
+   "test": "test_pagination_returns_every_item_exactly_once"
+  },
+  {
+   "id": "A3",
+   "name": "get-order-by-id",
+   "operation": "Query",
+   "index": "gsi1_order_id",
+   "key_condition": "GSI1PK = :gpk",
+   "page_limit": 1,
+   "expected_items": "0 or 1; returns the keys and status only, a full order needs A1",
+   "cost_class": "index point read, eventually consistent ONLY (a GSI cannot serve ConsistentRead); the write is also paid on the index",
+   "consistent_read": false,
+   "test": "test_gsi_read_is_eventual_never_read_your_writes"
+  },
+  {
+   "id": "A4",
+   "name": "get-customer-profile",
+   "operation": "GetItem",
+   "index": "table",
+   "key_condition": "PK = :pk AND SK = :sk",
+   "page_limit": 1,
+   "expected_items": "0 or 1",
+   "cost_class": "point read",
+   "consistent_read": true,
+   "test": "test_transaction_is_all_or_nothing"
+  },
+  {
+   "id": "A5",
+   "name": "place-order-with-idempotency-token",
+   "operation": "TransactWriteItems",
+   "index": "table",
+   "key_condition": "attribute_not_exists(PK) OR expires_at < :now",
+   "page_limit": 3,
+   "expected_items": "3 items together or none: order, token, profile counter",
+   "cost_class": "transaction over 3 items, twice the write cost of plain writes; an expired token is reclaimable before TTL deletes it",
+   "consistent_read": false,
+   "test": "test_replay_with_same_token_is_refused_and_leaves_no_second_order"
+  },
+  {
+   "id": "A6",
+   "name": "update-order-status",
+   "operation": "UpdateItem",
+   "index": "table",
+   "key_condition": "version = :expected",
+   "page_limit": 1,
+   "expected_items": "1 item, or ConditionalCheckFailedException",
+   "cost_class": "conditional write",
+   "consistent_read": false,
+   "test": "test_conditional_write_prevents_lost_update"
+  }
+ ]
+}
