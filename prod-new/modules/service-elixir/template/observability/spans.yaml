@@ -1,0 +1,15 @@
+# Checked-in manifest of every span this service emits, as :telemetry events [:service, :span, :stop] carrying the
+# span name. The contract test compares it with the spans a real request produces. Same schema as the other service
+# templates.
+- name: svc.deposit
+  emitted_by: lib/service/orchestration/ledger_server.ex
+  attrs: []
+  note: wraps decide, journal and state advance of a deposit.
+- name: svc.withdraw
+  emitted_by: lib/service/orchestration/ledger_server.ex
+  attrs: []
+  note: wraps decide, journal and state advance of a withdrawal.
+- name: http route
+  emitted_by: lib/service/shell/router.ex
+  attrs: []
+  note: server span per request, named "http <METHOD> <route>"; parent is the incoming traceparent.
