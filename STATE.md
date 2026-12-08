@@ -3416,3 +3416,18 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Rust template has no journal/recovery, no module check, no audit: its own piece of work.
 - Notes: notes/gap-audit-2026-12-08.md (ordered next work).
 - Owner questions open: digest bump (verify-standard lock + Go recovery); temp-dir entries; Oracle licence.
+
+## 2026-12-08 — batch 53 (merges and what is open)
+- Merged: #189 node+python recovery ff402213; #178 outbox pass 2 cd1a3144; #185 dotnet recovery 2e49f222;
+  #186 kotlin+java fail-closed recovery 96f6ea9a. Recovery rules now hold in nine service templates
+  (java, kotlin, elixir, dotnet, node, python, ruby, php, scala). Left: go (owner: protected zone), rust (no journal), cpp (being built).
+- Master green on b6468820; the run on 96f6ea9a is the one to check next.
+- Open: #192 mutation gate never re-executes (cached count travels with the hit; key now includes uid, locales, optional tools;
+  a count that differs on verify deletes the entry). Opus OK on efa65a7d, one warning being fixed: a failed shard never saves the
+  cache, so the deletion is not persisted and master would stay red.
+  #193 live SQL lane refusals + grader fixes: three bypasses from the security review being fixed (check-vs-use on bound text,
+  unicode-escape names, quoted language name); non-superuser role brought forward.
+- In progress: service-cpp (sole registration agent); node/python follow-ups (exhaustive apply, exit codes, pinned python image,
+  --print-golden); alerts + rule tests + runbook for java/kotlin/elixir/scala.
+- Lesson: a deny-list that checks one text and executes another is no check; least privilege first, the list second.
+- Owner questions open: digest bump (verify-standard lock + Go recovery); temp-dir entries; Oracle licence; daily cron in five template workflows.
