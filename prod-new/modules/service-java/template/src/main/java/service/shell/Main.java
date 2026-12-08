@@ -50,7 +50,9 @@ public final class Main {
 
   public static Running build(Config config, Logs logs) throws IOException {
     Observability obs = Observability.create(config);
-    LedgerService ledger = new LedgerService(new MemoryStore(), obs, config.idempotencyWindow());
+    MemoryStore store = new MemoryStore();
+    LedgerService ledger = new LedgerService(store, obs, config.idempotencyWindow());
+    ledger.recover(store.entries());
     HttpApi api = new HttpApi(config, ledger, obs, logs);
     api.start();
     logs.info(

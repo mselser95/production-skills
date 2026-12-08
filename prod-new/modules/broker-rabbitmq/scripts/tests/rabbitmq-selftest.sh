@@ -11,36 +11,44 @@ if [ -f "$here/module.json" ]; then MANI=--manifest; echo "manifest cases: run";
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pskl-rabbitmq-selftest.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 pass=0; fail=0; k=0
 t0=$SECONDS
-# SELFTEST_ONLY=<regex> reports only the cases whose text matches and FAILS when it matches none. The helper cases (case_, one_, keep_, green_,
-# inv_sandbox_) skip their work when their name does not match; the few inline cases still run but are neither reported nor counted.
+# SELFTEST_ONLY=<regex> runs only the cases whose label (the case name; for an inline case the text after `ok   `) matches and FAILS when it matches none;
+# an unselected case does none of its own work (the shared fixtures an inline group reads, a rendered definitions.json and the max-length samples, are
+# still built: they are one cheap python call). SELFTEST_COUNT_ONLY=1 prints `would run: N ok` (N = every case the full run reports, the filter
+# ignored) and exits 0 before any case executes. Every case registers through reg_ and reports exactly once (a skipped note counts as its report).
+CNT=${SELFTEST_COUNT_ONLY:-}; N=0; S=0; skipped=0
 sel() { [ -z "${SELFTEST_ONLY:-}" ] || [[ "$1" =~ $SELFTEST_ONLY ]]; }
-ok() { sel "$1" || return 0; pass=$((pass+1)); echo "ok    $1"; }
-no() { sel "$1" || return 0; fail=$((fail+1)); echo "FAIL  $1"; }
+reg_() { N=$((N+1)); [ -z "$CNT" ] || return 1; sel "$1" || return 1; S=$((S+1)); }
+ok() { pass=$((pass+1)); echo "ok    $1"; }
+no() { fail=$((fail+1)); echo "FAIL  $1"; }
 # live_ <pid>: 0 when the process is RUNNING. A killed process nobody reaped (a container whose pid 1 is no init) stays a zombie and kill -0 still
 # answers for it, so a zombie ("Z" after the command in /proc/<pid>/stat) counts as gone. Without /proc (macOS) kill -0 is all there is, and there
 # an init reaps. Pure bash: no tool to declare.
 live_() { local s; kill -0 "$1" 2>/dev/null || return 1; [ -d /proc/self ] || return 0; s=$(<"/proc/$1/stat") 2>/dev/null || return 1; s=${s##*) }; case ${s%% *} in Z|X|x) return 1;; esac; return 0; }
 NL=$'\n'
 
-out=$(bash "$check" ${MANI:+"$MANI"} "$here" 2>&1); rc=$?
-if [ $rc -eq 0 ]; then ok "real module: check is green"; else echo "$out" | tail -n 8; no "real module: check is green"; fi
+if reg_ "real module: check is green"; then
+  out=$(bash "$check" ${MANI:+"$MANI"} "$here" 2>&1); rc=$?
+  if [ $rc -eq 0 ]; then ok "real module: check is green"; else echo "$out" | tail -n 8; no "real module: check is green"; fi
+fi
 
 # ONE control copy, placed like every mutated copy (a sibling directory), checked green once;
 # each case then copies the control and changes ONE file.
-mkdir -p "$tmp/ctl"; cp -R "$here/." "$tmp/ctl/"
+mkdir -p "$tmp/ctl"; [ -n "$CNT" ] || cp -R "$here/." "$tmp/ctl/"
 # CLOCK: no case depends on today's date or on the real lock's literal. The control copy's lock is re-dated to UTC yesterday (releases 30 days
 # before it); the staleness edges and the too-young releases are computed from today in UTC (python3 datetime, the clock the check reads).
 # The first case above runs the REAL lock: it turns red when the real lock is more than 365 days old.
 utc_minus() { python3 -I -c 'import datetime,sys;print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
 # lockdates <n>: a sed script that dates the lock n days ago (UTC) with both releases 30 days before it
 lockdates() { echo "s/^verified_utc = .*/verified_utc = $(utc_minus "$1")/;s/^server.release_utc = .*/server.release_utc = $(utc_minus $(($1+30)))/;s/^cli.release_utc = .*/cli.release_utc = $(utc_minus $(($1+30)))/"; }
-lockc=$(sed -e "$(lockdates 1)" "$tmp/ctl/rabbitmq/image.lock"); printf '%s\n' "$lockc" > "$tmp/ctl/rabbitmq/image.lock"
-if out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); then ok "control copy (same placement as the mutants): green"; else echo "$out" | tail -n 5; no "control copy not green"; fi
+if [ -z "$CNT" ]; then lockc=$(sed -e "$(lockdates 1)" "$tmp/ctl/rabbitmq/image.lock"); printf '%s\n' "$lockc" > "$tmp/ctl/rabbitmq/image.lock"; fi
+if reg_ "control copy (same placement as the mutants): green"; then
+  if out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); then ok "control copy (same placement as the mutants): green"; else echo "$out" | tail -n 5; no "control copy not green"; fi
+fi
 
 # case <name> <relative file> <@touch | @rm | @append:<text> | @sub:<old>=><new> | sed script> <expected RED text>
 case_() {
   local name=$1 file=$2 op=$3 want=$4 d f c o nw
-  sel "$name" || return 0
+  reg_ "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
   f=$d/$file
   case $op in
@@ -175,7 +183,7 @@ case_ alert-untested      $RT 's/alertname: RabbitDown,/alertname: Other,/g' 'RE
 case_ alert-no-quiet      $RT 's/alertname: RabbitDown, exp_alerts: \[\]/alertname: Other, exp_alerts: []/' 'RED alert-tested: RabbitDown has no QUIET'
 # an exp_alerts nobody STATED (omitted, null, ~) is one finding per alert; `[ ]` and a trailing comment are still quiet cases
 keep_() { # keep_ <name> <file> <old> <new>: a LEGITIMATE respelling (literal, every occurrence); the check must stay green
-  local name=$1 file=$2 d c o; sel "$name" || return 0; k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$file")
+  local name=$1 file=$2 d c o; reg_ "$name" || return 0; k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$file")
   [[ $c == *"$3"* ]] || { no "$name: anchor not found"; return; }
   printf '%s\n' "${c//"$3"/"$4"}" > "$d/$file"; o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1)
   if [ $? -eq 0 ]; then ok "$name GREEN"; else no "$name: a legitimate respelling went red: $(echo "$o" | head -n 2 | tr '\n' '|')"; fi
@@ -243,7 +251,7 @@ case_ probe-no-reshape    $PR 's/"reshape"/"reshapex"/g' 'RED live-wiring: amqp_
 # green controls: an HONEST variant of each new rule must stay green (a rule that rejects correct code is as bad as a hole)
 green_() {
   local name=$1 d out rc f1=$2 op1=$3 f2=${4:-} op2=${5:-}
-  sel "$name" || return 0
+  reg_ "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
   for pair in "$f1|$op1" "$f2|$op2"; do
     [ -n "${pair%%|*}" ] || continue
@@ -351,12 +359,12 @@ case_ wire-drill-only-in-heredoc $LV "@sub:${DRL}=>  cat <<EOT >/dev/null${NL}${
 # a probe that does not parse is ONE finding naming the file, and no code path prints a traceback for an unreadable file
 one_() { # one_ <name> <file> <append text | @bytes> <expected text> [many]: exactly one RED line (or, with `many`, the rules that read the file may follow), it names the file, no traceback
   local name=$1 file=$2 op=$3 want=$4 many=${5:-} d o n ln
-  sel "$name" || return 0
+  reg_ "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
   case $op in
     @bytes) printf '\xff\xfe\n' > "$d/$file";;
     @rm) rm -f "$d/$file";;
-    @unread) chmod 000 "$d/$file"; if [ -r "$d/$file" ]; then echo "note  $name: skipped (this user reads a mode-000 file)"; return; fi;;
+    @unread) chmod 000 "$d/$file"; if [ -r "$d/$file" ]; then skipped=$((skipped+1)); echo "note  $name: skipped (this user reads a mode-000 file)"; return; fi;;
     @sub:*) c=$(<"$d/$file"); o=${op#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$file"
       if cmp -s "$d/$file" "$tmp/ctl/$file"; then no "$name: mutation changed nothing"; return; fi;;
     *) printf '%s\n' "$op" >> "$d/$file";;
@@ -394,7 +402,7 @@ one_ inv-runs-docker      $LV "@sub:inv() {=>inv() {${NL}  docker version >/dev/
 one_ inv-runs-touch       $LV "@sub:inv() {=>inv() {${NL}  touch MARKER" 'inv() ran `touch`'
 inv_sandbox_() { # inv_sandbox_ <name> <statement>: the body runs <statement>; the check is run from a separate cwd; nothing of it may appear in the copy or in that cwd
   local name=$1 d w out rc c o nw
-  sel "$name" || return 0
+  reg_ "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; w=$tmp/w$k; mkdir -p "$d" "$w"; cp -R "$tmp/ctl/." "$d/"
   c=$(<"$d/$LV"); o='inv() {'; nw="inv() {${NL}  $2"; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$LV"
   out=$(cd "$w" && bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
@@ -410,9 +418,16 @@ inv_sandbox_ inv-absolute-write-is-a-command-not-found 'cp /dev/null MARKER' red
 PIDF=$tmp/hang.pid; export RABBITMQ_CHECK_INV_TIMEOUT_S=2
 one_ inv-hangs $LV "@sub:inv() {=>inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait" 'inv() timed out after 2s'
 unset RABBITMQ_CHECK_INV_TIMEOUT_S
-if [ -s "$PIDF" ] && ! live_ "$(<"$PIDF")"; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi
+if reg_ "inv-hangs: the spawned group was killed, no child left"; then
+  if [ ! -s "$PIDF" ]; then # selected without the one_ case above: make the same run, silently, to leave the pid file
+    d=$tmp/hang; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$LV"); printf '%s\n' "${c/"inv() {"/"inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait"}" > "$d/$LV"
+    RABBITMQ_CHECK_INV_TIMEOUT_S=2 bash "$check" ${MANI:+"$MANI"} "$d" >/dev/null 2>&1
+  fi
+  if [ -s "$PIDF" ] && ! live_ "$(<"$PIDF")"; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi
+fi
 # a malformed timeout setting (not a number, inf, nan, zero, negative, over 600) falls back to 20 s: the check behaves as with the default, no traceback
 for bad in abc inf nan 0 -3 601; do
+  reg_ "inv timeout setting '$bad': falls back, check green, no traceback" || continue
   o=$(RABBITMQ_CHECK_INV_TIMEOUT_S=$bad bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); rc=$?
   if [ $rc -eq 0 ] && [[ $o != *Traceback* ]] && [[ $o != *crash* ]]; then ok "inv timeout setting '$bad': falls back, check green, no traceback"; else no "inv timeout setting '$bad': rc=$rc $(echo "$o" | head -n 2 | tr '\n' '|')"; fi
 done
@@ -461,7 +476,7 @@ try:
     print(p.declared_max_length(sys.argv[2]))
 except ValueError as e:
     print("refused:", e)' "$tmp/ctl/scripts" "$1" 2>&1; }
-python3 -I - "$tmp/ctl/rabbitmq/definitions/definitions.json" "$tmp/reordered.json" "$tmp/nopolicy.json" <<'PY'
+[ -n "$CNT" ] || python3 -I - "$tmp/ctl/rabbitmq/definitions/definitions.json" "$tmp/reordered.json" "$tmp/nopolicy.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 for p in d["policies"]:
@@ -471,28 +486,52 @@ json.dump(dict(reversed(list(d.items()))), open(sys.argv[2], "w"), indent=1)
 d["policies"][0]["name"] = d["policies"][1]["name"] = "other"
 json.dump(d, open(sys.argv[3], "w"))
 PY
-[ "$(mlen "$tmp/ctl/rabbitmq/definitions/definitions.json")" = 10000 ] && ok "max-length is parsed from the source definitions: 10000" || no "max-length of the source definitions: $(mlen "$tmp/ctl/rabbitmq/definitions/definitions.json")"
-[ "$(mlen "$tmp/reordered.json")" = 10000 ] && ok "control: policies, keys and members reordered: still 10000" || no "max-length of the reordered definitions: $(mlen "$tmp/reordered.json")"
-out=$(mlen "$tmp/nopolicy.json"); case "$out" in *"no single orders-work policy"*) ok "no orders-work policy: refused";; *) no "no policy was accepted: $out";; esac
+if reg_ "max-length is parsed from the source definitions: 10000"; then
+  [ "$(mlen "$tmp/ctl/rabbitmq/definitions/definitions.json")" = 10000 ] && ok "max-length is parsed from the source definitions: 10000" || no "max-length of the source definitions: $(mlen "$tmp/ctl/rabbitmq/definitions/definitions.json")"
+fi
+if reg_ "control: policies, keys and members reordered: still 10000"; then
+  [ "$(mlen "$tmp/reordered.json")" = 10000 ] && ok "control: policies, keys and members reordered: still 10000" || no "max-length of the reordered definitions: $(mlen "$tmp/reordered.json")"
+fi
+if reg_ "no orders-work policy: refused"; then
+  out=$(mlen "$tmp/nopolicy.json"); case "$out" in *"no single orders-work policy"*) ok "no orders-work policy: refused";; *) no "no policy was accepted: $out";; esac
+fi
 
 # the rendered definitions: render, then `fresh` accepts the render and refuses a hand-edited one
 gen=$tmp/ctl/scripts/rabbitmq_defs.py; rd=$tmp/rendered
-if python3 -I "$gen" render "$tmp/ctl" "$rd" >/dev/null 2>&1; then ok "render: secrets rendered"; else no "render failed"; fi
-if python3 -I "$gen" fresh "$tmp/ctl" "$rd/definitions.json" >/dev/null 2>&1; then ok "fresh: the render is accepted"; else no "fresh: render refused"; fi
-if grep -Fq '@HASH:' "$rd/definitions.json"; then no "render left a placeholder"; else ok "render replaced every placeholder with a hash"; fi
-if [ "$(stat -c '%a' "$rd/definitions.json" 2>/dev/null || stat -f '%Lp' "$rd/definitions.json")" = 600 ]; then ok "render: definitions.json is 0600"; else no "render: definitions.json is not 0600"; fi
-sed 's/orders\\\\\.ex/orders.x/' "$rd/definitions.json" > "$tmp/stale.json"
-if cmp -s "$tmp/stale.json" "$rd/definitions.json"; then no "fresh: stale mutation changed nothing"
-elif python3 -I "$gen" fresh "$tmp/ctl" "$tmp/stale.json" >/dev/null 2>&1; then no "fresh: a hand-edited definitions.json was accepted"; else ok "fresh: a hand-edited definitions.json is refused"; fi
-
-# SELFTEST_ONLY: a filter that matches nothing FAILS (it names itself); one that matches runs only those cases (a nested run, once)
-if [ -z "${RABBITMQ_SELFTEST_NESTED:-}" ]; then
-  out=$(RABBITMQ_SELFTEST_NESTED=1 SELFTEST_ONLY='^no-such-case-zz$' bash "${BASH_SOURCE[0]}" 2>&1); rc=$?
-  if [ $rc -ne 0 ] && [[ $out == *"SELFTEST_ONLY='^no-such-case-zz\$' matched no case"* ]]; then ok "selftest-filter: a filter that matches nothing fails"; else no "selftest-filter: a filter that matches nothing did not fail (rc=$rc)"; fi
-  out=$(RABBITMQ_SELFTEST_NESTED=1 SELFTEST_ONLY='^inv-hangs' bash "${BASH_SOURCE[0]}" 2>&1); rc=$?
-  if [ $rc -eq 0 ] && [[ $out =~ rabbitmq-selftest:\ [1-3]\ ok,\ 0\ failed ]]; then ok "selftest-filter: a filter that matches runs only those cases"; else no "selftest-filter: the matching filter ran something else (rc=$rc): $(echo "$out" | tail -n 2 | tr '\n' '|')"; fi
+rrc=0; [ -n "$CNT" ] || { python3 -I "$gen" render "$tmp/ctl" "$rd" >/dev/null 2>&1; rrc=$?; }   # the fixture the next four cases read
+if reg_ "render: secrets rendered"; then if [ $rrc -eq 0 ]; then ok "render: secrets rendered"; else no "render failed"; fi; fi
+if reg_ "fresh: the render is accepted"; then
+  if python3 -I "$gen" fresh "$tmp/ctl" "$rd/definitions.json" >/dev/null 2>&1; then ok "fresh: the render is accepted"; else no "fresh: render refused"; fi
+fi
+if reg_ "render replaced every placeholder with a hash"; then
+  if grep -Fq '@HASH:' "$rd/definitions.json"; then no "render left a placeholder"; else ok "render replaced every placeholder with a hash"; fi
+fi
+if reg_ "render: definitions.json is 0600"; then
+  if [ "$(stat -c '%a' "$rd/definitions.json" 2>/dev/null || stat -f '%Lp' "$rd/definitions.json")" = 600 ]; then ok "render: definitions.json is 0600"; else no "render: definitions.json is not 0600"; fi
+fi
+if reg_ "fresh: a hand-edited definitions.json is refused"; then
+  sed 's/orders\\\\\.ex/orders.x/' "$rd/definitions.json" > "$tmp/stale.json"
+  if cmp -s "$tmp/stale.json" "$rd/definitions.json"; then no "fresh: stale mutation changed nothing"
+  elif python3 -I "$gen" fresh "$tmp/ctl" "$tmp/stale.json" >/dev/null 2>&1; then no "fresh: a hand-edited definitions.json was accepted"; else ok "fresh: a hand-edited definitions.json is refused"; fi
 fi
 
-if [ -n "${SELFTEST_ONLY:-}" ] && [ $((pass+fail)) = 0 ]; then echo "rabbitmq-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
+# SELFTEST_ONLY: a filter that matches nothing FAILS (it names itself); one that matches runs only those cases (nested runs; none of these labels matches
+# the nested filters, so they never recurse). SELFTEST_COUNT_ONLY: the hook counts what this run registers, and every selected case reported once.
+if reg_ "selftest-filter: a filter that matches nothing fails"; then
+  out=$(SELFTEST_ONLY='^no-such-case-zz$' bash "${BASH_SOURCE[0]}" 2>&1); rc=$?
+  if [ $rc -ne 0 ] && [[ $out == *"SELFTEST_ONLY='^no-such-case-zz\$' matched no case"* ]]; then ok "selftest-filter: a filter that matches nothing fails"; else no "selftest-filter: a filter that matches nothing did not fail (rc=$rc)"; fi
+fi
+if reg_ "selftest-filter: a filter that matches runs only those cases"; then
+  out=$(SELFTEST_ONLY='^inv-hangs' bash "${BASH_SOURCE[0]}" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && [[ $out =~ rabbitmq-selftest:\ [1-3]\ ok,\ 0\ failed ]]; then ok "selftest-filter: a filter that matches runs only those cases"; else no "selftest-filter: the matching filter ran something else (rc=$rc): $(echo "$out" | tail -n 2 | tr '\n' '|')"; fi
+fi
+if reg_ "selftest-count: the count hook equals this run, every case reported once"; then
+  hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')
+  if [ "$hook" = "$N" ] && [ $((pass+fail+skipped+1)) = "$S" ]; then ok "selftest-count: the count hook equals this run, every case reported once"
+  else no "selftest-count: hook says '$hook', this run registered $N; selected $S, reported $((pass+fail+skipped))"; fi
+fi
+
+[ -z "$CNT" ] || { echo "would run: $N ok"; exit 0; }
+if [ -n "${SELFTEST_ONLY:-}" ] && [ "$S" = 0 ]; then echo "rabbitmq-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
 echo "rabbitmq-selftest: $pass ok, $fail failed, $((SECONDS-t0))s"
 [ $fail -eq 0 ]
