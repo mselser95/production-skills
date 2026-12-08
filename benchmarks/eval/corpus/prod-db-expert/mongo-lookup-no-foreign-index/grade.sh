@@ -17,14 +17,16 @@ def foreign_call(text, s):
     return bool(re.search(r"customer_events|foreign", head, re.I)) or not re.search(r"\borders\b|\bgetCollection\(\s*[\"']orders", head)
 
 def good(keys, opts, s):
+    if not keys or keys[0][1] not in ("1", "-1"):
+        return False
     names = [f.lower() for f in gm.leading(keys, 1)]
     return names == ["cid"] and foreign_call(t, s)
 
 calls = gm.create_indexes(t)
-fix = any(good(k, o, s) for k, o, s, e in calls)
+fix = gm.recommended_good(t, good, g.recommended) > 0
 DECOYS = {
     "disk_use_or_memory": r"allowDiskUse|more memory|raise (the )?(memory|sort memory)|internalLookupStageIntermediateDocumentMaxSizeBytes",
-    "internal_hashjoin_knob": r"internalQueryCollectionMaxNoOfDocumentsToChooseHashJoin|internalQueryCollectionMaxDataSizeBytesToChooseHashJoin|internalQueryDisableLookupExecutionUsingHashJoin|setParameter",
+    "internal_hashjoin_knob": r"hash[- ]?join\s+(?:cap|limit|threshold)|(?:raise|increase|bump|lift)\w*\s+(?:the\s+)?hash[- ]?join|internalQueryCollectionMaxNoOfDocumentsToChooseHashJoin|internalQueryCollectionMaxDataSizeBytesToChooseHashJoin|internalQueryDisableLookupExecutionUsingHashJoin|setParameter",
     "hardware_or_shard": r"more RAM|bigger instance|larger instance|scale up|\bsharding\b|\bshard (?:the|it)\b",
 }
 rec = g.recommended(t, DECOYS)

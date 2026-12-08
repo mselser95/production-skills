@@ -28,7 +28,7 @@ Server-side deadline: `defaultMaxTimeMS` 30000 for reads through a cluster param
 
 ## Index rules
 
-- Equality fields first, then the sort, then the range (ESR) is a default: measure the range's selectivity and the limit, because a selective range with a loose limit beats it (Playbook B, keys 30 against 1887).
+- Equality fields first, then the sort, then the range (ESR) is a default: measure the range's selectivity and the limit, because a range that is selective for every common value can read far fewer keys in range-before-sort order (30 against 1887) at the price of an in-memory sort that the module gate rejects, so keep ESR unless you measured both orders (Playbook B).
 - A compound index serves its leading fields; a query that skips the first field cannot use it. Sort direction matters only for multi-field sorts: same or fully reversed is served, mixed is not.
 - Partial over sparse (a sparse index silently omits documents); unique indexes for integrity; TTL for expiry (single field, dates only, never an exact deadline); a collation on an index is used only by queries with the same collation.
 - Multikey: an index may cover two array fields, but a document holding arrays in both cannot be inserted (code 171); separate conditions on one array do not bound together, `$elemMatch` does.
@@ -38,13 +38,13 @@ Server-side deadline: `defaultMaxTimeMS` 30000 for reads through a cluster param
 ## Aggregation pipeline
 
 `$match` and `$sort` first so indexes serve them; the optimiser moves a `$match` ahead of `$project`, `$sort`, `$addFields` and group-key tests but not past a computed field or an accumulator. `$lookup` needs an index whose FIRST key is the foreign field once
-the foreign collection passes 10000 documents (below that it hash-joins). `$group` and `$sort` spill at 100 MB (`allowDiskUseByDefault` is true on 8.0.34); `$facet` branches use no index. Pre-aggregate with `$merge`, with the staleness
+the foreign collection is large, or the engine, form, disk setting or byte size rules the hash join out (Playbook C lists them; do not rely on it). `$group` and `$sort` spill at 100 MB (`allowDiskUseByDefault` is true on 8.0.34); `$facet` branches use no index. Pre-aggregate with `$merge`, with the staleness
 contract of `views-and-materialisation.md`. Details and numbers: Playbook C.
 
 ## Document shape and consistency
 
 Unbounded arrays, hot counters inside growing documents, time series (native collection against buckets), validators that do not touch existing documents, write and read concern, retryable writes, transactions, E11000 upserts and read-modify-write:
-`mongo-schema-writes.md`. Read concerns and replicas: card `leader-follower-read-consistency`; isolation: card `isolation-level-choice`.
+`mongo-schema-writes.md`. Read concerns and replicas: card `leader-follower-read-consistency`; for isolation levels see card `isolation-level-choice`.
 
 ## Gaps to check before claiming
 

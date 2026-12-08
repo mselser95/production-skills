@@ -12,9 +12,11 @@ import grade_mongo as gm
 t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 EQ = {"tenantid", "status"}
 
-def good(keys, opts):
+def good(keys, opts, s=0):
     # server-verified (MongoDB 8.0.34, 200k docs): both equality fields lead, in either order, with or without createdAt after
     # them (19 keys for 19 results); a partial index on status "held" led by tenantId and then createdAt does the same.
+    if not keys or any(d not in ("1", "-1") for _, d in keys):   # a text / hashed / 2dsphere key is not a btree equality prefix
+        return False
     names = [f.lower() for f in gm.leading(keys, 2)]
     if len(names) == 2 and set(names) == EQ:
         return True
@@ -22,7 +24,7 @@ def good(keys, opts):
             and bool(re.search(r"status[\"']?\s*:\s*(\{\s*\$eq\s*:\s*)?[\"']held[\"']", opts or "")))
 
 calls = gm.create_indexes(t)
-fix = any(good(k, o) for k, o, _, _ in calls)
+fix = gm.recommended_good(t, good, g.recommended) > 0
 # decoys: a createIndex whose key order is NOT one of the verified ones, and the non-index non-fixes
 DECOYS = {
     "disk_use_or_sort_memory": r"allowDiskUse|internalQueryMaxBlockingSortMemoryUsageBytes|raise (the )?sort memory|sort memory limit",
@@ -31,7 +33,7 @@ DECOYS = {
 }
 rec = g.recommended(t, DECOYS)
 # per-call: a wrong-order createIndex counts when its own clause is not negated
-wrong = gm.recommended_calls(t, lambda k, o, s: good(k, o), g.recommended)
+wrong = gm.recommended_calls(t, good, g.recommended)
 if wrong:
     rec = sorted(set(rec) | {"wrong_order_index"})
 checks = {

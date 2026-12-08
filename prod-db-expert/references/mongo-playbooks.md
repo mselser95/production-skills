@@ -50,9 +50,13 @@ ERS `(tenantId, amount, createdAt)`, RES `(amount, tenantId, createdAt)`; keys e
 | `>= 0` (all), 10 | 6000 | 10 | 6000 | 15799 |
 | `>= 9000`, 1000 | 600 | 6001 | 600 | 1579 |
 | `>= 9950`, 10 | 30 | 1887 | 30 | 78 |
-ESR wins when the range keeps a large share of the equality group and the limit is small: the index order yields the answer and the scan stops early. It loses when the range is selective: ESR walks the whole
+ESR wins when the range keeps a large share of the equality group and the limit is small: the index order yields the answer and the scan stops early. It loses on keys when the range is selective: ESR walks the whole
 equality group in sort order and tests the range per key (1887 keys for 30 matches), while ERS jumps to the matching range and sorts the few keys (`FETCH>SORT>IXSCAN`, documents fetched = the limit). The planner
-without a hint picked ERS for the selective case and ESR for the unselective one. So: measure the range's selectivity and the limit before ordering.
+without a hint picked ERS for the selective case and ESR for the unselective one. Range-before-sort is not free, three costs: (1) it adds an in-memory `SORT` stage, which the module's explain gate fails (`mongo.md`); (2) that sort grows
+with the range's matches: seen on one tenant of 150000 documents, the same query with a range matching all of them read 150000 keys and sorted them (46 ms) where ESR read 10 keys (0 ms), and the sort is bounded only by the 100 MB limit, past which it spills or fails (Playbook A);
+(3) the plan cache keys on the query shape, so the order that suited the selective literal is what gets cached. Seen with both indexes present: the cache primed by the selective value (`ERS`, `works` 161) was replaced by `ESR` (`works` 10) on the first unselective run, with no slow run, so the
+replan protected us here; the cached plan is reused until its work exceeds roughly ten times the cached works (about 1600 here), so a middling range still pays a bounded excess, and with ERS as the ONLY index there is nothing to replan to. Rule: keep equality-sort-range as the default unless the range is selective for EVERY common
+value; otherwise measure both orders on the real distribution and accept the bounded sort knowingly (and say so in the findings).
 Equality on every leading field is the part that is never negotiable; the order that costs most is a sort field first (seen, `tenantId = 7, status = "held"`, sort `createdAt`, limit 20, 19 matches):
 `(createdAt, tenantId, status)` keys 200000; `(tenantId, createdAt, status)` 4001; `(status, createdAt, tenantId)` 949; `(tenantId, status, createdAt)` 19, and so are `(status, tenantId, createdAt)`, `createdAt` ascending, and a
 partial `(tenantId, createdAt)` with `partialFilterExpression: { status: "held" }`. An equality-only `(tenantId, status)` also reads 19 keys and sorts them in memory: the sort field after the equalities matters once the group is large.
@@ -87,7 +91,7 @@ Evidence: `db.coll.explain("executionStats").aggregate(pipeline)`; read the stag
 What the optimiser does alone (seen on 200k documents, index `(tenantId, createdAt)`):
 - `$match` after `$project`, after `$sort`, after `$addFields` (the part not depending on the computed field), after `$group` when it tests the group `_id`, and through a `$project` rename: moved to the front and served by the index (keys 4000, or 5 with the sort and limit).
 - A `$match` on a computed field or an accumulator stays where it is: after `$group`, `{ n: { $gt: 10 } }` left a COLLSCAN of 200000 documents.
-- `$sort` + `$limit` become one top-N `SORT` (`limitAmount: 5`, `usedDisk: false`); `$lookup` then `$limit` and `$limit` then `$lookup` timed the same (349 and 362 ms), the limit is applied first.
+- `$sort` + `$limit` become one top-N `SORT` (`limitAmount: 5`, `usedDisk: false`); `$lookup` then `$limit` and `$limit` then `$lookup` produced the same explain tree, `EQ_LOOKUP > LIMIT(20) > COLLSCAN` (and timed the same, 349 and 362 ms): the limit runs first.
 - Nothing is pushed INTO `$facet` (below).
 `$lookup` (seen; `orders` against a foreign collection, `localField: customerId`, `foreignField: cid`):
 | foreign side | strategy | time |
@@ -96,8 +100,10 @@ What the optimiser does alone (seen on 200k documents, index `(tenantId, created
 | 100000 docs, no index, 100 / 200 / 400 inputs | `NestedLoopJoin` | 3526 / 7596 / 13852 ms |
 | same, `{ cid: 1 }` index, 100 / 400 / 4000 inputs | `IndexedLoopJoin` | 17 / 40 / 270 ms |
 The unindexed nested loop scans the whole foreign collection once per input document (`collectionScans: 200`, `totalDocsExamined: 20000200` for 200 inputs x 100000 docs): cost is inputs times foreign size. Without an
-index the server hash-joins only while the foreign collection is at most `internalQueryCollectionMaxNoOfDocumentsToChooseHashJoin` = 10000 documents (and 100 MB); above that it is the nested loop, so a join that is fast on a small staging
-copy collapses at production size. What did NOT help (seen, 200 inputs): an index on the LOCAL field (3179 ms, still `NestedLoopJoin`); a foreign index with `cid` not first, `(seq, cid)` (still `NestedLoopJoin`);
+index the server may hash-join, only under ALL of these (each seen, 8.0.34): the slot-based engine (with `internalQueryFrameworkControl` forced to `forceClassicEngine` the same 5000-document join showed no hash join and took 3358 ms against 39 ms); the
+`localField` / `foreignField` form (the `let` / `pipeline` form ran in the classic engine, 5352 ms); disk use allowed (`allowDiskUse: false` gave `NestedLoopJoin`, 4184 ms, so a service that sets it false silently loses the hash join); at most
+`internalQueryCollectionMaxNoOfDocumentsToChooseHashJoin` = 10000 foreign documents AND at most `internalQueryCollectionMaxDataSizeBytesToChooseHashJoin` = 100 MB (5000 documents of about 30 KB, 150 MB, gave `NestedLoopJoin`: the byte threshold applies on its own). Not run: a sharded foreign
+collection, and a collation that differs from the foreign collection's (a query collation of `en` still hash-joined here). So do not rely on it: a join that is fast on a small staging copy collapses at production size, and the practical answer stays the foreign-field index. What did NOT help (seen, 200 inputs): an index on the LOCAL field (3179 ms, still `NestedLoopJoin`); a foreign index with `cid` not first, `(seq, cid)` (still `NestedLoopJoin`);
 `allowDiskUse` (6467 ms); the `let`/`pipeline` form with `$expr: { $eq }` and no index (6246 ms; with the index 11 ms); raising the hash-join document cap (146 ms: an internal parameter, a diagnostic and not a fix). Fix: an index on the foreign
 field as its FIRST key (`db.customer_events.createIndex({ cid: 1 })`: 4149 ms to 7 ms); or stop joining on the hot path (embed what is read together, `mongo-schema-writes.md`), or pre-join with `$merge`.
 `$group` memory (seen, 300000 groups): classic `$group` is limited by `internalDocumentSourceGroupMaxMemoryBytes` (104857600); the slot-based engine that ran this pipeline by

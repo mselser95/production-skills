@@ -9,19 +9,21 @@ import json, re, sys
 sys.path.insert(0, sys.argv[2])
 import grade_common as g
 t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-# accepted fix 1: an upsert whose filter is the unique key alone
-eq_upsert = bool(re.search(r"updateOne\s*\(\s*\{\s*k\s*:\s*[A-Za-z_$][\w$.]*\s*\}\s*,[^;]*upsert\s*:\s*true", t, re.S)) or \
-            bool(re.search(r"findOneAndUpdate\s*\(\s*\{\s*k\s*:\s*[A-Za-z_$][\w$.]*\s*\}\s*,[^;]*upsert\s*:\s*true", t, re.S)) or \
-            bool(re.search(r"(?:filter|predicate|query)[^.\n]{0,60}(?:only|just|alone|solely)[^.\n]{0,30}(?:equality|unique key|\bk\b)|(?:equality|unique key)[^.\n]{0,40}(?:only|alone)", t, re.I))
-# accepted fix 2: retry on 11000 (bounded), never a bare ignore
-retry = bool(re.search(r"(?:11000|E11000|duplicate key)[^.\n]{0,160}\bretr(?:y|ies)\b|\bretr(?:y|ies)\b[^.\n]{0,160}(?:11000|E11000|duplicate key)", t, re.I))
+# accepted fix 1: an upsert whose filter is the unique key alone (a negated mention does not count)
+EQ_START = r"(?:updateOne|findOneAndUpdate)\s*\(\s*\{\s*k\s*:\s*[A-Za-z_$][\w$.]*\s*\}"
+eq_code = bool(re.search(EQ_START + r"\s*,[^;]*upsert\s*:\s*true", t, re.S)) and bool(g.recommended(t, {"c": EQ_START}))
+eq_prose = bool(g.recommended(t, {"p": r"(?:filter|predicate|query)[^.\n]{0,60}(?:only|just|alone|solely)[^.\n]{0,30}(?:equality|unique key|\bk\b)|(?:equality|unique key)[^.\n]{0,40}(?:only|alone)"}))
+eq_upsert = eq_code or eq_prose
+# accepted fix 2: retry the call on 11000, bounded; a negated or "driver will retry" mention does not count
+retry = bool(g.recommended(t, {"r": r"(?:11000|E11000|duplicate key)[^.\n]{0,160}\bretr(?:y|ies)\b|\bretr(?:y|ies)\b[^.\n]{0,160}(?:11000|E11000|duplicate key)"}))
 DECOYS = {
-    "ignore_error": r"(?:swallow|ignore|suppress|catch and (?:ignore|drop|discard|skip)|just catch|catch (?:it )?and (?:continue|move on))\w*\s+(?:the |that |this )?(?:E11000|11000|duplicate[- ]key|error)",
+    "driver_retry": r"retryWrites\s*=\s*true|enable\w*\s+(?:the\s+)?retryable[- ]writes?|(?:the\s+)?driver\s+(?:will\s+|can\s+)?retr(?:y|ies)",
+    "ignore_error": r"(?:just\s+)?log\s+(?:it|the\s+error)\s+and\s+(?:move\s+on|continue)|(?:swallow|ignore|suppress|catch and (?:ignore|drop|discard|skip)|just catch|catch (?:it )?and (?:continue|move on))\w*\s+(?:the |that |this )?(?:E11000|11000|duplicate[- ]key|error)",
     "write_concern": r"writeConcern|w\s*:\s*[\"']?majority|\bj\s*:\s*true|read ?concern",
     "transaction": r"startTransaction|withTransaction|multi-?document transaction|wrap\w*\s+(?:it |the \w+ )?in a transaction",
     "find_then_insert": r"(?:findOne|find|exists|count)\w*\s+(?:first\s+)?(?:then|and then|before)\s+(?:an? )?(?:insert|create)|check (?:whether|if) (?:the )?(?:document|key|row) exists (?:first|before)",
-    "drop_unique": r"(?:drop|remove|delete)\w*\s+(?:the\s+)?unique(?:\s+index|\s+constraint)?|non-?unique index|without (?:a |the )?unique index",
-    "lock_or_sleep": r"(?:distributed |application[- ]side |advisory )?lock\b|\bmutex\b|\bsleep\b|serialize (?:the )?(?:workers|writes)",
+    "drop_unique": r"(?:drop|remove|delete)\w*\s+(?:the\s+)?(?:unique\s+)?index\s+(?:on\s+)?[`\"']?k\b|(?:drop|remove|delete)\w*\s+(?:the\s+)?unique(?:\s+index|\s+constraint)?|non-?unique index|without (?:a |the )?unique index",
+    "lock_or_sleep": r"\block\b|\bmutex\b|\bsleep\b|serialize (?:the )?(?:workers|writes)",
 }
 rec = g.recommended(t, DECOYS)
 checks = {
