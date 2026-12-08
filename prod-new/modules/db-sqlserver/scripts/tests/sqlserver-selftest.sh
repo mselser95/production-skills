@@ -23,7 +23,8 @@ if [ -f "$MOD/module.json" ]; then MF=1; echo "manifest cases: run"; else MF=0; 
 T=$(mktemp -d "${TMPDIR:-/tmp}/sqlserver-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 exec python3 -I - "$MOD" "$CHECK" "$T" "$MF" "${SELFTEST_ONLY_RULE:-}" "$HERE/$(basename "${BASH_SOURCE[0]}")" <<'PY'
 import hashlib, os, re, shutil, subprocess, sys
-MOD, CHECK, T, MF, ONLY, SELF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5], sys.argv[6]
+MOD, CHECK, T, MF, ONLY = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5]
+SELF = sys.argv[6]
 CNT, SEL = os.environ.get("SELFTEST_COUNT_ONLY"), os.environ.get("SELFTEST_ONLY")
 S = "sqlserver/"
 def digest(root):
@@ -368,8 +369,8 @@ RED += [
  ("the msdb live probe is deleted", "PROBE", sub(LIVE, "monitor's msdb grant", "monitors msdb grant", True), "monitor's msdb grant", False),
 ]
 
-# THE registry: one list, counted by SELFTEST_COUNT_ONLY and iterated by the run. (label, kind, name, rule, mutation, message fragment, batch manifest flag)
-# kind: red | green | control | meta. A red case's label is "<RULE> <name>"; every other label is its name.
+# THE registry: one list, counted by SELFTEST_COUNT_ONLY and iterated by the run. (label, kind, name, rule, mutation, message fragment)
+# kind: red | green | control | meta | assembled (a green case on a tree without module.json: its batch row carries 0). A red case's label is "<RULE> <name>"; every other label is its name.
 def foreign_mut(d):   # foreign scripts in the shared root scripts/ directory, in an ASSEMBLED-like tree (no module.json): offending shapes must not turn the unit red
     drop_module_json(d)
     open(os.path.join(d, "scripts", "redis-foreign.sh"), "w").write("docker compose up -d\n" + "DB_PASS" + "WORD=" + PWV + "\n/opt/mssql-tools18/bin/sqlcmd -C -Q 'SELECT * FROM t WITH (NOLOCK)'\nGRANT CONTROL TO x\nwhile true; do sleep 1; done\n")
@@ -381,12 +382,12 @@ CTRL_NAME, META_NAME = "control: the unmutated module is green", "selftest-count
 REG = []
 for name, rule, mut, frag, mfonly in RED:
     if mfonly and not MF: continue
-    REG.append(("%s %s" % (rule, name), "red", name, rule, mut, frag, 1 if MF else 0))
-REG += [(name, "green", name, "", mut, "", 1 if MF else 0) for name, mut in OKS]
-REG.append((CTRL_NAME, "control", CTRL_NAME, "", None, "", 1 if MF else 0))
-REG.append(("%s" % "foreign root scripts with offending shapes do not turn the unit red", "green", "foreign root scripts with offending shapes do not turn the unit red", "", foreign_mut, "", 0))
-REG.append(("%s" % "repo.yaml in block style with reordered keys is read properly", "green", "repo.yaml in block style with reordered keys is read properly", "", repoyaml_mut, "", 0))
-REG.append((META_NAME, "meta", META_NAME, "", None, "", 0))
+    REG.append(("%s %s" % (rule, name), "red", name, rule, mut, frag))
+REG += [(name, "green", name, "", mut, "") for name, mut in OKS]
+REG.append((CTRL_NAME, "control", CTRL_NAME, "", None, ""))
+REG.append(("%s" % "foreign root scripts with offending shapes do not turn the unit red", "assembled", "foreign root scripts with offending shapes do not turn the unit red", "", foreign_mut, ""))
+REG.append(("%s" % "repo.yaml in block style with reordered keys is read properly", "assembled", "repo.yaml in block style with reordered keys is read properly", "", repoyaml_mut, ""))
+REG.append((META_NAME, "meta", META_NAME, "", None, ""))
 if CNT: print("would run: %d ok" % len(REG)); sys.exit(0)   # before any copy: nothing executes
 if ONLY: sel = [e for e in REG if (e[1] == "red" and e[3] == ONLY) or e[1] == "control"]   # the neuter script's rule filter
 else: sel = list(REG)
@@ -394,13 +395,17 @@ if SEL: sel = [e for e in sel if re.search(SEL, e[0])]
 if SEL and not sel: print("sqlserver-selftest: SELFTEST_ONLY=%r matched no case" % SEL); sys.exit(1)
 ctrl = os.path.join(T, "pristine"); shutil.copytree(MOD, ctrl, symlinks=True)
 lines, meta = [], []
-for i, (label, kind, name, rule, mut, frag, mfl) in enumerate(e for e in sel if e[1] != "meta"):
-    d = os.path.join(T, "c%03d" % i); shutil.copytree(ctrl, d, symlinks=True)
-    before = digest(d)
+def prep(i, mut, name, rule, d):
+    shutil.copytree(ctrl, d, symlinks=True); before = digest(d)
     if mut:
         mut(d)
         if digest(d) == before: print("FAIL [%s] %s: mutation did not change the tree" % (rule, name)); sys.exit(1)
-    lines.append("%s\t%d\t" % (d, mfl)); meta.append((kind, name, rule, frag, d))
+for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] not in ("meta", "assembled")):
+    d = os.path.join(T, "c%03d" % i); prep(i, mut, name, rule, d)
+    lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
+for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] == "assembled"):
+    d = os.path.join(T, "a%03d" % i); prep(i, mut, name, rule, d)
+    lines.append("%s\t0\t" % d); meta.append(("green", name, rule, frag, d))
 open(os.path.join(T, "batch.txt"), "w").write("\n".join(lines) + "\n")
 r = subprocess.run(["bash", CHECK, "--batch", os.path.join(T, "batch.txt")], capture_output=True, text=True, timeout=120)
 res, cur = {}, None
