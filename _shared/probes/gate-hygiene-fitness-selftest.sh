@@ -259,7 +259,9 @@ gate_run() {
   local subj="$1" body="$2"; shift 2
   local d="$work/gr"; rm -rf "$d"; mkdir -p "$d/scripts"
   printf '%s\n' "$body" > "$d/scripts/fixture.sh"
-  g_out=$( cd "$d" && env "$@" bash "$subj" scripts 2>&1 ); g_rc=$?
+  # The assignments are exported inside the substitution's own subshell: no external env, which would be an
+  # undeclared tool of this suite.
+  g_out=$( cd "$d" && { local a; for a in "$@"; do export "$a"; done; bash "$subj" scripts 2>&1; } ); g_rc=$?
 }
 nl=$'\n'
 H='#!/usr/bin/env bash'${nl}'set -uo pipefail'
