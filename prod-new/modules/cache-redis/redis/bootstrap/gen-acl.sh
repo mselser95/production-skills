@@ -10,7 +10,7 @@ mode="${SECRET_MODE:-0600}"
 sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 # ACL files accept only `user` lines: the template comments are dropped here.
 out="$(grep "^user " "$root/conf/users.acl.example")"
-for u in app monitor admin; do
+for u in app monitor admin loader; do
   f="$sec/${u}_password"
   [ -s "$f" ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$f"
   h="$(tr -d '\n' < "$f" | sha)"
