@@ -4,14 +4,29 @@ The password is read from a FILE and sent as an Authorization header built in-pr
 environment. TLS is always verified against the given CA and plain http:// is refused.
 """
 import base64
+import http.client
 import json
+import os
 import re
+import socket
+import threading
 import time
 import sys
 sys.dont_write_bytecode = True
 import ssl
 import urllib.error
 import urllib.request
+
+
+HTTP = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "conf", "migration-limits.json")))["http"]
+
+
+class ResponseRefused(OSError):
+    """The answer is larger than the pinned cap. For a write its outcome is UNKNOWN: the caller never re-sends it."""
+
+
+class DeadlineExceeded(OSError):
+    """The request ran past the pinned OVERALL deadline (the socket timeout alone never fires on a server that sends one byte per interval)."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -36,7 +51,45 @@ class Client:
         self.ctx = ssl.create_default_context(cafile=ca)
         self.timeout = timeout
         # no redirects, no environment proxy: the credential goes to the one host named, over verified TLS, and nowhere else
-        self.opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=self.ctx))
+        self.deadline = max(HTTP["request_deadline_seconds"], timeout)  # seconds for ONE request, connect to last byte
+        self.max_bytes = HTTP["max_response_bytes"]
+        self._sock = None
+        owner = self
+
+        class _Http(urllib.request.HTTPHandler):
+            def http_open(self, req):
+                return self.do_open(lambda host, **kw: owner._track(http.client.HTTPConnection(host, **kw)), req)
+
+        class _Https(urllib.request.HTTPSHandler):
+            def https_open(self, req):
+                return self.do_open(lambda host, **kw: owner._track(http.client.HTTPSConnection(host, context=owner.ctx, **kw)), req)
+        self.opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}), _Http, _Https(context=self.ctx))
+
+    def _track(self, conn):
+        """Remember the socket the moment it exists: urllib drops its reference to it once the headers are parsed, and the watchdog must still reach it."""
+        connect = conn.connect
+
+        def remember():
+            connect()
+            self._sock = conn.sock
+        conn.connect = remember
+        return conn
+
+    def _read(self, fp, end):
+        """The body, in chunks: never more than the cap, never past the overall deadline."""
+        cl = fp.headers.get("Content-Length") if getattr(fp, "headers", None) is not None else None
+        if cl is not None and cl.strip().isdigit() and int(cl) > self.max_bytes:
+            raise ResponseRefused("the answer announces %s bytes, the pinned cap is %d" % (cl.strip()[:20], self.max_bytes))
+        buf = bytearray()
+        while True:
+            chunk = fp.read(65536)
+            if not chunk:
+                return bytes(buf)
+            buf += chunk
+            if len(buf) > self.max_bytes:
+                raise ResponseRefused("the answer is larger than the pinned cap of %d bytes" % self.max_bytes)
+            if time.monotonic() > end:
+                raise DeadlineExceeded("the answer was still arriving after the overall deadline of %ss" % self.deadline)
 
     def call(self, method, path, body=None, ndjson=None):
         """Return (status, parsed-json-or-text). Never raises on an HTTP error status."""
@@ -52,18 +105,40 @@ class Client:
         req = urllib.request.Request(self.url + path, data=data, method=method)
         req.add_header("Authorization", self.auth)
         req.add_header("Content-Type", ctype)
-        for attempt in range(4):  # a refused CONNECTION (nothing was sent) is retried; an HTTP answer never is
-            try:
-                with self.opener.open(req, timeout=self.timeout) as r:
-                    status, raw = r.status, r.read()
-            except urllib.error.HTTPError as e:
-                status, raw = e.code, e.read()
-            except urllib.error.URLError as e:
-                if not isinstance(e.reason, ConnectionRefusedError) or attempt == 3:
-                    raise
-                time.sleep(1.5)
-                continue
-            break
+        end = time.monotonic() + self.deadline
+        done, hit = threading.Event(), []
+
+        def watch():  # past the deadline, shut the socket under whatever is blocked on it (a header or body dripped one byte at a time)
+            if done.wait(self.deadline):
+                return
+            hit.append(1)
+            while not done.wait(0.1):
+                sk = self._sock
+                if sk is not None:
+                    try:
+                        sk.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+        threading.Thread(target=watch, daemon=True).start()
+        try:
+            for attempt in range(4):  # a refused CONNECTION (nothing was sent) is retried; an HTTP answer never is
+                try:
+                    with self.opener.open(req, timeout=self.timeout) as r:
+                        status, raw = r.status, self._read(r, end)
+                except urllib.error.HTTPError as e:
+                    status, raw = e.code, self._read(e, end)
+                except urllib.error.URLError as e:
+                    if not isinstance(e.reason, ConnectionRefusedError) or attempt == 3:
+                        raise
+                    time.sleep(1.5)
+                    continue
+                break
+        except (OSError, http.client.HTTPException) as e:
+            if hit and not isinstance(e, (ResponseRefused, DeadlineExceeded)):
+                raise DeadlineExceeded("no complete answer within the overall deadline of %ss (%s)" % (self.deadline, type(e).__name__)) from e
+            raise
+        finally:
+            done.set()
         text = raw.decode("utf-8", "replace")
         try:
             return status, json.loads(text)

@@ -1,0 +1,2 @@
+SET lock_timeout = '2s';
+CREATE MATERIALIZED VIEW app.mv AS WITH d AS (UPDATE app.t SET a = 1 RETURNING *) SELECT * FROM d;

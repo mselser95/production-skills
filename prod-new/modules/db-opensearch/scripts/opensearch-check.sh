@@ -476,7 +476,7 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- MIGRATION ----------
     mg = load_py(U + "/bootstrap/migrate.py", "os_migrate"); kk = sys.modules.get("classify")
-    if hashlib.sha256(rd(U + "/conf/migration-limits.json").encode()).hexdigest() != "9087b648275f57fb69cd368485d6dd77a42fcbcf999150e8c82c4e0a80d6c372": fail("MIGRATION", "conf/migration-limits.json does not match its pinned checksum")
+    if hashlib.sha256(rd(U + "/conf/migration-limits.json").encode()).hexdigest() != "ec1d3144cf971c78e00341d1654867c94a0b18b930eb3bf1ff5358aab3c28db3": fail("MIGRATION", "conf/migration-limits.json does not match its pinned checksum")
     import io
     def quiet(fn, *a):  # run a runner function that refuses with die() = SystemExit: -> (result, None), or (None, "(exit N) message")
         _e = sys.stderr; sys.stderr = io.StringIO()
