@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Views, materialized views, summary tables
 
 Order of preference comes from the cards: `analytical-query-execution` (partition by time and keep a narrow summary table before a new engine) then

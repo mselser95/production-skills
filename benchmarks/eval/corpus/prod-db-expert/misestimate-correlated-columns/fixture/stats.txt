@@ -1,0 +1,32 @@
+-- real output on PostgreSQL 18.7, 2026-12-08. fx.customers 200000 rows, fx.addresses 200000 rows, fx.orders 600000 rows; all freshly ANALYZEd.
+ attname | n_distinct | null_frac | correlation  
+---------+------------+-----------+--------------
+ city    |        100 |         0 |  0.013819211
+ zip     |       1000 |         0 | 0.0029603215
+(2 rows)
+
+  relname  | planner_rows | n_live_tup | n_mod_since_analyze 
+-----------+--------------+------------+---------------------
+ addresses |       200000 |     200000 |                   0
+(1 row)
+
+ extended_statistics_objects 
+-----------------------------
+                           0
+(1 row)
+
+ rows_matching_filter 
+----------------------
+                  200
+(1 row)
+
+ cities | zips | pairs 
+--------+------+-------
+    100 | 1000 |  1000
+(1 row)
+
+ default_statistics_target 
+---------------------------
+ 100
+(1 row)
+

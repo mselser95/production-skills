@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Connections and pooling (PostgreSQL 14 to 18)
 
 Cards: `online-schema-change` (restarts and cutovers), `load-parameters-and-scaling-path`. The module ships one server with no pooler and no replica: a pooler or replica proposal is a gap row (SKILL.md step 7).

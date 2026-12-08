@@ -249,6 +249,52 @@ run_case "a stale regular-file copy fails" 1 "is a stale copy of _shared/extra-g
 r=$(mk_copy copy_inst '# stale'); rm -rf "$r/_shared"
 run_case "an installed tree (no _shared) keeps a regular file" 0 "structurally valid" "$r"
 
+# --- SQL blocks in opted-in references (sql-parse marker) ---------------------
+# The rule reads a references file only when it carries the marker line; every property below
+# has a fixture where it is false, and the unmarked file proves the rule is opt-in.
+mk_sql() { # mk_sql <name> <file body>: prod-ops with one references/q.md
+  local r; r=$(mk_root "$1"); mkdir -p "$r/prod-ops/references"
+  printf '%s\n' "$2" >"$r/prod-ops/references/q.md"
+  printf '%s' "$r"
+}
+FENCE='```'
+r=$(mk_sql sql_ok "<!-- sql-parse -->
+${FENCE}sql
+SELECT a FROM t WHERE b = ANY(\$1::int[]);
+UPDATE t SET a = 1 WHERE (b = 2);
+${FENCE}")
+run_case "a marked file whose sql fence parses passes" 0 "structurally valid" "$r"
+r=$(mk_sql sql_paren "<!-- sql-parse -->
+${FENCE}sql
+SELECT count(* FROM t;
+${FENCE}")
+run_case "a marked sql fence with an unclosed parenthesis fails" 1 "sql block 1" "$r"
+r=$(mk_sql sql_semi "<!-- sql-parse -->
+${FENCE}sql
+SELECT 1;
+SELECT 2
+${FENCE}")
+run_case "a marked sql fence whose last statement has no ; fails" 1 "no terminating" "$r"
+r=$(mk_sql sql_none "<!-- sql-parse -->
+only prose here")
+run_case "the marker with no sql fence fails (checks nothing)" 1 "checks nothing" "$r"
+r=$(mk_sql sql_unmarked "${FENCE}sql
+SELECT count(* FROM t
+${FENCE}")
+run_case "an unmarked file holding a sql fence fails (marker or opt-out required)" 1 "neither" "$r"
+r=$(mk_sql sql_off "<!-- sql-parse: off -- other dialect, not Postgres syntax -->
+${FENCE}sql
+SELECT count(* FROM t
+${FENCE}")
+run_case "an opt-out with a reason is accepted and its fence is not parsed" 0 "structurally valid" "$r"
+r=$(mk_sql sql_off_noreason "<!-- sql-parse: off -->
+${FENCE}sql
+SELECT 1;
+${FENCE}")
+run_case "an opt-out without a reason fails" 1 "without a reason" "$r"
+r=$(mk_sql sql_nofence "plain prose, no sql fence at all")
+run_case "a file with no sql fence and no marker is fine" 0 "structurally valid" "$r"
+
 echo
 if (( fail > 0 )); then
   echo "skills-static selftest: ${fail} case(s) BAD, ${pass} ok" >&2

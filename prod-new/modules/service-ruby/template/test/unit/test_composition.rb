@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 # verifies: units_ledger/composition_wiring
+# verifies: units_ledger/recovery_rebuild_from_log
 
 require 'test_helper'
 
@@ -22,5 +23,18 @@ class TestComposition < Minitest::Test
     end
   ensure
     Svc::Shell::Tracing.setup(otlp_endpoint: nil, revision: 'x', exporter: Fixtures.exporter)
+  end
+
+  class BrokenJournal
+    def events = [nil]
+    def append(_event) = nil
+  end
+
+  def test_build_refuses_to_construct_anything_over_a_corrupt_journal
+    error = assert_raises(Svc::Core::CorruptJournal) do
+      Svc::Shell::Composition.build(Fixtures.config, io: StringIO.new, exporter: Fixtures.exporter, journal: BrokenJournal.new)
+    end
+
+    assert_includes error.message, 'entry 0 '
   end
 end
