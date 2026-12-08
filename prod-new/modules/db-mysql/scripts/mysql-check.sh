@@ -335,8 +335,41 @@ def _main(R, MANIFEST, ONLY):
                 if ENVPW.search(s) or "MYSQL_PWD" in s: fail("SECRETS", "%s: a password in env or argv: %s" % (w, s[:60]))
                 for tok in s.split():
                     if re.match(r"^-p\S", tok) or re.match(r"^--pass(wor)?d?(=|$)", tok): fail("SECRETS", "%s: password option on argv: %s" % (w, tok[:30]))
+    # live_sh(text): the lines of a shell file that can RUN, decided on its STRUCTURE, not on one regex per statement: comments dropped; the body of a heredoc that is only
+    # PRINTED (`: <<X`, cat/echo/printf with no pipe) dropped (one that feeds a command, `mariadb <<SQL`, stays); the body of a block that cannot run dropped (then-branch of
+    # `if false`, else-branch of `if true`, body of `while false` / `until true`; if/while/until/for/case nesting counted; a one-line `if false; then ..; fi` too).
+    # THREAT MODEL: a guard against honest drift and plausible mistakes, not a sandbox against an author who hides code on purpose. KNOWN LIMITS (not detected): `then` on
+    # its own line, other always-false conditions, `exit` before the statement, a function defined and never called, `|| true` tails.
+    FALSE_C = r"(?:false|/bin/false|!\s*true|\[\s+0\s+-eq\s+1\s+\]|\[\s+1\s+-eq\s+0\s+\])"; TRUE_C = r"(?:true|/bin/true|:|\[\s+1\s+-eq\s+1\s+\]|\[\s+0\s+-eq\s+0\s+\])"
+    def live_sh(text):
+        out = []; stack = []; hd = None   # stack frame: [kind, body_dead_now, else_dead]
+        for l in text.splitlines():
+            dead = any(st[1] for st in stack)
+            if hd is not None:
+                if l.strip() == hd[0]: hd = None
+                elif not hd[1] and not dead: out.append(l)
+                continue
+            if re.match(r"\s*#", l): continue
+            hm = re.search(r"<<-?\s*['\"]?(\w+)['\"]?", l)
+            if hm and "<<<" not in l:
+                head = l[:hm.start()].strip()
+                hd = (hm.group(1), head == ":" or (re.match(r"(?:cat|echo|printf)\b", head) is not None and "|" not in head))
+            m = re.match(r"\s*(if|while|until)\s+(.*?)\s*;\s*(?:then|do)\b", l)
+            one = re.search(r";\s*(?:fi|done)\s*$", l) is not None
+            if m:
+                k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
+                bd = (k == "t") if m.group(1) == "until" else (k == "f"); ed = (k == "t") and m.group(1) == "if"
+                if one:
+                    if not dead and not bd: out.append(l)
+                else: stack.append([m.group(1), bd, ed])
+                continue
+            if re.match(r"\s*(?:for|case)\b", l) and not one and not re.search(r"\besac\b", l): stack.append(["for", False, False]); continue
+            if re.match(r"\s*else\b", l) and stack and stack[-1][0] == "if": stack[-1][1] = stack[-1][2]; continue
+            if re.match(r"\s*(?:fi|done|esac)\b", l) and stack: stack.pop(); continue
+            if not dead: out.append(l)
+        return "\n".join(out)
     srv = svcs.get(("compose.yml", "mysql"), {})
-    hs = rd(M + "/bootstrap/healthcheck.sh"); hs_code = re.sub(r"(?m)^\s*#.*$|\s#.*$", "", hs)
+    hs = rd(M + "/bootstrap/healthcheck.sh"); hs_code = live_sh(re.sub(r"(?m)^\s*#.*$|\s#.*$", "", hs))
     if "SELECT 1" not in hs_code or "--ssl-verify-server-cert" not in hs_code or "--protocol=tcp" not in hs_code: fail("HARDENING", "healthcheck.sh must run SELECT 1 over TCP with --ssl-verify-server-cert (comments do not count)")
     tm = " ".join(srv.get("tmpfs") or [])
     if not re.search(r"/var/log/mysql:\S*size=\d+[mMgG]", tm): fail("CONF", "the slow log directory /var/log/mysql must be a size-capped tmpfs on the server")
@@ -431,10 +464,10 @@ def _main(R, MANIFEST, ONLY):
         if p.endswith("/healthcheck.sh") or p.endswith("/lib.sh"): continue
         for ln in t.splitlines():
             if CLIENT_CALL.search(ln.strip()) and "--defaults-extra-file=" not in ln: fail("TLS", "%s: client call without a mk_cnf option file: %s" % (rel, ln.strip()[:60]))
-    mig_sh = rd(M + "/bootstrap/migrate.sh"); mig_code = shell_code.get(M + "/bootstrap/migrate.sh", "")
+    mig_sh = rd(M + "/bootstrap/migrate.sh"); mig_code = live_sh(shell_code.get(M + "/bootstrap/migrate.sh", ""))
     for need in (r'mk_cnf "\$CNF_M" app_migrator \S+ tcp', r'mk_cnf "\$CNF_L" app_ledger \S+ tcp'):
         if not re.search(need, mig_code): fail("TLS", "migrate.sh must build its option files with mk_cnf ... tcp (verified server certificate)")
-    if not re.search(r'mk_cnf exporter_cnf monitor \S+ exporter', shell_code.get(M + "/bootstrap/tls-init.sh", "")): fail("TLS", "tls-init.sh must write exporter_cnf with mk_cnf ... exporter")
+    if not re.search(r'mk_cnf exporter_cnf monitor \S+ exporter', live_sh(shell_code.get(M + "/bootstrap/tls-init.sh", ""))): fail("TLS", "tls-init.sh must write exporter_cnf with mk_cnf ... exporter")
     if "--config.my-cnf" not in " ".join(ystrings(svcs.get(("compose.observability.yml", "exporter"), {}))): fail("TLS", "the exporter must read its login and CA from --config.my-cnf")
 
     # ---------- SECRETS (files) ----------
@@ -751,22 +784,12 @@ def _main(R, MANIFEST, ONLY):
         if mt not in used and not dash: fail("METRICS", "%s is used by no alert and is not marked dashboard-only" % mt)
     for mt in ext:
         if mt not in used: fail("METRICS", "external metric %s is used by no alert" % mt)
-    bk = [l for l in rd(M + "/bootstrap/backup.sh").splitlines() if l.strip() and not l.lstrip().startswith("#")]
-    # lines that never run: the body of `if false; then ... fi` (nesting counted) and of `: <<DELIM` heredocs. KNOWN LIMITS (not detected): `then` on its own line, `[ 0 = 1 ]`-style
-    # conditions beyond `false` / `[ 0 -eq 1 ]`, `exit` before the stamp, a function that is defined and never called, `|| true` tails.
-    dead_ = set(); ifd_ = 0; hd_ = None
-    for n_, l_ in enumerate(bk):
-        if hd_ is not None:
-            dead_.add(n_); hd_ = None if l_.strip() == hd_ else hd_; continue
-        if ifd_:
-            dead_.add(n_); ifd_ += 1 if re.match(r"\s*if\b", l_) else -1 if re.match(r"\s*fi\b", l_) else 0; continue
-        if re.match(r"\s*if\s+(?:false|/bin/false|\[\s+0\s+-eq\s+1\s+\])\s*;?\s*then\b", l_): dead_.add(n_); ifd_ = 1; continue
-        hm_ = re.match(r"\s*:\s*<<-?\s*['\"]?(\w+)['\"]?\s*$", l_)
-        if hm_: dead_.add(n_); hd_ = hm_.group(1)
+    # only lines that can RUN count (live_sh: comments, printed heredocs and dead if/while blocks are gone)
+    bk = [l for l in live_sh(rd(M + "/bootstrap/backup.sh")).splitlines() if l.strip()]
     # command position only: a quoted string assigned to a variable (X='mariadb-backup --prepare') is a decoy, not a command
-    ix_prep = [n for n, l in enumerate(bk) if n not in dead_ and re.match(r"\s*(?:\S*/)?mariadb-backup\b.*--prepare\b", l)]
-    ix_w = [n for n, l in enumerate(bk) if n not in dead_ and re.match(r"\s*(?:printf|echo)\b", l) and "mysql_backup_last_success_timestamp_seconds" in l and re.search(r">\s*\S*\.tmp\b", l)]
-    ix_mv = [n for n, l in enumerate(bk) if n not in dead_ and (re.match(r"\s*mv\s+\S*\.tmp\S*\s+\S*\.prom\S*\s*$", l) or re.match(r"\s*mv\s+\"?\$prom\.tmp\"?\s+\"?\$prom\"?\s*$", l))]
+    ix_prep = [n for n, l in enumerate(bk) if re.match(r"\s*(?:\S*/)?mariadb-backup\b.*--prepare\b", l)]
+    ix_w = [n for n, l in enumerate(bk) if re.match(r"\s*(?:printf|echo)\b", l) and "mysql_backup_last_success_timestamp_seconds" in l and re.search(r">\s*\S*\.tmp\b", l)]
+    ix_mv = [n for n, l in enumerate(bk) if (re.match(r"\s*mv\s+\S*\.tmp\S*\s+\S*\.prom\S*\s*$", l) or re.match(r"\s*mv\s+\"?\$prom\.tmp\"?\s+\"?\$prom\"?\s*$", l))]
     ix_wa = [n for n in ix_w if ix_prep and n > max(ix_prep)]  # only a stamp write AFTER the last real --prepare counts; earlier lines are decoys
     w_tmp = {n: re.search(r">\s*(\S*\.tmp\S*)", bk[n]).group(1).strip("\"'") for n in ix_wa}  # the temp file each write targets
     mv_src = {n: bk[n].split()[1].strip("\"'") for n in ix_mv}
