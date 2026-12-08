@@ -3489,3 +3489,13 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
   list; one registration pass wires them after React Native lands.
 - Merged: #199 SQL lane pass 3 b455058f; #207 selftest hooks 797433ff; #210 JVM audit wrapper 12b78b97; #211 hygiene selftest
   signal cases (see log).
+
+## Batch 56 (2026-12-08, afternoon)
+
+- Merged: #215 9c9728cf (ruby template: no scheduled workflow; check refuses one). No service template ships a schedule now.
+- Open, in review: #216 (three selftests faster, same cases; CI green on 0c12d168), #217 (protected zone: verifier lock, hygiene gate, Go recovery; digest b58d50722c3e -> b0ef68f5ba3b; Go part OK by Opus, gate part pending), #218 (cpp pass 3: lane assertions, a counter raced the reply).
+- Mobile: swift at 649e3185 (second confirmation requested: availability rule, one-clause conditions); flutter fixing three must-fix + seven rule bypasses; react-native still building (sole registration holder).
+- DECISION CHANGED (noted, not asked): the base template's `nightly.yaml` is NOT removed. `verify-standard.sh` has a blocking row `nightly-trends` that requires a scheduled nightly workflow; removing the file fails the standard. This is a change to the standard, not to a template. Opus asked for facts + one recommendation; owner gets it as a note.
+- Not done on evidence: batching shellcheck (4 % at most). Real fix: split `benchmarks/eval/selftest.sh` (12 s, 5 GB alone).
+- Follow-ups added: property test recovered == live state (Go); one index convention in Go recovery vs outbox rebuild; re-weigh selftest-weights.tsv (20 rows in the timing hand-back); non-vacuity-selftest "unreadable package" case fails on a macOS bind mount (confirm on native fs).
+- Host load 100-160 on 16 CPUs (mostly other sessions): local times inflated 2-3x; no new heavy-container agents while it lasts.
