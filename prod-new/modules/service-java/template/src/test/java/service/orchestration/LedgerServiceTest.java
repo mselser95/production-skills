@@ -135,9 +135,12 @@ class LedgerServiceTest {
     // the journal is the source of truth, so recovery rebuilds both from it
     List<Event> journal = new ArrayList<>(List.of(new Event("a", Kind.DEPOSIT, 5)));
     List<Event> after = new ArrayList<>();
-    LedgerService s = new LedgerService(after::add, new Spy(), 4);
+    Spy spy = new Spy();
+    LedgerService s = new LedgerService(after::add, spy, 4);
     s.recover(journal);
     assertEquals(5, s.balance());
+    // the rebuilt balance is published once, with no span and no command counted
+    assertEquals(List.of("balance:5"), spy.calls);
     assertEquals(Outcome.DUPLICATE, s.apply(new Event("a", Kind.DEPOSIT, 5)));
     assertEquals(5, s.balance());
     assertEquals(0, after.size());
