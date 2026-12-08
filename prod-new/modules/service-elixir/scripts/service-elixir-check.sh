@@ -336,7 +336,7 @@ WF = rd(".github/workflows/elixir-unit.yml") or ""
 PROD = rd("production.yaml") or ""
 
 REQUIRED = ["mix.exs", "mix.lock", ".formatter.exs", "Makefile", "unit.mk", "Dockerfile", "image.lock", "production.yaml", "README.md",
-            ".gitignore", ".dockerignore", ".editorconfig", ".github/workflows/elixir-unit.yml", "gates/in-elixir.sh", "gates/deps.sh", "gates/install-tools.sh",
+            ".gitignore", ".dockerignore", ".editorconfig", ".github/workflows/elixir-unit.yml", "gates/in-elixir.sh", "gates/audit.sh", "gates/deps.sh", "gates/install-tools.sh",
             "gates/unit-check.sh", "observability/alerts/elixir.rules.yml", "observability/alerts/elixir.rules.test.yml", "observability/RUNBOOK.md", "observability/image.lock",
             "observability/spans.yaml", "observability/emitted-metrics.yaml", "security/known-bad-versions.tsv",
             "test/test_helper.exs", "test/support/arch.ex", "test/architecture/architecture_test.exs", "test/architecture/negative_test.exs"]
@@ -710,22 +710,32 @@ def _():
     # container cleanup: every `docker run` carries a --cidfile whose path lies under no -v/--mount source (a container could write another
     # container's id there); the only `docker rm` is `docker rm -f "$id"` of the id read from that file, validated as 64 hex digits first; the exit
     # trap (INT and TERM too, the client in the background so a signal is not deferred) is what runs it
-    mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', code))
-    for m in re.finditer(r"docker run\b", code):
-        stmt = code[m.start():]
-        e = re.search(r"\n(?=[^ \t])", stmt)
-        stmt = stmt[:e.start()] if e else stmt
-        cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', stmt)
-        if not cf:
-            fail("offline", "gates/in-elixir.sh: a `docker run` without --cidfile (a timeout or a signal would leave its container running)")
-        for v in cf:
-            if v in mnt or v in ("unit", "home", "work", "src"):
-                fail("offline", "gates/in-elixir.sh: the --cidfile path is under a mounted directory ($" + v + "): code in a container could write another container's id there")
-    for m in re.finditer(r"docker\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", code):
-        if m.group(0).split("&&")[0].split(";")[0].strip() != 'docker rm -f "$id" >/dev/null 2>&1':
-            fail("offline", "gates/in-elixir.sh: `" + m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
-    if not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', code):
-        fail("offline", "gates/in-elixir.sh: `docker rm` without the one-line 64-hex validation of the id read from the cidfile")
+    for grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d, "gates")) if os.path.isdir(os.path.join(d, "gates")) else []) if n.endswith(".sh") and n != "unit-check.sh"):
+        gcode = "\n".join(x for x in (rd(grel) or "").splitlines() if not x.lstrip().startswith("#"))
+        mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', gcode))
+        for m in re.finditer(r"docker run\b", gcode):
+            stmt = gcode[m.start():]
+            e = re.search(r"\n(?=[^ \t])", stmt)
+            stmt = stmt[:e.start()] if e else stmt
+            cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', stmt)
+            if not cf:
+                fail("offline", grel + ": a `docker run` without --cidfile (a timeout or a signal would leave its container running)")
+            for v in cf:
+                if v in mnt or v in ("unit", "home", "work", "src"):
+                    fail("offline", grel + ": the --cidfile path is under a mounted directory ($" + v + "): code in a container could write another container's id there")
+        for m in re.finditer(r"docker\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", gcode):
+            if m.group(0).split("&&")[0].split(";")[0].strip() != 'docker rm -f "$id" >/dev/null 2>&1':
+                fail("offline", grel + ": `" + m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
+        if re.search(r"docker rm\b", gcode) and not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', gcode):
+            fail("offline", grel + ": `docker rm` without the one-line 64-hex validation of the id read from the cidfile")
+        if grel == "gates/audit.sh" and ("trap cleanup_cid EXIT" not in gcode or "\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in gcode
+                                  or 'kill -"$1" "$child"' not in gcode or 'timeout "${AUDIT_TIMEOUT' not in gcode or ':/src:ro"' not in gcode or "trap 'exit \"$2\"' TERM INT" not in gcode):
+            fail("offline", "gates/audit.sh does not remove its scanner container on every exit (EXIT trap, the client in the background with its signal forwarded, an inner timeout, the unit mounted read-only)")
+    # a `docker run` in a make recipe has no cleanup and no signal forwarding: containers run only through a gates/*.sh script that removes its own by id
+    for mk, mt in (("Makefile", MAKE), ("unit.mk", UMK)):
+        for mn, ml in enumerate(mt.splitlines(), 1):
+            if not ml.lstrip().startswith("#") and re.search(r"docker\s+run\b", ml):
+                fail("offline", "%s:%d: a `docker run` in a make recipe (no cidfile, no cleanup, no signal forwarding): run containers only through a gates/*.sh script that removes its own container by id" % (mk, mn))
     if "trap cleanup_cid EXIT" not in code or "trap 'exit 130' INT TERM" not in code or "\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in code or 'kill -"$1" "$child"' not in code:
         fail("offline", "gates/in-elixir.sh does not remove its container on every exit (EXIT, INT and TERM traps; the client in the background, its signal forwarded)")
 

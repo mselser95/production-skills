@@ -62,7 +62,7 @@ offline-test:
 
 # The dependency audit: osv-scanner reads mix.lock (network; fails closed).
 audit:
-	docker run --rm --cpus 1 --memory 1g -v "$(abspath $(UNIT_DIR)):/src:ro" "$$(sed -n 's/^OSV_IMAGE=//p' $(UNIT_DIR)image.lock)" scan source --lockfile=/src/mix.lock
+	$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock
 	@echo "audit: ok"
 
 image:
