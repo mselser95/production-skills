@@ -232,7 +232,7 @@ def _main(R, MANIFEST, ONLY):
 
     # IMAGE-PIN / STALE
     il = lock(M + "/image.lock"); ol = lock(O + "/image.lock")
-    for nm, d, keys in (("image.lock", il, ("clickhouse",)), ("observability/image.lock", ol, ("prometheus",))):
+    for nm, d, keys in (("image.lock", il, ("clickhouse", "policy")), ("observability/image.lock", ol, ("prometheus",))):
         for k in keys:
             if not d.get(k + ".image") or d.get(k + ".tag", "latest") in ("latest", "") or not DIG.match(d.get(k + ".digest", "")):
                 fail("IMAGE-PIN", "%s: %s needs image, a non-latest tag and a sha256 digest" % (nm, k))
@@ -256,17 +256,19 @@ def _main(R, MANIFEST, ONLY):
     TOP_KEYS = {"compose.yml": {"name", "services", "volumes", "secrets"}, "compose.observability.yml": {"services", "secrets"}}
     SVC_KEYS = {"image", "user", "read_only", "cap_drop", "security_opt", "cpus", "mem_limit", "pids_limit", "ports", "environment", "tmpfs", "volumes", "secrets", "healthcheck", "depends_on", "restart", "entrypoint", "command", "profiles", "network_mode"}
     SVC_NEED = ("image", "user", "read_only", "cap_drop", "security_opt", "cpus", "mem_limit", "pids_limit")
-    SERVICES = {"compose.yml": {"clickhouse", "bootstrap", "backup"}, "compose.observability.yml": {"prometheus"}}
-    ENV_ALLOW = {"HOME": r"/tmp", "MIGRATIONS_DIR": r"/migrations", "MIGRATE_POLICY_RECEIPT": r"\$\{MIGRATE_POLICY_RECEIPT:-\}"}
-    ENTRYPOINTS = [["clickhouse-server", "--config-file=/etc/clickhouse-server/config.xml"], ["bash", "/bootstrap/init.sh"], ["bash", "/bootstrap/backup.sh"]]
+    SERVICES = {"compose.yml": {"clickhouse", "bootstrap", "backup", "policy"}, "compose.observability.yml": {"prometheus"}}
+    ENV_ALLOW = {"HOME": r"/tmp", "MIGRATIONS_DIR": r"/migrations"}
+    ENTRYPOINTS = [["clickhouse-server", "--config-file=/etc/clickhouse-server/config.xml"], ["bash", "/bootstrap/init.sh"], ["bash", "/bootstrap/backup.sh"],
+                   ["python3", "-I", "-B", "/bootstrap/migration_policy.py", "--verdict", "/migrations", "/var/tmp/verdict"]]
     PROM_FLAG = re.compile(r"^--(config\.file=/etc/prometheus/prometheus\.yml|storage\.tsdb\.path=/tmp/tsdb|web\.listen-address=:\d+)$")
     BACKUPS_VOL = {"driver": "local", "driver_opts": {"type": "none", "o": "bind", "device": "${BACKUP_HOST_DIR:-${PWD}/backups}"}}
     ES = "/etc/clickhouse-server/"
     VOL_ALLOW = {"clickhouse": ["ch-data:/var/lib/clickhouse", "backups:/backups", "./conf/config.d/docker_related_config.xml:" + ES + "config.d/docker_related_config.xml:ro",
                                 "./conf/config.d/10-hardening.xml:" + ES + "config.d/10-hardening.xml:ro", "./conf/users.d/10-users.xml:" + ES + "users.d/10-users.xml:ro", "./bootstrap:/bootstrap:ro"],
-                 "bootstrap": ["./bootstrap:/bootstrap:ro", "./migrations:/migrations:ro"], "backup": ["./bootstrap:/bootstrap:ro"],
+                 "bootstrap": ["./bootstrap:/bootstrap:ro", "./migrations:/migrations:ro", "policy_verdict:/verdict:ro"], "backup": ["./bootstrap:/bootstrap:ro"],
+                 "policy": ["./bootstrap:/bootstrap:ro", "./migrations:/migrations:ro", "policy_verdict:/var/tmp"],
                  "prometheus": ["./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]}
-    TMPFS_ALLOW = {"clickhouse": ["/tmp", "/var/log/clickhouse-server:size=64m,uid=101,gid=101,mode=0750"], "bootstrap": ["/tmp"], "backup": ["/tmp"], "prometheus": ["/tmp"]}
+    TMPFS_ALLOW = {"clickhouse": ["/tmp", "/var/log/clickhouse-server:size=64m,uid=101,gid=101,mode=0750"], "bootstrap": ["/tmp"], "backup": ["/tmp"], "policy": ["/tmp"], "prometheus": ["/tmp"]}
     PORTS_OK = ["127.0.0.1:${CLICKHOUSE_NATIVE_PORT:-}:9440", "127.0.0.1:${CLICKHOUSE_HTTPS_PORT:-}:8443"]
     dsecs = set()
     for nm, d in docs.items():
@@ -280,6 +282,7 @@ def _main(R, MANIFEST, ONLY):
     svcs = {}
     ENVPW = re.compile(r"\b\w*(?:PWD|PASSWORD|PASSWD|SECRET|TOKEN)\w*=\S", re.I)
     want_img = "%s:%s@%s" % (il.get("clickhouse.image"), il.get("clickhouse.tag"), il.get("clickhouse.digest"))
+    want_pol = "%s:%s@%s" % (il.get("policy.image"), il.get("policy.tag"), il.get("policy.digest"))
     for nm, d in docs.items():
         sv_all = d.get("services")
         if not isinstance(sv_all, dict) or not sv_all:
@@ -296,7 +299,7 @@ def _main(R, MANIFEST, ONLY):
                 if sv.get(k) in (None, 0, "0", [], ""): fail("HARDENING", "%s: %s is required" % (w, k))
             img = sv.get("image")
             if nm == "compose.yml":
-                if img != want_img: fail("IMAGE-PIN", "%s: image %r differs from image.lock (image:tag@digest)" % (w, img))
+                if img != (want_pol if name == "policy" else want_img): fail("IMAGE-PIN", "%s: image %r differs from image.lock (image:tag@digest)" % (w, img))
             elif img != "%s:%s@%s" % (ol.get("prometheus.image"), ol.get("prometheus.tag"), ol.get("prometheus.digest")):
                 fail("IMAGE-PIN", "%s: image %r must equal observability/image.lock exactly" % (w, img))
             if sv.get("cap_drop") != ["ALL"]: fail("HARDENING", "%s: cap_drop must be exactly [ALL]" % w)
@@ -305,12 +308,15 @@ def _main(R, MANIFEST, ONLY):
             if not re.fullmatch(r"[1-9]\d*:[1-9]\d*", str(sv.get("user", "0"))): fail("HARDENING", "%s: user must be a non-root uid:gid (gid non-zero too)" % w)
             if sv.get("restart", "no") != "no": fail("HARDENING", "%s: restart must be \"no\" or absent" % w)
             if not set(sv.get("profiles") or []) <= {"backup"}: fail("HARDENING", "%s: unknown profile" % w)
-            if sv.get("network_mode") not in (None, "service:clickhouse") or (sv.get("network_mode") and name not in ("bootstrap", "backup")): fail("HARDENING", "%s: network_mode may only be service:clickhouse on the jobs (never host)" % w)
+            if name == "policy":
+                if sv.get("network_mode") != "none": fail("HARDENING", "%s: the policy service must have network_mode none (it reads files and writes one; no network)" % w)
+            elif sv.get("network_mode") not in (None, "service:clickhouse") or (sv.get("network_mode") and name not in ("bootstrap", "backup")): fail("HARDENING", "%s: network_mode may only be service:clickhouse on the jobs (never host)" % w)
             if sv.get("ports") not in (None, PORTS_OK) or (sv.get("ports") and name != "clickhouse"): fail("PORTS", "%s: ports must be exactly %s on the server, got %r" % (w, PORTS_OK, sv.get("ports")))
             if sorted(sv.get("tmpfs") or []) != sorted(TMPFS_ALLOW.get(name, [])): fail("HARDENING", "%s: tmpfs must be exactly %s, got %s" % (w, TMPFS_ALLOW.get(name, []), sv.get("tmpfs")))
             vols = sv.get("volumes") or []
             if not all(isinstance(v, str) for v in vols) or sorted(vols) != sorted(VOL_ALLOW.get(name, [])):
                 fail("HARDENING", "%s: volumes must be exactly %s, got %s (mount TARGETS are an allowlist per service; long syntax is refused)" % (w, VOL_ALLOW.get(name, []), vols))
+            if name == "policy" and sv.get("secrets"): fail("SECRETS", "%s: the policy service holds no secret (it reads migration files and writes one verdict)" % w)
             for s_ in sv.get("secrets") or []:
                 if s_ not in dsecs: fail("SECRETS", "%s: secret %r is not declared" % (w, s_))
             env = sv.get("environment") or {}
@@ -319,7 +325,10 @@ def _main(R, MANIFEST, ONLY):
                 if k not in ENV_ALLOW: fail("SECRETS", "%s: environment variable %s is not on the allowlist %s" % (w, k, sorted(ENV_ALLOW)))
                 elif not re.fullmatch(ENV_ALLOW[k], str(v)): fail("SECRETS", "%s: environment %s=%r is outside its allowed value" % (w, k, v))
             dep = sv.get("depends_on") or {}
-            if not isinstance(dep, dict) or any(k != "clickhouse" or v != {"condition": "service_healthy"} for k, v in dep.items()): fail("HARDENING", "%s: depends_on must be {clickhouse: {condition: service_healthy}}" % w)
+            DEP_OK = {"bootstrap": {"clickhouse": {"condition": "service_healthy"}, "policy": {"condition": "service_completed_successfully"}}, "backup": {"clickhouse": {"condition": "service_healthy"}}}
+            if nm == "compose.yml" and dep != DEP_OK.get(name, {}): fail("HARDENING", "%s: depends_on must be exactly %s (the runner starts only after the policy service completed successfully; the server and the policy service depend on nothing)" % (w, DEP_OK.get(name, {})))
+            if nm != "compose.yml" and dep and dep != {"clickhouse": {"condition": "service_healthy"}}: fail("HARDENING", "%s: depends_on must be {clickhouse: {condition: service_healthy}}" % w)
+            if any("policy_verdict" in str(v_) and not str(v_).endswith(":ro") for v_ in vols) and name != "policy": fail("HARDENING", "%s: only the policy service may mount policy_verdict read-write" % w)
             hcd = sv.get("healthcheck")
             if hcd is not None and (not isinstance(hcd, dict) or set(hcd) - {"test", "interval", "timeout", "retries", "start_period"} or hcd.get("test") != ["CMD", "sh", "/bootstrap/healthcheck.sh"]): fail("HARDENING", "%s: healthcheck must be the verified-TLS bootstrap/healthcheck.sh" % w)
             if sv.get("entrypoint") is not None and sv["entrypoint"] not in ENTRYPOINTS: fail("HARDENING", "%s: entrypoint %r is not one of the module's own" % (w, sv["entrypoint"]))
@@ -328,7 +337,7 @@ def _main(R, MANIFEST, ONLY):
                 if ENVPW.search(s): fail("SECRETS", "%s: a password in env or argv: %s" % (w, s[:60]))
                 for tok in s.split():
                     if re.match(r"^--pass(wor)?d?(=|$)", tok): fail("SECRETS", "%s: password option on argv: %s" % (w, tok[:30]))
-    for n_ in ("clickhouse", "bootstrap", "backup"):
+    for n_ in ("clickhouse", "bootstrap", "backup", "policy"):
         if ("compose.yml", n_) not in svcs: fail("HARDENING", "compose.yml: service %s is missing" % n_)
     if (svcs.get(("compose.yml", "clickhouse")) or {}).get("healthcheck") is None: fail("HARDENING", "the server needs the verified-TLS healthcheck")
     hs = rd(M + "/bootstrap/healthcheck.sh"); hs_code = re.sub(r"(?m)^\s*#.*$", "", hs)
@@ -649,8 +658,12 @@ def _main(R, MANIFEST, ONLY):
     if not any(re.search(r"(?i)\bINDEX\s+\w+\s+\w+\s+TYPE\s+bloom_filter", t_) for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep one skip index (bloom_filter)")
     if not any("MATERIALIZED" in t_.upper() and re.search(r"(?i)\bTO\s+app\.", t_) for t_ in mig_txt.values()) or not any("SUMMINGMERGETREE" in t_.upper() or "AGGREGATINGMERGETREE" in t_.upper() for t_ in mig_txt.values()): fail("SCHEMA", "the module must keep a materialized view feeding a Summing/AggregatingMergeTree rollup")
     mg = rd(M + "/bootstrap/migrate.sh"); mg_code = re.sub(r"(?m)^\s*#.*$", "", mg)
-    for tok in ("migration_lock", "DIRTY", "exit 75", "sha256sum", "checksum", "</dev/null", "toUInt8(state)", "app_ledger", "app_migrator", "migration_policy.py", "MIGRATE_POLICY_RECEIPT", "refused by default", "MIGRATE_EXPECT_ROWS", "guard: ", "MIGRATE_ALLOW_DESTRUCTIVE"):
+    for tok in ("migration_lock", "DIRTY", "exit 75", "sha256sum", "checksum", "</dev/null", "toUInt8(state)", "app_ledger", "app_migrator", "migration_policy.py", "verdict=/verdict/verdict", "does not list exactly the migration files present", "differs from the bytes the policy accepted", "refused by default", "MIGRATE_EXPECT_ROWS", "guard: ", "MIGRATE_ALLOW_DESTRUCTIVE"):
         if tok not in mg_code: fail("MIGRATION", "migrate.sh must keep %r (a refusal, the lock, the dirty state or the ledger split)" % tok)
+    if "MIGRATE_POLICY_RECEIPT" in mg or "MIGRATE_POLICY_MODE" in mg or "MIGRATE_POLICY_RECEIPT" in rd(M + "/compose.yml") or "MIGRATE_POLICY_RECEIPT" in rd(M + "/bootstrap/lib.sh"): fail("MIGRATION", "the receipt mechanism is gone (MIGRATE_POLICY_RECEIPT / MIGRATE_POLICY_MODE): the runner trusts the verdict volume the policy service writes, never an environment variable")
+    gate_at, first_cli = mg.find("the verdict does not list exactly"), mg.find("mk_cnf \"$CNF_M\"")
+    if not 0 <= gate_at < first_cli or mg.find("no verdict at") < 0 or mg.find("no verdict at") > first_cli: fail("MIGRATION", "the verdict checks must come before the first client config and database session (mk_cnf / clickhouse-client)")
+    if '"$priv/$b"' not in mg or "mig() {" not in mg or 'files+=("$priv/$b")' not in mg: fail("MIGRATION", "migrate.sh must hash, compare and send ONE private copy of each file (files+=(\"$priv/$b\")), never the mounted file")
     if "clickhouse-client --config-file \"$CNF_M\" -d " + POL.APP_DB not in mg: fail("MIGRATION", "migrate.sh must run the migrator with the session database -d %s (migration_policy.py APP_DB)" % POL.APP_DB)
     if not re.search(r"not transactional", rd(migd + "/README.md"), re.I) or "ONE statement" not in rd(migd + "/README.md").replace("one statement", "ONE statement"): fail("MIGRATION", "migrations/README.md must state DDL is not transactional and one statement per file")
     if "not transactional" not in mg.lower() and "NOT TRANSACTIONAL" not in mg: fail("MIGRATION", "migrate.sh must state that DDL is not transactional and what a half-failed migration leaves")

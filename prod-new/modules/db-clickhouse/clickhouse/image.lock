@@ -11,3 +11,10 @@ verified_utc = 2026-12-07
 clickhouse.image = clickhouse/clickhouse-server
 clickhouse.tag = 26.8.45.6
 clickhouse.digest = sha256:7a5c190c9cc314f703631bfe7d3ccc03a2e79fddc6ca5310d54fa88dd50e6136
+
+# The policy service (compose `policy`): runs migration_policy.py, standard library only, no network. The pinned ClickHouse image has no python3. This pin is COPIED, not
+# re-resolved: the same index digest the sqlserver module and prod-new/modules/service-python/template/gates/image.lock pin (python:3.12-slim-bookworm, verified there
+# 2026-12-08). Not pulled or inspected here.
+policy.image = python
+policy.tag = 3.12-slim-bookworm
+policy.digest = sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64

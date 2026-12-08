@@ -9,7 +9,7 @@
 # materialized view whose target exists. The ledger then holds that version as 'started' (DIRTY) and the runner REFUSES to continue.
 # ALLOWED in a normal file: CREATE TABLE, CREATE MATERIALIZED VIEW (TO app.x), and ALTER TABLE with ADD COLUMN, ADD INDEX, ADD PROJECTION,
 # MATERIALIZE INDEX, MATERIALIZE PROJECTION, COMMENT COLUMN. The ONE classifier is migration_policy.py (it PARSES the statement; the check
-# and this runner run the same file). Anything else is refused, and app_migrator holds no privilege for it either.
+# and the compose policy service run the same file, and this runner applies only what its verdict accepted). Anything else is refused, and app_migrator holds no privilege for it either.
 # DESTRUCTIVE changes (ONE of MODIFY TTL, MODIFY COLUMN, DROP PARTITION, on the guarded table) are a marked file NNNN_name_destructive.sql with a '-- guard: app.<table>'
 # line. They are REFUSED by default. An operator runs them with MIGRATE_ALLOW_DESTRUCTIVE=<version> AND MIGRATE_EXPECT_ROWS=<the table's
 # current row count>; the runner counts the rows first and refuses on a mismatch (the operator looked at the table), then runs the
@@ -25,52 +25,66 @@ set -euo pipefail
 M=${MIGRATIONS_DIR:-/migrations}
 WAIT=${MIGRATE_LOCK_WAIT:-60}
 [[ $WAIT =~ ^[0-9]+$ ]] || { echo "REFUSE: MIGRATE_LOCK_WAIT must be a whole number of seconds" >&2; exit 1; }
-POLICY=$(dirname "${BASH_SOURCE[0]}")/migration_policy.py
-# ONE classifier decides what a migration may be (migration_policy.py, the same file the hermetic check runs): it runs BEFORE this script
-# connects to anything (before any client config is written). The pinned ClickHouse image has no python3, so there dc() (lib.sh) runs it on the host and passes the RECEIPT, a
-# sha256 over the classifier and every migration, which is recomputed here: a file edited after the check, or no check at all, is refused.
-
-# MIGRATE_POLICY_MODE=receipt forces the receipt branch (only ever stricter; the hermetic test uses it where python3 exists).
-if [ "${MIGRATE_POLICY_MODE:-}" != receipt ] && command -v python3 >/dev/null 2>&1; then
-  python3 -I "$POLICY" "$M" || exit 1
-else
-  # what this proves: the files THIS runner sees are byte-for-byte (names, lengths, content) the files a host classified. It does NOT prove
-  # anyone classified them: the receipt is a plain hash, anyone can compute one. The remaining barrier is the migrator's grants (10-roles.sql).
-  want=$({ for f in "$POLICY" "$M"/*.sql; do printf '%s\0%s\0' "${f##*/}" "$(wc -c <"$f" | tr -d ' ')"; cat "$f"; printf '\0'; done; } 2>/dev/null | sha256sum | cut -d' ' -f1)
-  { [ -n "${MIGRATE_POLICY_RECEIPT:-}" ] && [ "$MIGRATE_POLICY_RECEIPT" = "$want" ]; } || { echo "REFUSE: policy: MIGRATE_POLICY_RECEIPT is missing or does not match the files this runner sees (a match proves only that these are the files a host classified, not that anyone did; the migrator's grants are the remaining barrier). Run through clickhouse/bootstrap/dc.sh, which classifies on the host first" >&2; exit 1; }
-fi
-CNF_M=$(mktemp); CNF_L=$(mktemp); CNF_A=$(mktemp); HAVE_LOCK=0
+# POLICY GATE (before any client config and any database session): the compose `policy` service ran migration_policy.py (the one classifier the check also uses) over the
+# same mounted files and, only when it accepted them all, wrote the verdict file. This runner fails closed unless that verdict exists, was written by THIS policy file, lists
+# EXACTLY the files it is about to apply, and every file's bytes still hash to the verdict; it then takes ONE private copy of each file and everything after (hash, ledger
+# comparison, the bytes sent to the server) uses the copy, so the mounted file cannot change between the check and the send. Nothing in the environment can stand in for it.
+# The paths below are plain assignments (not environment) so the selftest can point a copy of this file at scratch directories.
+LC_COLLATE=C
+boot=$(dirname "${BASH_SOURCE[0]}"); verdict=/verdict/verdict; secrets=/run/secrets
+die() { echo "REFUSE: $*" >&2; exit 1; }
+CNF_M=$(mktemp); CNF_L=$(mktemp); CNF_A=$(mktemp); priv=$(mktemp -d); HAVE_LOCK=0
 cleanup() {
   if [ "$HAVE_LOCK" = 1 ]; then clickhouse-client --config-file "$CNF_L" -q "DROP TABLE IF EXISTS app_meta.migration_lock" </dev/null >/dev/null 2>&1 || true; fi
-  rm -f "$CNF_M" "$CNF_L" "$CNF_A"
+  rm -rf -- "$CNF_M" "$CNF_L" "$CNF_A" "$priv"
 }
 trap cleanup EXIT
-mk_cnf "$CNF_M" app_migrator /run/secrets/ch_migrator_password tcp
-mk_cnf "$CNF_L" app_ledger /run/secrets/ch_ledger_password tcp
-mig() { clickhouse-client --config-file "$CNF_M" -d app; }
-adm() { clickhouse-client --config-file "$CNF_A" -d app "$@"; }
-# </dev/null: with -q the client appends stdin to an INSERT, so a caller with an open stdin would hang
-led() { clickhouse-client --config-file "$CNF_L" "$@" </dev/null; }
-die() { echo "REFUSE: $*" >&2; exit 1; }
-
-files=(); declare -A seen=() dest=() grd=(); n=0
+names=()
 for f in "$M"/*.sql; do
   [ -e "$f" ] || die "gap: no migration files in $M"
   b=${f##*/}
-  [[ $b =~ ^([0-9]{4})_[a-z0-9_]+\.sql$ ]] || die "name: $b is not NNNN_snake_case.sql"
+  [[ $b =~ ^[0-9]{4}_[a-z0-9_]+\.sql$ ]] || die "name: $b is not NNNN_snake_case.sql"
+  names+=("$b")
+done
+[ -f "$verdict" ] && [ -s "$verdict" ] || die "policy: no verdict at $verdict (the policy service has not accepted these migrations)"
+vtxt=$(cat -- "$verdict") || die "policy: the verdict is unreadable"
+mypol=$(sha256sum <"$boot/migration_policy.py" | cut -d' ' -f1) || mypol=
+[ -n "$mypol" ] || die "policy: $boot/migration_policy.py is unreadable"
+vfirst=${vtxt%%$'\n'*}; vrest=
+[[ $vtxt == *$'\n'* ]] && vrest=${vtxt#*$'\n'}
+[ "$vfirst" = "$mypol  migration_policy.py" ] || die "policy: the verdict was not written by this runner's migration_policy.py"
+vnames=(); vsums=()
+while IFS= read -r line; do
+  [[ $line =~ ^([0-9a-f]{64})\ \ ([0-9]{4}_[a-z0-9_]+\.sql)$ ]] || die "policy: malformed verdict line"
+  vsums+=("${BASH_REMATCH[1]}"); vnames+=("${BASH_REMATCH[2]}")
+done <<<"$vrest"
+[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] || die "policy: the verdict does not list exactly the migration files present (a file without a verdict, or a verdict without a file)"
+# every file's bytes against the verdict BEFORE the first database session; the private copy is what is hashed AND what is used from here on
+files=(); declare -A seen=() dest=() grd=(); n=0
+for k in "${!names[@]}"; do
+  b=${names[$k]}
+  cat -- "$M/$b" >"$priv/$b" || die "$b is unreadable"
+  [ "$(sha256sum <"$priv/$b" | cut -d' ' -f1)" = "${vsums[$k]}" ] || die "policy: $b differs from the bytes the policy accepted"
+  [[ $b =~ ^([0-9]{4})_ ]]
   v=$((10#${BASH_REMATCH[1]}))
   [ -z "${seen[$v]:-}" ] || die "duplicate: version $v appears twice"
   seen[$v]=1; n=$((n+1))
   [ "$v" -eq "$n" ] || die "gap: expected version $n, found $v ($b)"
   if [[ $b == *_destructive.sql ]]; then
     dest[$v]=1
-    # the classifier (above) already proved: ONE statement, ONE allowed destructive action, on exactly the table this guard names
-    gt=$(sed -nE 's/^--[[:space:]]*guard:[[:space:]]*app\.([a-z0-9_]+)[[:space:]]*$/\1/p' "$f" | head -1)
+    # the classifier (the policy service) already proved: ONE statement, ONE allowed destructive action, on exactly the table this guard names
+    gt=$(sed -nE 's/^--[[:space:]]*guard:[[:space:]]*app\.([a-z0-9_]+)[[:space:]]*$/\1/p' "$priv/$b" | head -1)
     [ -n "$gt" ] || die "statements: $b needs a '-- guard: app.<table>' line"
     grd[$v]=$gt
   fi
-  files+=("$f")
+  files+=("$priv/$b")
 done
+mk_cnf "$CNF_M" app_migrator "$secrets/ch_migrator_password" tcp
+mk_cnf "$CNF_L" app_ledger "$secrets/ch_ledger_password" tcp
+mig() { clickhouse-client --config-file "$CNF_M" -d app; }
+adm() { clickhouse-client --config-file "$CNF_A" -d app "$@"; }
+# </dev/null: with -q the client appends stdin to an INSERT, so a caller with an open stdin would hang
+led() { clickhouse-client --config-file "$CNF_L" "$@" </dev/null; }
 
 led -q 'SELECT 1 FROM app_meta.schema_migrations LIMIT 1' >/dev/null 2>&1 || die "ledger: app_meta.schema_migrations is not readable; run the bootstrap job (init.sh) first"
 # one lock for the whole run: CREATE TABLE is atomic, so exactly one migrator wins
@@ -106,7 +120,7 @@ for ((v=maxv+1; v<=n; v++)); do
   b=${files[$((v-1))]##*/}
   [ "${MIGRATE_ALLOW_DESTRUCTIVE:-}" = "$v" ] || die "destructive: $b is refused by default (it changes or removes data). An operator who has looked at app.${grd[$v]} runs it with MIGRATE_ALLOW_DESTRUCTIVE=$v MIGRATE_EXPECT_ROWS=<its current row count>"
   [[ ${MIGRATE_EXPECT_ROWS:-} =~ ^[0-9]+$ ]] || die "guard: $b needs MIGRATE_EXPECT_ROWS=<current row count of app.${grd[$v]}>"
-  mk_cnf "$CNF_A" ch_admin /run/secrets/ch_admin_password tcp
+  mk_cnf "$CNF_A" ch_admin "$secrets/ch_admin_password" tcp
   rows=$(adm -q "SELECT count() FROM app.${grd[$v]}" </dev/null) || die "guard: cannot count app.${grd[$v]}"
   [ "$rows" = "$MIGRATE_EXPECT_ROWS" ] || die "guard: $b expects app.${grd[$v]} to hold $MIGRATE_EXPECT_ROWS rows, it holds $rows: nothing was run"
 done

@@ -12,7 +12,7 @@ if [ -f "$MOD/module.json" ]; then MF=1; echo "manifest cases: run"; else MF=0; 
 [ "${SELFTEST_ANNOUNCE_ONLY:-}" = 1 ] && exit 0
 T=$(mktemp -d "${TMPDIR:-/tmp}/clickhouse-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 python3 -I - "$MOD" "$CHECK" "$T" "$MF" <<'PY'
-import hashlib, os, shutil, subprocess, sys
+import hashlib, os, re, shutil, subprocess, sys
 MOD, CHECK, T, MF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
 C = "clickhouse/"
 def tree_digest(root):
@@ -63,10 +63,10 @@ MUT = [
  ("privileged key", "HARDENING", sub(CO, "    read_only: true", "    privileged: true\n    read_only: true")),
  ("network_mode host", "HARDENING", sub(CO, 'network_mode: "service:clickhouse"', "network_mode: host")),
  ("no pids_limit", "HARDENING", sub(CO, "    pids_limit: 200\n", "")),
- ("extra volume mount", "HARDENING", sub(CO, "      - ./migrations:/migrations:ro\n", "      - ./migrations:/migrations:ro\n      - /var/run/docker.sock:/var/run/docker.sock\n")),
+ ("extra volume mount", "HARDENING", sub(CO, "      - policy_verdict:/verdict:ro\n", "      - policy_verdict:/verdict:ro\n      - /var/run/docker.sock:/var/run/docker.sock\n")),
  ("conf mounted writable", "HARDENING", sub(CO, "10-hardening.xml:ro", "10-hardening.xml")),
  ("healthcheck without TLS verification", "HARDENING", sub(C + "bootstrap/healthcheck.sh", "verificationMode>strict", "verificationMode>none")),
- ("restart policy", "HARDENING", sub(CO, "    restart: \"no\"", "    restart: always")),
+ ("restart policy", "HARDENING", sub(CO, "        condition: service_completed_successfully\n    restart: \"no\"", "        condition: service_completed_successfully\n    restart: always")),
  ("plaintext-ish port published to all interfaces", "PORTS", sub(CO, '"127.0.0.1:${CLICKHOUSE_HTTPS_PORT:-}:8443"', '"0.0.0.0:${CLICKHOUSE_HTTPS_PORT:-}:8443"')),
  ("flow-style ports with a plaintext port", "PORTS", sub(CO, '    ports:\n      - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT:-}:9440"\n      - "127.0.0.1:${CLICKHOUSE_HTTPS_PORT:-}:8443"', '    ports: ["8123:8123"]')),
  ("password in environment", "SECRETS", sub(CO, "      HOME: /tmp\n    tmpfs: [\"/tmp\", \"/var/log", "      HOME: /tmp\n      CLICKHOUSE_PASSWORD: hunter22x\n    tmpfs: [\"/tmp\", \"/var/log")),
@@ -289,6 +289,26 @@ PARITY = [
  ("parity ACCEPT: a guarded destructive file for its own table", "ACCEPT", write(M5D, "-- guard: app.events\nALTER TABLE app.events MODIFY TTL event_time + INTERVAL 99 DAY;\n")),
 ]
 MUT += PARITY
+MUT += [
+ ("the policy service gets a network", "HARDENING", sub(CO, 'network_mode: "none"', 'network_mode: "service:clickhouse"')),
+ ("the policy service writes the verdict somewhere else", "HARDENING", sub(CO, "/var/tmp/verdict", "/tmp/verdict")),
+ ("the policy service reads another directory", "HARDENING", sub(CO, '"/migrations", "/var/tmp/verdict"', '"/migrations-x", "/var/tmp/verdict"')),
+ ("the runner mounts the verdict volume read-write", "HARDENING", sub(CO, "policy_verdict:/verdict:ro", "policy_verdict:/verdict")),
+ ("the backup job mounts the verdict volume read-write", "HARDENING", sub(CO, "      - ./bootstrap:/bootstrap:ro\n    secrets: [ch_ca, ch_backup_password]", "      - ./bootstrap:/bootstrap:ro\n      - policy_verdict:/verdict\n    secrets: [ch_ca, ch_backup_password]")),
+ ("the runner no longer waits for the policy service", "HARDENING", sub(CO, "      policy:\n        condition: service_completed_successfully\n", "")),
+ ("the runner waits for the policy service only until it started", "HARDENING", sub(CO, "condition: service_completed_successfully", "condition: service_started")),
+ ("the policy image differs from image.lock", "IMAGE-PIN", sub(CO, "sha256:44cf1793efa7", "sha256:aaaaaaaaaaaa")),
+ ("image.lock loses the policy digest", "IMAGE-PIN", sub(C + "image.lock", "policy.digest = sha256:44cf", "policy.digest = sha256:xx")),
+ ("the policy service gets a secret", "SECRETS", sub(CO, "      - policy_verdict:/var/tmp\n", "      - policy_verdict:/var/tmp\n    secrets: [ch_ca]\n")),
+ ("no pids_limit on the policy service", "HARDENING", sub(CO, "    pids_limit: 50\n", "")),
+ ("the verdict volume gets driver options", "HARDENING", sub(CO, "  policy_verdict: {}", "  policy_verdict: {driver: local}")),
+ ("the receipt variable returns in the compose file", "MIGRATION", sub(CO, "      MIGRATIONS_DIR: /migrations\n", "      MIGRATIONS_DIR: /migrations\n      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}\n")),
+ ("migrate.sh honours the receipt mode again", "MIGRATION", append(C + "bootstrap/migrate.sh", "# MIGRATE_POLICY_MODE=receipt")),
+ ("a client session opens before the verdict is read", "MIGRATION", sub(C + "bootstrap/migrate.sh", 'names=()\nfor f in "$M"/*.sql; do', 'mk_cnf "$CNF_M" app_migrator "$secrets/ch_migrator_password" tcp\nnames=()\nfor f in "$M"/*.sql; do')),
+ ("the runner sends the mounted file, not its private copy", "MIGRATION", sub(C + "bootstrap/migrate.sh", 'files+=("$priv/$b")', 'files+=("$M/$b")')),
+ ("the runner drops its verdict refusal text", "MIGRATION", sub(C + "bootstrap/migrate.sh", "does not list exactly the migration files present", "does not match", True)),
+ ("the runner loses its verdict path", "MIGRATION", sub(C + "bootstrap/migrate.sh", "verdict=/verdict/verdict", "verdict=/nowhere/verdict")),
+]
 M1S = C + "migrations/0001_events.sql"
 MUT += [
  ("SETTINGS on events: storage_policy (valid ORDER BY)", "SCHEMA", sub(M1S, "SETTINGS ttl_only_drop_parts = 1, index_granularity = 8192;", "SETTINGS ttl_only_drop_parts = 1, index_granularity = 8192, storage_policy = 'cold';")),
@@ -518,6 +538,24 @@ MSG = {
  'parity: a view target in another database': '0003_events_hourly_mv.sql: a materialized view must read TO app.<table',
  'parity: a view source in another database': '0003_events_hourly_mv.sql: a materialized view may only read FROM/JOIN',
  'parity: an unqualified ALTER target': '0005_x.sql: the object must be named app.<name> (no default database, ',
+ 'the policy service gets a network': 'compose.yml service policy: the policy service must have network_mode ',
+ 'the policy service writes the verdict somewhere else': "compose.yml service policy: entrypoint ['python3', '-I', '-B', '/boots",
+ 'the policy service reads another directory': "compose.yml service policy: entrypoint ['python3', '-I', '-B', '/boots",
+ 'the runner mounts the verdict volume read-write': "compose.yml service bootstrap: volumes must be exactly ['./bootstrap:/",
+ 'the backup job mounts the verdict volume read-write': "compose.yml service backup: volumes must be exactly ['./bootstrap:/boo",
+ 'the runner no longer waits for the policy service': "compose.yml service bootstrap: depends_on must be exactly {'clickhouse",
+ 'the runner waits for the policy service only until it started': "compose.yml service bootstrap: depends_on must be exactly {'clickhouse",
+ 'the policy image differs from image.lock': "compose.yml service policy: image 'python:3.12-slim-bookworm@sha256:aa",
+ 'image.lock loses the policy digest': 'image.lock: policy needs image, a non-latest tag and a sha256 digest',
+ 'the policy service gets a secret': 'compose.yml service policy: the policy service holds no secret (it rea',
+ 'no pids_limit on the policy service': 'compose.yml service policy: pids_limit is required',
+ 'the verdict volume gets driver options': 'compose.yml: top-level volume policy_verdict must be {} (or the one do',
+ 'the receipt variable returns in the compose file': 'the receipt mechanism is gone (MIGRATE_POLICY_RECEIPT / MIGRATE_POLICY',
+ 'migrate.sh honours the receipt mode again': 'the receipt mechanism is gone (MIGRATE_POLICY_RECEIPT / MIGRATE_POLICY',
+ 'a client session opens before the verdict is read': 'the verdict checks must come before the first client config and databa',
+ 'the runner sends the mounted file, not its private copy': 'migrate.sh must hash, compare and send ONE private copy of each file (',
+ 'the runner drops its verdict refusal text': "migrate.sh must keep 'does not list exactly the migration files presen",
+ 'the runner loses its verdict path': "migrate.sh must keep 'verdict=/verdict/verdict' (a refusal, the lock, ",
 }
 #MSGEND
 PRIS = os.path.join(T, "pristine"); os.makedirs(PRIS)   # one real copy on the scratch filesystem; every mutant is a tree of hardlinks to it (own() breaks a link before a write)
@@ -550,18 +588,101 @@ res = {}; cur = None
 for ln in out.splitlines():
     if ln.startswith("### "): cur = ln[4:].rsplit(" ", 1)[0]; res[cur] = [ln.rsplit(" ", 1)[1], []]
     elif cur: res[cur][1].append(ln)
+# ---- the RUNNER, driven for real: the shipped migrate.sh (its three path assignments pointed at scratch dirs) over scratch migrations, a verdict written by the REAL
+# policy CLI, and a FAKE clickhouse-client on PATH that records every call and every byte sent on stdin (no server, no docker).
+FAKE_CLIENT = r'''#!/usr/bin/env bash
+# fake client: log every call; FAKE_SWAP="NAME:TEXT" rewrites that MOUNTED migration at the runner's ledger read (a swap between the check/copy and the send); a call
+# without -q is a migration being SENT: its stdin is kept as sent.N
+echo "$*" >>"$FAKE_DIR/calls"
+args=" $* "
+if [ -n "${FAKE_SWAP:-}" ] && [ ! -e "$FAKE_DIR/swapped" ] && [[ $args == *"HAVING max(toUInt8(state)) = 2"* ]]; then
+  : >"$FAKE_DIR/swapped"; printf '%s\n' "${FAKE_SWAP#*:}" >"$MIGRATIONS_DIR/${FAKE_SWAP%%:*}"
+fi
+case "$args" in *" -q "*) ;; *) n=$(find "$FAKE_DIR" -name 'sent.*' | wc -l | tr -d ' '); cat >"$FAKE_DIR/sent.$((n+1))";; esac
+exit 0
+'''
+_rn = [0]
+def runner_build(edits=()):
+    """a scratch copy of the module's bootstrap/ + migrations/, a fake client, and the runner's paths pointed at them; `edits` are (old, new) pairs applied to migrate.sh
+    (each anchor must occur exactly once and the edits must change the file)"""
+    _rn[0] += 1; d = os.path.join(T, "rn%03d" % _rn[0]); os.makedirs(d)
+    boot = d + "/boot"; shutil.copytree(os.path.join(ctrl, "clickhouse/bootstrap"), boot)
+    for sub_ in ("vol", "fake", "tmp", "sec", "bin"): os.mkdir(os.path.join(d, sub_))
+    for sf in ("ch_migrator_password", "ch_ledger_password", "ch_admin_password"): open(d + "/sec/" + sf, "w").write("x")
+    open(d + "/bin/clickhouse-client", "w").write(FAKE_CLIENT); os.chmod(d + "/bin/clickhouse-client", 0o755)
+    shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig")
+    ms = open(boot + "/migrate.sh").read()
+    base = ms.replace("verdict=/verdict/verdict; secrets=/run/secrets", "verdict=%s/vol/verdict; secrets=%s/sec" % (d, d))
+    if base == ms: raise SystemExit("the runner's path assignments were not found")
+    mut = base
+    for old, new in edits:
+        if mut.count(old) != 1: raise SystemExit("runner mutation anchor occurs %d times: %r" % (mut.count(old), old[:70]))
+        mut = mut.replace(old, new)
+    if edits and mut == base: raise SystemExit("runner mutation changed nothing")
+    open(boot + "/migrate.sh", "w").write(mut)
+    return d
+def runner_policy(d, stale=False):
+    vf = d + "/vol/verdict"
+    if stale: open(vf, "w").write("stale verdict of an earlier run\n")
+    return subprocess.run(["python3", "-I", d + "/boot/migration_policy.py", "--verdict", d + "/mig", vf], capture_output=True, text=True, timeout=60)
+def runner_run(d, swap=None, env_extra=None):
+    env = {"PATH": d + "/bin:" + os.environ["PATH"], "HOME": d + "/tmp", "TMPDIR": d + "/tmp", "MIGRATIONS_DIR": d + "/mig", "FAKE_DIR": d + "/fake", "MIGRATE_LOCK_WAIT": "1"}
+    if swap: env["FAKE_SWAP"] = swap
+    env.update(env_extra or {})
+    rr = subprocess.run(["bash", d + "/boot/migrate.sh"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    cf = d + "/fake/calls"; n = len(open(cf).read().splitlines()) if os.path.exists(cf) else 0
+    sent = sorted(f for f in os.listdir(d + "/fake") if f.startswith("sent."))
+    return rr, n, [open(d + "/fake/" + f, "rb").read() for f in sent]
+def runner_normal(rr): return rr.returncode in (0, 1, 75) and not any(re.search(r"migrate\.sh: line|syntax error|command not found|unbound variable|bad substitution", l) for l in rr.stderr.splitlines())   # a mutant that RUNS: no bash syntax/runtime error of its own making
+# setups: what the policy service did (or failed to do) before the runner starts
+def r_policy(d): runner_policy(d)
+def r_finding(d): open(d + "/mig/0005_x.sql", "w").write("DROP TABLE app.events;\n"); runner_policy(d, True)
+def r_selferr(d): open(d + "/mig/0005_x.sql", "wb").write(b"ALTER TABLE app.events ADD COLUMN z String COMMENT '\xff';\n"); runner_policy(d, True)
+def r_noverdict(d): runner_policy(d); os.unlink(d + "/vol/verdict")
+def r_emptyverdict(d): runner_policy(d); open(d + "/vol/verdict", "w").close()
+def r_added(d): runner_policy(d); open(d + "/mig/0005_x.sql", "w").write("ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")
+def r_extra_line(d): runner_policy(d); open(d + "/vol/verdict", "a").write("0" * 64 + "  0005_ghost.sql\n")
+def r_drop_last(d): runner_policy(d); L = open(d + "/vol/verdict").read().splitlines(True); open(d + "/vol/verdict", "w").write("".join(L[:-1]))
+def r_malformed(d): runner_policy(d); open(d + "/vol/verdict", "a").write("not a verdict line\n")
+def r_other_policy(d): runner_policy(d); L = open(d + "/vol/verdict").read().splitlines(True); L[0] = "0" * 64 + "  migration_policy.py\n"; open(d + "/vol/verdict", "w").write("".join(L))
+def r_edited_after(d): runner_policy(d); open(d + "/mig/0004_events_add_country.sql", "a").write("-- edited after the policy ran\n")
+def rn_outcome(setup, edits, want_rc0, text, calls, swap=None, env_extra=None, sent_ok=None, crash_ok=False):
+    """-> killed | survived | crashed | control. The shipped runner must behave right; the edited copy must still RUN normally (REFUSE:/migrate: lines only) yet behave differently."""
+    def go(ed):
+        d = runner_build(ed); setup(d); rr, n, sent = runner_run(d, swap, env_extra)
+        right = (rr.returncode == 0) == want_rc0 and text in (rr.stderr + rr.stdout) and (calls is None or n == calls) and (sent_ok is None or sent_ok(d, sent))
+        return right, runner_normal(rr)
+    r0, _ = go(())
+    if not r0: return "control"
+    r1, normal = go(edits)
+    if not crash_ok and not normal: return "crashed"
+    return "survived" if r1 else "killed"
+def rn_case(name, setup, edits, want_rc0, text, calls, **kw):
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = rn_outcome(setup, edits, want_rc0, text, calls, **kw)
+    if o == "killed": ok += 1
+    else: print("FAIL runner case %r: %s" % (name, {"survived": "the edited runner still behaved right (the mutant SURVIVED)", "crashed": "the edited runner CRASHED instead of returning a normal different verdict", "control": "the shipped runner did not behave as required"}.get(o, o))); bad += 1
+def rn_selfcheck():
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = rn_outcome(r_noverdict, [("LC_COLLATE=C\n", "LC_COLLATE=C  # a no-op edit\n")], False, "no verdict at", 0)
+    if o == "survived": ok += 1
+    else: print("FAIL runner harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
 for r, rule, name in roots:
     rc, lines = res.get(r, ["?", []])
     if DUMP and rule:
         fl = [l for l in lines if l.startswith("FAIL " + rule + ":")]; print("DUMP\t%s\t%s" % (name, fl[0][len("FAIL " + rule + ": "):] if fl else "")); continue
     if name and name.startswith("parity"):
-        rr = subprocess.run(["bash", os.path.join(r, "clickhouse/bootstrap/migrate.sh")], env={"PATH": os.environ["PATH"], "HOME": T, "MIGRATIONS_DIR": os.path.join(r, "clickhouse/migrations"), "MIGRATE_LOCK_WAIT": "1"}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
-        run_ref = rr.returncode == 1 and "REFUSE: statements:" in rr.stderr
+        d = runner_build(); shutil.rmtree(d + "/mig"); shutil.copytree(os.path.join(r, "clickhouse/migrations"), d + "/mig")
+        pr = runner_policy(d, True); rr, ncalls, _ = runner_run(d)
+        run_ref = pr.returncode == 1 and "REFUSE: statements:" in pr.stderr and rr.returncode == 1 and ncalls == 0 and "no verdict at" in rr.stderr
+        run_acc = pr.returncode == 0 and os.path.exists(d + "/vol/verdict") and "policy:" not in rr.stderr   # an ACCEPT statement: the policy writes a verdict and the runner gets PAST its policy gate (a destructive file is then refused for its own reason)
         chk_ref = any(l.startswith(("FAIL MIGRATION:", "FAIL SCHEMA:")) for l in lines)
         want = rule != "ACCEPT"
         if DUMP: print("DUMP\t%s\t%s" % (name, next((l[len("FAIL " + rule + ": "):] for l in lines if l.startswith("FAIL " + rule + ":")), "")))
-        elif chk_ref == want and run_ref == want and (not want or (any(l.startswith("FAIL " + rule + ":") and MSG.get(name, "") in l for l in lines) and name in MSG and MSG[name] in rr.stderr)): ok += 1
-        else: print("FAIL %r: check refused=%s runner refused=%s, expected both %s (runner said %r)" % (name, chk_ref, run_ref, want, rr.stderr[:160])); bad += 1
+        elif chk_ref == want and (run_ref if want else run_acc) and (not want or (any(l.startswith("FAIL " + rule + ":") and MSG.get(name, "") in l for l in lines) and name in MSG and MSG[name] in pr.stderr)): ok += 1
+        else: print("FAIL %r: check refused=%s policy+runner refused=%s, expected both %s (policy said %r, runner said %r)" % (name, chk_ref, run_ref, want, pr.stderr[:160], rr.stderr[:100])); bad += 1
         continue
     if rule is None:
         if rc == "0" and "FAIL 0" in lines: ok += 1
@@ -584,35 +705,16 @@ OTC = C + "observability/alerts/clickhouse.rules.test.yml"
 keep_case("a quiet case written exp_alerts: [ ]", sub(OTC, "exp_alerts: []", "exp_alerts: [ ]", True))
 keep_case("a quiet case with a trailing comment", sub(OTC, "exp_alerts: []", "exp_alerts: []  # quiet", True))
 keep_case("a firing list under a key with a comment", sub(OTC, "exp_alerts:\n", "exp_alerts: # fires\n", True))
-# ---- the receipt branch of the runner (forced with MIGRATE_POLICY_MODE=receipt; the server is not needed: the refusal comes first)
-def rc_run(d, rcpt):
-    env = {"PATH": os.environ["PATH"], "HOME": T, "MIGRATIONS_DIR": d, "MIGRATE_LOCK_WAIT": "1", "MIGRATE_POLICY_MODE": "receipt"}
-    if rcpt is not None: env["MIGRATE_POLICY_RECEIPT"] = rcpt
-    rr = subprocess.run(["bash", os.path.join(ctrl, "clickhouse/bootstrap/migrate.sh")], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
-    return rr.returncode == 1 and "REFUSE: policy: MIGRATE_POLICY_RECEIPT is missing or does not match the files this runner sees" in rr.stderr
-def rc_dir(tag):
-    d = os.path.join(T, "rc_" + tag); shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d)
-    return d, subprocess.run(["python3", "-I", os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), "--receipt", d], capture_output=True, text=True).stdout.strip()
-def rc_case(name, want_refused, mutate, drop=False):
-    global ok, bad, would
-    if COUNT_ONLY: would += 1; return
-    d, r = rc_dir(str(abs(hash(name))))
-    if mutate: mutate(d)
-    got = rc_run(d, None if drop else r)
-    if got == want_refused: ok += 1
-    else: print("FAIL receipt case %r: runner refused=%s, expected %s" % (name, got, want_refused)); bad += 1
-# ---- the policy's exit status: 0 clean, 1 findings, 2 it could not judge (nothing readable to classify). The runner must refuse on every nonzero.
+# ---- the policy's exit status: 0 clean, 1 findings, 2 it could not judge (nothing readable to classify). A nonzero status leaves NO verdict, so the runner refuses
+# and never calls the client.
 def exit_case(name, want_rc, mutate, want_text):
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    d, _ = rc_dir("x" + str(abs(hash(name))))
-    if mutate: mutate(d)
-    pol = os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py")
-    pr = subprocess.run(["python3", "-I", pol, d], capture_output=True, text=True)
-    env = {"PATH": os.environ["PATH"], "HOME": T, "MIGRATIONS_DIR": d, "MIGRATE_LOCK_WAIT": "1"}
-    rr = subprocess.run(["bash", os.path.join(ctrl, "clickhouse/bootstrap/migrate.sh")], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
-    if pr.returncode == want_rc and want_text in pr.stderr and (want_rc == 0 or rr.returncode != 0): ok += 1
-    else: print("FAIL exit case %r: policy rc %s (want %s), stderr %r, runner rc %s" % (name, pr.returncode, want_rc, pr.stderr[:120], rr.returncode)); bad += 1
+    d = runner_build()
+    if mutate: mutate(d + "/mig")
+    pr = runner_policy(d, True); rr, ncalls, _ = runner_run(d)
+    if pr.returncode == want_rc and want_text in pr.stderr and (want_rc == 0 and rr.returncode == 0 or want_rc != 0 and rr.returncode != 0 and ncalls == 0 and not os.path.exists(d + "/vol/verdict")): ok += 1
+    else: print("FAIL exit case %r: policy rc %s (want %s), stderr %r, runner rc %s, client calls %s" % (name, pr.returncode, want_rc, pr.stderr[:120], rr.returncode, ncalls)); bad += 1
 def put_bytes(n, b):
     def f(d): open(os.path.join(d, n), "wb").write(b)
     return f
@@ -660,7 +762,7 @@ MUTCASES = [
  ("MV body FORMAT", MV3, MVH + " FORMAT CSV;\n", [("            if bw: fail(", "            if False: fail(")], 1, "P-MV-BODY"),
  ("MV body INTO OUTFILE", MV3, MVH + " INTO OUTFILE 'x';\n", [("            if bw: fail(", "            if False: fail(")], 1, "P-MV-BODY"),
  ("MV comma join", MV3, MVH + ", otherdb.t;\n", [('                        elif d == 0 and t == ("p", ","):', "                        elif False:")], 1, "P-MV-COMMA-JOIN"),
- ("a classifier exception is a refusal (P-INTERNAL)", "0005_x.sql", "CREATE TABLE app.x;\n", [("    except Exception as e:  # noqa: BLE001 - fail closed on anything, name it", "    except ZeroDivisionError as e:  # noqa: BLE001 - fail closed on anything, name it")], 1, "P-INTERNAL", True),
+ ("a classifier exception is a refusal (P-INTERNAL)", "0005_x.sql", "CREATE TABLE app.x;\n", [("    try: return _classify(files, min_ttl)\n    except Exception as e:", "    try: return _classify(files, min_ttl)\n    except ZeroDivisionError as e:")], 1, "P-INTERNAL", True),
  ("undecodable bytes exit 2, never the findings code", "0005_x.sql", b"ALTER TABLE app.events ADD COLUMN z String COMMENT '\xff\xfe';\n", [('    except SelfError as e: return 2, [("POLICY"', '    except SelfError as e: return 1, [("POLICY"')], 2, "P-SELF"),
 ]
 def mut_outcome(name, fname, text, edits, want_rc, want_text, crash_ok=False):
@@ -699,13 +801,83 @@ def mut_selfcheck():
     o = mut_outcome("selfcheck: a no-op edit survives", "0005_x.sql", "ALTER;\n", [("if len(st) < 4:", "if (len(st) < 4):")], 1, "P-SHORT")
     if o == "survived": ok += 1
     else: print("FAIL mutation harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
-def add_file(d): open(os.path.join(d, "0005_x.sql"), "w").write("ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")
-def rename_file(d): os.rename(os.path.join(d, "0004_events_add_country.sql"), os.path.join(d, "0004_events_add_countri.sql"))
-def move_bytes(d):
-    a, b = os.path.join(d, "0003_events_hourly_mv.sql"), os.path.join(d, "0004_events_add_country.sql")
-    t3, t4 = open(a).read(), open(b).read(); first, rest = t4.split("\n", 1)
-    open(a, "w").write(t3 + first + "\n"); open(b, "w").write(rest)
-def edit_file(d): open(os.path.join(d, "0004_events_add_country.sql"), "a").write("-- edited\n")
+# ---- runner cases: (name, setup, mutant edits, right behaviour). A case passes when the shipped runner behaves right AND the edited copy runs normally yet behaves differently.
+ORIG = lambda n: open(os.path.join(ctrl, "clickhouse/migrations", n), "rb").read()
+ALL4 = ["0001_events.sql", "0002_events_hourly.sql", "0003_events_hourly_mv.sql", "0004_events_add_country.sql"]
+SENT_ORIG = lambda d, sent: sent == [ORIG(n) for n in ALL4]
+G_EXISTS = '[ -f "$verdict" ] && [ -s "$verdict" ] ||'
+RN_CASES = [
+ ("runner: files the policy accepted are applied, byte for byte (the fake client receives every file)", r_policy, [('[ "$vfirst" = "$mypol  migration_policy.py" ] ||', "false ||")], True, "migrate: 4 applied, 4 total", None, {"sent_ok": SENT_ORIG}),
+ ("runner: a file the policy refuses leaves no verdict: refused, the client is never called", r_finding, [(G_EXISTS, "true ||")], False, "no verdict at", 0, {}),
+ ("runner: a policy self-error (undecodable file) leaves no verdict: refused, the client is never called", r_selferr, [(G_EXISTS, "true ||")], False, "no verdict at", 0, {}),
+ ("runner: a forged old receipt variable does not help a refused file", r_finding, [(G_EXISTS, G_EXISTS + ' [ -n "${MIGRATE_POLICY_RECEIPT:-}" ] ||')], False, "no verdict at", 0, {"env_extra": {"MIGRATE_POLICY_RECEIPT": "0" * 64, "MIGRATE_POLICY_MODE": "receipt"}}),
+ ("runner: a missing verdict is refused (fail closed), the client is never called", r_noverdict, [(G_EXISTS, "true ||")], False, "no verdict at", 0, {}),
+ ("runner: an empty verdict is refused, the client is never called", r_emptyverdict, [('[ -s "$verdict" ]', '[ -e "$verdict" ]')], False, "no verdict at", 0, {}),
+ ("runner: a verdict written by another policy file is refused", r_other_policy, [('[ "$vfirst" = "$mypol  migration_policy.py" ] ||', "true ||")], False, "was not written by this runner", 0, {}),
+ ("runner: a present file the verdict does not list is refused, the client is never called", r_added, [('[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||', "true ||"), ('= "${vsums[$k]}" ] ||', '= "${vsums[$k]:-}" ] ||')], False, "does not list exactly", 0, {}),
+ ("runner: a verdict entry without a file is refused, the client is never called", r_extra_line, [('[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||', "true ||")], False, "does not list exactly", 0, {}),
+ ("runner: a verdict missing a present file is refused, the client is never called", r_drop_last, [('[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||', "true ||"), ('= "${vsums[$k]}" ] ||', '= "${vsums[$k]:-}" ] ||')], False, "does not list exactly", 0, {}),
+ ("runner: a malformed verdict line is refused, the client is never called", r_malformed, [('|| die "policy: malformed verdict line"', "|| continue")], False, "malformed verdict line", 0, {}),
+ ("runner: a file edited after the policy ran is refused, the client is never called", r_edited_after, [('[ "$(sha256sum <"$priv/$b" | cut -d\' \' -f1)" = "${vsums[$k]}" ] ||', "true ||")], False, "differs from the bytes the policy accepted", 0, {}),
+ ("runner: a mounted file swapped at the ledger read is NOT what is sent (the private copy is)", r_policy, [('files+=("$priv/$b")', 'files+=("$M/$b")')], True, "migrate: 4 applied, 4 total", None, {"swap": "0004_events_add_country.sql:ALTER TABLE app.events DROP COLUMN country;", "sent_ok": SENT_ORIG}),
+]
+# ---- the policy CLI's `--verdict` mode (what the compose `policy` service runs): strict detector-level mutations, like MUTCASES. check(rc, stderr, stdout, verdict_path, pol_path, mig_dir) -> bool
+def expect_verdict(pol, md):
+    me = hashlib.sha256(open(pol, "rb").read()).hexdigest()
+    return "%s  migration_policy.py\n" % me + "".join("%s  %s\n" % (hashlib.sha256(open(os.path.join(md, f), "rb").read()).hexdigest(), f) for f in sorted(os.listdir(md)) if f.endswith(".sql"))
+_cl = [0]
+def cli_outcome(setup, pre, edits, check, crash_ok=False):
+    src = open(os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), encoding="utf-8").read()
+    def build(ed):
+        t = src
+        for old, new in pre + ed:
+            if t.count(old) != 1: raise SystemExit("verdict case anchor occurs %d times: %r" % (t.count(old), old[:70]))
+            t = t.replace(old, new)
+        return t
+    def run(t):
+        _cl[0] += 1; d = os.path.join(T, "cl%03d" % _cl[0]); os.makedirs(d)
+        shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig"); setup(d + "/mig")
+        open(d + "/pol.py", "w", encoding="utf-8").write(t); vf = d + "/verdict"; open(vf, "w").write("stale verdict of an earlier run\n")
+        r = subprocess.run(["python3", "-I", d + "/pol.py", "--verdict", d + "/mig", vf], capture_output=True, text=True, timeout=60)
+        return r, check(r.returncode, r.stderr, r.stdout, vf, d + "/pol.py", d + "/mig")
+    base = build([])
+    mut = build(edits)
+    if mut == base: return "nochange"
+    r0, right0 = run(base)
+    if not right0: return "control"
+    r1, right1 = run(mut)
+    if not crash_ok and (r1.returncode not in (0, 1, 2) or any(l.strip() and not l.startswith("REFUSE: ") for l in r1.stderr.splitlines())): return "crashed"
+    return "survived" if right1 else "killed"
+def cli_case(name, setup, pre, edits, check):
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = cli_outcome(setup, pre, edits, check)
+    if o == "killed": ok += 1
+    else: print("FAIL verdict case %r: %s" % (name, {"survived": "the edited policy still did the right thing (the mutant SURVIVED)", "crashed": "the edited policy CRASHED instead of returning a normal different verdict", "control": "the shipped policy did not do the required thing", "nochange": "the edit changed nothing"}.get(o, o))); bad += 1
+def cli_selfcheck():
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = cli_outcome(s_none, [], [("        if want: remove_stale(argv[2])\n", "        if want: remove_stale(argv[2])  # no-op\n")], lambda rc, e, o_, vf, pol, md: rc == 0)
+    if o == "survived": ok += 1
+    else: print("FAIL verdict harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
+def s_none(md): pass
+def s_find(md): open(os.path.join(md, "0005_x.sql"), "w").write("DROP TABLE app.events;\n")
+def s_bad2(md): open(os.path.join(md, "0005_x.sql"), "wb").write(b"ALTER TABLE app.events ADD COLUMN z String COMMENT '\xff';\n")
+def s_empty2(md):
+    for f in os.listdir(md): os.remove(os.path.join(md, f))
+def s_dir2(md): os.mkdir(os.path.join(md, "0005_dir.sql"))
+CLI_OK = lambda rc, e, o_, vf, pol, md: rc == 0 and os.path.exists(vf) and open(vf).read() == expect_verdict(pol, md) and not os.path.exists(vf + ".tmp")
+NO_VERDICT = lambda want_rc, text="": (lambda rc, e, o_, vf, pol, md: rc == want_rc and text in e and not os.path.exists(vf) and not os.path.exists(vf + ".tmp"))
+CLI_CASES = [
+ ("verdict: a clean directory exits 0 and writes exactly the verdict (policy sha256, then sha256 + name per file), replacing a stale one", s_none, [], [("            os.replace(tmp, argv[2])\n", "            pass\n")], CLI_OK),
+ ("verdict: it is renamed into place, never written in place", s_none, [("            os.replace(tmp, argv[2])\n", "            print('MID', os.path.exists(argv[2])); os.replace(tmp, argv[2])\n")], [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')], lambda rc, e, o_, vf, pol, md: rc == 0 and "MID False" in o_),
+ ("verdict: it names the policy file's own bytes", s_none, [], [('me = hashlib.sha256(fh.read()).hexdigest()', 'me = "0" * 64')], CLI_OK),
+ ("verdict: it hashes the bytes that were classified", s_none, [], [("digests[f] = hashlib.sha256(raw).hexdigest()", 'digests[f] = hashlib.sha256(b"").hexdigest()')], CLI_OK),
+ ("verdict: findings leave NO verdict (a stale one is removed first)", s_find, [], [("        if want: remove_stale(argv[2])\n", "        pass\n")], NO_VERDICT(1)),
+ ("verdict: an empty migrations directory exits 2 and leaves no verdict", s_empty2, [], [('    if not names: raise SelfError("no migration files in %s" % d)', '    if False: raise SelfError("no migration files in %s" % d)')], NO_VERDICT(2)),
+ ("verdict: undecodable bytes exit 2 and leave no verdict", s_bad2, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (OSError, ZeroDivisionError) as e: raise SelfError")], NO_VERDICT(2, "cannot read")),
+ ("verdict: a .sql that is a directory exits 2 and leaves no verdict", s_dir2, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (UnicodeDecodeError, ZeroDivisionError) as e: raise SelfError")], NO_VERDICT(2, "cannot read")),
+]
 if not DUMP:
     for mc in MUTCASES: mut_case(*mc)
     mut_selfcheck()
@@ -716,12 +888,10 @@ if not DUMP:
     exit_case("exit: a comment-only migration file is rc 2", 2, put_bytes("0005_x.sql", b"-- nothing\n"), "P-SELF")
     exit_case("exit: a directory with zero migrations is rc 2", 2, rm_all, "P-SELF")
     exit_case("exit: a *.sql that is a directory is rc 2", 2, sql_dir, "P-SELF")
-    rc_case("receipt: the receipt of exactly these files is accepted (control)", False, None)
-    rc_case("receipt: missing receipt is refused", True, None, drop=True)
-    rc_case("receipt: a file added after classification is refused", True, add_file)
-    rc_case("receipt: a renamed file is refused", True, rename_file)
-    rc_case("receipt: bytes moved across a file boundary are refused", True, move_bytes)
-    rc_case("receipt: an edited file is refused", True, edit_file)
+    for rc_ in RN_CASES: rn_case(rc_[0], rc_[1], rc_[2], rc_[3], rc_[4], rc_[5], **rc_[6])
+    rn_selfcheck()
+    for cc in CLI_CASES: cli_case(*cc)
+    cli_selfcheck()
 if COUNT_ONLY: print("would run: %d ok" % would); sys.exit(0)
 print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
 PY
