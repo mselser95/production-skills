@@ -80,7 +80,8 @@
 #   repositories     only mavenCentral() and gradlePluginPortal(); no mavenLocal/flatDir/http/ivy, no substitution,
 #                    resolutionStrategy, includeBuild or init script anywhere in the build files
 #   lock-reach       a locked group must be declared or in the recorded transitive closure; a declared artifact is locked at
-#                    its declared (or forced) version; every locked version has a sha256 in verification-metadata.xml
+#                    its declared (or forced) version; every locked version has a sha256 in verification-metadata.xml; no locked version is on
+#                    security/known-bad-versions.tsv (a dated in-repo floor of versions with a known advisory, not an audit)
 #   base-ref         the workflow runs the BASE ref's gates/base-check.sh on pull_request; the README names what protects the gates
 #   service-name     rootProject.name is lowercase kebab-case; pins normalise only the slot's own contexts so a name such as
 #                    app or gradle gives a green unit
@@ -425,7 +426,7 @@ REQUIRED = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gra
             "gradle/wrapper/gradle-wrapper.properties", "gradlew", "gradlew.bat", "buildscript-gradle.lockfile", "image.lock", "Dockerfile", "Makefile",
             "unit.mk", "production.yaml", "README.md", ".gitignore", ".dockerignore", ".editorconfig",
             "gates/in-jdk.sh", "gates/unit-check.sh", "observability/spans.yaml",
-            "observability/emitted-metrics.yaml", "src/main/kotlin/service/shell/Main.kt",
+            "observability/emitted-metrics.yaml", "security/known-bad-versions.tsv", "src/main/kotlin/service/shell/Main.kt",
             "src/main/kotlin/service/shell/Config.kt", "src/main/kotlin/service/shell/HttpApi.kt",
             "src/test/kotlin/service/architecture/ArchitectureTest.kt"]
 RAN.add("files")
@@ -1103,7 +1104,7 @@ PINS = {
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "2b7db84970609bba4156d2a929293c4395c070e17fc1084bebab96d0ee1a2bb2",
     "Makefile": "454d0f2e24599b6dcab0130f3d74b78377ebb34f08d8d49cdb4ee822b24a6231",
-    "build.gradle.kts": "13669701242c9ace9322d8cfc2905672a3fce5d157a52d39ad44413e421c1eec",
+    "build.gradle.kts": "40de5bf5eff97fe65f74bb754b76e44db65c17fa3d1f0c553d3e3d508d5ec2ff",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
     "gates/in-jdk.sh": "ce5c8c86742fbd082d0faf68b841aef8ecdd0bee0898560a3793c1f218d50142",
     "gradle.properties": "cff3d722253cde2d6f9fd575c4f60e3e07d36b2b7c3e8ccc0837843b3a19e764",
@@ -1358,7 +1359,7 @@ RAN.add("closed-world")
 ZONE_SRC = re.compile(r"^src/main/kotlin/service/(core|orchestration|shell)/[\w/-]*[\w]\.kt$")
 TEST_SRC = re.compile(r"^src/test/kotlin/service/[\w/]*\w+\.kt$")
 DOC = re.compile(r"^(README\.md|docs/[\w./-]+\.md)$")
-REG = re.compile(r"^(observability/(spans|emitted-metrics)\.yaml|registries/[\w.-]+\.ya?ml)$")
+REG = re.compile(r"^(observability/(spans|emitted-metrics)\.yaml|registries/[\w.-]+\.ya?ml|security/known-bad-versions\.tsv)$")
 GATE_FILES = {"gates/in-jdk.sh", "gates/unit-check.sh", "gates/base-check.sh"}
 CONVENTION = re.compile(r"(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties|init\.gradle(\.kts)?|lombok\.config|[\w.-]+\.gradle(\.kts)?|[\w.-]+\.versions\.toml|verification-metadata\.xml|junit-platform\.properties|logback[\w.-]*\.xml|application[\w.-]*\.(properties|ya?ml))$|(^|/)(buildSrc|init\.d|mockito-extensions|META-INF)(/|$)|\.(jar|class)$")
 tracked_all = None
@@ -1637,12 +1638,32 @@ try:
                 s.tag.split("}")[-1] == "sha256" and re.fullmatch(r"[0-9a-f]{64}", s.get("value", "") or "") for a in c for s in a)
 except ET.ParseError:
     pass
+# security/known-bad-versions.tsv: a small, dated, in-repo FLOOR (not an audit): exact versions known to carry an advisory. No network.
+KNOWN_BAD = {}
+_kb = rd("security/known-bad-versions.tsv")
+if _kb is None:
+    fail("lock-reach", "security/known-bad-versions.tsv is missing or not a regular file")
+else:
+    for _n, _ln in enumerate(_kb.splitlines(), 1):
+        if not _ln.strip() or _ln.startswith("#") or _ln.startswith("package\t"):
+            continue
+        _c = _ln.split("\t")
+        if (len(_c) != 5 or not re.fullmatch(r"[\w.-]+:[\w.-]+", _c[0]) or not re.fullmatch(r"[0-9][\w.-]*(,[0-9][\w.-]*)*", _c[1])
+                or not re.fullmatch(r"(GHSA(-[0-9a-z]{4}){3}|CVE-[0-9]{4}-[0-9]{4,})", _c[2]) or not re.fullmatch(r"20[0-9]{2}-[01][0-9]-[0-3][0-9]", _c[3]) or not _c[4].strip()):
+            fail("lock-reach", "known-bad-versions.tsv:%d is not `group:artifact<TAB>exact,versions<TAB>advisory<TAB>YYYY-MM-DD<TAB>source`: %r" % (_n, _ln[:60]))
+            continue
+        for _v in _c[1].split(","):
+            KNOWN_BAD[(_c[0], _v)] = (_c[2], _c[3])
+    if not KNOWN_BAD:
+        fail("lock-reach", "known-bad-versions.tsv lists no version: an empty list proves nothing")
 for lf in ("gradle.lockfile", "settings-gradle.lockfile", "buildscript-gradle.lockfile"):
     for ln in (rd(lf) or "").splitlines():
         m = re.match(r"([\w.-]+):([\w.-]+):([^=\s]+)=", ln)
         if not m:
             continue
         g, a, v = m.groups()
+        if ("%s:%s" % (g, a), v) in KNOWN_BAD:
+            fail("lock-reach", "known-bad: %s: %s:%s:%s is on security/known-bad-versions.tsv (%s, added %s): move it to a fixed version" % ((lf, g, a, v) + KNOWN_BAD[("%s:%s" % (g, a), v)]))
         if g not in ORIGINS:
             fail("lock-reach", "%s: %s:%s comes from a group that is not in ORIGINS (a new origin is reviewed code, not a lock change)" % (lf, g, a))
         want = decl.get("%s:%s" % (g, a))
