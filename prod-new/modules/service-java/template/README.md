@@ -30,11 +30,10 @@ vendor client, or when anything but `Config` reads the environment.
 `make check-fast`: `make preflight` first (hermetic, no JDK, no docker: a few seconds; locks, pins, closed file
 set, image, zones, test sources parsed), then the Gradle part: Spotless (google-java-format), Error Prone with
 NullAway at error level, JUnit and jqwik tests, the architecture test, and finally the runner's XML totals
-(tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate
-cold: with an empty Gradle home it measured 579 s (dependency download, verification, compile); a warm home (cache filled,
-images present) measured 153 s for the whole of `make check-fast` on a 2-CPU container, of which the preflight is
-under a second. The next warm `make verify` (everything up to date in the Gradle home) took 91 s end to end:
-the Gradle part of check-fast 33 s, PIT 33/33 mutants killed, SBOM, audit. Timings move a lot with cache state. Preflight alone is what to run in a tight loop.
+(tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured on this head in a 2-CPU container: `make deps` (the one online step, dependency
+download and verification) 208 s cold; then `make check-fast` 102 s with the dependency cache filled and 83 s on the next run. The preflight
+alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,
+osv-scanner audit), `make image` (the runtime image) and the scanner image; their descriptions below are the design, not a measurement.
 `make verify`: check-fast, PIT mutation threshold (core and orchestration), CycloneDX SBOM, osv-scanner audit.
 Not gated: line coverage, load, the network edge.
 
@@ -43,7 +42,7 @@ Not gated: line coverage, load, the network edge.
 Versions are exact in `gradle/libs.versions.toml`. `gradle.lockfile` (and the buildscript and settings
 lockfiles) lock every resolved configuration; `gradle/verification-metadata.xml` carries a SHA-256 for every
 artifact and plugin. `make lock-write` is the only way they change. With the dependency cache filled once,
-`make offline-test` runs the whole check under `--network none`. The wrapper distribution and jar are pinned
+`make offline-test` runs the whole check under `--network none`. `check-fast` does the same for both of its Gradle invocations: `gates/in-jdk.sh` runs the container with `--network none` whenever `GRADLE_OFFLINE=1` or `IN_JDK_RO=1`, so the isolation is the container's, not the `--offline` flag's. The wrapper distribution and jar are pinned
 by checksum (`gradle-wrapper.properties`, `image.lock`).
 
 ## Image
@@ -74,7 +73,7 @@ architectureTest`) compiles and runs ONLY the five pinned rule classes (`Archite
 `PurityNegativeTest`, `TestPurity`, `TestPurityTest`; `architectureTest` filters on their fully-qualified names and the
 gate checks that list), so `TestPurity` judges the compiled test bytecode before any contributor test has executed;
 its XML is copied into the snapshot directory. The second invocation (`test`) runs the contributor tests with the unit
-mounted READ-ONLY (`IN_JDK_RO=1`: only `build/` and `.gradle/` are writable, so `src/`, `gates/`, the Makefile, Gradle
+mounted READ-ONLY (`IN_JDK_RO=1`: only `build/` and `.gradle/` (the project history Gradle needs to see the compiled classes as up to date) are writable, so `src/`, `gates/`, the Makefile, Gradle
 and lock files and `.github` reject writes with EROFS; Gradle refuses a project directory it cannot write, so `/work` itself is an empty
 tmpfs and each top-level entry of the unit is mounted `:ro` inside it; inside the writable `build/`, what the JVM EXECUTES
 is read-only too: `build/classes` (main AND test classes), `build/resources`, `build/generated` and `build/libs` are `:ro`, and
@@ -140,8 +139,7 @@ the five rule classes in `service.architecture` that must use ArchUnit's own API
 files), so a new class there is held to the same allowlist. The text rule in the check is only the early gate. The
 JDK's Security Manager is gone, so nothing stops a test from calling `System.exit`: it is caught because the
 executed set no longer equals the declared one.
-What a test can still write, in container mode (the default): `build/`, `.gradle/` and `/tmp` inside the container, and
-the throwaway Gradle home copy; nothing else in the unit, and nothing on the host. It cannot reach the host: the
+What a test can still write, in container mode (the default): `build/`, `.gradle/`, `/tmp` and the throwaway Gradle home copy (daemon state, native libraries, compiled build scripts; the wrapper distribution and the dependency cache are mounted read-only from the real home); no network; nothing else in the unit, and nothing on the host. It cannot reach the host: the
 snapshot directory (gate copy, expected set, copied reports), the canary copy and the verdict step live on the host
 side of the container boundary. Forging a report adds an undeclared test (RED) or changes nothing the verdict reads,
 hiding a test removes a declared one (RED), and a suite that cannot fail is RED at the canary. Threat model, said
@@ -179,3 +177,9 @@ not edited day to day; when one must change, change it AND re-pin in the same ch
 - Add an environment variable: add it to `shell/Config.java` (the only reader), document it above, add a test.
 - Add a module/subproject: not supported by this template (`build-files` refuses `include(...)`); start a new unit.
 - Bump the JDK or a base image: edit `image.lock` (digests), re-pin, and rerun `make verify`.
+
+## Not done in this module (stated, not hidden)
+
+- No alert rules, promtool tests or RUNBOOK ship with this template; the other service modules now carry them. Not done in this pass.
+- `--limit-modules` and `-XX:+DisableAttachMechanism` apply to the TEST JVMs only (`build.gradle.kts`, `tasks.test` and `architectureTest`). The runtime image's entrypoint does not set them.
+

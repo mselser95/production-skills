@@ -15,7 +15,8 @@ include $(UNIT_DIR)unit.mk
 preflight:
 	$(UNIT_DIR)gates/unit-check.sh
 
-# check-fast runs Gradle --offline in BOTH invocations (nothing a build script or a test does can fetch code at run time); a cold
+# check-fast runs Gradle --offline in BOTH invocations, and gates/in-jdk.sh cuts the container's network for both (GRADLE_OFFLINE=1, and
+# IN_JDK_RO=1 implies it): the flag is a convenience, the isolation is the container's (nothing a build script or a test does can fetch code at run time); a cold
 # dependency cache fails fast and says to run `make deps` once, online.
 # check-fast = `make preflight` (hermetic, seconds) + the Gradle part (cold 579 s measured, warm in the README). build/ and
 # .gradle/ (the project's outputs and caches, not the Gradle HOME) are removed first, so a local re-run starts from sources. The verdict is NOT read from files the test JVM can write: before the run the gate and
@@ -37,9 +38,9 @@ check-fast: preflight
 	rm -rf $(UNIT_DIR)build $(UNIT_DIR).gradle
 	snap="$$(mktemp -d)" && $(UNIT_DIR)gates/unit-check.sh --snapshot "$$snap" && { \
 	  mkdir -p "$$snap/results"; \
-	  $(IN) ./gradlew --no-daemon --offline --console=plain spotlessCheck architectureTest; rc=$$?; \
+	  GRADLE_OFFLINE=1 $(IN) ./gradlew --no-daemon --offline --console=plain spotlessCheck architectureTest; rc=$$?; \
 	  if [ $$rc -eq 0 ]; then cp -R $(UNIT_DIR)build/test-results/architectureTest "$$snap/results/architectureTest"; rc=$$?; fi; \
-	  if [ $$rc -eq 0 ]; then IN_JDK_RO=1 $(IN) ./gradlew --no-daemon --offline --console=plain test; rc=$$?; fi; \
+	  if [ $$rc -eq 0 ]; then IN_JDK_RO=1 GRADLE_OFFLINE=1 $(IN) ./gradlew --no-daemon --offline --console=plain test; rc=$$?; fi; \
 	  if [ $$rc -eq 0 ]; then cp -R $(UNIT_DIR)build/test-results/test "$$snap/results/test"; rc=$$?; fi; \
 	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --test-reports --expected "$$snap/expected.txt" --results "$$snap/results" $(UNIT_DIR); rc=$$?; fi; \
 	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --canary "$$snap" $(UNIT_DIR); rc=$$?; fi; \

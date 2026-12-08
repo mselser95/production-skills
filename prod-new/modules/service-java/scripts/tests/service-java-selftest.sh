@@ -14,7 +14,7 @@ if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
-if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ]; then echo "service-java-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides)" >&2; exit 2; fi
+if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-java-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-java-selftest.XXXXXX")"; trap 'rm -rf "$W"' EXIT
 # ONE pristine fixture, without any cache or build output; every case copies this, never the live template.
 FIX="$W/fixture"; mkdir "$FIX"; ( cd "$TPL" && tar -c --exclude=.gradle-home --exclude=.gradle --exclude=build --exclude=.git --exclude=.jqwik-database . ) | ( cd "$FIX" && tar -x )
@@ -420,13 +420,20 @@ import java.io.FileWriter;'
 mut test-sources "ServiceLoader in a test" "ServiceLoader" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
 import java.util.ServiceLoader;'
 mut gradle-shape "check-fast runs contributor tests in the purity invocation" "FIRST Gradle invocation" Makefile 'spotlessCheck architectureTest; rc=$$?' 'spotlessCheck architectureTest test; rc=$$?'
-mut gradle-shape "check-fast runs the contributor tests on a writable tree" "must set IN_JDK_RO=1" Makefile 'IN_JDK_RO=1 $(IN)' '$(IN)'
+mut gradle-shape "check-fast runs the contributor tests on a writable tree" "must set IN_JDK_RO=1" Makefile 'IN_JDK_RO=1 GRADLE_OFFLINE=1 $(IN)' 'GRADLE_OFFLINE=1 $(IN)'
 mut gradle-shape "check-fast verdict reads the tree, not the copies" "must give --results" Makefile ' --results "$$snap/results"' ''
 mut gradle-shape "check-fast copies the purity results after the contributor tests" "BEFORE the contributor tests run" Makefile 'cp -R $(UNIT_DIR)build/test-results/architectureTest "$$snap/results/architectureTest"' 'true'
 mut gradle-shape "architectureTest filter widened to a wildcard" "exactly the five pinned rule classes" build.gradle.kts 'includeTestsMatching("service.architecture.TestPurityTest")' 'includeTestsMatching("service.architecture.*")'
 mut gradle-shape "the test task runs the architecture zone" "must exclude service/architecture" build.gradle.kts 'exclude("service/architecture/**")' ''
 mut gradle-shape "in-jdk.sh lost the read-only unit mount" "lost its read-only mode" gates/in-jdk.sh '-v "$unit/$e:/work/$e:ro"' '-v "$unit/$e:/work/$e"'
 mut gradle-shape "in-jdk.sh lost the throwaway Gradle home" "lost its read-only mode" gates/in-jdk.sh '"$ghrun:/gradle-home"' '"$gh:/gradle-home"'
+mut gradle-shape "in-jdk.sh network cut dropped for the test run" "must run the container with --network none" gates/in-jdk.sh 'then net=(--network none); fi' 'then net=(); fi'
+mut gradle-shape "check-fast drops GRADLE_OFFLINE on the purity invocation" "invocation 1 of check-fast must set GRADLE_OFFLINE=1" Makefile 'GRADLE_OFFLINE=1 $(IN) ./gradlew' '$(IN) ./gradlew'
+mut gradle-shape "check-fast drops GRADLE_OFFLINE on the contributor-test invocation" "invocation 2 of check-fast must set GRADLE_OFFLINE=1" Makefile 'IN_JDK_RO=1 GRADLE_OFFLINE=1 $(IN)' 'IN_JDK_RO=1 $(IN)'
+mut gradle-shape "in-jdk.sh mounts the dependency cache writable" "lost its read-only mode" gates/in-jdk.sh '"$gh/caches/modules-2:/ro-dep/modules-2:ro"' '"$gh/caches/modules-2:/ro-dep/modules-2"'
+mut gradle-shape "in-jdk.sh mounts the wrapper distribution writable" "lost its read-only mode" gates/in-jdk.sh '-v "$rodist:/gradle-home/$rel:ro"' '-v "$rodist:/gradle-home/$rel"'
+mut gradle-shape "in-jdk.sh lost the writable build/ mount" "lost its read-only mode" gates/in-jdk.sh '"$unit/build:/work/build"' '"$unit/build:/work/buildx"'
+mut gradle-shape "in-jdk.sh keeps the Gradle home when the container fails" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh 'rc=0; "${cmd[@]}" || rc=$?' '"${cmd[@]}"; rc=$?'
 m_zone_extra() { printf 'package service.architecture;\n\nclass ZForgeTest {}\n' >"$U/src/test/java/service/architecture/ZForgeTest.java"; }
 mutfn gradle-shape "an extra class in the architecture zone" "not one of the five pinned rule classes" m_zone_extra
 mut main-purity "main code writes a file" "a file write" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
@@ -864,10 +871,40 @@ if [ -z "${SELFTEST_ONLY:-}" ]; then
   if grep -q -- '--tmpfs /work' <<<"$ro" && grep -q '/work/src:ro' <<<"$ro" && grep -q '/work/gates:ro' <<<"$ro" && ! grep -q '/work/build:ro' <<<"$ro" && grep -q '/work/build' <<<"$ro" && grep -q '/work/.gradle' <<<"$ro" && ! grep -q "$U/gh:/gradle-home" <<<"$ro" && ! grep -q ':ro' <<<"$rw" && ! grep -q -- '--tmpfs /work' <<<"$rw"; then ok; else bad "in-jdk.sh read-only mode: $(head -c 400 <<<"$ro")"; fi
 fi
 
+# the container, not a Gradle flag, cuts the network and the throwaway Gradle home never outlives the call
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
+  fresh; mkdir -p "$U/gh"
+  d_ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
+  d_off="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 GRADLE_OFFLINE=1 ./gates/in-jdk.sh true 2>&1)"
+  d_on="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 ./gates/in-jdk.sh true 2>&1)"
+  if grep -q -- '--network none' <<<"$d_ro" && grep -q -- '--network none' <<<"$d_off" && ! grep -q -- '--network none' <<<"$d_on"; then ok; else bad "in-jdk.sh: the test run and GRADLE_OFFLINE=1 must run with --network none, and a plain call must keep the network"; fi
+  if grep -q 'GRADLE_RO_DEP_CACHE' <<<"$d_ro" && grep -q ':/ro-dep/modules-2:ro' <<<"$d_ro"; then ok; else bad "in-jdk.sh: the test run must mount the dependency cache read-only: $(head -c 300 <<<"$d_ro")"; fi
+  # a stub docker that fails: the call fails with its rc and leaves no in-jdk-home.* behind; with the EXIT trap removed it does (non-vacuity)
+  leak() { local script="$1" t="$W/leak.$2"; rm -rf "$t"; mkdir -p "$t/bin" "$t/tmp" "$t/gh/caches/modules-2"
+    printf '#!/bin/sh\nexit 7\n' >"$t/bin/docker"; chmod +x "$t/bin/docker"
+    ( cd "$U" && PATH="$t/bin:$PATH" TMPDIR="$t/tmp" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1 "$script" true >/dev/null 2>&1; echo "$?" >"$t/rc" )
+    echo "$(cat "$t/rc") $(find "$t/tmp" -maxdepth 1 -name 'in-jdk-home.*' | wc -l | tr -d ' ')"; }
+  r_ok="$(leak "$U/gates/in-jdk.sh" a)"
+  if [ "$r_ok" = "7 0" ]; then ok; else bad "in-jdk.sh: a failing container run must exit with its rc and leave no in-jdk-home.* (got rc/dirs: $r_ok)"; fi
+  sed '/^trap .\[ -z "\$ghrun" \]/d' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-notrap.sh"; chmod +x "$U/gates/in-jdk-notrap.sh"
+  if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-notrap.sh"; then bad "in-jdk.sh: the trap-removal mutation did not apply"
+  else r_bad="$(leak "$U/gates/in-jdk-notrap.sh" b)"; if [ "$r_bad" = "7 1" ]; then ok; else bad "in-jdk.sh: with the EXIT trap removed the leak must show (non-vacuity), got $r_bad"; fi; fi
+fi
+
 # native mode never produces a verdict that counts: advisory, and refused under CI=true
 if [ -z "${SELFTEST_ONLY:-}" ] && command -v make >/dev/null 2>&1; then
   fresh; o="$(cd "$U" && JAVA_NATIVE=1 CI=true make check-fast 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q "ADVISORY" <<<"$o" && grep -q "refused under CI=true" <<<"$o"; then ok; else bad "native mode under CI=true is not refused (rc=$rc): $(head -c 300 <<<"$o")"; fi
+fi
+
+# the host guard: with no /.dockerenv (simulated by pointing the test at a path that does not exist) and no override it refuses
+# (exit 2); GITHUB_ACTIONS=true (a throwaway hosted runner) and SELFTEST_ALLOW_HOST=1 let it through
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = host-guard ]; then
+  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-java-selftest.sh")"
+  if grep -q 'no-such-dockerenv' <<<"$gsrc"; then
+    env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
+    env GITHUB_ACTIONS=true SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -ne 2 ] && ok || bad "host guard: a GitHub-hosted runner must be let through"
+  else bad "host guard: the guard mutation did not apply"; fi
 fi
 
 # usage errors are exit 2, not a silent green

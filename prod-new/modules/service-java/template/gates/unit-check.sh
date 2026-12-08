@@ -273,7 +273,7 @@ if canary_mode:
             shutil.copyfile(os.path.join(canary_arg, "in-jdk.sh"), os.path.join(can, "gates/in-jdk.sh"))
             e = canary_patch(can)
         if e is None:
-            env = dict(os.environ); env.setdefault("GRADLE_HOME_DIR", os.path.join(os.path.abspath(d), ".gradle-home")); env.pop("IN_JDK_RO", None)
+            env = dict(os.environ); env.setdefault("GRADLE_HOME_DIR", os.path.join(os.path.abspath(d), ".gradle-home")); env.pop("IN_JDK_RO", None); env["GRADLE_OFFLINE"] = "1"
             # compiled classes are read-only in the test invocation: the canary compiles its patched copy first (no test code runs)
             cg = subprocess.run([os.path.join(can, "gates/in-jdk.sh"), "./gradlew", "--no-daemon", "--console=plain", "testClasses"], cwd=can, env=env, capture_output=True, text=True)
             env["IN_JDK_RO"] = "1"
@@ -644,6 +644,8 @@ else:
     if "--results" not in _rec:
         fail("gradle-shape", "check-fast must give --results (the copied reports) to the verdict step: it may not read the tree's build/test-results")
     for _i, _t in ((1, t1), (2, t2)):
+        if "GRADLE_OFFLINE=1" not in _t:
+            fail("gradle-shape", "Gradle invocation %d of check-fast must set GRADLE_OFFLINE=1: gates/in-jdk.sh then runs the container with --network none, so no flag Gradle is given can reopen the network" % _i)
         if "--offline" not in _t:
             fail("gradle-shape", "Gradle invocation %d of check-fast must run --offline (a cold cache is `make deps`' job, online and before; nothing the build or a test does may fetch code)" % _i)
 if "make deps" not in _rec or "caches/modules-2/files-2.1" not in _rec:
@@ -686,9 +688,15 @@ if _wi < 0 or (_gi >= 0 and _wi > _gi):
     fail("gradle-shape", "check-fast must wipe build/ and .gradle/ before the first Gradle invocation (a local re-run starts from sources)")
 if 'for sub in classes resources generated libs' not in _ij or '"$unit/build/$sub:/work/build/$sub:ro"' not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must mount build/classes, build/resources, build/generated and build/libs read-only in the contributor-test invocation")
-for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"', '"$unit/build:/work/build"', '"$unit/.gradle:/work/.gradle"', 'cp -R "$gh/." "$ghrun/"', '"$ghrun:/gradle-home"'):
+for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"', '"$unit/build:/work/build"', '"$unit/.gradle:/work/.gradle"', '--exclude=./caches/modules-2 --exclude=./wrapper/dists', '"$ghrun:/gradle-home"',
+            'GRADLE_RO_DEP_CACHE=/ro-dep -v "$gh/caches/modules-2:/ro-dep/modules-2:ro"', '-v "$rodist:/gradle-home/$rel:ro"'):
     if tok not in _ij:
         fail("gradle-shape", "gates/in-jdk.sh lost its read-only mode (%s missing)" % tok)
+
+if 'if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--network none); fi' not in _ij:
+    fail("gradle-shape", "gates/in-jdk.sh must run the container with --network none whenever GRADLE_OFFLINE=1 or IN_JDK_RO=1 (the network cut is the container's, not a Gradle flag)")
+if 'trap \'[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null; rm -rf "$ghrun"; }\' EXIT' not in _ij or "\nrc=0; \"${cmd[@]}\" || rc=$?\nexit $rc" not in _ij:
+    fail("gradle-shape", "gates/in-jdk.sh must remove its throwaway Gradle home on every exit (EXIT trap, and a failing container run must not skip it)")
 
 MAIN_LANG_DENY = {"Runtime", "Process", "ProcessBuilder", "ProcessHandle", "ClassLoader", "SecurityManager", "Compiler", "Module", "ModuleLayer", "StackWalker", "ScopedValue"}
 MAIN_UTIL_DENY = {"ServiceLoader", "Scanner", "Formatter", "Formattable", "ResourceBundle", "PropertyResourceBundle", "ListResourceBundle", "Properties"}
@@ -992,10 +1000,10 @@ PINS = {
     ".github/workflows/java-unit.yml": "1f0f4c4925bf7c70bac7b8a42ede11029ce633c4c5a8cfbb04010d1050c99d90",
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
-    "Makefile": "109cd859354f553dc5de1cae1966c50672e0108f6d155f5dc1af14d841f7a15e",
+    "Makefile": "5d5499788480389b04e98c208c19b4e1c7dfb0efd69f2608c0d20567117977c0",
     "build.gradle.kts": "178b9574b3601faf5c0627ee08db71f2c098b420ec3c07790c41dd1047bbd412",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "1c420b485f9965893774394a8bb9b17735debc565bb3a13a5e0370c740ca3671",
+    "gates/in-jdk.sh": "779abcbd6fda031e5794b855734154c15c1fc4fdac7e6e90dcdcbc6ed5337c1a",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",
