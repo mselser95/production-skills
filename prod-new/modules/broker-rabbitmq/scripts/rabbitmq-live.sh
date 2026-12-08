@@ -2,7 +2,7 @@
 # rabbitmq-live.sh - the live lane of the broker-rabbitmq module: proves on a REAL broker (the pinned
 # image, via the module's own compose.yml) what the hermetic gate can only read in files.
 #
-#   RABBITMQ_LIVE_CLIENT_IMAGE=<image with python3 >= 3.9> bash scripts/rabbitmq-live.sh [part]
+#   bash scripts/rabbitmq-live.sh [part]      (the broker and the client image are both pinned by digest in rabbitmq/image.lock)
 #
 # part (each boots its own broker, runs well under 110 s, and removes it):
 #   auth      TLS enforced, bad credentials refused, app user cannot administer, effective settings,
@@ -10,7 +10,15 @@
 #   delivery  publisher confirms (+ mandatory return), poison message -> DLQ after the delivery limit,
 #             a confirmed message survives a SIGKILL of the broker (quorum queue)
 #   alarm     a memory alarm blocks a publisher; it is confirmed after the alarm clears
-#   all       the three, in sequence (about 2.5 minutes in total: run it from CI or by hand, not under 110 s)
+#   drills    reject-publish nacks at max-length, poison + main queue keeps flowing, prefetch bounds in-flight, a dead
+#             consumer's messages are redelivered and the idempotent handler dedups by message id, authorisation
+#             (app: no declare/delete/bind, no other vhost; monitor: no publish, no consume)
+#   mutants   MANUAL lane (not in `all`): breaks the declared policy and the queue arguments on a live broker and requires
+#             the live policy assertion to go RED; every mutant has a green control before it and after its restore
+#   mutants-drills  the same for the overflow and poison (delivery limit) drills
+#   mutants-consumers  the same for the prefetch drill (no basic.qos) and the dedup drill (a handler that cannot dedup)
+#   mutants-authz   the same for the app (configure granted) and monitor (write granted) permission drills
+#   all       auth, delivery, alarm, drills in sequence (several minutes in total: run it from CI or by hand, not under 110 s)
 # Containers and the project are named pskl-rabbitmq-live-<pid>; nothing else is touched.
 # Passwords live in files in a private temp dir and reach the client as file paths, never as env or argv.
 # NOT proven here: see README "What is NOT proven".
@@ -18,9 +26,10 @@ set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 mod=$here/rabbitmq
 part=${1:-all}
-img=${RABBITMQ_LIVE_CLIENT_IMAGE:-}
-[ -n "$img" ] || { echo "rabbitmq-live: set RABBITMQ_LIVE_CLIENT_IMAGE to an image with python3 (the client pin is a second-pass item)" >&2; exit 2; }
-case "$part" in auth|delivery|alarm|all) ;; *) echo "rabbitmq-live: unknown part '$part'" >&2; exit 2;; esac
+lock() { sed -n "s/^$1[[:space:]]*=[[:space:]]*//p" "$mod/image.lock" | head -n1; }
+img="$(lock cli.image):$(lock cli.tag)@$(lock cli.digest)"
+case "$img" in *:*@sha256:????????????????????????????????????????????????????????????????) ;; *) echo "rabbitmq-live: the client image in image.lock is not pinned by digest: $img" >&2; exit 2;; esac
+case "$part" in auth|delivery|alarm|drills|mutants|mutants-drills|mutants-consumers|mutants-authz|all) ;; *) echo "rabbitmq-live: unknown part '$part'" >&2; exit 2;; esac
 command -v docker >/dev/null || { echo "rabbitmq-live: docker not found" >&2; exit 2; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pskl-rabbitmq-live.XXXXXX")
 export COMPOSE_PROJECT_NAME="pskl-rabbitmq-live-$$"
@@ -35,8 +44,7 @@ bad() { echo "FAIL  $1"; fails=$((fails+1)); }
 down() { ( cd "$mod" && timeout 60 docker compose down -v >/dev/null 2>&1 ); }
 trap 'down; rm -rf "$tmp"' EXIT
 
-lock() { sed -n "s/^$1[[:space:]]*=[[:space:]]*//p" "$mod/image.lock" | head -n1; }
-cl() { timeout 100 docker run --rm --cpus 1 --pids-limit 128 --user "$(id -u):$(id -g)" -e HOME=/tmp --network "container:$name" \
+cl() { timeout 100 docker run --rm --cpus 2 --pids-limit 128 --user "$(id -u):$(id -g)" -e HOME=/tmp --network "container:$name" \
   -v "$here/scripts:/s:ro" -v "$tmp/secrets:/k:ro" "$img" python3 -I /s/amqp_probe.py "$@" --cafile /k/ca.pem; }
 rc() { timeout 60 docker exec "$name" rabbitmqctl -q "$@"; }
 # drill <label> <command...>: run a probe scenario, echo its lines, count a non-zero exit as FAIL.
@@ -62,6 +70,18 @@ boot() {
   wait_healthy && ok "broker healthy ($((SECONDS-t0))s)" || { bad "broker not healthy within 80s"; docker logs "$name" 2>&1 | tail -n 5; return 1; }
 }
 cred() { printf '%s' "--user $1 --password-file /k/$1_password"; }
+
+# policy_ok: the effective policy and arguments of orders.work, read from the running broker; prints what is lacking, returns 1 on drift
+policy_ok() {
+  local eff want miss=0
+  eff=$(rc list_queues -p app name arguments effective_policy_definition 2>&1 | grep -F 'orders.work' | tr -d '\r')
+  echo "      effective: $eff"
+  for want in '{"x-queue-type","quorum"}' '{<<"dead-letter-exchange">>, orders.dlx}' '{<<"dead-letter-strategy">>, at-least-once}' '{<<"delivery-limit">>, 5}' '{<<"overflow">>, reject-publish}'; do
+    case "$eff" in *"$want"*) ;; *) echo "      effective policy lacks $want"; miss=$((miss+1));; esac
+  done
+  case "$eff" in *x-delivery-limit*|*x-dead-letter*|*x-overflow*) echo "      the queue itself carries policy-like arguments"; miss=$((miss+1));; esac
+  [ "$miss" -eq 0 ]
+}
 
 part_auth() {
   boot || return
@@ -102,15 +122,7 @@ part_auth() {
 part_delivery() {
   boot || return
   # the EFFECTIVE policy and arguments of orders.work, read from the running broker: a definitions file that drifted is caught here
-  local eff
-  eff=$(rc list_queues -p app name arguments effective_policy_definition 2>&1 | grep -F 'orders.work' | tr -d '\r')
-  echo "      effective: $eff"
-  local want miss=0
-  for want in '{"x-queue-type","quorum"}' '{<<"dead-letter-exchange">>, orders.dlx}' '{<<"dead-letter-strategy">>, at-least-once}' '{<<"delivery-limit">>, 5}' '{<<"overflow">>, reject-publish}'; do
-    case "$eff" in *"$want"*) ;; *) echo "      effective policy lacks $want"; miss=$((miss+1));; esac
-  done
-  case "$eff" in *x-delivery-limit*|*x-dead-letter*|*x-overflow*) echo "      the queue itself carries policy-like arguments"; miss=$((miss+1));; esac
-  [ "$miss" -eq 0 ] && ok "effective orders.work: quorum, delivery-limit 5, DLX orders.dlx, at-least-once, reject-publish, no queue-level overrides" || bad "effective policy of orders.work drifted ($miss)"
+  policy_ok && ok "effective orders.work: quorum, delivery-limit 5, DLX orders.dlx, at-least-once, reject-publish, no queue-level overrides" || bad "effective policy of orders.work drifted"
   # shellcheck disable=SC2046
   drill "publisher confirms: 3 messages confirmed; mandatory publish to an unbound key is returned" cl publish $(cred app) --count 3 --tag survive
   docker kill "$name" >/dev/null 2>&1; docker start "$name" >/dev/null 2>&1
@@ -146,12 +158,127 @@ part_alarm() {
   grep -Fq "notifications=['blocked']" "$tmp/blocked.log" && ok "connection.blocked notification received" || bad "no connection.blocked notification"
 }
 
+# ---- drills -------------------------------------------------------------------------------------------------------
+# purge: a previous drill's consumer may still hold unacked messages until the broker notices its closed socket: wait (bounded) for
+# zero unacked, then purge the ready ones
+purge() {
+  local un
+  for _ in $(seq 1 10); do
+    un=$(rc list_queues -p app name messages_unacknowledged 2>/dev/null | awk '$1=="orders.work" {print $2}')
+    [ "${un:-0}" = 0 ] && break
+    sleep 1
+  done
+  rc purge_queue -p app orders.work >/dev/null 2>&1
+}
+qval() { rc list_queues -p app name "$1" 2>/dev/null | awk '$1=="orders.work" {print $2}'; }
+maxlen() { sed -n 's/.*"delivery-limit": [0-9]*, "max-length": \([0-9]*\),.*/\1/p' "$mod/definitions/definitions.json" | head -n1; }
+# each d_* runs one drill and returns its exit status; the probe's lines go to stdout
+d_nack() {
+  local n; n=$(maxlen); [ -n "$n" ] || { echo "cannot read max-length from definitions.json"; return 1; }
+  purge
+  # shellcheck disable=SC2046
+  cl nack $(cred app) --fill "$n" --extra 5 || return 1
+  local len; len=$(qval messages)
+  echo "queue length after the drill: $len (declared max-length $n)"
+  [ "${len:-0}" -le "$n" ]
+}
+# shellcheck disable=SC2046
+d_poison() { purge; cl poison $(cred app) --tag "${1:-live}"; }
+PF=3
+d_prefetch() {
+  purge
+  # shellcheck disable=SC2046
+  cl prefetch $(cred app) --prefetch "$PF" --total 20
+}
+DEDUP=""
+# shellcheck disable=SC2046,SC2086
+d_crash() { purge; cl crash $(cred app) --tag crash $DEDUP; }
+d_authz() {
+  local r=0
+  rc add_vhost other >/dev/null 2>&1 || { echo "could not create the second vhost"; return 1; }
+  # shellcheck disable=SC2046
+  cl authz $(cred app) --other-vhost / --other-vhost other || r=1
+  rc delete_vhost other >/dev/null 2>&1
+  return "$r"
+}
+# shellcheck disable=SC2046
+d_monitor() { cl monitor $(cred monitor); }
+
+part_drills() {
+  boot || return
+  drill "overflow: publishes beyond max-length are NACKED (reject-publish) and the client surfaces it" d_nack
+  drill "poison message -> orders.dead after the delivery limit, and the main queue keeps flowing" d_poison drill-d
+  local out
+  # shellcheck disable=SC2046
+  out=$(cl drain $(cred admin) --queue orders.dead 2>&1)
+  case "$out" in *"MSG poison-drill-d first-death-reason=delivery_limit first-death-queue=orders.work"*) ok "dead-lettered message carries x-first-death-reason=delivery_limit, x-first-death-queue=orders.work";; *) printf '%s\n' "$out" | sed 's/^/      /'; bad "no death header on the dead-lettered message";; esac
+  drill "prefetch: in-flight (unacked) deliveries never exceed the prefetch, read from the broker too" d_prefetch
+  drill "consumer dies with unacked messages: requeued, redelivered=true, the idempotent handler dedups by message id" d_crash
+  drill "authorisation: app cannot declare/delete exchanges or queues, bind, or open another vhost" d_authz
+  drill "authorisation: monitor cannot publish or consume" d_monitor
+}
+
+# ---- live mutants (MANUAL lane) ----------------------------------------------------------------------------------
+restore_defs() { rc import_definitions /run/secrets/definitions.json; }
+# shellcheck disable=SC2046
+restore_queue() { cl reshape $(cred admin) --mode delete && restore_defs; }
+set_pol() { rc set_policy -p app orders-work '^orders\.work$' "$1" --priority 10 --apply-to queues; }
+pol_json() { printf '{"delivery-limit":%s,"max-length":10000,"max-length-bytes":104857600,"overflow":"%s","dead-letter-exchange":"%s","dead-letter-routing-key":"orders.dead","dead-letter-strategy":"%s"}' "$1" "$2" "$3" "$4"; }
+r_pf() { PF=3; }
+r_dedup() { DEDUP=""; }
+setvar() { printf -v "$1" '%s' "$2"; }
+# expect_red <label> <assertion fn> <restore fn> <mutation command...>: control green, mutate, assertion RED, restore, control green again
+expect_red() {
+  local label=$1 assertion=$2 restore=$3; shift 3
+  if ! "$assertion" >"$tmp/m.log" 2>&1; then sed 's/^/      /' "$tmp/m.log" | tail -n 8; bad "$label: the unmutated control is not green"; return; fi
+  ok "$label: unmutated control green"
+  "$@" >"$tmp/a.log" 2>&1 || { tail -n 3 "$tmp/a.log"; bad "$label: the mutation did not apply"; "$restore" >/dev/null 2>&1; return; }
+  if "$assertion" >"$tmp/m.log" 2>&1; then sed 's/^/      /' "$tmp/m.log" | tail -n 6; bad "$label: the assertion stayed GREEN under the mutation"
+  else ok "$label: assertion RED ($(grep -Em1 'FAIL|lacks|carries' "$tmp/m.log" | cut -c1-110))"; fi
+  "$restore" >"$tmp/r.log" 2>&1 || { tail -n 3 "$tmp/r.log"; bad "$label: restore failed"; return; }
+  "$assertion" >"$tmp/m.log" 2>&1 && ok "$label: control green after the restore" || { sed 's/^/      /' "$tmp/m.log" | tail -n 6; bad "$label: not green after the restore"; }
+}
+part_mutants() {
+  boot || return
+  # the declared policy and queue arguments (assertion: policy_ok, item 1)
+  expect_red "policy delivery-limit 6"        policy_ok restore_defs set_pol "$(pol_json 6 reject-publish orders.dlx at-least-once)"
+  expect_red "policy overflow drop-head"      policy_ok restore_defs set_pol "$(pol_json 5 drop-head orders.dlx at-least-once)"
+  expect_red "policy at-most-once"            policy_ok restore_defs set_pol "$(pol_json 5 reject-publish orders.dlx at-most-once)"
+  expect_red "policy dead-letter exchange"    policy_ok restore_defs set_pol "$(pol_json 5 reject-publish orders.other at-least-once)"
+  expect_red "policy removed"                 policy_ok restore_defs rc clear_policy -p app orders-work
+  # shellcheck disable=SC2046
+  expect_red "queue re-declared classic"      policy_ok restore_queue cl reshape $(cred admin) --mode classic
+  # shellcheck disable=SC2046
+  expect_red "queue carries x-delivery-limit" policy_ok restore_queue cl reshape $(cred admin) --mode limit-arg
+}
+part_mutants_drills() {
+  boot || return
+  # the drills: each is broken on the broker (or in the client setting) and must go RED
+  expect_red "nack drill under overflow drop-head"        d_nack     restore_defs set_pol "$(pol_json 5 drop-head orders.dlx at-least-once)"
+  expect_red "poison drill under delivery-limit 3"        d_poison   restore_defs set_pol "$(pol_json 3 reject-publish orders.dlx at-least-once)"
+}
+part_mutants_consumers() {
+  boot || return
+  expect_red "prefetch drill with no basic.qos"           d_prefetch r_pf setvar PF 0
+  expect_red "crash drill with a handler that cannot dedup" d_crash  r_dedup setvar DEDUP --no-dedup
+}
+part_mutants_authz() {
+  boot || return
+  expect_red "authz drill: app granted configure"         d_authz    restore_defs rc set_permissions -p app app '.*' '^orders\.ex$' '^orders\.work$'
+  expect_red "monitor drill: monitor granted write"       d_monitor  restore_defs rc set_permissions -p app monitor '^$' '^orders\.ex$' '^$'
+}
+
 t_all=$SECONDS
 case "$part" in
   auth) part_auth;;
   delivery) part_delivery;;
   alarm) part_alarm;;
-  all) part_auth; down; part_delivery; down; part_alarm;;
+  drills) part_drills;;
+  mutants) part_mutants;;
+  mutants-drills) part_mutants_drills;;
+  mutants-consumers) part_mutants_consumers;;
+  mutants-authz) part_mutants_authz;;
+  all) part_auth; down; part_delivery; down; part_alarm; down; part_drills;;
 esac
 echo "rabbitmq-live: $part: FAIL $fails ($((SECONDS-t_all))s)"
 [ "$fails" -eq 0 ]

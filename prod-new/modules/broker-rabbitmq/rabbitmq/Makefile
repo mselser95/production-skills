@@ -11,7 +11,7 @@ check-fast:
 verify:
 	bash $(SCRIPTS)/rabbitmq-verify.sh
 
-# needs RABBITMQ_LIVE_CLIENT_IMAGE (an image with python3); see scripts/rabbitmq-live.sh
+# runs the live lane (auth, delivery, alarm, drills) on a real broker; both images are pinned by digest in image.lock; see scripts/rabbitmq-live.sh
 test:
 	bash $(SCRIPTS)/rabbitmq-live.sh
 

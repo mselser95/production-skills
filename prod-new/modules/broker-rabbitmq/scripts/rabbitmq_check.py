@@ -6,6 +6,8 @@
 Prints `RED <rule>: <why>` per violation, nothing else. Exit 0 when none, 1 otherwise.
 Every rule reads COMMENT-STRIPPED text, so a phrase in a comment can neither satisfy nor trip it.
 Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate.
+The live-lane rules (client pin, drills still wired, mutants still wired, probe discipline) are text rules over comment-stripped
+scripts: they catch honest drift (a drill dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
 """
 import datetime, json, os, re, sys
 
@@ -84,7 +86,7 @@ for ln in rd("image.lock").split("\n"):
     m = re.match(r"^([A-Za-z0-9_./-]+)\s*=\s*(.*)$", ln.strip())
     if m and not ln.lstrip().startswith("#"):
         lock[m.group(1)] = m.group(2).strip()
-for k in ("server", "prometheus"):
+for k in ("server", "prometheus", "cli"):
     img, tag, dg = lock.get(k + ".image", ""), lock.get(k + ".tag", ""), lock.get(k + ".digest", "")
     if not img or not tag:
         red("pins", "%s: image or tag missing in image.lock" % k)
@@ -94,7 +96,7 @@ for k in ("server", "prometheus"):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", dg):
         red("pins", "%s: digest is not sha256:<64 hex>" % k)
 for k, v in lock.items():
-    if k.startswith("server.digest.") and not re.fullmatch(r"sha256:[0-9a-f]{64}", v):
+    if re.match(r"(server|cli)\.digest\.", k) and not re.fullmatch(r"sha256:[0-9a-f]{64}", v):
         red("pins", "%s is not sha256:<64 hex>" % k)
 if not lock.get("server.tag", "").startswith(lock.get("server.version", "\0")):
     red("pins", "server.tag does not match server.version")
@@ -104,6 +106,15 @@ try:
         red("pins", "server release is %d days old at verified_utc (minimum 7)" % age)
 except (KeyError, ValueError) as e:
     red("pins", "verified_utc / server.release_utc missing or not YYYY-MM-DD: %s" % e)
+try:
+    age = (datetime.date.fromisoformat(lock["verified_utc"]) - datetime.date.fromisoformat(lock["cli.release_utc"])).days
+    if age < 7:
+        red("pins", "cli (client) image is %d days old at verified_utc (minimum 7)" % age)
+except (KeyError, ValueError) as e:
+    red("pins", "cli.release_utc missing or not YYYY-MM-DD: %s" % e)
+for k in ("cli.digest.linux/amd64", "cli.digest.linux/arm64"):
+    if k not in lock:
+        red("pins", "%s missing in image.lock" % k)
 
 # ---- compose --------------------------------------------------------------------------------------
 compose = strip_hash(rd("compose.yml"))
@@ -481,9 +492,47 @@ for f in ("rabbitmq-live.sh", "rabbitmq-verify.sh"):
             if tok not in sh:
                 red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
 probe = strip_hash(open(os.path.join(root, "scripts", "amqp_probe.py")).read()) if os.path.isfile(os.path.join(root, "scripts", "amqp_probe.py")) else ""
-for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked"):
+for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked", "nack", "prefetch", "crash", "authz", "monitor", "reshape"):
     if '"%s"' % sc not in probe:
         red("live-wiring", "amqp_probe.py lacks the scenario %s" % sc)
+
+# ---- the live lane's drills, client pin and probe discipline (text rules: honest drift, not a sandbox) ----
+try:
+    live = strip_hash(open(os.path.join(root, "scripts", "rabbitmq-live.sh")).read())
+except OSError:
+    live = ""
+if "RABBITMQ_LIVE_CLIENT_IMAGE" in live:
+    red("pins", "rabbitmq-live.sh takes its client image from the environment: it must be the digest-pinned cli.* of image.lock")
+for key in ("cli.image", "cli.tag", "cli.digest"):
+    if key not in live:
+        red("pins", "rabbitmq-live.sh does not build the client image from %s in image.lock" % key)
+if "@sha256:" not in live:
+    red("pins", "rabbitmq-live.sh no longer refuses a client image that is not pinned by digest")
+for tok, why in (("cl nack ", "the overflow nack drill"), ("cl prefetch ", "the prefetch drill"), ("cl crash ", "the consumer-crash / redelivery / dedup drill"),
+                 ("cl authz ", "the app authorisation drill"), ("cl monitor ", "the monitor authorisation drill"), ("part_mutants()", "the policy live mutants"),
+                 ("part_mutants_drills()", "the drill live mutants"), ("part_mutants_consumers()", "the consumer live mutants"), ("part_mutants_authz()", "the authorisation live mutants"),
+                 ("import_definitions", "the restore of the declared definitions after a mutant"), ("expect_red", "the mutant/control bracket")):
+    if tok not in live:
+        red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
+for tok in ("policy_ok restore_defs", "policy_ok restore_queue", "d_nack", "d_poison", "d_prefetch", "d_crash", "d_authz", "d_monitor"):
+    if not re.search(r'expect_red\s+"[^"]*"\s+' + re.escape(tok), live):
+        red("live-wiring", "rabbitmq-live.sh has no live mutant for %s" % tok)
+# the live POLICY assertion must expect exactly what definitions.json declares for the work queue
+for q, d in work:
+    for key in ("delivery-limit", "overflow", "dead-letter-exchange", "dead-letter-strategy"):
+        if key in d and '{<<"%s">>, %s}' % (key, d[key]) not in live:
+            red("live-policy", "rabbitmq-live.sh policy_ok does not expect {<<\"%s\">>, %s} for %s, as definitions.json declares" % (key, d[key], q.get("name")))
+# probe discipline: every scenario that consumes sets a prefetch, every one that publishes turns confirms on, and a consumer acks manually
+funcs = re.split(r"(?m)^def ", probe)
+for f in funcs[1:]:
+    nm = f.split("(")[0]
+    if ".consume(" in f and ".qos(" not in f:
+        red("consumer-prefetch", "amqp_probe.py %s consumes without basic.qos (an unbounded prefetch)" % nm)
+    if ".publish(" in f and ".confirm_select(" not in f:
+        red("publisher-confirms", "amqp_probe.py %s publishes without confirm mode" % nm)
+cm = re.search(r"def consume\(self.*?\n\n", probe, re.S)
+if not cm or 'shortstr(ctag) + b"\\x00"' not in cm.group(0):
+    red("consumer-ack", "amqp_probe.py Conn.consume must send no-ack = 0 (manual ack)")
 if manifest:
     try:
         mj = json.load(open(os.path.join(root, "module.json")))

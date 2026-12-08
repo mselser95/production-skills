@@ -183,6 +183,64 @@ if [ -n "$MANI" ]; then
   case_ manifest-wrong-id module.json 's/"id": "rabbitmq"/"id": "zz"/' 'RED manifest'
 fi
 
+# ---- second pass: the client pin, the live drills' wiring, the probe discipline -----------------------------------
+LV=scripts/rabbitmq-live.sh; PR=scripts/amqp_probe.py
+case_ pins-cli-latest     $LK 's/^cli.tag = .*/cli.tag = latest/' 'RED pins: cli: tag is latest'
+case_ pins-cli-no-digest  $LK 's/^cli.digest = .*/cli.digest = sha256:abc/' 'RED pins: cli: digest'
+case_ pins-cli-arch       $LK 's/^cli.digest.linux\/arm64 = .*/cli.digest.linux\/arm64 = sha256:zz/' 'RED pins: cli.digest.linux/arm64'
+case_ pins-cli-arch-gone  $LK '/^cli.digest.linux\/amd64/d' 'RED pins: cli.digest.linux/amd64 missing'
+case_ pins-cli-removed    $LK '/^cli\./d' 'RED pins: cli: image or tag missing'
+case_ pins-cli-too-young  $LK 's/^cli.release_utc = .*/cli.release_utc = 2026-12-04/' 'RED pins: cli (client) image is'
+case_ live-client-env     $LV '@append:img=${RABBITMQ_LIVE_CLIENT_IMAGE:-}' 'RED pins: rabbitmq-live.sh takes its client image from the environment'
+case_ live-client-not-lock $LV 's/cli\.digest/other.digest/g' 'RED pins: rabbitmq-live.sh does not build the client image from cli.digest'
+case_ live-client-no-refusal $LV 's/@sha256:/@sha999:/g' 'RED pins: rabbitmq-live.sh no longer refuses a client image'
+case_ live-no-nack-drill  $LV 's/cl nack /cl nackx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the overflow nack drill'
+case_ live-no-prefetch-drill $LV 's/cl prefetch /cl prefetchx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the prefetch drill'
+case_ live-no-crash-drill $LV 's/cl crash /cl crashx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the consumer-crash'
+case_ live-no-authz-drill $LV 's/cl authz /cl authzx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the app authorisation drill'
+case_ live-no-monitor-drill $LV 's/cl monitor /cl monitorx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the monitor authorisation drill'
+case_ live-no-policy-mutants $LV 's/^part_mutants() {/part_mutantsx() {/' 'RED live-wiring: rabbitmq-live.sh no longer runs the policy live mutants'
+case_ live-no-restore     $LV 's/import_definitions/import_defs/g' 'RED live-wiring: rabbitmq-live.sh no longer runs the restore'
+case_ live-mutant-dropped-policy $LV '/expect_red "policy overflow drop-head"/d;/expect_red "policy removed"/d;/expect_red "queue/d' 'RED live-wiring: rabbitmq-live.sh has no live mutant for policy_ok restore_queue'
+case_ live-mutant-dropped-prefetch $LV '/expect_red "prefetch drill/d' 'RED live-wiring: rabbitmq-live.sh has no live mutant for d_prefetch'
+case_ live-mutant-dropped-dedup $LV '/expect_red "crash drill/d' 'RED live-wiring: rabbitmq-live.sh has no live mutant for d_crash'
+case_ live-policy-limit-drift $DF '@sub:"delivery-limit": 5=>"delivery-limit": 4' 'RED live-policy: rabbitmq-live.sh policy_ok does not expect {<<"delivery-limit">>, 4}'
+case_ live-policy-overflow-drift $LV '@sub:{<<"overflow">>, reject-publish}=>{<<"overflow">>, drop-head}' 'RED live-policy: rabbitmq-live.sh policy_ok does not expect {<<"overflow">>, reject-publish}'
+case_ probe-poison-no-qos $PR '/^    c.qos(1)$/d' 'RED consumer-prefetch: amqp_probe.py sc_poison consumes without basic.qos'
+case_ probe-crash-no-confirms $PR "@sub:    p.confirm_select()${NL}    for m in ids:=>    for m in ids:" 'RED publisher-confirms: amqp_probe.py sc_crash publishes without confirm mode'
+case_ probe-auto-ack      $PR '@sub:shortstr(ctag) + b"\x00"=>shortstr(ctag) + b"\x02"' 'RED consumer-ack'
+case_ probe-no-crash      $PR 's/"crash"/"crashx"/g' 'RED live-wiring: amqp_probe.py lacks the scenario crash'
+case_ probe-no-reshape    $PR 's/"reshape"/"reshapex"/g' 'RED live-wiring: amqp_probe.py lacks the scenario reshape'
+
+# green controls: an HONEST variant of each new rule must stay green (a rule that rejects correct code is as bad as a hole)
+green_() {
+  local name=$1 d out rc f1=$2 op1=$3 f2=${4:-} op2=${5:-}
+  k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
+  for pair in "$f1|$op1" "$f2|$op2"; do
+    [ -n "${pair%%|*}" ] || continue
+    cp "$d/${pair%%|*}" "$d/x.orig"
+    case ${pair#*|} in
+      @append:*) printf '%s\n' "${pair#*|}" | sed 's/^@append://' >> "$d/${pair%%|*}";;
+      *) sed -e "${pair#*|}" "$d/x.orig" > "$d/${pair%%|*}";;
+    esac
+    if cmp -s "$d/${pair%%|*}" "$d/x.orig"; then rm -f "$d/x.orig"; no "$name: mutation changed nothing"; return; fi
+    rm -f "$d/x.orig"
+  done
+  out=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && [[ $out == *"rabbitmq-check: FAIL 0"* ]]; then ok "$name stays green"
+  else no "$name: rejected an honest variant: $(echo "$out" | head -n 3 | tr '\n' '|')"; fi
+}
+BUMP='s/^cli.tag = .*/cli.tag = 3.14-alpine/;s/^cli.digest = .*/cli.digest = sha256:'$(printf 'a%.0s' $(seq 1 64))'/'
+green_ ctl-cli-bump       $LK "$BUMP"
+green_ ctl-live-policy-stricter $LV 's/{<<"overflow">>, reject-publish}'"'"'/{<<"overflow">>, reject-publish}'"'"' '"'"'{<<"max-length">>, 10000}'"'"'/'
+green_ ctl-live-env-in-comment $LV '@append:# RABBITMQ_LIVE_CLIENT_IMAGE is gone: the client comes from image.lock'
+green_ ctl-probe-new-honest-scenario $PR '@append:def sc_extra(a, r):
+    c = open_conn(a)
+    c.confirm_select()
+    c.publish("orders.ex", "orders.created", b"x")
+    c.qos(1)
+    c.consume("orders.work")'
+
 # the rendered definitions: render, then `fresh` accepts the render and refuses a hand-edited one
 gen=$tmp/ctl/scripts/rabbitmq_defs.py; rd=$tmp/rendered
 if python3 -I "$gen" render "$tmp/ctl" "$rd" >/dev/null 2>&1; then ok "render: secrets rendered"; else no "render failed"; fi

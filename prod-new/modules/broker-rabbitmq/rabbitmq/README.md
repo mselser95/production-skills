@@ -3,14 +3,14 @@
 One hardened RabbitMQ broker (single node, for dev and CI), TLS on AMQP and on the management API, three
 least-privilege users, a quorum work queue with a delivery limit and a dead-letter queue loaded as code at
 boot, and the alerts that go with it. Image pins are in `image.lock` (RabbitMQ 4.4.1, by digest).
-First pass: see "What is NOT proven" before relying on anything here for production.
+Single node only: see "What is NOT proven" before relying on anything here for production.
 
 ```
 bash bootstrap/gen-secrets.sh secrets     # once: dev CA + server cert, one password file per user, definitions.json with hashes (gitignored)
 docker compose up -d                      # or `make up`, which also refuses a stale definitions.json
 make check-fast   # hermetic: pins, compose hardening, conf, definitions, users, alerts, runbook, docs
 make verify       # pinned containers: compose config, promtool check/test rules
-RABBITMQ_LIVE_CLIENT_IMAGE=<image with python3> make test   # a real broker: TLS, least privilege, confirms, DLQ, alarm, scrape
+make test         # a real broker: TLS, least privilege, confirms, DLQ, alarm, scrape, drills (broker and client images pinned by digest)
 ```
 
 ## Queue or stream
@@ -102,6 +102,30 @@ Proven on RabbitMQ 4.4.1-alpine (see `image.lock`) by `make test` (`scripts/rabb
   before its ack.
 - A poison message (rejected with requeue on every delivery) is delivered 6 times (the first plus 5
   redeliveries, observed) and then sits in `orders.dead` with `x-first-death-reason: delivery_limit`.
+- The EFFECTIVE policy and arguments of `orders.work` are read back from the running broker (quorum type, delivery
+  limit 5, dead-letter exchange, at-least-once, reject-publish, no queue-level overrides). `bash scripts/rabbitmq-live.sh
+  mutants` (manual lane, not in `make test`) breaks each on a live broker (limit 6, drop-head, at-most-once, another
+  dead-letter exchange, policy removed, queue re-declared classic, a queue-level `x-delivery-limit`) and requires the
+  assertion to go RED, with a green control before each mutant and after its restore (the declared definitions are
+  re-imported). `mutants-drills`, `mutants-consumers` and `mutants-authz` do the same for the drills below.
+- Overflow: filling `orders.work` to its declared `max-length` (10000) is confirmed; the publishes beyond it are
+  NACKED and the client sees the nack (observed on 4.4.1: ONE message past the limit is admitted, the rest are
+  nacked; the channel that was nacked keeps being refused after room is freed, a new channel is accepted).
+- Poison message: with a good message alongside, the good one is acked once while the poison one is delivered 6
+  times and dead-lettered (`x-first-death-reason: delivery_limit`, `x-first-death-queue: orders.work`); a fresh
+  message then flows through `orders.work`.
+- Prefetch: with prefetch 3 and 20 messages queued, the consumer holds exactly 3 unacked deliveries, the broker's
+  own `messages_unacknowledged` reads 3, and acking one admits exactly one more. A consumer that sends no
+  `basic.qos` receives all 20 (the mutant).
+- A consumer that dies (socket closed) with 3 unacked messages: all 3 are requeued and redelivered to the next
+  consumer with `redelivered=true`; the handler dedups on the message id (the dedup store in the probe stands in
+  for a database unique key), so the one message whose side effect already happened is not applied twice. The same
+  drill with a handler that cannot dedup applies it twice (the mutant).
+- Authorisation: `app` cannot declare or delete exchanges or queues, cannot bind, and cannot open another vhost (a
+  nonexistent one, nor an existing one it has no permission on); `monitor` can connect but cannot publish,
+  `basic.get` or consume. Granting `app` configure rights, or `monitor` write rights, turns those drills RED.
+- The live client is `cli.*` in `image.lock` (python, by digest); the script refuses a client image that is not
+  pinned by digest.
 - Three confirmed messages survived `docker kill` (SIGKILL) of the broker process on the quorum queue: that proves log replay after a process crash on one node, nothing about power loss, disk loss or node loss (a single node tolerates none).
 - A memory alarm blocks a publisher (`connection.blocked`, no confirm) and the confirm arrives after it clears.
 - Effective `consumer_timeout`, memory limit and disk limit equal the config; every name in
@@ -110,17 +134,28 @@ Proven on RabbitMQ 4.4.1-alpine (see `image.lock`) by `make test` (`scripts/rabb
 
 ## What is NOT proven
 
-- Anything multi-node: partitions, majority loss, leader failover, Khepri/Raft behaviour, the 3-node profile.
+- Anything multi-node: partitions, majority loss, quorum-queue leader failover, Khepri/Raft behaviour, the 3-node
+  profile. Every drill here is one node.
+- The disk alarm at real disk pressure (the memory alarm is drilled; the disk alarm is not), and TLS certificate
+  rotation (the dev CA is generated once).
 - Power loss: SIGKILL keeps the page cache. fsync semantics of the quorum WAL under power loss are not tested.
-- Delivery limit under the other paths, NOT drilled: `basic.nack`, a consumer crash or disconnect, `consumer_timeout`. Newer RabbitMQ versions count failed deliveries differently from plain requeues, so do not assume they behave like the drilled reject. Priorities are not drilled either.
-- The disk alarm, `max-length` overflow (`reject-publish` nack) and consumer-timeout drills are written in the
-  README and runbook only; the live lane runs the memory alarm, not these.
+- Delivery limit under the other paths, NOT drilled: `basic.nack` and `consumer_timeout`. The consumer-crash drill shows
+  redelivery but does not count how a crash counts against the delivery limit; newer RabbitMQ versions count failed
+  deliveries differently from plain requeues, so do not assume they behave like the drilled reject. Priorities are
+  not drilled either.
+- The consumer-timeout drill is written in the README and runbook only. The overflow drill shows the nack, not what
+  your publisher does with it (retry, back off, fail the caller): that is client code.
+- The dedup in the crash drill is an in-memory map in a stdlib probe, not your database: idempotency of YOUR handler
+  is yours to prove. `queue.purge` by `app` (it has read on `orders.work`) is not drilled.
 - TLS PKI: the dev CA is throwaway (30 days). Production certificates, rotation, mutual TLS and cipher policy
   are yours. Throughput, latency and AZ failure are not measured.
 - Alert thresholds are starting points. The rules were run by `promtool` against synthetic series and their
   metric names against a live scrape, but never against a loaded production broker.
-- `scripts/rabbitmq-live.sh` takes its client image from the operator (`RABBITMQ_LIVE_CLIENT_IMAGE`): there is no
-  pinned client image yet, and the client is a small stdlib probe, not a library.
+- The live client is a small stdlib probe (`scripts/amqp_probe.py`), not a library: it proves what the broker does,
+  not what any particular AMQP client library does with confirms, prefetch or reconnects. `make check-fast` guards
+  the probe and the live script against honest drift (text rules: consumers set a prefetch, publishers use confirms,
+  manual ack, the live policy assertion matches `definitions.json`, every mutant is still wired); it is not a
+  sandbox and it does not run the broker.
 - The management and Prometheus plugins ship in the official image; their licences and the image's bundled
   software were not reviewed for this README. RabbitMQ itself is MPL 2.0 (not re-verified).
 
