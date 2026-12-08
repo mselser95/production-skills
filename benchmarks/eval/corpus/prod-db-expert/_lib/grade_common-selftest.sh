@@ -21,6 +21,12 @@ for task, cases in CASES.items():
         kind = how[0]
         if kind == "append":
             text = ref + how[1]
+        elif kind == "edit":
+            text = ref
+            for old, new in how[1]:
+                assert old in text, (task, name, old)
+                text = text.replace(old, new, 1)
+            text += how[2]
         elif kind == "replace":
             assert how[1] in ref, (task, name, how[1])
             text = ref.replace(how[1], how[2], 1)

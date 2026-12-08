@@ -1,0 +1,6 @@
+# GCC-only warnings.
+-Wuseless-cast
+-Wduplicated-cond
+-Wduplicated-branches
+-Wlogical-op
+-Wsuggest-override

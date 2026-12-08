@@ -1,9 +1,10 @@
 //! Ports: the capabilities the use-cases need, named after the capability.
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::error::Error;
 use core::fmt;
 
-use svc_domain::{Outcome, State};
+use svc_domain::{JournalEntry, Outcome, State};
 
 use crate::ledger::{LedgerError, Snapshot};
 use crate::telemetry::{Counter, Gauge, SpanName};
@@ -19,6 +20,32 @@ impl fmt::Display for StoreError {
 }
 
 impl Error for StoreError {}
+
+/// A journal failure, already translated to text at the adapter boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalError(pub String);
+
+impl fmt::Display for JournalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "journal: {}", self.0)
+    }
+}
+
+impl Error for JournalError {}
+
+/// The write-ahead record of every ADMITTED event, in the order they applied.
+///
+/// The service appends BEFORE it acknowledges a command: an `Err` from
+/// `append` refuses the command and the state does not change. `Ok` means the
+/// entry is as durable as this journal makes anything. On start `read_all`
+/// is the truth the state is rebuilt from (see `Ledger::recover`).
+pub trait Journal: Send + Sync {
+    /// Appends one admitted event (its id is the idempotency key).
+    fn append(&self, entry: &JournalEntry) -> Result<(), JournalError>;
+
+    /// Every entry, oldest first.
+    fn read_all(&self) -> Result<Vec<JournalEntry>, JournalError>;
+}
 
 /// Persistence of the ledger state.
 pub trait EventStore: Send + Sync {

@@ -1,0 +1,5 @@
+# Link flags of the release build.
+-pie
+-Wl,-z,relro
+-Wl,-z,now
+-Wl,-z,noexecstack

@@ -41,8 +41,9 @@ fn manifest_dir_prefers_the_runtime_value() {
 }
 
 use svc_adapter::http::{Monitor, Options, Server};
+use svc_adapter::journal::MemoryJournal;
 use svc_adapter::memory::MemoryStore;
-use svc_app::{Clock, EventStore, IdGenerator, Ledger, MetricsSource, Telemetry};
+use svc_app::{Clock, EventStore, IdGenerator, Journal, Ledger, MetricsSource, Telemetry};
 use svc_platform::{clock::SystemClock, ids::Sequence, telemetry::Recorder};
 
 pub const TOKEN: &str = "test-token-0123456789";
@@ -55,6 +56,7 @@ pub struct Running {
     pub addr: SocketAddr,
     pub stop: Arc<AtomicBool>,
     pub monitor: Monitor,
+    pub ledger: Arc<Ledger>,
     handle: Option<JoinHandle<usize>>,
 }
 
@@ -77,13 +79,30 @@ pub fn start(opts: Options) -> Running {
 }
 
 pub fn start_with(opts: Options, store: Arc<dyn EventStore>, grace: Duration) -> Running {
+    let journal: Arc<dyn Journal> = Arc::new(MemoryJournal::new());
+    start_wired(opts, store, journal, grace, true)
+}
+
+/// The full wiring. `recover` false leaves the ledger `Unrecovered` (the
+/// listener is up, as it is for a health probe that arrives early).
+pub fn start_wired(
+    opts: Options,
+    store: Arc<dyn EventStore>,
+    journal: Arc<dyn Journal>,
+    grace: Duration,
+    recover: bool,
+) -> Running {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let recorder = Arc::new(Recorder::new(false));
     let telemetry: Arc<dyn Telemetry> = recorder.clone();
     let metrics: Arc<dyn MetricsSource> = recorder;
     let ids: Arc<dyn IdGenerator> = Arc::new(Sequence::new(&clock));
-    let ledger = Arc::new(Ledger::new(store, telemetry.clone(), clock));
-    let server = Server::bind("127.0.0.1:0", ledger, ids, telemetry, metrics, opts).unwrap();
+    let ledger = Arc::new(Ledger::new(store, journal, telemetry.clone(), clock));
+    if recover {
+        ledger.recover().unwrap();
+    }
+    let server =
+        Server::bind("127.0.0.1:0", ledger.clone(), ids, telemetry, metrics, opts).unwrap();
     let addr = server.local_addr().unwrap();
     let monitor = server.monitor();
     let stop = Arc::new(AtomicBool::new(false));
@@ -93,6 +112,7 @@ pub fn start_with(opts: Options, store: Arc<dyn EventStore>, grace: Duration) ->
         addr,
         stop,
         monitor,
+        ledger,
         handle: Some(handle),
     }
 }

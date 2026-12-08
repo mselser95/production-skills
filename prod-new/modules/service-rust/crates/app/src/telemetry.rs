@@ -46,6 +46,7 @@ signals! {
         Events => ("svc_events_total", ["kind", "outcome"]),
         HttpRequests => ("svc_http_requests_total", ["route", "code"]),
         HttpHeadEvictions => ("svc_http_head_evictions_total", []),
+        Recoveries => ("svc_recoveries_total", ["outcome"]),
         TelemetryErrors => ("svc_telemetry_errors_total", []),
     }
 }
@@ -55,6 +56,7 @@ signals! {
     Gauge {
         BuildInfo => ("svc_build_info", ["revision", "config_digest"]),
         BalanceUnits => ("svc_balance_units", []),
+        RecoveryReady => ("svc_recovery_ready", []),
         LastAppliedUnixSeconds => ("svc_last_applied_unix_seconds", []),
     }
 }
