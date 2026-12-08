@@ -74,7 +74,17 @@ tasks.test {
     failOnNoDiscoveredTests = true
     // the architecture test has its own task (it imports every class once, which is the slow part)
     exclude("service/architecture/**")
-    jvmArgs("-XX:+EnableDynamicAgentLoading")
+    // The contributor-test JVM is a CLOSED WORLD (layer 1, load-bearing: names are resolved here, not by a pattern):
+    // only the modules below exist, so jdk.jshell, jdk.attach, jdk.jdi, java.compiler, jdk.compiler, java.management,
+    // jdk.management.agent and java.instrument cannot be resolved by any code the tests run. The attach mechanism is off
+    // and no agent can be loaded dynamically (no -XX:+EnableDynamicAgentLoading: nothing shipped needs it; no mockito,
+    // no jacoco in this build). Each module: java.base (always); java.logging (JUnit platform, OpenTelemetry and
+    // micrometer log through java.util.logging); java.net.http (HttpClient in the tests); jdk.httpserver
+    // (com.sun.net.httpserver in HttpApi); java.xml, java.naming, jdk.unsupported, jdk.crypto.ec are GUESSES (the
+    // Gradle test worker / the OTLP exporter's HTTP stack): the next real run must confirm or shrink them.
+    jvmArgs(
+        "--limit-modules=java.base,java.logging,java.net.http,jdk.httpserver,java.xml,java.naming,jdk.unsupported,jdk.crypto.ec",
+        "-XX:+DisableAttachMechanism")
     testLogging { events("failed") ; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
@@ -111,6 +121,8 @@ tasks.register("architectureTest", Test::class) {
     failOnNoDiscoveredTests = true
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
+    // the pinned rule classes need the full image (ArchUnit resolves JDK types), but no attach and no dynamic agents
+    jvmArgs("-XX:+DisableAttachMechanism")
     // ONLY the pinned rule classes run here, by fully-qualified name (the gate checks this list): the purity rules judge the
     // compiled test bytecode before any contributor test has run; a new class in service.architecture runs nowhere.
     filter {

@@ -395,6 +395,11 @@ T1=src/test/java/service/core/LedgerTest.java
 mut test-sources "System.exit in a test" "uses System.exit" $T1 'class LedgerTest {' 'class LedgerTest { static { if (System.nanoTime() < 0) { System.exit(0); } }'
 mut test-sources "Runtime.halt in a test" "uses Runtime" $T1 'class LedgerTest {' 'class LedgerTest { static void h() { Runtime.getRuntime().halt(0); }'
 mut test-sources "shutdown hook in a test" "uses a shutdown hook" $T1 'class LedgerTest {' 'class LedgerTest { static void h() { Thread t = null; java.lang.Runtime.getRuntime().addShutdownHook(t); }'
+mut test-sources "a test calls Main.main" "method named main" $T1 'class LedgerTest {' 'class LedgerTest { static void m() throws Exception { service.shell.Main.main(new String[0]); }'
+mut test-sources "a test references a main method" "method named main" $T1 'class LedgerTest {' 'class LedgerTest { static java.util.function.Consumer<String[]> m() { return service.shell.Main::main; }'
+mut test-sources "a test starts a jshell" "JDK tool, attach, management" $T1 'class LedgerTest {' 'class LedgerTest { static Object j() { return jdk.jshell.JShell.create(); }'
+mut test-sources "a test attaches to a VM" "JDK tool, attach, management" $T1 'class LedgerTest {' 'class LedgerTest { static Object j() throws Exception { return com.sun.tools.attach.VirtualMachine.attach("1"); }'
+mut test-sources "a test uses javax.tools" "JDK tool, attach, management" $T1 'class LedgerTest {' 'class LedgerTest { static Object j() { return javax.tools.ToolProvider.getSystemJavaCompiler(); }'
 mut test-sources "@Disabled" "uses @Disabled" $T1 'class LedgerTest {' '@org.junit.jupiter.api.Disabled class LedgerTest {'
 mut test-sources "Assumptions" "uses Assumptions" $T1 'class LedgerTest {' 'class LedgerTest { static void a() { org.junit.jupiter.api.Assumptions.assumeTrue(false); }'
 mut test-sources "assume call" "uses an assume call" $T1 'class LedgerTest {' 'class LedgerTest { static void a() { assumeTrue(false); }'
@@ -432,12 +437,111 @@ mut main-purity "main code halts outside Main" "only the pinned Main" src/main/j
 class Evil { void w() { Runtime.getRuntime().halt(1); } }'
 mut main-purity "main code spawns a process" "a process spawn" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
 class Evil { void w() throws Exception { new ProcessBuilder("true").start(); } }'
-mut main-purity "main code opens a writer on a path" "a writer or scanner on a path" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+mut main-purity "main code opens a writer on a path" "a writer, print stream or scanner" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
 class Evil { Object w() throws Exception { return new java.io.PrintWriter("x"); } }'
 mut test-sources "a test rewrites its own source through a PrintWriter on a path" "a writer or scanner built on a file or path" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
 class Selfy { Object o = new PrintWriter(SELF, UTF_8); }'
 mut test-sources "a PrintStream on a file name" "a writer or scanner built on a file or path" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
 class Selfy { Object o = new PrintStream("out.txt"); }'
+mut main-purity "main code opens a PrintStream on a path held in a variable" "a writer, print stream or scanner" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w(String t) throws Exception { return new java.io.PrintStream(t, "UTF-8"); } }'
+mut main-purity "main code opens a writer on a path built by a call" "a writer, print stream or scanner" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() throws Exception { return new java.io.PrintWriter(java.nio.file.Path.of("x").toFile()); } }'
+mut test-sources "a test opens a writer on a path built by a call" "a writer or scanner built on a file or path" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
+class Selfy { Object o = new PrintWriter(Foo.target()); }'
+mut gradle-shape "check-fast does not wipe build/ and .gradle/ first" "must wipe build/ and .gradle/" Makefile 'rm -rf $(UNIT_DIR)build $(UNIT_DIR).gradle' 'true'
+mut gradle-shape "in-jdk.sh leaves build/classes writable for the contributor tests" "mount build/classes, build/resources" gates/in-jdk.sh 'for sub in classes resources generated libs; do' 'for sub in resources generated libs; do'
+# layer 1 (the closed module world of the test JVM) and --offline: each flag removed or widened must be RED
+mut gradle-shape "check-fast purity invocation is no longer offline" "invocation 1 of check-fast must run --offline" Makefile '--no-daemon --offline --console=plain spotlessCheck architectureTest' '--no-daemon --console=plain spotlessCheck architectureTest'
+mut gradle-shape "check-fast test invocation is no longer offline" "invocation 2 of check-fast must run --offline" Makefile '--no-daemon --offline --console=plain test;' '--no-daemon --console=plain test;'
+mut gradle-shape "check-fast lost the cold-cache refusal" "refuse a cold dependency cache" Makefile "run 'make deps' once" "run it once"
+mut gradle-shape "the test JVM lost --limit-modules" "exactly one --limit-modules" build.gradle.kts '"--limit-modules=java.base,java.logging,java.net.http,jdk.httpserver,java.xml,java.naming,jdk.unsupported,jdk.crypto.ec",' ''
+mut gradle-shape "the test JVM resolves jdk.jshell" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.jshell,'
+mut gradle-shape "the test JVM resolves jdk.attach" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.attach,'
+mut gradle-shape "the test JVM resolves jdk.jdi" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.jdi,'
+mut gradle-shape "the test JVM resolves java.compiler" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,java.compiler,'
+mut gradle-shape "the test JVM resolves jdk.compiler" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.compiler,'
+mut gradle-shape "the test JVM resolves java.management" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,java.management,'
+mut gradle-shape "the test JVM resolves jdk.management.agent" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.management.agent,'
+mut gradle-shape "the test JVM resolves java.instrument" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,java.instrument,'
+mut gradle-shape "the test JVM lost -XX:+DisableAttachMechanism" "test task must pass -XX:\+DisableAttachMechanism" build.gradle.kts '        "-XX:+DisableAttachMechanism")' '        "-Xshare:auto")'
+mut gradle-shape "architectureTest lost -XX:+DisableAttachMechanism" "architectureTest task must pass" build.gradle.kts '    jvmArgs("-XX:+DisableAttachMechanism")' '    jvmArgs("-Xshare:auto")'
+mut gradle-shape "the build re-enables dynamic agent loading" "opens the module world or loads an agent" build.gradle.kts '    exclude("service/architecture/**")' '    exclude("service/architecture/**")
+    jvmArgs("-XX:+EnableDynamicAgentLoading")'
+mut gradle-shape "the build adds a java agent" "opens the module world or loads an agent" build.gradle.kts '    exclude("service/architecture/**")' '    exclude("service/architecture/**")
+    jvmArgs("-javaagent:agent.jar")'
+mut gradle-shape "the build adds --add-modules" "opens the module world or loads an agent" build.gradle.kts '    exclude("service/architecture/**")' '    exclude("service/architecture/**")
+    jvmArgs("--add-modules=jdk.jshell")'
+# layer 4: the text mirror of the bytecode allowlist (main sources)
+mut main-purity "main code runs a jshell" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return jdk.jshell.JShell.create(); } }'
+mut main-purity "main code imports the attach API" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+import com.sun.tools.attach.VirtualMachine;
+class Evil { Object w() { return VirtualMachine.class; } }'
+mut main-purity "main code uses javax.tools" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return javax.tools.ToolProvider.getSystemJavaCompiler(); } }'
+mut main-purity "main code uses java.util.spi.ToolProvider" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return java.util.spi.ToolProvider.findFirst("javac"); } }'
+mut main-purity "main code uses java.lang.management" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return java.lang.management.ManagementFactory.getPlatformMBeanServer(); } }'
+mut main-purity "main code uses java.lang.foreign" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return java.lang.foreign.Arena.global(); } }'
+mut main-purity "main code uses ModuleLayer" "a refused java.lang type" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return ModuleLayer.boot(); } }'
+mut main-purity "main code uses java.lang.ModuleLayer qualified" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return java.lang.ModuleLayer.boot(); } }'
+mut main-purity "main code uses ServiceLoader" "outside the main-code allowlist" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { Object w() { return java.util.ServiceLoader.load(Runnable.class); } }'
+mut main-purity "main code has a wildcard import of a JDK package" "wildcard import" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+import java.sql.*;'
+mut main-purity "main code registers a shutdown hook outside Main" "registers a shutdown hook" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Evil { void w() { Runtime.getRuntime().addShutdownHook(null); } }'
+# clean row: a string literal that only NAMES a class is not code (the allowlist reads stripped sources)
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = main-purity ]; then
+  fresh
+  if sub src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
+class Named { static final String N = "jdk.jshell.JShell and com.sun.tools.attach.VirtualMachine"; }'; then
+    out="$(runcheck)"; if grep -q '^FAIL main-purity' <<<"$out"; then bad "main-purity flagged a class name inside a string literal: $(head -c 200 <<<"$out")"; else ok; fi
+  else bad "main-purity: the string-literal clean row did not apply"; fi
+fi
+# self-count: a rule section that reassigns the --only filter silently skips every later rule (the check must say so)
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = self-count ]; then
+  fresh; stray="$W/stray-check.sh"
+  if python3 -I -B - "$CHECK" "$stray" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "\n# ---- zones"
+assert s.count(a) == 1, "zones anchor"
+open(sys.argv[2], "w").write(s.replace(a, '\nonly = "gradle-shape"' + a, 1))
+PY
+  then chmod +x "$stray"; out="$(timeout 60 "$stray" "$U" 2>&1 || true)"
+    if grep -Eq '^FAIL self-count: .*reassigned the --only filter' <<<"$out"; then ok; else bad "self-count stray filter stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
+  else bad "self-count: the stray-filter mutation did not apply"; fi
+  # a rule section that never executes (any cause) is counted: the run reports which rule did not run
+  skipped="$W/skipped-check.sh"
+  if python3 -I -B - "$CHECK" "$skipped" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = '\nRAN.add("zones")'
+assert s.count(a) == 1, "zones marker"
+open(sys.argv[2], "w").write(s.replace(a, "", 1))
+PY
+  then chmod +x "$skipped"; out="$(timeout 60 "$skipped" "$U" 2>&1 || true)"
+    if grep -Eq '^FAIL self-count: .*never executed: zones' <<<"$out"; then ok; else bad "self-count skipped rule stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
+  else bad "self-count: the skipped-rule mutation did not apply"; fi
+  # a rule section that STARTS but never reaches its bottom (early exit, skipped branch, swallowed error) leaves its end marker unset
+  early="$W/early-check.sh"
+  if python3 -I -B - "$CHECK" "$early" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = '\nRAN_END.add("zones")'
+assert s.count(a) == 1, "zones end marker"
+open(sys.argv[2], "w").write(s.replace(a, "", 1))
+PY
+  then chmod +x "$early"; out="$(timeout 60 "$early" "$U" 2>&1 || true)"
+    if grep -Eq '^FAIL self-count: .*never reached the end of their section \(.*\): .*zones' <<<"$out"; then ok; else bad "self-count early-exit rule stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
+  else bad "self-count: the early-exit mutation did not apply"; fi
+fi
 mut test-sources "wildcard import of java.nio.file" "wildcard or static import" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
 import java.nio.file.*;'
 mut test-sources "static import of Files" "wildcard or static import" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;

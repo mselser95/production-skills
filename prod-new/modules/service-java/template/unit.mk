@@ -1,10 +1,17 @@
 # unit.mk -- this unit's lane and tool targets. The entry points production.yaml names (`check-fast`,
 # `verify`, `test`) are in the Makefile that includes this file. Each target prints ONE final line
 # `<target>: ok`, which a failing target never prints. No recipe line starts with `-` or ends in `|| true`.
-.PHONY: fmt lint test architecture mutation sbom audit lock-write offline-test image
+.PHONY: fmt lint test architecture mutation sbom audit lock-write offline-test image deps
 .NOTPARALLEL:
 
 GRADLE := ./gradlew --no-daemon --console=plain
+
+# The ONLY online step before check-fast: fills the Gradle home with every locked, checksum-verified dependency the check
+# needs (compile, Error Prone, Spotless, and the test runtime classpath through the pinned rule classes). It runs no
+# contributor test. check-fast then runs --offline.
+deps:
+	$(IN) $(GRADLE) spotlessCheck compileJava compileTestJava architectureTest
+	@echo "deps: ok"
 
 lint:
 	$(IN) $(GRADLE) spotlessCheck compileJava compileTestJava

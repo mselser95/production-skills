@@ -426,7 +426,7 @@ for j, job in d["jobs"].items():
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
         if "if" in s and j == "root" and s.get("name", "").startswith("changesets (") and s["if"] == "github.event_name == 'pull_request'":
             continue  # the ONE root-job step-level if: the changesets step, pull requests only (its exact shape is pinned below)
-        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes)'", str(s["if"]))):
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|java|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
 for j, job in d["jobs"].items():
@@ -1473,7 +1473,7 @@ import os, re, sys
 sys.path.insert(0, sys.argv[1] + "/scripts"); sys.dont_write_bytecode = True
 import importlib.util
 sp = importlib.util.spec_from_file_location("mcm", sys.argv[1] + "/scripts/monorepo-ci-matrix.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-mk = {"node": "service-node/template/Makefile", "dotnet": "service-dotnet/template/Makefile", "php": "service-php/template/Makefile", "ruby": "service-ruby/template/Makefile", "mongodb": "db-mongo/mongo/Makefile", "mysql": "db-mysql/mysql/Makefile", "sqlite": "db-sqlite/sqlite/Makefile", "clickhouse": "db-clickhouse/clickhouse/Makefile", "opensearch": "db-opensearch/opensearch/Makefile", "cassandra": "db-cassandra/cassandra/Makefile", "sqlserver": "db-sqlserver/sqlserver/Makefile", "redis": "cache-redis/redis/Makefile",
+mk = {"node": "service-node/template/Makefile", "dotnet": "service-dotnet/template/Makefile", "php": "service-php/template/Makefile", "ruby": "service-ruby/template/Makefile", "java": "service-java/template/Makefile", "mongodb": "db-mongo/mongo/Makefile", "mysql": "db-mysql/mysql/Makefile", "sqlite": "db-sqlite/sqlite/Makefile", "clickhouse": "db-clickhouse/clickhouse/Makefile", "opensearch": "db-opensearch/opensearch/Makefile", "cassandra": "db-cassandra/cassandra/Makefile", "sqlserver": "db-sqlserver/sqlserver/Makefile", "redis": "cache-redis/redis/Makefile",
       "memcached": "cache-memcached/memcached/Makefile", "kafka": "broker-kafka/kafka/Makefile", "sqs": "broker-sqs/sqs/Makefile",
       "ansible": "infra-ansible/infra/ansible/Makefile", "kubernetes": "infra-kubernetes/deploy/k8s/Makefile",
       "terraform": "infra-terraform/infra/terraform/Makefile"}
@@ -1789,7 +1789,7 @@ mut "changesets step diffs against a branch ref instead of the merge parent" "$W
 mut "root job runs the wrong target" "$WF" "run: make settings-check" "run: make check-fast" static
 mut "pnpm install without --ignore-scripts" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" static
 mut "pnpm install without --ignore-scripts (behaviour: the fake pnpm sees the arguments)" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" tsstep
-mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
+mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|node|dotnet|php|ruby|java|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|node|dotnet|php|ruby|java|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
 mut "run step: || true on the go verify make" "$WF" 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"' 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base" || true' runfail
 mut "run step: the ts leg skips the type check (typecheck)" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) [ "$t" = typecheck ] || pnpm --dir "$UNIT_PATH" run "$t";;' runstep
 mut "run step: || true on the ts pnpm run" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) pnpm --dir "$UNIT_PATH" run "$t" || true;;' runfail
@@ -1804,7 +1804,7 @@ mut "discovery: optional targets are not detected (only the mandatory ones)" "$D
 mut "discovery: a ts package's matrix entries drop the type check (typecheck)" "$DISC" 'for sc in mc.ts_steps(t)]' 'for sc in mc.ts_steps(t) if sc != "typecheck"]' d_optional
 mut "discovery: a ts package also asks verify (the type check and the tests would run twice)" "$DISC" '[t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS' 'list(ORDER) if u["kind"] in mc.TS_KINDS' d_optional
 mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
-mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "dotnet", "php", "ruby", "zig")' langtable
+mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java")' '("go", "rust", "python", "node", "dotnet", "php", "ruby", "zig")' langtable
 
 # ---- 6. the browser tier: discovery's e2e and has_e2e outputs, the old matrix output unchanged, and the workflow's e2e rules
 DG="$(printf 'a%.0s' $(seq 64))"
@@ -2248,16 +2248,18 @@ mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ g
 
 # ---- 3c mutants (they need mut(), defined above)
 CK="scripts/monorepo_check.py"
-mut "kind registry: service loses node -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "dotnet", "php", "ruby")' d_nk
-mut "discovery: node left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "dotnet", "php", "ruby", "mongodb"' d_nk
-mut "kind registry: service loses dotnet -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "php", "ruby")' d_nk
-mut "discovery: dotnet left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "php", "ruby", "mongodb"' d_nk
-mut "kind registry: service loses php -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "dotnet", "ruby")' d_nk
-mut "discovery: php left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "dotnet", "ruby", "mongodb"' d_nk
-mut "kind registry: service loses ruby -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "dotnet", "php")' d_nk
-mut "discovery: ruby left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "dotnet", "php", "mongodb"' d_nk
-mut "unknown language: service accepts bun -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby")' '("go", "rust", "python", "node", "dotnet", "php", "ruby", "bun")' d_nk_unknown service bun services/x
-mut "VERIFY_RUNS_CHECK_FAST: a language listed whose Makefile is not pinned here -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "mongodb"' '"python", "node", "dotnet", "php", "ruby", "mongodb", "zig"' vrcf_pin_real
+mut "kind registry: service loses node -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java")' '("go", "rust", "python", "dotnet", "php", "ruby", "java")' d_nk
+mut "discovery: node left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "java", "mongodb"' '"python", "dotnet", "php", "ruby", "java", "mongodb"' d_nk
+mut "kind registry: service loses dotnet -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java")' '("go", "rust", "python", "node", "php", "ruby", "java")' d_nk
+mut "discovery: dotnet left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "java", "mongodb"' '"python", "node", "php", "ruby", "java", "mongodb"' d_nk
+mut "kind registry: service loses php -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java")' '("go", "rust", "python", "node", "dotnet", "ruby", "java")' d_nk
+mut "discovery: php left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "java", "mongodb"' '"python", "node", "dotnet", "ruby", "java", "mongodb"' d_nk
+mut "kind registry: service loses ruby -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java")' '("go", "rust", "python", "node", "dotnet", "php", "java")' d_nk
+mut "discovery: ruby left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "java", "mongodb"' '"python", "node", "dotnet", "php", "java", "mongodb"' d_nk
+mut "kind registry: service loses java -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java")' '("go", "rust", "python", "node", "dotnet", "php", "ruby")' d_nk
+mut "discovery: java left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "java", "mongodb"' '"python", "node", "dotnet", "php", "ruby", "mongodb"' d_nk
+mut "unknown language: service accepts bun -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java")' '("go", "rust", "python", "node", "dotnet", "php", "ruby", "bun")' d_nk_unknown service bun services/x
+mut "VERIFY_RUNS_CHECK_FAST: a language listed whose Makefile is not pinned here -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "java", "mongodb"' '"python", "node", "dotnet", "php", "ruby", "java", "mongodb", "zig"' vrcf_pin_real
 mut "kind registry: database loses mongodb -> RED" "$CK" '("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")' '("sql", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")' d_nk
 mut "kind registry: database loses sqlite -> RED" "$CK" '"mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")' '"mongodb", "mysql", "clickhouse", "opensearch", "cassandra", "sqlserver")' d_nk
 mut "kind registry: database loses clickhouse -> RED" "$CK" '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")' '"sqlite", "opensearch", "cassandra", "sqlserver")' d_nk

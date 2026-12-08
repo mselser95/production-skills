@@ -4,7 +4,7 @@ cite: paper:end-end-arguments-system
 evidence: strong
 thresholds: derived
 decision: place a guarantee such as retry, integrity check, dedup or authorization at the endpoints, and keep lower layers as optimizations
-tools: service-dotnet, service-go, service-node, service-php, service-python, service-ruby, service-rust
+tools: service-dotnet, service-go, service-java, service-node, service-php, service-python, service-ruby, service-rust
 related: tail-latency-and-fanout, monolith-first-module-boundaries, authorization-model-choice, infrastructure-as-code-boundaries, service-runtime-choice
 ---
 ## When

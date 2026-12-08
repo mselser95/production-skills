@@ -223,8 +223,164 @@ final class TestPurity {
    * process, exit or halt the JVM. Runtime.halt is allowed only in the pinned Main (the drain
    * watchdog); evaluated by TestPurityTest on the real main classes and on planted fixtures.
    */
+  // The only java.io / java.nio.file / java.nio.channels / java.net types the shipped main code
+  // depends on (Logs wraps System.out, HttpApi writes the response body, Config binds a socket).
+  private static final Set<String> MAIN_IO_ALLOWED =
+      Set.of(
+          "java.io.IOException",
+          "java.io.UncheckedIOException",
+          "java.io.OutputStream",
+          "java.io.PrintStream",
+          "java.net.InetSocketAddress",
+          "java.net.URI");
+
+  // Everything else main code may depend on, by package PREFIX (third party: only the packages
+  // the shipped build's main code really uses). A package that is not here is refused: this is an
+  // allowlist, so a JDK module added tomorrow (jdk.jshell, jdk.attach, java.management, ...) is
+  // closed to main code without anyone having to name it.
+  private static final String[] MAIN_PACKAGES = {
+    "java.time",
+    "java.math",
+    "java.util.regex",
+    "java.util.function",
+    "java.util.stream",
+    "java.util.concurrent",
+    "java.nio.charset",
+    "java.lang.annotation",
+    "java.lang.runtime",
+    "io.opentelemetry.api",
+    "io.opentelemetry.context",
+    "io.opentelemetry.sdk.trace",
+    "io.opentelemetry.exporter.otlp.trace",
+    "io.micrometer.core.instrument",
+    "io.micrometer.prometheusmetrics",
+    "io.prometheus.metrics.core.metrics",
+    "io.prometheus.metrics.model",
+    "org.jspecify.annotations"
+  };
+  // Exactly these packages (no sub-package: com.sun.net.httpserver.spi is a service-loader seam).
+  private static final Set<String> MAIN_EXACT_PACKAGES =
+      Set.of("com.sun.net.httpserver", "io.opentelemetry.sdk");
+  private static final Set<String> MAIN_UTIL_DENIED =
+      Set.of(
+          "ServiceLoader",
+          "Scanner",
+          "Formatter",
+          "Formattable",
+          "ResourceBundle",
+          "PropertyResourceBundle",
+          "ListResourceBundle",
+          "Properties");
+
+  private static boolean isMain(JavaClass c) {
+    return outerName(c).equals("service.shell.Main");
+  }
+
+  /**
+   * The closed world of main code. java.lang minus the denied types (Runtime only for the pinned
+   * Main), java.util minus its file, spi and formatting types, the named I/O types, and the listed
+   * packages; every other package (every jdk.*, com.sun.* other than the HTTP server, sun.*,
+   * javax.*, java.lang.foreign / reflect / invoke / instrument / management, java.sql, java.rmi,
+   * java.util.zip / logging / spi, ...) is refused by default.
+   */
+  static boolean mainAllowed(JavaClass c, boolean pinnedMain) {
+    if (c.isArray()) {
+      return mainAllowed(c.getBaseComponentType(), pinnedMain);
+    }
+    if (PRIMITIVES.contains(c.getName())) {
+      return true;
+    }
+    String pkg = c.getPackageName();
+    String outer = outer(c);
+    if (pkg.equals("service") || pkg.startsWith("service.")) {
+      return true;
+    }
+    if (MAIN_EXACT_PACKAGES.contains(pkg)) {
+      return true;
+    }
+    return switch (pkg) {
+      case "java.lang" ->
+          !JAVA_LANG_DENIED.contains(outer) || (pinnedMain && outer.equals("Runtime"));
+      case "java.io", "java.net" -> MAIN_IO_ALLOWED.contains(outerName(c));
+      case "java.util" -> !MAIN_UTIL_DENIED.contains(outer);
+      default -> inMainPackages(pkg);
+    };
+  }
+
+  private static boolean inMainPackages(String pkg) {
+    for (String allowed : MAIN_PACKAGES) {
+      if (pkg.equals(allowed) || pkg.startsWith(allowed + ".")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static List<ArchRule> mainRules(String scope) {
     return List.of(
+        classes()
+            .that()
+            .resideInAPackage(scope)
+            .and(
+                DescribedPredicate.not(
+                    DescribedPredicate.describe("the pinned Main", TestPurity::isMain)))
+            .should()
+            .onlyDependOnClassesThat(
+                DescribedPredicate.describe(
+                    "on the main-code allowlist", (JavaClass c) -> mainAllowed(c, false)))
+            .as("main code depends only on the main-code allowlist")
+            .allowEmptyShould(true),
+        classes()
+            .that()
+            .resideInAPackage(scope)
+            .and(DescribedPredicate.describe("the pinned Main", TestPurity::isMain))
+            .should()
+            .onlyDependOnClassesThat(
+                DescribedPredicate.describe(
+                    "on the main-code allowlist (Runtime too)",
+                    (JavaClass c) -> mainAllowed(c, true)))
+            .as("the pinned Main depends only on the main-code allowlist")
+            .allowEmptyShould(true),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .callConstructorWhere(targetOwner(simpleName("PrintStream")))
+            .as("main code builds no PrintStream (it can name a file)"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .dependOnClassesThat(
+                resideInAnyPackage(
+                        "java.lang.reflect..",
+                        "java.lang.invoke..",
+                        "java.lang.instrument..",
+                        "sun..",
+                        "jdk.internal..")
+                    .or(simpleName("ClassLoader"))
+                    .or(simpleName("Unsafe"))
+                    .or(simpleName("Instrumentation")))
+            .as("main code uses no reflection, class loader or instrumentation"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .callMethodWhere(
+                targetOwner(simpleName("System"))
+                    .and(target(HasName.Predicates.nameMatching("set.*|load.*|clearProperty")))
+                    .or(
+                        targetOwner(simpleName("Class"))
+                            .and(
+                                target(
+                                    HasName.Predicates.nameMatching(
+                                        "forName|getMethod.*|getDeclared.*|getField.*"
+                                            + "|getConstructor.*|newInstance|getClassLoader"
+                                            + "|getResource.*|getProtectionDomain"))))
+                    .or(
+                        targetOwner(simpleName("Thread"))
+                            .and(target(HasName.Predicates.nameMatching(".*ContextClassLoader")))))
+            .as("main code rewires no system state and loads no class by name"),
         noClasses()
             .that()
             .resideInAPackage(scope)
@@ -271,8 +427,11 @@ final class TestPurity {
             .should()
             .callMethodWhere(
                 targetOwner(simpleName("Runtime"))
-                    .and(target(HasName.Predicates.nameMatching("halt"))))
-            .as("main code halts the JVM only in the pinned Main"));
+                    .and(
+                        target(
+                            HasName.Predicates.nameMatching(
+                                "halt|addShutdownHook|removeShutdownHook"))))
+            .as("main code halts the JVM and registers shutdown hooks only in the pinned Main"));
   }
 
   static List<ArchRule> rules(String scope) {
@@ -342,6 +501,17 @@ final class TestPurity {
                     .or(simpleName("ProcessBuilder"))
                     .or(simpleName("ProcessHandle")))
             .as("tests start no process"),
+        noClasses()
+            .that()
+            .resideInAPackage(scope)
+            .should()
+            .accessTargetWhere(
+                DescribedPredicate.describe(
+                    "a call of, or reference to, a method named main",
+                    (com.tngtech.archunit.core.domain.JavaAccess<?> a) ->
+                        a.getTarget().getName().equals("main")))
+            .as(
+                "tests call no main method, by call or by reference: it can install a shutdown path"),
         noClasses()
             .that()
             .resideInAPackage(scope)

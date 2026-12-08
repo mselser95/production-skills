@@ -76,7 +76,14 @@ gate checks that list), so `TestPurity` judges the compiled test bytecode before
 its XML is copied into the snapshot directory. The second invocation (`test`) runs the contributor tests with the unit
 mounted READ-ONLY (`IN_JDK_RO=1`: only `build/` and `.gradle/` are writable, so `src/`, `gates/`, the Makefile, Gradle
 and lock files and `.github` reject writes with EROFS; Gradle refuses a project directory it cannot write, so `/work` itself is an empty
-tmpfs and each top-level entry of the unit is mounted `:ro` inside it) and the Gradle home replaced by a throwaway copy (the cached
+tmpfs and each top-level entry of the unit is mounted `:ro` inside it; inside the writable `build/`, what the JVM EXECUTES
+is read-only too: `build/classes` (main AND test classes), `build/resources`, `build/generated` and `build/libs` are `:ro`, and
+the paths the `test` task was measured writing (files newer than the purity invocation's last report) are
+`build/test-results/test` (XML and `binary/`), `build/reports/tests/test`, `build/reports/problems`, `build/tmp/test` and, in
+`.gradle/`, the execution history, file hashes, checksums and output-cleanup bookkeeping (jqwik's database lands on the
+`/work` tmpfs and is discarded); `make check-fast`
+wipes `build/` and `.gradle/` (the project's, not the Gradle home) first, so the classes the tests run were compiled from the
+sources by the purity invocation) and the Gradle home replaced by a throwaway copy (the cached
 distribution, compiled build scripts and init scripts a test could poison are never the real ones); its XML is copied
 out too. The verdict (`--test-reports --results`) reads only those copies. It requires exactly the declared set (class and
 method), nothing skipped, aborted, failed, extra or missing (a test disabled at run time by an extension is a
@@ -85,9 +92,41 @@ the gate checks the copy still passes its own rules, one fixed edit is applied t
 subtracts), and `gradlew test` on the copy (also read-only, throwaway home) must FAIL with at least one failed test;
 a suite that stays green cannot fail ("the test run cannot fail"). The canary costs one more compile and test run
 (see timings). A test that rewrites its own source after the purity invocation cannot: the tree is read-only.
-Main code is held too: no file write, process spawn or `System.exit` in `service..` main classes, and
-`Runtime.halt` only in the pinned `Main` (a test could otherwise call a helper there); `TestPurityTest` evaluates this
-on the real main classes and on planted fixtures, and the text rule `main-purity` is its early gate.
+Main code is held too, in THREE closed-world layers (a denylist by package lost five times; each layer now names what is
+allowed and refuses the rest, and the load-bearing one acts where names are RESOLVED):
+1. JVM (load-bearing, `build.gradle.kts` `tasks.test`): the contributor-test JVM runs `--limit-modules=java.base,java.logging,
+   java.net.http,jdk.httpserver,java.xml,java.naming,jdk.unsupported,jdk.crypto.ec` and `-XX:+DisableAttachMechanism`; no
+   `-XX:+EnableDynamicAgentLoading` (no mockito, no jacoco here). `jdk.jshell`, `jdk.attach`, `jdk.jdi`, `java.compiler`,
+   `jdk.compiler`, `java.management`, `jdk.management.agent` and `java.instrument` are not in the module graph, so no test or main
+   code can resolve them, whatever the bytecode or the strings say. `gradle-shape` requires each flag, the exact module list (an
+   extra module is RED), `--offline` in both Gradle invocations and the cold-cache refusal (`make deps` warms the cache once, online).
+   Needed: java.logging (JUnit platform, OpenTelemetry, micrometer), java.net.http (tests' `HttpClient`), jdk.httpserver
+   (`HttpApi`). GUESSES the next real run must confirm or drop: java.xml, java.naming, jdk.unsupported, jdk.crypto.ec (Gradle test
+   worker, JUnit reports, the OTLP exporter's HTTP stack); a missing module shows as NoClassDefFoundError in the first test run.
+2. Bytecode (`TestPurity.mainRules`): main classes depend ONLY on: the unit's own `service..` packages; `java.lang` minus
+   `Runtime` (the pinned `Main` only, for its drain watchdog), `Process*`, `ClassLoader`, `SecurityManager`, `Compiler`, `Module`,
+   `ModuleLayer`, `StackWalker`, `ScopedValue`; the named `java.io`/`java.net` types (`IOException`, `UncheckedIOException`,
+   `OutputStream`, `PrintStream`, `InetSocketAddress`, `URI`); `java.util` minus `ServiceLoader`, `Scanner`, `Formatter`,
+   `Formattable`, `ResourceBundle*`, `Properties`; `java.util.{concurrent,function,stream,regex}..`, `java.time..`, `java.math..`,
+   `java.nio.charset..`, `java.lang.{annotation,runtime}..`, `com.sun.net.httpserver` (not `.spi`); the third-party packages main
+   really imports (`io.opentelemetry.{api,context,sdk,sdk.trace,exporter.otlp.trace}`, `io.micrometer.{core.instrument,
+   prometheusmetrics}`, `io.prometheus.metrics.core.metrics`, `org.jspecify.annotations`). Every `jdk.*`, `com.sun.*` other than the
+   HTTP server, `sun.*`, `javax.*`, `java.lang.{foreign,reflect,invoke,instrument,management}`, `java.rmi`, `java.sql`, `java.util.{zip,
+   logging,spi,prefs,jar}` is refused by default. `java.lang.invoke` stays refused outright: ArchUnit does not report the synthetic
+   invokedynamic bootstrap (lambdas, string concat, records) as a dependency, and the shipped code passed the earlier rule that
+   banned the package, so the stricter form is kept. The call rules still cover what an allowed type can do (`System.set*`,
+   `Class.forName`, `Files` writes, exit), and `Runtime.halt`/`addShutdownHook` are legal only in the pinned `Main`. Tests may not
+   call or reference ANY method named `main` (`Main.main` installs a shutdown path that halts with 0) nor `Runtime` at all.
+   `TestPurityTest` evaluates this on the real main classes and on one planted fixture per family (jshell, attach, jdi, javax.tools,
+   ToolProvider, management, foreign, ModuleLayer, ServiceLoader, shutdown hook, ...).
+3. Text (`main-purity`, `test-sources`; defence in depth, strings stripped): every import or qualified name in main sources must be
+   inside the same allowlist families, wildcard imports of non-`service` packages are refused, the bare java.lang names above are
+   refused, and test sources may not name `jdk.*`, `com.sun.*`, `javax.tools|management|script`, `java.lang.management|foreign|
+   instrument`, `ToolProvider`, `JShell`, `VirtualMachine`, `ModuleLayer` or call `main`. A string literal naming a class is fine.
+Residual: a main class that is needed and not on these lists must be added to `TestPurity` (a reviewed change; the third-party list
+is the one most likely to need a first-run correction). Layers 2 and 3 are not what stops an attack; layer 1 is.
+The check also asserts it ran every rule under the filter it was given (`self-count`: a section that reassigns `--only`
+is RED).
 Test classes are held to an ArchUnit allowlist over BYTECODE (`TestPurity`) that names TYPES, not packages: the
 unit's own packages, a short list of JUnit and jqwik types (`Test`, `Assertions`, `Property`, `ForAll`, ...), pure
 value packages (`java.time`, `java.math`, `java.util.regex|function|stream|concurrent`), a few `java.io`, `java.net`

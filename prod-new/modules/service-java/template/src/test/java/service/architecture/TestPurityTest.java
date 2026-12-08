@@ -49,7 +49,8 @@ class TestPurityTest {
           new String[] {"extension", "tests depend only on the allowlist"},
           new String[] {"obsread", "tests read no file but the observability registry"},
           new String[] {"httpfile", "tests write no files: no file body handler"},
-          new String[] {"tofile", "tests write no files: no file body handler"});
+          new String[] {"tofile", "tests write no files: no file body handler"},
+          new String[] {"callmain", "tests call no main method"});
 
   @Test
   void theRealTestsStayInsideTheAllowlist() {
@@ -92,7 +93,28 @@ class TestPurityTest {
   void everyPlantedMainViolationIsCaught() {
     JavaClasses fixtures =
         new ClassFileImporter().importPackages("service.archfixtures.mainpurity");
-    for (String family : List.of("filewrite", "exit", "halt", "process")) {
+    for (String family :
+        List.of(
+            "filewrite",
+            "exit",
+            "halt",
+            "process",
+            "printstream",
+            "fileclass",
+            "reflect",
+            "sysset",
+            "classloader",
+            "filechannel",
+            "jshell",
+            "attach",
+            "jdi",
+            "javatools",
+            "toolprovider",
+            "management",
+            "foreign",
+            "modulelayer",
+            "serviceloader",
+            "hook")) {
       boolean caught = false;
       for (ArchRule rule : TestPurity.mainRules("service.archfixtures.mainpurity." + family)) {
         if (rule.evaluate(fixtures).hasViolation()) {

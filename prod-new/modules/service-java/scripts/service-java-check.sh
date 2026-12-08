@@ -110,13 +110,16 @@ import fnmatch, hashlib, json, os, re, sys, tomllib
 import xml.etree.ElementTree as ET
 
 d, manifest, only, here = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4]
+only0 = only
+RAN = set()
+RAN_END = set()  # second marker per rule, recorded at the END of its section (reached-the-bottom)
 repin, selfpath, reports = sys.argv[5] == "1", os.path.abspath(sys.argv[6]), sys.argv[7] == "1"
 expected_f, snapshot_d, split_f, split_rest, split_table = sys.argv[8:13]
 canary_mode, canary_arg, results_d = sys.argv[13:16]
 fails = []
 RULES = ["files", "wrapper-pin", "exact-pins", "build-no-version", "locking", "verification", "toolchain",
          "image-digest", "dockerfile", "targets", "static-analysis", "forbidden-deps", "zones", "arch-test",
-         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "canary", "packages", "gradle-shape", "main-purity", "base-split", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
+         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "self-count", "canary", "packages", "gradle-shape", "main-purity", "base-split", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
 if only and only not in RULES:
     print("unknown rule: " + only, file=sys.stderr); sys.exit(2)
 
@@ -225,6 +228,7 @@ if snapshot_d:
     print("snapshot: %d expected tests, gate copied to %s" % (len(ex), snapshot_d)); sys.exit(0)
 
 # ---- canary: the suite must be able to FAIL (a hollow or forging suite stays green on a behaviour-changing edit)
+RAN.add("canary")
 CANARY_FILE = "src/main/java/service/core/Ledger.java"
 CANARY_OLD = "      next = balance + event.amount();"
 CANARY_NEW = "      next = balance - event.amount();"
@@ -269,11 +273,14 @@ if canary_mode:
             shutil.copyfile(os.path.join(canary_arg, "in-jdk.sh"), os.path.join(can, "gates/in-jdk.sh"))
             e = canary_patch(can)
         if e is None:
-            env = dict(os.environ); env["IN_JDK_RO"] = "1"; env.setdefault("GRADLE_HOME_DIR", os.path.join(os.path.abspath(d), ".gradle-home"))
+            env = dict(os.environ); env.setdefault("GRADLE_HOME_DIR", os.path.join(os.path.abspath(d), ".gradle-home")); env.pop("IN_JDK_RO", None)
+            # compiled classes are read-only in the test invocation: the canary compiles its patched copy first (no test code runs)
+            cg = subprocess.run([os.path.join(can, "gates/in-jdk.sh"), "./gradlew", "--no-daemon", "--console=plain", "testClasses"], cwd=can, env=env, capture_output=True, text=True)
+            env["IN_JDK_RO"] = "1"
             t0 = time.time()
             g = subprocess.run([os.path.join(can, "gates/in-jdk.sh"), "./gradlew", "--no-daemon", "--console=plain", "test"], cwd=can, env=env, capture_output=True, text=True)
             wall = time.time() - t0
-            e = canary_verdict(can)
+            e = "the canary copy does not compile: " + ((cg.stdout + cg.stderr).strip().splitlines() or ["?"])[-1][:200] if cg.returncode != 0 else canary_verdict(can)
             if e is None and g.returncode == 0:
                 e = "the test run cannot fail: gradle exited 0 on the canary"
             if e is None:
@@ -342,11 +349,14 @@ REQUIRED = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gra
             "observability/emitted-metrics.yaml", "src/main/java/service/shell/Main.java",
             "src/main/java/service/shell/Config.java", "src/main/java/service/shell/HttpApi.java",
             "src/test/java/service/architecture/ArchitectureTest.java"]
+RAN.add("files")
 for r in REQUIRED:
     if not os.path.isfile(os.path.join(d, r)):
         fail("files", "missing " + r)
 
+RAN_END.add("files")
 # ---- image.lock is DATA: KEY=value lines, each key once
+RAN.add("image-digest")
 lock = {}
 lock_text = rd("image.lock") or ""
 for ln in lock_text.splitlines():
@@ -369,7 +379,9 @@ for k in ("JDK_IMAGE", "RUNTIME_IMAGE", "OSV_IMAGE", "WRAPPER_JAR_SHA256"):
     if k not in lock:
         fail("image-digest", "image.lock lacks " + k)
 
+RAN_END.add("image-digest")
 # ---- wrapper-pin
+RAN.add("wrapper-pin")
 props = {}
 for ln in (rd("gradle/wrapper/gradle-wrapper.properties") or "").splitlines():
     if ln.strip() and not ln.startswith("#") and "=" in ln:
@@ -395,7 +407,9 @@ if os.path.isfile(jar):
 if os.path.isfile(os.path.join(d, "gradlew")) and not os.access(os.path.join(d, "gradlew"), os.X_OK):
     fail("wrapper-pin", "gradlew is not executable")
 
+RAN_END.add("wrapper-pin")
 # ---- exact-pins: the version catalog
+RAN.add("exact-pins")
 EXACT = re.compile(r"\d+(\.\d+){1,3}")
 cat = {}
 try:
@@ -432,7 +446,9 @@ for name, e in plugs.items():
 if len(libs) < 10 or len(plugs) < 3:
     fail("exact-pins", "only %d libraries / %d plugins parsed (an empty list proves nothing)" % (len(libs), len(plugs)))
 
+RAN_END.add("exact-pins")
 # ---- build-no-version
+RAN.add("build-no-version")
 build = rd("build.gradle.kts") or ""
 build_code = strip_java(build)
 for m in re.finditer(r'"([\w.\-]+:[\w.\-]+:[^"]+)"', build_code):
@@ -443,7 +459,9 @@ for pat, why in ((r"mavenLocal", "mavenLocal() repository"), (r"http://", "plain
     if re.search(pat, build_code) or re.search(pat, rd("settings.gradle.kts") or ""):
         fail("build-no-version", why)
 
+RAN_END.add("build-no-version")
 # ---- locking
+RAN.add("locking")
 if not re.search(r"dependencyLocking\s*\{[^}]*lockAllConfigurations\(\)[^}]*\}", build_code, re.S):
     fail("locking", "dependencyLocking { lockAllConfigurations() } is missing from build.gradle.kts")
 locked = {}
@@ -471,7 +489,9 @@ for name, e in libs.items():
 for lf in ("settings-gradle.lockfile", "buildscript-gradle.lockfile"):
     pass  # written by Gradle only when such a configuration resolves; their absence is not a defect
 
+RAN_END.add("locking")
 # ---- verification
+RAN.add("verification")
 vtext = rd("gradle/verification-metadata.xml")
 comps = set()
 if vtext is not None:
@@ -510,13 +530,17 @@ if vtext is not None:
         if (g, a) not in comps:
             fail("verification", "locked %s:%s has no checksum entry" % (g, a))
 
+RAN_END.add("verification")
 # ---- toolchain
+RAN.add("toolchain")
 if not re.search(r"JavaLanguageVersion\.of\(25\)", build_code):
     fail("toolchain", "build.gradle.kts must pin JavaLanguageVersion.of(25)")
 if not lock.get("JDK_IMAGE", "").startswith("eclipse-temurin:25-"):
     fail("toolchain", "JDK_IMAGE must be an eclipse-temurin:25-* image")
 
+RAN_END.add("toolchain")
 # ---- dockerfile
+RAN.add("dockerfile")
 df = rd("Dockerfile") or ""
 dflines = [l.strip() for l in df.splitlines() if l.strip() and not l.strip().startswith("#")]
 args = {m.group(1) for l in dflines for m in [re.fullmatch(r"ARG ([A-Z_]+)", l)] if m}
@@ -548,7 +572,9 @@ for need in ("gradle.lockfile", "gradle"):
     if need not in copy_tokens:
         fail("dockerfile", "the build stage does not COPY " + need + " (locks and verification metadata)")
 
+RAN_END.add("dockerfile")
 # ---- targets: parse make rules (Makefile + unit.mk)
+RAN.add("targets")
 mk = (rd("Makefile") or "") + "\n" + (rd("unit.mk") or "")
 rules = {}
 cur = None
@@ -591,7 +617,9 @@ for t, r in rules.items():
     if t not in ("preflight",) and r["rec"] and not any(l.startswith("@echo \"%s: ok" % t) for l in r["rec"]):
         fail("targets", "target %s does not print its final `%s: ok` line" % (t, t))
 
+RAN_END.add("targets")
 # ---- gradle-shape: the order contributor code runs in, and what runs in the purity invocation
+RAN.add("gradle-shape")
 _mk = rd("Makefile") or ""
 _m = re.search(r"^check-fast:.*?(?=^\S)", _mk, re.M | re.S)
 _rec = _m.group(0) if _m else ""
@@ -615,7 +643,34 @@ else:
         fail("gradle-shape", "the purity results must be copied out of the unit BEFORE the contributor tests run")
     if "--results" not in _rec:
         fail("gradle-shape", "check-fast must give --results (the copied reports) to the verdict step: it may not read the tree's build/test-results")
+    for _i, _t in ((1, t1), (2, t2)):
+        if "--offline" not in _t:
+            fail("gradle-shape", "Gradle invocation %d of check-fast must run --offline (a cold cache is `make deps`' job, online and before; nothing the build or a test does may fetch code)" % _i)
+if "make deps" not in _rec or "caches/modules-2/files-2.1" not in _rec:
+    fail("gradle-shape", "check-fast must refuse a cold dependency cache with the instruction to run `make deps` (it runs --offline)")
 _bg = strip_java(rd("build.gradle.kts") or "")
+# layer 1 of the threat model (load-bearing): the contributor-test JVM resolves ONLY these modules, so jdk.jshell, jdk.attach,
+# jdk.jdi, java.compiler, jdk.compiler, java.management, jdk.management.agent and java.instrument cannot be resolved by any test.
+TEST_JVM_MODULES = {"java.base", "java.logging", "java.net.http", "jdk.httpserver", "java.xml", "java.naming", "jdk.unsupported", "jdk.crypto.ec"}
+_tt = re.search(r'tasks\.test\s*\{(.*?)\n\}', _bg, re.S)
+_ttb = _tt.group(1) if _tt else ""
+_lm = re.findall(r'"--limit-modules=([^"]*)"', _ttb)
+if len(_lm) != 1 or len(re.findall(r'limit-modules', _ttb)) != 1:
+    fail("gradle-shape", "the test task must pass exactly one --limit-modules=... to the contributor-test JVM (a closed module world: jshell, attach, jdi, compiler, management and instrument unresolvable)")
+else:
+    _mods = [x for x in _lm[0].split(",") if x]
+    if "java.base" not in _mods:
+        fail("gradle-shape", "--limit-modules of the test task must name java.base")
+    for _mm in _mods:
+        if _mm not in TEST_JVM_MODULES:
+            fail("gradle-shape", "--limit-modules of the test task names %s, which is not on the pinned list (%s)" % (_mm, ", ".join(sorted(TEST_JVM_MODULES))))
+if "-XX:+DisableAttachMechanism" not in _ttb:
+    fail("gradle-shape", "the test task must pass -XX:+DisableAttachMechanism (no tool can attach to the test JVM)")
+_am0 = re.search(r'tasks\.register\("architectureTest".*', _bg, re.S)
+if "-XX:+DisableAttachMechanism" not in (_am0.group(0) if _am0 else ""):
+    fail("gradle-shape", "the architectureTest task must pass -XX:+DisableAttachMechanism")
+if re.search(r'EnableDynamicAgentLoading|-javaagent|-agentlib|-agentpath|--add-modules|--add-opens|--add-exports|--add-reads|--patch-module|--upgrade-module-path|--module-path|-Xbootclasspath|-Djava\.security|-Djdk\.attach|-XX:[+-]?(?!DisableAttachMechanism)\w*Attach|-XX:Flags|-XX:Arguments|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS', _bg):
+    fail("gradle-shape", "build.gradle.kts passes a JVM flag that opens the module world or loads an agent (dynamic agent loading, -javaagent, --add-modules/opens/exports, --patch-module, ...)")
 _am = re.search(r'tasks\.register\("architectureTest".*', _bg, re.S)
 _inc = re.findall(r'includeTestsMatching\("([^"]*)"\)', _am.group(0)) if _am else []
 if sorted(_inc) != sorted("service.architecture." + c for c in RULE_CLASSES):
@@ -626,11 +681,44 @@ for f in java_files("src/test/java/service/architecture"):
     if os.path.basename(f)[:-5] not in RULE_CLASSES:
         fail("gradle-shape", "%s is in the architecture zone but is not one of the five pinned rule classes (it would run nowhere or run unjudged)" % os.path.relpath(f, d))
 _ij = rd("gates/in-jdk.sh") or ""
+_wi, _gi = _rec.find("rm -rf $(UNIT_DIR)build $(UNIT_DIR).gradle"), _rec.find("gradlew")
+if _wi < 0 or (_gi >= 0 and _wi > _gi):
+    fail("gradle-shape", "check-fast must wipe build/ and .gradle/ before the first Gradle invocation (a local re-run starts from sources)")
+if 'for sub in classes resources generated libs' not in _ij or '"$unit/build/$sub:/work/build/$sub:ro"' not in _ij:
+    fail("gradle-shape", "gates/in-jdk.sh must mount build/classes, build/resources, build/generated and build/libs read-only in the contributor-test invocation")
 for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"', '"$unit/build:/work/build"', '"$unit/.gradle:/work/.gradle"', 'cp -R "$gh/." "$ghrun/"', '"$ghrun:/gradle-home"'):
     if tok not in _ij:
         fail("gradle-shape", "gates/in-jdk.sh lost its read-only mode (%s missing)" % tok)
 
+MAIN_LANG_DENY = {"Runtime", "Process", "ProcessBuilder", "ProcessHandle", "ClassLoader", "SecurityManager", "Compiler", "Module", "ModuleLayer", "StackWalker", "ScopedValue"}
+MAIN_UTIL_DENY = {"ServiceLoader", "Scanner", "Formatter", "Formattable", "ResourceBundle", "PropertyResourceBundle", "ListResourceBundle", "Properties"}
+MAIN_NAMED_OK = {"java.io.IOException", "java.io.UncheckedIOException", "java.io.OutputStream", "java.io.PrintStream", "java.net.InetSocketAddress", "java.net.URI"}
+MAIN_PKG_PREFIX = ("java.time", "java.math", "java.util.regex", "java.util.function", "java.util.stream", "java.util.concurrent", "java.nio.charset",
+                   "java.lang.annotation", "java.lang.runtime", "io.opentelemetry.api", "io.opentelemetry.context", "io.opentelemetry.sdk.trace",
+                   "io.opentelemetry.exporter.otlp.trace", "io.micrometer.core.instrument", "io.micrometer.prometheusmetrics",
+                   "io.prometheus.metrics.core.metrics", "io.prometheus.metrics.model", "org.jspecify.annotations")
+MAIN_PKG_EXACT = {"com.sun.net.httpserver", "io.opentelemetry.sdk"}
+def main_name_ok(name, pinned_main):
+    """The text mirror of TestPurity.mainAllowed: package = the leading lower-case segments, class = the first capitalised one."""
+    parts = name.split(".")
+    i = next((k for k, x in enumerate(parts) if x[:1].isupper()), None)
+    pkg = ".".join(parts[:i]) if i is not None else name
+    cls = parts[i].split("$")[0] if i is not None else None
+    if pkg == "service" or pkg.startswith("service."):
+        return True
+    if pkg in MAIN_PKG_EXACT:
+        return True
+    if pkg == "java.lang":
+        return cls is not None and (cls not in MAIN_LANG_DENY or (cls == "Runtime" and pinned_main))
+    if pkg in ("java.io", "java.net"):
+        return cls is not None and (pkg + "." + cls) in MAIN_NAMED_OK
+    if pkg == "java.util":
+        return cls is not None and cls not in MAIN_UTIL_DENY
+    return any(pkg == q or pkg.startswith(q + ".") for q in MAIN_PKG_PREFIX)
+
+RAN_END.add("gradle-shape")
 # ---- main-purity: main code writes no files, spawns nothing, never exits, except the named classes that must
+RAN.add("main-purity")
 MAIN_HALT_OK = {"src/main/java/service/shell/Main.java"}
 for f in java_files("src/main/java"):
     rel = os.path.relpath(f, d)
@@ -638,13 +726,31 @@ for f in java_files("src/main/java"):
     for rx, what in [(r"\b(FileWriter|FileOutputStream|RandomAccessFile|FileChannel|FileHandler)\b|\bFiles\s*\.\s*(write\w*|newOutputStream|newBufferedWriter|copy|move|delete\w*|createFile|createTemp\w*|createDirector\w*)\b", "a file write"),
                      (r"\bProcessBuilder\b|\bProcessHandle\b|\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec\b", "a process spawn"),
                      (r"\bSystem\s*\.\s*exit\s*\(", "System.exit"),
-                     (r"\bnew\s+(?:\w+\.)*(PrintWriter|PrintStream|Formatter|Scanner)\s*\(\s*(\"|new\s+File\b|Path\.|Paths\.)", "a writer or scanner on a path")]:
+                     (r"\bnew\s+(?:\w+\.)*(PrintWriter|PrintStream|Formatter|Scanner)\s*\(", "a writer, print stream or scanner (any argument can name a file)")]:
         if re.search(rx, code):
             fail("main-purity", "%s uses %s: main code may not touch the files the verdict depends on, or end the process" % (rel, what))
     if re.search(r"\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*halt\b", code) and rel not in MAIN_HALT_OK:
         fail("main-purity", "%s calls Runtime.halt: only the pinned Main (the drain watchdog) may" % rel)
+    if re.search(r"\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*(addShutdownHook|removeShutdownHook)\b", code) and rel not in MAIN_HALT_OK:
+        fail("main-purity", "%s registers a shutdown hook: only the pinned Main may" % rel)
+    # layer 4: the text-level mirror of the bytecode allowlist (TestPurity.mainAllowed). Every imported or qualified name in
+    # main code must be inside the allowlist; a string literal that merely names a class is not code (strings are stripped).
+    for _wild in re.finditer(r"^\s*import\s+(?:static\s+)?([\w.]+)\.\*\s*;", code, re.M):
+        if not (_wild.group(1) == "service" or _wild.group(1).startswith("service.")):
+            fail("main-purity", "%s has a wildcard import of %s: it hides which types main code uses" % (rel, _wild.group(1)))
+    for _bare in re.finditer(r"\b(ModuleLayer|Module|StackWalker|ScopedValue|SecurityManager|ClassLoader|Compiler|ProcessHandle|ProcessBuilder)\b", code):
+        fail("main-purity", "%s names java.lang.%s: a refused java.lang type (no module, class-loader, stack or process API in main code)" % (rel, _bare.group(1)))
+    if rel not in MAIN_HALT_OK and re.search(r"\bRuntime\b", code):
+        fail("main-purity", "%s names java.lang.Runtime: a refused java.lang type outside the pinned Main" % rel)
+    _names = set(m.group(1) for m in re.finditer(r"^\s*import\s+(?:static\s+)?([\w.]+?)(?:\.\*)?\s*;", code, re.M))
+    _names |= set(m.group(0) for m in re.finditer(r"(?<![\w.])(?:java|javax|jdk|sun|com|org|io|net)\.[A-Za-z_][\w.$]*", code))
+    for _n in sorted(_names):
+        if not main_name_ok(_n, rel in MAIN_HALT_OK):
+            fail("main-purity", "%s uses %s, which is outside the main-code allowlist (java.lang minus Runtime/Process/ClassLoader/Module*, the named java.io and java.net types, java.util minus ServiceLoader/Scanner/Formatter/Properties/spi/zip/logging, java.time/math/util.concurrent/function/stream/regex, java.nio.charset, com.sun.net.httpserver and the declared third-party packages); jdk.*, javax.*, sun.*, java.lang.foreign/reflect/invoke/management, java.sql ... are refused by default" % (rel, _n))
 
+RAN_END.add("main-purity")
 # ---- static-analysis
+RAN.add("static-analysis")
 if not re.search(r'alias\(libs\.plugins\.errorprone\)', build_code):
     fail("static-analysis", "Error Prone plugin is not applied")
 if not re.search(r'error\("NullAway"\)', build_code):
@@ -663,7 +769,9 @@ if not re.search(r"alias\(libs\.plugins\.pitest\)", build_code):
 if "jqwik" not in libs or "archunit" not in libs:
     fail("static-analysis", "jqwik and archunit must be in the catalog")
 
+RAN_END.add("static-analysis")
 # ---- forbidden-deps
+RAN.add("forbidden-deps")
 FORBID = [r"^org\.springframework", r"^org\.apache\.logging\.log4j:log4j-core", r"^log4j:", r"lombok",
           r"^junit:junit", r"^commons-logging:", r"^org\.apache\.commons:commons-collections$"]
 for name, e in libs.items():
@@ -676,7 +784,9 @@ for (g, a) in locked:
         if re.search(p, g + ":" + a):
             fail("forbidden-deps", "locked %s:%s is on the forbidden list" % (g, a))
 
+RAN_END.add("forbidden-deps")
 # ---- zones
+RAN.add("zones")
 ZONES = ("core", "orchestration", "shell")
 CORE_OK = re.compile(r"^(service\.core(\.|$)|java\.lang(\.|$)|java\.util(\.|$)|org\.jspecify(\.|$))")
 ORCH_OK = re.compile(r"^(service\.(core|orchestration)(\.|$)|java\.lang(\.|$)|java\.util(\.|$)|org\.jspecify(\.|$))")
@@ -704,7 +814,9 @@ for z in ZONES:
             if re.search(r"\b(System\.(currentTimeMillis|nanoTime|getenv|out)|\bfloat\b|\bdouble\b)", src):
                 fail("zones", "core uses I/O, clock or floating point (%s)" % rel)
 
+RAN_END.add("zones")
 # ---- arch-test
+RAN.add("arch-test")
 at = strip_java(rd("src/test/java/service/architecture/ArchitectureTest.java") or "")
 for tok, why in (('"service.core..', "a rule on service.core"), ('"service.shell..', "a rule naming service.shell"),
                  ('"service.orchestration..', "a rule on service.orchestration"), ("getenv", "the environment rule"),
@@ -714,7 +826,9 @@ for tok, why in (('"service.core..', "a rule on service.core"), ('"service.shell
 if at and at.count("@ArchTest") < 4:
     fail("arch-test", "ArchitectureTest has fewer than 4 rules")
 
+RAN_END.add("arch-test")
 # ---- env-one-place
+RAN.add("env-one-place")
 for f in java_files("src/main/java"):
     rel = os.path.relpath(f, d)
     code = strip_java_strings(open(f, encoding="utf-8", errors="replace").read())
@@ -724,7 +838,9 @@ cfg = strip_java_strings(rd("src/main/java/service/shell/Config.java") or "")
 if not re.search(r"System\s*\.\s*getenv\(\)", cfg):
     fail("env-one-place", "Config.fromEnvironment must read System.getenv()")
 
+RAN_END.add("env-one-place")
 # ---- build-files: DISCOVER, then allowlist
+RAN.add("build-files")
 PINNED = {"build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle.lockfile", "settings-gradle.lockfile", "buildscript-gradle.lockfile", "gradlew.bat",
           "gradle/libs.versions.toml", "gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.jar",
           "gradle/wrapper/gradle-wrapper.properties", "gradlew", "Makefile", "unit.mk", "Dockerfile", "image.lock",
@@ -757,7 +873,9 @@ for gdir, _, gnames in os.walk(os.path.join(d, "gates")):
         if n not in ("in-jdk.sh", "unit-check.sh", "base-check.sh"):
             fail("build-files", "unpinned gate script: gates/" + n)
 
+RAN_END.add("build-files")
 # ---- build-argv
+RAN.add("build-argv")
 ALLOWED_FLAGS = {"--no-daemon", "--console=plain", "--offline", "--write-locks", "sha256", "--write-verification-metadata"}
 ALLOWED_TASKS = {"spotlessCheck", "spotlessApply", "compileJava", "compileTestJava", "test", "architectureTest", "pitest",
                  "cyclonedxBom", "dependencies", "installDist"}
@@ -789,7 +907,9 @@ for rel in ("gates/in-jdk.sh",):
     if any(re.search(r"\|\|\s*(true\b|:(\s|$))", l.lower()) for l in t.splitlines() if "grep -E" not in l and not l.lstrip().startswith("#")):
         fail("build-argv", rel + " swallows a failure")
 
+RAN_END.add("build-argv")
 # ---- suppressions
+RAN.add("suppressions")
 WEAK = re.compile(r"-XepDisable|-Xep:[A-Za-z]+:(OFF|WARN)|disable\(|excludedPaths|ignoreFailures|[iI]sEnabled\s*=\s*false|\benabled\s*=\s*false|-Xlint:none|-nowarn|allWarningsAsErrors\s*=\s*false")
 for m in WEAK.finditer(build_code):
     fail("suppressions", "build option weakens the analysis: " + m.group(0))
@@ -815,7 +935,9 @@ for f in java_files("src"):
         if re.search(r"\b(Class\.forName|ClassLoader|java\.lang\.reflect|MethodHandles|ServiceLoader|System\.getenv|System\.getProperty)\b", code):
             fail("zones", "reflection, class loading by name or environment access in " + rel)
 
+RAN_END.add("suppressions")
 # ---- pinned-infrastructure
+RAN.add("pinned-infrastructure")
 import subprocess
 # the slot token is spelled in two pieces: the assembler substitutes the literal token in every file, this one included
 TOKEN = "<" + "SERVICE" + ">"
@@ -870,10 +992,10 @@ PINS = {
     ".github/workflows/java-unit.yml": "1f0f4c4925bf7c70bac7b8a42ede11029ce633c4c5a8cfbb04010d1050c99d90",
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
-    "Makefile": "a49345ea25a786438092a5d68132189d8518a475d65ab4186804dd5dc40ee832",
-    "build.gradle.kts": "fc3a9e93754c205837d33505e805153ddc31427c43664f591fe48354af410ca5",
+    "Makefile": "109cd859354f553dc5de1cae1966c50672e0108f6d155f5dc1af14d841f7a15e",
+    "build.gradle.kts": "178b9574b3601faf5c0627ee08db71f2c098b420ec3c07790c41dd1047bbd412",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "304ff0b6e5bf1331d279e70b87e1ef135b01417e9e2759fafe0f12948a2d3f8f",
+    "gates/in-jdk.sh": "1c420b485f9965893774394a8bb9b17735debc565bb3a13a5e0370c740ca3671",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",
@@ -884,10 +1006,10 @@ PINS = {
     "src/test/java/service/architecture/ArchitectureTest.java": "3ed11a0e4a671515c82f47e3898011c697566fb955d3be5403635ce2d15d9ee2",
     "src/test/java/service/architecture/CorePurity.java": "c6f58a6e67cdd9b24bd07e7525ae6dcac27f3d99a88dfc3cf14294a3b148f6cc",
     "src/test/java/service/architecture/PurityNegativeTest.java": "7da155912b3f593b740a19ed727dddef70447bdbe88b285202031a0b76baca4f",
-    "src/test/java/service/architecture/TestPurity.java": "2575840c604d0539ea2db15b7d0b04616c68dfbb2d5a17327954c5cae9847bbe",
-    "src/test/java/service/architecture/TestPurityTest.java": "157d7475a1164831457f9b9ffed0f846bf7a789bdf384906151894daa7f121d5",
+    "src/test/java/service/architecture/TestPurity.java": "1debf3243c63b306d42c8e9d744678a7d04d3ecd775d7987b136f1087b119717",
+    "src/test/java/service/architecture/TestPurityTest.java": "245c6c218cb134ef67c2e3d4ebc1d996bcf9c29f776be5031708666033485eef",
     "src/test/resources/jqwik.properties": "de0961a430a01e9c1a66133dc730aca79ae6d47c50b90300b2ad9989dd968a33",
-    "unit.mk": "def3ed313d1ed2ba522404f69956518855664c004e3ff5e6af1e978629022403",
+    "unit.mk": "5811430bec5caccb5333d9c24d5a8826107265f7b604df5ce224b4bfb604cb65",
 }
 # END PINS
 if repin:
@@ -912,7 +1034,9 @@ for rel in PIN_FILES + [WF]:
     if PINS.get(rel) != got:
         fail("pinned-infrastructure", "%s differs from its pin: pinned infrastructure -- change the template and update the pin (--repin) in the same change (a service name that is a common word, e.g. app or gradle, collides with pinned text: rename the unit)" % rel)
 
+RAN_END.add("pinned-infrastructure")
 # ---- dependencies-block
+RAN.add("dependencies-block")
 _bt = rd("build.gradle.kts") or ""
 _, _body = elide_dependencies(strip_java(_bt))
 if _body is None:
@@ -922,7 +1046,9 @@ else:
         if ln.strip() and not re.fullmatch(r"\s*(implementation|testImplementation|testRuntimeOnly|errorprone)\(libs(\.[a-z][a-z0-9]*)+\)\s*", ln):
             fail("dependencies-block", "line outside the allowed grammar: " + ln.strip()[:70])
 
+RAN_END.add("dependencies-block")
 # ---- build-outputs
+RAN.add("build-outputs")
 BADDIRS = SKIPDIRS - {".git"}
 try:
     g = subprocess.run(["git", "-C", d, "ls-files", "-z"], capture_output=True, timeout=20)
@@ -942,7 +1068,9 @@ for f in java_files("src"):
     if re.search(r"(?i)@(\w+\.)*Generated\b|generated by|do not edit|auto-?generated|@lombok", raw):
         fail("build-outputs", "generated-code marker in " + os.path.relpath(f, d))
 
+RAN_END.add("build-outputs")
 # ---- ascii
+RAN.add("ascii")
 for root, dirs, names in os.walk(d):
     dirs[:] = [x for x in dirs if x not in BADDIRS | {".git"}]
     for n in names:
@@ -959,7 +1087,9 @@ for root, dirs, names in os.walk(d):
         if bad:
             fail("ascii", "non-ASCII or control byte 0x%02x in %s" % (bad[0], os.path.relpath(fp, d)))
 
+RAN_END.add("ascii")
 # ---- workflow-paths
+RAN.add("workflow-paths")
 wfp = find_workflow()
 if wfp:
     wt = open(wfp, encoding="utf-8", errors="replace").read()
@@ -978,7 +1108,9 @@ if wfp:
         if WF not in lists["pull_request"]:
             fail("workflow-paths", "the workflow does not list itself")
 
+RAN_END.add("workflow-paths")
 # ---- observability
+RAN.add("observability")
 def parse_items(rel):
     t = rd(rel)
     if t is None:
@@ -1026,7 +1158,9 @@ else:
         elif not n.startswith("http ") and n not in (rd(eb) or ""):
             fail("observability", "span %s is not named in %s" % (n, eb))
 
+RAN_END.add("observability")
 # ---- endpoints
+RAN.add("endpoints")
 api = rd("src/main/java/service/shell/HttpApi.java") or ""
 for route in ("/healthz", "/readyz", "/metrics"):
     if '"%s"' % route not in api:
@@ -1042,7 +1176,9 @@ if "addShutdownHook" not in main:
 if "traceparent" not in (rd("src/test/java/service/shell/ServiceTest.java") or "") or "W3CTraceContextPropagator" not in (rd("src/main/java/service/shell/Observability.java") or ""):
     fail("endpoints", "W3C trace propagation is not wired and tested")
 
+RAN_END.add("endpoints")
 # ---- production-yaml
+RAN.add("production-yaml")
 py = rd("production.yaml") or ""
 for m in re.finditer(r":\s+([\w/]+\.java)::(\w+)\s*$", py, re.M):
     f = os.path.join("src/test/java/service", m.group(1))
@@ -1057,7 +1193,9 @@ if gates.get("cheap") != "check-fast" or gates.get("presubmit") != "verify":
 if "language: java" not in py:
     fail("production-yaml", "service.language must be java")
 
+RAN_END.add("production-yaml")
 # ---- secrets, gitignore
+RAN.add("secrets")
 for root, _, names in os.walk(d):
     if "/.gradle" in root or "/build" in root:
         continue
@@ -1072,12 +1210,16 @@ for root, _, names in os.walk(d):
             continue
         if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", t) or re.search(r"AKIA[0-9A-Z]{16}", t):
             fail("secrets", "key material in " + os.path.relpath(os.path.join(root, n), d))
+RAN_END.add("secrets")
+RAN.add("gitignore")
 gi = (rd(".gitignore") or "").split()
 for need in ("build/", ".gradle/", ".gradle-home/"):
     if need not in gi:
         fail("gitignore", ".gitignore lacks " + need)
 
+RAN_END.add("gitignore")
 # ---- readable: a file the check cannot read, a symlink, a special file are failures, never empty files
+RAN.add("readable")
 def all_entries():
     for root, dirs, names in os.walk(d, followlinks=False):
         dirs[:] = [x for x in dirs if x not in SKIPDIRS]
@@ -1099,7 +1241,9 @@ for fp, rel in all_entries():
         except (OSError, UnicodeDecodeError):
             fail("readable", "%s cannot be read as UTF-8: an unreadable file is a failure, not an empty file" % rel)
 
+RAN_END.add("readable")
 # ---- closed-world: every file is pinned, parsed, or in a named allowlisted class
+RAN.add("closed-world")
 ZONE_SRC = re.compile(r"^src/main/java/service/(core|orchestration|shell)/[\w/-]*[\w]\.java$")
 TEST_SRC = re.compile(r"^src/test/java/service/[\w/]*\w+\.java$")
 DOC = re.compile(r"^(README\.md|docs/[\w./-]+\.md)$")
@@ -1111,8 +1255,8 @@ try:
     _g = subprocess.run(["git", "-C", d, "ls-files", "-z"], capture_output=True, timeout=20)
     if _g.returncode == 0:
         tracked_all = [x for x in _g.stdout.decode("utf-8", "replace").split("\0") if x]
-except (OSError, subprocess.SubprocessError):
-    pass
+except (OSError, subprocess.SubprocessError) as _e:
+    fail("closed-world", "git ls-files could not run (%s): tracked files cannot be judged, so the closed world is unverified" % type(_e).__name__)
 files_here = set()
 for fp, rel in all_entries():
     if not os.path.isdir(fp):
@@ -1127,7 +1271,9 @@ for rel in sorted(files_here):
     hint = " (a Gradle/JVM convention file the build reads: pin it in the check or remove it)" if CONVENTION.search(rel) else ""
     fail("closed-world", "%s is neither pinned, parsed nor in an allowlisted class (sources under the three zones, tests under src/test/java/service, README.md and docs/*.md, observability and registries yaml)%s" % (rel, hint))
 
+RAN_END.add("closed-world")
 # ---- ancestors: the build tool walks UP; refuse the convention names between the unit and the repository root
+RAN.add("ancestors")
 ANC_FILES = ["settings.gradle", "settings.gradle.kts", "gradle.properties", "init.gradle", "init.gradle.kts", "build.gradle", "build.gradle.kts", "lombok.config"]
 def ancestors_of(p):
     cur = os.path.abspath(p)
@@ -1154,7 +1300,9 @@ if guh:
         if os.path.lexists(os.path.join(guh, n)):
             fail("ancestors", "GRADLE_USER_HOME holds %s: it changes the build" % n)
 
+RAN_END.add("ancestors")
 # ---- test-sources: tests cannot exit green
+RAN.add("test-sources")
 TESTS = java_files("src/test/java")
 cited = {}
 for m in re.finditer(r":\s+([\w/]+\.java)::(\w+)\s*$", rd("production.yaml") or "", re.M):
@@ -1168,10 +1316,13 @@ BAN = [(r"\bSystem\s*\.\s*exit\s*\(", "System.exit"), (r"\bRuntime\b", "Runtime 
        (r"\bProcessBuilder\b|\bProcessHandle\b|\.\s*halt\s*\(|\bsun\.|\bjdk\.internal\b", "a process, a halt or an internal API"),
        (r"\bfail\s*\(\s*\)\s*;\s*//", "x")]
 BAN = BAN[:-1]
+BAN += [(r"\.\s*main\s*\(|::\s*main\b", "a call of, or reference to, a method named main (Main.main installs a shutdown path that halts with 0)"),
+        (r"\bjdk\.|\bcom\.sun\.|\bjavax\.(tools|management|script)\b|\bjava\.(lang\.(management|foreign|instrument)|util\.spi|rmi|sql)\b|\bModuleLayer\b|\bToolProvider\b|\bJShell\b|\bVirtualMachine\b",
+         "a JDK tool, attach, management, foreign or module API (it can write the verdict files or end the JVM from outside the test model)")]
 BAN += [(r"\borg\.junit\.jupiter\.api\.extension\b|@\s*(\w+\.)*(ExtendWith|RegisterExtension|TestFactory|TestTemplate|AddLifecycleHook)\b|\b(ExecutionCondition|TestExecutionListener|LauncherSessionListener)\b|\bnet\.jqwik\.api\.lifecycle\b",
          "the JUnit extension surface (extensions, conditions, factories, templates, lifecycle hooks) that can disable or rewrite a test at run time"),
         (r"\bServiceLoader\b", "ServiceLoader (it loads engines and extensions by name)"),
-        (r"\bnew\s+(?:\w+\.)*(PrintWriter|PrintStream|Formatter|Scanner|OutputStreamWriter|InputStreamReader)\s*\(\s*(\"|new\s+File\b|new\s+FileOutputStream\b|Path\.|Paths\.|[A-Z][A-Z0-9_]+\b|\w*(path|file|dir|self)\w*\s*[,)])",
+        (r"\bnew\s+(?:\w+\.)*(PrintWriter|Formatter|Scanner|OutputStreamWriter|InputStreamReader)\s*\(|\bnew\s+(?:\w+\.)*PrintStream\s*\((?!\s*(new\s+ByteArrayOutputStream\b|buf\b))",
          "a writer or scanner built on a file or path"),
         (r"\bimport\s+static\s+java\.nio\.file\.Files\b|\bimport\s+java\.nio\.file\.\*", "a wildcard or static import of java.nio.file / Files (it hides the file calls)"),
         (r"\b(FileWriter|FileOutputStream|FileInputStream|FileReader|RandomAccessFile|FileChannel|FileHandler)\b|\bFiles\s*\.\s*(write\w*|newOutputStream|newBufferedWriter|copy|move|delete\w*|createFile|createTemp\w*|createDirector\w*|setLastModifiedTime|setPosixFilePermissions)\b",
@@ -1209,7 +1360,9 @@ if len(re.findall(r"failOnNoDiscoveredTests\s*=\s*true", bt)) < 2:
 if re.search(r"includeTags|excludeTags|ignoreFailures|failOnNoDiscoveredTests\s*=\s*false", bt):
     fail("test-sources", "the build filters tags or ignores failures")
 
+RAN_END.add("test-sources")
 # ---- core-purity: the text-level allowlist (the bytecode allowlist is ArchUnit's CorePurity)
+RAN.add("core-purity")
 JL_ALL = set("AutoCloseable Boolean Byte Character Class ClassLoader ClassValue Double Enum Float InheritableThreadLocal Integer Long Math Module ModuleLayer Number Object Package Process ProcessBuilder ProcessHandle Record Runtime RuntimePermission ScopedValue SecurityManager Short StackTraceElement StackWalker StrictMath String StringBuffer StringBuilder System Thread ThreadGroup ThreadLocal Throwable Void Appendable CharSequence Cloneable Comparable Iterable Readable Runnable InterruptedException ReflectiveOperationException ClassNotFoundException Error".split())
 def java_set(name):
     t = rd("src/test/java/service/architecture/CorePurity.java") or ""
@@ -1287,7 +1440,9 @@ for need in ("clock", "random", "system", "process", "thread", "concurrent", "re
     if '"%s"' % need not in neg:
         fail("core-purity", "PurityNegativeTest does not assert the %s family is caught" % need)
 
+RAN_END.add("core-purity")
 # ---- repositories: the pinned list, no substitution, no included builds, no init scripts
+RAN.add("repositories")
 settings_c = strip_java(rd("settings.gradle.kts") or "")
 def blocks(text, kw):
     out = []
@@ -1327,7 +1482,9 @@ ORIGINS = {
     "org.jetbrains", "org.jetbrains.kotlin", "org.jspecify", "org.junit", "org.junit.jupiter", "org.junit.platform", "org.opentest4j", "org.ow2.asm",
     "org.pcollections", "org.pitest", "org.safere", "org.slf4j", "org.tukaani", "org.yaml",
 }
+RAN_END.add("repositories")
 # ---- lock-reach: no orphan lock lines, versions match the declared ones, a checksum per locked version
+RAN.add("lock-reach")
 try:
     cat = tomllib.loads(rd("gradle/libs.versions.toml") or "")
 except tomllib.TOMLDecodeError:
@@ -1368,7 +1525,9 @@ for lf in ("gradle.lockfile", "settings-gradle.lockfile", "buildscript-gradle.lo
         if not verified.get((g, a, v)):
             fail("lock-reach", "%s: %s:%s:%s has no sha256 in verification-metadata.xml" % (lf, g, a, v))
 
+RAN_END.add("lock-reach")
 # ---- base-ref: the workflow runs the BASE ref's check; the README says what is code and what is settings
+RAN.add("base-ref")
 _wf = open(find_workflow(), encoding="utf-8", errors="replace").read() if find_workflow() else None
 if _wf is not None and not (re.search(r"if:\s*github\.event_name == 'pull_request'", _wf) and "base-check.sh" in _wf and re.search(r"git show \"\$base:", _wf) and "fetch-depth: 0" in _wf):
     fail("base-ref", "the workflow does not run the base ref's gates/base-check.sh on pull_request (fetch-depth 0, git show of the base copy)")
@@ -1379,12 +1538,16 @@ rm_t = rd("README.md") or ""
 if "## What protects the gates" not in rm_t or "CODEOWNERS" not in rm_t:
     fail("base-ref", "README.md lacks the section `What protects the gates` naming CODEOWNERS")
 
+RAN_END.add("base-ref")
 # ---- service-name: any legal name must produce a green unit
+RAN.add("service-name")
 _nm = unit_name()
 if _nm is None or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", _nm) and _nm != TOKEN:
     fail("service-name", "rootProject.name %r is not lowercase kebab-case (<= 40): the pins normalise exactly the slot contexts and the assembler's slot charset is lower-digits-dash" % _nm)
 
+RAN_END.add("service-name")
 # ---- packages: package == path in EVERY source set, no type declared twice across source sets (shadowing)
+RAN.add("packages")
 _decl = {}
 for sset in ("src/main/java", "src/test/java"):
     for f in java_files(sset):
@@ -1406,7 +1569,9 @@ for fq, where in sorted(_decl.items()):
     if len(where) > 1:
         fail("packages", "%s is declared in %s: a class in another source set shadows it" % (fq, " and ".join(where)))
 
+RAN_END.add("packages")
 # ---- manifest (module tree only)
+RAN.add("manifest")
 if manifest:
     mp = os.path.join(here, "module.json")
     try:
@@ -1432,6 +1597,21 @@ if manifest:
     except (OSError, ValueError) as e:
         fail("manifest", "module.json unreadable: %s" % e)
 
+RAN_END.add("manifest")
+# ---- self-count: every rule section ran under the filter the caller gave (a section that reassigns `only` skips all later ones)
+_MODES = {"canary", "base-split", "test-reports", "self-count"}
+if not only0:
+    _missing = sorted(set(RULES) - _MODES - RAN)
+    if _missing:
+        only = only0
+        fail("self-count", "%d of %d rules ran: never executed: %s" % (len(RULES) - len(_MODES) - len(_missing), len(RULES) - len(_MODES), ", ".join(_missing)))
+    _unfinished = sorted((set(RULES) - _MODES - set(_missing)) - RAN_END)
+    if _unfinished:
+        only = only0
+        fail("self-count", "%d rules started but never reached the end of their section (an early exit, a skipped branch or a swallowed error): %s" % (len(_unfinished), ", ".join(_unfinished)))
+if only != only0:
+    only = only0
+    fail("self-count", "a rule section reassigned the --only filter: every later rule was silently skipped")
 if fails:
     print("\n".join(fails))
 print("service-java-check: ok" if not fails else "service-java-check: FAIL %d" % len(fails))

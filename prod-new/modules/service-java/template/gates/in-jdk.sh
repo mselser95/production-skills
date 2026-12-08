@@ -48,6 +48,13 @@ if [ "${IN_JDK_RO:-0}" = 1 ]; then
     mounts+=(-v "$unit/$e:/work/$e:ro")
   done < <(find "$unit" -mindepth 1 -maxdepth 1 -exec basename {} \; | sort)
   mounts+=(-v "$unit/build:/work/build" -v "$unit/.gradle:/work/.gradle" -v "$ghrun:/gradle-home")
+  # build/ is writable for Gradle's bookkeeping and the reports, but what the test JVM EXECUTES is not: compiled main and test
+  # classes, resources, generated sources and jars are mounted READ-ONLY over it (a test or main code that rewrites a
+  # class file fails with EROFS). Writable: build/test-results, build/reports, build/tmp, build/jqwik and the rest of build/.
+  for sub in classes resources generated libs; do
+    mkdir -p "$unit/build/$sub"
+    mounts+=(-v "$unit/build/$sub:/work/build/$sub:ro")
+  done
 fi
 # shellcheck disable=SC2054
 cmd=(docker run --rm --cpus 2 --memory 2g --pids-limit 512 --read-only --tmpfs /tmp:exec,size=512m

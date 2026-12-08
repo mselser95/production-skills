@@ -56,6 +56,32 @@ wmut "reads another directory by default" 'else d="$here"; fi' 'else d="$here/..
 wmut "--only ignored" 'only="$2"; shift 2' 'only=""; shift 2'
 wmut "--manifest ignored" '--manifest) manifest=1; shift ;;' '--manifest) manifest=0; shift ;;'
 wmut "prints ok whatever happened" 'print("service-java-check: ok" if not fails else' 'print("service-java-check: ok" if True else'
+# ---- check-level mutants: weaken ONE clause of one rule in a copy of the check; that rule's cases must then go green-instead-of-red
+cm_total=0; cm_killed=0
+cmut() { # RULE NAME OLD NEW
+  cm_total=$((cm_total + 1)); local f="$W/cmut-$cm_total.sh"
+  python3 -I -B - "$CHECK" "$f" "$3" "$4" <<'PY' || { echo "check mutant $2 did not apply" >&2; exit 2; }
+import sys
+src, dst, old, new = sys.argv[1:5]
+s = open(src).read()
+assert s.count(old) == 1, "anchor missing or ambiguous"
+open(dst, "w").write(s.replace(old, new, 1))
+PY
+  chmod +x "$f"
+  out="$(SELFTEST_ONLY="$1" SELFTEST_CHECK="$f" "$MOD/scripts/tests/service-java-selftest.sh" 2>&1)"; rc=$?
+  if [ $rc -ne 0 ] && grep -q 'stayed green' <<<"$out"; then cm_killed=$((cm_killed + 1)); echo "killed   check mutant: $2"; else echo "SURVIVED check mutant: $2"; fi
+}
+cmut gradle-shape "--offline no longer required" 'if "--offline" not in _t:' 'if False:'
+cmut gradle-shape "--limit-modules no longer required" 'if len(_lm) != 1 or len(re.findall(r'"'"'limit-modules'"'"', _ttb)) != 1:' 'if False:'
+cmut gradle-shape "the module list is no longer checked" 'if _mm not in TEST_JVM_MODULES:' 'if False:'
+cmut gradle-shape "DisableAttachMechanism no longer required on test" 'if "-XX:+DisableAttachMechanism" not in _ttb:' 'if False:'
+cmut gradle-shape "DisableAttachMechanism no longer required on architectureTest" 'if "-XX:+DisableAttachMechanism" not in (_am0.group(0) if _am0 else ""):' 'if False:'
+cmut gradle-shape "agent and module-opening flags no longer refused" 'if re.search(r'"'"'EnableDynamicAgentLoading|-javaagent' 'if False and re.search(r'"'"'EnableDynamicAgentLoading|-javaagent'
+cmut main-purity "the text allowlist no longer judges names" 'if not main_name_ok(_n, rel in MAIN_HALT_OK):' 'if False:'
+cmut test-sources "tests may call main" 'BAN += [(r"\.\s*main\s*\(|::\s*main\b"' 'BAN += [(r"\.\s*NOTmain\s*\(|::\s*NOTmain\b"'
+cmut self-count "the end markers are no longer required" '    if _unfinished:' '    if False:'
+echo "check mutants: $cm_total, $cm_killed killed"
+[ "$cm_killed" -eq "$cm_total" ] || survived=$((survived + 1))
 echo "wrapper mutants: $wm_total, $wm_killed killed"
 [ "$wm_killed" -eq "$wm_total" ] || survived=$((survived + 1))
 echo "neuter: $total rules, $killed killed, $survived survived"

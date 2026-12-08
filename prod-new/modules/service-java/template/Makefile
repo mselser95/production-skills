@@ -15,8 +15,10 @@ include $(UNIT_DIR)unit.mk
 preflight:
 	$(UNIT_DIR)gates/unit-check.sh
 
-# check-fast = `make preflight` (hermetic, seconds) + the Gradle part (cold 579 s measured, warm in the README). The old
-# reports are removed first. The verdict is NOT read from files the test JVM can write: before the run the gate and
+# check-fast runs Gradle --offline in BOTH invocations (nothing a build script or a test does can fetch code at run time); a cold
+# dependency cache fails fast and says to run `make deps` once, online.
+# check-fast = `make preflight` (hermetic, seconds) + the Gradle part (cold 579 s measured, warm in the README). build/ and
+# .gradle/ (the project's outputs and caches, not the Gradle HOME) are removed first, so a local re-run starts from sources. The verdict is NOT read from files the test JVM can write: before the run the gate and
 # the expected test set (parsed from the sources) are copied to a directory outside the unit; once Gradle exits 0
 # that COPY compares the runner's XML with the expected set, class by class, and refuses skipped, aborted, extra
 # or missing tests. ORDER: the first Gradle invocation compiles and runs ONLY the pinned rule classes
@@ -31,12 +33,13 @@ preflight:
 # error level, every unit and property test, and the architecture test.
 check-fast: preflight
 	@if [ -n "$$JAVA_NATIVE" ]; then echo "check-fast: ADVISORY: JAVA_NATIVE=1 runs the tests as the gate's own user, so a test could forge the verdict; this result does not count" >&2; if [ "$$CI" = true ]; then echo "check-fast: refused under CI=true in native mode (run it in the container)" >&2; exit 1; fi; fi
-	rm -rf $(UNIT_DIR)build/test-results
+	@gh="$${GRADLE_HOME_DIR:-$(UNIT_DIR).gradle-home}"; if [ ! -d "$$gh/caches/modules-2/files-2.1" ]; then echo "check-fast: the Gradle dependency cache is cold ($$gh): run 'make deps' once (online) so check-fast can run --offline" >&2; exit 1; fi
+	rm -rf $(UNIT_DIR)build $(UNIT_DIR).gradle
 	snap="$$(mktemp -d)" && $(UNIT_DIR)gates/unit-check.sh --snapshot "$$snap" && { \
 	  mkdir -p "$$snap/results"; \
-	  $(IN) ./gradlew --no-daemon --console=plain spotlessCheck architectureTest; rc=$$?; \
+	  $(IN) ./gradlew --no-daemon --offline --console=plain spotlessCheck architectureTest; rc=$$?; \
 	  if [ $$rc -eq 0 ]; then cp -R $(UNIT_DIR)build/test-results/architectureTest "$$snap/results/architectureTest"; rc=$$?; fi; \
-	  if [ $$rc -eq 0 ]; then IN_JDK_RO=1 $(IN) ./gradlew --no-daemon --console=plain test; rc=$$?; fi; \
+	  if [ $$rc -eq 0 ]; then IN_JDK_RO=1 $(IN) ./gradlew --no-daemon --offline --console=plain test; rc=$$?; fi; \
 	  if [ $$rc -eq 0 ]; then cp -R $(UNIT_DIR)build/test-results/test "$$snap/results/test"; rc=$$?; fi; \
 	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --test-reports --expected "$$snap/expected.txt" --results "$$snap/results" $(UNIT_DIR); rc=$$?; fi; \
 	  if [ $$rc -eq 0 ]; then "$$snap/unit-check.sh" --canary "$$snap" $(UNIT_DIR); rc=$$?; fi; \
