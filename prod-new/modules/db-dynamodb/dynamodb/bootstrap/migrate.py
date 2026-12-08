@@ -36,6 +36,7 @@ LEDGER_SUFFIX = "_ledger"
 LEASE_S = 300
 GSI_WAIT_ATTEMPTS = 60
 GSI_WAIT_DELAY_S = 1.0
+ACTION_BOUND_S = GSI_WAIT_ATTEMPTS * GSI_WAIT_DELAY_S   # the longest an action may run on its bounded waits: the lease left at its start must exceed it
 ACTIONS = ("apply_schema", "create_table", "create_gsi", "delete_gsi")
 DESTRUCTIVE_ACTIONS = ("delete_gsi",)
 STEP_KEYS = {"step", "name", "action", "destructive", "params"}
@@ -74,8 +75,11 @@ def fingerprint(st):
     """(checksum, {file name: sha256}): the checksum covers the step JSON and every file it references, sorted."""
     files = {}
     for name, path in sorted(step_files(st).items()):
-        with open(path, "rb") as f:
-            files[name] = hashlib.sha256(f.read()).hexdigest()
+        try:
+            with open(path, "rb") as f:
+                files[name] = hashlib.sha256(f.read()).hexdigest()
+        except OSError as e:
+            raise MigrationError("step %s (%s): the file it applies cannot be read: %s (%s)" % (st["step"], st["name"], name, e.strerror or type(e).__name__)) from None
     body = json.dumps({"step": st, "files": files}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(body.encode("utf-8")).hexdigest(), files
 
@@ -90,8 +94,13 @@ def load_steps(directory):
             raise MigrationError("%s: a step file is NNNN_name.json" % f)
         if int(m.group(1)) != i:
             raise MigrationError("%s: step numbers start at 0001 and have no gap (expected %04d)" % (f, i))
-        with open(os.path.join(directory, f), encoding="utf-8") as fh:
-            st = json.load(fh)
+        try:
+            with open(os.path.join(directory, f), encoding="utf-8") as fh:
+                st = json.load(fh)
+        except (OSError, ValueError) as e:   # ValueError covers JSONDecodeError and UnicodeDecodeError
+            raise MigrationError("%s: the step file cannot be read as JSON: %s" % (f, e)) from None
+        if not isinstance(st, dict):
+            raise MigrationError("%s: a step file holds one JSON object" % f)
         if set(st) != STEP_KEYS or st["step"] != m.group(1):
             raise MigrationError("%s: keys must be exactly %s and `step` must equal the file number" % (f, sorted(STEP_KEYS)))
         if st["action"] not in ACTIONS:
@@ -208,10 +217,34 @@ def _claim(ledger, st, runner, env):
         return token if _mine(_record(ledger, st["step"], env), token) else None   # our first attempt may have landed behind a lost response
 
 
+def _lost(st):
+    return MigrationError("step %s: this runner lost its claim before applying (lease expired or another runner took over); nothing was applied" % st["step"])
+
+
+def _renew(ledger, st, token, env):
+    """Extends OUR live claim to a full lease term; refused (MigrationError) when the token is not the holder's, the step is not STARTED or the lease is already over."""
+    now = env.clock()
+    new = now + LEASE_S
+    try:
+        call_with_retry("UpdateItem", {"TableName": ledger, "Key": {"step_id": s(st["step"])}, "UpdateExpression": "SET lease_until = :newlease",
+                                       "ConditionExpression": "claim_token = :tok AND #st = :started AND lease_until > :now", "ExpressionAttributeNames": {"#st": "state"},
+                                       "ExpressionAttributeValues": {":newlease": n(new), ":started": s("STARTED"), ":tok": s(token), ":now": n(now)}}, idempotent=True, **env.kw)
+    except DdbError as e:
+        if e.code != "ConditionalCheckFailedException":
+            raise
+        rec = _record(ledger, st["step"], env)   # our first attempt may have landed behind a lost response
+        if not (_mine(rec, token) and rec["state"]["S"] == "STARTED" and int(rec["lease_until"]["N"]) >= new):
+            raise _lost(st) from None
+
+
 def _still_mine(ledger, st, token, env):
+    """The check just before the action: still our claim, and a lease that outlasts the action's own bound (a shorter one is renewed first, conditional on the token)."""
     rec = _record(ledger, st["step"], env)
-    if not _mine(rec, token) or rec["state"]["S"] != "STARTED" or int(rec["lease_until"]["N"]) <= env.clock():
-        raise MigrationError("step %s: this runner lost its claim before applying (lease expired or another runner took over); nothing was applied" % st["step"])
+    left = int(rec["lease_until"]["N"]) - env.clock() if _mine(rec, token) and rec["state"]["S"] == "STARTED" else 0
+    if left <= 0:
+        raise _lost(st)
+    if left <= ACTION_BOUND_S:
+        _renew(ledger, st, token, env)
 
 
 def _release(ledger, st, token, env):

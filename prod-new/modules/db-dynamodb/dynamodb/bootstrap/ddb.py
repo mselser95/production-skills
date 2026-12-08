@@ -45,7 +45,7 @@ class DdbError(Exception):
         self.code, self.message, self.body = code, message, body
 
 
-def call(op, payload, endpoint=None):
+def call(op, payload, endpoint=None, timeout=20):
     url = endpoint or ENDPOINT
     host = urllib.parse.urlparse(url).hostname
     if host not in ALLOWED_HOSTS:
@@ -55,7 +55,7 @@ def call(op, payload, endpoint=None):
         url, data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/x-amz-json-1.0", "X-Amz-Target": "DynamoDB_20120810." + op, "Authorization": DUMMY_AUTH})
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = json.loads(e.read().decode("utf-8") or "{}")
