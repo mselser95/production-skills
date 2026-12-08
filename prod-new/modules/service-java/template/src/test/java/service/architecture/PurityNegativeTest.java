@@ -29,7 +29,8 @@ class PurityNegativeTest {
           new String[] {"nio", "allowlist"},
           new String[] {"staticmutable", "no static mutable"},
           new String[] {"entropy", "no entropy"},
-          new String[] {"recordarray", "no array state"});
+          new String[] {"recordarray", "no array state"},
+          new String[] {"collectionstate", "no collection state"});
 
   @Test
   void everyViolationFamilyIsCaught() {

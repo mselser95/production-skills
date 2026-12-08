@@ -19,6 +19,35 @@ vendor client, or when anything but `Config` reads the environment.
 
 `SVC_HOST` (default `127.0.0.1`), `SVC_PORT` (8080), `SVC_REVISION` (`dev`), `SVC_DRAIN_MILLIS` (2000),
 `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: spans are created and propagated but not exported).
+`SVC_IDEMPOTENCY_WINDOW` (100000, range 1..1000000): how many of the most recent applied event ids the service remembers.
+
+## Idempotency window
+
+The core `Ledger` holds only the balance and decides from `(ledger, event, alreadySeen)`; it never remembers ids, so a
+ledger costs O(1) however many events it has absorbed. The seen-id index (`SeenWindow`: a hash set plus a deque, a FIFO
+count window of the last N APPLIED ids, insert, evict and contains all O(1)) is owned by `LedgerService`, which checks it,
+appends to the journal and then inserts into it under the one service lock, so two concurrent requests with the same id
+apply it once and a failed append leaves the id unseen (a retry applies). A count window has an exact memory bound and
+needs no clock. A retry older than the window is applied again: size `SVC_IDEMPOTENCY_WINDOW` above the clients' maximum
+retry horizon (events per retry period). `LedgerService.recover(journal)` rebuilds the balance and the window from the
+journaled events (the journal is the source of truth, so a crash between the append and the index update cannot double
+apply on replay). This template's journal is `MemoryStore` (process lifetime) and `Main` starts empty, so across a restart
+the window starts empty until a durable store feeds `recover`: a duplicate that spans a restart is not detected unless the
+store replays. `recover` does not publish the rebuilt balance to telemetry (the Kotlin sibling does): the balance gauge
+reads from the first applied event after the recovery.
+
+Memory: an event id is at most 64 characters (`Event.MAX_ID_LENGTH`, enforced by `Event.valid()` before any id reaches the
+index, so a longer id is INVALID), about 200-300 bytes of heap per remembered id with the hash-set and deque overhead; the
+cap of 1,000,000 ids is therefore roughly 200-300 MB, below the runtime's default heap, which is why the range stops there.
+The core-purity rule that keeps ids out of the ledger refuses any `Collection` or `Map` field in core (arrays are not
+checked by it; a separate rule refuses array state); a value that needs a fixed list of items changes the rule in a reviewed
+change. The in-memory journal (`MemoryStore`) grows by one entry per applied event: it is unbounded and process-lifetime
+only, a stand-in for a durable store, and is not redesigned here.
+
+Order inside `LedgerService.apply`, all under the one service lock: decide (the duplicate check reads the index), append to
+the journal, then advance the ledger, then insert the id. The journal is appended BEFORE any in-memory state changes, and a
+failed append throws with the balance and the index untouched (`aFailingJournalLeavesTheStateUnchanged`,
+`aFailedAppendLeavesTheIdUnseenSoARetryApplies`).
 
 ## Surface
 
@@ -31,10 +60,12 @@ vendor client, or when anything but `Config` reads the environment.
 set, image, zones, test sources parsed), then the Gradle part: Spotless (google-java-format), Error Prone with
 NullAway at error level, JUnit and jqwik tests, the architecture test, and finally the runner's XML totals
 (tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured in a 2-CPU container: on the PREVIOUS head (the whole Gradle home copied for the test run) `make deps` (the one online step) 208 s cold and
-`make check-fast` 102 s, then 83 s on the next run; on THIS head (read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
-(host artifact cache warm) and one `make check-fast` 60 s with the cache filled (an unsaved earlier run on this head read 42 s), the same tests as
-before: `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red as required. The preflight
-alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,
+`make check-fast` 102 s, then 83 s on the next run; on an EARLIER head (PR #140, before the ledger change; read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
+(host artifact cache warm) and one `make check-fast` 60 s with the cache filled, with `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red
+as required. On THIS head (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with
+the network off, with the Gradle steps assembled by hand in the JDK image (the same invocations as the Makefile) rather than run through
+`make check-fast`; the canary was checked by hand (the planted ledger defect failed 22 of 31 tests); the neuter script was not run on this head (it did
+not finish inside the two-minute limit). The preflight alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,
 osv-scanner audit), `make image` (the runtime image) and the scanner image; their descriptions below are the design, not a measurement.
 `make verify`: check-fast, PIT mutation threshold (core and orchestration), CycloneDX SBOM, osv-scanner audit.
 Not gated: line coverage, load, the network edge.
@@ -184,4 +215,3 @@ not edited day to day; when one must change, change it AND re-pin in the same ch
 
 - No alert rules, promtool tests or RUNBOOK ship with this template; the other service modules now carry them. Not done in this pass.
 - `--limit-modules` and `-XX:+DisableAttachMechanism` apply to the TEST JVMs only (`build.gradle.kts`, `tasks.test` and `architectureTest`). The runtime image's entrypoint does not set them.
-

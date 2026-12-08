@@ -174,7 +174,8 @@ mut forbidden-deps "junit4" "forbidden list" gradle/libs.versions.toml '[plugins
 
 [plugins]'
 # zones
-mut zones "core imports the shell" "core imports service.shell" src/main/java/service/core/Ledger.java 'import java.util.HashSet;' 'import java.util.HashSet;
+mut zones "core imports the shell" "core imports service.shell" src/main/java/service/core/Ledger.java 'package service.core;' 'package service.core;
+
 import service.shell.Config;'
 mut zones "core imports a vendor" "core imports io.opentelemetry" src/main/java/service/core/Event.java 'package service.core;' 'package service.core;
 
@@ -433,6 +434,7 @@ mut gradle-shape "check-fast drops GRADLE_OFFLINE on the contributor-test invoca
 mut gradle-shape "in-jdk.sh mounts the dependency cache writable" "lost its read-only mode" gates/in-jdk.sh '"$gh/caches/modules-2:/ro-dep/modules-2:ro"' '"$gh/caches/modules-2:/ro-dep/modules-2"'
 mut gradle-shape "in-jdk.sh mounts the wrapper distribution writable" "lost its read-only mode" gates/in-jdk.sh '-v "$rodist:/gradle-home/$rel:ro"' '-v "$rodist:/gradle-home/$rel"'
 mut gradle-shape "in-jdk.sh lost the writable build/ mount" "lost its read-only mode" gates/in-jdk.sh '"$unit/build:/work/build"' '"$unit/build:/work/buildx"'
+mut build-argv "in-jdk.sh swallows a failure outside the cleanup trap" "gates/in-jdk.sh swallows a failure" gates/in-jdk.sh 'mkdir -p "$gh"' 'mkdir -p "$gh" || true'
 mut gradle-shape "in-jdk.sh keeps the Gradle home when the container fails" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh 'rc=0; "${cmd[@]}" || rc=$?' '"${cmd[@]}"; rc=$?'
 m_zone_extra() { printf 'package service.architecture;\n\nclass ZForgeTest {}\n' >"$U/src/test/java/service/architecture/ZForgeTest.java"; }
 mutfn gradle-shape "an extra class in the architecture zone" "not one of the five pinned rule classes" m_zone_extra
@@ -606,18 +608,24 @@ mutrep "reports: no expected snapshot" "expected-test snapshot is missing" r_nos
 
 # purity of core: allowlist, clocks, reflection, static state, the negative fixtures
 CORE=src/main/java/service/core/Ledger.java
-mut core-purity "concurrent import" "imports java.util.concurrent.Executors" $CORE 'import java.util.HashSet;' 'import java.util.HashSet;
+mut core-purity "concurrent import" "imports java.util.concurrent.Executors" $CORE 'package service.core;' 'package service.core;
+
 import java.util.concurrent.Executors;'
-mut core-purity "java.io import" "imports java.io.File" $CORE 'import java.util.HashSet;' 'import java.util.HashSet;
+mut core-purity "java.io import" "imports java.io.File" $CORE 'package service.core;' 'package service.core;
+
 import java.io.File;'
-mut core-purity "wildcard import" "wildcard import of java.util" $CORE 'import java.util.HashSet;' 'import java.util.*;'
-mut core-purity "System in core" "uses java.lang System" $CORE 'public final class Ledger {' 'public final class Ledger { static long t() { return System.nanoTime(); }'
-mut core-purity "Thread in core" "uses java.lang Thread" $CORE 'public final class Ledger {' 'public final class Ledger { static void t() throws InterruptedException { Thread.sleep(1); }'
-mut core-purity "inline qualified Random" "names java.util.Random inline" $CORE 'public final class Ledger {' 'public final class Ledger { static int r() { return new java.util.Random().nextInt(); }'
-mut core-purity "clock read" "a clock read" $CORE 'public final class Ledger {' 'public final class Ledger { static Object c() { return java.time.Instant.now(); }'
-mut core-purity "reflection" "reflection" $CORE 'public final class Ledger {' 'public final class Ledger { static Object c() throws Exception { return Class.forName("x"); }'
-mut core-purity "non-final static field" "static mutable state" $CORE 'public final class Ledger {' 'public final class Ledger { static int counter;'
-mut core-purity "static final mutable collection" "static final mutable collection" $CORE 'public final class Ledger {' 'public final class Ledger { static final java.util.List<String> LOG = new java.util.ArrayList<>();'
+mut core-purity "wildcard import" "wildcard import of java.util" $CORE 'package service.core;' 'package service.core;
+import java.util.*;'
+mut core-purity "System in core" "uses java.lang System" $CORE 'public record Ledger(long balance) {' 'public record Ledger(long balance) { static long t() { return System.nanoTime(); }'
+mut core-purity "Thread in core" "uses java.lang Thread" $CORE 'public record Ledger(long balance) {' 'public record Ledger(long balance) { static void t() throws InterruptedException { Thread.sleep(1); }'
+mut core-purity "inline qualified Random" "names java.util.Random inline" $CORE 'public record Ledger(long balance) {' 'public record Ledger(long balance) { static int r() { return new java.util.Random().nextInt(); }'
+mut core-purity "clock read" "a clock read" $CORE 'public record Ledger(long balance) {' 'public record Ledger(long balance) { static Object c() { return java.time.Instant.now(); }'
+mut core-purity "reflection" "reflection" $CORE 'public record Ledger(long balance) {' 'public record Ledger(long balance) { static Object c() throws Exception { return Class.forName("x"); }'
+mut core-purity "non-final static field" "static mutable state" $CORE 'public record Ledger(long balance) {' 'public record Ledger(long balance) { static int counter;'
+m_rm_fix_collection() { [ -f "$U/src/test/java/service/archfixtures/collectionstate/Bad.java" ] && rm "$U/src/test/java/service/archfixtures/collectionstate/Bad.java"; }
+mutfn core-purity "collection-state fixture removed" "no planted violation fixture for the collectionstate family" m_rm_fix_collection
+mut core-purity "PurityNegativeTest stops asserting the collection-state family" "does not assert the collectionstate family" src/test/java/service/architecture/PurityNegativeTest.java '"collectionstate"' '"collectionstat"'
+mut core-purity "static final mutable collection" "static final mutable collection" $CORE 'public record Ledger(long balance) {' 'public record Ledger(long balance) { static final java.util.List<String> LOG = new java.util.ArrayList<>();'
 mut core-purity "allowlist widened to System" "names System" src/test/java/service/architecture/CorePurity.java '          "Object",' '          "Object",
           "System",'
 m_rm_clock_fixture() { rm -rf "$U/src/test/java/service/archfixtures/clock"; }
@@ -720,7 +728,7 @@ m_fixture_test() { printf 'package service.archfixtures.entropy;\nclass T2 { @or
 mutfn test-sources "a fixture holding a test" "holds no test|must hold no test" m_fixture_test
 
 # packages: package == path everywhere, no class shadowed across source sets
-m_shadow() { printf 'package service.core;\n\npublic final class Ledger {}\n' >"$U/src/test/java/service/core/Ledger.java"; }
+m_shadow() { printf 'package service.core;\n\npublic record Ledger(long balance) {}\n' >"$U/src/test/java/service/core/Ledger.java"; }
 mutfn packages "a test class shadows the core ledger" "service.core.Ledger is declared in" m_shadow
 mut packages "package differs from the path" "path implies service.core" $T2 'package service.core;' 'package service.corex;'
 m_dup_test() { cp "$U/src/test/java/service/core/LedgerTest.java" "$U/src/test/java/service/orchestration/LedgerTest.java"; }
@@ -889,6 +897,28 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
   sed '/^trap .\[ -z "\$ghrun" \]/d' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-notrap.sh"; chmod +x "$U/gates/in-jdk-notrap.sh"
   if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-notrap.sh"; then bad "in-jdk.sh: the trap-removal mutation did not apply"
   else r_bad="$(leak "$U/gates/in-jdk-notrap.sh" b)"; if [ "$r_bad" = "7 1" ]; then ok; else bad "in-jdk.sh: with the EXIT trap removed the leak must show (non-vacuity), got $r_bad"; fi; fi
+  # the cleanup trap must never change the script's exit code: under set -e a failing command inside an EXIT trap REPLACES the exit
+  # code (a failed rm turned a green run red and masked a red run's own code). leak2 SCRIPT TAG DOCKER-RC CHMOD-RC RM-RC: stub docker,
+  # chmod and rm; prints "rc dirs-left stderr-has-the-could-not-remove-line"
+  leak2() { local script="$1" t="$W/leak2.$2" drc="$3" crc="$4" rrc="$5"; rm -rf "$t"; mkdir -p "$t/bin" "$t/tmp" "$t/gh/caches/modules-2"
+    printf '#!/bin/sh\nexit %s\n' "$drc" >"$t/bin/docker"; printf '#!/bin/sh\nexit %s\n' "$crc" >"$t/bin/chmod"
+    printf '#!/bin/sh\n[ "%s" = 0 ] && exec /bin/rm "$@"\nexit %s\n' "$rrc" "$rrc" >"$t/bin/rm"; chmod +x "$t/bin/docker" "$t/bin/rm"; /bin/chmod +x "$t/bin/chmod"
+    ( cd "$U" && PATH="$t/bin:$PATH" TMPDIR="$t/tmp" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1 "$script" true >/dev/null 2>"$t/err"; echo "$?" >"$t/rc" )
+    local e=0; [ -z "$(grep -F 'in-jdk: could not remove' "$t/err" || true)" ] || e=1
+    echo "$(cat "$t/rc") $(find "$t/tmp" -maxdepth 1 -name 'in-jdk-home.*' | wc -l | tr -d ' ') $e"; }
+  r="$(leak2 "$U/gates/in-jdk.sh" a 0 1 0)"; if [ "$r" = "0 0 0" ]; then ok; else bad "in-jdk.sh: a failing chmod on a green run must exit 0 and still remove the home (got rc/dirs/msg: $r)"; fi
+  r="$(leak2 "$U/gates/in-jdk.sh" b 0 0 1)"; if [ "$r" = "0 1 1" ]; then ok; else bad "in-jdk.sh: an rm that fails twice on a green run must exit 0 and say could not remove (got rc/dirs/msg: $r)"; fi
+  r="$(leak2 "$U/gates/in-jdk.sh" c 3 1 1)"; if [ "${r%% *}" = 3 ]; then ok; else bad "in-jdk.sh: a failing cleanup must not mask the command's own exit code 3 (got rc/dirs/msg: $r)"; fi
+  r="$(leak2 "$U/gates/in-jdk.sh" d 0 0 0)"; if [ "$r" = "0 0 0" ]; then ok; else bad "in-jdk.sh: the normal path must exit 0 and leave no in-jdk-home.* (got rc/dirs/msg: $r)"; fi
+  # mutations: the trap with the guard `|| true` removed, and with the inner retry removed, must each turn a leak2 case RED
+  # (a control: the unmutated copy, placed the same way, is green in the cases above)
+  if grep -qF 'chmod -R u+w "$ghrun" 2>/dev/null || true;' "$U/gates/in-jdk.sh"; then
+    sed 's#chmod -R u+w "$ghrun" 2>/dev/null || true;#chmod -R u+w "$ghrun" 2>/dev/null;#' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-m1.sh"; chmod +x "$U/gates/in-jdk-m1.sh"
+    r="$(leak2 "$U/gates/in-jdk-m1.sh" e 0 1 0)"; if [ "$r" != "0 0 0" ]; then ok; else bad "in-jdk.sh: with the chmod guard removed a failing chmod must turn the run red (non-vacuity), got $r"; fi
+    sed 's#2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >\&2; }; }#2>/dev/null; }#' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-m2.sh"; chmod +x "$U/gates/in-jdk-m2.sh"
+    if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-m2.sh"; then bad "in-jdk.sh: the inner-retry-removal mutation did not apply"
+    else r="$(leak2 "$U/gates/in-jdk-m2.sh" f 0 0 1)"; if [ "$r" != "0 1 1" ]; then ok; else bad "in-jdk.sh: with the inner retry removed a failing rm must turn the run red (non-vacuity), got $r"; fi; fi
+  else bad "in-jdk.sh: the trap no longer carries the chmod guard (|| true)"; fi
 fi
 
 # native mode never produces a verdict that counts: advisory, and refused under CI=true

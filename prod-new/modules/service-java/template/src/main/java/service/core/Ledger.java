@@ -1,41 +1,35 @@
 package service.core;
 
-import java.util.HashSet;
-import java.util.Set;
-
 /**
- * Units ledger: an immutable value. Deciding an event never mutates it and never performs I/O, so
- * the rules (conservation, no overdraft, idempotency) are testable without a process.
+ * Units ledger: an immutable value holding ONLY the balance. Deciding an event never mutates it and
+ * never performs I/O, so the rules (conservation, no overdraft, idempotency) are testable without a
+ * process. Whether an id was already applied is not the ledger's memory: the caller owns the
+ * (bounded) index of seen ids and passes the answer in, so a ledger costs O(1) however many events
+ * it has absorbed.
  */
-public final class Ledger {
-  private static final Ledger EMPTY = new Ledger(0L, Set.of());
+public record Ledger(long balance) {
+  private static final Ledger EMPTY = new Ledger(0L);
 
-  private final long balance;
-  private final Set<String> seen;
-
-  private Ledger(long balance, Set<String> seen) {
-    this.balance = balance;
-    this.seen = seen;
+  /** A balance is never negative. */
+  public Ledger {
+    if (balance < 0) {
+      throw new IllegalArgumentException("balance must not be negative");
+    }
   }
 
   public static Ledger empty() {
     return EMPTY;
   }
 
-  public long balance() {
-    return balance;
-  }
-
-  public boolean has(String id) {
-    return seen.contains(id);
-  }
-
-  /** Decides one event against this ledger. A balance that would overflow is a rejection. */
-  public Decision decide(Event event) {
+  /**
+   * Decides one event against this ledger; {@code alreadySeen} says whether the caller's index
+   * holds the event's id. A balance that would overflow is a rejection.
+   */
+  public Decision decide(Event event, boolean alreadySeen) {
     if (!event.valid()) {
       return new Decision(Outcome.INVALID, this);
     }
-    if (seen.contains(event.id())) {
+    if (alreadySeen) {
       return new Decision(Outcome.DUPLICATE, this);
     }
     long next;
@@ -50,8 +44,6 @@ public final class Ledger {
       }
       next = balance - event.amount();
     }
-    Set<String> ids = new HashSet<>(seen);
-    ids.add(event.id());
-    return new Decision(Outcome.APPLIED, new Ledger(next, Set.copyOf(ids)));
+    return new Decision(Outcome.APPLIED, new Ledger(next));
   }
 }
