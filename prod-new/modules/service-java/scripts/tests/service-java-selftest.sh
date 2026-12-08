@@ -16,6 +16,11 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
 if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-java-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-java-selftest.XXXXXX")"; trap 'rm -rf "$W"' EXIT
+# a helper that is not defined ("command not found", status 127) must FAIL the suite, never be swallowed: the ERR trap is inherited by subshells, command
+# substitutions and pool jobs (set -E) and appends to a file by an absolute path, which the end of the run turns into a failure
+set -E
+HARNESS_CNF="$W/harness-cnf"
+trap 'rc=$?; if [ "$rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
 # ONE pristine fixture, without any cache or build output; every case copies this, never the live template.
 FIX="$W/fixture"; mkdir "$FIX"; ( cd "$TPL" && tar -c --exclude=.gradle-home --exclude=.gradle --exclude=build --exclude=.git --exclude=.jqwik-database . ) | ( cd "$FIX" && tar -x )
 pass=0; failed=0
@@ -206,13 +211,14 @@ mut observability "bad type" "has type" observability/emitted-metrics.yaml 'type
 mut observability "span file missing" "is not a file" observability/spans.yaml 'emitted_by: src/main/java/service/orchestration/LedgerService.java' 'emitted_by: src/main/java/service/orchestration/Gone.java'
 mut observability "span not in file" "is not named in" observability/spans.yaml '- name: svc.deposit' '- name: svc.deposits'
 # alert-rules: literal replacements asserted APPLIED (a mutation that changed nothing is a failure); an honest variant must stay GREEN
-_okmut() { local name="$1" out; shift
-  ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
-  fresh
-  if ! sub "$@"; then bad "$name: mutation did not apply"; return; fi
-  out="$(runcheck)"
-  if [ "$out" = "service-java-check: ok" ]; then ok; else bad "$name: an honest variant went red: $(head -c 300 <<<"$out")"; fi; }
-okmut() { dispatch "alert-rules $1" _okmut "$@"; }
+# okmut NAME FILE OLD NEW: an honest variant (the literal replacement APPLIES) must stay GREEN; it runs through the same batch pool as mut
+okmut() { local name="$1"; shift
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = alert-rules ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh
+    if ! sub "$@"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
+    out="$(runcheck)"
+    if [ "$out" = "service-java-check: ok" ]; then echo ok >"$W/r$id"; else echo "FAIL $name: an honest variant went red: $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
 AR=observability/alerts/java.rules.yml; AT=observability/alerts/java.rules.test.yml; RB=observability/RUNBOOK.md
 # the heading line starts with '#': edit it through rbsub (exactly once), not through sub (which refuses an anchor that opens with a comment character)
 rbsub() { python3 -I -B -c '
@@ -228,10 +234,14 @@ m_rb_closed() { rbsub $'\n## SvcMetricsAbsent\n' $'\n~~~\ncode\n~~~\n## SvcMetri
 mutfn alert-rules "runbook heading removed" "has no ## SvcMetricsAbsent heading" m_rb_gone
 mutfn alert-rules "runbook heading only in a code fence" "has no ## SvcMetricsAbsent heading" m_rb_fence
 mutfn alert-rules "runbook heading only in a tilde fence" "has no ## SvcMetricsAbsent heading" m_rb_tilde
-_okfn() { local name="$1" fn="$2" out; ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }; fresh
-  if ! "$fn"; then bad "$name: mutation did not apply"; return; fi
-  out="$(runcheck)"; if [ "$out" = "service-java-check: ok" ]; then ok; else bad "$name: an honest variant went red: $(head -c 300 <<<"$out")"; fi; }
-okfn() { dispatch "alert-rules $1" _okfn "$@"; }
+# okfn NAME SHELL-FUNCTION: the function edits $U (returns 0 when applied) and the check must stay GREEN
+okfn() { local name="$1" fn="$2"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = alert-rules ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh
+    if ! "$fn"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
+    out="$(runcheck)"
+    if [ "$out" = "service-java-check: ok" ]; then echo ok >"$W/r$id"; else echo "FAIL $name: an honest variant went red: $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
 okfn "runbook heading after a closed fence" m_rb_closed
 mut alert-rules "runbook annotation dropped" "SvcMetricsAbsent has no runbook annotation" $AR 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x'
 mut alert-rules "runbook anchor of another alert" "SvcMetricsAbsent has no runbook annotation RUNBOOK.md#svcmetricsabsent" $AR 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'runbook: "RUNBOOK.md#svcmetricsfake"'
@@ -971,6 +981,8 @@ mut core-purity "a test-code family not asserted" "does not assert the test-code
 
 wait
 for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
+# every case launched through batch (ids 1..n) must have reported a verdict: a launched-and-never-reported case is a failure, named
+for ((_i = 1; _i <= n; _i++)); do [ -f "$W/r$_i" ] || { failed=$((failed + 1)); echo "FAIL harness: case #$_i was launched and never reported a verdict"; }; done
 
 # the SHIPPED check (gates/unit-check.sh) end to end, and the shipped gate runner's environment hygiene
 SHIPPED="${SELFTEST_SHIPPED:-$TPL/gates/unit-check.sh}"
@@ -1260,7 +1272,7 @@ jw_mut() { # <name> <sed-expression...>; JW_T=<gate script> (default in-jdk.sh),
     rm -rf "$W" ) &
   [ $((id % 4)) -ne 0 ] || wait
 }
-jw_mut_done() { local f; wait; for f in "$JWRES"/jmr[0-9]*; do if [ "$(cat "$f")" = ok ]; then ok; else bad "$(cat "$f")"; fi; done; }
+jw_mut_done() { local f _i; wait; for ((_i = 1; _i <= JWN; _i++)); do [ -f "$JWRES/jmr$_i" ] || bad "harness: wrapper mutant #$_i was launched and never reported a verdict"; done; for f in "$JWRES"/jmr[0-9]*; do if [ "$(cat "$f")" = ok ]; then ok; else bad "$(cat "$f")"; fi; done; }
 jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
 jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
 jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
@@ -1306,5 +1318,6 @@ mut lock-reach "the audit recipe bypasses gates/audit.sh" "the recipe runs no .g
 
 # the whole temp root stays small: no case may copy a cache or a build output
 sz=$(du -sk "$W" | cut -f1); [ "$sz" -lt 51200 ] && ok || bad "selftest temp root is ${sz} KB (limit 51200): a case copied a cache or build output"
+if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
 echo "service-java-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]
