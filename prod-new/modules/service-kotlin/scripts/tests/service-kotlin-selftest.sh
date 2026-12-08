@@ -5,6 +5,8 @@
 # and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
 #   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
 #   SELFTEST_ONLY=REGEX      run only the cases whose call text (rule and label) matches; fails when it matches none
+#   SELFTEST_COUNT_ONLY=1    print `would run: N ok` and stop: N is the sum of the weights of the dispatch calls (DW=k dispatch ... for a job that reports k cases) plus the scratch-size case;
+#                            a full run asserts that the cases it counted equal that number, so a case that is declared but silently does not report fails the run
 #   SELFTEST_JOBS=N          pool width (default nproc, at most 4; 1 = serial)
 #   The pool's control lock is a noclobber file create, not `mkdir`: the CI image's mkdir (uutils coreutils 0.10.0) is not atomic under parallel callers.
 #   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
@@ -14,15 +16,17 @@ MOD="$(cd "$HERE/../.." && pwd)"
 CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-kotlin-check.sh}"
 if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
+CNT=${SELFTEST_COUNT_ONLY:-}; WOULD=0
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
-if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-kotlin-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
+if [ -z "$CNT" ] && [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-kotlin-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-kotlin-selftest.XXXXXX")"
 # a helper that is not defined ("command not found", status 127) must FAIL the suite, never be swallowed: the ERR trap is inherited by subshells, command
 # substitutions and pool jobs (set -E) and appends to a file by an absolute path, which the end of the run turns into a failure
 set -E
 HARNESS_CNF="$W/harness-cnf"
-trap 'rc=$?; if [ "$rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
+# shellcheck disable=SC2154  # assigned inside the trap string
+trap '__cnf_rc=$?; if [ "$__cnf_rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
 pass=0; failed=0
 cleanup() {
   local p
@@ -98,6 +102,8 @@ job_body() {
 dispatch() {
   local desc=$1 n=$JN; shift
   [ -z "${SELFTEST_ONLY:-}" ] || [[ $desc =~ $SELFTEST_ONLY ]] || return 0
+  WOULD=$((WOULD + ${DW:-1}))
+  if [ -n "$CNT" ]; then JN=$((JN + 1)); return 0; fi
   JN=$((n + 1)); QK+=(J); QV+=("$n"); JDESC[n]=$desc
   drain 0
   take_token
@@ -822,7 +828,7 @@ PY
     if grep -Eq '^FAIL self-count: .*never reached the end of their section \(.*\): .*zones' <<<"$out"; then ok; else bad "self-count early-exit rule stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
   else bad "self-count: the early-exit mutation did not apply"; fi
 }
-dispatch "self-count a rule that skips, reassigns the filter or exits early" _selfcount
+DW=3 dispatch "self-count a rule that skips, reassigns the filter or exits early" _selfcount
 mut test-sources "wildcard import of java.nio.file" "wildcard import of java.nio.file" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
 import java.nio.file.*'
 mut test-sources "aliased import of Files" "aliased import" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
@@ -1058,7 +1064,7 @@ _au_gen() { ctl control _runctl || { bad "audit generator: the unmutated control
   python3 -I "$U/gates/audit-components.py" "$_gd/empty.xml" "$_gd/e.lockfile" 2>/dev/null; [ $? -eq 1 ] && ok || bad "audit generator: a metadata file without a JAR component must exit 1"
   python3 -I "$U/gates/audit-components.py" "$_gd/broken.xml" "$_gd/e.lockfile" 2>/dev/null; [ $? -eq 1 ] && ok || bad "audit generator: an unparsable metadata file must exit 1"
   python3 -I "$U/gates/audit-components.py" 2>/dev/null; [ $? -eq 2 ] && ok || bad "audit generator: no argument must exit 2"; }
-dispatch "lock-reach audit: generator cases" _au_gen
+DW=4 dispatch "lock-reach audit: generator cases" _au_gen
 # green control: the planted JAR component with the real generator keeps the whole check green (the list and the metadata agree)
 _au_green() { ctl control _runctl || { bad "audit green: the unmutated control is not green"; return; }
   fresh; sub gradle/verification-metadata.xml '<components>' "$_AU_PLANT" || { bad "audit green: mutation did not apply"; return; }
@@ -1201,7 +1207,7 @@ _shipped() {
   mkdir -p "$W/s1/.gradle-home"; printf 'org.gradle.dependency.verification=off\n' >"$W/s1/.gradle-home/gradle.properties"
   expect "poisoned Gradle home is refused" 2 'refusing' bash -c "cd '$W/s1' && JAVA_NATIVE=1 gates/in-jdk.sh true"
 }
-dispatch "shipped unit-check end to end and gate runner hygiene" _shipped
+DW=11 dispatch "shipped unit-check end to end and gate runner hygiene" _shipped
 
 # manifest cases: the module tree only (module.json is never placed into an assembled repository)
 _manifest() {
@@ -1224,7 +1230,7 @@ _manifest() {
   out="$("$W/service-kotlin/scripts/service-kotlin-check.sh" --manifest 2>&1 || true)"
   if grep -Eq "^FAIL manifest: stray.xyz matches no placement glob" <<<"$out"; then ok; else bad "stray template file stayed green: $out"; fi
 }
-if [ "$MANI" = 1 ]; then dispatch "manifest module.json cases" _manifest; fi
+if [ "$MANI" = 1 ]; then DW=5 dispatch "manifest module.json cases" _manifest; fi
 
 # the shipped preflight is a byte copy of the module check
 _preflight() { cmp -s "$MOD/scripts/service-kotlin-check.sh" "$TPL/gates/unit-check.sh" && ok || bad "gates/unit-check.sh drifted from scripts/service-kotlin-check.sh"; }
@@ -1340,7 +1346,7 @@ _gradleshape() {
     m_b="$(tstub "$U/gates/in-jdk-m2.sh" mb 0 rm)"; if [ "${m_b%%|*}" != 0 ]; then ok; else bad "in-jdk.sh: without the retry guard the failing-rm case must go RED (got $m_b)"; fi
   fi
 }
-dispatch "gradle-shape in-jdk network, mounts, cleanup" _gradleshape
+DW=9 dispatch "gradle-shape in-jdk network, mounts, cleanup" _gradleshape
 
 # native mode never produces a verdict that counts: advisory, and refused under CI=true
 _native() {
@@ -1361,7 +1367,7 @@ _hostguard() {
     if [ "$grc" -eq 0 ] && grep -Eq '^service-kotlin-selftest: [1-9][0-9]* ok, 0 failed$' <<<"$gout" && ! grep -q 'run it inside' <<<"$gout"; then ok; else bad "host guard: a GitHub-hosted runner must be let through and run the control case (rc=$grc): $(head -c 200 <<<"$gout")"; fi
   else bad "host guard: the guard mutation did not apply"; fi
 }
-dispatch "host-guard the guard refuses, a hosted runner and the override pass" _hostguard
+DW=2 dispatch "host-guard the guard refuses, a hosted runner and the override pass" _hostguard
 
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
 # timeout (`timeout` kills only the docker CLIENT); the cidfile is in a private directory that no container mounts (code in a container could
@@ -1513,12 +1519,14 @@ _usage() {
   "$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"
   "$CHECK" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown flag is not exit 2"
 }
-dispatch "usage errors" _usage
+DW=2 dispatch "usage errors" _usage
 flush_jobs
+if [ -n "$CNT" ]; then echo "would run: $((WOULD + 1)) ok"; exit 0; fi
 
 # the temp root stays small: no case may copy a cache or a build output (the largest job's scratch, measured before it was removed, and the fixture)
 read -r fixkb _ < <(du -sk "$FIX"); [ "$fixkb" -gt "$MAXKB" ] && MAXKB=$fixkb
 [ "$MAXKB" -lt 51200 ] && ok || bad "selftest scratch is ${MAXKB} KB (limit 51200): a case copied a cache or build output"
+if [ -z "${SELFTEST_ONLY:-}" ] && [ "$((pass + failed))" -ne "$((WOULD + 1))" ]; then failed=$((failed + 1)); echo "FAIL harness: $((pass + failed - 1)) cases counted, $((WOULD + 1)) declared (the count-only hook would lie: a case that is declared did not report, or reported more than its weight)"; fi
 if [ -s "$HARNESS_CNF" ]; then failed=$((failed + 1)); echo "FAIL harness: a helper is not defined (exit 127, command not found); a case that depends on it never ran:"; sed 's/^/  /' "$HARNESS_CNF"; fi
 echo "service-kotlin-selftest: $pass ok, $failed failed"
 [ "$failed" -eq 0 ]
