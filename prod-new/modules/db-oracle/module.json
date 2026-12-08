@@ -1,0 +1,20 @@
+{
+  "id": "db-oracle",
+  "requires": [],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "database",
+  "placement": {
+    "oracle/**": "root",
+    "scripts/**": "root"
+  },
+  "units": [
+    {
+      "id": "oracle",
+      "kind": "database",
+      "language": "oracle",
+      "path": "oracle"
+    }
+  ]
+}

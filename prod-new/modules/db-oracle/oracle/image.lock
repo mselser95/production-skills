@@ -1,0 +1,15 @@
+# oracle/image.lock - the ONE tested Oracle Database Free image. Line oriented `key = value`, `#` comments. Read as DATA by scripts/oracle-check.sh and
+# scripts/oracle-live.sh (never sourced). Never `latest`; never a tag without the multi-arch INDEX digest.
+#
+# Policy: the VENDOR's image, container-registry.oracle.com/database/free (Oracle AI Database 26ai Free, the successor of Oracle Database XE), FULL variant
+# (the -lite variant has no Data Pump and no RMAN). The registry lets anyone read its tags and pull this repository WITHOUT an account, a login or a
+# click-through (verified 2026-12-08: an anonymous token is issued and the pull works). Licence: Oracle Free Use Terms and Conditions (README, Licence).
+# On 2026-12-08 `latest` and `23.26.4.0` resolve to the same index. Digest = the index (`Docker-Content-Digest` of the tag in the registry API).
+# The community repackaging gvenzl/oracle-free is NOT used: it is a third party's build and not the image the vendor's terms are written for.
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-08
+
+oracle.image = container-registry.oracle.com/database/free
+oracle.tag = 23.26.4.0
+oracle.digest = sha256:f5a1791bf5628fd1a97e07584ff5ac5537da5021c23e70f5083f48c8fcd6476e

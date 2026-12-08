@@ -1,0 +1,97 @@
+# metrics.toml - the exporter's metric definitions for this module (the vendor's default file is NOT used: it reads gv$ views and DBA_HIST-style data this
+# module's least-privilege monitor account is not granted). Every query reads a view granted to ORA_MONITOR in bootstrap/10-roles.sql and none of them is
+# a licensed-pack view (no AWR/ASH/ADDM). A series is named oracledb_<context>_<column>.
+[[metric]]
+context = "sessions"
+labels = [ "status", "type" ]
+metricsdesc = { value = "Sessions by status and type (v$session)." }
+request = '''
+select status, type, count(*) as value from v$session group by status, type
+'''
+
+[[metric]]
+context = "resource"
+labels = [ "resource_name" ]
+metricsdesc = { current_utilization = "Current use of an instance limit (sessions: v$session rows; processes: v$process rows).", limit_value = "The limit: the `sessions` / `processes` parameter." }
+# V$RESOURCE_LIMIT returns NO ROWS on the pinned image (observed, in the PDB and in the root), so the limit comes from v$parameter.
+request = '''
+select 'sessions' as resource_name, (select count(*) from v$session) as current_utilization, to_number(value) as limit_value from v$parameter where name = 'sessions'
+union all
+select 'processes', (select count(*) from v$process), to_number(value) from v$parameter where name = 'processes'
+'''
+
+[[metric]]
+context = "tablespace"
+labels = [ "tablespace" ]
+metricsdesc = { used_percent = "Percent of the tablespace's maximum size in use (dba_tablespace_usage_metrics).", used_bytes = "Bytes in use." }
+request = '''
+select m.tablespace_name as tablespace, cast(m.used_percent as binary_double) as used_percent, m.used_space * t.block_size as used_bytes
+from dba_tablespace_usage_metrics m join dba_tablespaces t on t.tablespace_name = m.tablespace_name
+'''
+
+[[metric]]
+context = "instance"
+metricsdesc = { uptime_seconds = "Seconds since the instance started." }
+request = '''
+select cast(round((sysdate - startup_time) * 86400) as binary_double) as uptime_seconds from v$instance
+'''
+
+[[metric]]
+context = "locks"
+metricsdesc = { blocked_sessions = "Sessions waiting on a blocker (v$session.blocking_session).", longest_wait_seconds = "Longest current wait of a blocked session, in seconds, from v$session.wait_time_micro." }
+request = '''
+select count(*) as blocked_sessions, nvl(max(round(wait_time_micro / 1000000)), 0) as longest_wait_seconds from v$session where blocking_session is not null and state = 'WAITING'
+'''
+
+[[metric]]
+context = "transactions"
+metricsdesc = { oldest_seconds = "Age in seconds of the oldest open transaction (v$transaction).", open = "Open transactions." }
+request = '''
+select nvl(max(round((sysdate - start_date) * 86400)), 0) as oldest_seconds, count(*) as open from v$transaction
+'''
+
+[[metric]]
+context = "undo"
+metricsdesc = { snapshot_too_old_errors = "ORA-01555 errors in the last 4 hours (v$undostat, 10-minute buckets).", out_of_space_errors = "Undo out-of-space errors (ORA-30036) in the last 4 hours." }
+request = '''
+select nvl(sum(ssolderrcnt), 0) as snapshot_too_old_errors, nvl(sum(nospaceerrcnt), 0) as out_of_space_errors from v$undostat where begin_time > sysdate - 4/24
+'''
+
+[[metric]]
+context = "logons"
+metricsdesc = { failed_5m = "Failed logon attempts in the last 5 minutes (unified audit policy APP_LOGON_FAILED), read through the narrow view app_obs.failed_logons_5m (owned by a locked schema)." }
+request = '''
+select failed_5m from app_obs.failed_logons_5m
+'''
+
+[[metric]]
+context = "activity"
+metricsdesc = { value = "Cumulative system statistic (v$sysstat)." }
+labels = [ "name" ]
+metricstype = { value = "counter" }
+request = '''
+select name, value from v$sysstat where name in ('execute count', 'user commits', 'user rollbacks', 'parse count (total)', 'parse count (hard)')
+'''
+
+[[metric]]
+context = "redo"
+metricsdesc = { switches_1h = "Online redo log switches in the last hour (v$log_history)." }
+request = '''
+select count(*) as switches_1h from v$log_history where first_time > sysdate - 1 / 24
+'''
+
+[[metric]]
+context = "userdata"
+metricsdesc = { bytes = "Bytes in use in the permanent user tablespaces (everything but SYSTEM and SYSAUX): compare with the Free edition's 12 GB cap on user data." }
+request = '''
+select nvl(sum(m.used_space * t.block_size), 0) as bytes
+from dba_tablespace_usage_metrics m join dba_tablespaces t on t.tablespace_name = m.tablespace_name
+where t.contents = 'PERMANENT' and t.tablespace_name not in ('SYSTEM', 'SYSAUX')
+'''
+
+[[metric]]
+context = "accounts"
+metricsdesc = { min_days_to_expiry = "Days until the first password expiry among the module's five accounts (99999 = none expires: the service profile has no life time); negative = already expired.", not_open = "Module accounts whose status is not OPEN (locked, expired, expired and locked)." }
+request = '''
+select nvl(min(days_to_expiry), 99999) as min_days_to_expiry, nvl(sum(not_open), 0) as not_open from app_obs.account_state
+'''
