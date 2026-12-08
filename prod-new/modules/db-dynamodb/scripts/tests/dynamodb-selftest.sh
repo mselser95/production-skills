@@ -572,7 +572,7 @@ mut MIGRATIONS "a failed action no longer releases the claim" $MG '            _
             raise' '            raise'
 mut MIGRATIONS "apply_schema lets SystemExit through" $MG 'except SystemExit as e:' 'except KeyError as e:'
 mut MIGRATIONS "the fingerprint stops hashing referenced files" $MG 'for name, path in sorted(step_files(st).items()):' 'for name, path in []:'
-mut MIGRATIONS "a conditional-check failure on the claim is no longer resolved by a read" $MG 'return token if _mine(_record(ledger, st["step"], env), token) else None' 'return None'
+mut MIGRATIONS "a conditional-check failure on the claim is no longer resolved by a read" $MG 'rec = _record(ledger, st["step"], env)   # our first attempt may have landed behind a lost response' 'rec = None   # our first attempt may have landed behind a lost response'
 mut MIGRATIONS "destructive refusal loses its flag test" $MG 'if bad and not allow_destructive:' 'if bad:'
 mut MIGRATIONS "an unconditioned ledger write appears" $MG 'def _record(ledger, step_id, env):' 'def _stray(ledger, env):
     call_with_retry("PutItem", {"TableName": ledger, "Item": {}}, **env.kw)
@@ -589,8 +589,8 @@ mut LIVE "the live run no longer runs the retry tests" scripts/dynamodb-live.sh 
 # BEHAVIOUR of retry.py / migrate.py: the hermetic suites run on an unmutated copy (control: green) and on the mutated copy (must be RED on a named test)
 RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
-RETRY_CASES=12
-MIG_CASES=21
+RETRY_CASES=15
+MIG_CASES=24
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
   cnt && continue
   dispatch "${spec%%:*} list" _listcheck "${spec%%:*} list" "${spec%%:*}" "${spec##*:}"
@@ -621,6 +621,13 @@ tmut "retry: UnprocessedItems dropped" $RTT "" $RT 'pending = {t: v for t, v in 
 tmut "retry: UnprocessedKeys dropped" $RTT "" $RT 'pending = {t: v for t, v in (out.get("UnprocessedKeys") or {}).items() if v.get("Keys")}' 'pending = {}'
 tmut "retry: leftover batch work returned as done" $RTT "" $RT 'raise UnprocessedRemaining(pending, rounds)' 'return rounds'
 tmut "retry: an attempt is not bounded by what is left of the deadline" $RTT "" $RT 'timeout=max(DEADLINE_OVERSHOOT_S, min(ATTEMPT_TIMEOUT_S, left))' 'timeout=ATTEMPT_TIMEOUT_S'
+tmut "retry: the per-send timeout has no floor" $RTT "" $RT 'timeout=max(DEADLINE_OVERSHOOT_S, min(ATTEMPT_TIMEOUT_S, left))' 'timeout=min(ATTEMPT_TIMEOUT_S, left)'
+tmut "retry: the end of the budget raises the bare last error" $RTT "" $RT 'raise BudgetExhausted(op, last, budget.attempts, budget.clock() - budget.started, ambiguous) from last' 'raise last'
+tmut "retry: the budget end drops its cause" $RTT "" $RT 'budget.clock() - budget.started, ambiguous) from last' 'budget.clock() - budget.started, ambiguous) from None'
+tmut "retry: a transport error is not retried" $RTT "" $RT 'except TRANSPORT_ERRORS as e:' 'except KeyError as e:'
+tmut "retry: a transport error of a write that may not repeat is retried" $RTT "" $RT 'return op not in WRITE_OPS or idempotent or "ClientRequestToken" in payload' 'return True'
+tmut "retry: any exception is treated as a transport error" $RTT "" dynamodb/bootstrap/ddb.py 'TRANSPORT_ERRORS = (OSError,' 'TRANSPORT_ERRORS = (Exception,'
+tmut "retry: a transport error is not marked ambiguous" $RTT "" $RT 'last, ambiguous = e, True' 'last, ambiguous = e, False'
 tmut "retry: no jitter" $RTT "" $RT 'delay = rng() * min(' 'delay = 1.0 * min('
 tmut "retry: no delay cap" $RTT "" $RT 'min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (budget.attempts - 1))' 'BASE_DELAY_S * 2 ** (budget.attempts - 1)'
 tmut "retry: a transaction conflict is not retried" $RTT "" $RT '"TransactionConflict", ' ''
@@ -634,7 +641,20 @@ tmut "migrate: the claim loses its condition" $MTT --hermetic $MG 'attribute_not
 tmut "migrate: the record names the runner, not the claim token" $MTT --hermetic $MG "$FIN" ':applied, applied_at = :at",
                                        "ConditionExpression": "runner = :me AND #st = :started"'
 tmut "migrate: the fingerprint ignores the schema file" $MTT --hermetic $MG 'return {os.path.basename(SCHEMA_PATH): SCHEMA_PATH} if st["action"] == "apply_schema" else {}' 'return {}'
-tmut "migrate: an ambiguous claim failure is reported as busy" $MTT --hermetic $MG 'return token if _mine(_record(ledger, st["step"], env), token) else None' 'return None'
+tmut "migrate: an ambiguous claim failure is reported as busy" $MTT --hermetic $MG '        if _mine(rec, token):
+            return token
+        if not rec' '        if False:
+            return token
+        if not rec'
+tmut "migrate: an uncertain claim with no record is reported as busy" $MTT --hermetic $MG 'if not rec and _landed_unknown(e):' 'if False:'
+tmut "migrate: a transport error on the claim is not read back" $MTT --hermetic $MG 'if e.code != "ConditionalCheckFailedException" and not _landed_unknown(e):' 'if e.code != "ConditionalCheckFailedException":'
+tmut "migrate: a transport error on the record is not read back" $MTT --hermetic $MG 'if _landed_unknown(e) and _mine(rec, token) and rec["state"]["S"] == "STARTED":
+            raise   # still ours and not recorded' 'if False:
+            raise   # still ours and not recorded'
+tmut "migrate: the action bound counts only the sleeps of the index wait" $MTT --hermetic $MG 'ACTION_BOUND_S = GSI_WAIT_ATTEMPTS * (GSI_WAIT_DELAY_S + POLL_CALL_BOUND_S)' 'ACTION_BOUND_S = GSI_WAIT_ATTEMPTS * GSI_WAIT_DELAY_S'
+tmut "migrate: the lease no longer outlasts the action bound" $MTT --hermetic $MG 'LEASE_S = 900' 'LEASE_S = 300'
+tmut "migrate: main shows a traceback for a transport error" $MTT --hermetic $MG 'except (DdbError, *retry.TRANSPORT_ERRORS) as e:' 'except DdbError as e:'
+tmut "migrate: main shows a traceback for a budget end" $MTT --hermetic $MG 'except (DdbError, *retry.TRANSPORT_ERRORS) as e:' 'except retry.TRANSPORT_ERRORS as e:'
 tmut "migrate: a landed record is reported as lost" $MTT --hermetic $MG 'if _mine(rec, token) and rec["state"]["S"] == "APPLIED":' 'if False:'
 tmut "migrate: a gap in the numbering is accepted" $MTT --hermetic $MG 'if int(m.group(1)) != i:' 'if False:'
 tmut "migrate: a destructive step may be declared harmless" $MTT --hermetic $MG 'if st["destructive"] is not (st["action"] in DESTRUCTIVE_ACTIONS):' 'if False:'

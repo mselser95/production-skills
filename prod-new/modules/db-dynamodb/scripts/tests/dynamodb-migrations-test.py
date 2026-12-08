@@ -7,6 +7,8 @@ and prove the ledger behaves: order, recording, the two-runner race, lease takeo
 built by hand (a hook between claim and apply); the threaded race asserts only an invariant that holds under every interleaving.
 The emulator creates an index at once: how long a real index takes to build, and what a build costs, is NOT shown here (README).
 """
+import contextlib
+import io
 import json
 import os
 import sys
@@ -15,7 +17,9 @@ import threading
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "bootstrap"))
+import ddb  # noqa: E402
 import migrate  # noqa: E402
+import retry  # noqa: E402
 from ddb import DdbError, call  # noqa: E402
 
 TESTS = []   # (function, live)
@@ -254,6 +258,101 @@ def test_an_ambiguous_failure_is_resolved_by_reading_the_claim_token():
     migrate._claim(ledger, st, "r1", ledger_env(fk))
     fk.items["0001"]["claim_token"] = {"S": "someone-else"}
     assert "lost its claim" in str(raises(migrate.MigrationError, lambda: migrate._finish(ledger, st, "mine", ledger_env(fk))))
+
+
+@test(False)
+def test_the_action_bound_counts_every_poll_call_and_the_lease_outlasts_it():
+    # a poll is one DescribeTable (its own retry budget plus the overshoot) and one sleep: the bound is derived from the SAME constants, not copied
+    per_poll = migrate.GSI_WAIT_DELAY_S + retry.TOTAL_DEADLINE_S + retry.DEADLINE_OVERSHOOT_S
+    assert migrate.POLL_CALL_BOUND_S == retry.TOTAL_DEADLINE_S + retry.DEADLINE_OVERSHOOT_S, migrate.POLL_CALL_BOUND_S
+    assert abs(migrate.ACTION_BOUND_S - migrate.GSI_WAIT_ATTEMPTS * per_poll) < 1e-9, (migrate.ACTION_BOUND_S, migrate.GSI_WAIT_ATTEMPTS * per_poll)
+    assert migrate.ACTION_BOUND_S > migrate.GSI_WAIT_ATTEMPTS * migrate.GSI_WAIT_DELAY_S, "the sleeps alone are not the bound"
+    assert migrate.LEASE_S > migrate.ACTION_BOUND_S, "a renewed lease (a full LEASE_S) must outlast the longest action: %s vs %s" % (migrate.LEASE_S, migrate.ACTION_BOUND_S)
+    # and the bound is what the wait does: the polls (GSI_WAIT_ATTEMPTS of them) each sleep GSI_WAIT_DELAY_S, each call limited by TOTAL_DEADLINE_S + overshoot
+    never = Fake(lambda k: table_desc("CREATING") if k > 1 else table_desc(None))
+    raises(migrate.MigrationError, lambda: migrate.act_create_gsi({"gsi": GSI, "attribute_definitions": GSI_ATTRS}, "t", migrate.Env(send=never.send, sleep=never.slept.append)))
+    assert len(never.slept) * (migrate.GSI_WAIT_DELAY_S + migrate.POLL_CALL_BOUND_S) <= migrate.ACTION_BOUND_S + 1e-9
+
+
+def transport_faults_for(op, n=retry.MAX_ATTEMPTS, landed_first=False, exc=None):
+    """n transport faults for `op`; the first one lands the request first when landed_first (a lost response)."""
+    return {op: [(landed_first and i == 0, exc or ddb.socket.timeout("timed out")) for i in range(n)]}
+
+
+@test(False)
+def test_a_transport_error_on_a_ledger_write_is_resolved_by_reading_the_claim_token():
+    st, ledger = step(1, "a", "create_table", KEYS), "t_ledger"
+    for exc in (ddb.socket.timeout("timed out"), ddb.urllib.error.URLError(ConnectionRefusedError(111, "refused")), ConnectionResetError(104, "reset")):
+        # CLAIM: the put landed, every answer was lost: the read shows our token, success (not busy, not a traceback)
+        fk = LedgerFake(transport_faults_for("PutItem", landed_first=True, exc=exc))
+        tok = migrate._claim(ledger, st, "r1", ledger_env(fk))
+        assert tok and fk.items["0001"]["claim_token"]["S"] == tok and [o for o, _ in fk.sent].count("PutItem") == retry.MAX_ATTEMPTS, type(exc)
+        # CLAIM: it never landed and the record is absent: nothing proves it is someone else's, so it is the failure itself, never `busy`
+        fk = LedgerFake(transport_faults_for("PutItem", exc=exc))
+        e = raises(retry.BudgetExhausted, lambda: migrate._claim(ledger, st, "r1", ledger_env(fk)))
+        assert e.ambiguous and e.__cause__ is exc and "0001" not in fk.items, type(exc)
+        # CLAIM: it never landed and another runner holds the step: the same refusal as for a failed condition
+        fk = LedgerFake(transport_faults_for("PutItem", exc=exc))
+        fk.items["0001"] = {"step_id": {"S": "0001"}, "state": {"S": "STARTED"}, "claim_token": {"S": "someone-else"}, "lease_until": {"N": "99999"}}
+        assert migrate._claim(ledger, st, "r1", ledger_env(fk)) is None
+        # RECORD: the update landed, every answer was lost: success
+        fk = LedgerFake()
+        tok = migrate._claim(ledger, st, "r1", ledger_env(fk))
+        fk.faults.update(transport_faults_for("UpdateItem", landed_first=True, exc=exc))
+        migrate._finish(ledger, st, tok, ledger_env(fk))
+        assert fk.items["0001"]["state"]["S"] == "APPLIED", type(exc)
+        # RECORD: it never landed and the step is still ours: the failure itself; someone else's claim: lost
+        fk = LedgerFake()
+        tok = migrate._claim(ledger, st, "r1", ledger_env(fk))
+        fk.faults.update(transport_faults_for("UpdateItem", exc=exc))
+        raises(retry.BudgetExhausted, lambda: migrate._finish(ledger, st, tok, ledger_env(fk)))
+        assert fk.items["0001"]["state"]["S"] == "STARTED"
+        fk.faults.update(transport_faults_for("UpdateItem", exc=exc))
+        fk.items["0001"]["claim_token"] = {"S": "someone-else"}
+        assert "lost its claim" in str(raises(migrate.MigrationError, lambda: migrate._finish(ledger, st, tok, ledger_env(fk))))
+        # RENEW: the extension landed, every answer was lost: the lease is a full term, success
+        clk, fk = Clocked(1000), LedgerFake()
+        env = migrate.Env(send=fk.send, sleep=fk.slept.append, clock=clk)
+        tok = migrate._claim(ledger, st, "r1", env)
+        clk.advance(10)
+        fk.faults.update(transport_faults_for("UpdateItem", landed_first=True, exc=exc))
+        migrate._renew(ledger, st, tok, env)
+        assert lease_left(fk, clk) == migrate.LEASE_S
+        # RELEASE never hides the error that led to it, even when its own write is lost
+        fk = LedgerFake()
+        tok = migrate._claim(ledger, st, "r1", ledger_env(fk))
+        fk.faults.update(transport_faults_for("UpdateItem", exc=exc))
+        migrate._release(ledger, st, tok, ledger_env(fk))
+    # an exception that is not a transport error surfaces untouched, on the first send
+    odd = ValueError("not a transport error")
+    fk = LedgerFake({"PutItem": [(False, odd)]})
+    assert raises(ValueError, lambda: migrate._claim(ledger, st, "r1", ledger_env(fk))) is odd and [o for o, _ in fk.sent].count("PutItem") == 1
+
+
+@test(False)
+def test_main_prints_one_line_and_exits_non_zero_for_a_refusal_a_budget_end_or_a_transport_error():
+    real_run = migrate.run
+    try:
+        cases = (("a migration failure", migrate.MigrationError("boom"), "FAILED: boom"), ("a refusal", migrate.MigrationRefused("no"), "REFUSED: no"),
+                 ("a budget end", retry.BudgetExhausted("PutItem", ddb.socket.timeout("timed out"), 5, 1.5, True), "ran out of budget after 5 attempt(s)"),
+                 ("an un-retried service error", DdbError("ValidationException", "bad", {}), "ValidationException"),
+                 ("a transport error", ddb.socket.timeout("timed out"), "timed out"), ("a refused connection", ddb.urllib.error.URLError(ConnectionRefusedError(111, "refused")), "refused"))
+        for label, exc, want in cases:
+            def boom(*a, **k):
+                raise exc
+            migrate.run = boom
+            err, out = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                rc = migrate.main(["migrate.py"])
+            lines = err.getvalue().splitlines()
+            assert rc == 1 and len(lines) == 1 and want in lines[0] and "Traceback" not in err.getvalue() and out.getvalue() == "", (label, rc, err.getvalue())
+        # an unrelated exception is a bug, not a result: it still surfaces
+        def odd(*a, **k):
+            raise ValueError("a bug")
+        migrate.run = odd
+        raises(ValueError, lambda: migrate.main(["migrate.py"]))
+    finally:
+        migrate.run = real_run
 
 
 @test(True)
