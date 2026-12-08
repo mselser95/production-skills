@@ -263,6 +263,10 @@ Keeps a 2048-entry cache.
 Follows RFC 2119 keywords.
 Follows ISO 8601 (from 1988).
 Watches the currently-running jobs.
+It is sorted by 2048 buckets.
+It runs in 2048 shards.
+It is split in 2000 rows.
+It waits until 2030 ms.
 EOT
 n=0
 while IFS= read -r line; do # RED: the real thing
@@ -273,6 +277,10 @@ I will check the widgets.
 We review the widgets.
 Fixes your repo.
 It doesn't help; it's your tool.
+It audits itself and myself.
+It guards ourselves.
+It trusts yourself.
+It trusts yourselves.
 EOT
 n=0
 while IFS= read -r line; do
@@ -285,6 +293,11 @@ Works with the format new in 2026.
 Changed in 2025.
 Released in May 2025.
 Snapshot 2025-03 only.
+Valid by 2027.
+Valid in 2025.
+Valid in 2025, the end.
+Valid until 2026.
+In 2025 skills changed.
 It is currently supported.
 EOT
 # a lone quote swallows nothing across lines: the dated phrase on the next body line is still seen

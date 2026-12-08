@@ -16,8 +16,8 @@ Sources: [1] Anthropic, "Skill authoring best practices"; [2] Claude Code sub-ag
 | desc-missing / desc-len / desc-xml | FAIL | [1] | non-empty, at most 1024 chars, no XML tag |
 | desc-when | FAIL | [1] | says WHEN to use the skill (a "Use when" style cue) |
 | desc-no-exclusion | FAIL | [3] | says when NOT to use it: a "not for <phrase>" clause or a hand-off naming another existing skill |
-| desc-voice | FAIL | [1] | third person: no me/my/we/our/you/your/lowercase us, and no pronoun "I" (followed by a lowercase word or 'm/'ll/'ve/'d, not after Phase/Type/Class-style nouns, not before `/` or `-`) outside the exempt quote forms |
-| desc-time | FAIL | [1] | no "as of", "new in", "newly", "currently", "recently", "now supports", "at the moment", "for now" (not inside a hyphenated compound), and no year after in/since/as of/until/by or a month name, or as YYYY-MM; a bare number such as port 2049, RFC 2119 or a 2048-entry cache is never a date |
+| desc-voice | FAIL | [1] | third person: no me/my/myself/we/our/ourselves/you/your/yourself/yourselves/lowercase us, and no pronoun "I" (followed by a lowercase word or 'm/'ll/'ve/'d, not after Phase/Type/Class-style nouns, not before `/` or `-`) outside the exempt quote forms |
+| desc-time | FAIL | [1] | no "as of", "new in", "newly", "currently", "recently", "now supports", "at the moment", "for now" (not inside a hyphenated compound), and no year after in/since/as of/until/by or a month name, or as YYYY-MM; a number followed by a listed quantity noun or unit (in 2048 shards, until 2030 ms; the list is explicit, so "in 2025 skills changed" stays RED) and a bare number such as port 2049, RFC 2119 or a 2048-entry cache is never a date |
 | trigger-dup | FAIL | [3] | no trigger phrase shared verbatim by two skills |
 | trigger-overlap | FAIL | [3] | "Use when" clauses sharing at least 4 normalised words and 60% of the smaller set, neither description naming the other skill |
 | trigger-overlap-warn | WARN | [3] | the same at 20% and 2 words; calibrated so cross-referenced real pairs (up to 0.27) are quiet |

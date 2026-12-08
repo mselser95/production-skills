@@ -67,7 +67,7 @@ QUOTED_RE = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d|\u2018[^\u2019\n]*\u
 # Second person and plural first person, any case, never inside a compound (you-know, we/they). 'us' is lowercase only
 # (US-East is a region); bare 'I' only when it is a pronoun in practice: not before / or -, not after a numeral-like noun
 # (Phase I, Type I), and followed by a lowercase word or a contraction ("I will", "I'm"). Still missed: a sentence-final "I".
-VOICE_RE = re.compile(r"(?<![\w/-])(?:(?i:me|my|mine|we|our|ours|you|your|yours)|us)(?![\w/-])")
+VOICE_RE = re.compile(r"(?<![\w/-])(?:(?i:me|my|mine|myself|we|our|ours|ourselves|you|your|yours|yourself|yourselves)|us)(?![\w/-])")
 VOICE_I_RE = re.compile(r"(?<![\w/-])I(?:'m|'ll|'ve|'d|(?=\s+[a-z]))(?![/-])")
 VOICE_I_NOUN_RE = re.compile(r"\b(?:Phase|Type|Class|Tier|Level|Stage|Part|Group|Grade|Category|Annex|Appendix|Section|Step|Mode|Gen|Generation)\s+$")
 
@@ -92,9 +92,12 @@ def voice_hit(desc):
 # A bare year counts only with temporal context (in/since/as of/until/by/a month name before it, or -MM after it) and never
 # as part of an identifier, unit or hyphenated compound (RFC 2119, port 2049, 2048-entry, ISO 8601 (from 1988)).
 _YEAR = r"(?:19|20)\d{2}"
+# a year-sized number followed by a quantity noun or unit is a count ("by 2048 buckets", "in 2000 rows", "until 2030 ms"), not a date.
+# An explicit list rather than any plural word: "in 2025 skills changed" must stay RED. Missed: a count of a noun not listed.
+_UNIT = r"(?:ms|us|ns|kb|mb|gb|tb|kib|mib|gib|bytes?|bits?|rows?|shards?|buckets?|entries|entry|items?|lines?|files?|nodes?|records?|requests?|users?|keys?|tokens?|chars?|threads?|workers?|slots?|pages?|blocks?|cores?|ports?|connections?|iterations?|seconds?|minutes?|hours?)"
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 TIME_RE = re.compile(r"(?<![\w-])(?:as of|new in|newly|currently|recently|now supports|at the moment|for now)(?![\w-])"
-                     r"|(?<![\w-])(?:(?:in|since|as of|until|by)|" + _MONTH + r")\s+" + _YEAR + r"(?!\w|-[A-Za-z])"
+                     r"|(?<![\w-])(?:(?:in|since|as of|until|by)|" + _MONTH + r")\s+" + _YEAR + r"(?!\w|-[A-Za-z]|\s+" + _UNIT + r"\b)"
                      r"|(?<![\w-])" + _YEAR + r"-(?:0[1-9]|1[0-2])(?![\w-])", re.I)
 # body text cites papers by year ("(2014)") and says "currently" about the present design: only the dated-claim phrases count there
 BODY_TIME_RE = re.compile(r"(?<![\w-])(?:as of (?:19|20)\d{2}|new in|newly (?:added|released)|recently|now supports|at the moment|for now)(?![\w-])", re.I)
