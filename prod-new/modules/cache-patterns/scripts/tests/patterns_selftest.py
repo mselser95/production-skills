@@ -11,6 +11,9 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.dirname(os.path.dirname(HERE))
+lspec = importlib.util.spec_from_file_location("http_cache_lint_under_test", os.path.join(MOD, "scripts", "http_cache_lint.py"))
+lint = importlib.util.module_from_spec(lspec)
+lspec.loader.exec_module(lint)
 spec = importlib.util.spec_from_file_location("patterns_check_under_test", os.path.join(MOD, "scripts", "patterns_check.py"))
 chk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(chk)
@@ -124,6 +127,7 @@ red("a contract no row lists", "INDEX", lambda d: shutil.copy(os.path.join(d, "p
 red("a pattern's row is deleted", "INDEX", lambda d: edit(d, "patterns/patterns.tsv", "guards\tcontracts/guards.md\tvectors/guards.json\tguards\n", ""))
 red("the header is wrong", "INDEX", lambda d: edit(d, "patterns/patterns.tsv", "pattern\tcontract\tvectors\tsubjects", "pattern\tcontract\tvectors"))
 red("patterns.tsv is gone", "INDEX", lambda d: os.remove(os.path.join(d, "patterns/patterns.tsv")))
+red("the http row is deleted", "INDEX", lambda d: edit(d, "patterns/patterns.tsv", "http\tcontracts/http.md\tvectors/http.json\thttp_shared_cache\n", ""))
 # ---- CONTRACT
 red("a contract loses its Bound section", "CONTRACT", lambda d: edit(d, "patterns/contracts/negative.md", "## Bound\n", "## Limit\n"))
 red("a contract stops naming a vector", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "`aside.write-deletes-never-sets`", "aside.write-deletes-never-sets", count=1))
@@ -131,6 +135,8 @@ red("a contract has no numbered rule", "CONTRACT", lambda d: wr(d, "patterns/con
 red("a guarded contract loses its Store requirements", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "## Store requirements\n", "## Notes\n"))
 red("the guards contract loses its Store requirements", "CONTRACT", lambda d: edit(d, "patterns/contracts/guards.md", "## Store requirements\n", "## Notes\n"))
 red("a Store requirements section drops the cache-redis sentence", "CONTRACT", lambda d: edit(d, "patterns/contracts/write_through.md", "cache-redis as shipped cannot do this", "cache-redis cannot do this"))
+red("the http contract stops naming a vector", "CONTRACT", lambda d: edit(d, "patterns/contracts/http.md", "`http.vary-star-never-matches`", "http.vary-star-never-matches", count=1))
+red("the http contract loses its Bound section", "CONTRACT", lambda d: edit(d, "patterns/contracts/http.md", "## Bound\n", "## Limit\n"))
 # ---- VECTORS
 red("a vector step has an unknown op", "VECTORS", lambda d: edit(d, "patterns/vectors/aside.json", '{"op": "tick", "ms": 1000}', '{"op": "advance", "ms": 1000}', count=2))
 red("a vector file declares another pattern", "VECTORS", lambda d: edit(d, "patterns/vectors/swr.json", '"pattern": "swr"', '"pattern": "negative"'))
@@ -143,25 +149,55 @@ red("a vector file is still schema 1", "VECTORS", lambda d: edit(d, "patterns/ve
 red("an interleave names its tasks as an object", "VECTORS", lambda d: jedit(d, "patterns/vectors/aside.json", lambda j: next(s for v in j["vectors"] for s in v["steps"] if s["op"] == "interleave").update(tasks={"r": {"do": "get", "key": "u:1"}})))
 red("expect misspells a result field", "VECTORS", lambda d: edit(d, "patterns/vectors/read_through.json", '"b": {"source": "hit"}', '"b": {"sorce": "hit"}'))
 red("a vector file is not JSON", "VECTORS", lambda d: edit(d, "patterns/vectors/ttl_jitter.json", '{"schema": 2,', '{schema: 2,'))
+red("an http vector has an unknown step key", "VECTORS", lambda d: sub_all(d, "patterns/vectors/http.json", '{"op": "request", "url": "/a", "as": "a"}', '{"op": "request", "url": "/a", "as": "a", "hdrs": {}}'))
+red("an http vector has an unknown op", "VECTORS", lambda d: jedit(d, "patterns/vectors/http.json", lambda j: j["vectors"][0]["steps"].append({"op": "advance", "s": 1})))
+red("an http vector misspells a response field", "VECTORS", lambda d: jedit(d, "patterns/vectors/http.json", lambda j: j["vectors"][0]["expect"]["responses"]["b"].update(bdy="x")))
+red("an http vector uses an upper-case header name", "VECTORS", lambda d: jedit(d, "patterns/vectors/http.json", lambda j: j["vectors"][0]["steps"][0].update(headers={"Accept": "x"})))
+red("an http vector names a label no step produces", "VECTORS", lambda d: jedit(d, "patterns/vectors/http.json", lambda j: j["vectors"][0]["expect"]["responses"].update(zz={"status": 200})))
+red("an http vector asserts nothing", "VECTORS", lambda d: jedit(d, "patterns/vectors/http.json", lambda j: j["vectors"][0].update(expect={})))
 # ---- SUBJECT
 red("a registered subject is removed", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", '"lease": LeaseFlight, ', ''))
 red("a registered subject no pattern names", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", '"swr": StaleCache,', '"swr": StaleCache, "ghost": CacheAside,'))
 red("a subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", "    def _get(self, node, key):\n        slot, token = self._slot(key), None", "    def _gett(self, node, key):\n        slot, token = self._slot(key), None"))
+red("the http subject is unregistered", "SUBJECT", lambda d: edit(d, "patterns/ref/patterns.py", ' "http_shared_cache": HttpSharedCache,', ''))
+red("the http subject class loses its _get", "SUBJECT", lambda d: edit(d, "patterns/ref/http_cache.py", "    def _get(self, req):", "    def _gett(self, req):"))
 # ---- TESTS
 red("a vector no test names", "TESTS", lambda d: edit(d, "patterns/tests/test_patterns.py", "'aside.miss-fills-then-hits'", "'aside.miss-fills-then-hit'"))
 red("a mutant kills a vector that does not exist", "TESTS", lambda d: edit(d, "patterns/tests/mutants.py", "'aside.write-deletes-never-sets'),", "'aside.write-deletes-never-set'),"))
 red("a pattern has no mutant", "TESTS", lambda d: sub_all(d, "patterns/tests/mutants.py", "'guards.", "'guardz."))
 red("the mutant table is missing", "TESTS", lambda d: os.remove(os.path.join(d, "patterns/tests/mutants.py")))
+red("an http vector is not named by any test", "TESTS", lambda d: edit(d, "patterns/tests/test_patterns.py", "'http.expires-alone-gives-the-lifetime'", "'http.expires-alone-gives-the-lifetim'"))
+red("the http pattern has no mutant", "TESTS", lambda d: sub_all(d, "patterns/tests/mutants.py", "'http.", "'httpz."))
 # ---- TIME
 red("a vector sleeps", "TIME", lambda d: edit(d, "patterns/vectors/aside.json", '{"op": "tick", "ms": 1000}', '{"op": "sleep", "ms": 1000}', count=2))
 red("the reference calls sleep", "TIME", lambda d: wr(d, "patterns/ref/core.py", rd(d, "patterns/ref/core.py") + "\n\ndef _zz(sleep):\n    sleep(1)\n"))
 red("a test calls sleep", "TIME", lambda d: wr(d, "patterns/tests/test_patterns.py", rd(d, "patterns/tests/test_patterns.py") + "\n\ndef _zz(clock):\n    clock.sleep(1)\n"))
+red("an http vector sleeps", "TIME", lambda d: jedit(d, "patterns/vectors/http.json", lambda j: j["vectors"][0]["steps"].append({"op": "sleep", "s": 1})))
+red("the http simulator calls sleep", "TIME", lambda d: wr(d, "patterns/ref/http_cache.py", rd(d, "patterns/ref/http_cache.py") + "\n\ndef _zz(sleep):\n    sleep(1)\n"))
 # ---- HERMETIC
+red("the http simulator imports time", "HERMETIC", lambda d: edit(d, "patterns/ref/http_cache.py", "from .core import", "import time\nfrom .core import"))
+red("the http simulator imports a socket module", "HERMETIC", lambda d: edit(d, "patterns/ref/http_cache.py", "from .core import", "import socket\nfrom .core import"))
 red("the reference imports the random module", "HERMETIC", lambda d: edit(d, "patterns/ref/patterns.py", "import math\n", "import math\nimport random\n"))
 red("the reference imports time", "HERMETIC", lambda d: edit(d, "patterns/ref/core.py", "MAX_STEPS = 20000", "import time\n\nMAX_STEPS = 20000"))
 red("the reference opens the network", "HERMETIC", lambda d: edit(d, "patterns/ref/core.py", "MAX_STEPS = 20000", "from socket import socket\n\nMAX_STEPS = 20000"))
 red("the reference reads the filesystem", "HERMETIC", lambda d: edit(d, "patterns/ref/core.py", "MAX_STEPS = 20000", "import os\n\nMAX_STEPS = 20000"))
 red("the runner imports threading", "HERMETIC", lambda d: edit(d, "patterns/ref/runner.py", "import json\n", "import json\nimport threading\n"))
+red("a ref module is named like a standard-library module", "SHADOW", lambda d: shutil.copy(os.path.join(d, "patterns/ref/core.py"), os.path.join(d, "patterns/ref/http.py")))
+red("a script is named like a standard-library module", "SHADOW", lambda d: shutil.copy(os.path.join(d, "scripts/patterns_check.py"), os.path.join(d, "scripts/json.py")))
+red("a ref package is named like a standard-library module", "SHADOW", lambda d: wr(d, "patterns/ref/random/__init__.py", ""))
+
+
+def _stdlib_imports():
+    ref = os.path.join(MOD, "patterns", "ref")
+    for how, args in (("cwd", ["-B", "-c", "import urllib.request, http.client"]),
+                      ("sys.path[0]", ["-B", "-c", "import sys; sys.path.insert(0, %r); import urllib.request, http.client" % ref])):
+        r = subprocess.run([sys.executable] + args, cwd=ref, capture_output=True, text=True)
+        if r.returncode != 0:
+            return "with ref/ as %s: %s" % (how, (r.stderr.strip().splitlines() or [""])[-1])
+    return None
+
+
+CASES.append(("ref/ shadows nothing: urllib.request and http.client import with ref/ as cwd and as sys.path[0]", _stdlib_imports, None))
 # ---- honest edits that must stay green
 green("the vectors of a file are reordered", lambda d: wr(d, "patterns/vectors/guards.json", json.dumps({**json.loads(rd(d, "patterns/vectors/guards.json")), "vectors": json.loads(rd(d, "patterns/vectors/guards.json"))["vectors"][::-1]})))
 green("a vector file is reformatted", lambda d: wr(d, "patterns/vectors/swr.json", json.dumps(json.loads(rd(d, "patterns/vectors/swr.json")), indent=4)))
@@ -171,6 +207,160 @@ green("an unregistered helper class is added", lambda d: wr(d, "patterns/ref/pat
 green("the reference imports json", lambda d: edit(d, "patterns/ref/core.py", "MAX_STEPS = 20000", "import json\n\nMAX_STEPS = 20000"))
 green("a README sits beside the contracts folder", lambda d: wr(d, "patterns/NOTES.md", "# notes\n"))
 green("patterns.tsv has trailing blank lines", lambda d: wr(d, "patterns/patterns.tsv", rd(d, "patterns/patterns.tsv") + "\n\n"))
+
+
+# ---- the header lint (scripts/http_cache_lint.py) over the example files patterns/http/{routes.cache.json,headers.sample.json}
+def _lint_docs():
+    return (json.loads(rd(MOD, "patterns/http/routes.cache.json")), json.loads(rd(MOD, "patterns/http/headers.sample.json")))
+
+
+def _sample(samples, route):
+    return next(r["headers"] for r in samples["responses"] if r["route"] == route)
+
+
+def lint_red(name, rule, mutate):
+    """The honest example is clean first (a control), then ONE mutation of the routes or the samples must produce `rule`."""
+    def fn():
+        routes, samples = _lint_docs()
+        base, _ = lint.lint(routes, samples)
+        if base:
+            return "the unmutated example is not clean: %r" % base[:2]
+        mutate(routes, samples)
+        found, _ = lint.lint(routes, samples)
+        return None if any(f[1] == rule for f in found) else "expected %s, got %r" % (rule, [f[1] for f in found])
+    CASES.append(("LINT %s: %s" % (rule, name), fn, None))
+
+
+def lint_green(name, mutate):
+    def fn():
+        routes, samples = _lint_docs()
+        mutate(routes, samples)
+        found, _ = lint.lint(routes, samples)
+        return None if not found else "an honest header set was flagged: %r" % found[:2]
+    CASES.append(("LINT GREEN %s" % name, fn, None))
+
+
+def _hdr(route, **kw):
+    def m(routes, samples):
+        _sample(samples, route).update(kw)
+    return m
+
+
+def _drop(route, key):
+    def m(routes, samples):
+        _sample(samples, route).pop(key)
+    return m
+
+
+@case("lint control: the example files are clean through the command line, with one note")
+def _lint_control():
+    r = subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "scripts", "http_cache_lint.py"), "--routes", os.path.join(MOD, "patterns/http/routes.cache.json"),
+                        "--samples", os.path.join(MOD, "patterns/http/headers.sample.json")], capture_output=True, text=True)
+    lines = r.stdout.strip().splitlines()
+    if r.returncode != 0 or lines[-1:] != ["http-cache-lint: FINDINGS 0"] or sum(1 for ln in lines if ln.startswith("NOTE /catalog")) != 1:
+        return "rc=%d: %s" % (r.returncode, r.stdout[-300:])
+    return None
+
+
+@case("lint: a malformed routes file is refused with exit 2, never read as clean")
+def _lint_invalid():
+    d = tempfile.mkdtemp(prefix="lint-invalid-")
+    try:
+        routes, samples = _lint_docs()
+        routes["routes"][0]["audience"] = "everyone"
+        for name, doc in (("r.json", routes), ("s.json", samples)):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "scripts", "http_cache_lint.py"), "--routes", os.path.join(d, "r.json"),
+                            "--samples", os.path.join(d, "s.json")], capture_output=True, text=True)
+        return None if r.returncode == 2 and r.stdout.strip().splitlines()[-1].startswith("http-cache-lint: INVALID") else "rc=%d: %s" % (r.returncode, r.stdout[-200:])
+    finally:
+        shutil.rmtree(d)
+
+
+lint_red("per-user content without private or no-store", "PER-USER-SHARED", _hdr("/account", **{"cache-control": "max-age=60"}))
+lint_red("per-user content with s-maxage", "PERSONALISED-DIRECTIVE", _hdr("/account", **{"cache-control": "private, s-maxage=60, max-age=60"}))
+lint_red("per-user content with public", "PERSONALISED-DIRECTIVE", _hdr("/account", **{"cache-control": "public, max-age=60"}))
+lint_red("public route that sets a cookie", "SET-COOKIE-CACHEABLE", _hdr("/catalog", **{"set-cookie": "sid=1"}))
+lint_red("the Vary a declared header needs is missing", "MISSING-VARY", _drop("/catalog", "vary"))
+lint_red("public route varies on Cookie", "VARY-ON-PUBLIC", _hdr("/catalog", vary="accept-language, cookie"))
+lint_red("public route with Vary: *", "VARY-ON-PUBLIC", _hdr("/catalog", vary="*"))
+lint_red("no-store on a never route that declares validators", "NO-STORE-VALIDATORS", lambda routes, samples: routes["routes"][5].update(validators=True))
+lint_red("a per-user route made cacheable by CDN-Cache-Control", "TARGETED-CACHE-CONTROL", _hdr("/account", **{"CDN-Cache-Control": "max-age=600"}))
+lint_red("a never-cache route made cacheable by Surrogate-Control", "TARGETED-CACHE-CONTROL", _hdr("/health", **{"surrogate-control": "max-age=60"}))
+lint_red("a field-qualified private does not protect a per-user route", "PER-USER-SHARED", _hdr("/account", **{"cache-control": 'private="set-cookie", max-age=60'}))
+lint_red("a field-qualified private in capitals does not protect a per-user route", "PER-USER-SHARED", _hdr("/account", **{"cache-control": 'PRIVATE="x", max-age=60'}))
+lint_red("a list-valued Cache-Control is read, not taken as empty", "PERSONALISED-DIRECTIVE", _hdr("/account", **{"cache-control": ["private", "s-maxage=600", "max-age=60"]}))
+lint_red("mixed-case directive names are still found", "PERSONALISED-DIRECTIVE", _hdr("/account", **{"cache-control": "Private, S-Maxage=600, max-age=60"}))
+lint_red("no-store on a route declared with validators", "NO-STORE-VALIDATORS", _hdr("/account", **{"cache-control": "no-store"}))
+lint_red("a never-cache route with a max-age", "NEVER-CACHEABLE", _hdr("/health", **{"cache-control": "no-store, max-age=60"}))
+lint_red("a never-cache route without no-store", "NEVER-CACHEABLE", _hdr("/health", **{"cache-control": "private"}))
+lint_red("the lifetime differs from the intent", "LIFETIME-MISMATCH", _hdr("/catalog", **{"cache-control": "public, s-maxage=600"}))
+lint_red("the route is meant to revalidate and emits no validator", "VALIDATORS-MISSING", _drop("/account", "etag"))
+@case("lint note: a validator next to no-store on a route that did not declare validators is a note, never a finding")
+def _lint_note():
+    routes, samples = _lint_docs()
+    _sample(samples, "/health")["etag"] = '"h-1"'
+    found, notes = lint.lint(routes, samples)
+    return None if not found and any(n[0] == "/health" for n in notes) else "findings=%r notes=%r" % (found, notes)
+
+
+@case("lint note: any route carrying a targeted cache-control header gets a note")
+def _lint_targeted_note():
+    routes, samples = _lint_docs()
+    _sample(samples, "/catalog")["cdn-cache-control"] = "max-age=300"
+    found, notes = lint.lint(routes, samples)
+    return None if not found and any(n[0] == "/catalog" and "targeted cache control is outside this lint" in n[1] for n in notes) else "findings=%r notes=%r" % (found, notes)
+
+
+def _cli(routes_text, samples_text):
+    d = tempfile.mkdtemp(prefix="lint-dup-")
+    try:
+        for name, text in (("r.json", routes_text), ("s.json", samples_text)):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        return subprocess.run([sys.executable, "-I", "-B", os.path.join(MOD, "scripts", "http_cache_lint.py"), "--routes", os.path.join(d, "r.json"),
+                               "--samples", os.path.join(d, "s.json")], capture_output=True, text=True)
+    finally:
+        shutil.rmtree(d)
+
+
+_ROUTES = '{"schema": 1, "routes": [{"route": "/account", "audience": "per-user", "max_age": 60}]}'
+
+
+@case("lint: a duplicate JSON key is refused with exit 2 (the later key must not hide the earlier one)")
+def _lint_dup_key():
+    hidden = '{"schema": 1, "responses": [{"route": "/account", "headers": {"cache-control": "public, s-maxage=600", "cache-control": "private, max-age=60"}}]}'
+    r = _cli(_ROUTES, hidden)
+    return None if r.returncode == 2 and "duplicate JSON key" in r.stdout else "rc=%d: %s" % (r.returncode, r.stdout[-200:])
+
+
+@case("lint: two header names that differ only in case are refused with exit 2")
+def _lint_dup_case():
+    two = '{"schema": 1, "responses": [{"route": "/account", "headers": {"Cache-Control": "public, s-maxage=600", "cache-control": "private, max-age=60"}}]}'
+    r = _cli(_ROUTES, two)
+    return None if r.returncode == 2 and "given twice" in r.stdout else "rc=%d: %s" % (r.returncode, r.stdout[-200:])
+
+
+@case("lint control: the same CLI accepts the honest file without the duplicate")
+def _lint_dup_control():
+    ok = '{"schema": 1, "responses": [{"route": "/account", "headers": {"cache-control": "private, max-age=60"}}]}'
+    r = _cli(_ROUTES, ok)
+    return None if r.returncode == 0 and r.stdout.strip().endswith("FINDINGS 0") else "rc=%d: %s" % (r.returncode, r.stdout[-200:])
+
+
+lint_red("a sample for an undeclared route", "UNDECLARED-ROUTE", lambda routes, samples: samples["responses"].append({"route": "/x", "headers": {"cache-control": "no-store"}}))
+lint_red("a declared route has no sample", "NO-SAMPLE", lambda routes, samples: samples["responses"].pop())
+lint_green("a public route with a targeted header", _hdr("/catalog", **{"cdn-cache-control": "max-age=300"}))
+lint_green("a per-user route whose targeted header says no-store", _hdr("/account", **{"cdn-cache-control": "no-store"}))
+lint_green("a list-valued Cache-Control that is honest", _hdr("/account", **{"cache-control": ["private", "max-age=60"]}))
+lint_green("mixed-case header and directive names", lambda routes, samples: (_sample(samples, "/account").clear(), _sample(samples, "/account").update({"Cache-Control": "PRIVATE, Max-Age=60", "ETag": '"a-9"'})))
+lint_green("header names in capitals and the directive order changed", lambda routes, samples: _sample(samples, "/account").update({"Cache-Control": "max-age=60, private"}) or _sample(samples, "/account").pop("cache-control"))
+lint_green("a per-user route with a longer intended lifetime", lambda routes, samples: (routes["routes"][2].update(max_age=120), _hdr("/account", **{"cache-control": "private, max-age=120"})(routes, samples)))
+lint_green("a public route that also states max-age next to s-maxage", _hdr("/catalog", **{"cache-control": "public, s-maxage=60, max-age=60, stale-while-revalidate=30, stale-if-error=300"}))
+lint_green("a public route varies on two harmless headers", _hdr("/catalog", vary="Accept-Encoding, Accept-Language"))
+lint_green("a never-cache route says no-store, max-age=0", _hdr("/health", **{"cache-control": "no-store, max-age=0"}))
+lint_green("a per-user private response that sets a cookie", _hdr("/account", **{"set-cookie": "sid=1; HttpOnly"}))
 
 
 def _can_assemble():

@@ -39,12 +39,94 @@ def load_ref(ref_dir):
     sys.modules[name] = pkg
     spec.loader.exec_module(pkg)
     mod = importlib.import_module(name + ".patterns")
+    mod.http_cache = importlib.import_module(name + ".http_cache")  # the shared-cache simulator (pattern `http`), see run_http
     return mod
+
+
+HTTP_SUBJECT = "http_shared_cache"
+HTTP_TOP = {"id", "title", "subject", "config", "origin", "steps", "expect", "demonstrates"}
+HTTP_STEPS = {"request": ({"method", "url", "headers", "as"}, {"url"}), "tick": ({"s"}, {"s"}),
+              "origin_set": ({"url", "resource"}, {"url", "resource"}), "origin_down": ({"down"}, {"down"}), "drain": (set(), set())}
+HTTP_EXPECT = {"responses", "origin", "stored", "pending"}
+HTTP_RESPONSE_KEYS = {"status", "body", "source", "age", "headers"}
+HTTP_ORIGIN_KEYS = {"calls", "conditional", "bodies_sent"}
+HTTP_RESOURCE_KEYS = {"status", "headers", "body", "body_by", "etag_by", "unsafe_status"}
+HTTP_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH"}
+
+
+def validate_http(doc, fname):
+    """Schema errors of a file of the `http` pattern (schema 2, different vector keys: see vectors/SCHEMA.md, "The http pattern")."""
+    errs, seen = [], set()
+    for v in doc["vectors"]:
+        vid = v.get("id") if isinstance(v, dict) else None
+        tag = "%s:%s" % (fname, vid)
+        if not isinstance(v, dict):
+            errs.append("%s: a vector must be an object" % fname)
+            continue
+        if not isinstance(vid, str) or not re.fullmatch(r"http\.[a-z0-9-]+", vid) or vid in seen:
+            errs.append("%s: id must look like http.slug and be unique" % tag)
+        seen.add(vid)
+        for k in set(v) - HTTP_TOP:
+            errs.append("%s: unknown key %r" % (tag, k))
+        for k in ("title", "subject", "config", "steps", "expect"):
+            if k not in v:
+                errs.append("%s: missing %r" % (tag, k))
+        if v.get("subject") != HTTP_SUBJECT:
+            errs.append("%s: subject must be %s" % (tag, HTTP_SUBJECT))
+        if not isinstance(v.get("config"), dict) or not isinstance(v.get("steps"), list) or not isinstance(v.get("expect"), dict):
+            errs.append("%s: config, expect must be objects and steps a list" % tag)
+            continue
+        origin = v.get("origin") or {}
+        for k in set(origin) - {"resources"}:
+            errs.append("%s: unknown origin key %r" % (tag, k))
+        resources = list((origin.get("resources") or {}).values()) + [s["resource"] for s in v["steps"] if isinstance(s, dict) and isinstance(s.get("resource"), dict)]
+        for r in resources:
+            for k in set(r) - HTTP_RESOURCE_KEYS:
+                errs.append("%s: unknown resource key %r" % (tag, k))
+            for k in r.get("headers", {}):
+                if k != k.lower():
+                    errs.append("%s: resource header %r must be lower case" % (tag, k))
+        labels = set()
+        for i, s in enumerate(v["steps"]):
+            op = s.get("op") if isinstance(s, dict) else None
+            if op not in HTTP_STEPS:
+                errs.append("%s: step %d: unknown op %r" % (tag, i, op))
+                continue
+            allowed, required = HTTP_STEPS[op]
+            for k in set(s) - allowed - {"op"}:
+                errs.append("%s: step %d (%s): unknown key %r" % (tag, i, op, k))
+            for k in required - set(s):
+                errs.append("%s: step %d (%s): missing %r" % (tag, i, op, k))
+            if op == "tick" and (not isinstance(s.get("s"), int) or isinstance(s.get("s"), bool) or s["s"] < 0):
+                errs.append("%s: step %d: s must be a non-negative integer (seconds)" % (tag, i))
+            if op == "request":
+                if s.get("method", "GET") not in HTTP_METHODS:
+                    errs.append("%s: step %d: method must be one of %s" % (tag, i, sorted(HTTP_METHODS)))
+                for k in s.get("headers", {}):
+                    if k != k.lower():
+                        errs.append("%s: step %d: request header %r must be lower case" % (tag, i, k))
+            if "as" in s:
+                if s["as"] in labels:
+                    errs.append("%s: step %d: label %r is used twice" % (tag, i, s["as"]))
+                labels.add(s["as"])
+        for k in set(v["expect"]) - HTTP_EXPECT:
+            errs.append("%s: unknown expect key %r" % (tag, k))
+        for lab, want in v["expect"].get("responses", {}).items():
+            if lab not in labels:
+                errs.append("%s: expect.responses names %r, no step produces it" % (tag, lab))
+            for f in set(want if isinstance(want, dict) else {}) - HTTP_RESPONSE_KEYS:
+                errs.append("%s: expect.responses.%s: unknown field %r" % (tag, lab, f))
+        for f in set(v["expect"].get("origin", {})) - HTTP_ORIGIN_KEYS:
+            errs.append("%s: expect.origin: unknown field %r" % (tag, f))
+    return errs
 
 
 def validate(doc, subjects, fname="?"):
     """Schema errors of one vector file, as strings. Strict: an unknown key is an error, never ignored."""
     errs = []
+    if isinstance(doc, dict) and doc.get("pattern") == "http" and set(doc) == {"schema", "pattern", "vectors"} and doc["schema"] == SCHEMA_VERSION \
+            and isinstance(doc["vectors"], list) and doc["vectors"]:
+        return validate_http(doc, fname)
     if not isinstance(doc, dict) or set(doc) != {"schema", "pattern", "vectors"}:
         return ["%s: top level must be exactly {schema, pattern, vectors}" % fname]
     if doc["schema"] != SCHEMA_VERSION:
@@ -155,9 +237,24 @@ def match(want, got, path, out):
         out.append("%s: want %s, got %r" % (path, json.dumps(want), got))
 
 
+def run_http(vec, ref, core):
+    try:
+        obs = ref.http_cache.simulate(vec)
+    except (core.SchemaError, core.ConfigError) as e:
+        return ["schema: %s" % e]
+    except Exception as e:  # a bug in the simulator: the vector fails, never the whole run
+        return ["crash %s: %s" % (type(e).__name__, e)]
+    out = []
+    for k, want in vec["expect"].items():
+        match(want, obs[k], k, out)
+    return out
+
+
 def run_vector(vec, ref):
     """-> list of problems (empty = the vector passes)."""
     core = sys.modules[ref.__name__.rsplit(".", 1)[0] + ".core"]
+    if vec.get("subject") == HTTP_SUBJECT:
+        return run_http(vec, ref, core)
     world = ref.World(vec)
     try:
         subj = ref.SUBJECTS[vec["subject"]](world, vec["config"])
@@ -226,7 +323,7 @@ def run_vector(vec, ref):
             elif op == "fill_many":
                 subj.fill_many(s["count"], s["prefix"], s["value"])
     except Exception as e:  # a livelock, a bug in the subject: the vector fails, never the whole run
-        return ["%s: %s" % (type(e).__name__, e)]
+        return ["crash %s: %s" % (type(e).__name__, e)]
     calls = {"origin_load": world.origin.calls.get("load", 0), "origin_commit": world.origin.calls.get("commit", 0),
              "store_get": world.store.calls.get("get", 0), "store_set": world.store.calls.get("set", 0),
              "store_delete": world.store.calls.get("delete", 0), "store_set_nx": world.store.calls.get("set_nx", 0)}
