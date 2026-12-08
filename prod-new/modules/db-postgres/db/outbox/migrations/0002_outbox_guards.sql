@@ -12,6 +12,10 @@
 -- that is not greater than the key's current maximum. Two writers racing on one key therefore commit in seq order,
 -- or the loser fails with check_violation and its whole transaction (business row included) rolls back. The lock
 -- is held to the end of the transaction, so keep it short; the application role's lock_timeout (2 s) bounds the wait.
+-- Under REPEATABLE READ or SERIALIZABLE the max(seq) read could come from a snapshot taken before the lock wait, so a LOWER seq
+-- could commit after a higher one: those isolation levels are refused. One transaction that inserts several keys takes their
+-- locks in insertion order: two such transactions in opposite orders deadlock (the server detects it and aborts one, as
+-- deadlock_detected); a writer that inserts several keys sorts them first. `head` is set here: true iff the key has no unpublished row.
 -- After the cleanup deletes every row of a key, the key's maximum starts over: seq is only compared among live rows.
 -- UPDATE: only delivery bookkeeping may change (published_at, status, attempts, next_attempt_at, last_error).
 -- The relay role holds UPDATE on the whole table (a grant cannot name columns for tables created later); this
@@ -26,6 +30,11 @@ BEGIN
     RAISE EXCEPTION 'outbox: seq % of key % is not greater than the key''s current maximum (a writer must take seq under the aggregate lock)', NEW.seq, NEW.key
       USING ERRCODE = 'check_violation';
   END IF;
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'outbox: insert under % isolation is refused (the guard reads the key''s maximum seq after waiting for its lock; only READ COMMITTED sees the winner''s commit)', current_setting('transaction_isolation')
+      USING ERRCODE = 'invalid_transaction_state';
+  END IF;
+  NEW.head := NOT EXISTS (SELECT 1 FROM outbox.outbox AS u WHERE u.key = NEW.key AND u.published_at IS NULL);
   NEW.txid := pg_current_xact_id();
   NEW.created_at := now();
   NEW.status := 'pending';
@@ -37,6 +46,10 @@ BEGIN
 END
 $fn$;
 
+-- A new function is executable by PUBLIC by default, and a schema-level default privilege cannot take that away (it only adds).
+-- The definer guard is therefore revoked explicitly; a trigger function needs no EXECUTE by the role whose insert fires it.
+REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;
+
 CREATE TRIGGER outbox_guard_insert BEFORE INSERT ON outbox.outbox
   FOR EACH ROW EXECUTE FUNCTION outbox.guard_insert();
 
@@ -46,9 +59,13 @@ BEGIN
      OR NEW.seq IS DISTINCT FROM OLD.seq OR NEW.topic IS DISTINCT FROM OLD.topic
      OR NEW.event_type IS DISTINCT FROM OLD.event_type OR NEW.payload IS DISTINCT FROM OLD.payload
      OR NEW.headers IS DISTINCT FROM OLD.headers OR NEW.dedup_key IS DISTINCT FROM OLD.dedup_key
-     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
-    RAISE EXCEPTION 'outbox rows are immutable: only published_at, status, attempts, next_attempt_at and last_error may change'
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at
+     OR (OLD.published_at IS NOT NULL AND NEW.published_at IS NULL) THEN
+    RAISE EXCEPTION 'outbox rows are immutable: only published_at (set once, never cleared), status, attempts, next_attempt_at, last_error and head may change'
       USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  IF NEW.published_at IS NOT NULL THEN
+    NEW.head := false;                 -- a published row is no longer a head (promote_head moves the flag to the key's next row)
   END IF;
   RETURN NEW;
 END
@@ -69,3 +86,17 @@ $fn$;
 
 CREATE TRIGGER outbox_guard_delete BEFORE DELETE ON outbox.outbox
   FOR EACH ROW EXECUTE FUNCTION outbox.guard_delete();
+
+-- When a head is published (or discarded by marking it published), the key's next unpublished row becomes the head, in the same
+-- transaction, so there is never a moment in which a key with unpublished rows has no head that a relay could claim.
+CREATE FUNCTION outbox.promote_head() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  UPDATE outbox.outbox SET head = true
+   WHERE id = (SELECT n.id FROM outbox.outbox AS n WHERE n.key = NEW.key AND n.published_at IS NULL ORDER BY n.seq LIMIT 1)
+     AND NOT head;
+  RETURN NULL;
+END
+$fn$;
+
+CREATE TRIGGER outbox_promote_head AFTER UPDATE OF published_at ON outbox.outbox
+  FOR EACH ROW WHEN (OLD.published_at IS NULL AND NEW.published_at IS NOT NULL) EXECUTE FUNCTION outbox.promote_head();

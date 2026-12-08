@@ -100,7 +100,7 @@ MUT = [
     ("mig: a DROP in a migration", [(MIG2, "CREATE FUNCTION outbox.guard_insert", "DROP TABLE outbox.nothing;\nCREATE FUNCTION outbox.guard_insert")], "MIG-FILES", "DROP"),
     ("mig: transaction control in a migration", [(MIG2, "CREATE FUNCTION outbox.guard_insert", "BEGIN;\nCREATE FUNCTION outbox.guard_insert")], "MIG-FILES", "transaction control"),
     ("mig: a psql meta-command smuggled in", [(MIG2, "CREATE FUNCTION outbox.guard_insert", "\\! echo pwned\nCREATE FUNCTION outbox.guard_insert")], "MIG-FILES", "meta-command"),
-    ("mig: CREATE INDEX CONCURRENTLY", [(MIG1, "CREATE INDEX outbox_pending_idx ON", "CREATE INDEX CONCURRENTLY outbox_pending_idx ON")], "MIG-FILES", "CONCURRENTLY"),
+    ("mig: CREATE INDEX CONCURRENTLY", [(MIG1, "CREATE INDEX outbox_head_idx ON", "CREATE INDEX CONCURRENTLY outbox_head_idx ON")], "MIG-FILES", "CONCURRENTLY"),
     ("table: txid column dropped", [(MIG1, "  txid            xid8        NOT NULL DEFAULT pg_current_xact_id(),\n", "")], "TABLE", "column txid is missing"),
     ("table: txid is not xid8", [(MIG1, "txid            xid8        NOT NULL", "txid            bigint      NOT NULL")], "TABLE", "column txid must be XID8"),
     ("table: id is not a generated identity", [(MIG1, "GENERATED ALWAYS AS IDENTITY PRIMARY KEY", "PRIMARY KEY")], "TABLE", "column id lacks GENERATED"),
@@ -109,17 +109,27 @@ MUT = [
     ("table: UNIQUE (key, seq) dropped", [(MIG1, "  CONSTRAINT outbox_key_seq_key UNIQUE (key, seq),\n", "")], "TABLE", "UNIQUE (key, seq)"),
     ("table: UNIQUE (dedup_key) dropped", [(MIG1, "  CONSTRAINT outbox_dedup_key_key UNIQUE (dedup_key),\n", "")], "TABLE", "UNIQUE (dedup_key)"),
     ("table: the payload cap dropped", [(MIG1, "  CONSTRAINT outbox_key_seq_key UNIQUE (key, seq),\n  CONSTRAINT outbox_payload_size CHECK (octet_length(payload::text) <= 262144)\n", "  CONSTRAINT outbox_key_seq_key UNIQUE (key, seq)\n")], "TABLE", "no CHECK caps"),
+    ("table: the head flag dropped", [(MIG1, "  head            boolean     NOT NULL DEFAULT false,\n", "")], "TABLE", "column head is missing"),
     ("table: an unexpected column", [(MIG1, "  last_error      text,\n", "  last_error      text,\n  extra           text,\n")], "TABLE", "unexpected columns"),
-    ("index: the poll index is not partial", [(MIG1, "CREATE INDEX outbox_pending_idx ON outbox.outbox (txid, id) WHERE published_at IS NULL;", "CREATE INDEX outbox_pending_idx ON outbox.outbox (txid, id);")], "INDEX", "(txid, id) WHERE published_at is null"),
+    ("index: the poll index is not partial on head", [(MIG1, "CREATE INDEX outbox_head_idx ON outbox.outbox (txid, id) WHERE published_at IS NULL AND head AND status = 'pending';", "CREATE INDEX outbox_head_idx ON outbox.outbox (txid, id) WHERE published_at IS NULL;")], "INDEX", "poll over heads"),
     ("index: the head-of-line index dropped", [(MIG1, "CREATE INDEX outbox_pending_key_idx ON outbox.outbox (key, seq) WHERE published_at IS NULL;\n", "")], "INDEX", "(key, seq)"),
     ("index: the cleanup index dropped", [(MIG1, "CREATE INDEX outbox_published_idx ON outbox.outbox (published_at) WHERE published_at IS NOT NULL;\n", "")], "INDEX", "(published_at) WHERE published_at is not null"),
     ("vacuum: scale factor back to the default", [(MIG1, "autovacuum_vacuum_scale_factor = 0.01", "autovacuum_vacuum_scale_factor = 0.2")], "VACUUM", "above 0.05"),
     ("vacuum: the threshold option dropped", [(MIG1, "  autovacuum_vacuum_threshold = 1000,\n", "")], "VACUUM", "autovacuum_vacuum_threshold is missing"),
     ("guards: the update function stops comparing headers", [(MIG2, "OR NEW.headers IS DISTINCT FROM OLD.headers OR NEW.dedup_key", "OR NEW.dedup_key")], "GUARDS", "compares"),
-    ("guards: the update function compares a bookkeeping column", [(MIG2, "OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN", "OR NEW.created_at IS DISTINCT FROM OLD.created_at OR NEW.attempts IS DISTINCT FROM OLD.attempts THEN")], "GUARDS", "compares"),
+    ("guards: the update function compares a bookkeeping column", [(MIG2, "OR NEW.created_at IS DISTINCT FROM OLD.created_at\n", "OR NEW.created_at IS DISTINCT FROM OLD.created_at OR NEW.attempts IS DISTINCT FROM OLD.attempts\n")], "GUARDS", "compares"),
     ("guards: the insert function stops forcing published_at", [(MIG2, "  NEW.published_at := NULL;\n", "")], "GUARDS", "guard_insert must force"),
     ("guards: the insert guard is no longer SECURITY DEFINER", [(MIG2, "LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$\nBEGIN\n  PERFORM", "LANGUAGE plpgsql AS $fn$\nBEGIN\n  PERFORM")], "GUARDS", "SECURITY DEFINER"),
-    ("mig: SECURITY DEFINER with a writable search_path", [(MIG2, "SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS", "SECURITY DEFINER AS")], "MIG-FILES", "SECURITY DEFINER"),
+    ("mig: SECURITY DEFINER with a writable search_path", [(MIG2, "SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS", "SECURITY DEFINER AS")], "MIG-FILES", "exactly one `SET search_path"),
+    ("guards: the isolation refusal dropped", [(MIG2, "IF current_setting('transaction_isolation') <> 'read committed' THEN", "IF false THEN")], "GUARDS", "isolation level"),
+    ("guards: head no longer set at insert", [(MIG2, "  NEW.head := NOT EXISTS (SELECT 1 FROM outbox.outbox AS u WHERE u.key = NEW.key AND u.published_at IS NULL);\n", "")], "GUARDS", "guard_insert must force"),
+    ("guards: the promote trigger dropped", [(MIG2, "CREATE TRIGGER outbox_promote_head AFTER UPDATE OF published_at ON outbox.outbox\n  FOR EACH ROW WHEN (OLD.published_at IS NULL AND NEW.published_at IS NOT NULL) EXECUTE FUNCTION outbox.promote_head();\n", "")], "GUARDS", "promote_head"),
+    ("guards: the promote function picks the wrong row", [(MIG2, "ORDER BY n.seq LIMIT 1", "ORDER BY n.seq DESC LIMIT 1")], "GUARDS", "promote_head must set head"),
+    ("guards: the definer guard is executable by PUBLIC (the REVOKE dropped)", [(MIG2, "REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;\n", "")], "GUARDS", "REVOKE EXECUTE ON FUNCTION outbox.guard_insert"),
+    ("mig: a REVOKE of something else", [(MIG2, "REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;", "REVOKE ALL ON TABLE outbox.outbox FROM app_rw;")], "MIG-FILES", "REVOKE"),
+    ("mig: a definer function that is not the allowlisted guard", [("outbox/migrations/0003_def.sql", None, "CREATE FUNCTION outbox.other() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;\n")], "MIG-FILES", "SECURITY DEFINER is allowed only for"),
+    ("mig: the guard's search_path widened to public", [(MIG2, "SET search_path = pg_catalog, pg_temp AS $fn$\nBEGIN\n  PERFORM", "SET search_path = pg_catalog, public AS $fn$\nBEGIN\n  PERFORM")], "MIG-FILES", "exactly one `SET search_path"),
+    ("mig: the guard body single-quoted", [("outbox/migrations/0003_sq.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'BEGIN RETURN NEW; END';\n")], "MIG-FILES", "dollar-quoted"),
     ("guards: the insert guard stops serialising a key", [(MIG2, "  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.key, 0));\n", "")], "GUARDS", "advisory_xact_lock"),
     ("guards: the insert guard stops refusing a low seq", [(MIG2, "IF NEW.seq <= (SELECT max(o.seq)", "IF NEW.seq < 0 AND NEW.seq <= (SELECT max(o.seq)")], "GUARDS", "not above"),
     ("guards: the delete trigger dropped", [(MIG2, "CREATE TRIGGER outbox_guard_delete BEFORE DELETE ON outbox.outbox\n  FOR EACH ROW EXECUTE FUNCTION outbox.guard_delete();\n", "")], "GUARDS", "BEFORE DELETE"),
@@ -128,11 +138,11 @@ MUT = [
     ("roles: the writer may also UPDATE", [(ROLES, "FOR ROLE app_migrator IN SCHEMA outbox GRANT INSERT ON TABLES TO app_rw;", "FOR ROLE app_migrator IN SCHEMA outbox GRANT INSERT, UPDATE ON TABLES TO app_rw;")], "ROLES", "for app_rw must be exactly ['INSERT']"),
     ("roles: the relay may also INSERT", [(ROLES, "FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT, UPDATE, DELETE ON TABLES TO app_outbox_relay;", "FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_outbox_relay;")], "ROLES", "for app_outbox_relay must be exactly"),
     ("roles: the relay gets ALL", [(ROLES, "FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT, UPDATE, DELETE ON TABLES TO app_outbox_relay;", "FOR ROLE app_owner IN SCHEMA outbox GRANT ALL ON TABLES TO app_outbox_relay;")], "ROLES", "created by app_owner for app_outbox_relay"),
-    ("roles: the read-only role may read the outbox", [(ROLES, "-- a function a migration creates", "ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT ON TABLES TO app_ro;\n-- a function a migration creates")], "ROLES", "also reach"),
-    ("roles: PUBLIC may read the outbox", [(ROLES, "-- a function a migration creates", "ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT ON TABLES TO PUBLIC;\n-- a function a migration creates")], "ROLES", "also reach"),
+    ("roles: the read-only role may read the outbox", [(ROLES, "-- (A schema-level", "ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT ON TABLES TO app_ro;\n-- a function a migration creates")], "ROLES", "also reach"),
+    ("roles: PUBLIC may read the outbox", [(ROLES, "-- (A schema-level", "ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT ON TABLES TO PUBLIC;\n-- a function a migration creates")], "ROLES", "also reach"),
     ("roles: PUBLIC keeps the schema", [(ROLES, "REVOKE ALL ON SCHEMA outbox FROM PUBLIC;\n", "")], "ROLES", "REVOKE ALL ON SCHEMA outbox FROM PUBLIC is missing"),
     ("roles: the relay becomes a superuser", [(ROLES, "ALTER ROLE app_outbox_relay LOGIN NOSUPERUSER", "ALTER ROLE app_outbox_relay LOGIN SUPERUSER")], "ROLES", "the relay role must be exactly"),
-    ("roles: the relay reaches the app schema", [(ROLES, "-- a function a migration creates", "GRANT USAGE ON SCHEMA app TO app_outbox_relay;\n-- a function a migration creates")], "ROLES", "unexpected GRANT on schema app"),
+    ("roles: the relay reaches the app schema", [(ROLES, "-- (A schema-level", "GRANT USAGE ON SCHEMA app TO app_outbox_relay;\n-- a function a migration creates")], "ROLES", "unexpected GRANT on schema app"),
     ("roles: the read-only role has the schema", [(ROLES, "GRANT USAGE ON SCHEMA outbox TO app_rw, app_outbox_relay, app_backup;", "GRANT USAGE ON SCHEMA outbox TO app_rw, app_outbox_relay, app_backup, app_ro;")], "ROLES", "app_ro is granted on schema outbox"),
     ("roles: the writer may CREATE in the schema", [(ROLES, "GRANT USAGE ON SCHEMA outbox TO app_rw, app_outbox_relay, app_backup;", "GRANT USAGE ON SCHEMA outbox TO app_rw, app_outbox_relay, app_backup;\nGRANT CREATE ON SCHEMA outbox TO app_rw;")], "ROLES", "only app_migrator may CREATE"),
     ("ledger: the migrator may INSERT into the ledger", [(LEDGER, "GRANT SELECT ON app_meta.schema_migrations TO app_migrator, app_backup;", "GRANT SELECT, INSERT ON app_meta.schema_migrations TO app_migrator, app_backup;")], "LEDGER", "may hold only SELECT"),
@@ -141,13 +151,13 @@ MUT = [
     ("ledger: EXECUTE goes to the app role too", [(LEDGER, "text, text) TO app_migrator;", "text, text) TO app_migrator, app_rw;")], "LEDGER", "EXECUTE on record_migration must go to app_migrator only"),
     ("ledger: the table belongs to the migrator", [(LEDGER, "ALTER TABLE app_meta.schema_migrations OWNER TO app_ledger;", "ALTER TABLE app_meta.schema_migrations OWNER TO app_migrator;")], "LEDGER", "not owned by app_ledger"),
     ("relay-sql: SKIP LOCKED removed", [(RELAY, "FOR UPDATE OF o SKIP LOCKED;", "FOR UPDATE OF o;")], "RELAY-SQL", "FOR UPDATE OF o SKIP LOCKED"),
-    ("relay-sql: the published predicate dropped from the claim", [(RELAY, "WHERE o.published_at IS NULL\n  AND o.status", "WHERE o.status")], "RELAY-SQL", "o.published_at is null"),
+    ("relay-sql: the published predicate dropped from the claim", [(RELAY, "WHERE o.published_at IS NULL\n  AND o.head", "WHERE o.head")], "RELAY-SQL", "o.published_at is null"),
     ("relay-sql: the pending status predicate dropped", [(RELAY, "  AND o.status = 'pending'\n", "")], "RELAY-SQL", "o.status='pending'"),
     ("relay-sql: the due-time predicate dropped", [(RELAY, "  AND o.next_attempt_at <= now()\n", "")], "RELAY-SQL", "next_attempt_at"),
     ("relay-sql: the horizon predicate dropped", [(RELAY, "  AND o.txid < pg_snapshot_xmin(pg_current_snapshot())\n", "")], "RELAY-SQL", "pg_snapshot_xmin"),
-    ("relay-sql: the head-of-line join accepts any row of the key", [(RELAY, "ON o.key = h.key AND o.seq = h.seq", "ON o.key = h.key")], "RELAY-SQL", "must read only the head rows"),
-    ("relay-sql: the head walk looks at published rows too", [(RELAY, "WHERE p.published_at IS NULL ORDER BY p.key, p.seq LIMIT 1)", "WHERE true ORDER BY p.key, p.seq LIMIT 1)")], "RELAY-SQL", "p.published_at is null"),
-    ("relay-sql: the head walk has no LIMIT 1 on the lateral step", [(RELAY, "AND p.key > h.key ORDER BY p.key, p.seq LIMIT 1) AS n", "AND p.key > h.key ORDER BY p.key, p.seq) AS n")], "RELAY-SQL", "order by p.key,p.seq limit 1"),
+    ("relay-sql: the claim reads rows without the head flag", [(RELAY, "  AND o.head\n", "")], "RELAY-SQL", "o.head"),
+    ("relay-sql: the claim walks keys through a CTE (O(keys) per claim)", [(RELAY, 'CLAIM_SQL = """SELECT json_build_object', 'CLAIM_SQL = """WITH RECURSIVE heads (key) AS (SELECT 1) SELECT json_build_object')], "RELAY-SQL", "must read the table directly"),
+    ("relay-sql: the claim joins another source", [(RELAY, "FROM outbox.outbox AS o\nWHERE o.published_at IS NULL\n  AND o.head", "FROM outbox.outbox AS o JOIN outbox.outbox AS q ON q.id = o.id\nWHERE o.published_at IS NULL\n  AND o.head")], "RELAY-SQL", "must read the table directly"),
     ("relay-sql: ORDER BY id alone", [(RELAY, "ORDER BY o.txid, o.id\nLIMIT", "ORDER BY o.id\nLIMIT")], "RELAY-SQL", "ORDER BY o.txid, o.id"),
     ("relay-sql: the claim has no LIMIT", [(RELAY, "LIMIT {limit}\nFOR UPDATE OF o", "FOR UPDATE OF o")], "RELAY-SQL", "no LIMIT"),
     ("relay-sql: the mark also rewrites the payload", [(RELAY, "UPDATE outbox.outbox SET published_at = now()\n", "UPDATE outbox.outbox SET published_at = now(), payload = '{}'\n")], "RELAY-SQL", "MARK_SQL may set exactly"),
@@ -163,8 +173,9 @@ MUT = [
     ("client: the example has no outbox INSERT", [(CLIENT, "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, dedup_key)", "INSERT INTO app.audit (key, seq, topic, event_type, payload, dedup_key)")], "CLIENT", "BOTH a business write"),
     ("client: the example sets a bookkeeping column", [(CLIENT, "(key, seq, topic, event_type, payload, dedup_key)\nVALUES ('order:42'", "(key, seq, topic, event_type, payload, dedup_key, published_at)\nVALUES ('order:42'")], "CLIENT", "bookkeeping columns"),
     ("client: the example is not in a transaction", [(CLIENT, "```sql\nBEGIN;\n-- 1.", "```sql\n-- 1.")], "CLIENT", "BOTH a business write"),
-    ("claims: README promises a monotone order again", [("outbox/README.md", "eligibility, not a publish order", "monotone (txid, id) publish order")], "CLAIMS", "monotone publish order"),
-    ("claims: relay.py promises it again", [(RELAY, "NOT a publish order", "non-decreasing (txid, id) order")], "CLAIMS", "monotone publish order"),
+    ("claims: README loses the required sentence", [("outbox/README.md", "Publish order across rows is NOT monotone", "Publish order is whatever")], "CLAIMS", "must state"),
+    ("claims: README promises a monotone order again", [("outbox/README.md", "eligibility, not a publish order", "monotone (txid, id) publish order")], "CLAIMS", "promises a monotone"),
+    ("claims: relay.py promises it again", [(RELAY, "NOT a publish order", "non-decreasing (txid, id) order")], "CLAIMS", "promises a monotone"),
     ("claims: CLIENT.md drops the high-water-mark warning", [(CLIENT, "keep **no high-water mark** on", "keep a mark on")], "CLAIMS", "high-water mark"),
     ("guards: a later migration redefines guard_update weaker (the LAST definition is judged)", [("outbox/migrations/0003_weaker.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_update() RETURNS trigger LANGUAGE plpgsql AS $fn$\nBEGIN\n  IF NEW.id IS DISTINCT FROM OLD.id THEN\n    RAISE EXCEPTION 'x';\n  END IF;\n  RETURN NEW;\nEND\n$fn$;\n")], "GUARDS", "guard_update must compare"),
     ("compose: the overlay publishes a port", [(COMPOSE, "  db:\n", "  db:\n    ports: [\"5432:5432\"]\n")], "COMPOSE", "may only gain"),
@@ -239,13 +250,13 @@ def section_relay_mutants():
     cells = [x.split("\t")[:2] for x in ln]
     files = {x.split("\t")[0]: x.split("\t")[2] for x in ln}
     live = subprocess.run([sys.executable, "-B", "-I", os.path.join(DB, "outbox", "relay", "live_test.py"), "--list"], capture_output=True, text=True).stdout.split()
-    say("ok" if len(cells) == 8 else "fail", "mutants.py lists the eight behaviour mutants", str(len(cells)))
+    say("ok" if len(cells) == 9 else "fail", "mutants.py lists the nine behaviour mutants", str(len(cells)))
     say("ok" if len(set(live)) == len(live) and live else "fail", "live_test.py lists its cases once each (%d)" % len(live))
     for name, cell in cells:
         say("ok" if cell in live else "fail", "mutant %s attacks a live case that exists" % name, cell)
     expect = {"mark-before-publish": ("RELAY-FLOW", "store.finish"), "no-skip-locked": ("RELAY-SQL", "SKIP LOCKED"),
               "cleanup-without-published-predicate": ("RELAY-SQL", "cleanup"), "order-by-id-without-horizon": ("RELAY-SQL", "pg_snapshot_xmin"),
-              "no-head-of-line": ("RELAY-SQL", "head rows"), "cleanup-own-predicate-trigger-off": ("RELAY-SQL", "cleanup"), "claim-walks-the-whole-backlog": ("RELAY-SQL", "head"), "insert-guard-removed": ("GUARDS", "guard_insert")}
+              "no-head-of-line": ("RELAY-SQL", "o.head"), "cleanup-own-predicate-trigger-off": ("RELAY-SQL", "cleanup"), "claim-walks-the-whole-backlog": ("RELAY-SQL", "o.head"), "claim-walks-every-key": ("RELAY-SQL", "read the table directly"), "insert-guard-removed": ("GUARDS", "guard_insert")}
     for name, cell in cells:
         d = os.path.join(tmp, "rm_" + name)
         shutil.copytree(base, d)
@@ -287,8 +298,10 @@ def section_sql_and_runner():
     for text, kind in (("CREATE TABLE t (a int);", "CREATE TABLE"), ("create unique index i on t (a);", "CREATE INDEX"), ("CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;", "CREATE FUNCTION"),
                        ("ALTER TABLE s.t ADD COLUMN b int;", "ALTER TABLE ADD COLUMN"), ("ALTER TABLE t ALTER COLUMN b SET DEFAULT 1;", "ALTER TABLE ALTER COLUMN SET DEFAULT"),
                        ("ALTER TABLE t SET (fillfactor = 70);", "ALTER TABLE SET ("), ("SET lock_timeout = '3s';", "SET timeout"), ("SET LOCAL statement_timeout TO '1min';", "SET timeout"),
-                       ("CREATE TABLE t (a int[], b int DEFAULT 1::int);", "CREATE TABLE"), ("CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;", "CREATE FUNCTION"),
-                       ("-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON s.t (a);", "CREATE INDEX CONCURRENTLY"), ("COMMENT ON TABLE t IS 'x';", "COMMENT"), ("CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();", "CREATE TRIGGER")):
+                       ("CREATE TABLE t (a int[], b int DEFAULT 1::int);", "CREATE TABLE"), ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ BEGIN RETURN NEW; END $fn$;", "CREATE FUNCTION"),
+                       ("CREATE TABLE t (a int[], b int DEFAULT 1); CREATE VIEW v AS SELECT a[1:2] FROM t;", "CREATE TABLE"), ("REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;", "REVOKE EXECUTE (definer)"),
+                       ("-- migrate:no-transaction\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "CREATE INDEX CONCURRENTLY"), ("-- migrate:no-transaction\nSET statement_timeout TO '10min';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON outbox.t (a) WHERE note = 'CONCURRENTLY';", "CREATE INDEX CONCURRENTLY"),
+                       ("-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "CREATE INDEX CONCURRENTLY"), ("COMMENT ON TABLE t IS 'x';", "COMMENT"), ("CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();", "CREATE TRIGGER")):
         ok, bad = S.parse_migration(text)
         say("ok" if not bad and kind in [k for k, _ in ok] else "fail", "classifier allows %s" % kind, str(bad))
     for text, frag in (("BEGIN;", "transaction control"), ("COMMIT;", "transaction control"), ("START TRANSACTION;", "transaction control"), ("SAVEPOINT a;", "transaction control"),
@@ -298,9 +311,30 @@ def section_sql_and_runner():
                        ("CREATE DATABASE d;", "bootstrap work"), ("CREATE EXTENSION e;", "bootstrap work"), ("ALTER TABLE t DROP COLUMN a;", "not allowed"), ("ALTER TABLE t RENAME TO u;", "not allowed"),
                        ("CREATE INDEX CONCURRENTLY i ON t (a);", "CONCURRENTLY"), ("CREATE FUNCTION f() RETURNS int SECURITY DEFINER LANGUAGE sql AS $$ SELECT 1 $$;", "SECURITY DEFINER"),
                        ("SELECT 1;", "not an allowed"), ("SET search_path = x;", "SET is allowed only"), ("CREATE TABLE t (a text DEFAULT :'DBNAME');", "psql variable"), ("CREATE TABLE t (a text DEFAULT :x);", "psql variable"),
-                       ('CREATE TABLE t (a text DEFAULT :"x");', "psql variable"), ("-- migrate:no-transaction\nCREATE TABLE t (a int);", "no-transaction file holds only"),
-                       ("-- migrate:no-transaction\nSET lock_timeout = '1s';", "exactly ONE"), ("-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY i ON s.t (a);\nCREATE INDEX CONCURRENTLY j ON s.t (b);", "exactly ONE"),
-                       ("SELECT 1;\n-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY i ON s.t (a);", "not an allowed"), ("VACUUM t;", "not an allowed"), ("\"BEGIN\";", "unrecognised"), ("CREATE TABLE t (a int)", "terminating"), ("CREATE TABLE t (a int); \\! x", "meta-command"),
+                       ('CREATE TABLE t (a text DEFAULT :"x");', "psql variable"), ("-- migrate:no-transaction\nCREATE TABLE t (a int);", "not CREATE [UNIQUE] INDEX CONCURRENTLY"),
+                       ("-- migrate:no-transaction\nSET lock_timeout = '1s';", "exactly ONE"), ("-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);\nCREATE INDEX CONCURRENTLY IF NOT EXISTS j ON app.t (b);", "exactly ONE"),
+                       ("SELECT 1;\n-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY i ON s.t (a);", "not an allowed"),
+                       # the probes of the SECURITY DEFINER / no-transaction review: each was ACCEPTED by the first version of the classifier
+                       ("CREATE FUNCTION outbox.f(a text DEFAULT 'set search_path = pg_catalog') RETURNS int LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$;", "SECURITY DEFINER is allowed only"),
+                       ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
+                       ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER -- SET search_path = pg_catalog, pg_temp\nAS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
+                       ("CREATE FUNCTION outbox.other() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$;", "SECURITY DEFINER is allowed only"),
+                       ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'BEGIN RETURN NEW; END';", "dollar-quoted"),
+                       ("CREATE FUNCTION outbox.zz() RETURNS int LANGUAGE sql SECURITY /* x */ DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;", "SECURITY DEFINER is allowed only"),
+                       ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
+                       ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.other() FROM PUBLIC;", "only `REVOKE EXECUTE"),
+                       ("-- migrate:no-transaction\nCREATE TABLE index_concurrently (a int);\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "not CREATE [UNIQUE] INDEX CONCURRENTLY"),
+                       ("-- migrate:no-transaction\nCREATE INDEX x ON app.t (a) WHERE note = 'CONCURRENTLY';", "not CREATE [UNIQUE] INDEX CONCURRENTLY"),
+                       ("-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS x ON other_schema.t (a);", "only app, outbox"),
+                       ("-- migrate:no-transaction\nDROP INDEX CONCURRENTLY x;", "no-transaction file holds only"),
+                       ("-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS ON outbox.outbox (topic);", "unquoted index NAME"),
+                       ("-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY i ON app.t (a);", "IF NOT EXISTS"),
+                       ("-- migrate:no-transaction\nSET role postgres;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "SET is allowed only"),
+                       ("-- migrate:no-transaction\nSET session_authorization postgres;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "SET is allowed only"),
+                       ("-- migrate:no-transaction\nSET lock_timeout = '3s; DROP TABLE x';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "must be a duration"),
+                       ("-- migrate:no-transaction\nSET idle_in_transaction_session_timeout = '1s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "only lock_timeout and statement_timeout"),
+                       ('-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS "MyIdx" ON app.t (a);', "unquoted index NAME"), ("VACUUM t;", "not an allowed"), ("\"BEGIN\";", "unrecognised"), ("CREATE TABLE t (a int)", "terminating"), ("CREATE TABLE t (a int); \\! x", "meta-command"),
                        ("", "no statement")):
         ok, bad = S.parse_migration(text)
         say("ok" if bad and frag in bad[0][1] else "fail", "classifier refuses %r (%s)" % (text[:36], frag), str(bad))

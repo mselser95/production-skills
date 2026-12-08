@@ -103,6 +103,21 @@ tests:
               summary: "No outbox relay is running"
               description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
               runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
+  # branch 3b: the relay series are absent and the operator's expected series is ABSENT too (never declared): it pages;
+  # with expected = 1 it pages as well (a relay must run and none reports)
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_expected{instance="ops"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OutboxRelayNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No outbox relay is running"
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
   # quiet: a running relay with a fresh file
   - interval: 1m
     input_series:

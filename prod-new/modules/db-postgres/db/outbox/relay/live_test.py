@@ -402,6 +402,92 @@ def two_writers_racing_on_one_key_commit_in_seq_order_or_the_loser_is_refused():
 
 
 @case
+def insert_under_repeatable_read_or_serializable_is_refused_and_opposite_key_orders_deadlock_is_detected():
+    import threading
+    reset()
+    for lvl in ("REPEATABLE READ", "SERIALIZABLE"):
+        w = sess("app_rw", "wiso")
+        try:
+            w.query("BEGIN ISOLATION LEVEL %s;" % lvl + ins("iso", 1))
+            raise AssertionError("an insert under %s must be refused" % lvl)
+        except PsqlError as e:
+            assert "isolation is refused" in str(e), str(e)
+        try:
+            w.query("ROLLBACK;")
+        except PsqlError:
+            pass
+        w.close()
+    assert val("SELECT count(*) FROM outbox.outbox") == "0"
+    a, b = sess("app_rw", "wda"), sess("app_rw", "wdb")
+    a.query("BEGIN;" + ins("A", 1))
+    b.query("BEGIN;" + ins("B", 1))
+    res = {}
+
+    def t(sess_, key, name):
+        try:
+            sess_.query(ins(key, 2) + "COMMIT;")
+            res[name] = "committed"
+        except PsqlError as e:
+            res[name] = str(e)
+    th = [threading.Thread(target=t, args=(a, "B", "a")), threading.Thread(target=t, args=(b, "A", "b"))]
+    for x in th:
+        x.start()
+    for x in th:
+        x.join(30)
+    errs = [v for v in res.values() if v != "committed"]
+    assert len(errs) == 1 and "deadlock detected" in errs[0], "exactly one writer must be aborted by deadlock detection: %s" % res
+    for x in (a, b):
+        try:
+            x.query("ROLLBACK;")
+        except PsqlError:
+            pass
+        x.close()
+
+
+@case
+def head_moves_when_a_head_is_published_or_discarded_and_a_published_row_cannot_be_unpublished():
+    reset()
+    w = sess("app_rw", "w")
+    w.query("BEGIN;" + ins("h", 1) + ins("h", 2) + ins("h", 3) + "COMMIT;")
+    w.close()
+    assert val("SELECT string_agg(seq::text, ',' ORDER BY seq) FROM outbox.outbox WHERE key = 'h' AND head") == "1"
+    r = sess("app_outbox_relay", "rh")
+    r.query("UPDATE outbox.outbox SET published_at = now(), last_error = 'discarded by test' WHERE key = 'h' AND seq = 1;")
+    assert val("SELECT string_agg(seq::text, ',') FROM outbox.outbox WHERE key = 'h' AND head") == "2", "discarding the head makes the next row the head"
+    expect_error(r, "UPDATE outbox.outbox SET published_at = NULL WHERE key = 'h' AND seq = 1;", "never cleared")
+    r.close()
+    rc, out = run_relay("rhd", ("--once",))
+    assert rc == 0, out
+    assert [e["seq"] for e in events()] == [2, 3], [e["seq"] for e in events()]
+
+
+@case
+def the_definer_guard_is_not_callable_by_the_writer_and_a_pg_temp_shadow_cannot_hijack_it():
+    reset()
+    s = sess("postgres", "chk")
+    for role in ("app_rw", "app_ro", "app_outbox_relay", "app_monitor"):
+        assert s.query("SELECT has_function_privilege('%s', 'outbox.guard_insert()', 'EXECUTE')" % role)[0] == "f", role + " may execute the definer guard"
+    assert s.query("SELECT has_function_privilege('public', 'outbox.guard_insert()', 'EXECUTE')")[0] == "f"
+    s.close()
+    w = sess("app_rw", "wshadow")
+    expect_error(w, "SELECT outbox.guard_insert();", "permission denied")
+    try:       # a shadow of a function the guard calls, in the temp schema: pg_catalog comes first in the guard's search_path
+        w.query("CREATE FUNCTION pg_temp.pg_advisory_xact_lock(bigint) RETURNS void LANGUAGE sql AS 'SELECT 1';")
+        shadow = True
+    except PsqlError:
+        shadow = False
+        try:
+            w.query("ROLLBACK;")
+        except PsqlError:
+            pass
+    w.query("BEGIN;" + ins("shadow", 1))
+    held = val("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = (SELECT pid FROM pg_stat_activity WHERE application_name = 'wshadow')")
+    w.query("COMMIT;")
+    assert held != "0", "the guard's advisory lock was not taken (shadow created: %s)" % shadow
+    w.close()
+
+
+@case
 def per_key_order_the_earlier_seq_in_the_later_transaction_still_goes_first():
     reset()
     b, a = sess("app_rw", "wb"), sess("app_rw", "wa")
@@ -462,40 +548,82 @@ def cleanup_own_predicate_holds_with_the_delete_trigger_disabled():
     assert val("SELECT tgenabled FROM pg_trigger WHERE tgname = 'outbox_guard_delete'") == "O", "the trigger must be back on"
 
 
-@case
-def hot_key_backlog_does_not_stall_other_keys_and_the_claim_stays_fast():
+def claim_cost(label, limit=100):
+    """EXPLAIN (ANALYZE, BUFFERS) of the relay's own claim statement, as the relay role; -> (buffers, exec_ms, plan lines)"""
     import importlib.util
-    reset()
-    su("SET session_replication_role = replica; "
-       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload) SELECT 'hot', g, 't', 'e', '{}' FROM generate_series(1, 50000) g; "
-       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload) SELECT 'other' || (g % 200), g, 't', 'e', '{}' FROM generate_series(1, 400) g;")
-    su("ANALYZE outbox.outbox;")
     sp = importlib.util.spec_from_file_location("relay_under_test", ARGS.relay)
     rm = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(rm)
+    su("ANALYZE outbox.outbox;")
     r = sess("app_outbox_relay", "plan")
-    t0 = time.time()
     r.query("BEGIN;")
-    plan = r.query("EXPLAIN (ANALYZE, BUFFERS) " + rm.CLAIM_SQL.format(limit=100).rstrip(";") + ";")
+    plan = r.query("EXPLAIN (ANALYZE, BUFFERS) " + rm.CLAIM_SQL.format(limit=limit).rstrip(";") + ";")
     r.query("ROLLBACK;")
-    took = time.time() - t0
     r.close()
-    ex = [x for x in plan if "Execution Time" in x or "Buffers: shared" in x][:3]
-    print("  plan: %s (%.2fs wall incl. session)" % ("; ".join(x.strip() for x in ex), took))
+    buf = int([x for x in plan if "Buffers: shared hit=" in x][0].split("shared hit=")[1].split()[0].rstrip(","))
     exe = [float(x.split(":")[1].split()[0]) for x in plan if "Execution Time" in x][0]
-    buf = int([x for x in plan if "Buffers: shared hit=" in x][0].split("shared hit=")[1].split()[0])
-    assert buf < 20000, "the claim touched %d buffers with a 50000-row hot key (it must cost O(keys), not O(rows)): %s" % (buf, plan[:6])
-    assert exe < 5000, "the claim took %.0f ms with a 50000-row hot key" % exe
+    node = [x.strip() for x in plan if "Index" in x or "Seq Scan" in x][:1]
+    print("  claim cost [%s]: %d buffers, %.1f ms, %s" % (label, buf, exe, node[0][:90] if node else "?"))
+    return buf, exe, plan
+
+
+# the bounds asserted for a claim of 100 rows, whatever the data shape: O(batch), not O(rows) or O(keys)
+BUF_BOUND, MS_BOUND = 5000, 500
+
+
+@case
+def claim_is_bounded_with_200000_distinct_pending_keys():
+    reset()
+    su("SET session_replication_role = replica; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head) "
+       "SELECT 'k' || g, 1, 't', 'e', '{}', true FROM generate_series(1, 200000) g;")
+    buf, exe, plan = claim_cost("200k keys x 1 row")
+    assert buf < BUF_BOUND and exe < MS_BOUND, "a claim over 200000 one-row keys touched %d buffers in %.0f ms (bounds %d / %d): %s" % (buf, exe, BUF_BOUND, MS_BOUND, plan[:5])
+    rc, out = run_relay("rk200", ("--max-cycles", "3", "--poll-seconds", "0.05", "--batch", "100"), timeout=100)
+    assert rc == 0, out
+    assert val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NOT NULL") == "300"
+
+
+@case
+def claim_cost_is_reported_when_200000_heads_are_all_backing_off():
+    reset()
+    su("SET session_replication_role = replica; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head, next_attempt_at, attempts) "
+       "SELECT 'k' || g, 1, 't', 'e', '{}', true, now() + interval '5 minutes', 1 FROM generate_series(1, 200000) g; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head) VALUES ('due', 1, 't', 'e', '{}', true);")
+    buf, exe, plan = claim_cost("200000 heads all in backoff + 1 due")
+    print("  NOTE: heads that are backing off stay in the poll index until they publish or turn poison; this is the measured cost of that")
+    assert exe < 5000, "claim time with every head in backoff: %.0f ms" % exe
+
+
+@case
+def hot_key_backlog_does_not_stall_other_keys_and_the_claim_stays_fast():
+    reset()
+    su("SET session_replication_role = replica; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head) SELECT 'hot', g, 't', 'e', '{}', g = 1 FROM generate_series(1, 50000) g; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head) SELECT 'other' || (g % 200), g, 't', 'e', '{}', g <= 200 FROM generate_series(1, 400) g;")
+    buf, exe, plan = claim_cost("1 key x 50000 rows + 200 keys")
+    assert buf < BUF_BOUND and exe < MS_BOUND, "the claim touched %d buffers in %.0f ms with a 50000-row hot key (bounds %d / %d): %s" % (buf, exe, BUF_BOUND, MS_BOUND, plan[:5])
     prom = os.path.join(WORK, "m.prom")
-    t0 = time.time()
     rc, out = run_relay("rhot", ("--max-cycles", "4", "--poll-seconds", "0.05", "--batch", "1000", "--metrics-file", prom), timeout=100)
-    took = time.time() - t0
-    assert rc == 0, "the relay failed or timed out against the hot key (statement_timeout 10s): " + out
-    m = metrics_of(prom)
-    assert m["outbox_relay_cycle_errors_total"] == 0, m
-    assert val("SELECT count(*) FROM outbox.outbox WHERE key LIKE 'other%' AND published_at IS NULL") == "0", "every other key must be published within a few cycles while the hot key drains one row per batch"
+    assert rc == 0, "the relay failed against the hot key (statement_timeout 10s): " + out
+    assert metrics_of(prom)["outbox_relay_cycle_errors_total"] == 0
+    assert val("SELECT count(*) FROM outbox.outbox WHERE key LIKE 'other%' AND published_at IS NULL") == "0", "every other key is published within a few cycles"
     assert val("SELECT count(*) FROM outbox.outbox WHERE key = 'hot' AND published_at IS NOT NULL") == "4", "the hot key advances one row per cycle, in order"
-    print("  hot key 50000 rows: claim %.0f ms (plan above), 4 relay cycles incl. process start %.1fs" % (exe, took))
+    assert val("SELECT count(*) FROM outbox.outbox WHERE key = 'hot' AND head") == "1" and val("SELECT min(seq) FROM outbox.outbox WHERE key = 'hot' AND published_at IS NULL") == "5" \
+        and val("SELECT seq FROM outbox.outbox WHERE key = 'hot' AND head") == "5", "the head moved with the publishes"
+
+
+@case
+def claim_is_bounded_with_a_hot_key_at_the_front_and_200000_keys_behind():
+    reset()
+    su("SET session_replication_role = replica; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head) SELECT 'hot', g, 't', 'e', '{}', g = 1 FROM generate_series(1, 50000) g; "
+       "INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, head) SELECT 'k' || g, 1, 't', 'e', '{}', true FROM generate_series(1, 200000) g;")
+    buf, exe, plan = claim_cost("hot key (50000, first in txid order) + 200000 keys")
+    assert buf < BUF_BOUND and exe < MS_BOUND, "the claim touched %d buffers in %.0f ms (bounds %d / %d): %s" % (buf, exe, BUF_BOUND, MS_BOUND, plan[:5])
+    rc, out = run_relay("rmix", ("--max-cycles", "3", "--poll-seconds", "0.05", "--batch", "100"), timeout=100)
+    assert rc == 0, out
+    assert val("SELECT count(*) FROM outbox.outbox WHERE key = 'hot' AND published_at IS NOT NULL") == "3", "the hot key advances one row per cycle"
+    assert int(val("SELECT count(*) FROM outbox.outbox WHERE key <> 'hot' AND published_at IS NOT NULL")) >= 200
 
 
 # ---- poison --------------------------------------------------------------------------------------------------
@@ -676,7 +804,11 @@ def runner_refuses_before_connecting_what_the_classifier_refuses():
                                ("meta", "CREATE TABLE app.rt_m (a int);\n\\! echo pwned\n", "meta-command"),
                                ("conc", "CREATE INDEX CONCURRENTLY i ON app.live_orders (status);\n", "CONCURRENTLY"),
                                ("definer", "CREATE FUNCTION app.f() RETURNS int LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$;\n", "SECURITY DEFINER"),
-                               ("data", "UPDATE app.live_orders SET status = 'x';\n", "data changes")):
+                               ("data", "UPDATE app.live_orders SET status = 'x';\n", "data changes"),
+                               ("noifne", "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY rt_i ON app.live_orders (status);\n", "IF NOT EXISTS"),
+                               ("unnamed", "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS ON app.live_orders (status);\n", "NAME"),
+                               ("quoted", "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS \"MyIdx\" ON app.live_orders (status);\n", "NAME"),
+                               ("schema", "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS rt_i ON public.live_orders (status);\n", "only app, outbox")):
         d = mkdir_with("ref_" + name, {"0001_x.sql": body})
         rc, out = migrate("rtref" + name[:4], d)
         assert rc == 1 and needle in out and "REFUSE: statements" in out, "%s: rc=%s %s" % (name, rc, out)
@@ -760,12 +892,12 @@ def a_prepared_transaction_stalls_the_horizon_and_the_lag_alert_expression_sees_
     import re
     reset()
     su("ROLLBACK PREPARED 'b41gid';") if val("SELECT count(*) FROM pg_prepared_xacts WHERE gid = 'b41gid'") == "1" else None
-    su("SET session_replication_role = replica; BEGIN; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at) "
-       "VALUES ('prep', 1, 't', 'e', '{}', now() - interval '20 minutes'); PREPARE TRANSACTION 'b41gid';")
+    su("SET session_replication_role = replica; BEGIN; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at, head) "
+       "VALUES ('prep', 1, 't', 'e', '{}', now() - interval '20 minutes', true); PREPARE TRANSACTION 'b41gid';")
     try:
         assert val("SELECT count(*) FROM pg_prepared_xacts WHERE gid = 'b41gid'") == "1", "setup: the prepared transaction must exist (max_prepared_transactions)"
-        su("SET session_replication_role = replica; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at) "
-           "VALUES ('later', 1, 't', 'e', '{}', now() - interval '10 minutes');")
+        su("SET session_replication_role = replica; INSERT INTO outbox.outbox (key, seq, topic, event_type, payload, created_at, head) "
+           "VALUES ('later', 1, 't', 'e', '{}', now() - interval '10 minutes', true);")
         prom = os.path.join(WORK, "m.prom")
         rc, out = run_relay("rprep", ("--once", "--metrics-file", prom))
         assert rc == 0, out
@@ -814,6 +946,21 @@ def a_sink_call_that_outlives_the_idle_in_transaction_timeout_loses_nothing():
     assert val("SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL") == "0"
     keys = {e["key"] for e in events()}
     assert keys == {"k0", "k1", "k2"}, "every row is delivered (a duplicate of the first is allowed): %s" % keys
+
+
+@case
+def runner_records_a_valid_index_left_by_a_run_that_died_before_the_ledger_row_without_building_again():
+    runner_reset()
+    su("DROP INDEX IF EXISTS app.rt_valid_idx;")
+    su("CREATE INDEX CONCURRENTLY rt_valid_idx ON app.live_orders (status);")      # the state after a run died between the build and the ledger insert
+    d = mkdir_with("idx2", {"0001_valid.sql": "-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS rt_valid_idx ON app.live_orders (status);\n"})
+    rc, out = migrate("rtvalid", d)
+    assert rc == 0 and "already exists and is valid" in out and "applied 0001_valid.sql" in out, "rc=%s %s" % (rc, out)
+    assert val("SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'rt\\_valid\\_idx%'") == "1", "no second index may be built"
+    assert val("SELECT count(*) FROM app_meta.schema_migrations WHERE stream = 'rtvalid'") == "1"
+    rc, out = migrate("rtvalid", d)
+    assert rc == 0 and "0 applied" in out, out
+    su("DROP INDEX IF EXISTS app.rt_valid_idx;")
 
 
 # ---- graceful stop ---------------------------------------------------------------------------------------------

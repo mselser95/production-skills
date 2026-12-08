@@ -14,8 +14,9 @@ module's other clients do. The CONTRACT this file implements, stated once:
             idempotency key it must use. Exactly-once is NOT offered.
   ORDER     (1) per key: rows of one `key` are published in `seq` order, because a row is eligible only when
             no EARLIER unpublished row of its key exists (a failing or poisoned row therefore parks its own
-            key and nothing else); the head of a key is found with a recursive walk over the partial (key, seq) index, so a
-            claim costs O(distinct keys with unpublished rows), never O(rows): a key with a huge backlog costs one probe.
+            key and nothing else). Only the row flagged `head` (the key's earliest unpublished row, kept by the table's triggers) is
+            claimable and the poll reads a partial index of heads in (txid, id) order, so a claim costs O(batch) whatever the number
+            of keys and however large one key's backlog is.
             (2) eligibility only: a row becomes eligible once its inserting transaction
             is older than every transaction still open (txid < pg_snapshot_xmin), so no row BECOMES eligible
             after a row with a higher (txid, id) was claimed. That is NOT a publish order: head-of-line (one row
@@ -48,18 +49,12 @@ import pgsession  # noqa: E402
 HARD_BATCH_CAP = 1000
 
 # ---- the SQL, kept as whole statements so the static check can parse them ------------------------------------
-CLAIM_SQL = """WITH RECURSIVE heads (key, seq) AS (
-  (SELECT p.key, p.seq FROM outbox.outbox AS p WHERE p.published_at IS NULL ORDER BY p.key, p.seq LIMIT 1)
-  UNION ALL
-  SELECT n.key, n.seq FROM heads AS h
-    CROSS JOIN LATERAL (SELECT p.key, p.seq FROM outbox.outbox AS p
-                        WHERE p.published_at IS NULL AND p.key > h.key ORDER BY p.key, p.seq LIMIT 1) AS n
-)
-SELECT json_build_object('id', o.id, 'txid', o.txid::text, 'key', o.key, 'seq', o.seq, 'topic', o.topic,
+CLAIM_SQL = """SELECT json_build_object('id', o.id, 'txid', o.txid::text, 'key', o.key, 'seq', o.seq, 'topic', o.topic,
   'event_type', o.event_type, 'payload', o.payload::text, 'headers', o.headers::text, 'dedup_key', o.dedup_key,
   'attempts', o.attempts, 'created_at', o.created_at)::text
-FROM heads AS h JOIN outbox.outbox AS o ON o.key = h.key AND o.seq = h.seq
+FROM outbox.outbox AS o
 WHERE o.published_at IS NULL
+  AND o.head
   AND o.status = 'pending'
   AND o.next_attempt_at <= now()
   AND o.txid < pg_snapshot_xmin(pg_current_snapshot())

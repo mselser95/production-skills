@@ -48,13 +48,32 @@ are idempotent.
 
 A migration that adds an index to a populated, busy table must not hold a lock for the whole build, and the module's migration lint
 (which `db-outbox-check.sh` now runs over `outbox/migrations`) requires `CONCURRENTLY` and a `lock_timeout`. A transaction cannot hold
-`CREATE INDEX CONCURRENTLY`, so the runner supports a file whose FIRST line is `-- migrate:no-transaction`: `SET <timeout>` lines and
-exactly one `CREATE INDEX CONCURRENTLY` on a schema-qualified table, run outside a transaction and recorded in the ledger only after
+`CREATE INDEX CONCURRENTLY`, so the runner supports a file whose FIRST line is `-- migrate:no-transaction`: `SET lock_timeout` / `SET statement_timeout` lines (duration values only) and
+exactly one `CREATE [UNIQUE] INDEX CONCURRENTLY IF NOT EXISTS <name> ON [ONLY] <schema>.<table> ...` (name and `IF NOT EXISTS` required, unquoted names, schema `app` or `outbox`; parsed token by token by `sqlclass.parse_concurrent_index`, with no path from a refused statement), run outside a transaction and recorded in the ledger only after
 the index is valid. A build that died leaves an INVALID index; the next run drops it and rebuilds (live case
 `runner_builds_an_index_on_a_populated_outbox_under_a_concurrent_writer_and_recovers_an_invalid_one`, with a writer running). Other
 statements stay transactional. A later migration may `CREATE OR REPLACE` a guard function (it needs no marker): the static check
 judges the LAST definition of each guard, so a weaker redefinition turns it red. psql variables (`:name`, `:'name'`) are refused
 in migrations because psql would interpolate them.
+
+### Claim cost, measured
+
+The poll reads a partial index of heads, so a claim of 100 rows costs the same whatever the data (live cases `claim_is_bounded_*`,
+`hot_key_backlog_*`; bounds asserted: under 5000 buffers and 500 ms; measured on PostgreSQL 18.7): 200,000 distinct one-row keys 108 buffers,
+0.3 ms; one key of 50,000 rows plus 200 keys 108 buffers, 0.3-0.7 ms; a 50,000-row hot key first in txid order with 200,000 keys behind
+it 110 buffers, 0.3 ms. The two designs it replaced cost 150,000+ buffers and 1.2 s (a NOT EXISTS per candidate, hot key) and 1,600,000
+buffers and 3.4 s (a recursive walk over every key, 200,000 keys): both are mutants that must turn those cases red. Heads that are backing
+off stay in the index until published or poisoned: 200,000 of them cost 3,291 buffers and 35 ms per claim (sequential scan).
+
+### SECURITY DEFINER and the guards
+
+The insert guard must read the key's maximum seq and the writer role has no SELECT, so `outbox.guard_insert` is `SECURITY DEFINER`. Migrations
+may create a definer function only by name from `sqlclass.DEFINER_ALLOWED` (today exactly `outbox.guard_insert`), with exactly
+`SET search_path = pg_catalog, pg_temp` read structurally from the header tokens, a dollar-quoted body, and the migration revokes
+EXECUTE from PUBLIC on it (`db_outbox_check.py` rule GUARDS requires that statement; a schema-level default REVOKE cannot, live-tested).
+The guard refuses an insert under REPEATABLE READ or SERIALIZABLE (the maximum it reads could predate the lock wait). One transaction
+that inserts several keys takes their locks in insertion order: two such transactions in opposite orders deadlock and the server
+aborts one with `deadlock detected`; a writer inserting several keys sorts them by key first.
 
 ### The runner is outbox-scoped in this pass
 
@@ -72,7 +91,7 @@ would have to learn an allowlisted ledger section first; it is deliberately clos
 | An event is **never lost** once committed | the relay marks a row only after the sink acknowledged it, in the transaction that holds the row lock; a crash anywhere rolls the mark back |
 | Delivery is **at least once**: a crash between the sink's ack and the mark delivers the row again, with the same `dedup_key` | live case: the relay is SIGKILLed with the message on disk and nothing marked; the restart delivers it again |
 | Two relays never take the same row, and neither waits for the other | `FOR UPDATE SKIP LOCKED`; live case: the second relay runs while the first holds its locks |
-| Events of one `key` are published in `seq` order | the claim takes a row only if no earlier unpublished row of its key exists |
+| Events of one `key` are published in `seq` order | only a key's `head` row (its earliest unpublished row, a flag the table's triggers keep: set at insert, moved when the head is published or discarded) is claimable |
 | The relay never publishes a row from a transaction that started after one still open | the horizon rule below |
 | Rows that were never published are not deleted | the cleanup's predicate, and a trigger that refuses the DELETE for anyone |
 | A row that cannot be delivered parks its own key, not the others | attempts, backoff, `poison` state, a metric and an alert |
@@ -169,7 +188,7 @@ the business table apply to the outbox.
   `postgresql.conf` does not set `wal_level` (the server default, `replica`, applies).
 - **Partition rotation** for a table beyond what batch deletes can keep up with: batch deletion only.
 - **LISTEN/NOTIFY wake-ups**: the relay polls (`--poll-seconds`); NOTIFY would only shorten the sleep.
-- **Several events per key per batch**: one head-of-line row per key per cycle.
+- **Several events per key per batch**: one head row per key per cycle.
 - **Production sinks** (Kafka, NATS, SQS): a sink is a class with `publish(msg)`; only a file, stdout and test sinks ship.
 - **A relay container image and a Prometheus scrape of the metrics file** (the textfile is written; serving it is yours).
 - The timescale variant of the base bootstrap and the overlay together was not exercised.

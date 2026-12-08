@@ -23,7 +23,7 @@ RULES (each finding is `FAIL <RULE> <file>:<line>: <reason>`):
   LEDGER         outbox/bootstrap/15-ledger.sql: the migration ledger is owned by a role nobody logs in as; the migrator may only SELECT
                  the table and EXECUTE the SECURITY DEFINER record function, whose search_path is pinned
   RELAY-SQL      the statements relay.py runs: the claim has FOR UPDATE ... SKIP LOCKED, the pending/status/due
-                 predicates, the horizon predicate, the head-of-line CTE and its join, ORDER BY txid, id and a LIMIT;
+                 predicates, the horizon predicate, the head flag (a partial-index poll of heads, no walk over keys), ORDER BY txid, id and a LIMIT;
                  the mark and the failure update set only bookkeeping and guard published_at IS NULL; the cleanup
                  deletes only rows with published_at IS NOT NULL (top level AND subselect), bounded and SKIP LOCKED
   RELAY-FLOW     in Relay.cycle the sink publish comes BEFORE the one store.finish (the mark), the finish is the only
@@ -156,7 +156,7 @@ COLS = {  # name -> (type words, NOT NULL required, words that must appear in th
     "key": (["TEXT"], True, []), "seq": (["BIGINT"], True, []), "topic": (["TEXT"], True, []),
     "event_type": (["TEXT"], True, []), "payload": (["JSONB"], True, []), "headers": (["JSONB"], True, []),
     "dedup_key": (["UUID"], True, []), "created_at": (["TIMESTAMPTZ"], True, []),
-    "status": (["TEXT"], True, ["CHECK"]), "attempts": (["INTEGER"], True, []),
+    "status": (["TEXT"], True, ["CHECK"]), "head": (["BOOLEAN"], True, ["DEFAULT", "false"]), "attempts": (["INTEGER"], True, []),
     "next_attempt_at": (["TIMESTAMPTZ"], True, []), "last_error": (["TEXT"], False, []),
     "published_at": (["TIMESTAMPTZ"], False, []),
 }
@@ -249,7 +249,7 @@ def rule_index(allsql):
                     got.append(index_of(st))
                 except (ValueError, IndexError):
                     fail("INDEX", "%s:%d" % (f, st.line), "cannot read this CREATE INDEX")
-    for want_cols, want_pred, why in ((["txid", "id"], "published_at is null", "the relay's poll"),
+    for want_cols, want_pred, why in ((["txid", "id"], "published_at is null and head and status='pending'", "the relay's poll over heads"),
                                       (["key", "seq"], "published_at is null", "the head-of-line test"),
                                       (["published_at"], "published_at is not null", "the cleanup's range")):
         if not any(n == "outbox.outbox" and c == want_cols and p == want_pred for n, c, p in got):
@@ -288,19 +288,16 @@ def fn_body(st):
 
 
 def definer_pinned(allsql, fname):
+    """True when the LAST definition of outbox.<fname> is SECURITY DEFINER, allowlisted (sqlclass.DEFINER_ALLOWED) and carries exactly
+    SET search_path = pg_catalog, pg_temp, read structurally from word tokens (not from comments or strings)."""
+    res = None
     for ok in allsql.values():
-        last = None
         for kind, st in ok:
-            if kind == "CREATE FUNCTION" and qname(st.toks, st.words().index("FUNCTION") + 1)[0] == "outbox." + fname:
-                head = []
-                for t in st.toks:
-                    if t[0] == "dollar":
-                        break
-                    head.append(t)
-                last = "security definer" in N(head) and "set search_path=pg_catalog,pg_temp" in N(head)
-        if last is not None:
-            return last
-    return False
+            if kind == "CREATE FUNCTION":
+                h = S.function_header(st)
+                if h and h["name"] == "outbox." + fname:
+                    res = h["definer"] and S.definer_refusal(h) is None and h["body_kind"] == "dollar"
+    return bool(res)
 
 
 def rule_guards(allsql):
@@ -320,6 +317,16 @@ def rule_guards(allsql):
                 before = w[w.index("TRIGGER") + 2:w.index("TRIGGER") + 3] == ["BEFORE"]
                 if len(ev) >= 1 and row and before:
                     trig[ev[0]] = (on, fnn)
+    if not any(k == "REVOKE EXECUTE (definer)" and "guard_insert" in N(st.toks) for ok in allsql.values() for k, st in ok):
+        fail("GUARDS", "migrations", "the migration must REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC (a new function is PUBLIC-executable by default)")
+    if "outbox.promote_head" not in fns:
+        fail("GUARDS", "migrations", "function outbox.promote_head is not created (it moves `head` to the key's next row when a head is published)")
+    else:
+        pb = N(fns["outbox.promote_head"][0])
+        if "set head=true" not in pb or "n.published_at is null" not in pb or "order by n.seq limit 1" not in pb:
+            fail("GUARDS", fns["outbox.promote_head"][1], "promote_head must set head on the key's earliest unpublished row (order by seq limit 1)")
+    if not any(k == "CREATE TRIGGER" and "AFTER" in st.words() and "UPDATE" in st.words() and "outbox.promote_head" in N(st.toks) for ok in allsql.values() for k, st in ok):
+        fail("GUARDS", "migrations", "no AFTER UPDATE trigger executes outbox.promote_head")
     want = {"INSERT": "outbox.guard_insert", "UPDATE": "outbox.guard_update", "DELETE": "outbox.guard_delete"}
     for ev, fnn in want.items():
         t = trig.get(ev)
@@ -335,11 +342,13 @@ def rule_guards(allsql):
                 forced.add(b[i + 2][1].lower())
         bt = N(b)
         if not definer_pinned(allsql, "guard_insert"):
-            fail("GUARDS", where, "guard_insert must be SECURITY DEFINER with SET search_path = pg_catalog, pg_temp (the writer role cannot read the table)")
+            fail("GUARDS", where, "guard_insert must be the allowlisted SECURITY DEFINER function (sqlclass.DEFINER_ALLOWED) with exactly SET search_path = pg_catalog, pg_temp and a dollar-quoted body (the writer role cannot read the table)")
         if ("pg_advisory_xact_lock(hashtextextended(new.key,0))" not in bt or "if new.seq<=(select max(o.seq)from outbox.outbox as o where o.key=new.key)then" not in bt
                 or "raise exception" not in bt):
             fail("GUARDS", where, "guard_insert must take pg_advisory_xact_lock on the key and refuse a seq not above the key's maximum")
-        need = {"txid", "created_at", "status", "attempts", "next_attempt_at", "last_error", "published_at"}
+        if "current_setting('transaction_isolation')<>'read committed'" not in bt:
+            fail("GUARDS", where, "guard_insert must refuse any isolation level but read committed (it reads max(seq) after the key lock wait)")
+        need = {"txid", "created_at", "status", "attempts", "next_attempt_at", "last_error", "published_at", "head"}
         if forced != need:
             fail("GUARDS", where, "guard_insert must force exactly %s, forces %s" % (sorted(need), sorted(forced)))
     if "outbox.guard_update" in fns:
@@ -445,7 +454,7 @@ def rule_roles():
             elif g["verb"] == "REVOKE" and g["on"] == "schema outbox" and "public" in g["to"] and "ALL" in g["privs"]:
                 public_revoked = True
             elif g["verb"] == "REVOKE" and g["default"] and g["on"] == "functions":
-                pass
+                fail("ROLES", "%s:%d" % (rel(path), st.line), "a schema-level default REVOKE of EXECUTE has no effect (the global default still grants PUBLIC): revoke on the function in its migration")
             elif g["verb"] == "GRANT" and not g["default"] and g["on"].startswith("database"):
                 pass
             else:
@@ -496,14 +505,11 @@ def rule_ledger():
             else:
                 for t in g["to"]:
                     table_grants.setdefault(t, set()).update(g["privs"])
-        if w[:1] == ["CREATE"] and "FUNCTION" in w and "record_migration" in [x[1].lower() for x in st.toks[:8]]:
-            definer = "SECURITY" in w and "DEFINER" in w
-            head = []
-            for t in st.toks:
-                if t[0] == "dollar":
-                    break
-                head.append(t)
-            pinned = "set search_path=pg_catalog,pg_temp" in N(head)
+        if w[:1] == ["CREATE"]:
+            h = S.function_header(st)
+            if h and h["name"] == "app_meta.record_migration":
+                definer = h["definer"] and h["body_kind"] == "dollar"
+                pinned = len(h["sets"]) == 1 and [x.lower() for x in h["sets"][0]] == ["set", "search_path", "=", "pg_catalog", ",", "pg_temp"]
         if w[:2] == ["ALTER", "TABLE"] and "OWNER" in w and "app_ledger" in [x[1].lower() for x in st.toks] and "schema_migrations" in [x[1].lower() for x in st.toks]:
             owner_ok = True
     for r, p in table_grants.items():
@@ -582,15 +588,11 @@ def rule_relay_sql():
         where = "%s:%d" % (rel(path), ln)
         cl = S.top_clauses(sql_toks(text))
         w = conjuncts(cl.get("WHERE", []))
-        for need in ("o.published_at is null", "o.status='pending'", "o.next_attempt_at<=now()", "o.txid<pg_snapshot_xmin(pg_current_snapshot())"):
+        for need in ("o.published_at is null", "o.head", "o.status='pending'", "o.next_attempt_at<=now()", "o.txid<pg_snapshot_xmin(pg_current_snapshot())"):
             if need not in w:
                 fail("RELAY-SQL", where, "the claim lacks the WHERE conjunct %s" % need)
-        head = N(cl.get("WITH", []))
-        for need, times in (("recursive heads(key,seq)as(", 1), ("p.published_at is null", 2), ("order by p.key,p.seq limit 1", 2), ("p.key>h.key", 1), ("union all", 1)):
-            if head.count(need) != times:
-                fail("RELAY-SQL", where, "the head-of-line CTE lacks %r (the earliest unpublished row of each key, found through the (key, seq) index)" % need)
-        if N(cl.get("FROM", [])) != "heads as h join outbox.outbox as o on o.key=h.key and o.seq=h.seq":
-            fail("RELAY-SQL", where, "the claim must read only the head rows: FROM heads AS h JOIN outbox.outbox AS o ON o.key = h.key AND o.seq = h.seq (found %r)" % N(cl.get("FROM", [])))
+        if "WITH" in cl or N(cl.get("FROM", [])) != "outbox.outbox as o":
+            fail("RELAY-SQL", where, "the claim must read the table directly (FROM outbox.outbox AS o, no CTE or join: a walk over keys makes it O(keys)); found FROM %r" % N(cl.get("FROM", [])))
         if N(cl.get("ORDER", [])) != "by o.txid,o.id":
             fail("RELAY-SQL", where, "the claim must ORDER BY o.txid, o.id (found %r)" % N(cl.get("ORDER", [])))
         if "LIMIT" not in cl:
@@ -828,18 +830,28 @@ def rule_obs():
 
 
 FORBIDDEN = ("non-decreasing (txid", "monotone (txid", "never appear behind", "can never sort behind", "can never appear behind")
+# the POSITIVE statements each document must carry (lower-cased, whitespace-normalised): the real pin of this rule
+REQUIRED = {
+    "README.md": ("publish order across rows is not monotone", "must not keep a txid or id high-water mark"),
+    "CLIENT.md": ("no high-water mark", "de-duplication by last-applied"),
+    os.path.join("relay", "relay.py"): ("non-monotone", "keep no txid or id high-water mark", "deduplicate by `dedup_key`"),
+    os.path.join("migrations", "0001_outbox.sql"): ("publish order is not monotone",),
+}
 
 
 def rule_claims():
+    """DRIFT GUARD, labelled as such: it rejects a few known false phrasings and REQUIRES the true sentences in each document. A
+    reworded false promise ("always in order of txid", a table that lists the order as guaranteed) is NOT caught by the blocklist; the
+    behaviour is proven by the live cases publish_order_is_not_monotone_in_txid_head_of_line and the per-key and commit-order cases."""
     rules_run.add("CLAIMS")
-    for f in ("README.md", "CLIENT.md", os.path.join("relay", "relay.py"), os.path.join("migrations", "0001_outbox.sql")):
-        t = re.sub(r"\s+", " ", read(os.path.join(OB, f)).replace("\n--", "\n").replace("\n#", "\n"))
+    for f in REQUIRED:
+        t = re.sub(r"\s+", " ", read(os.path.join(OB, f)).replace("\n--", "\n").replace("\n#", "\n")).lower()
         for ph in FORBIDDEN:
             if ph in t:
                 fail("CLAIMS", rel(os.path.join(OB, f)), "promises a monotone publish order (%r): head-of-line and retries make it false" % ph)
-    t = re.sub(r"\s+", " ", read(os.path.join(OB, "CLIENT.md")))
-    if "no high-water mark" not in t:
-        fail("CLAIMS", rel(os.path.join(OB, "CLIENT.md")), "CLIENT.md must tell the consumer to keep no high-water mark on txid or id")
+        for ph in REQUIRED[f]:
+            if ph not in t:
+                fail("CLAIMS", rel(os.path.join(OB, f)), "must state %r (publish order is not monotone; consumers deduplicate and keep no high-water mark)" % ph)
 
 
 allsql = rule_migrations()

@@ -171,23 +171,183 @@ def migration_mode(text):
     return "no-transaction" if first == NO_TX_MARKER else "transaction"
 
 
+# The ONLY SECURITY DEFINER functions a migration may create, by schema-qualified name, with the exact search_path each must pin.
+# (The insert guard of the outbox reads the key's maximum seq; the writer role has no SELECT on the table.) Anything else is refused.
+DEFINER_ALLOWED = {"outbox.guard_insert": ("pg_catalog", "pg_temp")}
+# The schemas a non-transactional index build may target: the ones the migrator owns and this module creates tables in.
+NO_TX_SCHEMAS = ("app", "outbox")
+DURATION = re.compile(r"^[0-9]+(\.[0-9]+)?\s*(us|ms|s|min|h|d)?$")
+_CLAUSE_START = {"RETURNS", "LANGUAGE", "WINDOW", "IMMUTABLE", "STABLE", "VOLATILE", "LEAKPROOF", "CALLED", "STRICT", "EXTERNAL", "SECURITY",
+                 "PARALLEL", "COST", "ROWS", "SUPPORT", "SET", "TRANSFORM", "AS"}
+
+
+def function_header(stmt):
+    """Structural reading of CREATE [OR REPLACE] FUNCTION name(...) <clauses> AS <body> <clauses>, on word / punctuation tokens only
+    (comments are gone, strings and quoted identifiers are never keywords). -> dict(name, definer, sets, body_kind) or None.
+    name: lower-cased schema-qualified word names ("schema.name") or None when quoted / unqualified-unreadable;
+    sets: the SET clauses, each a list of token texts; body_kind: the kind of the token right after AS."""
+    t = stmt.toks
+    i = 0
+    if t[i][1].upper() != "CREATE":
+        return None
+    i += 1
+    if i + 1 < len(t) and t[i][1].upper() == "OR" and t[i + 1][1].upper() == "REPLACE":
+        i += 2
+    if i >= len(t) or t[i][1].upper() != "FUNCTION":
+        return None
+    i += 1
+    name = None
+    if i + 2 < len(t) and t[i][0] == "word" and t[i + 1][1] == "." and t[i + 2][0] == "word":
+        name = (t[i][1] + "." + t[i + 2][1]).lower()
+        i += 3
+    elif i < len(t) and t[i][0] == "word":
+        name = t[i][1].lower()
+        i += 1
+    else:
+        i += 1
+        if i < len(t) and t[i][1] == ".":
+            i += 2
+    if i >= len(t) or t[i][1] != "(":
+        return None
+    d = 0
+    while i < len(t):
+        d += (t[i][1] == "(") - (t[i][1] == ")") if t[i][0] == "punct" else 0
+        i += 1
+        if d == 0:
+            break
+    clauses, cur, definer, body_kind = [], None, False, None
+    while i < len(t):
+        k, x = t[i][0], t[i][1]
+        if k == "word" and x.upper() == "AS":
+            if i + 1 < len(t):
+                body_kind = t[i + 1][0]
+            i += 2
+            cur = None
+            continue
+        if k == "word" and x.upper() in _CLAUSE_START and x.upper() != "AS":
+            cur = [x]
+            clauses.append(cur)
+        elif cur is not None:
+            cur.append(x)
+        if k == "word" and x.upper() == "SECURITY" and i + 1 < len(t) and t[i + 1][0] == "word" and t[i + 1][1].upper() == "DEFINER":
+            definer = True
+        i += 1
+    sets = [c for c in clauses if c[0].upper() == "SET"]
+    return {"name": name, "definer": definer, "sets": sets, "body_kind": body_kind}
+
+
+def definer_refusal(hdr):
+    """None when the header is an allowed SECURITY DEFINER function, else the reason."""
+    want = DEFINER_ALLOWED.get(hdr["name"])
+    if want is None:
+        return "SECURITY DEFINER is allowed only for %s (this one is %s): a definer function is a privilege boundary, not a migration convenience" % (", ".join(sorted(DEFINER_ALLOWED)), hdr["name"] or "an unreadable name")
+    exp = ["SET", "search_path", "=", want[0], ",", want[1]]
+    if len(hdr["sets"]) != 1 or [x.lower() if i != 0 else x.upper() for i, x in enumerate(hdr["sets"][0])] != [e.lower() if i else e for i, e in enumerate(exp)]:
+        return "%s must carry exactly one `SET search_path = %s, %s` (found %s)" % (hdr["name"], want[0], want[1], hdr["sets"])
+    return None
+
+
+def parse_concurrent_index(stmt):
+    """The exact grammar of a no-transaction index build, token by token:
+       CREATE [UNIQUE] INDEX CONCURRENTLY IF NOT EXISTS <name> ON [ONLY] <schema>.<table> [USING <method>] ( ... ) [INCLUDE|WITH ( ... )]* [WHERE ...]
+    -> ((schema, name), None) or (None, reason). Names are unquoted words (a quoted name is refused: its case would have to round-trip
+    through the catalog lookup); IF NOT EXISTS and a name are REQUIRED; the schema is one of NO_TX_SCHEMAS."""
+    t = stmt.toks
+    wd = lambda j: j < len(t) and t[j][0] == "word"  # noqa: E731
+    up = lambda j: t[j][1].upper() if wd(j) else ""  # noqa: E731
+    i = 0
+    if up(i) != "CREATE":
+        return None, "not a CREATE statement"
+    i += 1
+    if up(i) == "UNIQUE":
+        i += 1
+    if up(i) != "INDEX" or up(i + 1) != "CONCURRENTLY":
+        return None, "not CREATE [UNIQUE] INDEX CONCURRENTLY"
+    i += 2
+    if [up(i), up(i + 1), up(i + 2)] != ["IF", "NOT", "EXISTS"]:
+        return None, "a non-transactional index build needs IF NOT EXISTS (a crash after the build must not leave the file unrunnable)"
+    i += 3
+    if not wd(i) or up(i) == "ON":
+        return None, "a non-transactional index build needs an unquoted index NAME (an unnamed build would add a new duplicate index on every run)"
+    name = t[i][1].lower()
+    i += 1
+    if up(i) != "ON":
+        return None, "expected ON after the index name"
+    i += 1
+    if up(i) == "ONLY":
+        i += 1
+    if not (wd(i) and i + 2 < len(t) and t[i + 1][1] == "." and wd(i + 2)):
+        return None, "the table must be written schema.table with unquoted names"
+    schema = t[i][1].lower()
+    if schema not in NO_TX_SCHEMAS:
+        return None, "the index build targets schema %s; only %s may be built without a transaction" % (schema, ", ".join(NO_TX_SCHEMAS))
+    return (schema, name), None
+
+
+def parse_timeout_set(stmt):
+    """SET [LOCAL|SESSION] <timeout> (=|TO) <duration> -> (name, None) or (None, reason); the value must be a duration literal."""
+    t = stmt.toks
+    i = 1
+    if t[0][1].upper() != "SET":
+        return None, "not SET"
+    if i < len(t) and t[i][1].upper() in ("LOCAL", "SESSION"):
+        i += 1
+    if not (i < len(t) and t[i][0] == "word" and t[i][1].upper() in TIMEOUTS):
+        return None, "SET is allowed only for lock_timeout, statement_timeout and idle_in_transaction_session_timeout (not roles, search_path or anything else)"
+    name = t[i][1].lower()
+    i += 1
+    if not (i < len(t) and (t[i][1] == "=" or (t[i][0] == "word" and t[i][1].upper() == "TO"))):
+        return None, "SET %s needs = or TO and a duration" % name
+    val = t[i + 1:]
+    txt = None
+    if len(val) == 1 and val[0][0] in ("string", "number"):
+        txt = val[0][1][1:-1] if val[0][0] == "string" else val[0][1]
+    elif len(val) == 2 and val[0][0] == "number" and val[1][0] == "word":
+        txt = val[0][1] + val[1][1]
+    if txt is None or not DURATION.match(txt.strip()):
+        return None, "the value of SET %s must be a duration (digits and an optional us|ms|s|min|h|d unit), found %r" % (name, " ".join(x[1] for x in val))
+    return name, None
+
+
+def classify_no_tx(stmt):
+    """A statement of a `-- migrate:no-transaction` file: SET lock_timeout / statement_timeout with a duration, or the exact index grammar.
+    Nothing is rescued from the ordinary classifier: this function alone decides."""
+    t = stmt.toks
+    h = t[0][1].upper() if t and t[0][0] == "word" else ""
+    if h == "SET":
+        name, why = parse_timeout_set(stmt)
+        if name is None:
+            return None, why
+        if name == "idle_in_transaction_session_timeout":
+            return None, "a no-transaction file may set only lock_timeout and statement_timeout"
+        return "SET timeout", None
+    if h == "CREATE":
+        tgt, why = parse_concurrent_index(stmt)
+        return ("CREATE INDEX CONCURRENTLY", None) if tgt else (None, why)
+    return None, "a no-transaction file holds only SET lock_timeout / statement_timeout and one CREATE INDEX CONCURRENTLY IF NOT EXISTS (found %s)" % (h or t[0][1] if t else "nothing")
+
+
 def classify(stmt, no_tx=False):
     """-> (kind, None) when allowed, else (None, reason). no_tx: the file carries the no-transaction marker, so the
     runner executes it OUTSIDE a transaction: only SET <timeout> and CREATE [UNIQUE] INDEX CONCURRENTLY are allowed there."""
     w = stmt.words()
     if no_tx:
-        k, why = classify(stmt)
-        if k is None and w[:1] == ["CREATE"] and "INDEX" in w[:4] and "CONCURRENTLY" in w[:8]:
-            return "CREATE INDEX CONCURRENTLY", None
-        if k == "SET timeout":
-            return k, None
-        return None, why if k is None and w[:1] == ["CREATE"] and "CONCURRENTLY" in w[:8] else "a no-transaction file holds only SET <timeout> and CREATE INDEX CONCURRENTLY (found %s)" % (k or w[:1])
+        return classify_no_tx(stmt)
     if not w:
         return None, "empty statement"
     h = w[0]
     if h in TXN:
         return None, "transaction control (%s): the runner wraps every migration in one transaction and records it in the same one" % h
-    if h in ("GRANT", "REVOKE"):
+    if h == "REVOKE":
+        t = stmt.toks
+        ws = [x[1].upper() if x[0] == "word" else x[1] for x in t]
+        if ws[:1] == ["REVOKE"] and (ws[1:3] == ["ALL", "PRIVILEGES"] or ws[1:2] in (["ALL"], ["EXECUTE"])):
+            i = 3 if ws[1:3] == ["ALL", "PRIVILEGES"] else 2
+            if ws[i:i + 2] == ["ON", "FUNCTION"] and i + 7 <= len(t) and ws[i + 3] == "." and ws[i + 5:i + 7] == ["(", ")"] and ws[i + 7:] == ["FROM", "PUBLIC"] \
+                    and t[i + 2][0] == "word" and t[i + 4][0] == "word" and (t[i + 2][1] + "." + t[i + 4][1]).lower() in DEFINER_ALLOWED:
+                return "REVOKE EXECUTE (definer)", None
+        return None, "REVOKE: only `REVOKE EXECUTE ON FUNCTION <allowlisted definer>() FROM PUBLIC` is allowed in a migration; other privileges belong to the bootstrap SQL"
+    if h == "GRANT":
         return None, "%s: privileges belong to the bootstrap SQL (roles.sql, outbox-roles.sql), never to a migration" % h
     if h == "CREATE":
         i = _skip(w, 1, "OR REPLACE", "UNIQUE", "TEMP", "TEMPORARY", "UNLOGGED")
@@ -197,15 +357,15 @@ def classify(stmt, no_tx=False):
         if nxt in ("TABLE", "INDEX", "TRIGGER", "VIEW", "SEQUENCE", "TYPE"):
             return "CREATE " + nxt, None
         if nxt == "FUNCTION":
-            definer = any(a == "SECURITY" and b == "DEFINER" for a, b in zip(w, w[1:]))
-            head = []
-            for t in stmt.toks:
-                if t[0] == "dollar":
-                    break
-                head.append(t)
-            pinned = "set search_path=pg_catalog" in norm(head)
-            if definer and not pinned:
-                return None, "CREATE FUNCTION ... SECURITY DEFINER without SET search_path = pg_catalog, pg_temp: a definer function with a writable search_path is a privilege escalation"
+            hdr = function_header(stmt)
+            if hdr is None:
+                return None, "cannot read this CREATE FUNCTION header"
+            if hdr["body_kind"] != "dollar":
+                return None, "a function body must be dollar-quoted ($$ ... $$): found %s" % (hdr["body_kind"] or "no AS clause")
+            if hdr["definer"]:
+                why = definer_refusal(hdr)
+                if why:
+                    return None, why
             return "CREATE FUNCTION", None
         return None, "CREATE %s is not an allowed migration statement (roles, schemas, databases, extensions are bootstrap work)" % nxt
     if h == "ALTER" and len(w) > 2 and w[1] == "TABLE":
@@ -229,12 +389,8 @@ def classify(stmt, no_tx=False):
     if h in ("INSERT", "UPDATE", "DELETE", "MERGE", "COPY"):
         return None, "%s: data changes are not schema migrations" % h
     if h == "SET":
-        i = 1
-        if i < len(w) and w[i] in ("LOCAL", "SESSION"):
-            i += 1
-        if i < len(w) and w[i] in TIMEOUTS and i + 1 < len(w) and (w[i + 1] == "TO" or stmt.toks[i + 1][1] == "="):
-            return "SET timeout", None
-        return None, "SET is allowed only for lock_timeout, statement_timeout and idle_in_transaction_session_timeout (not roles, search_path or anything else)"
+        name, why = parse_timeout_set(stmt)
+        return ("SET timeout", None) if name else (None, why)
     if h in ("RESET", "DO", "CALL", "EXECUTE", "LOCK", "VACUUM", "ANALYZE", "CLUSTER", "REINDEX", "REFRESH", "NOTIFY", "LISTEN", "SELECT", "WITH", "ALTER", "SECURITY", "IMPORT"):
         return None, "%s is not an allowed migration statement" % h
     return None, "unrecognised statement starting with %s" % h
@@ -255,9 +411,13 @@ def parse_migration(text):
         return [], [(0, str(e))]
     ok, bad = [], []
     no_tx = migration_mode(text) == "no-transaction"
+    br = 0
     for i, t in enumerate(toks[:-1]):
         nx = toks[i + 1]
-        if t[0] == "punct" and t[1] == ":" and nx[0] in ("word", "string", "qident") and not (i and toks[i - 1][1] == ":"):
+        if t[0] == "punct" and t[1] in "[]":
+            br += 1 if t[1] == "[" else -1
+        if (t[0] == "punct" and t[1] == ":" and br <= 0 and nx[0] in ("word", "string", "qident")
+                and not (i and toks[i - 1][1] == ":") and not (nx[0] == "punct")):
             bad.append((t[2], "a psql variable reference (:name, :'name', :\"name\"): psql would interpolate it; write the value out"))
             break
     for s in stmts:
@@ -274,22 +434,11 @@ def parse_migration(text):
 
 
 def concurrent_index_target(ok):
-    """(schema, index name) of the one CREATE INDEX CONCURRENTLY of a no-transaction file, or (None, reason).
-    The table must be schema-qualified: the index lives in the table's schema."""
+    """(schema, index name) of the one CREATE INDEX CONCURRENTLY of a no-transaction file, from the SAME exact-grammar parse the
+    classifier used, or (None, reason)."""
     for kind, st in ok:
-        if kind != "CREATE INDEX CONCURRENTLY":
-            continue
-        w = st.words()
-        i = w.index("CONCURRENTLY") + 1
-        if w[i:i + 3] == ["IF", "NOT", "EXISTS"]:
-            i += 3
-        name = st.toks[i][1]
-        j = w.index("ON", i) + 1
-        if w[j] == "ONLY":
-            j += 1
-        if j + 2 < len(st.toks) and st.toks[j + 1][1] == ".":
-            return (st.toks[j][1], name), None
-        return None, "schema-qualify the table of a CREATE INDEX CONCURRENTLY (the index is created in the table's schema)"
+        if kind == "CREATE INDEX CONCURRENTLY":
+            return parse_concurrent_index(st)
     return None, "no CREATE INDEX CONCURRENTLY"
 
 

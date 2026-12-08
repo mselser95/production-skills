@@ -16,7 +16,8 @@ A file whose FIRST LINE is `-- migrate:no-transaction` runs OUTSIDE a transactio
 one `CREATE [UNIQUE] INDEX CONCURRENTLY` on a schema-qualified table (what the module's migration lint demands for an index on an
 existing table). It is recorded in the ledger only AFTER it succeeded and the index is valid. A run that dies mid-build leaves an INVALID
 index: the next run finds it (pg_index.indisvalid), drops it with DROP INDEX CONCURRENTLY and rebuilds; a valid index that exists
-(the run died after the build, before the ledger row) is accepted and recorded. SET lines in any file may set only the lock,
+(the run died after the build, before the ledger row) is recorded without a second build. The file must say
+`IF NOT EXISTS` and name the index, schema-qualified table in app or outbox, unquoted names (sqlclass.parse_concurrent_index). SET lines in any file may set only the lock,
 statement and idle-in-transaction timeouts; the runner resets those three after each file and never before it.
 
 Transactions: DDL is transactional on this engine, so each migration runs as ONE transaction that also
@@ -104,8 +105,12 @@ def run_no_tx(s, stream, v, b, sha, ok_stmts, text):
     if st == "invalid":
         print("migrate: %s.%s is INVALID (an earlier build was interrupted): dropping it to rebuild" % (schema, name))
         s.query('DROP INDEX CONCURRENTLY IF EXISTS "%s"."%s";' % (schema.replace('"', '""'), name.replace('"', '""')))
-    s.query(text)
-    s.query(RESET_TIMEOUTS)
+    if st == "valid":
+        # the run died after a successful build and before the ledger row: do not build again, only record
+        print("migrate: %s.%s already exists and is valid (an earlier run died before recording it): recording %s" % (schema, name, b))
+    else:
+        s.query(text)
+        s.query(RESET_TIMEOUTS)
     if index_state(s, schema, name) != "valid":
         raise Refuse("failed: %s: the index %s.%s is not valid after the build; nothing was recorded" % (b, schema, name))
     s.query("SELECT app_meta.record_migration(%s, %d, %s, %s);" % (pgsession.lit(stream), v, pgsession.lit(b[:-4]), pgsession.lit(sha)))

@@ -27,13 +27,18 @@ MUTANTS = {
     "insert-guard-removed": ("two_writers_racing_on_one_key_commit_in_seq_order_or_the_loser_is_refused", [
         ("  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.key, 0));\n  IF NEW.seq <= (SELECT max(o.seq) FROM outbox.outbox AS o WHERE o.key = NEW.key) THEN", "  IF false THEN")], "migrations/0002_outbox_guards.sql"),
     "claim-walks-the-whole-backlog": ("hot_key_backlog_does_not_stall_other_keys_and_the_claim_stays_fast", [
-        ("FROM heads AS h JOIN outbox.outbox AS o ON o.key = h.key AND o.seq = h.seq\nWHERE o.published_at IS NULL\n",
-         "FROM outbox.outbox AS o\nWHERE NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)\n  AND o.published_at IS NULL\n")]),
+        ("  AND o.head\n", "  AND NOT EXISTS (SELECT 1 FROM outbox.outbox AS e WHERE e.key = o.key AND e.published_at IS NULL AND e.seq < o.seq)\n")]),
+    "claim-walks-every-key": ("claim_is_bounded_with_200000_distinct_pending_keys", [
+        ('CLAIM_SQL = """SELECT json_build_object', 'CLAIM_SQL = """WITH RECURSIVE heads (key, seq) AS (\n'
+         '  (SELECT p.key, p.seq FROM outbox.outbox AS p WHERE p.published_at IS NULL ORDER BY p.key, p.seq LIMIT 1)\n'
+         '  UNION ALL\n  SELECT n.key, n.seq FROM heads AS h CROSS JOIN LATERAL (SELECT p.key, p.seq FROM outbox.outbox AS p\n'
+         '    WHERE p.published_at IS NULL AND p.key > h.key ORDER BY p.key, p.seq LIMIT 1) AS n\n)\nSELECT json_build_object'),
+        ("FROM outbox.outbox AS o\nWHERE o.published_at IS NULL\n  AND o.head\n", "FROM heads AS h JOIN outbox.outbox AS o ON o.key = h.key AND o.seq = h.seq\nWHERE o.published_at IS NULL\n")]),
     "order-by-id-without-horizon": ("commit_order_an_earlier_id_committing_late_is_not_overtaken", [
         ("  AND o.txid < pg_snapshot_xmin(pg_current_snapshot())\n", ""),
         ("ORDER BY o.txid, o.id", "ORDER BY o.id")]),
     "no-head-of-line": ("per_key_order_the_earlier_seq_in_the_later_transaction_still_goes_first", [
-        ("ON o.key = h.key AND o.seq = h.seq", "ON o.key = h.key")]),
+        ("  AND o.head\n", "")]),
 }
 
 

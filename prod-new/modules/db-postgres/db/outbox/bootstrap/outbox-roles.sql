@@ -41,9 +41,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT, UP
 ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT, UPDATE, DELETE ON TABLES TO app_outbox_relay;
 ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT ON TABLES TO app_backup;
 ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT ON TABLES TO app_backup;
--- a function a migration creates is not callable by everyone by default
-ALTER DEFAULT PRIVILEGES FOR ROLE app_migrator IN SCHEMA outbox REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA outbox REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+-- (A schema-level `ALTER DEFAULT PRIVILEGES ... REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` does not remove the global default that
+-- grants EXECUTE to PUBLIC, live-tested: the definer guard's own migration revokes it explicitly instead.)
 
 -- The relay holds row locks for the length of one batch. A transaction left open longer is a stuck relay, not a
 -- slow one: the server ends it. Statements are short: a claim reads an index, a mark writes a batch.

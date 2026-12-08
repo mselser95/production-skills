@@ -11,7 +11,7 @@
 -- and orders the claim by (txid, id): no row BECOMES eligible after a row with a higher (txid, id) was claimed.
 -- That is eligibility, not publish order: publish order is NOT monotone (one head-of-line row per key per batch,
 -- retries). `key` + `seq` carry the per-aggregate order, enforced by the insert guard (0002); the relay
--- publishes a key's rows in seq order.
+-- publishes a key's rows in seq order, claiming only the row flagged `head`.
 CREATE TABLE outbox.outbox (
   id              bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   txid            xid8        NOT NULL DEFAULT pg_current_xact_id(),
@@ -24,6 +24,7 @@ CREATE TABLE outbox.outbox (
   dedup_key       uuid        NOT NULL DEFAULT gen_random_uuid(),
   created_at      timestamptz NOT NULL DEFAULT now(),
   status          text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'poison')),
+  head            boolean     NOT NULL DEFAULT false,
   attempts        integer     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   next_attempt_at timestamptz NOT NULL DEFAULT now(),
   last_error      text,
@@ -33,9 +34,11 @@ CREATE TABLE outbox.outbox (
   CONSTRAINT outbox_payload_size CHECK (octet_length(payload::text) <= 262144)
 );
 
--- the relay's poll: committed-and-unpublished rows in (txid, id) order. Partial, so published rows are not in it.
-CREATE INDEX outbox_pending_idx ON outbox.outbox (txid, id) WHERE published_at IS NULL;
--- the head-of-line test: "is there an earlier unpublished row of this key"
+-- `head` marks the earliest unpublished row of each key (the insert guard sets it, the promote trigger moves it when a row is
+-- published). The relay's poll reads ONLY heads, in (txid, id) order, through this partial index: a claim costs O(batch), whatever the
+-- number of keys and however large one key's backlog is (poison rows leave the index through the status predicate).
+CREATE INDEX outbox_head_idx ON outbox.outbox (txid, id) WHERE published_at IS NULL AND head AND status = 'pending';
+-- finds a key's next unpublished row when its head is published, and the key's maximum seq at insert
 CREATE INDEX outbox_pending_key_idx ON outbox.outbox (key, seq) WHERE published_at IS NULL;
 -- the cleanup's range: oldest published rows first
 CREATE INDEX outbox_published_idx ON outbox.outbox (published_at) WHERE published_at IS NOT NULL;

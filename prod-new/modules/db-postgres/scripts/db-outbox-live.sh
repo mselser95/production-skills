@@ -170,7 +170,7 @@ while IFS=$'\t' read -r name cell file; do
   if python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --relay "$mut/outbox/relay/relay.py" --only "$cell" >"$scratch/mut.log" 2>&1; then
     echo "MUTANT $name SURVIVED: $cell stayed green on the mutated code"; fail=1
   else
-    echo "MUTANT $name RED: $(grep -m1 '^FAIL' "$scratch/mut.log" | cut -c1-200)"
+    echo "MUTANT $name RED: $( { grep -m1 '^FAIL' "$scratch/mut.log" || tail -n 2 "$scratch/mut.log"; } | tr '\n' ' ' | cut -c1-240)"
   fi
   if ((sqlmut)); then   # put the real functions back for the next mutant
     python3 -u -I -B "$lt" --container "$cid" --workdir "$work" --apply-sql "$dbdir/outbox/$file" >"$scratch/apply.log" 2>&1 || { echo "FAIL MUTANT $name: cannot restore the functions"; fail=1; }
