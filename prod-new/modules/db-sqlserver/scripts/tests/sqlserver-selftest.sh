@@ -348,6 +348,20 @@ OKS += [
 ]
 
 MS15, CALLER = SH + "15-msdb.sql", SH + "caller.sh"
+def drop_migrations(root):
+    d = os.path.join(root, S, "migrations")
+    for f in os.listdir(d):
+        if f.endswith(".sql"): os.unlink(os.path.join(d, f))
+def write_bytes(rel, b):
+    def f(root): open(os.path.join(root, rel), "wb").write(b)
+    return f
+POLICY = S + "bootstrap/migration_policy.py"
+RED += [
+ # --- the policy's self-errors reach the check as findings (the check imports the same classify_dir)
+ ("no migration at all", "MIGRATION", drop_migrations, "P-SELF", False),
+ ("an undecodable migration", "MIGRATION", write_bytes(S + "migrations/0006_x.sql", b"SET XACT_ABORT ON;\n-- \xff\xfe\n"), "P-SELF", False),
+ ("the classifier returns an empty verdict", "MIGRATION", sub(POLICY, "    return out, [f for _, f in files]", "    return [], []"), "no migration at all", False),
+]
 RED += [
  # --- round 4: the msdb grant, the backup-age alert, the exact caller check ---
  ("the monitor msdb grant is missing", "ROLE", sub(MS15, "GRANT SELECT ON OBJECT::dbo.backupset TO monitor;", ""), "15-msdb.sql must hold exactly", False),
@@ -378,6 +392,59 @@ def foreign_mut(d):   # foreign scripts in the shared root scripts/ directory, i
 def repoyaml_mut(d):
     drop_module_json(d)
     open(os.path.join(d, "repo.yaml"), "w").write('units:\n  - id: "catalog"\n    kind: "service"\n    language: "go"\n    path: "catalog"\n  - id: "sqlserver"\n    path: "sqlserver"\n    kind: "database"\n    language: "sqlserver"\n')
+# ---- the policy CLI and its callers: each case is (name, run) where run(mutate) -> True when the behaviour is right. A case PASSES when run(False) is True
+# AND run(True) is False: the mutant is a temp copy of the file with ONE named edit, asserted to have changed it (a vacuous edit fails the case).
+import tempfile
+def pol_copy(tag, edits):
+    d = tempfile.mkdtemp(prefix="pol_" + tag, dir=T); src = os.path.join(MOD, S, "bootstrap", "migration_policy.py")
+    t = open(src, encoding="utf-8").read(); t0 = t
+    for old, new in edits:
+        if t.count(old) != 1: print("FAIL pol edit anchor not unique (%d): %r" % (t.count(old), old)); sys.exit(1)
+        t = t.replace(old, new)
+    if edits and t == t0: print("FAIL pol edit changed nothing"); sys.exit(1)
+    open(os.path.join(d, "migration_policy.py"), "w", encoding="utf-8").write(t); return d
+def pol_case(tag, setup, pre, mut, rc, text):
+    def run(mutate):
+        d = pol_copy(tag, pre + (mut if mutate else []))
+        md = os.path.join(d, "mig"); shutil.copytree(os.path.join(MOD, S, "migrations"), md); setup(md)
+        r = subprocess.run(["python3", "-I", os.path.join(d, "migration_policy.py"), "--receipt", md], capture_output=True, text=True, timeout=60)
+        return r.returncode == rc and text in (r.stdout + r.stderr)
+    return run
+def s_none(md): pass
+def s_empty(md):
+    for f in os.listdir(md):
+        if f.endswith(".sql"): os.unlink(os.path.join(md, f))
+def s_bad(md): open(os.path.join(md, "0006_x.sql"), "wb").write(b"SET XACT_ABORT ON;\n-- \xff\n")
+def s_dir(md): os.mkdir(os.path.join(md, "0006_x.sql"))
+def s_finding(md): open(os.path.join(md, "0006_x.sql"), "w").write("SET XACT_ABORT ON;\nDROP TABLE app.customers;\n")
+FAULT_MIG = [("    out = []\n    control_findings(text, where, out)\n", "    out = []\n    raise IndexError('injected')\n")]
+FAULT_RECEIPT = [("def receipt(mig_dir, names):\n", "def receipt(mig_dir, names):\n    raise IndexError('injected')\n")]
+EXC_MIG = [("        try: out += classify_migration(text, f)\n        except Exception as e:", "        try: out += classify_migration(text, f)\n        except ZeroDivisionError as e:")]
+EXC_MAIN = [("        except Exception as e:  # noqa: BLE001\n            print(\"FAIL POLICY", "        except ZeroDivisionError as e:  # noqa: BLE001\n            print(\"FAIL POLICY")]
+def live_case(n):
+    """the live script's `X=$(rcpt) || ...` lines, run with a fake classifier exiting n: the line must stop the script (never reach the marker)"""
+    def run(mutate):
+        src = open(os.path.join(MOD, "scripts", "sqlserver-live.sh"), encoding="utf-8").read().split("\n")
+        ls = [l for l in src if "$(rcpt)" in l]
+        if len(ls) < 4: return False
+        for l in ls:
+            if mutate: l = re.sub(r"\s*\|\|\s*\{[^}]*\}", "", l, count=1)
+            snippet = "rcpt() { return %d; }\nMIGRATE_POLICY_RECEIPT=\n%s\necho REACHED\n" % (n, l)
+            r = subprocess.run(["bash", "-c", snippet], capture_output=True, text=True, timeout=20)
+            if "REACHED" in r.stdout or r.returncode == 0: return False
+        return True
+    return run
+POLC = [
+ ("policy: a clean directory exits 0 and prints a receipt", pol_case("ok", s_none, [], [("print(receipt(argv[1], names)); return 0", "print(receipt(argv[1], names)); return 3")], 0, "")),
+ ("policy: an empty migrations directory exits 2 (P-SELF), never a receipt", pol_case("empty", s_empty, [], [("    if not files: raise SelfError(", "    if False: raise SelfError(")], 2, "P-SELF")),
+ ("policy: undecodable bytes exit 2 (P-SELF)", pol_case("bad", s_bad, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (OSError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),
+ ("policy: a .sql that is a directory exits 2 (P-SELF)", pol_case("dir", s_dir, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (UnicodeDecodeError, ZeroDivisionError) as e: raise SelfError")], 2, "cannot read")),
+ ("policy: findings exit 1, not the self-error code", pol_case("find", s_finding, [], [("                return 1\n            print(receipt", "                return 2\n            print(receipt")], 1, "DROP")),
+ ("policy: an exception while classifying one file is a named finding (P-INTERNAL), exit 1", pol_case("int", s_none, FAULT_MIG, EXC_MIG, 1, "P-INTERNAL")),
+ ("policy: an exception outside classification exits 2 with a named message", pol_case("main", s_none, FAULT_RECEIPT, EXC_MAIN, 2, "P-SELF: internal error")),
+ ("caller: sqlserver-live.sh stops when the classifier exits 1 on every receipt line", live_case(1)),
+ ("caller: sqlserver-live.sh stops when the classifier exits 2 on every receipt line", live_case(2)),
+]
 CTRL_NAME, META_NAME = "control: the unmutated module is green", "selftest-count: the count hook equals this run, every case reported once"
 REG = []
 for name, rule, mut, frag, mfonly in RED:
@@ -387,6 +454,7 @@ REG += [(name, "green", name, "", mut, "") for name, mut in OKS]
 REG.append((CTRL_NAME, "control", CTRL_NAME, "", None, ""))
 REG.append(("%s" % "foreign root scripts with offending shapes do not turn the unit red", "assembled", "foreign root scripts with offending shapes do not turn the unit red", "", foreign_mut, ""))
 REG.append(("%s" % "repo.yaml in block style with reordered keys is read properly", "assembled", "repo.yaml in block style with reordered keys is read properly", "", repoyaml_mut, ""))
+for pname, prun in POLC: REG.append((pname, "pol", pname, "", prun, ""))
 REG.append((META_NAME, "meta", META_NAME, "", None, ""))
 if CNT: print("would run: %d ok" % len(REG)); sys.exit(0)   # before any copy: nothing executes
 if ONLY: sel = [e for e in REG if (e[1] == "red" and e[3] == ONLY) or e[1] == "control"]   # the neuter script's rule filter
@@ -400,7 +468,7 @@ def prep(i, mut, name, rule, d):
     if mut:
         mut(d)
         if digest(d) == before: print("FAIL [%s] %s: mutation did not change the tree" % (rule, name)); sys.exit(1)
-for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] not in ("meta", "assembled")):
+for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] not in ("meta", "assembled", "pol")):
     d = os.path.join(T, "c%03d" % i); prep(i, mut, name, rule, d)
     lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
 for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] == "assembled"):
@@ -422,13 +490,18 @@ for kind, name, rule, frag, d in meta:
         want = "FAIL %s:" % rule
         if rc == 1 and want in text and (frag in text if frag else True): ok += 1
         else: print("FAIL [%s] %s: rc=%s, wanted %r containing %r; got %s" % (rule, name, rc, want, frag, text.strip()[:300])); bad += 1
+npol = 0
+for label, kind, name, rule, prun, frag in (e for e in sel if e[1] == "pol"):
+    npol += 1
+    if prun(False) and not prun(True): ok += 1
+    else: print("FAIL [POLICY] %s: right behaviour %s, mutant still right %s" % (name, prun(False), prun(True))); bad += 1
 # the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as the registry holds, and every selected case must have
 # reported exactly once (a case that reaches the batch without the registry, or is registered and never reported, turns this red)
 if any(e[1] == "meta" for e in sel):
     h = subprocess.run(["bash", SELF], capture_output=True, text=True, timeout=60, env=dict(os.environ, SELFTEST_COUNT_ONLY="1"))
     m = re.search(r"^would run: ([0-9]+) ok$", h.stdout, re.M)
     nsel = sum(1 for e in sel if e[1] != "meta")
-    if m and int(m.group(1)) == len(REG) and ok + bad == nsel == len(meta): ok += 1
+    if m and int(m.group(1)) == len(REG) and ok + bad == nsel == len(meta) + npol: ok += 1
     else: print("FAIL [COUNT] %s: hook says %r, the registry holds %d; selected %d, batch ran %d, reported %d" % (META_NAME, m and m.group(1), len(REG), nsel, len(meta), ok + bad)); bad += 1
 if SEL: print("sqlserver-selftest: filtered run: %d of %d selected, %d passed, %d failed" % (len(sel), len(REG), ok, bad))   # distinct from "N ok": never a suite count
 else: print("%d ok, %d failed" % (ok, bad))

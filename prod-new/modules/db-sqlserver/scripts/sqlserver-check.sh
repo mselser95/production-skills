@@ -60,7 +60,7 @@ def _main(R, MANIFEST, ONLY):
         if not ONLY or rule == ONLY: fails.append("FAIL %s: %s" % (rule, msg))
     def rd(p):
         try: return open(p, encoding="utf-8").read()
-        except OSError: fail("MODULE-JSON" if p.endswith("module.json") else "TREE", "missing or unreadable: " + p[len(R)+1:]); return ""
+        except (OSError, UnicodeDecodeError): fail("MODULE-JSON" if p.endswith("module.json") else "TREE", "missing, unreadable or not UTF-8: " + p[len(R)+1:]); return ""
     def lock(p):
         d = {}
         for l in rd(p).splitlines():
@@ -532,6 +532,7 @@ def _main(R, MANIFEST, ONLY):
     if MP is not None:
         try:
             fs, names = MP.classify_dir(M + "/migrations")
+            if not names: fail("MIGRATION", "the classifier returned no migration at all (an empty set is not a verdict)")
             fs += MP.classify_ledger(sqltxt("bootstrap/ledger.sql"), "bootstrap/ledger.sql")
             for r, m_ in fs: fail(r, m_)
             for rel in present:
