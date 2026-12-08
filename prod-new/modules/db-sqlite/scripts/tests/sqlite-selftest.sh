@@ -21,6 +21,16 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
 # Mutations run in parallel (at most 5 jobs at once), each in its own scratch copy; results are printed in order afterwards.
 idx=0; running=0
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
+# add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):
+# a case whose exp_alerts the rule tool would read as [] but nobody STATED (omitted, bare, null, ~). Fails when no such anchor exists.
+add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)exp_alerts:[[:space:]]*\[\][[:space:]]*$' are='^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)'
+  while IFS= read -r l || [[ -n $l ]]; do
+    out+="$l"$'\n'; [[ $l =~ $are ]] && name="${BASH_REMATCH[1]}"
+    if ((done_ == 0)) && [[ $l =~ $re ]]; then ind="${BASH_REMATCH[1]}"; done_=1
+      out+="${ind%??}- eval_time: 1m"$'\n'"${ind}alertname: $name"$'\n'; [[ -z $line ]] || out+="${ind}${line}"$'\n'; fi
+  done <"$f"
+  [[ $done_ == 1 && -n $name ]] || { echo "add_case: no quiet case in $f" >&2; return 1; }
+  printf '%s' "$out" >"$f"; }
 throttle() { while [ "$(jobs -rp | wc -l)" -ge 5 ]; do sleep 0.01; done; }
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
@@ -135,6 +145,11 @@ mut METRICS 'sub sqlite/observability/required-metrics.txt "# application-side c
 mut ALERT 'sub sqlite/observability/alerts/sqlite.rules.yml "summary:" "sumary:"'
 mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "alertname: SqliteWalGrowing" "alertname: SqliteWalGrowingX" all'
 mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [{}]" all'
+# an exp_alerts nobody STATED (omitted, bare, null, ~) is one finding per alert
+mut ALERT-TEST 'add_case sqlite/observability/alerts/sqlite.rules.test.yml ""'
+mut ALERT-TEST 'add_case sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts:"'
+mut ALERT-TEST 'add_case sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: null"'
+mut ALERT-TEST 'add_case sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: ~"'
 mut RUNBOOK 'sub sqlite/observability/RUNBOOK.md "## SqliteWalGrowing" "## SqliteWalGrowingg"'
 mut RUNBOOK 'sub sqlite/observability/alerts/sqlite.rules.yml "RUNBOOK.md#sqlitebusyerrors" "RUNBOOK.md#sqlitebusyx"'
 # --- repo.yaml: the shared parser (scripts/repo_units.py) REFUSES wrong input and reads only the unit's own keys; each of these must be red under REPO-YAML
@@ -237,12 +252,23 @@ batchpair batch-isolation ':'
 batchpair batch-isolation ':' same patch
 batchpair batch-isolation-in-process 'sub scripts/sqlite-check.sh "FORK = 1" "FORK = 0"' differ imports
 batchpair batch-isolation-in-process 'sub scripts/sqlite-check.sh "FORK = 1" "FORK = 0"' differ patch
-[ -z "$CNT" ] || { echo "would run: $((2 + idx)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut
+# keeps: a LEGITIMATE edit must stay green (run serially, counted like a mutation)
+keeps=0
+keep() { # keep 'shell edit'
+  keeps=$((keeps+1)); [ -z "$CNT" ] || return 0; local d="$T/k$keeps" o; rm -rf "$d"; mkdir -p "$d"; cp -R "$MOD/." "$d/"
+  if ! (cd "$d" && eval "$1") 2>"$T/kerr"; then echo "FAIL keep: edit did not apply: $(head -c 150 "$T/kerr")"; failed=$((failed+1)); rm -rf "$d"; return; fi
+  o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$d" 2>&1)
+  if grep -q '^FAIL 0$' <<<"$o"; then ok=$((ok+1)); echo "GREEN ok-edit"; else failed=$((failed+1)); echo "FAIL keep: a legitimate edit went red: $(head -n 2 <<<"$o" | head -c 200)"; fi
+  rm -rf "$d"
+}
+keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [ ]" all'
+keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: []  # quiet" all'
+[ -z "$CNT" ] || { echo "would run: $((2 + idx + keeps)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut
 wait "${mutpids[@]}"       # the mutated copies are built; the behaviour suite and the bmut jobs keep running while the batch checks them
 batch_judge
 wait
 # tally: every launched job must have produced a verdict; a job that died without a result file is a failure naming it
-launched=$((2 + idx))                       # control + behaviour suite + every mutation
+launched=$((2 + idx + keeps))                       # control + behaviour suite + every mutation
 res_of() { # res_of FILE LABEL: one verdict per job
   if [ ! -s "$1" ]; then echo "FAIL $2: no result (the job died before writing one)"; failed=$((failed+1)); return; fi
   cat "$1"

@@ -184,6 +184,10 @@ MUT = [
  ("required metric no alert uses", "METRICS", append(C + "observability/required-metrics.txt", "ClickHouseMetrics_Orphan   # nobody reads me")),
  ("prometheus scrape without TLS CA", "METRICS", sub(C + "observability/prometheus.yml", "ca_file: /run/secrets/ch_ca", "insecure_skip_verify: true")),
  ("alert without its tests", "ALERT-TEST", sub(C + "observability/alerts/clickhouse.rules.test.yml", "alertname: ClickHouseDiskLow", "alertname: ClickHouseDiskLowX", True)),
+ ("alert case with exp_alerts omitted", "ALERT-TEST", sub(C + "observability/alerts/clickhouse.rules.test.yml", "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: ClickHouseDown\n")),
+ ("alert case with exp_alerts bare", "ALERT-TEST", sub(C + "observability/alerts/clickhouse.rules.test.yml", "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: ClickHouseDown\n        exp_alerts:\n")),
+ ("alert case with exp_alerts null", "ALERT-TEST", sub(C + "observability/alerts/clickhouse.rules.test.yml", "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: ClickHouseDown\n        exp_alerts: null\n")),
+ ("alert case with exp_alerts tilde", "ALERT-TEST", sub(C + "observability/alerts/clickhouse.rules.test.yml", "        exp_alerts: []\n", "        exp_alerts: []\n      - eval_time: 1m\n        alertname: ClickHouseDown\n        exp_alerts: ~\n")),
  ("alert without a runbook annotation", "ALERT-TEST", sub(C + "observability/alerts/clickhouse.rules.yml", '          runbook: "clickhouse/observability/RUNBOOK.md#clickhousedown"\n', "")),
  ("runbook anchor broken", "RUNBOOK", sub(C + "observability/RUNBOOK.md", "## clickhousedisklow", "## disk")),
  ("README loses the licence", "RUNBOOK", sub(C + "README.md", "Apache-2.0", "open source", True)),
@@ -365,6 +369,10 @@ MSG = {
  'required metric no alert uses': 'ClickHouseMetrics_Orphan is used by no alert and is not marked dashboa',
  'prometheus scrape without TLS CA': 'prometheus.yml must scrape the built-in endpoint and the backup handle',
  'alert without its tests': 'ClickHouseDiskLow has no test where it fires',
+ 'alert case with exp_alerts omitted': 'the alert_rule_test for ClickHouseDown has no exp_alerts value',
+ 'alert case with exp_alerts bare': 'the alert_rule_test for ClickHouseDown has no exp_alerts value',
+ 'alert case with exp_alerts null': 'the alert_rule_test for ClickHouseDown has no exp_alerts value',
+ 'alert case with exp_alerts tilde': 'the alert_rule_test for ClickHouseDown has no exp_alerts value',
  'alert without a runbook annotation': 'ClickHouseDown lacks the runbook annotation/label',
  'runbook anchor broken': 'ClickHouseDiskLow: runbook anchor is not a heading of RUNBOOK.md',
  'README loses the licence': 'README.md must document Apache-2.0',
@@ -445,6 +453,20 @@ for r, rule, name in roots:
     elif DUMP: pass
     else: print("FAIL %r: rule %s did not go RED WITH ITS MESSAGE %r (rc %s, got %s)" % (name, rule, MSG.get(name), rc, sorted({l[:90] for l in lines if l.startswith("FAIL ") and l != "FAIL 0"})[:3])); bad += 1
 
+# keeps: a LEGITIMATE respelling of a quiet / firing exp_alerts must keep the FULL check green (serial: one check run each, counted like a case)
+def keep_case(name, mutate):
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    r = copy(800 + keep_case.n); keep_case.n += 1
+    mutate(r)
+    p = subprocess.run(["bash", CHECK] + (["--manifest"] if MF else []) + ["--root", r], capture_output=True, text=True)
+    if p.returncode == 0 and "FAIL 0" in p.stdout: ok += 1
+    else: print("FAIL keep %r: a legitimate edit went red: %s" % (name, [l for l in p.stdout.splitlines() if l.startswith("FAIL ")][:3])); bad += 1
+keep_case.n = 0
+OTC = C + "observability/alerts/clickhouse.rules.test.yml"
+keep_case("a quiet case written exp_alerts: [ ]", sub(OTC, "exp_alerts: []", "exp_alerts: [ ]", True))
+keep_case("a quiet case with a trailing comment", sub(OTC, "exp_alerts: []", "exp_alerts: []  # quiet", True))
+keep_case("a firing list under a key with a comment", sub(OTC, "exp_alerts:\n", "exp_alerts: # fires\n", True))
 # ---- the receipt branch of the runner (forced with MIGRATE_POLICY_MODE=receipt; the server is not needed: the refusal comes first)
 def rc_run(d, rcpt):
     env = {"PATH": os.environ["PATH"], "HOME": T, "MIGRATIONS_DIR": d, "MIGRATE_LOCK_WAIT": "1", "MIGRATE_POLICY_MODE": "receipt"}
