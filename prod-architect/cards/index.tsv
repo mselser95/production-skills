@@ -207,3 +207,4 @@ paper:optimal-probabilistic-stampede-prevention	Optimal Probabilistic Cache Stam
 paper:little-queuing-formula	A Proof for the Queuing Formula: L = lambda W	Little	1961	Operations Research 9(3)	https://doi.org/10.1287/opre.9.3.383	distributed	scheduling
 paper:release-it-stability-patterns	Release It! Design and Deploy Production-Ready Software (stability patterns), 2nd edition	Nygard	2018	Pragmatic Bookshelf	https://pragprog.com/titles/mnee2/release-it-second-edition/	distributed	reliability/ops
 paper:questioning-the-lambda-architecture	Questioning the Lambda Architecture	Kreps	2014	O Reilly Radar	https://www.oreilly.com/radar/questioning-the-lambda-architecture/	distributed	batch
+paper:kleinrock-queueing-systems	Queueing Systems, Volume 1: Theory	Kleinrock	1975	Wiley-Interscience	https://www.wiley.com/en-us/Queueing+Systems%2C+Volume+I-p-9780471491101	distributed	scheduling

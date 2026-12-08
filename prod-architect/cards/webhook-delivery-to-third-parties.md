@@ -14,9 +14,10 @@ Scale: Planning figures: 1000 events per second, a 10 s response timeout and one
 - Promise at-least-once with a stable event id, never exactly-once, and tell receivers to dedupe on the id; a response lost after the receiver acted makes a repeat unavoidable. [cite: paper:idempotence-not-medical-condition]
 - Record the event in the same transaction as the state change and deliver from that record, so a crash cannot lose it and a dual write cannot diverge. [own: see outbox-relay-delivery-contract for what the shipped relay promises] [tools: db-postgres]
 - Retry with growing gaps and a ceiling on total time: 1, 5, 30 minutes, 2, 6, 12 and 24 hours is about 45 hours across 7 retries, then park the event and stop. [own: 1 + 5 + 30 + 120 + 360 + 720 + 1440 = 2676 minutes]
-- Isolate receivers: one queue and one concurrency cap per receiver, so a slow one holds only its own share. [cite: paper:release-it-stability-patterns]
+- Isolate receivers: one queue and one concurrency cap per receiver, so a slow one holds only its own share, accepting that separate queues wait longer than one pooled queue at the same total utilisation. [cite: paper:release-it-stability-patterns]
+- Size each receiver's cap from its rate x response time, and pool the delivery workers across healthy receivers behind those caps. [cite: paper:kleinrock-queueing-systems]
 - Sign every request with a keyed hash over the timestamp and body, send the timestamp, and let receivers reject a timestamp older than 5 minutes. [own: a bounded window limits replay of a captured request]
-- Treat a 2xx as delivered, a 4xx other than 429 as a permanent refusal to park, and 429 or 5xx or a timeout as retryable honouring a retry-after header. [own: permanent refusals repeated forever only add load]
+- Treat a 2xx as delivered, 408, 429, 5xx and a connection timeout as retryable honouring a retry-after header, a 410 as the receiver's statement that it is gone (disable it and stop), and any other 4xx as a permanent refusal to park. [own: permanent refusals repeated forever only add load]
 - Disable a receiver after a stated period of continuous failure (for example 3 days) and notify its owner, keeping the events for replay. [own: planning figure to replace with the contract you offer]
 ## Avoid
 - Promising order across events; retries and parallel workers reorder them, so give each event a sequence per entity and let receivers ignore older ones. [own: delivery order is lost the moment two attempts overlap]

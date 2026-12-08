@@ -12,10 +12,10 @@ Preconditions: A derived view must be fresher than a batch run allows, you know 
 Scale: Replaying 30 days at 200 GB per day is 6 TB; at 500 MB per second that is 12000 s, about 3.3 hours, and the log must retain all 30 days. [own: 30 x 200 = 6000 GB, 6000000 / 500 = 12000 s]
 ## Choose
 - Choose batch alone when a delay of the batch interval is acceptable; the second path costs more than the freshness it buys. [own: every added path is a second implementation to keep equal]
-- Choose a single stream job replayed from a retained log when the logic can run on bounded and unbounded input alike; rebuild by starting a new job from the log's start and switching readers when it catches up. [cite: paper:questioning-the-lambda-architecture]
+- Choose a single stream job replayed from a retained log when the logic can run on bounded and unbounded input alike; rebuild by starting a new job from the log's start and switching readers when it catches up. [cite: paper:questioning-the-lambda-architecture] [tools: broker-kafka]
 - Choose lambda only when the stream path is allowed to be approximate and the batch path corrects it, and give both paths one shared specification and a comparison job. [cite: paper:questioning-the-lambda-architecture]
 - Size retention to cover the longest rebuild you will ever run plus the time to run it: retention at least the rebuild window plus 2x the replay time. [own: logic bugs found late need the old events still present]
-- Use one engine that runs the same program on bounded and unbounded data where possible, and event time with watermarks for correctness. [cite: paper:apache-flink] [tools: broker-kafka]
+- Use one engine that runs the same program on bounded and unbounded data where possible, and event time with watermarks for correctness. [cite: paper:apache-flink]
 ## Avoid
 - Two code paths for the same answer with no automated equality check; they drift and the dashboards disagree. [cite: paper:questioning-the-lambda-architecture]
 - Replay as the only repair for a source that is compacted or expired; events that no longer exist cannot be replayed. [own: compaction keeps the latest value per key and drops the history]

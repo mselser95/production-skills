@@ -15,8 +15,8 @@ Scale: Restore time is size over restore bandwidth plus log replay: 2 TB at 250 
 - Treat replication as availability and backups as the answer to deletion and corruption; keep both, since a replica copies the bad delete within its lag. [cite: paper:designing-deploying-internet-scale-services]
 - Take logical or physical backups with a role that can only read, verify each archive before stamping success, and export a last-success timestamp. [own: an unverified archive is a hope, not a backup] [tools: db-postgres, db-mongo]
 - Alert on backup age at the interval plus one hour (25 hours for a daily job), and on the absence of the metric itself. [own: 24 + 1 = 25 h, the figure the Mongo module's stale-backup alert uses] [tools: db-mongo]
-- Copy every backup off the failure domain you are protecting against (another disk, host, account, region); a backup on the database's own disk survives nothing that kills the disk. [own: the modules write to the local disk and leave the copy to the operator] [tools: db-sqlserver]
-- Rehearse restores into a separate name and compare row counts and a checksum, at least once per quarter and after any schema or version change. [own: a drill is the only measurement of restore time] [tools: db-clickhouse, db-opensearch]
+- Copy every backup off the failure domain you are protecting against (another disk, host, account, region); a backup on the database's own disk survives nothing that kills the disk. [own: the modules write to the local disk and leave the copy to the operator]
+- Rehearse restores into a separate name and compare row counts and a checksum, at least once per quarter and after any schema or version change. [own: a drill is the only measurement of restore time] [tools: db-clickhouse, db-opensearch, db-sqlserver]
 - Decide retention against erasure duties: a backup that keeps deleted personal data for 90 days defers erasure by 90 days. [own: see audit-trail-privacy-and-erasure for the erasure side]
 ## Avoid
 - Counting a restore time from the backup's size on disk without measuring decompression, index rebuild and log replay. [own: restore cost is dominated by the slowest of those steps]

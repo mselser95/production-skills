@@ -17,11 +17,11 @@ Scale: Needed once one slow dependency can hold every worker: with 200 workers, 
 - Make the fallback explicit per call: stale value, default, queued retry or a clear error; a breaker with no fallback only moves the failure. [own: the open state must return something the caller can act on]
 - Keep the breaker per instance and per dependency, not global, and export its state as a metric. [own: a shared state couples all callers to one miscount]
 ## Avoid
-- A breaker that wraps a call already bounded by an admission limit and a retry budget, which adds a third controller with its own thresholds and flaps. [own: see retry-layering for which layer owns each knob]
+- A breaker beside another layer's retries with no stated owner of the attempt count; one layer owns retries, and the breaker should cut calls while open rather than add attempts. [own: see retry-layering for which layer owns each knob]
 - Thresholds on counts below about 20 calls per window, where one failure moves the ratio by 5 points. [own: 1 / 20 = 5 percent per call]
 - Sharing one thread pool across dependencies and calling it isolation. [cite: paper:release-it-stability-patterns]
 ## Trade-offs
-Breakers add a failure mode of their own, a dependency that has recovered while the breaker stays open, and cost a fallback to design. Bulkheads waste capacity: shares that are idle cannot be borrowed. Prefer a bulkhead where one dependency is slow and a breaker where it is failing; reverse to timeouts and retry budgets alone when the dependency count is one.
+Breakers add a failure mode of their own, a dependency that has recovered while the breaker stays open, and cost a fallback to design. Bulkheads waste capacity, because shares that are idle cannot be borrowed and separate queues wait longer than one pooled queue at the same utilisation [cite: paper:kleinrock-queueing-systems]. A breaker still helps with a single failing dependency, because it sheds calls the dependency cannot serve; drop it only when the fallback is the same error and a timeout plus a retry budget already bounds the added load. Prefer a bulkhead where one dependency is slow and a breaker where it is failing.
 ## Failure modes
 - A breaker stuck open after recovery: detect with open duration beyond the probe interval and the dependency's own success rate.
 - A bulkhead share too small for normal peaks: detect with rejected-by-limit counts at normal load.

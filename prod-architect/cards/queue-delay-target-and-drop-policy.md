@@ -26,6 +26,6 @@ A delay target sheds earlier than a length cap under slow requests and may rejec
 - Standing queue with every caller timing out. Detect it with minimum queue wait per interval above target.
 - Rejection storms from retries. Detect it with the retry share of arrivals and the rejection rate.
 ## Alternatives
-- Priority shedding in rate-limiting-and-admission-control on cache-redis counters.
+- Priority shedding in rate-limiting-and-admission-control; none in tree as a module (cache-redis ships no rate counters).
 - Concurrency caps in service-go worker pools.
 - Active queue management in the network layer; none in tree.
