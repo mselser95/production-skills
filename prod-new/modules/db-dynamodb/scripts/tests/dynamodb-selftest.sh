@@ -16,11 +16,107 @@ if [ -f "$MOD/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; 
 CNT=${SELFTEST_COUNT_ONLY:-}; would=0
 cnt() { [ "$CNT" = 1 ] || return 1; would=$((would+1)); return 0; }
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/dynamodb-selftest.XXXXXX")
-cleanup() { case $SCRATCH in */dynamodb-selftest.*) rm -rf -- "$SCRATCH" ;; esac; }
+cleanup() {
+  local p
+  for p in "${JP[@]:-}"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done   # a run cut short leaves no job behind
+  case $SCRATCH in */dynamodb-selftest.*) rm -rf -- "$SCRATCH" ;; esac
+}
 trap cleanup EXIT
 ok=0; failed=0; idx=0
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses or gains a test fails here until the number is updated.
 BEHAVIOUR_CASES=9
+
+# ---- the job pool. Every case (a mutation, the control, a list check, a recorder case) is a JOB: a background subshell with its OWN scratch directory ($JD/j<n>, removed when it ends) and
+# its own copy of the module, so no two jobs write the same path. A job prints to <n>.out and writes its tally (`ok failed`) to <n>.tmp, renamed to <n>.res as its LAST act; the parent replays
+# the outputs IN CALL ORDER (identical to the serial run) and adds the tallies to its own. A job that ends without a .res (crash, `exit`, SIGKILL) is a FAIL, and so is a .res that does not parse.
+# SELFTEST_JOBS=<n> is the width (default nproc, at most 4; 1 = serial). SELFTEST_ONLY=<regex> runs only the cases whose call text (rule and label) matches, and fails when it matches none.
+# The pool is a FIFO of tokens (no `wait -n`); a job's EXIT trap returns its token. SELFTEST_COUNT_ONLY=1 spawns nothing: the case helpers only count.
+# On a bash without BASHPID (3.2) the control takeover does not fire: a dead control owner ends in the 300 s "did not finish" message, loud and not silent.
+JD=$SCRATCH/jobs; CTL_D=; JN=0; JP=(); JDESC=(); QK=(); QV=(); QP=0; CTLD=$JD/ctl
+if [ "$CNT" != 1 ]; then
+  mkdir -p "$CTLD"
+  width=${SELFTEST_JOBS:-}
+  if [[ ! $width =~ ^[1-9][0-9]*$ ]]; then
+    width=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+    [[ $width =~ ^[1-9][0-9]*$ ]] || width=2
+    [ "$width" -le 4 ] || width=4
+  fi
+  mkfifo "$JD/tok" && exec 3<>"$JD/tok" || { echo "FAIL harness: the job-pool fifo could not be made" >&2; exit 2; }
+  rm -f "$JD/tok"
+  for ((tokn = 0; tokn < width; tokn++)); do printf x >&3; done
+fi
+# emit TEXT: a line of the PARENT (a harness failure), queued so it prints in call order with the jobs' output
+emit() { QK+=(T); QV+=("$1"); drain 0; }
+# drain BLOCK: print the finished prefix of the queue; BLOCK=1 waits for every job
+drain() {
+  local block=$1 k v a b
+  while [ "$QP" -lt "${#QK[@]}" ]; do
+    k=${QK[QP]}; v=${QV[QP]}
+    if [ "$k" = T ]; then printf '%s\n' "$v"
+    else
+      if [ ! -e "$JD/$v.res" ]; then
+        [ "$block" = 1 ] || return 0
+        [ -z "${JP[v]:-}" ] || wait "${JP[v]}" 2>/dev/null
+      fi
+      if [ -e "$JD/$v.res" ] && read -r a b <"$JD/$v.res" && [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]]; then
+        cat "$JD/$v.out"; ok=$((ok + a)); failed=$((failed + b))
+      else
+        cat "$JD/$v.out" 2>/dev/null
+        failed=$((failed + 1)); echo "FAIL harness: the job for '${JDESC[v]}' ended without a result (crashed, exited, or its result did not parse)"
+      fi
+      unset "JP[$v]"
+    fi
+    QP=$((QP + 1))
+  done
+}
+# take_token: one pool token. A job killed with SIGKILL cannot return its token: when the read times out and no job is alive any more the token is lost for good; say so and put a new one in
+take_token() {
+  local v
+  until read -r -n 1 -t 5 -u 3 _; do
+    for v in "${!JP[@]}"; do kill -0 "${JP[v]}" 2>/dev/null && continue 2; unset "JP[$v]"; done
+    failed=$((failed + 1)); emit "FAIL harness: the pool lost a token (a job was killed without returning it)"; printf x >&3
+  done
+}
+# job_body N FN ARGS: runs in the job, with its own scratch directory and tally
+job_body() {
+  local n=$1 jt=$JD/j$1; shift
+  ok=0; failed=0; SCRATCH=$jt; export TMPDIR=$jt/tmp; mkdir -p "$TMPDIR"
+  "$@"
+  rm -rf -- "$jt"
+  printf '%s %s\n' "$ok" "$failed" >"$JD/$n.tmp" && mv "$JD/$n.tmp" "$JD/$n.res"
+}
+# dispatch DESC FN ARGS: start FN as a pooled job (blocks while the pool is full)
+dispatch() {
+  local desc=$1 n=$JN; shift
+  [ -z "${SELFTEST_ONLY:-}" ] || [[ $desc =~ $SELFTEST_ONLY ]] || return 0
+  JN=$((n + 1)); QK+=(J); QV+=("$n"); JDESC[n]=$desc
+  drain 0
+  take_token
+  mkdir -p "$JD/j$n"
+  ( trap 'printf x >&3' EXIT; job_body "$n" "$@" >"$JD/$n.out" 2>&1 ) &   # the EXIT trap returns the token on exit, failure and SIGTERM
+  JP[n]=$!
+}
+# flush_jobs: wait for every job, print what is left, and fail a SELFTEST_ONLY that matched nothing
+flush_jobs() {
+  drain 1
+  if [ -n "${SELFTEST_ONLY:-}" ] && [ "$JN" = 0 ]; then failed=$((failed + 1)); echo "FAIL harness: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; fi
+}
+# ctl KEY RUNFN ARGS: the control, asked ONCE per KEY across all jobs. The first job to ask runs RUNFN (and records its pid); the others wait for the verdict in $CTLD ($d/why holds the reason).
+# A job that owns the control and dies without a verdict is replaced: one waiter takes it over.
+ctl() {
+  local k=$1 h d i me=${BASHPID:-$$} op; shift
+  h=$(printf '%s' "$k" | cksum); h=${h// /-}; d=$CTLD/$h; CTL_D=$d
+  if mkdir "$d" 2>/dev/null; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+  for ((i = 0; i < 3000; i++)); do
+    [ -e "$d/ok" ] && return 0
+    [ -e "$d/bad" ] && return 1
+    op=$(cat "$d/pid" 2>/dev/null)
+    if [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null && mkdir "$d/claim-$op" 2>/dev/null; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+    /bin/sleep 0.1
+  done
+  echo "control $k did not finish within 300 s (its job is slow or hung)" >"$d/why.late"; return 1
+}
+ctl_run() { local d=$1; shift; if "$@" >"$d/why.tmp" 2>&1; then : >"$d/ok"; return 0; fi; mv "$d/why.tmp" "$d/why"; : >"$d/bad"; return 1; }
 
 # edit DIR FILE OLD NEW [OLD NEW ...]: literal first-occurrence replacements, every anchor must exist (exit 1 otherwise).
 edit() {
@@ -56,24 +152,36 @@ verdict() { # verdict LABEL RULE WANT(red|green) DIR
     if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "GREEN $1"; else failed=$((failed+1)); echo "FAIL $1: expected green, got rc=$rc: $(head -n 2 <<<"$out")"; fi
   fi
 }
-# mut RULE LABEL FILE OLD NEW [OLD NEW ...]   |   jmut RULE LABEL FILE 'code'   |   shmut RULE LABEL 'shell in the copy'   |   gmut: like mut, expects green
-mut()   { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
-          if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
-gmut()  { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
-          if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" green "$d"; }
-jmut()  { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
-          if ! err=$(jedit "$d" "$3" "$4" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
-gshmut() { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
-          if ! err=$(cd "$d" && eval "$3" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" green "$d"; }
-shmut() { cnt && return; idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
-          if ! err=$(cd "$d" && eval "$3" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
+# _mutate WANT KIND IDX RULE LABEL ARGS...: the job body of every mutation helper. KIND edit (FILE OLD NEW ...) | jedit (FILE 'python') | sh ('shell run in the copy')
+_mutate() {
+  local want=$1 kind=$2 i=$3 r=$4 l=$5 d err; shift 5
+  d=$(fresh "$i")
+  case $kind in
+    edit) err=$(edit "$d" "$@" 2>&1) ;;
+    jedit) err=$(jedit "$d" "$@" 2>&1) ;;
+    sh) err=$(cd "$d" && eval "$1" 2>&1) ;;
+  esac || { failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; }
+  verdict "$r: $l" "$r" "$want" "$d"
+}
+# mut RULE LABEL FILE OLD NEW [OLD NEW ...]   |   jmut RULE LABEL FILE 'code'   |   shmut RULE LABEL 'shell in the copy'   |   gmut/gshmut: like mut/shmut, expect green
+mut()    { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate red edit "$idx" "$@"; }
+gmut()   { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate green edit "$idx" "$@"; }
+jmut()   { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate red jedit "$idx" "$@"; }
+gshmut() { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate green sh "$idx" "$@"; }
+shmut()  { cnt && return; idx=$((idx+1)); dispatch "$1 $2" _mutate red sh "$idx" "$@"; }
 
-if cnt; then :; else
-out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
-if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "PASS control: the real module is green"; else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi; fi
-if cnt; then :; else
-n=$(python3 -I -B "$MOD/scripts/tests/dynamodb-behaviour-test.py" --list 2>&1 | wc -l | tr -d ' ')
-if [ "$n" = "$BEHAVIOUR_CASES" ]; then ok=$((ok+1)); echo "PASS behaviour list: $n tests"; else failed=$((failed+1)); echo "FAIL behaviour list: $n tests, expected $BEHAVIOUR_CASES"; fi; fi
+_control() {
+  local out rc
+  out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
+  if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "PASS control: the real module is green"; else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
+}
+_listcheck() { # _listcheck LABEL TESTFILE WANT
+  local n
+  n=$(python3 -I -B "$MOD/scripts/tests/$2" --list 2>&1 | wc -l | tr -d ' ')
+  if [ "$n" = "$3" ]; then ok=$((ok+1)); echo "PASS $1: $n tests"; else failed=$((failed+1)); echo "FAIL $1: $n tests, expected $3"; fi
+}
+if cnt; then :; else dispatch "control" _control; fi
+if cnt; then :; else dispatch "behaviour list" _listcheck "behaviour list" dynamodb-behaviour-test.py "$BEHAVIOUR_CASES"; fi
 
 BT=scripts/tests/dynamodb-behaviour-test.py
 C=dynamodb/compose.yml
@@ -481,18 +589,21 @@ RETRY_CASES=12
 MIG_CASES=21
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
   cnt && continue
-  n=$(python3 -I -B "$MOD/scripts/tests/${spec%%:*}" --list 2>&1 | wc -l | tr -d ' ')
-  if [ "$n" = "${spec##*:}" ]; then ok=$((ok+1)); echo "PASS ${spec%%:*} list: $n tests"; else failed=$((failed+1)); echo "FAIL ${spec%%:*} list: $n tests, expected ${spec##*:}"; fi
+  dispatch "${spec%%:*} list" _listcheck "${spec%%:*} list" "${spec%%:*}" "${spec##*:}"
 done
-tmut() { # tmut LABEL TESTFILE FLAG MODFILE OLD NEW: control green on a fresh copy, then the mutated copy must be red with a FAIL line naming a test
-  cnt && return; idx=$((idx+1)); local c d out rc l=$1 tf=$2 fl=$3; shift 3
-  c=$(fresh "$idx"c); d=$(fresh "$idx")
-  out=$(python3 -I -B "$c/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
-  if [ "$rc" != 0 ]; then failed=$((failed+1)); echo "FAIL $l: the unmutated control is not green: $(tail -n 2 <<<"$out")"; return; fi
+# the control of a hermetic suite (the unmutated copy must be green) is the same for every mutation of that suite: asked once per (TESTFILE, FLAG), see ctl
+_tctl() { local c out rc; c=$(fresh "c$1"); out=$(python3 -I -B "$c/scripts/tests/$2" ${3:+"$3"} 2>&1); rc=$?; tail -n 2 <<<"$out"; return "$rc"; }
+_tmut() { # _tmut IDX LABEL TESTFILE FLAG MODFILE OLD NEW
+  local i=$1 l=$2 tf=$3 fl=$4 d out rc err; shift 4
+  if ! ctl "$tf|$fl" _tctl "$i" "$tf" "$fl"; then
+    failed=$((failed+1)); echo "FAIL $l: the unmutated control is not green: $(cat "$CTL_D/why" "$CTL_D/why.late" 2>/dev/null | tail -n 2 | tr '\n' ' ')"; return
+  fi
+  d=$(fresh "$i")
   if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
   out=$(python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
   if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  behaviour: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
 }
+tmut() { cnt && return; idx=$((idx+1)); dispatch "behaviour $1" _tmut "$idx" "$@"; }
 tmut "retry: attempts unbounded" $RTT "" $RT 'if budget.attempts >= budget.max_attempts or not _pause' 'if not _pause'
 tmut "retry: deadline ignored" $RTT "" $RT 'if budget.clock() - budget.started + delay > budget.deadline_s:' 'if False:'
 tmut "retry: any unknown error code is retried" $RTT "" $RT 'return err.code in RETRYABLE' 'return err.code not in NEVER_RETRY'
@@ -530,8 +641,8 @@ mut README "the honest limits of the second pass removed" dynamodb/README.md '##
 mut README "the destructive flag undocumented" dynamodb/README.md '--allow-destructive' '--yes'
 mut README "the idempotent=True caveat dropped" dynamodb/README.md "is the caller's word" 'is fine'
 # the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
-rec() { # rec LABEL WANT(0|1) 'python statements filling ddb.SENT'
-  cnt && return
+rec() { cnt && return; dispatch "recorder $1" _rec "$@"; }
+_rec() { # _rec LABEL WANT(0|1) 'python statements filling ddb.SENT'
   local out rc
   out=$(python3 -I -B - "$MOD" "$3" 2>&1 <<'PY'
 import importlib.util, io, contextlib, sys
@@ -565,5 +676,6 @@ S[:] = [x for x in S if x[1] != 'TransactWriteItems']
 S.append(('test_replay_with_same_token_is_refused_and_leaves_no_second_order', 'TransactWriteItems', 'app_orders', None, ()))"
 rec "an empty record is refused" 1 "pass"
 if [ "$CNT" = 1 ]; then echo "would run: $would ok"; exit 0; fi
+flush_jobs
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]
