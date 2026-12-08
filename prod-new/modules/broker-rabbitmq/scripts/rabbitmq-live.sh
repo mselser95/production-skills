@@ -47,8 +47,8 @@ drill() {
   [ "$rc_" -eq 0 ] && ok "$label ($((SECONDS-t0))s)" || bad "$label (rc=$rc_)"
 }
 wait_healthy() {
-  local i st
-  for i in $(seq 1 40); do
+  local st
+  for _ in $(seq 1 40); do
     st=$(docker inspect -f '{{.State.Health.Status}}' "$name" 2>/dev/null || true)
     [ "$st" = healthy ] && return 0
     sleep 2
