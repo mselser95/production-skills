@@ -1,0 +1,70 @@
+{
+ "table_name": "app_orders",
+ "domain": "customer orders: orders, a per-customer profile counter and idempotency tokens in ONE table",
+ "billing_mode": "PAY_PER_REQUEST",
+ "billing_decision": "On-demand until the traffic is known and spiky; move to PROVISIONED (with auto scaling min/max/target) only when the steady request rate is predictable for 4+ weeks AND the bill at that rate is lower than on-demand by a margin that pays for the throttling risk. Rule of thumb: sustained utilisation above about 30 percent of provisioned capacity favours provisioned. On-demand tables still throttle past the per-partition limits and past twice the previous peak in 30 minutes.",
+ "key_schema": [
+  {
+   "AttributeName": "PK",
+   "KeyType": "HASH"
+  },
+  {
+   "AttributeName": "SK",
+   "KeyType": "RANGE"
+  }
+ ],
+ "attribute_definitions": [
+  {
+   "AttributeName": "PK",
+   "AttributeType": "S"
+  },
+  {
+   "AttributeName": "SK",
+   "AttributeType": "S"
+  },
+  {
+   "AttributeName": "GSI1PK",
+   "AttributeType": "S"
+  },
+  {
+   "AttributeName": "GSI1SK",
+   "AttributeType": "S"
+  }
+ ],
+ "partition_key_design": "PK = CUSTOMER#<customer_id> (orders and profile) or IDEMP#<token>; high cardinality, no date, no status, no counter as a partition key",
+ "item_layout": {
+  "order": "PK=CUSTOMER#<cid> SK=ORDER#<order_id> GSI1PK=ORDER#<order_id> GSI1SK=ORDER; order_id is time-sortable, so the sort key orders by creation time",
+  "profile": "PK=CUSTOMER#<cid> SK=PROFILE order_count version",
+  "idempotency": "PK=IDEMP#<token> SK=IDEMP order_id expires_at; written in the SAME transaction as the order (A5), claimable again once expires_at < now even before TTL deletes it"
+ },
+ "global_secondary_indexes": [
+  {
+   "IndexName": "gsi1_order_id",
+   "KeySchema": [
+    {
+     "AttributeName": "GSI1PK",
+     "KeyType": "HASH"
+    },
+    {
+     "AttributeName": "GSI1SK",
+     "KeyType": "RANGE"
+    }
+   ],
+   "Projection": {
+    "ProjectionType": "INCLUDE",
+    "NonKeyAttributes": [
+     "status"
+    ]
+   }
+  }
+ ],
+ "ttl": {
+  "attribute": "expires_at",
+  "enabled": true,
+  "type": "Number, epoch seconds",
+  "applies_to": "idempotency items only"
+ },
+ "point_in_time_recovery": true,
+ "deletion_protection": true,
+ "item_size_max_bytes": 409600
+}

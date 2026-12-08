@@ -1,0 +1,1 @@
+{"id":"db-dynamodb","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"database","placement":{"dynamodb/**":"root","scripts/**":"root"},"units":[{"id":"dynamodb","kind":"database","language":"dynamodb","path":"dynamodb"}]}

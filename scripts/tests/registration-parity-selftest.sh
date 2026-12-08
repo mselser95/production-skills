@@ -48,7 +48,7 @@ class Tree:
         return open(os.path.join(ROOT, rel)).read()
 
     def exists(self, rel):
-        return os.path.exists(os.path.join(ROOT, rel))
+        return bool(self.overlay and os.path.exists(os.path.join(self.overlay, rel))) or os.path.exists(os.path.join(ROOT, rel))
 
 
 def table(src, name):
@@ -285,10 +285,16 @@ def run(overlay=None):
     need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
 
     # module-rules-test-selftest.sh: the loop over modules that must raise no missing-rule finding
+    # A module that ships NO alert rules is not in the loop (the loop asserts "alerts N / tested N" for each). The exemption is only valid while the module
+    # really has no observability/alerts directory and its own check says so (db-dynamodb: the alarms are operator-created CloudWatch alarms).
+    NO_ALERT_MODULES = {"db-dynamodb": "dynamodb/observability"}
+    def no_alerts(m):
+        d = NO_ALERT_MODULES.get(m)
+        return d is not None and not t.exists("prod-new/modules/%s/%s" % (m, d))
     mr = t.rd("scripts/tests/module-rules-test-selftest.sh")
     g = re.search(r"for mm in ([^;]+); do", mr)
     loop = set(g.group(1).split()) if g else set()
-    need("module-rules-test.loop", " " + " ".join(sorted(loop)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database"}, "database modules")
+    need("module-rules-test.loop", " " + " ".join(sorted(loop)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and not no_alerts(u["mod"])}, "database modules")
 
     # scripts/tests/lib/assembled-unit.sh: every database module has a RUN row (check-fast cases) and a ROWS row (make verify cases); db-postgres is
     # covered by its own suite (assembled-unit-db-selftest.sh), not by a lib row
@@ -342,27 +348,27 @@ MUT = [
     ("assemble.FIXED_PATHS", F_ASM, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
     ("assemble.UNIT_DIRS", F_ASM, '"broker": None, "infra": None}', '"broker": None}', "infra", "remove"),
     ("assemble.UNIT_DIRS", F_ASM, '"infra": None}', '"infra": None, "queue": None}', "queue", "phantom"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")', '"sqlite", "opensearch", "cassandra", "sqlserver")', "clickhouse", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")', '"sqlite", "clickhouse", "cassandra", "sqlserver")', "opensearch", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")', '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "phantomdb")', "phantomdb", "phantom"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")', '"sqlite", "opensearch", "cassandra", "sqlserver", "dynamodb")', "clickhouse", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")', '"sqlite", "clickhouse", "cassandra", "sqlserver", "dynamodb")', "opensearch", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")', '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "phantomdb")', "phantomdb", "phantom"),
     ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
     ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "opensearch"): "opensearch"', "", "opensearch", "remove"),
     ("monorepo_check.FIXED_PATHS", F_MC, '("cache", "redis"): "redis",', '("database", "phantomdb"): "phantomdb", ("cache", "redis"): "redis",', "phantomdb", "phantom"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "redis"', '"sqlite", "opensearch", "cassandra", "sqlserver", "redis"', "clickhouse", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "redis"', '"sqlite", "clickhouse", "cassandra", "sqlserver", "redis"', "opensearch", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis"', '"sqlite", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis"', "clickhouse", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "redis"', '"sqlite", "clickhouse", "cassandra", "sqlserver", "dynamodb", "redis"', "opensearch", "remove"),
     ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"terraform")', '"terraform", "phantomdb")', "phantomdb", "phantom"),
-    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlite|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "clickhouse", "remove"),
     ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqs|infra/terraform", "|sqs|phantomdb|infra/terraform", "phantomdb", "phantom"),
-    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "|sqlite|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "clickhouse", "remove"),
     ("monorepo-ci.yml language case", F_WF, "|sqs|terraform|ansible", "|sqs|phantomdb|terraform|ansible", "phantomdb", "phantom"),
     ("monorepo-ci.yml language case", F_WF, 'kubernetes) make -C "$UNIT_PATH" "$t";;', 'kubernetes) true;;', "clickhouse", "body emptied, label kept"),
-    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
-     '|sqlite|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
+    ("monorepo-ci.yml language case", F_WF, '|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              ts)',
+     '|sqlite|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;\n              clickhouse) true;;\n              ts)', "clickhouse", "label moved to a true arm"),
     ("monorepo-ci.yml second unit-path regex (unit dirs)", F_WF, "(services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$", "(services|apps|packages|phantomdir)/[a-z0-9][a-z0-9._-]*|db)$", "phantomdir", "phantom"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'clickhouse'", "if: matrix.language == 'clickhouse' && false", "clickhouse", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'opensearch'", "if: matrix.language == 'opensearch' && false", "opensearch", "remove"),
-    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|clickhouse|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "opensearch", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|clickhouse|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "opensearch", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "|clickhouse|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "opensearch", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "|clickhouse|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "opensearch", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "      - name: run the unit's targets\n",
      "      - name: phantomdb toolchain\n        if: matrix.language == 'phantomdb'\n        run: docker version --format x\n      - name: run the unit's targets\n", "phantomdb", "phantom"),
 ]
@@ -374,15 +380,15 @@ MUT += [
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh\t", "\nprod-new/modules/db-opensearch/scripts/tests/opensearch-selftestX.sh\t", "opensearch-selftest.sh", "remove"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-opensearch-selftest.sh\t", "\nscripts/tests/assembled-unit-opensearch-selftestX.sh\t", "assembled-unit-opensearch-selftest.sh", "remove"),
     ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-clickhouse db-opensearch db-cassandra ", " db-clickhouse db-cassandra ", "db-opensearch", "remove"),
-    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "sqlite, clickhouse, opensearch, cassandra, sqlserver |", "sqlite, clickhouse, cassandra, sqlserver |", "opensearch", "remove"),
-    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`mysql`, `sqlite`, `clickhouse`, `opensearch`, `cassandra`, `sqlserver` |", "`mysql`, `sqlite`, `clickhouse`, `cassandra`, `sqlserver` |", "opensearch", "remove"),
-    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`clickhouse`, `opensearch`, `cassandra`, `sqlserver`, `redis`", "`clickhouse`, `cassandra`, `sqlserver`, `redis`", "opensearch", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "sqlite, clickhouse, opensearch, cassandra, sqlserver, dynamodb |", "sqlite, clickhouse, cassandra, sqlserver, dynamodb |", "opensearch", "remove"),
+    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`mysql`, `sqlite`, `clickhouse`, `opensearch`, `cassandra`, `sqlserver`, `dynamodb` |", "`mysql`, `sqlite`, `clickhouse`, `cassandra`, `sqlserver`, `dynamodb` |", "opensearch", "remove"),
+    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`clickhouse`, `opensearch`, `cassandra`, `sqlserver`, `dynamodb`, `redis`", "`clickhouse`, `cassandra`, `sqlserver`, `dynamodb`, `redis`", "opensearch", "remove"),
     ("assemble.FIXED_PATHS", F_ASM, ', ("database", "cassandra"): "cassandra"', "", "cassandra", "remove"),
     ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "cassandra"): "cassandra"', "", "cassandra", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"opensearch", "cassandra", "sqlserver")', '"opensearch", "sqlserver")', "cassandra", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"opensearch", "cassandra", "sqlserver", "redis"', '"opensearch", "sqlserver", "redis"', "cassandra", "remove"),
-    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|opensearch|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "cassandra", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|opensearch|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "cassandra", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"opensearch", "cassandra", "sqlserver", "dynamodb")', '"opensearch", "sqlserver", "dynamodb")', "cassandra", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"opensearch", "cassandra", "sqlserver", "dynamodb", "redis"', '"opensearch", "sqlserver", "dynamodb", "redis"', "cassandra", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "|opensearch|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "cassandra", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "|opensearch|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "cassandra", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'cassandra'", "if: matrix.language == 'cassandra' && false", "cassandra", "remove"),
 ]
 MUT += [
@@ -394,20 +400,35 @@ MUT += [
     ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-cassandra|cassandra|cassandra-selftest.sh|', ' "db-cassandraX|cassandra|cassandra-selftest.sh|', "db-cassandra", "row renamed"),
     ("assemble.FIXED_PATHS", F_ASM, ', ("database", "sqlserver"): "sqlserver"', "", "sqlserver", "remove"),
     ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "sqlserver"): "sqlserver"', "", "sqlserver", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"cassandra", "sqlserver")', '"cassandra")', "sqlserver", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"cassandra", "sqlserver", "redis"', '"cassandra", "redis"', "sqlserver", "remove"),
-    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "|cassandra|redis|memcached|kafka|nats|sqs|infra/terraform", "sqlserver", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "|cassandra|redis|memcached|kafka|nats|sqs|terraform", "sqlserver", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"cassandra", "sqlserver", "dynamodb")', '"cassandra", "dynamodb")', "sqlserver", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"cassandra", "sqlserver", "dynamodb", "redis"', '"cassandra", "dynamodb", "redis"', "sqlserver", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "|cassandra|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "sqlserver", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "|cassandra|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "sqlserver", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'sqlserver'", "if: matrix.language == 'sqlserver' && false", "sqlserver", "remove"),
-    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "cassandra, sqlserver |", "cassandra |", "sqlserver", "remove"),
-    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`cassandra`, `sqlserver` |", "`cassandra` |", "sqlserver", "remove"),
-    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`cassandra`, `sqlserver`, `redis`", "`cassandra`, `redis`", "sqlserver", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "cassandra, sqlserver, dynamodb |", "cassandra, dynamodb |", "sqlserver", "remove"),
+    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`cassandra`, `sqlserver`, `dynamodb` |", "`cassandra`, `dynamodb` |", "sqlserver", "remove"),
+    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`cassandra`, `sqlserver`, `dynamodb`, `redis`", "`cassandra`, `dynamodb`, `redis`", "sqlserver", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-sqlserver/scripts/sqlserver-check.sh]=", "[prod-new/modules/db-sqlserver/scripts/sqlserver-checkX.sh]=", "sqlserver-check.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh\t", "\nprod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftestX.sh\t", "sqlserver-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-sqlserver-selftest.sh\t", "\nscripts/tests/assembled-unit-sqlserver-selftestX.sh\t", "assembled-unit-sqlserver-selftest.sh", "row renamed"),
     ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-cassandra db-sqlserver ", " db-cassandra ", "db-sqlserver", "remove"),
     ("assembled-unit.sh RUN", "scripts/tests/lib/assembled-unit.sh", ' "db-sqlserver|sqlserver|sqlserver-check.sh|', ' "db-sqlserverX|sqlserver|sqlserver-check.sh|', "db-sqlserver", "row renamed"),
     ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-sqlserver|sqlserver|sqlserver-selftest.sh|', ' "db-sqlserverX|sqlserver|sqlserver-selftest.sh|', "db-sqlserver", "row renamed"),
+    ("assemble.FIXED_PATHS", F_ASM, ', ("database", "dynamodb"): "dynamodb"', "", "dynamodb", "remove"),
+    ("monorepo_check.FIXED_PATHS", F_MC, ', ("database", "dynamodb"): "dynamodb"', "", "dynamodb", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"sqlserver", "dynamodb")', '"sqlserver")', "dynamodb", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqlserver", "dynamodb", "redis"', '"sqlserver", "redis"', "dynamodb", "remove"),
+    ("monorepo-ci.yml unit-path regex (fixed paths)", F_WF, "|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|infra/terraform", "|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform", "dynamodb", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|terraform", "|sqlserver|redis|memcached|kafka|nats|sqs|terraform", "dynamodb", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dynamodb'", "if: matrix.language == 'dynamodb' && false", "dynamodb", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "sqlserver, dynamodb |", "sqlserver |", "dynamodb", "remove"),
+    ("repo-schema.md kinds row (paths)", MR + "/docs/repo-schema.md", "`sqlserver`, `dynamodb` |", "`sqlserver` |", "dynamodb", "remove"),
+    ("repo-schema.md fixed paths", MR + "/docs/repo-schema.md", "`sqlserver`, `dynamodb`, `redis`", "`sqlserver`, `redis`", "dynamodb", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-dynamodb/scripts/dynamodb-check.sh]=", "[prod-new/modules/db-dynamodb/scripts/dynamodb-checkX.sh]=", "dynamodb-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh\t", "\nprod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftestX.sh\t", "dynamodb-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-dynamodb-selftest.sh\t", "\nscripts/tests/assembled-unit-dynamodb-selftestX.sh\t", "assembled-unit-dynamodb-selftest.sh", "row renamed"),
+    ("assembled-unit.sh RUN", "scripts/tests/lib/assembled-unit.sh", ' "db-dynamodb|dynamodb|dynamodb-check.sh|', ' "db-dynamodbX|dynamodb|dynamodb-check.sh|', "db-dynamodb", "row renamed"),
+    ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-dynamodb|dynamodb|dynamodb-selftest.sh|', ' "db-dynamodbX|dynamodb|dynamodb-selftest.sh|', "db-dynamodb", "row renamed"),
 ]
 # service-php: the service kinds had no removal mutation before; one per table a service language is registered in
 MUT += [
@@ -474,6 +495,13 @@ if hit:
     okn += 1; print("ok   mutation discovery stray dir -> RED: %s" % hit[0][:120])
 else:
     badn += 1; print("FAIL mutation discovery stray dir went GREEN")
+# the no-alerts exemption of db-dynamodb is witnessed HERE: an observability directory appearing makes the module-rules loop demand its entry
+ov = os.path.join(TMP, "alerts"); os.makedirs(os.path.join(ov, "prod-new/modules/db-dynamodb/dynamodb/observability"))
+hit = [f for f in run(ov)["fail"] if f.startswith("module-rules-test.loop:") and "db-dynamodb" in f]
+if hit:
+    okn += 1; print("ok   mutation db-dynamodb gains an observability directory -> RED: %s" % hit[0][:120])
+else:
+    badn += 1; print("FAIL mutation db-dynamodb observability directory went GREEN")
 print("%d ok, %d failed" % (okn, badn))
 sys.exit(1 if badn else 0)
 PY
