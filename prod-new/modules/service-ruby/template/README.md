@@ -137,7 +137,7 @@ the shipped workflow passes `IN=./gates/in-ruby.sh` explicitly, a developer mach
 `gates/unit-check.sh` cannot pin itself. On a pull request the workflow takes the check from the BASE ref and fails when the copy
 differs outside its pin table (moved pins are annotated); a pull request that edits the workflow itself is not covered by code and needs
 repository settings: CODEOWNERS and a required review on `.github/` and `gates/`. `gates/*` (except the check) and the workflow ARE pinned.
-The dependency audit is its own target (`make audit-update audit`; CI runs it in the `verify` job and nightly). See `PRACTICES.md` in the module for the reasoning and reversal triggers.
+The dependency audit is its own target (`make audit-update audit`; CI runs it in the `verify` job on every pull request and push; there is no scheduled run, and the check refuses one: an advisory published after the last push waits for the next push, and a team that wants a nightly audit adds a schedule in its own repository, knowingly). See `PRACTICES.md` in the module for the reasoning and reversal triggers.
 
 ## Changing the unit
 

@@ -51,8 +51,6 @@ on:
       - "Makefile"
       - "unit.mk"
       - ".github/workflows/ruby-unit.yml"
-  schedule:
-    - cron: "23 3 * * *"
   workflow_call:
     inputs:
       working-directory:
@@ -69,7 +67,6 @@ concurrency:
 
 jobs:
   check-fast:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -131,7 +128,6 @@ jobs:
         run: make check-fast IN=./gates/in-ruby.sh
 
   verify:
-    if: github.event_name != 'schedule'
     needs: check-fast
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -160,35 +156,5 @@ jobs:
           fi
       - if: steps.guard.outputs.unit == 'true'
         run: make verify IN=./gates/in-ruby.sh
-      - if: steps.guard.outputs.unit == 'true'
-        run: make audit-update audit IN=./gates/in-ruby.sh
-
-  nightly:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory || '.' }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: guard (is this directory a Ruby unit?)
-        id: guard
-        env:
-          UNIT_DIR: ${{ inputs.working-directory }}
-        run: |
-          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
-            echo "unit=true" >> "$GITHUB_OUTPUT"
-          elif [ -f Gemfile ] && [ -f Gemfile.lock ] && [ -f image.lock ] && [ -f config.ru ]; then
-            echo "unit=true" >> "$GITHUB_OUTPUT"
-          elif [ -f .github/workflows/monorepo-ci.yml ]; then
-            echo "::notice::This repository is a monorepo: its root is not a Ruby unit; monorepo-ci.yml runs each unit's gates."
-            echo "unit=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Not a Ruby unit and not a monorepo root: a unit marker file is missing. Failing instead of skipping to green."
-            exit 1
-          fi
       - if: steps.guard.outputs.unit == 'true'
         run: make audit-update audit IN=./gates/in-ruby.sh
