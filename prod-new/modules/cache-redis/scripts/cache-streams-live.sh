@@ -174,6 +174,11 @@ grep -qE '^redis_stream_group_last_delivered_id\{[^}]*stream="q:jobs"' "$S/scrap
 RULES="$U/observability/alerts"
 docker run --rm --init --cpus 1 --memory 512m --entrypoint promtool -v "$RULES:/r:ro" "$PROM" check rules /r/streams.rules.yml >"$S/p1.txt" 2>&1 && ok "promtool check rules" || { bad "promtool check rules"; tail -n 5 "$S/p1.txt"; }
 docker run --rm --init --cpus 1 --memory 512m --entrypoint promtool -v "$RULES:/r:ro" "$PROM" test rules /r/streams.rules.test.yml >"$S/p2.txt" 2>&1 && ok "promtool test rules" || { bad "promtool test rules"; tail -n 8 "$S/p2.txt"; }
+# the sweep's own series: a REAL failing sweep (library deleted on the server) then a real completing one, rendered by SweepMetrics, linted by promtool
+PY "$CLIENT" metrics-sample > "$S/sweepm.txt" 2>&1
+grep -q '^streams_janitor_sweep_failures_total 1$' "$S/sweepm.txt" && grep -qE '^streams_janitor_sweep_last_success_timestamp_seconds [0-9]+\.[0-9]+$' "$S/sweepm.txt" && ok "sweep metrics: a real failed sweep counted 1 failure, a real completed one set the last-success timestamp" || { bad "sweep metrics sample: $(head -c 300 "$S/sweepm.txt")"; }
+docker run --rm -i --init --cpus 1 --memory 256m --entrypoint promtool "$PROM" check metrics < "$S/sweepm.txt" >"$S/p3.txt" 2>&1 && ok "promtool check metrics accepts the sweep's exposition text" || { bad "promtool check metrics"; tail -n 4 "$S/p3.txt"; }
+printf '# TYPE streams_ctl counter\nstreams_ctl 1\n' | docker run --rm -i --init --cpus 1 --memory 256m --entrypoint promtool "$PROM" check metrics >/dev/null 2>&1 && bad "control: promtool check metrics accepted a counter without _total (the lint is not running)" || ok "control: promtool check metrics rejects a counter without _total"
 
 fi
 
