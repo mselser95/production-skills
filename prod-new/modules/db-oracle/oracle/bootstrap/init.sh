@@ -32,15 +32,28 @@ if [ "$lm" = ARCHIVELOG ]; then
   printf 'shutdown immediate\nstartup mount\nalter database noarchivelog;\nalter database open;\nalter pluggable database all open;\nalter pluggable database all save state;\n' | ora_root >/dev/null || { echo "REFUSE: could not switch to NOARCHIVELOG" >&2; exit 1; }
   tries=0; until bash /bootstrap/healthcheck.sh; do tries=$((tries+1)); [ "$tries" -lt 60 ] || { echo "REFUSE: the PDB is not READ WRITE after the switch" >&2; exit 1; }; sleep 2; done
 fi
+# THE CAUSE of the ORA-00060 these scripts used to hit (named from the deadlock trace, FREE_ora_<pid>.trc, and a once-a-second v$session sample): for about a minute after EVERY instance
+# open (a fresh start, and the reopen after the switch above) the instance's own MMON slaves (module MMON_SLAVE: `Purge Expired Plan Baselines`, `Cleanup optimizer workload information`,
+# `Check SMB Size`...) and its AQ slaves (module AQ) run SPM/advisor code that holds library cache pins on SYS packages. `REVOKE EXECUTE ON sys.DBMS_ADVISOR FROM PUBLIC` needs the
+# same library cache lock in the opposite order: a cycle `library cache lock` <-> `library cache pin` between this script's session and M002 (trace chain signature). Nothing in this
+# module can stop those jobs; what it controls is WHEN it starts: wait until none of them is in a non-idle wait for 10 s in a row (bounded, 150 s; the slave processes themselves stay ACTIVE for good, so the test is the wait class).
+quiet=0; waited=0
+while [ "$quiet" -lt 5 ] && [ "$waited" -lt 150 ]; do
+  busy=$(printf "select 'BUSY=' || count(*) from v\$session where type = 'BACKGROUND' and wait_class <> 'Idle' and (module in ('MMON_SLAVE', 'AQ') or action like 'MMON DB open%%');\n" | ora_root | grep -o "BUSY=[0-9]*" | tail -n 1) || true
+  if [ "$busy" = "BUSY=0" ]; then quiet=$((quiet+1)); else quiet=0; fi
+  sleep 2; waited=$((waited+2))
+done
+[ "$quiet" -ge 5 ] && echo "init: the instance's own post-open jobs are idle (waited ${waited}s)" || echo "init: the instance's own post-open jobs were still running after ${waited}s; going on (the retry below covers a collision)"
 for f in 10-roles 20-hardening ledger; do
   echo "init: $f.sql"
-  # Right after the instance opens (and, on a fresh image, right after the NOARCHIVELOG switch) Oracle's own jobs lock the dictionary rows these scripts touch: ORA-00060 was seen on 2 of
-  # about 7 fresh starts, in different statements. Every script here is idempotent, so a deadlock re-runs the WHOLE script, bounded to 4 tries 10 s apart; any other error stops.
+  # The wait above removes the known cause. The instance's own scheduler jobs (CACHE_MAINT_JOB, the maintenance windows) run on their own clock and can still collide with a DDL on a
+  # SYS object: a deadlock (ORA-00060) or ORA-25712 `could not lock object` (seen once, object not captured) is a library-cache collision with a job this module does not own. Every script here is
+  # idempotent, so such a collision re-runs the WHOLE script, bounded to 4 tries 10 s apart; any other error stops.
   tries=0
   while :; do
     tries=$((tries+1))
     if o=$(printf '@/bootstrap/%s.sql\n' "$f" | ora_sys 2>&1); then break; fi
-    if grep -q 'ORA-00060' <<<"$o" && [ "$tries" -lt 4 ]; then echo "init: $f.sql hit a deadlock (ORA-00060), trying again in 10 s ($tries of 4)"; sleep 10; continue; fi
+    if grep -qE 'ORA-00060|ORA-25712' <<<"$o" && [ "$tries" -lt 4 ]; then echo "init: $f.sql collided with a job of the instance (ORA-00060 or ORA-25712), trying again in 10 s ($tries of 4)"; sleep 10; continue; fi
     printf '%s\n' "$o" | tail -n 12 >&2; echo "REFUSE: $f.sql failed" >&2; exit 1
   done
 done

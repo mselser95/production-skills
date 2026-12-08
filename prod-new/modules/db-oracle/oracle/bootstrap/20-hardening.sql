@@ -26,7 +26,7 @@ BEGIN
   FOR g IN (SELECT 'CTXSYS' u, 'HTTPURITYPE' o FROM dual UNION ALL SELECT 'MDSYS', 'HTTPURITYPE' FROM dual UNION ALL SELECT 'MDSYS', 'UTL_FILE' FROM dual
             UNION ALL SELECT 'MDSYS', 'UTL_HTTP' FROM dual UNION ALL SELECT 'MDSYS', 'UTL_TCP' FROM dual
             UNION ALL SELECT 'GSMADMIN_INTERNAL', 'DBMS_SCHEDULER' FROM dual UNION ALL SELECT 'GSMADMIN_INTERNAL', 'UTL_TCP' FROM dual) LOOP
-    -- right after the instance opens, Oracle's own jobs lock the same dictionary rows: one fresh start in three hit ORA-00060 here (observed), so a deadlock is retried, a bounded
+    -- the instance's own MMON and AQ slave jobs (init.sh names them) run for a minute after every open and can still deadlock a GRANT on a SYS object (ORA-00060, observed), so it is retried, a bounded
     -- 6 times 3 s, and nothing else is (ORA-01917: that component is not installed)
     FOR i IN 1..6 LOOP
       BEGIN

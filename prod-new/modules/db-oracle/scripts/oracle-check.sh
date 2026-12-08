@@ -15,7 +15,7 @@
 #                 Free-included but separately-licensed-elsewhere packs/options (AWR/ASH/ADDM/SQL Tuning, Partitioning, TDE, In-Memory...) unless the line carries
 #                 `free-only: <reason>`; the runner and the README carry the same lists
 #   SQL-SYNTAX    SQL files and README ```sql blocks: strings and parentheses balance, every statement ends in `;` (or `/` after PL/SQL), no tab-split keyword
-#   MIGRATION     NNNN_snake.sql contiguous from 0001, ONE statement per file, IF [NOT] EXISTS, no GRANT/account DDL, destructive needs an ack, runner keeps its refusals + lock
+#   MIGRATION     NNNN_snake.sql contiguous from 0001, ONE statement per file, IF [NOT] EXISTS, no GRANT/account DDL, destructive needs an ack, runner keeps its refusals + lock, and executes through bootstrap/Exec.java (JDBC), never SQL*Plus
 #   ROLE          10-roles.sql: no DBA, no ANY privilege, no UNLIMITED TABLESPACE, no ADMIN/GRANT OPTION, explicit quotas, a password profile with a verify function;
 #                 account DDL only in bootstrap/; the only DROP USER is backup.sh's guarded drop_scratch
 #   ACL-CHECK     acl-check.sh/.sql keep their fail-closed shape (positive end marker, fail count, exit code) and read direct, role and PUBLIC paths
@@ -45,7 +45,7 @@ import sys, os, re, json, datetime
 MODULE_SCRIPTS = ["scripts/oracle-check.sh", "scripts/oracle-live.sh", "scripts/tests/oracle-selftest.sh"]
 SECRET_NAMES = ["sys", "migrator", "ledger", "rw", "ro", "monitor"]
 REQUIRED = ["README.md", "CLIENT.md", ".gitignore", "Makefile", "image.lock", "compose.yml", "compose.observability.yml", "conf/settings.table", "conf/sqlnet.ora",
-  "bootstrap/lib.sh", "bootstrap/oracle_sql.py", "bootstrap/dc.sh", "bootstrap/sql.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/migrate.sh", "bootstrap/backup.sh",
+  "bootstrap/lib.sh", "bootstrap/oracle_sql.py", "bootstrap/dc.sh", "bootstrap/sql.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/migrate.sh", "bootstrap/Exec.java", "bootstrap/backup.sh",
   "bootstrap/exporter-config.sh", "bootstrap/acl-check.sh", "bootstrap/acl-check.sql", "bootstrap/10-roles.sql", "bootstrap/20-hardening.sql",
   "bootstrap/ledger.sql", "bootstrap/grants.sql", "migrations/README.md", "queries/orders_by_customer_recent.sql", "queries/stats_demo.sql",
   "observability/RUNBOOK.md", "observability/image.lock", "observability/metrics.toml", "observability/required-metrics.txt", "observability/external-metrics.txt",
@@ -220,7 +220,7 @@ def run(R, MANIFEST, ONLY):
     for tok in FEATURES:
         if tok not in rm: fail("FORBIDDEN-FEATURE", "README.md's refusal list lacks %s" % tok)
     ms0 = rdo("bootstrap/migrate.sh", "FORBIDDEN-FEATURE")
-    if "oracle_sql.py migration" not in ms0: fail("FORBIDDEN-FEATURE", "bootstrap/migrate.sh does not run the shared reader (oracle_sql.py migration): the runner and the check would drift")
+    if "oracle_sql.py statements" not in ms0: fail("FORBIDDEN-FEATURE", "bootstrap/migrate.sh does not run the shared reader (oracle_sql.py statements): the runner and the check would drift")
     # ---------- SQL-SYNTAX ----------
     texts = {}
     for rel in [r for r in have if r.endswith(".sql")]:
@@ -256,12 +256,7 @@ def run(R, MANIFEST, ONLY):
         if re.search(r"\b(FLOAT|BINARY_FLOAT|BINARY_DOUBLE|REAL|DOUBLE PRECISION)\b", up): fail("MIGRATION", "%s uses a floating-point column type (money is NUMBER(p,s))" % rel)
         if re.search(r"\bVARCHAR2 \( \d+ \)", up) or re.search(r"\bVARCHAR2\(\d+\)", up): fail("MIGRATION", "%s: VARCHAR2(n) without CHAR/BYTE (the default semantics is BYTE; state it)" % rel)
         if re.search(r"\bDATE\b", up) and not any(c[0].strip().startswith("date-ok:") for c in comments): fail("MIGRATION", "%s uses DATE (it carries a time part; use TIMESTAMP WITH TIME ZONE or add `-- date-ok: <reason>`)" % rel)
-    # the reader itself: every client word (abbreviations included) is refused at a line start, ordinary SQL line starts are kept, and a `;` ending a line inside a comment/literal is refused
-    NETW = ["CONNE", "CONNEC", "CONN", "HO", "HOS", "HOST", "SPO", "SPOOL", "DEF", "DEFINE", "PRO", "PROMPT", "STA", "STAR", "STARTUP", "ACC", "ACCEPT", "PAU", "DISC", "DISCONNECT", "COL", "COLU", "VAR", "VARIABLE", "SHO", "SHOW", "ED", "EDIT",
-            "SAV", "GET", "RUN", "TIMI", "TTI", "BTI", "BRE", "COMP", "SHUTDOWN", "XQUERY", "HELP", "EXIT", "QUIT", "WHENEVER", "PASSW", "COPY", "CLEAR", "REPH", "REPF", "STORE", "UNDEF", "PRINT", "REM", "EXEC", "L", "A", "C", "I", "R", "DEL", "ARCHIVE", "RECOVER"]
-    for w in NETW:
-        msgs = OSQL.check_migration("CREATE TABLE IF NOT EXISTS t (\n%s x\n n NUMBER(1));\n" % w)
-        if not any("client command word" in m for m in msgs): fail("MIGRATION", "the reader does not refuse a line that starts with the SQL*Plus client word %s (abbreviations count)" % w)
+    # the reader's LINT (not the security argument: migrations run through the JDBC executor): ordinary SQL line starts are kept, a `;` ending a line inside a comment/literal is refused
     KEEP = ["UPDATE customers\n SET name = 'x'\n WHERE id = 1;\n", "ALTER TABLE orders ADD CONSTRAINT c CHECK (status\n IN ('a', 'b'));\n", "CREATE INDEX IF NOT EXISTS i ON customers (name\nDESC);\n",
             "CREATE VIEW IF NOT EXISTS v AS SELECT 1 FROM dual\nSTART WITH 1 = 1\nCONNECT BY LEVEL < 3;\n", "INSERT INTO customers (email, name)\nSELECT email, name FROM customers WHERE 1 = 0;\n",
             "CREATE TABLE IF NOT EXISTS t (\n id NUMBER(1) DEFAULT 1,\n status VARCHAR2(5 CHAR));\n", "/*+ APPEND */ INSERT INTO customers (email, name) VALUES ('h@x.test', 'H');\n"]
@@ -271,9 +266,16 @@ def run(R, MANIFEST, ONLY):
     for k, why in (("CREATE TABLE IF NOT EXISTS t (n NUMBER(1)) -- x;\nCREATE TABLE IF NOT EXISTS t2 (n NUMBER(1));\n", "a line comment"), ("CREATE TABLE IF NOT EXISTS t (n NUMBER(1)) /* x;\n*/;\n", "a block comment"), ("INSERT INTO customers (email, name) VALUES ('a;\nb', 'c');\n", "a string literal")):
         if not any("ends with `;` inside" in m for m in OSQL.check_migration(k)): fail("MIGRATION", "the reader does not refuse a line that ends with `;` inside %s (SQL*Plus ends the statement there)" % why)
     ms = rdo("bootstrap/migrate.sh", "MIGRATION"); lb = rdo("bootstrap/lib.sh", "MIGRATION")
-    for need in ("FOR UPDATE WAIT %s", "exit 75", "die \"DIRTY:", "checksum", "out of order", "repair", "gap:", "duplicate:", "ddl_lock_timeout", "mig() { ora_r app_migrator", "grantcall", "v\\$session WHERE username = 'APP_MIGRATOR'"):
+    for need in ("FOR UPDATE WAIT %s", "exit 75", "die \"DIRTY:", "checksum", "out of order", "repair", "gap:", "duplicate:", "DDLWAIT", "execute()", "Exec.java", "\"$f\" --no-lint", "\"${frames[$v]}\" | execute 2>&1", "grantcall", "v\\$session WHERE username = 'APP_MIGRATOR'"):
         if need not in ms: fail("MIGRATION", "bootstrap/migrate.sh lost %r" % need)
-    if "sqlplus -S -L -R 3 /nolog" not in lb or "sqlblanklines off" not in lb: fail("MIGRATION", "bootstrap/lib.sh ora_r lost the restricted sqlplus (-R 3) or sqlblanklines off: a migration file would run with HOST available")
+    # THE EXECUTOR: migrations go to the server through the JDBC driver, never through SQL*Plus. One Statement.execute per statement the reader produced, escape processing off.
+    ex = rdo("bootstrap/Exec.java", "MIGRATION"); exn = re.sub(r"(?m)//.*$", "", ex)
+    for need in ("setEscapeProcessing(false)", "s.execute(sql)", "COUNT [0-9]", "more input than COUNT", "input ended after", "Files.readAllBytes", "setAutoCommit(true)", "setQueryTimeout", "ddl_lock_timeout"):
+        if need not in ex: fail("MIGRATION", "bootstrap/Exec.java lost %r (the executor's contract: framing verified first, one execute per statement, no client-side rewriting, a statement timeout)" % need)
+    for bad_ in ("executeBatch", "addBatch", "getenv", "getProperty(\"password", "split(", "replace(\"&\"", "prepareCall", "nativeSQL"):
+        if bad_ in exn.replace(".replace(pw,", ""): fail("MIGRATION", "bootstrap/Exec.java uses %r: the executor must send each statement unchanged, with the credential read from the file only" % bad_)
+    if re.search(r"\bsqlplus\b|\bora_r\b|\bora\b\s+app_migrator[^\n]*<\s*\"?\$f|cat \"\$f\"", re.sub(r"(?m)^\s*#.*$", "", ms.replace("take_lock()", "take_lock()"))) and "sqlplus -S -L /nolog" not in ms: fail("MIGRATION", "migrate.sh hands a migration to SQL*Plus")
+    if re.search(r"\bora_r\b", lb + ms) or "-R 3" in lb + ms or re.search(r"(?m)^\s*mig\(\)", ms): fail("MIGRATION", "the SQL*Plus migration path (ora_r, -R 3, mig()) is back: migrations are executed by bootstrap/Exec.java only")
     ledg = rdo("bootstrap/ledger.sql", "MIGRATION")
     if "checksum" not in ledg or "state" not in ledg: fail("MIGRATION", "ledger.sql needs checksum and state columns")
     # ---------- ROLE ----------
@@ -333,8 +335,6 @@ def run(R, MANIFEST, ONLY):
         if "oracle-data" in mg or "/backup" in mg or "/run/ora" in mg: fail("MIGRATION", "the migrate service must not mount the data volume, /backup or the bootstrap's tmpfs")
         if not re.search(r"read_only:\s*true", mg) or "bootstrap/migrate.sh" not in mg: fail("MIGRATION", "the migrate service must be read-only and run bootstrap/migrate.sh")
     if re.search(r"bash /bootstrap/migrate\.sh|\bmigrate\.sh\b", re.sub(r"(?m)^\s*#.*$", "", rdo("bootstrap/init.sh", "MIGRATION"))): fail("MIGRATION", "init.sh runs the migrations inside the server container (the oracle user there can CONNECT / AS SYSDBA)")
-    for need in ("set sqlprefix off", "set blockterminator off", "set define off", "set escape off", "set cmdsep off", "set sqlterminator on", "set sqlblanklines off"):
-        if need not in lb: fail("MIGRATION", "lib.sh ora_r lost %r (a client feature that reads a LINE as a command)" % need)
     if "connMaxLifetime: 1m" not in rdo("bootstrap/exporter-config.sh", "METRICS"): fail("METRICS", "exporter-config.sh lost connMaxLifetime: pooled sessions survive a locked account and oracledb_up stays 1")
     if "PASSWORD_LIFE_TIME UNLIMITED" not in rdo("bootstrap/10-roles.sql", "ROLE"): fail("ROLE", "10-roles.sql: service accounts need PASSWORD_LIFE_TIME UNLIMITED (an expiry is a silent outage a year later)")
     if "/run/ora:" not in comp or "RUNDIR=${ORA_RUNDIR:-/run/ora}" not in rdo("bootstrap/init.sh", "SECRETS") or "${ORA_RUNDIR:-/run/ora}" not in rdo("bootstrap/backup.sh", "SECRETS"): fail("SECRETS", "the password file and the Data Pump parameter file must live on the /run/ora tmpfs")

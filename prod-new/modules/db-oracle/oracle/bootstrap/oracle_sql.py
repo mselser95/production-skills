@@ -1,15 +1,19 @@
-"""oracle_sql.py - the ONE SQL reader of the db-oracle migration runner (bootstrap/migrate.sh) and of its static check (scripts/oracle-check.sh).
+"""oracle_sql.py - the ONE reader of a migration file: it is the only parser, and what it produces is what the DRIVER executes.
 
-The runner and the check both load this file, so what the check accepts is what the runner executes (two readers drift: a file one passed and the other
-refused). Standard library only, no I/O except the command line below.
+Migrations do not run through SQL*Plus any more: bootstrap/migrate.sh hands the statements this reader produced to bootstrap/Exec.java, which sends each one to the server
+with JDBC `Statement.execute` (escape processing off). The driver has no client commands, no line prefix, no terminator rules and no input-line limit, so a hostile file can at
+worst be a server-side syntax error; nothing in it is ever read by an interpreter that this reader did not see. SQL*Plus stays only for the trusted scripts the module itself ships.
 
-The reader TOKENISES before it judges: string literals ('..' with '' escapes, q'[..]' alternative quoting with any delimiter, n'..', nq'..'), quoted
-identifiers ("..", "" escapes), `--` comments and `/* */` comments (a `/*+ */` hint is kept as code) are recognised by their syntax, so a `'--'` inside a
-literal is not a comment and a name inside a literal or comment is not code. A statement is judged by its tokens: an ALLOWLIST of first words (a denylist loses:
-`HOST id` before a CREATE passed every denylist); SQL*Plus commands (HOST, !, @, CONNECT, SET, SPOOL, EXEC...) are not SQL statements and are refused by that rule.
+What the reader still decides, and what it is for:
+  SECURITY-RELEVANT (always on): it tokenises (string literals incl. q'[..]' and n'..', quoted identifiers, `--` and `/* */` comments, `/*+ */` hints are recognised by their syntax),
+  splits statements at code `;`, requires exactly one statement, allowlists its first word (a migration is DDL/DML, nothing else), refuses account / grant / audit / container
+  statements, the packages revoked from PUBLIC, the features that are not in the Free edition or are separately licensed outside it, and a destructive statement without its ack.
+  LINT (on by default, NOT part of the security argument; `--no-lint` switches it off): lines SQL*Plus would read as client commands (a first character `# . @ ! $ ~ ? /`), a `;` that
+  ends a line inside a comment or a literal, a blank line inside the statement. They keep a migration file safe to paste into SQL*Plus by a human, nothing more.
 
-  python3 oracle_sql.py migration FILE   print one `REFUSE: <reason>` per finding, exit 1 if any (0 and no output when the file is acceptable)
-  python3 oracle_sql.py features         print the refusal lists (one `<kind> <name>` per line), for the README parity rule
+  python3 oracle_sql.py migration FILE [--no-lint]   print one `REFUSE: <reason>` per finding, exit 1 if any (0 and no output when the file is acceptable)
+  python3 oracle_sql.py statements FILE [--no-lint]  the statements for the executor on stdout: a line `COUNT n`, then n lines of base64 (UTF-8 text, no trailing `;`); refusals on stderr, exit 1
+  python3 oracle_sql.py features                     print the refusal lists (one `<kind> <name>` per line), for the README parity rule
 """
 import re
 import sys
@@ -36,30 +40,11 @@ FEATURES = NOT_IN_FREE + PACK_OR_OPTION
 # packages the PUBLIC revoke in 20-hardening.sql targets (the runner refuses a migration naming them too)
 PUBLIC_REVOKED = ["UTL_FILE", "UTL_HTTP", "UTL_TCP", "UTL_SMTP", "UTL_INADDR", "HTTPURITYPE", "DBMS_LDAP", "DBMS_JAVA", "DBMS_JOB", "DBMS_ADVISOR", "DBMS_SCHEDULER"]
 DANGEROUS = PUBLIC_REVOKED + ["DBMS_DATAPUMP"]
-# SQL*Plus reads some lines by their FIRST character or WORD even in the middle of a statement, a literal that spans lines or a comment, and it ends a statement by its OWN line rules
-# (check_lines below). Findings observed live in the restricted client of the pinned image (oracle-live.sh repeats each one):
-#  - the SQLPREFIX character (`#`) runs a client command at once, e.g. `#CONNECT / AS SYSDBA` inside an open CREATE TABLE ran as SYS in the CDB root, under -R 3;
-#  - BLOCKTERMINATOR (`.`) ends input, `/` runs the buffer, `@ ! $ ?` start a script / shell command / HELP, `~` is where the runner's preamble moves SQLPREFIX;
-#  - a `;` that is the LAST character of a line ends the statement even when it sits inside a `--` comment, a `/* */` comment or a multi-line string literal, and a blank line ends it
-#    (SQLBLANKLINES off): the text after that point is read as a NEW statement start, which a reader that decides by tokens never checked as one. The rule in check_lines makes the two
-#    views agree: such a line is refused, a blank line inside a statement is refused, and the preamble pins SQLTERMINATOR `;` (`set sqlterminator on`) and SQLBLANKLINES off;
-#  - client commands are accepted by ABBREVIATION (`CONNE`, `HO`, `DISC`, `SPO`...). SQLPLUS_CLIENT_WORDS lists every word, abbreviations included, that the client took as one of its own
-#    commands at a statement start: each prefix of each command of the manual's SQL*Plus Command Reference was tried in the pinned client (README, Migration boundary). A line whose first
-#    word is one of them is refused wherever it sits, except the words that are ALSO leading words of ordinary SQL (SQL_LEADING_OK) and START WITH / CONNECT BY.
-# A migration holds no PL/SQL block, so NO line may start with `# . @ ! $ ~ ?` or `/` (the one allowed `/` is the opener of a block comment, `/*`).
-# FALSE REFUSALS accepted as strictness, and how to write them instead: a continuation line that starts with `/ 2` (division: end the previous line with the `/`), with `.5` (write
-# `0.5`), with `@remote_link` (put it at the end of the previous line), or with a client word as a column name (`host`, `l`, `a`, `c`, `i`, `r`: quote it, `"host"`, or put another token first).
+# LINT only (see the docstring): SQL*Plus reads a line that starts with one of these characters as a client command or as `run the buffer`, even in the middle of a statement.
+# Migrations are not executed by SQL*Plus any more, so none of this is a security rule; it keeps the file safe to paste into SQL*Plus. A migration holds no PL/SQL block, so no line
+# starts with `/` either (the opener of a block comment, `/*`, is fine). False refusals, and how to write them: a continuation line that starts with `/ 2` (end the previous line with
+# the `/`), `.5` (write `0.5`), `@remote_link` (put it at the end of the previous line).
 LINE_FIRST_CHARS = "#.@!$~?"
-SQLPLUS_CLIENT_WORDS = frozenset("""
-  A ACC ACCE ACCEP ACCEPT AP APP APPE APPEN APPEND ARCHIVE ATTR ATTRI ATTRIB ATTRIBU ATTRIBUT ATTRIBUTE BRE BREA BREAK BTI BTIT BTITL BTITLE C CH CHA
-  CHAN CHANG CHANGE CL CLE CLEA CLEAR COL COLU COLUM COLUMN COMP COMPU COMPUT COMPUTE CONN CONNE CONNEC CONNECT COPY DEF DEFI DEFIN DEFINE DEL DESC
-  DESCR DESCRI DESCRIB DESCRIBE DISC DISCO DISCON DISCONN DISCONNE DISCONNEC DISCONNECT ED EDI EDIT EXEC EXECU EXECUT EXECUTE EXIT GET HELP HO HOS
-  HOST I IN INP INPU INPUT L LI LIS LIST PASSW PASSWO PASSWOR PASSWORD PAU PAUS PAUSE PRINT PRO PROM PROMP PROMPT QUIT R RECOVER REM REMA REMAR
-  REMARK REPF REPFO REPFOO REPFOOT REPFOOTE REPFOOTER REPH REPHE REPHEA REPHEAD REPHEADE REPHEADER RU RUN SAV SAVE SET SHO SHOW SHU SHUT SHUTD SHUTDO
-  SHUTDOW SHUTDOWN SPO SPOO SPOOL SQLPLUS STA STAR START STARTUP STORE TIMI TIMIN TIMING TTI TTIT TTITL TTITLE UNDEF UNDEFI UNDEFIN UNDEFINE VAR VARI
-  VARIA VARIAB VARIABL VARIABLE WHENEVER XQUERY
-""".split())
-SQL_LEADING_OK = {"SET", "COLUMN", "DESC", "IN"}     # also the first word of ordinary SQL lines (UPDATE ... SET, RENAME COLUMN, ORDER BY x DESC, x IN (...)): the statement-start allowlist covers them
 STARTERS = {"CREATE", "ALTER", "DROP", "INSERT", "UPDATE", "DELETE", "MERGE", "COMMENT", "TRUNCATE", "RENAME"}
 FORBID = [r"\bGRANT\b", r"\bREVOKE\b", r"\bCREATE (OR REPLACE )?(USER|ROLE|PROFILE|TABLESPACE|DIRECTORY|PLUGGABLE|DATABASE LINK|AUDIT|SYNONYM PUBLIC|PUBLIC)\b",
   r"\bALTER (USER|ROLE|PROFILE|TABLESPACE|SYSTEM|DATABASE|PLUGGABLE|SESSION)\b", r"\bDROP (USER|ROLE|PROFILE|TABLESPACE|PLUGGABLE|DIRECTORY|DATABASE|PUBLIC)\b",
@@ -70,7 +55,7 @@ NUM = re.compile(r"[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|\.[0-9]+")
 CLOSE = {"[": "]", "{": "}", "(": ")", "<": ">"}
 
 
-def tokenize(text, spans=None):
+def tokenize(text, spans=None, semis=None):
     """-> (tokens, comments); a token is (kind, text, line), kinds: word, qident, string, hint, number, punct; a comment is (text, line)."""
     toks, comments, i, n, line = [], [], 0, len(text), 1
     while i < n:
@@ -127,6 +112,7 @@ def tokenize(text, spans=None):
             i = j + 1; continue
         m = NUM.match(text, i)
         if m: toks.append(("number", m.group(0), line)); i = m.end(); continue
+        if c == ";" and semis is not None: semis.append(i)
         toks.append(("punct", c, line)); i += 1
     return toks, comments
 
@@ -157,8 +143,7 @@ def feature_hits(codeu, dangerous=False):
 
 
 def check_lines(text, spans=()):
-    """One finding per LINE (not statement) that SQL*Plus would read as a client command wherever it sits, literals and comments included, and per line whose last `;` SQL*Plus
-    would take as a terminator although the tokenizer says it is inside a comment or a literal."""
+    """LINT: one finding per LINE that SQL*Plus would read as a client command or as a statement end, wherever it sits (literals and comments included)."""
     out = []
     lines = text.split("\n"); starts = []; pos = 0
     for raw in lines: starts.append(pos); pos += len(raw) + 1
@@ -170,13 +155,6 @@ def check_lines(text, spans=()):
             out.append("line %d starts with %r, which SQL*Plus reads as a client command (SQLPREFIX, block terminator, script, shell, help) even inside a statement, a literal or a comment" % (n, c))
         elif c == "/" and not t.startswith("/*"):
             out.append("line %d starts with `/`, which runs the SQL*Plus buffer (no PL/SQL block is allowed in a migration, so there is no allowed use of it; only a `/*` comment opener may start a line)" % n)
-        else:
-            m = re.match(r"([A-Za-z]+)(?![A-Za-z0-9_$#])", t)
-            if m:
-                w = m.group(1).upper(); rest = re.match(r"\s*([A-Za-z]+)", t[m.end():])
-                nxt = rest.group(1).upper() if rest else ""
-                if w in SQLPLUS_CLIENT_WORDS and w not in SQL_LEADING_OK and not (w == "START" and nxt == "WITH") and not (w == "CONNECT" and nxt == "BY"):
-                    out.append("line %d starts with the SQL*Plus client command word %s (an abbreviation counts: the client takes it as its own command)" % (n, w))
         if t.endswith(";"):          # SQL*Plus ends a statement at a `;` that is the LAST character of a line, even inside a comment or a literal
             off = starts[n - 1] + raw.rstrip().rfind(";")
             if any(x <= off < y for x, y in spans):
@@ -192,7 +170,7 @@ def split_statements(toks):
     return stmts, cur
 
 
-def check_migration(text):
+def check_migration(text, lint=True):
     spans = []
     try: toks, comments = tokenize(text, spans)
     except SQLError as e: return [str(e)]
@@ -201,19 +179,20 @@ def check_migration(text):
     stmts, tail = split_statements(toks)
     if tail: out.append("text after the last `;` (line %d): a migration is exactly one statement ending in `;`" % tail[0][2])
     if len(stmts) != 1: out.append("a migration must hold exactly one statement (found %d terminated by `;`)" % len(stmts))
-    out += check_lines(text, spans)
+    if lint: out += check_lines(text, spans)
     body = [t for t in toks]
     while body and body[0][0] == "hint": body = body[1:]          # a leading /*+ hint */ is allowed before the statement
     if not body: return out + ["the file holds no statement"]
     first = body[0]
     if not (first[0] == "word" and first[1].upper() in STARTERS):
-        out.append("line %d starts with %r, which is not an allowed SQL statement start %s: SQL*Plus commands (HOST, !, $, @, START, CONNECT, SET, SPOOL, EXEC...) are not SQL and are refused" % (first[2], first[1], sorted(STARTERS)))
-    lines = text.split("\n")
-    for t in toks:
-        if t[0] == "punct" and t[1] == "/" and not [u for u in toks if u[2] == t[2] and u is not t]: out.append("line %d is a lone `/` (it would run the buffer)" % t[2])
-    lo, hi = first[2], toks[-1][2]
-    for ln in range(lo, hi + 1):
-        if ln - 1 < len(lines) and not lines[ln - 1].strip(): out.append("line %d is blank inside the statement (sqlplus ends a statement at a blank line)" % ln)
+        out.append("line %d starts with %r, which is not an allowed SQL statement start %s: a migration is DDL or DML, not a client command (HOST, !, $, @, CONNECT, SET, SPOOL, EXEC...)" % (first[2], first[1], sorted(STARTERS)))
+    if lint:
+        lines = text.split("\n")
+        for t in toks:
+            if t[0] == "punct" and t[1] == "/" and not [u for u in toks if u[2] == t[2] and u is not t]: out.append("line %d is a lone `/` (it would run the SQL*Plus buffer)" % t[2])
+        lo, hi = first[2], toks[-1][2]
+        for ln in range(lo, hi + 1):
+            if ln - 1 < len(lines) and not lines[ln - 1].strip(): out.append("line %d is blank inside the statement (SQL*Plus ends a statement at a blank line)" % ln)
     ct, base = code_text(toks); cu = re.sub(r"\s+", " ", ct)
     for rx in FORBID:
         m = re.search(rx, cu)
@@ -227,16 +206,42 @@ def check_migration(text):
     return list(dict.fromkeys(out))
 
 
+def statement_texts(text):
+    """The statements of an ACCEPTED migration, exactly as the source spells them (comments inside kept, the terminating `;` dropped)."""
+    semis = []
+    tokenize(text, None, semis)
+    out, start = [], 0
+    for off in semis:
+        t = text[start:off].strip()
+        if t: out.append(t)
+        start = off + 1
+    return out
+
+
+def frame(stmts):
+    """The framing the executor reads: `COUNT n`, then one base64 line per statement (UTF-8): content cannot be confused with the framing."""
+    import base64
+    return "COUNT %d\n" % len(stmts) + "".join(base64.b64encode(t.encode("utf-8")).decode("ascii") + "\n" for t in stmts)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "migration":
-        try: txt = open(sys.argv[2], encoding="utf-8").read()
-        except (OSError, UnicodeDecodeError) as e: print("REFUSE: unreadable: %s" % e); sys.exit(1)
-        msgs = check_migration(txt)
-        for m in msgs: print("REFUSE: " + m)
-        sys.exit(1 if msgs else 0)
-    if len(sys.argv) == 2 and sys.argv[1] == "features":
+    args = sys.argv[1:]
+    lint = "--no-lint" not in args
+    args = [x for x in args if x != "--no-lint"]
+    if len(args) == 2 and args[0] in ("migration", "statements"):
+        try: txt = open(args[1], encoding="utf-8").read()
+        except (OSError, UnicodeDecodeError) as e: print("REFUSE: unreadable: %s" % e, file=sys.stderr if args[0] == "statements" else sys.stdout); sys.exit(1)
+        msgs = check_migration(txt, lint)
+        if args[0] == "migration":
+            for m in msgs: print("REFUSE: " + m)
+            sys.exit(1 if msgs else 0)
+        if msgs:
+            for m in msgs: print("REFUSE: " + m, file=sys.stderr)
+            sys.exit(1)
+        sys.stdout.write(frame(statement_texts(txt))); sys.exit(0)
+    if args == ["features"]:
         for n in NOT_IN_FREE: print("not-in-free " + n)
         for n in PACK_OR_OPTION: print("pack-or-option " + n)
         for n in PUBLIC_REVOKED: print("public-revoked " + n)
         sys.exit(0)
-    print("usage: oracle_sql.py migration FILE | features", file=sys.stderr); sys.exit(2)
+    print("usage: oracle_sql.py migration FILE [--no-lint] | statements FILE [--no-lint] | features", file=sys.stderr); sys.exit(2)

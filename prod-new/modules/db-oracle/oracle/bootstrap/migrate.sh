@@ -13,6 +13,9 @@
 # tablespace/PDB DDL, ALTER SYSTEM/SESSION SET CONTAINER, forbidden option or pack names), a destructive statement without a `-- destructive-ack:`
 # line (DROP, TRUNCATE, PURGE, ALTER ... DROP, MODIFY, RENAME), an applied version whose file is missing or changed, an out-of-order ledger and a
 # DIRTY ledger. After the migrations it runs grants.sql (as the owner) so the two app roles see every table.
+# WHO OWNS WHAT: oracle_sql.py is the ONLY parser of a migration file (it splits the statements and refuses what a migration may not hold); bootstrap/Exec.java is the ONLY thing
+# that sends them to the server (JDBC `Statement.execute`, one per statement, no client commands exist there); THIS script owns the ledger, the lock, the checksums, DIRTY/repair
+# and the exit codes, and it never hands migration text to SQL*Plus. SQL*Plus is used for the module's own trusted scripts (the ledger writes below, grants.sql).
 set -euo pipefail
 # shellcheck source=/dev/null
 . /bootstrap/lib.sh
@@ -23,9 +26,14 @@ S=${SECRETS_DIR:-/run/secrets}
 [[ $WAIT =~ ^[0-9]+$ ]] || { echo "REFUSE: MIGRATE_LOCK_WAIT must be a whole number of seconds" >&2; exit 1; }
 [[ $DDLWAIT =~ ^[0-9]+$ ]] || { echo "REFUSE: MIGRATE_DDL_LOCK_TIMEOUT must be a whole number of seconds" >&2; exit 1; }
 die() { echo "REFUSE: $*" >&2; exit 1; }
-# migration FILES run through a RESTRICTED sqlplus (-R 3: no HOST, no @/START, no SPOOL, no file access) as defence in depth behind the static reader
-mig() { ora_r app_migrator "$S/oracle_migrator_password"; }
-# the module's own grants.sql is trusted, mounted read-only, and runs in a separate unrestricted call (it needs @-free PL/SQL only, but not -R 3's limits)
+# migration statements go through the JDBC executor (java source launch: compiled in memory, no class file, no build tool; the JDK and ojdbc11.jar are the image's own). The
+# password is read from the secret file inside Java: it is on no command line and in no environment variable. -Xmx bounds the JVM; egd keeps the TLS-free handshake from blocking.
+JAVA_HOME_DIR=${ORACLE_HOME:?ORACLE_HOME is not set}
+STMTWAIT=${MIGRATE_STATEMENT_TIMEOUT:-3600}
+[[ $STMTWAIT =~ ^[0-9]+$ ]] && [ "$STMTWAIT" -ge 1 ] || { echo "REFUSE: MIGRATE_STATEMENT_TIMEOUT must be a whole number of seconds, at least 1" >&2; exit 1; }
+execute() { "$JAVA_HOME_DIR/jdk/bin/java" -Xmx256m -XX:+UseSerialGC -Djava.security.egd=file:/dev/urandom -cp "$JAVA_HOME_DIR/jdbc/lib/ojdbc11.jar" /bootstrap/Exec.java \
+  "$ORA_SVC" APP_MIGRATOR "$S/oracle_migrator_password" "$DDLWAIT" "$STMTWAIT"; }
+# the module's own grants.sql is trusted (shipped with the module, mounted read-only): it runs through the trusted sqlplus helper
 grantcall() { ora app_migrator "$S/oracle_migrator_password"; }
 led() { ora app_ledger "$S/oracle_ledger_password"; }
 LOCKPID=""
@@ -56,7 +64,7 @@ if [ "${1:-}" = "repair" ]; then
 fi
 
 # ---- static checks of the files (no database needed) ----
-files=(); declare -A seen=(); n=0
+files=(); declare -A seen=() frames=(); n=0
 for f in "$M"/*.sql; do
   [ -e "$f" ] || die "gap: no migration files in $M"
   b=${f##*/}
@@ -65,9 +73,13 @@ for f in "$M"/*.sql; do
   [ -z "${seen[$v]:-}" ] || die "duplicate: version $v appears twice"
   seen[$v]=1; n=$((n+1))
   [ "$v" -eq "$n" ] || die "gap: expected version $n, found $v ($b)"
-  # the ONE SQL reader (oracle_sql.py, shared with the module check): tokenises literals/comments first, allowlists the statement start, refuses SQL*Plus commands,
-  # more than one statement, account/grant/container DDL, refused features and an un-acked destructive statement
-  if ! o=$(python3 -I -B /bootstrap/oracle_sql.py migration "$f" 2>&1); then die "$b: $(printf '%s' "$o" | sed 's/^REFUSE: //' | paste -sd ';' - | cut -c1-600)"; fi
+  # the ONE SQL reader (oracle_sql.py, shared with the module check): tokenises literals/comments first, splits at code `;`, allowlists the statement start, refuses more than one
+  # statement, account/grant/container DDL, refused features and an un-acked destructive statement. Its output is the framing the executor reads. `--no-lint`: the line rules
+  # exist for a human pasting the file into SQL*Plus (they run in the module check); the driver does not read lines, so they are not part of this path.
+  if ! frames[$n]=$(python3 -I -B /bootstrap/oracle_sql.py statements "$f" --no-lint 2>"${TMPDIR:-/tmp}/reader.$$"); then
+    o=$(sed 's/^REFUSE: //' "${TMPDIR:-/tmp}/reader.$$" | paste -sd ';' - | cut -c1-600); rm -f "${TMPDIR:-/tmp}/reader.$$"; die "$b: $o"
+  fi
+  rm -f "${TMPDIR:-/tmp}/reader.$$"
   files+=("$f")
 done
 
@@ -94,7 +106,7 @@ for ((v=maxv+1; v<=n; v++)); do
   f=${files[$((v-1))]}; b=${f##*/}
   sum=$(sha256sum "$f" | cut -d' ' -f1)
   printf "INSERT INTO app_meta.schema_migrations (version, name, checksum, state) VALUES (%d, '%s', '%s', 'started');\nCOMMIT;\n" "$v" "${b%.sql}" "$sum" | led >/dev/null
-  if ! o=$({ printf 'ALTER SESSION SET ddl_lock_timeout = %d;\n' "$DDLWAIT"; cat "$f"; } | mig 2>&1); then
+  if ! o=$(printf '%s\n' "${frames[$v]}" | execute 2>&1); then
     printf '%s\n' "$o" | tail -n 8 >&2
     die "failed: $b stopped with an error; the ledger keeps version $v as 'started' (dirty) until you resolve it"
   fi
