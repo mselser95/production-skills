@@ -23,10 +23,10 @@ snap() { # mode, sha256 and path of every file under the roots, sorted bytewise;
 *' | wc -l)" != 0 ]; then echo "a newline in a path under $roots: not supported" >&2; return 1; fi
   # shellcheck disable=SC2086
   find $roots -type f -print0 | sort -z > "$work/files0"
-  # One file is hashed WITHOUT its timestamp line: pub writes `"generated": "<time>"` into .dart_tool/package_config.json on every run. Every other
-  # file is hashed whole.
-  grep -z -v '/\.dart_tool/package_config\.json$' "$work/files0" | xargs -0 -r sha256sum | sed 's/^\([0-9a-f]*\)  /\1 /' > "$work/hashes"
-  grep -z '/\.dart_tool/package_config\.json$' "$work/files0" | xargs -0 -r -n1 sh -c 'printf "%s %s\n" "$(sed "/\"generated\":/d" "$1" | sha256sum | cut -d" " -f1)" "$1"' sh >> "$work/hashes"
+  # EVERY file is hashed whole: there is no exclusion of any file or line. (An earlier version stripped a `"generated": "<time>"` line from
+  # `.dart_tool/package_config.json`; measured on the pinned SDK, none of the three package_config.json files holds that key, so it never removed
+  # anything and is gone. If a future SDK writes a timestamp, two from-scratch builds differ and the proof fails: that is the signal, not a filter.)
+  xargs -0 -r sha256sum < "$work/files0" | sed 's/^\([0-9a-f]*\)  /\1 /' | sort -k2 > "$work/hashes"
   # shellcheck disable=SC2086
   find $roots -type f -printf '%m %p\n' > "$work/modes"
   awk 'NR == FNR { m[substr($0, index($0, " ") + 1)] = $1; next }
