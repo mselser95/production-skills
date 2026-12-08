@@ -193,7 +193,7 @@ Measured on GNU make 3.81 (macOS), 4.3 (Debian bookworm) and 4.4.1 (Ubuntu 26.04
 In a monorepo the workflows a service unit ships under `services/<id>/.github/` are not read by GitHub, and this root workflow
 runs a SUBSET of what a unit's own workflows run: on a pull request a Go unit gets `make verify` (which includes `check-fast`
 and `e2e`), `make probe-selftests`, `govulncheck ./...` and `gosec -exclude-generated ./...`, each from the unit's directory
-at the version the Go template pins; a Python or Rust unit gets `make verify`; a TS package gets its package targets. What a
+at the version the Go template pins; a Python unit gets `make verify`; a Rust unit gets the gates of its own `rust-unit.yml` INSTEAD of the host `make verify` (`make image`, `make fetch`, `make gates`: the pinned gate image, fmt, clippy, build, tests judged by their summary lines, and the cargo-deny audit; `gates` is a superset of `verify`, which is `check-fast` alone, so the tests run once); a TS package gets its package targets. What a
 unit's workflows run and this one does not is listed BY NAME under "Pinned exceptions" below, and that list is pinned item by
 item by the suite (it compares every workflow file of each unit template, `ci.yaml`, `pr.yaml` and `nightly.yaml` for Go).
 Jobs:
@@ -244,7 +244,7 @@ it is pinned against the root `package.json` (`packageManager` for pnpm, `.nvmrc
 |----------|-------------------------------------------|--------|
 | Go | `make verify` (includes `check-fast`, `e2e`, `lint`, `race`, `coverage`, `chaos`, `fuzz`, `acceptance-audit`: the audit measures the unit's changed lines only when the unit has `acceptance/*.yaml` specs, and with none, as scaffolded, prints `0 specs -- nothing to audit yet` and audits nothing) once, `make probe-selftests`, `govulncheck ./...`, `gosec -exclude-generated ./...`, golangci-lint | `ci.yaml`, `pr.yaml` |
 | Python | `make verify` (includes `check-fast`, `lock-check`, `test-lanes-cover`, `audit`), after the hash-pinned uv install | `python-unit.yml` |
-| Rust | `make verify` (includes `check-fast`), after `rustup toolchain install --profile minimal` from the unit's `rust-toolchain.toml` | none exists |
+| Rust | `make image`, `make fetch`, `make gates` IN PLACE OF `make verify` (the unit's gates run in the gate image built from its `image.lock` through `gates/in-rust.sh`, so the runner's Docker engine is the toolchain and no host cargo is installed; the mandatory `check-fast` and `verify` must still exist) | `rust-unit.yml` (compared item by item with the root leg; with the unit at `services/<id>/` it is not read by GitHub) |
 | .NET (service) | `make verify` (includes `check-fast`); the unit's gates run through `gates/in-dotnet.sh` in the SDK image pinned by its `image.lock`, so the leg's toolchain is the runner's Docker engine | `dotnet-unit.yml` (placed at the root, not compared) |
 | Node (service) | `make check-fast` then `make verify` (verify includes check-fast, so discovery emits only `verify`); the Makefile runs pnpm inside a pinned container, so the leg's toolchain is the runner's Docker engine | none exists |
 | Swift (app) | `make check-fast` then `make test` (the two mandatory targets of an app, from its Makefile; no `package.json`, not a pnpm unit); the unit's gates run through `gates/in-swift.sh` in the Swift image pinned by its `image.lock`, so the leg's toolchain is the runner's Docker engine | `mobile-swift.yml` (placed at the root, not compared) |
@@ -275,7 +275,7 @@ The root leg does NOT run these, on purpose (the list lives in the selftest; eac
 - `go build`, `uses actions/attest-build-provenance`: build provenance of `./cmd/<SERVICE>`; needs `id-token: write` and `attestations: write`, which this workflow (`contents: read`) refuses.
 - Schedule-only items of `nightly.yaml`: `make fuzz [FUZZTIME]`, `make chaos [CHAOS_COUNT]`, `go test`, `install gremlins`, `run gremlins`, `make load`, `make soak [SOAK_MINUTES]`, `make sim [SIM_SEED]`. This workflow has no `schedule` trigger and no nightly leg: NOTHING RUNS THESE NIGHTLY IN A MONOREPO (the default-length `fuzz` and `chaos` still run inside `make verify`).
 - Python: the `nightly` job of `python-unit.yml` is `make audit`; the audit runs inside `make verify` on every pull request and push, but nothing re-runs it on a clock in a monorepo.
-- Rust: no unit workflow exists, so nothing is compared beyond the setup pin; a workflow appearing in `service-rust/.github/workflows` is red until its items are run or listed.
+- Rust: `rust-unit.yml` is compared item by item like the Go workflows; its dependency-cache restore and save steps are plumbing (the root leg refetches with `make fetch` every run, which costs time, not a verdict). No other Rust item is excepted.
 
 Python gates run once. `python-unit.yml` is placed at the root by the assembler and has its own triggers (pull request and push
 with `paths:` filters relative to the repository root, and a nightly schedule) and a `workflow_call` entry. This root workflow

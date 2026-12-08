@@ -27,7 +27,6 @@
     "registries/**": "unit",
     ".prod/**": "unit",
     "docs/**": "unit",
-    "scripts/**": "unit",
     "module.json": "unit",
     "production.yaml": "unit",
     "Cargo.toml": "unit",
@@ -40,9 +39,15 @@
     "tests/**": "unit",
     "observability/**": "unit",
     "Makefile": "unit",
-    "crates/**": "unit"
+    "crates/**": "unit",
+    "deny.toml": "unit",
+    "image.lock": "unit",
+    "image/**": "unit",
+    "gates/**": "unit"
   },
   "exclude": [
-    "target/**"
+    "target/**",
+    ".cache/**",
+    "scripts/**"
   ]
 }
