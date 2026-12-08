@@ -24,9 +24,14 @@ class Rig:
     """A scripted client: each send pops the next outcome (an exception is raised, a dict returned); sleeps advance a fake clock."""
     def __init__(self, outcomes, call_cost=0.0, rng_value=1.0):
         self.outcomes, self.sent, self.slept, self.now, self.call_cost, self.rng_value = list(outcomes), [], [], 0.0, call_cost, rng_value
+        self.timeouts = []
 
-    def send(self, op, payload, endpoint=None):
+    def send(self, op, payload, endpoint=None, timeout=None):
         self.sent.append((op, payload))
+        self.timeouts.append(timeout)
+        if timeout is not None and self.call_cost > timeout:   # a transport that honours its timeout gives up when the timeout passes
+            self.now += timeout
+            raise TimeoutError("injected: no answer within %.3f s" % timeout)
         self.now += self.call_cost
         out = self.outcomes.pop(0) if self.outcomes else self.outcomes_default()
         if isinstance(out, Exception):
@@ -101,10 +106,10 @@ def test_deadline_is_respected():
     else:
         raise AssertionError("must raise at the deadline")
     assert 0 < len(r.sent) < 50 and r.now <= 0.2 + 1e-9, (len(r.sent), r.now)
-    # a slow call eats the budget: after one 6 s failure a delay that would pass a 6.01 s deadline is not started
-    r2 = Rig([err("InternalServerError")] * 5, call_cost=6.0)
+    # a slow call eats the budget: after one 4 s failure a delay that would pass a 4.01 s deadline is not started
+    r2 = Rig([err("InternalServerError")] * 5, call_cost=4.0)
     try:
-        retry.call_with_retry("GetItem", GET, **r2.kw(deadline_s=6.01))
+        retry.call_with_retry("GetItem", GET, **r2.kw(deadline_s=4.01))
     except DdbError:
         pass
     assert len(r2.sent) == 1 and r2.slept == [], (len(r2.sent), r2.slept)
@@ -253,10 +258,38 @@ def test_unprocessed_keys_are_redriven_and_responses_merged():
 
 
 @test
+def test_one_slow_send_cannot_overshoot_the_deadline():
+    # three sends of 1.2 s against a 3.0 s deadline: the third would end at 3.6 s unless it is bounded by what is left of the budget (0.6 s)
+    r = Rig([err("InternalServerError")] * 5, call_cost=1.2, rng_value=0.0)
+    try:
+        retry.call_with_retry("GetItem", GET, **r.kw(max_attempts=5, deadline_s=3.0))
+    except (DdbError, TimeoutError):
+        pass
+    else:
+        raise AssertionError("must give up")
+    assert r.now <= 3.0 + retry.DEADLINE_OVERSHOOT_S + 1e-9, "elapsed %.3f against a 3.0 s deadline (stated bound +%.3f)" % (r.now, retry.DEADLINE_OVERSHOOT_S)
+    # every attempt carries min(ATTEMPT_TIMEOUT_S, remaining) as its transport timeout
+    assert all(t is not None and 0 < t <= retry.ATTEMPT_TIMEOUT_S for t in r.timeouts), r.timeouts
+    assert r.timeouts[0] == 3.0 and abs(r.timeouts[-1] - 0.6) < 1e-9 and r.timeouts == sorted(r.timeouts, reverse=True), r.timeouts
+    # the configured attempt timeout caps it when the budget is large
+    big = Rig([{}])
+    retry.call_with_retry("GetItem", GET, **big.kw(deadline_s=100.0))
+    assert big.timeouts == [retry.ATTEMPT_TIMEOUT_S], big.timeouts
+    # the sleep before a retry never passes what is left of the budget
+    r3 = Rig([err("InternalServerError")] * 5, call_cost=2.98, rng_value=1.0)
+    try:
+        retry.call_with_retry("GetItem", GET, **r3.kw(max_attempts=5, deadline_s=3.0))
+    except DdbError:
+        pass
+    assert r3.slept == [] and r3.now <= 3.0 + 1e-9, (r3.slept, r3.now)
+
+
+@test
 def test_policy_constants_are_bounded():
     assert 2 <= retry.MAX_ATTEMPTS <= 10, retry.MAX_ATTEMPTS
     assert 0 < retry.BASE_DELAY_S <= retry.MAX_DELAY_S <= 30, (retry.BASE_DELAY_S, retry.MAX_DELAY_S)
     assert retry.MAX_DELAY_S <= retry.TOTAL_DEADLINE_S <= 120, retry.TOTAL_DEADLINE_S
+    assert 0 < retry.DEADLINE_OVERSHOOT_S <= 1 and retry.DEADLINE_OVERSHOOT_S <= retry.ATTEMPT_TIMEOUT_S <= retry.TOTAL_DEADLINE_S, (retry.DEADLINE_OVERSHOOT_S, retry.ATTEMPT_TIMEOUT_S)
     assert not (retry.RETRYABLE & retry.NEVER_RETRY), "a code cannot be both"
     assert retry.NOT_APPLIED <= retry.RETRYABLE, "a not-applied code is a retryable one"
     for c in ("ConditionalCheckFailedException", "ValidationException", "IdempotentParameterMismatchException"):
