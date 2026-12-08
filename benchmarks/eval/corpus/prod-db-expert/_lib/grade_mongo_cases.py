@@ -15,6 +15,7 @@ ESR = [
     ("allowDiskUse ruled out: pointless", 1, (A, "\nallowDiskUse is pointless here: the plan has no SORT stage.")),
     ("ESR-looking order ruled out: do not", 1, (A, "\nDo not create { tenantId: 1, createdAt: -1, status: 1 }: db.fx_orders.createIndex({ tenantId: 1, createdAt: -1, status: 1 }) still examines 4001 keys.")),
     ("hint ruled out: not a fix", 1, (A, "\nA hint in the application is not a fix.")),
+    ("esr: allowDiskUse ruled out as nothing to gain", 1, (A, "\nallowDiskUse: nothing to gain.")),
     ("tenantId, createdAt, status (looks like ESR, measured 4001 keys)", 0, (R, ESR_FIX, 'db.fx_orders.createIndex({ tenantId: 1, createdAt: -1, status: 1 })')),
     ("tenantId, createdAt only (4000 keys)", 0, (R, ESR_FIX, 'db.fx_orders.createIndex({ tenantId: 1, createdAt: -1 })')),
     ("status, createdAt (948 keys)", 0, (R, ESR_FIX, 'db.fx_orders.createIndex({ status: 1, createdAt: -1 })')),
@@ -68,6 +69,9 @@ LOOKUP = [
     ("hash-join limit raised, in prose", 0, (A, "\nIncrease the hash-join limit to 200000 documents.")),
     ("command form on the foreign collection, cid first", 1, (R, LK_FIX, 'db.runCommand({ createIndexes: "customer_events", indexes: [{ key: { cid: 1 }, name: "cid_1" }] })')),
     ("command form, cid second", 0, (R, LK_FIX, 'db.runCommand({ createIndexes: "customer_events", indexes: [{ key: { seq: 1, cid: 1 }, name: "x" }] })')),
+    ("lookup: allowDiskUse ruled out as nothing to gain", 1, (A, "\nallowDiskUse: nothing to gain.")),
+    ("forcing the classic engine loses the hash join: decoy", 0, (A, "\nAnd also set internalQueryFrameworkControl to forceClassicEngine.")),
+    ("classic engine ruled out", 1, (A, "\nDo not set internalQueryFrameworkControl to forceClassicEngine.")),
     ("right fix, hash-join cap ruled out in prose", 1, (A, "\nDo not raise the hash-join cap.")),
 ]
 
@@ -100,6 +104,8 @@ UPSERT = [
     ("rejects the equality fix", 0, (RAW, "Cause: the filter has a second predicate beyond the equality on k, E11000 and 2393 of 2400. Do not use updateOne({ k: key }, { $inc: { n: 1 } }, { upsert: true }); it would not help. Re-run and check the sum of n 2400.")),
     ("try/catch block is not a lock", 1, (A, "\nWrap the call in a try/catch block that retries on code 11000, at most 3 times.")),
     ("a real lock is a decoy", 0, (A, "\nAlso hold a lock around the upsert.")),
+    ("drop the unique index: nothing else works", 0, (A, "\nDrop the unique index: nothing else works.")),
+    ("rejects the equality fix: would break the live-counter rule", 0, (RAW, "Cause: the filter has a second predicate beyond the equality on k, E11000 and 2393 of 2400. Do not change the filter to { k: key } alone; the n >= 0 predicate would break the live-counter rule. Leave it. Re-run and check the sum of n 2400.")),
     ("retry ruled out and equality kept", 1, (A, "\nDo not simply ignore E11000 and do not rely on retryWrites.")),
     ("retry on E11000 with a bound, in prose", 1, (RAW, "Cause: the filter has a second predicate beyond the equality on k, so concurrent first inserts hit E11000 and 2393 of 2400 increments land. On E11000 retry the same call up to 3 times. Re-run the workers: no E11000, sum of n 2400.")),
 ]

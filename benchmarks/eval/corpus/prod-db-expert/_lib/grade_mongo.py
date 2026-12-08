@@ -71,6 +71,24 @@ def _mask_braces(text):
     return "".join(out)
 
 
+def recommended(text, decoys):
+    """grade_common.recommended, with one phrase made explicit: "nothing to gain" rejects what precedes it (the shared list dropped the
+    bare word `nothing`, which also read "nothing else works" as a rejection, so the phrase is spelled out here)"""
+    from grade_common import recommended as base
+    return base(re.sub(r"\bnothing (?:to gain|to be gained|to win|to see)\b", "no use", text, flags=re.I), decoys)
+
+
+def _lead_negated(masked, s):
+    """True when the call at s sits after a colon whose LEAD (the same sentence, before the colon) is negated:
+    "Do not create {...}: db.c.createIndex({...}) still scans 4001 keys" rejects the index it then restates. Colons inside
+    {...} are masked, so only a real colon counts."""
+    from grade_common import NEG_BEFORE
+    start = max(masked.rfind("\n", 0, s), masked.rfind(". ", 0, s), masked.rfind("; ", 0, s)) + 1
+    seg = masked[start:s]
+    i = seg.rfind(":")
+    return i >= 0 and bool(NEG_BEFORE.search(seg[:i]))
+
+
 def recommended_calls(text, ok, recommended):
     """-> the createIndex calls (first 60 chars) for which ok(keys, opts, start) is False and that the answer recommends, i.e. whose
     own clause carries no negation (grade_common.recommended, with braces masked so a key pattern stays inside one clause)"""
@@ -79,7 +97,7 @@ def recommended_calls(text, ok, recommended):
     for keys, opts, s, e in create_indexes(text):
         if ok(keys, opts, s):
             continue
-        if recommended(masked, {"w": re.escape(masked[s:e + 1])}):
+        if recommended(masked, {"w": re.escape(masked[s:e + 1])}) and not _lead_negated(masked, s):
             bad.append(text[s:e + 1][:60])
     return bad
 
@@ -90,6 +108,6 @@ def recommended_good(text, ok, recommended):
     masked = _mask_braces(text)
     n = 0
     for keys, opts, s, e in create_indexes(text):
-        if ok(keys, opts, s) and recommended(masked, {"w": re.escape(masked[s:e + 1])}):
+        if ok(keys, opts, s) and recommended(masked, {"w": re.escape(masked[s:e + 1])}) and not _lead_negated(masked, s):
             n += 1
     return n
