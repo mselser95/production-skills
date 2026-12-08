@@ -9,3 +9,4 @@ swr	contracts/swr.md	vectors/swr.json	swr
 negative	contracts/negative.md	vectors/negative.json	negative
 two_tier	contracts/two_tier.md	vectors/two_tier.json	two_tier
 guards	contracts/guards.md	vectors/guards.json	guards
+http	contracts/http.md	vectors/http.json	http_shared_cache

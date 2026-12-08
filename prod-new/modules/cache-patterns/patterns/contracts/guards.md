@@ -37,5 +37,6 @@ Guarded: a replica never serves a value older than the last write once the write
 - `guards.write-deletes-every-replica`: a write to a hot key deletes all its replicas: no replica serves the old value afterwards
 - `guards.cold-key-uses-the-plain-key`: a key not declared hot is stored under its own name
 - `guards.stale-replica-fill-is-refused-by-the-lease`: a reader that loaded a hot key before a write cannot refill its replica after the write deleted it
+- `guards.reader-told-the-lease-is-held-serves-without-filling`: a reader that misses a hot replica while another holds its lease is served from the origin and does not fill the replica
 - `guards.unguarded-replica-fill-bound-is-the-ttl`: FAILURE MODE, the specified fallback without a guarded fill: a reader that loaded before a write refills a replica after the delete, stale for at most ttl_ms
 - `guards.undeleted-replica-is-stale-for-at-most-the-ttl`: a write whose deletes of the plain key and replica 0 are lost leaves that replica serving the old value for at most ttl_ms

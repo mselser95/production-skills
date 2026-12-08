@@ -41,6 +41,12 @@
    {"op": "get", "key": "h:1", "as": "after"}
   ],
   "expect": {"results": {"after": {"value": "v2", "source": "origin"}}, "metrics": {"fill_refused": 1}, "store": {"h:1#0": {"value": "v2"}}}},
+ {"id": "guards.reader-told-the-lease-is-held-serves-without-filling", "title": "a reader that misses a hot replica while another holds its lease is served from the origin and does not fill the replica", "subject": "guards", "config": {"max_value_bytes": 10, "hot_keys": ["h:1"], "replicas": 4, "ttl_ms": 60000}, "origin": {"rows": {"h:1": "v1"}}, "rng": [0.0],
+  "steps": [
+   {"op": "interleave", "tasks": [{"name": "holder", "do": "get", "key": "h:1"}], "order": ["holder"], "abandon": ["holder"]},
+   {"op": "get", "key": "h:1", "as": "told-held"}
+  ],
+  "expect": {"results": {"told-held": {"value": "v1", "source": "origin"}}, "store": {"h:1#0": null}, "calls": {"origin_load": 2}, "metrics": {"lease_held": 1, "fill_refused": 0}}},
  {"id": "guards.unguarded-replica-fill-bound-is-the-ttl", "title": "FAILURE MODE, the specified fallback without a guarded fill: a reader that loaded before a write refills a replica after the delete, stale for at most ttl_ms", "subject": "guards", "config": {"max_value_bytes": 10, "hot_keys": ["h:1"], "replicas": 4, "ttl_ms": 1000, "guard": "none"}, "origin": {"rows": {"h:1": "v1"}}, "rng": [0.0], "demonstrates": "failure-mode",
   "steps": [
    {"op": "interleave", "tasks": [{"name": "r", "do": "get", "key": "h:1"}, {"name": "w", "do": "write", "key": "h:1", "value": "v2"}], "order": ["r", "w", "w"]},
