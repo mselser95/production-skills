@@ -70,6 +70,15 @@ raw meta commands over a pooled socket if you want leases, or fall back to in-pr
 TTL jitter with a text-protocol client. Always set connect, read AND write timeouts in tens of milliseconds, fail open
 (treat every error as a miss), never retry `incr` blindly, keys <= 250 bytes with a version prefix, always a TTL with jitter.
 
+## Guarded fills for the cache-patterns contracts
+
+The contracts' guarded fill, version guard and stampede lease need one atomic compare per item. memcached gives it per item and no more: `add`
+(only if absent), `cas` with the CAS token from `gets`, or the meta `mg N` / `ms C<token>` / `md` triple. `CLIENT.md` lists the exact sequences
+for every contract, the TTL rules (whole seconds, 0 never expires, above 30 days is an absolute time, round up after jitter), connection settings,
+error handling and the metrics to emit. `scripts/cache-memcached-guards-live.sh` proves them on the pinned server: the stale-set race with
+`gets`/`add`/`cas` and with `mg`/`md`/`ms`, a concurrent creation making `add` fail, the version guard and its tombstone, and the TTL units.
+It cannot do an atomic check across two keys: a lock key plus a value key is a check-then-set; use the item's own lease.
+
 ## The ring
 
 Servers do not know about each other. `hash % N` remaps almost every key when N changes; a consistent-hash ring (ketama)
@@ -78,3 +87,14 @@ timeouts) that every client of every language loads, from a file or from `MEMCAC
 ring never see each other's keys, so cross-language sharing needs one ring file or a proxy (memcached's built-in proxy,
 `-o proxy_config=...`, or mcrouter); neither ships here. gomemcache's default selector is not ketama: give it a
 `ServerSelector` built from `ring.json`.
+
+## Not done
+
+- No atomic operation across two keys, so no separate lock-key guard (the contracts' stampede rule 5 on memcached uses the item's own lease); a hot-key
+  write is N independent deletes, and a partial one leaves stale replicas until their TTL.
+- The guards lane runs the dev profile (plaintext, internal network) and the pinned 1.6.45 only: the prod TLS overlay and other versions are not exercised
+  by the guarded sequences, and the exact meta status codes (`HD`, `NF`, `EX`, `NS`) were observed on 1.6.45, not on every version.
+- Not proven: a lease or tombstone evicted under memory pressure (the guard then fails open and the TTL is the bound); the ring across two languages.
+- No client library and no verified maintained client with meta support (see above); `CLIENT.md` is the specification a thin port implements.
+- No alert on the share of refused fills or lost `add`s: those are client metrics, and only the server side is scraped here.
+- No authentication beyond network and mutual TLS, no persistence, no replication: by design.

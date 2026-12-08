@@ -11,6 +11,7 @@
 #      the monitor user produced no ACL denial
 #   6. durable overlay: noeviction answers OOM at maxmemory, AOF on, data survives a restart
 #   7. promtool check rules + test rules in the pinned prometheus image
+#   (the guarded operations and the app role's denials of scripting are proven in scripts/cache-guards-live.sh)
 # Containers are named mcr-cache-*; only those are removed. Exit 0 = all green.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -81,7 +82,7 @@ expect "control: admin DBSIZE works" '^[0-9]+' "$(vc admin DBSIZE)"
 expect "app: UNLINK works" '^1' "$(vc app UNLINK app:k1)"
 # DEBUG is refused twice over: enable-debug-command no answers "DEBUG command not allowed"
 # before the ACL is consulted, and the ACL (-@dangerous) would answer NOPERM. Either proves it.
-for c in "FLUSHALL" "FLUSHDB" "KEYS app:*" "CONFIG GET maxmemory" "DEBUG SLEEP 0" "SHUTDOWN NOSAVE" "SET other:k1 v" "SCAN 0 MATCH other:* COUNT 100" "RANDOMKEY" "DBSIZE" "EVAL return\ 1 0" "EVALSHA 0000000000000000000000000000000000000000 0"; do
+for c in "FLUSHALL" "FLUSHDB" "KEYS app:*" "CONFIG GET maxmemory" "DEBUG SLEEP 0" "SHUTDOWN NOSAVE" "SET other:k1 v" "SCAN 0 MATCH other:* COUNT 100" "RANDOMKEY" "DBSIZE" "EVAL return\ 1 0" "EVALSHA 0000000000000000000000000000000000000000 0" "FUNCTION LIST" "FUNCTION LOAD x" "FCALL_RO x 0" "FCALL other_function 0"; do
   pat='NOPERM'; case "$c" in DEBUG*) pat='NOPERM|DEBUG command not allowed';; esac
   read -ra cmd <<<"$c"
   expect "app: $c -> refused" "$pat" "$(vc app "${cmd[@]}")"

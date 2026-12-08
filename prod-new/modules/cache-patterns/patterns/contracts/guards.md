@@ -15,7 +15,7 @@ Detecting hot keys (a counter per key with a threshold) is a policy a service ad
 
 ## Store requirements
 
-Rule 2 needs the same atomic lease-guarded fill as cache-aside (see that contract's "Store requirements"): memcached meta commands with a CAS token, or `gets` / `cas` with `add`; Redis a script or WATCH / MULTI. cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL. (Its README offers `SET NX PX` as a lock; that is the stampede lock, not this guard.)
+Rule 2 needs the same atomic lease-guarded fill as cache-aside (see that contract's "Store requirements"): memcached meta commands with a CAS token, or `gets` / `cas` with `add`; Redis a script or WATCH / MULTI. cache-redis provides `fill_if_lease`, called once per replica key under that replica's own lease. Replica keys and their leases are in one slot only if they share a hash tag, and a single delete of every replica spans slots on a cluster (cluster mode is not run): there a write deletes replica by replica, and a replica a delete missed is stale for at most `ttl_ms`.
 Without it configure `guard: none`. Replica fills are then unguarded: a reader that loaded before a write can refill a replica after the delete, which is then stale for at most `ttl_ms` (vector `guards.unguarded-replica-fill-bound-is-the-ttl`).
 
 ## Failure modes

@@ -32,7 +32,13 @@ RULES = ("INDEX", "CONTRACT", "VECTORS", "SUBJECT", "TESTS", "TIME", "HERMETIC",
 SECTIONS = ("## Contract", "## Failure modes", "## Bound", "## Vectors")
 # contracts whose guarantee needs an atomic compare-and-set from the store: they must say which primitive, per store
 STORE_GUARDED = ("aside", "write_through", "negative", "two_tier", "stampede", "guards")
-REDIS_SENTENCE = "cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL"
+# each Store requirements section states what cache-redis provides: either "cache-redis provides `<function>`" (the function the contract
+# relies on, which must be registered by cache-redis's cacheguards.lua when that module sits beside this one) or the explicit fallback
+REDIS_PROVIDES = re.compile(r"cache-redis provides `([a-z_]+)`")
+REDIS_NOT_PROVIDED = "cache-redis does not provide this: the race is bounded only by the TTL"
+REDIS_FUNCTION_FOR = {"write_through": "put_if_newer"}   # every other store-guarded contract relies on the lease-guarded fill
+REDIS_FUNCTION_DEFAULT = "fill_if_lease"
+REDIS_FUNCTIONS_FILE = ("cache-redis", "redis", "conf", "functions", "cacheguards.lua")
 SLEEP_OPS = {"sleep", "wait", "delay", "pause", "real_time", "wall_clock"}
 BANNED_CORE = {"time", "random", "threading", "socket", "subprocess", "asyncio", "urllib", "http", "datetime", "os", "secrets",
                "multiprocessing", "select", "ssl", "requests", "signal", "sched"}
@@ -117,6 +123,21 @@ def has_get(classes, name, depth=0):
     return any(has_get(classes, m[6:-1], depth + 1) for m in classes[name] if m.startswith("<base:"))
 
 
+def redis_functions(root):
+    """The function names cache-redis registers, read from its module file beside this one; None when cache-redis is not in the tree."""
+    p = os.path.join(os.path.dirname(os.path.abspath(root)), *REDIS_FUNCTIONS_FILE)
+    if not os.path.isfile(p):
+        return None
+    return set(re.findall(r"redis\.register_function\('([a-z_]+)'", re.sub(r"--[^\n]*", "", read(p))))
+
+
+def store_section(lines):
+    """The text of the '## Store requirements' section (up to the next '## '), whitespace-joined."""
+    i = lines.index("## Store requirements")
+    j = next((k for k in range(i + 1, len(lines)) if lines[k].startswith("## ")), len(lines))
+    return " ".join(" ".join(lines[i + 1:j]).split())
+
+
 def check(root, only=None):
     out = []
     want = (lambda r: only is None or r == only)
@@ -124,6 +145,7 @@ def check(root, only=None):
     if want("INDEX"):
         out += bad
     pat = os.path.join(root, "patterns")
+    redis_fns, noted = redis_functions(root), []
     if want("INDEX") and rows:
         for p, c, v, _ in rows:
             for kind, rel in (("contract", c), ("vectors", v)):
@@ -163,8 +185,23 @@ def check(root, only=None):
             if p in STORE_GUARDED:
                 if "## Store requirements" not in lines:
                     out.append("CONTRACT: %s lacks the section '## Store requirements'" % c)
-                elif REDIS_SENTENCE not in text.replace("\n", " "):
-                    out.append("CONTRACT: %s's Store requirements lack the cache-redis sentence" % c)
+                else:
+                    sec = store_section(lines)
+                    named = REDIS_PROVIDES.findall(sec)
+                    if not named and REDIS_NOT_PROVIDED not in sec:
+                        out.append("CONTRACT: %s's Store requirements neither name a cache-redis function ('cache-redis provides `<function>`') nor say '%s'" % (c, REDIS_NOT_PROVIDED))
+                    want_fn = REDIS_FUNCTION_FOR.get(p, REDIS_FUNCTION_DEFAULT)
+                    if named and want_fn not in named:
+                        out.append("CONTRACT: %s's Store requirements name %s but the guard it needs is `%s`" % (c, ", ".join("`%s`" % n for n in named), want_fn))
+                    if named:
+                        if redis_fns is None:
+                            if not noted:
+                                print("NOTE CONTRACT: cache-redis is not beside this module: the function-name cross-check against cacheguards.lua is skipped")
+                                noted.append(1)
+                        else:
+                            for n in named:
+                                if n not in redis_fns:
+                                    out.append("CONTRACT: %s names the cache-redis function `%s`, which cacheguards.lua does not register (it registers: %s)" % (c, n, ", ".join(sorted(redis_fns)) or "none"))
             for i in ids.get(p, []):
                 if i and ("`%s`" % i) not in text:
                     out.append("CONTRACT: %s does not name the vector `%s`" % (c, i))

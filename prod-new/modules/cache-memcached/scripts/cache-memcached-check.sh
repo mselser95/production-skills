@@ -7,7 +7,7 @@
 # Needs python3 with PyYAML (the ps-ci image has both). Each finding is one `FAIL <RULE>: ...` line; exit 1 if any.
 # Rules: FILE PIN-IMAGE PIN-PLATFORM PIN-TAG LOCK-STALE FLAG-MISSING FLAG-FORBIDDEN FLAG-VALUE SAME-FLAGS TLS-ENABLE
 #        TLS-VERIFY TLS-MINVERSION TLS-FILES TLS-USER TLS-KEYMODE PORTS HARDEN NETWORK MEMLIMIT EXPORTER-PIN EXPORTER-HARDEN EXPORTER-SLAB
-#        EXPORTER-TLS SECRET-FILE SECRET-PEM GITIGNORE RING README UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST
+#        EXPORTER-TLS SECRET-FILE SECRET-PEM GITIGNORE RING README CLIENT-DOC UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST
 #        NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR TEST-ORPHAN
 set -euo pipefail
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -251,6 +251,29 @@ try:
             fail("README", f"README.md does not mention {needle!r}")
 except OSError:
     fail("README", "README.md missing")
+
+# ---------- CLIENT.md: the guarded operations a service implements on this store ----------
+try:
+    client = " ".join(open(os.path.join(unit, "CLIENT.md")).read().split())
+    for ct in ("aside", "write_through", "stampede", "negative", "two_tier", "guards", "swr", "read_through", "ttl_jitter", "write_behind"):
+        if f"cache-patterns/patterns/contracts/{ct}.md" not in client:
+            fail("CLIENT-DOC", f"CLIENT.md does not link contracts/{ct}.md")
+    for needle in ("gets", "cas", "add", "NOT_FOUND", "NOT_STORED", "whole seconds", "ceil", "two keys", "fail open", "timeout", "TLS", "cache-memcached-guards-live.sh"):
+        if needle.lower() not in client.lower():
+            fail("CLIENT-DOC", f"CLIENT.md does not mention {needle!r}")
+except OSError:
+    fail("CLIENT-DOC", "memcached/CLIENT.md missing")
+try:
+    readme_raw = open(os.path.join(unit, "README.md")).read()
+    if not re.search(r"^## Not done$", readme_raw, re.M):
+        fail("README", "README.md has no `## Not done` section")
+    if "CLIENT.md" not in readme_raw:
+        fail("README", "README.md does not point to CLIENT.md")
+except OSError:
+    pass
+for rel in ("cache-memcached-guards-live.sh", "cache-memcached-guards-probe.py"):
+    if not os.path.isfile(os.path.join(root, "scripts", rel)):
+        fail("CLIENT-DOC", f"scripts/{rel} missing: the guarded sequences of CLIENT.md would be unproven")
 
 # ---------- observability parity ----------
 obs = os.path.join(unit, "observability")
