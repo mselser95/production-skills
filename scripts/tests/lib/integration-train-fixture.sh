@@ -2761,10 +2761,12 @@ elif mode == "budget":  # ONE shared deadline for everything done with the signa
         extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "2", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "2",
                       "TRAIN_TEST_BLOCKED_BUDGET": "2.5", "RB_SLOW": "1.8", "HANG_FROM": "2",
                       "TRAIN_TEST_BUDGET_CLOCK": "0,2", "TRAIN_TEST_BUDGET_LOG": blog})
-    elif which == "B":  # update-ref uses 1.2 s, the read-back answers (0.8 s), the exit look gets what is left: 0.5 s
-        extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "1.2", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "2",
-                      "TRAIN_TEST_BLOCKED_BUDGET": "2.5", "HANG_FROM": "2",
-                      "TRAIN_TEST_BUDGET_CLOCK": "0,1.2,0.8", "TRAIN_TEST_BUDGET_LOG": blog})
+    elif which == "B":  # update-ref uses 1.2 s, the read-back answers (10 s of the clock), the exit look gets what is left: 0.5 s
+        # the read-back is a REAL rev-parse that must FINISH inside its limit, so the limit is large (10.5 s of real time:
+        # a stalled host cannot make it time out); the clock steps (1.2, then 10 more) keep both remainders exact
+        extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "1.2", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "20",
+                      "TRAIN_TEST_BLOCKED_BUDGET": "11.7", "HANG_FROM": "2",
+                      "TRAIN_TEST_BUDGET_CLOCK": "0,1.2,10", "TRAIN_TEST_BUDGET_LOG": blog})
     elif which == "two":  # the read-back hangs: the state is UNKNOWN, so the exit look is never asked for (two limits)
         extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "0.5", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "1.5",
                       "TRAIN_TEST_BLOCKED_BUDGET": "9", "HANG_FROM": "1",
@@ -3000,7 +3002,7 @@ for sg in INT TERM HUP; do
 done
 check "blocked git: a delivery read-back that hangs is exit 2 within the bound, 'could NOT be confirmed', naming the branch" eq "$(python3 -I -B "$S/deliv.py" hang "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" readback none)" "rc=2 fast=1 conf=1 namedb=1"
 check "budget: update-ref takes 2 of the 2.5 s, the read-back is given only the 0.5 s left (never a fresh 2 s), a signal pending: exit 130, state unknown" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" A)" "rc=130 lims=2.0,0.5 unk=1"
-check "budget: update-ref 1.2 s, the read-back the 1.3 s left, the exit look only the 0.5 s that remains (1.2+1.3+0.5 = the 2.5 s budget): exit 130" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" B)" "rc=130 lims=1.2,1.3,0.5 unk=1"
+check "budget: update-ref 1.2 s, the read-back the 10.5 s left, the exit look only the 0.5 s that remains (1.2 + 10 consumed + 0.5 = the 11.7 s budget): exit 130" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" B)" "rc=130 lims=1.2,10.5,0.5 unk=1"
 check "budget: the read-back hangs: the state is unknown, so the exit look is skipped (two limits asked for, ONE rev-parse call)" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" two)" "rc=130 lims=0.5,1.5 unk=1 calls=1"
 check "budget: hooks set without TRAIN_SELFTEST are ignored (production mode keeps the real bounds): delivered, rc 0" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" prod)" "rc=0 ref=1 line=1 json=1 lims=-"
 # derived: contract clause "update-ref has a hard timeout" (the tool's comment at the delivery block); the 10 s is the
