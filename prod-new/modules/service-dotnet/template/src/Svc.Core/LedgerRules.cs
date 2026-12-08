@@ -48,17 +48,34 @@ public static class LedgerRules
         return new Decision(new LedgerState(next, state.Seen.Add(ev.Id)), Outcome.Applied);
     }
 
-    /// <summary>Rebuild the state from an admitted log. Events that no longer apply are skipped, never thrown on.</summary>
-    public static LedgerState Replay(IEnumerable<LedgerEvent> log)
+    /// <summary>
+    /// Rebuild the state from the journal. Only admitted events are ever journalled, so every entry must apply: the first one the
+    /// rules refuse (invalid, uncovered, over the ceiling, or an id already folded) is corruption and fails the recovery with its
+    /// index and id, never its amount. No partial state is returned.
+    /// </summary>
+    public static Recovery Recover(IEnumerable<LedgerEvent> log)
     {
         ArgumentNullException.ThrowIfNull(log);
         var state = LedgerState.Empty;
+        var index = 0;
         foreach (var ev in log)
         {
-            state = Apply(state, ev).State;
+            if (ev is null)
+            {
+                return new Recovery(null, new RecoveryFault(index, null, Outcome.Invalid));
+            }
+
+            var d = Apply(state, ev);
+            if (d.Outcome != Outcome.Applied)
+            {
+                return new Recovery(null, new RecoveryFault(index, IsValidId(ev.Id) ? ev.Id : null, d.Outcome));
+            }
+
+            state = d.State;
+            index++;
         }
 
-        return state;
+        return new Recovery(state, null);
     }
 
     public static bool IsValidId(string? id)

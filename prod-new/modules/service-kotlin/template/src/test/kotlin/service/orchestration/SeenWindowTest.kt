@@ -43,4 +43,19 @@ class SeenWindowTest {
     fun aWindowMustHoldAtLeastOneId() {
         assertThrows(IllegalArgumentException::class.java) { SeenWindow(0) }
     }
+
+    @Test
+    fun movingAnIdToTheBackMakesItTheNewestAndAnUnknownIdIsJustAdded() {
+        val w = SeenWindow(3)
+        for (id in listOf("a", "b", "c")) {
+            w.add(id)
+        }
+        w.moveToBack("a")
+        w.add("d")
+        assertFalse(w.contains("b"))
+        assertTrue(w.contains("a") && w.contains("c") && w.contains("d"))
+        w.moveToBack("e")
+        assertFalse(w.contains("c"))
+        assertEquals(3, w.size())
+    }
 }

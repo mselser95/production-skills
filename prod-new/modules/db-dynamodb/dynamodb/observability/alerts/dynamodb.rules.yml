@@ -1,0 +1,198 @@
+# Prometheus alert rules for the db-dynamodb module. Two kinds of series, both named in this directory:
+#   probe series   dynamodb_probe_* / dynamodb_table_* / dynamodb_index_* / dynamodb_setting_* / dynamodb_migration_*: written by dynamodb/bootstrap/probe.py, listed in
+#                  required-metrics.txt, and produced and compared against the emulator by scripts/dynamodb-live.sh (scripts/tests/dynamodb-probe-test.py).
+#   client series  dynamodb_client_*: a CONTRACT the service must export (contract-metrics.txt). Nothing here produces them: these alerts are proven by promtool on synthetic series only.
+# Thresholds marked TUNABLE are starting points. Every alert: severity, summary, description, runbook (a heading of ../RUNBOOK.md), one firing and one quiet case in
+# dynamodb.rules.test.yml. Descriptions carry no templates on purpose: the rule tests compare annotations literally. Single-line expr.
+groups:
+  - name: dynamodb
+    rules:
+      - alert: DynamoDBProbeDown
+        expr: dynamodb_probe_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The DynamoDB probe cannot read the table state"
+          description: "dynamodb_probe_up has been 0 for 5m: the probe's read of the table, its settings or the migration ledger failed (endpoint down, credentials, a throttled or denied read)."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbprobedown"
+
+      - alert: DynamoDBProbeAbsent
+        expr: absent(dynamodb_probe_up)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No probe series: the probe is not running or not scraped"
+          description: "absent() of dynamodb_probe_up has been true for 10m. TUNABLE: add a job matcher to scope it."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbprobeabsent"
+
+      - alert: DynamoDBProbeStale
+        expr: time() - dynamodb_probe_scrape_timestamp_seconds > 600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The probe output is older than 10 minutes"
+          description: "The last successful read is more than 600 s old although the series is still served: a stuck probe or a textfile collector reading an old file."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbprobestale"
+
+      - alert: DynamoDBTableMissing
+        expr: dynamodb_table_present == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The declared DynamoDB table does not exist"
+          description: "dynamodb_table_present has been 0 for 5m: DescribeTable answers ResourceNotFoundException for the declared table."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbtablemissing"
+
+      - alert: DynamoDBTableNotActive
+        expr: dynamodb_table_active == 0 and on (instance, table) dynamodb_table_present == 1
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The DynamoDB table exists but is not ACTIVE"
+          description: "TableStatus has not been ACTIVE for 15m (CREATING, UPDATING, DELETING, ARCHIVING or INACCESSIBLE_ENCRYPTION_CREDENTIALS). The emulator never shows this state; the series is proven on synthetic input only."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbtablenotactive"
+
+      - alert: DynamoDBIndexNotActive
+        expr: dynamodb_index_active == 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "A global secondary index is not ACTIVE"
+          description: "An index has been CREATING, UPDATING or DELETING for 1h. TUNABLE: a backfill of a large table legitimately takes hours; the emulator shows CREATING for about a second."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbindexnotactive"
+
+      - alert: DynamoDBDeletionProtectionOff
+        expr: dynamodb_setting_drift{setting="deletion_protection"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Deletion protection differs from the declared value"
+          description: "The live table has deletion protection off (or on) against the declaration for 5m: anyone with DeleteTable can drop the table."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbdeletionprotectionoff"
+
+      - alert: DynamoDBSettingDrift
+        expr: dynamodb_setting_drift{setting!="deletion_protection"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A live table setting differs from the declared one"
+          description: "The key schema, billing mode, index set, TTL or point-in-time recovery of the live table differs from schemas/orders.table.json for 15m."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbsettingdrift"
+
+      - alert: DynamoDBMigrationStuck
+        expr: dynamodb_migration_steps{state="started_expired"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A migration step was started and its lease expired"
+          description: "A ledger step is STARTED with a lease that is over and was never released: its runner died or stalled mid-step, and the table may be half changed."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbmigrationstuck"
+
+      - alert: DynamoDBMigrationFailed
+        expr: dynamodb_migration_steps{state="released"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A migration step failed and released its claim"
+          description: "A ledger step is STARTED with lease_until 0: its action raised and migrate.py released the claim. The step is not applied and later steps wait."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbmigrationfailed"
+
+      - alert: DynamoDBMigrationPending
+        expr: dynamodb_migration_steps{state="pending"} > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Declared migration steps have no ledger row"
+          description: "A step file exists that the ledger has never claimed for 1h: the migrator did not run after the deploy."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbmigrationpending"
+
+      - alert: DynamoDBMigrationHistoryEdited
+        expr: dynamodb_migration_checksum_mismatch > 0 or dynamodb_migration_orphan_rows > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The applied migration history no longer matches the step files"
+          description: "An applied step's recorded fingerprint differs from its file (or a file it applies), or the ledger holds a row for a step file that was deleted: history was edited."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbmigrationhistoryedited"
+
+      - alert: DynamoDBClientThrottling
+        expr: sum by (job, table, operation) (rate(dynamodb_client_throttled_total[5m])) / sum by (job, table, operation) (rate(dynamodb_client_requests_total[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 1 percent of DynamoDB requests are throttled"
+          description: "The service's own client metrics show throttled requests above 1 percent of requests for 10m (contract series, promtool-tested only)."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientthrottling"
+
+      - alert: DynamoDBClientSystemErrors
+        expr: sum by (job, table, operation) (rate(dynamodb_client_system_errors_total[5m])) / sum by (job, table, operation) (rate(dynamodb_client_requests_total[5m])) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 1 percent of DynamoDB requests fail with a service error"
+          description: "The service's own client metrics show 5xx / internal-failure responses above 1 percent of requests for 5m (contract series, promtool-tested only)."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientsystemerrors"
+
+      - alert: DynamoDBClientRetriesHigh
+        expr: sum by (job, table, operation) (rate(dynamodb_client_retries_total[5m])) / sum by (job, table, operation) (rate(dynamodb_client_requests_total[5m])) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5 percent of DynamoDB requests need a retry"
+          description: "retry.py re-sent more than 5 percent of requests for 15m: throttling or transport trouble that the budget still absorbs."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientretrieshigh"
+
+      - alert: DynamoDBClientRetryBudgetExhausted
+        expr: sum by (job, table, operation) (increase(dynamodb_client_retry_budget_exhausted_total[10m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A DynamoDB call ran out of its retry budget"
+          description: "retry.BudgetExhausted was raised in the last 10m: a write may have landed or not (ambiguous), a read gave up."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientretrybudgetexhausted"
+
+      - alert: DynamoDBClientConditionalFailuresHigh
+        expr: sum by (job, table, operation) (rate(dynamodb_client_conditional_check_failures_total[5m])) / sum by (job, table, operation) (rate(dynamodb_client_requests_total[5m])) > 0.2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20 percent of DynamoDB requests fail their condition"
+          description: "ConditionalCheckFailedException above 20 percent of requests for 15m. TUNABLE: replays and optimistic-lock losers are normal at a low rate; a high one means contention or a stuck retry loop."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientconditionalfailureshigh"
+
+      - alert: DynamoDBClientLatencyHigh
+        expr: histogram_quantile(0.99, sum by (le, job, table, operation) (rate(dynamodb_client_request_duration_seconds_bucket[5m]))) > 0.25
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DynamoDB client p99 latency is above 250 ms"
+          description: "The p99 of the service's own request-duration histogram, retries included, stayed above 0.25 s for 10m. TUNABLE."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientlatencyhigh"
+
+      - alert: DynamoDBClientMetricsAbsent
+        expr: max(dynamodb_client_expected) == 1 unless on() dynamodb_client_requests_total
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A DynamoDB client is expected but exports no client metrics"
+          description: "dynamodb_client_expected is 1 (a deployment declared that a service uses this table) and dynamodb_client_requests_total has been absent for 15m: the service does not export the client-metrics contract (contract-metrics.txt). Silent where no client is declared."
+          runbook: "dynamodb/observability/RUNBOOK.md#dynamodbclientmetricsabsent"

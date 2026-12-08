@@ -290,9 +290,9 @@ def run(overlay=None):
     need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
 
     # module-rules-test-selftest.sh: the loop over modules that must raise no missing-rule finding
-    # A module that ships NO alert rules is not in the loop (the loop asserts "alerts N / tested N" for each). The exemption is only valid while the module
-    # really has no observability/alerts directory and its own check says so (db-dynamodb: the alarms are operator-created CloudWatch alarms).
-    NO_ALERT_MODULES = {"db-dynamodb": "dynamodb/observability"}
+    # A module that ships NO alert rules may be exempted here (NO_ALERT_MODULES: name -> directory that must not exist). No module is exempt today: db-dynamodb ships rules
+    # (dynamodb/observability/alerts) and is in the loop like every other database module.
+    NO_ALERT_MODULES = {}
     def no_alerts(m):
         d = NO_ALERT_MODULES.get(m)
         return d is not None and not t.exists("prod-new/modules/%s/%s" % (m, d))
@@ -417,6 +417,7 @@ MUT += [
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh\t", "\nprod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftestX.sh\t", "sqlserver-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nscripts/tests/assembled-unit-sqlserver-selftest.sh\t", "\nscripts/tests/assembled-unit-sqlserver-selftestX.sh\t", "assembled-unit-sqlserver-selftest.sh", "row renamed"),
     ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-cassandra db-sqlserver ", " db-cassandra ", "db-sqlserver", "remove"),
+    ("module-rules-test.loop", "scripts/tests/module-rules-test-selftest.sh", " db-sqlserver db-dynamodb ", " db-sqlserver ", "db-dynamodb", "remove"),
     ("assembled-unit.sh RUN", "scripts/tests/lib/assembled-unit.sh", ' "db-sqlserver|sqlserver|sqlserver-check.sh|', ' "db-sqlserverX|sqlserver|sqlserver-check.sh|', "db-sqlserver", "row renamed"),
     ("assembled-unit.sh ROWS", "scripts/tests/lib/assembled-unit.sh", ' "db-sqlserver|sqlserver|sqlserver-selftest.sh|', ' "db-sqlserverX|sqlserver|sqlserver-selftest.sh|', "db-sqlserver", "row renamed"),
     ("assemble.FIXED_PATHS", F_ASM, ', ("database", "dynamodb"): "dynamodb"', "", "dynamodb", "remove"),
@@ -564,13 +565,7 @@ if hit:
     okn += 1; print("ok   mutation discovery stray dir -> RED: %s" % hit[0][:120])
 else:
     badn += 1; print("FAIL mutation discovery stray dir went GREEN")
-# the no-alerts exemption of db-dynamodb is witnessed HERE: an observability directory appearing makes the module-rules loop demand its entry
-ov = os.path.join(TMP, "alerts"); os.makedirs(os.path.join(ov, "prod-new/modules/db-dynamodb/dynamodb/observability"))
-hit = [f for f in run(ov)["fail"] if f.startswith("module-rules-test.loop:") and "db-dynamodb" in f]
-if hit:
-    okn += 1; print("ok   mutation db-dynamodb gains an observability directory -> RED: %s" % hit[0][:120])
-else:
-    badn += 1; print("FAIL mutation db-dynamodb observability directory went GREEN")
+# the "module without alerts" rule is witnessed by the MUT entry that removes db-dynamodb from the module-rules loop (db-dynamodb has no exemption any more)
 print("%d ok, %d failed" % (okn, badn))
 sys.exit(1 if badn else 0)
 PY

@@ -515,6 +515,12 @@ run_mode() {
     printf 'v3\t%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$id" "$cmd" "$rc" "$((t1 - t0))" "$osha" "${now% *}" "${now#* }" "$tree" "$RUN_ID" "$cnt" "$ev" "$ENV_SIG" "$RUNNER_SHA" >>"$RESULTS"
   fi
+  # A quiet counted PASS says its count on stdout, ONE line, so a caller that caches the run (scripts/gate-run-cached.sh)
+  # stores the count with the verdict and a later HIT can hand it to the trend gate without executing the suite.
+  if (( quiet && want_count && rc == 0 )); then
+    [[ -n "$cnt" ]] || { cnt=$(count_of <"$tmp") || cnt=""; }
+    [[ -z "$cnt" ]] || printf 'gate-count: %s\n' "$cnt"
+  fi
   if (( quiet && rc != 0 )); then
     # every FAIL line first (a long suite's failing case is rarely in the last 20 lines), then the tail
     # pattern: a failing case at column 0 or indented, "FAIL " or "FAIL:" (the same text is in the Makefile

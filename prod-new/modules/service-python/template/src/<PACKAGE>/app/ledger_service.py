@@ -21,7 +21,7 @@ from <PACKAGE>.domain.ledger import (
     State,
     apply,
     conserved,
-    replay,
+    recover,
 )
 from <PACKAGE>.domain.money import (
     Amount,
@@ -46,7 +46,7 @@ class LedgerService:
         self._ids = ids
         self._recorder = recorder
         self._lock = threading.Lock()
-        self._state: State = replay(store.load())
+        self._state: State = recover(store.load())
 
     def balance(self) -> Amount:
         with self._lock:

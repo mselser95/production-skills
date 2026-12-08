@@ -32,9 +32,14 @@ References: open only the file for the engine or topic at hand; never read them 
 | `references/analytics.md` | reports, windows, partitions, Timescale |
 | `references/view-and-analytics-patterns.md` | deeper window/view/report patterns, after the two above |
 | `references/locks-vacuum-bloat.md` | waits, bloat, locking migrations |
+| `references/evidence-loop.md` | top statements, plan capture, waits, proof |
+| `references/planner-playbooks.md` | plan walk, estimates, indexes, plan flips, rewrites, spills |
+| `references/write-path.md` | slow writes, upserts, backfills, staging |
+| `references/views-reporting-playbooks.md` | view push-down, updatable views, matview refresh, windows |
 | `references/partitioning.md` | partition, prune, attach/detach, migrate |
 | `references/connection-pooling.md` | connection counts, pool sizing, pooler, timeouts |
 | `references/mongo.md` | every MongoDB task |
+| `references/mongo-playbooks.md` | Mongo plans, pipelines, covered reads |
 | `references/mysql.md` | MySQL / MariaDB |
 | `references/sqlserver.md` | SQL Server / Azure SQL |
 | `references/sqlite.md` | SQLite |
@@ -42,7 +47,7 @@ References: open only the file for the engine or topic at hand; never read them 
 | `references/cassandra.md` | Cassandra |
 | `references/opensearch.md` | OpenSearch / Elasticsearch |
 
-<!-- on-demand: references/view-and-analytics-patterns.md references/mysql.md references/sqlserver.md references/sqlite.md references/clickhouse.md references/cassandra.md references/opensearch.md -->
+<!-- on-demand: references/view-and-analytics-patterns.md references/evidence-loop.md references/planner-playbooks.md references/write-path.md references/views-reporting-playbooks.md references/mongo-playbooks.md references/mysql.md references/sqlserver.md references/sqlite.md references/clickhouse.md references/cassandra.md references/opensearch.md -->
 
 Cards (`prod-architect/cards/`) linked, not restated: `index-and-access-path-choice`, `query-planner-trust-and-limits`, `analytical-query-execution`, `oltp-vs-analytics-store`, `online-schema-change`, `partitioning-and-rebalancing`.
 

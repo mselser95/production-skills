@@ -99,64 +99,66 @@ def index_state(s, schema, name):
     return rows[0] if rows else None
 
 
-def _canon(x):
-    """compare index text loosely: lower case, no whitespace, parentheses or quotes, no ::cast"""
-    x = re.sub(r"::[a-z_ ]+", "", x.lower())
-    return re.sub(r"[\s()\"]", "", x)
+def _tok_sql(tokens):
+    """the SQL text of a token run (statement tails only): a space between tokens except between two punctuation marks, so `:` `:` stays `::`
+    and `<` `=` stays `<=`; a quoted identifier is quoted again. The token reader keeps the delimiters of strings and dollar quotes."""
+    out, prev = [], None
+    for kind, text, _ in tokens:
+        x = '"%s"' % text.replace('"', '""') if kind == "qident" else text
+        if out and not (kind == "punct" and prev == "punct"):
+            out.append(" ")
+        out.append(x)
+        prev = kind
+    return "".join(out)
 
 
 def index_matches(s, schema, name, stmt):
-    """Does the existing VALID index schema.name equal what the file's statement would create? Compares table, uniqueness, access
-    method, the key columns / expressions and the predicate (loosely normalised: whitespace, parentheses, quotes and casts ignored).
-    -> None when it matches, else the first difference."""
+    """Does the existing VALID index schema.name equal what the file's statement would create? The SERVER decides: the file's statement is run
+    (not concurrently, no IF NOT EXISTS) against an empty scratch copy of the table (a table of its own name, created and dropped by one rolled-back
+    transaction: the migrator may create tables in the schema but holds no TEMP privilege), and the two definitions are compared as PostgreSQL prints them (pg_get_indexdef from `USING` on: access method, key columns with
+    operator class, collation, ordering and NULLS, INCLUDE, storage parameters, predicate, uniqueness is the prefix). Spelling the server
+    normalises (an implicit `USING btree`, default operator classes, quoting, case, the cast and parentheses of a predicate) therefore compares
+    equal and every real difference does not. -> None when they match, else a sentence naming both definitions. If the probe cannot run, the answer
+    is a refusal that says why (never a guess)."""
     t = stmt.toks
     uniq = t[1][1].upper() == "UNIQUE"
     i = [k for k, x in enumerate(t) if x[0] == "word" and x[1].upper() == "ON"][0] + 1
     if t[i][1].upper() == "ONLY":
         i += 1
-    table = (t[i][1] + "." + t[i + 2][1]).lower()
-    j = i + 3
-    method = "btree"
-    if j < len(t) and t[j][1].upper() == "USING":
-        method = t[j + 1][1].lower()
-        j += 2
-    d, k, cols, cur = 0, j, [], []
-    while k < len(t):
-        x = t[k]
-        if x[0] == "punct" and x[1] == "(":
-            d += 1
-            if d == 1:
-                k += 1
-                continue
-        elif x[0] == "punct" and x[1] == ")":
-            d -= 1
-            if d == 0:
-                cols.append(cur)
-                k += 1
-                break
-        if d == 1 and x[0] == "punct" and x[1] == ",":
-            cols.append(cur)
-            cur = []
-        else:
-            cur.append(x)
-        k += 1
-    pred = ""
-    for q in range(k, len(t)):
-        if t[q][0] == "word" and t[q][1].upper() == "WHERE":
-            pred = " ".join(("'" + y[1][1:-1] + "'") if y[0] == "string" else y[1] for y in t[q + 1:])
-    rows = s.query("SELECT json_build_object('table', (SELECT tn.nspname || '.' || tc.relname FROM pg_class tc JOIN pg_namespace tn ON tn.oid = tc.relnamespace WHERE tc.oid = i.indrelid), 'unique', i.indisunique, 'am', a.amname, 'nkeys', i.indnkeyatts, "
-                   "'cols', (SELECT json_agg(pg_get_indexdef(i.indexrelid, n, true) ORDER BY n) FROM generate_series(1, i.indnkeyatts) n), "
-                   "'pred', coalesce(pg_get_expr(i.indpred, i.indrelid), ''))::text FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
-                   "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_am a ON a.oid = c.relam WHERE n.nspname = %s AND c.relname = %s;" % (pgsession.lit(schema.lower()), pgsession.lit(name.lower())))
+    tschema, tname = t[i][1].lower(), t[i + 2][1].lower()
+    rest = _tok_sql(t[i + 3:])
+    q = lambda x: '"%s"' % x.replace('"', '""')  # noqa: E731
+    # the scratch table is named from this session's backend pid: unique per session, a neutral module prefix, and a clash with a user table is a loud failure
+    # of the CREATE TABLE below (reported as a failed probe), never a silent reuse. Every name is substituted from the parsed parts, never over SQL text.
+    try:
+        pid = int([x for x in s.query("SELECT pg_backend_pid();") if x.strip().isdigit()][0])
+    except (IndexError, ValueError, pgsession.PsqlError) as e:
+        return "the existing index could not be compared with the file's (no backend pid: %s)" % str(e)[:120]
+    probe_t, probe_i = "migrate_probe_%d" % pid, "migrate_probe_%d_ix" % pid
+    scratch = "%s.%s" % (q(tschema), q(probe_t))
+    probe = ("BEGIN;\nCREATE TABLE %s (LIKE %s.%s INCLUDING DEFAULTS INCLUDING GENERATED);\nCREATE %sINDEX %s ON %s %s;\n"
+             "SELECT json_build_object('want', pg_get_indexdef('%s.%s'::regclass), 'have', pg_get_indexdef(%s::regclass),\n"
+             " 'have_schema', (SELECT n.nspname FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE i.indexrelid = %s::regclass),\n"
+             " 'have_table', (SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid WHERE i.indexrelid = %s::regclass))::text;\nROLLBACK;"
+             % (scratch, q(tschema), q(tname), "UNIQUE " if uniq else "", q(probe_i), scratch, rest, q(tschema), q(probe_i),
+                pgsession.lit("%s.%s" % (q(schema.lower()), q(name.lower()))), pgsession.lit("%s.%s" % (q(schema.lower()), q(name.lower()))), pgsession.lit("%s.%s" % (q(schema.lower()), q(name.lower())))))
+    try:
+        rows = s.query(probe)
+    except pgsession.PsqlError as e:
+        try:
+            s.query("ROLLBACK;")
+        except pgsession.PsqlError:
+            pass
+        return "the existing index could not be compared with the file's (the probe on an empty scratch copy of %s.%s failed: %s)" % (tschema, tname, str(e)[:200])
     row = json.loads([x for x in rows if x.startswith("{")][0])
-    want = {"table": table, "unique": uniq, "am": method, "nkeys": len(cols), "pred": _canon(pred)}
-    got = {"table": row["table"].lower(), "unique": row["unique"], "am": row["am"], "nkeys": row["nkeys"], "pred": _canon(row["pred"])}
-    for key in want:
-        if want[key] != got[key]:
-            return "%s differs: the file says %r, the existing index has %r" % (key, want[key], got[key])
-    for n_, (c_file, c_db) in enumerate(zip(cols, row["cols"]), 1):
-        if _canon(" ".join(x[1] for x in c_file if x[1].upper() not in ("ASC",))) != _canon(c_db):
-            return "key column %d differs: the file says %r, the existing index has %r" % (n_, " ".join(x[1] for x in c_file), c_db)
+    # the indexed RELATION is compared explicitly: the definition tail below starts at USING, after the table, so an index of the same name on another
+    # table (same schema: an index lives in its table's schema) with the same columns would otherwise be taken for this one
+    if (row["have_schema"], row["have_table"]) != (tschema, tname):
+        return "the existing index is on %s.%s, the file's table is %s.%s" % (row["have_schema"], row["have_table"], tschema, tname)
+    tail = lambda d: d[d.index(" USING "):] if " USING " in d else d  # noqa: E731
+    pre = lambda d: d.split(" INDEX ")[0]  # noqa: E731
+    if pre(row["want"]) != pre(row["have"]) or tail(row["want"]) != tail(row["have"]):
+        return "the definitions differ (pg_get_indexdef). The file creates: %s INDEX %s ON %s.%s%s. The existing index is: %s" % (pre(row["want"]), name, tschema, tname, tail(row["want"]), row["have"])
     return None
 
 
@@ -170,7 +172,9 @@ def run_no_tx(s, stream, v, b, sha, ok_stmts, text):
         # the run died after a successful build and before the ledger row: do not build again, only record
         why = index_matches(s, schema, name, [st for k, st in ok_stmts if k == "CREATE INDEX CONCURRENTLY"][0])
         if why:
-            raise Refuse("failed: %s: an index named %s.%s exists and is valid but is NOT the one this file creates (%s); nothing was recorded" % (b, schema, name, why))
+            raise Refuse("failed: %s: an index named %s.%s exists and is valid but is NOT the one this file creates (%s); nothing was recorded. To go on: inspect it with "
+                         "`SELECT pg_get_indexdef('%s.%s'::regclass)`, then either drop it (`DROP INDEX CONCURRENTLY %s.%s;`, as its owner) and run again, or give the "
+                         "file's index another name" % (b, schema, name, why, schema, name, schema, name))
         print("migrate: %s.%s already exists, is valid and matches the file (an earlier run died before recording it): recording %s" % (schema, name, b))
     else:
         s.query(text)

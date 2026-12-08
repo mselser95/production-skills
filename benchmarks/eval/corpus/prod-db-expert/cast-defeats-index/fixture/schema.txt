@@ -1,0 +1,2 @@
+fx.orders2 (real, PostgreSQL 18.7): id bigserial primary key, customer_id bigint, total numeric, created_at timestamptz NOT NULL.
+Indexes: orders2_pkey (id), orders2_created_at_idx btree (created_at). 400000 rows, append-only in time order. The query runs from a dashboard many times a minute.

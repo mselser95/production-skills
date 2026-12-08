@@ -8,6 +8,13 @@ import pytest
 from <PACKAGE> import (
     __main__ as root,
 )
+from <PACKAGE>.domain.ledger import (
+    Event,
+    EventType,
+)
+from <PACKAGE>.domain.money import (
+    Amount,
+)
 from <PACKAGE>.platform.config import (
     Config,
 )
@@ -72,3 +79,32 @@ def test_main_shuts_down_cleanly_on_sigterm(monkeypatch: pytest.MonkeyPatch) -> 
         timer.cancel()
         for signum, handler in saved.items():
             signal.signal(signum, handler if handler is not None else signal.SIG_DFL)
+
+
+class CorruptJournal:
+    """A journal that repeats an id: corruption, since the applied-id set is unbounded."""
+
+    def append(self, _event: Event, _recorded_at: object) -> None:
+        raise AssertionError("nothing is served from a corrupt journal")
+
+    def load(self) -> tuple[Event, ...]:
+        entry = Event("a", EventType.DEPOSITED, Amount(5))
+        return (entry, entry)
+
+
+# provenance: derived
+# verifies: units_ledger/recovery_rebuild_from_log
+def test_main_exits_4_on_a_corrupt_journal_before_anything_listens(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("SVC_API_TOKEN", "t" * 32)
+    monkeypatch.setenv("SVC_PORT", "0")
+    monkeypatch.setattr(root, "InMemoryEventStore", CorruptJournal)
+    monkeypatch.setattr(
+        root,
+        "make_server",
+        lambda *_args: pytest.fail("a listener was created for a corrupt journal"),
+    )
+    assert root.main() == 4
+    assert "entry 1 (id 'a')" in caplog.text
+    assert "5" not in caplog.text.split("entry 1")[1].split(";")[0]

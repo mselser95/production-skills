@@ -33,3 +33,25 @@ export class FailingStore {
     return [];
   }
 }
+
+/** A deliberately vacuous guard: the one way past `assertionStyle: never` for data that is NOT an Event. */
+function isStored(entry: unknown): entry is Event {
+  return !Object.is(entry, Symbol.for("not-in-the-journal"));
+}
+
+/** A journal that already holds `entries` as found on disk (any shape: that is the point) and records appends. */
+export class ListStore {
+  readonly entries: unknown[];
+  onAppend: (() => void) | undefined;
+  constructor(entries: readonly unknown[] = []) {
+    this.entries = [...entries];
+  }
+  append(event: Event): void {
+    this.onAppend?.();
+    this.entries.push(event);
+  }
+  load(): readonly Event[] {
+    // Deliberately unchecked: this fake plays a store that hands back whatever is on disk.
+    return this.entries.filter(isStored);
+  }
+}

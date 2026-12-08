@@ -7,7 +7,7 @@ import {
   Event,
   EventType,
   Outcome,
-  replay,
+  recover,
   type State,
 } from "../domain/ledger.ts";
 import { Amount } from "../domain/money.ts";
@@ -36,7 +36,7 @@ export class LedgerService {
     this.#clock = clock;
     this.#ids = ids;
     this.#recorder = recorder;
-    this.#state = replay(store.load());
+    this.#state = recover(store.load());
   }
 
   balance(): Amount {

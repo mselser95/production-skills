@@ -29,3 +29,11 @@ export class AmountLimitExceeded extends InvalidAmount {
 export class ZeroAmount extends InvalidAmount {
   override name = "ZeroAmount";
 }
+
+/**
+ * The journal holds an entry the rules refuse, so the state cannot be rebuilt and the service must
+ * not start. The message names the entry index and its id (never an amount).
+ */
+export class RecoveryError extends DomainError {
+  override name = "RecoveryError";
+}

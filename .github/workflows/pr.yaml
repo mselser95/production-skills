@@ -164,9 +164,20 @@ jobs:
           export PATH="$GOBIN:$PATH"
           bash scripts/evidence-record.sh --run selftests --shard "${{ matrix.shard }}/$EVIDENCE_SHARDS"
 
-      # Master push only, only after a green job (the verify run above already re-executed every hit).
+      # A LIE (a cached entry the verify re-run contradicts) fails the run once; the wrapper has already repaired the entry in the cache dir and
+      # left the marker `<cache dir>.lie`. Without the next two pieces the repaired bundle would never be saved (the save needs a green job),
+      # the next master push would restore the same lying entry and master would stay red. An ordinary failing suite leaves no marker.
+      - name: did a cache lie fail this run? (master push only; the wrapper marks it)
+        id: gatelie
+        if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          LIE_MARKER: ${{ runner.temp }}/gate-cache.lie
+        run: |
+          if [ -e "$LIE_MARKER" ]; then echo "lie=true" >> "$GITHUB_OUTPUT"; fi
+
+      # Master push only, only after a green job (the verify run above already re-executed every hit) or a job that failed ONLY on a lie.
       - name: save the gate cache (master push only)
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache.outputs.cache-hit != 'true'
+        if: (success() || (failure() && steps.gatelie.outputs.lie == 'true')) && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/gate-cache
@@ -194,6 +205,7 @@ jobs:
             .evidence/results.tsv
             .evidence/cache-hits.tsv
             .evidence/cache-keys.tsv
+            .evidence/cache-counts.tsv
             .evidence/shard-*.tsv
           include-hidden-files: true
           if-no-files-found: error
@@ -411,6 +423,7 @@ jobs:
             [ ! -s "$d/results.tsv" ] || cat "$d/results.tsv" >> .evidence/results.tsv
             [ ! -s "$d/cache-hits.tsv" ] || cat "$d/cache-hits.tsv" >> .evidence/cache-hits.tsv
             [ ! -s "$d/cache-keys.tsv" ] || cat "$d/cache-keys.tsv" >> .evidence/cache-keys.tsv
+            [ ! -s "$d/cache-counts.tsv" ] || cat "$d/cache-counts.tsv" >> .evidence/cache-counts.tsv
             cp "$d/shard-$i-of-$EVIDENCE_SHARDS.tsv" .evidence/
             n=$((n + 1))
           done

@@ -1,4 +1,4 @@
-// verifies: units_ledger/journal_before_state, units_ledger/single_writer
+// verifies: units_ledger/journal_before_state, units_ledger/single_writer, units_ledger/recovery_rebuild_from_log
 using System.Diagnostics.Metrics;
 using Svc.Core;
 using Svc.Orchestration;
@@ -13,6 +13,10 @@ public class LedgerServiceTests
 
         public bool Fail { get; set; }
 
+        public Action<LedgerEvent>? OnAppend { get; set; }
+
+        public List<LedgerEvent> Events => _events;
+
         public IReadOnlyList<LedgerEvent> Load() => [.. _events];
 
         public void Append(LedgerEvent ev)
@@ -22,6 +26,7 @@ public class LedgerServiceTests
                 throw new InvalidOperationException("journal down");
             }
 
+            OnAppend?.Invoke(ev);
             _events.Add(ev);
         }
     }
@@ -56,6 +61,76 @@ public class LedgerServiceTests
         log.Fail = false;
         Assert.Equal(Outcome.Applied, service.Execute(CommandKind.Deposit, "b", 5));
         Assert.Equal(15, service.Balance);
+    }
+
+    [Fact]
+    public void A_new_service_over_the_same_journal_has_its_balance_and_knows_its_ids()
+    {
+        using var m1 = new LedgerMetrics("t");
+        using var m2 = new LedgerMetrics("t");
+        var log = new ListLog();
+        var first = new LedgerService(log, m1);
+        Assert.Equal(Outcome.Applied, first.Execute(CommandKind.Deposit, "a", 70));
+        Assert.Equal(Outcome.Applied, first.Execute(CommandKind.Withdraw, "b", 20));
+        var second = new LedgerService(log, m2);
+        Assert.Equal(50, second.Balance);
+        Assert.Equal(Outcome.Duplicate, second.Execute(CommandKind.Deposit, "a", 70));
+        Assert.Equal(Outcome.Duplicate, second.Execute(CommandKind.Withdraw, "b", 20));
+        Assert.Equal(50, second.Balance);
+        Assert.Equal(2, log.Events.Count);
+        Assert.Equal(Outcome.Applied, second.Execute(CommandKind.Deposit, "c", 5));
+        Assert.Equal(55, new LedgerService(log, m1).Balance);
+    }
+
+    [Fact]
+    public void The_journal_is_appended_before_the_state_advances()
+    {
+        using var metrics = new LedgerMetrics("t");
+        var log = new ListLog();
+        var service = new LedgerService(log, metrics);
+        var seenAtAppend = -1L;
+        log.OnAppend = _ => seenAtAppend = service.Balance;
+        service.Execute(CommandKind.Deposit, "a", 10);
+        Assert.Equal(0, seenAtAppend);
+        Assert.Equal(10, service.Balance);
+    }
+
+    [Fact]
+    public void Recovering_again_over_a_journal_that_grew_never_folds_onto_older_state()
+    {
+        using var metrics = new LedgerMetrics("t");
+        var log = new ListLog(new LedgerEvent("a", CommandKind.Deposit, 70));
+        var first = new LedgerService(log, metrics);
+        first.Execute(CommandKind.Deposit, "b", 5);
+        Assert.Equal(75, new LedgerService(log, metrics).Balance);
+        Assert.Equal(75, new LedgerService(log, metrics).Balance);
+        Assert.Equal(75, first.Balance);
+    }
+
+    public static TheoryData<string, LedgerEvent[], string, string[]> CorruptJournals => new()
+    {
+        { "an invalid event", [new("a", CommandKind.Deposit, 10), new("bad-id", CommandKind.Deposit, -4242)], "entry 1 (id bad-id)", ["4242"] },
+        { "an unknown command kind", [new("k", (CommandKind)99, 8484)], "entry 0 (id k)", ["8484"] },
+        { "a withdrawal the balance cannot cover", [new("a", CommandKind.Deposit, 5), new("w", CommandKind.Withdraw, 9191)], "entry 1 (id w)", ["9191"] },
+        { "a duplicate id", [new("a", CommandKind.Deposit, 5), new("a", CommandKind.Deposit, 3131)], "entry 1 (id a)", ["3131"] },
+        { "a null entry", [new("a", CommandKind.Deposit, 5), null!], "entry 1", ["(id"] },
+        { "an id that is not a valid id", [new("has space\nx", CommandKind.Deposit, 6262)], "entry 0", ["has space", "6262"] },
+    };
+
+    [Theory]
+    [MemberData(nameof(CorruptJournals))]
+    public void A_journal_entry_the_rules_refuse_fails_recovery_naming_the_entry_and_never_an_amount(string why, LedgerEvent[] entries, string named, string[] never)
+    {
+        ArgumentNullException.ThrowIfNull(never);
+        using var metrics = new LedgerMetrics("t");
+        var failure = Assert.Throws<RecoveryException>(() => new LedgerService(new ListLog(entries), metrics));
+        Assert.Contains(named, failure.Message, StringComparison.Ordinal);
+        foreach (var secret in never)
+        {
+            Assert.DoesNotContain(secret, failure.Message, StringComparison.Ordinal);
+        }
+
+        Assert.NotEmpty(why);
     }
 
     [Fact]

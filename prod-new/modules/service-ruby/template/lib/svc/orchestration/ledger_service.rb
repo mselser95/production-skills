@@ -7,6 +7,7 @@ require_relative '../core/ledger'
 module Svc
   module Orchestration
     # The single writer. Journal first, then state: a failing journal leaves the state untouched.
+    # A journal the rules refuse raises Core::CorruptJournal from the constructor: no service exists over a partial ledger.
     # Ports (duck-typed, declared in sig/svc.rbs): journal#append(event), journal#events,
     # recorder#count(command, outcome), recorder#balance(minor), recorder#span(name, attrs) { }.
     class LedgerService
@@ -16,7 +17,7 @@ module Svc
         @journal = journal
         @recorder = recorder
         @lock = Mutex.new
-        @ledger = Core::Ledger.replay(journal.events)
+        @ledger = Core::Ledger.recover(journal.events)
         @recorder.balance(@ledger.balance)
       end
 

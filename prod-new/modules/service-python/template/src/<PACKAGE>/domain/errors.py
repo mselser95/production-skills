@@ -23,3 +23,10 @@ class AmountLimitExceeded(InvalidAmount):
 
 class ZeroAmount(InvalidAmount):
     """A deposit or withdrawal of zero minor units: it changes nothing, so it is no event."""
+
+
+class RecoveryError(DomainError):
+    """The journal holds an entry the rules refuse, so the service must not start.
+
+    The message names the entry index and its id, never an amount.
+    """

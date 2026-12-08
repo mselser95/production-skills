@@ -1,0 +1,16 @@
+# required-metrics.txt - the probe contract: every name here MUST be present in the output of dynamodb/bootstrap/probe.py against a freshly applied table and ledger
+# (scripts/tests/dynamodb-probe-test.py, run by scripts/dynamodb-live.sh, fails on an absent name). Format: `name   # why`. A name no alert uses MUST say `dashboard-only`
+# (dynamodb-check.sh fails an orphan); a name an alert uses is required, or it could never fire. The set equals the names in probe.py FAMILIES, both directions.
+dynamodb_probe_up                           # probe read ok; alerts DynamoDBProbeDown, DynamoDBProbeAbsent (absent())
+dynamodb_probe_scrape_timestamp_seconds     # alert DynamoDBProbeStale
+dynamodb_table_present                      # alerts DynamoDBTableMissing, DynamoDBTableNotActive
+dynamodb_table_active                       # alert DynamoDBTableNotActive
+dynamodb_table_items                        # dashboard-only: ItemCount (the service refreshes it about every six hours)
+dynamodb_table_size_bytes                   # dashboard-only: TableSizeBytes (the service refreshes it about every six hours)
+dynamodb_index_active                       # alert DynamoDBIndexNotActive
+dynamodb_setting_reported                   # dashboard-only: which settings the endpoint reports at all
+dynamodb_setting_drift                      # alerts DynamoDBDeletionProtectionOff, DynamoDBSettingDrift
+dynamodb_migration_ledger_present           # dashboard-only: the ledger table exists
+dynamodb_migration_steps                    # alerts DynamoDBMigrationStuck, DynamoDBMigrationFailed, DynamoDBMigrationPending
+dynamodb_migration_checksum_mismatch        # alert DynamoDBMigrationHistoryEdited
+dynamodb_migration_orphan_rows              # alert DynamoDBMigrationHistoryEdited

@@ -48,6 +48,7 @@ class ObservabilityContractTest {
             .build();
     Observability obs = new Observability(Config.from(Map.of()), sdk);
     LedgerService s = new LedgerService(e -> {}, obs);
+    s.recover(java.util.List.of());
     s.apply(new Event("a", Kind.DEPOSIT, 3));
     s.apply(new Event("b", Kind.WITHDRAW, 1));
 

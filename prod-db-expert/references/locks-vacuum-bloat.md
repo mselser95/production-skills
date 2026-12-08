@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Locks, vacuum and bloat (PostgreSQL)
 
 Cards: `online-schema-change`, `isolation-level-choice`. The module logs lock waits, temp files over 10 MB, autovacuum runs over 1 s.
