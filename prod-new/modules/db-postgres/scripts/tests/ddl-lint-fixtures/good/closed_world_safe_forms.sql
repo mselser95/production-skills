@@ -1,0 +1,31 @@
+-- every safe form of the rules added in the closed-world pass; each line is a statement the lint must leave alone
+SET lock_timeout = '5s';
+SET statement_timeout = 0;
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE app.customers DROP CONSTRAINT old_check;
+COMMIT;
+CREATE INDEX CONCURRENTLY customers_age ON app.customers (age);
+DROP INDEX CONCURRENTLY app.customers_old_idx;
+REINDEX INDEX CONCURRENTLY app.customers_age;
+REFRESH MATERIALIZED VIEW CONCURRENTLY app.customer_totals;
+UPDATE app.customers SET age = 0 WHERE age IS NULL;
+DELETE FROM app.customers WHERE age < 0;
+ALTER TABLE app.customers ADD CONSTRAINT age_pos CHECK (age > 0) NOT VALID;
+ALTER TABLE app.customers VALIDATE CONSTRAINT age_pos;
+ALTER TABLE app.customers ADD CONSTRAINT age_nn NOT NULL age NOT VALID;
+ALTER TABLE app.customers ADD COLUMN note text;
+ALTER TABLE app.customers ADD COLUMN created timestamptz NOT NULL DEFAULT now();
+ALTER TABLE app.customers ADD CONSTRAINT age_ck CHECK (NOT valid) NOT VALID;
+CREATE FUNCTION app.who() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;
+GRANT SELECT ON app.customers TO app_reader;
+REVOKE ALL ON app.customers FROM PUBLIC;
+COMMENT ON TABLE app.customers IS 'a \\ backslash and a :name inside a string are text; so is -- this';
+CREATE TABLE app."Mixed Case" (a$b int, "x(" int, id int);
+ALTER TABLE app."Mixed Case" ADD COLUMN c int NOT NULL;
+CREATE TABLE app.U&"d\0072op" (id int);
+ALTER TABLE app.U&"d\0072op" ADD COLUMN c int NOT NULL;
+SELECT 1;
+INSERT INTO app.customers (age) VALUES (1::int);
+-- a lone $ and a $1 parameter and a dollar tag that is a prefix of another are text, not quotes
+COMMENT ON FUNCTION app.who() IS $a$ body with $ab$ inside; DROP TABLE x; $a$;

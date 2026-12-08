@@ -55,7 +55,7 @@ What the module contributes (the human text of the former descriptive manifest):
 | `scripts/db_pin_compose.py` | PyYAML parse of one compose file for the gate (services, build/extends refusal, duplicate keys) |
 | `scripts/tests/db-pin-check-selftest.sh` | hermetic selftest and mutation proof of the gate (`make selftests`) |
 | `scripts/db-conf-check.sh` | text check of both conf files: `auto_explain` preloaded in each (the Timescale file replaces the list), `timescaledb` first, auto_explain off by default, `log_analyze` off, `Parameters:` line off; comments stripped first |
-| `scripts/db-migration-lint.sh` | text lint of migrations for locking / rewriting DDL (rules table below); scanning zero files fails unless `--allow-empty` |
+| `scripts/db-migration-lint.sh` | tokenising, closed-world lint of migrations for locking / rewriting / destructive DDL and unknown statement kinds (rules table below); scanning zero files fails unless `--allow-empty` |
 | `scripts/tests/db-sql-text-selftest.sh` | hermetic selftest of the two checks above: a red, a green and a mutation case per rule (`make selftests`); fixtures in `scripts/tests/ddl-lint-fixtures/` |
 | `scripts/db-bootstrap-test.sh` | Docker test (`make db-test`, CI job `db`): starts the compose stack in a throwaway project and runs the SQL assertions; `--variant plain\|timescale` |
 | `scripts/db-pin-verify-live.sh` | opt-in, needs Docker: starts each pinned image and compares its runtime facts with the lock; run when bumping the pair |
@@ -132,42 +132,68 @@ Note the `Index Cond` above shows 42, not `$1`: that is a custom plan, and the v
 
 ### The DDL lint
 
-`bash scripts/db-migration-lint.sh [--allow-empty] <dir-or-file>...` reads every `*.sql` file, strips comments and
-string literals, and reports one `FAIL <RULE> file:line: reason` per finding (exit 1). Zero files scanned is exit 1
-(`FAIL EMPTY`): a renamed or missing migrations directory must not read as a pass. This module ships no migrations, so its own
-gate (`db-bootstrap-test.sh`, and the selftest) passes `--allow-empty` with a comment saying so; the gate of a service that
-has migrations must not.
+`bash scripts/db-migration-lint.sh [--allow-empty] [--] <dir-or-file>...` TOKENISES every `*.sql` file the way the server
+and psql read it (ASCII whitespace only, `--` comments ended by `\n` or `\r`, nested `/* */`, `''` and `E'..'` strings,
+`$tag$..$tag$`, `"quoted"` and `U&"quoted"` identifiers, `$1`), then judges the statements; it reports one
+`FAIL <RULE> file:line: reason` per finding (exit 1). Zero files scanned is exit 1 (`FAIL EMPTY`): a renamed or missing
+migrations directory must not read as a pass. This module ships no migrations, so its own gate (`db-bootstrap-test.sh`, and the
+selftest) passes `--allow-empty` with a comment saying so; the gate of a service that has migrations must not. Exit 2 means
+nothing was judged: an undecodable file, a NUL byte, an unterminated comment, string, quoted identifier or dollar quote, a
+symlinked directory, a directory named `*.sql`, a usage error.
+
+**What it is: a closed world.** A statement kind the lint has no judgement for is a finding (`UNRECOGNISED-STATEMENT`), never a
+pass. It is the CI/review gate for a service's migrations. The runner (`db/py/migrate.py`) does not call it: the runner
+refuses at apply time, with the stricter allowlist of `db/py/sqlclass.py` (no `DROP`, no `GRANT` but the outbox's, no
+`CONCURRENTLY` outside a `-- migrate:no-transaction` file, no data change, no `DO`). A service that migrates with the runner
+meets both; a service that uses another tool (goose, flyway, dbmate) is held to this lint and to review.
 
 | Rule | Flags | Reason |
 |---|---|---|
 | `INDEX-NOT-CONCURRENTLY` | `CREATE INDEX` without `CONCURRENTLY` on a table not created earlier in the same file | blocks every write for the whole build |
-| `CONCURRENTLY-IN-TRANSACTION` | `CREATE/DROP INDEX`, `REINDEX` with `CONCURRENTLY` between `BEGIN` and `COMMIT` | the server refuses it; the migration fails half-way |
-| `ADD-COLUMN-NOT-NULL-NO-DEFAULT` | `ADD COLUMN ... NOT NULL` with no `DEFAULT` | fails on any existing row |
-| `CONSTRAINT-NOT-VALID` | `ADD [CONSTRAINT x] FOREIGN KEY` / `CHECK` without `NOT VALID` on an existing table | the validating scan holds a write-blocking lock; add it `NOT VALID`, then `VALIDATE CONSTRAINT` |
-| `ALTER-COLUMN-TYPE` | `ALTER COLUMN ... TYPE` | usually rewrites the table under `ACCESS EXCLUSIVE` |
-| `NO-LOCK-TIMEOUT` | DDL on an existing table and no `SET [LOCAL] lock_timeout` before the first one | the DDL queues behind a long transaction and every later query queues behind it |
-| `DROP-WITHOUT-ACK` | `DROP TABLE`, `DROP COLUMN` | data loss: needs the suppression below as the acknowledgement. Not checked after a `-- +goose Down` or `-- migrate:down` (dbmate) marker: a down section drops what the up section made; no other tool's marker is recognised |
-| `ADD-UNIQUE-PK-BUILDS-INDEX` | `ADD [CONSTRAINT x] UNIQUE` / `PRIMARY KEY` on an existing table without `USING INDEX` | builds the index under a write-blocking lock; `CREATE UNIQUE INDEX CONCURRENTLY` first, then `ADD CONSTRAINT ... USING INDEX` |
-| `SET-NOT-NULL-SCANS` | `ALTER COLUMN ... SET NOT NULL` on an existing table | full scan under `ACCESS EXCLUSIVE` unless a validated `CHECK (col IS NOT NULL)` already proves it (then suppress with that reason) |
+| `CONCURRENTLY-IN-TRANSACTION` | `CREATE/DROP INDEX`, `REINDEX` with `CONCURRENTLY` between `BEGIN` and `COMMIT` (`COMMIT AND CHAIN` stays inside) | the server refuses it; the migration fails half-way. Only an EXPLICIT transaction is known: a tool that wraps every file in one is not (the runner refuses `CONCURRENTLY` itself) |
+| `ADD-COLUMN-NOT-NULL-NO-DEFAULT` | `ADD COLUMN ... NOT NULL` with no `DEFAULT` on an existing table | fails on any existing row |
+| `ADD-COLUMN-REWRITES` | `ADD COLUMN` with a volatile `DEFAULT` (`random`, `gen_random_uuid`, `clock_timestamp`, `nextval` ...), `serial`, `IDENTITY` or `GENERATED ... STORED` on an existing table | rewrites the table under `ACCESS EXCLUSIVE` |
+| `CONSTRAINT-NOT-VALID` | `ADD [CONSTRAINT x] FOREIGN KEY` / `CHECK` without a top-level `NOT VALID` on an existing table | the validating scan holds a write-blocking lock; add it `NOT VALID`, then `VALIDATE CONSTRAINT` |
+| `ADD-UNIQUE-PK-BUILDS-INDEX` | `ADD [CONSTRAINT x] UNIQUE` / `PRIMARY KEY` / `EXCLUDE` on an existing table without `USING INDEX` | builds the index under a write-blocking lock; `CREATE UNIQUE INDEX CONCURRENTLY` first, then `ADD CONSTRAINT ... USING INDEX` |
+| `SET-NOT-NULL-SCANS` | `ALTER COLUMN ... SET NOT NULL`, or `ADD [CONSTRAINT x] NOT NULL` (PostgreSQL 18) without `NOT VALID`, on an existing table | full scan under `ACCESS EXCLUSIVE` unless a validated `CHECK (col IS NOT NULL)` already proves it (then suppress with that reason) |
+| `ALTER-COLUMN-TYPE` | `ALTER COLUMN ... [SET DATA] TYPE` | usually rewrites the table under `ACCESS EXCLUSIVE` |
+| `NO-LOCK-TIMEOUT` | DDL on an existing table with no EFFECTIVE `lock_timeout` in force before it | the DDL queues behind a long transaction and every later query queues behind it. Not effective: `0`, `DEFAULT`, `RESET`, an unreadable value, one over 300 s, `SET LOCAL` outside `BEGIN..COMMIT` or after its `COMMIT`/`ROLLBACK`, a `SET` undone by `ROLLBACK`. `statement_timeout` is not required |
+| `DROP-WITHOUT-ACK` | `DROP` of anything (table, column, view, schema, type, `DROP INDEX` without `CONCURRENTLY` ...) and `TRUNCATE` | data or objects lost: needs the suppression below as the acknowledgement. Not checked after a `-- +goose Down` or `-- migrate:down` (dbmate) marker: a down section drops what the up section made; no other tool's marker is recognised |
+| `RENAME-WITHOUT-ACK` | `ALTER TABLE ... RENAME`, `ALTER INDEX/VIEW/... RENAME` | a running reader still uses the old name |
+| `UNBOUNDED-DML` | `UPDATE` / `DELETE` with no top-level `WHERE` on a table not created in the file | one statement, one transaction, the whole table |
+| `BLOCKING-MAINTENANCE` | `REINDEX` / `REFRESH MATERIALIZED VIEW` without `CONCURRENTLY`, `CLUSTER`, `VACUUM FULL`, `LOCK`, `ALTER TABLE ... SET TABLESPACE/LOGGED/UNLOGGED/ACCESS METHOD` | `ACCESS EXCLUSIVE` or a rewrite |
+| `PRIVILEGED-STATEMENT` | `CREATE/ALTER/DROP ROLE|USER|GROUP|EXTENSION`, `SET ROLE`, `SET SESSION AUTHORIZATION`, `OWNER TO`, `ALTER DEFAULT PRIVILEGES`, a role-membership `GRANT/REVOKE`, `GRANT` to `PUBLIC` | who may do what is the bootstrap's business |
+| `SETTING-CHANGE` | `SET` / `RESET` of any setting but `lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`, `client_min_messages`; `RESET ALL`; `ALTER SYSTEM` | `search_path` and `standard_conforming_strings` change how the rest of the file is read |
+| `DYNAMIC-SQL` | `DO`, `PREPARE`, `EXECUTE`, `CALL`, a `CREATE FUNCTION/PROCEDURE` whose body runs `EXECUTE` | SQL this lint never reads |
+| `FILE-ACCESS` | `COPY` | server files, `PROGRAM`, or inline data the lint cannot tokenise |
+| `DEFINER-WITHOUT-SEARCH-PATH` | `SECURITY DEFINER` routine without `SET search_path = ...` in its header | privilege escalation through the caller's `search_path` |
+| `UNRECOGNISED-STATEMENT` | a kind outside the allowlist: anything but `BEGIN/COMMIT/ROLLBACK/SAVEPOINT`, `SET` of the four settings, `CREATE TABLE/INDEX/SEQUENCE/VIEW/MATERIALIZED VIEW/TYPE/DOMAIN/SCHEMA/FUNCTION/PROCEDURE/TRIGGER`, `ALTER TABLE` (`ADD/ALTER/DROP/VALIDATE/ENABLE/DISABLE/RESET/REPLICA/CLUSTER/SET (...)`), `COMMENT ON`, `INSERT`, `UPDATE/DELETE`, object `GRANT/REVOKE`, `ANALYZE`, `VACUUM`, and a `SELECT` of bare literals | the lint cannot judge it: read it, then acknowledge with a reason |
 
-A table made by `CREATE TABLE IF NOT EXISTS` counts as existing (it may have been there). `SET lock_timeout = 0` (or
-`DEFAULT`) disables the timeout and does not satisfy `NO-LOCK-TIMEOUT`.
+Never suppressible: `PSQL-META` (a backslash command or a `:variable` outside quotes: psql, which the runner feeds files through,
+executes or rewrites it before the server sees anything), `EMPTY-MIGRATION` (no statement in the file), and the suppression's own
+findings below.
 
-Suppress with `-- ddl-lint: allow <rule> <reason>`. A suppression belongs to exactly ONE statement: the one that has code
-on the comment's own line (a comment at the end of a line), else the one whose lines contain it, else the NEXT one; it
-never reaches a following statement. The reason is mandatory (without one the comment is itself a finding, `NO-REASON`,
-and suppresses nothing); an unknown rule name is `UNKNOWN-RULE`. For `NO-LOCK-TIMEOUT` the comment may be anywhere in the file.
+A table made by `CREATE TABLE IF NOT EXISTS` counts as existing (it may have been there). Names compare as the server compares them
+(unquoted folds to lower case, `"Quoted"` keeps its case), schema-qualified as written.
 
-What it cannot see: dynamic SQL (`EXECUTE`), `DO` blocks and function bodies (`$$...$$` are blanked); a statement
-split across files; tables created in an EARLIER migration count as existing (that is the point), a table created in
-the same file as new; schema aliases and `search_path`; migration-tool directives (a transaction is only an explicit
-`BEGIN`); table size or traffic; whether a `NOT VALID` constraint is ever validated. Listed, with no rule: a volatile
-`DEFAULT` on `ADD COLUMN` (rewrites the table), `GENERATED ... STORED`, `serial`/`bigserial`, `RENAME`, `DROP
-CONSTRAINT` / `DROP INDEX`, and the size of a `lock_timeout`.
+Suppress with `-- ddl-lint: allow <rule> <reason of 10+ characters>`. A suppression belongs to exactly ONE statement: the one that
+has code on the comment's own line (a comment at the end of a line), else the one whose lines contain it, else the NEXT one; it
+never reaches a following statement. Only `--` comments count (the same text in a string or a `/* */` comment is text). A short or
+missing reason is `NO-REASON` and suppresses nothing; an unknown rule name is `UNKNOWN-RULE`; a suppression that silences nothing is
+`UNUSED-SUPPRESSION`. Every honoured suppression is printed (`SUPPRESSED <rule> file:line: reason`) and counted in the last line.
+For `NO-LOCK-TIMEOUT` the comment may be anywhere in the file. There is no file-wide, environment or flag switch.
+
+What it cannot see: the body of a `DO` block or routine (one opaque token; only `EXECUTE` in it is looked for); a statement split
+across files; tables created in an EARLIER migration count as existing (that is the point), a table created in the same file as
+new; schema aliases and `search_path` (`t` and `public.t` are two names); a tool that wraps files in a transaction, goose/dbmate
+`NO TRANSACTION` directives; table size or traffic; whether a `NOT VALID` constraint is ever validated; `WHERE true`; the effect of
+`CREATE TRIGGER`/`RULE`/`POLICY`; a `lock_timeout` set any way but a `SET` statement. Nothing here was run against a server: every
+rule is a reading of the text.
 
 Honest status: nothing wires this lint into a generated service's gate yet, and in THIS repository it scans zero files
-(`--allow-empty`: the module ships no migrations). What is proven is the lint's behaviour on its fixtures
-(`scripts/tests/db-sql-text-selftest.sh`), not any real migration.
+(`--allow-empty`: the module ships no migrations) plus the outbox overlay's three (`db-outbox-check.sh`). What is proven is the lint's
+behaviour on its fixtures (`scripts/tests/db-sql-text-selftest.sh`: a red case and a detector-level mutation per rule and per
+tokenizer property), not any real service migration.
 
 ## The bootstrap test (Docker)
 
