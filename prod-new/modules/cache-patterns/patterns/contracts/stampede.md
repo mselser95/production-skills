@@ -7,19 +7,19 @@ Reference subjects: `lease`, `single_flight`, `xfetch`. Vectors: `patterns/vecto
 ## Contract
 
 Single-flight (per process, per key):
-1. Callers that miss while a load is in flight wait for it and share its result; the origin sees one load.
-2. A failed load fails every caller that joined it, once. The flight is then cleared: the next caller starts a new load. A cleared-too-late flight makes the failure sticky.
+1. [st.a] Callers that miss while a load is in flight wait for it and share its result; the origin sees one load.
+2. [st.b] A failed load fails every caller that joined it, once. The flight is then cleared: the next caller starts a new load. A cleared-too-late flight makes the failure sticky.
 
 Lease (across processes), the SET-if-absent-with-expiry form with a token:
-3. The lease is taken with a TTL (`lease_ms`) and holds a unique token. Without a TTL a dead holder blocks the key for good.
-4. The holder is never asked to release it. A write DELETES the key AND the lease, so a reader right after a write takes a fresh lease instead of waiting out the old one.
-5. A fill is accepted only while the filler's token is still the lease's value; a filler whose lease was voided by a write is refused, so a late setter cannot store a stale value.
-6. A loser polls the cache for at most `max_wait_ms` of injected time, then loads for itself (fail open). A bounded wait, never an error and never an unbounded wait. If the lease write itself errors, the caller loads directly (fail open).
+3. [st.c] The lease is taken with a TTL (`lease_ms`) and holds a unique token. Without a TTL a dead holder blocks the key for good.
+4. [st.d] The holder is never asked to release it. A write DELETES the key AND the lease, so a reader right after a write takes a fresh lease instead of waiting out the old one.
+5. [st.e] A fill is accepted only while the filler's token is still the lease's value; a filler whose lease was voided by a write is refused, so a late setter cannot store a stale value.
+6. [st.f] A loser polls the cache for at most `max_wait_ms` of injected time, then loads for itself (fail open). A bounded wait, never an error and never an unbounded wait. If the lease write itself errors, the caller loads directly (fail open).
 
 Early refresh (XFetch form):
-7. A hit refreshes early when now - delta * beta * ln(u) >= expiry, with delta the measured cost of one load stored beside the value, beta a scale, u in (0, 1]. The sign matters: it makes the refresh EARLY.
-8. A random draw of 0 is clamped, never passed to the logarithm.
-9. At most one refresher per key per process; callers inside the window are served the cached value. A refresh that fails costs nothing: the cached value is still valid and is returned.
+7. [st.g] A hit refreshes early when now - delta * beta * ln(u) >= expiry, with delta the measured cost of one load stored beside the value, beta a scale, u in (0, 1]. The sign matters: it makes the refresh EARLY.
+8. [st.h] A random draw of 0 is clamped, never passed to the logarithm.
+9. [st.i] At most one refresher per key per process; callers inside the window are served the cached value. A refresh that fails costs nothing: the cached value is still valid and is returned.
 
 ## Store requirements
 
