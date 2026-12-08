@@ -3,6 +3,8 @@
   "compilerOptions": {
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": ["node", "vite/client"],
+    // The base checks library declarations; here one library cannot pass: @testing-library/vue 8.1.0 `types/index.d.ts:10` imports `type-fest`,
+    // which it does not declare, so vue-tsc stops with TS2307 (measured). Only .d.ts files are skipped; every file of this app is still checked.
     "skipLibCheck": true
   },
   "include": ["src", "test", "vite.config.ts", "vitest.config.ts", "scripts"]

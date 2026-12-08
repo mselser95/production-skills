@@ -46,6 +46,8 @@ const FIXTURES: Record<string, { bad: Files; good: Files }> = {
   'raw-css': { bad: { 'src/app.css': 'p { color: #fff; }' }, good: { 'src/app.css': 'p { color: var(--ds-color-text-primary); margin: 0; }' } },
   'blank-target': { bad: { 'src/A.vue': '<template><a href="/x" target="_blank">x</a></template>' }, good: { 'src/A.vue': '<template><a href="/x" target="_blank" rel="noopener noreferrer">x</a></template>' } },
   'url-binding': { bad: { 'src/A.vue': '<template><a :href="user.url">x</a></template>' }, good: { 'src/A.vue': '<template><a :href="appPath(\'/accounts/{id}\', { id })">x</a></template>' } },
+  'v-bind-object': { bad: { 'src/screens/A.vue': '<template><a v-bind="attrs">x</a></template>' }, good: { 'src/ui/B.vue': '<template><a v-bind="attrs">x</a></template>' } },
+  'dynamic-component': { bad: { 'src/A.vue': '<template><component :is="tag" /></template>' }, good: { 'src/A.vue': '<template><DataView /></template>' } },
   'dataview-slots': {
     bad: { 'src/A.vue': '<template><DataView :remote="r" :is-empty="() => false"><template #ready="{ value }">{{ value }}</template></DataView></template>' },
     good: { 'src/A.vue': '<template><DataView :remote="r" :is-empty="() => false"><template #loading>l</template><template #empty>e</template><template #error="i">x</template><template #ready="{ value }">{{ value }}</template></DataView></template>' },
@@ -65,6 +67,44 @@ describe('the real tree', () => {
       expect(rule(real)).toEqual([]);
     });
   }
+});
+
+/** More bypasses of the same rules, each of which must be refused (found by reading the rules; every one was run). */
+const MORE_BAD: Record<string, Files[]> = {
+  'url-binding': [
+    { 'src/A.vue': "<template><a :href='user.url'>x</a></template>" },
+    { 'src/A.vue': '<template><a :href>x</a></template>' },
+    { 'src/A.vue': '<template><a v-bind:href="u">x</a></template>' },
+    { 'src/A.vue': '<template><a :[name]="u">x</a></template>' },
+    { 'src/A.vue': '<template><img :src="u" /></template>' },
+  ],
+  'inline-style': [{ 'src/a.ts': 'h("p", { style: s })' }, { 'src/A.vue': '<template><p v-bind="{ style: s }">x</p></template>' }, { 'src/a.ts': 'el.style.color = c' }],
+  'dangerous-html': [
+    { 'src/a.ts': 'el.setHTMLUnsafe(x)' },
+    { 'src/a.ts': 'document.createRange().createContextualFragment(x)' },
+    { 'src/a.ts': "h('div', { ['inner' + 'HTML']: x })" },
+    { 'src/a.ts': "h('div', { ['inner' + 'HTML']: x })".replace('inner', 'outer') },
+    { 'src/a.ts': "el['inner' + 'HTML'] = x" },
+    { 'src/a.ts': 'new DOMParser().parseFromString(x, "text/html")' },
+  ],
+  'dynamic-component': [{ 'src/A.vue': '<template><component :is="x" /></template>' }, { 'src/a.ts': 'resolveDynamicComponent(x)' }, { 'src/A.vue': '<template><div is="vue:foo" /></template>' }],
+  'v-bind-object': [{ 'src/A.vue': '<template><p v-bind="x">y</p></template>' }, { 'src/A.vue': "<template><p v-bind='x'>y</p></template>" }],
+};
+
+describe('more bypasses are refused', () => {
+  for (const [name, list] of Object.entries(MORE_BAD)) {
+    list.forEach((bad, i) => {
+      it(`${name} #${i + 1}`, () => {
+        expect(RULES[name]?.(bad).length ?? 0).toBeGreaterThan(0);
+      });
+    });
+  }
+  it('an honest appPath binding, a literal href and an event handler pass the url and style rules', () => {
+    const good: Files = { 'src/A.vue': `<template><a :href="appPath('/a/{id}', { id })" href="/x" @click="go">x</a></template>` };
+    expect(RULES['url-binding']?.(good)).toEqual([]);
+    expect(RULES['inline-style']?.(good)).toEqual([]);
+    expect(RULES['v-bind-object']?.(good)).toEqual([]);
+  });
 });
 
 describe('every rule is proven on a fixture', () => {

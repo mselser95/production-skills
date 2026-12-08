@@ -10,7 +10,7 @@ export type ButtonSize = (typeof BUTTON_SIZES)[number];
 // `@ds-scope/ui` (`ds-button`, `ds-button--<variant>`, `ds-button--<size>`, `ds-button--loading`, the icon and spinner spans), and the same
 // accessibility contract: a native <button type="button">, a busy button stays focusable (`aria-disabled`, not `disabled`), announces
 // `aria-busy`, and neither emits `click` nor submits its form. The stylesheet is the design system's own: nothing here restyles it.
-import { computed, useSlots } from 'vue';
+import { computed, useAttrs, useSlots } from 'vue';
 import type { Slot } from 'vue';
 import { Comment, Text } from 'vue';
 import '@ds-scope/ui/css/Button';
@@ -24,6 +24,12 @@ const props = withDefaults(defineProps<{ variant?: ButtonVariant; size?: ButtonS
 // Declared, so the listener is NOT a fallthrough attribute: only `onClick` below can call it, and it does not while loading.
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
 const slots = useSlots();
+// The caller's attributes go on the <button> FIRST and the component's own aria values after them, so while loading the component's wins
+// (a caller's aria-disabled="false" must not make a busy button announce itself as enabled). `inheritAttrs: false` turns the automatic merge off.
+defineOptions({ inheritAttrs: false });
+const attrs = useAttrs();
+type Aria = boolean | 'true' | 'false' | undefined;
+const ariaOf = (name: 'aria-busy' | 'aria-disabled'): Aria => (props.loading ? true : (attrs[name] as Aria));
 
 /** A slot holds something when it renders a node that is not a comment and not empty text: React renders nothing for null, false and the empty string, and so does this. */
 function filled(slot: Slot | undefined): boolean {
@@ -51,10 +57,11 @@ function onClick(event: MouseEvent): void {
 
 <template>
   <button
+    v-bind="attrs"
     :type="type"
     :class="['ds-button', `ds-button--${variant}`, `ds-button--${size}`, { 'ds-button--loading': loading }]"
-    :aria-busy="loading ? true : undefined"
-    :aria-disabled="loading ? true : undefined"
+    :aria-busy="ariaOf('aria-busy')"
+    :aria-disabled="ariaOf('aria-disabled')"
     @click="onClick"
   >
     <span v-if="beside" class="ds-button__spinner" aria-hidden="true" />

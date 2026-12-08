@@ -32,12 +32,6 @@ def m(rel):
     return read(os.path.join(MOD, rel))
 
 
-def strip_comments(text):
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    text = re.sub(r"(?m)(^|[^:'\"`\\])//[^\n]*", r"\1", text)
-    return re.sub(r"\s+", " ", text).strip()
-
-
 def catalog(root_yaml):
     cat = re.search(r"^catalog:\n((?:  .*\n)+)", root_yaml, re.M)
     out = {}
@@ -102,7 +96,7 @@ SCRIPTS = {
     "lint": "eslint .",
     "typecheck": "vue-tsc -p tsconfig.json",
     "audit": "pnpm audit --prod --audit-level=high",
-    "e2e": "vue-tsc -p e2e/tsconfig.json && playwright test",
+    "e2e": "vue-tsc -p e2e/tsconfig.json && playwright test && node scripts/budget.ts .e2e-out/main",
     "e2e:prepare": "pnpm --filter @ds-scope/theme run build",
 }
 DENY = re.compile(r"^(react|react-dom|@types/react|@vitejs/plugin-react|preact|svelte|angular|@angular/.*|pinia|vuex|vue-router|@vue/devtools.*|axios|ky|got|node-fetch|superagent|swr|lodash.*|underscore|ramda|moment.*|dayjs|date-fns|luxon|jquery|tailwind.*|styled-.*|@emotion/.*|sass|less|postcss.*|autoprefixer|bootstrap|vuetify|element-plus|quasar|primevue|naive-ui|ant-design-vue|core-js|babel-.*|@babel/.*|webpack.*|esbuild|rollup|sentry.*|@sentry/.*)$")
@@ -189,19 +183,19 @@ def runner_image():
 COPIES_EXACT = ["e2e/a11y.spec.ts", "e2e/account-summary.spec.ts", "e2e/flows.yaml", "e2e/guard-policy.spec.ts", "e2e/overflow.spec.ts", "e2e/tsconfig.json",
                 "e2e/support/a11y-policy.ts", "e2e/support/a11y.ts", "e2e/support/fake-api.ts", "e2e/support/fixtures.ts", "e2e/support/flow-coverage.ts",
                 "e2e/support/guard-policy.ts", "e2e/support/guard-reporter.ts", "e2e/support/overflow.ts", "e2e/support/preflight.ts", "e2e/support/protocol.ts",
-                "e2e/support/recorded.ts", "e2e/support/spec-flow-coverage.ts", "acceptance/account-summary.yaml", "playwright.config.ts", ".env.example", ".gitignore",
+                "e2e/support/recorded.ts", "e2e/support/spec-flow-coverage.ts", "acceptance/account-summary.yaml", "playwright.config.ts", "e2e/support/constants.ts", "src/config.ts", "src/openRemote.ts", "src/remote.ts", ".env.example", ".gitignore",
                 "src/app.css", "src/appPath.ts", "src/locale.ts", "src/source.ts", "src/wiring.ts", "test/appPath.test.ts", "test/config.test.ts",
                 "test/spec-flow-coverage.test.ts", "test/support/fakes.ts"]
-COPIES_CODE = ["e2e/support/constants.ts", "src/config.ts", "src/openRemote.ts", "src/remote.ts"]  # equal once comments and whitespace are removed
 
 
 def copies():
-    for rel in COPIES_EXACT + COPIES_CODE:
+    # Byte for byte: the files are identical to web-react's, so there is no comment-stripping tokenizer to fool (a `/*` inside a string once did).
+    for rel in COPIES_EXACT:
         a, b = m(APP + "/" + rel), read(os.path.join(WR, rel))
         if a is None or b is None:
             fail("copy-sync", "%s: missing here or in web-react" % rel)
-        elif (a if rel in COPIES_EXACT else strip_comments(a)) != (b if rel in COPIES_EXACT else strip_comments(b)):
-            fail("copy-sync", "%s differs from web-react's%s: the tier and the shared logic are held equal, change both" % (rel, "" if rel in COPIES_EXACT else " (comments aside)"))
+        elif a != b:
+            fail("copy-sync", "%s differs from web-react's: the tier and the shared logic are held byte-equal, change both" % rel)
 
 
 def ds_consumption(d):
@@ -215,6 +209,8 @@ def ds_consumption(d):
     if not os.path.exists(os.path.join(MODULES, "design-system", "packages", "ui", "src", "components", "Button", "Button.css")):
         fail("ds-consumption", "the design-system Button.css this app imports does not exist")
     btn = m(APP + "/src/ui/Button.vue") or ""
+    if "defineOptions({ inheritAttrs: false })" not in btn or "ariaOf" not in btn or ":aria-busy=\"ariaOf('aria-busy')\"" not in btn or ":aria-disabled=\"ariaOf('aria-disabled')\"" not in btn or btn.index('v-bind="attrs"') > btn.index(":aria-busy="):
+        fail("ds-consumption", "Button.vue: the component's aria-busy and aria-disabled must be bound AFTER the caller's attributes so a loading button never announces itself as enabled")
     if "@ds-scope/ui/css/Button" not in btn or "<style" in btn:
         fail("ds-consumption", "Button.vue must import the design system's stylesheet and carry no style block of its own")
     for rel in all_files():
@@ -245,6 +241,8 @@ def security():
     es = m(APP + "/eslint.config.js") or ""
     if not re.search(r"'vue/no-v-html':\s*'error'", es) or not re.search(r"noInlineConfig:\s*true", es):
         fail("lint-config", "eslint.config.js must set vue/no-v-html to error and noInlineConfig to true")
+    if "['error', ...NO_DYNAMIC, NO_OBJECT_BIND]" not in es or "['error', ...NO_DYNAMIC] } }" not in es or "VElement[name='component']" not in es:
+        fail("lint-config", "eslint.config.js must refuse v-bind=object, a dynamic argument and <component :is> in app code")
     if "pluginVue.configs['flat/essential']" not in es or "vueTsConfigs.recommended" not in es:
         fail("lint-config", "eslint.config.js must extend the official Vue and Vue TypeScript presets")
     html = m(APP + "/index.html") or ""
@@ -261,6 +259,8 @@ def security():
     if re.search(r"<script(?![^>]*\bsrc=)|<style|\sstyle=|\son[a-z]+=", re.sub(r"<!--.*?-->", "", html, flags=re.S)):
         fail("csp", "index.html has an inline script, style or event handler")
     vc = re.sub(r"//[^\n]*", "", m(APP + "/vite.config.ts") or "")
+    if "apply: 'serve'" not in vc or "Content-Security-Policy" not in vc:
+        fail("csp", "vite.config.ts must drop the policy from the DEV page only (apply: 'serve'): the dev server's own <style> tags are blocked by style-src 'self'")
     if re.search(r"\benvPrefix\b|\bdefine\s*:|sourcemap\s*:\s*(true|['\"])", vc) or "sourcemap: false" not in vc:
         fail("bundle-exposure", "vite.config.ts must keep the default env prefix, define nothing and ship no source map")
     env = m(APP + "/.env.example") or ""
@@ -280,6 +280,14 @@ def budget():
         return fail("budget", "scripts/budget.json is not JSON")
     if set(b) != {"js", "css", "html"} or not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in b.values()):
         fail("budget", "scripts/budget.json must hold a positive integer byte budget for js, css and html")
+    try:
+        sc = json.loads(m(APP + "/package.json") or "").get("scripts", {})
+    except ValueError:
+        sc = {}
+    if not str(sc.get("e2e", "")).endswith("&& node scripts/budget.ts .e2e-out/main"):
+        fail("budget", "the e2e script (the one thing the root's CI runs for this app besides typecheck and test) must end with the size budget on the build it served: && node scripts/budget.ts .e2e-out/main")
+    if not str(sc.get("build", "")).endswith("&& node scripts/budget.ts dist"):
+        fail("budget", "the build script must end with && node scripts/budget.ts dist")
     bs = m(APP + "/scripts/budget.ts") or ""
     if "process.exit(bad === 0 ? 0 : 1)" not in bs or "has no budget" not in bs:
         fail("budget", "scripts/budget.ts must exit 1 on an over-budget or unbudgeted file class")
@@ -302,12 +310,12 @@ def tests_discipline():
     guard = m(APP + "/test/guard.test.ts") or ""
     rules = re.findall(r"^  (?:'([a-z-]+)'|([a-z]+)): \(f\) =>", m(APP + "/test/support/rules.ts") or "", re.M)
     names = sorted(a or b for a, b in rules)
-    if len(names) < 20:
-        fail("guard", "test/support/rules.ts lists %d rules, the guard has at least 20" % len(names))
+    if len(names) < 23:
+        fail("guard", "test/support/rules.ts lists %d rules, the guard has at least 23" % len(names))
     for n in names:
         if ("'%s':" % n not in guard) and (("  %s: {" % n) not in guard):
             fail("guard", "rule %s has no bad/good fixture in test/guard.test.ts" % n)
-    for must in ("dangerous-html", "dynamic-code", "inline-style", "raw-css", "url-binding", "import-specifier", "no-skip", "fetch-reference", "import-meta"):
+    for must in ("dangerous-html", "dynamic-code", "inline-style", "raw-css", "url-binding", "import-specifier", "no-skip", "fetch-reference", "import-meta", "v-bind-object", "dynamic-component"):
         if must not in names:
             fail("guard", "the guard lost the rule %s" % must)
 

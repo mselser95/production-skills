@@ -53,7 +53,7 @@ U6=(--module monorepo-root --unit service-go:catalog --unit service-rust:billing
 slots_for() { # the slots one module declares (an unknown or undeclared slot is exit 2)
   case "$1" in
     monorepo-root) echo "--slot REPO=demo-repo" ;;
-    design-system | web-react) echo "--slot SCOPE=demo" ;;
+    design-system | web-react | web-vue) echo "--slot SCOPE=demo" ;;
     service-go | service-rust) echo "--slot SERVICE=catalog --slot OWNER=demo-owner" ;;
     service-python) echo "--slot SERVICE=catalog --slot PACKAGE=catalog --slot OWNER=demo-owner" ;;
     *) echo "" ;;
@@ -110,22 +110,27 @@ github_root_ok() {
 # ---- each manifest is accepted by the assembler on its own (one case per module)
 # A package module REQUIRES monorepo-root (its manifest says so), and web-react also design-system (its app depends on
 # @SCOPE/ui and @SCOPE/theme): "alone" for them means with what the manifest requires and nothing else.
-for m in monorepo-root design-system web-react service-go service-rust service-python db-postgres; do
+for m in monorepo-root design-system web-react web-vue service-go service-rust service-python db-postgres; do
   req=(); lbl="alone"
   case "$m" in
     design-system) req=(--module monorepo-root --slot REPO=demo-repo); lbl="with the root and nothing else" ;;
     web-react) req=(--module monorepo-root --module design-system --slot REPO=demo-repo); lbl="with the root and design-system and nothing else" ;;
+    web-vue) req=(--module monorepo-root --module design-system --module web-react --slot REPO=demo-repo); lbl="with the root, design-system and web-react (the packages it shares) and nothing else" ;;
   esac
   # shellcheck disable=SC2046
   expect "manifest of $m is accepted $lbl (layout monorepo)" 0 "slots remaining: 0" \
     A "$mods" --dest "$tmp/alone-$m" --layout monorepo --module "$m" "${req[@]}" $(slots_for "$m")
 done
 # NEGATIVE: each package module WITHOUT the root is refused by the assembler (exit 1, the requires message) and writes no tree
-for m in design-system web-react; do
+for m in design-system web-react web-vue; do
   expect "manifest of $m WITHOUT monorepo-root is refused (exit 1, requires message)" 1 "module $m requires module monorepo-root, which is not selected" \
     A "$mods" --dest "$tmp/noroot-$m" --layout monorepo --module "$m" --slot SCOPE=demo
   [[ ! -e "$tmp/noroot-$m" ]] && pass "$m without monorepo-root: no tree written" || fail "$m without monorepo-root: $tmp/noroot-$m exists"
 done
+# NEGATIVE: web-vue with the root and design-system but WITHOUT web-react is refused naming web-react (the format and api-client packages live there)
+expect "web-vue with the root and design-system but WITHOUT web-react is refused (exit 1, the requires message names web-react)" 1 "module web-vue requires module web-react, which is not selected" \
+  A "$mods" --dest "$tmp/nowr-web-vue" --layout monorepo --module monorepo-root --module design-system --module web-vue --slot REPO=demo-repo --slot SCOPE=demo
+[[ ! -e "$tmp/nowr-web-vue" ]] && pass "web-vue without web-react: no tree written" || fail "web-vue without web-react: $tmp/nowr-web-vue exists"
 # NEGATIVE: web-react with the root but WITHOUT design-system is refused naming design-system (its app depends on @SCOPE/ui and @SCOPE/theme)
 expect "web-react with the root but WITHOUT design-system is refused (exit 1, the requires message names design-system)" 1 "module web-react requires module design-system, which is not selected" \
   A "$mods" --dest "$tmp/nods-web-react" --layout monorepo --module monorepo-root --module web-react --slot REPO=demo-repo --slot SCOPE=demo
@@ -217,8 +222,8 @@ done
 
 # ---- the assembly: monorepo-root + design-system + a service, real manifests, no corrected copies
 D="$tmp/repo"
-expect "assemble monorepo-root + design-system + web-react + service-python" 0 "slots remaining: 0" \
-  A "$mods" --dest "$D" --layout monorepo --module monorepo-root --module design-system --module web-react --module service-python "${SL[@]}"
+expect "assemble monorepo-root + design-system + web-react + web-vue + service-python" 0 "slots remaining: 0" \
+  A "$mods" --dest "$D" --layout monorepo --module monorepo-root --module design-system --module web-react --module web-vue --module service-python "${SL[@]}"
 [[ -d "$D" ]] || { echo "$ok ok, $((bad + 1)) failed (nothing assembled, later cases not run)"; exit 1; }
 G="$tmp/repo-go"
 expect "assemble monorepo-root + design-system + web-react + service-go" 0 "slots remaining: 0" \
@@ -419,7 +424,10 @@ expect "db-postgres: db-pin-check.sh finds its default lock ($here/../db/image.l
 "$py" - "$D" <<'E' && pass "design-system and web-react packages and the web app hold only catalog: / workspace:*; the catalog holds exact versions, covers every one, and every entry is used (assembly with every package-owning module)" || fail "catalog invariant"
 import sys, os, json, glob, re, yaml
 root = sys.argv[1]
-cat = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))["catalog"]
+_ws = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))
+cat = _ws["catalog"]
+named_cats = _ws.get("catalogs") or {}
+used_named = set()
 names, bad = set(), []
 manifests = sorted(glob.glob(root + "/packages/*/package.json") + glob.glob(root + "/apps/*/package.json"))
 if not any("/apps/" in m for m in manifests): bad.append("no app manifest found: the invariant must read apps/*/package.json too")
@@ -428,11 +436,16 @@ for p in manifests:
     for f in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
         for k, v in d.get(f, {}).items():
             if v == "catalog:": names.add(k)
+            elif isinstance(v, str) and v.startswith("catalog:") and v[8:] in named_cats: used_named.add((v[8:], k))   # a NAMED catalog (web-vue's typescript: catalog:ts6)
             elif v != "workspace:*": bad.append("%s %s=%s" % (p, k, v))
 for k in sorted(names):
     if not re.fullmatch(r"\d+\.\d+\.\d+", str(cat.get(k))): bad.append("catalog %s=%r is not an exact version" % (k, cat.get(k)))
 # the entries only the web-vue module's app uses: unused in an assembly without web-vue, exactly as fast-check and zod are without web-react
 VUE_ONLY = ['@testing-library/vue', '@vitejs/plugin-vue', '@vue/compiler-sfc', '@vue/eslint-config-typescript', '@vue/test-utils', 'eslint', 'eslint-plugin-vue', 'typescript-eslint', 'vue', 'vue-eslint-parser', 'vue-tsc']
+for c, ent in named_cats.items():
+    for k, v in ent.items():
+        if not re.fullmatch(r"\d+\.\d+\.\d+", str(v)): bad.append("named catalog %s: %s=%r is not an exact version" % (c, k, v))
+        if (c, k) not in used_named and os.path.isdir(root + "/apps/web-vue"): bad.append("named catalog entry %s/%s is used by no package" % (c, k))
 for k in cat:
     if k in VUE_ONLY and not os.path.isdir(root + "/apps/web-vue"): continue
     if k not in names: bad.append("catalog entry %s is used by no package" % k)

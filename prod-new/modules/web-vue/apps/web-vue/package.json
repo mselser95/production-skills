@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "typecheck": "vue-tsc -p tsconfig.json",
     "audit": "pnpm audit --prod --audit-level=high",
-    "e2e": "vue-tsc -p e2e/tsconfig.json && playwright test",
+    "e2e": "vue-tsc -p e2e/tsconfig.json && playwright test && node scripts/budget.ts .e2e-out/main",
     "e2e:prepare": "pnpm --filter @ds-scope/theme run build",
     "flows:check": "case \"${FLOWS_PROBE:-}\" in -*) echo \"flows:check: FLOWS_PROBE must not start with a dash\" >&2; exit 2;; esac; playwright test --list --reporter=json | node e2e/support/spec-flow-coverage.ts acceptance/account-summary.yaml e2e/flows.yaml ${FLOWS_PROBE:+--probe \"$FLOWS_PROBE\"}"
   },

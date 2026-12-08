@@ -15,7 +15,7 @@ export const SLOT: unique symbol = Symbol('remote-state');
 /**
  * What a screen holds: an opaque handle. PUBLIC, and nothing else: `isLoading` (to disable a button while a request is in
  * flight) and `reload` (to ask again). The value and the error are inside, reachable only through `openRemote` (`src/openRemote.ts`), which
- * only `DataView.vue` may import (guard rule `remote-open`). `remote.value` does not compile.
+ * only `DataView.tsx` may import (guard rule `remote-open`). `remote.value` does not compile.
  */
 export interface Remote<T> {
   readonly isLoading: boolean;

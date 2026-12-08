@@ -15,7 +15,13 @@ export default defineConfig(({ mode }) => {
     origin = '';
   }
   return {
-    plugins: [vue(), { name: 'csp-connect-origin', transformIndexHtml: (html: string) => html.replaceAll('__CSP_CONNECT_ORIGIN__', origin === 'null' ? '' : origin) }],
+    plugins: [
+      vue(),
+      { name: 'csp-connect-origin', transformIndexHtml: (html: string) => html.replaceAll('__CSP_CONNECT_ORIGIN__', origin === 'null' ? '' : origin) },
+      // The dev server injects its own <style> tags, which `style-src 'self'` blocks (measured: three CSP errors and an unstyled page), so the dev page is
+      // served WITHOUT the policy. The production build (what the e2e tier serves) keeps it, and the guard proves the source page carries it.
+      { name: 'no-csp-in-dev', apply: 'serve', transformIndexHtml: (html: string) => html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '') },
+    ],
     build: { sourcemap: false },
   };
 });

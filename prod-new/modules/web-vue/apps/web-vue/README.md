@@ -11,9 +11,9 @@ pnpm run typecheck      # vue-tsc (TypeScript 6, the `ts6` catalog), the root's 
 pnpm test               # ESLint, then Vitest: the root's `make test`
 pnpm run lint           # ESLint alone
 pnpm run build          # needs the theme built first: pnpm --filter @ds-scope/theme run build; vite build, then the bundle budget
-pnpm run e2e:prepare && pnpm run e2e   # in the runner image of e2e/runner-image: type check, then the browser tier
+pnpm run e2e:prepare && pnpm run e2e   # in the runner image of e2e/runner-image: type check, the browser tier, then the size budget on the build it served
 pnpm run flows:check    # the acceptance spec, e2e/flows.yaml and the tagged tests agree
-pnpm run audit          # pnpm audit, needs the registry
+pnpm run audit          # pnpm audit, needs the registry; no CI job runs it (the root has an audit step for Python only)
 ```
 
 ## Layout and the layer rule
@@ -35,3 +35,5 @@ pnpm run audit          # pnpm audit, needs the registry
 
 Environment: `VITE_API_BASE_URL` only (see `.env.example`); a `VITE_` variable is copied into the public bundle, never put a secret there.
 Security: no `v-html` (lint error and guard rule), a Content-Security-Policy meta in `index.html`, no inline script or style.
+
+Not proven here: the audit in CI (see above), the CSP in `vite dev` (the policy is dropped from the dev page on purpose), and any rule beyond text recognition (see the module README).

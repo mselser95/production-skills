@@ -89,6 +89,30 @@ describe('Button (parity with the React Button)', () => {
     expect(container.querySelector('.ds-button__icon')).toBeNull();
   });
 
+  it('loading: the component wins over a caller\'s aria-busy and aria-disabled (a busy button never announces itself as enabled)', () => {
+    render(Button, { props: { loading: true }, attrs: { 'aria-busy': 'false', 'aria-disabled': 'false' }, slots: { default: 'Save' } });
+    const b = screen.getByRole('button', { name: 'Save' });
+    expect(b.getAttribute('aria-busy')).toBe('true');
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('not loading: a caller\'s aria-busy and aria-disabled pass through (React: rest[\'aria-...\'])', () => {
+    render(Button, { attrs: { 'aria-busy': 'true', 'aria-disabled': 'true' }, slots: { default: 'Save' } });
+    const b = screen.getByRole('button', { name: 'Save' });
+    expect(b.getAttribute('aria-busy')).toBe('true');
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('class and an event listener from the caller still reach the button', async () => {
+    const user = userEvent.setup();
+    const onFocus = vi.fn();
+    render(Button, { attrs: { class: 'extra', onFocus }, slots: { default: 'Save' } });
+    const b = screen.getByRole('button', { name: 'Save' });
+    expect(b.className).toBe('extra ds-button ds-button--primary ds-button--md');
+    await user.tab();
+    expect(onFocus).toHaveBeenCalledTimes(1);
+  });
+
   it('passes other attributes through to the button element', () => {
     render(Button, { attrs: { 'aria-label': 'Close', id: 'c', 'data-x': '1' } });
     const b = screen.getByRole('button', { name: 'Close' });

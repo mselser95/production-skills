@@ -120,7 +120,9 @@ red image-pin "the version differs from the pinned runner" prod-new/modules/mono
 red copy-sync "the fixtures file drifts" $A/e2e/support/fixtures.ts 'throw new Error(`skips are not allowed' 'throw new Error(`skips ARE allowed'
 red copy-sync "the config logic drifts" $A/src/config.ts "const LOCAL_ORIGINS = ['http://localhost', 'http://127.0.0.1'];" "const LOCAL_ORIGINS = ['http://localhost', 'http://127.0.0.1', 'http://example.test'];"
 red copy-sync "the page flows drift" $A/e2e/flows.yaml 'id: F6' 'id: F7'
-green "a comment in a copied code file" $A/src/config.ts '/** One request, from the first byte' '/** (a harmless extra comment) One request, from the first byte'
+red copy-sync "a comment in a copied code file is a drift too (byte-equal, no comment stripping)" $A/src/config.ts '/** One request, from the first byte' '/** (a harmless extra comment) One request, from the first byte'
+red copy-sync "an allowed origin hidden between a /* in a string and a */ in another" $A/src/config.ts "const LOCAL_ORIGINS = ['http://localhost', 'http://127.0.0.1'];" "const LOCAL_ORIGINS = ['http://localhost', 'http://127.0.0.1/*', 'http://evil.test', '*/'];"
+red copy-sync "constants.ts drifts" $A/e2e/support/constants.ts 'export const APP_PORT = 4173;' 'export const APP_PORT = 4180;'
 # ---- ds-consumption
 red ds-consumption "the css export is gone" prod-new/modules/design-system/packages/ui/package.json ',
     "./css/*": "./src/components/*/*.css"' ''
@@ -159,6 +161,13 @@ red bundle-exposure "the whole environment object" $A/src/useRemote.ts 'const UN
 red budget "a class with no budget" $A/scripts/budget.json '"css": 3000, ' ''
 red budget "a zero budget" $A/scripts/budget.json '"js": 62000' '"js": 0'
 red budget "the gate stops failing" $A/scripts/budget.ts 'process.exit(bad === 0 ? 0 : 1)' 'process.exit(0)'
+red budget "the budget is off the CI path (e2e no longer ends with it)" $PJ ' && node scripts/budget.ts .e2e-out/main"' '"'
+red budget "the build no longer runs the budget" $PJ 'vite build && node scripts/budget.ts dist' 'vite build'
+red csp "the dev page keeps the policy (no dev plugin)" $A/vite.config.ts "apply: 'serve'" "apply: 'build'"
+red lint-config "the object v-bind is no longer refused in app code" $A/eslint.config.js "...NO_DYNAMIC, NO_OBJECT_BIND]" "...NO_DYNAMIC]"
+red lint-config "<component> is no longer refused" $A/eslint.config.js "VElement[name='component']" "VElement[name='componentx']"
+red ds-consumption "Button lets the caller's aria win while loading" $A/src/ui/Button.vue 'defineOptions({ inheritAttrs: false });' ''
+red guard "a rule the guard must keep is dropped (v-bind-object)" $A/test/support/rules.ts "  'v-bind-object': (f) =>" "  'v-bind-object-x': (f) =>"
 # ---- tests discipline
 red provenance "a test without the header" $A/test/Button.test.ts '// provenance: candidate;' '// note: candidate;'
 red no-skip "a skipped test" $A/test/Button.test.ts "it('type is passed through (submit)'" "it.skip('type is passed through (submit)'"
@@ -190,13 +199,13 @@ if want "usage: a directory with no module.json is refused with rc 2"; then
   if [ -d "$W" ]; then mkdir -p "$W/empty/prod-new/modules/web-vue"; bash "$CHECK" "$W/empty/prod-new/modules/web-vue" >/dev/null 2>&1; rc=$?; else rc=2; fi
   [ "$rc" = 2 ] && ok || bad "usage" "rc=$rc"
 fi
-if [ -n "$CNT" ]; then echo "would run: $pass ok"; exit 0; fi
-# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered, every case reported once
-if [ -z "$ONLY" ]; then
-  want "selftest-count: the count hook equals this run, every case reported once" >/dev/null
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run counts as ok. The meta-case
+# below is registered like every other (want), so the hook COUNTS it too: hook == run, with no "minus one".
+if want "selftest-count: the count hook equals this run, every case reported once"; then
   hook="$(SELFTEST_COUNT_ONLY=1 SELFTEST_CHECK="$CHECK" bash "${BASH_SOURCE[0]}" | sed -n 's/^would run: \([0-9]*\) ok$/\1/p')"
-  if [ "$hook" = "$((N - 1))" ] && [ "$((pass + failed))" = "$((N - 1))" ]; then ok; else bad "selftest-count" "hook=$hook registered=$((N - 1)) reported=$((pass + failed))"; fi
+  if [ "$hook" = "$((N))" ] && [ "$((pass + failed + 1))" = "$N" ]; then ok; else bad "selftest-count" "hook=$hook registered=$N reported=$((pass + failed + 1))"; fi
 fi
+if [ -n "$CNT" ]; then echo "would run: $pass ok"; exit 0; fi
 if [ -n "$ONLY" ] && [ "$MATCHED" = 0 ]; then bad "SELFTEST_ONLY matches no case" "$ONLY"; fi
 echo "$pass ok, $failed failed"
 [ "$failed" = 0 ]

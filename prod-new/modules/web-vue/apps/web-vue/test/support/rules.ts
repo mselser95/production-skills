@@ -28,7 +28,7 @@ export const ENV_NAMES = ['VITE_API_BASE_URL'] as const;
 
 export const RULES: Readonly<Record<string, Rule>> = {
   // Raw HTML into the page is the XSS door. ESLint refuses `v-html`; this also refuses the DOM and render-function spellings.
-  'dangerous-html': (f) => scan(f, /\bv-html\b|\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b|\bdomProps\b|\bsrcdoc\b/, 'raw HTML is never rendered: write text and elements, the template escapes text'),
+  'dangerous-html': (f) => scan(f, /\bv-html\b|\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write(ln)?\b|\bdomProps\b|\bsrcdoc\b|\bsetHTMLUnsafe\b|\bparseHTMLUnsafe\b|\bcreateContextualFragment\b|\bDOMParser\b|\bparseFromString\b|\[[^\]]*['"`](?:inner|outer)|['"`](?:inner|outer)?HTML['"`]|\bsetHTML\b/, 'raw HTML is never rendered: write text and elements, the template escapes text (the DOM spellings, a computed innerHTML key and a string piece of the name are refused too)'),
   'dynamic-code': (f) => scan(f, /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bsetTimeout\s*\(\s*['"`]|\bsetInterval\s*\(\s*['"`]|\bimport\s*\(/, 'no code from a string, no dynamic import: the CSP forbids eval and the bundle is one static graph'),
   'network-api': (f) => scan(f, /\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b|\bnavigator\.serviceWorker\b/, 'the only network access is the api-client, wired in src/wiring.ts'),
   'fetch-reference': (f) => {
@@ -91,7 +91,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
     for (const [path, text] of Object.entries(f)) {
       if (!(isSrc(path) || path === 'index.html')) continue;
       lines(stripComments(text)).forEach((l, i) => {
-        if (/(^|[\s:@])(style)\s*=|:style\b|v-bind:style|\bstyle\s*:\s*\{|\.style\.|setAttribute\(\s*['"]style/.test(l) && !/<style[\s>]/.test(l)) out.push(hit(path, i + 1, 'no inline style: the CSP allows stylesheets from this origin only; use a class from a stylesheet'));
+        if (/(^|[\s:@])(style)\s*=|:style\b|v-bind:style|\bstyle\s*:|\.style\b|setAttribute\(\s*['"]style|\bcssText\b|\badoptedStyleSheets\b|\binsertRule\b/.test(l) && !/<style[\s>]/.test(l)) out.push(hit(path, i + 1, 'no inline style: the CSP allows stylesheets from this origin only; use a class from a stylesheet'));
         if (path === 'index.html' && /<style[\s>]|\son[a-z]+\s*=/.test(l)) out.push(hit(path, i + 1, 'no inline <style> and no event-handler attribute in the page'));
         if (path === 'index.html' && /<script(?![^>]*\bsrc=)/.test(l)) out.push(hit(path, i + 1, 'no inline <script>: the CSP forbids it'));
       });
@@ -124,18 +124,25 @@ export const RULES: Readonly<Record<string, Rule>> = {
     return out;
   },
   'url-binding': (f) => {
-    // A bound link or source is a URL the page will follow or load: only the in-app path builder may make one, and a literal `javascript:` is never fine.
+    // A bound link or source is a URL the page will follow or load: only the in-app path builder may make one. Both quote styles, the same-name
+    // shorthand (`:href` with no value) and a dynamic argument are covered; `v-bind="object"` is its own rule.
     const out: string[] = [];
     for (const [path, text] of srcFiles(f)) {
       lines(stripComments(text)).forEach((l, i) => {
         if (/javascript\s*:|data\s*:text\/html/i.test(l)) out.push(hit(path, i + 1, 'a javascript: or data: URL'));
-        for (const m of l.matchAll(/(?:v-bind:|:)(href|src|action|formaction|xlink:href|srcset|poster|data)\s*=\s*"([^"]*)"/g)) {
-          if (!/^appPath\(/.test((m[2] ?? '').trim())) out.push(hit(path, i + 1, `a bound ${m[1] ?? ''} must be built by appPath('/literal/{x}', { x }), not written by hand`));
+        for (const m of l.matchAll(/(?:v-bind:|:)(href|src|action|formaction|xlink:href|srcset|poster|data|ping|manifest|codebase)(?![\w-])(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)) {
+          const value = (m[2] ?? m[3] ?? '').trim();
+          if (!/^appPath\(/.test(value)) out.push(hit(path, i + 1, `a bound ${m[1] ?? ''} must be built by appPath('/literal/{x}', { x }), not written by hand or left to the same-name shorthand`));
         }
+        if (/(?:v-bind:|:)\[/.test(l)) out.push(hit(path, i + 1, 'a dynamic attribute name (:[name]) can be href or src: name the attribute'));
       });
     }
     return out;
   },
+  // `v-bind="object"` can carry any attribute (href, src, style, an event) and no text rule can see inside the object: refused outside src/ui (ESLint refuses it too).
+  'v-bind-object': (f) => scan(f, /\bv-bind\s*=|\bv-on\s*=|\bv-bind\s*:\s*\[/, 'v-bind="object" is refused outside src/ui: write each attribute', (p) => isSrc(p) && p.endsWith('.vue') && !p.startsWith('src/ui/')),
+  // `<component :is>` renders whatever the expression names: a component, or any tag name.
+  'dynamic-component': (f) => scan(f, /<component\b|\bresolveDynamicComponent\b|(?:v-bind:|:)is\s*=|\bis\s*=\s*["']vue:|\bcreateVNode\s*\(\s*[a-z]/, 'no dynamic component: write the element or import the component'),
   'dataview-slots': (f) => {
     const out: string[] = [];
     for (const [path, text] of srcFiles(f)) {

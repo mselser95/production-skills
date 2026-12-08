@@ -53,7 +53,7 @@ const shown = computed<Shown>(() => {
 <template>
   <div ref="region" tabindex="-1" aria-live="polite" :aria-busy="shown.kind === 'loading'" class="web-region">
     <slot v-if="shown.kind === 'loading'" name="loading" />
-    <slot v-else-if="shown.kind === 'error'" name="error" v-bind="shown.info" />
+    <slot v-else-if="shown.kind === 'error'" name="error" :view="shown.info.view" :retry="shown.info.retry" />
     <slot v-else-if="shown.kind === 'empty'" name="empty" />
     <slot v-else name="ready" :value="shown.value" />
   </div>
