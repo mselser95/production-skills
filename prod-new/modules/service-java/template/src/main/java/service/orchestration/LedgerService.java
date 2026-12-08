@@ -23,6 +23,8 @@ public final class LedgerService {
   private final SeenWindow seen;
   private Ledger ledger = Ledger.empty();
   private boolean unrecovered;
+  private boolean recovered;
+  private boolean used;
 
   public LedgerService(EventStore store, Telemetry telemetry) {
     this(store, telemetry, DEFAULT_WINDOW);
@@ -44,6 +46,12 @@ public final class LedgerService {
    * command instead of serving a ledger rebuilt from part of the journal.
    */
   public synchronized void recover(Iterable<Event> journaled) {
+    if (used || recovered) {
+      // folding a journal onto existing state would double the balance: refuse, do not reset
+      throw new IllegalStateException(
+          "recover runs once, on a fresh service, before the first command");
+    }
+    used = true;
     int index = 0;
     for (Event e : journaled) {
       Decision d = ledger.decide(e, false);
@@ -53,15 +61,17 @@ public final class LedgerService {
             "corrupt journal: entry " + index + " (id=" + e.id() + ") replays as " + d.outcome());
       }
       ledger = d.next();
-      seen.add(e.id());
+      seen.refresh(e.id());
       index++;
     }
+    recovered = true;
     telemetry.balance(ledger.balance());
   }
 
   /** Applies one event; the whole command runs in one span named svc.deposit or svc.withdraw. */
   public synchronized Outcome apply(Event event) {
     requireRecovered();
+    used = true;
     String command = event.kind().name().toLowerCase(Locale.ROOT);
     return telemetry.span(
         "svc." + command,
@@ -76,6 +86,22 @@ public final class LedgerService {
           telemetry.command(command, decision.outcome());
           return decision.outcome();
         });
+  }
+
+  /**
+   * Readiness: true only once {@link #recover} has succeeded (false before it and after a failure).
+   */
+  public synchronized boolean recovered() {
+    return recovered && !unrecovered;
+  }
+
+  /** Why the service is not ready, for the readiness body. */
+  public synchronized String notReadyReason() {
+    return unrecovered ? "recovery failed" : recovered ? "" : "recovering";
+  }
+
+  synchronized java.util.List<String> seenIds() {
+    return seen.ids();
   }
 
   public synchronized long balance() {

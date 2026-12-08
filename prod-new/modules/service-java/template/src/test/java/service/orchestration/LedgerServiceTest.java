@@ -16,7 +16,7 @@ import service.core.Event.Kind;
 import service.core.Outcome;
 
 class LedgerServiceTest {
-  private static class Spy implements Telemetry {
+  static class Spy implements Telemetry {
     final List<String> calls = new ArrayList<>();
 
     @Override
@@ -226,6 +226,46 @@ class LedgerServiceTest {
     LedgerService s = new LedgerService(e -> {}, new Spy(), 5);
     s.recover(journal);
     assertEquals(3, s.balance());
+  }
+
+  @Test
+  void anIdJournaledTwiceSitsAtItsLastApplicationAfterRecovery() {
+    // live with a window of 1 the journal [a, b, a] is possible (each id left the window before
+    // its repeat); rebuilt with a window of 3 the order must be b, a (a at the back)
+    List<Event> journal = List.of(dep("a"), dep("b"), dep("a"));
+    LedgerService s = new LedgerService(e -> {}, new Spy(), 3);
+    s.recover(journal);
+    assertEquals(List.of("b", "a"), s.seenIds());
+    s.apply(dep("c"));
+    s.apply(dep("d"));
+    // b was the oldest and left; a, the most recent application of the two, is still remembered
+    assertEquals(Outcome.DUPLICATE, s.apply(dep("a")));
+    assertEquals(Outcome.APPLIED, s.apply(dep("b")));
+  }
+
+  @Test
+  void recoverRefusesToRunTwiceOrAfterACommandInsteadOfDoublingTheBalance() {
+    LedgerService twice = new LedgerService(e -> {}, new Spy(), 4);
+    twice.recover(List.of(dep("a")));
+    assertThrows(IllegalStateException.class, () -> twice.recover(List.of(dep("a"))));
+    assertEquals(1, twice.balance());
+    LedgerService used = new LedgerService(e -> {}, new Spy(), 4);
+    used.apply(dep("a"));
+    assertThrows(IllegalStateException.class, () -> used.recover(List.of(dep("b"))));
+    assertEquals(1, used.balance());
+  }
+
+  @Test
+  void aServiceIsRecoveredOnlyAfterASuccessfulRecover() {
+    LedgerService fresh = new LedgerService(e -> {}, new Spy(), 4);
+    assertEquals(false, fresh.recovered());
+    assertEquals("recovering", fresh.notReadyReason());
+    fresh.recover(List.of(dep("a")));
+    assertEquals(true, fresh.recovered());
+    LedgerService bad = new LedgerService(e -> {}, new Spy(), 4);
+    assertThrows(IllegalStateException.class, () -> bad.recover(List.of(wd("a", 1))));
+    assertEquals(false, bad.recovered());
+    assertEquals("recovery failed", bad.notReadyReason());
   }
 
   @Test
