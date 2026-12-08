@@ -383,7 +383,7 @@ require_relative '../shell/log'"
 # kills the fake "container"), and can simulate a name conflict (FAKE_CONFLICT), a hang (FAKE_SLEEP), a foreign id written into every mounted
 # path (FAKE_FOREIGN=<id>), a corrupt cidfile (FAKE_CIDCONTENT=garbage|two), a failing build (FAKE_BUILDFAIL), an existing image tag
 # (FAKE_TAG_EXISTS), a build that takes FAKE_BUILD_SLEEP seconds and leaves a labelled partial image the moment it starts, a run that records the signals it receives (FAKE_SIGLOG) or ignores TERM (FAKE_IGNORE_TERM), and the run's exit code
-# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img build sig stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
+# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img build sig second stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
 cleanup_cases() {
   local work="$1" unit="$2" label="$3" groups="${4:-}" fb="$1/fakebin" log="$1/docker.log" created="$1/created" tmpd="$1/tmpd" sig="$1/siglog" pidf="$1/fake.pid"
   mkdir -p "$fb" "$tmpd"
@@ -465,7 +465,9 @@ FAKE
     for _ in $(seq 1 50); do [ -s "$created" ] && break; sleep 0.1; done
     ( sleep "$wd"; kill -9 "$wp" 2>/dev/null ) >/dev/null 2>&1 &
     wdp=$!
-    kill -s "$s" "$wp"; wait "$wp"; rc=$?
+    kill -s "${s%%+*}" "$wp"
+    if [[ $s == *+* ]]; then sleep 0.5; kill -s "${s#*+}" "$wp"; fi   # "TERM+INT": a second signal while the first is being handled
+    wait "$wp"; rc=$?
     kill "$wdp" 2>/dev/null; wait "$wdp" 2>/dev/null
     [ ! -s "$pidf" ] || kill -9 "$(cat "$pidf")" 2>/dev/null
     return 0
@@ -546,6 +548,14 @@ FAKE
     sigrun INT 4 $name
     if [ "$rc" = 130 ] && grep -Eq '^(INT|TERM)$' "$sig" && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: INT reaches the client, exit 130, the container is removed by id"; else echo "FAIL $label: INT: rc $rc (want 130), client saw '$(tr '\n' ' ' <"$sig")', removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
   fi
+  if want second; then # (l) a SECOND signal while the first is handled ends it at once, with the first signal's code (143 after TERM, 130 after INT)
+    local s2 w2
+    for s2 in TERM+TERM INT+INT; do
+      w2=143; [[ $s2 == INT* ]] && w2=130
+      sigrun "$s2" 4 FAKE_IGNORE_TERM=1 $name
+      if [ "$rc" = "$w2" ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a second signal ($s2) ends it at once with the first signal's code $w2, the container removed by id"; else echo "FAIL $label: $s2: rc $rc (want $w2), removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
+    done
+  fi
   if want ign; then # (i) a container that ignores TERM does not hang the wrapper: it gives up after its grace and removes the container by id
     sigrun TERM 20 FAKE_IGNORE_TERM=1 $name
     if [ "$rc" = 143 ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a client that ignores TERM is bounded (exit 143, then removed by id)"; else echo "FAIL $label: ignoring TERM: rc $rc (want 143), removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
@@ -603,6 +613,8 @@ if [ -z "${SELFTEST_RULE:-}" ] && command -v timeout >/dev/null; then
   cc_job 'live-noguard' live 'guard' gates/live.sh 'if docker image inspect "$tag" >/dev/null 2>&1; then' 'if false; then' &
   cc_job 'live-rmitag' live 'img build' gates/live.sh 'docker rmi "$img"' 'docker rmi "$tag"' &
   cc_job 'live-nolabel' live 'build' gates/live.sh '--filter "label=$lab"' '--filter "label=none"' &
+  cc_job 'in-ruby-nosecond' in-ruby 'second' gates/in-ruby.sh 'trap "exit $1" TERM INT' 'trap ":" TERM INT' &
+  cc_job 'live-nosecond' live 'second' gates/live.sh 'trap "exit $1" TERM INT' 'trap ":" TERM INT' &
   wait
   if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.in-ruby-real"; then bad "in-ruby: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.in-ruby-real" | head -2 | tr '\n' '|')"; else ok "in-ruby: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.in-ruby-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-name"; then bad "in-ruby: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.in-ruby-name"; then ok "in-ruby: a trap that removes by name -> RED (behaviour)"; else bad "in-ruby: a trap that removes by name stayed green"; fi
@@ -623,6 +635,8 @@ if [ -z "${SELFTEST_RULE:-}" ] && command -v timeout >/dev/null; then
   if grep -q 'SELFTEST BUG' "$work/cc.live-noguard"; then bad "live: mutant did not apply (noguard)"; elif grep -q '^FAIL' "$work/cc.live-noguard"; then ok "live: no refusal of a pre-existing image tag -> RED (behaviour)"; else bad "live: no refusal of a pre-existing image tag stayed green"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-rmitag"; then bad "live: mutant did not apply (rmitag)"; elif grep -q '^FAIL' "$work/cc.live-rmitag"; then ok "live: an image removed by tag, not by id -> RED (behaviour)"; else bad "live: an image removed by tag, not by id stayed green"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-nolabel"; then bad "live: mutant did not apply (nolabel)"; elif grep -q '^FAIL' "$work/cc.live-nolabel"; then ok "live: no removal of the partial image by label -> RED (behaviour)"; else bad "live: no removal of the partial image by label stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nosecond"; then bad "in-ruby: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.in-ruby-nosecond"; then ok "in-ruby: no immediate exit on a second signal -> RED (behaviour)"; else bad "in-ruby: no immediate exit on a second signal stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.live-nosecond"; then bad "live: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.live-nosecond"; then ok "live: no immediate exit on a second signal -> RED (behaviour)"; else bad "live: no immediate exit on a second signal stayed green"; fi
 fi
 mutant 'in-ruby: a cidfile under the mounted unit' container-cleanup 'gates/in-ruby.sh' 'args+=(--cidfile "$cidd/cid")' 'args+=(--cidfile "$unit/cid")' 'not the private'
 mutant 'in-ruby: a run without --cidfile' container-cleanup 'gates/in-ruby.sh' 'args+=(--cidfile "$cidd/cid")' ':' 'has no --cidfile'
@@ -641,6 +655,11 @@ mutant 'live: a line continuation between docker and run without --cidfile' cont
   run -d ' 'has no --cidfile'
 mutant 'live: `podman run` without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg podman run -d ' 'has no --cidfile'
 mutant 'live: a variable-held binary ("$DOCKER" run) without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg "$DOCKER" run -d ' 'has no --cidfile'
+mutant 'live: docker compose run without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg docker compose run -d ' 'has no --cidfile'
+mutant 'live: docker-compose run without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg docker-compose run -d ' 'has no --cidfile'
+mutant 'live: docker create (the start comes after) without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg docker create -d ' 'has no --cidfile'
+mutant 'live: nerdctl run without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg nerdctl run -d ' 'has no --cidfile'
+mutant 'live: nerdctl container run without --cidfile' container-cleanup 'gates/live.sh' 'run_fg docker run -d --cidfile "$cidd/cid" ' 'run_fg nerdctl container run -d ' 'has no --cidfile'
 mutant 'live: a `podman rm` by name' container-cleanup 'gates/live.sh' 'docker rm -f "$id"' 'podman rm -f "by-name"' 'only .docker rm -f'
 mutant 'live: a `docker image prune`' container-cleanup 'gates/live.sh' 'rm -rf "$cidd"' 'docker image prune -f; rm -rf "$cidd"' 'prune'
 [ -z "${SELFTEST_RULE:-}" ] || { echo "service-ruby-selftest: $pass ok, $fail failed, $((SECONDS - t0))s"; [ "$fail" -eq 0 ]; exit; }

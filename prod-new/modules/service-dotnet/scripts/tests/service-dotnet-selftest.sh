@@ -983,7 +983,7 @@ CC_HARNESS = r'''
 # kills the fake "container"), and can simulate a name conflict (FAKE_CONFLICT), a hang (FAKE_SLEEP), a foreign id written into every mounted
 # path (FAKE_FOREIGN=<id>), a corrupt cidfile (FAKE_CIDCONTENT=garbage|two), a failing build (FAKE_BUILDFAIL), an existing image tag
 # (FAKE_TAG_EXISTS), a build that takes FAKE_BUILD_SLEEP seconds and leaves a labelled partial image the moment it starts, a run that records the signals it receives (FAKE_SIGLOG) or ignores TERM (FAKE_IGNORE_TERM), and the run's exit code
-# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img build sig stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
+# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img build sig second stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
 cleanup_cases() {
   local work="$1" unit="$2" label="$3" groups="${4:-}" fb="$1/fakebin" log="$1/docker.log" created="$1/created" tmpd="$1/tmpd" sig="$1/siglog" pidf="$1/fake.pid"
   mkdir -p "$fb" "$tmpd"
@@ -1065,7 +1065,9 @@ FAKE
     for _ in $(seq 1 50); do [ -s "$created" ] && break; sleep 0.1; done
     ( sleep "$wd"; kill -9 "$wp" 2>/dev/null ) >/dev/null 2>&1 &
     wdp=$!
-    kill -s "$s" "$wp"; wait "$wp"; rc=$?
+    kill -s "${s%%+*}" "$wp"
+    if [[ $s == *+* ]]; then sleep 0.5; kill -s "${s#*+}" "$wp"; fi   # "TERM+INT": a second signal while the first is being handled
+    wait "$wp"; rc=$?
     kill "$wdp" 2>/dev/null; wait "$wdp" 2>/dev/null
     [ ! -s "$pidf" ] || kill -9 "$(cat "$pidf")" 2>/dev/null
     return 0
@@ -1146,6 +1148,14 @@ FAKE
     sigrun INT 4 $name
     if [ "$rc" = 130 ] && grep -Eq '^(INT|TERM)$' "$sig" && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: INT reaches the client, exit 130, the container is removed by id"; else echo "FAIL $label: INT: rc $rc (want 130), client saw '$(tr '\n' ' ' <"$sig")', removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
   fi
+  if want second; then # (l) a SECOND signal while the first is handled ends it at once, with the first signal's code (143 after TERM, 130 after INT)
+    local s2 w2
+    for s2 in TERM+TERM INT+INT; do
+      w2=143; [[ $s2 == INT* ]] && w2=130
+      sigrun "$s2" 4 FAKE_IGNORE_TERM=1 $name
+      if [ "$rc" = "$w2" ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a second signal ($s2) ends it at once with the first signal's code $w2, the container removed by id"; else echo "FAIL $label: $s2: rc $rc (want $w2), removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
+    done
+  fi
   if want ign; then # (i) a container that ignores TERM does not hang the wrapper: it gives up after its grace and removes the container by id
     sigrun TERM 20 FAKE_IGNORE_TERM=1 $name
     if [ "$rc" = 143 ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a client that ignores TERM is bounded (exit 143, then removed by id)"; else echo "FAIL $label: ignoring TERM: rc $rc (want 143), removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
@@ -1170,7 +1180,7 @@ def cc_cases():
         hf = os.path.join(base, "harness.sh")
         with open(hf, "w", encoding="utf-8") as fh:
             fh.write(CC_HARNESS)
-        muts = {'name': ('docker rm -f "$id"', 'docker rm -f "by-name"', 'b e'), 'valid': ('[[ $id =~ ^[0-9a-f]{64}$ ]]', 'true', 'b e'), 'trap': ('trap cleanup EXIT', ':', 'b e'), 'nocid': ('--cidfile "$cidd/cid" ', '', 'b e'), 'nofwd': ('kill -s TERM "$child" 2>/dev/null || true', ':', 'sig'), 'fg': ('  "$@" <&0 &\n  child=$!\n  local r=0\n  wait "$child" || r=$?', '  local r=0\n  "$@" <&0 || r=$?', 'sig'), 'mask': ('rm -rf "$cidd"', 'rm -rf "$cidd"; exit 0 #', 'c'), 'nostdin': ('"$@" <&0 &', '"$@" &', 'stdin')}
+        muts = {'name': ('docker rm -f "$id"', 'docker rm -f "by-name"', 'b e'), 'valid': ('[[ $id =~ ^[0-9a-f]{64}$ ]]', 'true', 'b e'), 'trap': ('trap cleanup EXIT', ':', 'b e'), 'nocid': ('--cidfile "$cidd/cid" ', '', 'b e'), 'nofwd': ('kill -s TERM "$child" 2>/dev/null || true', ':', 'sig'), 'fg': ('  "$@" <&0 &\n  child=$!\n  local r=0\n  wait "$child" || r=$?', '  local r=0\n  "$@" <&0 || r=$?', 'sig'), 'mask': ('rm -rf "$cidd"', 'rm -rf "$cidd"; exit 0 #', 'c'), 'nostdin': ('"$@" <&0 &', '"$@" &', 'stdin'), 'nosecond': ('trap "exit $1" TERM INT', 'trap ":" TERM INT', 'second')}
         jobs = {}
         def job(jid, mutation=None, groups=""):
             d = os.path.join(base, jid)
@@ -1191,7 +1201,7 @@ def cc_cases():
         shutil.rmtree(base, ignore_errors=True)
         o = res["real"]
         say("FAIL" not in o and o.count("\nok ") + o.startswith("ok ") >= 13, "in-dotnet: removes only the container it created (conflict, timeout, normal exit, foreign id in a mounted path, garbage and two-line cidfiles, TMPDIR inside the unit; %d behaviours)" % o.count("\nok ") if o else "no output")
-        desc = {'name': 'a trap that removes by name', 'valid': 'no 64-hex check on the cidfile', 'trap': 'no exit trap', 'nocid': 'no --cidfile on the run', 'nofwd': 'a signal that is not forwarded to the client', 'fg': 'the client back in the foreground', 'mask': 'a trap that masks the exit code', 'nostdin': "a background client without the caller's stdin"}
+        desc = {'name': 'a trap that removes by name', 'valid': 'no 64-hex check on the cidfile', 'trap': 'no exit trap', 'nocid': 'no --cidfile on the run', 'nofwd': 'a signal that is not forwarded to the client', 'fg': 'the client back in the foreground', 'mask': 'a trap that masks the exit code', 'nostdin': "a background client without the caller's stdin", 'nosecond': 'no immediate exit on a second signal'}
         for k in muts:
             r = res[k]
             if r is None:
@@ -1211,6 +1221,11 @@ def cc_cases():
     case("container-cleanup", "in-dotnet.sh: a line continuation between docker and run without --cidfile", wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(docker \\\n  run --rm --init ', "has no --cidfile")
     case("container-cleanup", "in-dotnet.sh: `podman run` without --cidfile", wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(podman run --rm --init ', "has no --cidfile")
     case("container-cleanup", "in-dotnet.sh: a variable-held binary (\"$DOCKER\" run) without --cidfile", wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=("$DOCKER" run --rm --init ', "has no --cidfile")
+    case("container-cleanup", 'in-dotnet.sh: docker compose run without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(docker compose run --init ', "has no --cidfile")
+    case("container-cleanup", 'in-dotnet.sh: docker-compose run without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(docker-compose run --init ', "has no --cidfile")
+    case("container-cleanup", 'in-dotnet.sh: docker create (the start comes after) without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(docker create --init ', "has no --cidfile")
+    case("container-cleanup", 'in-dotnet.sh: nerdctl run without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(nerdctl run --init ', "has no --cidfile")
+    case("container-cleanup", 'in-dotnet.sh: nerdctl container run without --cidfile', wrel, 'cmd=(docker run --rm --init --cidfile "$cidd/cid" ', 'cmd=(nerdctl container run --init ', "has no --cidfile")
 cc_cases()
 
 # ---- the header cannot drift ----------------------------------------------------------------------------------------------------------

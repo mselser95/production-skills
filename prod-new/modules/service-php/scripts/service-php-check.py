@@ -825,8 +825,8 @@ PINS = {
     "docker/php-prod.ini": "f1c3b7aca7d79a0c7bf3efe3d7a63af4778136987c19fe0c6641ad56409c51a1",
     "gates/assert-infection.php": "de94dac7226fb02ebcfa46f7a11a81227cb0ec298fcbdf5ca7ebb1ad14be61dd",
     "gates/base-check.sh": "ffda5867325151b65cab2234cfbfaf47e6a6a1b2e50b8b9d8cab5c79a3b25b42",
-    "gates/image.sh": "faea759086229e032eb5ceaf7d34b3017e5576fe70998796c74d579ab1913da4",
-    "gates/in-php.sh": "da80799f816693714aa92862267d230fba2ca0e9702943bba8bf5950ec028c35",
+    "gates/image.sh": "b9cdddccfbebee326882439c60b62fcde19e6d280a4ef6fa388dd5787866a297",
+    "gates/in-php.sh": "91cfe92af41fad0bc5a4b81bd04fa9d91c52c620ea71a9bac44a3ee700c4a3e0",
     "gates/policy.php": "9a8fef6833a251ff165bc2e5bd3770e319d6ebd269586e18b9f33164ddda4b2d",
     "gates/repin.sh": "ef557b5c615a166bb9b37ac0cef9a7c03694adb77b6fa51a87390b3cd62db9ee",
     "gates/run-tests.php": "f0e29d276db347260a414f0cb04e8d593f7f0e315f26f1eb87205dd6c789af55",
@@ -1379,8 +1379,8 @@ def norm(rel):
 # container could otherwise write another container's id there), after validating the id as 64 lowercase hex, on EXIT, INT and TERM.
 # The container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}); `run` may follow `container`, and a line
 # continuation between the words is joined before matching.
-_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?)"""
-_RUN = _DK + r"\s+(?:container\s+)?run\b"
+_DK = r"""(?:\bdocker(?:-compose)?|\bpodman|\bnerdctl|"?\$\{?DOCKER\w*\}?"?)"""
+_RUN = _DK + r"\s+(?:(?:container|compose)\s+)?(?:run|create)\b"
 
 def cleanup_problems(txt):
     code = [l for l in txt.splitlines() if not l.lstrip().startswith("#")]

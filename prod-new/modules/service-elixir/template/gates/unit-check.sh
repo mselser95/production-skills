@@ -99,10 +99,10 @@ DEPS = {"bandit": None, "plug": None, "telemetry": None, "stream_data": ":test",
 OVERRIDES = {"hex_core"}  # a dependency forced past its parent's range, recorded in mix.exs with its reason
 
 
-# the container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}, $(DOCKER) in a recipe); `run` may follow
-# `container`; a line continuation between the words is joined before matching
-_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?|\$\(DOCKER\w*\))"""
-_DRUN = _DK + r"\s+(?:container\s+)?run\b"
+# the container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}, $(DOCKER) in a recipe); `run`/`create` may follow
+# `container` or `compose`; a line continuation between the words is joined before matching
+_DK = r"""(?:\bdocker(?:-compose)?|\bpodman|\bnerdctl|"?\$\{?DOCKER\w*\}?"?|\$\(DOCKER\w*\))"""
+_DRUN = _DK + r"\s+(?:(?:container|compose)\s+)?(?:run|create)\b"
 def _logical(t):
     out, cur, n0 = [], "", 0
     for n, l in enumerate(t.splitlines(), 1):
@@ -733,7 +733,7 @@ def _():
         gcodej = re.sub(r"\\\n[ \t]*", " ", gcode)
         mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', gcode))
         for m in re.finditer(_DRUN, gcodej):
-            stmt = gcode[m.start():]
+            stmt = gcodej[m.start():]
             e = re.search(r"\n(?=[^ \t])", stmt)
             stmt = stmt[:e.start()] if e else stmt
             cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', stmt)

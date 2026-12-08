@@ -74,7 +74,8 @@ run_fg() { # <command...>: run it as a background job and wait for it
   return "$r"
 }
 on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then exit (the EXIT trap removes the container)
-  trap 'exit 143' TERM INT
+  # shellcheck disable=SC2064  # expanded NOW on purpose: the first signal's exit code
+  trap "exit $1" TERM INT   # a second signal exits at once (still through the EXIT trap), with the first signal's code: 143 after TERM, 130 after INT
   if [ -n "$child" ]; then
     kill -s TERM "$child" 2>/dev/null || true
     for _ in $(seq 1 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.2; done

@@ -443,7 +443,7 @@ fi
 # kills the fake "container"), and can simulate a name conflict (FAKE_CONFLICT), a hang (FAKE_SLEEP), a foreign id written into every mounted
 # path (FAKE_FOREIGN=<id>), a corrupt cidfile (FAKE_CIDCONTENT=garbage|two), a failing build (FAKE_BUILDFAIL), an existing image tag
 # (FAKE_TAG_EXISTS), a build that takes FAKE_BUILD_SLEEP seconds and leaves a labelled partial image the moment it starts, a run that records the signals it receives (FAKE_SIGLOG) or ignores TERM (FAKE_IGNORE_TERM), and the run's exit code
-# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img build sig stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
+# (FAKE_RC). [groups] = space-separated subset of: a b c d e g img build sig second stdin ign guard (default: all). Prints `ok <msg>` / `FAIL <msg>`.
 cleanup_cases() {
   local work="$1" unit="$2" label="$3" groups="${4:-}" fb="$1/fakebin" log="$1/docker.log" created="$1/created" tmpd="$1/tmpd" sig="$1/siglog" pidf="$1/fake.pid"
   mkdir -p "$fb" "$tmpd"
@@ -525,7 +525,9 @@ FAKE
     for _ in $(seq 1 50); do [ -s "$created" ] && break; sleep 0.1; done
     ( sleep "$wd"; kill -9 "$wp" 2>/dev/null ) >/dev/null 2>&1 &
     wdp=$!
-    kill -s "$s" "$wp"; wait "$wp"; rc=$?
+    kill -s "${s%%+*}" "$wp"
+    if [[ $s == *+* ]]; then sleep 0.5; kill -s "${s#*+}" "$wp"; fi   # "TERM+INT": a second signal while the first is being handled
+    wait "$wp"; rc=$?
     kill "$wdp" 2>/dev/null; wait "$wdp" 2>/dev/null
     [ ! -s "$pidf" ] || kill -9 "$(cat "$pidf")" 2>/dev/null
     return 0
@@ -606,6 +608,14 @@ FAKE
     sigrun INT 4 $name
     if [ "$rc" = 130 ] && grep -Eq '^(INT|TERM)$' "$sig" && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: INT reaches the client, exit 130, the container is removed by id"; else echo "FAIL $label: INT: rc $rc (want 130), client saw '$(tr '\n' ' ' <"$sig")', removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
   fi
+  if want second; then # (l) a SECOND signal while the first is handled ends it at once, with the first signal's code (143 after TERM, 130 after INT)
+    local s2 w2
+    for s2 in TERM+TERM INT+INT; do
+      w2=143; [[ $s2 == INT* ]] && w2=130
+      sigrun "$s2" 4 FAKE_IGNORE_TERM=1 $name
+      if [ "$rc" = "$w2" ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a second signal ($s2) ends it at once with the first signal's code $w2, the container removed by id"; else echo "FAIL $label: $s2: rc $rc (want $w2), removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
+    done
+  fi
   if want ign; then # (i) a container that ignores TERM does not hang the wrapper: it gives up after its grace and removes the container by id
     sigrun TERM 20 FAKE_IGNORE_TERM=1 $name
     if [ "$rc" = 143 ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a client that ignores TERM is bounded (exit 143, then removed by id)"; else echo "FAIL $label: ignoring TERM: rc $rc (want 143), removals '$(grep '^rm ' "$log" | head -2 | tr '\n' '|')'"; fi
@@ -666,6 +676,8 @@ if [ -z "${ONLY_RULE:-}" ] && command -v timeout >/dev/null; then
   cc_job 'in-php-nokeep' in-php 'build' gates/in-php.sh 'if [ ! -s "$cidd/iid" ]; then' 'if true; then' &
   cc_job 'image-rmitag' image 'img build' gates/image.sh 'docker rmi "$img"' 'docker rmi "$tag"' &
   cc_job 'image-nolabel' image 'build' gates/image.sh '--filter "label=$lab"' '--filter "label=none"' &
+  cc_job 'in-php-nosecond' in-php 'second' gates/in-php.sh 'trap "exit $1" TERM INT' 'trap ":" TERM INT' &
+  cc_job 'image-nosecond' image 'second' gates/image.sh 'trap "exit $1" TERM INT' 'trap ":" TERM INT' &
   wait
   if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.in-php-real"; then no "in-php: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.in-php-real" | head -2 | tr '\n' '|')"; else ok "in-php: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.in-php-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-name"; then no "in-php: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.in-php-name"; then ok "in-php: a trap that removes by name -> RED (behaviour)"; else no "in-php: a trap that removes by name stayed green"; fi
@@ -689,6 +701,8 @@ if [ -z "${ONLY_RULE:-}" ] && command -v timeout >/dev/null; then
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-nokeep"; then no "in-php: mutant did not apply (nokeep)"; elif grep -q '^FAIL' "$work/cc.in-php-nokeep"; then ok "in-php: a finished cache image removed too -> RED (behaviour)"; else no "in-php: a finished cache image removed too stayed green"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-rmitag"; then no "image: mutant did not apply (rmitag)"; elif grep -q '^FAIL' "$work/cc.image-rmitag"; then ok "image: an image removed by tag, not by id -> RED (behaviour)"; else no "image: an image removed by tag, not by id stayed green"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-nolabel"; then no "image: mutant did not apply (nolabel)"; elif grep -q '^FAIL' "$work/cc.image-nolabel"; then ok "image: no removal of the partial image by label -> RED (behaviour)"; else no "image: no removal of the partial image by label stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.in-php-nosecond"; then no "in-php: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.in-php-nosecond"; then ok "in-php: no immediate exit on a second signal -> RED (behaviour)"; else no "in-php: no immediate exit on a second signal stayed green"; fi
+  if grep -q 'SELFTEST BUG' "$work/cc.image-nosecond"; then no "image: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.image-nosecond"; then ok "image: no immediate exit on a second signal -> RED (behaviour)"; else no "image: no immediate exit on a second signal stayed green"; fi
 fi
 case_ 'in-php: a cidfile under the mounted unit' container-cleanup 'not the private' 'gates/in-php.sh' '--cidfile "$cidd/cid" ' '--cidfile "$unit/cid" '
 case_ 'in-php: a run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' '--cidfile "$cidd/cid" ' ''
@@ -707,6 +721,11 @@ case_ 'in-php: a line continuation between docker and run without --cidfile' con
   run --rm --init '
 case_ 'in-php: `podman run` without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg podman run --rm --init '
 case_ 'in-php: a variable-held binary ("$DOCKER" run) without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg "$DOCKER" run --rm --init '
+case_ 'in-php: docker compose run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg docker compose run --init '
+case_ 'in-php: docker-compose run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg docker-compose run --init '
+case_ 'in-php: docker create (the start comes after) without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg docker create --init '
+case_ 'in-php: nerdctl run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg nerdctl run --init '
+case_ 'in-php: nerdctl container run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' 'run_fg docker run --rm --init --cidfile "$cidd/cid" ' 'run_fg nerdctl container run --init '
 case_ 'image: a `podman rm` by name' container-cleanup 'only .docker rm -f' 'gates/image.sh' 'docker rm -f "$id"' 'podman rm -f "by-name"'
 case_ 'image: a `docker image prune`' container-cleanup 'prune' 'gates/image.sh' 'rm -rf "$cidd"' 'docker image prune -f; rm -rf "$cidd"'
 echo "service-php-selftest: $((SECONDS - t0)) s"
