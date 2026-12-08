@@ -1,0 +1,14 @@
+# oracle/observability/image.lock - exporter and rule-test images, pinned by index digest. Resolved 2026-12-08 from the vendor registry.
+# The exporter is the VENDOR's oracle-db-appdev-monitoring (image container-registry.oracle.com/database/observability-exporter, tag 2.5.3 = the newest
+# release on 2026-12-08, published 2026-12-03): licence UPL 1.0 per the registry page, "provided in the container image" (the source repository's
+# LICENSE.txt is MIT). Anonymous pull, no click-through. The community oracledb_exporter (iamseth) is the project it was forked from; not used.
+# The prometheus pin is the one the other database modules verified (promtool check/test rules).
+verified_utc = 2026-12-08
+
+exporter.image = container-registry.oracle.com/database/observability-exporter
+exporter.tag = 2.5.3
+exporter.digest = sha256:3cfbbffd38744d563889442610da76936cfc7b203e2cca79c8272d9d377669ce
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

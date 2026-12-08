@@ -1,0 +1,2 @@
+# external-metrics.txt - series an alert uses that the exporter does not produce. Format: `name   # why`. Not checked live.
+# (none: this module has no backup-age alert; the drill is a live proof, not a scheduled job)
