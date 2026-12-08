@@ -56,6 +56,9 @@ keep() { # keep 'shell edit': a LEGITIMATE edit; the check must stay green (guar
 mut PIN-LOCK       'sub mongo/image.lock "mongo.tag = 8.0.34" "mongo.tag = latest"'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.digest = sha256:b992" "mongo.digest = sha256:zz"'
 mut PIN-COMPOSE    'sub mongo/compose.yml "8.0.34@" "8.0.33@"'
+mut MIGRATION-LINT 'printf "db.getSiblingDB(\"app\").dropDatabase();\n" > mongo/migrations/0002_bad.js'
+mut MIGRATION-LINT 'printf "db.getSiblingDB(\"app\").items.dropIndex(\"sku_1\");\n" > mongo/migrations/0002_drop_declared.js'
+mut MIGRATION-LINT 'rm scripts/mongo_migration_lint.py'
 mut REPO-YAML      'printf "units:\n  - id: other\n    kind: database\n    language: mongodb\n    path: mongo\n    meta:\n      id: mongo\n" > repo.yaml'
 mut REPO-YAML      'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
 mut STALE          'sub mongo/image.lock "verified_utc = 2026-12-04" "verified_utc = 2020-01-01"'
@@ -249,6 +252,68 @@ keep 'sub mongo/compose.yml "      test: [\"CMD-SHELL\", \"mongosh --quiet --tls
         - CMD-SHELL
         - mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --eval quit(db.hello().isWritablePrimary ? 0 : 1)"'
 mutm HEALTHCHECK "the mongo service needs a healthcheck whose test uses isWritablePrimary" 'sub mongo/compose.yml "db.hello().isWritablePrimary ? 0 : 1" "db.hello().ok ? 0 : 1"'
+# ---- the migration lint (scripts/mongo_migration_lint.py): one bad and one good fixture per rule, the tokeniser's evasions, mutants of the lint itself ----
+LINT="$MOD/scripts/mongo_migration_lint.py"; FXD="$MOD/scripts/tests/js-lint-fixtures"; DECL=(--declared "$MOD/mongo/indexes/items.json")
+# lintc NAME EXPECT FILE... : EXPECT is a rule name (exit 1 and `FAIL <rule> `), `clean` (exit 0, no FAIL), or `exit:N`
+lintc() { local name=$1 want=$2; shift 2; total=$((total+1)); [ -z "$CNT" ] || return 0; local o rc
+  o=$(python3 -B -I "$LINT" "${DECL[@]}" "$@" 2>&1); rc=$?
+  case $want in
+    clean) [ "$rc" = 0 ] && ! grep -q '^FAIL ' <<<"$o" && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
+    exit:*) [ "$rc" = "${want#exit:}" ] && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
+    *) [ "$rc" = 1 ] && grep -q "^FAIL $want " <<<"$o" && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
+  esac
+  bad=1; echo "FAIL lint: $name (wanted $want, rc $rc): $(head -n 2 <<<"$o" | head -c 240)"; }
+# lintm NAME 'old' 'new' EXPECT FILE : the lint with ONE edit must now fail the expectation the real lint meets (the fixture is what notices the edit)
+lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; total=$((total+1)); [ -z "$CNT" ] || return 0; local m="$T/lintm.$total.py" o rc
+  if ! python3 -I - "$LINT" "$m" "$old" "$new" <<'PYM'
+import sys
+src = open(sys.argv[1]).read()
+if sys.argv[3] not in src: sys.exit(1)
+open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
+PYM
+  then bad=1; echo "FAIL lint mutant: $name: the edit did not apply"; return; fi
+  o=$(python3 -B -I "$m" "${DECL[@]}" "$file" 2>&1); rc=$?
+  if [ "$want" = clean ]; then [ "$rc" != 0 ] && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }
+  else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { pass=$((pass+1)); echo "RED  lint mutant: $name"; return; }; fi
+  bad=1; echo "FAIL lint mutant: $name stayed green"; }
+for pair in background_in_create_indexes_command:BACKGROUND-OPTION background_option:BACKGROUND-OPTION block_comment_before_statement:DROP-DATABASE call_inside_a_template:DROP-DATABASE \
+  collmod_quoted_keys:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_explicit_strict_error:COLLMOD-VALIDATOR-NO-STAGING collmod_validator_no_staging:COLLMOD-VALIDATOR-NO-STAGING \
+  comment_marker_inside_a_string:DROP-DATABASE delete_many_unbounded:UPDATE-MANY-UNBOUNDED drop_all_indexes:DROP-ALL-INDEXES drop_collection_command:DROP-COLLECTION \
+  drop_collection_method:DROP-COLLECTION drop_database:DROP-DATABASE drop_index_declared_by_key:DROP-INDEX-DECLARED drop_index_declared_by_name:DROP-INDEX-DECLARED \
+  drop_index_star:DROP-ALL-INDEXES line_comment_contains_a_block_opener:DROP-DATABASE line_comment_ends_at_newline:DROP-DATABASE regex_literal_looks_like_a_comment:DROP-DATABASE rename_collection_command:RENAME-COLLECTION \
+  rename_collection_method:RENAME-COLLECTION role_grant:ROLE-USER-CHANGE role_user_change:ROLE-USER-CHANGE server_admin:SERVER-ADMIN server_js_eval:SERVER-JS server_js_where:SERVER-JS \
+  suppression_leaks_to_next_statement:DROP-COLLECTION suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON suppression_without_reason:DROP-COLLECTION \
+  update_many_unbounded:UPDATE-MANY-UNBOUNDED update_multi_empty_filter:UPDATE-MANY-UNBOUNDED write_concern_weak_w0:WRITE-CONCERN-WEAK write_concern_weak_w1:WRITE-CONCERN-WEAK \
+  write_without_concern:WRITE-WITHOUT-CONCERN; do
+  lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.js"
+done
+for g in 0001_all_good decoys_in_comments_and_strings dynamic_options_are_not_judged reads_and_unrelated_names; do lintc "good $g is clean" clean "$FXD/good/$g.js"; done
+lintc "the module's own migrations are clean" clean "$MOD/mongo/migrations"
+mkdir -p "$T/emptydir"
+lintc "a directory with no .js file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
+lintc "--allow-empty says so and exits 0" exit:0 --allow-empty "$T/emptydir"
+lintc "a missing path is a usage error" exit:2 "$T/no-such-dir"
+lintm "comments are no longer comments" 'if raw.startswith("//", i):' 'if False:' DROP-DATABASE "$FXD/bad/line_comment_contains_a_block_opener.js"
+lintm "template expressions not read as code" 'if raw.startswith("${", j):' 'if False:' DROP-DATABASE "$FXD/bad/call_inside_a_template.js"
+lintm "regex literals not recognised" 'if prev is None or (prev.kind == "punct" and prev.text in PUNCT_BEFORE_REGEX)' 'if False and (prev.kind == "punct" and prev.text in PUNCT_BEFORE_REGEX)' DROP-DATABASE "$FXD/bad/regex_literal_looks_like_a_comment.js"
+lintm "string escapes ignored" 'if raw[j] == "\\" and j + 1 < n:
+                    buf.append(raw[j + 1]); j += 2; continue
+                buf.append' 'if False:
+                    buf.append(raw[j + 1]); j += 2; continue
+                buf.append' clean "$FXD/good/decoys_in_comments_and_strings.js"
+lintm "a suppression needs no reason" 'if not reason:' 'if False:' NO-REASON "$FXD/bad/suppression_without_reason.js"
+lintm "a suppression covers any later line" 'if ln == line: return True' 'if ln <= line: return True' DROP-COLLECTION "$FXD/bad/suppression_leaks_to_next_statement.js"
+lintm "declared indexes ignored" 'if (nm is not None and nm == d["name"]) or (kd is not None and kd == d["key"]):
+                        add("DROP-INDEX-DECLARED", i, "index %s is still declared and the explain gate'"'"'s queries need it" % d["name"]); break
+        if name == "dropIndexes":' 'if False:
+                        add("DROP-INDEX-DECLARED", i, "index %s is still declared and the explain gate'"'"'s queries need it" % d["name"]); break
+        if name == "dropIndexes":' DROP-INDEX-DECLARED "$FXD/bad/drop_index_declared_by_name.js"
+lintm "collMod needs no staging" 'if a != "dynamic" and l != "dynamic" and a != "warn" and l != "moderate":' 'if False:' COLLMOD-VALIDATOR-NO-STAGING "$FXD/bad/collmod_validator_no_staging.js"
+lintm "a warn action no longer stages" 'a != "warn" and l != "moderate"' 'True' clean "$FXD/good/0001_all_good.js"
+lintm "an empty filter is accepted" 'if empty and multi:' 'if False:' UPDATE-MANY-UNBOUNDED "$FXD/bad/update_many_unbounded.js"
+lintm "a write concern of w 1 is accepted" 'in ("0", "1"):' 'in ("0",):' WRITE-CONCERN-WEAK "$FXD/bad/write_concern_weak_w1.js"
+lintm "a write with a concern is flagged anyway" 'if not wc:' 'if True:' clean "$FXD/good/0001_all_good.js"
+lintm "unrelated functions named update/remove flagged" 'if name in WRITE_FNS and i > 0 and toks[i - 1].text == ".":' 'if name in WRITE_FNS:' clean "$FXD/good/reads_and_unrelated_names.js"
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]

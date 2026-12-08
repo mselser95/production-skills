@@ -24,6 +24,7 @@
 #   SCHEMA       any spelling of CREATE TABLE: InnoDB, PRIMARY KEY, explicit utf8mb4 + COLLATE, no FLOAT/DOUBLE/REAL, money-like columns DECIMAL, NOT NULL, CHECK + FK
 #   MIGRATION    NNNN_snake.sql contiguous from 0001, ONE idempotent statement per file, no GRANT/USE/SET/DROP DATABASE, no down sections,
 #                ledger with checksum + state, runner keeps its refusals and its lock
+#   MIGRATION-LINT   the migrations pass scripts/mysql_migration_lint.py (a tokenised lint of the DDL that locks, rewrites or destroys; rules in its header)
 #   EXPLAIN      every query has an expectation naming an index that exists in the migrations (and the plan gate keeps its checks)
 #   METRICS      required-metrics.txt vs alerts: no unknown name, no orphan, the exporter collectors that produce them are enabled
 #   ALERT-TEST   every alert has a test where it fires and one where it stays quiet; every alert has its annotations
@@ -609,11 +610,12 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- TREE: the unit's directory listing is an allowlist (compose reads override/.env files, mariadbd reads option files) ----------
     MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh",
-                      "scripts/repo_units.py"]   # repo_units.py is the shared repo.yaml parser (identical in every module; a python file, so it is not scanned as shell)
+                      "scripts/mysql_migration_lint.py", "scripts/repo_units.py"]   # repo_units.py is the shared repo.yaml parser (identical in every module; a python file, so it is not scanned as shell)
     if MANIFEST and ONLY in ("", "TREE"):
         for dp, dn, fn in os.walk(R + "/scripts"):
             for f in fn:
                 rel = os.path.relpath(os.path.join(dp, f), R)
+                if re.fullmatch(r"scripts/tests/ddl-lint-fixtures/(bad|good)/[a-z0-9_]+\.sql", rel): continue   # the lint's fixtures: inert .sql text, never executed
                 if rel not in MODULE_SCRIPTS: fail("TREE", "%s is placed by module.json (scripts/**) but is not on the module's script list in this check: add it there so it is scanned" % rel)
     if ONLY in ("", "TREE"):
         # backups/ is runtime output (git-ignored, EMPTY in a checkout): mariadb-backup --prepare reads backup-my.cnf from its target dir, so nothing under backups/ is trusted or listed here
@@ -750,6 +752,17 @@ def _main(R, MANIFEST, ONLY):
         fail("MIGRATION", "ledger.sql must create schema_migrations(version PK, checksum CHAR(64) NOT NULL, state ENUM('started','applied') NOT NULL)")
     for tok in ("REFUSE: $*", "gap:", "duplicate:", "statements:", "out of order:", "checksum:", "missing file:", "DIRTY:", "GET_LOCK", "sha256sum", "'started'", "'applied'", "another migration is running", "IS_USED_LOCK", "ledger:", "MIGRATE_LOCK_WAIT", "app_ledger"):
         if tok not in mig_code: fail("MIGRATION", "migrate.sh lost its %r" % tok)
+
+    # ---------- MIGRATION-LINT: the migrations pass scripts/mysql_migration_lint.py (tokenised; its rules are listed in that file) ----------
+    if ONLY in ("", "MIGRATION-LINT"):
+        lint = R + "/scripts/mysql_migration_lint.py"
+        if not os.path.isfile(lint): fail("MIGRATION-LINT", "scripts/mysql_migration_lint.py is missing")
+        else:
+            r = subprocess.run(["python3", "-B", "-I", lint, migd], capture_output=True, text=True)
+            if r.returncode == 2: fail("MIGRATION-LINT", "the lint could not run: %s" % (r.stderr.strip() or r.stdout.strip())[:200])
+            for l in r.stdout.splitlines():
+                if l.startswith("FAIL "): fail("MIGRATION-LINT", l[5:])
+            if r.returncode == 1 and not any(l.startswith("FAIL ") for l in r.stdout.splitlines()): fail("MIGRATION-LINT", "the lint exited 1 without a finding")
 
     # ---------- EXPLAIN ----------
     qd = M + "/queries"; ed = M + "/gates/expect"

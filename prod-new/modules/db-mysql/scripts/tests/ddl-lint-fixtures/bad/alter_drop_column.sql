@@ -1,0 +1,2 @@
+SET SESSION lock_wait_timeout = 5;
+ALTER TABLE orders DROP COLUMN note, ALGORITHM=INSTANT, LOCK=NONE;

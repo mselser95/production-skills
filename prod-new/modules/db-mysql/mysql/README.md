@@ -77,6 +77,34 @@ with a second statement, a `DELIMITER` line, or a `;` inside a string literal (i
 `applied` after (as `app_ledger`, while the file itself runs as `app_migrator`): a row left `started` stops every later run with a message naming the file and the fix (inspect, make the file safe to
 re-run, `DELETE FROM app_meta.schema_migrations WHERE version = N` as root through `bootstrap/sql.sh`, run again). It refuses a gap, a duplicate, an out-of-order file and a changed checksum.
 
+## Migration lint (`scripts/mysql_migration_lint.py`)
+A service that adopts this module writes migrations of its own, usually with more than one statement per file (the module's own sample keeps the one-statement rule above). The lint reads them
+as a TOKEN stream, not as text: backtick identifiers, `'...'` and `"..."` strings (backslash escapes and doubled quotes), `#`, `-- ` and `/* */` comments and the client's `DELIMITER` command are
+handled before any rule looks, so a comment marker inside a string cannot hide a statement and a keyword inside a comment or a quoted name cannot trigger one. `mysql-check.sh` runs it over `mysql/migrations/`
+(rule `MIGRATION-LINT`); a service's gate runs it over its own directory and must NOT pass `--allow-empty`. Zero files scanned is a failure. A finding is silenced for exactly one statement by
+`-- ddl-lint: allow <RULE> <reason>` (reason mandatory; an unknown rule or a missing reason is a finding of its own). Every rule has one bad and one good fixture in `scripts/tests/ddl-lint-fixtures/`, plus
+mutants of the lint itself, all counted by `mysql-selftest.sh`.
+
+| rule | what it refuses | why (MariaDB 12.3.3, seen unless marked documented) |
+|---|---|---|
+| `ALGORITHM-MISSING` / `LOCK-MISSING` / `ALGORITHM-COPY` | `ALTER TABLE` and `CREATE INDEX` on an existing table without `ALGORITHM=INSTANT\|INPLACE\|NOCOPY` and `LOCK=NONE\|SHARED`; `ALGORITHM=COPY`; the `DROP INDEX` statement (it takes neither clause: syntax error) | with an explicit algorithm the server REFUSES (error 1846) what it cannot do online; without one it runs the same change as a table copy |
+| `ADD-COLUMN-NOT-NULL-NO-DEFAULT` | `ADD COLUMN ... NOT NULL` with no `DEFAULT` on an existing table | it succeeds and writes `0` / `''` into every row; PostgreSQL would refuse |
+| `COLUMN-TYPE-CHANGE` | `MODIFY` / `CHANGE COLUMN` | `ALGORITHM=INSTANT` and `INPLACE` both fail with 1846 "Cannot change column type"; the default path copies the table (stage it: add, backfill, switch, drop later) |
+| `DROP-WITHOUT-ACK`, `TRUNCATE-WITHOUT-ACK`, `RENAME-WITHOUT-ACK` | `DROP TABLE/DATABASE/SCHEMA/COLUMN`, `TRUNCATE`, `RENAME TABLE` | data loss or a name the running application still uses; `ROLLBACK` after `TRUNCATE` left the table empty |
+| `DDL-IN-TRANSACTION`, `DDL-WITH-DATA` | DDL between `START TRANSACTION` and `COMMIT`; DDL and data changes (on tables not created in the file) in one file | DDL commits implicitly: the `INSERT` before an `ALTER` survived `ROLLBACK`; a failing data step leaves the DDL applied |
+| `FK-ADD-COPIES` | `ADD FOREIGN KEY` on an existing table with `foreign_key_checks` on | `ALGORITHM=INPLACE` fails: "Adding foreign keys needs foreign_key_checks=OFF"; the default path copies and validates |
+| `ENGINE-CHARSET-CHANGE` | `ENGINE=`, `CONVERT TO CHARACTER SET`, `DEFAULT CHARSET/COLLATE`, `ALTER DATABASE ... CHARACTER SET/COLLATE` | a rebuild, or comparisons that silently change |
+| `ACCOUNT-STATEMENT`, `SET-GLOBAL`, `FILE-ACCESS` | grants, users, roles, `SET GLOBAL/PERSIST`, `LOAD DATA`, `INTO OUTFILE`, `LOAD_FILE()` | accounts belong to `bootstrap/10-roles.sql`; a migration must not change the server or touch its files |
+| `DEFINER-OBJECT` | `DEFINER=`; `CREATE VIEW/PROCEDURE/FUNCTION` without `SQL SECURITY INVOKER`; `CREATE TRIGGER/EVENT` | they run with the definer's rights, not the caller's (documented) |
+| `UNBOUNDED-DML` | `UPDATE` / `DELETE` with neither `WHERE` nor `LIMIT` on a table not created in the file | one statement, every row, one transaction |
+| `EXEC-COMMENT` | `/*! ... */` and `/*M! ... */` | the server RUNS the content: `/*! CREATE TABLE ... */` and `/*M! ... */` created tables. `/*!50700 ... */` did NOT run on 12.3.3 (MySQL-numbered versions are ignored), which is why the lint never relies on the number: it reads the content as code and flags the form |
+| `DDL-NO-LOCK-WAIT-TIMEOUT` | DDL on an existing table with no `SET [SESSION] lock_wait_timeout = N` (1..300) before it | the default is 86400 s: the DDL queues behind any long transaction for a day and every later query queues behind it |
+
+Other differences the lint's design rests on (seen): `--1` is not a comment (`SELECT 1 --1` is `1 - -1`); `-- ` needs a following blank; `#` is a comment; a backslash escapes a quote inside a string.
+Documentation read for the rules (not copied): MariaDB Knowledge Base pages "ALTER TABLE", "InnoDB Online DDL Overview", "Statements That Cause an Implicit Commit", "Comment Syntax", "CREATE VIEW", "Stored Routine Privileges",
+"Foreign Keys", and the `lock_wait_timeout` entry of "Server System Variables". What the lint cannot see: prepared statements and dynamic SQL, routine bodies (one statement, not entered),
+`sql_mode` values `NO_BACKSLASH_ESCAPES` / `ANSI_QUOTES`, whether `foreign_key_checks` is restored, table size or traffic. The lint is a net, not a proof: it refuses the known-dangerous forms, it does not certify the rest.
+
 ## Query plans
 `gates/plan_check.py` runs `EXPLAIN FORMAT=JSON` for each query in `queries/` and walks the whole plan: every table must be read through an
 index (no `ALL`), no filesort unless the expectation allows it, the expected table must use the expected index, and the sum of the

@@ -10,7 +10,7 @@
 # module's own scripts (repo_units.py) are standard-library only. What it does not follow (`extends:`, `<<:` merge keys, flow lists of
 # `{source: ...}` maps) is refused with ONE clear finding rather than misread.
 # Rules: MODULE-JSON(only with --manifest) REPO-YAML(only when repo.yaml is at the root) PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
-# HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME
+# HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME MIGRATION-LINT
 # CLIENT-DEFAULTS UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR
 # RUNBOOK-BACKUP EXPORTER-PIN EXPORTER-HARDENING CONF-PROFILER TIME-LIMIT BACKUP README-SETTINGS.
 set -uo pipefail
@@ -281,6 +281,18 @@ js = [f for f in mig if f.endswith(".js")]
 if not js: fail("MIGRATION-NAME", "no migrations")
 for i, f in enumerate(js):
     if not re.match(r"^\d{4}_[a-z0-9_]+\.js$", f) or int(f[:4]) != i + 1: fail("MIGRATION-NAME", "%s: expected NNNN_snake.js numbered 0001.." % f)
+
+# MIGRATION-LINT: the migration scripts pass scripts/mongo_migration_lint.py (tokenised; rules in its header), with the declared indexes as the drop-index reference
+import subprocess
+lint = R + "/scripts/mongo_migration_lint.py"
+if not os.path.isfile(lint): fail("MIGRATION-LINT", "scripts/mongo_migration_lint.py is missing")
+else:
+    decl = [a_ for f_ in sorted(os.listdir(M + "/indexes")) if f_.endswith(".json") for a_ in ("--declared", M + "/indexes/" + f_)] if os.path.isdir(M + "/indexes") else []
+    r_ = subprocess.run(["python3", "-B", "-I", lint] + decl + [M + "/migrations"], capture_output=True, text=True)
+    if r_.returncode == 2: fail("MIGRATION-LINT", "the lint could not run: %s" % (r_.stderr.strip() or r_.stdout.strip())[:200])
+    for l_ in r_.stdout.splitlines():
+        if l_.startswith("FAIL "): fail("MIGRATION-LINT", l_[5:].replace(R + "/", ""))
+    if r_.returncode == 1 and not any(l_.startswith("FAIL ") for l_ in r_.stdout.splitlines()): fail("MIGRATION-LINT", "the lint exited 1 without a finding")
 
 # CLIENT
 cl = rd(M + "/CLIENT.md")
