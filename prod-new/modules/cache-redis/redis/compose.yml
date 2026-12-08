@@ -46,6 +46,31 @@ services:
       retries: 5
       start_period: 5s
 
+  # functions: keeps the guard library (conf/functions/cacheguards.lua) loaded. The cache has no
+  # persistence, so a restart empties the library; this loop puts it back within seconds. Its ACL
+  # user `loader` can only FUNCTION LOAD / LIST. While the library is missing a guarded fill fails
+  # and the client fills nothing: a miss, never a stale write.
+  functions:
+    image: valkey/valkey:9.2.1-alpine@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742
+    command: ["sh", "/bootstrap/load-functions.sh"]
+    user: "${CACHE_UID:-999}:${CACHE_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.1
+    mem_limit: 32m
+    pids_limit: 32
+    restart: unless-stopped
+    depends_on:
+      valkey:
+        condition: service_healthy
+    volumes:
+      - ./bootstrap/load-functions.sh:/bootstrap/load-functions.sh:ro
+      - ./conf/functions/cacheguards.lua:/functions/cacheguards.lua:ro
+    secrets:
+      - tls_ca
+      - loader_password
+
 secrets:
   tls_cert:
     file: ./secrets/tls_cert
@@ -57,3 +82,5 @@ secrets:
     file: ./secrets/users.acl
   monitor_password:
     file: ./secrets/monitor_password
+  loader_password:
+    file: ./secrets/loader_password

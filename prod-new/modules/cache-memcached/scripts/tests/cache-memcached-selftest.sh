@@ -73,6 +73,21 @@ mut RING "address differs from compose" memcached/ring.json '"memcached:11211"' 
 mut RING ".env.example MEMCACHED_SERVERS differs" memcached/.env.example 'MEMCACHED_SERVERS=memcached:11211' 'MEMCACHED_SERVERS=other:11211'
 mut README "README drops the paper" memcached/README.md 'Scaling
 Memcache at Facebook' 'a paper'
+mut CLIENT-DOC "CLIENT.md drops a contract link" memcached/CLIENT.md 'contracts/swr.md' 'contracts/swrx.md'
+mut CLIENT-DOC "CLIENT.md drops the whole-seconds TTL rule" memcached/CLIENT.md 'WHOLE SECONDS' 'UNITS'
+mut CLIENT-DOC "CLIENT.md drops the two-key limit" memcached/CLIENT.md 'TWO keys' 'some keys'
+mut CLIENT-DOC "CLIENT.md no longer names its live proof" memcached/CLIENT.md 'cache-memcached-guards-live.sh' 'the live script'
+mut README "README has no Not done section" memcached/README.md '## Not done' '## Later'
+reset; python3 -I - "$work/m/memcached/README.md" <<'PY' || exit 2
+import sys
+p = sys.argv[1]
+s = open(p).read()
+open(p, "w").write(s.replace("CLIENT.md", "the client guide"))
+PY
+expect_red README "README never points to CLIENT.md"
+reset; rm "$work/m/memcached/CLIENT.md"; expect_red CLIENT-DOC "CLIENT.md deleted"
+reset; rm "$work/m/scripts/cache-memcached-guards-live.sh"; expect_red CLIENT-DOC "guards live script deleted"
+reset; rm "$work/m/scripts/cache-memcached-guards-probe.py"; expect_red CLIENT-DOC "guards probe deleted"
 mut UNKNOWN-METRIC "alert uses an unlisted metric" $D/alerts/memcached.rules.yml 'expr: memcached_up == 0' 'expr: memcached_bogus_total == 0'
 mut ORPHAN-METRIC "required metric no alert uses" $D/required-metrics.txt 'memcached_current_items                        # dashboard-only' 'memcached_current_items                        # why'
 mut ANNOTATION "alert without summary" $D/alerts/memcached.rules.yml 'summary: "memcached {{ $labels.instance }} is down or unreachable"' 'x: y'
@@ -117,6 +132,7 @@ mut NO-QUIET-TEST "a case with exp_alerts ~" memcached/observability/alerts/memc
 green() { # green label file old new: a LEGITIMATE respelling; the check must stay green
   reset; rep "$2" "$3" "$4"; local out last; out="$(run)"; total=$((total + 1)); last=$(echo "$out" | tail -1)
   if grep -q ": OK$" <<<"$last"; then pass=$((pass + 1)); echo "GREEN $1"; else bad=$((bad + 1)); echo "NOT-GREEN $1"; echo "$out" | tail -3; fi; }
+green "a reworded CLIENT.md retry row" memcached/CLIENT.md '| Retries | none on a read;' '| Retries | none on a read, and'
 green "a quiet case written exp_alerts: [ ]" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: [ ]'
 green "a quiet case with a trailing comment" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: []  # quiet'
 

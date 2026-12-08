@@ -33,7 +33,17 @@ def fresh():
     d = tempfile.mkdtemp(prefix="patterns-selftest-")
     dst = os.path.join(d, "mod")
     shutil.copytree(MOD, dst, ignore=shutil.ignore_patterns("__pycache__", ".git"))
+    sib = os.path.join(os.path.dirname(MOD), *chk.REDIS_FUNCTIONS_FILE)   # cache-redis's function library, beside this module when both are present
+    os.makedirs(os.path.join(d, *chk.REDIS_FUNCTIONS_FILE[:-1]))
+    if os.path.isfile(sib):
+        shutil.copy(sib, os.path.join(d, *chk.REDIS_FUNCTIONS_FILE))
+    else:   # an assembled copy of this module alone: a stand-in that registers the two names, so the cross-check cases still run
+        wr(d, "/".join(chk.REDIS_FUNCTIONS_FILE), "#!lua name=cacheguards\nredis.register_function('fill_if_lease', f)\nredis.register_function('put_if_newer', g)\n")
     return dst
+
+
+def redis_lua(d):
+    return os.path.join(os.path.dirname(d), *chk.REDIS_FUNCTIONS_FILE)
 
 
 def rd(root, rel):
@@ -134,7 +144,21 @@ red("a contract stops naming a vector", "CONTRACT", lambda d: edit(d, "patterns/
 red("a contract has no numbered rule", "CONTRACT", lambda d: wr(d, "patterns/contracts/guards.md", re.sub(r"(?m)^\d+\. ", "- ", rd(d, "patterns/contracts/guards.md"))))
 red("a guarded contract loses its Store requirements", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "## Store requirements\n", "## Notes\n"))
 red("the guards contract loses its Store requirements", "CONTRACT", lambda d: edit(d, "patterns/contracts/guards.md", "## Store requirements\n", "## Notes\n"))
-red("a Store requirements section drops the cache-redis sentence", "CONTRACT", lambda d: edit(d, "patterns/contracts/write_through.md", "cache-redis as shipped cannot do this", "cache-redis cannot do this"))
+red("a Store requirements section drops the cache-redis statement", "CONTRACT", lambda d: edit(d, "patterns/contracts/write_through.md", "cache-redis provides `put_if_newer`", "cache-redis offers `put_if_newer`"))
+red("a Store requirements section names a function cacheguards.lua does not register", "CONTRACT", lambda d: edit(d, "patterns/contracts/aside.md", "cache-redis provides `fill_if_lease`", "cache-redis provides `fill_if_leasex`"))
+def _unregister(d):
+    p = redis_lua(d)
+    t = open(p, encoding="utf-8").read()
+    u = re.sub(r"redis\.register_function\('put_if_newer'[^\n]*", "", t)
+    assert u != t, "put_if_newer registration not found"
+    open(p, "w", encoding="utf-8").write(u)
+
+
+red("cacheguards.lua stops registering the function a contract names", "CONTRACT", _unregister)
+red("write-through names the lease-guarded fill instead of the version guard", "CONTRACT", lambda d: edit(d, "patterns/contracts/write_through.md", "cache-redis provides `put_if_newer`", "cache-redis provides `fill_if_lease`"))
+red("the guards contract's Store requirements are emptied of the statement", "CONTRACT", lambda d: edit(d, "patterns/contracts/guards.md", "cache-redis provides `fill_if_lease`", "the store provides it"))
+green("a Store requirements section states the explicit fallback instead", lambda d: edit(d, "patterns/contracts/negative.md", "cache-redis provides `fill_if_lease`", "cache-redis does not provide this: the race is bounded only by the TTL; formerly cache-redis offered"))
+green("cache-redis is absent from the tree (an assembled copy of this module alone): the cross-check is skipped", lambda d: shutil.rmtree(os.path.join(os.path.dirname(d), "cache-redis")))
 red("the http contract stops naming a vector", "CONTRACT", lambda d: edit(d, "patterns/contracts/http.md", "`http.vary-star-never-matches`", "http.vary-star-never-matches", count=1))
 red("the http contract loses its Bound section", "CONTRACT", lambda d: edit(d, "patterns/contracts/http.md", "## Bound\n", "## Limit\n"))
 # ---- VECTORS

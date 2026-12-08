@@ -69,8 +69,8 @@ Measured on the CI image (Python 3.14.4, GNU bash 5.3): the vector run and the u
 
 Five contracts (aside, negative, two-tier, write-through, hot-key replicas) and the stampede lease need an ATOMIC guarded write: a fill accepted
 only while a lease is still held, or only if the stored version is not newer. memcached has it (meta commands with a CAS token, or
-`gets`/`cas`); Redis needs a server-side script or WATCH/MULTI. `cache-redis` as shipped cannot do this: its application role has no
-Lua and no MULTI/WATCH. Each contract has a "Store requirements" section, and a vector for the UNGUARDED variant that shows the bound
+`gets`/`cas`); Redis needs a server-side script or WATCH/MULTI. `cache-redis` provides two reviewed functions the application role may call by name
+(`fill_if_lease` for the lease-guarded fill, `put_if_newer` for the version guard); everything else it does not provide is bounded by the TTL. Each contract has a "Store requirements" section, and a vector for the UNGUARDED variant that shows the bound
 (stale until the TTL), so the fallback is specified.
 
 ## Not done in this pass
@@ -79,18 +79,12 @@ Lua and no MULTI/WATCH. Each contract has a "Store requirements" section, and a 
 - The materialized-view-as-cache contract and its refresh-ledger check (a staleness query against the view's last refresh).
 - Per-key-class metrics (hit ratio per class, hot-key and big-key signals), recording rules and alert rules; the cache modules'
   alerts stay global.
-- Client guides (`CLIENT.md`) for `cache-redis` and `cache-memcached`: connection settings, timeouts, key shape, which command
-  carries each pattern (lease: memcached meta `W`/`Z`/`X`, Redis `SET NX PX`; version guard needs an atomic compare the
-  cache role may not have).
+- Client guides: `CLIENT.md` exists in `cache-redis` and `cache-memcached` (commands per contract, TTL rules, errors, metrics); clients for other languages and the HTTP cache are not written.
 - Key grammar and versioned value envelopes (`<service>:<schema-version>:<entity>:<id>`); the key-design card is not executable yet.
 - Hot-key DETECTION (a per-key counter with a threshold); the guards contract takes the hot set as configuration. Byte-weighted
   L1 accounting and admission (W-TinyLFU); the L1 vectors pin entry count only.
-- Live lanes against real Redis, Memcached and Postgres: nothing here has met a real server. The fake store models the
-  semantics the contracts rely on (a delete voids a lease, `SET NX` with expiry, version-guarded set), and a live lane must
-  confirm each one against the pinned server versions.
+- Live lanes: `cache-redis` and `cache-memcached` each prove the guarded operations on their pinned server (the stale-set race, the lease token, the version guard, TTL units); a real Postgres or HTTP product was not exercised, and no lane runs the patterns' own reference against a real store.
 - Reference runners for other languages; only the schema is specified.
-- Follow-up in `cache-redis` (not edited here): its README says nothing in the cache-aside patterns needs MULTI/EXEC/WATCH
-  (around line 39) and offers `SET NX PX` as the lease (around line 62). The stale-set guard and the version guard here do need an
-  atomic compare, and `SET NX PX` is only the stampede lock. The README and the ACL example should say so, or grant the verbs.
+- `cache-redis` now ships the two functions above and its own live lane for them; cache-redis on a cluster is not run.
 - Not modelled: a persisted write-behind queue, a lagging read replica (negative caching), random backoff and serving the previous
   value for the Redis lock (stampede). The matching card bullets carry no cache-patterns tag.

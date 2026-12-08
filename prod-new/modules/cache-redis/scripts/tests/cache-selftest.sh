@@ -22,6 +22,7 @@ TOUCHED=""
 touch_() { TOUCHED="$TOUCHED $1"; }
 sub()   { local f="$D/$1"; touch_ "$1"; sed -E "$2" "$f" > "$f.new" && mv "$f.new" "$f"; }       # sub <file> <sed expr>
 after() { local f="$D/$1"; touch_ "$1"; awk -v pat="$2" -v txt="$3" '{print} $0 ~ pat && !done {print txt; done=1}' "$f" > "$f.new" && mv "$f.new" "$f"; }
+delf()  { touch_ "$1"; rm -f "$D/$1"; }
 addf()  { touch_ "$1"; mkdir -p "$(dirname "$D/$1")"; printf '%s\n' "$2" > "$D/$1"; }
 restore() { local f; for f in $TOUCHED; do if [ -f "$ROOT/$f" ]; then cp "$ROOT/$f" "$D/$f"; else rm -f "$D/$f"; fi; done; TOUCHED=""; }
 
@@ -45,11 +46,23 @@ mut() { # mut <name> <TAG> <mutation function name> [env assignment]
   fi
   local o rc
   local sec
-  case "$2" in PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
+  case "$2" in PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; FUNC*) sec=func;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
   o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
   restore
   if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); echo "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
   else bad=$((bad+1)); echo "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
+}
+
+gmut() { # gmut <name> <section> <mutation function>: an HONEST variant; the check must stay GREEN (the control of a RED rule)
+  n=$((n+1)); [ -z "$CNT" ] || return 0; TOUCHED=""
+  "$3"
+  local changed=0 f o rc
+  for f in $TOUCHED; do { [ -f "$ROOT/$f" ] && cmp -s "$ROOT/$f" "$D/$f"; } || changed=1; done
+  if [ "$changed" = 0 ]; then bad=$((bad+1)); echo "VACUOUS  $1 (the patch changed nothing)"; restore; return; fi
+  o="$(CACHE_CHECK_ONLY="$2" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
+  restore
+  if [ $rc -eq 0 ] && printf '%s' "$o" | grep -q '^cache-check: OK'; then red=$((red+1)); echo "GREEN    $1"
+  else bad=$((bad+1)); echo "NOT-GREEN $1 (rc=$rc, got: $(printf '%s' "$o" | head -n 2 | tr '\n' '|' | cut -c1-160))"; fi
 }
 
 m_latest()   { sub redis/image.lock 's/^valkey.tag = .*/valkey.tag = latest/'; }
@@ -89,6 +102,72 @@ m_upper3()     { sub redis/conf/users.acl.example '/^user app /s/$/ +Scan/'; }
 m_upper4()     { sub redis/conf/users.acl.example '/^user app /s/$/ +CLIENT/'; }
 m_pubsub()     { sub redis/conf/users.acl.example '/^user app /s/$/ +subscribe/'; }
 m_monitorall() { sub redis/conf/users.acl.example '/^user monitor /s/ \+ping/ +@all +ping/'; }
+m_evalraw()    { sub redis/conf/users.acl.example '/^user app /s/$/ +eval/'; }
+m_evalro()     { sub redis/conf/users.acl.example '/^user app /s/$/ +eval_ro/'; }
+m_evalshaCro() { sub redis/conf/users.acl.example '/^user app /s/$/ +evalsha_ro/'; }
+m_scriptload() { sub redis/conf/users.acl.example '/^user app /s/$/ +script|load/'; }
+m_funcload()   { sub redis/conf/users.acl.example '/^user app /s/$/ +function|load/'; }
+m_funcall()    { sub redis/conf/users.acl.example '/^user app /s/$/ +function/'; }
+m_scripting()  { sub redis/conf/users.acl.example '/^user app /s/ \+@string/ +@scripting +@string/'; }
+m_fcallro()    { sub redis/conf/users.acl.example '/^user app /s/$/ +fcall_ro|fill_if_lease/'; }
+m_fcallbare()  { sub redis/conf/users.acl.example '/^user app /s/ \+fcall\|fill_if_lease \+fcall\|put_if_newer/ +fcall/'; }
+m_fcallupper() { sub redis/conf/users.acl.example '/^user app /s/ \+fcall\|fill_if_lease \+fcall\|put_if_newer/ +FCALL/'; }
+m_fcallextra() { sub redis/conf/users.acl.example '/^user app /s/$/ +fcall|anything_else/'; }
+m_fcallone()   { sub redis/conf/users.acl.example '/^user app /s/ \+fcall\|put_if_newer//'; }
+m_fcallnone()  { sub redis/conf/users.acl.example '/^user app /s/ \+fcall\|fill_if_lease \+fcall\|put_if_newer//'; }
+m_monfcall()   { sub redis/conf/users.acl.example '/^user monitor /s/$/ +fcall|fill_if_lease/'; }
+m_loaderget()  { sub redis/conf/users.acl.example '/^user loader /s/$/ +get/'; }
+m_loaderkeys() { sub redis/conf/users.acl.example '/^user loader /s/ resetkeys / ~app:* /'; }
+m_loaderall()  { sub redis/conf/users.acl.example '/^user loader /s/$/ +@all/'; }
+m_loaderflush(){ sub redis/conf/users.acl.example '/^user loader /s/$/ +function|flush/'; }
+m_loadernoload(){ sub redis/conf/users.acl.example '/^user loader /s/ \+function\|load//'; }
+m_loadergone() { sub redis/conf/users.acl.example '/^user loader /d'; }
+m_loadergen()  { sub redis/bootstrap/gen-acl.sh 's/ admin loader; do/ admin; do/'; }
+m_swapfcall()  { sub redis/conf/users.acl.example '/^user app /s/ \+fcall\|fill_if_lease \+fcall\|put_if_newer/ +fcall|put_if_newer +fcall|fill_if_lease/'; }
+m_fnmissing()  { sub redis/conf/functions/cacheguards.lua "/register_function\\('put_if_newer'/d"; }
+m_fnextra()    { addf redis/conf/functions/cacheguards.lua "$(cat "$ROOT/redis/conf/functions/cacheguards.lua")
+redis.register_function('evil', function() return 1 end)"; }
+m_fnname()     { sub redis/conf/functions/cacheguards.lua '1s/.*/#!lua name=other/'; }
+m_fnflush()    { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call('FLUSHALL')/"; }
+m_fndyn()      { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call(args[1], keys[2])/"; }
+m_fnpcall()    { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.pcall('CONFIG', 'GET', '*')/"; }
+m_fnload()     { sub redis/conf/functions/cacheguards.lua "s/local function canonical\\(s\\)/local f = loadstring\\('return 1'\\)\\nlocal function canonical(s)/"; }
+m_fnnopx()     { sub redis/conf/functions/cacheguards.lua "s/, 'PX', ttl\\)/)/"; }
+m_fnnoexp()    { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('PEXPIRE', keys\\[1\\], ttl\\)/redis.call('GET', keys[1])/"; }
+m_fncomment()  { sub redis/conf/functions/cacheguards.lua "s/^-- Canonical non-negative decimal.*/-- redis.call('FLUSHALL') and loadstring are NOT used here (a comment, never code)/"; }
+m_fnspace()    { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call( 'GET', keys[2] )/"; }
+m_fnfile()     { delf redis/conf/functions/cacheguards.lua; }
+m_loadfile()   { delf redis/bootstrap/load-functions.sh; }
+m_clientfile() { delf redis/CLIENT.md; }
+m_nofunctions(){ sub redis/compose.yml 's/^  functions:/  funcs:/'; }
+m_fnroot()     { sub redis/compose.yml '/^  functions:/,/^secrets:/s/user: "\$\{CACHE_UID:-999\}/user: "0/'; }
+m_fnrw()       { sub redis/compose.yml '/^  functions:/,/^secrets:/s/read_only: true/read_only: false/'; }
+m_fncap()      { sub redis/compose.yml '/^  functions:/,/^secrets:/s/cap_drop: \[ALL\]/cap_add: [NET_ADMIN]/'; }
+m_fnnonp()     { sub redis/compose.yml '/^  functions:/,/^secrets:/s/no-new-privileges:true/no-new-privileges:false/'; }
+m_fnimage()    { sub redis/compose.yml '/^  functions:/,/^secrets:/s|9\.2\.1-alpine@|9.2.0-alpine@|'; }
+m_readmeguard(){ sub redis/README.md 's/cacheguards/cacheguardz/g'; }
+m_readmeold()  { sub redis/README.md 's/^## Not done$/`app` has no MULTI\/EXEC\/WATCH: nothing in the cache-aside patterns needs them.\n\n## Not done/'; }
+m_notdone()    { sub redis/README.md 's/^## Not done$/## Later/'; }
+m_clientlink() { sub redis/CLIENT.md 's/contracts\/swr\.md/contracts\/swrx.md/'; }
+m_clientfail() { sub redis/CLIENT.md 's/[Ff]ail open/give up/g'; }
+m_clientfn()   { sub redis/CLIENT.md 's/put_if_newer/put_x/g'; }
+m_selall()     { sub redis/conf/users.acl.example '/^user app /s/$/ (~app:* +@all)/'; }
+m_selfcall()   { sub redis/conf/users.acl.example '/^user app /s/$/ (~app:* +fcall)/'; }
+m_selscript()  { sub redis/conf/users.acl.example '/^user app /s/$/ (~app:* +@scripting)/'; }
+m_selspaced()  { sub redis/conf/users.acl.example '/^user app /s/$/ ( ~app:* +eval )/'; }
+m_selmon()     { sub redis/conf/users.acl.example '/^user monitor /s/$/ (~* +@all)/'; }
+m_selloader()  { sub redis/conf/users.acl.example '/^user loader /s/$/ (~app:* +get)/'; }
+m_fnspace1()   { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call ('FLUSHALL')/"; }
+m_fnbare()     { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call'FLUSHALL'/"; }
+m_fndq()       { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call(\"FLUSHALL\")/"; }
+m_fndqok()     { sub redis/conf/functions/cacheguards.lua "s/redis.call\\('GET', keys\\[2\\]\\)/redis.call(\"GET\", keys[2])/"; }
+m_qdapp()      { sub redis/conf/users.acl.example '/^user app /s/$/ "+eval"/'; }
+m_qsapp()      { sub redis/conf/users.acl.example "/^user app /s/\$/ '+eval'/"; }
+m_qdmon()      { sub redis/conf/users.acl.example '/^user monitor /s/$/ "+eval"/'; }
+m_qsmon()      { sub redis/conf/users.acl.example "/^user monitor /s/\$/ '+eval'/"; }
+m_qdloader()   { sub redis/conf/users.acl.example '/^user loader /s/$/ "+get"/'; }
+m_qsloader()   { sub redis/conf/users.acl.example "/^user loader /s/\$/ '+get'/"; }
+m_qdkeys()     { sub redis/conf/users.acl.example '/^user app /s/ ~app:\*/ "~*"/'; }
 m_ports()      { after redis/compose.yml '^    restart:' '    ports: ["0.0.0.0:6379:6379"]'; }
 m_capdrop()    { sub redis/compose.yml 's/cap_drop: \[ALL\]/cap_add: [NET_ADMIN]/'; }
 m_readonly()   { sub redis/compose.yml 's/read_only: true/read_only: false/'; }
@@ -173,6 +252,71 @@ mut "secrets/.gitignore weakened"      SEC-GITIGNORE   m_gitignore
 mut "README loses the engine note"     DOC-ENGINE      m_readme
 mut "README loses XFetch"              DOC-PATTERN     m_xfetch
 mut "Makefile loses verify"            MAKE            m_make
+mut "app +eval"                        ACL-DANGEROUS   m_evalraw
+mut "app +eval_ro"                     ACL-DANGEROUS   m_evalro
+mut "app +evalsha_ro"                  ACL-DANGEROUS   m_evalshaCro
+mut "app +script|load"                 ACL-DANGEROUS   m_scriptload
+mut "app +function|load (own library)" ACL-DANGEROUS   m_funcload
+mut "app +function (all management)"   ACL-DANGEROUS   m_funcall
+mut "app +@scripting"                  ACL-DANGEROUS   m_scripting
+mut "app +fcall_ro|fill_if_lease"      ACL-DANGEROUS   m_fcallro
+mut "app bare +fcall (every function)" ACL-FCALL       m_fcallbare
+mut "app bare +FCALL (upper case)"     ACL-FCALL       m_fcallupper
+mut "app may call another function"    ACL-FCALL       m_fcallextra
+mut "app cannot call put_if_newer"     ACL-FCALL       m_fcallone
+mut "app cannot call either function"  ACL-FCALL       m_fcallnone
+mut "monitor +fcall|fill_if_lease"     ACL-DANGEROUS   m_monfcall
+mut "loader may GET"                   ACL-LOADER      m_loaderget
+mut "loader gets a key pattern"        ACL-LOADER      m_loaderkeys
+mut "loader +@all"                     ACL-LOADER      m_loaderall
+mut "loader +function|flush"           ACL-LOADER      m_loaderflush
+mut "loader cannot FUNCTION LOAD"      ACL-LOADER      m_loadernoload
+mut "loader user removed"              ACL-LOADER      m_loadergone
+mut "gen-acl does not render loader"   ACL-LOADER      m_loadergen
+mut "function put_if_newer not registered" FUNC-MISSING m_fnmissing
+mut "an extra function registered"     FUNC-MISSING    m_fnextra
+mut "library renamed"                  FUNC-MISSING    m_fnname
+mut "function runs FLUSHALL"           FUNC-CMD        m_fnflush
+mut "function runs a dynamic command"  FUNC-CMD        m_fndyn
+mut "function runs redis.pcall CONFIG" FUNC-CMD        m_fnpcall
+mut "function uses loadstring"         FUNC-CMD        m_fnload
+mut "fill SET without PX"              FUNC-TTL        m_fnnopx
+mut "put_if_newer sets no TTL"         FUNC-TTL        m_fnnoexp
+mut "functions file deleted"           FILE            m_fnfile
+mut "loader script deleted"            FILE            m_loadfile
+mut "CLIENT.md deleted"                FILE            m_clientfile
+mut "functions service renamed away"   COMPOSE-FUNCTIONS m_nofunctions
+mut "functions service as root"        COMPOSE-HARDEN  m_fnroot
+mut "functions service writable"       COMPOSE-HARDEN  m_fnrw
+mut "functions service gains a cap"    COMPOSE-HARDEN  m_fncap
+mut "functions service may escalate"   COMPOSE-HARDEN  m_fnnonp
+mut "functions image != lock"          PIN-COMPOSE     m_fnimage
+mut "README loses cacheguards"         DOC-GUARDS      m_readmeguard
+mut "README says again no scripts"     DOC-GUARDS      m_readmeold
+mut "README loses Not done"            DOC-NOTDONE     m_notdone
+mut "CLIENT.md drops a contract link"  DOC-CLIENT      m_clientlink
+mut "CLIENT.md loses fail open"        DOC-CLIENT      m_clientfail
+mut "CLIENT.md loses put_if_newer"     DOC-CLIENT      m_clientfn
+mut "app selector (~app:* +@all)"      ACL-SELECTOR    m_selall
+mut "app selector (~app:* +fcall)"     ACL-SELECTOR    m_selfcall
+mut "app selector (~app:* +@scripting)" ACL-SELECTOR   m_selscript
+mut "app selector written with spaces" ACL-SELECTOR    m_selspaced
+mut "monitor selector"                 ACL-SELECTOR    m_selmon
+mut "loader selector"                  ACL-SELECTOR    m_selloader
+mut "function runs redis.call ('FLUSHALL')" FUNC-CMD   m_fnspace1
+mut "function runs redis.call'FLUSHALL'" FUNC-CMD      m_fnbare
+mut "function runs redis.call(\"FLUSHALL\")" FUNC-CMD   m_fndq
+gmut "control: double-quoted redis.call(\"GET\", ...)" func m_fndqok
+mut "app \"+eval\" (double-quoted token)" ACL-QUOTE    m_qdapp
+mut "app '+eval' (single-quoted token)" ACL-QUOTE    m_qsapp
+mut "monitor \"+eval\""                 ACL-QUOTE    m_qdmon
+mut "monitor '+eval'"                   ACL-QUOTE    m_qsmon
+mut "loader \"+get\""                   ACL-QUOTE    m_qdloader
+mut "loader '+get'"                     ACL-QUOTE    m_qsloader
+mut "app key pattern \"~*\" quoted"     ACL-QUOTE    m_qdkeys
+gmut "control: the two +fcall grants in the other order" acl m_swapfcall
+gmut "control: a comment that names FLUSHALL and loadstring" func m_fncomment
+gmut "control: redis.call( 'GET', ... ) with spaces" func m_fnspace
 [ -z "$MANI" ] || mut "module.json unit_kind wrong"      MANIFEST        m_manifest
 [ -z "$MANI" ] || mut "module.json unit path wrong"      MANIFEST        m_unitkind
 

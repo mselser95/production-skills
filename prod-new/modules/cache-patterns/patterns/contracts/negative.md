@@ -15,7 +15,7 @@ Reference subject: `negative`. Vectors: `patterns/vectors/negative.json`. Readin
 
 ## Store requirements
 
-Rule 3 needs the same atomic lease-guarded fill as cache-aside (see that contract's "Store requirements"): memcached meta commands with a CAS token, or `gets` / `cas` with `add`; Redis a script or WATCH / MULTI. cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL. (Its README offers `SET NX PX` as a lock; that is the stampede lock, not this guard.)
+Rule 3 needs the same atomic lease-guarded fill as cache-aside (see that contract's "Store requirements"): memcached meta commands with a CAS token, or `gets` / `cas` with `add`; Redis a script or WATCH / MULTI. cache-redis provides `fill_if_lease`: the marker is simply the value it stores, under the marker's own TTL; the lane proves the guarded fill with string values, not a marker-specific case.
 Without it configure `guard: none`: the row can be hidden for at most `neg_ttl_ms` (vector `negative.unguarded-marker-bound-is-the-negative-ttl`).
 
 ## Failure modes
