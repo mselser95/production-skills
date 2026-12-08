@@ -3380,3 +3380,18 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - Follow-ups: dynamodb pass 5 (comment "changes nothing" -> "converges"; count-based _release rule -> try/handler rule);
   C++ and Scala backends after Elixir; cache-patterns materialized-view contract; JVM neuter/canary unproven.
 - Owner questions still open: digest bump for verify-standard.sh lock patch; temp-dir entries not created by this job.
+
+## 2026-12-08 — batches 45-46
+- Merged: #169 cache guards + client guides (03f9a279), #171 db-dynamodb pass 5 (4fe03e69),
+  #170 JVM checksum files + Java deny list + formatter classpath fix (6551fffc),
+  #168 Postgres transactional outbox, four review rounds (ce80fda1).
+- Open: #172 Valkey Streams queue overlay (Opus NOT OK on 46ee7f7a: owner check before handling a batch entry;
+  CI red: cache-streams-live.sh orphaned in probe wiring; author fixing both + 8 warnings);
+  #173 service-elixir (Opus NOT OK on 9269d332: ledger restarts empty after a crash; author fixing + warnings).
+- In progress: cache-patterns materialized-view + in-process contracts (b46/cache-contracts);
+  JVM tool-classpath audit path (b46/jvm-tool-audit); outbox pass 2 (b46/outbox-pass2, schema changes in 0003 only).
+- Lessons: a redesign inside a review round brings its own bugs (outbox: 4 rounds) — ask the reviewer to read the
+  delta as hostile AND to say plainly when it is mergeable; denormalised flags kept by triggers need the same lock
+  as the writer; "rc 0 without the row" must be the CI invocation, not a sibling one (probe wiring).
+- Next after Elixir lands: service-cpp, service-scala (one registration agent at a time).
+- Owner questions still open: digest bump for verify-standard.sh lock patch; temp-dir entries not created by this job.
