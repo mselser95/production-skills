@@ -2617,7 +2617,8 @@ if subsec newch; then
 # (h) delivery is all-or-nothing AS OBSERVED, for a signal at any instant: at exit either the ref does not
 # exist and nothing names it, or it exists and the branch line and the JSON name it. Deterministic cases: a
 # test hook (TRAIN_SELFTEST only) pauses right after update-ref was spawned, before it is waited for; "complete"
-# lets it finish inside the pause, "kill" delays its start so a tool that kills it would leave no ref.
+# lets it finish inside the pause, "kill" delays its start so a tool that kills it would leave no ref, "killblocked"
+# blocks it on a file nobody creates, so the hard timeout kills it before it can write whatever the parent's stalls.
 cat >"$S/deliv.py" <<'PYEOF'
 import json, os, random, shutil, signal, subprocess, sys, time
 
@@ -2744,29 +2745,36 @@ elif mode == "budget":  # ONE shared deadline for everything done with the signa
     bb = os.path.join(os.path.dirname(ready), "budgetbin")
     cnt = os.path.join(os.path.dirname(ready), "budget.count")
     pids = os.path.join(os.path.dirname(ready), "budget.pids")
-    if os.path.exists(cnt):
-        os.unlink(cnt)
+    blog = os.path.join(os.path.dirname(ready), "budget.lims")  # the limit each blocked call was given (the tool's own log)
+    for f in (cnt, blog):
+        if os.path.exists(f):
+            os.unlink(f)
     os.environ["DELIV_DEADLINE"] = "30"
     sig = "INT"
-    limit = 0
     extra = {"PATH": bb + ":" + os.environ["PATH"], "HANG_COUNT": cnt, "HANG_PIDS": pids,
              "TRAIN_TEST_BRANCH": "train-hangbr", "TRAIN_TEST_UPDATEREF": "stuckready",
              "TRAIN_TEST_UPDATEREF_READY": ready}
-    if which == "A":  # update-ref hangs 2 s, the read-back is slow (1.8 s), the exit look hangs
+    # The budget arithmetic runs on the tool's VIRTUAL clock (TRAIN_TEST_BUDGET_CLOCK: the seconds each blocked step
+    # consumed, one entry per limit asked for) and the limits it hands out are read from its own log, so what is
+    # asserted is exact numbers, never how long the run took on this host. The real timeouts are those same numbers.
+    if which == "A":  # update-ref hangs its whole 2 s, the read-back gets the 0.5 s that is left (and is slow: 1.8 s)
         extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "2", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "2",
-                      "TRAIN_TEST_BLOCKED_BUDGET": "2.5", "RB_SLOW": "1.8", "HANG_FROM": "2"})
-        limit = 4.5
-    elif which == "B":  # the read-back answers inside the budget, the exit look gets what is left
-        extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "1.2", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "2",
-                      "TRAIN_TEST_BLOCKED_BUDGET": "2.5", "RB_SLOW": "0.8", "HANG_FROM": "2"})
-        limit = 3.4
-    elif which == "two":  # read-back and look both hang: the look is skipped (one call, one limit)
+                      "TRAIN_TEST_BLOCKED_BUDGET": "2.5", "RB_SLOW": "1.8", "HANG_FROM": "2",
+                      "TRAIN_TEST_BUDGET_CLOCK": "0,2", "TRAIN_TEST_BUDGET_LOG": blog})
+    elif which == "B":  # update-ref uses 1.2 s, the read-back answers (10 s of the clock), the exit look gets what is left: 0.5 s
+        # the read-back is a REAL rev-parse that must FINISH inside its limit, so the limit is large (10.5 s of real time:
+        # a stalled host cannot make it time out); the clock steps (1.2, then 10 more) keep both remainders exact
+        extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "1.2", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "20",
+                      "TRAIN_TEST_BLOCKED_BUDGET": "11.7", "HANG_FROM": "2",
+                      "TRAIN_TEST_BUDGET_CLOCK": "0,1.2,10", "TRAIN_TEST_BUDGET_LOG": blog})
+    elif which == "two":  # the read-back hangs: the state is UNKNOWN, so the exit look is never asked for (two limits)
         extra.update({"TRAIN_TEST_UPDATEREF_TIMEOUT": "0.5", "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "1.5",
-                      "TRAIN_TEST_BLOCKED_BUDGET": "9", "HANG_FROM": "1"})
-        limit = 3.0
+                      "TRAIN_TEST_BLOCKED_BUDGET": "9", "HANG_FROM": "1",
+                      "TRAIN_TEST_BUDGET_CLOCK": "0,0.5", "TRAIN_TEST_BUDGET_LOG": blog})
     elif which == "prod":  # hooks set WITHOUT the selftest's variable: ignored, the real bounds hold
         extra = {"PATH": bb + ":" + os.environ["PATH"], "HANG_COUNT": cnt, "HANG_PIDS": pids, "TRAIN_SELFTEST": None,
-                 "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "0.1", "TRAIN_TEST_BLOCKED_BUDGET": "0.1", "RB_SLOW": "0.5"}
+                 "TRAIN_TEST_BLOCKED_GIT_TIMEOUT": "0.1", "TRAIN_TEST_BLOCKED_BUDGET": "0.1", "RB_SLOW": "0.5",
+                 "TRAIN_TEST_BUDGET_CLOCK": "0,100,100", "TRAIN_TEST_BUDGET_LOG": blog}
         sig = None
     elif which == "produr":  # PRODUCTION mode (no TRAIN_SELFTEST): a hung update-ref is ended by the tool's OWN 10 s bound
         # (the 40 s stand-in is outlived by this driver's 25 s watchdog: rc DEADLINE would mean the tool kept no bound)
@@ -2792,12 +2800,13 @@ elif mode == "budget":  # ONE shared deadline for everything done with the signa
                 pass
     n = int(open(cnt).read()) if os.path.exists(cnt) else 0
     t = o["errtxt"]
+    lims = ",".join(open(blog).read().split()) if os.path.exists(blog) else "-"
     if which in ("A", "B"):
-        print("rc=%s within=%d unk=%d" % (o["rc"], int(o["since"] < limit), o["unk"]))
+        print("rc=%s lims=%s unk=%d" % (o["rc"], lims, o["unk"]))
     elif which == "two":
-        print("rc=%s one=%d unk=%d calls=%d" % (o["rc"], int(o["since"] < limit), o["unk"], n))
+        print("rc=%s lims=%s unk=%d calls=%d" % (o["rc"], lims, o["unk"], n))
     elif which == "prod":
-        print(fmt(o, ["rc", "ref", "line", "json"]))
+        print(fmt(o, ["rc", "ref", "line", "json"]) + " lims=%s" % lims)
     elif which == "produr":
         print("rc=%s ownbound=%d absent=%d quick=%d elapsed=%.1f" % (o["rc"], int("git update-ref did not finish within 10s" in t), int(o["ref"] == 0), int(o["elapsed"] < 20), o["elapsed"]))
     elif which == "msg_unknown":
@@ -2927,7 +2936,7 @@ for sg in TERM INT HUP; do
         check "delivery: $sg while update-ref is in flight ($hk): exit $want, the branch exists, is named by the line and the JSON, equals the verified commit, says interrupted" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" "$hk" "$sg" -)" "rc=$want ref=1 line=1 json=1 same=1 flag=1"
     done
 done
-check "delivery: an update-ref that outlives its hard timeout is exit 2, the ref is read back (absent), the JSON says so" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" kill none 0.3)" "rc=2 ref=0 line=0 json=0 derr=1"
+check "delivery: an update-ref that outlives its hard timeout is exit 2, the ref is read back (absent), the JSON says so" eq "$(python3 -I -B "$S/deliv.py" case "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" killblocked none 0.3)" "rc=2 ref=0 line=0 json=0 derr=1"
 # BLOCKER 2: two different signals pending when delivery's mask lifts (the ref exists): exit 128+n of ONE of them, the
 # branch line and the JSON name the branch, interrupted_after_delivery is set (12/12 runs lost both before the guard)
 for pair in TERM+INT INT+TERM HUP+INT INT+HUP; do
@@ -2992,10 +3001,10 @@ for sg in INT TERM HUP; do
     check "blocked git: $sg while the exit path's look at the ref hangs: exit $want within the bound, state UNKNOWN naming the branch, no stderr marks, nothing left" eq "$(python3 -I -B "$S/deliv.py" hang "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" exit "$sg")" "rc=$want fast=1 unk=1 namedb=1 ref=0 left=0"
 done
 check "blocked git: a delivery read-back that hangs is exit 2 within the bound, 'could NOT be confirmed', naming the branch" eq "$(python3 -I -B "$S/deliv.py" hang "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" readback none)" "rc=2 fast=1 conf=1 namedb=1"
-check "budget: update-ref hangs, a slow read-back, the exit look hangs, a signal pending: exit 130 within budget + cleanup, state unknown" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" A)" "rc=130 within=1 unk=1"
-check "budget: the read-back answers inside the budget, the exit look gets only what is left: exit 130 within budget + cleanup" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" B)" "rc=130 within=1 unk=1"
-check "budget: read-back and exit look would both hang: the look is skipped (ONE rev-parse call, one limit)" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" two)" "rc=130 one=1 unk=1 calls=1"
-check "budget: hooks set without TRAIN_SELFTEST are ignored (production mode keeps the real bounds): delivered, rc 0" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" prod)" "rc=0 ref=1 line=1 json=1"
+check "budget: update-ref takes 2 of the 2.5 s, the read-back is given only the 0.5 s left (never a fresh 2 s), a signal pending: exit 130, state unknown" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" A)" "rc=130 lims=2.0,0.5 unk=1"
+check "budget: update-ref 1.2 s, the read-back the 10.5 s left, the exit look only the 0.5 s that remains (1.2 + 10 consumed + 0.5 = the 11.7 s budget): exit 130" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" B)" "rc=130 lims=1.2,10.5,0.5 unk=1"
+check "budget: the read-back hangs: the state is unknown, so the exit look is skipped (two limits asked for, ONE rev-parse call)" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" two)" "rc=130 lims=0.5,1.5 unk=1 calls=1"
+check "budget: hooks set without TRAIN_SELFTEST are ignored (production mode keeps the real bounds): delivered, rc 0" eq "$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" prod)" "rc=0 ref=1 line=1 json=1 lims=-"
 # derived: contract clause "update-ref has a hard timeout" (the tool's comment at the delivery block); the 10 s is the
 # tool's own UPDATE_REF_TIMEOUT: without that bound only this driver's 25 s watchdog ends the run (rc DEADLINE)
 PRODUR=$(python3 -I -B "$S/deliv.py" budget "$SCRIPT" "$NC" "$S/dready" "$S/delivtmp" "$WT" produr)
