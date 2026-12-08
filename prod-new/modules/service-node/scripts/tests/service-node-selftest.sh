@@ -354,10 +354,13 @@ sigrun() {
   pid=$!
   while [ ! -s "$SIGW/pid" ] && [ "$i" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.1; i=$((i + 1)); done
   sig_secs=0
-  if [ "$sig" != none ]; then kill -s "$sig" "$pid" 2>/dev/null; fi
+  if [ "$sig" != none ]; then
+    kill -s "${sig%%+*}" "$pid" 2>/dev/null
+    if [[ $sig == *+* ]]; then /bin/sleep 0.5; kill -s "${sig#*+}" "$pid" 2>/dev/null; fi   # "TERM+INT": a second signal while the first is being handled
+  fi
   i=0
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((dog * 10)) ]; do /bin/sleep 0.1; i=$((i + 1)); done
-  sig_secs=$((i / 10))
+  sig_secs=$((i / 10)); sig_ds=$i   # tenths of a second from the LAST signal to the exit
   if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null; sig_rc=KILLED; wait "$pid" 2>/dev/null; else wait "$pid"; sig_rc=$?; fi
   [ ! -s "$SIGW/pid" ] || kill -9 "$(cat "$SIGW/pid")" 2>/dev/null
   return 0
@@ -386,10 +389,20 @@ sig_ignore() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a client tha
   if [ "$sig_rc" = 143 ] && [ "$sig_secs" -le 14 ] && sig_removed_ok "$4"; then return 0; fi
   echo "$1: a client that ignores TERM: rc=$sig_rc after ${sig_secs}s rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',')"; return 1
 }
+sig_second() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a SECOND signal while the first is being handled (the client ignores TERM, so the first only starts the bounded wait) ends the wrapper at once: 143, container removed by id
+  local s out=""
+  for s in TERM+TERM INT+INT TERM+INT; do
+    sigrun "$2" "$s" 5 "$3" FAKE_IGNORE_TERM=1
+    if [ "$sig_rc" = 143 ] && [ "$sig_ds" -le 8 ] && sig_removed_ok "$4"; then :; else out="$out $s: rc=$sig_rc ${sig_ds}ds after the second signal (want 143 within 8) rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',');"; break; fi
+  done
+  [ -z "$out" ] || { echo "$1:$out"; return 1; }
+}
 
 fresh
 if o="$(sig_suite in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: TERM and INT reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else bad "$o"; fi
 if o="$(sig_ignore in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: a client that ignores TERM is bounded (143), then removed by id"; else bad "$o"; fi
+if o="$(sig_second in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: a second signal while the first is handled ends it at once (143, removed by id)"; else bad "$o"; fi
+if o="$(sig_second audit "$work/u/gates/audit.sh" all 2)"; then ok "audit.sh: a second signal while the first is handled ends it at once (143, removed by id)"; else bad "$o"; fi
 if o="$(sig_suite audit "$work/u/gates/audit.sh" all 2)"; then ok "audit.sh: TERM and INT reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else bad "$o"; fi
 fresh; sed -i.b '/kill -s TERM "\$child"/d' "$work/u/gates/in-node.sh"
 if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh not-forwarded mutation did not apply"
@@ -404,5 +417,11 @@ fresh; sed -i.b 's/^run_fg timeout/timeout/' "$work/u/gates/audit.sh"
 if cmp -s "$work/u/gates/audit.sh" "$work/u/gates/audit.sh.b"; then bad "audit.sh foreground mutation did not apply"
 elif SIGDOG=2 sig_suite audit "$work/u/gates/audit.sh" all 2 >/dev/null; then bad "audit.sh with the client in the foreground stayed green"; else ok "audit.sh: the client back in the foreground -> RED"; fi
 
+for w in in-node audit; do
+  case "$w" in in-node) ln=1 ;; *) ln=2 ;; esac
+  fresh; sed -i.b "/^  trap 'exit 143' TERM INT\$/d" "$work/u/gates/$w.sh"
+  if cmp -s "$work/u/gates/$w.sh" "$work/u/gates/$w.sh.b"; then bad "$w.sh no-second-signal mutation did not apply"
+  elif SIGDOG=2 sig_second "$w" "$work/u/gates/$w.sh" all "$ln" >/dev/null; then bad "$w.sh without the second-signal exit stayed green"; else ok "$w.sh: no immediate exit on a second signal -> RED"; fi
+done
 echo "service-node-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]
