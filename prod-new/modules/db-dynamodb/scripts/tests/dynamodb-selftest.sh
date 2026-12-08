@@ -31,6 +31,7 @@ BEHAVIOUR_CASES=9
 # the outputs IN CALL ORDER (identical to the serial run) and adds the tallies to its own. A job that ends without a .res (crash, `exit`, SIGKILL) is a FAIL, and so is a .res that does not parse.
 # SELFTEST_JOBS=<n> is the width (default nproc, at most 4; 1 = serial). SELFTEST_ONLY=<regex> runs only the cases whose call text (rule and label) matches, and fails when it matches none.
 # The pool is a FIFO of tokens (no `wait -n`); a job's EXIT trap returns its token. SELFTEST_COUNT_ONLY=1 spawns nothing: the case helpers only count.
+# On a bash without BASHPID (3.2) the control takeover does not fire: a dead control owner ends in the 300 s "did not finish" message, loud and not silent.
 JD=$SCRATCH/jobs; CTL_D=; JN=0; JP=(); JDESC=(); QK=(); QV=(); QP=0; CTLD=$JD/ctl
 if [ "$CNT" != 1 ]; then
   mkdir -p "$CTLD"
@@ -55,7 +56,7 @@ drain() {
     else
       if [ ! -e "$JD/$v.res" ]; then
         [ "$block" = 1 ] || return 0
-        wait "${JP[v]}" 2>/dev/null
+        [ -z "${JP[v]:-}" ] || wait "${JP[v]}" 2>/dev/null
       fi
       if [ -e "$JD/$v.res" ] && read -r a b <"$JD/$v.res" && [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]]; then
         cat "$JD/$v.out"; ok=$((ok + a)); failed=$((failed + b))
@@ -63,6 +64,7 @@ drain() {
         cat "$JD/$v.out" 2>/dev/null
         failed=$((failed + 1)); echo "FAIL harness: the job for '${JDESC[v]}' ended without a result (crashed, exited, or its result did not parse)"
       fi
+      unset "JP[$v]"
     fi
     QP=$((QP + 1))
   done
@@ -71,7 +73,7 @@ drain() {
 take_token() {
   local v
   until read -r -n 1 -t 5 -u 3 _; do
-    for v in "${!JP[@]}"; do kill -0 "${JP[v]}" 2>/dev/null && continue 2; done
+    for v in "${!JP[@]}"; do kill -0 "${JP[v]}" 2>/dev/null && continue 2; unset "JP[$v]"; done
     failed=$((failed + 1)); emit "FAIL harness: the pool lost a token (a job was killed without returning it)"; printf x >&3
   done
 }
@@ -104,12 +106,12 @@ flush_jobs() {
 ctl() {
   local k=$1 h d i me=${BASHPID:-$$} op; shift
   h=$(printf '%s' "$k" | cksum); h=${h// /-}; d=$CTLD/$h; CTL_D=$d
-  if mkdir "$d" 2>/dev/null; then echo "$me" >"$d/pid"; ctl_run "$d" "$@"; return; fi
+  if mkdir "$d" 2>/dev/null; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
   for ((i = 0; i < 3000; i++)); do
     [ -e "$d/ok" ] && return 0
     [ -e "$d/bad" ] && return 1
     op=$(cat "$d/pid" 2>/dev/null)
-    if [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null && mkdir "$d/claim-$op" 2>/dev/null; then echo "$me" >"$d/pid"; ctl_run "$d" "$@"; return; fi
+    if [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null && mkdir "$d/claim-$op" 2>/dev/null; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
     /bin/sleep 0.1
   done
   echo "control $k did not finish within 300 s (its job is slow or hung)" >"$d/why.late"; return 1
