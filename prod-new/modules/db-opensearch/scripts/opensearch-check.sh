@@ -476,28 +476,27 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- MIGRATION ----------
     mg = load_py(U + "/bootstrap/migrate.py", "os_migrate"); kk = sys.modules.get("classify")
-    if hashlib.sha256(rd(U + "/conf/migration-limits.json").encode()).hexdigest() != "6db77b329435c7ab3ee03ede0e13c0af5ccae854adc39a88ebb97c8bfdc24428": fail("MIGRATION", "conf/migration-limits.json does not match its pinned checksum")
-    files = sorted(f for f in seen if re.fullmatch(r"migrations/\d{4}_[a-z0-9_]+\.json", f))
+    if hashlib.sha256(rd(U + "/conf/migration-limits.json").encode()).hexdigest() != "9087b648275f57fb69cd368485d6dd77a42fcbcf999150e8c82c4e0a80d6c372": fail("MIGRATION", "conf/migration-limits.json does not match its pinned checksum")
+    import io
+    def quiet(fn, *a):  # run a runner function that refuses with die() = SystemExit: -> (result, None), or (None, "(exit N) message")
+        _e = sys.stderr; sys.stderr = io.StringIO()
+        try: return fn(*a), None
+        except SystemExit as e: return None, "(exit %s) %s" % (e.code, sys.stderr.getvalue().strip().replace("migrate: ", ""))
+        finally: sys.stderr = _e
     wstate = {}
     state = {}  # hermetic replay: the last body of every template / policy, so a replace is compared with its predecessor
-    for i, f in enumerate(files, 1):
-        if int(f.split("/")[1][:4]) != i: fail("MIGRATION", "%s: numbers must be contiguous from 0001" % f)
-        try: d = kk.strict_loads(rd(U + "/" + f)) if kk else jl(U + "/" + f)
-        except kk.Refuse as e: fail("MIGRATION", "%s: %s" % (f, e.msg)); continue
-        except ValueError as e: fail("MIGRATION", "%s: not valid JSON (%s)" % (f, e)); continue
-        if not (mg and kk and isinstance(d, dict)): continue
+    files = []
+    if mg and kk:  # the SAME directory rules, file loader and classifier the runner calls (list_files, load, validate): one parse site, one set of limits
+        files, err = quiet(mg.list_files, U + "/migrations", "migrations/")
+        if err: fail("MIGRATION", "migrations/: the runner refuses the directory %s" % err); files = []
+    for f in files:
+        f = "migrations/" + f
+        loaded, err = quiet(mg.load, U, U + "/" + f)
+        if err: fail("MIGRATION", "%s: the runner refuses the file %s" % (f, err)); continue
+        d, ops, _cks = loaded
         try:
-            ops = [dict(o) for o in d["ops"]]
-            for o in ops:
-                if "body_file" in o:
-                    if not os.path.isfile(U + "/" + o["body_file"]): fail("MIGRATION", "%s: body_file %s is missing" % (f, o["body_file"]))
-                    else: o["body"] = kk.strict_loads(rd(U + "/" + o["body_file"]))
-            import io
-            _e = sys.stderr; sys.stderr = io.StringIO()
-            try: kinds = mg.validate(f, d, ops)
-            except SystemExit as e:
-                fail("MIGRATION", "%s: the classifier refuses it (exit %s): %s" % (f, e.code, sys.stderr.getvalue().strip().replace("migrate: ", ""))); continue
-            finally: sys.stderr = _e
+            kinds, err = quiet(mg.validate, f, d, ops)
+            if err: fail("MIGRATION", "%s: the classifier refuses it %s" % (f, err)); continue
             for op, (kind, obj) in zip(ops, kinds):
                 why = kk.static_destructive(kind, op)
                 if kind in ("component_template", "index_template", "ism_policy"):

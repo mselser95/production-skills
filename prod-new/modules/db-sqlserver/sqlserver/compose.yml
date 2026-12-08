@@ -34,6 +34,28 @@ services:
       timeout: 15s
       retries: 40
       start_period: 10s
+  policy:
+    # One-shot migration policy gate. The ONLY service that mounts policy_verdict read-write. It removes any verdict of an earlier run FIRST, classifies the
+    # mounted migrations with migration_policy.py and, only when every file is accepted, writes the verdict (atomic rename). The volume is mounted at /var/tmp
+    # because that directory ships in the image mode 1777, so a fresh volume copies a mode this non-root user can write.
+    image: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+    entrypoint: ["python3", "-I", "-B", "/bootstrap/migration_policy.py", "--verdict", "/migrations", "/var/tmp/verdict"]
+    network_mode: "none"
+    restart: "no"
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 50
+    environment:
+      HOME: /tmp
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./bootstrap:/bootstrap:ro
+      - ./migrations:/migrations:ro
+      - policy_verdict:/var/tmp
   bootstrap:
     image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090
     entrypoint: ["bash", "/bootstrap/init.sh"]
@@ -41,6 +63,8 @@ services:
     depends_on:
       sqlserver:
         condition: service_healthy
+      policy:
+        condition: service_completed_successfully
     restart: "no"
     user: "10001:10001"
     read_only: true
@@ -52,11 +76,11 @@ services:
     environment:
       HOME: /tmp
       MIGRATIONS_DIR: /migrations
-      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}
     tmpfs: ["/tmp"]
     volumes:
       - ./bootstrap:/bootstrap:ro
       - ./migrations:/migrations:ro
+      - policy_verdict:/verdict:ro
     secrets: [mssql_ca, mssql_sa_password, mssql_ops_admin_password, mssql_app_rw_password, mssql_app_ro_password, mssql_app_migrator_password, mssql_app_backup_password, mssql_monitor_password]
   backup:
     # One-shot: `bash bootstrap/dc.sh --profile backup run --rm backup` runs BACKUP DATABASE ... WITH CHECKSUM, COMPRESSION as app_backup.
@@ -83,6 +107,7 @@ services:
     secrets: [mssql_ca, mssql_app_backup_password]
 volumes:
   mssql-data: {}
+  policy_verdict: {}
 secrets:
   mssql_ca:
     file: ${SQLSERVER_SECRETS_DIR:-./secrets}/mssql_ca
