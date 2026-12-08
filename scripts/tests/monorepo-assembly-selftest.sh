@@ -156,6 +156,32 @@ expect "web-react with the root but WITHOUT design-system is refused (exit 1, th
 # and unit are both the repository root, so the real manifest equals the same manifest with every
 # placement set to root; and (when the history has it) equals the tree built from the manifests of the
 # commit before the per-unit placement (231d25f)
+# single_base_equal <module> <modules dir holding the module under test> <base commit> <tag>: 0 when the module's single-layout tree equals the tree built from
+# its manifest AT THE BASE COMMIT, plus the keys the module gained since (placed at root: the single layout puts everything at the root) and ONLY THE LATER
+# exclusions: a current `exclude` entry that names a path the base manifest already placed is NOT applied (a future exclusion of a pre-existing file cannot hide
+# behind this step), except the pinned allowances below (each with its reason).
+#   service-rust: scripts/**  -- the module's own check and selftest live in scripts/, which the module now keeps out of the placed tree (they are the module's
+#                 tooling, proven by service-rust-selftest.sh); every other pre-existing key still places its files.
+single_base_equal() {
+  local m="$1" md="$2" mbase="$3" r="$tmp/sbe-$4-$1" allow=""   # $4 names the scratch directory (current / each mutant)
+  [[ "$m" == service-rust ]] && allow="scripts/**"
+  rm -rf "$r"; mkdir -p "$r/modules"; cp -R "$here/prod-new/template" "$r/template"; cp -R "$md/$m" "$r/modules/$m"
+  gitq -C "$here" show "$mbase:prod-new/modules/$m/module.json" > "$r/modules/$m/module.json" || return 1
+  "$py" -c 'import json,sys
+cur=json.load(open(sys.argv[1])); p=sys.argv[2]; d=json.load(open(p)); allow=set(filter(None, sys.argv[3].split(",")))
+base=set(d["placement"]); segs={k.split("/")[0] for k in base}
+for k in cur["placement"]:
+    d["placement"].setdefault(k, "root")
+ex=[e for e in cur.get("exclude", []) if (e.split("/")[0] not in segs) or e in allow]
+if ex: d["exclude"]=ex
+json.dump(d,open(p,"w"))' "$md/$m/module.json" "$r/modules/$m/module.json" "$allow"
+  # shellcheck disable=SC2046
+  A "$r/modules" --dest "$r/out-base" --layout single --module "$m" $(slots_for "$m") >/dev/null 2>&1 || return 1
+  # shellcheck disable=SC2046
+  A "$md" --dest "$r/out-cur" --layout single --module "$m" $(slots_for "$m") >/dev/null 2>&1 || return 1
+  [[ -d "$r/out-base" && -d "$r/out-cur" && "$(tree_hash "$r/out-cur")" == "$(tree_hash "$r/out-base")" ]]
+}
+hist_skips=()
 SBASE=231d25f
 # service-python gained files after that commit (ci/**, gates/**, unit.mk), which its manifest there cannot
 # place: its base is the last manifest before the per-unit placement that knows the module's current files
@@ -173,29 +199,35 @@ for m in service-go service-rust service-python; do
     && pass "single layout: $m tree equals the all-root-placement tree (no file moved by unit placement)" \
     || fail "single layout: $m tree differs from the all-root-placement tree"
   mbase="$SBASE"; [[ "$m" == service-python ]] && mbase="$SBASE_PY"
-  # Neither base is on master after a squash merge, so there this comparison is skipped for every module, one
-  # visible SKIP line each; the all-root-placement case above pins the same property without any history.
+  # Neither base is on master after a squash merge, so there (a push to master) this comparison is skipped for every module: one visible SKIP line each,
+  # COUNTED in the last line and NAMED there; on a pull request it runs only when the branch's ancestry still holds the base commit. The all-root-placement
+  # case above pins the same property without any history, and always runs.
   if ! gitq -C "$here" rev-parse -q --verify "$mbase^{commit}" >/dev/null 2>&1; then
     skip "single layout: $m tree equals the tree of the manifest at $mbase" "git history does not contain $mbase (squash-merged, shallow clone or no git); the all-root equivalence above still ran"
+    hist_skips+=("$m@$mbase")
   else
-    gitq -C "$here" show "$mbase:prod-new/modules/$m/module.json" > "$b/modules/$m/module.json"
-    # A module that gained files AFTER the base (service-rust: crates/**, deny.toml, image.lock, image/**, gates/**, an excluded scripts/**) is compared
-    # with its OLD manifest PLUS those later keys placed at root: every old key keeps its placement from the base commit (so this still proves that the
-    # per-unit placement moved none of the files that existed then), and a key the base never knew lands where the single layout puts everything, at the
-    # root. A module whose manifest at the base already knows every key and has no `exclude` is untouched by this step.
-    "$py" -c 'import json,sys
-cur=json.load(open(sys.argv[1])); p=sys.argv[2]; d=json.load(open(p))
-for k in cur["placement"]:
-    d["placement"].setdefault(k, "root")
-if "exclude" in cur: d["exclude"]=cur["exclude"]
-json.dump(d,open(p,"w"))' "$mods/$m/module.json" "$b/modules/$m/module.json"
-    # shellcheck disable=SC2046
-    A "$b/modules" --dest "$tmp/single-base-$m" --layout single --module "$m" $(slots_for "$m") >/dev/null 2>&1
-    [[ -d "$tmp/single-base-$m" && "$(tree_hash "$tmp/single-$m")" == "$(tree_hash "$tmp/single-base-$m")" ]] \
+    single_base_equal "$m" "$mods" "$mbase" cur \
       && pass "single layout: $m tree equals the tree of the manifest at $mbase" \
       || fail "single layout: $m tree differs from the tree of the manifest at $mbase"
   fi
 done
+# the history case must not be blind to a file that existed at the base: a module copy that drops a pre-existing placement, or EXCLUDES a pre-existing path, is RED
+# (a mutant of the module under test, compared with the unmodified base; skipped, counted and named when the base commit is not reachable)
+if gitq -C "$here" rev-parse -q --verify "$SBASE^{commit}" >/dev/null 2>&1; then
+  for mm in drop-key exclude-existing; do
+    rm -rf "$tmp/mm-$mm"; mkdir -p "$tmp/mm-$mm"; cp -R "$mods/service-rust" "$tmp/mm-$mm/service-rust"
+    "$py" -c 'import json,sys
+p=sys.argv[1]; d=json.load(open(p))
+if sys.argv[2] == "drop-key": d["placement"].pop("src/**")
+else: d["exclude"]=list(d.get("exclude", []))+["src/**"]
+json.dump(d,open(p,"w"))' "$tmp/mm-$mm/service-rust/module.json" "$mm"
+    if single_base_equal service-rust "$tmp/mm-$mm" "$SBASE" "mm-$mm"; then fail "mutation: service-rust $mm still equals the base tree (the case is blind to a pre-existing file)"
+    else pass "mutation: service-rust $mm (a pre-existing path dropped or excluded) -> RED against the tree of the manifest at $SBASE"; fi
+  done
+else
+  skip "mutation: a pre-existing service-rust path dropped or excluded" "git history does not contain $SBASE"
+  hist_skips+=("service-rust-mutations@$SBASE")
+fi
 
 # ---- db-postgres in layout single: its README lives at db/README.md in both layouts (never a root README.md that
 # would collide with a service's), and its gate runs in the assembled tree. "One service + database" follows below.
@@ -851,5 +883,8 @@ else
   fail "mutation: single-layout exemption removed" "the edit changed nothing"
 fi
 
-summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
+summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"
+# the history-pinned cases that did not run, NAMED (a squash-merged master has no base commit): the all-root cases still pinned the property
+(( ${#hist_skips[@]} == 0 )) || summary+=" (history cases not run: ${hist_skips[*]}; the all-root cases ran)"
+echo "$summary"
 [[ $bad -eq 0 ]]

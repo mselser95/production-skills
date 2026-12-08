@@ -395,5 +395,41 @@ for m in dq end; do
   fi
 done
 
+# 9. A `sort` THAT ABORTS (the image's Rust coreutils sort exits 134 when it cannot spawn a thread under a low container pids limit) must not read as a
+#    result: the probe has three lists read through a sort (the invoker surfaces, the probes, the glob tokens). A stub `sort` aborts at the Nth call, with no
+#    output or after printing one line; each of the six cases must refuse with rc 2 and name the abort, and each site's check is mutated away on its own.
+mkdir -p "$work/sortstub"
+printf '#!/bin/bash\nf="$SORTSTUB_COUNT"; n=0; [ -f "$f" ] && read -r n < "$f"; n=$((n + 1)); printf "%%s\\n" "$n" > "$f"\nif [ "$n" = "$SORTSTUB_FAIL_AT" ]; then\n  if [ "$SORTSTUB_MODE" = partial ]; then IFS= read -r l; printf "%%s\\n" "$l"; fi\n  exit 134\nfi\nexec "$SORTSTUB_REAL" "$@"\n' > "$work/sortstub/sort"
+chmod +x "$work/sortstub/sort"
+realsort=$(command -v sort)
+d=$(fixture sortabort a.sh b.sh -- a.sh b.sh)
+sortrun() { # <probe> <fail-at> <mode> -> out, rc
+  : > "$work/sortcount"; rm -f "$work/sortcount"
+  out=$( cd "$d" && export PATH="$work/sortstub:$PATH" SORTSTUB_COUNT="$work/sortcount" SORTSTUB_FAIL_AT="$2" SORTSTUB_MODE="$3" SORTSTUB_REAL="$realsort"; bash "$1" 2>&1 ); rc=$?
+}
+sortrun "$PROBE" 0 empty
+if (( rc == 0 )); then printf '  ok    %-58s\n' "control: a sort that never aborts -> 0"; ok=$((ok+1)); else printf '  FAIL  %-58s rc=%s\n' "control: a sort that never aborts -> 0" "$rc"; failed=$((failed+1)); fi
+site_name=(x surfaces probes globs)
+for at in 1 2 3; do
+  for mode in empty partial; do
+    sortrun "$PROBE" "$at" "$mode"
+    if (( rc == 2 )) && grep -qF "sort aborted (rc 134)" <<<"$out" && grep -qF "a partial list is not a result" <<<"$out"; then printf '  ok    %-58s\n' "sort #$at (${site_name[$at]}) aborts ($mode) -> 2, named"; ok=$((ok+1))
+    else printf '  FAIL  %-58s rc=%s\n' "sort #$at (${site_name[$at]}) aborts ($mode) -> 2, named" "$rc"; printf '%s\n' "$out" | sed 's/^/          /'; failed=$((failed+1)); fi
+  done
+done
+for at in 1 2 3; do
+  mut="$work/probe-sortmut$at.sh"; content=$(<"$PROBE")
+  case $at in
+    1) mc=${content/'(( src == 0 )) || sort_abort "$src"'/':'} ;;
+    2) mc=${content/'(( frc == 0 )) || sort_abort "$frc"'/':'} ;;
+    3) mc=${content/'(( grc == 0 )) || sort_abort "$grc"'/':'} ;;
+  esac
+  printf '%s\n' "$mc" > "$mut"
+  if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped (edit changed nothing)"; failed=$((failed+1)); continue; fi
+  sortrun "$mut" "$at" empty
+  if ! grep -qF "sort aborted" <<<"$out"; then printf '  ok    %-58s\n' "mutant: the ${site_name[$at]} check dropped -> the abort goes unnamed (RED)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped -> still named"; failed=$((failed+1)); fi
+done
+
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1

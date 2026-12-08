@@ -15,7 +15,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/regparity.XXXXXX")" || exit 2
 trap 'rm -rf "$tmp"' EXIT
 exec python3 -I - "${1:-$here}" "$tmp" <<'PY'
-import ast, glob, json, os, re, sys
+import ast, glob, json, os, re, subprocess, sys, tempfile
 
 ROOT, TMP = sys.argv[1], sys.argv[2]
 MR = "prod-new/modules/monorepo-root"
@@ -181,16 +181,80 @@ def run(overlay=None):
     is_make = lambda u: u["kind"] in make_kinds or (u["kind"] == "app" and u["lang"] in make_app_langs)
     exp_vr = by(lambda u: u["lang"], lambda u: is_make(u) and verify_runs_check_fast(unit_makefile(t, u)))
     compare("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", exp_vr, table(mx, "VERIFY_RUNS_CHECK_FAST"))
-    # the live lane: a database unit whose `test` target runs a script that opens with an OPT-IN or LICENCE gate (`[ "${ACCEPT_EULA:-}" = Y ] ||` or
-    # `[ "${<NAME>_LIVE:-}" = 1 ] ||`) cannot pass in the root's CI, so its language is in LIVE_LANE_LANGUAGES (the leg never asks `test`); and every language listed
-    # there has such a gate (an exclusion with no reason is a lane silently dropped from CI)
-    LIVE_GATE = re.compile(r'\[ "\$\{(?:ACCEPT_EULA|[A-Z][A-Z0-9_]*_LIVE):-\}" = (?:Y|1) \] \|\|')
+    # THE LIVE LANE. A database unit's `test` target that cannot pass in the root's CI (it needs an opt-in variable or a person's licence acceptance) must have its
+    # language in LIVE_LANE_LANGUAGES, or a generated repo with that unit is RED (the leg asks `test`). Derivation, in the direction that matters (a gated lane NOT
+    # listed is the failure): what `test` RUNS is read from `make -n test` in the unit directory (a dry run: nothing starts, a prerequisite, `$(MAKE)` or `./x.sh`
+    # is followed by make itself); every `.sh` it names is a script of the lane. The gate has ONE canonical form,
+    #     [ "${ACCEPT_EULA:-}" = Y ] || { ...; exit N; }      or      [ "${<NAME>_LIVE:-}" = 1 ] || { ...; exit N; }
+    # on one line, in the first 80 lines of the script. ANY other early exit conditioned on an environment variable (a variable the script does not assign
+    # first: `[[ ]]`, `-z`, `if ... ; then exit`, another name) is a failure naming the file, whatever the lane lists: a gate spelled differently would be missed.
+    # And every language listed has such a gate (an exclusion with no reason is a lane silently dropped from CI).
+    LIVE_GATE = re.compile(r'\[ "\$\{(?:ACCEPT_EULA|[A-Z][A-Z0-9_]*_LIVE):-\}" = (?:Y|1) \] \|\|[^\n]*\bexit [0-9]+')
+    ENV_EXIT_A = re.compile(r'(?:\[\[?|\btest\b)[^\n]*\$\{?([A-Z][A-Z0-9_]*)[^\n]*(?:\|\||&&|;\s*then)[^\n]*\bexit\b')
+    ENV_IF = re.compile(r'^\s*if\b[^\n]*\$\{?([A-Z][A-Z0-9_]*)')
+
+    def lane_scripts(u):
+        """-> (the module-relative paths of the `.sh` files `make -n test` names, or None when there is no Makefile / make cannot answer)"""
+        mk = unit_makefile(t, u)
+        if mk is None:
+            return None
+        base = os.path.normpath(os.path.join(u["dir"], u["src"], u["path"] or ""))
+        d = tempfile.mkdtemp(prefix="livelane-", dir=TMP)
+        os.makedirs(os.path.join(d, "unit"))
+        open(os.path.join(d, "unit", "Makefile"), "w").write(mk)
+        r = subprocess.run(["make", "-n", "-C", os.path.join(d, "unit"), "test"], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            return []
+        out = []
+        for tok in re.findall(r'[^\s"\'<>|;&()]+\.sh', r.stdout):
+            if tok.startswith("/"):
+                continue
+            rel = os.path.normpath(os.path.join(base, tok))
+            if not t.exists(rel):   # `cd $(SCRIPTS) && ./x.sh`: the name is relative to the directory the recipe moved to; the module's scripts directory
+                rel = os.path.normpath(os.path.join(u["dir"], "scripts", os.path.basename(tok)))
+            if rel not in out and t.exists(rel):
+                out.append(rel)
+        return out
+
+    def gate_of(rel):
+        """-> ('canonical', line) | ('bad', line) | (None, None): the first early exit of the script that is conditioned on an environment variable"""
+        lines = t.rd(rel).splitlines()[:80]
+        infn = False
+        for n, ln in enumerate(lines):
+            if ln.lstrip().startswith("#"):
+                continue
+            # a function BODY is not an early exit of the script (a cleanup trap judging its own counters): skip from `name() {` to the closing `}` at column 0
+            if infn:
+                infn = not ln.startswith("}")
+                continue
+            if re.match(r"\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{\s*$", ln):
+                infn = True
+                continue
+            var = None
+            m1 = ENV_EXIT_A.search(ln)
+            if m1:
+                var = m1.group(1)
+            else:
+                m2 = ENV_IF.match(ln)
+                if m2 and any(re.search(r"\bexit\b", x) for x in lines[n + 1:n + 5]):
+                    var = m2.group(1)
+            if var is None:
+                continue
+            if any(re.match(r"\s*(?:export\s+)?%s=" % re.escape(var), x) for x in lines[:n]):
+                continue   # a variable the script sets itself first is not the environment's
+            return ("canonical", ln) if LIVE_GATE.search(ln) else ("bad", ln.strip())
+        return (None, None)
+
     exp_live = {}
     for u in mods:
-        mk = unit_makefile(t, u) if u["kind"] == "database" else None
-        tm = re.search(r"(?m)^test:[^\n]*\n\t@?bash \$\(SCRIPTS\)/(\S+)", mk) if mk else None
-        if tm and t.exists(u["dir"] + "/scripts/" + tm.group(1)) and LIVE_GATE.search(t.rd(u["dir"] + "/scripts/" + tm.group(1))):
-            exp_live.setdefault(u["lang"], []).append(u["mod"])
+        if u["kind"] != "database":
+            continue
+        for rel in (lane_scripts(u) or []):
+            kind_, line_ = gate_of(rel)
+            if kind_ == "bad":
+                fail("monorepo-ci-matrix.LIVE_LANE_LANGUAGES: %s (the `test` lane of %s) has an early exit conditioned on an environment variable that is not the canonical gate: %s" % (rel, u["mod"], line_[:100]))
+            elif kind_ == "canonical":
+                exp_live.setdefault(u["lang"], []).append(u["mod"])
     compare("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", exp_live, table(mx, "LIVE_LANE_LANGUAGES"))
     # the generated workflow: unit-path regex
     m = re.search(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf)
@@ -496,6 +560,15 @@ MUT += [
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("sqlserver",)', "oracle", "remove"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle", "mongodb")', "mongodb", "phantom"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[ "${ACCEPT_EULA:-}" = Z ] ||', "sqlserver", "phantom"),
+    # a gate spelled differently is a failure naming the file (a lane gated in a form the rule cannot read would be missed, and a generated repo would be RED)
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[[ "${ACCEPT_EULA:-}" == Y ]] ||', "sqlserver-live.sh", "double-bracket gate"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[ -z "${ACCEPT_EULA:-}" ] &&', "sqlserver-live.sh", "-z gate"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'if [ "${ACCEPT_EULA:-}" != Y ]; then echo "FAIL ACCEPT_EULA=Y must be exported"; exit 1; fi', "sqlserver-live.sh", "if-then-exit gate"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[ "${ACCEPT_TERMS:-}" = Y ] ||', "sqlserver-live.sh", "another variable name"),
+    # the lane reached INDIRECTLY, with sqlserver taken out of the list: the derivation still finds the gate (make -n follows it) and names the missing entry
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "test: lane\nlane:\n\tbash $(SCRIPTS)/sqlserver-live.sh"), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "lane behind a prerequisite"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "test:\n\t$(MAKE) lane\nlane:\n\tbash $(SCRIPTS)/sqlserver-live.sh"), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "lane behind $(MAKE)"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "test:\n\tcd $(SCRIPTS) && ./sqlserver-live.sh"), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "lane run as ./x.sh"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'rust'", "if: matrix.language == 'rust' && false", "rust", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
@@ -602,15 +675,18 @@ MUT += [
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
 ]
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):
-    src = open(os.path.join(ROOT, rel)).read()
+    # a row with SEVERAL edits (a Makefile reaching a script indirectly AND the lane list changed): `rel` is a list of (file, old, new) triples
+    edits = rel if isinstance(rel, list) else [(rel, old, new)]
     case = "mutation %s %s: %s" % (label, how, entry)
-    if src.count(old) != 1:
-        print("FAIL %s -- the edit did not apply exactly once (%d); a mutation that did not apply is a failure" % (case, src.count(old)))
+    srcs = [open(os.path.join(ROOT, f)).read() for f, _, _ in edits]
+    if any(src.count(o) != 1 for src, (_, o, _) in zip(srcs, edits)):
+        print("FAIL %s -- the edit did not apply exactly once (%s); a mutation that did not apply is a failure" % (case, [src.count(o) for src, (_, o, _) in zip(srcs, edits)]))
         badn += 1
         continue
     ov = os.path.join(TMP, "m%d" % i)
-    os.makedirs(os.path.join(ov, os.path.dirname(rel)), exist_ok=True)
-    open(os.path.join(ov, rel), "w").write(src.replace(old, new))
+    for src, (f, o, n) in zip(srcs, edits):
+        os.makedirs(os.path.join(ov, os.path.dirname(f)), exist_ok=True)
+        open(os.path.join(ov, f), "w").write(src.replace(o, n))
     r = run(ov)
     hit = [f for f in r["fail"] if f.startswith(label + ":") and entry in f]
     if hit:
