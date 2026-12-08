@@ -60,14 +60,31 @@ groups:
           summary: "Group {{ $labels.group }} of {{ $labels.stream }} has had pending entries for 30m and delivered nothing: nobody claims or acks them"
           runbook_anchor: "streamspendingstuck"
 
+      # "No live consumer": consumer names are unique per process start, so dead names stay registered until the
+      # janitor's sweep removes them and the registered COUNT alone never reaches zero. The leg that catches them is
+      # the SMALLEST idle time of the group (a live worker polls and resets its idle): above 5m while work waits.
+      # Series, all verified in a live scrape: redis_stream_group_consumers, redis_stream_group_consumer_idle_seconds,
+      # redis_stream_group_lag, redis_stream_group_messages_pending.
       - alert: StreamsGroupNoConsumers
-        expr: redis_stream_group_consumers{stream=~"q:.*"} == 0 and on(stream, group, instance) ((redis_stream_group_lag > 0) or (redis_stream_group_messages_pending > 0))
+        expr: (max by (stream, group, instance) (redis_stream_group_consumers{stream=~"q:.*"} == 0) or min by (stream, group, instance) (redis_stream_group_consumer_idle_seconds{stream=~"q:.*"}) > 300) and on(stream, group, instance) ((redis_stream_group_lag > 0) or (redis_stream_group_messages_pending > 0))
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has work and no consumer"
+          summary: "Group {{ $labels.group }} of {{ $labels.stream }} has work and no live consumer (none registered, or every one idle for over 5m)"
           runbook_anchor: "streamsgroupnoconsumers"
+
+      # When the server cannot compute a group's lag (an XDEL in its unread range) the exporter DROPS the lag series
+      # (verified live): StreamsBacklogLag, StreamsGroupNoConsumers (its lag leg) and StreamsEntriesLost then see nothing.
+      # redis_stream_group_last_delivered_id stays, so "group present, lag absent" is detectable.
+      - alert: StreamsLagUnknown
+        expr: redis_stream_group_last_delivered_id{stream=~"q:.*"} unless on(stream, group, instance) redis_stream_group_lag
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lag of group {{ $labels.group }} of {{ $labels.stream }} is unknown (XDEL in its unread range): the lag-based alerts are blind for it"
+          runbook_anchor: "streamslagunknown"
 
       - alert: StreamsNoGroup
         expr: redis_stream_groups{stream=~"q:.*"} == 0
@@ -79,12 +96,13 @@ groups:
           runbook_anchor: "streamsnogroup"
 
       - alert: StreamsStreamAbsent
-        expr: absent(redis_stream_length{stream="q:jobs"})
+        # expected-streams: rendered from ../../streams/observability/expected-streams.txt by ../../streams/bootstrap/render-expected-streams.sh --write (never edit the expr by hand: scripts/cache-check.sh compares it)
+        expr: (label_replace(vector(1), "stream", "q:jobs", "", "")) unless on (stream) redis_stream_length{stream=~"q:.*"}
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "No series for stream q:jobs (edit this selector to your streams): deleted, never created, or not in --check-single-streams"
+          summary: "No series for stream {{ $labels.stream }} (declared in expected-streams.txt): deleted, never created, or missing from --check-single-streams"
           runbook_anchor: "streamsstreamabsent"
 
       - alert: StreamsEntriesLost
