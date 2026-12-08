@@ -70,6 +70,7 @@ case "$1" in
     stdin=$(cat)
     printf 'stdin[%s]\n' "$(printf '%s' "$stdin" | tr '\n' ' ' | cut -c1-200)" >>"$SHIM_LOG"
     case "$*" in
+      *"FROM pg_database"*) printf '%s\n' "${SHIM_DBLIST:-}" ;;
       *"show server_version"*) echo "18.7" ;;
       *"show shared_preload_libraries"*) echo "${SHIM_PRELOAD-pg_stat_statements}" ;;
     esac
@@ -91,7 +92,7 @@ expect "a refused container receives no psql at all" "0" "$(grep -c ' psql ' "$t
 run_lane "1" "pg_stat_statements" ""
 expect "a labelled container with a clean fence set -> rc 0" "0" "$rc"
 expect "every psql call is on the lane's own database or is its CREATE/DROP DATABASE on the maintenance db" "0" \
-  "$(grep ' psql ' "$tmp/log" | grep -v -e '-d skill_sql_live_' -e '-d postgres -c CREATE DATABASE skill_sql_live_' -e '-d postgres -c DROP DATABASE IF EXISTS skill_sql_live_' | wc -l | tr -d ' ')"
+  "$(grep ' psql ' "$tmp/log" | grep -v -e '-d skill_sql_live_' -e '-d postgres -c CREATE DATABASE skill_sql_live_' -e '-d postgres -c SELECT datname FROM pg_database' -e '-d postgres -c DROP DATABASE IF EXISTS skill_sql_live_' | wc -l | tr -d ' ')"
 expect "it created exactly one database of its own" "1" "$(grep -c 'CREATE DATABASE skill_sql_live_' "$tmp/log" | tr -d ' ')"
 expect "it dropped its database on exit" "1" "$(grep -c 'DROP DATABASE IF EXISTS skill_sql_live_.* WITH (FORCE)' "$tmp/log" | tr -d ' ')"
 expect "the reused container is never removed" "0" "$(grep -c '^docker rm' "$tmp/log" | tr -d ' ')"
@@ -104,6 +105,125 @@ mkdir -p "$tmp/r4"; printf '<!-- sql-parse -->\n```sql\nSELECT * FROM public.pg_
 : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_PRELOAD="" SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r4" 2>&1); rc=$?
 expect "without the preload the pg_stat_statements fence is skipped visibly, the rest runs" "yes" "$([[ $rc -eq 0 && "$out" == *"skip  p#1"*"did not preload"* && "$out" == *"ran 1"* ]] && echo yes || echo no)"
 expect "the lane never alters the server settings" "0" "$(grep -c -i 'ALTER SYSTEM\|shared_preload_libraries=' "$tmp/log" | tr -d ' ')"
+
+# --- 4. the DENY-LIST: a refused fence is reported REFUSED and never reaches the server -------------------------------
+verdict() { # sql-text -> "refused: <reason>" | "runs" | "skipped"
+  local d="$tmp/v.$RANDOM$RANDOM"; mkdir -p "$d/r" "$d/w"
+  printf '<!-- sql-parse -->\n```sql\n%s\n```\n' "$1" >"$d/r/v.md"
+  py extract "$d/r" "$d/w"
+  if [[ -f "$d/w/refuse.000" ]]; then echo "refused"; elif [[ -f "$d/w/fence.000.sql" ]]; then echo "runs"; else echo "skipped"; fi
+  rm -rf "$d"
+}
+refused() { expect "REFUSED: $1" "refused" "$(verdict "$2")"; }
+runs() { expect "runs (no false positive): $1" "runs" "$(verdict "$2")"; }
+refused 'psql shell escape' '\! id'
+refused 'psql \c to another database' '\c postgres'
+refused 'psql \copy' '\copy t to /tmp/x'
+refused 'psql \i' '\i /etc/hosts'
+refused 'psql \o' '\o /tmp/out'
+refused 'psql \g | program after a statement' 'SELECT 1 \g | sh'
+refused 'a backslash line after a statement' $'SELECT 1;\n\\! id'
+refused 'CREATE DATABASE' 'CREATE DATABASE other;'
+refused 'drop database (lower case)' 'drop database other;'
+refused 'ALTER DATABASE' 'ALTER DATABASE other SET work_mem = 1;'
+refused 'ALTER SYSTEM' $'ALTER\n  SYSTEM SET work_mem = 1;'
+refused 'ALTER ROLE' "ALTER ROLE postgres PASSWORD 'x';"
+refused 'ALTER USER' 'ALTER USER postgres SUPERUSER;'
+refused 'CREATE ROLE' 'CREATE ROLE evil SUPERUSER;'
+refused 'DROP ROLE' 'DROP ROLE evil;'
+refused 'COPY TO PROGRAM' "COPY t TO PROGRAM 'id';"
+refused 'COPY FROM PROGRAM' "COPY t FROM PROGRAM 'id';"
+refused 'COPY with the keywords on separate lines' $'COPY t\n  TO\n  PROGRAM \'id\';'
+refused 'COPY TO a server file' "COPY t TO '/tmp/x';"
+refused 'COPY FROM a server file' "COPY t FROM '/etc/passwd';"
+refused 'CREATE EXTENSION dblink' 'CREATE EXTENSION dblink;'
+refused 'CREATE EXTENSION IF NOT EXISTS postgres_fdw' 'CREATE EXTENSION IF NOT EXISTS postgres_fdw;'
+refused 'CREATE EXTENSION file_fdw' 'CREATE EXTENSION file_fdw;'
+refused 'CREATE EXTENSION plpython3u' 'CREATE EXTENSION plpython3u;'
+refused 'CREATE EXTENSION pltcl' 'CREATE EXTENSION pltcl;'
+refused 'CREATE EXTENSION plperlu' 'CREATE EXTENSION "plperlu";'
+refused 'LOAD' "LOAD 'libx';"
+refused 'pg_read_file' "SELECT pg_read_file('/etc/passwd');"
+refused 'pg_read_binary_file, schema-qualified' "SELECT pg_catalog.pg_read_binary_file('/etc/passwd');"
+refused 'pg_read_file, quoted' "SELECT \"pg_read_file\"('/etc/passwd');"
+refused 'pg_ls_dir' "SELECT pg_ls_dir('/');"
+refused 'lo_import' "SELECT lo_import('/etc/passwd');"
+refused 'lo_export' "SELECT lo_export(1, '/tmp/x');"
+refused 'CREATE TABLESPACE' "CREATE TABLESPACE x LOCATION '/tmp';"
+refused 'SET ROLE' 'SET ROLE postgres;'
+refused 'SET LOCAL ROLE' 'SET LOCAL ROLE postgres;'
+refused 'SET SESSION AUTHORIZATION' 'SET SESSION AUTHORIZATION postgres;'
+refused 'RESET ROLE' 'RESET ROLE;'
+refused 'set_config of role' "SELECT set_config('role', 'postgres', false);"
+refused 'pg_terminate_backend' 'SELECT pg_terminate_backend(pid) FROM pg_stat_activity;'
+refused 'pg_cancel_backend' 'SELECT pg_cancel_backend(1);'
+refused 'VACUUM FULL' 'VACUUM FULL t;'
+refused 'VACUUM (FULL, ANALYZE)' 'VACUUM (FULL, ANALYZE) t;'
+refused 'REINDEX DATABASE' 'REINDEX DATABASE x;'
+refused 'REINDEX SYSTEM' 'REINDEX SYSTEM x;'
+refused 'a DO block' 'DO $$ BEGIN PERFORM 1; END $$;'
+refused 'EXECUTE of built text' "EXECUTE format('select %s', 1);"
+refused 'EXECUTE of a literal' "EXECUTE 'select 1';"
+refused 'function body with EXECUTE' 'CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE format($q$select 1$q$); END $$;'
+refused 'function body that creates a role' 'CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN CREATE ROLE evil SUPERUSER; END $$;'
+refused 'function body in an old-style string reading a file' "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS 'SELECT pg_read_file(''/etc/passwd'')';"
+refused 'a C function' "CREATE FUNCTION f() RETURNS int LANGUAGE c AS '\$libdir/x', 'f';"
+refused 'an unreadable fence (unterminated string)' "SELECT 'oops;"
+runs 'forbidden words inside a string literal' "SELECT 'DROP DATABASE x; \\! id; pg_read_file COPY t TO PROGRAM';"
+runs 'forbidden words inside a line comment' $'-- \\! id and ALTER SYSTEM\nSELECT 1;'
+runs 'forbidden words inside a block comment' 'SELECT 1 /* \copy DROP DATABASE x pg_terminate_backend(1) */;'
+runs 'forbidden words inside a dollar-quoted string' 'SELECT $$DO COPY TO PROGRAM \! LOAD$$;'
+runs 'a backslash inside an E string' "SELECT E'a\\\\b';"
+runs 'a quoted identifier spelled like a keyword' 'SELECT 1 AS "database", 2 AS "role";'
+runs 'COPY TO STDOUT' 'COPY (SELECT 1) TO STDOUT;'
+runs 'EXECUTE of a prepared statement' 'EXECUTE q(1);'
+runs 'a SQL-language function' 'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;'
+runs 'a plain VACUUM (ANALYZE)' 'VACUUM (ANALYZE) t;'
+runs 'REINDEX INDEX CONCURRENTLY' 'REINDEX INDEX CONCURRENTLY i;'
+runs 'a table named like a keyword' 'CREATE TABLE role (database text);'
+runs 'SET search_path' 'SET search_path = public;'
+# opt-out marker
+d="$tmp/oo"; mkdir -p "$d/r" "$d/w1" "$d/w2" "$d/w3"
+printf '<!-- sql-parse -->\n<!-- sql-live-skip: reads a server file on purpose, see the review -->\n```sql\nSELECT pg_read_file(%s);\n```\n' "'x'" >"$d/r/a.md"
+py extract "$d/r" "$d/w1"
+expect "a reasoned opt-out makes the fence SKIPPED, never run, never refused" "yes" "$([[ -f "$d/w1/skip.000" && ! -f "$d/w1/fence.000.sql" && ! -f "$d/w1/refuse.000" ]] && grep -q 'opt-out sql-live-skip: reads a server file' "$d/w1/skip.000" && echo yes || echo no)"
+rm "$d/r/a.md"; printf '<!-- sql-parse -->\n<!-- sql-live-skip: -->\n```sql\nSELECT 1;\n```\n' >"$d/r/b.md"
+py extract "$d/r" "$d/w2"
+expect "an opt-out with no reason is itself REFUSED" "yes" "$([[ -f "$d/w2/refuse.000" ]] && grep -q 'no reasoned explanation' "$d/w2/refuse.000" && echo yes || echo no)"
+rm "$d/r/b.md"; printf '<!-- sql-parse -->\n<!-- sql-live-skip: reads a server file on purpose, see the review -->\n\n```sql\nSELECT pg_read_file(%s);\n```\n' "'x'" >"$d/r/c.md"
+py extract "$d/r" "$d/w3"
+expect "an opt-out that is not directly above its fence does not apply" "yes" "$([[ -f "$d/w3/refuse.000" ]] && echo yes || echo no)"
+# the lane itself: a refused fence is listed, exits 1 and issues no statement
+mkdir -p "$tmp/r5"; printf '<!-- sql-parse -->\n```sql\nSELECT 1;\n```\n```sql\nSELECT 2;\n\\! touch /tmp/pwned_by_fence\n```\n```sql\nCOPY t TO PROGRAM %s;\n```\n' "'id'" >"$tmp/r5/p.md"
+: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r5" 2>&1 </dev/null); rc=$?
+expect "refused fences -> rc 1" "1" "$rc"
+expect "each refused fence is listed as REFUSED with its tag and a reason" "yes" "$([[ "$out" == *"REFUSED  p#2"*meta-command* && "$out" == *"REFUSED  p#3"*COPY* && "$out" == *"refused 2"* ]] && echo yes || echo no)"
+expect "no statement of a refused fence reached the server" "0" "$(grep -c -e 'pwned_by_fence' -e 'PROGRAM' "$tmp/log" | tr -d ' ')"
+expect "the harmless fence next to them still ran" "yes" "$([[ "$out" == *"ok    p#1"* && "$out" == *"ran 1"* ]] && echo yes || echo no)"
+
+# --- 5. orphan databases ------------------------------------------------------------------------------------------
+NOW=1796731200   # 2026-12-08 12:00:00 UTC
+orph() { printf '%s\n' "$@" | py orphans "$NOW" 21600 | tr '\n' ' '; }
+expect "a database older than the bound is an orphan" "skill_sql_live_20261207000000_1_2 " "$(orph skill_sql_live_20261207000000_1_2)"
+expect "a young database (a concurrent run) is not" "" "$(orph skill_sql_live_20261208115900_1_2)"
+expect "a database just inside the bound is not" "" "$(orph skill_sql_live_20261208060100_1_2)"
+expect "a database just past the bound is" "skill_sql_live_20261208055900_1_2 " "$(orph skill_sql_live_20261208055900_1_2)"
+expect "names that merely resemble the prefix are never candidates" "" "$(orph postgres skill_sql_live_ skill_sql_live_old skill_sql_live_20261207000000 'skill_sql_live_20261207000000_1_2;DROP' skill_sql_live_99999999999999_1_1 skill_sql_live_20261207000000_1_2x other_skill_sql_live_20261207000000_1_2)"
+OLD=skill_sql_live_20261207000000_11_22; YOUNG=skill_sql_live_20261208115500_33_44
+run_reuse() { : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST="$1" SKILL_SQL_LIVE_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?; }
+run_reuse "$OLD"$'\n'"$YOUNG"
+expect "reuse mode drops the old orphan" "1" "$(grep -c "DROP DATABASE IF EXISTS $OLD\$" "$tmp/log" | tr -d ' ')"
+expect "reuse mode does NOT drop a young database of a concurrent run" "0" "$(grep -c "$YOUNG" "$tmp/log" | tr -d ' ')"
+expect "the sweep is reported" "yes" "$([[ "$out" == *"swept orphan database $OLD"* ]] && echo yes || echo no)"
+expect "the sweep DROP is never FORCE" "0" "$(grep "DROP DATABASE IF EXISTS $OLD" "$tmp/log" | grep -c FORCE | tr -d ' ')"
+expect "the sweep only lists databases with no connection" "1" "$(grep -c 'FROM pg_database.*NOT EXISTS (SELECT 1 FROM pg_stat_activity' "$tmp/log" | tr -d ' ')"
+expect "the lane's own database carries a UTC stamp of the run" "1" "$(grep -c 'CREATE DATABASE skill_sql_live_20261208120000_' "$tmp/log" | tr -d ' ')"
+run_lane "" "pg_stat_statements" ""
+: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL="" SHIM_DBLIST="$OLD" SKILL_SQL_LIVE_CONTAINER=somebody-elses-db bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null)
+expect "a container without the label is refused BEFORE any sweep" "0" "$(grep -c 'pg_database' "$tmp/log" | tr -d ' ')"
+: >"$tmp/log"; out=$(env -u SKILL_SQL_LIVE_CONTAINER PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST="$OLD" SKILL_SQL_LIVE_NOW_EPOCH=$NOW bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
+expect "mode 1 (its own fresh container) never sweeps" "0" "$(grep -c -e 'pg_database' -e "DROP DATABASE IF EXISTS $OLD" "$tmp/log" | tr -d ' ')"
+expect "mode 1 still runs (rc 0) and removes its own container" "yes" "$([[ $rc -eq 0 ]] && grep -q '^docker rm -f skill-sql-live-' "$tmp/log" && echo yes || echo no)"
 
 echo
 if (( fail > 0 )); then echo "skill-sql-live selftest: ${fail} case(s) BAD, ${pass} ok" >&2; exit 1; fi

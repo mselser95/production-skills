@@ -8,8 +8,30 @@
 # the only statements outside that database are its own CREATE DATABASE and DROP DATABASE, issued on the maintenance
 # database. It never alters server settings. Mode 1 (default) starts a throwaway container from the pinned digest,
 # labelled `skill-sql-live=1`, and removes it. Mode 2 (SKILL_SQL_LIVE_CONTAINER=<name>) reuses a running container, but
-# ONLY one that carries that label, i.e. one this script created; any other container is refused (exit 2), so the lane
-# cannot be pointed at a developer's database.
+# ONLY one that carries that label. The label is an EXPLICIT OPT-IN, not proof that the container is disposable: this
+# script puts it on the containers it starts, but a person can add it by hand to anything. Point reuse mode only at a
+# throwaway instance you would not mind losing; an unlabelled container is refused (exit 2).
+#
+# DENY-LIST. Fences run as SUPERUSER, so before anything runs each fence is read as tokens (the db-postgres SQL reader,
+# so a word inside a string literal or a comment is not a hit) and REFUSED, not run, when it holds: a psql meta-command or
+# any backslash outside a string (\!, \c, \copy, \i, \o, \g | program); CREATE/DROP/ALTER DATABASE, ROLE, USER, GROUP,
+# TABLESPACE, SERVER, SUBSCRIPTION, LANGUAGE; ALTER SYSTEM; COPY other than TO STDOUT / FROM STDIN (files, PROGRAM); CREATE
+# EXTENSION dblink, postgres_fdw, file_fdw, adminpack, plpython*, pltcl*, plperlu; LOAD; SET/RESET ROLE or SESSION
+# AUTHORIZATION (also via set_config); pg_read_*, pg_ls_*, pg_file_*, pg_stat_file, lo_import, lo_export,
+# pg_terminate_backend, pg_cancel_backend, pg_reload_conf, pg_stat_statements_reset ...; VACUUM FULL; REINDEX DATABASE or
+# SYSTEM; DO blocks; EXECUTE of built text; a C or INTERNAL function; a CREATE FUNCTION/PROCEDURE body is scanned too.
+# A refused fence is a defect in the reference text: the lane lists it as REFUSED with the reason and exits 1. The only
+# escape is an explicit, reasoned opt-out on the line directly above the fence, `<!-- sql-live-skip: <reason> -->`
+# (reason of at least 8 characters, else the fence is refused): that fence is SKIPPED, listed, never run.
+# WHAT THE LIST CANNOT CATCH: dynamic SQL whose text the tokeniser cannot see (a name computed by concatenation inside a
+# function body that passes the scan, set_config with a computed name), harm from a function or extension not named
+# above, and psql variable interpolation. It stops an honest mistake in a reference; the throwaway container is the
+# boundary. The fences still run as superuser: a non-superuser role owning only the scratch database is NOT done yet.
+#
+# ORPHANS. A database is named skill_sql_live_<UTC yyyymmddHHMMSS>_<pid>_<random>. In reuse mode only (and only after the
+# label check) the lane first drops lane databases that have no connection and whose stamp is older than
+# SKILL_SQL_LIVE_ORPHAN_AGE seconds (default 21600), reporting each; a run killed with SIGKILL leaves one behind. A
+# database of a concurrent run is young, so the age bound protects it; the DROP is never FORCE.
 #
 # WHAT IT PROVES: every fence that is not a template runs against a throwaway schema (skill-sql-live.schema.sql) with
 # no SQLSTATE other than class 22 or 23. Class 22 (data exception) and 23 (integrity violation) are TOLERATED and
@@ -22,7 +44,7 @@
 # skipped, with its reason, when the server did not preload that library.
 #
 # Usage: skill-sql-live.sh [references-dir]   (default: prod-db-expert/references beside this repo)
-# Exit:  0 nothing failed | 1 a fence failed | 2 could not run (no docker, no image, refused container, no fence ran)
+# Exit:  0 nothing failed or refused | 1 a fence failed or was refused | 2 could not run (no docker, no image, refused container, no fence ran)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -64,7 +86,17 @@ else
     exit 2
   fi
 fi
-db="skill_sql_live_$$_${RANDOM}"
+now="${SKILL_SQL_LIVE_NOW_EPOCH:-$(date -u +%s)}"
+if [[ "$own" == "0" ]]; then
+  maxage="${SKILL_SQL_LIVE_ORPHAN_AGE:-21600}"
+  [[ "$maxage" =~ ^[0-9]+$ ]] || maxage=21600
+  cand=$(psql_ -d postgres -c "SELECT datname FROM pg_database d WHERE datname LIKE 'skill\_sql\_live\_%' AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)" 2>/dev/null)
+  for old in $(printf '%s\n' "$cand" | python3 -I -B "$here/skill-sql-live.py" orphans "$now" "$maxage"); do
+    if psql_ -d postgres -c "DROP DATABASE IF EXISTS $old" >/dev/null 2>&1; then echo "  swept orphan database $old (no connection, older than ${maxage}s)"; else echo "  could not sweep $old (left alone)"; fi
+  done
+fi
+stamp=$(date -u -r "$now" +%Y%m%d%H%M%S 2>/dev/null || date -u -d "@$now" +%Y%m%d%H%M%S)
+db="skill_sql_live_${stamp}_$$_${RANDOM}"
 psql_ -d postgres -c "CREATE DATABASE $db" >/dev/null 2>&1 || { echo "skill-sql-live: could not create its own database" >&2; db=""; exit 2; }
 ver=$(psql_ -d "$db" -c 'show server_version')
 preload=$(psql_ -d "$db" -c 'show shared_preload_libraries')
@@ -72,8 +104,9 @@ pgss=1; [[ "$preload" == *pg_stat_statements* ]] || pgss=0
 work=$(mktemp -d "${TMPDIR:-/tmp}/skill-sql-live.XXXXXX") || exit 2
 flags=(); (( pgss )) || flags=(--no-pgss)
 python3 -I -B "$here/skill-sql-live.py" extract "$refs" "$work" ${flags[@]+"${flags[@]}"} || { echo "skill-sql-live: could not read the references" >&2; exit 2; }
-ran=0; bad=0; tolerated=0; skipped=0
+ran=0; bad=0; tolerated=0; skipped=0; refused=0
 for f in "$work"/skip.*; do [[ -e "$f" ]] || continue; skipped=$((skipped + 1)); echo "  skip  $(cat "$f")"; done
+for f in "$work"/refuse.*; do [[ -e "$f" ]] || continue; refused=$((refused + 1)); echo "  REFUSED  $(cat "$f")"; done
 for f in "$work"/fence.*.sql; do
   [[ -e "$f" ]] || continue
   tag=$(cat "${f%.sql}.tag")
@@ -89,6 +122,6 @@ for f in "$work"/fence.*.sql; do
     *) echo "skill-sql-live: classifier failed (rc $rc)" >&2; exit 2 ;;
   esac
 done
-if (( ran == 0 )); then echo "skill-sql-live: FAIL -- no fence ran; nothing checked is not a pass" >&2; exit 2; fi
-echo "skill-sql-live: PostgreSQL $ver (image tag $itag, database $db): ran $ran, tolerated $tolerated, failed $bad, skipped $skipped"
-(( bad == 0 ))
+if (( ran == 0 && refused == 0 )); then echo "skill-sql-live: FAIL -- no fence ran; nothing checked is not a pass" >&2; exit 2; fi
+echo "skill-sql-live: PostgreSQL $ver (image tag $itag, database $db): ran $ran, tolerated $tolerated, failed $bad, refused $refused, skipped $skipped"
+(( bad == 0 && refused == 0 ))
