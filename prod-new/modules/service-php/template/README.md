@@ -24,6 +24,27 @@ FrankenPHP in worker mode: the application boots once and serves many requests i
 between requests by design: the shell keeps no per-request state in properties (`RequestState` lives in a request attribute),
 and the worker exits after `APP_MAX_REQUESTS` requests so a slow leak is bounded. Readiness during drain is a flag file, observed on every request (`tests/Unit/HttpApiTest.php` creates the file and sees the 503): the operator's pre-stop hook runs `touch $APP_DRAIN_FILE`, waits for the load balancer to react, then stops the container. A worker cannot react to SIGTERM itself (no `pcntl`), so there is no automatic flip; on SIGTERM FrankenPHP stops accepting and drains in-flight requests for `grace_period 10s`.
 
+## Recovery
+
+"Boot" here is the worker script: `public/index.php` runs `Service::build` once, before the first `frankenphp_handle_request()`, and
+`LedgerService` rebuilds its ledger from `EventLog::all()` there (`Ledger::recover`). Only admitted events are ever appended and the
+admitted-id set is unbounded, so every journal entry must apply. The first one that is not a `LedgerEvent` (null, a wrong type), repeats
+an id, or that the rules refuse (a withdrawal the balance cannot cover, a balance past the ceiling) is corruption: recovery throws
+`CorruptJournal` naming the entry index and id (never an amount; a malformed entry has no id to name). The service is never built over a
+partial or "repaired" ledger.
+
+Failure mode, the same as a bad config: the exception is uncaught in the worker script, PHP logs the fatal error to stderr, FrankenPHP
+restarts the worker a few times and then stops the whole process with exit code 1 (`failed to initialize workers: too many consecutive
+failures`). The listener is never opened. During a long recovery the worker has not reached `frankenphp_handle_request()` yet and the
+server is not serving, so the port refuses connections: an orchestrator's readiness or liveness probe sees connection refused, not a 503.
+Give the probe an initial delay (the image's `HEALTHCHECK` has `--start-period=5s`) longer than the slowest recovery you expect. A worker
+restarted after `APP_MAX_REQUESTS` recovers again from the journal, so a durable log is read once per worker life, not once per request.
+
+Not proven: a durable `EventLog` adapter (the shipped `MemoryEventLog` is process-lifetime, so it cannot be corrupt in a real boot);
+the exit code and the refused port were observed once on the runtime image with a corrupt log injected by a bind-mounted
+`Service.php`, not by a gate (the unit tests prove `Service::build` throws `CorruptJournal` before a handler exists); a crash between the
+append and the state advance (the journal is the truth on the next start).
+
 ## Alerts
 
 `observability/alerts/svc.rules.yml` holds three Prometheus alerts on the metrics in `observability/emitted-metrics.yaml` (5xx ratio,
