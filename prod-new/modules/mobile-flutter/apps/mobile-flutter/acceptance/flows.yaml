@@ -1,0 +1,23 @@
+# The flows the widget tests (test/account_screen_test.dart) and the opt-in device lane (integration_test/account_flow_test.dart) cover.
+# The module check holds this file to the tests: every id here is tagged `// @flow:<id>` in at least one widget test, and every tag names an id
+# here. The ids and titles are the web apps' F1-F6 (apps/web/e2e/flows.yaml), so the clients stay comparable. Keep the layout: one `- id:` block
+# per flow, plain scalars.
+flows:
+  - id: F1
+    title: The account summary renders the name and the exact formatted balance
+    states: [ready]
+  - id: F2
+    title: A network failure shows the error view; retry after the server recovers shows the account
+    states: [offline, recovered]
+  - id: F3
+    title: HTTP 404 and 5xx show their own messages; a retry is offered only for the 5xx
+    states: [not-found, server-unavailable]
+  - id: F4
+    title: A body that violates the schema shows the not-understood message and none of the body
+    states: [unexpected-data]
+  - id: F5
+    title: Loading is visible while the answer is slow and one live region announces the result
+    states: [loading, ready]
+  - id: F6
+    title: A build without its API address shows the startup error and makes no request
+    states: [startup-error]

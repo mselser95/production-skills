@@ -47,8 +47,11 @@ _shared/probes/skill-sql-live-selftest.sh	.
 _shared/probes/template-digest-selftest.sh	.
 _shared/probes/tests/probe-self-gate-selftest.sh	.
 prod-new/modules/mobile-react-native/scripts/tests/mobile-react-native-selftest.sh	.
+prod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh	.	tool:tar
+prod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh	.	tool:tar
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	.
 scripts/tests/assemble-multi-unit-selftest.sh	.
+scripts/tests/undefined-helper-check-selftest.sh	.	tool:ln
 scripts/tests/assemble-parity-selftest.sh	.
 scripts/tests/changeset-check-selftest.sh	.
 scripts/tests/ds-gallery-selftest.sh	.

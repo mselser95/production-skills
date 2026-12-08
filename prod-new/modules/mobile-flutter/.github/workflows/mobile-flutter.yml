@@ -1,0 +1,80 @@
+# mobile-flutter.yml: CI for the Flutter unit. NO schedule on purpose (the module check refuses one): it runs on the changes that matter and on a
+# call. Read-only permissions; every action is pinned by commit SHA; no secret is used or referenced. Every gate runs through
+# gates/in-flutter.sh in the toolchain image built from image.lock (the Flutter archive is verified by sha256 while it is built).
+#
+# ONE job, so the ~2 GB toolchain image exists once per run. The image is cached as a tar keyed by the hash of image.lock + the Dockerfile:
+# a hit loads it (`docker load`), a miss (or a tar that does not load) builds it and saves it under this run's own key. A miss is a COLD run, which pays the image
+# build (about 2 to 8 minutes, measured 8 minutes on a loaded emulated laptop); it is a cache miss and not a gate. A warm run is expected at
+# about 4 minutes (image load, `pub get`, check-fast, build, audit), which is an estimate from local timings and not a CI measurement.
+name: mobile-flutter
+
+on:
+  pull_request:
+    paths:
+      - "apps/mobile-flutter/**"
+      - ".github/workflows/mobile-flutter.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile-flutter/**"
+      - ".github/workflows/mobile-flutter.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-flutter/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/mobile-flutter
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # The cache holds the image as a tar. The RESTORE step never hits an exact key (the key carries this run's id) and takes the NEWEST entry whose key
+      # starts with the hash of image.lock and the Dockerfile (`restore-keys`). When that tar loads, nothing is saved. When it is missing or does not
+      # load (partial, corrupt), the image is rebuilt and SAVED under this run's own key, which is newer than the bad entry and so is the one the next run
+      # restores. `actions/cache` never overwrites an existing key, so a bad entry stays in the store (it ages out; deleting it by hand is the manual step
+      # `gh cache delete <key>` and needs `actions: write`, which this workflow does not ask for). No permission is added.
+      - name: toolchain image cache (restore the newest entry for this image.lock and Dockerfile)
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ${{ runner.temp }}/mobile-flutter-sdk.tar
+          key: mobile-flutter-sdk-${{ hashFiles('apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mobile-flutter-sdk-${{ hashFiles('apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile') }}-
+      - name: toolchain image (load on a hit, build on a miss or a bad tar)
+        id: image
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/mobile-flutter-sdk.tar
+        run: |
+          if [ -f "$IMAGE_TAR" ] && docker load -i "$IMAGE_TAR"; then
+            echo "toolchain image loaded from the cache"
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          else
+            rm -f "$IMAGE_TAR"
+            make image
+            docker save "$(gates/in-flutter.sh --print-tag)" -o "$IMAGE_TAR"
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: toolchain image cache (save a rebuilt image under this run's key)
+        if: steps.image.outputs.built == 'true'
+        uses: actions/cache/save@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ${{ runner.temp }}/mobile-flutter-sdk.tar
+          key: mobile-flutter-sdk-${{ hashFiles('apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: restore packages (the one step with network)
+        run: make deps
+      - name: format, analyze, tests (the guard test is part of them), the tools' red controls
+        run: make check-fast
+      - name: release build and size budget
+        run: make build
+      - name: dependency audit (needs the advisory database)
+        run: make audit

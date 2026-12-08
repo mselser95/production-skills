@@ -1,0 +1,24 @@
+{
+  "id": "mobile-swift",
+  "requires": ["monorepo-root", "design-system"],
+  "conflicts": [],
+  "source": ".",
+  "slots": {},
+  "unit_kind": "package",
+  "placement": {
+    ".github/workflows/mobile-swift.yml": "root",
+    "apps/**": "root"
+  },
+  "exclude": [
+    "README.md",
+    "scripts/**"
+  ],
+  "units": [
+    {
+      "id": "mobile-swift",
+      "kind": "app",
+      "language": "swift",
+      "path": "apps/mobile-swift"
+    }
+  ]
+}

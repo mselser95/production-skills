@@ -40,8 +40,11 @@ _shared/probes/skill-sql-live-selftest.sh	2
 _shared/probes/template-digest-selftest.sh	3
 _shared/probes/tests/probe-self-gate-selftest.sh	1
 prod-new/modules/mobile-react-native/scripts/tests/mobile-react-native-selftest.sh	22
+prod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh	15
+prod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh	9
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	12
 scripts/tests/assemble-multi-unit-selftest.sh	8
+scripts/tests/undefined-helper-check-selftest.sh	3
 scripts/tests/assembled-unit-db-selftest.sh	4
 scripts/tests/assembled-unit-mysql-selftest.sh	14
 scripts/tests/assembled-unit-mongo-verify-selftest.sh	5
@@ -75,10 +78,10 @@ scripts/tests/integration-train-b-selftest.sh	20
 scripts/tests/integration-train-c-selftest.sh	15
 scripts/tests/lint-parallel-selftest.sh	58
 scripts/tests/monorepo-assembly-selftest.sh	17
-scripts/tests/monorepo-root-ci-selftest.sh	64
-scripts/tests/monorepo-root-matrix-selftest.sh	103
-scripts/tests/monorepo-root-rules-selftest.sh	60
-scripts/tests/monorepo-root-tail-selftest.sh	52
+scripts/tests/monorepo-root-ci-selftest.sh	75
+scripts/tests/monorepo-root-matrix-selftest.sh	75
+scripts/tests/monorepo-root-rules-selftest.sh	37
+scripts/tests/monorepo-root-tail-selftest.sh	35
 scripts/tests/mutation-baseline-selftest.sh	4
 scripts/tests/plan-dag-selftest.sh	8
 scripts/tests/pr-workflow-graph-selftest.sh	1

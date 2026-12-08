@@ -175,7 +175,10 @@ def run(overlay=None):
         ok("monorepo_check.KINDS: tops == assemble.UNIT_DIRS")
     # the matrix's check-fast table, derived from each unit's own Makefile
     make_kinds = table(mc, "MAKE_KINDS")
-    exp_vr = by(lambda u: u["lang"], lambda u: u["kind"] in make_kinds and verify_runs_check_fast(unit_makefile(t, u)))
+    make_app_langs = table(mc, "MAKE_APP_LANGUAGES")
+    # a unit is make-driven when its kind is a MAKE_KINDS kind or it is an `app` of a MAKE_APP_LANGUAGES language (swift)
+    is_make = lambda u: u["kind"] in make_kinds or (u["kind"] == "app" and u["lang"] in make_app_langs)
+    exp_vr = by(lambda u: u["lang"], lambda u: is_make(u) and verify_runs_check_fast(unit_makefile(t, u)))
     compare("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", exp_vr, table(mx, "VERIFY_RUNS_CHECK_FAST"))
     # the generated workflow: unit-path regex
     m = re.search(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf)
@@ -246,7 +249,7 @@ def run(overlay=None):
             act.add(g.group(1))
     exp_tc = {}
     for u in mods:
-        if u["kind"] in make_kinds and unit_makefile(t, u) is not None:
+        if is_make(u) and unit_makefile(t, u) is not None:
             if u["kind"] != "service":
                 exp_tc.setdefault(u["lang"], []).append(u["mod"])
             elif u["lang"] in SERVICE_DOCKER_TOOLCHAIN:
@@ -280,12 +283,16 @@ def run(overlay=None):
             for pat in ("scripts/*-check.sh", "scripts/*-repin.sh", "scripts/repin.sh", "scripts/tests/*-neuter.sh"):
                 for f in rel_files(u["dir"] + "/" + pat):
                     want["[" + f + "]="] = "module %s script" % u["mod"]
+    for u in mods:  # a mobile app module (mobile-react-native, mobile-swift): its check wrapper is run by the module's own selftest, not by this repo's Makefile
+        if u["kind"] == "app" and u["mod"].startswith("mobile-"):
+            for f in rel_files(u["dir"] + "/scripts/*-check.sh"):
+                want["[" + f + "]="] = "module %s script" % u["mod"]
     keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
     need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "module scripts")
 
     # benchmarks: every module selftest and every assembled-unit suite has a suite-inputs row and a weights row
     si, sw = t.rd("benchmarks/suite-inputs.tsv"), t.rd("benchmarks/selftest-weights.tsv")
-    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("prod-new/modules/service-*/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
+    suites = rel_files("prod-new/modules/db-*/scripts/tests/*-selftest.sh") + rel_files("prod-new/modules/service-*/scripts/tests/*-selftest.sh") + rel_files("prod-new/modules/mobile-*/scripts/tests/*-selftest.sh") + rel_files("scripts/tests/assembled-unit-*-selftest.sh")
     need("suite-inputs.tsv", "\n" + si, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
     need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
 
@@ -316,6 +323,9 @@ def run(overlay=None):
     paths = "\n" + "\n".join(x.strip().strip("`") for c in cells for x in c[3].split(",")) + "\n"
     scells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| service |")]
     slangs = "\n" + "\n".join(x.strip() for c in scells for x in c[2].split(",")) + "\n"
+    acells = [[c.strip() for c in l.split("|")] for l in rs.split("\n") if l.startswith("| app |")]
+    alangs = "\n" + "\n".join(x.strip() for c in acells for x in c[2].split(",")) + "\n"
+    need("repo-schema.md app row (languages)", alangs, {"\n%s\n" % u["lang"]: "app language" for u in mods if u["kind"] == "app"}, "app languages")
     need("repo-schema.md service row (languages)", slangs, {"\n%s\n" % u["lang"]: "service language" for u in mods if u["kind"] == "service"}, "service languages")
     need("repo-schema.md kinds row (languages)", langs, {"\n%s\n" % u["lang"]: "database language" for u in mods if u["kind"] == "database"}, "database languages")
     need("repo-schema.md kinds row (paths)", paths, {"\n%s\n" % u["path"]: "database unit path" for u in mods if u["kind"] == "database"}, "database paths")
@@ -329,6 +339,8 @@ def run(overlay=None):
         if u["kind"] == "service" and u["lang"] not in LABEL:
             fail("README.md service rows: module %s has language %s with no README label known to this suite" % (u["mod"], u["lang"]))
     need("README.md service rows", "\n" + rd, {"\n| %s |" % LABEL[u["lang"]]: "service language row of " + u["mod"] for u in mods if u["kind"] == "service" and u["lang"] in LABEL}, "service rows")
+    APP_LABEL = {"swift": "Swift (app)", "dart": "Dart (app)"}  # a make-driven app language has its own toolchain row (a pnpm `ts` app is the TS leg)
+    need("README.md app rows", "\n" + rd, {"\n| %s |" % APP_LABEL[u["lang"]]: "app language row of " + u["mod"] for u in mods if u["kind"] == "app" and u["lang"] in APP_LABEL}, "app rows")
     card = t.rd("prod-architect/cards/end-to-end-and-layering.md")
     tl = next((l for l in card.split("\n") if l.startswith("tools:")), "")
     named = "\n" + "\n".join(x.strip() for x in tl[6:].split(",")) + "\n"
@@ -457,6 +469,24 @@ MUT += [
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'php'", "if: matrix.language == 'php' && false", "php", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-check.sh]=", "[prod-new/modules/service-php/scripts/service-php-checkX.sh]=", "service-php-check.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
+    ("monorepo_check.KINDS", F_MC, '"app": ("apps", ("ts", "swift", "dart")),', '"app": ("apps", ("ts", "dart")),', "swift", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"app": ("apps", ("ts", "swift", "dart")),', '"app": ("apps", ("ts", "swift")),', "dart", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "ansible"', '"sqs", "swift", "ansible"', "dart", "remove"),
+    ("monorepo-ci.yml language case", F_WF, '              dart) make -C "$UNIT_PATH" "$t";;\n', "", "dart", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
+    ("repo-schema.md app row (languages)", MR + "/docs/repo-schema.md", "| app | dart |", "| app | dartX |", "dart", "remove"),
+    ("README.md app rows", MR + "/README.md", "\n| Dart (app) |", "\n| Dart (application) |", "Dart (app)", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/mobile-flutter/scripts/mobile-flutter-check.sh]=", "[prod-new/modules/mobile-flutter/scripts/mobile-flutter-checkX.sh]=", "mobile-flutter-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh\t", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftestX.sh\t", "mobile-flutter-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh\t", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftestX.sh\t", "mobile-flutter-selftest.sh", "row renamed"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "ansible"', '"sqs", "dart", "ansible"', "swift", "remove"),
+    ("monorepo-ci.yml language case", F_WF, '              swift) make -C "$UNIT_PATH" "$t";;\n', "", "swift", "remove"),
+    ("README.md app rows", MR + "/README.md", "\n| Swift (app) |", "\n| Swift (application) |", "Swift (app)", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'swift'", "if: matrix.language == 'swift' && false", "swift", "remove"),
+    ("repo-schema.md app row (languages)", MR + "/docs/repo-schema.md", "| app | swift |", "| app | swiftX |", "swift", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/mobile-swift/scripts/mobile-swift-check.sh]=", "[prod-new/modules/mobile-swift/scripts/mobile-swift-checkX.sh]=", "mobile-swift-check.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh\t", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftestX.sh\t", "mobile-swift-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh\t", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftestX.sh\t", "mobile-swift-selftest.sh", "row renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-dotnet/scripts/repin.sh]=", "[prod-new/modules/service-dotnet/scripts/repinX.sh]=", "service-dotnet/scripts/repin.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
