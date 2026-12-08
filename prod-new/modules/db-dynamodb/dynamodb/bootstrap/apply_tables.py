@@ -46,10 +46,15 @@ def apply(schema, endpoint):
         req = {"TableName": name, "KeySchema": schema["key_schema"], "AttributeDefinitions": schema["attribute_definitions"],
                "BillingMode": schema["billing_mode"], "GlobalSecondaryIndexes": schema["global_secondary_indexes"],
                "DeletionProtectionEnabled": schema["deletion_protection"]}
-        call("CreateTable", req, endpoint)
-        steps.append("create table %s" % name)
+        try:
+            call("CreateTable", req, endpoint)
+            steps.append("create table %s" % name)
+        except DdbError as e:
+            if e.code != "ResourceInUseException":
+                raise   # another runner created it first: carry on and verify it below; anything else is real
+            steps.append("table %s created by another runner" % name)
         cur = settle(name, endpoint)
-    elif cur["KeySchema"] != schema["key_schema"]:
+    if cur["KeySchema"] != schema["key_schema"]:
         raise SystemExit("REFUSED: %s exists with another key schema %s; a key schema is immutable (new table + backfill)" % (name, cur["KeySchema"]))
     have = {g["IndexName"] for g in cur.get("GlobalSecondaryIndexes", [])}
     for g in schema["global_secondary_indexes"]:
