@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rabbitmq_check.py - the rules of scripts/rabbitmq-check.sh (hermetic: no docker, no network).
+"""rabbitmq_check.py - the rules of scripts/rabbitmq-check.sh (no docker, no network; one rule runs a cut-out function, see below, and is a guard against honest drift, not a sandbox).
 
   python3 -I -B rabbitmq_check.py <module-root> [--manifest]
 
@@ -12,7 +12,8 @@ Trust model: guards against MISTAKES in the module's own files, not an adversary
 dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
 One rule executes code from the file it checks: the body of `inv()` is cut from rabbitmq-live.sh and run under `bash -c` with a stub `rc`, a reduced PATH
 (a scratch directory holding only the few coreutils the body names), that directory as cwd and a 20 s timeout, to judge what it does on a failed or empty
-read; nothing else is executed. A command the stub does not provide is a finding naming it, never a run.
+read; nothing else is executed. A command the stub does not provide is a finding naming it, never a run; an absolute path or a redirection in the body is NOT confined (a guard against honest drift, not a sandbox).
+The timeout may be shortened by RABBITMQ_CHECK_INV_TIMEOUT_S (selftest only); anything that is not a number in (0, 600] (abc, inf, nan, 0, a negative) falls back to 20 s.
 Alert-test cases are read in both YAML styles: the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`) and the block form.
 """
 import ast, datetime, json, os, re, shutil, signal, subprocess, sys, tempfile, warnings
@@ -742,7 +743,16 @@ INV_RUNS = (  # (what, queue out, queue rc, exchange out, exchange rc, must fail
 )
 INV_STUB = "rc() { case $1 in list_queues) printf '%s' \"$QV\"; return \"$QF\";; list_exchanges) printf '%s' \"$EV\"; return \"$EF\";; esac; return 99; }\n"
 INV_TOOLS = ("sort", "uniq", "tr", "head", "tail", "cat", "cut", "wc", "grep", "sed")   # the only programs a body may use besides builtins and the stub; linked only when named
-INV_TIMEOUT_S = float(os.environ.get("RABBITMQ_CHECK_INV_TIMEOUT_S", "20"))   # the 20 s default is the rule; the variable exists so the selftest can prove the timeout in a second
+def _inv_timeout():
+    """The 20 s default is the rule; RABBITMQ_CHECK_INV_TIMEOUT_S exists so the selftest can prove the timeout in a second. Anything but a number in (0, 600] is ignored."""
+    try:
+        v = float(os.environ.get("RABBITMQ_CHECK_INV_TIMEOUT_S", "20"))
+    except ValueError:
+        return 20.0
+    return v if 0 < v <= 600 else 20.0   # inf and nan fail the comparison
+
+
+INV_TIMEOUT_S = _inv_timeout()
 
 
 def inv_behaviour(src):

@@ -400,6 +400,11 @@ PIDF=$tmp/hang.pid; export RABBITMQ_CHECK_INV_TIMEOUT_S=2
 one_ inv-hangs $LV "@sub:inv() {=>inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait" 'inv() timed out after 2s'
 unset RABBITMQ_CHECK_INV_TIMEOUT_S
 if [ -s "$PIDF" ] && ! kill -0 "$(<"$PIDF")" 2>/dev/null; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi
+# a malformed timeout setting (not a number, inf, nan, zero, negative, over 600) falls back to 20 s: the check behaves as with the default, no traceback
+for bad in abc inf nan 0 -3 601; do
+  o=$(RABBITMQ_CHECK_INV_TIMEOUT_S=$bad bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && [[ $o != *Traceback* ]] && [[ $o != *crash* ]]; then ok "inv timeout setting '$bad': falls back, check green, no traceback"; else no "inv timeout setting '$bad': rc=$rc $(echo "$o" | head -n 2 | tr '\n' '|')"; fi
+done
 # both function spellings, a brace in a string and in a comment, and a one-guard-removed body whose two runs share a label: one finding
 green_ ctl-inv-function-keyword  $LV "@sub:inv() {=>function inv {"
 green_ ctl-inv-function-keyword-parens $LV "@sub:inv() {=>function inv() {"
