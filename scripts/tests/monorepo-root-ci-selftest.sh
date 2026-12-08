@@ -1930,8 +1930,8 @@ mut "audit: level raised to critical" "$WF" '--audit-level=high --json' '--audit
 mut "audit: the verdict guard reads no verdict (metadata only)" "$WF" '["metadata"]["vulnerabilities"]' '["metadata"]' d_audit_behaviour
 mut "audit: the counts step no longer stops the job (high findings with rc 0 pass)" "$WF" "PY' || exit 1" "PY' || true" d_audit_behaviour
 mut "audit: the exit status of pnpm is ignored (high findings pass)" "$WF" '[ "$rc" = 0 ] || {' 'true || {' d_audit_behaviour
-mut "audit: the counts are never read (rc 0 with high findings in the JSON passes)" "$WF" 'if v["high"] + v["critical"]:' 'if False:' d_audit_behaviour
-mut "audit: only high is counted (a critical finding with rc 0 passes)" "$WF" 'if v["high"] + v["critical"]:' 'if v["high"]:' d_audit_behaviour
+mut "audit: the counts are never read (rc 0 with high findings in the JSON passes)" "$WF" 'if high + crit:' 'if False:' d_audit_behaviour
+mut "audit: only high is counted (a critical finding with rc 0 passes)" "$WF" 'if high + crit:' 'if high:' d_audit_behaviour
 mut "audit: pnpm failure is swallowed at the call (|| rc=\$? becomes || true)" "$WF" '--json > "$RUNNER_TEMP/audit.json" || rc=$?' '--json > "$RUNNER_TEMP/audit.json" || true' d_audit_behaviour
 mut "audit: required stops needing the audit job" "$WF" 'needs: [discover, root, audit, units, e2e]' 'needs: [discover, root, units, e2e]' d_audit_static
 mut "continue-on-error on units" "$WF" "    timeout-minutes: 60

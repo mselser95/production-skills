@@ -143,6 +143,17 @@ elif mut.startswith("peer-"):  # the peer-suffix shapes pnpm really writes (mini
         bkey = "      b: 1.2.0\n" if mut == "peer-unreachable" else "      b: 1.2.0(q@1.0.0)\n"
         lock = lock.replace("packages:\n\n", "packages:\n\n  q@1.0.0:\n    resolution: {integrity: %s}\n\n" % I("F"), 1)
         extra = "  q@1.0.0: {}\n\n  b@1.2.0(q@1.0.0):\n    dependencies:\n      q: 1.0.0\n\n"
+        if mut in ("peer-deep", "peer-deep-ok"):   # the declarer (z) is two levels down: a -> b -> z. peer-deep-ok: b carries q in its key too (how pnpm bubbles it); peer-deep: b does not
+            reg["z"] = pk("z", "1.0.0", {"q": "^1.0.0"}, {"q": "*"}, I("G"))
+            reg["b"]["versions"]["1.2.0"]["peerDependencies"] = {}
+            reg["b"]["versions"]["1.2.0"]["dependencies"] = {"z": "^1.0.0"}
+            lock = lock.replace("packages:\n\n", "packages:\n\n  z@1.0.0:\n    resolution: {integrity: %s}\n\n" % I("G"), 1)
+            bk = "b@1.2.0(q@1.0.0)" if mut == "peer-deep-ok" else "b@1.2.0"
+            bkey = "      b: %s\n" % (bk[2:])
+            lock = lock.replace("  b@1.2.0: {}", "")
+            extra = "  q@1.0.0: {}\n\n  z@1.0.0(q@1.0.0):\n    dependencies:\n      q: 1.0.0\n\n  %s:\n    dependencies:\n      z: 1.0.0(q@1.0.0)\n\n" % bk
+            if mut == "peer-deep-ok":
+                extra += "  b@1.2.0:\n    dependencies:\n      z: 1.0.0(q@1.0.0)\n\n"   # the plain snapshot the unsuffixed a@1.0.0 still points at
         if mut == "peer-unreachable":   # the only snapshot carrying q in its key is not reachable from a
             reg["z"] = pk("z", "1.0.0", None, {"q": "*"}, I("G"))
             lock = lock.replace("packages:\n\n", "packages:\n\n  z@1.0.0:\n    resolution: {integrity: %s}\n\n" % I("G"), 1)
@@ -152,15 +163,13 @@ elif mut.startswith("peer-"):  # the peer-suffix shapes pnpm really writes (mini
         if mut == "peer-undeclared":
             reg["b"]["versions"]["1.2.0"]["peerDependencies"] = {}
             reg["b"]["versions"]["1.2.0"]["optionalDependencies"] = {"q": "^1.0.0"}   # b has q as an (optional) dependency edge, but declares no PEER: nobody declares q as a peer
-elif mut in ("dual-peer-ok", "dual-dep-bad"):  # a name declared as BOTH dependency (^9) and peer (>=1): resolved as a peer it takes the peer range
-    reg["e"] = pk("e", "1.0.0", {"x": "^9.0.0"}, {"x": ">=1"}, I("H"))
+elif mut in ("dual-dep-bad", "dual-peer-bad"):  # a name declared as BOTH dependency and peer must satisfy BOTH ranges; the lock's own key never picks the looser one
+    # dual-dep-bad is the REAL eslint-plugin-expo shape (eslint ^9.24.0 as a dependency, >=8.10 as a peer, locked eslint 10 as a peer): it IS outside its declared dependency range
+    reg["e"] = pk("e", "1.0.0", {"x": "^9.0.0" if mut == "dual-dep-bad" else "^2.0.0"}, {"x": ">=1" if mut == "dual-dep-bad" else ">=3"}, I("H"))
     reg["x"] = pk("x", "2.0.0", None, None, I("J"))
     reg["a"]["versions"]["1.0.0"].setdefault("dependencies", {})["e"] = "^1.0.0"
     lock = lock.replace("packages:\n\n", "packages:\n\n  e@1.0.0:\n    resolution: {integrity: %s}\n\n  x@2.0.0:\n    resolution: {integrity: %s}\n\n" % (I("H"), I("J")), 1)
-    if mut == "dual-peer-ok":
-        rep("      c: d@2.0.0\n\n  b@1.2.0: {}", "      c: d@2.0.0\n      e: 1.0.0(x@2.0.0)\n\n  e@1.0.0(x@2.0.0):\n    dependencies:\n      x: 2.0.0\n\n  x@2.0.0: {}\n\n  b@1.2.0: {}")
-    else:
-        rep("      c: d@2.0.0\n\n  b@1.2.0: {}", "      c: d@2.0.0\n      e: 1.0.0\n\n  e@1.0.0:\n    dependencies:\n      x: 2.0.0\n\n  x@2.0.0: {}\n\n  b@1.2.0: {}")
+    rep("      c: d@2.0.0\n\n  b@1.2.0: {}", "      c: d@2.0.0\n      e: 1.0.0(x@2.0.0)\n\n  e@1.0.0(x@2.0.0):\n    dependencies:\n      x: 2.0.0\n\n  x@2.0.0: {}\n\n  b@1.2.0: {}")
 elif mut == "many-findings":    # 45 undeclared edges: the summary says how many there are, never a silent cap
     rep("      c: d@2.0.0", "      c: d@2.0.0\n" + "".join("      zz%d: 1.2.0\n" % i for i in range(45)).rstrip("\n"))
 elif mut != "control":
@@ -208,9 +217,11 @@ run "peer (a): a key member whose version differs from the edge's base -> RED"  
 run "peer (b): a peer of a dependency bubbled up into the key (no direct edge; typescript / vue shape) -> green" 0 "lock-verify: ok" peer-propagated-ok
 run "peer (b): a bubbled-up peer at a version the dependency does not resolve -> RED"    1 "no package reachable" peer-propagated-version
 run "peer (b): a member declared as a peer by nobody in the subtree -> RED"             1 "no package reachable" peer-undeclared
+run "peer (b): a declarer two levels down, every snapshot on the way carries the member -> green" 0 "lock-verify: ok" peer-deep-ok
+run "peer (b): a declarer two levels down behind an intermediate snapshot that does NOT carry the member -> RED" 1 "no package reachable" peer-deep
 run "peer (b): a member carried only by a snapshot that is not reachable -> RED"        1 "no package reachable" peer-unreachable
-run "dual dependency and peer, resolved as a peer: the peer range applies (eslint-plugin-expo shape) -> green" 0 "lock-verify: ok" dual-peer-ok
-run "dual dependency and peer, resolved as a plain dependency out of the dependencies range -> RED" 1 "does not satisfy the declared range" dual-dep-bad
+run "dual dependency and peer (the real eslint-plugin-expo shape), resolved as a peer outside its DEPENDENCY range -> RED: the key's suffix never picks the looser range" 1 "does not satisfy the declared range" dual-dep-bad
+run "dual dependency and peer, inside the dependency range but outside the PEER range -> RED (both must hold)" 1 "does not satisfy the declared peer range" dual-peer-bad
 run "more findings than the cap: the summary names the real total -> RED"              1 "showing 40 of 4" many-findings
 # a mutant of the verifier itself: <name> <fixture mutation> <expected rc of the MUTANT on that fixture> <old> <new> [a pattern the mutant's output must NOT contain]
 vmut() { rm -rf "$work/f" "$work/lvm.py"; mkdir "$work/f"
@@ -228,9 +239,10 @@ vmut "the propagated-peer relaxation removed (every non-edge member refused)" pe
 vmut "the propagated check accepts everything" peer-undeclared 0 "elif not propagated(key, pn, bv):" "elif False:"
 vmut "the propagated version match dropped" peer-propagated-version 0 "m2[k2 + 1:].split('(', 1)[0] == bv" "True"
 vmut "the declared-as-a-peer requirement dropped" peer-undeclared 0 "isinstance(mm.get('peerDependencies'), dict) and pn in mm['peerDependencies']" "True"
+vmut "the intermediate-carries requirement dropped (any depth qualifies)" peer-deep 0 "            if carries:
+                stack.extend(child_keys(cs))" "            stack.extend(child_keys(cs))"
 vmut "reachability dropped (every snapshot counts)" peer-unreachable 0 "seen, stack = {key}, child_keys(snaps[key])" "seen, stack = {key}, [k for k in snaps if k != key]"
-vmut "the peer range for a name resolved as a peer removed" dual-peer-ok 1 "if d in as_peer and d in decl and decl[d][1] != 'peerDependencies':" "if False:"
-vmut "the peer range applied to a plain dependency too" dual-dep-bad 0 "if d in as_peer and d in decl and decl[d][1] != 'peerDependencies':" "if d in decl and decl[d][1] != 'peerDependencies':"
+vmut "the both-ranges check removed (a dual-declared name checked against its dependency range only)" dual-peer-bad 0 "if isinstance(prng, str) and prng != decl[d][0] and not prng.startswith('npm:') and not satisfies(tv, prng):" "if False:"
 vmut "the total printed is the cap again" many-findings 1 'if len(errs) <= 40 else ", showing 40 of %d" % len(errs)' 'if True else ""' "showing 40 of"
 rm -rf "$work/f"; mkdir "$work/f"; python3 -I -B "$work/mk.py" "$work/f" control
 out="$(LOCK_VERIFY_REGISTRY="file://$work/f/reg" python3 -I -B "$lv" "$work/f/pnpm-lock.yaml" "$work/f/pnpm-workspace.yaml" 2>&1)"; rc=$?

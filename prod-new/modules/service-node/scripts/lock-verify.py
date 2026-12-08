@@ -456,8 +456,10 @@ def verify(lock, ws, registry):
         return out
 
     def propagated(key, pn, bv):
-        """True when some snapshot REACHABLE through `key`'s dependencies carries `pn@bv` in its own key's peer suffix AND its package
-        declares `pn` in peerDependencies (the registry manifest): the member is a peer of a dependency that pnpm bubbled up into this key."""
+        """True when the member `pn@bv` of `key`'s peer suffix is a peer of a dependency that pnpm bubbled up into this key: a snapshot REACHABLE through
+        `key`'s dependencies carries `pn@bv` in its own key's suffix AND its package declares `pn` in peerDependencies (the registry manifest), and EVERY
+        snapshot on the way (between `key` and that package) carries the same member in its own key too, which is how a peer is bubbled up. The walk only
+        goes through snapshots that carry the member, so a deep declarer behind an intermediate that does not carry it never counts."""
         seen, stack = {key}, child_keys(snaps[key])
         while stack:
             ck = stack.pop()
@@ -465,14 +467,17 @@ def verify(lock, ws, registry):
                 continue
             seen.add(ck)
             cs = snaps[ck]
+            carries = False
             for m2 in cs['members']:
                 k2 = m2.find('@', 1)
                 if k2 > 0 and m2[:k2] == pn and m2[k2 + 1:].split('(', 1)[0] == bv:
+                    carries = True
                     d2 = docs.get(cs['name'])
                     mm = ((d2 or {}).get('versions') or {}).get(cs['ver']) if isinstance(d2, dict) else None
                     if isinstance(mm, dict) and isinstance(mm.get('peerDependencies'), dict) and pn in mm['peerDependencies']:
                         return True
-            stack.extend(child_keys(cs))
+            if carries:
+                stack.extend(child_keys(cs))
         return False
 
     edges = 0
@@ -507,12 +512,6 @@ def verify(lock, ws, registry):
         for sec in ('peerDependencies', 'optionalDependencies', 'dependencies'):
             for d, r in (m.get(sec) or {}).items():
                 decl[d] = (r, sec)
-        # a name declared BOTH as a dependency and as a peer, and resolved as a PEER (a member of this snapshot's own key), must satisfy the
-        # PEER range; resolved as a plain dependency it must satisfy the dependencies range (the loop above lets the latter win)
-        as_peer = {mem[:mem.find('@', 1)] for mem in s['members'] if mem.find('@', 1) > 0}
-        for d, r in (m.get('peerDependencies') or {}).items():
-            if d in as_peer and d in decl and decl[d][1] != 'peerDependencies':
-                decl[d] = (r, 'peerDependencies')
         for d, val in sorted(s['deps'].items()):
             edges += 1
             try:
@@ -533,6 +532,11 @@ def verify(lock, ws, registry):
                     raise Fail("%s: edge %s -> %s@%s, but its manifest declares %s (%s)" % (label, d, tn, tv, want, decl[d][0]))
                 if not satisfies(tv, rng):
                     raise Fail("%s: edge %s -> %s@%s does not satisfy the declared range %r" % (label, d, tn, tv, rng))
+                # a name declared as a dependency AND as a peer must satisfy BOTH ranges: which one pnpm resolved it by is lockfile-controlled
+                # (the key's peer suffix), so the lock never picks the looser one
+                prng = (m.get('peerDependencies') or {}).get(d)
+                if isinstance(prng, str) and prng != decl[d][0] and not prng.startswith('npm:') and not satisfies(tv, prng):
+                    raise Fail("%s: edge %s -> %s@%s does not satisfy the declared peer range %r" % (label, d, tn, tv, prng))
             except Fail as e:
                 errs.append("FAIL " + str(e))
         bl = m.get('bundleDependencies') or m.get('bundledDependencies') or []
