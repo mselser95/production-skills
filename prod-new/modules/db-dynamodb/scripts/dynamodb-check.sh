@@ -37,14 +37,16 @@
 #   IAM           policy JSON: Allow only, no wildcard action or resource, actions within the role's allowlist, Scan only for the offline job
 #                 (the migrator alone reaches the <table>_ledger table, and item reads/writes are for that table only)
 #                 role, resources exactly the table / index ARN patterns, index ARN only on Query, no Condition block
-#   RETRY         retry.py: MAX_ATTEMPTS / BASE_DELAY_S / MAX_DELAY_S / TOTAL_DEADLINE_S are numeric literals inside fixed bounds; RETRYABLE and NEVER_RETRY are
+#   RETRY         (a write retries by what the error proves: a throttle / not-applied error any write; an ambiguous one only with a client token or idempotent=True,
+#                 never on a bare ConditionExpression; a cancelled transaction only with at least one named retryable reason; one Budget per call)  retry.py: MAX_ATTEMPTS / BASE_DELAY_S / MAX_DELAY_S / TOTAL_DEADLINE_S are numeric literals inside fixed bounds; RETRYABLE and NEVER_RETRY are
 #                 literal, disjoint sets that hold the required codes; call_with_retry loops under the attempt bound, pauses within the deadline and asks
 #                 is_retryable AND write_is_retry_safe; the pause is base capped by max (full jitter) and nothing calls time.sleep directly (sleep is injected)
 #   BATCH         retry.batch_write_all / batch_get_all loop over UnprocessedItems / UnprocessedKeys and raise when work is left; no other file sends a bare
 #                 BatchWriteItem / BatchGetItem (the retry test file is exempt: it drives a scripted fake, never an endpoint)
 #   MIGRATIONS    dynamodb/migrations/NNNN_name.json are strict JSON, numbered from 0001 with no gap, with a known action and a `destructive` flag that matches it;
 #                 migrate.py: bounded index wait (for ... in range(GSI_WAIT_ATTEMPTS) then raise), the claim carries attribute_not_exists(step_id), the record
-#                 carries the claimant, run() refuses a destructive step under an allow_destructive test, and every ledger write has a ConditionExpression.
+#                 carries the claim TOKEN (not a runner name), a conditional-check failure is resolved by a consistent read, the fingerprint covers referenced
+#                 files, run() rechecks the claim before the action, releases it on failure, refuses a destructive step under an allow_destructive test, and every ledger write has a ConditionExpression.
 #                 These three rules READ TEXT (syntax trees of two files): they keep an honest author honest and decide nothing about rewritten control flow;
 #                 what the code does is proven by dynamodb-retry-test.py and dynamodb-migrations-test.py, which the selftest mutates.
 #   LIVE          dynamodb-live.sh applies the tables, runs the behaviour tests, hardens its client container; the Makefile drives the gates
@@ -538,7 +540,8 @@ if rt is not None:
         elif not lo <= v <= hi: fail("RETRY", "retry.py %s=%s is outside its bound [%s, %s]: a retry loop must be bounded in attempts, delay and total time" % (nm_, v, lo, hi))
     if nc.get("BASE_DELAY_S", 0) > nc.get("MAX_DELAY_S", 1e9): fail("RETRY", "BASE_DELAY_S exceeds MAX_DELAY_S")
     if nc.get("MAX_DELAY_S", 0) > nc.get("TOTAL_DEADLINE_S", 1e9): fail("RETRY", "MAX_DELAY_S exceeds TOTAL_DEADLINE_S")
-    rset, nset = str_set(rt, "RETRYABLE"), str_set(rt, "NEVER_RETRY")
+    rset, nset, aset = str_set(rt, "RETRYABLE"), str_set(rt, "NEVER_RETRY"), str_set(rt, "NOT_APPLIED")
+    if aset is None or (rset is not None and not aset <= rset) or not aset: fail("RETRY", "NOT_APPLIED (the errors that prove a request was rejected, so any write may retry) must be a non-empty literal set inside RETRYABLE")
     if rset is None or nset is None: fail("RETRY", "RETRYABLE and NEVER_RETRY must be literal sets of error-code strings")
     else:
         if rset & nset: fail("RETRY", "a code is both retryable and never-retried: %s" % sorted(rset & nset))
@@ -555,7 +558,13 @@ if rt is not None:
     pz = fn_of(rt, "_pause")
     if pz is None or not {"MAX_DELAY_S", "BASE_DELAY_S"} <= names_in(pz): fail("RETRY", "_pause must compute the delay from BASE_DELAY_S capped by MAX_DELAY_S (capped exponential, full jitter)")
     ws = fn_of(rt, "write_is_retry_safe")
-    if ws is None or not {"ClientRequestToken", "ConditionExpression"} <= set(strs_in(ws)): fail("RETRY", "write_is_retry_safe must decide on ClientRequestToken and ConditionExpression")
+    if ws is None or "ClientRequestToken" not in strs_in(ws) or "request_not_applied" not in names_in(ws) or "idempotent" not in names_in(ws):
+        fail("RETRY", "write_is_retry_safe must decide on what the error proves (request_not_applied), a ClientRequestToken, or the caller's idempotent flag")
+    if ws is not None and "ConditionExpression" in strs_in(ws): fail("RETRY", "write_is_retry_safe must not treat a ConditionExpression as proof a retry is safe (attribute_exists + ADD applies twice)")
+    ic = fn_of(rt, "is_retryable")
+    if ic is None or "_cancel_codes" not in names_in(ic) or not any(isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id == "bool" for x in ast.walk(ic)):
+        fail("RETRY", "is_retryable must retry a cancelled transaction only when it names at least one reason (bool(codes) and all(...))")
+    if "Budget" not in names_in(cw or rt): fail("RETRY", "call_with_retry must draw on a Budget: one call, one set of attempts and one deadline, shared by batch re-drive rounds")
     for c_ in ast.walk(rt):
         if isinstance(c_, ast.Call) and isinstance(c_.func, ast.Attribute) and c_.func.attr == "sleep" and isinstance(c_.func.value, ast.Name) and c_.func.value.id == "time":
             fail("RETRY", "retry.py:%d calls time.sleep directly: sleep is injected so a test never waits" % c_.lineno)
@@ -600,7 +609,13 @@ if mg is not None:
         fail("MIGRATIONS", "migrate.py _wait must poll `for _ in range(GSI_WAIT_ATTEMPTS)` and raise MigrationError when the state is not reached (no unbounded wait)")
     cf, ff = fn_of(mg, "_claim"), fn_of(mg, "_finish")
     if cf is None or not cond_dict_has(cf, "attribute_not_exists(step_id)"): fail("MIGRATIONS", "migrate.py _claim must PutItem with a ConditionExpression of attribute_not_exists(step_id) (two runners must not both claim one step)")
-    if ff is None or not cond_dict_has(ff, "runner = :me"): fail("MIGRATIONS", "migrate.py _finish must record with a ConditionExpression on the claiming runner")
+    if ff is None or not cond_dict_has(ff, "claim_token = :tok"): fail("MIGRATIONS", "migrate.py _finish must record with a ConditionExpression on the claim token (a runner NAME is not an identity: containers share one)")
+    if cf is None or "_record" not in names_in(cf) or ff is None or "_record" not in names_in(ff): fail("MIGRATIONS", "migrate.py _claim and _finish must resolve a conditional-check failure with a consistent read of the ledger (the first attempt may have landed)")
+    ap = fn_of(mg, "act_apply_schema")
+    if ap is None or "SystemExit" not in names_in(ap) or not raises_name(ap, "MigrationError"): fail("MIGRATIONS", "migrate.py act_apply_schema must turn apply_tables' SystemExit into MigrationError")
+    if fn_of(mg, "run") is not None and not {"_still_mine", "_release", "_changed"} <= names_in(fn_of(mg, "run")): fail("MIGRATIONS", "migrate.py run() must recheck the claim before the action, release it when the action fails, and compare each applied step's fingerprint")
+    fp_ = fn_of(mg, "fingerprint")
+    if fp_ is None or "step_files" not in names_in(fp_): fail("MIGRATIONS", "migrate.py fingerprint must hash the files a step references (step_files), not only the step JSON")
     rf = fn_of(mg, "run")
     if rf is None or not any(isinstance(i_, ast.If) and "allow_destructive" in names_in(i_.test) and raises_name(i_, "MigrationRefused") for i_ in ast.walk(rf)):
         fail("MIGRATIONS", "migrate.py run() must raise MigrationRefused under an `allow_destructive` test (a destructive step needs the explicit flag)")

@@ -3,15 +3,21 @@
 
 Steps live in dynamodb/migrations/NNNN_name.json (NNNN starts at 0001 and has no gap). A LEDGER TABLE (<table>_ledger, key step_id) holds one item
 per step. Per step, in order:
-  1. CLAIM    PutItem {state: STARTED, runner, lease_until} with a condition: no item yet, OR a STARTED item whose lease has expired.
-              The condition is what stops two runners applying one step: the loser's put is rejected and it re-reads the item.
-  2. APPLY    the action, written to be IDEMPOTENT (it looks at the real table first), because a crashed runner's step is re-run after its lease.
-  3. RECORD   UpdateItem {state: APPLIED} with a condition runner = me AND state = STARTED; a runner that lost its lease learns it here.
-A recorded step whose checksum differs from the file is REFUSED (a history is edited by adding a step, never by changing one).
+  1. CLAIM    PutItem {state: STARTED, claim_token (a fresh uuid per claim), runner (a name, information only), lease_until} with a condition: no item
+              yet, OR a STARTED item whose lease has expired. The loser's put is rejected and it re-reads the item.
+  2. CHECK    immediately before the action: a consistent read must still show OUR claim_token, STARTED, lease not expired (a stalled runner stops here).
+  3. APPLY    the action, written to be IDEMPOTENT (it looks at the real table first). If it fails, the claim is RELEASED (lease set to 0, conditional on
+              the token) so the next run does not wait out the lease.
+  4. RECORD   UpdateItem {state: APPLIED} conditional on claim_token = ours AND state STARTED.
+Identity is the CLAIM TOKEN, never the runner name: every containerised runner can be pid 1 and share a name.
+A conditional-check failure after a retried write is AMBIGUOUS (our first attempt may have landed): both CLAIM and RECORD resolve it with a strongly
+consistent read and compare the token before deciding busy / lost.
+A recorded step whose fingerprint differs is REFUSED: the fingerprint is the step JSON plus the sha256 of every file the step applies (apply_schema: the
+schema file), and the refusal names the step and the file. A ledger row for a step number beyond the last step file (a deleted file) is refused too.
 A DESTRUCTIVE step (delete_gsi) refuses unless allow_destructive is set, and the refusal comes BEFORE any step of the run is claimed.
 A step another runner holds ends this run as `busy` (the order is kept: step N+1 never runs while N is unfinished).
 GSI creation and deletion WAIT for the index state with a bounded number of polls (GSI_WAIT_ATTEMPTS x GSI_WAIT_DELAY_S), then fail loudly.
-Writes go through retry.call_with_retry; every ledger write carries a condition, so the retry contract allows retrying it.
+Writes go through retry.call_with_retry; every ledger write carries a condition and declares idempotent=True because its ambiguity is resolved by the token read.
 """
 import hashlib
 import json
@@ -20,6 +26,7 @@ import random
 import re
 import sys
 import time
+import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ddb import DdbError  # noqa: E402
@@ -58,8 +65,19 @@ def n(v):
     return {"N": str(int(v))}
 
 
-def checksum(step):
-    return hashlib.sha256(json.dumps(step, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+def step_files(st):
+    """Files a step applies besides its own JSON: they belong to its fingerprint."""
+    return {os.path.basename(SCHEMA_PATH): SCHEMA_PATH} if st["action"] == "apply_schema" else {}
+
+
+def fingerprint(st):
+    """(checksum, {file name: sha256}): the checksum covers the step JSON and every file it references, sorted."""
+    files = {}
+    for name, path in sorted(step_files(st).items()):
+        with open(path, "rb") as f:
+            files[name] = hashlib.sha256(f.read()).hexdigest()
+    body = json.dumps({"step": st, "files": files}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(body.encode("utf-8")).hexdigest(), files
 
 
 def load_steps(directory):
@@ -118,7 +136,10 @@ def _active(d):
 
 def act_apply_schema(params, table, env):
     import apply_tables
-    apply_tables.apply(apply_tables.load(SCHEMA_PATH), env.endpoint)
+    try:
+        apply_tables.apply(apply_tables.load(SCHEMA_PATH), env.endpoint)
+    except SystemExit as e:   # apply_tables refuses with SystemExit; here it is an ordinary failure the runner reports (FAILED:) and releases the claim for
+        raise MigrationError(str(e)) from None
 
 
 def act_create_table(params, table, env):
@@ -166,30 +187,66 @@ def _record(ledger, step_id, env):
     return call_with_retry("GetItem", {"TableName": ledger, "Key": {"step_id": s(step_id)}, "ConsistentRead": True}, **env.kw).get("Item")
 
 
+def _mine(rec, token):
+    return bool(rec) and rec.get("claim_token", {}).get("S") == token
+
+
 def _claim(ledger, st, runner, env):
-    """True when this runner now holds the step; False when the condition refused (someone else holds it, or it is already applied)."""
-    now = env.clock()
+    """The claim token when this runner now holds the step, else None (someone else holds it, or it is already applied)."""
+    now, token = env.clock(), uuid.uuid4().hex
+    checksum, files = fingerprint(st)
     try:
-        call_with_retry("PutItem", {"TableName": ledger, "Item": {"step_id": s(st["step"]), "name": s(st["name"]), "checksum": s(checksum(st)), "state": s("STARTED"),
-                                                                   "runner": s(runner), "lease_until": n(now + LEASE_S)},
+        call_with_retry("PutItem", {"TableName": ledger, "Item": {"step_id": s(st["step"]), "name": s(st["name"]), "checksum": s(checksum), "files": s(json.dumps(files, sort_keys=True)),
+                                                                   "state": s("STARTED"), "runner": s(runner), "claim_token": s(token), "lease_until": n(now + LEASE_S)},
                                     "ConditionExpression": "attribute_not_exists(step_id) OR (#st = :started AND lease_until < :now)",
-                                    "ExpressionAttributeNames": {"#st": "state"}, "ExpressionAttributeValues": {":started": s("STARTED"), ":now": n(now)}}, **env.kw)
-        return True
+                                    "ExpressionAttributeNames": {"#st": "state"}, "ExpressionAttributeValues": {":started": s("STARTED"), ":now": n(now)}},
+                        idempotent=True, **env.kw)
+        return token
     except DdbError as e:
         if e.code != "ConditionalCheckFailedException":
             raise
-        return False
+        return token if _mine(_record(ledger, st["step"], env), token) else None   # our first attempt may have landed behind a lost response
 
 
-def _finish(ledger, st, runner, env):
+def _still_mine(ledger, st, token, env):
+    rec = _record(ledger, st["step"], env)
+    if not _mine(rec, token) or rec["state"]["S"] != "STARTED" or int(rec["lease_until"]["N"]) <= env.clock():
+        raise MigrationError("step %s: this runner lost its claim before applying (lease expired or another runner took over); nothing was applied" % st["step"])
+
+
+def _release(ledger, st, token, env):
+    """Ends our lease at once so the next run does not wait for it; a failure here must never hide the error that led to it."""
+    try:
+        call_with_retry("UpdateItem", {"TableName": ledger, "Key": {"step_id": s(st["step"])}, "UpdateExpression": "SET lease_until = :zero",
+                                       "ConditionExpression": "claim_token = :tok AND #st = :started", "ExpressionAttributeNames": {"#st": "state"},
+                                       "ExpressionAttributeValues": {":zero": n(0), ":started": s("STARTED"), ":tok": s(token)}}, idempotent=True, **env.kw)
+    except DdbError:
+        pass
+
+
+def _finish(ledger, st, token, env):
     try:
         call_with_retry("UpdateItem", {"TableName": ledger, "Key": {"step_id": s(st["step"])}, "UpdateExpression": "SET #st = :applied, applied_at = :at",
-                                       "ConditionExpression": "runner = :me AND #st = :started", "ExpressionAttributeNames": {"#st": "state"},
-                                       "ExpressionAttributeValues": {":applied": s("APPLIED"), ":started": s("STARTED"), ":me": s(runner), ":at": n(env.clock())}}, **env.kw)
+                                       "ConditionExpression": "claim_token = :tok AND #st = :started", "ExpressionAttributeNames": {"#st": "state"},
+                                       "ExpressionAttributeValues": {":applied": s("APPLIED"), ":started": s("STARTED"), ":tok": s(token), ":at": n(env.clock())}},
+                        idempotent=True, **env.kw)
     except DdbError as e:
         if e.code != "ConditionalCheckFailedException":
             raise
+        rec = _record(ledger, st["step"], env)
+        if _mine(rec, token) and rec["state"]["S"] == "APPLIED":
+            return   # our record landed behind a lost response
         raise MigrationError("step %s: this runner lost its claim before it could record it (lease expired, another runner took over)" % st["step"]) from None
+
+
+def _changed(rec, st):
+    """Why a recorded step no longer matches: the file names whose hash differs, or the step itself."""
+    checksum, files = fingerprint(st)
+    if rec["checksum"]["S"] == checksum:
+        return None
+    old = json.loads(rec.get("files", {}).get("S", "{}"))
+    names = sorted(k for k in set(old) | set(files) if old.get(k) != files.get(k))
+    return "file(s) %s changed" % ", ".join(names) if names else "the step definition changed"
 
 
 def run(steps, table, runner, *, allow_destructive=False, env=None, actions=None, on_claimed=None):
@@ -199,8 +256,12 @@ def run(steps, table, runner, *, allow_destructive=False, env=None, actions=None
     recorded = {st["step"]: _record(ledger, st["step"], env) for st in steps}
     for st in steps:
         rec = recorded[st["step"]]
-        if rec and rec["state"]["S"] == "APPLIED" and rec["checksum"]["S"] != checksum(st):
-            raise MigrationRefused("step %s was applied with other content: a history is edited by adding a step, never by changing one" % st["step"])
+        why = _changed(rec, st) if rec and rec["state"]["S"] == "APPLIED" else None
+        if why:
+            raise MigrationRefused("step %s was applied with other content (%s): a history is edited by adding a step, never by changing one" % (st["step"], why))
+    extra = "%04d" % (len(steps) + 1)
+    if _record(ledger, extra, env):
+        raise MigrationRefused("the ledger holds step %s but there is no step file for it: a step file was deleted, history is never deleted" % extra)
     pending = [st for st in steps if not (recorded[st["step"]] and recorded[st["step"]]["state"]["S"] == "APPLIED")]
     bad = [st["step"] for st in pending if st["destructive"]]
     if bad and not allow_destructive:
@@ -211,23 +272,29 @@ def run(steps, table, runner, *, allow_destructive=False, env=None, actions=None
         if rec and rec["state"]["S"] == "APPLIED":
             out.append((st["step"], "skipped"))
             continue
-        if not _claim(ledger, st, runner, env):
+        token = _claim(ledger, st, runner, env)
+        if not token:
             rec = _record(ledger, st["step"], env)
             out.append((st["step"], "skipped" if rec and rec["state"]["S"] == "APPLIED" else "busy"))
             if out[-1][1] == "busy":
                 break
             continue
-        if on_claimed:
-            on_claimed(st["step"])
-        actions[st["action"]](st["params"], table, env)
-        _finish(ledger, st, runner, env)
+        try:
+            if on_claimed:
+                on_claimed(st["step"])
+            _still_mine(ledger, st, token, env)
+            actions[st["action"]](st["params"], table, env)
+        except Exception:
+            _release(ledger, st, token, env)
+            raise
+        _finish(ledger, st, token, env)
         out.append((st["step"], "applied"))
     return out
 
 
 def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
-    endpoint, directory, table, runner, allow = None, os.path.join(here, "..", "migrations"), None, "runner-%d" % os.getpid(), False
+    endpoint, directory, table, runner, allow = None, os.path.join(here, "..", "migrations"), None, "runner-%s" % uuid.uuid4().hex[:8], False
     i = 1
     while i < len(argv):
         if argv[i] == "--allow-destructive":

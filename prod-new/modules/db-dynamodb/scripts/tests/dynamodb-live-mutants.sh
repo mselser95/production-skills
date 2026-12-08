@@ -61,11 +61,21 @@ PY
   case "$out" in *"migrations: 0 ok, 1 failed"*) echo "RED  $1 (the test caught it)" ;; *) echo "FAIL $1: the test stayed green: $(tail -n 2 <<<"$out")"; bad=$((bad+1)) ;; esac
 }
 MG=dynamodb/bootstrap/migrate.py
+FIN=':applied, applied_at = :at",
+                                       "ConditionExpression": "claim_token = :tok AND #st = :started"'
 fmutant "ledger: the claim accepts any state (two runners both apply)" $MG '"attribute_not_exists(step_id) OR (#st = :started AND lease_until < :now)"' '"attribute_exists(step_id) OR attribute_not_exists(step_id)"' test_second_runner_is_refused_while_the_first_holds_the_claim
-fmutant "ledger: a live lease can be taken over" $MG '(#st = :started AND lease_until < :now)' '(#st = :started)' test_expired_lease_is_taken_over_and_a_zombie_cannot_record
-fmutant "ledger: the record does not name the claimant" $MG '"runner = :me AND #st = :started"' '"#st = :started"' test_expired_lease_is_taken_over_and_a_zombie_cannot_record
+fmutant "ledger: a live lease can be taken over" $MG '(#st = :started AND lease_until < :now)' '(#st = :started)' test_expired_lease_is_taken_over_and_a_live_one_is_not
+fmutant "ledger: the record names the runner, not the claim token (shared pid-1 names)" $MG "$FIN" ':applied, applied_at = :at",
+                                       "ConditionExpression": "runner = :me AND #st = :started"' test_same_runner_id_cannot_record_over_another_claim
+fmutant "ledger: the claim is not rechecked before the action" $MG '            _still_mine(ledger, st, token, env)
+' '' test_the_claim_is_rechecked_before_the_action_runs
+fmutant "ledger: a failed action keeps its claim for the whole lease" $MG '            _release(ledger, st, token, env)
+            raise' '            raise' test_a_failed_action_releases_the_claim_at_once
+fmutant "ledger: a ledger row with no step file is ignored" $MG 'if _record(ledger, extra, env):' 'if False:' test_ledger_rows_without_a_step_file_are_refused
+fmutant "ledger: the fingerprint ignores the schema file" $MG 'return {os.path.basename(SCHEMA_PATH): SCHEMA_PATH} if st["action"] == "apply_schema" else {}' 'return {}' test_an_edited_schema_file_refuses_the_applied_step
+fmutant "ledger: apply_tables' SystemExit escapes" $MG 'except SystemExit as e:' 'except KeyError as e:' test_apply_schema_failure_is_a_normal_error_not_a_system_exit
 fmutant "ledger: the destructive flag is not honoured" $MG 'if bad and not allow_destructive:' 'if False:' test_destructive_step_refuses_without_the_flag_and_before_anything_runs
-fmutant "ledger: an edited history is accepted" $MG 'rec["checksum"]["S"] != checksum(st)' 'False' test_an_edited_history_is_refused
+fmutant "ledger: an edited history is accepted" $MG 'if rec["checksum"]["S"] == checksum:' 'if True:' test_an_edited_history_is_refused
 # full-run mutant: the recorder, not the per-test assertions, must catch an operation outside the allowlist sent by a test
 n=$((n+1)); d=$T/m$n; mkdir -p "$d"; cp -R "$R/." "$d/"
 if ! python3 - "$d/scripts/tests/dynamodb-behaviour-test.py" <<'PY'

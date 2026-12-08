@@ -56,13 +56,13 @@ GET = {"TableName": "t", "Key": {"PK": {"S": "a"}}}
 
 @test
 def test_retried_then_succeeds():
-    r = Rig([err("ThrottlingException"), err("InternalServerError"), {"ok": 1}])
+    r = Rig([err("ThrottlingException"), err("ProvisionedThroughputExceededException"), {"ok": 1}])
     assert retry.call_with_retry("PutItem", COND_PUT, **r.kw()) == {"ok": 1}
     assert len(r.sent) == 3, "two failures then a success are three sends, got %d" % len(r.sent)
     # rng = 1.0 -> the delay is the cap of the attempt: BASE * 2**(attempt-1)
     assert r.slept == [retry.BASE_DELAY_S, retry.BASE_DELAY_S * 2], r.slept
-    # a cancelled transaction whose every reason is a conflict is retried too, and a read is retried without any condition
-    r2 = Rig([err("TransactionCanceledException", CancellationReasons=[{"Code": "TransactionConflict"}, {"Code": "None"}]), {"ok": 2}])
+    # a read is retried after an ambiguous error without any condition
+    r2 = Rig([err("InternalServerError"), {"ok": 2}])
     assert retry.call_with_retry("GetItem", GET, **r2.kw()) == {"ok": 2} and len(r2.sent) == 2
 
 
@@ -116,7 +116,7 @@ def test_non_retryable_errors_are_not_retried():
                  "AccessDeniedException", "SomeCodeNobodyListed"):
         r = Rig([err(code), {"ok": 1}])
         try:
-            retry.call_with_retry("PutItem", COND_PUT, **r.kw())
+            retry.call_with_retry("GetItem", GET, **r.kw())
         except DdbError as e:
             assert e.code == code
         else:
@@ -131,36 +131,80 @@ def test_non_retryable_errors_are_not_retried():
     assert len(r.sent) == 1
 
 
+TXN_TOKEN = {"TransactItems": [{"Put": dict(PLAIN_PUT)}], "ClientRequestToken": "tok-1"}
+TXN_PLAIN = {"TransactItems": [{"Put": dict(PLAIN_PUT)}]}
+TXN_COND = {"TransactItems": [{"Put": dict(COND_PUT)}, {"Update": dict(COND_PUT)}]}
+COND_ADD = dict(ADD_UPDATE, ConditionExpression="attribute_exists(PK)")
+BATCH_BARE = {"RequestItems": {"t": [{"PutRequest": {"Item": {}}}]}}
+
+
 @test
-def test_unsafe_write_is_not_retried():
-    for label, op, payload in (("put without condition", "PutItem", PLAIN_PUT), ("update ADD without condition", "UpdateItem", ADD_UPDATE),
-                               ("transaction without token or conditions", "TransactWriteItems", {"TransactItems": [{"Put": dict(PLAIN_PUT)}]}),
-                               ("transaction with ONE unconditioned item", "TransactWriteItems",
-                                {"TransactItems": [{"Put": dict(COND_PUT)}, {"Put": dict(PLAIN_PUT)}]}),
-                               ("delete without condition", "DeleteItem", GET)):
-        r = Rig([err("InternalServerError"), {"ok": 1}])
+def test_write_retry_matrix_by_what_the_error_says():
+    # (label, op, payload, idempotent, error code, sends expected). A throttling-class error means the request was NOT applied: any write may retry.
+    # An ambiguous error (500, 503) may have landed: a write retries only with a client token or idempotent=True; a condition alone is NOT enough.
+    M = (("plain put, throttled", "PutItem", PLAIN_PUT, False, "ThrottlingException", 2),
+         ("ADD update, throughput exceeded", "UpdateItem", ADD_UPDATE, False, "ProvisionedThroughputExceededException", 2),
+         ("batch write, throttled", "BatchWriteItem", BATCH_BARE, False, "ThrottlingException", 2),
+         ("plain put, 500", "PutItem", PLAIN_PUT, False, "InternalServerError", 1),
+         ("conditional put, 500", "PutItem", COND_PUT, False, "InternalServerError", 1),
+         ("attribute_exists + ADD update, 500", "UpdateItem", COND_ADD, False, "InternalServerError", 1),
+         ("conditional delete, 503", "DeleteItem", dict(GET, ConditionExpression="attribute_exists(PK)"), False, "ServiceUnavailable", 1),
+         ("every transaction item conditioned, 500", "TransactWriteItems", TXN_COND, False, "InternalServerError", 1),
+         ("transaction without token, 500", "TransactWriteItems", TXN_PLAIN, False, "InternalServerError", 1),
+         ("bare batch write, 500", "BatchWriteItem", BATCH_BARE, False, "InternalServerError", 1),
+         ("transaction with a client token, 500", "TransactWriteItems", TXN_TOKEN, False, "InternalServerError", 2),
+         ("put declared idempotent, 500", "PutItem", PLAIN_PUT, True, "InternalServerError", 2),
+         ("ADD update declared idempotent, 503", "UpdateItem", ADD_UPDATE, True, "ServiceUnavailable", 2),
+         ("transaction without token, cancelled by a conflict", "TransactWriteItems", TXN_PLAIN, False, "CONFLICT", 2),
+         ("read, 500", "GetItem", GET, False, "InternalServerError", 2))
+    for label, op, payload, idem, code, want in M:
+        e = err("TransactionCanceledException", CancellationReasons=[{"Code": "TransactionConflict"}]) if code == "CONFLICT" else err(code)
+        r = Rig([e, {"ok": 1}])
         try:
-            retry.call_with_retry(op, payload, **r.kw())
-        except DdbError as e:
-            assert e.code == "InternalServerError", label
-        else:
-            raise AssertionError("%s: the first error must surface" % label)
-        assert len(r.sent) == 1 and r.slept == [], "%s: retried (sent %d)" % (label, len(r.sent))
-    # the same writes ARE retried once they carry what makes a retry safe
-    safe = (("put with a condition", "PutItem", COND_PUT, False), ("update with idempotent=True", "UpdateItem", ADD_UPDATE, True),
-            ("transaction with a token", "TransactWriteItems", {"TransactItems": [{"Put": dict(PLAIN_PUT)}], "ClientRequestToken": "tok-1"}, False),
-            ("transaction with every item conditioned", "TransactWriteItems", {"TransactItems": [{"Put": dict(COND_PUT)}, {"Update": dict(COND_PUT)}]}, False))
-    for label, op, payload, idem in safe:
-        r = Rig([err("InternalServerError"), {"ok": 1}])
-        assert retry.call_with_retry(op, payload, idempotent=idem, **r.kw()) == {"ok": 1}, label
-        assert len(r.sent) == 2, "%s: not retried" % label
-    # a batch write is only ever re-driven through batch_write_all (it declares idempotency); a bare call without the declaration is refused a retry
-    r = Rig([err("InternalServerError"), {"ok": 1}])
+            retry.call_with_retry(op, payload, idempotent=idem, **r.kw())
+        except DdbError as x:
+            assert want == 1 and x.code == e.code, "%s: unexpected error %s" % (label, x)
+        assert len(r.sent) == want, "%s: sent %d, expected %d" % (label, len(r.sent), want)
+
+
+@test
+def test_cancelled_transaction_is_retried_only_for_a_known_retryable_cause():
+    C = lambda *codes: err("TransactionCanceledException", CancellationReasons=[{"Code": c} for c in codes])  # noqa: E731
+    for label, e, want in (("all None (no cause named)", C("None", "None"), 1), ("no reasons at all", err("TransactionCanceledException"), 1),
+                           ("a failed condition beside a conflict", C("ConditionalCheckFailed", "TransactionConflict"), 1),
+                           ("a failed condition", C("None", "ConditionalCheckFailed"), 1),
+                           ("a conflict beside None", C("None", "TransactionConflict"), 2), ("a throttle", C("ThrottlingError"), 2)):
+        r = Rig([e, {"ok": 1}])
+        try:
+            retry.call_with_retry("TransactWriteItems", TXN_PLAIN, **r.kw())
+        except DdbError:
+            pass
+        assert len(r.sent) == want, "%s: sent %d, expected %d" % (label, len(r.sent), want)
+
+
+@test
+def test_one_call_has_one_budget_across_batch_rounds():
+    items = [put_req(i) for i in range(2)]
+    left = {"UnprocessedItems": {"t": items}}
+    # attempts: throttles and leftover rounds draw on ONE pool of MAX_ATTEMPTS sends
+    r = Rig([err("ThrottlingException"), left, err("ThrottlingException"), left, err("ThrottlingException"), left, left, left, left, left, left, left])
     try:
-        retry.call_with_retry("BatchWriteItem", {"RequestItems": {"t": [{"PutRequest": {"Item": {}}}]}}, **r.kw())
-    except DdbError:
+        retry.batch_write_all({"t": items}, **r.kw(deadline_s=1e9))
+    except (DdbError, retry.UnprocessedRemaining):
         pass
-    assert len(r.sent) == 1
+    else:
+        raise AssertionError("must give up")
+    assert len(r.sent) <= retry.MAX_ATTEMPTS, "one call, %d sends against a bound of %d" % (len(r.sent), retry.MAX_ATTEMPTS)
+    # deadline: elapsed time (sleeps and slow calls) of the WHOLE call stays under the one deadline
+    r = Rig([err("ThrottlingException"), left] * 40, call_cost=0.05)
+    try:
+        retry.batch_write_all({"t": items}, **r.kw(max_attempts=50, deadline_s=0.5))
+    except (DdbError, retry.UnprocessedRemaining):
+        pass
+    assert r.now <= 0.5 + 1e-9 + 0.05, "elapsed %.3f against a deadline of 0.5" % r.now
+    r = Rig([err("ThrottlingException")] * 4 + [{"ok": 1}], rng_value=1.0)
+    retry.call_with_retry("GetItem", GET, **r.kw(max_attempts=5, deadline_s=1e9))
+    assert len(r.sent) == 5
 
 
 def put_req(i):
@@ -214,6 +258,7 @@ def test_policy_constants_are_bounded():
     assert 0 < retry.BASE_DELAY_S <= retry.MAX_DELAY_S <= 30, (retry.BASE_DELAY_S, retry.MAX_DELAY_S)
     assert retry.MAX_DELAY_S <= retry.TOTAL_DEADLINE_S <= 120, retry.TOTAL_DEADLINE_S
     assert not (retry.RETRYABLE & retry.NEVER_RETRY), "a code cannot be both"
+    assert retry.NOT_APPLIED <= retry.RETRYABLE, "a not-applied code is a retryable one"
     for c in ("ConditionalCheckFailedException", "ValidationException", "IdempotentParameterMismatchException"):
         assert c in retry.NEVER_RETRY and not retry.is_retryable(err(c)), c
     for c in ("ThrottlingException", "ProvisionedThroughputExceededException", "InternalServerError"):
