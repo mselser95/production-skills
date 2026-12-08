@@ -158,6 +158,11 @@ undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
 undecl_case "a test item with a bare exp_alerts:" $'alertname: SvcMetricsAbsent\n    exp_alerts:'
 undecl_case "a test item with exp_alerts: null" $'alertname: SvcMetricsAbsent\n    exp_alerts: null'
 undecl_case "a test item with exp_alerts: ~" $'alertname: SvcMetricsAbsent\n    exp_alerts: ~'
+# spellings of the quiet and the firing declaration that promtool accepts: spaces inside [], an inline comment, a comment before a block list
+acontrol "a quiet case written [ ]" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts: [ ]'
+acontrol "a quiet case with an inline comment" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts: []  # quiet'
+acontrol "a firing case with a comment before its block list" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: SvcMetricsAbsent\n    exp_alerts:  # fires\n    - exp_labels:'
+amutant "the only firing case becomes [ ]" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: SvcMetricsAbsent\n    exp_alerts: [ ]\n  - eval_time: 10m\n    alertname: Other\n    exp_alerts:\n    - exp_labels:' 'SvcMetricsAbsent has no firing case'
 acontrol "single-quoted runbook annotation" "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' "runbook: 'RUNBOOK.md#svcmetricsabsent'"
 
 lanes() { (cd "$work/u" && gates/lanes-cover.sh >/dev/null 2>&1); }

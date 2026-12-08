@@ -308,6 +308,25 @@ undecl_case "a test item with exp_alerts: ~" 'alertname: SvcMetricsAbsent
 mutant "alert with only a firing case" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
     exp_alerts: []' 'alertname: Other
     exp_alerts: []' 'SvcMetricsAbsent has no quiet case'
+greenmut "a quiet case written [ ]" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: SvcMetricsAbsent
+    exp_alerts: [ ]'
+greenmut "a quiet case with an inline comment" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: SvcMetricsAbsent
+    exp_alerts: []  # quiet'
+greenmut "a firing case with a comment before its block list" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:' 'alertname: SvcMetricsAbsent
+    exp_alerts:  # fires
+    - exp_labels:'
+mutant "the only firing case becomes [ ]" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:' 'alertname: SvcMetricsAbsent
+    exp_alerts: [ ]
+  - eval_time: 10m
+    alertname: Other
+    exp_alerts:
+    - exp_labels:' 'SvcMetricsAbsent has no firing case'
 fresh; sub observability/alerts/ruby.rules.test.yml 'rule_files:
 - ruby.rules.yml' 'rule_files:
 - other.rules.yml'; sub observability/alerts/ruby.rules.test.yml 'tests:

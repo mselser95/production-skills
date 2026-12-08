@@ -1111,9 +1111,9 @@ def _():
                         if mt:
                             name = mt.group(1)
                         if t2.startswith("exp_alerts:"):
-                            rest = t2[len("exp_alerts:"):].strip()
+                            rest = re.sub(r"(^|\s)#.*", "", t2[len("exp_alerts:"):]).strip()  # an inline comment is cut at the first " #" (also inside a quoted flow-list string: that can only leave a still-"[" value, never turn a list into "[ ]")
                             nxt = item[n + 1] if n + 1 < len(item) else (0, "")
-                            ea = "[]" if rest == "[]" else ("full" if (rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ki)) else "")
+                            ea = "[]" if re.fullmatch(r"\[\s*\]", rest) else ("full" if (rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ki)) else "")
                     if name and ea == "full":
                         fired.add(name)
                     elif name and ea == "[]":

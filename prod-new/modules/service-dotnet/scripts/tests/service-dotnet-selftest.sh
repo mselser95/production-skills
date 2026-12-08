@@ -362,6 +362,10 @@ def missing_exp_alerts(name, old, new):
         wr(AT, src)
 missing_exp_alerts("a quiet case without exp_alerts", "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent")
 missing_exp_alerts("a quiet case with an empty exp_alerts key", "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent\n    exp_alerts:")
+edit_green("a quiet case written [ ]", AT, "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent\n    exp_alerts: [ ]")
+edit_green("a quiet case with an inline comment", AT, "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent\n    exp_alerts: []  # quiet")
+edit_green("a firing case with a comment before its block list", AT, "alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:", "alertname: SvcMetricsAbsent\n    exp_alerts:  # fires\n    - exp_labels:")
+case("alert-rules", "the only firing case becomes [ ]", AT, "alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:", "alertname: SvcMetricsAbsent\n    exp_alerts: [ ]\n  - eval_time: 10m\n    alertname: Other\n    exp_alerts:\n    - exp_labels:", "SvcMetricsAbsent has no firing case")
 case("production-yaml", "a test id that does not exist", T + "production.yaml", "A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count", "A_missing_test", "does not exist")
 case("production-yaml", "a header citing an undeclared clause", T + "tests/Svc.Tests/Unit/PrometheusTextTests.cs", "units_ledger/metrics_exposition", "units_ledger/nonexistent", "undeclared clause")
 

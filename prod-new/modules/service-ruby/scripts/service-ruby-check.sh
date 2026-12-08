@@ -513,9 +513,9 @@ def test_cases(tl):
                 m = re.fullmatch(r"alertname: (\S+)", tx)
                 if m: name = m.group(1)
                 if tx.startswith("exp_alerts:"):
-                    rest = tx[len("exp_alerts:"):].strip()
+                    rest = re.sub(r"(^|\s)#.*", "", tx[len("exp_alerts:"):]).strip()  # an inline comment is cut at the first " #" (also inside a quoted flow-list string: that can only leave a still-"[" value, never turn a list into "[ ]")
                     nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
-                    if rest == "[]": fired = False
+                    if re.fullmatch(r"\[\s*\]", rest): fired = False
                     elif rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2): fired = True
                     else: fired = None  # bare, null or ~: promtool reads them as "no alerts" but the module wants a stated quiet case
             if name is not None: out.append((name, fired))
