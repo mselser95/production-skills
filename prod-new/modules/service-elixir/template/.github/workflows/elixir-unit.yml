@@ -1,0 +1,102 @@
+# elixir-unit.yml -- CI for this Elixir unit: the ONE copy of the workflow, placed at the repository root by
+# the assembler. It never names a unit; it runs the same make targets a developer runs. Every gate runs
+# through gates/in-elixir.sh in the Elixir image pinned by digest in image.lock (docker is preinstalled on the
+# runner). No secrets are used or referenced and no schedule is defined. The `paths` filters list every
+# build-relevant file the check (scripts/service-elixir-check.sh, rule `workflow-paths`) knows, so a change to any
+# of them triggers the run and an unrelated path does not.
+# ONE job: `make verify` is check-fast plus the SBOM and the audit, so a second job would run check-fast again on a second
+# cold runner. The Mix home, the fetched packages (deps/) and their compiled build (_build/) are cached by the CONTENT of
+# mix.exs, mix.lock and image.lock (which carries the toolchain image digest and the Hex and rebar3 pins); check-fast removes
+# only this application's own build, never the dependencies'. Cost, measured on a laptop through Docker Desktop: a COLD
+# run (`make deps` compiling every dependency) took about 4 to 5 minutes, a run with the cache restored about 15 seconds
+# of gates plus the container starts; hence the 10-minute job timeout, which covers a cold run with margin.
+name: elixir-unit
+
+on:
+  pull_request:
+    paths:
+      - "mix.exs"
+      - "mix.lock"
+      - ".formatter.exs"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "lib/**"
+      - "test/**"
+      - "gates/**"
+      - "observability/**"
+      - "security/**"
+      - ".github/workflows/elixir-unit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mix.exs"
+      - "mix.lock"
+      - ".formatter.exs"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "lib/**"
+      - "test/**"
+      - "gates/**"
+      - "observability/**"
+      - "security/**"
+      - ".github/workflows/elixir-unit.yml"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elixir-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f mix.exs ] && [ -f image.lock ] && [ -f mix.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no Elixir unit at the repository root: the unit files are missing"; exit 1; fi
+      - name: mix home, packages and compiled dependencies
+        if: steps.guard.outputs.unit == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ${{ inputs.working-directory || '.' }}/.mix-home
+            ${{ inputs.working-directory || '.' }}/deps
+            ${{ inputs.working-directory || '.' }}/_build
+          key: mix-${{ runner.os }}-${{ hashFiles('**/mix.exs', '**/mix.lock', '**/image.lock') }}
+      - name: deps (the only online step; a no-op rebuild when the cache was restored)
+        if: steps.guard.outputs.unit == 'true'
+        run: make deps
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify
