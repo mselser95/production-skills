@@ -51,11 +51,13 @@ unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_IN_GATE EVIDENCE_MAX_AGE EVIDENC
 # The scratch root must be OUTSIDE the repository: the wrapper refuses a cache directory inside the work tree it keys (cache directory refused), and the
 # pool gives every suite a private TMPDIR under the recorder's own TMPDIR, so a recorder started with TMPDIR inside the checkout (a local run) made the
 # real-table case fail while the suite passes alone. CI's TMPDIR is outside the checkout, which is the only reason it never showed there.
-base=${TMPDIR:-/tmp}
-{ b_abs=$(cd "$base" 2>/dev/null && pwd -P); } || b_abs=""
+# The base is CANONICAL (pwd -P: no trailing slash, no symlink): macOS TMPDIR ends with `/`, and "$TMPDIR/x" then holds `//`, which the wrapper refuses.
+{ b_abs=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P); } || b_abs=""
+base=${b_abs:-/tmp}
 root_p=$(cd "$root" && pwd -P)
-case "$b_abs/" in "$root_p"/*|"$root"/*) base=/tmp ;; esac
+case "$base/" in "$root_p"/*|"$root"/*) base=/tmp ;; esac
 case $base in /*) ;; *) base=/tmp ;; esac
+base=$(cd "$base" && pwd -P)
 T=$(mktemp -d "$base/gate-cache-wiring.XXXXXX") || exit 2
 PROBE_D=""
 cleanup() { case $T in */gate-cache-wiring.*) rm -rf -- "$T" ;; esac; case $PROBE_D in */.evidence/wiring-tmpdir-probe.*) rm -rf -- "$PROBE_D" ;; esac; }
@@ -63,7 +65,8 @@ trap cleanup EXIT
 mkdir -p "$T/home" "$T/tmp"; export HOME="$T/home" TMPDIR="$T/tmp"
 
 TAB=$'\t'
-CASES=0; FAILED=0
+CASES=0; FAILED=0; SKIPS=()
+skip() { SKIPS+=("$1 ($2)"); printf '  skip %s (%s)\n' "$1" "$2"; } # a skipped case is NOT an ok: it is counted apart and named at the end
 check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-72s %s\n' "$1" "$3"
   else printf '  FAIL %-72s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1))
     [ -s "${C:-/nonexistent}/err" ] && { echo "       stderr of the last run:"; head -n 6 "$C/err" | cut -c1-200 | sed 's/^/         /'; }; fi; }
@@ -408,7 +411,10 @@ t_real_table() {
   # NOT a scratch table: the REAL CACHED_SUITES of the recorder under test, at the real repository root (read-only use), is fed
   # to the wrapper's --explain. The entries come from `evidence-record.sh --list cached` (the recorder's own table and its own
   # argument builder), never from a regex over its text.
-  local e="$T/realtable" out lrc suite args n=0 nmiss=0 bad="" rc av=()
+  local e="$T/realtable" out lrc suite args n=0 nmiss=0 bad="" rc av=() noprobe=0
+  # The key probes `<tool> --version` for the tools the table's rows declare (env, seq, mv ...): BSD tools (macOS) have no --version, the wrapper then refuses (117),
+  # which is the KEY doing its job, not a defect of the table. The Linux key is not weakened for that: this check is declared Linux-only, visibly.
+  env --version >/dev/null 2>&1 || noprobe=1
   rm -rf "$e"; mkdir -p "$e/home" "$e/xdg"
   out=$(cd "$root" && capped 30 bash "$ER_SUBJECT" --list cached </dev/null 2>"$e/lerr"); lrc=$?
   check "real table: evidence-record.sh --list cached exits 0" 0 "$lrc"
@@ -423,7 +429,8 @@ t_real_table() {
   done <<<"$out"
   check "real table: at least one entry was listed (the check is not vacuous)" yes "$([ "$n" -gt 0 ] && echo yes || echo no)"
   check "real table: every suite named in the table exists" 0 "$nmiss"
-  check "real table: gate-run-cached.sh --explain on every real entry exits 119 (keyable, nothing run), never 116/117" "" "${bad# }"
+  if [ "$noprobe" = 1 ]; then skip "real table: --explain on every real entry exits 119" "this host's env has no --version (BSD): the tool-version key cannot be probed, Linux only"
+  else check "real table: gate-run-cached.sh --explain on every real entry exits 119 (keyable, nothing run), never 116/117" "" "${bad# }"; fi
 }
 t_degrade_dir() {
   # the advice in the wrapper's message works: GATE_CACHE_DIR must survive the recorder's clean start
@@ -519,7 +526,8 @@ CASE_LIST="scratch_outside_tree default off empty garbage ci_value readonly nest
 run_cases() {
   local c
   for c in ${WIRING_ONLY:-$CASE_LIST}; do "t_$c"; done
-  echo "$((CASES-FAILED)) ok, $FAILED failed"
+  local s; for s in ${SKIPS[@]+"${SKIPS[@]}"}; do printf 'skipped: %s\n' "$s"; done # BEFORE the summary: the count readers take the LAST `N ok`
+  echo "$((CASES-FAILED)) ok, $FAILED failed, ${#SKIPS[@]} skipped"
   [ "$CASES" -gt 0 ] || exit 2
   [ "$FAILED" -eq 0 ]
 }
