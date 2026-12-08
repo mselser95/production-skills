@@ -43,10 +43,53 @@ if [ "${IN_DOTNET_RO_BUILD:-0}" = 1 ]; then
     if [ -e "$unit/$p" ]; then ro+=(-v "$unit/$p:/work/$p:ro"); fi
   done
 fi
-cmd=(docker run --rm --init --cpus 2 --memory 3g --pids-limit 1024 --network "$net"
+# Remove only the container THIS invocation created: by the id the runtime wrote to --cidfile (it writes it only after the create
+# succeeded), never by name (a name can belong to someone else's container). The cidfile lives in a private mktemp directory that
+# no container mounts (code in the container can write to the mounted unit, not here); its content must be exactly one line of 64
+# lowercase hex digits before `docker rm -f`. A signal or a timeout above this script kills only the docker CLIENT, so the exit
+# trap (also INT and TERM) removes the container; the trap never changes the exit code. $cidd is this script's own mktemp path.
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-dotnet-cid.XXXXXX")"
+rm_created() { # <cidfile>: remove the container THIS run created, by the id the runtime wrote there
+  local id
+  id="$(cat "$1" 2>/dev/null)" || return 0
+  if [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
+}
+cleanup() {
+  [ ! -s "$cidd/cid" ] || rm_created "$cidd/cid"
+  rm -rf "$cidd" || true
+}
+trap cleanup EXIT
+# A signal reaches this script while the docker client runs: the client runs as a BACKGROUND job that this script `wait`s for, because a trap
+# cannot run while a FOREGROUND child does (the signal would be held until the container finished, and lost to a KILL). The trap passes TERM
+# to the client (bash starts background jobs with INT ignored, so INT is passed on as TERM), which proxies it to the container; if the
+# container ignores it, after 10 s this script exits and the EXIT trap removes the container by id. A second signal exits at once. stdin stays
+# the caller's (`<&0`: a background job would otherwise get /dev/null).
+child=""
+run_fg() { # <command...>: run it as a background job and wait for it
+  "$@" <&0 &
+  child=$!
+  local r=0
+  wait "$child" || r=$?
+  child=""
+  return "$r"
+}
+on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then exit (the EXIT trap removes the container)
+  trap 'exit 143' TERM INT
+  if [ -n "$child" ]; then
+    kill -s TERM "$child" 2>/dev/null || true
+    for _ in $(seq 1 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.2; done
+  fi
+  exit "$1"
+}
+trap 'on_signal 143' TERM
+trap 'on_signal 130' INT
+case "$(cd "$cidd" && pwd -P)/" in "$(cd "$unit" && pwd -P)"/*) echo "in-dotnet: TMPDIR is inside the mounted unit; the cidfile would be writable from the container" >&2; exit 2 ;; esac
+cmd=(docker run --rm --init --cidfile "$cidd/cid" --cpus 2 --memory 3g --pids-limit 1024 --network "$net"
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
   -e HOME=/work/.cache/home -e DOTNET_CLI_HOME=/work/.cache/home -e NUGET_PACKAGES=/work/.cache/nuget
   -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
   -v "$unit:/work" "${ro[@]}" -w /work "$image" "$@")
 if [ "${IN_DOTNET_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
-exec "${cmd[@]}"
+rc=0
+run_fg "${cmd[@]}" || rc=$?
+exit "$rc"
