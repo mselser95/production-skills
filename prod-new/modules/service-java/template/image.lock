@@ -1,0 +1,10 @@
+# Container images the gates and the Dockerfile use, pinned by manifest-list digest (resolved with
+# `docker buildx imagetools inspect`). gates/in-jdk.sh and the Dockerfile read these keys;
+# scripts/service-java-check.sh refuses a tag without a digest. image.lock is DATA, never sourced.
+# JDK 25 is an LTS release (Temurin: supported until at least 2031-09).
+JDK_IMAGE=eclipse-temurin:25-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec
+RUNTIME_IMAGE=gcr.io/distroless/java25-debian13:nonroot@sha256:4618e7a1a1f5177222985347e1ffd503076f6be5837b89c8fd02800bd8551bde
+OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
+# SHA-256 of gradle/wrapper/gradle-wrapper.jar (the value Gradle publishes for 9.9.3); the distribution
+# checksum is distributionSha256Sum in gradle/wrapper/gradle-wrapper.properties.
+WRAPPER_JAR_SHA256=621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8
