@@ -280,7 +280,7 @@ if want streams; then
 Z="$U/streams"; zmiss=0
 zref() { echo "$(lockv "$1" "$2.image"):$(lockv "$1" "$2.tag")@$(lockv "$1" "$2.digest")"; }
 zrefs() { grep -E '^[[:space:]]*image:' "$1" | sed 's/^[[:space:]]*image:[[:space:]]*//' | sort -u; }
-for f in compose.streams.yml compose.streams-observability.yml conf/valkey-streams.conf conf/expected-config.txt conf/streams.acl.example bootstrap/gen-streams-acl.sh bootstrap/render-expected-streams.sh observability/expected-streams.txt \
+for f in compose.streams.yml compose.streams-observability.yml conf/valkey-streams.conf conf/expected-config.txt conf/streams.acl.example bootstrap/gen-streams-acl.sh bootstrap/render-expected-streams.sh observability/expected-streams.txt conf/functions/streamguards.lua \
          client/streamq.py client/live_cases.py client/mutants.py CLIENT.md README.md observability/required-metrics.txt observability/RUNBOOK.md \
          ../observability/alerts/streams.rules.yml ../observability/alerts/streams.rules.test.yml; do
   [ -f "$Z/$f" ] || { fail STREAMS-FILE "missing redis/streams/$f"; zmiss=1; }
@@ -339,7 +339,7 @@ zusers="$(printf '%s\n' "$za" | awk '{print $2}' | grep -vx default | sort | tr 
 zexp_producer='xadd'
 zexp_consumer='xack xautoclaim xpending xreadgroup'
 zexp_deadletter='xadd'
-zexp_janitor='xgroup|delconsumer xinfo|consumers xinfo|groups xinfo|stream xpending xtrim'
+zexp_janitor='fcall|sweep_consumer xgroup|delconsumer xinfo|consumers xinfo|groups xinfo|stream xpending xtrim'
 zexp_monitor='client|list command|info commandlog|get commandlog|len config|get dbsize info latency|histogram latency|latest select slowlog|get slowlog|len xinfo|consumers xinfo|groups xinfo|stream'
 zbase=' ping hello client|setname client|setinfo '
 while read -r _ uname urest; do
@@ -411,6 +411,12 @@ while IFS= read -r zs; do
   zs="${zs%%#*}"; zs="${zs//[[:space:]]/}"; [ -n "$zs" ] || continue
   printf '%s\n' "$zeact" | grep -qE -- "--check-single-streams=([^ ,]+,)*$zs(,|[[:space:]]|\$)" || fail STREAMS-EXPECTED "expected stream $zs is not in the exporter's --check-single-streams list: the absent-stream alert would fire forever"
 done < "$Z/observability/expected-streams.txt"
+# the sweep function: ONE name, guarded by pending and idle, registered under the name the janitor's ACL grants
+ZF="$Z/conf/functions/streamguards.lua"
+[ "$(grep -c "register_function" "$ZF")" = 1 ] && grep -q "register_function('sweep_consumer'" "$ZF" || fail STREAMS-FUNC 'streamguards.lua must register exactly one function, sweep_consumer'
+grep -q 'if r.pending > 0 then return' "$ZF" && grep -q 'if r.idle < min_idle then return' "$ZF" || fail STREAMS-FUNC 'sweep_consumer must keep the pending and idle guards before DELCONSUMER'
+awk '/DELCONSUMER/ {d=NR} /r.pending > 0/ {p=NR} /r.idle < min_idle/ {i=NR} END {exit !(p && i && d && p < d && i < d)}' "$ZF" || fail STREAMS-FUNC 'the guards of sweep_consumer must come BEFORE the DELCONSUMER call'
+grep -qE '^user janitor .* \+fcall\|sweep_consumer( |$)' "$Z/conf/streams.acl.example" || fail STREAMS-FUNC 'the janitor ACL must grant +fcall|sweep_consumer by name'
 # reference client: the trim policy and the producer contract are properties of the code
 ZC="$Z/client/streamq.py"; zcode="$(grep -vE '^[[:space:]]*#' "$ZC")"
 printf '%s\n' "$zcode" | grep -qE '"XTRIM", stream, "MINID"' || fail STREAMS-CLIENT 'the janitor must trim with XTRIM ... MINID <safe bound>'
@@ -418,6 +424,10 @@ printf '%s\n' "$zcode" | grep -qE '"(MAXLEN|XDEL)"' && fail STREAMS-CLIENT 'stre
 printf '%s\n' "$zcode" | grep -qi 'NOACK' && fail STREAMS-CLIENT 'streamq.py sends NOACK: XREADGROUP NOACK silently drops at-least-once'
 printf '%s\n' "$zcode" | grep -qE 'pending_info\(eid\)' && printf '%s\n' "$zcode" | grep -qE 'owner != self\.name' || fail STREAMS-CLIENT 'the consumer must re-check ownership (XPENDING owner == self) before running and before XACK'
 printf '%s\n' "$zcode" | grep -qE '"NOMKSTREAM"' || fail STREAMS-CLIENT 'the producer must XADD with NOMKSTREAM'
+# the sweep idle bound has a floor in code: 60 s and 10 x the claim min-idle, refused below it
+printf '%s\n' "$zcode" | grep -qE '^SWEEP_FLOOR_MS = (6[0-9]{4}|[7-9][0-9]{4}|[0-9]{6,})( |$)' || fail STREAMS-SWEEP-FLOOR 'streamq.py SWEEP_FLOOR_MS must be at least 60000'
+printf '%s\n' "$zcode" | grep -qE 'floor = max\(SWEEP_FLOOR_MS, 10 \* self\.claim_min_idle_ms\)' && printf '%s\n' "$zcode" | grep -qE 'if idle_ms < floor and not self\._floor_override' && printf '%s\n' "$zcode" | grep -qE 'raise ValueError' || fail STREAMS-SWEEP-FLOOR 'sweep_consumers must refuse an idle bound below max(SWEEP_FLOOR_MS, 10 x claim min-idle)'
+printf '%s\n' "$zcode" | grep -qE '^    def sweep_consumers\(self, stream, group, idle_ms=DEFAULT_SWEEP_IDLE_MS(, _before_call=None)?\):' || fail STREAMS-SWEEP-FLOOR 'sweep_consumers must default its bound to DEFAULT_SWEEP_IDLE_MS and take no floor override as a parameter'
 # docs
 ZD="$Z/README.md"; ZCL="$Z/CLIENT.md"
 for w in 'at-least-once' 'exactly-once' 'appendfsync' 'kill -9' 'WAIT' 'asynchronous' 'MAXLEN 0' 'deadletter'; do grep -qi -- "$w" "$ZD" || fail STREAMS-DOC "streams README lacks $w"; done

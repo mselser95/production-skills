@@ -52,18 +52,15 @@ MUTANTS = [
     ("trim-zero-groups", "nogroup",
      'if not gs:  # no group at all: nothing was delivered to anyone, nothing is known consumed\n            return None',
      'if not gs:  # no group at all: nothing was delivered to anyone, nothing is known consumed\n            return "99999999999999-0"'),
-    ("sweep-ignores-pending", "sweep",
-     'if int(cur[0]["pending"]) > 0:',
+    ("sweep-bypasses-function", "sweep",
+     'res = self.c.cmd("FCALL", "sweep_consumer", 1, stream, group, r["name"], idle_ms)',
+     'res = (self.c.cmd("XGROUP", "DELCONSUMER", stream, group, r["name"]), "deleted")[1]'),
+    ("sweep-no-floor", "sweep",
+     'if idle_ms < floor and not self._floor_override:',
      'if False:'),
-    ("sweep-stale-recheck", "sweep",
-     'cur = [pairs(x) for x in self.c.cmd("XINFO", "CONSUMERS", stream, group)]',
-     'cur = [r]'),
-    ("sweep-ignores-idle", "sweep",
-     'if int(cur[0]["idle"]) <= idle_ms:',
-     'if False:'),
-    ("sweep-loss-unreported", "sweep",
-     'lost += self.c.cmd("XGROUP", "DELCONSUMER", stream, group, r["name"])',
-     'self.c.cmd("XGROUP", "DELCONSUMER", stream, group, r["name"])'),
+    ("sweep-floor-ignores-claim-min-idle", "sweep",
+     'floor = max(SWEEP_FLOOR_MS, 10 * self.claim_min_idle_ms)',
+     'floor = SWEEP_FLOOR_MS'),
     ("claim-unbounded-pages", "claimpages",
      'for _ in range(self.max_claim_pages):',
      'while True:'),
@@ -82,6 +79,13 @@ MUTANTS = [
     ("producer-creates-streams", "happy",
      '"XADD", stream, "NOMKSTREAM", "*"',
      '"XADD", stream, "*"'),
+]
+
+
+# mutants of the sweep FUNCTION (conf/functions/streamguards.lua): `fnlist`, `fnapply <name> <src.lua> <dst.lua>`
+FN_MUTANTS = [
+    ("fn-no-pending-guard", "sweep", "if r.pending > 0 then return 'pending' end", ""),
+    ("fn-no-idle-guard", "sweep", "if r.idle < min_idle then return 'idle' end", ""),
 ]
 
 
@@ -112,6 +116,21 @@ def main():
             print("mutant %s: replacement changed nothing" % name)
             return 1
         open(os.path.join(dst, "streamq.py"), "w").write(out)
+        return 0
+    if a[:1] == ["fnlist"]:
+        for n, c, _, _ in FN_MUTANTS:
+            print(n, c)
+        return 0
+    if a[:1] == ["fnapply"] and len(a) == 4:
+        row = [m for m in FN_MUTANTS if m[0] == a[1]]
+        if len(row) != 1:
+            print("unknown function mutant %s" % a[1])
+            return 1
+        text = open(a[2]).read()
+        if text.count(row[0][2]) != 1:
+            print("function mutant %s: from-string occurs %d times, wanted exactly 1" % (a[1], text.count(row[0][2])))
+            return 1
+        open(a[3], "w").write(text.replace(row[0][2], row[0][3], 1))
         return 0
     print(__doc__)
     return 2

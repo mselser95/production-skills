@@ -85,12 +85,12 @@ StreamsLagUnknown (verified in the live scrape).
 
 ## Proofs
 
-`scripts/cache-streams-live.sh` (about 45 s), `--durability` (about 40 s), `--mutants [name-regex]` (two halves, about 70 s and 40 s):
+`scripts/cache-streams-live.sh` (about 55 s), `--durability` (about 40 s), `--mutants [name-regex]` (two halves, about 60 s and 45 s):
 redelivery after min-idle, exactly one dead letter after the cap, no double holding, trim safety plus the
 blind-MAXLEN control, role denials with controls, dedup, deregistration with the DELCONSUMER control, the consumer sweep (dead
 names removed, pending held, the recheck, the reported residual), the claim page bound, the dead-letter crash and its reader dedup, the
 janitor-versus-delivery stress, OOM backpressure, `kill -9` under everysec / always / AOF off, scrape contract (including the lag series
-dropped after an XDEL), promtool; twenty-five mutants (twenty-four behaviour mutants of the client in `client/mutants.py`, each applied exactly once outside comments; the last, the ACL one, is applied at run time by the lane with `ACL SETUSER producer +xdel` and is not in `mutants.py`), each RED with its case, and the unmutated control green. Split the mutants with the name regex (for example `'^(claim-w|claim-unb|claim-cursor|sweep|dlq-reader)'` and its complement plus `acl`).
+dropped after an XDEL), promtool; twenty-six mutants (twenty-three behaviour mutants of the client and two of the sweep function in `client/mutants.py`, each applied exactly once outside comments; the last, the ACL one, is applied at run time by the lane with `ACL SETUSER producer +xdel` and is not in `mutants.py`), each RED with its case, and the unmutated control green. Split the mutants with the name regex (for example `'^(claim-w|claim-unb|claim-cursor|sweep|fn-|dlq-reader)'` and its complement plus `acl`).
 The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK_ONLY=streams`).
 
 ## Not done / Not proven
@@ -105,8 +105,10 @@ The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK
 - The janitor's MINID rule is stress-tested (`stress` live case: 20 short iterations of concurrent producers, consumers and
   the trim, never an unacknowledged entry trimmed) and argued for the read order (CLIENT.md). It is a bounded random test:
   it can miss a rarer interleaving, and a mutant that reads the bound in the unsafe order turns it RED.
-- `sweep_consumers` has one residual race: an entry delivered to a consumer idle for over the sweep bound, between the recheck
-  and the DELCONSUMER, loses its pending record. Detected (`lost`), not prevented (CLIENT.md, Janitor).
+- The consumer sweep deletes through a server function that checks pending and idle atomically (no client-side window; proven by the
+  `sweep` case and the `sweepstress` case, which on the previous client-side version lost 2 delivered entries in one of three runs). It
+  needs the library loaded once as admin (`FUNCTION LOAD REPLACE`; persisted in the AOF, proven across `kill -9`); a missing library makes the sweep fail
+  and delete nothing. A deletion by hand, or by the janitor credential directly, can still discard pending records: RUNBOOK, "A consumer was deleted with pending entries".
 - A group created AFTER trimming with id `0` sees only what is left; the janitor knows only existing groups.
 - `XDEL` is never used, so lag stays valid; an operator XDEL makes the server report lag as nil and the exporter drops the lag series:
   StreamsLagUnknown reports that, the lag-based alerts are blind for that group meanwhile (RUNBOOK).

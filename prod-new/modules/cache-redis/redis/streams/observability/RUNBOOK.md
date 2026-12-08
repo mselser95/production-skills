@@ -93,7 +93,19 @@ entries are claimed by the other consumers after min-idle. To remove a dead cons
 group, FIRST make sure its pending is zero (`XINFO CONSUMERS S G`; let a live consumer
 XAUTOCLAIM them), THEN `XGROUP DELCONSUMER S G <name>` (the janitor role's `deregister` refuses
 otherwise): DELCONSUMER discards the consumer's pending entries and they are never redelivered. The periodic
-`Janitor.sweep_consumers` does this check-then-delete for every name with no pending entry and a long idle.
+`Janitor.sweep_consumers` does this for every name with no pending entry and a long idle, through the atomic server function
+`sweep_consumer` (it refuses a consumer that holds pending entries or was active a moment ago). A worker must poll at least once per sweep idle
+bound (an empty read counts) or it is swept while alive: harmless, its next read re-creates it. If the sweep errors with "Function not found" the
+library was never loaded (or was deleted): `FUNCTION LOAD REPLACE "$(cat conf/functions/streamguards.lua)"` as admin; nothing was deleted.
+
+## A consumer was deleted with pending entries
+(Only reachable by a manual `XGROUP DELCONSUMER`, the janitor credential used directly, or a bug: the sweep itself cannot do it.) The deleted
+consumer's pending records are gone for good: the entries sit below the group's last-delivered id, `>` and XAUTOCLAIM never return them, and the next
+janitor trim removes them. Recovery, as admin: 1) pause the janitor (its trim and sweep); 2) note the id from before the deletion (the
+group's last-delivered id at that time, or the oldest id the deleted consumer could hold: your handled-effects store tells which `idem` keys landed);
+3) `XGROUP SETID <stream> <group> <that id>` (or `0` for a full replay): every consumer then re-reads everything after it, and the consumers' idempotency
+(`idem` in the effect store's own transaction) absorbs the duplicates; 4) wait until lag returns to zero, then restart the janitor. If the entries were
+already trimmed, re-enqueue them from the producers' record of truth with the same `idem`. SETID is a break-glass grant: no service role holds it.
 
 ## StreamsDeadLetters
 Entries exceeded the delivery cap or the handler rejected them. Each dead-letter entry carries

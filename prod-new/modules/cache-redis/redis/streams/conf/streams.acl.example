@@ -18,16 +18,18 @@
 #    No XDEL, XTRIM, DEL, XGROUP.
 # 3b. deadletter: the consumer's second connection. XADD on dlq:* ONLY: the consumer role itself
 #    can append nothing. Residual: this user can wipe dlq:* (MAXLEN 0).
-# 4. janitor: trim by MINID and remove dead consumers (the sweep: XINFO CONSUMERS, then
-#    XGROUP DELCONSUMER only; the other XGROUP subcommands DESTROY / SETID / CREATE / CREATECONSUMER stay denied,
-#    live and by the static rule); it reads the group state to compute the safe bound. No XADD, no XDEL, no XACK,
-#    no read of entries.
+# 4. janitor: trim by MINID and remove dead consumers: the sweep calls the function `sweep_consumer`
+#    (conf/functions/streamguards.lua, `+fcall|sweep_consumer` by NAME, never a bare +fcall) which checks pending and idle and
+#    deletes in ONE atomic step; commands inside a function run under the CALLER's ACL, hence the janitor also holds
+#    `+xinfo|consumers` and `+xgroup|delconsumer`. The other XGROUP subcommands DESTROY / SETID / CREATE / CREATECONSUMER stay
+#    denied, live and by the static rule, and so do FUNCTION LOAD/LIST/DELETE and EVAL. It reads the group state to compute
+#    the safe bound. No XADD, no XDEL, no XACK, no read of entries.
 # 5. monitor: the exporter, read-only (%R~) on the queue keys.
 # 6. admin: break-glass and provisioning (XGROUP CREATE); never given to a service.
 user default off
 user producer on #__PRODUCER_SHA256__ ~q:* resetchannels -@all +xadd +ping +hello +client|setname +client|setinfo
 user consumer on #__CONSUMER_SHA256__ ~q:* resetchannels -@all +xreadgroup +xack +xautoclaim +xpending +ping +hello +client|setname +client|setinfo
 user deadletter on #__DEADLETTER_SHA256__ ~dlq:* resetchannels -@all +xadd +ping +hello +client|setname +client|setinfo
-user janitor on #__JANITOR_SHA256__ ~q:* resetchannels -@all +xinfo|stream +xinfo|groups +xinfo|consumers +xpending +xtrim +xgroup|delconsumer +ping +hello +client|setname +client|setinfo
+user janitor on #__JANITOR_SHA256__ ~q:* resetchannels -@all +xinfo|stream +xinfo|groups +xinfo|consumers +xpending +xtrim +xgroup|delconsumer +fcall|sweep_consumer +ping +hello +client|setname +client|setinfo
 user monitor on #__MONITOR_SHA256__ %R~q:* %R~dlq:* resetchannels -@all +ping +info +config|get +slowlog|get +slowlog|len +latency|latest +client|list +dbsize +hello +client|setname +client|setinfo +select +command|info +latency|histogram +xinfo|stream +xinfo|groups +xinfo|consumers +commandlog|len +commandlog|get
 user admin on #__ADMIN_SHA256__ ~* &* +@all -debug

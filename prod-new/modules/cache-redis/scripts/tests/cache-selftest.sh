@@ -363,6 +363,16 @@ s_jansetid()   { sub $S_ACL '/^user janitor /s/$/ +xgroup|setid/'; }
 s_jancreate()  { sub $S_ACL '/^user janitor /s/$/ +xgroup|create/'; }
 s_jangroupall() { sub $S_ACL '/^user janitor /s/ \+xgroup\|delconsumer/ +xgroup/'; }
 s_jannosweep() { sub $S_ACL '/^user janitor /s/ \+xgroup\|delconsumer//'; }
+s_floorval()   { sub redis/streams/client/streamq.py 's/^SWEEP_FLOOR_MS = 60000/SWEEP_FLOOR_MS = 6000/'; }
+s_floorchk()   { sub redis/streams/client/streamq.py 's/if idle_ms < floor and not self\._floor_override:/if False:/'; }
+s_floorclaim() { sub redis/streams/client/streamq.py 's/floor = max\(SWEEP_FLOOR_MS, 10 \* self\.claim_min_idle_ms\)/floor = SWEEP_FLOOR_MS/'; }
+s_floorpub()   { sub redis/streams/client/streamq.py 's/idle_ms=DEFAULT_SWEEP_IDLE_MS, _before_call=None/idle_ms=DEFAULT_SWEEP_IDLE_MS, floor=0, _before_call=None/'; }
+s_fnpend()     { sub redis/streams/conf/functions/streamguards.lua "s/if r\.pending > 0 then return 'pending' end//"; }
+s_fnidle()     { sub redis/streams/conf/functions/streamguards.lua "s/if r\.idle < min_idle then return 'idle' end//"; }
+s_fnmulti()    { sub redis/streams/conf/functions/streamguards.lua "s/^redis.register_function\('sweep_consumer', sweep_consumer\)/redis.register_function('sweep_consumer', sweep_consumer)\nredis.register_function('sweep_all', sweep_consumer)/"; }
+s_janfcallgone() { sub $S_ACL '/^user janitor /s/ \+fcall\|sweep_consumer//'; }
+s_janfcallbare() { sub $S_ACL '/^user janitor /s/\+fcall\|sweep_consumer/+fcall/'; }
+s_janeval()    { sub $S_ACL '/^user janitor /s/$/ +eval/'; }
 s_expdrift()   { sub redis/streams/observability/expected-streams.txt 's/^q:jobs$/q:jobs\nq:mail/'; }
 s_expflag()    { sub $S_OB 's/--check-single-streams=q:jobs,dlq:jobs/--check-single-streams=dlq:jobs/'; }
 s_exphard()    { sub redis/observability/alerts/streams.rules.yml 's/summary: "No series for stream \{\{ \$labels.stream \}\}/summary: "No series for stream q:jobs {{ $labels.stream }}/'; }
@@ -442,6 +452,16 @@ mut "streams: consumer +del"                  STREAMS-ACL-DESTROY s_delcons
 mut "streams: consumer +xgroup|destroy"       STREAMS-ACL-DESTROY s_xgroupcons
 mut "streams: janitor +xadd"                  STREAMS-ACL-CMD    s_janxadd
 mut "streams: janitor loses +xtrim"           STREAMS-ACL-CMD    s_jannotrim
+mut "streams: sweep floor value lowered below 60 s"   STREAMS-SWEEP-FLOOR s_floorval
+mut "streams: sweep floor check removed"              STREAMS-SWEEP-FLOOR s_floorchk
+mut "streams: sweep floor ignores the claim min-idle" STREAMS-SWEEP-FLOOR s_floorclaim
+mut "streams: sweep floor override as a public parameter" STREAMS-SWEEP-FLOOR s_floorpub
+mut "streams: sweep function loses the pending guard" STREAMS-FUNC s_fnpend
+mut "streams: sweep function loses the idle guard"    STREAMS-FUNC s_fnidle
+mut "streams: sweep library registers a second function" STREAMS-FUNC s_fnmulti
+mut "streams: janitor loses +fcall|sweep_consumer"    STREAMS-ACL-CMD s_janfcallgone
+mut "streams: janitor gets a bare +fcall"             STREAMS-ACL-CMD s_janfcallbare
+mut "streams: janitor +eval"                          STREAMS-ACL-DESTROY s_janeval
 mut "streams: janitor +xgroup|destroy"        STREAMS-ACL-DESTROY s_jandestroy
 mut "streams: janitor +xgroup|setid"          STREAMS-ACL-DESTROY s_jansetid
 mut "streams: janitor +xgroup|create"         STREAMS-ACL-DESTROY s_jancreate

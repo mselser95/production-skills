@@ -74,6 +74,7 @@ def consumer_name(prefix="c"):
     return "%s-%s-%d-%s" % (prefix, socket.gethostname()[:20], os.getpid(), secrets.token_hex(3))
 
 
+SWEEP_FLOOR_MS = 60000           # the sweep idle bound is never below this, nor below 10 x the claim min-idle
 DEFAULT_SWEEP_IDLE_MS = 3600000   # 1 h: far above min-idle (1 s) and above any worker's poll period
 
 
@@ -210,8 +211,10 @@ class Janitor:
     group state is read BEFORE the pending summary: a delivery that happens in between has an id
     above the last-delivered we read, so the bound can only be too low, never too high."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, claim_min_idle_ms=1000, _unsafe_floor_override_for_tests=False):
         self.c = conn
+        self.claim_min_idle_ms = claim_min_idle_ms   # the consumers' configured min-idle: the sweep bound must dwarf it
+        self._floor_override = _unsafe_floor_override_for_tests
 
     def groups(self, stream):
         return [pairs(g) for g in self.c.cmd("XINFO", "GROUPS", stream)]
@@ -247,42 +250,37 @@ class Janitor:
                 raise RespError("consumer %s still holds %s pending entries: claim them first" % (consumer, r["pending"]))
         return self.c.cmd("XGROUP", "DELCONSUMER", stream, group, consumer)
 
-    def sweep_consumers(self, stream, group, idle_ms=DEFAULT_SWEEP_IDLE_MS, _before_recheck=None, _between=None):
+    def sweep_consumers(self, stream, group, idle_ms=DEFAULT_SWEEP_IDLE_MS, _before_call=None):
         """Remove registered consumers that are gone: ZERO pending entries and idle longer than `idle_ms`.
         Consumer names are unique per process start, so every restart leaves a record behind; without this sweep
         the list grows without bound and the group's consumer count never returns to zero.
 
-        Never removes a consumer that holds pending entries: DELCONSUMER discards them and they are never
-        redelivered; a live consumer claims them (XAUTOCLAIM) after min-idle first, then a later sweep removes the
-        emptied name. The list is only a prefilter: pending and idle are read AGAIN for that one consumer
-        immediately before its delete.
+        The delete is ATOMIC on the server: the function `sweep_consumer` (conf/functions/streamguards.lua) re-reads
+        that consumer's pending count and idle time and deletes only if pending is 0 and idle >= idle_ms, in one step.
+        No delivery can land between the check and the delete, so no pending record is ever discarded (DELCONSUMER
+        discards them for good: an entry below last-delivered is never returned again). The list read here is only a
+        prefilter. A name that holds pending entries is reported as `held` and kept until a live consumer claims them.
+        A worker that does not poll for `idle_ms` may be swept while alive: harmless, its next read re-creates it.
 
-        Residual (the recheck and the delete are two commands): a consumer idle for more than `idle_ms` that wakes
-        and receives an entry in that gap loses it. Keep `idle_ms` far above the poll period of a live worker (a
-        polling consumer's idle resets on every XREADGROUP, empty reads included) and far above min-idle. The loss
-        is DETECTED, never silent: DELCONSUMER answers how many pending entries it discarded, returned as `lost`.
-        `_before_recheck` and `_between` are test seams (after the list / after the recheck)."""
-        removed, held, lost = [], [], 0
+        `idle_ms` has a floor (SWEEP_FLOOR_MS and 10 x the claim min-idle the janitor was built with): a lower value
+        raises ValueError. Tests lower it with the explicitly named constructor override only."""
+        floor = max(SWEEP_FLOOR_MS, 10 * self.claim_min_idle_ms)
+        if idle_ms < floor and not self._floor_override:
+            raise ValueError("sweep idle bound %d ms is below the floor %d ms (max of %d ms and 10 x the claim min-idle %d ms)"
+                             % (idle_ms, floor, SWEEP_FLOOR_MS, self.claim_min_idle_ms))
+        removed, held = [], []
         for row in self.c.cmd("XINFO", "CONSUMERS", stream, group):
             r = pairs(row)
             if int(r["idle"]) <= idle_ms:
                 continue
-            if _before_recheck is not None:
-                _before_recheck(r["name"])
-            cur = [pairs(x) for x in self.c.cmd("XINFO", "CONSUMERS", stream, group)]
-            cur = [x for x in cur if x["name"] == r["name"]]
-            if not cur:
-                continue
-            if int(cur[0]["pending"]) > 0:
+            if _before_call is not None:
+                _before_call(r["name"])
+            res = self.c.cmd("FCALL", "sweep_consumer", 1, stream, group, r["name"], idle_ms)
+            if res == "deleted":
+                removed.append(r["name"])
+            elif res == "pending":
                 held.append(r["name"])
-                continue
-            if int(cur[0]["idle"]) <= idle_ms:
-                continue
-            if _between is not None:
-                _between(r["name"])
-            lost += self.c.cmd("XGROUP", "DELCONSUMER", stream, group, r["name"])
-            removed.append(r["name"])
-        return {"removed": removed, "held": held, "lost": lost}
+        return {"removed": removed, "held": held}
 
 
 def dead_letters(conn, dlq):

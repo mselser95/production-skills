@@ -49,7 +49,7 @@ def mkc(stream, group, name, dlq, effects, handler, **kw):
 
 
 def LBL(cmd):
-    return " ".join(x for x in cmd[:3] if not str(x).startswith(("q:", "dlq:")))
+    return " ".join(str(x) for x in cmd[:3] if not str(x).startswith(("q:", "dlq:")))
 
 
 def fresh(admin, tag, groups=("g",)):
@@ -245,6 +245,10 @@ def case_acl(admin):
         ok(c, denied(jan, *cmd), "janitor denied: %s" % LBL(cmd))
     ok(c, isinstance(jan.cmd("XTRIM", s, "MINID", "0"), int), "control: janitor XTRIM on q:* works")
     ok(c, jan.cmd("XGROUP", "DELCONSUMER", s, "g", "nobody") == 0, "control: janitor XGROUP DELCONSUMER works")
+    ok(c, jan.cmd("FCALL", "sweep_consumer", 1, s, "g", "nobody", 1000) == "absent", "control: janitor FCALL sweep_consumer works with exactly its grants (xinfo|consumers, xgroup|delconsumer)")
+    for cmd in (("FCALL", "other_function", 1, s), ("FUNCTION", "LOAD", "REPLACE", "#!lua name=x\nredis.register_function('x', function() return 1 end)"), ("FUNCTION", "LIST"), ("FUNCTION", "DELETE", "streamguards"),
+                ("FUNCTION", "FLUSH"), ("EVAL", "return 1", "0"), ("FCALL_RO", "sweep_consumer", 1, s, "g", "x", 1)):
+        ok(c, denied(jan, *cmd), "janitor denied: %s" % LBL(cmd))
 
 
 def case_dedup(admin):
@@ -431,11 +435,16 @@ def names_of(admin, s, g="g"):
     return sorted(q.pairs(r)["name"] for r in admin.cmd("XINFO", "CONSUMERS", s, g))
 
 
+def tj(min_idle=1000):
+    """A janitor whose sweep bound may sit below the floor: the explicitly named test override, never a default."""
+    return q.Janitor(conn("janitor"), claim_min_idle_ms=min_idle, _unsafe_floor_override_for_tests=True)
+
+
 def case_sweep(admin):
     c = "sweep"
     s, dlq = fresh(admin, "sweep")
     p, eff = q.Producer(conn("producer")), Effects()
-    j = q.Janitor(conn("janitor"))
+    j = tj()
     gens = [mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=300) for _ in range(5)]
     for k in gens:
         k.poll()                                     # five process starts, five registered names
@@ -447,20 +456,31 @@ def case_sweep(admin):
     live = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
     live.poll()
     r = j.sweep_consumers(s, "g", idle_ms=300)
-    ok(c, sorted(r["removed"]) == sorted(k.name for k in gens) and r["lost"] == 0, "the sweep removed the 5 dead names with nothing pending (%d removed)" % len(r["removed"]))
+    ok(c, sorted(r["removed"]) == sorted(k.name for k in gens), "the sweep removed the 5 dead names with nothing pending (%d removed)" % len(r["removed"]))
     ok(c, r["held"] == [wd.name] and wd.name in names_of(admin, s) and len(pending_ids(admin, s, "g")) == 1, "a dead consumer that holds a pending entry is NOT removed: its entry stays pending")
     ok(c, live.name in names_of(admin, s) and live.name not in r["removed"], "a consumer that polled a moment ago is kept")
     cl = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=300)
     time.sleep(0.4)
     cl.poll()                                        # a live consumer claims w1 after min-idle
     r = j.sweep_consumers(s, "g", idle_ms=300)
-    ok(c, eff == {"w1": 1} and wd.name in r["removed"] and cl.name not in r["removed"] and r["lost"] == 0, "after a live consumer claimed and handled it, the emptied name is removed: nothing lost (effects %s)" % dict(eff))
-    # race A: an entry is delivered to an idle consumer AFTER the list, BEFORE the recheck; and another consumer wakes
+    ok(c, eff == {"w1": 1} and wd.name in r["removed"] and cl.name not in r["removed"], "after a live consumer claimed and handled it, the emptied name is removed: nothing lost (effects %s)" % dict(eff))
+    # the function itself, called directly: refuses with pending, refuses when active, deletes at zero, answers absent
+    jc = conn("janitor")
+    hold = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
+    p.add(s, "w1b", {"n": 1})
+    hold.read_new()
+    time.sleep(0.3)
+    fc = lambda name, idle: jc.cmd("FCALL", "sweep_consumer", 1, s, "g", name, idle)  # noqa: E731
+    ok(c, fc(hold.name, 100) == "pending" and hold.name in names_of(admin, s), "sweep_consumer refuses a consumer with pending entries ('pending')")
+    ok(c, fc(cl.name, 60000) == "idle" and cl.name in names_of(admin, s), "sweep_consumer refuses a consumer idle for less than the bound ('idle')")
+    ok(c, fc("nobody", 100) == "absent" and fc(cl.name, 100) == "deleted" and cl.name not in names_of(admin, s), "sweep_consumer deletes at pending 0 and idle >= bound ('deleted'), answers 'absent' for an unknown name")
+    # race A: an entry is delivered AFTER the list was read, before the call; and another consumer wakes
     r1 = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
     r2 = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
     r1.poll()
     r2.poll()
     time.sleep(0.4)
+    before_pending = len(pending_ids(admin, s, "g"))
 
     def before(name):
         if name == r1.name:
@@ -469,10 +489,10 @@ def case_sweep(admin):
         if name == r2.name:
             r2.read_new()                            # an empty read: it is alive again
 
-    r = j.sweep_consumers(s, "g", idle_ms=300, _before_recheck=before)
-    ok(c, r1.name in r["held"] and r1.name in names_of(admin, s) and r["lost"] == 0 and len(pending_ids(admin, s, "g")) == 1, "recheck: a consumer that received an entry after the list was read is held, not deleted")
-    ok(c, r2.name in names_of(admin, s) and r2.name not in r["removed"], "recheck: a consumer that woke up after the list was read is kept")
-    # race B (the residual): the entry arrives between the recheck and the DELCONSUMER
+    r = j.sweep_consumers(s, "g", idle_ms=300, _before_call=before)
+    ok(c, r1.name in r["held"] and r1.name in names_of(admin, s) and len(pending_ids(admin, s, "g")) == before_pending + 1, "a consumer that received an entry after the list was read is held, not deleted: its pending record is intact")
+    ok(c, r2.name in names_of(admin, s) and r2.name not in r["removed"], "a consumer that woke up after the list was read is kept")
+    # race B: the OLD client-side recheck-then-delete had a window; here the delivery lands just before the call and is never lost
     r3 = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, min_idle_ms=5000)
     r3.poll()
     time.sleep(0.4)
@@ -482,9 +502,79 @@ def case_sweep(admin):
         if name == r3.name:
             r3.read_new()
 
-    r = j.sweep_consumers(s, "g", idle_ms=300, _between=between)
-    ok(c, r["lost"] == 1 and w3 not in pending_ids(admin, s, "g") and w3 in ids(admin, s), "RESIDUAL (observed): an entry delivered between the recheck and the delete loses its pending record; the sweep REPORTS it (lost=%d), never silent" % r["lost"])
-    # control: the blind delete of a consumer with pending is what the recheck prevents (case deregister shows it too)
+    r = j.sweep_consumers(s, "g", idle_ms=300, _before_call=between)
+    ok(c, r3.name in r["held"] and w3 in pending_ids(admin, s, "g") and w3 in ids(admin, s), "a delivery placed right before the delete keeps its pending record (the old client-side recheck lost it for good)")
+    # control: the blind delete of a consumer with pending loses it (case deregister shows the same)
+    # the floor
+    plain = q.Janitor(conn("janitor"))
+    try:
+        plain.sweep_consumers(s, "g", idle_ms=59999)
+        floor1 = False
+    except ValueError:
+        floor1 = True
+    plain10 = q.Janitor(conn("janitor"), claim_min_idle_ms=10000)
+    try:
+        plain10.sweep_consumers(s, "g", idle_ms=99999)
+        floor2 = False
+    except ValueError:
+        floor2 = True
+    ok(c, floor1 and floor2, "the sweep bound has a floor: below 60 s, or below 10 x the claim min-idle, it is refused (ValueError)")
+    ok(c, isinstance(plain.sweep_consumers(s, "g", idle_ms=q.SWEEP_FLOOR_MS)["removed"], list), "a bound exactly at the floor is accepted")
+
+
+def case_sweep_stress(admin):
+    """Deliveries against sweeps, 20 short iterations: consumers that sleep past the sweep bound then read; a sweeper
+    running flat out. An entry that is delivered but loses its pending record is never handled (the owner check says
+    'lost') and never redelivered: it shows as an entry never applied. A flake is a finding, never retried."""
+    c = "sweepstress"
+    bad, total, removed_total, t0 = [], 0, 0, time.time()
+    for it in range(20):
+        s, dlq = fresh(admin, "sws%d" % it)
+        eff, stop, errs, rem = Effects(), threading.Event(), [], [0]
+        want = {"e%d" % i for i in range(30)}
+
+        def produce():
+            pr = q.Producer(conn("producer"))
+            for i in range(30):
+                pr.add(s, "e%d" % i, {"n": i})
+                time.sleep(0.015)
+
+        def consume(n):
+            k = mkc(s, "g", q.consumer_name(), dlq, eff, apply_effect, count=2, min_idle_ms=2000)
+            while not stop.is_set():
+                time.sleep(0.1 + 0.03 * n)          # idle past the 100 ms sweep bound before every read
+                try:
+                    k.poll()
+                except Exception as e:  # noqa: BLE001
+                    errs.append("consumer %s" % e)
+                    return
+
+        def sweeper():
+            j = tj()
+            while not stop.is_set():
+                try:
+                    rem[0] += len(j.sweep_consumers(s, "g", idle_ms=100)["removed"])
+                except Exception as e:  # noqa: BLE001
+                    errs.append("sweeper %s" % e)
+                    return
+
+        ts = [threading.Thread(target=consume, args=(n,)) for n in range(3)] + [threading.Thread(target=sweeper)]
+        pt = threading.Thread(target=produce)
+        [t.start() for t in ts + [pt]]
+        pt.join()
+        end = time.time() + 6
+        while time.time() < end and set(eff) != want and not errs:
+            time.sleep(0.02)
+        stop.set()
+        [t.join() for t in ts]
+        total += len(want)
+        removed_total += rem[0]
+        missing = want - set(eff)
+        if missing or errs:
+            bad.append("iteration %d: %d delivered entries never applied (pending record lost), errors %s" % (it, len(missing), errs[:2]))
+            break
+    ok(c, not bad, "20 iterations (%.1f s), %d entries: no entry was delivered and then lost to a sweep%s" % (time.time() - t0, total, "" if not bad else " -- " + bad[0]))
+    ok(c, removed_total > 0, "non-vacuous: the sweeps removed %d idle consumer records while deliveries were running" % removed_total)
 
 
 def case_claim_pages(admin):
@@ -623,7 +713,7 @@ def case_no_group(admin):
 
 CASES = [("happy", case_happy), ("crash", case_crash_redelivery), ("disjoint", case_two_consumers_disjoint), ("poison", case_poison),
          ("trim", case_trim), ("acl", case_acl), ("dedup", case_dedup), ("deregister", case_deregister), ("ackorder", case_ack_after_effect), ("oom", case_oom), ("ownerlost", case_owner_lost), ("claimcursor", case_claim_cursor), ("crashloop", case_crash_loop_cap), ("dlqfail", case_dlq_append_fails), ("nogroup", case_no_group),
-         ("sweep", case_sweep), ("claimpages", case_claim_pages), ("dlqcrash", case_dlq_crash), ("stress", case_stress)]
+         ("sweep", case_sweep), ("sweepstress", case_sweep_stress), ("claimpages", case_claim_pages), ("dlqcrash", case_dlq_crash), ("stress", case_stress)]
 
 
 def main():

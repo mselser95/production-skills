@@ -56,11 +56,15 @@ DC up --no-start >/dev/null 2>&1
 docker run --rm --user 0 --entrypoint chown -v "${P}_streamsdata:/data" "$VIMG" "$STREAMS_UID:$STREAMS_GID" /data >/dev/null 2>&1
 up && ok "stack healthy (valkey-streams + exporter)" || { bad "stack did not become healthy"; DC logs --tail 15 2>&1 | tail -n 20; exit 1; }
 CLIENT="$S/redis/streams/client"
+FNLUA="$S/redis/streams/conf/functions/streamguards.lua"
+loadfn() { vc admin FUNCTION LOAD REPLACE "$(cat "$1")" | tail -n 1; }   # an operator provisions the sweep function as admin (persisted in the AOF)
+[ "$(loadfn "$FNLUA")" = streamguards ] && ok "sweep function library loaded as admin" || { bad "sweep function library did not load"; exit 1; }
 
 if [ "$MODE" = --mutants ]; then
   MF="${2:-.}"   # optional name filter (ERE) so the mutants can run in two halves under the 110 s cap; the control runs the selected cases
   sel_cases="$(python3 -I -B "$CLIENT/mutants.py" list | while read -r mn mc; do echo "$mn" | grep -qE "$MF" && echo "$mc"; done | sort -u | tr '\n' ',' | sed 's/,$//')"
   echo acl | grep -qE "$MF" && sel_cases="${sel_cases:+$sel_cases,}acl"
+  python3 -I -B "$CLIENT/mutants.py" fnlist | while read -r mn _; do echo "$mn" | grep -qE "$MF" && echo hit; done | grep -q hit && case ",$sel_cases," in *,sweep,*) ;; *) sel_cases="${sel_cases:+$sel_cases,}sweep";; esac
   [ -n "$sel_cases" ] || { echo "FAIL  mutant filter '$MF' matched nothing"; exit 1; }
   out="$(PY "$CLIENT" --only "$sel_cases")"; echo "$out" | grep '^FAIL' | head -n 5
   echo "$out" | tail -n 1 | grep -qE 'FAIL 0$' && ok "control: the unmutated client passes the selected cases ($sel_cases): $(echo "$out" | tail -n 1)" || { bad "control suite is not green: no mutant result means anything"; exit 1; }
@@ -74,6 +78,19 @@ if [ "$MODE" = --mutants ]; then
     if printf '%s' "$o" | grep -q "^FAIL $cs:" && ! printf '%s' "$o" | tail -n 1 | grep -q 'FAIL 0$'; then ok "mutant $name -> RED in case $cs: $(printf '%s' "$o" | grep -m1 "^FAIL $cs:" | cut -c1-120)"
     else bad "mutant $name survived case $cs: $(printf '%s' "$o" | tail -n 1)"; fi
   done < <(python3 -I -B "$CLIENT/mutants.py" list)
+  mkdir -p "$S/mut"
+  # function mutants: the library is replaced by a mutated copy, the sweep case must go RED, the original is loaded back
+  while read -r name cs; do
+    echo "$name" | grep -qE "$MF" || continue
+    nm=$((nm+1)); python3 -I -B "$CLIENT/mutants.py" fnapply "$name" "$FNLUA" "$S/mut/$name.lua" || { bad "function mutant $name was NOT applied"; continue; }
+    cmp -s "$FNLUA" "$S/mut/$name.lua" && { bad "function mutant $name: file identical to the original"; continue; }
+    [ "$(loadfn "$S/mut/$name.lua")" = streamguards ] || { bad "function mutant $name did not load"; continue; }
+    o="$(PY "$CLIENT" --only "$cs")"
+    if printf '%s' "$o" | grep -q "^FAIL $cs:" && ! printf '%s' "$o" | tail -n 1 | grep -q 'FAIL 0$'; then ok "function mutant $name -> RED in case $cs: $(printf '%s' "$o" | grep -m1 "^FAIL $cs:" | cut -c1-110)"
+    else bad "function mutant $name survived case $cs: $(printf '%s' "$o" | tail -n 1)"; fi
+    loadfn "$FNLUA" >/dev/null
+  done < <(python3 -I -B "$CLIENT/mutants.py" fnlist)
+  o="$(PY "$CLIENT" --only sweep)"; echo "$o" | tail -n 1 | grep -q 'FAIL 0$' && ok "after reloading the original function the sweep case is green again (control)" || bad "sweep case red after the original function was reloaded"
   # ACL mutant, at runtime: grant the producer XDEL, the denial case must go RED; ACL LOAD restores the file
   if echo acl | grep -qE "$MF"; then
   vc admin ACL SETUSER producer +xdel >/dev/null
@@ -99,6 +116,7 @@ dura() { # dura <label> <stream>: seed 200, leave 10 pending, kill -9, restart, 
   echo "$(vc admin XLEN "$st") $npend"
 }
 r="$(dura everysec q:dura-everysec)"
+vc admin FUNCTION LIST | grep -qx streamguards && ok "the sweep function library survived kill -9 and the restart (persisted in the AOF)" || bad "the sweep function library is gone after the restart"
 [ "$r" = "200 10" ] && ok "kill -9 under appendfsync everysec: 200 acknowledged XADDs and 10 pending records survived the restart" || bad "kill -9 under everysec: got '$r', wanted '200 10'"
 expect "appendfsync is back to everysec after the restart (always was never persisted in the file)" '^everysec' "$(vc admin CONFIG GET appendfsync | sed -n 2p)"
 vc admin CONFIG SET appendfsync always >/dev/null
@@ -127,7 +145,7 @@ docker exec "$CT" valkey-cli -h localhost -p 6379 PING 2>&1 | grep -q PONG && ba
 out="$(PY "$CLIENT")"; echo "$out" | grep '^FAIL' | head -n 10
 rl="$(echo "$out" | tail -n 1)"
 echo "$rl" | grep -qE '^live-cases: PASS [0-9]+ FAIL 0$' && ok "adversarial cases: $rl" || bad "adversarial cases: $rl"
-for c in happy crash disjoint poison trim acl dedup deregister ackorder oom ownerlost claimcursor crashloop dlqfail nogroup sweep claimpages dlqcrash stress; do echo "$out" | grep -q "^PASS $c:" || bad "case $c produced no PASS line (a silent skip)"; done
+for c in happy crash disjoint poison trim acl dedup deregister ackorder oom ownerlost claimcursor crashloop dlqfail nogroup sweep sweepstress claimpages dlqcrash stress; do echo "$out" | grep -q "^PASS $c:" || bad "case $c produced no PASS line (a silent skip)"; done
 
 # 4. exporter scrape
 PY "$CLIENT" scrape-seed | tail -n 1 | grep -q seeded && ok "scrape fixtures seeded" || bad "scrape fixtures"

@@ -83,15 +83,19 @@ blocker above, a claim between check and act, a producer retry delivered to two 
   consumer claims them with XAUTOCLAIM; only then `XGROUP DELCONSUMER`, which DISCARDS the consumer's
   pending records (they are never redelivered). The check and the delete are two commands: with unique consumer names per start
   (step 6) nothing can add to a dead name in between; a name reused by a live process can lose entries (residual).
-- **Sweep** `Janitor.sweep_consumers(stream, group, idle_ms)` (run it on the janitor's schedule, default idle bound one hour: far
-  above min-idle and above any worker's poll period): `XINFO CONSUMERS`, then for each name idle longer than the bound it reads
-  that consumer's pending count and idle AGAIN and deletes only if pending is zero and it is still idle. A name with pending
-  entries is reported as `held` and kept: a live consumer must claim them first (min-idle), a later sweep removes the emptied
-  name. RESIDUAL: a consumer idle for over the bound that wakes and receives an entry between the recheck and the
-  `XGROUP DELCONSUMER` loses that entry's pending record (the entry stays in the stream until trimmed, never redelivered).
-  It is detected, not silent: DELCONSUMER answers how many pending entries it discarded and the sweep returns it as `lost`;
-  treat `lost > 0` as an incident and re-enqueue from the producers' record with the same `idem`. A hung process (alive, not
-  polling) past the bound is also swept: its next read re-registers it.
+- **Sweep** `Janitor.sweep_consumers(stream, group, idle_ms)` (run it on the janitor's schedule; default idle bound one hour). For each
+  name idle longer than the bound it calls the server function `sweep_consumer` (`conf/functions/streamguards.lua`), which re-reads that
+  consumer's pending count and idle time and deletes it ONLY if pending is 0 and idle >= the bound, ATOMICALLY: a function runs to
+  completion, so no delivery lands between the check and the `XGROUP DELCONSUMER` (a client-side check-then-delete had exactly that
+  window and lost the entry for good: it sits below last-delivered, nothing returns it, the next trim removes it). A name with
+  pending entries is `held` and kept until a live consumer claims them (min-idle); a later sweep removes the emptied name.
+  The library is provisioned by an operator as `admin` (`FUNCTION LOAD REPLACE`, persisted in the AOF, proven to survive `kill -9`); there is
+  no loader user or sidecar here (the cache instance has one: this overlay loads once, like `XGROUP CREATE`). A missing library makes the sweep
+  fail with an error and delete nothing. The janitor holds `+fcall|sweep_consumer` BY NAME and, because commands inside a function run under
+  the caller's ACL, `+xinfo|consumers` and `+xgroup|delconsumer`; nothing else (proven live: other functions, FUNCTION LOAD/LIST/DELETE/FLUSH, EVAL denied).
+  Floor: the bound is refused below 60 s and below 10 x the claim min-idle the janitor was built with (`Janitor(conn, claim_min_idle_ms=...)`;
+  tests use the named `_unsafe_floor_override_for_tests`). A worker must POLL at least once per bound (an empty read counts) or it is swept while alive:
+  harmless, its next read re-creates it. Residual: the janitor credential can still `XGROUP DELCONSUMER` directly (ACL cannot split it from the function).
 - **Dead-letter reader.** A crash between the dead-letter XADD and the XACK of the original leaves the original pending, and it is
   dead-lettered AGAIN: one `orig_id` appears twice. Every entry carries `orig_id`, `orig_stream` and `group`; a reader dedups on
   that triple, first one wins (`streamq.dead_letters`, proven by the `dlqcrash` live case). The writer cannot dedup: the consumer
