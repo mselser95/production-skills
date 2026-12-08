@@ -89,6 +89,7 @@ def prepare(case, edits):
 
 MIG1, MIG2 = "outbox/migrations/0001_outbox.sql", "outbox/migrations/0002_outbox_guards.sql"
 ROLES, LEDGER, RELAY, CLIENT = "outbox/bootstrap/outbox-roles.sql", "outbox/bootstrap/15-ledger.sql", "outbox/relay/relay.py", "outbox/CLIENT.md"
+ACLC = "outbox/bootstrap/outbox-acl-check.sql"
 RULES, TESTS, RUNBOOK, REQ = ("observability/alerts/outbox.rules.yml", "observability/alerts/outbox.rules.test.yml",
                               "outbox/observability/RUNBOOK.md", "outbox/observability/required-metrics.txt")
 COMPOSE = "compose.outbox.yml"
@@ -185,6 +186,22 @@ MUT = [
     ("client: the example is not in a transaction", [(CLIENT, "```sql\nBEGIN;\n-- 1.", "```sql\n-- 1.")], "CLIENT", "BOTH a business write"),
     ("claims: README loses the required sentence", [("outbox/README.md", "Publish order across rows is NOT monotone", "Publish order is whatever")], "CLAIMS", "must state"),
     ("claims: README promises a monotone order again", [("outbox/README.md", "eligibility, not a publish order", "monotone (txid, id) publish order")], "CLAIMS", "promises a monotone"),
+    ("aclcheck: the check file is gone", [(ACLC, "x", None)], "ACLCHECK", "is missing"),
+    ("aclcheck: the lock functions are searched by a narrower name (overloads and variants missed)", [(ACLC, "p.proname ~ '^pg_(try_)?advisory_(xact_)?lock(_shared)?$'", "p.proname ~ '^pg_advisory_xact_lock$'")], "ACLCHECK", "by the name pattern"),
+    ("aclcheck: the verdict ignores inheritance (direct ACL entries only)", [(ACLC, "has_function_privilege(w.oid, f.oid, 'EXECUTE')", "EXISTS (SELECT 1 FROM aclexplode(f.acl) x WHERE x.grantee IN (0, w.oid))")], "ACLCHECK", "has_function_privilege"),
+    ("aclcheck: superusers are reported (they can never pass)", [(ACLC, "WHERE NOT r.rolsuper AND r.rolname", "WHERE r.rolname")], "ACLCHECK", "non-superuser, non-pg_"),
+    ("aclcheck: only roles that can WRITE the outbox are examined (a read-only role holding a lock function passes)", [(ACLC, "     AND (EXISTS (SELECT 1 FROM pg_roles u WHERE u.rolcanlogin AND NOT u.rolsuper AND has_database_privilege(u.oid, current_database(), 'CONNECT')\n                     AND (u.oid = r.oid OR pg_has_role(u.oid, r.oid, 'SET')))\n          OR EXISTS", "     AND (EXISTS")], "ACLCHECK", "non-superuser, non-pg_"),
+    ("aclcheck: only login roles are examined (a group reachable by SET ROLE holding a function passes)", [(ACLC, "AND (u.oid = r.oid OR pg_has_role(u.oid, r.oid, 'SET'))", "AND u.oid = r.oid")], "ACLCHECK", "non-superuser, non-pg_"),
+    ("aclcheck: column-level INSERT/UPDATE is not a write", [(ACLC, " OR has_any_column_privilege(r.oid, c.oid, 'INSERT,UPDATE')", "")], "ACLCHECK", "non-superuser, non-pg_"),
+    ("aclcheck: the designed holders are skipped silently", [(ACLC, "may execute %s (allowed by design)", "may execute %s")], "ACLCHECK", "allowed by design"),
+    ("aclcheck: the relay is also allowed an unlock-shared lock (a wider allow list)", [(ACLC, "'pg_try_advisory_xact_lock(bigint)'))\n          OR (w.rolname = :'migrator_role'", "'pg_try_advisory_xact_lock(bigint)', 'pg_advisory_lock_shared(bigint)'))\n          OR (w.rolname = :'migrator_role'")], "ACLCHECK", "relay must be allowed exactly"),
+    ("aclcheck: a hand-written signature list of what to check", [(ACLC, "-- one read-only statement", "-- one read-only statement\nSELECT 'pg_advisory_lock_shared(bigint)';\n-- one read-only statement")], "ACLCHECK", "signature literals"),
+    ("aclcheck: no minimum of functions (a renamed catalog makes it vacuous)", [(ACLC, "(SELECT count(*) FROM fns) >= 16", "(SELECT count(*) FROM fns) >= 0")], "ACLCHECK", "fewer than 16"),
+    ("aclcheck: no role is not a failure", [(ACLC, "(SELECT count(*) FROM roles) >= 1", "(SELECT count(*) FROM roles) >= 0")], "ACLCHECK", "no role"),
+    ("aclcheck: the script no longer ends in a failing statement", [(ACLC, "DO $obx$ BEGIN RAISE EXCEPTION 'outbox-acl-check failed (see the lines above)' USING ERRCODE = '42501'; END $obx$;\n", "SELECT 1;\n")], "ACLCHECK", "END in a failing statement"),
+    ("aclcheck: success no longer requires `passed`", [(ACLC, "\\if :passed", "\\if :nfns")], "ACLCHECK", "only a positive"),
+    ("aclcheck: the README does not mention it", [("outbox/README.md", "outbox/bootstrap/outbox-acl-check.sql", "the acl check")], "ACLCHECK", "must tell an operator"),
+    ("aclcheck: no live case runs it", [("outbox/relay/live_test.py", "def the_acl_check_passes_after_the_bootstrap", "def the_acl_x_passes_after_the_bootstrap")], "ACLCHECK", "no live case"),
     ("claims: relay.py promises it again", [(RELAY, "NOT a publish order", "non-decreasing (txid, id) order")], "CLAIMS", "promises a monotone"),
     ("claims: CLIENT.md drops the high-water-mark warning", [(CLIENT, "keep **no high-water mark** on", "keep a mark on")], "CLAIMS", "high-water mark"),
     ("guards: a later migration redefines guard_update weaker (the LAST definition is judged)", [("outbox/migrations/0004_weaker.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_update() RETURNS trigger LANGUAGE plpgsql AS $fn$\nBEGIN\n  IF NEW.id IS DISTINCT FROM OLD.id THEN\n    RAISE EXCEPTION 'x';\n  END IF;\n  RETURN NEW;\nEND\n$fn$;\n")], "GUARDS", "guard_update must compare"),
@@ -212,6 +229,7 @@ HONEST = [
     ("the claim reformatted, lower-cased and commented", [(RELAY, "FOR UPDATE OF o SKIP LOCKED;", "for update of o\n  skip locked; /* the lock is the point */"), (RELAY, "ORDER BY o.txid, o.id\n", "order by o.txid,\n   o.id\n")]),
     ("a helper added to the relay", [(RELAY, "class SinkError(Exception):", "def helper():\n    return 1\n\n\nclass SinkError(Exception):")]),
     ("the example transaction on another business table, lower case", [(CLIENT, "UPDATE app.orders SET status = 'paid', version = version + 1 WHERE id = 42 RETURNING version;", "update app.invoices set state = 'paid', version = version + 1 where id = 42 returning version;")]),
+    ("the acl check reformatted and commented", [(ACLC, "-- one read-only statement", "-- one read-only statement, reformatted\n")]),
     ("roles statements reordered and commented", [(ROLES, "GRANT USAGE, CREATE ON SCHEMA outbox TO app_migrator;\n", "-- the migrator builds the tables\nGRANT USAGE, CREATE ON SCHEMA outbox TO app_migrator;\n")]),
     ("an alert threshold and its text changed together", [(RULES, "outbox_oldest_unpublished_age_seconds > 60", "outbox_oldest_unpublished_age_seconds > 90")]),
     ("a new alert with its runbook section and both test cases", [
@@ -250,7 +268,7 @@ def section_mutations():
     for kind, name, why in res:
         say("ok" if kind == "ok" else "fail", name, why)
     rules = {m[2] for m in MUT}
-    want = {"MIG-FILES", "TABLE", "INDEX", "VACUUM", "GUARDS", "ROLES", "LEDGER", "RELAY-SQL", "RELAY-FLOW", "CLIENT", "COMPOSE", "CLAIMS", "OBS"}
+    want = {"MIG-FILES", "TABLE", "INDEX", "VACUUM", "GUARDS", "ROLES", "LEDGER", "RELAY-SQL", "RELAY-FLOW", "CLIENT", "COMPOSE", "CLAIMS", "OBS", "ACLCHECK"}
     say("ok" if rules == want else "fail", "every rule of the check has at least one mutation", "missing %s" % sorted(want - rules) if rules != want else "")
 
 
