@@ -152,6 +152,54 @@ mut ACCESS "the right Query only under if False" $BT "$A2Q" '"KeyConditionExpres
                                   "ScanIndexForward"' '    for total in (50, 53):' '    if False:
         call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
     for total in (50, 53):'
+mut ACCESS "the right Query only under if 1 == 2" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    if 1 == 2:
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query in the else of a try that raises" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    try:
+        raise ValueError("x")
+    except ValueError:
+        pass
+    else:
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query after a break" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    for _i in range(1):
+        break
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query under if not True" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    if not True:
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut NO-SCAN "a direct HTTP call around ddb.call" $BT 'def main(argv):' 'def _bad():
+    import urllib.request
+    urllib.request.urlopen("http://dynamodb:8000")
+
+
+def main(argv):'
+mut NO-SCAN "a raw socket" $BT 'def main(argv):' 'def _bad():
+    import socket
+    socket.create_connection(("dynamodb", 8000))
+
+
+def main(argv):'
+mut NO-SCAN "a forged record in a test" $BT 'def main(argv):' 'def _bad():
+    SENT.append(("x", "Query", TABLE, "gsi1_order_id"))
+
+
+def main(argv):'
+mut NO-SCAN "the record cleared by a test" $BT 'def test_item_over_400kb_is_refused():' 'def test_item_over_400kb_is_refused():
+    SENT.clear()'
+mut NO-SCAN "the record written by the reader function" $BT '    sent = {(t, op, ix or "table") for t, op, _tbl, ix in SENT}' '    SENT.clear()
+    sent = {(t, op, ix or "table") for t, op, _tbl, ix in SENT}'
+mut NO-SCAN "the test name set by a test" $BT 'def test_item_over_400kb_is_refused():' 'def test_item_over_400kb_is_refused():
+    begin_test("test_gsi_read_is_eventual_never_read_your_writes")'
+mut NO-SCAN "the recorder touched from another module" dynamodb/bootstrap/apply_tables.py 'from ddb import DdbError, call  # noqa: E402' 'from ddb import DdbError, call  # noqa: E402
+from ddb import SENT'
+mut NO-SCAN "the endpoint reached through http.client in apply" dynamodb/bootstrap/apply_tables.py 'import json' 'import json
+import http.client'
 mut ACCESS "the right Query in a helper nothing calls" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
                                   "ScanIndexForward"' 'def main(argv):' 'def _never_called():
     call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
@@ -165,7 +213,7 @@ mut ACCESS "the right Query after a return" $BT "$A2Q" '"KeyConditionExpression"
 gmut ACCESS "a real call written with keyword arguments is read" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'page = call(op="Query", payload={"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,'
 mut ACCESS "TableName not the pinned constant" $BT 'call("PutItem", {"TableName": TABLE, "Item": order_item(cid, "edge"' 'call("PutItem", {"TableName": "other", "Item": order_item(cid, "edge"'
 jmut ACCESS "A1 declares an eventual read while its test reads consistently" $P 'd["patterns"][0]["consistent_read"] = False'
-mut ACCESS "the recorder call is dropped from ddb.call" dynamodb/bootstrap/ddb.py '    SENT.append((op, payload.get("TableName"), payload.get("IndexName")))
+mut ACCESS "the recorder call is dropped from ddb.call" dynamodb/bootstrap/ddb.py '    SENT.append((_current_test, op, payload.get("TableName"), payload.get("IndexName")))
 ' ''
 mut ACCESS "the recorder check is not run by main" $BT '        bad += check_recorded_operations()' '        bad += 0'
 mut ACCESS "decoy: the call is moved behind a variable" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'req_ = {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' '":prefix": s("ORDER#")}})
@@ -222,7 +270,7 @@ mut NO-SCAN "an alias of call" $BT 'def main(argv):' 'def _bad():
 
 
 def main(argv):'
-mut NO-SCAN "call imported under another name" $BT 'from ddb import SENT, DdbError, call  # noqa: E402' 'from ddb import SENT, DdbError, call  # noqa: E402
+mut NO-SCAN "call imported under another name" $BT 'from ddb import SENT, DdbError, begin_test, call  # noqa: E402' 'from ddb import SENT, DdbError, begin_test, call  # noqa: E402
 from ddb import call as _c'
 mut NO-SCAN "getattr to reach call" $BT 'def main(argv):' 'def _bad():
     getattr(sys.modules["ddb"], "call")("x", {})
@@ -264,6 +312,13 @@ shmut IAM "a duplicate JSON key" 'printf "{\"Version\": \"2012-10-17\", \"Versio
 # LIVE
 mut LIVE "client container loses --read-only" scripts/dynamodb-live.sh '--read-only' '--read-write'
 mut LIVE "an echo of the behaviour command instead of running it" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'echo run_client scripts/tests/dynamodb-behaviour-test.py'
+mut LIVE "the behaviour command wrapped in if false" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'if false; then
+run_client scripts/tests/dynamodb-behaviour-test.py
+fi'
+mut LIVE "the behaviour command swallowed by a heredoc" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' ': <<NOPE
+run_client scripts/tests/dynamodb-behaviour-test.py
+NOPE'
+shmut ALARMS "an alerts directory appears" 'mkdir -p dynamodb/observability/alerts && touch dynamodb/observability/alerts/dynamodb.rules.yml'
 mut LIVE "the live run no longer runs the behaviour tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'true'
 mut LIVE "the Makefile stops driving the selftest" dynamodb/Makefile 'dynamodb-selftest.sh' 'dynamodb-selftestx.sh'
 # README
@@ -274,9 +329,38 @@ mut README "the access-pattern markers removed" dynamodb/README.md '<!-- access-
 mut README "the emulator-choice note dropped" dynamodb/README.md '**Emulator choice.**' '**Notes.**'
 mut README "the swap point dropped" dynamodb/README.md 'Swap point:' 'Change:'
 mut README "the licence-terms statement dropped" dynamodb/README.md "AWS's own terms for DynamoDB Local" "the terms"
+mut README "the replay caller contract dropped" dynamodb/README.md '**Caller contract for a replay.**' '**Replay.**'
+mut README "the token TTL warning dropped" dynamodb/README.md 'must therefore outlast' 'may be shorter than'
 mut README "the concurrency caveat dropped" dynamodb/README.md 'under REAL concurrency' 'under load'
 mut README "the ClientRequestToken difference dropped" dynamodb/README.md 'The place-order transaction does NOT send the API' 'The place-order transaction sends the API'
 mut README "the no-credentials statement dropped" dynamodb/README.md 'The emulator accepts any credentials: the client sends' 'The emulator takes credentials: the client sends' 'the emulator accepts any credentials and never' 'the emulator takes credentials and never'
 
+# the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
+rec() { # rec LABEL WANT(0|1) 'python statements filling ddb.SENT'
+  local out rc
+  out=$(python3 -I -B - "$MOD" "$3" 2>&1 <<'PY'
+import importlib.util, io, contextlib, sys
+mod, code = sys.argv[1], sys.argv[2]
+sys.path.insert(0, mod + "/dynamodb/bootstrap")
+spec = importlib.util.spec_from_file_location("bt", mod + "/scripts/tests/dynamodb-behaviour-test.py")
+bt = importlib.util.module_from_spec(spec); spec.loader.exec_module(bt)
+bt.SENT.clear()
+exec(code, {"S": bt.SENT})
+with contextlib.redirect_stdout(io.StringIO()):
+    rc = bt.check_recorded_operations()
+sys.exit(rc)
+PY
+)
+  rc=$?
+  if [ "$rc" = "$2" ]; then ok=$((ok+1)); echo "REC  $1 -> $rc"; else failed=$((failed+1)); echo "FAIL recorder $1: want $2 got $rc: $(head -c 200 <<<"$out")"; fi
+}
+ALL='for t, o, i in (("test_conditional_write_prevents_lost_update", "GetItem", None), ("test_pagination_returns_every_item_exactly_once", "Query", None), ("test_gsi_read_is_eventual_never_read_your_writes", "Query", "gsi1_order_id"), ("test_transaction_is_all_or_nothing", "GetItem", None), ("test_replay_with_same_token_is_refused_and_leaves_no_second_order", "TransactWriteItems", None), ("test_conditional_write_prevents_lost_update", "UpdateItem", None)): S.append((t, o, "app_orders", i))'
+rec "every pattern sent by its own test is accepted" 0 "$ALL"
+rec "a pattern exercised only by a decoy in ANOTHER test is refused" 1 "$ALL
+S[:] = [x for x in S if x[0] != 'test_gsi_read_is_eventual_never_read_your_writes']
+S.append(('test_item_over_400kb_is_refused', 'Query', 'app_orders', 'gsi1_order_id'))"
+rec "an operation outside the allowlist is refused" 1 "$ALL
+S.append(('test_item_over_400kb_is_refused', 'Scan', 'app_orders', None))"
+rec "an empty record is refused" 1 "pass"
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]

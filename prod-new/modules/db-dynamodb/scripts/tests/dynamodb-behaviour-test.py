@@ -14,7 +14,7 @@ import time
 import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "bootstrap"))
-from ddb import SENT, DdbError, call  # noqa: E402
+from ddb import SENT, DdbError, begin_test, call  # noqa: E402
 
 TABLE = "app_orders"
 ALLOWED_OPS = {"GetItem", "Query", "PutItem", "UpdateItem", "TransactWriteItems", "BatchWriteItem", "DescribeTable", "CreateTable", "UpdateTable",
@@ -105,7 +105,8 @@ def place_order(cid, oid, token, expected_version, now, ttl=3600):
     return call("TransactWriteItems", {"TransactItems": [
         {"Put": {"TableName": TABLE, "Item": order_item(cid, oid), "ConditionExpression": "attribute_not_exists(PK)"}},
         {"Put": {"TableName": TABLE, "Item": {"PK": s("IDEMP#" + token), "SK": s("IDEMP"), "order_id": s(oid), "expires_at": n(now + ttl)},
-                 "ConditionExpression": "attribute_not_exists(PK) OR expires_at < :now", "ExpressionAttributeValues": {":now": n(now)}}},
+                 "ConditionExpression": "attribute_not_exists(PK) OR expires_at < :now", "ExpressionAttributeValues": {":now": n(now)},
+                 "ReturnValuesOnConditionCheckFailure": "ALL_OLD"}},
         {"Update": {"TableName": TABLE, "Key": {"PK": s("CUSTOMER#" + cid), "SK": s("PROFILE")},
                     "UpdateExpression": "SET order_count = order_count + :one, version = :next",
                     "ConditionExpression": "version = :expected",
@@ -122,7 +123,10 @@ def test_replay_with_same_token_is_refused_and_leaves_no_second_order():
     new_customer(cid)
     place_order(cid, "o-first", token, 1, now)
     err = expect_error("TransactionCanceledException", lambda: place_order(cid, "o-second", token, 2, now))
-    assert [r.get("Code") for r in err.body.get("CancellationReasons", [])] == ["None", "ConditionalCheckFailed", "None"]
+    reasons = err.body.get("CancellationReasons", [])
+    assert [r.get("Code") for r in reasons] == ["None", "ConditionalCheckFailed", "None"]
+    # the replay is answered from the cancellation itself: ALL_OLD returns the stored token item, whose order_id names the first order
+    assert reasons[1].get("Item", {}).get("order_id") == s("o-first"), "ALL_OLD must return the token item in the cancellation reason"
     assert item_of("CUSTOMER#" + cid, "ORDER#o-second") is None, "a replay must not leave a second order"
     assert item_of("IDEMP#" + token, "IDEMP")["order_id"] == s("o-first"), "the token still names the first order"
     prof = item_of("CUSTOMER#" + cid, "PROFILE")
@@ -246,16 +250,18 @@ def test_apply_is_idempotent_and_ttl_is_declared():
 
 
 def check_recorded_operations():
-    """Second line of defence under the static gate: the client RECORDED every operation it sent (ddb.SENT). A Scan sent by any test, or a declared
-    pattern whose operation/index was never sent, fails the run whatever the source looks like."""
+    """Second line of defence under the static gate. The client RECORDED every operation it sent together with the test that sent it (ddb.SENT,
+    written only by ddb.py; this function only reads it). A declared pattern counts as exercised only if ITS OWN test sent the declared
+    operation on the declared index, so a decoy call in another test cannot stand in; an operation outside ALLOWED_OPS (a Scan, PartiQL) sent by
+    any test fails the run."""
     import json
-    sent = {(op, ix or "table") for op, _tbl, ix in SENT}
+    sent = {(t, op, ix or "table") for t, op, _tbl, ix in SENT}
     pats = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "access", "patterns.json")))["patterns"]
-    missing = [p["id"] for p in pats if (p["operation"], p["index"]) not in sent]
-    scans = sorted({op for op, _tbl, _ix in SENT if op not in ALLOWED_OPS})
-    print("ops-recorder: sent %s" % sorted(sent))
+    missing = [p["id"] for p in pats if (p["test"], p["operation"], p["index"]) not in sent]
+    scans = sorted({op for _t, op, _tbl, _ix in SENT if op not in ALLOWED_OPS})
+    print("ops-recorder: %d requests, %d (test, operation, index) triples" % (len(SENT), len(sent)))
     if missing or scans:
-        print("FAIL ops-recorder: patterns never sent %s, forbidden operations sent %s" % (missing, scans))
+        print("FAIL ops-recorder: patterns whose own test never sent the declared operation/index %s, forbidden operations sent %s" % (missing, scans))
         return 1
     return 0
 
@@ -272,6 +278,7 @@ def main(argv):
         return 2
     bad = 0
     for fn in run:
+        begin_test(fn.__name__)
         t0 = time.monotonic()
         try:
             fn()

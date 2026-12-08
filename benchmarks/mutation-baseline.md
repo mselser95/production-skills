@@ -59,6 +59,7 @@ here would be a threshold nobody derived.
 | `assembled-unit-clickhouse-verify-selftest.sh` | 6 |
 | `assembled-unit-cassandra-selftest.sh` | 38 |
 | `assembled-unit-cassandra-verify-selftest.sh` | 6 |
+| `assembled-unit-dynamodb-selftest.sh` | 38 |
 | `assembled-unit-sqlserver-selftest.sh` | 38 |
 | `assembled-unit-sqlserver-verify-selftest.sh` | 5 |
 | `assembled-unit-opensearch-selftest.sh` | 13 |
@@ -113,4 +114,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8340** |
+| **total** | **8378** |

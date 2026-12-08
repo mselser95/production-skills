@@ -285,10 +285,16 @@ def run(overlay=None):
     need("selftest-weights.tsv", "\n" + sw, {"\n" + f + "\t": "suite" for f in suites}, "suite rows")
 
     # module-rules-test-selftest.sh: the loop over modules that must raise no missing-rule finding
+    # A module that ships NO alert rules is not in the loop (the loop asserts "alerts N / tested N" for each). The exemption is only valid while the module
+    # really has no observability/alerts directory and its own check says so (db-dynamodb: the alarms are operator-created CloudWatch alarms).
+    NO_ALERT_MODULES = {"db-dynamodb": "dynamodb/observability"}
+    def no_alerts(m):
+        d = NO_ALERT_MODULES.get(m)
+        return d is not None and not t.exists("prod-new/modules/%s/%s" % (m, d))
     mr = t.rd("scripts/tests/module-rules-test-selftest.sh")
     g = re.search(r"for mm in ([^;]+); do", mr)
     loop = set(g.group(1).split()) if g else set()
-    need("module-rules-test.loop", " " + " ".join(sorted(loop)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database"}, "database modules")
+    need("module-rules-test.loop", " " + " ".join(sorted(loop)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and not no_alerts(u["mod"])}, "database modules")
 
     # scripts/tests/lib/assembled-unit.sh: every database module has a RUN row (check-fast cases) and a ROWS row (make verify cases); db-postgres is
     # covered by its own suite (assembled-unit-db-selftest.sh), not by a lib row

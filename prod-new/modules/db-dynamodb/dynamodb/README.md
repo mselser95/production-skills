@@ -104,6 +104,11 @@ These hold in DynamoDB and are stated, not tested:
   no policy simulator, and the emulator grants everything. Whether a transaction needs only the per-item actions is per AWS documentation, unverified. A
   `dynamodb:LeadingKeys` condition (per-tenant isolation) is a second-pass decision; the gate refuses any Condition until it is designed.
 
+**Caller contract for a replay.** A place-order that is cancelled with `ConditionalCheckFailed` at the TOKEN item's position (the second action) is a replay, not a failure: the
+module's test sends `ReturnValuesOnConditionCheckFailure: ALL_OLD` on the token Put, so the cancellation reason itself carries the stored token item and its `order_id` (the test asserts it on the
+emulator); without ALL_OLD the caller reads the token item (`IDEMP#<token>`, strongly consistent) and then fetches the order with A1. A token that was reclaimed after `expires_at` creates a NEW order while
+the old order stays: the token TTL must therefore outlast the longest time a client may keep retrying the same request.
+
 The place-order transaction does NOT send the API's own `ClientRequestToken`. That token makes an identical `TransactWriteItems` request idempotent for 10 minutes only and is not a business key. The `IDEMP#<token>` item is the durable, business-level token: it lives until `expires_at` and can be reclaimed after it. The two are independent and can be combined.
 
 ## Not provable here
@@ -130,4 +135,5 @@ account that owns the table (metric names and dimensions read from the CloudWatc
 
 ## Second pass must
 
-Retry contract and fault-injection shim; `dynamodb:LeadingKeys` decision; migrations ledger for table changes; export/restore drill (PITR cannot be drilled here, export-to-S3 cannot either); the service-side IaC for PITR and deletion protection; assembler and monorepo wiring (`FIXED_PATHS`, the CI matrix, `assembled-unit` rows); a decision card under `prod-architect/cards`.
+Retry contract and fault-injection shim; a `dynamodb:LeadingKeys` decision; a migrations ledger for table changes; an export/restore drill (PITR and export-to-S3 cannot be drilled on the emulator);
+the service-side IaC for PITR and deletion protection. Done in the first PR and no longer second-pass work: the assembler / monorepo registration (FIXED_PATHS, the CI matrix, the assembled-unit rows) and the architect card (`data-model-choice`).
