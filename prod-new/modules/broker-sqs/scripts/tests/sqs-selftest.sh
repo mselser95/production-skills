@@ -10,8 +10,14 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 ok=0; bad=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 failc() { bad=$((bad + 1)); echo "FAIL $1 $2"; }
+# SELFTEST_ONLY=<regex> runs only the cases whose "<RULE> <label>" (a mutation) or label (any other case) matches, and FAILS when it matches none; an
+# unselected case does none of its work. SELFTEST_COUNT_ONLY=1 prints `would run: N ok` (N = every case the full run reports, the filter ignored) and exits 0
+# before any case executes. Every case registers through reg_ and reports exactly once; the last case checks that, and the hook against this run.
+CNT=${SELFTEST_COUNT_ONLY:-}; N=0; S=0
+sel() { [ -z "${SELFTEST_ONLY:-}" ] || [[ "$1" =~ $SELFTEST_ONLY ]]; }
+reg_() { N=$((N + 1)); [ -z "$CNT" ] || return 1; sel "$1" || return 1; S=$((S + 1)); }
 
-d="$tmp/base"; mkdir -p "$d"; (cd "$mod" && tar -cf - --exclude=.DS_Store --exclude=__pycache__ module.json sqs scripts) | (cd "$d" && tar -xf -)
+d="$tmp/base"; mkdir -p "$d"; [ -n "$CNT" ] || (cd "$mod" && tar -cf - --exclude=.DS_Store --exclude=__pycache__ module.json sqs scripts) | (cd "$d" && tar -xf -)
 edit() { # file old new  (replace first occurrence; refuse a no-op)
   python3 -I -c '
 import sys
@@ -21,11 +27,14 @@ if old not in t: sys.exit("no-op patch: %r not in %s" % (old, p))
 open(p, "w").write(t.replace(old, new, 1))' "$@"
 }
 
-if out="$(bash "$d/scripts/sqs-check.sh" "$d" 2>&1)"; then pass "control: unmutated copy is GREEN"; else failc "control" "$out"; fi
+if reg_ "control: unmutated copy is GREEN"; then
+  if out="$(bash "$d/scripts/sqs-check.sh" "$d" 2>&1)"; then pass "control: unmutated copy is GREEN"; else failc "control" "$out"; fi
+fi
 
 # One shared copy: each mutant edits one file in place, runs the check, restores the file from a backup.
 mut() { # label rule file old new
   local label="$1" rule="$2" f="$3" old="$4" new="$5" out rc
+  reg_ "$rule $label" || return 0
   cp "$d/$f" "$tmp/bak"
   if ! out="$(edit "$d/$f" "$old" "$new" 2>&1)"; then failc "$label" "$out"; return; fi
   out="$(SQS_ONLY="$rule" bash "$d/scripts/sqs-check.sh" "$d" 2>&1)"; rc=$?
@@ -33,9 +42,13 @@ mut() { # label rule file old new
   if [[ $rc -ne 0 && $out == *"FAIL $rule"* ]]; then pass "$label -> RED ($rule)"; else failc "$label" "(rc=$rc, wanted FAIL $rule) ${out:0:200}"; fi
 }
 
-SQS_ONLY=bogus bash "$d/scripts/sqs-check.sh" "$d" >/dev/null 2>&1; rc=$?
-if [[ $rc -eq 2 ]]; then pass "unknown SQS_ONLY -> rc 2"; else failc "unknown SQS_ONLY" "(rc=$rc, wanted 2)"; fi
-SQS_ONLY=POLICY bash "$d/scripts/sqs-check.sh" "$d" >/dev/null 2>&1 && pass "known SQS_ONLY, green control" || failc "known SQS_ONLY" "rc!=0"
+if reg_ "unknown SQS_ONLY -> rc 2"; then
+  SQS_ONLY=bogus bash "$d/scripts/sqs-check.sh" "$d" >/dev/null 2>&1; rc=$?
+  if [[ $rc -eq 2 ]]; then pass "unknown SQS_ONLY -> rc 2"; else failc "unknown SQS_ONLY" "(rc=$rc, wanted 2)"; fi
+fi
+if reg_ "known SQS_ONLY, green control"; then
+  SQS_ONLY=POLICY bash "$d/scripts/sqs-check.sh" "$d" >/dev/null 2>&1 && pass "known SQS_ONLY, green control" || failc "known SQS_ONLY" "rc!=0"
+fi
 
 Q=sqs/queues.yaml; C=sqs/compose.yml; L=sqs/image.lock; P=sqs/policies
 mut "wait_time 0"                GEN "$Q" "receive_wait_time_seconds: 20" "receive_wait_time_seconds: 0"
@@ -101,5 +114,14 @@ mut "metric missing in yace"     OBS sqs/observability/yace.yml "- name: Approxi
 mut "metric unused by rules"     OBS sqs/observability/required-metrics.txt "NumberOfMessagesSent aws_sqs_number_of_messages_sent_sum" "NumberOfMessagesSent aws_sqs_unused_metric"
 mut "runbook section renamed"    OBS sqs/observability/RUNBOOK.md "## SqsDlqNotEmpty" "## DlqNotEmpty"
 
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered, and every selected
+# case must have reported exactly once (a case that reports without reg_, or registers and never reports, turns this red)
+if reg_ "selftest-count: the count hook equals this run, every case reported once"; then
+  hook="$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')"
+  if [[ $hook == "$N" && $((ok + bad + 1)) == "$S" ]]; then pass "selftest-count: the count hook equals this run, every case reported once"
+  else failc "selftest-count" "(hook says '$hook', this run registered $N; selected $S, reported $((ok + bad)))"; fi
+fi
+[[ -z $CNT ]] || { echo "would run: $N ok"; exit 0; }
+if [[ -n ${SELFTEST_ONLY:-} && $S == 0 ]]; then echo "sqs-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
 echo "$ok ok, $bad failed"
 [[ $bad -eq 0 ]]

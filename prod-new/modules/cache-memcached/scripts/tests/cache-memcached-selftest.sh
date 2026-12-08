@@ -7,6 +7,12 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pass=0 total=0 bad=0
+# SELFTEST_ONLY=<regex> runs only the cases whose "<RULE> <label>" (a mutation), "GREEN <label>" (an honest variant) or "control" matches, and FAILS when it
+# matches none; an unselected case does none of its work. SELFTEST_COUNT_ONLY=1 prints `would run: N ok` (N = every case the full run reports, the filter
+# ignored) and exits 0 before any case executes. Every case registers through reg_ and reports exactly once; the last case checks that, and the hook.
+CNT=${SELFTEST_COUNT_ONLY:-}; N=0; S=0
+sel() { [ -z "${SELFTEST_ONLY:-}" ] || [[ "$1" =~ $SELFTEST_ONLY ]]; }
+reg_() { N=$((N + 1)); [ -z "$CNT" ] || return 1; sel "$1" || return 1; S=$((S + 1)); }
 reset() { rm -rf "$work/m"; mkdir "$work/m"; cp -R "$here/memcached" "$here/scripts" "$work/m/"; }
 rep() { # file old new : literal replace, refuses a no-op (a mutation that changes nothing proves nothing)
   python3 -I - "$work/m/$1" "$2" "$3" <<'PY' || { echo "SELFTEST-ERROR: mutation did not apply ($1: $2)"; exit 2; }
@@ -24,12 +30,14 @@ expect_red() { # rule label
   if grep -q "^FAIL $1:" <<<"$out"; then pass=$((pass + 1)); echo "RED   $1  ($2)"
   else bad=$((bad + 1)); echo "NOT-RED $1  ($2)"; echo "$out" | tail -3; fi
 }
-mut() { reset; rep "$3" "$4" "$5"; expect_red "$1" "$2"; } # rule label file old new
+mut() { reg_ "$1 $2" || return 0; reset; rep "$3" "$4" "$5"; expect_red "$1" "$2"; } # rule label file old new
 
-reset
-out="$(run)"; total=$((total + 1))
-last=$(echo "$out" | tail -1)
-if grep -q ": OK$" <<<"$last"; then pass=$((pass + 1)); echo "GREEN control"; else bad=$((bad + 1)); echo "NOT-GREEN control"; echo "$out" | tail -5; fi
+if reg_ "control"; then
+  reset
+  out="$(run)"; total=$((total + 1))
+  last=$(echo "$out" | tail -1)
+  if grep -q ": OK$" <<<"$last"; then pass=$((pass + 1)); echo "GREEN control"; else bad=$((bad + 1)); echo "NOT-GREEN control"; echo "$out" | tail -5; fi
+fi
 
 C=memcached/compose.yml T=memcached/compose.tls.yml O=memcached/compose.observability.yml OT=memcached/compose.observability.tls.yml
 D=memcached/observability
@@ -78,6 +86,7 @@ mut CLIENT-DOC "CLIENT.md drops the whole-seconds TTL rule" memcached/CLIENT.md 
 mut CLIENT-DOC "CLIENT.md drops the two-key limit" memcached/CLIENT.md 'TWO keys' 'some keys'
 mut CLIENT-DOC "CLIENT.md no longer names its live proof" memcached/CLIENT.md 'cache-memcached-guards-live.sh' 'the live script'
 mut README "README has no Not done section" memcached/README.md '## Not done' '## Later'
+if reg_ "README README never points to CLIENT.md"; then
 reset; python3 -I - "$work/m/memcached/README.md" <<'PY' || exit 2
 import sys
 p = sys.argv[1]
@@ -85,9 +94,10 @@ s = open(p).read()
 open(p, "w").write(s.replace("CLIENT.md", "the client guide"))
 PY
 expect_red README "README never points to CLIENT.md"
-reset; rm "$work/m/memcached/CLIENT.md"; expect_red CLIENT-DOC "CLIENT.md deleted"
-reset; rm "$work/m/scripts/cache-memcached-guards-live.sh"; expect_red CLIENT-DOC "guards live script deleted"
-reset; rm "$work/m/scripts/cache-memcached-guards-probe.py"; expect_red CLIENT-DOC "guards probe deleted"
+fi
+if reg_ "CLIENT-DOC CLIENT.md deleted"; then reset; rm "$work/m/memcached/CLIENT.md"; expect_red CLIENT-DOC "CLIENT.md deleted"; fi
+if reg_ "CLIENT-DOC guards live script deleted"; then reset; rm "$work/m/scripts/cache-memcached-guards-live.sh"; expect_red CLIENT-DOC "guards live script deleted"; fi
+if reg_ "CLIENT-DOC guards probe deleted"; then reset; rm "$work/m/scripts/cache-memcached-guards-probe.py"; expect_red CLIENT-DOC "guards probe deleted"; fi
 mut UNKNOWN-METRIC "alert uses an unlisted metric" $D/alerts/memcached.rules.yml 'expr: memcached_up == 0' 'expr: memcached_bogus_total == 0'
 mut ORPHAN-METRIC "required metric no alert uses" $D/required-metrics.txt 'memcached_current_items                        # dashboard-only' 'memcached_current_items                        # why'
 mut ANNOTATION "alert without summary" $D/alerts/memcached.rules.yml 'summary: "memcached {{ $labels.instance }} is down or unreachable"' 'x: y'
@@ -96,6 +106,7 @@ mut LOCK-STALE "lock older than a year" memcached/image.lock 'verified_utc = 202
 mut TEST-ORPHAN "test names an unknown alert" $D/alerts/memcached.rules.test.yml 'alertname: MemcachedDown' 'alertname: MemcachedGone'
 # deleting the cases of one alert (needs yaml): firing-only and quiet-only
 for kind in fires quiet; do
+  if [ "$kind" = fires ]; then reg_ "NO-FIRING-TEST ItemTooLarge firing cases deleted" || continue; else reg_ "NO-QUIET-TEST ItemTooLarge quiet cases deleted" || continue; fi
   reset
   python3 -I - "$work/m/$D/alerts/memcached.rules.test.yml" "$kind" <<'PY'
 import sys, yaml
@@ -121,8 +132,8 @@ mut TLS-KEYMODE "no umask 077" $I 'umask 077
 mut TLS-KEYMODE "directory not 0700" $I 'chmod 0700 "$dir"' 'chmod 0755 "$dir"'
 mut TLS-USER "memcached runs as root in the prod overlay" $T '${MEMCACHED_UID:-11211}' '0'
 mut TLS-USER "exporter user dropped" $OT 'user: "${MEMCACHED_UID:-65534}:${MEMCACHED_GID:-65534}"' 'user: "${MEMCACHED_UID}:${MEMCACHED_GID}"'
-reset; printf 'x' >"$work/m/memcached/secrets/server.key"; expect_red SECRET-FILE "a real file in secrets/"
-reset; printf -- '-----BEGIN %s-----\n' "EC PRIVATE KEY" >"$work/m/memcached/tls/leak.pem"; expect_red SECRET-PEM "a private key in the tree"
+if reg_ "SECRET-FILE a real file in secrets/"; then reset; printf 'x' >"$work/m/memcached/secrets/server.key"; expect_red SECRET-FILE "a real file in secrets/"; fi
+if reg_ "SECRET-PEM a private key in the tree"; then reset; printf -- '-----BEGIN %s-----\n' "EC PRIVATE KEY" >"$work/m/memcached/tls/leak.pem"; expect_red SECRET-PEM "a private key in the tree"; fi
 # an exp_alerts nobody STATED (omitted, bare, null, ~) is one finding per alert; [ ] and a trailing comment are still a quiet case
 Q=$'    exp_alerts: []\n'; X=$'  - eval_time: 1m\n    alertname: MemcachedDown\n'
 mut NO-QUIET-TEST "a case with exp_alerts omitted" memcached/observability/alerts/memcached.rules.test.yml "$Q" "$Q$X"
@@ -130,11 +141,21 @@ mut NO-QUIET-TEST "a case with a bare exp_alerts" memcached/observability/alerts
 mut NO-QUIET-TEST "a case with exp_alerts null" memcached/observability/alerts/memcached.rules.test.yml "$Q" "$Q$X"$'    exp_alerts: null\n'
 mut NO-QUIET-TEST "a case with exp_alerts ~" memcached/observability/alerts/memcached.rules.test.yml "$Q" "$Q$X"$'    exp_alerts: ~\n'
 green() { # green label file old new: a LEGITIMATE respelling; the check must stay green
-  reset; rep "$2" "$3" "$4"; local out last; out="$(run)"; total=$((total + 1)); last=$(echo "$out" | tail -1)
+  reg_ "GREEN $1" || return 0; reset; rep "$2" "$3" "$4"; local out last; out="$(run)"; total=$((total + 1)); last=$(echo "$out" | tail -1)
   if grep -q ": OK$" <<<"$last"; then pass=$((pass + 1)); echo "GREEN $1"; else bad=$((bad + 1)); echo "NOT-GREEN $1"; echo "$out" | tail -3; fi; }
 green "a reworded CLIENT.md retry row" memcached/CLIENT.md '| Retries | none on a read;' '| Retries | none on a read, and'
 green "a quiet case written exp_alerts: [ ]" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: [ ]'
 green "a quiet case with a trailing comment" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: []  # quiet'
 
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered, and every selected
+# case must have reported exactly once (a case that reports without reg_, or registers and never reports, turns this red)
+if reg_ "selftest-count the count hook equals this run, every case reported once"; then
+  total=$((total + 1))
+  hook="$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')"
+  if [ "$hook" = "$N" ] && [ "$total" = "$S" ]; then pass=$((pass + 1)); echo "COUNT selftest-count  (the count hook equals this run, every case reported once)"
+  else bad=$((bad + 1)); echo "NOT-COUNT selftest-count  (hook says '$hook', this run registered $N; selected $S, reported $((total - 1)))"; fi
+fi
+[ -z "$CNT" ] || { echo "would run: $N ok"; exit 0; }
+if [ -n "${SELFTEST_ONLY:-}" ] && [ "$S" = 0 ]; then echo "cache-memcached-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
 echo "cache-memcached-selftest: $pass/$total ok"
 [ "$bad" = 0 ] && exit 0 || exit 1
