@@ -771,8 +771,29 @@ for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"',
 
 if 'if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--network none); fi' not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must run the container with --network none whenever GRADLE_OFFLINE=1 or IN_JDK_RO=1 (the network cut is the container's, not a Gradle flag)")
-if 'trap \'[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || {' not in _ij or "\nrc=0; \"${cmd[@]}\" || rc=$?\nexit $rc" not in _ij:
+if 'trap \'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }\' EXIT' not in _ij or "\n\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in _ij or 'kill -"$1" "$child"' not in _ij or "trap 'exit 130' INT TERM" not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must remove its throwaway Gradle home on every exit (EXIT trap, and a failing container run must not skip it)")
+# container cleanup, on the real wrapper text: every `docker run` in the gates carries a --cidfile whose path lies under no -v/--mount source (a
+# container could write another container's id there), and the only `docker rm` is `docker rm -f "$id"` of the id read from that file (validated as
+# 64 hex digits first); no other command removes a docker object (by name it could be someone else's)
+for _grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d, "gates")) if os.path.isdir(os.path.join(d, "gates")) else []) if n.startswith("in-") and n.endswith(".sh")):
+    _gt = "\n".join(l for l in (rd(_grel) or "").splitlines() if not l.lstrip().startswith("#"))
+    _mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', _gt))
+    for _m in re.finditer(r"docker run\b", _gt):
+        _stmt = _gt[_m.start():]
+        _e = re.search(r"\n(?=[^ \t])", _stmt)
+        _stmt = _stmt[:_e.start()] if _e else _stmt
+        _cf = re.findall(r'--cidfile[ =]+"?\$\{?(\w+)', _stmt)
+        if not _cf:
+            fail("gradle-shape", _grel + ": a `docker run` without --cidfile (a timeout or a signal would leave its container running)")
+        for _v in _cf:
+            if _v in _mnt or _v in ("unit", "gh", "ghrun", "home", "work", "src"):
+                fail("gradle-shape", _grel + ": the --cidfile path is under a mounted directory ($" + _v + "): code in a container could write another container's id there")
+    for _m in re.finditer(r"docker\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", _gt):
+        if _m.group(0).split("&&")[0].split(";")[0].strip() != 'docker rm -f "$id" >/dev/null 2>&1':
+            fail("gradle-shape", _grel + ": `" + _m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
+    if re.search(r"docker rm\b", _gt) and not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', _gt):
+        fail("gradle-shape", _grel + ": `docker rm` without the one-line 64-hex validation of the id read from the cidfile")
 
 RAN_END.add("gradle-shape")
 # ---- main-purity: main code writes no files, spawns nothing, never exits, except the named class that must
@@ -1084,7 +1105,7 @@ PINS = {
     "build.gradle.kts": "f7be442975cffb3d2892bfbb3435906c55e09f9a99896e41a341779406428530",
     "gates/audit-components.py": "05594dde2757ea10ca7b2e5731279bd009a13a835bdd935a3eca8b1001269f38",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "4ff54d5d10b0c888943f4db391f42a81d94affd79ed80224e42f8e6bef319848",
+    "gates/in-jdk.sh": "5b9a834af4c4078db7b35c1a22d8c4afd711746a0cecb2bd68bf439d18a750ec",
     "gradle.properties": "c60d56d5b7fa51c6682051b42fe2057fb864e016d40bc75ac8919fea31c2dab9",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",

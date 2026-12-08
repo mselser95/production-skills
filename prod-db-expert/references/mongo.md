@@ -1,50 +1,51 @@
 # MongoDB (secondary engine)
 
 Same procedure as `SKILL.md`: evidence, one primary cause, cheapest fix, proof. Do not transplant PostgreSQL advice: planner, locks and statistics differ.
+Depth, loaded on demand and each claim marked `seen:` where the pinned server produced it: `mongo-playbooks.md` (plans, indexes, pipelines), `mongo-schema-writes.md` (document shape, time series, validation, consistency,
+upsert races), `mongo-ops.md` (profiler, `$currentOp`, `$indexStats`, sizes, roles, what was not run).
 
 ## What the module ships (db-mongo)
 
-MongoDB 8.0, image pin 8.0.34, as a single-node replica set for dev and CI (keyFile, TLS only, SCRAM-SHA-256, no published port). Roles `app`, `readonly`, `migrator`, `monitor`, `root`.
+MongoDB 8.0, image pin 8.0.34, as a single-node replica set for dev and CI (keyFile, TLS only, SCRAM-SHA-256, no published port). Roles `app`, `readonly`, `migrator`, `monitor`, `backup`, `root`.
 Database `app`, collection `items` with a strict `$jsonSchema` validator and indexes declared in files and created by `migrations/0001_items.js`. An explain gate (`mongo/gates/explain-check.js`)
 reads `mongo/queries/items.json` and FAILS on a COLLSCAN, an in-memory SORT, an examined-to-returned ratio over the file's limit (10), or a declared index no listed query uses. It does not gate time. No sharding, no production topology: a topology question is a gap row for the template owners.
+Server-side deadline: `defaultMaxTimeMS` 30000 for reads through a cluster parameter; it aborts only with authorization on, and only for users without `bypassDefaultMaxTimeMS` (`mongo-ops.md`).
 
 ## Evidence
 
-- Plan: `db.coll.find(<filter>).sort(<s>).limit(n).explain("executionStats")`; aggregations: `db.coll.explain("executionStats").aggregate([...])`. Use real filter values.
-- Indexes: `db.coll.getIndexes()`; usage: `db.coll.aggregate([{ $indexStats: {} }])` (counters reset on restart: judge over a full cycle).
-- Sizes and counts: `db.coll.stats()` (or `db.coll.aggregate([{ $collStats: { storageStats: {} } }])`); server version `db.version()`.
-- Slow operations: the module sets `operationProfiling.mode: slowOp`, `slowOpThresholdMs: 100` (`mongo/conf/mongod.conf`), i.e. profiling level 1: operations over 100 ms are written to `system.profile` (a capped collection, small write cost) and to the server log. The collection is per database: `db.getSiblingDB("app").system.profile.find().sort({ts:-1})`. Which module role can read it was NOT run here: reading needs `find` on `system.profile`, which MongoDB documents for `dbAdmin` and `clusterMonitor` and not for custom privileges on collection `""` (`app`, `migrator`, `mongo/bootstrap/10-roles.js`); try `monitor` first, and report an Unauthorized as a module gap. `db.setProfilingLevel(2)` (all operations) is a decision for the owner.
+- Plan: `db.coll.find(<filter>).sort(<s>).limit(n).explain("executionStats")`; aggregations: `db.coll.explain("executionStats").aggregate([...])`. Use real filter values; a skewed column needs the common AND the rare value.
+- Indexes: `db.coll.getIndexes()`; usage: `db.coll.aggregate([{ $indexStats: {} }])` (explain does not count, a lost plan trial does not count, counters reset on restart: `mongo-ops.md`).
+- Sizes and counts: `db.coll.aggregate([{ $collStats: { storageStats: {} } }])` (on a time-series collection `db.coll.stats()` has no `count`); server version `db.version()`.
+- Slow operations: `operationProfiling.mode: slowOp`, `slowOpThresholdMs: 100` (`mongo/conf/mongod.conf`): operations over 100 ms go to `system.profile` (capped, 1 MB by default) and the server log.
+  Per database: `db.getSiblingDB("app").system.profile.find().sort({ ts: -1 })`. Seen on an authenticated 8.0.34 set: `clusterMonitor` (the `monitor` role) reads `system.profile`; `read` and `readWrite` do not (Unauthorized).
+  `db.setProfilingLevel(2)` is the owner's decision (`mongo-ops.md` for its cost).
 
 ## Reading executionStats
 
-- `winningPlan` stage tree: `COLLSCAN` (no index), `IXSCAN` (index), `FETCH` (document read), `SORT` (in-memory: bad on large inputs), `PROJECTION_COVERED` (covered: no document read), `SORT_MERGE`, `LIMIT`.
-- `totalKeysExamined`, `totalDocsExamined`, `nReturned`: the efficiency measure is examined divided by returned; near 1 is ideal, above about 10 needs a better index (the module's gate uses the same idea).
-- `executionTimeMillisEstimate` per stage (and `executionTimeMillis` for the whole query); `rejectedPlans` shows what lost. A plan that flips between runs suggests overlapping candidate indexes.
-- Covered query: all filter and projected fields in one index and `_id` excluded or indexed: `totalDocsExamined` is 0.
+- Order: `nReturned` against `totalKeysExamined` and `totalDocsExamined` (near 1 is ideal, above about 10 needs an index: the module gate uses the same idea); the stage tree (`COLLSCAN`, `IXSCAN`, `FETCH`, `SORT`, `SORT_MERGE`, `PROJECTION_COVERED`, `LIMIT`);
+  `indexBounds` (`[MinKey, MaxKey]` = no bound on that field); `rejectedPlans`; `queryHash` / `planCacheKey` to tie it to the profiler.
+- Covered (docs examined 0): every filtered and projected field in one index, `_id` excluded or indexed, and no projected ARRAY path of a multikey index. A plan that flips by literal value is the plan cache at work (`mongo-playbooks.md`, Playbook A).
 
 ## Index rules
 
-- ESR: equality fields first, then sort fields, then range fields. A range before the sort forces an in-memory sort.
-- Compound index prefixes serve queries on the leading fields; order by how many queries share the prefix. Sort direction must match, or be fully reversed, for multi-field sorts.
-- Partial indexes (`partialFilterExpression`) for the hot subset; sparse behaviour for optional fields; TTL indexes for expiry; unique indexes for integrity.
-- Multikey indexes (arrays) cannot be compound over two array fields; index size grows with array length.
-- Every index costs write time and RAM; drop unused ones after a full cycle of `$indexStats`. Plan index builds off peak and watch replication; check the 8.0 build behaviour before promising no impact.
+- Equality fields first, then the sort, then the range (ESR) is a default: measure the range's selectivity and the limit, because a range that is selective for every common value can read far fewer keys in range-before-sort order (30 against 1887) at the price of an in-memory sort that the module gate rejects, so keep ESR unless you measured both orders (Playbook B).
+- A compound index serves its leading fields; a query that skips the first field cannot use it. Sort direction matters only for multi-field sorts: same or fully reversed is served, mixed is not.
+- Partial over sparse (a sparse index silently omits documents); unique indexes for integrity; TTL for expiry (single field, dates only, never an exact deadline); a collation on an index is used only by queries with the same collation.
+- Multikey: an index may cover two array fields, but a document holding arrays in both cannot be inserted (code 171); separate conditions on one array do not bound together, `$elemMatch` does.
+- Every index costs write time and cache; hide, wait a full cycle of `$indexStats`, then drop. Plan builds off peak and watch replication; the build itself was not measured under load.
 - Text search or fuzzy matching at scale: card `search-index-vs-database`.
 
 ## Aggregation pipeline
 
-Put `$match` and `$sort` first so indexes serve them; `$project` early only to drop heavy fields. `$lookup` is a join per document: index the foreign field; a `$lookup` over large collections is a design smell (card `oltp-vs-analytics-store`). `$group` and `$sort` stages have a per-stage memory limit; spilling to disk depends on `allowDiskUse` and a server default that differs by version: check it on the pinned 8.0.34 before advising.
-`$limit` after `$sort` allows a top-N sort. Avoid `$unwind` of large arrays before filtering. For reports on large data, pre-aggregate with `$merge` into a summary collection, with the same staleness contract as in `views-and-materialisation.md`.
+`$match` and `$sort` first so indexes serve them; the optimiser moves a `$match` ahead of `$project`, `$sort`, `$addFields` and group-key tests but not past a computed field or an accumulator. `$lookup` needs an index whose FIRST key is the foreign field once
+the foreign collection is large, or the engine, form, disk setting or byte size rules the hash join out (Playbook C lists them; do not rely on it). `$group` and `$sort` spill at 100 MB (`allowDiskUseByDefault` is true on 8.0.34); `$facet` branches use no index. Pre-aggregate with `$merge`, with the staleness
+contract of `views-and-materialisation.md`. Details and numbers: Playbook C.
 
-## Document shape pitfalls
+## Document shape and consistency
 
-- Unbounded arrays inside one document (documents have a 16 MiB cap, and rewriting a big document on every push is expensive): use a separate collection or the bucket pattern.
-- Fields that grow and move the document; deep nesting that defeats indexes; `$or` across fields without an index per branch.
-- Storing numbers as strings (sorts and ranges break), mixed types in one field (an index sorts by type first).
-- Schema drift: enforce with the validator; migrations in `migrations/`, never ad hoc scripts.
-- Multi-document transactions exist (the module runs a replica set), but long ones hurt; prefer single-document atomicity by embedding what changes together (card `isolation-level-choice`).
-- Read concerns and replicas: card `leader-follower-read-consistency`.
+Unbounded arrays, hot counters inside growing documents, time series (native collection against buckets), validators that do not touch existing documents, write and read concern, retryable writes, transactions, E11000 upserts and read-modify-write:
+`mongo-schema-writes.md`. Read concerns and replicas: card `leader-follower-read-consistency`; for isolation levels see card `isolation-level-choice`.
 
 ## Gaps to check before claiming
 
-Production topology, sharding and its card (`partitioning-and-rebalancing`), profiler level 2 or a different threshold, backup and restore drills for Mongo, Atlas-specific search. State each as a gap row, never as a settled answer.
+Production topology, replica-set failure behaviour, sharding and its card (`partitioning-and-rebalancing`), profiler level 2 on a loaded server, backup and restore drills, Atlas-specific search. State each as a gap row, never as a settled answer (`mongo-ops.md`, "Not run here", lists the evidence to collect).

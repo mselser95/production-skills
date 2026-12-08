@@ -1,0 +1,4 @@
+// db.hits.getIndexes()   (collection `hits`, called `r` in the log lines)
+[ { name: '_id_', key: { _id: 1 } }, { name: 'k_1', key: { k: 1 }, unique: true } ]
+// facts: replica set of one member (dev); the error appears with 2+ workers, never with one; it is rare (7 in 2400) but every occurrence loses an event
+// the same code with the filter { k: key } only (no n predicate) was run under the same load: 0 errors, sum of n = 2400
