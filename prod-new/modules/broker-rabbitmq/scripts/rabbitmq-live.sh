@@ -132,8 +132,8 @@ part_alarm() {
   rc set_vm_memory_high_watermark absolute 1MiB >/dev/null || { bad "could not raise the memory alarm"; return; }
   # shellcheck disable=SC2046
   cl blocked $(cred app) --tag live > "$tmp/blocked.log" 2>&1 &
-  local bg=$! i seen=""
-  for i in $(seq 1 30); do
+  local bg=$! seen=""
+  for _ in $(seq 1 30); do
     grep -Fq 'MARK UNCONFIRMED-WHILE-ALARM' "$tmp/blocked.log" && { seen=1; break; }
     sleep 1
   done
