@@ -325,7 +325,7 @@ Server::ProbeResult Server::serve_probe(int fd) {
     return ProbeResult::Close;  // a partly consumed head must never be handed on: the ordinary parser would see a
                                 // truncated request
   }
-  ++probe_served_;  // counted BEFORE the answer leaves: a client that sees the reply must also see the count
+  ++probe_answers_;  // counted BEFORE the answer leaves: a client that sees the reply must also see the count
   send_all(fd, serialize(handler_(complete->request)), Clock::now() + options_.probe_deadline);
   shutdown(fd, SHUT_WR);
   return ProbeResult::Served;

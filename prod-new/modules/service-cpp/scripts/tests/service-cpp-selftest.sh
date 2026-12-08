@@ -432,7 +432,12 @@ m_y_driven() { py production.yaml 's = s.replace("composition_root: src/shell/ma
 m_y_decline() { py production.yaml 's = s.replace("  - dependency_audit: >", "  - dependency_audi: >", 1)'; }
 m_y_cites() { py production.yaml 's = "\n".join(l for l in s.split("\n") if "::" not in l or "test_core" in l)'; }
 m_x_lane_taken() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "", 1)'; }
-m_x_lane_served() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_served(), served0 + 25);\n", "", 1)'; }
+m_x_lane_taken_line_comment() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  // CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);\n", 1)'; }
+m_x_lane_taken_block_comment() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  /* CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25); */\n", 1)'; }
+m_x_lane_taken_string() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  const char* quoted = \"CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);\";\n  (void)quoted;\n", 1)'; }
+m_x_lane_answered_line_comment() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_answered(), answered0 + 25);\n", "  // CHECK_EQ(app.server->probe_lane_answered(), answered0 + 25);\n", 1)'; }
+m_x_lane_extra_text() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", "  // CHECK_EQ(app.server->probe_lane_taken(), taken0 + 99); is only a remark\n  CHECK_EQ(app.server->probe_lane_taken(), taken0 + 25);  // the 24 stallers never reached a probe worker\n", 1)'; }
+m_x_lane_served() { py tests/test_server.cpp 's = s.replace("  CHECK_EQ(app.server->probe_lane_answered(), answered0 + 25);\n", "", 1)'; }
 m_x_exit() { printf '\nTEST(planted_exit) {\n  std::exit(1);\n}\n' >>"$U/tests/test_core.cpp"; }
 m_x_skip() { printf '\nTEST(planted_skip) {\n  SKIP_TEST();\n}\n' >>"$U/tests/test_core.cpp"; }
 m_x_dup() { printf '\nTEST(a_seen_id_is_a_duplicate) {\n}\n' >>"$U/tests/test_core.cpp"; }
@@ -738,6 +743,11 @@ mutfn production-yaml "the audit decline removed" "dependency-audit decline is n
 mutfn production-yaml "too few cited tests" "cites [0-9]+ tests, fewer than 15" m_y_cites
 # test-sources
 mutfn test-sources "a probe-lane test that no longer asserts the taken delta" "does not assert the lane" m_x_lane_taken
+mutfn test-sources "the taken assertion commented out with //" "does not assert the lane in its body" m_x_lane_taken_line_comment
+mutfn test-sources "the taken assertion commented out with /* */" "does not assert the lane in its body" m_x_lane_taken_block_comment
+mutfn test-sources "the taken assertion moved into a string literal" "does not assert the lane in its body" m_x_lane_taken_string
+mutfn test-sources "the answered assertion commented out" "does not assert the lane in its body" m_x_lane_answered_line_comment
+green "a remark that quotes an assertion beside the real one" m_x_lane_extra_text
 mutfn test-sources "a probe-lane test that no longer asserts the served delta" "does not assert the lane" m_x_lane_served
 mutfn test-sources "a test that exits" "uses a process-ending" m_x_exit
 mutfn test-sources "a skipped test" "uses SKIP_TEST" m_x_skip

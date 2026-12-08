@@ -1220,13 +1220,15 @@ def _():
         if "std::mt19937_64 rng(testing::seed())" not in raw(p):
             fail("test-sources", "%s does not seed its generator with testing::seed()" % p)
     # the probe-lane tests assert the LANE (which worker took each connection), not a clock bound
-    ts = raw("tests/test_server.cpp")
+    ts = strip_cpp(raw("tests/test_server.cpp"))  # comments and string literals blanked: a commented-out or quoted assertion does not count
     for tname in ("a_silent_or_half_sent_connection_stalls_neither_accepting_nor_the_next_probe",
                   "probes_answer_while_every_worker_and_the_queue_are_held_by_slow_clients",
                   "connections_that_send_a_probe_prefix_and_stall_do_not_starve_a_real_probe"):
         tm = re.search(r"TEST\(%s\) \{(.*?)\n\}\n" % tname, ts, re.S)
-        if not tm or "probe_lane_taken(), taken0 +" not in tm.group(1) or "probe_lane_served(), served0 +" not in tm.group(1):
-            fail("test-sources", "%s does not assert the lane (probe_lane_served and probe_lane_taken deltas): a clock bound lets a stalled probe worker pass" % tname)
+        body = tm.group(1) if tm else ""
+        if not re.search(r"CHECK_EQ\(app\.server->probe_lane_taken\(\), taken0 \+ \d+\);", body) or \
+                not re.search(r"CHECK_EQ\(app\.server->probe_lane_answered\(\), answered0 \+ \d+\);", body):
+            fail("test-sources", "%s does not assert the lane in its body (CHECK_EQ of probe_lane_answered and probe_lane_taken deltas): a clock bound lets a stalled probe worker pass" % tname)
     if "the_window_rebuilt_by_recovery_equals_the_live_window" not in names:
         fail("test-sources", "the property that the recovered window equals the live window is missing")
 
