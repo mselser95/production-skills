@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023"],
+    "types": ["node", "jest"],
+    // The base checks library declarations; here three cannot pass together: @types/node (the tests and scripts read files) and React Native's own globals
+    // declare fetch, URL, Blob, Headers... differently (TS2300/TS2403/TS2430 inside .d.ts files), and react-native-safe-area-context 5.11.1's declarations name
+    // a React Native path that 0.88.1 no longer has (TS2307/TS2694). Measured on 2026-12-08. Only .d.ts files are skipped; every file of this app is still checked.
+    "skipLibCheck": true
+  },
+  "include": ["src", "test", "scripts", "e2e", "index.ts", "jest.setup.ts"]
+}

@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Account",
+    "slug": "account-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "updates": { "enabled": false },
+    "ios": {
+      "bundleIdentifier": "com.example.accountmobile",
+      "supportsTablet": false,
+      "infoPlist": { "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false } }
+    },
+    "android": {
+      "package": "com.example.accountmobile",
+      "allowBackup": false
+    },
+    "plugins": [["expo-build-properties", { "android": { "usesCleartextTraffic": false } }]]
+  }
+}
