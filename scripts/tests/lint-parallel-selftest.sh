@@ -775,7 +775,8 @@ physical-resolution-made-logical@@physical=    d=$(cd -- "$d" 2> /dev/null && pw
 watchdog-not-reaped@@wdreap=:@@no_watchdog_sleep_is_left_after_a_normal_run
 watchdog-never-signals@@wdterm=  :##wdkill=  :@@timeout_kills_the_whole_group_of_the_shellcheck file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_claims_before_it_signals_and_is_reaped_without_term
 signals-do-not-stop-the-workers@@termkill=    :##killesc=    :@@signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace
-watchdog-claims-after-it-signals@@wdclaim=  :##wdkill=  mkdir "$T/to.$1" 2>/dev/null || exit 0; kill -KILL -- "-$sc" 2>/dev/null@@watchdog_claims_before_it_signals_and_is_reaped_without_term watchdog_outcome_is_deterministic_at_the_boundary
+claim-is-not-exclusive@@wonclaim=: > "$T/to.$1" 2>/dev/null && won=1@@file_timeout_is_a_tool_error watchdog_outcome_is_deterministic_at_the_boundary
+watchdog-claims-after-it-signals@@wdclaim=  :##wdkill=  ( set -C; : > "$T/to.$1" ) 2>/dev/null || exit 0; kill -KILL -- "-$sc" 2>/dev/null@@watchdog_claims_before_it_signals_and_is_reaped_without_term watchdog_outcome_is_deterministic_at_the_boundary
 watchdog-reaped-with-term-not-kill@@wdreap=  if [ "$won" = 1 ]; then kill -TERM "$wd" 2>/dev/null; fi@@watchdog_claims_before_it_signals_and_is_reaped_without_term
 group-kill-replaced-by-killing-xargs-only@@termkill=    kill -TERM "$xpid" 2> /dev/null##killesc=    :@@signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace
 output-sort-removed@@sortmap=cp "$T/map" "$T/map.sorted"@@symlink_to_tracked_script_is_one_invocation links_in_any_creation_order_give_the_same_output

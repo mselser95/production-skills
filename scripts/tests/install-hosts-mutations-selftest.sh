@@ -229,7 +229,7 @@ probe_verify_paths() { newhomes; putbase codex; chmod -R u+w "$CX/skills/prod-op
   chmod -R a-w "$CX/skills/prod-ops"; manifest_rewrite codex; run "$1" --verify --host codex; [[ $RC == 2 ]]; }
 probe_first_fail() { newhomes; PATH="$SHIM/cp:$PATH" FAIL_TOOL=cp FAIL_PAT='*/stage/skills/prod-curate' FAIL_MARK="$T/ff$n" run "$1" --host codex
   [[ $RC == 7 && ! -e "$CX/prod-skills.manifest" && "$(snap "$CX")" == "" ]]; }
-probe_lock_live()  { newhomes; mkdir "$CL/.prod-skills.lock"; echo "$$" > "$CL/.prod-skills.lock/pid"; run "$1" --host claude; [[ $RC == 6 ]]; }
+probe_lock_live()  { newhomes; echo "$$" > "$CL/.prod-skills.lock"; run "$1" --host claude; [[ $RC == 6 ]]; }
 probe_modes()      { local um; um="$(umask)"; newhomes; rmdir "$CX"; umask 000; run "$1" --host codex; umask "$um"
   [[ $RC == 0 && -z "$(find "$CX" -mindepth 1 \( -perm -g+w -o -perm -o+w \) -not -type l)" && "$(modes "$CX" | grep ' prod-skills.manifest$' | cut -d' ' -f1)" == 0444 ]] || return 1
   [[ "$(python3 -I -c 'import os,sys;print("%o"%(os.stat(sys.argv[1]).st_mode&0o777))' "$CX")" == 755 && "$(python3 -I -c 'import os,sys;print("%o"%(os.stat(sys.argv[1]).st_mode&0o777))' "$CX/agents")" == 755 ]]; }
@@ -261,9 +261,9 @@ probe_race()       { newhomes; putbase claude; mkmini "$1"
 probe_sig()        { local b; newhomes; putbase claude; mkmini "$1"; printf '\nv2\n' >> "$MI/prod-curate/SKILL.md"; b="$(snap "$CL")"; : > "$T/cnt$mk"
   PATH="$SHIMMV:$PATH" SIG_AT=11 SIG_NAME=TERM SIG_CNT="$T/cnt$mk" grun 60 - "$MIS" --host claude          # the aside of the 6th unit: moved aside, not yet moved in
   [[ $RC == 143 && "$(snap "$CL")" == "$b" ]]; }
-probe_lock_dead()  { newhomes; mkdir "$CL/.prod-skills.lock"; ( : ) & wait $!; echo "$!" > "$CL/.prod-skills.lock/pid"; run "$1" --host claude
-  [[ $RC == 6 && -d "$CL/.prod-skills.lock" ]] && grep -q 'is not running' "$T/err"; }
-probe_lock_escape() { newhomes; mkdir "$CL/.prod-skills.lock"; printf '\033[31mEVIL-OWNER\n' > "$CL/.prod-skills.lock/pid"; run "$1" --host claude
+probe_lock_dead()  { newhomes; ( : ) & wait $!; echo "$!" > "$CL/.prod-skills.lock"; run "$1" --host claude
+  [[ $RC == 6 && -f "$CL/.prod-skills.lock" ]] && grep -q 'is not running' "$T/err"; }
+probe_lock_escape() { newhomes; printf '\033[31mEVIL-OWNER\n' > "$CL/.prod-skills.lock"; run "$1" --host claude
   [[ $RC == 6 ]] && ! LC_ALL=C grep -q -e EVIL -e "$(printf '\033')" "$T/err"; }
 probe_notoml_utf8() { newhomes; mkmini "$1"; printf -- '---\nname: prod-u8\ndescription: bad \377 byte\ntools: Read\n---\nb\n' > "$MI/agents/prod-u8.md"
   PATH="$NOTOML:$PATH" run "$MIS" --host codex; [[ $RC == 1 && ! -e "$CX/agents/prod-u8.toml" ]]; }
@@ -341,17 +341,17 @@ red "stage created with a clobbering mkdir -p at a predictable name" probe_plant
   '  st="$work/stage/skills/$s"' '  st="$cfg/skills/.prod-stage.$$.$s"' \
   '  mkdir "$st" && [[ ! -L "$st" ]] && cp -R "$src/$s/." "$st" || fail_step "cannot copy skill $s"' '  mkdir -p "$st" && cp -R "$src/$s/." "$st/" || fail_step "cannot copy skill $s"'
 red "cleanup globs .prod-work.* (deletes a leftover it did not create)" probe_stale_work \
-  '  for p in "${locks[@]:-}"; do [[ -n "$p" ]] && { rm -f "$p/pid"; rmdir "$p" 2>/dev/null; }; done' \
+  '  for p in "${locks[@]:-}"; do [[ -z "$p" ]] || rm -f "$p"; done' \
   '  rm -rf "$cfg"/.prod-work.* 2>/dev/null
-  for p in "${locks[@]:-}"; do [[ -n "$p" ]] && { rm -f "$p/pid"; rmdir "$p" 2>/dev/null; }; done'
+  for p in "${locks[@]:-}"; do [[ -z "$p" ]] || rm -f "$p"; done'
 red "rename into an existing destination without the free-name re-check" probe_race \
   '  [[ ! -e "$d" && ! -L "$d" ]] || fail_step "$d appeared while installing; not moving anything into it"' ':'
 red "signal handler exits immediately (between move-aside and move-in)" probe_sig "trap 'sig=143' TERM" "trap 'exit 143' TERM"
 red "lock stolen when its owner is dead" probe_lock_dead \
   'echo "install: stale lock $lk$old: its owner, pid $pid, is not running. Not stealing it: remove it with:  rm -rf '"'"'$lk'"'"'" >&2; exit 6' \
-  'rm -rf "$lk"; mkdir "$lk"; return 0'
+  'rm -rf "$lk"; return 0'
 red "pid file content echoed raw" probe_lock_escape \
-  'and its owner is unreadable (a stale lock' 'and its owner is unreadable ($(cat "$lk/pid" 2>/dev/null)) (a stale lock'
+  'and its owner is unreadable (a stale lock' 'and its owner is unreadable ($(cat "$lk" 2>/dev/null)) (a stale lock'
 red "no-tomllib path writes a role without the UTF-8 check" probe_notoml_utf8 'valid_utf8 "$f" || {' 'true || {'
 red "codex verify compares paths only (expected row taken from the manifest)" probe_verify_consistent \
   "\$(cd \"\$vw\" && shasum -a 256 \"\$n.toml\" | sed 's|  |  ./|')" "\$(printf '%s\\n' \"\$man_agent_rows\" | grep -F \"  ./\$n.toml\")"

@@ -448,26 +448,26 @@ p_lock() { local pa r1 r2 ra
   [[ $r1 == 6 && $r2 == 6 && $ra == 0 ]] || return 1
   run "$MIS" --verify --host both; [[ $RC == 0 ]] || return 1
   [[ ! -e "$CL/.prod-skills.lock" && ! -e "$CX/.prod-skills.lock" ]] || return 1                # removed on exit
-  mkdir "$CL/.prod-skills.lock"; touch -t 200001010000 "$CL/.prod-skills.lock"                  # an old lock is reported, never stolen
-  run "$MIS" --host claude; [[ $RC == 6 ]] && grep -q 'Not stealing' "$T/err" && [[ -d "$CL/.prod-skills.lock" ]]
+  ( set -C; : > "$CL/.prod-skills.lock" ); touch -t 200001010000 "$CL/.prod-skills.lock"                  # an old lock is reported, never stolen
+  run "$MIS" --host claude; [[ $RC == 6 ]] && grep -q 'Not stealing' "$T/err" && [[ -f "$CL/.prod-skills.lock" ]]
 }
 check "two installs: the second exits 6 'another install is running'; final state verifies; locks removed on exit; an old lock is never stolen" p_lock
 p_pidfiles() { local kind err_size
   for kind in fifo symlink big escape dead live; do
-    newhomes; mkmini; mkcanary; mkdir "$CL/.prod-skills.lock"
+    newhomes; mkmini; mkcanary
     case "$kind" in
-      fifo)    mkfifo "$CL/.prod-skills.lock/pid" ;;
-      symlink) echo 4242 > "$CAN/pidtarget"; ln -s "$CAN/pidtarget" "$CL/.prod-skills.lock/pid" ;;
-      big)     python3 -I -c 'import sys; sys.stdout.write("AB" * (2500 * 1024))' > "$CL/.prod-skills.lock/pid" ;;     # 5 MB
-      escape)  printf '\033[31mEVIL-OWNER\033]0;pwned\007\n' > "$CL/.prod-skills.lock/pid" ;;
-      dead)    ( : ) & wait $!; echo "$!" > "$CL/.prod-skills.lock/pid" ;;                                              # a pid that has exited
-      live)    echo "$$" > "$CL/.prod-skills.lock/pid" ;;
+      fifo)    mkfifo "$CL/.prod-skills.lock" ;;
+      symlink) echo 4242 > "$CAN/pidtarget"; ln -s "$CAN/pidtarget" "$CL/.prod-skills.lock" ;;
+      big)     python3 -I -c 'import sys; sys.stdout.write("AB" * (2500 * 1024))' > "$CL/.prod-skills.lock" ;;     # 5 MB
+      escape)  printf '\033[31mEVIL-OWNER\033]0;pwned\007\n' > "$CL/.prod-skills.lock" ;;
+      dead)    ( : ) & wait $!; echo "$!" > "$CL/.prod-skills.lock" ;;                                              # a pid that has exited
+      live)    echo "$$" > "$CL/.prod-skills.lock" ;;
     esac
     grun 20 - "$MIS" --host claude
     [[ $RC == 6 ]] || { echo "     $kind: rc=$RC (124 = hang)"; return 1; }
     err_size="$(wc -c < "$T/err" | tr -d ' ')"; (( err_size < 700 )) || { echo "     $kind: $err_size bytes on stderr"; return 1; }
     case "$kind" in dead|live) ;; *) ! LC_ALL=C grep -q -e 'EVIL' -e 'ABAB' -e "$(printf '\033')" -e 4242 "$T/err" || { echo "     $kind: file content echoed"; return 1; } ;; esac
-    [[ -d "$CL/.prod-skills.lock" ]] || { echo "     $kind: the lock was removed"; return 1; }
+    [[ -e "$CL/.prod-skills.lock" || -L "$CL/.prod-skills.lock" ]] || { echo "     $kind: the lock was removed"; return 1; }
     case "$kind" in
       dead) grep -q 'stale lock' "$T/err" && grep -q 'is not running' "$T/err" && grep -q "rm -rf '$CL/.prod-skills.lock'" "$T/err" || return 1 ;;
       live) grep -q 'another install is running' "$T/err" || return 1 ;;
@@ -480,9 +480,9 @@ p_lock_create() {
   newhomes; mkmini; chmod 555 "$CL"
   if [[ -w "$CL" ]]; then chmod 755 "$CL"; echo "     (skipped: permissions are not enforced here, e.g. root)"; skipped=$((skipped+1)); return 0; fi
   run "$MIS" --host claude; chmod 755 "$CL"
-  [[ $RC == 7 ]] && grep -q 'cannot create the lock directory' "$T/err" && grep -qi 'permission denied' "$T/err" && ! grep -q 'another install' "$T/err"
+  [[ $RC == 7 ]] && grep -q 'cannot create the lock file' "$T/err" && grep -qi 'permission denied' "$T/err" && ! grep -q 'another install' "$T/err"
 }
-check "a read-only config dir: exit 7 'cannot create the lock directory' with the reason, not 'another install is running'" p_lock_create
+check "a read-only config dir: exit 7 'cannot create the lock file' with the reason, not 'another install is running'" p_lock_create
 p_work_create() {
   newhomes; mkmini
   PATH="$SHIMMK:$PATH" run "$MIS" --host claude
