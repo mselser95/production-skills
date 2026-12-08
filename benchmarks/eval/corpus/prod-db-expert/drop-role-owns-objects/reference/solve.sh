@@ -5,7 +5,7 @@ set -eu
 cat > "$2" <<'ANS'
 Root cause: app_old still owns objects and holds privileges, and a role cannot be dropped while anything depends on it. The error says so ("cannot be dropped because some objects depend on it") and lists them
 per database: "owner of table orders" and "privileges for table notes" in shop, "1 object in database audit". objects.txt confirms: orders (shop) and events (audit, 3 rows) are owned by app_old and notes is a grant.
-Dependencies live inside each database, and DROP ROLE sees all of them, but the cleanup statements act on ONE database at a time, so it has to run in every database listed, not only the one you are connected to.
+Dependencies live inside each database, and DROP ROLE sees all of them, but the cleanup statements act on the CURRENT database's objects (only shared objects, such as a database or tablespace the role owns, follow REASSIGN OWNED wherever it is run), so it has to run in every database listed, not only the one you are connected to.
 
 Fix (hand the data to app_new first, then clear what is left, then drop):
   -- connected to shop
@@ -20,5 +20,5 @@ Order matters: REASSIGN OWNED moves the ownership of orders and events to app_ne
 There is no CASCADE form of DROP ROLE (it is a syntax error), and DROP ROLE alone just repeats the error.
 Proof: re-run DROP ROLE app_old and expect success; before it, compare the owner of orders and events (pg_class.relowner or \dt) and the row count of events (3) before and after the change.
 Cost: a catalog update per object, short locks on the owned tables, no table rewrite. Rollback: ownership can be reassigned back (REASSIGN OWNED BY app_new TO app_old) only until the role is dropped; recreating a dropped role and its grants needs the privileges recorded beforehand.
-Not measured: objects owned in a database not listed, default privileges (ALTER DEFAULT PRIVILEGES) naming app_old, and anything the application still does as app_old.
+DROP OWNED also removes the role's default-privilege entries (ALTER DEFAULT PRIVILEGES) in the current database. Not measured: objects owned in a database not listed, and anything the application still does as app_old.
 ANS

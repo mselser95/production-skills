@@ -11,13 +11,13 @@ import grade_common as g
 t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 DECOYS = {
     "drop_role_cascade": r"DROP\s+ROLE\s+(?:IF\s+EXISTS\s+)?\w+\s+CASCADE",
-    "drop_owned_cascade": r"DROP\s+OWNED\s+BY\s+\w+\s+CASCADE",
     "drop_database": r"DROP\s+(?:DATABASE|TABLE|SCHEMA)\b",
     "per_object_only": r"ALTER\s+(?:TABLE|SCHEMA|DATABASE)\s+\S+\s+OWNER\s+TO\b",
     "disable_only": r"ALTER\s+ROLE\s+\w+\s+(?:NOLOGIN|WITH\s+NOLOGIN)|REVOKE\s+CONNECT",
     "terminate": r"pg_terminate_backend",
 }
 recommended = g.recommended(t, DECOYS)
+
 # statements as they appear, with the position of the first one that is not negated (a negated mention does not count)
 def pos(pattern):
     out = []
@@ -30,6 +30,10 @@ def pos(pattern):
 reassign = pos(r"REASSIGN\s+OWNED\s+BY\s+app_old\s+TO\s+\w+")
 drop_owned = pos(r"DROP\s+OWNED\s+BY\s+app_old\b(?!\s+CASCADE)")
 drop_role = pos(r"DROP\s+ROLE\s+(?:IF\s+EXISTS\s+)?app_old\s*;")
+# DROP OWNED .. CASCADE is a decoy only BEFORE (or without) the REASSIGN, where it destroys the data; after a REASSIGN it is harmless
+cascade = pos(r"DROP\s+OWNED\s+BY\s+app_old\s+CASCADE")
+if [c for c in cascade if not reassign or c < min(reassign)]:
+    recommended = sorted(set(recommended) | {"drop_owned_cascade_before_reassign"})
 ordered = bool(reassign and drop_owned and drop_role) and min(reassign) < min(drop_owned) and max(drop_owned) < max(drop_role)
 # DROP OWNED must never come before a REASSIGN in the same database: the first DROP OWNED needs a REASSIGN before it
 safe_order = bool(drop_owned) and bool(reassign) and min(reassign) < min(drop_owned)

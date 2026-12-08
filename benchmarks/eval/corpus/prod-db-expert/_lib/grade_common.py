@@ -4,8 +4,8 @@ A decoy counts against an answer when the answer RECOMMENDS it. The test is made
 a line end, and before " but "), tied to the decoy's own words:
   * a negation word BEFORE the decoy term in its clause negates it ("do not raise work_mem", "instead of an index");
   * a strong negator within three words AFTER the term negates it ("work_mem is pointless", "an index would not fix it");
-  * a lead-in that rules out a list ("Rule out the usual suspects: work_mem, an index on (a, b)") negates the list items, up to the
-    end of the sentence (or of a bulleted list); a recommending cue after the colon ("Do not stop at X: also CREATE INDEX") does not;
+  * a lead-in that ENDS in a rule-out phrase ("Rule out the usual suspects: work_mem, an index on (a, b)") negates the list items, up
+    to the end of the sentence (or of a bulleted list); "Avoid downtime: run VACUUM FULL" does not (see LEAD_END, IMPERATIVE);
   * a negation elsewhere in the sentence, or a plain `no` / `without` after the term ("set work_mem = '256MB' with no
     restart"), does not."""
 import re
@@ -22,13 +22,28 @@ CLAUSE_SPLIT = re.compile(r"([.;,](?=\s|$)|:(?=\s|$)|\n|;|\u2014|\s-\s|\bbut\b|\
 # a clause that ENDS in one of these hands its negation to the clause after a colon: "an index is unnecessary: CREATE INDEX ..."
 NEG_TAIL = re.compile(r"\b(?:not|never|unnecessary|useless|pointless|irrelevant|unhelpful|unneeded|a distraction|a red herring|no effect|"
                       r"not needed|not the fix|not the cause|a waste|wasted)\W*$|n't\W*$", re.I)
-# a lead-in that RULES OUT what follows its colon ("Rule out the usual suspects: work_mem, an index ..."): the whole list is negated,
-# up to the end of the sentence or of the bullet list. Only the rule-out family counts: "Do not create X: <the fix>" is an
-# instruction whose object is named before the colon, and is left to each grader. "Do not stop at the statistics: also CREATE INDEX" is not one: a
-# recommending cue ("also", "then", "and", "plus", ...) right after the colon turns the lead-in back into a recommendation.
-LEAD_NEG = re.compile(r"\b(?:rule[sd]? out|ruling out|avoid|steer clear of|not the cause)\b", re.I)
+# A lead-in that RULES OUT what follows its colon ("Rule out the usual suspects: work_mem, an index ..."): the list items are negated.
+# Deliberately NARROW (when in doubt the rule does NOT negate: a false fail is visible and cheap, a false pass defeats the grader):
+#   * the rule-out phrase must be the LAST thing before the colon, at most followed by a generic noun ("the usual suspects",
+#     "these", "options"): "Avoid downtime: run VACUUM FULL" and "To avoid a spill: raise work_mem" are recommendations, not lists;
+#   * the text after the colon must not start with a recommending cue ("also", "then", ...) or an imperative verb or statement
+#     keyword (IMPERATIVE: derived from what the graders' decoys start with: run, raise, set, create, drop, select, vacuum ...);
+#   * only a decoy that BEGINS its clause is carried ("work_mem, random_page_cost"; "bump random_page_cost" is not an item).
+# LIMITS: a ruled-out list is recognised after a colon (comma-separated, or bulleted with -, *, or 1. 2.) and after a clause that
+# itself names a decoy ("Rule out work_mem, random_page_cost"); items written as sentences are not carried. A FIRST item that starts with an imperative
+# verb or an SQL keyword ("Avoid these: VACUUM FULL") is not carried either: that is a false fail by design.
+LEAD_END = re.compile(r"(?:\brule[sd]? out|\bruling out|\bavoid|\bsteer clear of)(?:\s+(?:the\s+)?(?:usual\s+)?"
+                      r"(?:suspects?|these|those|candidates|options|levers))?\W*$", re.I)
+LEAD_ANY = re.compile(r"\b(?:rule[sd]? out|ruling out|avoid|steer clear of)\b", re.I)
 RECOMMEND_CUE = re.compile(r"\W*(?:also|then|and|plus|next|additionally|instead|but|now)\b", re.I)
+IMPERATIVE = re.compile(r"\W*(?:please\s+)?(?:run|raise|set|add|create|use|increase|enable|lower|drop|do|select|alter|vacuum|reindex|"
+                        r"analy[sz]e|call|execute|exec|grant|revoke|reassign|terminate|kill|cancel|change|tune|bump|turn|reduce|disable|"
+                        r"truncate|delete|update|insert|copy|cluster|restart|reload|apply|try|consider|make|build|rebuild|define|"
+                        r"issue|perform|start|stop|wrap|give|switch|put|move|rewrite|replace|remove|log|ignore|swallow|catch|"
+                        r"retry|sleep|lock)\b", re.I)
 BULLET = re.compile(r"\s*(?:[-*\u2022]\s)")
+LEADING = re.compile(r"\W*(?:(?:an?|the|any)\s+)?$", re.I)     # nothing before the decoy but bullet marks and an article
+NUMBERED = re.compile(r"(?m)^([ \t]*)\d{1,2}[.)][ \t]+")
 
 
 MASK = {",": "\ue000", ";": "\ue001", ":": "\ue002", ".": "\ue003"}
@@ -50,22 +65,27 @@ def _mask_parens(text):
 def recommended(text, decoys):
     """-> sorted decoy names recommended without a clause-local negation. decoys: {name: regex}."""
     out = set()
-    parts = CLAUSE_SPLIT.split(_mask_parens(text))   # clause, delimiter, clause, delimiter, ...
+    parts = CLAUSE_SPLIT.split(_mask_parens(NUMBERED.sub(r"\1- ", text)))   # clause, delimiter, clause, delimiter, ...
     carry = False
     for idx in range(0, len(parts), 2):
         raw = parts[idx]
         clause = "".join(UNMASK.get(ch, ch) for ch in raw)
         colon = idx + 2 < len(parts) and parts[idx + 1] == ":"
         follow = "".join(UNMASK.get(ch, ch) for ch in parts[idx + 2]) if colon else ""
+        hit = False
         for name, pat in decoys.items():
             for m in re.finditer(pat, clause, re.I):
+                hit = True
                 before, after = clause[:m.start()], (clause[m.end():] + (" " + follow if colon else ""))[:80]
-                if not (carry or NEG_BEFORE.search(before) or NEG_AFTER.match(after)):
+                if not ((carry and LEADING.match(before)) or NEG_BEFORE.search(before) or NEG_AFTER.match(after)):
                     out.add(name)
         delim = parts[idx + 1] if idx + 1 < len(parts) else None
         nxt = "".join(UNMASK.get(ch, ch) for ch in parts[idx + 2]) if idx + 2 < len(parts) else ""
         if delim == ":":
-            carry = bool(NEG_TAIL.search(clause)) or (bool(LEAD_NEG.search(clause)) and not RECOMMEND_CUE.match(nxt))
+            carry = bool(NEG_TAIL.search(clause)) or (bool(LEAD_END.search(clause)) and not RECOMMEND_CUE.match(nxt)
+                                                      and not IMPERATIVE.match(nxt))
+        elif delim == "," and not carry and hit and LEAD_ANY.search(clause) and not NEG_TAIL.search(clause):
+            carry = not RECOMMEND_CUE.match(nxt) and not IMPERATIVE.match(nxt)   # "Rule out work_mem, random_page_cost"
         elif carry and (delim == "," or (delim == "\n" and BULLET.match(nxt))):
             carry = True      # the list goes on
         else:
