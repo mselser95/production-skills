@@ -138,6 +138,78 @@ def test_index_wait_is_bounded():
     assert len(gone.slept) == migrate.GSI_WAIT_ATTEMPTS
 
 
+class InUseFake(Fake):
+    """Like Fake, but the named write operations answer ResourceInUseException (the service refuses a second change while one is in flight)."""
+    def __init__(self, describe, refuse):
+        super().__init__(describe)
+        self.refuse = refuse
+
+    def send(self, op, payload, endpoint=None, timeout=None):
+        if op in self.refuse:
+            self.sent.append((op, payload))
+            raise DdbError("ResourceInUseException", "in flight", {})
+        return super().send(op, payload, endpoint, timeout)
+
+
+@test(False)
+def test_a_rerun_while_the_table_is_still_updating_fails_loudly_and_converges_later():
+    """create_gsi on a table that is UPDATING with the index absent: the one UpdateTable is refused, the error is raised (never retried blindly),
+    and nothing else is written. A later run, with the index present, writes nothing and returns."""
+    busy = InUseFake(lambda k: {"TableStatus": "UPDATING", "GlobalSecondaryIndexes": []}, {"UpdateTable"})
+    e = raises(DdbError, lambda: migrate.act_create_gsi({"gsi": GSI, "attribute_definitions": GSI_ATTRS}, "t", migrate.Env(send=busy.send, sleep=busy.slept.append)))
+    assert e.code == "ResourceInUseException"
+    assert [o for o, _ in busy.sent].count("UpdateTable") == 1, "an uncertain write is not retried blindly"
+    later = Fake(lambda k: table_desc("ACTIVE"))
+    migrate.act_create_gsi({"gsi": GSI, "attribute_definitions": GSI_ATTRS}, "t", migrate.Env(send=later.send, sleep=later.slept.append))
+    assert not any(o == "UpdateTable" for o, _ in later.sent), "the converged run writes nothing"
+
+
+@test(False)
+def test_a_rerun_while_the_index_is_deleting_waits_and_never_issues_a_second_delete():
+    """delete_gsi with the index already DELETING (a first run sent the delete and died before recording): the run only waits for it to be gone."""
+    states = {1: "DELETING", 2: "DELETING"}
+    f = InUseFake(lambda k: table_desc(states[k]) if k in states else table_desc(None), {"UpdateTable"})
+    migrate.act_delete_gsi({"index_name": "gsi_a"}, "t", migrate.Env(send=f.send, sleep=f.slept.append))
+    assert not any(o == "UpdateTable" for o, _ in f.sent), "no second UpdateTable while the index is DELETING"
+    assert len(f.slept) == 1, "waited through DELETING"
+
+
+@test(False)
+def test_create_table_answering_resource_in_use_is_a_converge_not_a_failure():
+    """act_create_table and the ledger already treat ResourceInUse on CreateTable as 'another runner made it'; apply_tables (act_apply_schema)
+    does the same, verifies the key schema and carries on."""
+    import apply_tables
+    schema = apply_tables.load(migrate.SCHEMA_PATH)
+    name = schema["table_name"]
+    made = {"TableName": name, "TableStatus": "ACTIVE", "KeySchema": schema["key_schema"], "GlobalSecondaryIndexes": [{"IndexName": g["IndexName"], "IndexStatus": "ACTIVE"} for g in schema["global_secondary_indexes"]],
+            "DeletionProtectionEnabled": schema["deletion_protection"]}
+    sent = []
+
+    def fake_call(op, payload, endpoint=None, timeout=20):
+        sent.append(op)
+        if op == "DescribeTable":
+            if "CreateTable" not in sent:
+                raise DdbError("ResourceNotFoundException", "absent", {})
+            return {"Table": made}
+        if op == "CreateTable":
+            raise DdbError("ResourceInUseException", "another runner", {})
+        if op == "DescribeTimeToLive":
+            return {"TimeToLiveDescription": {"TimeToLiveStatus": "ENABLED", "AttributeName": schema["ttl"]["attribute"]}}
+        if op == "DescribeContinuousBackups":
+            return {"ContinuousBackupsDescription": {"PointInTimeRecoveryDescription": {"PointInTimeRecoveryStatus": "ENABLED" if schema["point_in_time_recovery"] else "DISABLED"}}}
+        return {}
+    real, apply_tables.call = apply_tables.call, fake_call
+    try:
+        apply_tables.apply(schema, None)
+        assert sent.count("CreateTable") == 1 and "UpdateTable" not in sent
+        made["KeySchema"] = [{"AttributeName": "OTHER", "KeyType": "HASH"}]
+        sent.clear()
+        e = raises(SystemExit, lambda: apply_tables.apply(schema, None))
+        assert "REFUSED" in str(e) and "key schema" in str(e), "a table another runner made with another key schema is refused"
+    finally:
+        apply_tables.call = real
+
+
 @test(False)
 def test_the_fingerprint_covers_the_files_a_step_references():
     with tempfile.TemporaryDirectory() as d:

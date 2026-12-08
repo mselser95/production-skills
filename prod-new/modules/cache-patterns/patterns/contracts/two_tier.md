@@ -15,7 +15,7 @@ Reference subject: `two_tier`. Vectors: `patterns/vectors/two_tier.json`. Readin
 
 ## Store requirements
 
-Rule 3 needs the atomic lease-guarded fill (see cache-aside's "Store requirements"). cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL. (Its README offers `SET NX PX` as a lock; that is the stampede lock, not this guard.)
+Rule 3 needs the atomic lease-guarded fill (see cache-aside's "Store requirements"). cache-redis provides `fill_if_lease` for the second-tier fill (the same sequence as cache-aside). It does not provide the invalidation bus: pub/sub and client tracking are denied to the application role, so a lost or delayed bus message stays bounded by the TTLs below.
 Without it configure `l2_guard: none`: a reader that loaded before a write leaves the old value in L2 for the whole L2 TTL, and every process copies it into L1 on each L2 hit (vector `two_tier.unguarded-l2-fill-leaves-the-old-value-until-the-l2-ttl`).
 
 ## Failure modes
