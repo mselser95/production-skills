@@ -15,6 +15,7 @@ Scale: A table queue is a sound first choice below roughly 1000 jobs per second;
 - Let a relay publish the committed rows later (the outbox pattern). [own: the relay is our pattern, not argued by the cited paper] [tools: db-postgres]
 - Claim rows with a skip-locked style select and a lease column (claimed_until), commit the claim, run the work, then mark done; a reaper reclaims expired leases. When the effect is inside the same database, mark done in the same transaction instead. [own: standard practice for competing consumers on one table] [tools: db-postgres]
 - Add a partial index on unpublished rows so the claim stays cheap as the table grows. [own: keeps the claim scan small] [tools: db-postgres]
+- Keep per-key order across several relays by claiming a row only when no earlier unpublished row of its key exists, and read only rows whose inserting transaction is older than every open one, because ids are handed out at insert and not at commit. [own: a later id can commit first, and a cursor on id then skips the earlier row for good] [tools: db-postgres]
 - Give every message a stable id and make handlers idempotent, because the relay and workers can repeat. [cite: paper:idempotence-not-medical-condition]
 - Keep entities that must change together inside one scope of atomicity and talk to other scopes by messages. [cite: paper:life-beyond-distributed-transactions]
 ```sql
@@ -27,7 +28,7 @@ RETURNING id, payload;
 ```
 ## Avoid
 - A two-phase commit across the database and a broker; use the outbox instead. [cite: paper:life-beyond-distributed-transactions]
-- Several relays with skip-locked claims, except when per-key order is not required, since they lose it. [own: parallel claimers interleave rows of one key]
+- Several relays with plain skip-locked claims, except when per-key order is not required or the claim carries the per-key test above, since they lose it. [own: parallel claimers interleave rows of one key]
 - Never-pruned queue tables, which bloat and slow every claim. [own: dead rows degrade index scans badly]
 - Long transactions holding claimed rows during slow external calls. [own: locks and vacuum pressure both grow]
 ## Trade-offs
