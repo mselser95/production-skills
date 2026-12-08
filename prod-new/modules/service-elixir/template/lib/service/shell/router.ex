@@ -12,7 +12,7 @@ defmodule Service.Shell.Router do
 
   alias Service.Core.Event
   alias Service.Orchestration.LedgerServer
-  alias Service.Shell.{Lifecycle, Logs, Metrics, Observability, Trace}
+  alias Service.Shell.{Lifecycle, Logs, Metrics, Observability, Recovery, Trace}
 
   @max_query 512
   @routes ["/healthz", "/readyz", "/metrics", "/balance", "/deposit", "/withdraw"]
@@ -65,7 +65,7 @@ defmodule Service.Shell.Router do
   defp dispatch("GET", ["healthz"], conn, _ctx), do: reply(conn, 200, "ok\n")
 
   defp dispatch("GET", ["readyz"], conn, ctx) do
-    if Lifecycle.ready?(ctx.lifecycle), do: reply(conn, 200, "ready\n"), else: reply(conn, 503, "draining\n")
+    if Lifecycle.ready?(ctx.lifecycle), do: recovered_or_not(conn, ctx), else: reply(conn, 503, "draining\n")
   end
 
   defp dispatch("GET", ["metrics"], conn, ctx), do: reply(conn, 200, Metrics.scrape(ctx.metrics))
@@ -123,5 +123,10 @@ defmodule Service.Shell.Router do
     conn
     |> put_resp_content_type("text/plain")
     |> send_resp(status, body)
+  end
+
+  # not ready while the writer has not finished rebuilding from the journal, nor after a recovery that failed
+  defp recovered_or_not(conn, ctx) do
+    if Recovery.recovered?(ctx.recovery), do: reply(conn, 200, "ready\n"), else: reply(conn, 503, "recovering\n")
   end
 end

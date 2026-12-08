@@ -3,6 +3,7 @@
 <tree> is a copy of kafka/ (no generated files). Each mutant: control green, swap ONE string in the shared tree, require the
 rule's id RED, restore. Imported checkers: nothing is re-loaded per mutant but the files themselves."""
 import os
+import re
 import sys
 sys.dont_write_bytecode = True
 root, tree = sys.argv[1], sys.argv[2]
@@ -13,6 +14,20 @@ import kafka_topics as T  # noqa: E402
 NL = "\n"
 K = f"{tree}/kafka"
 passed = failed = 0
+# SELFTEST_ONLY=<regex> runs only the cases whose printed label matches (the bash half reads the same variable); SELFTEST_COUNT_ONLY=1 runs none and prints
+# `kafka_selftest.py: count N` (every case, the filter ignored). A run prints `kafka_selftest.py: selected S of N`: every case registers through want().
+CNT = os.environ.get("SELFTEST_COUNT_ONLY")
+ONLY = os.environ.get("SELFTEST_ONLY")
+total = selected = 0
+
+
+def want(label):
+    global total, selected
+    total += 1
+    if CNT or (ONLY and not re.search(ONLY, label)):
+        return False
+    selected += 1
+    return True
 
 
 def red(label, errs, rule):
@@ -40,6 +55,9 @@ def swap(rel, a, b):
 
 def conf_case(rule, rel, a, b):
     global failed
+    label = f"{rule}  ({rel}: {(a or 'new file')[:40]!r})"
+    if not want(label):
+        return
     ctl = C.verify(tree)
     if ctl:
         print(f"RED-CONTROL {rule} {rel}: {ctl[:2]}")
@@ -50,7 +68,7 @@ def conf_case(rule, rel, a, b):
         failed += 1
         return
     try:
-        red(f"{rule}  ({rel}: {(a or 'new file')[:40]!r})", C.verify(tree), rule)
+        red(label, C.verify(tree), rule)
     finally:
         undo()
 
@@ -101,6 +119,9 @@ base_text = open(TP).read()
 
 def topic_case(rule, a, b, lock=False):
     global failed
+    label = f"topics:{rule}  ({a[:36]!r} -> {b[:24]!r})"
+    if not want(label):
+        return
     run = lambda text: T.check(__import__("yaml").safe_load(text)["topics"], SCH, LOCK if lock else None, False)
     if run(base_text):
         print(f"RED-CONTROL topics:{rule}")
@@ -110,7 +131,7 @@ def topic_case(rule, a, b, lock=False):
         print(f"  vacuous: {a[:40]!r}")
         failed += 1
         return
-    red(f"topics:{rule}  ({a[:36]!r} -> {b[:24]!r})", run(base_text.replace(a, b, 1)), rule)
+    red(label, run(base_text.replace(a, b, 1)), rule)
 
 
 for rule, a, b, lk in (("RF", "replication_factor: 3", "replication_factor: 1", 0), ("MINISR", "min_insync_replicas: 2", "min_insync_replicas: 1", 0),
@@ -129,10 +150,16 @@ for rule, a, b, lk in (("RF", "replication_factor: 3", "replication_factor: 1", 
 spec = T.load(TP)
 d = "".join(f"Topic: {n}\tTopicId: x\tPartitionCount: {p}\tReplicationFactor: 3\tConfigs: min.insync.replicas=2,cleanup.policy={c},retention.ms={r},max.message.bytes=1048576,segment.bytes=1073741824\n"
             for n, p, c, r in (("orders.created.v1", 3, "delete", 604800000), ("orders.created.v1.dlq", 1, "delete", 1209600000), ("customers.state.v1", 3, "compact", -1)))
-if T.drift(spec, "prod", d):
+if not want("topics:DRIFT"):
+    pass
+elif T.drift(spec, "prod", d):
     print("RED-CONTROL DRIFT")
     failed += 1
 else:
     red("topics:DRIFT", T.drift(spec, "prod", d.replace("PartitionCount: 3", "PartitionCount: 2", 1)), "DRIFT")
+if CNT:
+    print(f"kafka_selftest.py: count {total}")
+    sys.exit(0)
+print(f"kafka_selftest.py: selected {selected} of {total}")
 print(f"kafka_selftest.py: {passed} RED with green controls, {failed} failed")
 sys.exit(1 if failed else 0)

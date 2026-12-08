@@ -29,6 +29,22 @@ defmodule Service.Orchestration.SeenWindow do
     end
   end
 
+  @doc """
+  Adds an id the way the journal's replay sees it: an id already in the window moves to the back (the position of its
+  LAST occurrence), where `add/2` leaves a member where it is. Only recovery uses it; O(n) for a re-seen id, O(1) otherwise.
+  """
+  @spec replay(t(), String.t()) :: t()
+  def replay(%__MODULE__{} = window, id) do
+    if MapSet.member?(window.ids, id) do
+      add(
+        %{window | order: :queue.filter(&(&1 != id), window.order), ids: MapSet.delete(window.ids, id)},
+        id
+      )
+    else
+      add(window, id)
+    end
+  end
+
   @spec size(t()) :: non_neg_integer()
   def size(%__MODULE__{ids: ids}), do: MapSet.size(ids)
 

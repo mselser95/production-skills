@@ -15,11 +15,19 @@ t="$work/t"; mkdir -p "$t/scripts"; cp -R "$root/kafka" "$t/kafka"; cp "$root"/s
 rm -rf "$t/kafka/tls" "$t/kafka/observability/jmx/"*.jar
 find "$t/kafka/secrets" -type f ! -name '.gitignore' ! -name '*.example' -delete
 pass=0; fail=0; NL=$'\n'
+# SELFTEST_ONLY=<regex> runs only the cases whose printed label matches ("<RULE>  (<file>: <from>)", "ok-edit (...)", "<RULE|ok>  (<label>)", "ONCE <regex>",
+# "ONE <label>", "topics:..."; the python half reads the same variable), and FAILS when it matches none; an unselected case does none of its work.
+# SELFTEST_COUNT_ONLY=1 prints `would run: N ok` (N = every case the full run reports, the filter ignored) and exits 0 before any case executes.
+# Every case registers (reg_ here, want() in kafka_selftest.py) and reports exactly once; the last case checks that, and the hook against this run.
+CNT=${SELFTEST_COUNT_ONLY:-}; N=0; S=0
+sel() { [[ -z ${SELFTEST_ONLY:-} || $1 =~ $SELFTEST_ONLY ]]; }
+reg_() { N=$((N + 1)); [[ -z $CNT ]] || return 1; sel "$1" || return 1; S=$((S + 1)); }
 chk() { bash "$root/scripts/kafka-check.sh" "$t" "$@" 2>&1; }
-ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: full check not green on the shared tree: ${ctl:0:300}"; exit 1; }
+if [[ -z $CNT ]]; then ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: full check not green on the shared tree: ${ctl:0:300}"; exit 1; }; fi
 
 mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
   local rule="$1" f="$t/kafka/$2" out
+  reg_ "$rule  ($2: ${3:0:40})" || return 0
   if [[ -z $3 ]]; then printf '%s' "$4" >"$f"
   else
     cp "$f" "$work/orig"; local c; c="$(<"$f")"
@@ -31,13 +39,14 @@ mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
   if grep -q "^FAIL $rule:" <<<"$out"; then echo "RED   $rule  ($2: ${3:0:40})"; pass=$((pass + 1)); else echo "NOT-RED $rule ($2): ${out:0:200}"; fail=$((fail + 1)); fi
 }
 keep() { # keep <relfile> <from> <to>: a LEGITIMATE edit; the check must stay green (guards the rule against false reds)
-  local f="$t/kafka/$1" out c; cp "$f" "$work/orig"; c="$(<"$f")"
+  local f="$t/kafka/$1" out c; reg_ "ok-edit ($1: ${2:0:40})" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"
   [[ $c == *"$2"* ]] || { echo "  vacuous: '$2' not in $1"; fail=$((fail + 1)); return; }
   printf '%s\n' "${c/"$2"/"$3"}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN ok-edit ($1: ${2:0:40})"; pass=$((pass + 1)); else echo "FALSE-RED ($1): ${out:0:200}"; fail=$((fail + 1)); fi
 }
 two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, applied in order, restored after; ok = the check stays green, RULE = it must report that rule
   local want="$1" label="$2" out c f; shift 2; local -a fl=()
+  reg_ "$want  ($label)" || return 0
   while (($#)); do f="$t/kafka/$1"; [[ -n ${bk[$1]:-} ]] || { cp "$f" "$work/bk.${#bk[@]}"; bk[$1]="$work/bk.${#bk[@]}"; }; fl+=("$1")
     c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); shift 3; continue; }
     printf '%s\n' "${c/"$2"/"$3"}" >"$f"; shift 3; done
@@ -48,7 +57,7 @@ two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, 
 }
 declare -A bk=()
 once() { # once <relfile> <from> <to> <regex>: after the edit exactly ONE finding line matches <regex> (one finding per alert, not per case)
-  local f="$t/kafka/$1" out c n; cp "$f" "$work/orig"; c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); return; }
+  local f="$t/kafka/$1" out c n; reg_ "ONCE $4" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); return; }
   printf '%s\n' "${c/"$2"/"$3"}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   n="$(grep -c "$4" <<<"$out")"; if [[ $n == 1 ]]; then echo "ONCE  $4"; pass=$((pass + 1)); else echo "NOT-ONCE ($n lines for $4)"; fail=$((fail + 1)); fi
 }
@@ -246,7 +255,7 @@ two ok "an order-only line then a second prerequisite line" Makefile "$BL" '' Ma
 two ok "gates named only after the order-only bar" Makefile "$BL" '' Makefile 'check-fast:' "${G2}check-fast: static | gates${NL}check-fast:"
 two ok "a variable prerequisite resolved one level" Makefile "$BL" '' Makefile 'check-fast:' "GATES = gates${NL}${G2}check-fast: \$(GATES)${NL}check-fast:"
 one() { # one <label> <from> <to>...: the Makefile reader gives exactly ONE CI-WIRED line (no avalanche, no pass)
-  local label="$1" out n; shift; local f="$t/kafka/Makefile" c; cp "$f" "$work/mkbk"; c="$(<"$f")"
+  local label="$1" out n; shift; reg_ "ONE $label" || return 0; local f="$t/kafka/Makefile" c; cp "$f" "$work/mkbk"; c="$(<"$f")"
   while (($#)); do [[ $c == *"$1"* ]] || { echo "  vacuous: '${1:0:30}'"; fail=$((fail + 1)); cp "$work/mkbk" "$f"; return; }; c="${c/"$1"/"$2"}"; shift 2; done
   printf '%s\n' "$c" >"$f"; out="$(chk --skip-conf)"; cp "$work/mkbk" "$f"; n="$(grep -c '^FAIL CI-WIRED' <<<"$out")"
   if [[ $n == 1 ]] && grep -q 'does not follow' <<<"$out"; then echo "ONE   $label"; pass=$((pass + 1)); else echo "NOT-ONE ($n CI-WIRED lines) $label: ${out:0:160}"; fail=$((fail + 1)); fi
@@ -254,8 +263,25 @@ one() { # one <label> <from> <to>...: the Makefile reader gives exactly ONE CI-W
 one "an unset make variable as a prerequisite" "$BL" '' 'check-fast:' "${G2}check-fast: \$(UNSET)${NL}check-fast:"
 one "a make function call as a prerequisite" "$BL" '' 'check-fast:' "${G2}check-fast: \$(addprefix x,y)${NL}check-fast:"
 one "a pattern prerequisite" "$BL" '' 'check-fast:' "${G2}check-fast: %.gate${NL}check-fast:"
-ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: shared tree not restored exactly: ${ctl:0:200}"; fail=$((fail + 1)); }
-py="$(python3 -I -B "$here/kafka_selftest.py" "$root" "$t" 2>&1)"; echo "$py" | grep -vE '^kafka_selftest'
-pp="$(grep -c '^RED   ' <<<"$py")"; pass=$((pass + pp)); grep -q '^kafka_selftest.py: .* 0 failed' <<<"$py" || fail=$((fail + 1))
+if [[ -n $CNT ]]; then
+  py="$(python3 -I -B "$here/kafka_selftest.py" "$root" "$t" 2>&1)"; pn="$(sed -n 's/^kafka_selftest.py: count \([0-9][0-9]*\)$/\1/p' <<<"$py")"
+  [[ -n $pn ]] || { echo "kafka-check-selftest: kafka_selftest.py gave no count: ${py:0:200}"; exit 1; }
+  N=$((N + pn))
+else
+  ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: shared tree not restored exactly: ${ctl:0:200}"; fail=$((fail + 1)); }
+  py="$(python3 -I -B "$here/kafka_selftest.py" "$root" "$t" 2>&1)"; echo "$py" | grep -vE '^kafka_selftest'
+  pp="$(grep -c '^RED   ' <<<"$py")"; pass=$((pass + pp))
+  pf="$(sed -n 's/^kafka_selftest.py: .*, \([0-9][0-9]*\) failed$/\1/p' <<<"$py")"; ps="$(sed -n 's/^kafka_selftest.py: selected \([0-9][0-9]*\) of \([0-9][0-9]*\)$/\1 \2/p' <<<"$py")"
+  if [[ -n $pf && -n $ps ]]; then fail=$((fail + pf)); S=$((S + ${ps% *})); N=$((N + ${ps#* })); else fail=$((fail + 1)); echo "kafka-check-selftest: kafka_selftest.py gave no verdict: ${py: -200}"; fi
+fi
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered, and every selected case
+# must have reported exactly once (a case that reports without registering, or registers and never reports, turns this red; checked while all is green)
+if reg_ "selftest-count the count hook equals this run, every case reported once"; then
+  hook="$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')"
+  if [[ $hook == "$N" ]] && { ((fail > 0)) || [[ $((pass + 1)) == "$S" ]]; }; then echo "COUNT selftest-count  (the count hook equals this run, every case reported once)"; pass=$((pass + 1))
+  else echo "NOT-COUNT selftest-count  (hook says '$hook', this run registered $N; selected $S, reported $((pass + fail)))"; fail=$((fail + 1)); fi
+fi
+[[ -z $CNT ]] || { echo "would run: $N ok"; exit 0; }
+if [[ -n ${SELFTEST_ONLY:-} && $S == 0 ]]; then echo "kafka-check-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
 echo "kafka-check-selftest: $pass ok (RED with green controls), $fail failed"
 ((fail == 0))
