@@ -204,8 +204,6 @@ d="$tmp/voice-ok"; mk "$d"; sa "$d" 's/Audits widgets\./Audits widgets; the myst
 out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "voice false positive (quoted 'my', mystery): $out"
 d="$tmp/time-ok"; mk "$d"; sa "$d" 's/Audits widgets\./Audits widgets from the "2026 edition" report./'
 out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "time false positive (year inside a quoted phrase): $out"
-d="$tmp/name-ok"; mk "$d"; sed -i.bak 's/^name: prod-a/name: prod-a/' "$d/prod-a/SKILL.md"; rm "$d/prod-a/SKILL.md.bak"
-out="$(run "$script" "$d")"; [[ "$out" != *"[name-dir]"* && "$out" != *"[name-hyphen]"* ]] && pass || fail "matching name flagged: $out"
 # trigger-overlap: same Use-when clause in two skills that never name each other is RED (>= 4 shared words, >= 0.6)
 ov() { # ov TAG : prod-a and prod-b share one Use-when clause and name nothing of each other
   local d="$tmp/$1"; mk "$d"
@@ -241,6 +239,71 @@ d="$tmp/w-time"; mk "$d"; echo "This check was recently added." >> "$d/prod-a/SK
 d="$tmp/w-cite"; mk "$d"; echo "The method is from a 2014 paper and works currently." >> "$d/prod-a/SKILL.md"
 out="$(run "$script" "$d")"; [[ "$out" != *"WARN"* ]] && pass || fail "a cited year or 'currently' in the body warned: $out"
 out="$(run "$script" "$tmp/clean")"; [[ "$out" != *"WARN"* ]] && pass || fail "clean tree prints a WARN"
+# reviewer round: quote forms, pronoun false reds, dated-number false reds, paraphrase overlap, unbalanced quote in the body
+dfx() { # dfx TAG 'description sentence' : prod-a with that sentence added to its description; sets out and rc
+  local d="$tmp/$1"; mk "$d"
+  printf '%s\n' '---' 'name: prod-a' 'description: >' "  Audits widgets. $2 Use when the user asks to audit a widget. Not for gadgets: prod-b." '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
+  out="$(run "$script" "$d")"; rc=$?
+}
+n=0
+while IFS= read -r line; do # GREEN: exempt quote forms and compounds that merely look like a pronoun or a date
+  n=$((n + 1)); dfx "g$n" "$line"
+  [[ $rc -eq 0 ]] && pass || fail "false red on honest text ($line): $out"
+done <<'EOT'
+Trigger phrase “fix my build” is exempt.
+Trigger phrase ‘fix my build’ is exempt.
+Trigger phrase 'fix my build' is exempt.
+The token ``as of 2025`` is literal.
+The token `as of 2025` is literal.
+Handles I/O-bound work.
+Covers the Phase I rollout.
+Runs in the US-East region.
+Listens on port 2049.
+Keeps a 2048-entry cache.
+Follows RFC 2119 keywords.
+Follows ISO 8601 (from 1988).
+Watches the currently-running jobs.
+EOT
+n=0
+while IFS= read -r line; do # RED: the real thing
+  n=$((n + 1)); dfx "r$n" "$line"
+  [[ $rc -eq 1 && "$out" == *"[desc-voice]"* ]] && pass || fail "voice not caught ($line): $out"
+done <<'EOT'
+I will check the widgets.
+We review the widgets.
+Fixes your repo.
+It doesn't help; it's your tool.
+EOT
+n=0
+while IFS= read -r line; do
+  n=$((n + 1)); dfx "t$n" "$line"
+  [[ $rc -eq 1 && "$out" == *"[desc-time]"* ]] && pass || fail "dated wording not caught ($line): $out"
+done <<'EOT'
+Valid as of 2025.
+Supported since 2024.
+Works with the format new in 2026.
+Changed in 2025.
+Released in May 2025.
+Snapshot 2025-03 only.
+It is currently supported.
+EOT
+# a lone quote swallows nothing across lines: the dated phrase on the next body line is still seen
+d="$tmp/w-quote"; mk "$d"; printf '%s\n' 'He said "oops' 'This check was recently added.' >> "$d/prod-a/SKILL.md"; warncase body-time w-quote
+# paraphrase: shared stems, no duplicated phrase -> trigger-overlap alone (and no trigger-dup)
+d="$tmp/ov-para"; ov "ov-para"
+sb "$d" 's/Use when the user asks to inspect broken widget bearings quickly\./Use when someone needs widget bearings inspected, broken ones, fast./'
+cov trigger-overlap ov-para
+out="$(run "$script" "$d")"; [[ "$out" != *"[trigger-dup]"* ]] && pass || fail "paraphrase fixture is also a trigger-dup: $out"
+# stemming: plural and -ing/-e forms meet (candidates/candidate, generating/generate)
+d="$tmp/ov-stem"; mk "$d"
+printf '%s\n' '---' 'name: prod-a' 'description: >' '  Audits widgets. Use when generating candidates for rotation bearings. Not for gadget builds.' '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
+printf '%s\n' '---' 'name: prod-b' 'description: >' '  Builds gadgets. Use when generate candidate for rotating bearing. Not for widget repairs.' '---' '# B' > "$d/prod-b/SKILL.md"
+out="$(run "$script" "$d")"; [[ "$out" == *"[trigger-overlap-warn]"*"candidat, generat"* ]] && pass || fail "plural/-ing forms not met by the stemmer: $out"
+# a valid hyphenated multi-part name is clean
+d="$tmp/name-ok"; mk "$d"; mkdir "$d/prod-c-d"
+printf '%s\n' '---' 'name: prod-c-d' 'description: >' '  Polishes sprockets. Use when the user asks to polish a sprocket. Not for widget audits (prod-a).' '---' '# C' > "$d/prod-c-d/SKILL.md"
+printf 'skills=(prod-a prod-b prod-c-d)\n' > "$d/install.sh"
+out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "valid hyphenated name flagged: $out"
 # empty tree is never a pass
 mkdir "$tmp/empty"; run "$script" "$tmp/empty" >/dev/null; [[ $? -ne 0 ]] && pass || fail "empty tree passed"
 

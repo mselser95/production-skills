@@ -60,13 +60,44 @@ WARNINGS = []
 # desc-voice: first/second-person pronouns. Source [1] says to write the description in the third person, because it is
 # injected into a system prompt and a point-of-view clash makes discovery worse. Quoted trigger phrases are what a USER
 # says ("fix my build"), so they are blanked before the check, as are backticked tokens.
-VOICE_RE = re.compile(r"\b(?:i|i'm|i'll|i've|me|my|mine|we|we'll|our|ours|us|you|you'll|your|yours)\b", re.I)
-QUOTED_RE = re.compile(r'"[^"]*"|`[^`]*`')
+# Exempt quote forms (a quote never spans lines, so blanking is per line): straight "..." , curly “...” and ‘...’, single '...'
+# (the opening ' must not follow a word character, so the apostrophe in "don't" opens nothing), and backticks of any run
+# length (`x`, ``x``).
+QUOTED_RE = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d|\u2018[^\u2019\n]*\u2019|(?<!\w)\'[^\'\n]*\'(?!\w)|`+[^`\n]*`+')
+# Second person and plural first person, any case, never inside a compound (you-know, we/they). 'us' is lowercase only
+# (US-East is a region); bare 'I' only when it is a pronoun in practice: not before / or -, not after a numeral-like noun
+# (Phase I, Type I), and followed by a lowercase word or a contraction ("I will", "I'm"). Still missed: a sentence-final "I".
+VOICE_RE = re.compile(r"(?<![\w/-])(?:(?i:me|my|mine|we|our|ours|you|your|yours)|us)(?![\w/-])")
+VOICE_I_RE = re.compile(r"(?<![\w/-])I(?:'m|'ll|'ve|'d|(?=\s+[a-z]))(?![/-])")
+VOICE_I_NOUN_RE = re.compile(r"\b(?:Phase|Type|Class|Tier|Level|Stage|Part|Group|Grade|Category|Annex|Appendix|Section|Step|Mode|Gen|Generation)\s+$")
+
+
+def unquote(text):
+    return "\n".join(QUOTED_RE.sub(" ", ln) for ln in text.split("\n"))
+
+
+def voice_hit(desc):
+    t = unquote(desc)
+    m = VOICE_RE.search(t)
+    if m:
+        return m.group(0)
+    for m in VOICE_I_RE.finditer(t):
+        if not VOICE_I_NOUN_RE.search(t[:m.start()]):
+            return m.group(0)
+    return None
+
+
 # desc-time / body-time: source [1] says not to put information that will become wrong (a date, "as of", "new in") in the
 # skill text; a date in a description never stops being a routing claim. Body hits are advisory (a dated note can be legit).
-TIME_RE = re.compile(r"\b(?:as of|new in|newly|currently|recently|now supports|at the moment|for now)\b|\b(?:19|20)\d{2}\b", re.I)
+# A bare year counts only with temporal context (in/since/as of/until/by/a month name before it, or -MM after it) and never
+# as part of an identifier, unit or hyphenated compound (RFC 2119, port 2049, 2048-entry, ISO 8601 (from 1988)).
+_YEAR = r"(?:19|20)\d{2}"
+_MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+TIME_RE = re.compile(r"(?<![\w-])(?:as of|new in|newly|currently|recently|now supports|at the moment|for now)(?![\w-])"
+                     r"|(?<![\w-])(?:(?:in|since|as of|until|by)|" + _MONTH + r")\s+" + _YEAR + r"(?!\w|-[A-Za-z])"
+                     r"|(?<![\w-])" + _YEAR + r"-(?:0[1-9]|1[0-2])(?![\w-])", re.I)
 # body text cites papers by year ("(2014)") and says "currently" about the present design: only the dated-claim phrases count there
-BODY_TIME_RE = re.compile(r"\b(?:as of (?:19|20)\d{2}|new in|newly (?:added|released)|recently|now supports|at the moment|for now)\b", re.I)
+BODY_TIME_RE = re.compile(r"(?<![\w-])(?:as of (?:19|20)\d{2}|new in|newly (?:added|released)|recently|now supports|at the moment|for now)(?![\w-])", re.I)
 BODY_WARN = 400  # body-budget: advisory at 80% of the 500-line cap in [1]; push long material to references/
 # trigger-overlap: pairwise keyword overlap of the 'Use when' clauses (a deterministic stand-in for the should/should-not
 # trigger tests of [1], which need a model). Overlap = shared / smaller set. Calibrated on the real tree: the closest real
@@ -224,8 +255,9 @@ def stale_paths(root, sd, rel_file, text, stats=None):
 def _stem(w):
     for suf in ("ing", "ed", "es", "s"):
         if w.endswith(suf) and len(w) - len(suf) >= 4:
-            return w[:-len(suf)]
-    return w
+            w = w[:-len(suf)]
+            break
+    return w[:-1] if w.endswith("e") and len(w) > 4 else w  # candidates/candidate, generating/generate meet
 
 
 def trigger_keywords(desc):
@@ -301,16 +333,16 @@ def audit_skill(root, s, corpus):
     if name and (name.startswith("-") or name.endswith("-") or "--" in name):
         add(p, "name-hyphen", "name %r has a leading/trailing hyphen or '--'" % name)
     if desc:
-        if VOICE_RE.search(QUOTED_RE.sub(" ", desc)):
-            add(p, "desc-voice", "description uses first/second person (%r); write it in the third person" % VOICE_RE.search(QUOTED_RE.sub(" ", desc)).group(0))
-        if TIME_RE.search(QUOTED_RE.sub(" ", desc)):
-            add(p, "desc-time", "description has time-sensitive wording (%r)" % TIME_RE.search(QUOTED_RE.sub(" ", desc)).group(0))
+        if voice_hit(desc):
+            add(p, "desc-voice", "description uses first/second person (%r); write it in the third person" % voice_hit(desc))
+        if TIME_RE.search(unquote(desc)):
+            add(p, "desc-time", "description has time-sensitive wording (%r)" % TIME_RE.search(unquote(desc)).group(0))
     nlines = len(body.split("\n"))
     if nlines > BODY_MAX:
         add(p, "body-lines", "body %d lines > %d" % (nlines, BODY_MAX))
     if BODY_WARN < nlines <= BODY_MAX:
         warn(p, "body-budget", "body %d lines, over the %d advisory line (hard cap %d): push long material to references/" % (nlines, BODY_WARN, BODY_MAX))
-    tm = BODY_TIME_RE.search(QUOTED_RE.sub(" ", body))
+    tm = BODY_TIME_RE.search(unquote(body))
     if tm:
         warn(p, "body-time", "body has time-sensitive wording (%r)" % tm.group(0))
     for r in local_refs(re.sub(r"-\n\s*", "-", text)):  # a path wrapped after a hyphen

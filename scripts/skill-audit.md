@@ -16,8 +16,8 @@ Sources: [1] Anthropic, "Skill authoring best practices"; [2] Claude Code sub-ag
 | desc-missing / desc-len / desc-xml | FAIL | [1] | non-empty, at most 1024 chars, no XML tag |
 | desc-when | FAIL | [1] | says WHEN to use the skill (a "Use when" style cue) |
 | desc-no-exclusion | FAIL | [3] | says when NOT to use it: a "not for <phrase>" clause or a hand-off naming another existing skill |
-| desc-voice | FAIL | [1] | third person: no I/me/my/we/our/you/your outside quoted trigger phrases and backticks |
-| desc-time | FAIL | [1] | no dated or time-relative wording ("as of", "new in", "currently", a year) outside quotes |
+| desc-voice | FAIL | [1] | third person: no me/my/we/our/you/your/lowercase us, and no pronoun "I" (followed by a lowercase word or 'm/'ll/'ve/'d, not after Phase/Type/Class-style nouns, not before `/` or `-`) outside the exempt quote forms |
+| desc-time | FAIL | [1] | no "as of", "new in", "newly", "currently", "recently", "now supports", "at the moment", "for now" (not inside a hyphenated compound), and no year after in/since/as of/until/by or a month name, or as YYYY-MM; a bare number such as port 2049, RFC 2119 or a 2048-entry cache is never a date |
 | trigger-dup | FAIL | [3] | no trigger phrase shared verbatim by two skills |
 | trigger-overlap | FAIL | [3] | "Use when" clauses sharing at least 4 normalised words and 60% of the smaller set, neither description naming the other skill |
 | trigger-overlap-warn | WARN | [3] | the same at 20% and 2 words; calibrated so cross-referenced real pairs (up to 0.27) are quiet |
@@ -28,6 +28,11 @@ Sources: [1] Anthropic, "Skill authoring best practices"; [2] Claude Code sub-ag
 | install-missing / install-extra, skill-nested, skill-md-missing | FAIL | [3] | the `install.sh` skills list and the directories agree |
 | agent-field / agent-model | FAIL | [2] | agents carry name (= file stem), description, tools and a model alias |
 
+Exempt quote forms for desc-voice, desc-time and body-time (blanked per line; a quote never spans lines): "straight double",
+curly double and curly single quotes, 'single quotes' (only when the opening mark does not follow a word character, so the
+apostrophe of "don't" opens nothing), and backticks of any run length. Stemming for the overlap rules strips -ing/-ed/-es/-s
+and a trailing e, so candidate/candidates and generate/generating meet.
+
 Not rules, on purpose: a table of contents on long references, reference nesting through `preamble.md`, consistent terminology
 (not mechanically checkable).
 
@@ -37,7 +42,7 @@ Not rules, on purpose: a table of contents on long references, reference nesting
   keywords of the "Use when" clauses; they are a hermetic stand-in. Real trigger quality needs the eval harness under
   `benchmarks/eval/` with a live model, which this tool never runs.
 - Meaning: a description can pass every rule and still mislead; a body can contradict a gate.
-- Voice is detected by pronoun words only; imperative or "Use this to ..." phrasing is not flagged.
+- Voice is detected by pronoun words only (a sentence-final "I" is missed); imperative or "Use this to ..." phrasing is not flagged.
 
 ## Known advisory findings on the real tree (2026-12-08)
 
