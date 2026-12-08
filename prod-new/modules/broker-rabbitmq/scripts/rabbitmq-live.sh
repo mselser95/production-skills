@@ -101,6 +101,16 @@ part_auth() {
 
 part_delivery() {
   boot || return
+  # the EFFECTIVE policy and arguments of orders.work, read from the running broker: a definitions file that drifted is caught here
+  local eff
+  eff=$(rc list_queues -p app name arguments effective_policy_definition 2>&1 | grep -F 'orders.work' | tr -d '\r')
+  echo "      effective: $eff"
+  local want miss=0
+  for want in '{"x-queue-type","quorum"}' '{<<"dead-letter-exchange">>, orders.dlx}' '{<<"dead-letter-strategy">>, at-least-once}' '{<<"delivery-limit">>, 5}' '{<<"overflow">>, reject-publish}'; do
+    case "$eff" in *"$want"*) ;; *) echo "      effective policy lacks $want"; miss=$((miss+1));; esac
+  done
+  case "$eff" in *x-delivery-limit*|*x-dead-letter*|*x-overflow*) echo "      the queue itself carries policy-like arguments"; miss=$((miss+1));; esac
+  [ "$miss" -eq 0 ] && ok "effective orders.work: quorum, delivery-limit 5, DLX orders.dlx, at-least-once, reject-publish, no queue-level overrides" || bad "effective policy of orders.work drifted ($miss)"
   # shellcheck disable=SC2046
   drill "publisher confirms: 3 messages confirmed; mandatory publish to an unbound key is returned" cl publish $(cred app) --count 3 --tag survive
   docker kill "$name" >/dev/null 2>&1; docker start "$name" >/dev/null 2>&1

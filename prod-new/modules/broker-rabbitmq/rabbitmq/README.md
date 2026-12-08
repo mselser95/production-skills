@@ -66,7 +66,7 @@ rule) and the live lane reads the effective value back where it can.
 | `disk_free_limit.absolute` | `1GB` | at least the memory watermark (RabbitMQ guidance); the default 50 MB is too low for the quorum WAL. Free space below it raises the disk alarm and blocks every publisher |
 | `consumer_timeout` | `600000` | 10 minutes (judgement; the default is 30). A consumer that holds a delivery longer has its channel closed and the message redelivered. It must exceed your slowest handler |
 | `max_message_size` | `1048576` | 1 MiB (judgement); bounds a hostile or buggy publisher (the default is 16 MiB) |
-| `max_channels_per_connection` | `128` | judgement; bounds channel leaks per connection (this is the current key name; the old `channel_max` is still accepted as an alias; the 4.4.1 broker logs a rename warning for it) |
+| `max_channels_per_connection` | `128` | judgement; bounds channel leaks per connection (this is the current key name; the 4.4.1 broker logged `channel_max was renamed to max_channels_per_connection` when the old name was set; whether the old name is still honoured was not verified) |
 | `heartbeat` | `30` | seconds; dead peers are detected in about a minute |
 
 Not set on purpose: `loopback_users` (the `guest` user does not exist: definitions replace the default user),

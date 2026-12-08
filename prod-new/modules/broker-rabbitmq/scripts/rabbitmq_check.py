@@ -162,7 +162,7 @@ if re.search(r"(?m)^\s*env_file\s*:", compose):
 ENV_ALLOW = {"RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS"}
 env = re.search(r"(?m)^([ \t]+)environment:[ \t]*\n((?:\1[ \t]+\S.*\n)+)", b)
 for ln in (env.group(2).split("\n") if env else []):
-    mk = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*:", ln)
+    mk = re.match(r"\s*(?:-\s*)?[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?\s*[:=]", ln)   # map form `K: v` and list form `- K=v`
     if mk and mk.group(1) not in ENV_ALLOW:
         red("secrets", "environment key %s is not in the allowlist %s" % (mk.group(1), sorted(ENV_ALLOW)))
     if re.search(r"(?i)pass|secret|token|cookie|key", ln):
@@ -372,6 +372,27 @@ if {(q.get("vhost"), q.get("name")) for q in queues} != {("app", "orders.work"),
     red("definitions-schema", "the queues must be exactly orders.work and orders.dead in vhost app")
 if sorted((bd.get("vhost"), bd.get("source"), bd.get("destination"), bd.get("destination_type"), bd.get("routing_key")) for bd in defs.get("bindings", [])) != sorted([("app", "orders.ex", "orders.work", "queue", "orders.created"), ("app", "orders.dlx", "orders.dead", "queue", "orders.dead")]):
     red("definitions-schema", "the bindings must be exactly orders.ex->orders.work (orders.created) and orders.dlx->orders.dead (orders.dead), both queue bindings")
+POLICIES = {
+    "orders-work": ("^orders\\.work$", "queues", 10, {"delivery-limit": 5, "max-length": 10000, "max-length-bytes": 104857600, "overflow": "reject-publish",
+                    "dead-letter-exchange": "orders.dlx", "dead-letter-routing-key": "orders.dead", "dead-letter-strategy": "at-least-once"}),
+    "orders-dead": ("^orders\\.dead$", "queues", 10, {"max-length": 100000, "max-length-bytes": 1073741824, "overflow": "reject-publish"}),
+}
+for pol in defs.get("policies", []):
+    want = POLICIES.get(pol.get("name"))
+    if want and (pol.get("pattern"), pol.get("apply-to"), pol.get("priority"), pol.get("definition")) != want:
+        red("definitions-schema", "policy %s must be exactly pattern %s, apply-to %s, priority %s, definition %s (a tie or a wider pattern lets another policy win)" % ((pol.get("name"),) + want))
+for q in queues:
+    if q.get("arguments") != {"x-queue-type": "quorum"}:
+        red("definitions-schema", "queue %s arguments must be exactly {\"x-queue-type\": \"quorum\"}: the policy carries the rest, and a queue argument can override a policy (found %s)" % (q.get("name"), q.get("arguments")))
+if sorted(vhosts) != ["app"]:
+    red("definitions-schema", "the vhosts must be exactly [app] (found %s)" % sorted(vhosts))
+for pm in perms:
+    if pm.get("vhost") != "app":
+        red("definitions-auth", "user %s has permissions on vhost %s: only app exists in the closed world" % (pm.get("user"), pm.get("vhost")))
+TAGS = {"admin": ["administrator"], "app": [], "monitor": ["monitoring"]}
+for u in users:
+    if u.get("name") in TAGS and u.get("tags") != TAGS[u.get("name")]:
+        red("definitions-auth", "user %s tags %s must be exactly %s" % (u.get("name"), u.get("tags"), TAGS[u.get("name")]))
 if {p.get("name") for p in defs.get("policies", [])} != {"orders-work", "orders-dead"}:
     red("definitions-schema", "the policies must be exactly orders-work and orders-dead")
 for u in users:
