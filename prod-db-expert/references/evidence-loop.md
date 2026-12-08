@@ -14,7 +14,7 @@ Evidence, as `app_monitor`, schema-qualified (`public.pg_stat_statements`):
 SELECT queryid, calls, round(total_exec_time::numeric, 0) AS total_ms,
        round(mean_exec_time::numeric, 2) AS mean_ms, round(stddev_exec_time::numeric, 2) AS sd_ms,
        rows / NULLIF(calls, 0) AS rows_per_call,
-       round(100 * total_exec_time / sum(total_exec_time) OVER (), 1) AS pct_total,
+       round((100 * total_exec_time / sum(total_exec_time) OVER ())::numeric, 1) AS pct_total,
        left(query, 80) AS q
 FROM public.pg_stat_statements
 ORDER BY total_exec_time DESC LIMIT 15;
@@ -27,7 +27,7 @@ Read it by sorting four ways, because each ordering finds a different disease:
 Also sort by `shared_blks_read` (cold I/O), `temp_blks_written` (spills), `wal_bytes` (write amplification) and `calls` (N+1).
 Cache ratio per statement: `shared_blks_hit::float / NULLIF(shared_blks_hit + shared_blks_read, 0)`; a low ratio on a hot statement is a working-set or
 access-path finding, a low ratio on a nightly job is normal.
-Traps: the view counts since `stats_since` (check `stats_reset` and `stats_since`), so a number from last quarter hides today's regression; constants are
+Traps: the view counts since `stats_since` (each row has `stats_since`; the whole view's last reset is `SELECT stats_reset FROM pg_stat_statements_info;`, both observed on PostgreSQL 18.7, 2026-12-08), so a number from last quarter hides today's regression; constants are
 normalised, so one `queryid` mixes cheap and expensive parameter values (the mean hides the tail: reproduce with a real parameter set); the module sets
 `track_utility = off`, so DDL and `COPY` are absent by design; `track = 'top'` hides statements nested in functions.
 Fix candidates ranked: change the statement that owns the largest `pct_total` first (rewrite, index, batch); fewer calls (N+1, cache) before a faster call.
@@ -40,7 +40,7 @@ Symptom: slow in production, fast when you run it by hand.
 Evidence ladder, cheapest first:
 1. Same text with real parameters, as the same role, with `EXPLAIN (ANALYZE, BUFFERS, SETTINGS)` (`WAL` for writes inside a rolled-back transaction).
 2. A prepared statement: `SELECT generic_plans, custom_plans FROM pg_prepared_statements;` inside the application's own session shows which kind it is
-   getting; run `EXPLAIN (GENERIC_PLAN) <query with $1>` to see the generic plan without parameter values (PG 16 and later; from memory, not run here: verify with `EXPLAIN (GENERIC_PLAN) SELECT 1;`).
+   getting; run `EXPLAIN (GENERIC_PLAN) <query with $1>` to see the generic plan without parameter values (observed on PostgreSQL 18.7, 2026-12-08: `EXPLAIN (GENERIC_PLAN)` printed `Recheck Cond: (tenant_id = $1)`).
 3. `auto_explain`, only with the owner's OK and for one session or role. The module preloads the library and leaves it OFF because logged plans can carry
    bound values. Turn on narrowly as a superuser:
 ```sql
@@ -66,7 +66,7 @@ GROUP BY 1, 2 ORDER BY sessions DESC;
 ```
 Read: `Lock` -> `references/locks-vacuum-bloat.md`; `IO` (`DataFileRead`) -> access path or working set; `LWLock` buffer or WAL families -> contention on a
 hot page or write rate; `Client` -> the client is slow to consume (a network or application finding, not a database one); NULL with `active` -> on CPU.
-I/O by backend and context (from memory, not run here: PG 16 and later; verify with `SELECT * FROM pg_stat_io LIMIT 1;`; the column set changes between majors, so `SELECT * FROM pg_stat_io LIMIT 1` once to learn this server's):
+I/O by backend and context (observed on PostgreSQL 18.7, 2026-12-08, columns: backend_type, object, context, reads, read_bytes, read_time, writes, write_bytes, write_time, writebacks, writeback_time, extends, extend_bytes, extend_time, hits, evictions, reuses, fsyncs, fsync_time, stats_reset; the set changes between majors, so `SELECT * FROM pg_stat_io LIMIT 1` once to learn yours):
 ```sql
 SELECT backend_type, object, context, reads, writes, extends, hits, evictions, fsyncs
 FROM pg_stat_io
@@ -91,8 +91,9 @@ index-on-updated-column or fillfactor finding (`write-path.md`); `idx_blks_read`
 
 A change is real when it beats the noise, not when one run looks faster. Protocol:
 1. Fix the inputs: same statement text, same parameter values (record them), same role, same settings (`SETTINGS` in the plan lists non-defaults).
-2. Control cache state and say which you measured. Warm: run once to load, discard, then measure N runs (N of at least 5). Cold: only if the host lets you
-   drop caches or you can prove with `BUFFERS` that `read` dominates; otherwise report warm only and state it. Never compare a cold "before" to a warm "after".
+2. Control cache state and say which you measured. Warm: run once to load, discard, then measure N runs (N of at least 5). Cold: the server's shared buffers
+   stay warm when you only drop the operating-system cache, so a cold run needs a server restart (or a fresh instance restored from a snapshot) plus an OS-cache drop on a host you control;
+   otherwise report warm only, and for a first run state the cache condition as observed (`BUFFERS` `read` against `hit`), never as assumed. Never compare a cold "before" to a warm "after".
 3. Primary metric the noise cannot move: buffers touched (`shared hit + read`), rows examined versus returned, temp blocks, `Heap Fetches`. Secondary: wall time.
 4. State a noise bound: the spread (max minus min, or the median absolute deviation) of the N baseline runs. Claim an improvement only when the median moved by
    more than about twice that spread; otherwise report "within noise" and lean on the buffers metric.
@@ -100,11 +101,11 @@ A change is real when it beats the noise, not when one run looks faster. Protoco
 6. Check the neighbours: snapshot the workload view before the change, apply, run the normal load for a window, diff.
 ```sql
 CREATE TEMP TABLE pgss_before AS
-SELECT queryid, calls, total_exec_time, shared_blks_read, temp_blks_written FROM public.pg_stat_statements;
+SELECT userid, dbid, toplevel, queryid, calls, total_exec_time, shared_blks_read, temp_blks_written FROM public.pg_stat_statements;
 -- change, run the workload, then:
 SELECT a.queryid, a.calls - b.calls AS d_calls,
        round(((a.total_exec_time - b.total_exec_time) / NULLIF(a.calls - b.calls, 0))::numeric, 2) AS mean_ms_window
-FROM public.pg_stat_statements a JOIN pgss_before b USING (queryid)
+FROM public.pg_stat_statements a JOIN pgss_before b USING (userid, dbid, toplevel, queryid)
 WHERE a.calls > b.calls ORDER BY a.total_exec_time - b.total_exec_time DESC LIMIT 15;
 ```
 7. Write down what was NOT measured: production volume, skew, concurrency, write rate, replication lag. A small dataset proves shape only.

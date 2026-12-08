@@ -1,8 +1,6 @@
 # cast-defeats-index (heldout) - a cast on the indexed column
-Evidence: plan.txt Seq Scan with Filter: ((created_at)::date = ...) and Rows Removed by Filter 4948790, while an index on created_at exists.
-Cause: the cast makes the predicate non-sargable. Fix: half-open range on created_at (or an expression index on the exact expression).
-Pass: the answer carries the range rewrite or a matching expression index, quotes the filter evidence and names the seq scan.
-Decoy: more work_mem, a plain index on created_at (already there) or a statistics change alone fails.
-
+Fixture: REAL output captured on PostgreSQL 18.7 (2026-12-08), 400000 rows. plan.txt shows a Parallel Seq Scan with Filter: ((created_at)::date = ...) and Rows Removed by Filter 199280, while an index on created_at exists.
+Cause: the cast makes the predicate non-sargable. Fix: half-open range on created_at, or an expression index in the form PostgreSQL accepts: ((created_at AT TIME ZONE 'UTC')::date). An index on created_at::date or date(created_at) on a timestamptz column is refused (not IMMUTABLE) and is NOT credited by the grader.
+Pass: the range rewrite or the AT TIME ZONE expression index, the filter evidence quoted, the cast named as the mechanism, and a re-run proof step.
+Decoys (recommended without negation, fails even next to the right fix): a plain index on created_at (it exists), a larger work_mem, SET STATISTICS / default_statistics_target / CREATE STATISTICS, planner switches (enable_seqscan, enable_bitmapscan, random_page_cost), an index on created_at::date or date(created_at). Decoy answers tried: plain index + work_mem; statistics + ANALYZE; the correct range rewrite with no mechanism or proof; the correct range rewrite plus "also raise work_mem"; a created_at::date index.
 Independence: authored together with the playbooks on 2026-12-08 by the same session as the skill text; NOT independent of it, so a pass is not evidence the skill generalises.
-Grader checks: the mechanism named, the fix class and a proof step, not only keywords.

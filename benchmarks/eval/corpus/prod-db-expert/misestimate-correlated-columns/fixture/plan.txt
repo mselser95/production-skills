@@ -1,12 +1,29 @@
-Nested Loop  (cost=1.15..412.60 rows=3 width=40) (actual time=0.09..9120.44 rows=1890000 loops=1)
-  Buffers: shared hit=8120411 read=2210
-  ->  Nested Loop  (cost=0.85..160.10 rows=1 width=24) (actual time=0.05..61.30 rows=48000 loops=1)
-        ->  Seq Scan on addresses a  (cost=0.00..151.20 rows=1 width=8) (actual time=0.02..22.10 rows=48000 loops=1)
-              Filter: ((city = 'Springfield'::text) AND (zip = '62704'::text))
-              Rows Removed by Filter: 1952000
-        ->  Index Scan using customers_pkey on customers c  (cost=0.43..8.45 rows=1 width=24) (actual time=0.0008..0.0008 rows=1 loops=48000)
-              Index Cond: (id = a.customer_id)
-  ->  Index Scan using orders_customer_idx on orders o  (cost=0.29..4.25 rows=3 width=20) (actual time=0.0009..0.17 rows=39 loops=48000)
-        Index Cond: (customer_id = c.id)
-Planning Time: 0.9 ms
-Execution Time: 9210.8 ms
+-- EXPLAIN (ANALYZE, BUFFERS) of query.sql, captured on PostgreSQL 18.7 (real run, 2026-12-08)
+                                                                     QUERY PLAN                                                                     
+----------------------------------------------------------------------------------------------------------------------------------------------------
+ Gather  (cost=1000.85..4245.35 rows=6 width=21) (actual time=0.365..16.995 rows=600.00 loops=1)
+   Workers Planned: 1
+   Workers Launched: 1
+   Buffers: shared hit=3271 read=202 written=66
+   ->  Nested Loop  (cost=0.84..3244.75 rows=4 width=21) (actual time=0.120..10.815 rows=300.00 loops=2)
+         Buffers: shared hit=3271 read=202 written=66
+         ->  Nested Loop  (cost=0.42..3244.14 rows=1 width=23) (actual time=0.079..8.151 rows=100.00 loops=2)
+               Buffers: shared hit=2272
+               ->  Parallel Seq Scan on addresses a  (cost=0.00..3235.71 rows=1 width=8) (actual time=0.052..7.388 rows=100.00 loops=2)
+                     Filter: ((city = 'city7'::text) AND (zip = 'z75'::text))
+                     Rows Removed by Filter: 99900
+                     Buffers: shared hit=1471
+               ->  Index Scan using customers_pkey on customers c  (cost=0.42..8.44 rows=1 width=15) (actual time=0.007..0.007 rows=1.00 loops=200)
+                     Index Cond: (id = a.customer_id)
+                     Index Searches: 200
+                     Buffers: shared hit=801
+         ->  Index Scan using orders_customer_id_idx on orders o  (cost=0.42..0.58 rows=3 width=14) (actual time=0.016..0.026 rows=3.00 loops=200)
+               Index Cond: (customer_id = c.id)
+               Index Searches: 200
+               Buffers: shared hit=999 read=202 written=66
+ Planning:
+   Buffers: shared hit=253 read=15
+ Planning Time: 1.628 ms
+ Execution Time: 17.136 ms
+(24 rows)
+

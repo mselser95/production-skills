@@ -12,16 +12,17 @@ db.orders.find({ tenantId: 7, status: "open" }).sort({ createdAt: -1 }).limit(50
 db.orders.find({ tenantId: 7, status: "open" }).sort({ createdAt: -1 }).limit(50).explain("allPlansExecution")   // also shows the candidates that lost
 ```
 Read, in order:
-1. `nReturned` versus `totalKeysExamined` versus `totalDocsExamined`: keys much larger than returned means the index bounds are loose (a range on an early field); docs much larger than
-   keys means a post-fetch filter (the predicate is not in the index). Near 1 is ideal; above about 10 deserves a better index.
+1. `nReturned` versus `totalKeysExamined` versus `totalDocsExamined`: in an index-scan-then-fetch plan documents examined cannot exceed keys examined (each fetch follows a key).
+   Keys far above returned: the index bounds are loose (a range on an early field, or a predicate the index only partly covers). Docs about equal to keys, both far above returned: a filter applied
+   AFTER the fetch (the predicate is not in the index, or only a prefix is). Docs 0 with keys above 0: a covered query. Near 1 is ideal; above about 10 deserves a better index.
 2. Stage tree: `COLLSCAN` (no usable index), `IXSCAN` then `FETCH`, an in-memory `SORT` (the sort order is not supplied by the index; check `usedDisk` and the 100 MB sort limit), `SORT_MERGE`
    (an `$in` on an early field produced several sorted streams, merged), `PROJECTION_COVERED` (covered).
 3. `indexBounds` in the `IXSCAN`: `[MinKey, MaxKey]` on a field means that field is scanned without bounds, usually because an earlier field is a range or the predicate does not match the key.
 4. `executionTimeMillisEstimate` per stage: where the time goes; `rejectedPlans` and the plan cache (`$planCacheStats`) show whether a cached plan is stale.
 Fixes ranked: a compound index following equality, sort, range (ESR): `db.orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 })`; a partial index when the filter is a fixed
 subset (`partialFilterExpression: { status: "open" }`; the query's predicate must imply the partial filter or the index is not used); a covered query (all filtered and returned fields in the
-index, `_id` excluded or indexed); `hint()` only as a diagnostic, never as the fix. 8.0 adds persistent query settings (`setQuerySettings`; from memory, not run here: verify with `db.version()` and `db.adminCommand({ getQuerySettings: 1 })`) that attach an index hint to a query shape
-without a code change: a stop-gap with the same blast radius as any pinned plan.
+index, `_id` excluded or indexed); `hint()` only as a diagnostic, never as the fix. MongoDB 8.0 is said to add persistent query settings that attach an index hint to a query shape
+without a code change (from memory, not run here: the exact command and how to read the settings are unverified; check the 8.0 release documentation for your server before using it): a stop-gap with the same blast radius as any pinned plan.
 Risks: each index costs write time and cache; building one on a large collection competes with traffic: build on a secondary-first schedule off peak and watch replication lag.
 Prove: the same `explain("executionStats")` after the change: keys and docs examined near returned, no `SORT` stage, time down; plus `$indexStats` over a full cycle shows the new index in use and none newly idle.
 Stop: when the plan is index-only on the right index and the time is serialisation or network, the fix is projection or result size; if the access pattern needs joins across big collections, hand to `prod-architect`.
@@ -67,7 +68,7 @@ Cost: a wider index, more write cost. Prove: docs examined 0, latency down. Stop
 ## Playbook E: write and storage costs
 
 - Write amplification is index count: `$indexStats` over a full cycle finds idle indexes; drop only after a cycle and with a rebuild plan (hide first: `db.coll.hideIndex("name")` lets you test without dropping).
-- Large updates: batch with `bulkWrite` (ordered false when order does not matter) in bounded groups; an unbounded array that grows on each update moves and rewrites the document (use a separate collection or bucket).
+- Large updates: batch with `bulkWrite` (ordered false when order does not matter) in bounded groups; an unbounded array that grows on each update makes ever larger documents and runs into the 16 MiB cap (use a separate collection or the bucket pattern).
 - Retention: a TTL index deletes in the background in a single thread and is not instant; large expiry waves lag behind; partition by time into collections when drops must be cheap.
 - Transactions: keep them short; multi-document transactions on hot documents retry on write conflicts (`TransientTransactionError`): the application must retry the whole transaction.
 Evidence: `db.currentOp()`, `serverStatus().opcounters`, `$collStats` storage stats, replication lag from the replica set status. Prove with throughput and lag during the change.

@@ -28,11 +28,12 @@ INSERT INTO app.stock (sku, qty) VALUES ($1, $2)
 ON CONFLICT (sku) DO UPDATE SET qty = EXCLUDED.qty
 WHERE app.stock.qty IS DISTINCT FROM EXCLUDED.qty;
 ```
-The `WHERE` makes an unchanged row a no-op: no new version, no WAL, no index churn. Fixes ranked: add the no-op guard; use `DO NOTHING` when losing the race is fine;
-for many rows use `MERGE` (PostgreSQL 15 and later; in 18 `RETURNING` can name `old` and `new`; both from memory, not run here: verify with `SELECT version();` and a rolled-back `MERGE ... RETURNING old.col, new.col` on a scratch table) so one statement states insert, update and delete branches; if conflicts
-are the common case, split into an `UPDATE` first and `INSERT` only for the misses.
-Risks: `MERGE` has weaker concurrency guarantees than `ON CONFLICT` under simultaneous inserts of the same key (it can raise a unique violation instead of retrying): keep `ON CONFLICT` for contended keys.
-Prove: dead tuples and WAL per 1000 rows before and after; plan shows fewer `Tuples Inserted` rewrites.
+The `WHERE` makes an unchanged row skip the update: no new row version, no index entries. It still locks the row. Observed on PostgreSQL 18.7, 2026-12-08 (`EXPLAIN (ANALYZE, WAL)`, one unchanged
+row): with the guard `Rows Removed by Conflict Filter: 1` and `WAL: records=1 bytes=54` (the row lock); without it `records=2 bytes=122` (a new version); `DO NOTHING` wrote no WAL. So the guard cuts
+WAL and bloat, it does not remove all writes. Fixes ranked: add the no-op guard; use `DO NOTHING` when losing the race is fine; if conflicts are the common case, split into an `UPDATE`
+first and `INSERT` only for the misses. `MERGE` (PostgreSQL 15 and later; in 18 `RETURNING` can name `old` and `new`, observed on PostgreSQL 18.7, 2026-12-08: `MERGE ... RETURNING merge_action(), old.v, new.v` and `INSERT ... ON CONFLICT ... RETURNING old.v, new.v` both ran) is a way to state insert, update and delete branches in one statement, not a speedup; do not choose it for speed.
+Risks: `MERGE` has weaker concurrency guarantees than `ON CONFLICT` under simultaneous inserts of the same key (observed on PostgreSQL 18.7, 2026-12-08, with a second session inserting the same key and committing: the `MERGE` failed with `duplicate key value violates unique constraint`, the `INSERT ... ON CONFLICT DO UPDATE` waited and took the conflict path): keep `ON CONFLICT` for contended keys.
+Prove: dead tuples and WAL per 1000 rows before and after; `EXPLAIN (ANALYZE, WAL)` shows fewer WAL records for unchanged rows.
 Stop: if the same few rows are updated by many sessions, the cost is row-lock contention, not the upsert: redesign the hot row (append events and aggregate; `references/locks-vacuum-bloat.md`).
 
 ## Playbook C: bulk backfill or large UPDATE/DELETE
@@ -40,17 +41,27 @@ Stop: if the same few rows are updated by many sessions, the cost is row-lock co
 Symptom: one statement touches millions of rows; replicas lag, autovacuum falls behind, locks pile up, the statement runs past `statement_timeout`.
 Evidence: row estimate of the target set; `pg_stat_replication` lag; `n_dead_tup` growth; WAL rate from `pg_stat_wal`.
 Read: a single transaction holds its locks and its xmin for the whole run, makes dead tuples that cannot be cleaned until it ends, and ships one burst of WAL.
-Fix: bounded batches by key range, each its own transaction, with a pause that responds to lag.
+Fix: bounded batches by primary key, one transaction per batch, a plain row lock bounded by `lock_timeout`, a pause that responds to lag.
+Do NOT combine `FOR UPDATE SKIP LOCKED` with a keyset high-water mark. Observed on PostgreSQL 18.7, 2026-12-08, with a second session holding row 3: a batch of 5 with
+`SKIP LOCKED` returned `max(id) = 6`, so the next batch started above 6 and row 3 stayed unmigrated for good; and a batch whose candidate rows are all locked returns `n = 0`,
+which a "stop on zero" loop reads as finished. `SKIP LOCKED` suits a queue where any row may be taken in any order, not a sweep that must visit every row.
 ```sql
+SET lock_timeout = '2s';
+BEGIN;
 WITH batch AS (
-  SELECT id FROM app.events WHERE migrated = false AND id > $1 ORDER BY id LIMIT 5000 FOR UPDATE SKIP LOCKED
+  SELECT id FROM app.events WHERE id > $1 AND NOT migrated ORDER BY id LIMIT 5000 FOR UPDATE
 ), done AS (
   UPDATE app.events e SET migrated = true FROM batch WHERE e.id = batch.id RETURNING e.id
 )
 SELECT max(id) AS last_id, count(*) AS n FROM done;
+COMMIT;
+SELECT EXISTS (SELECT 1 FROM app.events WHERE NOT migrated) AS work_left;
 ```
-Loop in the application or a job: pass `last_id` back as `$1`, stop on `n = 0`, sleep when replica lag exceeds the owner's bound, and run `VACUUM (ANALYZE) app.events`
-(or let autovacuum) every few hundred thousand rows. Needs an index that serves the `WHERE ... id >` order, or each batch rescans. Keyset on the primary key beats `OFFSET`.
+Loop in the application or a job: pass `last_id` back as `$1` (start at 0). If a batch fails with `canceling statement due to lock timeout` (observed: the error names the locked tuple),
+roll back and retry the SAME batch with the same `$1` after a short backoff; never advance the mark past a batch that did not commit. Commit per batch. Between batches sleep while
+replica lag (`pg_stat_replication`, `replay_lag`) exceeds the owner's bound, and let autovacuum or a separate `VACUUM (ANALYZE) app.events` (not inside the batch transaction) keep up.
+Terminate on the explicit check: when a batch returns `n = 0`, run the `work_left` query; `false` ends the job, `true` means rows remain below the mark (inserted late or changed
+back), so restart from `$1 = 0`. The `id > $1` order needs the primary-key index; keyset beats `OFFSET`.
 Fixes ranked: batch the existing statement; for a rewrite of most of the table, build a new table and swap (`references/partitioning.md`, shadow table); `ALTER TABLE ... ADD COLUMN`
 with a constant default is metadata-only, a volatile default or a type change rewrites: `references/locks-vacuum-bloat.md`.
 Risks: batches are not atomic as a whole: the job must be idempotent and resumable (the `migrated` flag or the high-water `id`); readers see a half-migrated table, so

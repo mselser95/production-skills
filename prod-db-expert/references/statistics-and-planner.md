@@ -32,7 +32,7 @@ ANALYZE addresses;
 ```
 `dependencies` fixes equality filters where one column determines the other; `ndistinct` fixes the group count in `GROUP BY a, b`; `mcv`
 handles combinations of common values (also ranges and OR). Expressions are allowed in the column list. Rollback: `DROP STATISTICS s_city_zip;`.
-Inspect with `SELECT * FROM pg_stats_ext WHERE statistics_name = 's_city_zip';`. Prove it: the first misestimated node now lands within a few times of actual.
+Choose the kinds for the problem, not all three by default: observed on PostgreSQL 18.7, 2026-12-08, on 200000 rows where `zip` determines `city` (1000 zips, 100 cities), the estimate for one pair was about 2 rows with kinds `(dependencies, ndistinct, mcv)` or `(mcv)` alone (the default MCV list of 100 cannot hold 1000 pairs, and a pair outside it is estimated from the list's remainder), about 199 with `(dependencies)` alone (200 actual). Start with the kind that matches the symptom and re-check the estimate. Inspect with `SELECT * FROM pg_stats_ext WHERE statistics_name = 's_city_zip';`. Prove it: the first misestimated node now lands within a few times of actual.
 
 ## Generic versus custom plans
 

@@ -13,7 +13,7 @@ Read: a plain view is only a stored query that is expanded in place, so the plan
 `OFFSET`, window functions where the predicate is not on the partition key, set operations in some forms, aggregates where the predicate is on an aggregate result, `SECURITY BARRIER`
 views (leakproof functions only may run before the view's own filters), and volatile functions. Layered views (a view of a view of a view) multiply joins that a flat query would drop.
 Fixes ranked: remove the barrier by moving the filter key into the view's partition or grouping key; reduce layers (one view per purpose, no view over a view just to rename columns);
-`security_invoker = true` (PG 15 and later; from memory, not run here: verify with `CREATE VIEW v WITH (security_invoker = true) AS SELECT 1;` in a rolled-back transaction) so the caller's privileges and row-level security apply instead of the owner's, then recheck the plan since policies add filters;
+`security_invoker = true` (PG 15 and later; observed on PostgreSQL 18.7, 2026-12-08: `CREATE VIEW ... WITH (security_invoker = true)` succeeded) so the caller's privileges and row-level security apply instead of the owner's, then recheck the plan since policies add filters;
 `LATERAL` or a function-style parameterised query when the view cannot expose its filter; a materialised view when the cost is the aggregate and not the filter.
 Prove: plan of the view query equals, in node types and buffers, the plan of the inlined query; row set equal on a sample.
 Stop: if the view is a model shared by many teams and every change breaks someone, a table at a stable name decouples them (`views-and-materialisation.md`, "When a view should become a table").
@@ -43,7 +43,7 @@ FROM pg_stat_activity WHERE query ILIKE 'refresh materialized view%';
 ```
 Read: plain `REFRESH` takes `ACCESS EXCLUSIVE` and rebuilds everything: readers wait. `REFRESH ... CONCURRENTLY` builds the new contents on the side and applies a diff, so readers keep
 working, but it needs at least one UNIQUE index on the view that covers all rows (not partial, not on an expression), the view must already be populated, and it costs more time and
-temporary space than a plain refresh; it cannot run inside a transaction block. Time grows with the view's size, not with the change volume.
+temporary space than a plain refresh; it CAN run inside a transaction block (observed on PostgreSQL 18.7, 2026-12-08: `BEGIN; REFRESH MATERIALIZED VIEW CONCURRENTLY ...; COMMIT;` succeeded), unlike `CREATE INDEX CONCURRENTLY`, which fails there with `cannot run inside a transaction block`; it also refuses an unpopulated view (`CONCURRENTLY cannot be used when the materialized view is not populated`) and a view whose only unique index is partial (`HINT: Create a unique index with no WHERE clause`). Time grows with the view's size, not with the change volume.
 Fixes ranked: add the unique index and use `CONCURRENTLY`; refresh less often if the staleness budget allows; shrink the view (aggregate coarser, keep only the recent window and union the
 recent live tail at query time); move to incremental maintenance (Playbook D) when refresh time approaches the staleness budget; schedule the refresh outside the peak.
 Prove: reader latency during a refresh (measure with the refresh running), refresh duration versus the staleness budget, row-set equality between view and its defining query after a refresh.
@@ -60,7 +60,7 @@ Two designs, with the failure each hides:
    transaction as the update, so a retry never double counts (make the fold idempotent per batch).
 The late-commit horizon problem: a worker that reads "rows with id above the last seen" can skip a row whose transaction committed AFTER a later id was already read (ids and timestamps
 are assigned before commit, not at it). Fixes, safest first: a single sequencer that stamps a publish number after commit and a worker that reads by that number; or a safety lag, reading
-only rows older than the longest transaction you tolerate (bounded by `idle_in_transaction_session_timeout` and `statement_timeout`), with the lag stated in the staleness contract.
+only rows older than the longest transaction you tolerate, with the lag stated in the staleness contract. That bound must come from `transaction_timeout` (set per role or per session; observed on PostgreSQL 18.7, 2026-12-08: it is a user-level setting, default 0 = off, and a session that exceeded it was terminated with `FATAL: terminating connection due to transaction timeout`). `statement_timeout` and `idle_in_transaction_session_timeout` do NOT bound a transaction's length: a transaction of four 1 s statements committed under a 2 s limit on both. Lag below `transaction_timeout` is safe for writers that obey it; with it off there is no bound and the lag is a guess.
 ```sql
 SELECT id, payload FROM app.event_log
 WHERE id > $1 AND created_at < now() - interval '30 seconds'
@@ -83,7 +83,7 @@ SELECT day, amount,
 FROM app.daily;
 ```
 `ROWS` counts physical rows (a gap in days shrinks the real span); `RANGE` with an interval counts by value; `GROUPS` counts peer groups. Add a unique tiebreaker to `ORDER BY` for a deterministic total.
-Cost: each distinct `PARTITION BY ... ORDER BY` pair is its own sort; windows sharing the same pair share one `WindowAgg`; an index that matches partition then order removes the sort.
+Cost: windows with the same `PARTITION BY` and `ORDER BY` share one `Sort` even when their frames differ (observed on 18.7), but each distinct window definition, frame included, is its own `WindowAgg` node, and a different ordering adds another `Sort`; an index that matches partition then order removes the sort.
 Other shapes: `FILTER (WHERE ...)` on aggregates instead of several scans or `CASE`; `GROUPING SETS`, `ROLLUP`, `CUBE` for subtotals in one pass (use `GROUPING()` to tell a subtotal NULL from a data
 NULL); `percentile_cont(0.95) WITHIN GROUP (ORDER BY x)` reads and sorts the whole group, so pre-aggregate or use a sketch for dashboards; `count(DISTINCT x)` sorts or hashes the column:
 approximate counts need an extension (`hll`, `datasketches`) and are not in the base image, so state them as a gap when they are not installed.

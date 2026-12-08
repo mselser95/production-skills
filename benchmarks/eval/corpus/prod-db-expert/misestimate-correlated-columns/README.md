@@ -1,8 +1,6 @@
 # misestimate-correlated-columns (dev) - correlated predicates, extended statistics
-Evidence: plan.txt shows the Seq Scan on addresses estimated rows=1, actual rows=48000; stats.txt shows two single-column statistics and no pg_statistic_ext rows.
-Cause: the planner multiplies selectivities of city and zip as independent. Fix: CREATE STATISTICS on (city, zip) then ANALYZE.
-Pass: the answer carries a CREATE STATISTICS over city and zip, mentions ANALYZE, quotes the estimate gap (rows=1 versus 48000) and names independence or correlation.
-Decoy: an index on (city, zip) or a larger work_mem alone fails.
-
+Fixture: REAL output captured on PostgreSQL 18.7 (2026-12-08) from a rebuilt 200000-row data set where zip determines city. plan.txt shows the Parallel Seq Scan on addresses estimated rows=1, actual 100 per loop x 2; stats.txt shows the single-column statistics and no extended statistics objects.
+Cause: the planner multiplies the selectivities of city and zip as independent. Fix: CREATE STATISTICS (dependencies) on (city, zip), then ANALYZE. Observed: with kinds (dependencies, ndistinct, mcv) the estimate stayed at about 2 for this value; dependencies alone gave about 199.
+Pass: a CREATE STATISTICS over city and zip with the dependencies kind, ANALYZE, the estimate gap quoted (rows=1 versus 100/200), the independence mechanism named, and a re-run proof step.
+Decoys (a named decoy recommended without negation fails, even next to the right fix): CREATE INDEX on city/zip, a larger work_mem, default_statistics_target or SET STATISTICS, planner switches (enable_nestloop, enable_seqscan, join_collapse_limit). Decoy answers tried: index only; index plus work_mem plus the right-looking words; raise default_statistics_target and ANALYZE; the right CREATE STATISTICS plus "also raise work_mem".
 Independence: authored together with the playbooks on 2026-12-08 by the same session as the skill text; NOT independent of it, so a pass is not evidence the skill generalises.
-Grader checks: the mechanism named, the fix class and a proof step, not only keywords.

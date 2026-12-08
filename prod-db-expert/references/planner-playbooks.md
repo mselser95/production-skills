@@ -7,7 +7,7 @@ Each playbook: symptom, evidence, how to read it, fixes ranked by cost and risk,
 ## Playbook A: where the time really is in a plan
 
 Symptom: a plan with twenty nodes and no obvious culprit.
-Evidence: `EXPLAIN (ANALYZE, BUFFERS, SETTINGS, WAL) <stmt>;` (add `WAL` only for writes; `BUFFERS` is automatic in 18; from memory, not run here: check that a plain `EXPLAIN (ANALYZE) SELECT 1;` prints `Buffers:` on your server).
+Evidence: `EXPLAIN (ANALYZE, BUFFERS, SETTINGS, WAL) <stmt>;` (add `WAL` only for writes; `BUFFERS` is automatic in 18, observed on PostgreSQL 18.7, 2026-12-08: `EXPLAIN (ANALYZE) SELECT * FROM pg_class WHERE relname = 'pg_class';` printed `Buffers: shared hit=3` and a `Planning:` buffers line; a query that touches no table, such as `SELECT 1`, prints none).
 Read, in this order:
 1. Exclusive time of a node = its `actual time` (the second number, per loop) times `loops`, minus its children's. A node under `Nested Loop` runs once per outer row:
    a 0.05 ms inner of 200 000 loops is 10 s. The inclusive number at the root always blames the top.
@@ -16,7 +16,7 @@ Read, in this order:
 3. `Rows Removed by Filter` and `Rows Removed by Index Recheck` against rows returned: work done to throw rows away; in an Index Scan, a high ratio also means the index
    key does not carry the predicate (`Filter:` instead of `Index Cond:`).
 4. Buffers: `shared hit` is cache, `read` is a call to the OS; `dirtied` and `written` on a read query mean hint-bit setting or a cold-start effect; `temp read/written` is a spill.
-   In PG 18 an index scan also prints `Index Searches: N` (from memory, not run here: verify with `EXPLAIN (ANALYZE) <an indexed lookup>;` and look for the line); more than 1 on a single probe means the scan walked the index several times (skip scan, or a long `IN` list).
+   In PG 18 an index scan also prints `Index Searches: N` (observed on PostgreSQL 18.7, 2026-12-08: `Index Searches: 1` on a plain btree lookup); more than 1 on a single probe means the scan walked the index several times (skip scan, or a long `IN` list).
 5. `Planning Time` against `Execution Time`: planning over a few ms on a sub-ms query means too many partitions, a huge `IN` list, or too many joins (Playbook F).
 6. Parameterised paths: an inner scan showing a parameter from the outer row (`Index Cond: (b.a_id = a.id)` under a nested loop) is the planner's way of pushing the join
    key into the inner side; that is good when the outer is small and wrong when the outer estimate was too low.
@@ -32,8 +32,8 @@ Evidence:
 SELECT attname, n_distinct, null_frac, correlation, most_common_vals, most_common_freqs, histogram_bounds
 FROM pg_stats WHERE schemaname = 'app' AND tablename = 'orders' AND attname IN ('status', 'created_at');
 
-SELECT relname, reltuples::bigint AS planner_rows, n_live_tup, n_mod_since_analyze, last_autoanalyze
-FROM pg_class c JOIN pg_stat_user_tables s ON s.relid = c.oid WHERE relname = 'orders';
+SELECT s.relname, c.reltuples::bigint AS planner_rows, s.n_live_tup, s.n_mod_since_analyze, s.last_autoanalyze
+FROM pg_class c JOIN pg_stat_user_tables s ON s.relid = c.oid WHERE s.relname = 'orders';
 
 SHOW default_statistics_target;
 ```
@@ -46,7 +46,7 @@ Read, by shape of the error:
 - A partitioned parent: autovacuum does not analyze it; analyze it yourself or join estimates use defaults.
 Fixes ranked: `ANALYZE` first; raise the target for the one column (`ALTER TABLE app.orders ALTER COLUMN status SET STATISTICS 500;` then `ANALYZE`; the global
 `default_statistics_target` is the blunt version: it raises analyze time and planning time for every column, so change it only when many columns need it);
-extended statistics (`CREATE STATISTICS s (dependencies, ndistinct, mcv) ON city, zip FROM app.addresses;`, then `ANALYZE`); an expression index
+extended statistics (`CREATE STATISTICS s (dependencies) ON city, zip FROM app.addresses;`, then `ANALYZE`; start with the one kind that matches the symptom: observed on PostgreSQL 18.7, 2026-12-08, adding `mcv` to the list left a functionally dependent pair at an estimate of about 2 rows where `dependencies` alone gave about 199 of 200 actual, see `statistics-and-planner.md`); an expression index
 (its statistics are gathered, and the index may serve the predicate); then a query rewrite that hides the correlation (a join through a lookup table).
 Risks: a higher target lengthens `ANALYZE` and slightly planning; extended statistics can still be wrong for ranges; any fix must be re-checked after the next autovacuum analyze.
 Prove: estimated versus actual rows at the first node now within about 2x to 3x, and the plan shape is the intended one; re-run after a fresh `ANALYZE` to confirm it persists.
@@ -65,7 +65,7 @@ CREATE INDEX CONCURRENTLY orders_open_created ON app.orders (tenant_id, created_
 -- covering: lets the plan skip the heap, but only if the visibility map is current
 CREATE INDEX CONCURRENTLY orders_tenant_created_cov ON app.orders (tenant_id, created_at) INCLUDE (total);
 ```
-PostgreSQL 18 adds btree skip scan (from memory, not run here: verify with `SELECT version();` and an `EXPLAIN (ANALYZE)` of a query omitting the leading column, expecting `Index Searches` above 1): a multicolumn index can serve a query that omits an EARLY equality column when that column has few distinct values (it jumps
+PostgreSQL 18 adds btree skip scan (observed on PostgreSQL 18.7, 2026-12-08: on `(a, b)` with 5 distinct `a` values, `WHERE b = 777` used an Index Only Scan with `Index Cond: (b = 777)` and `Index Searches: 6`): a multicolumn index can serve a query that omits an EARLY equality column when that column has few distinct values (it jumps
 between values). It is a rescue for a missing predicate, not a design target: the plan shows many `Index Searches`; an index led by the column you do filter on is still faster.
 Index-only scans: the plan must say `Index Only Scan` with `Heap Fetches` near 0; a high count means the visibility map is stale (`VACUUM app.orders;`), not that the index is wrong.
 Other access methods, when the btree is the wrong tool:
@@ -90,11 +90,11 @@ Stop: when one more index is the fifth on a table, ask whether the access patter
 Symptom: same SQL, different speed from the application and from a console; plans change when the same statement runs many times.
 Evidence:
 ```sql
-SELECT name, calls, generic_plans, custom_plans FROM pg_prepared_statements;   -- run in the application's session
+SELECT name, generic_plans, custom_plans FROM pg_prepared_statements;   -- run in the application's session
 SHOW plan_cache_mode;
 EXPLAIN (GENERIC_PLAN) SELECT * FROM app.orders WHERE tenant_id = $1 AND status = $2;
 ```
-Read (the five-execution rule and the `generic_plans`/`custom_plans` columns are from memory, not run here: verify with `SELECT * FROM pg_prepared_statements LIMIT 1;` and by executing a prepared statement six times): a prepared statement gets custom plans (values folded in) for its first five executions; after that the planner may switch to a generic plan if its estimated cost is not
+Read (observed on PostgreSQL 18.7, 2026-12-08: after seven executions of one prepared statement `pg_prepared_statements` showed `custom_plans = 5`, `generic_plans = 2`): a prepared statement gets custom plans (values folded in) for its first five executions; after that the planner may switch to a generic plan if its estimated cost is not
 worse than the average custom plan. A generic plan is planned for an unknown value, so a skewed column (one tenant owning most rows) makes it wrong for the rare values or the common ones.
 Pooling that reuses server connections in transaction mode changes when preparation happens (`connection-pooling.md`).
 Fixes ranked: statistics and index that make both plans good; `ALTER ROLE app_rw SET plan_cache_mode = force_custom_plan;` or per session `SET plan_cache_mode = ...`
@@ -106,16 +106,16 @@ Stop: the module forbids `ALTER ROLE` as a diagnostic step; put the setting in a
 
 Symptom: index exists, plan ignores it, or the plan is correct and still slow.
 Evidence: plan; the predicate text. Shapes and fixes (more in `query-rewrites.md`):
-- Function or cast on the column (`WHERE lower(email) = $1`, `WHERE created_at::date = $1`): rewrite to a range on the raw column (`created_at >= $1 AND created_at < $1 + 1`), or create an expression index on exactly that expression.
-- Implicit cast from a parameter type (a `numeric` or `text` parameter against a `bigint` or `varchar` column): `EXPLAIN` shows a cast on the column side in `Filter`; fix the parameter type in the client first.
+- Function or cast on the column (`WHERE lower(email) = $1`, `WHERE created_at::date = $1`): rewrite to a range on the raw column (`created_at >= $1 AND created_at < $1 + 1`), or create an expression index on exactly that expression. On a `timestamptz` column `created_at::date` and `date(created_at)` cannot be indexed: observed on PostgreSQL 18.7, 2026-12-08, `CREATE INDEX ... (((created_at)::date))` fails with `functions in index expression must be marked IMMUTABLE` (the cast depends on the session time zone). The form that builds fixes the zone inside the expression, `(((created_at AT TIME ZONE 'UTC')::date))`, and the query must use that exact expression (observed: the plan then showed `Index Cond: (((created_at AT TIME ZONE 'UTC'::text))::date = ...)`); the range rewrite needs no index at all and is usually the better fix.
+- Parameter type against the column type (observed on PostgreSQL 18.7, 2026-12-08, indexed `bigint` and `varchar(20)` columns): a `text` parameter against `varchar` is harmless, the plan is `Index Cond: ((code)::text = 'c77'::text)` (a binary-compatible relabel, the index is used); an `int` parameter against `bigint` is harmless (`Index Cond: (id = 77)`); a `numeric` parameter or literal such as `77.0` against `bigint` casts the COLUMN (`Filter: ((id)::numeric = 77.0)`, a seq scan); a `char(n)` parameter against `varchar` casts the column to `bpchar` (seq scan); a `text` parameter against `bigint` does not plan at all (`operator does not exist: bigint = text`). Read the cast in `Index Cond` versus `Filter`: a cast shown in `Filter` on the column side is the finding; fix the parameter type in the client.
 - `OR` across columns: the planner may use a `BitmapOr` of two indexes; if not, a `UNION ALL` of two indexed queries with a guard to avoid double counting.
 - `NOT IN (subquery)` with a possible NULL returns nothing and cannot become an anti join: use `NOT EXISTS`.
 - Leading wildcard `LIKE '%x'`: a btree cannot serve it; use `pg_trgm` GIN/GiST, or a reversed-text expression index for a suffix match.
 - `OFFSET n` pagination reads and discards `n` rows: keyset pagination on the sort key (CONTRACT CHANGE; keep both until clients move).
 - `SELECT DISTINCT` or `GROUP BY` added to silence duplicates: find the fan-out, replace the join with `EXISTS` or a pre-aggregated subquery.
 - Correlated scalar subquery per row: `LEFT JOIN LATERAL (... LIMIT 1)` or a pre-aggregated join; for top-N per group use `LATERAL` with the index on the group key and sort key.
-- CTE: since PG 12 (from memory, not run here: `SELECT version();`) a side-effect-free CTE used once is inlined; one used twice, or marked `MATERIALIZED`, is a fence that blocks predicate push-down; `NOT MATERIALIZED` lifts it, `MATERIALIZED` is the deliberate fence for an expensive reused subresult.
-- A thousands-long `IN (...)` list: parse and plan time grow with the list. Send one array: `WHERE id = ANY($1::bigint[])`, or join to `unnest($1::bigint[])`; for tens of thousands, load into a temp table and join. PG 18 may also rewrite long `OR` lists into array form (from memory, not run here: verify by `EXPLAIN` of an `OR` chain and reading the `Index Cond`), but the array form is the safe habit.
+- CTE: since PG 12 (the version is from memory; observed on PostgreSQL 18.7, 2026-12-08: a once-used CTE was inlined into an `Index Scan` on the filter, while `AS MATERIALIZED` gave a `CTE Scan` with a post-filter) a side-effect-free CTE used once is inlined; one used twice, or marked `MATERIALIZED`, is a fence that blocks predicate push-down; `NOT MATERIALIZED` lifts it, `MATERIALIZED` is the deliberate fence for an expensive reused subresult.
+- A thousands-long `IN (...)` list: parse and plan time grow with the list. Send one array: `WHERE id = ANY($1::bigint[])`, or join to `unnest($1::bigint[])`; for tens of thousands, load into a temp table and join. PG 18 rewrites an `OR` chain of equalities into array form (observed on PostgreSQL 18.7, 2026-12-08: `id = 1 OR id = 2 OR id = 3` gave `Index Cond: (id = ANY ('{1,2,3}'::integer[]))`), but the array form is the safe habit.
 - `UNION` where `UNION ALL` is meant: the sort or hash for de-duplication.
 ```sql
 SELECT o.* FROM app.orders o WHERE o.id = ANY($1::bigint[]);
@@ -130,9 +130,9 @@ Stop: when the rewrite changes semantics (NULL handling, duplicates, ordering ti
 
 Symptom: `Planning Time` of tens of milliseconds, or a plan that changes with the number of joined tables.
 Evidence: `EXPLAIN (ANALYZE, SUMMARY)`: planning versus execution; count of relations and partitions; `SHOW join_collapse_limit; SHOW from_collapse_limit; SHOW geqo_threshold;`.
-Read: above `join_collapse_limit` (default 8; verify: `SHOW join_collapse_limit;`) relations the planner keeps the written join order for the excess and may pick a poor one; above `geqo_threshold` (default 12; verify: `SHOW geqo_threshold;`) it
+Read: above `join_collapse_limit` (default 8, observed on PostgreSQL 18.7, 2026-12-08) relations the planner keeps the written join order for the excess and may pick a poor one; above `geqo_threshold` (default 12, observed on PostgreSQL 18.7, 2026-12-08) it
 switches to a randomised search. Partitioned tables multiply the relations planned unless pruned at plan time.
-Fixes ranked: cut tables out of the query (drop unused joins; PG 18 may remove a redundant self-join; from memory, not run here: `EXPLAIN` a self-join on a unique key and count the scans); pre-aggregate subresults into subqueries or a materialised view;
+Fixes ranked: cut tables out of the query (drop unused joins; PG 18 removes a redundant self-join on a unique key; observed on PostgreSQL 18.7, 2026-12-08: a join of `users` to itself on its primary key planned as one `Seq Scan`); pre-aggregate subresults into subqueries or a materialised view;
 `SET LOCAL join_collapse_limit = 12;` for a known statement (cost: planning time grows steeply); fix pruning (`partitioning.md`); a prepared statement or generic plan amortises planning.
 Prove: `Planning Time` and plan shape before and after; the setting scoped with `SET LOCAL` inside the statement's transaction.
 Stop: a query joining twenty tables is a model problem, not a planner one: hand to a view or reporting table design.

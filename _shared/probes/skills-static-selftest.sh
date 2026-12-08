@@ -281,7 +281,19 @@ run_case "the marker with no sql fence fails (checks nothing)" 1 "checks nothing
 r=$(mk_sql sql_unmarked "${FENCE}sql
 SELECT count(* FROM t
 ${FENCE}")
-run_case "an unmarked file is not read (opt-in)" 0 "structurally valid" "$r"
+run_case "an unmarked file holding a sql fence fails (marker or opt-out required)" 1 "neither" "$r"
+r=$(mk_sql sql_off "<!-- sql-parse: off -- other dialect, not Postgres syntax -->
+${FENCE}sql
+SELECT count(* FROM t
+${FENCE}")
+run_case "an opt-out with a reason is accepted and its fence is not parsed" 0 "structurally valid" "$r"
+r=$(mk_sql sql_off_noreason "<!-- sql-parse: off -->
+${FENCE}sql
+SELECT 1;
+${FENCE}")
+run_case "an opt-out without a reason fails" 1 "without a reason" "$r"
+r=$(mk_sql sql_nofence "plain prose, no sql fence at all")
+run_case "a file with no sql fence and no marker is fine" 0 "structurally valid" "$r"
 
 echo
 if (( fail > 0 )); then

@@ -1,5 +1,5 @@
 SELECT c.id, c.name, o.total
-FROM app.addresses a
-JOIN app.customers c ON c.id = a.customer_id
-JOIN app.orders o ON o.customer_id = c.id
-WHERE a.city = 'Springfield' AND a.zip = '62704';
+FROM fx.addresses a
+JOIN fx.customers c ON c.id = a.customer_id
+JOIN fx.orders o ON o.customer_id = c.id
+WHERE a.city = 'city7' AND a.zip = 'z75';

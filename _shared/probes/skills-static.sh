@@ -173,7 +173,8 @@ print("DESC %s" % ("" if s_ is None else str(s_).replace("\n", " ")))
     [[ -e "$link" ]] || fail "$s" "dangling symlink ${link#"$root/"} -- points at a file that does not exist, and a reference resolves to nothing only when a run needs it"
   done < <(find "$dir" -type l 2>/dev/null)
 
-  # SQL BLOCKS in opted-in references. A references/*.md whose text carries the line
+  # SQL BLOCKS in references. A references/*.md holding a ```sql fence MUST carry the marker below or an
+  # explicit `<!-- sql-parse: off -- <reason> -->` (an opt-out without a reason fails). A file whose text carries the line
   # `<!-- sql-parse -->` has every ```sql fence tokenised and split with the database module's ONE
   # SQL reader (db/py/sqlclass.py, the one the migration runner executes): each fence must tokenise,
   # hold balanced parentheses and end every statement with `;`. This catches the playbook whose
@@ -191,10 +192,16 @@ for path in sys.stdin.read().split("\n"):
     if not path:
         continue
     text = open(path, encoding="utf-8").read()
-    if MARK not in text:
-        continue
     name = path.rsplit("/", 1)[-1]
     blocks = re.findall(r"^```sql[ \t]*\n(.*?)^```[ \t]*$", text, re.S | re.M)
+    off = re.search(r"<!-- sql-parse: off -- (\S[^>]*?) -->", text)
+    if re.search(r"<!-- sql-parse: off\b", text) and not off:
+        print("FAIL %s has a sql-parse opt-out without a reason (write `<!-- sql-parse: off -- <reason> -->`)" % name)
+        continue
+    if MARK not in text:
+        if blocks and not off:
+            print("FAIL %s holds %d sql fence(s) but neither %s nor `<!-- sql-parse: off -- <reason> -->`: mark it or opt out with a reason" % (name, len(blocks), MARK))
+        continue
     if not blocks:
         print("FAIL %s carries %s but holds no sql fence: the marker checks nothing" % (name, MARK))
     for i, b in enumerate(blocks, 1):
