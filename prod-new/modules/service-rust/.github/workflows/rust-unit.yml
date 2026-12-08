@@ -1,0 +1,103 @@
+# rust-unit.yml -- CI for this Rust unit: the ONE copy of the workflow (a unit file: at the repository root in the single layout, called with
+# working-directory by a monorepo root). It never names a unit. Every gate runs through gates/in-rust.sh in the image built from image.lock (the Rust base pinned by digest, cargo-deny pinned by hash;
+# docker is preinstalled on the runner). No secrets are used or referenced, no schedule is defined, and the token can only read. The `paths`
+# filters list every file the gates read (scripts/service-rust-check.sh, rule `workflow-shape`), so a change to any of them triggers the run.
+# ONE job: `make gates` is the static rules, fmt, clippy, build, the tests (judged by their summary lines) and the dependency audit.
+name: rust-unit
+
+on:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "Makefile"
+      - "image.lock"
+      - "image/**"
+      - "src/**"
+      - "crates/**"
+      - "tests/**"
+      - "gates/**"
+      - "observability/**"
+      - "registries/**"
+      - "production.yaml"
+      - ".github/workflows/rust-unit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "clippy.toml"
+      - "deny.toml"
+      - "Makefile"
+      - "image.lock"
+      - "image/**"
+      - "src/**"
+      - "crates/**"
+      - "tests/**"
+      - "gates/**"
+      - "observability/**"
+      - "registries/**"
+      - "production.yaml"
+      - ".github/workflows/rust-unit.yml"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f Cargo.toml ] && [ -f image.lock ] && [ -f gates/in-rust.sh ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no Rust unit at the repository root: the unit files are missing"; exit 1; fi
+      - name: dependency cache, restore only (keyed by the lock files; it is SAVED right after `make fetch`, before any code of the unit runs)
+        id: cache
+        if: steps.guard.outputs.unit == 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ inputs.working-directory || '.' }}/.cache/cargo/registry
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/image.lock') }}
+      - name: make image
+        if: steps.guard.outputs.unit == 'true'
+        run: make image
+      - name: make fetch
+        if: steps.guard.outputs.unit == 'true'
+        run: make fetch
+      - name: dependency cache, save (the fetch is the only step that wrote it; the gates mount it read-only)
+        if: steps.guard.outputs.unit == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ inputs.working-directory || '.' }}/.cache/cargo/registry
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/image.lock') }}
+      - name: make gates
+        if: steps.guard.outputs.unit == 'true'
+        run: make gates

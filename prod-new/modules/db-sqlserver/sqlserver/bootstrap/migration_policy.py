@@ -436,17 +436,31 @@ def classify_ledger(text, where):
     return out
 
 
+class SelfError(Exception):
+    """the policy could not judge (nothing to classify, or a file it cannot read): never a pass, never a finding; exit status 2"""
+
+
 def classify_dir(mig_dir):
+    """-> (findings, names). Raises SelfError when the directory cannot be listed, holds no NNNN_name.sql migration at all, or a migration cannot be
+    read as UTF-8. An exception inside the scanner for one file is a named finding (P-INTERNAL), never a crash and never a pass."""
     out, files = [], []
-    for f in sorted(os.listdir(mig_dir)):
+    try: listing = sorted(os.listdir(mig_dir))
+    except OSError as e: raise SelfError("P-SELF: cannot list %s: %s" % (mig_dir, e))
+    for f in listing:
         if f == "README.md": continue
         m = FILE.match(f)
         if not m: out.append(("MIGRATION", "%s: not NNNN_snake_case.sql (the runner refuses any other file)" % f)); continue
         files.append((int(m.group(1)), f))
+    if not files: raise SelfError("P-SELF: no NNNN_name.sql migration in %s (an empty set is not a verdict)" % mig_dir)
     for n, (v, f) in enumerate(files, 1):
         if v != n: out.append(("MIGRATION", "%s: versions must be contiguous from 0001 (expected %04d)" % (f, n))); break
     for v, f in files:
-        out += classify_migration(open(os.path.join(mig_dir, f), encoding="utf-8", newline="").read(), f)
+        try:
+            with open(os.path.join(mig_dir, f), encoding="utf-8", newline="") as fh: text = fh.read()
+        except (OSError, UnicodeDecodeError) as e: raise SelfError("P-SELF: cannot read %s as UTF-8: %s" % (f, e))
+        try: out += classify_migration(text, f)
+        except Exception as e:  # noqa: BLE001 - fail closed on anything, name it
+            out.append(("MIGRATION", "%s: P-INTERNAL: the classifier failed on this file (%s: %s); refused" % (f, type(e).__name__, e)))
     return out, [f for _, f in files]
 
 
@@ -455,11 +469,19 @@ def receipt(mig_dir, names):
     return hashlib.sha256(lines.encode()).hexdigest()
 
 
-if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--receipt":
-        fs, names = classify_dir(sys.argv[2])
-        if fs:
-            for r, m in fs: print("FAIL %s: %s" % (r, m), file=sys.stderr)
-            sys.exit(1)
-        print(receipt(sys.argv[2], names)); sys.exit(0)
-    print("usage: migration_policy.py --receipt MIGRATIONS_DIR", file=sys.stderr); sys.exit(2)
+def main(argv):
+    """exit 0 clean (receipt printed), 1 findings, 2 the policy could not judge (SelfError, an internal exception, usage)"""
+    if len(argv) == 2 and argv[0] == "--receipt":
+        try:
+            fs, names = classify_dir(argv[1])
+            if fs:
+                for r, m in fs: print("FAIL %s: %s" % (r, m), file=sys.stderr)
+                return 1
+            print(receipt(argv[1], names)); return 0
+        except SelfError as e: print("FAIL POLICY: %s" % e, file=sys.stderr); return 2
+        except Exception as e:  # noqa: BLE001
+            print("FAIL POLICY: P-SELF: internal error %s: %s" % (type(e).__name__, e), file=sys.stderr); return 2
+    print("usage: migration_policy.py --receipt MIGRATIONS_DIR", file=sys.stderr); return 2
+
+
+if __name__ == "__main__": sys.exit(main(sys.argv[1:]))
