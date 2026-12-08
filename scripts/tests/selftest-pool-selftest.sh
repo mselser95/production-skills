@@ -217,6 +217,45 @@ t_dead() {
   check "dead worker: suite 1 is FAIL (no verdict), never ok; suite 2 is ok" "yes yes yes" "$(has "$o" "$(printf '  %-52s FAIL' s01-selftest.sh)") $(has "$o" 'no verdict for scripts/tests/s01-selftest.sh') $(has "$o" "$(printf '  %-52s ok' s02-selftest.sh)")"
   check "dead worker: the guard names it too and the summary counts one failure" "yes yes" "$(has "$o" 'exactly-once guard: no verdict for scripts/tests/s01-selftest.sh') $(has "$o" 'selftests: 1 failed, 1 passed, 1 not started')"
 }
+# THE WAKE-UP LINE IS NEVER AN IDENTITY (deterministic, no timing luck: the writer pauses longer than the read timeout, which the test shortens
+# through POOL_WAKE_T). Worker 17 reports as "17\n"; the scheduler's `read -t` can return the half `1` (rc 142) and the next read the rest `7`.
+# The functions are LIFTED from the subject and driven in a scratch shell with worker 7 still RUNNING and worker 17 finished with a verdict.
+t_wake() {
+  local d="$T/wake"; rm -rf "$d"; mkdir -p "$d"; local drv="$d/drv.sh" fn
+  { for fn in pool_gone pool_event; do awk -v f="$fn" '$0 ~ "^" f "\\(\\) \\{" { on = 1 } on { print } on && /^}/ { exit }' "$ER_SUBJECT"; done; } > "$d/fns.sh"
+  cat >"$drv" <<'DRV'
+set -u
+D=$1; SECONDS=0
+. "$D/fns.sh"
+POOL_D=$D; mkfifo "$D/q"; exec 3<>"$D/q"
+POOL_NEXT=18; POOL_RUNNING=2; POOL_PID=(); POOL_DONE=(); POOL_T0=(); POOL_WHY=()
+k=0; while (( k < 18 )); do POOL_DONE[k]=1; POOL_T0[k]=0; k=$((k+1)); done
+unset 'POOL_DONE[7]' 'POOL_DONE[17]'
+sleep 60 & POOL_PID[7]=$!                       # 7: running, no verdict
+true & POOL_PID[17]=$!; wait "${POOL_PID[17]}"  # 17: finished, with its verdict
+printf 'x\tok\n' > "$D/17.verdict"
+POOL_WAKE_T=0.2
+( printf 1; sleep 0.8; printf '7\n' ) >&3 &
+for i in 1 2 3 4 5 6 7; do pool_event; done      # one read returns the half `1` (rc 142), a later one the `7` (the writer pauses 0.8 s, past 0.2 s timeouts)
+echo "done7=${POOL_DONE[7]:-no} done17=${POOL_DONE[17]:-no} running=$POOL_RUNNING stop=$([ -e "$D/stop" ] && echo yes || echo no)"
+kill -KILL "${POOL_PID[7]}" 2>/dev/null; wait 2>/dev/null
+# no-verdict observations: killed by a signal / exited without a verdict / still alive
+POOL_DONE=(); POOL_NEXT=3; POOL_RUNNING=3
+sleep 60 & POOL_PID[0]=$!; kill -KILL "$!"; sleep 0.3
+( exit 0 ) & POOL_PID[1]=$!; sleep 0.3
+sleep 60 & POOL_PID[2]=$!
+POOL_T0[0]=0; POOL_T0[1]=0; POOL_T0[2]=0
+pool_gone 0; pool_gone 1; pool_gone 2
+kill -KILL "${POOL_PID[2]}" 2>/dev/null
+printf 'W0=%s\nW1=%s\nW2=%s\n' "${POOL_WHY[0]}" "${POOL_WHY[1]}" "${POOL_WHY[2]}"
+DRV
+  local o; o=$(cd "$d" && capped 60 bash "$drv" "$d" 2>&1); 
+  check "wake-up: a split read (1 then 7) never marks the RUNNING worker 7 finished; worker 17 (verdict) is; no stop marker" "done7=no done17=1 running=1 stop=no" "$(printf '%s\n' "$o" | grep '^done7=')"
+  check "no verdict: a worker killed by a signal says the signal and its wait status" "yes yes yes" "$(has "$o" 'W0=pid ') $(has "$o" 'wait status: 137') $(has "$o" 'signal observed: KILL')"
+  check "no verdict: a worker that merely exited says no signal was observed (never 'killed')" "yes yes" "$(has "$o" 'still alive: no, wait status: 0, no signal observed') $(has "$o" 'ran ')"
+  check "no verdict: a worker still alive says so and claims no signal" "yes yes" "$(has "$o" 'W2=pid') $(has "$o" 'still alive: yes, wait status: not reaped, no signal observed')"
+  check "no verdict: the message never says 'killed' without a signal" "0" "$(printf '%s\n' "$o" | grep '^W1=' | grep -c killed)"
+}
 t_outgone() {
   newcase outgone
   suite 01 'p=$(wait_pool 0.out) || exit 3; rm -f "$p"; exit 0'
@@ -399,7 +438,7 @@ t_cache_collide() {
   check "cache collision: and each is then served from its own entry (two HITs)" "0 0 yes yes" "$ra $rb $(has "$(<"$C/w.na")" 'gate-cache: HIT') $(has "$(<"$C/w.nb")" 'gate-cache: HIT')"
 }
 
-CASE_LIST="t_order t_bound t_once_and_runid t_seq t_fail t_dead t_outgone t_guard_missing t_guard_dup t_guard_extra t_guard_never t_signals t_grace t_tmpdir t_jobs_invalid t_cpu_pin t_optlocks t_concurrent_runonce t_reclen t_cache_collide"
+CASE_LIST="t_wake t_order t_bound t_once_and_runid t_seq t_fail t_dead t_outgone t_guard_missing t_guard_dup t_guard_extra t_guard_never t_signals t_grace t_tmpdir t_jobs_invalid t_cpu_pin t_optlocks t_concurrent_runonce t_reclen t_cache_collide"
 run_cases() {
   local c n
   for c in $CASE_LIST; do
@@ -426,6 +465,8 @@ shutdown-inside-trap@@er@@trapint@@  trap "pool_halt; exit 130" INT@@signals
 unbounded-wait-in-shutdown@@er@@poolbounded@@  while pool_alive; do@@signals
 signal-unchecked-by-the-scheduler@@er@@poolsigcheck@@    :@@signals
 dead-worker-scan-removed@@er@@poolscan@@    if false; then@@dead
+wake-line-trusted-as-identity@@er@@poolwake@@  if read -r -t "${POOL_WAKE_T:-1}" line <&3 2>/dev/null; then case $line in ""|*[!0-9]*) ;; *) if (( line < POOL_NEXT )) && [[ -z "${POOL_DONE[line]:-}" ]]; then pool_gone "$line"; fi ;; esac; fi@@wake
+wait-status-dropped@@er@@poolwait@@      st=0@@wake
 guard-never-started-branch-removed@@er@@poolneverstarted@@    elif false; then :@@guard_never
 workers-share-tmpdir@@er@@pooltmp@@    :@@tmpdir
 invalid-jobs-accepted@@er@@badjobs@@  else :; fi@@jobs_invalid
@@ -446,6 +487,7 @@ run_mutations() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     id=${line%%@@*}; line=${line#*@@}; file=${line%%@@*}; line=${line#*@@}; mark=${line%%@@*}; line=${line#*@@}; repl=${line%%@@*}; cases=${line#*@@}
+    [ -z "${POOL_MUT_ONLY:-}" ] || case " $POOL_MUT_ONLY " in *" $id "*) ;; *) continue ;; esac # POOL_MUT_ONLY="id id": just those mutants
     d="$T/mut/$id"; mkdir -p "$d"
     if [ "$file" = er ]; then cp "$ER_SUBJECT" "$d/subject.sh"; envname=POOL_ER_SUBJECT; else cp "$RO_SUBJECT" "$d/subject.sh"; envname=POOL_RO_SUBJECT; fi
     mutate_line "$d/subject.sh" "$mark" "$repl"

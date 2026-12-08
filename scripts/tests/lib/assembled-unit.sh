@@ -174,7 +174,7 @@ au_flag_passed() {
 # `1 if MF else 0` and checked by ONE `--batch` call. Every line is anchored at both ends, so a trailing `; _k = ...`, an inline comment or a dead copy of
 # the expression elsewhere does not satisfy it.
 # au_live_lines TEXT: TEXT without comment lines and without the bodies of DEAD heredocs (`: <<'X' ... X`, the no-op command); the body of a heredoc a real
-# command reads (`exec python3 - ... <<'PY'`) is live code and stays.
+# command reads (`python3 - ... <<'PY'`, with or without a leading `exec`) is live code and stays.
 au_live_lines() {
   awk -v q="'" '
     dead { t = $0; if (dh_dash) sub(/^[ \t]+/, "", t); if (t == tag) dead = 0; next }
@@ -186,7 +186,7 @@ au_live_lines() {
 au_flag_passed_rows() {
   local live; live=$(au_live_lines "$1"); set -- "$live"
   grep -Eq '^if \[ -f "\$MOD/module\.json" \]; then MF=1;' <<<"$1" \
-    && grep -Eq '^exec python3 -I - "\$MOD" "\$CHECK" "\$T" "\$MF" ' <<<"$1" \
+    && grep -Eq '^(exec )?python3 -I - "\$MOD" "\$CHECK" "\$T" "\$MF" ' <<<"$1" \
     && grep -Eq '^MOD, CHECK, T, MF, ONLY = sys\.argv\[1\], sys\.argv\[2\], sys\.argv\[3\], sys\.argv\[4\] == "1", sys\.argv\[5\]$' <<<"$1" \
     && grep -Eq '^[[:space:]]*lines\.append\("%s\\t%d\\t" % \(d, 1 if MF else 0\)\); meta\.append\(\(kind, name, rule, frag, d\)\)$' <<<"$1" \
     && grep -Eq '^r = subprocess\.run\(\["bash", CHECK, "--batch", os\.path\.join\(T, "batch\.txt"\)\], ' <<<"$1"
@@ -233,10 +233,18 @@ au_lib_selftest() {
   local pb='"--batch", os.path.join' pn='"--batchless", os.path.join'; ev=${src2//"$pb"/"$pn"}
   [ "$ev" != "$src2" ] || { fail "lib: rows evasion 4 applied"; return; }
   au_flag_passed "$ev" && fail "lib: rows evasion (no --batch call) is refused" || pass "lib: rows evasion (no --batch call) is refused"
+  # the interpreter line may or may not start with `exec` (the module dropped it so its EXIT trap can remove the temp dir): both accepted; the property is that the python process is handed "$MF"
+  local pa=$'\npython3 -I - "$MOD"' pb2=$'\nexec python3 -I - "$MOD"' pm='"$MF" "${SELFTEST_ONLY_RULE:-}"' pn2='"${SELFTEST_ONLY_RULE:-}"'
+  ev=${src2//"$pa"/"$pb2"}
+  [ "$ev" != "$src2" ] || { fail "lib: shape case (exec form) applied"; return; }
+  au_flag_passed "$ev" && pass "lib: the sqlserver interpreter line WITH exec is accepted" || fail "lib: the sqlserver interpreter line WITH exec is accepted"
+  ev=${src2//"$pm"/"$pn2"}
+  [ "$ev" != "$src2" ] || { fail "lib: shape case (no MF argument) applied"; return; }
+  au_flag_passed "$ev" && fail "lib: the interpreter line that is not handed the manifest flag is refused" || pass "lib: the interpreter line that is not handed the manifest flag is refused"
   # the dead-heredoc evasion: the five anchored lines present only inside `: <<'X' ... X` (the real script's own python heredoc is live and kept)
-  ev=$(grep -Ev '^(if \[ -f "\$MOD/module\.json"|exec python3 -I - |MOD, CHECK, T, MF, ONLY = |[[:space:]]*lines\.append\("%s\\t%d|r = subprocess\.run\(\["bash", CHECK, "--batch")' <<<"$src2")
+  ev=$(grep -Ev '^(if \[ -f "\$MOD/module\.json"|(exec )?python3 -I - |MOD, CHECK, T, MF, ONLY = |[[:space:]]*lines\.append\("%s\\t%d|r = subprocess\.run\(\["bash", CHECK, "--batch")' <<<"$src2")
   [ "$ev" != "$src2" ] || { fail "lib: rows evasion 5 applied"; return; }
-  ev=$(printf '%s\n' "$ev" ": <<'X'" "$(grep -E '^(if \[ -f "\$MOD/module\.json"|exec python3 -I - |MOD, CHECK, T, MF, ONLY = |[[:space:]]*lines\.append\("%s\\t%d|r = subprocess\.run\(\["bash", CHECK, "--batch")' <<<"$src2")" "X")
+  ev=$(printf '%s\n' "$ev" ": <<'X'" "$(grep -E '^(if \[ -f "\$MOD/module\.json"|(exec )?python3 -I - |MOD, CHECK, T, MF, ONLY = |[[:space:]]*lines\.append\("%s\\t%d|r = subprocess\.run\(\["bash", CHECK, "--batch")' <<<"$src2")" "X")
   au_flag_passed "$ev" && fail "lib: rows evasion (the five lines only inside a dead : <<'X' heredoc) is refused" || pass "lib: rows evasion (the five lines only inside a dead : <<'X' heredoc) is refused"
   # the promtool single-call form: `&&` keeps the test reachable (accepted); `||`, `;`, `|` are refused. NOTE `check rules a ; true ; promtool test rules` in ONE call
   # was never accepted on origin/master either (master required two calls, n>=2); it stays refused here.

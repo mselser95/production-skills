@@ -99,6 +99,24 @@ DEPS = {"bandit": None, "plug": None, "telemetry": None, "stream_data": ":test",
 OVERRIDES = {"hex_core"}  # a dependency forced past its parent's range, recorded in mix.exs with its reason
 
 
+# the container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}, $(DOCKER) in a recipe); `run` may follow
+# `container`; a line continuation between the words is joined before matching
+_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?|\$\(DOCKER\w*\))"""
+_DRUN = _DK + r"\s+(?:container\s+)?run\b"
+def _logical(t):
+    out, cur, n0 = [], "", 0
+    for n, l in enumerate(t.splitlines(), 1):
+        if not cur:
+            n0 = n
+        if l.endswith("\\"):
+            cur += l[:-1] + " "
+            continue
+        out.append((n0, cur + l))
+        cur = ""
+    if cur:
+        out.append((n0, cur))
+    return out
+
 def fail(rule, why):
     if not only or only == rule:
         fails.append("FAIL %s: %s" % (rule, why))
@@ -712,8 +730,9 @@ def _():
     # trap (INT and TERM too, the client in the background so a signal is not deferred) is what runs it
     for grel in sorted(os.path.join("gates", n) for n in (os.listdir(os.path.join(d, "gates")) if os.path.isdir(os.path.join(d, "gates")) else []) if n.endswith(".sh") and n != "unit-check.sh"):
         gcode = "\n".join(x for x in (rd(grel) or "").splitlines() if not x.lstrip().startswith("#"))
+        gcodej = re.sub(r"\\\n[ \t]*", " ", gcode)
         mnt = set(re.findall(r'(?:-v|--mount)[ =]+"?\$\{?(\w+)', gcode))
-        for m in re.finditer(r"docker run\b", gcode):
+        for m in re.finditer(_DRUN, gcodej):
             stmt = gcode[m.start():]
             e = re.search(r"\n(?=[^ \t])", stmt)
             stmt = stmt[:e.start()] if e else stmt
@@ -723,7 +742,7 @@ def _():
             for v in cf:
                 if v in mnt or v in ("unit", "home", "work", "src"):
                     fail("offline", grel + ": the --cidfile path is under a mounted directory ($" + v + "): code in a container could write another container's id there")
-        for m in re.finditer(r"docker\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", gcode):
+        for m in re.finditer(_DK + r"\s+(?:container\s+|image\s+|volume\s+|network\s+|system\s+)?(rm|rmi|kill|stop|prune|pause)\b[^\n]*", gcodej):
             if m.group(0).split("&&")[0].split(";")[0].strip() != 'docker rm -f "$id" >/dev/null 2>&1':
                 fail("offline", grel + ": `" + m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
         if re.search(r"docker rm\b", gcode) and not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', gcode):
@@ -733,8 +752,8 @@ def _():
             fail("offline", "gates/audit.sh does not remove its scanner container on every exit (EXIT trap, the client in the background with its signal forwarded, an inner timeout, the unit mounted read-only)")
     # a `docker run` in a make recipe has no cleanup and no signal forwarding: containers run only through a gates/*.sh script that removes its own by id
     for mk, mt in (("Makefile", MAKE), ("unit.mk", UMK)):
-        for mn, ml in enumerate(mt.splitlines(), 1):
-            if not ml.lstrip().startswith("#") and re.search(r"docker\s+run\b", ml):
+        for mn, ml in _logical(mt):
+            if not ml.lstrip().startswith("#") and re.search(_DRUN, ml):
                 fail("offline", "%s:%d: a `docker run` in a make recipe (no cidfile, no cleanup, no signal forwarding): run containers only through a gates/*.sh script that removes its own container by id" % (mk, mn))
     if "trap cleanup_cid EXIT" not in code or "trap 'exit 130' INT TERM" not in code or "\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in code or 'kill -"$1" "$child"' not in code:
         fail("offline", "gates/in-elixir.sh does not remove its container on every exit (EXIT, INT and TERM traps; the client in the background, its signal forwarded)")

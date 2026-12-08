@@ -5,15 +5,22 @@ unit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 val() { sed -n "s/^$1=//p" "$unit/image.lock"; }
 # Remove only what THIS run created. The container: by the id `docker run --cidfile` wrote (only after the create succeeded), never by
 # name, from a private mktemp directory that nothing mounts, validated as one line of 64 lowercase hex digits before `docker rm -f`.
-# The image: only after THIS run's build succeeded, under a tag unique to this run (the mktemp suffix), so no other run's image or tag
-# is ever touched. The trap (also INT and TERM) never changes the exit code; $cidd is this script's own mktemp path.
+# The image: the one THIS run built, by the id its build wrote to --iidfile or, for a build cut short by a signal, by the label only this run
+# puts on its build (never by name or tag, never prune), under a tag unique to this run (the mktemp suffix). The trap (also INT and TERM) never changes the exit code; $cidd is this script's own mktemp path.
 cidd="$(mktemp -d "${TMPDIR:-/tmp}/image-cid.XXXXXX")"
 tag="php-unit-runtime:check-${cidd##*.}"
-built=0
+lab="pskl.run=${cidd##*.}"
 cleanup() {
-  local id
+  local id ids img seen=""
   if [ -s "$cidd/cid" ] && id="$(cat "$cidd/cid" 2>/dev/null)" && [[ $id =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$id" >/dev/null 2>&1 || true; fi
-  if [ "$built" = 1 ]; then docker rmi "$tag" >/dev/null 2>&1 || true; fi
+  # the images THIS run built: by the id its build wrote to --iidfile, and by the label only this run puts on its build (a build cut short
+  # before it wrote the file); validated as an image id, never by name or tag, never `prune`
+  ids="$(cat "$cidd/iid" 2>/dev/null) $(docker image ls -q --no-trunc --filter "label=$lab" 2>/dev/null)"
+  for img in $ids; do
+    case " $seen " in *" $img "*) continue ;; esac   # the id file and the label name the same image: remove it once
+    seen="$seen $img"
+    if [[ $img =~ ^sha256:[0-9a-f]{64}$ ]]; then docker rmi "$img" >/dev/null 2>&1 || true; fi
+  done
   rm -rf "$cidd" || true
 }
 trap cleanup EXIT
@@ -42,8 +49,7 @@ on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then e
 trap 'on_signal 143' TERM
 trap 'on_signal 130' INT
 if docker image inspect "$tag" >/dev/null 2>&1; then echo "image: the image tag $tag already exists; refusing to build over it" >&2; exit 1; fi
-run_fg docker build -q --target runtime --build-arg "PHP_IMAGE=$(val PHP_IMAGE)" --build-arg "COMPOSER_IMAGE=$(val COMPOSER_IMAGE)" -t "$tag" -f "$unit/Dockerfile" "$unit" >/dev/null
-built=1
+run_fg docker build -q --target runtime --build-arg "PHP_IMAGE=$(val PHP_IMAGE)" --build-arg "COMPOSER_IMAGE=$(val COMPOSER_IMAGE)" -t "$tag" --label "$lab" --iidfile "$cidd/iid" -f "$unit/Dockerfile" "$unit" >/dev/null
 run_fg docker run --rm --cidfile "$cidd/cid" --entrypoint id "$tag" -u >"$cidd/uid"
 uid="$(cat "$cidd/uid")"
 [ "$uid" != 0 ] || { echo "image: the runtime image runs as root" >&2; exit 1; }
