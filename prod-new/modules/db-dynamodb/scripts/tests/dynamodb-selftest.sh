@@ -569,7 +569,7 @@ mut NO-SCAN "call_with_retry imported under another name" $MG 'from retry import
 shmut MIGRATIONS "step numbering starts at 0002" 'mv dynamodb/migrations/0001_baseline.json dynamodb/migrations/0002_baseline.json && sed -i.x "s/0001/0002/" dynamodb/migrations/0002_baseline.json && rm dynamodb/migrations/0002_baseline.json.x'
 shmut MIGRATIONS "a gap between steps" 'sed "s/0001/0003/" dynamodb/migrations/0001_baseline.json > dynamodb/migrations/0003_next.json'
 shmut MIGRATIONS "no step file" 'rm dynamodb/migrations/0001_baseline.json'
-gshmut MIGRATIONS "a second step with no gap stays green" 'sed "s/0001/0002/" dynamodb/migrations/0001_baseline.json > dynamodb/migrations/0002_next.json'
+gshmut MIGRATIONS "a second step with no gap stays green" 'sed "s/0001/0002/;s/baseline/next/" dynamodb/migrations/0001_baseline.json > dynamodb/migrations/0002_next.json'
 jmut MIGRATIONS "a destructive action not declared destructive" $MJ 'd["action"] = "delete_gsi"'
 jmut MIGRATIONS "an unknown action" $MJ 'd["action"] = "drop_table"'
 jmut MIGRATIONS "a step with an extra key" $MJ 'd["note"] = "x"'
@@ -773,8 +773,8 @@ mut1 LIVE "the live run no longer runs the probe tests" scripts/dynamodb-live.sh
 # BEHAVIOUR of retry.py / migrate.py: the hermetic suites run on an unmutated copy (control: green) and on the mutated copy (must be RED on a named test)
 RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
-RETRY_CASES=15
-MIG_CASES=29
+RETRY_CASES=16
+MIG_CASES=38
 PROBE_CASES=28
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES" "dynamodb-probe-test.py:$PROBE_CASES"; do
   cnt && continue
@@ -821,7 +821,7 @@ tmut "migrate: a short lease is not renewed before the action" $MTT --hermetic $
 tmut "migrate: a refused renewal lets the action start" $MTT --hermetic $MG 'if not (_mine(rec, token) and rec["state"]["S"] == "STARTED" and int(rec["lease_until"]["N"]) >= new):' 'if False:'
 tmut "migrate: the renewal is not conditional on the claim token" $MTT --hermetic $MG 'claim_token = :tok AND #st = :started AND lease_until > :now' '#st = :started AND lease_until > :now'
 tmut "migrate: a missing schema file crashes with a traceback" $MTT --hermetic $MG 'except OSError as e:' 'except KeyError as e:'
-tmut "migrate: a step file that is not JSON crashes with a traceback" $MTT --hermetic $MG 'except (OSError, ValueError) as e:' 'except KeyError as e:'
+tmut "migrate: a step file that is not JSON crashes with a traceback" $MTT --hermetic $MG '    except ValueError as e:   # JSONDecodeError and UnicodeDecodeError' '    except KeyError as e:   # JSONDecodeError and UnicodeDecodeError'
 tmut "migrate: the claim loses its condition" $MTT --hermetic $MG 'attribute_not_exists(step_id) OR ' ''
 tmut "migrate: the record names the runner, not the claim token" $MTT --hermetic $MG "$FIN" ':applied, applied_at = :at",
                                        "ConditionExpression": "runner = :me AND #st = :started"'
@@ -846,7 +846,11 @@ tmut "migrate: main shows a traceback for a transport error" $MTT --hermetic $MG
 tmut "migrate: main shows a traceback for a budget end" $MTT --hermetic $MG 'except (DdbError, *retry.TRANSPORT_ERRORS) as e:' 'except retry.TRANSPORT_ERRORS as e:'
 tmut "migrate: a landed record is reported as lost" $MTT --hermetic $MG 'if _mine(rec, token) and rec["state"]["S"] == "APPLIED":' 'if False:'
 tmut "migrate: a delete is re-issued while the index is already DELETING" $MTT --hermetic $MG 'if live and live[0].get("IndexStatus") != "DELETING":' 'if live:'
-tmut "migrate: a create_gsi re-run writes again when the index exists" $MTT --hermetic $MG 'if not _gsi(_describe(table, env), g["IndexName"]):' 'if True:'
+tmut "migrate: a create_gsi re-run writes again when the index exists" $MTT --hermetic $MG '    if live:
+        _same_index(live[0], g)
+    else:' '    if live:
+        _same_index(live[0], g)
+    if True:'
 tmut "apply_tables: CreateTable answering ResourceInUse fails the run" $MTT --hermetic dynamodb/bootstrap/apply_tables.py 'if e.code != "ResourceInUseException":
                 raise   # another runner created it first: carry on and verify it below; anything else is real' 'if True:
                 raise'
@@ -858,6 +862,118 @@ mut README "the migrations ledger section removed" dynamodb/README.md '## Migrat
 mut README "the honest limits of the second pass removed" dynamodb/README.md '## What the second pass does not prove' '## Caveats'
 mut README "the destructive flag undocumented" dynamodb/README.md '--allow-destructive' '--yes'
 mut README "the idempotent=True caveat dropped" dynamodb/README.md "is the caller's word" 'is fine'
+# THE MIGRATION AUDIT (the fail-open classes): one permanent mutation per rule, judged by a STRICTER harness than tmut. Per row:
+#   1. the CONTROL (the unmutated suite, run from the same kind of copy: the whole module tree under $SCRATCH) must be green, else the row FAILS as "the mutation harness is broken";
+#   2. the edit must apply (the anchor occurs EXACTLY ONCE, outside a comment) AND change the file (compared with the real file);
+#   3. the mutant must still RUN to a normal verdict (the suite's last line `<name>: N ok, M failed`): a traceback, a SyntaxError, a hang or an odd exit code is a HARNESS failure naming the row;
+#   4. the KILL is the NAMED test failing (`FAIL <test>:`), not "something went red"; a mutant that leaves the suite green is SURVIVED, which fails the row;
+#   5. one self-check row applies a no-op edit (a trailing comment) and must be reported SURVIVED, so a harness that cannot tell a dead mutant from a live one is itself red.
+# The suites import their neighbours (ddb, retry, migrate, apply_tables) from the copy's own bootstrap directory, so a mutant of one file is seen by the tests of another.
+_nverdict() { # _nverdict IDX TESTFILE FLAG MODFILE WANTTEST OLD NEW  -> prints KILLED|SURVIVED|HARNESS <why>
+  local i=$1 tf=$2 fl=$3 mf=$4 want=$5 old=$6 new=$7 d out rc err last
+  if ! ctl "$tf|$fl" _tctl "$i" "$tf" "$fl"; then echo "HARNESS the unmutated control is not green: $(cat "$CTL_D/why" "$CTL_D/why.late" 2>/dev/null | tail -n 2 | tr '\n' ' ')"; return; fi
+  d=$(fresh "$i")
+  if ! err=$(edit1 "$d" "$mf" "$old" "$new" 2>&1); then echo "HARNESS the mutation did not apply: $err"; return; fi
+  if [[ $(<"$MOD/$mf") == $(<"$d/$mf") ]]; then echo "HARNESS the edit did not change $mf"; return; fi
+  out=$(python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
+  last=$(tail -n 1 <<<"$out")
+  if [[ ! $last =~ ^[a-z-]+:\ [0-9]+\ ok,\ [0-9]+\ failed ]]; then echo "HARNESS the mutant did not run to a verdict (rc=$rc): $(tail -n 2 <<<"$out" | tr '\n' ' ' | cut -c1-200)"; return; fi
+  if [ "$rc" = 0 ]; then echo SURVIVED; return; fi
+  if [ "$rc" != 1 ]; then echo "HARNESS unexpected exit code $rc"; return; fi
+  if grep -q "^FAIL $want:" <<<"$out"; then echo "KILLED $(grep -m1 "^FAIL $want:" <<<"$out" | cut -c1-120)"; else echo "HARNESS red, but not on $want: $(grep -m1 '^FAIL' <<<"$out" | cut -c1-120)"; fi
+}
+_nmut() { # _nmut IDX WANTVERDICT LABEL TESTFILE FLAG MODFILE WANTTEST OLD NEW
+  local i=$1 wv=$2 l=$3 v; shift 3
+  v=$(_nverdict "$i" "$@")
+  case $v in
+    "$wv"*) if [ "$wv" = KILLED ] || [ "$wv" = SURVIVED ]; then ok=$((ok+1)); echo "RED  audit: $l -> $v"; fi ;;
+    *) failed=$((failed+1)); echo "FAIL audit: $l: expected $wv, got: $v" ;;
+  esac
+}
+nmut() { cnt && return; idx=$((idx+1)); dispatch "audit $1" _nmut "$idx" KILLED "$@"; }
+nself() { cnt && return; idx=$((idx+1)); dispatch "audit $1" _nmut "$idx" SURVIVED "$@"; }
+MTH=dynamodb-migrations-test.py
+AT=dynamodb/bootstrap/apply_tables.py
+DD=dynamodb/bootstrap/ddb.py
+T_LOAD=test_the_loader_refuses_every_unprovable_file_and_entry
+T_PAR=test_the_params_of_every_action_are_a_closed_world
+T_TGT=test_the_target_is_a_table_name_never_an_arn_and_the_endpoint_never_leaves_the_emulator
+T_APS=test_apply_schema_acts_only_on_the_schemas_own_table
+T_SHAPE=test_an_existing_table_index_or_ledger_of_another_shape_is_not_a_converge
+T_ROW=test_a_ledger_row_the_runner_did_not_write_is_refused_by_name_not_a_traceback_or_a_silent_busy
+T_CLI=test_the_client_never_follows_a_redirect_never_honours_a_proxy_and_never_trusts_a_body
+T_OPS=test_an_operation_outside_the_closed_world_is_refused_before_anything_is_sent
+T_MAIN=test_main_gives_a_refusal_and_a_self_error_different_exit_codes_and_one_line_each
+nself "self-check: a no-op edit (a trailing comment) is reported SURVIVED" $MTH --hermetic $MG $T_LOAD 'if not entries:' 'if not entries:  # no-op'
+nmut "loader: a duplicate key is accepted" $MTH --hermetic $MG $T_LOAD '        if k in out:' '        if False:'
+nmut "loader: NaN / Infinity are accepted" $MTH --hermetic $MG $T_LOAD 'parse_constant=_refuse_constant, ' ''
+nmut "loader: a float is accepted" $MTH --hermetic $MG $T_LOAD 'parse_float=_float)' 'parse_float=float)'
+nmut "loader: a 40-digit integer is accepted" $MTH --hermetic $MG $T_LOAD 'if len(text) > 15:' 'if False:'
+nmut "loader: no size cap" $MTH --hermetic $MG $T_LOAD 'if len(raw) > MAX_STEP_BYTES:' 'if False:'
+nmut "loader: a stray entry is skipped" $MTH --hermetic $MG $T_LOAD '        if not m:
+            raise MigrationRefused("%s: a step file is NNNN_name.json (every entry of the directory is one; nothing is skipped)" % f)' '        if not m:
+            continue'
+nmut "loader: a symlink or a directory is read as a step" $MTH --hermetic $MG $T_LOAD 'if os.path.islink(path) or not os.path.isfile(path):' 'if False:'
+nmut "loader: an empty directory is accepted" $MTH --hermetic $MG $T_LOAD 'if not entries:' 'if False:'
+nmut "loader: an unreadable directory escapes as an OSError" $MTH --hermetic $MG $T_LOAD '    except OSError as e:
+        raise MigrationError("%s: the migrations directory cannot be listed' '    except KeyError as e:
+        raise MigrationError("%s: the migrations directory cannot be listed'
+nmut "loader: the name need not match the file name" $MTH --hermetic $MG $T_LOAD 'if st["name"] != m.group(2):' 'if False:'
+nmut "loader: a UTF-8 BOM / UTF-16 is decoded leniently" $MTH --hermetic $MG $T_LOAD 'text = raw.decode("utf-8")' 'text = raw.decode("utf-8-sig", errors="ignore")'
+nmut "params: an unknown or missing key is accepted" $MTH --hermetic $MG $T_PAR 'if not isinstance(d, dict) or not set(keys) <= set(d) <= set(keys) | set(optional):' 'if not isinstance(d, dict):'
+nmut "params: an ALL projection is accepted" $MTH --hermetic $MG $T_PAR 'PROJECTIONS = ("KEYS_ONLY", "INCLUDE")' 'PROJECTIONS = ("KEYS_ONLY", "INCLUDE", "ALL")'
+nmut "params: a billing mode other than on-demand is accepted" $MTH --hermetic $MG $T_PAR 'if params.get("billing_mode", "PAY_PER_REQUEST") != "PAY_PER_REQUEST":' 'if False:'
+nmut "params: an index or attribute name outside its grammar is accepted" $MTH --hermetic $MG $T_PAR 'if not isinstance(v, str) or not rx.fullmatch(v):' 'if not isinstance(v, str):'
+nmut "params: run() trusts a step handed to it" $MTH --hermetic $MG $T_PAR '        validate_step(st, "%s_%s.json" % (st["step"], st["name"]))' '        pass'
+nmut "target: run() accepts an ARN as the table" $MTH --hermetic $MG $T_TGT '    check_table(table)
+    ledger = ensure_ledger(table, env)' '    ledger = ensure_ledger(table, env)'
+nmut "target: the table grammar admits ':' and '/'" $MTH --hermetic $MG $T_TGT 'TABLE_NAME = re.compile(r"[A-Za-z0-9_.-]{1,255}")' 'TABLE_NAME = re.compile(r"[A-Za-z0-9_.:/-]{1,255}")'
+nmut "target: the ledger name may pass 255 characters" $MTH --hermetic $MG $T_TGT ' or len(table) > LEDGER_NAME_MAX:' ':'
+nmut "target: main does not check the endpoint" $MTH --hermetic $MG $T_TGT '        if problem:
+            raise MigrationRefused("endpoint: " + problem)' '        if False:
+            raise MigrationRefused("endpoint: " + problem)'
+nmut "target: the client accepts a file:// or ftp:// endpoint" $MTH --hermetic $DD $T_TGT 'if parts.scheme not in SCHEMES or parts.username' 'if parts.username'
+nmut "target: the client accepts credentials in the endpoint URL" $MTH --hermetic $DD $T_TGT 'parts.username is not None or parts.password is not None or ' ''
+nmut "apply_schema: acts on a table other than the target" $MTH --hermetic $MG $T_APS 'if schema.get("table_name") != table:' 'if False:'
+nmut "shape: create_table converges onto a table of another key schema" $MTH --hermetic $MG $T_SHAPE 'if "KeySchema" in d and d["KeySchema"] != params["key_schema"]:' 'if False:'
+nmut "shape: create_gsi converges onto an index with another key schema" $MTH --hermetic $MG $T_SHAPE 'if ("KeySchema" in live and live["KeySchema"] != want["KeySchema"]) or ' 'if '
+nmut "shape: create_gsi converges onto an index with another projection" $MTH --hermetic $MG $T_SHAPE ' or ("Projection" in live and live["Projection"].get("ProjectionType") != want["Projection"]["ProjectionType"]):' ':'
+nmut "shape: a table of another shape is accepted as the ledger" $MTH --hermetic $MG $T_SHAPE 'if "KeySchema" in d and d["KeySchema"] != [{"AttributeName": "step_id", "KeyType": "HASH"}]:' 'if False:'
+nmut "shape: apply_tables keeps an index of another definition" $MTH --hermetic $AT $T_SHAPE 'live["KeySchema"] != g["KeySchema"]' 'False'
+nmut "shape: apply_tables pushes a schema with deletion protection off" $MTH --hermetic $AT $T_SHAPE 'if schema.get("deletion_protection") is not True:' 'if False:'
+nmut "shape: apply_tables pushes a schema with PITR off" $MTH --hermetic $AT $T_SHAPE 'if schema.get("point_in_time_recovery") is not True:' 'if False:'
+nmut "ledger: a garbage state is not refused" $MTH --hermetic $MG $T_ROW 'if st not in ("STARTED", "APPLIED") or ' 'if st is None or '
+nmut "ledger: the row past the last step is not validated" $MTH --hermetic $MG $T_ROW '    _check_row(extra, extra_rec)
+' ''
+nmut "ledger: the rows of the steps are not validated" $MTH --hermetic $MG $T_ROW '        _check_row(sid, rec)
+' '        pass
+'
+nmut "client: a redirect is followed" $MTH --hermetic $DD $T_CLI 'newurl):
+        return None' 'newurl):
+        return urllib.request.HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)'
+nmut "client: the environment proxy is honoured" $MTH --hermetic $DD $T_CLI 'urllib.request.ProxyHandler({})' 'urllib.request.ProxyHandler()'
+nmut "client: a body that is not JSON escapes as a ValueError" $MTH --hermetic $DD $T_CLI '    except ValueError:   # JSONDecodeError' '    except KeyError:   # JSONDecodeError'
+nmut "client: a JSON body that is not an object is returned" $MTH --hermetic $DD $T_CLI '    if not isinstance(doc, dict):' '    if False:'
+nmut "client: no cap on the response size" $MTH --hermetic $DD $T_CLI '        if size > MAX_RESPONSE_BYTES:' '        if False:'
+nmut "client: no wall-clock deadline on the body" $MTH --hermetic $DD $T_CLI '        if time.monotonic() > deadline:' '        if False:'
+nmut "client: an operation outside the allowlist is sent" $MTH --hermetic $DD $T_OPS '    if op not in OPERATIONS:' '    if False:'
+nmut "client: DeleteTable joins the allowlist" $MTH --hermetic $DD $T_OPS '"UpdateTimeToLive", "UpdateContinuousBackups"})' '"UpdateTimeToLive", "UpdateContinuousBackups", "DeleteTable"})'
+nmut "retry: the closed list is the list of writes (a write nobody listed is a read)" $RTT "" $RT test_every_operation_that_is_not_a_known_read_is_a_write_for_the_retry_contract '        return op not in READ_OPS' '        return op in ("PutItem", "UpdateItem", "DeleteItem", "TransactWriteItems", "BatchWriteItem")'
+nmut "exit codes: a refusal and a self-error share a code" $MTH --hermetic $MG $T_MAIN 'EXIT_REFUSED, EXIT_FAILED, EXIT_USAGE = 1, 3, 2' 'EXIT_REFUSED, EXIT_FAILED, EXIT_USAGE = 1, 1, 2'
+nmut "exit codes: main lets a loader OSError through" $MTH --hermetic $MG $T_MAIN '    except MigrationError as e:     # the run could not finish' '    except KeyError as e:     # the run could not finish'
+# the module check reads the same code and the same grants
+gshmut MIGRATIONS "ONE PATH: with the loader call cut out of the check, a stray step file is no longer seen (the loader IS what refuses it)" 'touch dynamodb/migrations/0002_x.sql && edit1 "$PWD" scripts/dynamodb-check.sh "try: MIGMOD.load_steps(M + \"/migrations\")" "try: pass"'
+mut MIGRATIONS "the runner's own loader refuses the shipped step (one path)" $MG 'STEP_KEYS = {"step", "name", "action", "destructive", "params"}' 'STEP_KEYS = {"step", "name", "action", "destructive", "params", "extra"}'
+mut MIGRATIONS "migrate.py does not import" $MG 'import hashlib' 'import hashlib_does_not_exist'
+shmut MIGRATIONS "a stray file in migrations/" 'touch dynamodb/migrations/0002_x.sql'
+shmut MIGRATIONS "a step numbered with a gap" 'cp dynamodb/migrations/0001_baseline.json dynamodb/migrations/0003_baseline.json'
+mut MIGRATIONS "a step with an unknown param key" dynamodb/migrations/0001_baseline.json '"params": {}' '"params": {"x": 1}'
+mut MIGRATIONS "a step with a duplicate key" dynamodb/migrations/0001_baseline.json '"name": "baseline",' '"name": "baseline", "name": "baseline",'
+mut IAM "a grant the runner never uses (UpdateTimeToLive no longer called)" $AT 'call("UpdateTimeToLive", {"TableName": name,' 'call("DescribeTimeToLive", {"TableName": name,'
+mut IAM "a call nobody granted (the policy lost UpdateContinuousBackups)" dynamodb/iam/migrator.policy.json '"dynamodb:UpdateContinuousBackups", ' ''
+mut IAM "the client's closed set carries DeleteTable" $DD '"UpdateTimeToLive", "UpdateContinuousBackups"})' '"UpdateTimeToLive", "UpdateContinuousBackups", "DeleteTable"})'
+mut IAM "the client's closed set is not a literal" $DD 'OPERATIONS = frozenset({' 'OPERATIONS = frozenset(set() | {'
+
 # the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
 # BEHAVIOUR of probe.py: the hermetic part of dynamodb-probe-test.py is green on an unmutated copy (control) and RED on a named test for each mutation of probe.py. Each anchor must occur
 # exactly once and outside a comment (edit1). The live tests of the same file are proven by the manual lane (dynamodb-live-mutants.sh, pmutant).
