@@ -177,7 +177,8 @@ def act_create_gsi(params, table, env):
 
 def act_delete_gsi(params, table, env):
     name = params["index_name"]
-    if _gsi(_describe(table, env), name):
+    live = _gsi(_describe(table, env), name)
+    if live and live[0].get("IndexStatus") != "DELETING":   # already DELETING: a first run sent the delete; a second one is refused while it is in flight, so only wait
         call_with_retry("UpdateTable", {"TableName": table, "GlobalSecondaryIndexUpdates": [{"Delete": {"IndexName": name}}]}, **env.kw)
     _wait(table, env, lambda d: not _gsi(d, name) and _active(d), "index %s gone" % name)
 
@@ -347,8 +348,10 @@ def run(steps, table, runner, *, allow_destructive=False, env=None, actions=None
             _finish(ledger, st, token, env)
         except Exception:
             # The action is APPLIED but not recorded. Release the claim (conditional on our token, as after a failed action) so the next runner claims at
-            # once instead of after the lease, re-runs the action and records it. That is safe because every action looks at the real table first (create_table:
-            # exists or ResourceInUse; create_gsi / delete_gsi: index present or absent; apply_schema: a converge), so a second run changes nothing.
+            # once instead of after the lease, re-runs the action and records it. That converges because every action looks at the real table first (create_table
+            # and apply_schema: exists or ResourceInUse; create_gsi / delete_gsi: index present, absent or already DELETING), so a second run repeats no write that
+            # landed. One started while the table is still UPDATING can have a write refused (ResourceInUse): it fails loudly, is never retried blindly, and a
+            # later run converges.
             # _release never raises: the finish error stays the one raised.
             _release(ledger, st, token, env)
             raise
