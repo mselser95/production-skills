@@ -33,4 +33,7 @@ class SeenWindow(
     }
 
     fun size(): Int = ids.size
+
+    /** The ids, oldest first. */
+    fun ids(): List<String> = ids.toList()
 }

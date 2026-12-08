@@ -39,10 +39,15 @@ applied and never consults the window (only admitted events are journaled, and a
 the live window between its two applications); an id journaled twice sits where its LAST application was (`SeenWindow.moveToBack`;
 the live `add` is unchanged). An entry the core refuses (an invalid event, or one the balance cannot take) is a corrupt
 journal: `recover` throws `IllegalStateException` naming the entry index and id (never an amount), publishes nothing, and the
-service then refuses `apply` and `balance` (HTTP 500) instead of serving a partial ledger. `recover` is for a FRESH service:
-a second call, or one after an applied command, fails fast (`IllegalStateException`) and changes nothing. `GET /readyz` is 503
-until `recover` has succeeded and stays 503 after a failed one; `build` calls it at boot over `MemoryStore.entries()` (a no-op
-there), and a failure there is logged and leaves the process alive, unready and refusing, not crashed. The template's in-memory journal (`MemoryStore`) is
+service then refuses `apply` and `balance` instead of serving a partial ledger. The service FAILS CLOSED: `apply` and `balance`
+are refused (`NotServingException`, HTTP 503 with the body `unavailable`, no detail) unless recovery has SUCCEEDED, so an unrecovered
+service (recovery not yet finished, never called, or failed) never serves from an empty ledger and an empty window; the refusal is
+decided before the lock, so a command sent while recovery runs is answered at once. `recover` runs ONCE, on a fresh service: a second
+call throws, and ANY throw from `recover` (corrupt entry, failing counter or iterator, its own precondition) leaves the service not
+serving for good. `build` runs `recover(store.entries())` BEFORE `HttpApi.start()` (the listener never accepts a command first). `GET /readyz`
+is 503 `recovering` until `recover` has succeeded and 503 `recovery failed` after a failed one. After a failed recovery the process
+STAYS ALIVE, not ready: `/healthz` stays 200, every command and balance read is 503 and the log carries the entry's index and id (a
+restart cannot repair a corrupt journal, so exiting would only crash-loop); this differs from the Java sibling, which exits non-zero. The template's in-memory journal (`MemoryStore`) is
 process-lifetime only AND unbounded: it grows by one event per applied command and is never trimmed, so it is a stand-in for tests and demos, not a store; a durable `EventStore` adapter must supply the journal `build` recovers from. When the journal append throws, the state is unchanged, the failure is counted as `svc_commands_total{outcome="failed"}` for that command, and the exception propagates.
 
 ## Surface
@@ -88,7 +93,7 @@ mutation score, load, the network edge.
 shared Mac running other containers, so read them as one sample, not a distribution):
 Each number says which tree it was measured on. "Pre-PR tree" = master 71afc91f plus the uncommitted module (before commit 47c38b52); "fix tree" = 47c38b52 plus the idempotency-window change and the trap fix (uncommitted when measured).
 - Pre-PR tree, `make deps` (online, empty Gradle home, wrapper distribution downloaded too): 106 s.
-- Recovery pass (restart tests and the recovery fixes; scratch copy with the slots filled, Gradle offline in the pinned JDK container): 12 architecture and 30 contributor tests before, 12 and 40 after, 0 failures, skips or errors.
+- Recovery pass (restart tests and the recovery fixes; scratch copy with the slots filled, Gradle offline in the pinned JDK container): 12 architecture and 30 contributor tests before, 12 and 40 after, 0 failures, skips or errors. Fail-closed pass (the hole: before recovery, `apply` and `balance` served from an empty ledger): 12 and 40 before, 12 and 45 after (3 tests, 2 jqwik properties ported from `service-java`: the window rebuilt with the live size equals the live one in order, and with a larger window it holds the last N distinct ids by last occurrence).
 - Pre-PR tree, `make check-fast` right after it (network off for both Gradle invocations, dependency cache read-only): 92 s, canary run 20 s; 12 architecture and 21 contributor tests, 0 failures.
 - Pre-PR tree, a second `make check-fast` on the filled cache: it FAILED after 72 s, on the cleanup error described below (the tests had passed).
 - Pre-PR tree, the same run repeated after the first trap fix: green, but 482 s wall time, because the host load average was about 125 (other agents' containers): a load-sensitivity sample, not the gate's cost.

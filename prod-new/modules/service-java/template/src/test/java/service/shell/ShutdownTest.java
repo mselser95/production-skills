@@ -50,6 +50,7 @@ class ShutdownTest {
               }
             },
             obs);
+    ledger.recover(java.util.List.of());
     HttpApi api = new HttpApi(cfg, ledger, obs, logs);
     api.start();
     Main.Running running = new Main.Running(api, obs, cfg.drainMillis(), cfg.shutdownMillis());

@@ -10,6 +10,7 @@ import service.core.Event
 import service.core.Kind
 import service.core.Outcome
 import service.orchestration.LedgerService
+import service.orchestration.NotServingException
 import java.net.InetSocketAddress
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -63,6 +64,9 @@ class HttpApi(
                 propagator.inject(Context.current(), ex, SET)
                 route(ex, method, path)
             }
+        } catch (e: NotServingException) {
+            // same class as readiness: the service is up and will not serve until recovery has succeeded; no detail leaves the process
+            reply(ex, 503, "unavailable\n")
         } catch (e: RuntimeException) {
             logs.error("request failed", mapOf("path" to path, "error" to e.javaClass.simpleName))
             reply(ex, 500, "internal error\n")
@@ -83,7 +87,9 @@ class HttpApi(
             }
 
             "/readyz" -> {
-                if (!ledger.recovered()) {
+                if (ledger.recoveryFailed()) {
+                    reply(ex, 503, "recovery failed\n")
+                } else if (!ledger.recovered()) {
                     reply(ex, 503, "recovering\n")
                 } else if (ready.get()) {
                     reply(ex, 200, "ready\n")

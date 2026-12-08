@@ -19,13 +19,23 @@ class LedgerService(
     private var ledger: Ledger = Ledger.empty()
     private val seen = SeenWindow(idempotencyWindow)
 
-    private enum class Recovery { NONE, DONE, FAILED }
+    private enum class Recovery { NONE, RUNNING, DONE, FAILED }
 
     @Volatile private var recovery = Recovery.NONE
 
-    /** Applies one event; the whole command runs in one span named svc.deposit or svc.withdraw. */
-    @Synchronized
+    /**
+     * Applies one event; the whole command runs in one span named svc.deposit or svc.withdraw. Refused with
+     * [NotServingException] unless [recover] has SUCCEEDED (fail closed: an empty ledger and an empty window are not a
+     * state to serve from). The refusal is decided before taking the lock, so a command sent while recovery is running
+     * is answered at once instead of waiting behind it.
+     */
     fun apply(event: Event): Outcome {
+        requireServing()
+        return applyLocked(event)
+    }
+
+    @Synchronized
+    private fun applyLocked(event: Event): Outcome {
         requireServing()
         val command = event.kind.name.lowercase(Locale.ROOT)
         return telemetry.span("svc.$command") {
@@ -59,46 +69,83 @@ class LedgerService(
      * occurrence, as it was live. An entry the core refuses (an invalid event, or one the balance could not take) means
      * the journal is corrupt: this throws [IllegalStateException] naming the entry's index and id (never an amount),
      * publishes nothing, and the service then refuses [apply] and [balance] rather than serve a ledger rebuilt from
-     * part of the journal. Called a second time, or after a command was applied, it fails fast and changes nothing.
+     * part of the journal. Any way [recover] throws (a corrupt entry, a failing journal iterator or counter, or its own
+     * precondition: it runs ONCE, on a service that has not served, before the first command) leaves the service NOT
+     * serving, and a failed recovery is final.
      */
     @Synchronized
     fun recover(journal: Iterable<Event>) {
-        check(
-            recovery == Recovery.NONE && seen.size() == 0,
-        ) { "recover must be the first and only call on a fresh service" }
-        var index = 0
-        for (event in journal) {
-            val decision = ledger.decide(event, false)
-            if (decision.outcome != Outcome.APPLIED) {
-                recovery = Recovery.FAILED
-                throw IllegalStateException(
+        val fresh = recovery == Recovery.NONE
+        if (fresh) {
+            recovery = Recovery.RUNNING
+        }
+        var succeeded = false
+        try {
+            check(fresh) { "recover runs once, on a fresh service, before the first command" }
+            var index = 0
+            for (event in journal) {
+                val decision = ledger.decide(event, false)
+                check(decision.outcome == Outcome.APPLIED) {
                     "corrupt journal: entry $index (id=${event.id.take(
                         Event.MAX_ID_LENGTH,
-                    )}) replays as ${decision.outcome}",
-                )
+                    )}) replays as ${decision.outcome}"
+                }
+                ledger = decision.next
+                seen.moveToBack(event.id)
+                index++
             }
-            ledger = decision.next
-            seen.moveToBack(event.id)
-            index++
+            telemetry.balance(ledger.balance)
+            succeeded = true
+            recovery = Recovery.DONE
+        } finally {
+            if (!succeeded) {
+                recovery = Recovery.FAILED
+            }
         }
-        recovery = Recovery.DONE
-        telemetry.balance(ledger.balance)
     }
 
     /** True once [recover] has succeeded: the readiness signal (read without the lock, so a slow append never stalls a probe). */
     fun recovered(): Boolean = recovery == Recovery.DONE
 
+    /** True after a recovery that threw: final, the readiness endpoint says so. */
+    fun recoveryFailed(): Boolean = recovery == Recovery.FAILED
+
     private fun requireServing() {
-        check(recovery != Recovery.FAILED) { "recovery from the journal failed: the service must not serve" }
+        if (recovery != Recovery.DONE) {
+            throw NotServingException(
+                if (recovery ==
+                    Recovery.FAILED
+                ) {
+                    "recovery from the journal failed"
+                } else {
+                    "recovery has not completed"
+                },
+            )
+        }
+    }
+
+    /** The balance; refused with [NotServingException] unless [recover] has succeeded. */
+    fun balance(): Long {
+        requireServing()
+        return balanceLocked()
     }
 
     @Synchronized
-    fun balance(): Long {
+    private fun balanceLocked(): Long {
         requireServing()
         return ledger.balance
     }
+
+    /** The window's ids, oldest first (tests). */
+    @Synchronized
+    internal fun seenIds(): List<String> = seen.ids()
 
     companion object {
         const val DEFAULT_WINDOW: Int = 100_000
     }
 }
+
+/** The service is not serving: recovery has not completed or has failed. A transport maps it to 503, never to a server error. */
+class NotServingException(
+    message: String,
+) : IllegalStateException(message)

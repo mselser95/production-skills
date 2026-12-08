@@ -45,7 +45,7 @@ class LedgerServiceTest {
     fun anAppliedDepositIsJournaledCountedAndPublished() {
         val journal = ArrayList<Event>()
         val spy = Spy()
-        val s = LedgerService({ journal.add(it) }, spy)
+        val s = serving({ journal.add(it) }, spy)
         assertEquals(Outcome.APPLIED, s.apply(Event("a", Kind.DEPOSIT, 7)))
         assertEquals(7, s.balance())
         assertEquals(1, journal.size)
@@ -56,7 +56,7 @@ class LedgerServiceTest {
     fun aRejectedOrDuplicateCommandIsCountedButNeverJournaled() {
         val journal = ArrayList<Event>()
         val spy = Spy()
-        val s = LedgerService({ journal.add(it) }, spy)
+        val s = serving({ journal.add(it) }, spy)
         assertEquals(Outcome.REJECTED, s.apply(Event("a", Kind.WITHDRAW, 1)))
         s.apply(Event("b", Kind.DEPOSIT, 2))
         assertEquals(Outcome.DUPLICATE, s.apply(Event("b", Kind.DEPOSIT, 2)))
@@ -69,7 +69,7 @@ class LedgerServiceTest {
     @Test
     fun aFailingJournalLeavesTheStateUnchanged() {
         val spy = Spy()
-        val s = LedgerService({ throw IllegalStateException("disk") }, spy)
+        val s = serving({ throw IllegalStateException("disk") }, spy)
         assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
         assertEquals(0, s.balance())
         // the failure is counted (and no balance is published), and the id was not remembered: a retry is a new event
@@ -81,7 +81,7 @@ class LedgerServiceTest {
     @Test
     fun aFailingCounterDoesNotHideTheJournalFailure() {
         val spy = Spy(failingCounter = true)
-        val s = LedgerService({ throw IllegalStateException("disk") }, spy)
+        val s = serving({ throw IllegalStateException("disk") }, spy)
         val thrown = assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
         // the caller sees the journal's exception, with the telemetry one attached; the state is unchanged
         assertEquals("disk", thrown.message)
@@ -93,7 +93,7 @@ class LedgerServiceTest {
     @Test
     fun aDuplicateInsideTheWindowIsNotAppliedAndOneOutsideIsAppliedAgain() {
         val journal = ArrayList<Event>()
-        val s = LedgerService({ journal.add(it) }, Spy(), 2)
+        val s = serving({ journal.add(it) }, Spy(), 2)
         s.apply(Event("a", Kind.DEPOSIT, 1))
         s.apply(Event("b", Kind.DEPOSIT, 1))
         assertEquals(Outcome.DUPLICATE, s.apply(Event("a", Kind.DEPOSIT, 1)))
@@ -119,6 +119,18 @@ class LedgerServiceTest {
         assertEquals(3, s.balance())
     }
 
+    /** A service that has recovered from an empty journal, with that one report forgotten: the state every command test starts from. */
+    private fun serving(
+        store: EventStore,
+        spy: Spy,
+        window: Int = LedgerService.DEFAULT_WINDOW,
+    ): LedgerService {
+        val s = LedgerService(store, spy, window)
+        s.recover(emptyList())
+        spy.calls.clear()
+        return s
+    }
+
     private fun dep(
         id: String,
         amount: Long,
@@ -132,7 +144,7 @@ class LedgerServiceTest {
     @Test
     fun aNewServiceOverTheSameJournalHasTheBalanceAndRefusesAnIdAppliedBeforeTheRestart() {
         val journal = ArrayList<Event>()
-        val before = LedgerService({ journal.add(it) }, Spy(), 10)
+        val before = serving({ journal.add(it) }, Spy(), 10)
         before.apply(dep("a", 5))
         before.apply(wd("b", 2))
         val spy = Spy()
@@ -153,7 +165,7 @@ class LedgerServiceTest {
     fun theJournalIsAppendedBeforeTheStateAdvances() {
         val seenByTheAppend = ArrayList<Long>()
         val box = AtomicReference<LedgerService>()
-        val s = LedgerService({ seenByTheAppend.add(box.get().balance()) }, Spy())
+        val s = serving({ seenByTheAppend.add(box.get().balance()) }, Spy())
         box.set(s)
         s.apply(dep("a", 5))
         s.apply(dep("b", 2))
@@ -190,7 +202,7 @@ class LedgerServiceTest {
     fun replayAppliesEveryJournalEntryEvenWhenAnIdIsInItTwiceAndTheWindowIsLargerNow() {
         // live window 1: "a" left the window when "b" was applied, so applying "a" again was legitimate and journaled
         val journal = ArrayList<Event>()
-        val live = LedgerService({ journal.add(it) }, Spy(), 1)
+        val live = serving({ journal.add(it) }, Spy(), 1)
         assertEquals(Outcome.APPLIED, live.apply(dep("a", 1)))
         assertEquals(Outcome.APPLIED, live.apply(dep("b", 1)))
         assertEquals(Outcome.APPLIED, live.apply(dep("a", 1)))
@@ -214,17 +226,14 @@ class LedgerServiceTest {
     }
 
     @Test
-    fun recoverAfterAnAppliedCommandOrASecondRecoverFailsFastAndChangesNothing() {
+    fun aSecondRecoverFailsAndLeavesTheServiceNotServing() {
         val s = LedgerService({ }, Spy(), 10)
-        s.apply(dep("a", 5))
+        s.recover(listOf(dep("a", 5)))
         assertThrows(IllegalStateException::class.java) { s.recover(listOf(dep("b", 7))) }
-        assertEquals(5, s.balance())
-        assertEquals(Outcome.APPLIED, s.apply(dep("b", 7)))
-        val t = LedgerService({ }, Spy(), 10)
-        t.recover(listOf(dep("a", 5)))
-        assertThrows(IllegalStateException::class.java) { t.recover(listOf(dep("b", 7))) }
-        assertEquals(5, t.balance())
-        assertTrue(t.recovered())
+        // the second journal was never folded in, and the service no longer vouches for its state
+        assertThrows(IllegalStateException::class.java) { s.balance() }
+        assertFalse(s.recovered())
+        assertTrue(s.recoveryFailed())
     }
 
     @Test
@@ -233,5 +242,30 @@ class LedgerServiceTest {
         assertFalse(s.recovered())
         s.recover(emptyList())
         assertTrue(s.recovered())
+    }
+
+    @Test
+    fun aServiceThatHasNotRecoveredRefusesApplyAndBalanceAndJournalsNothing() {
+        val journal = ArrayList<Event>()
+        val s = LedgerService({ journal.add(it) }, Spy(), 10)
+        assertThrows(IllegalStateException::class.java) { s.apply(dep("a", 5)) }
+        assertThrows(IllegalStateException::class.java) { s.balance() }
+        assertEquals(0, journal.size)
+        assertFalse(s.recovered())
+        s.recover(emptyList())
+        assertEquals(Outcome.APPLIED, s.apply(dep("a", 5)))
+        assertEquals(5, s.balance())
+    }
+
+    @Test
+    fun aRecoverThatThrowsForAnyReasonLeavesTheServiceNotServing() {
+        val s = LedgerService({ }, Spy(), 10)
+        s.recover(listOf(dep("a", 5)))
+        assertEquals(5, s.balance())
+        // its own precondition check is one of the ways recover can throw: the service stops serving, it does not keep a state it cannot vouch for
+        assertThrows(IllegalStateException::class.java) { s.recover(listOf(dep("b", 7))) }
+        assertThrows(IllegalStateException::class.java) { s.apply(dep("c", 1)) }
+        assertThrows(IllegalStateException::class.java) { s.balance() }
+        assertFalse(s.recovered())
     }
 }
