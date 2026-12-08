@@ -88,5 +88,15 @@
    {"op": "get", "key": "u:1", "as": "a"},
    {"op": "get", "key": "u:1", "as": "b"}
   ],
-  "expect": {"results": {"a": {"value": "v1", "source": "origin", "error": null}, "b": {"source": "origin"}}, "calls": {"origin_load": 2}}}
+  "expect": {"results": {"a": {"value": "v1", "source": "origin", "error": null}, "b": {"source": "origin"}}, "calls": {"origin_load": 2}}},
+ {"id": "aside.failed-delete-is-not-an-error", "title": "a delete the store refuses (an error, not a silent loss) never fails the write: the commit stands, the failure is counted, and the TTL heals the stale entry", "subject": "aside", "config": {"ttl_ms": 2000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "store", "on": "delete", "mode": "fail", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "stale"},
+   {"op": "tick", "ms": 2000},
+   {"op": "get", "key": "u:1", "as": "healed"}
+  ],
+  "expect": {"results": {"w": {"source": "committed", "error": null}, "stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}, "metrics": {"invalidate_failed": 1}}}
 ]}
