@@ -207,5 +207,20 @@ want_n=$(cd "$real" && find . -type f -name '*.md' | awk '
   /^\.\/_shared\// && $0 != "./_shared/hosts.md" { n++ }
   END { print n + 0 }')
 check "list: N scanned equals the independent count of the tree ($want_n)" 0 "ok -- $want_n file(s)" "FAIL" "$real"
+# ---- a SORT THAT ABORTS is a failure, not an empty or partial term list (the Rust coreutils sort panics, rc 134, when it cannot start a thread under a low pids limit)
+mkdir -p "$tmp/sortstub/empty" "$tmp/sortstub/partial"
+printf '#!/bin/bash\nexit 134\n' > "$tmp/sortstub/empty/sort"
+printf '#!/bin/bash\nIFS= read -r l; printf "%%s\\n" "$l"; exit 134\n' > "$tmp/sortstub/partial/sort"
+chmod +x "$tmp"/sortstub/*/sort
+for mode in empty partial; do
+  check "sort abort ($mode output): the probe REFUSES (rc 2) and says why" 2 "sort aborted (rc 134): the container's pids limit is probably too low" "ok --" "$g" "PATH=$tmp/sortstub/$mode:$PATH"
+done
+# mutation: with the status check made a no-op the abort is no longer NAMED (the other refusals downstream only say the list failed)
+mutp="$tmp/probe-mut.sh"; sed 's/^chk_sort() {.*$/chk_sort() { :; }/' "$probe" > "$mutp"
+if ! cmp -s "$mutp" "$probe"; then
+  mout=$(env "PATH=$tmp/sortstub/empty:$PATH" bash "$mutp" "$g" 2>&1)
+  if [[ "$mout" != *"sort aborted (rc 134)"* ]]; then pass=$((pass + 1)); else bad=$((bad + 1)); echo "FAIL [mutation: chk_sort no-op still names the abort]"; fi
+else bad=$((bad + 1)); echo "FAIL [mutation not applied: chk_sort]"; fi
+
 echo "$pass ok, $bad failed"
 [[ $bad -eq 0 ]]

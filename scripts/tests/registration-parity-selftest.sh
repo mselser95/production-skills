@@ -270,6 +270,7 @@ def run(overlay=None):
             ok("%s: all %d %s present" % (label, len(want), what))
 
     # probe-wiring.sh EXCEPT: the scripts a database module ships that this repo's Makefile never runs (check, live, live-mutants, neuter)
+    MANUAL_LIVE_DB = ("db-oracle",)  # database modules with a manual live script (*-live.sh) and no *-live-mutants lane: this repo's gates never run it, the EXCEPT row says why
     pw = t.rd("_shared/probes/probe-wiring.sh")
     want = {}
     for u in mods:
@@ -287,6 +288,11 @@ def run(overlay=None):
         if u["kind"] == "app" and u["mod"].startswith("mobile-"):
             for f in rel_files(u["dir"] + "/scripts/*-check.sh"):
                 want["[" + f + "]="] = "module %s script" % u["mod"]
+    for u in mods:  # the check and the live script of a MANUAL_LIVE_DB module: run by the unit's own Makefile in a scaffolded repo, by nothing here
+        if u["kind"] == "database" and u["mod"] in MANUAL_LIVE_DB:
+            for pat in ("scripts/*-check.sh", "scripts/*-live.sh"):
+                for f in rel_files(u["dir"] + "/" + pat):
+                    want["[" + f + "]="] = "module %s script" % u["mod"]
     keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
     need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "module scripts")
 
@@ -471,15 +477,17 @@ MUT += [
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
     ("monorepo_check.KINDS", F_MC, '"app": ("apps", ("ts", "swift", "dart")),', '"app": ("apps", ("ts", "dart")),', "swift", "remove"),
     ("monorepo_check.KINDS", F_MC, '"app": ("apps", ("ts", "swift", "dart")),', '"app": ("apps", ("ts", "swift")),', "dart", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "ansible"', '"sqs", "swift", "ansible"', "dart", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "oracle", "ansible"', "dart", "remove"),
     ("monorepo-ci.yml language case", F_WF, '              dart) make -C "$UNIT_PATH" "$t";;\n', "", "dart", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "dart", "ansible"', "oracle", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
     ("repo-schema.md app row (languages)", MR + "/docs/repo-schema.md", "| app | dart |", "| app | dartX |", "dart", "remove"),
     ("README.md app rows", MR + "/README.md", "\n| Dart (app) |", "\n| Dart (application) |", "Dart (app)", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/mobile-flutter/scripts/mobile-flutter-check.sh]=", "[prod-new/modules/mobile-flutter/scripts/mobile-flutter-checkX.sh]=", "mobile-flutter-check.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh\t", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftestX.sh\t", "mobile-flutter-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh\t", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftestX.sh\t", "mobile-flutter-selftest.sh", "row renamed"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "ansible"', '"sqs", "dart", "ansible"', "swift", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "dart", "oracle", "ansible"', "swift", "remove"),
     ("monorepo-ci.yml language case", F_WF, '              swift) make -C "$UNIT_PATH" "$t";;\n', "", "swift", "remove"),
     ("README.md app rows", MR + "/README.md", "\n| Swift (app) |", "\n| Swift (application) |", "Swift (app)", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'swift'", "if: matrix.language == 'swift' && false", "swift", "remove"),
@@ -487,6 +495,12 @@ MUT += [
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/mobile-swift/scripts/mobile-swift-check.sh]=", "[prod-new/modules/mobile-swift/scripts/mobile-swift-checkX.sh]=", "mobile-swift-check.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh\t", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftestX.sh\t", "mobile-swift-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh\t", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftestX.sh\t", "mobile-swift-selftest.sh", "row renamed"),
+    ("monorepo_check.KINDS", F_MC, '("sql", "oracle", "mongodb"', '("sql", "mongodb"', "oracle", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "rust|python|sql|oracle|node|", "rust|python|sql|node|", "oracle", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "| database | oracle, mongodb,", "| database | mongodb,", "oracle", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-oracle/scripts/oracle-live.sh]=", "[prod-new/modules/db-oracle/scripts/oracle-liveX.sh]=", "oracle-live.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh\t", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftestX.sh\t", "oracle-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh\t", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftestX.sh\t", "oracle-selftest.sh", "row renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-dotnet/scripts/repin.sh]=", "[prod-new/modules/service-dotnet/scripts/repinX.sh]=", "service-dotnet/scripts/repin.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),

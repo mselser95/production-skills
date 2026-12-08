@@ -1,0 +1,23 @@
+# Overlay: the exporter, the only service added. Its login (user ora_monitor, password) is the exporter's config file, written by
+# bootstrap/exporter-config.sh into the git-ignored secrets dir (mode 0444 for the container user; the directory is 0700), never part of this file.
+# No published port: Prometheus joins the compose network and scrapes exporter:9161.
+services:
+  exporter:
+    image: container-registry.oracle.com/database/observability-exporter:2.5.3@sha256:3cfbbffd38744d563889442610da76936cfc7b203e2cca79c8272d9d377669ce
+    command: ["--config.file=/run/secrets/exporter_config"]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 200
+    tmpfs: ["/tmp"]
+    volumes:
+      - ./observability/metrics.toml:/etc/exporter/metrics.toml:ro
+    depends_on:
+      oracle:
+        condition: service_healthy
+    secrets: [exporter_config]
+secrets:
+  exporter_config: { file: "${ORACLE_SECRETS_DIR:-./secrets}/exporter_config.yaml" }

@@ -5,7 +5,7 @@ edition: 2e
 evidence: anecdotal
 thresholds: derived
 decision: whether the relational engine is a licensed proprietary one (SQL Server) or an open-source one, given what already depends on the vendor, what the licence costs per core, and how development and CI environments stay equal to production
-tools: db-sqlserver, db-postgres, db-mysql
+tools: db-sqlserver, db-postgres, db-mysql, db-oracle
 related: embedded-vs-server-relational-store
 ---
 ## When
@@ -28,5 +28,6 @@ A licensed engine gives vendor support, tooling and compatibility with existing 
 - Local runs on an arm laptop are slow under emulation. Detect with the container start time above 2 minutes in the developer setup check.
 ## Alternatives
 - SQL Server, single node for development and CI, built with db-sqlserver; the module is not a production deployment. [tools: db-sqlserver]
+- Oracle Database Free, single node, built with db-oracle: the vendor's image under the vendor's free-use terms and inside the Free edition's limits (2 CPU threads, 2 GB RAM, 12 GB of user data per database); read and accept the terms by a named person before any container runs, and CI never pulls it (the live lane is manual). [tools: db-oracle]
 - PostgreSQL, built with db-postgres: the open default. [tools: db-postgres]
 - MySQL, built with db-mysql: open, when the estate is already on it. [tools: db-mysql]
