@@ -243,8 +243,9 @@ def withdrawal(event_id: str, minor: int) -> Event:
 
 def forged(event_id: str, event_type: EventType, minor: int, **fields: object) -> Event:
     """An Event that bypassed its constructor checks, as a corrupt journal can hand back."""
-    event = Event("seed", event_type, Amount(1))
-    for name, value in {"id": event_id, "amount": Amount(minor), **fields}.items():
+    event = Event("seed", EventType.DEPOSITED, Amount(1))
+    values = {"id": event_id, "type": event_type, "amount": Amount(minor), **fields}
+    for name, value in values.items():
         object.__setattr__(event, name, value)
     return event
 

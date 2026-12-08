@@ -43,6 +43,7 @@ Evidence ladder, cheapest first:
    getting; run `EXPLAIN (GENERIC_PLAN) <query with $1>` to see the generic plan without parameter values (observed on PostgreSQL 18.7, 2026-12-08: `EXPLAIN (GENERIC_PLAN)` printed `Recheck Cond: (tenant_id = $1)`).
 3. `auto_explain`, only with the owner's OK and for one session or role. The module preloads the library and leaves it OFF because logged plans can carry
    bound values. Turn on narrowly as a superuser:
+<!-- sql-live-superuser: auto_explain settings can only be changed by a superuser, as the text says -->
 ```sql
 SET auto_explain.log_min_duration = '250ms';   -- plans of statements slower than this
 SET auto_explain.sample_rate = 0.1;            -- explain a tenth of them

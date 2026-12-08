@@ -320,6 +320,80 @@ mut observability "open label set" "closed label list" observability/emitted-met
 mut observability "bad type" "has type" observability/emitted-metrics.yaml 'type: counter' 'type: histogram'
 mut observability "span file missing" "is not a file" observability/spans.yaml 'emitted_by: src/main/kotlin/service/orchestration/LedgerService.kt' 'emitted_by: src/main/kotlin/service/orchestration/Gone.kt'
 mut observability "span not in file" "is not named in" observability/spans.yaml '- name: svc.deposit' '- name: svc.deposits'
+# alert-rules: literal replacements asserted APPLIED (a mutation that changed nothing is a failure); an honest variant must stay GREEN
+_okmut() { local name="$1" out; shift
+  ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
+  fresh
+  if ! sub "$@"; then bad "$name: mutation did not apply"; return; fi
+  out="$(runcheck)"
+  if [ "$out" = "service-kotlin-check: ok" ]; then ok; else bad "$name: an honest variant went red: $(head -c 300 <<<"$out")"; fi; }
+okmut() { dispatch "alert-rules $1" _okmut "$@"; }
+AR=observability/alerts/kotlin.rules.yml; AT=observability/alerts/kotlin.rules.test.yml; RB=observability/RUNBOOK.md
+# the heading line starts with '#': edit it through rbsub (exactly once), not through sub (which refuses an anchor that opens with a comment character)
+rbsub() { python3 -I -B -c '
+import sys
+f, old, new = sys.argv[1:4]
+s = open(f, encoding="utf-8").read()
+if s.count(old) != 1: print("anchor occurs %d times: %r" % (s.count(old), old), file=sys.stderr); sys.exit(1)
+open(f, "w", encoding="utf-8").write(s.replace(old, new))' "$U/$RB" "$1" "$2"; }
+m_rb_gone() { rbsub $'\n## SvcMetricsAbsent\n' $'\n## Gone\n'; }
+m_rb_fence() { rbsub $'\n## SvcMetricsAbsent\n' $'\n```\n## SvcMetricsAbsent\n```\n'; }
+m_rb_tilde() { rbsub $'\n## SvcMetricsAbsent\n' $'\n~~~\n## SvcMetricsAbsent\n~~~\n'; }
+m_rb_closed() { rbsub $'\n## SvcMetricsAbsent\n' $'\n~~~\ncode\n~~~\n## SvcMetricsAbsent\n'; }
+mutfn alert-rules "runbook heading removed" "has no ## SvcMetricsAbsent heading" m_rb_gone
+mutfn alert-rules "runbook heading only in a code fence" "has no ## SvcMetricsAbsent heading" m_rb_fence
+mutfn alert-rules "runbook heading only in a tilde fence" "has no ## SvcMetricsAbsent heading" m_rb_tilde
+_okfn() { local name="$1" fn="$2" out; ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }; fresh
+  if ! "$fn"; then bad "$name: mutation did not apply"; return; fi
+  out="$(runcheck)"; if [ "$out" = "service-kotlin-check: ok" ]; then ok; else bad "$name: an honest variant went red: $(head -c 300 <<<"$out")"; fi; }
+okfn() { dispatch "alert-rules $1" _okfn "$@"; }
+okfn "runbook heading after a closed fence" m_rb_closed
+mut alert-rules "runbook annotation dropped" "SvcMetricsAbsent has no runbook annotation" $AR 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x'
+mut alert-rules "runbook anchor of another alert" "SvcMetricsAbsent has no runbook annotation RUNBOOK.md#svcmetricsabsent" $AR 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'runbook: "RUNBOOK.md#svcmetricsfake"'
+okmut "single-quoted runbook annotation" $AR 'runbook: "RUNBOOK.md#svcmetricsabsent"' "runbook: 'RUNBOOK.md#svcmetricsabsent'"
+mut alert-rules "severity dropped from labels" "SvcMetricsAbsent has no severity" $AR $'absent(svc_build_info)\n        for: 5m\n        labels: {severity: page}' $'absent(svc_build_info)\n        for: 5m\n        labels: {team: x}'
+mut alert-rules "severity only under annotations" "SvcMetricsAbsent has no severity" $AR $'absent(svc_build_info)\n        for: 5m\n        labels: {severity: page}\n        annotations:' $'absent(svc_build_info)\n        for: 5m\n        labels: {team: x}\n        annotations:\n          severity: page'
+mut alert-rules "rule_files names another file" "rule_files must list exactly kotlin.rules.yml" $AT "- kotlin.rules.yml" '- other.rules.yml'
+mut alert-rules "alert without a firing case" "SvcMetricsAbsent has no firing case" $AT $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: Other\n    exp_alerts:\n    - exp_labels:'
+mut alert-rules "alert without a quiet case" "SvcMetricsAbsent has no quiet case" $AT $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: Other\n    exp_alerts: []'
+mut alert-rules "the only firing case becomes [ ]" "SvcMetricsAbsent has no firing case" $AT $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: SvcMetricsAbsent\n    exp_alerts: [ ]\n  - eval_time: 10m\n    alertname: Other\n    exp_alerts:\n    - exp_labels:'
+mut alert-rules "a test item with exp_alerts: null" "has no exp_alerts: add" $AT $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts: null'
+mut alert-rules "a test item with a bare exp_alerts:" "has no exp_alerts: add" $AT $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts:'
+okmut "a quiet case written [ ] with a comment" $AT $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts: [ ]  # quiet'
+okmut "exp_alerts written before alertname" $AT $'- eval_time: 10m\n    alertname: SvcMetricsAbsent\n    exp_alerts: []' $'- eval_time: 10m\n    exp_alerts: []\n    alertname: SvcMetricsAbsent'
+m_ar_rm_test() { [ -f "$U/$AT" ] && rm "$U/$AT"; }
+m_ar_rm_rules() { [ -f "$U/$AR" ] && rm "$U/$AR"; }
+m_ar_rm_dir() { [ -d "$U/observability/alerts" ] && rm -rf "$U/observability/alerts"; }
+m_ar_stray_alerts() { [ -d "$U/observability/alerts" ] && printf 'x\n' >"$U/observability/alerts/extra.txt"; }
+m_ar_stray_obs() { [ -d "$U/observability" ] && printf 'x\n' >"$U/observability/notes.md"; }
+m_ar_rm_runbook() { [ -f "$U/$RB" ] && rm "$U/$RB"; }
+mutfn alert-rules "rules file without its test" "has no sibling kotlin.rules.test.yml" m_ar_rm_test
+mutfn alert-rules "test file without its rules" "has no sibling rules file" m_ar_rm_rules
+mutfn alert-rules "alerts directory deleted" "ships alert rules" m_ar_rm_dir
+mutfn alert-rules "stray file in observability/alerts" "extra.txt is not" m_ar_stray_alerts
+mutfn alert-rules "stray file in observability" "notes.md is outside the allowlist" m_ar_stray_obs
+mutfn alert-rules "RUNBOOK deleted" "RUNBOOK.md is missing" m_ar_rm_runbook
+mut alert-rules "promtool tag latest" "prometheus.tag must not be latest" observability/image.lock 'prometheus.tag = v3.16.0' 'prometheus.tag = latest'
+mut alert-rules "promtool digest not sha256" "prometheus.digest is not sha256" observability/image.lock 'prometheus.digest = sha256:' 'prometheus.digest = md5:'
+mut alert-rules "rule selects an undeclared series" "selects svc_build_infox, which emitted-metrics.yaml does not declare" $AR 'absent(svc_build_info)' 'absent(svc_build_infox)'
+mut alert-rules "series no longer declared" "selects svc_build_info, which emitted-metrics.yaml does not declare" observability/emitted-metrics.yaml '- name: svc_build_info' '- name: svc_build_infox'
+mut alert-rules "required-metrics bullet dropped" "svc_build_info, which README's required-metrics list does not name" README.md $'- `svc_build_info`\n' ''
+mut alert-rules "required metric no rule selects" "lists svc_ledger_balance_minor as required but no rule selects it" README.md $'- `svc_build_info`\n' $'- `svc_build_info`\n- `svc_ledger_balance_minor`\n'
+mut alert-rules "README alert row dropped" "README alert table has no row for SvcMetricsAbsent" README.md $'| SvcMetricsAbsent | `svc_build_info` | page |\n' ''
+mut alert-rules "README alert row for a ghost alert" "README alert table names SvcGhost, which no rule defines" README.md '| SvcMetricsAbsent |' '| SvcGhost |'
+mut alert-rules "README row series differ" "the series of SvcMetricsAbsent differ" README.md '| SvcMetricsAbsent | `svc_build_info` |' '| SvcMetricsAbsent | `svc_commands_total` |'
+mut alert-rules "README row severity differs" "the severity of SvcMetricsAbsent is warning" README.md '| SvcMetricsAbsent | `svc_build_info` | page |' '| SvcMetricsAbsent | `svc_build_info` | warning |'
+m_ar_double_page() { python3 -I -B -c '
+import sys
+f = sys.argv[1]
+s = open(f, encoding="utf-8").read()
+i = s.index("- alert: SvcJournalAppendFailing"); j = s.index("- alert:", i + 5) if "- alert:" in s[i + 5:] else len(s)
+k = s.index("- alert: SvcCommandsInvalidRatioHigh"); k2 = s.index("- alert:", k + 5) if "- alert:" in s[k + 5:] else len(s)
+blk = s[k:k2]
+nb = blk.replace("outcome=\"invalid\"", "outcome=\"failed\"").replace("severity: warning", "severity: page")
+if nb == blk or "failed" not in nb: sys.exit(1)
+open(f, "w", encoding="utf-8").write(s[:k] + nb + s[k2:])' "$U/$AR"; }
+mutfn alert-rules "two page alerts select the failed series" "both page and select the same series" m_ar_double_page
 # endpoints
 mut endpoints "no readiness route" "no /readyz route" src/main/kotlin/service/shell/HttpApi.kt '"/readyz"' '"/ready"' all
 mut endpoints "no metrics route" "no /metrics route" src/main/kotlin/service/shell/HttpApi.kt '"/metrics"' '"/metric"' all

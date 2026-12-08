@@ -1,0 +1,98 @@
+# production.yaml -- this unit's production contract (C++ service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <OWNER>/<SERVICE> are slots prod-new substitutes at
+# scaffold time. Same schema as the other service templates (service.language is `cpp`).
+#
+# Test ids below are `file::test name` of a TEST(name) in tests/ (the name is the identifier inside TEST(...)).
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: cpp
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness
+    invariants). A real service replaces this with its own ratified answer to prod-new's
+    Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory journal behind the EventStore port; process lifetime only)
+    package: service::core, service::orchestration
+    verified:
+      conservation: test_properties.cpp::any_sequence_conserves_the_sum_of_the_applied_events_and_never_goes_negative
+      idempotency: test_properties.cpp::re_applying_an_admitted_event_changes_nothing
+      no_overdraft: test_core.cpp::an_uncovered_withdrawal_is_rejected_and_leaves_the_ledger_alone
+      recovery_rebuild_from_log: test_properties.cpp::the_window_rebuilt_by_recovery_equals_the_live_window
+      journal_before_state: test_service.cpp::a_failing_journal_leaves_the_state_unchanged_and_is_counted_as_a_failed_command
+      event_validity: test_core.cpp::an_event_needs_a_bounded_non_empty_id_and_a_positive_amount
+      http_surface: test_server.cpp::the_listener_answers_503_before_recovery_and_serves_after
+
+implemented:
+  zones_enforced: gates/arch-check.py (the compiler's header lists and the core's object files; fixtures in tests/archfixtures)
+  config_in_one_place: src/shell/config.cpp (the only getenv; the module check rule env-one-place)
+  warnings_are_errors: cmake/warnings.txt (-Werror, every build of this unit)
+  observability_contract: test_observability.cpp::the_scraped_series_equal_the_declared_ones
+  trace_propagation: test_router.cpp::an_incoming_traceparent_is_continued_and_returned
+  graceful_drain: test_server.cpp::stop_lets_an_in_flight_request_finish_then_refuses_new_connections
+  refuses_bad_config: test_config.cpp::a_bad_value_names_the_variable_and_never_echoes_the_value
+  structured_logs: test_observability.cpp::logs_escape_quotes_backslashes_and_control_characters
+  crash_recovery: test_service.cpp::a_restarted_writer_over_the_same_journal_continues_where_the_crashed_one_stopped
+  recovery_names_index_and_id: test_recovery.cpp::a_journal_entry_the_core_refuses_fails_recovery_naming_index_and_id_never_an_amount
+  recovery_replays_every_entry: test_recovery.cpp::replay_applies_every_entry_regardless_of_the_window
+  recovery_last_occurrence: test_recovery.cpp::a_re_seen_id_sits_at_its_last_occurrence_in_the_rebuilt_window
+  recovery_runs_once: test_recovery.cpp::recovery_runs_once
+  nothing_served_before_recovery: test_recovery.cpp::nothing_is_served_before_recovery_has_succeeded
+  readiness_before_and_after_recovery: test_router.cpp::before_recovery_only_health_and_metrics_are_served
+  failed_recovery_not_ready: test_router.cpp::a_failed_recovery_keeps_readiness_false_and_serves_nothing
+  journal_faults: test_journal.cpp::a_duplicate_or_out_of_order_sequence_number_is_a_fault
+  unknown_kind_refused_live: test_service.cpp::an_unknown_kind_on_the_live_path_is_invalid_never_a_withdrawal
+  unknown_kind_refused_on_replay: test_recovery.cpp::an_unknown_event_kind_in_the_journal_is_refused_on_replay
+  http_limits: test_http_parser.cpp::the_limits_are_enforced
+  http_no_chunked: test_http_parser.cpp::chunked_and_every_other_transfer_coding_is_refused
+  slow_client_deadline: test_server.cpp::a_silent_client_is_closed_at_the_read_deadline_without_blocking_others
+  concurrency: test_server.cpp::concurrent_clients_see_a_consistent_ledger
+
+driven:
+  composition_root: src/shell/main.cpp#main
+  config: src/shell/config.cpp#config_from
+  telemetry: src/shell/observability.cpp
+  shutdown: src/shell/main.cpp#sigwait
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes
+      wiring) does. The decline lapses the moment a manifest is added.
+  - write_authn: >
+      The write routes carry no authentication; a real service puts its own scheme in the shell.
+  - tls: >
+      The listener speaks plain HTTP; a real service terminates TLS in front of it or adds it in the shell.
+  - span_export: >
+      Spans are kept in a bounded in-process ring; no exporter (OpenTelemetry or other) is wired, so no trace leaves
+      the process. A real service binds one in the shell.
+  - dependency_audit: >
+      The unit has no third-party source dependency, so there is nothing for a scanner to read; osv-scanner has no
+      C++ source format. The decline lapses the moment a dependency is added (security/third-party.tsv).
+
+scalability:
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands. `make verify` adds the second compiler,
+# clang-tidy, the sanitizer runs, the hardening check of the release binary, a bounded fuzz run and an SBOM. Neither
+# line coverage nor a mutation score is claimed.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"

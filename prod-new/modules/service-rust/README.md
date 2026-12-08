@@ -11,7 +11,7 @@ drains on SIGTERM. Repository: `<OWNER>/<SERVICE>`.
 ```
 crates/domain    no dependencies, #![no_std]            pure ledger rules
 crates/app       domain only, #![no_std] + alloc        use-cases over ports
-crates/adapter   app + domain                           HTTP in, memory store out
+crates/adapter   app + domain                           HTTP in, memory store and journal out
 crates/platform  app (+ ctrlc)                          clock, ids, config, recorder, signals
 src/main.rs      all four                               composition root (package `svc`)
 ```
@@ -68,7 +68,7 @@ service directory a generated repo runs them with the image pinned in
 
 ## HTTP surface, auth and limits
 
-`GET /healthz`, `GET /metrics`, `GET /balance` are open. `POST /deposit` and
+`GET /healthz` (liveness), `GET /readyz` (200 only once recovered, else 503), `GET /metrics`, `GET /balance` (503 until recovered) are open. `POST /deposit` and
 `POST /withdraw` (`id=<id>&units=<n>`) need `Authorization: Bearer <token>`.
 
 * The token comes from `SVC_AUTH_TOKEN`. The service REFUSES TO START (exit 1,
@@ -134,7 +134,68 @@ refused), connections that have not sent a single request byte are closed and
 are not counted as abandoned, in-flight requests drain for up to the grace
 period, and the exit code is 0 when drained, 3 when requests were abandoned, 1
 on a startup error. A SECOND SIGINT/SIGTERM while draining exits at once with
-code 4, abandoning whatever was in flight.
+code 4, abandoning whatever was in flight. Exit code 5 is a REFUSED RECOVERY
+(next section).
+
+## Recovery
+
+A `Journal` port (`app/ports.rs`: `append(entry)`, `read_all()`; adapter
+`adapter/journal.rs`, an in-memory one with fault injection) records every
+ADMITTED event. `Ledger` appends BEFORE it applies and acknowledges: the use-case
+runs `State::check` (every rule, no write), appends, then applies, all under the
+store's one lock, so an append failure refuses the command (HTTP 500) with the
+state untouched and the id unconsumed. A duplicate is not appended again.
+
+`Ledger::recover` (`app/ledger.rs`) rebuilds the state from `read_all()` with the
+pure `domain::recover` (`domain/recovery.rs`). Rules:
+
+* The journal holds only admitted events and the applied-id set is unbounded (no
+  idempotency window, nothing trimmed), so EVERY entry must apply, whatever the
+  journal's length. The first entry that is malformed (invalid id, unknown kind,
+  zero units), refused by the rules (an uncovered withdrawal, an overflow) or
+  whose id is already in the journal (same content or not) is corruption: recovery
+  fails with `RecoveryError`, naming the entry INDEX and its ID (an invalid id is
+  not echoed), never an amount, and installs no partial state. Because there is no
+  window there is no window order to rebuild: a repeated id is an error here, not
+  a move to the back.
+* Recovery runs once. The state machine is `Unrecovered -> Recovering ->
+  Recovered | Failed`; the precondition (`Unrecovered`) is claimed atomically
+  BEFORE the journal is read or any state is touched, so a second call, on a
+  recovered or a failed service, is refused (`RecoverError::NotAllowed`) without
+  reading the journal or disturbing the state.
+* Fail closed: the guard is positive (`ready()` is true only when the state IS
+  `Recovered`) and sits in the use-cases, so every command and the balance read
+  answer `NotRecovered` (HTTP 503) otherwise. `/readyz` is 503 until recovered and
+  stays 503 after a failed recovery; `/healthz` (liveness) stays 200.
+* An unknown event kind is refused by construction: `Kind` is matched exhaustively
+  with no wildcard arm (adding a variant does not compile until every match says
+  what it means), and decoding a stored kind name (`Kind::parse`) returns `None`,
+  which recovery reports as a malformed entry, never a default.
+
+Start-up design: `main` recovers BEFORE `Server::bind`, so nothing accepts a
+connection until the ledger is `Recovered`; health endpoints do not answer earlier
+(a probe on a recovering process sees a refused connection, not a 503: size an
+orchestrator's startup probe to `auto_recovery.recovery_bound`). The 503 paths above
+are defence in depth for any other composition (the tests bind a server over an
+unrecovered ledger). A failed recovery prints ONE stderr line,
+`recovery refused: journal is corrupt: entry <index> (id <id>) ...`, and exits
+with code `5`.
+
+Exit codes: `0` drained, `1` failed to start (configuration), `3` requests abandoned
+at the grace deadline, `4` second signal while draining, `5` recovery refused.
+
+Metrics: `svc_recoveries_total{outcome=recovered|failed}` and `svc_recovery_ready`
+(1 after a good recovery, 0 after a failed one).
+
+Not proven: no durable journal exists in this template, so corruption is INJECTED
+through the port (`MemoryJournal::with_entries`, `fail_appends`, `fail_reads`; a
+fake journal in the app tests); a refused recovery is exercised in-process
+(`tests/recovery_startup.rs`: the exit code and the stderr line come from
+`platform::boot`), not by killing the real binary on a corrupt store, which cannot
+exist. A crash between the journal append and the state advance is not modelled
+(the memory state dies with the process; the journal would be the truth on the
+next start). The append runs under the store lock, so a slow durable journal
+serialises every command.
 
 ## Where its files land
 
@@ -144,7 +205,7 @@ collide and the module places nothing at the repository root. It ships no CI wor
 
 ## Limits of this example
 
-* State is process memory; a restart starts empty.
+* State is process memory and the shipped journal is in-memory too; a restart starts empty (recovery from an empty journal).
 * The applied-id set is never pruned (retention is unbounded here); a real
   store keeps ids for a bounded idempotency window or in a unique index.
 * No CI is generated by this module: the zone-purity compile (a test in

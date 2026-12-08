@@ -1,0 +1,9 @@
+# The ledger of third-party SOURCE this unit builds or ships: header only, no row. The unit has no runtime or test
+# dependency: the HTTP server is POSIX sockets, the test harness is in the tree, and the compiler, the standard library,
+# CMake and the analysers come from the images pinned by digest in image.lock. A row would be a dependency, and a
+# dependency needs, in the same change: an exact version AND a content hash (CMake FetchContent with URL + URL_HASH
+# SHA256, never a git tag), a row here, a known-bad-versions deny list, an offline build proof and an audit step.
+# scripts/service-cpp-check.sh (rule zero-deps) fails on any row, on FetchContent / ExternalProject / find_package /
+# add_subdirectory / git submodules in the build, and on an #include outside the standard library and POSIX allowlist.
+# Columns, TAB-separated: name, exact version, source URL, sha256 of the fetched archive.
+name	version	url	sha256

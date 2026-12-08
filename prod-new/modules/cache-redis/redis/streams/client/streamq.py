@@ -10,6 +10,8 @@ import os
 import secrets
 import socket
 import ssl
+import threading
+import time
 
 
 class RespError(Exception):
@@ -75,6 +77,8 @@ def consumer_name(prefix="c"):
 
 
 SWEEP_FLOOR_MS = 60000           # the sweep idle bound is never below this, nor below 10 x the claim min-idle
+LIB_NAME = "streamguards"
+LIB_VERSION = 2                  # the version conf/functions/streamguards.lua reports through streamguards_version
 DEFAULT_SWEEP_IDLE_MS = 3600000   # 1 h: far above min-idle (1 s) and above any worker's poll period
 
 
@@ -211,8 +215,10 @@ class Janitor:
     group state is read BEFORE the pending summary: a delivery that happens in between has an id
     above the last-delivered we read, so the bound can only be too low, never too high."""
 
-    def __init__(self, conn, claim_min_idle_ms=1000, _unsafe_floor_override_for_tests=False):
+    def __init__(self, conn, claim_min_idle_ms=1000, _unsafe_floor_override_for_tests=False, library_loader=None, metrics=None):
         self.c = conn
+        self.metrics = metrics                 # a SweepMetrics: every sweep ends in ok() or failed()
+        self.library_loader = library_loader   # operator-side callable that provisions the library (the janitor itself cannot load)
         self.claim_min_idle_ms = claim_min_idle_ms   # the consumers' configured min-idle: the sweep bound must dwarf it
         self._floor_override = _unsafe_floor_override_for_tests
 
@@ -250,7 +256,55 @@ class Janitor:
                 raise RespError("consumer %s still holds %s pending entries: claim them first" % (consumer, r["pending"]))
         return self.c.cmd("XGROUP", "DELCONSUMER", stream, group, consumer)
 
+    def library_version(self):
+        """The version the server's library reports, or None when it has none (absent, or older than versioning)."""
+        try:
+            return self.c.cmd("FCALL", "streamguards_version", 0)
+        except RespError as e:
+            if "Function not found" in e.text:
+                return None
+            raise
+
+    def ensure_library(self):
+        """The library must be present AND of version LIB_VERSION. Otherwise: provision it through `library_loader`
+        and read the version again; with no loader, or when the version is still wrong, raise LibraryError. A library
+        of another version is never used; a NEWER one is never replaced (LibraryError naming both versions)."""
+        have = self.library_version()
+        if have == LIB_VERSION:
+            return
+        if have is not None and have > LIB_VERSION:   # a NEWER library: another client version is ahead of this one; replacing it would make two versions undo each other for ever
+            raise LibraryError("sweep library %s on the server is version %d, newer than this client's %d: not downgraded, nothing loaded; update this client"
+                               % (LIB_NAME, have, LIB_VERSION))
+        if self.library_loader is None:
+            raise LibraryError("sweep library %s is %s on the server, the client expects version %d: load conf/functions/streamguards.lua as admin"
+                               % (LIB_NAME, "absent or unversioned" if have is None else "version %r" % have, LIB_VERSION))
+        self.library_loader()
+        have = self.library_version()
+        if have != LIB_VERSION:
+            raise LibraryError("sweep library still reports version %r after loading, wanted %d" % (have, LIB_VERSION))
+
+    def _fcall_sweep(self, *args):
+        try:
+            return self.c.cmd("FCALL", "sweep_consumer", 1, *args)
+        except RespError as e:
+            if "Function not found" not in e.text:
+                raise
+            self.ensure_library()                     # lost between the check and the call (restart, failover, a delete): once
+            return self.c.cmd("FCALL", "sweep_consumer", 1, *args)
+
     def sweep_consumers(self, stream, group, idle_ms=DEFAULT_SWEEP_IDLE_MS, _before_call=None):
+        """One sweep, counted: success moves the last-success timestamp, any exception counts a failure and propagates."""
+        try:
+            res = self._sweep(stream, group, idle_ms, _before_call)
+        except Exception:
+            if self.metrics is not None:
+                self.metrics.failed()
+            raise
+        if self.metrics is not None:
+            self.metrics.ok()
+        return res
+
+    def _sweep(self, stream, group, idle_ms, _before_call):
         """Remove registered consumers that are gone: ZERO pending entries and idle longer than `idle_ms`.
         Consumer names are unique per process start, so every restart leaves a record behind; without this sweep
         the list grows without bound and the group's consumer count never returns to zero.
@@ -268,6 +322,7 @@ class Janitor:
         if idle_ms < floor and not self._floor_override:
             raise ValueError("sweep idle bound %d ms is below the floor %d ms (max of %d ms and 10 x the claim min-idle %d ms)"
                              % (idle_ms, floor, SWEEP_FLOOR_MS, self.claim_min_idle_ms))
+        self.ensure_library()                         # before anything: an absent or foreign-version library is loud, never "nothing to do"
         removed, held = [], []
         for row in self.c.cmd("XINFO", "CONSUMERS", stream, group):
             r = pairs(row)
@@ -275,12 +330,57 @@ class Janitor:
                 continue
             if _before_call is not None:
                 _before_call(r["name"])
-            res = self.c.cmd("FCALL", "sweep_consumer", 1, stream, group, r["name"], idle_ms)
+            res = self._fcall_sweep(stream, group, r["name"], idle_ms)
             if res == "deleted":
                 removed.append(r["name"])
             elif res == "pending":
                 held.append(r["name"])
         return {"removed": removed, "held": held}
+
+
+class SweepMetrics:
+    """What the sweep reports about itself, in Prometheus text format: `render()` is the body for the host process's
+    /metrics endpoint (or a textfile-collector file). The exporter cannot know the sweep ran, so the janitor says so.
+    `last_success` starts at construction time: a janitor that never completes a sweep is stale from its start."""
+
+    def __init__(self, now=time.time):
+        self._now, self._lock = now, threading.Lock()
+        self.last_success = now()
+        self.failures = 0
+
+    def ok(self):
+        with self._lock:
+            self.last_success = self._now()
+
+    def failed(self):
+        with self._lock:
+            self.failures += 1
+
+    def render(self):
+        with self._lock:
+            return ("# HELP streams_janitor_sweep_last_success_timestamp_seconds Unix time of the last sweep that completed (process start until the first).\n"
+                    "# TYPE streams_janitor_sweep_last_success_timestamp_seconds gauge\n"
+                    "streams_janitor_sweep_last_success_timestamp_seconds %.3f\n"
+                    "# HELP streams_janitor_sweep_failures_total Sweeps that raised (a missing library, a refused call, a lost connection).\n"
+                    "# TYPE streams_janitor_sweep_failures_total counter\n"
+                    "streams_janitor_sweep_failures_total %d\n" % (self.last_success, self.failures))
+
+
+class LibraryError(Exception):
+    """The server-side function library is absent or of another version and could not be (re)loaded."""
+
+
+def load_library(admin_conn, lua_text):
+    """Provision the sweep library as an operator (FUNCTION LOAD REPLACE needs the admin role; the janitor cannot).
+    One server command: the swap is atomic, concurrent loaders serialise on the server, a load that fails (a Lua
+    error) leaves the previous library in place. Idempotent. Returns after reading the version back."""
+    name = admin_conn.cmd("FUNCTION", "LOAD", "REPLACE", lua_text)
+    if name != LIB_NAME:
+        raise LibraryError("FUNCTION LOAD answered %r, wanted %r" % (name, LIB_NAME))
+    got = admin_conn.cmd("FCALL", "streamguards_version", 0)
+    if got != LIB_VERSION:
+        raise LibraryError("loaded library reports version %r, the client expects %d" % (got, LIB_VERSION))
+    return got
 
 
 def dead_letters(conn, dlq):

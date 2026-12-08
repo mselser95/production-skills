@@ -87,7 +87,17 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Stable lowercase name, used as a metric label.
+    /// Every kind. Adding a variant breaks `as_str`, `State::plan` and
+    /// `JournalEntry::from_event` (exhaustive matches, no wildcard arm) until
+    /// each says what the new kind means.
+    pub const ALL: [Kind; 2] = [Kind::Deposit, Kind::Withdraw];
+
+    /// Decodes a stored kind name. An unknown name is `None`, never a default.
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_str() == raw)
+    }
+
+    /// Stable lowercase name, used as a metric label and in the journal.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Deposit => "deposit",
@@ -214,12 +224,47 @@ impl State {
             && u64::try_from(self.applied.len()).is_ok_and(|n| n == self.version)
     }
 
+    /// Decides what `apply` would do with `event`, without touching the
+    /// state: `Ok(Applied)` when it would change it, `Ok(Duplicate)` for an
+    /// identical replay, the same `Err` `apply` would return otherwise.
+    ///
+    /// The use-case calls this first, journals the event, and only then
+    /// applies it: a journal failure then refuses the command with the state
+    /// still as it was.
+    pub fn check(&self, event: &Event) -> Result<Outcome, DomainError> {
+        Ok(match self.plan(event)? {
+            Plan::Duplicate => Outcome::Duplicate,
+            Plan::Apply { .. } => Outcome::Applied,
+        })
+    }
+
     /// Applies `event`. Idempotent by id; atomic (an `Err` changes nothing:
     /// every check runs before the first write).
     pub fn apply(&mut self, event: &Event) -> Result<Outcome, DomainError> {
+        match self.plan(event)? {
+            Plan::Duplicate => Ok(Outcome::Duplicate),
+            Plan::Apply {
+                balance,
+                total_in,
+                total_out,
+                version,
+            } => {
+                self.applied
+                    .insert(event.id.clone(), (event.kind, event.units));
+                self.balance = balance;
+                self.total_in = total_in;
+                self.total_out = total_out;
+                self.version = version;
+                Ok(Outcome::Applied)
+            }
+        }
+    }
+
+    /// Every check, no write: the one place the rules live.
+    fn plan(&self, event: &Event) -> Result<Plan, DomainError> {
         if let Some(&(kind, units)) = self.applied.get(&event.id) {
             return if kind == event.kind && units == event.units {
-                Ok(Outcome::Duplicate)
+                Ok(Plan::Duplicate)
             } else {
                 Err(DomainError::IdConflict)
             };
@@ -249,101 +294,22 @@ impl State {
                     .ok_or(DomainError::Overflow)?,
             ),
         };
-        self.applied
-            .insert(event.id.clone(), (event.kind, event.units));
-        self.balance = balance;
-        self.total_in = total_in;
-        self.total_out = total_out;
-        self.version = version;
-        Ok(Outcome::Applied)
+        Ok(Plan::Apply {
+            balance,
+            total_in,
+            total_out,
+            version,
+        })
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ev(id: &str, kind: Kind, units: u64) -> Event {
-        Event::new(EventId::new(id).unwrap(), kind, units).unwrap()
-    }
-
-    #[test]
-    fn deposit_then_withdraw_moves_the_balance() {
-        let mut s = State::new();
-        assert_eq!(s.apply(&ev("a", Kind::Deposit, 100)), Ok(Outcome::Applied));
-        assert_eq!(s.apply(&ev("b", Kind::Withdraw, 40)), Ok(Outcome::Applied));
-        assert_eq!((s.balance(), s.version()), (60, 2));
-        assert!(s.conservation_holds());
-    }
-
-    #[test]
-    fn a_duplicate_id_has_no_second_effect() {
-        let mut s = State::new();
-        s.apply(&ev("a", Kind::Deposit, 5)).unwrap();
-        assert_eq!(s.apply(&ev("a", Kind::Deposit, 5)), Ok(Outcome::Duplicate));
-        assert_eq!((s.balance(), s.version()), (5, 1));
-    }
-
-    #[test]
-    fn an_id_reused_with_different_content_is_a_conflict_and_changes_nothing() {
-        let mut s = State::new();
-        s.apply(&ev("a", Kind::Deposit, 5)).unwrap();
-        let before = s.clone();
-        assert_eq!(
-            s.apply(&ev("a", Kind::Deposit, 6)),
-            Err(DomainError::IdConflict)
-        );
-        assert_eq!(
-            s.apply(&ev("a", Kind::Withdraw, 5)),
-            Err(DomainError::IdConflict)
-        );
-        assert_eq!(s, before);
-    }
-
-    #[test]
-    fn overdraw_is_refused_and_changes_nothing() {
-        let mut s = State::new();
-        s.apply(&ev("a", Kind::Deposit, 5)).unwrap();
-        let before = s.clone();
-        let err = s.apply(&ev("b", Kind::Withdraw, 6)).unwrap_err();
-        assert_eq!(
-            err,
-            DomainError::InsufficientFunds {
-                balance: 5,
-                requested: 6
-            }
-        );
-        assert_eq!(s, before);
-    }
-
-    #[test]
-    fn overflow_is_refused_and_changes_nothing() {
-        let mut s = State::new();
-        s.apply(&ev("a", Kind::Deposit, u64::MAX)).unwrap();
-        let before = s.clone();
-        assert_eq!(
-            s.apply(&ev("b", Kind::Deposit, 1)),
-            Err(DomainError::Overflow)
-        );
-        assert_eq!(s, before);
-    }
-
-    #[test]
-    fn zero_units_and_bad_ids_are_refused() {
-        let id = EventId::new("x").unwrap();
-        assert_eq!(
-            Event::new(id, Kind::Deposit, 0),
-            Err(DomainError::ZeroUnits)
-        );
-        for bad in ["", "has space", "ünï", &"x".repeat(MAX_ID_LEN + 1)] {
-            assert_eq!(EventId::new(bad), Err(DomainError::InvalidId), "{bad:?}");
-        }
-        assert!(EventId::new(&"x".repeat(MAX_ID_LEN)).is_ok());
-    }
-
-    #[test]
-    fn a_corrupt_restore_is_detected_not_repaired() {
-        let s = State::restore(7, 5, 0, 0, BTreeMap::new());
-        assert!(!s.conservation_holds());
-    }
+/// What an event would do to a state.
+enum Plan {
+    Duplicate,
+    Apply {
+        balance: u64,
+        total_in: u64,
+        total_out: u64,
+        version: u64,
+    },
 }

@@ -1,0 +1,7 @@
+# required-metrics-janitor.txt - the series the janitor reports about its own sweep (streamq.SweepMetrics.render(), served by the
+# host process's /metrics or a textfile collector). NOT the exporter: scripts/cache-streams-live.sh checks the text a real
+# failing and a real completing sweep produce with `promtool check metrics`, and cache-check.sh ties these names to the alert.
+# Scrape job label: streams-janitor.
+streams_janitor_sweep_last_success_timestamp_seconds   # alert StreamsSweepStale (the janitor's process start until the first completed sweep)
+streams_janitor_sweep_failures_total                   # dashboard-only: sweeps that raised; read it to tell "failing" from "not running"
+up                                                     # alert StreamsSweepJanitorDown (the scrape target of job streams-janitor; a Prometheus built-in, not rendered by the client)

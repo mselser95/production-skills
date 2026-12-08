@@ -95,8 +95,9 @@ XAUTOCLAIM them), THEN `XGROUP DELCONSUMER S G <name>` (the janitor role's `dere
 otherwise): DELCONSUMER discards the consumer's pending entries and they are never redelivered. The periodic
 `Janitor.sweep_consumers` does this for every name with no pending entry and a long idle, through the atomic server function
 `sweep_consumer` (it refuses a consumer that holds pending entries or was active a moment ago). A worker must poll at least once per sweep idle
-bound (an empty read counts) or it is swept while alive: harmless, its next read re-creates it. If the sweep errors with "Function not found" the
-library was never loaded (or was deleted): `FUNCTION LOAD REPLACE "$(cat conf/functions/streamguards.lua)"` as admin; nothing was deleted.
+bound (an empty read counts) or it is swept while alive: harmless, its next read re-creates it. If the sweep raises `LibraryError`
+(the library is absent, unversioned or of another version than `streamq.LIB_VERSION`) the janitor had no `library_loader`: load it as admin,
+`FUNCTION LOAD REPLACE "$(cat conf/functions/streamguards.lua)"` (idempotent), or give the janitor a loader; nothing was deleted. See StreamsSweepStale.
 
 ## A consumer was deleted with pending entries
 (Only reachable by a manual `XGROUP DELCONSUMER`, the janitor credential used directly, or a bug: the sweep itself cannot do it.) The deleted
@@ -106,6 +107,23 @@ group's last-delivered id at that time, or the oldest id the deleted consumer co
 3) `XGROUP SETID <stream> <group> <that id>` (or `0` for a full replay): every consumer then re-reads everything after it, and the consumers' idempotency
 (`idem` in the effect store's own transaction) absorbs the duplicates; 4) wait until lag returns to zero, then restart the janitor. If the entries were
 already trimmed, re-enqueue them from the producers' record of truth with the same `idem`. SETID is a break-glass grant: no service role holds it.
+
+## StreamsSweepStale
+The janitor has not completed a consumer sweep for over 2h (`streams_janitor_sweep_last_success_timestamp_seconds`, from the janitor's own
+`SweepMetrics`, job `streams-janitor`), or no such series is scraped. Read `streams_janitor_sweep_failures_total`: rising means sweeps run and
+fail; flat means they do not run (the scheduler, the process) or are not scraped (`absent`). The usual cause is the server-side library:
+`FCALL streamguards_version 0` as the janitor answers `Function not found` on a fresh volume or a replica that never got it, or another
+number than `streamq.LIB_VERSION` after the file changed. The sweep refuses to run with a missing or foreign version (`LibraryError`, it
+deletes nothing). Fix: `FUNCTION LOAD REPLACE "$(cat conf/functions/streamguards.lua)"` as admin (idempotent and atomic; the janitor cannot load by
+ACL), or give the janitor a `library_loader` that does it with an operator credential. Other causes: the janitor's connection or credential
+(`ACL LOG`), the idle bound below the floor (`ValueError`). Meanwhile dead consumer names pile up and the no-consumer alerts read them as
+alive. Nothing is lost by the delay.
+
+## StreamsSweepJanitorDown
+A janitor's scrape target (`up{job="streams-janitor"}`) has been down for 10m. StreamsSweepStale cannot cover this alone: with several janitors, a dead one's
+series disappears after the staleness window while another janitor's series keeps `absent()` false, so nothing fires for the dead one. Check the process
+and its /metrics endpoint (the host serves `SweepMetrics.render()`), then its connection and credential (`ACL LOG`). If the janitor was retired on purpose,
+remove its target from the scrape configuration; the alert does not fire for a target that is no longer configured.
 
 ## StreamsDeadLetters
 Entries exceeded the delivery cap or the handler rejected them. Each dead-letter entry carries

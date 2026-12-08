@@ -18,6 +18,7 @@ import service.core.Outcome;
 class LedgerServiceTest {
   static class Spy implements Telemetry {
     final List<String> calls = new ArrayList<>();
+    boolean failingCounter;
 
     @Override
     public <T> T span(String name, Supplier<T> body) {
@@ -28,6 +29,14 @@ class LedgerServiceTest {
     @Override
     public void command(String command, Outcome outcome) {
       calls.add("command:" + command + ":" + outcome);
+    }
+
+    @Override
+    public void commandFailed(String command) {
+      calls.add("failed:" + command);
+      if (failingCounter) {
+        throw new IllegalArgumentException("telemetry");
+      }
     }
 
     @Override
@@ -292,6 +301,45 @@ class LedgerServiceTest {
     assertEquals(5, after.balance());
     assertEquals(Outcome.DUPLICATE, after.apply(new Event("a", Kind.DEPOSIT, 5)));
     assertEquals(1, journal.size());
+  }
+
+  @Test
+  void aFailedAppendIsCountedAsAFailedCommandAndNothingElse() {
+    Spy spy = new Spy();
+    LedgerService s =
+        serving(
+            e -> {
+              throw new IllegalStateException("disk");
+            },
+            spy,
+            4);
+    spy.calls.clear();
+    assertThrows(IllegalStateException.class, () -> s.apply(new Event("a", Kind.DEPOSIT, 5)));
+    assertEquals(0, s.balance());
+    assertEquals(List.of("span:svc.deposit", "failed:deposit"), spy.calls);
+    assertThrows(IllegalStateException.class, () -> s.apply(new Event("a", Kind.DEPOSIT, 5)));
+    assertEquals(
+        List.of("span:svc.deposit", "failed:deposit", "span:svc.deposit", "failed:deposit"),
+        spy.calls);
+  }
+
+  @Test
+  void aFailingCounterNeverReplacesTheJournalsException() {
+    Spy spy = new Spy();
+    spy.failingCounter = true;
+    LedgerService s =
+        serving(
+            e -> {
+              throw new IllegalStateException("disk");
+            },
+            spy,
+            4);
+    IllegalStateException thrown =
+        assertThrows(IllegalStateException.class, () -> s.apply(new Event("a", Kind.DEPOSIT, 5)));
+    assertEquals("disk", thrown.getMessage());
+    assertEquals(1, thrown.getSuppressed().length);
+    assertEquals("telemetry", thrown.getSuppressed()[0].getMessage());
+    assertEquals(0, s.balance());
   }
 
   @Test

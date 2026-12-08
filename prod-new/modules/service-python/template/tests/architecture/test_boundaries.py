@@ -129,6 +129,15 @@ def forbidden_imports(source: str, module: str, forbidden: tuple[str, ...]) -> l
     ]
 
 
+def imports_of_tests(source: str, module: str) -> list[Finding]:
+    """Production code never imports the test tree (`tests`): the lenient fold lives there."""
+    return [
+        Finding(f"{module}:{line}", name)
+        for line, name in imported_modules(source, module, False)
+        if _is_under(name, "tests") or name.startswith("<dynamic import: tests")
+    ]
+
+
 def zone_import_findings(source: str, module: str, zone: str) -> list[Finding]:
     """Every import in a domain or app source that is not on the zone's allowlist.
 
@@ -335,6 +344,35 @@ def test_the_dependency_direction_holds() -> None:
         assert files, f"zone {zone} has no sources"
         findings = [f for m, s in files for f in forbidden_imports(s, m, forbidden)]
         assert_clean(findings, f"{zone} must not import {forbidden}")
+
+
+# provenance: derived
+# verifies: zones_enforced
+def test_production_source_never_imports_the_test_tree_or_defines_replay() -> None:
+    files = sources("")
+    assert len(files) >= 10  # not vacuous: the whole package really was scanned
+    assert_clean([f for m, s in files for f in imports_of_tests(s, m)], "no import of tests")
+    for module, source in files:
+        defined = {
+            node.name for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)
+        }
+        assert "replay" not in defined, f"{module} defines the lenient replay; it is test support"
+
+
+# provenance: derived
+# verifies: zones_enforced
+def test_the_tests_import_checker_catches_each_spelling() -> None:
+    module = f"{PACKAGE}.app.x"
+    for source in (
+        "import tests",
+        "from tests.support.ledger_fold import replay",
+        "from tests.support import ledger_fold",
+        "import tests.support.ledger_fold as fold",
+        "import importlib; importlib.import_module('tests.support.ledger_fold')",
+    ):
+        assert imports_of_tests(source, module), source
+    assert not imports_of_tests("import re\nfrom decimal import Decimal", module)
+    assert not imports_of_tests("import tests_helper", module)
 
 
 # provenance: derived

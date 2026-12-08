@@ -20,3 +20,13 @@
   type: gauge
   labels: []
   note: balance in minor units after the last applied command.
+
+- name: svc_ready
+  type: gauge
+  labels: []
+  note: 1 exactly when /readyz answers 200 (recovered, not failed, not draining), else 0; read at scrape time.
+
+- name: svc_recovery_failed
+  type: gauge
+  labels: []
+  note: 1 after a recovery that threw (a corrupt journal; final until the process is replaced), else 0. The process stays alive and unready.

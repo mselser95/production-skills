@@ -1,0 +1,15 @@
+# Checked-in manifest of every span this service emits, recorded in Observability's bounded ring (no exporter is
+# wired). The contract test (tests/test_observability.cpp, tests/test_router.cpp) compares it with the spans a real
+# request produces. Same schema as the other service templates.
+- name: svc.deposit
+  emitted_by: src/orchestration/ledger_service.cpp
+  attrs: []
+  note: wraps decide, journal and state advance of a deposit.
+- name: svc.withdraw
+  emitted_by: src/orchestration/ledger_service.cpp
+  attrs: []
+  note: wraps decide, journal and state advance of a withdrawal.
+- name: http route
+  emitted_by: src/shell/router.cpp
+  attrs: []
+  note: server span per request, named "http <METHOD> <route>"; parent is the incoming traceparent.

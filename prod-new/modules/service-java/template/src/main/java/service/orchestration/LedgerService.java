@@ -93,7 +93,18 @@ public final class LedgerService {
         () -> {
           Decision decision = ledger.decide(event, seen.contains(event.id()));
           if (decision.outcome() == Outcome.APPLIED) {
-            store.append(event);
+            try {
+              store.append(event);
+            } catch (RuntimeException e) {
+              // the journal's exception is the one the caller must see: a failing counter is
+              // attached to it, never in its place
+              try {
+                telemetry.commandFailed(command);
+              } catch (RuntimeException t) {
+                e.addSuppressed(t);
+              }
+              throw e;
+            }
             ledger = decision.next();
             seen.add(event.id());
             telemetry.balance(ledger.balance());

@@ -90,8 +90,16 @@ blocker above, a claim between check and act, a producer retry delivered to two 
   window and lost the entry for good: it sits below last-delivered, nothing returns it, the next trim removes it). A name with
   pending entries is `held` and kept until a live consumer claims them (min-idle); a later sweep removes the emptied name.
   The library is provisioned by an operator as `admin` (`FUNCTION LOAD REPLACE`, persisted in the AOF, proven to survive `kill -9`); there is
-  no loader user or sidecar here (the cache instance has one: this overlay loads once, like `XGROUP CREATE`). A missing library makes the sweep
-  fail with an error and delete nothing. The janitor holds `+fcall|sweep_consumer` BY NAME and, because commands inside a function run under
+  no loader user or sidecar here (the cache instance has one). The library reports a version (`FCALL streamguards_version 0`, the janitor holds
+  that grant); BEFORE it reads the consumer list the sweep compares it with `streamq.LIB_VERSION`. Absent (a fresh volume, a replica that never got it),
+  unversioned (an older file) or another number: with `Janitor(..., library_loader=fn)` the sweep calls `fn` (an operator-side callable, e.g.
+  `streamq.load_library(admin_conn, lua_text)`: one `FUNCTION LOAD REPLACE`, atomic, idempotent, safe in parallel; the janitor credential itself
+  cannot load) and reads the version again; without a loader, or if it is still wrong, it raises `LibraryError` and deletes nothing. A library that
+  vanishes between the check and the call is reloaded once and the call retried once; a load that fails surfaces from the sweep. A library of
+  another version is never used, and one NEWER than the client's is never replaced (`LibraryError` naming both versions, nothing loaded): two client versions would otherwise undo each other for ever. Before this check a missing library was only noticed when some consumer was old enough to call it; with nothing
+  to sweep the sweep returned an empty result. The sweep reports itself (`Janitor(..., metrics=SweepMetrics())`; `render()` is the exposition text for
+  the host's /metrics): `streams_janitor_sweep_last_success_timestamp_seconds` moves on every completed sweep, `streams_janitor_sweep_failures_total`
+  counts the ones that raised; alert StreamsSweepStale reads them. The janitor holds `+fcall|sweep_consumer` and `+fcall|streamguards_version` BY NAME and, because commands inside a function run under
   the caller's ACL, `+xinfo|consumers` and `+xgroup|delconsumer`; nothing else (proven live: other functions, FUNCTION LOAD/LIST/DELETE/FLUSH, EVAL denied).
   Floor: the bound is refused below 60 s and below 10 x the claim min-idle the janitor was built with (`Janitor(conn, claim_min_idle_ms=...)`;
   tests use the named `_unsafe_floor_override_for_tests`). A worker must POLL at least once per bound (an empty read counts) or it is swept while alive:

@@ -5,6 +5,15 @@
 -- (ACL `+fcall|sweep_consumer`), never load, list, delete or replace a library, never EVAL. Every redis.call below is
 -- checked against the CALLER's ACL: the janitor needs `+xinfo|consumers` and `+xgroup|delconsumer` and nothing more.
 -- A missing library fails the sweep with an error (it never deletes anything by another path).
+-- VERSION: the library reports its own version through `streamguards_version` (no keys, a number). The client
+-- (streamq.LIB_VERSION) compares it before a sweep and loads this file again (FUNCTION LOAD REPLACE: one atomic
+-- swap, a failed load leaves the old library in place) when it is absent or different. Raise LIB_VERSION here AND
+-- in streamq.py on every change of this file (scripts/cache-check.sh fails if the two differ).
+local LIB_VERSION = 2
+
+local function streamguards_version(keys, args)
+  return LIB_VERSION
+end
 
 -- sweep_consumer KEYS[stream] ARGV[group, consumer, min_idle_ms]
 -- Deletes the consumer ONLY IF it holds zero pending entries and has been idle for at least min_idle_ms, in ONE
@@ -31,3 +40,4 @@ local function sweep_consumer(keys, args)
 end
 
 redis.register_function('sweep_consumer', sweep_consumer)
+redis.register_function('streamguards_version', streamguards_version)
