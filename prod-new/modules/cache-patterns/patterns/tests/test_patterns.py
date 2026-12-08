@@ -17,14 +17,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "ref"))
 sys.dont_write_bytecode = True
-import importlib.util  # noqa: E402
 import mutants  # noqa: E402
-
-# ref/ is NOT put on sys.path: its http.py would shadow the standard library's `http` package for everything imported after it
-_spec = importlib.util.spec_from_file_location("patterns_runner", os.path.join(HERE, "..", "ref", "runner.py"))
-runner = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(runner)
+import runner  # noqa: E402
 
 REF = os.path.join(HERE, "..", "ref")
 VEC = os.path.join(HERE, "..", "vectors")
@@ -91,8 +87,8 @@ VECTOR_IDS = {
         'http.stale-while-revalidate-queues-one-validation-per-entry',
         'http.stale-while-revalidate-is-refused-by-must-revalidate',
         'http.failed-background-validation-keeps-the-stale-copy',
-        'http.s-maxage-keeps-the-stale-window-by-default',
-        'http.strict-s-maxage-forbids-the-stale-window',
+        'http.s-maxage-stale-window-needs-the-opt-out',
+        'http.s-maxage-forbids-the-stale-window-by-default',
         'http.s-maxage-beats-max-age',
         'http.max-age-beats-expires',
         'http.expires-alone-gives-the-lifetime',
@@ -107,6 +103,18 @@ VECTOR_IDS = {
         'http.only-if-cached-never-contacts-the-origin',
         'http.only-if-cached-is-not-answered-from-a-stale-copy',
         'http.forced-validation-is-never-answered-with-stale',
+        'http.request-no-store-bypasses-the-cache-and-stores-nothing',
+        'http.request-no-store-leaves-a-stored-copy-untouched',
+        'http.authorized-request-response-with-only-s-maxage-may-be-shared',
+        'http.authorized-request-response-with-only-must-revalidate-may-be-shared',
+        'http.unsafe-method-removes-every-variant-of-the-url',
+        'http.validation-304-refreshes-only-the-matching-variant',
+        'http.response-arriving-older-than-its-lifetime-is-stale-at-once',
+        'http.stale-while-revalidate-serves-one-second-before-the-edge',
+        'http.stale-while-revalidate-edge-is-already-outside',
+        'http.stale-while-revalidate-one-second-past-the-edge',
+        'http.stale-if-error-serves-one-second-before-the-edge',
+        'http.stale-if-error-edge-is-already-outside',
     ],
     'negative': [
         'negative.notfound-is-cached-under-its-own-ttl',
@@ -383,6 +391,11 @@ def _mutant_test(name, f, old, new, kills):
         finally:
             shutil.rmtree(d)
         self.assertTrue(problems, "%s: the mutant is green on %s" % (name, kills))
+        by_assertion = [p for p in problems if not p.startswith("crash ")]
+        if name in mutants.CRASH_EXPECTED:
+            self.assertFalse(by_assertion, "%s: annotated crash-expected, but it fails an expectation now: remove it from CRASH_EXPECTED" % name)
+        else:
+            self.assertTrue(by_assertion, "%s: red only by a crash (%s): make it fail an expectation, or annotate it in CRASH_EXPECTED" % (name, problems[0][:120]))
     return t
 
 

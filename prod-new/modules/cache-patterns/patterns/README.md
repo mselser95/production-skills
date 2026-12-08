@@ -18,7 +18,7 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 | negative caching | `contracts/negative.md` | 9 | negative-caching-and-poisoning |
 | two tiers, L1 and L2, invalidation fan-out | `contracts/two_tier.md` | 12 | two-tier-process-and-shared-cache |
 | hot-key replicas, big-value cap | `contracts/guards.md` | 9 | hot-key-and-skew-mitigation |
-| HTTP caching in a shared cache (proxy, CDN): storing, Vary, validation, Age, stale windows | `contracts/http.md` | 50 | edge-cache-keys-and-ttl-policy, conditional-requests-and-targeted-purge |
+| HTTP caching in a shared cache (proxy, CDN): storing, Vary, validation, Age, stale windows | `contracts/http.md` | 62 | edge-cache-keys-and-ttl-policy, conditional-requests-and-targeted-purge |
 
 `patterns/patterns.tsv` is the index (pattern, contract, vectors, reference subjects); the static check keeps the three in step.
 
@@ -42,7 +42,7 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 ```
 python3 -I -B patterns/ref/runner.py                 # every vector on the reference; "N ok, M failed"
 python3 -I -B patterns/ref/runner.py --only '^aside' # a subset by id regex
-python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (286 tests)
+python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (309 tests)
 python3 -I -B scripts/http_cache_lint.py --routes patterns/http/routes.cache.json --samples patterns/http/headers.sample.json
                                                      # the header lint over the example; "http-cache-lint: FINDINGS 0"
 bash scripts/patterns-check.sh                       # the static check: ends "patterns-check: FAIL 0"
@@ -53,12 +53,12 @@ Measured on the CI image (Python 3.14.4, GNU bash 5.3): the vector run and the u
 ## What is proven, and how
 
 - Every vector passes on the reference (one test per vector).
-- 106 mutants of the reference (patterns and the fake store), one edit each, run after a green control copy; each must turn its NAMED vector red, and the edit must
+- 117 mutants of the reference (patterns and the fake store), one edit each, run after a green control copy; each must turn its NAMED vector red BY A FAILED EXPECTATION (a mutant that is red only because it crashes must be listed in `CRASH_EXPECTED`: 2 are, `xfetch-no-clamp` and `lease-wait-unbounded`), and the edit must
   apply exactly once. 11 honest variants (same behaviour, different code) must leave every vector green.
 - The runner is strict: an unknown config key, op, expectation key, metric, call counter or result field fails the vector, and `tasks` of an interleave is a list (schema 2).
 - The selftest also assembles the module alone with the repo's assembler and runs the assembled copy's check AND its selftest (CI assembles it nowhere else); a case that cannot run in an environment is reported as skipped, never as ok.
-- The HTTP pattern is its own vector shape (`vectors/SCHEMA.md`, "The http pattern") run on `ref/http.py`; every rule of the contract has a vector for the adversarial case, and 37 of the 106 mutants edit that simulator. `scripts/http_cache_lint.py` reports contradictions between a service's declared route policy and the headers it emits (11 rules, a control and a RED mutation per rule in the selftest, honest header sets that must stay clean).
-- The static check (`scripts/patterns_check.py`, rules INDEX CONTRACT VECTORS SUBJECT TESTS TIME HERMETIC; a contract whose guarantee needs an atomic store primitive must say which, per store) guards against honest
+- The HTTP pattern is its own vector shape (`vectors/SCHEMA.md`, "The http pattern") run on `ref/http_cache.py`; every rule of the contract has a vector for the adversarial case, and 47 of the 117 mutants edit that simulator. Default `strict_s_maxage: true` follows the specification (an `s-maxage` response is never served stale); `false` is an opt-in deviation with its own vector. `scripts/http_cache_lint.py` reports contradictions between a service's declared route policy and the headers it emits (11 rules and 2 notes; it refuses a duplicate JSON key, reads list-valued headers and mixed-case names, and does not take a field-qualified `private="x"` for protection; a control and a RED mutation per rule in the selftest, honest header sets that must stay clean).
+- The static check (`scripts/patterns_check.py`, rules INDEX CONTRACT VECTORS SUBJECT TESTS TIME HERMETIC SHADOW; a contract whose guarantee needs an atomic store primitive must say which, per store) guards against honest
   drift: a pattern missing a contract, vectors or a reference subject; a contract that no longer names a vector; a vector no test
   names; a mutant that kills a vector that does not exist; a vector or reference that sleeps; a reference that imports a clock,
   random source, thread, process or network module. It is not a sandbox. Its selftest breaks each rule in a copy and requires

@@ -1,4 +1,4 @@
-"""http.py -- a SHARED cache (reverse proxy or CDN) in front of one origin, as a pure function of a request, the stored state, an
+"""http_cache.py -- a SHARED cache (reverse proxy or CDN) in front of one origin, as a pure function of a request, the stored state, an
 injected clock and a scripted origin. Contract: ../contracts/http.md. Vectors: ../vectors/http.json (schema in ../vectors/SCHEMA.md).
 
 Everything is hermetic: time is an integer number of SECONDS that only a `tick` step moves; "dates" (Date, Expires, Last-Modified) are
@@ -84,7 +84,8 @@ class Origin:
 
 
 class HttpSharedCache:
-    """The shared cache. config: strict_s_maxage (bool: read 9111 5.2.2.10 literally, so s-maxage also forbids the stale windows)
+    """The shared cache. config: strict_s_maxage (bool, the default is true: s-maxage carries proxy-revalidate, so an s-maxage response is
+    never served stale, not inside a stale window either; false is an opt-in deviation for a CDN documented to honour the windows)
     and set_cookie ("never-store" is the house rule; "store" is what the RFC itself permits)."""
 
     def __init__(self, clock, origin, cfg):
@@ -195,6 +196,8 @@ class HttpSharedCache:
         if req["method"] in UNSAFE:
             return self._unsafe(req)
         rcc = parse_cc(req["headers"].get("cache-control"))
+        if "no-store" in rcc:  # house rule: the cache is bypassed in both directions, nothing is looked up, stored or refreshed
+            return self._reply(self._origin(req), "bypass", None)
         e = self._select(req)
         if e is not None and not self._usable_for(e, req):
             e = None

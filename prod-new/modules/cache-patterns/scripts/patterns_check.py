@@ -11,11 +11,13 @@ Rules (each failure prints `FAIL <RULE>: <message>`):
              store primitive (aside, write_through, negative, two_tier, stampede, guards) also has "## Store requirements" with the cache-redis sentence
   VECTORS    each vector file is schema-valid (the runner's own validator), belongs to its pattern, uses only its pattern's subjects
              and asserts something
-  SUBJECT    every subject the table names is registered in ref/patterns.py with a class (there or in ref/http.py) that has `_get`, and every registered subject
+  SUBJECT    every subject the table names is registered in ref/patterns.py with a class (there or in ref/http_cache.py) that has `_get`, and every registered subject
              is named by some pattern
   TESTS      every vector id appears in a test file; every mutant's `kills` names a real vector; every pattern has a mutant
   TIME       no vector uses a sleeping op; no reference or test file calls a sleep function
   HERMETIC   the reference imports no clock, random source, thread, process or network module
+  SHADOW     no module or package under patterns/ref, patterns/tests or scripts has the name of a standard-library top-level module
+             (a directory that is on sys.path would hide the real one: a `ref/http.py` broke `import urllib.request` run from ref/)
 usage: patterns_check.py [--root DIR] [--only RULE]      Final line: `patterns-check: FAIL <N>`. Exit 0 clean, 1 a rule failed, 2 usage.
 """
 import ast
@@ -26,7 +28,7 @@ import re
 import sys
 
 sys.dont_write_bytecode = True
-RULES = ("INDEX", "CONTRACT", "VECTORS", "SUBJECT", "TESTS", "TIME", "HERMETIC")
+RULES = ("INDEX", "CONTRACT", "VECTORS", "SUBJECT", "TESTS", "TIME", "HERMETIC", "SHADOW")
 SECTIONS = ("## Contract", "## Failure modes", "## Bound", "## Vectors")
 # contracts whose guarantee needs an atomic compare-and-set from the store: they must say which primitive, per store
 STORE_GUARDED = ("aside", "write_through", "negative", "two_tier", "stampede", "guards")
@@ -170,7 +172,7 @@ def check(root, only=None):
     subj, classes = ({}, {})
     if os.path.isfile(reg_src):
         subj, classes = registered_subjects(read(reg_src))
-        hp = os.path.join(pat, "ref", "http.py")  # the shared-cache subject is imported into SUBJECTS from its own file
+        hp = os.path.join(pat, "ref", "http_cache.py")  # the shared-cache subject is imported into SUBJECTS from its own file
         if os.path.isfile(hp):
             classes.update(registered_subjects(read(hp))[1])
     if want("VECTORS"):
@@ -256,6 +258,14 @@ def check(root, only=None):
                 banned = BANNED_RUNNER if f == "runner.py" else BANNED_CORE
                 for m in sorted(imports_of(read(os.path.join(rd, f))) & banned):
                     out.append("HERMETIC: ref/%s imports %s (the reference reads no clock, random source, thread, process or network)" % (f, m))
+    if want("SHADOW"):
+        for sub in (("patterns", "ref"), ("patterns", "tests"), ("scripts",)):
+            base = os.path.join(root, *sub)
+            for dirpath, dirnames, filenames in os.walk(base):
+                names = [d for d in dirnames if d != "__pycache__"] + [f[:-3] for f in filenames if f.endswith(".py")]
+                for n in sorted(names):
+                    if n in sys.stdlib_module_names:
+                        out.append("SHADOW: %s/%s would hide the standard library's `%s` for anything run from that directory" % (os.path.relpath(dirpath, root), n, n))
     return out
 
 

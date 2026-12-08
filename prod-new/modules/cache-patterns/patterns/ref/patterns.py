@@ -7,7 +7,7 @@ The comment on a POINT line names what has happened and what has not.
 """
 import math
 
-from .http import HttpSharedCache
+from .http_cache import HttpSharedCache
 from .core import (Clock, ConfigError, Faults, FakeOrigin, FakeStore, OriginError, SchemaError, ScriptedRng, StoreError,
                    Task, finish, round_robin)
 

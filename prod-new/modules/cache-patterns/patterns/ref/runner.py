@@ -39,7 +39,7 @@ def load_ref(ref_dir):
     sys.modules[name] = pkg
     spec.loader.exec_module(pkg)
     mod = importlib.import_module(name + ".patterns")
-    mod.http = importlib.import_module(name + ".http")  # the shared-cache simulator (pattern `http`), see run_http
+    mod.http_cache = importlib.import_module(name + ".http_cache")  # the shared-cache simulator (pattern `http`), see run_http
     return mod
 
 
@@ -239,11 +239,11 @@ def match(want, got, path, out):
 
 def run_http(vec, ref, core):
     try:
-        obs = ref.http.simulate(vec)
+        obs = ref.http_cache.simulate(vec)
     except (core.SchemaError, core.ConfigError) as e:
         return ["schema: %s" % e]
     except Exception as e:  # a bug in the simulator: the vector fails, never the whole run
-        return ["%s: %s" % (type(e).__name__, e)]
+        return ["crash %s: %s" % (type(e).__name__, e)]
     out = []
     for k, want in vec["expect"].items():
         match(want, obs[k], k, out)
@@ -323,7 +323,7 @@ def run_vector(vec, ref):
             elif op == "fill_many":
                 subj.fill_many(s["count"], s["prefix"], s["value"])
     except Exception as e:  # a livelock, a bug in the subject: the vector fails, never the whole run
-        return ["%s: %s" % (type(e).__name__, e)]
+        return ["crash %s: %s" % (type(e).__name__, e)]
     calls = {"origin_load": world.origin.calls.get("load", 0), "origin_commit": world.origin.calls.get("commit", 0),
              "store_get": world.store.calls.get("get", 0), "store_set": world.store.calls.get("set", 0),
              "store_delete": world.store.calls.get("delete", 0), "store_set_nx": world.store.calls.get("set_nx", 0)}

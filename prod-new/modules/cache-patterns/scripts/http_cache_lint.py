@@ -15,14 +15,18 @@ Rules (each finding names the rule and the fix):
   SET-COOKIE-CACHEABLE  a response that sets a cookie and carries neither `private` nor `no-store`
   MISSING-VARY          the route declares `varies_on` a header, the response is shared-cacheable and its Vary does not name that header
   VARY-ON-PUBLIC        a public route that varies on Cookie or Authorization (a copy per visitor) or on `*` (never a hit)
-  NO-STORE-VALIDATORS   `no-store` next to an ETag / Last-Modified, or on a route declared with validators: they can never be used
+  NO-STORE-VALIDATORS   `no-store` on a route DECLARED with validators: they can never be used. A validator the framework adds next to `no-store` without the route
+                        declaring validators is only a NOTE (harmless, and the route did not ask for it)
   NEVER-CACHEABLE       a never-cache route without `no-store`, or with a freshness directive (max-age above 0, s-maxage, public, Expires)
   LIFETIME-MISMATCH     the lifetime the headers give (s-maxage, else max-age; for per-user max-age) differs from the route's intended max_age
   VALIDATORS-MISSING    the route is meant to be revalidated and the response has neither ETag nor Last-Modified
   UNDECLARED-ROUTE      a sample for a route the routes file does not declare
   NO-SAMPLE             a declared route with no sample: its headers were never checked
-A NOTE is printed, never counted: `s-maxage` next to `stale-while-revalidate` / `stale-if-error` is honoured by caches that do not read
-RFC 9111 section 5.2.2.10 literally (see contracts/http.md rule 10).
+NOTEs are printed, never counted: `s-maxage` next to `stale-while-revalidate` / `stale-if-error` (a specification-following shared cache gives the
+stale window no effect on such a response; see contracts/http.md rule 10), and a validator next to `no-store` on a route that did not declare validators.
+Input hygiene: a duplicate JSON key (also two header names that differ only in case) is INVALID, never "the last one wins"; a header value may be a
+string or a LIST of strings (joined with ", "); header and directive names are case-insensitive. A field-qualified `private="x"` or `no-cache="x"` is NOT
+the plain directive: a shared cache may still store the rest of the response, so it does not protect a per-user route.
 usage: http_cache_lint.py --routes FILE --samples FILE      Final line `http-cache-lint: FINDINGS <N>`. Exit 0 none, 1 findings, 2 invalid input.
 """
 import json
@@ -39,6 +43,40 @@ def parse_cc(value):
         name, sep, arg = part.strip().partition("=")
         if name.strip():
             out[name.strip().lower()] = arg.strip().strip('"') if sep else None
+    return out
+
+
+def plain(cc, name):
+    """True when the directive is present WITHOUT a field list: `private` yes, `private="set-cookie"` no."""
+    return name in cc and cc[name] is None
+
+
+def _no_duplicates(pairs):
+    seen = {}
+    for k, v in pairs:
+        if k in seen:
+            raise ValueError("duplicate JSON key %r" % k)
+        seen[k] = v
+    return seen
+
+
+def loads(text):
+    """json.loads that refuses a duplicate key, so a later value cannot silently hide an earlier one."""
+    return json.loads(text, object_pairs_hook=_no_duplicates)
+
+
+def norm_headers(hdrs):
+    """{lower-case name: one string}. A list value is joined with ', '. Two names that differ only in case, or a value that is neither a string nor a list of strings, raise ValueError."""
+    out = {}
+    for k, v in hdrs.items():
+        name = str(k).lower()
+        if name in out:
+            raise ValueError("header %r is given twice (names are case-insensitive)" % name)
+        if isinstance(v, list) and all(isinstance(x, str) for x in v):
+            v = ", ".join(v)
+        if not isinstance(v, str):
+            raise ValueError("header %r must be a string or a list of strings" % name)
+        out[name] = v
     return out
 
 
@@ -76,16 +114,21 @@ def validate(routes, samples):
     for s in samples["responses"]:
         if not isinstance(s, dict) or set(s) != SAMPLE_KEYS or not isinstance(s["route"], str) or not isinstance(s["headers"], dict):
             errs.append("a sample needs exactly {route, headers}: %r" % s)
+            continue
+        try:
+            norm_headers(s["headers"])
+        except ValueError as e:
+            errs.append("sample for %s: %s" % (s["route"], e))
     return errs
 
 
 def lint_one(route, hdrs):
-    """-> [(rule, message, fix)] for one sample of one route."""
-    out = []
-    h = {str(k).lower(): v for k, v in hdrs.items()}
+    """-> ([(rule, message, fix)], [note]) for one sample of one route."""
+    out, notes = [], []
+    h = norm_headers(hdrs)
     cc = parse_cc(h.get("cache-control"))
     aud = route["audience"]
-    protected = "private" in cc or "no-store" in cc
+    protected = plain(cc, "private") or "no-store" in cc
     validators = "etag" in h or "last-modified" in h
     lifetime = seconds(cc, "s-maxage") if "s-maxage" in cc else seconds(cc, "max-age")
     if aud == "per-user" and not protected:
@@ -106,9 +149,11 @@ def lint_one(route, hdrs):
         bad = sorted(vary_names(h) & {"cookie", "authorization", "*"})
         out.append(("VARY-ON-PUBLIC", "a public route varies on %s: one copy per visitor, or never a hit (`*`)" % ", ".join(bad),
                     "vary only on headers that change the body for everyone (Accept-Encoding, Accept-Language), or declare the route per-user"))
-    if "no-store" in cc and (validators or route.get("validators")):
-        out.append(("NO-STORE-VALIDATORS", "`no-store` with validators: nothing is kept, so the ETag / Last-Modified can never be used",
-                    "drop the validators, or replace `no-store` with `private, no-cache` if revalidation is the intent"))
+    if "no-store" in cc and route.get("validators"):
+        out.append(("NO-STORE-VALIDATORS", "`no-store` on a route declared with validators: nothing is kept, so the ETag / Last-Modified can never be used",
+                    "declare validators: false, or replace `no-store` with `private, no-cache` if revalidation is the intent"))
+    elif "no-store" in cc and validators:
+        notes.append("a validator next to `no-store` is never used (the route did not declare validators, so this is only a note)")
     if aud == "never":
         fresh = seconds(cc, "max-age") > 0 or "s-maxage" in cc or "public" in cc or "expires" in h
         if "no-store" not in cc or fresh:
@@ -122,7 +167,7 @@ def lint_one(route, hdrs):
     if route.get("validators") and aud != "never" and not validators:
         out.append(("VALIDATORS-MISSING", "the route is meant to be revalidated and the response has neither ETag nor Last-Modified",
                     "emit a validator derived from a row version, or declare validators: false"))
-    return out
+    return out, notes
 
 
 def lint(routes, samples):
@@ -135,10 +180,12 @@ def lint(routes, samples):
             findings.append((s["route"], "UNDECLARED-ROUTE", "a sample for a route the routes file does not declare", "declare the route with its audience"))
             continue
         seen.add(s["route"])
-        findings += [(s["route"],) + f for f in lint_one(r, s["headers"])]
-        cc = parse_cc({str(k).lower(): v for k, v in s["headers"].items()}.get("cache-control"))
+        f, n = lint_one(r, s["headers"])
+        findings += [(s["route"],) + x for x in f]
+        notes += [(s["route"], x) for x in n]
+        cc = parse_cc(norm_headers(s["headers"]).get("cache-control"))
         if "s-maxage" in cc and ("stale-while-revalidate" in cc or "stale-if-error" in cc):
-            notes.append((s["route"], "s-maxage next to a stale window: honoured by caches that do not read RFC 9111 5.2.2.10 literally (contracts/http.md rule 10)"))
+            notes.append((s["route"], "s-maxage next to a stale window: a specification-following shared cache gives the window no effect on this response; only a CDN documented to honour it will (contracts/http.md rule 10)"))
     for route in sorted(set(by) - seen):
         findings.append((route, "NO-SAMPLE", "a declared route with no sample: its headers were never checked", "add a recorded response for the route"))
     return findings, notes
@@ -161,7 +208,7 @@ def main(argv):
         docs = []
         for k in ("routes", "samples"):
             with open(args[k], encoding="utf-8") as f:
-                docs.append(json.load(f))
+                docs.append(loads(f.read()))
     except (OSError, ValueError) as e:
         print("INVALID cannot read the input: %s" % e)
         print("http-cache-lint: INVALID 1")
