@@ -4,7 +4,7 @@ cite: paper:durable-functions
 evidence: moderate
 thresholds: derived
 decision: where a "do this later" message waits: a broker delay, a due-time table swept into a queue, or a durable timer inside a workflow engine
-tools: 
+tools: none
 related: queue-in-the-database, durable-workflow-execution, job-queue-priority-lanes-and-leases, poison-message-and-dead-letter-policy
 ---
 ## When

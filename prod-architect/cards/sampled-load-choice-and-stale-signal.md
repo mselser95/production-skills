@@ -4,7 +4,7 @@ cite: paper:power-two-choices-randomized-load
 evidence: strong
 thresholds: derived
 decision: how many backends to sample when picking one for a request or a task, and how fresh the load figure must be
-tools:
+tools: none
 alternatives: none
 related: load-balancing-strategy, tail-latency-and-fanout, hot-key-and-skew-mitigation, two-level-vs-distributed-scheduling
 ---

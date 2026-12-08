@@ -1,0 +1,28 @@
+# The flows the browser test tier covers. `e2e/support/flow-coverage.ts` checks this file against the runner's own test list:
+# every id here has at least one test tagged `@flow:<id>` in EVERY viewport project, and every `@flow:` tag in a spec names an id here.
+# A test with no flow tag must carry `@support` (it tests the tier itself). Keep the layout: one `- id:` block per flow, plain scalars.
+flows:
+  - id: F1
+    title: The account summary renders the name and the exact formatted balance
+    screen: account summary, route /
+    states: [ready]
+  - id: F2
+    title: A network failure shows the error view; retry (keyboard) after the server recovers shows the account
+    screen: account summary, route /
+    states: [offline, recovered]
+  - id: F3
+    title: HTTP 404 and 5xx show their own messages; a retry is offered only for the 5xx
+    screen: account summary, route /
+    states: [not-found, server-unavailable]
+  - id: F4
+    title: A body that violates the schema shows the not-understood message and none of the body
+    screen: account summary, route /
+    states: [unexpected-data]
+  - id: F5
+    title: Loading is visible while the answer is slow and one live region announces the result
+    screen: account summary, route /
+    states: [loading, ready]
+  - id: F6
+    title: A build without its API address shows the startup error and makes no request
+    screen: startup error page, route /
+    states: [startup-error]

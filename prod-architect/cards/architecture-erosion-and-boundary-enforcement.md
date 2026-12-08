@@ -4,7 +4,7 @@ cite: paper:big-ball-of-mud
 evidence: anecdotal
 thresholds: derived
 decision: when to accept expedient, loosely structured code and when to spend on enforcing module boundaries, quarantining the mess, or rebuilding
-tools: monorepo-root, service-go
+tools: monorepo-root, service-go, design-system, service-cpp, service-dotnet, service-elixir, service-java, service-kotlin, service-php, service-ruby, service-scala
 related: monolith-first-module-boundaries, maintainability-requirements-as-checks, essential-state-and-accidental-complexity
 ---
 ## When
@@ -31,3 +31,5 @@ Expedient structure ships the first version fastest and is right for code with a
 - One repository with enforced module graph, built with monorepo-root: wins for most teams below a few hundred engineers.
 - Separate deployable services per bounded area, built with service-go: wins only once module boundaries have held for a while and teams need independent release.
 - Full rewrite: none in tree; wins rarely, when the platform itself is end of life.
+- Zone rules the build itself enforces, in each service template: service-dotnet (the compiler is the boundary), service-java (ArchUnit rules that fail the build when the core reaches the shell), service-kotlin and service-scala (core purity judged on bytecode), service-cpp (include tree and object symbols of the core, 26 planted-violation fixtures), service-elixir (compiled modules), service-php (a zone-graph check) and service-ruby (a parser gate plus runtime architecture tests); pick the runtime by service-runtime-choice first, since the rule set differs per template and none of them replaces review of the ports.
+- The design-system unit applies the same idea to styling: a theme-contract key that names no token fails the type check.

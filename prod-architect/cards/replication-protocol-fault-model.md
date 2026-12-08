@@ -29,5 +29,5 @@ Majority agreement costs one round trip to a majority per decision and stops whe
 - Quorum lost. Detect with healthy-member gauge below majority and client commit latency going to timeout.
 ## Alternatives
 - Use a coordination service on a cluster scheduler instead of running the protocol yourself, built with infra-kubernetes; the lease and election objects are the entry point.
-- Single primary with a synchronous standby on one database, built with db-postgres: no automatic safe election, so it wins only when an operator can promote.
+- Single primary with a synchronous standby on one database, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): no automatic safe election, so it wins only when an operator can promote.
 - Byzantine protocol libraries: none in tree.

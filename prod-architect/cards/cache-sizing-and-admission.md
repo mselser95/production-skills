@@ -43,4 +43,4 @@ Admission filters spend a little memory and CPU per access to raise hit ratio. I
 - Remote cache, built with cache-redis: wins for shared state and values above the node memory budget.
 - Remote cache, built with cache-memcached: wins for plain key value at high fan-in with simple eviction.
 - Local cache library inside service code: none in tree.
-- Read replicas, built with db-postgres: win when the miss path must stay fresh and cheap.
+- Read replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): win when the miss path must stay fresh and cheap.

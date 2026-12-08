@@ -41,6 +41,6 @@ Stronger models cost latency and availability and simplify application code; wea
 - Tail latency from too strong a model. Detect with p99 write latency by region and commit wait time.
 - Unavailability during partitions. Detect with the quorum-unreachable error rate and per-region success rate.
 ## Alternatives
-- A relational database with serializable isolation on one primary with a synchronous standby, built with db-postgres.
+- A relational database with serializable isolation on one primary with a synchronous standby, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
 - A document store with tunable read and write concern per operation, built with db-mongo.
 - A globally synchronous database; none in tree.

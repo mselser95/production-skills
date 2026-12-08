@@ -4,8 +4,8 @@ cite: paper:kafka
 evidence: moderate
 thresholds: derived
 decision: partitioned log versus work queue versus subject-routed pub/sub for a message path
-tools: broker-kafka, broker-nats, broker-rabbitmq, broker-sqs
-related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload, change-data-capture, change-stream-bootstrap-and-catch-up, stream-joins-and-state, transport-and-rpc-choice, poison-message-and-dead-letter-policy, log-retention-and-compaction-choice, consumer-parallelism-and-partition-count, topic-granularity-and-event-routing
+tools: broker-kafka, broker-nats, broker-rabbitmq, broker-sqs, cache-redis
+related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload, change-data-capture, change-stream-bootstrap-and-catch-up, stream-joins-and-state, transport-and-rpc-choice, poison-message-and-dead-letter-policy, log-retention-and-compaction-choice, consumer-parallelism-and-partition-count, topic-granularity-and-event-routing, durable-stream-consumer-groups-vs-broker
 ---
 ## When
 Preconditions: You know whether consumers need replay of history, ordering per key, fan-out to several independent consumers, and the retention window in days. [own: these four properties decide the broker class]
@@ -45,3 +45,4 @@ A log gives replay and fan-out but you manage partitions, offsets and rebalancin
 - Work queue, built with broker-sqs: wins for simple competing consumers with managed operations.
 - Subject routing, built with broker-nats: wins for request-reply and low-latency fan-out.
 - Routed work queue with a dead-letter exchange, built with broker-rabbitmq: wins for per-message ack, routing and a broker-enforced delivery limit without managing partitions.
+- Durable consumer-group stream on its own persistent instance, built with cache-redis (`redis/streams`): wins as a small at-least-once work queue beside an existing cache; loses when the backlog exceeds memory or many readers need replay; see durable-stream-consumer-groups-vs-broker.

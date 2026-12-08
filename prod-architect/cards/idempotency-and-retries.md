@@ -4,8 +4,8 @@ cite: paper:idempotence-not-medical-condition
 evidence: moderate
 thresholds: derived
 decision: how retried or redelivered requests are made safe to apply more than once
-tools: db-postgres, cache-redis, broker-kafka, broker-nats, broker-sqs
-related: cross-service-transactions, durability-and-recovery, api-versioning-and-compatibility, batch-pipeline-design, change-data-capture, distributed-commit-protocols, durable-workflow-execution, event-sourcing-and-cqrs, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, isolation-level-choice, rate-limiting-and-admission-control, serializable-implementation-choice, unique-id-generation, application-validations-vs-database-constraints, crash-only-design, exactly-once-read-process-write, remote-calls-are-not-local-calls, global-limits-and-aggregates-across-shards, uniqueness-across-partitions-via-log, job-queue-priority-lanes-and-leases, retry-layering-and-schedule-across-call-chain, request-reply-over-broker
+tools: db-postgres, cache-redis, broker-kafka, broker-nats, broker-sqs, db-dynamodb
+related: cross-service-transactions, durability-and-recovery, api-versioning-and-compatibility, batch-pipeline-design, change-data-capture, distributed-commit-protocols, durable-workflow-execution, event-sourcing-and-cqrs, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, isolation-level-choice, rate-limiting-and-admission-control, serializable-implementation-choice, unique-id-generation, application-validations-vs-database-constraints, crash-only-design, exactly-once-read-process-write, remote-calls-are-not-local-calls, global-limits-and-aggregates-across-shards, uniqueness-across-partitions-via-log, job-queue-priority-lanes-and-leases, retry-layering-and-schedule-across-call-chain, request-reply-over-broker, key-value-table-key-design, outbox-relay-delivery-contract, durable-stream-consumer-groups-vs-broker
 ---
 ## When
 Preconditions: Any caller, queue or client may resend after a timeout, and the operation changes state or money so a duplicate would be visible. [own: trigger rule from our review practice]
@@ -44,3 +44,4 @@ A durable key table adds a write and an index per request. A cache-only key is f
 - Natural idempotence through upserts on a business id, in db-postgres.
 - Key store with expiry, in cache-redis.
 - Queue-level dedup ids, in broker-sqs, only as a second line.
+- Token item claimed inside the same transaction as the order, in a managed key-value table built with db-dynamodb: the claim condition also checks the token's expiry, because TTL deletion is background work that can lag by days, and the token's lifetime must outlast the longest client retry; the API's own request token covers only an identical request for 10 minutes and is not a business key.

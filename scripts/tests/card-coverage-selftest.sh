@@ -48,6 +48,11 @@ cases() {  # the whole battery against $SCR
   # (2) module used by zero cards
   tree m1; { echo "# max-rows: 1"; row source ddia2:ch09; } > "$tmp/m1/coverage-ledger.tsv"
   run module-without-card 1 "UNCOVERED module orphan-mod" "$tmp/m1"
+  # (2b) a module a card only NAMES in Alternatives is not a tool of any decision: still uncovered; the same module in the header tools is
+  tree al; printf '%s\n' '- Spare engine, built with orphan-mod.' >> "$tmp/al/replication-lag-reads.md"; { echo "# max-rows: 1"; row source ddia2:ch09; } > "$tmp/al/coverage-ledger.tsv"
+  run alternatives-mention-is-not-a-tool 1 "UNCOVERED module orphan-mod" "$tmp/al"
+  tree al2; sed -i.b 's/^tools: .*/&, orphan-mod/' "$tmp/al2/replication-lag-reads.md"; rm -f "$tmp"/al2/*.b; { echo "# max-rows: 1"; row source ddia2:ch09; } > "$tmp/al2/coverage-ledger.tsv"
+  run header-tool-covers-module 0 "4 modules, 4 covered, 0 ledgered" "$tmp/al2"
   # one ledger, many defects (one run): expired, >90 days, owner, duplicate, pin, unknown, malformed
   tree e1; { echo "# max-rows: 1"; row source ddia2:ch09 mselser x 2026-12-05; row module orphan-mod mselser x 2027-03-07; row module db-postgres unassigned
     row module orphan-mod; row module ghost-mod; printf 'source%sddia2:ch10\n' "$T"; } > "$tmp/e1/coverage-ledger.tsv"
@@ -183,6 +188,7 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
   case "$target" in
     src) tree m_s; sed -i.b '/ddia2:ch09/d;s/max-rows: 2/max-rows: 1/' "$tmp/m_s/coverage-ledger.tsv"; rm -f "$tmp"/m_s/*.b; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_s" ;;
     mod) tree m_m; { echo "# max-rows: 1"; row source ddia2:ch09; } > "$tmp/m_m/coverage-ledger.tsv"; run x 1 "UNCOVERED module orphan-mod" "$tmp/m_m" ;;
+    altmod) tree m_a; printf '%s\n' '- Spare engine, built with orphan-mod.' >> "$tmp/m_a/replication-lag-reads.md"; { echo "# max-rows: 1"; row source ddia2:ch09; } > "$tmp/m_a/coverage-ledger.tsv"; run x 1 "UNCOVERED module orphan-mod" "$tmp/m_a" ;;
     exp) tree m_e; { echo "# max-rows: 2"; row source ddia2:ch09 mselser x 2026-12-05; row module orphan-mod; } > "$tmp/m_e/coverage-ledger.tsv"; run x 1 "expired" "$tmp/m_e" ;;
     stale) tree m_t; { echo "# max-rows: 3"; row source ddia2:ch09; row module orphan-mod; row module cache-redis; } > "$tmp/m_t/coverage-ledger.tsv"; run x 1 "stale ledger row" "$tmp/m_t" ;;
     pin) tree m_p; sed -i.b 's/max-rows: 2/max-rows: 1/' "$tmp/m_p/coverage-ledger.tsv"; rm -f "$tmp"/m_p/*.b; run x 1 "pins max-rows" "$tmp/m_p" ;;
@@ -215,6 +221,7 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
 }
 mutant ignore-index-rows 's/if l.strip() and not l.startswith("#"):/if False:/' src
 mutant ignore-module-coverage 's/elif (kind, it) in led:/elif True:/' mod
+mutant alternatives-name-a-tool 's/live_tools.update(csv(f\[8\]))/live_tools.update(csv(f[3]))/' altmod
 mutant ignore-expiry 's/if d < today:/if False:/' exp
 mutant ignore-stale 's/if (kind, it) in led:$/if False:/' stale
 mutant ignore-pin 's/elif pin != rows:/elif False:/' pin

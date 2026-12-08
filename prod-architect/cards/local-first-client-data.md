@@ -4,7 +4,7 @@ cite: paper:local-first-software
 evidence: moderate
 thresholds: derived
 decision: whether an application's primary copy of user data lives on the user's devices with sync between them, or on a server with the client as a cache
-tools: web-react, db-postgres
+tools: web-react, web-vue, db-postgres
 related: conflict-resolution-multi-writer, disconnected-writes-and-merge-procedures, embedded-vs-server-relational-store, crdt-state-vs-operation-and-invariant-limits, ui-rendering-model-choice
 ---
 ## When
@@ -29,5 +29,5 @@ Local-first gives instant interaction, offline work and data the user keeps, at 
 - Schema change breaks old clients that still hold data. Detect with sync errors by client version.
 ## Alternatives
 - Client-side store with sync of a change log: none in tree; wins for single-user and small-group editing, and the tree has no device storage or sync module.
-- Server-primary web application, built with web-react over its typed API client and db-postgres on the server: wins when cross-user queries and invariants dominate.
+- Server-primary web application, built with web-react (or web-vue) over its typed API client and db-postgres on the server: wins when cross-user queries and invariants dominate.
 - Hosted sync engine for convergent types: none in tree.
