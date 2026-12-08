@@ -284,18 +284,43 @@ def blocked_budget():
     return BLOCKED_BUDGET
 
 
+_VCLOCK = [None, 0.0]  # test hook state: [the steps not yet consumed, the virtual now]
+
+
+def _virtual_steps():
+    """The budget clock's test hook, under the selftest only: TRAIN_TEST_BUDGET_CLOCK is a comma list of seconds, the
+    time each blocked step CONSUMED, applied one per blocked_limit() call (the first before the first limit: 0).
+    The budget arithmetic then runs on a clock only the test moves, so a case asserts exact limits, not elapsed time."""
+    if not (os.environ.get("TRAIN_SELFTEST") and os.environ.get("TRAIN_TEST_BUDGET_CLOCK")):
+        return None
+    if _VCLOCK[0] is None:
+        _VCLOCK[0] = [float(x) for x in os.environ["TRAIN_TEST_BUDGET_CLOCK"].split(",")]
+    return _VCLOCK[0]
+
+
+def _budget_now():
+    return time.monotonic() if _virtual_steps() is None else _VCLOCK[1]
+
+
 def start_blocked_budget(force=False):
     """Start the shared deadline (once, unless force: the delivery window restarts it)."""
     global _BLOCKED_DEADLINE
     if force or _BLOCKED_DEADLINE is None:
-        _BLOCKED_DEADLINE = time.monotonic() + blocked_budget()
+        _BLOCKED_DEADLINE = _budget_now() + blocked_budget()
 
 
 def blocked_limit(own):
     """min(own limit, time left in the shared budget); None = no time left: the call must NOT be made."""
     start_blocked_budget()
-    left = _BLOCKED_DEADLINE - time.monotonic()
-    return None if left <= 0 else min(own, left)
+    steps = _virtual_steps()
+    if steps is not None:
+        _VCLOCK[1] += steps.pop(0) if steps else 0.0
+    left = _BLOCKED_DEADLINE - _budget_now()
+    lim = None if left <= 0 else min(own, left)
+    if steps is not None and os.environ.get("TRAIN_TEST_BUDGET_LOG"):  # test hook: the limit each call was given
+        with open(os.environ["TRAIN_TEST_BUDGET_LOG"], "a") as fh:
+            fh.write("%s\n" % (None if lim is None else round(lim, 3)))
+    return lim
 
 UNREP = "unrepresentable-on-this-filesystem"
 # The `why` values an ejection record can carry, classified for recovery:
@@ -478,6 +503,12 @@ class Train:
         if hold == "update-ref" and ur_mode == "kill":
             # test hook: the child sleeps first, so a signal in the pause finds it not yet written
             cmd = ["sh", "-c", 'sleep 0.8; exec "$@"', "sh"] + list(cmd)
+        if hold == "update-ref" and ur_mode == "killblocked":
+            # test hook: update-ref cannot start until a file only the TEST could create appears (nobody does), so the
+            # hard timeout always kills it while it is blocked: "the timeout fired BEFORE the write" is constructed,
+            # never raced against how long this parent stalls between Popen and the wait.
+            cmd = ["sh", "-c", 'while [ ! -e "$0" ]; do sleep 0.05; done; exec "$@"',
+                   os.environ["TRAIN_TEST_UPDATEREF_READY"] + ".release"] + list(cmd)
         if hold == "update-ref" and ur_mode == "slowexit":
             # test hook: update-ref writes the ref, then a lingering child outlives the hard timeout. The write is
             # done HERE, to completion, BEFORE the child the timeout watches is started: "the timeout fired after
@@ -493,7 +524,7 @@ class Train:
         self.spawning = True
         try:
             proc = subprocess.Popen(cmd, start_new_session=True, **kw)
-            if hold == "update-ref" and ur_mode in ("complete", "kill", "stuckready"):
+            if hold == "update-ref" and ur_mode in ("complete", "kill", "killblocked", "stuckready"):
                 # test hook: pause right after spawning update-ref, before waiting for it
                 with open(os.environ["TRAIN_TEST_UPDATEREF_READY"], "w") as fh:
                     fh.write("spawned\n")
