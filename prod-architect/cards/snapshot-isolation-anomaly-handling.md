@@ -4,7 +4,7 @@ cite: paper:making-snapshot-isolation-serializable
 evidence: strong
 thresholds: derived
 decision: when an application running at snapshot isolation needs a code change, a stronger level, or neither, to avoid write skew
-tools: db-postgres
+tools: db-postgres, db-sqlserver
 related: isolation-level-choice, serializable-implementation-choice, application-validations-vs-database-constraints, isolation-verification-by-history-checking, lost-update-prevention-choice, phantom-and-overlap-constraint-choice, long-read-snapshot-and-vacuum-horizon
 ---
 ## When
@@ -30,3 +30,4 @@ Promotion adds lock waits and false conflicts. Serializable mode adds aborts and
 ## Alternatives
 - Serializable level in db-postgres: wins when the mix is large or fluid.
 - Per-row optimistic version column, handled in the application on db-postgres.
+- Row-versioned reads on SQL Server, built with db-sqlserver (a development and CI topology on the Developer edition, not licensed for production): the database runs with read-committed snapshot and snapshot isolation on, so readers read the last committed version and never block writers, at the cost of version-store space in tempdb; the unit's live lane has never been executed, so treat the settings as hermetically checked, not measured.

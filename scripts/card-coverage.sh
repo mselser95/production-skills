@@ -4,7 +4,8 @@
 #       modes; counted once per bullet, identical or struck-through or quoted text never) cite it in >= 2 DISTINCT live cards,
 #       or (b) it is the header `cite:` of a live card that ALSO cites it in >= 1 of its own decision bullets. A header cite
 #       alone, or any number of bullets in one card, covers nothing;
-#   (2) every module under prod-new/modules (id from module.json) is named as a tool/alternative by >= 1 live card, or ledgered;
+#   (2) every module under prod-new/modules (id from module.json) is a TOOL of >= 1 live card's decision (the header `tools:` or a
+#       `[tools:]` on a Choose bullet; a mention in Alternatives or on an Avoid bullet is not a tool), or ledgered;
 #   (3) every card's cites resolve (delegated: the card lint must pass);
 #   (4) a superseded card (superseded_by set) is not coverage.
 #   (5) THIN sources (covered by exactly the minimum: rule (b) with no second card, or rule (a) with exactly 2 cards and no
@@ -81,11 +82,11 @@ else:
     for l in sorted(r.stdout.split("\n")):
         if l.startswith("CARD\t"):
             f = l.split("\t")
-            if len(f) != 8:
+            if len(f) != 9:
                 out.append("FAIL unparsable lint dump line: %s" % l[:80]); continue
             if f[4]:
                 continue  # superseded: not coverage
-            live_tools.update(csv(f[3]))
+            live_tools.update(csv(f[8]))  # decision tools: header + [tools:] bullets; a module only named in Alternatives is not a tool of any decision
             if f[5]:
                 hdr_cards.setdefault(f[5], []).append(f[1])
             for hs in csv(f[7]):  # one bullet text counts ONCE across the whole library (a copied card covers nothing)

@@ -4,7 +4,7 @@ cite: paper:inverted-files-text-search-engines
 evidence: moderate
 thresholds: derived
 decision: how to build, compress and update an inverted index you operate yourself instead of delegating to the database's full-text feature
-tools: db-postgres
+tools: db-postgres, db-opensearch
 related: search-index-vs-database, index-and-access-path-choice
 ---
 ## When
@@ -29,3 +29,4 @@ Heavier compression shrinks I/O and costs CPU on decode; skip pointers speed lon
 ## Alternatives
 - Database full-text feature in db-postgres: wins at modest corpus size.
 - Dedicated search engine: none in tree.
+- Use the engine's own inverted index instead of building one, as the single-node unit of db-opensearch does: explicit mappings with strict dynamic mapping, keyword fields for ids and enums, analysed text only where full-text matching is wanted; wins whenever relevance, filters and aggregations are needed together. The unit's query checks run on 120 synthetic documents, so they prove the shape of a query, not its speed or its ranking quality.

@@ -4,7 +4,7 @@ cite: paper:windows-azure-storage
 evidence: strong
 thresholds: derived
 decision: how to layer a cloud object or table store, which replication is synchronous within a site, and what asynchronous cross-region copying costs on failover
-tools:
+tools: none
 alternatives: none
 related: blob-and-object-storage, multi-region-write-topology, leader-failover-and-sync-replication
 ---

@@ -29,4 +29,4 @@ Expiry is the cheapest and the loosest; versioned keys and event-driven deletes 
 ## Alternatives
 - cache-memcached with leases: wins when the fill must reject a stale set and many languages share the ring.
 - cache-redis with delete-after-commit and TTL: wins for a simpler stack and short budgets met by expiry.
-- Read replicas, built with db-postgres: win when the staleness budget is below what any invalidation path can promise.
+- Read replicas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): win when the staleness budget is below what any invalidation path can promise.

@@ -4,7 +4,7 @@ cite: paper:large-scale-incremental-processing
 evidence: moderate
 thresholds: derived
 decision: how derived copies (indexes, caches, search, warehouse tables) are kept in sync with the source of truth and rebuilt after a bug
-tools: broker-kafka, db-postgres, cache-redis
+tools: broker-kafka, db-postgres, cache-redis, db-opensearch
 related: change-data-capture, event-sourcing-and-cqrs, batch-pipeline-design, stream-joins-and-state, audit-trail-privacy-and-erasure, change-stream-bootstrap-and-catch-up, essential-state-and-accidental-complexity, lineage-recompute-vs-replicate, read-your-writes-over-derived-views, materialised-view-refresh-strategy, derived-data-reconciliation-audit, incremental-processing-with-notifications, versioned-batch-merge-warehouse
 ---
 ## When
@@ -34,3 +34,4 @@ Derived views buy query speed and decoupled workloads and cost lag and rebuild t
 - Change log feeding consumers, built with broker-kafka.
 - Materialised views inside the database, built with db-postgres.
 - Cache with invalidation, built with cache-redis.
+- Search index as a derived copy, built with db-opensearch: the unit's rule is that every index must be rebuildable from the source of record, and its snapshots shorten recovery without making the index the owner of the data; wins for text and filter queries over data written elsewhere, never as the system of record (no multi-document transactions, no read-your-writes).
