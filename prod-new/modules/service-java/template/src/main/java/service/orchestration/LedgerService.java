@@ -35,7 +35,8 @@ public final class LedgerService {
 
   /**
    * Rebuilds the balance and the window from the journaled events, oldest first, on a fresh
-   * service: each is decided by the core exactly as it was live, nothing is appended again.
+   * service: each is decided by the core exactly as it was live, nothing is appended again. The
+   * rebuilt balance is published once at the end.
    */
   public synchronized void recover(Iterable<Event> journaled) {
     for (Event e : journaled) {
@@ -45,6 +46,7 @@ public final class LedgerService {
         seen.add(e.id());
       }
     }
+    telemetry.balance(ledger.balance());
   }
 
   /** Applies one event; the whole command runs in one span named svc.deposit or svc.withdraw. */

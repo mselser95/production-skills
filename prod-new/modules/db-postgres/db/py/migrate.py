@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""migrate.py - forward-only migration runner for PostgreSQL, with a ledger.
+
+  python3 -I -B migrate.py --stream NAME --dir DIR --psql-argv-json '["psql", ...]' [--lock-wait SECONDS]
+
+Applies DIR/NNNN_name.sql in order to the database the argv connects to, as the role the argv names (the
+module's app_migrator). One SESSION runs the whole thing; the psql argv is the caller's (the live script
+starts it with `docker exec -i ... psql`; a service starts a plain psql with its own connection settings).
+
+What a file may be: any number of statements of the kinds sqlclass.classify allows (CREATE TABLE/INDEX/
+FUNCTION/TRIGGER/VIEW/SEQUENCE/TYPE, ALTER TABLE add column/constraint/set default/set storage options,
+COMMENT). No transaction control, GRANT/REVOKE, DROP, data changes, SET, DO, CREATE ... CONCURRENTLY or
+SECURITY DEFINER: the runner refuses the file before it connects (the same classifier the static check uses).
+
+A file whose FIRST LINE is `-- migrate:no-transaction` runs OUTSIDE a transaction: it may hold `SET <timeout>` lines and exactly
+one `CREATE [UNIQUE] INDEX CONCURRENTLY` on a schema-qualified table (what the module's migration lint demands for an index on an
+existing table). It is recorded in the ledger only AFTER it succeeded and the index is valid. A run that dies mid-build leaves an INVALID
+index: the next run finds it (pg_index.indisvalid), drops it with DROP INDEX CONCURRENTLY and rebuilds; a valid index that exists
+(the run died after the build, before the ledger row) is recorded without a second build. The file must say
+`IF NOT EXISTS` and name the index, schema-qualified table in app or outbox, unquoted names (sqlclass.parse_concurrent_index). SET lines in any file may set only the lock,
+statement and idle-in-transaction timeouts; the runner resets those three after each file and never before it.
+
+Transactions: DDL is transactional on this engine, so each migration runs as ONE transaction that also
+records the migration in the ledger (app_meta.schema_migrations, via record_migration()). A migration that
+fails leaves NOTHING: no partial objects, no ledger row, no "dirty" state to repair. The failed file is named
+and the run stops; the earlier files stay applied.
+
+Refuses (exit 1, nothing applied by that run): a file not named NNNN_snake_case.sql, a duplicate number, a gap
+(the first must be 0001), a file the classifier refuses, an applied version whose file is missing or whose
+bytes changed (sha256 in the ledger), a ledger the migrator cannot read. Lock: one advisory lock for the whole
+run; a second migrator waits --lock-wait seconds (default 60) and then exits 75 with the holder named as
+"another migration is running"; it never runs two at once. Exit 2: usage. Exit 3: the database was unreachable.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pgsession  # noqa: E402
+import sqlclass  # noqa: E402
+
+NAME = re.compile(r"^([0-9]{4})_[a-z0-9_]+\.sql$")
+LOCK_KEY = "hashtext('app_meta.schema_migrations')"
+STREAM = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+class Refuse(Exception):
+    pass
+
+
+def load_files(d):
+    """-> [(version, filename, sha256, [(kind, Statement)], raw_text)], all validated. Raises Refuse."""
+    try:
+        names = sorted(os.listdir(d))
+    except OSError as e:
+        raise Refuse("dir: cannot read %s (%s)" % (d, e.strerror))
+    out, seen = [], set()
+    for b in names:
+        if b.startswith(".") or os.path.isdir(os.path.join(d, b)):
+            continue
+        m = NAME.match(b)
+        if not m:
+            if b.endswith(".md"):
+                continue
+            raise Refuse("name: %s is not NNNN_snake_case.sql" % b)
+        v = int(m.group(1))
+        if v in seen:
+            raise Refuse("duplicate: version %d appears twice" % v)
+        seen.add(v)
+        if v != len(out) + 1:
+            raise Refuse("gap: expected version %d, found %d (%s)" % (len(out) + 1, v, b))
+        with open(os.path.join(d, b), "rb") as fh:
+            raw = fh.read()
+        text = raw.decode("utf-8", "strict")
+        ok, bad = sqlclass.parse_migration(text)
+        if bad:
+            raise Refuse("statements: %s:%d: %s" % (b, bad[0][0], bad[0][1]))
+        if sqlclass.migration_mode(text) == "no-transaction":
+            tgt, why = sqlclass.concurrent_index_target(ok)
+            if tgt is None:
+                raise Refuse("statements: %s: %s" % (b, why))
+        out.append((v, b, hashlib.sha256(raw).hexdigest(), ok, text))
+    if not out:
+        raise Refuse("gap: no migration files in %s" % d)
+    return out
+
+
+RESET_TIMEOUTS = "RESET lock_timeout; RESET statement_timeout; RESET idle_in_transaction_session_timeout;"
+
+
+def index_state(s, schema, name):
+    """'valid' | 'invalid' | None for the index schema.name"""
+    rows = s.query("SELECT CASE WHEN i.indisvalid AND i.indisready THEN 'valid' ELSE 'invalid' END FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                   "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname = %s;" % (pgsession.lit(schema.lower()), pgsession.lit(name.lower())))
+    rows = [x for x in rows if x in ("valid", "invalid")]
+    return rows[0] if rows else None
+
+
+def _canon(x):
+    """compare index text loosely: lower case, no whitespace, parentheses or quotes, no ::cast"""
+    x = re.sub(r"::[a-z_ ]+", "", x.lower())
+    return re.sub(r"[\s()\"]", "", x)
+
+
+def index_matches(s, schema, name, stmt):
+    """Does the existing VALID index schema.name equal what the file's statement would create? Compares table, uniqueness, access
+    method, the key columns / expressions and the predicate (loosely normalised: whitespace, parentheses, quotes and casts ignored).
+    -> None when it matches, else the first difference."""
+    t = stmt.toks
+    uniq = t[1][1].upper() == "UNIQUE"
+    i = [k for k, x in enumerate(t) if x[0] == "word" and x[1].upper() == "ON"][0] + 1
+    if t[i][1].upper() == "ONLY":
+        i += 1
+    table = (t[i][1] + "." + t[i + 2][1]).lower()
+    j = i + 3
+    method = "btree"
+    if j < len(t) and t[j][1].upper() == "USING":
+        method = t[j + 1][1].lower()
+        j += 2
+    d, k, cols, cur = 0, j, [], []
+    while k < len(t):
+        x = t[k]
+        if x[0] == "punct" and x[1] == "(":
+            d += 1
+            if d == 1:
+                k += 1
+                continue
+        elif x[0] == "punct" and x[1] == ")":
+            d -= 1
+            if d == 0:
+                cols.append(cur)
+                k += 1
+                break
+        if d == 1 and x[0] == "punct" and x[1] == ",":
+            cols.append(cur)
+            cur = []
+        else:
+            cur.append(x)
+        k += 1
+    pred = ""
+    for q in range(k, len(t)):
+        if t[q][0] == "word" and t[q][1].upper() == "WHERE":
+            pred = " ".join(("'" + y[1][1:-1] + "'") if y[0] == "string" else y[1] for y in t[q + 1:])
+    rows = s.query("SELECT json_build_object('table', (SELECT tn.nspname || '.' || tc.relname FROM pg_class tc JOIN pg_namespace tn ON tn.oid = tc.relnamespace WHERE tc.oid = i.indrelid), 'unique', i.indisunique, 'am', a.amname, 'nkeys', i.indnkeyatts, "
+                   "'cols', (SELECT json_agg(pg_get_indexdef(i.indexrelid, n, true) ORDER BY n) FROM generate_series(1, i.indnkeyatts) n), "
+                   "'pred', coalesce(pg_get_expr(i.indpred, i.indrelid), ''))::text FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                   "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_am a ON a.oid = c.relam WHERE n.nspname = %s AND c.relname = %s;" % (pgsession.lit(schema.lower()), pgsession.lit(name.lower())))
+    row = json.loads([x for x in rows if x.startswith("{")][0])
+    want = {"table": table, "unique": uniq, "am": method, "nkeys": len(cols), "pred": _canon(pred)}
+    got = {"table": row["table"].lower(), "unique": row["unique"], "am": row["am"], "nkeys": row["nkeys"], "pred": _canon(row["pred"])}
+    for key in want:
+        if want[key] != got[key]:
+            return "%s differs: the file says %r, the existing index has %r" % (key, want[key], got[key])
+    for n_, (c_file, c_db) in enumerate(zip(cols, row["cols"]), 1):
+        if _canon(" ".join(x[1] for x in c_file if x[1].upper() not in ("ASC",))) != _canon(c_db):
+            return "key column %d differs: the file says %r, the existing index has %r" % (n_, " ".join(x[1] for x in c_file), c_db)
+    return None
+
+
+def run_no_tx(s, stream, v, b, sha, ok_stmts, text):
+    (schema, name), _ = sqlclass.concurrent_index_target(ok_stmts)
+    st = index_state(s, schema, name)
+    if st == "invalid":
+        print("migrate: %s.%s is INVALID (an earlier build was interrupted): dropping it to rebuild" % (schema, name))
+        s.query('DROP INDEX CONCURRENTLY IF EXISTS "%s"."%s";' % (schema.replace('"', '""'), name.replace('"', '""')))
+    if st == "valid":
+        # the run died after a successful build and before the ledger row: do not build again, only record
+        why = index_matches(s, schema, name, [st for k, st in ok_stmts if k == "CREATE INDEX CONCURRENTLY"][0])
+        if why:
+            raise Refuse("failed: %s: an index named %s.%s exists and is valid but is NOT the one this file creates (%s); nothing was recorded" % (b, schema, name, why))
+        print("migrate: %s.%s already exists, is valid and matches the file (an earlier run died before recording it): recording %s" % (schema, name, b))
+    else:
+        s.query(text)
+        s.query(RESET_TIMEOUTS)
+    if index_state(s, schema, name) != "valid":
+        raise Refuse("failed: %s: the index %s.%s is not valid after the build; nothing was recorded" % (b, schema, name))
+    s.query("SELECT app_meta.record_migration(%s, %d, %s, %s);" % (pgsession.lit(stream), v, pgsession.lit(b[:-4]), pgsession.lit(sha)))
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="migrate.py")
+    ap.add_argument("--stream", required=True)
+    ap.add_argument("--dir", required=True)
+    ap.add_argument("--psql-argv-json", required=True)
+    ap.add_argument("--lock-wait", type=int, default=60)
+    a = ap.parse_args(argv)
+    if not STREAM.match(a.stream):
+        print("usage: --stream must match [a-z][a-z0-9_]{0,31}", file=sys.stderr)
+        return 2
+    try:
+        psql_argv = json.loads(a.psql_argv_json)
+        assert isinstance(psql_argv, list) and psql_argv and all(isinstance(x, str) for x in psql_argv)
+    except (ValueError, AssertionError):
+        print("usage: --psql-argv-json must be a JSON list of strings", file=sys.stderr)
+        return 2
+    try:
+        files = load_files(a.dir)
+    except Refuse as e:
+        print("REFUSE: %s" % e, file=sys.stderr)
+        return 1
+    except UnicodeDecodeError as e:
+        print("REFUSE: encoding: a migration is not UTF-8 (%s)" % e, file=sys.stderr)
+        return 1
+    try:
+        s = pgsession.Session(psql_argv, timeout=a.lock_wait + 30)
+    except pgsession.PsqlError as e:
+        print("migrate: database unreachable: %s" % e, file=sys.stderr)
+        return 3
+    try:
+        try:
+            s.query("SET lock_timeout = '%ds';" % a.lock_wait)
+            s.query("SELECT pg_advisory_lock(%s);" % LOCK_KEY)
+        except pgsession.PsqlError as e:
+            if "lock timeout" in str(e):
+                print("REFUSE: lock: another migration is running (waited %ds)" % a.lock_wait, file=sys.stderr)
+                return 75
+            raise
+        s.query("RESET lock_timeout;")   # only undoes the lock wait set above, BEFORE any migration runs; a migration's own SET is never reset before it is used
+        try:
+            rows = s.query("SELECT json_build_object('version', version, 'name', name, 'checksum', checksum)::text "
+                           "FROM app_meta.schema_migrations WHERE stream = %s ORDER BY version;" % pgsession.lit(a.stream))
+        except pgsession.PsqlError as e:
+            print("REFUSE: ledger: app_meta.schema_migrations is not readable (%s); the overlay bootstrap (outbox/bootstrap/15-ledger.sql) creates it" % e, file=sys.stderr)
+            return 1
+        have = {}
+        for ln in rows:
+            if ln.startswith("{"):
+                r = json.loads(ln)
+                have[r["version"]] = r
+        for v in sorted(have):
+            if v > len(files):
+                print("REFUSE: missing file: version %d is applied but has no file" % v, file=sys.stderr)
+                return 1
+            f = files[v - 1]
+            if f[2] != have[v]["checksum"] or f[1][:-4] != have[v]["name"]:
+                print("REFUSE: checksum: %s changed after it was applied (a migration is never edited; add a new one)" % f[1], file=sys.stderr)
+                return 1
+        if sorted(have) != list(range(1, len(have) + 1)):
+            print("REFUSE: out of order: the ledger holds versions %s" % sorted(have), file=sys.stderr)
+            return 1
+        applied = 0
+        for v, b, sha, ok_stmts, text in files:
+            if v in have:
+                continue
+            if sqlclass.migration_mode(text) == "no-transaction":
+                try:
+                    run_no_tx(s, a.stream, v, b, sha, ok_stmts, text)
+                except pgsession.PsqlError as e:
+                    print("REFUSE: failed: %s stopped with an error (the ledger has no row for it; an invalid index it left is dropped by the next run): %s" % (b, e), file=sys.stderr)
+                    return 1
+                except Refuse as e:
+                    print("REFUSE: %s" % e, file=sys.stderr)
+                    return 1
+                print("applied %s" % b)
+                applied += 1
+                continue
+            block = "BEGIN;\n%s\nSELECT app_meta.record_migration(%s, %d, %s, %s);\nCOMMIT;" % (
+                text, pgsession.lit(a.stream), v, pgsession.lit(b[:-4]), pgsession.lit(sha))
+            try:
+                s.query(block)
+            except pgsession.PsqlError as e:
+                if not e.gone:
+                    try:
+                        s.query("ROLLBACK;")
+                    except pgsession.PsqlError:
+                        pass
+                print("REFUSE: failed: %s stopped with an error and was rolled back, nothing of it remains: %s" % (b, e), file=sys.stderr)
+                return 1
+            s.query(RESET_TIMEOUTS)
+            print("applied %s" % b)
+            applied += 1
+        print("migrate: %d applied, %d total (stream %s)" % (applied, len(files), a.stream))
+        return 0
+    finally:
+        s.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -15,6 +15,18 @@ buildscript {
     }
 }
 
+// Spotless resolves google-java-format in a DETACHED configuration, which neither dependency locking nor a resolutionStrategy reaches, and the
+// formatter's own metadata asks for guava 33.6.0-jre (GHSA-xxph-c9ww-hj94, fixed in 33.7.2). A component metadata rule is project-wide, so it
+// moves the formatter's guava request to the fixed version; the annotation-processor configuration (locked) still resolves the higher 33.8.0.
+project.dependencies.components.withModule("com.google.googlejavaformat:google-java-format") {
+    allVariants {
+        withDependencies {
+            removeAll { it.group == "com.google.guava" && it.name == "guava" }
+            add("com.google.guava:guava") { version { require("33.7.2-jre") } }
+        }
+    }
+}
+
 plugins {
     java
     application

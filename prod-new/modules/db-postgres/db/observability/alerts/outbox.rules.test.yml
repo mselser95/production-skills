@@ -1,0 +1,256 @@
+# promtool test rules outbox.rules.test.yml
+# Every alert has at least one firing case (exp_alerts non-empty) and one quiet case (exp_alerts: []);
+# scripts/db-outbox-check.sh reads this file and fails on an alert missing either.
+rule_files:
+  - outbox.rules.yml
+evaluation_interval: 1m
+
+tests:
+  # lag: above 60 for 5m fires; the same value for 3m is still pending; a low value never fires
+  - interval: 1m
+    input_series:
+      - series: 'outbox_oldest_unpublished_age_seconds{instance="relay"}'
+        values: '0 0 90x12'
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1x14'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x14'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: OutboxLagHigh, exp_alerts: []}
+      - eval_time: 12m
+        alertname: OutboxLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: relay}
+            exp_annotations:
+              summary: "Outbox events are delivered late"
+              description: "The oldest unpublished outbox row has waited more than 60s for 5m: the relay is slow, stuck behind a long transaction, or the sink is refusing."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxlaghigh"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_oldest_unpublished_age_seconds{instance="relay"}'
+        values: '5x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: OutboxLagHigh, exp_alerts: []}
+
+  # backlog
+  - interval: 1m
+    input_series:
+      - series: 'outbox_backlog_rows{instance="relay"}'
+        values: '0 0 20000x15'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: OutboxBacklogHigh, exp_alerts: []}
+      - eval_time: 14m
+        alertname: OutboxBacklogHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: relay}
+            exp_annotations:
+              summary: "The outbox backlog is large"
+              description: "More than 10000 pending outbox rows for 10m: the relay publishes slower than the application writes."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxbackloghigh"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_backlog_rows{instance="relay"}'
+        values: '9999x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: OutboxBacklogHigh, exp_alerts: []}
+
+  # relay not running, branch 1: a stale file (the relay was killed at minute 3: its timestamp stops at 180)
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1x12'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x3 180x9'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: OutboxRelayNotRunning, exp_alerts: []}
+      - eval_time: 10m
+        alertname: OutboxRelayNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: relay}
+            exp_annotations:
+              summary: "No outbox relay is running"
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
+  # branch 2: a graceful stop writes up=0 with a fresh timestamp
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1 1 1 0x9'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x12'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: OutboxRelayNotRunning, exp_alerts: []}
+      - eval_time: 8m
+        alertname: OutboxRelayNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: relay}
+            exp_annotations:
+              summary: "No outbox relay is running"
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
+  # branch 3: no relay series at all (an unrelated series keeps the evaluation alive)
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{instance="db"}'
+        values: '1x12'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: OutboxRelayNotRunning, exp_alerts: []}
+      - eval_time: 8m
+        alertname: OutboxRelayNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No outbox relay is running"
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
+  # branch 3b: the relay series are absent and the operator's expected series is ABSENT too (never declared): it pages;
+  # with expected = 1 it pages as well (a relay must run and none reports)
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_expected{instance="ops"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: OutboxRelayNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No outbox relay is running"
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
+  # quiet: a running relay with a fresh file
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1x12'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x12'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: OutboxRelayNotRunning, exp_alerts: []}
+
+  # a DELIBERATE scale-down: the operator publishes outbox_relay_expected 0; the stopped relay (up 0, then a stale file) is quiet
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1 1 1 0x9'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x3 180x8'
+      - series: 'outbox_relay_expected{instance="ops"}'
+        values: '1 1 1 0x8'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: OutboxRelayNotRunning, exp_alerts: []}
+  # ... and the same stopped relay while a relay IS expected (1) keeps paging
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_up{instance="relay"}'
+        values: '1 1 1 0x9'
+      - series: 'outbox_relay_last_cycle_timestamp_seconds{instance="relay"}'
+        values: '0+60x3 180x8'
+      - series: 'outbox_relay_expected{instance="ops"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OutboxRelayNotRunning
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: relay}
+            exp_annotations:
+              summary: "No outbox relay is running"
+              description: "The relay reported down, has not completed a loop for 120s, or its metrics are absent for 2m, and the operator has not declared the scale-down (outbox_relay_expected 0): no event is leaving the outbox."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxrelaynotrunning"
+
+  # publish failures
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_publish_failures_total{instance="relay"}'
+        values: '0+5x20'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: OutboxPublishFailing, exp_alerts: []}
+      - eval_time: 18m
+        alertname: OutboxPublishFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: relay}
+            exp_annotations:
+              summary: "The sink keeps refusing outbox events"
+              description: "Publish failures have been occurring for 10m: rows are backing off, and after the attempt limit they become poison."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxpublishfailing"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_relay_publish_failures_total{instance="relay"}'
+        values: '7x20'
+    alert_rule_test:
+      - {eval_time: 18m, alertname: OutboxPublishFailing, exp_alerts: []}
+
+  # poison
+  - interval: 1m
+    input_series:
+      - series: 'outbox_poison_rows{instance="relay"}'
+        values: '0 0 1x8'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: OutboxPoisonRows, exp_alerts: []}
+      - eval_time: 8m
+        alertname: OutboxPoisonRows
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: relay}
+            exp_annotations:
+              summary: "Outbox rows exhausted their delivery attempts"
+              description: "At least one outbox row is poison: it will not be retried and every later event of its key waits behind it."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxpoisonrows"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_poison_rows{instance="relay"}'
+        values: '0x10'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: OutboxPoisonRows, exp_alerts: []}
+
+  # headless keys
+  - interval: 1m
+    input_series:
+      - series: 'outbox_headless_keys{instance="relay"}'
+        values: '0 0 2x14'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: OutboxHeadlessKeys, exp_alerts: []}
+      - eval_time: 15m
+        alertname: OutboxHeadlessKeys
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: relay}
+            exp_annotations:
+              summary: "Outbox keys have unpublished rows but no head"
+              description: "At least one outbox key has unpublished rows and no head row for 10m: nothing of that key will be published until it is repaired."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxheadlesskeys"
+  - interval: 1m
+    input_series:
+      - series: 'outbox_headless_keys{instance="relay"}'
+        values: '0x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: OutboxHeadlessKeys, exp_alerts: []}
+
+  # table bloat: 8000 dead of 10000 total
+  - interval: 1m
+    input_series:
+      - series: 'pg_stat_user_tables_n_dead_tup{instance="db",datname="app",schemaname="outbox",relname="outbox"}'
+        values: '8000x25'
+      - series: 'pg_stat_user_tables_n_live_tup{instance="db",datname="app",schemaname="outbox",relname="outbox"}'
+        values: '2000x25'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: OutboxTableBloat, exp_alerts: []}
+      - eval_time: 20m
+        alertname: OutboxTableBloat
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: db, datname: app, schemaname: outbox, relname: outbox}
+            exp_annotations:
+              summary: "The outbox table is bloating"
+              description: "More than 10% of outbox.outbox is dead tuples for 15m: autovacuum is not keeping up with the publish and cleanup churn."
+              runbook: "db/outbox/observability/RUNBOOK.md#outboxtablebloat"
+  # quiet: another table's dead tuples (the alert is about this table alone), and a clean outbox
+  - interval: 1m
+    input_series:
+      - series: 'pg_stat_user_tables_n_dead_tup{instance="db",datname="app",schemaname="app",relname="orders"}'
+        values: '8000x25'
+      - series: 'pg_stat_user_tables_n_live_tup{instance="db",datname="app",schemaname="app",relname="orders"}'
+        values: '2000x25'
+      - series: 'pg_stat_user_tables_n_dead_tup{instance="db",datname="app",schemaname="outbox",relname="outbox"}'
+        values: '100x25'
+      - series: 'pg_stat_user_tables_n_live_tup{instance="db",datname="app",schemaname="outbox",relname="outbox"}'
+        values: '9900x25'
+    alert_rule_test:
+      - {eval_time: 20m, alertname: OutboxTableBloat, exp_alerts: []}

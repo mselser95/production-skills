@@ -111,7 +111,20 @@ function and the grants specific to one object. A migration runs as
 | `app_backup` | yes | no predefined role; USAGE on `app` and SELECT on its tables and sequences (existing and future), nothing else; `pg_dump` only (see Backup); connection limit 2; no statement, lock or idle-in-transaction limit |
 
 None is superuser, createdb, createrole, replication or bypassrls. Only the
-bootstrap superuser (`postgres`) is superuser.
+bootstrap superuser (`postgres`) is superuser. The outbox overlay adds one more
+(`app_outbox_relay`, `db/outbox/README.md`).
+
+## Migrations
+
+`db/py/migrate.py` applies `NNNN_name.sql` files in order, as `app_migrator`, and records each in
+`app_meta.schema_migrations` (stream, version, name, sha256). A migration and its ledger row are one transaction
+(DDL is transactional here), so a failed migration leaves nothing and no repair state. The ledger is outside what a
+migration can touch: `outbox/bootstrap/15-ledger.sql` (an init file of the overlay `compose.outbox.yml`; a deployment without the overlay runs it once as the superuser) creates it owned by `app_ledger`; the migrator may only SELECT it and call
+`app_meta.record_migration()`, which accepts exactly the next version of a stream. A migration may hold only the
+statement kinds `db/py/sqlclass.py` allows (no GRANT, DROP, data change, transaction control, CONCURRENTLY, DO);
+privileges stay here, in the bootstrap. The runner refuses an applied file that changed, a gap, and a second migrator
+at the same time (exit 75 after `--lock-wait`). `--stream` names an independent ledger (a service's own migrations and
+the outbox's live side by side). Proven against a real server by the `runner_*` cases of `scripts/db-outbox-live.sh`.
 
 ## Backup
 
