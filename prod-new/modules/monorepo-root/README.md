@@ -418,6 +418,14 @@ have no pnpm. The settings check refuses any lockfile other than the root one (`
 a workspace with JS packages and no root `pnpm-lock.yaml` (`lockfile-missing`), so a fresh scaffold is RED on
 `check-fast` until `make lock` has run and its result is committed.
 
+`make lock-verify` (the root job's last, fatal step; NETWORK) proves what `--frozen-lockfile` trusts: for every locked `name@version`, the registry's own manifest
+for it (integrity, publish age against `minimumReleaseAge`), and for every snapshot edge, that the manifest DECLARES that dependency and the locked version satisfies the
+declared range (an `npm:` alias resolves to the aliased package). A peer-suffix member of a snapshot key must be a direct edge to the same `name@version` (the edge value
+may carry its own nested suffix, which is that snapshot's own business) or a peer of a dependency that pnpm bubbled up into the key: declared as a peer by a package in the
+snapshot's reachable subtree and resolved there to the same `name@version`. A name declared as both a dependency and a peer, and resolved as a peer, is held to the
+peer range. It does NOT prove that pnpm would resolve the same graph today (no re-resolution), advisories (that is the `audit` job), or tarball contents beyond the
+integrity string. It prints every finding up to 40 and the real total (`showing 40 of N`). Its selftest carries the two real peer shapes, minimised from locks of the web-vue and mobile assemblies.
+
 ## Not here
 
 A root-level `pnpm install` (only the `ts` legs of the root workflow install, with `--frozen-lockfile --ignore-scripts`; the settings
