@@ -1,0 +1,2 @@
+# the HTTP seed corpus is CRLF on the wire: no end-of-line conversion, whatever the contributor's autocrlf
+fuzz/corpus/** -text

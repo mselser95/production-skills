@@ -5,7 +5,7 @@ edition: 2e
 evidence: anecdotal
 thresholds: derived
 decision: which language runtime a new service is built on, chosen from the runtimes the repository has a born-at-the-standard template for, by latency tail, throughput per core, cold start, team skill and ecosystem
-tools: service-go, service-node, service-python, service-rust, service-php, service-dotnet, service-ruby, service-java, service-kotlin, service-elixir, service-scala
+tools: service-go, service-node, service-python, service-rust, service-php, service-dotnet, service-ruby, service-java, service-kotlin, service-elixir, service-scala, service-cpp
 related: end-to-end-and-layering, tail-latency-and-fanout, faas-fit-for-data-heavy-workloads
 ---
 ## When
@@ -38,4 +38,5 @@ A fast runtime costs build time and hiring effort; a familiar one costs instance
 - Kotlin: built with service-kotlin, which shares service-java's pinned JDK 25 build image and distroless runtime image, treats every compiler warning and every Java nullability annotation as an error, and judges purity on bytecode, when the team already operates the JVM and wants null safety in the language. [tools: service-kotlin]
 - Elixir: built with service-elixir, on the BEAM with a supervised single writer per piece of state, whose Elixir and OTP toolchain image and runtime image are pinned by digest in its image.lock, and whose architecture rules read compiled modules, when the team already operates the BEAM or wants lightweight processes and fault isolation. [tools: service-elixir]
 - Scala: built with service-scala, which shares service-java's pinned JDK 25 build image and distroless runtime image, locks and checksum-verifies even the Scala 3 compiler and its bridge, treats every compiler warning and every null as an error (explicit nulls), and judges core purity on bytecode, when the team already writes Scala 3 or wants an immutable-ADT domain model on the JVM and accepts Gradle rather than sbt. [tools: service-scala]
+- C++: built with service-cpp, which has no third-party dependency, builds and tests with Clang and GCC from images pinned by digest, runs the whole suite under the address, undefined-behaviour and thread sanitizers, reads the hardening of the built binary, and judges core purity on the compiler's own header lists and object symbols, when the team already writes C++23 or needs no runtime beyond libstdc++. [tools: service-cpp]
 - Functions-as-a-service or a managed platform runtime: none in tree.
