@@ -1,0 +1,156 @@
+# promtool test rules: one firing case per alert, aggregation cases (two brokers, only the bad one alerts),
+# and a healthy group in which every alert must stay silent.
+rule_files:
+  - rabbitmq.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: down
+    interval: 1m
+    input_series:
+      - series: 'up{job="rabbitmq",instance="a"}'
+        values: '0x5'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: RabbitDown, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: page}, exp_annotations: {summary: "RabbitMQ metrics endpoint a is down", runbook_url: "RUNBOOK.md#RabbitDown"}}]}
+  - name: memory-alarm
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_alarms_memory_used_watermark{job="rabbitmq",instance="a"}'
+        values: '1x5'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: RabbitMemoryAlarm, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: page}, exp_annotations: {summary: "Memory alarm on a: ALL publishers are blocked", runbook_url: "RUNBOOK.md#RabbitMemoryAlarm"}}]}
+  - name: disk-alarm
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_alarms_free_disk_space_watermark{job="rabbitmq",instance="a"}'
+        values: '1x5'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: RabbitDiskAlarm, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: page}, exp_annotations: {summary: "Free-disk alarm on a: ALL publishers are blocked", runbook_url: "RUNBOOK.md#RabbitDiskAlarm"}}]}
+  - name: fds-high
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_process_open_fds{job="rabbitmq",instance="a"}'
+        values: '900x10'
+      - series: 'rabbitmq_process_max_fds{job="rabbitmq",instance="a"}'
+        values: '1000x10'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: RabbitFileDescriptorsHigh, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: ticket}, exp_annotations: {summary: "File descriptors above 80% of the limit on a", runbook_url: "RUNBOOK.md#RabbitFileDescriptorsHigh"}}]}
+  - name: ready-backlog
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-detailed",instance="a",vhost="app",queue="orders.work"}'
+        values: '2000+100x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: RabbitReadyBacklogGrowing, exp_alerts: [{exp_labels: {job: rabbitmq-detailed, vhost: app, queue: orders.work, severity: ticket}, exp_annotations: {summary: "Queue orders.work in app has a growing backlog of ready messages", runbook_url: "RUNBOOK.md#RabbitReadyBacklogGrowing"}}]}
+  - name: unacked-stuck
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
+        values: '200x20'
+      - series: 'rabbitmq_global_messages_acknowledged_total{job="rabbitmq",instance="a"}'
+        values: '5x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: RabbitUnackedStuck, exp_alerts: [{exp_labels: {job: rabbitmq, severity: ticket}, exp_annotations: {summary: "Delivered messages are not being acknowledged (rabbitmq): consumers are stuck", runbook_url: "RUNBOOK.md#RabbitUnackedStuck"}}]}
+  - name: redeliveries
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_global_messages_redelivered_total{job="rabbitmq",instance="a"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: RabbitRedeliveries, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: ticket}, exp_annotations: {summary: "Messages are being redelivered on a: consumers reject, crash or time out", runbook_url: "RUNBOOK.md#RabbitRedeliveries"}}]}
+  - name: dead-letters
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages{job="rabbitmq-detailed",instance="a",vhost="app",queue="orders.dead"}'
+        values: '3x10'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: RabbitDeadLetters, exp_alerts: [{exp_labels: {job: rabbitmq-detailed, vhost: app, queue: orders.dead, severity: ticket}, exp_annotations: {summary: "Messages sit in the dead-letter queue orders.dead (delivery limit reached)", runbook_url: "RUNBOOK.md#RabbitDeadLetters"}}]}
+  - name: unacked-stuck-ack-series-absent
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
+        values: '200x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: RabbitUnackedStuck, exp_alerts: [{exp_labels: {job: rabbitmq, severity: ticket}, exp_annotations: {summary: "Delivered messages are not being acknowledged (rabbitmq): consumers are stuck", runbook_url: "RUNBOOK.md#RabbitUnackedStuck"}}]}
+  - name: unacked-but-acking-is-quiet
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
+        values: '200x20'
+      - series: 'rabbitmq_global_messages_acknowledged_total{job="rabbitmq",instance="a"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: RabbitUnackedStuck, exp_alerts: []}
+  - name: confirms-stuck
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_channel_messages_unconfirmed{job="rabbitmq",instance="a"}'
+        values: '200x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: RabbitPublishConfirmsStuck, exp_alerts: [{exp_labels: {job: rabbitmq, severity: ticket}, exp_annotations: {summary: "Published messages wait for a broker confirm for 10m (rabbitmq)", runbook_url: "RUNBOOK.md#RabbitPublishConfirmsStuck"}}]}
+  - name: raft-elections
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_raft_elections{job="rabbitmq",instance="a",ra_system="coordination",module="rabbit_khepri"}'
+        values: '1+1x20'
+    alert_rule_test:
+      - {eval_time: 16m, alertname: RabbitRaftElections, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, ra_system: coordination, severity: ticket}, exp_annotations: {summary: "Raft elections churn in coordination on a", runbook_url: "RUNBOOK.md#RabbitRaftElections"}}]}
+  - name: two-brokers-only-the-bad-one-alarms
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_alarms_memory_used_watermark{job="rabbitmq",instance="a"}'
+        values: '1x5'
+      - series: 'rabbitmq_alarms_memory_used_watermark{job="rabbitmq",instance="b"}'
+        values: '0x5'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: RabbitMemoryAlarm, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: page}, exp_annotations: {summary: "Memory alarm on a: ALL publishers are blocked", runbook_url: "RUNBOOK.md#RabbitMemoryAlarm"}}]}
+  - name: two-brokers-fds-only-the-bad-one
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_process_open_fds{job="rabbitmq",instance="a"}'
+        values: '900x10'
+      - series: 'rabbitmq_process_max_fds{job="rabbitmq",instance="a"}'
+        values: '1000x10'
+      - series: 'rabbitmq_process_open_fds{job="rabbitmq",instance="b"}'
+        values: '100x10'
+      - series: 'rabbitmq_process_max_fds{job="rabbitmq",instance="b"}'
+        values: '1000x10'
+    alert_rule_test:
+      - {eval_time: 8m, alertname: RabbitFileDescriptorsHigh, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: ticket}, exp_annotations: {summary: "File descriptors above 80% of the limit on a", runbook_url: "RUNBOOK.md#RabbitFileDescriptorsHigh"}}]}
+  - name: healthy-everything-silent
+    interval: 1m
+    input_series:
+      - series: 'up{job="rabbitmq",instance="a"}'
+        values: '1x20'
+      - series: 'rabbitmq_alarms_memory_used_watermark{job="rabbitmq",instance="a"}'
+        values: '0x20'
+      - series: 'rabbitmq_alarms_free_disk_space_watermark{job="rabbitmq",instance="a"}'
+        values: '0x20'
+      - series: 'rabbitmq_process_open_fds{job="rabbitmq",instance="a"}'
+        values: '100x20'
+      - series: 'rabbitmq_process_max_fds{job="rabbitmq",instance="a"}'
+        values: '1000x20'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-detailed",instance="a",vhost="app",queue="orders.work"}'
+        values: '10x20'
+      - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
+        values: '5x20'
+      - series: 'rabbitmq_global_messages_acknowledged_total{job="rabbitmq",instance="a"}'
+        values: '0+10x20'
+      - series: 'rabbitmq_global_messages_redelivered_total{job="rabbitmq",instance="a"}'
+        values: '0x20'
+      - series: 'rabbitmq_detailed_queue_messages{job="rabbitmq-detailed",instance="a",vhost="app",queue="orders.dead"}'
+        values: '0x20'
+      - series: 'rabbitmq_channel_messages_unconfirmed{job="rabbitmq",instance="a"}'
+        values: '0x20'
+      - series: 'rabbitmq_raft_elections{job="rabbitmq",instance="a",ra_system="coordination",module="rabbit_khepri"}'
+        values: '1x20'
+    alert_rule_test:
+      - {eval_time: 18m, alertname: RabbitDown, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitMemoryAlarm, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitDiskAlarm, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitFileDescriptorsHigh, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitReadyBacklogGrowing, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitUnackedStuck, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitRedeliveries, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitDeadLetters, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitPublishConfirmsStuck, exp_alerts: []}
+      - {eval_time: 18m, alertname: RabbitRaftElections, exp_alerts: []}

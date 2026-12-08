@@ -1,0 +1,38 @@
+{
+  "rabbit_version": "4.4.1",
+  "users": [
+    {"name": "admin", "password_hash": "@HASH:admin@", "hashing_algorithm": "rabbit_password_hashing_sha256", "tags": ["administrator"]},
+    {"name": "app", "password_hash": "@HASH:app@", "hashing_algorithm": "rabbit_password_hashing_sha256", "tags": []},
+    {"name": "monitor", "password_hash": "@HASH:monitor@", "hashing_algorithm": "rabbit_password_hashing_sha256", "tags": ["monitoring"]}
+  ],
+  "vhosts": [
+    {"name": "app", "metadata": {"description": "the application vhost", "tags": [], "default_queue_type": "quorum"}}
+  ],
+  "permissions": [
+    {"user": "admin", "vhost": "app", "configure": ".*", "write": ".*", "read": ".*"},
+    {"user": "app", "vhost": "app", "configure": "^$", "write": "^orders\\.ex$", "read": "^orders\\.work$"},
+    {"user": "monitor", "vhost": "app", "configure": "^$", "write": "^$", "read": "^$"}
+  ],
+  "topic_permissions": [],
+  "parameters": [],
+  "global_parameters": [],
+  "policies": [
+    {"vhost": "app", "name": "orders-work", "pattern": "^orders\\.work$", "apply-to": "queues", "priority": 10,
+     "definition": {"delivery-limit": 5, "max-length": 10000, "max-length-bytes": 104857600, "overflow": "reject-publish",
+                    "dead-letter-exchange": "orders.dlx", "dead-letter-routing-key": "orders.dead", "dead-letter-strategy": "at-least-once"}},
+    {"vhost": "app", "name": "orders-dead", "pattern": "^orders\\.dead$", "apply-to": "queues", "priority": 10,
+     "definition": {"max-length": 100000, "max-length-bytes": 1073741824, "overflow": "reject-publish"}}
+  ],
+  "exchanges": [
+    {"name": "orders.ex", "vhost": "app", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {}},
+    {"name": "orders.dlx", "vhost": "app", "type": "direct", "durable": true, "auto_delete": false, "internal": false, "arguments": {}}
+  ],
+  "queues": [
+    {"name": "orders.work", "vhost": "app", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum"}},
+    {"name": "orders.dead", "vhost": "app", "durable": true, "auto_delete": false, "arguments": {"x-queue-type": "quorum"}}
+  ],
+  "bindings": [
+    {"source": "orders.ex", "vhost": "app", "destination": "orders.work", "destination_type": "queue", "routing_key": "orders.created", "arguments": {}},
+    {"source": "orders.dlx", "vhost": "app", "destination": "orders.dead", "destination_type": "queue", "routing_key": "orders.dead", "arguments": {}}
+  ]
+}

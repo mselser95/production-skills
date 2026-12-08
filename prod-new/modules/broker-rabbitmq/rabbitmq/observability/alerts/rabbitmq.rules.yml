@@ -1,0 +1,78 @@
+# RabbitMQ alert rules. Thresholds are STARTING POINTS chosen for this module, not taken from an
+# official document: tune them per workload. Every metric used must be in required-metrics.txt
+# (scripts/rabbitmq-check.sh); every alert has a promtool firing case, a quiet case and a RUNBOOK.md
+# section. Message counters are the rabbitmq_global_* family: the rabbitmq_channel_*_total series sum LIVE channels, so a closed channel looks like a counter reset. Aggregations keep `job` (and `instance` where one broker is meant) so that several
+# clusters scraped by one Prometheus are never pooled. Scrape jobs: `rabbitmq` = /metrics,
+# `rabbitmq-detailed` = /metrics/detailed?family=queue_coarse_metrics (per-queue series).
+groups:
+  - name: rabbitmq
+    rules:
+      - alert: RabbitDown
+        expr: up{job=~"rabbitmq|rabbitmq-detailed"} == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "RabbitMQ metrics endpoint {{ $labels.instance }} is down"
+          runbook_url: "RUNBOOK.md#RabbitDown"
+      - alert: RabbitMemoryAlarm
+        expr: max by (job, instance) (rabbitmq_alarms_memory_used_watermark) == 1
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Memory alarm on {{ $labels.instance }}: ALL publishers are blocked"
+          runbook_url: "RUNBOOK.md#RabbitMemoryAlarm"
+      - alert: RabbitDiskAlarm
+        expr: max by (job, instance) (rabbitmq_alarms_free_disk_space_watermark) == 1
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Free-disk alarm on {{ $labels.instance }}: ALL publishers are blocked"
+          runbook_url: "RUNBOOK.md#RabbitDiskAlarm"
+      - alert: RabbitFileDescriptorsHigh
+        expr: max by (job, instance) (rabbitmq_process_open_fds) / max by (job, instance) (rabbitmq_process_max_fds) > 0.8
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "File descriptors above 80% of the limit on {{ $labels.instance }}"
+          runbook_url: "RUNBOOK.md#RabbitFileDescriptorsHigh"
+      - alert: RabbitReadyBacklogGrowing
+        expr: sum by (job, vhost, queue) (rabbitmq_detailed_queue_messages_ready) > 1000 and sum by (job, vhost, queue) (deriv(rabbitmq_detailed_queue_messages_ready[10m])) > 0
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Queue {{ $labels.queue }} in {{ $labels.vhost }} has a growing backlog of ready messages"
+          runbook_url: "RUNBOOK.md#RabbitReadyBacklogGrowing"
+      - alert: RabbitUnackedStuck
+        expr: sum by (job) (rabbitmq_channel_messages_unacked) > 100 unless on (job) sum by (job) (rate(rabbitmq_global_messages_acknowledged_total[10m])) > 0
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Delivered messages are not being acknowledged ({{ $labels.job }}): consumers are stuck"
+          runbook_url: "RUNBOOK.md#RabbitUnackedStuck"
+      - alert: RabbitRedeliveries
+        expr: sum by (job, instance) (increase(rabbitmq_global_messages_redelivered_total[10m])) > 0
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Messages are being redelivered on {{ $labels.instance }}: consumers reject, crash or time out"
+          runbook_url: "RUNBOOK.md#RabbitRedeliveries"
+      - alert: RabbitDeadLetters
+        expr: sum by (job, vhost, queue) (rabbitmq_detailed_queue_messages{queue="orders.dead"}) > 0
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Messages sit in the dead-letter queue {{ $labels.queue }} (delivery limit reached)"
+          runbook_url: "RUNBOOK.md#RabbitDeadLetters"
+      - alert: RabbitPublishConfirmsStuck
+        expr: sum by (job) (rabbitmq_channel_messages_unconfirmed) > 100
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Published messages wait for a broker confirm for 10m ({{ $labels.job }})"
+          runbook_url: "RUNBOOK.md#RabbitPublishConfirmsStuck"
+      - alert: RabbitRaftElections
+        expr: sum by (job, instance, ra_system) (increase(rabbitmq_raft_elections[15m])) > 3
+        labels: {severity: ticket}
+        annotations:
+          summary: "Raft elections churn in {{ $labels.ra_system }} on {{ $labels.instance }}"
+          runbook_url: "RUNBOOK.md#RabbitRaftElections"

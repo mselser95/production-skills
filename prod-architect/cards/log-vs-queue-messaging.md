@@ -4,7 +4,7 @@ cite: paper:kafka
 evidence: moderate
 thresholds: derived
 decision: partitioned log versus work queue versus subject-routed pub/sub for a message path
-tools: broker-kafka, broker-nats, broker-sqs
+tools: broker-kafka, broker-nats, broker-rabbitmq, broker-sqs
 related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload, change-data-capture, change-stream-bootstrap-and-catch-up, stream-joins-and-state, transport-and-rpc-choice, poison-message-and-dead-letter-policy, log-retention-and-compaction-choice, consumer-parallelism-and-partition-count, topic-granularity-and-event-routing
 ---
 ## When
@@ -16,6 +16,7 @@ Scale: Decide by replay and fan-out needs, not by rate; a log also fits above ab
 - Pick subject-routed pub/sub when you need low-latency fan-out with wildcard routing and can lose a message: core subjects are at-most-once and never redeliver, so add persistence only where needed. [own: lightweight routing trades durability for latency] [tools: broker-nats]
 - Make consumers idempotent regardless of the broker, because redelivery happens in queues and logs. [cite: paper:idempotence-not-medical-condition] [tools: broker-kafka, broker-sqs]
 - Size partitions by the consumer parallelism you need, since one partition is read by one consumer in a group. [cite: paper:kafka] [tools: broker-kafka]
+- Pick a routed work queue when each message is one job for one worker and you also need routing by key, a finite redelivery limit and a dead-letter queue run by the broker; use a replicated (quorum) queue and publisher confirms so an acknowledged message survives a broker restart. [own: per-message ack and routing without partitions; the module ships and drills the quorum queue, delivery limit and dead-letter queue] [tools: broker-rabbitmq]
 ```yaml
 topic:
   partitions: 12
@@ -42,3 +43,4 @@ A log gives replay and fan-out but you manage partitions, offsets and rebalancin
 - Log, built with broker-kafka: wins for replay and many consumers.
 - Work queue, built with broker-sqs: wins for simple competing consumers with managed operations.
 - Subject routing, built with broker-nats: wins for request-reply and low-latency fan-out.
+- Routed work queue with a dead-letter exchange, built with broker-rabbitmq: wins for per-message ack, routing and a broker-enforced delivery limit without managing partitions.
