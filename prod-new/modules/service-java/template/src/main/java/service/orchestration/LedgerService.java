@@ -22,6 +22,7 @@ public final class LedgerService {
   private final Telemetry telemetry;
   private final SeenWindow seen;
   private Ledger ledger = Ledger.empty();
+  private boolean unrecovered;
 
   public LedgerService(EventStore store, Telemetry telemetry) {
     this(store, telemetry, DEFAULT_WINDOW);
@@ -35,22 +36,32 @@ public final class LedgerService {
 
   /**
    * Rebuilds the balance and the window from the journaled events, oldest first, on a fresh
-   * service: each is decided by the core exactly as it was live, nothing is appended again. The
-   * rebuilt balance is published once at the end.
+   * service: each is replayed as APPLIED (the journal is the truth: an event in it was applied
+   * live, so it is not re-judged against the window), nothing is appended again. The rebuilt
+   * balance is published once at the end. An entry the core refuses (an invalid event, or a
+   * withdrawal or deposit the balance could not have taken) means the journal is corrupt: this
+   * throws {@link IllegalStateException} naming the entry, and the service then refuses every
+   * command instead of serving a ledger rebuilt from part of the journal.
    */
   public synchronized void recover(Iterable<Event> journaled) {
+    int index = 0;
     for (Event e : journaled) {
-      Decision d = ledger.decide(e, seen.contains(e.id()));
-      if (d.outcome() == Outcome.APPLIED) {
-        ledger = d.next();
-        seen.add(e.id());
+      Decision d = ledger.decide(e, false);
+      if (d.outcome() != Outcome.APPLIED) {
+        unrecovered = true;
+        throw new IllegalStateException(
+            "corrupt journal: entry " + index + " (id=" + e.id() + ") replays as " + d.outcome());
       }
+      ledger = d.next();
+      seen.add(e.id());
+      index++;
     }
     telemetry.balance(ledger.balance());
   }
 
   /** Applies one event; the whole command runs in one span named svc.deposit or svc.withdraw. */
   public synchronized Outcome apply(Event event) {
+    requireRecovered();
     String command = event.kind().name().toLowerCase(Locale.ROOT);
     return telemetry.span(
         "svc." + command,
@@ -68,6 +79,14 @@ public final class LedgerService {
   }
 
   public synchronized long balance() {
+    requireRecovered();
     return ledger.balance();
+  }
+
+  private void requireRecovered() {
+    if (unrecovered) {
+      throw new IllegalStateException(
+          "recovery from the journal failed: the service must not serve");
+    }
   }
 }

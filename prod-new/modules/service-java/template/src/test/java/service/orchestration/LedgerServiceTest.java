@@ -159,6 +159,127 @@ class LedgerServiceTest {
     assertEquals(Outcome.APPLIED, s.apply(dep("e0")));
   }
 
+  private static Event wd(String id, long amount) {
+    return new Event(id, Kind.WITHDRAW, amount);
+  }
+
+  @Test
+  void aRestartedWriterRebuildsTheBalanceAndTheSeenIdsFromTheJournal() {
+    List<Event> journal = new ArrayList<>();
+    LedgerService before = new LedgerService(journal::add, new Spy(), 8);
+    assertEquals(Outcome.APPLIED, before.apply(new Event("a", Kind.DEPOSIT, 10)));
+    assertEquals(Outcome.APPLIED, before.apply(wd("b", 3)));
+    assertEquals(Outcome.APPLIED, before.apply(new Event("c", Kind.DEPOSIT, 5)));
+    assertEquals(Outcome.REJECTED, before.apply(wd("d", 100)));
+    assertEquals(12, before.balance());
+    assertEquals(3, journal.size());
+
+    // the writer dies: nothing of it survives but the journal, and a new one is built over it
+    Spy spy = new Spy();
+    LedgerService after = new LedgerService(journal::add, spy, 8);
+    after.recover(journal);
+    assertEquals(12, after.balance());
+    // the rebuilt balance is published once, with no span and no command counted
+    assertEquals(List.of("balance:12"), spy.calls);
+    // every id applied before the restart is a duplicate no-op, whatever its kind
+    assertEquals(Outcome.DUPLICATE, after.apply(new Event("a", Kind.DEPOSIT, 10)));
+    assertEquals(Outcome.DUPLICATE, after.apply(wd("b", 3)));
+    assertEquals(Outcome.DUPLICATE, after.apply(new Event("c", Kind.DEPOSIT, 5)));
+    assertEquals(12, after.balance());
+    assertEquals(3, journal.size());
+    // a rejected command was never journaled, so its id is new and applies once it can
+    assertEquals(Outcome.APPLIED, after.apply(new Event("d", Kind.DEPOSIT, 1)));
+    assertEquals(Outcome.DUPLICATE, after.apply(new Event("d", Kind.DEPOSIT, 1)));
+    assertEquals(13, after.balance());
+    assertEquals(4, journal.size());
+  }
+
+  @Test
+  void afterRecoveryExactlyTheMostRecentIdsAreRememberedInOrder() {
+    List<Event> journal = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      journal.add(dep("e" + i));
+    }
+    List<Event> after = new ArrayList<>();
+    LedgerService s = new LedgerService(after::add, new Spy(), 3);
+    s.recover(journal);
+    // the window holds e7, e8, e9 and no more: a duplicate hit does not refresh an id
+    assertEquals(Outcome.DUPLICATE, s.apply(dep("e7")));
+    assertEquals(Outcome.DUPLICATE, s.apply(dep("e8")));
+    assertEquals(Outcome.DUPLICATE, s.apply(dep("e9")));
+    // the stated limit: the id just outside the window is applied again
+    assertEquals(Outcome.APPLIED, s.apply(dep("e6")));
+    assertEquals(11, s.balance());
+    // e6 pushed the OLDEST (e7) out, not a newer one: window = {e8, e9, e6}
+    assertEquals(Outcome.DUPLICATE, s.apply(dep("e8")));
+    assertEquals(Outcome.DUPLICATE, s.apply(dep("e9")));
+    assertEquals(Outcome.DUPLICATE, s.apply(dep("e6")));
+    assertEquals(Outcome.APPLIED, s.apply(dep("e7")));
+    assertEquals(12, s.balance());
+    assertEquals(2, after.size());
+  }
+
+  @Test
+  void anIdRepeatedInTheJournalBeyondTheWindowIsReplayedEvenWhenTheWindowGrew() {
+    // "a" was applied twice live (it left a window of 1 in between); the journal is the truth
+    List<Event> journal = List.of(dep("a"), dep("b"), dep("a"));
+    LedgerService s = new LedgerService(e -> {}, new Spy(), 5);
+    s.recover(journal);
+    assertEquals(3, s.balance());
+  }
+
+  @Test
+  void anAppendThatLandedBeforeTheCrashIsVisibleAfterTheRestart() {
+    // the entry reached the journal, then the process died before the state, the index or the
+    // reply: the caller never saw an outcome, and the journal alone decides what happened
+    List<Event> journal = new ArrayList<>();
+    LedgerService dying =
+        new LedgerService(
+            e -> {
+              journal.add(e);
+              throw new IllegalStateException("crash after the append");
+            },
+            new Spy(),
+            4);
+    assertThrows(IllegalStateException.class, () -> dying.apply(new Event("a", Kind.DEPOSIT, 5)));
+    LedgerService after = new LedgerService(journal::add, new Spy(), 4);
+    after.recover(journal);
+    assertEquals(5, after.balance());
+    assertEquals(Outcome.DUPLICATE, after.apply(new Event("a", Kind.DEPOSIT, 5)));
+    assertEquals(1, journal.size());
+  }
+
+  @Test
+  void theJournalIsAppendedBeforeTheStateAdvances() {
+    LedgerService[] holder = new LedgerService[1];
+    long[] seenInsideAppend = {-1};
+    holder[0] = new LedgerService(e -> seenInsideAppend[0] = holder[0].balance(), new Spy(), 4);
+    holder[0].apply(new Event("a", Kind.DEPOSIT, 5));
+    // while the append runs the state is still the old one: state-then-append would show 5
+    assertEquals(0, seenInsideAppend[0]);
+    assertEquals(5, holder[0].balance());
+  }
+
+  @Test
+  void aCorruptJournalFailsTheRecoveryAndTheServiceDoesNotServe() {
+    List<List<Event>> corrupt =
+        List.of(
+            List.of(dep("a"), wd("b", 5)),
+            List.of(dep("a"), new Event("", Kind.DEPOSIT, 1)),
+            List.of(dep("a"), new Event("b", Kind.DEPOSIT, -1)));
+    for (List<Event> journal : corrupt) {
+      Spy spy = new Spy();
+      LedgerService s = new LedgerService(e -> {}, spy, 4);
+      IllegalStateException e = assertThrows(IllegalStateException.class, () -> s.recover(journal));
+      String message = String.valueOf(e.getMessage());
+      assertTrue(message.startsWith("corrupt journal: entry 1 "), message);
+      // no half-rebuilt ledger is published or served
+      assertEquals(List.of(), spy.calls);
+      assertThrows(IllegalStateException.class, s::balance);
+      assertThrows(IllegalStateException.class, () -> s.apply(dep("z")));
+    }
+  }
+
   @Test
   void twoThreadsSubmittingTheSameIdApplyItOnce() throws Exception {
     CountDownLatch inAppend = new CountDownLatch(1);
