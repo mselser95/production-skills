@@ -194,6 +194,7 @@ jobs:
             .evidence/results.tsv
             .evidence/cache-hits.tsv
             .evidence/cache-keys.tsv
+            .evidence/cache-counts.tsv
             .evidence/shard-*.tsv
           include-hidden-files: true
           if-no-files-found: error
@@ -411,6 +412,7 @@ jobs:
             [ ! -s "$d/results.tsv" ] || cat "$d/results.tsv" >> .evidence/results.tsv
             [ ! -s "$d/cache-hits.tsv" ] || cat "$d/cache-hits.tsv" >> .evidence/cache-hits.tsv
             [ ! -s "$d/cache-keys.tsv" ] || cat "$d/cache-keys.tsv" >> .evidence/cache-keys.tsv
+            [ ! -s "$d/cache-counts.tsv" ] || cat "$d/cache-counts.tsv" >> .evidence/cache-counts.tsv
             cp "$d/shard-$i-of-$EVIDENCE_SHARDS.tsv" .evidence/
             n=$((n + 1))
           done

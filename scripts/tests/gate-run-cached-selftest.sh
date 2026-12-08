@@ -64,6 +64,7 @@ newcase() { # name -> C R CACHE CNT, a committed repo with inputs under src/
   printf '#!/bin/sh\necho x >> "$COUNT_FILE"\nexit "$1"\n' > "$C/bin/fail.sh"
   printf '#!/bin/sh\necho x >> "$COUNT_FILE"\n[ "$(cat "$LIE_FILE")" = good ]\n' > "$C/bin/lie.sh"
   printf '#!/bin/sh\necho x >> "$COUNT_FILE"\nsleep 0.4\n' > "$C/bin/slow.sh"
+  printf '#!/bin/sh\necho x >> "$COUNT_FILE"\necho "7 ok, 0 failed"\necho "gate-count: 7"\n' > "$C/bin/counted.sh"
   printf '#!/bin/sh\ncat "$VER_FILE"\n' > "$C/bin/ver"
   printf '#!/bin/sh\nprintf "o1\\nno-nl"\nprintf "e1\\000e2\\n" >&2\nexit "${CHATTY_RC:-0}"\n' > "$C/bin/chatty.sh"
   # seen.sh keeps what its stdin held, ttygate.sh reads the controlling terminal (a gate that job control would stop)
@@ -117,6 +118,24 @@ t_miss_then_hit() {
   [[ $line =~ $HIT_RE ]] || fail "hit line format: [$line]"
   eq "hit stdout lines" "$(wc -l < "$C/stdout" | tr -d ' ')" 1
   eq "hit stderr" "$(<"$C/stderr")" ""
+}
+# the case count a real run printed (`gate-count: N`, scripts/run-once.sh --quiet --count) is stored with the PASS and handed back on a HIT
+t_count_replayed() {
+  g --name cn --inputs src -- counted.sh; eq rc1 "$RC" 0; eq ran1 "$(cnt)" 1
+  eq "stored count" "$(grep '^count=' "$(entry_file)")" "count=7"
+  outc
+  g --name cn --inputs src -- counted.sh; eq rc2 "$RC" 0; eq "not run again" "$(cnt)" 1; outc; eq log2 "$OUTC" "HIT"
+  eq "hit lines" "$(wc -l < "$C/stdout" | tr -d ' ')" 2
+  has "hit line 1" "$(sed -n 1p "$C/stdout")" "gate-cache: HIT cn: cached PASS"
+  eq "hit line 2" "$(sed -n 2p "$C/stdout")" "gate-cache: COUNT 7"
+}
+# an entry written before counts existed (v1, no count line) is a MISS: the gate runs for real and stores a v2
+t_v1_entry_miss() {
+  g --name cn --inputs src -- counted.sh; local f; f=$(entry_file)
+  sed -e 's/^gate-cache-entry v2/gate-cache-entry v1/' -e '/^count=/d' "$f" > "$f.new"; mv "$f.new" "$f"
+  g --name cn --inputs src -- counted.sh; eq rc "$RC" 0; eq "ran for real" "$(cnt)" 2; outc; eq log "$OUTC" "MISS STORE MISS STORE"
+  eq "rewritten as v2 with its count" "$(sed -n '1p;/^count=/p' "$f" | tr '\n' ' ')" "gate-cache-entry v2 count=7 "
+  g --name cn --inputs src -- counted.sh; eq "then a HIT" "$(cnt)" 2; eq "with its count" "$(sed -n 2p "$C/stdout")" "gate-cache: COUNT 7"
 }
 t_edit_one_byte() { prime; printf 'alphb\n' > "$R/src/a.txt"; ( cd "$R" && git add src/a.txt ); LBL=edited; expect_miss; }
 t_new_untracked_file() { prime; printf 'new\n' > "$R/src/deep/new.txt"; LBL=new-file; expect_miss; LBL=again; expect_hit; }
@@ -234,7 +253,7 @@ corrupt_each() { # sed-expression;L:label ...
   t=$(dotfiles); eq "no temp files" "$t" 0; c=$(entries); eq "one entry" "$c" 1
 }
 t_corrupt_entry() { corrupt_each 's/^name=.*/name=zzz/;L:name' 's/^rc=0/rc=1/;L:rc' 's/^key=..../key=dead/;L:key' '$s/.*/--- ends/;L:end' 's/^timestamp=.*/timestamp=yesterday/;L:ts'; }
-t_corrupt_entry_b() { corrupt_each 's/^gate-cache-entry v1/gate-cache-entry v2/;L:hdr' 's/^commit=.*/commit=zzz/;L:commit' 's/^duration=.*/duration=abc/;L:dur' 's/^output_sha256=.*/output_sha256=xyz/;L:sha' 's/^--- last 20 lines/--- last 21 lines/;L:l20'; }
+t_corrupt_entry_b() { corrupt_each 's/^gate-cache-entry v2/gate-cache-entry v9/;L:hdr' 's/^count=.*/count=abc/;L:count' 's/^commit=.*/commit=zzz/;L:commit' 's/^duration=.*/duration=abc/;L:dur' 's/^output_sha256=.*/output_sha256=xyz/;L:sha' 's/^--- last 20 lines/--- last 21 lines/;L:l20'; }
 t_corrupt_entry_c() { # a too-long entry, a truncated one, an empty one
   prime; local f n; f=$(entry_file)
   { head -n 11 "$f"; n=0; while [ "$n" -lt 60 ]; do echo '| pad'; n=$((n + 1)); done; tail -n 1 "$f"; } > "$f.new"; mv "$f.new" "$f"; LBL=toomany; expect_miss
@@ -428,7 +447,7 @@ t_submodule() {
 # ---- finding 3: where the cache lives -----------------------------------------------
 forge() { # dir name key -> a well-formed rc=0 entry
   mkdir -p "$1"; chmod 700 "$1"
-  printf 'gate-cache-entry v1\nname=%s\nkey=%s\nrc=0\ncommit=nocommit\ntimestamp=2026-01-01T00:00:00Z\nduration=5\noutput_sha256=%064d\n--- last 20 lines\n--- end\n' "$2" "$3" 0 > "$1/$3"
+  printf 'gate-cache-entry v2\nname=%s\nkey=%s\nrc=0\ncommit=nocommit\ntimestamp=2026-01-01T00:00:00Z\nduration=5\noutput_sha256=%064d\ncount=\n--- last 20 lines\n--- end\n' "$2" "$3" 0 > "$1/$3"
 }
 forged_key() { # name -> the key of `fail.sh 1` over src (a gate that always fails), via --explain
   GATE_CACHE_DIR="$C/keydir" g --name "$1" --inputs src --explain -- fail.sh 1
@@ -1121,7 +1140,7 @@ t_cache_dir_excluded() { # the files a run writes into an in-tree cache dir are 
   g --name ce --inputs . -- sh -c 'echo x >> "$COUNT_FILE"'; has "second run is a HIT" "$(<"$C/stdout")" "ce: cached PASS"
 }
 
-CASES="signal_grace signal_badsleep miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
+CASES="signal_grace signal_badsleep count_replayed v1_entry_miss miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
  ignored_file_change different_name different_argv tool_change epoch self_change failing_not_cached
  undeclared_input_lie verify_confirms no_cache off_env readonly zero_match usage corrupt_entry corrupt_entry_b corrupt_entry_c concurrent
  subdir_default_dir outside_git symlink_input odd_paths fork_count sha256sum_fallback explain passthrough
@@ -1217,6 +1236,9 @@ entry-duration-unchecked@@entdur=  E_dur=0@@corrupt_entry_b
 entry-output-sha-unchecked@@entsha=  :@@corrupt_entry_b
 entry-tail-marker-unchecked@@entl20=  :@@corrupt_entry_b
 entry-end-marker-unchecked@@entend=  :@@corrupt_entry
+entry-count-unchecked@@entcount=  :@@corrupt_entry_b
+count-not-stored@@gcount=  gcount=@@count_replayed
+count-not-replayed@@cnthit=  :@@count_replayed
 no-cache-reads-cache@@nocache=if [ "$nocache" = 1 ]; then bypass=1; fi@@no_cache
 exec-bit-dropped@@meta=  META=$(printf '%s\0' "${KEPT[@]}" | meta_raw | awk -F'|' '{ sub(/^[^|]*\|/,""); print }')@@exec_bit
 symlink-target-dropped@@meta=  META=$(printf '%s\0' "${KEPT[@]}" | meta_raw | awk -F'|' "$EXECAWK" | awk -F'|' '{ print $1 "|" $2 }')@@symlink_input

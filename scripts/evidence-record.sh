@@ -482,10 +482,14 @@ record_cache_key() { # SUITE: the key the wrapper computes for the suite BEFORE 
   printf 'v1\t%s\t%s\t%s\n' "$1" "$k" "${EVIDENCE_RUN_ID:-}" >>"$f"
 }
 record_cache_hit() { # SUITE HITLINE: a CI-mode HIT is ATTESTED, never executed: it goes to cache-hits.tsv beside the results file (`v1 suite key12 run mode`) and NEVER to results.tsv, whose lines are the executed oracle
-  local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" key
+  local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" key cnt
   key=${2##*key }; key=${key%%)*}
   case "$f" in */*) f="${f%/*}/cache-hits.tsv"; mkdir -p -- "${f%/*}" 2>/dev/null || true ;; *) f=cache-hits.tsv ;; esac
   printf 'v1\t%s\t%s\t%s\t%s\n' "$1" "$key" "${EVIDENCE_RUN_ID:-}" "${GATE_CACHE:-}" >>"$f" # MUT:cisink
+  # The case count the entry stored when this content last ran (the wrapper's `gate-cache: COUNT <n>` line), beside the hit record in
+  # cache-counts.tsv (`v1 suite key12 run count`): scripts/mutation-baseline.sh reads it, so a HIT is never re-run to be counted.
+  cnt=$(printf '%s\n' "$2" | sed -n 's/^gate-cache: COUNT \([0-9]\{1,9\}\)$/\1/p' | tail -n 1)
+  if [[ -n "$cnt" ]]; then printf 'v1\t%s\t%s\t%s\t%s\n' "$1" "$key" "${EVIDENCE_RUN_ID:-}" "$cnt" >>"${f%cache-hits.tsv}cache-counts.tsv"; fi # MUT:cicount
 }
 suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (the sequential loop and every pool worker call this one function). Prints what follows the name on stdout: ok | cached + the wrapper's line | FAIL + the detail. Returns 0 (passed or served from the cache: SS_CACHED says which) or 1 (FAIL)
   local t=$1 tl rc cached ef plain

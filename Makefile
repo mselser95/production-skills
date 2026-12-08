@@ -160,8 +160,10 @@ invariants:
 # itself -- putting it in the pre-commit path would take the hook from ~10s to
 # ~22s, and a hook people wait for is a hook people bypass with --no-verify.
 # A trend belongs in the fuller gate anyway.
+# The trend gate never runs a suite: it reads the counts a recorded selftests pass wrote under a run id. This target makes
+# that pass first (with a run id the suite cache is off, so every suite really runs), then reads it.
 mutation:
-	@bash scripts/mutation-baseline.sh
+	@id="mutation-$$PPID-$$(date +%s)"; EVIDENCE_RUN_ID="$$id" bash scripts/evidence-record.sh --run selftests && EVIDENCE_RUN_ID="$$id" bash scripts/mutation-baseline.sh
 
 # Every selftest, enumerated by GLOB rather than by a list -- which directly
 # contradicts .github/workflows/pr.yaml:48 ("Listed individually, never

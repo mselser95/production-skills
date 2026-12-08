@@ -55,7 +55,7 @@ newcase() { # NAME: C R, a committed scratch repo; $C/count has one line per exe
   export XDG_CACHE_HOME="$C/xdg"
   cp "$root/scripts/run-once.sh" "$R/scripts/run-once.sh"; cp "$WRAPPER" "$R/scripts/gate-run-cached.sh"
   mkrec "$R/scripts/evidence-record.sh"
-  printf '#!/usr/bin/env bash\necho x >> "%s"\nexit 0\n' "$C/count" > "$R/$SUITE"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho "5 ok, 0 failed"\nexit 0\n' "$C/count" > "$R/$SUITE"
   ( cd "$R" && git init -q . && git add -A && git commit -qm base ) >/dev/null 2>&1
 }
 cnt() { local n=0; while IFS= read -r _; do n=$((n + 1)); done < "$C/count"; echo "$n"; }
@@ -79,6 +79,16 @@ t_hit() { # a CI-mode HIT: cached, not executed, attested in the sidecar and abs
   check "the hit is NOT a results line (no executed line for it)" "0" "$(nlines "$(RES)")"
   check "the hit is ONE attested record: suite, key, run id, mode" "1 v1	scripts/tests/fake-selftest.sh	$(hitkey)	r1	readonly" "$(nlines "$(HITS)") $(<"$(HITS)")"
   check "the recorded key is 12 hex" "yes" "$([[ "$(hitkey)" =~ ^[0-9a-f]{12}$ ]] && echo yes || echo no)"
+  # the count the warm run stored comes back with the HIT, beside the hit record: the trend gate reads it instead of re-running the suite
+  check "the hit carries the stored count: ONE cache-counts record (suite, key, run id, count)" "1 v1	scripts/tests/fake-selftest.sh	$(hitkey)	r1	5" "$(nlines "$C/ev/cache-counts.tsv") $(<"$C/ev/cache-counts.tsv")"
+}
+t_hit_old_entry() { # an entry stored before counts existed (no count line) is not served: the suite RUNS in the shard, where its tools are
+  newcase holdentry; warm
+  local f; f=$(find "$C/xdg" -type f -name '[0-9a-f]*' | head -1)
+  sed -e 's/^gate-cache-entry v2/gate-cache-entry v1/' -e '/^count=/d' "$f" > "$f.new"; mv "$f.new" "$f"
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1 GITHUB_ACTIONS=true
+  check "old-format entry: executed (ok), not served" "0 2 yes" "$RC $(cnt) $(suiteline ok)"
+  check "old-format entry: an executed results line, no hit record, no cache count" "1 0 0" "$(nlines "$(RES)") $(nlines "$(HITS)") $(nlines "$C/ev/cache-counts.tsv")"
 }
 t_miss() { # a CI-mode MISS executes through run-once (an executed line) and readonly stores nothing
   newcase miss; warm
@@ -385,7 +395,7 @@ t_shardempty() { # --shard given with an EMPTY value (an unset CI matrix variabl
   o=$(ci_run --all --list); rc=$?
   check "no --shard at all still lists the suites (exit 0)" "0 yes" "$rc $([[ "$o" == *selftest.sh* ]] && echo yes || echo no)"
 }
-CASE_LIST="hit miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig shardzero shardempty"
+CASE_LIST="hit hit_old_entry miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig shardzero shardempty"
 
 run_cases() {
   local c
@@ -399,6 +409,7 @@ MUTATIONS='ci-flag-not-required@@cicond=  :@@flag hit
 ci-any-gate-cache-mode@@cimodes=  return 0@@unset flag
 ci-mode-never-lifts-the-refusal@@cilift=  :@@hit verify
 hit-not-recorded@@cirecord=      :@@hit
+hit-count-not-recorded@@cicount=  :@@hit
 hit-recorded-as-executed@@cisink=  printf "v3\t%s\t%s\n" "$1" "$key" >>"${EVIDENCE_RESULTS:-.evidence/results.tsv}"@@hit
 in-gate-check-removed@@ingate=  :@@ingate
 dot-row-accepted@@tsvdot=  :@@ddot

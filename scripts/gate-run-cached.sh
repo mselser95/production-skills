@@ -144,7 +144,8 @@
 # stored. A SIGKILL cannot be trapped and leaves the gate running and its run directory
 # behind; the next run that may write sweeps `.run.*` directories older than a day from
 # the cache dir (a gate that itself runs for over a day is not safe from that sweep).
-# A HIT prints the one announcement line below, not the stored output.
+# A HIT prints the one announcement line below, not the stored output, plus `gate-cache: COUNT <n>` when the run that
+# stored the entry printed a `gate-count: <n>` line (the case count of a selftest: the trend gate reads it, nothing re-runs the suite).
 #
 # SIGNALS. On EVERY path where the wrapper runs a gate (the relay, the readonly miss, the
 # verify run of a HIT, the uncached fallback) the gate is a background job the wrapper
@@ -690,7 +691,8 @@ COMMIT_RE='^commit=(([0-9a-f]{40,64}|nocommit)(\+dirty)?)$'
 TS_RE='^timestamp=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)$'
 DUR_RE='^duration=([0-9]+)$'
 SHA_RE='^output_sha256=[0-9a-f]{64}$'
-E_commit="" E_ts="" E_dur=0
+COUNT_RE='^count=([0-9]{0,9})$'
+E_commit="" E_ts="" E_dur=0 E_count=""
 
 entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and key
   local f="$cache/$key" l i=0
@@ -700,8 +702,9 @@ entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and
     L[i]=$l; i=$((i + 1))
     [ "$i" -le 60 ] || return 1 # MUT:enttoomany
   done < "$f"
-  [ "$i" -ge 10 ] || return 1 # MUT:entlen
-  [ "${L[0]}" = "gate-cache-entry v1" ] || return 1 # MUT:enthdr
+  [ "$i" -ge 11 ] || return 1 # MUT:entlen
+  # an entry written before the count existed (v1) is a MISS: the gate runs for real, where its tools are, and stores a v2
+  [ "${L[0]}" = "gate-cache-entry v2" ] || return 1 # MUT:enthdr
   [ "${L[1]}" = "name=$name" ] || return 1 # MUT:entname
   [ "${L[2]}" = "key=$key" ] || return 1 # MUT:entkey
   [ "${L[3]}" = "rc=0" ] || return 1 # MUT:entrc
@@ -709,7 +712,8 @@ entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and
   [[ ${L[5]} =~ $TS_RE ]] || return 1; E_ts=${BASH_REMATCH[1]} # MUT:ents
   [[ ${L[6]} =~ $DUR_RE ]] || return 1; E_dur=${BASH_REMATCH[1]} # MUT:entdur
   [[ ${L[7]} =~ $SHA_RE ]] || return 1 # MUT:entsha
-  [ "${L[8]}" = "--- last 20 lines" ] || return 1 # MUT:entl20
+  [[ ${L[8]} =~ $COUNT_RE ]] || return 1; E_count=${BASH_REMATCH[1]} # MUT:entcount
+  [ "${L[9]}" = "--- last 20 lines" ] || return 1 # MUT:entl20
   [ "${L[$((i - 1))]}" = "--- end" ] || return 1 # MUT:entend
   return 0
 }
@@ -733,6 +737,8 @@ if [ "$do_read" = 1 ] && entry_valid; then
     exit "$RC_LIE"
   fi
   printf 'gate-cache: HIT %s: cached PASS — proven at %s %s, %ss saved (key %s)%s\n' "$name" "$E_commit" "$E_ts" "$E_dur" "${key:0:12}" "${SEAMS:+ [TEST SEAM: $SEAMS]}" # MUT:hitprefix
+  # the count the run printed as `gate-count: N` when this content last ran, handed on so a HIT and a real run say the same thing
+  [ -z "$E_count" ] || printf 'gate-cache: COUNT %s\n' "$E_count" # MUT:cnthit
   log_outcome HIT "$E_dur"
   exit 0
 fi
@@ -802,12 +808,14 @@ fi
 if [ "$store_ok" = 1 ]; then
   outsha=$(cat "$tmpd/out" "$tmpd/err" | sha)
   # LC_ALL=C and stderr dropped: a locale that rejects the gate's bytes ("Illegal byte sequence") must not write into the gate's stderr
+  # the gate's own count line (`gate-count: N`, printed by scripts/run-once.sh --quiet --count): part of the cached VALUE, never of the key
+  gcount=$(LC_ALL=C sed -n 's/^gate-count: \([0-9]\{1,9\}\)$/\1/p' "$tmpd/out" 2>/dev/null | tail -n 1) # MUT:gcount
   tail20=$( { cat "$tmpd/out" "$tmpd/err" | tail -n 20 | LC_ALL=C tr -d '\000' | LC_ALL=C sed 's/^/| /'; } 2>/dev/null )
   ent=$(mktemp "$cache/.entry.XXXXXX") || ent=""
   if [ -n "$ent" ]; then
     {
-      printf 'gate-cache-entry v1\nname=%s\nkey=%s\nrc=0\ncommit=%s\ntimestamp=%s\nduration=%s\noutput_sha256=%s\n--- last 20 lines\n' \
-        "$name" "$key" "$commit" "${TSNOW:=$(utc)}" "$dur" "$outsha"
+      printf 'gate-cache-entry v2\nname=%s\nkey=%s\nrc=0\ncommit=%s\ntimestamp=%s\nduration=%s\noutput_sha256=%s\ncount=%s\n--- last 20 lines\n' \
+        "$name" "$key" "$commit" "${TSNOW:=$(utc)}" "$dur" "$outsha" "$gcount"
       [ -z "$tail20" ] || printf '%s\n' "$tail20"
       printf -- '--- end\n'
     } > "$ent" && mv -f "$ent" "$cache/$key" && log_outcome STORE "$dur" # MUT:atomic
