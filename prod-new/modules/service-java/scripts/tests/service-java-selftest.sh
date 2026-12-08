@@ -20,7 +20,8 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/service-java-selftest.XXXXXX")"; trap 'rm -rf "$
 # substitutions and pool jobs (set -E) and appends to a file by an absolute path, which the end of the run turns into a failure
 set -E
 HARNESS_CNF="$W/harness-cnf"
-trap 'rc=$?; if [ "$rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
+# shellcheck disable=SC2154  # assigned inside the trap string
+trap '__cnf_rc=$?; if [ "$__cnf_rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
 # ONE pristine fixture, without any cache or build output; every case copies this, never the live template.
 FIX="$W/fixture"; mkdir "$FIX"; ( cd "$TPL" && tar -c --exclude=.gradle-home --exclude=.gradle --exclude=build --exclude=.git --exclude=.jqwik-database . ) | ( cd "$FIX" && tar -x )
 pass=0; failed=0
