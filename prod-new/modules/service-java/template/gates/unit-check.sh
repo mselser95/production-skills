@@ -699,7 +699,7 @@ for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"',
 
 if 'if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--network none); fi' not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must run the container with --network none whenever GRADLE_OFFLINE=1 or IN_JDK_RO=1 (the network cut is the container's, not a Gradle flag)")
-if 'trap \'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }\' EXIT' not in _ij or "\n\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd INT 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in _ij or 'kill -"$1" "$child"' not in _ij or "trap 'exit 130' INT TERM" not in _ij:
+if 'trap \'cleanup_cid; [ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }\' EXIT' not in _ij or "\n\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in _ij or 'kill -"$1" "$child"' not in _ij or "trap 'exit 130' INT TERM" not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must remove its throwaway Gradle home on every exit (EXIT trap, and a failing container run must not skip it)")
 # container cleanup, on the real wrapper text: every `docker run` in the gates carries a --cidfile whose path lies under no -v/--mount source (a
 # container could write another container's id there), and the only `docker rm` is `docker rm -f "$id"` of the id read from that file (validated as
@@ -1031,7 +1031,7 @@ PINS = {
     "build.gradle.kts": "2c1c40479cb4588dd647e1894a4bf0162b3344a8c7258104efb90b44942c621c",
     "gates/audit-components.py": "05594dde2757ea10ca7b2e5731279bd009a13a835bdd935a3eca8b1001269f38",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "9f65d8ccd78d9909f1c3f3580bf9ef5873ac61f55ecf10e45bc83e8b09e5d28f",
+    "gates/in-jdk.sh": "74e066fd8481d0310fddfedacd6b483f674886d0a57e1b7d155b4f4392dcbb88",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",

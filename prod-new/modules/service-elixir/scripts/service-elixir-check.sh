@@ -726,7 +726,7 @@ def _():
             fail("offline", "gates/in-elixir.sh: `" + m.group(0)[:60] + "` removes a docker object other than the id read from its own --cidfile")
     if not re.search(r'\[\[ \$id =~ \^\[0-9a-f\]\{64\}\$ \]\]', code):
         fail("offline", "gates/in-elixir.sh: `docker rm` without the one-line 64-hex validation of the id read from the cidfile")
-    if "trap cleanup_cid EXIT" not in code or "trap 'exit 130' INT TERM" not in code or "\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd INT 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in code or 'kill -"$1" "$child"' not in code:
+    if "trap cleanup_cid EXIT" not in code or "trap 'exit 130' INT TERM" not in code or "\"${cmd[@]}\" <&0 &\nchild=$!\ntrap 'fwd TERM 143' TERM\ntrap 'fwd TERM 130' INT\nrc=0; wait \"$child\" || rc=$?\nexit \"$rc\"" not in code or 'kill -"$1" "$child"' not in code:
         fail("offline", "gates/in-elixir.sh does not remove its container on every exit (EXIT, INT and TERM traps; the client in the background, its signal forwarded)")
 
 

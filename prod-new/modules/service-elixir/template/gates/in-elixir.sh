@@ -37,7 +37,8 @@ case "${IN_ELIXIR_NAME:-x}" in *[!A-Za-z0-9_.-]*) echo "in-elixir: IN_ELIXIR_NAM
 # cidfile is in its own private directory that no container mounts (code in a container could otherwise write another container's id there),
 # and its content must be exactly one line of 64 lowercase hex digits; anything else (none created, garbage, two lines) removes nothing.
 cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-elixir-cid.XXXXXX")"
-case "$cidd/" in "$unit"/*|"$home"/*) echo "in-elixir: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
+cidc="$(cd "$cidd" && pwd -P)/"   # canonical: a symlinked or relative TMPDIR cannot slip past the comparison
+case "$cidc" in "$(cd "$unit" && pwd -P)"/*|"$(cd "$home" && pwd -P)"/*) echo "in-elixir: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
 # shellcheck disable=SC2317  # run from the EXIT trap
 cleanup_cid() {
   local id=""
@@ -58,14 +59,17 @@ if [ -n "${IN_ELIXIR_DRY:-}" ]; then printf '%q ' "${cmd[@]}"; echo; exit 0; fi
 # INT from the caller (`timeout`, a CI cancel) would otherwise be held until the container ended. The signal is forwarded to the client, the wait
 # is bounded (1.5 s: a container that ignores TERM cannot hang the wrapper), then `exit` runs the EXIT trap, which removes the container by id.
 # shellcheck disable=SC2317  # run from the INT and TERM traps
+# bash starts a background job with INT ignored, so an INT would never reach the client: INT is passed on as TERM (trap 'fwd TERM 130' INT)
 fwd() { # SIGNAL EXIT-CODE
+  trap 'exit "$2"' TERM INT   # a second signal exits at once (still through the EXIT trap)
   if kill -"$1" "$child" 2>/dev/null; then :; fi
+  # a JVM or a BEAM node will normally not stop within 1.5 s: the container is then force-removed by id from the EXIT trap, as intended
   for _ in 1 2 3; do if ! kill -0 "$child" 2>/dev/null; then break; fi; /bin/sleep 0.5; done
   exit "$2"
 }
 "${cmd[@]}" <&0 &
 child=$!
 trap 'fwd TERM 143' TERM
-trap 'fwd INT 130' INT
+trap 'fwd TERM 130' INT
 rc=0; wait "$child" || rc=$?
 exit "$rc"
