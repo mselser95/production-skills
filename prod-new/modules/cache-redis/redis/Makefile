@@ -20,6 +20,8 @@ check-fast:
 verify: check-fast
 	@$(PROMRUN) check rules /r/redis.rules.yml
 	@$(PROMRUN) test rules /r/redis.rules.test.yml
+	@$(PROMRUN) check rules /r/streams.rules.yml
+	@$(PROMRUN) test rules /r/streams.rules.test.yml
 
 test:
 	@bash $(SCRIPTS)/cache-live.sh

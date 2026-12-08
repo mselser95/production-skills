@@ -1,0 +1,17 @@
+# expected-config.txt - declared effective configuration of the streams instance.
+# cache-check.sh: valkey-streams.conf must carry each line. cache-streams-live.sh: CONFIG GET must return it.
+port 0
+tls-port 6379
+tls-auth-clients optional
+protected-mode yes
+aclfile /run/secrets/users_acl
+enable-debug-command no
+enable-protected-configs no
+enable-module-command no
+maxmemory 268435456
+maxmemory-policy noeviction
+appendonly yes
+appendfsync everysec
+no-appendfsync-on-rewrite no
+aof-load-truncated no
+save 
