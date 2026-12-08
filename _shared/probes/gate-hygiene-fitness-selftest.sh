@@ -201,26 +201,40 @@ d=$(fx cleanup_empty); rm -rf "$d/scripts"; mkdir -p "$d/scripts"
 ( cd "$d" && TMPDIR="$tdir" bash "$SUBJECT" scripts >/dev/null 2>&1 ); rc=$?
 if (( rc == 2 )) && [[ -z "$(ls -A "$tdir")" ]]; then pass tmp_absent_after_early_exit_no_sources; else fail tmp_absent_after_early_exit_no_sources "rc=$rc left: $(ls "$tdir")"; fi
 
-# signals: start a scan of a large file, wait (bounded) until its temp file exists,
-# signal it, assert the dir is empty. If the scan finished first the case is
-# INCONCLUSIVE and FAILS. SIGINT is ignored by a background job of a
-# non-interactive shell, so it is started through perl which restores the default.
-d=$(fx cleanup_big); { echo 'set -uo pipefail'; i=0; while (( i < 40000 )); do echo "echo \"l $i\" 'x'"; i=$((i+1)); done; } > "$d/scripts/fixture.sh"
+# signals: the gate must be PROVABLY mid-scan when the signal is sent. A fixed delay, a poll
+# of "temp file exists and no child right now" and a big fixture are all races: bash swallows
+# a SIGINT that arrives while a foreground child runs and that child was not itself signalled
+# (rc 0, nothing left), and a starved poller can signal after the scan ended. So a `sed` is
+# planted on PATH (the gate's one-pass strip, which runs once its temp file exists) that
+# creates a marker and then BLOCKS for a minute: the gate is held inside a foreground child,
+# temp file present. The case waits for
+# the marker (never for a clock), signals the gate's whole process group (what a terminal's
+# Ctrl-C does: the blocked child dies of it and bash exits at once), and asserts rc > 128 and
+# an empty temp dir. No marker within the bound = INCONCLUSIVE = FAIL; a gate that exits 0
+# after the signal is a FAIL too. The gate runs through perl, which makes it a process-group
+# leader and restores SIGINT (a background job of a non-interactive shell ignores it).
+sg="$work/sig_bin"; mkdir -p "$sg"
+cat > "$sg/sed" <<GREPEOF
+#!/bin/sh
+for f in "\$TMPDIR"/*; do
+  if [ -e "\$f" ]; then : > "\$TMPDIR/../sig-marker"; exec sleep 60; fi
+done
+exec "$REAL_SED" "\$@"
+GREPEOF
+chmod +x "$sg/sed"
+d=$(fx cleanup_big); { echo 'set -uo pipefail'; i=0; while (( i < 40 )); do echo "echo \"l $i\" 'x'"; i=$((i+1)); done; } > "$d/scripts/fixture.sh"
 sigcase() { # name signal bash
   local name="$1" sig="$2" sh="$3" pid i rc left
-  rm -rf "$tdir"; mkdir -p "$tdir"
-  if [[ "$sig" == INT ]]; then
-    command -v perl >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1 || { printf '  skip  %-62s needs perl (restores SIGINT) and pgrep\n' "$name"; skipped=$((skipped+1)); return; }
-    ( cd "$d" && TMPDIR="$tdir" exec perl -e '$SIG{INT}="DEFAULT"; exec @ARGV' "$sh" "$SUBJECT" scripts >/dev/null 2>&1 ) & pid=$!
-  else
-    ( cd "$d" && TMPDIR="$tdir" exec "$sh" "$SUBJECT" scripts >/dev/null 2>&1 ) & pid=$!
+  command -v perl >/dev/null 2>&1 || { printf '  skip  %-62s needs perl (process group, SIGINT default)\n' "$name"; skipped=$((skipped+1)); return; }
+  rm -rf "$tdir"; mkdir -p "$tdir"; rm -f "$work/sig-marker"
+  ( cd "$d" && PATH="$sg:$PATH" TMPDIR="$tdir" exec perl -e '$SIG{INT}="DEFAULT"; setpgrp(0,0); exec @ARGV' "$sh" "$SUBJECT" scripts >/dev/null 2>&1 ) & pid=$!
+  i=0; while [[ ! -e "$work/sig-marker" ]] && kill -0 "$pid" 2>/dev/null && (( i < 400 )); do sleep 0.05; i=$((i+1)); done
+  if [[ ! -e "$work/sig-marker" ]] || [[ -z "$(ls -A "$tdir")" ]]; then
+    kill -KILL -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    fail "$name" "inconclusive: the gate never reached the blocked scan (no marker, or no temp file)"; return
   fi
-  # Wait for the temp file AND for the one-pass sed child to be gone: bash swallows a
-  # SIGINT that arrives while a foreground child (the sed) runs and that child was not
-  # itself signalled, so a signal in that window would test nothing.
-  i=0; while { [[ -z "$(ls -A "$tdir")" ]] || pgrep -P "$pid" >/dev/null 2>&1; } && kill -0 "$pid" 2>/dev/null && (( i < 400 )); do sleep 0.05; i=$((i+1)); done
-  if ! kill -0 "$pid" 2>/dev/null || [[ -z "$(ls -A "$tdir")" ]]; then fail "$name" "inconclusive: scan ended or no temp file before the signal"; wait "$pid" 2>/dev/null; return; fi
-  kill -"$sig" "$pid"; wait "$pid" 2>/dev/null; rc=$?
+  kill -"$sig" -- "-$pid"; wait "$pid" 2>/dev/null; rc=$?
+  kill -KILL -- "-$pid" 2>/dev/null
   left="$(ls -A "$tdir")"
   if (( rc > 128 )) && [[ -z "$left" ]]; then pass "$name"; else fail "$name" "rc=$rc (want >128: killed mid-scan) left: $left"; fi
 }
