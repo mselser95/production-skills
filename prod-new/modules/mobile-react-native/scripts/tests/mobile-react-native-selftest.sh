@@ -105,6 +105,8 @@ red manifest "test loses the bundle gate" $PJ ' && node scripts/bundle-check.ts"
 red manifest "test loses the lint step" $PJ ' && eslint . && jest --ci' ' && jest --ci'
 red manifest "an e2e script appears (the root would ask for a runner image)" $PJ '"start": "expo start",' '"start": "expo start", "e2e": "maestro test e2e/maestro",'
 red manifest "a postinstall script" $PJ '"start": "expo start",' '"start": "expo start", "postinstall": "node x.js",'
+red manifest "expo-system-ui is dropped (Android would ignore userInterfaceStyle)" $PJ '    "expo-system-ui": "catalog:",
+' ''
 red manifest "a range instead of the catalog" $PJ '"expo": "catalog:"' '"expo": "^58.0.0"'
 red manifest "typescript on the default catalog" $PJ '"typescript": "catalog:ts6"' '"typescript": "catalog:"'
 red manifest "react on the default catalog (19.3.1 against a renderer built for 19.3.0)" $PJ '"react": "catalog:rn"' '"react": "catalog:"'

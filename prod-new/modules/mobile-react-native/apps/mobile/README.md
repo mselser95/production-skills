@@ -40,6 +40,6 @@ Environment: `EXPO_PUBLIC_API_BASE_URL` only (see `.env.example`); an `EXPO_PUBL
 
 Bundle scan limits: `pnpm run bundle` reads the bytes of the export for secret-looking strings (private key blocks, cloud and token prefixes, JWTs, bearer strings, credentials in URLs). It has two limits, stated plainly: a secret split across strings, or built at run time (`['AK', 'IA'].join('')`), is out of reach, and the patterns are used without word anchors (Hermes packs its strings back to back, so an anchored pattern missed a planted key), which means the Bearer and credential-in-URL patterns can match across two neighbouring strings of the packed table once a team adds sign-in. That fails closed: the cost is noise, not a hole.
 
-Every top-level screen is a `<Screen>` (`src/ui/Screen.tsx`): safe area, the theme's page background, a scroll view. Dark mode on Android also needs `expo-system-ui`, which is not installed (module README, "Check on a device").
+Every top-level screen is a `<Screen>` (`src/ui/Screen.tsx`): safe area, the theme's page background, a scroll view. Dark mode on Android needs `expo-system-ui`, which is installed (module README, "Check on a device": not run on a device).
 
 Not proven here: everything that needs a device or a simulator (see the module README, "Not proven").

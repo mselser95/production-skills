@@ -5,6 +5,12 @@ import { appTarget, linkTarget, safeTarget } from '../src/safeTarget.ts';
 import type { SafeTarget } from '../src/safeTarget.ts';
 
 declare const input: string;
+declare const response: Response;
+/** `any`, spelled without the word: what JSON.parse and Response.json() return. */
+type Anything = ReturnType<typeof JSON.parse>;
+declare const anything: Anything;
+declare const manyAnything: Anything[];
+declare const oneAny: [Anything];
 declare const other: string;
 
 /** Never called: it exists to be COMPILED. Every `@ts-expect-error` below must sit on a real type error, or typecheck fails ("unused directive"). */
@@ -28,12 +34,30 @@ export function typeProofs(): void {
   replaceHistory(safeTarget(input) as string);
   // @ts-expect-error a number is not a target
   openWindow(1);
+  // @ts-expect-error `any` (JSON.parse, a loose library) is assignable to everything, so the wrappers collapse its parameter to never
+  navigate(JSON.parse(input), nav);
+  // @ts-expect-error an `any` variable
+  openWindow(anything);
+  // @ts-expect-error an explicit type argument of `any` still collapses the parameter
+  navigate<Anything>(anything, nav);
+  // @ts-expect-error ... and so does an `any` argument under that type argument
+  pushHistory<Anything>(anything);
+  // @ts-expect-error a spread of a one-element tuple of `any` (so the only error left is the `any` one, not the spread)
+  replaceWith(...oneAny, nav);
+  // @ts-expect-error a wrapper handed to a callback receives `any` values
+  manyAnything.forEach(openWindow);
   // the accepted forms compile:
   navigate(appTarget('/accounts/{id}', { id: input }), nav);
   navigate(linkTarget(input), nav);
   openWindow(safeTarget(input) ?? appTarget('/'));
   const ok: SafeTarget = linkTarget(input);
   pushHistory(ok);
+}
+
+/** The async form (`await response.json()`): compiled, never called. */
+export async function asyncProof(): Promise<void> {
+  // @ts-expect-error the awaited body of a response is `any`
+  openWindow(await response.json());
 }
 
 describe('the brand', () => {
