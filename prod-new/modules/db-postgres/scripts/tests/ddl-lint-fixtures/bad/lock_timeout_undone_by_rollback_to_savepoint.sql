@@ -1,0 +1,6 @@
+BEGIN;
+SAVEPOINT s;
+SET LOCAL lock_timeout = '2s';
+ROLLBACK TO SAVEPOINT s;
+ALTER TABLE app.customers DROP CONSTRAINT old_check;
+COMMIT;
