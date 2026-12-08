@@ -64,7 +64,7 @@ scripts/tests/integration-train-b-selftest.sh	.
 scripts/tests/integration-train-c-selftest.sh	.
 scripts/tests/lint-parallel-selftest.sh	.
 scripts/tests/monorepo-assembly-selftest.sh	.
-scripts/tests/monorepo-root-ci-selftest.sh	.
+scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	tool:mkfifo	tool:nproc	tool:sh
 scripts/tests/monorepo-root-matrix-selftest.sh	.
 scripts/tests/monorepo-root-rules-selftest.sh	.
 scripts/tests/monorepo-root-tail-selftest.sh	.
