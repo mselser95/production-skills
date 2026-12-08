@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the primary data model is relational, document or key-value, and how to handle many-to-many relationships
 tools: db-postgres, db-mongo, db-mysql, db-dynamodb
-related: index-and-access-path-choice, online-schema-change, graph-and-relationship-queries, event-sourcing-and-cqrs, declarative-queries-and-optimizer-search, schema-on-read-vs-schema-on-write, interleaved-hierarchical-schema
+related: index-and-access-path-choice, online-schema-change, graph-and-relationship-queries, event-sourcing-and-cqrs, declarative-queries-and-optimizer-search, schema-on-read-vs-schema-on-write, interleaved-hierarchical-schema, key-value-table-key-design
 ---
 ## When
 Preconditions: You can list the entities, which of them are read together as one unit, how many relationships are many-to-many, and which queries join across entities. [own: these four facts decide between embedding and referencing]
@@ -34,3 +34,4 @@ Relational pays join and migration cost and buys constraints and ad hoc queries;
 - Document store, built with db-mongo (module is a single-node replica set).
 - Relational with a different replication story, built with db-mysql.
 - Dedicated graph store: none in tree.
+- Single table with entity-overloaded keys, built with db-dynamodb: wins when the access patterns are a closed list, each one a key condition on the table or one declared index; loses when a new question arrives that no key answers, because the answer is then a scan or a new index, not a query.

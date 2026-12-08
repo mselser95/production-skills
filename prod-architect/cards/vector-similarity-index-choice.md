@@ -4,7 +4,7 @@ cite: paper:designing-access-methods
 evidence: anecdotal
 thresholds: derived
 decision: whether nearest-neighbour search over embeddings uses an exact scan, an approximate index (graph, partition or quantised) and how much memory it may take
-tools:
+tools: db-postgres
 related: search-index-vs-database, index-and-access-path-choice, cache-sizing-and-admission
 ---
 ## When

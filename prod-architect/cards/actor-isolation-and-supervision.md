@@ -4,7 +4,7 @@ cite: paper:making-reliable-distributed-systems
 evidence: moderate
 thresholds: derived
 decision: whether concurrent work is structured as isolated actors with mailboxes and supervisors, or as shared state guarded by locks, and how overload is handled when mailboxes are unbounded
-tools: service-go
+tools: service-go, service-elixir
 related: failfast-and-restart-masking, crash-only-design, staged-event-driven-concurrency, backpressure-and-overload
 ---
 ## When
@@ -28,3 +28,4 @@ Isolation, simple per-entity reasoning and restart recovery cost message passing
 ## Alternatives
 - Goroutines with channels and bounded queues in service-go for per-entity workers.
 - Thread pool with explicit work queues, see staged-event-driven-concurrency; none in tree for an actor runtime.
+- Supervised single writer per piece of state on the BEAM, built with service-elixir: a crash restarts the writer, which refolds its state from the journal through the same path as a start; wins when per-entity serialisation and restart-on-crash are the design, and loses on a team with no BEAM operations, since the template adds a runtime, a pinned toolchain and a patch cadence.

@@ -3,17 +3,17 @@ name: prod-db-expert
 description: >
   Diagnose and fix an EXISTING database workload: slow query, plan, index, view or materialized view, analytics
   SQL, locks, bloat, vacuum; also table design (keys, types, constraints, indexes) and migration SQL. Use when
-  evidence (plans, statistics) must precede advice. Postgres primary, MongoDB secondary. Which store, or moving
+  evidence (plans, statistics) must precede advice. Postgres first; per-engine references. Which store, or moving
   load off the primary: prod-architect; PR review: prod-review.
 ---
 ## When to use
 
 - Use when: a query is slow or unstable; "should we add an index"; a view, materialized view or report query is designed or slow; a migration's SQL or table design is reviewed for locks, rewrites, access paths; autovacuum, bloat, lock waits; database capacity.
-- Routing: "move reports off the primary / to a warehouse", which store or system shape -> prod-architect. A diff or PR review -> prod-review (may call these references). Intent planning -> prod-spec. Table-level design (keys, types, constraints, indexes, partitioning) in Postgres or Mongo -> here.
+- Routing: "move reports off the primary / to a warehouse", which store or system shape -> prod-architect. A diff or PR review -> prod-review (may call these references). Intent planning -> prod-spec. Table-level design (keys, types, constraints, indexes, partitioning) in an engine listed below -> here.
 
 # prod-db-expert: evidence, diagnosis, cheapest fix, proof
 
-Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant); MongoDB 8.0 (`db-mongo`, 8.0.34). Another engine has a module only if a `db-<engine>` directory exists under `prod-new/modules/`; with no module or reference, say so, emit a gap row (step 7), answer only from supplied facts.
+Engines: PostgreSQL 18 (module `db-postgres`, pin 18.7, Timescale 2.32.1 variant) is the default; MongoDB 8.0 (`db-mongo`, 8.0.34), MySQL (`db-mysql`), SQL Server (`db-sqlserver`), SQLite (`db-sqlite`), ClickHouse (`db-clickhouse`), Cassandra (`db-cassandra`) and OpenSearch (`db-opensearch`) each have a reference below. DynamoDB (`db-dynamodb`) has none: it is a design-and-contract unit tested on an emulator, so read `prod-new/modules/db-dynamodb/dynamodb/README.md` (access patterns, "True only in the service") and card `key-value-table-key-design`, ask for the service's throttle, hot-partition and consumed-capacity metrics before advising, and state what the emulator cannot show. Another engine has a module only if a `db-<engine>` directory exists under `prod-new/modules/`; with no module or reference, say so, emit a gap row (step 7), answer only from supplied facts.
 
 Read `references/preamble.md` first, except §1 (its input is the evidence of step 1, not a resolved context) and §4 (its output is the findings block of step 6); §4b still applies.
 

@@ -43,6 +43,10 @@ expect cite-not-in-index2 "is not a row of the index" "$fx" --index "$tmp/idx2.t
 mutant missing-cite $a '/^cite:/d' 'malformed cite'
 mutant missing-decision $a '/^decision:/d' 'missing field decision'
 mutant unknown-module $a 's/^tools: .*/tools: db-postgres, db-nonexistent/' 'unknown module id db-nonexistent'
+mutant tools-empty-by-omission $a 's/^tools: .*/tools:/' 'tools is empty'
+mutant tools-none-beside-module $a 's/^tools: .*/tools: none, db-postgres/' 'must stand alone'
+fresh tn; sed -i.bak 's/^tools: .*/tools: none/' "$tmp/tn/$a" && rm -f "$tmp/tn/$a.bak"
+accepts tools-none-is-an-explicit-answer "$tmp/tn" --index "$idx"
 mutant bullet-unknown-module $a 's/\[tools: db-postgres\]/[tools: db-nope]/' 'unknown module id db-nope'
 mutant broken-related $a 's/^related: .*/related: no-such-card/' 'broken related link no-such-card'
 mutant broken-superseded $a 's/^related: .*/&\nsuperseded_by: no-such-card/' 'broken superseded_by link no-such-card'
@@ -373,6 +377,15 @@ if [ "$(grep -c "^CARD" <<<"$dump")" = 2 ] \
    && grep -qF "CARD${T}replication-lag-reads${T}ddia2:ch05${T}db-postgres,cache-redis${T}${T}ddia2:ch05${T}ddia2:ch05:5${T}" <<<"$dump" \
    && grep -qF "CARD${T}cache-aside-invalidation${T}paper:memcache-at-scale${T}cache-memcached,cache-redis,db-postgres${T}${T}paper:memcache-at-scale${T}paper:memcache-at-scale:5${T}" <<<"$dump" \
    && [ "$(run "$fx" --index "$idx" | grep -c '^CARD')" = 0 ]; then pass; else fail "dump lines"; fi
+
+# decision tools (column 9): header and [tools:] bullets only; a module named only in Alternatives is in column 4 and not in column 9,
+# and `tools: none` adds no module to either column from the header
+fresh dtl; sed -i.bak 's/^tools: .*/tools: none/;s/ \[tools: [^]]*\]//g' "$tmp/dtl/$a"; rm -f "$tmp"/dtl/*.bak
+dtline="$(run "$tmp/dtl" --index "$idx" --dump | grep "^CARD${T}replication-lag-reads")"
+fresh dtl2; sed -i.bak 's/^tools: .*/tools: none/' "$tmp/dtl2/$a"; rm -f "$tmp"/dtl2/*.bak
+dtline2="$(run "$tmp/dtl2" --index "$idx" --dump | grep "^CARD${T}replication-lag-reads")"
+if [ "$(awk -F'\t' '{ print $9 }' <<<"$dtline2")" = "db-postgres,cache-redis" ]; then pass; else fail "decision tools column keeps [tools:] bullets: $dtline2"; fi
+if [ "$(awk -F'\t' '{ print NF }' <<<"$dtline")" = 9 ] && [ "$(awk -F'\t' '{ print ($4 != "" && $9 == "" && $4 !~ /none/) }' <<<"$dtline")" = 1 ]; then pass; else fail "decision tools column: $dtline"; fi
 
 # decision-bullet counting for coverage: once per bullet whatever the tags, identical bullets once, struck/quoted text and
 # Alternatives never; the fixture card counts 5 for ddia2:ch05 before and after these four tricks

@@ -4,7 +4,7 @@ cite: paper:zanzibar
 evidence: moderate
 thresholds: derived
 decision: whether and where per-user data and authorization decisions may be cached, under which key and for how long, without showing one user another's data or honouring a revoked right
-tools:
+tools: cache-patterns, cache-redis
 related: authorization-model-choice, edge-cache-keys-and-ttl-policy, cache-key-design-and-versioning, cache-consistency-at-scale, read-through-and-refresh-ahead-choice
 ---
 ## When
@@ -29,3 +29,4 @@ A decision cache cuts check latency and load and adds a window of wrong answers 
 - A policy change leaves old allows: detect with decisions served whose policy version is not the current one.
 ## Alternatives
 - none in tree: the permission store itself is chosen in authorization-model-choice; db-postgres holds relation tuples in that card.
+- Shared-cache copies built with cache-redis under the contracts of cache-patterns (its HTTP contract covers what a shared cache may store, Vary and validation): wins for data that is the same for every user of a key; neither module ships an authorization-aware key, so the user or tenant component of the key is yours to add and to test, and a per-user answer must never be stored under a key without it.

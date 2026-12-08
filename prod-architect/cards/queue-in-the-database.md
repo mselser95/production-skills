@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether to use a table in the primary database as the queue or outbox before adding a broker
 tools: db-postgres
-related: log-vs-queue-messaging, stream-processing-semantics, change-data-capture, deadlock-avoidance-and-lock-ordering, poison-message-and-dead-letter-policy, job-queue-priority-lanes-and-leases, delayed-and-scheduled-delivery
+related: log-vs-queue-messaging, stream-processing-semantics, change-data-capture, deadlock-avoidance-and-lock-ordering, poison-message-and-dead-letter-policy, job-queue-priority-lanes-and-leases, delayed-and-scheduled-delivery, outbox-relay-delivery-contract, durable-stream-consumer-groups-vs-broker
 ---
 ## When
 Preconditions: The work item must commit atomically with a business write, volume is known, and the team does not yet run a broker. [own: atomicity with the write is the deciding property]
@@ -43,3 +43,5 @@ You gain atomicity and no new infrastructure; you pay with database load, pollin
 - Broker log, built with broker-kafka: wins when throughput or fan-out outgrows one database.
 - Managed queue, built with broker-sqs: wins when workers are independent of the database.
 - Table queue (chosen), built with db-postgres: wins while atomicity with business writes matters most.
+- Transactional outbox with a polling relay, as the overlay of db-postgres (`db/outbox`): wins when the event is a business message at one relay's volume; it promises at-least-once and order per key only, and its shipped sinks are a file and test doubles, so a broker sink is yours to write; see outbox-relay-delivery-contract.
+- Stream with consumer groups on the cache engine's persistent overlay, built with cache-redis (`redis/streams`): wins when the backlog fits in memory, a cache engine already runs and handlers are idempotent; see durable-stream-consumer-groups-vs-broker.

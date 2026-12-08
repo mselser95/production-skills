@@ -4,7 +4,7 @@ cite: paper:brewer-s-conjecture-feasibility
 evidence: strong
 thresholds: derived
 decision: for each operation, whether it refuses or answers with possibly old data when the network between replicas is cut
-tools:
+tools: db-postgres
 related: consistency-model-choice, leaderless-quorum-stores, multi-region-write-topology, partition-mode-and-recovery, crdt-state-vs-operation-and-invariant-limits
 ---
 ## When

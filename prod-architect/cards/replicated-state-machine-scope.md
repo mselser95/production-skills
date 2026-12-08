@@ -4,7 +4,7 @@ cite: paper:implementing-fault-tolerant-services
 evidence: strong
 thresholds: derived
 decision: what a replicated state machine guarantees, and whether to pay for Byzantine fault tolerance
-tools:
+tools: db-postgres, broker-kafka
 related: consensus-when-you-need-it, ordering-and-clocks, deterministic-transaction-ordering, event-sourcing-and-cqrs, replication-protocol-fault-model, byzantine-vs-crash-fault-tolerance, leaderless-vs-leader-consensus-multi-region
 ---
 ## When

@@ -4,8 +4,8 @@ cite: paper:ansi-sql-isolation-critique
 evidence: moderate
 thresholds: derived
 decision: which mechanism stops two read-modify-write cycles on one row from overwriting each other
-tools: db-postgres, db-mysql
-related: isolation-level-choice, snapshot-isolation-anomaly-handling, serializable-snapshot-retry-design, application-validations-vs-database-constraints, lock-granularity-and-intention-locks
+tools: db-postgres, db-mysql, db-dynamodb
+related: isolation-level-choice, snapshot-isolation-anomaly-handling, serializable-snapshot-retry-design, application-validations-vs-database-constraints, lock-granularity-and-intention-locks, key-value-table-key-design
 ---
 ## When
 Preconditions: Code reads a value, computes in the application, and writes it back, and you know which rows are written by more than one request path and how long the read-to-write window is. [own: the window length decides how often two cycles overlap]
@@ -33,3 +33,4 @@ Atomic statements are the cheapest and least general. Version checks cost a retr
 - Serializable level in db-postgres, wins when the invariant spans several rows.
 - Event-sourced append in event-sourcing-and-cqrs removes the overwrite entirely; broker-kafka carries the events.
 - Single-writer ownership per key through shard-assignment-function; none in tree as a module.
+- Conditional write on a version attribute in a managed key-value table, built with db-dynamodb (the update carries `version = :expected`, and a failed condition is a business outcome that is never retried): wins when the invariant is one item; the unit proves it with interleavings built by hand on an emulator that serialises requests, not under real concurrent writers.

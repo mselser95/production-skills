@@ -4,8 +4,8 @@ cite: paper:controlling-queue-delay
 evidence: strong
 thresholds: derived
 decision: whether a work queue is bounded by its length or by how long an item waits, and what is dropped when waiting passes the limit
-tools:
-related: rate-limiting-and-admission-control, backpressure-and-overload, latency-percentiles-and-slo-budgets, staged-event-driven-concurrency, job-queue-priority-lanes-and-leases, queue-backlog-based-worker-scaling
+tools: cache-redis, service-go
+related: rate-limiting-and-admission-control, backpressure-and-overload, latency-percentiles-and-slo-budgets, staged-event-driven-concurrency, job-queue-priority-lanes-and-leases, queue-backlog-based-worker-scaling, durable-stream-consumer-groups-vs-broker
 ---
 ## When
 Preconditions: A queue sits in front of a worker pool, you can stamp each item at enqueue, and you know the wait a caller still tolerates in milliseconds. [own: the stamp makes sojourn time measurable]

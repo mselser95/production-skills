@@ -4,7 +4,7 @@ cite: paper:spanner
 evidence: moderate
 thresholds: derived
 decision: how writes are accepted across regions: one home region per record, multi-leader with merge, or a globally consensus-replicated store
-tools:
+tools: db-postgres
 related: conflict-resolution-multi-writer, consistency-model-choice, partitioning-and-rebalancing, consensus-when-you-need-it, ordering-and-clocks, partition-behavior-per-operation, storage-layers-and-geo-replication, transaction-scope-and-entity-groups, causal-consistency-across-regions, multi-leader-replication-topology, leaderless-vs-leader-consensus-multi-region, per-record-mastership-and-migration
 ---
 ## When

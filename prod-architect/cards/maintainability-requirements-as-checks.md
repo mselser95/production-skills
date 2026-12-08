@@ -5,7 +5,7 @@ edition: 2e
 evidence: moderate
 thresholds: derived
 decision: which operability, simplicity and evolvability requirements are written down as measurable checks before a system is built
-tools: monorepo-root
+tools: monorepo-root, design-system, web-react
 related: reliability-and-fault-tolerance-budgeting, observability-from-day-one, latency-percentiles-and-slo-budgets, architecture-erosion-and-boundary-enforcement, design-token-and-theme-contract
 ---
 ## When
@@ -29,3 +29,4 @@ Explicit checks cost review time and slow early delivery, and they reduce incide
 - Repository conventions in monorepo-root.
 - Architecture review boards; none in tree.
 - Service templates in service-go, for consistency of new services.
+- Contract checked by the compiler and the test run, built with design-system and web-react: theme keys must name existing tokens at type-check time and equal each theme's keys at test time, and every package and the app carry a type-check and a test script that the root gate runs; the browser tier of the app has its own job and the root type-check does not cover it.

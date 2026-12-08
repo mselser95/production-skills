@@ -4,8 +4,8 @@ cite: paper:bigtable
 evidence: moderate
 thresholds: derived
 decision: which attribute (or composite) becomes the shard key, given ordered scans, hot writes and cardinality
-tools: 
-related: shard-assignment-function, hot-key-and-skew-mitigation, partitioning-and-rebalancing, sharded-secondary-indexes-and-routing, auto-sharding-service, global-limits-and-aggregates-across-shards, partition-count-and-size-targets
+tools: db-cassandra, service-go, db-dynamodb
+related: shard-assignment-function, hot-key-and-skew-mitigation, partitioning-and-rebalancing, sharded-secondary-indexes-and-routing, auto-sharding-service, global-limits-and-aggregates-across-shards, partition-count-and-size-targets, key-value-table-key-design
 ---
 ## When
 Preconditions: You have the top queries with their frequency, which of them need a range scan versus a point lookup, and the count of distinct values of each candidate key. [own: cardinality and query shape drive the choice]
@@ -29,3 +29,4 @@ A key good for one query is poor for another; the secondary-index card covers th
 ## Alternatives
 - Hash-partitioned keys as in db-cassandra, which spread writes and give up range scans on the key.
 - Application-level routing in service-go with an explicit directory; see shard-assignment-function.
+- Partition key of a managed key-value table, built with db-dynamodb: wins when every access pattern is known up front and each is one key condition; its unit's rule is a high-cardinality partition key with no date, status or counter in it, because a hot partition cannot be fixed by capacity. The per-partition ceilings it quotes (about 3000 read and 1000 write units per second) come from vendor documentation and are not re-verified, and the emulator it tests on enforces no capacity at all.

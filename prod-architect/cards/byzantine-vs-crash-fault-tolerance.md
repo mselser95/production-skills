@@ -4,7 +4,7 @@ cite: paper:practical-byzantine-fault-tolerance
 evidence: strong
 thresholds: derived
 decision: whether a replicated service must tolerate lying replicas (Byzantine faults) or only crashed and slow ones, and what to build instead when the threat is a bad actor inside one trust domain
-tools:
+tools: db-postgres
 related: replicated-state-machine-scope, replication-protocol-fault-model, consensus-when-you-need-it
 ---
 ## When

@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: how a business operation that spans several services or databases stays consistent
 tools: db-postgres, broker-kafka
-related: idempotency-and-retries, isolation-level-choice, deterministic-transaction-ordering, distributed-commit-protocols, durable-workflow-execution, modular-monolith-runtime-split, partitioning-and-rebalancing, serializable-implementation-choice, transaction-scope-and-entity-groups, transaction-unit-and-savepoints, global-limits-and-aggregates-across-shards
+related: idempotency-and-retries, isolation-level-choice, deterministic-transaction-ordering, distributed-commit-protocols, durable-workflow-execution, modular-monolith-runtime-split, partitioning-and-rebalancing, serializable-implementation-choice, transaction-scope-and-entity-groups, transaction-unit-and-savepoints, global-limits-and-aggregates-across-shards, outbox-relay-delivery-contract
 ---
 ## When
 Preconditions: One operation changes state owned by more than one service or database, and for each step you can state its undo (compensation) or that none exists. [own: the compensation inventory is our checklist]
@@ -33,3 +33,4 @@ A saga is available and loosely coupled but exposes intermediate states. Two-pha
 - One database with real transactions, in db-postgres.
 - Log-based saga events, in broker-kafka.
 - Queue-based steps with retries, in broker-sqs.
+- Transactional outbox with a polling relay, as the overlay of db-postgres (`db/outbox`): wins when the event is a business message at one relay's volume; it promises at-least-once and order per key only, and its shipped sinks are a file and test doubles, so a broker sink is yours to write; see outbox-relay-delivery-contract.

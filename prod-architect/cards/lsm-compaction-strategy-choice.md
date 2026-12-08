@@ -5,7 +5,7 @@ edition: 2e
 evidence: moderate
 thresholds: derived
 decision: how an LSM-based store merges its sorted files, trading write amplification against read cost and space
-tools:
+tools: db-clickhouse, db-postgres, db-cassandra
 related: btree-vs-lsm, hot-key-and-skew-mitigation, lsm-compaction-and-cleaning-budget, large-value-separation-in-lsm
 ---
 ## When
@@ -30,3 +30,4 @@ Fewer rewrites mean more files per read and more space; more rewrites mean stead
 - Merge-tree engine in db-clickhouse for analytics.
 - B-tree engine in db-postgres when update-in-place suits.
 - Standalone LSM key-value engine; none in tree.
+- Wide-column store built with db-cassandra, whose migration check requires every table to state its compaction class (the shipped example is size-tiered): wins when you want the compaction choice reviewed per table; the module proves the declaration is present, not that the class suits your write rate, so measure write amplification before keeping it.

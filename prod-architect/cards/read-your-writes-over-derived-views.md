@@ -4,7 +4,7 @@ cite: paper:memcache-at-scale
 evidence: moderate
 thresholds: derived
 decision: how a user who just wrote sees that write in a derived view (cache, search index, read model) that is filled asynchronously
-tools: cache-redis, broker-kafka, db-postgres
+tools: cache-redis, broker-kafka, db-postgres, db-opensearch
 related: leader-follower-read-consistency, derived-data-and-reprocessing, cache-consistency-at-scale
 ---
 ## When
@@ -30,3 +30,4 @@ Position waiting is exact but needs the view to expose its applied position; the
 - Read from the primary for the writer, see leader-follower-read-consistency, in db-postgres.
 - Marker keys and delete-on-write, in cache-redis.
 - Applied-offset tracking on the consumer, in broker-kafka.
+- Search index as the derived view, built with db-opensearch: refresh_interval is 5 s, so a document is searchable up to 5 s after the write returns and a search is never read-your-writes; get by id is real-time, and the refresh-wait parameter is for tests that must see their own write, not for the request path.

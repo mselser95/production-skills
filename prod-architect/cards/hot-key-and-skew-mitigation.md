@@ -4,8 +4,8 @@ cite: paper:dynamo
 evidence: moderate
 thresholds: derived
 decision: how to handle a key or partition that receives disproportionate load
-tools: cache-patterns, cache-redis, db-postgres
-related: partitioning-and-rebalancing, cache-aside-and-invalidation, load-balancing-strategy, rate-limiting-and-admission-control, lsm-compaction-strategy-choice, parallel-scan-work-distribution, sampled-load-choice-and-stale-signal, shard-assignment-function, sharded-secondary-indexes-and-routing, auto-sharding-service, per-tenant-capacity-and-admission, read-repair-and-anti-entropy-cadence, shard-key-choice-by-access-pattern, partition-count-and-size-targets, batch-join-and-skew-strategy, consumer-parallelism-and-partition-count, stream-partition-key-and-ordering-scope, coordination-free-lattice-store, read-from-any-chain-replica, stampede-protection-choice, cache-effectiveness-and-when-not-to-cache
+tools: cache-patterns, cache-redis, db-postgres, db-dynamodb
+related: partitioning-and-rebalancing, cache-aside-and-invalidation, load-balancing-strategy, rate-limiting-and-admission-control, lsm-compaction-strategy-choice, parallel-scan-work-distribution, sampled-load-choice-and-stale-signal, shard-assignment-function, sharded-secondary-indexes-and-routing, auto-sharding-service, per-tenant-capacity-and-admission, read-repair-and-anti-entropy-cadence, shard-key-choice-by-access-pattern, partition-count-and-size-targets, batch-join-and-skew-strategy, consumer-parallelism-and-partition-count, stream-partition-key-and-ordering-scope, coordination-free-lattice-store, read-from-any-chain-replica, stampede-protection-choice, cache-effectiveness-and-when-not-to-cache, key-value-table-key-design
 ---
 ## When
 Preconditions: You have per-partition request and byte counters and can name the top keys by traffic. [own: skew cannot be treated without seeing it]
@@ -33,3 +33,4 @@ Splitting a key costs N reads; caching costs staleness up to the time to live. U
 - Cache layer, built with cache-redis.
 - Database with partitioned tables, built with db-postgres.
 - Dedicated sharding middleware: none in tree.
+- Suffix-sharded partition key on a managed key-value table, built with db-dynamodb: its unit states the rule as text (shard a key that must be hot with a suffix and fan the read out, because adaptive capacity does not rescue one hot key); nothing in the unit exercises a real hot partition, since the emulator ignores capacity, so the ceiling is a measurement to take in the service.
