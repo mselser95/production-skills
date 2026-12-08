@@ -1,0 +1,65 @@
+# Alert rules for the series in emitted-metrics.yaml (svc_commands_total, svc_build_info, svc_ready, svc_recovery_failed; the balance gauge is not alerted on). Thresholds are conventions, not from a source; tune per service.
+# `promtool test rules` over scala.rules.test.yml gives each rule one firing and one quiet case.
+groups:
+  - name: svc-scala
+    rules:
+      - alert: SvcCommandsRejectedRatioHigh
+        expr: |
+          (
+            sum by (job) (rate(svc_commands_total{outcome="rejected"}[10m]))
+            / sum by (job) (rate(svc_commands_total[10m]))
+          ) > 0.5
+          and sum by (job) (rate(svc_commands_total[10m])) > 0.1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than half of the ledger commands of job {{ $labels.job }} are rejected"
+          description: "Rejected is a normal outcome (a withdrawal above the balance, or a deposit that would push the balance over the bound), so this is overdraft pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
+          runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
+      - alert: SvcCommandsInvalidRatioHigh
+        expr: |
+          (
+            sum by (job) (rate(svc_commands_total{outcome="invalid"}[10m]))
+            / sum by (job) (rate(svc_commands_total[10m]))
+          ) > 0.5
+          and sum by (job) (rate(svc_commands_total[10m])) > 0.1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than half of the ledger commands of job {{ $labels.job }} carry an invalid amount"
+          description: "outcome=invalid is an unparseable, zero or over-the-bound amount sent by the caller: a client bug, not load. Only fires above 0.1 commands/s, so an idle service never alerts."
+          runbook: "RUNBOOK.md#svccommandsinvalidratiohigh"
+      - alert: SvcJournalAppendFailing
+        expr: sum by (job) (increase(svc_commands_total{outcome="failed"}[10m])) > 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "The journal append failed for job {{ $labels.job }} in the last 10 minutes"
+          description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
+          runbook: "RUNBOOK.md#svcjournalappendfailing"
+      - alert: SvcNotReady
+        expr: max by (job, instance) (svc_ready) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} of job {{ $labels.job }} has answered not ready for 5 minutes"
+          description: "svc_ready is 0 exactly when /readyz answers 503: recovery has not succeeded, recovery failed, or the process is draining. A drain is bounded and ends in the process stopping, so five minutes of 0 is a stuck or failed state; SvcRecoveryFailed names the final one."
+          runbook: "RUNBOOK.md#svcnotready"
+      - alert: SvcRecoveryFailed
+        expr: max by (job, instance) (svc_recovery_failed) == 1
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.instance }} of job {{ $labels.job }} failed to recover from its journal"
+          description: "svc_recovery_failed is 1 after a recovery that threw: the journal holds an entry the rules refuse. The result is final for this process, so a restart reads the same journal and fails the same way. Nothing is served meanwhile."
+          runbook: "RUNBOOK.md#svcrecoveryfailed"
+      # Fleet-wide as written: every language template exports svc_build_info, so on a shared Prometheus this fires only when
+      # EVERY service is gone. Scope it in your deployment, e.g. absent(svc_build_info{job="<your job>"}); per-instance liveness is `up`.
+      - alert: SvcMetricsAbsent
+        expr: absent(svc_build_info)
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "svc_build_info is absent: the service is down or not scraped"
+          description: "No series svc_build_info exists in this Prometheus. As written this is fleet-wide (every service template exports it), so add your job matcher to the expr: absent(svc_build_info{job=\"<your job>\"}). Either the process is down or the scrape target is gone, and its other alerts are blind meanwhile."
+          runbook: "RUNBOOK.md#svcmetricsabsent"

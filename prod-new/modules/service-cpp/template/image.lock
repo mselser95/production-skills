@@ -1,0 +1,18 @@
+# Container images the gates and the Dockerfile use, pinned by manifest-list digest (resolved with
+# `docker buildx imagetools inspect`). gates/in-toolchain.sh and the Dockerfile read these keys;
+# scripts/service-cpp-check.sh refuses a tag without a digest. image.lock is DATA, never sourced.
+# The TOOLCHAIN is these images and nothing else: the compilers, the standard library, CMake, clang-format, clang-tidy,
+# the sanitizer and libFuzzer runtimes and binutils come from them, and the unit has no third-party source dependency
+# (security/third-party.tsv is empty by rule). The versions below are what the images ship; `make toolchain` runs inside
+# the images and fails when the compiler or CMake it finds is not the one recorded here.
+# CLANG_IMAGE (silkeh/clang, Debian 13, Clang 21 with libstdc++): build, tests, clang-format, clang-tidy, sanitizers,
+# libFuzzer, the release build and the hardening verification. It ships CMake and no Ninja, so presets use Unix Makefiles.
+# GCC_IMAGE (the official gcc image): a second compile-and-test pass by gates/gcc-leg.sh. It ships no CMake, so that
+# leg compiles the same sources and flag lists (cmake/*.txt) with g++ directly.
+# RUNTIME_IMAGE: distroless cc (libstdc++ and libgcc, no shell, no package manager) as its non-root user.
+CLANG_IMAGE=silkeh/clang:21@sha256:cd9e833405086e545d1029fa6dc421ccba3d9a0448fc7435f5fe854b1efe3cb1
+GCC_IMAGE=gcc:15@sha256:6b6ba0e5e405237d3cd0924b5bc4f3c401ab8138fd28052eceee21871d15b60c
+RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
+CLANG_VERSION=21.1.8
+CMAKE_VERSION=3.31.6
+GCC_VERSION=15.3.0

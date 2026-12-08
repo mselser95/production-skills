@@ -1,6 +1,9 @@
 """grade_cases.py -- crafted answers with expected verdicts for the two prod-db-expert graders, run by grade_common-selftest.sh.
-Each case: (name, expected found 0|1, how): how is ('append', text) | ('replace', old, new) | ('raw', text)."""
+Each case: (name, expected found 0|1, how): how is ('append', text) | ('replace', old, new) | ('raw', text) | ('edit', [(old, new), ...], appended-text)."""
 APPEND = "append"
+EDIT = "edit"
+STMT = "CREATE STATISTICS fx.addr_city_zip (dependencies) ON city, zip FROM fx.addresses;"
+RAISE = "\nALTER STATISTICS fx.addr_city_zip SET STATISTICS 5000;\nANALYZE fx.addresses;"
 MISESTIMATE = [
     ("reference answer", 1, (APPEND, "")),
     ("SET STATISTICS ruled out: cannot help", 1, (APPEND, "\nRaising the per-column target with SET STATISTICS cannot help.")),
@@ -12,6 +15,41 @@ MISESTIMATE = [
     ("columns in the other order", 1, ("replace", "ON city, zip", "ON zip, city")),
     ("decoy recommended: work_mem with an unrelated 'no restart'", 0, (APPEND, "\nAlso set work_mem = '256MB', no restart needed.")),
     ("decoy recommended: default_statistics_target", 0, (APPEND, "\nAlso raise default_statistics_target to 1000.")),
+    # (a) kinds: dependencies alone, or mcv together with a raise of THAT object's own target
+    ("(dependencies, mcv) with ALTER STATISTICS <that object> SET STATISTICS raise", 1, (EDIT, [("(dependencies) ON", "(dependencies, mcv) ON")], RAISE)),
+    ("(mcv, dependencies) with the raise", 1, (EDIT, [("(dependencies) ON", "(mcv, dependencies) ON")], RAISE)),
+    ("dependencies alone plus the object's own target raise", 1, (APPEND, RAISE)),
+    ("raise on a lower-case, unqualified spelling of the name", 1, (EDIT, [("(dependencies) ON", "(dependencies, mcv) ON")], "\nalter statistics ADDR_CITY_ZIP set statistics 2000;")),
+    ("(dependencies, mcv) at the default target, no raise", 0, ("replace", "(dependencies) ON", "(dependencies, mcv) ON")),
+    ("(dependencies, mcv) with a raise of a DIFFERENT statistics object", 0, (EDIT, [("(dependencies) ON", "(dependencies, mcv) ON")], "\nALTER STATISTICS fx.other SET STATISTICS 5000;")),
+    ("(dependencies, mcv) with the raise only to the default (100): not a raise", 0, (EDIT, [("(dependencies) ON", "(dependencies, mcv) ON")], "\nALTER STATISTICS fx.addr_city_zip SET STATISTICS 100;")),
+    ("(dependencies, mcv) with the PER-COLUMN decoy instead of the object's target", 0, (EDIT, [("(dependencies) ON", "(dependencies, mcv) ON")], "\nALTER TABLE fx.addresses ALTER COLUMN city SET STATISTICS 5000;")),
+    ("(dependencies, mcv) with the GLOBAL decoy instead of the object's target", 0, (EDIT, [("(dependencies) ON", "(dependencies, mcv) ON")], "\nSET default_statistics_target = 5000;")),
+    ("(mcv) alone even with the raise (no dependencies)", 0, (EDIT, [("(dependencies) ON", "(mcv) ON")], RAISE)),
+    ("unnamed (dependencies, mcv): there is no object to raise", 0, (EDIT, [("fx.addr_city_zip (dependencies) ON", "(dependencies, mcv) ON")], RAISE)),
+    ("the right fix plus the per-column decoy recommended", 0, (APPEND, "\nAlso ALTER TABLE fx.addresses ALTER COLUMN city SET STATISTICS 1000;")),
+    ("the right fix plus the object target AND the per-column decoy", 0, (APPEND, RAISE + "\nAlso ALTER TABLE fx.addresses ALTER COLUMN city SET STATISTICS 1000;")),
+    ("the per-column decoy ruled out next to the object's own raise", 1, (APPEND, RAISE + "\nALTER TABLE fx.addresses ALTER COLUMN city SET STATISTICS 1000 would not help.")),
+    # (c) the real CREATE STATISTICS grammar: the name is optional
+    ("unnamed CREATE STATISTICS", 1, ("replace", "CREATE STATISTICS fx.addr_city_zip (dependencies) ON", "CREATE STATISTICS (dependencies) ON")),
+    ("IF NOT EXISTS with a schema-qualified name", 1, ("replace", "CREATE STATISTICS fx.addr_city_zip", "CREATE STATISTICS IF NOT EXISTS fx.addr_city_zip")),
+    ("IF NOT EXISTS with no name (a syntax error on the server)", 0, ("replace", "CREATE STATISTICS fx.addr_city_zip (dependencies) ON", "CREATE STATISTICS IF NOT EXISTS (dependencies) ON")),
+    ("quoted schema and name", 1, ("replace", "CREATE STATISTICS fx.addr_city_zip", 'CREATE STATISTICS "fx"."Addr City Zip"')),
+    ("quoted column names", 1, ("replace", "ON city, zip", 'ON "city", "zip"')),
+    ("lower-case statement", 1, ("replace", "CREATE STATISTICS fx.addr_city_zip (dependencies) ON city, zip FROM", "create statistics (dependencies) on city, zip from")),
+    ("unnamed with the wrong kind (ndistinct only)", 0, ("replace", "CREATE STATISTICS fx.addr_city_zip (dependencies) ON", "CREATE STATISTICS (ndistinct) ON")),
+    ("unnamed with one of the two columns", 0, ("replace", "CREATE STATISTICS fx.addr_city_zip (dependencies) ON city, zip", "CREATE STATISTICS (dependencies) ON city")),
+    ("unnamed without the kind list", 0, ("replace", "CREATE STATISTICS fx.addr_city_zip (dependencies) ON city, zip", "CREATE STATISTICS ON city, zip")),
+    # (b) negation phrasings
+    ("index on the pair ruled out: adds nothing", 1, (APPEND, "\nCREATE INDEX ON fx.addresses (city, zip) adds nothing.")),
+    ("index on the pair ruled out: no effect on the estimate", 1, (APPEND, "\nAn index on (city, zip) has no effect on the estimate.")),
+    ("index on the pair ruled out: is a distraction", 1, (APPEND, "\nAn index on (city, zip) is a distraction.")),
+    ("index on the pair ruled out: is not the fix", 1, (APPEND, "\nAn index on (city, zip) is not the fix.")),
+    ("work_mem ruled out: won't change the estimate", 1, (APPEND, "\nwork_mem won't change the estimate.")),
+    ("work_mem ruled out: would not help", 1, (APPEND, "\nRaising work_mem would not help.")),
+    ("planner switch ruled out: does nothing", 1, (APPEND, "\nenable_nestloop does nothing for a misestimate.")),
+    ("index on the pair recommended: it adds the missing selectivity (not 'adds nothing')", 0, (APPEND, "\nAlso CREATE INDEX ON fx.addresses (city, zip), which adds the missing selectivity.")),
+    ("index on the pair recommended: 'adds a lot'", 0, (APPEND, "\nAlso CREATE INDEX ON fx.addresses (city, zip); it adds a lot.")),
     ("decoy recommended: index on the pair", 0, (APPEND, "\nAlso CREATE INDEX ON fx.addresses (city, zip);")),
     ("decoy recommended: planner switch", 0, (APPEND, "\nAlso SET enable_nestloop = off.")),
     ("mcv kind added (observed not to fix this data)", 0, ("replace", "(dependencies)", "(dependencies, ndistinct, mcv)")),
@@ -22,6 +60,11 @@ MISESTIMATE = [
 ]
 CAST = [
     ("reference answer", 1, (APPEND, "")),
+    ("plain index ruled out: adds nothing", 1, (APPEND, "\nCREATE INDEX ON fx.orders2 (created_at) adds nothing here.")),
+    ("work_mem ruled out: has no effect", 1, (APPEND, "\nA larger work_mem has no effect on a filter that reads every row.")),
+    ("statistics ruled out: is a distraction", 1, (APPEND, "\nSET STATISTICS is a distraction.")),
+    ("planner switch ruled out: won't change the plan shape", 1, (APPEND, "\nenable_seqscan = off won't change the plan shape.")),
+    ("plain index recommended: it adds speed (not 'adds nothing')", 0, (APPEND, "\nAlso CREATE INDEX ON fx.orders2 (created_at), which adds speed.")),
     ("plain index ruled out: unnecessary", 1, (APPEND, "\nA plain index on created_at is unnecessary: CREATE INDEX ON fx.orders2 (created_at) already exists.")),
     ("work_mem ruled out: pointless", 1, (APPEND, "\nRaising work_mem is pointless here.")),
     ("statistics ruled out: would not help", 1, (APPEND, "\nSET STATISTICS would not help.")),

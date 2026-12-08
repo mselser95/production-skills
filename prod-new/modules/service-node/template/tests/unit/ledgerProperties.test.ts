@@ -2,9 +2,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { InsufficientFunds } from "../../src/domain/errors.ts";
-import { apply, conserved, emptyState, Event, EventType, replay } from "../../src/domain/ledger.ts";
+import { InsufficientFunds, InvalidEvent } from "../../src/domain/errors.ts";
+import { apply, conserved, emptyState, Event, EventType } from "../../src/domain/ledger.ts";
 import { Amount, MAX_MINOR } from "../../src/domain/money.ts";
+import { forgedEvent, replay } from "../support/ledgerFold.ts";
 
 const events = fc.array(
   fc.record({
@@ -69,6 +70,24 @@ describe("ledger properties", () => {
       fc.property(fc.bigInt({ min: 0n, max: MAX_MINOR }), (minor) => {
         expect(Amount.parse(new Amount(minor).format()).minor).toBe(minor);
       }),
+    );
+  });
+
+  it("no type outside the enum ever changes the balance", () => {
+    fc.assert(
+      fc.property(
+        fc.string().filter((t) => t !== EventType.Deposited && t !== EventType.Withdrawn),
+        fc.bigInt({ min: 1n, max: 10_000n }),
+        (type, minor) => {
+          const funded = apply(
+            emptyState(),
+            new Event("a", EventType.Deposited, new Amount(50_000n)),
+          ).state;
+          const forged = forgedEvent("b", type, new Amount(minor));
+          expect(() => apply(funded, forged)).toThrow(InvalidEvent);
+          expect(funded.balance.minor).toBe(50_000n);
+        },
+      ),
     );
   });
 });

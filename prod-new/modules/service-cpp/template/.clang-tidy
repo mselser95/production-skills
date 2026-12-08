@@ -1,0 +1,53 @@
+# clang-tidy over src/ and fuzz/ (tests are excluded and checked by the compiler only). Every warning is an error.
+# Enabled: bugprone, cert, cppcoreguidelines, modernize, performance, readability (selected), misc, concurrency.
+# Disabled, with the reason:
+#   modernize-use-trailing-return-type          style preference, not a defect
+#   bugprone-easily-swappable-parameters        every (id, amount) style signature trips it; the types differ where it matters
+#   cppcoreguidelines-avoid-magic-numbers, readability-magic-numbers   the HTTP status codes and byte widths are the numbers
+#   cppcoreguidelines-pro-bounds-pointer-arithmetic   the socket code takes `data() + n` views over buffers it owns
+#   cppcoreguidelines-pro-bounds-constant-array-index  the metrics table indexes with loop-bounded constants
+#   cppcoreguidelines-pro-type-vararg           setsockopt/fcntl style POSIX calls
+#   cppcoreguidelines-non-private-member-variables-in-classes  plain structs (Request, Config) keep public members by design
+#   cppcoreguidelines-avoid-non-const-global-variables  the one thread_local in shell/observability.cpp carries a NOLINT
+#   cert-err58-cpp                               static initialisation of constants that cannot throw in practice
+#   misc-include-cleaner                         disagrees with the standard library's own transitive includes
+#   readability-identifier-length, readability-function-cognitive-complexity, readability-convert-member-functions-to-static
+#                                                taste, not defects
+#   readability-braces-around-statements         the format check and the Google style own brace layout
+#   modernize-use-designated-initializers      aggregates (SpanRecord, Request) are filled positionally in one place each
+#   cppcoreguidelines-avoid-const-or-ref-data-members  the writer and the router hold their ports by reference on purpose
+#   modernize-use-scoped-lock                   every lock here is one mutex; lock_guard says exactly that
+#   cppcoreguidelines-owning-memory is ON: a raw owning pointer is a finding
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  concurrency-*,
+  cppcoreguidelines-*,
+  misc-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -modernize-use-trailing-return-type,
+  -bugprone-easily-swappable-parameters,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-magic-numbers,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -misc-non-private-member-variables-in-classes,
+  -cppcoreguidelines-avoid-non-const-global-variables,
+  -cert-err58-cpp,
+  -misc-include-cleaner,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity,
+  -readability-convert-member-functions-to-static,
+  -readability-braces-around-statements,
+  -readability-implicit-bool-conversion,
+  -modernize-use-designated-initializers,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -modernize-use-scoped-lock
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/src/.*'
+FormatStyle: none

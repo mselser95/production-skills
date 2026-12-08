@@ -30,6 +30,9 @@ final class LedgerService(
   /** True once `recover` succeeded: until then, and after a failed recovery, the service refuses every command. */
   def recovered: Boolean = state == State.Recovered
 
+  /** True after a recovery that failed: final for this process. */
+  def recoveryFailed: Boolean = state == State.Failed
+
   private def requireRecovered(): Unit =
     if state != State.Recovered then throw IllegalStateException("the service has not recovered its journal")
 

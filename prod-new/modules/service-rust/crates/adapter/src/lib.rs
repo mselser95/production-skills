@@ -3,4 +3,5 @@
 #![forbid(unsafe_code)]
 
 pub mod http;
+pub mod journal;
 pub mod memory;

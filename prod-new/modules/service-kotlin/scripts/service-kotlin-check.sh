@@ -58,6 +58,7 @@
 #                    backtick identifiers, import aliases, typealias and analysis-weakening build options are refused after stripping
 #                    comments (Kotlin lexer: nested comments, raw strings, templates)
 #   observability    spans.yaml and emitted-metrics.yaml parse, names follow the grammar, emitted_by files exist
+#   alert-rules      observability/alerts/<name>.rules.yml + its promtool test, RUNBOOK.md headings, image.lock pin, README table and required-metrics list, and emitted-metrics.yaml agree
 #   endpoints        /healthz /readyz /metrics routes exist; drain flips readiness before the listener stops
 #   production-yaml  every `file::method` test id names a real test file and method; gates are the Makefile targets
 #   readable         a symlink (file or directory), a special file or a file that is not UTF-8 FAILS (never skipped)
@@ -125,7 +126,7 @@ canary_mode, canary_arg, results_d = sys.argv[13:16]
 fails = []
 RULES = ["files", "wrapper-pin", "exact-pins", "build-no-version", "locking", "verification", "toolchain",
          "image-digest", "dockerfile", "targets", "static-analysis", "forbidden-deps", "zones", "arch-test",
-         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "self-count", "canary", "packages", "gradle-shape", "main-purity", "base-split", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
+         "env-one-place", "pinned-infrastructure", "dependencies-block", "build-outputs", "ascii", "workflow-paths", "build-files", "build-argv", "suppressions", "self-count", "canary", "packages", "gradle-shape", "main-purity", "base-split", "readable", "closed-world", "ancestors", "test-sources", "test-reports", "core-purity", "repositories", "lock-reach", "base-ref", "service-name", "observability", "alert-rules", "endpoints", "production-yaml", "secrets", "gitignore", "manifest"]
 if only and only not in RULES:
     print("unknown rule: " + only, file=sys.stderr); sys.exit(2)
 
@@ -428,7 +429,7 @@ REQUIRED = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gra
             "gradle/wrapper/gradle-wrapper.properties", "gradlew", "gradlew.bat", "buildscript-gradle.lockfile", "image.lock", "Dockerfile", "Makefile",
             "unit.mk", "production.yaml", "README.md", ".gitignore", ".dockerignore", ".editorconfig",
             "gates/in-jdk.sh", "gates/audit-components.py", "gates/unit-check.sh", "observability/spans.yaml",
-            "observability/emitted-metrics.yaml", "security/known-bad-versions.tsv", "src/main/kotlin/service/shell/Main.kt",
+            "observability/alerts/kotlin.rules.yml", "observability/alerts/kotlin.rules.test.yml", "observability/RUNBOOK.md", "observability/image.lock", "observability/emitted-metrics.yaml", "security/known-bad-versions.tsv", "src/main/kotlin/service/shell/Main.kt",
             "src/main/kotlin/service/shell/Config.kt", "src/main/kotlin/service/shell/HttpApi.kt",
             "src/test/kotlin/service/architecture/ArchitectureTest.kt"]
 RAN.add("files")
@@ -1273,6 +1274,190 @@ else:
             fail("observability", "span %s is not named in %s" % (n, eb))
 
 RAN_END.add("observability")
+# ---- alert-rules: this module SHIPS alert rules, so observability/ is a closed set of files and a rules file is REQUIRED (deleting
+# observability/alerts/ is RED); its sibling test, the digest-pinned promtool image, the RUNBOOK headings (an alert's runbook annotation
+# must point at its OWN heading), the per-alert severity and firing + quiet cases, the series each rule selects (declared in
+# emitted-metrics.yaml AND in the README's required-metrics list) and the README alert table must all agree
+RAN.add("alert-rules")
+def _alert_rules():
+    bad = []
+    top = sorted(os.listdir(os.path.join(d, "observability"))) if os.path.isdir(os.path.join(d, "observability")) else []
+    bad += ["observability/%s is outside the allowlist" % n for n in top
+            if n not in ("emitted-metrics.yaml", "spans.yaml", "image.lock", "RUNBOOK.md", "alerts")]
+    adir = os.path.join(d, "observability", "alerts")
+    anames = sorted(os.listdir(adir)) if os.path.isdir(adir) else []
+    bad += ["observability/alerts/%s is not <name>.rules.yml or <name>.rules.test.yml" % n for n in anames
+            if not re.fullmatch(r"[a-z-]+\.rules(\.test)?\.yml", n) or not os.path.isfile(os.path.join(adir, n))]
+    rules = [n for n in anames if re.fullmatch(r"[a-z-]+\.rules\.yml", n)]
+    tests = [n for n in anames if re.fullmatch(r"[a-z-]+\.rules\.test\.yml", n)]
+    def yl(src):
+        return [(len(x) - len(x.lstrip()), x.strip()) for x in src.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+    def test_cases(tl):
+        """(alertname, fired) per alert_rule_test item, whatever the key order inside the item"""
+        out, i = [], 0
+        while i < len(tl):
+            if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not tl[i + 1][1].startswith("- "):
+                i += 1; continue
+            ii, k, items = tl[i + 1][0], i + 1, []
+            while k < len(tl):
+                ind, tx = tl[k]
+                if ind < ii or (ind == ii and not tx.startswith("- ")): break
+                if ind == ii: items.append([])
+                items[-1].append(k)
+                k += 1
+            for it in items:
+                name, fired = None, None
+                for k2 in it:
+                    ind, tx = tl[k2]
+                    if k2 == it[0]: tx, ind = tx[2:], ii + 2
+                    if ind != ii + 2: continue
+                    m = re.fullmatch(r"alertname: (\S+)", tx)
+                    if m: name = m.group(1)
+                    if tx.startswith("exp_alerts:"):
+                        rest = re.sub(r"(^|\s)#.*", "", tx[len("exp_alerts:"):]).strip()  # an inline comment is cut at the first " #"
+                        nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                        if re.fullmatch(r"\[\s*\]", rest): fired = False
+                        elif rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2): fired = True
+                        else: fired = None  # bare, null or ~: promtool reads them as "no alerts" but the module wants a stated quiet case
+                if name is not None: out.append((name, fired))
+            i = k
+        return out
+    def rule_items(src):
+        """per rule list item (after `rules:`): alert name, severity under labels, runbook inside annotations; `alert:` may be any key of the item"""
+        items, iind, cur, ann, lab, scal, inrules = [], None, None, None, None, None, False
+        for ind, tx in yl(src):
+            if tx == "rules:": inrules = True; continue
+            if not inrules: continue
+            if iind is None:
+                if not tx.startswith("- "): continue
+                iind = ind
+            if ind == iind and tx.startswith("- "):
+                cur = {"alert": None, "sev": None, "rb": None}; items.append(cur); ann = lab = scal = None
+                tx, ind = tx[2:], iind + 2
+            if cur is None: continue
+            if scal is not None:
+                if ind > scal: continue
+                scal = None
+            if ann is not None and ind <= ann: ann = None
+            if lab is not None and ind <= lab: lab = None
+            if ind == iind + 2:
+                m = re.fullmatch(r"alert: (\S+)", tx)
+                if m: cur["alert"] = m.group(1); continue
+                if tx == "annotations:": ann = ind; continue
+                if tx == "labels:": lab = ind; continue
+                m = re.fullmatch(r"labels: \{(?:[^{}]*, *)?severity: ([a-z]+)(?:, *[^{}]*)?\}", tx)
+                if m: cur["sev"] = m.group(1); continue
+                if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind; continue
+            if lab is not None and ind > lab:
+                m = re.fullmatch(r"severity: ([a-z]+)", tx)
+                if m: cur["sev"] = m.group(1)
+            if ann is not None and ind > ann:
+                m = re.fullmatch(r"runbook: ([\"'])(\S+)\1", tx)
+                if m: cur["rb"] = m.group(2)
+                if re.fullmatch(r"[A-Za-z_]+: [|>][-+]?", tx): scal = ind
+        return [x for x in items if x["alert"] is not None]
+    for tf in tests:
+        if tf.replace(".rules.test.yml", ".rules.yml") not in rules:
+            bad.append("%s has no sibling rules file" % tf)
+    declared = set()
+    for ln in (rd("observability/emitted-metrics.yaml") or "").splitlines():
+        m = re.fullmatch(r"- name: (\S+)", ln.strip())
+        if m: declared.add(m.group(1))
+    used, alerts_all, exprs, sevs, sels = set(), [], {}, {}, {}
+    if not rules:
+        bad.append("observability/alerts/ has no <name>.rules.yml: this module ships alert rules")
+    else:
+        lock = {}
+        for ln in (rd("observability/image.lock") or "").splitlines():
+            m = re.fullmatch(r"\s*(prometheus\.(?:image|tag|digest))\s*=\s*(\S+)\s*", ln)
+            if m: lock.setdefault(m.group(1), []).append(m.group(2))
+        for k in ("prometheus.image", "prometheus.tag", "prometheus.digest"):
+            if len(lock.get(k, [])) != 1: bad.append("observability/image.lock needs exactly one %s line" % k)
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", (lock.get("prometheus.digest") or [""])[0]):
+            bad.append("observability/image.lock prometheus.digest is not sha256: + 64 hex")
+        if "latest" in lock.get("prometheus.tag", []): bad.append("observability/image.lock prometheus.tag must not be latest")
+        runbook = rd("observability/RUNBOOK.md")
+        if runbook is None: bad.append("observability/RUNBOOK.md is missing")
+        anchors, fence = set(), None  # fence: (char, length) of the open CommonMark fence
+        for ln in (runbook or "").splitlines():
+            if fence is not None:
+                fm = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", ln)
+                if fm and fm.group(1)[0] == fence[0] and len(fm.group(1)) >= fence[1]: fence = None
+                continue
+            fm = re.match(r" {0,3}(`{3,}|~{3,})(.*)", ln)
+            if fm and not (fm.group(1)[0] == "`" and "`" in fm.group(2)): fence = (fm.group(1)[0], len(fm.group(1))); continue
+            m = re.fullmatch(r"## (.+?)\s*", ln)
+            if m: anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", m.group(1).lower())))
+        for rf in rules:
+            tf = rf.replace(".rules.yml", ".rules.test.yml")
+            tsrc = rd("observability/alerts/" + tf)
+            fired, quiet, undecl = set(), set(), []
+            if tsrc is None: bad.append("%s has no sibling %s" % (rf, tf))
+            else:
+                tl = yl(tsrc)
+                entries, inlist = [], False
+                for ind, tx in tl:
+                    if ind == 0 and tx == "rule_files:": inlist = True; continue
+                    if inlist and ind == 0 and not tx.startswith("- "): inlist = False
+                    if inlist and tx.startswith("- "): entries.append(tx[2:].strip().strip("\"'"))
+                if entries != [rf]: bad.append("%s rule_files must list exactly %s (found %s)" % (tf, rf, entries))
+                for nm, fi in test_cases(tl):
+                    if fi is None:
+                        if nm not in undecl: undecl.append(nm)
+                    else: (fired if fi else quiet).add(nm)
+                for nm in undecl: bad.append("%s: the alert_rule_test for %s has no exp_alerts: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the list of expected alerts (a firing case)" % (tf, nm))
+            rsrc = rd("observability/alerts/" + rf) or ""
+            its = rule_items(rsrc)
+            if not its: bad.append("%s holds no alert" % rf)
+            parts = re.split(r"(?m)^\s*-\s+alert:\s*", rsrc)[1:]
+            body = {}
+            for p in parts:
+                nm = p.split("\n", 1)[0].strip()
+                body[nm] = "\n".join(x for x in p.split("\n")[1:] if not x.lstrip().startswith("#"))
+            for it in its:
+                name, rb = it["alert"], it["rb"]
+                alerts_all.append(name); sevs[name] = it["sev"]
+                if rb != "RUNBOOK.md#" + name.lower(): bad.append("alert %s has no runbook annotation RUNBOOK.md#%s (its own anchor) inside its annotations" % (name, name.lower()))
+                elif name.lower() not in anchors: bad.append("alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
+                if it["sev"] is None: bad.append("alert %s has no severity under its labels" % name)
+                if tsrc is not None and name not in undecl and name not in fired: bad.append("alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, tf))
+                if tsrc is not None and name not in undecl and name not in quiet: bad.append("alert %s has no quiet case (a test with empty exp_alerts) in %s" % (name, tf))
+            for nm, b in body.items():
+                ex = re.search(r"(?ms)^\s*expr:\s*(.*?)^\s*for:", b)
+                exprs[nm] = set(re.findall(r"\bsvc_[a-z0-9_]+", ex.group(1) if ex else ""))
+                sels[nm] = set(re.findall(r"\bsvc_[a-z0-9_]+\{[^}]*\}", ex.group(1) if ex else ""))
+                for s in exprs[nm]:
+                    used.add(s)
+                    if s not in declared: bad.append("alert %s selects %s, which emitted-metrics.yaml does not declare" % (nm, s))
+    pages = sorted(n for n in sels if sevs.get(n) == "page")
+    for i, n1 in enumerate(pages):
+        for n2 in pages[i + 1:]:
+            for sl in sorted(sels[n1] & sels[n2]):
+                bad.append("alerts %s and %s are both page and select the same series %s: one condition would page twice (make one a warning, or give it a distinguishing condition)" % (n1, n2, sl))
+    rm = rd("README.md") or ""
+    mm = re.search(r"(?ms)^Required metrics[^\n]*\n\n((?:- `[^`]+`\n)+)", rm)
+    req = set(re.findall(r"- `([^`]+)`", mm.group(1))) if mm else None
+    if req is None: bad.append("README.md has no `Required metrics` list (a bullet list of backticked series)")
+    else:
+        for s in sorted(req - declared): bad.append("README required metric %s is not declared in emitted-metrics.yaml" % s)
+        for s in sorted(used - req): bad.append("the rules select %s, which README's required-metrics list does not name" % s)
+        for s in sorted(req - used): bad.append("README lists %s as required but no rule selects it" % s)
+    rows = re.findall(r"(?m)^\| (Svc\w+) \| ([^|]+) \| (\w+) \|$", rm)
+    if not rows: bad.append("README.md has no alert table (| Alert | Series | Severity |)")
+    else:
+        names = [r[0] for r in rows]
+        for n, cell, sv in rows:
+            if n in exprs and set(re.findall(r"`(svc_[a-z0-9_]+)`", cell)) != exprs[n]: bad.append("README alert table: the series of %s differ from the ones its expr selects" % n)
+            if n in sevs and sevs[n] != sv: bad.append("README alert table: the severity of %s is %s, the rule says %s" % (n, sv, sevs[n]))
+        for a in alerts_all:
+            if a not in names: bad.append("README alert table has no row for %s" % a)
+        for n in names:
+            if n not in alerts_all: bad.append("README alert table names %s, which no rule defines" % n)
+    return bad
+_ab = _alert_rules()
+if _ab:
+    fail("alert-rules", "; ".join(_ab))
+RAN_END.add("alert-rules")
 # ---- endpoints
 RAN.add("endpoints")
 api = rd("src/main/kotlin/service/shell/HttpApi.kt") or ""
@@ -1362,7 +1547,7 @@ RAN.add("closed-world")
 ZONE_SRC = re.compile(r"^src/main/kotlin/service/(core|orchestration|shell)/[\w/-]*[\w]\.kt$")
 TEST_SRC = re.compile(r"^src/test/kotlin/service/[\w/]*\w+\.kt$")
 DOC = re.compile(r"^(README\.md|docs/[\w./-]+\.md)$")
-REG = re.compile(r"^(observability/(spans|emitted-metrics)\.yaml|registries/[\w.-]+\.ya?ml|security/known-bad-versions\.tsv)$")
+REG = re.compile(r"^(observability/(spans|emitted-metrics)\.yaml|observability/(RUNBOOK\.md|image\.lock)|observability/alerts/[a-z-]+\.rules(\.test)?\.yml|registries/[\w.-]+\.ya?ml|security/known-bad-versions\.tsv)$")
 GATE_FILES = {"gates/in-jdk.sh", "gates/unit-check.sh", "gates/base-check.sh", "gates/audit-components.py"}
 CONVENTION = re.compile(r"(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties|init\.gradle(\.kts)?|lombok\.config|[\w.-]+\.gradle(\.kts)?|[\w.-]+\.versions\.toml|verification-metadata\.xml|junit-platform\.properties|logback[\w.-]*\.xml|application[\w.-]*\.(properties|ya?ml))$|(^|/)(buildSrc|init\.d|mockito-extensions|META-INF)(/|$)|\.(jar|class)$")
 tracked_all = None
