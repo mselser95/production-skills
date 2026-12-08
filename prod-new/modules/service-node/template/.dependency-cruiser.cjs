@@ -49,6 +49,14 @@ module.exports = {
       from: {},
       to: { path: "^src/main\\.ts$" },
     },
+    {
+      name: "src-not-to-tests",
+      comment:
+        "production code never imports test support (the lenient `replay` fold lives there, recovery is `recover`)",
+      severity: "error",
+      from: { path: "^src/" },
+      to: { path: "^tests/" },
+    },
     { name: "no-circular", severity: "error", from: {}, to: { circular: true } },
     {
       name: "no-orphans",

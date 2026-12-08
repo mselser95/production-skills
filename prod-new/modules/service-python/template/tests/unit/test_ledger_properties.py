@@ -6,6 +6,7 @@ from <PACKAGE>.domain.errors import (
     AmountLimitExceeded,
     InsufficientFunds,
     InvalidAmount,
+    InvalidEvent,
     ZeroAmount,
 )
 from <PACKAGE>.domain.ledger import (
@@ -14,12 +15,13 @@ from <PACKAGE>.domain.ledger import (
     State,
     apply,
     conserved,
-    replay,
 )
 from <PACKAGE>.domain.money import (
     MAX_MINOR,
     Amount,
 )
+
+from tests.support.ledger_fold import forged_event, replay
 
 pytestmark = pytest.mark.property
 
@@ -144,3 +146,16 @@ def test_a_zero_amount_is_never_an_event(kind: EventType) -> None:
 def test_more_fraction_digits_than_the_exponent_is_refused(whole: int, fraction: str) -> None:
     with pytest.raises(InvalidAmount):
         Amount.parse(f"{whole}.{fraction}")
+
+
+# provenance: derived
+# verifies: units_ledger/event_validity
+@given(
+    st.one_of(st.text(), st.none(), st.integers(), st.binary()),
+    st.integers(min_value=1, max_value=10_000),
+)
+def test_no_type_outside_the_enum_ever_changes_the_balance(kind: object, minor: int) -> None:
+    funded = replay([Event("a", EventType.DEPOSITED, Amount(50_000))])
+    with pytest.raises(InvalidEvent):
+        apply(funded, forged_event("b", kind, Amount(minor)))
+    assert funded.balance == Amount(50_000)
