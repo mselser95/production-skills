@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: whether the cache is a hard dependency or fails open, how the origin is shielded when the cache is lost or cold, and how a replacement cache is warmed
 tools: cache-redis, cache-memcached
-related: cache-aside-and-invalidation, cache-sizing-and-admission, backpressure-and-overload, stampede-protection-choice, cold-start-and-image-distribution, cache-effectiveness-and-when-not-to-cache
+related: cache-aside-and-invalidation, cache-sizing-and-admission, backpressure-and-overload, stampede-protection-choice, cold-start-and-image-distribution, cache-effectiveness-and-when-not-to-cache, circuit-breaker-and-bulkhead-isolation
 ---
 ## When
 Preconditions: You know the cache hit ratio h, the request rate, and the most load the origin can serve without breaching its latency target (origin capacity). [own: the three give the load on a total cache loss]

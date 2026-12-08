@@ -6,7 +6,7 @@ evidence: moderate
 thresholds: derived
 decision: which load parameter limits the system next and which scaling step (tune, vertical, read replicas, partitioning) to take
 tools: db-postgres, cache-redis, infra-kubernetes
-related: single-node-before-distributed, partitioning-and-rebalancing, cache-sizing-and-admission, autoscaling-and-resource-limits
+related: single-node-before-distributed, partitioning-and-rebalancing, cache-sizing-and-admission, autoscaling-and-resource-limits, queueing-utilisation-and-littles-law
 ---
 ## When
 Preconditions: You have measured the dominant load parameter (requests per second, fan-out per request, read to write ratio, working-set size) and the resource that saturates first. [own: scaling the wrong axis changes nothing, so measurement comes first]

@@ -204,3 +204,7 @@ paper:flumejava	FlumeJava: Easy, Efficient Data-Parallel Pipelines	Chambers et a
 paper:arc-self-tuning-cache	ARC: A Self-Tuning, Low Overhead Replacement Cache	Megiddo and Modha	2003	FAST	https://www.usenix.org/conference/fast-03/arc-self-tuning-low-overhead-replacement-cache	distributed	caching
 paper:lirs-replacement-policy	LIRS: An Efficient Low Inter-reference Recency Set Replacement Policy to Improve Buffer Cache Performance	Jiang and Zhang	2002	SIGMETRICS	https://doi.org/10.1145/511334.511340	distributed	caching
 paper:optimal-probabilistic-stampede-prevention	Optimal Probabilistic Cache Stampede Prevention	Vattani, Chierichetti and Lowenstein	2015	PVLDB 8(8)	https://www.vldb.org/pvldb/vol8/p886-vattani.pdf	distributed	caching
+paper:little-queuing-formula	A Proof for the Queuing Formula: L = lambda W	Little	1961	Operations Research 9(3)	https://doi.org/10.1287/opre.9.3.383	distributed	scheduling
+paper:release-it-stability-patterns	Release It! Design and Deploy Production-Ready Software (stability patterns), 2nd edition	Nygard	2018	Pragmatic Bookshelf	https://pragprog.com/titles/mnee2/release-it-second-edition/	distributed	reliability/ops
+paper:questioning-the-lambda-architecture	Questioning the Lambda Architecture	Kreps	2014	O Reilly Radar	https://www.oreilly.com/radar/questioning-the-lambda-architecture/	distributed	batch
+paper:kleinrock-queueing-systems	Queueing Systems, Volume 1: Theory	Kleinrock	1975	Wiley-Interscience	https://www.wiley.com/en-us/Queueing+Systems%2C+Volume+I-p-9780471491101	distributed	scheduling
