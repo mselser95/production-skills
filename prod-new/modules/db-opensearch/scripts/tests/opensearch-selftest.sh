@@ -24,6 +24,18 @@ open(f, "w").write(s.replace(old, new))
 PY
 }
 mkdir -p "$T/pristine"; cp -R "$MOD/." "$T/pristine/"
+utc_minus() { python3 -I -c 'import datetime,sys;print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
+# CLOCK: the suite must not expire with the real locks. Every case, the pristine control included, runs on a copy whose BOTH image.lock files carry
+# verified_utc = LOCKDATE (UTC yesterday), whatever date the real locks hold: no case depends on today's date or on the real lock's literal, so a lock bump needs
+# no edit here. The one case that reads the REAL locks is real_lock_fresh at the end: it goes red when a real lock is older than 365 days.
+LOCKDATE=$(utc_minus 1)
+for lk in opensearch/image.lock opensearch/observability/image.lock; do python3 -I - "$T/pristine/$lk" "$LOCKDATE" <<'PY' || { echo "BAD setup: $lk has no single verified_utc line"; exit 1; }
+import re, sys
+f, d = sys.argv[1:3]; s = open(f).read(); n, k = re.subn(r"(?m)^verified_utc = \d{4}-\d{2}-\d{2}$", "verified_utc = " + d, s)
+if k != 1: sys.exit(1)
+open(f, "w").write(n)
+PY
+done
 OK=0; BAD=0
 run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
   local n=$1 rule=$2 msg=$3 cmd=$4 d=$T/m/$1 out
@@ -35,7 +47,6 @@ run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
   if [ "$rc" -ne 0 ] && [ -n "$hit" ] && grep -qF -- "$msg" <<<"$hit"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
 }
 mkdir -p "$T/m"
-utc_minus() { python3 -I -c 'import datetime,sys;print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
 MUTS=$(cat <<'LIST'
 override|LISTING|unexpected file opensearch/compose.override.yml|printf 'services: {}\n' > opensearch/compose.override.yml
 dotenv|LISTING|unexpected file opensearch/.env|printf 'COMPOSE_FILE=x\n' > opensearch/.env
@@ -43,8 +54,8 @@ internal_users|LISTING|unexpected file opensearch/secrets/os_internal_users|prin
 manifest|MODULE-JSON|module.json is not the database/opensearch unit|sub module.json '"language": "opensearch"' '"language": "mysql"'
 pin_digest|IMAGE-PIN|opensearch: image opensearchproject/opensearch:3.10.1@sha256|sub opensearch/compose.yml 02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464 0000000000000000000000000000000000000000000000000000000000000000
 pin_latest|IMAGE-PIN|image.lock: opensearch.tag is 'latest'|sub opensearch/image.lock 'opensearch.tag = 3.10.1' 'opensearch.tag = latest'
-stale|STALE|image.lock verified_utc is |sub opensearch/image.lock 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
-stale_edge_over|STALE|days old|sub opensearch/image.lock 'verified_utc = 2026-12-07' "verified_utc = $(utc_minus 366)"
+stale|STALE|image.lock verified_utc is |sub opensearch/image.lock "verified_utc = $LOCKDATE" 'verified_utc = 2020-01-01'
+stale_edge_over|STALE|days old|sub opensearch/image.lock "verified_utc = $LOCKDATE" "verified_utc = $(utc_minus 366)"
 env_password|SECRETS|opensearch: environment variable OPENSEARCH_INITIAL_ADMIN_PA|sub opensearch/compose.yml '      DISABLE_INSTALL_DEMO_CONFIG: "true"' '      DISABLE_INSTALL_DEMO_CONFIG: "true"\n      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "x"'
 argv_password|SECRETS|exporter: a credential-looking string in '--password=abc'|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --password=abc'
 url_password|SECRETS|exporter: a credential-looking string in '--es.uri=https://u|sub opensearch/compose.observability.yml '--es.uri=https://opensearch:9200' '--es.uri=https://u:p@opensearch:9200'
@@ -99,8 +110,10 @@ qt_drill_no_shard_check|QUERY|get("_shards")|sub opensearch/gates/restore_drill.
 qt_drill_shard_decoy_tuple|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' 'if r and ("_shards", "failed"):'
 qt_drill_shard_decoy_unused_const|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' '_decoy = (r.get("_shards") or {}).get("failed")\n        if False:'
 qt_drill_shard_wrong_response|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' 'if ({}.get("_shards") or {}).get("failed"):'
-mig_lock_in_comment|MIGRATION|migrate.py lost '_create/_lock'|sub opensearch/bootstrap/migrate.py '_create/_lock' '_doc/_lock'; sub opensearch/bootstrap/migrate.py 'import ' '# _create/_lock\nimport '
-gate_lost_in_comment|QUERY|query_gate.py lost 'strict_dynamic_mapping_exception'|sub opensearch/gates/query_gate.py 'strict_dynamic_mapping_exception' 'something_else'; sub opensearch/gates/query_gate.py 'import ' '# strict_dynamic_mapping_exception\nimport '
+mig_lock_in_comment|MIGRATION|migrate.py lost '_create/_lock'|sub opensearch/bootstrap/migrate.py '_create/_lock' '_doc/_lock'; sub opensearch/bootstrap/migrate.py 'import argparse' '# _create/_lock\nimport argparse'
+gate_lost_in_comment|QUERY|query_gate.py lost 'strict_dynamic_mapping_exception'|sub opensearch/gates/query_gate.py 'strict_dynamic_mapping_exception' 'something_else'; sub opensearch/gates/query_gate.py 'import argparse' '# strict_dynamic_mapping_exception\nimport argparse'
+mig_lock_in_docstring|MIGRATION|migrate.py lost '_create/_lock'|sub opensearch/bootstrap/migrate.py '_create/_lock' '_doc/_lock'; sub opensearch/bootstrap/migrate.py 'import argparse' 'import argparse\ndef _decoy():\n    """_create/_lock"""\n'
+gate_lost_in_docstring|QUERY|query_gate.py lost 'strict_dynamic_mapping_exception'|sub opensearch/gates/query_gate.py 'strict_dynamic_mapping_exception' 'something_else'; sub opensearch/gates/query_gate.py 'import argparse' 'import argparse\ndef _decoy():\n    """strict_dynamic_mapping_exception"""\n'
 qt_drill_second_search_concat|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", "/" + index + "/_search", {})\n        s, r = c.call("POST",'
 qt_drill_second_search_fstring|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", f"/{index}/_search", {})\n        s, r = c.call("POST",'
 qt_drill_body_rekeyed|QUERY|keys may not be changed after the literal|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body["timeout"] = "1ms"\n        s, r = c.call("POST",'
@@ -250,7 +263,36 @@ sibling_cred|services/catalog/scripts/tests/load-rows-selftest.sh|curl -u \$CRED
 foreign_compose|scripts/root-tool.sh|docker compose ps
 foreign_cred|scripts/cache-live.sh|curl -u \$CRED https://x"
 DRILL_N=0; command -v openssl >/dev/null 2>&1 && DRILL_N=6  # the drill-http cases run only with openssl; the hook and the real run count them under this ONE condition
-if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + 2 + DRILL_N )) ok"; exit 0; fi
+# GREEN controls: honest spellings of the two drill tests must NOT turn the unit red (each is the real restore_drill.py with that one line respelled).
+GREENS=$(cat <<'LIST'
+g_shards_get_default|'if (r.get("_shards") or {}).get("failed"):' 'if r.get("_shards", {}).get("failed"):'
+g_shards_failed_default|'if (r.get("_shards") or {}).get("failed"):' 'if (r.get("_shards") or {}).get("failed", 0):'
+g_shards_subscript|'if (r.get("_shards") or {}).get("failed"):' 'if r["_shards"]["failed"]:'
+g_shards_gt_zero|'if (r.get("_shards") or {}).get("failed"):' 'if (r.get("_shards") or {}).get("failed", 0) > 0:'
+g_shards_ne_zero|'if (r.get("_shards") or {}).get("failed"):' 'if (r.get("_shards") or {}).get("failed", 0) != 0:'
+g_timed_out_default|'if r.get("timed_out"):' 'if r.get("timed_out", False):'
+g_timed_out_subscript|'if r.get("timed_out"):' 'if r["timed_out"]:'
+LIST
+)
+if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + 4 + DRILL_N )) ok"; exit 0; fi
+run_green() {  # run_green NAME OLD NEW
+  local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
+  sub "$d/opensearch/gates/restore_drill.py" "$2" "$3" || { echo "BAD $1: the respelling could not be applied"; return 1; }
+  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> an honest spelling stays green"; else echo "BAD $1: an honest spelling turned red: $(head -c 200 <<<"$out")"; return 1; fi
+}
+while IFS='|' read -r name old new; do [ -n "$name" ] || continue; eval "run_green $name $old $new" >"$T/m/$name.res" 2>&1; done <<<"$GREENS"
+# a migrate.py that does not parse gives ONE 'does not parse' finding from the token rule and no "lost <token>" cascade (the loader rule reports its own, separate load failure)
+run_parse() {
+  local d=$T/m/parse_one_finding out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
+  sub "$d/opensearch/bootstrap/migrate.py" 'import argparse' 'import argparse\ndef (' || { echo "BAD parse_one_finding: the mutation could not be applied"; return 1; }
+  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  if [ "$(grep -cF 'migrate.py does not parse' <<<"$out")" = 1 ] && ! grep -qF ' lost ' <<<"$out"; then echo "ok  parse_one_finding -> one 'does not parse' finding, no lost-token cascade"; else echo "BAD parse_one_finding: $(head -c 300 <<<"$out")"; return 1; fi
+}
+run_parse >"$T/m/parse_one_finding.res" 2>&1
+# the REAL locks (not the copy with LOCKDATE): red when either is older than 365 days, so a stale real lock is still caught
+run_real_lock() { local out; out=$(bash "$CHECK" --root "$MOD" "${MF[@]}" 2>&1); if [ "$out" = "FAIL 0" ]; then echo "ok  real_lock_fresh -> the real image.lock files are not stale"; else echo "BAD real_lock_fresh: $(head -c 200 <<<"$out")"; return 1; fi; }
+run_real_lock >"$T/m/real_lock_fresh.res" 2>&1
 ctl=$(bash "$CHECK" --root "$T/pristine" "${MF[@]}" 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
 run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending file in a sibling directory must stay green
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"; mkdir -p "$d/$(dirname "$2")"; printf '%s\n' "$3" > "$d/$2"
@@ -261,11 +303,10 @@ while IFS='|' read -r name rel line; do [ -n "$name" ] && { run_sib "$name" "$re
 # STALE edges, TIGHT. The check's rule (opensearch-check.sh, IMAGE-PIN): age = UTC today - verified_utc in whole days; STALE iff age > 365. So 365 days ago is the
 # LAST day that must stay green (stale_edge_under) and 366 the FIRST that must be red (stale_edge_over, in MUTS). Both are computed from today in UTC by utc_minus
 # (python3 datetime, the same clock the check reads; no GNU/BSD date, so it runs on Linux and macOS). Assumption: the check and this suite run within the same UTC
-# day; a run straddling 00:00 UTC can flip an edge once (rerun). ANCHOR: both cases rewrite the literal `verified_utc = 2026-12-07` of opensearch/image.lock; the
-# next lock bump must change that literal in `sub` of the `stale`, `stale_edge_over` and `stale_edge_under` cases (a `sub` that matches nothing fails the case).
+# day; a run straddling 00:00 UTC can flip an edge once (rerun). Their anchor is LOCKDATE (see CLOCK above), not the real lock's literal.
 run_fresh() {
   local d=$T/m/stale_edge_under out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
-  sub "$d/opensearch/image.lock" 'verified_utc = 2026-12-07' "verified_utc = $(utc_minus 365)" || { echo "BAD stale_edge_under: the mutation could not be applied"; return 1; }
+  sub "$d/opensearch/image.lock" "verified_utc = $LOCKDATE" "verified_utc = $(utc_minus 365)" || { echo "BAD stale_edge_under: the mutation could not be applied"; return 1; }
   out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
   if [ "$out" = "FAIL 0" ]; then echo "ok  stale_edge_under -> a lock 365 days old (the last day inside the limit) is not STALE"; else echo "BAD stale_edge_under: a lock inside the limit turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }

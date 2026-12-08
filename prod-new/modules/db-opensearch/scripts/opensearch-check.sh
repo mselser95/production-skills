@@ -513,13 +513,13 @@ def _main(R, MANIFEST, ONLY):
     import ast
     def code_of(rel):  # the file as CODE: parsed, docstrings dropped, unparsed (comments vanish; quotes normalise to ' so a token is matched with ' not ")
         try: tr = ast.parse(rd(U + "/" + rel))
-        except SyntaxError as e: fail("MIGRATION" if "bootstrap" in rel else "QUERY", "%s does not parse (%s)" % (rel, e.msg)); return ""
+        except SyntaxError as e: fail("MIGRATION" if "bootstrap" in rel else "QUERY", "%s does not parse (%s)" % (rel, e.msg)); return None
         for nd in ast.walk(tr):
             b = getattr(nd, "body", None)
             if isinstance(nd, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and b and isinstance(b[0], ast.Expr) and isinstance(b[0].value, ast.Constant) and isinstance(b[0].value.value, str):
                 nd.body = b[1:] or [ast.Pass()]
         return ast.unparse(tr)
-    def has(code, tok): return tok.replace('"', "'") in code
+    def has(code, tok): return code is None or tok.replace('"', "'") in code
     mt = code_of("bootstrap/migrate.py")
     for tok in ("_create/_lock", "--retry-dirty", "--destructive", "guard", "max_docs", '"status": "started"', "checksum", "os_migrations", "die(4", "def validate", '"dynamic": "strict"'):
         if not has(mt, tok): fail("MIGRATION", "migrate.py lost %r" % tok)
@@ -598,17 +598,22 @@ def _main(R, MANIFEST, ONLY):
         stmt = host[0][0][host[0][1]] if host else None
         rn = None
         if isinstance(stmt, ast.Assign) and stmt.value is call and isinstance(stmt.targets[0], ast.Tuple) and len(stmt.targets[0].elts) == 2 and isinstance(stmt.targets[0].elts[1], ast.Name): rn = stmt.targets[0].elts[1].id
-        def tests_timed_out(t): return (isinstance(t, ast.Call) and isinstance(t.func, ast.Attribute) and t.func.attr == "get" and isinstance(t.func.value, ast.Name)
-                                        and t.func.value.id == rn and rn is not None and len(t.args) == 1 and _sc(t.args[0]) == "timed_out")
+        def _acc(x, key):  # `B.get(key)`, `B.get(key, <constant or empty dict>)` or `B[key]` -> B, else None
+            if isinstance(x, ast.Subscript) and _sc(x.slice) == key: return x.value
+            if (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "get" and 1 <= len(x.args) <= 2 and not x.keywords and _sc(x.args[0]) == key
+                    and (len(x.args) == 1 or isinstance(x.args[1], ast.Constant) or (isinstance(x.args[1], ast.Dict) and not x.args[1].keys))): return x.func.value
+            return None
+        def _orempty(v):  # `(E or {})` -> E
+            return v.values[0] if isinstance(v, ast.BoolOp) and isinstance(v.op, ast.Or) and len(v.values) == 2 and isinstance(v.values[1], ast.Dict) and not v.values[1].keys else v
+        def _isrn(v): return isinstance(v, ast.Name) and rn is not None and v.id == rn
+        def tests_timed_out(t): return _isrn(_acc(t, "timed_out"))
         direct = host[0][0][host[0][1] + 1:] if host else []
         ifs = [i for i in direct if isinstance(i, ast.If) and tests_timed_out(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
         if not ifs: out.append('no `if <response>.get("timed_out"): raise SystemExit(...)` among the direct statements after the _search call (a partial page must fail the drill)')
-        def _getc(x, key): return (isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "get" and len(x.args) == 1 and not x.keywords and _sc(x.args[0]) == key)
-        def tests_shards(t):  # the test IS `(<rn>.get("_shards") or {}).get("failed")` (or without the `or {}`): a structure, not two strings somewhere in the test
-            if not _getc(t, "failed"): return False
-            v = t.func.value
-            if isinstance(v, ast.BoolOp) and isinstance(v.op, ast.Or) and len(v.values) == 2 and isinstance(v.values[1], ast.Dict) and not v.values[1].keys: v = v.values[0]
-            return _getc(v, "_shards") and isinstance(v.func.value, ast.Name) and v.func.value.id == rn and rn is not None
+        def tests_shards(t):  # the test IS `(<rn>.get("_shards") or {}).get("failed")`, also `.get("_shards", {})`, `.get("failed", 0)`, `r["_shards"]["failed"]`, optionally `> 0` / `!= 0`
+            if isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], (ast.Gt, ast.NotEq)) and isinstance(t.comparators[0], ast.Constant) and t.comparators[0].value == 0: t = t.left
+            f = _acc(t, "failed")
+            return f is not None and _isrn(_acc(_orempty(f), "_shards"))
         sifs = [i for i in direct if isinstance(i, ast.If) and tests_shards(i.test) and any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and getattr(r_.exc.func, "id", "") == "SystemExit" for r_ in i.body)]
         if not sifs: out.append('no `if (<response>.get("_shards") or {}).get("failed"): raise SystemExit(...)` among the direct statements after the _search call (a page with a shard failure is partial)')
         cl = [n for n in ast.walk(tree) if _is_client(n)]
