@@ -129,3 +129,22 @@ TEST(a_malformed_traceparent_starts_a_new_trace) {
     CHECK_MSG(r.traceparent.size() == 55 && r.traceparent.find("4bf92f35") == std::string::npos, tp);
   }
 }
+
+TEST(the_probe_only_surface_serves_the_two_probes_and_nothing_else) {
+  Rig rig;
+  CHECK(rig.ledger.recover({}).has_value());
+  auto call = [&](const std::string& method, const std::string& path) {
+    shell::Request r;
+    r.method = method;
+    r.path = path;
+    return rig.router.handle_probe_only(r);
+  };
+  CHECK_EQ(call("GET", "/healthz").status, 200);
+  CHECK_EQ(call("GET", "/readyz").status, 200);
+  for (const char* p : {"/metrics", "/balance", "/deposit", "/withdraw", "/", "/healthz/x"}) {
+    CHECK_MSG(call("GET", p).status == 404, p);
+  }
+  CHECK_EQ(call("POST", "/deposit").status, 404);
+  CHECK_EQ(call("POST", "/healthz").status, 405);  // the router's own method rule still applies to the two probes
+  CHECK_EQ(rig.store.events()->size(), std::size_t{0});
+}

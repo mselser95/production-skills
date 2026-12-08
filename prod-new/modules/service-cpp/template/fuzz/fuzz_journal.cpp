@@ -13,9 +13,9 @@
 
 namespace {
 struct NullTelemetry final : service::orchestration::Telemetry {
-  void in_span(std::string_view, const std::function<void()>& body) override { body(); }
-  void command(std::string_view, std::string_view) override {}
-  void balance(std::int64_t) override {}
+  void in_span(std::string_view /*name*/, const std::function<void()>& body) override { body(); }
+  void command(std::string_view /*command*/, std::string_view /*outcome*/) override {}
+  void balance(std::int64_t /*minor_units*/) override {}
 };
 }  // namespace
 

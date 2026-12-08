@@ -9,7 +9,11 @@ WORKDIR /src
 COPY CMakeLists.txt CMakePresets.json ./
 COPY cmake ./cmake
 COPY src ./src
+COPY gates/hardening-check.py ./gates/hardening-check.py
 RUN cmake --preset release -DSVC_TESTS=OFF && cmake --build build/release --target service
+# The binary this stage ships is read here, in the same build: PIE, full RELRO, non-executable stack, stack protector,
+# fortify, branch protection and the flags of every translation unit (gates/hardening-check.py, the check `make hardening` runs).
+RUN python3 gates/hardening-check.py build/release/service build/release
 
 FROM ${RUNTIME_IMAGE}
 COPY --from=build /src/build/release/service /app/service

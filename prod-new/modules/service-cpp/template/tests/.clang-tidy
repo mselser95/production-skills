@@ -1,0 +1,21 @@
+# clang-tidy for tests/ (and fuzz/, same file): the root .clang-tidy plus these, each with its reason. Every warning is still an error.
+#   cppcoreguidelines-avoid-do-while, readability-simplify-boolean-expr   the CHECK macros are `do { if (!(c)) ... } while (false)`
+#   misc-use-anonymous-namespace                                          TEST(name) declares a static function per test
+#   modernize-use-std-print, cert-err33-c                                  the harness prints with fprintf and the summary line is read as text
+#   concurrency-mt-unsafe                                                  tests/main.cpp reads TEST_SEED once, before any thread
+#   cppcoreguidelines-pro-type-reinterpret-cast                            the socket tests call connect() and the fuzz entry points take bytes
+#   misc-const-correctness, performance-inefficient-vector-operation,
+#   modernize-return-braced-init-list, bugprone-unused-return-value        test scaffolding: fixtures are mutated through references, loops are tiny, discarding a result IS the point of a test
+InheritParentConfig: true
+Checks: >
+  -cppcoreguidelines-avoid-do-while,
+  -readability-simplify-boolean-expr,
+  -misc-use-anonymous-namespace,
+  -modernize-use-std-print,
+  -cert-err33-c,
+  -concurrency-mt-unsafe,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -misc-const-correctness,
+  -performance-inefficient-vector-operation,
+  -modernize-return-braced-init-list,
+  -bugprone-unused-return-value

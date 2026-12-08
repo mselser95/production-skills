@@ -8,11 +8,11 @@ Run inside the toolchain image (readelf is binutils). Prints `FAIL <check>: <why
   nx-stack        the GNU_STACK segment is not executable
   stack-protector the binary imports __stack_chk_fail
   fortify         the binary imports at least one __*_chk function (_FORTIFY_SOURCE took effect on a real call)
-  branch          aarch64: GNU property PAC (-mbranch-protection=pac-ret, return-address signing; BTI is NOT enabled: see the README);
-                  x86_64: GNU property IBT and SHSTK (-fcf-protection=full)
+  branch          aarch64: GNU properties BTI and PAC (-mbranch-protection=standard); x86_64: IBT and SHSTK (-fcf-protection=full)
   stack-clash     compile_commands.json: every translation unit carries -fstack-clash-protection (NOT visible in the ELF;
                   this is the one check that reads the flags, not the binary)
-  flags           compile_commands.json: every TU of the binary carries -D_FORTIFY_SOURCE=3, -fstack-protector-strong, -fPIE
+  flags           compile_commands.json: every TU of the binary carries -D_FORTIFY_SOURCE=3, -D_GLIBCXX_ASSERTIONS,
+                  -fstack-protector-strong, -fPIE and -ftrivial-auto-var-init=zero (none of the last two leaves a mark in the ELF)
   cfi             NOT provided: Clang CFI needs -flto and a hidden-visibility link; stated in the README, not claimed here
 """
 import json
@@ -58,8 +58,8 @@ if "__stack_chk_fail" not in dynsyms:
 if not re.search(r"\b__\w+_chk\b", dynsyms):
     fail("fortify", "the binary imports no __*_chk function: _FORTIFY_SOURCE did not take effect")
 if "aarch64" in machine.lower():
-    if "PAC" not in notes:
-        fail("branch", "no PAC in the GNU property note (aarch64)")
+    if "BTI" not in notes or "PAC" not in notes:
+        fail("branch", "no BTI and PAC in the GNU property note (aarch64)")
 elif "x86-64" in machine.lower() or "advanced micro" in machine.lower():
     if "IBT" not in notes or "SHSTK" not in notes:
         fail("branch", "no IBT and SHSTK in the GNU property note (x86_64)")
@@ -78,7 +78,8 @@ if db is not None:
         fail("flags", "compile_commands.json lists no unit translation unit")
     for u in units:
         cmd = u["command"]
-        for flag in ("-fstack-clash-protection", "-D_FORTIFY_SOURCE=3", "-fstack-protector-strong", "-fPIE"):
+        for flag in ("-fstack-clash-protection", "-D_FORTIFY_SOURCE=3", "-D_GLIBCXX_ASSERTIONS", "-fstack-protector-strong", "-fPIE",
+                     "-ftrivial-auto-var-init=zero"):
             if flag not in cmd.split():
                 fail("stack-clash" if flag == "-fstack-clash-protection" else "flags", "%s lacks %s" % (u["file"], flag))
 

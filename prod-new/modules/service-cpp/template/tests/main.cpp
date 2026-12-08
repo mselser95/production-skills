@@ -23,7 +23,13 @@ int main() {
   auto& registry = testing::Registry::get();
   int run = 0;
   int failed = 0;
+  // TEST_ONLY=<substring> runs only the tests whose name contains it (to repeat one test); the summary still demands N
+  // >= 1
+  const char* only = std::getenv("TEST_ONLY");
   for (const auto& test : registry.cases) {
+    if (only != nullptr && std::strstr(test.name, only) == nullptr) {
+      continue;
+    }
     registry.failures = 0;
     std::fprintf(stderr, "[ RUN ] %s\n", test.name);
     test.fn();
