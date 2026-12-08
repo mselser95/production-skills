@@ -59,16 +59,67 @@ def bad_index_calls(text, ok):
     return [text[s:e + 1] for keys, opts, s, e in create_indexes(text) if not ok(keys, opts)]
 
 
+_MASK = {",": chr(0xE010), ";": chr(0xE011), ".": chr(0xE012), ":": chr(0xE013)}
+
+
 def _mask_braces(text):
-    """commas, semicolons and periods inside {...} belong to a key-pattern document, `{ a: 1, b: 1 }` is one clause"""
+    """commas, semicolons, periods AND colons inside {...} belong to a key-pattern document, `{ a: 1, b: 1 }` is one clause;
+    same length as the input, so offsets line up with the raw text"""
     out, depth = [], 0
     for ch in text:
         if ch == "{":
             depth += 1
         elif ch == "}":
             depth = max(0, depth - 1)
-        out.append({",": "", ";": "", ".": ""}.get(ch, ch) if depth and ch in ",;." else ch)
+        out.append(_MASK[ch] if depth and ch in _MASK else ch)
     return "".join(out)
+
+
+def recommended(text, decoys):
+    """grade_common.recommended, with one phrase made explicit: "nothing to gain" rejects what precedes it (the shared list dropped the
+    bare word `nothing`, which also read "nothing else works" as a rejection, so the phrase is spelled out here)"""
+    from grade_common import recommended as base
+    # "Do not keep X as is and run Y": the negation covers keeping X, the action after "and" is the instruction (a clause break)
+    text = re.sub(r"\b(as[- ]is|unchanged|anymore|any longer)\s+(?:and|then)\s+", r"\1, ", text, flags=re.I)
+    return base(re.sub(r"\bnothing (?:to gain|to be gained|to win|to see)\b", "no use", text, flags=re.I), decoys)
+
+
+NOUN_REJECT = re.compile(r"\b(?:create|add|build|run|use|apply|make|define)\w*\s+(?:this|that|the|an?|such an?)?\s*(?:new\s+|compound\s+|extra\s+)*index\b", re.I)
+
+
+def _norm(keys):
+    return [(f.lower(), d.lower()) for f, d in keys]
+
+
+def _lead_negated(text, masked, s, keys):
+    """True when the call at s sits after a real colon whose LEAD (same sentence, before the colon) is negated AND is about this
+    call: the lead names the same key document as the call ("Do not create { a: 1 }: db.c.createIndex({ a: 1 }) scans ..."),
+    or applies a rejection verb to "this index". A negated lead about anything else ("Do not stop there: also run ...") does not
+    reject the call. Colons inside {...} are masked; only a real colon counts."""
+    from grade_common import NEG_BEFORE
+    start = max(masked.rfind("\n", 0, s), masked.rfind(". ", 0, s), masked.rfind("; ", 0, s)) + 1
+    seg = masked[start:s]
+    i = seg.rfind(":")
+    if i < 0:
+        return False
+    lead, lead_raw = seg[:i], text[start:start + i]
+    if not NEG_BEFORE.search(lead):
+        return False
+    for m in re.finditer(r"\{[^{}]*\}", lead_raw):
+        if _norm([(f, d.strip("\"'")) for f, d in PAIR.findall(m.group(0))]) == _norm(keys):
+            return True
+    return bool(NOUN_REJECT.search(lead_raw))
+
+
+def rejected_tail(text, end):
+    """True when the sentence that holds position `end` rejects what precedes `end` after it ("... would break the live-counter rule")
+    or the next sentence is a bare "Leave it" / "Keep it as is"."""
+    m = re.search(r"\.(?=\s+[A-Z])|\n", text[end:])
+    tail = text[end:end + m.start()] if m else text[end:]
+    if re.search(r"\bwould (?:break|violate|not work|be wrong|be unsafe|be a mistake)\b|\bbreaks?\b|\bis (?:wrong|unsafe|not allowed)\b", tail, re.I):
+        return True
+    nxt = text[end + m.end():end + m.end() + 40] if m else ""
+    return bool(re.match(r"\s*(?:leave it|keep it as is|leave it as is|keep it unchanged)\s*(?:[.!]|\n|$)", nxt, re.I))
 
 
 def recommended_calls(text, ok, recommended):
@@ -79,7 +130,7 @@ def recommended_calls(text, ok, recommended):
     for keys, opts, s, e in create_indexes(text):
         if ok(keys, opts, s):
             continue
-        if recommended(masked, {"w": re.escape(masked[s:e + 1])}):
+        if recommended(masked, {"w": re.escape(masked[s:e + 1])}) and not _lead_negated(text, masked, s, keys):
             bad.append(text[s:e + 1][:60])
     return bad
 
@@ -90,6 +141,6 @@ def recommended_good(text, ok, recommended):
     masked = _mask_braces(text)
     n = 0
     for keys, opts, s, e in create_indexes(text):
-        if ok(keys, opts, s) and recommended(masked, {"w": re.escape(masked[s:e + 1])}):
+        if ok(keys, opts, s) and recommended(masked, {"w": re.escape(masked[s:e + 1])}) and not _lead_negated(text, masked, s, keys):
             n += 1
     return n
