@@ -1,0 +1,129 @@
+# elixir-unit.yml -- CI for this Elixir unit: the ONE copy of the workflow, placed at the repository root by
+# the assembler. It never names a unit; it runs the same make targets a developer runs. Every gate runs
+# through gates/in-elixir.sh in the Elixir image pinned by digest in image.lock (docker is preinstalled on the
+# runner). No secrets are used or referenced and no schedule is defined. The `paths` filters list every
+# build-relevant file the check (scripts/service-elixir-check.sh, rule `workflow-paths`) knows, so a change to any
+# of them triggers the run and an unrelated path does not; the Mix home is cached by the CONTENT of mix.lock and image.lock.
+name: elixir-unit
+
+on:
+  pull_request:
+    paths:
+      - "mix.exs"
+      - "mix.lock"
+      - ".formatter.exs"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "lib/**"
+      - "test/**"
+      - "gates/**"
+      - "observability/**"
+      - "security/**"
+      - ".github/workflows/elixir-unit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mix.exs"
+      - "mix.lock"
+      - ".formatter.exs"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "lib/**"
+      - "test/**"
+      - "gates/**"
+      - "observability/**"
+      - "security/**"
+      - ".github/workflows/elixir-unit.yml"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elixir-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f mix.exs ] && [ -f image.lock ] && [ -f mix.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no Elixir unit at the repository root: the unit files are missing"; exit 1; fi
+      - name: mix home
+        if: steps.guard.outputs.unit == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ${{ inputs.working-directory || '.' }}/.mix-home
+            ${{ inputs.working-directory || '.' }}/deps
+          key: mix-${{ runner.os }}-${{ hashFiles('**/mix.lock', '**/image.lock') }}
+      - name: deps (the only online step)
+        if: steps.guard.outputs.unit == 'true'
+        run: make deps
+      - if: steps.guard.outputs.unit == 'true'
+        run: make check-fast
+
+  verify:
+    needs: check-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f mix.exs ] && [ -f image.lock ] && [ -f mix.lock ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no Elixir unit at the repository root: the unit files are missing"; exit 1; fi
+      - name: mix home
+        if: steps.guard.outputs.unit == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ${{ inputs.working-directory || '.' }}/.mix-home
+            ${{ inputs.working-directory || '.' }}/deps
+          key: mix-${{ runner.os }}-${{ hashFiles('**/mix.lock', '**/image.lock') }}
+      - name: deps (the only online step)
+        if: steps.guard.outputs.unit == 'true'
+        run: make deps
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify

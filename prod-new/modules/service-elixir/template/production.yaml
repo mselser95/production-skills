@@ -1,0 +1,81 @@
+# production.yaml -- this unit's production contract (Elixir service).
+#
+# SEMANTIC FACTS ONLY: every threshold and obligation is derived from the org tier policy
+# (production-skills _shared/tier-policy.yaml). <OWNER>/<SERVICE> are slots prod-new substitutes at
+# scaffold time. Same schema as the other service templates (service.language is `elixir`).
+#
+# Test ids below are `file::test name` of an ExUnit test or property, relative to test/ (the name is the string
+# after `test` / `property`).
+
+version: v1
+
+service:
+  name: <SERVICE>
+  language: elixir
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own units-ledger capability: T1 (data-correctness
+    invariants). A real service replaces this with its own ratified answer to prod-new's
+    Phase 1 question 2.
+  policy: production-skills (single source, main)
+
+invariants: []
+
+capabilities:
+  - id: units_ledger
+    class: source_of_truth
+    durability: none (in-memory journal behind the EventStore port; process lifetime only)
+    package: Service.Core, Service.Orchestration
+    verified:
+      conservation: core/ledger_properties_test.exs::any sequence conserves the sum of the applied events and never goes negative
+      idempotency: core/ledger_properties_test.exs::re-applying an admitted event changes nothing
+      no_overdraft: core/ledger_test.exs::an uncovered withdrawal is rejected and leaves the ledger alone
+      recovery_rebuild_from_log: core/ledger_properties_test.exs::replaying the applied log rebuilds the same state
+      journal_before_state: orchestration/ledger_server_test.exs::a failing journal leaves the state unchanged and is counted as a failed command
+      event_validity: core/ledger_test.exs::an event needs a bounded non-empty id and a positive amount
+      http_surface: shell/server_test.exs::serves health, readiness, writes and metrics
+
+implemented:
+  zones_enforced: architecture/architecture_test.exs::core imports nothing from orchestration or shell and calls only pure modules
+  orchestration_has_no_vendor_clients: architecture/architecture_test.exs::orchestration calls no shell module and no vendor client
+  architecture_negative_fixtures: architecture/negative_test.exs::the honest core module stays clean
+  config_in_one_place: architecture/architecture_test.exs::only Service.Shell.Config reads the environment
+  warnings_are_errors: mix.exs#elixirc_options (a warning fails the compile)
+  observability_contract: shell/observability_contract_test.exs::scraped series and emitted spans equal the declared ones
+  trace_propagation: shell/server_test.exs::an incoming traceparent is continued and returned
+  graceful_drain: shell/shutdown_test.exs::a request in flight across shutdown completes, readiness drops first, new connections are refused
+  refuses_bad_config: shell/config_test.exs::the error names the variable and never the value
+  structured_logs: shell/logs_test.exs::logs escape quotes, backslashes and control characters
+
+driven:
+  composition_root: lib/service/shell/server.ex#init
+  config: lib/service/shell/config.ex#from
+  telemetry: lib/service/shell/observability.ex
+  shutdown: lib/service/shell/application.ex#prep_stop
+
+out_of_scope:
+  - deployment_resource_limits: >
+      The Dockerfile ships, but no deployment manifest (CPU and memory limits, replicas, probes
+      wiring) does. The decline lapses the moment a manifest is added.
+  - write_authn: >
+      The write routes carry no authentication; a real service puts its own scheme in the shell.
+  - span_export: >
+      Spans are :telemetry events; no exporter (OpenTelemetry or other) is wired, so no trace leaves the
+      process. A real service binds one in the shell.
+
+scalability:
+  durability_trade: no_durable_writes
+
+auto_recovery:
+  recovery_bound: 30s
+
+data_lifecycle:
+  retention_policy: process-lifetime-only
+  deletion_mechanism: no_subject_data
+
+# Both targets exist in this directory's Makefile and run real commands. `make verify` adds an SBOM and a
+# dependency audit (osv-scanner on mix.lock; network; fails closed). Neither line coverage nor a mutation
+# score is claimed.
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"

@@ -1,0 +1,15 @@
+# Container images the gates and the Dockerfile use, pinned by manifest-list digest (resolved with
+# `docker buildx imagetools inspect`). gates/in-elixir.sh and the Dockerfile read these keys;
+# scripts/service-elixir-check.sh refuses a tag without a digest. image.lock is DATA, never sourced.
+# The full (Debian, buildpack-deps) image is the toolchain: the slim variant ships no CA certificates, so Hex cannot
+# be installed in it. The runtime image is the slim variant of the SAME Elixir/OTP release (the release is built with
+# the matching ERTS libraries and needs no package installed at image build time).
+ELIXIR_IMAGE=elixir:1.20.0-otp-29@sha256:a931fadd86d6909589a6165abe8ac3b07fed014ccd40a751f7de868bc6c4f35b
+RUNTIME_IMAGE=elixir:1.20.0-otp-29-slim@sha256:f3c453e128d6bd431b3efce302a2d1ca86e27ec529e7dd04360fe6b8ef6e42b2
+OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
+# The Hex archive and rebar3 are installed ONCE, online, by `make deps` (gates/deps.sh); neither is shipped in the image.
+# The installer takes the newest release, so the result is compared with these pins and a mismatch fails closed:
+# HEX_VERSION is the archive's version, REBAR3_SHA256 the sha256 of the rebar3 escript. Dependency BYTES are pinned
+# separately, by the outer checksums in mix.lock.
+HEX_VERSION=2.8.0
+REBAR3_SHA256=4df37f2f7570e0b5af15b5dcbad6b7a864202575d94e1d8663166c7643ee3a09
