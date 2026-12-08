@@ -1,0 +1,16 @@
+# The toolchain image of this unit, as DATA (parsed, never sourced). There is no upstream-official Flutter container image.
+# The community image (cirruslabs/flutter) stopped at Flutter 3.44.0 (2026-05) and announces that updates end in 2026, so this unit
+# REBUILDS the image from Google's own release archive: the base image is pinned by manifest-list digest, the SDK archive by the
+# sha256 that Google's release manifest (releases_linux.json) records for it, and `docker build` verifies that checksum before
+# anything is unpacked. gates/in-flutter.sh builds the image when it is absent (`in-flutter.sh --build-image`; the only step of the
+# image's life with network) and refuses an image whose label does not carry these two values.
+BASE_IMAGE=debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FLUTTER_VERSION=3.50.1
+FLUTTER_ARCHIVE_SHA256=4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
+DART_VERSION=3.14.0
+DEBIAN_SNAPSHOT=20261201T000000Z
+DEBIAN_INRELEASE_SHA256=bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870
+PRECACHE_TREE_SHA256=4eab55906e1830399d3af3adff9dcf59af7e7debe56b929bc9c288d20d55c8ee
+# OSV_IMAGE (osv-scanner, published by google/osv-scanner, v2.7.1 of 2026-11-09): reads pubspec.lock for gates/audit.sh. Needs network to
+# reach the advisory database (api.osv.dev); no other gate does.
+OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde

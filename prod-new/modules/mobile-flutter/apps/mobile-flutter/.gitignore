@@ -1,0 +1,10 @@
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.cache/
+coverage/
+*.iml
+.idea/
+.DS_Store

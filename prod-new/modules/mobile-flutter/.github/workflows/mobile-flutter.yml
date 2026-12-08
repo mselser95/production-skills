@@ -1,0 +1,66 @@
+# mobile-flutter.yml: CI for the Flutter unit. NO schedule on purpose (the module check refuses one): it runs on the changes that matter and on a
+# call. Read-only permissions; every action is pinned by commit SHA; no secret is used or referenced. Every gate runs through
+# gates/in-flutter.sh in the toolchain image built from image.lock (the Flutter archive is verified by sha256 while it is built).
+#
+# ONE job, so the ~2 GB toolchain image exists once per run. The image is cached as a tar keyed by the hash of image.lock + the Dockerfile:
+# a hit loads it (`docker load`), a miss builds it and the cache action saves it when the job ends. A miss is a COLD run, which pays the image
+# build (about 2 to 8 minutes, measured 8 minutes on a loaded emulated laptop); it is a cache miss and not a gate. A warm run is expected at
+# about 4 minutes (image load, `pub get`, check-fast, build, audit), which is an estimate from local timings and not a CI measurement.
+name: mobile-flutter
+
+on:
+  pull_request:
+    paths:
+      - "apps/mobile-flutter/**"
+      - ".github/workflows/mobile-flutter.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile-flutter/**"
+      - ".github/workflows/mobile-flutter.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-flutter/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/mobile-flutter
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: toolchain image cache (keyed by image.lock and the Dockerfile)
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ${{ runner.temp }}/mobile-flutter-sdk.tar
+          key: mobile-flutter-sdk-${{ hashFiles('apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile') }}
+      - name: toolchain image (load on a hit, build on a miss)
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/mobile-flutter-sdk.tar
+        run: |
+          # A hit is trusted by its KEY and the image's label only (see the README). A tar that does not load (partial, corrupt) is deleted and
+          # the image is rebuilt in this run, so one bad entry cannot keep the job red until the key changes.
+          if [ -f "$IMAGE_TAR" ] && docker load -i "$IMAGE_TAR"; then
+            echo "toolchain image loaded from the cache"
+          else
+            rm -f "$IMAGE_TAR"
+            make image
+            docker save "$(gates/in-flutter.sh --print-tag)" -o "$IMAGE_TAR"
+          fi
+      - name: restore packages (the one step with network)
+        run: make deps
+      - name: format, analyze, tests (the guard test is part of them), the tools' red controls
+        run: make check-fast
+      - name: release build and size budget
+        run: make build
+      - name: dependency audit (needs the advisory database)
+        run: make audit

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug source set ONLY (Gradle merges src/debug into debug builds and never into release): points the app at a network security config that
+  allows cleartext HTTP to 10.0.2.2, the Android emulator's alias for the host machine's loopback, so a developer can run the app against a
+  local API. The main manifest keeps usesCleartextTraffic="false"; a release build has no network security config at all. The guard test and
+  the module check refuse a cleartext config anywhere else, and any host but 10.0.2.2.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/network_security_config_debug" />
+</manifest>
