@@ -1,0 +1,1 @@
+SELECT @@sql_mode := 'NO_BACKSLASH_ESCAPES';

@@ -29,6 +29,9 @@
 #                            named somewhere in it (LIMIT: it does not check that the column sits in the predicate, nor that the count is acted on: the migration cannot branch)
 #   CLIENT-COMMAND / UNTERMINATED-COMMENT / SQL-MODE-CHANGE   places where the mysql client reads the text differently from this lint (seen against the pinned client): a backslash command
 #                            (\\g ends the statement, \\! runs a shell command), an unterminated /* comment, SET sql_mode (NO_BACKSLASH_ESCAPES changes where a string ends)
+#                            SQL-MODE-CHANGE reads the NAME of every assigned variable (quoted or not, any scope spelling, any item of a list, SET STATEMENT, `:=`) and refuses sql_mode,
+#                            character_set_client / _connection / _results, collation_connection, SET NAMES / CHARACTER SET / CHARSET, and a SET whose name it cannot read
+#   UNSUPPRESSIBLE: CLIENT-COMMAND, UNTERMINATED-COMMENT, SQL-MODE-CHANGE, UNRECOGNISED-STATEMENT, UNRECOGNISED-ALTER (the lint did not read what runs): an `allow` naming one is BAD-SUPPRESSION and waives nothing
 #   ALTER-IGNORE             ALTER IGNORE TABLE: silently DELETES rows that violate a new unique key (seen with ALGORITHM=COPY; INPLACE is refused)
 #   UNRECOGNISED-ALTER       an ALTER TABLE specification this lint does not know (FORCE, PARTITION BY, REMOVE PARTITIONING, ...) on an existing table: closed world, it is refused until acknowledged
 #   UNRECOGNISED-STATEMENT   a statement kind outside the lint's allow list (CALL, PREPARE/EXECUTE, ALTER VIEW, CREATE SERVER, ...): it cannot be judged
@@ -68,7 +71,14 @@ KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELE
 # the mariadb client's own commands (`help` on the pinned client lists them): at the START of a statement the client runs them as commands and then reads the next line as a NEW statement,
 # so a lint that sees one statement ("use mysql\nDROP TABLE user;") is wrong about what runs. Verified one by one against the real client; refused
 CLIENT_WORDS = {"charset", "clear", "connect", "delimiter", "edit", "ego", "exit", "go", "help", "nopager", "notee", "nowarning", "pager", "print", "prompt", "quit", "costs", "rehash",
-                "sandbox", "source", "status", "system", "tee", "use", "warnings"}
+                "sandbox", "source", "status", "system", "tee", "use", "warnings", "?", "resetconnection", "query_attributes"}
+# the rules that mean "the client will run something other than what this lint read", or "the lint could not classify what it read": a parser differential. NO comment waives them
+# (an `allow` naming one is a BAD-SUPPRESSION finding and silences nothing): a human can judge a risk the lint understood, never one it did not see
+UNSUPPRESSIBLE = ("CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER")
+# the variables that change how the client and the server READ the text that follows: a SET of one is a parser differential
+LEXING_VARS = {"sql_mode", "character_set_client", "character_set_connection", "character_set_results", "collation_connection"}
+SCOPE_WORDS = {"GLOBAL", "SESSION", "LOCAL", "PERSIST", "PERSIST_ONLY", "ONE_SHOT"}
+NO_VARIABLE_FIRST = {"TRANSACTION", "PASSWORD", "ROLE", "DEFAULT", "RESOURCE"}   # SET forms that assign no variable (the account ones have their own rule)
 CREATE_KINDS = {"TABLE", "INDEX", "VIEW", "PROCEDURE", "FUNCTION", "TRIGGER", "EVENT", "DATABASE", "SCHEMA", "SEQUENCE"}
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 ALLOW = re.compile(r"ddl-lint:\s*allow\b\s*(\S*)\s*(.*)$", re.I)
@@ -195,6 +205,66 @@ def split_top(toks):
     return parts
 
 
+def _sys_name(nt):
+    """the tokens of ONE assigned name -> (kind, name): kind 'sys' (lower-cased, `@@`, scope prefix and backticks removed), 'user' (@x) or None (cannot be read)"""
+    nt = list(nt)
+    while len(nt) > 1 and nt[0].kind == "word" and nt[0].text.upper() in SCOPE_WORDS:
+        nt = nt[1:]
+    if not nt or any(not (t.kind in ("word", "ident") or (t.kind == "op" and t.text in ".@")) for t in nt):
+        return None, ""
+    s = "".join(t.text for t in nt).lower()
+    if s.startswith("@@"):
+        s = s[2:]
+    elif s.startswith("@"):
+        return "user", s[1:]
+    while True:
+        m = re.match(r"(session|local|global|persist|persist_only)\.(.+)$", s)
+        if not m:
+            break
+        s = m.group(2)
+    return ("sys", s) if s else (None, "")
+
+
+def lexing_change(toks):
+    """a SET (or a `:=` assignment) that changes how the text that follows is read -> a reason, else None. A SET whose assigned variable cannot be read is a refusal too"""
+    for k in range(1, len(toks) - 1):   # `@@var := x` anywhere
+        if toks[k].kind == "op" and toks[k].text == ":" and toks[k + 1].kind == "op" and toks[k + 1].text == "=":
+            j = k
+            while j > 0 and (toks[j - 1].kind in ("word", "ident") or (toks[j - 1].kind == "op" and toks[j - 1].text in ".@")):
+                j -= 1
+            while j < k and not (toks[j].text.startswith("@") and toks[j].kind in ("word", "op")):
+                j += 1
+            kind, name = _sys_name(toks[j:k])
+            if kind == "sys" and name in LEXING_VARS:
+                return "`:=` assigns %s, which changes how the text that follows is read" % name
+    if not toks or toks[0].kind != "word" or toks[0].text.upper() != "SET":
+        return None
+    body = toks[1:]
+    if body and body[0].kind == "word" and body[0].text.upper() == "STATEMENT":   # SET STATEMENT v = x [, ...] FOR stmt
+        depth, end = 0, len(body)
+        for k, t in enumerate(body):
+            if t.kind == "op" and t.text == "(": depth += 1
+            elif t.kind == "op" and t.text == ")": depth -= 1
+            elif depth == 0 and t.kind == "word" and t.text.upper() == "FOR": end = k; break
+        body = body[1:end]
+    for part in split_top(body):
+        p = list(part)
+        up = [t.text.upper() if t.kind == "word" else "" for t in p[:2]]
+        if up[:1] in (["NAMES"], ["CHARSET"]) or up == ["CHARACTER", "SET"]:
+            return "SET NAMES / CHARACTER SET / CHARSET changes the character set the client and server read the text with"
+        if up[:1] and up[0] in NO_VARIABLE_FIRST:
+            continue
+        eq = next((k for k, t in enumerate(p) if t.kind == "op" and (t.text == "=" or (t.text == ":" and k + 1 < len(p) and p[k + 1].text == "="))), None)
+        if eq is None:
+            return "a SET whose assigned variable cannot be determined (no `name =` form)"
+        kind, name = _sys_name(p[:eq])
+        if kind is None:
+            return "a SET whose assigned variable cannot be determined"
+        if kind == "sys" and name in LEXING_VARS:
+            return "SET %s changes how the client and server read the text that follows" % name
+    return None
+
+
 def has(ws, *seq):
     n = len(seq)
     return any(ws[i:i + n] == list(seq) for i in range(len(ws) - n + 1))
@@ -308,8 +378,9 @@ def lint_file(path, raw, out):
             add("UNTERMINATED-COMMENT", idx, sl, "an unterminated /* ... */ comment: the client sends the text after it, the lint cannot see where the statement ends")
         if any(t.kind == "op" and t.text == "\\" for t in toks):
             add("CLIENT-COMMAND", idx, sl, "a backslash outside a string: a mysql client command (\\g ends the statement, \\! runs a shell command, seen): the text after it is a different statement than the lint reads")
-        if w0 == "SET" and any("SQL_MODE" in x for x in ws):
-            add("SQL-MODE-CHANGE", idx, sl, "SET sql_mode changes how the client and server read the text that follows (NO_BACKSLASH_ESCAPES: the client then splits `'a\\'; SELECT 2;` differently from this lint, seen)")
+        lex = lexing_change(toks)
+        if lex:
+            add("SQL-MODE-CHANGE", idx, sl, "%s (NO_BACKSLASH_ESCAPES: the client then splits `'a\\'; SELECT 2;` differently from this lint, seen)" % lex)
         if w0.lower() in CLIENT_WORDS:
             add("CLIENT-COMMAND", idx, sl, "`%s` at the start of a statement is a mysql CLIENT command (seen against the pinned client): it runs as a command and the next line starts a new statement the lint does not see" % w0.lower()); continue
         if w0 not in KNOWN_FIRST:
@@ -513,6 +584,8 @@ def lint_file(path, raw, out):
         rule, reason = m.group(1), m.group(2).strip().rstrip("*/").strip()
         if rule not in RULES:
             out.append(("UNKNOWN-RULE", path, ln, "suppression names an unknown rule %r" % rule)); continue
+        if rule in UNSUPPRESSIBLE:
+            out.append(("BAD-SUPPRESSION", path, ln, "%s means the client reads something other than what this lint read (or the lint could not classify it): no comment waives it" % rule)); continue
         if len(reason) < MIN_REASON:
             out.append(("NO-REASON", path, ln, "a suppression needs a reason of at least %d characters; it suppresses nothing" % MIN_REASON)); continue
         tgt = None

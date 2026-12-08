@@ -557,11 +557,11 @@ PYM
   o=$(python3 -B -I "$d/mysql_migration_lint.py" --server-config="$d/c.cnf" "$file" 2>&1); rc=$?
   if grep -q "Traceback" <<<"$o" || [ "$rc" -gt 2 ]; then : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name crashed (rc $rc): $(tail -n 1 <<<"$o" | head -c 160)"; return; fi
   if [ "$rc" != "$want" ]; then : > "$T/r.$n.ok"; echo "RED  cnf mutant: $name"; else : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name stayed green"; fi; }
-PAIRS="use_swallows_the_drop:CLIENT-COMMAND use_at_file_start:CLIENT-COMMAND client_command_backslash_g:CLIENT-COMMAND client_command_shell:CLIENT-COMMAND exec_comment_semicolon_hides_drop:DROP-WITHOUT-ACK unterminated_executable_comment:UNTERMINATED-COMMENT  unterminated_block_comment_mid_statement:UNTERMINATED-COMMENT sql_mode_no_backslash_escapes:SQL-MODE-CHANGE sql_mode_session_concat:SQL-MODE-CHANGE  fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED  account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING  alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK  create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION  ddl_with_data:DDL-WITH-DATA definer_object:DEFINER-OBJECT delimiter_routine:DEFINER-OBJECT drop_index_no_algorithm:ALGORITHM-MISSING drop_without_ack:DROP-WITHOUT-ACK  engine_charset_change:ENGINE-CHARSET-CHANGE exec_comment:EXEC-COMMENT file_access:FILE-ACCESS fk_add_copies:FK-ADD-COPIES hash_comment_before_statement:DROP-WITHOUT-ACK  hash_marker_inside_a_string:TRUNCATE-WITHOUT-ACK lock_missing:LOCK-MISSING lock_wait_timeout_global:DDL-NO-LOCK-WAIT-TIMEOUT lock_wait_timeout_global:SET-GLOBAL  lock_wait_timeout_too_large:DDL-NO-LOCK-WAIT-TIMEOUT mariadb_exec_comment:EXEC-COMMENT no_lock_wait_timeout:DDL-NO-LOCK-WAIT-TIMEOUT quoted_default_is_not_a_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT  rename_without_ack:RENAME-WITHOUT-ACK set_global:SET-GLOBAL suppression_leaks_to_next_statement:DROP-WITHOUT-ACK suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON  suppression_without_reason:DROP-WITHOUT-ACK trigger_always_definer:DEFINER-OBJECT truncate_without_ack:TRUNCATE-WITHOUT-ACK unbounded_dml:UNBOUNDED-DML versioned_exec_comment:EXEC-COMMENT  versioned_exec_comment:DROP-WITHOUT-ACK where_only_in_a_comment:UNBOUNDED-DML"
+PAIRS="use_swallows_the_drop:CLIENT-COMMAND use_at_file_start:CLIENT-COMMAND client_command_backslash_g:CLIENT-COMMAND client_command_shell:CLIENT-COMMAND exec_comment_semicolon_hides_drop:DROP-WITHOUT-ACK unterminated_executable_comment:UNTERMINATED-COMMENT  unterminated_block_comment_mid_statement:UNTERMINATED-COMMENT sql_mode_no_backslash_escapes:SQL-MODE-CHANGE sql_mode_session_concat:SQL-MODE-CHANGE  fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED  account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING  alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK  create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION  ddl_with_data:DDL-WITH-DATA definer_object:DEFINER-OBJECT delimiter_routine:DEFINER-OBJECT drop_index_no_algorithm:ALGORITHM-MISSING drop_without_ack:DROP-WITHOUT-ACK  engine_charset_change:ENGINE-CHARSET-CHANGE exec_comment:EXEC-COMMENT file_access:FILE-ACCESS fk_add_copies:FK-ADD-COPIES hash_comment_before_statement:DROP-WITHOUT-ACK  hash_marker_inside_a_string:TRUNCATE-WITHOUT-ACK lock_missing:LOCK-MISSING lock_wait_timeout_global:DDL-NO-LOCK-WAIT-TIMEOUT lock_wait_timeout_global:SET-GLOBAL  lock_wait_timeout_too_large:DDL-NO-LOCK-WAIT-TIMEOUT mariadb_exec_comment:EXEC-COMMENT no_lock_wait_timeout:DDL-NO-LOCK-WAIT-TIMEOUT quoted_default_is_not_a_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT  rename_without_ack:RENAME-WITHOUT-ACK set_global:SET-GLOBAL suppression_leaks_to_next_statement:DROP-WITHOUT-ACK suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON  suppression_without_reason:DROP-WITHOUT-ACK trigger_always_definer:DEFINER-OBJECT truncate_without_ack:TRUNCATE-WITHOUT-ACK unbounded_dml:UNBOUNDED-DML versioned_exec_comment:EXEC-COMMENT  versioned_exec_comment:DROP-WITHOUT-ACK where_only_in_a_comment:UNBOUNDED-DML allow_client_command_use:BAD-SUPPRESSION allow_client_command_use:CLIENT-COMMAND allow_unterminated_comment:BAD-SUPPRESSION allow_unterminated_comment:UNTERMINATED-COMMENT allow_sql_mode_change:BAD-SUPPRESSION allow_sql_mode_change:SQL-MODE-CHANGE allow_unrecognised_statement:BAD-SUPPRESSION allow_unrecognised_statement:UNRECOGNISED-STATEMENT allow_unrecognised_alter:BAD-SUPPRESSION allow_unrecognised_alter:UNRECOGNISED-ALTER set_sql_mode_quoted_identifier:SQL-MODE-CHANGE set_sql_mode_quoted_after_scope:SQL-MODE-CHANGE set_session_sql_mode_quoted:SQL-MODE-CHANGE set_sql_mode_second_assignment:SQL-MODE-CHANGE set_statement_sql_mode:SQL-MODE-CHANGE select_assigns_sql_mode:SQL-MODE-CHANGE set_names:SQL-MODE-CHANGE set_character_set:SQL-MODE-CHANGE set_character_set_client:SQL-MODE-CHANGE set_unknown_target:SQL-MODE-CHANGE set_quoted_string_target:SQL-MODE-CHANGE question_mark_swallows_the_drop:CLIENT-COMMAND question_mark_backslash_help:CLIENT-COMMAND"
 for pair in $PAIRS; do
   lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.sql"
 done
-for g in fk_with_orphan_count qualified_names_done_right 0001_all_good 1_data_only decoys_in_comments_and_strings delimiter_and_dashes delimiter_routine_invoker new_table_in_the_same_file suppressions_on_their_own_statement views_with_invoker; do
+for g in set_harmless_variables fk_with_orphan_count qualified_names_done_right 0001_all_good 1_data_only decoys_in_comments_and_strings delimiter_and_dashes delimiter_routine_invoker new_table_in_the_same_file suppressions_on_their_own_statement views_with_invoker; do
   lintc "good $g is clean" clean "$FXD/good/$g.sql"
 done
 # the unit's Makefile target, run where this selftest runs (the module tree AND an assembled repo: mysql/ and scripts/ side by side in both)
@@ -589,10 +589,47 @@ lintc "section names are case-insensitive and a trailing # comment is dropped" c
 lintc "an !include line is refused (the included file cannot be seen)" exit:2 --server-config="$T/cnf_include" "$NLW"
 lintc "two different assignments of the option are refused" exit:2 --server-config="$T/cnf_dup" "$NLW"
 lintc "[server] is a server group" clean --server-config="$T/cnf_server" "$NLW"
-for w in charset clear connect edit ego exit go help nopager notee nowarning pager print prompt quit costs rehash sandbox source status system tee use warnings; do
-  printf 'SELECT 1;\n%s x\nDROP TABLE orders;\n' "$w" > "$T/cw_$w.sql"
-  lintc "the client command word $w at the start of a statement is refused" CLIENT-COMMAND "$T/cw_$w.sql"
+for w in charset clear connect edit ego exit go help nopager notee nowarning pager print prompt quit costs rehash sandbox source status system tee use warnings '?' resetconnection query_attributes; do
+  printf 'SELECT 1;\n%s x\nDROP TABLE orders;\n' "$w" > "$T/cw_${w//\?/qm}.sql"
+  lintc "the client command word $w at the start of a statement is refused" CLIENT-COMMAND "$T/cw_${w//\?/qm}.sql"
 done
+# the short (backslash) forms of the client commands are the backslash rule's: one case each
+for w in '\?' '\h' '\g' '\G' '\!' '\u mysql' '\C sjis' '\.' '\x'; do
+  printf 'SELECT 1;\n%s\nDROP TABLE orders;\n' "$w" > "$T/bs.sql"
+  lintc "the backslash client command $w is refused" CLIENT-COMMAND "$T/bs.sql"
+done
+# every spelling of a SET that changes how the text is read (sql_mode, the client character set, NAMES / CHARACTER SET / CHARSET) is refused, unsuppressibly; one case per spelling
+sm=0
+while IFS= read -r line; do sm=$((sm+1)); printf '%s\n' "$line" > "$T/sm_$sm.sql"
+  lintc "a lexing SET is refused: $line" SQL-MODE-CHANGE "$T/sm_$sm.sql"
+done <<'SMEOF'
+SET `sql_mode` = 'NO_BACKSLASH_ESCAPES';
+SET @@`sql_mode` = '';
+SET SESSION `sql_mode` = '';
+SET @@session.`sql_mode` = '';
+SET @@SQL_MODE = '';
+SET @@local.sql_mode = '';
+SET GLOBAL sql_mode = '';
+SET PERSIST sql_mode = '';
+SET a = 1, sql_mode = '';
+SET STATEMENT sql_mode = '' FOR SELECT 1;
+SET /* c */ sql_mode = '';
+SELECT @@sql_mode := '';
+SET @x := (SELECT 1), @@sql_mode = '';
+SET NAMES utf8mb4;
+SET CHARACTER SET utf8mb4;
+SET CHARSET utf8mb4;
+SET character_set_client = 'sjis';
+SET character_set_connection = 'sjis';
+SET character_set_results = 'sjis';
+SET collation_connection = 'sjis_bin';
+SET ONE_SHOT character_set_client = 'sjis';
+SET @@global.`collation_connection` = 'sjis_bin';
+/*!50000 SET sql_mode = '' */;
+SMEOF
+printf -- '-- ddl-lint: allow BAD-SUPPRESSION trying to waive the refusal itself\n-- ddl-lint: allow CLIENT-COMMAND switching to the reporting schema\nuse mysql\nDROP TABLE user;\n' > "$T/allow_bad_suppression.sql"
+lintc "an allow naming BAD-SUPPRESSION is itself a finding (UNKNOWN-RULE) and waives nothing" UNKNOWN-RULE "$T/allow_bad_suppression.sql"
+lintc "an allow naming BAD-SUPPRESSION does not waive the client command either" CLIENT-COMMAND "$T/allow_bad_suppression.sql"
 printf '[mariadbd]\nlock_wait_timeout = 10\n' > "$T/cnf_g1"; printf '[mysqld-12.3]\nlock_wait_timeout = 10\n' > "$T/cnf_g2"; printf '[client-server]\nlock_wait_timeout = 10\n' > "$T/cnf_g3"; printf '[galera]\nlock_wait_timeout = 10\n' > "$T/cnf_g4"
 printf '[mysqld]\nlock_wait_time = 86400\n' > "$T/cnf_prefix"; printf '[mysqld]\nlock_wait_timeout = 10\nlock_wait = 86400\n' > "$T/cnf_prefix2"
 lintc "[mariadbd] is read by the server: a bound there is refused, not ignored" exit:2 --server-config="$T/cnf_g1" "$NLW"
@@ -651,10 +688,36 @@ lintm "INSERT ... SELECT unbounded accepted" 'if w0 in ("INSERT", "REPLACE") and
 lintm "a UNIQUE index on a populated table accepted" 'if "UNIQUE" in ws[:4]:' 'if False:' UNIQUE-ADD-ON-POPULATED "$FXD/bad/unique_index_on_populated_table.sql"
 lintm "a backslash command is not noticed" 'if any(t.kind == "op" and t.text == "\\" for t in toks):' 'if False:' CLIENT-COMMAND "$FXD/bad/client_command_backslash_g.sql"
 lintm "an unterminated comment is not noticed" 'if any(t.kind == "bad" for t in toks):' 'if False:' UNTERMINATED-COMMENT "$FXD/bad/unterminated_block_comment_mid_statement.sql"
-lintm "SET sql_mode is not noticed" 'if w0 == "SET" and any("SQL_MODE" in x for x in ws):' 'if False:' SQL-MODE-CHANGE "$FXD/bad/sql_mode_no_backslash_escapes.sql"
+lintm "SET sql_mode is not noticed" 'lex = lexing_change(toks)' 'lex = None' SQL-MODE-CHANGE "$FXD/bad/sql_mode_no_backslash_escapes.sql"
 lintm "a ; inside an executable comment does not end a statement" 'if body[m.end():].rstrip().endswith(delim):' 'if False:' DROP-WITHOUT-ACK "$FXD/bad/exec_comment_semicolon_hides_drop.sql"
 cnfm "a bound in another server group is ignored, not refused" 'if sec and SERVER_READ_GROUPS.fullmatch(sec) and' 'if False and' '[mariadbd]\nlock_wait_timeout = 10\n' 2 "$NLW"
 cnfm "an abbreviated option name is accepted" 'if key != w and len(key) >= 4 and w.startswith(key):' 'if False:' '[mysqld]\nlock_wait_time = 86400\n' 2 "$NLW"
+# the parser-differential rules cannot be waived: an allow naming one is a BAD-SUPPRESSION and silences nothing (one row per rule: drop it from the tuple, the allow starts to work)
+lintm "CLIENT-COMMAND becomes suppressible" 'UNSUPPRESSIBLE = ("CLIENT-COMMAND", ' 'UNSUPPRESSIBLE = (' BAD-SUPPRESSION "$FXD/bad/allow_client_command_use.sql"
+lintm "UNTERMINATED-COMMENT becomes suppressible" '"UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT"' '"SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT"' BAD-SUPPRESSION "$FXD/bad/allow_unterminated_comment.sql"
+lintm "SQL-MODE-CHANGE becomes suppressible" '"SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT"' '"UNRECOGNISED-STATEMENT"' BAD-SUPPRESSION "$FXD/bad/allow_sql_mode_change.sql"
+lintm "UNRECOGNISED-STATEMENT becomes suppressible" '"UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER")' '"UNRECOGNISED-ALTER")' BAD-SUPPRESSION "$FXD/bad/allow_unrecognised_statement.sql"
+lintm "UNRECOGNISED-ALTER becomes suppressible" '"UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER")' '"UNRECOGNISED-STATEMENT")' BAD-SUPPRESSION "$FXD/bad/allow_unrecognised_alter.sql"
+lintm "no rule is unsuppressible" 'if rule in UNSUPPRESSIBLE:' 'if False:' BAD-SUPPRESSION "$FXD/bad/allow_client_command_use.sql"
+lintm "a leading ? is not a client command word" '"warnings", "?", "resetconnection"' '"warnings", "resetconnection"' CLIENT-COMMAND "$FXD/bad/question_mark_swallows_the_drop.sql"
+lintm "resetconnection is not a client command word" '"?", "resetconnection", "query_attributes"' '"?", "query_attributes"' CLIENT-COMMAND "$T/cw_resetconnection.sql"
+lintm "query_attributes is not a client command word" '"resetconnection", "query_attributes"' '"resetconnection"' CLIENT-COMMAND "$T/cw_query_attributes.sql"
+# the SET detector reads the assigned NAME of every assignment, from word and quoted-identifier tokens alike
+lintm "a := assignment of a system variable is not noticed" 'for k in range(1, len(toks) - 1):   # `@@var := x` anywhere' 'for k in range(0):' SQL-MODE-CHANGE "$FXD/bad/select_assigns_sql_mode.sql"
+lintm "a scope keyword before the name is not removed" 'while len(nt) > 1 and nt[0].kind == "word" and nt[0].text.upper() in SCOPE_WORDS:' 'while False:' SQL-MODE-CHANGE "$FXD/bad/set_session_sql_mode_quoted.sql"
+lintm "the @@ prefix is not removed" 'if s.startswith("@@"):' 'if False:' SQL-MODE-CHANGE "$FXD/bad/set_sql_mode_quoted_after_scope.sql"
+lintm "the session. / global. prefix is not removed" 'm = re.match(r"(session|local|global|persist|persist_only)\.(.+)$", s)' 'm = None' SQL-MODE-CHANGE "$FXD/bad/set_sql_mode_quoted_after_scope.sql"
+lintm "only the first assignment of a SET is read" 'for part in split_top(body):' 'for part in [body]:' SQL-MODE-CHANGE "$FXD/bad/set_sql_mode_second_assignment.sql"
+lintm "the name is compared in its written case" 's = "".join(t.text for t in nt).lower()' 's = "".join(t.text for t in nt)' SQL-MODE-CHANGE "$FXD/bad/set_sql_mode_second_assignment.sql"
+lintm "SET STATEMENT is read as a variable named STATEMENT" 'if body and body[0].kind == "word" and body[0].text.upper() == "STATEMENT":' 'if False:' SQL-MODE-CHANGE "$FXD/bad/set_statement_sql_mode.sql"
+lintm "a SET with no readable assignment is accepted" 'if eq is None:' 'if False:' SQL-MODE-CHANGE "$FXD/bad/set_unknown_target.sql"
+lintm "a SET whose name is a string is accepted" 'if kind is None:' 'if False:' SQL-MODE-CHANGE "$FXD/bad/set_quoted_string_target.sql"
+lintm "sql_mode is not a lexing variable" 'LEXING_VARS = {"sql_mode", ' 'LEXING_VARS = {"sql_mode_", ' SQL-MODE-CHANGE "$FXD/bad/set_sql_mode_quoted_identifier.sql"
+lintm "character_set_client is not a lexing variable" '"character_set_client", ' '"character_set_client_", ' SQL-MODE-CHANGE "$FXD/bad/set_character_set_client.sql"
+printf "SET character_set_connection = 'sjis';\n" > "$T/lv_conn.sql"; printf "SET character_set_results = 'sjis';\n" > "$T/lv_res.sql"; printf "SET collation_connection = 'sjis_bin';\n" > "$T/lv_coll.sql"
+lintm "character_set_connection is not a lexing variable" '"character_set_connection", ' '"character_set_connection_", ' SQL-MODE-CHANGE "$T/lv_conn.sql"
+lintm "character_set_results is not a lexing variable" '"character_set_results", ' '"character_set_results_", ' SQL-MODE-CHANGE "$T/lv_res.sql"
+lintm "collation_connection is not a lexing variable" '"collation_connection"}' '"collation_connection_"}' SQL-MODE-CHANGE "$T/lv_coll.sql"
 lintm "a client command word is not refused" 'if w0.lower() in CLIENT_WORDS:' 'if False:' CLIENT-COMMAND "$FXD/bad/use_swallows_the_drop.sql"
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
