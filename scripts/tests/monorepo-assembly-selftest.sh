@@ -53,7 +53,7 @@ U6=(--module monorepo-root --unit service-go:catalog --unit service-rust:billing
 slots_for() { # the slots one module declares (an unknown or undeclared slot is exit 2)
   case "$1" in
     monorepo-root) echo "--slot REPO=demo-repo" ;;
-    design-system | web-react | web-vue) echo "--slot SCOPE=demo" ;;
+    design-system | web-react | web-vue | mobile-react-native) echo "--slot SCOPE=demo" ;;
     service-go | service-rust) echo "--slot SERVICE=catalog --slot OWNER=demo-owner" ;;
     service-python) echo "--slot SERVICE=catalog --slot PACKAGE=catalog --slot OWNER=demo-owner" ;;
     *) echo "" ;;
@@ -110,19 +110,19 @@ github_root_ok() {
 # ---- each manifest is accepted by the assembler on its own (one case per module)
 # A package module REQUIRES monorepo-root (its manifest says so), and web-react also design-system (its app depends on
 # @SCOPE/ui and @SCOPE/theme): "alone" for them means with what the manifest requires and nothing else.
-for m in monorepo-root design-system web-react web-vue service-go service-rust service-python db-postgres; do
+for m in monorepo-root design-system web-react web-vue mobile-react-native service-go service-rust service-python db-postgres; do
   req=(); lbl="alone"
   case "$m" in
     design-system) req=(--module monorepo-root --slot REPO=demo-repo); lbl="with the root and nothing else" ;;
     web-react) req=(--module monorepo-root --module design-system --slot REPO=demo-repo); lbl="with the root and design-system and nothing else" ;;
-    web-vue) req=(--module monorepo-root --module design-system --module web-react --slot REPO=demo-repo); lbl="with the root, design-system and web-react (the packages it shares) and nothing else" ;;
+    web-vue | mobile-react-native) req=(--module monorepo-root --module design-system --module web-react --slot REPO=demo-repo); lbl="with the root, design-system and web-react (the packages it shares) and nothing else" ;;
   esac
   # shellcheck disable=SC2046
   expect "manifest of $m is accepted $lbl (layout monorepo)" 0 "slots remaining: 0" \
     A "$mods" --dest "$tmp/alone-$m" --layout monorepo --module "$m" "${req[@]}" $(slots_for "$m")
 done
 # NEGATIVE: each package module WITHOUT the root is refused by the assembler (exit 1, the requires message) and writes no tree
-for m in design-system web-react web-vue; do
+for m in design-system web-react web-vue mobile-react-native; do
   expect "manifest of $m WITHOUT monorepo-root is refused (exit 1, requires message)" 1 "module $m requires module monorepo-root, which is not selected" \
     A "$mods" --dest "$tmp/noroot-$m" --layout monorepo --module "$m" --slot SCOPE=demo
   [[ ! -e "$tmp/noroot-$m" ]] && pass "$m without monorepo-root: no tree written" || fail "$m without monorepo-root: $tmp/noroot-$m exists"
@@ -131,6 +131,10 @@ done
 expect "web-vue with the root and design-system but WITHOUT web-react is refused (exit 1, the requires message names web-react)" 1 "module web-vue requires module web-react, which is not selected" \
   A "$mods" --dest "$tmp/nowr-web-vue" --layout monorepo --module monorepo-root --module design-system --module web-vue --slot REPO=demo-repo --slot SCOPE=demo
 [[ ! -e "$tmp/nowr-web-vue" ]] && pass "web-vue without web-react: no tree written" || fail "web-vue without web-react: $tmp/nowr-web-vue exists"
+# NEGATIVE: the mobile app with the root and design-system but WITHOUT web-react is refused naming web-react (the same shared packages)
+expect "mobile-react-native with the root and design-system but WITHOUT web-react is refused (exit 1, the requires message names web-react)" 1 "module mobile-react-native requires module web-react, which is not selected" \
+  A "$mods" --dest "$tmp/nowr-mobile" --layout monorepo --module monorepo-root --module design-system --module mobile-react-native --slot REPO=demo-repo --slot SCOPE=demo
+[[ ! -e "$tmp/nowr-mobile" ]] && pass "mobile-react-native without web-react: no tree written" || fail "mobile-react-native without web-react: $tmp/nowr-mobile exists"
 # NEGATIVE: web-react with the root but WITHOUT design-system is refused naming design-system (its app depends on @SCOPE/ui and @SCOPE/theme)
 expect "web-react with the root but WITHOUT design-system is refused (exit 1, the requires message names design-system)" 1 "module web-react requires module design-system, which is not selected" \
   A "$mods" --dest "$tmp/nods-web-react" --layout monorepo --module monorepo-root --module web-react --slot REPO=demo-repo --slot SCOPE=demo
@@ -222,8 +226,12 @@ done
 
 # ---- the assembly: monorepo-root + design-system + a service, real manifests, no corrected copies
 D="$tmp/repo"
-expect "assemble monorepo-root + design-system + web-react + web-vue + service-python" 0 "slots remaining: 0" \
-  A "$mods" --dest "$D" --layout monorepo --module monorepo-root --module design-system --module web-react --module web-vue --module service-python "${SL[@]}"
+expect "assemble monorepo-root + design-system + web-react + web-vue + mobile-react-native + service-python" 0 "slots remaining: 0" \
+  A "$mods" --dest "$D" --layout monorepo --module monorepo-root --module design-system --module web-react --module web-vue --module mobile-react-native --module service-python "${SL[@]}"
+# the same without the mobile app (DM): the combined assembly must hold every file of the web apps and the design system EXACTLY as that one does
+DM="$tmp/repo-nomobile"
+expect "assemble the same without mobile-react-native" 0 "slots remaining: 0" \
+  A "$mods" --dest "$DM" --layout monorepo --module monorepo-root --module design-system --module web-react --module web-vue --module service-python "${SL[@]}"
 [[ -d "$D" ]] || { echo "$ok ok, $((bad + 1)) failed (nothing assembled, later cases not run)"; exit 1; }
 G="$tmp/repo-go"
 expect "assemble monorepo-root + design-system + web-react + service-go" 0 "slots remaining: 0" \
@@ -262,6 +270,24 @@ for t in "$D" "$G"; do
     && pass "$n: the service is under services/catalog" || fail "$n: service not under services/catalog"
 done
 if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$S7" "$S6" "$DN" "$WR" >/dev/null; then fail "eleven/six-unit trees, no-web-react and web-react-with-its-requirements trees: slot placeholders or literals left"; else pass "eleven/six-unit trees, no-web-react and web-react-with-its-requirements trees: no slot placeholder or literal left"; fi
+# ---- the mobile app in the combined assembly: where it lands, how it is scoped, and that it moves nothing of the web apps or the design system
+if [[ -d "$DM" && -f "$D/apps/mobile/package.json" && -f "$D/apps/mobile/app.json" && -f "$D/apps/mobile/index.ts" && ! -e "$D/apps/README.md" && ! -e "$D/packages/mobile" && ! -e "$D/apps/mobile/node_modules" ]] \
+  && grep -q '"name": "@demo/mobile"' "$D/apps/mobile/package.json" && grep -q '"@demo/tokens": "workspace:\*"' "$D/apps/mobile/package.json" \
+  && grep -q '"@demo/api-client": "workspace:\*"' "$D/apps/mobile/package.json" && grep -q '"react": "catalog:rn"' "$D/apps/mobile/package.json" \
+  && grep -qF "from '@demo/tokens/json'" "$D/apps/mobile/src/ui/tokens.ts" && grep -qF -- "--filter @demo/tokens run build" "$D/apps/mobile/package.json"; then
+  pass "combined assembly: the mobile app is at apps/mobile, scoped (@demo/mobile, @demo/tokens, @demo/api-client, the rn catalog), with no module README or script placed"
+else fail "combined assembly: the mobile app is misplaced or not scoped"; fi
+[[ ! -e "$D/scripts/mobile-react-native-check.sh" && ! -e "$D/scripts/mobile_react_native_check.py" && ! -e "$D/scripts/tests/mobile-react-native-selftest.sh" ]] \
+  && pass "combined assembly: the mobile module's own check and selftest are not placed (exclude scripts/**)" || fail "combined assembly: a mobile module script was placed"
+mv_out=""
+for p in apps/web apps/web-vue packages/format packages/api-client packages/tokens packages/theme packages/ui apps/gallery; do
+  diff -r "$DM/$p" "$D/$p" >/dev/null 2>&1 || mv_out+=" $p"
+done
+[[ -z "$mv_out" ]] && pass "combined assembly: adding mobile-react-native moves no file of the web apps, web-react's packages or the design system (every one is byte-identical to the assembly without it)" || fail "combined assembly: files moved by adding the mobile app:$mv_out"
+diff <(cd "$DM" && find . -type f -not -path './apps/mobile/*' | sort) <(cd "$D" && find . -type f -not -path './apps/mobile/*' | sort) >/dev/null 2>&1 \
+  && pass "combined assembly: the only files the mobile app adds are under apps/mobile (the root files differ only by content: catalog, inventory)" || fail "combined assembly: the mobile app adds files outside apps/mobile"
+grep -q 'mobile' "$D/repo.yaml" && grep -q '{ id: "mobile", kind: "app", language: "ts", path: "apps/mobile" }' "$D/repo.yaml" \
+  && pass "combined assembly: the generated repo.yaml lists the mobile unit (app, ts, apps/mobile)" || fail "combined assembly: repo.yaml has no mobile unit"
 "$py" - "$D" "$G" "$S7" "$WR" <<'E' && pass "one root package.json with packageManager, one pnpm-workspace.yaml, no lockfile shipped (it is generated by make lock), all at the root" || fail "root files: see above"
 import os, sys, json
 bad = []
@@ -445,14 +471,17 @@ VUE_ONLY = ['@testing-library/vue', '@vitejs/plugin-vue', '@vue/compiler-sfc', '
 for c, ent in named_cats.items():
     for k, v in ent.items():
         if not re.fullmatch(r"\d+\.\d+\.\d+", str(v)): bad.append("named catalog %s: %s=%r is not an exact version" % (c, k, v))
-        if (c, k) not in used_named and os.path.isdir(root + "/apps/web-vue"): bad.append("named catalog entry %s/%s is used by no package" % (c, k))
+        if (c, k) not in used_named and os.path.isdir(root + "/apps/" + ("mobile" if c == "rn" else "web-vue")): bad.append("named catalog entry %s/%s is used by no package" % (c, k))
+# the entries only the mobile module's app uses: unused in an assembly without it, the same way
+MOBILE_ONLY = ['@babel/core', '@react-native/eslint-plugin', '@react-native/jest-preset', '@testing-library/react-native', '@types/jest', 'babel-preset-expo', 'eslint-plugin-expo', 'eslint-plugin-react-hooks', 'expo', 'expo-build-properties', 'expo-secure-store', 'jest', 'jest-expo', 'react-native', 'react-native-safe-area-context', 'react-server-dom-webpack', 'test-renderer']
 for k in cat:
+    if k in MOBILE_ONLY and not os.path.isdir(root + "/apps/mobile"): continue
     if k in VUE_ONLY and not os.path.isdir(root + "/apps/web-vue"): continue
     if k not in names: bad.append("catalog entry %s is used by no package" % k)
 for b in bad: print("  " + b)
 sys.exit(1 if bad or not names else 0)
 E
-"$py" - "$DN" <<'E' && pass "assembly WITHOUT web-react: the catalog entries used by no package are exactly fast-check, zod and the entries only the web-vue app uses (the gallery of the design-system uses the browser runner, the scanner, the bundler and its plugin) (accepted: the settings check has no unused-catalog rule; the invariant above needs web-react)" || fail "catalog in the assembly without web-react"
+"$py" - "$DN" <<'E' && pass "assembly WITHOUT web-react: the catalog entries used by no package are exactly fast-check, zod and the entries only the web-vue and mobile apps use (the gallery of the design-system uses the browser runner, the scanner, the bundler and its plugin) (accepted: the settings check has no unused-catalog rule; the invariant above needs web-react)" || fail "catalog in the assembly without web-react"
 import sys, json, glob, yaml
 root = sys.argv[1]
 cat = yaml.safe_load(open(root + "/pnpm-workspace.yaml"))["catalog"]
@@ -463,9 +492,10 @@ for p in glob.glob(root + "/packages/*/package.json") + glob.glob(root + "/apps/
         names.update(k for k, v in d.get(f, {}).items() if v == "catalog:")
 unused = sorted(k for k in cat if k not in names)
 print("  unused:", unused)
-# without web-vue the entries only its app uses are unused too (the same list as the invariant above)
+# without web-vue and mobile the entries only their apps use are unused too (the same lists as the invariant above)
 VUE_ONLY = ['@testing-library/vue', '@vitejs/plugin-vue', '@vue/compiler-sfc', '@vue/eslint-config-typescript', '@vue/test-utils', 'eslint', 'eslint-plugin-vue', 'typescript-eslint', 'vue', 'vue-eslint-parser', 'vue-tsc']
-sys.exit(0 if unused == sorted(["fast-check", "zod"] + VUE_ONLY) else 1)
+MOBILE_ONLY = ['@babel/core', '@react-native/eslint-plugin', '@react-native/jest-preset', '@testing-library/react-native', '@types/jest', 'babel-preset-expo', 'eslint-plugin-expo', 'eslint-plugin-react-hooks', 'expo', 'expo-build-properties', 'expo-secure-store', 'jest', 'jest-expo', 'react-native', 'react-native-safe-area-context', 'react-server-dom-webpack', 'test-renderer']
+sys.exit(0 if unused == sorted(["fast-check", "zod"] + VUE_ONLY + MOBILE_ONLY) else 1)
 E
 
 # ---- the lockfile is GENERATED (never shipped): `make lock` writes it, `make lock-check` (frozen, lockfile-only,

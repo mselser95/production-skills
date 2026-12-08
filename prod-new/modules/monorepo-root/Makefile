@@ -38,7 +38,7 @@ changeset-check:
 # writes/updates the root pnpm-lock.yaml (needs the registry); `make lock-check` fails when the
 # lockfile is missing or does not match the workspace manifests, and runs OFFLINE (no store, no
 # registry needed). lock-check is not a prerequisite of `verify`: a fresh scaffold has no lockfile
-# until `make lock`, and a repository of Go/Rust/Python units may have no pnpm on its CI image.
+# until `make lock`, and a repository with no TypeScript unit may have no pnpm on its CI image.
 lock:
 	@pnpm install --lockfile-only --ignore-scripts
 

@@ -286,6 +286,8 @@ c="$tmp/cat3"; cp -R "$B" "$c"; sed -i.b $'s/^catalogs:$/catalogs:\\\n  legacy:\
 expect "a named catalog entry that is a range is RED" 1 "catalog-spec catalogs.legacy left-pad" check "$c"
 c="$tmp/cat4"; cp -R "$B" "$c"; sed -i.b 's/^    typescript: 6.0.3/    typescript: ^6.0.3/' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/cat4.sedbak"
 expect "the ts6 named catalog's own entry that is a range is RED" 1 "catalog-spec catalogs.ts6 typescript" check "$c"
+c="$tmp/cat4b"; cp -R "$B" "$c"; sed -i.b 's/^    react: 19.3.0/    react: ^19.3.0/' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/cat4b.sedbak"
+expect "the rn named catalog's own entry (the mobile app's React) that is a range is RED" 1 "catalog-spec catalogs.rn react" check "$c"
 c="$tmp/cat5"; cp -R "$B" "$c"; sed -i.b $'s/^catalogs:$/catalogs:\\\n  ts6:\\\n    left-pad: 1.3.0/' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/cat5.sedbak"
 expect "a second ts6 key in the catalogs mapping is RED (duplicate key)" 1 "duplicate key" check "$c"
 c="$tmp/glob"; cp -R "$B" "$c"; sed -i.b 's|^  - apps/\*|  - services/*|' "$c/pnpm-workspace.yaml"; mv "$c/pnpm-workspace.yaml.b" "$tmp/glob.sedbak"

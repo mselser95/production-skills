@@ -1,0 +1,13 @@
+# Flow F4. Needs: a build made WITHOUT EXPO_PUBLIC_API_BASE_URL (no API address).
+appId: com.example.accountmobile
+name: A build without its API address shows the start-up error and nothing else
+tags:
+  - startup
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: startup-error
+- assertVisible: "The app cannot start"
+- assertNotVisible:
+    id: account-summary
