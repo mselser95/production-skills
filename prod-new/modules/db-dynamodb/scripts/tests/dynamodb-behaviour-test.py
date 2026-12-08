@@ -15,6 +15,7 @@ import uuid
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dynamodb", "bootstrap"))
 from ddb import SENT, DdbError, begin_test, call  # noqa: E402
+from retry import batch_write_all  # noqa: E402
 
 TABLE = "app_orders"
 ALLOWED_OPS = {"GetItem", "Query", "PutItem", "UpdateItem", "TransactWriteItems", "BatchWriteItem", "DescribeTable", "CreateTable", "UpdateTable",
@@ -182,8 +183,7 @@ def test_pagination_returns_every_item_exactly_once():
                 oid = "o%04d" % j
                 want.add("ORDER#" + oid)
                 batch.append({"PutRequest": {"Item": order_item(cid, oid)}})
-            out = call("BatchWriteItem", {"RequestItems": {TABLE: batch}})
-            assert not out.get("UnprocessedItems"), "a batch write left unprocessed items; the writer must re-drive them"
+            batch_write_all({TABLE: batch})   # re-drives UnprocessedItems, raises if any is left: a batch write is never reported done with items dropped
         seen, pages, start = [], 0, None
         while True:
             page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,

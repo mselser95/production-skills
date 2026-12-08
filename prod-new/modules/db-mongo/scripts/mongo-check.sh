@@ -2,6 +2,13 @@
 # mongo-check.sh - hermetic static gate for the db-mongo module. No docker, no network, seconds.
 #   mongo-check.sh [--root MODULE_DIR] [--manifest]     (MODULE_DIR holds module.json and mongo/)
 # One `FAIL <RULE>: ...` line per finding; exit 1 if any, else `FAIL 0`.
+# Threat model: a guard against honest drift and plausible mistakes (a dropped secret, a moved line, a decoy left in a heredoc), NOT a sandbox
+# against an author who deliberately evades it with shell tricks. A rule about what RUNS reads shell source with comments, heredoc BODIES and line
+# continuations removed (a heredoc may still WRITE a file; a statement that sits only inside a body does not count); a compose fact is decided on
+# the parsed service structure (quoted or plain names, flow or block lists, short or long syntax), never on exact text. The compose parser is
+# hand-written on purpose: PyYAML is in the CI image (the kafka module needs it), but a generated repo is not guaranteed to have it and this
+# module's own scripts (repo_units.py) are standard-library only. What it does not follow (`extends:`, `<<:` merge keys, flow lists of
+# `{source: ...}` maps) is refused with ONE clear finding rather than misread.
 # Rules: MODULE-JSON(only with --manifest) REPO-YAML(only when repo.yaml is at the root) PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
 # HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME
 # CLIENT-DEFAULTS UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR
@@ -31,8 +38,20 @@ def lock(p):
         if l.strip() and not l.lstrip().startswith("#") and " = " in l:
             k, v = l.split(" = ", 1); d[k.strip()] = v.strip()
     return d
-def code(t, c="#"):  # source without full-line and trailing comments: a comment must never satisfy a rule
-    return "\n".join(re.sub(r"(^|\s)" + re.escape(c) + r".*$", "", l).rstrip() for l in t.splitlines())
+def code(t, c="#"):  # source without full-line and trailing comments: a comment must never satisfy a rule. Quote-aware: a `#` inside "..." / '...' / `...` is text
+    out = []
+    for l in t.splitlines():
+        q = None; k = 0; cut = len(l)
+        while k < len(l):
+            ch = l[k]
+            if q:
+                if ch == "\\" and q == '"': k += 1
+                elif ch == q: q = None
+            elif ch in "\"'`": q = ch
+            elif l.startswith(c, k) and (k == 0 or l[k-1].isspace()): cut = k; break
+            k += 1
+        out.append(l[:cut].rstrip())
+    return "\n".join(out)
 DIG = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 # MODULE-JSON
@@ -69,6 +88,72 @@ for lk, nm in ((il, "image.lock"), (ol, "observability/image.lock")):
     except Exception: fail("STALE", "%s has no valid verified_utc" % nm)
 
 compose = rd(M + "/compose.yml"); ov = rd(M + "/compose.observability.yml")
+cc = code(compose)
+def ind(l): return len(l) - len(l.lstrip(" "))
+def services(txt):  # {service name: its comment-stripped lines}: the children of the top-level `services:` key, at whatever indent the file uses
+    ls = txt.splitlines(); out = {}; i = 0
+    while i < len(ls) and not re.match(r"^services:\s*$", ls[i]): i += 1
+    cur = None; si = None
+    for l in ls[i+1:]:
+        if not l.strip(): continue
+        if ind(l) == 0: break
+        if si is None: si = ind(l)
+        m = re.match(r"^(\s*)[\"']?([\w.-]+)[\"']?:\s*$", l)
+        if m and ind(l) == si: cur = m.group(2); out[cur] = []
+        elif cur is not None: out[cur].append(l)
+    return out
+def svc_key(blk, key):  # the lines of `key:` inside a service block (its own value, inline or nested), or None; only the block's own key level counts
+    if not blk: return None
+    ki = min(ind(l) for l in blk)
+    for n, l in enumerate(blk):
+        m = re.match(r"^\s*%s:\s*(.*)$" % re.escape(key), l)
+        if m and ind(l) == ki:
+            body = [m.group(1)] if m.group(1) else []
+            for x in blk[n+1:]:
+                if ind(x) > ki or x.lstrip().startswith("-"): body.append(x)
+                else: break
+            return body
+    return None
+def svc_unfollowed(blk):  # True when the service's secrets are written in a shape this parser does not follow
+    body = svc_key(blk, "secrets")
+    return bool(body) and "{" in "\n".join(body) and "".join(body).lstrip().startswith("[")
+def svc_secrets(blk):  # the secret NAMES a service mounts: `[a, b]` (even over several lines), `- a`, `- 'a'`, `- source: a` (target/mode in any order); None if no secrets key
+    body = svc_key(blk, "secrets")
+    if body is None: return None
+    if svc_unfollowed(blk): return None
+    s = "\n".join(body).strip(); names = set()
+    if s.startswith("["):
+        for x in s.strip("[]").split(","):
+            x = x.strip().strip("'\"")
+            if x: names.add(x)
+        return names
+    for it in re.split(r"^\s*-\s*", s, flags=re.M)[1:]:
+        m = re.search(r"\bsource:\s*['\"]?([\w.-]+)", it) or re.match(r"['\"]?([\w.-]+)['\"]?\s*$", it.strip().split("\n")[0])
+        if m: names.add(m.group(1))
+    return names
+SERVICES = services(cc)
+def declared(txt):  # names under the top-level `secrets:` key
+    ls = txt.splitlines(); i = 0
+    while i < len(ls) and not re.match(r"^secrets:\s*$", ls[i]): i += 1
+    out = set(); si = None
+    for l in ls[i+1:]:
+        if not l.strip(): continue
+        if ind(l) == 0: break
+        si = ind(l) if si is None else si
+        m = re.match(r"^[\"']?([\w.-]+)[\"']?:", l.strip()) if ind(l) == si else None
+        if m: out.add(m.group(1))
+    return out
+DECLARED = declared(cc)
+def shsrc(text):  # shell source a rule may trust to RUN: comments, heredoc bodies and `\\` line continuations removed (a body is text, never a command)
+    out = []; delim = []
+    for l in code(text).splitlines():
+        if delim:
+            if (l.lstrip("\t") if delim[0][1] else l).strip() == delim[0][0]: delim.pop(0)
+            continue
+        out.append(l)
+        probe = re.sub(r"\$\(\(.*?\)\)|\(\(.*?\)\)", "", l)
+        for m in re.finditer(r"(?<!<)<<(?!<)(-?)\s*\\?(['\"]?)(\w+)\2", probe): delim.append((m.group(3), m.group(1) == "-"))
+    return re.sub(r"\\\n\s*", " ", "\n".join(out))
 refs = re.findall(r"^\s*image:\s*(\S+)", compose, re.M)
 for r in refs:
     if "@" not in r or r.split("@", 1)[1] != il.get("mongo.digest") or r.split("@")[0] != "%s:%s" % (il.get("mongo.image"), il.get("mongo.tag")):
@@ -91,15 +176,16 @@ if not re.search(r"^\s*mode:\s*slowOp\s*(#.*)?$", pb, re.M): fail("CONF-PROFILER
 if not pt or not 1 <= int(pt.group(1)) <= 100: fail("CONF-PROFILER", "operationProfiling.slowOpThresholdMs must be an integer in 1..100")
 
 # TIME-LIMIT: the server-side default read limit (MongoDB 8.0 defaultMaxTimeMS cluster parameter), applied at bootstrap
-lim = code(rd(M + "/bootstrap/15-limits.js"), "//"); initsh = code(rd(M + "/bootstrap/init.sh"))
+lim = code(rd(M + "/bootstrap/15-limits.js"), "//"); initsh = shsrc(rd(M + "/bootstrap/init.sh"))
 lm = re.search(r"setClusterParameter:\s*\{\s*defaultMaxTimeMS:\s*\{\s*readOperations:\s*(\d+)\s*\}\s*\}", lim)
 if not lm or not 1 <= int(lm.group(1)) <= 300000: fail("TIME-LIMIT", "bootstrap/15-limits.js must set defaultMaxTimeMS readOperations to an integer in 1..300000 ms (0 means no limit)")
-if "/bootstrap/15-limits.js" not in initsh: fail("TIME-LIMIT", "init.sh does not run bootstrap/15-limits.js")
+if not re.search(r"^\s*mongosh\b[^\n]*--file /bootstrap/15-limits\.js(\s*\|\|[^\n]*)?\s*$", initsh, re.M): fail("TIME-LIMIT", "init.sh does not run bootstrap/15-limits.js with mongosh (outside any heredoc body)")
 if "featureCompatibilityVersion" not in lim: fail("TIME-LIMIT", "15-limits.js must detect featureCompatibilityVersion < 8.0 and skip with a message instead of aborting bootstrap")
 
 # COMPOSE hardening
 if re.search(r"^\s*ports:", compose + ov, re.M): fail("NO-PORTS", "no service may publish a port")
-if "healthcheck:" not in compose or "isWritablePrimary" not in compose: fail("HEALTHCHECK", "mongo needs a healthcheck on isWritablePrimary (ping passes before rs.initiate)")
+hc = svc_key(svc_key(SERVICES.get("mongo"), "healthcheck"), "test")
+if not hc or "isWritablePrimary" not in "\n".join(hc): fail("HEALTHCHECK", "the mongo service needs a healthcheck whose test uses isWritablePrimary (ping passes before rs.initiate)")
 for nm, txt, n in (("compose.yml", compose, 2), ("compose.observability.yml", ov, 1)):
     for k, pat in (("cap_drop", r"cap_drop:\s*\[ALL\]"), ("read_only", r"read_only:\s*true"), ("no-new-privileges", r"no-new-privileges:true")):
         if len(re.findall(pat, txt)) < n: fail("HARDENING", "%s: every service needs %s" % (nm, k))
@@ -210,8 +296,7 @@ if "wtimeoutms" in q or not q.get("timeoutms", "").isdigit() or int(q["timeoutms
 if "serverselectiontimeoutms" not in q: fail("CLIENT-DEFAULTS", "the documented URI needs serverSelectionTimeoutMS")
 
 # BACKUP: least-privilege user, an on-demand service, a script that dumps with the oplog and only then writes the freshness metric
-bk = code(rd(M + "/bootstrap/backup.sh")); rcode = code(roles, "//")
-if re.search(r"(?<!<)<<(?!<)", bk): fail("BACKUP", "backup.sh must not use a heredoc (a heredoc body is text, not a command: it could carry a decoy mongodump or stamp write)")
+bk = shsrc(rd(M + "/bootstrap/backup.sh")); rcode = code(roles, "//")
 dm = re.search(r"^\s*mongodump\b", bk, re.M)
 if not dm or not re.search(r"^\s*mongodump\b[^\n]*(\\\n[^\n]*)*--oplog", bk, re.M): fail("BACKUP", "bootstrap/backup.sh must run mongodump --oplog")
 if re.search(r"(^|\s)(-p|--password)[\s=]", bk) or "--config" not in bk: fail("BACKUP", "backup.sh must pass the password through --config, never argv")
@@ -219,27 +304,46 @@ sm = re.search(r"^[^\n]*printf[^\n]*mongo_backup_last_success_timestamp_seconds"
 if not dm or not sm or sm.start() < dm.start(): fail("BACKUP", "backup.sh must write mongo_backup_last_success_timestamp_seconds in a printf AFTER the mongodump command")
 if not re.search(r"chmod 0644[^\n]*backup_last_success", bk): fail("BACKUP", "backup.sh must chmod 0644 the stamp (umask 077 would hide it from the collector)")
 if not re.search(r"backupNoLimit:\s*\[\{\s*resource:\s*\{\s*cluster:\s*true\s*\},\s*actions:\s*\[\"bypassDefaultMaxTimeMS\"\]\s*\}\]", rcode): fail("BACKUP", "10-roles.js needs role backupNoLimit with exactly the bypassDefaultMaxTimeMS action (mongodump cannot pass maxTimeMS)")
-def svc_secrets(blk):  # a service's secrets list, in either YAML spelling: `secrets: [a, b]` or a block list of `- a` items
-    m = re.search(r"^\s*secrets:\s*\[(.*?)\]", blk, re.M)
-    if m: return set(x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip())
-    m = re.search(r"^(\s*)secrets:\s*\n((?:\1[ ]+-[ ]*\S.*\n)+)", blk + "\n", re.M)
-    return set(re.sub(r"\s*#.*$", "", x).strip().strip("'\"") for x in re.findall(r"^\s*-\s*(.*)$", m.group(2), re.M)) if m else set()
-cc = code(compose)
-sv = re.search(r"^  mongo-backup:\n((?:(?:    .*)?\n)+)", cc + "\n", re.M)
-if not sv: fail("BACKUP", "compose.yml needs the mongo-backup service")
+if re.search(r"^\s*(extends:|<<:)", cc, re.M): fail("BACKUP", "the check does not follow `extends:` or `<<:` merge keys in compose.yml: write each service's secrets as a plain list")
+for sn, sbk in SERVICES.items():  # a mongo_ secret a service mounts must be declared at the top level
+    und = sorted(x for x in (svc_secrets(sbk) or set()) if x.startswith("mongo_") and x not in DECLARED)
+    if und: fail("BACKUP", "service %s mounts mongo_ secrets that compose.yml does not declare under its top-level secrets: %s" % (sn, und))
+sb = SERVICES.get("mongo-backup")
+if not sb: fail("BACKUP", "compose.yml needs the mongo-backup service")
 else:
-    sb = sv.group(1); have = svc_secrets(sb)
-    if have != {"mongo_ca", "mongo_backup_password"}: fail("BACKUP", "mongo-backup secrets must be exactly mongo_ca and mongo_backup_password, got %s" % sorted(have))
-    if not re.search(r"^\s*profiles:\s*\[\"backup\"\]", sb, re.M): fail("BACKUP", "mongo-backup must sit in profile backup (on demand)")
+    if svc_unfollowed(sb): fail("BACKUP", "the check does not follow a flow list of {source: ...} maps in mongo-backup: write the service's secrets as a plain list")
+    have = svc_secrets(sb) or set()
+    # least privilege: of the mongo_* secrets this file DECLARES, the backup service may mount only the CA and its own password; non-mongo_ secrets are unrelated
+    forbidden = sorted(x for x in have if x in DECLARED and x.startswith("mongo_") and x not in ("mongo_ca", "mongo_backup_password"))
+    if svc_unfollowed(sb): pass
+    elif not {"mongo_ca", "mongo_backup_password"} <= have: fail("BACKUP", "mongo-backup must mount mongo_ca and mongo_backup_password; got %s" % sorted(have))
+    if forbidden and not svc_unfollowed(sb): fail("BACKUP", "mongo-backup may mount only mongo_ca and mongo_backup_password of the declared mongo_ secrets; it also mounts %s" % forbidden)
+    if not re.search(r"^\s*profiles:\s*\[\s*[\"']backup[\"']\s*\]", "\n".join(sb), re.M) and not re.search(r"^\s*profiles:\s*$\n\s*-\s*[\"']?backup[\"']?\s*$", "\n".join(sb), re.M): fail("BACKUP", "mongo-backup must sit in profile backup (on demand)")
 if not re.search(r"^\s*mongo_backup_password:\s*\{", cc, re.M): fail("BACKUP", "compose.yml has no top-level mongo_backup_password secret")
-# the init service (the one whose entrypoint runs bootstrap/init.sh) must carry every secret init.sh reads under /run/secrets
-ic = code(rd(M + "/bootstrap/init.sh")); need = set(re.findall(r"(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)", ic))
-isv = [m.group(2) for m in re.finditer(r"^  (\S+):\n((?:(?:    .*)?\n)+)", cc + "\n", re.M) if "/bootstrap/init.sh" in m.group(2)]
+# the init service (the one whose entrypoint runs bootstrap/init.sh) and init.sh must agree on secrets, BY NAME, both ways:
+# every secret init.sh reads is mounted, every secret mounted is read, and every password it reads reaches the role script through the environment
+ic = shsrc(rd(M + "/bootstrap/init.sh"))
+ic = "\n".join(l for l in ic.splitlines() if not re.match(r"^\s*(echo|printf)\b", l))
+need = set(re.findall(r"(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)", ic))
+isv = [b for b in SERVICES.values() if any("/bootstrap/init.sh" in l for l in b)]
 if not need or len(isv) != 1: fail("BACKUP", "compose.yml must have exactly one service running bootstrap/init.sh, and init.sh must read secrets")
 else:
-    ihave = svc_secrets(isv[0])
-    if need - ihave: fail("BACKUP", "the init service lacks secrets that init.sh reads: %s" % sorted(need - ihave))
-if not re.search(r"for r in [^;]*\bbackup\b[^;]*;", code(rd(M + "/bootstrap/tls-init.sh"))): fail("BACKUP", "tls-init.sh must create the backup password")
+    if svc_unfollowed(isv[0]): fail("BACKUP", "the check does not follow a flow list of {source: ...} maps in the init service: write the service's secrets as a plain list")
+    ihave = svc_secrets(isv[0]) or set()
+    if svc_unfollowed(isv[0]): pass
+    elif need - ihave: fail("BACKUP", "the init service lacks secrets that init.sh reads: %s" % sorted(need - ihave))
+    if ihave - need and not svc_unfollowed(isv[0]): fail("BACKUP", "the init service mounts secrets that init.sh never reads (a dropped read?): %s" % sorted(ihave - need))
+    envs = "\n".join(re.findall(r"(?:^\s*|[;&|]\s*)export\b[^\n]*", ic, re.M)); js = "\n".join(code(rd(os.path.join(M, "bootstrap", f)), "//") for f in sorted(os.listdir(M + "/bootstrap")) if f.endswith(".js")) + ic
+    SP = r"[\"']?(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)"
+    wired = set()
+    for var, sec, sec2 in re.findall(r"\b(\w+)=[\"']?\$\(\s*(?:cat\s+" + SP + r"|<\s*" + SP + r")", ic):
+        wired.add(sec or sec2)
+        if not re.search(r"\b%s\b" % var, envs) or not re.search(r"process\.env\.%s\b" % var, js): fail("BACKUP", "init.sh reads %s into %s but it is not exported or not used through process.env by the bootstrap scripts" % (sec or sec2, var))
+    loose = sorted(x for x in need - wired if x != "mongo_ca")
+    if loose: fail("BACKUP", "read secrets as VAR=$(cat \"$S/<secret>\") so the check can follow them into the environment; not followable: %s" % loose)
+tl = shsrc(rd(M + "/bootstrap/tls-init.sh"))
+loops = [m for m in re.finditer(r"^\s*for\s+(\w+)\s+in\s+([^;\n]*?)\s*(?:;|\n)\s*do\b(.*?)\bdone\b", tl, re.M | re.S)]
+if not any(re.search(r"\bbackup\b", m.group(2)) and re.search(r"mongo_(?:\$\{%s\}[\"']?|\$%s[\"'])_password" % (m.group(1), m.group(1)), m.group(3)) for m in loops): fail("BACKUP", "tls-init.sh must create the backup password: a `for <var> in ... backup ...` loop (outside any heredoc body) whose body writes mongo_${<var>}_password")
 
 # ALERTS / PARITY
 rules = rd(O + "/alerts/mongo.rules.yml"); tests = rd(O + "/alerts/mongo.rules.test.yml"); rb = rd(O + "/RUNBOOK.md")

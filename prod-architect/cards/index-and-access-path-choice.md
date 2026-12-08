@@ -25,6 +25,7 @@ CREATE INDEX CONCURRENTLY orders_open ON orders (id) WHERE status = 'open';
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT total FROM orders WHERE tenant_id = 42 ORDER BY created_at DESC LIMIT 20;
 ```
+- Prefer one ordered balanced-tree index per access path over separate structures for equality, range and ordered reads: it serves all three at a cost that grows with the logarithm of the row count and keeps its shape under inserts and deletes; a hash index pays off only for pure equality lookups that never need order. [cite: paper:btree-large-ordered-indices]
 ## Avoid
 - Adding an index per slow query without reading its plan; the planner may not choose it. [own: an unused index is pure write cost]
 - Indexing every column "just in case": each index is paid on every insert, update of its columns and vacuum pass. [own: write cost per index is general practice]

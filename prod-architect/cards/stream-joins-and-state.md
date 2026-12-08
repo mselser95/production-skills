@@ -19,6 +19,7 @@ Scale: State = keys x bytes per key x retention window; restore time after a fai
 - Co-partition the inputs by the join key with the same partition count. [own: matching keys must meet in one task] [tools: broker-kafka]
 - Use event time with a watermark and choose a lateness policy per pipeline: drop, side output, or update the result. [cite: paper:millwheel]
 - Choose the checkpoint interval from the replay you can tolerate: after a failure the task reprocesses at most interval x event rate events, about half of that on average if failures fall uniformly between checkpoints. [own: replay is bounded by the distance back to the last checkpoint]
+- Keep each task's per-key state in a store local to that task and write every change to a compacted changelog of the same log system; a failed task rebuilds its store by rereading the changelog, so the restore time is the changelog size over the replay rate, and a task restarted on the host that still holds its store files only has to catch up on the tail. Fall back to a remote store only when tasks move between hosts so often that the local files are rarely reused. [cite: paper:samza-stateful-stream-processing]
 ## Avoid
 - A database call per event in the hot path. [own: throughput becomes bounded by the database's latency]
 - State with no time to live. [own: the state would grow without any bound]

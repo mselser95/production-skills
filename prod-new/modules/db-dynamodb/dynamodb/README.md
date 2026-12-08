@@ -1,4 +1,4 @@
-# dynamodb/ - DynamoDB design-and-contract unit (first pass)
+# dynamodb/ - DynamoDB design-and-contract unit (second pass: retry contract and migrations ledger)
 
 This is a DESIGN-AND-CONTRACT template for Amazon DynamoDB. The test bed is DynamoDB Local, a developer emulator: it is not DynamoDB
 and nothing here pretends it is. The unit ships one table definition as code, an access-pattern table that tests and a gate hold to,
@@ -137,7 +137,45 @@ account that owns the table (metric names and dimensions read from the CloudWatc
 | capacity headroom | `ConsumedReadCapacityUnits`, `ConsumedWriteCapacityUnits` against provisioned (provisioned tables only) | above 80 percent for 15 minutes |
 | PITR off | AWS Config rule `dynamodb-pitr-enabled` (there is no CloudWatch metric for it) | non-compliant |
 
-## Second pass must
+## Retry contract
 
-Retry contract and fault-injection shim; a `dynamodb:LeadingKeys` decision; a migrations ledger for table changes; an export/restore drill (PITR and export-to-S3 cannot be drilled on the emulator);
-the service-side IaC for PITR and deletion protection. Done in the first PR and no longer second-pass work: the assembler / monorepo registration (FIXED_PATHS, the CI matrix, the assembled-unit rows) and the architect card (`data-model-choice`).
+`bootstrap/retry.py` is the client wrapper. `call_with_retry(op, payload)` decides per error, `batch_write_all` / `batch_get_all` re-drive batch leftovers. The numbers are constants in the file and the check refuses unbounded ones.
+
+| | rule |
+|---|---|
+| retried | `ThrottlingException`, `ProvisionedThroughputExceededException`, `RequestLimitExceeded`, `InternalServerError`, `ServiceUnavailable`, `TransactionInProgressException`, and a cancelled transaction that names at least one reason code and whose every named code is a conflict or throttle (all-`None`, no reasons, or a failed condition among them: never) |
+| never retried | `ValidationException`, `ConditionalCheckFailedException`, `IdempotentParameterMismatchException`, not found, in use, access denied, and ANY code not on the retried list (the list is closed) |
+| backoff | capped exponential with full jitter: sleep = random(0, min(`MAX_DELAY_S` 2.0, `BASE_DELAY_S` 0.05 x 2^(attempt-1))) |
+| bounds | one call has ONE budget: at most `MAX_ATTEMPTS` 5 sends in total (retries and batch re-drive rounds share them) and no retry starts if the elapsed time of the whole call plus its sleep would pass `TOTAL_DEADLINE_S` 10.0 |
+| writes after a throttle-class error (`NOT_APPLIED`: throttling, throughput exceeded, request limit, a transaction cancelled by a conflict) | the request was rejected, so ANY write may retry |
+| writes after an ambiguous error (500, 503, in progress) | it may have landed: a write retries only with a `ClientRequestToken` (transactions) or when the caller passes `idempotent=True`; a `ConditionExpression` alone is NOT enough (`attribute_exists` plus an ADD applies twice); otherwise the first error surfaces untouched |
+| batches | `UnprocessedItems` / `UnprocessedKeys` are sent again under the same budget; what is still left raises `UnprocessedRemaining` carrying exactly that work |
+
+`idempotent=True` is the caller's word that a retry cannot apply the write twice (a whole-item put or delete by key, or a conditional write whose caller resolves a later conditional-check failure, as the migration ledger does by reading its claim token); this module cannot judge it.
+Proven by `../scripts/tests/dynamodb-retry-test.py`: eleven hermetic tests with a scripted fake client and an injected sleep, clock and random source (retried then succeeds; jitter spans zero to the cap and the cap holds; attempts bounded; deadline respected, also when one call is slow;
+non-retryable not retried; a 15-cell matrix of write x error class; cancellation reasons; one budget across batch rounds in attempts and elapsed time; unprocessed items and keys re-driven, never dropped; the constants are bounded). Each is turned red by a selftest mutation of `retry.py`.
+
+## Migrations ledger
+
+`bootstrap/migrate.py` applies `migrations/NNNN_name.json` steps in order and records each in a ledger table `app_orders_ledger` (key `step_id`; only the migrator role may reach it). Per step: CLAIM (a conditional put holding a fresh random claim token: no item yet, or a STARTED item whose lease expired),
+CHECK (a consistent read must still show our token, STARTED and an unexpired lease, immediately before the action), APPLY (an idempotent action that looks at the real table first; if it fails the claim is released at once, conditional on the token), RECORD (a conditional update on the claim token).
+Identity is the claim token, never the runner name (containerised runners are all pid 1 and can share a name). After a retried write a conditional-check failure is ambiguous (our first attempt may have landed behind a lost response): claim and record resolve it with a strongly consistent read and a token compare, so our own landed write is success, not `busy` or `lost`, and someone else's token stays a refusal.
+Actions: `apply_schema` (the converge in `apply_tables.py`, step 0001; its refusals surface as `FAILED:`, not a bare exit), `create_table`, `create_gsi`, `delete_gsi`.
+Index creation and deletion wait for the index state with a bounded poll (`GSI_WAIT_ATTEMPTS` x `GSI_WAIT_DELAY_S`) and fail loudly. A destructive step (`delete_gsi`) refuses without `--allow-destructive`, and the refusal comes before any step of that run is claimed.
+A recorded step is refused if its fingerprint changed: the fingerprint is the step JSON plus the sha256 of every file the step applies (for `apply_schema`, `schemas/orders.table.json`), and the refusal names the step and the file. A ledger row for the step number after the last step file (a deleted file) is refused. History is edited by adding a step.
+Run: `python3 bootstrap/migrate.py --endpoint http://dynamodb:8000`. To add a step: add `migrations/000N_name.json` (the next number, no gap) AND its path to the closed file list in `../scripts/dynamodb-check.sh`.
+Proven by `../scripts/tests/dynamodb-migrations-test.py` (17 tests): against the emulator, ordered apply that is recorded and never re-applied; a second runner arriving between claim and record is refused and does not skip ahead; two threads race on the claim and no step runs twice; an expired lease is taken over and a live one is not;
+two runners with the SAME runner name cannot record over each other (also through `run`); the claim is rechecked before the action; a failed action releases the claim; a ledger row without a step file; an edited schema file; `apply_tables`' refusal as a normal error; the destructive flag; an edited history. Hermetic: the loader, the bounded index wait, the ledger write conditions, the ambiguous-failure resolution (500 then conditional-check failure, for claim and record, mine and someone else's), and the fingerprint covering the file.
+`dynamodb-live-mutants.sh` breaks each of those guards in `migrate.py` and requires its test to turn red.
+
+## What the second pass does not prove
+
+- That the service throttles or fails the way the tests inject it: the errors are objects the test builds with the documented codes; the emulator was never made to throttle, so the wrapper has never seen a real throttle, only a scripted one. Which codes the service uses for "not applied" is taken from its documentation, not observed.
+- Transport failures (reset, timeout) are not classified and not retried. `idempotent=True` is a promise only the caller can keep.
+- Real index build time and cost: the emulator makes an index at once, so the 60-poll bound is a test value; a large table needs a longer, still bounded, wait (the check caps it at 600 polls) and a lease longer than the step.
+- Lease correctness under clock skew between runners (the lease uses each runner's wall clock). The claim is rechecked before the action but not during it: a runner whose action outlasts its lease can still be working while another claims; the actions are idempotent and the slow runner's record is refused, but nothing stops both doing the same idempotent work.
+- Ledger deletion is detected only for the step number right after the last step file (the ledger is read by key, never scanned); a row deleted from the middle of the ledger shows as a missing record and is simply re-applied.
+- The ledger table has no point-in-time recovery, deletion protection or TTL rule (the TABLE rule covers `app_orders` only), and the live migration tests run in one process tree against one emulator.
+- The service's own limits on concurrent index changes, and what a failed index build leaves behind.
+- `dynamodb:LeadingKeys` conditions, the export/restore drill (PITR and export-to-S3 cannot be drilled on the emulator) and the service-side IaC for PITR and deletion protection remain open. The assembler / monorepo registration and the architect card (`data-model-choice`) were done in the first PR.
+- The static rules RETRY, BATCH and MIGRATIONS read text (syntax trees of `retry.py` and `migrate.py`): they keep an honest author honest and are not a sandbox against a deliberate author; behaviour is what the three test files and the manual mutant lane prove.

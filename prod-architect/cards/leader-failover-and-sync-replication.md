@@ -21,6 +21,8 @@ Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writ
 - Keep unclean leader election off on topics that cannot be regenerated: the partition halts rather than promoting a replica missing committed messages. [own: availability bought with a stale leader is silent loss] [tools: broker-kafka]
 - Declare topics as code and fail a check on a replication factor below 3 or a minimum in-sync count at or above the factor, since equal values halt writes on one restart. [own: the shipped topic check enforces exactly this range] [tools: broker-kafka]
 - Require that the set of replicas consulted at failover intersects every set that acknowledged a commit, which is the only intersection the safety argument needs between the two phases; the acknowledgement set and the failover set can then be sized unequally. [cite: paper:flexible-paxos]
+- Stamp every leadership period with an increasing epoch and have followers refuse messages from an older epoch; promote the quorum member with the most complete history and bring every follower to that history before the new leader accepts a write. [cite: paper:zab-primary-backup-broadcast]
+- Choose the next primary by a rule every replica evaluates identically from the view number (rotating through a fixed replica list), so no vote is needed to agree on who it is, and have the new primary rebuild its log from a majority's reports, taking the most recent log among them, before it accepts commands. [cite: paper:viewstamped-replication-revisited]
 ## Avoid
 - Two nodes that both accept writes after a partition. [own: the histories diverge and cannot be merged without loss]
 - Promoting a lagging replica without recording the lost range. [own: the loss would be silent and unrecoverable]

@@ -16,6 +16,7 @@ Scale: Graph larger than the memory of one machine, more than 10 supersteps, so 
 - Add a combiner when messages to one target can be merged (sum, minimum), shrinking network traffic before it is sent. [cite: paper:pregel]
 - Checkpoint vertex values and pending messages every few supersteps and restart all workers from the last checkpoint after a failure; choose the interval from checkpoint cost against expected failure rate. [cite: paper:pregel]
 - Run a small graph or a one-shot traversal as a recursive query in the database that already holds it. [own: a single-node store avoids a second system and an export step] [tools: db-postgres]
+- When the iteration must keep absorbing input changes (new edges arriving while values converge), express the loop as a dataflow whose logical timestamps pair an input epoch with a loop counter, so each epoch's iteration completes and reports on its own, instead of restarting supersteps from scratch for every change; keep plain supersteps when the input is one static snapshot. [cite: paper:naiad]
 ## Avoid
 - A high-degree vertex receiving most messages with no combiner; one worker becomes the permanent straggler. [own: the barrier waits for the slowest worker]
 - Algorithms that need random access to arbitrary other vertices mid-step; that is a join, not a message. [cite: paper:pregel]

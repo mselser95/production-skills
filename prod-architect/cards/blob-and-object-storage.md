@@ -31,6 +31,7 @@ CREATE TABLE blob_ref (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ```
+- When a hierarchical namespace outgrows one metadata server, split it across several metadata servers by subtree and let hot directories be moved or replicated by measured load, while the data nodes serve bytes directly to clients; a single master stays enough until its operation rate or memory is the measured limit. [cite: paper:ceph-distributed-file-system]
 ## Avoid
 - Storing large objects as database columns; they inflate backups, replication traffic and vacuum work for the whole database. [own: every byte rides the write-ahead log]
 - Assuming every store gives read-after-write and consistent listings: the major object stores now do, but compatible implementations vary, so verify per store before relying on it. [own: guarantees differ between the compatible implementations]

@@ -21,6 +21,7 @@ Scale: Plan for at most 10000 active series per service [own: planning figure to
 # head-only variant: parentbased_traceidratio with OTEL_TRACES_SAMPLER_ARG=0.01
 export OTEL_TRACES_SAMPLER=parentbased_always_on
 ```
+- Instrument once into a small common event vocabulary and derive the views (per-endpoint latency, critical path, per-feature breakdown) by processing the stored traces, instead of building each view into the instrumentation; compute a few aggregates at emit time only when keeping the traces is too costly. [cite: paper:canopy-performance-tracing]
 ```yaml
 processors:
   tail_sampling:

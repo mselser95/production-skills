@@ -35,7 +35,20 @@
 #                 line carries `# offline-job: <reason>`; the README states the rule
 #   EMULATOR-ONLY ddb.py refuses every endpoint host outside ALLOWED_HOSTS before it connects; the dummy credential is not SigV4
 #   IAM           policy JSON: Allow only, no wildcard action or resource, actions within the role's allowlist, Scan only for the offline job
+#                 (the migrator alone reaches the <table>_ledger table, and item reads/writes are for that table only)
 #                 role, resources exactly the table / index ARN patterns, index ARN only on Query, no Condition block
+#   RETRY         (a write retries by what the error proves: a throttle / not-applied error any write; an ambiguous one only with a client token or idempotent=True,
+#                 never on a bare ConditionExpression; a cancelled transaction only with at least one named retryable reason; one Budget per call)  retry.py: MAX_ATTEMPTS / BASE_DELAY_S / MAX_DELAY_S / TOTAL_DEADLINE_S are numeric literals inside fixed bounds; RETRYABLE and NEVER_RETRY are
+#                 literal, disjoint sets that hold the required codes; call_with_retry loops under the attempt bound, pauses within the deadline and asks
+#                 is_retryable AND write_is_retry_safe; the pause is base capped by max (full jitter) and nothing calls time.sleep directly (sleep is injected)
+#   BATCH         retry.batch_write_all / batch_get_all loop over UnprocessedItems / UnprocessedKeys and raise when work is left; no other file sends a bare
+#                 BatchWriteItem / BatchGetItem (the retry test file is exempt: it drives a scripted fake, never an endpoint)
+#   MIGRATIONS    dynamodb/migrations/NNNN_name.json are strict JSON, numbered from 0001 with no gap, with a known action and a `destructive` flag that matches it;
+#                 migrate.py: bounded index wait (for ... in range(GSI_WAIT_ATTEMPTS) then raise), the claim carries attribute_not_exists(step_id), the record
+#                 carries the claim TOKEN (not a runner name), a conditional-check failure is resolved by a consistent read, the fingerprint covers referenced
+#                 files, run() rechecks the claim before the action, releases it on failure, refuses a destructive step under an allow_destructive test, and every ledger write has a ConditionExpression.
+#                 These three rules READ TEXT (syntax trees of two files): they keep an honest author honest and decide nothing about rewritten control flow;
+#                 what the code does is proven by dynamodb-retry-test.py and dynamodb-migrations-test.py, which the selftest mutates.
 #   LIVE          dynamodb-live.sh applies the tables, runs the behaviour tests, hardens its client container; the Makefile drives the gates
 #   README        required sections: access table markers, proven-on-emulator / true-only-in-service / not-provable-here, alarm list, licence
 set -uo pipefail
@@ -73,10 +86,11 @@ def strict_json(path, rule="JSON"):
 
 EXPECTED = """module.json
 scripts/dynamodb-check.sh scripts/dynamodb-live.sh scripts/repo_units.py scripts/tests/dynamodb-selftest.sh scripts/tests/dynamodb-behaviour-test.py
-scripts/tests/dynamodb-live-mutants.sh
+scripts/tests/dynamodb-live-mutants.sh scripts/tests/dynamodb-retry-test.py scripts/tests/dynamodb-migrations-test.py
 dynamodb/Makefile dynamodb/README.md dynamodb/.gitignore dynamodb/image.lock dynamodb/compose.yml
 dynamodb/schemas/orders.table.json dynamodb/access/patterns.json
-dynamodb/bootstrap/ddb.py dynamodb/bootstrap/apply_tables.py
+dynamodb/bootstrap/ddb.py dynamodb/bootstrap/apply_tables.py dynamodb/bootstrap/retry.py dynamodb/bootstrap/migrate.py
+dynamodb/migrations/0001_baseline.json
 dynamodb/iam/app.policy.json dynamodb/iam/offline-job.policy.json dynamodb/iam/migrator.policy.json""".split()
 have = []
 for dp, dn, fn in os.walk(R):
@@ -416,6 +430,7 @@ def comments_of(src):
             if t.type == tokenize.COMMENT: out[t.start[0]] = t.string
     except (tokenize.TokenError, IndentationError): pass
     return out
+RETRY_TEST_PATH = "scripts/tests/dynamodb-retry-test.py"   # scripted fake `send` only, never an endpoint: its operations are data (see RETRY below)
 OFFLINE_DIR = "dynamodb/offline/"   # the only place an offline job may live; application code (bootstrap/, scripts/) never may carry the marker
 def marked(cm, ln, path=""):
     if not path.startswith(OFFLINE_DIR): return False
@@ -440,8 +455,8 @@ for h in pyfiles:
         if isinstance(nd, ast.Call):
             fn = nd.func.id if isinstance(nd.func, ast.Name) else nd.func.attr if isinstance(nd.func, ast.Attribute) else ""
             if re.fullmatch(r"(scan|scan_table|paginate_scan)", fn, re.I): bad = "call %s()" % fn
-        if isinstance(nd, ast.Name) and nd.id == "call" and not (isinstance(pmap.get(nd), ast.Call) and pmap[nd].func is nd): bad = "`call` used as a value (alias): operations sent through it cannot be read"
-        if isinstance(nd, ast.ImportFrom) and any(a.name == "call" and a.asname for a in nd.names): bad = "`call` imported under another name"
+        if isinstance(nd, ast.Name) and nd.id in ("call", "call_with_retry") and not (isinstance(pmap.get(nd), ast.Call) and pmap[nd].func is nd): bad = "`call` used as a value (alias): operations sent through it cannot be read"
+        if isinstance(nd, ast.ImportFrom) and any(a.name in ("call", "call_with_retry") and a.asname for a in nd.names): bad = "`call` / `call_with_retry` imported under another name"
         if isinstance(nd, (ast.Import, ast.ImportFrom)) and h != "dynamodb/bootstrap/ddb.py" and h != "scripts/repo_units.py":
             mods_ = [a_.name for a_ in nd.names] if isinstance(nd, ast.Import) else [nd.module or ""]
             for m_ in mods_:
@@ -454,7 +469,7 @@ for h in pyfiles:
         if isinstance(nd, ast.Attribute) and nd.attr == "modules" and isinstance(nd.value, ast.Name) and nd.value.id == "sys": bad = "sys.modules: swapping a module round the check"
         if isinstance(nd, ast.Attribute) and isinstance(nd.ctx, (ast.Store, ast.Del)) and isinstance(nd.value, ast.Name) and nd.value.id in ddb_names: bad = "store on the ddb client module (%s.%s): the client cannot be replaced from a test" % (nd.value.id, nd.attr)
         if isinstance(nd, ast.Name) and nd.id in ("eval", "exec", "getattr", "setattr", "delattr", "__import__", "globals", "locals", "vars", "compile"): bad = "dynamic name %s: operation the check cannot read" % nd.id
-        if isinstance(nd, ast.Call) and ((isinstance(nd.func, ast.Name) and nd.func.id == "call") or (isinstance(nd.func, ast.Attribute) and nd.func.attr == "call")):
+        if h != RETRY_TEST_PATH and isinstance(nd, ast.Call) and ((isinstance(nd.func, ast.Name) and nd.func.id in ("call", "call_with_retry")) or (isinstance(nd.func, ast.Attribute) and nd.func.attr in ("call", "call_with_retry"))):
             o_ = callargs(nd)[0]
             if not (isinstance(o_, ast.Constant) and isinstance(o_.value, str)): bad = "operation the check cannot read (not a string literal, or passed with * / **)"
         if bad and not marked(cm, nd.lineno, h): fail("NO-SCAN", "%s:%d: %s; Scan is refused unless the line carries `# offline-job: <reason>` AND the file is under %s" % (h, nd.lineno, bad, OFFLINE_DIR) if not bad.startswith("store on the ddb") else "%s:%d: %s" % (h, nd.lineno, bad))
@@ -482,10 +497,143 @@ try:
     if re.search(r"AWS_(ACCESS|SECRET)|boto|botocore|sigv4", dd.replace("NOT SigV4", ""), re.I): fail("EMULATOR-ONLY", "ddb.py must not read AWS credentials or import an AWS SDK")
 except SyntaxError as e: fail("EMULATOR-ONLY", "ddb.py does not parse: %s" % e)
 
+# RETRY / BATCH / MIGRATIONS: retry.py and migrate.py read as syntax trees. These are TEXT-LEVEL rules in the sense of the THREAT MODEL above: they keep an honest
+# author honest (a bound loosened, a condition dropped, a batch call sent bare) and decide nothing about a rewritten control flow or a value computed at run time.
+# What the behaviour proves is in dynamodb-retry-test.py (hermetic fault injection) and dynamodb-migrations-test.py (emulator); these rules only keep the pieces they test in place.
+def num_consts(tree):
+    out = {}
+    for nd in tree.body:
+        if isinstance(nd, ast.Assign) and len(nd.targets) == 1 and isinstance(nd.targets[0], ast.Name) and isinstance(nd.value, ast.Constant) \
+           and isinstance(nd.value.value, (int, float)) and not isinstance(nd.value.value, bool): out[nd.targets[0].id] = nd.value.value
+    return out
+def str_set(tree, name):
+    for nd in tree.body:
+        if isinstance(nd, ast.Assign) and len(nd.targets) == 1 and isinstance(nd.targets[0], ast.Name) and nd.targets[0].id == name:
+            v = nd.value
+            if isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "frozenset" and len(v.args) == 1: v = v.args[0]
+            if isinstance(v, (ast.Set, ast.Tuple, ast.List)) and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in v.elts): return {e.value for e in v.elts}
+    return None
+def fn_of(tree, name): return next((n_ for n_ in ast.walk(tree) if isinstance(n_, ast.FunctionDef) and n_.name == name), None)
+def names_in(node): return {x.id for x in ast.walk(node) if isinstance(x, ast.Name)}
+def strs_in(node): return [x.value for x in ast.walk(node) if isinstance(x, ast.Constant) and isinstance(x.value, str)]
+def raises_name(node, nm): return any(isinstance(r_, ast.Raise) and isinstance(r_.exc, ast.Call) and isinstance(r_.exc.func, ast.Name) and r_.exc.func.id == nm for r_ in ast.walk(node))
+def has_while(node): return any(isinstance(x, ast.While) for x in ast.walk(node))
+def cond_dict_has(node, needle):
+    for d_ in ast.walk(node):
+        if isinstance(d_, ast.Dict):
+            for k_, v_ in zip(d_.keys, d_.values):
+                if isinstance(k_, ast.Constant) and k_.value == "ConditionExpression" and needle in "".join(strs_in(v_)): return True
+    return False
+RETRY_TEST = "scripts/tests/dynamodb-retry-test.py"   # drives call_with_retry with a scripted fake `send` only: it never reaches an endpoint, so its operations are data
+rt = mg = None
+for label, rel_, rule in (("retry.py", "/bootstrap/retry.py", "RETRY"), ("migrate.py", "/bootstrap/migrate.py", "MIGRATIONS")):
+    try:
+        t_ = ast.parse(rd(M + rel_))
+        if rule == "RETRY": rt = t_
+        else: mg = t_
+    except SyntaxError as e: fail(rule, "%s does not parse: %s" % (label, e))
+if rt is not None:
+    nc = num_consts(rt)
+    for nm_, lo, hi in (("MAX_ATTEMPTS", 2, 10), ("BASE_DELAY_S", 0.001, 5), ("MAX_DELAY_S", 0.001, 30), ("TOTAL_DEADLINE_S", 0.1, 120)):
+        v = nc.get(nm_)
+        if v is None: fail("RETRY", "retry.py must define %s as a numeric literal (the retry policy is a constant with a bound, not a computed value)" % nm_)
+        elif not lo <= v <= hi: fail("RETRY", "retry.py %s=%s is outside its bound [%s, %s]: a retry loop must be bounded in attempts, delay and total time" % (nm_, v, lo, hi))
+    if nc.get("BASE_DELAY_S", 0) > nc.get("MAX_DELAY_S", 1e9): fail("RETRY", "BASE_DELAY_S exceeds MAX_DELAY_S")
+    if nc.get("MAX_DELAY_S", 0) > nc.get("TOTAL_DEADLINE_S", 1e9): fail("RETRY", "MAX_DELAY_S exceeds TOTAL_DEADLINE_S")
+    rset, nset, aset = str_set(rt, "RETRYABLE"), str_set(rt, "NEVER_RETRY"), str_set(rt, "NOT_APPLIED")
+    if aset is None or (rset is not None and not aset <= rset) or not aset: fail("RETRY", "NOT_APPLIED (the errors that prove a request was rejected, so any write may retry) must be a non-empty literal set inside RETRYABLE")
+    if rset is None or nset is None: fail("RETRY", "RETRYABLE and NEVER_RETRY must be literal sets of error-code strings")
+    else:
+        if rset & nset: fail("RETRY", "a code is both retryable and never-retried: %s" % sorted(rset & nset))
+        for c in ("ThrottlingException", "ProvisionedThroughputExceededException", "InternalServerError"):
+            if c not in rset: fail("RETRY", "RETRYABLE lacks %s" % c)
+        for c in ("ValidationException", "ConditionalCheckFailedException", "IdempotentParameterMismatchException"):
+            if c not in nset: fail("RETRY", "NEVER_RETRY lacks %s" % c)
+    cw = fn_of(rt, "call_with_retry")
+    if cw is None: fail("RETRY", "retry.py has no call_with_retry")
+    else:
+        for need in ("MAX_ATTEMPTS", "TOTAL_DEADLINE_S", "is_retryable", "write_is_retry_safe", "_pause"):
+            if need not in names_in(cw): fail("RETRY", "call_with_retry does not use %s: attempts, deadline, error classification and write safety must all gate a retry" % need)
+        if not has_while(cw) or not any(isinstance(r_, ast.Raise) for r_ in ast.walk(cw)): fail("RETRY", "call_with_retry must loop and re-raise the error when it gives up")
+    pz = fn_of(rt, "_pause")
+    if pz is None or not {"MAX_DELAY_S", "BASE_DELAY_S"} <= names_in(pz): fail("RETRY", "_pause must compute the delay from BASE_DELAY_S capped by MAX_DELAY_S (capped exponential, full jitter)")
+    ws = fn_of(rt, "write_is_retry_safe")
+    if ws is None or "ClientRequestToken" not in strs_in(ws) or "request_not_applied" not in names_in(ws) or "idempotent" not in names_in(ws):
+        fail("RETRY", "write_is_retry_safe must decide on what the error proves (request_not_applied), a ClientRequestToken, or the caller's idempotent flag")
+    if ws is not None and "ConditionExpression" in strs_in(ws): fail("RETRY", "write_is_retry_safe must not treat a ConditionExpression as proof a retry is safe (attribute_exists + ADD applies twice)")
+    ic = fn_of(rt, "is_retryable")
+    if ic is None or "_cancel_codes" not in names_in(ic) or not any(isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id == "bool" for x in ast.walk(ic)):
+        fail("RETRY", "is_retryable must retry a cancelled transaction only when it names at least one reason (bool(codes) and all(...))")
+    if "Budget" not in names_in(cw or rt): fail("RETRY", "call_with_retry must draw on a Budget: one call, one set of attempts and one deadline, shared by batch re-drive rounds")
+    for c_ in ast.walk(rt):
+        if isinstance(c_, ast.Call) and isinstance(c_.func, ast.Attribute) and c_.func.attr == "sleep" and isinstance(c_.func.value, ast.Name) and c_.func.value.id == "time":
+            fail("RETRY", "retry.py:%d calls time.sleep directly: sleep is injected so a test never waits" % c_.lineno)
+    for fname, key in (("batch_write_all", "UnprocessedItems"), ("batch_get_all", "UnprocessedKeys")):
+        f_ = fn_of(rt, fname)
+        if f_ is None or key not in strs_in(f_) or not has_while(f_) or not raises_name(f_, "UnprocessedRemaining"):
+            fail("BATCH", "retry.py %s must re-drive %s in a loop and raise UnprocessedRemaining when work is left (a batch is never reported done with items dropped)" % (fname, key))
+for h in [x for x in have if x.endswith(".py") and x not in ("dynamodb/bootstrap/retry.py", "dynamodb/bootstrap/ddb.py", RETRY_TEST, "scripts/repo_units.py")]:
+    try: tr_ = ast.parse(rd(R + "/" + h))
+    except SyntaxError: continue
+    for c_ in ast.walk(tr_):
+        if isinstance(c_, ast.Call) and ((isinstance(c_.func, ast.Name) and c_.func.id in ("call", "call_with_retry")) or (isinstance(c_.func, ast.Attribute) and c_.func.attr in ("call", "call_with_retry"))):
+            o_ = callargs(c_)[0]
+            if isinstance(o_, ast.Constant) and o_.value in ("BatchWriteItem", "BatchGetItem"):
+                fail("BATCH", "%s:%d: %s sent bare: batch calls go through retry.batch_write_all / batch_get_all, which re-drive UnprocessedItems / UnprocessedKeys" % (h, c_.lineno, o_.value))
+
+# MIGRATIONS: ordered numbered step files, and the ledger code that makes them safe to run twice or from two runners
+mig_files = sorted(h for h in have if h.startswith("dynamodb/migrations/"))
+if not mig_files: fail("MIGRATIONS", "dynamodb/migrations/ holds no step file")
+mig_actions = str_set(mg, "ACTIONS") if mg is not None else None
+mig_destr = str_set(mg, "DESTRUCTIVE_ACTIONS") if mg is not None else None
+if mg is not None and (mig_actions is None or mig_destr is None or not mig_destr <= mig_actions): fail("MIGRATIONS", "migrate.py must define ACTIONS and DESTRUCTIVE_ACTIONS as literal tuples of names, the second inside the first")
+for i_, h in enumerate(mig_files, 1):
+    mm = re.fullmatch(r"dynamodb/migrations/(\d{4})_[a-z0-9_]+\.json", h)
+    if not mm: fail("MIGRATIONS", "%s: a step file is dynamodb/migrations/NNNN_name.json" % h); continue
+    if int(mm.group(1)) != i_: fail("MIGRATIONS", "%s: step numbers start at 0001 and have no gap (expected %04d)" % (h, i_))
+    st_ = strict_json(R + "/" + h, "MIGRATIONS")
+    if not isinstance(st_, dict): continue
+    if set(st_) != {"step", "name", "action", "destructive", "params"} or st_.get("step") != mm.group(1): fail("MIGRATIONS", "%s: keys must be exactly step, name, action, destructive, params, and `step` must equal the file number" % h); continue
+    if mig_actions is not None:
+        if st_["action"] not in mig_actions: fail("MIGRATIONS", "%s: unknown action %r" % (h, st_["action"]))
+        elif st_["destructive"] is not (st_["action"] in (mig_destr or set())): fail("MIGRATIONS", "%s: `destructive` must be %s for action %s (a destructive step is declared as one)" % (h, st_["action"] in (mig_destr or set()), st_["action"]))
+if mg is not None:
+    mc = num_consts(mg)
+    for nm_, lo, hi in (("GSI_WAIT_ATTEMPTS", 1, 600), ("GSI_WAIT_DELAY_S", 0.001, 60), ("LEASE_S", 1, 3600)):
+        v = mc.get(nm_)
+        if v is None: fail("MIGRATIONS", "migrate.py must define %s as a numeric literal" % nm_)
+        elif not lo <= v <= hi: fail("MIGRATIONS", "migrate.py %s=%s is outside its bound [%s, %s]: the index wait and the lease are bounded" % (nm_, v, lo, hi))
+    wf = fn_of(mg, "_wait")
+    if wf is None or not any(isinstance(f_, ast.For) and isinstance(f_.iter, ast.Call) and isinstance(f_.iter.func, ast.Name) and f_.iter.func.id == "range"
+                             and any(isinstance(a_, ast.Name) and a_.id == "GSI_WAIT_ATTEMPTS" for a_ in f_.iter.args) for f_ in ast.walk(wf)) or not raises_name(wf, "MigrationError"):
+        fail("MIGRATIONS", "migrate.py _wait must poll `for _ in range(GSI_WAIT_ATTEMPTS)` and raise MigrationError when the state is not reached (no unbounded wait)")
+    cf, ff = fn_of(mg, "_claim"), fn_of(mg, "_finish")
+    if cf is None or not cond_dict_has(cf, "attribute_not_exists(step_id)"): fail("MIGRATIONS", "migrate.py _claim must PutItem with a ConditionExpression of attribute_not_exists(step_id) (two runners must not both claim one step)")
+    if ff is None or not cond_dict_has(ff, "claim_token = :tok"): fail("MIGRATIONS", "migrate.py _finish must record with a ConditionExpression on the claim token (a runner NAME is not an identity: containers share one)")
+    if cf is None or "_record" not in names_in(cf) or ff is None or "_record" not in names_in(ff): fail("MIGRATIONS", "migrate.py _claim and _finish must resolve a conditional-check failure with a consistent read of the ledger (the first attempt may have landed)")
+    ap = fn_of(mg, "act_apply_schema")
+    if ap is None or "SystemExit" not in names_in(ap) or not raises_name(ap, "MigrationError"): fail("MIGRATIONS", "migrate.py act_apply_schema must turn apply_tables' SystemExit into MigrationError")
+    if fn_of(mg, "run") is not None and not {"_still_mine", "_release", "_changed"} <= names_in(fn_of(mg, "run")): fail("MIGRATIONS", "migrate.py run() must recheck the claim before the action, release it when the action fails, and compare each applied step's fingerprint")
+    fp_ = fn_of(mg, "fingerprint")
+    if fp_ is None or "step_files" not in names_in(fp_): fail("MIGRATIONS", "migrate.py fingerprint must hash the files a step references (step_files), not only the step JSON")
+    rf = fn_of(mg, "run")
+    if rf is None or not any(isinstance(i_, ast.If) and "allow_destructive" in names_in(i_.test) and raises_name(i_, "MigrationRefused") for i_ in ast.walk(rf)):
+        fail("MIGRATIONS", "migrate.py run() must raise MigrationRefused under an `allow_destructive` test (a destructive step needs the explicit flag)")
+    for c_ in ast.walk(mg):
+        if isinstance(c_, ast.Call) and isinstance(c_.func, ast.Name) and c_.func.id == "call_with_retry":
+            o_, p_ = callargs(c_)
+            if isinstance(o_, ast.Constant) and o_.value in ("PutItem", "UpdateItem", "DeleteItem", "TransactWriteItems", "BatchWriteItem") and not (isinstance(p_, ast.Dict) and cond_dict_has(p_, "")):
+                fail("MIGRATIONS", "migrate.py:%d: a %s without a ConditionExpression: every ledger write is conditional" % (c_.lineno, o_.value))
+    LSUF = next((n_.value.value for n_ in mg.body if isinstance(n_, ast.Assign) and any(isinstance(t_, ast.Name) and t_.id == "LEDGER_SUFFIX" for t_ in n_.targets) and isinstance(n_.value, ast.Constant)), None)
+else: LSUF = None
+
 # IAM
+LARN = "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/" + TNAME + (LSUF or "_ledger")   # the migration ledger table: only the migrator role reaches it
+LEDGER_ONLY = {"GetItem", "PutItem", "UpdateItem"}
+LEDGER_ACTIONS = {"CreateTable", "DescribeTable"} | LEDGER_ONLY
 ROLES = {"app": {"GetItem", "PutItem", "UpdateItem", "Query", "ConditionCheckItem"},
          "offline-job": {"Scan", "Query", "DescribeTable"},
-         "migrator": {"CreateTable", "UpdateTable", "DescribeTable", "UpdateTimeToLive", "DescribeTimeToLive", "UpdateContinuousBackups", "DescribeContinuousBackups"}}
+         "migrator": {"CreateTable", "UpdateTable", "DescribeTable", "UpdateTimeToLive", "DescribeTimeToLive", "UpdateContinuousBackups", "DescribeContinuousBackups"} | LEDGER_ONLY}
 TARN = "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/" + TNAME
 IARNS = {TARN + "/index/" + g.get("IndexName", "") for g in gsis}
 for role, allowed in ROLES.items():
@@ -509,7 +657,9 @@ for role, allowed in ROLES.items():
             elif not a.startswith("dynamodb:"): fail("IAM", "%s/%s: action %s is not a dynamodb action" % (role, sid, a))
             elif a[len("dynamodb:"):] not in allowed: fail("IAM", "%s/%s: action %s is outside the %s role allowlist %s" % (role, sid, a, role, sorted(allowed)))
         for r_ in ress:
-            if "*" in r_ or r_ not in ({TARN} | IARNS): fail("IAM", "%s/%s: resource %s must be exactly the table or an index ARN pattern (%s)" % (role, sid, r_, TARN))
+            if role == "migrator" and r_ == LARN and any(a not in ["dynamodb:" + x for x in LEDGER_ACTIONS] for a in acts): fail("IAM", "%s/%s: on the ledger table only %s" % (role, sid, sorted(LEDGER_ACTIONS)))
+            if role == "migrator" and r_ != LARN and any(a[len("dynamodb:"):] in LEDGER_ONLY for a in acts): fail("IAM", "%s/%s: item writes (GetItem/PutItem/UpdateItem) are for the ledger table only, never the data table" % (role, sid))
+            if "*" in r_ or r_ not in ({TARN} | IARNS | ({LARN} if role == "migrator" else set())): fail("IAM", "%s/%s: resource %s must be exactly the table or an index ARN pattern (%s)" % (role, sid, r_, TARN))
             if r_ in IARNS and any(a not in ("dynamodb:Query", "dynamodb:Scan") for a in acts): fail("IAM", "%s/%s: the index ARN is only for Query/Scan" % (role, sid))
 if os.path.isfile(M + "/iam/app.policy.json"):
     app_acts = {a for x in (strict_json(M + "/iam/app.policy.json", "IAM") or {}).get("Statement", []) for a in ([x.get("Action")] if isinstance(x.get("Action"), str) else x.get("Action", []))}
@@ -525,6 +675,8 @@ if re.search(r"^\s*(if|while|until)\s+(false|:|true\s*&&\s*false|\[+\s*[\"0-9a-z
     fail("LIVE", "dynamodb-live.sh wraps commands in a constant condition, a `: <<` or a heredoc: the required commands could be dead code")
 for rx, why in ((r"^run_client\s+dynamodb/bootstrap/apply_tables\.py\b", "a run_client call of apply_tables.py at column 0 (not inside a function or branch)"),
                 (r"^run_client\s+scripts/tests/dynamodb-behaviour-test\.py\s*$", "a run_client call of the behaviour tests at column 0 (not inside a function or branch)"),
+                (r"^run_client\s+scripts/tests/dynamodb-migrations-test\.py\s*\|\|\s*rc=1\s*$", "a run_client call of the migration-ledger tests at column 0 that fails the run"),
+                (r"^run_client\s+scripts/tests/dynamodb-retry-test\.py\s*\|\|\s*rc=1\s*$", "a run_client call of the retry-contract tests at column 0 that fails the run"),
                 (r"^\s*timeout 110 docker run\b[^\n]*--cap-drop ALL[^\n]*--pids-limit[^\n]*--cpus|^\s*timeout 110 docker run\b[^\n]*--cpus[^\n]*--pids-limit[^\n]*--cap-drop ALL", "the hardened client `timeout 110 docker run` line"),
                 (r"^\s*timeout 110 docker run\b[^\n]*--read-only", "--read-only on the client docker run"),
                 (r"^\s*cleanup\(\)\s*\{[^\n}]*\bdc down -v\b", "cleanup() running dc down -v"),
@@ -535,7 +687,7 @@ for need in ("dynamodb-check.sh", "dynamodb-selftest.sh", "dynamodb-live.sh"):
     if need not in mk: fail("LIVE", "Makefile does not drive %s" % need)
 
 # README
-for need in ("## Access patterns", "## Proven on the emulator", "## True only in the service", "## Not provable here", "## Alarms an operator must create", "## Settings",
+for need in ("## Access patterns", "## Proven on the emulator", "## True only in the service", "## Not provable here", "## Alarms an operator must create", "## Settings", "## Retry contract", "## Migrations ledger", "## What the second pass does not prove", "UnprocessedRemaining", "full jitter", "--allow-destructive", "is the caller's word",
              "capacity is not enforced", "accepts any credentials", "400 KB", "hot partition", "eventually consistent", "PAY_PER_REQUEST", "PROVISIONED",
              "never validated against real IAM", "NOT a sandbox", "REAL concurrency", "Caller contract for a replay", "ReturnValuesOnConditionCheckFailure: ALL_OLD", "must therefore outlast", "does NOT send the API's own `ClientRequestToken`", "100 actions", "4 MB", "before a filter expression", "few days", "Emulator choice", "AWS's own terms", "Swap point", "acceptance test", "DynamoDB Local", "not DynamoDB", "Scan", "LastEvaluatedKey"):
     if need not in readme: fail("README", "README.md lacks `%s`" % need)

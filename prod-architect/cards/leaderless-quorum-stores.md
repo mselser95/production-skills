@@ -19,6 +19,7 @@ Scale: Consider it when data spans more than one node group or region and write 
 - Keep last-write-wins only for data where dropping one of two concurrent writes is harmless, and make writes idempotent. [cite: paper:dynamo] [own: the harmlessness test is our condition]
 - Tune consistency per operation, using tunable levels as the wide-column design does. [cite: paper:cassandra]
 - Before choosing R=1 and W=1 for latency, estimate how long after a write a read returns the latest value with high probability, from the measured write, acknowledgement, read and response latency distributions of your own cluster. [cite: paper:probabilistically-bounded-staleness]
+- Fit R and W to the workload: for a read-heavy store R of 1 with W equal to N makes reads cheap but lets one down replica block writes; for a write-heavy store W of 1 is fast but leaves a single copy until repair and risks losing the acknowledged write, so keep W plus R above N for anything that must read its own writes. [cite: paper:eventually-consistent-vogels]
 ## Avoid
 - Last-write-wins on data both writers may change: clock skew can silently discard the newer write. [own: this consequence is our analysis, not stated in a paper]
 - Multi-key invariants such as uniqueness or balances. [own: such invariants need coordination that quorums lack]
