@@ -29,7 +29,8 @@ SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned conta
                             "dotnet": "service-dotnet's gates run through gates/in-dotnet.sh in the SDK image pinned by image.lock (docker run); no native toolchain",
                             "php": "service-php's gates run through gates/in-php.sh in the PHP image pinned by image.lock (docker run); no native toolchain",
                             "ruby": "service-ruby's gates run through gates/in-ruby.sh in the Ruby image pinned by image.lock (docker run); no native toolchain",
-                            "java": "service-java's gates run through gates/in-jdk.sh in the JDK image pinned by image.lock (docker run); no native toolchain"}
+                            "java": "service-java's gates run through gates/in-jdk.sh in the JDK image pinned by image.lock (docker run); no native toolchain",
+                            "kotlin": "service-kotlin's gates run through gates/in-jdk.sh in the JDK image pinned by image.lock (docker run); no native toolchain"}
 
 
 # directories under prod-new/modules that are not modules (none today; an entry needs a reason string)
@@ -320,7 +321,7 @@ def run(overlay=None):
 
     # the monorepo-root README names each service language in its toolchain table; the decision card on layering lists every service module
     rd = t.rd(MR + "/README.md")
-    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)", "dotnet": ".NET (service)", "ruby": "Ruby (service)", "java": "Java (service)"}
+    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)", "dotnet": ".NET (service)", "ruby": "Ruby (service)", "java": "Java (service)", "kotlin": "Kotlin (service)"}
     for u in mods:
         if u["kind"] == "service" and u["lang"] not in LABEL:
             fail("README.md service rows: module %s has language %s with no README label known to this suite" % (u["mod"], u["lang"]))
@@ -440,14 +441,14 @@ MUT += [
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-repin.sh]=", "[prod-new/modules/service-php/scripts/service-php-repinX.sh]=", "service-php-repin.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
-    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java")),', '"node", "php", "ruby", "java")),', "dotnet", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "mongodb"', '"node", "php", "ruby", "java", "mongodb"', "dotnet", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|mongodb|", "|node|php|ruby|java|mongodb|", "dotnet", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java |", "go, rust, python, node, php, ruby, java |", "dotnet", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java")),', '"node", "dotnet", "ruby", "java")),', "php", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "mongodb"', '"node", "dotnet", "ruby", "java", "mongodb"', "php", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|mongodb|", "|node|dotnet|ruby|java|mongodb|", "php", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java |", "go, rust, python, node, dotnet, ruby, java |", "php", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java", "kotlin")),', '"node", "php", "ruby", "java", "kotlin")),', "dotnet", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "kotlin", "mongodb"', '"node", "php", "ruby", "java", "kotlin", "mongodb"', "dotnet", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|kotlin|mongodb|", "|node|php|ruby|java|kotlin|mongodb|", "dotnet", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java, kotlin |", "go, rust, python, node, php, ruby, java, kotlin |", "dotnet", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java", "kotlin")),', '"node", "dotnet", "ruby", "java", "kotlin")),', "php", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "kotlin", "mongodb"', '"node", "dotnet", "ruby", "java", "kotlin", "mongodb"', "php", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|kotlin|mongodb|", "|node|dotnet|ruby|java|kotlin|mongodb|", "php", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java, kotlin |", "go, rust, python, node, dotnet, ruby, java, kotlin |", "php", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dotnet'", "if: matrix.language == 'dotnet' && false", "dotnet", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'php'", "if: matrix.language == 'php' && false", "php", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-check.sh]=", "[prod-new/modules/service-php/scripts/service-php-checkX.sh]=", "service-php-check.sh", "key renamed"),
@@ -461,23 +462,37 @@ MUT += [
 MUT += [
     ("README.md service rows", MR + "/README.md", "\n| Ruby (service) |", "\n| Ruby (svc) |", "Ruby (service)", "remove"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-python, service-ruby, service-rust", "service-python, service-rust", "service-ruby", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"php", "ruby", "java")),', '"php", "java")),', "ruby", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"php", "ruby", "java", "mongodb"', '"php", "java", "mongodb"', "ruby", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|php|ruby|java|mongodb|", "|php|java|mongodb|", "ruby", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"php", "ruby", "java", "kotlin")),', '"php", "java", "kotlin")),', "ruby", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"php", "ruby", "java", "kotlin", "mongodb"', '"php", "java", "kotlin", "mongodb"', "ruby", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|php|ruby|java|kotlin|mongodb|", "|php|java|kotlin|mongodb|", "ruby", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'ruby'", "if: matrix.language == 'ruby' && false", "ruby", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "php, ruby, java |", "php, java |", "ruby", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"ruby", "java")),', '"ruby")),', "java", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"ruby", "java", "mongodb"', '"ruby", "mongodb"', "java", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|ruby|java|mongodb|", "|ruby|mongodb|", "java", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "php, ruby, java, kotlin |", "php, java, kotlin |", "ruby", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"ruby", "java", "kotlin")),', '"ruby", "kotlin")),', "java", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"ruby", "java", "kotlin", "mongodb"', '"ruby", "kotlin", "mongodb"', "java", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|ruby|java|kotlin|mongodb|", "|ruby|kotlin|mongodb|", "java", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'java'", "if: matrix.language == 'java' && false", "java", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java |", "ruby |", "java", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java, kotlin |", "ruby, kotlin |", "java", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-java/scripts/service-java-check.sh]=", "[prod-new/modules/service-java/scripts/service-java-checkX.sh]=", "service-java-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-java/scripts/tests/service-java-neuter.sh]=", "[prod-new/modules/service-java/scripts/tests/service-java-neuterX.sh]=", "service-java-neuter.sh", "key renamed"),
-    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-go, service-java, service-node", "service-go, service-node", "service-java", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-go, service-java, service-kotlin, service-node", "service-go, service-kotlin, service-node", "service-java", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-ruby/scripts/service-ruby-check.sh]=", "[prod-new/modules/service-ruby/scripts/service-ruby-checkX.sh]=", "service-ruby-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-ruby/scripts/tests/service-ruby-neuter.sh]=", "[prod-new/modules/service-ruby/scripts/tests/service-ruby-neuterX.sh]=", "service-ruby-neuter.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh\t", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftestX.sh\t", "service-ruby-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh\t", "\nprod-new/modules/service-ruby/scripts/tests/service-ruby-selftestX.sh\t", "service-ruby-selftest.sh", "row renamed"),
+]
+# service-kotlin: the same tables, one removal mutation each
+MUT += [
+    ("README.md service rows", MR + "/README.md", "\n| Kotlin (service) |", "\n| Kotlin (svc) |", "Kotlin (service)", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-java, service-kotlin, service-node", "service-java, service-node", "service-kotlin", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"ruby", "java", "kotlin")),', '"ruby", "java")),', "kotlin", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"ruby", "java", "kotlin", "mongodb"', '"ruby", "java", "mongodb"', "kotlin", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|ruby|java|kotlin|mongodb|", "|ruby|java|mongodb|", "kotlin", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'kotlin'", "if: matrix.language == 'kotlin' && false", "kotlin", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java, kotlin |", "ruby, java |", "kotlin", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh]=", "[prod-new/modules/service-kotlin/scripts/service-kotlin-checkX.sh]=", "service-kotlin-check.sh", "key renamed"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuter.sh]=", "[prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuterX.sh]=", "service-kotlin-neuter.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh\t", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftestX.sh\t", "service-kotlin-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh\t", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftestX.sh\t", "service-kotlin-selftest.sh", "row renamed"),
 ]
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     src = open(os.path.join(ROOT, rel)).read()

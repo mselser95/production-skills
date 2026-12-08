@@ -1,0 +1,1035 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015,SC2016,SC2030,SC2031
+# service-kotlin-selftest.sh: drives service-kotlin-check.sh against the real template (green control) and
+# against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
+# and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
+#   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
+#   SELFTEST_ONLY=RULE       run only the cases of one rule (plus the control)
+#   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MOD="$(cd "$HERE/../.." && pwd)"
+CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-kotlin-check.sh}"
+if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
+TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
+# Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
+if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-kotlin-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
+W="$(mktemp -d "${TMPDIR:-/tmp}/service-kotlin-selftest.XXXXXX")"; trap 'rm -rf "$W"' EXIT
+# ONE pristine fixture, without any cache or build output; every case copies this, never the live template.
+FIX="$W/fixture"; mkdir "$FIX"; ( cd "$TPL" && tar -c --exclude=.gradle-home --exclude=.gradle --exclude=build --exclude=.git --exclude=.jqwik-database . ) | ( cd "$FIX" && tar -x )
+pass=0; failed=0
+ok() { pass=$((pass + 1)); }
+bad() { failed=$((failed + 1)); echo "FAIL $1"; }
+
+U="$W/u0"
+fresh() { rm -rf "$U"; cp -R "$FIX" "$U"; }
+# sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation)
+sub() { local f="$U/$1" old="$2" new="$3" s; s=$(<"$f")
+  [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $1: $old" >&2; return 1; }
+  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  printf '%s\n' "$s" >"$f"; }
+runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
+
+fresh; out="$(runcheck)"
+if [ "$out" = "service-kotlin-check: ok" ]; then ok; else bad "control: the template is not green: $out"; fi
+
+# Cases run in parallel batches of SELFTEST_JOBS (16), each in its own copy ($W/cN) with its verdict in $W/rN.
+n=0
+batch() { n=$((n + 1)); if [ $((n % ${SELFTEST_JOBS:-16})) -eq 0 ]; then wait; rm -rf "$W"/c[0-9]* "$W"/guh*; fi; }
+# mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]
+mut() { local rule="$1" name="$2" msg="$3"; shift 3
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh
+    if ! sub "$@"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
+    out="$(runcheck)"
+    if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+# mutfn RULE NAME MESSAGE-REGEX SHELL-FUNCTION: the function edits $U and must return 0 when it applied
+mutfn() { local rule="$1" name="$2" msg="$3" fn="$4"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh
+    if ! "$fn"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
+    out="$(runcheck)"
+    if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+
+m_rm_dockerignore() { [ -f "$U/.dockerignore" ] && rm "$U/.dockerignore"; }
+m_jar_tamper() { [ -f "$U/gradle/wrapper/gradle-wrapper.jar" ] && printf 'x' >>"$U/gradle/wrapper/gradle-wrapper.jar"; }
+m_lock_range() { [ -f "$U/gradle.lockfile" ] && printf 'org.example:thing:[1.0,2.0)=compileClasspath\n' >>"$U/gradle.lockfile"; }
+m_lock_drop_api() { [ -f "$U/gradle.lockfile" ] && grep -v 'io.opentelemetry:opentelemetry-api:' "$U/gradle.lockfile" >"$W/l" && mv "$W/l" "$U/gradle.lockfile"; }
+m_lock_drop_all() { [ -f "$U/gradle.lockfile" ] && printf 'empty=\n' >"$U/gradle.lockfile"; }
+m_verif_drop_sha() { [ -f "$U/gradle/verification-metadata.xml" ] && python3 -I -B -c '
+import re,sys
+p=sys.argv[1]; s=open(p).read(); n=re.sub(r"<sha256 value=\"[0-9a-f]{64}\"", "<sha256 value=\"zz\"", s, count=1)
+assert n != s; open(p,"w").write(n)' "$U/gradle/verification-metadata.xml"; }
+m_verif_trusted() { [ -f "$U/gradle/verification-metadata.xml" ] && python3 -I -B -c '
+import sys
+p=sys.argv[1]; s=open(p).read(); n=s.replace("</configuration>","<trusted-artifacts><trust group=\".*\" regex=\"true\"/></trusted-artifacts></configuration>",1)
+assert n != s; open(p,"w").write(n)' "$U/gradle/verification-metadata.xml"; }
+m_verif_doctype() { [ -f "$U/gradle/verification-metadata.xml" ] && printf '<!DOCTYPE x [<!ENTITY a "b">]>\n' | cat - "$U/gradle/verification-metadata.xml" >"$W/v" && mv "$W/v" "$U/gradle/verification-metadata.xml"; }
+m_verif_drop_component() { [ -f "$U/gradle/verification-metadata.xml" ] && python3 -I -B -c '
+import re,sys
+p=sys.argv[1]; s=open(p).read(); n=re.sub(r"<component group=\"io.micrometer\"[^>]*name=\"micrometer-core\".*?</component>", "", s, count=1, flags=re.S)
+assert n != s; open(p,"w").write(n)' "$U/gradle/verification-metadata.xml"; }
+m_secret() { printf '%s%s\n' '-----BEGIN RSA PRIVA' 'TE KEY-----' >"$U/src/main/kotlin/key.txt"; }
+m_no_zone() { rm -rf "$U/src/main/kotlin/service/orchestration"; }
+
+
+# files
+mutfn files "missing .dockerignore" "missing .dockerignore" m_rm_dockerignore
+# wrapper-pin
+mut wrapper-pin "short distribution checksum" "distributionSha256Sum" gradle/wrapper/gradle-wrapper.properties 'distributionSha256Sum=4f2135b7' 'distributionSha256Sum=4f21'
+mut wrapper-pin "no checksum key" "distributionSha256Sum" gradle/wrapper/gradle-wrapper.properties 'distributionSha256Sum=' 'distributionSha256SumX='
+mut wrapper-pin "-all.zip" "exact https -bin.zip" gradle/wrapper/gradle-wrapper.properties '-bin.zip' '-all.zip'
+mut wrapper-pin "http url" "exact https -bin.zip" gradle/wrapper/gradle-wrapper.properties 'distributions/gradle' 'distributions/../gradle'
+mut wrapper-pin "url not validated" "validateDistributionUrl" gradle/wrapper/gradle-wrapper.properties 'validateDistributionUrl=true' 'validateDistributionUrl=false'
+mut wrapper-pin "jar checksum drift" "differs from image.lock" image.lock 'WRAPPER_JAR_SHA256=6' 'WRAPPER_JAR_SHA256=7'
+mutfn wrapper-pin "wrapper jar tampered" "differs from image.lock" m_jar_tamper
+# exact-pins
+mut exact-pins "range version" "version otel" gradle/libs.versions.toml 'otel = "1.68.0"' 'otel = "[1.68,)"'
+mut exact-pins "latest version" "version junit" gradle/libs.versions.toml 'junit = "6.1.3"' 'junit = "latest"'
+mut exact-pins "plus version" "version micrometer" gradle/libs.versions.toml 'micrometer = "1.18.0"' 'micrometer = "1.+"'
+mut exact-pins "plugin dynamic" "plugin spotless" gradle/libs.versions.toml 'version = "8.12.0"' 'version = "8.+"'
+mut exact-pins "inline library version" "library jqwik" gradle/libs.versions.toml 'jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }' 'jqwik = { module = "net.jqwik:jqwik", version = "latest.release" }'
+mut exact-pins "catalog garbled" "does not parse" gradle/libs.versions.toml '[versions]' '[versions'
+# build-no-version
+mut build-no-version "inline coordinate" "coordinate with a version" build.gradle.kts '    implementation(libs.otel.api)' '    implementation("com.example:thing:1.0.0")'
+mut build-no-version "mavenLocal" "mavenLocal" settings.gradle.kts '        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement' '        mavenCentral()
+        mavenLocal()
+    }
+}
+
+dependencyResolutionManagement'
+mut build-no-version "http repository" "plain-http" settings.gradle.kts 'repositories {
+        mavenCentral()
+    }
+}' 'repositories {
+        maven { url = uri("http://repo.example.invalid/m2") }
+    }
+}'
+# locking
+mut locking "locking off" "lockAllConfigurations" build.gradle.kts 'lockAllConfigurations()' '// lockAllConfigurations()'
+mutfn locking "range in lockfile" "not group:artifact:version" m_lock_range
+mutfn locking "library missing from lock" "not in gradle.lockfile" m_lock_drop_api
+mutfn locking "empty lockfile" "pins only" m_lock_drop_all
+# verification
+mut verification "metadata off" "verify-metadata" gradle/verification-metadata.xml '<verify-metadata>true</verify-metadata>' '<verify-metadata>false</verify-metadata>'
+mutfn verification "checksum not hex" "lacks a 64-hex sha256" m_verif_drop_sha
+mutfn verification "trusted-artifacts wildcard" "trusted-artifacts" m_verif_trusted
+mutfn verification "doctype refused" "DOCTYPE" m_verif_doctype
+mutfn verification "locked artifact lacks checksum" "has no checksum entry" m_verif_drop_component
+# toolchain
+mut toolchain "kotlin toolchain 21" "jvmToolchain" build.gradle.kts 'jvmToolchain(25)' 'jvmToolchain(21)'
+mut toolchain "bytecode target 21" "jvmTarget" build.gradle.kts 'JvmTarget.JVM_25' 'JvmTarget.JVM_21'
+mut toolchain "jdk image 21" "eclipse-temurin:25" image.lock 'JDK_IMAGE=eclipse-temurin:25-jdk@' 'JDK_IMAGE=eclipse-temurin:21-jdk@'
+# image-digest
+mut image-digest "floating JDK image" "JDK_IMAGE is not name@sha256" image.lock 'JDK_IMAGE=eclipse-temurin:25-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec' 'JDK_IMAGE=eclipse-temurin:25-jdk'
+mut image-digest "latest tag" "uses latest" image.lock 'OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@' 'OSV_IMAGE=ghcr.io/google/osv-scanner:latest@'
+mut image-digest "short digest" "RUNTIME_IMAGE is not name@sha256" image.lock 'distroless/java25-debian13:nonroot@sha256:4618e7a1a1f5177222985347e1ffd503076f6be5837b89c8fd02800bd8551bde' 'distroless/java25-debian13:nonroot@sha256:4618e7a1'
+mut image-digest "key missing" "lacks OSV_IMAGE" image.lock 'OSV_IMAGE=' 'OSV_IMAG='
+mut image-digest "floating FROM" "not digest-pinned" Dockerfile 'FROM ${RUNTIME_IMAGE}' 'FROM gcr.io/distroless/java25-debian13:nonroot'
+mut image-digest "FROM from an unlocked arg" "not an ARG backed by image.lock" Dockerfile 'FROM ${RUNTIME_IMAGE}' 'FROM ${OTHER_IMAGE}'
+# dockerfile
+mut dockerfile "root user" "last USER" Dockerfile 'USER nonroot' 'USER root'
+mut dockerfile "USER 0 appended" "no stage may switch to root" Dockerfile 'EXPOSE 8080' 'USER 0
+EXPOSE 8080'
+mut dockerfile "no user at all" "last USER" Dockerfile 'USER nonroot' '# no user'
+mut dockerfile "no oom exit" "ExitOnOutOfMemoryError" Dockerfile '"-XX:+ExitOnOutOfMemoryError", ' ''
+mut dockerfile "no ram percentage" "MaxRAMPercentage" Dockerfile '"-XX:MaxRAMPercentage=75", ' ''
+mut dockerfile "shell-form entrypoint" "exec-form" Dockerfile 'ENTRYPOINT [' 'ENTRYPOINT java ['
+mut dockerfile "ADD url" "ADD of a URL" Dockerfile 'EXPOSE 8080' 'ADD https://example.invalid/x.jar /app/x.jar
+EXPOSE 8080'
+mut dockerfile "global gradle" "never a global gradle" Dockerfile 'RUN ./gradlew --no-daemon' 'RUN gradle --no-daemon'
+mut dockerfile "locks not copied" "gradle.lockfile" Dockerfile 'gradle.lockfile ' ''
+mut dockerfile "single stage" "multi-stage" Dockerfile 'FROM ${RUNTIME_IMAGE}' '# FROM ${RUNTIME_IMAGE}'
+# targets
+mut targets "verify without sbom" "verify must depend on sbom" Makefile 'verify: check-fast sbom audit' 'verify: check-fast audit'
+mut targets "verify without check-fast" "verify must depend on check-fast" Makefile 'verify: check-fast sbom audit' 'verify: sbom audit'
+mut targets "check-fast without arch test" "check-fast does not run architectureTest" Makefile 'console=plain spotlessCheck architectureTest; rc' 'console=plain spotlessCheck true; rc'
+mut targets "check-fast without format" "check-fast does not run spotlessCheck" Makefile 'console=plain spotlessCheck architectureTest; rc' 'console=plain architectureTest; rc'
+mut targets "check-fast without preflight" "check-fast must depend on preflight" Makefile 'check-fast: preflight' 'check-fast:'
+mut targets "failure swallowed" "ignores failure" unit.mk '$(IN) $(GRADLE) cyclonedxBom' '$(IN) $(GRADLE) cyclonedxBom || true'
+mut targets "ok line removed" "does not print its final" unit.mk '@echo "architecture: ok"' '@true'
+mut targets "a mutation target without a claim" "mutation" unit.mk 'sbom:' 'mutation:
+	$(IN) $(GRADLE) tasks
+	@echo "mutation: ok"
+
+sbom:'
+# static-analysis
+mut static-analysis "warnings no longer errors" "allWarningsAsErrors" build.gradle.kts 'allWarningsAsErrors = true' 'allWarningsAsErrors = false'
+mut static-analysis "no extra warnings" "extraWarnings" build.gradle.kts 'extraWarnings = true' 'extraWarnings = false'
+mut static-analysis "jsr305 not strict" "jsr305" build.gradle.kts '"-Xjsr305=strict"' '"-Xjsr305=warn"'
+mut static-analysis "no ktlint" "Spotless with ktlint" build.gradle.kts 'ktlint(libs.versions.ktlint.get())' 'diktat()'
+mut static-analysis "nowarn flag" "weakens the compiler" build.gradle.kts 'extraWarnings = true' 'extraWarnings = true
+        freeCompilerArgs.add("-nowarn")'
+mut static-analysis "kotlin plugin dropped" "Kotlin JVM plugin" build.gradle.kts 'alias(libs.plugins.kotlin.jvm)' ''
+mut static-analysis "spotless plugin dropped" "Spotless with ktlint" build.gradle.kts 'alias(libs.plugins.spotless)' ''
+# forbidden-deps
+mut forbidden-deps "spring in the catalog" "forbidden list" gradle/libs.versions.toml '[plugins]' 'spring = { module = "org.springframework.boot:spring-boot-starter-web", version = "3.5.0" }
+
+[plugins]'
+mut forbidden-deps "lombok" "forbidden list" gradle/libs.versions.toml '[plugins]' 'lombok = { module = "org.projectlombok:lombok", version = "1.18.40" }
+
+[plugins]'
+mut forbidden-deps "junit4" "forbidden list" gradle/libs.versions.toml '[plugins]' 'junit4 = { module = "junit:junit", version = "4.13.2" }
+
+[plugins]'
+mut forbidden-deps "kotlin-reflect" "forbidden list" gradle/libs.versions.toml '[plugins]' 'kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version = "2.4.21" }
+
+[plugins]'
+# zones
+mut zones "core imports the shell" "core imports service.shell" src/main/kotlin/service/core/Ledger.kt 'package service.core' 'package service.core
+
+import service.shell.Config'
+mut zones "core imports a vendor" "core imports io.opentelemetry" src/main/kotlin/service/core/Event.kt 'package service.core' 'package service.core
+
+import io.opentelemetry.api.trace.Span'
+mut zones "core uses a clock" "I/O, clock or floating point" src/main/kotlin/service/core/Event.kt 'fun valid(): Boolean = id.isNotEmpty()' 'fun valid(): Boolean = System.currentTimeMillis() > 0 && id.isNotEmpty()'
+mut zones "core uses double" "I/O, clock or floating point" src/main/kotlin/service/core/Event.kt 'fun valid(): Boolean = id.isNotEmpty()' 'fun valid(): Boolean = 0.5 < Double.MAX_VALUE && id.isNotEmpty()'
+mut zones "orchestration imports the shell" "orchestration imports service.shell" src/main/kotlin/service/orchestration/LedgerService.kt 'import java.util.Locale' 'import java.util.Locale
+import service.shell.Config'
+mut zones "orchestration imports a vendor" "orchestration imports io.micrometer" src/main/kotlin/service/orchestration/LedgerService.kt 'import java.util.Locale' 'import java.util.Locale
+import io.micrometer.core.instrument.Counter'
+mut zones "orchestration imports java.io" "orchestration imports java.io" src/main/kotlin/service/orchestration/EventStore.kt 'import service.core.Event' 'import java.io.IOException
+import service.core.Event'
+mut zones "core bang-bang" "lateinit" src/main/kotlin/service/core/Ledger.kt 'fun has(id: String): Boolean = seen.contains(id)' 'fun has(id: String): Boolean = seen.contains(id)!!'
+mut zones "wrong package for the path" "is not in package service.core" src/main/kotlin/service/core/Ledger.kt 'package service.core' 'package service.shell'
+mutfn zones "zone deleted" "has no source" m_no_zone
+# arch-test
+mut arch-test "rules unmarked" "fewer than 4 rules" src/test/kotlin/service/architecture/ArchitectureTest.kt '@ArchTest' '@Unused' all
+mut arch-test "shell rule dropped" "service.shell" src/test/kotlin/service/architecture/ArchitectureTest.kt '"service.shell.."' '"service.sh.."' all
+mut arch-test "env rule dropped" "environment rule" src/test/kotlin/service/architecture/ArchitectureTest.kt 'getenv' 'getenx' all
+# env-one-place
+mut env-one-place "second env reader" "reads the process environment" src/main/kotlin/service/shell/Logs.kt '    private val out: PrintStream,
+) {' '    private val out: PrintStream,
+) {
+    private val x = System.getenv("X")'
+mut env-one-place "system property reader" "reads the process environment" src/main/kotlin/service/shell/MemoryStore.kt 'fun size(): Int = log.size' 'fun size(): Int = System.getProperty("x").length'
+mut env-one-place "Config stops reading" "must read System.getenv" src/main/kotlin/service/shell/Config.kt 'fun fromEnvironment(): Config = from(System.getenv())' 'fun fromEnvironment(): Config = from(mapOf())'
+# observability
+mut observability "metric name grammar" "does not match" observability/emitted-metrics.yaml '- name: svc_commands_total' '- name: commands_total'
+mut observability "counter without _total" "must end in _total" observability/emitted-metrics.yaml '- name: svc_commands_total' '- name: svc_commands'
+mut observability "open label set" "closed label list" observability/emitted-metrics.yaml 'labels: [command, outcome]' 'labels: any'
+mut observability "bad type" "has type" observability/emitted-metrics.yaml 'type: counter' 'type: histogram'
+mut observability "span file missing" "is not a file" observability/spans.yaml 'emitted_by: src/main/kotlin/service/orchestration/LedgerService.kt' 'emitted_by: src/main/kotlin/service/orchestration/Gone.kt'
+mut observability "span not in file" "is not named in" observability/spans.yaml '- name: svc.deposit' '- name: svc.deposits'
+# endpoints
+mut endpoints "no readiness route" "no /readyz route" src/main/kotlin/service/shell/HttpApi.kt '"/readyz"' '"/ready"' all
+mut endpoints "no metrics route" "no /metrics route" src/main/kotlin/service/shell/HttpApi.kt '"/metrics"' '"/metric"' all
+mut endpoints "drain not before stop" "before stopping the listener" src/main/kotlin/service/shell/Running.kt 'api.drainStart()
+        try {' 'try {'
+mut endpoints "no shutdown hook" "no shutdown hook" src/main/kotlin/service/shell/Main.kt 'addShutdownHook' 'addHook'
+mut endpoints "propagator not wired" "trace propagation" src/main/kotlin/service/shell/Observability.kt 'W3CTraceContextPropagator' 'Other' all
+# production-yaml
+mut production-yaml "test id missing member" "missing member" production.yaml 'anySequenceConservesAndNeverGoesNegative' 'noSuchMember'
+mut production-yaml "test id missing file" "missing file" production.yaml 'core/LedgerTest.kt::anUncovered' 'core/Gone.kt::anUncovered'
+mut production-yaml "wrong gate" "gates must be" production.yaml 'presubmit: "make verify"' 'presubmit: "make check-fast"'
+mut production-yaml "wrong language" "service.language" production.yaml 'language: kotlin' 'language: node'
+# secrets / gitignore
+mutfn secrets "key material" "key material" m_secret
+mut gitignore "build not ignored" "lacks build/" .gitignore 'build/' 'bld/'
+mut gitignore "gradle home not ignored" "lacks .gradle-home/" .gitignore '.gradle-home/' ''
+
+
+# build-files / build-argv / suppressions
+m_extra_settings() { printf 'rootProject.name = "x"\n' >"$U/sub.settings.gradle.kts"; }
+m_init_script() { mkdir -p "$U/init.d" && printf 'x\n' >"$U/init.d/x.gradle"; }
+m_nested_catalog() { mkdir -p "$U/src/main/kotlin/service/shell/x" && printf '[versions]\n' >"$U/src/main/kotlin/service/shell/x/libs.versions.toml"; }
+m_extra_gate() { printf '#!/bin/sh\n' >"$U/gates/extra.sh"; }
+mutfn build-files "extra settings script" "unpinned build-relevant file|extra Gradle script" m_extra_settings
+mutfn build-files "init script" "unpinned build-relevant file" m_init_script
+mutfn build-files "nested catalog" "unpinned build-relevant file" m_nested_catalog
+mutfn build-files "extra gate script" "unpinned gate script" m_extra_gate
+mut build-files "subproject include" "includes a subproject" settings.gradle.kts 'rootProject.name' 'include("sub")
+rootProject.name'
+m_rm_jqwik() { rm "$U/src/test/resources/jqwik.properties"; }
+mutfn build-files "pinned file removed" "pinned build file is missing" m_rm_jqwik
+mut build-argv "-D property" "not on the allowlist" unit.mk '$(IN) $(GRADLE) spotlessCheck compileKotlin' '$(IN) $(GRADLE) -Dorg.gradle.dependency.verification=off spotlessCheck compileKotlin'
+mut build-argv "-x task" "not on the allowlist" Makefile 'spotlessCheck architectureTest; rc=$$?' 'spotlessCheck architectureTest -x spotlessCheck; rc=$$?'
+mut build-argv "verification lenient" "not on the allowlist" unit.mk '$(IN) $(GRADLE) cyclonedxBom' '$(IN) $(GRADLE) --dependency-verification=lenient cyclonedxBom'
+mut build-argv "offline dropped" "offline-test must" unit.mk 'GRADLE_OFFLINE=1 $(IN) $(GRADLE) --offline' 'GRADLE_OFFLINE=1 $(IN) $(GRADLE)'
+mut build-argv "|| : swallow" "swallows a failure" unit.mk '$(IN) $(GRADLE) cyclonedxBom' '$(IN) $(GRADLE) cyclonedxBom || :'
+mut build-argv "Dockerfile -x test" "not on the allowlist" Dockerfile 'installDist' 'installDist -x test'
+mut build-argv "GRADLE var widened" "GRADLE variable carries extra" unit.mk 'GRADLE := ./gradlew --no-daemon --console=plain' 'GRADLE := ./gradlew --no-daemon --console=plain --no-verify'
+mut suppressions "Suppress all" "a suppression is never allowed" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '@Suppress("all")
+enum class Outcome {'
+mut suppressions "qualified file Suppress" "a suppression is never allowed" src/main/kotlin/service/core/Outcome.kt 'package service.core' '@file:kotlin.Suppress("UNUSED")
+package service.core'
+mut suppressions "spotless off pragma" "tool pragma" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '// spotless:off
+enum class Outcome {'
+mut suppressions "ktlint-disable pragma" "tool pragma" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '// ktlint-disable
+enum class Outcome {'
+mut suppressions "backtick identifier" "backtick identifier" src/main/kotlin/service/core/Outcome.kt 'APPLIED,' '`APPLIED`,'
+mut suppressions "import alias" "alias" src/main/kotlin/service/orchestration/LedgerService.kt 'import java.util.Locale' 'import java.util.Locale as L'
+mut suppressions "analysis disabled in build" "weakens the analysis" build.gradle.kts 'extraWarnings = true' 'extraWarnings = true
+        freeCompilerArgs.add("-Xsuppress-warning=X")'
+mut zones "reflection in core" "reflection, class loading" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' 'val zz: Any = Class.forName("x")
+enum class Outcome {'
+# pinned infrastructure, dependencies block, build outputs, ascii, workflow paths, more suppressions
+mut pinned-infrastructure "Makefile target-specific env" "Makefile differs from its pin" Makefile 'check-fast: preflight' 'check-fast: export GRADLE_OPTS=-Dx
+check-fast: preflight'
+mut pinned-infrastructure "unit.mk exit 0" "unit.mk differs from its pin" unit.mk '$(IN) $(GRADLE) spotlessApply' '$(IN) $(GRADLE) spotlessApply; exit 0'
+mut pinned-infrastructure "Dockerfile RUN chain" "Dockerfile differs from its pin" Dockerfile 'installDist' 'installDist; sed -i s/a/b/ build.gradle.kts'
+mut pinned-infrastructure "workflow shell override" "kotlin-unit.yml differs from its pin" .github/workflows/kotlin-unit.yml 'run: make check-fast' 'shell: true {0}
+        run: make check-fast'
+mut pinned-infrastructure "workflow continue-on-error" "kotlin-unit.yml differs from its pin" .github/workflows/kotlin-unit.yml '    timeout-minutes: 25' '    timeout-minutes: 25
+    continue-on-error: true'
+mut pinned-infrastructure "workflow env MAKEFLAGS" "kotlin-unit.yml differs from its pin" .github/workflows/kotlin-unit.yml 'permissions:
+  contents: read' 'permissions:
+  contents: read
+env:
+  MAKEFLAGS: -i'
+mut pinned-infrastructure "workflow secrets" "kotlin-unit.yml differs from its pin" .github/workflows/kotlin-unit.yml 'persist-credentials: false' 'persist-credentials: ${{ secrets.X }}'
+mut pinned-infrastructure "workflow unpinned action" "kotlin-unit.yml differs from its pin" .github/workflows/kotlin-unit.yml 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2' 'actions/checkout@v4'
+mut pinned-infrastructure "workflow if false" "kotlin-unit.yml differs from its pin" .github/workflows/kotlin-unit.yml 'if: github.event_name != '"'"'schedule'"'"'' 'if: false'
+mut pinned-infrastructure "in-jdk forwards env" "in-jdk.sh differs from its pin" gates/in-jdk.sh '-e HOME=/gradle-home' '-e HOME=/gradle-home -e JAVA_TOOL_OPTIONS=-Dx'
+mut pinned-infrastructure "gradle.properties verification off" "gradle.properties differs from its pin" gradle.properties 'org.gradle.daemon=false' 'org.gradle.daemon=false
+org.gradle.dependency.verification=off'
+mut pinned-infrastructure "settings extra repository" "settings.gradle.kts differs from its pin" settings.gradle.kts 'gradlePluginPortal()' 'gradlePluginPortal()
+        maven("https://x.invalid/m")'
+mut pinned-infrastructure "wrapper properties" "gradle-wrapper.properties differs from its pin" gradle/wrapper/gradle-wrapper.properties 'validateDistributionUrl=true' 'validateDistributionUrl=true
+# x'
+mut pinned-infrastructure "gradlew edited" "gradlew differs from its pin" gradlew 'exec "$JAVACMD"' 'echo hi; exec "$JAVACMD"'
+mut pinned-infrastructure "gradlew.bat edited" "gradlew.bat differs from its pin" gradlew.bat '@rem' '@rem x'
+mut pinned-infrastructure "image.lock digest bumped" "image.lock differs from its pin" image.lock 'v2.7.1@' 'v2.7.2@'
+mut pinned-infrastructure "build file compiler flag" "build.gradle.kts differs from its pin" build.gradle.kts '"-Xjsr305=strict"' '"-Xjsr305=strict", "-nowarn"'
+mut pinned-infrastructure "build file test exclusion" "build.gradle.kts differs from its pin" build.gradle.kts 'exclude("service/architecture/**")' 'exclude("service/**")'
+mut pinned-infrastructure "build file apply from" "build.gradle.kts differs from its pin" build.gradle.kts 'group = "service"' 'apply(from = "x.gradle")
+group = "service"'
+mut pinned-infrastructure "dockerignore edited" ".dockerignore differs from its pin" .dockerignore 'build/' 'bld/'
+mut pinned-infrastructure "jqwik properties" "jqwik.properties differs from its pin" src/test/resources/jqwik.properties 'defaultTries = 200' 'defaultTries = 1'
+mut dependencies-block "files() dependency" "outside the allowed grammar" build.gradle.kts '    implementation(libs.otel.api)' '    implementation(files("libs/x.jar"))'
+mut dependencies-block "statement smuggled" "outside the allowed grammar" build.gradle.kts '    implementation(libs.otel.api)' '    implementation(libs.otel.api); System.setProperty("a", "b")'
+mut dependencies-block "constraints block" "outside the allowed grammar" build.gradle.kts '    implementation(libs.otel.api)' '    constraints { implementation("a:b:1") }
+    implementation(libs.otel.api)'
+m_tracked() { (cd "$U" && git init -q . && mkdir -p build && echo x >build/x.class && git add -f build/x.class) >/dev/null 2>&1; }
+m_gendir() { mkdir -p "$U/src/main/kotlin/service/generated"; }
+m_buildsrc() { mkdir -p "$U/buildSrc" && echo x >"$U/buildSrc/x.txt"; }
+mutfn build-outputs "tracked build output" "tracked build output" m_tracked
+mutfn build-outputs "generated-code directory" "generated-code directory" m_gendir
+mut build-outputs "generated-by marker" "generated-code marker" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '// Generated by a tool
+enum class Outcome {'
+mut build-outputs "@Generated annotation" "generated-code marker" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '@javax.annotation.processing.Generated("x")
+enum class Outcome {'
+mut ascii "unicode letter in source" "non-ASCII" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' 'enum class Outcome { // caf'"$(printf '\xc3\xa9')"
+mut ascii "zero-width space" "non-ASCII" README.md '# <SERVICE>' '# <SERVICE>'"$(printf '\xe2\x80\x8b')"
+mut workflow-paths "path dropped from both triggers" "would not trigger" .github/workflows/kotlin-unit.yml '      - "unit.mk"
+' '' all
+mut workflow-paths "triggers differ" "differ" .github/workflows/kotlin-unit.yml '      - "image.lock"
+      - "production.yaml"' '      - "production.yaml"'
+mut suppressions "unicode-escape spelling" "unicode escape" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '// \u0053uppress
+enum class Outcome {'
+mut suppressions "meta-annotation declaration" "annotation declaration" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' 'annotation class Quiet
+enum class Outcome {'
+mut suppressions "qualified @Disabled" "disabled" src/test/kotlin/service/core/LedgerTest.kt '    @Test' '    @org.junit.jupiter.api.Disabled
+    @Test'
+mut suppressions "Assumptions guard" "assumption-guarded" src/test/kotlin/service/core/LedgerTest.kt 'class LedgerTest {' 'class LedgerTest {
+    fun x() = org.junit.jupiter.api.Assumptions.assumeTrue(false)'
+mut suppressions "OptIn" "a suppression is never allowed" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '@OptIn(ExperimentalStdlibApi::class)
+enum class Outcome {'
+mut suppressions "Ignore annotation" "a suppression is never allowed" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '@Ignore
+enum class Outcome {'
+mut suppressions "formatter pragma" "tool pragma" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '/* @formatter:off */
+enum class Outcome {'
+mut suppressions "NOPMD pragma" "tool pragma" src/main/kotlin/service/core/Outcome.kt 'enum class Outcome {' '// NOPMD
+enum class Outcome {'
+mutfn build-files "buildSrc directory" "included-build directory" m_buildsrc
+mut build-files "includeBuild" "includes a subproject" settings.gradle.kts 'rootProject.name' 'includeBuild("../x")
+rootProject.name'
+
+# ---- third pass: closed world, readable, ancestors, tests cannot exit green, purity, lock reach, repositories, base ref, name
+stray() { printf 'x\n' >"$U/$1"; }
+m_stray_root() { stray notes.txt; }
+m_stray_docs_sh() { mkdir -p "$U/docs" && stray docs/run.sh; }
+m_stray_src() { stray src/main/kotlin/service/core/notes.txt; }
+m_stray_toplevel_java() { mkdir -p "$U/src/main/kotlin/extra" && stray src/main/kotlin/extra/Evil.kt; }
+m_stray_java_in_zone() { stray src/main/kotlin/service/core/Evil.java; }
+m_stray_kts_in_zone() { stray src/main/kotlin/service/core/Evil.kts; }
+m_nested_build() { mkdir -p "$U/src/sub" && printf 'plugins {}\n' >"$U/src/sub/build.gradle.kts"; }
+m_nested_props() { mkdir -p "$U/src/sub" && printf 'a=b\n' >"$U/src/sub/gradle.properties"; }
+m_script_plugin() { printf '// x\n' >"$U/extra.gradle"; }
+m_lombok() { printf 'config.stopBubbling = true\n' >"$U/lombok.config"; }
+m_services() { mkdir -p "$U/src/main/resources/META-INF/services" && stray src/main/resources/META-INF/services/x.Y; }
+m_appprops() { mkdir -p "$U/src/main/resources" && stray src/main/resources/application.properties; }
+m_junitprops() { stray src/test/resources/junit-platform.properties; }
+m_mockito() { mkdir -p "$U/src/test/resources/mockito-extensions" && stray src/test/resources/mockito-extensions/org.mockito.plugins.MockMaker; }
+m_logback() { stray src/test/resources/logback-test.xml; }
+m_verif2() { stray gradle/verification-metadata.json; }
+m_toml2() { stray gradle/other.versions.toml; }
+m_stray_jar() { printf 'PK' >"$U/lib.jar"; }
+m_tracked_skipdir() { (cd "$U" && git init -q . && mkdir -p out && echo x >out/a.txt && git add -f out/a.txt) >/dev/null 2>&1; }
+m_tracked_bin() { (cd "$U" && git init -q . && mkdir -p bin && echo x >bin/a.txt && git add -f bin/a.txt) >/dev/null 2>&1; }
+mutfn closed-world "stray notes.txt at the root" "notes.txt is neither pinned" m_stray_root
+mutfn closed-world "stray script under docs" "docs/run.sh is neither pinned" m_stray_docs_sh
+mutfn closed-world "stray text inside a zone" "core/notes.txt is neither pinned" m_stray_src
+mutfn closed-world "kotlin outside the three zones" "extra/Evil.kt is neither pinned" m_stray_toplevel_java
+mutfn closed-world "a java source in a zone" "core/Evil.java is neither pinned" m_stray_java_in_zone
+mutfn closed-world "a kotlin script in a zone" "core/Evil.kts is neither pinned" m_stray_kts_in_zone
+mutfn closed-world "nested build.gradle.kts" "src/sub/build.gradle.kts is neither pinned.*convention file" m_nested_build
+mutfn closed-world "nested gradle.properties" "src/sub/gradle.properties is neither pinned.*convention file" m_nested_props
+mutfn closed-world "script plugin" "extra.gradle is neither pinned.*convention file" m_script_plugin
+mutfn closed-world "lombok.config" "lombok.config is neither pinned.*convention file" m_lombok
+mutfn closed-world "META-INF/services" "META-INF/services/x.Y is neither pinned" m_services
+mutfn closed-world "application.properties" "application.properties is neither pinned" m_appprops
+mutfn closed-world "junit-platform.properties" "junit-platform.properties is neither pinned" m_junitprops
+mutfn closed-world "mockito-extensions" "mockito-extensions/org.mockito.plugins.MockMaker is neither pinned" m_mockito
+mutfn closed-world "logback-test.xml" "logback-test.xml is neither pinned" m_logback
+mutfn closed-world "second verification metadata" "verification-metadata.json is neither pinned" m_verif2
+mutfn closed-world "second version catalog" "other.versions.toml is neither pinned.*convention file" m_toml2
+mutfn closed-world "a tracked-or-not jar" "lib.jar is neither pinned.*convention file" m_stray_jar
+mutfn closed-world "tracked file in out/" "out/a.txt is tracked inside a directory the walk skips" m_tracked_skipdir
+mutfn closed-world "tracked file in bin/" "bin/a.txt is tracked inside a directory the walk skips" m_tracked_bin
+
+m_nonutf8() { mkdir -p "$U/docs" && printf '\xff\xfe\xe9 broken\n' >"$U/docs/a.md"; }
+m_nonutf8_java() { printf '\n// \xc3\x28\n' >>"$U/src/main/kotlin/service/core/Outcome.kt"; }
+m_symlink_file() { ln -s README.md "$U/docs.md"; }
+m_symlink_dir() { ln -s src "$U/srclink"; }
+m_symlink_src() { ln -s ../../../../../README.md "$U/src/main/kotlin/service/core/Link.kt"; }
+m_fifo() { mkfifo "$U/pipe"; }
+mutfn readable "non-UTF-8 doc fails, is not skipped" "docs/a.md cannot be read as UTF-8" m_nonutf8
+mutfn readable "non-UTF-8 source fails, is not skipped" "Outcome.kt cannot be read as UTF-8" m_nonutf8_java
+mutfn readable "symlink to a file" "docs.md is a symlink" m_symlink_file
+mutfn readable "symlink to a directory" "srclink is a symlink" m_symlink_dir
+mutfn readable "symlink inside a zone" "Link.kt is a symlink" m_symlink_src
+mutfn readable "fifo" "pipe is a special file" m_fifo
+
+anc() { local p="$U"; cp -R "$p" "$p.t" && rm -rf "$p" && mkdir -p "$p" && mv "$p.t" "$p/unit" && U="$p/unit"; }
+m_anc_settings() { local p="$U"; anc; printf 'rootProject.name = "x"\n' >"$p/settings.gradle.kts"; }
+m_anc_props() { local p="$U"; anc; printf 'org.gradle.jvmargs=-Xmx1\n' >"$p/gradle.properties"; }
+m_anc_build() { local p="$U"; anc; printf 'plugins {}\n' >"$p/build.gradle.kts"; }
+m_anc_dotgradle() { local p="$U"; anc; mkdir "$p/.gradle"; }
+m_anc_initd() { local p="$U"; anc; mkdir "$p/init.d"; }
+m_anc_past_gitfile() { local p="$U"; anc; mkdir -p "$p/mid" && mv "$p/unit" "$p/mid/unit" && U="$p/mid/unit" && printf 'gitdir: /nowhere\n' >"$p/mid/.git" && printf 'org.gradle.caching=true\n' >"$p/gradle.properties"; }
+m_guh() { mkdir -p "$W/guh$n" && printf 'org.gradle.jvmargs=-Xmx1\n' >"$W/guh$n/gradle.properties"; export GRADLE_USER_HOME="$W/guh$n"; }
+mutfn ancestors "settings.gradle.kts above" "settings.gradle.kts sits above the unit" m_anc_settings
+mutfn ancestors "gradle.properties above" "gradle.properties sits above the unit" m_anc_props
+mutfn ancestors "build.gradle.kts above" "build.gradle.kts sits above the unit" m_anc_build
+mutfn ancestors ".gradle above" "/.gradle sits above the unit" m_anc_dotgradle
+mutfn ancestors "init.d above" "init.d sits above the unit" m_anc_initd
+mutfn ancestors "file found past a .git FILE" "gradle.properties sits above the unit" m_anc_past_gitfile
+mutfn ancestors "GRADLE_USER_HOME with properties" "GRADLE_USER_HOME holds gradle.properties" m_guh
+
+# tests cannot exit green
+T1=src/test/kotlin/service/core/LedgerTest.kt
+mut test-sources "System.exit in a test" "uses System.exit" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun x() { if (System.nanoTime() < 0) { System.exit(0) } }'
+mut test-sources "exitProcess in a test" "uses System.exit" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun x() { kotlin.system.exitProcess(0) }'
+mut test-sources "Runtime.halt in a test" "uses Runtime" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun h() { Runtime.getRuntime().halt(0) }'
+mut test-sources "shutdown hook in a test" "uses a shutdown hook" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun h() { Runtime.getRuntime().addShutdownHook(Thread()) }'
+mut test-sources "a test calls main" "function named main" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun m() { service.shell.main() }'
+mut test-sources "a test references a main function" "function named main" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun m() = ::main'
+mut test-sources "a test starts a jshell" "JDK tool, attach, management" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun j(): Any = jdk.jshell.JShell.create()'
+mut test-sources "a test attaches to a VM" "JDK tool, attach, management" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun j(): Any = com.sun.tools.attach.VirtualMachine.attach("1")'
+mut test-sources "a test uses javax.tools" "JDK tool, attach, management" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun j(): Any? = javax.tools.ToolProvider.getSystemJavaCompiler()'
+mut test-sources "@Disabled" "uses @Disabled" $T1 'class LedgerTest {' '@org.junit.jupiter.api.Disabled
+class LedgerTest {'
+mut test-sources "Assumptions" "uses Assumptions" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun a() { org.junit.jupiter.api.Assumptions.assumeTrue(false) }'
+mut test-sources "assume call" "uses an assume call" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun a() { assumeTrue(false) }'
+mut test-sources "@EnabledOnOs" "uses an @Enabled\* condition" $T1 'class LedgerTest {' '@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.MAC)
+class LedgerTest {'
+mut test-sources "@DisabledIfEnvironmentVariable" "uses (@Disabled|a platform)" $T1 'class LedgerTest {' '@org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named = "X", matches = ".*")
+class LedgerTest {'
+mut test-sources "@Tag the build could filter" "uses @Tag" $T1 'class LedgerTest {' '@org.junit.jupiter.api.Tag("slow")
+class LedgerTest {'
+mut test-sources "abstract class holding tests" "abstract class" $T1 'class LedgerTest {' 'abstract class LedgerTest {'
+mut test-sources "cited test is not a @Test" "cited test shell/ServiceTest.kt::servesHealthReadinessWritesMetricsAndDrains is not a real" src/test/kotlin/service/shell/ServiceTest.kt '    @Test
+    fun servesHealthReadinessWritesMetricsAndDrains' '    fun servesHealthReadinessWritesMetricsAndDrains'
+mut test-sources "extension import in a test" "JUnit extension surface" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith'
+mut test-sources "extension condition in a test" "JUnit extension surface" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExecutionCondition'
+mut test-sources "file writer in a test" "a file write" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+import java.io.FileWriter'
+mut test-sources "file writer in the architecture zone" "a file write" src/test/kotlin/service/architecture/TestPurityTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+import java.io.FileWriter'
+mut test-sources "kotlin.io file read in a test" "kotlin.io console or file API" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun r(): String = java.io.File("x").readText()'
+mut test-sources "println in a test" "kotlin.io console or file API" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun r() = println("x")'
+mut test-sources "runBlocking in a test" "coroutine entry point" $T1 'class LedgerTest {' 'class LedgerTest {
+    fun r() = runBlocking { }'
+mut test-sources "ServiceLoader in a test" "ServiceLoader" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+import java.util.ServiceLoader'
+mut gradle-shape "check-fast runs contributor tests in the purity invocation" "FIRST Gradle invocation" Makefile 'spotlessCheck architectureTest; rc=$$?' 'spotlessCheck architectureTest test; rc=$$?'
+mut gradle-shape "check-fast runs the contributor tests on a writable tree" "must set IN_JDK_RO=1" Makefile 'IN_JDK_RO=1 GRADLE_OFFLINE=1 $(IN)' 'GRADLE_OFFLINE=1 $(IN)'
+mut gradle-shape "check-fast verdict reads the tree, not the copies" "must give --results" Makefile ' --results "$$snap/results"' ''
+mut gradle-shape "check-fast copies the purity results after the contributor tests" "BEFORE the contributor tests run" Makefile 'cp -R $(UNIT_DIR)build/test-results/architectureTest "$$snap/results/architectureTest"' 'true'
+mut gradle-shape "architectureTest filter widened to a wildcard" "exactly the five pinned rule classes" build.gradle.kts 'includeTestsMatching("service.architecture.TestPurityTest")' 'includeTestsMatching("service.architecture.*")'
+mut gradle-shape "the test task runs the architecture zone" "must exclude service/architecture" build.gradle.kts 'exclude("service/architecture/**")' ''
+mut gradle-shape "in-jdk.sh lost the read-only unit mount" "lost its read-only mode" gates/in-jdk.sh '-v "$unit/$e:/work/$e:ro"' '-v "$unit/$e:/work/$e"'
+mut gradle-shape "in-jdk.sh lost the throwaway Gradle home" "lost its read-only mode" gates/in-jdk.sh '"$ghrun:/gradle-home"' '"$gh:/gradle-home"'
+mut gradle-shape "in-jdk.sh network cut dropped for the test run" "must run the container with --network none" gates/in-jdk.sh 'then net=(--network none); fi' 'then net=(); fi'
+mut gradle-shape "check-fast drops GRADLE_OFFLINE on the purity invocation" "invocation 1 of check-fast must set GRADLE_OFFLINE=1" Makefile 'GRADLE_OFFLINE=1 $(IN) ./gradlew' '$(IN) ./gradlew'
+mut gradle-shape "check-fast drops GRADLE_OFFLINE on the contributor-test invocation" "invocation 2 of check-fast must set GRADLE_OFFLINE=1" Makefile 'IN_JDK_RO=1 GRADLE_OFFLINE=1 $(IN)' 'IN_JDK_RO=1 $(IN)'
+mut gradle-shape "in-jdk.sh mounts the dependency cache writable" "lost its read-only mode" gates/in-jdk.sh '"$gh/caches/modules-2:/ro-dep/modules-2:ro"' '"$gh/caches/modules-2:/ro-dep/modules-2"'
+mut gradle-shape "in-jdk.sh mounts the wrapper distribution writable" "lost its read-only mode" gates/in-jdk.sh '-v "$rodist:/gradle-home/$rel:ro"' '-v "$rodist:/gradle-home/$rel"'
+mut gradle-shape "in-jdk.sh lost the writable build/ mount" "lost its read-only mode" gates/in-jdk.sh '"$unit/build:/work/build"' '"$unit/build:/work/buildx"'
+mut gradle-shape "in-jdk.sh keeps the Gradle home when the container fails" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh 'rc=0; "${cmd[@]}" || rc=$?' '"${cmd[@]}"; rc=$?'
+m_zone_extra() { printf 'package service.architecture\n\nclass ZForgeTest\n' >"$U/src/test/kotlin/service/architecture/ZForgeTest.kt"; }
+mutfn gradle-shape "an extra class in the architecture zone" "not one of the five pinned rule classes" m_zone_extra
+mut main-purity "main code writes a file" "a file write" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w() = java.nio.file.Files.writeString(java.nio.file.Path.of("x"), "y") }'
+mut main-purity "main code exits" "System.exit" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w() = System.exit(0) }'
+mut main-purity "main code exits through exitProcess" "exitProcess" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Nothing = kotlin.system.exitProcess(0) }'
+mut main-purity "main code prints with println" "kotlin.io console or file API" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w() = println("x") }'
+mut main-purity "main code starts a global coroutine" "unstructured concurrency" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w() = kotlinx.coroutines.GlobalScope }'
+mut main-purity "main code halts outside Main" "only the pinned Main" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w() = Runtime.getRuntime().halt(1) }'
+mut main-purity "main code spawns a process" "a process spawn" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w() = ProcessBuilder("true").start() }'
+mut main-purity "main code opens a writer on a path" "a writer, print stream or scanner" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = java.io.PrintWriter("x") }'
+mut test-sources "a test rewrites its own source through a PrintWriter on a path" "a writer or scanner built on a file or path" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+
+class Selfy { val o = PrintWriter(SELF, UTF_8) }'
+mut test-sources "a PrintStream on a file name" "a writer or scanner built on a file or path" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+
+class Selfy { val o = PrintStream("out.txt") }'
+mut main-purity "main code opens a PrintStream on a path held in a variable" "a writer, print stream or scanner" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(t: String): Any = java.io.PrintStream(t, "UTF-8") }'
+mut main-purity "main code opens a writer on a path built by a call" "a writer, print stream or scanner" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = java.io.PrintWriter(java.nio.file.Path.of("x").toFile()) }'
+mut test-sources "a test opens a writer on a path built by a call" "a writer or scanner built on a file or path" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+
+class Selfy { val o = PrintWriter(Foo.target()) }'
+mut gradle-shape "check-fast does not wipe build/ and .gradle/ first" "must wipe build/ and .gradle/" Makefile 'rm -rf $(UNIT_DIR)build $(UNIT_DIR).gradle' 'true'
+mut gradle-shape "in-jdk.sh leaves build/classes writable for the contributor tests" "mount build/classes, build/resources" gates/in-jdk.sh 'for sub in classes resources generated libs; do' 'for sub in resources generated libs; do'
+# layer 1 (the closed module world of the test JVM) and --offline: each flag removed or widened must be RED
+mut gradle-shape "check-fast purity invocation is no longer offline" "invocation 1 of check-fast must run --offline" Makefile '--no-daemon --offline --console=plain spotlessCheck architectureTest' '--no-daemon --console=plain spotlessCheck architectureTest'
+mut gradle-shape "check-fast test invocation is no longer offline" "invocation 2 of check-fast must run --offline" Makefile '--no-daemon --offline --console=plain test;' '--no-daemon --console=plain test;'
+mut gradle-shape "check-fast lost the cold-cache refusal" "refuse a cold dependency cache" Makefile "run 'make deps' once" "run it once"
+mut gradle-shape "the test JVM lost --limit-modules" "exactly one --limit-modules" build.gradle.kts '"--limit-modules=java.base,java.logging,java.net.http,jdk.httpserver,java.xml,java.naming,jdk.unsupported,jdk.crypto.ec",' ''
+mut gradle-shape "the test JVM resolves jdk.jshell" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.jshell,'
+mut gradle-shape "the test JVM resolves jdk.attach" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.attach,'
+mut gradle-shape "the test JVM resolves jdk.jdi" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.jdi,'
+mut gradle-shape "the test JVM resolves java.compiler" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,java.compiler,'
+mut gradle-shape "the test JVM resolves jdk.compiler" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.compiler,'
+mut gradle-shape "the test JVM resolves java.management" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,java.management,'
+mut gradle-shape "the test JVM resolves jdk.management.agent" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,jdk.management.agent,'
+mut gradle-shape "the test JVM resolves java.instrument" "not on the pinned list" build.gradle.kts '--limit-modules=java.base,' '--limit-modules=java.base,java.instrument,'
+mut gradle-shape "the test JVM lost -XX:+DisableAttachMechanism" "test task must pass -XX:\+DisableAttachMechanism" build.gradle.kts '        "-XX:+DisableAttachMechanism")' '        "-Xshare:auto")'
+mut gradle-shape "architectureTest lost -XX:+DisableAttachMechanism" "architectureTest task must pass" build.gradle.kts '    jvmArgs("-XX:+DisableAttachMechanism")' '    jvmArgs("-Xshare:auto")'
+mut gradle-shape "the build re-enables dynamic agent loading" "opens the module world or loads an agent" build.gradle.kts '    exclude("service/architecture/**")' '    exclude("service/architecture/**")
+    jvmArgs("-XX:+EnableDynamicAgentLoading")'
+mut gradle-shape "the build adds a java agent" "opens the module world or loads an agent" build.gradle.kts '    exclude("service/architecture/**")' '    exclude("service/architecture/**")
+    jvmArgs("-javaagent:agent.jar")'
+mut gradle-shape "the build adds --add-modules" "opens the module world or loads an agent" build.gradle.kts '    exclude("service/architecture/**")' '    exclude("service/architecture/**")
+    jvmArgs("--add-modules=jdk.jshell")'
+# layer 4: the text mirror of the bytecode allowlist (main sources)
+mut main-purity "main code runs a jshell" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = jdk.jshell.JShell.create() }'
+mut main-purity "main code imports the attach API" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+import com.sun.tools.attach.VirtualMachine
+
+class Evil { fun w(): Any = VirtualMachine::class }'
+mut main-purity "main code uses javax.tools" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any? = javax.tools.ToolProvider.getSystemJavaCompiler() }'
+mut main-purity "main code uses java.util.spi.ToolProvider" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = java.util.spi.ToolProvider.findFirst("javac") }'
+mut main-purity "main code uses java.lang.management" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = java.lang.management.ManagementFactory.getPlatformMBeanServer() }'
+mut main-purity "main code uses java.lang.foreign" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = java.lang.foreign.Arena.global() }'
+mut main-purity "main code uses ModuleLayer" "a refused java.lang type" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = ModuleLayer.boot() }'
+mut main-purity "main code uses java.lang.ModuleLayer qualified" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = java.lang.ModuleLayer.boot() }'
+mut main-purity "main code uses ServiceLoader" "outside the main-code allowlist" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w(): Any = java.util.ServiceLoader.load(Runnable::class.kt) }'
+mut main-purity "main code has a wildcard import of a JDK package" "wildcard import" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+import java.sql.*'
+mut main-purity "main code renames an import" "renames an import" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+import java.util.Locale as L'
+mut main-purity "main code registers a shutdown hook outside Main" "registers a shutdown hook" src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Evil { fun w() = Runtime.getRuntime().addShutdownHook(Thread()) }'
+# clean row: a string literal that only NAMES a class is not code (the allowlist reads stripped sources)
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = main-purity ]; then
+  fresh
+  if sub src/main/kotlin/service/shell/Config.kt 'package service.shell' 'package service.shell
+
+class Named { val n = "jdk.jshell.JShell and com.sun.tools.attach.VirtualMachine" }'; then
+    out="$(runcheck)"; if grep -q '^FAIL main-purity' <<<"$out"; then bad "main-purity flagged a class name inside a string literal: $(head -c 200 <<<"$out")"; else ok; fi
+  else bad "main-purity: the string-literal clean row did not apply"; fi
+fi
+# self-count: a rule section that reassigns the --only filter silently skips every later rule (the check must say so)
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = self-count ]; then
+  fresh; stray="$W/stray-check.sh"
+  if python3 -I -B - "$CHECK" "$stray" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "\n# ---- zones"
+assert s.count(a) == 1, "zones anchor"
+open(sys.argv[2], "w").write(s.replace(a, '\nonly = "gradle-shape"' + a, 1))
+PY
+  then chmod +x "$stray"; out="$(timeout 60 "$stray" "$U" 2>&1 || true)"
+    if grep -Eq '^FAIL self-count: .*reassigned the --only filter' <<<"$out"; then ok; else bad "self-count stray filter stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
+  else bad "self-count: the stray-filter mutation did not apply"; fi
+  # a rule section that never executes (any cause) is counted: the run reports which rule did not run
+  skipped="$W/skipped-check.sh"
+  if python3 -I -B - "$CHECK" "$skipped" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = '\nRAN.add("zones")'
+assert s.count(a) == 1, "zones marker"
+open(sys.argv[2], "w").write(s.replace(a, "", 1))
+PY
+  then chmod +x "$skipped"; out="$(timeout 60 "$skipped" "$U" 2>&1 || true)"
+    if grep -Eq '^FAIL self-count: .*never executed: zones' <<<"$out"; then ok; else bad "self-count skipped rule stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
+  else bad "self-count: the skipped-rule mutation did not apply"; fi
+  # a rule section that STARTS but never reaches its bottom (early exit, skipped branch, swallowed error) leaves its end marker unset
+  early="$W/early-check.sh"
+  if python3 -I -B - "$CHECK" "$early" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = '\nRAN_END.add("zones")'
+assert s.count(a) == 1, "zones end marker"
+open(sys.argv[2], "w").write(s.replace(a, "", 1))
+PY
+  then chmod +x "$early"; out="$(timeout 60 "$early" "$U" 2>&1 || true)"
+    if grep -Eq '^FAIL self-count: .*never reached the end of their section \(.*\): .*zones' <<<"$out"; then ok; else bad "self-count early-exit rule stayed green or lost its message: $(head -c 200 <<<"$out")"; fi
+  else bad "self-count: the early-exit mutation did not apply"; fi
+fi
+mut test-sources "wildcard import of java.nio.file" "wildcard import of java.nio.file" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+import java.nio.file.*'
+mut test-sources "aliased import of Files" "aliased import" src/test/kotlin/service/core/LedgerTest.kt 'import org.junit.jupiter.api.Test' 'import org.junit.jupiter.api.Test
+import java.nio.file.Files as F'
+mut test-sources "build tolerates zero tests" "failOnNoDiscoveredTests" build.gradle.kts 'failOnNoDiscoveredTests = true' 'failOnNoDiscoveredTests = false' all
+mut test-sources "build filters tags" "filters tags" build.gradle.kts 'useJUnitPlatform()' 'useJUnitPlatform { excludeTags("slow") }'
+
+# the runner's totals, from its XML, against the expected set snapshotted BEFORE the run
+mkrep() { local tests="$2" fl="$3" er="$4" sk="$5" names="${6:-all}" dir="$U/build/test-results/$1" cls m; mkdir -p "$dir"
+  { printf '<testsuite name="s" tests="%s" skipped="%s" failures="%s" errors="%s">\n' "$tests" "$sk" "$fl" "$er"
+    if [ "$names" = all ]; then while read -r cls m; do
+        case "$cls" in service.architecture.*) [ "$1" = architectureTest ] || continue ;; *) [ "$1" = test ] || continue ;; esac
+        printf '<testcase classname="%s" name="%s()"/>\n' "$cls" "$m"; done <"$EXP"; fi
+    printf '</testsuite>\n'; } >"$dir/TEST-s.xml"; }
+mutrep() { local name="$1" msg="$2" fn="$3" good="${4:-}"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = test-reports ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh; mkdir -p "$W/sn$id"; "$CHECK" --snapshot "$W/sn$id" "$U" >/dev/null 2>&1; EXP="$W/sn$id/expected.txt"; "$fn"
+    if [ -f "$W/sn$id/unit-check.sh" ]; then out="$("$W/sn$id/unit-check.sh" --test-reports --expected "${EXPOVERRIDE:-$EXP}" ${RESULTSDIR:+--results "$RESULTSDIR"} "$U" 2>&1 || true)"; else out="no snapshot copy"; fi
+    if [ -n "$good" ]; then
+      if [ "$out" = "service-kotlin-check: test-reports ok" ]; then echo ok >"$W/r$id"; else echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"; fi
+    elif grep -Eq "^FAIL test-reports: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (test-reports / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+r_good() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; }
+r_zero() { mkrep test 0 0 0 0; mkrep architectureTest 3 0 0 0; }
+r_skip() { mkrep test 10 0 0 1; mkrep architectureTest 3 0 0 0; }
+r_fail() { mkrep test 10 1 0 0; mkrep architectureTest 3 0 0 0; }
+r_err() { mkrep test 10 0 1 0; mkrep architectureTest 3 0 0 0; }
+r_arch_zero() { mkrep test 10 0 0 0; mkrep architectureTest 0 0 0 0; }
+r_none() { mkrep test 10 0 0 0; }
+r_nocited() { mkrep test 10 0 0 0 none; mkrep architectureTest 3 0 0 0 none; }
+r_missing() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; sed -i.bak '1,2d' "$U/build/test-results/test/TEST-s.xml"; sed -i.bak '1i <testsuite name="s" tests="10" skipped="0" failures="0" errors="0">' "$U/build/test-results/test/TEST-s.xml"; rm -f "$U/build/test-results/test/TEST-s.xml.bak"; }
+r_extra() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; printf '<testsuite name="f" tests="1" skipped="0" failures="0" errors="0"><testcase classname="service.core.ForgedTest" name="itPasses()"/></testsuite>\n' >"$U/build/test-results/test/TEST-forged.xml"; }
+r_nosnap() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; EXPOVERRIDE=/nonexistent; }
+# the verdict reads ONLY the copied results: a tree XML a later task rewrote as passed changes nothing
+r_copy_skip() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; RESULTSDIR="$W/res$id"; mkdir -p "$RESULTSDIR"
+  cp -R "$U/build/test-results/test" "$RESULTSDIR/test"; cp -R "$U/build/test-results/architectureTest" "$RESULTSDIR/architectureTest"
+  mkrep test 10 0 0 1; cp -R "$U/build/test-results/test" "$RESULTSDIR/test_skipped"; rm -rf "$RESULTSDIR/test"; mv "$RESULTSDIR/test_skipped" "$RESULTSDIR/test"
+  mkrep test 10 0 0 0; }
+r_copy_good() { mkrep test 10 0 0 0; mkrep architectureTest 3 0 0 0; RESULTSDIR="$W/res$id"; mkdir -p "$RESULTSDIR"
+  cp -R "$U/build/test-results/test" "$RESULTSDIR/test"; cp -R "$U/build/test-results/architectureTest" "$RESULTSDIR/architectureTest"
+  mkrep test 10 1 0 0; }
+mutrep "reports: a runtime-disabled test is red though the tree XML was rewritten as passed" "test reports 1 skipped" r_copy_skip
+mutrep "reports: a failing tree XML does not matter when the copied results are good" "" r_copy_good good
+mutrep "reports: a good run is green" "" r_good good
+mutrep "reports: zero tests discovered" "test discovered zero tests" r_zero
+mutrep "reports: one skipped" "test reports 1 skipped" r_skip
+mutrep "reports: one failure" "test reports 1 failures" r_fail
+mutrep "reports: one error" "test reports 1 errors" r_err
+mutrep "reports: architecture task ran nothing" "architectureTest discovered zero tests" r_arch_zero
+mutrep "reports: a task left no XML" "no TEST-\*.xml for task architectureTest" r_none
+mutrep "reports: cited tests absent" "does not appear in the runner's reports" r_nocited
+mutrep "reports: an expected test did not report" "expected test .* did not report" r_missing
+mutrep "reports: a test the sources do not declare" "which the pre-run sources do not declare" r_extra
+mutrep "reports: no expected snapshot" "expected-test snapshot is missing" r_nosnap
+
+# purity of core: allowlist, clocks, reflection, static state, the negative fixtures
+CORE=src/main/kotlin/service/core/Ledger.kt
+mut core-purity "concurrent import" "imports java.util.concurrent.Executors" $CORE 'package service.core' 'package service.core
+
+import java.util.concurrent.Executors'
+mut core-purity "java.io import" "imports java.io.File" $CORE 'package service.core' 'package service.core
+
+import java.io.File'
+mut core-purity "wildcard import" "wildcard import of java.util" $CORE 'package service.core' 'package service.core
+
+import java.util.*'
+mut core-purity "System in core" "uses java.lang System" $CORE '    fun has(id: String)' '    fun t(): Long = System.nanoTime()
+
+    fun has(id: String)'
+mut core-purity "Thread in core" "uses java.lang Thread" $CORE '    fun has(id: String)' '    fun t() = Thread.sleep(1)
+
+    fun has(id: String)'
+mut core-purity "inline qualified Random" "names java.util.Random inline" $CORE '    fun has(id: String)' '    fun r(): Int = java.util.Random().nextInt()
+
+    fun has(id: String)'
+mut core-purity "clock read" "a clock read" $CORE '    fun has(id: String)' '    fun c(): Any = java.time.Instant.now()
+
+    fun has(id: String)'
+mut core-purity "reflection" "reflection" $CORE '    fun has(id: String)' '    fun c(): Any = Class.forName("x")
+
+    fun has(id: String)'
+mut core-purity "top-level var" "top-level var" $CORE 'package service.core' 'package service.core
+
+var counter: Int = 0'
+mut core-purity "mutable collection in an object" "mutable state in an object" $CORE 'package service.core' 'package service.core
+
+object Holder { val log = mutableListOf<String>() }'
+mut core-purity "println in core" "console, exit, thread or coroutine call" $CORE '    fun has(id: String)' '    fun p() = println("x")
+
+    fun has(id: String)'
+mut core-purity "JvmStatic in core" "JVM-shape annotation" $CORE '    fun has(id: String)' '    @JvmStatic
+    fun p() = 1
+
+    fun has(id: String)'
+mut core-purity "kotlin.io import in core" "imports kotlin.io.println" $CORE 'package service.core' 'package service.core
+
+import kotlin.io.println'
+mut core-purity "allowlist widened to System" "names System" src/test/kotlin/service/architecture/CorePurity.kt '"Object",' '"Object", "System",'
+m_rm_clock_fixture() { rm -rf "$U/src/test/kotlin/service/archfixtures/clock"; }
+mutfn core-purity "a family fixture removed" "no planted violation fixture for the clock family" m_rm_clock_fixture
+mut core-purity "a family not asserted" "does not assert the nio family" src/test/kotlin/service/architecture/PurityNegativeTest.kt '"nio"' '"x"'
+
+# repositories, substitution, init scripts
+mut repositories "mavenLocal" "uses mavenLocal/flatDir" settings.gradle.kts '        gradlePluginPortal()' '        mavenLocal()
+        gradlePluginPortal()'
+mut repositories "a foreign maven repository" "something other than mavenCentral" settings.gradle.kts '        gradlePluginPortal()' '        maven { url = uri("https://repo.example.org/m") }
+        gradlePluginPortal()'
+mut repositories "http URL" "an http:// URL" settings.gradle.kts 'rootProject.name' '// http://insecure.example.org
+val u = "http://insecure.example.org"
+rootProject.name'
+mut repositories "dependency substitution" "dependency substitution" settings.gradle.kts 'rootProject.name' 'val s = "dependencySubstitution"
+rootProject.name'
+mut repositories "init script flag" "an init script" unit.mk 'GRADLE := ./gradlew' 'GRADLE := ./gradlew --init-script x.gradle'
+mut repositories "flatDir" "uses mavenLocal/flatDir" settings.gradle.kts 'rootProject.name' 'val f = "flatDir"
+rootProject.name'
+
+# lock reach
+mut lock-reach "orphan lock line" "org.evil:thing comes from a group that is not in ORIGINS" gradle.lockfile 'empty=' 'org.evil:thing:1.0=compileClasspath
+empty='
+mut lock-reach "declared artifact locked at another version" "is locked at 9.9.9 but declared at" gradle.lockfile 'io.opentelemetry:opentelemetry-api:' 'io.opentelemetry:opentelemetry-api:9.9.9=compileClasspath
+io.opentelemetry:opentelemetry-api:'
+mut lock-reach "locked version without a checksum" "has no sha256 in verification-metadata.xml" gradle.lockfile 'empty=' 'io.opentelemetry:ghost:1.0.0=compileClasspath
+empty='
+
+# base ref and README
+mut base-ref "workflow without the base check" "does not run the base ref" .github/workflows/kotlin-unit.yml 'base-check.sh' 'base-check-x.sh' all
+mut base-ref "base-check without git show" "must take the check from the base ref" gates/base-check.sh 'git show "$ref:' 'git cat-file "$ref:'
+mut base-ref "README without the protection section" "lacks the section" README.md '## What protects the gates' '## Gates protection'
+m_name_bad() { sub settings.gradle.kts 'rootProject.name = "<SERVICE>"' 'rootProject.name = "Bad_Name"'; }
+mutfn service-name "illegal service name" "not lowercase kebab-case" m_name_bad
+
+# ---- fourth pass: one parser for the pin table, tests that cannot forge, packages, origins, the canary
+# base-ref comparison on REAL two-commit repositories: base = the template's check (the copy under test), PR = the mutation
+bcase() { local name="$1" want="$2" rx="$3" fn="$4" pre="${5:-}"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = base-split ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh; cp "$CHECK" "$U/gates/unit-check.sh"; chmod +x "$U"/gates/*.sh
+    g() { git -C "$U" -c user.name=t -c user.email=t@t "$@"; }
+    g init -q . >/dev/null 2>&1; g add -A >/dev/null 2>&1; g commit -qm base >/dev/null 2>&1
+    if [ -n "$pre" ]; then "$pre"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m repin >/dev/null 2>&1; fi
+    "$fn"; g add -A >/dev/null 2>&1; g commit -q --allow-empty -m pr >/dev/null 2>&1
+    out="$(cd "$U" && timeout 120 gates/base-check.sh HEAD~1 2>&1)"; rc=$?
+    if [ "$rc" = "$want" ] && grep -Eq "$rx" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL base-split: $name stayed green or lost its message (rc=$rc want $want / $rx): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+uc() { python3 -I -B - "$U/gates/unit-check.sh" "$1" <<'PY'
+import re, sys
+p, mode = sys.argv[1:3]
+s = open(p).read()
+if mode == "second-block":
+    s = s.rstrip("\n"); assert s.endswith("\nPY"); s = s[:-2] + "# BEGIN PINS\nfails.clear()\n# END PINS\nPY\n"
+elif mode == "code-in-table":
+    s = s.replace("PINS = {\n", 'PINS = {\n    __import__("os").system("true"),\n', 1)
+elif mode == "dup-end":
+    s = s.replace("# END PINS\n", "# END PINS\n# END PINS\n", 1)
+elif mode == "swap":
+    s = s.replace("# BEGIN PINS\n", "@@\n", 1).replace("# END PINS\n", "# BEGIN PINS\n", 1).replace("@@\n", "# END PINS\n", 1)
+elif mode == "string-marker":
+    s = s.replace("\nPY\n", '\nx_ = """\n# BEGIN PINS\n"""\nPY\n') if "\nPY\n" in s else s + "\n"
+elif mode == "comment":
+    s = s.rstrip("\n"); s = s[:-2] + "# one more comment\nPY\n"
+elif mode == "repin":
+    s = re.sub(r'("[\w./-]+": "[0-9a-f]{63})([0-9a-f])(",)', lambda m: m.group(1) + ("0" if m.group(2) != "0" else "1") + m.group(3), s, count=1)
+elif mode == "unsorted":
+    rows = re.findall(r'^    "[\w./-]+": "[0-9a-f]{64}",$', s, re.M); s = s.replace(rows[0] + "\n" + rows[1] + "\n", rows[1] + "\n" + rows[0] + "\n", 1)
+elif mode == "nop":
+    pass
+open(p, "w").write(s)
+PY
+}
+b_nop() { uc nop; }
+b_second() { uc second-block; }
+b_code() { uc code-in-table; }
+b_dup() { uc dup-end; }
+b_swap() { uc swap; }
+b_string() { uc string-marker; }
+b_comment() { uc comment; }
+b_repin() { uc repin; }
+b_unsorted() { uc unsorted; }
+bcase "an unchanged check runs the base check on the tree" 0 "service-kotlin-check: ok" b_nop
+bcase "a second fake table with a violation" 1 "FAIL base-split: .*exactly one .*PINS" b_second
+bcase "code inside the table body" 1 "FAIL base-split: .*outside the grammar" b_code
+bcase "a duplicated end marker" 1 "FAIL base-split: .*exactly one" b_dup
+bcase "reordered markers" 1 "FAIL base-split: .*exactly one" b_swap
+bcase "a marker inside a string" 1 "FAIL base-split: .*exactly one" b_string
+bcase "any change outside the table" 1 "changed beyond its pin table" b_comment
+bcase "a legitimate repin moves pins and annotates them" 0 "::warning::pin" b_repin
+bcase "rows out of order" 1 "FAIL base-split: .*unique and sorted" b_unsorted
+bcase "the change AFTER a legitimate repin is still gated" 1 "FAIL base-split: .*exactly one" b_second b_repin
+
+# tests: an indirection to exit is bytecode-visible, a forged hidden or nested test is not discovered
+T2=src/test/kotlin/service/core/LedgerTest.kt
+mut test-sources "forName on a concatenated string" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest {
+    fun x(): Any = Class.forName("java.lang.Sys" + "tem")'
+mut test-sources "a method handle" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest {
+    fun x(): Any = java.lang.invoke.MethodHandles.lookup()'
+mut test-sources "an opentest4j abort" "opentest4j" $T2 'class LedgerTest {' 'class LedgerTest {
+    fun x(): Nothing = throw org.opentest4j.TestAbortedException("x")'
+mut test-sources "a test in a nested class" "is not in the top-level class" $T2 'class LedgerTest {' 'class LedgerTest {
+    class Hidden { @org.junit.jupiter.api.Test fun z() {} }'
+mut test-sources "a test named with backticks" "is not in the top-level class" $T2 'class LedgerTest {' 'class LedgerTest {
+    @org.junit.jupiter.api.Test fun `a spaced name`() {}'
+m_fixture_test() { printf 'package service.archfixtures.entropy\n\nclass T2 {\n    @org.junit.jupiter.api.Test\n    fun z() {}\n}\n' >"$U/src/test/kotlin/service/archfixtures/entropy/T2.kt"; }
+mutfn test-sources "a fixture holding a test" "holds no test|must hold no test" m_fixture_test
+
+# packages: package == path everywhere, no class shadowed across source sets
+m_shadow() { printf 'package service.core\n\nclass Ledger\n' >"$U/src/test/kotlin/service/core/Ledger.kt"; }
+mutfn packages "a test class shadows the core ledger" "service.core.Ledger is declared in" m_shadow
+mut packages "package differs from the path" "path implies service.core" $T2 'package service.core' 'package service.corex'
+m_dup_test() { cp "$U/src/test/kotlin/service/core/LedgerTest.kt" "$U/src/test/kotlin/service/orchestration/LedgerTest.kt"; }
+mutfn packages "a file with the wrong package for its directory" "path implies service.orchestration" m_dup_test
+
+# origins: swapping a group across catalog, lock and metadata is not a repin
+m_origins() { sed -i.bak 's/io\.opentelemetry:/io.opentelemetryx:/g' "$U/gradle/libs.versions.toml" "$U/gradle.lockfile"; sed -i.bak 's/group="io\.opentelemetry"/group="io.opentelemetryx"/g' "$U/gradle/verification-metadata.xml"; grep -q opentelemetryx "$U/gradle.lockfile"; }
+mutfn lock-reach "a group swapped everywhere" "not in ORIGINS" m_origins
+mut verification "trusted-keys" "trusted-keys" gradle/verification-metadata.xml '<verify-metadata>true</verify-metadata>' '<verify-metadata>true</verify-metadata>
+      <trusted-keys><trusted-key id="AAAA" group="x"/></trusted-keys>'
+
+# canary: the fixed edit must apply, and a run that never fails is red
+mutcan() { local name="$1" mode="$2" want="$3" fn="$4" good="${5:-}"
+  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = canary ] || return 0
+  batch; local id=$n
+  ( U="$W/c$id"; fresh; "$fn"; out="$("$CHECK" "$mode" "$U" 2>&1 || true)"
+    if [ -n "$good" ]; then [ "$out" = "service-kotlin-check: canary ok" ] && echo ok >"$W/r$id" || echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"
+    elif grep -Eq "^FAIL canary: .*$want" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message (canary / $want): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
+c_nop() { :; }
+c_anchor() { sub src/main/kotlin/service/core/Ledger.kt 'next = balance + event.amount' 'next = event.amount + balance'; }
+c_green() { mkdir -p "$U/build/test-results/test"; printf '<testsuite name="s" tests="5" failures="0" errors="0"/>\n' >"$U/build/test-results/test/TEST-s.xml"; }
+c_red() { mkdir -p "$U/build/test-results/test"; printf '<testsuite name="s" tests="5" failures="2" errors="0"/>\n' >"$U/build/test-results/test/TEST-s.xml"; }
+c_none() { :; }
+mutcan "canary: the fixed edit applies to the shipped core" --canary-patch "" c_nop good
+mutcan "canary: the anchor moved" --canary-patch "fixed edit did not apply" c_anchor
+mutcan "canary: a suite that stays green" --canary-verdict "the test run cannot fail" c_green
+mutcan "canary: a suite that fails on the edit" --canary-verdict "" c_red good
+mutcan "canary: no report at all" --canary-verdict "the test run cannot fail" c_none
+
+# new purity families
+m_rm_entropy() { rm -rf "$U/src/test/kotlin/service/archfixtures/entropy"; }
+mutfn core-purity "an entropy fixture removed" "no planted violation fixture for the entropy family" m_rm_entropy
+mut core-purity "a test-code family not asserted" "does not assert the test-code family forname" src/test/kotlin/service/architecture/TestPurityTest.kt '"forname"' '"zz"'
+wait
+for f in "$W"/r*; do [ -f "$f" ] || continue; if [ "$(<"$f")" = ok ]; then ok; else failed=$((failed + 1)); cat "$f"; fi; done
+
+# the SHIPPED check (gates/unit-check.sh) end to end, and the shipped gate runner's environment hygiene
+SHIPPED="${SELFTEST_SHIPPED:-$TPL/gates/unit-check.sh}"
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = shipped ]; then
+  sfresh() { rm -rf "${W:?}/$1"; cp -R "$FIX" "$W/$1"; cp "$SHIPPED" "$W/$1/gates/unit-check.sh"; chmod +x "$W/$1/gates/unit-check.sh"; }
+  expect() { # NAME WANT-RC WANT-REGEX-OR-EMPTY CMD...
+    local name="$1" want="$2" rx="$3"; shift 3; local o rc; o="$("$@" 2>&1)"; rc=$?
+    if [ "$rc" = "$want" ] && { [ -z "$rx" ] || grep -Eq "$rx" <<<"$o"; }; then ok; else bad "shipped: $name (rc=$rc want $want): $(head -c 200 <<<"$o")"; fi; }
+  sfresh s1; sfresh s2; rm "$W/s2/.dockerignore"
+  expect "clean tree, no argument, other cwd" 0 '^service-kotlin-check: ok$' bash -c "cd / && '$W/s1/gates/unit-check.sh'"
+  expect "broken tree: rc 1 and the message" 1 '^FAIL files: missing .dockerignore' "$W/s2/gates/unit-check.sh"
+  expect "broken tree: the last line says FAIL, never ok" 0 '^service-kotlin-check: FAIL [1-9]' bash -c "'$W/s2/gates/unit-check.sh' | tail -1"
+  expect "directory argument is honoured (broken)" 1 '^FAIL files: missing .dockerignore' "$W/s1/gates/unit-check.sh" "$W/s2"
+  expect "directory argument is honoured (clean)" 0 '^service-kotlin-check: ok$' "$W/s2/gates/unit-check.sh" "$W/s1"
+  expect "--only a rule that is green" 0 '^service-kotlin-check: ok$' "$W/s2/gates/unit-check.sh" --only gitignore
+  expect "--only the rule that is red" 1 '^FAIL files:' "$W/s2/gates/unit-check.sh" --only files
+  expect "--manifest in an assembled tree has no module.json" 1 '^FAIL manifest:' "$W/s1/gates/unit-check.sh" --manifest
+  expect "unknown flag is exit 2" 2 '' "$W/s1/gates/unit-check.sh" --bogus
+  hostile=$(cd "$W/s1" && JAVA_NATIVE=1 GRADLE_OPTS=-Dx ORG_GRADLE_PROJECT_a=b JAVA_TOOL_OPTIONS=-Dy JDK_JAVA_OPTIONS=-Dz _JAVA_OPTIONS=-Dw gates/in-jdk.sh env 2>&1)
+  if grep -Eq 'GRADLE_OPTS|ORG_GRADLE|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS' <<<"$hostile"; then bad "shipped: in-jdk.sh leaks a hostile variable: $(head -c 120 <<<"$hostile")"; elif grep -q '^GRADLE_USER_HOME=' <<<"$hostile"; then ok; else bad "shipped: in-jdk.sh native env lost GRADLE_USER_HOME"; fi
+  mkdir -p "$W/s1/.gradle-home"; printf 'org.gradle.dependency.verification=off\n' >"$W/s1/.gradle-home/gradle.properties"
+  expect "poisoned Gradle home is refused" 2 'refusing' bash -c "cd '$W/s1' && JAVA_NATIVE=1 gates/in-jdk.sh true"
+fi
+
+# manifest cases: the module tree only (module.json is never placed into an assembled repository)
+if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = manifest ]; }; then
+  mfresh() { rm -rf "$W/m"; mkdir "$W/m"; cp -R "$FIX" "$W/m/template"; cp -R "$MOD/scripts" "$W/m/scripts"; cp "$MOD/module.json" "$W/m/module.json"; cp "$CHECK" "$W/m/scripts/service-kotlin-check.sh"; }
+  mout() { "$W/m/scripts/service-kotlin-check.sh" --manifest 2>&1 || true; }
+  mfresh
+  rm -rf "$W/service-kotlin"; cp -R "$W/m" "$W/service-kotlin"; out="$("$W/service-kotlin/scripts/service-kotlin-check.sh" --manifest 2>&1 || true)"
+  [ "$out" = "service-kotlin-check: ok" ] && ok || bad "manifest control (named service-kotlin) not green: $out"
+  mm() { # name message-regex file old new   (edits $W/service-kotlin)
+    rm -rf "$W/service-kotlin"; cp -R "$W/m" "$W/service-kotlin"
+    local f="$W/service-kotlin/$3" s; s=$(<"$f"); [[ $s == *"$4"* ]] || { bad "$1: mutation did not apply"; return; }
+    printf '%s\n' "${s/"$4"/"$5"}" >"$f"
+    out="$("$W/service-kotlin/scripts/service-kotlin-check.sh" --manifest 2>&1 || true)"
+    if grep -Eq "^FAIL manifest: .*$2" <<<"$out"; then ok; else bad "$1 stayed green or lost its message: $(head -c 300 <<<"$out")"; fi; }
+  mm "id differs from directory" "!= directory" module.json '"id": "service-kotlin"' '"id": "service-jvm"'
+  mm "unknown manifest key" "unknown manifest key" module.json '"requires": []' '"requires": [], "mystery": 1'
+  mm "placement glob dropped" "matches no placement glob" module.json '    "gradlew": "unit",
+' ''
+  rm -rf "$W/service-kotlin"; cp -R "$W/m" "$W/service-kotlin"; printf 'x\n' >"$W/service-kotlin/template/stray.xyz"
+  out="$("$W/service-kotlin/scripts/service-kotlin-check.sh" --manifest 2>&1 || true)"
+  if grep -Eq "^FAIL manifest: stray.xyz matches no placement glob" <<<"$out"; then ok; else bad "stray template file stayed green: $out"; fi
+fi
+
+# the shipped preflight is a byte copy of the module check
+if [ -z "${SELFTEST_ONLY:-}" ]; then
+  cmp -s "$MOD/scripts/service-kotlin-check.sh" "$TPL/gates/unit-check.sh" && ok || bad "gates/unit-check.sh drifted from scripts/service-kotlin-check.sh"
+fi
+
+# a LEGAL service name must produce a green unit, including names that collide with pinned text
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = service-name ]; then
+  for nm in app gradle build lib install x1 a-b; do
+    fresh; (cd "$U" && grep -rlF "<SERVICE>" . 2>/dev/null | while read -r f; do sed "s/<SERVICE>/$nm/g" "$f" >"$f.n" && mv "$f.n" "$f"; done)
+    chmod +x "$U/gradlew" "$U/gates/"*.sh
+    o="$(runcheck)"; if [ "$o" = "service-kotlin-check: ok" ]; then ok; else bad "service name $nm gives a red unit: $(head -c 300 <<<"$o")"; fi
+  done
+fi
+
+# a freshly assembled repository, in both layouts and with a sibling Go service in the monorepo, passes the unit's own gate
+ASM="$MOD/../../../scripts/assemble.py"
+if [ -f "$ASM" ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = ancestors ]; }; then
+  for lay in single monorepo; do
+    rm -rf "${W:?}/asm-$lay"
+    if [ "$lay" = monorepo ]; then
+      if [ ! -d "$MOD/../service-go" ] || [ ! -d "$MOD/../monorepo-root" ]; then bad "assembled monorepo precondition: the sibling modules service-go and monorepo-root must be present beside service-kotlin in the tree (partial archive?)"; continue; fi
+      python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout monorepo --module monorepo-root --unit service-go:catalog --unit service-kotlin:app --slot OWNER=acme --slot REPO=acme-repo --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay/services/app"
+    else
+      python3 -I -B "$ASM" --dest "$W/asm-$lay" --layout single --module service-kotlin --slot SERVICE=app --slot OWNER=acme --modules-dir "$MOD/.." >/dev/null 2>&1; ud="$W/asm-$lay"
+    fi
+    o="$("$ud/gates/unit-check.sh" 2>&1 || true)"
+    if [ "$o" = "service-kotlin-check: ok" ]; then ok; else bad "assembled $lay (sibling service present for monorepo) fails its own gate: $(head -c 300 <<<"$o")"; fi
+  done
+else
+  echo "assembled-repository cases: skipped (no scripts/assemble.py beside the module)"
+fi
+
+# the declared-set parser ignores a @Test in a comment and counts a real one after a block comment
+if [ -z "${SELFTEST_ONLY:-}" ]; then
+  fresh; f="$U/src/test/kotlin/service/core/LedgerTest.kt"
+  python3 -I - "$f" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read().rstrip()
+assert s.endswith("}")
+s = s[:-1] + """
+    // @Test
+    fun lineDecoy() {}
+
+    /* @Test */
+    fun blockDecoy() {}
+
+    /** @Test in a doc comment */
+    fun docDecoy() {}
+
+    /* a nested /* @Test */ comment is still one comment */
+    fun nestedDecoy() {}
+
+    /* a comment */ @Test
+    fun realAfterComment() {}
+}
+"""
+open(p, "w").write(s)
+PY
+  mkdir -p "$W/snd"; "$CHECK" --snapshot "$W/snd" "$U" >/dev/null 2>&1
+  if grep -q ' realAfterComment$' "$W/snd/expected.txt" && ! grep -Eq ' (lineDecoy|blockDecoy|docDecoy|nestedDecoy)$' "$W/snd/expected.txt"; then ok; else bad "declared-set parser: a commented @Test entered the set, or a real one after a comment did not: $(grep -E 'Decoy|realAfter' "$W/snd/expected.txt" | tr '\n' ' ')"; fi
+fi
+
+# the read-only mode of gates/in-jdk.sh: unit read-only, build/ and .gradle/ writable, throwaway Gradle home; absent without IN_JDK_RO
+if [ -z "${SELFTEST_ONLY:-}" ]; then
+  fresh; mkdir -p "$U/gh"
+  ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
+  rw="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 ./gates/in-jdk.sh true 2>&1)"
+  if grep -q -- '--tmpfs /work' <<<"$ro" && grep -q '/work/src:ro' <<<"$ro" && grep -q '/work/gates:ro' <<<"$ro" && ! grep -q '/work/build:ro' <<<"$ro" && grep -q '/work/build' <<<"$ro" && grep -q '/work/.gradle' <<<"$ro" && ! grep -q "$U/gh:/gradle-home" <<<"$ro" && ! grep -q ':ro' <<<"$rw" && ! grep -q -- '--tmpfs /work' <<<"$rw"; then ok; else bad "in-jdk.sh read-only mode: $(head -c 400 <<<"$ro")"; fi
+fi
+
+# the container, not a Gradle flag, cuts the network and the throwaway Gradle home never outlives the call
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
+  fresh; mkdir -p "$U/gh"
+  d_ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
+  d_off="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 GRADLE_OFFLINE=1 ./gates/in-jdk.sh true 2>&1)"
+  d_on="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 ./gates/in-jdk.sh true 2>&1)"
+  if grep -q -- '--network none' <<<"$d_ro" && grep -q -- '--network none' <<<"$d_off" && ! grep -q -- '--network none' <<<"$d_on"; then ok; else bad "in-jdk.sh: the test run and GRADLE_OFFLINE=1 must run with --network none, and a plain call must keep the network"; fi
+  if grep -q 'GRADLE_RO_DEP_CACHE' <<<"$d_ro" && grep -q ':/ro-dep/modules-2:ro' <<<"$d_ro"; then ok; else bad "in-jdk.sh: the test run must mount the dependency cache read-only: $(head -c 300 <<<"$d_ro")"; fi
+  # a stub docker that fails: the call fails with its rc and leaves no in-jdk-home.* behind; with the EXIT trap removed it does (non-vacuity)
+  leak() { local script="$1" t="$W/leak.$2"; rm -rf "$t"; mkdir -p "$t/bin" "$t/tmp" "$t/gh/caches/modules-2"
+    printf '#!/bin/sh\nexit 7\n' >"$t/bin/docker"; chmod +x "$t/bin/docker"
+    ( cd "$U" && PATH="$t/bin:$PATH" TMPDIR="$t/tmp" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1 "$script" true >/dev/null 2>&1; echo "$?" >"$t/rc" )
+    echo "$(cat "$t/rc") $(find "$t/tmp" -maxdepth 1 -name 'in-jdk-home.*' | wc -l | tr -d ' ')"; }
+  r_ok="$(leak "$U/gates/in-jdk.sh" a)"
+  if [ "$r_ok" = "7 0" ]; then ok; else bad "in-jdk.sh: a failing container run must exit with its rc and leave no in-jdk-home.* (got rc/dirs: $r_ok)"; fi
+  sed '/^trap .\[ -z "\$ghrun" \]/d' "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-notrap.sh"; chmod +x "$U/gates/in-jdk-notrap.sh"
+  if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-notrap.sh"; then bad "in-jdk.sh: the trap-removal mutation did not apply"
+  else r_bad="$(leak "$U/gates/in-jdk-notrap.sh" b)"; if [ "$r_bad" = "7 1" ]; then ok; else bad "in-jdk.sh: with the EXIT trap removed the leak must show (non-vacuity), got $r_bad"; fi; fi
+fi
+
+# native mode never produces a verdict that counts: advisory, and refused under CI=true
+if [ -z "${SELFTEST_ONLY:-}" ] && command -v make >/dev/null 2>&1; then
+  fresh; o="$(cd "$U" && JAVA_NATIVE=1 CI=true make check-fast 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ] && grep -q "ADVISORY" <<<"$o" && grep -q "refused under CI=true" <<<"$o"; then ok; else bad "native mode under CI=true is not refused (rc=$rc): $(head -c 300 <<<"$o")"; fi
+fi
+
+# the host guard: with no /.dockerenv (simulated by pointing the test at a path that does not exist) and no override it refuses
+# (exit 2); GITHUB_ACTIONS=true (a throwaway hosted runner) and SELFTEST_ALLOW_HOST=1 let it through
+if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = host-guard ]; then
+  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-kotlin-selftest.sh")"
+  if grep -q 'no-such-dockerenv' <<<"$gsrc"; then
+    env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
+    # "let through" = the guard does not fire AND the suite runs its control case and prints its own summary (SELFTEST_ONLY=zzz keeps the nested run to that one case)
+    gout="$(env GITHUB_ACTIONS=true SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") 2>&1)"; grc=$?
+    if [ "$grc" -eq 0 ] && grep -Eq '^service-kotlin-selftest: [1-9][0-9]* ok, 0 failed$' <<<"$gout" && ! grep -q 'run it inside' <<<"$gout"; then ok; else bad "host guard: a GitHub-hosted runner must be let through and run the control case (rc=$grc): $(head -c 200 <<<"$gout")"; fi
+  else bad "host guard: the guard mutation did not apply"; fi
+fi
+
+# usage errors are exit 2, not a silent green
+"$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"
+"$CHECK" --bogus >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown flag is not exit 2"
+
+# the whole temp root stays small: no case may copy a cache or a build output
+sz=$(du -sk "$W" | cut -f1); [ "$sz" -lt 51200 ] && ok || bad "selftest temp root is ${sz} KB (limit 51200): a case copied a cache or build output"
+echo "service-kotlin-selftest: $pass ok, $failed failed"
+[ "$failed" -eq 0 ]

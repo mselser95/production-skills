@@ -1,0 +1,9 @@
+.gradle/
+.gradle-home/
+build/
+.kotlin/
+.idea/
+*.class
+.env
+.env.*
+.jqwik-database
