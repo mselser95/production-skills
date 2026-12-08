@@ -13,6 +13,7 @@ Reference subject: `swr`. Vectors: `patterns/vectors/swr.json`. Reading the vect
 5. [sw.e] Past the swr window the load is synchronous, and the caller is not served stale unless the load fails.
 6. [sw.f] Stale-if-error is a bound the code enforces: past fresh + sie_ms the stale value is not served by the error path, even though the store still holds it (retention is longer than the bound on purpose). The error surfaces.
 7. [sw.g] With nothing cached and the origin down there is nothing to serve: an error.
+8. [sw.h] A successful revalidation stores the new value as a fresh entry (the fresh window starts when it completes), so the read after it is a plain hit; a stale entry is not left stale by a revalidation that worked.
 
 ## Failure modes
 

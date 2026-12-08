@@ -160,6 +160,8 @@ CLAIMS_TABLE = [
     ("ttl_jitter", "tj.a", "ttl_jitter.upper-edge-reaches-the-top"),
     ("ttl_jitter", "tj.b", "ttl_jitter.no-jitter-config-is-refused"),
     ("ttl_jitter", "tj.b", "ttl_jitter.jitter-above-the-band-is-refused"),
+    ("ttl_jitter", "tj.b", "ttl_jitter.the-lower-fraction-edge-is-accepted"),
+    ("ttl_jitter", "tj.b", "ttl_jitter.the-upper-fraction-edge-is-accepted"),
     ("ttl_jitter", "tj.c", "ttl_jitter.read-path-fill-uses-jitter"),
     ("ttl_jitter", "tj.d", "ttl_jitter.the-injected-source-decides-each-ttl"),
     ("stampede", "st.a", "stampede.single-flight-collapses-a-herd-to-one-load"),
@@ -180,7 +182,7 @@ CLAIMS_TABLE = [
     ("swr", "sw.a", "swr.fresh-entry-is-served-without-the-origin"),
     ("swr", "sw.b", "swr.stale-entry-is-served-at-once-and-revalidated-once"),
     ("swr", "sw.c", "swr.no-load-happens-before-the-drain"),
-    ("swr", "sw.c", "swr.after-the-drain-the-entry-is-fresh-again"),
+    ("swr", "sw.h", "swr.after-the-drain-the-entry-is-fresh-again"),
     ("swr", "sw.d", "swr.revalidation-failure-keeps-the-entry"),
     ("swr", "sw.e", "swr.beyond-the-window-the-load-is-synchronous"),
     ("swr", "sw.f", "swr.stale-if-error-serves-within-the-bound"),
@@ -210,7 +212,7 @@ CLAIMS_TABLE = [
     ("two_tier", "tt.e", "two_tier.delayed-invalidation-is-bounded-by-the-l1-ttl"),
     ("two_tier", "tt.e", "two_tier.delayed-invalidation-arriving-in-time-clears-l1"),
     ("two_tier", "tt.f", "two_tier.second-read-is-served-by-l1"),
-    ("two_tier", "tt.f", "two_tier.l2-hit-fills-l1"),
+    ("two_tier", "tt.g", "two_tier.l2-hit-fills-l1"),
     ("guards", "gd.a", "guards.hot-key-reads-spread-over-the-replicas"),
     ("guards", "gd.b", "guards.stale-replica-fill-is-refused-by-the-lease"),
     ("guards", "gd.b", "guards.reader-told-the-lease-is-held-serves-without-filling"),
@@ -285,6 +287,8 @@ CLAIMS_TABLE = [
 ]
 CLAIM_RULE = re.compile(r"^\s*\d+\. \[([a-z]+\.[a-z0-9]+)\]")
 NUMBERED_RULE = re.compile(r"^\s*\d+\. ")
+NOT_MODELLED_HEADS = ("## Not modelled", "## Not proven")
+NOT_MODELLED_README = re.compile(r"not modelled, `([a-z_]+)`: (\d+) item")
 # contracts whose store is not cache-redis: the Store requirements section says what the store is, and may not name a cache-redis function
 # (pattern -> (required statement, label every bullet of the section must carry or None))
 NON_REDIS_STORE = {
@@ -543,10 +547,9 @@ def check(root, only=None):
                 continue
             clines = read(cp).splitlines() if os.path.isfile(cp) else []
             marked = [m.group(1) for ln in clines for m in [CLAIM_RULE.match(ln)] if m]
-            body = clines[clines.index("## Contract") + 1:] if "## Contract" in clines else []
-            for ln in body[:next((i for i, x in enumerate(body) if x.startswith("## ")), len(body))]:
+            for ln in clines:
                 if NUMBERED_RULE.match(ln) and not CLAIM_RULE.match(ln):
-                    out.append("CLAIMS: %s numbers a rule with no claim id: %s" % (c, ln.strip()[:60]))
+                    out.append("CLAIMS: %s numbers a rule with no claim id (under any heading): %s" % (c, ln.strip()[:60]))
             for claim in sorted(set(marked) - set(tbl[p])):
                 out.append("CLAIMS: %s numbers the claim %s and the table has no vector for it (orphan claim)" % (c, claim))
             for claim in sorted(set(tbl[p]) - set(marked)):
@@ -563,6 +566,18 @@ def check(root, only=None):
             for claim, vs in sorted(tbl[p].items()):
                 if not any(vid in killed for vid in vs):
                     out.append("CLAIMS: claim %s of %s has no mutant that one of its vectors must catch by an expectation (missing mutant; a crash-expected mutant does not count)" % (claim, p))
+        rp = os.path.join(pat, "README.md")
+        summary = {m.group(1): int(m.group(2)) for m in NOT_MODELLED_README.finditer(read(rp) if os.path.isfile(rp) else "")}
+        have = {}
+        for p, c, v, _ in rows:
+            cl = read(os.path.join(pat, c)).splitlines() if os.path.isfile(os.path.join(pat, c)) else []
+            for head in NOT_MODELLED_HEADS:
+                if head in cl:
+                    sec = cl[cl.index(head) + 1:]
+                    have[p] = have.get(p, 0) + sum(1 for ln in sec[:next((i for i, x in enumerate(sec) if x.startswith("## ")), len(sec))] if ln.startswith("- "))
+        for p in sorted(set(have) | set(summary)):
+            if have.get(p, 0) != summary.get(p, 0):
+                out.append("CLAIMS: %s lists %d item(s) under its not-modelled heading and the README summary says %d (a line `not modelled, `%s`: N items`)" % (p, have.get(p, 0), summary.get(p, 0), p))
         for p in sorted(set(tbl) - {r[0] for r in rows}):
             out.append("CLAIMS: the table has claims for pattern %s, which patterns.tsv does not list" % p)
     reg_src = os.path.join(pat, "ref", "patterns.py")

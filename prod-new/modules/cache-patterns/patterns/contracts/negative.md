@@ -15,7 +15,7 @@ Reference subject: `negative`. Vectors: `patterns/vectors/negative.json`. Readin
 
 These two statements were numbered rules 5 and 6 of the contract. The reference does not implement them and no vector can pin them, so they carry no claim id:
 
-- Bound the key space that can create markers (unauthenticated input must not be able to fill the cache with markers). The reference does not enforce this; the hot-key and big-value guard contract is the place a service adds its limits.
+- Bound the key space that can create markers (unauthenticated input must not be able to fill the cache with markers). The reference does not enforce this, and the hot-key and big-value guard contract carries no such limit; the only bounded budget for absent keys that is modelled is the in-process cache's (`contracts/in_process.md`, `[ip.f]`, `max_negative_entries`).
 - Not modelled: a read from a lagging replica must not be cached as absence either. The origin here is one consistent source.
 
 ## Store requirements

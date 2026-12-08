@@ -8,7 +8,9 @@ Run: python3 -I -B patterns/tests/test_patterns.py   (standard library only; it 
   * VECTOR_IDS below must equal the ids in vectors/*.json, so a vector with no test (or a test for a vector that is gone) fails.
 """
 import functools
-import importlib.machinery
+import importlib.abc
+import importlib.util
+import itertools
 import json
 import os
 import shutil
@@ -23,21 +25,47 @@ sys.dont_write_bytecode = True
 import mutants  # noqa: E402
 import runner  # noqa: E402
 
-# Every mutant and variant re-imports the whole reference from a scratch copy, and only ONE file of that copy differs from the original. Compiling
-# the other five again is most of a mutant's cost, so the compiled code is kept by the exact bytes of its source: a changed file is a different key
-# and is compiled again, an unchanged one is not. (The code object carries no module name; relative imports resolve from the importing package.)
-_COMPILED = {}
-_SOURCE_TO_CODE = importlib.machinery.SourceFileLoader.source_to_code
+# Every mutant and variant loads the whole reference from a scratch copy, and only ONE file of that copy differs from the original. Compiling the
+# other five again is most of a mutant's cost, so the code object is kept by the exact bytes of the source (a changed file is another key, so a
+# mutated source can never hit the unmutated entry) and executed into a FRESH module object on every load: a code object is immutable and safe to
+# share, module state is never shared. Only the public compile() and exec() are used; no importlib internals are replaced.
+_CODE = {}
+_LOADS = itertools.count()
+_SUBMODULES = ("core", "http_cache", "inproc", "matview", "patterns")  # dependency order; an import not yet loaded falls back to the normal loader
 
 
-def _source_to_code_once(self, data, path, *, _optimize=-1):
-    key = bytes(data)
-    if key not in _COMPILED:
-        _COMPILED[key] = _SOURCE_TO_CODE(self, data, path, _optimize=_optimize)
-    return _COMPILED[key]
+class _SourceLoader(importlib.abc.Loader):
+    def __init__(self, path):
+        self.path = path
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        with open(self.path, "rb") as f:
+            data = f.read()
+        if data not in _CODE:
+            _CODE[data] = compile(data, self.path, "exec", dont_inherit=True)
+        exec(_CODE[data], module.__dict__)
 
 
-importlib.machinery.SourceFileLoader.source_to_code = _source_to_code_once
+def _load(name, path, **kw):
+    spec = importlib.util.spec_from_file_location(name, path, loader=_SourceLoader(path), **kw)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def load_ref(ref_dir):
+    """runner.load_ref with the compile cache above: the reference in ref_dir as a package under a unique name."""
+    name = "cref_%d" % next(_LOADS)
+    pkg = _load(name, os.path.join(ref_dir, "__init__.py"), submodule_search_locations=[ref_dir])
+    for sub in _SUBMODULES:
+        setattr(pkg, sub, _load("%s.%s" % (name, sub), os.path.join(ref_dir, sub + ".py")))
+    mod = sys.modules[name + ".patterns"]
+    mod.http_cache, mod.matview, mod.inproc = pkg.http_cache, pkg.matview, pkg.inproc
+    return mod
 
 REF = os.path.join(HERE, "..", "ref")
 VEC = os.path.join(HERE, "..", "vectors")
@@ -193,6 +221,8 @@ VECTOR_IDS = {
         'ttl_jitter.jitter-above-the-band-is-refused',
         'ttl_jitter.upper-edge-reaches-the-top',
         'ttl_jitter.the-injected-source-decides-each-ttl',
+        'ttl_jitter.the-lower-fraction-edge-is-accepted',
+        'ttl_jitter.the-upper-fraction-edge-is-accepted',
     ],
     'two_tier': [
         'two_tier.second-read-is-served-by-l1',
@@ -308,7 +338,7 @@ VECTOR_IDS = {
 @functools.lru_cache(maxsize=None)
 def base_ref():
     """The unmutated reference, imported once per run (importing it compiles ~2000 lines: the unit tests used to do it once per vector)."""
-    return runner.load_ref(REF)
+    return load_ref(REF)
 
 
 def load(path):
@@ -324,14 +354,14 @@ def all_vectors():
 
 def failing(ref_dir):
     """ids of the vectors that fail on the reference found in ref_dir."""
-    ref = runner.load_ref(ref_dir)
+    ref = load_ref(ref_dir)
     return {v["id"]: p for vs in all_vectors().values() for v in vs for p in [runner.run_vector(v, ref)] if p}
 
 
 def run_one(ref_dir, vid):
     """The problems the reference in ref_dir reports for ONE vector (a mutant only has to be red on the vector it names: cheap by construction)."""
     vec = next(v for vs in all_vectors().values() for v in vs if v["id"] == vid)
-    return runner.run_vector(vec, runner.load_ref(ref_dir))
+    return runner.run_vector(vec, load_ref(ref_dir))
 
 
 def scratch_copy(edits):
@@ -363,6 +393,26 @@ class Vectors(unittest.TestCase):
 
 
 class Mutants(unittest.TestCase):
+    def test_two_loads_of_one_source_share_code_but_not_module_state(self):
+        a, b = load_ref(REF), load_ref(REF)
+        self.assertIsNot(a, b)
+        self.assertIsNot(a.Clock, b.Clock)
+        self.assertIsNot(a.CacheAside, b.CacheAside)
+        self.assertIs(a.CacheAside._write.__code__, b.CacheAside._write.__code__)  # the compiled code is the shared part
+        a.ZZ_STATE = 1
+        self.assertFalse(hasattr(b, "ZZ_STATE"), "module globals leaked between two loads")
+
+    def test_a_mutated_source_never_hits_the_unmutated_cache_entry(self):
+        base = load_ref(REF)
+        d, why = scratch_copy([("patterns.py", mutants.MUTANTS[1][2], mutants.MUTANTS[1][3])])
+        self.assertIsNone(why)
+        try:
+            mut = load_ref(os.path.join(d, "ref"))
+        finally:
+            shutil.rmtree(d)
+        self.assertIsNot(base.CacheAside._write.__code__, mut.CacheAside._write.__code__)
+        self.assertIs(base.FakeStore.get.__code__, mut.FakeStore.get.__code__)  # an unchanged file is still the cached code
+
     def test_control_copy_is_green(self):
         d, why = scratch_copy([])
         self.assertIsNone(why)

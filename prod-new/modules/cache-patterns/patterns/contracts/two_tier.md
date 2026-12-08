@@ -12,6 +12,7 @@ Reference subject: `two_tier`. Vectors: `patterns/vectors/two_tier.json`. Readin
 4. [tt.d] A write commits, deletes the L2 key, drops the writer's own L1 entry (before anything on the bus can fail), then publishes the invalidation.
 5. [tt.e] The bus is best effort: a message may be lost or DELAYED. Neither changes the bound: an L1 entry's staleness is at most min(`l1_ttl_ms`, the remaining life of its L2 entry), whatever the bus does. A delayed message that arrives inside that bound clears the entry when it arrives.
 6. [tt.f] A second read in one process is served by L1 and does not touch L2.
+7. [tt.g] A read that misses L1 and hits L2 copies the entry into this process's L1, for the time rule 2 allows, and is served from L2 that once; the next read in that process is served by L1.
 
 ## Store requirements
 

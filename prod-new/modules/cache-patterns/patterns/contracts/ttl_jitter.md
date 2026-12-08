@@ -31,3 +31,5 @@ Staleness is at most base*(1+frac).
 - `ttl_jitter.jitter-above-the-band-is-refused`: a jitter fraction above 0.2 is refused: it makes the staleness bound too loose to state
 - `ttl_jitter.upper-edge-reaches-the-top`: a random draw of 1 gives exactly base*(1+frac): the band is closed at the top
 - `ttl_jitter.the-injected-source-decides-each-ttl`: each fill takes its TTL from the next value of the injected source and nothing else: draws of 0.25 and 0.75 give 92.5 % and 107.5 % of the base
+- `ttl_jitter.the-lower-fraction-edge-is-accepted`: a fraction of exactly 0.1 is accepted (the band is inclusive at the low end)
+- `ttl_jitter.the-upper-fraction-edge-is-accepted`: a fraction of exactly 0.2 is accepted (the band is inclusive at the high end)

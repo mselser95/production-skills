@@ -44,5 +44,15 @@
    {"op": "get", "key": "u:1", "as": "a"},
    {"op": "get", "key": "u:2", "as": "b"}
   ],
-  "expect": {"store": {"u:1": {"ttl_ms": 55500}, "u:2": {"ttl_ms": 64500}}}}
+  "expect": {"store": {"u:1": {"ttl_ms": 55500}, "u:2": {"ttl_ms": 64500}}}},
+ {"id": "ttl_jitter.the-lower-fraction-edge-is-accepted", "title": "a jitter fraction of exactly 0.1 is inside the band the contract allows: it is accepted, and a draw of 1 gives base*1.1", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.1}, "origin": {"rows": {"u:1": "v1"}}, "rng": [1.0],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"store": {"u:1": {"ttl_ms": 66000}}}},
+ {"id": "ttl_jitter.the-upper-fraction-edge-is-accepted", "title": "a jitter fraction of exactly 0.2 is inside the band the contract allows: it is accepted, and a draw of 0 gives base*0.8", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.2}, "origin": {"rows": {"u:1": "v1"}}, "rng": [0.0],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"store": {"u:1": {"ttl_ms": 48000}}}}
 ]}
