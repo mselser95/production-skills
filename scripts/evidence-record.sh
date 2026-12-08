@@ -598,6 +598,8 @@ pool_ident() { # PID: the start identity on stdout, nothing when it cannot be re
     printf '%s' "${20:-}"
   else ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' || true; fi
 }
+# TAKEOVER WINDOW: identity is compared, then a signal is sent a moment later; a pid freed and reused in between would still be signalled. The window is a few
+# microseconds and needs a worker to die and its pid to be reissued inside them; it is stated, not closed (bash has no pidfd).
 pool_same() { # INDEX: 0 when the process now holding the worker's pid is the worker (or its identity was never known)
   local cur
   [[ -n "${POOL_ID[$1]:-}" ]] || return 0
