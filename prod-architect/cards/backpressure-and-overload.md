@@ -28,11 +28,13 @@ server:
   queue_max: 200
   shed_when: queue_age_ms_above_200
 ```
+- In a pipeline whose stages slow down independently and whose records cannot be dropped, throttle the sources when a stage's input buffer crosses a high watermark and release them only after it falls below a lower one, so the signal does not flap; reverse to dropping the oldest records where freshness matters more than completeness. [cite: paper:twitter-heron]
 ## Avoid
 - Unlimited retries at every layer, which multiply load and sustain an outage after the trigger ends. [cite: paper:metastable-failures-distributed-systems]
 - A cold cache restart sending full traffic to the database. [cite: paper:metastable-failures-distributed-systems] [tools: cache-redis]
 - Hedging every request, which adds load when the system is already saturated. [cite: paper:tail-scale]
 - One loss policy for every stream: choose per stream between dropping, bounded buffering and blocking the producer; dropping suits sampled gauges that a later value supersedes and corrupts counted events, whose totals silently fall short. [cite: ddia1:ch11]
+- Using a replay timeout as the only throttle in a record-at-a-time pipeline: a slow stage makes records time out, the timeouts replay them from the source, and the replays add load to the stage that was already slow; bound the unfinished source records so the source slows first. [cite: paper:storm-at-twitter]
 ## Trade-offs
 Raise the shed threshold when capacity grows; never remove shedding. [own: shedding is a permanent safety valve]
 Shedding drops some requests deliberately to keep the rest fast. Budgets lower retry success on brief blips.

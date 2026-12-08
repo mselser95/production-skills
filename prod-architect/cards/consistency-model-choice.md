@@ -26,6 +26,7 @@ operations:
   feed_read: causal_session
   view_counter: eventual
 ```
+- Decide which party owns each client-centric guarantee (read your writes, monotonic reads, session, causal): when the store itself offers only a weaker level, the application or client library must carry a version token to supply the guarantee, so a weaker store level moves work to every client; prefer a store-side guarantee when many clients or languages would each have to reimplement it. [cite: paper:eventually-consistent-vogels]
 ## Avoid
 - A single global consistency setting for every operation. [own: costs and needs differ per operation]
 - Promising both full consistency and availability during a partition. [cite: paper:brewer-s-conjecture-feasibility]

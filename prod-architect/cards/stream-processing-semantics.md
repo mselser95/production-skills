@@ -30,6 +30,7 @@ job:
 - Counting on at-least-once delivery without deduplication at the sink. [cite: paper:millwheel]
 - Streaming a job whose consumers read once a day. [own: batch is cheaper to run]
 - Two code paths for one derivation (an approximate stream path and an exact batch path): merging their outputs is easy for plain windowed counts and hard for joins and sessions, and incremental batches bring back the late-data problems; prefer one engine that replays history, which needs a replayable source, exactly-once effects and event-time windows. [cite: ddia1:ch12]
+- Reading a per-record acknowledgement scheme as exactly-once: in a design that tracks every source record through the records derived from it and replays the source record on timeout, a downstream operator can see the same input twice, so every non-idempotent effect it has must be deduplicated or moved into checkpointed state. [cite: paper:storm-at-twitter]
 ## Trade-offs
 Reverse to batch when consumers read results less often than the batch interval and lateness handling becomes the main cost. [own: streaming complexity needs a freshness reason]
 Longer allowed lateness gives more correct results and higher state and latency. Frequent checkpoints shorten recovery and cost throughput.

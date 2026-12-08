@@ -17,6 +17,8 @@ Scale: Micro-batches fit when the latency target is at least 2 x the shortest ba
 - Share code between the streaming job and the historical batch job, since both are the same deterministic batch operations over different input. [cite: paper:discretized-streams]
 - Checkpoint state periodically so lineage chains stay short; otherwise recovery replays an ever-growing history. [own: lineage length grows with stream age]
 - Choose record-at-a-time operators with event-time windows when alerts or user-facing updates need sub-second freshness. [own: a 500 ms batch cannot meet a 200 ms target] [tools: broker-kafka]
+- For record-at-a-time operators that keep no persisted state, track completion of each source record through everything derived from it and replay the source record when it does not complete within a timeout: this gives at-least-once with one small tracking entry per in-flight record, so bound the number of unfinished source records. Choose small deterministic batches instead when replaying single records costs more than rerunning a batch. [cite: paper:storm-at-twitter]
+- When you need record-level latency and also results that are final for a closed round of input, process records as they arrive and let each operator receive a completion notice per logical timestamp once no earlier-stamped record can still arrive, emitting the round's result on that notice. [cite: paper:naiad]
 ## Avoid
 - Micro-batches with an interval so short that job scheduling dominates; throughput then falls while latency does not improve. [own: fixed per-batch overhead dominates tiny batches]
 - Side effects inside batch tasks, which break speculative execution and recomputation by running twice. [own: recompute and speculation both assume pure tasks]

@@ -23,6 +23,7 @@ Scale: Pick by size: below about 1 TB [own: one box with an embedded engine hand
 max_standby_streaming_delay = 5min
 hot_standby_feedback = off
 ```
+- Give a workload its own engine only when its access pattern differs sharply from short transactions (column scans, streams, text, arrays) and the specialised engine is measurably much faster on your own data; when the gap is small, the second system's synchronisation and operations cost outweigh it. [cite: paper:one-size-fits-all]
 ## Avoid
 - Running long scans on the primary during peak write hours. [own: scans evict hot pages and hold back vacuum]
 - Long scans on a hot standby with default settings, since they are either cancelled by replay conflicts or, with feedback on, bloat the primary. [own: standby conflict behaviour of the transactional database] [tools: db-postgres]

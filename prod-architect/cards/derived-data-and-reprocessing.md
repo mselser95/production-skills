@@ -19,6 +19,7 @@ Scale: A full rebuild takes log size / replay rate and must be shorter than the 
 - Track lag per derived store as offset behind the log head, with a budget. [own: lag is the staleness users see] [tools: broker-kafka]
 - Treat caches as derived data and set a time to live as a backstop to invalidation. [own: invalidation can be missed, expiry cannot] [tools: cache-redis]
 - Keep the previous version of each rebuilt output beside the new one and run a comparison job (row counts, distribution of key fields) before the switch, so a bad derivation is undone by repointing to the old version, not by repairing rows. [cite: ddia1:ch10]
+- Decide which intermediate datasets of a rebuild are materialised: write one only when several later steps reuse it or when it is a restart point for a long rebuild, and let fusion remove the rest, since each persisted intermediate costs a full write and read of the data set. [cite: paper:flumejava]
 ## Avoid
 - Writing to the database and the index in one request without a log. [own: a crash between the two writes leaves them different]
 - A derived store that accepts direct writes. [own: those writes vanish at the next rebuild]

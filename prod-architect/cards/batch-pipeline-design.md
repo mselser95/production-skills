@@ -20,6 +20,8 @@ Scale: One machine scans size / (cores x per-core scan rate): 100 GB at 2 GB/s o
 - Keep raw input immutable and retained at least as long as the longest backfill you may need. [own: a rebuild is impossible if the input has expired]
 - For join strategy and the broadcast-versus-partitioned threshold, follow batch-join-and-skew-strategy. [own: that card owns the join choice and its threshold]
 - Serve a batch result by building the store's files inside the job, bulk-loading them and flipping serving to the new files in one step, with the previous files kept for rollback; tasks writing row by row into the live database pay a network round trip per row, can saturate it together, and repeat visible writes when a task is retried. [cite: ddia1:ch10]
+- Read sources through an interface that accepts column selection and filters, so a job fetches only the columns and partitions it needs, and confirm in the job's plan that the filters were in fact pushed to the source. [cite: paper:spark-sql]
+- Write the pipeline as deferred operations on distributed collections and let the framework build the plan: adjacent element-wise steps are fused into one pass and consecutive map-reduce stages are merged where possible, so the code does not choose the number of stages and no intermediate dataset is written between fused steps. Keep an explicit materialised intermediate where a downstream step is reused or you need a restart point. [cite: paper:flumejava]
 ## Avoid
 - Jobs that write into serving tables in place. [own: readers would see partial results mid-run]
 - Partitioning on a key where one value holds a share s of the rows: that task does s of the work, capping speedup at 1/s. [own: Amdahl-style bound on the largest task]

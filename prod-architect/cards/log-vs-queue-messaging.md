@@ -25,6 +25,7 @@ topic:
 consumer_group:
   commit: after_processing
 ```
+- Join the stages of a multi-stage stream pipeline through durable log topics and not through direct calls: a stage that falls behind then accumulates unread messages on the log instead of pushing pressure back onto its producers, and a restarted stage resumes from its stored position. Keep a direct call where a stage must answer inside the original request, which a log hop cannot. [cite: paper:samza-stateful-stream-processing]
 ## Avoid
 - Assuming total order across partitions; order holds only within one. [cite: paper:kafka]
 - A log for a plain job queue with a handful of messages per minute, where the operational cost buys nothing. [own: cost outweighs benefit at that volume]
