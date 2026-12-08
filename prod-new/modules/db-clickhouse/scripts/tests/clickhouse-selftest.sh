@@ -643,7 +643,7 @@ MUTCASES = [
  ("the object's database must be the application database", "0005_x.sql", "ALTER TABLE otherdb.events ADD COLUMN IF NOT EXISTS z String;\n", [("unq(st[j]).lower() == APP_DB)", "True)")], 1, "the object must be named"),
  ("a view target's database must be the application database", MV3, "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO otherdb.events_hourly AS SELECT tenant_id FROM app.events;\n", [("unq(st[j + 1]).lower() == APP_DB)", "True)")], 1, "must read TO app.<table>"),
  ("a view source's database must be the application database", MV3, "CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv TO app.events_hourly AS SELECT tenant_id FROM otherdb.events;\n", [("unq(st[k + 1]).lower() == APP_DB and", "True and")], 1, "may only read FROM/JOIN plain"),
- ("one-word statement", "0005_x.sql", "ALTER;\n", [("if len(st) < 4:", "if False:")], 1, "P-SHORT"),
+ ("a statement just under the minimum length", "0005_x.sql", "ALTER TABLE x;\n", [("if len(st) < 4:", "if len(st) < 3:")], 1, "P-SHORT"),
  ("ALTER with no action", "0005_x.sql", "ALTER TABLE app.events;\n", [("if not st[j:] or any(not a for a in acts)", "if False")], 1, "P-ALTER-EMPTY"),
  ("ADD COLUMN column TTL", "0005_x.sql", AC + "String TTL event_time + INTERVAL 1 SECOND;\n", [('        if bad: fail("SCHEMA", "%s: P-COLUMN-CLAUSE', '        if False: fail("SCHEMA", "%s: P-COLUMN-CLAUSE')], 1, "P-COLUMN-CLAUSE"),
  ("CREATE column EPHEMERAL", "0005_x.sql", CTV, [('        if bad: fail("SCHEMA", "%s: P-COLUMN-CLAUSE', '        if False: fail("SCHEMA", "%s: P-COLUMN-CLAUSE')], 1, "EPHEMERAL"),
@@ -660,27 +660,45 @@ MUTCASES = [
  ("MV body FORMAT", MV3, MVH + " FORMAT CSV;\n", [("            if bw: fail(", "            if False: fail(")], 1, "P-MV-BODY"),
  ("MV body INTO OUTFILE", MV3, MVH + " INTO OUTFILE 'x';\n", [("            if bw: fail(", "            if False: fail(")], 1, "P-MV-BODY"),
  ("MV comma join", MV3, MVH + ", otherdb.t;\n", [('                        elif d == 0 and t == ("p", ","):', "                        elif False:")], 1, "P-MV-COMMA-JOIN"),
- ("a classifier exception is a refusal (P-INTERNAL)", "0005_x.sql", "CREATE TABLE app.x;\n", [("    except Exception as e:  # noqa: BLE001 - fail closed on anything, name it", "    except ZeroDivisionError as e:  # noqa: BLE001 - fail closed on anything, name it")], 1, "P-INTERNAL"),
+ ("a classifier exception is a refusal (P-INTERNAL)", "0005_x.sql", "CREATE TABLE app.x;\n", [("    except Exception as e:  # noqa: BLE001 - fail closed on anything, name it", "    except ZeroDivisionError as e:  # noqa: BLE001 - fail closed on anything, name it")], 1, "P-INTERNAL", True),
  ("undecodable bytes exit 2, never the findings code", "0005_x.sql", b"ALTER TABLE app.events ADD COLUMN z String COMMENT '\xff\xfe';\n", [('    except SelfError as e: return 2, [("POLICY"', '    except SelfError as e: return 1, [("POLICY"')], 2, "P-SELF"),
 ]
-def mut_case(name, fname, text, edits, want_rc, want_text):
-    global ok, bad, would
-    if COUNT_ONLY: would += 1; return
+def mut_outcome(name, fname, text, edits, want_rc, want_text, crash_ok=False):
+    """-> "killed" | "survived" | "crashed" | "anchor" | "nochange" | "control". A mutant is KILLED only if the edited policy returns a NORMAL verdict (no traceback, no
+    P-INTERNAL, rc not 2 unless the row expects 2) that differs from the expected one; a mutant that merely crashes is "crashed" (a harness failure naming the row)
+    unless the row is flagged crash_ok (the row that tests the P-INTERNAL wrapper itself)."""
     src = open(os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), encoding="utf-8").read()
-    def judged(policy_text):
-        d = os.path.join(T, "mc_" + str(abs(hash((name, policy_text[:0])))) + ("m" if policy_text != src else "f"))
+    def run(policy_text, tag):
+        d = os.path.join(T, "mc_%d_%s" % (abs(hash(name)), tag))
         os.makedirs(d, exist_ok=True); shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig", dirs_exist_ok=True)
         open(d + "/pol.py", "w", encoding="utf-8").write(policy_text)
         open(os.path.join(d, "mig", fname), "wb").write(text if isinstance(text, bytes) else text.encode("utf-8"))
         r = subprocess.run(["python3", "-I", d + "/pol.py", d + "/mig"], capture_output=True, text=True)
-        return r.returncode == want_rc and want_text in r.stderr
+        return r.returncode, r.stderr
     mut = src
     for old, new in edits:
-        if mut.count(old) != 1: print("FAIL mutation case %r: anchor occurs %d times: %r" % (name, mut.count(old), old[:70])); bad += 1; return
+        if mut.count(old) != 1: print("FAIL mutation case %r: anchor occurs %d times: %r" % (name, mut.count(old), old[:70])); return "anchor"
         mut = mut.replace(old, new)
-    if mut == src: print("FAIL mutation case %r: the edit changed nothing" % name); bad += 1; return
-    if judged(src) and not judged(mut): ok += 1
-    else: print("FAIL mutation case %r: real policy judged right=%s, edited policy still judged right=%s" % (name, judged(src), judged(mut))); bad += 1
+    if mut == src: return "nochange"
+    rc0, err0 = run(src, "f")
+    if not (rc0 == want_rc and want_text in err0): return "control"
+    rc1, err1 = run(mut, "m")
+    if not crash_ok and (any(l.strip() and not l.startswith("REFUSE: ") for l in err1.splitlines()) or "P-INTERNAL" in err1 or (rc1 == 2 and want_rc != 2)): return "crashed"   # a normal verdict is REFUSE: lines only (a traceback or a SyntaxError prints other lines)
+    return "survived" if (rc1 == want_rc and want_text in err1) else "killed"
+def mut_case(name, fname, text, edits, want_rc, want_text, crash_ok=False):
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = mut_outcome(name, fname, text, edits, want_rc, want_text, crash_ok)
+    if o == "killed": ok += 1
+    elif o != "anchor": print("FAIL mutation case %r: %s" % (name, {"survived": "the edited policy still judged the input the same way (the mutant SURVIVED)", "crashed": "the edited policy CRASHED (traceback / P-INTERNAL / rc 2) instead of returning a normal different verdict: that is not a kill", "nochange": "the edit changed nothing", "control": "the real policy did not give the expected verdict"}[o])); bad += 1
+    else: bad += 1
+def mut_selfcheck():
+    """the harness itself: an edit that APPLIES but changes no behaviour must be reported as survived (else every row above could be a vacuous kill)"""
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    o = mut_outcome("selfcheck: a no-op edit survives", "0005_x.sql", "ALTER;\n", [("if len(st) < 4:", "if (len(st) < 4):")], 1, "P-SHORT")
+    if o == "survived": ok += 1
+    else: print("FAIL mutation harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
 def add_file(d): open(os.path.join(d, "0005_x.sql"), "w").write("ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")
 def rename_file(d): os.rename(os.path.join(d, "0004_events_add_country.sql"), os.path.join(d, "0004_events_add_countri.sql"))
 def move_bytes(d):
@@ -690,6 +708,7 @@ def move_bytes(d):
 def edit_file(d): open(os.path.join(d, "0004_events_add_country.sql"), "a").write("-- edited\n")
 if not DUMP:
     for mc in MUTCASES: mut_case(*mc)
+    mut_selfcheck()
     exit_case("exit: the control directory is clean (rc 0)", 0, None, "")
     exit_case("exit: a finding is rc 1", 1, put_bytes("0005_x.sql", b"DROP TABLE app.events;\n"), "REFUSE: statements:")
     exit_case("exit: undecodable bytes are rc 2", 2, put_bytes("0005_x.sql", b"ALTER TABLE app.events ADD COLUMN z String COMMENT '\xff\xfe';\n"), "P-SELF")
