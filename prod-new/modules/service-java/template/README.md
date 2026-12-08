@@ -155,6 +155,8 @@ Not code-enforced, needs repository settings: CODEOWNERS on `gates/`, the workfl
 table with required reviews, so that re-pinning is not self-approving; and branch protection so the workflow
 cannot be edited away in the same PR (a PR that edits the workflow itself runs its own edited workflow).
 
+No scheduled runs: the workflow `java-unit.yml` has no `schedule:` trigger, and the module check (rule `workflow-paths`) refuses one. The dependency audit that a nightly run used to repeat runs inside `make verify` (`verify: check-fast mutation sbom audit`) on every pull request and push, so an advisory published after the last push is not caught until the next one. A team that wants a nightly audit adds a schedule in its OWN repository, knowingly (the check refuses it until that clause is dropped there).
+
 ## How a test run is judged
 
 `make check-fast` does not take the verdict from files the tests can write. Before Gradle runs, the gate and the set

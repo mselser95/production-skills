@@ -84,6 +84,8 @@ non-root, `--init`). `NODE_NATIVE=1` skips docker when already inside a Node 26 
 There is no cache: every gate step installs from the lockfile into a throwaway directory with
 `--ignore-pnpmfile --ignore-scripts`, and the unit is mounted read-only.
 
+No scheduled runs: the workflow `node-unit.yml` has no `schedule:` trigger, and the module check (rule `workflow-schedule`) refuses one. The osv-scanner audit that a nightly run used to repeat runs inside `make verify` on every pull request and push, so an advisory published after the last push is not caught until the next one. A team that wants a nightly audit adds a schedule in its OWN repository, knowingly (the check refuses it until that clause is dropped there).
+
 - **Two TypeScripts, on purpose.** typescript-eslint needs TypeScript's JS API, which TypeScript 7 (native
   compiler) does not ship, so ESLint and the contract test use `typescript` 6.0.3, and the type gate is
   `typescript-native` (`npm:typescript@7.0.2`, `pnpm run typecheck`). Drop the alias when typescript-eslint

@@ -41,9 +41,6 @@ on:
       - "Makefile"
       - "unit.mk"
       - ".github/workflows/node-unit.yml"
-  schedule:
-    # Nightly: new advisories appear without any code change.
-    - cron: "17 3 * * *"
   workflow_call:
     inputs:
       working-directory:
@@ -62,7 +59,6 @@ concurrency:
 jobs:
   check-fast:
     # Required check: the cheap presubmit.
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -90,7 +86,6 @@ jobs:
 
   verify:
     # Everything gated: check-fast + lock consistency + lanes + native type stripping + audit (network, fails closed).
-    if: github.event_name != 'schedule'
     needs: check-fast
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -130,31 +125,3 @@ jobs:
           echo "$RUNNER_TEMP/lv-venv/bin" >> "$GITHUB_PATH"
       - if: steps.guard.outputs.unit == 'true'
         run: make verify
-
-  nightly:
-    # Scheduled: the audit alone against today's advisory database.
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory || '.' }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: guard (is this directory a Node unit?)
-        id: guard
-        env:
-          UNIT_DIR: ${{ inputs.working-directory }}
-        run: |
-          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
-            echo "unit=true" >> "$GITHUB_OUTPUT"
-          elif [ -f package.json ] && [ -f pnpm-workspace.yaml ] && [ -f image.lock ]; then
-            echo "unit=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::This repository is a monorepo: its root is not a Node unit, so node-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Node unit's gates itself."
-            echo "unit=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.guard.outputs.unit == 'true'
-        run: make audit

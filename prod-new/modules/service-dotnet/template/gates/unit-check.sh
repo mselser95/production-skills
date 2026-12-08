@@ -36,6 +36,7 @@
 #   spelling         no backslash, `@` or non-ASCII character outside string/char literals and comments (unicode-escaped or verbatim
 #                    identifiers would hide a name from every text rule); test projects: <Using> items and `global using` held to the using allowlist
 #   workflow-base-check  the workflow runs the BASE ref's copy of gates/base-check.sh (the head copy only as the fallback)
+#   workflow-schedule  the workflow defines no `schedule:` or `cron:` trigger (no scheduled workflows: the audit runs in `make verify` on every pull request and push)
 #   results          (--trx FILE) the verdict: the TRX report lists exactly the test methods the sources declare, every one
 #                    passed, none skipped, counters consistent (the test process cannot be trusted to say so itself)
 #   origins          image.lock repositories and the package source equal the ORIGINS table, which a repin never rewrites
@@ -185,7 +186,7 @@ PINS = {
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
     "gates/canary.sh": "65cd5d0b62ac64430415c6612eb5920a6ae82a408f8ef0718a5e55484156e9af",
     "gates/base-check.sh": "e03a7f5c12ff854b91cf5eb3a0ce85be74202ab78976c16d5720acab938aff51",
-    ".github/workflows/dotnet-unit.yml": "83772991c3c3f0b40c255a6626b4807debfc2b21d49f35046bdbe4eaeaaba9ce",
+    ".github/workflows/dotnet-unit.yml": "8612b9cde4f93fbb71d200e2f2da12ca099a4ab1b356788a95985d7ab37c02f1",
     "tests/Svc.Tests/Architecture/BoundaryTests.cs": "740d37af962a67c4da0f3ca8bfc815fb66041b8c4e2d69c192e31f25201d737a",
     "tests/Svc.Tests/Http/ObservabilityContractTests.cs": "6ff9aa8b20688fcdda70ab4fb439c2a885e8127a8544eda82c3c9a26c211e8a5",
     "tests/BannedSymbols.Tests.txt": "59d95fc7aeda9df2a0bbb39c9215f6790f69a2aad4a83d8d0b43a349987754ef",
@@ -879,6 +880,14 @@ def _():
     runs = [l for l in t.split("\n") if re.search(r"\bbash\s+gates/base-check\.sh", l)]
     if len(runs) != 1 or not re.search(r"\belse\b[^\n]*bash gates/base-check\.sh", runs[0]):
         fail("workflow-base-check", "the head copy of gates/base-check.sh may run only as the `else` fallback when the base ref has no copy (a PR that edits it must not grade itself)")
+
+@rule("workflow-schedule")
+def _():
+    t = rd(".github/workflows/dotnet-unit.yml", "workflow-schedule")
+    if t is None:
+        return
+    if re.search(r"^\s*schedule:|\bcron:", t, re.M):
+        fail("workflow-schedule", "the workflow defines a schedule (no scheduled workflows: the audit runs in `make verify` on every pull request and push)")
 
 PRAGMA_OK = {("src/Svc.Shell/Platform/ServiceConfig.cs", "RS0030")}
 

@@ -7,11 +7,11 @@
 # matrix leg of its own. Nothing calls the `workflow_call` entry below in a monorepo. This file
 # never names a unit, so it is byte-identical for every unit. Its own triggers (below) still fire
 # at the monorepo root when a listed path changes (the root `Makefile` and this file match; a
-# service's files live under services/<id>/ and match nothing) and on the nightly schedule, but the
+# service's files live under services/<id>/ and match nothing), but the
 # guard step finds no Python unit at the root and every later step is skipped. So the Python gates
-# run ONCE per unit, from the root workflow; the nightly `audit` job is not run at the root at all
-# (`make verify` includes the audit). No secrets are used or referenced.
-# Own triggers (pull_request, push, schedule) fire in whatever repository holds this file. In the
+# run ONCE per unit, from the root workflow (`make verify` includes the audit). This workflow has
+# no scheduled trigger and none may be added to the template. No secrets are used or referenced.
+# Own triggers (pull_request, push) fire in whatever repository holds this file. In the
 # single layout the root is the unit and the jobs run. At a monorepo root there is no unit (no
 # ci/uv-requirements.txt): a guard step right after checkout detects that, prints a notice and
 # every later step is skipped, so the jobs end green having run nothing. A job-level `if` cannot do
@@ -47,9 +47,6 @@ on:
       - "unit.mk"
       - "ci/**"
       - ".github/workflows/python-unit.yml"
-  schedule:
-    # Nightly: new advisories appear without any code change.
-    - cron: "17 3 * * *"
   workflow_call:
     inputs:
       working-directory:
@@ -69,7 +66,6 @@ concurrency:
 jobs:
   check-fast:
     # Required check: the cheap presubmit.
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -109,7 +105,6 @@ jobs:
   verify:
     # Everything gated: check-fast + lock consistency + dependency audit (network, fails
     # closed) + the property tests in the derandomised profile.
-    if: github.event_name != 'schedule'
     needs: check-fast
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -146,38 +141,3 @@ jobs:
           key: uv-${{ runner.os }}-${{ hashFiles(format('{0}/uv.lock', inputs.working-directory || '.')) }}
       - if: steps.guard.outputs.unit == 'true'
         run: make verify
-
-  nightly:
-    # Scheduled: the audit alone against today's advisory database. Mutation testing is not
-    # wired (no mutation tool is in the locked set yet; see README, "Gates").
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: ${{ inputs.working-directory || '.' }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: guard (is this directory a Python unit?)
-        id: guard
-        env:
-          UNIT_DIR: ${{ inputs.working-directory }}
-        run: |
-          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then
-            echo "unit=true" >> "$GITHUB_OUTPUT"
-          elif [ -f ci/uv-requirements.txt ] && [ -f pyproject.toml ]; then
-            echo "unit=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::This repository is a monorepo: its root is not a Python unit, so python-unit does nothing on its own triggers here; the root workflow (monorepo-ci.yml) runs each Python unit's gates itself."
-            echo "unit=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: install uv (hash-pinned)
-        if: steps.guard.outputs.unit == 'true'
-        run: |
-          python3 -m venv "$RUNNER_TEMP/uv-venv"
-          "$RUNNER_TEMP/uv-venv/bin/pip" install --disable-pip-version-check --require-hashes --only-binary=:all: -r ci/uv-requirements.txt
-          echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
-      - if: steps.guard.outputs.unit == 'true'
-        run: make audit
