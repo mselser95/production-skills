@@ -1,0 +1,43 @@
+# compose.streams-observability.yml - ADDITIVE overlay: redis_exporter for the streams instance.
+#
+#   docker compose -p streams -f compose.streams.yml -f compose.streams-observability.yml up -d
+#
+# Same pinned exporter as ../compose.observability.yml. TLS verified, `monitor` ACL user, no host
+# port. Stream series come only from --check-single-streams (a fixed, named list: the exporter
+# never SCANs application keys). Edit the list to your streams. The contract is
+# observability/required-metrics.txt.
+services:
+  exporter-streams:
+    image: oliver006/redis_exporter:v1.99.0-alpine@sha256:7c3fbd30b73ffa151654f092713ff7b39a98dcbf35266439c4e8f08ad93b005e
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        export REDIS_PASSWORD="$$(cat /run/secrets/monitor_password)";
+        exec /redis_exporter
+        --web.listen-address=:9121
+        --redis.addr=rediss://valkey:6379
+        --redis.user=monitor
+        --tls-ca-cert-file=/run/secrets/tls_ca
+        --check-single-streams=q:jobs,dlq:jobs
+    user: "${STREAMS_UID:-65534}:${STREAMS_GID:-65534}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
+    restart: unless-stopped
+    depends_on:
+      valkey-streams:
+        condition: service_healthy
+    expose:
+      - "9121"
+    secrets:
+      - monitor_password
+      - tls_ca
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9121/metrics | grep -q '^redis_up 1'"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
