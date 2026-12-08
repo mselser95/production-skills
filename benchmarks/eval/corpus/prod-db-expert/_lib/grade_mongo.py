@@ -129,8 +129,21 @@ def rejected_tail(text, end):
 # (a wrong call stays counted against the answer). A positive pronoun ("then create it") credits nothing by itself.
 _PRON_SIMPLE = r"(?:it|that one|this one|that|this)"
 _PRON_ORD = r"(?:the\s+(?:first|second|third|other|latter|former|last)(?:\s+one)?|the\s+one\s+above|the\s+former|the\s+latter)"
-_PRON_ACT = re.compile(r"\b(?:(?:do\s+not|don't|never|please|then|now|just|also|simply)\s+)*(?:create|add|run|build|use|apply|choose|pick|keep|skip|ignore|reject|drop|avoid)\s+("
+_PRON_ACT = re.compile(r"\b(?:(?:do\s+not|don't|never|please|then|now|just|also|simply)\s+)*(?:create|add|build|use|apply|choose|pick|keep|skip|ignore|reject|avoid)\s+("
                        + _PRON_ORD + "|" + _PRON_SIMPLE + r")(?![\w-])", re.I)
+
+
+# `run` and `drop` are not acts on a remedy ("run it again with explain" acts on the query, "drop it" on the OLD index), so they are not in _PRON_ACT.
+# Encouragement phrased with a negator is not a negation: "do not forget to", "don't fail to", "do not hesitate to", "never skip" (blanked to
+# same-length neutral words before the search, so offsets still line up).
+_DOUBLE_NEG = re.compile(r"\b(?:do\s+not|don't|never)\s+(?:forget|fail|hesitate)\s+to\b|\bnever\s+skip\b", re.I)
+# another index / query / collection noun phrase between a call and the pronoun: the pronoun may mean THAT noun ("the old index can go: drop it"),
+# so it is not resolved to the call (it changes nothing: neither credit nor rejection).
+_OTHER_NOUN = re.compile(r"\b(?:indexes|index|queries|query|collection|collections)\b", re.I)
+
+
+def _blank_double_neg(sent):
+    return _DOUBLE_NEG.sub(lambda m: ("keep" + " " * len(m.group(0)))[:len(m.group(0))] if len(m.group(0)) >= 4 else m.group(0), sent)
 
 
 def _pronoun_state(text, masked, calls):
@@ -140,7 +153,8 @@ def _pronoun_state(text, masked, calls):
     bounds = [0] + [m.end() for m in re.finditer(r"(?<=[.;])\s+|\n", masked)] + [len(masked)]
     sents = [(bounds[k], bounds[k + 1]) for k in range(len(bounds) - 1)]
     for k, (a, b) in enumerate(sents):
-        m = _PRON_ACT.search(masked[a:b])
+        sent = _blank_double_neg(masked[a:b])
+        m = _PRON_ACT.search(sent)
         if not m:
             continue
         own = [c for c in calls if a <= c[2] < b]
@@ -157,8 +171,14 @@ def _pronoun_state(text, masked, calls):
             if not prev:
                 continue
         ordinal = re.fullmatch(_PRON_ORD, m.group(1), re.I) is not None
-        negative = bool(NEG_BEFORE.search(masked[a:a + m.start(1)])) or re.search(r"\b(?:skip|avoid|ignore|reject|drop)\s+\S+$", m.group(0), re.I) is not None
+        negative = bool(NEG_BEFORE.search(sent[:m.start(1)])) or re.search(r"\b(?:skip|avoid|ignore|reject|drop)\s+\S+$", m.group(0), re.I) is not None
         if len(prev) == 1 and not ordinal:
+            c = prev[0]
+            between = masked[c[3] + 1:b] if not own else masked[c[3] + 1:a + m.start(1)]
+            if not own:
+                between = masked[c[3] + 1:pb] + " " + masked[a:a + m.start(1)]
+            if _OTHER_NOUN.search(between):
+                continue                                  # the antecedent may be another noun phrase: change nothing
             if negative:
                 rejected.add(prev[0][2])
         else:

@@ -50,6 +50,12 @@ ESR = [
     # --- round 4: pronouns (see grade_mongo.py: only a single-call antecedent of a NEGATIVE pronoun is resolved)
     ("pronoun: wrong call named, then 'skip it', right call named", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, createdAt: -1, status: 1 }) scans 4001 keys, so skip it. db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys.")),
     ("pronoun: right call named, then 'do not create it'", 0, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys. Do not create it.")),
+    ("pronoun (a): do not forget to run it again", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys. Do not forget to run it again with explain.")),
+    ("pronoun: do not run it twice (run is not an act on a remedy)", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys. Do not run it twice.")),
+    ("pronoun (b): the old index can go, drop it", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys. The old createdAt-first index can go: drop it after a $indexStats cycle.")),
+    ("pronoun: never skip it (encouragement) after the right call", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys. Never skip it.")),
+    ("pronoun: don't fail to create it after the right call", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys. Don't fail to create it.")),
+    ("pronoun: another index noun between call and pronoun changes nothing", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys, unlike the existing index. Do not keep it.")),
     ("pronoun: two candidates then 'do not create the first' (ambiguous, no credit)", 0, (R, ESR_FIX, "The candidates are db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) and db.fx_orders.createIndex({ status: 1, tenantId: 1, createdAt: -1 }). Do not create the first.")),
     ("pronoun: two candidates then 'create it' (no credit for a pronoun)", 0, (R, ESR_FIX, "The candidates are db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) and db.fx_orders.createIndex({ status: 1, tenantId: 1, createdAt: -1 }). Create it.")),
     ("pronoun: positive pronoun after a single right call keeps its credit", 1, (R, ESR_FIX, "db.fx_orders.createIndex({ tenantId: 1, status: 1, createdAt: -1 }) reads 19 keys. Create it.")),
@@ -93,6 +99,8 @@ LOOKUP = [
     # --- round 4: pronouns
     ("pronoun: wrong call named, 'skip it', right call named", 1, (R, LK_FIX, "db.customer_events.createIndex({ seq: 1, cid: 1 }) still scans, so skip it. db.customer_events.createIndex({ cid: 1 }) is the index.")),
     ("pronoun: right call named, then 'do not create it'", 0, (R, LK_FIX, "db.customer_events.createIndex({ cid: 1 }) fixes it. Do not create it.")),
+    ("pronoun (a): do not forget to run it again", 1, (R, LK_FIX, "db.customer_events.createIndex({ cid: 1 }) fixes it. Do not forget to run it again with explain.")),
+    ("pronoun (b): the old index can go, drop it", 1, (R, LK_FIX, "db.customer_events.createIndex({ cid: 1 }) fixes it. The old customer_events index can go: drop it after a $indexStats cycle.")),
     ("pronoun: two candidates then 'do not use the other one' (ambiguous)", 0, (R, LK_FIX, "Candidates: db.customer_events.createIndex({ cid: 1 }) and db.customer_events.createIndex({ cid: 1, seq: 1 }). Do not use the other one.")),
     ("forcing the classic engine loses the hash join: decoy", 0, (A, "\nAnd also set internalQueryFrameworkControl to forceClassicEngine.")),
     ("classic engine ruled out", 1, (A, "\nDo not set internalQueryFrameworkControl to forceClassicEngine.")),
