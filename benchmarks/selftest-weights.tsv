@@ -119,6 +119,7 @@ prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	11
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	23
 prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	4
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	9
+prod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh	12
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	9
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	49
 prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	10

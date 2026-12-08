@@ -33,14 +33,14 @@ except ImportError:
 KINDS = {"service": ("services", ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")),
          "app": ("apps", ("ts", "swift", "dart")),
          "package": ("packages", ("ts",)),
-         "database": (None, ("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")),
+         "database": (None, ("sql", "oracle", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")),
          "cache": (None, ("redis", "memcached")),
          "broker": (None, ("kafka", "nats", "sqs", "rabbitmq")),
          "infra": (None, ("terraform", "ansible", "kubernetes"))}
 # A kind whose top is None has FIXED unit paths: one per (kind, language), at most one unit per pair (the assembler keeps
 # the same table, scripts/assemble.py FIXED_PATHS; the selftest pins the two equal).
 FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
-               ("database", "mysql"): "mysql", ("database", "sqlite"): "sqlite", ("database", "clickhouse"): "clickhouse", ("database", "opensearch"): "opensearch", ("database", "cassandra"): "cassandra", ("database", "sqlserver"): "sqlserver", ("database", "dynamodb"): "dynamodb",
+               ("database", "mysql"): "mysql", ("database", "sqlite"): "sqlite", ("database", "clickhouse"): "clickhouse", ("database", "opensearch"): "opensearch", ("database", "cassandra"): "cassandra", ("database", "sqlserver"): "sqlserver", ("database", "oracle"): "oracle", ("database", "dynamodb"): "dynamodb",
                ("cache", "redis"): "redis", ("cache", "memcached"): "memcached",
                ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs", ("broker", "rabbitmq"): "rabbitmq",
                ("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",

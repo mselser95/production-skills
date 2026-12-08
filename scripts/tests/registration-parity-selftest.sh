@@ -270,6 +270,7 @@ def run(overlay=None):
             ok("%s: all %d %s present" % (label, len(want), what))
 
     # probe-wiring.sh EXCEPT: the scripts a database module ships that this repo's Makefile never runs (check, live, live-mutants, neuter)
+    NO_UNIT_MAKEFILE = {"db-oracle": "ships no unit Makefile: its gate is scripts/oracle-check.sh (proven by its own selftest), its live lane is manual and never in CI"}
     pw = t.rd("_shared/probes/probe-wiring.sh")
     want = {}
     for u in mods:
@@ -287,6 +288,11 @@ def run(overlay=None):
         if u["kind"] == "app" and u["mod"].startswith("mobile-"):
             for f in rel_files(u["dir"] + "/scripts/*-check.sh"):
                 want["[" + f + "]="] = "module %s script" % u["mod"]
+    for u in mods:  # a database module with no unit Makefile (db-oracle): its check and live scripts are run by nothing in this repo (the module selftest proves the check; the live lane is manual)
+        if u["kind"] == "database" and u["mod"] in NO_UNIT_MAKEFILE:
+            for pat in ("scripts/*-check.sh", "scripts/*-live.sh"):
+                for f in rel_files(u["dir"] + "/" + pat):
+                    want["[" + f + "]="] = "module %s script" % u["mod"]
     keys = "\n".join(re.findall(r'(?m)^[ \t]*\[([^\]\n]+)\]="', pw))  # whole entries only: a comment, a longer name or a quoted mention is not an entry
     need("probe-wiring.EXCEPT", "\n" + keys + "\n", {"\n" + k[1:-2] + "\n": d for k, d in want.items()}, "module scripts")
 
@@ -311,10 +317,20 @@ def run(overlay=None):
     # scripts/tests/lib/assembled-unit.sh: every database module has a RUN row (check-fast cases) and a ROWS row (make verify cases); db-postgres is
     # covered by its own suite (assembled-unit-db-selftest.sh), not by a lib row
     lib = t.rd("scripts/tests/lib/assembled-unit.sh")
+    # A database module that ships NO unit Makefile (db-oracle) has no `make check-fast` / `make verify` for the lib to run, so it has no RUN / ROWS row
+    # (the lib discovers the modules whose unit Makefile has check-fast, and refuses a RUN row for any other). The exemption is a named reason and is
+    # void the day the module ships a Makefile: then it needs its rows like every sibling.
+    def no_unit_makefile(m):
+        return m in NO_UNIT_MAKEFILE and not glob.glob(os.path.join(ROOT, "prod-new/modules", m, "*", "Makefile"))
     for arr in ("RUN", "ROWS"):
         blk = re.search(r"(?m)^%s=\(\n(.*?)^\)" % arr, lib, re.S)
         have = set(re.findall(r'(?m)^ "(db-[a-z]+)\|', blk.group(1))) if blk else set()
-        need("assembled-unit.sh " + arr, " " + " ".join(sorted(have)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and u["mod"] != "db-postgres"}, "database modules")
+        need("assembled-unit.sh " + arr, " " + " ".join(sorted(have)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and u["mod"] != "db-postgres" and not no_unit_makefile(u["mod"])}, "database modules")
+        for m in sorted(NO_UNIT_MAKEFILE):
+            if " %s " % m in " " + " ".join(sorted(have)) + " ":
+                fail("assembled-unit.sh %s: %s is exempt (no unit Makefile) and has a row anyway: the lib refuses a RUN row for a module without check-fast" % (arr, m))
+            if not no_unit_makefile(m) and not any(u["mod"] == m for u in mods if u["kind"] == "database"):
+                fail("NO_UNIT_MAKEFILE: %s is not a database module" % m)
 
     # docs: repo-schema.md names each database language in its kinds row and each fixed path in the fixed-path sentence
     rs = t.rd(MR + "/docs/repo-schema.md")
@@ -487,6 +503,12 @@ MUT += [
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/mobile-swift/scripts/mobile-swift-check.sh]=", "[prod-new/modules/mobile-swift/scripts/mobile-swift-checkX.sh]=", "mobile-swift-check.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh\t", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftestX.sh\t", "mobile-swift-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh\t", "\nprod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftestX.sh\t", "mobile-swift-selftest.sh", "row renamed"),
+    ("monorepo_check.KINDS", F_MC, '("sql", "oracle", "mongodb"', '("sql", "mongodb"', "oracle", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "rust|python|sql|oracle|node|", "rust|python|sql|node|", "oracle", "remove"),
+    ("repo-schema.md kinds row (languages)", MR + "/docs/repo-schema.md", "| database | oracle, mongodb,", "| database | mongodb,", "oracle", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/db-oracle/scripts/oracle-live.sh]=", "[prod-new/modules/db-oracle/scripts/oracle-liveX.sh]=", "oracle-live.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh\t", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftestX.sh\t", "oracle-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh\t", "\nprod-new/modules/db-oracle/scripts/tests/oracle-selftestX.sh\t", "oracle-selftest.sh", "row renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-dotnet/scripts/repin.sh]=", "[prod-new/modules/service-dotnet/scripts/repinX.sh]=", "service-dotnet/scripts/repin.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh\t", "\nprod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftestX.sh\t", "service-dotnet-selftest.sh", "row renamed"),
