@@ -5,7 +5,7 @@ evidence: moderate
 thresholds: derived
 decision: which mechanism stops many concurrent misses on one expiring or evicted key from reaching the origin (in-process single-flight, a cross-instance lease, early probabilistic refresh, or serving stale)
 tools: cache-memcached, cache-redis
-related: cache-aside-and-invalidation, stale-while-revalidate-and-origin-shield, hot-key-and-skew-mitigation, backpressure-and-overload, ttl-budget-and-jitter, cache-outage-fail-open-and-warmup
+related: cache-aside-and-invalidation, stale-while-revalidate-and-origin-shield, hot-key-and-skew-mitigation, backpressure-and-overload, ttl-budget-and-jitter, cache-outage-fail-open-and-warmup, read-through-and-refresh-ahead-choice
 ---
 ## When
 Preconditions: One key group gets more than 100 reads per second, one origin load of it takes more than 50 ms, and you know the origin's spare concurrency (queries it can run beyond normal traffic) and how many service instances share the key. [own: concurrent loads at expiry = reads per second x load seconds, so 100 x 0.05 = 5 and 2000 x 0.15 = 300]
@@ -21,6 +21,8 @@ Scale: Needed when reads per second x load time (in seconds) exceeds the origin'
 mg app:v3:price:42 N30 v c t
 # W: refill it; Z: another caller refills
 ```
+- To spread refills without a lock, store the measured recompute time with the value and let each reader recompute early with a probability that grows as expiry nears and with that recompute time; no coordination is needed, and the paper proves the scheme is optimal in its model. [cite: paper:optimal-probabilistic-stampede-prevention] [tools: cache-redis]
+
 ## Avoid
 - Letting every instance retry a failed refill at full rate with no backoff, since retries add load exactly when the origin is struggling and can keep it overloaded. [cite: paper:metastable-failures-distributed-systems]
 - A lock or lease with no expiry, or a term shorter than the load, because a crashed holder blocks the key or a slow one admits a second loader. [cite: paper:leases]

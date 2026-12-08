@@ -27,6 +27,9 @@ GROUP BY region;
 ```
 - When building or choosing an engine, prefer vector-at-a-time processing over both extremes: tuple-at-a-time pays a function call and interpretation step per value, and whole-column-at-a-time materialises every intermediate column in memory so the query becomes memory-bandwidth bound. [cite: paper:monetdb-x100]
 - Expect three kinds of parallelism in one plan: splitting one operator over partitions, running adjacent operators as a pipeline, and running independent subtrees side by side; pipelining stops at blocking operators such as sort and hash build, which wait for all their input, so count them before estimating speedup. [cite: paper:volcano-exchange-parallelism]
+- Protect the hot pages of the primary from a large scan with a scan-resistant replacement policy: a page seen only once during the scan stays in the list of pages seen once and is evicted first, and never displaces pages already proven to be reused. [cite: paper:arc-self-tuning-cache]
+- For repeated scans of a table a little larger than the buffer pool, choose a policy that ranks pages by reuse distance and so keeps a fixed part of the table cached across runs; recency-based replacement evicts each page just before its next use and yields no hits. [cite: paper:lirs-replacement-policy]
+
 ## Avoid
 - Running long reports on the primary during peak load; they take CPU and a long snapshot holds back vacuum. [own: big scans use a ring buffer so cache eviction is small; the snapshot is the real cost]
 - Adopting a columnar engine for a table whose scans already finish within budget. [own: a second system costs operations and sync]

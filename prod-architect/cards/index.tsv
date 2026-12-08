@@ -201,3 +201,6 @@ paper:volcano-exchange-parallelism	Encapsulation of Parallelism in the Volcano Q
 paper:spark-sql	Spark SQL: Relational Data Processing in Spark	Armbrust et al.	2015	SIGMOD	https://doi.org/10.1145/2723372.2742797	distributed	analytics
 paper:one-size-fits-all	One Size Fits All: An Idea Whose Time Has Come and Gone	Stonebraker and Cetintemel	2005	ICDE	https://doi.org/10.1109/ICDE.2005.1	monolith	databases/query
 paper:flumejava	FlumeJava: Easy, Efficient Data-Parallel Pipelines	Chambers et al.	2010	PLDI	https://doi.org/10.1145/1806596.1806638	distributed	batch
+paper:arc-self-tuning-cache	ARC: A Self-Tuning, Low Overhead Replacement Cache	Megiddo and Modha	2003	FAST	https://www.usenix.org/conference/fast-03/arc-self-tuning-low-overhead-replacement-cache	distributed	caching
+paper:lirs-replacement-policy	LIRS: An Efficient Low Inter-reference Recency Set Replacement Policy to Improve Buffer Cache Performance	Jiang and Zhang	2002	SIGMETRICS	https://doi.org/10.1145/511334.511340	distributed	caching
+paper:optimal-probabilistic-stampede-prevention	Optimal Probabilistic Cache Stampede Prevention	Vattani, Chierichetti and Lowenstein	2015	PVLDB 8(8)	https://www.vldb.org/pvldb/vol8/p886-vattani.pdf	distributed	caching
