@@ -482,7 +482,7 @@ def _main(R, MANIFEST, ONLY):
     CLASSIFIED, EXEMPT = {"app_rw", "app_ro"}, {"app_migrator", "app_backup", "monitor", "ops_admin", "mig_owner"}
     cl_names = {n_ for st_ in g12 if "CREATE FUNCTION" in st_ for n_ in re.findall(r"N''(\w+)''", st_.split(" IN (", 1)[-1].split(")", 1)[0])}
     if cl_names != CLASSIFIED: fail("GOVERNOR", "the classifier must map exactly %s to g_app (got %s): the migrator and the backup login stay exempt" % (sorted(CLASSIFIED), sorted(cl_names)))
-    made_ = {m_ for f_ in sorted(x_ for x_ in present if x_.startswith("bootstrap/") and x_.endswith(".sql")) for st_ in stmts(f_) for m_ in re.findall(r"CREATE (?:USER|LOGIN) (\w+)", st_)}
+    made_ = {m_ for f_ in sorted(x_ for x_ in present if x_.startswith("bootstrap/") and x_.endswith(".sql")) for st_ in stmts(f_) for m_ in re.findall(r"(?i)CREATE\s+(?:USER|LOGIN)\s+[\[\"]?(\w+)", st_)}
     if not made_: fail("GOVERNOR", "no CREATE USER / CREATE LOGIN found in any bootstrap SQL file: the user scan matched nothing, so it proves nothing")
     elif made_ != CLASSIFIED | EXEMPT: fail("GOVERNOR", "every application user must be classified or exempt on purpose: unclassified %s, expected but never created %s" % (sorted(made_ - CLASSIFIED - EXEMPT), sorted((CLASSIFIED | EXEMPT) - made_)))
     if re.search(r"(?i)DROP WORKLOAD GROUP|DISABLE|CAP_CPU|MAX_CPU_PERCENT", " ".join(g12)): fail("GOVERNOR", "12-governor.sql: drop/disable/cpu-cap statements are not on the allowlist")
