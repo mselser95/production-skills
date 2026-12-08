@@ -15,7 +15,7 @@
 # DENY-LIST. Before anything runs (fences run as a least-privilege role; only a superuser-marked fence is a superuser) each fence is read as tokens (the db-postgres SQL reader,
 # so a word inside a string literal or a comment is not a hit) and REFUSED, not run, when it holds: a psql meta-command or
 # any backslash outside a string (\!, \c, \copy, \i, \o, \g | program); CREATE/DROP/ALTER DATABASE, ROLE, USER, GROUP,
-# TABLESPACE, SERVER, SUBSCRIPTION, LANGUAGE; ALTER SYSTEM; COPY other than TO STDOUT / FROM STDIN (files, PROGRAM); CREATE
+# TABLESPACE, SERVER, SUBSCRIPTION, LANGUAGE; ALTER SYSTEM; REASSIGN OWNED / DROP OWNED (shared objects, and the role's tables); COPY other than TO STDOUT / FROM STDIN (files, PROGRAM); CREATE
 # EXTENSION dblink, postgres_fdw, file_fdw, adminpack, plpython*, pltcl*, plperlu; GRANT/REVOKE of a role membership or ON DATABASE/TABLESPACE/LANGUAGE/FOREIGN/LARGE; COMMENT or SECURITY LABEL ON DATABASE/ROLE/TABLESPACE; LOAD; SET/RESET ROLE or SESSION
 # AUTHORIZATION (also via set_config); pg_read_*, pg_ls_*, pg_file_*, pg_stat_file, lo_import, lo_export,
 # pg_terminate_backend, pg_cancel_backend, pg_reload_conf, pg_stat_statements_reset ...; VACUUM FULL; REINDEX DATABASE or

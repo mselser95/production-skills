@@ -1,0 +1,4 @@
+role: app_old (LOGIN), no members; app_new exists and is meant to take over
+database shop:  table orders  OWNER app_old ; table notes  owned by postgres, GRANT SELECT to app_old
+database audit: table events  OWNER app_old (3 rows, must be kept)
+no database, tablespace or schema is owned by app_old
