@@ -525,13 +525,19 @@ else:
 
 # ---- the alert tests (read, not run: promtool runs them where it exists) -------------
 tests_doc = load(os.path.join(obs, "alerts", "postgres.rules.test.yml"))
-fires, quiet = {}, {}
+fires, quiet, undecl = {}, {}, {}
 for t in (tests_doc or {}).get("tests") or []:
     for c in (t or {}).get("alert_rule_test") or []:
         n = c.get("alertname")
         if not n:
             continue
-        (fires if c.get("exp_alerts") else quiet)[n] = True
+        ex = c.get("exp_alerts")
+        if ex is None:   # omitted key, bare key, null and ~ all read as [] to the rule tool: the case must be STATED
+            undecl[n] = undecl.get(n, 0) + 1
+        else:
+            (fires if ex else quiet)[n] = True
+for n_, k_ in sorted(undecl.items()):
+    fail("NO-QUIET-TEST", f"{k_} alert_rule_test case(s) for {n_} have no exp_alerts value in postgres.rules.test.yml: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)")
 for name in alerts:
     if name not in fires:
         fail("NO-FIRING-TEST", f"alert {name} has no test case in which it fires")

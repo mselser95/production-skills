@@ -435,6 +435,13 @@ pc "dashboard-only orphan is allowed" OK "$RM" "pg_up  " $'pg_orphan_x # dashboa
 pc "alert without a firing test -> NO-FIRING-TEST" "NO-FIRING-TEST: alert PostgresWalDirectoryLarge" "$T" $'eval_time: 20m\n        alertname: PostgresWalDirectoryLarge' $'eval_time: 20m\n        alertname: PostgresWalDirectoryLargeX'
 pc "alert without a non-firing test -> NO-QUIET-TEST" "NO-QUIET-TEST: alert PostgresWalDirectoryLarge" "$T" "{eval_time: 5m, alertname: PostgresWalDirectoryLarge, exp_alerts: []}" "{eval_time: 5m, alertname: PostgresWalDirectoryLargeX, exp_alerts: []}"
 pc "test for an undefined alert -> TEST-ORPHAN" "TEST-ORPHAN: the test file names alert PostgresWalDirectoryLargeX" "$T" "{eval_time: 5m, alertname: PostgresWalDirectoryLarge, exp_alerts: []}" "{eval_time: 5m, alertname: PostgresWalDirectoryLargeX, exp_alerts: []}"
+# an exp_alerts nobody STATED (omitted, bare, null, ~) is one finding per alert, however many cases; [ ] and a trailing comment stay quiet cases
+PQ="{eval_time: 3m, alertname: PostgresDown, exp_alerts: []}"
+pc "an exp_alerts left out of a case -> NO-QUIET-TEST" "NO-QUIET-TEST: 1 alert_rule_test case(s) for PostgresDown have no exp_alerts value" "$T" "$PQ" "$PQ"$'\n      - {eval_time: 4m, alertname: PostgresDown}'
+pc "a null exp_alerts -> NO-QUIET-TEST" "NO-QUIET-TEST: 1 alert_rule_test case(s) for PostgresDown have no exp_alerts value" "$T" "$PQ" "$PQ"$'\n      - {eval_time: 4m, alertname: PostgresDown, exp_alerts: null}'
+pc "a ~ exp_alerts -> NO-QUIET-TEST" "NO-QUIET-TEST: 1 alert_rule_test case(s) for PostgresDown have no exp_alerts value" "$T" "$PQ" "$PQ"$'\n      - {eval_time: 4m, alertname: PostgresDown, exp_alerts: ~}'
+pc "two undeclared cases of one alert -> ONE finding naming 2" "NO-QUIET-TEST: 2 alert_rule_test case(s) for PostgresDown have no exp_alerts value" "$T" "$PQ" "$PQ"$'\n      - {eval_time: 4m, alertname: PostgresDown}\n      - {eval_time: 5m, alertname: PostgresDown, exp_alerts: null}'
+pc "a quiet case written exp_alerts: [ ] stays green" OK "$T" "$PQ" "{eval_time: 3m, alertname: PostgresDown, exp_alerts: [ ]}"
 pc "alert without severity -> ANNOTATION" "ANNOTATION: alert PostgresDown has no severity" "$R" $'        labels:\n          severity: critical\n        annotations:\n          summary: "PostgreSQL is not' $'        labels: {}\n        annotations:\n          summary: "PostgreSQL is not'
 pc "alert with an unknown severity -> ANNOTATION" "ANNOTATION: alert PostgresDown has no severity" "$R" "severity: critical
         annotations:

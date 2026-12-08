@@ -215,7 +215,48 @@ for b in blocks:
 for mt, app in req.items():
     if not app and not re.search(r"\bg\(\s*\"%s\"" % re.escape(mt), code(collector)): fail("METRICS", "%s is not emitted by collect.py and not marked application-side" % mt)
     if mt not in used and mt not in rb: fail("METRICS", "%s is named by no alert and no RUNBOOK section" % mt)
-cases = [(re.search(r"alertname:\s*(\w+)", c).group(1), "exp_alerts: []" in c) for c in re.split(r"^\s*-\s*eval_time:", tests, flags=re.M)[1:] if re.search(r"alertname:\s*(\w+)", c)]
+def alert_cases(src):
+    """(alertname, state) per alert_rule_test item, keys in any order; state is quiet (`[]`, `[ ]`, comment cut first), fire (a non-empty flow
+    list, or a block list under the key, also with a comment on the key line) or undecl (omitted key, bare key, null, ~: the pinned rule tool
+    reads all of them like `[]`, the module wants the case stated). Guards honest drift, not an evasive author."""
+    tl = []
+    for x in src.splitlines():
+        if x.strip() and not x.lstrip().startswith("#"):
+            t = re.sub(r"(^|\s)#.*", "", x).strip()
+            if t: tl.append((len(x) - len(x.lstrip()), t))
+    out, i = [], 0
+    while i < len(tl):
+        if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not re.match(r"-(\s|$)", tl[i + 1][1]):
+            i += 1; continue
+        ii, k, items = tl[i + 1][0], i + 1, []
+        while k < len(tl):
+            ind, tx = tl[k]
+            dash = re.match(r"-(\s|$)", tx) is not None
+            if ind < ii or (ind == ii and not dash): break
+            if ind == ii and dash: items.append([])
+            items[-1].append(k); k += 1
+        for it in items:
+            name, state, kc = None, "undecl", ii + 2
+            for k2 in it:
+                ind, tx = tl[k2]
+                if k2 == it[0]:
+                    m = re.match(r"-\s*", tx); kc = ii + m.end(); tx, ind = tx[m.end():], kc
+                if ind != kc: continue
+                m = re.fullmatch(r"alertname:\s*(\S+)", tx)
+                if m: name = m.group(1).strip("\"'")
+                if tx.startswith("exp_alerts:"):
+                    rest = tx[len("exp_alerts:"):].strip()
+                    nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                    if re.fullmatch(r"\[\s*\]", rest): state = "quiet"
+                    elif rest.startswith("["): state = "fire"
+                    elif rest == "" and re.match(r"-(\s|$)", nxt[1]) and nxt[0] >= kc: state = "fire"
+                    else: state = "undecl"
+            if name is not None: out.append((name, state))
+        i = k
+    return out
+ac_ = alert_cases(tests)
+cases = [(an_, st_ == "quiet") for an_, st_ in ac_ if st_ != "undecl"]
+for an_ in sorted({an_ for an_, st_ in ac_ if st_ == "undecl"}): fail("ALERT-TEST", "the alert_rule_test for %s has no exp_alerts value in sqlite.rules.test.yml (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % an_)
 for n in names:
     if not any(a == n and not q for a, q in cases): fail("ALERT-TEST", "%s has no test where it fires" % n)
     if not any(a == n and q for a, q in cases): fail("ALERT-TEST", "%s has no test where it stays quiet" % n)

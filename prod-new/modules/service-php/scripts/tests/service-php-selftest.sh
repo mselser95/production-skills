@@ -360,6 +360,20 @@ case_ "runbook heading in a fence"  alert-rules "SvcMetricsAbsent has no" observ
 ## SvcMetricsAbsent
 ```'
 case_ "prometheus tag latest"       alert-rules "never latest" observability/image.lock 'prometheus.tag = v3.16.0' 'prometheus.tag = latest'
+# an exp_alerts nobody STATED (omitted, null, ~) is one finding per alert; [ ], a trailing comment and a key comment before a list are not
+PT=observability/alerts/svc.rules.test.yml
+PQ='alertname: SvcMetricsAbsent
+    exp_alerts: []'
+PX='
+  - eval_time: 1m
+    alertname: SvcMetricsAbsent'
+case_ "exp_alerts omitted"  alert-rules "SvcMetricsAbsent: 1 alert_rule_test case\(s\) with no exp_alerts value" $PT "$PQ" "$PQ$PX"
+case_ "exp_alerts null"     alert-rules "SvcMetricsAbsent: 1 alert_rule_test case\(s\) with no exp_alerts value" $PT "$PQ" "$PQ$PX
+    exp_alerts: null"
+case_ "exp_alerts tilde"    alert-rules "SvcMetricsAbsent: 1 alert_rule_test case\(s\) with no exp_alerts value" $PT "$PQ" "$PQ$PX
+    exp_alerts: ~"
+green "a quiet case written exp_alerts: [ ]" $PT 'exp_alerts: []' 'exp_alerts: [ ]'
+green "a quiet case with a trailing comment" $PT 'exp_alerts: []' 'exp_alerts: []  # quiet'
 case_ "severity under annotations"  alert-rules "SvcCommandsRejectedRatioHigh has no severity under its labels" observability/alerts/svc.rules.yml 'labels: {severity: warning}
         annotations:
           summary: "{{ $labels.job }} {{ $labels.instance }} rejects' 'labels: {team: x}

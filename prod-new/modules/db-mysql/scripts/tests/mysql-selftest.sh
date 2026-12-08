@@ -51,6 +51,16 @@ G9="GRANT FILE ON *.* TO 'app_rw'@'%';"
 G10="grant select on \`app\`.* to app_rw@'%' with grant option;"
 EXTRA=$'  extra:\n    image: mariadb:12.3.3@'$DG$'\n    user: "999:999"\nvolumes:\n  mysql-data: {}'
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
+# add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):
+# a case whose exp_alerts the rule tool would read as [] but nobody STATED (omitted, bare, null, ~). Fails when no such anchor exists.
+add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)exp_alerts:[[:space:]]*\[\][[:space:]]*$' are='^[[:space:]]*alertname:[[:space:]]*([A-Za-z0-9_]+)'
+  while IFS= read -r l || [[ -n $l ]]; do
+    out+="$l"$'\n'; [[ $l =~ $are ]] && name="${BASH_REMATCH[1]}"
+    if ((done_ == 0)) && [[ $l =~ $re ]]; then ind="${BASH_REMATCH[1]}"; done_=1
+      out+="${ind%??}- eval_time: 1m"$'\n'"${ind}alertname: $name"$'\n'; [[ -z $line ]] || out+="${ind}${line}"$'\n'; fi
+  done <"$f"
+  [[ $done_ == 1 && -n $name ]] || { echo "add_case: no quiet case in $f" >&2; return 1; }
+  printf '%s' "$out" >"$f"; }
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
 CNT=${SELFTEST_COUNT_ONLY:-}
@@ -72,6 +82,12 @@ apply_one() {
 # case below run the FULL check
 mut() { n=$((n+1)); [ -z "$CNT" ] || return 0; apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 mutm() { [ "${#MF[@]}" -gt 0 ] || return 0; mut "$@"; }   # manifest mutants: only where module.json exists
+# keep 'shell edit': a LEGITIMATE edit; the FULL check must stay green (serial; counted like a mutation: one r.<id>.ok / .bad file)
+keep() { n=$((n+1)); [ -z "$CNT" ] || return 0; local id=$n o; fresh "$id"
+  if ! (cd "$T/m$id" && eval "$1") 2>"$T/err$id"; then echo "FAIL keep: edit did not apply: $(head -c 150 "$T/err$id")"; : > "$T/r.$id.bad"; return; fi
+  o=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/m$id" 2>&1)
+  if grep -q '^FAIL 0$' <<<"$o"; then : > "$T/r.$id.ok"; echo "GREEN ok-edit"; else : > "$T/r.$id.bad"; echo "FAIL keep: a legitimate edit went red: $(head -n 2 <<<"$o" | head -c 200)"; fi
+}
 C=mysql/compose.yml; O=mysql/compose.observability.yml; CNF=mysql/conf/10-hardening.cnf; RL=mysql/bootstrap/10-roles.sql
 mutm MODULE-JSON  'sub module.json "\"language\": \"mysql\"" "\"language\": \"sql\""'
 mutm MODULE-JSON  'sub module.json "\"mysql/**\": \"root\"," ""'
@@ -209,6 +225,13 @@ mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname
 mut RUNBOOK      'sub mysql/observability/RUNBOOK.md "## MysqlRowLockWaits" "## Locks"'
 mut RUNBOOK      'sub mysql/observability/RUNBOOK.md "## MysqlBackupStale" "## Backups"'
 mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlBackupStale" "alertname: MysqlBackupStaleX" all'
+# an exp_alerts nobody STATED (omitted, bare, null, ~) is one finding per alert; [ ] and a trailing comment are still a quiet case
+mut ALERT-TEST   'add_case mysql/observability/alerts/mysql.rules.test.yml ""'
+mut ALERT-TEST   'add_case mysql/observability/alerts/mysql.rules.test.yml "exp_alerts:"'
+mut ALERT-TEST   'add_case mysql/observability/alerts/mysql.rules.test.yml "exp_alerts: null"'
+mut ALERT-TEST   'add_case mysql/observability/alerts/mysql.rules.test.yml "exp_alerts: ~"'
+keep 'sub mysql/observability/alerts/mysql.rules.test.yml "exp_alerts: []" "exp_alerts: [ ]" all'
+keep 'sub mysql/observability/alerts/mysql.rules.test.yml "exp_alerts: []" "exp_alerts: []  # quiet" all'
 mut ALERT-TEST   'sub mysql/observability/alerts/mysql.rules.test.yml "alertname: MysqlBackupMetricAbsent" "alertname: MysqlBackupMetricAbsentX" all'
 mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "mysql_backup_last_success_timestamp_seconds" "mysql_up" all'
 mut METRICS      'sub mysql/bootstrap/backup.sh "mysql_backup_last_success_timestamp_seconds" "mysql_backup_done" all'
