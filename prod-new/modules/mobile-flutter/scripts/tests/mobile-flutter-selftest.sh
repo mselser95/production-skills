@@ -307,11 +307,20 @@ ARG DEBIAN_SNAPSHOT' 'FROM ${BASE_IMAGE}
 ARG FLUTTER_VERSION
 ARG FLUTTER_ARCHIVE_SHA256
 ARG DEBIAN_SNAPSHOT_X'
-red apt-snapshot "a malformed precache hash" $IL 'PRECACHE_TREE_SHA256=4eab' 'PRECACHE_TREE_SHA256=zzzz'
+red apt-snapshot "a malformed precache hash" $IL 'PRECACHE_TREE_SHA256=e731' 'PRECACHE_TREE_SHA256=zzzz'
 red apt-snapshot "the precache verification is dropped" $A/image/Dockerfile 'RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' 'RUN true'
 red apt-snapshot "the build does not pass the snapshot" $WRP '--build-arg "DEBIAN_SNAPSHOT=$snapshot"' ''
-red image-cache "the cache action is not pinned" $WF 'actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57' 'actions/cache@v4'
-red image-cache "the key ignores the Dockerfile" $WF "'apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile'" "'apps/mobile-flutter/image.lock'"
+red image-cache "the cache action is not pinned" $WF 'actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57' 'actions/cache/restore@v4'
+red image-cache "the save step is gone" $WF "if: steps.image.outputs.built == 'true'" "if: always()"
+red image-cache "restore-keys is gone" $WF '          restore-keys: |' '          restore-keys-x: |'
+red image-cache "an actions write permission is added" $WF 'permissions:
+  contents: read' 'permissions:
+  contents: read
+  actions: write'
+red image-cache "the key ignores the Dockerfile" $WF "hashFiles('apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile') }}-\${{ github.run_id }}-\${{ github.run_attempt }}
+          restore-keys: |" "hashFiles('apps/mobile-flutter/image.lock') }}-\${{ github.run_id }}-\${{ github.run_attempt }}
+          restore-keys: |"
+red image-cache "the manual delete step is no longer documented" $WF 'gh cache delete' 'gh cache remove'
 red image-cache "the image is never loaded" $WF 'docker load -i "$IMAGE_TAR"' 'true'
 red ci-path "a second job" $WF '      - name: dependency audit (needs the advisory database)
         run: make audit' '      - name: dependency audit (needs the advisory database)
@@ -336,6 +345,14 @@ final Color viaConstant = Color(rawValue);
 class DsText extends StatelessWidget {'
 red platform-manifests "adjacent string literals form an http address" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' "final String joined = 'http' '://x.test';
 const List<String> allowedDefineNames"
+red raw-colour "HSLColor to a colour" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Color viaHsl = HSLColor.fromAHSL(1, 0, 0, 0).toColor();
+class DsText extends StatelessWidget {'
+red raw-colour "a MaterialColor" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Object viaSwatch = MaterialColor;
+class DsText extends StatelessWidget {'
+red platform-manifests "an interpolation into ://" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' "const String scheme = 'http';
+final String viaInterpolation = '\$scheme://x.test';
+const List<String> allowedDefineNames"
+red guard "the interpolation fixture is dropped" $A/test/guard_test.dart 'an interpolation into ://' 'an interpolation'
 red print "a debugPrint tear-off" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'final Object tearOff = debugPrint;
 const List<String> allowedDefineNames'
 red http-boundary "a prefixed HttpClient in ui" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Object c = io.HttpClient();
@@ -370,10 +387,15 @@ ARG DEBIAN_INRELEASE_SHA256
 # apt reads a DATED snapshot of Debian'"'"'s signed archive over https (image.lock), and the InRelease index apt fetched is pinned by sha256 and checked
 # before anything is installed. `Check-Valid-Until "false"` is needed only because a dated snapshot is necessarily past its validity window; it is
 # safe because pinned'
-red apt-snapshot "symlinks are no longer hashed" $A/image/precache-verify.sh '\( -type f -o -type l \)' '-type f'
+red apt-snapshot "symlinks are no longer hashed" $A/image/precache-verify.sh 'find $roots -type l | while' 'find $roots -type f | while'
+red apt-snapshot "HOME is no longer snapshotted" $A/image/precache-verify.sh 'roots="/opt/flutter $HOME"' 'roots="/opt/flutter"'
+red apt-snapshot "the whole-filesystem net is dropped" $A/image/precache-verify.sh 'find / -xdev \( -path /proc' 'find /opt -xdev \( -path /proc'
+red apt-snapshot "a removal is no longer limited to the preload archives" $A/image/precache-verify.sh "EXPECTED_REMOVED='^/opt/flutter/\\.pub-preload-cache/" "EXPECTED_REMOVED='^/opt/flutter/"
+red apt-snapshot "the timestamp line is no longer excluded from the one file that has it" $A/image/precache-verify.sh 'sed "/\"generated\":/d"' 'cat'
+red apt-snapshot "the marker net no longer compares" $A/image/precache-verify.sh '-newer "$work/marker"' '-newer "$work/before"'
 red apt-snapshot "the delta is no longer taken" $A/image/precache-verify.sh 'comm -13 "$work/before" "$work/after" > "$work/delta"' 'cp "$work/after" "$work/delta"'
-red apt-snapshot "an unexpected path is no longer refused" $A/image/precache-verify.sh 'precache wrote files outside the expected set:' 'precache wrote files:'
-red apt-snapshot "a vanished file is no longer refused" $A/image/precache-verify.sh 'comm -23 "$work/before.paths" "$work/after.paths" >&2' 'true'
+red apt-snapshot "an unexpected path is no longer refused" $A/image/precache-verify.sh 'the first-use commands wrote files outside the expected set:' 'the first-use commands wrote files:'
+red apt-snapshot "a vanished file is no longer refused" $A/image/precache-verify.sh 'gone="$(grep -v -E "$EXPECTED_REMOVED" "$work/removed.paths" || true)"' 'gone=""'
 red image-cache "a corrupt cache entry is not removed" $WF 'rm -f "$IMAGE_TAR"' 'true'
 red docs "the device checklist is gone" $README '## Check on a device' '## Later'
 red docs "the cache trust statement is gone" $README 'trusted by its key and label only' 'trusted'
