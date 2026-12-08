@@ -32,6 +32,7 @@ public final class Observability implements Telemetry, AutoCloseable {
       new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
   private final OpenTelemetrySdk otel;
   private final Tracer tracer;
+  private static final String FAILED = "failed";
   private final AtomicLong balance = new AtomicLong();
 
   public Observability(Config config, OpenTelemetrySdk custom) {
@@ -74,6 +75,10 @@ public final class Observability implements Telemetry, AutoCloseable {
             .tag("outcome", name(o))
             .register(registry);
       }
+      Counter.builder("svc_commands")
+          .tag("command", command)
+          .tag("outcome", FAILED)
+          .register(registry);
     }
   }
 
@@ -109,6 +114,11 @@ public final class Observability implements Telemetry, AutoCloseable {
   @Override
   public void command(String command, Outcome outcome) {
     registry.counter("svc_commands", "command", command, "outcome", name(outcome)).increment();
+  }
+
+  @Override
+  public void commandFailed(String command) {
+    registry.counter("svc_commands", "command", command, "outcome", FAILED).increment();
   }
 
   @Override

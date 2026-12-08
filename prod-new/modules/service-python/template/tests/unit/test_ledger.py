@@ -13,12 +13,13 @@ from <PACKAGE>.domain.ledger import (
     State,
     apply,
     conserved,
-    replay,
 )
 from <PACKAGE>.domain.money import (
     MAX_MINOR,
     Amount,
 )
+
+from tests.support.ledger_fold import forged_event, replay
 
 
 def deposit(event_id: str, minor: int) -> Event:
@@ -100,3 +101,24 @@ def test_a_deposit_past_the_bound_is_refused_and_leaves_the_state_alone() -> Non
         apply(state, deposit("b", 1))
     assert state.balance == Amount(MAX_MINOR)
     assert state.version == 1
+
+
+# provenance: derived
+# verifies: units_ledger/event_validity
+@pytest.mark.parametrize("kind", ["refund", "deposited", "DEPOSITED", "", None, 1, EventType])
+def test_an_event_type_outside_the_enum_is_refused_at_construction(kind: object) -> None:
+    with pytest.raises(InvalidEvent):
+        Event("a", kind, Amount(1))  # type: ignore[arg-type]
+
+
+# provenance: derived
+# verifies: units_ledger/event_validity
+@pytest.mark.parametrize("kind", ["refund", "deposited", "", None, 1])
+def test_apply_refuses_an_event_that_bypassed_the_constructor_never_a_withdrawal(
+    kind: object,
+) -> None:
+    funded = replay([deposit("a", 100)])
+    with pytest.raises(InvalidEvent):
+        apply(funded, forged_event("b", kind, Amount(40)))
+    assert funded.balance == Amount(100)
+    assert funded.version == 1

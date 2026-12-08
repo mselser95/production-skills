@@ -22,6 +22,7 @@ final class HttpApi(config: Config, ledger: LedgerService, obs: Observability, l
 
   server.setExecutor(Executors.newVirtualThreadPerTaskExecutor())
   server.createContext("/", (ex: HttpExchange) => handle(ex))
+  obs.metrics.bindReadiness(() => ledger.recovered && ready.get(), () => ledger.recoveryFailed)
 
   def start(): Unit = server.start()
 

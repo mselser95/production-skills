@@ -11,6 +11,11 @@ export const MAX_EVENT_ID_LENGTH = 128;
 export const EventType = { Deposited: "deposited", Withdrawn: "withdrawn" } as const;
 export type EventType = (typeof EventType)[keyof typeof EventType];
 
+/** True only for exactly one of the EventType members: any other value, any other type, is not an event kind. */
+export function isEventType(value: unknown): value is EventType {
+  return value === EventType.Deposited || value === EventType.Withdrawn;
+}
+
 export const Outcome = { Applied: "applied", Duplicate: "duplicate" } as const;
 export type Outcome = (typeof Outcome)[keyof typeof Outcome];
 
@@ -22,6 +27,9 @@ export class Event {
   constructor(id: string, type: EventType, amount: Amount) {
     if (typeof id !== "string" || id.length === 0 || id.length > MAX_EVENT_ID_LENGTH) {
       throw new InvalidEvent("an event id is 1 to 128 characters");
+    }
+    if (!isEventType(type)) {
+      throw new InvalidEvent("an event type is deposited or withdrawn");
     }
     if (amount.minor === 0n) {
       throw new ZeroAmount("a zero amount is not an event");
@@ -48,32 +56,37 @@ export function emptyState(): State {
 }
 
 /**
- * Fold one event into the state. Throws InsufficientFunds on an uncovered withdrawal and
- * AmountLimitExceeded on a deposit that would push the balance past the bound.
+ * Fold one event into the state. Throws InvalidEvent for a type that is not an EventType member (an
+ * object that bypassed the constructor), InsufficientFunds on an uncovered withdrawal and
+ * AmountLimitExceeded on a deposit that would push the balance past the bound. Every kind is handled
+ * explicitly: a new EventType member does not compile until the switch below handles it.
  */
 export function apply(state: State, event: Event): Decision {
+  if (!isEventType(event.type)) {
+    throw new InvalidEvent("an event type is deposited or withdrawn");
+  }
   if (state.applied.has(event.id)) {
     return { state, outcome: Outcome.Duplicate };
   }
-  const balance =
-    event.type === EventType.Deposited
-      ? state.balance.plus(event.amount)
-      : state.balance.minus(event.amount);
+  let balance: Amount;
+  switch (event.type) {
+    case EventType.Deposited:
+      balance = state.balance.plus(event.amount);
+      break;
+    case EventType.Withdrawn:
+      balance = state.balance.minus(event.amount);
+      break;
+    default: {
+      const unhandled: never = event.type;
+      throw new InvalidEvent(`unhandled event type ${String(unhandled)}`);
+    }
+  }
   const admitted: State = {
     balance,
     applied: new Set([...state.applied, event.id]),
     version: state.version + 1,
   };
   return { state: admitted, outcome: Outcome.Applied };
-}
-
-/** Fold a log of already-valid events into a state, skipping a repeated id (a pure fold, not recovery). */
-export function replay(events: Iterable<Event>): State {
-  let state = emptyState();
-  for (const event of events) {
-    state = apply(state, event).state;
-  }
-  return state;
 }
 
 function validId(id: unknown): id is string {
@@ -89,7 +102,7 @@ function wellFormed(entry: unknown): entry is Event {
   const amount = field(entry, "amount");
   return (
     validId(field(entry, "id")) &&
-    (type === EventType.Deposited || type === EventType.Withdrawn) &&
+    isEventType(type) &&
     amount instanceof Amount &&
     amount.minor > 0n
   );

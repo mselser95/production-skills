@@ -3,11 +3,14 @@
 # (--unit MODULE:ID[,K=V...]). Scratch modules in a temp --modules-dir; the real service-go only for the
 # non-regression diff against the previous assembler and the wrapper. Hermetic, sequential, no network.
 # ASSEMBLE=<path> runs another copy of the assembler (mutation proofs). Exit: 0 ok - 1 a case failed - 2 no case ran.
-# --print-golden prints the frozen-digest fixture (scripts/tests/fixtures/assemble-golden-d020897.txt) from the current assembler.
+# --print-golden prints the frozen-digest fixture (scripts/tests/fixtures/assemble-golden-d020897.txt) from the current assembler:
+# ONLY the header line and the digest rows on stdout, every progress line on stderr, so `--print-golden > <fixture>` is safe.
 # Final line: "<N> ok, <M> failed[, K skipped]".
 # derived-from: the assemble.py header (UNIT INSTANCES, REPO INVENTORY, DECLARED UNITS) -- candidate, pinning: false, ttl: 2027-06-30
 set -uo pipefail
 umask 022
+# --print-golden: stdout is reserved for the golden table (fd 3); everything else this script prints goes to stderr.
+if [[ "${1:-}" == --print-golden ]]; then exec 3>&1 1>&2; fi
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 asm="${ASSEMBLE:-$here/scripts/assemble.py}"
@@ -318,7 +321,7 @@ golden_lines() {
     python3 -I -B "$tmp/dig.py" "$asm" "$here/prod-new/modules" "$m" "$l" "$tmp/g-$m-$l" || return 1
   done; done
 }
-if [[ "${1:-}" == --print-golden ]]; then head -n 1 "$gold"; golden_lines; exit $?; fi
+if [[ "${1:-}" == --print-golden ]]; then { head -n 1 "$gold"; golden_lines; } >&3; exit $?; fi
 
 # 4. --module and --unit mixed; --module alone equals --unit; the real modules' output is FROZEN (digests of d020897)
 if python3 -I -B "$asm" --modules-dir "$here/prod-new/modules" --dest "$tmp/nm" --layout monorepo --module service-go --slot SERVICE=payments --slot OWNER=acme >/dev/null 2>&1 \
@@ -329,6 +332,16 @@ got="$(golden_lines 2>&1)"; want="$(grep -v '^#' "$gold")"
 if [[ "$got" == "$want" && -n "$want" ]]; then
   pass "4: service-go, service-rust, service-python x single/monorepo: tree, modes and contents equal the frozen digests of d020897 ($(echo "$want" | wc -l | tr -d ' ') digests)"
 else fail "4: frozen digests differ (module layout files sha256), < frozen > now" "$(diff <(echo "$want") <(echo "$got") | head -n 6 | tr '\n' '|') -- if a module changed on purpose, regenerate: bash scripts/tests/assemble-multi-unit-selftest.sh --print-golden > scripts/tests/fixtures/assemble-golden-d020897.txt"; fi
+
+# 4b. the documented `--print-golden > fixture` writes ONLY the golden table: stdout is the header comment plus one row per
+# module x layout (no progress line), and the rows are exactly what this run computed (stderr carries the progress lines)
+pg="$(bash "${BASH_SOURCE[0]}" --print-golden 2>"$tmp/pg.err")"; pgrc=$?
+pgrows="$(grep -v '^#' <<<"$pg")"
+if [[ $pgrc == 0 && "$(grep -c '^#' <<<"$pg")" == 1 && "$(grep -vc '^#' <<<"$pg")" == 6 \
+  && -z "$(grep -vE '^(#|service-(go|rust|python) (single|monorepo) [0-9]+ [0-9a-f]{64}$)' <<<"$pg")" \
+  && "$pgrows" == "$got" && "$(grep -c '^ok ' "$tmp/pg.err")" -gt 0 ]]; then
+  pass "4b: --print-golden prints only the header and 6 digest rows on stdout (progress on stderr), equal to this run's digests"
+else fail "4b: --print-golden stdout is not just the golden table" "rc=$pgrc lines=$(wc -l <<<"$pg" | tr -d ' ') first-bad=$(grep -vE '^(#|service-(go|rust|python) (single|monorepo) [0-9]+ [0-9a-f]{64}$)' <<<"$pg" | head -n 1 | cut -c1-80)"; fi
 
 # 5. root files from several instances
 run c5a 0 - --layout monorepo --unit svcm:a --unit svcm:b --slot OWNER=o && has "$D/.gitignore" $'common\na-bin\nb-bin' && pass "5: root_merge union-lines by every contributor: merged once, no repeated line" || fail "5: merge" "$(cat "$D/.gitignore" 2>/dev/null | tr '\n' '|')"

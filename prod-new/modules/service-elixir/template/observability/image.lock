@@ -1,0 +1,9 @@
+# observability/image.lock - pinned image of the alert-rule tests. Never `latest`; the INDEX digest only.
+# The runtime images are pinned in ../image.lock; this file only carries the promtool image, which is the one
+# cache-memcached and db-postgres use for their rule tests (quay.io/prometheus/prometheus v3.16.0, pushed 2026-11-05; entrypoint overridden).
+
+verified_utc = 2026-12-04
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd

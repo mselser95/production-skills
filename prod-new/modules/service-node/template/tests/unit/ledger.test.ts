@@ -11,6 +11,7 @@ import {
   Outcome,
 } from "../../src/domain/ledger.ts";
 import { Amount } from "../../src/domain/money.ts";
+import { forgedEvent } from "../support/ledgerFold.ts";
 
 const ev = (id: string, type: EventType, minor: bigint): Event =>
   new Event(id, type, new Amount(minor));
@@ -40,5 +41,24 @@ describe("ledger", () => {
 
   it("a zero amount is not an event", () => {
     expect(() => ev("a", EventType.Deposited, 0n)).toThrow(ZeroAmount);
+  });
+
+  it("an event type outside the enum is refused at construction", () => {
+    for (const type of ["refund", "Deposited", "DEPOSITED", "", " withdrawn", undefined, null, 1]) {
+      const build = (): void => {
+        Reflect.construct(Event, ["a", type, new Amount(1n)]);
+      };
+      expect(build, String(type)).toThrow(InvalidEvent);
+    }
+  });
+
+  it("apply refuses an event that bypassed the constructor with an unknown type, never a withdrawal", () => {
+    const funded = apply(emptyState(), ev("a", EventType.Deposited, 100n)).state;
+    for (const type of ["refund", "Deposited", "", undefined, null, 1]) {
+      const forged = forgedEvent("b", type, new Amount(40n));
+      expect(() => apply(funded, forged), String(type)).toThrow(InvalidEvent);
+    }
+    expect(funded.balance.minor).toBe(100n);
+    expect(funded.version).toBe(1);
   });
 });

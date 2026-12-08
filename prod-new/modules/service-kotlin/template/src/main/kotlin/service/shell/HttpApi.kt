@@ -36,6 +36,10 @@ class HttpApi(
     init {
         server.executor = Executors.newVirtualThreadPerTaskExecutor()
         server.createContext("/") { handle(it) }
+        obs.bindReadiness(
+            { ledger.recovered() && !ledger.recoveryFailed() && ready.get() },
+            { ledger.recoveryFailed() },
+        )
     }
 
     fun start() = server.start()
