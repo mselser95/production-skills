@@ -18,7 +18,7 @@ def rule(fn):
 
 
 NEUTER = os.environ.get("PHPCHECK_NEUTER", "")
-RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "lock-closure", "workflow-caller", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "build-outputs", "observability", "metric-names", "alert-rules", "secrets", "manifest"]
+RULE_NAMES = ["file-allowlist", "forbidden-deps", "config-keys", "lock-sources", "lock-closure", "workflow-caller", "composer-json", "plugins-allowlist", "composer-scripts", "composer-lock", "phpstan", "phpstan-level", "deptrac", "quality-configs", "mutation-threshold", "test-lanes", "make-invocations", "dockerfile", "non-root", "image-digest", "gate-pin", "php-ini", "caddyfile", "workflow", "workflow-permissions", "workflow-pins", "workflow-paths", "workflow-hygiene", "pinned-infrastructure", "container-cleanup", "build-outputs", "observability", "metric-names", "alert-rules", "secrets", "manifest"]
 
 
 def fail(r, why):
@@ -825,8 +825,8 @@ PINS = {
     "docker/php-prod.ini": "f1c3b7aca7d79a0c7bf3efe3d7a63af4778136987c19fe0c6641ad56409c51a1",
     "gates/assert-infection.php": "de94dac7226fb02ebcfa46f7a11a81227cb0ec298fcbdf5ca7ebb1ad14be61dd",
     "gates/base-check.sh": "ffda5867325151b65cab2234cfbfaf47e6a6a1b2e50b8b9d8cab5c79a3b25b42",
-    "gates/image.sh": "1fb86480a7f159dc3efb16ec7d1ae5c72406c458fe5fc71556f474711f743d82",
-    "gates/in-php.sh": "49e066a3eba24dfbf59e162e2ccb59da7050d6a0ba82341bffa72a8287478e80",
+    "gates/image.sh": "53fbe8a279974bc3ee43f3ac278de7744eebce3222cfddd5b1229c95ed004fe5",
+    "gates/in-php.sh": "d3086ad208835b055d1a39575f0c612471f27e7eccd7475dbc52266ad46ab5a5",
     "gates/policy.php": "9a8fef6833a251ff165bc2e5bd3770e319d6ebd269586e18b9f33164ddda4b2d",
     "gates/repin.sh": "ef557b5c615a166bb9b37ac0cef9a7c03694adb77b6fa51a87390b3cd62db9ee",
     "gates/run-tests.php": "f0e29d276db347260a414f0cb04e8d593f7f0e315f26f1eb87205dd6c789af55",
@@ -1371,6 +1371,55 @@ def norm(rel):
     """slot tokens normalised: none of the pinned files carries one (the assembler replaces <SERVICE> and <OWNER>
     literally, and these files never name them), so the hash is the file's bytes with CRLF folded"""
     return hashlib.sha256((rd(wf_rel() if rel == WF else rel) or "").replace("\r\n", "\n").encode()).hexdigest()
+
+
+# ---- container-cleanup: every wrapper that runs `docker run` removes only the container IT created -------------------------------------
+# A timeout or a signal above the wrapper kills only the docker CLIENT; the container would live on. The wrapper removes it by ID from
+# --cidfile (never by name: a name can belong to someone else's container), from a private `mktemp -d` that no -v mounts (code in a
+# container could otherwise write another container's id there), after validating the id as 64 lowercase hex, on EXIT, INT and TERM.
+def cleanup_problems(txt):
+    code = [l for l in txt.splitlines() if not l.lstrip().startswith("#")]
+    body = "\n".join(code)
+    runs = len(re.findall(r"docker run\b|\(run ", body))
+    if runs == 0:
+        return []
+    bad = []
+    if len(re.findall(r"--cidfile\b", body)) < runs:
+        bad.append("a `docker run` has no --cidfile (%d runs, %d --cidfile)" % (runs, len(re.findall(r"--cidfile\b", body))))
+    mounts = set(re.findall(r"-v\s+\"?\$\{?(\w+)", body))
+    for v in re.findall(r"--cidfile\s+\"?\$\{?(\w+)", body):
+        if v in mounts or v != "cidd":
+            bad.append("--cidfile under $%s, not the private $cidd (a mounted directory would let a container write another container's id)" % v)
+    if not re.search(r"""^\s*cidd="\$\(mktemp -d\s""", body, re.M):
+        bad.append("$cidd is not a private `mktemp -d`")
+    for m in re.finditer(r"docker\s+rm\b([^\n;&|)>]*)", body):
+        if m.group(1).strip() != '-f "$id"':
+            bad.append("`docker rm%s`: only `docker rm -f \"$id\"` (the validated cidfile id) is allowed" % m.group(1).rstrip())
+    if re.search(r"docker\s+(rm|kill|stop)\b[^\n]*(--name|\$name|\$\{name)", body):
+        bad.append("a container is removed or stopped by name")
+    if re.search(r"docker\s+(rm\b|volume\s+rm|network\s+rm|system\s+prune|\w+\s+prune)", body) and not re.search(r"\$id\s*=~\s*\^\[0-9a-f\]\{64\}\$", body):
+        bad.append("the cidfile id is not validated as 64 lowercase hex before `docker rm`")
+    for m in re.finditer(r"docker\s+rmi\b([^\n;&|)>]*)", body):
+        if m.group(1).strip() != '"$tag"':
+            bad.append("`docker rmi%s`: only the image tag this run built (\"$tag\") may be removed" % m.group(1).rstrip())
+    for m in re.finditer(r"(?<![\w-])rm\s+-\w*r\w*\s+([^\n;&|]*)", body):
+        if m.group(1).split("2>")[0].strip() != '"$cidd"':
+            bad.append("`rm -rf %s`: only the wrapper's own mktemp path \"$cidd\" may be removed" % m.group(1).strip()[:40])
+    if "docker rm" in body or "docker rmi" in body:
+        for sig in ("EXIT", "INT", "TERM"):
+            if not re.search(r"^\s*trap\s+\S.*\s%s\s*$" % sig, body, re.M):
+                bad.append("no trap on %s" % sig)
+    elif not re.search(r"^\s*trap\s", body, re.M):
+        bad.append("no exit trap removes the container")
+    return bad
+
+
+@rule
+def container_cleanup():
+    for f in sorted(FILES):
+        if f.startswith("gates" + os.sep) and f.endswith(".sh") and f != os.path.join("gates", "unit-check.sh"):
+            for why in cleanup_problems(rd(f) or ""):
+                fail("container-cleanup", "%s: %s" % (f, why))
 
 
 @rule
