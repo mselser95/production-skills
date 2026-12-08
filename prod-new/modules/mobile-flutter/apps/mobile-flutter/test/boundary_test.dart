@@ -4,7 +4,9 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart' show FlutterExceptionHandler;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_flutter/app.dart';
 import 'package:mobile_flutter/boundary.dart';
+import 'package:mobile_flutter/ui/palette.dart';
 
 void main() {
   late FlutterExceptionHandler? savedOnError;
@@ -78,6 +80,56 @@ void main() {
       expect(find.textContaining('4821'), findsNothing);
     },
   );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'the fixed notice in ${brightness.name} mode draws the palette pair: page colour behind, text colour in front',
+      (WidgetTester tester) async {
+        tester.platformDispatcher.platformBrightnessTestValue = brightness;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        final palette = brightness == Brightness.dark
+            ? Palette.dark
+            : Palette.light;
+        await tester.pumpWidget(const FatalNotice());
+        final page = tester.widget<ColoredBox>(find.byType(ColoredBox).first);
+        expect(page.color, palette.surfacePage);
+        expect(
+          tester.widget<Text>(find.text(fatalBuildMessage)).style!.color,
+          palette.textPrimary,
+        );
+        expect(palette.textPrimary, isNot(palette.surfacePage));
+      },
+    );
+
+    testWidgets(
+      'the app host in ${brightness.name} mode uses the palette pair for the app colour and the default text',
+      (WidgetTester tester) async {
+        tester.platformDispatcher.platformBrightnessTestValue = brightness;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        final palette = brightness == Brightness.dark
+            ? Palette.dark
+            : Palette.light;
+        await tester.pumpWidget(const AppHost(app: Text('x')));
+        final app = tester.widget<WidgetsApp>(find.byType(WidgetsApp));
+        expect(app.color, palette.surfacePage);
+        expect(app.textStyle!.color, palette.textPrimary);
+      },
+    );
+  }
+
+  testWidgets('the app host follows a brightness change while running', (
+    WidgetTester tester,
+  ) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await tester.pumpWidget(const AppHost(app: Text('x')));
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pump();
+    expect(
+      tester.widget<WidgetsApp>(find.byType(WidgetsApp)).color,
+      Palette.dark.surfacePage,
+    );
+  });
 
   testWidgets(
     'the fixed notice is a live region with the same message for assistive technology',

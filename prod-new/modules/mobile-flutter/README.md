@@ -4,8 +4,8 @@ The Flutter alternative for the mobile client: ONE application, `apps/mobile-flu
 account view as the web apps (loading, empty, error, ready, and one action, Refresh, plus a retry), over the SAME service API contract (mirrored in
 Dart, not imported) and styled from the SAME design-system tokens (vendored, held equal to the source by the module check).
 
-**The mobile stacks are alternatives, not a default.** Three are offered (React Native, Flutter, Swift); nothing in the monorepo root or the architect
-cards makes this one the default.
+**This module is an alternative, not a default.** Nothing in the monorepo root or the architect cards makes Flutter the default mobile stack, and this README
+describes this module only.
 
 ## Use
 
@@ -13,6 +13,7 @@ cards makes this one the default.
   contract and the recorded fixtures) in THIS repository; an assembled repository does not need them, because the Dart app copies what it uses.
 - No slot. The unit is `apps/mobile-flutter`; the module's one root file is `.github/workflows/mobile-flutter.yml` (read-only permissions, actions pinned by
   SHA, NO schedule: the check refuses one).
+- CI is ONE job: it loads the toolchain image from a cache keyed by the hash of `image.lock` and the Dockerfile (on a miss it builds the image, about 2 to 8 minutes, and the cache action saves it), then runs deps, check-fast, build and audit. A cold run pays the image build; a warm run is expected at about 4 minutes (an estimate, not a CI measurement).
 - In the assembled repository, from `apps/mobile-flutter` (every gate runs in a container; the host needs Docker and nothing else):
   `make image` (once: builds the toolchain image), `make deps` (`pub get --enforce-lockfile`, the one step with network), `make check-fast` (format,
   analyze, tests, the tools' red controls), `make guard`, `make build` (release web build, size budget, secret scan), `make audit` (needs the advisory
@@ -45,14 +46,14 @@ Maven at build time, which breaks "network only for `pub get`". iOS needs macOS 
 |---|---|---|---|
 | `format` | 4 | clean | a mutation of any file the formatter changes (the check pins `--set-exit-if-changed`) |
 | `analyze` | 11 | No issues found | every rule of `analysis_options.yaml` is pinned by the check; the first run found 10 issues and each was fixed |
-| `test` | 21-30 | 141 passed, 0 skipped | `tool/test_report.dart --self-check` (zero tests, a skip, a failure, an error, no final result: each judged red) |
-| `guard` | 39 | 46 passed (each rule bad and good, then the real source) | one fixture per rule; a rule that stops matching fails its bad fixture |
+| `test` | 21-33 | 174 passed, 0 skipped | `tool/test_report.dart --self-check` (zero tests, a skip, a failure, an error, no final result: each judged red) |
+| `guard` | 19-39 | 68 passed (each rule bad and good, each known bypass, then the real source) | one fixture per rule; a rule that stops matching fails its bad fixture |
 | `selftest-tools` | 9 | ok | the two tools judge planted bad inputs red |
-| `build` | 36-44 | main.dart.js 498048 B gzip (budget 550000), engine 13203295 B (14500000), rest 264358 B (290000) | budget 1000 for `mainJsGzip` went red with the over-budget line; the planted access key is found by the self-check |
+| `build` | 36-44 | main.dart.js 498233 B gzip (budget 550000), engine 13203295 B (14500000; WEB ONLY, on disk: every CanvasKit variant gzipped on disk, not a download size and not an app size), rest 264358 B (290000) | budget 1000 for `mainJsGzip` went red with the over-budget line; the planted access key is found by the self-check |
 | `audit` | 2 each | no advisory in `pubspec.lock` (39 packages) | `--control`: archive 3.3.7 reports GHSA-9v85-q87q-g4vg; offline the scanner exits 127 and the gate exits 2, never clean |
 
-Headroom is about 10% on each class (550000 / 498048 = 1.10). The `engine` class is CanvasKit and its glue, which is the engine and not the app; it is budgeted so a
-change of renderer is seen. No gate came near 110 s; the image build took 8 minutes under that load and is a one-time step, not a gate.
+Headroom is about 10% on each class (550000 / 498048 = 1.10). The `engine` class is CanvasKit and its glue (web only, on disk), which is the engine and not the app; it is budgeted so a
+change of renderer is seen. Every gate was under 110 s in the first run. In the review round, with the host still loaded (load average 70-100), `analyze` took 30 s and `build` took 111 s on one run (killed by `timeout 110`: a FINDING, not retried as a gate) and 188 s on a measurement run with a longer limit; the earlier 36-44 s were measured on a less contended host. On the shared laptop the build gate is therefore NOT reliably under two minutes; on a Linux x86-64 runner it is expected to be (not measured). The image build took 8-10 minutes under that load: a cache miss in CI, not a gate.
 
 ## Decisions (versions checked on 2026-12-08, all at least 7 days old)
 
@@ -67,7 +68,8 @@ change of renderer is seen. No gate came near 110 s; the image build took 8 minu
 | Navigation, storage, plugins | none | one fixed screen; credentials go through a `SecureTokenStore` PORT (the slice sends none); no plugin with native code (deny list) |
 | Lock file | `pubspec.lock` committed, `flutter pub get --enforce-lockfile` everywhere | exact versions in `pubspec.yaml`, hashes in the lock, hosted on pub.dev only (check rule) |
 | Dependency audit | osv-scanner v2.7.1 (published 2026-11-09), image pinned by digest, over `pubspec.lock` | osv-scanner supports `pubspec.lock`; `audit.sh --control` scans a lock holding a package with a published advisory and must see it |
-| Telemetry | `flutter config --no-analytics`, `dart --disable-analytics` in the image, and `FLUTTER_SUPPRESS_ANALYTICS`, `DART_SUPPRESS_ANALYTICS`, `CI` in every run, network off | nothing phones home in a gate |
+| Supply chain of the image | `apt` reads a dated Debian snapshot (`DEBIAN_SNAPSHOT` in `image.lock`; Debian's archive keyring still verifies it), and the web SDK and engine artefacts that `flutter precache` downloads are checked against `PRECACHE_TREE_SHA256` (the hash of the whole downloaded tree), so a changed artefact fails the image build | a rebuild installs the same packages and artefacts, or fails |
+| Telemetry | `flutter config --no-analytics`, `dart --disable-analytics` in the image, and `FLUTTER_SUPPRESS_ANALYTICS`, `DART_SUPPRESS_ANALYTICS`, `CI` in every run, network off | nothing phones home in a gate. Stated plainly: the analytics opt-out relies on the environment variables of each run, because the image's `flutter config` state is written to the build user's home and the per-run HOME is `/work/home` (a fresh directory) |
 | Golden tests | NOT used | a golden compares pixels, and text rendering is not deterministic across hosts and font stacks (the image has no pinned fonts); a flaky golden is worse than none. Layout is proven by sizes and semantics instead |
 | Error boundary | `FlutterError.onError`, `PlatformDispatcher.onError`, `ErrorWidget.builder` -> one fixed message; no stack printed in release | nothing of the error is shown or logged, because it can hold anything. The price: no crash reporting at all (a team adds one on purpose) |
 | Budget | gzip bytes per class of `build/web` against `budget.json`, measured with headroom (see the table) | the same idea as the web apps' budget |
@@ -110,7 +112,7 @@ the guard test (`raw-colour`, `magic-number`) and by the module check (`raw-colo
 | Keyboard | Enter and Space | Enter and Space through `ActivateIntent` | `button_test.dart` |
 | Reduced motion | the spinner stops | the spinner stops when `MediaQuery.disableAnimations` is set | `button_test.dart` |
 | Focus ring | outline `borderWidth.medium`, offset | a ring of the same token width around the box | not compared pixel by pixel |
-| Touch target | n/a (pointer) | NOT enforced: `controlHeight.md` is 40 logical pixels, below the 48 that Android's guidance asks for | not proven |
+| Touch target | n/a (pointer) | the touch area is at least 48 x 48 logical pixels (`minTapTarget`, a PLATFORM minimum kept in `lib/ui/platform_metrics.dart`, not a design token: the one number the raw-metric rule allows outside the tokens); the drawn box keeps its token height | `button_test.dart`: `meetsGuideline(androidTapTargetGuideline)` and `iOSTapTargetGuideline` for each size, an icon-only button, a tap in the padding |
 | Other attributes | every native attribute passes through | NOT the same: only the listed parameters exist | by design |
 
 ## The data layer: the same contract as the shared `api-client`
@@ -138,7 +140,7 @@ package on purpose.
 | No credential in plain storage: a `SecureTokenStore` port, no `shared_preferences`, `hive`, `sqflite`, `path_provider` | guard `plain-storage`; deny list (a transitive dependency counts: the lock is read too) |
 | Logs without PII: one file prints, in debug only, and only an enum name | guard `print`, `log-argument`, `error-in-text` |
 | One place builds the HTTP client; no platform channel, no process, no native view | guard `http-boundary`, `platform-channel` |
-| Permissions: INTERNET only, backups off | guard `permissions`; check `platform-manifests` |
+| Permissions: INTERNET only, backups off; the activity keeps Flutter's own `configChanges` | guard `permissions`; check `platform-manifests`, `config-changes` |
 | Dependencies: exact versions, lock enforced, hosted on pub.dev with hashes, deny list, audit | check `manifest`, `deny-list`, `lockfile`; `make audit` |
 | Release builds obfuscated, debug info kept out of the repository | the `release-apk` command (not run by a gate); check `platform-manifests` reads it |
 
@@ -159,10 +161,28 @@ http 1.6.0
 
 ## Platform folders: what ships and why
 
-Only the two files that carry SECURITY POLICY ship, because the guard and the check read them: `android/app/src/main/AndroidManifest.xml` and
-`ios/Runner/Info.plist`. The rest of an Android or iOS project (Gradle files, the Xcode project, icons, the launcher activity) is generated by
-`flutter create --platforms android,ios .` in the repository that adopts the unit, because it is large, version-bound generated code that this repository
-cannot build or verify (no Android SDK, no macOS). After generating it, re-apply and re-check the two policy files (the guard test reads them).
+Only the files that carry SECURITY AND LIFECYCLE POLICY ship, because the guard and the check read them: `android/app/src/main/AndroidManifest.xml` (INTERNET only,
+cleartext off, backups off, and Flutter's own activity attributes, `configChanges` included: without them Android restarts the activity on rotation, font-scale and
+dark-mode changes and drops all app state), `android/app/src/debug/` (see below) and `ios/Runner/Info.plist`. The rest of an Android or iOS project (Gradle files, the
+Xcode project, icons, themes, the launcher activity class) is generated, because it is large, version-bound code that this repository cannot build or verify.
+
+**What `flutter create` does to this unit (RUN, offline, in the toolchain image, on a copy of the template).** `flutter create --no-pub --platforms android,ios
+--project-name mobile_flutter .` skips existing files: the shipped `AndroidManifest.xml`, the debug overlay and `Info.plist` came out byte-identical, and
+`pubspec.lock` and `pubspec.yaml` were untouched. It ADDED 73 files under `android/` and `ios/`, plus `.metadata`, `README.md`, `.idea/`, an `.iml`, and
+`test/widget_test.dart`. That last file is the counter-app sample: it imports a package that is not a dependency and names a class that does not exist, so `flutter
+analyze` and `flutter test` both FAIL on it (4 analyzer issues, 1 failed test, measured). The adopting repository must therefore run, in `apps/mobile-flutter`:
+`flutter create --platforms android,ios --project-name mobile_flutter --org <your.org> .`, then `rm test/widget_test.dart README.md`, then `git diff` (the three policy files
+must show no change) and `make check-fast`. It also tried to add `exclude: build/**, android/**, ios/**` to `analysis_options.yaml`; those three lines are shipped already,
+and the check allows exactly them. `.metadata` is committed; the build outputs are not. Not run here: the generated Gradle build itself (no Android SDK).
+
+**Local development against an `http://` API (Android emulator).** The main manifest keeps `usesCleartextTraffic="false"`. Gradle merges `src/debug/` only into DEBUG builds, so
+`android/app/src/debug/AndroidManifest.xml` adds `android:networkSecurityConfig` and `res/xml/network_security_config_debug.xml` allows cleartext for exactly `10.0.2.2` (the
+emulator's alias for the host's loopback), with no base config. A release build has no network security config at all. The check and the guard prove it: cleartext in any other
+source set, any other host, or a base config is red. A developer runs `flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8080`; `readConfig` accepts `http` for loopback and
+`10.0.2.2` only in a debug build (`!kReleaseMode`). This was reasoned from the manifest-merger rules and the config files, NOT run (no emulator): that debug builds merge
+`src/debug` and that a network security config overrides `usesCleartextTraffic` on API 24 and later is documented Android behaviour, not something observed here. An iOS simulator
+reaches the host as `localhost`, which App Transport Security does not allow over http either: use https locally (a development certificate) or add a debug-only ATS exception
+in the adopting repository, which this unit does not ship.
 
 ## What a team gives up compared with the web templates
 
@@ -185,7 +205,8 @@ cannot build or verify (no Android SDK, no macOS). After generating it, re-apply
   guess and not a measurement.
 - The guard is text recognition, not analysis: a string built from pieces can name a forbidden API, and the analyzer (strict, zero issues) is the other layer.
 - `ErrorWidget.builder` and the `FlutterError.onError` hook are proven with the framework's test binding, not with a crash on a device.
-- The image is rebuilt, not pulled: `apt` packages are not version-pinned, and a rebuilt image is not bit-for-bit the same image.
+- Obfuscated secrets are out of the rules' reach: a value split into literals, rebuilt from parts, read from a file or a platform channel is not seen by the text rules (they refuse only the cheap spellings: `String.fromCharCodes`, `base64Decode`, a baked `defaultValue`). The analyzer and the bundle scan are the other layers, and neither finds a secret that is not shaped like one.
+- The toolchain image is rebuilt, not pulled, and a rebuilt image is not bit-for-bit the same image. `apt` reads a dated Debian snapshot (`DEBIAN_SNAPSHOT` in `image.lock`; Debian's archive keyring still verifies it).
 
 ## Registration (what a later pass must touch; this module edits none of it)
 
@@ -196,6 +217,6 @@ cannot build or verify (no Android SDK, no macOS). After generating it, re-apply
   the README names the language, and says the mobile stacks are alternatives with no default.
 - `scripts/tests/monorepo-assembly-selftest.sh`: `mobile-flutter` in the per-module loops, an assembly case with `--module monorepo-root --module mobile-flutter`
   (no slot), the refusal without `monorepo-root`, and a check that the workflow lands at `.github/workflows/mobile-flutter.yml` once.
-- `scripts/tests/registration-parity-selftest.sh`, `_shared/probes/probe-wiring.sh` (EXCEPT row for `mobile-flutter-check.sh`), `benchmarks/suite-inputs.tsv` and
+- `scripts/tests/monorepo-root-ci-selftest.sh` (the root's CI matrix: a dart unit row), `scripts/tests/registration-parity-selftest.sh`, `_shared/probes/probe-wiring.sh` (EXCEPT row for `mobile-flutter-check.sh`), `benchmarks/suite-inputs.tsv` and
   `benchmarks/selftest-weights.tsv` (rows for `mobile-flutter-selftest.sh`), the architect cards (`ui-rendering-model-choice`: a mobile alternative that draws its
   own widgets, `tools: mobile-flutter`, backed by "Parity table" and "UI toolkit" above).

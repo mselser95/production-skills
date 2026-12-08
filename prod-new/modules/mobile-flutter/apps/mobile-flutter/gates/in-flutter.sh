@@ -13,7 +13,7 @@
 #   IN_FLUTTER_NETWORK=none|bridge   (default none)
 #   IN_FLUTTER_NAME=NAME             a name for the container (a name only labels it; the wrapper never removes by name)
 #   IN_FLUTTER_CPUS / IN_FLUTTER_MEMORY   (default 2 / 6g)
-#   IN_FLUTTER_WORK=DIR              the writable directory (must not be inside a mounted path other than the unit's .cache)
+#   IN_FLUTTER_WORK=DIR              the writable directory; must be under <unit>/.cache/ (anything else is refused, exit 2)
 #   IN_FLUTTER_USER=UID:GID          the user inside the container (default: the caller's)
 #   IN_FLUTTER_DRY=1                 validate and print the docker command, run nothing
 # Exit status is the command's. A signal reaches the container through the docker client; the container THIS run created is removed by the id
@@ -25,9 +25,13 @@ key() { sed -n "s/^$1=\\(.*\\)\$/\\1/p" "$lock" | head -n 1; }
 base="$(key BASE_IMAGE)"
 version="$(key FLUTTER_VERSION)"
 sha="$(key FLUTTER_ARCHIVE_SHA256)"
+snapshot="$(key DEBIAN_SNAPSHOT)"
+precache="$(key PRECACHE_TREE_SHA256)"
 if ! printf '%s' "$base" | grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$'; then
   echo "in-flutter: BASE_IMAGE in image.lock is not pinned by sha256 digest" >&2; exit 2
 fi
+printf '%s' "$precache" | grep -Eq '^[0-9a-f]{64}$' || { echo "in-flutter: PRECACHE_TREE_SHA256 in image.lock is malformed" >&2; exit 2; }
+printf '%s' "$snapshot" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || { echo "in-flutter: DEBIAN_SNAPSHOT in image.lock is malformed" >&2; exit 2; }
 if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
   echo "in-flutter: FLUTTER_VERSION or FLUTTER_ARCHIVE_SHA256 in image.lock is malformed" >&2; exit 2
 fi
@@ -45,10 +49,11 @@ user="${IN_FLUTTER_USER:-$(id -u):$(id -g)}"
 printf '%s' "$user" | grep -Eq '^[0-9]+:[0-9]+$' || { echo "in-flutter: IN_FLUTTER_USER must be UID:GID" >&2; exit 2; }
 platform="linux/amd64" # Google ships the Linux SDK for x86-64 only; on an arm64 host the image runs emulated (slower, same results)
 
+if [ "${1:-}" = "--print-tag" ]; then printf '%s\n' "$tag"; exit 0; fi
 if [ "${1:-}" = "--build-image" ]; then
   [ "$#" = 1 ] || { echo "in-flutter: --build-image takes no further argument" >&2; exit 2; }
   cmd=(docker build --platform "$platform" --memory "$mem" -t "$tag"
-    --build-arg "BASE_IMAGE=$base" --build-arg "FLUTTER_VERSION=$version" --build-arg "FLUTTER_ARCHIVE_SHA256=$sha" "$unit/image")
+    --build-arg "BASE_IMAGE=$base" --build-arg "FLUTTER_VERSION=$version" --build-arg "FLUTTER_ARCHIVE_SHA256=$sha" --build-arg "DEBIAN_SNAPSHOT=$snapshot" --build-arg "PRECACHE_TREE_SHA256=$precache" "$unit/image")
   if [ "${IN_FLUTTER_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
   exec "${cmd[@]}"
 fi
@@ -61,9 +66,18 @@ if [ "${IN_FLUTTER_DRY:-}" != 1 ]; then
   fi
 fi
 
+# The writable directory is the unit's own build path and nothing else: a directory the wrapper creates under <unit>/.cache/. Anything else
+# (the home directory, /, the unit itself, a path with `..` or a .git component) is refused BEFORE it is created or mounted read-write.
 work="${IN_FLUTTER_WORK:-$unit/.cache/work}"
+case "$work" in
+  "$unit"/.cache/*) ;;
+  *) echo "in-flutter: IN_FLUTTER_WORK must be a directory under $unit/.cache/ (got a path outside the unit's build path)" >&2; exit 2 ;;
+esac
+case "$work/" in */../*|*/./*|*//*|*/.git/*) echo "in-flutter: IN_FLUTTER_WORK must not contain '..', '.', an empty or a .git component" >&2; exit 2 ;; esac
+case "$work" in */.cache/) echo "in-flutter: IN_FLUTTER_WORK names the cache root itself" >&2; exit 2 ;; esac
 mkdir -p "$work"
 work="$(cd "$work" && pwd -P)"
+case "$work" in "$(cd "$unit" && pwd -P)"/.cache/*) ;; *) echo "in-flutter: IN_FLUTTER_WORK resolves outside the unit's build path (a symlink?)" >&2; exit 2 ;; esac
 
 cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-flutter-cid.XXXXXX")"
 rm_created() { # <cidfile>: remove the container THIS run created, by the id the runtime wrote there

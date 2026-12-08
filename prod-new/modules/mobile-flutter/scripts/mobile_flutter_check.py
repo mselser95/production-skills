@@ -14,16 +14,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ds_tokens  # noqa: E402  (next to this file)
 
-if len(sys.argv) > 1 and sys.argv[1] == "--emit-tokens":
-    sys.stdout.write(ds_tokens.emit(os.path.join(os.path.dirname(os.path.dirname(HERE)), "design-system", "packages", "tokens")))
-    sys.exit(0)
-
-MOD = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, ".."))
-MODULES = os.path.dirname(MOD)
 A = "apps/mobile-flutter"
-DS = os.path.join(MODULES, "design-system")
-WR = os.path.join(MODULES, "web-react")
+MOD = MODULES = DS = WR = ""
 findings = []
+_reads = {}  # per run: each file is read from disk once
+_files = None
+
+
+def configure(mod):
+    """Point every rule at one module directory (the selftest calls this once per case, in one process) and reset the findings."""
+    global MOD, MODULES, DS, WR, findings, _reads, _files
+    _reads = {}
+    _files = None
+    MOD = os.path.abspath(mod)
+    MODULES = os.path.dirname(MOD)
+    DS = os.path.join(MODULES, "design-system")
+    WR = os.path.join(MODULES, "web-react")
+    findings = []
 
 
 def fail(rule, msg):
@@ -31,11 +38,13 @@ def fail(rule, msg):
 
 
 def read(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except (OSError, UnicodeDecodeError):
-        return None
+    if path not in _reads:
+        try:
+            with open(path, encoding="utf-8") as f:
+                _reads[path] = f.read()
+        except (OSError, UnicodeDecodeError):
+            _reads[path] = None
+    return _reads[path]
 
 
 def m(rel):
@@ -43,11 +52,14 @@ def m(rel):
 
 
 def all_files():
-    out = []
-    for dp, dn, fn in os.walk(MOD):
-        for f in fn:
-            out.append(os.path.relpath(os.path.join(dp, f), MOD))
-    return sorted(out)
+    global _files
+    if _files is None:
+        out = []
+        for dp, dn, fn in os.walk(MOD):
+            for f in fn:
+                out.append(os.path.relpath(os.path.join(dp, f), MOD))
+        _files = sorted(out)
+    return _files
 
 
 def dart_files(prefix):
@@ -61,7 +73,7 @@ def strip_comments(text):
 
 RULE_NAMES = ("closed-world", "module-json", "manifest", "deny-list", "lockfile", "pins", "image-pin", "wrapper", "audit-gate", "telemetry", "analysis",
               "tokens", "palette", "raw-colour", "magic-number", "platform-manifests", "no-secret-define", "no-dynamic-code", "plain-storage", "layers",
-              "contract", "button-parity", "fixtures-sync", "provenance", "no-skip", "guard", "flows", "budget", "ci-path", "no-schedule", "docs")
+              "contract", "button-parity", "config-changes", "tap-target", "theme-resolver", "obfuscation", "work-dir", "apt-snapshot", "image-cache", "fixtures-sync", "provenance", "no-skip", "guard", "flows", "budget", "ci-path", "no-schedule", "docs")
 
 
 # ---- the closed world -------------------------------------------------------------------------------------------------------------------
@@ -244,6 +256,30 @@ def wrapper():
         pass
 
 
+def work_dir():
+    w = m(A + "/gates/in-flutter.sh") or ""
+    for needle in ('IN_FLUTTER_WORK must be a directory under', '"$unit"/.cache/*', "*/.git/*"):
+        if needle not in w:
+            fail("work-dir", "gates/in-flutter.sh lacks the IN_FLUTTER_WORK validation (%s)" % needle)
+
+
+def apt_snapshot():
+    d = image_lock()
+    if not re.fullmatch(r"\d{8}T\d{6}Z", d.get("DEBIAN_SNAPSHOT", "")):
+        fail("apt-snapshot", "image.lock needs DEBIAN_SNAPSHOT (a snapshot.debian.org timestamp)")
+    dock = m(A + "/image/Dockerfile") or ""
+    if dock.count("snapshot.debian.org/archive/debian/%s/") != 2 or len(re.findall(r"^ARG DEBIAN_SNAPSHOT$", dock, re.M)) != 2:
+        fail("apt-snapshot", "both stages of image/Dockerfile must read apt from the dated snapshot")
+    if "DEBIAN_SNAPSHOT=$snapshot" not in (m(A + "/gates/in-flutter.sh") or ""):
+        fail("apt-snapshot", "gates/in-flutter.sh must pass DEBIAN_SNAPSHOT to the build")
+    if not re.fullmatch(r"[0-9a-f]{64}", d.get("PRECACHE_TREE_SHA256", "")):
+        fail("apt-snapshot", "image.lock needs PRECACHE_TREE_SHA256 (the hash of the precached web SDK and engine artefacts)")
+    if 'test "$actual" = "$PRECACHE_TREE_SHA256"' not in dock or dock.index("flutter precache") > dock.index("PRECACHE_TREE_SHA256"):
+        fail("apt-snapshot", "the Dockerfile must verify PRECACHE_TREE_SHA256 after `flutter precache`")
+    if "PRECACHE_TREE_SHA256=$precache" not in (m(A + "/gates/in-flutter.sh") or ""):
+        fail("apt-snapshot", "gates/in-flutter.sh must pass PRECACHE_TREE_SHA256 to the build")
+
+
 def audit_gate():
     t = m(A + "/gates/audit.sh") or ""
     for needle in ("--control)", "GHSA-9v85-q87q-g4vg", "OSV_IMAGE", "scan source --lockfile"):
@@ -270,8 +306,9 @@ def analysis():
             fail("analysis", "analysis_options.yaml lacks %r" % needle)
     if re.search(r":\s*(ignore|info|warning)\s*$", re.sub(r"^\s*todo: ignore\s*$", "", t, flags=re.M), re.M):
         fail("analysis", "analysis_options.yaml lowers a rule to ignore/info/warning (only `todo` may be ignored)")
-    if "exclude:" in t:
-        fail("analysis", "analysis_options.yaml excludes paths from analysis")
+    ex = re.search(r"^  exclude:\n((?:    - .*\n)+)", t, re.M)
+    if ("exclude:" in t) and (not ex or sorted(re.findall(r"- (\S+)", ex.group(1))) != ["android/**", "build/**", "ios/**"]):
+        fail("analysis", "analysis_options.yaml may exclude exactly build/**, android/** and ios/** (no Dart lives there) and nothing else")
     s = m(A + "/gates/steps.sh") or ""
     if "flutter analyze --fatal-infos --fatal-warnings" not in s:
         fail("analysis", "gates/steps.sh must run `flutter analyze --fatal-infos --fatal-warnings`")
@@ -346,24 +383,32 @@ def ui_source():
     return out
 
 
+DESIGN_LINE_RULES = (
+    ("raw-colour", re.compile(r"\bColor\s*\(\s*(0x|\d)|\bColor\.from\w*\s*\(|\bColors\.|\bCupertinoColors\."), "a raw colour outside lib/tokens/tokens.dart", None),
+    ("magic-number", re.compile(r"\b(fontSize|width|height|dimension|horizontal|vertical|minWidth|minHeight|strokeWidth)\s*[:=]\s*-?\d|\b(EdgeInsets\.(all|only)|BorderRadius\.circular|Radius\.circular|SizedBox\.square|Size\.square|Size)\s*\(\s*-?\d"), "a number where a design token exists", "/lib/ui/platform_metrics.dart"),
+    ("no-dynamic-code", re.compile(r"dart:mirrors|dart:ffi|DynamicLibrary|Isolate\.spawnUri|loadLibrary\s*\("), "dynamic code (mirrors, ffi, spawnUri, deferred loading)", None),
+    ("plain-storage", re.compile(r"shared_preferences|SharedPreferences|\bhive\b|sqflite|get_storage|webview|dart:html", re.I), "a plain on-device store or a web view in the app source", None),
+    ("no-secret-define", re.compile(r"""fromEnvironment\(\s*['"][^'"]*(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL)""", re.I), "a define whose name says it is a secret (a define is compiled into the app)", None),
+    ("platform-manifests", re.compile(r"""['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]""", re.I), "a plain http:// address in the app source", None),
+    ("no-secret-define", re.compile(r"\b(stdout|stderr)\b|\bprint\s*\(|\bdebugPrint\s*\(|dart:developer"), "printing outside lib/log.dart (stdout, stderr, print): logs carry an event name only", "/lib/log.dart"),
+    ("no-secret-define", re.compile(r"\bdefaultValue\s*:"), "a baked default on a define: configuration comes from the allowlisted --dart-define names only", None),
+    ("obfuscation", re.compile(r"\bString\.fromCharCodes?\s*\(|\bbase64(Url)?Decode\b|\bbase64(Url)?\.decode\b|\bBase64Decoder\b"), "a string rebuilt from character codes or base64", None),
+)
+
+
 def design_rules():
     for p, t in ui_source().items():
         if p == A + "/lib/tokens/tokens.dart":
             continue
         code = strip_comments(t)
-        for i, ln in enumerate(code.splitlines(), 1):
-            if re.search(r"\bColor\s*\(\s*0x|\bColor\.from(ARGB|RGBO)\s*\(|\bColors\.|\bCupertinoColors\.", ln):
-                fail("raw-colour", "%s:%d: a raw colour outside lib/tokens/tokens.dart" % (p, i))
-            if re.search(r"\b(fontSize|width|height|dimension|horizontal|vertical|minWidth|minHeight|strokeWidth)\s*[:=]\s*-?\d|\b(EdgeInsets\.(all|only)|BorderRadius\.circular|Radius\.circular|SizedBox\.square)\s*\(\s*-?\d", ln):
-                fail("magic-number", "%s:%d: a number where a design token exists" % (p, i))
-            if re.search(r"dart:mirrors|dart:ffi|DynamicLibrary|Isolate\.spawnUri|loadLibrary\s*\(", ln):
-                fail("no-dynamic-code", "%s:%d: dynamic code (mirrors, ffi, spawnUri, deferred loading)" % (p, i))
-            if re.search(r"shared_preferences|SharedPreferences|\bhive\b|sqflite|get_storage|webview|dart:html", ln, re.I):
-                fail("plain-storage", "%s:%d: a plain on-device store or a web view in the app source" % (p, i))
-            if re.search(r"""fromEnvironment\(\s*['"][^'"]*(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL)""", ln, re.I):
-                fail("no-secret-define", "%s:%d: a define whose name says it is a secret (a define is compiled into the app)" % (p, i))
-            if re.search(r"""['"]http://""", ln):
-                fail("platform-manifests", "%s:%d: a plain http:// address in the app source" % (p, i))
+        for rule, rx, why, exempt in DESIGN_LINE_RULES:
+            if exempt and p == A + exempt:
+                continue
+            if not rx.search(code):  # one pass over the file first: the lines are only located on a hit
+                continue
+            for i, ln in enumerate(code.splitlines(), 1):
+                if rx.search(ln):
+                    fail(rule, "%s:%d: %s" % (p, i, why))
     reads = [p for p, t in ui_source().items() if re.search(r"\b(String|bool|int)\.fromEnvironment\(", t) and p != A + "/lib/main.dart"]
     for p in reads:
         fail("no-secret-define", "%s reads a define: only lib/main.dart may" % p)
@@ -385,6 +430,22 @@ def platform_manifests():
     perms = re.findall(r'uses-permission[^>]*android:name\s*=\s*"([^"]+)"', man)
     if perms != ["android.permission.INTERNET"]:
         fail("platform-manifests", "the only permission is android.permission.INTERNET, found %s" % perms)
+    for need in ("orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode",):
+        if 'android:configChanges="%s"' % need not in man:
+            fail("config-changes", "the activity must carry Flutter's own android:configChanges (%s): without it Android restarts the activity and drops all app state on rotation, font-scale and dark-mode changes" % need)
+    for attr in ('android:launchMode="singleTop"', 'android:taskAffinity=""', 'android:hardwareAccelerated="true"', 'android:windowSoftInputMode="adjustResize"', 'android:name="flutterEmbedding"'):
+        if attr not in man:
+            fail("config-changes", "AndroidManifest.xml lacks the stock activity attribute %s" % attr)
+    dbg = m(A + "/android/app/src/debug/AndroidManifest.xml") or ""
+    nsc = m(A + "/android/app/src/debug/res/xml/network_security_config_debug.xml") or ""
+    if 'android:networkSecurityConfig="@xml/network_security_config_debug"' not in dbg:
+        fail("platform-manifests", "the debug overlay manifest must point at @xml/network_security_config_debug")
+    doms = re.findall(r"<domain[^>]*>([^<]+)</domain>", nsc)
+    if doms != ["10.0.2.2"] or "<base-config" in nsc or nsc.count('cleartextTrafficPermitted="true"') != 1:
+        fail("platform-manifests", "the debug network security config allows cleartext for exactly 10.0.2.2 and nothing else, with no base config")
+    for pth in all_files():
+        if pth.startswith(A + "/android/") and "/src/debug/" not in pth and pth.endswith(".xml") and ("cleartextTrafficPermitted" in (m(pth) or "") or "networkSecurityConfig" in (m(pth) or "")):
+            fail("platform-manifests", "%s: cleartext or a network security config outside the debug source set (a release build has none)" % pth)
     plist = m(A + "/ios/Runner/Info.plist") or ""
     if not plist:
         fail("platform-manifests", "ios/Runner/Info.plist is missing")
@@ -408,7 +469,8 @@ def layers():
             continue
         here = parts[0]
         feat = parts[1] if here == "features" and len(parts) > 2 else None
-        for imp in re.findall(r"""^\s*(?:import|export)\s+['"]([^'"]+)['"]""", strip_comments(t), re.M):
+        uris = [q for d in re.findall(r"^\s*(?:import|export)\s+[^;]*;", strip_comments(t), re.M) for q in re.findall(r"""['"]([^'"]+)['"]""", d)]
+        for imp in uris:
             if imp.startswith("package:mobile_flutter/"):
                 tgt = imp[len("package:mobile_flutter/"):]
             elif imp.startswith(("package:", "dart:")):
@@ -517,6 +579,9 @@ def fixtures_sync():
 
 
 # ---- tests discipline, guard, flows ---------------------------------------------------------------------------------------------------------
+SKIPPED = re.compile(r"\bskip\s*:|@Skip\b|\bsolo\s*:|markTestSkipped|\bskip\s*\(")
+
+
 def tests():
     ts = [p for p in all_files() if p.startswith((A + "/test/", A + "/integration_test/")) and p.endswith(".dart") and "/support/" not in p]
     if not ts:
@@ -530,9 +595,11 @@ def tests():
             fail("provenance", "%s: the provenance header needs a ttl date and a subject" % p)
         if p.endswith("guard_test.dart"):
             continue
-        for i, ln in enumerate(strip_comments(t).splitlines(), 1):
-            if re.search(r"\bskip\s*:|@Skip\b|\bsolo\s*:|markTestSkipped|\bskip\s*\(", ln):
-                fail("no-skip", "%s:%d: a skipped or soloed test" % (p, i))
+        code = strip_comments(t)
+        if SKIPPED.search(code):  # one pass over the file; the lines are only located when there is a hit
+            for i, ln in enumerate(code.splitlines(), 1):
+                if SKIPPED.search(ln):
+                    fail("no-skip", "%s:%d: a skipped or soloed test" % (p, i))
     s = m(A + "/gates/steps.sh") or ""
     if "flutter test --machine | dart tool/test_report.dart" not in s or "pipefail" not in s:
         fail("no-skip", "the test step must pipe `flutter test --machine` into tool/test_report.dart under pipefail (zero tests and a skip are red)")
@@ -609,9 +676,17 @@ def budget():
 def ci_path():
     wf = m(".github/workflows/mobile-flutter.yml") or ""
     mk = m(A + "/Makefile") or ""
-    for needle in ("make image", "make deps", "make check-fast", "make guard", "make build", "make audit"):
+    for needle in ("make image", "make deps", "make check-fast", "make build", "make audit"):
         if needle not in wf:
             fail("ci-path", "the workflow does not run `%s`" % needle)
+    if len(re.findall(r"^  [a-z][\w-]*:\n    runs-on:", wf, re.M)) != 1:
+        fail("ci-path", "the workflow must be ONE job (the ~2 GB toolchain image exists once per run, and the guard test runs once)")
+    cache = re.search(r"uses: actions/cache@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+path: [^\n]*mobile-flutter-sdk\.tar\n\s+key: [^\n]*hashFiles\('apps/mobile-flutter/image\.lock', 'apps/mobile-flutter/image/Dockerfile'\)", wf)
+    if not cache:
+        fail("image-cache", "the workflow must cache the image tar with actions/cache pinned by SHA, keyed by hashFiles(image.lock, image/Dockerfile)")
+    for needle in ("docker load -i", "docker save", "gates/in-flutter.sh --print-tag", "make image"):
+        if needle not in wf:
+            fail("image-cache", "the workflow lacks `%s` (restore on a hit, build and save on a miss)" % needle)
     for tgt in ("image", "deps", "format", "analyze", "test", "guard", "selftest-tools", "build", "audit", "check-fast", "verify", "lock", "release-apk"):
         if not re.search(r"^%s:" % re.escape(tgt), mk, re.M):
             fail("ci-path", "the Makefile has no target %s" % tgt)
@@ -657,15 +732,19 @@ def docs():
                   ["flutter %s" % d.get("FLUTTER_VERSION"), "dart %s" % d.get("DART_VERSION")])
     if not block or block.group(1).split("\n") != want:
         fail("pins", "the README pins block must list exactly: %s" % ", ".join(want))
+    for needle in ("(14500000; web only, on disk:", "analytics opt-out relies on the environment", "out of the rules' reach", "monorepo-root-ci-selftest.sh"):
+        if needle.lower() not in r.lower():
+            fail("docs", "README.md must say %r" % needle)
     for needle in ("no device or emulator run", "no iOS build", "no store packaging", "no screen-reader run"):
         if needle not in r:
             fail("docs", "the Not proven section must say %r" % needle)
 
 
-def main():
+def run(mod):
+    """Runs every rule over the module at `mod`; returns the findings (None when there is no module.json)."""
+    configure(mod)
     if not os.path.isfile(os.path.join(MOD, "module.json")):
-        print("mobile-flutter-check: %s has no module.json" % MOD, file=sys.stderr)
-        sys.exit(2)
+        return None
     closed_world()
     module_json()
     p = manifest()
@@ -690,10 +769,51 @@ def main():
     ci_path()
     no_schedule()
     docs()
-    for f in findings:
+    work_dir()
+    apt_snapshot()
+    tap_target()
+    theme_resolver()
+    return findings
+
+
+def tap_target():
+    pm = m(A + "/lib/ui/platform_metrics.dart") or ""
+    btn = m(A + "/lib/ui/button.dart") or ""
+    if "const double minTapTarget = 48.0;" not in pm or len(re.findall(r"^const ", strip_comments(pm), re.M)) != 1:
+        fail("tap-target", "lib/ui/platform_metrics.dart must hold exactly one constant: const double minTapTarget = 48.0;")
+    if "minHeight: minTapTarget" not in btn or "minWidth: minTapTarget" not in btn:
+        fail("tap-target", "the Button's touch area must be at least minTapTarget in both directions")
+    bt = m(A + "/test/button_test.dart") or ""
+    if "meetsGuideline(androidTapTargetGuideline)" not in bt or "meetsGuideline(iOSTapTargetGuideline)" not in bt:
+        fail("tap-target", "test/button_test.dart must assert the Android and iOS tap target guidelines")
+
+
+def theme_resolver():
+    for p, t in ui_source().items():
+        if p in (A + "/lib/tokens/tokens.dart", A + "/lib/ui/palette.dart"):
+            continue
+        for i, ln in enumerate(strip_comments(t).splitlines(), 1):
+            if re.search(r"\bDs(Light|Dark)Colors\b", ln):
+                fail("theme-resolver", "%s:%d: the light or dark colour class read outside the palette resolver (lib/ui/palette.dart)" % (p, i))
+    for rel in ("/lib/boundary.dart", "/lib/app.dart"):
+        if "Palette.for" not in (m(A + rel) or ""):
+            fail("theme-resolver", "%s must take its colours from Palette.forContext / Palette.forBrightness" % rel)
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--emit-tokens":
+        sys.stdout.write(ds_tokens.emit(os.path.join(os.path.dirname(os.path.dirname(HERE)), "design-system", "packages", "tokens")))
+        sys.exit(0)
+    mod = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..")
+    res = run(mod)
+    if res is None:
+        print("mobile-flutter-check: %s has no module.json" % os.path.abspath(mod), file=sys.stderr)
+        sys.exit(2)
+    for f in res:
         print(f)
-    print("mobile-flutter-check: %d rules, %d findings" % (len(RULE_NAMES), len(findings)))
-    sys.exit(1 if findings else 0)
+    print("mobile-flutter-check: %d rules, %d findings" % (len(RULE_NAMES), len(res)))
+    sys.exit(1 if res else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

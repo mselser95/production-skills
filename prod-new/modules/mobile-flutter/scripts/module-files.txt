@@ -4,6 +4,8 @@ apps/mobile-flutter/.gitignore
 apps/mobile-flutter/Makefile
 apps/mobile-flutter/acceptance/flows.yaml
 apps/mobile-flutter/analysis_options.yaml
+apps/mobile-flutter/android/app/src/debug/AndroidManifest.xml
+apps/mobile-flutter/android/app/src/debug/res/xml/network_security_config_debug.xml
 apps/mobile-flutter/android/app/src/main/AndroidManifest.xml
 apps/mobile-flutter/budget.json
 apps/mobile-flutter/gates/audit-control/pubspec.lock
@@ -35,6 +37,7 @@ apps/mobile-flutter/lib/shared/remote.dart
 apps/mobile-flutter/lib/tokens/tokens.dart
 apps/mobile-flutter/lib/ui/button.dart
 apps/mobile-flutter/lib/ui/palette.dart
+apps/mobile-flutter/lib/ui/platform_metrics.dart
 apps/mobile-flutter/lib/ui/spinner.dart
 apps/mobile-flutter/lib/ui/text.dart
 apps/mobile-flutter/lib/wiring.dart
@@ -61,3 +64,4 @@ scripts/mobile-flutter-check.sh
 scripts/mobile_flutter_check.py
 scripts/module-files.txt
 scripts/tests/mobile-flutter-selftest.sh
+scripts/tests/mobile_flutter_selftest.py

@@ -6,6 +6,7 @@ import 'package:mobile_flutter/app.dart';
 import 'package:mobile_flutter/tokens/tokens.dart';
 import 'package:mobile_flutter/ui/button.dart';
 import 'package:mobile_flutter/ui/palette.dart';
+import 'package:mobile_flutter/ui/platform_metrics.dart';
 
 Widget _host(
   Widget child, {
@@ -83,11 +84,21 @@ void main() {
               Button(label: 'Go', variant: v, size: h.key, onPressed: () {}),
             ),
           );
-          final size = tester.getSize(find.byType(Button));
-          expect(size.height, greaterThanOrEqualTo(h.value));
+          // The DRAWN box keeps its token height; the touch area around it is at least minTapTarget (see the tap target group).
+          final drawn = find.descendant(
+            of: find.byType(Button),
+            matching: find.byWidgetPredicate(
+              (Widget w) =>
+                  w is DecoratedBox &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration as BoxDecoration).color != null &&
+                  (w.decoration as BoxDecoration).color!.a != 0,
+            ),
+          );
+          expect(tester.getSize(drawn).height, h.value);
           expect(
-            size.height,
-            lessThan(h.value + DsBorderWidth.medium * 4 + DsSpace.insetXs * 2),
+            tester.getSize(find.byType(Button)).height,
+            greaterThanOrEqualTo(h.value),
           );
         });
       }
@@ -264,6 +275,57 @@ void main() {
         await tester.pump();
         await tester.pump(DsDuration.slower);
         expect(tester.hasRunningAnimations, isFalse);
+      },
+    );
+  });
+
+  group('tap target', () {
+    for (final size in ButtonSize.values) {
+      testWidgets(
+        '${size.name}: meets the Android and iOS tap target guidelines while the drawn box keeps its token height',
+        (WidgetTester tester) async {
+          final handle = tester.ensureSemantics();
+          await tester.pumpWidget(
+            _host(Button(label: 'Go', size: size, onPressed: () {})),
+          );
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+          await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+          expect(
+            tester.getSize(find.byType(Button)).height,
+            greaterThanOrEqualTo(minTapTarget),
+          );
+          handle.dispose();
+        },
+      );
+    }
+
+    testWidgets('an icon-only button is still 48 by 48 to touch', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          Button(
+            label: '',
+            onPressed: () {},
+            leadingIcon: const SizedBox.square(dimension: DsSpace.inlineMd),
+          ),
+        ),
+      );
+      final size = tester.getSize(find.byType(Button));
+      expect(size.width, greaterThanOrEqualTo(minTapTarget));
+      expect(size.height, greaterThanOrEqualTo(minTapTarget));
+    });
+
+    testWidgets(
+      'a tap in the padding outside the drawn box still activates it',
+      (WidgetTester tester) async {
+        var n = 0;
+        await tester.pumpWidget(
+          _host(Button(label: 'Go', size: ButtonSize.sm, onPressed: () => n++)),
+        );
+        final rect = tester.getRect(find.byType(Button));
+        await tester.tapAt(rect.topCenter + const Offset(0, 1));
+        expect(n, 1);
       },
     );
   });

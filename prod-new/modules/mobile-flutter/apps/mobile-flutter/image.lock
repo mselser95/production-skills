@@ -8,6 +8,8 @@ BASE_IMAGE=debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73a
 FLUTTER_VERSION=3.50.1
 FLUTTER_ARCHIVE_SHA256=4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
 DART_VERSION=3.14.0
+DEBIAN_SNAPSHOT=20261201T000000Z
+PRECACHE_TREE_SHA256=6f05c1a6113d44e995ae926d92c9f39e9afa2d58bacefcb0b0315fbe1f31aef7
 # OSV_IMAGE (osv-scanner, published by google/osv-scanner, v2.7.1 of 2026-11-09): reads pubspec.lock for gates/audit.sh. Needs network to
 # reach the advisory database (api.osv.dev); no other gate does.
 OSV_IMAGE=ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde

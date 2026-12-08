@@ -95,17 +95,26 @@ String? _resolve(String from, String target) {
   return segs.join('/');
 }
 
-final RegExp _import = RegExp(
-  r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''',
+final RegExp _directive = RegExp(
+  r'^\s*(?:import|export)\s+[^;]*;',
   multiLine: true,
 );
+final RegExp _quoted = RegExp(r'''['"]([^'"]+)['"]''');
+
+/// Every URI of every import and export directive, the conditional ones (`if (dart.library.io) '...'`) included, with the offset of its directive.
+List<({String uri, int start})> _uris(String text) =>
+    <({String uri, int start})>[
+      for (final d in _directive.allMatches(text))
+        for (final q in _quoted.allMatches(d.group(0)!))
+          (uri: q.group(1)!, start: d.start),
+    ];
 
 final Map<String, Rule> rules = <String, Rule>{
   // The design tokens are the only place a colour is written.
   'raw-colour': (Files f) => _scan(
     f,
     RegExp(
-      r'\bColor\s*\(\s*0x|\bColor\.from(ARGB|RGBO)\s*\(|\bColors\.|\bCupertinoColors\.',
+      r'\bColor\s*\(\s*(0x|\d)|\bColor\.from\w*\s*\(|\bColors\.|\bCupertinoColors\.',
     ),
     'a raw colour: read it from the tokens (lib/tokens/tokens.dart)',
     _libNotTokens,
@@ -117,7 +126,8 @@ final Map<String, Rule> rules = <String, Rule>{
       r'\b(fontSize|width|height|dimension|horizontal|vertical|top|bottom|left|right|minWidth|minHeight|maxWidth|maxHeight|strokeWidth|letterSpacing)\s*[:=]\s*-?\d|\b(EdgeInsets\.(all|only)|BorderRadius\.circular|Radius\.circular|SizedBox\.square|Size\.square|Size)\s*\(\s*-?\d|\bSizedBox\s*\([^)]*\b(width|height)\s*:\s*-?\d',
     ),
     'a number where a token exists (spacing, radius, size, border width, font size)',
-    _libNotTokens,
+    // The ONE exception: lib/ui/platform_metrics.dart names the platform's minimum tap target, with its reason. Nothing else is exempt.
+    (String p) => _libNotTokens(p) && p != 'lib/ui/platform_metrics.dart',
   ),
   // Nothing evaluates code it did not ship with.
   'no-dynamic-code': (Files f) => _scan(
@@ -151,7 +161,7 @@ final Map<String, Rule> rules = <String, Rule>{
   'print': (Files f) => _scan(
     f,
     RegExp(
-      r'\bprint\s*\(|\bdebugPrint\s*\(|\bdeveloper\.log\s*\(|dart:developer|\bdebugPrintStack\b|\bdumpErrorToConsole\b',
+      r'\bprint\s*\(|\bdebugPrint\s*\(|\bdeveloper\.log\s*\(|dart:developer|\bdebugPrintStack\b|\bdumpErrorToConsole\b|\b(stdout|stderr)\b',
     ),
     'printing outside lib/log.dart',
     (String p) => _lib(p) && p != 'lib/log.dart',
@@ -197,6 +207,12 @@ final Map<String, Rule> rules = <String, Rule>{
           RegExp(r'Platform\.environment|\bPlatform\.executableArguments'),
           'the process environment is not configuration',
           _lib,
+        ) +
+        _scan(
+          f,
+          RegExp(r'\bdefaultValue\s*:'),
+          'a define with a baked default: configuration comes from the allowlisted --dart-define names only',
+          _lib,
         );
   },
   'secret-name': (Files f) => _scan(
@@ -227,19 +243,49 @@ final Map<String, Rule> rules = <String, Rule>{
   'cleartext': (Files f) {
     final out = _scan(
       f,
-      RegExp(r'''['"]http://'''),
+      RegExp(
+        r'''['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]''',
+        caseSensitive: false,
+      ),
       'a plain http:// address in the app source',
       _lib,
     );
     for (final e in f.entries) {
+      final debug = e.key.contains('/src/debug/');
       if (e.key.endsWith('AndroidManifest.xml')) {
         if (RegExp(r'usesCleartextTraffic\s*=\s*"true"').hasMatch(e.value) ||
-            e.value.contains('networkSecurityConfig')) {
+            (!debug && e.value.contains('networkSecurityConfig'))) {
           out.add(_hit(e.key, 1, 'cleartext traffic is allowed on Android'));
         }
-        if (!RegExp(r'usesCleartextTraffic\s*=\s*"false"').hasMatch(e.value)) {
+        if (!debug &&
+            !RegExp(r'usesCleartextTraffic\s*=\s*"false"').hasMatch(e.value)) {
           out.add(
             _hit(e.key, 1, 'android:usesCleartextTraffic="false" is not set'),
+          );
+        }
+      }
+      // A network security config may allow cleartext only in a DEBUG source set, only for the emulator's host loopback and the
+      // loopback names, and never as a base config: a release build has none.
+      if (e.key.startsWith('android/') &&
+          e.key.endsWith('.xml') &&
+          e.value.contains('cleartextTrafficPermitted="true"')) {
+        final domains = RegExp(r'<domain[^>]*>([^<]+)</domain>')
+            .allMatches(e.value)
+            .map((Match m) => m.group(1)!.trim())
+            .toList();
+        if (!debug ||
+            e.value.contains('<base-config') ||
+            domains.isEmpty ||
+            domains.any(
+              (String d) =>
+                  !<String>{'10.0.2.2', 'localhost', '127.0.0.1'}.contains(d),
+            )) {
+          out.add(
+            _hit(
+              e.key,
+              1,
+              'cleartext allowed outside a debug-only loopback config',
+            ),
           );
         }
       }
@@ -276,7 +322,8 @@ final Map<String, Rule> rules = <String, Rule>{
   'permissions': (Files f) {
     final out = <String>[];
     for (final e in f.entries) {
-      if (e.key.endsWith('AndroidManifest.xml')) {
+      if (e.key.endsWith('AndroidManifest.xml') &&
+          !e.key.contains('/src/debug/')) {
         for (final m in RegExp(
           r'uses-permission[^>]*android:name\s*=\s*"([^"]+)"',
         ).allMatches(e.value)) {
@@ -306,8 +353,8 @@ final Map<String, Rule> rules = <String, Rule>{
         continue;
       }
       final text = stripComments(e.value);
-      for (final m in _import.allMatches(text)) {
-        final target = _resolve(e.key, m.group(1)!);
+      for (final m in _uris(text)) {
+        final target = _resolve(e.key, m.uri);
         if (target == null) {
           continue;
         }
@@ -318,11 +365,7 @@ final Map<String, Rule> rules = <String, Rule>{
         final line = text.substring(0, m.start).split('\n').length;
         if (there.layer == 'top') {
           out.add(
-            _hit(
-              e.key,
-              line,
-              '${here.layer} imports the app root (${m.group(1)})',
-            ),
+            _hit(e.key, line, '${here.layer} imports the app root (${m.uri})'),
           );
         } else if (there.layer == here.layer) {
           if (here.layer == 'features' && there.feature != here.feature) {
@@ -341,7 +384,7 @@ final Map<String, Rule> rules = <String, Rule>{
             _hit(
               e.key,
               line,
-              '${here.layer} imports ${there.layer} (${m.group(1)})',
+              '${here.layer} imports ${there.layer} (${m.uri})',
             ),
           );
         }
@@ -349,6 +392,23 @@ final Map<String, Rule> rules = <String, Rule>{
     }
     return out;
   },
+  // No obfuscated literal: a string rebuilt from parts at run time is out of this guard's reach (the README says so); the cheap ways are refused.
+  'obfuscation': (Files f) => _scan(
+    f,
+    RegExp(
+      r'\bString\.fromCharCodes?\s*\(|\bbase64(Url)?Decode\b|\bbase64(Url)?\.decode\b|\bBase64Decoder\b',
+    ),
+    'a string rebuilt from character codes or base64: no obfuscated literal',
+    _lib,
+  ),
+  // One resolver reads the light and dark colour classes: lib/ui/palette.dart. Everything else asks it.
+  'theme-resolver': (Files f) => _scan(
+    f,
+    RegExp(r'\bDs(Light|Dark)Colors\b'),
+    'the light or dark colour class read outside the palette resolver (lib/ui/palette.dart)',
+    (String p) =>
+        _lib(p) && p != 'lib/tokens/tokens.dart' && p != 'lib/ui/palette.dart',
+  ),
   // Tests: nothing skipped, nothing focused, no analyzer suppression anywhere.
   'no-skip': (Files f) => _scan(
     f,

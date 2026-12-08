@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import '../tokens/tokens.dart';
 import 'palette.dart';
+import 'platform_metrics.dart';
 import 'spinner.dart';
 
 /// One variant per `color.action.<name>` group of the design system.
@@ -217,40 +218,50 @@ class _ButtonState extends State<Button> {
           onTapUp: (TapUpDetails _) => setState(() => _pressed = false),
           onTapCancel: () => setState(() => _pressed = false),
           onTap: _active ? _activate : null,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: _focused
-                    ? p.borderFocus
-                    : p.surfacePage.withValues(alpha: 0),
-                width: DsBorderWidth.medium,
-              ),
-              borderRadius: BorderRadius.circular(
-                DsRadius.md + DsBorderWidth.medium * 2,
-              ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: minTapTarget,
+              minWidth: minTapTarget,
             ),
-            child: Padding(
-              padding: const EdgeInsets.all(DsBorderWidth.medium),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: _height),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: _background(p),
-                    border: Border.all(
-                      color: _border(p),
-                      width: DsBorderWidth.thin,
-                    ),
-                    borderRadius: BorderRadius.circular(DsRadius.md),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: _focused
+                        ? p.borderFocus
+                        : p.surfacePage.withValues(alpha: 0),
+                    width: DsBorderWidth.medium,
                   ),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: _inline,
-                      vertical: DsSpace.insetXs,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: row,
+                  borderRadius: BorderRadius.circular(
+                    DsRadius.md + DsBorderWidth.medium * 2,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(DsBorderWidth.medium),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: _height),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: _background(p),
+                        border: Border.all(
+                          color: _border(p),
+                          width: DsBorderWidth.thin,
+                        ),
+                        borderRadius: BorderRadius.circular(DsRadius.md),
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: _inline,
+                          vertical: DsSpace.insetXs,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: row,
+                        ),
+                      ),
                     ),
                   ),
                 ),

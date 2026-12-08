@@ -3,6 +3,12 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
+  # The generated native folders hold no Dart; `flutter create` adds exactly these three lines itself, so they are shipped to keep it from
+  # editing this file. Nothing under lib/, test/, integration_test/ or tool/ may ever be excluded (the module check refuses it).
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
   language:
     strict-casts: true
     strict-inference: true

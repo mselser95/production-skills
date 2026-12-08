@@ -25,21 +25,12 @@ if [ -z "$CNT" ]; then
   W="$(mktemp -d "${TMPDIR:-/tmp}/mobile-flutter-selftest.XXXXXX")" || exit 2
   trap 'rm -rf -- "$W"' EXIT
   FIX="$W/fix"; mkdir -p "$FIX"
-  # ONE pristine fixture: the module and the sibling files the check reads. Every case copies it; nothing writes the live tree.
+  # ONE fixture copy: the module and the sibling files the check reads. The driver edits it in place and restores it after every case; nothing writes the live tree.
   ( cd "$REPO" && tar -c "$V" \
       "$DS/packages/tokens/src/json" "$DS/packages/ui/src/components/Button/Button.tsx" \
       "$WR/packages/api-client/src/errors.ts" "$WR/packages/api-client/src/schemas/account.ts" "$WR/packages/api-client/fixtures" \
       "$WR/apps/web/src/config.ts" "$WR/apps/web/e2e/flows.yaml" ) | ( cd "$FIX" && tar -x ) || { echo "cannot build the fixture" >&2; exit 2; }
 fi
-[ -n "$CNT" ] || cat > "$W/edit.py" <<'PY'
-import sys
-path, old, new = sys.argv[1], sys.argv[2], sys.argv[3]
-text = open(path, encoding="utf-8").read()
-if text.count(old) != 1:
-    print("APPLIED %d" % text.count(old)); sys.exit(3)
-open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
-print("APPLIED 1")
-PY
 chk() { bash "$CHECK" "$1/$V" 2>&1; }
 want() { # <label> -> 0 when this case should run (and registers it)
   N=$((N + 1))
@@ -48,39 +39,17 @@ want() { # <label> -> 0 when this case should run (and registers it)
   [ -z "$CNT" ] || { ok; return 1; }
   return 0
 }
-newcase() { C="$W/c$N"; cp -R "$FIX" "$C"; }
+# The cases are RECORDED here and RUN by mobile_flutter_selftest.py in one process (one import of the check, one working copy of the fixture,
+# the edited file restored after every case). A record is six NUL-separated fields: kind rule label file old new.
+rec() { printf '%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "$3" "$4" "$5" "$6" >> "$W/plan"; }
 # red <rule> <label> <file under the fixture> <old> <new>: the edit applies exactly once and the check goes RED naming the rule
-red() {
-  want "$1 $2" || return 0
-  newcase
-  local out rc
-  out="$(python3 -I -B "$W/edit.py" "$C/$3" "$4" "$5")" || { bad "$1 $2" "the mutation did not apply exactly once ($out)"; return 0; }
-  out="$(chk "$C")"; rc=$?
-  if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then ok; else bad "$1 $2" "rc=$rc, no 'FAIL $1:' line: $(head -c 300 <<<"$out")"; fi
-}
+red() { want "$1 $2" || return 0; rec red "$1" "$2" "$3" "$4" "$5"; }
 # green <label> <file> <old> <new>: an honest edit (it applies once) leaves the check GREEN
-green() {
-  want "green $1" || return 0
-  newcase
-  local out rc
-  out="$(python3 -I -B "$W/edit.py" "$C/$2" "$3" "$4")" || { bad "green $1" "the edit did not apply exactly once ($out)"; return 0; }
-  out="$(chk "$C")"; rc=$?
-  if [ "$rc" = 0 ]; then ok; else bad "green $1" "rc=$rc: $(head -c 300 <<<"$out")"; fi
-}
-# redfile <rule> <label> <shell command run in the copy>: for a mutation that is not a text edit (a file added or removed)
-redfile() {
-  want "$1 $2" || return 0
-  newcase
-  ( cd "$C" && eval "$3" ) >/dev/null 2>&1 || { bad "$1 $2" "the setup command failed"; return 0; }
-  local out rc
-  out="$(chk "$C")"; rc=$?
-  if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then ok; else bad "$1 $2" "rc=$rc: $(head -c 300 <<<"$out")"; fi
-}
-# control: the unmutated fixture is GREEN (every red above is only meaningful because this is)
-if want "control: the unmutated fixture is green"; then
-  newcase; out="$(chk "$C")"; rc=$?
-  if [ "$rc" = 0 ] && grep -q '^mobile-flutter-check: [0-9]* rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 400 <<<"$out")"; fi
-fi
+green() { want "green $1" || return 0; rec green "" "$1" "$2" "$3" "$4"; }
+# redop <rule> <label> add|rm|append <file> [text]: for a mutation that is not a text edit (a file added, removed or appended to)
+redop() { want "$1 $2" || return 0; rec op "$1" "$2" "$4" "$3" "${5:-}"; }
+# control: the unmutated fixture is GREEN (every red below is only meaningful because this is)
+if want "control: the unmutated fixture is green"; then rec control "" "control: the unmutated fixture is green" "" "" ""; fi
 PS=$A/pubspec.yaml
 LK=$A/pubspec.lock
 IL=$A/image.lock
@@ -93,9 +62,9 @@ WF=$V/.github/workflows/mobile-flutter.yml
 MK=$A/Makefile
 STEPS=$A/gates/steps.sh
 # ---- closed world, module.json
-redfile closed-world "a file outside the list" "echo x > $A/lib/extra.dart"
-redfile closed-world "a listed file is gone" "rm $A/lib/log.dart"
-redfile closed-world "a build output directory" "mkdir -p $A/.dart_tool && echo x > $A/.dart_tool/package_config.json"
+redop closed-world "a file outside the list" add $A/lib/extra.dart "x"
+redop closed-world "a listed file is gone" rm $A/lib/log.dart
+redop closed-world "a build output directory" add $A/.dart_tool/package_config.json "x"
 red module-json "the id" $V/module.json '"id": "mobile-flutter",
   "requires"' '"id": "mobile-x",
   "requires"'
@@ -132,7 +101,7 @@ red deny-list "a transitive denied package in the lock" $LK '  http:
     version: "2.5.3"
   http:
 '
-redfile lockfile "no lock file" "rm $LK"
+redop lockfile "no lock file" rm $LK
 red lockfile "the lock disagrees with pubspec.yaml" $LK 'version: "1.6.0"' 'version: "1.5.0"'
 red lockfile "a package hosted elsewhere" $LK 'sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
       url: "https://pub.dev"' 'sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
@@ -171,8 +140,8 @@ red telemetry "analytics left on" $WRP 'FLUTTER_SUPPRESS_ANALYTICS=true' 'FLUTTE
 red telemetry "dart analytics left on" $WRP 'DART_SUPPRESS_ANALYTICS=true' 'DART_SUPPRESS_ANALYTICS=false'
 red analysis "strict-casts off" $A/analysis_options.yaml 'strict-casts: true' 'strict-casts: false'
 red analysis "a rule lowered to ignore" $A/analysis_options.yaml '    dead_code: error' '    dead_code: ignore'
-red analysis "paths excluded" $A/analysis_options.yaml '  errors:' '  exclude: [lib/**]
-  errors:'
+red analysis "paths excluded" $A/analysis_options.yaml '    - ios/**' '    - ios/**
+    - lib/**'
 red analysis "infos no longer fatal" $STEPS 'flutter analyze --fatal-infos --fatal-warnings' 'flutter analyze'
 red analysis "an ignore comment in the app" $A/lib/log.dart 'void logEvent(LogEvent event) {' '// ignore: avoid_print
 void logEvent(LogEvent event) {'
@@ -273,18 +242,10 @@ red no-schedule "a cron in the workflow" $WF 'on:
   schedule:
     - cron: "0 3 * * *"
   pull_request:'
-redfile no-schedule "a schedule in another yaml" "printf 'schedule:\n  - cron: x\n' >> $A/acceptance/flows.yaml"
-red no-schedule "an action pinned by a tag" $WF 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: build the toolchain image
-        run: make image
-      - name: restore packages (the one step with network)' 'actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: build the toolchain image
-        run: make image
-      - name: restore packages (the one step with network)'
+redop no-schedule "a schedule in another yaml" append $A/acceptance/flows.yaml "schedule:
+  - cron: x
+"
+red no-schedule "an action pinned by a tag" $WF 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2' 'actions/checkout@v4'
 red no-schedule "a write permission" $WF 'permissions:
   contents: read' 'permissions:
   contents: write'
@@ -294,6 +255,83 @@ red docs "a source is no longer cited" $README 'https://google.github.io/osv-sca
 red docs "the device-run limit is no longer stated" $README 'no device or emulator run' 'a device run is optional'
 red docs "the registration section is gone" $README '## Registration' '## Notes'
 
+# ---- review round 1: platform activity, tap target, theme resolver, rule bypasses, wrapper, image, workflow
+MAN=$A/android/app/src/main/AndroidManifest.xml
+red config-changes "the activity loses configChanges" $MAN 'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"' 'android:exported="true"'
+red config-changes "configChanges loses uiMode (dark mode restarts the activity)" $MAN '|density|uiMode"' '|density"'
+red config-changes "the stock launchMode is gone" $MAN 'android:launchMode="singleTop"' 'android:launchMode="standard"'
+red config-changes "the stock taskAffinity is gone" $MAN 'android:taskAffinity=""' 'android:exported="true"'
+red platform-manifests "the debug overlay allows another host" $A/android/app/src/debug/res/xml/network_security_config_debug.xml '>10.0.2.2<' '>api.example.test<'
+red platform-manifests "the debug overlay gets a base config" $A/android/app/src/debug/res/xml/network_security_config_debug.xml '<domain-config' '<base-config cleartextTrafficPermitted="true"/>
+    <domain-config'
+red platform-manifests "the overlay no longer points at its config" $A/android/app/src/debug/AndroidManifest.xml '@xml/network_security_config_debug' '@xml/other'
+redop platform-manifests "a cleartext config in the main source set" add $A/android/app/src/main/res/xml/n.xml '<network-security-config><domain-config cleartextTrafficPermitted="true"><domain>10.0.2.2</domain></domain-config></network-security-config>'
+red platform-manifests "the main manifest points at a security config" $MAN 'android:usesCleartextTraffic="false">' 'android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/n">'
+red tap-target "the platform minimum moves" $A/lib/ui/platform_metrics.dart '48.0' '44.0'
+red tap-target "the button drops the minimum" $BTN 'minHeight: minTapTarget,' 'minHeight: DsControlHeight.md,'
+red tap-target "the guideline assertions are gone" $A/test/button_test.dart 'meetsGuideline(androidTapTargetGuideline)' 'meetsGuideline(textContrastGuideline)'
+red magic-number "a size outside the one platform constant" $A/lib/ui/spinner.dart 'static const double size = DsSpace.inlineMd;' 'static const double size = 17;
+  static const Size box = Size.square(17);'
+red theme-resolver "the error notice reads the light class" $A/lib/boundary.dart 'final palette = Palette.forContext(context);' 'final palette = Palette.forContext(context);
+    const stale = DsLightColors.textPrimary;'
+red theme-resolver "the error notice stops using the resolver" $A/lib/boundary.dart 'final palette = Palette.forContext(context);' 'final palette = Palette.light;'
+red theme-resolver "the app host reads the dark class" $A/lib/app.dart 'final palette = Palette.forBrightness(' 'final stale = DsDarkColors.surfacePage;
+    final palette = Palette.forBrightness('
+red raw-colour "a decimal colour" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'const Color decimal = Color(4279312947);
+class DsText extends StatelessWidget {'
+red raw-colour "Color.from" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Color viaFrom = Color.from(alpha: 1, red: 0, green: 0, blue: 0);
+class DsText extends StatelessWidget {'
+red platform-manifests "Uri.http" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'final Uri plainUri = Uri.http('"'"'x.test'"'"', '"'"'/'"'"');
+const List<String> allowedDefineNames'
+red platform-manifests "an upper-case HTTP scheme" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'const String plainUpper = '"'"'HTTP://api.example.test'"'"';
+const List<String> allowedDefineNames'
+red layers "a conditional import into data from ui" $A/lib/ui/text.dart "import 'palette.dart';" "import 'palette.dart' if (dart.library.io) '../data/account.dart';"
+red no-secret-define "stdout in the app" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'void leak() => stdout.writeln('"'"'x'"'"');
+const List<String> allowedDefineNames'
+red no-secret-define "a baked default on a define" $A/lib/main.dart "String.fromEnvironment('API_BASE_URL')" "String.fromEnvironment('API_BASE_URL', defaultValue: 'https://prod.example.test')"
+red obfuscation "String.fromCharCodes" $A/lib/log.dart 'void logEvent(LogEvent event) {' 'final String hidden = String.fromCharCodes(<int>[104]);
+void logEvent(LogEvent event) {'
+red obfuscation "base64Decode" $A/lib/log.dart 'void logEvent(LogEvent event) {' 'final Object hidden = base64Decode('"'"'eA=='"'"');
+void logEvent(LogEvent event) {'
+red guard "the theme-resolver rule is dropped" $A/test/support/rules.dart "  'theme-resolver': (Files f)" "  'theme-resolver-gone': (Files f)"
+red guard "the obfuscation fixture is dropped" $A/test/guard_test.dart "  'obfuscation': (
+    bad:" "  'obfuscation-x': (
+    bad:"
+red work-dir "the work-dir validation is dropped" $WRP '"$unit"/.cache/*) ;;' '*) ;;'
+red work-dir "the .git guard is dropped" $WRP '*/.git/*) echo' '*/never/*) echo'
+red apt-snapshot "a malformed snapshot" $IL 'DEBIAN_SNAPSHOT=20261201T000000Z' 'DEBIAN_SNAPSHOT=20261201'
+red apt-snapshot "a stage without the snapshot" $A/image/Dockerfile 'FROM ${BASE_IMAGE}
+ARG FLUTTER_VERSION
+ARG FLUTTER_ARCHIVE_SHA256
+ARG DEBIAN_SNAPSHOT' 'FROM ${BASE_IMAGE}
+ARG FLUTTER_VERSION
+ARG FLUTTER_ARCHIVE_SHA256
+ARG DEBIAN_SNAPSHOT_X'
+red apt-snapshot "a malformed precache hash" $IL 'PRECACHE_TREE_SHA256=6f05' 'PRECACHE_TREE_SHA256=zz05'
+red apt-snapshot "the precache verification is dropped" $A/image/Dockerfile 'test "$actual" = "$PRECACHE_TREE_SHA256"' 'true'
+red apt-snapshot "the build does not pass the snapshot" $WRP '--build-arg "DEBIAN_SNAPSHOT=$snapshot"' ''
+red image-cache "the cache action is not pinned" $WF 'actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57' 'actions/cache@v4'
+red image-cache "the key ignores the Dockerfile" $WF "'apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile'" "'apps/mobile-flutter/image.lock'"
+red image-cache "the image is never loaded" $WF 'docker load -i "$IMAGE_TAR"' 'true'
+red ci-path "a second job" $WF '      - name: dependency audit (needs the advisory database)
+        run: make audit' '      - name: dependency audit (needs the advisory database)
+        run: make audit
+  second:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make check-fast'
+red docs "the web-only note on the engine figure is gone" $README '(14500000; WEB ONLY, on disk:' '(14500000; engine:'
+red docs "the analytics note is gone" $README 'analytics opt-out relies on the environment' 'analytics are off'
+red docs "the obfuscation limit is not stated" $README 'out of the rules'"'"' reach' 'covered'
+red docs "the ci selftest is not in the registration list" $README 'monorepo-root-ci-selftest.sh' 'x.sh'
+
+if [ -z "$CNT" ] && [ -s "$W/plan" ]; then
+  res="$(python3 -I -B "$HERE/mobile_flutter_selftest.py" "$(dirname "$CHECK")" "$FIX" "$W/plan")" || { echo "the case driver crashed" >&2; exit 2; }
+  grep '^FAIL ' <<<"$res"
+  read -r _ okn badn <<<"$(grep '^RESULT ' <<<"$res")"
+  pass=$((pass + okn)); failed=$((failed + badn))
+fi
+
 # ---- the check refuses a missing module (rc 2), the emit mode, and the selftest's own filter and count
 if want "usage: a directory with no module.json is refused with rc 2"; then
   if [ -d "$W" ]; then mkdir -p "$W/empty/prod-new/modules/mobile-flutter"; bash "$CHECK" "$W/empty/prod-new/modules/mobile-flutter" >/dev/null 2>&1; rc=$?; else rc=2; fi
@@ -302,6 +340,29 @@ fi
 if want "emit-tokens prints exactly the vendored file"; then
   out="$(cd "$FIX/$V/.." && python3 -I -B "$FIX/$V/scripts/mobile_flutter_check.py" --emit-tokens 2>&1)"
   if [ "$out" = "$(cat "$FIX/$TK")" ]; then ok; else bad "emit-tokens" "the generated file differs from lib/tokens/tokens.dart"; fi
+fi
+
+# the wrapper's work-dir validation, run for real (dry run: no docker): the home directory, /, the unit, the cache root, a path with `..`,
+# a .git component and a path outside the unit are refused with 2; a directory under .cache is accepted.
+while IFS='|' read -r lbl pth; do
+  if want "work-dir refuses IN_FLUTTER_WORK: $lbl"; then
+    IN_FLUTTER_DRY=1 IN_FLUTTER_WORK="${pth//@FIX@/$FIX}" bash "$FIX/$WRP" true >/dev/null 2>&1; rc=$?
+    [ "$rc" = 2 ] && ok || bad "work-dir" "$lbl gave rc=$rc"
+  fi
+done <<WD
+the home directory|$HOME
+the root|/
+the unit itself|@FIX@/$A
+the cache root|@FIX@/$A/.cache
+a dot-dot component|@FIX@/$A/.cache/../x
+a .git component|@FIX@/$A/.cache/.git
+an empty component|@FIX@/$A/.cache/a//b
+a path outside the unit|/var/tmp/x
+WD
+if want "work-dir accepts a directory under .cache"; then
+  IN_FLUTTER_DRY=1 IN_FLUTTER_WORK="$FIX/$A/.cache/w" bash "$FIX/$WRP" true >/dev/null 2>&1; rc=$?
+  rm -rf "$FIX/$A/.cache"
+  [ "$rc" = 0 ] && ok || bad "work-dir" "a valid directory gave rc=$rc"
 fi
 # the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run counts as ok. The meta-case
 # below is registered like every other (want), so the hook COUNTS it too: hook == run, with no "minus one".

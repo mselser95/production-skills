@@ -220,6 +220,17 @@ class Palette {
     textSecondary: DsDarkColors.textSecondary,
   );
 
+  /// THE resolver: the palette of a brightness. No other file reads the light or dark colour classes.
+  static Palette forBrightness(Brightness brightness) =>
+      brightness == Brightness.dark ? dark : light;
+
+  /// The platform's brightness: from the [MediaQuery] when there is one, else from the platform dispatcher (an error widget can be built
+  /// before any [MediaQuery] exists).
+  static Palette forContext(BuildContext context) => forBrightness(
+    MediaQuery.maybePlatformBrightnessOf(context) ??
+        WidgetsBinding.instance.platformDispatcher.platformBrightness,
+  );
+
   static Palette of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<PaletteScope>();
     return scope?.palette ?? light;

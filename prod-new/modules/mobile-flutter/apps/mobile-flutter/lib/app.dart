@@ -26,10 +26,7 @@ class App extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark =
-        (MediaQuery.maybePlatformBrightnessOf(context) ?? Brightness.light) ==
-        Brightness.dark;
-    final palette = dark ? Palette.dark : Palette.light;
+    final palette = Palette.forContext(context);
     final src = source;
     final id = accountId;
     final problem = this.problem;
@@ -51,21 +48,42 @@ class App extends StatelessWidget {
   }
 }
 
-/// Wraps [App] in the widgets app that supplies directionality, text style, media query and the navigator the framework expects.
-class AppHost extends StatelessWidget {
+/// Wraps [App] in the widgets app that supplies directionality, text style, media query and the navigator the framework expects. It follows
+/// the platform brightness, so the app colour and the default text colour are the palette's pair in both modes.
+class AppHost extends StatefulWidget {
   const AppHost({required this.app, super.key});
 
   final Widget app;
 
   @override
+  State<AppHost> createState() => _AppHostState();
+}
+
+class _AppHostState extends State<AppHost> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() => setState(() {});
+
+  @override
   Widget build(BuildContext context) {
+    final palette = Palette.forBrightness(
+      WidgetsBinding.instance.platformDispatcher.platformBrightness,
+    );
     return WidgetsApp(
-      color: DsLightColors.surfacePage,
+      color: palette.surfacePage,
       title: 'Account',
-      textStyle: const TextStyle(
-        color: DsLightColors.textPrimary,
-        fontSize: DsFontSize.md,
-      ),
+      textStyle: TextStyle(color: palette.textPrimary, fontSize: DsFontSize.md),
       pageRouteBuilder: <T>(RouteSettings settings, WidgetBuilder builder) =>
           PageRouteBuilder<T>(
             settings: settings,
@@ -75,7 +93,7 @@ class AppHost extends StatelessWidget {
               Animation<double> s,
             ) => builder(c),
           ),
-      home: app,
+      home: widget.app,
     );
   }
 }

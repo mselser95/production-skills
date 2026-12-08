@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'log.dart';
 import 'tokens/tokens.dart';
+import 'ui/palette.dart';
 
 /// The text the user sees whenever the framework fails to build a widget. One fixed message: nothing of the error is shown, because it can
 /// hold anything.
@@ -27,25 +28,30 @@ void installErrorBoundary({required bool release}) {
   ErrorWidget.builder = (FlutterErrorDetails details) => const FatalNotice();
 }
 
-/// The widget that replaces one that failed to build. It takes nothing from the error.
+/// The widget that replaces one that failed to build. It takes nothing from the error. Its colours are the palette of the platform's
+/// brightness (the page colour behind the text too: an error widget may be the whole screen).
 class FatalNotice extends StatelessWidget {
   const FatalNotice({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final palette = Palette.forContext(context);
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: Semantics(
-        liveRegion: true,
-        container: true,
-        label: fatalBuildMessage,
-        child: const ExcludeSemantics(
-          child: Center(
-            child: Text(
-              fatalBuildMessage,
-              style: TextStyle(
-                color: DsLightColors.textPrimary,
-                fontSize: DsFontSize.md,
+      child: ColoredBox(
+        color: palette.surfacePage,
+        child: Semantics(
+          liveRegion: true,
+          container: true,
+          label: fatalBuildMessage,
+          child: ExcludeSemantics(
+            child: Center(
+              child: Text(
+                fatalBuildMessage,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: DsFontSize.md,
+                ),
               ),
             ),
           ),

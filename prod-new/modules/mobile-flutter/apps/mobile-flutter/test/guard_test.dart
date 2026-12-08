@@ -158,6 +158,21 @@ _fixtures = <String, ({Files bad, Files good})>{
       'lib/ui/button.dart': '',
     },
   ),
+  'obfuscation': (
+    bad: <String, String>{
+      'lib/a.dart': 'final s = String.fromCharCodes(<int>[104]);',
+    },
+    good: <String, String>{'lib/a.dart': "final s = 'plain';"},
+  ),
+  'theme-resolver': (
+    bad: <String, String>{
+      'lib/boundary.dart': 'const c = DsLightColors.textPrimary;',
+    },
+    good: <String, String>{
+      'lib/boundary.dart': 'final c = Palette.forContext(context).textPrimary;',
+      'lib/ui/palette.dart': 'const c = DsLightColors.textPrimary;',
+    },
+  ),
   'no-skip': (
     bad: <String, String>{'test/a_test.dart': "test('a', () {}, skip: true);"},
     good: <String, String>{'test/a_test.dart': "test('a', () {});"},
@@ -206,6 +221,124 @@ final List<({String label, Files bad})> _edges = <({String label, Files bad})>[
   ),
 ];
 
+/// More bad fixtures per rule: the ways round a rule that a reviewer found, each of which must still be refused.
+final List<({String rule, String label, Files bad})> _bypasses =
+    <({String rule, String label, Files bad})>[
+      (
+        rule: 'raw-colour',
+        label: 'a decimal colour',
+        bad: <String, String>{'lib/ui/a.dart': 'const c = Color(4279312947);'},
+      ),
+      (
+        rule: 'raw-colour',
+        label: 'Color.from',
+        bad: <String, String>{
+          'lib/ui/a.dart':
+              'final c = Color.from(alpha: 1, red: 0, green: 0, blue: 0);',
+        },
+      ),
+      (
+        rule: 'raw-colour',
+        label: 'Color.fromARGB',
+        bad: <String, String>{
+          'lib/ui/a.dart': 'final c = Color.fromARGB(255, 1, 2, 3);',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'Uri.http',
+        bad: <String, String>{
+          'lib/data/a.dart': "final u = Uri.http('api.example.test', '/x');",
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'an upper-case scheme',
+        bad: <String, String>{
+          'lib/data/a.dart': "const u = 'HTTP://api.example.test';",
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'a scheme argument',
+        bad: <String, String>{
+          'lib/data/a.dart': "final u = Uri(scheme: 'http', host: 'x');",
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'cleartext in the main source set',
+        bad: <String, String>{
+          'android/app/src/main/res/xml/n.xml': '<network-security-config><domain-config cleartextTrafficPermitted="true"><domain>10.0.2.2</domain></domain-config></network-security-config>',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'cleartext in debug for a real host',
+        bad: <String, String>{
+          'android/app/src/debug/res/xml/n.xml': '<network-security-config><domain-config cleartextTrafficPermitted="true"><domain>api.example.test</domain></domain-config></network-security-config>',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'a cleartext base config in debug',
+        bad: <String, String>{
+          'android/app/src/debug/res/xml/n.xml': '<network-security-config><base-config cleartextTrafficPermitted="true"/></network-security-config>',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'a security config in the main manifest',
+        bad: <String, String>{
+          'android/app/src/main/AndroidManifest.xml': '<manifest><application android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/n"/></manifest>',
+        },
+      ),
+      (
+        rule: 'print',
+        label: 'stdout',
+        bad: <String, String>{
+          'lib/a.dart': "void f() { stdout.writeln('x'); }",
+        },
+      ),
+      (
+        rule: 'print',
+        label: 'stderr',
+        bad: <String, String>{'lib/a.dart': "void f() { stderr.write('x'); }"},
+      ),
+      (
+        rule: 'define-names',
+        label: 'a baked default',
+        bad: <String, String>{
+          'lib/main.dart': "const a = String.fromEnvironment('API_BASE_URL', defaultValue: 'https://prod.example.test');",
+        },
+      ),
+      (
+        rule: 'import-boundary',
+        label: 'a conditional import into data from ui',
+        bad: <String, String>{
+          'lib/ui/a.dart':
+              "import 'stub.dart' if (dart.library.io) '../data/account.dart';",
+        },
+      ),
+      (
+        rule: 'obfuscation',
+        label: 'base64Decode',
+        bad: <String, String>{'lib/a.dart': "final b = base64Decode('eA==');"},
+      ),
+      (
+        rule: 'obfuscation',
+        label: 'base64.decode',
+        bad: <String, String>{'lib/a.dart': "final b = base64.decode('eA==');"},
+      ),
+      (
+        rule: 'theme-resolver',
+        label: 'the dark class in a screen',
+        bad: <String, String>{
+          'lib/features/a/x.dart': 'const c = DsDarkColors.textPrimary;',
+        },
+      ),
+    ];
+
 void main() {
   test('every rule has a fixture and every fixture a rule', () {
     expect(_fixtures.keys.toSet(), rules.keys.toSet());
@@ -227,6 +360,22 @@ void main() {
       expect(rules['import-boundary']!(edge.bad), isNotEmpty);
     });
   }
+
+  for (final b in _bypasses) {
+    test('${b.rule} refuses: ${b.label}', () {
+      expect(rules[b.rule]!(b.bad), isNotEmpty);
+    });
+  }
+
+  test('the debug-only loopback config is accepted, and only that', () {
+    final good = <String, String>{
+      'android/app/src/debug/AndroidManifest.xml': '<manifest><application android:networkSecurityConfig="@xml/n"/></manifest>',
+      'android/app/src/debug/res/xml/n.xml': '<network-security-config><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">10.0.2.2</domain></domain-config></network-security-config>',
+      'android/app/src/main/AndroidManifest.xml': _manifestGood,
+    };
+    expect(rules['cleartext']!(good), isEmpty);
+    expect(rules['permissions']!(good), isEmpty);
+  });
 
   test('the real source obeys every rule', () {
     final files = _real();
