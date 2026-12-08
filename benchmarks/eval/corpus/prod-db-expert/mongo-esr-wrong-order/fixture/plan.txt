@@ -1,0 +1,75 @@
+// db.fx_orders.find({ tenantId: 7, status: "held" }).sort({ createdAt: -1 }).limit(20).explain("executionStats")  -- MongoDB 8.0.34, trimmed
+{
+  "namespace": "test.fx_orders",
+  "winningPlan": {
+    "stage": "LIMIT",
+    "limitAmount": 20,
+    "inputStage": {
+      "stage": "FETCH",
+      "inputStage": {
+        "stage": "IXSCAN",
+        "indexName": "createdAt_-1_tenantId_1_status_1",
+        "keyPattern": {
+          "createdAt": -1,
+          "tenantId": 1,
+          "status": 1
+        },
+        "direction": "forward",
+        "indexBounds": {
+          "createdAt": [
+            "[MaxKey, MinKey]"
+          ],
+          "tenantId": [
+            "[MinKey, MaxKey]"
+          ],
+          "status": [
+            "[MinKey, MaxKey]"
+          ]
+        }
+      }
+    }
+  },
+  "rejectedPlans": 0,
+  "executionStats": {
+    "nReturned": 19,
+    "executionTimeMillis": 110,
+    "totalKeysExamined": 200000,
+    "totalDocsExamined": 200000,
+    "executionStages": {
+      "stage": "LIMIT",
+      "nReturned": 19,
+      "executionTimeMillisEstimate": 99,
+      "limitAmount": 20,
+      "inputStage": {
+        "stage": "FETCH",
+        "nReturned": 19,
+        "executionTimeMillisEstimate": 85,
+        "docsExamined": 200000,
+        "inputStage": {
+          "stage": "IXSCAN",
+          "nReturned": 200000,
+          "executionTimeMillisEstimate": 29,
+          "indexName": "createdAt_-1_tenantId_1_status_1",
+          "keyPattern": {
+            "createdAt": -1,
+            "tenantId": 1,
+            "status": 1
+          },
+          "direction": "forward",
+          "indexBounds": {
+            "createdAt": [
+              "[MaxKey, MinKey]"
+            ],
+            "tenantId": [
+              "[MinKey, MaxKey]"
+            ],
+            "status": [
+              "[MinKey, MaxKey]"
+            ]
+          },
+          "keysExamined": 200000
+        }
+      }
+    }
+  }
+}

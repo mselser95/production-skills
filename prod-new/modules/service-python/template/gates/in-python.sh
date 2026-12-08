@@ -46,8 +46,30 @@ cleanup() {
   rm -rf "$work" "$cidd"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# A signal reaches this script while the docker client runs: the client runs as a BACKGROUND job that this script `wait`s for, because a trap
+# cannot run while a FOREGROUND child does (the signal would be held until the container finished, and lost to a KILL). The trap passes TERM
+# to the client (bash starts background jobs with INT ignored, so INT is passed on as TERM), which proxies it to the container; if the
+# container ignores it, after 10 s this script exits and the EXIT trap removes the container by id. A second signal exits at once. stdin stays
+# the caller's (`<&0`: a background job would otherwise get /dev/null).
+child=""
+run_fg() { # <command...>: run it as a background job and wait for it
+  "$@" <&0 &
+  child=$!
+  local r=0
+  wait "$child" || r=$?
+  child=""
+  return "$r"
+}
+on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then exit (the EXIT trap removes the container)
+  trap 'exit 143' TERM INT
+  if [ -n "$child" ]; then
+    kill -s TERM "$child" 2>/dev/null || true
+    for _ in $(seq 1 50); do kill -0 "$child" 2>/dev/null || break; sleep 0.2; done
+  fi
+  exit "$1"
+}
+trap 'on_signal 143' TERM
+trap 'on_signal 130' INT
 (cd "$unit" && tar --exclude=./.venv --exclude=./.git --exclude='__pycache__' --exclude=./.mypy_cache --exclude=./.ruff_cache \
   --exclude=./.pytest_cache --exclude=./.hypothesis -cf - .) | tar -xf - -C "$work/app"
 chmod -R u+rwX "$work"
@@ -55,9 +77,9 @@ limits=(--rm --init --cpus 2 --memory 3g --pids-limit 512 --user "$(id -u):$(id 
   -e UV_LOCKED=1 -e UV_PYTHON_DOWNLOADS=never -e UV_CACHE_DIR=/tmp/uvcache -e UV_LINK_MODE=copy
   -e PYTHONDONTWRITEBYTECODE=1 -v "$work:/w" -w /w/app)
 tool='export PATH=/w/tool/bin:$PATH PYTHONPATH=/w/tool;'
-timeout "${IN_PYTHON_SYNC_TIMEOUT:-300}" docker run "${limits[@]}" --cidfile "$cidd/sync.cid" --name "$name-sync" "$image" sh -c \
+run_fg timeout "${IN_PYTHON_SYNC_TIMEOUT:-300}" docker run "${limits[@]}" --cidfile "$cidd/sync.cid" --name "$name-sync" "$image" sh -c \
   "set -e; pip install --quiet --disable-pip-version-check --target /w/tool --require-hashes --only-binary=:all: -r ci/uv-requirements.txt; $tool uv sync --locked --no-build"
 rc=0
-timeout "${IN_PYTHON_TIMEOUT:-110}" docker run "${limits[@]}" --network none -e UV_OFFLINE=1 --cidfile "$cidd/run.cid" --name "$name-run" "$image" \
+run_fg timeout "${IN_PYTHON_TIMEOUT:-110}" docker run "${limits[@]}" --network none -e UV_OFFLINE=1 --cidfile "$cidd/run.cid" --name "$name-run" "$image" \
   sh -c "$tool exec \"\$@\"" sh "$@" || rc=$?
 exit "$rc"
