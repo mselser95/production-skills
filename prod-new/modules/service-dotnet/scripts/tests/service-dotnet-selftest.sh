@@ -331,6 +331,37 @@ def edit_green(name, rel, old, new):
         wr(rel, src)
 edit_green("alert key second in its item, runbook intact", AR, ABS_HEAD, ABS_SWAP)
 edit_green("exp_alerts written before alertname (promtool accepts either order)", AT, "alertname: SvcMetricsAbsent\n    exp_alerts: []", "exp_alerts: []\n    alertname: SvcMetricsAbsent")
+# ---- RUNBOOK fences follow CommonMark: ``` and ~~~ open, a closer is the same character, at least as long, no info string ----------------------
+H = "## SvcMetricsAbsent"
+FENCE_RED = "SvcMetricsAbsent runbook anchor"
+case("alert-rules", "alert heading only inside a ~~~ fence", AB, H, "~~~\n" + H + "\n~~~", FENCE_RED)
+case("alert-rules", "heading inside a ~~~ fence with an info string", AB, H, "~~~text\n" + H + "\n~~~", FENCE_RED)
+case("alert-rules", "heading inside a ~~~ fence that holds a ``` line", AB, H, "~~~\n```\n" + H + "\n```\n~~~", FENCE_RED)
+case("alert-rules", "heading inside a ``` fence that holds a ~~~ line", AB, H, "```\n~~~\n" + H + "\n~~~\n```", FENCE_RED)
+case("alert-rules", "a shorter fence line does not close a longer fence", AB, H, "````\n```\n" + H + "\n```\n````", FENCE_RED)
+case("alert-rules", "a closing fence with an info string does not close", AB, H, "```\n``` x\n" + H + "\n```", FENCE_RED)
+case("alert-rules", "an unclosed ~~~ fence runs to the end of the file", AB, H, "~~~\n" + H, FENCE_RED)
+edit_green("heading after a closed ~~~ fence counts", AB, H, "~~~\ncode\n~~~\n" + H)
+edit_green("heading after a longer closing ~~~ fence counts", AB, H, "~~~\ncode\n~~~~~\n" + H)
+edit_green("heading after a closed ``` fence with a ~~~ line inside counts", AB, H, "```\n~~~\n```\n" + H)
+edit_green("heading after a ```` fence holding a shorter ``` line counts", AB, H, "````\n```\n````\n" + H)
+edit_green("a ``` line with a backtick in its info text is no fence", AB, H, "``` a`b\n" + H)
+# a test item without exp_alerts: ONE finding naming the file and the fix, not a misleading "no quiet case"
+def missing_exp_alerts(name, old, new):
+    if ONLY and ONLY != "alert-rules":
+        return
+    src = rd(AT)
+    if old not in src:
+        return say(False, "%s: mutation NOT APPLIED" % name)
+    wr(AT, src.replace(old, new, 1))
+    try:
+        rc, out = run("alert-rules")
+        fl = [l for l in out.split("\n") if l.startswith("FAIL alert-rules:")]
+        say(rc != 0 and len(fl) == 1 and "dotnet.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`" in fl[0], "%s -> exactly one RED finding naming the file and the fix (alert-rules) :: %s" % (name, out.strip()[:200]))
+    finally:
+        wr(AT, src)
+missing_exp_alerts("a quiet case without exp_alerts", "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent")
+missing_exp_alerts("a quiet case with an empty exp_alerts key", "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent\n    exp_alerts:")
 case("production-yaml", "a test id that does not exist", T + "production.yaml", "A_histogram_prints_cumulative_buckets_the_inf_bucket_sum_and_count", "A_missing_test", "does not exist")
 case("production-yaml", "a header citing an undeclared clause", T + "tests/Svc.Tests/Unit/PrometheusTextTests.cs", "units_ledger/metrics_exposition", "units_ledger/nonexistent", "undeclared clause")
 

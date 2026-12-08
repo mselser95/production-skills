@@ -249,6 +249,51 @@ mutant "runbook annotation dropped" alert-rules observability/alerts/ruby.rules.
 mutant "alert heading only inside a code fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '```
 ## SvcMetricsAbsent
 ```' 'SvcMetricsAbsent runbook anchor'
+mutant "heading inside a ~~~ fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~
+## SvcMetricsAbsent
+~~~' 'SvcMetricsAbsent runbook anchor'
+mutant "heading inside a ~~~ fence with an info string" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~text
+## SvcMetricsAbsent
+~~~' 'SvcMetricsAbsent runbook anchor'
+mutant "heading inside a backtick fence holding a ~~~ line" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '```
+~~~
+## SvcMetricsAbsent
+~~~
+```' 'SvcMetricsAbsent runbook anchor'
+mutant "a shorter fence line does not close a longer fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '````
+```
+## SvcMetricsAbsent
+```
+````' 'SvcMetricsAbsent runbook anchor'
+mutant "a closing fence with an info string does not close" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '```
+``` x
+## SvcMetricsAbsent
+```' 'SvcMetricsAbsent runbook anchor'
+greenmut() { [ -z "${SELFTEST_RULE:-}" ] || [ "$2" = "$SELFTEST_RULE" ] || return 0; fresh; sub "$3" "$4" "$5"
+  local out; out="$("$check" $MANI "$work/u" 2>&1)"
+  if [ "$out" = "service-ruby-check: ok" ]; then ok "$1 -> stays GREEN ($2)"; else bad "$1 went red: $(head -c 200 <<<"$out" | tr '\n' ' ')"; fi; }
+greenmut "heading after a closed ~~~ fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~
+code
+~~~
+## SvcMetricsAbsent'
+greenmut "heading after a longer closing ~~~ fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~
+code
+~~~~~
+## SvcMetricsAbsent'
+greenmut "heading after a four-backtick fence holding a shorter three-backtick line" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '````
+```
+````
+## SvcMetricsAbsent'
+greenmut "a backtick line with a backtick in its info text is no fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '``` a`b
+## SvcMetricsAbsent'
+greenmut "exp_alerts written before alertname" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'exp_alerts: []
+    alertname: SvcMetricsAbsent'
+# a test item without exp_alerts: ONE finding naming the file and the fix, not a misleading "no firing case"
+fresh; sub observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: SvcMetricsAbsent'
+out="$("$check" $MANI "$work/u" 2>&1 || true)"
+if [ "$(grep -c '^FAIL alert-rules' <<<"$out")" = 1 ] && grep -Fq 'ruby.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`' <<<"$out"; then ok "a test item without exp_alerts -> one RED finding naming the file and the fix (alert-rules)"; else bad "a test item without exp_alerts gave: $(head -c 300 <<<"$out" | tr '\n' ' ')"; fi
 fresh; sub observability/alerts/ruby.rules.test.yml 'rule_files:
 - ruby.rules.yml' 'rule_files:
 - other.rules.yml'; sub observability/alerts/ruby.rules.test.yml 'tests:

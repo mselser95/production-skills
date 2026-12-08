@@ -363,7 +363,7 @@ def test_cases(tl):
                     rest = tx[len("exp_alerts:"):].strip()
                     nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
                     fired = (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2)
-            if name is not None and fired is not None: out.append((name, fired))
+            if name is not None: out.append((name, fired))
         i = k
     return out
 def rule_items(src):
@@ -417,19 +417,20 @@ else:
     if "latest" in lock.get("prometheus.tag", []): bad.append("observability/image.lock prometheus.tag must not be latest")
     runbook = read("observability/RUNBOOK.md")
     if runbook is None: bad.append("observability/RUNBOOK.md is missing")
-    anchors, fence = set(), None
+    anchors, fence = set(), None  # fence: (char, length) of the open CommonMark fence
     for ln in (runbook or "").splitlines():
-        fm = re.match(r"\s*(```|~~~)", ln)
-        if fm:
-            if fence is None: fence = fm.group(1)
-            elif fm.group(1) == fence: fence = None
+        if fence is not None:
+            fm = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", ln)
+            if fm and fm.group(1)[0] == fence[0] and len(fm.group(1)) >= fence[1]: fence = None
             continue
-        m = None if fence else re.fullmatch(r"## (.+?)\s*", ln)
+        fm = re.match(r" {0,3}(`{3,}|~{3,})(.*)", ln)
+        if fm and not (fm.group(1)[0] == "`" and "`" in fm.group(2)): fence = (fm.group(1)[0], len(fm.group(1))); continue
+        m = re.fullmatch(r"## (.+?)\s*", ln)
         if m: anchors.add(re.sub(r" ", "-", re.sub(r"[^a-z0-9 -]", "", m.group(1).lower())))
     for rf in rules:
         tf = rf.replace(".rules.yml", ".rules.test.yml")
         tsrc = read("observability/alerts/" + tf)
-        fired, quiet = set(), set()
+        fired, quiet, undecl = set(), set(), []
         if tsrc is None: bad.append("%s has no sibling %s" % (rf, tf))
         else:
             tl = yl(tsrc)
@@ -439,7 +440,11 @@ else:
                 if inlist and ind == 0 and not tx.startswith("- "): inlist = False
                 if inlist and tx.startswith("- "): entries.append(tx[2:].strip().strip("\"'"))
             if entries != [rf]: bad.append("%s rule_files must list exactly %s (found %s)" % (tf, rf, entries))
-            for nm, fi in test_cases(tl): (fired if fi else quiet).add(nm)
+            for nm, fi in test_cases(tl):
+                if fi is None:
+                    if nm not in undecl: undecl.append(nm)
+                else: (fired if fi else quiet).add(nm)
+            for nm in undecl: bad.append("%s: the alert_rule_test for %s has no exp_alerts: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the list of expected alerts (a firing case)" % (tf, nm))
         its = rule_items(read("observability/alerts/" + rf) or "")
         if not its: bad.append("%s holds no alert" % rf)
         for it in its:
@@ -447,8 +452,8 @@ else:
             if rb != "RUNBOOK.md#" + name.lower(): bad.append("alert %s has no runbook annotation RUNBOOK.md#%s (its own anchor) inside its annotations" % (name, name.lower()))
             elif name.lower() not in anchors: bad.append("alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
             if it["sev"] is None: bad.append("alert %s has no severity under its labels" % name)
-            if tsrc is not None and name not in fired: bad.append("alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, tf))
-            if tsrc is not None and name not in quiet: bad.append("alert %s has no quiet case (a test with empty exp_alerts) in %s" % (name, tf))
+            if tsrc is not None and name not in undecl and name not in fired: bad.append("alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, tf))
+            if tsrc is not None and name not in undecl and name not in quiet: bad.append("alert %s has no quiet case (a test with empty exp_alerts) in %s" % (name, tf))
 print("; ".join(bad))
 PYAR
 )" || arbad="the alert-rules parse did not run"
