@@ -41,9 +41,9 @@ import of `tests/` from `src/`, so production code can only rebuild through the 
 
 Failure mode at boot: `build` recovers before any server exists, and `main` runs `build` before it installs a handler or listens, so
 a start-up failure ends the process before anything listens, with one line on stderr and a distinct exit code from one small
-mapping (`startupExitCode` in `src/main.ts`): a bad configuration prints `ConfigError: ...` and exits `1` (`EXIT_CONFIG`), a corrupt
+mapping (`startupExitCode` in `src/main.ts`): a bad configuration prints `ConfigError: ...` and exits `2` (`EXIT_CONFIG`), a corrupt
 journal prints `RecoveryError: journal is corrupt: entry <index> (id "<id>") ...` (never an amount) and exits `3` (`EXIT_RECOVERY`).
-Any other error stays uncaught and exits `1` with its stack. Exit codes are per template (Python: configuration `2`, abandoned
+Any other error is a bug: it stays uncaught and exits `1` with its stack, so `1` never means a configuration problem. Exit codes are per template (Python: configuration `2`, abandoned
 requests `3`, recovery `4`; .NET: configuration `2`, recovery `3`), so an orchestrator that alerts on a code reads it per language.
 There is no state in which the service is up with a partial ledger. During a long recovery the process is
 alive but nothing listens yet, so an orchestrator's liveness, readiness and startup probes all see connection refused, not a 503:

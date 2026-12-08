@@ -4,7 +4,8 @@
 # between runs: every gate step starts from an empty container and installs from the lockfile.
 # pnpm is installed at the version package.json pins (validated, see below).
 # Limits: 1 cpu, 1 GiB, 800 pids, non-root, PID 1 is an init, hard timeout.
-#   IN_NODE_NAME      container name (so a caller can remove exactly its own container)
+#   IN_NODE_NAME      container name (default in-node-<pid>). The container is ALWAYS named and `docker rm -f`'d by the exit trap
+#                     (also on INT/TERM): `timeout` kills only the docker CLIENT, so without it a timed-out run is orphaned.
 #   IN_NODE_TIMEOUT   seconds, default 300
 #   IN_NODE_WRITABLE  unset, 0 or 1. /src is read-only unless this is 1 (only `make fmt` and a lockfile refresh).
 #   IN_NODE_WRITEBACK space-separated relative files/dirs copied from /tmp/app back to /src after the run
@@ -62,6 +63,12 @@ rc=0; "$@" || rc=$?
 for p in ${IN_NODE_WRITEBACK:-}; do if [ -d "/tmp/app/$p" ]; then cp -R "/tmp/app/$p/." "/src/$p/"; else cp "/tmp/app/$p" "/src/$p"; fi; done
 exit $rc'
 src_mount="$unit:/src:ro"; [ "${IN_NODE_WRITABLE:-0}" != 1 ] || src_mount="$unit:/src"
-exec timeout "${IN_NODE_TIMEOUT:-300}" docker run --rm --init --cpus 1 --memory 1g --pids-limit 800 --user "$(id -u):$(id -g)" \
-  -e HOME=/tmp -e CI=true -e npm_config_ignore_pnpmfile=true ${IN_NODE_WRITEBACK:+-e IN_NODE_WRITEBACK} ${IN_NODE_NAME:+--name "$IN_NODE_NAME"} \
-  -v "$src_mount" -w /src "$NODE_IMAGE" sh -c "$boot" sh "$pnpm_version" "$@"
+name="${IN_NODE_NAME:-in-node-$$}"
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+rc=0
+timeout "${IN_NODE_TIMEOUT:-300}" docker run --rm --init --cpus 1 --memory 1g --pids-limit 800 --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e CI=true -e npm_config_ignore_pnpmfile=true ${IN_NODE_WRITEBACK:+-e IN_NODE_WRITEBACK} --name "$name" \
+  -v "$src_mount" -w /src "$NODE_IMAGE" sh -c "$boot" sh "$pnpm_version" "$@" || rc=$?
+exit "$rc"

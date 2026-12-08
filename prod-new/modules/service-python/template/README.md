@@ -198,7 +198,9 @@ Pinned toolchain: the interpreter the gates run on is the official Python image 
 `gates/in-python.sh <command>` runs any gate in it, for example
 `gates/in-python.sh sh -c 'uv run ruff check && uv run mypy && uv run pytest -q'`: a scratch copy of the unit, two non-root
 containers (`--cpus 2`, 512 pids), the first with the network to install uv (`ci/uv-requirements.txt`, hashes required) and
-`uv sync --locked`, the second with `--network none` for the gate itself. The `make` targets and CI still call `uv` natively;
+`uv sync --locked --no-build` (no dependency is built from source, so no build backend runs with the network on; every locked
+package has a wheel today, and the project itself still builds), the second with `--network none` for the gate itself. Both containers
+are named per invocation and removed by the wrapper's exit trap, so a timed-out step leaves nothing running. The `make` targets and CI still call `uv` natively;
 the image is how a developer or a review reproduces a gate on the named interpreter. The scaffolding repository's selftest refuses a
 floating tag, a malformed digest, a minor that differs from `.python-version`, and a digest elsewhere in this unit that differs from
 the lock. To bump the image, change the tag and digest in `gates/image.lock` and the digest above.

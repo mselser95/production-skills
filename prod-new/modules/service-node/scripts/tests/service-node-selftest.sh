@@ -211,5 +211,24 @@ fresh; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)";
 fresh; sed -i.b '/gates\/lock-verify.py/d' "$work/u/unit.mk"; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py' <<<"$dry" && bad "mutant: lock-verify dropped from lock-check stayed detectable as present" || ok "mutant: dropping lock-verify from lock-check is visible to the wiring probe (RED)"
 bash "$here/scripts/tests/lock-verify-selftest.sh" >"$work/lv.out" 2>&1 && ok "lock-verify selftest ($(tail -1 "$work/lv.out"))" || { bad "lock-verify selftest failed"; tail -20 "$work/lv.out"; }
 
+# a timed-out docker run leaves no container behind: `timeout` kills only the CLIENT, so in-node.sh names the container and
+# removes it in its exit trap (a fake `docker` on PATH records its calls; the `run` hangs, the timeout fires)
+fakebin="$work/fakebin"; mkdir -p "$fakebin"
+cat >"$fakebin/docker" <<'FAKE'
+#!/bin/sh
+echo "$*" >>"$FAKE_DOCKER_LOG"
+case "$1" in run) sleep 30 ;; esac
+FAKE
+chmod +x "$fakebin/docker"
+timedout() { # <unit copy> <expected name pattern>: run with a 1 s timeout, then read the recorded rm -f
+  : >"$work/docker.log"
+  PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$work/docker.log" IN_NODE_TIMEOUT=1 "$1/gates/in-node.sh" true >/dev/null 2>&1; rc=$?
+  [ "$rc" -ne 0 ] && grep -Eq "^rm -f $2\$" "$work/docker.log"
+}
+fresh
+if timedout "$work/u" 'in-node-[0-9]+'; then ok "in-node.sh: a timed-out run records docker rm -f of its own container"; else bad "in-node.sh timed out without removing its container: $(cat "$work/docker.log")"; fi
+fresh; sed -i.b '/docker rm -f/d' "$work/u/gates/in-node.sh"
+if timedout "$work/u" 'in-node-[0-9]+'; then bad "in-node.sh without the trap line stayed green"; else ok "in-node.sh: the trap line removed -> RED"; fi
+
 echo "service-node-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]

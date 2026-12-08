@@ -59,8 +59,8 @@ export function build(config: Config, logger: Logger, store: EventStore = new Me
   return { server, recorder, shutdown };
 }
 
-/** Exit code of a refused configuration (the code a bad configuration has always had here). */
-export const EXIT_CONFIG = 1;
+/** Exit code of a refused configuration (2, as in the Python and .NET templates; 1 is left for an unexpected crash). */
+export const EXIT_CONFIG = 2;
 /** Exit code of a refused recovery: a corrupt journal. Distinct from EXIT_CONFIG. Codes are per template. */
 export const EXIT_RECOVERY = 3;
 

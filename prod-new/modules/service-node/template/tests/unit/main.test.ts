@@ -53,7 +53,7 @@ describe("main", () => {
     expect(startupExitCode(undefined)).toBeUndefined();
   });
 
-  it("a bad config exits 1 and a corrupt journal exits 3: distinct codes, the entry index and id on stderr, no amount, nothing listening", () => {
+  it("a bad config exits 2, a corrupt journal exits 3 and an unexpected error exits 1: distinct codes, the entry index and id on stderr, no amount, nothing listening", () => {
     const main = join(import.meta.dirname, "..", "..", "src", "main.ts");
     const run = (environ: Record<string, string>, entries: unknown) =>
       spawnSync(
@@ -69,14 +69,28 @@ describe("main", () => {
     // which is the point: nothing serves from a journal it cannot vouch for.
     const corrupt = run({ ...env, SVC_PORT: "0" }, [null]);
     const badConfig = run({ SVC_PORT: "0" }, []);
-    expect(badConfig.status).toBe(EXIT_CONFIG);
+    expect(badConfig.status).toBe(2);
+    expect(EXIT_CONFIG).toBe(2);
     expect(badConfig.stderr).toContain("ConfigError");
-    expect(corrupt.status).toBe(EXIT_RECOVERY);
+    expect(corrupt.status).toBe(3);
+    expect(EXIT_RECOVERY).toBe(3);
     expect(corrupt.status).not.toBe(badConfig.status);
     expect(corrupt.stderr).toContain("RecoveryError");
     expect(corrupt.stderr).toContain("entry 0");
     expect(corrupt.stderr).not.toContain("listening");
     expect(corrupt.stdout).toBe("");
+    // anything else is a bug: Node's own uncaught exit, 1, with the error on stderr
+    const crash = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { main } from ${JSON.stringify(main)}; main(${JSON.stringify(env)}, { append() {}, load: () => { throw new TypeError("kaboom"); } });`,
+      ],
+      { encoding: "utf8", timeout: 20_000 },
+    );
+    expect(crash.status).toBe(1);
+    expect(crash.stderr).toContain("kaboom");
     // the stderr line names the entry index and its id, never an amount
     const named = run({ ...env, SVC_PORT: "0" }, [
       { id: "evt-7", type: "refund", amount: { minor: "123456789" } },
