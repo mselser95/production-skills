@@ -1678,6 +1678,15 @@ def main(argv):
     # exists a signal just exits 128+n; Train swaps in its own handler once it exists.
     for sig in SIGS:
         signal.signal(sig, _early_exit)
+    # The first tempfile.gettempdir() PROBES the directory: it creates a bare 8-character file, writes "blat" and
+    # unlinks it. _early_exit raises SystemExit, which would skip that unlink and leave the file in the caller's
+    # TMPDIR for good (the stray `2ywre1_5` of CI run 48057972918). Run it with the signals blocked: a signal that
+    # lands meanwhile stays pending and acts right after, when nothing exists yet. SIGKILL cannot be helped.
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, set(SIGS))
+    try:
+        tempfile.gettempdir()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
     if os.environ.get("TRAIN_SELFTEST"):  # test hooks, honoured only under the selftest's variable
         rf = os.environ.get("TRAIN_TEST_READY_FILE")
         if rf:
