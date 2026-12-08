@@ -8,7 +8,9 @@ import service.core.Kind
 import service.core.Outcome
 
 class LedgerServiceTest {
-    private class Spy : Telemetry {
+    private class Spy(
+        private val failingCounter: Boolean = false,
+    ) : Telemetry {
         val calls = ArrayList<String>()
 
         override fun <T> span(
@@ -28,6 +30,7 @@ class LedgerServiceTest {
 
         override fun commandFailed(command: String) {
             calls.add("failed:$command")
+            if (failingCounter) throw IllegalArgumentException("telemetry")
         }
 
         override fun balance(minorUnits: Long) {
@@ -70,6 +73,18 @@ class LedgerServiceTest {
         assertEquals(listOf("span:svc.deposit", "failed:deposit"), spy.calls)
         assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
         assertEquals(listOf("span:svc.deposit", "failed:deposit", "span:svc.deposit", "failed:deposit"), spy.calls)
+    }
+
+    @Test
+    fun aFailingCounterDoesNotHideTheJournalFailure() {
+        val spy = Spy(failingCounter = true)
+        val s = LedgerService({ throw IllegalStateException("disk") }, spy)
+        val thrown = assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
+        // the caller sees the journal's exception, with the telemetry one attached; the state is unchanged
+        assertEquals("disk", thrown.message)
+        assertEquals(listOf("telemetry"), thrown.suppressed.map { it.message })
+        assertEquals(0, s.balance())
+        assertEquals(listOf("span:svc.deposit", "failed:deposit"), spy.calls)
     }
 
     @Test

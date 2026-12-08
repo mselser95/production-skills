@@ -1,0 +1,5 @@
+# Versions known to carry an advisory. A FLOOR, not an audit: it needs no network and knows only what is listed here;
+# `make audit` (osv-scanner, online) is the audit. The module check (rule lock-reach) fails when a lock file pins a listed version.
+# Columns, TAB-separated: group:artifact, exact versions (comma-separated), advisory id, date added (YYYY-MM-DD), source.
+package	versions	advisory	added	source
+com.google.guava:guava	33.7.1-jre,33.7.1-android	GHSA-xxph-c9ww-hj94	2026-12-08	osv-scanner v2.7.1 on buildscript-gradle.lockfile; fixed in 33.7.2
