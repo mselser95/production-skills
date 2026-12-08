@@ -31,7 +31,7 @@ except ImportError:
     sys.exit(2)
 
 KINDS = {"service": ("services", ("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")),
-         "app": ("apps", ("ts",)),
+         "app": ("apps", ("ts", "swift", "dart")),
          "package": ("packages", ("ts",)),
          "database": (None, ("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")),
          "cache": (None, ("redis", "memcached")),
@@ -47,6 +47,10 @@ FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
                ("infra", "kubernetes"): "deploy/k8s"}
 # The kinds whose unit is driven by `make <target>` (everything else is a pnpm unit, TS_KINDS).
 MAKE_KINDS = ("service", "database", "cache", "broker", "infra")
+# The languages of kind `app` that are NOT pnpm units: the unit has no package.json and is driven by `make <target>` in its own
+# directory, exactly like a service (its Makefile runs the gates in its own pinned image). Every place that asks "is this unit
+# make-driven" reads make_driven(u), never the kind alone.
+MAKE_APP_LANGUAGES = ("swift", "dart")
 ID_RX = re.compile(r"[a-z][a-z0-9-]*")
 NAME_RX = re.compile(r"[a-z0-9][a-z0-9._-]*")
 # ---- the allow-lists. Everything the root accepts is listed here; anything else is a finding.
@@ -96,6 +100,16 @@ MANDATORY = {"service": ("check-fast", "verify"), "app": ("check-fast", "test"),
 # three packages (format, api-client, ui) pin them in their own suites; this checker requires them in every TS unit. The runner, the CI matrix and the settings check all read this table through ts_steps.
 TS_STEPS = {"check-fast": ("typecheck",), "test": ("test",), "verify": ("typecheck", "test")}
 TS_KINDS = ("app", "package")
+
+
+def make_driven(u):
+    """True when the unit is driven by `make <target>` in its directory: a MAKE_KINDS kind, or an `app` of a MAKE_APP_LANGUAGES language."""
+    return u["kind"] in MAKE_KINDS or (u["kind"] == "app" and u["language"] in MAKE_APP_LANGUAGES)
+
+
+def ts_unit(u):
+    """True when the unit is a pnpm (TypeScript) unit: kind app or package, and not a make-driven app."""
+    return u["kind"] in TS_KINDS and not make_driven(u)
 
 
 def ts_steps(target):
@@ -658,7 +672,7 @@ def has_script(pkgdir, target):
 
 def unit_has(root, unit, target):
     p = os.path.join(root, unit["path"])
-    if unit["kind"] in MAKE_KINDS:
+    if make_driven(unit):
         return has_make_target(p, target)
     return all(has_script(p, st) for st in ts_steps(target))
 
@@ -913,7 +927,7 @@ def ts_scripts(pkgdir):
 
 def e2e_tier(root, unit):
     """(has_tier, has_prepare) of a unit: only a TS unit of kind `app` with an `e2e` script has a browser tier."""
-    if unit["kind"] != "app":
+    if unit["kind"] != "app" or make_driven(unit):
         return False, False
     scr = ts_scripts(os.path.join(root, unit["path"]))
     return "e2e" in scr, "e2e:prepare" in scr
@@ -1459,7 +1473,7 @@ def check(root):
         if not os.path.isdir(p):
             f.append(("repo.yaml", ln, "unit-path", "unit %s: path %s does not exist" % (u["id"], u["path"])))
             continue
-        if u["kind"] in ("app", "package"):
+        if ts_unit(u):
             pj = os.path.join(p, "package.json")
             if not os.path.isfile(pj):
                 f.append((u["path"] + "/package.json", 1, "unit-target", "unit %s: package.json missing" % u["id"]))
@@ -1606,7 +1620,7 @@ def cmd_units(root, target):
         return 2
     has = {}
     for u in data["units"]:
-        if u["kind"] in MAKE_KINDS:
+        if make_driven(u):
             st = make_target_state(os.path.join(root, u["path"]), target)
             if st == "catch-all":
                 print("monorepo-run: unit %s: Makefile answers for any target name: targets cannot be verified; refusing to run anything" % u["id"], file=sys.stderr)
@@ -1618,8 +1632,8 @@ def cmd_units(root, target):
         return 2
     for u in data["units"]:
         # a TS unit's `verify` is derived (type check, then tests): its two scripts are mandatory, so it is too
-        must = 1 if target in MANDATORY[u["kind"]] or (u["kind"] in TS_KINDS and target == "verify") else 0
-        steps = ",".join(ts_steps(target)) if u["kind"] in TS_KINDS else "-"
+        must = 1 if target in MANDATORY[u["kind"]] or (ts_unit(u) and target == "verify") else 0
+        steps = ",".join(ts_steps(target)) if ts_unit(u) else "-"
         print("%s\t%s\t%s\t%d\t%d\t%s" % (u["id"], u["kind"], u["path"], 1 if has[u["id"]] else 0, must, steps))
     return 0
 

@@ -1,0 +1,36 @@
+# mobile-swift.yml -- CI for the iOS template: the LINUX gates only (lint, build, test of every non-UI target), run through
+# gates/in-swift.sh in the official Swift image pinned by digest in image.lock, with no network (the package has zero dependencies).
+# No schedule, read-only permissions, actions pinned by SHA, no secrets. What Linux cannot prove (SwiftUI type-checking, simulator,
+# VoiceOver, signing, App Store packaging, the Keychain adapter) is NOT claimed here: the opt-in macOS lane is documented in
+# apps/mobile-swift/README.md and is not a workflow. The module check refuses a schedule, a macOS runner and an unpinned action.
+name: mobile-swift
+
+on:
+  pull_request:
+    paths:
+      - "apps/mobile-swift/**"
+      - ".github/workflows/mobile-swift.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile-swift/**"
+      - ".github/workflows/mobile-swift.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-swift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: lint, build and test in the pinned Swift image
+        working-directory: apps/mobile-swift
+        run: make gates

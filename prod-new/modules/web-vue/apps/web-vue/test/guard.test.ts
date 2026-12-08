@@ -45,7 +45,9 @@ const FIXTURES: Record<string, { bad: Files; good: Files }> = {
   'inline-style': { bad: { 'src/A.vue': '<template><p :style="{ color: c }">x</p></template>' }, good: { 'src/A.vue': '<template><p class="x">x</p></template>' } },
   'raw-css': { bad: { 'src/app.css': 'p { color: #fff; }' }, good: { 'src/app.css': 'p { color: var(--ds-color-text-primary); margin: 0; }' } },
   'blank-target': { bad: { 'src/A.vue': '<template><a href="/x" target="_blank">x</a></template>' }, good: { 'src/A.vue': '<template><a href="/x" target="_blank" rel="noopener noreferrer">x</a></template>' } },
-  'url-binding': { bad: { 'src/A.vue': '<template><a :href="user.url">x</a></template>' }, good: { 'src/A.vue': '<template><a :href="appPath(\'/accounts/{id}\', { id })">x</a></template>' } },
+  'url-binding': { bad: { 'src/A.vue': '<template><a :href="user.url">x</a></template>' }, good: { 'src/A.vue': '<template><a :href="appTarget(\'/accounts/{id}\', { id })">x</a><a :href="linkTarget(user.url)">y</a></template>' } },
+  'navigation-sink': { bad: { 'src/a.ts': 'window.location = userInput;' }, good: { 'src/navigation.ts': 'window.location.assign(target);', 'src/a.ts': 'const text = value.replace("a", "b"); reopen(x); isOpen(x);' } },
+  'navigation-wrapper': { bad: { 'src/navigation.ts': 'export function go(u: string): void { location.assign(u); }' }, good: { 'src/navigation.ts': 'export function go(target: SafeTarget): void { location.assign(target); }\nexport type Navigator = Pick<Location, "assign">;' } },
   'v-bind-object': { bad: { 'src/screens/A.vue': '<template><a v-bind="attrs">x</a></template>' }, good: { 'src/ui/B.vue': '<template><a v-bind="attrs">x</a></template>' } },
   'dynamic-component': { bad: { 'src/A.vue': '<template><component :is="tag" /></template>' }, good: { 'src/A.vue': '<template><DataView /></template>' } },
   'dataview-slots': {
@@ -71,6 +73,81 @@ describe('the real tree', () => {
 
 /** More bypasses of the same rules, each of which must be refused (found by reading the rules; every one was run). */
 const MORE_BAD: Record<string, Files[]> = {
+  'navigation-sink': [
+    { 'src/a.ts': 'function mint(s: string): SafeTarget;\nfunction mint(s: string): string { return s; }' },
+    { 'src/a.ts': 'export function mint(s: string): string;\nexport function mint(s: string): number;' },
+    { 'src/a.ts': 'function id<T>(x: unknown): T { return x as T }\nnavigate(id(x));' },
+    { 'src/a.ts': 'const t = <string>input;' },
+    { 'src/a.ts': 'const t = foo(<Forged>input);' },
+    { 'src/a.ts': 'declare const forged: string;' },
+    { 'src/a.ts': 'declare function mint(s: string): string;' },
+    { 'src/a.ts': "declare module './safeTarget.ts' { export function x(): void }" },
+    { 'src/a.ts': 'declare global { interface Window { x: 1 } }' },
+    { 'src/a.ts': 'function f(t: SafeTarget): void { navigate(t); }' },
+    { 'src/A.vue': "<script setup lang=\"ts\">\nimport { navigate } from './navigation.ts';\n</script>" },
+    { 'src/A.vue': '<script setup lang="ts">const v = JSON.parse(s) as string;</script>' },
+    { 'src/a.ts': 'navigate(input as SafeTarget);' },
+    { 'src/a.ts': 'navigate(input as unknown as SafeTarget);' },
+    { 'src/a.ts': 'navigate(<SafeTarget>input);' },
+    { 'src/a.ts': 'function isTarget(x: string): x is SafeTarget { return true; }' },
+    { 'src/a.ts': 'type Forged = SafeTarget; navigate(input as Forged);' },
+    { 'src/a.ts': 'navigate(JSON.parse(s) as never);' },
+    { 'src/a.ts': 'navigate(JSON.parse(s) as any);' },
+    { 'src/navigation.ts': 'export function go(target: SafeTarget): void { location.assign(input as SafeTarget); }' },
+    { 'src/A.vue': '<template><a :href="(x as SafeTarget)">x</a></template>' },
+    { 'src/a.ts': 'location.href = safeTarget(x) || x;' },
+    { 'src/a.ts': 'location.href = safeTarget(x) ?? x;' },
+    { 'src/a.ts': "router.push(safeTarget('/') + y);" },
+    { 'src/a.ts': 'location.href = `${safeTarget(a)}${b}`;' },
+    { 'src/a.ts': 'location.href = cond ? safeTarget(a) : b;' },
+    { 'src/a.ts': 'location.href = (safeTarget(a) as string) + b;' },
+    { 'src/A.vue': '<template><a :href="safeTarget(x) || x">x</a></template>' },
+    { 'src/A.vue': '<template><a :href="safeTarget(x) ?? x">x</a></template>' },
+    { 'src/A.vue': '<template><a :href="linkTarget(x) ?? x">x</a></template>' },
+    { 'src/A.vue': '<template><a :href="linkTarget(x) + y">x</a></template>' },
+    { 'src/A.vue': '<template><a :href="`${linkTarget(a)}${b}`">x</a></template>' },
+    { 'src/A.vue': '<template><a :href="cond ? linkTarget(a) : b">x</a></template>' },
+    { 'src/A.vue': '<template><a :href="(linkTarget(a) as string) + b">x</a></template>' },
+    { 'src/A.vue': '<template><a :href="linkTarget(a) || linkTarget(b)">x</a></template>' },
+    { 'src/a.ts': "window['location'] = x;" },
+    { 'src/a.ts': "location['href'] = x;" },
+    { 'src/a.ts': 'location.assign.call(location, x);' },
+    { 'src/a.ts': 'location.assign.apply(location, [x]);' },
+    { 'src/a.ts': 'const go = location.assign.bind(location); go(x);' },
+    { 'src/a.ts': "Reflect.set(location, 'href', x);" },
+    { 'src/a.ts': 'Object.assign(location, { href: x });' },
+    { 'src/a.ts': "const s = el.setAttribute.bind(el); s('href', x);" },
+    { 'src/a.ts': 'const l = location; l.href = x;' },
+    { 'src/a.ts': 'const w = window; w.open(x);' },
+    { 'src/a.ts': 'const h = history; h.pushState({}, "", x);' },
+    { 'src/a.ts': 'const d = document; d.location = x;' },
+    { 'src/a.ts': 'globalThis.location = x;' },
+    { 'src/a.ts': "h('a', { href: x })" },
+    { 'index.html': '<meta http-equiv="refresh" content="0;url=https://evil.test">' },
+    { 'src/a.ts': 'location.href = next;' },
+    { 'src/a.ts': 'window.location.href = next;' },
+    { 'src/a.ts': 'document.location = next;' },
+    { 'src/a.ts': 'top.location.hash = next;' },
+    { 'src/a.ts': 'window.location.assign(next);' },
+    { 'src/a.ts': 'location.replace(next + "/x");' },
+    { 'src/a.ts': 'window.open(next, "_blank");' },
+    { 'src/a.ts': 'globalThis.open(next);' },
+    { 'src/a.ts': 'history.pushState({}, "", next);' },
+    { 'src/a.ts': 'router.push(next);' },
+    { 'src/a.ts': 'router.replace({ path: next });' },
+    { 'src/a.ts': 'router.push({ name: "x", query: q });' },
+    { 'src/a.ts': 'el.href = next;' },
+    { 'src/a.ts': 'form.action = next;' },
+    { 'src/a.ts': "el.setAttribute('href', next);" },
+    { 'src/A.vue': '<template><a href="javascript:alert(1)">x</a></template>' },
+    { 'src/A.vue': '<template><a href=" JaVa\tScRiPt:alert(1)">x</a></template>' },
+    { 'src/A.vue': '<template><a href="//evil.test">x</a></template>' },
+    { 'src/A.vue': '<template><form action="data:text/html,x">x</form></template>' },
+    { 'src/A.vue': '<template><img src="vbscript:x" /></template>' },
+    { 'src/A.vue': '<template><a :href="next">x</a></template>' },
+    { 'src/A.vue': "<template><a :formaction='next'>x</a></template>" },
+    { 'src/A.vue': '<template><form :action="next">x</form></template>' },
+  ],
   'url-binding': [
     { 'src/A.vue': "<template><a :href='user.url'>x</a></template>" },
     { 'src/A.vue': '<template><a :href>x</a></template>' },
@@ -99,8 +176,19 @@ describe('more bypasses are refused', () => {
       });
     });
   }
-  it('an honest appPath binding, a literal href and an event handler pass the url and style rules', () => {
-    const good: Files = { 'src/A.vue': `<template><a :href="appPath('/a/{id}', { id })" href="/x" @click="go">x</a></template>` };
+  it('the wrapper file may hold the sinks; checked bindings and plain code pass; literal in-app, https and mailto links are fine', () => {
+    const good: Files = {
+      'src/navigation.ts': 'export function navigate(target: SafeTarget, nav: Navigator = window.location): void { nav.assign(target); }\nexport function openWindow(target: SafeTarget): void { window.open(target, "_blank", "noopener"); }\nexport type Navigator = Pick<Location, "assign">;',
+      'src/a.ts': 'const text = value.replace("a", "b"); const opened = isOpen(x); reopen(x); if (a === 1) go();\nconst k = [1, 2] as const;\nconst gen = <T,>(x: T): T => x;',
+      'src/b.ts': "import { a as b } from './x.ts';\\nexport { b as c };",
+      'src/A.vue': '<template><a href="/accounts" :href="linkTarget(x)">x</a><a href="https://docs.example.test/">d</a><a href="mailto:a@b.test">m</a><a :src="appTarget(\'/a/{id}\', { id: linkTarget(y) })">z</a></template>',
+    };
+    expect(RULES['navigation-sink']?.(good)).toEqual([]);
+    expect(RULES['navigation-wrapper']?.(good)).toEqual([]);
+    expect(RULES['url-binding']?.(good)).toEqual([]);
+  });
+  it('an honest appTarget binding, a literal href and an event handler pass the url and style rules', () => {
+    const good: Files = { 'src/A.vue': `<template><a :href="appTarget('/a/{id}', { id })" href="/x" @click="go">x</a></template>` };
     expect(RULES['url-binding']?.(good)).toEqual([]);
     expect(RULES['inline-style']?.(good)).toEqual([]);
     expect(RULES['v-bind-object']?.(good)).toEqual([]);

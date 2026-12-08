@@ -1,0 +1,17 @@
+{
+  "description": "GET /accounts/4821: one account, recorded from the accounts service",
+  "request": { "method": "GET", "path": "/accounts/4821" },
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-request-id": "req-7f3a9c2e41b8",
+    "cache-control": "no-store",
+    "date": "Tue, 24 Nov 2026 09:14:07 GMT"
+  },
+  "body": {
+    "id": 4821,
+    "displayName": "Operating account",
+    "balance": { "amount": "1234567.8900", "currency": "EUR" },
+    "updatedAt": "2026-11-24T09:14:06.512Z"
+  }
+}

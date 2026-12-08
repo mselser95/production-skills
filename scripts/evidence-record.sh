@@ -248,6 +248,7 @@ GATES=(
   "card-lint|python3 -I -B scripts/card-lint.py prod-architect/cards --index prod-architect/cards/index.tsv --modules prod-new/modules"
   "card-coverage|bash scripts/card-coverage.sh"
   "skill-audit|python3 -I -B scripts/skill-audit.py"
+  "undefined-helper|python3 -I -B scripts/undefined-helper-check.py"
   "gates-are-driven-ratified|bash _shared/probes/probe-wiring.sh verification/ratified"
   "template-version|bash scripts/template-digest.sh"
   "gap-report-consistent|bash scripts/gap-report-consistency.sh"

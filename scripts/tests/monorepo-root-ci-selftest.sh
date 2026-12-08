@@ -529,7 +529,7 @@ for j, job in d["jobs"].items():
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
         if "if" in s and j == "root" and s.get("name", "").startswith("changesets (") and s["if"] == "github.event_name == 'pull_request'":
             continue  # the ONE root-job step-level if: the changesets step, pull requests only (its exact shape is pinned below)
-        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes)'", str(s["if"]))):
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|swift|dart|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
 for j, job in d["jobs"].items():
@@ -1435,6 +1435,22 @@ for nu in "service bun services/x" "database couchdb mongo" "cache valkey redis"
   read -r nk nl np <<<"$nu"
   is "kinds: an unknown language under kind $nk ($nl) is refused" 0 d_nk_unknown "$R" "$nk" "$nl" "$np"
 done
+# the Swift app: an `app` that is NOT a pnpm unit (no package.json): discovered like a service, by its Makefile (check-fast and test mandatory, both run)
+fx_swift() { local r; r="$(mkinv "swiftapp-$1" "{ id: \"mob\", kind: \"app\", language: \"$1\", path: \"apps/mob\" }")"
+  mkunit "$r" apps/mob $'.PHONY: check-fast verify test\ncheck-fast verify test:\n\t@echo ok'; echo "$r"; }
+d_swift() { local r out; r="$(fx_swift "${2:-swift}")"; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
+  "$py" -I -B -c 'import json,sys
+inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
+sys.exit(0 if inc == {"mob": ("app",sys.argv[2],"apps/mob","check-fast test")} else 1)' "$out" "${2:-swift}"; }
+# d_swift_missing: a swift app whose Makefile has no `test` is refused naming the unit and the target (mandatory for an app), as a package.json without `test` is for a TS app
+d_swift_missing() { local r out rc; r="$(mkinv swiftmiss '{ id: "mob", kind: "app", language: "swift", path: "apps/mob" }')"
+  mkunit "$r" apps/mob $'.PHONY: check-fast\ncheck-fast:\n\t@echo ok'
+  out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
+  [[ $rc -ne 0 ]] && grep -q "mandatory target test is missing" <<<"$out"; }
+is "swift app: a unit of kind app and language swift is discovered by its Makefile with the targets check-fast and test (no package.json, no pnpm steps)" 0 d_swift "$R"
+is "swift app: a swift app without a Makefile test target is refused (mandatory target test missing)" 0 d_swift_missing "$R"
+is "dart app: a unit of kind app and language dart is discovered by its Makefile with the targets check-fast and test (no package.json, no pnpm steps)" 0 d_swift "$R" dart
+is "kinds: an unknown language under kind app (bun) is refused" 0 d_nk_unknown "$R" app bun apps/x
 CK="scripts/monorepo_check.py"
 # the CI workflow: every new language has a toolchain step, a run branch and an allowed `if` (langtable above), and the unit-path step takes every fixed path
 pathok() { local p; for p in db mongo mysql sqlite clickhouse opensearch cassandra sqlserver dynamodb redis memcached kafka nats sqs rabbitmq infra/terraform infra/ansible deploy/k8s; do
@@ -1579,7 +1595,8 @@ sp = importlib.util.spec_from_file_location("mcm", sys.argv[1] + "/scripts/monor
 mk = {"node": "service-node/template/Makefile", "dotnet": "service-dotnet/template/Makefile", "php": "service-php/template/Makefile", "ruby": "service-ruby/template/Makefile", "java": "service-java/template/Makefile", "kotlin": "service-kotlin/template/Makefile", "elixir": "service-elixir/template/Makefile", "scala": "service-scala/template/Makefile", "cpp": "service-cpp/template/Makefile", "mongodb": "db-mongo/mongo/Makefile", "mysql": "db-mysql/mysql/Makefile", "sqlite": "db-sqlite/sqlite/Makefile", "clickhouse": "db-clickhouse/clickhouse/Makefile", "opensearch": "db-opensearch/opensearch/Makefile", "cassandra": "db-cassandra/cassandra/Makefile", "sqlserver": "db-sqlserver/sqlserver/Makefile", "dynamodb": "db-dynamodb/dynamodb/Makefile", "redis": "cache-redis/redis/Makefile",
       "memcached": "cache-memcached/memcached/Makefile", "kafka": "broker-kafka/kafka/Makefile", "sqs": "broker-sqs/sqs/Makefile",
       "ansible": "infra-ansible/infra/ansible/Makefile", "kubernetes": "infra-kubernetes/deploy/k8s/Makefile",
-      "terraform": "infra-terraform/infra/terraform/Makefile"}
+      "terraform": "infra-terraform/infra/terraform/Makefile",
+      "swift": "mobile-swift/apps/mobile-swift/Makefile", "dart": "mobile-flutter/apps/mobile-flutter/Makefile"}
 bad = []
 for lang in m.VERIFY_RUNS_CHECK_FAST:
     if lang in ("go", "rust", "python"):
@@ -1833,7 +1850,7 @@ mut "the run step reads LANGUAGE without declaring it (static rule)" "$WF" "    
 " "" static
 # discovery runs verify only for a service (check-fast is a prerequisite of verify): behaviour on the assembled mixed tree
 m_mixed() { matches "$mixed" "$1"; }
-mut "discovery: a service also runs check-fast before verify" "$DISC" 'if u["kind"] in mc.MAKE_KINDS and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
+mut "discovery: a service also runs check-fast before verify" "$DISC" 'if mc.make_driven(u) and u["language"] in VERIFY_RUNS_CHECK_FAST and "verify" in out:' "if False:" m_mixed
 # step-level and job-level conditions
 mut "a step-level if never on the run-the-targets step" "$WF" "      - name: run the unit's targets
         env:" "      - name: run the unit's targets
@@ -1900,7 +1917,7 @@ mut "discovery: a catch-all Makefile is a skip, not a failure" "$DISC" 'elif st 
 mut "discovery: an unreadable Makefile is a skip, not a failure" "$DISC" 'elif st in ("catch-all", "error"):' 'elif st in ("catch-all",):' d_db_broken
 mut "discovery: optional targets are not detected (only the mandatory ones)" "$DISC" 'else list(ORDER)' 'else [t for t in ORDER if t in mandatory]' d_optional
 mut "discovery: a ts package's matrix entries drop the type check (typecheck)" "$DISC" 'for sc in mc.ts_steps(t)]' 'for sc in mc.ts_steps(t) if sc != "typecheck"]' d_optional
-mut "discovery: a ts package also asks verify (the type check and the tests would run twice)" "$DISC" '[t for t in ORDER if t != "verify"] if u["kind"] in mc.TS_KINDS' 'list(ORDER) if u["kind"] in mc.TS_KINDS' d_optional
+mut "discovery: a ts package also asks verify (the type check and the tests would run twice)" "$DISC" '[t for t in ORDER if t != "verify"] if mc.ts_unit(u)' 'list(ORDER) if mc.ts_unit(u)' d_optional
 mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
 mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")' '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "zig")' langtable
 
@@ -2347,6 +2364,9 @@ mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ g
 
 # ---- 3c mutants (they need mut(), defined above)
 CK="scripts/monorepo_check.py"
+mut "kind registry: app loses swift -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "dart")),' d_swift
+mut "kind registry: app loses dart -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "swift")),' d_swift dart
+mut "make_driven: a swift app is a pnpm unit again (MAKE_APP_LANGUAGES emptied) -> RED" "$CK" 'MAKE_APP_LANGUAGES = ("swift", "dart")' 'MAKE_APP_LANGUAGES = ()' d_swift
 mut "kind registry: service loses node -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")' '("go", "rust", "python", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")' d_nk
 mut "discovery: node left out of VERIFY_RUNS_CHECK_FAST (check-fast would run twice) -> RED" "$DISC" '"python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"' '"python", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"' d_nk
 mut "kind registry: service loses dotnet -> RED" "$CK" '("go", "rust", "python", "node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")' '("go", "rust", "python", "node", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")' d_nk
