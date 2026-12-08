@@ -289,11 +289,25 @@ greenmut "a backtick line with a backtick in its info text is no fence" alert-ru
 greenmut "exp_alerts written before alertname" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
     exp_alerts: []' 'exp_alerts: []
     alertname: SvcMetricsAbsent'
-# a test item without exp_alerts: ONE finding naming the file and the fix, not a misleading "no firing case"
-fresh; sub observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
-    exp_alerts: []' 'alertname: SvcMetricsAbsent'
-out="$("$check" $MANI "$work/u" 2>&1 || true)"
-if [ "$(grep -c '^FAIL alert-rules' <<<"$out")" = 1 ] && grep -Fq 'ruby.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`' <<<"$out"; then ok "a test item without exp_alerts -> one RED finding naming the file and the fix (alert-rules)"; else bad "a test item without exp_alerts gave: $(head -c 300 <<<"$out" | tr '\n' ' ')"; fi
+# a test item without a usable exp_alerts (omitted, bare, null, ~): ONE finding naming the file and what to add, not a misleading
+# "no firing/quiet case". promtool itself reads all four as "no alerts"; the check wants the quiet case STATED.
+undecl_case() { # name replacement-for-the-quiet-case's-exp_alerts-line
+  [ -z "${SELFTEST_RULE:-}" ] || [ "$SELFTEST_RULE" = alert-rules ] || return 0
+  fresh; sub observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' "$2"
+  local out; out="$("$check" $MANI "$work/u" 2>&1 || true)"
+  if [ "$(grep -c '^FAIL alert-rules' <<<"$out")" = 1 ] && grep -Fq 'ruby.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`' <<<"$out"; then ok "$1 -> exactly one RED finding naming the file and the fix (alert-rules)"; else bad "$1 gave: $(head -c 300 <<<"$out" | tr '\n' ' ')"; fi
+}
+undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
+undecl_case "a test item with a bare exp_alerts:" 'alertname: SvcMetricsAbsent
+    exp_alerts:'
+undecl_case "a test item with exp_alerts: null" 'alertname: SvcMetricsAbsent
+    exp_alerts: null'
+undecl_case "a test item with exp_alerts: ~" 'alertname: SvcMetricsAbsent
+    exp_alerts: ~'
+mutant "alert with only a firing case" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: Other
+    exp_alerts: []' 'SvcMetricsAbsent has no quiet case'
 fresh; sub observability/alerts/ruby.rules.test.yml 'rule_files:
 - ruby.rules.yml' 'rule_files:
 - other.rules.yml'; sub observability/alerts/ruby.rules.test.yml 'tests:

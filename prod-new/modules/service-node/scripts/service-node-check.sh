@@ -362,7 +362,9 @@ def test_cases(tl):
                 if tx.startswith("exp_alerts:"):
                     rest = tx[len("exp_alerts:"):].strip()
                     nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
-                    fired = (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2)
+                    if rest == "[]": fired = False
+                    elif rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2): fired = True
+                    else: fired = None  # bare, null or ~: promtool reads them as "no alerts" but the module wants a stated quiet case
             if name is not None: out.append((name, fired))
         i = k
     return out

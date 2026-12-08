@@ -515,7 +515,9 @@ def test_cases(tl):
                 if tx.startswith("exp_alerts:"):
                     rest = tx[len("exp_alerts:"):].strip()
                     nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
-                    fired = (rest.startswith("[") and rest != "[]") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2)
+                    if rest == "[]": fired = False
+                    elif rest.startswith("[") or (rest == "" and nxt[1].startswith("- ") and nxt[0] >= ii + 2): fired = True
+                    else: fired = None  # bare, null or ~: promtool reads them as "no alerts" but the module wants a stated quiet case
             if name is not None: out.append((name, fired))
         i = k
     return out
@@ -547,7 +549,7 @@ if rules_files:
     for rf in rules_files:
         tf, base = rf.replace(".rules.yml", ".rules.test.yml"), os.path.basename(rf)
         tsrc = read(tf)
-        fired, undecl = set(), []
+        fired, quiet, undecl = set(), set(), []
         if tsrc is None: fail("alert-rules", "%s has no sibling %s" % (rf, os.path.basename(tf)))
         else:
             tl = yml_lines(tsrc)
@@ -561,6 +563,7 @@ if rules_files:
                 if fi is None:
                     if nm not in undecl: undecl.append(nm)
                 elif fi: fired.add(nm)
+                else: quiet.add(nm)
             for nm in undecl: fail("alert-rules", "%s: the alert_rule_test for %s has no exp_alerts: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the list of expected alerts (a firing case)" % (os.path.basename(tf), nm))
         cur, ann, scal, seen = None, None, None, {}
         for ind, tx in yml_lines(read(rf) or ""):
@@ -580,6 +583,7 @@ if rules_files:
             elif rb[len("RUNBOOK.md#"):] not in anchors: fail("alert-rules", "alert %s runbook anchor %s has no matching ## heading in RUNBOOK.md" % (name, rb))
             elif name.lower() not in anchors: fail("alert-rules", "alert %s has no ## %s heading in RUNBOOK.md" % (name, name))
             if tsrc is not None and name not in undecl and name not in fired: fail("alert-rules", "alert %s has no firing case (a test with non-empty exp_alerts) in %s" % (name, os.path.basename(tf)))
+            if tsrc is not None and name not in undecl and name not in quiet: fail("alert-rules", "alert %s has no quiet case (a test with empty exp_alerts) in %s" % (name, os.path.basename(tf)))
 
 # ---- config-docs
 cfgsrc = read("lib/svc/shell/config.rb") or ""

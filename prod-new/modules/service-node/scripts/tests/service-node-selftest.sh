@@ -146,12 +146,18 @@ acontrol "heading after a closed ~~~ fence" observability/RUNBOOK.md '## SvcMetr
 acontrol "heading after a longer closing ~~~ fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'~~~\ncode\n~~~~~\n## SvcMetricsAbsent'
 acontrol "heading after a four-backtick fence holding a shorter three-backtick line" observability/RUNBOOK.md '## SvcMetricsAbsent' $'````\n```\n````\n## SvcMetricsAbsent'
 acontrol "a backtick line with a backtick in its info text is no fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'``` a`b\n## SvcMetricsAbsent'
-# a test item without exp_alerts: ONE finding naming the file and what to add, not a misleading "no quiet case"
-fresh
-if ! rsub "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' 'alertname: SvcMetricsAbsent'; then bad "missing exp_alerts: the mutation did not apply"; else
+# a test item without a usable exp_alerts (omitted, bare, null, ~): ONE finding naming the file and what to add, not a misleading
+# "no quiet case". promtool itself reads all four as "no alerts"; the check wants the quiet case STATED.
+undecl_case() { # name replacement-for-the-quiet-case's-exp_alerts-line
+  fresh
+  if ! rsub "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' "$2"; then bad "$1: the mutation did not apply"; return; fi
   out="$("$check" "$work/u" || true)"; line="$(grep '^FAIL alert-rules' <<<"$out")"
-  if [[ "$line" == *'node.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`'* && "$line" != *'no quiet case'* && "$line" != *'no firing case'* ]]; then ok "a test item without exp_alerts -> one RED finding that names the file and the fix (alert-rules)"; else bad "a test item without exp_alerts gave: $out"; fi
-fi
+  if [[ "$line" == *'node.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`'* && "$line" != *'; '* && "$line" != *'no quiet case'* && "$line" != *'no firing case'* ]]; then ok "$1 -> exactly one RED finding naming the file and the fix (alert-rules)"; else bad "$1 gave: $out"; fi
+}
+undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
+undecl_case "a test item with a bare exp_alerts:" $'alertname: SvcMetricsAbsent\n    exp_alerts:'
+undecl_case "a test item with exp_alerts: null" $'alertname: SvcMetricsAbsent\n    exp_alerts: null'
+undecl_case "a test item with exp_alerts: ~" $'alertname: SvcMetricsAbsent\n    exp_alerts: ~'
 acontrol "single-quoted runbook annotation" "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' "runbook: 'RUNBOOK.md#svcmetricsabsent'"
 
 lanes() { (cd "$work/u" && gates/lanes-cover.sh >/dev/null 2>&1); }
