@@ -249,6 +249,84 @@ mutant "runbook annotation dropped" alert-rules observability/alerts/ruby.rules.
 mutant "alert heading only inside a code fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '```
 ## SvcMetricsAbsent
 ```' 'SvcMetricsAbsent runbook anchor'
+mutant "heading inside a ~~~ fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~
+## SvcMetricsAbsent
+~~~' 'SvcMetricsAbsent runbook anchor'
+mutant "heading inside a ~~~ fence with an info string" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~text
+## SvcMetricsAbsent
+~~~' 'SvcMetricsAbsent runbook anchor'
+mutant "heading inside a backtick fence holding a ~~~ line" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '```
+~~~
+## SvcMetricsAbsent
+~~~
+```' 'SvcMetricsAbsent runbook anchor'
+mutant "a shorter fence line does not close a longer fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '````
+```
+## SvcMetricsAbsent
+```
+````' 'SvcMetricsAbsent runbook anchor'
+mutant "a closing fence with an info string does not close" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '```
+``` x
+## SvcMetricsAbsent
+```' 'SvcMetricsAbsent runbook anchor'
+greenmut() { [ -z "${SELFTEST_RULE:-}" ] || [ "$2" = "$SELFTEST_RULE" ] || return 0; fresh; sub "$3" "$4" "$5"
+  local out; out="$("$check" $MANI "$work/u" 2>&1)"
+  if [ "$out" = "service-ruby-check: ok" ]; then ok "$1 -> stays GREEN ($2)"; else bad "$1 went red: $(head -c 200 <<<"$out" | tr '\n' ' ')"; fi; }
+greenmut "heading after a closed ~~~ fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~
+code
+~~~
+## SvcMetricsAbsent'
+greenmut "heading after a longer closing ~~~ fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '~~~
+code
+~~~~~
+## SvcMetricsAbsent'
+greenmut "heading after a four-backtick fence holding a shorter three-backtick line" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '````
+```
+````
+## SvcMetricsAbsent'
+greenmut "a backtick line with a backtick in its info text is no fence" alert-rules observability/RUNBOOK.md '## SvcMetricsAbsent' '``` a`b
+## SvcMetricsAbsent'
+greenmut "exp_alerts written before alertname" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'exp_alerts: []
+    alertname: SvcMetricsAbsent'
+# a test item without a usable exp_alerts (omitted, bare, null, ~): ONE finding naming the file and what to add, not a misleading
+# "no firing/quiet case". promtool itself reads all four as "no alerts"; the check wants the quiet case STATED.
+undecl_case() { # name replacement-for-the-quiet-case's-exp_alerts-line
+  [ -z "${SELFTEST_RULE:-}" ] || [ "$SELFTEST_RULE" = alert-rules ] || return 0
+  fresh; sub observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' "$2"
+  local out; out="$("$check" $MANI "$work/u" 2>&1 || true)"
+  if [ "$(grep -c '^FAIL alert-rules' <<<"$out")" = 1 ] && grep -Fq 'ruby.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`' <<<"$out"; then ok "$1 -> exactly one RED finding naming the file and the fix (alert-rules)"; else bad "$1 gave: $(head -c 300 <<<"$out" | tr '\n' ' ')"; fi
+}
+undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
+undecl_case "a test item with a bare exp_alerts:" 'alertname: SvcMetricsAbsent
+    exp_alerts:'
+undecl_case "a test item with exp_alerts: null" 'alertname: SvcMetricsAbsent
+    exp_alerts: null'
+undecl_case "a test item with exp_alerts: ~" 'alertname: SvcMetricsAbsent
+    exp_alerts: ~'
+mutant "alert with only a firing case" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: Other
+    exp_alerts: []' 'SvcMetricsAbsent has no quiet case'
+greenmut "a quiet case written [ ]" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: SvcMetricsAbsent
+    exp_alerts: [ ]'
+greenmut "a quiet case with an inline comment" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts: []' 'alertname: SvcMetricsAbsent
+    exp_alerts: []  # quiet'
+greenmut "a firing case with a comment before its block list" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:' 'alertname: SvcMetricsAbsent
+    exp_alerts:  # fires
+    - exp_labels:'
+mutant "the only firing case becomes [ ]" alert-rules observability/alerts/ruby.rules.test.yml 'alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:' 'alertname: SvcMetricsAbsent
+    exp_alerts: [ ]
+  - eval_time: 10m
+    alertname: Other
+    exp_alerts:
+    - exp_labels:' 'SvcMetricsAbsent has no firing case'
 fresh; sub observability/alerts/ruby.rules.test.yml 'rule_files:
 - ruby.rules.yml' 'rule_files:
 - other.rules.yml'; sub observability/alerts/ruby.rules.test.yml 'tests:

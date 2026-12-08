@@ -17,6 +17,7 @@ Scale: Memory needed is rows x columns x bytes per cell, times the number of sim
 - Use arrays with named dimensions for gridded data (time x location x variable), and tables for sparse or ragged records; converting a sparse table to a dense array multiplies memory by the inverse of its density. [own: dense storage pays for every empty cell]
 - Persist intermediate results as columnar files partitioned like the source, so a rerun reads only what changed. [own: ties to the layout rules in the columnar card]
 - Pin library and file-format versions in the job definition. [own: numeric and datetime behaviour changes across versions]
+- When data outgrows one machine but analysts want the same table-style calls, use a dataframe API that compiles to an optimized distributed plan rather than rewriting the logic as hand-written map and reduce steps; expect execution to be deferred, so measure and debug at the plan level. [cite: paper:spark-sql]
 ## Avoid
 - Production pipelines whose correctness depends on an interactive notebook's cell order. [own: hidden state makes reruns differ]
 - Row-by-row loops over a dataframe where a vectorised operation exists. [own: interpreter overhead per row dominates the arithmetic]

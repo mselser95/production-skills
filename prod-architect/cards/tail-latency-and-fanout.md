@@ -28,6 +28,8 @@ Scale: With a 1 percent slow rate per backend, the chance that a request sees at
   "retryThrottling": {"maxTokens": 10, "tokenRatio": 0.1}
 }
 ```
+- Where backends differ in speed or may stutter, split work by pull from a shared queue or in proportion to observed rate and not in equal fixed shares: an equal split makes the whole request as slow as its slowest share. Keep equal shares only when backends are alike and their speed is steady. [cite: paper:fail-stutter-fault-tolerance]
+- Where many requests share one connection over lossy or mobile paths, one lost packet on an ordered byte stream stalls every request behind it and inflates the tail; prefer a transport that recovers loss per stream, and keep the simpler transport on low-loss datacenter paths where that stall is rare. [cite: paper:quic-transport-protocol]
 ## Avoid
 - Retrying every timed-out call at every layer, which multiplies load by a power of the depth and starts a retry storm. [own: retry amplification is multiplicative across layers]
 - Alerting only on mean or median latency. [cite: paper:tail-scale]

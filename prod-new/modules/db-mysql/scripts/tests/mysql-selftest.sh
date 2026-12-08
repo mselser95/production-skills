@@ -28,6 +28,13 @@ j = [k for k, l in enumerate(L) if "--prepare" in l and not l.startswith("#")][0
 open(p, "w").write("\n".join(L))
 PYE
 }
+# dead_as FILE LINE KIND: replace the one real line LINE by a decoy that keeps its text but can never run: iffalse (then-branch of `if false`), whilefalse (body of
+# `while false`), elsedead (else-branch of `if true`), heredoc (body of a printed `cat <<`). Refuses (via sub) when LINE is absent or nothing changed.
+dead_as() { local f=$1 l=$2 k=$3 r
+  case $k in iffalse) r=$'if false; then\n'"$l"$'\nfi';; whilefalse) r=$'while false; do\n'"$l"$'\ndone';;
+    elsedead) r=$'if true; then\n:\nelse\n'"$l"$'\nfi';; heredoc) r=$'cat <<'"'"'ZZ'"'"$'\n'"$l"$'\nZZ';; *) return 1;; esac
+  sub "$f" "$l" "$r"; }
+BPW='printf '"'"'mysql_backup_last_success_timestamp_seconds %s\n'"'"' "$(date +%s)" > "$prom.tmp"'
 appendf() { printf '%s\n' "$2" >> "$1"; }
 DG=sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
 ZERO="'*0000000000000000000000000000000000000000'"
@@ -241,6 +248,21 @@ mut METRICS      'sub mysql/bootstrap/backup.sh "printf '"'"'mysql_backup_last_s
 printf '"'"'mysql_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$prom.tmp\"
 fi"'
 mut METRICS      'sub mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" "mv /x/other.tmp /x/y.prom"'
+# structural decoys (dead code that only LOOKS like the required statement): the stamp write in `while false`, in the else of `if true`, in a printed heredoc; the mv likewise
+mut METRICS      'dead_as mysql/bootstrap/backup.sh "$BPW" whilefalse'
+mut METRICS      'dead_as mysql/bootstrap/backup.sh "$BPW" elsedead'
+mut METRICS      'dead_as mysql/bootstrap/backup.sh "$BPW" heredoc'
+mut METRICS      'dead_as mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" whilefalse'
+# order decoy: the REAL stamp write and mv are removed, a live copy of both sits BEFORE the --prepare line (an earlier occurrence must not satisfy the order)
+mut METRICS      'sub mysql/bootstrap/backup.sh "$BPW" ":" && sub mysql/bootstrap/backup.sh "mv \"\$prom.tmp\" \"\$prom\"" ":" && sub mysql/bootstrap/backup.sh "mariadb-backup --defaults-extra-file=\"\$cnf\" --prepare" "$BPW
+mv \"\$prom.tmp\" \"\$prom\"
+mariadb-backup --defaults-extra-file=\"\$cnf\" --prepare"'
+# other required statements of a script (what RUNS): migrate.sh option file, tls-init exporter option file
+mut TLS          'dead_as mysql/bootstrap/migrate.sh "mk_cnf \"\$CNF_M\" app_migrator /run/secrets/mysql_migrator_password tcp" iffalse'
+mut TLS          'dead_as mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" whilefalse'
+mut TLS          'dead_as mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" heredoc'
+mut TLS          'dead_as mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" elsedead'
+mut TLS          'sub mysql/bootstrap/tls-init.sh "mk_cnf exporter_cnf monitor mysql_monitor_password exporter" "if false; then mk_cnf exporter_cnf monitor mysql_monitor_password exporter; else :; fi"'
 mut METRICS      'sub mysql/observability/alerts/mysql.rules.yml "time() - mysql_backup_last_success_timestamp_seconds > 90000" "time() - mysql_backup_other_seconds > 90000"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 30;" "ALTER USER '"'"'app_rw'"'"'@'"'"'%'"'"' REQUIRE SSL;"'
 mut ROLE         'sub $RL "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 60;" "ALTER USER '"'"'app_ro'"'"'@'"'"'%'"'"' REQUIRE SSL WITH MAX_STATEMENT_TIME 0;"'
@@ -415,6 +437,64 @@ yaml_case green reordered-block 'units:\n  - path: mysql\n    id: mysql\n    lan
 yaml_case red block-wrong-language 'units:\n  - id: "mysql"\n    kind: "database"\n    language: "zz"\n    path: "mysql"\n'
 yaml_case red flow-wrong-path 'units:\n  - { id: "mysql", kind: "database", language: "mysql", path: "zz" }\n'
 yaml_case red no-units 'name: demo\n'
+# ---- live_sh unit cases: the reducer driven DIRECTLY (mysql-check.sh --live-sh), table-driven; each case is one ok/failed. `K` markers must survive, `D` markers must be gone. ----
+# The last case is a property over the real bootstrap scripts: every non-comment line survives except those in a provably dead block (expected dropped count per file: 0 today).
+LVPY=$T/lv.py
+cat > "$LVPY" <<'PYE'
+import os, subprocess, sys
+from collections import Counter
+CASES = [  # (name, snippet, must keep, must drop)
+ ("while-false", "while false; do\nD1\ndone\nK1", ["K1"], ["D1"]),
+ ("else-of-if-true", "if true; then\nK1\nelse\nD1\nfi", ["K1"], ["D1"]),
+ ("printed-heredoc", "cat <<'X'\nD1\nX\nK1", ["K1"], ["D1"]),
+ ("colon-heredoc", ": <<X\nD1\nX\nK1", ["K1"], ["D1"]),
+ ("if-false", "if false; then\nD1\nfi\nK1", ["K1"], ["D1"]),
+ ("control-lines-live-text", "if ! mig app < \"$f\"; then\nK1\nfi\nwhile read -r x; do\nK2\ndone < <(led -N K3)\nfor f in K4; do\nK5\ndone\ncase $x in\n a) K6;;\nesac", ["K1", "mig app", "K2", "K3", "K4", "K5", "K6"], []),
+ ("heredoc-word-in-quotes", "echo \"use <<END\"\nK1\nK2", ["K1", "K2"], []),
+ ("arith-shift", "x=$((1<<3))\nK1\n3\nif false; then\nD1\nfi\nK2", ["K1", "K2"], ["D1"]),
+ ("dash-heredoc-tabs", "cat <<-X\n\tD1\n\tX\nK1", ["K1"], ["D1"]),
+ ("heredoc-writes-file", "cat > /f <<'X'\nK1\nX\nK2", ["K1", "K2"], []),
+ ("heredoc-piped", "cat <<X | mariadb\nK1\nX\nK2", ["K1", "K2"], []),
+ ("heredoc-feeds-command", "mariadb <<SQL\nK1\nSQL\nK2", ["K1", "K2"], []),
+ ("one-liner-fi-comment", "if true; then K1; fi # c\nif false; then\nD1\nfi\nK2", ["K1", "K2"], ["D1"]),
+ ("loop-done-redirect", "while false; do\nD1\ndone < f\nK1", ["K1"], ["D1"]),
+ ("fi-comment-pops", "if false; then\nD1\nfi # c\nK1", ["K1"], ["D1"]),
+ ("one-line-false-else-live", "if false; then D1; else K1; fi\nK2", ["K1", "K2"], ["D1"]),
+ ("one-line-true-else-dead", "if true; then K1; else D1; fi\nK2", ["K1", "K2"], ["D1"]),
+ ("one-line-quoted-else-kept", "if true; then mk \"x; else y\" K1; else D1; fi\nK2", ["K1", "K2"], []),
+ ("one-line-nested-if-kept", "if true; then if y; then K1; else K3; fi; else D1; fi\nK2", ["K1", "K3", "K2"], []),
+ ("one-line-false-dead", "if false; then D1; fi\nK1", ["K1"], ["D1"]),
+ ("elif-is-live", "if false; then\nD1\nelif x; then\nK1\nfi", ["K1"], ["D1"]),
+ ("nested-dead", "if true; then\nif false; then\nD1\nfi\nK1\nelse\nD2\nfi", ["K1"], ["D1", "D2"]),
+]
+REAL = {"backup.sh": 0, "healthcheck.sh": 0, "migrate.sh": 0, "tls-init.sh": 0, "lib.sh": 0}   # dropped non-comment lines expected per real bootstrap script
+if sys.argv[1] == "count": print(len(CASES) + 1); sys.exit(0)
+check, T, bootstrap = sys.argv[2:5]
+d = T + "/lv"; os.makedirs(d, exist_ok=True)
+files = []
+for i, (name, snip, _, _) in enumerate(CASES): p = "%s/%02d.sh" % (d, i); open(p, "w").write(snip + "\n"); files.append(p)
+real = sorted(f for f in os.listdir(bootstrap) if f.endswith(".sh")); files += [bootstrap + "/" + f for f in real]
+raw = subprocess.run(["bash", check, "--live-sh"] + files, capture_output=True, text=True).stdout
+got = {}; cur = None
+for ln in raw.split("\n"):
+    if ln.startswith("### "): cur = ln[4:]; got[cur] = []
+    elif cur is not None: got[cur].append(ln)
+def done(i, ok, msg):
+    open("%s/r.lv%d.%s" % (T, i, "ok" if ok else "bad"), "w").close(); print(("RED  live_sh " if ok else "FAIL live_sh ") + msg)
+for i, (name, snip, keep, drop) in enumerate(CASES):
+    out = "\n".join(got.get(files[i], []))
+    bad = ["lost " + k for k in keep if k not in out] + ["kept " + k for k in drop if k in out]
+    done(i, not bad, name + ("" if not bad else ": " + ", ".join(bad)))
+diffs = []
+for f in real:
+    src = [l for l in open(bootstrap + "/" + f).read().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    kept = [l for l in got.get(bootstrap + "/" + f, []) if l.strip()]
+    lost = list((Counter(src) - Counter(kept)).elements())   # multiset: one of several identical `fi`/`done` lines may not vanish
+    if len(lost) != REAL.get(f, 0): diffs.append("%s: dropped %d (want %s): %s" % (f, len(lost), REAL.get(f, 0), lost[:3]))
+done(len(CASES), not diffs, "real bootstrap scripts keep every live line" + ("" if not diffs else ": " + "; ".join(diffs)))
+PYE
+LVN=$(python3 -I "$LVPY" count); n=$((n + LVN))
+if [ -z "$CNT" ]; then python3 -I "$LVPY" run "$CHECK" "$T" "$MOD/mysql/bootstrap"; fi
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----
@@ -430,7 +510,7 @@ cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ if (f != "") close(f); id=
 for jf in "$T"/job.*; do
   [ -e "$jf" ] || continue
   id=${jf##*/job.}; rule=$(<"$jf"); rc=$(cat "$T/rc.$id" 2>/dev/null || echo missing); o=$(cat "$T/out.$id" 2>/dev/null || true)
-  if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -q "^FAIL $rule:" <<<"$o"; then echo "RED  $rule"; : > "$T/r.$id.ok"; else echo "FAIL $rule: stayed green or wrong rule [$(head -c 90 "$T/cmd.$id")]: $(grep -m1 '^FAIL' <<<"$o")"; : > "$T/r.$id.bad"; fi
+  if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -q "^FAIL $rule:" <<<"$o"; then echo "RED  $rule"; : > "$T/r.$id.ok"; else echo "FAIL $rule: stayed green or wrong rule [$(head -c 160 "$T/cmd.$id")]: $(grep -m1 '^FAIL' <<<"$o")"; : > "$T/r.$id.bad"; fi
 done
 
 ok=$(find "$T" -maxdepth 1 -name 'r.*.ok' | wc -l | tr -d ' '); bad=$(find "$T" -maxdepth 1 -name 'r.*.bad' | wc -l | tr -d ' ')

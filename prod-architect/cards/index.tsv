@@ -183,3 +183,21 @@ paper:sparrow	Sparrow: Distributed, Low Latency Scheduling	Ousterhout et al.	201
 paper:omega	Omega: flexible, scalable schedulers for large compute clusters	Schwarzkopf et al.	2013	EuroSys	https://research.google/pubs/omega-flexible-scalable-schedulers-for-large-compute-clusters/	distributed	scheduling
 paper:dryad	Dryad: Distributed Data-parallel Programs from Sequential Building Blocks	Isard et al.	2007	EuroSys	https://www.microsoft.com/en-us/research/publication/dryad-distributed-data-parallel-programs-from-sequential-building-blocks/	distributed	batch
 paper:cloud-programming-simplified	Cloud Programming Simplified: A Berkeley View on Serverless Computing	Jonas et al.	2019	arXiv:1902.03383	https://arxiv.org/abs/1902.03383	distributed	deployment
+paper:samza-stateful-stream-processing	Samza: Stateful Scalable Stream Processing at LinkedIn	Noghabi et al.	2017	PVLDB	https://doi.org/10.14778/3137765.3137770	distributed	queues/streams
+paper:storm-at-twitter	Storm@Twitter	Toshniwal et al.	2014	SIGMOD	https://doi.org/10.1145/2588555.2595641	distributed	queues/streams
+paper:twitter-heron	Twitter Heron: Stream Processing at Scale	Kulkarni et al.	2015	SIGMOD	https://doi.org/10.1145/2723372.2742788	distributed	queues/streams
+paper:naiad	Naiad: A Timely Dataflow System	Murray et al.	2013	SOSP	https://doi.org/10.1145/2517349.2522738	distributed	queues/streams
+paper:zab-primary-backup-broadcast	Zab: High-performance Broadcast for Primary-Backup Systems	Junqueira, Reed and Serafini	2011	DSN	https://doi.org/10.1109/DSN.2011.5958223	distributed	consensus
+paper:vector-timestamps-fidge	Timestamps in Message-Passing Systems That Preserve the Partial Ordering	Fidge	1988	Australian Computer Science Conference	https://zoo.cs.yale.edu/classes/cs426/2012/lab/bib/fidge88timestamps.pdf	distributed	replication
+paper:virtual-time-global-states-mattern	Virtual Time and Global States of Distributed Systems	Mattern	1989	Workshop on Parallel and Distributed Algorithms (North-Holland)	https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf	distributed	replication
+paper:eventually-consistent-vogels	Eventually Consistent	Vogels	2009	Communications of the ACM	https://doi.org/10.1145/1435417.1435432	distributed	replication
+paper:fail-stutter-fault-tolerance	Fail-Stutter Fault Tolerance	Arpaci-Dusseau and Arpaci-Dusseau	2001	HotOS	n/a (no stable direct link verified)	distributed	reliability/ops
+paper:canopy-performance-tracing	Canopy: An End-to-End Performance Tracing and Analysis System	Kaldor et al.	2017	SOSP	https://doi.org/10.1145/3132747.3132749	distributed	observability
+paper:bw-tree	The Bw-Tree: A B-tree for New Hardware Platforms	Levandoski, Lomet and Sengupta	2013	ICDE	https://doi.org/10.1109/ICDE.2013.6544834	monolith	storage
+paper:hekaton-memory-optimized-oltp	Hekaton: SQL Server's Memory-Optimized OLTP Engine	Diaconu et al.	2013	SIGMOD	https://doi.org/10.1145/2463676.2463710	monolith	transactions
+paper:ceph-distributed-file-system	Ceph: A Scalable, High-Performance Distributed File System	Weil et al.	2006	OSDI	https://www.usenix.org/conference/osdi-06/ceph-scalable-high-performance-distributed-file-system	distributed	storage
+paper:monetdb-x100	MonetDB/X100: Hyper-Pipelining Query Execution	Boncz, Zukowski and Nes	2005	CIDR	https://www.cidrdb.org/cidr2005/papers/P19.pdf	monolith	databases/query
+paper:volcano-exchange-parallelism	Encapsulation of Parallelism in the Volcano Query Processing System	Graefe	1990	SIGMOD	https://doi.org/10.1145/93597.98720	monolith	databases/query
+paper:spark-sql	Spark SQL: Relational Data Processing in Spark	Armbrust et al.	2015	SIGMOD	https://doi.org/10.1145/2723372.2742797	distributed	analytics
+paper:one-size-fits-all	One Size Fits All: An Idea Whose Time Has Come and Gone	Stonebraker and Cetintemel	2005	ICDE	https://doi.org/10.1109/ICDE.2005.1	monolith	databases/query
+paper:flumejava	FlumeJava: Easy, Efficient Data-Parallel Pipelines	Chambers et al.	2010	PLDI	https://doi.org/10.1145/1806596.1806638	distributed	batch

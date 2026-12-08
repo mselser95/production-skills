@@ -136,6 +136,33 @@ fresh; rm -rf "$work/u/observability/alerts"
 out="$("$check" "$work/u" || true)"
 if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'ships alert rules'* ]]; then ok "alerts directory deleted -> RED (alert-rules)"; else bad "alerts directory deleted stayed green: $out"; fi
 acontrol "exp_alerts written before alertname" "$RTEST" $'- eval_time: 10m\n    alertname: SvcMetricsAbsent\n    exp_alerts: []' $'- eval_time: 10m\n    exp_alerts: []\n    alertname: SvcMetricsAbsent'
+# fences follow CommonMark: closer = same char, at least as long, no info string; an opener's info string is allowed
+amutant "heading inside a ~~~ fence with an info string" observability/RUNBOOK.md '## SvcMetricsAbsent' $'~~~text\n## SvcMetricsAbsent\n~~~' 'has no ## SvcMetricsAbsent heading'
+amutant "heading inside a ~~~ fence holding a backtick-fence line" observability/RUNBOOK.md '## SvcMetricsAbsent' $'~~~\n```\n## SvcMetricsAbsent\n```\n~~~' 'has no ## SvcMetricsAbsent heading'
+amutant "heading inside a backtick fence holding a ~~~ line" observability/RUNBOOK.md '## SvcMetricsAbsent' $'```\n~~~\n## SvcMetricsAbsent\n~~~\n```' 'has no ## SvcMetricsAbsent heading'
+amutant "a shorter fence line does not close a longer fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'````\n```\n## SvcMetricsAbsent\n```\n````' 'has no ## SvcMetricsAbsent heading'
+amutant "a closing fence with an info string does not close" observability/RUNBOOK.md '## SvcMetricsAbsent' $'```\n``` x\n## SvcMetricsAbsent\n```' 'has no ## SvcMetricsAbsent heading'
+acontrol "heading after a closed ~~~ fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'~~~\ncode\n~~~\n## SvcMetricsAbsent'
+acontrol "heading after a longer closing ~~~ fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'~~~\ncode\n~~~~~\n## SvcMetricsAbsent'
+acontrol "heading after a four-backtick fence holding a shorter three-backtick line" observability/RUNBOOK.md '## SvcMetricsAbsent' $'````\n```\n````\n## SvcMetricsAbsent'
+acontrol "a backtick line with a backtick in its info text is no fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'``` a`b\n## SvcMetricsAbsent'
+# a test item without a usable exp_alerts (omitted, bare, null, ~): ONE finding naming the file and what to add, not a misleading
+# "no quiet case". promtool itself reads all four as "no alerts"; the check wants the quiet case STATED.
+undecl_case() { # name replacement-for-the-quiet-case's-exp_alerts-line
+  fresh
+  if ! rsub "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' "$2"; then bad "$1: the mutation did not apply"; return; fi
+  out="$("$check" "$work/u" || true)"; line="$(grep '^FAIL alert-rules' <<<"$out")"
+  if [[ "$line" == *'node.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`'* && "$line" != *'; '* && "$line" != *'no quiet case'* && "$line" != *'no firing case'* ]]; then ok "$1 -> exactly one RED finding naming the file and the fix (alert-rules)"; else bad "$1 gave: $out"; fi
+}
+undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
+undecl_case "a test item with a bare exp_alerts:" $'alertname: SvcMetricsAbsent\n    exp_alerts:'
+undecl_case "a test item with exp_alerts: null" $'alertname: SvcMetricsAbsent\n    exp_alerts: null'
+undecl_case "a test item with exp_alerts: ~" $'alertname: SvcMetricsAbsent\n    exp_alerts: ~'
+# spellings of the quiet and the firing declaration that promtool accepts: spaces inside [], an inline comment, a comment before a block list
+acontrol "a quiet case written [ ]" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts: [ ]'
+acontrol "a quiet case with an inline comment" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' $'alertname: SvcMetricsAbsent\n    exp_alerts: []  # quiet'
+acontrol "a firing case with a comment before its block list" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: SvcMetricsAbsent\n    exp_alerts:  # fires\n    - exp_labels:'
+amutant "the only firing case becomes [ ]" "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts:\n    - exp_labels:' $'alertname: SvcMetricsAbsent\n    exp_alerts: [ ]\n  - eval_time: 10m\n    alertname: Other\n    exp_alerts:\n    - exp_labels:' 'SvcMetricsAbsent has no firing case'
 acontrol "single-quoted runbook annotation" "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' "runbook: 'RUNBOOK.md#svcmetricsabsent'"
 
 lanes() { (cd "$work/u" && gates/lanes-cover.sh >/dev/null 2>&1); }

@@ -17,6 +17,7 @@ Scale: The switch to consider is random-key writes whose index working set excee
 - On a merge store, add a probabilistic membership filter per run so point reads skip runs that cannot hold the key. [cite: paper:space-time-trade-offs] [cite: paper:bigtable]
 - On a B-tree, cut size and page splits with fill factor, duplicate-key compaction in the index and ordered inserts. [cite: paper:modern-b-tree-techniques] [tools: db-postgres]
 - Reverse to a B-tree when read latency tails or compaction debt cost more than the write savings. [own: reversal rule from operating practice]
+- On a many-core server where page latches or lock waits on hot pages show up as a measured share of CPU, consider a latch-free B-tree: logical page ids resolve to physical locations through a table changed by compare-and-swap, and each update prepends a small delta to the page's chain instead of rewriting the page, with chains consolidated past a length limit. Reads then walk the chain, so cap its length; stay with an ordinary B-tree when latch contention is not measured. [cite: paper:bw-tree]
 ## Avoid
 - Choosing from benchmark headlines without your key size, value size and update ratio. [own: benchmarks rarely transfer across workloads]
 - Running a merge store near disk-full: merging needs headroom. [own: operating practice from past incidents]

@@ -19,6 +19,7 @@ Scale: Applies when write regions exceed one or when offline clients exist; conf
 - Do not expect convergent types to keep invariants such as balance at or above zero or uniqueness; those need a single owner or coordination. [own: convergence guarantees equal state, not constraint preservation]
 - Make every merge function associative, commutative and idempotent, and test it with randomized orderings. [own: these three properties are what convergence needs]
 - Before choosing timestamp-wins, check the data survives three faults: a writer with a lagging clock silently losing to older data, two writes in quick sequence looking identical to concurrent ones, and equal stamps needing a tiebreaker that can itself invert cause and effect. [cite: ddia1:ch08 §Timestamps for ordering events]
+- Classify every pair of versions by their vectors before merging: when one dominates, keep it and discard the other as stale, and treat only incomparable pairs as true conflicts for the merge rule; treating every pair as a conflict forces needless merges, and comparing timestamps instead silently drops one of two truly concurrent writes. [cite: paper:vector-timestamps-fidge] [cite: paper:virtual-time-global-states-mattern]
 ## Avoid
 - Last-write-wins on data where both writes matter; Dynamo lists it only as one reconciliation option. [own: the Dynamo paper does not endorse it for such data]
 - A CRDT chosen only because it exists, when a single owner would remove the conflict. [own: simpler ownership is cheaper to operate]

@@ -22,6 +22,8 @@ SET max_parallel_workers_per_gather = 4;
 SET parallel_setup_cost = 500;
 EXPLAIN (ANALYZE) SELECT count(*) FROM events WHERE kind = 'x';
 ```
+- Keep two sizes apart: the work unit handed to a worker is chosen for load balance, the vector inside it for cache fit, so a unit holds many vectors and changing one knob does not force the other. [cite: paper:morsel-driven-parallelism]
+- To parallelise a plan built from row-at-a-time iterators, insert an exchange operator where data must be repartitioned or gathered and leave every other operator unchanged and unaware of it: the exchange runs its input side in separate processes, routes rows by a partition function, and hands them to consumers through the same next-row interface. Use run-time work-unit hand-out instead when skew leaves a fixed partition function unbalanced. [cite: paper:volcano-exchange-parallelism]
 ## Avoid
 - Hash-partitioning the input into exactly one piece per worker when the key is skewed: the worker that gets the hot key sets the finishing time of the query. [cite: paper:morsel-driven-parallelism]
 - Turning parallelism up on an OLTP primary during traffic; analytical scans compete with transactions for the same cores and cache. [own: the primary's latency budget is spent on transactions first]

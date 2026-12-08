@@ -1,0 +1,7 @@
+{
+ "step": "0001",
+ "name": "baseline",
+ "action": "apply_schema",
+ "destructive": false,
+ "params": {}
+}
