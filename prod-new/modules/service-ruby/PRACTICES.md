@@ -110,7 +110,7 @@ decisions are the template's, the reasons are ours.
 
 ## Audit, shutdown, seeded faults
 - `make audit-update` fetches ruby-advisory-db into `IN_RUBY_ADVISORY`; `make audit` is offline (`--no-update`) and fails closed
-  when the database is missing. The nightly job and the `verify` job run both.
+  when the database is missing. The `verify` job runs both on every pull request and push. There is no nightly job and no scheduled trigger (the check refuses one): an advisory published after the last push is not caught until the next one. A team that wants a nightly audit adds a schedule in its OWN repository, knowingly.
 - `test/unit/test_shutdown_inflight.rb` starts the real Puma configuration, holds a 2 s request in flight, sends SIGTERM and
   asserts: readiness flips to 503 while the listener is still open, the in-flight request completes with its body, the process
   exits 0, and new connections are then refused.

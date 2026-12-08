@@ -43,7 +43,8 @@
 #   zone-graph       second signal next to the Ripper gate (raw lines, comments blanked): require_relative literals, no reflection/ENV in pure zones;
 #                    the PARSER rules (zones, purity allowlist, comments, test sources) live in gates/boundary.rb and run in the unit gate
 #   alert-rules      (only when observability/alerts/*.rules.yml exists) sibling test, image.lock with prometheus.image/tag/digest (sha256 + 64 hex), RUNBOOK.md with a ## heading per alert matching its runbook annotation
-#   workflow         (only when the unit ships one) minimal permissions, SHA-pinned uses, paths filter, no swallowed failure
+#   workflow         (only when the unit ships one) minimal permissions, SHA-pinned uses, paths filter, no swallowed failure,
+#                    no `schedule:` or `cron:` trigger (no scheduled workflows: `make audit-update audit` runs in the verify job)
 #   module-json      (only with --manifest) module.json is valid JSON without duplicate keys and consistent
 set -uo pipefail
 manifest=0; dir=""; mode=check
@@ -97,7 +98,7 @@ def sha(rel):
 PINS = {
     ".bundle/config": "85965b5630d46dde45d8aa138ba8faee97fa6d8a490e1ec7fb1c4569c62cd0cb",
     ".dockerignore": "186341b2045c5fe13a54c6263175b81fb99e936b73c9a01a3cc9359e145d51df",
-    ".github/workflows/ruby-unit.yml": "eea9f901f09a081d5f8fe0d554f85cca97afa17c48436540d54c3668fbd581be",
+    ".github/workflows/ruby-unit.yml": "3fc8abbf6604be87fa3fe953759163794440c2373e2971f9abf5847fa6a5d0e8",
     ".gitignore": "d42f99abdd19051fce0baa7b58d9273c9fafe04ad05346529a475288d2f8476b",
     ".rubocop.yml": "0941af9b3678bfa1066d378c04e9726c677e8f2ae5ef6dfd910d17b7ee79515d",
     ".ruby-version": "5e6d0de69c342ec48070e2bdd9c68fe4c7ae9d59a01d1e3d5ddbff022da32828",
@@ -775,6 +776,7 @@ for wf in workflows:
     for u in re.findall(r"uses:\s*(\S+)", w):
         if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u): fail("workflow", "%s: uses %s is not pinned to a 40-hex SHA" % (wf, u))
     if re.search(r"continue-on-error|\|\|\s*(true|:)|secrets\.", w, re.I): fail("workflow", "%s: continue-on-error, swallowed failure or secret reference" % wf)
+    if re.search(r"^\s*schedule:|\bcron:", w, re.M): fail("workflow", "%s: the workflow defines a schedule (no scheduled workflows: the audit runs in the verify job on every pull request and push)" % wf)
     paths = set(re.findall(r"^[ \t]+- [\"']?([^\"'\n]+?)[\"']?[ \t]*$", w, re.M))
     for need in ("Gemfile", "Gemfile.lock", "lib/**", "Dockerfile", "image.lock"):
         if need not in paths: fail("workflow", "%s: paths filter lacks %s" % (wf, need))

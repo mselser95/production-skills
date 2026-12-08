@@ -187,6 +187,10 @@ pinned ".dockerignore edited"             .dockerignore '# x'
 pinned "workflow continue-on-error"       .github/workflows/ruby-unit.yml 'continue-on-error: true'
 pinned "workflow || true"                 .github/workflows/ruby-unit.yml '# run: make verify || true'
 pinned "coverage.rb floor edited"         gates/coverage.rb '# x'
+# a schedule: the anchor occurs exactly once (sub asserts it applies; the count below asserts it is the only one); the unmutated control above is green
+[ "$(grep -c '^  workflow_call:$' "$pristine/.github/workflows/ruby-unit.yml")" = 1 ] || bad "schedule mutation: the anchor is not exactly once in the workflow"
+mutant "workflow defines a schedule"        workflow .github/workflows/ruby-unit.yml $'  workflow_call:\n' $'  schedule:\n    - cron: "1 2 * * *"\n  workflow_call:\n' 'defines a schedule'
+mutant "workflow bare cron key"             workflow .github/workflows/ruby-unit.yml $'  workflow_call:\n' $'  workflow_call:\n    cron: "1 2 * * *"\n' 'defines a schedule'
 fresh; rm "$work/u/.github/workflows/ruby-unit.yml"; expect "workflow deleted (single layout)" pinned-infra 'ruby-unit.yml is missing'
 # the monorepo layout: the one workflow copy sits at the repo root above the unit; a changed root copy is still caught
 mkdir -p "$work/mono/.github/workflows" "$work/mono/services"; cp "$pristine/.github/workflows/ruby-unit.yml" "$work/mono/.github/workflows/"
