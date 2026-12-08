@@ -3450,3 +3450,29 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
   rust pinned image + module check; cpp x86_64 never run; binary-level corrupt-journal tests need a journal injection point.
 - Owner questions open: digest bump (verify-standard lock + Go recovery); temp-dir entries; Oracle licence; daily cron in five
   template workflows; Vue as the second frontend (assumed, in progress).
+
+## 2026-12-08 — batch 55 (master at ad6f7d91)
+- Merged since batch 54: #200 dotnet/php/ruby wrappers 597898d7; #201 MongoDB playbooks 6bc8aca1; #203 node/python signal
+  forwarding 410dfa1b; #204 jvm/elixir wrappers af549b83; #206 architect cards (every module a real tool; 19 cards `tools: none`)
+  9fde5505; #208 evidence-shard SIGPIPE fix ad6f7d91; #209 integration-train temp-probe fix 940e8e40.
+- Flakes: TWO root causes found and fixed. (a) train: a signal inside Python's first temp-directory probe left the probe file
+  (fix: first `gettempdir()` with signals blocked). (b) evidence-shard: `printf | grep -q` under pipefail, writer dies of SIGPIPE
+  (measured 6/24000 on Linux). A third, same class as (b), in `_shared/probes/host-vocabulary.sh` (3 of 6 `make check-fast`
+  runs locally): in the sweep (.wt/b68-sigpipe-sweep).
+- Hygiene gate blind spot (protected file): notes/patch-hygiene-gate-nested-quotes.md. Owner decision.
+- Open: #199 SQL lane pass 3 (Opus reading; CI green); #202 cpp pass 2 (pending-cap fix + 4 follow-ups in progress);
+  #205 web-vue (Opus OK; CI re-running on d6cf2689 after the train fix); #207 selftest hooks (a shared lib recognises the
+  sqlserver selftest by shape: being fixed).
+- In progress: timing measurement (notes/timing-2026-12-08.md to come); JVM audit recipe wrapper (.wt/b66-jvm-audit-wrapper);
+  SIGPIPE sweep.
+- Lessons: (1) every hand-back must carry the last line of `make check-fast` (run with timeout 590 and 8 GB: it takes ~150 s in
+  the image and its shellcheck step is OOM-killed at 4 GB) and of every repo suite that names what was touched: four PRs today
+  arrived with red repo gates the author had not run. (2) check a brief's premise against master before dispatch (stale audit:
+  MariaDB, selftest hooks, queue module names). (3) a broad "sweep" asked inside a review round damaged 8 lines: keep review fixes
+  narrow, or review the sweep as new work. (4) a diagnostic line on a flaky suite paid off twice: both causes were found the
+  first time the diagnostic fired.
+- Follow-ups noted: audit job in CI for both frontends; navigation-sink guard rule (web-vue); shared web packages out of the
+  React module; cpp x86_64 never run; rust pinned image + module check; count hooks for java/kotlin/scala; sqlserver selftest
+  leaks its temp dir; `monorepo-root-ci` selftest 105–216 s and JVM selftests ~100 s vs the 2-minute rule.
+- Owner questions open: digest bump (verify-standard lock + Go recovery + hygiene gate); temp-dir entries; Oracle licence;
+  daily cron in five template workflows; Vue as the second frontend (in PR #205).
