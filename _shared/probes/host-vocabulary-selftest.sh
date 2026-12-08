@@ -189,5 +189,23 @@ if [[ $n -eq 1 && "$out" == *"_shared/dispatch.md:2:TodoWrite"* && "$out" != *re
 real="$(cd "$here/../.." && pwd)"
 check "control: the real tree is green" 0 "ok --" "FAIL" "$real"
 
+# ---- the file list: a lister that dies half way must never be scanned and reported ok; N is the number the tree really has ----
+mkdir -p "$tmp/stub"
+cat >"$tmp/stub/find" <<'STUB'
+#!/bin/bash
+# a find that dies of SIGPIPE after its first line: what a lister killed under load looks like
+/usr/bin/find "$@" | { IFS= read -r l && printf '%s\n' "$l"; }
+exit 141
+STUB
+chmod +x "$tmp/stub/find"
+check "list: a lister that exits 141 half way is REFUSED (rc 2), never scanned" 2 "refusing -- the file lister failed" "ok --" "$g" "PATH=$tmp/stub:$PATH"
+# the count the probe prints equals an independent count of the real tree (find + awk, none of the probe's code)
+want_n=$(cd "$real" && find . -type f -name '*.md' | awk '
+  /^\.\/prod-new\/modules\// { next }
+  /^\.\/prod-[^\/]*\// { n++; next }
+  /^\.\/agents\/[^\/]*\.md$/ { n++; next }
+  /^\.\/_shared\// && $0 != "./_shared/hosts.md" { n++ }
+  END { print n + 0 }')
+check "list: N scanned equals the independent count of the tree ($want_n)" 0 "ok -- $want_n file(s)" "FAIL" "$real"
 echo "$pass ok, $bad failed"
 [[ $bad -eq 0 ]]

@@ -15,7 +15,7 @@ std::set<std::string> yaml_names(const std::string& rel) {
   std::ifstream in(std::string(SVC_SOURCE_DIR) + "/" + rel);
   std::set<std::string> out;
   for (std::string line; std::getline(in, line);) {
-    if (line.rfind("- name: ", 0) == 0) {
+    if (line.starts_with("- name: ")) {
       out.insert(line.substr(8));
     }
   }
@@ -34,7 +34,7 @@ TEST(the_scraped_series_equal_the_declared_ones) {
   std::set<std::string> scraped;
   std::istringstream in(text);
   for (std::string line; std::getline(in, line);) {
-    if (line.rfind("# TYPE ", 0) == 0) {
+    if (line.starts_with("# TYPE ")) {
       scraped.insert(line.substr(7, line.find(' ', 7) - 7));
     }
   }

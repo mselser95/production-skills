@@ -1,4 +1,5 @@
-# clang-tidy over src/ and fuzz/ (tests are excluded and checked by the compiler only). Every warning is an error.
+# clang-tidy over src/ (`make tidy`) and over tests/ and fuzz/ (`make tidy-tests`, with the extra file tests/.clang-tidy).
+# The two steps are separate so each stays under two minutes. Every warning is an error.
 # Enabled: bugprone, cert, cppcoreguidelines, modernize, performance, readability (selected), misc, concurrency.
 # Disabled, with the reason:
 #   modernize-use-trailing-return-type          style preference, not a defect

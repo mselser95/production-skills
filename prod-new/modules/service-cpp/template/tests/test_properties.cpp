@@ -53,7 +53,7 @@ TEST(re_applying_an_admitted_event_changes_nothing) {
 TEST(the_window_rebuilt_by_recovery_equals_the_live_window) {
   std::mt19937_64 rng(testing::seed());
   for (int round = 0; round < 100; ++round) {
-    const std::size_t cap = 1 + rng() % 8;
+    const std::size_t cap = 1 + (rng() % 8);
     support::RecordingTelemetry telemetry;
     shell::MemoryStore store;
     orchestration::LedgerService live(store, telemetry, support::window(cap));

@@ -23,5 +23,5 @@ check-fast: preflight
 
 # verify is the presubmit gate: check-fast, then the second compiler, clang-tidy, the sanitizer runs, the hardening of the
 # release binary, the fuzz smoke and the SBOM. No dependency audit exists for this unit (README, "Not provided").
-verify: check-fast gcc-test tidy asan tsan hardening fuzz sbom
-	@echo "verify: ok (check-fast, gcc -Werror build and tests, clang-tidy, asan+ubsan, tsan, hardening, fuzz smoke, sbom)"
+verify: check-fast gcc-test tidy tidy-tests asan tsan hardening fuzz sbom image
+	@echo "verify: ok (check-fast, gcc -Werror build and tests, clang-tidy (src, tests, fuzz), asan+ubsan, tsan, hardening, fuzz smoke, sbom, image with the shipped binary read)"

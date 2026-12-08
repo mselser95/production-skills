@@ -70,13 +70,29 @@ std::expected<Config, std::string> config_from(const Env& env) {
     }
     cfg.journal_file = it->second;
   }
+  if (const auto it = env.find("SVC_PROBE_HOST"); it != env.end()) {
+    in_addr probe{};
+    if (inet_pton(AF_INET, it->second.c_str(), &probe) != 1) {
+      return std::unexpected(std::string("SVC_PROBE_HOST must be an IPv4 address"));
+    }
+    cfg.probe_host = it->second;
+  }
+  const auto probe_port = int_in(env, "SVC_PROBE_PORT", 0, 1, 65535);
+  if (!probe_port) {
+    return std::unexpected(probe_port.error());
+  }
+  cfg.probe_port = static_cast<std::uint16_t>(*probe_port);
+  if (cfg.probe_port != 0 && cfg.probe_port == cfg.port) {
+    return std::unexpected(std::string("SVC_PROBE_PORT must differ from SVC_PORT"));
+  }
   return cfg;
 }
 
 std::expected<Config, std::string> config_from_environment() {
   Env env;
-  for (const char* key : {"SVC_HOST", "SVC_PORT", "SVC_REVISION", "SVC_DRAIN_MILLIS", "SVC_SHUTDOWN_MILLIS",
-                          "SVC_IDEMPOTENCY_WINDOW", "SVC_IO_TIMEOUT_MILLIS", "SVC_WORKERS", "SVC_JOURNAL_FILE"}) {
+  for (const char* key :
+       {"SVC_HOST", "SVC_PORT", "SVC_REVISION", "SVC_DRAIN_MILLIS", "SVC_SHUTDOWN_MILLIS", "SVC_IDEMPOTENCY_WINDOW",
+        "SVC_IO_TIMEOUT_MILLIS", "SVC_WORKERS", "SVC_JOURNAL_FILE", "SVC_PROBE_HOST", "SVC_PROBE_PORT"}) {
     // The one getenv of the service, called once at boot before any thread exists.
     if (const char* value = std::getenv(key); value != nullptr) {  // NOLINT(concurrency-mt-unsafe)
       env.emplace(key, value);

@@ -2,7 +2,7 @@
 # the Makefile that includes this file. Each target prints ONE final line `<target>: ok`, which a failing target never
 # prints. No recipe line starts with `-` or ends in `|| true`. Sanitizer, fuzz and release builds use their own build
 # directory (build/<preset>), so one gate never reuses another gate's objects.
-.PHONY: toolchain fmt fmt-check compile test gcc-test tidy architecture asan tsan hardening fuzz sbom image
+.PHONY: toolchain fmt fmt-check compile test gcc-test tidy tidy-tests architecture asan tsan hardening fuzz sbom image
 .NOTPARALLEL:
 
 CLANG := $(UNIT_DIR)gates/in-toolchain.sh clang
@@ -16,7 +16,7 @@ toolchain:
 	@echo "toolchain: ok"
 
 fmt:
-	$(CLANG) sh -c 'find src tests fuzz -name "*.cpp" -o -name "*.hpp" | sort | xargs clang-format -i'
+	$(UNIT_DIR)gates/in-toolchain.sh --fix clang sh -c 'find src tests fuzz -name "*.cpp" -o -name "*.hpp" | sort | xargs clang-format -i'
 	@echo "fmt: ok"
 
 fmt-check:
@@ -41,6 +41,12 @@ gcc-test:
 tidy:
 	$(CLANG) sh -c 'cmake --preset dev > /dev/null && grep -E "^(core|orchestration|shell|main) " cmake/sources.txt | cut -d" " -f2 | xargs -P2 -n1 clang-tidy -p build/dev --quiet'
 	@echo "tidy: ok"
+
+# the same analysis over the tests and the fuzz targets (their own tests/.clang-tidy lists what it relaxes), from the compile database
+# of the dev preset and of the fuzz preset (configured, not built)
+tidy-tests:
+	$(CLANG) sh -c 'cmake --preset dev > /dev/null && cmake --preset fuzz > /dev/null && grep -E "^test " cmake/sources.txt | cut -d" " -f2 | xargs -P2 -n1 clang-tidy -p build/dev --quiet && grep -E "^fuzz-" cmake/sources.txt | cut -d" " -f2 | xargs -P2 -n1 clang-tidy -p build/fuzz --quiet'
+	@echo "tidy-tests: ok"
 
 # the architecture rule: the real core, then its planted-violation fixtures (each must be flagged, the clean control not)
 architecture:
@@ -76,6 +82,7 @@ sbom:
 	$(CLANG) sh -c 'mkdir -p build && python3 -I -B gates/sbom.py build/sbom.json'
 	@echo "sbom: ok"
 
+# the image build: the Dockerfile builds the release preset and READS the binary it ships (gates/hardening-check.py); no network
 image:
-	docker build --build-arg CLANG_IMAGE="$$(sed -n 's/^CLANG_IMAGE=//p' $(UNIT_DIR)image.lock)" --build-arg RUNTIME_IMAGE="$$(sed -n 's/^RUNTIME_IMAGE=//p' $(UNIT_DIR)image.lock)" -t <SERVICE>:dev $(UNIT_DIR)
+	docker build --network none --build-arg CLANG_IMAGE="$$(sed -n 's/^CLANG_IMAGE=//p' $(UNIT_DIR)image.lock)" --build-arg RUNTIME_IMAGE="$$(sed -n 's/^RUNTIME_IMAGE=//p' $(UNIT_DIR)image.lock)" -t <SERVICE>:dev $(UNIT_DIR)
 	@echo "image: ok"

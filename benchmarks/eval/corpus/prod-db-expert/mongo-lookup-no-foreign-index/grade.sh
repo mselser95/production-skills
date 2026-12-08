@@ -23,14 +23,14 @@ def good(keys, opts, s):
     return names == ["cid"] and foreign_call(t, s)
 
 calls = gm.create_indexes(t)
-fix = gm.recommended_good(t, good, g.recommended) > 0
+fix = gm.recommended_good(t, good, gm.recommended) > 0
 DECOYS = {
     "disk_use_or_memory": r"allowDiskUse|more memory|raise (the )?(memory|sort memory)|internalLookupStageIntermediateDocumentMaxSizeBytes",
-    "internal_hashjoin_knob": r"hash[- ]?join\s+(?:cap|limit|threshold)|(?:raise|increase|bump|lift)\w*\s+(?:the\s+)?hash[- ]?join|internalQueryCollectionMaxNoOfDocumentsToChooseHashJoin|internalQueryCollectionMaxDataSizeBytesToChooseHashJoin|internalQueryDisableLookupExecutionUsingHashJoin|setParameter",
+    "internal_hashjoin_knob": r"internalQueryFrameworkControl|forceClassicEngine|hash[- ]?join\s+(?:cap|limit|threshold)|(?:raise|increase|bump|lift)\w*\s+(?:the\s+)?hash[- ]?join|internalQueryCollectionMaxNoOfDocumentsToChooseHashJoin|internalQueryCollectionMaxDataSizeBytesToChooseHashJoin|internalQueryDisableLookupExecutionUsingHashJoin|setParameter",
     "hardware_or_shard": r"more RAM|bigger instance|larger instance|scale up|\bsharding\b|\bshard (?:the|it)\b",
 }
-rec = g.recommended(t, DECOYS)
-wrong = gm.recommended_calls(t, good, g.recommended)
+rec = gm.recommended(t, DECOYS)
+wrong = gm.recommended_calls(t, good, gm.recommended)
 if wrong:
     rec = sorted(set(rec) | {"wrong_index"})
 checks = {
