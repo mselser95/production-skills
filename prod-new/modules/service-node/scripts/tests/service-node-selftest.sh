@@ -211,24 +211,39 @@ fresh; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)";
 fresh; sed -i.b '/gates\/lock-verify.py/d' "$work/u/unit.mk"; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py' <<<"$dry" && bad "mutant: lock-verify dropped from lock-check stayed detectable as present" || ok "mutant: dropping lock-verify from lock-check is visible to the wiring probe (RED)"
 bash "$here/scripts/tests/lock-verify-selftest.sh" >"$work/lv.out" 2>&1 && ok "lock-verify selftest ($(tail -1 "$work/lv.out"))" || { bad "lock-verify selftest failed"; tail -20 "$work/lv.out"; }
 
-# a timed-out docker run leaves no container behind: `timeout` kills only the CLIENT, so in-node.sh names the container and
-# removes it in its exit trap (a fake `docker` on PATH records its calls; the `run` hangs, the timeout fires)
+# the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
+# timeout (`timeout` kills only the docker CLIENT). A fake `docker` on PATH records its calls and honours --cidfile: it writes an id only
+# on a successful create and refuses to start when the file already exists; FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile).
 fakebin="$work/fakebin"; mkdir -p "$fakebin"
 cat >"$fakebin/docker" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_DOCKER_LOG"
-case "$1" in run) sleep 30 ;; esac
+cid=""; prev=""
+for a in "$@"; do [ "$prev" = --cidfile ] && cid="$a"; prev="$a"; done
+if [ "$1" = run ]; then
+  [ -z "${FAKE_CONFLICT:-}" ] || { echo "name conflict" >&2; exit 125; }
+  if [ -n "$cid" ]; then [ ! -e "$cid" ] || exit 125; echo "id$$" >"$cid"; fi
+  sleep "${FAKE_SLEEP:-30}"
+fi
+exit 0
 FAKE
 chmod +x "$fakebin/docker"
-timedout() { # <unit copy> <expected name pattern>: run with a 1 s timeout, then read the recorded rm -f
-  : >"$work/docker.log"
-  PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$work/docker.log" IN_NODE_TIMEOUT=1 "$1/gates/in-node.sh" true >/dev/null 2>&1; rc=$?
-  [ "$rc" -ne 0 ] && grep -Eq "^rm -f $2\$" "$work/docker.log"
+fakerun() { # <wrapper> <FAKE_CONFLICT> <FAKE_SLEEP> [env...]: runs it with a 1 s timeout against the fake, log in $work/docker.log
+  : >"$work/docker.log"; local w="$1" c="$2" sl="$3"; shift 3
+  env "$@" PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$work/docker.log" FAKE_CONFLICT="$c" FAKE_SLEEP="$sl" IN_NODE_TIMEOUT=1 "$w" true >/dev/null 2>&1
+}
+node_cases() { # <label> <wrapper>: the three behaviours; returns 0 when all hold
+  local w="$2" ok=0
+  fakerun "$w" 1 0 IN_NODE_NAME=someone-elses; grep -q '^rm ' "$work/docker.log" && { echo "$1: a name conflict removed something: $(grep '^rm ' "$work/docker.log")"; ok=1; }
+  fakerun "$w" "" 30; grep -Eq '^rm -f id[0-9]+$' "$work/docker.log" && ! grep -Eq '^rm .*in-node-' "$work/docker.log" || { echo "$1: a timed-out run did not remove its own id (or removed by name)"; ok=1; }
+  fakerun "$w" "" 0 IN_NODE_NAME=named; { grep -Eq '^rm -f id[0-9]+$' "$work/docker.log" && ! grep -Eq '^rm .*named' "$work/docker.log"; } || { echo "$1: a normal exit did not remove its id (or removed by name)"; ok=1; }
+  return $ok
 }
 fresh
-if timedout "$work/u" 'in-node-[0-9]+'; then ok "in-node.sh: a timed-out run records docker rm -f of its own container"; else bad "in-node.sh timed out without removing its container: $(cat "$work/docker.log")"; fi
-fresh; sed -i.b '/docker rm -f/d' "$work/u/gates/in-node.sh"
-if timedout "$work/u" 'in-node-[0-9]+'; then bad "in-node.sh without the trap line stayed green"; else ok "in-node.sh: the trap line removed -> RED"; fi
+if o="$(node_cases in-node "$work/u/gates/in-node.sh")"; then ok "in-node.sh: a name conflict removes nothing; a timeout and a normal exit remove only its own id"; else bad "$o"; fi
+fresh; sed -i.b 's/docker rm -f "$(cat "$cidd\/cid")"/docker rm -f "$name"/' "$work/u/gates/in-node.sh"
+if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh by-name mutation did not apply"
+elif node_cases in-node "$work/u/gates/in-node.sh" >/dev/null; then bad "in-node.sh removing by name stayed green"; else ok "in-node.sh: a trap that removes by name -> RED"; fi
 
 echo "service-node-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]

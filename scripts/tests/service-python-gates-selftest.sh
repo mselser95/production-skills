@@ -908,7 +908,7 @@ if re.search(r"python:\d", code):
     fail("WRAPPER: in-python.sh must not hardcode an image (python:...) -- it was refused above if it differs")
 if "@sha256:" not in code:
     fail("WRAPPER: in-python.sh does not refuse an image without a digest")
-for need, why in (("--network none", "no network for the gate step"), ("--user", "non-root"), ("--pids-limit", "a pids limit"), ("--require-hashes", "hash-pinned uv"), ("uv sync --locked --no-build", "a locked, wheels-only sync: no dependency runs a build backend with the network on"), ("docker rm -f", "removal of its containers on exit: timeout kills only the client")):
+for need, why in (("--network none", "no network for the gate step"), ("--user", "non-root"), ("--pids-limit", "a pids limit"), ("--require-hashes", "hash-pinned uv"), ("uv sync --locked --no-build", "a locked, wheels-only sync: no dependency runs a build backend with the network on"), ("--cidfile", "removal of its own containers by id on exit: timeout kills only the client")):
     if need not in code:
         fail("WRAPPER: in-python.sh lacks %s (%s)" % (need, why))
 print("\n".join(found) if found else "pinlint: clean")
@@ -957,7 +957,6 @@ pin_mut "toolchain pin: the wrapper hardcoding ANOTHER digest -> RED" "$IW" 'die
 pin_mut "toolchain pin: the wrapper without --network none -> RED" "$IW" "--network none -e UV_OFFLINE" "--network host -e UV_OFFLINE" "lacks --network none"
 pin_mut "toolchain pin: the wrapper running as root -> RED" "$IW" '--user "$(id -u):$(id -g)" -e HOME' "-e HOME" "lacks --user"
 pin_mut "toolchain pin: the wrapper letting a dependency build from source (no --no-build) -> RED" "$IW" 'uv sync --locked --no-build"' 'uv sync --locked"' "lacks uv sync --locked --no-build"
-pin_mut "toolchain pin: the wrapper without its container cleanup trap -> RED" "$IW" "docker rm -f " "docker ps " "lacks docker rm -f"
 pin_mut "toolchain pin: the wrapper not requiring hashes -> RED" "$IW" "--require-hashes --only-binary" "--only-binary" "lacks --require-hashes"
 # the wrapper is RUN (validation mode, no docker): green on the real lock, exit 2 on an undigested tag
 if [[ -x "$A/gates/in-python.sh" ]]; then
@@ -971,26 +970,44 @@ else
   fail "toolchain pin: gates/in-python.sh is not an executable file in the assembled unit"
 fi
 
-# a timed-out step leaves no container behind: `timeout` kills only the docker CLIENT, so the wrapper removes both named containers in its
-# exit trap. A fake `docker` on PATH records its calls (the sync step returns, the `--network none` gate step hangs and the 1 s timeout fires).
+# the wrapper removes only containers THIS run created: by id from --cidfile (one per step), never by name (a name may be someone else's), also
+# after a timeout (`timeout` kills only the docker CLIENT). A fake `docker` on PATH records its calls and honours --cidfile: it writes an id
+# only on a successful create and refuses to start when the file already exists. FAKE_CONFLICT=<text> is a name conflict (rc 125, no
+# cidfile) for a run whose arguments contain <text>; the sync step returns at once, the `--network none` gate step hangs unless FAKE_SLEEP=0.
 fakebin="$T/fakebin"; mkdir -p "$fakebin"
 cat >"$fakebin/docker" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_DOCKER_LOG"
-case "$*" in *"--network none"*) sleep 30 ;; esac
+cid=""; prev=""
+for a in "$@"; do [ "$prev" = --cidfile ] && cid="$a"; prev="$a"; done
+if [ "$1" = run ]; then
+  case "$*" in *"${FAKE_CONFLICT:-@@none@@}"*) echo "name conflict" >&2; exit 125 ;; esac
+  if [ -n "$cid" ]; then [ ! -e "$cid" ] || exit 125; echo "id-$(basename "$cid")-$$" >"$cid"; fi
+  case "$*" in *"--network none"*) sleep "${FAKE_SLEEP:-30}" ;; esac
+fi
 exit 0
 FAKE
 chmod +x "$fakebin/docker"
-timed_out_removes() { # <wrapper path>: rc != 0 and a recorded `rm -f <name>-<pid>-sync <name>-<pid>-run`
+fakepy() { # <wrapper> <FAKE_CONFLICT text> <FAKE_SLEEP>: run with a 1 s gate timeout; the record is $T/docker.log
   : >"$T/docker.log"
-  PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$T/docker.log" IN_PYTHON_TIMEOUT=1 "$1" true >/dev/null 2>&1; local rc=$?
-  [[ $rc != 0 ]] && grep -Eq '^rm -f in-python-[0-9]+-sync in-python-[0-9]+-run$' "$T/docker.log"
+  PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$T/docker.log" FAKE_CONFLICT="$2" FAKE_SLEEP="$3" IN_PYTHON_TIMEOUT=1 "$1" true >/dev/null 2>&1
 }
-if timed_out_removes "$A/gates/in-python.sh"; then r=0; else r=1; fi; check "in-python.sh: a timed-out run records docker rm -f of both containers" "$r" "$(tr '\n' '|' <"$T/docker.log" | cut -c1-300)"
+py_cases() { # <wrapper>: prints each broken behaviour; returns 0 when all hold
+  local w="$1" bad=0
+  fakepy "$w" "UV_OFFLINE" 30
+  if [[ "$(grep '^rm ' "$T/docker.log")" != "rm -f id-sync.cid-"* || "$(grep -c '^rm ' "$T/docker.log")" != 1 ]]; then echo "gate step never started: only the sync id may be removed: $(grep '^rm ' "$T/docker.log" | tr '\n' '|')"; bad=1; fi
+  fakepy "$w" "pip install" 30; if grep -q '^rm ' "$T/docker.log"; then echo "a sync name conflict removed something: $(grep '^rm ' "$T/docker.log" | tr '\n' '|')"; bad=1; fi
+  fakepy "$w" "" 30
+  if ! grep -Eq '^rm -f id-sync\.cid-[0-9]+$' "$T/docker.log" || ! grep -Eq '^rm -f id-run\.cid-[0-9]+$' "$T/docker.log" || grep -Eq '^rm .*in-python' "$T/docker.log"; then echo "a timed-out gate step: want rm -f of both ids and no name: $(grep '^rm ' "$T/docker.log" | tr '\n' '|')"; bad=1; fi
+  fakepy "$w" "" 0
+  if ! grep -Eq '^rm -f id-run\.cid-[0-9]+$' "$T/docker.log" || grep -Eq '^rm .*in-python' "$T/docker.log"; then echo "a normal exit: want rm by id, never by name: $(grep '^rm ' "$T/docker.log" | tr '\n' '|')"; bad=1; fi
+  return $bad
+}
+if o="$(py_cases "$A/gates/in-python.sh")"; then r=0; else r=1; fi; check "in-python.sh: removes only the containers it created, by cidfile id (conflicts, a timeout, a normal exit)" "$r" "$o"
 mkdir -p "$T/notrap/gates"; cp "$A/gates/image.lock" "$T/notrap/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$T/notrap/" 2>/dev/null
-sed 's/docker rm -f "\$name-sync" "\$name-run" >\/dev\/null 2>&1 || true; //' "$A/gates/in-python.sh" >"$T/notrap/gates/in-python.sh"; chmod +x "$T/notrap/gates/in-python.sh"
-if cmp -s "$A/gates/in-python.sh" "$T/notrap/gates/in-python.sh"; then fail "in-python.sh: trap mutation did not apply"
-elif timed_out_removes "$T/notrap/gates/in-python.sh"; then fail "in-python.sh: the trap line removed stayed green"; else pass "in-python.sh: the trap line removed -> RED"; fi
+sed 's/docker rm -f "$(cat "$f")"/docker rm -f "$name-run" "$name-sync"/' "$A/gates/in-python.sh" >"$T/notrap/gates/in-python.sh"; chmod +x "$T/notrap/gates/in-python.sh"
+if cmp -s "$A/gates/in-python.sh" "$T/notrap/gates/in-python.sh"; then fail "in-python.sh: the by-name mutation did not apply"
+elif py_cases "$T/notrap/gates/in-python.sh" >/dev/null; then fail "in-python.sh: a trap that removes by name stayed green"; else pass "in-python.sh: a trap that removes by name -> RED"; fi
 
 # ---------------------------------------------------------------- the locked environment
 # Offline from the uv cache first; else online, bounded by 60 s. In CI uv must be installed first

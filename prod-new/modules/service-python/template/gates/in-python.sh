@@ -7,9 +7,9 @@
 #      `uv sync --locked --no-build` (a stale uv.lock fails; nothing is re-resolved; `--no-build` refuses every sdist build, so no
 #      dependency runs a build backend with the network on: every locked package must have a wheel; the project itself still builds);
 #   2. gate step, --network none (UV_OFFLINE=1): runs the command against that environment.
-#   IN_PYTHON_NAME     container name prefix (the two containers are NAME-<pid>-sync and NAME-<pid>-run), default in-python. Both are
-#                      `docker rm -f`'d by the exit trap, also on INT/TERM: `timeout` kills only the docker CLIENT, so a timed-out
-#                      step would otherwise leave its container running.
+#   IN_PYTHON_NAME     container name prefix (NAME-<pid>-sync and NAME-<pid>-run; for humans only). The exit trap (also INT/TERM)
+#                      `docker rm -f`s each container BY ID from --cidfile, only if this run created it: `timeout` kills only the docker
+#                      CLIENT, and a name may belong to someone else's container, so it is never removed by name.
 #   IN_PYTHON_TIMEOUT  seconds per step, default 110 (the dependency step is bounded by IN_PYTHON_SYNC_TIMEOUT, default 300)
 #   IN_PYTHON_DRY      1 = validate image.lock and exit 0 (selftest)
 # The image reference is repo data: validated, then passed as an ARGUMENT, never pasted into a shell string.
@@ -29,8 +29,17 @@ done <"$lock"
 command -v docker >/dev/null || die "docker is needed"
 name="${IN_PYTHON_NAME:-in-python}-$$"
 work="$(mktemp -d "${TMPDIR:-/tmp}/in-python.XXXXXX")"
-mkdir "$work/app" "$work/tool"
-trap 'docker rm -f "$name-sync" "$name-run" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+mkdir "$work/app" "$work/tool" "$work/cid"
+# Remove only what THIS invocation created: by container id from --cidfile (the runtime writes it only after it created the container),
+# never by name (a name can belong to someone else's container). $work is this script's own mktemp directory.
+cleanup() {
+  local f
+  for f in "$work/cid/sync.cid" "$work/cid/run.cid"; do
+    if [ -s "$f" ]; then docker rm -f "$(cat "$f")" >/dev/null 2>&1 || true; fi
+  done
+  rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 (cd "$unit" && tar --exclude=./.venv --exclude=./.git --exclude='__pycache__' --exclude=./.mypy_cache --exclude=./.ruff_cache \
@@ -40,9 +49,9 @@ limits=(--rm --init --cpus 2 --memory 3g --pids-limit 512 --user "$(id -u):$(id 
   -e UV_LOCKED=1 -e UV_PYTHON_DOWNLOADS=never -e UV_CACHE_DIR=/tmp/uvcache -e UV_LINK_MODE=copy
   -e PYTHONDONTWRITEBYTECODE=1 -v "$work:/w" -w /w/app)
 tool='export PATH=/w/tool/bin:$PATH PYTHONPATH=/w/tool;'
-timeout "${IN_PYTHON_SYNC_TIMEOUT:-300}" docker run "${limits[@]}" --name "$name-sync" "$image" sh -c \
+timeout "${IN_PYTHON_SYNC_TIMEOUT:-300}" docker run "${limits[@]}" --cidfile "$work/cid/sync.cid" --name "$name-sync" "$image" sh -c \
   "set -e; pip install --quiet --disable-pip-version-check --target /w/tool --require-hashes --only-binary=:all: -r ci/uv-requirements.txt; $tool uv sync --locked --no-build"
 rc=0
-timeout "${IN_PYTHON_TIMEOUT:-110}" docker run "${limits[@]}" --network none -e UV_OFFLINE=1 --name "$name-run" "$image" \
+timeout "${IN_PYTHON_TIMEOUT:-110}" docker run "${limits[@]}" --network none -e UV_OFFLINE=1 --cidfile "$work/cid/run.cid" --name "$name-run" "$image" \
   sh -c "$tool exec \"\$@\"" sh "$@" || rc=$?
 exit "$rc"
