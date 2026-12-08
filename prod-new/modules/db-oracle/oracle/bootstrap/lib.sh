@@ -40,11 +40,11 @@ ora() {
 #     `CONNECT / AS SYSDBA` fails there (ORA-12547), and the migrator account's privileges bound what it can do over the network.
 #  2. NETS: `sqlplus -R 3` (HOST, !, @, @@, START, SPOOL, EDIT, GET, SAVE, STORE refused; NOT CONNECT, SET, EXEC), the client settings below, and the static reader (oracle_sql.py).
 # The settings turn off the client features that read a LINE as a command: SQLPREFIX (default `#`, runs a command in the middle of a statement; OFF is accepted), BLOCKTERMINATOR
-# (`.`), DEFINE (`&x` prompts and swallows the next input line), ESCAPE, CMDSEP; sqlblanklines on keeps a blank line from ending a statement.
+# (`.`), DEFINE (`&x` prompts and swallows the next input line), ESCAPE, CMDSEP; SQLTERMINATOR is pinned to `;` (`set sqlterminator on`; `SHOW SQLTERMINATOR` says `;`, hex 3b) and SQLBLANKLINES is off: SQL*Plus then ends a statement at a blank line, and the reader refuses a blank line inside a statement, so the two agree.
 ora_r() {
   local u=$1 pf=$2 pw out rc
   pw=$(read_secret "$pf") || return 1
-  out=$({ printf 'whenever sqlerror exit failure rollback\nwhenever oserror exit failure\nset heading off feedback off pagesize 0 linesize 500 trimspool on verify off\nset sqlprefix off\nset blockterminator off\nset define off\nset escape off\nset cmdsep off\nset sqlterminator on\nset sqlblanklines on\nconnect %s/"%s"@//%s\n' "$u" "$pw" "$ORA_SVC"; cat; } | sqlplus -S -L -R 3 /nolog 2>&1); rc=$?
+  out=$({ printf 'whenever sqlerror exit failure rollback\nwhenever oserror exit failure\nset heading off feedback off pagesize 0 linesize 500 trimspool on verify off\nset sqlprefix off\nset blockterminator off\nset define off\nset escape off\nset cmdsep off\nset sqlterminator on\nset sqlblanklines off\nconnect %s/"%s"@//%s\n' "$u" "$pw" "$ORA_SVC"; cat; } | sqlplus -S -L -R 3 /nolog 2>&1); rc=$?
   _ora_post "$out" "$rc" "$pw"
 }
 # ora_sys: SQL on stdin, run as SYS by OS authentication (no password) with the current container = the PDB. The bootstrap's passwords reach sqlplus as `define`

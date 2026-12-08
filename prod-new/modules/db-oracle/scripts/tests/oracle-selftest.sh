@@ -10,9 +10,14 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=${ORACLE_CHECK:-$MOD/scripts/oracle-check.sh}
-if [ -f "$MOD/module.json" ]; then MF=1; else MF=0; fi
+if [ -f "$MOD/module.json" ]; then MF=(--manifest); MFN=1; echo "manifest cases: run"; else MF=(); MFN=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ "${SELFTEST_ANNOUNCE_ONLY:-}" = 1 ] && exit 0
 T=$(mktemp -d "${TMPDIR:-/tmp}/oracle-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
-exec python3 -I -B - "$MOD" "$CHECK" "$T" "$MF" "$HERE/$(basename "${BASH_SOURCE[0]}")" <<'PY'
+# the control: the check on the module as shipped, with the same flag the batch rows below carry, must be green before any mutation is judged
+if [ -z "${SELFTEST_COUNT_ONLY:-}" ]; then
+  bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" >"$T/control.txt" 2>&1 || { echo "FAIL control: the check on the module itself is red"; tail -n 6 "$T/control.txt"; exit 1; }
+fi
+exec python3 -I -B - "$MOD" "$CHECK" "$T" "$MFN" "$HERE/$(basename "${BASH_SOURCE[0]}")" <<'PY'
 import hashlib, os, re, shutil, subprocess, sys
 MOD, CHECK, T, MF, SELF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5]
 CNT, SEL = os.environ.get("SELFTEST_COUNT_ONLY"), os.environ.get("SELFTEST_ONLY")
@@ -107,6 +112,32 @@ RED = [
  ("the view owner is not an audited account", "ACL-CHECK", sub(O + "bootstrap/acl-check.sql", "SELECT 'APP_OBS',      '', ''                           FROM dual", "SELECT 'APP_META_X', '', '' FROM dual"), "APP_OBS", False),
  ("the Oracle components lost their direct grants", "ACL-CHECK", sub(HD, "UTL_RECOMP.RECOMP_SERIAL", "UTL_RECOMP.NOTHING"), "UTL_RECOMP", False),
  ("a new account alert lost its quiet case", "ALERT-TEST", rsub(RT, r'  - interval: 1m\n    input_series:\n      - series: .oracledb_accounts_not_open\{instance="a"\}.\n        values: .0x12.\n    alert_rule_test:\n      - eval_time: 10m\n        alertname: OracleAccountNotOpen\n        exp_alerts: \[\]\n', ""), "OracleAccountNotOpen has no quiet case", False),
+ ("a line comment ending in ; hides a client command", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (n NUMBER(1)) -- x;\nCONNE / AS SYSDBA\nCREATE TABLE IF NOT EXISTS t7 (n NUMBER(1));\n"), "ends with `;` inside a comment", False),
+ ("a block comment ending in ; ends the statement for SQL*Plus", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (n NUMBER(1)) /* x;\n*/;\n"), "ends with `;` inside a comment", False),
+ ("a string literal ending in ; ends the statement for SQL*Plus", "MIGRATION", mig(6, "INSERT INTO customers (email, name) VALUES ('a;\nb', 'c');\n"), "ends with `;` inside a comment", False),
+ ("a trailing comment holding the terminator", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (n NUMBER(1)) -- ;\n;\n"), "ends with `;` inside a comment", False),
+ ("an abbreviated CONNECT", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nCONNE / AS SYSDBA\n n NUMBER(1));\n"), "command word CONNE", False),
+ ("an abbreviated DISCONNECT", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nDISC\n n NUMBER(1));\n"), "command word DISC", False),
+ ("an abbreviated HOST", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nHO id\n n NUMBER(1));\n"), "command word HO", False),
+ ("an abbreviated SPOOL", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nSPO /tmp/x\n n NUMBER(1));\n"), "command word SPO", False),
+ ("a single-letter editor command", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\nL\n n NUMBER(1));\n"), "command word L", False),
+ ("the HELP shortcut ?", "MIGRATION", mig(6, "CREATE TABLE IF NOT EXISTS t6 (\n? set\n n NUMBER(1));\n"), "starts with '?'", False),
+ ("the word list lost CONNE", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", " CONNE ", " ", True), "client word CONNE", False),
+ ("the word list lost DISC", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", " DISC ", " ", True), "client word DISC", False),
+ ("the SQL leading words are no longer kept", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", 'SQL_LEADING_OK = {"SET", "COLUMN", "DESC", "IN"}', 'SQL_LEADING_OK = {"COLUMN"}'), "refuses ordinary SQL", False),
+ ("the terminator rule is gone", "MIGRATION", sub(O + "bootstrap/oracle_sql.py", '        if t.endswith(";"):', '        if False and t.endswith(";"):'), "does not refuse a line that ends with `;` inside", False),
+ ("the runner lets a blank line end nothing", "MIGRATION", sub(O + "bootstrap/lib.sh", "set sqlblanklines off", "set sqlblanklines on"), "sqlblanklines off", False),
+ ("Makefile missing", "CLOSED-WORLD", delete(O + "Makefile"), "oracle/Makefile is missing", False),
+ ("check-fast no longer runs the check", "MAKEFILE", sub(O + "Makefile", "\tbash $(SCRIPTS)/oracle-check.sh", "\ttrue"), "check-fast must run", False),
+ ("check-fast also runs the live lane", "MAKEFILE", sub(O + "Makefile", "\tbash $(SCRIPTS)/oracle-check.sh", "\tbash $(SCRIPTS)/oracle-check.sh\n\tbash $(SCRIPTS)/oracle-live.sh"), "must not depend on or run the live lane", False),
+ ("verify depends on the live lane", "MAKEFILE", sub(O + "Makefile", "verify: check-fast rules-test", "verify: check-fast rules-test test"), "must not depend on or run the live lane", False),
+ ("verify lost the selftest", "MAKEFILE", sub(O + "Makefile", "\tbash $(SCRIPTS)/tests/oracle-selftest.sh", "\ttrue"), "verify must depend on check-fast and run the selftest", False),
+ ("test no longer runs the live lane", "MAKEFILE", sub(O + "Makefile", "\tbash $(SCRIPTS)/oracle-live.sh", "\ttrue"), "test must run", False),
+ ("the never-in-CI comment is gone", "MAKEFILE", sub(O + "Makefile", "NEVER in CI", "sometimes in CI"), "NEVER in CI", False),
+ ("SCRIPTS is no longer overridable", "MAKEFILE", sub(O + "Makefile", "SCRIPTS ?= ../scripts", "SCRIPTS = ../scripts"), "SCRIPTS ?=", False),
+ ("repo.yaml names another language", "REPO-YAML", write("repo.yaml", 'units:\n  - { id: "oracle", kind: "database", language: "zz", path: "oracle" }\n'), "repo.yaml has no unit", False),
+ ("repo.yaml names another path", "REPO-YAML", write("repo.yaml", 'units:\n  - { id: "oracle", kind: "database", language: "oracle", path: "zz" }\n'), "repo.yaml has no unit", False),
+ ("repo.yaml lacks the unit", "REPO-YAML", write("repo.yaml", 'units:\n  - { id: "other", kind: "database", language: "mysql", path: "other" }\n'), "repo.yaml has no unit", False),
  ("manifest names another unit", "MODULE-JSON", sub("module.json", '"unit_kind": "database"', '"unit_kind": "service"'), "module.json must be exactly", True),
  ("a script that no rule scans", "MODULE-JSON", write("scripts/extra.sh", "echo hi\n"), "not on MODULE_SCRIPTS", True),
  ("required file missing", "CLOSED-WORLD", delete(O + "observability/external-metrics.txt"), "observability/external-metrics.txt is missing", False),
@@ -187,15 +218,23 @@ GREEN = [
  ("a statement that begins with a hint comment", write(O + "queries/q2.sql", "/*+ APPEND */ INSERT INTO customers (email, name) SELECT email, name FROM customers WHERE 1 = 0;\n")),
  ("a hint-first migration", mig(6, "/*+ APPEND */ INSERT INTO customers (email, name) VALUES ('h@x.test', 'H');\n")),
  ("a block comment that spans lines", mig(6, "/* one\n   two */\nCREATE TABLE IF NOT EXISTS t6 (a NUMBER(1));\n")),
+ ("UPDATE ... SET on its own line", mig(6, "UPDATE customers\n SET name = 'x'\n WHERE id = 1;\n")),
+ ("a CHECK with IN on its own line", mig(6, "ALTER TABLE orders ADD CONSTRAINT c6 CHECK (status\n IN ('open', 'paid'));\n")),
+ ("DESC on its own line", mig(6, "CREATE INDEX IF NOT EXISTS i6 ON customers (name\nDESC);\n")),
+ ("START WITH / CONNECT BY lines", mig(6, "CREATE VIEW IF NOT EXISTS v6 AS SELECT 1 AS n FROM dual\nSTART WITH 1 = 1\nCONNECT BY LEVEL < 3;\n")),
+ ("INSERT ... SELECT with SELECT on its own line", mig(6, "INSERT INTO customers (email, name)\nSELECT email, name FROM customers WHERE 1 = 0;\n")),
+ ("a semicolon inside a string that does not end the line", mig(6, "INSERT INTO customers (email, name) VALUES ('a;b', 'c');\n")),
  ("a refused name inside a string literal", write(O + "queries/q2.sql", "SELECT 'DBMS_WORKLOAD_REPOSITORY and INMEMORY and -- x' FROM dual;\n")),
  ("free-only excuses a pack name, per name", write(O + "queries/q2.sql", "SELECT 1 FROM dual; -- DBMS_WORKLOAD_REPOSITORY free-only: Free licence covers it\n")),
  ("DBMS_CRYPTO.ENCRYPT is not Advanced Security", mig(6, "CREATE VIEW IF NOT EXISTS v6 AS SELECT DBMS_CRYPTO.ENCRYPT(a, 1, 2) AS c FROM dual;\n")),
  ("a destructive migration whose ack is a real comment", mig(6, "-- destructive-ack: unused since release 4\nDROP TABLE IF EXISTS payments;\n")),
+ ("repo.yaml in flow style", write("repo.yaml", 'units:\n  - { id: "oracle", kind: "database", language: "oracle", path: "oracle" }\n')),
+ ("repo.yaml in block style with reordered keys", write("repo.yaml", 'units:\n  - path: "oracle"\n    language: "oracle"\n    kind: "database"\n    id: "oracle"\n')),
  ("a comment added to a script", append(O + "bootstrap/lib.sh", "# a harmless comment")),
 ]
 GREEN[5] = ("an annotated Free-only line", append(O + "queries/stats_demo.sql", "SELECT 1 FROM dual; -- free-only: DBMS_WORKLOAD_REPOSITORY is named here to explain why the module refuses it"))
 # a lock edit is also visible to README (it carries the tag and digest of the lock): named, so a surprise rule still fails the case
-ALSO = {"FORBIDDEN-FEATURE Partitioning in a migration": ("MIGRATION",), "MIGRATION INMEMORY after a dash literal": ("FORBIDDEN-FEATURE",), "MIGRATION INMEMORY after a q-quoted literal": ("FORBIDDEN-FEATURE",), "MIGRATION PARTITION BY after a block comment": ("FORBIDDEN-FEATURE",), "MIGRATION a hint naming a refused feature": ("FORBIDDEN-FEATURE",), "SQL-SYNTAX unterminated string": ("MIGRATION",), "FORBIDDEN-FEATURE ASH view in the runbook": ("RUNBOOK",), "RUNBOOK pack view in runbook": ("FORBIDDEN-FEATURE",), "IMAGE-PIN lock tag latest": ("README",), "IMAGE-PIN lite variant": ("README",), "IMAGE-PIN a repackaged image": ("README",)}
+ALSO = {"CLOSED-WORLD Makefile missing": ("MAKEFILE",), "FORBIDDEN-FEATURE Partitioning in a migration": ("MIGRATION",), "MIGRATION INMEMORY after a dash literal": ("FORBIDDEN-FEATURE",), "MIGRATION INMEMORY after a q-quoted literal": ("FORBIDDEN-FEATURE",), "MIGRATION PARTITION BY after a block comment": ("FORBIDDEN-FEATURE",), "MIGRATION a hint naming a refused feature": ("FORBIDDEN-FEATURE",), "SQL-SYNTAX unterminated string": ("MIGRATION",), "FORBIDDEN-FEATURE ASH view in the runbook": ("RUNBOOK",), "RUNBOOK pack view in runbook": ("FORBIDDEN-FEATURE",), "IMAGE-PIN lock tag latest": ("README",), "IMAGE-PIN lite variant": ("README",), "IMAGE-PIN a repackaged image": ("README",)}
 def label_ok(l): return (not SEL) or re.search(SEL, l)
 REG = []   # (label, kind, payload)
 for n, f in GREEN: REG.append((n, "green", f))
@@ -203,7 +242,7 @@ for n, rule, mut, frag, mo in RED: REG.append(("%s %s" % (rule, n), "red", (rule
 REG.append(("meta: every rule has a mutation", "meta1", None))
 REG.append(("meta: the count hook equals the run", "meta2", None))
 REG.append(("meta: a filter matching nothing fails", "meta3", None))
-NFULL = len(REG)
+NFULL = sum(1 for (_l, _k, _p) in REG if not (_k == "red" and _p[3] and not MF))     # the cases THIS run reports: manifest-only ones count only where module.json exists
 if CNT == "1":
     print("would run: %d ok" % NFULL); sys.exit(0)
 if SEL and not any(label_ok(l) for l, _, _ in REG):
@@ -248,12 +287,12 @@ shutil.rmtree(T + "/batch.txt", ignore_errors=True)
 for label, kind, pay in REG:
     if kind == "meta1" and label_ok(label):
         rules = {r for _, r, *_ in RED}
-        want = {"MODULE-JSON", "CLOSED-WORLD", "IMAGE-PIN", "STALE", "SECRETS", "HARDENING", "NO-PORTS", "FORBIDDEN-FEATURE", "SQL-SYNTAX", "MIGRATION", "ROLE", "ACL-CHECK", "METRICS", "ALERT-TEST", "RUNBOOK", "README", "LIVE-LANE"}
+        want = {"MODULE-JSON", "CLOSED-WORLD", "IMAGE-PIN", "STALE", "SECRETS", "HARDENING", "NO-PORTS", "FORBIDDEN-FEATURE", "SQL-SYNTAX", "MIGRATION", "ROLE", "ACL-CHECK", "METRICS", "ALERT-TEST", "RUNBOOK", "README", "MAKEFILE", "REPO-YAML", "LIVE-LANE"}
         doc = set(re.findall(r"^#   ([A-Z-]+) ", open(CHECK).read(), flags=re.M)) if os.path.isfile(CHECK) else set()
         say(rules == want and want <= doc, label, "mutated %s, documented %s" % (sorted(rules ^ want), sorted(want - doc)))
     if kind == "meta2" and label_ok(label):
         p = subprocess.run(["bash", SELF], capture_output=True, text=True, env=dict(os.environ, SELFTEST_COUNT_ONLY="1"))
-        say(p.stdout.strip() == "would run: %d ok" % NFULL, label, "hook said %r, registry holds %d" % (p.stdout.strip(), NFULL))
+        last = (p.stdout.strip().splitlines() or [""])[-1]; say(last == "would run: %d ok" % NFULL, label, "hook said %r, registry holds %d" % (last, NFULL))
     if kind == "meta3" and label_ok(label):
         p = subprocess.run(["bash", SELF], capture_output=True, text=True, env=dict(os.environ, SELFTEST_ONLY="zz-no-such-case-zz"))
         say(p.returncode != 0 and "matched no case" in p.stdout, label, "rc=%d out=%r" % (p.returncode, p.stdout[:80]))

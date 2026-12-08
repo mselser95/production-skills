@@ -24,6 +24,8 @@
 #   RUNBOOK       every alert's runbook anchor is a heading of RUNBOOK.md; no licensed-pack view in any first-look query
 #   README        Licence section (terms name, URL, date read, the owner-approval sentence, limits, no Oracle software shipped), the digest equals image.lock,
 #                 decisions table, `differences` table, Not proven
+#   MAKEFILE      the unit Makefile ships check-fast (runs this check), verify (check-fast + rules-test + the selftest) and test (the live lane, opt-in); `test` is never a prerequisite of check-fast or verify
+#   REPO-YAML     (only where a repo.yaml exists: an assembled repository) it lists the unit database/oracle at path oracle, language oracle
 #   LIVE-LANE     the live script is opt-in, reads the image from the lock as data, keeps the cidfile/64-hex/by-id removal and background-client patterns
 set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,7 +44,7 @@ exec python3 -I -B - "${PYARGS[@]}" <<'PY'
 import sys, os, re, json, datetime
 MODULE_SCRIPTS = ["scripts/oracle-check.sh", "scripts/oracle-live.sh", "scripts/tests/oracle-selftest.sh"]
 SECRET_NAMES = ["sys", "migrator", "ledger", "rw", "ro", "monitor"]
-REQUIRED = ["README.md", "CLIENT.md", ".gitignore", "image.lock", "compose.yml", "compose.observability.yml", "conf/settings.table", "conf/sqlnet.ora",
+REQUIRED = ["README.md", "CLIENT.md", ".gitignore", "Makefile", "image.lock", "compose.yml", "compose.observability.yml", "conf/settings.table", "conf/sqlnet.ora",
   "bootstrap/lib.sh", "bootstrap/oracle_sql.py", "bootstrap/dc.sh", "bootstrap/sql.sh", "bootstrap/init.sh", "bootstrap/healthcheck.sh", "bootstrap/migrate.sh", "bootstrap/backup.sh",
   "bootstrap/exporter-config.sh", "bootstrap/acl-check.sh", "bootstrap/acl-check.sql", "bootstrap/10-roles.sql", "bootstrap/20-hardening.sql",
   "bootstrap/ledger.sql", "bootstrap/grants.sql", "migrations/README.md", "queries/orders_by_customer_recent.sql", "queries/stats_demo.sql",
@@ -254,10 +256,24 @@ def run(R, MANIFEST, ONLY):
         if re.search(r"\b(FLOAT|BINARY_FLOAT|BINARY_DOUBLE|REAL|DOUBLE PRECISION)\b", up): fail("MIGRATION", "%s uses a floating-point column type (money is NUMBER(p,s))" % rel)
         if re.search(r"\bVARCHAR2 \( \d+ \)", up) or re.search(r"\bVARCHAR2\(\d+\)", up): fail("MIGRATION", "%s: VARCHAR2(n) without CHAR/BYTE (the default semantics is BYTE; state it)" % rel)
         if re.search(r"\bDATE\b", up) and not any(c[0].strip().startswith("date-ok:") for c in comments): fail("MIGRATION", "%s uses DATE (it carries a time part; use TIMESTAMP WITH TIME ZONE or add `-- date-ok: <reason>`)" % rel)
+    # the reader itself: every client word (abbreviations included) is refused at a line start, ordinary SQL line starts are kept, and a `;` ending a line inside a comment/literal is refused
+    NETW = ["CONNE", "CONNEC", "CONN", "HO", "HOS", "HOST", "SPO", "SPOOL", "DEF", "DEFINE", "PRO", "PROMPT", "STA", "STAR", "STARTUP", "ACC", "ACCEPT", "PAU", "DISC", "DISCONNECT", "COL", "COLU", "VAR", "VARIABLE", "SHO", "SHOW", "ED", "EDIT",
+            "SAV", "GET", "RUN", "TIMI", "TTI", "BTI", "BRE", "COMP", "SHUTDOWN", "XQUERY", "HELP", "EXIT", "QUIT", "WHENEVER", "PASSW", "COPY", "CLEAR", "REPH", "REPF", "STORE", "UNDEF", "PRINT", "REM", "EXEC", "L", "A", "C", "I", "R", "DEL", "ARCHIVE", "RECOVER"]
+    for w in NETW:
+        msgs = OSQL.check_migration("CREATE TABLE IF NOT EXISTS t (\n%s x\n n NUMBER(1));\n" % w)
+        if not any("client command word" in m for m in msgs): fail("MIGRATION", "the reader does not refuse a line that starts with the SQL*Plus client word %s (abbreviations count)" % w)
+    KEEP = ["UPDATE customers\n SET name = 'x'\n WHERE id = 1;\n", "ALTER TABLE orders ADD CONSTRAINT c CHECK (status\n IN ('a', 'b'));\n", "CREATE INDEX IF NOT EXISTS i ON customers (name\nDESC);\n",
+            "CREATE VIEW IF NOT EXISTS v AS SELECT 1 FROM dual\nSTART WITH 1 = 1\nCONNECT BY LEVEL < 3;\n", "INSERT INTO customers (email, name)\nSELECT email, name FROM customers WHERE 1 = 0;\n",
+            "CREATE TABLE IF NOT EXISTS t (\n id NUMBER(1) DEFAULT 1,\n status VARCHAR2(5 CHAR));\n", "/*+ APPEND */ INSERT INTO customers (email, name) VALUES ('h@x.test', 'H');\n"]
+    for k in KEEP:
+        bad = [m for m in OSQL.check_migration(k) if "client command" in m or "starts with" in m or "ends with `;`" in m or "blank" in m]
+        if bad: fail("MIGRATION", "the reader refuses ordinary SQL (%s): %s" % (k.splitlines()[0][:40], bad[0][:80]))
+    for k, why in (("CREATE TABLE IF NOT EXISTS t (n NUMBER(1)) -- x;\nCREATE TABLE IF NOT EXISTS t2 (n NUMBER(1));\n", "a line comment"), ("CREATE TABLE IF NOT EXISTS t (n NUMBER(1)) /* x;\n*/;\n", "a block comment"), ("INSERT INTO customers (email, name) VALUES ('a;\nb', 'c');\n", "a string literal")):
+        if not any("ends with `;` inside" in m for m in OSQL.check_migration(k)): fail("MIGRATION", "the reader does not refuse a line that ends with `;` inside %s (SQL*Plus ends the statement there)" % why)
     ms = rdo("bootstrap/migrate.sh", "MIGRATION"); lb = rdo("bootstrap/lib.sh", "MIGRATION")
     for need in ("FOR UPDATE WAIT %s", "exit 75", "die \"DIRTY:", "checksum", "out of order", "repair", "gap:", "duplicate:", "ddl_lock_timeout", "mig() { ora_r app_migrator", "grantcall", "v\\$session WHERE username = 'APP_MIGRATOR'"):
         if need not in ms: fail("MIGRATION", "bootstrap/migrate.sh lost %r" % need)
-    if "sqlplus -S -L -R 3 /nolog" not in lb or "sqlblanklines on" not in lb: fail("MIGRATION", "bootstrap/lib.sh ora_r lost the restricted sqlplus (-R 3) or sqlblanklines on: a migration file would run with HOST available")
+    if "sqlplus -S -L -R 3 /nolog" not in lb or "sqlblanklines off" not in lb: fail("MIGRATION", "bootstrap/lib.sh ora_r lost the restricted sqlplus (-R 3) or sqlblanklines off: a migration file would run with HOST available")
     ledg = rdo("bootstrap/ledger.sql", "MIGRATION")
     if "checksum" not in ledg or "state" not in ledg: fail("MIGRATION", "ledger.sql needs checksum and state columns")
     # ---------- ROLE ----------
@@ -317,7 +333,7 @@ def run(R, MANIFEST, ONLY):
         if "oracle-data" in mg or "/backup" in mg or "/run/ora" in mg: fail("MIGRATION", "the migrate service must not mount the data volume, /backup or the bootstrap's tmpfs")
         if not re.search(r"read_only:\s*true", mg) or "bootstrap/migrate.sh" not in mg: fail("MIGRATION", "the migrate service must be read-only and run bootstrap/migrate.sh")
     if re.search(r"bash /bootstrap/migrate\.sh|\bmigrate\.sh\b", re.sub(r"(?m)^\s*#.*$", "", rdo("bootstrap/init.sh", "MIGRATION"))): fail("MIGRATION", "init.sh runs the migrations inside the server container (the oracle user there can CONNECT / AS SYSDBA)")
-    for need in ("set sqlprefix off", "set blockterminator off", "set define off", "set escape off", "set cmdsep off", "set sqlterminator on"):
+    for need in ("set sqlprefix off", "set blockterminator off", "set define off", "set escape off", "set cmdsep off", "set sqlterminator on", "set sqlblanklines off"):
         if need not in lb: fail("MIGRATION", "lib.sh ora_r lost %r (a client feature that reads a LINE as a command)" % need)
     if "connMaxLifetime: 1m" not in rdo("bootstrap/exporter-config.sh", "METRICS"): fail("METRICS", "exporter-config.sh lost connMaxLifetime: pooled sessions survive a locked account and oracledb_up stays 1")
     if "PASSWORD_LIFE_TIME UNLIMITED" not in rdo("bootstrap/10-roles.sql", "ROLE"): fail("ROLE", "10-roles.sql: service accounts need PASSWORD_LIFE_TIME UNLIMITED (an expiry is a silent outage a year later)")
@@ -385,6 +401,30 @@ def run(R, MANIFEST, ONLY):
     if ol.get("exporter.digest") and ol["exporter.digest"] not in rdm: fail("README", "README.md does not carry the exporter digest of observability/image.lock")
     for a in alerts:
         if a[0] not in rb2: fail("RUNBOOK", "alert %s has no section" % a[0])
+    # ---------- MAKEFILE ----------
+    mk = rdo("Makefile", "MAKEFILE")
+    def target(name):
+        m = re.search(r"(?m)^%s:([^\n]*)\n((?:\t[^\n]*\n|[ \t]*\n)*)" % re.escape(name), mk + "\n")
+        return (m.group(1), m.group(2)) if m else None
+    cf, vf, ts = target("check-fast"), target("verify"), target("test")
+    if not cf or "oracle-check.sh" not in cf[1]: fail("MAKEFILE", "Makefile: check-fast must run $(SCRIPTS)/oracle-check.sh (otherwise a generated repo's CI leg runs nothing)")
+    if not vf or "check-fast" not in vf[0] or "oracle-selftest.sh" not in vf[1]: fail("MAKEFILE", "Makefile: verify must depend on check-fast and run the selftest")
+    if not ts or "oracle-live.sh" not in ts[1]: fail("MAKEFILE", "Makefile: test must run $(SCRIPTS)/oracle-live.sh (the opt-in live lane)")
+    for nm, t in (("check-fast", cf), ("verify", vf)):
+        if t and (re.search(r"(?<![\w-])test(?![\w-])", t[0]) or "oracle-live" in t[1] or "ORACLE_LIVE" in t[1]): fail("MAKEFILE", "Makefile: %s must not depend on or run the live lane (opt-in, never in CI)" % nm)
+    if "NEVER in CI" not in mk: fail("MAKEFILE", "Makefile: the comment above `test` must say the live lane is NEVER in CI")
+    if "SCRIPTS ?= ../scripts" not in mk: fail("MAKEFILE", "Makefile: SCRIPTS ?= ../scripts (the assembled layout)")
+    # ---------- REPO-YAML ----------
+    if os.path.isfile(R + "/repo.yaml"):
+        try: ry = rd(R + "/repo.yaml")
+        except OSError as e: ry = ""; fail("REPO-YAML", "repo.yaml is unreadable: %s" % e.strerror)
+        m = re.search(r"(?m)^units:[ \t]*(.*)$", ry); ok_unit = False
+        if m:
+            body = re.split(r"(?m)^[^ \t\n-]", ry[m.end():])[0]
+            for ent in re.split(r"(?m)^[ \t]*-[ \t]*", m.group(1) + "\n" + body):
+                kv = dict(re.findall(r"(\w+):[ \t]*\"?([A-Za-z0-9_./-]+)\"?", ent))
+                if kv.get("id") == "oracle" and kv.get("kind") == "database" and kv.get("language") == "oracle" and kv.get("path") == "oracle": ok_unit = True
+        if not ok_unit: fail("REPO-YAML", "repo.yaml has no unit id oracle, kind database, language oracle, path oracle")
     # ---------- LIVE-LANE ----------
     if os.path.isfile(R + "/scripts/oracle-live.sh"):
         lv = rd(R + "/scripts/oracle-live.sh")
