@@ -13,18 +13,29 @@ pass=0; fail=0; k=0
 t0=$SECONDS
 ok() { pass=$((pass+1)); echo "ok    $1"; }
 no() { fail=$((fail+1)); echo "FAIL  $1"; }
+# SELFTEST_ONLY=<regex> runs only the cases whose label (the text after `ok   `, without the " RED (...)" tail of a case_) matches, and FAILS when it matches
+# none; an unselected case does none of its work. SELFTEST_COUNT_ONLY=1 prints `would run: N ok` (N = every case the full run reports, the filter ignored) and
+# exits 0 before any case executes. Every case registers through reg_ and reports exactly once; the last case checks that, and the hook against this run.
+CNT=${SELFTEST_COUNT_ONLY:-}; N=0; S=0
+sel() { [ -z "${SELFTEST_ONLY:-}" ] || [[ "$1" =~ $SELFTEST_ONLY ]]; }
+reg_() { N=$((N+1)); [ -z "$CNT" ] || return 1; sel "$1" || return 1; S=$((S+1)); }
 
-out=$(bash "$check" ${MANI:+"$MANI"} "$here" 2>&1); rc=$?
-[ $rc -eq 0 ] && ok "real module: check is green" || { echo "$out" | tail -n 8; no "real module: check is green"; }
+if reg_ "real module: check is green"; then
+  out=$(bash "$check" ${MANI:+"$MANI"} "$here" 2>&1); rc=$?
+  [ $rc -eq 0 ] && ok "real module: check is green" || { echo "$out" | tail -n 8; no "real module: check is green"; }
+fi
 
 # ONE control copy, placed like every mutated copy (a sibling directory), checked green once;
 # each case then copies the control and changes ONE file.
-mkdir -p "$tmp/ctl"; cp -R "$here/." "$tmp/ctl/"
-out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1) && ok "control copy (same placement as the mutants): green" || { echo "$out" | tail -n 5; no "control copy not green"; }
+mkdir -p "$tmp/ctl"; [ -n "$CNT" ] || cp -R "$here/." "$tmp/ctl/"
+if reg_ "control copy (same placement as the mutants): green"; then
+  out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1) && ok "control copy (same placement as the mutants): green" || { echo "$out" | tail -n 5; no "control copy not green"; }
+fi
 
 # case <name> <relative file> <sed -e script | @append:<text> | @touch> <expected RED text>
 case_() {
   local name=$1 file=$2 op=$3 want=$4 d f
+  reg_ "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
   f=$d/$file
   case $op in
@@ -114,9 +125,23 @@ case_ makefile-no-verify    nats/Makefile 's/^verify:/verifyx:/' 'RED make'
 
 # freshness of a rendered auth.conf (make up): the render passes, a stale/hand-edited copy is refused
 gen=$here/scripts/nats-gen-conf.py; ex=$tmp/ctl/nats/secrets/auth.example.conf
-python3 -I "$gen" fresh "$tmp/ctl" "$ex" >/dev/null && ok "fresh: the generated conf is accepted" || no "fresh: generated conf refused"
-sed 's/"_INBOX\.>"/">"/' "$ex" > "$tmp/stale.conf"
-python3 -I "$gen" fresh "$tmp/ctl" "$tmp/stale.conf" >/dev/null 2>&1 && no "fresh: stale conf accepted" || ok "fresh: a stale/hand-edited conf is refused"
+if reg_ "fresh: the generated conf is accepted"; then
+  python3 -I "$gen" fresh "$tmp/ctl" "$ex" >/dev/null && ok "fresh: the generated conf is accepted" || no "fresh: generated conf refused"
+fi
+if reg_ "fresh: a stale/hand-edited conf is refused"; then
+  sed 's/"_INBOX\.>"/">"/' "$ex" > "$tmp/stale.conf"
+  python3 -I "$gen" fresh "$tmp/ctl" "$tmp/stale.conf" >/dev/null 2>&1 && no "fresh: stale conf accepted" || ok "fresh: a stale/hand-edited conf is refused"
+fi
+
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered, and every selected
+# case must have reported exactly once (a case that calls ok/no without reg_, or registers and never reports, turns this red)
+if reg_ "selftest-count: the count hook equals this run, every case reported once"; then
+  hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')
+  if [ "$hook" = "$N" ] && [ $((pass+fail+1)) = "$S" ]; then ok "selftest-count: the count hook equals this run, every case reported once"
+  else no "selftest-count: hook says '$hook', this run registered $N; selected $S, reported $((pass+fail))"; fi
+fi
+[ -z "$CNT" ] || { echo "would run: $N ok"; exit 0; }
+if [ -n "${SELFTEST_ONLY:-}" ] && [ "$S" = 0 ]; then echo "nats-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
 
 echo "nats-selftest: $pass ok, $fail failed, $((SECONDS-t0))s"
 [ $fail -eq 0 ]
