@@ -2,7 +2,7 @@
 
 One hardened RabbitMQ broker (single node, for dev and CI), TLS on AMQP and on the management API, three
 least-privilege users, a quorum work queue with a delivery limit and a dead-letter queue loaded as code at
-boot, and the alerts that go with it. Image pins are in `image.lock` (RabbitMQ 4.4.1, by digest).
+boot, and the alerts that go with it. Image pins are in `image.lock` (RabbitMQ 4.4.1, by digest). The broker and the live client image are pinned together under one `verified_utc`; `make check-fast` goes red when it is more than 365 days old (UTC).
 Single node only: see "What is NOT proven" before relying on anything here for production.
 
 ```
@@ -92,7 +92,10 @@ Not set on purpose: `loopback_users` (the `guest` user does not exist: definitio
 
 ## What is proven
 
-Proven on RabbitMQ 4.4.1-alpine (see `image.lock`) by `make test` (`scripts/rabbitmq-live.sh`), 2026-12-07, one broker:
+Proven on RabbitMQ 4.4.1-alpine (see `image.lock`), one broker, by HAND-RUN live lanes (`scripts/rabbitmq-live.sh`, the parts
+`auth`, `delivery`, `alarm`, `drills`, and the manual mutant lanes `mutants`, `mutants-drills`, `mutants-prefetch`,
+`mutants-consumers`, `mutants-authz`), last run 2026-12-08. No CI workflow runs `rabbitmq-live.sh` or the mutants: CI runs only the hermetic
+check and selftest, so a regression in these lanes is found when someone runs them again:
 
 - TLS is enforced: no listener on 5672; a plaintext AMQP header on the TLS port gets no handshake.
 - `guest` and a wrong password are refused; `guest` does not exist; the only vhost is `app`.
@@ -107,22 +110,27 @@ Proven on RabbitMQ 4.4.1-alpine (see `image.lock`) by `make test` (`scripts/rabb
   mutants` (manual lane, not in `make test`) breaks each on a live broker (limit 6, drop-head, at-most-once, another
   dead-letter exchange, policy removed, queue re-declared classic, a queue-level `x-delivery-limit`) and requires the
   assertion to go RED, with a green control before each mutant and after its restore (the declared definitions are
-  re-imported). `mutants-drills`, `mutants-consumers` and `mutants-authz` do the same for the drills below.
-- Overflow: filling `orders.work` to its declared `max-length` (10000) is confirmed; the publishes beyond it are
-  NACKED and the client sees the nack (observed on 4.4.1: ONE message past the limit is admitted, the rest are
-  nacked; the channel that was nacked keeps being refused after room is freed, a new channel is accepted).
-- Poison message: with a good message alongside, the good one is acked once while the poison one is delivered 6
-  times and dead-lettered (`x-first-death-reason: delivery_limit`, `x-first-death-queue: orders.work`); a fresh
+  re-imported, what a mutant created is deleted, and the broker's queue and exchange list must equal the pre-mutant list). `mutants-drills`, `mutants-prefetch`, `mutants-consumers` and `mutants-authz` do the same for the drills below.
+- Overflow: filling `orders.work` to its declared `max-length` (read from the policy in `definitions.json`, 10000) is
+  confirmed; the publishes beyond it are NACKED and the client sees the nack. Observed on 4.4.1: ONE message past
+  the limit was admitted and the next four were nacked. On the SAME channel that had been nacked, a publish was
+  still nacked with the queue at 95% and at 90% of `max-length`, and was acked at 85% (8500 queued; one run, the
+  threshold between 90% and 85% was not narrowed further). The drill asserts: nacked at 95%, acked again by 75%.
+- Poison message: with a good message alongside and a prefetch of 3, the good one is delivered once, acked, and
+  BEFORE the last poison delivery, while the poison one is delivered 6 times and dead-lettered (`x-first-death-reason: delivery_limit`, `x-first-death-queue: orders.work`); a fresh
   message then flows through `orders.work`.
+  With a prefetch of 1 (observed once, not asserted) the poison message was delivered 6 times BEFORE the good one
+  was delivered at all: the requeued message went back in front. Keep the prefetch above 1 if a poison message must
+  not hold up the others for its delivery-limit round trips.
 - Prefetch: with prefetch 3 and 20 messages queued, the consumer holds exactly 3 unacked deliveries, the broker's
-  own `messages_unacknowledged` reads 3, and acking one admits exactly one more. A consumer that sends no
+  own `messages_unacknowledged` reads 3, and acking one admits exactly one more (a second one does not follow within 2 s). A consumer that sends no
   `basic.qos` receives all 20 (the mutant).
 - A consumer that dies (socket closed) with 3 unacked messages: all 3 are requeued and redelivered to the next
   consumer with `redelivered=true`; the handler dedups on the message id (the dedup store in the probe stands in
   for a database unique key), so the one message whose side effect already happened is not applied twice. The same
   drill with a handler that cannot dedup applies it twice (the mutant).
 - Authorisation: `app` cannot declare or delete exchanges or queues, cannot bind, and cannot open another vhost (a
-  nonexistent one, nor an existing one it has no permission on); `monitor` can connect but cannot publish,
+  nonexistent one, nor an existing one it has no permission on); every refusal is asserted by its AMQP reply code (403 access-refused for the operations, 530 not-allowed for the vhosts); `monitor` can connect but cannot publish,
   `basic.get` or consume. Granting `app` configure rights, or `monitor` write rights, turns those drills RED.
 - The live client is `cli.*` in `image.lock` (python, by digest); the script refuses a client image that is not
   pinned by digest.

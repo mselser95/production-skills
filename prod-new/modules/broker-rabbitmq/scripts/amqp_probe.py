@@ -11,7 +11,7 @@ nothing else. It is a test probe, NOT a client to build services on: use a maint
 Passwords are read from a file, never from argv or the environment. Every scenario prints lines
 `PASS <name>` / `FAIL <name>: <why>` / `INFO <text>` and exits 1 on any FAIL.
 """
-import argparse, http.client, socket, ssl, struct, sys, time, base64
+import argparse, http.client, json, socket, ssl, struct, sys, time, base64
 
 FRAME_END = b"\xce"
 
@@ -258,8 +258,8 @@ class Conn:
             _h, body, mid = self.read_message_props()
             return {"tag": tag, "redelivered": redelivered, "body": body, "mid": mid}
 
-    def ack(self, tag):
-        self.method(1, 60, 80, struct.pack(">QB", tag, 0))
+    def ack(self, tag, multiple=False):
+        self.method(1, 60, 80, struct.pack(">QB", tag, 1 if multiple else 0))
 
     def reject(self, tag, requeue=True):
         self.method(1, 60, 90, struct.pack(">QB", tag, 1 if requeue else 0))
@@ -430,9 +430,10 @@ def sc_poison(a, r):
     c.publish("orders.ex", "orders.created", b"good-" + a.tag.encode())
     acked, nacked = c.wait_all()
     r.ok("poison and good message confirmed") if (acked, nacked) == (2, 0) else r.no("poison-confirm", "acked=%d nacked=%d" % (acked, nacked))
-    c.qos(1)
+    c.qos(a.prefetch)                       # prefetch 1 would queue the good message BEHIND the requeued poison one (observed): see README
     c.consume("orders.work")
     deliveries = goods = 0
+    order = []
     while True:
         try:
             d = c.next_delivery(4)
@@ -440,13 +441,17 @@ def sc_poison(a, r):
             break
         if d["body"].startswith(b"good-"):
             goods += 1
+            order.append("good")
             c.ack(d["tag"])
         else:
             deliveries += 1
+            order.append("poison")
             c.reject(d["tag"])      # basic.reject, requeue=true
     print("INFO deliveries before dead-lettering: %d (delivery-limit 5: the first delivery plus 5 redeliveries = 6 expected)" % deliveries)
     r.ok("poison message stopped looping after %d deliveries" % deliveries) if deliveries == 6 else r.no("poison-limit", "%d deliveries" % deliveries)
-    r.ok("the good message was delivered once and acked while the poison looped") if goods == 1 else r.no("poison-flow", "good message delivered %d times" % goods)
+    print("INFO delivery order: %s" % " ".join(order))
+    last_poison = max((i for i, x in enumerate(order) if x == "poison"), default=-1)
+    r.ok("the good message was delivered once, acked, and BEFORE the last poison delivery (no head-of-line blocking)") if goods == 1 and order.index("good") < last_poison else r.no("poison-flow", "good delivered %d times, order %s" % (goods, " ".join(order)))
     c.close()
     c = open_conn(a)
     c.confirm_select()
@@ -458,7 +463,20 @@ def sc_poison(a, r):
     c.close()
 
 
+def declared_max_length(path):
+    """max-length of the orders-work policy, parsed from the (rendered or source) definitions JSON: key order does not matter."""
+    with open(path) as fh:
+        defs = json.load(fh)
+    pols = [p for p in defs.get("policies", []) if p.get("name") == "orders-work"]
+    if len(pols) != 1 or not isinstance(pols[0].get("definition", {}).get("max-length"), int):
+        raise ValueError("%s has no single orders-work policy with an integer max-length" % path)
+    return pols[0]["definition"]["max-length"]
+
+
 def sc_nack(a, r):
+    if a.defs:
+        a.fill = declared_max_length(a.defs)
+    print("DECLARED-MAX-LENGTH %d" % a.fill)
     # fill orders.work to its declared max-length, then every further publish must be NACKED (overflow reject-publish)
     c = open_conn(a)
     c.confirm_select()
@@ -482,19 +500,40 @@ def sc_nack(a, r):
     admitted = sum(1 for x in res if x[0] == 1 and x[1] == 0)
     print("INFO publishes beyond the limit: %s (observed on 4.4.1: the queue admits ONE message past max-length, then nacks)" % res)
     r.ok("publisher confirms surface the refusal: %d of %d publishes beyond max-length were nacked, %d admitted" % (nacks, a.extra, admitted)) if nacks >= 1 and admitted <= 1 and nacks + admitted == a.extra else r.no("nack-overflow", "%d nacked, %d admitted of %d" % (nacks, admitted, a.extra))
-    got = [c.get("orders.work") for _ in range(20)]
-    tries = 0
-    acked = nacked = 0
-    c.close()
-    c = open_conn(a)
-    c.confirm_select()
-    while tries < 10 and not acked:          # bounded retry; a NEW channel is needed: the channel that was nacked keeps being refused (observed)
-        tries += 1
-        c.publish("orders.ex", "orders.created", b"room-again", mandatory=False)
-        acked, nacked = c.wait_all()
-        if not acked:
-            time.sleep(0.3)
-    r.ok("after 20 messages are consumed the queue accepts a publish again (try %d)" % tries) if all(g is not None for g in got) and acked else r.no("nack-recover", "got=%d acked=%d nacked=%d after %d tries" % (sum(g is not None for g in got), acked, nacked, tries))
+    # SAME channel as the nacks: consume from a second connection down to each level (fraction of max-length), then publish again
+    remaining = a.fill + admitted
+    d = open_conn(a)
+    d.qos(500)
+    d.consume("orders.work", "drain")
+    levels = []
+    for frac in (0.95, 0.90, 0.85, 0.80, 0.75):
+        target = int(a.fill * frac)
+        last = None
+        for i in range(remaining - target):
+            last = d.next_delivery(10)["tag"]
+            if i % 200 == 199:
+                d.ack(last, multiple=True)
+        if last is not None:
+            d.ack(last, multiple=True)
+            remaining = target
+        time.sleep(1)
+        got = None
+        for _ in range(3):
+            c.publish("orders.ex", "orders.created", b"resume-%d" % int(frac * 100), mandatory=False)
+            acked, nacked = c.wait_all()
+            if acked:
+                got = True
+                remaining += 1
+                break
+            time.sleep(0.5)
+        levels.append((frac, bool(got)))
+        print("INFO same channel at %d%% of max-length (%d queued): publish %s" % (frac * 100, remaining, "ACKED" if got else "nacked"))
+        if got:
+            break
+    d.close()
+    resumed = [f for f, g in levels if g]
+    ok = bool(levels) and levels[0] == (0.95, False) and bool(resumed)
+    r.ok("the nacked channel is still refused at 95%% of max-length and publishes again once drained (acked at %d%%)" % int(resumed[0] * 100)) if ok else r.no("nack-resume", "same-channel results per level: %s" % levels)
     c.close()
 
 
@@ -541,9 +580,14 @@ def sc_prefetch(a, r):
         c.ack(held[0]["tag"])
         try:
             nxt = c.next_delivery(5)
-            r.ok("acking one delivery lets exactly one more in (%s)" % nxt["body"].decode())
         except socket.timeout:
             r.no("prefetch-refill", "no delivery after an ack freed a slot")
+        else:
+            try:
+                extra = c.next_delivery(2)
+                r.no("prefetch-refill", "a second delivery (%s) followed one ack: the window is not bounded" % extra["body"].decode())
+            except socket.timeout:
+                r.ok("acking one delivery lets exactly one more in (%s), then the window is full again" % nxt["body"].decode())
     c.close()
 
 
@@ -607,12 +651,23 @@ def sc_reshape(a, r):
     c.close()
 
 
+def sc_scrub(a, r):
+    # TEST SUPPORT (admin only): delete what a mutant may have created (orders.rogue); both deletes are idempotent
+    c = open_conn(a)
+    c.method(1, 40, 20, struct.pack(">H", 0) + shortstr("orders.rogue") + b"\x00")
+    c.expect(1, 40, 21)
+    c.method(1, 50, 40, struct.pack(">H", 0) + shortstr("orders.rogue") + b"\x00")
+    c.expect(1, 50, 41)
+    r.ok("orders.rogue exchange and queue deleted")
+    c.close()
+
+
 def refused(r, name, a, act, want=(403,), **kw):
     """Open a fresh connection and run act(conn); the broker must close the channel with one of `want`."""
     try:
         c = open_conn(a, **kw)
     except (Closed, ConnectionError) as e:
-        r.ok("%s: refused at connect (%s)" % (name, e)) if kw.get("vhost") else r.no(name, "refused at connect: %s" % e)
+        r.no(name, "refused at connect, so the operation was never tried: %s" % e)
         return
     try:
         act(c)
@@ -658,8 +713,10 @@ def sc_authz(a, r):
         try:
             open_conn(a, vhost=vh).close()
             r.no("vhost-" + vh, "%s opened vhost %s" % (a.user, vh))
-        except (Closed, ConnectionError) as e:
-            r.ok("%s cannot open vhost %s (%s)" % (a.user, vh, e))
+        except Closed as e:
+            r.ok("%s cannot open vhost %s (%s)" % (a.user, vh, e)) if e.code == 530 and e.scope == "connection" else r.no("vhost-" + vh, "closed with %s, wanted 530 NOT_ALLOWED" % e)
+        except ConnectionError as e:
+            r.no("vhost-" + vh, "the socket dropped with no AMQP reply code: %s" % e)
 
 
 def sc_monitor(a, r):
@@ -712,7 +769,7 @@ def sc_blocked(a, r):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("scenario", choices=["plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked", "nack", "prefetch", "crash", "authz", "monitor", "reshape"])
+    p.add_argument("scenario", choices=["plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked", "nack", "prefetch", "crash", "authz", "monitor", "reshape", "scrub"])
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=5671)
     p.add_argument("--mgmt-port", type=int, default=15671)
@@ -728,6 +785,7 @@ def main():
     p.add_argument("--tag", default="t")
     p.add_argument("--queue", default="orders.work")
     p.add_argument("--fill", type=int, default=10000)
+    p.add_argument("--defs")
     p.add_argument("--extra", type=int, default=5)
     p.add_argument("--prefetch", type=int, default=3)
     p.add_argument("--total", type=int, default=20)
@@ -740,7 +798,7 @@ def main():
     try:
         {"plain-refused": sc_plain_refused, "bad-auth": sc_bad_auth, "acl": sc_acl, "publish": sc_publish,
          "drain": sc_drain, "poison": sc_poison, "blocked": sc_blocked, "nack": sc_nack, "prefetch": sc_prefetch,
-         "crash": sc_crash, "authz": sc_authz, "monitor": sc_monitor, "reshape": sc_reshape}[a.scenario](a, r)
+         "crash": sc_crash, "authz": sc_authz, "monitor": sc_monitor, "reshape": sc_reshape, "scrub": sc_scrub}[a.scenario](a, r)
     except (Closed, ConnectionError, OSError, ValueError, ssl.SSLError) as e:
         r.no(a.scenario, "%s: %s" % (type(e).__name__, e))
     sys.exit(1 if r.bad else 0)

@@ -16,7 +16,8 @@
 #   mutants   MANUAL lane (not in `all`): breaks the declared policy and the queue arguments on a live broker and requires
 #             the live policy assertion to go RED; every mutant has a green control before it and after its restore
 #   mutants-drills  the same for the overflow and poison (delivery limit) drills
-#   mutants-consumers  the same for the prefetch drill (no basic.qos) and the dedup drill (a handler that cannot dedup)
+#   mutants-prefetch  the same for the prefetch drill (no basic.qos)
+#   mutants-consumers  the same for the dedup drill (a handler that cannot dedup)
 #   mutants-authz   the same for the app (configure granted) and monitor (write granted) permission drills
 #   all       auth, delivery, alarm, drills in sequence (several minutes in total: run it from CI or by hand, not under 110 s)
 # Containers and the project are named pskl-rabbitmq-live-<pid>; nothing else is touched.
@@ -29,7 +30,7 @@ part=${1:-all}
 lock() { sed -n "s/^$1[[:space:]]*=[[:space:]]*//p" "$mod/image.lock" | head -n1; }
 img="$(lock cli.image):$(lock cli.tag)@$(lock cli.digest)"
 case "$img" in *:*@sha256:????????????????????????????????????????????????????????????????) ;; *) echo "rabbitmq-live: the client image in image.lock is not pinned by digest: $img" >&2; exit 2;; esac
-case "$part" in auth|delivery|alarm|drills|mutants|mutants-drills|mutants-consumers|mutants-authz|all) ;; *) echo "rabbitmq-live: unknown part '$part'" >&2; exit 2;; esac
+case "$part" in auth|delivery|alarm|drills|mutants|mutants-drills|mutants-prefetch|mutants-consumers|mutants-authz|all) ;; *) echo "rabbitmq-live: unknown part '$part'" >&2; exit 2;; esac
 command -v docker >/dev/null || { echo "rabbitmq-live: docker not found" >&2; exit 2; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pskl-rabbitmq-live.XXXXXX")
 export COMPOSE_PROJECT_NAME="pskl-rabbitmq-live-$$"
@@ -171,16 +172,17 @@ purge() {
   rc purge_queue -p app orders.work >/dev/null 2>&1
 }
 qval() { rc list_queues -p app name "$1" 2>/dev/null | awk '$1=="orders.work" {print $2}'; }
-maxlen() { sed -n 's/.*"delivery-limit": [0-9]*, "max-length": \([0-9]*\),.*/\1/p' "$mod/definitions/definitions.json" | head -n1; }
 # each d_* runs one drill and returns its exit status; the probe's lines go to stdout
 d_nack() {
-  local n; n=$(maxlen); [ -n "$n" ] || { echo "cannot read max-length from definitions.json"; return 1; }
+  local out n len
   purge
   # shellcheck disable=SC2046
-  cl nack $(cred app) --fill "$n" --extra 5 || return 1
-  local len; len=$(qval messages)
+  out=$(cl nack $(cred app) --defs /k/definitions.json --extra 5 2>&1) || { printf '%s\n' "$out"; return 1; }
+  printf '%s\n' "$out"
+  n=$(printf '%s\n' "$out" | sed -n 's/^DECLARED-MAX-LENGTH //p' | head -n1)
+  len=$(qval messages)
   echo "queue length after the drill: $len (declared max-length $n)"
-  [ "${len:-0}" -le "$n" ]
+  [ -n "$n" ] && [ "${len:-0}" -le "$n" ]
 }
 # shellcheck disable=SC2046
 d_poison() { purge; cl poison $(cred app) --tag "${1:-live}"; }
@@ -221,6 +223,10 @@ part_drills() {
 # ---- live mutants (MANUAL lane) ----------------------------------------------------------------------------------
 restore_defs() { rc import_definitions /run/secrets/definitions.json; }
 # shellcheck disable=SC2046
+inv() { { rc list_queues -p app name; rc list_exchanges -p app name; } 2>/dev/null | sort; }
+# shellcheck disable=SC2046
+restore_scrub() { cl scrub $(cred admin) && restore_defs; }
+# shellcheck disable=SC2046
 restore_queue() { cl reshape $(cred admin) --mode delete && restore_defs; }
 set_pol() { rc set_policy -p app orders-work '^orders\.work$' "$1" --priority 10 --apply-to queues; }
 pol_json() { printf '{"delivery-limit":%s,"max-length":10000,"max-length-bytes":104857600,"overflow":"%s","dead-letter-exchange":"%s","dead-letter-routing-key":"orders.dead","dead-letter-strategy":"%s"}' "$1" "$2" "$3" "$4"; }
@@ -232,10 +238,13 @@ expect_red() {
   local label=$1 assertion=$2 restore=$3; shift 3
   if ! "$assertion" >"$tmp/m.log" 2>&1; then sed 's/^/      /' "$tmp/m.log" | tail -n 8; bad "$label: the unmutated control is not green"; return; fi
   ok "$label: unmutated control green"
+  local before after; before=$(inv)
   "$@" >"$tmp/a.log" 2>&1 || { tail -n 3 "$tmp/a.log"; bad "$label: the mutation did not apply"; "$restore" >/dev/null 2>&1; return; }
   if "$assertion" >"$tmp/m.log" 2>&1; then sed 's/^/      /' "$tmp/m.log" | tail -n 6; bad "$label: the assertion stayed GREEN under the mutation"
   else ok "$label: assertion RED ($(grep -Em1 'FAIL|lacks|carries' "$tmp/m.log" | cut -c1-110))"; fi
   "$restore" >"$tmp/r.log" 2>&1 || { tail -n 3 "$tmp/r.log"; bad "$label: restore failed"; return; }
+  after=$(inv)
+  [ "$after" = "$before" ] && ok "$label: the broker's queues and exchanges equal the pre-mutant list after the restore" || { diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/      /'; bad "$label: the restore left a different queue/exchange list"; }
   "$assertion" >"$tmp/m.log" 2>&1 && ok "$label: control green after the restore" || { sed 's/^/      /' "$tmp/m.log" | tail -n 6; bad "$label: not green after the restore"; }
 }
 part_mutants() {
@@ -257,15 +266,18 @@ part_mutants_drills() {
   expect_red "nack drill under overflow drop-head"        d_nack     restore_defs set_pol "$(pol_json 5 drop-head orders.dlx at-least-once)"
   expect_red "poison drill under delivery-limit 3"        d_poison   restore_defs set_pol "$(pol_json 3 reject-publish orders.dlx at-least-once)"
 }
-part_mutants_consumers() {
+part_mutants_prefetch() {
   boot || return
   expect_red "prefetch drill with no basic.qos"           d_prefetch r_pf setvar PF 0
+}
+part_mutants_consumers() {
+  boot || return
   expect_red "crash drill with a handler that cannot dedup" d_crash  r_dedup setvar DEDUP --no-dedup
 }
 part_mutants_authz() {
   boot || return
-  expect_red "authz drill: app granted configure"         d_authz    restore_defs rc set_permissions -p app app '.*' '^orders\.ex$' '^orders\.work$'
-  expect_red "monitor drill: monitor granted write"       d_monitor  restore_defs rc set_permissions -p app monitor '^$' '^orders\.ex$' '^$'
+  expect_red "authz drill: app granted configure"         d_authz    restore_scrub rc set_permissions -p app app '.*' '^orders\.ex$' '^orders\.work$'
+  expect_red "monitor drill: monitor granted write"       d_monitor  restore_scrub rc set_permissions -p app monitor '^$' '^orders\.ex$' '^$'
 }
 
 t_all=$SECONDS
@@ -276,6 +288,7 @@ case "$part" in
   drills) part_drills;;
   mutants) part_mutants;;
   mutants-drills) part_mutants_drills;;
+  mutants-prefetch) part_mutants_prefetch;;
   mutants-consumers) part_mutants_consumers;;
   mutants-authz) part_mutants_authz;;
   all) part_auth; down; part_delivery; down; part_alarm; down; part_drills;;

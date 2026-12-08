@@ -9,7 +9,7 @@ Trust model: guards against MISTAKES in the module's own files, not an adversary
 The live-lane rules (client pin, drills still wired, mutants still wired, probe discipline) are text rules over comment-stripped
 scripts: they catch honest drift (a drill dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
 """
-import datetime, json, os, re, sys
+import ast, datetime, json, os, re, sys
 
 root = os.path.abspath(sys.argv[1])
 manifest = "--manifest" in sys.argv[2:]
@@ -112,6 +112,13 @@ try:
         red("pins", "cli (client) image is %d days old at verified_utc (minimum 7)" % age)
 except (KeyError, ValueError) as e:
     red("pins", "cli.release_utc missing or not YYYY-MM-DD: %s" % e)
+# staleness: the server AND client pins carry one verified_utc; a lock not re-verified for more than a year is red (UTC today, whole days)
+try:
+    stale = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.date.fromisoformat(lock["verified_utc"])).days
+    if stale > 365:
+        red("pins", "image.lock verified_utc is %d days old (limit 365): re-verify the server and client pins and bump verified_utc" % stale)
+except (KeyError, ValueError):
+    pass
 for k in ("cli.digest.linux/amd64", "cli.digest.linux/arm64"):
     if k not in lock:
         red("pins", "%s missing in image.lock" % k)
@@ -510,29 +517,94 @@ if "@sha256:" not in live:
     red("pins", "rabbitmq-live.sh no longer refuses a client image that is not pinned by digest")
 for tok, why in (("cl nack ", "the overflow nack drill"), ("cl prefetch ", "the prefetch drill"), ("cl crash ", "the consumer-crash / redelivery / dedup drill"),
                  ("cl authz ", "the app authorisation drill"), ("cl monitor ", "the monitor authorisation drill"), ("part_mutants()", "the policy live mutants"),
-                 ("part_mutants_drills()", "the drill live mutants"), ("part_mutants_consumers()", "the consumer live mutants"), ("part_mutants_authz()", "the authorisation live mutants"),
+                 ("part_mutants_drills()", "the drill live mutants"), ("part_mutants_prefetch()", "the prefetch live mutants"), ("part_mutants_consumers()", "the consumer live mutants"), ("part_mutants_authz()", "the authorisation live mutants"),
                  ("import_definitions", "the restore of the declared definitions after a mutant"), ("expect_red", "the mutant/control bracket")):
     if tok not in live:
         red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
-for tok in ("policy_ok restore_defs", "policy_ok restore_queue", "d_nack", "d_poison", "d_prefetch", "d_crash", "d_authz", "d_monitor"):
-    if not re.search(r'expect_red\s+"[^"]*"\s+' + re.escape(tok), live):
-        red("live-wiring", "rabbitmq-live.sh has no live mutant for %s" % tok)
+
+
+def fn_body(text, name):
+    m = re.search(r"(?ms)^%s\(\) \{\n(.*?)^\}" % re.escape(name), text)
+    return m.group(1) if m else None
+
+
+# the drills must be CALLED by part_drills, and each lane must be dispatched (and `all` must run the four live parts)
+pd = fn_body(live, "part_drills")
+for dn in ("d_nack", "d_poison", "d_prefetch", "d_crash", "d_authz", "d_monitor"):
+    if pd is None or not re.search(r'(?m)^\s*drill\s+"[^"]*"\s+%s\b' % dn, pd):
+        red("live-wiring", "part_drills() does not run the drill %s" % dn)
+for lane, fnname in (("auth", "part_auth"), ("delivery", "part_delivery"), ("alarm", "part_alarm"), ("drills", "part_drills"), ("mutants", "part_mutants"),
+                     ("mutants-drills", "part_mutants_drills"), ("mutants-prefetch", "part_mutants_prefetch"), ("mutants-consumers", "part_mutants_consumers"), ("mutants-authz", "part_mutants_authz")):
+    if not re.search(r"(?m)^\s*%s\)\s*%s;;" % (re.escape(lane), fnname), live):
+        red("live-wiring", "rabbitmq-live.sh no longer dispatches the part %s to %s" % (lane, fnname))
+allm = re.search(r"(?m)^\s*all\)(.*)$", live)
+for fnname in ("part_auth", "part_delivery", "part_alarm", "part_drills"):
+    if not allm or not re.search(r"\b%s\b" % fnname, allm.group(1)):
+        red("live-wiring", "the `all` part no longer runs %s" % fnname)
+# each mutant lane must carry its mutants INSIDE its own function
+for fnname, toks in (("part_mutants_drills", ("d_nack", "d_poison")), ("part_mutants_prefetch", ("d_prefetch",)), ("part_mutants_consumers", ("d_crash",)), ("part_mutants_authz", ("d_authz", "d_monitor"))):
+    body = fn_body(live, fnname)
+    for t in toks:
+        if body is None or not re.search(r'expect_red\s+"[^"]*"\s+%s\b' % t, body):
+            red("live-wiring", "%s() has no live mutant for %s" % (fnname, t))
+body = fn_body(live, "part_mutants")
+for t, n in (("restore_defs", 5), ("restore_queue", 2)):
+    if body is None or len(re.findall(r'expect_red\s+"[^"]*"\s+policy_ok\s+%s\b' % t, body)) < n:
+        red("live-wiring", "part_mutants() has fewer than %d policy mutants restored by %s" % (n, t))
 # the live POLICY assertion must expect exactly what definitions.json declares for the work queue
 for q, d in work:
     for key in ("delivery-limit", "overflow", "dead-letter-exchange", "dead-letter-strategy"):
         if key in d and '{<<"%s">>, %s}' % (key, d[key]) not in live:
             red("live-policy", "rabbitmq-live.sh policy_ok does not expect {<<\"%s\">>, %s} for %s, as definitions.json declares" % (key, d[key], q.get("name")))
-# probe discipline: every scenario that consumes sets a prefetch, every one that publishes turns confirms on, and a consumer acks manually
-funcs = re.split(r"(?m)^def ", probe)
-for f in funcs[1:]:
-    nm = f.split("(")[0]
-    if ".consume(" in f and ".qos(" not in f:
-        red("consumer-prefetch", "amqp_probe.py %s consumes without basic.qos (an unbounded prefetch)" % nm)
-    if ".publish(" in f and ".confirm_select(" not in f:
-        red("publisher-confirms", "amqp_probe.py %s publishes without confirm mode" % nm)
-cm = re.search(r"def consume\(self.*?\n\n", probe, re.S)
-if not cm or 'shortstr(ctag) + b"\\x00"' not in cm.group(0):
-    red("consumer-ack", "amqp_probe.py Conn.consume must send no-ack = 0 (manual ack)")
+# probe discipline, decided on the AST of amqp_probe.py: a function that consumes needs a basic.qos on the channel somewhere in its call path
+# (itself, a caller or a callee in the module); one that publishes needs confirms OR transactions likewise; the consume frame must leave no-ack at 0
+try:
+    tree = ast.parse(open(os.path.join(root, "scripts", "amqp_probe.py")).read())
+except (OSError, SyntaxError) as e:
+    tree = None
+    red("live-wiring", "amqp_probe.py does not parse: %s" % e)
+if tree is not None:
+    top = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+
+    def uses(fn, attrs):
+        return any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in attrs for c in ast.walk(fn))
+
+    refs = {n: {x.id for x in ast.walk(f) if isinstance(x, ast.Name) and x.id in top and x.id != n} |
+            {x.func.attr for x in ast.walk(f) if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in top and x.func.attr != n}
+            for n, f in top.items()}
+
+    def closure(start, edges):
+        seen, todo = {start}, [start]
+        while todo:
+            for m in edges.get(todo.pop(), ()):
+                if m not in seen:
+                    seen.add(m)
+                    todo.append(m)
+        return seen
+
+    callers = {n: {m for m, r in refs.items() if n in r} for n in top}
+    for n, f in top.items():
+        path = closure(n, refs) | closure(n, callers)
+        if uses(f, {"consume"}) and not any(uses(top[m], {"qos"}) for m in path):
+            red("consumer-prefetch", "amqp_probe.py %s consumes and no function on its call path sets basic.qos (an unbounded prefetch)" % n)
+        if uses(f, {"publish"}) and not any(uses(top[m], {"confirm_select", "tx_select"}) for m in path):
+            red("publisher-confirms", "amqp_probe.py %s publishes and no function on its call path turns on confirms or transactions" % n)
+    noack = None
+    for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+        for meth in (m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "consume"):
+            for c in (x for x in ast.walk(meth) if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "method"):
+                ops, stack = [], [c.args[-1]] if c.args else []
+                while stack:       # flatten the `a + b + c` chain of the method arguments
+                    e = stack.pop()
+                    if isinstance(e, ast.BinOp) and isinstance(e.op, ast.Add):
+                        stack += [e.right, e.left]
+                    else:
+                        ops.append(e)
+                bits = [o.value for o in ops if isinstance(o, ast.Constant) and isinstance(o.value, bytes) and len(o.value) == 1]
+                if len(c.args) >= 3 and isinstance(c.args[1], ast.Constant) and c.args[1].value == 60 and isinstance(c.args[2], ast.Constant) and c.args[2].value == 20 and len(bits) == 1:
+                    noack = bits[0][0]
+    if noack is None or noack & 0x02:
+        red("consumer-ack", "amqp_probe.py Conn.consume must send the basic.consume bits octet with no-ack = 0 (manual ack); found %s" % ("none" if noack is None else hex(noack)))
 if manifest:
     try:
         mj = json.load(open(os.path.join(root, "module.json")))
