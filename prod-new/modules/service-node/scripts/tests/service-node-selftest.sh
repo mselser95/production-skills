@@ -295,5 +295,99 @@ fresh; sed -i.b 's/--cidfile "$cidd\/cid"/--cidfile "$unit\/cid"/' "$work/u/gate
 if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh cidfile-under-mount mutation did not apply"
 elif cidmount "$work/u/gates/in-node.sh" >/dev/null; then bad "in-node.sh with the cidfile under the mounted unit stayed green"; else ok "in-node.sh: a cidfile under the mounted unit -> RED"; fi
 
+SIGBASE="$work"
+
+# ---- signals: a TERM or INT that reaches the wrapper while its docker client runs must reach the client at once and the container must be
+# removed by id. The client runs as a BACKGROUND job the wrapper `wait`s for (a trap cannot run while a FOREGROUND child does: bash would hold
+# the signal until the container finished, and a KILL above would orphan it). A fake `docker` on PATH records its calls and the signals it
+# receives, hangs on the step FAKE_HANG names (all, the --network none gate step, or the pip/uv sync step), exits FAKE_EXIT on that step when set, ignores TERM when
+# FAKE_IGNORE_TERM is set, and dies on `rm -f`; the wrapper is started with SIGINT at its default (a background job would ignore it) and
+# only the wrapper is signalled.
+SIGW="$SIGBASE/sig"; mkdir -p "$SIGW/bin" "$SIGW/tmp"
+cat >"$SIGW/bin/docker" <<'FAKE'
+#!/bin/sh
+echo "$*" >>"$FAKE_DOCKER_LOG"
+if [ "$1" = rm ]; then [ ! -s "$FAKE_PID" ] || kill -9 "$(cat "$FAKE_PID")" 2>/dev/null; exit 0; fi
+[ "$1" = run ] || exit 0
+cid=""; prev=""
+for a in "$@"; do [ "$prev" = --cidfile ] && cid="$a"; prev="$a"; done
+n=$(wc -l <"$FAKE_CREATED" 2>/dev/null || echo 0); n=$((n + 1))
+id="$(printf '%048x%016x' "$n" "$$")"
+[ -z "$cid" ] || { [ ! -e "$cid" ] || exit 125; echo "$id" >"$cid"; }
+echo "$id" >>"$FAKE_CREATED"
+case "$*" in *waivers.ts*) exit 0 ;; esac
+case "$FAKE_HANG:$*" in
+  all:*) ;;
+  run:*"--network none"*) ;;
+  sync:*"pip install"*) ;;
+  *) exit 0 ;;
+esac
+[ -z "${FAKE_EXIT:-}" ] || exit "$FAKE_EXIT"
+echo $$ >"$FAKE_PID"
+if [ -n "${FAKE_IGNORE_TERM:-}" ]; then trap 'echo TERM >>"$FAKE_SIGLOG"' TERM; else trap 'echo TERM >>"$FAKE_SIGLOG"; exit 143' TERM; fi
+trap 'echo INT >>"$FAKE_SIGLOG"; exit 130' INT
+while :; do /bin/sleep 0.2; done
+FAKE
+chmod +x "$SIGW/bin/docker"
+# sigrun <wrapper> <signal|none> <watchdog s> <FAKE_HANG all|run|sync> [env...]: start the wrapper, wait until the fake hangs (its pid file), signal ONLY the
+# wrapper, wait for it up to the watchdog (then KILL it); sets sig_rc, sig_secs. Logs: $SIGW/log (docker calls), $SIGW/siglog, $SIGW/created
+sigrun() {
+  local w="$1" sig="$2" dog="${SIGDOG:-$3}" hang="$4" i=0 pid; shift 4
+  : >"$SIGW/log"; : >"$SIGW/siglog"; : >"$SIGW/created"; rm -f "$SIGW/pid"
+  env "$@" PATH="$SIGW/bin:$PATH" FAKE_DOCKER_LOG="$SIGW/log" FAKE_PID="$SIGW/pid" FAKE_SIGLOG="$SIGW/siglog" FAKE_CREATED="$SIGW/created" FAKE_HANG="$hang" \
+    TMPDIR="$SIGW/tmp" python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' "$w" sleep 60 >/dev/null 2>&1 &
+  pid=$!
+  while [ ! -s "$SIGW/pid" ] && [ "$i" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.1; i=$((i + 1)); done
+  sig_secs=0
+  if [ "$sig" != none ]; then kill -s "$sig" "$pid" 2>/dev/null; fi
+  i=0
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt $((dog * 10)) ]; do /bin/sleep 0.1; i=$((i + 1)); done
+  sig_secs=$((i / 10))
+  if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null; sig_rc=KILLED; wait "$pid" 2>/dev/null; else wait "$pid"; sig_rc=$?; fi
+  [ ! -s "$SIGW/pid" ] || kill -9 "$(cat "$SIGW/pid")" 2>/dev/null
+  return 0
+}
+# only ids this run created are removed, by id, and the hanging one is among them
+sig_removed_ok() { # <hanging step id line number>
+  local want rm_lines
+  want="$(sed -n "${1}p" "$SIGW/created")"
+  rm_lines="$(grep '^rm ' "$SIGW/log")"
+  [ -n "$want" ] && [[ "$rm_lines" == *"rm -f $want"* ]] && [ -z "$(grep '^rm ' "$SIGW/log" | grep -Ev '^rm -f [0-9a-f]{64}$')" ]
+}
+# sig_suite <label> <wrapper> <FAKE_HANG all|run|sync> <line number of the hanging container in the created list> [env...]
+sig_suite() {
+  local label="$1" w="$2" hang="$3" ln="$4" out=""; shift 4
+  sigrun "$w" TERM 5 "$hang" "$@"
+  if [ "$sig_rc" = 143 ] && grep -q '^TERM$' "$SIGW/siglog" && sig_removed_ok "$ln"; then :; else out="$out TERM: rc=$sig_rc siglog=$(tr '\n' ',' <"$SIGW/siglog") rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',');"; fi
+  sigrun "$w" INT 5 "$hang" "$@"
+  if [ "$sig_rc" = 130 ] && grep -Eq '^(INT|TERM)$' "$SIGW/siglog" && sig_removed_ok "$ln"; then :; else out="$out INT: rc=$sig_rc siglog=$(tr '\n' ',' <"$SIGW/siglog");"; fi
+  sigrun "$w" none 5 "$hang" FAKE_EXIT=7 "$@"
+  if [ "$sig_rc" = 7 ]; then :; else out="$out exit code of a failing command: rc=$sig_rc (want 7);"; fi
+  if [ -z "$out" ]; then return 0; fi
+  echo "$label:$out"; return 1
+}
+sig_ignore() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a client that ignores TERM is bounded, then the container is removed by id
+  sigrun "$2" TERM 20 "$3" FAKE_IGNORE_TERM=1
+  if [ "$sig_rc" = 143 ] && [ "$sig_secs" -le 14 ] && sig_removed_ok "$4"; then return 0; fi
+  echo "$1: a client that ignores TERM: rc=$sig_rc after ${sig_secs}s rm=$(grep '^rm ' "$SIGW/log" | tr '\n' ',')"; return 1
+}
+
+fresh
+if o="$(sig_suite in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: TERM and INT reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else bad "$o"; fi
+if o="$(sig_ignore in-node "$work/u/gates/in-node.sh" all 1)"; then ok "in-node.sh: a client that ignores TERM is bounded (143), then removed by id"; else bad "$o"; fi
+if o="$(sig_suite audit "$work/u/gates/audit.sh" all 2)"; then ok "audit.sh: TERM and INT reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else bad "$o"; fi
+fresh; sed -i.b '/kill -s TERM "\$child"/d' "$work/u/gates/in-node.sh"
+if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh not-forwarded mutation did not apply"
+elif SIGDOG=2 sig_suite in-node "$work/u/gates/in-node.sh" all 1 >/dev/null; then bad "in-node.sh with a signal that is not forwarded stayed green"; else ok "in-node.sh: a signal that is not forwarded to the client -> RED"; fi
+fresh; sed -i.b 's/^run_fg timeout/timeout/' "$work/u/gates/in-node.sh"
+if cmp -s "$work/u/gates/in-node.sh" "$work/u/gates/in-node.sh.b"; then bad "in-node.sh foreground mutation did not apply"
+elif SIGDOG=2 sig_suite in-node "$work/u/gates/in-node.sh" all 1 >/dev/null; then bad "in-node.sh with the client in the foreground stayed green"; else ok "in-node.sh: the client back in the foreground -> RED"; fi
+fresh; sed -i.b '/kill -s TERM "\$child"/d' "$work/u/gates/audit.sh"
+if cmp -s "$work/u/gates/audit.sh" "$work/u/gates/audit.sh.b"; then bad "audit.sh not-forwarded mutation did not apply"
+elif SIGDOG=2 sig_suite audit "$work/u/gates/audit.sh" all 2 >/dev/null; then bad "audit.sh with a signal that is not forwarded stayed green"; else ok "audit.sh: a signal that is not forwarded to the client -> RED"; fi
+fresh; sed -i.b 's/^run_fg timeout/timeout/' "$work/u/gates/audit.sh"
+if cmp -s "$work/u/gates/audit.sh" "$work/u/gates/audit.sh.b"; then bad "audit.sh foreground mutation did not apply"
+elif SIGDOG=2 sig_suite audit "$work/u/gates/audit.sh" all 2 >/dev/null; then bad "audit.sh with the client in the foreground stayed green"; else ok "audit.sh: the client back in the foreground -> RED"; fi
+
 echo "service-node-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]
