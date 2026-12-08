@@ -76,9 +76,11 @@ def live_sh(text):
             k = "?"
             if m: k = "f" if re.fullmatch(FALSE_C, m.group(2)) else "t" if re.fullmatch(TRUE_C, m.group(2)) else "?"
             entirely_dead = m is not None and not re.search(r"\b(?:else|elif)\b", c) and (k == "t" if m.group(1) == "until" else k == "f")
-            if m and m.group(1) == "if" and k in "ft" and not re.search(r"\belif\b", c):   # one-line if/else: emit ONLY the live branch
+            # one-line if/else: emit ONLY the live branch, and only for an UNAMBIGUOUS line (exactly one if/then/else/fi outside quotes, and exactly three `; then|else|fi`
+            # in the raw text, so no quoted `; else` and no nested if). Anything else is kept WHOLE: a decoy surviving on such a line is inside the stated limits, dropping live text is not.
+            if m and m.group(1) == "if" and k in "ft" and not re.search(r"\belif\b", c):
                 em = re.match(r"(\s*if\s.*?;\s*then\b)(.*?)(;\s*else\b)(.*?)(;\s*fi\b.*)$", c)
-                if em: l = em[1] + (" :" if k == "f" else em[2]) + em[3] + (em[4] if k == "f" else " :") + em[5]
+                if em and re.findall(r"\b(?:if|then|elif|else|fi)\b", bare) == ["if", "then", "else", "fi"] and len(re.findall(r";\s*(?:then|else|fi)\b", c)) == 3: l = em[1] + (" :" if k == "f" else em[2]) + em[3] + (em[4] if k == "f" else " :") + em[5]
             if not dead and not entirely_dead: out.append(l)
             continue
         if m:

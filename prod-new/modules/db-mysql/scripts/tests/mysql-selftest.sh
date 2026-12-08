@@ -438,6 +438,8 @@ CASES = [  # (name, snippet, must keep, must drop)
  ("fi-comment-pops", "if false; then\nD1\nfi # c\nK1", ["K1"], ["D1"]),
  ("one-line-false-else-live", "if false; then D1; else K1; fi\nK2", ["K1", "K2"], ["D1"]),
  ("one-line-true-else-dead", "if true; then K1; else D1; fi\nK2", ["K1", "K2"], ["D1"]),
+ ("one-line-quoted-else-kept", "if true; then mk \"x; else y\" K1; else D1; fi\nK2", ["K1", "K2"], []),
+ ("one-line-nested-if-kept", "if true; then if y; then K1; else K3; fi; else D1; fi\nK2", ["K1", "K3", "K2"], []),
  ("one-line-false-dead", "if false; then D1; fi\nK1", ["K1"], ["D1"]),
  ("elif-is-live", "if false; then\nD1\nelif x; then\nK1\nfi", ["K1"], ["D1"]),
  ("nested-dead", "if true; then\nif false; then\nD1\nfi\nK1\nelse\nD2\nfi", ["K1"], ["D1", "D2"]),
