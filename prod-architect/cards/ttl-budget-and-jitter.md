@@ -4,7 +4,7 @@ cite: paper:rfc9111
 evidence: moderate
 thresholds: derived
 decision: how long an application cache entry lives and how much random spread its lifetime gets, given the staleness budget and the cost of a miss
-tools: cache-redis
+tools: cache-patterns, cache-redis
 related: cache-aside-and-invalidation, stale-while-revalidate-and-origin-shield, edge-cache-keys-and-ttl-policy, stampede-protection-choice, negative-caching-and-poisoning, cache-invalidation-strategy-choice, read-through-and-refresh-ahead-choice
 ---
 ## When
@@ -13,7 +13,7 @@ Scale: Applies to every cache entry; the spread matters most when more than 1000
 ## Choose
 - Set the TTL from the budget, not from habit: TTL = staleness budget minus replica lag minus one typical refill time, so a 60 s budget with 5 s lag and 1 s refill gives 54 s. [own: 60 - 5 - 1 = 54 s]
 - Give each key class its own TTL by miss cost and change rate: seconds for hot mutable rows, minutes for derived summaries, hours only where an explicit invalidation exists. [own: lifetime is the worst-case time to correct an error without invalidation]
-- Add random spread of plus or minus 10 to 20 percent of the TTL to every set, so entries written together expire over a window instead of one second: 10000 keys on a 60 s TTL with plus or minus 20 percent (a 24 s window) expire at about 417 per second instead of 10000. [own: 10000 / 24 s = 417 per second] [tools: cache-redis]
+- Add random spread of plus or minus 10 to 20 percent of the TTL to every set, so entries written together expire over a window instead of one second: 10000 keys on a 60 s TTL with plus or minus 20 percent (a 24 s window) expire at about 417 per second instead of 10000. [own: 10000 / 24 s = 417 per second] [tools: cache-redis, cache-patterns]
 - For the freshness and age arithmetic of HTTP tiers see stale-while-revalidate-and-origin-shield; do not let a heuristic lifetime stand in for a decision: derive freshness from an explicit lifetime on every response, since the fallback guess is a fraction of the time since the last change. [cite: paper:rfc9111]
 
 ## Avoid

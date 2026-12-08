@@ -1,0 +1,63 @@
+{"schema": 1, "pattern": "aside", "vectors": [
+ {"id": "aside.miss-fills-then-hits", "title": "a miss reads the origin and fills with the TTL; the next read is a hit", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin"}, "b": {"value": "v1", "source": "hit"}}, "calls": {"origin_load": 1}, "store": {"u:1": {"value": "v1", "ttl_ms": 60000}}}},
+ {"id": "aside.write-deletes-never-sets", "title": "a write commits and deletes the key; it never puts the new value in the cache", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"w": {"source": "committed"}, "b": {"value": "v2", "source": "origin"}}, "calls": {"store_delete": 1, "origin_commit": 1}, "origin": {"u:1": "v2"}}},
+ {"id": "aside.stale-set-race-closed-by-lease", "title": "a reader that read before a write cannot fill after it: the delete voided its lease", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": {"r": {"do": "get", "key": "u:1"}, "w": {"do": "write", "key": "u:1", "value": "v2"}}, "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "origin"}}, "store": {"u:1": {"value": "v2"}}, "metrics": {"fill_refused": 1}}},
+ {"id": "aside.stale-set-race-without-guard-leaves-stale-value", "title": "FAILURE MODE: with no lease the same interleaving leaves the old value cached until the TTL", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "none"}, "origin": {"rows": {"u:1": "v1"}}, "demonstrates": "failure-mode",
+  "steps": [
+   {"op": "interleave", "tasks": {"r": {"do": "get", "key": "u:1"}, "w": {"do": "write", "key": "u:1", "value": "v2"}}, "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v1", "source": "hit"}}, "store": {"u:1": {"value": "v1"}}}},
+ {"id": "aside.delete-after-commit-not-before", "title": "a reader running between the commit and the delete never leaves the old value behind", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": {"r": {"do": "get", "key": "u:1"}, "w": {"do": "write", "key": "u:1", "value": "v2"}}, "order": ["w", "r", "r", "w"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v2"}}, "store": {"u:1": {"value": "v2"}}}},
+ {"id": "aside.racing-writers-never-leave-the-older-value", "title": "two writers whose invalidations arrive in either order leave the cache empty, never the older value", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "lease"}, "origin": {"rows": {"u:1": "v0"}},
+  "steps": [
+   {"op": "interleave", "tasks": {"w1": {"do": "write", "key": "u:1", "value": "va"}, "w2": {"do": "write", "key": "u:1", "value": "vb"}}, "order": ["w1", "w2", "w2", "w1"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "vb", "source": "origin"}}, "store": {"u:1": {"value": "vb"}}, "origin": {"u:1": "vb"}}},
+ {"id": "aside.lost-delete-heals-at-ttl", "title": "a delete that never reaches the store leaves a stale value for at most the TTL", "subject": "aside", "config": {"ttl_ms": 1000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "store", "on": "delete", "mode": "drop", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2"},
+   {"op": "get", "key": "u:1", "as": "stale"},
+   {"op": "tick", "ms": 1000},
+   {"op": "get", "key": "u:1", "as": "healed"}
+  ],
+  "expect": {"results": {"stale": {"value": "v1", "source": "hit"}, "healed": {"value": "v2", "source": "origin"}}}},
+ {"id": "aside.store-outage-never-fails-a-read", "title": "an unreachable store is a miss: the read is served from the origin and nothing is filled", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "get", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin", "error": null}}, "store": {"u:1": null}, "metrics": {"store_error": 1}}},
+ {"id": "aside.failed-commit-invalidates-nothing", "title": "a write that failed to commit leaves the cache as it was", "subject": "aside", "config": {"ttl_ms": 60000, "guard": "lease"}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "origin", "on": "commit", "mode": "fail", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"w": {"error": "origin"}, "b": {"value": "v1", "source": "hit"}}, "store": {"u:1": {"value": "v1"}}}}
+]}

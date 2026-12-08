@@ -1,0 +1,46 @@
+{"schema": 1, "pattern": "write_behind", "vectors": [
+ {"id": "write_behind.queue-bound-rejects-with-backpressure", "title": "the queue holds at most max_queue keys; the next distinct key is refused to its caller, not dropped", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 2, "flush_interval_ms": 1000, "flush_batch": 10},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "va"},
+   {"op": "write", "key": "k:b", "value": "vb"},
+   {"op": "write", "key": "k:c", "value": "vc", "as": "w3"}
+  ],
+  "expect": {"results": {"w3": {"error": "queue_full", "source": "rejected"}}, "metrics": {"queue_len": 2, "rejected": 1}, "store": {"k:c": null}}},
+ {"id": "write_behind.same-key-writes-coalesce", "title": "three writes to one key are one queue entry and one origin write carrying the last value", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 2, "flush_interval_ms": 1000, "flush_batch": 10},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "v1"},
+   {"op": "write", "key": "k:a", "value": "v2"},
+   {"op": "write", "key": "k:a", "value": "v3", "as": "last"},
+   {"op": "tick", "ms": 1000}
+  ],
+  "expect": {"results": {"last": {"source": "queued", "error": null}}, "calls": {"origin_commit": 1}, "origin": {"k:a": "v3"}, "metrics": {"queue_len": 0}}},
+ {"id": "write_behind.not-flushed-before-the-interval", "title": "nothing reaches the origin before the flush interval has passed: this is the loss window", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 2, "flush_interval_ms": 1000, "flush_batch": 10},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "v1"},
+   {"op": "tick", "ms": 999}
+  ],
+  "expect": {"calls": {"origin_commit": 0}, "origin": {"k:a": null}, "metrics": {"queue_len": 1}}},
+ {"id": "write_behind.origin-failure-keeps-the-entry-for-the-next-flush", "title": "a failed flush loses nothing: the entry stays queued and the next interval retries it", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 2, "flush_interval_ms": 1000, "flush_batch": 10},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "v1"},
+   {"op": "fault", "target": "origin", "on": "commit", "mode": "fail", "times": 1},
+   {"op": "tick", "ms": 1000},
+   {"op": "tick", "ms": 1000}
+  ],
+  "expect": {"calls": {"origin_commit": 2}, "origin": {"k:a": "v1"}, "metrics": {"flush_failed": 1, "queue_len": 0, "flushed": 1}}},
+ {"id": "write_behind.crash-loses-exactly-the-unflushed-writes", "title": "a crash loses the writes still in the queue and no others; the count is observable", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 2, "flush_interval_ms": 1000, "flush_batch": 10},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "v1"},
+   {"op": "write", "key": "k:b", "value": "v2"},
+   {"op": "tick", "ms": 1000},
+   {"op": "write", "key": "k:c", "value": "v3"},
+   {"op": "crash"}
+  ],
+  "expect": {"origin": {"k:a": "v1", "k:b": "v2", "k:c": null}, "metrics": {"lost_writes": 1, "queue_len": 0}}},
+ {"id": "write_behind.read-sees-the-acknowledged-write", "title": "before the flush the cache already answers with the acknowledged value", "subject": "write_behind", "config": {"ttl_ms": 60000, "max_queue": 2, "flush_interval_ms": 1000, "flush_batch": 10},
+  "steps": [
+   {"op": "write", "key": "k:a", "value": "v1"},
+   {"op": "get", "key": "k:a", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "hit"}}, "calls": {"origin_commit": 0, "origin_load": 0}}}
+]}

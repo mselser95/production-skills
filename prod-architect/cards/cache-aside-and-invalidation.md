@@ -4,7 +4,7 @@ cite: paper:memcache-at-scale
 evidence: moderate
 thresholds: derived
 decision: whether to cache a read path at all, and how the cache stays consistent with the database
-tools: cache-memcached, cache-redis
+tools: cache-memcached, cache-patterns, cache-redis
 related: cache-sizing-and-admission, backpressure-and-overload, authorization-model-choice, cache-consistency-at-scale, graph-and-relationship-queries, hot-key-and-skew-mitigation, edge-cache-keys-and-ttl-policy, stale-while-revalidate-and-origin-shield, stampede-protection-choice, write-path-cache-pattern-choice, two-tier-process-and-shared-cache, ttl-budget-and-jitter, cache-key-design-and-versioning, cache-outage-fail-open-and-warmup, cache-effectiveness-and-when-not-to-cache, cache-invalidation-strategy-choice
 ---
 ## When
@@ -12,10 +12,10 @@ Preconditions: Measured read to write ratio on the key group is above 20 to 1, t
 Scale: Consider a cache above 5000 reads per second on one key group, or when one database read costs more than 5 ms at p99. [own: both figures are planning heuristics, not from a source]
 ## Choose
 - Cache nothing until a profile shows the database read path is the bottleneck; first fix the query or add a replica. [own: a cache adds a consistency problem, so it must earn its place]
-- Use cache-aside: the reader checks the cache, on a miss reads the database and fills; the writer commits to the database, then deletes the key rather than writing a new value. [cite: paper:memcache-at-scale] [tools: cache-memcached, cache-redis]
+- Use cache-aside: the reader checks the cache, on a miss reads the database and fills; the writer commits to the database, then deletes the key rather than writing a new value. [cite: paper:memcache-at-scale] [tools: cache-memcached, cache-redis, cache-patterns]
 - Put a TTL on every key so a lost delete heals itself within the staleness budget. [own: the sources do not prescribe it; it bounds the damage of a missed invalidation] [tools: cache-redis]
 - Drive the deletes from the database commit log rather than from the writer, so a lost delete can be replayed. [cite: paper:memcache-at-scale] [tools: cache-memcached]
-- Use a lease on each miss: it stops a herd, and it also rejects a stale set, where a reader fills an old value after the writer already deleted the key. [cite: paper:memcache-at-scale] [tools: cache-redis]
+- Use a lease on each miss: it stops a herd, and it also rejects a stale set, where a reader fills an old value after the writer already deleted the key. [cite: paper:memcache-at-scale] [tools: cache-redis, cache-patterns]
 - Where the cache holds graph-like objects, route every write through the one layer that owns the cache so it can invalidate precisely. [cite: paper:tao]
 ```yaml
 cache:

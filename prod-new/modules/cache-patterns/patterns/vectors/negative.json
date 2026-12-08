@@ -1,0 +1,36 @@
+{"schema": 1, "pattern": "negative", "vectors": [
+ {"id": "negative.notfound-is-cached-under-its-own-ttl", "title": "a missing row is remembered with a marker and the short negative TTL, not the positive one", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "get", "key": "u:9", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": null, "source": "origin-notfound"}, "b": {"value": null, "source": "negative"}}, "calls": {"origin_load": 1}, "store": {"u:9": {"value": {"neg": true}, "ttl_ms": 30000}}}},
+ {"id": "negative.negative-entry-expires-at-the-short-ttl", "title": "one millisecond before the negative TTL the marker answers; at the TTL the origin is asked again", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "tick", "ms": 29999},
+   {"op": "get", "key": "u:9", "as": "b"},
+   {"op": "tick", "ms": 1},
+   {"op": "get", "key": "u:9", "as": "c"}
+  ],
+  "expect": {"results": {"b": {"source": "negative"}, "c": {"source": "origin-notfound"}}, "calls": {"origin_load": 2}}},
+ {"id": "negative.create-clears-the-marker", "title": "creating the row deletes the negative marker, so the new row is visible at once", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "write", "key": "u:9", "value": "new"},
+   {"op": "get", "key": "u:9", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"value": "new", "source": "origin"}}, "store": {"u:9": {"value": {"val": "new"}}}}},
+ {"id": "negative.origin-error-is-not-not-found", "title": "a failed load is never cached as 'does not exist': the next read finds the row", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"error": "origin"}, "b": {"value": "v1", "source": "origin"}}}},
+ {"id": "negative.positive-entries-keep-the-long-ttl", "title": "a found row is cached under the positive TTL", "subject": "negative", "config": {"ttl_ms": 600000, "neg_ttl_ms": 30000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"store": {"u:1": {"value": {"val": "v1"}, "ttl_ms": 600000}}}}
+]}

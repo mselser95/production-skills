@@ -1,0 +1,72 @@
+{"schema": 1, "pattern": "swr", "vectors": [
+ {"id": "swr.fresh-entry-is-served-without-the-origin", "title": "inside the fresh window the entry is a plain hit", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 999},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"source": "hit"}}, "calls": {"origin_load": 1}}},
+ {"id": "swr.stale-entry-is-served-at-once-and-revalidated-once", "title": "past the fresh window every caller is served the stale value and ONE revalidation is queued", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 2000},
+   {"op": "get", "key": "u:1", "as": "b"},
+   {"op": "get", "key": "u:1", "as": "c"},
+   {"op": "drain"}
+  ],
+  "expect": {"results": {"b": {"value": "v1", "source": "stale-while-revalidate"}, "c": {"source": "stale-while-revalidate"}}, "calls": {"origin_load": 2}, "metrics": {"revalidations": 1}, "store": {"u:1": {"value": {"fresh_until": 3000, "val": "v1"}}}}},
+ {"id": "swr.no-load-happens-before-the-drain", "title": "the stale read itself never touches the origin", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 2000},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"calls": {"origin_load": 1}}},
+ {"id": "swr.after-the-drain-the-entry-is-fresh-again", "title": "a completed revalidation makes the next read a hit", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 2000},
+   {"op": "get", "key": "u:1", "as": "b"},
+   {"op": "drain"},
+   {"op": "get", "key": "u:1", "as": "c"}
+  ],
+  "expect": {"results": {"c": {"source": "hit"}}, "calls": {"origin_load": 2}}},
+ {"id": "swr.beyond-the-window-the-load-is-synchronous", "title": "past fresh + swr the caller waits for a load instead of being served stale", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 5000},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"source": "origin"}}, "calls": {"origin_load": 2}}},
+ {"id": "swr.stale-if-error-serves-within-the-bound", "title": "when the origin fails inside fresh + sie the stale value is served and marked", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 6000},
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"value": "v1", "source": "stale-if-error", "error": null}}}},
+ {"id": "swr.stale-if-error-never-serves-past-its-bound", "title": "at fresh + sie the stale value is no longer served although the store still holds it: the error surfaces", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 11000},
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"value": null, "error": "origin"}}, "store": {"u:1": {"value": {"val": "v1"}}}}},
+ {"id": "swr.revalidation-failure-keeps-the-entry", "title": "a failed revalidation leaves the entry untouched", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 2000},
+   {"op": "get", "key": "u:1", "as": "b"},
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "drain"}
+  ],
+  "expect": {"metrics": {"revalidate_failed": 1}, "store": {"u:1": {"value": {"fresh_until": 1000, "val": "v1"}}}}},
+ {"id": "swr.miss-with-origin-down-is-an-error", "title": "with nothing cached and the origin down there is nothing to serve", "subject": "swr", "config": {"fresh_ttl_ms": 1000, "swr_ms": 4000, "sie_ms": 10000, "retain_ms": 100000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": null, "error": "origin"}}}}
+]}

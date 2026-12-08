@@ -1,0 +1,37 @@
+{"schema": 1, "pattern": "ttl_jitter", "vectors": [
+ {"id": "ttl_jitter.ttl-stays-inside-the-band", "title": "every assigned TTL lies within base*(1-frac) .. base*(1+frac)", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "rng": {"sweep": 100},
+  "steps": [
+   {"op": "fill_many", "count": 100, "prefix": "j:", "value": "x"}
+  ],
+  "expect": {"metrics": {"ttl_min": {"ge": 51000}, "ttl_max": {"le": 69000}}}},
+ {"id": "ttl_jitter.ttl-spreads-over-the-band", "title": "100 fills with an even random source cover the band and take many distinct TTLs", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "rng": {"sweep": 100},
+  "steps": [
+   {"op": "fill_many", "count": 100, "prefix": "j:", "value": "x"}
+  ],
+  "expect": {"metrics": {"ttl_min": {"le": 52000}, "ttl_max": {"ge": 68000}, "ttl_distinct": {"ge": 90}}}},
+ {"id": "ttl_jitter.entries-written-together-do-not-expire-together", "title": "at the base TTL about half the entries are gone, not all of them", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "rng": {"sweep": 100},
+  "steps": [
+   {"op": "fill_many", "count": 100, "prefix": "j:", "value": "x"},
+   {"op": "tick", "ms": 60000}
+  ],
+  "expect": {"metrics": {"live": {"ge": 40, "le": 60}}}},
+ {"id": "ttl_jitter.everything-is-gone-after-the-band", "title": "after base*(1+frac) every entry has expired", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "rng": {"sweep": 100},
+  "steps": [
+   {"op": "fill_many", "count": 100, "prefix": "j:", "value": "x"},
+   {"op": "tick", "ms": 69000}
+  ],
+  "expect": {"metrics": {"live": 0}}},
+ {"id": "ttl_jitter.read-path-fill-uses-jitter", "title": "a fill on a miss draws its TTL from the same band (random source 0 gives the lower edge)", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.15}, "origin": {"rows": {"u:1": "v1"}}, "rng": [0.0],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"store": {"u:1": {"ttl_ms": 51000}}}},
+ {"id": "ttl_jitter.no-jitter-config-is-refused", "title": "a jitter fraction of 0 is refused: it is the thundering expiry the pattern exists to prevent", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0}, "expect_config_error": true,
+  "steps": [
+  ],
+  "expect": {}},
+ {"id": "ttl_jitter.jitter-above-the-band-is-refused", "title": "a jitter fraction above 0.2 is refused: it makes the staleness bound too loose to state", "subject": "ttl_jitter", "config": {"base_ttl_ms": 60000, "jitter_frac": 0.6}, "expect_config_error": true,
+  "steps": [
+  ],
+  "expect": {}}
+]}

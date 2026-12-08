@@ -1,0 +1,28 @@
+{"schema": 1, "pattern": "read_through", "vectors": [
+ {"id": "read_through.loads-once-then-hits", "title": "the cache layer loads on a miss and serves the next read from the store", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin"}, "b": {"source": "hit"}}, "calls": {"origin_load": 1}, "store": {"u:1": {"ttl_ms": 60000}}}},
+ {"id": "read_through.loader-error-propagates-and-is-not-cached", "title": "a failed load is an error to the caller, stores nothing, and the next read tries again", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": null, "error": "origin"}, "b": {"value": "v1", "source": "origin", "error": null}}, "calls": {"origin_load": 2}}},
+ {"id": "read_through.cache-outage-fails-open", "title": "a store that fails on read and on write still yields the origin's value", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "store", "on": "get", "mode": "fail", "times": 1},
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v1", "source": "origin", "error": null}}, "store": {"u:1": null}, "metrics": {"store_error": 2}}},
+ {"id": "read_through.notfound-is-not-cached-here", "title": "plain read-through stores nothing for a missing row (negative caching is its own pattern)", "subject": "read_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:9", "as": "a"},
+   {"op": "get", "key": "u:9", "as": "b"}
+  ],
+  "expect": {"results": {"a": {"value": null, "source": "origin-notfound"}, "b": {"source": "origin-notfound"}}, "calls": {"origin_load": 2}, "store": {"u:9": null}}}
+]}

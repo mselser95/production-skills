@@ -1,0 +1,30 @@
+{"schema": 1, "pattern": "write_through", "vectors": [
+ {"id": "write_through.write-populates-cache", "title": "a write commits, then caches the value under its version: the next read is a hit and loads nothing", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"value": "v2", "source": "hit"}}, "calls": {"origin_load": 0, "origin_commit": 1}, "store": {"u:1": {"value": {"v": 2, "val": "v2"}}}}},
+ {"id": "write_through.failed-commit-leaves-cache-untouched", "title": "a write that fails to commit never reaches the cache", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "origin", "on": "commit", "mode": "fail", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"w": {"error": "origin"}, "b": {"value": "v1", "source": "hit"}}, "store": {"u:1": {"value": {"v": 1, "val": "v1"}}}}},
+ {"id": "write_through.older-version-never-replaces-newer", "title": "a slow reader holding version 1 cannot overwrite the version 2 a writer cached meanwhile", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": {"r": {"do": "get", "key": "u:1"}, "w": {"do": "write", "key": "u:1", "value": "v2"}}, "order": ["r", "w", "w"]},
+   {"op": "get", "key": "u:1", "as": "after"}
+  ],
+  "expect": {"results": {"after": {"value": "v2", "source": "hit"}}, "metrics": {"older_refused": 1}}},
+ {"id": "write_through.cache-set-failure-deletes-the-old-value", "title": "a write whose cache put fails still succeeds, and removes the old cached value so a read cannot serve it", "subject": "write_through", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "fault", "target": "store", "on": "set", "mode": "fail", "times": 1},
+   {"op": "write", "key": "u:1", "value": "v2", "as": "w"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"w": {"source": "committed", "error": null}, "b": {"value": "v2", "source": "origin"}}, "metrics": {"store_error": 1}}}
+]}

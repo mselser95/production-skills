@@ -1,0 +1,73 @@
+{"schema": 1, "pattern": "stampede", "vectors": [
+ {"id": "stampede.single-flight-collapses-a-herd-to-one-load", "title": "100 concurrent callers on one cold key cause one origin load and all receive its value", "subject": "single_flight", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 50},
+  "steps": [
+   {"op": "herd", "key": "u:1", "callers": 100, "as": "h"}
+  ],
+  "expect": {"calls": {"origin_load": 1}, "herd": {"h": {"count": 100, "errors": 0, "values": ["\"v1\""], "sources": {"origin": 1, "joined": 99}}}, "store": {"u:1": {"value": "v1"}}}},
+ {"id": "stampede.single-flight-then-hits", "title": "after the herd the key is a hit: no second load", "subject": "single_flight", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "herd", "key": "u:1", "callers": 10, "as": "h"},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"results": {"a": {"source": "hit"}}, "calls": {"origin_load": 1}}},
+ {"id": "stampede.single-flight-failure-is-shared-but-not-sticky", "title": "a failed load fails every joined caller once; the next caller starts a fresh load", "subject": "single_flight", "config": {"ttl_ms": 60000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "herd", "key": "u:1", "callers": 5, "as": "h"},
+   {"op": "get", "key": "u:1", "as": "a"}
+  ],
+  "expect": {"herd": {"h": {"count": 5, "errors": 5}}, "results": {"a": {"value": "v1", "source": "origin", "error": null}}, "calls": {"origin_load": 2}}},
+ {"id": "stampede.lease-lets-one-process-load", "title": "of two processes missing the same key one takes the lease and loads; the other polls and receives the filled value", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 50},
+  "steps": [
+   {"op": "interleave", "tasks": {"a": {"do": "get", "key": "u:1", "node": "A"}, "b": {"do": "get", "key": "u:1", "node": "B"}}, "order": ["a", "b", "b", "a", "b"]}
+  ],
+  "expect": {"results": {"a": {"source": "origin", "waited_ms": 0}, "b": {"value": "v1", "source": "waited", "waited_ms": 200}}, "calls": {"origin_load": 1, "store_set_nx": 2}, "store": {"lease:u:1": {"value": "A"}}}},
+ {"id": "stampede.lease-has-a-ttl-so-a-dead-winner-cannot-block", "title": "when the lease holder dies, the lease expires on its own and the next caller loads at once", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 50},
+  "steps": [
+   {"op": "interleave", "tasks": {"a": {"do": "get", "key": "u:1", "node": "A"}}, "order": ["a"], "abandon": ["a"]},
+   {"op": "tick", "ms": 5000},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"}
+  ],
+  "expect": {"results": {"b": {"value": "v1", "source": "origin", "waited_ms": 0}}, "calls": {"origin_load": 2}, "store": {"lease:u:1": {"value": "B", "ttl_ms": {"gt": 0, "le": 5000}}}}},
+ {"id": "stampede.lease-loser-fails-open-after-the-cap", "title": "a caller that waits max_wait_ms for a live lease holder loads for itself instead of failing", "subject": "lease", "config": {"ttl_ms": 60000, "lease_ms": 5000, "poll_ms": 100, "max_wait_ms": 1000}, "origin": {"rows": {"u:1": "v1"}},
+  "steps": [
+   {"op": "interleave", "tasks": {"a": {"do": "get", "key": "u:1", "node": "A"}}, "order": ["a"], "abandon": ["a"]},
+   {"op": "get", "key": "u:1", "as": "b", "node": "B"}
+  ],
+  "expect": {"results": {"b": {"value": "v1", "source": "origin-after-wait", "waited_ms": 1000}}, "metrics": {"wait_cap": 1}, "calls": {"origin_load": 2}}},
+ {"id": "stampede.xfetch-does-not-refresh-far-from-expiry", "title": "with delta 1000 ms and u=0.1 the early window is about 2303 ms: 2400 ms before expiry is a plain hit", "subject": "xfetch", "config": {"ttl_ms": 10000, "beta": 1.0}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 1000}, "rng": [0.1],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 7600},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"source": "hit"}}, "calls": {"origin_load": 1}, "metrics": {"refreshed": null}}},
+ {"id": "stampede.xfetch-refreshes-early-near-expiry", "title": "2300 ms before expiry the same entry is inside the early window and is refreshed", "subject": "xfetch", "config": {"ttl_ms": 10000, "beta": 1.0}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 1000}, "rng": [0.1],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 7700},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"source": "refreshed", "value": "v1"}}, "calls": {"origin_load": 2}, "metrics": {"refreshed": 1}}},
+ {"id": "stampede.xfetch-only-one-refresher-in-a-herd", "title": "10 callers inside the early window cause one refresh; the others are served the cached value", "subject": "xfetch", "config": {"ttl_ms": 10000, "beta": 1.0}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 1000}, "rng": [0.1],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 7700},
+   {"op": "herd", "key": "u:1", "callers": 10, "as": "h"}
+  ],
+  "expect": {"herd": {"h": {"count": 10, "errors": 0, "sources": {"refreshed": 1, "hit": 9}}}, "calls": {"origin_load": 2}}},
+ {"id": "stampede.xfetch-rand-zero-is-clamped", "title": "a random draw of exactly 0 must not break the logarithm: it means refresh now", "subject": "xfetch", "config": {"ttl_ms": 10000, "beta": 1.0}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 1000}, "rng": [0.0],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"source": "refreshed", "error": null}}}},
+ {"id": "stampede.xfetch-failed-refresh-serves-the-cached-value", "title": "a refresh that fails costs nothing: the still-valid cached value is returned", "subject": "xfetch", "config": {"ttl_ms": 10000, "beta": 1.0}, "origin": {"rows": {"u:1": "v1"}, "load_latency_ms": 1000}, "rng": [0.1],
+  "steps": [
+   {"op": "get", "key": "u:1", "as": "a"},
+   {"op": "tick", "ms": 7700},
+   {"op": "fault", "target": "origin", "on": "load", "mode": "fail", "times": 1},
+   {"op": "get", "key": "u:1", "as": "b"}
+  ],
+  "expect": {"results": {"b": {"value": "v1", "source": "hit", "error": null}}, "metrics": {"refresh_failed": 1}}}
+]}
