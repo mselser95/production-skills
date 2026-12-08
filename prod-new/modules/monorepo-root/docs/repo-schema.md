@@ -17,6 +17,8 @@ Each unit has exactly `id`, `kind`, `language`, `path`; `id` and `path` are uniq
 |------|----------|------|----------------------------|
 | service | go, rust, python, node, dotnet, php, ruby, java, kotlin, elixir, scala, cpp | `services/<name>` | the unit's `Makefile` (`check-fast` and `verify` are mandatory, `test` optional) |
 | app | ts | `apps/<name>` | `package.json` scripts (`typecheck` and `test` mandatory: the `check-fast` target of a TypeScript unit is its `typecheck` script, `tsc`; its `verify` is `typecheck` then `test`) |
+| app | dart | `apps/<name>` | the unit's `Makefile`, like the swift app below: `check-fast` and `test` mandatory; no `package.json` (`monorepo_check.MAKE_APP_LANGUAGES`) |
+| app | swift | `apps/<name>` | the unit's `Makefile`, like a service: `check-fast` and `test` mandatory, `verify` and `gates` defined by the unit; NO `package.json`, not a pnpm unit (`monorepo_check.MAKE_APP_LANGUAGES`) |
 | package | ts | `packages/<name>` | the same |
 | database | sql | `db` | the unit's `Makefile`, whichever of the targets it defines (none mandatory) |
 | database | mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, dynamodb | `mongo`, `mysql`, `sqlite`, `clickhouse`, `opensearch`, `cassandra`, `sqlserver`, `dynamodb` | the same; one database unit PER LANGUAGE (one each of `sql`, `mongodb`, `mysql`, `sqlite`, `clickhouse`, `opensearch`, `cassandra`, `sqlserver`, `dynamodb`) |

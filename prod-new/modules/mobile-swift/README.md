@@ -17,8 +17,9 @@ proven" and nowhere implied.
 - No slot. The unit is `apps/mobile-swift`; the module also places one workflow, `.github/workflows/mobile-swift.yml`, at the root.
 - In the assembled repository, in `apps/mobile-swift`: `make gates` (= `verify` = `check-fast` (lint, build) then `test`), or each target alone; `check-fast`, `test` and `verify` are the targets the root drives. Needs docker and nothing else: the
   Swift toolchain is the official image pinned by digest in `image.lock`, run by `gates/in-swift.sh` with `--network none`.
-- The root's per-language matrix has no `swift` leg yet: this module's workflow is the CI of the unit (registering `swift` as a language that the
-  root's matrix skips, because it has its own workflow, is a separate step of the repository).
+- The root's per-language matrix has a `swift` leg: the root discovers the unit by its Makefile (it has no `package.json`, so it is not a pnpm unit) and the leg runs
+  `make check-fast` then `make test` in `apps/mobile-swift` (the two mandatory targets of an `app`), on the runner's Docker engine; this module's own workflow is the
+  unit's separate CI.
 - The default frontend of a new repository is unchanged (`web-react`); this is the choice a team makes on purpose for an iOS app.
 
 ## Layout and what each part proves on Linux
