@@ -108,8 +108,8 @@ jobs:
         env:
           UNIT_PATH: ${{ matrix.path }}
         run: |
-          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|mongo|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|rabbitmq|infra/terraform|infra/ansible|deploy/k8s)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
-            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or one of the fixed unit paths (db, mongo, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, redis, memcached, kafka, nats, sqs, rabbitmq, infra/terraform, infra/ansible, deploy/k8s)"
+          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|mongo|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|infra/terraform|infra/ansible|deploy/k8s)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
+            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or one of the fixed unit paths (db, mongo, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, dynamodb, redis, memcached, kafka, nats, sqs, rabbitmq, infra/terraform, infra/ansible, deploy/k8s)"
             exit 1
           fi
       - name: go setup (actions/setup-go as the Go template's workflows use it, cache keyed per unit)
@@ -200,6 +200,9 @@ jobs:
       - name: cassandra toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
         if: matrix.language == 'cassandra'
         run: docker version --format '{{.Server.Version}}'
+      - name: dynamodb toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'dynamodb'
+        run: docker version --format '{{.Server.Version}}'
       - name: sqlserver toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
         if: matrix.language == 'sqlserver'
         run: docker version --format '{{.Server.Version}}'
@@ -258,7 +261,7 @@ jobs:
                 else
                   make -C "$UNIT_PATH" "$t"
                 fi;;
-              rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;
+              rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;
               ts) pnpm --dir "$UNIT_PATH" run "$t";;
               *) echo "::error::unit $UNIT_PATH: language '$LANGUAGE' has no branch in this workflow"; exit 1;;
             esac

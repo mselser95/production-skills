@@ -1,0 +1,19 @@
+# dynamodb/image.lock - the ONE tested emulator image. Line oriented `key = value`, `#` comments.
+# Read by scripts/dynamodb-check.sh. Never `latest`; never a tag without the multi-arch INDEX digest.
+#
+# This is DynamoDB LOCAL, a developer emulator from AWS. It is NOT the DynamoDB service (see README).
+# Emulator choice: DynamoDB Local, the official AWS emulator, referenced by digest only (nothing is redistributed by this repository). Its use is
+# governed by AWS's own terms for DynamoDB Local, which the user of a generated repo accepts by pulling the image: check them, they are not paraphrased here.
+# Swap point to another emulator (README, "Emulator choice"): these three keys and the image line of compose.yml; the behaviour tests are the acceptance test.
+# Telemetry is on by default in the image; compose.yml passes -disableTelemetry.
+#
+# Resolved 2026-12-07 from the registry: 3.3.2 was published 2026-10-15 (53 days old, newer than the 7 day floor).
+# Digest = index digest, `docker buildx imagetools inspect amazon/dynamodb-local:3.3.2`, equal to the Docker Hub tag digest.
+# Size measured after ONE pull (linux/arm64): 238763497 bytes (about 228 MiB); the registry lists amd64 at 240978008 and arm64 at 238758174 compressed.
+#
+# Staleness: verified_utc older than 180 days -> WARN; older than 365 -> FAIL.
+verified_utc = 2026-12-07
+
+dynamodb.image = amazon/dynamodb-local
+dynamodb.tag = 3.3.2
+dynamodb.digest = sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86

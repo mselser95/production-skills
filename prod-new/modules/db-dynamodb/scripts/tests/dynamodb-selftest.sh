@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # the mutation anchors are literal text, never expanded
+# dynamodb-selftest.sh - hermetic: drives scripts/dynamodb-check.sh over a scratch copy of the real module, ONE OR MORE MUTATIONS PER RULE.
+# Each mutation is asserted APPLIED (an absent anchor is a failure, never a silent pass) and must make the check exit non-zero with a
+# `FAIL <RULE>:` line naming its rule. The unmutated control must be green, and GREEN mutations (a Scan marked as an offline job with a reason in dynamodb/offline/, a call written with keyword arguments) prove the gate is not simply refusing everything. Bash + python3 + coreutils only; no docker, no emulator.
+# Prints `N ok, M failed`; exit 1 on any failure.
+export PYTHONDONTWRITEBYTECODE=1
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+MOD=$(cd "$HERE/../.." && pwd)
+CHECK=$MOD/scripts/dynamodb-check.sh
+if [ -f "$MOD/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; else MANI=""; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
+[ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/dynamodb-selftest.XXXXXX")
+cleanup() { case $SCRATCH in */dynamodb-selftest.*) rm -rf -- "$SCRATCH" ;; esac; }
+trap cleanup EXIT
+ok=0; failed=0; idx=0
+# BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses or gains a test fails here until the number is updated.
+BEHAVIOUR_CASES=9
+
+# edit DIR FILE OLD NEW [OLD NEW ...]: literal first-occurrence replacements, every anchor must exist (exit 1 otherwise).
+edit() {
+  python3 -I -B - "$@" <<'PY'
+import sys
+d, f, rest = sys.argv[1], sys.argv[2], sys.argv[3:]
+p = d + "/" + f
+s = open(p).read()
+for i in range(0, len(rest), 2):
+    if rest[i] not in s:
+        sys.exit("anchor not found in %s: %s" % (f, rest[i]))
+    s = s.replace(rest[i], rest[i + 1], 1)
+open(p, "w").write(s)
+PY
+}
+# jedit DIR FILE 'python statements editing d': loads the JSON file as d, runs the statements, writes it back.
+jedit() {
+  python3 -I -B - "$1" "$2" "$3" <<'PY'
+import json, sys
+p = sys.argv[1] + "/" + sys.argv[2]
+d = json.load(open(p))
+exec(sys.argv[3])
+json.dump(d, open(p, "w"), indent=1)
+PY
+}
+fresh() { local d=$SCRATCH/m$1; mkdir -p "$d"; cp -R "$MOD/." "$d/"; echo "$d"; }
+verdict() { # verdict LABEL RULE WANT(red|green) DIR
+  local out rc
+  out=$(bash "$4/scripts/dynamodb-check.sh" ${MANI:+"$MANI"} --root "$4" --only "$2" 2>&1); rc=$?
+  if [ "$3" = red ]; then
+    if [ "$rc" != 0 ] && [[ $out == *"FAIL $2:"* ]]; then ok=$((ok+1)); echo "RED  $1  -> $(head -n 1 <<<"$out" | cut -c1-150)"; else failed=$((failed+1)); echo "FAIL $1: expected FAIL $2, got rc=$rc: $(head -n 2 <<<"$out")"; fi
+  else
+    if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "GREEN $1"; else failed=$((failed+1)); echo "FAIL $1: expected green, got rc=$rc: $(head -n 2 <<<"$out")"; fi
+  fi
+}
+# mut RULE LABEL FILE OLD NEW [OLD NEW ...]   |   jmut RULE LABEL FILE 'code'   |   shmut RULE LABEL 'shell in the copy'   |   gmut: like mut, expects green
+mut()   { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
+          if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
+gmut()  { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2; shift 2
+          if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" green "$d"; }
+jmut()  { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
+          if ! err=$(jedit "$d" "$3" "$4" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
+gshmut() { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
+          if ! err=$(cd "$d" && eval "$3" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" green "$d"; }
+shmut() { idx=$((idx+1)); local d; d=$(fresh "$idx"); local r=$1 l=$2
+          if ! err=$(cd "$d" && eval "$3" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi; verdict "$r: $l" "$r" red "$d"; }
+
+out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "PASS control: the real module is green"; else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
+n=$(python3 -I -B "$MOD/scripts/tests/dynamodb-behaviour-test.py" --list 2>&1 | wc -l | tr -d ' ')
+if [ "$n" = "$BEHAVIOUR_CASES" ]; then ok=$((ok+1)); echo "PASS behaviour list: $n tests"; else failed=$((failed+1)); echo "FAIL behaviour list: $n tests, expected $BEHAVIOUR_CASES"; fi
+
+BT=scripts/tests/dynamodb-behaviour-test.py
+C=dynamodb/compose.yml
+P=dynamodb/access/patterns.json
+T=dynamodb/schemas/orders.table.json
+# HYGIENE / FILES / MODULE-JSON
+shmut HYGIENE "a .pyc in the tree" 'touch dynamodb/bootstrap/ddb.pyc'
+shmut HYGIENE "a __pycache__ directory" 'mkdir scripts/__pycache__'
+shmut FILES "a stray file" 'touch dynamodb/stray.txt'
+shmut FILES "a missing policy" 'rm dynamodb/iam/migrator.policy.json'
+[ -z "$MANI" ] || mut MODULE-JSON "language changed" module.json '"language":"dynamodb"' '"language":"zz"'
+# REPO-YAML (an assembled repository)
+shmut REPO-YAML "repo.yaml registers another unit" 'printf "units:\n  - id: other\n    kind: database\n    language: dynamodb\n    path: dynamodb\n" > repo.yaml'
+shmut REPO-YAML "repo.yaml without the shared reader" 'printf "units:\n  - id: dynamodb\n    kind: database\n    language: dynamodb\n    path: dynamodb\n" > repo.yaml; rm scripts/repo_units.py'
+# IMAGE-PIN
+mut IMAGE-PIN "compose digest differs from the lock" $C 'sha256:6ada' 'sha256:6adb'
+mut IMAGE-PIN "compose tag latest" $C 'dynamodb-local:3.3.2@sha256' 'dynamodb-local:latest@sha256'
+mut IMAGE-PIN "lock digest malformed" dynamodb/image.lock 'dynamodb.digest = sha256:6ada' 'dynamodb.digest = sha256:zz'
+mut IMAGE-PIN "verified_utc 2020" dynamodb/image.lock 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
+mut IMAGE-PIN "wrong image name" dynamodb/image.lock 'dynamodb.image = amazon/dynamodb-local' 'dynamodb.image = other/dynamodb'
+# COMPOSE
+mut COMPOSE "read_only removed" $C '    read_only: true
+' ''
+mut COMPOSE "root user" $C 'user: "1000:1000"' 'user: "0:0"'
+mut COMPOSE "privileged" $C '    read_only: true' '    privileged: true
+    read_only: true'
+mut COMPOSE "port on every interface" $C '    read_only: true' '    ports: ["0.0.0.0:8000:8000"]
+    read_only: true'
+mut COMPOSE "port without a loopback bind" $C '    read_only: true' '    ports: ["8000:8000"]
+    read_only: true'
+mut COMPOSE "cap_drop removed" $C '    cap_drop: [ALL]
+' ''
+mut COMPOSE "telemetry left on" $C '"-disableTelemetry", ' ''
+mut COMPOSE "tmpfs without nosuid" $C 'exec,nosuid,nodev' 'exec,nodev'
+mut COMPOSE "healthcheck removed" $C '    healthcheck:' '    healthcheckx:'
+mut COMPOSE "pids limit removed" $C '    pids_limit: 256
+' ''
+mut COMPOSE "host network" $C '    read_only: true' '    network_mode: host
+    read_only: true'
+# TABLE
+jmut TABLE "ttl disabled" $T 'd["ttl"]["enabled"] = False'
+jmut TABLE "pitr off" $T 'd["point_in_time_recovery"] = False'
+jmut TABLE "deletion protection off" $T 'd["deletion_protection"] = False'
+jmut TABLE "provisioned without capacity" $T 'd["billing_mode"] = "PROVISIONED"'
+jmut TABLE "billing mode missing" $T 'del d["billing_mode"]'
+jmut TABLE "date-like partition key" $T 'd["key_schema"][0]["AttributeName"] = "created_date"; d["attribute_definitions"][0]["AttributeName"] = "created_date"'
+jmut TABLE "gsi projection ALL" $T 'd["global_secondary_indexes"][0]["Projection"] = {"ProjectionType": "ALL"}'
+jmut TABLE "second gsi" $T 'g = dict(d["global_secondary_indexes"][0]); g["IndexName"] = "gsi2"; d["global_secondary_indexes"].append(g)'
+jmut TABLE "gsi key attribute undefined" $T 'd["attribute_definitions"] = [a for a in d["attribute_definitions"] if a["AttributeName"] != "GSI1SK"]'
+jmut TABLE "item size cap changed" $T 'd["item_size_max_bytes"] = 4096000'
+jmut TABLE "billing decision rule dropped" $T 'd["billing_decision"] = "on demand"'
+jmut TABLE "key schema without a sort key" $T 'd["key_schema"] = d["key_schema"][:1]'
+mut TABLE "apply never sets point-in-time recovery" dynamodb/bootstrap/apply_tables.py 'call("UpdateContinuousBackups"' 'call("NoUpdateContinuousBackups"'
+mut TABLE "apply never sends deletion protection" dynamodb/bootstrap/apply_tables.py '"DeletionProtectionEnabled": schema["deletion_protection"]}' '"DeletionProtectionOff": schema["deletion_protection"]}' '{"TableName": name, "DeletionProtectionEnabled": schema["deletion_protection"]}' '{"TableName": name}'
+mut TABLE "apply swallows every DdbError" dynamodb/bootstrap/apply_tables.py '            raise   # only' '            pass   # only'
+# ACCESS: data
+jmut ACCESS "operation Scan" $P 'd["patterns"][1]["operation"] = "Scan"'
+jmut ACCESS "gsi pattern asks for a consistent read" $P 'd["patterns"][2]["consistent_read"] = True'
+jmut ACCESS "pattern names a missing test" $P 'd["patterns"][0]["test"] = "test_nothing"'
+jmut ACCESS "pattern key condition differs from test and README" $P 'd["patterns"][1]["key_condition"] = "PK = :pk"'
+jmut ACCESS "query without a page limit" $P 'del d["patterns"][1]["page_limit"]'
+jmut ACCESS "pattern on an undeclared index" $P 'd["patterns"][2]["index"] = "gsi9"'
+jmut ACCESS "gsi orphaned" $P 'd["patterns"] = [p for p in d["patterns"] if p["index"] == "table"]'
+mut ACCESS "README row disagrees on the operation" dynamodb/README.md '| A2 | list-customer-orders-newest-first | Query |' '| A2 | list-customer-orders-newest-first | GetItem |'
+mut ACCESS "README row missing" dynamodb/README.md '| A5 | place-order-with-idempotency-token |' '| A5x | place-order-with-idempotency-token |'
+# ACCESS: syntax tree (decoys and dead constants must not satisfy it)
+mut ACCESS "decorator removed" $BT '@covers("A2")' ''
+mut ACCESS "test queries another key condition" $BT '"KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10' '"KeyConditionExpression": "PK = :pk", "Limit": 10'
+mut ACCESS "test drops the Limit" $BT '"Limit": 10,
+' ''
+mut ACCESS "test reads the wrong index" $BT '"IndexName": "gsi1_order_id", "KeyConditionExpression": "GSI1PK = :gpk",
+                                            "Limit": 1' '"IndexName": "gsi9", "KeyConditionExpression": "GSI1PK = :gpk",
+                                            "Limit": 1'
+TOK='"ConditionExpression": "attribute_not_exists(PK) OR expires_at < :now", "ExpressionAttributeValues"'
+mut ACCESS "decoy: real condition changed, the old text kept in a comment" $BT "$TOK" '"ConditionExpression": "attribute_not_exists(PK)",  # "ConditionExpression": "attribute_not_exists(PK) OR expires_at < :now"
+                 "ExpressionAttributeValues"'
+mut ACCESS "dead constant: the right literal sits in an unused dict, the call changed" $BT "$TOK" '"ConditionExpression": "attribute_not_exists(PK)", "ExpressionAttributeValues"' 'TABLE = "app_orders"' 'TABLE = "app_orders"
+_UNUSED = {"ConditionExpression": "attribute_not_exists(PK) OR expires_at < :now"}'
+A2Q='"KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,
+                                  "ScanIndexForward"'
+mut ACCESS "the right Query only under if False" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    if False:
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query only under if 1 == 2" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    if 1 == 2:
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query in the else of a try that raises" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    try:
+        raise ValueError("x")
+    except ValueError:
+        pass
+    else:
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query after a break" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    for _i in range(1):
+        break
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query under if not True" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    if not True:
+        call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut NO-SCAN "a direct HTTP call around ddb.call" $BT 'def main(argv):' 'def _bad():
+    import urllib.request
+    urllib.request.urlopen("http://dynamodb:8000")
+
+
+def main(argv):'
+mut NO-SCAN "a raw socket" $BT 'def main(argv):' 'def _bad():
+    import socket
+    socket.create_connection(("dynamodb", 8000))
+
+
+def main(argv):'
+mut NO-SCAN "a forged record in a test" $BT 'def main(argv):' 'def _bad():
+    SENT.append(("x", "Query", TABLE, "gsi1_order_id"))
+
+
+def main(argv):'
+mut NO-SCAN "the record cleared by a test" $BT 'def test_item_over_400kb_is_refused():' 'def test_item_over_400kb_is_refused():
+    SENT.clear()'
+mut NO-SCAN "the record written by the reader function" $BT '    sent = {(t, op, ix or "table", ex) for t, op, _tbl, ix, ex in SENT}' '    SENT.clear()
+    sent = {(t, op, ix or "table", ex) for t, op, _tbl, ix, ex in SENT}'
+mut NO-SCAN "the test name set by a test" $BT 'def test_item_over_400kb_is_refused():' 'def test_item_over_400kb_is_refused():
+    begin_test("test_gsi_read_is_eventual_never_read_your_writes")'
+mut NO-SCAN "the recorder touched from another module" dynamodb/bootstrap/apply_tables.py 'from ddb import DdbError, call  # noqa: E402' 'from ddb import DdbError, call  # noqa: E402
+from ddb import SENT'
+mut NO-SCAN "the endpoint reached through http.client in apply" dynamodb/bootstrap/apply_tables.py 'import json' 'import json
+import http.client'
+mut ACCESS "the right Query after assert False" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    assert False
+    call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut ACCESS "the right Query after an if-True-return in the same block" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    if True:
+        return
+    call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+mut NO-SCAN "os.system in a test" $BT 'def main(argv):' 'def _bad():
+    os.system("true")
+
+
+def main(argv):'
+mut NO-SCAN "setattr on the client module in a test" $BT 'def main(argv):' 'def _bad():
+    import ddb as _d
+    setattr(_d, "call", None)
+
+
+def main(argv):'
+mut NO-SCAN "sys.modules in a test" $BT 'def main(argv):' 'def _bad():
+    sys.modules["ddb"] = None
+
+
+def main(argv):'
+gmut NO-SCAN "a store on sys (dont_write_bytecode) is not the client module" $BT 'def main(argv):' 'def _ok():
+    sys.dont_write_bytecode = True
+
+
+def main(argv):'
+mut ACCESS "a call inside an assert does not count" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk", "Limit": 10,' 'def main(argv):' 'def _decoy():
+    assert call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+
+
+def main(argv):'
+mut NO-SCAN "an attribute store on an imported module in a test" $BT 'def main(argv):' 'def _bad():
+    import ddb
+    ddb.call = lambda *a, **k: {}
+
+
+def main(argv):'
+mut NO-SCAN "import pty" $BT 'def main(argv):' 'def _bad():
+    import pty
+
+
+def main(argv):'
+mut NO-SCAN "import multiprocessing" $BT 'def main(argv):' 'def _bad():
+    import multiprocessing
+
+
+def main(argv):'
+mut NO-SCAN "from os import system" $BT 'def main(argv):' 'def _bad():
+    from os import system
+
+
+def main(argv):'
+mut NO-SCAN "__dict__ of a module" $BT 'def main(argv):' 'def _bad():
+    return sys.__dict__
+
+
+def main(argv):'
+mut LIVE "the behaviour command inside a function nobody calls" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'never_called() {
+  run_client scripts/tests/dynamodb-behaviour-test.py
+}'
+mut README "the not-a-sandbox statement dropped" dynamodb/README.md 'NOT a sandbox' 'a sandbox'
+mut ACCESS "the right Query in a helper nothing calls" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' 'def main(argv):' 'def _never_called():
+    call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+
+
+def main(argv):'
+mut ACCESS "the right Query after a return" $BT "$A2Q" '"KeyConditionExpression": "PK = :pk", "Limit": 10,
+                                  "ScanIndexForward"' '    for total in (50, 53):' '    return
+    call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10})
+    for total in (50, 53):'
+gmut ACCESS "a real call written with keyword arguments is read" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'page = call(op="Query", payload={"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,'
+mut ACCESS "TableName not the pinned constant" $BT 'call("PutItem", {"TableName": TABLE, "Item": order_item(cid, "edge"' 'call("PutItem", {"TableName": "other", "Item": order_item(cid, "edge"'
+jmut ACCESS "A1 declares an eventual read while its test reads consistently" $P 'd["patterns"][0]["consistent_read"] = False'
+mut ACCESS "the recorder call is dropped from ddb.call" dynamodb/bootstrap/ddb.py '    SENT.append((_current_test, op, payload.get("TableName"), payload.get("IndexName"), _expressions(payload, [])))
+' ''
+mut ACCESS "the recorder check is not run by main" $BT '        bad += check_recorded_operations()' '        bad += 0'
+mut ACCESS "decoy: the call is moved behind a variable" $BT 'page = call("Query", {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' 'req_ = {"TableName": TABLE, "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)", "Limit": 10,' '":prefix": s("ORDER#")}})
+            pages += 1' '":prefix": s("ORDER#")}}
+            page = call("Query", req_)
+            pages += 1'
+mut ACCESS "index query outside eventually()" $BT 'got = eventually(lambda: call("Query", {"TableName": TABLE, "IndexName": "gsi1_order_id", "KeyConditionExpression": "GSI1PK = :gpk",
+                                            "Limit": 1, "ExpressionAttributeValues": {":gpk": s("ORDER#" + oid)}})["Items"])' 'got = call("Query", {"TableName": TABLE, "IndexName": "gsi1_order_id", "KeyConditionExpression": "GSI1PK = :gpk",
+                                            "Limit": 1, "ExpressionAttributeValues": {":gpk": s("ORDER#" + oid)}})["Items"]'
+mut ACCESS "a test tags a pattern that does not exist" $BT '@covers("A3")' '@covers("A3", "A99")'
+# NO-SCAN
+mut NO-SCAN "a Scan call in a test" $BT 'def main(argv):' 'def _bad():
+    call("Scan", {"TableName": TABLE})
+
+
+def main(argv):'
+mut NO-SCAN "a scan() helper call" $BT 'def main(argv):' 'def _bad(client):
+    client.scan(TableName=TABLE)
+
+
+def main(argv):'
+mut NO-SCAN "a dynamic operation name" $BT 'def main(argv):' 'def _bad():
+    op = "Sc" + "an"
+    call(op, {"TableName": TABLE})
+
+
+def main(argv):'
+mut NO-SCAN "a Scan with a reason too short" $BT 'def main(argv):' 'def _bad():
+    call("Scan", {"TableName": TABLE})  # offline-job: x
+
+
+def main(argv):'
+mut NO-SCAN "a Scan in the apply script" dynamodb/bootstrap/apply_tables.py 'def main(argv):' 'def _bad():
+    return call("Scan", {"TableName": "t"}, None)
+
+
+def main(argv):'
+mut NO-SCAN "a Scan in shell" scripts/dynamodb-live.sh 'echo "total' 'aws dynamodb scan --table-name app_orders
+echo "total'
+mut NO-SCAN "a valid offline-job marker in application code" dynamodb/bootstrap/ddb.py 'class DdbError' '# offline-job: nightly audit export to the warehouse
+_X = "Scan"
+
+
+class DdbError'
+gshmut NO-SCAN "a Scan marked as an offline job with a reason, in dynamodb/offline/, stays allowed" 'mkdir dynamodb/offline && printf "# offline-job: nightly audit export to the warehouse\nOP = \"Scan\"\n" > dynamodb/offline/export.py'
+mut NO-SCAN "keyword arguments with a reversed operation" $BT 'def main(argv):' 'def _bad():
+    call(op="nacS"[::-1], payload={"TableName": TABLE})
+
+
+def main(argv):'
+mut NO-SCAN "an alias of call" $BT 'def main(argv):' 'def _bad():
+    c = call
+    c("nacS"[::-1], {"TableName": TABLE})
+
+
+def main(argv):'
+mut NO-SCAN "call imported under another name" $BT 'from ddb import SENT, DdbError, begin_test, call  # noqa: E402' 'from ddb import SENT, DdbError, begin_test, call  # noqa: E402
+from ddb import call as _c'
+mut NO-SCAN "getattr to reach call" $BT 'def main(argv):' 'def _bad():
+    getattr(sys.modules["ddb"], "call")("x", {})
+
+
+def main(argv):'
+mut NO-SCAN "a starred call" $BT 'def main(argv):' 'def _bad(a):
+    call(*a)
+
+
+def main(argv):'
+# EMULATOR-ONLY
+mut EMULATOR-ONLY "another host allowed" dynamodb/bootstrap/ddb.py '"127.0.0.1")' '"127.0.0.1", "dynamodb.us-east-1.amazonaws.com")'
+mut EMULATOR-ONLY "the host guard is disabled" dynamodb/bootstrap/ddb.py 'if host not in ALLOWED_HOSTS:' 'if host not in ALLOWED_HOSTS and False:'
+mut EMULATOR-ONLY "the guard moved after the request" dynamodb/bootstrap/ddb.py '    host = urllib.parse.urlparse(url).hostname
+    if host not in ALLOWED_HOSTS:
+        raise SystemExit("refusing endpoint host %r: this client talks to the local emulator only (%s)" % (host, ", ".join(ALLOWED_HOSTS)))
+' '    host = urllib.parse.urlparse(url).hostname
+' 'except urllib.error.HTTPError as e:' 'except urllib.error.HTTPError as e:
+        if host not in ALLOWED_HOSTS:
+            raise SystemExit("late")'
+mut EMULATOR-ONLY "an AWS SDK import" dynamodb/bootstrap/ddb.py 'import json' 'import json
+import boto3'
+# IAM
+jmut IAM "dynamodb:* granted" dynamodb/iam/app.policy.json 'd["Statement"][0]["Action"] = ["dynamodb:*"]'
+jmut IAM "Scan on the app role" dynamodb/iam/app.policy.json 'd["Statement"][0]["Action"].append("dynamodb:Scan")'
+jmut IAM "a star resource" dynamodb/iam/app.policy.json 'd["Statement"][0]["Resource"] = ["*"]'
+jmut IAM "a prefix wildcard action" dynamodb/iam/app.policy.json 'd["Statement"][0]["Action"] = ["dynamodb:Get*"]'
+jmut IAM "a Condition block" dynamodb/iam/app.policy.json 'd["Statement"][0]["Condition"] = {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["x"]}}'
+jmut IAM "Effect Deny" dynamodb/iam/app.policy.json 'd["Statement"][0]["Effect"] = "Deny"'
+jmut IAM "the index ARN on a write action" dynamodb/iam/app.policy.json 'd["Statement"][0]["Resource"].append("arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders/index/gsi1_order_id")'
+jmut IAM "DeleteItem outside the app allowlist" dynamodb/iam/app.policy.json 'd["Statement"][0]["Action"].append("dynamodb:DeleteItem")'
+jmut IAM "another table's ARN" dynamodb/iam/app.policy.json 'd["Statement"][0]["Resource"] = ["arn:aws:dynamodb:REGION:ACCOUNT_ID:table/other"]'
+jmut IAM "DeleteTable for the migrator" dynamodb/iam/migrator.policy.json 'd["Statement"][0]["Action"].append("dynamodb:DeleteTable")'
+jmut IAM "a non-dynamodb action" dynamodb/iam/offline-job.policy.json 'd["Statement"][0]["Action"].append("s3:GetObject")'
+jmut IAM "the app role loses the index" dynamodb/iam/app.policy.json 'd["Statement"][1]["Resource"] = d["Statement"][1]["Resource"][:1]'
+jmut IAM "NotPrincipal" dynamodb/iam/app.policy.json 'd["Statement"][0]["NotPrincipal"] = {"AWS": "x"}'
+shmut IAM "a duplicate JSON key" 'printf "{\"Version\": \"2012-10-17\", \"Version\": \"2012-10-17\", \"Statement\": []}" > dynamodb/iam/migrator.policy.json'
+# LIVE
+mut LIVE "client container loses --read-only" scripts/dynamodb-live.sh '--read-only' '--read-write'
+mut LIVE "an echo of the behaviour command instead of running it" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'echo run_client scripts/tests/dynamodb-behaviour-test.py'
+mut LIVE "the behaviour command wrapped in if false" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'if false; then
+run_client scripts/tests/dynamodb-behaviour-test.py
+fi'
+mut LIVE "the behaviour command swallowed by a heredoc" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' ': <<NOPE
+run_client scripts/tests/dynamodb-behaviour-test.py
+NOPE'
+shmut ALARMS "an alerts directory appears" 'mkdir -p dynamodb/observability/alerts && touch dynamodb/observability/alerts/dynamodb.rules.yml'
+mut LIVE "the live run no longer runs the behaviour tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'true'
+mut LIVE "the Makefile stops driving the selftest" dynamodb/Makefile 'dynamodb-selftest.sh' 'dynamodb-selftestx.sh'
+# README
+mut README "the not-provable section removed" dynamodb/README.md '## Not provable here' '## Elsewhere'
+mut README "the alarm dimension rule dropped" dynamodb/README.md '`ThrottledRequests` per TableName AND Operation (one alarm per operation, or a metric-math SUM)' '`ThrottledRequests` per table'
+mut README "an alarm dropped" dynamodb/README.md '| capacity headroom | `ConsumedReadCapacityUnits`, `ConsumedWriteCapacityUnits`' '| capacity headroom | `Consumed`' 'are table-level with TableName only and per index with TableName plus GlobalSecondaryIndexName' 'are table-level'
+mut README "the access-pattern markers removed" dynamodb/README.md '<!-- access-patterns:begin -->' ''
+mut README "the emulator-choice note dropped" dynamodb/README.md '**Emulator choice.**' '**Notes.**'
+mut README "the swap point dropped" dynamodb/README.md 'Swap point:' 'Change:'
+mut README "the licence-terms statement dropped" dynamodb/README.md "AWS's own terms for DynamoDB Local" "the terms"
+mut README "the replay caller contract dropped" dynamodb/README.md '**Caller contract for a replay.**' '**Replay.**'
+mut README "the token TTL warning dropped" dynamodb/README.md 'must therefore outlast' 'may be shorter than'
+mut README "the concurrency caveat dropped" dynamodb/README.md 'under REAL concurrency' 'under load'
+mut README "the ClientRequestToken difference dropped" dynamodb/README.md 'The place-order transaction does NOT send the API' 'The place-order transaction sends the API'
+mut README "the no-credentials statement dropped" dynamodb/README.md 'The emulator accepts any credentials: the client sends' 'The emulator takes credentials: the client sends' 'the emulator accepts any credentials and never' 'the emulator takes credentials and never'
+
+# the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
+rec() { # rec LABEL WANT(0|1) 'python statements filling ddb.SENT'
+  local out rc
+  out=$(python3 -I -B - "$MOD" "$3" 2>&1 <<'PY'
+import importlib.util, io, contextlib, sys
+mod, code = sys.argv[1], sys.argv[2]
+sys.path.insert(0, mod + "/dynamodb/bootstrap")
+spec = importlib.util.spec_from_file_location("bt", mod + "/scripts/tests/dynamodb-behaviour-test.py")
+bt = importlib.util.module_from_spec(spec); spec.loader.exec_module(bt)
+bt.SENT.clear()
+exec(code, {"S": bt.SENT})
+with contextlib.redirect_stdout(io.StringIO()):
+    rc = bt.check_recorded_operations()
+sys.exit(rc)
+PY
+)
+  rc=$?
+  if [ "$rc" = "$2" ]; then ok=$((ok+1)); echo "REC  $1 -> $rc"; else failed=$((failed+1)); echo "FAIL recorder $1: want $2 got $rc: $(head -c 200 <<<"$out")"; fi
+}
+ALL='R = (("test_conditional_write_prevents_lost_update", "GetItem", None, ()), ("test_pagination_returns_every_item_exactly_once", "Query", None, ("PK = :pk AND begins_with(SK, :prefix)",)), ("test_gsi_read_is_eventual_never_read_your_writes", "Query", "gsi1_order_id", ("GSI1PK = :gpk",)), ("test_transaction_is_all_or_nothing", "GetItem", None, ()), ("test_replay_with_same_token_is_refused_and_leaves_no_second_order", "TransactWriteItems", None, ("attribute_not_exists(PK)", "attribute_not_exists(PK) OR expires_at < :now", "version = :expected")), ("test_conditional_write_prevents_lost_update", "UpdateItem", None, ("version = :expected",)))
+for t, o, i, e in R: S.append((t, o, "app_orders", i, e))'
+rec "every pattern sent by its own test with its expression is accepted" 0 "$ALL"
+rec "a pattern exercised only by a decoy in ANOTHER test is refused" 1 "$ALL
+S[:] = [x for x in S if x[0] != 'test_gsi_read_is_eventual_never_read_your_writes']
+S.append(('test_item_over_400kb_is_refused', 'Query', 'app_orders', 'gsi1_order_id', ('GSI1PK = :gpk',)))"
+rec "an operation outside the allowlist is refused" 1 "$ALL
+S.append(('test_item_over_400kb_is_refused', 'Scan', 'app_orders', None, ()))"
+rec "a Query that lost its sort-key condition leaves its pattern unexercised" 1 "$ALL
+S[:] = [x for x in S if x[1] != 'Query' or x[3] is not None]
+S.append(('test_pagination_returns_every_item_exactly_once', 'Query', 'app_orders', None, ('PK = :pk',)))"
+rec "a conditional write that lost its condition leaves its pattern unexercised" 1 "$ALL
+S[:] = [x for x in S if x[1] != 'TransactWriteItems']
+S.append(('test_replay_with_same_token_is_refused_and_leaves_no_second_order', 'TransactWriteItems', 'app_orders', None, ()))"
+rec "an empty record is refused" 1 "pass"
+echo "$ok ok, $failed failed"
+[ "$failed" = 0 ]
