@@ -13,8 +13,9 @@
 //            Statement.execute(text) with escape processing OFF (no `{call}`, `{fn}`, `{d}` rewriting). No executeBatch, no substitution, no splitting, no interpretation.
 //   exit   : 0 all statements executed.
 //            1 a STATEMENT failed on the server (or the connection broke while one ran): the ORA- line is printed, nothing after it runs, and the outcome of that statement is UNKNOWN.
-//            2 refused input (bad arguments, framing, count, base64, empty statement, bad secret file): nothing was connected, nothing ran.
-//            3 could not CONNECT or set the session up (refused, closed port, bad login, encryption not agreed): nothing of the migration ran.
+//            2 refused input or local configuration (bad arguments, framing, count, base64, empty statement, an unreadable or malformed secret file, ANY exception while reading them): nothing was connected, nothing ran.
+//            3 could not CONNECT or set the session up (refused, closed port, bad login, encryption not agreed, ANY exception until the session is ready): nothing of the migration ran.
+//            The exit code follows the PHASE (2 reading input, 3 connecting, 1 only inside the statement loop), so an unexpected exception before the loop can never read as 1.
 //            Any other code (a killed or crashed JVM) means the outcome is unknown. migrate.sh treats 2 and 3 as `nothing ran` and every other non-zero code as `possibly ran`.
 //   session: the connection REQUIRES AES256 encryption and a SHA256 checksum (properties below); a server that does not offer them is a connect failure (3), never a clear-text fallback.
 import java.io.BufferedReader;
@@ -44,9 +45,26 @@ public class Exec {
         return (i < 0 ? s : s.substring(0, i)).trim();
     }
 
-    public static void main(String[] a) throws Exception { System.exit(run(a)); }
+    // THE PHASE decides the exit code of anything unexpected (an unreadable secret path, a runtime exception from the driver, an Error): 2 while the input and configuration are
+    // being read, 3 from the first connect attempt until the session is ready, 1 only inside the statement loop. Nothing thrown before the loop can surface as 1 (a false DIRTY).
+    static int phase = 2;
+    static String secret = null;
+
+    public static void main(String[] a) {
+        int rc;
+        try { rc = run(a); }
+        catch (Throwable t) {
+            String m = t.getClass().getName() + ": " + firstLine(t.getMessage());
+            if (secret != null) m = m.replace(secret, "<redacted>");
+            System.out.println(m);
+            System.err.println("REFUSE: executor: " + (phase == 1 ? "failed inside the statement loop" : phase == 3 ? "could not connect or set the session up (nothing ran)" : "bad local input or configuration (nothing ran)") + ": " + t.getClass().getSimpleName());
+            rc = phase;
+        }
+        System.exit(rc);
+    }
 
     static int run(String[] a) throws Exception {
+        phase = 2;
         if (a.length != 5) return bad("usage: Exec SERVICE USER SECRET_FILE DDL_LOCK_TIMEOUT STATEMENT_TIMEOUT");
         String svc = a[0], user = a[1];
         if (!Pattern.matches("[A-Za-z0-9_.-]{1,253}:[0-9]{1,5}/[A-Za-z0-9_.-]{1,64}", svc)) return bad("service must be host:port/service");
@@ -79,6 +97,7 @@ public class Exec {
         // exactly one trailing line end (`\n` or `\r\n`) is the file's own; like lib.sh read_secret, an empty value, an interior line break or a bad character is refused
         String pw = new String(Files.readAllBytes(Paths.get(a[2])), StandardCharsets.UTF_8);
         if (pw.endsWith("\r\n")) pw = pw.substring(0, pw.length() - 2); else if (pw.endsWith("\n")) pw = pw.substring(0, pw.length() - 1);
+        secret = pw;
         if (pw.isEmpty()) return bad("secret file is empty");
         if (pw.indexOf('\n') >= 0 || pw.indexOf('\r') >= 0) return bad("secret file holds more than one line");
         if (!Pattern.matches("[A-Za-z0-9_#.+-]{12,128}", pw)) return bad("secret file: 12-128 characters from [A-Za-z0-9_#.+-] on one line");
@@ -95,6 +114,7 @@ public class Exec {
         p.setProperty("oracle.net.crypto_checksum_types_client", "( SHA256 )");
         p.setProperty("oracle.jdbc.ReadTimeout", String.valueOf((stmtTimeout + 30) * 1000));
         Connection c;
+        phase = 3;
         try {
             c = DriverManager.getConnection("jdbc:oracle:thin:@//" + svc, p);
             c.setAutoCommit(true);
@@ -107,6 +127,7 @@ public class Exec {
             System.err.println("REFUSE: executor: could not connect (nothing ran): ORA-" + String.format("%05d", e.getErrorCode()));
             return 3;
         }
+        phase = 1;
         try {
             int done = 0;
             for (String sql : stmts) {

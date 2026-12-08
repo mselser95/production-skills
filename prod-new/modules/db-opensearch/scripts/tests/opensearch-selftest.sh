@@ -306,7 +306,494 @@ g_timed_out_default|'if r.get("timed_out"):' 'if r.get("timed_out", False):'
 g_timed_out_subscript|'if r.get("timed_out"):' 'if r["timed_out"]:'
 LIST
 )
-if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + $(grep -c . <<<"$ALERTGREENS") + 4 + DRILL_N )) ok"; exit 0; fi
+# The migration machinery's own cases (hostile migration files the check must refuse, each with a one-line un-fix of the guarding code; the runner against an in-memory
+# cluster and two local sockets): one python driver, written here so the selftest reads nothing outside this module. It counts its own cases, so the hook below cannot drift.
+cat >"$T/b120_cases.py" <<'PYB'
+# b120_cases.py - the migration machinery's own cases (driven by opensearch-selftest.sh; python3 standard library only, no server).
+#   count                        -> the number of cases run()
+#   run CHECK PRISTINE WORK MF   -> every case; one `ok ...` / `BAD ...` line each
+#   case BOOTSTRAP NAME SCRATCH -> one runner case against the code in BOOTSTRAP (JSON list of problems on stdout)
+# Part 1 (CHECKS): a hostile migration file the module check must refuse (RED) and, for most, a one-line un-fix of the guarding code under which
+# that refusal must DISAPPEAR (the mutation is asserted applied; a traceback or a check that did not finish is a harness failure).
+# Part 2 (RUNNER): migrate.py / osclient.py run against an in-memory cluster (a fake Client) or two local HTTP sockets; each case lists what the runner
+# did wrong, [] when it behaved; each has a one-line un-fix under which it must report a problem.
+import concurrent.futures, contextlib, http.server, io, json, os, shutil, ssl, subprocess, sys, tempfile, threading
+
+CL = "opensearch/bootstrap/classify.py"
+MG = "opensearch/bootstrap/migrate.py"
+OC = "opensearch/bootstrap/osclient.py"
+OK_OP = {"method": "PUT", "path": "/app-orders-000001", "body": {}}
+
+
+def mig(ops, **kw):
+    return json.dumps(dict({"description": "x", "ops": ops}, **kw)).encode()
+
+
+def put(kind_path, body):
+    return {"method": "PUT", "path": kind_path, "body": body}
+
+
+def comp(settings=None, **extra):
+    return put("/_component_template/app-orders-settings", dict({"template": {"settings": settings or {}}}, **extra))
+
+
+def ism(states, **extra):
+    return put("/_plugins/_ism/policies/app-orders-lifecycle", {"policy": dict({"description": "x", "default_state": "a", "states": states}, **extra)})
+
+
+M8 = "opensearch/migrations/0008_x.json"
+ANA = ("index.analysis.")
+DEEP = {"a": None}
+d = DEEP
+for _ in range(40):
+    d["a"] = {"a": None}
+    d = d["a"]
+GUARD = {"destructive": True, "guard": {"index": "app-orders-000001", "max_docs": 0}}
+CHECKS = [
+    # name, {relpath: bytes | None (a directory) | ("link", target)}, message the check must print, [un-fix (file, old, new), ...]
+    ("b120_an_synonyms_path", {M8: mig([comp({ANA + "filter.f.synonyms_path": "analysis/syn.txt"})])}, "pinned analysis grammar", [(CL, "            check_analysis(name, kind, k, v)", "            pass")]),
+    ("b120_an_script_filter", {M8: mig([comp({ANA + "filter.f.type": "predicate_token_filter", ANA + "filter.f.script.source": "true"})])}, "pinned analysis grammar", [(CL, "            check_analysis(name, kind, k, v)", "            pass")]),
+    ("b120_an_pattern_analyzer", {M8: mig([comp({ANA + "analyzer.a.type": "pattern"})])}, "pinned analysis grammar", [(CL, 'ok = isinstance(v, str) and v in A["types"]', "ok = True")]),
+    ("b120_an_unlisted_filter", {M8: mig([comp({ANA + "analyzer.a.type": "custom", ANA + "analyzer.a.tokenizer": "standard", ANA + "analyzer.a.filter": ["stemmer_override"]})])}, "pinned analysis grammar",
+     [(CL, 'ok = isinstance(v, list) and all(isinstance(x, str) and x in A["filters"] for x in v)', "ok = True")]),
+    ("b120_an_unlisted_tokenizer", {M8: mig([comp({ANA + "analyzer.a.type": "custom", ANA + "analyzer.a.tokenizer": "pattern"})])}, "pinned analysis grammar",
+     [(CL, 'ok = m.group(1) == "analyzer" and isinstance(v, str) and v in A["tokenizers"]', "ok = True")]),
+    ("b120_delete_body", {M8: mig([{"method": "DELETE", "path": "/app-orders-000001", "body": {"query": {"match_all": {}}}}], **GUARD)}, "a DELETE carries no body", [(CL, 'bad("a DELETE carries no body")', "pass")]),
+    ("b120_priority_float", {M8: mig([put("/_index_template/app-orders", {"index_patterns": ["app-orders-*"], "priority": 100.0, "composed_of": ["app-orders-settings"], "template": {}})])}, "index_patterns must be exactly",
+     [(CL, "return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)", "return a == b")]),
+    ("b120_ism_action_key", {M8: mig([ism([{"name": "a", "actions": [{"rollover": {"min_size": "1gb", "surprise": 1}}], "transitions": []}])])}, "carries keys outside",
+     [(CL, 'if not isinstance(arg, dict) or set(arg) - set(L["action_keys"][an[0]]):', "if False:")]),
+    ("b120_ism_delete_arg", {M8: mig([ism([{"name": "a", "actions": [{"delete": {"x": 1}}], "transitions": []}])])}, "carries keys outside",
+     [(CL, 'if not isinstance(arg, dict) or set(arg) - set(L["action_keys"][an[0]]):', "if False:")]),
+    ("b120_ism_retry_key", {M8: mig([ism([{"name": "a", "actions": [{"read_only": {}, "retry": {"x": 1}}], "transitions": []}])])}, "retry takes count",
+     [(CL, 'if "retry" in a and (not isinstance(a["retry"], dict) or set(a["retry"]) - {"count", "backoff", "delay"}):', "if False:")]),
+    ("b120_ism_transition_key", {M8: mig([ism([{"name": "a", "actions": [], "transitions": [{"state_name": "a", "conditions": {"min_index_age": "30d"}, "foo": 1}]}])])}, "a transition takes state_name",
+     [(CL, 'or set(t) - {"state_name", "conditions"}', "or False")]),
+    ("b120_ism_condition_key", {M8: mig([ism([{"name": "a", "actions": [], "transitions": [{"state_name": "a", "conditions": {"cron": {"cron": {"expression": "* * * * *"}}}}]}])])}, "a transition takes state_name",
+     [(CL, 'or set(c) - set(L["condition_keys"])', "or False")]),
+    ("b120_json_nan", {M8: b'{"description":NaN,"ops":[{"method":"PUT","path":"/app-orders-000001","body":{}}]}'}, "non-finite number NaN", [(CL, 'raise Refuse(2, "the non-finite number %s is not JSON" % c)', "return 0")]),
+    ("b120_json_infinity", {M8: b'{"description":-Infinity,"ops":[{"method":"PUT","path":"/app-orders-000001","body":{}}]}'}, "non-finite number -Infinity", [(CL, 'raise Refuse(2, "the non-finite number %s is not JSON" % c)', "return 0")]),
+    ("b120_json_overflow", {M8: b'{"description":1e999,"ops":[{"method":"PUT","path":"/app-orders-000001","body":{}}]}'}, "overflows to a non-finite", [(CL, "if v != v or v in (float(\"inf\"), float(\"-inf\")):", "if False:")]),
+    ("b120_json_bom", {M8: b"\xef\xbb\xbf" + mig([OK_OP])}, "byte-order mark", [(CL, 'if raw.startswith(b"\\xef\\xbb\\xbf"):', "if False:"), (CL, 'text = raw.decode("utf-8")', 'text = raw.decode("utf-8-sig")')]),
+    ("b120_json_utf16", {M8: mig([OK_OP]).decode().encode("utf-16")}, "not UTF-8", [(CL, 'text = raw.decode("utf-8")', 'text = raw.decode("utf-16" if raw[:2] in (b"\\xff\\xfe", b"\\xfe\\xff") else "utf-8")')]),
+    ("b120_json_bad_utf8", {M8: b'{"description":"\xff","ops":[{"method":"PUT","path":"/app-orders-000001","body":{}}]}'}, "not UTF-8", [(CL, 'text = raw.decode("utf-8")', 'text = raw.decode("utf-8", "replace")')]),
+    ("b120_json_bigint", {M8: b'{"description":' + b"9" * 5000 + b',"ops":[{"method":"PUT","path":"/app-orders-000001","body":{}}]}'}, "an integer of 5000 digits", [(CL, "if len(t) > 40:", "if False:"), (CL, "except ValueError as e:", "except KeyError as e:")]),
+    ("b120_json_deep", {M8: mig([put("/_component_template/app-orders-settings", {"_meta": DEEP})])}, "nested deeper", [(CL, 'if n > LIMITS["max_depth"]:', "if False:")]),
+    ("b120_json_too_large", {M8: mig([OK_OP], description="x" * (1 << 21))}, "too large", [(CL, 'if len(raw) > LIMITS["max_file_bytes"]:', "if False:")]),
+    ("b120_too_many_ops", {M8: mig([OK_OP] * 51)}, "the pinned ceiling is 50", [(MG, 'if len(doc["ops"]) > K.LIMITS["max_ops"]:', "if False:")]),
+    ("b120_stray_upper_json", {"opensearch/migrations/0008_x.JSON": mig([OK_OP])}, "stray entry", [(MG, 'files = [n for n in names if n != "README.md"]', "files = [n for n in names if FILE_RE.fullmatch(n)]")]),
+    ("b120_stray_dotfile", {"opensearch/migrations/.0008_x.json": mig([OK_OP])}, "stray entry", [(MG, 'files = [n for n in names if n != "README.md"]', "files = [n for n in names if FILE_RE.fullmatch(n)]")]),
+    ("b120_stray_bak", {"opensearch/migrations/0008_x.json.bak": mig([OK_OP])}, "stray entry", [(MG, 'files = [n for n in names if n != "README.md"]', "files = [n for n in names if FILE_RE.fullmatch(n)]")]),
+    ("b120_stray_unicode_digits", {"opensearch/migrations/٠٠٠٨_x.json": mig([OK_OP])}, "stray entry", [(MG, 'FILE_RE = re.compile(r"([0-9]{4})', 'FILE_RE = re.compile(r"(\\d{4})')]),
+    ("b120_dir_named_like_file", {"opensearch/migrations/0008_dir.json": None}, "is not a regular file", [(MG, "if os.path.islink(p) or not os.path.isfile(p):", "if False:")]),
+    ("b120_symlink_migration", {"opensearch/migrations/0008_link.json": ("link", "0001_orders_settings_component.json")}, "is not a regular file", [(MG, "if os.path.islink(p) or not os.path.isfile(p):", "if False:")]),
+    ("b120_body_and_body_file", {M8: mig([dict(OK_OP, body_file="schemas/app-orders.settings.json")])}, "ONE of body / body_file", [(MG, 'if "body" in op or not isinstance(op["body_file"], str):', 'if not isinstance(op["body_file"], str):')]),
+    ("b120_body_file_int", {M8: mig([{"method": "PUT", "path": "/app-orders-000001", "body_file": 5}])}, "ONE of body / body_file", [(MG, 'if "body" in op or not isinstance(op["body_file"], str):', 'if "body" in op:')]),
+    ("b120_body_file_missing", {M8: mig([{"method": "PUT", "path": "/app-orders-000001", "body_file": "schemas/nope.json"}])}, "is not an existing .json file", [(MG, "or not os.path.isfile(bf):", ":")]),
+]
+EMPTY_DIR = ("b120_empty_dir", "no migration files", [(MG, "if not files:", "if False:")])
+
+
+def sub(path, old, new):
+    s = open(path).read()
+    if old not in s:
+        raise SystemExit("mutation anchor not found in %s: %s" % (path, old))
+    open(path, "w").write(s.replace(old, new))
+
+
+def run_check(check, root, mf):
+    r = subprocess.run(["bash", check, "--root", root] + (["--manifest"] if mf else []), capture_output=True, text=True, timeout=110)
+    return r.stdout + r.stderr
+
+
+def place(root, files):
+    for rel, v in files.items():
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if v is None:
+            os.makedirs(p)
+        elif isinstance(v, tuple):
+            os.symlink(v[1], p)
+        else:
+            open(p, "wb").write(v)
+
+
+def check_case(check, pristine, work, mf, name, files, msg, fixes, rm_all=False):
+    out = []
+    for phase in ("red", "unfix"):
+        if phase == "unfix" and not fixes:
+            continue
+        label = name if phase == "red" else name + "_unfixed"
+        root = os.path.join(work, label)
+        shutil.copytree(pristine, root, symlinks=True)
+        if rm_all:
+            for f in os.listdir(root + "/opensearch/migrations"):
+                if f != "README.md":
+                    os.remove(root + "/opensearch/migrations/" + f)
+        place(root, files)
+        if phase == "unfix":
+            for rel, old, new in fixes:
+                sub(os.path.join(root, rel), old, new)
+        try:
+            text = run_check(check, root, mf)
+        except subprocess.TimeoutExpired:
+            out.append("BAD %s: the check did not finish in 110 s" % label)
+            continue
+        hit = [l for l in text.splitlines() if l.startswith("FAIL MIGRATION:") and msg in l]
+        finished = "Traceback" not in text and any(l.startswith("FAIL ") for l in text.splitlines())
+        if phase == "red":
+            out.append(("ok  %s -> MIGRATION: %s" % (label, msg)) if hit else "BAD %s: expected FAIL MIGRATION containing [%s]: %s" % (label, msg, text[:200].replace("\n", " ")))
+        elif not finished:
+            out.append("BAD %s: the un-fixed copy crashed or did not finish (a harness failure): %s" % (label, text[:200].replace("\n", " ")))
+        else:
+            out.append(("ok  %s -> without the guard the refusal [%s] is gone" % (label, msg)) if not hit else "BAD %s: the refusal stayed under the un-fix (the guard is not what refuses it)" % label)
+    return out
+
+
+# ------------------------------------------------------------------ part 2: the runner against an in-memory cluster
+class Fake:
+    """An in-memory cluster behind the Client interface: `rules` answers a (method, path-prefix) before the default behaviour."""
+    def __init__(self, rules=None, docs=None, raise_on=None, total=None):
+        self.log, self.docs, self.rules, self.raise_on, self.total = [], dict(docs or {}), rules or {}, raise_on, total
+
+    def __call__(self, *a, **k):
+        return self
+
+    def call(self, method, path, body=None, ndjson=None):
+        self.log.append((method, path))
+        if self.raise_on and (method, path.split("?")[0]) == self.raise_on:
+            raise OSError("connection reset")
+        for (m, pfx), resp in self.rules.items():
+            if m == method and path.startswith(pfx):
+                return resp
+        if method == "PUT" and path == "/os_migrations":
+            return 200, {"acknowledged": True}
+        if "/_create/_lock" in path:
+            return 201, {}
+        if method == "PUT" and "/os_migrations/_doc/" in path:
+            self.docs[path.split("/")[3].split("?")[0]] = body
+            return 200, {}
+        if path.startswith("/os_migrations/_search"):
+            hits = [{"_id": k, "_source": v} for k, v in self.docs.items()]
+            return 200, {"hits": {"total": {"value": self.total if self.total is not None else len(hits)}, "hits": hits}}
+        if method == "GET":
+            return 404, {}
+        return 200, {"acknowledged": True}
+
+    def writes(self):
+        return [l for l in self.log if l[0] in ("PUT", "POST", "DELETE") and "os_migrations" not in l[1]]
+
+
+def drive(M, scratch, files, fake, guarded=False):
+    d = tempfile.mkdtemp(dir=scratch)
+    os.makedirs(d + "/migrations")
+    for n, c in files.items():
+        p = d + "/migrations/" + n
+        if c is None:
+            os.makedirs(p)
+        elif isinstance(c, tuple):
+            os.symlink(c[1], p)
+        else:
+            open(p, "wb").write(c if isinstance(c, bytes) else json.dumps(c).encode())
+    open(d + "/pw", "w").write("x\n")
+    M.Client = fake
+    sys.argv = ["migrate", "--url", "https://h", "--ca", "c", "--user", "u", "--password-file", d + "/pw", "--dir", d + "/migrations"]
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = M.guarded() if guarded else M.main()
+    except SystemExit as e:
+        rc = e.code
+    except BaseException as e:  # a traceback out of the runner is itself the finding
+        rc = "TRACEBACK %s" % type(e).__name__
+    return rc, err.getvalue(), fake
+
+
+def expect(label, got, want_rc, want_msg, problems, fake=None, writes=None, status=None):
+    rc, err, f = got
+    if rc != want_rc or want_msg not in err:
+        problems.append("%s: rc=%r (want %r), stderr %r lacks [%s]" % (label, rc, want_rc, err[-100:], want_msg))
+    if writes is not None and len(f.writes()) != writes:
+        problems.append("%s: %d cluster writes (want %d)" % (label, len(f.writes()), writes))
+    if status is not None and {v.get("status") for v in f.docs.values()} != {status}:
+        problems.append("%s: ledger %r (want %s)" % (label, {k: v.get("status") for k, v in f.docs.items()}, status))
+
+
+OK1 = {"description": "x", "ops": [OK_OP]}
+REINDEX = {"description": "x", "ops": [{"method": "POST", "path": "/_reindex", "body": {"source": {"index": "app-orders-000001"}, "dest": {"index": "app-orders-000002"}}}]}
+SNAP = {"description": "x", "ops": [{"method": "PUT", "path": "/_snapshot/r", "body": {"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots/r"}}}]}
+POL31 = {"description": "x", "ops": [ism([{"name": "a", "actions": [], "transitions": [{"state_name": "d", "conditions": {"min_index_age": "31d"}}]}, {"name": "d", "actions": [{"delete": {}}], "transitions": []}])]}
+TPL = {"description": "x", "ops": [comp({"index.number_of_replicas": 0})]}
+ALIAS = {"description": "x", "ops": [{"method": "POST", "path": "/_aliases", "body": {"actions": [{"add": {"index": "app-orders-000002", "alias": "app-orders", "is_write_index": True}}]}}]}
+
+
+def first_run_ledger(M, scratch):
+    f = Fake()
+    drive(M, scratch, {"0001_x.json": OK1}, f)
+    return f.docs["0001"]
+
+
+def c_empty_dir(M, K, s):
+    p = []
+    expect("empty dir", drive(M, s, {}, Fake()), 2, "no migration files", p, writes=0)
+    return p
+
+
+def c_dir_entry(M, K, s):
+    p = []
+    expect("directory named like a migration", drive(M, s, {"0001_x.json": None}, Fake()), 2, "not a regular file", p, writes=0)
+    expect("symlink named like a migration", drive(M, s, {"0001_x.json": OK1, "0002_y.json": ("link", "0001_x.json")}, Fake()), 2, "not a regular file", p, writes=0)
+    return p
+
+
+def c_stray(M, K, s):
+    p = []
+    for n in ("0002_y.JSON", ".0002_y.json", "0002_y.json.bak", "٠٠٠٢_y.json"):
+        expect("stray %r" % n, drive(M, s, {"0001_x.json": OK1, n: OK1}, Fake()), 2, "stray entry", p, writes=0)
+    return p
+
+
+def c_body_file(M, K, s):
+    p = []
+    both = {"description": "x", "ops": [dict(OK_OP, body_file="schemas/app-orders.settings.json")]}
+    expect("body and body_file", drive(M, s, {"0001_x.json": both}, Fake()), 2, "ONE of body / body_file", p, writes=0)
+    expect("body_file int", drive(M, s, {"0001_x.json": {"description": "x", "ops": [{"method": "PUT", "path": "/app-orders-000001", "body_file": 5}]}}, Fake()), 2, "ONE of body / body_file", p, writes=0)
+    expect("body_file missing", drive(M, s, {"0001_x.json": {"description": "x", "ops": [{"method": "PUT", "path": "/app-orders-000001", "body_file": "schemas/nope.json"}]}}, Fake()), 2, "not an existing .json file", p, writes=0)
+    return p
+
+
+def c_ledger_deleted(M, K, s):
+    p, row = [], first_run_ledger(M, s)
+    gone = {"0001": row, "0002": {"version": "0002", "name": "0002_gone.json", "checksum": "z", "status": "applied"}}
+    expect("an applied row whose file was deleted", drive(M, s, {"0001_x.json": OK1}, Fake(docs=gone)), 4, "has no file in the directory", p, writes=0)
+    return p
+
+
+def c_ledger_name(M, K, s):
+    p, row = [], first_run_ledger(M, s)
+    expect("a row for another file name", drive(M, s, {"0001_x.json": OK1}, Fake(docs={"0001": dict(row, name="0001_renamed.json")})), 4, "does not match its file", p, writes=0)
+    return p
+
+
+def c_ledger_status(M, K, s):
+    p, row = [], first_run_ledger(M, s)
+    expect("a row with a garbage status", drive(M, s, {"0001_x.json": OK1}, Fake(docs={"0001": dict(row, status="weird")})), 4, "does not match its file", p, writes=0)
+    return p
+
+
+def c_ledger_partial(M, K, s):
+    p, row = [], first_run_ledger(M, s)
+    expect("a ledger of 1500 rows of which 1 was read", drive(M, s, {"0001_x.json": OK1}, Fake(docs={"0001": row}, total=1500)), 1, "partial ledger", p, writes=0)
+    return p
+
+
+def c_ack_false(M, K, s):
+    p = []
+    for body in ({"acknowledged": False}, {"acknowledged": True, "shards_acknowledged": False}):
+        expect("HTTP 200 %r" % body, drive(M, s, {"0001_x.json": SNAP}, Fake({("PUT", "/_snapshot"): (200, body)})), 1, "not acknowledged", p, writes=1, status="started")
+    return p
+
+
+def c_reindex_failures(M, K, s):
+    p = []
+    f = Fake({("POST", "/_reindex"): (200, {"total": 5, "created": 1, "failures": [{"cause": "x"}]})})
+    expect("a reindex that answers 200 with failures", drive(M, s, {"0001_x.json": REINDEX}, f), 1, "errors / failures / a timeout", p, writes=1, status="started")
+    return p
+
+
+def c_non_json_200(M, K, s):
+    p = []
+    expect("HTTP 200 with an HTML page", drive(M, s, {"0001_x.json": SNAP}, Fake({("PUT", "/_snapshot"): (200, "<html>proxy</html>")})), 1, "not a JSON object", p, writes=1, status="started")
+    return p
+
+
+def c_unreadable(M, K, s):
+    p = []
+    expect("reindex, destination GET 500", drive(M, s, {"0001_x.json": REINDEX}, Fake({("GET", "/app-orders-000002"): (500, {})})), 1, "never taken as 'absent'", p, writes=0)
+    expect("template replace, GET 500", drive(M, s, {"0001_x.json": TPL}, Fake({("GET", "/_component_template"): (500, {})})), 1, "never taken as 'absent'", p, writes=0)
+    expect("write-index move, GET 503", drive(M, s, {"0001_x.json": ALIAS}, Fake({("GET", "/_alias"): (503, {})})), 1, "never taken as 'absent'", p, writes=0)
+    expect("ISM replace, GET 500", drive(M, s, {"0001_x.json": POL31}, Fake({("GET", "/_plugins/_ism/policies"): (500, {})})), 1, "never taken as 'absent'", p, writes=0)
+    return p
+
+
+def c_oserror(M, K, s):
+    p = []
+    got = drive(M, s, {"0001_x.json": SNAP}, Fake(raise_on=("PUT", "/_snapshot/r")), guarded=True)
+    expect("a connection reset on a write", got, 1, "outcome is UNKNOWN", p, status="started")
+    return p
+
+
+def c_redirect(M, K, s):
+    import urllib.request
+    p, seen = [], []
+
+    class B(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.command, self.headers.get("Authorization")))
+            self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+        do_POST = do_GET
+        def log_message(self, *a): pass
+    b = http.server.HTTPServer(("127.0.0.1", 0), B)
+
+    class A(B):
+        def do_GET(self):
+            self.send_response(302); self.send_header("Location", "http://127.0.0.1:%d/x" % b.server_address[1]); self.send_header("Content-Length", "0"); self.end_headers()
+        do_POST = do_GET
+    a = http.server.HTTPServer(("127.0.0.1", 0), A)
+    for srv in (a, b):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    orig = ssl.create_default_context
+    ssl.create_default_context = lambda cafile=None, **k: orig()
+    try:
+        import osclient
+        pw = os.path.join(s, "pw")
+        open(pw, "w").write("secret-not-real\n")
+        c = osclient.Client("https://127.0.0.1:1", "x", "u", pw)
+        c.url = "http://127.0.0.1:%d" % a.server_address[1]
+        for m, body in (("GET", None), ("POST", {})):
+            st = c.call(m, "/x", body)[0]
+            if st != 302:
+                p.append("%s through a 302 answered %r: the redirect was followed" % (m, st))
+        if seen:
+            p.append("the redirect target received %r (credentials follow a redirect)" % seen)
+    finally:
+        ssl.create_default_context = orig
+        a.shutdown(); b.shutdown()
+    return p
+
+
+def c_client_url(M, K, s):
+    import osclient
+    p = []
+    pw = os.path.join(s, "pw2")
+    open(pw, "w").write("secret-not-real\n")
+    orig = ssl.create_default_context
+    ssl.create_default_context = lambda cafile=None, **k: orig()
+    try:
+        for u in ("https://u@evil.example:1", "https://good.example/../x", "https://good.example:9200?x=1"):
+            try:
+                osclient.Client(u, "x", "u", pw)
+                p.append("the url %r was accepted" % u)
+            except SystemExit:
+                pass
+        osclient.Client("https://opensearch:9200", "x", "u", pw)
+    finally:
+        ssl.create_default_context = orig
+    return p
+
+
+def c_client_path(M, K, s):
+    import osclient
+    p = []
+    pw = os.path.join(s, "pw3")
+    open(pw, "w").write("secret-not-real\n")
+    orig = ssl.create_default_context
+    ssl.create_default_context = lambda cafile=None, **k: orig()
+    try:
+        c = osclient.Client("https://127.0.0.1:1", "x", "u", pw)
+        osclient.time.sleep = lambda x: None
+        for m, path in (("GET", "/x\r\nX-Evil: 1"), ("GET", "/x y"), ("GET", "//evil/x\\y"), ("get", "/x")):
+            try:
+                c.call(m, path)
+                p.append("%s %r was sent" % (m, path))
+            except ValueError as e:
+                if "osclient: refusing" not in str(e):
+                    p.append("%s %r was stopped by the library, not by the client: %s" % (m, path, str(e)[:60]))
+            except Exception as e:
+                p.append("%s %r reached the network layer (%s)" % (m, path, type(e).__name__))
+    finally:
+        ssl.create_default_context = orig
+    return p
+
+
+RUNNER = {n[2:]: f for n, f in list(globals().items()) if n.startswith("c_") and callable(f)}
+RMUT = [  # case, file, old, new
+    ("empty_dir", MG, "if not files:", "if False:"),
+    ("dir_entry", MG, "if os.path.islink(p) or not os.path.isfile(p):", "if False:"),
+    ("stray", MG, 'files = [n for n in names if n != "README.md"]', "files = [n for n in names if FILE_RE.fullmatch(n)]"),
+    ("body_file", MG, 'if "body" in op or not isinstance(op["body_file"], str):', 'if not isinstance(op["body_file"], str):'),
+    ("ledger_deleted", MG, "for ver, row in sorted(led.items()):", "for ver, row in []:"),
+    ("ledger_name", MG, 'or row.get("name") != planned[ver]', "or False"),
+    ("ledger_status", MG, 'row.get("status") not in ("started", "applied")', "False"),
+    ("ledger_partial", MG, 'if r["hits"]["total"]["value"] > len(led):', "if False:"),
+    ("ack_false", MG, 'if r.get("acknowledged") is False or r.get("shards_acknowledged") is False:', "if False:"),
+    ("reindex_failures", MG, 'if r.get("errors") is True or r.get("timed_out") is True or r.get("failures"):', "if False:"),
+    ("non_json_200", MG, 'return "the answer is not a JSON object"', "return None"),
+    ("unreadable", MG, "if s not in (200, 404):", "if False:"),
+    ("oserror", MG, "except OSError as e:  # URLError", "except KeyError as e:  # URLError"),
+    ("redirect", OC, "build_opener(_NoRedirect, ", "build_opener("),
+    ("client_url", OC, 'raise SystemExit("osclient: the url must be https://host[:port] with no userinfo, path or query")', "pass"),
+    ("client_path", OC, 'raise ValueError("osclient: refusing method', 'print("osclient: refusing method'),
+]
+
+
+def unit_copy(src, dst):
+    for part in ("bootstrap", "conf"):
+        shutil.copytree(os.path.join(src, "opensearch", part), os.path.join(dst, "opensearch", part))
+    return os.path.join(dst, "opensearch", "bootstrap")
+
+
+def run_case(bootstrap, name, scratch):
+    r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "case", bootstrap, name, scratch], capture_output=True, text=True, timeout=100)
+    try:
+        return r.returncode, json.loads(r.stdout.strip().splitlines()[-1]), r.stderr
+    except (ValueError, IndexError):
+        return r.returncode, None, r.stderr
+
+
+def count():
+    return len(CHECKS) * 2 - sum(1 for c in CHECKS if not c[3]) + 2 + len(RUNNER) + len(RMUT)
+
+
+def run(check, pristine, work, mf):
+    jobs = [(c[0], c[1], c[2], c[3], False) for c in CHECKS] + [(EMPTY_DIR[0], {}, EMPTY_DIR[1], EMPTY_DIR[2], True)]
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+        futs = [ex.submit(check_case, check, pristine, work, mf, *j) for j in jobs]
+        for f in futs:
+            for line in f.result():
+                print(line)
+    unit = os.path.join(work, "unit_green")
+    boot = unit_copy(pristine, unit)
+    for name in sorted(RUNNER):
+        rc, probs, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
+        if rc != 0 or probs is None:
+            print("BAD runner_%s: the case crashed (a harness failure): %s" % (name, err[-200:].replace("\n", " ")))
+        elif probs:
+            print("BAD runner_%s: the runner misbehaved: %s" % (name, "; ".join(probs)[:300]))
+        else:
+            print("ok  runner_%s -> the runner behaves" % name)
+    for i, (name, rel, old, new) in enumerate(RMUT):
+        u = os.path.join(work, "unit_mut%d" % i)
+        boot = unit_copy(pristine, u)
+        before = open(os.path.join(u, rel)).read() if os.path.exists(os.path.join(u, rel)) else None
+        sub(os.path.join(u, rel), old, new)
+        if open(os.path.join(u, rel)).read() == before:
+            print("BAD runner_mut_%s: the un-fix changed nothing" % name)
+            continue
+        rc, probs, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
+        if rc != 0 or probs is None:
+            print("BAD runner_mut_%s: the un-fixed copy crashed (a harness failure): %s" % (name, err[-200:].replace("\n", " ")))
+        elif probs:
+            print("ok  runner_mut_%s -> RED without the guard: %s" % (name, probs[0][:90]))
+        else:
+            print("BAD runner_mut_%s: the case stayed GREEN with the guard removed" % name)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "count":
+        print(count())
+    elif sys.argv[1] == "run":
+        run(*sys.argv[2:5], sys.argv[5] == "1")
+    elif sys.argv[1] == "case":
+        boot, name, scratch = sys.argv[2:5]
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, boot)
+        import migrate as M
+        import classify as K
+        print(json.dumps(RUNNER[name](M, K, scratch)))
+PYB
+B120_N=$(python3 -I "$T/b120_cases.py" count) || { echo "BAD b120: the case driver cannot count"; exit 1; }
+if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + $(grep -c . <<<"$ALERTGREENS") + 4 + DRILL_N + B120_N )) ok"; exit 0; fi
 run_green() {  # run_green NAME OLD NEW
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   sub "$d/opensearch/gates/restore_drill.py" "$2" "$3" || { echo "BAD $1: the respelling could not be applied"; return 1; }
@@ -417,7 +904,11 @@ PYD
     mkdrill noshards 'if (r.get("_shards") or {}).get("failed"):' 'if False:' >&2
     DRILL="$T/dm/noshards/gates/restore_drill.py" python3 -I "$T/drivehttp.py" "$T/dh3" drill_mut_noshards shards || echo "BAD drill_mut_noshards: the driver crashed"; } >"$T/m/drill_http.res" 2>&1
 else echo "skip drill_http: openssl not installed (6 cases skipped, counted)"; fi
+mkdir -p "$T/b120work"
+{ python3 -I "$T/b120_cases.py" run "$CHECK" "$T/pristine" "$T/b120work" "$([ "${#MF[@]}" -gt 0 ] && echo 1 || echo 0)" || echo "BAD b120: the case driver crashed"
+} >"$T/m/b120.res" 2>&1 &
 wait
+[ "$(grep -c '^ok' "$T/m/b120.res")" -eq "$B120_N" ] || echo "BAD b120_count: $(grep -c '^ok' "$T/m/b120.res") of $B120_N cases are ok" >>"$T/m/b120.res"
 cat "$T"/m/*.res | sort
 OK=$(cat "$T"/m/*.res | grep -c '^ok'); BAD=$(cat "$T"/m/*.res | grep -c '^BAD')
 [ "$ctl" = "FAIL 0" ] && OK=$((OK + 1)) || BAD=$((BAD + 1))
