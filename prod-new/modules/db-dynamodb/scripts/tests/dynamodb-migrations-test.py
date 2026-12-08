@@ -199,7 +199,8 @@ class LedgerFake(Fake):
         if op == "GetItem":
             return {"Item": self.items[k]} if k in self.items else {}
         if op == "PutItem":
-            if k in self.items:
+            old = self.items.get(k)
+            if old and not (old["state"]["S"] == "STARTED" and int(old["lease_until"]["N"]) < int(payload["ExpressionAttributeValues"][":now"]["N"])):
                 raise DdbError("ConditionalCheckFailedException", "exists", {})
             self.items[k] = payload["Item"]
             return {}
@@ -322,11 +323,73 @@ def test_a_transport_error_on_a_ledger_write_is_resolved_by_reading_the_claim_to
         fk = LedgerFake()
         tok = migrate._claim(ledger, st, "r1", ledger_env(fk))
         fk.faults.update(transport_faults_for("UpdateItem", exc=exc))
-        migrate._release(ledger, st, tok, ledger_env(fk))
+        with contextlib.redirect_stderr(io.StringIO()):
+            migrate._release(ledger, st, tok, ledger_env(fk))
     # an exception that is not a transport error surfaces untouched, on the first send
     odd = ValueError("not a transport error")
     fk = LedgerFake({"PutItem": [(False, odd)]})
     assert raises(ValueError, lambda: migrate._claim(ledger, st, "r1", ledger_env(fk))) is odd and [o for o, _ in fk.sent].count("PutItem") == 1
+
+
+class ArmedFake(LedgerFake):
+    """A ledger fake whose GetItem times out once `armed` (set by the action, i.e. after the action ran and before the step is recorded)."""
+    armed = False
+
+    def send(self, op, payload, endpoint=None, timeout=None):
+        if self.armed and op == "GetItem":
+            self.sent.append((op, payload))
+            raise ddb.socket.timeout("timed out")
+        return super().send(op, payload, endpoint, timeout)
+
+
+@test(False)
+def test_a_failed_record_releases_the_claim_so_the_next_runner_takes_over_at_once():
+    st = step(1, "a", "create_table", KEYS)
+    ran = []
+    acts = {"create_table": lambda p, t, e: ran.append(1)}
+    for label, build in (("the record still shows STARTED with our token", lambda: LedgerFake()), ("the read-back of the record times out", lambda: ArmedFake())):
+        fk = build()
+        env = ledger_env(fk)
+
+        def action(p, t, e, fk=fk, label=label):
+            ran.append(1)
+            if label.startswith("the read-back"):
+                fk.armed = True
+                fk.faults["UpdateItem"] = [(False, DdbError("ConditionalCheckFailedException", "injected", {}))]
+            else:
+                fk.faults["UpdateItem"] = [(False, ddb.socket.timeout("timed out"))] * retry.MAX_ATTEMPTS
+        ran.clear()
+        e = raises(DdbError, lambda: migrate.run([st], "t", "r1", env=env, actions={"create_table": action}))
+        assert isinstance(e, retry.BudgetExhausted) and "ran out of budget" in str(e), "%s: the ORIGINAL failure is raised: %r" % (label, e)
+        assert fk.items["0001"]["lease_until"]["N"] == "0" and fk.items["0001"]["state"]["S"] == "STARTED", label + ": the claim was released"
+        assert [p for o, p in fk.sent if o == "UpdateItem" and ":zero" in p["ExpressionAttributeValues"]], label
+        fk.armed = False
+        # a second runner, at the SAME clock (far inside the old lease), claims, re-runs the idempotent action and records: exactly one record
+        out = migrate.run([st], "t", "r2", env=env, actions=acts)
+        assert out == [("0001", "applied")] and fk.items["0001"]["state"]["S"] == "APPLIED" and len(fk.items) == 1, (label, out)
+
+
+@test(False)
+def test_a_release_that_fails_says_so_and_never_masks_the_error_that_led_to_it():
+    st, ledger = step(1, "a", "create_table", KEYS), "t_ledger"
+    fk = LedgerFake()
+    tok = migrate._claim(ledger, st, "r1", ledger_env(fk))
+    fk.faults["UpdateItem"] = [(False, ddb.socket.timeout("timed out"))] * retry.MAX_ATTEMPTS
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert migrate._release(ledger, st, tok, ledger_env(fk)) is None, "the caller's flow is unchanged: no raise, no value"
+    lines = err.getvalue().splitlines()
+    assert len(lines) == 1 and "step 0001" in lines[0] and "could not release" in lines[0] and "expires by its lease" in lines[0], lines
+    # through run(): the finish AND the release both fail; the finish error is the one raised
+    fk2 = LedgerFake()
+
+    def action(p, t, e):
+        fk2.faults["UpdateItem"] = [(False, ddb.socket.timeout("finish"))] * retry.MAX_ATTEMPTS + [(False, ddb.socket.timeout("release"))] * retry.MAX_ATTEMPTS
+    err2 = io.StringIO()
+    with contextlib.redirect_stderr(err2):
+        e = raises(retry.BudgetExhausted, lambda: migrate.run([st], "t", "r1", env=ledger_env(fk2), actions={"create_table": action}))
+    assert "finish" in str(e.last) and "could not release" in err2.getvalue(), (str(e.last), err2.getvalue())
+    assert fk2.items["0001"]["state"]["S"] == "STARTED", "nothing was recorded"
 
 
 @test(False)

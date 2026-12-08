@@ -590,7 +590,7 @@ mut LIVE "the live run no longer runs the retry tests" scripts/dynamodb-live.sh 
 RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
 RETRY_CASES=15
-MIG_CASES=24
+MIG_CASES=26
 for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
   cnt && continue
   dispatch "${spec%%:*} list" _listcheck "${spec%%:*} list" "${spec%%:*}" "${spec##*:}"
@@ -653,6 +653,10 @@ tmut "migrate: a transport error on the record is not read back" $MTT --hermetic
             raise   # still ours and not recorded'
 tmut "migrate: the action bound counts only the sleeps of the index wait" $MTT --hermetic $MG 'ACTION_BOUND_S = GSI_WAIT_ATTEMPTS * (GSI_WAIT_DELAY_S + POLL_CALL_BOUND_S)' 'ACTION_BOUND_S = GSI_WAIT_ATTEMPTS * GSI_WAIT_DELAY_S'
 tmut "migrate: the lease no longer outlasts the action bound" $MTT --hermetic $MG 'LEASE_S = 900' 'LEASE_S = 300'
+tmut "migrate: a failed record leaves the claim held for the whole lease" $MTT --hermetic $MG '        except Exception:
+            # The action is APPLIED but not recorded.' '        except KeyError:
+            # The action is APPLIED but not recorded.'
+tmut "migrate: a failed release says nothing" $MTT --hermetic $MG '        print("migrate: step %s: could not release' '        (lambda *a, **k: None)("migrate: step %s: could not release'
 tmut "migrate: main shows a traceback for a transport error" $MTT --hermetic $MG 'except (DdbError, *retry.TRANSPORT_ERRORS) as e:' 'except DdbError as e:'
 tmut "migrate: main shows a traceback for a budget end" $MTT --hermetic $MG 'except (DdbError, *retry.TRANSPORT_ERRORS) as e:' 'except retry.TRANSPORT_ERRORS as e:'
 tmut "migrate: a landed record is reported as lost" $MTT --hermetic $MG 'if _mine(rec, token) and rec["state"]["S"] == "APPLIED":' 'if False:'

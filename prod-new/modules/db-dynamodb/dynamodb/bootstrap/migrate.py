@@ -272,8 +272,10 @@ def _release(ledger, st, token, env):
         call_with_retry("UpdateItem", {"TableName": ledger, "Key": {"step_id": s(st["step"])}, "UpdateExpression": "SET lease_until = :zero",
                                        "ConditionExpression": "claim_token = :tok AND #st = :started", "ExpressionAttributeNames": {"#st": "state"},
                                        "ExpressionAttributeValues": {":zero": n(0), ":started": s("STARTED"), ":tok": s(token)}}, idempotent=True, **env.kw)
-    except DdbError:
-        pass
+    except DdbError as e:
+        if e.code == "ConditionalCheckFailedException":
+            return   # not our STARTED claim any more (someone else's, or already recorded): nothing of ours to release
+        print("migrate: step %s: could not release the claim (%s); it expires by its lease (%d s)" % (st["step"], e, LEASE_S), file=sys.stderr)
 
 
 def _finish(ledger, st, token, env):
@@ -341,7 +343,15 @@ def run(steps, table, runner, *, allow_destructive=False, env=None, actions=None
         except Exception:
             _release(ledger, st, token, env)
             raise
-        _finish(ledger, st, token, env)
+        try:
+            _finish(ledger, st, token, env)
+        except Exception:
+            # The action is APPLIED but not recorded. Release the claim (conditional on our token, as after a failed action) so the next runner claims at
+            # once instead of after the lease, re-runs the action and records it. That is safe because every action looks at the real table first (create_table:
+            # exists or ResourceInUse; create_gsi / delete_gsi: index present or absent; apply_schema: a converge), so a second run changes nothing.
+            # _release never raises: the finish error stays the one raised.
+            _release(ledger, st, token, env)
+            raise
         out.append((st["step"], "applied"))
     return out
 
