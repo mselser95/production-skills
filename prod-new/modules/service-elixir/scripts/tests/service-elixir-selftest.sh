@@ -832,10 +832,21 @@ mut offline 'audit recipe: docker container run' 'a .docker run. in a make recip
 mut offline 'audit recipe: a line continuation between docker and run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker \\\n\t  run --rm x scan source --lockfile=/src/mix.lock'
 mut offline 'audit recipe: podman run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'podman run --rm x scan source --lockfile=/src/mix.lock'
 mut offline 'audit recipe: a $(DOCKER) variable-held binary' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'$(DOCKER) run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: docker compose run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker compose run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: docker-compose run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker-compose run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: docker create (the start comes after)' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker create --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: nerdctl run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'nerdctl run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: nerdctl container run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'nerdctl container run --rm x scan source --lockfile=/src/mix.lock'
 mut offline 'in-elixir.sh: docker container run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker container run --rm x true'
 mut offline 'in-elixir.sh: a line continuation between docker and run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker \\\n  run --rm x true'
 mut offline 'in-elixir.sh: podman run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\npodman run --rm x true'
 mut offline 'in-elixir.sh: a "$DOCKER" variable-held binary without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\n"$DOCKER" run --rm x true'
+mut offline 'in-elixir.sh: docker compose run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker compose run --rm x true'
+mut offline 'in-elixir.sh: docker-compose run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker-compose run --rm x true'
+mut offline 'in-elixir.sh: docker create (the start comes after) without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker create --rm x true'
+mut offline 'in-elixir.sh: nerdctl run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\nnerdctl run --rm x true'
+mut offline 'in-elixir.sh: nerdctl container run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\nnerdctl container run --rm x true'
+mut offline 'in-elixir.sh: a compose run says it can never comply' 'can never comply' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker compose run --rm x true'
 # the module's gate copy is the check itself
 _copy() { if cmp -s "$CHECK" "$TPL/gates/unit-check.sh"; then ok; else bad "gates/unit-check.sh is not byte-identical to scripts/service-elixir-check.sh"; fi; }
 [ "$MANI" = 1 ] && [ -z "${SELFTEST_CHECK:-}" ] && dispatch "copy gates/unit-check.sh is the check" _copy

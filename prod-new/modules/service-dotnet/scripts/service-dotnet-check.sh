@@ -182,7 +182,7 @@ PINS = {
     ".config/dotnet-tools.json": "8fdaae41f6a50eb3df9ce205782b1498120061aee6a5854cd05d3c1a7923725f",
     "tests/Svc.Tests/stryker-core.json": "f40d20ab8d919372cad14408b01e9be36cfa2da15c3b996bd2d4b5c10dbc0fdb",
     "tests/Svc.Tests/stryker-orchestration.json": "d4e101025e32c1e5009460442d4661916b40e7074310e67a7f05ad5a1c0ec7c0",
-    "gates/in-dotnet.sh": "81c8d68972fe9c6794af6f14b586d47200aa6dcc5a5fd9c11a93f09c3584995a",
+    "gates/in-dotnet.sh": "a6bdca62b180bf5de68c1e9aa011f64469e088a333760c2c3a1d5ef8f6ecd5b1",
     "gates/audit.sh": "810ff940b3d4b3d606925c0c9ab8e4da28d0b25e63e8dd66ed53167299376fd7",
     "gates/canary.sh": "65cd5d0b62ac64430415c6612eb5920a6ae82a408f8ef0718a5e55484156e9af",
     "gates/base-check.sh": "e03a7f5c12ff854b91cf5eb3a0ce85be74202ab78976c16d5720acab938aff51",
@@ -1220,8 +1220,8 @@ def _():
 # container could otherwise write another container's id there), after validating the id as 64 lowercase hex, on EXIT, INT and TERM.
 # The container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}); `run` may follow `container`, and a line
 # continuation between the words is joined before matching.
-_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?)"""
-_RUN = _DK + r"\s+(?:container\s+)?run\b"
+_DK = r"""(?:\bdocker(?:-compose)?|\bpodman|\bnerdctl|"?\$\{?DOCKER\w*\}?"?)"""
+_RUN = _DK + r"\s+(?:(?:container|compose)\s+)?(?:run|create)\b"
 
 def cleanup_problems(txt):
     code = [l for l in txt.splitlines() if not l.lstrip().startswith("#")]
@@ -1230,6 +1230,8 @@ def cleanup_problems(txt):
     if runs == 0:
         return []
     bad = []
+    if any("compose" in x.group(0) for x in re.finditer(_RUN, body)):
+        bad.append("a `docker compose run` can never comply: it has no way to record its container id, so nothing could remove it by id; use `docker run --cidfile`")
     if len(re.findall(r"--cidfile\b", body)) < runs:
         bad.append("a `docker run` has no --cidfile (%d runs, %d --cidfile)" % (runs, len(re.findall(r"--cidfile\b", body))))
     mounts = set(re.findall(r"-v\s+\"?\$\{?(\w+)", body))
