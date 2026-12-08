@@ -50,6 +50,7 @@ class ServiceSuite extends munit.FunSuite:
     val p = r.port()
     r.drainStartForTest()
     assertEquals(call(p, "GET", "/readyz").statusCode(), 503)
+    assert(call(p, "GET", "/metrics").body().nn.contains("\nsvc_ready 0\n"))
     assertEquals(call(p, "GET", "/healthz").statusCode(), 200)
     r.close()
 
@@ -118,6 +119,11 @@ class ServiceSuite extends munit.FunSuite:
     val p = r.port()
     assertEquals(call(p, "GET", "/healthz").statusCode(), 200)
     assertEquals(call(p, "GET", "/readyz").statusCode(), 503)
+    val failedMetrics = call(p, "GET", "/metrics").body().nn
+    assert(
+      failedMetrics.contains("\nsvc_ready 0\n") && failedMetrics.contains("\nsvc_recovery_failed 1\n"),
+      failedMetrics
+    )
     assertEquals(call(p, "GET", "/balance").statusCode(), 503)
     assertEquals(call(p, "POST", "/deposit?id=c&amount=1").statusCode(), 503)
     assertEquals(call(p, "POST", "/withdraw?id=c&amount=1").statusCode(), 503)
@@ -130,4 +136,6 @@ class ServiceSuite extends munit.FunSuite:
   test("a recovered service is ready"):
     val r = Main.build(cfg(), quiet())
     assertEquals(call(r.port(), "GET", "/readyz").statusCode(), 200)
+    val metrics = call(r.port(), "GET", "/metrics").body().nn
+    assert(metrics.contains("\nsvc_ready 1\n") && metrics.contains("\nsvc_recovery_failed 0\n"), metrics)
     r.close()

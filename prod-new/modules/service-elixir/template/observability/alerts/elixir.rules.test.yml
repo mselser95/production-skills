@@ -1,0 +1,194 @@
+rule_files:
+- elixir.rules.yml
+evaluation_interval: 1m
+tests:
+# 0.5 rejected/s vs 0.1 applied/s: ratio 0.833 > 0.5, total 0.6/s > 0.1; true from t=1m, pending 15m, firing by 17m.
+- name: rejected-ratio-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="rejected"}
+    values: 0+30x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+6x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: svc
+      exp_annotations:
+        summary: "More than half of the ledger commands of job svc are rejected"
+        description: "Rejected is a normal outcome (a withdrawal above the balance, or a deposit that would push the balance over the bound), so this is overdraft pressure or a bad client, not necessarily a fault. Only fires above 0.1 commands/s: an idle service is never an incident, and with no traffic the ratio is empty."
+        runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"
+# 1/60 rejected/s vs 0.5 applied/s: ratio 0.032 < 0.5.
+- name: rejected-ratio-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="rejected"}
+    values: 0+1x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+30x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts: []
+# Ratio is 1.0 (all rejected) but the total is 1/60 s = 0.0167/s < 0.1: the traffic guard holds it quiet.
+- name: rejected-ratio-low-traffic-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="rejected"}
+    values: 0+1x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsRejectedRatioHigh
+    exp_alerts: []
+# 0.5 invalid/s vs 0.1 applied/s: ratio 0.833 > 0.5, total 0.6/s > 0.1; firing by 17m.
+- name: invalid-ratio-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="invalid"}
+    values: 0+30x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+6x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsInvalidRatioHigh
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: svc
+      exp_annotations:
+        summary: "More than half of the ledger commands of job svc carry an invalid amount"
+        description: "outcome=invalid is an unparseable, zero or over-the-bound amount sent by the caller: a client bug, not load. Only fires above 0.1 commands/s, so an idle service never alerts."
+        runbook: "RUNBOOK.md#svccommandsinvalidratiohigh"
+# 1/60 invalid/s vs 0.5 applied/s: ratio 0.032 < 0.5.
+- name: invalid-ratio-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="withdraw",outcome="invalid"}
+    values: 0+1x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+30x30
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: SvcCommandsInvalidRatioHigh
+    exp_alerts: []
+# Three failures in the window: increase over 10m > 0 from t=1m, firing after 2m.
+- name: journal-append-failing-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
+    values: 0 0 0 0 0 1 2 3 3 3 3 3 3 3 3 3 3 3 3 3
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: SvcJournalAppendFailing
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        job: svc
+      exp_annotations:
+        summary: "The journal append failed for job svc in the last 10 minutes"
+        description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
+        runbook: "RUNBOOK.md#svcjournalappendfailing"
+# The counter never moves: increase is 0.
+- name: journal-append-failing-quiet
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
+    values: 0x20
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SvcJournalAppendFailing
+    exp_alerts: []
+# One failure in a quiet service (30 applied/min around it): the page fires at once, no ratio and no traffic floor is needed. Failure lands at t=5m, pending 2m, so it fires at 8m (and stops being an increase once the 10m window no longer contains the step).
+- name: journal-append-failing-one-failure-in-a-quiet-service-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
+    values: 0x4 1x25
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+30x30
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: SvcJournalAppendFailing
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        job: svc
+      exp_annotations:
+        summary: "The journal append failed for job svc in the last 10 minutes"
+        description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
+        runbook: "RUNBOOK.md#svcjournalappendfailing"
+# 10% of the commands fail (3 failed/min against 27 applied/min): the SAME one alert fires, and it is the only alert of this file that selects the failed series, so the extent never pages a second time.
+- name: journal-append-failing-ten-percent-failures-fires
+  interval: 1m
+  input_series:
+  - series: svc_commands_total{job="svc",command="deposit",outcome="failed"}
+    values: 0+3x30
+  - series: svc_commands_total{job="svc",command="deposit",outcome="applied"}
+    values: 0+27x30
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: SvcJournalAppendFailing
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        job: svc
+      exp_annotations:
+        summary: "The journal append failed for job svc in the last 10 minutes"
+        description: "At least one command ended outcome=failed (the journal append threw; nothing was applied). Any failure is worth a look: the journal is refusing writes. There is no traffic floor, and no ratio alert beside it: outcome=failed has no other source than the journal append, so a ratio would page twice for one condition."
+        runbook: "RUNBOOK.md#svcjournalappendfailing"
+# Not ready from the start: true from t=0, firing at 5m.
+- name: not-ready-fires
+  interval: 1m
+  input_series:
+  - series: svc_ready{job="svc",instance="i1"}
+    values: 0x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcNotReady
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        job: svc
+        instance: i1
+      exp_annotations:
+        summary: "i1 of job svc has answered not ready for 5 minutes"
+        description: "svc_ready is 0 exactly when /readyz answers 503: recovery has not succeeded, recovery failed, or the process is draining. A drain is bounded and ends in the process stopping, so five minutes of 0 is a stuck or failed state; SvcRecoveryFailed names the final one."
+        runbook: "RUNBOOK.md#svcnotready"
+# Ready the whole time.
+- name: not-ready-quiet
+  interval: 1m
+  input_series:
+  - series: svc_ready{job="svc",instance="i1"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcNotReady
+    exp_alerts: []
+# absent() keeps no labels (the selector has no equality matcher): only the rule's severity. True from t=0, firing at 5m.
+- name: metrics-absent-fires
+  interval: 1m
+  input_series:
+  - series: up{job="svc"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts:
+    - exp_labels:
+        severity: page
+      exp_annotations:
+        summary: "svc_build_info is absent: the service is down or not scraped"
+        description: "No series svc_build_info exists in this Prometheus. As written this is fleet-wide (every service template exports it), so add your job matcher to the expr: absent(svc_build_info{job=\"<your job>\"}). Either the process is down or the scrape target is gone, and its other alerts are blind meanwhile."
+        runbook: "RUNBOOK.md#svcmetricsabsent"
+- name: metrics-absent-quiet
+  interval: 1m
+  input_series:
+  - series: svc_build_info{revision="abc123"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: SvcMetricsAbsent
+    exp_alerts: []

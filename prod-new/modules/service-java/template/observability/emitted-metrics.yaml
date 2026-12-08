@@ -14,7 +14,7 @@
 - name: svc_commands_total
   type: counter
   labels: [command, outcome]
-  note: ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid).
+  note: ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid, failed: the journal append threw).
 
 - name: svc_ledger_balance_minor
   type: gauge

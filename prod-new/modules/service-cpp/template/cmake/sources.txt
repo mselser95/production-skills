@@ -1,0 +1,33 @@
+# The single list of translation units: CMakeLists.txt reads it, and so do gates/gcc-leg.sh and gates/arch-check.py.
+# `<role> <path>`; roles: core, orchestration, shell, main, test, fuzz-http, fuzz-journal. A .cpp file that is not
+# listed here is not built, not tested and not analysed: the module check refuses an unlisted source.
+core src/core/event.cpp
+core src/core/outcome.cpp
+core src/core/ledger.cpp
+orchestration src/orchestration/seen_window.cpp
+orchestration src/orchestration/recovery_error.cpp
+orchestration src/orchestration/journal.cpp
+orchestration src/orchestration/ledger_service.cpp
+shell src/shell/config.cpp
+shell src/shell/trace.cpp
+shell src/shell/logs.cpp
+shell src/shell/metrics.cpp
+shell src/shell/observability.cpp
+shell src/shell/http_parser.cpp
+shell src/shell/router.cpp
+shell src/shell/server.cpp
+main src/shell/main.cpp
+test tests/main.cpp
+test tests/test_core.cpp
+test tests/test_properties.cpp
+test tests/test_seen_window.cpp
+test tests/test_recovery.cpp
+test tests/test_service.cpp
+test tests/test_journal.cpp
+test tests/test_config.cpp
+test tests/test_http_parser.cpp
+test tests/test_router.cpp
+test tests/test_server.cpp
+test tests/test_observability.cpp
+fuzz-http fuzz/fuzz_http_parser.cpp
+fuzz-journal fuzz/fuzz_journal.cpp

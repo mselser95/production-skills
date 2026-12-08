@@ -1,3 +1,9 @@
 node_modules
 coverage
 pnpm-lock.yaml
+# The two alert files below are parsed as TEXT by scripts/service-node-check.sh (flow-style `labels: {severity: warning}`, a
+# regex per rule), and promtool reads them as is. Prettier rewrites that flow style to `{ severity: warning }` and requotes
+# strings, which the check does not accept, so they are excluded BY NAME (a new file in observability/alerts/ is still
+# checked). Everything else in the tree, YAML included, is covered by `prettier --check .`.
+observability/alerts/node.rules.yml
+observability/alerts/node.rules.test.yml

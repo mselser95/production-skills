@@ -32,7 +32,8 @@ SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned conta
                             "java": "service-java's gates run through gates/in-jdk.sh in the JDK image pinned by image.lock (docker run); no native toolchain",
                             "kotlin": "service-kotlin's gates run through gates/in-jdk.sh in the JDK image pinned by image.lock (docker run); no native toolchain",
                             "elixir": "service-elixir's gates run through gates/in-elixir.sh in the Elixir image pinned by image.lock (docker run); no native toolchain",
-                            "scala": "service-scala's gates run through gates/in-jdk.sh in the JDK image pinned by image.lock (docker run); no native toolchain"}
+                            "scala": "service-scala's gates run through gates/in-jdk.sh in the JDK image pinned by image.lock (docker run); no native toolchain",
+                            "cpp": "service-cpp's gates run through gates/in-toolchain.sh in the Clang and GCC images pinned by image.lock (docker run); no native toolchain"}
 
 
 # directories under prod-new/modules that are not modules (none today; an entry needs a reason string)
@@ -323,7 +324,7 @@ def run(overlay=None):
 
     # the monorepo-root README names each service language in its toolchain table; the decision card on layering lists every service module
     rd = t.rd(MR + "/README.md")
-    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)", "dotnet": ".NET (service)", "ruby": "Ruby (service)", "java": "Java (service)", "kotlin": "Kotlin (service)", "elixir": "Elixir (service)", "scala": "Scala (service)"}
+    LABEL = {"go": "Go", "python": "Python", "rust": "Rust", "node": "Node (service)", "php": "PHP (service)", "dotnet": ".NET (service)", "ruby": "Ruby (service)", "java": "Java (service)", "kotlin": "Kotlin (service)", "elixir": "Elixir (service)", "scala": "Scala (service)", "cpp": "C++ (service)"}
     for u in mods:
         if u["kind"] == "service" and u["lang"] not in LABEL:
             fail("README.md service rows: module %s has language %s with no README label known to this suite" % (u["mod"], u["lang"]))
@@ -440,18 +441,18 @@ MUT += [
     ("README.md service rows", MR + "/README.md", "\n| PHP (service) |", "\n| PHP (svc) |", "PHP (service)", "remove"),
     ("README.md service rows", MR + "/README.md", "\n| .NET (service) |", "\n| .NET (svc) |", ".NET (service)", "remove"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-node, service-php, service-python", "service-node, service-python", "service-php", "remove"),
-    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "tools: service-dotnet, ", "tools: ", "service-dotnet", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "tools: service-cpp, service-dotnet, ", "tools: service-cpp, ", "service-dotnet", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-repin.sh]=", "[prod-new/modules/service-php/scripts/service-php-repinX.sh]=", "service-php-repin.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-node/scripts/tests/service-node-selftest.sh\t", "\nprod-new/modules/service-node/scripts/tests/service-node-selftestX.sh\t", "service-node-selftest.sh", "row renamed (a non-php service module)"),
-    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala")),', '"node", "php", "ruby", "java", "kotlin", "elixir", "scala")),', "dotnet", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "mongodb"', '"node", "php", "ruby", "java", "kotlin", "elixir", "scala", "mongodb"', "dotnet", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|kotlin|elixir|scala|mongodb|", "|node|php|ruby|java|kotlin|elixir|scala|mongodb|", "dotnet", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java, kotlin, elixir, scala |", "go, rust, python, node, php, ruby, java, kotlin, elixir, scala |", "dotnet", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala")),', '"node", "dotnet", "ruby", "java", "kotlin", "elixir", "scala")),', "php", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "mongodb"', '"node", "dotnet", "ruby", "java", "kotlin", "elixir", "scala", "mongodb"', "php", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|kotlin|elixir|scala|mongodb|", "|node|dotnet|ruby|java|kotlin|elixir|scala|mongodb|", "php", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java, kotlin, elixir, scala |", "go, rust, python, node, dotnet, ruby, java, kotlin, elixir, scala |", "php", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")),', '"node", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")),', "dotnet", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', '"node", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', "dotnet", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|", "|node|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|", "dotnet", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java, kotlin, elixir, scala, cpp |", "go, rust, python, node, php, ruby, java, kotlin, elixir, scala, cpp |", "dotnet", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")),', '"node", "dotnet", "ruby", "java", "kotlin", "elixir", "scala", "cpp")),', "php", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"node", "dotnet", "php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', '"node", "dotnet", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', "php", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|", "|node|dotnet|ruby|java|kotlin|elixir|scala|cpp|mongodb|", "php", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "go, rust, python, node, dotnet, php, ruby, java, kotlin, elixir, scala, cpp |", "go, rust, python, node, dotnet, ruby, java, kotlin, elixir, scala, cpp |", "php", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dotnet'", "if: matrix.language == 'dotnet' && false", "dotnet", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'php'", "if: matrix.language == 'php' && false", "php", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-php/scripts/service-php-check.sh]=", "[prod-new/modules/service-php/scripts/service-php-checkX.sh]=", "service-php-check.sh", "key renamed"),
@@ -465,16 +466,16 @@ MUT += [
 MUT += [
     ("README.md service rows", MR + "/README.md", "\n| Ruby (service) |", "\n| Ruby (svc) |", "Ruby (service)", "remove"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-python, service-ruby, service-rust", "service-python, service-rust", "service-ruby", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"php", "ruby", "java", "kotlin", "elixir", "scala")),', '"php", "java", "kotlin", "elixir", "scala")),', "ruby", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"php", "ruby", "java", "kotlin", "elixir", "scala", "mongodb"', '"php", "java", "kotlin", "elixir", "scala", "mongodb"', "ruby", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|php|ruby|java|kotlin|elixir|scala|mongodb|", "|php|java|kotlin|elixir|scala|mongodb|", "ruby", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"php", "ruby", "java", "kotlin", "elixir", "scala", "cpp")),', '"php", "java", "kotlin", "elixir", "scala", "cpp")),', "ruby", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"php", "ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', '"php", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', "ruby", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|", "|php|java|kotlin|elixir|scala|cpp|mongodb|", "ruby", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'ruby'", "if: matrix.language == 'ruby' && false", "ruby", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "php, ruby, java, kotlin, elixir, scala |", "php, java, kotlin, elixir, scala |", "ruby", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"ruby", "java", "kotlin", "elixir", "scala")),', '"ruby", "kotlin", "elixir", "scala")),', "java", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"ruby", "java", "kotlin", "elixir", "scala", "mongodb"', '"ruby", "kotlin", "elixir", "scala", "mongodb"', "java", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|ruby|java|kotlin|elixir|scala|mongodb|", "|ruby|kotlin|elixir|scala|mongodb|", "java", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "php, ruby, java, kotlin, elixir, scala, cpp |", "php, java, kotlin, elixir, scala, cpp |", "ruby", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"ruby", "java", "kotlin", "elixir", "scala", "cpp")),', '"ruby", "kotlin", "elixir", "scala", "cpp")),', "java", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', '"ruby", "kotlin", "elixir", "scala", "cpp", "mongodb"', "java", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|ruby|java|kotlin|elixir|scala|cpp|mongodb|", "|ruby|kotlin|elixir|scala|cpp|mongodb|", "java", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'java'", "if: matrix.language == 'java' && false", "java", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java, kotlin, elixir, scala |", "ruby, kotlin |", "java", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java, kotlin, elixir, scala, cpp |", "ruby, kotlin |", "java", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-java/scripts/service-java-check.sh]=", "[prod-new/modules/service-java/scripts/service-java-checkX.sh]=", "service-java-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-java/scripts/tests/service-java-neuter.sh]=", "[prod-new/modules/service-java/scripts/tests/service-java-neuterX.sh]=", "service-java-neuter.sh", "key renamed"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-go, service-java, service-kotlin, service-node", "service-go, service-kotlin, service-node", "service-java", "remove"),
@@ -487,11 +488,11 @@ MUT += [
 MUT += [
     ("README.md service rows", MR + "/README.md", "\n| Kotlin (service) |", "\n| Kotlin (svc) |", "Kotlin (service)", "remove"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-java, service-kotlin, service-node", "service-java, service-node", "service-kotlin", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"ruby", "java", "kotlin", "elixir", "scala")),', '"ruby", "java", "elixir", "scala")),', "kotlin", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"ruby", "java", "kotlin", "elixir", "scala", "mongodb"', '"ruby", "java", "elixir", "scala", "mongodb"', "kotlin", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|ruby|java|kotlin|elixir|scala|mongodb|", "|ruby|java|elixir|scala|mongodb|", "kotlin", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"ruby", "java", "kotlin", "elixir", "scala", "cpp")),', '"ruby", "java", "elixir", "scala", "cpp")),', "kotlin", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"ruby", "java", "kotlin", "elixir", "scala", "cpp", "mongodb"', '"ruby", "java", "elixir", "scala", "cpp", "mongodb"', "kotlin", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|ruby|java|kotlin|elixir|scala|cpp|mongodb|", "|ruby|java|elixir|scala|cpp|mongodb|", "kotlin", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'kotlin'", "if: matrix.language == 'kotlin' && false", "kotlin", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java, kotlin, elixir, scala |", "ruby, java, elixir |", "kotlin", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java, kotlin, elixir, scala, cpp |", "ruby, java, elixir |", "kotlin", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh]=", "[prod-new/modules/service-kotlin/scripts/service-kotlin-checkX.sh]=", "service-kotlin-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuter.sh]=", "[prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuterX.sh]=", "service-kotlin-neuter.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh\t", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftestX.sh\t", "service-kotlin-selftest.sh", "row renamed"),
@@ -501,29 +502,43 @@ MUT += [
 MUT += [
     ("README.md service rows", MR + "/README.md", "\n| Elixir (service) |", "\n| Elixir (svc) |", "Elixir (service)", "remove"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-dotnet, service-elixir, service-go", "service-dotnet, service-go", "service-elixir", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"java", "kotlin", "elixir", "scala")),', '"java", "kotlin", "scala")),', "elixir", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"java", "kotlin", "elixir", "scala", "mongodb"', '"java", "kotlin", "scala", "mongodb"', "elixir", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|java|kotlin|elixir|scala|mongodb|", "|java|kotlin|scala|mongodb|", "elixir", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"java", "kotlin", "elixir", "scala", "cpp")),', '"java", "kotlin", "scala", "cpp")),', "elixir", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"java", "kotlin", "elixir", "scala", "cpp", "mongodb"', '"java", "kotlin", "scala", "cpp", "mongodb"', "elixir", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|java|kotlin|elixir|scala|cpp|mongodb|", "|java|kotlin|scala|cpp|mongodb|", "elixir", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'elixir'", "if: matrix.language == 'elixir' && false", "elixir", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "java, kotlin, elixir, scala |", "java, kotlin, scala |", "elixir", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "java, kotlin, elixir, scala, cpp |", "java, kotlin, scala |", "elixir", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-elixir/scripts/service-elixir-check.sh]=", "[prod-new/modules/service-elixir/scripts/service-elixir-checkX.sh]=", "service-elixir-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-elixir/scripts/tests/service-elixir-neuter.sh]=", "[prod-new/modules/service-elixir/scripts/tests/service-elixir-neuterX.sh]=", "service-elixir-neuter.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftestX.sh\t", "service-elixir-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftestX.sh\t", "service-elixir-selftest.sh", "row renamed"),
 ]
-# service-scala: the same tables, one removal mutation each (scala is the last service language in every list)
+# service-scala: the same tables, one removal mutation each (scala sits before cpp in every list)
 MUT += [
     ("README.md service rows", MR + "/README.md", "\n| Scala (service) |", "\n| Scala (svc) |", "Scala (service)", "remove"),
     ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "service-ruby, service-rust, service-scala", "service-ruby, service-rust", "service-scala", "remove"),
-    ("monorepo_check.KINDS", F_MC, '"java", "kotlin", "elixir", "scala")),', '"java", "kotlin", "elixir")),', "scala", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"kotlin", "elixir", "scala", "mongodb"', '"kotlin", "elixir", "mongodb"', "scala", "remove"),
-    ("monorepo-ci.yml language case", F_WF, "|kotlin|elixir|scala|mongodb|", "|kotlin|elixir|mongodb|", "scala", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"java", "kotlin", "elixir", "scala", "cpp")),', '"java", "kotlin", "elixir", "cpp")),', "scala", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"kotlin", "elixir", "scala", "cpp", "mongodb"', '"kotlin", "elixir", "cpp", "mongodb"', "scala", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|kotlin|elixir|scala|cpp|mongodb|", "|kotlin|elixir|cpp|mongodb|", "scala", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'scala'", "if: matrix.language == 'scala' && false", "scala", "remove"),
-    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "kotlin, elixir, scala |", "kotlin, elixir |", "scala", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "kotlin, elixir, scala, cpp |", "kotlin, elixir, cpp |", "scala", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-scala/scripts/service-scala-check.sh]=", "[prod-new/modules/service-scala/scripts/service-scala-checkX.sh]=", "service-scala-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-scala/scripts/tests/service-scala-neuter.sh]=", "[prod-new/modules/service-scala/scripts/tests/service-scala-neuterX.sh]=", "service-scala-neuter.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh\t", "\nprod-new/modules/service-scala/scripts/tests/service-scala-selftestX.sh\t", "service-scala-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh\t", "\nprod-new/modules/service-scala/scripts/tests/service-scala-selftestX.sh\t", "service-scala-selftest.sh", "row renamed"),
+]
+# service-cpp: the same tables, one removal mutation each (cpp is the last service language in every list)
+MUT += [
+    ("README.md service rows", MR + "/README.md", "\n| C++ (service) |", "\n| C++ (svc) |", "C++ (service)", "remove"),
+    ("card end-to-end-and-layering.tools", "prod-architect/cards/end-to-end-and-layering.md", "tools: service-cpp, ", "tools: ", "service-cpp", "remove"),
+    ("monorepo_check.KINDS", F_MC, '"elixir", "scala", "cpp")),', '"elixir", "scala")),', "cpp", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"scala", "cpp", "mongodb"', '"scala", "mongodb"', "cpp", "remove"),
+    ("monorepo-ci.yml language case", F_WF, "|scala|cpp|mongodb|", "|scala|mongodb|", "cpp", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'cpp'", "if: matrix.language == 'cpp' && false", "cpp", "remove"),
+    ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "scala, cpp |", "scala |", "cpp", "remove"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-cpp/scripts/service-cpp-check.sh]=", "[prod-new/modules/service-cpp/scripts/service-cpp-checkX.sh]=", "service-cpp-check.sh", "key renamed"),
+    ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/service-cpp/scripts/tests/service-cpp-neuter.sh]=", "[prod-new/modules/service-cpp/scripts/tests/service-cpp-neuterX.sh]=", "service-cpp-neuter.sh", "key renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
 ]
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     src = open(os.path.join(ROOT, rel)).read()

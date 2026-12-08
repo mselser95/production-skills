@@ -1,0 +1,102 @@
+# cpp-unit.yml -- CI for this C++ unit: the ONE copy of the workflow, placed at the repository root by
+# the assembler. It never names a unit; it runs the same make targets a developer runs. Every gate runs
+# through gates/in-toolchain.sh in the images pinned by digest in image.lock (docker is preinstalled on the
+# runner). No secrets are used or referenced and no schedule is defined. The `paths` filters list every
+# build-relevant file the check (scripts/service-cpp-check.sh, rule `workflow-paths`) knows, so a change to any
+# of them triggers the run and an unrelated path does not.
+# ONE job: `make verify` is check-fast plus the second compiler, clang-tidy, the sanitizer runs, the hardening check,
+# the fuzz smoke and the SBOM, so a second job would run check-fast again on a second cold runner. The build
+# directories are cached by the CONTENT of the build files, the sources and image.lock (which carries the toolchain
+# image digests): a restored cache holds exactly the objects those inputs produce, and the compile gate rebuilds
+# from clean anyway (--clean-first). Cost: see README, "Cost".
+name: cpp-unit
+
+on:
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "cmake/**"
+      - ".clang-format"
+      - ".clang-tidy"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "src/**"
+      - "tests/**"
+      - "fuzz/**"
+      - "gates/**"
+      - "observability/**"
+      - "security/**"
+      - ".github/workflows/cpp-unit.yml"
+  push:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "cmake/**"
+      - ".clang-format"
+      - ".clang-tidy"
+      - "Makefile"
+      - "unit.mk"
+      - "Dockerfile"
+      - "image.lock"
+      - "production.yaml"
+      - ".dockerignore"
+      - ".editorconfig"
+      - ".gitignore"
+      - "src/**"
+      - "tests/**"
+      - "fuzz/**"
+      - "gates/**"
+      - "observability/**"
+      - "security/**"
+      - ".github/workflows/cpp-unit.yml"
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "directory of the unit relative to the repository root"
+        type: string
+        default: "."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpp-unit/${{ inputs.working-directory || '.' }}/${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory || '.' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: guard
+        id: guard
+        env:
+          UNIT_DIR: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "$UNIT_DIR" ] && [ "$UNIT_DIR" != "." ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f CMakeLists.txt ] && [ -f image.lock ] && [ -f cmake/sources.txt ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
+          elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
+          else echo "::error::no C++ unit at the repository root: the unit files are missing"; exit 1; fi
+      - name: build directories
+        if: steps.guard.outputs.unit == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ${{ inputs.working-directory || '.' }}/build
+          key: cpp-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/CMakePresets.json', '**/cmake/*', '**/src/**', '**/tests/**', '**/fuzz/**', '**/image.lock') }}
+      - if: steps.guard.outputs.unit == 'true'
+        run: make verify

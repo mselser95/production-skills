@@ -1,0 +1,21 @@
+# Warnings both compilers understand; every one is an error (-Werror) in every build of this unit.
+-Wall
+-Wextra
+-Wpedantic
+-Wconversion
+-Wsign-conversion
+-Wshadow
+-Wnon-virtual-dtor
+-Wold-style-cast
+-Wcast-align
+-Wnull-dereference
+-Wformat=2
+-Woverloaded-virtual
+-Wdouble-promotion
+-Wimplicit-fallthrough
+-Wcast-qual
+-Wunused
+-Wmisleading-indentation
+-Wswitch
+-Wundef
+-Werror
