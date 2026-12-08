@@ -28,30 +28,39 @@ const SINK_SYNTAX = [
   { selector: "Property[key.name=/^(href|src|action|formaction|srcdoc)$/], Property[key.value=/^(href|src|action|formaction|srcdoc)$/]", message: 'an href/src/action key (a render function prop): use a template binding with linkTarget(...)' },
 ];
 
-// The brand is only worth something if it cannot be minted by a cast. Every file but the validator may not cast TO SafeTarget (`as`, `<T>x`, a type
-// predicate, an alias of it) or through `any`/`unknown`/`never` (`x as unknown as SafeTarget`, `JSON.parse(s) as never`).
+// The brand is only worth something if nothing else can mint it, so in every src file but the validator the CLASS of ways to mint or launder a type is refused,
+// not a list of instances: every type assertion (`as T`, `<T>x`, `as unknown as`, `as T` of a generic) except `as const`; overload signatures and `declare`d
+// functions and variables (`function mint(s: string): SafeTarget; function mint(s: string): string`); module augmentation (`declare module`, `declare global`);
+// and any MENTION of the type SafeTarget outside the validator and the wrapper file (so a helper cannot take or return it), plus a type predicate or alias of it.
 const CAST_SYNTAX = [
-  { selector: "TSAsExpression > TSTypeReference.typeAnnotation[typeName.name='SafeTarget']", message: 'a cast to SafeTarget forges the brand: only safeTarget() / appTarget() / linkTarget() make one' },
-  { selector: "TSAsExpression > TSUnionType.typeAnnotation > TSTypeReference[typeName.name='SafeTarget']", message: 'a cast to SafeTarget forges the brand' },
-  { selector: "TSTypeAssertion > TSTypeReference.typeAnnotation[typeName.name='SafeTarget'], TSTypeAssertion > TSUnionType.typeAnnotation > TSTypeReference[typeName.name='SafeTarget']", message: 'a type assertion to SafeTarget forges the brand' },
+  { selector: "TSAsExpression:not([typeAnnotation.typeName.name='const'])", message: 'a type assertion (x as T) forges or launders a type: narrow with a check; only `as const` is allowed' },
+  { selector: 'TSTypeAssertion', message: 'a type assertion (<T>x) forges or launders a type: narrow with a check' },
+  { selector: 'TSDeclareFunction', message: 'an overload signature or a declared function lets a body lie about its type: write one signature' },
+  { selector: "VariableDeclaration[declare=true]", message: 'a declared variable has no initialiser the checker can see: declare nothing in app code' },
+  { selector: 'TSModuleDeclaration', message: 'declare module / declare global / namespace changes types from outside: not in app code' },
   { selector: "TSTypePredicate TSTypeReference[typeName.name='SafeTarget']", message: 'a type predicate `x is SafeTarget` forges the brand' },
   { selector: "TSTypeAliasDeclaration:has(TSTypeReference[typeName.name='SafeTarget'])", message: 'an alias of SafeTarget hides a cast from this rule: use the name SafeTarget' },
-  { selector: "TSAsExpression > :matches(TSAnyKeyword, TSUnknownKeyword, TSNeverKeyword).typeAnnotation", message: 'a cast through any, unknown or never launders a value: narrow it with a check' },
-  { selector: "TSTypeAssertion > :matches(TSAnyKeyword, TSUnknownKeyword, TSNeverKeyword).typeAnnotation", message: 'a type assertion to any, unknown or never launders a value' },
 ];
+// the type SafeTarget may be NAMED only by the validator and the wrapper file: any other file that takes or returns one could be handed an `any` by a caller
+const NO_BRAND_NAME = { selector: "TSTypeReference[typeName.name='SafeTarget']", message: 'SafeTarget is named only in src/safeTarget.ts and src/navigation.ts: call safeTarget(...) / appTarget(...) / linkTarget(...) inline' };
 
 export default defineConfigWithVueTs(
   { ignores: ['dist/**', '.e2e-out/**', '.e2e-report/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
-  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX] } },
+  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts', 'src/**/*.d.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME] } },
+  // the two ambient declaration files (`declare module '*.css'`, the env interface) may declare; nothing else in them is a sink
+  { files: ['src/**/*.d.ts'], rules: { 'no-restricted-syntax': ['error', ...SINK_SYNTAX, NO_BRAND_NAME] } },
   // exactly one global each: wiring hands over globalThis.fetch, main reads document.getElementById('root')
-  { files: ['src/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'globalThis')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX] } },
-  { files: ['src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'document')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX] } },
+  { files: ['src/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'globalThis')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME] } },
+  { files: ['src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'document')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX, NO_BRAND_NAME] } },
   // the wrapper file touches the sinks, and still may not cast; the validator is the one place that mints the brand (one private `brand()`; the module check counts it)
   { files: ['src/navigation.ts'], rules: { 'no-restricted-syntax': ['error', ...CAST_SYNTAX] } },
-  { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX] } },
-  { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, ...CAST_SYNTAX] } },
+  // A .vue script is not covered by the type-aware pass (the Vue plugin crashes with type information), so it may not call a sink wrapper at all: wrappers are used from
+  // .ts composables, where `any` into a SafeTarget parameter is refused. A template still binds `linkTarget(...)` / `appTarget(...)`, which VALIDATE what they are given.
+  { files: ['src/**/*.vue'], rules: { 'no-restricted-imports': ['error', { patterns: [{ group: ['**/navigation.ts'], message: 'a .vue file may not import the navigation wrappers: call them from a .ts composable' }] }] } },
+  { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX, NO_BRAND_NAME] } },
+  { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, ...CAST_SYNTAX, NO_BRAND_NAME] } },
   {
     linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'error' },
     rules: {

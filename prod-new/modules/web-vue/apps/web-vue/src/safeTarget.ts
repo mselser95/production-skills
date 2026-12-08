@@ -2,8 +2,10 @@ import { appPath } from './appPath.ts';
 
 /**
  * The ONE place a string that did not come from this source file becomes a navigation target (`location`, `window.open`, a router push, a bound
- * `href`, `src`, `action` or `formaction`). Every navigation sink in app code takes the result of this function and nothing else: the guard rule
- * `navigation-sink` and ESLint refuse a sink fed any other expression, so an untrusted string cannot reach one unchecked.
+ * `href`, `src`, `action` or `formaction`). The sinks themselves live in ONE file, `src/navigation.ts`, whose wrappers take the branded `SafeTarget` this
+ * file returns (`appTarget` and `linkTarget` return it too); every other file is refused any mention of a sink name, of `SafeTarget`, of a type assertion
+ * (except `as const`), of an overload or of a `declare` (ESLint and the guard rule `navigation-sink`), and a bound href/src/action must be exactly one
+ * `linkTarget(...)` / `appTarget(...)` call. So an untrusted string reaches a sink only through this validator.
  *
  * Returns the target to use, or `null` (the caller shows nothing and does not navigate). Accepted, and nothing else:
  *  - an in-app path: one leading `/`, then anything but a second `/` or a backslash (`//evil` and `/\evil` are protocol-relative to a browser);

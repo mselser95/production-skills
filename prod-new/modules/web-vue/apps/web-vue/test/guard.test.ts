@@ -74,6 +74,18 @@ describe('the real tree', () => {
 /** More bypasses of the same rules, each of which must be refused (found by reading the rules; every one was run). */
 const MORE_BAD: Record<string, Files[]> = {
   'navigation-sink': [
+    { 'src/a.ts': 'function mint(s: string): SafeTarget;\nfunction mint(s: string): string { return s; }' },
+    { 'src/a.ts': 'export function mint(s: string): string;\nexport function mint(s: string): number;' },
+    { 'src/a.ts': 'function id<T>(x: unknown): T { return x as T }\nnavigate(id(x));' },
+    { 'src/a.ts': 'const t = <string>input;' },
+    { 'src/a.ts': 'const t = foo(<Forged>input);' },
+    { 'src/a.ts': 'declare const forged: string;' },
+    { 'src/a.ts': 'declare function mint(s: string): string;' },
+    { 'src/a.ts': "declare module './safeTarget.ts' { export function x(): void }" },
+    { 'src/a.ts': 'declare global { interface Window { x: 1 } }' },
+    { 'src/a.ts': 'function f(t: SafeTarget): void { navigate(t); }' },
+    { 'src/A.vue': "<script setup lang=\"ts\">\nimport { navigate } from './navigation.ts';\n</script>" },
+    { 'src/A.vue': '<script setup lang="ts">const v = JSON.parse(s) as string;</script>' },
     { 'src/a.ts': 'navigate(input as SafeTarget);' },
     { 'src/a.ts': 'navigate(input as unknown as SafeTarget);' },
     { 'src/a.ts': 'navigate(<SafeTarget>input);' },
@@ -167,7 +179,8 @@ describe('more bypasses are refused', () => {
   it('the wrapper file may hold the sinks; checked bindings and plain code pass; literal in-app, https and mailto links are fine', () => {
     const good: Files = {
       'src/navigation.ts': 'export function navigate(target: SafeTarget, nav: Navigator = window.location): void { nav.assign(target); }\nexport function openWindow(target: SafeTarget): void { window.open(target, "_blank", "noopener"); }\nexport type Navigator = Pick<Location, "assign">;',
-      'src/a.ts': 'const text = value.replace("a", "b"); const opened = isOpen(x); reopen(x); if (a === 1) go();',
+      'src/a.ts': 'const text = value.replace("a", "b"); const opened = isOpen(x); reopen(x); if (a === 1) go();\nconst k = [1, 2] as const;\nconst gen = <T,>(x: T): T => x;',
+      'src/b.ts': "import { a as b } from './x.ts';\\nexport { b as c };",
       'src/A.vue': '<template><a href="/accounts" :href="linkTarget(x)">x</a><a href="https://docs.example.test/">d</a><a href="mailto:a@b.test">m</a><a :src="appTarget(\'/a/{id}\', { id: linkTarget(y) })">z</a></template>',
     };
     expect(RULES['navigation-sink']?.(good)).toEqual([]);

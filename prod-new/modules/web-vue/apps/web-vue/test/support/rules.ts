@@ -166,11 +166,20 @@ export const RULES: Readonly<Record<string, Rule>> = {
         if (/^(javascript|data|vbscript|blob|file):/i.test(value) || /^[\\/]{2}/.test(value)) out.push(`${path}: a literal ${m[1] ?? ''} with a dangerous scheme or a protocol-relative target`);
       }
     }
-    // The brand is minted by the validator alone: no cast TO SafeTarget, no cast through any/unknown/never, no type predicate, no alias of the name.
+    // The brand is minted by the validator alone, so the CLASS of ways to mint or launder a type is refused in every src file but the validator: any type assertion except
+    // `as const`, an overload signature, `declare`, and any MENTION of the type SafeTarget outside the validator and the wrapper file. A .vue file never imports the wrappers.
     for (const [path, text] of srcFiles(f)) {
       if (path === 'src/safeTarget.ts') continue;
+      const ambient = path.endsWith('.d.ts');
       lines(stripComments(text)).forEach((l, i) => {
-        if (/\bas\s+(?:SafeTarget|any|never|unknown)\b|<\s*SafeTarget\s*>|\bis\s+SafeTarget\b|\btype\s+\w+\s*=[^;]*\bSafeTarget\b/.test(l)) out.push(hit(path, i + 1, 'a cast to SafeTarget, a cast through any/unknown/never, a type predicate or an alias forges or launders the brand: only safeTarget() / appTarget() / linkTarget() make a SafeTarget'));
+        const bad = (why: string): number => out.push(hit(path, i + 1, why));
+        const code = /^\s*(?:import\b|export\s*\{|export\s*\*)/.test(l) ? l.replace(/\b\w+\s+as\s+\w+/g, '') : l; // `import { a as b }` renames, it does not assert
+        if (!ambient && path !== 'src/navigation.ts' && /\bSafeTarget\b/.test(l)) bad('SafeTarget is named only in src/safeTarget.ts and src/navigation.ts: call safeTarget(...) / appTarget(...) / linkTarget(...) inline');
+        if (/\bas\s+(?!const\b)[A-Za-z_{(\[]/.test(code)) bad('a type assertion (x as T) forges or launders a type: narrow with a check (only `as const` is allowed)');
+        if (!path.endsWith('.vue') && /(?:[=(,:?]|\breturn)\s*<\s*[A-Za-z_][\w.]*(?:\[\])?\s*>\s*[\w(\[{'"`]/.test(l)) bad('a type assertion (<T>x) forges or launders a type');
+        if (!ambient && /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+\w+[^{=]*;\s*$/.test(l)) bad('an overload signature lets a body lie about its type: write one signature');
+        if (!ambient && /\bdeclare\b/.test(l)) bad('declare in app code: a declared function, variable or module has no body the checker can see');
+        if (path.endsWith('.vue') && /\bfrom\s+['"][^'"]*navigation\.ts['"]/.test(l)) bad('a .vue file may not import the navigation wrappers: call them from a .ts composable, where the type-aware lint pass runs');
       });
     }
     // a meta refresh navigates from the page itself

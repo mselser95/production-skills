@@ -29,7 +29,11 @@ const slots = useSlots();
 defineOptions({ inheritAttrs: false });
 const attrs = useAttrs();
 type Aria = boolean | 'true' | 'false' | undefined;
-const ariaOf = (name: 'aria-busy' | 'aria-disabled'): Aria => (props.loading ? true : (attrs[name] as Aria));
+const ariaOf = (name: 'aria-busy' | 'aria-disabled'): Aria => {
+  if (props.loading) return true;
+  const value = attrs[name]; // `unknown`: narrowed by a check, not asserted
+  return value === true || value === false || value === 'true' || value === 'false' ? value : undefined;
+};
 
 /** A slot holds something when it renders a node that is not a comment and not empty text: React renders nothing for null, false and the empty string, and so does this. */
 function filled(slot: Slot | undefined): boolean {
