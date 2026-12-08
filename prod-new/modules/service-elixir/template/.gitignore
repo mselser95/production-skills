@@ -1,0 +1,8 @@
+_build/
+deps/
+.mix-home/
+.elixir_ls/
+*.ez
+erl_crash.dump
+bom.json
+cover/

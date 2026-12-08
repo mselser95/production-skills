@@ -1,0 +1,248 @@
+# promtool test rules: each alert has a firing and a quiet case. exp_alerts: [] is the quiet case.
+rule_files:
+  - streams.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    name: down fires, up does not
+    input_series:
+      - series: 'redis_up{job="valkey-streams",instance="a"}'
+        values: '0x5'
+      - series: 'redis_up{job="valkey-streams",instance="b"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: StreamsDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: valkey-streams, instance: a}
+            exp_annotations:
+              summary: "The work queue is down or the exporter cannot log in (a)"
+              runbook_anchor: "streamsdown"
+
+  - interval: 1m
+    name: exporter absent fires only when the series is gone
+    input_series:
+      - series: 'redis_up{job="valkey-streams",instance="a"}'
+        values: '1x4 _x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: StreamsExporterAbsent
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: StreamsExporterAbsent
+        exp_alerts:
+          - exp_labels: {severity: critical, job: valkey-streams}
+            exp_annotations:
+              summary: "No redis_up series for the work queue: the exporter is not scraped"
+              runbook_anchor: "streamsexporterabsent"
+
+  - interval: 1m
+    name: aof off or failing fires, healthy does not
+    input_series:
+      - series: 'redis_aof_enabled{job="valkey-streams",instance="off"}'
+        values: '0x6'
+      - series: 'redis_aof_last_write_status{job="valkey-streams",instance="off"}'
+        values: '1x6'
+      - series: 'redis_aof_enabled{job="valkey-streams",instance="failing"}'
+        values: '1x6'
+      - series: 'redis_aof_last_write_status{job="valkey-streams",instance="failing"}'
+        values: '0x6'
+      - series: 'redis_aof_enabled{job="valkey-streams",instance="ok"}'
+        values: '1x6'
+      - series: 'redis_aof_last_write_status{job="valkey-streams",instance="ok"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: StreamsAofUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: valkey-streams, instance: off}
+            exp_annotations:
+              summary: "The work queue is not persisting (AOF off or last write failed) (off)"
+              runbook_anchor: "streamsaofunhealthy"
+          - exp_labels: {severity: critical, job: valkey-streams, instance: failing}
+            exp_annotations:
+              summary: "The work queue is not persisting (AOF off or last write failed) (failing)"
+              runbook_anchor: "streamsaofunhealthy"
+
+  - interval: 1m
+    name: memory above 80 percent fires, 50 percent does not
+    input_series:
+      - series: 'redis_memory_used_bytes{job="valkey-streams",instance="a"}'
+        values: '90x15'
+      - series: 'redis_memory_max_bytes{job="valkey-streams",instance="a"}'
+        values: '100x15'
+      - series: 'redis_memory_used_bytes{job="valkey-streams",instance="b"}'
+        values: '50x15'
+      - series: 'redis_memory_max_bytes{job="valkey-streams",instance="b"}'
+        values: '100x15'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: StreamsMemoryNearMax
+        exp_alerts:
+          - exp_labels: {severity: warning, job: valkey-streams, instance: a}
+            exp_annotations:
+              summary: "Queue memory above 80% of maxmemory (a): XADD will answer OOM at 100%"
+              runbook_anchor: "streamsmemorynearmax"
+
+  - interval: 1m
+    name: growing backlog fires, a large draining one and a small one do not
+    input_series:
+      - series: 'redis_stream_group_lag{stream="q:jobs",group="g",instance="a"}'
+        values: '500+100x30'
+      - series: 'redis_stream_group_lag{stream="q:drain",group="g",instance="a"}'
+        values: '5000-100x30'
+      - series: 'redis_stream_group_lag{stream="q:small",group="g",instance="a"}'
+        values: '10+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: StreamsBacklogLag
+        exp_alerts:
+          - exp_labels: {severity: warning, stream: "q:jobs", group: g, instance: a}
+            exp_annotations:
+              summary: "Group g of q:jobs has been above 100 undelivered entries for 15m and is still growing"
+              runbook_anchor: "streamsbackloglag"
+
+  - interval: 1m
+    name: pending with nothing delivered fires, pending under steady deliveries does not
+    input_series:
+      - series: 'redis_stream_group_messages_pending{stream="q:jobs",group="g",instance="a"}'
+        values: '3x45'
+      - series: 'redis_stream_group_entries_read{stream="q:jobs",group="g",instance="a"}'
+        values: '100x45'
+      - series: 'redis_stream_group_messages_pending{stream="q:busy",group="g",instance="a"}'
+        values: '3x45'
+      - series: 'redis_stream_group_entries_read{stream="q:busy",group="g",instance="a"}'
+        values: '0+10x45'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: StreamsPendingStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, stream: "q:jobs", group: g, instance: a}
+            exp_annotations:
+              summary: "Group g of q:jobs has had pending entries for 30m and delivered nothing: nobody claims or acks them"
+              runbook_anchor: "streamspendingstuck"
+
+  - interval: 1m
+    name: a group with work and no consumer fires, one with consumers or no work does not
+    input_series:
+      - series: 'redis_stream_group_consumers{stream="q:jobs",group="g",instance="a"}'
+        values: '0x12'
+      - series: 'redis_stream_group_lag{stream="q:jobs",group="g",instance="a"}'
+        values: '7x12'
+      - series: 'redis_stream_group_messages_pending{stream="q:jobs",group="g",instance="a"}'
+        values: '0x12'
+      - series: 'redis_stream_group_consumers{stream="q:idle",group="g",instance="a"}'
+        values: '0x12'
+      - series: 'redis_stream_group_lag{stream="q:idle",group="g",instance="a"}'
+        values: '0x12'
+      - series: 'redis_stream_group_messages_pending{stream="q:idle",group="g",instance="a"}'
+        values: '0x12'
+      - series: 'redis_stream_group_consumers{stream="q:ok",group="g",instance="a"}'
+        values: '2x12'
+      - series: 'redis_stream_group_lag{stream="q:ok",group="g",instance="a"}'
+        values: '7x12'
+      - series: 'redis_stream_group_messages_pending{stream="q:ok",group="g",instance="a"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StreamsGroupNoConsumers
+        exp_alerts:
+          - exp_labels: {severity: critical, stream: "q:jobs", group: g, instance: a}
+            exp_annotations:
+              summary: "Group g of q:jobs has work and no consumer"
+              runbook_anchor: "streamsgroupnoconsumers"
+
+  - interval: 1m
+    name: a stream with no group fires, one with a group does not
+    input_series:
+      - series: 'redis_stream_groups{stream="q:stray",instance="a"}'
+        values: '0x20'
+      - series: 'redis_stream_groups{stream="q:jobs",instance="a"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StreamsNoGroup
+        exp_alerts:
+          - exp_labels: {severity: warning, stream: "q:stray", instance: a}
+            exp_annotations:
+              summary: "Stream q:stray has no consumer group: nothing consumes it and the janitor never trims it"
+              runbook_anchor: "streamsnogroup"
+
+  - interval: 1m
+    name: the stream series going absent fires, a present one does not
+    input_series:
+      - series: 'redis_stream_length{stream="q:jobs",instance="a"}'
+        values: '5x4 _x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: StreamsStreamAbsent
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StreamsStreamAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, stream: "q:jobs"}
+            exp_annotations:
+              summary: "No series for stream q:jobs (edit this selector to your streams): deleted, never created, or not in --check-single-streams"
+              runbook_anchor: "streamsstreamabsent"
+
+  - interval: 1m
+    name: a stream shorter than undelivered plus pending fires, a consistent one does not
+    input_series:
+      - series: 'redis_stream_length{stream="q:lost",instance="a"}'
+        values: '2x12'
+      - series: 'redis_stream_group_lag{stream="q:lost",group="g",instance="a"}'
+        values: '5x12'
+      - series: 'redis_stream_group_messages_pending{stream="q:lost",group="g",instance="a"}'
+        values: '3x12'
+      - series: 'redis_stream_length{stream="q:fine",instance="a"}'
+        values: '100x12'
+      - series: 'redis_stream_group_lag{stream="q:fine",group="g",instance="a"}'
+        values: '5x12'
+      - series: 'redis_stream_group_messages_pending{stream="q:fine",group="g",instance="a"}'
+        values: '3x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StreamsEntriesLost
+        exp_alerts:
+          - exp_labels: {severity: critical, stream: "q:lost", instance: a}
+            exp_annotations:
+              summary: "Stream q:lost holds fewer entries than its groups still owe (undelivered + pending): entries were deleted, see the producer MAXLEN residual"
+              runbook_anchor: "streamsentrieslost"
+
+  - interval: 1m
+    name: stalled consumer with pending fires, idle consumer without pending does not
+    input_series:
+      - series: 'redis_stream_group_consumer_messages_pending{stream="q:jobs",group="g",consumer="c1",instance="a"}'
+        values: '2x12'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:jobs",group="g",consumer="c1",instance="a"}'
+        values: '600x12'
+      - series: 'redis_stream_group_consumer_messages_pending{stream="q:jobs",group="g",consumer="c2",instance="a"}'
+        values: '0x12'
+      - series: 'redis_stream_group_consumer_idle_seconds{stream="q:jobs",group="g",consumer="c2",instance="a"}'
+        values: '600x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StreamsConsumerStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, stream: "q:jobs", group: g, consumer: c1, instance: a}
+            exp_annotations:
+              summary: "Consumer c1 of q:jobs holds pending entries and has been idle for over 5m"
+              runbook_anchor: "streamsconsumerstalled"
+
+  - interval: 1m
+    name: a non-empty dead-letter stream fires, an empty one and a work stream do not
+    input_series:
+      - series: 'redis_stream_length{stream="dlq:jobs",instance="a"}'
+        values: '2x10'
+      - series: 'redis_stream_length{stream="dlq:empty",instance="a"}'
+        values: '0x10'
+      - series: 'redis_stream_length{stream="q:jobs",instance="a"}'
+        values: '900x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: StreamsDeadLetters
+        exp_alerts:
+          - exp_labels: {severity: warning, stream: "dlq:jobs", instance: a}
+            exp_annotations:
+              summary: "Dead-letter stream dlq:jobs holds 2 entries: poison messages need a human"
+              runbook_anchor: "streamsdeadletters"

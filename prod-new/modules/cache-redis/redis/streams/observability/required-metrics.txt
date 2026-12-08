@@ -1,0 +1,23 @@
+# required-metrics.txt - the contract of the STREAMS instance: every name here MUST be present in a
+# REAL scrape of redis_exporter v1.99.0 started with --check-single-streams against the running
+# queue (scripts/cache-streams-live.sh fails on an absent name). Same rules as
+# ../../observability/required-metrics.txt: a name an alert uses is required; a name here that no
+# alert uses carries `dashboard-only`. Every name below was seen in a live scrape on 2026-12-08.
+# NOT exposed by the exporter: the age of the oldest pending entry (only per-consumer idle seconds). Alerts use what exists.
+# Lag IS exposed (redis_stream_group_lag), so no sidecar probe is shipped. Caveat: the server reports
+# lag as nil after an XDEL tombstone in the group's unread range; this module never XDELs.
+redis_up                                          # alerts StreamsDown, StreamsExporterAbsent
+redis_memory_used_bytes                           # alert StreamsMemoryNearMax (numerator)
+redis_memory_max_bytes                            # alert StreamsMemoryNearMax (denominator)
+redis_aof_enabled                                 # alert StreamsAofUnhealthy
+redis_aof_last_write_status                       # alert StreamsAofUnhealthy
+redis_aof_delayed_fsync                           # dashboard-only: fsyncs delayed by a slow disk (the loss window grows)
+redis_stream_length                               # alerts StreamsDeadLetters (dlq:*), StreamsStreamAbsent, StreamsEntriesLost
+redis_stream_groups                               # alert StreamsNoGroup (a stream with no group is never consumed nor trimmed)
+redis_stream_group_consumers                      # alert StreamsGroupNoConsumers
+redis_stream_group_lag                            # alerts StreamsBacklogLag, StreamsGroupNoConsumers, StreamsEntriesLost (entries not yet delivered)
+redis_stream_group_messages_pending               # alerts StreamsPendingStuck, StreamsGroupNoConsumers, StreamsEntriesLost (delivered, not acked)
+redis_stream_group_entries_read                   # alert StreamsPendingStuck (deliveries to the group: flat while pending > 0 = nothing moves)
+redis_stream_group_consumer_messages_pending      # alert StreamsConsumerStalled
+redis_stream_group_consumer_idle_seconds          # alert StreamsConsumerStalled
+redis_commands_rejected_calls_total               # dashboard-only: ACL denials per command (a producer trying XDEL shows here)
