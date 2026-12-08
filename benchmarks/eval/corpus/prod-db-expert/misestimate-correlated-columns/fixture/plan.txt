@@ -1,0 +1,29 @@
+-- EXPLAIN (ANALYZE, BUFFERS) of query.sql, captured on PostgreSQL 18.7 (real run, 2026-12-08)
+                                                                     QUERY PLAN                                                                     
+----------------------------------------------------------------------------------------------------------------------------------------------------
+ Gather  (cost=1000.85..4245.35 rows=6 width=21) (actual time=0.365..16.995 rows=600.00 loops=1)
+   Workers Planned: 1
+   Workers Launched: 1
+   Buffers: shared hit=3271 read=202 written=66
+   ->  Nested Loop  (cost=0.84..3244.75 rows=4 width=21) (actual time=0.120..10.815 rows=300.00 loops=2)
+         Buffers: shared hit=3271 read=202 written=66
+         ->  Nested Loop  (cost=0.42..3244.14 rows=1 width=23) (actual time=0.079..8.151 rows=100.00 loops=2)
+               Buffers: shared hit=2272
+               ->  Parallel Seq Scan on addresses a  (cost=0.00..3235.71 rows=1 width=8) (actual time=0.052..7.388 rows=100.00 loops=2)
+                     Filter: ((city = 'city7'::text) AND (zip = 'z75'::text))
+                     Rows Removed by Filter: 99900
+                     Buffers: shared hit=1471
+               ->  Index Scan using customers_pkey on customers c  (cost=0.42..8.44 rows=1 width=15) (actual time=0.007..0.007 rows=1.00 loops=200)
+                     Index Cond: (id = a.customer_id)
+                     Index Searches: 200
+                     Buffers: shared hit=801
+         ->  Index Scan using orders_customer_id_idx on orders o  (cost=0.42..0.58 rows=3 width=14) (actual time=0.016..0.026 rows=3.00 loops=200)
+               Index Cond: (customer_id = c.id)
+               Index Searches: 200
+               Buffers: shared hit=999 read=202 written=66
+ Planning:
+   Buffers: shared hit=253 read=15
+ Planning Time: 1.628 ms
+ Execution Time: 17.136 ms
+(24 rows)
+

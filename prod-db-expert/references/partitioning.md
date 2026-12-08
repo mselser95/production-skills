@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Declarative partitioning (PostgreSQL 14 to 18)
 
 Cards: `partitioning-and-rebalancing` (partition vs shard, rebalancing), `online-schema-change`. This file is the single-node mechanics. Partitioning is a
