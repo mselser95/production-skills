@@ -496,7 +496,7 @@ try:
             for c in ast.walk(nd):
                 if isinstance(c, ast.If) and isinstance(c.test, ast.Compare) and isinstance(c.test.ops[0], ast.NotIn) and isinstance(c.test.comparators[0], ast.Name) \
                    and c.test.comparators[0].id == "ALLOWED_HOSTS" and any(isinstance(x, ast.Raise) for x in c.body):
-                    first_open = min([u.lineno for u in ast.walk(nd) if isinstance(u, ast.Call) and isinstance(u.func, ast.Attribute) and u.func.attr == "urlopen"] or [10**9])
+                    first_open = min([u.lineno for u in ast.walk(nd) if isinstance(u, ast.Call) and isinstance(u.func, ast.Attribute) and u.func.attr in ("urlopen", "open")] or [10**9])
                     guard = c.lineno < first_open
     if hosts != ("dynamodb", "localhost", "127.0.0.1"): fail("EMULATOR-ONLY", "ALLOWED_HOSTS must be exactly (dynamodb, localhost, 127.0.0.1), got %r" % (hosts,))
     if not guard: fail("EMULATOR-ONLY", "call() must raise on a host not in ALLOWED_HOSTS BEFORE it calls urlopen")
@@ -593,16 +593,19 @@ if not mig_files: fail("MIGRATIONS", "dynamodb/migrations/ holds no step file")
 mig_actions = str_set(mg, "ACTIONS") if mg is not None else None
 mig_destr = str_set(mg, "DESTRUCTIVE_ACTIONS") if mg is not None else None
 if mg is not None and (mig_actions is None or mig_destr is None or not mig_destr <= mig_actions): fail("MIGRATIONS", "migrate.py must define ACTIONS and DESTRUCTIVE_ACTIONS as literal tuples of names, the second inside the first")
-for i_, h in enumerate(mig_files, 1):
-    mm = re.fullmatch(r"dynamodb/migrations/(\d{4})_[a-z0-9_]+\.json", h)
-    if not mm: fail("MIGRATIONS", "%s: a step file is dynamodb/migrations/NNNN_name.json" % h); continue
-    if int(mm.group(1)) != i_: fail("MIGRATIONS", "%s: step numbers start at 0001 and have no gap (expected %04d)" % (h, i_))
-    st_ = strict_json(R + "/" + h, "MIGRATIONS")
-    if not isinstance(st_, dict): continue
-    if set(st_) != {"step", "name", "action", "destructive", "params"} or st_.get("step") != mm.group(1): fail("MIGRATIONS", "%s: keys must be exactly step, name, action, destructive, params, and `step` must equal the file number" % h); continue
-    if mig_actions is not None:
-        if st_["action"] not in mig_actions: fail("MIGRATIONS", "%s: unknown action %r" % (h, st_["action"]))
-        elif st_["destructive"] is not (st_["action"] in (mig_destr or set())): fail("MIGRATIONS", "%s: `destructive` must be %s for action %s (a destructive step is declared as one)" % (h, st_["action"] in (mig_destr or set()), st_["action"]))
+# ONE PATH: the step files are validated by the runner's OWN loader (migrate.load_steps: closed set of actions, exact keys per action's params, name grammar, strict JSON,
+# no stray entry, numbering), imported from the unit being checked, so the check and the apply-time code cannot disagree. A runner that does not import is a finding.
+sys.dont_write_bytecode = True
+MIGMOD = None
+if mg is not None:
+    sys.path.insert(0, M + "/bootstrap")
+    try:
+        import migrate as MIGMOD
+    except BaseException as e_: fail("MIGRATIONS", "migrate.py cannot be imported to validate the steps: %s: %s" % (type(e_).__name__, e_))
+    finally: sys.path.pop(0)
+if MIGMOD is not None:
+    try: MIGMOD.load_steps(M + "/migrations")
+    except BaseException as e_: fail("MIGRATIONS", "the step files are refused by migrate.load_steps: %s: %s" % (type(e_).__name__, e_))
 if mg is not None:
     mc = num_consts(mg)
     for nm_, lo, hi in (("GSI_WAIT_ATTEMPTS", 1, 600), ("GSI_WAIT_DELAY_S", 0.001, 60), ("LEASE_S", 1, 3600)):
@@ -682,6 +685,29 @@ for role, allowed in ROLES.items():
             if role == "migrator" and r_ != LARN and any(a[len("dynamodb:"):] in LEDGER_ONLY for a in acts): fail("IAM", "%s/%s: item writes (GetItem/PutItem/UpdateItem) are for the ledger table only, never the data table" % (role, sid))
             if "*" in r_ or r_ not in ({TARN} | IARNS | ({LARN} if role == "migrator" else set())): fail("IAM", "%s/%s: resource %s must be exactly the table or an index ARN pattern (%s)" % (role, sid, r_, TARN))
             if r_ in IARNS and any(a not in ("dynamodb:Query", "dynamodb:Scan") for a in acts): fail("IAM", "%s/%s: the index ARN is only for Query/Scan" % (role, sid))
+# DRIFT: the operations the migrator's code sends (every literal operation of a call / call_with_retry in migrate.py and apply_tables.py) are EXACTLY the actions its policy
+# grants: a grant nobody uses is excess privilege, a call nobody granted fails in the service. A non-literal operation cannot be read and is refused. The client's own closed
+# set (ddb.OPERATIONS) may not carry an operation outside the reviewed list.
+REVIEWED_OPS = {"DescribeTable", "DescribeTimeToLive", "DescribeContinuousBackups", "GetItem", "Query", "BatchGetItem", "BatchWriteItem", "PutItem", "UpdateItem", "TransactWriteItems",
+                "CreateTable", "UpdateTable", "UpdateTimeToLive", "UpdateContinuousBackups"}
+runner_ops = set()
+for fn_, rel_ in (("migrate.py", "bootstrap/migrate.py"), ("apply_tables.py", "bootstrap/apply_tables.py")):
+    try: tr_ = ast.parse(rd(M + "/" + rel_))
+    except SyntaxError: continue
+    for nd in ast.walk(tr_):
+        if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name) and nd.func.id in ("call", "call_with_retry"):
+            if nd.args and isinstance(nd.args[0], ast.Constant) and isinstance(nd.args[0].value, str): runner_ops.add(nd.args[0].value)
+            else: fail("IAM", "%s:%d: the operation of a %s call is not a string literal, so the policy cannot be compared with it" % (fn_, nd.lineno, nd.func.id))
+mig_pol = strict_json(M + "/iam/migrator.policy.json", "IAM") or {}
+granted = {a_[len("dynamodb:"):] for x_ in (mig_pol.get("Statement") or []) if isinstance(x_, dict) for a_ in ([x_.get("Action")] if isinstance(x_.get("Action"), str) else (x_.get("Action") or [])) if isinstance(a_, str)}
+if runner_ops and runner_ops != granted:
+    fail("IAM", "migrator policy and the runner's calls differ: granted but never sent %s; sent but not granted %s" % (sorted(granted - runner_ops), sorted(runner_ops - granted)))
+ddb_src = rd(M + "/bootstrap/ddb.py")
+try: dtree_ = ast.parse(ddb_src)
+except SyntaxError: dtree_ = None
+cl_ops = str_set(dtree_, "OPERATIONS") if dtree_ is not None else None
+if cl_ops is None: fail("IAM", "ddb.py must define OPERATIONS as a literal frozenset of operation names (the client's closed world)")
+elif not cl_ops <= REVIEWED_OPS: fail("IAM", "ddb.py OPERATIONS carries operations outside the reviewed list: %s" % sorted(cl_ops - REVIEWED_OPS))
 if os.path.isfile(M + "/iam/app.policy.json"):
     app_acts = {a for x in (strict_json(M + "/iam/app.policy.json", "IAM") or {}).get("Statement", []) for a in ([x.get("Action")] if isinstance(x.get("Action"), str) else x.get("Action", []))}
     if "dynamodb:Query" not in app_acts: fail("IAM", "app role lacks dynamodb:Query")

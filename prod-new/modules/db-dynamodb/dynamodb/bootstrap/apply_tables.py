@@ -11,6 +11,7 @@ emulator may accept or ignore them, only the service enforces them (README).
 """
 import json
 import os
+import re
 import sys
 import time
 
@@ -21,6 +22,29 @@ from ddb import DdbError, call  # noqa: E402
 def load(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def validate_schema(schema):
+    """The settings of the schema file this runner will push, checked where they are used (the module check reads the same file): a table NAME (never an ARN), the protections
+    declared ON (deletion protection, point-in-time recovery, TTL), an on-demand table (no capacity is ever sent), no ALL projection. Anything else is REFUSED, nothing sent."""
+    bad = []
+    if not isinstance(schema, dict):
+        raise SystemExit("REFUSED: the schema file holds one JSON object")
+    if not isinstance(schema.get("table_name"), str) or not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", schema["table_name"]):
+        bad.append("table_name must be a table name of [A-Za-z0-9_.-], 3 to 255 characters (an ARN is never a name)")
+    if schema.get("deletion_protection") is not True:
+        bad.append("deletion_protection must be true")
+    if schema.get("point_in_time_recovery") is not True:
+        bad.append("point_in_time_recovery must be true")
+    if not isinstance(schema.get("ttl"), dict) or schema["ttl"].get("enabled") is not True or not isinstance(schema["ttl"].get("attribute"), str):
+        bad.append("ttl must be enabled with an attribute name")
+    if schema.get("billing_mode") != "PAY_PER_REQUEST":
+        bad.append("billing_mode must be PAY_PER_REQUEST (this runner sends no capacity)")
+    gsis = schema.get("global_secondary_indexes")
+    if not isinstance(gsis, list) or any(not isinstance(g, dict) or g.get("Projection", {}).get("ProjectionType") not in ("KEYS_ONLY", "INCLUDE") or "ProvisionedThroughput" in g for g in gsis):
+        bad.append("every index needs a KEYS_ONLY or INCLUDE projection and no ProvisionedThroughput")
+    if bad:
+        raise SystemExit("REFUSED: the schema file is not applied: " + "; ".join(bad))
 
 
 def settle(table, endpoint):
@@ -34,6 +58,7 @@ def settle(table, endpoint):
 
 
 def apply(schema, endpoint):
+    validate_schema(schema)
     name = schema["table_name"]
     steps = []
     try:
@@ -57,6 +82,11 @@ def apply(schema, endpoint):
     if cur["KeySchema"] != schema["key_schema"]:
         raise SystemExit("REFUSED: %s exists with another key schema %s; a key schema is immutable (new table + backfill)" % (name, cur["KeySchema"]))
     have = {g["IndexName"] for g in cur.get("GlobalSecondaryIndexes", [])}
+    for g in schema["global_secondary_indexes"]:
+        for live in cur.get("GlobalSecondaryIndexes", []):
+            if live["IndexName"] == g["IndexName"] and (("KeySchema" in live and live["KeySchema"] != g["KeySchema"])
+                                                       or ("Projection" in live and live["Projection"].get("ProjectionType") != g["Projection"]["ProjectionType"])):
+                raise SystemExit("REFUSED: index %s exists with another definition than the schema's; an index is immutable (drop and add under a new name)" % g["IndexName"])
     for g in schema["global_secondary_indexes"]:
         if g["IndexName"] not in have:
             call("UpdateTable", {"TableName": name, "AttributeDefinitions": schema["attribute_definitions"],

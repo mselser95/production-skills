@@ -16,7 +16,7 @@ THE CONTRACT (the numbers are the constants below; the static check reads them a
                    (urllib applies it to the connect and to each socket read). So a call ends no later than TOTAL_DEADLINE_S + DEADLINE_OVERSHOOT_S, provided
                    the transport honours its timeout: a stated bound, tested on the injected clock. It is a per-socket-operation timeout, not a wall-clock cap:
                    a server that trickles bytes inside the timeout can still stretch one send. A sleep that would pass the deadline is not started.
-  writes           a write (Put/Update/Delete/TransactWrite/BatchWrite) is retried by what the ERROR says. A throttling-class error (NOT_APPLIED:
+  writes           a write (every operation that is not a known read: Put/Update/Delete/TransactWrite/BatchWrite/CreateTable/UpdateTable/...) is retried by what the ERROR says. A throttling-class error (NOT_APPLIED:
                    throttling, throughput exceeded, a transaction cancelled by a conflict) means the request was not applied: any write may retry.
                    An ambiguous error (500, 503, in-progress) may have landed: the write retries ONLY with a ClientRequestToken or when the caller
                    declares idempotent=True (a full-item put/delete by key, or a conditional write whose caller resolves a later conditional-check
@@ -52,7 +52,17 @@ NEVER_RETRY = frozenset({"ValidationException", "ConditionalCheckFailedException
                          "ResourceInUseException", "AccessDeniedException", "ItemCollectionSizeLimitExceededException", "SerializationException"})
 CONFLICT_REASONS = frozenset({"TransactionConflict", "ThrottlingError", "ProvisionedThroughputExceeded"})
 NOT_APPLIED = frozenset({"ThrottlingException", "ProvisionedThroughputExceededException", "RequestLimitExceeded"})
-WRITE_OPS = frozenset({"PutItem", "UpdateItem", "DeleteItem", "TransactWriteItems", "BatchWriteItem"})
+READ_OPS = frozenset({"DescribeTable", "DescribeTimeToLive", "DescribeContinuousBackups", "GetItem", "Query", "BatchGetItem", "TransactGetItems", "ListTables"})
+
+
+class _EveryOpButARead:
+    """The CLOSED list is the list of READS: any other operation (CreateTable, UpdateTable, UpdateTimeToLive, a statement, a name nobody listed) is a write
+    and is retried after an uncertain outcome only by the rules above. A list of writes would let a write it forgot be retried as if it were a read."""
+    def __contains__(self, op):
+        return op not in READ_OPS
+
+
+WRITE_OPS = _EveryOpButARead()
 TRANSPORT_ERRORS = ddb.TRANSPORT_ERRORS   # what ddb.call raises when the HTTP exchange itself fails (an HTTP error status is a DdbError, not one of these)
 
 
