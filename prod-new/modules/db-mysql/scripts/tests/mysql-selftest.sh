@@ -334,6 +334,7 @@ mut REPO-YAML    'printf "units:\n  - id: other\n    kind: database\n    languag
 # ---- round 4: the files compose and the server read besides the ones the check parses ----
 mut TREE         'printf "services:\n  mysql:\n    privileged: true\n" > mysql/compose.override.yml'
 mutm TREE        'printf "x\n" > scripts/tests/mysql-ddl-lint-fixtures/bad/stray.sh'
+mutm PLACEMENT-PREFIX 'mkdir -p scripts/tests/ddl-lint-fixtures/bad && printf "SELECT 1;\n" > scripts/tests/ddl-lint-fixtures/bad/x.sql'
 mutm TREE        'mkdir -p scripts/tests/mysql-ddl-lint-fixtures/other && printf "SELECT 1;\n" > scripts/tests/mysql-ddl-lint-fixtures/other/x.sql'
 mut MIGRATION-LINT 'printf "DROP TABLE IF EXISTS orders;\n" > mysql/migrations/0006_drop.sql'
 mut MIGRATION-LINT 'sub mysql/migrations/0004_idx_orders_customer_created.sql " ALGORITHM=INPLACE LOCK=NONE;" ";"'
@@ -524,7 +525,8 @@ PYM
   if [ "$want" = clean ]; then [ "$rc" != 0 ] && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }
   else { [ "$rc" != 1 ] || ! grep -q "^FAIL $want " <<<"$o"; } && { : > "$T/r.$n.ok"; echo "RED  lint mutant: $name"; return; }; fi
   : > "$T/r.$n.bad"; echo "FAIL lint mutant: $name stayed green"; }
-for pair in qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED \
+for pair in fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT \
+  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED \
   account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING \
   alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK \
   create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION \
@@ -540,9 +542,18 @@ done
 for g in fk_with_orphan_count qualified_names_done_right 0001_all_good 1_data_only decoys_in_comments_and_strings delimiter_and_dashes delimiter_routine_invoker new_table_in_the_same_file suppressions_on_their_own_statement views_with_invoker; do
   lintc "good $g is clean" clean "$FXD/good/$g.sql"
 done
-lintc "the module's own migrations are clean when the server bounds lock_wait_timeout (conf/10-hardening.cnf)" clean --server-lock-wait-timeout=10 "$MOD/mysql/migrations"
+# the unit's Makefile target, run where this selftest runs (the module tree AND an assembled repo: mysql/ and scripts/ side by side in both)
+n=$((n+1)); if [ -z "$CNT" ]; then
+  # no `make` here (a tool outside the repo that the suite's declared inputs do not list): read the recipe line and the two defaults from the Makefile and run that line from the unit directory
+  mk="$MOD/mysql/Makefile"; sc=$(awk '/^SCRIPTS \?=/{print $3}' "$mk"); mg=$(awk '/^MIGRATIONS \?=/{print $3}' "$mk")
+  rc_=$(awk '/^lint-migrations:/{f=1;next} f&&/^\t/{sub(/^\t/,"");print;exit}' "$mk"); rc_=${rc_//\$(SCRIPTS)/$sc}; rc_=${rc_//\$(MIGRATIONS)/$mg}
+  if o=$(cd "$MOD/mysql" && bash -c "$rc_" 2>&1); then : > "$T/r.$n.ok"; echo "RED  lint: the Makefile target lint-migrations is clean in this layout"; else : > "$T/r.$n.bad"; echo "FAIL lint: the Makefile target lint-migrations in this layout ($rc_): $(head -c 240 <<<"$o")"; fi; fi
+lintc "the module's own migrations are clean when the server bounds lock_wait_timeout (conf/10-hardening.cnf)" clean --server-config="$MOD/mysql/conf/10-hardening.cnf" "$MOD/mysql/migrations"
 lintc "without that bound the module's own migrations are refused" DDL-NO-LOCK-WAIT-TIMEOUT "$MOD/mysql/migrations"
-lintc "a server lock_wait_timeout of 86400 bounds nothing" DDL-NO-LOCK-WAIT-TIMEOUT --server-lock-wait-timeout=86400 "$FXD/bad/no_lock_wait_timeout.sql"
+printf "[mysqld]\nlock_wait_timeout = 86400\n" > "$T/cnf86400"; printf "[mysqld]\ninnodb_lock_wait_timeout = 10\n" > "$T/cnfother"
+lintc "a server lock_wait_timeout of 86400 bounds nothing" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnf86400" "$FXD/bad/no_lock_wait_timeout.sql"
+lintc "innodb_lock_wait_timeout is not lock_wait_timeout" DDL-NO-LOCK-WAIT-TIMEOUT --server-config="$T/cnfother" "$FXD/bad/no_lock_wait_timeout.sql"
+lintc "an unreadable --server-config is a usage error" exit:2 --server-config="$T/no-such.cnf" "$FXD/bad/no_lock_wait_timeout.sql"
 lintc "the summary counts the suppressions" clean "$FXD/good/suppressions_on_their_own_statement.sql"
 mkdir -p "$T/emptydir"
 lintc "a directory with no .sql file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
@@ -560,6 +571,7 @@ lintm "DELIMITER ignored" 'if not cur and raw[i:i + 9].lower() == "delimiter"' '
 lintm "quoted identifiers read as keywords" 'add("ident", "".join(buf), line)' 'add("word", "".join(buf), line)' ADD-COLUMN-NOT-NULL-NO-DEFAULT "$FXD/bad/quoted_default_is_not_a_default.sql"
 lintm "transactions not tracked" 'in_tx = True; continue' 'continue' DDL-IN-TRANSACTION "$FXD/bad/ddl_in_transaction.sql"
 lintm "DDL with data not reported" 'if ddl_lines and dml_lines:' 'if False:' DDL-WITH-DATA "$FXD/bad/ddl_with_data.sql"
+lintm "the FK orphan step may name any word of the table" 'any(tbl in tabs and all(c in wset for c in fk_cols(sp)) for tabs, wset in orphan_steps)' 'any(True for tabs, wset in orphan_steps)' FK-ADD-UNVALIDATED "$FXD/bad/fk_orphan_count_on_another_column.sql"
 lintm "a table created in the file counts as existing" 'on_new = tbl in created' 'on_new = False' clean "$FXD/good/new_table_in_the_same_file.sql"
 lintm "unbounded DML needs no WHERE check" 'if "WHERE" not in depth0 and "LIMIT" not in depth0:' 'if False:' UNBOUNDED-DML "$FXD/bad/unbounded_dml.sql"
 lintm "a qualified table name is read as its first part" 'if k < len(toks) and toks[k].kind == "op" and toks[k].text == ".":
@@ -568,8 +580,8 @@ lintm "a qualified table name is read as its first part" 'if k < len(toks) and t
 lintm "an unrecognised ALTER spec passes" 'if kd == "OTHER":' 'if False:' UNRECOGNISED-ALTER "$FXD/bad/alter_force.sql"
 lintm "ALTER IGNORE accepted" 'if "IGNORE" in ws[1:3]:' 'if False:' ALTER-IGNORE "$FXD/bad/alter_ignore.sql"
 lintm "an unknown statement kind passes" 'if w0 not in KNOWN_FIRST:' 'if False:' UNRECOGNISED-STATEMENT "$FXD/bad/unknown_statement_call.sql"
-lintm "an FK added with checks off needs no orphan count" 'elif tbl not in orphan_checked:' 'elif False:' FK-ADD-UNVALIDATED "$FXD/bad/fk_checks_off_without_orphan_count.sql"
-lintm "the orphan-count step is not recognised" 'orphan_checked |= {t.text.lower()' '_unused = {t.text.lower()' clean "$FXD/good/fk_with_orphan_count.sql"
+lintm "an FK added with checks off needs no orphan count" 'elif not any(tbl in tabs' 'elif False and any(tbl in tabs' FK-ADD-UNVALIDATED "$FXD/bad/fk_checks_off_without_orphan_count.sql"
+lintm "the orphan-count step is not recognised" 'orphan_steps.append((tabs,' '_unused = ((tabs,' clean "$FXD/good/fk_with_orphan_count.sql"
 lintm "OPTIMIZE TABLE accepted" 'if w0 == "OPTIMIZE":' 'if False:' OPTIMIZE-TABLE "$FXD/bad/optimize_table.sql"
 lintm "an unused suppression accepted" 'if not a[4]:' 'if False:' UNUSED-SUPPRESSION "$FXD/bad/suppression_unused.sql"
 lintm "a one-word reason accepted" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_reason_too_short.sql"
@@ -578,39 +590,6 @@ lintm "CREATE TABLE AS SELECT accepted" 'if "SELECT" in ws:
                     add("CREATE-TABLE-AS-SELECT"' CREATE-TABLE-AS-SELECT "$FXD/bad/create_table_as_select.sql"
 lintm "INSERT ... SELECT unbounded accepted" 'if w0 in ("INSERT", "REPLACE") and "SELECT" in ws and' 'if False and' INSERT-SELECT-UNBOUNDED "$FXD/bad/insert_select_unbounded.sql"
 lintm "a UNIQUE index on a populated table accepted" 'if "UNIQUE" in ws[:4]:' 'if False:' UNIQUE-ADD-ON-POPULATED "$FXD/bad/unique_index_on_populated_table.sql"
-# ---- placement: a path this module places in an assembled repo must not be placed with other content by another module (the assembler refuses it) ----
-n=$((n+1))
-if [ -z "$CNT" ]; then
-  o=$(python3 -I - "$MOD" "$HERE" <<'PYP'
-import json, os, sys
-mod, here = sys.argv[1], sys.argv[2]
-mods = os.path.dirname(mod)
-if not os.path.isfile(os.path.join(mod, "module.json")) or not os.path.isdir(mods):
-    print("skip"); sys.exit(0)
-def placed(m):
-    out = {}
-    d = json.load(open(os.path.join(m, "module.json")))
-    for pat in d.get("placement", {}):
-        base = pat[:-3] if pat.endswith("/**") else pat
-        root = os.path.join(m, base)
-        for dp, dn, fn in os.walk(root):
-            for f in fn:
-                p = os.path.join(dp, f)
-                out[os.path.relpath(p, m)] = open(p, "rb").read()
-    return out
-mine = placed(mod)
-bad = []
-for o in sorted(os.listdir(mods)):
-    om = os.path.join(mods, o)
-    if om == mod or not os.path.isfile(os.path.join(om, "module.json")): continue
-    theirs = placed(om)
-    for rel in sorted(set(mine) & set(theirs)):
-        if mine[rel] != theirs[rel]: bad.append("%s also places %s with other content" % (o, rel))
-print("\n".join(bad[:5]) if bad else "ok")
-sys.exit(1 if bad else 0)
-PYP
-  ) && { : > "$T/r.$n.ok"; echo "RED  placement: no placed path of this module collides with another module's"; } || { : > "$T/r.$n.bad"; echo "FAIL placement: $o"; }
-fi
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----

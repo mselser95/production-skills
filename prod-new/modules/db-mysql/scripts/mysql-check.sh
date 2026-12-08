@@ -24,6 +24,7 @@
 #   SCHEMA       any spelling of CREATE TABLE: InnoDB, PRIMARY KEY, explicit utf8mb4 + COLLATE, no FLOAT/DOUBLE/REAL, money-like columns DECIMAL, NOT NULL, CHECK + FK
 #   MIGRATION    NNNN_snake.sql contiguous from 0001, ONE idempotent statement per file, no GRANT/USE/SET/DROP DATABASE, no down sections,
 #                ledger with checksum + state, runner keeps its refusals and its lock
+#   PLACEMENT-PREFIX (--manifest) every directory this module places under scripts/tests starts with mysql-: two modules may not place the same file
 #   MIGRATION-LINT   the migrations pass scripts/mysql_migration_lint.py (a tokenised lint of the DDL that locks, rewrites or destroys; rules in its header)
 #   EXPLAIN      every query has an expectation naming an index that exists in the migrations (and the plan gate keeps its checks)
 #   METRICS      required-metrics.txt vs alerts: no unknown name, no orphan, the exporter collectors that produce them are enabled
@@ -611,6 +612,10 @@ def _main(R, MANIFEST, ONLY):
     # ---------- TREE: the unit's directory listing is an allowlist (compose reads override/.env files, mariadbd reads option files) ----------
     MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh",
                       "scripts/mysql_migration_lint.py", "scripts/repo_units.py"]   # repo_units.py is the shared repo.yaml parser (identical in every module; a python file, so it is not scanned as shell)
+    if MANIFEST and ONLY in ("", "PLACEMENT-PREFIX"):   # in an assembled repo scripts/tests holds other modules' trees: this is checked in the module tree only
+        for d_ in ls(R + "/scripts/tests"):
+            if os.path.isdir(R + "/scripts/tests/" + d_) and not d_.startswith("mysql-"):
+                fail("PLACEMENT-PREFIX", "scripts/tests/%s is placed by this module but does not start with mysql-: another database module may place the same path (the assembler refuses two modules placing one file)" % d_)
     if MANIFEST and ONLY in ("", "TREE"):
         for dp, dn, fn in os.walk(R + "/scripts"):
             for f in fn:
@@ -758,8 +763,8 @@ def _main(R, MANIFEST, ONLY):
         lint = R + "/scripts/mysql_migration_lint.py"
         if not os.path.isfile(lint): fail("MIGRATION-LINT", "scripts/mysql_migration_lint.py is missing")
         else:
-            lw = re.search(r"(?m)^\s*lock_wait_timeout\s*=\s*(\d+)\s*$", rd(M + "/conf/10-hardening.cnf"))   # the server's own bound on metadata-lock waits
-            r = subprocess.run(["python3", "-B", "-I", lint] + (["--server-lock-wait-timeout=" + lw.group(1)] if lw else []) + [migd], capture_output=True, text=True)
+            cnf_ = M + "/conf/10-hardening.cnf"   # the server's own bound on metadata-lock waits: the SAME file the unit's Makefile target hands to the lint
+            r = subprocess.run(["python3", "-B", "-I", lint] + (["--server-config=" + cnf_] if os.path.isfile(cnf_) else []) + [migd], capture_output=True, text=True)
             if r.returncode == 2: fail("MIGRATION-LINT", "the lint could not run: %s" % (r.stderr.strip() or r.stdout.strip())[:200])
             for l in r.stdout.splitlines():
                 if l.startswith("FAIL "): fail("MIGRATION-LINT", l[5:])

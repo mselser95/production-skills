@@ -9,7 +9,7 @@ check-fast:
 # A service points MIGRATIONS at its own directory (and must not add --allow-empty); this module's own sample is clean.
 MIGRATIONS ?= migrations
 lint-migrations:
-	python3 -B -I $(SCRIPTS)/mysql_migration_lint.py $(MIGRATIONS)
+	python3 -B -I $(SCRIPTS)/mysql_migration_lint.py --server-config=conf/10-hardening.cnf $(MIGRATIONS)
 
 verify: check-fast lint-migrations
 	bash $(SCRIPTS)/tests/mysql-selftest.sh

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # mysql_migration_lint.py - a TEXT lint of MariaDB/MySQL migrations for the DDL and statements that lock, rewrite, silently change or destroy.
 #
-#   python3 -B -I mysql_migration_lint.py [--allow-empty] [--server-lock-wait-timeout=N] DIR_OR_FILE [DIR_OR_FILE ...]
+#   python3 -B -I mysql_migration_lint.py [--allow-empty] [--server-config=FILE] DIR_OR_FILE [DIR_OR_FILE ...]
 #
 # Scans every *.sql file under each DIR (recursive) and each FILE given. The file is TOKENISED first (backtick identifiers, '...' and "..." strings with
 # backslash and doubled-quote escapes, `#`, `-- ` and `/* */` comments, `/*! ... */` and `/*M! ... */` executable comments, the client's DELIMITER command):
@@ -25,7 +25,8 @@
 #   DDL-WITH-DATA            DDL and INSERT/UPDATE/DELETE/REPLACE (on a table not created in the file) in one file: DDL is not transactional, a failing data step leaves the DDL applied
 #   FK-ADD-COPIES           ADD FOREIGN KEY on an existing table with foreign_key_checks on: ALGORITHM=INPLACE is refused (1846), the default path COPIES
 #   FK-ADD-UNVALIDATED       ADD FOREIGN KEY with foreign_key_checks off (the only way to run it INPLACE) and no orphan-count step on that table earlier in the file: the key is then
-#                            added over existing orphan rows without a word (seen). An orphan-count step is a SELECT with COUNT and either NOT EXISTS or LEFT JOIN ... IS NULL that names the table
+#                            added over existing orphan rows without a word (seen). An orphan-count step is a SELECT with COUNT and either NOT EXISTS or LEFT JOIN ... IS NULL, with the table in a FROM or JOIN and every foreign-key column
+#                            named somewhere in it (LIMIT: it does not check that the column sits in the predicate, nor that the count is acted on: the migration cannot branch)
 #   ALTER-IGNORE             ALTER IGNORE TABLE: silently DELETES rows that violate a new unique key (seen with ALGORITHM=COPY; INPLACE is refused)
 #   UNRECOGNISED-ALTER       an ALTER TABLE specification this lint does not know (FORCE, PARTITION BY, REMOVE PARTITIONING, ...) on an existing table: closed world, it is refused until acknowledged
 #   UNRECOGNISED-STATEMENT   a statement kind outside the lint's allow list (CALL, PREPARE/EXECUTE, ALTER VIEW, CREATE SERVER, ...): it cannot be judged
@@ -38,8 +39,8 @@
 #   UNBOUNDED-DML            UPDATE / DELETE with neither WHERE nor LIMIT (on a table not created in the file)
 #   EXEC-COMMENT             `/*! ... */` or `/*M! ... */`: the server executes the content (seen); not a comment
 #   FILE-ACCESS              LOAD DATA / LOAD XML / INTO OUTFILE / INTO DUMPFILE / LOAD_FILE()
-#   DDL-NO-LOCK-WAIT-TIMEOUT DDL on an existing table with no `SET [SESSION] lock_wait_timeout = N` (1..300) before the first one, and no `--server-lock-wait-timeout=N` (the module's own check passes
-#                            the value of conf/10-hardening.cnf): the default is 86400 s (seen),
+#   DDL-NO-LOCK-WAIT-TIMEOUT DDL on an existing table with no `SET [SESSION] lock_wait_timeout = N` (1..300) before the first one, and no `--server-config=FILE` (a my.cnf-style file whose `lock_wait_timeout = N` bounds the server; the module's check, its Makefile
+#                            target and its selftest all pass conf/10-hardening.cnf: ONE code path): the default is 86400 s (seen),
 #                            so the DDL queues behind any long transaction for a day and every later query queues behind it
 # A table made by `CREATE TABLE IF NOT EXISTS` counts as EXISTING (it may have been there already).
 # Suppression: `-- ddl-lint: allow <rule> <reason of 10+ characters>` (or after `#`) belongs to exactly ONE statement: the one with code on the comment's own line, else the one
@@ -59,9 +60,9 @@ RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-
          "ALTER-IGNORE", "UNRECOGNISED-ALTER", "UNRECOGNISED-STATEMENT", "FK-ADD-UNVALIDATED", "OPTIMIZE-TABLE", "CREATE-TABLE-AS-SELECT", "INSERT-SELECT-UNBOUNDED",
          "UNIQUE-ADD-ON-POPULATED")
 MIN_REASON = 10
-SERVER_LWT = None   # set by --server-lock-wait-timeout N: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
+SERVER_LWT = None   # set by --server-config FILE: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
 KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SELECT", "SHOW", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
-               "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "FLUSH", "LOAD", "USE", "DO", "EXPLAIN", "DESCRIBE", "DESC", "OPTIMIZE"}
+               "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "FLUSH", "LOAD", "USE", "EXPLAIN", "DESCRIBE", "DESC", "OPTIMIZE"}
 CREATE_KINDS = {"TABLE", "INDEX", "VIEW", "PROCEDURE", "FUNCTION", "TRIGGER", "EVENT", "DATABASE", "SCHEMA", "SEQUENCE"}
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 ALLOW = re.compile(r"ddl-lint:\s*allow\b\s*(\S*)\s*(.*)$", re.I)
@@ -255,13 +256,28 @@ def spec_kind(ws):
     return "OTHER"
 
 
+def fk_cols(sp):
+    """the column names of `[CONSTRAINT x] FOREIGN KEY [name] (a, b) REFERENCES ...` in a spec's tokens, lower-cased"""
+    ws = [t.text.upper() if t.kind == "word" else "" for t in sp]
+    try:
+        i = ws.index("FOREIGN")
+    except ValueError:
+        return []
+    j = next((k for k in range(i, len(sp)) if sp[k].kind == "op" and sp[k].text == "("), None)
+    cols = []
+    while j is not None and j + 1 < len(sp) and not (sp[j + 1].kind == "op" and sp[j + 1].text == ")"):
+        j += 1
+        if sp[j].kind in ("word", "ident"): cols.append(sp[j].text.lower())
+    return cols
+
+
 def lint_file(path, raw, out):
     comments, ex = [], []
     stmts = tokenize(raw, comments, ex)
     findings = []   # (rule, stmt_index or None, line, reason)
     created, lock_set_line = set(), None
     fk_off = False
-    orphan_checked = set()
+    orphan_steps = []   # (tables in FROM/JOIN, every word) of each orphan-count SELECT
     saw_ddl_existing = False
     in_tx = False
     ddl_lines, dml_lines = [], []
@@ -302,7 +318,13 @@ def lint_file(path, raw, out):
         if "OUTFILE" in ws or "DUMPFILE" in ws or ws[:2] in (["LOAD", "DATA"], ["LOAD", "XML"]) or any(ws[i] == "LOAD_FILE" for i in range(len(ws))):
             add("FILE-ACCESS", idx, sl, "server-side file access (LOAD DATA / INTO OUTFILE / LOAD_FILE)")
         if w0 == "SELECT" and "COUNT" in ws and (("NOT" in ws and "EXISTS" in ws) or ("LEFT" in ws and "JOIN" in ws and "NULL" in ws)):
-            orphan_checked |= {t.text.lower() for t in toks if t.kind in ("word", "ident")}   # an orphan-count step
+            tabs, k_ = set(), 0
+            while k_ < len(ws):
+                if ws[k_] in ("FROM", "JOIN"):
+                    nm_, k2_ = table_after(ws, toks, k_ + 1)
+                    if nm_: tabs.add(nm_)
+                k_ += 1
+            orphan_steps.append((tabs, {t.text.lower() for t in toks if t.kind in ("word", "ident")}))   # an orphan-count step
         if "DEFINER" in ws:
             add("DEFINER-OBJECT", idx, sl, "DEFINER= makes the object run with that account's rights")
         is_ddl = w0 in DDL_START
@@ -392,7 +414,7 @@ def lint_file(path, raw, out):
                     if kd == "ADD-FK":
                         if not fk_off:
                             add("FK-ADD-COPIES", idx, sl, "ADD FOREIGN KEY with foreign_key_checks=1 cannot run INPLACE (error 1846): the table is copied. With foreign_key_checks=0 it runs INPLACE but checks NO existing row: count the orphans first (a SELECT COUNT ... LEFT JOIN ... IS NULL or NOT EXISTS on this table, earlier in the file)")
-                        elif tbl not in orphan_checked:
+                        elif not any(tbl in tabs and all(c in wset for c in fk_cols(sp)) for tabs, wset in orphan_steps):
                             add("FK-ADD-UNVALIDATED", idx, sl, "foreign_key_checks is off and no orphan-count step on %s precedes it: existing orphan rows are never checked (seen: the key was added over an orphan)" % tbl)
             continue
         if w0 == "DROP":
@@ -531,10 +553,13 @@ def main(argv):
     paths = []
     for a in argv:
         if a == "--allow-empty": allow_empty = True
-        elif a.startswith("--server-lock-wait-timeout="):
+        elif a.startswith("--server-config="):
             global SERVER_LWT
-            try: SERVER_LWT = int(a.split("=", 1)[1])
-            except ValueError: print("usage: --server-lock-wait-timeout=N", file=sys.stderr); return 2
+            try:
+                m = re.search(r"(?m)^\s*lock_wait_timeout\s*=\s*(\d+)\s*(?:#.*)?$", open(a.split("=", 1)[1], encoding="utf-8").read())
+            except OSError as e:
+                print("mysql-migration-lint: --server-config: %s" % e, file=sys.stderr); return 2
+            SERVER_LWT = int(m.group(1)) if m else None
         elif a.startswith("-"): print("usage: mysql_migration_lint.py [--allow-empty] DIR_OR_FILE ...", file=sys.stderr); return 2
         else: paths.append(a)
     if not paths:

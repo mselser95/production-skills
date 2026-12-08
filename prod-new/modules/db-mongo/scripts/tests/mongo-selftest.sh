@@ -59,6 +59,7 @@ mut PIN-COMPOSE    'sub mongo/compose.yml "8.0.34@" "8.0.33@"'
 mut MIGRATION-LINT 'printf "db.getSiblingDB(\"app\").dropDatabase();\n" > mongo/migrations/0002_bad.js'
 mut MIGRATION-LINT 'printf "db.getSiblingDB(\"app\").items.dropIndex(\"sku_1\");\n" > mongo/migrations/0002_drop_declared.js'
 mut MIGRATION-LINT 'rm scripts/mongo_migration_lint.py'
+[ -z "$MANI" ] || mut PLACEMENT-PREFIX 'mkdir -p scripts/tests/js-lint-fixtures/bad && printf "x\n" > scripts/tests/js-lint-fixtures/bad/x.js'
 mut REPO-YAML      'printf "units:\n  - id: other\n    kind: database\n    language: mongodb\n    path: mongo\n    meta:\n      id: mongo\n" > repo.yaml'
 mut REPO-YAML      'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
 mut STALE          'sub mongo/image.lock "verified_utc = 2026-12-04" "verified_utc = 2020-01-01"'
@@ -329,39 +330,6 @@ lintm "an unused suppression accepted" 'if not a[4]:' 'if False:' UNUSED-SUPPRES
 lintm "a one-word reason accepted" 'if len(reason) < MIN_REASON:' 'if False:' NO-REASON "$FXD/bad/suppression_reason_too_short.js"
 lintm "reIndex accepted" 'if name == "reIndex":' 'if False:' REINDEX "$FXD/bad/reindex.js"
 lintm "a unique index on existing data accepted" 'if k_ == "unique":' 'if False:' UNIQUE-INDEX-ON-EXISTING "$FXD/bad/unique_index_literal.js"
-# ---- placement: a path this module places in an assembled repo must not be placed with other content by another module (the assembler refuses it) ----
-total=$((total+1))
-if [ -z "$CNT" ]; then
-  o=$(python3 -I - "$MOD" "$HERE" <<'PYP'
-import json, os, sys
-mod, here = sys.argv[1], sys.argv[2]
-mods = os.path.dirname(mod)
-if not os.path.isfile(os.path.join(mod, "module.json")) or not os.path.isdir(mods):
-    print("skip"); sys.exit(0)
-def placed(m):
-    out = {}
-    d = json.load(open(os.path.join(m, "module.json")))
-    for pat in d.get("placement", {}):
-        base = pat[:-3] if pat.endswith("/**") else pat
-        root = os.path.join(m, base)
-        for dp, dn, fn in os.walk(root):
-            for f in fn:
-                p = os.path.join(dp, f)
-                out[os.path.relpath(p, m)] = open(p, "rb").read()
-    return out
-mine = placed(mod)
-bad = []
-for o in sorted(os.listdir(mods)):
-    om = os.path.join(mods, o)
-    if om == mod or not os.path.isfile(os.path.join(om, "module.json")): continue
-    theirs = placed(om)
-    for rel in sorted(set(mine) & set(theirs)):
-        if mine[rel] != theirs[rel]: bad.append("%s also places %s with other content" % (o, rel))
-print("\n".join(bad[:5]) if bad else "ok")
-sys.exit(1 if bad else 0)
-PYP
-  ) && { pass=$((pass+1)); echo "RED  placement: no placed path of this module collides with another module's"; } || { bad=1; echo "FAIL placement: $o"; }
-fi
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]

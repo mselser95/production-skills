@@ -10,7 +10,7 @@
 # module's own scripts (repo_units.py) are standard-library only. What it does not follow (`extends:`, `<<:` merge keys, flow lists of
 # `{source: ...}` maps) is refused with ONE clear finding rather than misread.
 # Rules: MODULE-JSON(only with --manifest) REPO-YAML(only when repo.yaml is at the root) PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
-# HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME MIGRATION-LINT
+# HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME MIGRATION-LINT PLACEMENT-PREFIX(only with --manifest)
 # CLIENT-DEFAULTS UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR
 # RUNBOOK-BACKUP EXPORTER-PIN EXPORTER-HARDENING CONF-PROFILER TIME-LIMIT BACKUP README-SETTINGS.
 set -uo pipefail
@@ -282,6 +282,11 @@ if not js: fail("MIGRATION-NAME", "no migrations")
 for i, f in enumerate(js):
     if not re.match(r"^\d{4}_[a-z0-9_]+\.js$", f) or int(f[:4]) != i + 1: fail("MIGRATION-NAME", "%s: expected NNNN_snake.js numbered 0001.." % f)
 
+# PLACEMENT-PREFIX (module tree only; an assembled repo's scripts/tests holds other modules' trees): every directory this module places under scripts/tests starts with mongo-
+if os.environ.get("MONGO_CHECK_MANIFEST") and os.path.isdir(R + "/scripts/tests"):
+    for d_ in sorted(os.listdir(R + "/scripts/tests")):
+        if os.path.isdir(R + "/scripts/tests/" + d_) and not d_.startswith("mongo-"):
+            fail("PLACEMENT-PREFIX", "scripts/tests/%s is placed by this module but does not start with mongo-: another database module may place the same path (the assembler refuses two modules placing one file)" % d_)
 # MIGRATION-LINT: the migration scripts pass scripts/mongo_migration_lint.py (tokenised; rules in its header), with the declared indexes as the drop-index reference
 import subprocess
 lint = R + "/scripts/mongo_migration_lint.py"
