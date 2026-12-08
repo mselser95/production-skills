@@ -26,6 +26,10 @@ class LedgerServiceTest {
             calls.add("command:$command:$outcome")
         }
 
+        override fun commandFailed(command: String) {
+            calls.add("failed:$command")
+        }
+
         override fun balance(minorUnits: Long) {
             calls.add("balance:$minorUnits")
         }
@@ -58,9 +62,14 @@ class LedgerServiceTest {
 
     @Test
     fun aFailingJournalLeavesTheStateUnchanged() {
-        val s = LedgerService({ throw IllegalStateException("disk") }, Spy())
+        val spy = Spy()
+        val s = LedgerService({ throw IllegalStateException("disk") }, spy)
         assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
         assertEquals(0, s.balance())
+        // the failure is counted (and no balance is published), and the id was not remembered: a retry is a new event
+        assertEquals(listOf("span:svc.deposit", "failed:deposit"), spy.calls)
+        assertThrows(IllegalStateException::class.java) { s.apply(Event("a", Kind.DEPOSIT, 5)) }
+        assertEquals(listOf("span:svc.deposit", "failed:deposit", "span:svc.deposit", "failed:deposit"), spy.calls)
     }
 
     @Test
