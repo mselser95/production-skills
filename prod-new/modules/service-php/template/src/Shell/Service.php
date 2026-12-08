@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Shell;
 
+use App\Orchestration\EventLog;
 use App\Orchestration\LedgerService;
 use App\Shell\Http\ErrorBoundary;
 use App\Shell\Http\Hardening;
@@ -21,11 +22,11 @@ final readonly class Service
 {
     private function __construct(public RequestHandlerInterface $handler, public Readiness $readiness) {}
 
-    public static function build(Config $config, LoggerInterface $logger, SpanExporterInterface $spans): self
+    public static function build(Config $config, LoggerInterface $logger, SpanExporterInterface $spans, ?EventLog $log = null): self
     {
         $telemetry = new OtelTelemetry($spans, $config->revision);
         $readiness = new Readiness($config->drainFile);
-        $router = new Router(new LedgerService(new MemoryEventLog(), $telemetry), $telemetry, $readiness, $config->authToken);
+        $router = new Router(new LedgerService($log ?? new MemoryEventLog(), $telemetry), $telemetry, $readiness, $config->authToken);
         $handler = new Pipeline(
             [new Observe($telemetry), new ErrorBoundary($logger), new Hardening($config->maxBodyBytes)],
             $router,

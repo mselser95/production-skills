@@ -2,11 +2,12 @@
 
 declare(strict_types=1);
 
-// verifies: no_overdraft, event_validity, amount_exactness
+// verifies: no_overdraft, event_validity, amount_exactness, recovery_rebuild_from_log
 
 namespace App\Tests\Unit;
 
 use App\Core\Amount;
+use App\Core\CorruptJournal;
 use App\Core\EventId;
 use App\Core\InsufficientFunds;
 use App\Core\InvalidInput;
@@ -21,6 +22,11 @@ final class LedgerTest extends TestCase
     private static function event(string $id, Kind $kind, int $minor): LedgerEvent
     {
         return new LedgerEvent(EventId::of($id), $kind, Amount::of($minor));
+    }
+
+    private static function deposit(string $id, int $minor): LedgerEvent
+    {
+        return self::event($id, Kind::Deposit, $minor);
     }
 
     public function testAnUncoveredWithdrawalRaisesAndLeavesTheStateAlone(): void
@@ -87,5 +93,51 @@ final class LedgerTest extends TestCase
     public function testTheLongestValidIdIsAccepted(): void
     {
         self::assertSame(str_repeat('a', 64), EventId::of(str_repeat('a', 64))->value);
+    }
+
+    /** @return iterable<string, array{list<mixed>, string, list<string>}> entries, what the message names, what it must never show */
+    public static function corruptJournals(): iterable
+    {
+        yield 'a withdrawal the balance cannot cover' => [[self::deposit('a', 5), self::event('w', Kind::Withdraw, 9191)], 'entry 1 (id w)', ['9191']];
+        yield 'a deposit past the ceiling' => [[self::deposit('a', Ledger::MAX_BALANCE), self::deposit('c', 7373)], 'entry 1 (id c)', ['7373']];
+        yield 'a duplicate id' => [[self::deposit('a', 5), self::deposit('a', 3131)], 'entry 1 (id a)', ['3131']];
+        yield 'a duplicate id after applied entries' => [[self::deposit('a', 5), self::deposit('b', 5), self::deposit('c', 5), self::deposit('b', 4242)], 'entry 3 (id b)', ['4242']];
+        yield 'null' => [[self::deposit('a', 5), null], 'entry 1 ', []];
+        yield 'a string' => [['not-an-event'], 'entry 0 ', ['not-an-event']];
+        yield 'an array shaped like an event' => [[['id' => 'x', 'kind' => 'deposit', 'amount' => 6262]], 'entry 0 ', ['6262']];
+        yield 'an object of another class' => [[Kind::Deposit], 'entry 0 ', ['Deposit']];
+    }
+
+    /**
+     * @param list<mixed> $entries
+     * @param list<string> $never
+     */
+    #[DataProvider('corruptJournals')]
+    public function testAJournalEntryTheRulesRefuseFailsRecoveryNamingTheEntryAndNeverAnAmount(array $entries, string $named, array $never): void
+    {
+        try {
+            Ledger::recover($entries);
+            self::fail('expected CorruptJournal');
+        } catch (CorruptJournal $e) {
+            self::assertStringContainsString($named, $e->getMessage());
+            self::assertStringContainsString('refusing to serve a partial ledger', $e->getMessage());
+            foreach ($never as $secret) {
+                self::assertStringNotContainsString($secret, $e->getMessage());
+            }
+        }
+    }
+
+    public function testRecoveryOverAnAdmittedJournalRebuildsTheBalanceAndTheIds(): void
+    {
+        $ledger = Ledger::recover([
+            self::event('a', Kind::Deposit, 70),
+            self::event('b', Kind::Withdraw, 20),
+            self::event('c', Kind::Withdraw, 50),
+        ]);
+        self::assertSame(0, $ledger->balance);
+        self::assertTrue($ledger->has(EventId::of('a')));
+        self::assertTrue($ledger->has(EventId::of('c')));
+        self::assertFalse($ledger->has(EventId::of('d')));
+        self::assertSame(0, Ledger::recover([])->balance);
     }
 }

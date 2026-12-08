@@ -6,6 +6,8 @@ module Svc
     end
     class Overdraft < StandardError
     end
+    class CorruptJournal < StandardError
+    end
 
     module Amount
       PATTERN: Regexp
@@ -26,7 +28,10 @@ module Svc
       attr_reader balance: Integer
       @seen: Hash[String, bool]
       def self.empty: () -> Ledger
-      def self.replay: (Array[Event] events) -> Ledger
+      def self.recover: (Object? entries) -> Ledger
+      def self.fold: (Ledger ledger, Object? entry, Integer index) -> Ledger
+      def self.admit: (Ledger ledger, Event event, Integer index) -> Ledger
+      def self.corruption: (Integer index, String? id, String why) -> String
       def initialize: (Integer balance, Hash[String, bool] seen) -> void
       def admitted?: (String id) -> bool
       def admitted_count: () -> Integer
@@ -236,7 +241,7 @@ module Svc
         attr_accessor config: Config
         def self.new: (HttpApp, Lifecycle, Log, Metrics, Config) -> Built
       end
-      def self.build: (Config config, ?io: Log::_Writer, ?exporter: untyped) -> Built
+      def self.build: (Config config, ?io: Log::_Writer, ?exporter: untyped, ?journal: Orchestration::_Journal) -> Built
     end
 
     module Boot

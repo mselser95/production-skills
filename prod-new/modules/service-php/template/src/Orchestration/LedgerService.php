@@ -23,12 +23,8 @@ final class LedgerService
 
     public function __construct(private readonly EventLog $log, private readonly Telemetry $telemetry)
     {
-        $ledger = Ledger::empty();
-        foreach ($log->all() as $event) {
-            $ledger = $ledger->apply($event);
-        }
-        $this->ledger = $ledger;
-        $this->telemetry->balance($ledger->balance);
+        $this->ledger = Ledger::recover($log->all());
+        $this->telemetry->balance($this->ledger->balance);
     }
 
     public function balance(): int
