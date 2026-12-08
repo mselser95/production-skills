@@ -226,14 +226,30 @@ class LedgerServiceTest {
     }
 
     @Test
-    fun aSecondRecoverFailsAndLeavesTheServiceNotServing() {
+    fun aSecondRecoverOnAHealthyServiceThrowsAndLeavesItExactlyAsItWas() {
         val s = LedgerService({ }, Spy(), 10)
         s.recover(listOf(dep("a", 5)))
         assertThrows(IllegalStateException::class.java) { s.recover(listOf(dep("b", 7))) }
-        // the second journal was never folded in, and the service no longer vouches for its state
-        assertThrows(IllegalStateException::class.java) { s.balance() }
-        assertFalse(s.recovered())
+        // the second journal was not folded in, and the service is still recovered and serving
+        assertTrue(s.recovered())
+        assertFalse(s.recoveryFailed())
+        assertEquals(5, s.balance())
+        assertEquals(Outcome.APPLIED, s.apply(dep("c", 1)))
+        // a recover after a command on a recovered service is the same refusal
+        assertThrows(IllegalStateException::class.java) { s.recover(listOf(dep("d", 7))) }
+        assertTrue(s.recovered())
+        assertEquals(6, s.balance())
+    }
+
+    @Test
+    fun aFailedRecoveryStaysFailedAfterASecondCall() {
+        val s = LedgerService({ }, Spy(), 10)
+        assertThrows(IllegalStateException::class.java) { s.recover(listOf(wd("w", 1))) }
+        assertThrows(IllegalStateException::class.java) { s.recover(emptyList()) }
         assertTrue(s.recoveryFailed())
+        assertFalse(s.recovered())
+        assertThrows(IllegalStateException::class.java) { s.balance() }
+        assertThrows(IllegalStateException::class.java) { s.apply(dep("c", 1)) }
     }
 
     @Test
@@ -258,14 +274,16 @@ class LedgerServiceTest {
     }
 
     @Test
-    fun aRecoverThatThrowsForAnyReasonLeavesTheServiceNotServing() {
-        val s = LedgerService({ }, Spy(), 10)
-        s.recover(listOf(dep("a", 5)))
-        assertEquals(5, s.balance())
-        // its own precondition check is one of the ways recover can throw: the service stops serving, it does not keep a state it cannot vouch for
-        assertThrows(IllegalStateException::class.java) { s.recover(listOf(dep("b", 7))) }
+    fun aRecoverThatThrowsInsideTheFoldLeavesTheServiceNotServing() {
+        val failing =
+            object : Telemetry by Spy() {
+                override fun balance(minorUnits: Long) = throw IllegalArgumentException("telemetry")
+            }
+        val s = LedgerService({ }, failing, 10)
+        assertThrows(IllegalArgumentException::class.java) { s.recover(listOf(dep("a", 5))) }
         assertThrows(IllegalStateException::class.java) { s.apply(dep("c", 1)) }
         assertThrows(IllegalStateException::class.java) { s.balance() }
         assertFalse(s.recovered())
+        assertTrue(s.recoveryFailed())
     }
 }

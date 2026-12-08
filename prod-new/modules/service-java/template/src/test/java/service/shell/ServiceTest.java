@@ -77,6 +77,13 @@ class ServiceTest {
     assertEquals("recovering\n", call(p, "GET", "/readyz").body());
     ledger.recover(java.util.List.of());
     assertEquals(200, call(p, "GET", "/readyz").statusCode());
+    // an embedder's second recover is refused and takes nothing down
+    try {
+      ledger.recover(java.util.List.of());
+    } catch (IllegalStateException expected) {
+      // refused
+    }
+    assertEquals(200, call(p, "GET", "/readyz").statusCode());
     api.stop(1);
 
     LedgerService bad = new LedgerService(e -> {}, obs, 4);

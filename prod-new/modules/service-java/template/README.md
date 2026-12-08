@@ -46,7 +46,7 @@ After replay the window is ordered by each id's LAST journaled application (`See
 unchanged), so an id journaled twice sits at the back as it did live (`anIdJournaledTwiceSitsAtItsLastApplicationAfterRecovery`;
 properties in `RecoveryWindowProperties`: the same window rebuilds the live window in order, a larger one keeps the last distinct
 ids by last occurrence). `recover` runs ONCE, on a fresh service: a second call throws instead of folding
-the journal onto existing state (which would double the balance); it never resets, and ANY throw from `recover` (including this one) leaves the
+the journal onto existing state (which would double the balance); it never resets and touches nothing (a recovered service stays recovered, a failed one stays failed), and a failure INSIDE the fold leaves the
 service not serving. The service FAILS CLOSED: `apply` and `balance` throw `NotServingException` (HTTP 503, body `unavailable`) unless
 recovery has SUCCEEDED, so a service that never called `recover` does not serve from an empty ledger and an empty window (`Main` also
 recovers before `HttpApi.start()`). Readiness includes recovery: `/readyz` answers
@@ -81,7 +81,7 @@ NullAway at error level, JUnit and jqwik tests, the architecture test, and final
 (tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured in a 2-CPU container: on the PREVIOUS head (the whole Gradle home copied for the test run) `make deps` (the one online step) 208 s cold and
 `make check-fast` 102 s, then 83 s on the next run; on an EARLIER head (PR #140, before the ledger change; read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
 (host artifact cache warm) and one `make check-fast` 60 s with the cache filled, with `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red
-as required. On THIS head (restart tests added): `architectureTest` 13 tests and `test` 43 tests, 0 failures; `make check-fast` ok in 70 s with the cache filled and the network off, run through `make` (the canary failed as required). On the head before it (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with Fail-closed pass (the hole: a service that never called `recover` served from an empty ledger and an empty window): `test` 43 tests before, 46 after (3 new), `architectureTest` 13, 0 failures.
+as required. On THIS head (restart tests added): `architectureTest` 13 tests and `test` 43 tests, 0 failures; `make check-fast` ok in 70 s with the cache filled and the network off, run through `make` (the canary failed as required). On the head before it (the ledger seen-id index moved out of core): `architectureTest` 13 tests and `test` 31 tests, 0 failures, about 19 s warm with Fail-closed pass (the hole: a service that never called `recover` served from an empty ledger and an empty window): `test` 43 tests before, 47 after (4 new, one pinning that a second `recover` leaves the service as it was), `architectureTest` 13, 0 failures.
 the network off, with the Gradle steps assembled by hand in the JDK image (the same invocations as the Makefile) rather than run through
 `make check-fast`; the canary was checked by hand (the planted ledger defect failed 22 of 31 tests); the neuter script was not run on this head (it did
 not finish inside the two-minute limit). The preflight alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,

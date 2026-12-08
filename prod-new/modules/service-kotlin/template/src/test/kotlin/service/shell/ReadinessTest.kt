@@ -86,6 +86,10 @@ class ReadinessTest {
             ledger.recover(listOf(Event("a", Kind.DEPOSIT, 5)))
             assertEquals(200, get(port, "/readyz").statusCode())
             assertEquals("5\n", get(port, "/balance").body())
+            // an embedder's second recover is refused and takes nothing down
+            assertThrows(IllegalStateException::class.java) { ledger.recover(emptyList()) }
+            assertEquals(200, get(port, "/readyz").statusCode())
+            assertEquals(200, post(port, "/deposit?id=b&amount=1").statusCode())
         }
         withApi { ledger, port ->
             assertThrows(IllegalStateException::class.java) { ledger.recover(listOf(Event("w", Kind.WITHDRAW, 5))) }

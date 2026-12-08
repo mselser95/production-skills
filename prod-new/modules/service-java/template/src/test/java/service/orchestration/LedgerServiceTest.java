@@ -261,14 +261,6 @@ class LedgerServiceTest {
   }
 
   @Test
-  void recoverRefusesToRunTwiceInsteadOfDoublingTheBalanceAndStopsServing() {
-    LedgerService twice = new LedgerService(e -> {}, new Spy(), 4);
-    twice.recover(List.of(dep("a")));
-    assertThrows(IllegalStateException.class, () -> twice.recover(List.of(dep("a"))));
-    assertThrows(IllegalStateException.class, twice::balance);
-  }
-
-  @Test
   void aServiceIsRecoveredOnlyAfterASuccessfulRecover() {
     LedgerService fresh = new LedgerService(e -> {}, new Spy(), 4);
     assertEquals(false, fresh.recovered());
@@ -397,14 +389,43 @@ class LedgerServiceTest {
   }
 
   @Test
-  void aRecoverThatThrowsForAnyReasonLeavesTheServiceNotServing() {
-    LedgerService s = new LedgerService(e -> {}, new Spy(), 4);
-    s.recover(List.of(dep("a")));
-    assertEquals(1, s.balance());
-    // its own precondition check is one of the ways recover can throw: the service stops serving
-    assertThrows(IllegalStateException.class, () -> s.recover(List.of(dep("b"))));
+  void aRecoverThatThrowsInsideTheFoldLeavesTheServiceNotServing() {
+    Spy failing =
+        new Spy() {
+          @Override
+          public void balance(long minorUnits) {
+            throw new IllegalArgumentException("telemetry");
+          }
+        };
+    LedgerService s = new LedgerService(e -> {}, failing, 4);
+    assertThrows(IllegalArgumentException.class, () -> s.recover(List.of(dep("a"))));
     assertThrows(IllegalStateException.class, () -> s.apply(dep("c")));
     assertThrows(IllegalStateException.class, s::balance);
     assertEquals(false, s.recovered());
+  }
+
+  @Test
+  void aSecondRecoverOnAHealthyServiceThrowsAndLeavesItExactlyAsItWas() {
+    LedgerService s = new LedgerService(e -> {}, new Spy(), 4);
+    s.recover(List.of(dep("a")));
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of(dep("b"))));
+    assertEquals(true, s.recovered());
+    assertEquals(1, s.balance());
+    assertEquals(Outcome.APPLIED, s.apply(dep("c")));
+    // a recover after a command on a recovered service is the same refusal
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of(dep("d"))));
+    assertEquals(true, s.recovered());
+    assertEquals(2, s.balance());
+  }
+
+  @Test
+  void aFailedRecoveryStaysFailedAfterASecondCall() {
+    LedgerService s = new LedgerService(e -> {}, new Spy(), 4);
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of(wd("w", 1))));
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of()));
+    assertEquals(false, s.recovered());
+    assertEquals("recovery failed", s.notReadyReason());
+    assertThrows(IllegalStateException.class, s::balance);
+    assertThrows(IllegalStateException.class, () -> s.apply(dep("c")));
   }
 }

@@ -23,6 +23,8 @@ public final class LedgerService {
   private final SeenWindow seen;
   private Ledger ledger = Ledger.empty();
   private boolean unrecovered;
+  // recovered and unrecovered each flip at most once and never back: once recover has finished, the
+  // service's state is final
   private boolean recovered;
   private boolean used;
 
@@ -45,19 +47,21 @@ public final class LedgerService {
    * throws {@link IllegalStateException} naming the entry, and the service then refuses every
    * command instead of serving a ledger rebuilt from part of the journal. The service FAILS CLOSED:
    * {@link #apply} and {@link #balance} throw {@link NotServingException} unless recovery has
-   * SUCCEEDED, and any way this method throws (including its own precondition: it runs once, before
-   * any command) leaves the service not serving.
+   * SUCCEEDED, and a failure INSIDE the fold leaves the service not serving for good. A second call
+   * throws before touching anything: a recovered service stays recovered, a failed one stays
+   * failed.
    */
   public synchronized void recover(Iterable<Event> journaled) {
-    boolean fresh = !used;
+    if (used) {
+      // thrown BEFORE any state change: a second call leaves the service exactly as it was
+      // (recovered stays
+      // recovered, failed stays failed); folding a journal onto existing state would double the
+      // balance
+      throw new IllegalStateException("recover runs once, on a fresh service, before any command");
+    }
     used = true;
     boolean ok = false;
     try {
-      if (!fresh) {
-        // folding a journal onto existing state would double the balance: refuse, and stop serving
-        throw new IllegalStateException(
-            "recover runs once, on a fresh service, before any command");
-      }
       int index = 0;
       for (Event e : journaled) {
         Decision d = ledger.decide(e, false);
@@ -74,8 +78,7 @@ public final class LedgerService {
       recovered = true;
     } finally {
       if (!ok) {
-        // ANY way recover throws leaves the service not serving, for good
-        recovered = false;
+        // a failure INSIDE the fold leaves the service not serving, for good
         unrecovered = true;
       }
     }

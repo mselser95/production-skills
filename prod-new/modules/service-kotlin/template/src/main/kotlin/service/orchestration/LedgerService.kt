@@ -21,6 +21,7 @@ class LedgerService(
 
     private enum class Recovery { NONE, RUNNING, DONE, FAILED }
 
+    // NONE -> RUNNING -> DONE or FAILED, once: DONE and FAILED are terminal, nothing ever leaves them (only a failure INSIDE the fold sets FAILED)
     @Volatile private var recovery = Recovery.NONE
 
     /**
@@ -69,19 +70,17 @@ class LedgerService(
      * occurrence, as it was live. An entry the core refuses (an invalid event, or one the balance could not take) means
      * the journal is corrupt: this throws [IllegalStateException] naming the entry's index and id (never an amount),
      * publishes nothing, and the service then refuses [apply] and [balance] rather than serve a ledger rebuilt from
-     * part of the journal. Any way [recover] throws (a corrupt entry, a failing journal iterator or counter, or its own
-     * precondition: it runs ONCE, on a service that has not served, before the first command) leaves the service NOT
-     * serving, and a failed recovery is final.
+     * part of the journal. A failure INSIDE the fold (a corrupt entry, a failing journal iterator or counter) leaves the
+     * service NOT serving, and a failed recovery is final. A second call throws before touching anything: a recovered
+     * service stays recovered, a failed one stays failed.
      */
     @Synchronized
     fun recover(journal: Iterable<Event>) {
-        val fresh = recovery == Recovery.NONE
-        if (fresh) {
-            recovery = Recovery.RUNNING
-        }
+        // the precondition is thrown BEFORE any state change: a second call leaves the service exactly as it was (DONE stays DONE, FAILED stays FAILED)
+        check(recovery == Recovery.NONE) { "recover runs once, on a fresh service, before the first command" }
+        recovery = Recovery.RUNNING
         var succeeded = false
         try {
-            check(fresh) { "recover runs once, on a fresh service, before the first command" }
             var index = 0
             for (event in journal) {
                 val decision = ledger.decide(event, false)
