@@ -4,7 +4,7 @@ cite: paper:beyondcorp
 evidence: moderate
 thresholds: derived
 decision: whether access to internal services is granted by network location or by user identity and device state checked on every request
-tools: infra-kubernetes, service-go
+tools: infra-kubernetes
 related: authorization-model-choice, multi-tenancy-data-isolation
 ---
 ## When

@@ -4,7 +4,7 @@ cite: paper:dotted-version-vectors
 evidence: moderate
 thresholds: derived
 decision: how leaders exchange writes (all-to-all, star, ring) and what ordering metadata each choice needs
-tools: db-postgres, db-cassandra
+tools: none
 related: multi-region-write-topology, conflict-resolution-multi-writer, causal-consistency-across-regions, disconnected-writes-and-merge-procedures, leaderless-quorum-stores
 ---
 ## When

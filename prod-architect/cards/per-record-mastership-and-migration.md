@@ -4,7 +4,7 @@ cite: paper:pnuts
 evidence: moderate
 thresholds: derived
 decision: which region masters each record, how a record's master moves when its writers move, and which read calls a client may use against a lagging local replica
-tools: db-cassandra
+tools: none
 related: multi-region-write-topology, leader-follower-read-consistency, causal-consistency-across-regions, consistency-model-choice
 ---
 ## When

@@ -52,4 +52,4 @@ Log capture buys completeness, commit order and no write amplification in the ap
 - Log reader producing to a broker, built with broker-kafka: wins when several consumers need the same changes and replay.
 - Outbox table in the database, built with db-postgres: wins when events are business messages and one consumer reads them.
 - Warehouse-side polling of snapshots: none in tree.
-- Transactional outbox with a polling relay, as the overlay of db-postgres (`db/outbox`): wins when the event is a business message at one relay's volume; it promises at-least-once and order per key only, and its shipped sinks are a file and test doubles, so a broker sink is yours to write; see outbox-relay-delivery-contract.
+- Transactional outbox overlay of db-postgres: see outbox-relay-delivery-contract for when it wins and what it does not promise.

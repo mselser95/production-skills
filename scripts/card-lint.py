@@ -7,7 +7,7 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
   --also DIR     extra cards dir whose ids satisfy related/superseded_by links (repeatable)
   --dump         also print one "CARD<TAB>id<TAB>cites<TAB>tools<TAB>superseded_by<TAB>header_cite<TAB>bullet_cites<TAB>bullet_hashes<TAB>decision_tools" line per card of
                  CARDS_DIR (comma-joined; cites = header cite + Choose/Avoid cites, base before the first '.'; tools = header,
-                 [tools:] and Alternatives ids; decision_tools = header and [tools:] ids only; header_cite = the header cite's base; bullet_cites = src:N, N = distinct
+                 [tools:] and Alternatives ids; decision_tools = header and Choose-bullet [tools:] ids only; header_cite = the header cite's base; bullet_cites = src:N, N = distinct
                  Choose/Avoid/Failure-modes bullets citing src)
   Library-wide [own:] checks over CARDS_DIR (rules in SCHEMA.md "Reasons"): no tail of >= 4 words shared by more than
   TAIL_MAX reasons, and filler reasons capped by '# max-filler: N' in CARDS_DIR/ratchet.tsv (absent = 0).
@@ -190,7 +190,8 @@ def card_refs(hdr, body, mids):
             for tl in BULLET_TOOLS_RE.findall(b):
                 for t in csv(tl):
                     add(tools, t)
-                    add(dtools, t)
+                    if s == "Choose":  # a tool on an Avoid bullet is what NOT to use there: it is no implementation of the choice
+                        add(dtools, t)
     if sec["Alternatives"]:
         for b in bullets(sec["Alternatives"]):
             for m in sorted(mids):

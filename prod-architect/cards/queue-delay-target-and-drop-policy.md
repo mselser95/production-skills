@@ -4,7 +4,7 @@ cite: paper:controlling-queue-delay
 evidence: strong
 thresholds: derived
 decision: whether a work queue is bounded by its length or by how long an item waits, and what is dropped when waiting passes the limit
-tools: cache-redis, service-go
+tools: none
 related: rate-limiting-and-admission-control, backpressure-and-overload, latency-percentiles-and-slo-budgets, staged-event-driven-concurrency, job-queue-priority-lanes-and-leases, queue-backlog-based-worker-scaling, durable-stream-consumer-groups-vs-broker
 ---
 ## When

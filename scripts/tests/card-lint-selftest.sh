@@ -387,6 +387,11 @@ dtline2="$(run "$tmp/dtl2" --index "$idx" --dump | grep "^CARD${T}replication-la
 if [ "$(awk -F'\t' '{ print $9 }' <<<"$dtline2")" = "db-postgres,cache-redis" ]; then pass; else fail "decision tools column keeps [tools:] bullets: $dtline2"; fi
 if [ "$(awk -F'\t' '{ print NF }' <<<"$dtline")" = 9 ] && [ "$(awk -F'\t' '{ print ($4 != "" && $9 == "" && $4 !~ /none/) }' <<<"$dtline")" = 1 ]; then pass; else fail "decision tools column: $dtline"; fi
 
+# a [tools:] on an AVOID bullet is not a tool of the decision: column 9 stays empty, column 4 keeps it
+fresh dtl3; sed -i.bak 's/^tools: .*/tools: none/;s/ \[tools: [^]]*\]//g;/^- Serving/s/$/ [tools: db-postgres]/' "$tmp/dtl3/$a"; rm -f "$tmp"/dtl3/*.bak
+dtline3="$(run "$tmp/dtl3" --index "$idx" --dump | grep "^CARD${T}replication-lag-reads")"
+if [ "$(awk -F'\t' '{ print ($4 ~ /db-postgres/ && $9 == "") }' <<<"$dtline3")" = 1 ]; then pass; else fail "avoid-bullet tool counted as a decision tool: $dtline3"; fi
+
 # decision-bullet counting for coverage: once per bullet whatever the tags, identical bullets once, struck/quoted text and
 # Alternatives never; the fixture card counts 5 for ddia2:ch05 before and after these four tricks
 fresh cnt

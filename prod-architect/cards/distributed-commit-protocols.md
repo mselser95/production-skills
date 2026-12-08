@@ -4,7 +4,7 @@ cite: paper:consensus-on-transaction-commit
 evidence: strong
 thresholds: derived
 decision: whether an atomic commit across several databases uses two-phase commit, a consensus-replicated commit, or no atomic commit at all
-tools: db-postgres, db-mysql
+tools: none
 related: cross-service-transactions, isolation-level-choice, consensus-when-you-need-it, idempotency-and-retries, deterministic-transaction-ordering
 ---
 ## When

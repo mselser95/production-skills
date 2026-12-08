@@ -4,7 +4,7 @@ cite: paper:cockroachdb
 evidence: moderate
 thresholds: derived
 decision: how many partitions to create up front and what size band triggers a split or merge
-tools: cache-redis
+tools: none
 related: partitioning-and-rebalancing, shard-assignment-function, shard-key-choice-by-access-pattern, auto-sharding-service, hot-key-and-skew-mitigation
 ---
 ## When

@@ -4,7 +4,7 @@ cite: paper:bigtable
 evidence: moderate
 thresholds: derived
 decision: which attribute (or composite) becomes the shard key, given ordered scans, hot writes and cardinality
-tools: db-cassandra, service-go, db-dynamodb
+tools: db-cassandra, db-dynamodb
 related: shard-assignment-function, hot-key-and-skew-mitigation, partitioning-and-rebalancing, sharded-secondary-indexes-and-routing, auto-sharding-service, global-limits-and-aggregates-across-shards, partition-count-and-size-targets, key-value-table-key-design
 ---
 ## When

@@ -4,7 +4,7 @@ cite: paper:craq
 evidence: moderate
 thresholds: derived
 decision: in a chain-replicated store, whether reads go only to the tail, to any node with a commit check, or to any node with relaxed consistency
-tools: db-postgres, db-cassandra
+tools: none
 related: leader-failover-and-sync-replication, leader-follower-read-consistency, linearizability-scope-and-verification, hot-key-and-skew-mitigation
 ---
 ## When

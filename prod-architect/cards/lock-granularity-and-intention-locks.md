@@ -4,7 +4,7 @@ cite: paper:granularity-of-locks
 evidence: strong
 thresholds: derived
 decision: at what level (row, page, table) a transaction should lock, and how coarse and fine locks coexist without scanning every row lock
-tools: db-postgres, db-mysql, db-sqlserver
+tools: none
 related: deadlock-avoidance-and-lock-ordering, serializable-implementation-choice, lost-update-prevention-choice, long-read-snapshot-and-vacuum-horizon
 ---
 ## When

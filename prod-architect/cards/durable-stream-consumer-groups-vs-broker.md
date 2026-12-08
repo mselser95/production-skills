@@ -4,7 +4,7 @@ cite: paper:queues-databases
 evidence: moderate
 thresholds: derived
 decision: whether a durable work queue is a stream with consumer groups on the cache engine (a separate persistent instance), a queue table, or a broker, and what a crash loses on each
-tools: cache-redis, db-postgres, broker-kafka, broker-sqs, broker-rabbitmq
+tools: cache-redis, broker-kafka, broker-sqs, broker-rabbitmq
 related: log-vs-queue-messaging, queue-in-the-database, queue-delay-target-and-drop-policy, idempotency-and-retries
 ---
 ## When
@@ -20,9 +20,9 @@ Scale: The persistent instance loses up to about 1 s of acknowledged writes on a
 - Treating the stream as exactly-once: a dead letter can be written twice after a crash between its append and the acknowledgement of the original, so the reader dedupes. [own: the module states no exactly-once]
 - Counting on replication for durability: it is asynchronous, so an acknowledged write that never reached the replica is lost on failover, and waiting for replicas narrows that window without closing it. [own: the module documents this and did not run replication]
 ## Trade-offs
-A stream is the cheapest durable queue where a cache engine already runs, and it ties queue capacity to one instance's memory, so one stuck entry holds the whole stream behind it and a full instance refuses producers instead of dropping work. A broker costs a system to run and removes the memory bound. Reverse to a broker when the backlog nears 60 percent of the instance's memory limit.
+A stream is the cheapest durable queue where a cache engine already runs, and it ties queue capacity to one instance's memory, so one stuck entry holds back trimming and so memory (delivery of other entries continues) and a full instance refuses producers instead of dropping work. A broker costs a system to run and removes the memory bound. Reverse to a broker when the backlog age or size approaches the memory limit; the module sets no such ratio, so any percentage you pick (for example half of the limit) is a convention of yours, not a measured figure.
 ## Failure modes
-- One stuck entry holds the stream: detect with the pending-stuck alert (pending count flat and deliveries flat) and page on it.
+- One stuck entry holds back trimming, so memory grows: detect with the pending-stuck alert (pending count flat and deliveries flat) and page on it.
 - Work deleted by an operator or a blind trim: detect with the entries-lost invariant (stream length below undelivered plus pending).
 - A janitor that died: detect with its up series and its last-sweep timestamp going stale.
 - Not proven by the module: a host crash or power loss, replication and failover, and an alert delivered end to end were not run; the ACL cannot stop a producer from trimming the queue, and one instance means no cluster key rules.

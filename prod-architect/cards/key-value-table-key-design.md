@@ -18,13 +18,13 @@ Scale: One partition serves about 3000 read and 1000 write capacity units per se
 - Choose on-demand billing until traffic is known; move to provisioned only when the steady rate has been predictable for 4 weeks or more and sustained use would stay above about 30 percent of what you provision. [own: the module's stated rule, planning figures to replace with your own measurement]
 ## Avoid
 - A Scan on a request path; allow one only as a marked offline job under its own narrow role. [own: a scan cost grows with the table, not with the answer]
-- Reading your own write from a secondary index; those reads are eventually consistent only, so poll to convergence or read the table. [own: the index lags the table by an unbounded interval]
+- Reading your own write from a global secondary index; those reads are eventually consistent only (a local index allows consistent reads, a vendor rule the module does not exercise), so poll to convergence or read the table. [own: the index lags the table by an unbounded interval]
 - Storing blobs in items; keep the bytes in an object store and a pointer here. [own: an item over 400 KB is refused outright]
 ## Trade-offs
-One table with overloaded keys answers the listed patterns at predictable cost and refuses everything else: a new question needs a new index or a backfill, not a new query. A relational store answers questions nobody listed at the price of a planner, a primary to size and vacuum work. Move back to a relational store the first time two new access patterns arrive in one quarter that no key can answer.
+One table with overloaded keys answers the listed patterns at predictable cost and refuses everything else: a new question needs a new index or a backfill, not a new query. Table keys and local indexes cannot be changed after creation (the unit refuses a changed key schema; the local-index rule is vendor documentation), so the pattern table must be right before the first deploy. A relational store answers questions nobody listed at the price of a planner, a primary to size and vacuum work. Move back to a relational store the first time two new access patterns arrive in one quarter that no key can answer.
 ## Failure modes
 - Throttling on a hot partition: detect with the throttled-request metric per table and index, and alarm on any sustained rate.
-- A secondary index that lags its table: detect with the index replication delay metric and alarm above the freshness promise.
+- A global secondary index that lags its table: detect with the index replication delay metric and alarm above the freshness promise.
 - Expired idempotency items still readable after their time: detect by a read that returns an item with a past expiry, and make every read filter it.
 - Not proven by the module: it tests on an emulator that ignores capacity, signatures, throttling and real concurrency, so ceilings, retries under contention and cost at volume are measurements to take in the service.
 ## Alternatives

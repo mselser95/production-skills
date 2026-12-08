@@ -4,7 +4,7 @@ cite: paper:serverless-one-step-forward
 evidence: moderate
 thresholds: derived
 decision: whether a data-heavy or stateful workload can run on functions at all, given that functions are short-lived, cannot address each other and ship data to the code
-tools: service-go, service-node, infra-kubernetes
+tools: infra-kubernetes
 related: deployment-substrate-choice, service-runtime-choice, cold-start-and-image-distribution, durable-workflow-execution
 ---
 ## When

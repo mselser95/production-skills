@@ -4,7 +4,7 @@ cite: paper:haystack
 evidence: moderate
 thresholds: derived
 decision: whether many small immutable objects are stored one per file or packed into large volume files with a compact in-memory index
-tools: db-postgres
+tools: none
 related: blob-and-object-storage, warm-blob-tiering-by-temperature, partitioning-and-rebalancing, cache-sizing-and-admission
 ---
 ## When

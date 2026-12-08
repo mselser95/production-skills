@@ -4,7 +4,7 @@ cite: paper:dynamo
 evidence: moderate
 thresholds: derived
 decision: how to handle a key or partition that receives disproportionate load
-tools: cache-patterns, cache-redis, db-postgres, db-dynamodb
+tools: cache-patterns, cache-redis, db-postgres
 related: partitioning-and-rebalancing, cache-aside-and-invalidation, load-balancing-strategy, rate-limiting-and-admission-control, lsm-compaction-strategy-choice, parallel-scan-work-distribution, sampled-load-choice-and-stale-signal, shard-assignment-function, sharded-secondary-indexes-and-routing, auto-sharding-service, per-tenant-capacity-and-admission, read-repair-and-anti-entropy-cadence, shard-key-choice-by-access-pattern, partition-count-and-size-targets, batch-join-and-skew-strategy, consumer-parallelism-and-partition-count, stream-partition-key-and-ordering-scope, coordination-free-lattice-store, read-from-any-chain-replica, stampede-protection-choice, cache-effectiveness-and-when-not-to-cache, key-value-table-key-design
 ---
 ## When

@@ -4,7 +4,7 @@ cite: paper:semantic-versioning-breaking-changes
 evidence: moderate
 thresholds: derived
 decision: how to evolve an API, an event schema or a database schema without breaking consumers you do not deploy together with
-tools: service-go, service-node, service-python, service-rust, web-react
+tools: service-go, service-node, service-python, service-rust
 related: online-schema-change, idempotency-and-retries, encoding-and-schema-evolution, schema-change-snapshot-versions
 ---
 ## When

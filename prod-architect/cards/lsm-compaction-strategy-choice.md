@@ -5,7 +5,7 @@ edition: 2e
 evidence: moderate
 thresholds: derived
 decision: how an LSM-based store merges its sorted files, trading write amplification against read cost and space
-tools: db-clickhouse, db-postgres, db-cassandra
+tools: db-clickhouse, db-cassandra
 related: btree-vs-lsm, hot-key-and-skew-mitigation, lsm-compaction-and-cleaning-budget, large-value-separation-in-lsm
 ---
 ## When

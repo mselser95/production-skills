@@ -5,7 +5,7 @@
 #       or (b) it is the header `cite:` of a live card that ALSO cites it in >= 1 of its own decision bullets. A header cite
 #       alone, or any number of bullets in one card, covers nothing;
 #   (2) every module under prod-new/modules (id from module.json) is a TOOL of >= 1 live card's decision (the header `tools:` or a
-#       `[tools:]` on a Choose/Avoid bullet; a mention in Alternatives alone is not a tool), or ledgered;
+#       `[tools:]` on a Choose bullet; a mention in Alternatives or on an Avoid bullet is not a tool), or ledgered;
 #   (3) every card's cites resolve (delegated: the card lint must pass);
 #   (4) a superseded card (superseded_by set) is not coverage.
 #   (5) THIN sources (covered by exactly the minimum: rule (b) with no second card, or rule (a) with exactly 2 cards and no

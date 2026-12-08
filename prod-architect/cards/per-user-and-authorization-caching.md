@@ -4,7 +4,7 @@ cite: paper:zanzibar
 evidence: moderate
 thresholds: derived
 decision: whether and where per-user data and authorization decisions may be cached, under which key and for how long, without showing one user another's data or honouring a revoked right
-tools: cache-patterns, cache-redis
+tools: cache-patterns
 related: authorization-model-choice, edge-cache-keys-and-ttl-policy, cache-key-design-and-versioning, cache-consistency-at-scale, read-through-and-refresh-ahead-choice
 ---
 ## When
