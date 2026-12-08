@@ -9,7 +9,7 @@ import { ADVICE, ALLOW, ALLOWED_AMBIENT, ALLOW_LIST_RULES, APP_GLOBALS, CLIENT_V
 import type { AllowEntry, Finding, Rule } from './support/rules.ts';
 
 /** The number of entries on ALLOW in test/support/rules.ts. Pinned HERE, a second place: an entry added without bumping this (or this bumped without an entry) is RED. */
-const ALLOW_COUNT = 1;
+const ALLOW_COUNT = 2;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rel = (p: string): string[] => (readdirSync(join(root, p), { recursive: true, encoding: 'utf8' }) as string[]).filter((f) => /\.\w+$/.test(f) && !f.includes('node_modules'));
@@ -299,7 +299,7 @@ describe('the guard\'s lists are exactly these (an addition shows in two places)
     expect([...CLIENT_VALUES]).toEqual(['describeError', 'parseBase']);
     expect([...REMOTE_MAKERS]).toEqual(['useRemote.ts', 'openRemote.ts']);
     expect([...REMOTE_OPENERS]).toEqual(['DataView.tsx']);
-    expect(ALLOWED_AMBIENT).toEqual({ 'main.tsx': ['document'], 'wiring.ts': ['globalThis'] });
+    expect(ALLOWED_AMBIENT).toEqual({ 'main.tsx': ['document'], 'wiring.ts': ['globalThis'], 'safeTarget.ts': ['decodeURIComponent'], 'navigation.ts': ['history', 'window'] });
   });
 });
 

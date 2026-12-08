@@ -27,6 +27,9 @@ function scan(files: Files, pattern: RegExp, why: string, only: (path: string) =
 /** The one shape a bound href/src/action may take: a single call of linkTarget or appTarget, anchored at both ends (parentheses balanced to two levels inside). */
 const CHECKED_BINDING = /^(?:linkTarget|appTarget)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)$/;
 
+/** The ambient declaration files of the app, an EXACT list (not a glob): a third one could `declare module` over the validator. */
+export const AMBIENT_FILES: readonly string[] = ['src/env.d.ts', 'src/shims.d.ts'];
+
 export const ENV_NAMES = ['VITE_API_BASE_URL'] as const;
 
 export const RULES: Readonly<Record<string, Rule>> = {
@@ -170,10 +173,11 @@ export const RULES: Readonly<Record<string, Rule>> = {
     // `as const`, an overload signature, `declare`, and any MENTION of the type SafeTarget outside the validator and the wrapper file. A .vue file never imports the wrappers.
     for (const [path, text] of srcFiles(f)) {
       if (path === 'src/safeTarget.ts') continue;
-      const ambient = path.endsWith('.d.ts');
+      const ambient = AMBIENT_FILES.includes(path);
       lines(stripComments(text)).forEach((l, i) => {
         const bad = (why: string): number => out.push(hit(path, i + 1, why));
         const code = /^\s*(?:import\b|export\s*\{|export\s*\*)/.test(l) ? l.replace(/\b\w+\s+as\s+\w+/g, '') : l; // `import { a as b }` renames, it does not assert
+        if (/\btypeof\s+(?:safeTarget|appTarget|linkTarget|navigate|replaceWith|openWindow|pushHistory|replaceHistory)\b/.test(l)) bad('typeof on a validator or a wrapper (ReturnType<typeof safeTarget>, Parameters<typeof navigate>[0]) names the brand indirectly: call the validator inline');
         if (!ambient && path !== 'src/navigation.ts' && /\bSafeTarget\b/.test(l)) bad('SafeTarget is named only in src/safeTarget.ts and src/navigation.ts: call safeTarget(...) / appTarget(...) / linkTarget(...) inline');
         if (/\bas\s+(?!const\b)[A-Za-z_{(\[]/.test(code)) bad('a type assertion (x as T) forges or launders a type: narrow with a check (only `as const` is allowed)');
         if (!path.endsWith('.vue') && /(?:[=(,:?]|\breturn)\s*<\s*[A-Za-z_][\w.]*(?:\[\])?\s*>\s*[\w(\[{'"`]/.test(l)) bad('a type assertion (<T>x) forges or launders a type');
@@ -181,6 +185,11 @@ export const RULES: Readonly<Record<string, Rule>> = {
         if (!ambient && /\bdeclare\b/.test(l)) bad('declare in app code: a declared function, variable or module has no body the checker can see');
         if (path.endsWith('.vue') && /\bfrom\s+['"][^'"]*navigation\.ts['"]/.test(l)) bad('a .vue file may not import the navigation wrappers: call them from a .ts composable, where the type-aware lint pass runs');
       });
+    }
+    // Only the two listed ambient declaration files may exist, and no script file (.js, .mjs, .cjs) may sit under src: ESLint and the type checker would not see it as TypeScript.
+    for (const path of Object.keys(f)) {
+      if (path.startsWith('src/') && /\.d\.ts$/.test(path) && !AMBIENT_FILES.includes(path)) out.push(`${path}: an ambient declaration file that is not on the exact list (${AMBIENT_FILES.join(', ')})`);
+      if (path.startsWith('src/') && /\.(?:js|mjs|cjs)$/.test(path)) out.push(`${path}: a script file under src: app code is TypeScript or Vue, which the lint and the type check read`);
     }
     // a meta refresh navigates from the page itself
     const html = f['index.html'];

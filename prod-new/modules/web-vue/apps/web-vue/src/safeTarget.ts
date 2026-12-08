@@ -34,14 +34,14 @@ const FORBIDDEN = /[\x00-\x20\x7f-\x9f\xa0\u{2028}\u{2029}\u{feff}]/u;
 // A DECODED form may hold a space (a legitimate `/a%20b`), but no control character: `%0a`, `%09` and `%00` are refused.
 const FORBIDDEN_DECODED = /[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}\u{feff}]/u;
 const MAX_DECODES = 3;
-const BASE = 'https://app.invalid';
+const BASE = 'http://localhost'; // only a parse base for in-app paths: the origin is compared, nothing is ever requested
 const MAILTO_PARAMS: readonly string[] = ['subject', 'body'];
 
 /** Every form the input takes after 0 to MAX_DECODES rounds of percent-decoding; `null` when a round cannot decode (a lone `%` is kept as text, a malformed escape ends the decoding). */
 function decodings(input: string): string[] {
   const out = [input];
   let current = input;
-  for (let i = 0; i < MAX_DECODES; i += 1) {
+  while (out.length <= MAX_DECODES) {
     let next: string;
     try {
       next = decodeURIComponent(current);
@@ -67,14 +67,14 @@ function mailto(rest: string): SafeTarget | null {
   if (q === -1) return brand('mailto:' + address);
   const seen = new Set<string>();
   const pairs: string[] = [];
-  for (const pair of rest.slice(q + 1).split('&')) {
+  for (const pair of rest.slice(q).slice(1).split('&')) {
     const eq = pair.indexOf('=');
     const key = (eq === -1 ? pair : pair.slice(0, eq)).toLowerCase();
     if (eq === -1 || !MAILTO_PARAMS.includes(key) || seen.has(key)) return null;
     seen.add(key);
     let value: string;
     try {
-      value = decodeURIComponent(pair.slice(eq + 1));
+      value = decodeURIComponent(pair.slice(eq).slice(1));
     } catch {
       return null;
     }
@@ -105,7 +105,7 @@ export function safeTarget(raw: unknown, options: SafeTargetOptions = {}): SafeT
     } catch {
       return null;
     }
-    const canonical = parsed.pathname + parsed.search + parsed.hash;
+    const canonical = `${parsed.pathname}${parsed.search}${parsed.hash}`;
     if (parsed.origin !== BASE || !canonical.startsWith('/') || canonical.startsWith('//') || canonical.includes('\\')) return null;
     return brand(canonical);
   }

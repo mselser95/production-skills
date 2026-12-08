@@ -123,6 +123,9 @@ red copy-sync "the page flows drift" $A/e2e/flows.yaml 'id: F6' 'id: F7'
 red copy-sync "a comment in a copied code file is a drift too (byte-equal, no comment stripping)" $A/src/config.ts '/** One request, from the first byte' '/** (a harmless extra comment) One request, from the first byte'
 red copy-sync "an allowed origin hidden between a /* in a string and a */ in another" $A/src/config.ts "const LOCAL_ORIGINS = ['http://localhost', 'http://127.0.0.1'];" "const LOCAL_ORIGINS = ['http://localhost', 'http://127.0.0.1/*', 'http://evil.test', '*/'];"
 red copy-sync "constants.ts drifts" $A/e2e/support/constants.ts 'export const APP_PORT = 4173;' 'export const APP_PORT = 4180;'
+red copy-sync "the validator drifts from web-react's copy" $A/src/safeTarget.ts "const MAX_DECODES = 3;" "const MAX_DECODES = 4;"
+red copy-sync "the wrapper drifts from web-react's copy" $A/src/navigation.ts "'noopener,noreferrer'" "'noopener'"
+red copy-sync "the validator tests drift from web-react's copy" $A/test/safeTarget.test.ts "for (const ok of ['/', " "for (const ok of ['/x', "
 # ---- ds-consumption
 red ds-consumption "the css export is gone" prod-new/modules/design-system/packages/ui/package.json ',
     "./css/*": "./src/components/*/*.css"' ''
@@ -166,7 +169,7 @@ red budget "the gate stops failing" $A/scripts/budget.ts 'process.exit(bad === 0
 red budget "the budget is off the CI path (e2e no longer ends with it)" $PJ ' && node scripts/budget.ts .e2e-out/main"' '"'
 red budget "the build no longer runs the budget" $PJ 'vite build && node scripts/budget.ts dist' 'vite build'
 red csp "the dev page keeps the policy (no dev plugin)" $A/vite.config.ts "apply: 'serve'" "apply: 'build'"
-red lint-config "the object v-bind is no longer refused in app code" $A/eslint.config.js "...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX, NO_BRAND_NAME]" "...NO_DYNAMIC, ...CAST_SYNTAX, NO_BRAND_NAME]"
+red lint-config "the object v-bind is no longer refused in app code" $A/eslint.config.js "...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY]" "...NO_DYNAMIC, ...CAST_SYNTAX, NO_BRAND_NAME, NO_BRAND_QUERY]"
 red lint-config "<component> is no longer refused" $A/eslint.config.js "VElement[name='component']" "VElement[name='componentx']"
 red ds-consumption "Button lets the caller's aria win while loading" $A/src/ui/Button.vue 'defineOptions({ inheritAttrs: false });' ''
 red guard "a rule the guard must keep is dropped (v-bind-object)" $A/test/support/rules.ts "  'v-bind-object': (f) =>" "  'v-bind-object-x': (f) =>"
@@ -177,7 +180,7 @@ red navigation-sink "the validator accepts any https origin" $A/src/safeTarget.t
 red navigation-sink "the validator drops the scheme allow-list on decoded forms" $A/src/safeTarget.ts "name !== 'https' && name !== 'mailto'" "name !== 'javascript' && name !== 'mailto'"
 red navigation-sink "the validator tests are thinned (no encoded prefix case)" $A/test/safeTarget.test.ts '%2Fevil' '%2Fgood'
 red navigation-sink "ESLint stops refusing the sink names" $A/eslint.config.js "...SINK_GLOBALS], 'no-restricted-syntax'" "], 'no-restricted-syntax'"
-red navigation-sink "ESLint lets any file use the sinks (the wrapper-only ignore list changes)" $A/eslint.config.js "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts', 'src/**/*.d.ts']" "ignores: ['src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts', 'src/**/*.d.ts']"
+red navigation-sink "ESLint lets any file use the sinks (the wrapper-only ignore list changes)" $A/eslint.config.js "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts', 'src/env.d.ts', 'src/shims.d.ts']" "ignores: ['src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts', 'src/env.d.ts', 'src/shims.d.ts']"
 red navigation-sink "the guard rule is dropped" $A/test/support/rules.ts "  'navigation-sink': (f) => {" "  'navigation-sink-x': (f) => {"
 red navigation-sink "the binding rule is no longer anchored at the start" $A/test/support/rules.ts 'const CHECKED_BINDING = /^(?:linkTarget|appTarget)' 'const CHECKED_BINDING = /(?:linkTarget|appTarget)'
 red navigation-sink "the brand is removed (a plain string would compile)" $A/src/safeTarget.ts 'export type SafeTarget = string & { readonly [BRAND]: true };' 'export type SafeTarget = string;'
@@ -202,6 +205,11 @@ red navigation-sink "the type-aware pass stops refusing an unsafe return" $A/esl
 red navigation-sink "the type-aware pass stops refusing an unsafe call" $A/eslint.typed.config.js "'@typescript-eslint/no-unsafe-call': 'error'" "'@typescript-eslint/no-unsafe-call': 'off'"
 red navigation-sink "the type-aware pass stops refusing unsafe member access" $A/eslint.typed.config.js "'@typescript-eslint/no-unsafe-member-access': 'error'" "'@typescript-eslint/no-unsafe-member-access': 'off'"
 red navigation-sink "the type SafeTarget may be named everywhere again" $A/eslint.config.js "const NO_BRAND_NAME = {" "const NO_BRAND_NAME_GONE = {"
+red navigation-sink "the type-query ban is dropped (typeof on the validators)" $A/eslint.config.js "const NO_BRAND_QUERY = {" "const NO_BRAND_QUERY_GONE = {"
+red navigation-sink "ambient files become a glob again" $A/eslint.config.js "{ files: ['src/env.d.ts', 'src/shims.d.ts']" "{ files: ['src/**/*.d.ts']"
+redfile navigation-sink "a script file under src" "echo 'export const a = 1;' > $A/src/extra.mjs"
+redfile navigation-sink "a third ambient declaration file" "echo 'export {};' > $A/src/extra.d.ts"
+red navigation-sink "the exact ambient list is dropped from the guard" $A/test/support/rules.ts "export const AMBIENT_FILES: readonly string[] = ['src/env.d.ts', 'src/shims.d.ts'];" "export const AMBIENT_FILES: readonly string[] = [];"
 # ---- tests discipline
 red provenance "a test without the header" $A/test/Button.test.ts '// provenance: candidate;' '// note: candidate;'
 red no-skip "a skipped test" $A/test/Button.test.ts "it('type is passed through (submit)'" "it.skip('type is passed through (submit)'"

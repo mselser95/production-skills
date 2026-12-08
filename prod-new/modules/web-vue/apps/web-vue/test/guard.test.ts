@@ -46,7 +46,7 @@ const FIXTURES: Record<string, { bad: Files; good: Files }> = {
   'raw-css': { bad: { 'src/app.css': 'p { color: #fff; }' }, good: { 'src/app.css': 'p { color: var(--ds-color-text-primary); margin: 0; }' } },
   'blank-target': { bad: { 'src/A.vue': '<template><a href="/x" target="_blank">x</a></template>' }, good: { 'src/A.vue': '<template><a href="/x" target="_blank" rel="noopener noreferrer">x</a></template>' } },
   'url-binding': { bad: { 'src/A.vue': '<template><a :href="user.url">x</a></template>' }, good: { 'src/A.vue': '<template><a :href="appTarget(\'/accounts/{id}\', { id })">x</a><a :href="linkTarget(user.url)">y</a></template>' } },
-  'navigation-sink': { bad: { 'src/a.ts': 'window.location = userInput;' }, good: { 'src/navigation.ts': 'window.location.assign(target);', 'src/a.ts': 'const text = value.replace("a", "b"); reopen(x); isOpen(x);' } },
+  'navigation-sink': { bad: { 'src/a.ts': 'window.location = userInput;' }, good: { 'src/navigation.ts': 'window.location.assign(target);', 'src/a.ts': 'const kind = typeof value === "string"; const text = value.replace("a", "b"); reopen(x); isOpen(x);' } },
   'navigation-wrapper': { bad: { 'src/navigation.ts': 'export function go(u: string): void { location.assign(u); }' }, good: { 'src/navigation.ts': 'export function go(target: SafeTarget): void { location.assign(target); }\nexport type Navigator = Pick<Location, "assign">;' } },
   'v-bind-object': { bad: { 'src/screens/A.vue': '<template><a v-bind="attrs">x</a></template>' }, good: { 'src/ui/B.vue': '<template><a v-bind="attrs">x</a></template>' } },
   'dynamic-component': { bad: { 'src/A.vue': '<template><component :is="tag" /></template>' }, good: { 'src/A.vue': '<template><DataView /></template>' } },
@@ -74,6 +74,13 @@ describe('the real tree', () => {
 /** More bypasses of the same rules, each of which must be refused (found by reading the rules; every one was run). */
 const MORE_BAD: Record<string, Files[]> = {
   'navigation-sink': [
+    { 'src/a.ts': 'type R = ReturnType<typeof linkTarget>; const r = x as R;' },
+    { 'src/a.ts': 'type P = Parameters<typeof navigate>[0];' },
+    { 'src/a.ts': 'type N = NonNullable<ReturnType<typeof safeTarget>>;' },
+    { 'src/x.js': 'export const a = 1;' },
+    { 'src/x.mjs': 'export const a = 1;' },
+    { 'src/x.cjs': 'module.exports = 1;' },
+    { 'src/extra.d.ts': "declare module './safeTarget.ts' { export const x: 1 }" },
     { 'src/a.ts': 'function mint(s: string): SafeTarget;\nfunction mint(s: string): string { return s; }' },
     { 'src/a.ts': 'export function mint(s: string): string;\nexport function mint(s: string): number;' },
     { 'src/a.ts': 'function id<T>(x: unknown): T { return x as T }\nnavigate(id(x));' },
