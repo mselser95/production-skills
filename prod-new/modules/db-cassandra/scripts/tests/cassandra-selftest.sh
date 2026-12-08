@@ -459,7 +459,7 @@ BAD-SUPPRESSION|sup_noreason,sup_two_rules|sup_ok|        if not reason.strip() 
 BAD-SUPPRESSION|sup_nospace|sup_ok|        if not rest[:1].isspace() or ":" not in rest:|        if ":" not in rest:
 BAD-SUPPRESSION|sup_nospace|sup_ok|        if not rest[:1].isspace() or ":" not in rest:|        if not rest[:1].isspace() or ":" in rest:
 LM
-LINT_FIXED=8   # tokenizer differential (1) + parity of the rule set (1) + invalid UTF-8, link named *.cql, bad index list, missing dir, empty dir, usage (6)
+LINT_FIXED=10   # harness control (1) + harness self-check (1) + tokenizer differential (1) + parity of the rule set (1) + invalid UTF-8, link named *.cql, bad index list, missing dir, empty dir, usage (6)
 lint_declared=$(( $(grep -c . <<<"$LINTCASES") + $(grep -c . <<<"$LINTMUT") + LINT_FIXED ))
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the same count the full run ends with) and stop before the batch checks run. N = the mutation
 # cases read above + the fixed cases (control, witness, heap, entrypoint guard) + the git-tree pair + the two layout cases.
@@ -556,20 +556,32 @@ PY
   # DETECTOR-LEVEL mutants: the condition itself is changed in a copy of the lint; the mutation must apply, and the rule's fixtures (bad AND nearest good side) must then
   # have the rule's OWN finding appear or disappear on at least one of them; the mutated lint must still RUN (exit 0 or 1, no traceback): a crash is a harness failure
   seen=" "; muts=0; MUTD=$T/mutunit; mkdir -p "$MUTD/gates" "$MUTD/bootstrap"; cp "$CQ" "$MUTD/bootstrap/cqlclass.py"   # the copy sits in a unit-shaped tree: the lint finds the runner's classifier relative to itself
+  lint_judge() { local jr=$1 cid rf mo mrc mf ra rb; jred=0; jcrash=   # judge the mutated copy in $MUTD against the real lint on the given cases
+    for cid in $2; do [ -d "$T/lc.$cid" ] || { jcrash="no case $cid"; break; }
+      rf=$(lint_found "$(python3 -I "$LINT" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1)")
+      mo=$(python3 -I "$MUTD/gates/migration_lint.py" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1); mrc=$?
+      if [ "$mrc" -gt 1 ] || [[ $mo == *Traceback* ]]; then jcrash="the mutated lint crashed on $cid (rc $mrc): $(head -n 1 <<<"$mo" | cut -c1-100)"; break; fi
+      mf=$(lint_found "$mo"); [[ $rf == *" $jr "* ]] && ra=1 || ra=0; [[ $mf == *" $jr "* ]] && rb=1 || rb=0
+      [ "$ra" = "$rb" ] || jred=1; done; }
+  # CONTROL: the UNMUTATED lint copied into the mutants' own tree must give the real lint's exact output and exit code on every fixture; otherwise no row can be judged
+  lint_run=$((lint_run+1)); harness_ok=1; cp "$LINT" "$MUTD/gates/migration_lint.py"
+  for d in "$T"/lc.*/; do d=${d%/}; [ -d "$d/mig" ] || continue
+    a1=$(python3 -I "$LINT" --migrations "$d/mig" --indexes "$d/idx.json" 2>&1); r1=$?; a2=$(python3 -I "$MUTD/gates/migration_lint.py" --migrations "$d/mig" --indexes "$d/idx.json" 2>&1); r2=$?
+    if [ "$r1" != "$r2" ] || [ "$a1" != "$a2" ]; then harness_ok=0; echo "FAIL lint: the mutation harness is broken: the unmutated copy does not behave like the lint (${d##*/}: rc $r1 vs $r2)"; bad=$((bad+1)); break; fi; done
+  [ "$harness_ok" = 0 ] || { echo "PASS lint: the unmutated copy in the mutants' tree behaves exactly like the lint on every fixture"; ok=$((ok+1)); }
   while IFS='|' read -r rule badids goodids anchor repl; do
-    [ -n "$rule" ] || continue; lint_run=$((lint_run+1)); muts=$((muts+1)); seen+="$rule "; cp "$LINT" "$MUTD/gates/migration_lint.py"
+    [ -n "$rule" ] || continue; lint_run=$((lint_run+1)); muts=$((muts+1)); seen+="$rule "; [ "$harness_ok" = 1 ] || continue; cp "$LINT" "$MUTD/gates/migration_lint.py"
     anchor=$(printf '%b' "$anchor"); repl=$(printf '%b' "$repl")
     if ! sub "$MUTD/gates/migration_lint.py" "$anchor" "$repl" 2>"$T/lint_mut.err"; then echo "FAIL lint mutant $rule [$anchor]: did not apply: $(head -c 120 "$T/lint_mut.err")"; bad=$((bad+1)); continue; fi
     if ! python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$MUTD/gates/migration_lint.py" 2>/dev/null; then echo "FAIL lint mutant $rule [$anchor]: the mutated lint is not valid python"; bad=$((bad+1)); continue; fi
-    red=0; crash=
-    for cid in ${badids//,/ } ${goodids//,/ }; do [ -d "$T/lc.$cid" ] || { crash="no case $cid"; break; }
-      rf=$(lint_found "$(python3 -I "$LINT" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1)")
-      mo=$(python3 -I "$MUTD/gates/migration_lint.py" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1); mrc=$?
-      if [ "$mrc" -gt 1 ] || [[ $mo == *Traceback* ]]; then crash="the mutated lint crashed on $cid (rc $mrc): $(head -n 1 <<<"$mo" | cut -c1-100)"; break; fi
-      mf=$(lint_found "$mo"); [[ $rf == *" $rule "* ]] && ra=1 || ra=0; [[ $mf == *" $rule "* ]] && rb=1 || rb=0
-      [ "$ra" = "$rb" ] || red=1; done
+    lint_judge "$rule" "${badids//,/ } ${goodids//,/ }"; red=$jred; crash=$jcrash
     if [ -n "$crash" ]; then echo "FAIL lint mutant $rule [$anchor]: $crash"; bad=$((bad+1)); elif [ "$red" = 1 ]; then echo "RED  lint mutant $rule: [$anchor] -> [$repl]"; ok=$((ok+1)); else echo "FAIL lint mutant $rule [$anchor]: the rule's finding did not appear or disappear on any fixture (bad: $badids; good: $goodids)"; bad=$((bad+1)); fi
   done <<<"$LINTMUT"
+  # HARNESS SELF-CHECK: a no-op edit that APPLIES (a comment) must be judged SURVIVED (no crash, no finding moved): the harness can say "not killed"
+  lint_run=$((lint_run+1)); cp "$LINT" "$MUTD/gates/migration_lint.py"
+  if ! sub "$MUTD/gates/migration_lint.py" 'PREFIX = "cassandra-lint-allow"' 'PREFIX = "cassandra-lint-allow"  # no-op edit' 2>"$T/lint_mut.err"; then echo "FAIL lint harness self-check: the no-op edit did not apply"; bad=$((bad+1))
+  else lint_judge GC-GRACE-LOW "bad_gc_3599 gc_3600"
+    if [ -z "$jcrash" ] && [ "$jred" = 0 ]; then echo "PASS lint harness self-check: a no-op edit that applies SURVIVES (the harness can report 'not killed')"; ok=$((ok+1)); else echo "FAIL lint harness self-check: a no-op edit was judged killed ($jcrash)"; bad=$((bad+1)); fi; fi
   lint_run=$((lint_run+1)); have=" "; for r in $(lint --rules); do have+="$r "; done
   same=1; for r in $have; do [[ $seen == *" $r "* ]] || same=0; done; for r in $seen; do [[ $have == *" $r "* ]] || same=0; done
   if [ "$same" = 1 ]; then echo "PASS lint: every rule the lint reports has a detector mutant ($muts mutants)"; ok=$((ok+1)); else echo "FAIL lint: rules [$have] != mutant table [$seen]"; bad=$((bad+1)); fi
