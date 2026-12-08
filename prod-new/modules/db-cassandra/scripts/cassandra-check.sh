@@ -221,7 +221,7 @@ def _main(R, MANIFEST, ONLY):
       "bootstrap": (r"^(10-roles\.cql|15-rotate\.cql|20-drop-default\.cql|alter-probe\.sh|backup\.sh|cqlclass\.py|dc\.sh|entrypoint\.sh|healthcheck\.sh|init\.sh|lib\.sh|migrate\.sh|probe\.sh|readback\.sh|seed\.sh|tls-init\.sh|trace-queries\.sh)$", set()),
       "conf": (r"^(cassandra\.yaml|denials\.table|grants\.table|jmx_exporter\.yml|jmxremote\.access|settings\.table)$", set()),
       "gates": (r"^(query_check\.py|migration_lint\.py|classifier\.cases)$", {"negative"}), "gates/negative": (r"^[a-z_]+\.cql$", set()),
-      "migrations": (r"^(\d{4}_[a-z0-9_]+\.cql|README\.md)$", {"destructive"}), "migrations/destructive": (r"^README\.md$", set()),
+      "migrations": (r"^(\d{4}_[a-z0-9_]+\.cql|README\.md)$", {"destructive"}), "migrations/destructive": (r"^(README\.md|[a-z0-9_]+\.cql)$", set()),
       "observability": (r"^(RUNBOOK\.md|image\.lock|required-metrics\.txt|external-metrics\.txt)$", {"alerts"}),
       "observability/alerts": (r"^cassandra\.rules(\.test)?\.yml$", set()),
       "queries": (r"^[a-z_]+\.cql$", set()), "schemas": (r"^indexes\.json$", set()),
@@ -263,7 +263,7 @@ b36432c88426abb120c508992d2080aaa087bbe5d2ac67632f591075354e656e  cassandra/conf
 130ad45d96e0cb053ced5f86f54f4e7c433254cbd6089c2ebd41e0776f874717  cassandra/conf/jmx_exporter.yml
 466dc5988867aa0fd23dee0c87c7f6867d16efe62277c81b739457e69c91193d  cassandra/conf/jmxremote.access
 9d775ec8fed085a1cb10772535577d51868966607efdafcbb6fb25ee0e063389  cassandra/gates/classifier.cases
-607778d2d1ca938e906c358ba961416be9e18804ac36682aab75d667e2f47bac  cassandra/gates/migration_lint.py
+b123837647c4a247898d5b29cc9c9502623267a2f8bad03c41b4252da096779e  cassandra/gates/migration_lint.py
 b8c3ad1c7fcda49b0f234f4d9fdaf035489866d89122ee069a4af309d993f7d0  cassandra/gates/query_check.py
 7dc215f8223249f6b3704ca9bc575f7dc6001135a81053a58f564cae3bf9ca55  cassandra/image.lock
 0dc0e7ed9e493076bc4e33c1e53292a104d57fc4e4768d0767131649c2981e49  cassandra/observability/alerts/cassandra.rules.test.yml

@@ -8,7 +8,9 @@ Paths are relative to the unit (cassandra/), the same in the module tree and in 
 Exit 0 clean, 1 findings, 2 lint error (unreadable or undecodable file, unterminated literal or comment, bad index list, bad usage):
 an error never reads as "clean". Summary line: `cassandra-migration-lint: N file(s), M finding(s), K suppression(s)`.
 
-It ADDS to bootstrap/cqlclass.py (the runner's allowlist classifier, which stays the authority on what RUNS); it does not replace it.
+It ADDS to bootstrap/cqlclass.py (the runner's allowlist classifier, which stays the authority on what RUNS): every statement is ALSO put through
+cqlclass's own parser for the file's lane (normal, or destructive under migrations/destructive/), and a refusal is the finding RUNNER-REFUSES. One source
+of truth for "which statement kinds and names are allowed"; this lint cannot be wider than the runner. It adds, on top of that verdict, the reasons.
 What it adds: a real tokenizer (a `;` or a keyword inside a literal, a quoted identifier or a comment is never a statement or a rule hit),
 a closed world (an unrecognised statement or ALTER form is a finding), the reasons behind the refusals (every finding names a documented or
 module-stated hazard), the declared-index allow-list (schemas/indexes.json), and a lane check for migrations/destructive/.
@@ -17,6 +19,7 @@ Suppression (scoped, counted): a LINE comment `-- cassandra-lint-allow RULE: rea
 on the same line as its end, silences RULE on that statement only. An unknown rule, a missing reason, a suppression of a closed-world or
 meta rule, and a suppression that silences nothing are findings themselves. There is no file-wide or global switch.
 """
+import importlib.util
 import json
 import os
 import sys
@@ -28,7 +31,7 @@ SUPPRESSIBLE = (
 )
 # closed-world and meta rules: not suppressible (a suppression would defeat the point of the closed world)
 FIXED = (
-    "UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER", "UNTERMINATED-STATEMENT", "EMPTY-MIGRATION",
+    "RUNNER-REFUSES", "UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER", "UNTERMINATED-STATEMENT", "EMPTY-MIGRATION",
     "UNUSED-SUPPRESSION", "UNKNOWN-SUPPRESSION", "BAD-SUPPRESSION",
 )
 RULES = SUPPRESSIBLE + FIXED
@@ -39,6 +42,46 @@ GC_GRACE_FLOOR = 3600    # the same floor scripts/cassandra-check.sh holds for g
 
 class LintError(Exception):
     pass
+
+
+def load_cqlclass():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bootstrap", "cqlclass.py")
+    sys.dont_write_bytecode = True   # a lint never writes into the unit's tree (the tree check is a closed listing)
+    try:
+        spec = importlib.util.spec_from_file_location("cqlclass", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as e:
+        raise LintError("cannot load the runner's classifier %s: %s" % (path, e))
+
+
+def runner_verdict(cq, text, lane):
+    """-> [(line, reason)]: the statements bootstrap/cqlclass.py refuses in this lane (a file the tokenizer refuses: one entry, line 1)."""
+    try:
+        stmts = cq.statements(text)
+    except cq.Refuse as e:
+        return [(1, str(e))]
+    out = []
+    for toks, _src in stmts:
+        try:
+            cq.PARSERS[lane](toks)
+        except cq.Refuse as e:
+            out.append((text.count("\n", 0, toks[0][2]) + 1, str(e)))
+    return out
+
+
+def read_uint(toks, i, allow_str=False):
+    """a plain unsigned integer at i -> (int, next index); anything else (a sign, a fraction, a word, a string unless allowed,
+    non-digits, nothing) -> (None, next index). A negative or unparseable value is never read as "not low"."""
+    j = i
+    if j < len(toks) and toks[j][0] == "p" and toks[j][1] in "+-":
+        return None, j + 1
+    if j < len(toks) and toks[j][0] == "num" and toks[j][1].isdigit():
+        return int(toks[j][1]), j + 1
+    if allow_str and j < len(toks) and toks[j][0] == "str" and toks[j][1].isascii() and toks[j][1].isdigit():
+        return int(toks[j][1]), j + 1
+    return None, j + (1 if j < len(toks) else 0)
 
 
 def _isident0(c):
@@ -201,10 +244,10 @@ def parse_create_table(toks, i):
 
 
 def lint_statement(toks, ctx):
-    """-> list of (rule, message). ctx: lane, multi (file holds more than one statement), tables, declared."""
+    """-> list of (rule, message). ctx: lane, tables, declared."""
     f = []
     w0, w1, w2 = W(toks, 0), W(toks, 1), W(toks, 2)
-    lane, multi = ctx["lane"], ctx["multi"]
+    lane = ctx["lane"]
 
     def add(rule, msg):
         f.append((rule, msg))
@@ -215,7 +258,7 @@ def lint_statement(toks, ctx):
 
     def guard(i, *words, what):
         if not seq(toks, i, *words):
-            add("NOT-IDEMPOTENT", "%s without %s: the runner leaves a half-applied file as `started` and an operator repairs it by hand; guarded statements can be replayed safely (CQL 5.0 DDL, CREATE/ALTER/DROP TABLE: an existing/missing object is an error unless IF [NOT] EXISTS)" % (what, " ".join(x.upper() for x in words)))
+            add("NOT-IDEMPOTENT", "%s without %s: migrate.sh never re-runs a failed file (it stays `started`) and an operator repairs it by hand, possibly by replaying the file; a guarded statement replays safely (CQL 5.0 DDL, CREATE/ALTER/DROP TABLE: an existing/missing object is an error unless IF [NOT] EXISTS)" % (what, " ".join(x.upper() for x in words)))
             return False
         return True
 
@@ -240,42 +283,68 @@ def lint_statement(toks, ctx):
 
     def gc_and_compaction(alter):
         for i in range(len(toks)):
-            if W(toks, i) == "gc_grace_seconds" and toks[i + 1:i + 2] and toks[i + 1][:2] == ("p", "=") and i + 2 < len(toks) and toks[i + 2][0] == "num" and toks[i + 2][1].isdigit():
-                v = int(toks[i + 2][1])
-                if v < GC_GRACE_FLOOR:
+            if W(toks, i) == "gc_grace_seconds" and toks[i + 1:i + 2] and toks[i + 1][:2] == ("p", "="):   # `name =` is the option; a bare column named so is not
+                v, _ = read_uint(toks, i + 2)
+                if v is None:
+                    add("GC-GRACE-LOW", "gc_grace_seconds has no plain non-negative integer value (a sign, a fraction, a word or nothing): it cannot be shown to be at or above the floor %d" % GC_GRACE_FLOOR)
+                elif v < GC_GRACE_FLOOR:
                     add("GC-GRACE-LOW", "gc_grace_seconds = %d is below the floor %d: tombstones are purged before a repair cycle can propagate them and deleted data returns (README, Going to 3+ nodes: repair within gc_grace_seconds; the check holds the same floor)" % (v, GC_GRACE_FLOOR))
             if alter and W(toks, i) == "compaction" and toks[i + 1:i + 2] and toks[i + 1][:2] == ("p", "="):
                 add("COMPACTION-REPLACED", "ALTER TABLE ... WITH compaction replaces ALL previous compaction sub-options and re-compacts the table (CQL 5.0 DDL, ALTER TABLE: \"setting any compaction sub-options will erase ALL previous compaction options\")")
 
-    def keyspace_options(j):
-        # replication map
+    def keyspace_options(j, require):
+        """-> None, or a reason the replication clause cannot be read (the caller refuses the statement: closed world)."""
         rep = None
-        for i in range(j, len(toks)):
+        for i in range(j, len(toks) - 2):
             if W(toks, i) == "replication" and toks[i + 1][:2] == ("p", "=") and toks[i + 2][:2] == ("p", "{"):
                 rep = i + 3
                 break
+        if rep is None and require:
+            return "no replication map"
         if rep is not None:
-            pairs, k, cur = {}, rep, []
-            while k < len(toks) and toks[k][:2] != ("p", "}"):
-                if toks[k][:2] == ("p", ","):
-                    cur = []
+            pairs, k = [], rep
+            while True:
+                if not (k + 2 < len(toks) and toks[k][0] == "str" and toks[k + 1][:2] == ("p", ":")):
+                    return "replication map entry is not 'key': value"
+                key, k = toks[k][1], k + 2
+                if k < len(toks) and toks[k][0] == "p" and toks[k][1] in "+-":   # a signed number is read as an invalid value, then judged below
+                    val, k = None, k + 2
+                elif k < len(toks) and toks[k][0] in ("str", "num"):
+                    val, k = toks[k][1], k + 1
+                    if toks[k - 1][0] == "num" and not val.isdigit():
+                        val = None
                 else:
-                    cur.append(toks[k])
-                if len(cur) == 3 and cur[1][:2] == ("p", ":") and cur[0][0] == "str" and cur[2][0] in ("str", "num"):
-                    pairs[cur[0][1]] = cur[2][1]
-                k += 1
-            cls = pairs.get("class", "")
-            if cls.lower().endswith("simplestrategy"):
-                add("KEYSPACE-SIMPLESTRATEGY", "SimpleStrategy ignores datacenter layout and \"is generally not a wise choice for production\" (CQL 5.0 DDL, CREATE KEYSPACE, SimpleStrategy); the module disables it by guardrail (simplestrategy_enabled=false)")
-            for key, val in pairs.items():
-                if key == "class":
+                    return "replication map value for %r is neither a string nor a number" % key
+                pairs.append((key, val))
+                if k < len(toks) and toks[k][:2] == ("p", ","):
+                    k += 1
                     continue
-                if val.isdigit() and int(val) < PRODUCTION_RF:
-                    add("KEYSPACE-RF-BELOW-PRODUCTION", "replication factor %s for %r is below the production stance of %d per datacenter (README, Going to 3+ nodes)" % (val, key, PRODUCTION_RF))
+                if k < len(toks) and toks[k][:2] == ("p", "}"):
+                    break
+                return "replication map is not closed"
+            keys = [x[0] for x in pairs]
+            if len(set(keys)) != len(keys) or "class" not in keys:
+                return "replication map needs exactly one 'class' and no repeated key"
+            cls = [x[1] for x in pairs if x[0] == "class"][0]
+            cls = (cls or "").lower()
+            if cls.endswith("simplestrategy"):
+                add("KEYSPACE-SIMPLESTRATEGY", "SimpleStrategy ignores datacenter layout and \"is generally not a wise choice for production\" (CQL 5.0 DDL, CREATE KEYSPACE, SimpleStrategy); the module disables it by guardrail (simplestrategy_enabled=false)")
+            elif not cls.endswith("networktopologystrategy"):
+                return "replication class %r is neither SimpleStrategy nor NetworkTopologyStrategy" % cls
+            rfs = [x for x in pairs if x[0] != "class"]
+            if not rfs:
+                add("KEYSPACE-RF-BELOW-PRODUCTION", "the replication map names no replication factor: it cannot be shown to reach the production stance of %d per datacenter (README, Going to 3+ nodes)" % PRODUCTION_RF)
+            for key, val in rfs:
+                n = int(val) if val is not None and val.isascii() and val.isdigit() else None
+                if n is None:
+                    add("KEYSPACE-RF-BELOW-PRODUCTION", "replication factor for %r is not a plain non-negative integer (a sign, a fraction, a word): it cannot be shown to reach the production stance of %d per datacenter" % (key, PRODUCTION_RF))
+                elif n < PRODUCTION_RF:
+                    add("KEYSPACE-RF-BELOW-PRODUCTION", "replication factor %d for %r is below the production stance of %d per datacenter (README, Going to 3+ nodes)" % (n, key, PRODUCTION_RF))
         for i in range(j, len(toks) - 2):
-            if W(toks, i) == "durable_writes" and toks[i + 1][:2] == ("p", "=") and W(toks, i + 2) == "false":
-                add("KEYSPACE-DURABLE-WRITES-OFF", "durable_writes = false skips the commit log: a crash loses acknowledged writes (CQL 5.0 DDL, CREATE KEYSPACE: \"disable this option at your own risk!\")")
-        return rep is not None
+            if W(toks, i) == "durable_writes" and toks[i + 1][:2] == ("p", "="):
+                if W(toks, i + 2) != "true":
+                    add("KEYSPACE-DURABLE-WRITES-OFF", "durable_writes is not `true` (false skips the commit log: a crash loses acknowledged writes; CQL 5.0 DDL, CREATE KEYSPACE: \"disable this option at your own risk!\")")
+        return None
 
     if w0 == "create":
         if w1 == "table":
@@ -318,8 +387,9 @@ def lint_statement(toks, ctx):
             gc_and_compaction(False)
         elif w1 in ("keyspace", "schema"):
             guard(2, "if", "not", "exists", what="CREATE KEYSPACE")
-            if not keyspace_options(2):
-                return [("UNRECOGNISED-STATEMENT", "CREATE KEYSPACE without a readable replication map")]
+            why = keyspace_options(2, True)
+            if why:
+                return [("UNRECOGNISED-STATEMENT", "CREATE KEYSPACE: %s" % why)]
         elif w1 == "type":
             guard(2, "if", "not", "exists", what="CREATE TYPE")
         else:
@@ -348,12 +418,9 @@ def lint_statement(toks, ctx):
             return [("UNRECOGNISED-ALTER", "ALTER TABLE without a readable table name")]
         form = W(toks, j)
         if form == "add":
-            if multi:
-                guard(j + 1, "if", "not", "exists", what="ALTER TABLE ... ADD")
+            pass   # no NOT-IDEMPOTENT here: the runner's classifier refuses ADD IF NOT EXISTS (README, Migration lint)
         elif form == "drop":
             lane_check("ALTER TABLE ... DROP")
-            if multi:
-                guard(j + 1, "if", "exists", what="ALTER TABLE ... DROP")
         elif form == "rename":
             k, srcs, ok = j + 1, [], True
             while k < len(toks):
@@ -374,8 +441,6 @@ def lint_statement(toks, ctx):
                     add("RENAME-NON-KEY-COLUMN", "RENAME %s: only primary-key columns can be renamed (CQL 5.0 DDL, ALTER TABLE: \"Non primary key columns cannot be renamed.\"), and table %s is not created by an earlier migration here, so the column cannot be shown to be one" % (s, tbl))
                 elif s not in known:
                     add("RENAME-NON-KEY-COLUMN", "RENAME %s: not a primary-key column of %s; only primary-key columns can be renamed (CQL 5.0 DDL, ALTER TABLE: \"Non primary key columns cannot be renamed.\")" % (s, tbl))
-            if multi:
-                add("NOT-IDEMPOTENT", "ALTER TABLE ... RENAME has no IF EXISTS form: in a multi-statement file a replay after a half-applied run fails; give it its own file")
         elif form == "alter":
             if toks[j + 1:j + 2] and toks[j + 1][0] in ("word", "qid") and W(toks, j + 2) == "type":
                 add("ALTER-COLUMN-TYPE", "changing a column's type is not a supported ALTER TABLE form in 5.0 (the documented forms are ADD, DROP, RENAME, ALTER ... MASKED, WITH; CQL 5.0 DDL, ALTER TABLE) and existing sstable data would be reinterpreted; add a new column and backfill instead")
@@ -389,7 +454,9 @@ def lint_statement(toks, ctx):
     elif w0 == "alter" and w1 in ("keyspace", "schema"):
         if not any(W(toks, k) == "with" for k in range(len(toks))):
             return [("UNRECOGNISED-ALTER", "ALTER KEYSPACE without WITH")]
-        keyspace_options(2)
+        why = keyspace_options(2, False)
+        if why:
+            return [("UNRECOGNISED-ALTER", "ALTER KEYSPACE: %s" % why)]
     elif w0 == "alter":
         return [("UNRECOGNISED-ALTER", "ALTER %s is outside this lint's closed world" % (w1 or "?").upper())]
     else:
@@ -429,10 +496,12 @@ def lint_file(path, rel, lane, tables, declared):
         out.append((left[0][2], "UNTERMINATED-STATEMENT", "statement starting with %r has no closing ';'" % " ".join(str(t[1]) for t in left[:4])))
     if not stmts and not left:
         out.append((1, "EMPTY-MIGRATION", "no statement in the file (comments only): the runner refuses a file with no statements"))
-    multi = len(stmts) + (1 if left else 0) > 1
+    cq = load_cqlclass()
+    for ln, why in runner_verdict(cq, text, lane):
+        out.append((ln, "RUNNER-REFUSES", "bootstrap/cqlclass.py (the runner's classifier, %s lane) refuses it: %s" % (lane, why)))
     spans = []   # (first line, last line, [(rule, msg, line)])
     for st in stmts:
-        ctx = {"lane": lane, "multi": multi, "tables": tables, "declared": declared}
+        ctx = {"lane": lane, "tables": tables, "declared": declared}
         fs = lint_statement(st, ctx)
         spans.append([st[0][2], st[-1][2], [(r, m) for r, m in fs]])
     # suppressions
