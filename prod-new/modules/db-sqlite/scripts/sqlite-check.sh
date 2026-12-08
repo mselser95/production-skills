@@ -18,10 +18,14 @@
 #                money, cents, notional, payment, charge, tax, salary, wage, revenue, cash, funds, fare
 #   TIME         a column named *_at/_on/_time/_date/_ts (or timestamp, created, updated, deleted) is INTEGER epoch seconds
 #   MIGRATION    NNNN_name.sql numbering contiguous from 0001 without duplicates; no BEGIN/COMMIT/END/ROLLBACK/SAVEPOINT/RELEASE
-#                or PRAGMA foreign_keys/user_version statement (tokenised: comments and strings ignored); migrate.py keeps the
-#                schema_migrations ledger with checksum, user_version and rebuild mode; migrations apply to a fresh temp database
-#   EXPLAIN      every queries/X.sql has X.expect and gates/explain-check.py passes (aliases resolved, `uses:` mandatory and
-#                existing, every table seeded by introspection) on a freshly migrated temp database
+#                or PRAGMA foreign_keys/user_version statement (tokenised: comments and strings ignored); every file is read as BYTES and
+#                judged by migrate.validate_bytes, the code the runner runs at apply time (closed-world statement allowlist, BOM / control
+#                characters / lone CR / unterminated comment refused, ledger and sqlite_* names refused); migrate.py keeps the
+#                schema_migrations ledger with checksum, user_version and rebuild mode and runs each statement under the engine guard;
+#                migrations apply to a fresh temp database
+#   EXPLAIN      every queries/X.sql has X.expect and gates/explain-check.py passes (aliases resolved, `uses:` mandatory, existing AND named
+#                by the plan, an automatic index counts as a scan, every table seeded by introspection) on a freshly migrated temp
+#                database; a gate that crashed or exited 0 without its `explain-check: N queries ok` line is a FAIL
 #   BACKUP       comments stripped: backup.sh CALLS .backup( or VACUUM INTO, writes DB.backup-stamp, and no backup script uses
 #                cp/rsync/cat/dd/tar/shutil/open-and-read on the database; the drill runs integrity_check + foreign_key_check + counts
 #   METRICS      every name in required-metrics.txt is emitted by collect.py or marked application-side, and is named by an
@@ -121,11 +125,13 @@ for f in mig:
     mm = re.match(r"^(\d{4})_[a-z0-9_]+\.sql$", os.path.basename(f))
     if not mm: fail("MIGRATION", "bad file name %s (want NNNN_name.sql)" % os.path.basename(f))
     else: nums.append(int(mm.group(1)))
-    for pr in migrate.validate_file(rd(f)): fail("MIGRATION", "%s: %s" % (os.path.basename(f), pr))
+    try: raw = open(f, "rb").read()      # the BYTES the runner executes, strictly decoded: rd() reads text with newline translation, which would hide a lone CR
+    except OSError as e: fail("MIGRATION", "%s is unreadable: %s" % (os.path.basename(f), e)); continue
+    for pr in migrate.validate_bytes(raw): fail("MIGRATION", "%s: %s" % (os.path.basename(f), pr))
 if len(set(nums)) != len(nums): fail("MIGRATION", "duplicate migration number")
 if nums != list(range(1, len(nums) + 1)) or not nums: fail("MIGRATION", "numbers must be contiguous from 0001, got %s" % nums)
 mp = rd(M + "/bootstrap/migrate.py")
-for need in ("CREATE TABLE IF NOT EXISTS schema_migrations", "checksum", "PRAGMA user_version", "foreign_key_check", "integrity_check", "BEGIN IMMEDIATE", "-- migrate: rebuild"):
+for need in ("CREATE TABLE IF NOT EXISTS schema_migrations", "checksum", "PRAGMA user_version", "foreign_key_check", "integrity_check", "BEGIN IMMEDIATE", "-- migrate: rebuild", "conn.set_authorizer(guard)", "plan_bytes(raw)"):
     if need not in mp: fail("MIGRATION", "bootstrap/migrate.py lacks `%s` (ledger/checksum/user_version/after-checks/rebuild mode)" % need)
 MONEY_RE = re.compile(r"amount|price|\bpx\b|_px|px_|total|cost|fee|balance|money|cents|notional|payment|charge|tax|salary|wage|revenue|cash|funds|fare", re.I)
 TIME_RE = re.compile(r"(_at|_on|_time|_date|_ts)$|^(timestamp|created|updated|deleted)$", re.I)
@@ -172,7 +178,12 @@ for q in sorted(glob.glob(M + "/queries/*.sql")):
     if not os.path.exists(q[:-4] + ".expect"): fail("EXPLAIN", "%s has no .expect file" % os.path.basename(q))
 r = subprocess.run([sys.executable, "-I", "-B", M + "/gates/explain-check.py", "--module-dir", M], capture_output=True, text=True) if want("EXPLAIN") else None
 if r is not None and r.returncode != 0:
-    for l in (r.stdout + r.stderr).strip().splitlines()[:8]: fails.append(l if l.startswith("FAIL ") else "FAIL EXPLAIN: " + l)
+    ls_ = (r.stdout + r.stderr).strip().splitlines()[:8]
+    for l in ls_: fails.append(l if l.startswith("FAIL ") else "FAIL EXPLAIN: " + l)
+    if not any(l.startswith("FAIL ") for l in ls_): fail("EXPLAIN", "explain-check exited %d without a verdict (a crashed or killed gate is not a pass)" % r.returncode)
+elif r is not None:
+    nq_ = len(glob.glob(M + "/queries/*.sql")); out_ = r.stdout.strip().splitlines()
+    if not out_ or out_[-1] != "explain-check: %d queries ok" % nq_: fail("EXPLAIN", "explain-check exited 0 without its verdict line `explain-check: %d queries ok` (a gate that did not run is not a pass)" % nq_)
 
 # BACKUP: comments stripped, so a mention in a comment proves nothing; code must call the API and must not copy the file
 def code(t): return "\n".join(re.sub(r"(^|\s)#.*$", "", l) for l in t.splitlines())

@@ -12,7 +12,9 @@ EXPLAIN QUERY PLAN for every queries/NAME.sql against NAME.expect, whose lines a
 Fails (exit 1, one `FAIL EXPLAIN:` line each) on a query with no expectation, a table the query does not use, a missing
 `uses`, an unknown index, any SCAN of a hot table or of an alias of one, a forbidden temp b-tree, or a plan that does not
 use the named index. A table the generator could not seed fails every query that reads it unless gates/seed/<table>.sql supplies rows.
-Plans on synthetic data can differ from production, see README.md."""
+Plans on synthetic data can differ from production, see README.md.
+`uses:` is checked against the index names the plan really names (USING [COVERING] INDEX x), and a SEARCH over an AUTOMATIC index counts
+as a scan of that table. Exit 0 clean (last line `explain-check: N queries ok`), 1 findings, 2 usage or self-error."""
 import glob, itertools, os, re, subprocess, sys, tempfile, sqlite3
 sys.dont_write_bytecode = True
 
@@ -113,60 +115,70 @@ def from_tables(sql):
                 break
     return res
 
-with tempfile.TemporaryDirectory() as td:
-    db = os.path.join(td, "t.db")
-    r = subprocess.run([sys.executable, "-I", os.path.join(M, "bootstrap", "migrate.py"), db, "--dir", os.path.join(M, "migrations"),
-                        "--pragmas", os.path.join(M, "pragmas.sql")], capture_output=True, text=True)
-    if r.returncode != 0:
-        fail("migrations do not apply: " + (r.stderr or r.stdout).strip()[:200]); print("\n".join(fails)); sys.exit(1)
-    c = sqlite3.connect(db, isolation_level=None); c.execute("PRAGMA foreign_keys = ON")
-    c.execute("BEGIN"); unseeded = seed(c, M); c.execute("COMMIT"); c.execute("ANALYZE")
-    if unseeded: print("NOTE unseeded: %s (planned EMPTY; a query that reads one fails below)" % ", ".join(unseeded))
-    indexes = {r[0] for r in c.execute("SELECT name FROM sqlite_schema WHERE type='index'")}
-    qs = sorted(glob.glob(os.path.join(M, "queries", "*.sql")))
-    if not qs: fail("no queries/*.sql: a hot path without a plan check")
-    for q in qs:
-        name = os.path.basename(q)[:-4]; ep = q[:-4] + ".expect"
-        if not os.path.exists(ep): fail("%s has no %s.expect" % (name, name)); continue
-        exp, scanok = {}, {}
-        for l in open(ep, encoding="utf-8"):
-            if ":" in l and not l.lstrip().startswith("#"):
-                k, v = l.split(":", 1); k, v = k.strip(), v.strip()
-                if k == "scan-ok":
-                    parts = re.split(r"\s+[\u2014-]+\s+", v, maxsplit=1); nm = parts[0]; why = parts[1] if len(parts) > 1 else ""
-                    nm = nm.strip().lower()
-                    if not why.strip(): fail("%s.expect: `scan-ok: %s` needs a reason after a dash" % (name, nm))
-                    scanok[nm] = why.strip()
-                else: exp[k] = v
-        sql = open(q, encoding="utf-8").read()
-        hot = [x.strip().lower() for x in exp.get("table", "").split(",") if x.strip()]
-        if not hot: fail("%s.expect names no table" % name)
-        ft = from_tables(sql); real = set(ft.values())
-        for h in hot:
-            if h not in real: fail("%s.expect names table %s which the query does not read (FROM: %s)" % (name, h, ", ".join(sorted(real)) or "none"))
-        for t_ in sorted(real):
-            if t_ not in hot and t_ not in scanok:
-                fail("%s reads table %s which the expectation neither lists (with its index) nor allows (`scan-ok: %s - reason`)" % (name, t_, t_))
-            if t_ in unseeded: fail("%s reads table %s which the generator could not seed: add gates/seed/%s.sql" % (name, t_, t_))
-        uses = [x.strip() for x in exp.get("uses", "").split(",") if x.strip()]
-        if not uses: fail("%s.expect has no `uses:` index (mandatory)" % name)
-        for u in uses:
-            if u not in indexes: fail("%s.expect names index %s which does not exist after migration" % (name, u))
-        try:
-            args = {n: 1 for n in re.findall(r":([A-Za-z_]\w*)", sql)}  # values do not change the plan shape
-            plan = [row[3] for row in c.execute("EXPLAIN QUERY PLAN " + sql, args)]
-        except sqlite3.Error as e:
-            fail("%s does not compile: %s" % (name, e)); continue
-        for p in plan:
-            m = re.match(r"(SCAN|SEARCH) (\w+|\"[^\"]+\")(?: AS (\w+))?( USING (?:COVERING )?INDEX \w+)?", p)
-            if not m or m.group(1) != "SCAN": continue
-            nm = m.group(2).strip('"').lower(); tab = ft.get(nm, nm)
-            if exp.get("allow-scan") == "yes" or tab in scanok: continue
-            if tab in hot and m.group(4) and exp.get("allow-index-scan") == "yes": continue
-            fail("%s scans %s: %s" % (name, nm if nm == tab else "%s (alias of %s)" % (nm, tab), "; ".join(plan)))
-        if exp.get("no-temp-btree") == "yes" and any("USE TEMP B-TREE FOR ORDER BY" in p for p in plan):
-            fail("%s sorts in a temp b-tree: %s" % (name, "; ".join(plan)))
-        for u in uses:
-            if not any(re.search(r"\b%s\b" % re.escape(u), p) for p in plan): fail("%s does not use index %s: %s" % (name, u, "; ".join(plan)))
-if fails: print("\n".join(fails)); sys.exit(1)
-print("explain-check: %d queries ok" % len(qs))
+def _gate():
+    with tempfile.TemporaryDirectory() as td:
+        db = os.path.join(td, "t.db")
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(M, "bootstrap", "migrate.py"), db, "--dir", os.path.join(M, "migrations"),
+                            "--pragmas", os.path.join(M, "pragmas.sql")], capture_output=True, text=True)
+        if r.returncode != 0:
+            fail("migrations do not apply: " + (r.stderr or r.stdout).strip()[:200]); print("\n".join(fails)); sys.exit(1)
+        c = sqlite3.connect(db, isolation_level=None); c.execute("PRAGMA foreign_keys = ON")
+        c.execute("BEGIN"); unseeded = seed(c, M); c.execute("COMMIT"); c.execute("ANALYZE")
+        if unseeded: print("NOTE unseeded: %s (planned EMPTY; a query that reads one fails below)" % ", ".join(unseeded))
+        indexes = {r[0] for r in c.execute("SELECT name FROM sqlite_schema WHERE type='index'")}
+        qs = sorted(glob.glob(os.path.join(M, "queries", "*.sql")))
+        if not qs: fail("no queries/*.sql: a hot path without a plan check")
+        for q in qs:
+            name = os.path.basename(q)[:-4]; ep = q[:-4] + ".expect"
+            if not os.path.exists(ep): fail("%s has no %s.expect" % (name, name)); continue
+            exp, scanok = {}, {}
+            for l in open(ep, encoding="utf-8"):
+                if ":" in l and not l.lstrip().startswith("#"):
+                    k, v = l.split(":", 1); k, v = k.strip(), v.strip()
+                    if k == "scan-ok":
+                        parts = re.split(r"\s+[\u2014-]+\s+", v, maxsplit=1); nm = parts[0]; why = parts[1] if len(parts) > 1 else ""
+                        nm = nm.strip().lower()
+                        if not why.strip(): fail("%s.expect: `scan-ok: %s` needs a reason after a dash" % (name, nm))
+                        scanok[nm] = why.strip()
+                    else: exp[k] = v
+            sql = open(q, encoding="utf-8").read()
+            hot = [x.strip().lower() for x in exp.get("table", "").split(",") if x.strip()]
+            if not hot: fail("%s.expect names no table" % name)
+            ft = from_tables(sql); real = set(ft.values())
+            for h in hot:
+                if h not in real: fail("%s.expect names table %s which the query does not read (FROM: %s)" % (name, h, ", ".join(sorted(real)) or "none"))
+            for t_ in sorted(real):
+                if t_ not in hot and t_ not in scanok:
+                    fail("%s reads table %s which the expectation neither lists (with its index) nor allows (`scan-ok: %s - reason`)" % (name, t_, t_))
+                if t_ in unseeded: fail("%s reads table %s which the generator could not seed: add gates/seed/%s.sql" % (name, t_, t_))
+            uses = [x.strip() for x in exp.get("uses", "").split(",") if x.strip()]
+            if not uses: fail("%s.expect has no `uses:` index (mandatory)" % name)
+            for u in uses:
+                if u not in indexes: fail("%s.expect names index %s which does not exist after migration" % (name, u))
+            try:
+                args = {n: 1 for n in re.findall(r":([A-Za-z_]\w*)", sql)}  # values do not change the plan shape
+                plan = [row[3] for row in c.execute("EXPLAIN QUERY PLAN " + sql, args)]
+            except sqlite3.Error as e:
+                fail("%s does not compile: %s" % (name, e)); continue
+            used = set()                          # the indexes the plan really names: `USING [COVERING] INDEX name`, nothing else counts as "uses"
+            for p in plan:
+                for u_ in re.findall(r'USING (?:COVERING )?INDEX ("[^"]+"|\w+)', p): used.add(u_.strip('"'))
+                m = re.match(r"(SCAN|SEARCH) (\w+|\"[^\"]+\")(?: AS (\w+))?( USING (?:COVERING )?INDEX \w+)?", p)
+                auto = " USING AUTOMATIC " in p       # SEARCH ... USING AUTOMATIC [COVERING] INDEX builds a throwaway index: a full scan of the table on every execution
+                if not m or (m.group(1) != "SCAN" and not auto): continue
+                nm = m.group(2).strip('"').lower(); tab = ft.get(nm, nm)
+                if exp.get("allow-scan") == "yes" or tab in scanok: continue
+                if tab in hot and m.group(4) and exp.get("allow-index-scan") == "yes": continue
+                fail("%s %s %s: %s" % (name, "builds an automatic index on (a scan per execution)" if auto else "scans", nm if nm == tab else "%s (alias of %s)" % (nm, tab), "; ".join(plan)))
+            if exp.get("no-temp-btree") == "yes" and any("USE TEMP B-TREE FOR ORDER BY" in p for p in plan):
+                fail("%s sorts in a temp b-tree: %s" % (name, "; ".join(plan)))
+            for u in uses:
+                if u not in used: fail("%s does not use index %s: %s" % (name, u, "; ".join(plan)))
+    if fails: print("\n".join(fails)); sys.exit(1)
+    print("explain-check: %d queries ok" % len(qs))
+
+
+try: _gate()
+except SystemExit: raise
+except Exception as e:                    # a crash is a self-error (2), never confusable with findings (1) or a pass (0)
+    print("explain-check: self-error: %s: %s" % (type(e).__name__, e)); sys.exit(2)
