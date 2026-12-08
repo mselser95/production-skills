@@ -586,19 +586,20 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
     def mins(s):
         m = re.match(r"^(\d+)([smhd])$", str(s)); return int(m.group(1)) * {"s": 1 / 60, "m": 1, "h": 60, "d": 1440}[m.group(2)] if m else 0
     for a in arules:
-        n = a.get("alert"); fire = quiet = 0
+        n = a.get("alert"); fire = quiet = undecl = 0
         for t in tl:
             for c_ in t.get("alert_rule_test") or []:
                 if c_.get("alertname") == n:
                     ex = c_.get("exp_alerts")
                     if ex is None:   # omitted key, bare key, null and ~ all read as [] to the rule tool: the case must be STATED
-                        fail("OBS", "%s: an alert_rule_test case in cassandra.rules.test.yml has no exp_alerts value: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % n)
+                        undecl += 1
                     elif ex:
                         fire += 1
                         if mins(c_.get("eval_time")) < mins(a.get("for", "0m")): fail("OBS", "%s: the firing case evaluates before the `for` elapses" % n)
                         if any((e_.get("exp_annotations") or {}) != (a.get("annotations") or {}) for e_ in ex): fail("OBS", "%s: the firing case does not carry the rule's annotations" % n)
                     elif ex == []: quiet += 1
         if not fire: fail("OBS", "%s has no FIRING case in cassandra.rules.test.yml (a rules test that never fires proves nothing)" % n)
+        if undecl: fail("OBS", "%s: %d alert_rule_test case(s) in cassandra.rules.test.yml with no exp_alerts value: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % (n, undecl))
         if not quiet: fail("OBS", "%s has no quiet case" % n)
     for t in tl:
         for c_ in t.get("alert_rule_test") or []:

@@ -410,7 +410,7 @@ def alert_cases(src):
     return out
 ac_ = alert_cases(tests)
 cases = [(an_, st_ == "quiet") for an_, st_ in ac_ if st_ != "undecl"]
-for an_ in sorted({an_ for an_, st_ in ac_ if st_ == "undecl"}): fail("NO-QUIET-TEST", "the alert_rule_test for %s has no exp_alerts value (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % an_)
+for an_ in sorted({an_ for an_, st_ in ac_ if st_ == "undecl"}): fail("NO-QUIET-TEST", "the alert_rule_test for %s has no exp_alerts value in mongo.rules.test.yml (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % an_)
 for n in names:
     if not any(a == n and not q for a, q in cases): fail("NO-FIRING-TEST", "%s has no test where it fires" % n)
     if not any(a == n and q for a, q in cases): fail("NO-QUIET-TEST", "%s has no test where it stays quiet" % n)

@@ -61,12 +61,25 @@ prop() { # prop <content> <key> : value in $V ("" if absent)
 # `key: >-`, `key: !!str |`, `key: &a |`) are dropped first (yl), so a link or a key sitting in a description is never seen.
 # Values are compared unquoted ("RUNBOOK.md#X", 'RUNBOOK.md#X' and RUNBOOK.md#X are the same value).
 bs_re=':[[:space:]]*([&!][^[:space:]]*[[:space:]]+)*[|>][-+0-9]*[[:space:]]*$'
+cutc() { # cutc <line>: REPLY = the line without a trailing ` #...` comment; a # inside a quoted scalar ("..." or '...', opened at a token start) is text
+  local s="$1" i c p q="" n=${#1}; REPLY="$s"
+  [[ $s == *[[:space:]]#* ]] || return 0
+  for ((i = 0; i < n; i++)); do
+    c="${s:i:1}"; p=" "; ((i)) && p="${s:i-1:1}"
+    if [[ -n $q ]]; then
+      if [[ $q == \" && $c == \\ ]]; then i=$((i + 1)); elif [[ $c == "$q" ]]; then q=""; fi
+      continue
+    fi
+    if [[ ($c == \" || $c == "'") && ($p == [[:space:]] || $p == "[" || $p == "{" || $p == "," || $p == ":") ]]; then q="$c"; continue; fi
+    if [[ $c == "#" && $p == [[:space:]] ]]; then REPLY="${s:0:i}"; return 0; fi
+  done
+}
 YI=(); YT=()
 yl() { # yl <content>: YI[]/YT[] = indent and text of every structural line
   YI=(); YT=(); local l lt lk ind kind bs=0 bsind=0
   while IFS= read -r l; do
     [[ $l =~ ^[[:space:]]*# ]] && continue
-    l="${l%%[[:space:]]\#*}"
+    cutc "$l"; l="$REPLY"
     [[ -n ${l//[[:space:]]/} ]] || continue
     lt="${l#"${l%%[![:space:]]*}"}"; ind=$((${#l} - ${#lt}))
     if ((bs)); then ((ind > bsind)) && continue; bs=0; fi
@@ -218,11 +231,12 @@ while IFS= read -r l; do
 done <<<"$rb"
 # rules file: one item per `- ` of a `rules:` list (the `alert:` key may be any key of the item); a runbook_url counts only as a
 # live key inside THAT item's own `annotations:`; severity is read from `labels:` (block or flow)
-declare -A SEV=()
+declare -A SEV=() UND=(); TIERS=" "; FIRED_SEV=" "   # SEV[alert] = every severity a rule of that name carries, as |sev|
 rb_seen=" "; rb_name=""; rb_cnt=0; rb_val=""; rb_sev=""; rb_bad=""
 rb_end() {
   [[ -n $rb_name ]] || return 0
-  rb_seen+="$rb_name "; SEV[$rb_name]="$rb_sev"
+  [[ $rb_seen == *" $rb_name "* ]] || rb_seen+="$rb_name "
+  if [[ -n $rb_sev ]]; then SEV[$rb_name]+="|$rb_sev|"; TIERS+="$rb_name|$rb_sev "; fi
   ((rb_cnt == 1)) || fail ALERT-RUNBOOK "alert $rb_name has $rb_cnt runbook_url annotations in its own block, need exactly 1"
   ((rb_cnt == 0)) || [[ -z $rb_bad && $rb_val == "RUNBOOK.md#$rb_name" ]] || fail ALERT-RUNBOOK "alert $rb_name: runbook_url is ${rb_bad:-$rb_val}, need \"RUNBOOK.md#$rb_name\""
   [[ $heads == *"|$rb_name|"* ]] || fail ALERT-RUNBOOK "alert $rb_name has no '## $rb_name' in RUNBOOK.md"
@@ -263,11 +277,13 @@ rb_end
 # A firing ENTRY must carry exp_labels with the rule's own severity (else the case cannot match the alert the rule raises) and
 # exactly one exp_annotations runbook_url "RUNBOOK.md#<Alert>".
 rt_file="kafka.rules.test.yml"
-ta_fired=" "; ta_quiet=" "; ta_undecl=" "
+ta_fired=" "; ta_quiet=" "
 ta_judge() { # ta_judge <alert> <has-labels> <severity> <runbook count> <runbook value> <bad-values>
   local a="$1" sv="${SEV[$1]:-}"
-  [[ $2 == 1 ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $a has no exp_labels (it cannot match the alert the rule raises)"
-  if [[ $2 == 1 && -n $sv ]]; then unq "$3"; [[ $REPLY == "$sv" ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $a has exp_labels severity '${REPLY:-none}', the rule's is '$sv'"; fi
+  if [[ -n $sv ]]; then   # a rule carrying a severity label: the entry must carry exp_labels with one of the rule's severities
+    [[ $2 == 1 ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $a has no exp_labels (it cannot match the alert the rule raises)"
+    if [[ $2 == 1 ]]; then unq "$3"; [[ $sv == *"|$REPLY|"* ]] && FIRED_SEV+="$a|$REPLY " || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $a has exp_labels severity '${REPLY:-none}', the rules' are $sv"; fi
+  fi
   unq "$5"
   (($4 == 1)) && [[ -z $6 && $REPLY == "RUNBOOK.md#$a" ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $a needs exactly one exp_annotations runbook_url \"RUNBOOK.md#$a\" (has $4: ${6:-$5})"
 }
@@ -290,8 +306,7 @@ ta_item() { # ta_item <first> <end> <item indent>: one alert_rule_test item = li
   ((nd <= 1)) || fail ALERT-RUNBOOK "$rt_file: the alert_rule_test for $name declares exp_alerts $nd times in one case"
   case $cls in
     quiet) ta_quiet+="$name " ;;
-    "") ta_undecl+="$name " ;;
-    undecl) ta_undecl+="$name " ;;
+    ""|undecl) UND[$name]=$((${UND[$name]:-0} + 1)) ;;
     flow)
       ta_fired+="$name "; t="$rest"
       for ((q = expj + 1; q < e && YI[q] > kc; q++)); do t+=" ${YT[q]}"; done
@@ -299,16 +314,16 @@ ta_item() { # ta_item <first> <end> <item indent>: one alert_rule_test item = li
       while [[ $t =~ exp_labels:[[:space:]]*\{([^}]*)\} ]]; do
         ent=$((ent + 1)); t="${t#*"${BASH_REMATCH[0]}"}"
         if [[ ${BASH_REMATCH[1]} =~ severity:[[:space:]]*([^,}[:space:]]+) ]]; then unq "${BASH_REMATCH[1]}"; sv="$REPLY"; else sv=""; fi
-        [[ -z ${SEV[$name]:-} || $sv == "${SEV[$name]:-}" ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $name has exp_labels severity '${sv:-none}', the rule's is '${SEV[$name]}'"
+        [[ -z ${SEV[$name]:-} ]] || { [[ ${SEV[$name]} == *"|$sv|"* ]] && FIRED_SEV+="$name|$sv " || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $name has exp_labels severity '${sv:-none}', the rules' are ${SEV[$name]}"; }
       done
-      ((ent)) || fail ALERT-RUNBOOK "$rt_file: the flow exp_alerts of $name has no entry with exp_labels (it cannot match the alert the rule raises)"
+      ((ent)) || [[ -z ${SEV[$name]:-} ]] || fail ALERT-RUNBOOK "$rt_file: the flow exp_alerts of $name has no entry with exp_labels (it cannot match the alert the rule raises)"
       t="$rest"; for ((q = expj + 1; q < e && YI[q] > kc; q++)); do t+=" ${YT[q]}"; done
       ure='runbook_url:[[:space:]]*("[^"]*"|'"'[^']*'"'|[^,}[:space:]]+)'
       while [[ $t =~ $ure ]]; do
         rc=$((rc + 1)); t="${t#*"${BASH_REMATCH[0]}"}"; unq "${BASH_REMATCH[1]}"
         [[ $REPLY == "RUNBOOK.md#$name" ]] || bad="$REPLY"
       done
-      ((ent == 0 || rc == ent)) && [[ -z $bad ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $name needs exactly one exp_annotations runbook_url \"RUNBOOK.md#$name\" per entry (has $rc for $ent entries${bad:+: $bad})" ;;
+      ((rc >= 1 && (ent == 0 || rc == ent))) && [[ -z $bad ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $name needs exactly one exp_annotations runbook_url \"RUNBOOK.md#$name\" per entry (has $rc for $ent entries${bad:+: $bad})" ;;
     block)
       ta_fired+="$name "; ei=${YI[expj + 1]}; ent=0
       for ((q = expj + 1; q <= e; q++)); do
@@ -353,8 +368,9 @@ while ((i < n)); do
     i=$k2
   else i=$((i + 1)); fi
 done
-for a in $ta_undecl; do fail ALERT-RUNBOOK "$rt_file: the alert_rule_test for $a has no exp_alerts: add \`exp_alerts: []\` (a quiet case) or \`exp_alerts:\` with the list of expected alerts (a firing case)"; done
+for a in "${!UND[@]}"; do fail ALERT-RUNBOOK "$rt_file: ${UND[$a]} alert_rule_test case(s) for $a have no exp_alerts: add \`exp_alerts: []\` (a quiet case) or \`exp_alerts:\` with the list of expected alerts (a firing case)"; done
 for a in $rb_seen; do [[ $ta_fired == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has no firing case carrying runbook_url for alert $a"; done
+for t in $TIERS; do a="${t%%|*}"; [[ $ta_fired == *" $a "* && $FIRED_SEV != *" $t "* ]] && fail ALERT-RUNBOOK "$rt_file: alert $a has a rule with severity ${t#*|} but no firing case carrying that severity (one per tier)"; done
 for a in $ta_fired; do [[ $rb_seen == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has a firing case for alert $a, which kafka.rules.yml does not define"; done
 
 [[ $reqnames == *" kafka_consumergroup_lag "* && $reqnames == *" kafka_server_under_min_isr_partitions "* ]] || fail PARITY "required-metrics.txt is empty or lost its core metrics"
@@ -367,7 +383,7 @@ done
 for f in "$k/Makefile" "$root/scripts/kafka-up.sh" "$root/scripts/kafka-live.sh"; do
   [[ -r $f ]] || continue
   while IFS= read -r l; do
-    l="${l%%[[:space:]]\#*}"   # a flag named in a trailing comment is not passed
+    cutc "$l"; l="$REPLY"   # a flag named in a trailing comment is not passed
     [[ $l == *"docker compose"* || $l =~ ^[[:space:]]*f=\( ]] || continue
     [[ $l == *'"${f[@]}"'* || $l == *"-f compose.yml"* ]] || fail COMPOSE-F "$f: a compose call without explicit -f files: ${l:0:80}"
     tmp="$l"
@@ -384,15 +400,22 @@ done
 rd "$k/Makefile"; mk="$REPLY"
 [[ $mk == *--skip-conf* ]] && fail CI-WIRED "Makefile passes --skip-conf: the gate must run the conf checks"
 # the gates must be RECIPE lines of the check-fast target (a name in a comment, or in another target, runs nothing in check-fast)
-cf=""; in_cf=0
-while IFS= read -r l; do
-  if [[ $l =~ ^check-fast: ]]; then in_cf=1; continue; fi
-  ((in_cf)) || continue
-  [[ $l =~ ^[[:space:]]*# ]] && continue
-  [[ -z ${l//[[:space:]]/} ]] && continue
-  [[ $l =~ ^$'\t' ]] || { in_cf=0; continue; }
-  cf+="${l%%[[:space:]]\#*}$NL"
-done <<<"$mk"
+mk_recipe() { # mk_recipe <target>: REPLY = its recipe lines (tab-indented, plus every line after one ending in a backslash), comments cut
+  local l want="$1" on=0 cont=0 out=""
+  while IFS= read -r l; do
+    if ((cont)); then cutc "$l"; out+="$REPLY$NL"; [[ $l == *\\ ]] || cont=0; continue; fi
+    if [[ $l =~ ^([A-Za-z0-9_.-]+):([^=]|$) ]]; then [[ ${BASH_REMATCH[1]} == "$want" ]] && on=1 || on=0; continue; fi
+    ((on)) || continue
+    [[ $l =~ ^[[:space:]]*# ]] && continue
+    [[ -z ${l//[[:space:]]/} ]] && continue
+    [[ $l =~ ^$'\t' ]] || { on=0; continue; }
+    cutc "$l"; out+="$REPLY$NL"; [[ $l == *\\ ]] && cont=1
+  done <<<"$mk"
+  REPLY="$out"
+}
+mk_recipe check-fast; cf="$REPLY"
+cfl=""; while IFS= read -r l; do [[ $l =~ ^check-fast:[[:space:]]*([^=#]*)$ ]] && { cfl="${BASH_REMATCH[1]}"; break; }; done <<<"$mk"
+for p in ${cfl%%|*}; do [[ $p == check-fast || $p == .PHONY ]] && continue; mk_recipe "$p"; cf+="$REPLY"; done   # one level of prerequisite targets
 for g in 'kafka-check.sh' 'kafka-py.sh check' 'check rules' 'test rules' 'lint' 'format' 'config -q'; do
   [[ $cf == *"$g"* ]] || fail CI-WIRED "Makefile's check-fast recipe never runs '$g'"
 done

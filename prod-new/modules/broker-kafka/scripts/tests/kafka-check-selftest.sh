@@ -36,6 +36,22 @@ keep() { # keep <relfile> <from> <to>: a LEGITIMATE edit; the check must stay gr
   printf '%s\n' "${c/"$2"/"$3"}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN ok-edit ($1: ${2:0:40})"; pass=$((pass + 1)); else echo "FALSE-RED ($1): ${out:0:200}"; fail=$((fail + 1)); fi
 }
+two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, applied in order, restored after; ok = the check stays green, RULE = it must report that rule
+  local want="$1" label="$2" out c f; shift 2; local -a fl=()
+  while (($#)); do f="$t/kafka/$1"; [[ -n ${bk[$1]:-} ]] || { cp "$f" "$work/bk.${#bk[@]}"; bk[$1]="$work/bk.${#bk[@]}"; }; fl+=("$1")
+    c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); shift 3; continue; }
+    printf '%s\n' "${c/"$2"/"$3"}" >"$f"; shift 3; done
+  out="$(chk --skip-conf)"; for f in "${!bk[@]}"; do cp "${bk[$f]}" "$t/kafka/$f"; done; bk=()
+  if [[ $want == ok ]]; then
+    if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN $label"; pass=$((pass + 1)); else echo "FALSE-RED ($label): ${out:0:200}"; fail=$((fail + 1)); fi
+  elif grep -q "^FAIL $want:" <<<"$out"; then echo "RED   $want  ($label)"; pass=$((pass + 1)); else echo "NOT-RED $want ($label): ${out:0:200}"; fail=$((fail + 1)); fi
+}
+declare -A bk=()
+once() { # once <relfile> <from> <to> <regex>: after the edit exactly ONE finding line matches <regex> (one finding per alert, not per case)
+  local f="$t/kafka/$1" out c n; cp "$f" "$work/orig"; c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); return; }
+  printf '%s\n' "${c/"$2"/"$3"}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
+  n="$(grep -c "$4" <<<"$out")"; if [[ $n == 1 ]]; then echo "ONCE  $4"; pass=$((pass + 1)); else echo "NOT-ONCE ($n lines for $4)"; fail=$((fail + 1)); fi
+}
 mut PIN-LOCK image.lock 'kafka.digest = sha256:833b' 'kafka.digest = sha256:83'
 mut PIN-COMPOSE compose.yml '4.4.0@sha256:833b867a' '4.4.0@sha256:933b867a'
 mut PIN-COMPOSE compose.observability.yml 'v1.11.0@sha256:54d4296c5b8ce01232f6762e06cbc3eec25887c0b5c5940ccb9e891ac7fc51d8' 'latest'
@@ -188,6 +204,37 @@ keep observability/jmx/jmx-exporter.yml 'name: kafka_server_under_replicated_par
 mut COMPOSE-F Makefile 'docker compose -f compose.yml -f compose.observability.yml' 'docker compose # -f compose.yml -f compose.observability.yml'
 mut CI-WIRED Makefile '$(BUF) lint' '# $(BUF) lint'
 mut CI-WIRED Makefile '	$(BUF) lint' "${NL}test-extra:${NL}	\$(BUF) lint${NL}check-fast-2:"
+# ---- B33 review fixes
+R=observability/alerts/kafka.rules.yml; TT=observability/alerts/kafka.rules.test.yml
+UP='      - alert: KafkaUnderReplicatedPartitionsPersistent'
+TIER2="      - alert: KafkaUnderReplicatedPartitions${NL}        expr: sum(kafka_server_under_replicated_partitions) > 1${NL}        for: 5m${NL}        labels:${NL}          severity: critical${NL}        annotations:${NL}          summary: \"x\"${NL}          runbook_url: \"RUNBOOK.md#KafkaUnderReplicatedPartitions\"${NL}${UP}"
+QU='        exp_alerts: []'
+FIRE2="${QU}${NL}      - eval_time: 9m${NL}        alertname: KafkaUnderReplicatedPartitions${NL}        exp_alerts: [{exp_labels: {severity: critical}, exp_annotations: {runbook_url: \"RUNBOOK.md#KafkaUnderReplicatedPartitions\"}}]"
+two ok "two tiers of one alert, a firing case per tier" $R "$UP" "$TIER2" $TT "$QU" "$FIRE2"
+two ALERT-RUNBOOK "two tiers, the critical tier has no firing case" $R "$UP" "$TIER2"
+two ALERT-RUNBOOK "a firing case naming a severity no rule has" $R "$UP" "$TIER2" $TT "$QU" "${FIRE2/critical/info}"
+# a rule without a severity label: an entry without exp_labels is fine; with a severity label it is refused (the mutation above)
+two ok "a rule with no labels and a firing entry without exp_labels" $R "        labels:${NL}          severity: critical${NL}        annotations:${NL}          summary: \"Partitions have no leader" "        annotations:${NL}          summary: \"Partitions have no leader" $TT "          - exp_labels: {severity: critical}${NL}            exp_annotations:${NL}              summary: \"Partitions have no leader" "          - exp_annotations:${NL}              summary: \"Partitions have no leader"
+# one finding per alert, whatever the number of undeclared cases
+once $TT "$QU" "${QU}${NL}      - eval_time: 1m${NL}        alertname: KafkaUnderReplicatedPartitions${NL}      - eval_time: 2m${NL}        alertname: KafkaUnderReplicatedPartitions" 'FAIL ALERT-RUNBOOK:.*KafkaUnderReplicatedPartitions have no exp_alerts'
+# the comment cut respects quotes: a " #" inside a quoted summary is text
+keep $TT '        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Partitions are under-replicated for 5 minutes. See RUNBOOK.md."
+              runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitions"' '        exp_alerts: [{exp_labels: {severity: warning}, exp_annotations: {summary: "a # b", runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitions"}}]'
+# Makefile: a space-indented continuation, a gate behind a prerequisite target, a quoted # in a recipe stay green; a gate only in a target
+# that check-fast does not depend on, or only after an unquoted #, is red
+BL='	$(BUF) lint
+	$(BUF) format -d --exit-code
+'
+keep Makefile "$BL" '	$(BUF) lint \
+    && $(BUF) format -d --exit-code
+'
+keep Makefile '	$(BUF) lint' '	@echo "a # b"; $(BUF) lint'
+two ok "a gate behind a prerequisite target of check-fast" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates"
+two CI-WIRED "the gates target is not a prerequisite of check-fast" Makefile "$BL" '' Makefile '.PHONY: check-fast' "gates:${NL}${BL}${NL}.PHONY: check-fast"
+mut CI-WIRED Makefile '	$(BUF) lint' '	@echo x # $(BUF) lint'
 ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: shared tree not restored exactly: ${ctl:0:200}"; fail=$((fail + 1)); }
 py="$(python3 -I -B "$here/kafka_selftest.py" "$root" "$t" 2>&1)"; echo "$py" | grep -vE '^kafka_selftest'
 pp="$(grep -c '^RED   ' <<<"$py")"; pass=$((pass + pp)); grep -q '^kafka_selftest.py: .* 0 failed' <<<"$py" || fail=$((fail + 1))

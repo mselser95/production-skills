@@ -1282,15 +1282,49 @@ def alert_rules():
     for h in re.findall(r"(?m)^## (.+?)\s*$", nofence):
         anchors.add(re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-"))
     # per alertname: the promtool cases that expect an alert and the ones that expect none
-    fires, quiet = {}, {}
-    for ch in re.split(r"(?m)^\s*-\s+eval_time:", tests or "")[1:]:
-        mn = re.search(r"(?m)^\s*alertname:\s*(\S+)\s*$", ch)
-        if not mn:
-            continue
-        if re.search(r"exp_alerts:\s*\[\s*\]", ch):
-            quiet[mn.group(1)] = quiet.get(mn.group(1), 0) + 1
-        elif re.search(r"(?m)exp_alerts:\s*\n\s*-", ch):
-            fires[mn.group(1)] = fires.get(mn.group(1), 0) + 1
+    def alert_cases(src):
+        """(alertname, state) per alert_rule_test item, keys in any order; state is quiet (`[]`, `[ ]`, comment cut first), fire (a non-empty flow
+        list, or a block list under the key, also with a comment on the key line) or undecl (omitted key, bare key, null, ~: the pinned rule tool
+        reads all of them like `[]`, the module wants the case stated). Guards honest drift, not an evasive author."""
+        tl = []
+        for x in src.splitlines():
+            if x.strip() and not x.lstrip().startswith("#"):
+                t = re.sub(r"(^|\s)#.*", "", x).strip()
+                if t: tl.append((len(x) - len(x.lstrip()), t))
+        out, i = [], 0
+        while i < len(tl):
+            if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not re.match(r"-(\s|$)", tl[i + 1][1]):
+                i += 1; continue
+            ii, k, items = tl[i + 1][0], i + 1, []
+            while k < len(tl):
+                ind, tx = tl[k]
+                dash = re.match(r"-(\s|$)", tx) is not None
+                if ind < ii or (ind == ii and not dash): break
+                if ind == ii and dash: items.append([])
+                items[-1].append(k); k += 1
+            for it in items:
+                name, state, kc = None, "undecl", ii + 2
+                for k2 in it:
+                    ind, tx = tl[k2]
+                    if k2 == it[0]:
+                        m = re.match(r"-\s*", tx); kc = ii + m.end(); tx, ind = tx[m.end():], kc
+                    if ind != kc: continue
+                    m = re.fullmatch(r"alertname:\s*(\S+)", tx)
+                    if m: name = m.group(1).strip("\"'")
+                    if tx.startswith("exp_alerts:"):
+                        rest = tx[len("exp_alerts:"):].strip()
+                        nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                        if re.fullmatch(r"\[\s*\]", rest): state = "quiet"
+                        elif rest.startswith("["): state = "fire"
+                        elif rest == "" and re.match(r"-(\s|$)", nxt[1]) and nxt[0] >= kc: state = "fire"
+                        else: state = "undecl"
+                if name is not None: out.append((name, state))
+            i = k
+        return out
+    fires, quiet, undecl = {}, {}, {}
+    for an_, st_ in alert_cases(tests or ""):
+        d_ = {"fire": fires, "quiet": quiet, "undecl": undecl}[st_]
+        d_[an_] = d_.get(an_, 0) + 1
     seen = set()
     for b in blocks:
         name = re.search(r"(?m)^\s*(?:-\s+)?alert:\s*(.*)$", b).group(1).strip().strip("'\"")
@@ -1305,6 +1339,8 @@ def alert_rules():
             fail(r, "%s: runbook annotation points at #%s, want #%s" % (name, m.group(1), want))
         if book is not None and want not in anchors:
             fail(r, "%s has no `## %s` heading in observability/RUNBOOK.md" % (name, name))
+        if tests is not None and undecl.get(name):
+            fail(r, "%s: %d alert_rule_test case(s) with no exp_alerts value in svc.rules.test.yml (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % (name, undecl[name]))
         if tests is not None and (fires.get(name, 0) < 1 or quiet.get(name, 0) < 1):
             fail(r, "%s needs at least one firing case (non-empty exp_alerts) and one quiet case (empty) in svc.rules.test.yml" % name)
         if not re.search(r"(?m)^([ \t]*)labels:[ \t]*(\{[^}\n]*\bseverity\s*:\s*\S|\n(?:\1[ \t]+\S[^\n]*\n)*?\1[ \t]+severity\s*:\s*\S)", b):

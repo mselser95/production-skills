@@ -416,10 +416,25 @@ if len(alert_blocks) < 6:
     red("alerts", "%d alerts (< 6)" % len(alert_blocks))
 if "rule_files" not in tests or "rabbitmq.rules.yml" not in tests:
     red("alert-tested", "rabbitmq.rules.test.yml must list rule_files: rabbitmq.rules.yml")
+# per alertname, the one-line flow cases (`- {eval_time: .., alertname: A, exp_alerts: ..}`, keys in any order): `[]`/`[ ]` quiet, a `[` list firing,
+# anything else (key omitted, bare, null, ~) UNDECLARED: the rule tool reads those like `[]`, the module wants the case stated
+case_state = {}
+for ln in tests.split("\n"):
+    if not re.match(r"\s*-\s*\{", ln):
+        continue
+    mn = re.search(r"\balertname:\s*([A-Za-z0-9_]+)", ln)
+    if not mn:
+        continue
+    me = re.search(r"\bexp_alerts:\s*(\[\s*\]|\[|[^,}\s]*)", ln)
+    kind = "undecl" if not me or not me.group(1).startswith("[") else ("quiet" if re.fullmatch(r"\[\s*\]", me.group(1)) else "fire")
+    case_state.setdefault(mn.group(1), {}).setdefault(kind, 0)
+    case_state[mn.group(1)][kind] += 1
 for blk in alert_blocks:
     a = blk.split("\n", 1)[0].strip()
-    firing = re.search(r"alertname:\s*%s\b,\s*exp_alerts:\s*\[\{" % re.escape(a), tests)
-    quiet = re.search(r"alertname:\s*%s\b,\s*exp_alerts:\s*\[\]" % re.escape(a), tests)
+    firing = case_state.get(a, {}).get("fire")
+    quiet = case_state.get(a, {}).get("quiet")
+    if case_state.get(a, {}).get("undecl"):
+        red("alert-tested", "%s: %d promtool case(s) with no exp_alerts value in rabbitmq.rules.test.yml: add `exp_alerts: []` (a quiet case) or `exp_alerts: [...]` (a firing case)" % (a, case_state[a]["undecl"]))
     if not firing:
         red("alert-tested", "%s has no FIRING promtool case" % a)
     if not quiet:

@@ -765,7 +765,7 @@ def _main(R, MANIFEST, ONLY):
         return out
     ac_ = alert_cases(tests)
     cases = [(an_, st_ == "quiet") for an_, st_ in ac_ if st_ != "undecl"]
-    for an_ in sorted({an_ for an_, st_ in ac_ if st_ == "undecl"}): fail("ALERT-TEST", "the alert_rule_test for %s has no exp_alerts value (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % an_)
+    for an_ in sorted({an_ for an_, st_ in ac_ if st_ == "undecl"}): fail("ALERT-TEST", "the alert_rule_test for %s has no exp_alerts value in clickhouse.rules.test.yml (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % an_)
     for n in names:
         if not any(a == n and not qq for a, qq in cases): fail("ALERT-TEST", "%s has no test where it fires" % n)
         if not any(a == n and qq for a, qq in cases): fail("ALERT-TEST", "%s has no test where it stays quiet" % n)

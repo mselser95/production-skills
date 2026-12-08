@@ -249,10 +249,10 @@ ROLE|shares secret|appendf $RL "CREATE ROLE IF NOT EXISTS app_twin WITH PASSWORD
 ROLE|duplicate row|appendf $C/conf/grants.table "app_rw | true | false | MODIFY | <keyspace app>"
 GREEN|the README's example migration, dropped in as the next version|sed -n '/example-migration:begin/,/example-migration:end/p' $C/README.md | grep -v 'example-migration\|^```' > $C/migrations/0006_widgets.cql; test -s $C/migrations/0006_widgets.cql
 MIGRATION|state the compaction class|sed -n '/example-migration:begin/,/example-migration:end/p' $C/README.md | grep -v 'example-migration\|^```' | sed "s/^) WITH.*/);/; /AND comment/d" > $C/migrations/0006_widgets.cql; test -s $C/migrations/0006_widgets.cql
-OBS|has no exp_alerts value|add_case $AT ''
-OBS|has no exp_alerts value|add_case $AT 'exp_alerts:'
-OBS|has no exp_alerts value|add_case $AT 'exp_alerts: null'
-OBS|has no exp_alerts value|add_case $AT 'exp_alerts: ~'
+OBS|no exp_alerts value|add_case $AT ''
+OBS|no exp_alerts value|add_case $AT 'exp_alerts:'
+OBS|no exp_alerts value|add_case $AT 'exp_alerts: null'
+OBS|no exp_alerts value|add_case $AT 'exp_alerts: ~'
 R:GREEN|a quiet case written exp_alerts: [ ]|sub $AT 'exp_alerts: []' 'exp_alerts: [ ]'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 R:GREEN|a quiet case with a trailing comment|sub $AT 'exp_alerts: []' 'exp_alerts: []  # quiet'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 MUTATIONS
