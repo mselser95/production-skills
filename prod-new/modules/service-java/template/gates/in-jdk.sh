@@ -38,8 +38,10 @@ if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--netw
 # init scripts a test could poison are never the real ones); the copy is discarded when the run ends.
 mounts=(-v "$unit:/work" -v "$gh:/gradle-home")
 ghrun=""
-# the throwaway home is removed on EVERY exit (a failing run, Ctrl-C, the dry run): chmod first, a read-only bit must not keep it
-trap '[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null; rm -rf "$ghrun"; }' EXIT
+# the throwaway home is removed on EVERY exit (a failing run, Ctrl-C, the dry run): chmod first, a read-only bit must not keep it.
+# Under set -e a failing command inside an EXIT trap REPLACES the script's exit code, so no command here may fail: chmod is
+# guarded, rm is retried once after 3 s (a bind mount can be released late) and a final failure is a stderr line, never an exit code.
+trap '[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }' EXIT
 trap 'exit 130' INT TERM
 if [ "${IN_JDK_RO:-0}" = 1 ]; then
   mkdir -p "$unit/build" "$unit/.gradle"

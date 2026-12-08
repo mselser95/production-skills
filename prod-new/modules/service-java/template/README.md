@@ -19,6 +19,34 @@ vendor client, or when anything but `Config` reads the environment.
 
 `SVC_HOST` (default `127.0.0.1`), `SVC_PORT` (8080), `SVC_REVISION` (`dev`), `SVC_DRAIN_MILLIS` (2000),
 `OTEL_EXPORTER_OTLP_ENDPOINT` (unset: spans are created and propagated but not exported).
+`SVC_IDEMPOTENCY_WINDOW` (100000, range 1..1000000): how many of the most recent applied event ids the service remembers.
+
+## Idempotency window
+
+The core `Ledger` holds only the balance and decides from `(ledger, event, alreadySeen)`; it never remembers ids, so a
+ledger costs O(1) however many events it has absorbed. The seen-id index (`SeenWindow`: a hash set plus a deque, a FIFO
+count window of the last N APPLIED ids, insert, evict and contains all O(1)) is owned by `LedgerService`, which checks it,
+appends to the journal and then inserts into it under the one service lock, so two concurrent requests with the same id
+apply it once and a failed append leaves the id unseen (a retry applies). A count window has an exact memory bound and
+needs no clock. A retry older than the window is applied again: size `SVC_IDEMPOTENCY_WINDOW` above the clients' maximum
+retry horizon (events per retry period). `LedgerService.recover(journal)` rebuilds the balance and the window from the
+journaled events (the journal is the source of truth, so a crash between the append and the index update cannot double
+apply on replay). This template's journal is `MemoryStore` (process lifetime) and `Main` starts empty, so across a restart
+the window starts empty until a durable store feeds `recover`: a duplicate that spans a restart is not detected unless the
+store replays.
+
+Memory: an event id is at most 64 characters (`Event.MAX_ID_LENGTH`, enforced by `Event.valid()` before any id reaches the
+index, so a longer id is INVALID), about 200-300 bytes of heap per remembered id with the hash-set and deque overhead; the
+cap of 1,000,000 ids is therefore roughly 200-300 MB, below the runtime's default heap, which is why the range stops there.
+The core-purity rule that keeps ids out of the ledger refuses any `Collection` or `Map` field in core (arrays are not
+checked by it; a separate rule refuses array state); a value that needs a fixed list of items changes the rule in a reviewed
+change. The in-memory journal (`MemoryStore`) grows by one entry per applied event: it is unbounded and process-lifetime
+only, a stand-in for a durable store, and is not redesigned here.
+
+Order inside `LedgerService.apply`, all under the one service lock: decide (the duplicate check reads the index), append to
+the journal, then advance the ledger, then insert the id. The journal is appended BEFORE any in-memory state changes, and a
+failed append throws with the balance and the index untouched (`aFailingJournalLeavesTheStateUnchanged`,
+`aFailedAppendLeavesTheIdUnseenSoARetryApplies`).
 
 ## Surface
 
@@ -184,4 +212,3 @@ not edited day to day; when one must change, change it AND re-pin in the same ch
 
 - No alert rules, promtool tests or RUNBOOK ship with this template; the other service modules now carry them. Not done in this pass.
 - `--limit-modules` and `-XX:+DisableAttachMechanism` apply to the TEST JVMs only (`build.gradle.kts`, `tasks.test` and `architectureTest`). The runtime image's entrypoint does not set them.
-

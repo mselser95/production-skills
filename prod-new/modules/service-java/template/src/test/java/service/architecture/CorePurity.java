@@ -176,7 +176,22 @@ final class CorePurity {
             .doNotHaveName("$VALUES")
             .should()
             .haveRawType(DescribedPredicate.describe("an array", JavaClass::isArray))
-            .as("no array state: a record or class holding an array is mutable in " + zone));
+            .as("no array state: a record or class holding an array is mutable in " + zone),
+        noFields()
+            .that()
+            .areDeclaredInClassesThat()
+            .resideInAPackage(zone + "..")
+            .should()
+            .haveRawType(
+                DescribedPredicate.describe(
+                    "a java.util.Collection or java.util.Map",
+                    (JavaClass c) ->
+                        c.isAssignableTo(java.util.Collection.class)
+                            || c.isAssignableTo(java.util.Map.class)))
+            .as(
+                "no collection state: a value that holds a collection grows with its history in "
+                    + zone)
+            .allowEmptyShould(true));
   }
 
   private static List<ArchRule> base(String zone) {

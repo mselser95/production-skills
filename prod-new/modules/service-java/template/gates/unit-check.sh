@@ -695,7 +695,7 @@ for tok in ('--tmpfs "/work:exec,mode=0777,size=64m"', '"$unit/$e:/work/$e:ro"',
 
 if 'if [ "${GRADLE_OFFLINE:-0}" = 1 ] || [ "${IN_JDK_RO:-0}" = 1 ]; then net=(--network none); fi' not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must run the container with --network none whenever GRADLE_OFFLINE=1 or IN_JDK_RO=1 (the network cut is the container's, not a Gradle flag)")
-if 'trap \'[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null; rm -rf "$ghrun"; }\' EXIT' not in _ij or "\nrc=0; \"${cmd[@]}\" || rc=$?\nexit $rc" not in _ij:
+if 'trap \'[ -z "$ghrun" ] || { chmod -R u+w "$ghrun" 2>/dev/null || true; rm -rf "$ghrun" 2>/dev/null || { /bin/sleep 3; rm -rf "$ghrun" 2>/dev/null || echo "in-jdk: could not remove $ghrun" >&2; }; }\' EXIT' not in _ij or "\nrc=0; \"${cmd[@]}\" || rc=$?\nexit $rc" not in _ij:
     fail("gradle-shape", "gates/in-jdk.sh must remove its throwaway Gradle home on every exit (EXIT trap, and a failing container run must not skip it)")
 
 MAIN_LANG_DENY = {"Runtime", "Process", "ProcessBuilder", "ProcessHandle", "ClassLoader", "SecurityManager", "Compiler", "Module", "ModuleLayer", "StackWalker", "ScopedValue"}
@@ -912,7 +912,9 @@ if not ot or not all("--offline" in l for l in ot):
     fail("build-argv", "offline-test must run with GRADLE_OFFLINE=1 and --offline")
 for rel in ("gates/in-jdk.sh",):
     t = rd(rel) or ""
-    if any(re.search(r"\|\|\s*(true\b|:(\s|$))", l.lower()) for l in t.splitlines() if "grep -E" not in l and not l.lstrip().startswith("#")):
+    # the ONE exemption: the cleanup trap, whose `|| true` guards a chmod so a failing cleanup can never replace the exit code
+    # (gradle-shape pins the whole trap text; any other `|| true` in the file is a swallowed failure)
+    if any(re.search(r"\|\|\s*(true\b|:(\s|$))", l.lower()) for l in t.splitlines() if "grep -E" not in l and not l.lstrip().startswith("#") and not l.startswith("trap '[ -z \"$ghrun\" ] || { chmod -R u+w \"$ghrun\" 2>/dev/null || true; ")):
         fail("build-argv", rel + " swallows a failure")
 
 RAN_END.add("build-argv")
@@ -1003,7 +1005,7 @@ PINS = {
     "Makefile": "5d5499788480389b04e98c208c19b4e1c7dfb0efd69f2608c0d20567117977c0",
     "build.gradle.kts": "178b9574b3601faf5c0627ee08db71f2c098b420ec3c07790c41dd1047bbd412",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
-    "gates/in-jdk.sh": "779abcbd6fda031e5794b855734154c15c1fc4fdac7e6e90dcdcbc6ed5337c1a",
+    "gates/in-jdk.sh": "13a9742d6525d71783376b1d90d5555f81cd9407d4900d8bbcc957f7b839d060",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "gradle/wrapper/gradle-wrapper.properties": "64018422157cc57489120c2d372a89f8a9920a8d1120c710314c4606e4aa3656",
@@ -1012,8 +1014,8 @@ PINS = {
     "image.lock": "1ad50c2724f5db4f5b08741bfbcf0a25ea265331353ebca62a89a8f9a4cf0dde",
     "settings.gradle.kts": "a7932bbaa4f2ed58cd2e82a77c0ed13bb2e6749c9029795e4e2be88c63109378",
     "src/test/java/service/architecture/ArchitectureTest.java": "3ed11a0e4a671515c82f47e3898011c697566fb955d3be5403635ce2d15d9ee2",
-    "src/test/java/service/architecture/CorePurity.java": "c6f58a6e67cdd9b24bd07e7525ae6dcac27f3d99a88dfc3cf14294a3b148f6cc",
-    "src/test/java/service/architecture/PurityNegativeTest.java": "7da155912b3f593b740a19ed727dddef70447bdbe88b285202031a0b76baca4f",
+    "src/test/java/service/architecture/CorePurity.java": "9084b2ce0b776f606743d05cebbdc01e7bdb853a15eba2421b7694e7a1b275bd",
+    "src/test/java/service/architecture/PurityNegativeTest.java": "1fed538cf0ba08e0841acd23a8525b6aff0356f235639bd5f0e21c1cfc47df7b",
     "src/test/java/service/architecture/TestPurity.java": "1debf3243c63b306d42c8e9d744678a7d04d3ecd775d7987b136f1087b119717",
     "src/test/java/service/architecture/TestPurityTest.java": "245c6c218cb134ef67c2e3d4ebc1d996bcf9c29f776be5031708666033485eef",
     "src/test/resources/jqwik.properties": "de0961a430a01e9c1a66133dc730aca79ae6d47c50b90300b2ad9989dd968a33",
@@ -1435,7 +1437,7 @@ for f in java_files("src/main/java/service/core"):
             fail("core-purity", "%s declares static mutable state (non-final static field)" % rel)
         elif re.search(r"\b%s" % MUT, decl):
             fail("core-purity", "%s declares a static final mutable collection or array" % rel)
-for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray"):
+for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray", "collectionstate"):
     if not os.path.isfile(os.path.join(d, "src/test/java/service/archfixtures/%s/Bad.java" % need)):
         fail("core-purity", "no planted violation fixture for the %s family" % need)
 for need in ("exit", "halt", "forname", "reflect", "invoke", "abort", "assume", "filewrite", "process", "channel", "fileread", "sysprop", "getenv", "stdout", "threadhook", "management", "ioclass", "getresource", "processhandle", "writestring", "printwriter", "formatter", "logging", "urlfile", "newoutputstream", "serviceloader", "methodref", "testfactory", "extension", "obsread", "httpfile", "tofile"):
@@ -1444,7 +1446,7 @@ for need in ("exit", "halt", "forname", "reflect", "invoke", "abort", "assume", 
     if '"%s"' % need not in (rd("src/test/java/service/architecture/TestPurityTest.java") or ""):
         fail("core-purity", "TestPurityTest does not assert the test-code family %s is caught" % need)
 neg = rd("src/test/java/service/architecture/PurityNegativeTest.java") or ""
-for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray"):
+for need in ("clock", "random", "system", "process", "thread", "concurrent", "reflect", "invoke", "serviceloader", "io", "nio", "staticmutable", "entropy", "recordarray", "collectionstate"):
     if '"%s"' % need not in neg:
         fail("core-purity", "PurityNegativeTest does not assert the %s family is caught" % need)
 
