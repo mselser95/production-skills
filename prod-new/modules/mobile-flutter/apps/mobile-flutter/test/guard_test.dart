@@ -158,6 +158,13 @@ _fixtures = <String, ({Files bad, Files good})>{
       'lib/ui/button.dart': '',
     },
   ),
+  'dart-io': (
+    bad: <String, String>{'lib/ui/a.dart': "import 'dart:io' as io;"},
+    good: <String, String>{
+      'lib/wiring.dart': "import 'dart:io';",
+      'lib/data/a.dart': "import 'dart:io' as io;",
+    },
+  ),
   'obfuscation': (
     bad: <String, String>{
       'lib/a.dart': 'final s = String.fromCharCodes(<int>[104]);',
@@ -294,6 +301,83 @@ final List<({String rule, String label, Files bad})> _bypasses =
         },
       ),
       (
+        rule: 'raw-colour',
+        label: 'a Color.fromARGB tear-off',
+        bad: <String, String>{'lib/ui/a.dart': 'final f = Color.fromARGB;'},
+      ),
+      (
+        rule: 'raw-colour',
+        label: 'Color.new',
+        bad: <String, String>{'lib/ui/a.dart': 'final f = Color.new;'},
+      ),
+      (
+        rule: 'raw-colour',
+        label: 'a constant passed to Color(',
+        bad: <String, String>{
+          'lib/ui/a.dart': 'const v = 0xFF112233;\nfinal c = Color(v);',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'adjacent string literals',
+        bad: <String, String>{
+          'lib/data/a.dart': "final u = Uri.parse('http' '://x.test');",
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'cleartext in a profile source set',
+        bad: <String, String>{
+          'android/app/src/profile/AndroidManifest.xml': '<manifest><application android:usesCleartextTraffic="true"/></manifest>',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'a release network security config',
+        bad: <String, String>{
+          'android/app/src/release/res/xml/network_security_config.xml': '<network-security-config><domain-config cleartextTrafficPermitted="true"><domain>10.0.2.2</domain></domain-config></network-security-config>',
+        },
+      ),
+      (
+        rule: 'cleartext',
+        label: 'a security config in a profile manifest',
+        bad: <String, String>{
+          'android/app/src/profile/AndroidManifest.xml': '<manifest><application android:networkSecurityConfig="@xml/n"/></manifest>',
+        },
+      ),
+      (
+        rule: 'permissions',
+        label: 'a permission added in the release manifest',
+        bad: <String, String>{
+          'android/app/src/release/AndroidManifest.xml': '<manifest><uses-permission android:name="android.permission.CAMERA"/></manifest>',
+        },
+      ),
+      (
+        rule: 'print',
+        label: 'a debugPrint tear-off',
+        bad: <String, String>{'lib/a.dart': 'final d = debugPrint;'},
+      ),
+      (
+        rule: 'print',
+        label: 'a print tear-off',
+        bad: <String, String>{'lib/a.dart': 'final d = print;'},
+      ),
+      (
+        rule: 'http-boundary',
+        label: 'a prefixed HttpClient',
+        bad: <String, String>{'lib/ui/a.dart': 'final c = io.HttpClient();'},
+      ),
+      (
+        rule: 'http-boundary',
+        label: 'HttpClient.new',
+        bad: <String, String>{'lib/ui/a.dart': 'final c = HttpClient.new();'},
+      ),
+      (
+        rule: 'dart-io',
+        label: 'dart:io without a prefix',
+        bad: <String, String>{'lib/shared/a.dart': "import 'dart:io';"},
+      ),
+      (
         rule: 'print',
         label: 'stdout',
         bad: <String, String>{
@@ -371,6 +455,15 @@ void main() {
     final good = <String, String>{
       'android/app/src/debug/AndroidManifest.xml': '<manifest><application android:networkSecurityConfig="@xml/n"/></manifest>',
       'android/app/src/debug/res/xml/n.xml': '<network-security-config><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">10.0.2.2</domain></domain-config></network-security-config>',
+      'android/app/src/main/AndroidManifest.xml': _manifestGood,
+    };
+    expect(rules['cleartext']!(good), isEmpty);
+    expect(rules['permissions']!(good), isEmpty);
+  });
+
+  test('the stock profile and debug manifests of a generated project pass', () {
+    final good = <String, String>{
+      'android/app/src/profile/AndroidManifest.xml': '<manifest xmlns:android="x"><uses-permission android:name="android.permission.INTERNET"/></manifest>',
       'android/app/src/main/AndroidManifest.xml': _manifestGood,
     };
     expect(rules['cleartext']!(good), isEmpty);

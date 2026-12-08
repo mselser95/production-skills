@@ -95,6 +95,17 @@ String? _resolve(String from, String target) {
   return segs.join('/');
 }
 
+/// The manifest of the MAIN source set (or one outside any source set, as in a fixture): the one that must set the policy itself. The debug,
+/// profile and release manifests only add to it, and may never loosen it.
+bool _mainManifest(String path) =>
+    !path.contains('/src/debug/') &&
+    !path.contains('/src/profile/') &&
+    !path.contains('/src/release/');
+
+/// Adjacent string literals are one string in Dart: `'http' '://x'` is `'http://x'`. Joined before the URL rules read them.
+String joinLiterals(String text) =>
+    text.replaceAllMapped(RegExp(r'''(['"])\s+(['"])'''), (Match m) => '');
+
 final RegExp _directive = RegExp(
   r'^\s*(?:import|export)\s+[^;]*;',
   multiLine: true,
@@ -114,7 +125,7 @@ final Map<String, Rule> rules = <String, Rule>{
   'raw-colour': (Files f) => _scan(
     f,
     RegExp(
-      r'\bColor\s*\(\s*(0x|\d)|\bColor\.from\w*\s*\(|\bColors\.|\bCupertinoColors\.',
+      r'\bColor\s*\(|\bColor\.(from\w*|new)\b|\bColors\.|\bCupertinoColors\.',
     ),
     'a raw colour: read it from the tokens (lib/tokens/tokens.dart)',
     _libNotTokens,
@@ -161,7 +172,7 @@ final Map<String, Rule> rules = <String, Rule>{
   'print': (Files f) => _scan(
     f,
     RegExp(
-      r'\bprint\s*\(|\bdebugPrint\s*\(|\bdeveloper\.log\s*\(|dart:developer|\bdebugPrintStack\b|\bdumpErrorToConsole\b|\b(stdout|stderr)\b',
+      r'\b(print|debugPrint|debugPrintStack|dumpErrorToConsole)\b|\bdeveloper\.log\b|dart:developer|\b(stdout|stderr)\b',
     ),
     'printing outside lib/log.dart',
     (String p) => _lib(p) && p != 'lib/log.dart',
@@ -242,7 +253,7 @@ final Map<String, Rule> rules = <String, Rule>{
   // Transport: https only; one place builds the HTTP client; no native bridge.
   'cleartext': (Files f) {
     final out = _scan(
-      f,
+      <String, String>{for (final e in f.entries) e.key: joinLiterals(e.value)},
       RegExp(
         r'''['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]''',
         caseSensitive: false,
@@ -257,7 +268,7 @@ final Map<String, Rule> rules = <String, Rule>{
             (!debug && e.value.contains('networkSecurityConfig'))) {
           out.add(_hit(e.key, 1, 'cleartext traffic is allowed on Android'));
         }
-        if (!debug &&
+        if (_mainManifest(e.key) &&
             !RegExp(r'usesCleartextTraffic\s*=\s*"false"').hasMatch(e.value)) {
           out.add(
             _hit(e.key, 1, 'android:usesCleartextTraffic="false" is not set'),
@@ -306,10 +317,18 @@ final Map<String, Rule> rules = <String, Rule>{
   },
   'http-boundary': (Files f) => _scan(
     f,
-    RegExp(r'package:http/|dart:io\b.*\bHttpClient|\bHttpClient\s*\('),
+    RegExp(r'package:http/|\bHttpClient\b'),
     'the HTTP client is built in lib/wiring.dart and used only in lib/data/api_client.dart',
     (String p) =>
         _lib(p) && p != 'lib/wiring.dart' && p != 'lib/data/api_client.dart',
+  ),
+  // dart:io (files, sockets, processes, the environment) is for the data layer and the wiring only, with or without an `as` prefix.
+  'dart-io': (Files f) => _scan(
+    f,
+    RegExp(r'''['"]dart:io['"]'''),
+    'dart:io outside lib/data and lib/wiring.dart',
+    (String p) =>
+        _lib(p) && p != 'lib/wiring.dart' && !p.startsWith('lib/data/'),
   ),
   'platform-channel': (Files f) => _scan(
     f,
@@ -322,8 +341,7 @@ final Map<String, Rule> rules = <String, Rule>{
   'permissions': (Files f) {
     final out = <String>[];
     for (final e in f.entries) {
-      if (e.key.endsWith('AndroidManifest.xml') &&
-          !e.key.contains('/src/debug/')) {
+      if (e.key.endsWith('AndroidManifest.xml')) {
         for (final m in RegExp(
           r'uses-permission[^>]*android:name\s*=\s*"([^"]+)"',
         ).allMatches(e.value)) {
@@ -334,7 +352,9 @@ final Map<String, Rule> rules = <String, Rule>{
           }
         }
         if (RegExp(r'android:allowBackup\s*=\s*"true"').hasMatch(e.value) ||
-            !RegExp(r'android:allowBackup\s*=\s*"false"').hasMatch(e.value)) {
+            (_mainManifest(e.key) &&
+                !RegExp(r'android:allowBackup\s*=\s*"false"')
+                    .hasMatch(e.value))) {
           out.add(_hit(e.key, 1, 'android:allowBackup="false" is not set'));
         }
       }

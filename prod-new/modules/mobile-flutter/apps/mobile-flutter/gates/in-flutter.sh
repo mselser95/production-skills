@@ -26,10 +26,12 @@ base="$(key BASE_IMAGE)"
 version="$(key FLUTTER_VERSION)"
 sha="$(key FLUTTER_ARCHIVE_SHA256)"
 snapshot="$(key DEBIAN_SNAPSHOT)"
+inrelease="$(key DEBIAN_INRELEASE_SHA256)"
 precache="$(key PRECACHE_TREE_SHA256)"
 if ! printf '%s' "$base" | grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$'; then
   echo "in-flutter: BASE_IMAGE in image.lock is not pinned by sha256 digest" >&2; exit 2
 fi
+printf '%s' "$inrelease" | grep -Eq '^[0-9a-f]{64}$' || { echo "in-flutter: DEBIAN_INRELEASE_SHA256 in image.lock is malformed" >&2; exit 2; }
 printf '%s' "$precache" | grep -Eq '^[0-9a-f]{64}$' || { echo "in-flutter: PRECACHE_TREE_SHA256 in image.lock is malformed" >&2; exit 2; }
 printf '%s' "$snapshot" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || { echo "in-flutter: DEBIAN_SNAPSHOT in image.lock is malformed" >&2; exit 2; }
 if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
@@ -53,7 +55,7 @@ if [ "${1:-}" = "--print-tag" ]; then printf '%s\n' "$tag"; exit 0; fi
 if [ "${1:-}" = "--build-image" ]; then
   [ "$#" = 1 ] || { echo "in-flutter: --build-image takes no further argument" >&2; exit 2; }
   cmd=(docker build --platform "$platform" --memory "$mem" -t "$tag"
-    --build-arg "BASE_IMAGE=$base" --build-arg "FLUTTER_VERSION=$version" --build-arg "FLUTTER_ARCHIVE_SHA256=$sha" --build-arg "DEBIAN_SNAPSHOT=$snapshot" --build-arg "PRECACHE_TREE_SHA256=$precache" "$unit/image")
+    --build-arg "BASE_IMAGE=$base" --build-arg "FLUTTER_VERSION=$version" --build-arg "FLUTTER_ARCHIVE_SHA256=$sha" --build-arg "DEBIAN_SNAPSHOT=$snapshot" --build-arg "DEBIAN_INRELEASE_SHA256=$inrelease" --build-arg "PRECACHE_TREE_SHA256=$precache" "$unit/image")
   if [ "${IN_FLUTTER_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
   exec "${cmd[@]}"
 fi

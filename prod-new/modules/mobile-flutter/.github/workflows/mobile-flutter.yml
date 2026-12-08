@@ -47,9 +47,12 @@ jobs:
         env:
           IMAGE_TAR: ${{ runner.temp }}/mobile-flutter-sdk.tar
         run: |
-          if [ -f "$IMAGE_TAR" ]; then
-            docker load -i "$IMAGE_TAR"
+          # A hit is trusted by its KEY and the image's label only (see the README). A tar that does not load (partial, corrupt) is deleted and
+          # the image is rebuilt in this run, so one bad entry cannot keep the job red until the key changes.
+          if [ -f "$IMAGE_TAR" ] && docker load -i "$IMAGE_TAR"; then
+            echo "toolchain image loaded from the cache"
           else
+            rm -f "$IMAGE_TAR"
             make image
             docker save "$(gates/in-flutter.sh --print-tag)" -o "$IMAGE_TAR"
           fi

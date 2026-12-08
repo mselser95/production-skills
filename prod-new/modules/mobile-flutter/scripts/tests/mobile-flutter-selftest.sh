@@ -120,7 +120,7 @@ red image-pin "the audit image without a digest" $IL 'OSV_IMAGE=ghcr.io/google/o
 red image-pin "the Flutter version moves away from pubspec" $IL 'FLUTTER_VERSION=3.50.1' 'FLUTTER_VERSION=3.50.2'
 red image-pin "an unpinned FROM" $A/image/Dockerfile 'FROM ${BASE_IMAGE} AS fetch' 'FROM debian:13-slim AS fetch'
 red image-pin "the archive checksum is dropped" $A/image/Dockerfile 'ADD --checksum=sha256:${FLUTTER_ARCHIVE_SHA256} ' 'ADD '
-red image-pin "the image installs the Android SDK" $A/image/Dockerfile 'RUN git config --global' 'RUN sdkmanager --licenses && git config --global'
+red image-pin "the image installs the Android SDK" $A/image/Dockerfile 'RUN apt-get install -y --no-install-recommends xz-utils' 'RUN sdkmanager --licenses && apt-get install -y --no-install-recommends xz-utils'
 # ---- the wrapper and the audit gate
 red wrapper "no cidfile" $WRP '--cidfile "$cidd/cid" ' ''
 red wrapper "privileged" $WRP '--cap-drop ALL' '--privileged --cap-drop ALL'
@@ -286,7 +286,7 @@ const List<String> allowedDefineNames'
 red platform-manifests "an upper-case HTTP scheme" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'const String plainUpper = '"'"'HTTP://api.example.test'"'"';
 const List<String> allowedDefineNames'
 red layers "a conditional import into data from ui" $A/lib/ui/text.dart "import 'palette.dart';" "import 'palette.dart' if (dart.library.io) '../data/account.dart';"
-red no-secret-define "stdout in the app" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'void leak() => stdout.writeln('"'"'x'"'"');
+red print "stdout in the app" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'void leak() => stdout.writeln('"'"'x'"'"');
 const List<String> allowedDefineNames'
 red no-secret-define "a baked default on a define" $A/lib/main.dart "String.fromEnvironment('API_BASE_URL')" "String.fromEnvironment('API_BASE_URL', defaultValue: 'https://prod.example.test')"
 red obfuscation "String.fromCharCodes" $A/lib/log.dart 'void logEvent(LogEvent event) {' 'final String hidden = String.fromCharCodes(<int>[104]);
@@ -307,8 +307,8 @@ ARG DEBIAN_SNAPSHOT' 'FROM ${BASE_IMAGE}
 ARG FLUTTER_VERSION
 ARG FLUTTER_ARCHIVE_SHA256
 ARG DEBIAN_SNAPSHOT_X'
-red apt-snapshot "a malformed precache hash" $IL 'PRECACHE_TREE_SHA256=6f05' 'PRECACHE_TREE_SHA256=zz05'
-red apt-snapshot "the precache verification is dropped" $A/image/Dockerfile 'test "$actual" = "$PRECACHE_TREE_SHA256"' 'true'
+red apt-snapshot "a malformed precache hash" $IL 'PRECACHE_TREE_SHA256=4eab' 'PRECACHE_TREE_SHA256=zzzz'
+red apt-snapshot "the precache verification is dropped" $A/image/Dockerfile 'RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' 'RUN true'
 red apt-snapshot "the build does not pass the snapshot" $WRP '--build-arg "DEBIAN_SNAPSHOT=$snapshot"' ''
 red image-cache "the cache action is not pinned" $WF 'actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57' 'actions/cache@v4'
 red image-cache "the key ignores the Dockerfile" $WF "'apps/mobile-flutter/image.lock', 'apps/mobile-flutter/image/Dockerfile'" "'apps/mobile-flutter/image.lock'"
@@ -324,6 +324,59 @@ red docs "the web-only note on the engine figure is gone" $README '(14500000; WE
 red docs "the analytics note is gone" $README 'analytics opt-out relies on the environment' 'analytics are off'
 red docs "the obfuscation limit is not stated" $README 'out of the rules'"'"' reach' 'covered'
 red docs "the ci selftest is not in the registration list" $README 'monorepo-root-ci-selftest.sh' 'x.sh'
+
+# ---- review rounds 2 and 3: theme, bypasses, image pins, cache
+red config-changes "the activity theme is gone" $MAN 'android:theme="@android:style/Theme.Light.NoTitleBar"' 'android:exported="true"'
+red raw-colour "a Color.fromARGB tear-off" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Object tearOff = Color.fromARGB;
+class DsText extends StatelessWidget {'
+red raw-colour "Color.new" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Object tearNew = Color.new;
+class DsText extends StatelessWidget {'
+red raw-colour "a constant passed to Color(" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'const int rawValue = 0xFF112233;
+final Color viaConstant = Color(rawValue);
+class DsText extends StatelessWidget {'
+red platform-manifests "adjacent string literals form an http address" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' "final String joined = 'http' '://x.test';
+const List<String> allowedDefineNames"
+red print "a debugPrint tear-off" $A/lib/shared/config.dart 'const List<String> allowedDefineNames' 'final Object tearOff = debugPrint;
+const List<String> allowedDefineNames'
+red http-boundary "a prefixed HttpClient in ui" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Object c = io.HttpClient();
+class DsText extends StatelessWidget {'
+red http-boundary "HttpClient.new in ui" $A/lib/ui/text.dart 'class DsText extends StatelessWidget {' 'final Object c = HttpClient.new();
+class DsText extends StatelessWidget {'
+red http-boundary "package:http in a feature" $A/lib/features/startup/startup_error_screen.dart "import '../../shared/config.dart';" "import 'package:http/http.dart' as http;
+import '../../shared/config.dart';"
+red dart-io "dart:io with a prefix in ui" $A/lib/ui/text.dart "import 'palette.dart';" "import 'dart:io' as io;
+import 'palette.dart';"
+red dart-io "dart:io in shared" $A/lib/shared/remote.dart "import 'dart:async';" "import 'dart:async';
+import 'dart:io';"
+red guard "the profile-source-set fixture is dropped" $A/test/guard_test.dart 'cleartext in a profile source set' 'cleartext somewhere'
+red guard "the release security-config fixture is dropped" $A/test/guard_test.dart 'a release network security config' 'a security config'
+red guard "the dart:io fixture is dropped" $A/test/guard_test.dart 'dart:io without a prefix' 'dart:io'
+red apt-snapshot "an http:// source in the Dockerfile" $A/image/Dockerfile 'ADD --checksum=sha256:${FLUTTER_ARCHIVE_SHA256} https://storage' 'ADD --checksum=sha256:${FLUTTER_ARCHIVE_SHA256} http://storage'
+red apt-snapshot "a malformed InRelease pin" $IL 'DEBIAN_INRELEASE_SHA256=bfac' 'DEBIAN_INRELEASE_SHA256=zzzz'
+red apt-snapshot "the build does not pass the InRelease pin" $WRP '--build-arg "DEBIAN_INRELEASE_SHA256=$inrelease"' ''
+red apt-snapshot "TLS verification off beyond the bootstrap" $A/image/Dockerfile 'RUN apt-get install -y --no-install-recommends xz-utils' 'RUN apt-get -o Acquire::https::Verify-Peer=false install -y --no-install-recommends xz-utils'
+red apt-snapshot "the expiry switch loses its reason" $A/image/Dockerfile 'AS fetch
+ARG FLUTTER_VERSION
+ARG FLUTTER_ARCHIVE_SHA256
+ARG DEBIAN_SNAPSHOT
+ARG DEBIAN_INRELEASE_SHA256
+# apt reads a DATED snapshot of Debian'"'"'s signed archive over https (image.lock), and the InRelease index apt fetched is pinned by sha256 and checked
+# before anything is installed. `Check-Valid-Until "false"` is needed only because a dated snapshot is necessarily past its validity window; it is
+# safe HERE because the hash pin' 'AS fetch
+ARG FLUTTER_VERSION
+ARG FLUTTER_ARCHIVE_SHA256
+ARG DEBIAN_SNAPSHOT
+ARG DEBIAN_INRELEASE_SHA256
+# apt reads a DATED snapshot of Debian'"'"'s signed archive over https (image.lock), and the InRelease index apt fetched is pinned by sha256 and checked
+# before anything is installed. `Check-Valid-Until "false"` is needed only because a dated snapshot is necessarily past its validity window; it is
+# safe because pinned'
+red apt-snapshot "symlinks are no longer hashed" $A/image/precache-verify.sh '\( -type f -o -type l \)' '-type f'
+red apt-snapshot "the delta is no longer taken" $A/image/precache-verify.sh 'comm -13 "$work/before" "$work/after" > "$work/delta"' 'cp "$work/after" "$work/delta"'
+red apt-snapshot "an unexpected path is no longer refused" $A/image/precache-verify.sh 'precache wrote files outside the expected set:' 'precache wrote files:'
+red apt-snapshot "a vanished file is no longer refused" $A/image/precache-verify.sh 'comm -23 "$work/before.paths" "$work/after.paths" >&2' 'true'
+red image-cache "a corrupt cache entry is not removed" $WF 'rm -f "$IMAGE_TAR"' 'true'
+red docs "the device checklist is gone" $README '## Check on a device' '## Later'
+red docs "the cache trust statement is gone" $README 'trusted by its key and label only' 'trusted'
 
 if [ -z "$CNT" ] && [ -s "$W/plan" ]; then
   res="$(python3 -I -B "$HERE/mobile_flutter_selftest.py" "$(dirname "$CHECK")" "$FIX" "$W/plan")" || { echo "the case driver crashed" >&2; exit 2; }

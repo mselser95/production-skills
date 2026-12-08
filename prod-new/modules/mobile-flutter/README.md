@@ -46,8 +46,8 @@ Maven at build time, which breaks "network only for `pub get`". iOS needs macOS 
 |---|---|---|---|
 | `format` | 4 | clean | a mutation of any file the formatter changes (the check pins `--set-exit-if-changed`) |
 | `analyze` | 11 | No issues found | every rule of `analysis_options.yaml` is pinned by the check; the first run found 10 issues and each was fixed |
-| `test` | 21-33 | 174 passed, 0 skipped | `tool/test_report.dart --self-check` (zero tests, a skip, a failure, an error, no final result: each judged red) |
-| `guard` | 19-39 | 68 passed (each rule bad and good, each known bypass, then the real source) | one fixture per rule; a rule that stops matching fails its bad fixture |
+| `test` | 16-33 | 190 passed, 0 skipped | `tool/test_report.dart --self-check` (zero tests, a skip, a failure, an error, no final result: each judged red) |
+| `guard` | 11-39 | 84 passed (each rule bad and good, each known bypass, then the real source) | one fixture per rule; a rule that stops matching fails its bad fixture |
 | `selftest-tools` | 9 | ok | the two tools judge planted bad inputs red |
 | `build` | 36-44 | main.dart.js 498233 B gzip (budget 550000), engine 13203295 B (14500000; WEB ONLY, on disk: every CanvasKit variant gzipped on disk, not a download size and not an app size), rest 264358 B (290000) | budget 1000 for `mainJsGzip` went red with the over-budget line; the planted access key is found by the self-check |
 | `audit` | 2 each | no advisory in `pubspec.lock` (39 packages) | `--control`: archive 3.3.7 reports GHSA-9v85-q87q-g4vg; offline the scanner exits 127 and the gate exits 2, never clean |
@@ -68,7 +68,7 @@ change of renderer is seen. Every gate was under 110 s in the first run. In the 
 | Navigation, storage, plugins | none | one fixed screen; credentials go through a `SecureTokenStore` PORT (the slice sends none); no plugin with native code (deny list) |
 | Lock file | `pubspec.lock` committed, `flutter pub get --enforce-lockfile` everywhere | exact versions in `pubspec.yaml`, hashes in the lock, hosted on pub.dev only (check rule) |
 | Dependency audit | osv-scanner v2.7.1 (published 2026-11-09), image pinned by digest, over `pubspec.lock` | osv-scanner supports `pubspec.lock`; `audit.sh --control` scans a lock holding a package with a published advisory and must see it |
-| Supply chain of the image | `apt` reads a dated Debian snapshot (`DEBIAN_SNAPSHOT` in `image.lock`; Debian's archive keyring still verifies it), and the web SDK and engine artefacts that `flutter precache` downloads are checked against `PRECACHE_TREE_SHA256` (the hash of the whole downloaded tree), so a changed artefact fails the image build | a rebuild installs the same packages and artefacts, or fails |
+| Supply chain of the image | `apt` reads a dated Debian snapshot over https, whose `InRelease` is pinned (`DEBIAN_INRELEASE_SHA256`); everything `flutter precache` downloads is checked against `PRECACHE_TREE_SHA256` (`image/precache-verify.sh`) | a rebuild installs the same packages and artefacts, or fails |
 | Telemetry | `flutter config --no-analytics`, `dart --disable-analytics` in the image, and `FLUTTER_SUPPRESS_ANALYTICS`, `DART_SUPPRESS_ANALYTICS`, `CI` in every run, network off | nothing phones home in a gate. Stated plainly: the analytics opt-out relies on the environment variables of each run, because the image's `flutter config` state is written to the build user's home and the per-run HOME is `/work/home` (a fresh directory) |
 | Golden tests | NOT used | a golden compares pixels, and text rendering is not deterministic across hosts and font stacks (the image has no pinned fonts); a flaky golden is worse than none. Layout is proven by sizes and semantics instead |
 | Error boundary | `FlutterError.onError`, `PlatformDispatcher.onError`, `ErrorWidget.builder` -> one fixed message; no stack printed in release | nothing of the error is shown or logged, because it can hold anything. The price: no crash reporting at all (a team adds one on purpose) |
@@ -191,6 +191,17 @@ in the adopting repository, which this unit does not ship.
 - Accessibility is Flutter's semantics tree, not the DOM: no busy flag, no landmarks; the assistive technology is not run here.
 - A web bundle is the only artefact built here; the mobile artefacts need the Android SDK and macOS.
 
+## Check on a device
+
+Nothing below was run (no device or emulator). Each is a short manual check before a first release:
+
+- First frame and the activity theme: the activity sets `android:theme="@android:style/Theme.Light.NoTitleBar"` (the parent of Flutter's own launch theme, so no generated resource is needed). Without a theme the platform default
+  draws an action bar with the app label above the Flutter UI. Expected: no title bar. In DARK mode the window behind the first frame is the LIGHT theme's: a white flash before the first Flutter frame. A dark
+  first frame needs a `values-night` resource (a generated or hand-written resource, which this unit does not ship) or Flutter's own `LaunchTheme`/`NormalTheme` from `flutter create`; check how it looks and decide.
+- Rotation, font-scale and dark-mode changes keep the app state (`configChanges`).
+- The debug overlay reaches `http://10.0.2.2:<port>` in a debug build and a release build refuses it.
+- TalkBack and VoiceOver read the Refresh button as disabled with the hint "Loading" while it loads.
+
 ## Not proven
 
 - no device or emulator run: no emulator (it needs KVM or a privileged container, which the rules forbid), no physical device. The `integration_test` flows
@@ -206,7 +217,9 @@ in the adopting repository, which this unit does not ship.
 - The guard is text recognition, not analysis: a string built from pieces can name a forbidden API, and the analyzer (strict, zero issues) is the other layer.
 - `ErrorWidget.builder` and the `FlutterError.onError` hook are proven with the framework's test binding, not with a crash on a device.
 - Obfuscated secrets are out of the rules' reach: a value split into literals, rebuilt from parts, read from a file or a platform channel is not seen by the text rules (they refuse only the cheap spellings: `String.fromCharCodes`, `base64Decode`, a baked `defaultValue`). The analyzer and the bundle scan are the other layers, and neither finds a secret that is not shaped like one.
-- The toolchain image is rebuilt, not pulled, and a rebuilt image is not bit-for-bit the same image. `apt` reads a dated Debian snapshot (`DEBIAN_SNAPSHOT` in `image.lock`; Debian's archive keyring still verifies it).
+- The toolchain image is rebuilt, not pulled, and a rebuilt image is not bit-for-bit the same image, so no image id can be pinned: a cached image (CI) is **trusted by its key and label only**: the key is the hash of `image.lock` and the Dockerfile, and the wrapper checks the label's archive hash. Whoever can write that cache entry can replace the toolchain; a tar that fails to load is deleted and the image rebuilt in the same run, and the cache entry then stays as it was until the key changes.
+- The base image is pinned by digest. Packages come from a dated Debian snapshot over https, and the snapshot's `InRelease` is pinned by sha256 and checked after every `apt-get update` (the very first update runs with TLS verification off because the slim base has no CA bundle: it carries no trust, since its index is checked against the pin before anything is installed). `Check-Valid-Until` is off only because a dated snapshot is past its validity window; the pin is what makes that safe. Debian's archive keyring still verifies the signed index and packages.
+- Everything the Flutter tool writes under `bin/cache` on first use (`flutter config`, `dart --disable-analytics`, `flutter precache --web`, `flutter --version`) is verified by one digest (`PRECACHE_TREE_SHA256`, `image/precache-verify.sh`): the delta of the cache directory before and after, with file modes, symlinks hashed as target text, no timestamps. A vanished file, a path outside the expected set (the web SDK and engine artefacts are expected only as part of the archive, `engine.stamp` is the one new file), or a missing directory fails the build. MEASURED: the Flutter archive already contains the web SDK and the engine artefacts, so `flutter precache --web` downloaded nothing in this build and the delta is exactly one file, `engine.stamp`; those artefacts are therefore covered by the archive's sha256, and the digest guards against a future SDK whose precache does download. Determinism was proven by three from-scratch runs (the layer forced to rebuild with a cache-busting argument) that all produced the same digest. Red controls run against the built image: a wrong digest, an extra file written during the run, and a file deleted during the run each fail.
 
 ## Registration (what a later pass must touch; this module edits none of it)
 

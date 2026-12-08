@@ -14,6 +14,7 @@ apps/mobile-flutter/gates/in-flutter.sh
 apps/mobile-flutter/gates/steps.sh
 apps/mobile-flutter/image.lock
 apps/mobile-flutter/image/Dockerfile
+apps/mobile-flutter/image/precache-verify.sh
 apps/mobile-flutter/integration_test/account_flow_test.dart
 apps/mobile-flutter/ios/Runner/Info.plist
 apps/mobile-flutter/lib/app.dart

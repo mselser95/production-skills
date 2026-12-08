@@ -73,7 +73,7 @@ def strip_comments(text):
 
 RULE_NAMES = ("closed-world", "module-json", "manifest", "deny-list", "lockfile", "pins", "image-pin", "wrapper", "audit-gate", "telemetry", "analysis",
               "tokens", "palette", "raw-colour", "magic-number", "platform-manifests", "no-secret-define", "no-dynamic-code", "plain-storage", "layers",
-              "contract", "button-parity", "config-changes", "tap-target", "theme-resolver", "obfuscation", "work-dir", "apt-snapshot", "image-cache", "fixtures-sync", "provenance", "no-skip", "guard", "flows", "budget", "ci-path", "no-schedule", "docs")
+              "contract", "button-parity", "config-changes", "tap-target", "theme-resolver", "obfuscation", "print", "http-boundary", "dart-io", "work-dir", "apt-snapshot", "image-cache", "fixtures-sync", "provenance", "no-skip", "guard", "flows", "budget", "ci-path", "no-schedule", "docs")
 
 
 # ---- the closed world -------------------------------------------------------------------------------------------------------------------
@@ -211,14 +211,16 @@ def image_pin():
     if not EXACT.match(d.get("FLUTTER_VERSION", "")) or not EXACT.match(d.get("DART_VERSION", "")):
         fail("image-pin", "FLUTTER_VERSION and DART_VERSION must be exact")
     dock = m(A + "/image/Dockerfile") or ""
-    for needle in ("ARG BASE_IMAGE", "FROM ${BASE_IMAGE}", "ADD --checksum=sha256:${FLUTTER_ARCHIVE_SHA256} ", "dev.flutter.archive.sha256=",
-                   "flutter config --no-analytics", "dart --disable-analytics"):
+    for needle in ("ARG BASE_IMAGE", "FROM ${BASE_IMAGE}", "ADD --checksum=sha256:${FLUTTER_ARCHIVE_SHA256} ", "dev.flutter.archive.sha256="):
         if needle not in dock:
             fail("image-pin", "image/Dockerfile lacks %r" % needle)
     if re.search(r"^FROM (?!\$\{BASE_IMAGE\}|scratch)", dock, re.M):
         fail("image-pin", "every FROM of image/Dockerfile must be the digest-pinned ${BASE_IMAGE}")
     if re.search(r"(?i)(?<!-)\b(android|jdk|cmdline-tools|sdkmanager|accept-licenses|licenses)\b", re.sub(r"(?m)^\s*#.*$", "", dock)):
         fail("image-pin", "the image must not install the Android SDK or accept licences (the owner's rule: stop and ask first)")
+    for needle in ("flutter config --no-analytics", "dart --disable-analytics"):
+        if needle not in (m(A + "/image/precache-verify.sh") or ""):
+            fail("image-pin", "image/precache-verify.sh lacks %r (analytics off in the image)" % needle)
     p = pubspec()
     if d.get("FLUTTER_VERSION") and ">=%s " % d["FLUTTER_VERSION"] not in p["env"].get("flutter", "") + " ":
         fail("image-pin", "pubspec.yaml's flutter constraint does not start at image.lock's FLUTTER_VERSION")
@@ -265,19 +267,37 @@ def work_dir():
 
 def apt_snapshot():
     d = image_lock()
+    w = m(A + "/gates/in-flutter.sh") or ""
     if not re.fullmatch(r"\d{8}T\d{6}Z", d.get("DEBIAN_SNAPSHOT", "")):
         fail("apt-snapshot", "image.lock needs DEBIAN_SNAPSHOT (a snapshot.debian.org timestamp)")
+    if not re.fullmatch(r"[0-9a-f]{64}", d.get("DEBIAN_INRELEASE_SHA256", "")):
+        fail("apt-snapshot", "image.lock needs DEBIAN_INRELEASE_SHA256 (the sha256 of the snapshot's InRelease)")
     dock = m(A + "/image/Dockerfile") or ""
-    if dock.count("snapshot.debian.org/archive/debian/%s/") != 2 or len(re.findall(r"^ARG DEBIAN_SNAPSHOT$", dock, re.M)) != 2:
-        fail("apt-snapshot", "both stages of image/Dockerfile must read apt from the dated snapshot")
-    if "DEBIAN_SNAPSHOT=$snapshot" not in (m(A + "/gates/in-flutter.sh") or ""):
-        fail("apt-snapshot", "gates/in-flutter.sh must pass DEBIAN_SNAPSHOT to the build")
+    code = "\n".join(l for l in dock.splitlines() if not l.lstrip().startswith("#"))
+    if "http://" in code:
+        fail("apt-snapshot", "image/Dockerfile has an http:// source: packages and archives come over https only")
+    if code.count("https://snapshot.debian.org/archive/debian/%s/") != 2 or len(re.findall(r"^ARG DEBIAN_SNAPSHOT$", dock, re.M)) != 2:
+        fail("apt-snapshot", "both stages of image/Dockerfile must read apt from the dated snapshot over https")
+    if len(re.findall(r"^ARG DEBIAN_INRELEASE_SHA256$", dock, re.M)) != 2 or code.count('$DEBIAN_INRELEASE_SHA256  $(ls /var/lib/apt/lists/*_dists_trixie_InRelease)" | sha256sum -c -') != 4:
+        fail("apt-snapshot", "both stages must check the InRelease hash after EACH apt-get update (twice per stage)")
+    if code.count("Verify-Peer=false") != 4 or "Verify-Peer=false" in code.split("COPY --from=fetch")[-1]:
+        fail("apt-snapshot", "TLS verification may be off only for the bootstrap update and install of ca-certificates (twice, once per stage), each followed by the InRelease check")
+    if "Check-Valid-Until" in code and dock.count("safe HERE because the hash pin") != 2:
+        fail("apt-snapshot", "Check-Valid-Until false must carry the comment saying why the hash pin makes it safe")
+    for needle, why in (("DEBIAN_SNAPSHOT=$snapshot", "DEBIAN_SNAPSHOT"), ("DEBIAN_INRELEASE_SHA256=$inrelease", "DEBIAN_INRELEASE_SHA256"), ("PRECACHE_TREE_SHA256=$precache", "PRECACHE_TREE_SHA256")):
+        if needle not in w:
+            fail("apt-snapshot", "gates/in-flutter.sh must pass %s to the build" % why)
     if not re.fullmatch(r"[0-9a-f]{64}", d.get("PRECACHE_TREE_SHA256", "")):
-        fail("apt-snapshot", "image.lock needs PRECACHE_TREE_SHA256 (the hash of the precached web SDK and engine artefacts)")
-    if 'test "$actual" = "$PRECACHE_TREE_SHA256"' not in dock or dock.index("flutter precache") > dock.index("PRECACHE_TREE_SHA256"):
-        fail("apt-snapshot", "the Dockerfile must verify PRECACHE_TREE_SHA256 after `flutter precache`")
-    if "PRECACHE_TREE_SHA256=$precache" not in (m(A + "/gates/in-flutter.sh") or ""):
-        fail("apt-snapshot", "gates/in-flutter.sh must pass PRECACHE_TREE_SHA256 to the build")
+        fail("apt-snapshot", "image.lock needs PRECACHE_TREE_SHA256 (the digest of everything `flutter precache` wrote)")
+    if 'RUN /usr/local/bin/precache-verify.sh "$PRECACHE_TREE_SHA256"' not in dock or "COPY precache-verify.sh" not in dock or "flutter precache" in code:
+        fail("apt-snapshot", "the Dockerfile must run image/precache-verify.sh (which runs `flutter precache` itself) and nothing else may precache")
+    pv = m(A + "/image/precache-verify.sh") or ""
+    for needle in ("export LC_ALL=C", "-type f -o -type l", "readlink", "lnk ", "comm -13", 'comm -23 "$work/before.paths" "$work/after.paths" >&2', "precache wrote files outside the expected set:", "did not create", "-printf '%m %p"):
+        if needle not in pv:
+            fail("apt-snapshot", "image/precache-verify.sh lacks %r (delta of bin/cache, modes, symlinks as text, vanished files, expected set)" % needle)
+    pvcode = "\n".join(re.sub(r" #.*$", "", l) for l in pv.splitlines() if not l.lstrip().startswith("#"))
+    if "mtime" in pvcode or "%T" in pvcode or "%Y" in pvcode or "%t" in pvcode:
+        fail("apt-snapshot", "the precache digest must not contain a timestamp")
 
 
 def audit_gate():
@@ -384,14 +404,16 @@ def ui_source():
 
 
 DESIGN_LINE_RULES = (
-    ("raw-colour", re.compile(r"\bColor\s*\(\s*(0x|\d)|\bColor\.from\w*\s*\(|\bColors\.|\bCupertinoColors\."), "a raw colour outside lib/tokens/tokens.dart", None),
+    ("raw-colour", re.compile(r"\bColor\s*\(|\bColor\.(from\w*|new)\b|\bColors\.|\bCupertinoColors\."), "a Color constructed or torn off outside lib/tokens/tokens.dart (only the tokens file constructs a colour)", None),
     ("magic-number", re.compile(r"\b(fontSize|width|height|dimension|horizontal|vertical|minWidth|minHeight|strokeWidth)\s*[:=]\s*-?\d|\b(EdgeInsets\.(all|only)|BorderRadius\.circular|Radius\.circular|SizedBox\.square|Size\.square|Size)\s*\(\s*-?\d"), "a number where a design token exists", "/lib/ui/platform_metrics.dart"),
     ("no-dynamic-code", re.compile(r"dart:mirrors|dart:ffi|DynamicLibrary|Isolate\.spawnUri|loadLibrary\s*\("), "dynamic code (mirrors, ffi, spawnUri, deferred loading)", None),
     ("plain-storage", re.compile(r"shared_preferences|SharedPreferences|\bhive\b|sqflite|get_storage|webview|dart:html", re.I), "a plain on-device store or a web view in the app source", None),
     ("no-secret-define", re.compile(r"""fromEnvironment\(\s*['"][^'"]*(KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIAL)""", re.I), "a define whose name says it is a secret (a define is compiled into the app)", None),
     ("platform-manifests", re.compile(r"""['"]http://|\bUri\.http\s*\(|scheme\s*:\s*['"]http['"]""", re.I), "a plain http:// address in the app source", None),
-    ("no-secret-define", re.compile(r"\b(stdout|stderr)\b|\bprint\s*\(|\bdebugPrint\s*\(|dart:developer"), "printing outside lib/log.dart (stdout, stderr, print): logs carry an event name only", "/lib/log.dart"),
+    ("print", re.compile(r"\b(print|debugPrint|debugPrintStack|dumpErrorToConsole)\b|\bdeveloper\.log\b|\b(stdout|stderr)\b|dart:developer"), "printing outside lib/log.dart (stdout, stderr, print): logs carry an event name only", "/lib/log.dart"),
     ("no-secret-define", re.compile(r"\bdefaultValue\s*:"), "a baked default on a define: configuration comes from the allowlisted --dart-define names only", None),
+    ("http-boundary", re.compile(r"package:http/|\bHttpClient\b"), "the HTTP client is built in lib/wiring.dart and used only in lib/data/api_client.dart", ("/lib/wiring.dart", "/lib/data/api_client.dart")),
+    ("dart-io", re.compile(r"""['"]dart:io['"]"""), "dart:io outside lib/data and lib/wiring.dart", ("/lib/wiring.dart", "/lib/data/")),
     ("obfuscation", re.compile(r"\bString\.fromCharCodes?\s*\(|\bbase64(Url)?Decode\b|\bbase64(Url)?\.decode\b|\bBase64Decoder\b"), "a string rebuilt from character codes or base64", None),
 )
 
@@ -400,9 +422,10 @@ def design_rules():
     for p, t in ui_source().items():
         if p == A + "/lib/tokens/tokens.dart":
             continue
-        code = strip_comments(t)
+        code = re.sub(r"""(['"])\s+(['"])""", "", strip_comments(t))  # adjacent string literals are one string: 'http' '://x' is 'http://x'
         for rule, rx, why, exempt in DESIGN_LINE_RULES:
-            if exempt and p == A + exempt:
+            allowed = (exempt,) if isinstance(exempt, str) else (exempt or ())
+            if any(p == A + e or (e.endswith("/") and p.startswith(A + e)) for e in allowed):
                 continue
             if not rx.search(code):  # one pass over the file first: the lines are only located on a hit
                 continue
@@ -433,6 +456,8 @@ def platform_manifests():
     for need in ("orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode",):
         if 'android:configChanges="%s"' % need not in man:
             fail("config-changes", "the activity must carry Flutter's own android:configChanges (%s): without it Android restarts the activity and drops all app state on rotation, font-scale and dark-mode changes" % need)
+    if 'android:theme="@android:style/Theme.Light.NoTitleBar"' not in man:
+        fail("config-changes", "the activity must set android:theme (a platform no-title-bar theme): without it the default theme draws an action bar with the app label above the Flutter UI")
     for attr in ('android:launchMode="singleTop"', 'android:taskAffinity=""', 'android:hardwareAccelerated="true"', 'android:windowSoftInputMode="adjustResize"', 'android:name="flutterEmbedding"'):
         if attr not in man:
             fail("config-changes", "AndroidManifest.xml lacks the stock activity attribute %s" % attr)
@@ -625,7 +650,10 @@ def guard():
     for n in fx:
         if n not in names:
             fail("guard", "fixture %s names no rule" % n)
-    need = {"raw-colour", "magic-number", "no-dynamic-code", "no-webview", "plain-storage", "print", "log-argument", "error-in-text", "define-names", "secret-name",
+    for needle in ("cleartext in a profile source set", "a release network security config", "a permission added in the release manifest", "adjacent string literals", "a Color.fromARGB tear-off", "a debugPrint tear-off", "HttpClient.new", "dart:io without a prefix"):
+        if needle not in gt:
+            fail("guard", "test/guard_test.dart lost the bypass fixture %r" % needle)
+    need = {"raw-colour", "dart-io", "magic-number", "no-dynamic-code", "no-webview", "plain-storage", "print", "log-argument", "error-in-text", "define-names", "secret-name",
             "hardcoded-secret", "cleartext", "http-boundary", "platform-channel", "permissions", "import-boundary", "no-skip", "suppression"}
     for n in sorted(need - set(names)):
         fail("guard", "the guard must keep the rule %s" % n)
@@ -684,7 +712,7 @@ def ci_path():
     cache = re.search(r"uses: actions/cache@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+path: [^\n]*mobile-flutter-sdk\.tar\n\s+key: [^\n]*hashFiles\('apps/mobile-flutter/image\.lock', 'apps/mobile-flutter/image/Dockerfile'\)", wf)
     if not cache:
         fail("image-cache", "the workflow must cache the image tar with actions/cache pinned by SHA, keyed by hashFiles(image.lock, image/Dockerfile)")
-    for needle in ("docker load -i", "docker save", "gates/in-flutter.sh --print-tag", "make image"):
+    for needle in ('docker load -i "$IMAGE_TAR"', 'rm -f "$IMAGE_TAR"', "docker save", "gates/in-flutter.sh --print-tag", "make image"):
         if needle not in wf:
             fail("image-cache", "the workflow lacks `%s` (restore on a hit, build and save on a miss)" % needle)
     for tgt in ("image", "deps", "format", "analyze", "test", "guard", "selftest-tools", "build", "audit", "check-fast", "verify", "lock", "release-apk"):
@@ -732,7 +760,7 @@ def docs():
                   ["flutter %s" % d.get("FLUTTER_VERSION"), "dart %s" % d.get("DART_VERSION")])
     if not block or block.group(1).split("\n") != want:
         fail("pins", "the README pins block must list exactly: %s" % ", ".join(want))
-    for needle in ("(14500000; web only, on disk:", "analytics opt-out relies on the environment", "out of the rules' reach", "monorepo-root-ci-selftest.sh"):
+    for needle in ("## Check on a device", "trusted by its key and label only", "(14500000; web only, on disk:", "analytics opt-out relies on the environment", "out of the rules' reach", "monorepo-root-ci-selftest.sh"):
         if needle.lower() not in r.lower():
             fail("docs", "README.md must say %r" % needle)
     for needle in ("no device or emulator run", "no iOS build", "no store packaging", "no screen-reader run"):
