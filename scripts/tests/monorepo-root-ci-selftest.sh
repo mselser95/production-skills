@@ -529,7 +529,7 @@ for j, job in d["jobs"].items():
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
         if "if" in s and j == "root" and s.get("name", "").startswith("changesets (") and s["if"] == "github.event_name == 'pull_request'":
             continue  # the ONE root-job step-level if: the changesets step, pull requests only (its exact shape is pinned below)
-        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|swift|dart|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes)'", str(s["if"]))):
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|swift|dart|oracle|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
 for j, job in d["jobs"].items():
@@ -784,7 +784,7 @@ G
     MXV="$v" lg "" false 0 && return 1
   done
   return 0; }
-# langtable <module>: every language of the inventory schema has a run-step branch and a toolchain step (sql and oracle need none: neither ships a unit Makefile, so the leg runs no target)
+# langtable <module>: every language of the inventory schema has a run-step branch and a toolchain step (sql needs none)
 langtable() { "$py" -I -B - "$1" <<'E'
 import re, sys, yaml
 m = sys.argv[1]
@@ -797,7 +797,7 @@ bad = []
 for lang in sorted({l for _, ls in mc.KINDS.values() for l in ls}):
     if not re.search(r"(?m)^\s*(?:[a-z]+\|)*%s(?:\|[a-z]+)*\)" % re.escape(lang), run):
         bad.append("language %s has no branch in the run step" % lang)
-    if lang not in ("sql", "oracle") and not any(s.get("if") == "matrix.language == '%s'" % lang for s in steps):
+    if lang != "sql" and not any(s.get("if") == "matrix.language == '%s'" % lang for s in steps):
         bad.append("language %s has no toolchain step" % lang)
 if not re.search(r"(?m)^\s*\*\)[^\n]*exit 1", run):
     bad.append("the run step has no failing default branch")
@@ -1452,7 +1452,7 @@ d_nk() { local r out; r="$(fx_nk)"; out="$(disc "$1" "$r" 2>/dev/null)" || retur
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
 want = {"api": ("service","node","services/api","verify"), "ledger": ("service","php","services/ledger","verify"), "billing": ("service","dotnet","services/billing","verify"), "books": ("service","ruby","services/books","verify"), "jvmsvc": ("service","java","services/jvmsvc","verify"), "ktsvc": ("service","kotlin","services/ktsvc","verify"), "exsvc": ("service","elixir","services/exsvc","verify"), "scsvc": ("service","scala","services/scsvc","verify"), "cppsvc": ("service","cpp","services/cppsvc","verify"), "mongo": ("database","mongodb","mongo","verify test"), "mysql": ("database","mysql","mysql","verify test"),
-        "sqlite": ("database","sqlite","sqlite","verify test"), "clickhouse": ("database","clickhouse","clickhouse","verify test"), "opensearch": ("database","opensearch","opensearch","verify test"), "cassandra": ("database","cassandra","cassandra","verify test"), "sqlserver": ("database","sqlserver","sqlserver","verify test"), "oracle": ("database","oracle","oracle","check-fast verify test"), "dynamodb": ("database","dynamodb","dynamodb","verify test"),
+        "sqlite": ("database","sqlite","sqlite","verify test"), "clickhouse": ("database","clickhouse","clickhouse","verify test"), "opensearch": ("database","opensearch","opensearch","verify test"), "cassandra": ("database","cassandra","cassandra","verify test"), "sqlserver": ("database","sqlserver","sqlserver","verify test"), "oracle": ("database","oracle","oracle","verify"), "dynamodb": ("database","dynamodb","dynamodb","verify test"),
         "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
         "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"), "rabbitmq": ("broker","rabbitmq","rabbitmq","check-fast verify"),
         "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","verify"),
@@ -1488,6 +1488,14 @@ d_swift_missing() { local r out rc; r="$(mkinv swiftmiss '{ id: "mob", kind: "ap
   [[ $rc -ne 0 ]] && grep -q "mandatory target test is missing" <<<"$out"; }
 is "swift app: a unit of kind app and language swift is driven by its DECLARED language: the targets check-fast and test from its Makefile (no pnpm steps)" 0 d_swift "$R"
 is "swift app: a swift app without a Makefile test target is refused (mandatory target test missing)" 0 d_swift_missing "$R"
+# the Oracle live lane: `make test` pulls the vendor image under the vendor's terms and runs for minutes, so the leg asks check-fast / verify only, even though the Makefile has a `test`
+d_oracle_live() { local r out; r="$(mkinv oraclelive '{ id: "oracle", kind: "database", language: "oracle", path: "oracle" }')"
+  mkunit "$r" oracle $'.PHONY: check-fast verify rules-test test\ncheck-fast:\n\t@true\nverify: check-fast rules-test\n\t@true\nrules-test:\n\t@true\ntest:\n\t@false'
+  out="$(disc "$1" "$r" 2>/dev/null)" || return 1
+  "$py" -I -B -c 'import json,sys
+inc = {u["id"]: u["targets"] for u in json.loads(sys.argv[1])["include"]}
+sys.exit(0 if inc == {"oracle": "verify"} else 1)' "$out"; }
+is "oracle: the matrix leg asks verify (static check + alert-rule tests) and never the live-lane test target, even when the Makefile defines it" 0 d_oracle_live "$R"
 is "dart app: a unit of kind app and language dart is driven by its DECLARED language: the targets check-fast and test from its Makefile (no pnpm steps)" 0 d_swift "$R" dart
 is "kinds: an unknown language under kind app (bun) is refused" 0 d_nk_unknown "$R" app bun apps/x
 CK="scripts/monorepo_check.py"
@@ -1634,7 +1642,7 @@ sp = importlib.util.spec_from_file_location("mcm", sys.argv[1] + "/scripts/monor
 mk = {"node": "service-node/template/Makefile", "dotnet": "service-dotnet/template/Makefile", "php": "service-php/template/Makefile", "ruby": "service-ruby/template/Makefile", "java": "service-java/template/Makefile", "kotlin": "service-kotlin/template/Makefile", "elixir": "service-elixir/template/Makefile", "scala": "service-scala/template/Makefile", "cpp": "service-cpp/template/Makefile", "mongodb": "db-mongo/mongo/Makefile", "mysql": "db-mysql/mysql/Makefile", "sqlite": "db-sqlite/sqlite/Makefile", "clickhouse": "db-clickhouse/clickhouse/Makefile", "opensearch": "db-opensearch/opensearch/Makefile", "cassandra": "db-cassandra/cassandra/Makefile", "sqlserver": "db-sqlserver/sqlserver/Makefile", "dynamodb": "db-dynamodb/dynamodb/Makefile", "redis": "cache-redis/redis/Makefile",
       "memcached": "cache-memcached/memcached/Makefile", "kafka": "broker-kafka/kafka/Makefile", "sqs": "broker-sqs/sqs/Makefile",
       "ansible": "infra-ansible/infra/ansible/Makefile", "kubernetes": "infra-kubernetes/deploy/k8s/Makefile",
-      "terraform": "infra-terraform/infra/terraform/Makefile",
+      "terraform": "infra-terraform/infra/terraform/Makefile", "oracle": "db-oracle/oracle/Makefile",
       "swift": "mobile-swift/apps/mobile-swift/Makefile", "dart": "mobile-flutter/apps/mobile-flutter/Makefile"}
 bad = []
 for lang in m.VERIFY_RUNS_CHECK_FAST:
@@ -2414,6 +2422,7 @@ mut "e2e shards: the guard's token is a secret" "$WF" '          GH_TOKEN: ${{ g
 
 # ---- 3c mutants (they need mut(), defined above)
 CK="scripts/monorepo_check.py"
+mut "oracle: the live lane is no longer excluded from the leg (make test would pull the vendor image in CI)" "$DISC" 'LIVE_LANE_LANGUAGES = ("oracle",)' 'LIVE_LANE_LANGUAGES = ()' d_oracle_live
 mut "kind registry: app loses swift -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "dart")),' d_swift
 mut "kind registry: app loses dart -> RED" "$CK" '"app": ("apps", ("ts", "swift", "dart")),' '"app": ("apps", ("ts", "swift")),' d_swift dart
 mut "make_driven: a swift app is a pnpm unit again (MAKE_APP_LANGUAGES emptied) -> RED" "$CK" 'MAKE_APP_LANGUAGES = ("swift", "dart")' 'MAKE_APP_LANGUAGES = ()' d_swift

@@ -60,6 +60,8 @@ scripts/tests/assembled-unit-cassandra-verify-selftest.sh	27
 scripts/tests/assembled-unit-dynamodb-selftest.sh	3
 scripts/tests/assembled-unit-sqlserver-selftest.sh	2
 scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	20
+scripts/tests/assembled-unit-oracle-selftest.sh	3
+scripts/tests/assembled-unit-oracle-verify-selftest.sh	20
 scripts/tests/assemble-parity-selftest.sh	22
 scripts/tests/changeset-check-selftest.sh	2
 scripts/tests/ds-gallery-selftest.sh	58

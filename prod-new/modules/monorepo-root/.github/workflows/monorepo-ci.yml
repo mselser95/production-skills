@@ -221,6 +221,9 @@ jobs:
       - name: cassandra toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
         if: matrix.language == 'cassandra'
         run: docker version --format '{{.Server.Version}}'
+      - name: oracle toolchain (the unit's check-fast is the static check; its verify runs promtool from the pinned Prometheus image; the live lane, which needs the vendor image, is never run, the runner's Docker engine is the toolchain)
+        if: matrix.language == 'oracle'
+        run: docker version --format '{{.Server.Version}}'
       - name: dynamodb toolchain (the unit's Makefile drives pinned containers, the runner's Docker engine is the toolchain)
         if: matrix.language == 'dynamodb'
         run: docker version --format '{{.Server.Version}}'

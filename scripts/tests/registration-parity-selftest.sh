@@ -270,7 +270,7 @@ def run(overlay=None):
             ok("%s: all %d %s present" % (label, len(want), what))
 
     # probe-wiring.sh EXCEPT: the scripts a database module ships that this repo's Makefile never runs (check, live, live-mutants, neuter)
-    NO_UNIT_MAKEFILE = {"db-oracle": "ships no unit Makefile: its gate is scripts/oracle-check.sh (proven by its own selftest), its live lane is manual and never in CI"}
+    MANUAL_LIVE_DB = ("db-oracle",)  # database modules with a manual live script (*-live.sh) and no *-live-mutants lane: this repo's gates never run it, the EXCEPT row says why
     pw = t.rd("_shared/probes/probe-wiring.sh")
     want = {}
     for u in mods:
@@ -288,8 +288,8 @@ def run(overlay=None):
         if u["kind"] == "app" and u["mod"].startswith("mobile-"):
             for f in rel_files(u["dir"] + "/scripts/*-check.sh"):
                 want["[" + f + "]="] = "module %s script" % u["mod"]
-    for u in mods:  # a database module with no unit Makefile (db-oracle): its check and live scripts are run by nothing in this repo (the module selftest proves the check; the live lane is manual)
-        if u["kind"] == "database" and u["mod"] in NO_UNIT_MAKEFILE:
+    for u in mods:  # the check and the live script of a MANUAL_LIVE_DB module: run by the unit's own Makefile in a scaffolded repo, by nothing here
+        if u["kind"] == "database" and u["mod"] in MANUAL_LIVE_DB:
             for pat in ("scripts/*-check.sh", "scripts/*-live.sh"):
                 for f in rel_files(u["dir"] + "/" + pat):
                     want["[" + f + "]="] = "module %s script" % u["mod"]
@@ -317,20 +317,10 @@ def run(overlay=None):
     # scripts/tests/lib/assembled-unit.sh: every database module has a RUN row (check-fast cases) and a ROWS row (make verify cases); db-postgres is
     # covered by its own suite (assembled-unit-db-selftest.sh), not by a lib row
     lib = t.rd("scripts/tests/lib/assembled-unit.sh")
-    # A database module that ships NO unit Makefile (db-oracle) has no `make check-fast` / `make verify` for the lib to run, so it has no RUN / ROWS row
-    # (the lib discovers the modules whose unit Makefile has check-fast, and refuses a RUN row for any other). The exemption is a named reason and is
-    # void the day the module ships a Makefile: then it needs its rows like every sibling.
-    def no_unit_makefile(m):
-        return m in NO_UNIT_MAKEFILE and not glob.glob(os.path.join(ROOT, "prod-new/modules", m, "*", "Makefile"))
     for arr in ("RUN", "ROWS"):
         blk = re.search(r"(?m)^%s=\(\n(.*?)^\)" % arr, lib, re.S)
         have = set(re.findall(r'(?m)^ "(db-[a-z]+)\|', blk.group(1))) if blk else set()
-        need("assembled-unit.sh " + arr, " " + " ".join(sorted(have)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and u["mod"] != "db-postgres" and not no_unit_makefile(u["mod"])}, "database modules")
-        for m in sorted(NO_UNIT_MAKEFILE):
-            if " %s " % m in " " + " ".join(sorted(have)) + " ":
-                fail("assembled-unit.sh %s: %s is exempt (no unit Makefile) and has a row anyway: the lib refuses a RUN row for a module without check-fast" % (arr, m))
-            if not no_unit_makefile(m) and not any(u["mod"] == m for u in mods if u["kind"] == "database"):
-                fail("NO_UNIT_MAKEFILE: %s is not a database module" % m)
+        need("assembled-unit.sh " + arr, " " + " ".join(sorted(have)) + " ", {" %s " % u["mod"]: "database module" for u in mods if u["kind"] == "database" and u["mod"] != "db-postgres"}, "database modules")
 
     # docs: repo-schema.md names each database language in its kinds row and each fixed path in the fixed-path sentence
     rs = t.rd(MR + "/docs/repo-schema.md")
@@ -487,15 +477,17 @@ MUT += [
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-php/scripts/tests/service-php-selftest.sh\t", "\nprod-new/modules/service-php/scripts/tests/service-php-selftestX.sh\t", "service-php-selftest.sh", "row renamed"),
     ("monorepo_check.KINDS", F_MC, '"app": ("apps", ("ts", "swift", "dart")),', '"app": ("apps", ("ts", "dart")),', "swift", "remove"),
     ("monorepo_check.KINDS", F_MC, '"app": ("apps", ("ts", "swift", "dart")),', '"app": ("apps", ("ts", "swift")),', "dart", "remove"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "ansible"', '"sqs", "swift", "ansible"', "dart", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "oracle", "ansible"', "dart", "remove"),
     ("monorepo-ci.yml language case", F_WF, '              dart) make -C "$UNIT_PATH" "$t";;\n', "", "dart", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "swift", "dart", "ansible"', "oracle", "remove"),
+    ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
     ("repo-schema.md app row (languages)", MR + "/docs/repo-schema.md", "| app | dart |", "| app | dartX |", "dart", "remove"),
     ("README.md app rows", MR + "/README.md", "\n| Dart (app) |", "\n| Dart (application) |", "Dart (app)", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "[prod-new/modules/mobile-flutter/scripts/mobile-flutter-check.sh]=", "[prod-new/modules/mobile-flutter/scripts/mobile-flutter-checkX.sh]=", "mobile-flutter-check.sh", "key renamed"),
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh\t", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftestX.sh\t", "mobile-flutter-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh\t", "\nprod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftestX.sh\t", "mobile-flutter-selftest.sh", "row renamed"),
-    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "ansible"', '"sqs", "dart", "ansible"', "swift", "remove"),
+    ("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", F_MX, '"sqs", "swift", "dart", "oracle", "ansible"', '"sqs", "dart", "oracle", "ansible"', "swift", "remove"),
     ("monorepo-ci.yml language case", F_WF, '              swift) make -C "$UNIT_PATH" "$t";;\n', "", "swift", "remove"),
     ("README.md app rows", MR + "/README.md", "\n| Swift (app) |", "\n| Swift (application) |", "Swift (app)", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'swift'", "if: matrix.language == 'swift' && false", "swift", "remove"),
