@@ -1957,6 +1957,36 @@ def has_make_target' plain error idle
 mcm "SETTLE_TIMEOUT ignored in make_ask: a list pass that takes 3 s is cut at PROBE_TIMEOUT" \
   'timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT' 'timeout = PROBE_TIMEOUT' slow idle error
 
+
+# ---- unit-language: a make-driven app (swift, dart) IS what it declares: its language's manifest at the unit root and NO package.json
+# (the declared language decides that no pnpm rule applies, so a TypeScript app relabelled `swift` must not slip through); the reverse, a `ts`
+# unit without its package.json, is the older `unit-target`. Every fixture has the Makefile (check-fast, test) a make-driven app needs.
+fx_ml() { # <dir> <language> <manifest file or -> <with package.json: 1|0> [<unit id>]
+  mkfake "$1"; mkdir -p "$1/apps/m"; minlock "$1"
+  printf '.PHONY: check-fast test\ncheck-fast test:\n\t@true\n' > "$1/apps/m/Makefile"
+  [[ "$3" == - ]] || printf 'name: demo\n' > "$1/apps/m/$3"
+  (( $4 )) && printf '{"name":"m","version":"1.0.0","private":true,"scripts":{"typecheck":"tsc -p tsconfig.json","test":"vitest run"}}\n' > "$1/apps/m/package.json"
+  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: m, kind: app, language: %s, path: apps/m }\n' "$2" > "$1/repo.yaml"
+}
+for ml in "swift Package.swift" "dart pubspec.yaml"; do
+  read -r mlang mfile <<<"$ml"
+  fx_ml "$TP/ml-ok-$mlang" "$mlang" "$mfile" 0
+  expect "unit-language: a $mlang app with $mfile, a Makefile and no package.json is accepted" 0 "^OK monorepo-settings-check" check "$TP/ml-ok-$mlang"
+  fx_ml "$TP/ml-nomf-$mlang" "$mlang" - 0
+  expect "unit-language: a $mlang app without $mfile is RED (the declaration is checked against the files)" 1 "^apps/m/$mfile:1: unit-language unit m: declared language $mlang but $mfile is missing" check "$TP/ml-nomf-$mlang"
+  fx_ml "$TP/ml-pj-$mlang" "$mlang" "$mfile" 1
+  expect "unit-language: a TypeScript app relabelled $mlang (it has a package.json) is RED" 1 "^apps/m/package.json:1: unit-language unit m: declared language $mlang but it has a package.json" check "$TP/ml-pj-$mlang"
+done
+fx_ml "$TP/ml-ts-nopj" ts - 0
+expect "unit-language: the reverse, a ts app without its package.json, is RED (unit-target)" 1 "^apps/m/package.json:1: unit-target unit m: package.json missing" check "$TP/ml-ts-nopj"
+fx_mlsw_no() { fx_ml "$1" swift - 0; }
+fx_mldart_no() { fx_ml "$1" dart - 0; }
+fx_mlpj() { fx_ml "$1" swift Package.swift 1; }
+vmut "unit-language: the manifest requirement removed" 'if not os.path.isfile(os.path.join(p, mf)):' 'if False:' fx_mlsw_no "declared language swift but Package.swift is missing"
+vmut "unit-language: the package.json refusal removed" 'if os.path.lexists(os.path.join(p, "package.json")):
+                f.append((u["path"] + "/package.json", 1, "unit-language"' 'if False:
+                f.append((u["path"] + "/package.json", 1, "unit-language"' fx_mlpj "declared language swift but it has a package.json"
+vmut "unit-language: dart is not a make-driven app language (the manifest rule keys on the registry)" 'APP_MANIFEST = {"swift": "Package.swift", "dart": "pubspec.yaml"}' 'APP_MANIFEST = {"swift": "Package.swift", "dart": "Package.swift"}' fx_mldart_no "declared language dart but pubspec.yaml is missing"
 fi # tail part
 
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"

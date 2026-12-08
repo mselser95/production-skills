@@ -22,6 +22,7 @@
     "expo": "catalog:",
     "expo-build-properties": "catalog:",
     "expo-secure-store": "catalog:",
+    "expo-system-ui": "catalog:",
     "react": "catalog:rn",
     "react-dom": "catalog:rn",
     "react-native": "catalog:",
