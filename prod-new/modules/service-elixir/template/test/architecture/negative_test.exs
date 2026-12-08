@@ -38,7 +38,9 @@ defmodule Service.ArchitectureNegativeTest do
     {"erlang whereis", ":erlang.whereis(:x)", "whereis"},
     {"erlang start_timer", ":erlang.start_timer(1, :x, :y)", "start_timer"},
     {"erlang binary_to_atom", "Enum.map([\"x\"], fn s -> :erlang.binary_to_atom(s) end)", "binary_to_atom"},
-    {"process info", "Process.info(:x, :links)", "Process.info"}
+    {"process info", "Process.info(:x, :links)", "Process.info"},
+    {"list to_atom", "Enum.map([~c\"x\"], fn l -> List.to_atom(l) end)", "list_to_atom"},
+    {"list to_existing_atom", "Enum.map([~c\"x\"], fn l -> List.to_existing_atom(l) end)", "list_to_existing_atom"}
   ]
 
   defp wrap(zone, n, body), do: "defmodule Service.#{zone}.Planted#{n} do\n  def f do\n    #{body}\n  end\nend\n"
@@ -82,6 +84,7 @@ defmodule Service.ArchitectureNegativeTest do
         {"sleep", "Process.sleep(5)", "Process"},
         {"enum random", "Enum.random([1, 2])", "Enum.random"},
         {"string to_atom", "Enum.map([\"x\"], fn s -> String.to_atom(s) end)", "binary_to_atom"},
+        {"list to_atom", "Enum.map([~c\"x\"], fn l -> List.to_atom(l) end)", "list_to_atom"},
         {"erlang timestamp", ":erlang.timestamp()", "timestamp"},
         {"erlang localtime", ":erlang.localtime()", "localtime"},
         {"erlang node", "node()", "node"},

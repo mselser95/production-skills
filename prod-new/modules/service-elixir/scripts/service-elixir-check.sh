@@ -55,7 +55,7 @@
 #                    orchestration use only their allowed names (text allowlist; the compiled-code test is the real one)
 #   arch-test        the architecture test, its negative fixtures and the compiled-code rules exist and name the zones
 #   env-one-place    System.get_env and friends appear only in lib/service/shell/config.ex
-#   endpoints        /healthz /readyz /metrics routes exist; drain flips readiness before the listener stops
+#   endpoints        (also the supervision shape: one_for_one on top, rest_for_one over [store, writer]) /healthz /readyz /metrics routes exist; drain flips readiness before the listener stops
 #   observability    spans.yaml and emitted-metrics.yaml parse, names follow the grammar, emitted_by files exist, every
 #                    declared metric is emitted by the source
 #   production-yaml  every `file::test name` names a real test; gates are the Makefile targets; language is elixir
@@ -797,6 +797,9 @@ def _():
     for need in (":beam_lib.chunks", "[:imports]", "@pure", "@erlang_effects", "@core_erlang_pure", "@impure_functions", "@env_readers", "Service.Shell.Config"):
         if need not in a:
             fail("arch-test", "test/support/arch.ex does not hold %s (the compiled-code rules)" % need)
+    for need in ("{List, :to_atom}", "{List, :to_existing_atom}", "{Enum, :random}", "{String, :to_atom}"):
+        if need not in a:
+            fail("arch-test", "test/support/arch.ex does not deny %s at function level" % need)
     n = rd("test/architecture/negative_test.exs") or ""
     fam = re.search(r"@core_families \[(.*?)\n  \]", n, re.S)
     if not fam or len(re.findall(r"^    \{\"[^\"]+\"", fam.group(1), re.M)) < 30:
@@ -840,6 +843,8 @@ def _():
     m = re.search(r"def drain\(.*?\n  end\n", s, re.S)
     if not m or "Lifecycle.drain" not in m.group(0) or "Process.sleep" not in m.group(0) or m.group(0).index("Lifecycle.drain") > m.group(0).index("Process.sleep"):
         fail("endpoints", "server.ex drain/3 must flip readiness (Lifecycle.drain) before it waits")
+    if not re.search(r"Supervisor\.init\(children, strategy: :one_for_one\)", s) or not re.search(r"\[strategy: :rest_for_one\]", s):
+        fail("endpoints", "server.ex supervision: the top level must be :one_for_one with a nested :rest_for_one over [store, writer] (a flat :rest_for_one restarts the journal when metrics crash)")
     if "shutdown_timeout" not in s:
         fail("endpoints", "server.ex does not give the listener a shutdown_timeout (requests in flight would be cut)")
     a = strip_ex(rd("lib/service/shell/application.ex") or "")
@@ -982,7 +987,9 @@ def _():
     for c in ("make deps", "make verify"):
         if not re.search(r"^\s+(?:- )?run: %s$" % re.escape(c), wf_code, re.M):
             fail("workflow-paths", "the workflow never runs `%s`" % c)
-    if "make check-fast" in wf_code or len(re.findall(r"^  [a-z-]+:\n    runs-on:", WF, re.M)) != 1:
+    jm = re.search(r"^jobs:\n((?:(?:  .*)?\n)*)", WF, re.M)
+    jobs = re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", jm.group(1), re.M) if jm else []
+    if "make check-fast" in wf_code or len(jobs) != 1:
         fail("workflow-paths", "the workflow must be ONE job running `make verify` (which includes check-fast), not a second cold runner")
     mt = re.search(r"^    timeout-minutes: (\d+)$", WF, re.M)
     if not mt or int(mt.group(1)) > 15:

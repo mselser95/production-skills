@@ -37,6 +37,16 @@ defmodule Service.Shell.ConfigTest do
     assert {:ok, _} = Config.from(%{"SVC_DRAIN_MILLIS" => "4999", "SVC_SHUTDOWN_MILLIS" => "5000"})
   end
 
+  test "the call timeout has a default and a bound, and its error never echoes the value" do
+    assert {:ok, %{call_timeout_millis: 5000}} = Config.from(%{})
+    assert {:ok, %{call_timeout_millis: 100}} = Config.from(%{"SVC_CALL_TIMEOUT_MILLIS" => "100"})
+    assert {:ok, %{call_timeout_millis: 60_000}} = Config.from(%{"SVC_CALL_TIMEOUT_MILLIS" => "60000"})
+    assert {:error, msg} = Config.from(%{"SVC_CALL_TIMEOUT_MILLIS" => "99"})
+    assert msg =~ "SVC_CALL_TIMEOUT_MILLIS"
+    assert {:error, msg} = Config.from(%{"SVC_CALL_TIMEOUT_MILLIS" => "soon-secret"})
+    refute msg =~ "soon-secret"
+  end
+
   test "an unset environment is not an error" do
     assert {:ok, _} = Config.from(%{})
   end

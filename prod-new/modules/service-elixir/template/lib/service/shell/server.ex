@@ -4,6 +4,11 @@ defmodule Service.Shell.Server do
   (so the listener stops first). Every process has a name derived from the `:prefix` option, so several servers can run
   in one VM (the tests do). Draining flips readiness BEFORE anything stops; the listener then finishes the requests
   in flight (`shutdown_timeout`) and refuses new connections.
+
+  Supervision: top level `:one_for_one` over metrics, readiness, the data supervisor and the listener; the data supervisor
+  is `:rest_for_one` over the store then the writer (see `init/1`). FAIL FAST: a journal that cannot be folded crashes the
+  writer on every start and, after the restart intensity is exhausted, stops the application instead of serving an empty
+  ledger.
   """
 
   use Supervisor
@@ -32,14 +37,12 @@ defmodule Service.Shell.Server do
       metrics: name.(Metrics),
       lifecycle: name.(Lifecycle),
       logs: Keyword.get(opts, :logs, :stdio),
-      call_timeout: 5000
+      call_timeout: config.call_timeout_millis
     }
 
     store = Keyword.get(opts, :store, {MemoryStore, name.(MemoryStore)})
 
-    children = [
-      child(:metrics, {Metrics, name: ctx.metrics, revision: config.revision}),
-      child(:lifecycle, {Lifecycle, name: ctx.lifecycle}),
+    data = [
       child(:store, {MemoryStore, name: name.(MemoryStore)}),
       child(
         :ledger,
@@ -48,7 +51,14 @@ defmodule Service.Shell.Server do
          store: store,
          telemetry: {Observability, ctx.metrics},
          idempotency_window: config.idempotency_window}
-      ),
+      )
+    ]
+
+    children = [
+      child(:metrics, {Metrics, name: ctx.metrics, revision: config.revision}),
+      child(:lifecycle, {Lifecycle, name: ctx.lifecycle}),
+      # the journal and its writer are one failure domain, supervised together and apart from everything else
+      %{id: :data, type: :supervisor, start: {Supervisor, :start_link, [data, [strategy: :rest_for_one]]}},
       Supervisor.child_spec(
         {Bandit,
          plug: {Router, ctx},
@@ -61,9 +71,14 @@ defmodule Service.Shell.Server do
       )
     ]
 
-    # rest_for_one: the order above is the dependency order. A crashed store restarts the writer behind it (and the
-    # listener), a crashed writer restarts the listener; the writer rebuilds itself from the store when it starts.
-    Supervisor.init(children, strategy: :rest_for_one)
+    # Top level one_for_one: a crashed metrics or readiness agent, or the listener, restarts alone and never touches the
+    # journal. The nested supervisor is rest_for_one over [store, writer]: a crashed store restarts the writer behind it,
+    # a crashed writer leaves the store (and its journal) alone and rebuilds itself from it when it starts.
+    # Fail fast: a journal the writer cannot fold crashes it on every start; the nested supervisor gives up after 3
+    # restarts in 5 s, the top one after 3 more, and the application stops. The operator sees a repeated
+    # "GenServer ... terminating" report from the writer, then the application stopping, and the VM exiting (a release
+    # exits non-zero): the service never answers requests from an empty ledger.
+    Supervisor.init(children, strategy: :one_for_one)
   end
 
   @doc "The port the listener is bound to (the real one when the configured port is 0)."

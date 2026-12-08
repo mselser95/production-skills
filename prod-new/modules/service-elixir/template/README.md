@@ -24,12 +24,15 @@ plants a violation of each family and requires it to be caught, with an honest m
   counted as `failed`, HTTP 503) and never takes the writer down; a failing counter neither hides that failure nor undoes
   an applied command. Recovery is ONE code path: when the writer starts, and so after a crash, it folds the store's
   `events/1` into the balance and the window (the window keeps the journal's last N applied ids, in order), journals nothing
-  and publishes the balance once; `recover/2` is the same fold. The supervision tree is `:rest_for_one` in dependency
-  order (metrics, readiness, store, writer, listener): a crashed writer restarts the listener behind it, a crashed store
-  restarts the writer too. The journal here is an in-memory stand-in (unbounded, lost with its process, so a store crash
+  and publishes the balance once; `recover/2` is the same fold. The supervision tree is `:one_for_one` over metrics,
+  readiness, a data supervisor and the listener, so a crash of the metrics or readiness agent never touches the journal;
+  the data supervisor is `:rest_for_one` over [store, writer]: a crashed store restarts the writer too, a crashed writer
+  leaves the store alone. FAIL FAST: a journal the writer cannot fold (a corrupt event) crashes it on every start; after
+  3 restarts in 5 s the data supervisor gives up, then the top one does, and the application stops (a release exits non-zero)
+  rather than serving an empty ledger. The operator sees the writer's "terminating" reports repeat, then the application stopping. The journal here is an in-memory stand-in (unbounded, lost with its process, so a store crash
   rebuilds an empty ledger); a real store must append durably before `:ok`, return events in order and keep recovery bounded.
 - The writer is a single mailbox and the only queue: a slow journal makes callers wait while requests pile up behind it.
-  There is no admission control and no backpressure beyond the call timeout (5 s): a request whose writer is restarting
+  There is no admission control and no backpressure beyond the call timeout (`SVC_CALL_TIMEOUT_MILLIS`, default 5000): a request whose writer is restarting
   (`:noproc`) or does not answer in time is shed with 503 and `{"error":"unavailable"}` and a log line, but its message may
   still be processed later if it was already queued. Put a limit in front (a load balancer, a connection cap) before relying on this.
 - Spans: the HTTP span and the ledger span are `:telemetry` events `[:service, :span, :stop]` carrying `trace_id`; the ledger
@@ -44,7 +47,8 @@ plants a violation of each family and requires it to be caught, with an honest m
 
 Environment (read in `lib/service/shell/config.ex` only; a bad value names the variable, never the value):
 `SVC_HOST` (127.0.0.1), `SVC_PORT` (8080), `SVC_REVISION` (dev), `SVC_DRAIN_MILLIS` (2000), `SVC_SHUTDOWN_MILLIS` (10000),
-`SVC_IDEMPOTENCY_WINDOW` (100000).
+`SVC_IDEMPOTENCY_WINDOW` (100000, at most 1000000), `SVC_CALL_TIMEOUT_MILLIS` (5000, between 100 and 60000: how long an HTTP
+request waits for the writer before it is answered 503).
 
 ## Gates
 

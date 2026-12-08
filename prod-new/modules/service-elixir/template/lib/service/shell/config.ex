@@ -3,8 +3,8 @@ defmodule Service.Shell.Config do
   The ONLY place the process environment is read. A bad value names the variable and never echoes the rejected value.
   """
 
-  @enforce_keys [:host, :port, :revision, :drain_millis, :shutdown_millis, :idempotency_window]
-  defstruct [:host, :port, :revision, :drain_millis, :shutdown_millis, :idempotency_window]
+  @enforce_keys [:host, :port, :revision, :drain_millis, :shutdown_millis, :idempotency_window, :call_timeout_millis]
+  defstruct [:host, :port, :revision, :drain_millis, :shutdown_millis, :idempotency_window, :call_timeout_millis]
 
   @type t :: %__MODULE__{
           host: :inet.ip_address(),
@@ -12,7 +12,8 @@ defmodule Service.Shell.Config do
           revision: String.t(),
           drain_millis: non_neg_integer(),
           shutdown_millis: pos_integer(),
-          idempotency_window: pos_integer()
+          idempotency_window: pos_integer(),
+          call_timeout_millis: pos_integer()
         }
 
   @env_host "SVC_HOST"
@@ -21,6 +22,7 @@ defmodule Service.Shell.Config do
   @env_drain "SVC_DRAIN_MILLIS"
   @env_shutdown "SVC_SHUTDOWN_MILLIS"
   @env_window "SVC_IDEMPOTENCY_WINDOW"
+  @env_call_timeout "SVC_CALL_TIMEOUT_MILLIS"
 
   @doc "Reads the real process environment: the single call site of System.get_env in this service."
   @spec from_environment() :: {:ok, t()} | {:error, String.t()}
@@ -33,7 +35,8 @@ defmodule Service.Shell.Config do
          {:ok, drain} <- int_in(env, @env_drain, 2000, 0, 60_000),
          {:ok, shutdown} <- int_in(env, @env_shutdown, 10_000, 1000, 120_000),
          :ok <- drain_before_shutdown(drain, shutdown),
-         {:ok, window} <- int_in(env, @env_window, 100_000, 1, 1_000_000) do
+         {:ok, window} <- int_in(env, @env_window, 100_000, 1, 1_000_000),
+         {:ok, call_timeout} <- int_in(env, @env_call_timeout, 5000, 100, 60_000) do
       {:ok,
        %__MODULE__{
          host: host,
@@ -41,7 +44,8 @@ defmodule Service.Shell.Config do
          revision: Map.get(env, @env_revision, "dev"),
          drain_millis: drain,
          shutdown_millis: shutdown,
-         idempotency_window: window
+         idempotency_window: window,
+         call_timeout_millis: call_timeout
        }}
     end
   end

@@ -90,32 +90,15 @@ defmodule Service.Shell.ServerTest do
     assert %{body: "applied\n"} = TestHttp.request(port, "POST", "/deposit?id=a&amount=5")
     assert %{body: "applied\n"} = TestHttp.request(port, "POST", "/deposit?id=b&amount=2")
     old = Process.whereis(:"Elixir.crash_t.Ledger")
+    store = Process.whereis(Module.concat(:crash_t, Service.Shell.MemoryStore))
     Process.exit(old, :kill)
     wait_new(:"Elixir.crash_t.Ledger", old, 100)
-    # the listener restarts behind the writer (rest_for_one): ask the supervisor for its new port
-    port = wait_port(sup, port, 100)
+    # the journal is untouched by a writer crash, and the listener is not restarted: the port is the same
+    assert Process.whereis(Module.concat(:crash_t, Service.Shell.MemoryStore)) == store
+    assert Server.port(sup) == port
     assert %{status: 200, body: "7\n"} = TestHttp.request(port, "GET", "/balance")
     assert %{status: 200, body: "duplicate\n"} = TestHttp.request(port, "POST", "/deposit?id=a&amount=5")
     assert %{status: 200, body: "7\n"} = TestHttp.request(port, "GET", "/balance")
-  end
-
-  defp wait_port(_sup, _old, 0), do: flunk("the listener did not come back")
-
-  defp wait_port(sup, old, n) do
-    port = try_port(sup)
-
-    if is_integer(port) and port != old do
-      port
-    else
-      Process.sleep(20)
-      wait_port(sup, old, n - 1)
-    end
-  end
-
-  defp try_port(sup) do
-    Server.port(sup)
-  catch
-    _kind, _reason -> nil
   end
 
   test "a store crash restarts the writer behind it (rest_for_one), so the two never disagree" do
@@ -137,5 +120,40 @@ defmodule Service.Shell.ServerTest do
     TestHttp.request(port, "POST", "/deposit?id=tr1&amount=1", [{"traceparent", "00-#{trace}-b7ad6b7169203331-01"}])
     assert_receive {:span, %{name: "http POST /deposit", trace_id: ^trace, span_id: http_span}}, 2000
     assert_receive {:span, %{name: "svc.deposit", trace_id: ^trace, parent_id: ^http_span}}, 2000
+  end
+
+  test "a crash of the metrics or the readiness process leaves the journal and the ledger alone" do
+    {_config, sup, port, _device} = boot(%{}, prefix: :iso_t)
+    assert %{body: "applied\n"} = TestHttp.request(port, "POST", "/deposit?id=a&amount=5")
+    store = Process.whereis(Module.concat(:iso_t, Service.Shell.MemoryStore))
+    writer = Process.whereis(:"Elixir.iso_t.Ledger")
+
+    for part <- [Service.Shell.Metrics, Service.Shell.Lifecycle] do
+      name = Module.concat(:iso_t, part)
+      old = Process.whereis(name)
+      Process.exit(old, :kill)
+      wait_new(name, old, 100)
+    end
+
+    assert Process.whereis(Module.concat(:iso_t, Service.Shell.MemoryStore)) == store
+    assert Process.whereis(:"Elixir.iso_t.Ledger") == writer
+    assert Server.port(sup) == port
+    assert %{status: 200, body: "5\n"} = TestHttp.request(port, "GET", "/balance")
+    assert %{status: 200, body: "duplicate\n"} = TestHttp.request(port, "POST", "/deposit?id=a&amount=5")
+    assert %{status: 200} = TestHttp.request(port, "GET", "/readyz")
+  end
+
+  test "a journal that cannot be folded stops the service (fail fast) instead of serving an empty ledger" do
+    Process.flag(:trap_exit, true)
+    {:ok, config} = Config.from(%{"SVC_PORT" => "0", "SVC_DRAIN_MILLIS" => "0"})
+    {:ok, device} = StringIO.open("")
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      {:ok, sup} = Server.start_link(config, prefix: :corrupt_t, logs: device, store: {Service.Fakes.CorruptStore, nil})
+      ref = Process.monitor(sup)
+      assert_receive {:DOWN, ^ref, :process, ^sup, _reason}, 15_000
+    end)
+
+    refute Process.whereis(:"Elixir.corrupt_t.Ledger")
   end
 end

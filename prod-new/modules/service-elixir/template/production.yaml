@@ -51,6 +51,8 @@ implemented:
   crash_recovery_end_to_end: shell/server_test.exs::a crashed writer comes back with the journal's state: same balance, a replayed id is a duplicate
   store_crash_restarts_writer: shell/server_test.exs::a store crash restarts the writer behind it (rest_for_one), so the two never disagree
   writer_unavailable_is_503: shell/router_exit_test.exs::a writer that does not answer in time answers 503 with a JSON body and a log line
+  metrics_crash_isolated: shell/server_test.exs::a crash of the metrics or the readiness process leaves the journal and the ledger alone
+  corrupt_journal_fails_fast: shell/server_test.exs::a journal that cannot be folded stops the service (fail fast) instead of serving an empty ledger
   span_carries_trace: shell/server_test.exs::the ledger span carries the incoming trace id and is parented to the http span
 
 driven:

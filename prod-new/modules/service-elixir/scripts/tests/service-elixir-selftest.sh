@@ -219,7 +219,8 @@ open(p, "w", encoding="utf-8").write(s)' "$U/$1" "$2"; }
 m_rm_file() { [ -f "$U/$1" ] && rm "${U:?}/$1"; }
 m_rm_deps_sh() { m_rm_file gates/deps.sh; }
 m_rm_install_tools() { m_rm_file gates/install-tools.sh; }
-m_wf_second_job() { py .github/workflows/elixir-unit.yml 's = s + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make check-fast\n"'; }
+m_wf_second_job() { py .github/workflows/elixir-unit.yml 's = s + "\n  extra:\n    name: another job\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"'; }
+m_server_flat() { py lib/service/shell/server.ex 's = s.replace("strategy: :one_for_one)", "strategy: :rest_for_one)", 1)'; }
 m_symlink() { ln -s README.md "$U/link.md"; }
 m_binary() { printf '\377\376x' >"$U/lib/service/core/bad.ex"; }
 m_nonascii() { printf 'caf\303\251\n' >>"$U/README.md"; }
@@ -248,7 +249,7 @@ m_dep_reorder() { py mix.exs 'a = "      {:bandit, \"== 1.15.0\"},\n"; b = "    
 m_dep_comment() { py mix.exs 's = s.replace("      {:bandit, \"== 1.15.0\"},\n", "      # the HTTP server, {:bandit, \"~> 1.0\"} would be a range\n      {:bandit, \"== 1.15.0\"},\n", 1)'; }
 m_gate_append() { printf '# drift\n' >>"$U/gates/unit-check.sh"; }
 m_gate_nox() { chmod -x "$U/gates/unit-check.sh"; }
-m_arch_families() { py test/architecture/negative_test.exs 'lines = s.split("\n"); idx = [i for i, l in enumerate(lines) if l.startswith("    {\"")][:6]; s = "\n".join(l for i, l in enumerate(lines) if i not in idx)'; }
+m_arch_families() { py test/architecture/negative_test.exs 'lines = s.split("\n"); idx = [i for i, l in enumerate(lines) if l.startswith("    {\"")][:12]; s = "\n".join(l for i, l in enumerate(lines) if i not in idx)'; }
 m_prod_cites() { py production.yaml 's = "\n".join(l for l in s.split("\n") if "::" not in l or "core/" in l)'; }
 m_img_empty() { printf '# nothing pinned\n' >"$U/image.lock"; }
 m_yaml_dup() { printf -- '- name: svc.deposit\n  emitted_by: lib/service/orchestration/ledger_server.ex\n  attrs: []\n' >>"$U/observability/spans.yaml"; }
@@ -448,6 +449,7 @@ mut arch-test "the zone test lost its reads" "does not mention Arch.application_
 mut arch-test "the zone names" "does not mention :orchestration" test/architecture/architecture_test.exs ':orchestration' ':orchestratio' all
 mut arch-test "the compiled-code reader" "does not hold :beam_lib.chunks" test/support/arch.ex ':beam_lib.chunks' ':beam_lib.chunkz'
 mut arch-test "the effects deny list" "does not hold @erlang_effects" test/support/arch.ex '@erlang_effects' '@erlang_effectz' all
+mut arch-test "the list atom denials" "does not deny [{]List, :to_atom" test/support/arch.ex '{List, :to_atom}' '{List, :to_atoms}'
 mut arch-test "the core :erlang allowlist" "does not hold @core_erlang_pure" test/support/arch.ex '@core_erlang_pure' '@core_erlang_pur' all
 mut arch-test "the function-level denials" "does not hold @impure_functions" test/support/arch.ex '@impure_functions' '@impure_functionz' all
 mut arch-test "the honest-core control for the allowlist" "lacks .stay clean in the core" test/architecture/negative_test.exs 'stay clean in the core' 'stay fine'
@@ -467,6 +469,8 @@ green "a comment naming the readers in the shell" m_shell_comment
 mut endpoints "no readiness route" "no dispatch clause for /readyz" lib/service/shell/router.ex 'defp dispatch("GET", ["readyz"], conn, ctx) do' 'defp dispatch("GET", ["readyzz"], conn, ctx) do'
 mut endpoints "no liveness route" "no dispatch clause for /healthz" lib/service/shell/router.ex 'defp dispatch("GET", ["healthz"], conn, _ctx)' 'defp dispatch("GET", ["healthzz"], conn, _ctx)'
 mut endpoints "no metrics route" "no dispatch clause for /metrics" lib/service/shell/router.ex 'defp dispatch("GET", ["metrics"], conn, ctx)' 'defp dispatch("GET", ["metricsx"], conn, ctx)'
+mutfn endpoints "the tree is flat again" "supervision: the top level must be" m_server_flat
+mut endpoints "the data supervisor is not rest_for_one" "supervision: the top level must be" lib/service/shell/server.ex '[strategy: :rest_for_one]' '[strategy: :one_for_one]'
 mut endpoints "the drain waits before it flips" "must flip readiness" lib/service/shell/server.ex $'    :ok = Lifecycle.drain(lifecycle)\n    Process.sleep(Keyword.get(opts, :drain_millis, millis))' $'    Process.sleep(Keyword.get(opts, :drain_millis, millis))\n    :ok = Lifecycle.drain(lifecycle)'
 mut endpoints "the listener cuts requests in flight" "shutdown_timeout" lib/service/shell/server.ex 'thousand_island_options: [shutdown_timeout: config.shutdown_millis]' 'thousand_island_options: []'
 mut endpoints "SIGTERM does not drain" "does not call Server.drain" lib/service/shell/application.ex '    Server.drain(config, supervisor)' '    :ok'

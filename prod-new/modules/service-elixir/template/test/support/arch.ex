@@ -177,7 +177,9 @@ defmodule Service.Arch do
     {Enum, :shuffle},
     {Enum, :take_random},
     {String, :to_atom},
-    {String, :to_existing_atom}
+    {String, :to_existing_atom},
+    {List, :to_atom},
+    {List, :to_existing_atom}
   ]
 
   @env_readers [

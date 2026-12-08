@@ -33,6 +33,17 @@ defmodule Service.Fakes do
     def events(name), do: name |> Agent.get(& &1) |> Enum.reverse()
   end
 
+  defmodule CorruptStore do
+    @moduledoc "A journal holding something that is not an event: recovery cannot fold it."
+    @behaviour Service.Orchestration.EventStore
+
+    @impl true
+    def append(_ref, _event), do: :ok
+
+    @impl true
+    def events(_ref), do: [%{bogus: true}]
+  end
+
   defmodule BrokenTelemetry do
     @moduledoc "Counters that raise: the writer must neither crash nor hide the journal's own failure."
     @behaviour Service.Orchestration.Telemetry
