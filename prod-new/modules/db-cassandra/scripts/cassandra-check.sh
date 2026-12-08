@@ -5,7 +5,7 @@
 # of bootstrap/cqlclass.py) and enforces an ALLOWLIST that fails closed. Rules:
 #   (--batch FILE: lines "ROOT<TAB>MANIFEST<TAB>ONLY", one process checks them all: the selftest's speed path)
 #   MODULE-JSON (with --manifest only: the assembler never ships module.json), REPO-YAML (an assembled repo's repo.yaml lists this unit), MISSING, TABLE, TREE, IMAGE-PIN, COMPOSE, CONF, CLASSIFIER, ROLE,
-#   MIGRATION, QUERY, OBS, SECRETS, SHELL, DOCS, PIN. PIN: every file that is infrastructure (compose, engine yaml, bootstrap, gates, alert rules, the live
+#   MIGRATION, MIGRATION-LINT, QUERY, OBS, SECRETS, SHELL, DOCS, PIN. PIN: every file that is infrastructure (compose, engine yaml, bootstrap, gates, alert rules, the live
 #   and selftest scripts) is pinned by content in the PINS block below and the file set is closed; `--repin` prints what moved and rewrites the block.
 # One settings table (conf/settings.table) feeds this check AND the live read-back; one classifier file (bootstrap/cqlclass.py) feeds this check
 # AND the migration runner; grants.table / denials.table / settings.table are pinned by checksum as a whole.
@@ -185,7 +185,7 @@ def _main(R, MANIFEST, ONLY):
     REQUIRED = ["cassandra/.gitignore", "cassandra/CLIENT.md", "cassandra/Makefile", "cassandra/README.md", "cassandra/compose.yml", "cassandra/compose.observability.yml",
       "cassandra/image.lock", "cassandra/conf/cassandra.yaml", "cassandra/conf/settings.table", "cassandra/conf/grants.table", "cassandra/conf/denials.table",
       "cassandra/conf/jmx_exporter.yml", "cassandra/conf/jmxremote.access", "cassandra/bootstrap/cqlclass.py", "cassandra/bootstrap/migrate.sh", "cassandra/bootstrap/10-roles.cql",
-      "cassandra/bootstrap/20-drop-default.cql", "cassandra/gates/query_check.py", "cassandra/gates/classifier.cases", "cassandra/observability/RUNBOOK.md",
+      "cassandra/bootstrap/20-drop-default.cql", "cassandra/gates/query_check.py", "cassandra/gates/migration_lint.py", "cassandra/gates/classifier.cases", "cassandra/observability/RUNBOOK.md",
       "cassandra/observability/required-metrics.txt", "cassandra/observability/image.lock", "cassandra/observability/alerts/cassandra.rules.yml",
       "cassandra/observability/alerts/cassandra.rules.test.yml", "cassandra/schemas/indexes.json", "scripts/cassandra-check.sh", "scripts/cassandra-live.sh",
       "scripts/tests/cassandra-selftest.sh", "scripts/tests/cassandra-live-mutants.sh", "scripts/tests/cassandra-neuter.sh"]
@@ -220,8 +220,8 @@ def _main(R, MANIFEST, ONLY):
       "backups": (r"^(\.gitignore|README\.md)$", set()),
       "bootstrap": (r"^(10-roles\.cql|15-rotate\.cql|20-drop-default\.cql|alter-probe\.sh|backup\.sh|cqlclass\.py|dc\.sh|entrypoint\.sh|healthcheck\.sh|init\.sh|lib\.sh|migrate\.sh|probe\.sh|readback\.sh|seed\.sh|tls-init\.sh|trace-queries\.sh)$", set()),
       "conf": (r"^(cassandra\.yaml|denials\.table|grants\.table|jmx_exporter\.yml|jmxremote\.access|settings\.table)$", set()),
-      "gates": (r"^(query_check\.py|classifier\.cases)$", {"negative"}), "gates/negative": (r"^[a-z_]+\.cql$", set()),
-      "migrations": (r"^(\d{4}_[a-z0-9_]+\.cql|README\.md)$", {"destructive"}), "migrations/destructive": (r"^README\.md$", set()),
+      "gates": (r"^(query_check\.py|migration_lint\.py|classifier\.cases)$", {"negative"}), "gates/negative": (r"^[a-z_]+\.cql$", set()),
+      "migrations": (r"^(\d{4}_[a-z0-9_]+\.cql|README\.md)$", {"destructive"}), "migrations/destructive": (r"^(README\.md|[a-z0-9_]+\.cql)$", set()),
       "observability": (r"^(RUNBOOK\.md|image\.lock|required-metrics\.txt|external-metrics\.txt)$", {"alerts"}),
       "observability/alerts": (r"^cassandra\.rules(\.test)?\.yml$", set()),
       "queries": (r"^[a-z_]+\.cql$", set()), "schemas": (r"^indexes\.json$", set()),
@@ -240,7 +240,7 @@ def _main(R, MANIFEST, ONLY):
     # ---------- PIN: infrastructure files are pinned BY CONTENT; the parsers below judge only what a user of the unit edits ----------
     # PINS-BEGIN
     PINS_TXT = '''
-abc29171847aecaec2dabee8ca7fe8ce96c29262c3fb52edabba7cc67df126f1  cassandra/Makefile
+c87e04255b4eab74c7c4a34740ae8f569d687726c16300995261695daeda7939  cassandra/Makefile
 d85460c297adfa7e140ff275dd02558a0cdeca4777f8a2d1e5e95feea658c0da  cassandra/bootstrap/15-rotate.cql
 b0a6f50c09140374f5223c8fb51f8027bc73456ddf6b013219be3db39eeea8f5  cassandra/bootstrap/20-drop-default.cql
 26cd10b6a3d0e8044f5fb97a2112b015f0f9a66b71df019b87b8cdad1c2c9c91  cassandra/bootstrap/alter-probe.sh
@@ -263,6 +263,7 @@ b36432c88426abb120c508992d2080aaa087bbe5d2ac67632f591075354e656e  cassandra/conf
 130ad45d96e0cb053ced5f86f54f4e7c433254cbd6089c2ebd41e0776f874717  cassandra/conf/jmx_exporter.yml
 466dc5988867aa0fd23dee0c87c7f6867d16efe62277c81b739457e69c91193d  cassandra/conf/jmxremote.access
 9d775ec8fed085a1cb10772535577d51868966607efdafcbb6fb25ee0e063389  cassandra/gates/classifier.cases
+b123837647c4a247898d5b29cc9c9502623267a2f8bad03c41b4252da096779e  cassandra/gates/migration_lint.py
 b8c3ad1c7fcda49b0f234f4d9fdaf035489866d89122ee069a4af309d993f7d0  cassandra/gates/query_check.py
 7dc215f8223249f6b3704ca9bc575f7dc6001135a81053a58f564cae3bf9ca55  cassandra/image.lock
 0dc0e7ed9e493076bc4e33c1e53292a104d57fc4e4768d0767131649c2981e49  cassandra/observability/alerts/cassandra.rules.test.yml
@@ -277,7 +278,7 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
     PINS = {l.split()[1]: l.split()[0] for l in PINS_TXT.splitlines() if l.strip()}
     # PINS-END
     PIN_SPECS = [("cassandra", r"^(Makefile|compose\.yml|compose\.observability\.yml|image\.lock)$"), ("cassandra/conf", r"^(cassandra\.yaml|jmx_exporter\.yml|jmxremote\.access)$"),
-      ("cassandra/bootstrap", r"^(?!10-roles\.cql$).*$"), ("cassandra/gates", r"^(query_check\.py|classifier\.cases)$"),
+      ("cassandra/bootstrap", r"^(?!10-roles\.cql$).*$"), ("cassandra/gates", r"^(query_check\.py|migration_lint\.py|classifier\.cases)$"),
       ("cassandra/observability", r"^(image\.lock|required-metrics\.txt|external-metrics\.txt)$"), ("cassandra/observability/alerts", r"^.*$"),
       ("scripts", r"^(?!cassandra-check\.sh$)cassandra-.*$"), ("scripts/tests", r"^(?!cassandra-selftest\.sh$)cassandra-.*$")]   # scripts/tests: only THIS module's files (an assembled repo shares it with other units)
     cur = {}
@@ -535,6 +536,15 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
             if f != "README.md":
                 try: q.classify_text(rd(U + "/migrations/destructive/" + f), "destructive")
                 except q.Refuse as e: fail("MIGRATION", "destructive/%s: %s" % (f, e))
+
+    # ---------- MIGRATION-LINT: gates/migration_lint.py over the shipped migrations (the SAME invocation as `make lint-migrations`, paths relative to the unit) ----------
+    ml = load("migration_lint", U + "/gates/migration_lint.py")
+    if ml:
+        try:
+            n_, fs_, su_ = ml.run(U + "/migrations", U + "/schemas/indexes.json")
+            for rel_, ln_, r_, m_ in fs_: fail("MIGRATION-LINT", "%s:%d: %s: %s" % (rel_, ln_, r_, m_))
+            if su_: fail("MIGRATION-LINT", "%d suppression(s) in the shipped migrations: the shipped set is held at zero" % su_)
+        except ml.LintError as e: fail("MIGRATION-LINT", "lint error: %s" % e)
 
     # ---------- QUERY ----------
     if qc and q:
