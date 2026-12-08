@@ -44,6 +44,28 @@ mutant "pagination: the cursor is never passed on" test_pagination_returns_every
 mutant "pagination: a partial page is dropped" test_pagination_returns_every_item_exactly_once 'seen += [it["SK"]["S"] for it in page["Items"]]' 'seen += [it["SK"]["S"] for it in page["Items"]][:9]'
 mutant "size: the oversized item is only 300 KB" test_item_over_400kb_is_refused '"x" * 409600' '"x" * 300000'
 mutant "gsi: wrong index key" test_gsi_read_is_eventual_never_read_your_writes '":gpk": s("ORDER#" + oid)}})["Items"])' '":gpk": s("ORDER#x" + oid)}})["Items"])'
+# fmutant NAME FILE OLD NEW TEST: like mutant, but breaks a MODULE file (migrate.py) and runs the migration tests' TEST against the live emulator
+fmutant() {
+  n=$((n+1)); local d=$T/m$n out
+  mkdir -p "$d"; cp -R "$R/." "$d/"
+  if ! python3 - "$d/$2" "$3" "$4" <<'PY'
+import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+if old not in s:
+    sys.exit("anchor not found: " + old)
+open(p, "w").write(s.replace(old, new, 1))
+PY
+  then echo "FAIL $1: mutation did not apply"; bad=$((bad+1)); return; fi
+  out=$(client "$d" scripts/tests/dynamodb-migrations-test.py --only "$5" 2>&1)
+  case "$out" in *"migrations: 0 ok, 1 failed"*) echo "RED  $1 (the test caught it)" ;; *) echo "FAIL $1: the test stayed green: $(tail -n 2 <<<"$out")"; bad=$((bad+1)) ;; esac
+}
+MG=dynamodb/bootstrap/migrate.py
+fmutant "ledger: the claim accepts any state (two runners both apply)" $MG '"attribute_not_exists(step_id) OR (#st = :started AND lease_until < :now)"' '"attribute_exists(step_id) OR attribute_not_exists(step_id)"' test_second_runner_is_refused_while_the_first_holds_the_claim
+fmutant "ledger: a live lease can be taken over" $MG '(#st = :started AND lease_until < :now)' '(#st = :started)' test_expired_lease_is_taken_over_and_a_zombie_cannot_record
+fmutant "ledger: the record does not name the claimant" $MG '"runner = :me AND #st = :started"' '"#st = :started"' test_expired_lease_is_taken_over_and_a_zombie_cannot_record
+fmutant "ledger: the destructive flag is not honoured" $MG 'if bad and not allow_destructive:' 'if False:' test_destructive_step_refuses_without_the_flag_and_before_anything_runs
+fmutant "ledger: an edited history is accepted" $MG 'rec["checksum"]["S"] != checksum(st)' 'False' test_an_edited_history_is_refused
 # full-run mutant: the recorder, not the per-test assertions, must catch an operation outside the allowlist sent by a test
 n=$((n+1)); d=$T/m$n; mkdir -p "$d"; cp -R "$R/." "$d/"
 if ! python3 - "$d/scripts/tests/dynamodb-behaviour-test.py" <<'PY'

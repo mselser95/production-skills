@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2317  # cleanup() is reached through the EXIT trap
 # dynamodb-live.sh - starts DynamoDB Local (compose, pinned by digest), applies the table definition, runs the behaviour tests, tears down.
-# Needs Docker and the pinned image; NOT in CI. One container for the emulator, one short-lived client container (the CI image, python3).
+# Needs Docker and the pinned image; NOT in CI. It runs the behaviour tests, the migration-ledger tests (live and hermetic) and the retry-contract tests. One container for the emulator, one short-lived client container (the CI image, python3).
 #   dynamodb-live.sh      exit 0 only if apply + every behaviour test pass
 # Everything it creates is named by its own compose project (dyn-live-<pid>) and removed on exit; it never touches other containers.
 # The emulator proves the DESIGN (conditions, transactions, pagination, size cap); it proves NOTHING about throttling, hot partitions,
@@ -25,5 +25,7 @@ second=$(run_client dynamodb/bootstrap/apply_tables.py 2>&1)
 case "$second" in unchanged*|emulator-ignored*) echo "PASS second apply changed nothing: $second" ;; *) echo "FAIL second apply changed something: $second"; exit 1 ;; esac
 run_client scripts/tests/dynamodb-behaviour-test.py
 rc=$?
+run_client scripts/tests/dynamodb-migrations-test.py || rc=1
+run_client scripts/tests/dynamodb-retry-test.py || rc=1
 echo "total $((SECONDS - t0))s"
 exit "$rc"

@@ -400,6 +400,98 @@ mut README "the concurrency caveat dropped" dynamodb/README.md 'under REAL concu
 mut README "the ClientRequestToken difference dropped" dynamodb/README.md 'The place-order transaction does NOT send the API' 'The place-order transaction sends the API'
 mut README "the no-credentials statement dropped" dynamodb/README.md 'The emulator accepts any credentials: the client sends' 'The emulator takes credentials: the client sends' 'the emulator accepts any credentials and never' 'the emulator takes credentials and never'
 
+# RETRY / BATCH / MIGRATIONS (static rules) and the behaviour of the code they guard.
+RT=dynamodb/bootstrap/retry.py
+MG=dynamodb/bootstrap/migrate.py
+MJ=dynamodb/migrations/0001_baseline.json
+mut RETRY "attempts bound far too high" $RT 'MAX_ATTEMPTS = 5' 'MAX_ATTEMPTS = 500'
+mut RETRY "attempts bound computed, not a literal" $RT 'MAX_ATTEMPTS = 5' 'MAX_ATTEMPTS = int(len("abc"))'
+mut RETRY "total deadline far too long" $RT 'TOTAL_DEADLINE_S = 10.0' 'TOTAL_DEADLINE_S = 1000.0'
+mut RETRY "base delay above the cap" $RT 'BASE_DELAY_S = 0.05' 'BASE_DELAY_S = 3.0'
+mut RETRY "a conditional-check failure is no longer never-retried" $RT 'NEVER_RETRY = frozenset({"ValidationException", "ConditionalCheckFailedException", ' 'NEVER_RETRY = frozenset({"ValidationException", '
+mut RETRY "a code is both retryable and never-retried" $RT 'RETRYABLE = frozenset({"ThrottlingException", ' 'RETRYABLE = frozenset({"ValidationException", "ThrottlingException", '
+mut RETRY "the retry loop stops asking whether the write is safe" $RT 'if not is_retryable(e) or not write_is_retry_safe(op, payload, idempotent):' 'if not is_retryable(e):'
+mut RETRY "the retry loop stops pausing within the deadline" $RT 'if attempt >= max_attempts or not _pause(attempt, started, deadline_s, sleep, clock, rng):' 'if attempt >= max_attempts:'
+mut RETRY "a direct time.sleep in the pause" $RT '    sleep(delay)
+    return True' '    time.sleep(delay)
+    return True'
+mut RETRY "the delay loses its cap" $RT 'min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (attempt - 1))' 'BASE_DELAY_S * 2 ** (attempt - 1)'
+mut RETRY "write safety no longer reads the idempotency token" $RT '"ClientRequestToken" in payload' '"Token" in payload'
+gmut RETRY "a bound moved inside its range stays green" $RT 'MAX_ATTEMPTS = 5' 'MAX_ATTEMPTS = 7'
+mut BATCH "batch_write_all returns with items left" $RT 'raise UnprocessedRemaining(pending, rounds)' 'return rounds'
+mut BATCH "batch_get_all stops reading UnprocessedKeys" $RT '(out.get("UnprocessedKeys") or {})' '(out.get("Unprocessed") or {})'
+mut BATCH "batch_write_all no longer loops" $RT 'while True:
+        rounds += 1
+        out = call_with_retry("BatchWriteItem"' 'if True:
+        rounds += 1
+        out = call_with_retry("BatchWriteItem"'
+mut BATCH "a test sends a bare BatchWriteItem" $BT 'batch_write_all({TABLE: batch})' 'call("BatchWriteItem", {"RequestItems": {TABLE: batch}})'
+mut NO-SCAN "an operation passed to call_with_retry that the check cannot read" $MG 'call_with_retry("DescribeTable", {"TableName": table}, **env.kw)' 'call_with_retry(OPX, {"TableName": table}, **env.kw)'
+mut NO-SCAN "call_with_retry imported under another name" $MG 'from retry import call_with_retry  # noqa: E402' 'from retry import call_with_retry as cwr  # noqa: E402'
+shmut MIGRATIONS "step numbering starts at 0002" 'mv dynamodb/migrations/0001_baseline.json dynamodb/migrations/0002_baseline.json && sed -i.x "s/0001/0002/" dynamodb/migrations/0002_baseline.json && rm dynamodb/migrations/0002_baseline.json.x'
+shmut MIGRATIONS "a gap between steps" 'sed "s/0001/0003/" dynamodb/migrations/0001_baseline.json > dynamodb/migrations/0003_next.json'
+shmut MIGRATIONS "no step file" 'rm dynamodb/migrations/0001_baseline.json'
+gshmut MIGRATIONS "a second step with no gap stays green" 'sed "s/0001/0002/" dynamodb/migrations/0001_baseline.json > dynamodb/migrations/0002_next.json'
+jmut MIGRATIONS "a destructive action not declared destructive" $MJ 'd["action"] = "delete_gsi"'
+jmut MIGRATIONS "an unknown action" $MJ 'd["action"] = "drop_table"'
+jmut MIGRATIONS "a step with an extra key" $MJ 'd["note"] = "x"'
+mut MIGRATIONS "index wait bound far too high" $MG 'GSI_WAIT_ATTEMPTS = 60' 'GSI_WAIT_ATTEMPTS = 100000'
+mut MIGRATIONS "index wait becomes unbounded" $MG 'for _ in range(GSI_WAIT_ATTEMPTS):' 'while True:'
+mut MIGRATIONS "claim loses its not-exists condition" $MG 'attribute_not_exists(step_id) OR ' ''
+mut MIGRATIONS "record loses its claimant condition" $MG '"runner = :me AND #st = :started"' '"#st = :started"'
+mut MIGRATIONS "destructive refusal loses its flag test" $MG 'if bad and not allow_destructive:' 'if bad:'
+mut MIGRATIONS "an unconditioned ledger write appears" $MG 'def _record(ledger, step_id, env):' 'def _stray(ledger, env):
+    call_with_retry("PutItem", {"TableName": ledger, "Item": {}}, **env.kw)
+
+
+def _record(ledger, step_id, env):'
+# IAM for the ledger
+jmut IAM "migrator may write items in the data table" dynamodb/iam/migrator.policy.json 'd["Statement"][0]["Action"].append("dynamodb:PutItem")'
+jmut IAM "migrator may alter the ledger table" dynamodb/iam/migrator.policy.json 'd["Statement"][1]["Action"].append("dynamodb:UpdateTable")'
+jmut IAM "the app role reaches the ledger table" dynamodb/iam/app.policy.json 'd["Statement"][0]["Resource"].append("arn:aws:dynamodb:REGION:ACCOUNT_ID:table/app_orders_ledger")'
+mut LIVE "the live run no longer runs the migration tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-migrations-test.py || rc=1' 'true'
+mut LIVE "the live run no longer runs the retry tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-retry-test.py || rc=1' 'true'
+
+# BEHAVIOUR of retry.py / migrate.py: the hermetic suites run on an unmutated copy (control: green) and on the mutated copy (must be RED on a named test)
+RTT=dynamodb-retry-test.py
+MTT=dynamodb-migrations-test.py
+RETRY_CASES=9
+MIG_CASES=9
+for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
+  n=$(python3 -I -B "$MOD/scripts/tests/${spec%%:*}" --list 2>&1 | wc -l | tr -d ' ')
+  if [ "$n" = "${spec##*:}" ]; then ok=$((ok+1)); echo "PASS ${spec%%:*} list: $n tests"; else failed=$((failed+1)); echo "FAIL ${spec%%:*} list: $n tests, expected ${spec##*:}"; fi
+done
+tmut() { # tmut LABEL TESTFILE FLAG MODFILE OLD NEW: control green on a fresh copy, then the mutated copy must be red with a FAIL line naming a test
+  idx=$((idx+1)); local c d out rc l=$1 tf=$2 fl=$3; shift 3
+  c=$(fresh "$idx"c); d=$(fresh "$idx")
+  out=$(python3 -I -B "$c/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
+  if [ "$rc" != 0 ]; then failed=$((failed+1)); echo "FAIL $l: the unmutated control is not green: $(tail -n 2 <<<"$out")"; return; fi
+  if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
+  out=$(python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
+  if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  behaviour: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
+}
+tmut "retry: attempts unbounded" $RTT "" $RT 'if attempt >= max_attempts or not _pause' 'if not _pause'
+tmut "retry: deadline ignored" $RTT "" $RT 'if clock() - started + delay > deadline_s:' 'if False:'
+tmut "retry: any unknown error code is retried" $RTT "" $RT 'return err.code in RETRYABLE' 'return err.code not in NEVER_RETRY'
+tmut "retry: an unsafe write is retried" $RTT "" $RT 'return op != "BatchWriteItem" and "ConditionExpression" in payload' 'return True'
+tmut "retry: one conditioned item makes a whole transaction safe" $RTT "" $RT 'all("ConditionExpression" in i for i in items)' 'any("ConditionExpression" in i for i in items)'
+tmut "retry: UnprocessedItems dropped" $RTT "" $RT 'pending = {t: v for t, v in (out.get("UnprocessedItems") or {}).items() if v}' 'pending = {}'
+tmut "retry: UnprocessedKeys dropped" $RTT "" $RT 'pending = {t: v for t, v in (out.get("UnprocessedKeys") or {}).items() if v.get("Keys")}' 'pending = {}'
+tmut "retry: leftover batch work returned as done" $RTT "" $RT 'raise UnprocessedRemaining(pending, rounds)' 'return rounds'
+tmut "retry: no jitter" $RTT "" $RT 'delay = rng() * min(' 'delay = 1.0 * min('
+tmut "retry: no delay cap" $RTT "" $RT 'min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (attempt - 1))' 'BASE_DELAY_S * 2 ** (attempt - 1)'
+tmut "retry: a transaction conflict is not retried" $RTT "" $RT '"TransactionConflict", ' ''
+tmut "migrate: index wait is not bounded as declared" $MTT --hermetic $MG 'for _ in range(GSI_WAIT_ATTEMPTS):' 'for _ in range(GSI_WAIT_ATTEMPTS * 2):'
+tmut "migrate: the claim loses its condition" $MTT --hermetic $MG 'attribute_not_exists(step_id) OR ' ''
+tmut "migrate: the record loses its claimant condition" $MTT --hermetic $MG '"runner = :me AND #st = :started"' '"#st = :started"'
+tmut "migrate: a gap in the numbering is accepted" $MTT --hermetic $MG 'if int(m.group(1)) != i:' 'if False:'
+tmut "migrate: a destructive step may be declared harmless" $MTT --hermetic $MG 'if st["destructive"] is not (st["action"] in DESTRUCTIVE_ACTIONS):' 'if False:'
+
+mut README "the retry contract section removed" dynamodb/README.md '## Retry contract' '## Retries'
+mut README "the migrations ledger section removed" dynamodb/README.md '## Migrations ledger' '## Migrations'
+mut README "the honest limits of the second pass removed" dynamodb/README.md '## What the second pass does not prove' '## Caveats'
+mut README "the destructive flag undocumented" dynamodb/README.md '--allow-destructive' '--yes'
+mut README "the idempotent=True caveat dropped" dynamodb/README.md "is the caller's word" 'is fine'
 # the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
 rec() { # rec LABEL WANT(0|1) 'python statements filling ddb.SENT'
   local out rc
