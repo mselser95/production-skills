@@ -35,6 +35,7 @@ run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
   if [ "$rc" -ne 0 ] && [ -n "$hit" ] && grep -qF -- "$msg" <<<"$hit"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
 }
 mkdir -p "$T/m"
+utc_minus() { python3 -I -c 'import datetime,sys;print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
 MUTS=$(cat <<'LIST'
 override|LISTING|unexpected file opensearch/compose.override.yml|printf 'services: {}\n' > opensearch/compose.override.yml
 dotenv|LISTING|unexpected file opensearch/.env|printf 'COMPOSE_FILE=x\n' > opensearch/.env
@@ -43,7 +44,7 @@ manifest|MODULE-JSON|module.json is not the database/opensearch unit|sub module.
 pin_digest|IMAGE-PIN|opensearch: image opensearchproject/opensearch:3.10.1@sha256|sub opensearch/compose.yml 02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464 0000000000000000000000000000000000000000000000000000000000000000
 pin_latest|IMAGE-PIN|image.lock: opensearch.tag is 'latest'|sub opensearch/image.lock 'opensearch.tag = 3.10.1' 'opensearch.tag = latest'
 stale|STALE|image.lock verified_utc is |sub opensearch/image.lock 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
-stale_edge_over|STALE|days old|sub opensearch/image.lock 'verified_utc = 2026-12-07' "verified_utc = $(python3 -I -c 'import datetime;print(datetime.date.today()-datetime.timedelta(days=367))')"
+stale_edge_over|STALE|days old|sub opensearch/image.lock 'verified_utc = 2026-12-07' "verified_utc = $(utc_minus 366)"
 env_password|SECRETS|opensearch: environment variable OPENSEARCH_INITIAL_ADMIN_PA|sub opensearch/compose.yml '      DISABLE_INSTALL_DEMO_CONFIG: "true"' '      DISABLE_INSTALL_DEMO_CONFIG: "true"\n      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "x"'
 argv_password|SECRETS|exporter: a credential-looking string in '--password=abc'|sub opensearch/compose.observability.yml '      - --es.timeout=10s' '      - --es.timeout=10s\n      - --password=abc'
 url_password|SECRETS|exporter: a credential-looking string in '--es.uri=https://u|sub opensearch/compose.observability.yml '--es.uri=https://opensearch:9200' '--es.uri=https://u:p@opensearch:9200'
@@ -95,6 +96,11 @@ qt_drill_alias_call|QUERY|is used other than as a direct call|sub opensearch/gat
 qt_drill_getattr_call|QUERY|hides the search call from the check|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'getattr(c, "call")("POST", "/x/_search", {})\n        s, r = c.call("POST",'
 qt_drill_starred_call|QUERY|starred or missing positional arguments|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call(*["POST", "/x/_search"])\n        s, r = c.call("POST",'
 qt_drill_no_shard_check|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' 'if False:'
+qt_drill_shard_decoy_tuple|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' 'if r and ("_shards", "failed"):'
+qt_drill_shard_decoy_unused_const|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' '_decoy = (r.get("_shards") or {}).get("failed")\n        if False:'
+qt_drill_shard_wrong_response|QUERY|get("_shards")|sub opensearch/gates/restore_drill.py 'if (r.get("_shards") or {}).get("failed"):' 'if ({}.get("_shards") or {}).get("failed"):'
+mig_lock_in_comment|MIGRATION|migrate.py lost '_create/_lock'|sub opensearch/bootstrap/migrate.py '_create/_lock' '_doc/_lock'; sub opensearch/bootstrap/migrate.py 'import ' '# _create/_lock\nimport '
+gate_lost_in_comment|QUERY|query_gate.py lost 'strict_dynamic_mapping_exception'|sub opensearch/gates/query_gate.py 'strict_dynamic_mapping_exception' 'something_else'; sub opensearch/gates/query_gate.py 'import ' '# strict_dynamic_mapping_exception\nimport '
 qt_drill_second_search_concat|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", "/" + index + "/_search", {})\n        s, r = c.call("POST",'
 qt_drill_second_search_fstring|QUERY|found 2 _search call(s)|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'c.call("POST", f"/{index}/_search", {})\n        s, r = c.call("POST",'
 qt_drill_body_rekeyed|QUERY|keys may not be changed after the literal|sub opensearch/gates/restore_drill.py 's, r = c.call("POST",' 'body["timeout"] = "1ms"\n        s, r = c.call("POST",'
@@ -252,13 +258,16 @@ run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending f
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> a sibling's $(basename "$2") does not turn the unit red"; else echo "BAD $1: a sibling file turned the unit red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 while IFS='|' read -r name rel line; do [ -n "$name" ] && { run_sib "$name" "$rel" "$line" >"$T/m/$name.res" 2>&1; }; done <<<"$SIBS"
-# STALE cases in MUTS carry no day count (it depends on today's date); the edge cases use dates derived from today, 2 days apart around the 365 limit
-# a lock verified 364 days ago is INSIDE the 365-day limit (one day of slack each side of the edge keeps a midnight from flipping it): no STALE
+# STALE edges, TIGHT. The check's rule (opensearch-check.sh, IMAGE-PIN): age = UTC today - verified_utc in whole days; STALE iff age > 365. So 365 days ago is the
+# LAST day that must stay green (stale_edge_under) and 366 the FIRST that must be red (stale_edge_over, in MUTS). Both are computed from today in UTC by utc_minus
+# (python3 datetime, the same clock the check reads; no GNU/BSD date, so it runs on Linux and macOS). Assumption: the check and this suite run within the same UTC
+# day; a run straddling 00:00 UTC can flip an edge once (rerun). ANCHOR: both cases rewrite the literal `verified_utc = 2026-12-07` of opensearch/image.lock; the
+# next lock bump must change that literal in `sub` of the `stale`, `stale_edge_over` and `stale_edge_under` cases (a `sub` that matches nothing fails the case).
 run_fresh() {
   local d=$T/m/stale_edge_under out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
-  sub "$d/opensearch/image.lock" 'verified_utc = 2026-12-07' "verified_utc = $(python3 -I -c 'import datetime;print(datetime.date.today()-datetime.timedelta(days=364))')" || { echo "BAD stale_edge_under: the mutation could not be applied"; return 1; }
+  sub "$d/opensearch/image.lock" 'verified_utc = 2026-12-07' "verified_utc = $(utc_minus 365)" || { echo "BAD stale_edge_under: the mutation could not be applied"; return 1; }
   out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
-  if [ "$out" = "FAIL 0" ]; then echo "ok  stale_edge_under -> a lock 364 days old is not STALE"; else echo "BAD stale_edge_under: a lock inside the limit turned red: $(head -c 200 <<<"$out")"; return 1; fi
+  if [ "$out" = "FAIL 0" ]; then echo "ok  stale_edge_under -> a lock 365 days old (the last day inside the limit) is not STALE"; else echo "BAD stale_edge_under: a lock inside the limit turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 run_fresh >"$T/m/stale_edge_under.res" 2>&1
 N=0
