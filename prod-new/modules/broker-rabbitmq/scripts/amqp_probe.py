@@ -297,6 +297,17 @@ def sc_acl(a, r):
     except Closed as e:
         r.ok("app cannot read orders.dead (%s)" % e.code) if e.code == 403 else r.no("app-cannot-read-dead", str(e))
     c.close()
+    # the default exchange reaches ANY queue by name: the app user has no write right on amq.default
+    for key in ("orders.dead", "orders.work"):
+        c = open_conn(a)
+        c.confirm_select()
+        c.publish("", key, b"via-default-exchange")
+        try:
+            c.wait_confirm(5)
+            r.no("app-default-exchange-" + key, "a publish through the default exchange to %s was confirmed" % key)
+        except Closed as e:
+            r.ok("app cannot publish through the default exchange to %s (%s)" % (key, e.code)) if e.code == 403 else r.no("app-default-exchange-" + key, str(e))
+        c.close()
     # management API (TLS): only an administrator/monitoring tag may use it
     ctx = ssl.create_default_context(cafile=a.cafile)
     for who, pwf, want in ((a.user, a.password_file, 401), (a.admin_user, a.admin_password_file, 200), (a.monitor_user, a.monitor_password_file, 200)):

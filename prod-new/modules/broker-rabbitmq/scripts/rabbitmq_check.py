@@ -156,9 +156,15 @@ for m in re.finditer(r"(?m)^[ \t]+ports:[ \t]*\n((?:[ \t]+-.*\n)+)", compose):
             red("exposure", "publishes a port beyond 127.0.0.1: %s" % v)
         if re.search(r"(15692|5672:|:5672|4369|25672|15672)(?!\d)", v.replace("5671", "").replace("15671", "")):
             red("exposure", "publishes a port that must stay inside the container network: %s" % v)
-# no secret in env or argv
+# no secret in env or argv: no env_file at all, and the environment keys are an explicit allowlist
+if re.search(r"(?m)^\s*env_file\s*:", compose):
+    red("secrets", "compose uses env_file: secrets reach the process as environment; mount files instead")
+ENV_ALLOW = {"RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS"}
 env = re.search(r"(?m)^([ \t]+)environment:[ \t]*\n((?:\1[ \t]+\S.*\n)+)", b)
 for ln in (env.group(2).split("\n") if env else []):
+    mk = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*:", ln)
+    if mk and mk.group(1) not in ENV_ALLOW:
+        red("secrets", "environment key %s is not in the allowlist %s" % (mk.group(1), sorted(ENV_ALLOW)))
     if re.search(r"(?i)pass|secret|token|cookie|key", ln):
         red("secrets", "environment carries something secret-looking: %s" % ln.strip())
 if re.search(r"(?mi)^\s+command:.*(pass|secret|cookie)", compose) or re.search(r"RABBITMQ_DEFAULT_(USER|PASS)|ERLANG_COOKIE", compose):
@@ -345,6 +351,29 @@ for pm in perms:
                 red("definitions-auth", "user %s may write to the dead-letter exchange (dead-lettering is the broker's job)" % u)
             if k == "read" and any(re.search(pat, d) for d in dlq if d):
                 red("definitions-auth", "user %s may read the dead-letter queue (inspection is an admin task)" % u)
+PIN = {"app": {"configure": "^$", "write": "^orders\\.ex$", "read": "^orders\\.work$"}, "monitor": {"configure": "^$", "write": "^$", "read": "^$"}}
+for pm in perms:
+    u = pm.get("user")
+    if u == "admin":
+        continue
+    want = PIN.get(u)
+    if want is None:
+        red("definitions-auth", "user %s is not one of the pinned non-admin users %s" % (u, sorted(PIN)))
+    elif {k: pm.get(k) for k in want} != want:
+        red("definitions-auth", "user %s permissions %s differ from the pinned %s (the default exchange amq.default reaches ANY queue by name)" % (u, {k: pm.get(k) for k in want}, want))
+if len([p for p in perms if p.get("user") != "admin"]) != len({p.get("user") for p in perms if p.get("user") != "admin"}):
+    red("definitions-auth", "a non-admin user has more than one permission entry")
+for sec in ("parameters", "global_parameters", "topic_permissions"):
+    if defs.get(sec):
+        red("definitions-schema", "%s must be absent or empty (shovel/federation links and topic permissions are not shipped)" % sec)
+if {(x.get("vhost"), x.get("name"), x.get("type")) for x in defs.get("exchanges", [])} != {("app", "orders.ex", "direct"), ("app", "orders.dlx", "direct")}:
+    red("definitions-schema", "the exchanges must be exactly orders.ex and orders.dlx (direct) in vhost app")
+if {(q.get("vhost"), q.get("name")) for q in queues} != {("app", "orders.work"), ("app", "orders.dead")}:
+    red("definitions-schema", "the queues must be exactly orders.work and orders.dead in vhost app")
+if sorted((bd.get("vhost"), bd.get("source"), bd.get("destination"), bd.get("destination_type"), bd.get("routing_key")) for bd in defs.get("bindings", [])) != sorted([("app", "orders.ex", "orders.work", "queue", "orders.created"), ("app", "orders.dlx", "orders.dead", "queue", "orders.dead")]):
+    red("definitions-schema", "the bindings must be exactly orders.ex->orders.work (orders.created) and orders.dlx->orders.dead (orders.dead), both queue bindings")
+if {p.get("name") for p in defs.get("policies", [])} != {"orders-work", "orders-dead"}:
+    red("definitions-schema", "the policies must be exactly orders-work and orders-dead")
 for u in users:
     if u.get("name") != "admin" and not [p for p in perms if p.get("user") == u.get("name")]:
         red("definitions-auth", "user %s has no permission entry (it would silently have none)" % u.get("name"))

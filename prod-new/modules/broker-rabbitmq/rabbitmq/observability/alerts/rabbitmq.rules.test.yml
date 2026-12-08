@@ -46,24 +46,40 @@ tests:
     input_series:
       - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
         values: '200x20'
-      - series: 'rabbitmq_channel_messages_acked_total{job="rabbitmq",instance="a"}'
+      - series: 'rabbitmq_global_messages_acknowledged_total{job="rabbitmq",instance="a"}'
         values: '5x20'
     alert_rule_test:
       - {eval_time: 15m, alertname: RabbitUnackedStuck, exp_alerts: [{exp_labels: {job: rabbitmq, severity: ticket}, exp_annotations: {summary: "Delivered messages are not being acknowledged (rabbitmq): consumers are stuck", runbook_url: "RUNBOOK.md#RabbitUnackedStuck"}}]}
   - name: redeliveries
     interval: 1m
     input_series:
-      - series: 'rabbitmq_channel_messages_redelivered_total{job="rabbitmq",instance="a"}'
-        values: '0 0 1 2 3'
+      - series: 'rabbitmq_global_messages_redelivered_total{job="rabbitmq",instance="a"}'
+        values: '0 1 2 3 4 5 6 7 8 9 10'
     alert_rule_test:
-      - {eval_time: 4m, alertname: RabbitRedeliveries, exp_alerts: [{exp_labels: {job: rabbitmq, severity: ticket}, exp_annotations: {summary: "Messages are being redelivered (rabbitmq): consumers reject, crash or time out", runbook_url: "RUNBOOK.md#RabbitRedeliveries"}}]}
+      - {eval_time: 9m, alertname: RabbitRedeliveries, exp_alerts: [{exp_labels: {job: rabbitmq, instance: a, severity: ticket}, exp_annotations: {summary: "Messages are being redelivered on a: consumers reject, crash or time out", runbook_url: "RUNBOOK.md#RabbitRedeliveries"}}]}
   - name: dead-letters
     interval: 1m
     input_series:
       - series: 'rabbitmq_detailed_queue_messages{job="rabbitmq-detailed",instance="a",vhost="app",queue="orders.dead"}'
-        values: '3x5'
+        values: '3x10'
     alert_rule_test:
-      - {eval_time: 3m, alertname: RabbitDeadLetters, exp_alerts: [{exp_labels: {job: rabbitmq-detailed, vhost: app, queue: orders.dead, severity: page}, exp_annotations: {summary: "Messages sit in the dead-letter queue orders.dead (delivery limit reached)", runbook_url: "RUNBOOK.md#RabbitDeadLetters"}}]}
+      - {eval_time: 8m, alertname: RabbitDeadLetters, exp_alerts: [{exp_labels: {job: rabbitmq-detailed, vhost: app, queue: orders.dead, severity: ticket}, exp_annotations: {summary: "Messages sit in the dead-letter queue orders.dead (delivery limit reached)", runbook_url: "RUNBOOK.md#RabbitDeadLetters"}}]}
+  - name: unacked-stuck-ack-series-absent
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
+        values: '200x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: RabbitUnackedStuck, exp_alerts: [{exp_labels: {job: rabbitmq, severity: ticket}, exp_annotations: {summary: "Delivered messages are not being acknowledged (rabbitmq): consumers are stuck", runbook_url: "RUNBOOK.md#RabbitUnackedStuck"}}]}
+  - name: unacked-but-acking-is-quiet
+    interval: 1m
+    input_series:
+      - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
+        values: '200x20'
+      - series: 'rabbitmq_global_messages_acknowledged_total{job="rabbitmq",instance="a"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: RabbitUnackedStuck, exp_alerts: []}
   - name: confirms-stuck
     interval: 1m
     input_series:
@@ -117,9 +133,9 @@ tests:
         values: '10x20'
       - series: 'rabbitmq_channel_messages_unacked{job="rabbitmq",instance="a"}'
         values: '5x20'
-      - series: 'rabbitmq_channel_messages_acked_total{job="rabbitmq",instance="a"}'
+      - series: 'rabbitmq_global_messages_acknowledged_total{job="rabbitmq",instance="a"}'
         values: '0+10x20'
-      - series: 'rabbitmq_channel_messages_redelivered_total{job="rabbitmq",instance="a"}'
+      - series: 'rabbitmq_global_messages_redelivered_total{job="rabbitmq",instance="a"}'
         values: '0x20'
       - series: 'rabbitmq_detailed_queue_messages{job="rabbitmq-detailed",instance="a",vhost="app",queue="orders.dead"}'
         values: '0x20'

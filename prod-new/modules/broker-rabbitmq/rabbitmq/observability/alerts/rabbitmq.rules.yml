@@ -1,7 +1,7 @@
 # RabbitMQ alert rules. Thresholds are STARTING POINTS chosen for this module, not taken from an
 # official document: tune them per workload. Every metric used must be in required-metrics.txt
 # (scripts/rabbitmq-check.sh); every alert has a promtool firing case, a quiet case and a RUNBOOK.md
-# section. Aggregations keep `job` (and `instance` where one broker is meant) so that several
+# section. Message counters are the rabbitmq_global_* family: the rabbitmq_channel_*_total series sum LIVE channels, so a closed channel looks like a counter reset. Aggregations keep `job` (and `instance` where one broker is meant) so that several
 # clusters scraped by one Prometheus are never pooled. Scrape jobs: `rabbitmq` = /metrics,
 # `rabbitmq-detailed` = /metrics/detailed?family=queue_coarse_metrics (per-queue series).
 groups:
@@ -43,22 +43,23 @@ groups:
           summary: "Queue {{ $labels.queue }} in {{ $labels.vhost }} has a growing backlog of ready messages"
           runbook_url: "RUNBOOK.md#RabbitReadyBacklogGrowing"
       - alert: RabbitUnackedStuck
-        expr: sum by (job) (rabbitmq_channel_messages_unacked) > 100 and sum by (job) (rate(rabbitmq_channel_messages_acked_total[10m])) == 0
+        expr: sum by (job) (rabbitmq_channel_messages_unacked) > 100 unless on (job) sum by (job) (rate(rabbitmq_global_messages_acknowledged_total[10m])) > 0
         for: 10m
         labels: {severity: ticket}
         annotations:
           summary: "Delivered messages are not being acknowledged ({{ $labels.job }}): consumers are stuck"
           runbook_url: "RUNBOOK.md#RabbitUnackedStuck"
       - alert: RabbitRedeliveries
-        expr: sum by (job) (increase(rabbitmq_channel_messages_redelivered_total[10m])) > 0
+        expr: sum by (job, instance) (increase(rabbitmq_global_messages_redelivered_total[10m])) > 0
+        for: 5m
         labels: {severity: ticket}
         annotations:
-          summary: "Messages are being redelivered ({{ $labels.job }}): consumers reject, crash or time out"
+          summary: "Messages are being redelivered on {{ $labels.instance }}: consumers reject, crash or time out"
           runbook_url: "RUNBOOK.md#RabbitRedeliveries"
       - alert: RabbitDeadLetters
         expr: sum by (job, vhost, queue) (rabbitmq_detailed_queue_messages{queue="orders.dead"}) > 0
-        for: 1m
-        labels: {severity: page}
+        for: 5m
+        labels: {severity: ticket}
         annotations:
           summary: "Messages sit in the dead-letter queue {{ $labels.queue }} (delivery limit reached)"
           runbook_url: "RUNBOOK.md#RabbitDeadLetters"

@@ -37,7 +37,7 @@ The broker cannot enforce what a client does. These are rules for every producer
   same transaction as the side effect). When the message must be sent exactly when a database row commits,
   use a transactional outbox: write the row and the outbox record in one transaction, and let a relay
   publish with confirms.
-- **Poison messages.** `reject` (or `nack`) with requeue counts toward `delivery-limit`; after 5 redeliveries
+- **Poison messages.** a `basic.reject` with requeue makes the broker redeliver; the live drill proves exactly this path: reject, redelivery, and after 5 redeliveries (6 deliveries in all)
   the broker moves the message to `orders.dead` (the dead-letter queue) with `x-first-death-reason:
   delivery_limit`. A person inspects it; nothing requeues it automatically.
 
@@ -49,7 +49,7 @@ rule) and the live lane reads the effective value back where it can.
 
 | Key | Value | Why |
 |---|---|---|
-| `default_queue_type` | `quorum` | the default for new queues is classic, which loses data on a node loss and has no delivery limit; the vhost also carries `default_queue_type: quorum` |
+| `default_queue_type` | `quorum` | the default for new queues is classic, which is not replicated and has no delivery limit (a quorum queue is replicated, but on this single node it tolerates ZERO node failures); the vhost also carries `default_queue_type: quorum` |
 | `listeners.tcp` | `none` | there is NO plaintext AMQP listener; the live lane proves 5672 refuses and a plaintext header on the TLS port gets no handshake |
 | `listeners.ssl.default` | `5671` | AMQP over TLS, published on 127.0.0.1 only |
 | `ssl_options.cacertfile` / `ssl_options.certfile` / `ssl_options.keyfile` | `/run/secrets/...` | certificate material is mounted read-only from `secrets/`, never in the tree or in env |
@@ -66,7 +66,7 @@ rule) and the live lane reads the effective value back where it can.
 | `disk_free_limit.absolute` | `1GB` | at least the memory watermark (RabbitMQ guidance); the default 50 MB is too low for the quorum WAL. Free space below it raises the disk alarm and blocks every publisher |
 | `consumer_timeout` | `600000` | 10 minutes (judgement; the default is 30). A consumer that holds a delivery longer has its channel closed and the message redelivered. It must exceed your slowest handler |
 | `max_message_size` | `1048576` | 1 MiB (judgement); bounds a hostile or buggy publisher (the default is 16 MiB) |
-| `max_channels_per_connection` | `128` | judgement; bounds channel leaks per connection (the old name `channel_max` only logs a rename warning) |
+| `max_channels_per_connection` | `128` | judgement; bounds channel leaks per connection (this is the current key name; the old `channel_max` is still accepted as an alias; the 4.4.1 broker logs a rename warning for it) |
 | `heartbeat` | `30` | seconds; dead peers are detected in about a minute |
 
 Not set on purpose: `loopback_users` (the `guest` user does not exist: definitions replace the default user),
@@ -80,7 +80,10 @@ Not set on purpose: `loopback_users` (the `guest` user does not exist: definitio
 - policy `orders-work`: `delivery-limit` 5, `max-length` 10000, `max-length-bytes` 100 MiB, `overflow:
   reject-publish`, `dead-letter-exchange: orders.dlx`, `dead-letter-strategy: at-least-once`. `reject-publish`
   is required by at-least-once dead-lettering; `drop-head` would silently fall back to at-most-once.
-- exchange `orders.dlx` -> queue `orders.dead` (quorum, bounded, no further dead-lettering).
+- exchange `orders.dlx` -> queue `orders.dead` (quorum, bounded, no further dead-lettering). With at-least-once
+  dead-lettering a dead letter stays in the SOURCE queue until `orders.dead` has confirmed it: a full or unconsumed
+  `orders.dead` therefore keeps messages in `orders.work`, counting against its limits and able to block it. Drain or
+  redrive `orders.dead` (RUNBOOK: `RabbitDeadLetters`, `RabbitReadyBacklogGrowing`).
 - users: `admin` (tag `administrator`; full rights on `app`; bootstrap and inspection), `app` (no tags; configure
   `^$`, write `^orders\.ex$`, read `^orders\.work$`: it can publish and consume, never declare, never touch the
   DLX or DLQ, never use the management API), `monitor` (tag `monitoring`, no queue rights).
@@ -93,13 +96,13 @@ Proven on RabbitMQ 4.4.1-alpine (see `image.lock`) by `make test` (`scripts/rabb
 
 - TLS is enforced: no listener on 5672; a plaintext AMQP header on the TLS port gets no handshake.
 - `guest` and a wrong password are refused; `guest` does not exist; the only vhost is `app`.
-- The app user cannot declare queues, cannot write to `orders.dlx`, cannot read `orders.dead` (all 403) and
+- The app user cannot declare queues, cannot write to `orders.dlx`, cannot publish through the default exchange to `orders.dead` or `orders.work` (it has no write right on `amq.default`), cannot read `orders.dead` (all 403) and
   cannot use the management API (401); `monitor` and `admin` can read it; the app user cannot delete a queue.
 - Publisher confirms: messages are confirmed after enqueue; a mandatory publish to an unbound key is returned
   before its ack.
 - A poison message (rejected with requeue on every delivery) is delivered 6 times (the first plus 5
   redeliveries, observed) and then sits in `orders.dead` with `x-first-death-reason: delivery_limit`.
-- Three confirmed messages survived `docker kill` (SIGKILL) of the broker on the quorum queue.
+- Three confirmed messages survived `docker kill` (SIGKILL) of the broker process on the quorum queue: that proves log replay after a process crash on one node, nothing about power loss, disk loss or node loss (a single node tolerates none).
 - A memory alarm blocks a publisher (`connection.blocked`, no confirm) and the confirm arrives after it clears.
 - Effective `consumer_timeout`, memory limit and disk limit equal the config; every name in
   `observability/required-metrics.txt` is served by the two Prometheus endpoints; port 15692 is not published.
@@ -109,7 +112,7 @@ Proven on RabbitMQ 4.4.1-alpine (see `image.lock`) by `make test` (`scripts/rabb
 
 - Anything multi-node: partitions, majority loss, leader failover, Khepri/Raft behaviour, the 3-node profile.
 - Power loss: SIGKILL keeps the page cache. fsync semantics of the quorum WAL under power loss are not tested.
-- Delivery limit under the other rejection paths (nack, consumer crash, `consumer_timeout`) and priorities.
+- Delivery limit under the other paths, NOT drilled: `basic.nack`, a consumer crash or disconnect, `consumer_timeout`. Newer RabbitMQ versions count failed deliveries differently from plain requeues, so do not assume they behave like the drilled reject. Priorities are not drilled either.
 - The disk alarm, `max-length` overflow (`reject-publish` nack) and consumer-timeout drills are written in the
   README and runbook only; the live lane runs the memory alarm, not these.
 - TLS PKI: the dev CA is throwaway (30 days). Production certificates, rotation, mutual TLS and cipher policy

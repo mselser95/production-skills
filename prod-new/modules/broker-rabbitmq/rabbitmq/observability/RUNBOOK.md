@@ -35,20 +35,25 @@ bounded by `max-length` with `overflow: reject-publish`, so a full queue makes p
 never a silent loss.
 
 ## RabbitUnackedStuck
-More than 100 unacknowledged messages while the ack rate is 0 for 10m: consumers hold deliveries and do
+More than 100 unacknowledged messages while the ack rate is 0 OR the ack series is absent, for 10m (`unless` on presence, so a missing series cannot hide a stuck consumer): consumers hold deliveries and do
 not ack. After `consumer_timeout` (600000 ms) the broker closes the channel (PRECONDITION_FAILED) and the
 messages return to the queue. Find the stuck handler (a deadlock, a long call without a timeout).
 
 ## RabbitRedeliveries
-Redelivered messages in the last 10m: a consumer rejected, crashed before acking, or hit
+Redelivered messages (`rabbitmq_global_messages_redelivered_total`, which survives channel closes, unlike the `rabbitmq_channel_*_total` sums) in the last 10m, sustained 5m: a consumer rejected, crashed before acking, or hit
 `consumer_timeout`. Redelivery is normal at-least-once behaviour but a steady rate means a poison message
 or a flapping consumer; after `delivery-limit` (5) redeliveries the message goes to `orders.dead`.
 
 ## RabbitDeadLetters
-`orders.dead` is not empty: a message exhausted `delivery-limit` on `orders.work`. Inspect it as admin
+Severity ticket, after 5m (a poison message is parked, not lost; the page-worthy case is the queue filling, below). `orders.dead` is not empty: a message exhausted `delivery-limit` on `orders.work`. Inspect it as admin
 (never as the app user, which cannot read it): the `x-first-death-reason` header says `delivery_limit` and
 `x-first-death-queue` names the origin. Fix the consumer bug, then republish the message or discard it by
 hand. Do not auto-requeue: that recreates the loop the limit exists to stop.
+Watch the size too: with at-least-once dead-lettering the broker keeps a dead letter in the SOURCE queue
+(`orders.work`) until `orders.dead` has confirmed it, so a full or unconsumed `orders.dead` (max-length 100000,
+`reject-publish`) leaves its messages occupying `orders.work`, counting against its length limits and able to
+block it: drain or redrive `orders.dead` before it fills, and treat a growing `RabbitReadyBacklogGrowing` on
+`orders.work` together with a non-empty `orders.dead` as this case.
 
 ## RabbitPublishConfirmsStuck
 More than 100 published messages wait for a publisher confirm for 10m: the broker is slow (disk, quorum

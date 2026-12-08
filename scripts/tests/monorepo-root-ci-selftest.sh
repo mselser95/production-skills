@@ -426,7 +426,7 @@ for j, job in d["jobs"].items():
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
         if "if" in s and j == "root" and s.get("name", "").startswith("changesets (") and s["if"] == "github.event_name == 'pull_request'":
             continue  # the ONE root-job step-level if: the changesets step, pull requests only (its exact shape is pinned below)
-        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes)'", str(s["if"]))):
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
 for j, job in d["jobs"].items():
@@ -1297,7 +1297,7 @@ is "discovery: a missing OPTIONAL target is a visible skip (notice on stderr), n
 
 # ---- 3c. the kinds cache / broker / infra, the languages node and mongodb: each is registered, discovered and assembled,
 # and an UNKNOWN language under each of them is refused. Every case below is mutated once per kind (its registry entry removed -> RED).
-NKU='api service node services/api|ledger service php services/ledger|billing service dotnet services/billing|books service ruby services/books|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|sqlserver database sqlserver sqlserver|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
+NKU='api service node services/api|ledger service php services/ledger|billing service dotnet services/billing|books service ruby services/books|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|sqlserver database sqlserver sqlserver|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|rabbitmq broker rabbitmq rabbitmq|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
 # fx_nk: one unit of EACH new kind/language, each with a Makefile that has check-fast, verify and test
 fx_nk() { local r lines=() u id k l p ua
   IFS='|' read -r -a ua <<<"$NKU"
@@ -1305,14 +1305,14 @@ fx_nk() { local r lines=() u id k l p ua
   r="$(mkinv nk "${lines[@]}")"
   for u in "${ua[@]}"; do read -r id k l p <<<"$u"; mkunit "$r" "$p" $'.PHONY: check-fast verify test\ncheck-fast verify test:\n\t@echo ok'; done
   echo "$r"; }
-# d_nk <module>: discovery lists all sixteen with the expected targets (verify alone where the unit's verify runs check-fast: VERIFY_RUNS_CHECK_FAST)
+# d_nk <module>: discovery lists all seventeen with the expected targets (verify alone where the unit's verify runs check-fast: VERIFY_RUNS_CHECK_FAST)
 d_nk() { local r out; r="$(fx_nk)"; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
 want = {"api": ("service","node","services/api","verify"), "ledger": ("service","php","services/ledger","verify"), "billing": ("service","dotnet","services/billing","verify"), "books": ("service","ruby","services/books","verify"), "mongo": ("database","mongodb","mongo","verify test"), "mysql": ("database","mysql","mysql","verify test"),
         "sqlite": ("database","sqlite","sqlite","verify test"), "clickhouse": ("database","clickhouse","clickhouse","verify test"), "opensearch": ("database","opensearch","opensearch","verify test"), "cassandra": ("database","cassandra","cassandra","verify test"), "sqlserver": ("database","sqlserver","sqlserver","verify test"),
         "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
-        "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"),
+        "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"), "rabbitmq": ("broker","rabbitmq","rabbitmq","check-fast verify"),
         "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","verify"),
         "ansible": ("infra","ansible","infra/ansible","verify"), "k8s": ("infra","kubernetes","deploy/k8s","verify")}
 sys.exit(0 if inc == want else 1)' "$out"; }
@@ -1326,7 +1326,7 @@ d_nk_path() { local r out rc; r="$(mkinv nkpath "{ id: \"x\", kind: \"cache\", l
   mkunit "$r" cache/redis $'.PHONY: check-fast verify\ncheck-fast verify:\n\t@echo ok'
   out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
   [[ $rc -ne 0 ]] && grep -q "path 'cache/redis' must be redis" <<<"$out"; }
-is "kinds: one unit of each new kind/language (node, php, dotnet, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, redis, memcached, kafka, nats, sqs, terraform, ansible, kubernetes) is discovered with its targets" 0 d_nk "$R"
+is "kinds: one unit of each new kind/language (node, php, dotnet, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, redis, memcached, kafka, nats, sqs, rabbitmq, terraform, ansible, kubernetes) is discovered with its targets" 0 d_nk "$R"
 is "kinds: a registered language at the wrong path is refused (cache redis at cache/redis)" 0 d_nk_path "$R"
 for nu in "service bun services/x" "database couchdb mongo" "cache valkey redis" "broker activemq kafka" "infra pulumi infra/pulumi"; do
   read -r nk nl np <<<"$nu"
@@ -1349,7 +1349,7 @@ asm_nk() { local a="$1" d="$tmp/nk-asm"; rm -rf "$d"
   [[ "$(grep -c '^  - {' "$d/repo.yaml")" -ge 17 ]] || return 1
   "$py" -I -B "$d/scripts/monorepo_check.py" check "$d"; }
 nkn=0; asmv() { nkn=$((nkn + 1)); local c="$tmp/asm-m$nkn"; mkdir -p "$c"; cp "$asm" "$c/assemble.py"; echo "$c/assemble.py"; }
-is "assembler: one unit of each new kind (node service, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra and sqlserver beside sql, redis, memcached, kafka, nats, sqs, ansible, kubernetes) assembles and monorepo_check passes" 0 asm_nk "$asm"
+is "assembler: one unit of each new kind (node service, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra and sqlserver beside sql, redis, memcached, kafka, nats, sqs, rabbitmq, ansible, kubernetes) assembles and monorepo_check passes" 0 asm_nk "$asm"
 # asm_unknown <assemble.py> <kind> <language> <path>: a module declaring an unregistered language under a fixed-path kind is refused
 asm_unknown() { local x="$tmp/xm-$2" d="$tmp/xm-dest-$2"; rm -rf "$x" "$d"; mkdir -p "$x/xmod/$4"; : >"$x/xmod/$4/f.txt"
   printf '{"id":"xmod","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"%s","placement":{"%s/**":"root"},"units":[{"id":"x","kind":"%s","language":"%s","path":"%s"}]}\n' "$2" "${4%%/*}" "$2" "$3" "$4" >"$x/xmod/module.json"
@@ -1376,8 +1376,8 @@ fixed_equal() { "$py" -I -B -c 'import re,sys
 def tab(p, name):
     s = open(p).read(); m = re.search(name + r" = \{(.*?)\}", s, re.S); return sorted(re.findall(r"\(\"(\w+)\", \"(\w+)\"\): \"([\w/]+)\"", m.group(1)))
 a, b = tab(sys.argv[1], "FIXED_PATHS"), tab(sys.argv[2], "FIXED_PATHS")
-sys.exit(0 if a == b and len(a) == 16 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
-is "the assembler's FIXED_PATHS and monorepo_check's are the same sixteen rows" 0 fixed_equal
+sys.exit(0 if a == b and len(a) == 17 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
+is "the assembler's FIXED_PATHS and monorepo_check's are the same seventeen rows" 0 fixed_equal
 
 # ---- 3d. a node unit's own pnpm-workspace.yaml (root layer: monorepo_check; unit layer: service-node-check.sh), the
 # VERIFY_RUNS_CHECK_FAST pin against the real unit Makefiles, and the exemption staying root-only
@@ -1561,7 +1561,7 @@ mut "discovery returns an empty matrix on a missing file" "$DISC" "    bad = mc.
 mut "discovery accepts an inventory with zero units" "$DISC" "    if not data[\"units\"]:" "    if False:" d_empty
 mut "discovery: directory check removed" "$DISC" 'if pp is None and not os.path.isdir(os.path.join(root, u["path"])):' "if False:" d_nodir
 mut "discovery: symlink / outside-root check removed" "$DISC" 'pp = mc.path_problem(root, u["path"])' "pp = None" d_link
-mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|mongo|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|infra/terraform|infra/ansible|deploy/k8s)$ ]] ||' "" pathstep
+mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|mongo|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|rabbitmq|infra/terraform|infra/ansible|deploy/k8s)$ ]] ||' "" pathstep
 CHK_REF="$(grep -o 'actions/checkout@[0-9a-f]\{40\}' "$modsrc/$WF" | head -n 1)"
 CHK_SHA="${CHK_REF#actions/checkout@}"
 CHK_USES="$(grep -o -m1 "actions/checkout@$CHK_SHA # [^ ]*" "$modsrc/$WF" | head -n 1)"
@@ -1789,7 +1789,7 @@ mut "changesets step diffs against a branch ref instead of the merge parent" "$W
 mut "root job runs the wrong target" "$WF" "run: make settings-check" "run: make check-fast" static
 mut "pnpm install without --ignore-scripts" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" static
 mut "pnpm install without --ignore-scripts (behaviour: the fake pnpm sees the arguments)" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" tsstep
-mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
+mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|node|dotnet|php|ruby|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
 mut "run step: || true on the go verify make" "$WF" 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"' 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base" || true' runfail
 mut "run step: the ts leg skips the type check (typecheck)" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) [ "$t" = typecheck ] || pnpm --dir "$UNIT_PATH" run "$t";;' runstep
 mut "run step: || true on the ts pnpm run" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) pnpm --dir "$UNIT_PATH" run "$t" || true;;' runfail
@@ -2266,7 +2266,7 @@ mut "kind registry: database loses cassandra -> RED" "$CK" '"clickhouse", "opens
 mut "kind registry: database loses sqlserver -> RED" "$CK" '"opensearch", "cassandra", "sqlserver")' '"opensearch", "cassandra")' d_nk
 mut "kind registry: database loses mysql -> RED" "$CK" '"mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")' '"mongodb", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver")' d_nk
 mut "kind registry: cache removed -> RED" "$CK" '"cache": (None, ("redis", "memcached")),' '' d_nk
-mut "kind registry: broker removed -> RED" "$CK" '"broker": (None, ("kafka", "nats", "sqs")),' '' d_nk
+mut "kind registry: broker removed -> RED" "$CK" '"broker": (None, ("kafka", "nats", "sqs", "rabbitmq")),' '' d_nk
 mut "kind registry: infra removed -> RED" "$CK" '"infra": (None, ("terraform", "ansible", "kubernetes"))}' '"database": (None, ("sql", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver"))}' d_nk
 mut "make-driven kinds: cache dropped from MAKE_KINDS (it would fall into pnpm) -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "broker", "infra")' d_nk
 mut "make-driven kinds: broker dropped from MAKE_KINDS -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "cache", "infra")' d_nk

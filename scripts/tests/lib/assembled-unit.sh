@@ -9,7 +9,7 @@
 
 # The monorepo layout is assembled WITH a real sibling service unit: a unit check that walks the repository root instead of its own directory
 # reads the service's scripts and goes red here, which a lone-unit repository never shows.
-# It also carries two modules that OWN root scripts/ files (cache-redis, broker-nats, broker-rabbitmq): a check that scans the shared root scripts/ judges their
+# It also carries three modules that OWN root scripts/ files (cache-redis, broker-nats, broker-rabbitmq): a check that scans the shared root scripts/ judges their
 # files and goes red. A row for one of those two modules leaves it out of its own sibling list (no module twice).
 AU_SIBLING=(--unit service-go:catalog --slot OWNER=acme --slot SERVICE=catalog)
 au_siblings() { local x; printf '%s\n' "${AU_SIBLING[@]}"; for x in cache-redis broker-nats broker-rabbitmq; do [ "$x" = "$1" ] || printf '%s\n%s\n' --module "$x"; done; }
