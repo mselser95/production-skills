@@ -144,7 +144,8 @@
 # stored. A SIGKILL cannot be trapped and leaves the gate running and its run directory
 # behind; the next run that may write sweeps `.run.*` directories older than a day from
 # the cache dir (a gate that itself runs for over a day is not safe from that sweep).
-# A HIT prints the one announcement line below, not the stored output.
+# A HIT prints the one announcement line below, not the stored output, plus `gate-cache: COUNT <n>` when the run that
+# stored the entry printed a `gate-count: <n>` line (the case count of a selftest: the trend gate reads it, nothing re-runs the suite).
 #
 # SIGNALS. On EVERY path where the wrapper runs a gate (the relay, the readonly miss, the
 # verify run of a HIT, the uncached fallback) the gate is a background job the wrapper
@@ -690,7 +691,9 @@ COMMIT_RE='^commit=(([0-9a-f]{40,64}|nocommit)(\+dirty)?)$'
 TS_RE='^timestamp=([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)$'
 DUR_RE='^duration=([0-9]+)$'
 SHA_RE='^output_sha256=[0-9a-f]{64}$'
-E_commit="" E_ts="" E_dur=0
+COUNT_RE='^count=([0-9]{0,9})$'
+E_commit="" E_ts="" E_dur=0 E_count=""
+counted=0; for w in ${cmd[@]+"${cmd[@]}"}; do [ "$w" != --count ] || counted=1; done
 
 entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and key
   local f="$cache/$key" l i=0
@@ -700,8 +703,9 @@ entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and
     L[i]=$l; i=$((i + 1))
     [ "$i" -le 60 ] || return 1 # MUT:enttoomany
   done < "$f"
-  [ "$i" -ge 10 ] || return 1 # MUT:entlen
-  [ "${L[0]}" = "gate-cache-entry v1" ] || return 1 # MUT:enthdr
+  [ "$i" -ge 11 ] || return 1 # MUT:entlen
+  # an entry written before the count existed (v1) is a MISS: the gate runs for real, where its tools are, and stores a v2
+  [ "${L[0]}" = "gate-cache-entry v2" ] || return 1 # MUT:enthdr
   [ "${L[1]}" = "name=$name" ] || return 1 # MUT:entname
   [ "${L[2]}" = "key=$key" ] || return 1 # MUT:entkey
   [ "${L[3]}" = "rc=0" ] || return 1 # MUT:entrc
@@ -709,7 +713,11 @@ entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and
   [[ ${L[5]} =~ $TS_RE ]] || return 1; E_ts=${BASH_REMATCH[1]} # MUT:ents
   [[ ${L[6]} =~ $DUR_RE ]] || return 1; E_dur=${BASH_REMATCH[1]} # MUT:entdur
   [[ ${L[7]} =~ $SHA_RE ]] || return 1 # MUT:entsha
-  [ "${L[8]}" = "--- last 20 lines" ] || return 1 # MUT:entl20
+  [[ ${L[8]} =~ $COUNT_RE ]] || return 1; E_count=${BASH_REMATCH[1]} # MUT:entcount
+  # a COUNTED gate (run through `--count`) is cached only WITH its count: an entry without one would be a HIT that carries nothing,
+  # and the trend gate would then fail on it for ever. It is invalid, so the suite runs again and stores a complete entry.
+  [ "$counted" != 1 ] || [ -n "$E_count" ] || return 1 # MUT:entcounted
+  [ "${L[9]}" = "--- last 20 lines" ] || return 1 # MUT:entl20
   [ "${L[$((i - 1))]}" = "--- end" ] || return 1 # MUT:entend
   return 0
 }
@@ -718,21 +726,71 @@ entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and
 # following a symlink, only directories of this very shape, only where the run may write; a failure is no error).
 if [ "$do_write" = 1 ] && [ "$CACHE_OK" = 1 ]; then find -P "$cache" -maxdepth 1 -type d -name '.run.*' -mtime +0 -exec rm -rf {} + >/dev/null 2>&1 || :; fi # MUT:sweep # MUT:sweepage # MUT:sweepro # MUT:sweeptype
 
+# write_entry OUT ERR DURATION: the entry for $name/$key from a run that PASSED (stdout file, stderr file). One writer for a normal store
+# and for the verify path's correction of a lying count: what a real run produced is a legitimate entry.
+write_entry() {
+  local fo=$1 fe=$2 dur=$3 outsha gcount tail20 ent
+  outsha=$(cat "$fo" "$fe" | sha)
+  # LC_ALL=C and stderr dropped: a locale that rejects the gate's bytes ("Illegal byte sequence") must not write into the gate's stderr
+  # the gate's own count line (`gate-count: N`, printed by scripts/run-once.sh --quiet --count): part of the cached VALUE, never of the key
+  gcount=$(LC_ALL=C sed -n 's/^gate-count: \([0-9]\{1,9\}\)$/\1/p' "$fo" 2>/dev/null | tail -n 1) # MUT:gcount
+  tail20=$( { cat "$fo" "$fe" | tail -n 20 | LC_ALL=C tr -d '\000' | LC_ALL=C sed 's/^/| /'; } 2>/dev/null )
+  ent=$(mktemp "$cache/.entry.XXXXXX") || ent=""
+  if [ -n "$ent" ]; then
+    {
+      printf 'gate-cache-entry v2\nname=%s\nkey=%s\nrc=0\ncommit=%s\ntimestamp=%s\nduration=%s\noutput_sha256=%s\ncount=%s\n--- last 20 lines\n' \
+        "$name" "$key" "$commit" "${TSNOW:=$(utc)}" "$dur" "$outsha" "$gcount"
+      [ -z "$tail20" ] || printf '%s\n' "$tail20"
+      printf -- '--- end\n'
+    } > "$ent" && mv -f "$ent" "$cache/$key" && log_outcome STORE "$dur" # MUT:atomic
+    rm -f "$ent" 2>/dev/null
+  fi
+}
+commit_of() { # the commit the entry records, as the MISS path computes it
+  local c; c=$(git rev-parse --verify -q HEAD 2>/dev/null) || c=nocommit
+  [ -z "$(git status --porcelain -- . ${excl[@]+"${excl[@]}"} 2>/dev/null)" ] || c="$c+dirty"
+  printf '%s' "$c"
+}
+# A LIE (a cached PASS the verify re-run contradicts) is repaired in the same run and MARKED: `<cache dir>.lie` tells the workflow that the
+# run failed on a lie, so it still saves the corrected bundle (an ordinary failure writes no marker and saves nothing).
+lie_marker() { [ "$do_write" = 1 ] && [ "$CACHE_OK" = 1 ] && : > "${cache%/}.lie" 2>/dev/null || :; } # MUT:liemarker
+
 # ---- HIT ------------------------------------------------------------------------
 if [ "$do_read" = 1 ] && entry_valid; then
   if [ "$do_verify" = 1 ]; then # MUT:verify
     exec 0</dev/null # MUT:stdinverify
     gate_arm
-    ${launch[@]+"${launch[@]}"} "${cmd[@]}" <&0 & gpid=$! # MUT:sigverify
+    # the re-run's stdout goes to a file first: its `gate-count:` line is compared with the stored count, then it is passed on
+    vout=""; tmpd=$(mktemp -d "${TMPDIR:-/tmp}/gate-verify.XXXXXX" 2>/dev/null) && vout="$tmpd/out" || vout=/dev/null
+    ${launch[@]+"${launch[@]}"} "${cmd[@]}" <&0 >"$vout" & gpid=$! # MUT:sigverify
     gate_wait; vrc=$grc
     dur=$((SECONDS - start))
-    if [ "$vrc" -eq 0 ]; then log_outcome VERIFY "$dur"; exit 0; fi
+    [ "$vout" = /dev/null ] || cat "$vout"
+    if [ "$vrc" -eq 0 ]; then
+      vcount=""; [ "$vout" = /dev/null ] || vcount=$(LC_ALL=C sed -n 's/^gate-count: \([0-9]\{1,9\}\)$/\1/p' "$vout" | tail -n 1)
+      # a count that differs from the stored one means it depends on something the key does not cover (locale, tools, uid...):
+      # the entry is deleted and the run fails ONCE, loudly; the next run stores a fresh entry
+      if [ -n "$E_count" ] && [ "$vcount" != "$E_count" ]; then # MUT:countlie
+        printf '%s: COUNT LIE: the count depends on an undeclared input (stored %s, re-run %s) for key %s; the entry is replaced by this re-run\n' "$name" "$E_count" "${vcount:-none}" "$key" >&2
+        rm -f "$cache/$key"
+        # the re-run really executed the suite and passed: its result is a legitimate fresh entry (only when the inputs did not move meanwhile)
+        before="$META$NL$CONTENT"
+        if [ "$vout" != /dev/null ] && [ -n "$vcount" ] && [ "$do_write" = 1 ] && [ "$CACHE_OK" = 1 ] && compute_identity && [ "$before" = "$META$NL$CONTENT" ]; then commit=$(commit_of); write_entry "$vout" /dev/null "$dur"; fi # MUT:liereplace
+        lie_marker
+        log_outcome LIE "$dur"
+        exit "$RC_LIE"
+      fi
+      log_outcome VERIFY "$dur"; exit 0
+    fi
     printf '%s: CACHE LIE — cached PASS for key %s but the command fails now; an input is undeclared\n' "$name" "$key" >&2
     rm -f "$cache/$key"
+    lie_marker
     log_outcome LIE "$dur"
     exit "$RC_LIE"
   fi
   printf 'gate-cache: HIT %s: cached PASS — proven at %s %s, %ss saved (key %s)%s\n' "$name" "$E_commit" "$E_ts" "$E_dur" "${key:0:12}" "${SEAMS:+ [TEST SEAM: $SEAMS]}" # MUT:hitprefix
+  # the count the run printed as `gate-count: N` when this content last ran, handed on so a HIT and a real run say the same thing
+  [ -z "$E_count" ] || printf 'gate-cache: COUNT %s\n' "$E_count" # MUT:cnthit
   log_outcome HIT "$E_dur"
   exit 0
 fi
@@ -799,19 +857,8 @@ if [ "$rc" -eq 0 ] && [ "$do_write" = 1 ]; then # MUT:storecond
     else printf '%s: not cached — the inputs changed while the command ran%s\n' "$name" "${BAD:+ ($BAD)}" >&2; fi
   fi
 fi
-if [ "$store_ok" = 1 ]; then
-  outsha=$(cat "$tmpd/out" "$tmpd/err" | sha)
-  # LC_ALL=C and stderr dropped: a locale that rejects the gate's bytes ("Illegal byte sequence") must not write into the gate's stderr
-  tail20=$( { cat "$tmpd/out" "$tmpd/err" | tail -n 20 | LC_ALL=C tr -d '\000' | LC_ALL=C sed 's/^/| /'; } 2>/dev/null )
-  ent=$(mktemp "$cache/.entry.XXXXXX") || ent=""
-  if [ -n "$ent" ]; then
-    {
-      printf 'gate-cache-entry v1\nname=%s\nkey=%s\nrc=0\ncommit=%s\ntimestamp=%s\nduration=%s\noutput_sha256=%s\n--- last 20 lines\n' \
-        "$name" "$key" "$commit" "${TSNOW:=$(utc)}" "$dur" "$outsha"
-      [ -z "$tail20" ] || printf '%s\n' "$tail20"
-      printf -- '--- end\n'
-    } > "$ent" && mv -f "$ent" "$cache/$key" && log_outcome STORE "$dur" # MUT:atomic
-    rm -f "$ent" 2>/dev/null
-  fi
+if [ "$store_ok" = 1 ] && [ "$counted" = 1 ] && ! LC_ALL=C grep -q '^gate-count: [0-9]' "$tmpd/out" 2>/dev/null; then # MUT:nocountstore
+  printf '%s: not cached — a counted gate printed no gate-count line\n' "$name" >&2; store_ok=0
 fi
+if [ "$store_ok" = 1 ]; then write_entry "$tmpd/out" "$tmpd/err" "$dur"; fi
 exit "$rc"

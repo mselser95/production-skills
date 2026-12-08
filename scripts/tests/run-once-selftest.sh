@@ -51,6 +51,9 @@ ro g2 -- bash -c 'exit 3' >/dev/null 2>&1; check "run: a failing command's exit 
 check "run: the failure is recorded with its exit code" 3 "$(awk -F'\t' '$2=="g2"{print $4}' "$RES")"
 q=$(ro --quiet g3 -- bash -c 'echo noise'); check "run --quiet: nothing on stdout on success" "" "$q"
 q=$(ro --quiet g4 -- bash -c 'echo l1; echo l2; exit 1'); check "run --quiet: the tail is printed on failure" "l1 l2" "$(echo $q)"
+q=$(ro --quiet --count gc1 -- bash -c 'echo noise; echo "12 ok, 0 failed"'); check "run --quiet --count: a passing run says its count on ONE stdout line (the gate cache stores it)" "gate-count: 12" "$q"
+q=$(ro --quiet --count gc2 -- bash -c 'echo "9 ok"; exit 1' 2>&1); check "run --quiet --count: a failing run prints no count line" 0 "$(printf '%s\n' "$q" | grep -c '^gate-count:')"
+q=$(ro --quiet --count gc3 -- bash -c 'echo no number here'); check "run --quiet --count: a run with no countable line prints nothing" "" "$q"
 ro g5 -- bash -c 'exit 0' >/dev/null 2>&1
 check "run: a command with no output still records a verdict-from-exit-code evidence" "(gate produced no output; verdict from exit code 0 alone)" "$(awk -F'\t' '$2=="g5"{print $12}' "$RES")"
 ro 'bad id' -- true >/dev/null 2>&1; check "run: a bad id is refused (2)" 2 "$?"

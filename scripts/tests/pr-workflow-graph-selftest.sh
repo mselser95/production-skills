@@ -312,7 +312,19 @@ def problems(text, execute=False):
         p.append("selftests: needs exactly one gate-cache restore and one gate-cache save step")
     else:
         gr, gs = st[gri[0]], st[gsi[0]]
-        want_g = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.%s.outputs.cache-hit != 'true'" % gr.get("id")
+        # the save also runs when the job failed ONLY because the wrapper repaired a lying entry (marker step `gatelie`): never on an ordinary failure
+        want_g = "(success() || (failure() && steps.gatelie.outputs.lie == 'true')) && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.%s.outputs.cache-hit != 'true'" % gr.get("id")
+        li = idx(lambda s: s.get("id") == "gatelie")
+        if len(li) != 1:
+            p.append("selftests: needs exactly one step with id gatelie (the cache-lie marker check)")
+        else:
+            ls = st[li[0]]
+            if str(ls.get("if", "")).strip() != "failure() && github.event_name == 'push' && github.ref == 'refs/heads/master'":
+                p.append("selftests: the gatelie step `if` must be exactly failure() on a master push, is %r" % ls.get("if"))
+            if "gate-cache.lie" not in str((ls.get("env") or {}).get("LIE_MARKER", "")) or "$LIE_MARKER" not in str(ls.get("run", "")) or "lie=true" not in str(ls.get("run", "")):
+                p.append("selftests: the gatelie step must test the wrapper's marker <GATE_CACHE_DIR>.lie and output lie=true")
+            if not (gri[0] < li[0] < gsi[0] and (idx(lambda s: "evidence-record.sh --run selftests" in str(s.get("run", ""))) or [99])[0] < li[0]):
+                p.append("selftests: the gatelie step must sit after the suites step and before the gate-cache save")
         if not gr.get("id") or str(gs.get("if", "")).strip() != want_g:
             p.append("selftests: the gate-cache save `if` must be exactly %r, is %r" % (want_g, gs.get("if")))
         for g in (gr, gs):
@@ -400,6 +412,11 @@ mutants = {
     "scaffold loses its make coverage": mutate("\n      - name: the scaffold's own coverage ratchet\n        working-directory: ${{ runner.temp }}/scaffold\n        run: make coverage\n", ""),
     "fast-lines upload loses include-hidden-files": mutate("path: .evidence/results.tsv\n          include-hidden-files: true", "path: .evidence/results.tsv"),
     "attest loses the strict split-mode env": mutate('EVIDENCE_PRE_MAIN_FROM_LINES: "1"', 'EVIDENCE_PRE_MAIN_FROM_LINES: "0"'),
+    "gate-cache save runs on an ordinary failure": mutate("if: (success() || (failure() && steps.gatelie.outputs.lie == 'true')) && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache", "if: !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache"),
+    "gate-cache save runs on PRs after a lie": mutate("if: (success() || (failure() && steps.gatelie.outputs.lie == 'true')) && github.event_name == 'push'", "if: (success() || (failure() && steps.gatelie.outputs.lie == 'true'))"),
+    "gate-cache save loses the lie condition": mutate("(success() || (failure() && steps.gatelie.outputs.lie == 'true')) && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache", "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache"),
+    "lie marker step runs on pull requests": mutate("if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/master'\n        env:\n          LIE_MARKER", "if: failure()\n        env:\n          LIE_MARKER"),
+    "lie marker path is not the wrapper's": mutate("LIE_MARKER: ${{ runner.temp }}/gate-cache.lie", "LIE_MARKER: ${{ runner.temp }}/other.lie"),
     "selftests cache save runs on PRs": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success()\n        uses: actions/cache/save@v4"),
     "selftests save if gets `|| pull_request`": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true' || github.event_name == 'pull_request'\n        uses: actions/cache/save@v4"),
     "selftests save if uses always()": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4", "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4".replace("success()", "always()")),
