@@ -42,6 +42,34 @@ mk_cnf() {
   )
 }
 
+# policy_verdict_check MIGRATIONS_DIR VERDICT_FILE BOOTSTRAP_DIR: the policy gate's presence/shape half, ONE function for init.sh (before it sends anything to the database) and
+# migrate.sh (before it opens a session). Exits 1 (REFUSE: ...) unless the verdict exists, is non-empty, names the sha256 of the migration_policy.py mounted in BOOTSTRAP_DIR,
+# and holds exactly one strictly formed `sha256  NNNN_name.sql  statements=1` line per migration file present (no more, no fewer, in order). `statements=1` is what the policy
+# asserted: the pinned client runs EVERY statement it is given (`--multiquery` is "Obsolete, does nothing" in Client at v26.8.45.6-lts) so the verdict is the only single-statement guard.
+# Sets the globals names, vnames, vsums (the file hashes are compared against the bytes by the caller that reads them).
+policy_verdict_check() {
+  local m=$1 vf=$2 bd=$3 f bn vtxt mypol vfirst vrest line
+  names=(); vnames=(); vsums=()
+  for f in "$m"/*.sql; do
+    [ -e "$f" ] || { echo "REFUSE: gap: no migration files in $m" >&2; exit 1; }
+    bn=${f##*/}
+    [[ $bn =~ ^[0-9]{4}_[a-z0-9_]+\.sql$ ]] || { echo "REFUSE: name: $bn is not NNNN_snake_case.sql" >&2; exit 1; }
+    names+=("$bn")
+  done
+  [ -f "$vf" ] && [ -s "$vf" ] || { echo "REFUSE: policy: no verdict at $vf (the policy service has not accepted these migrations)" >&2; exit 1; }
+  vtxt=$(cat -- "$vf") || { echo "REFUSE: policy: the verdict is unreadable" >&2; exit 1; }
+  mypol=$(sha256sum <"$bd/migration_policy.py" | cut -d' ' -f1) || mypol=
+  [ -n "$mypol" ] || { echo "REFUSE: policy: $bd/migration_policy.py is unreadable" >&2; exit 1; }
+  vfirst=${vtxt%%$'\n'*}; vrest=
+  [[ $vtxt == *$'\n'* ]] && vrest=${vtxt#*$'\n'}
+  [ "$vfirst" = "$mypol  migration_policy.py" ] || { echo "REFUSE: policy: the verdict was not written by this runner's migration_policy.py" >&2; exit 1; }
+  while IFS= read -r line; do
+    [[ $line =~ ^([0-9a-f]{64})\ \ ([0-9]{4}_[a-z0-9_]+\.sql)\ \ statements=1$ ]] || { echo "REFUSE: policy: malformed verdict line (each is: sha256, file name, statements=1)" >&2; exit 1; }
+    vsums+=("${BASH_REMATCH[1]}"); vnames+=("${BASH_REMATCH[2]}")
+  done <<<"$vrest"
+  [ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] || { echo "REFUSE: policy: the verdict does not list exactly the migration files present (a file without a verdict, or a verdict without a file)" >&2; exit 1; }
+}
+
 # dc PROJECT [--obs] ARGS...: the ONLY way this module runs `docker compose` (a bare `docker compose` anywhere else fails the check).
 # It names the compose files explicitly (so a compose.override.yml or compose.yaml is never merged), refuses implicit .env loading
 # (--env-file /dev/null) and drops every COMPOSE_* variable from the caller's environment (COMPOSE_FILE, COMPOSE_PROFILES, COMPOSE_PROJECT_NAME...).

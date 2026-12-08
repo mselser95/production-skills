@@ -19,6 +19,7 @@
 # LOCK: the table app_meta.migration_lock is created for the whole run (CREATE TABLE is atomic: only one creator wins) and dropped on
 # exit. A second migrator polls up to MIGRATE_LOCK_WAIT seconds (default 60), then exits 75 with "REFUSE: lock: another migration is
 # running". The lock is an in-memory table: a server restart clears a stale one; after a killed migrator, drop it as ch_admin.
+# shellcheck disable=SC2154  # names and vsums are set by lib.sh policy_verdict_check
 set -euo pipefail
 # shellcheck source=/dev/null
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -39,26 +40,7 @@ cleanup() {
   rm -rf -- "$CNF_M" "$CNF_L" "$CNF_A" "$priv"
 }
 trap cleanup EXIT
-names=()
-for f in "$M"/*.sql; do
-  [ -e "$f" ] || die "gap: no migration files in $M"
-  b=${f##*/}
-  [[ $b =~ ^[0-9]{4}_[a-z0-9_]+\.sql$ ]] || die "name: $b is not NNNN_snake_case.sql"
-  names+=("$b")
-done
-[ -f "$verdict" ] && [ -s "$verdict" ] || die "policy: no verdict at $verdict (the policy service has not accepted these migrations)"
-vtxt=$(cat -- "$verdict") || die "policy: the verdict is unreadable"
-mypol=$(sha256sum <"$boot/migration_policy.py" | cut -d' ' -f1) || mypol=
-[ -n "$mypol" ] || die "policy: $boot/migration_policy.py is unreadable"
-vfirst=${vtxt%%$'\n'*}; vrest=
-[[ $vtxt == *$'\n'* ]] && vrest=${vtxt#*$'\n'}
-[ "$vfirst" = "$mypol  migration_policy.py" ] || die "policy: the verdict was not written by this runner's migration_policy.py"
-vnames=(); vsums=()
-while IFS= read -r line; do
-  [[ $line =~ ^([0-9a-f]{64})\ \ ([0-9]{4}_[a-z0-9_]+\.sql)$ ]] || die "policy: malformed verdict line"
-  vsums+=("${BASH_REMATCH[1]}"); vnames+=("${BASH_REMATCH[2]}")
-done <<<"$vrest"
-[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] || die "policy: the verdict does not list exactly the migration files present (a file without a verdict, or a verdict without a file)"
+policy_verdict_check "$M" "$verdict" "$boot"   # lib.sh: sets names, vnames, vsums; exits 1 on any doubt
 # every file's bytes against the verdict BEFORE the first database session; the private copy is what is hashed AND what is used from here on
 files=(); declare -A seen=() dest=() grd=(); n=0
 for k in "${!names[@]}"; do
