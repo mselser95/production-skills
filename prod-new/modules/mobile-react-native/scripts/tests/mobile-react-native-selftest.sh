@@ -83,7 +83,7 @@ CAT=prod-new/modules/monorepo-root/pnpm-workspace.yaml
 # ---- the control: the unmodified fixture is green
 if want "control: the live module is green"; then
   out="$(chk "$FIX")"; rc=$?
-  if [ "$rc" = 0 ] && grep -q '^mobile-react-native-check: 26 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 0 ] && grep -q '^mobile-react-native-check: 27 rules, 0 findings$' <<<"$out"; then ok; else bad "control" "rc=$rc: $(head -c 300 <<<"$out")"; fi
 fi
 
 # ---- closed-world
@@ -139,13 +139,13 @@ red ds-consumption "tokens.ts stops reading the export" $A/src/ui/tokens.ts "fro
 red ds-consumption "the declaration of the export is gone" $A/src/ui/tokens-json.d.ts "declare module '@ds-scope/tokens/json'" "declare module '@ds-scope/tokens/other'"
 red ds-consumption "a feature imports the React ui package" $A/src/features/account/ErrorNotice.tsx "import { View } from 'react-native';" "import { View } from 'react-native';
 import { Button as WebButton } from '@ds-scope/ui';"
-red ds-consumption "the css theme is imported" $A/src/App.tsx "import { View } from 'react-native';" "import { View } from 'react-native';
+red ds-consumption "the css theme is imported" $A/src/App.tsx "import { SafeAreaProvider } from 'react-native-safe-area-context';" "import { SafeAreaProvider } from 'react-native-safe-area-context';
 import '@ds-scope/theme/css';"
 red ds-consumption "the rem base is not stated" $A/src/ui/tokens.ts 'const REM = 16;' 'const BASE = 16;'
 # ---- design-tokens
 red design-tokens "a raw colour in a feature" $A/src/features/account/ErrorNotice.tsx 'borderRadius: theme.radius.md,' "borderRadius: theme.radius.md, backgroundColor: '#ff0000',"
-red design-tokens "an rgb colour in the app frame" $A/src/App.tsx 'backgroundColor: theme.color.surface.page' "backgroundColor: 'rgb(0, 0, 0)'"
-red design-tokens "a raw number in a style" $A/src/StartupError.tsx 'padding: theme.space.inset.lg,' 'padding: 24,'
+red design-tokens "an rgb colour in a feature" $A/src/features/account/ErrorNotice.tsx 'borderColor: theme.color.border.default,' "borderColor: 'rgb(0, 0, 0)',"
+red design-tokens "a raw number in a style" $A/src/features/account/ErrorNotice.tsx 'padding: theme.space.inset.md,' 'padding: 24,'
 red design-tokens "a raw number in a primitive" $A/src/ui/Button.tsx 'borderRadius: theme.radius.md,' 'borderRadius: 8,'
 green "a raw number inside a comment and a string" $A/src/StartupError.tsx 'const TEXT:' "// padding: 24 is what it used to be
 const NOTE = 'padding: 24';
@@ -186,7 +186,8 @@ export const NOTE = 'console.log(1)';
 export const REQUEST_TIMEOUT_MS"
 FAKEKEY="AK""IA""1234567890ABCDEF" # assembled at run time: no key-shaped literal in any tracked file
 red no-secrets "an AWS key id" $A/src/shared/config.ts 'export const REQUEST_TIMEOUT_MS' "export const K = '${FAKEKEY}'; export const REQUEST_TIMEOUT_MS"
-red no-secrets "a private key block in a config file" $A/app.json '"name": "Account",' '"name": "Account", "k": "-----BEGIN PRIVATE KEY-----",'
+FAKEPEM="-----BEG""IN PRIV""ATE KEY-----" # assembled at run time, like FAKEKEY
+red no-secrets "a private key block in a config file" $A/app.json '"name": "Account",' "\"name\": \"Account\", \"k\": \"${FAKEPEM}\","
 red no-secrets "AsyncStorage in source" $A/src/shared/config.ts 'export const REQUEST_TIMEOUT_MS' 'export const S = AsyncStorage; export const REQUEST_TIMEOUT_MS'
 red no-secrets "a WebView in source" $A/src/features/account/ErrorNotice.tsx "import { View } from 'react-native';" "import { View, WebView } from 'react-native';"
 red no-secrets "a link API in source" $A/src/shared/config.ts 'export const REQUEST_TIMEOUT_MS' 'export const L = Linking; export const REQUEST_TIMEOUT_MS'
@@ -198,7 +199,7 @@ red no-secrets "the secure store loses its accessibility level" $A/src/shared/ex
 red lint-config "inline config allowed" $A/eslint.config.js 'noInlineConfig: true' 'noInlineConfig: false'
 red lint-config "the env rule is off" $A/eslint.config.js "'expo/no-dynamic-env-var': 'error'," "'expo/no-dynamic-env-var': 'off',"
 red lint-config "the ui zone is gone" $A/eslint.config.js '{ files: ['"'"'src/ui/**'"'"'], rules: { '"'"'no-restricted-imports'"'"': ['"'"'error'"'"', { patterns: [...EVERYWHERE, ...ZONES.ui] }] } },' ''
-red lint-config "the console ban is gone" $A/eslint.config.js "callee.object.name='console'" "callee.object.name='consolex'"
+red lint-config "the console ban is gone" $A/eslint.config.js "const GLOBALS = ['console', 'fetch'" "const GLOBALS = ['fetch'"
 red lint-config "the hooks rules are gone" $A/eslint.config.js "  reactHooks.configs.flat.recommended,
 " ""
 red lint-config "the AsyncStorage restriction is gone" $A/eslint.config.js "'@react-native-async-storage/*', " ""
@@ -228,6 +229,33 @@ red maestro "a flow opens a link" $A/e2e/maestro/startup-error.yaml '- launchApp
 - launchApp:'
 redfile maestro "a flow is removed (fewer than four)" "rm $A/e2e/maestro/account-refresh.yaml"
 red maestro "the testID leaves the source" $A/src/features/account/AccountSummary.tsx 'testID="refresh-button"' 'testID="refresh"'
+# ---- screen layout (every top-level screen is a Screen: safe area, page background, scrolling), font scaling
+red screen-layout "the start-up error leaves Screen" $A/src/StartupError.tsx '<Screen testID="startup-error">' '<View testID="startup-error">'
+red screen-layout "the crash screen leaves Screen" $A/src/AppBoundary.tsx '<Screen testID="crash">' '<View testID="crash">'
+red screen-layout "the app uses SafeAreaView itself" $A/src/App.tsx '<Screen testID="app-frame">' '<SafeAreaView testID="app-frame"><Screen>'
+red screen-layout "Screen stops painting the page background" $A/src/ui/Screen.tsx 'backgroundColor: theme.color.surface.page' 'backgroundColor: undefined'
+red screen-layout "Screen loses its scroll view" $A/src/ui/Screen.tsx '<ScrollView testID=' '<View testID='
+red screen-layout "font scaling switched off" $A/src/ui/AppText.tsx '<Text {...rest}' '<Text allowFontScaling={false} {...rest}'
+red screen-layout "font size multiplier capped" $A/src/ui/AppText.tsx '<Text {...rest}' '<Text maxFontSizeMultiplier={1} {...rest}'
+red screen-layout "the screen test stops rendering the dark appearance" $A/test/Screen.test.tsx "['light', 'dark'] as const" "['light'] as const"
+red guard "the screen-root rule is dropped" $A/test/support/rules.ts "  'screen-root': (f, l) =>" "  'screen-root-gone': (f, l) =>"
+red guard "the font-scaling rule loses its fixture" $A/test/guard.test.ts "'font-scaling': {" "'font-scaling-x': {"
+# ---- the widened rules
+red design-tokens "a raw colour on any *Color property" $A/src/features/account/ErrorNotice.tsx 'borderRadius: theme.radius.md,' "borderRadius: theme.radius.md, borderTopColor: 'red',"
+red design-tokens "a raw colour on a Color prop" $A/src/ui/Button.tsx '<ActivityIndicator testID="button-spinner" color={color}' '<ActivityIndicator testID="button-spinner" color="red"'
+red design-tokens "a numeric colour" $A/src/features/account/ErrorNotice.tsx 'borderRadius: theme.radius.md,' 'borderRadius: theme.radius.md, tintColor: 0xff0000ff,'
+red design-tokens "processColor outside the token module" $A/src/features/account/ErrorNotice.tsx 'borderRadius: theme.radius.md,' 'borderRadius: theme.radius.md, shadowColor: processColor(x),'
+red no-dynamic-code "an alias of console" $A/src/shared/config.ts 'export const REQUEST_TIMEOUT_MS' 'const c = console; c.log(1); export const REQUEST_TIMEOUT_MS'
+red no-dynamic-code "an alias of fetch" $A/src/shared/config.ts 'export const REQUEST_TIMEOUT_MS' 'const f = fetch; export const REQUEST_TIMEOUT_MS'
+red no-dynamic-code "a beacon" $A/src/shared/config.ts 'export const REQUEST_TIMEOUT_MS' 'navigator.sendBeacon("u"); export const REQUEST_TIMEOUT_MS'
+red lint-config "the restricted globals are gone" $A/eslint.config.js "const GLOBALS = ['console', 'fetch', 'XMLHttpRequest', 'WebSocket']" "const GLOBALS = ['console']"
+red lint-config "the colour selectors are gone" $A/eslint.config.js '...NO_RAW_COLOUR],
+      '"'"'no-restricted-globals'"'"'' '],
+      '"'"'no-restricted-globals'"'"''
+red no-skip "a chained focus (test.concurrent.only)" $A/test/config.test.ts "it('accepts an https address'" "it.concurrent.only('accepts an https address'"
+red docs "the scan limits are not stated in the module README" $V/README.md 'split across strings' 'split in two'
+red docs "the scan limits are not stated in the unit README" $A/README.md 'without word anchors' 'with anchors'
+red docs "the device checklist is gone" $V/README.md '## Check on a device' '## Notes'
 # ---- tests discipline
 red provenance "a test without the header" $A/test/Button.test.tsx '// provenance: candidate;' '// note: candidate;'
 red no-skip "a skipped test" $A/test/config.test.ts "it('accepts an https address'" "it.skip('accepts an https address'"

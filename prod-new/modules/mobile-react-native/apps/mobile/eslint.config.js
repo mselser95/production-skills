@@ -35,8 +35,20 @@ const NO_DYNAMIC_CODE = [
   { selector: "CallExpression[callee.name='require'][arguments.0.type!='Literal']", message: 'a dynamic require loads whatever the expression names' },
   { selector: "ImportExpression[source.type!='Literal']", message: 'a dynamic import loads whatever the expression names' },
   { selector: "MemberExpression[object.name='process'][property.name='env']", message: 'read an environment variable only in index.ts, by name: process.env.EXPO_PUBLIC_NAME' },
-  { selector: "CallExpression[callee.object.name='console']", message: 'no console output: a log line can hold an account, a URL or a token (README, "Logging")' },
+  { selector: "MemberExpression[property.name='sendBeacon']", message: 'no beacon: the api-client is the one place that talks to the network' },
+  { selector: "JSXAttribute[name.name='allowFontScaling'], JSXAttribute[name.name='maxFontSizeMultiplier']", message: 'font scaling (Dynamic Type) is never switched off or capped' },
 ];
+
+// Design values: a literal colour in any property or prop whose name has "color" in it. The token module is exempt (see the override below); the guard test has the number rules.
+const NO_RAW_COLOUR = [
+  { selector: "Property[key.name=/[cC]olor/][value.type='Literal']", message: 'a literal colour: take it from the theme' },
+  { selector: "Property[key.name=/[cC]olor/][value.type='TemplateLiteral']", message: 'a literal colour: take it from the theme' },
+  { selector: "JSXAttribute[name.name=/[cC]olor/][value.type='Literal']", message: 'a literal colour: take it from the theme' },
+  { selector: "CallExpression[callee.name=/^(?:PlatformColor|DynamicColorIOS|processColor)$/]", message: 'a native colour constructor: take the colour from the theme' },
+];
+
+// Globals the app reaches the outside world through: the data layer (src/shared/wiring.ts) is the one place that names fetch; nothing logs.
+const GLOBALS = ['console', 'fetch', 'XMLHttpRequest', 'WebSocket'].map((name) => ({ name, message: `${name} is not available to the app: data goes through the Source, nothing is logged` }));
 
 export default tseslint.config(
   { ignores: ['dist/**', '.expo/**', 'node_modules/**', 'coverage/**', 'babel.config.cjs', 'metro.config.cjs', 'jest.config.cjs'] },
@@ -56,14 +68,18 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'error',
       'no-restricted-imports': ['error', { patterns: EVERYWHERE }],
-      'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE],
+      'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE, ...NO_RAW_COLOUR],
+      'no-restricted-globals': ['error', ...GLOBALS],
     },
   },
   { files: ['src/ui/**'], rules: { 'no-restricted-imports': ['error', { patterns: [...EVERYWHERE, ...ZONES.ui] }] } },
   { files: ['src/shared/**'], rules: { 'no-restricted-imports': ['error', { patterns: [...EVERYWHERE, ...ZONES.shared] }] } },
   { files: ['src/features/**'], rules: { 'no-restricted-imports': ['error', { patterns: [...EVERYWHERE, ...ZONES.features] }] } },
   // the entry reads the environment, by name; the guard test checks that it reads exactly one
-  { files: ['index.ts'], rules: { 'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE.filter((r) => !r.selector.includes("'process'"))] } },
+  { files: ['index.ts'], rules: { 'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE.filter((r) => !r.selector.includes("'process'")), ...NO_RAW_COLOUR] } },
+  // the token module converts colours; the wiring names fetch (by reference, `globalThis.fetch.bind`), and nothing else may
+  { files: ['src/ui/tokens.ts'], rules: { 'no-restricted-syntax': ['error', ...NO_DYNAMIC_CODE] } },
+  { files: ['src/shared/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...GLOBALS.filter((g) => g.name !== 'fetch')] } },
   // tests and scripts may import anything and read files; they ship nowhere
-  { files: ['test/**', 'scripts/**', 'jest.setup.ts'], rules: { 'no-restricted-imports': 'off', 'no-restricted-syntax': 'off' } },
+  { files: ['test/**', 'scripts/**', 'e2e/**', 'jest.setup.ts'], rules: { 'no-restricted-imports': 'off', 'no-restricted-syntax': 'off', 'no-restricted-globals': 'off' } },
 );

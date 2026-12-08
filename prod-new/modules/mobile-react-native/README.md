@@ -127,6 +127,7 @@ over the same tokens and adds its row here.
 | Errors rendered without leaking: one fixed wording per error view, none read from a response; one fixed crash message from the error boundary [CODE, PRIVACY] | `AccountSummary.test.tsx` (the schema issue path and request id never appear), `App.test.tsx` (the crash message holds nothing of the error) | mutation of the wording in the registration run |
 | Network timeouts and cancellation: every request has the 10 s timeout of `config.ts` (the api-client's `timeoutMs`) and an `AbortController` aborted by unmount, a new key and a reload [NETWORK] | `useRemote.test.tsx`, `AccountSummary.test.tsx` (unmount aborts) | test |
 | Logging: none. The web apps have no redaction helper, so there is nothing to port; `console` is refused outright, because a log line can hold an account, a URL or a token [PRIVACY] | ESLint `no-restricted-syntax`, guard `no-console` | guard fixtures |
+| Every top-level screen renders through `ui/Screen` (safe area, the theme's page background, a scroll view): the start-up error and the crash screen paint the token themselves and do not depend on the native root; font scaling is never disabled or capped [PLATFORM] | guard `screen-root` and `font-scaling`, ESLint `no-restricted-syntax`, module check `screen-layout`; `Screen.test.tsx` renders each screen in the light and the dark appearance and asserts the page background and the text colour | guard fixtures + selftest |
 | Dependency policy identical to the web modules: exact versions through the root catalog, frozen install, scripts off, release age 7 days, trust policy, a deny list, an audit script [CODE] | module check `manifest`, `pins`, `deny-list`; the root's settings check | selftest |
 | Android `allowBackup: false` [STORAGE] | module check `expo-config` | selftest |
 
@@ -153,6 +154,15 @@ points at a `testID` that is not in `src/` (a flow that references a missing id 
 To run them yourself: `node apps/mobile/e2e/fake-api.ts flaky`, a development build whose `EXPO_PUBLIC_API_BASE_URL` points at it (`http://10.0.2.2:8787/v1` from an Android emulator; a development build may use http to a
 local address, a release build may not), then `maestro test apps/mobile/e2e/maestro/account-retry.yaml`. Maestro is installed by you; it is not a dependency of the repository.
 
+## Check on a device
+
+Things the gates cannot see and a person with a phone must look at once (none was run):
+
+- **Dark mode on Android needs `expo-system-ui`, which this template does NOT install.** `app.json` sets `userInterfaceStyle: "automatic"`, and the Expo documentation says the property is ignored on Android without that package ([color themes](https://docs.expo.dev/develop/user-interface/color-themes/): in a development build "you must install `expo-system-ui`"; [SystemUI](https://docs.expo.dev/versions/latest/sdk/system-ui/): the config plugin applies the setting, and it cannot change at run time). Adding it is a catalog entry in the root `pnpm-workspace.yaml` (the install policy is strict: one version, in the catalog), the dependency, the README pins and the catalog lists of the assembly selftest, all outside this module; SDK 58 pins `~58.0.7`. Until then every screen paints the theme's page background itself (`ui/Screen`), so the screens follow the system appearance through the JavaScript side (`useColorScheme`); what can still look wrong is the native root view behind them (a flash on start, the area behind the keyboard).
+- Large text: set the system font size to the maximum and open each screen: the content scrolls and nothing is clipped; no `allowFontScaling={false}` or `maxFontSizeMultiplier` exists in the source (guard rule `font-scaling`, ESLint).
+- A notched phone: the title is below the status bar on every screen (`Screen` is a safe-area view).
+- Both appearances, on both platforms, for the start-up error and the crash screen too (no AppBoundary crash can be provoked from the UI; the tests render it).
+
 ## What a team gives up compared with the web templates
 
 - A second toolchain's worth of weight in one repository: Expo, Metro, Hermes, the native projects (generated, never committed: `ios/` and `android/` are ignored) and a 600 MB `node_modules`.
@@ -172,6 +182,7 @@ local address, a release build may not), then `maestro test apps/mobile/e2e/maes
 - **No real accessibility run**: roles, names and states are asserted on the rendered tree; VoiceOver and TalkBack announcements, focus order, `accessibilityLiveRegion` on Android and `announceForAccessibility` on iOS are unproven, and so is the 48-point touch target on a real screen.
 - The JavaScript bundle is exported for both platforms on Linux (Hermes bytecode and all); that is the bundle, not an app. Whether the iOS export matches what a Mac would produce is unproven.
 - `expo install --check` and `expo-doctor` do not validate offline (the first says so); `sdk-compat.test.ts` is the offline stand-in for the version ranges, not for the doctor's other checks (native config, duplicate native modules, app config schema).
+- The bundle scan's limits: the scan reads the bytes of the export for secret-looking strings (private key blocks, cloud and token prefixes, JWTs, bearer strings, credentials in URLs). It has two limits, stated plainly: a secret split across strings, or built at run time (`['AK', 'IA'].join('')`), is out of reach, and the patterns are used without word anchors (Hermes packs its strings back to back, so an anchored pattern missed a planted key), which means the Bearer and credential-in-URL patterns can match across two neighbouring strings of the packed table once a team adds sign-in. That fails closed: the cost is noise, not a hole.
 - The guard is text recognition, not analysis. Residual: a template literal's `${}` parts are not scanned; a value built from pieces can still name a forbidden API; a style value computed from a variable that holds a number is not seen.
 - `pnpm audit` is not wired into any CI job, and the 7-day release age is the only protection against a fresh malicious release beyond the lockfile.
 - The root's CI job for the unit: measured in containers only, as for web-react (this is not a claim about the platform).

@@ -35,6 +35,7 @@ apps/mobile/src/shared/useRemote.ts
 apps/mobile/src/shared/wiring.ts
 apps/mobile/src/ui/AppText.tsx
 apps/mobile/src/ui/Button.tsx
+apps/mobile/src/ui/Screen.tsx
 apps/mobile/src/ui/index.ts
 apps/mobile/src/ui/tokens-json.d.ts
 apps/mobile/src/ui/tokens.ts
@@ -43,6 +44,7 @@ apps/mobile/test/AccountSummary.test.tsx
 apps/mobile/test/App.test.tsx
 apps/mobile/test/Button.test.tsx
 apps/mobile/test/DataView.test.tsx
+apps/mobile/test/Screen.test.tsx
 apps/mobile/test/bundle-rules.test.ts
 apps/mobile/test/config.test.ts
 apps/mobile/test/guard.test.ts

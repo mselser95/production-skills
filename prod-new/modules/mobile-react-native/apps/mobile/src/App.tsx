@@ -1,27 +1,23 @@
-import { View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppBoundary } from './AppBoundary.tsx';
 import { AccountSummary } from './features/account/AccountSummary.tsx';
 import type { Source } from './shared/source.ts';
 import { StartupError } from './StartupError.tsx';
 import type { ConfigResult } from './shared/config.ts';
-import { AppText, useTheme } from './ui/index.ts';
+import { AppText, Screen } from './ui/index.ts';
 
 export interface AppProps {
   readonly source: Source;
   readonly accountId: number;
 }
 
-/** The frame: the one title of the screen and the account summary, inside the safe area (status bar, notch, home indicator). */
+/** The frame: the one title of the screen and the account summary, inside `Screen` (safe area, page background, scrolling). */
 export function App({ source, accountId }: AppProps) {
-  const theme = useTheme();
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.color.surface.page }}>
-      <View testID="app-frame" style={{ flex: 1, padding: theme.space.inset.lg, gap: theme.space.stack.md }}>
-        <AppText variant="title">Account summary</AppText>
-        <AccountSummary source={source} accountId={accountId} />
-      </View>
-    </SafeAreaView>
+    <Screen testID="app-frame">
+      <AppText variant="title">Account summary</AppText>
+      <AccountSummary source={source} accountId={accountId} />
+    </Screen>
   );
 }
 

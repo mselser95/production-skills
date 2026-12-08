@@ -89,7 +89,7 @@ def app_sources():
 # ---- rules ------------------------------------------------------------------------------------------------------------------------
 RULE_NAMES = ("closed-world", "module-json", "manifest", "deny-list", "pins", "copy-sync", "ds-consumption", "design-tokens", "button-contract", "expo-config",
               "bundle-exposure", "no-dynamic-code", "no-secrets", "lint-config", "metro-babel", "budget", "maestro", "provenance", "no-skip", "guard", "docs",
-              "default-react", "cards", "no-schedule", "tsconfig", "sdk-compat")
+              "default-react", "cards", "no-schedule", "tsconfig", "sdk-compat", "screen-layout")
 
 
 def closed_world():
@@ -249,7 +249,7 @@ def ds_consumption():
         fail("ds-consumption", "tokens.ts must state the rem base it converts at (REM = 16)")
 
 
-RAW_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|PlatformColor|DynamicColorIOS)\s*\(")
+RAW_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|PlatformColor|DynamicColorIOS|processColor)\s*\(|\b[A-Za-z]*[cC]olor[A-Za-z]*\s*[:=]\s*\{?\s*(?:['\"`]|-?\d|0[xX])")
 STYLE_PROPS = ("width|height|minWidth|maxWidth|minHeight|maxHeight|margin|marginTop|marginBottom|marginLeft|marginRight|marginHorizontal|marginVertical|padding|paddingTop|paddingBottom|"
                "paddingLeft|paddingRight|paddingHorizontal|paddingVertical|gap|rowGap|columnGap|top|bottom|left|right|fontSize|lineHeight|letterSpacing|borderWidth|borderRadius|elevation|shadowRadius|zIndex")
 RAW_NUMBER = re.compile(r"\b(?:%s)\s*:\s*-?(?:0*[1-9]\d*|0?\.\d*[1-9]\d*)" % STYLE_PROPS)
@@ -336,8 +336,12 @@ def no_dynamic_code():
             fail("no-dynamic-code", "%s evaluates code from a string" % rel)
         if re.search(r"\brequire\s*\(\s*[^'\"`\s)]|\bimport\s*\(\s*[^'\"`\s)]", c):
             fail("no-dynamic-code", "%s has a dynamic require or import" % rel)
-        if re.search(r"\bconsole\s*\.", c):
-            fail("no-dynamic-code", "%s writes to the console (a log line can hold personal data or a secret)" % rel)
+        if re.search(r"\bconsole\b", c):
+            fail("no-dynamic-code", "%s refers to console, an alias included (a log line can hold personal data or a secret)" % rel)
+        if rel != APP + "/src/shared/wiring.ts" and re.search(r"\bfetch\b|\bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b", c):
+            fail("no-dynamic-code", "%s names a network API (fetch, XMLHttpRequest, WebSocket, sendBeacon) outside the wiring" % rel)
+        if re.search(r"\ballowFontScaling\b|\bmaxFontSizeMultiplier\b", c):
+            fail("screen-layout", "%s switches off or caps font scaling (Dynamic Type)" % rel)
 
 
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\b[sr]k_live_[A-Za-z0-9]{12,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ|\bBearer [A-Za-z0-9._~+/-]{20,}")
@@ -370,7 +374,8 @@ def lint_config():
     need = ("noInlineConfig: true", "reportUnusedDisableDirectives: 'error'", "tseslint.configs.recommended", "reactHooks.configs.flat.recommended", "'@react-native/platform-colors': 'error'",
             "'@react-native/no-deep-imports': 'error'", "'expo/no-dynamic-env-var': 'error'", "'expo/no-env-var-destructuring': 'error'", "'no-eval': 'error'", "'no-new-func': 'error'",
             "'no-implied-eval': 'error'", "ZONES.ui", "ZONES.shared", "ZONES.features", "'@react-native-async-storage/*'", "'react-native-webview'", "'expo-updates'", "'expo-linking'",
-            "callee.object.name='console'", "ImportExpression[source.type!='Literal']", "[property.name='env']")
+            "'no-restricted-globals'", "const GLOBALS = ['console', 'fetch', 'XMLHttpRequest', 'WebSocket']", "NO_RAW_COLOUR", "...NO_DYNAMIC_CODE, ...NO_RAW_COLOUR]", "allowFontScaling", "[property.name='sendBeacon']",
+            "ImportExpression[source.type!='Literal']", "[property.name='env']")
     for n in need:
         if n not in es:
             fail("lint-config", "eslint.config.js must keep `%s`" % n)
@@ -443,7 +448,7 @@ def tests_discipline():
             t = m(rel) or ""
             if not t.startswith("// provenance: "):
                 fail("provenance", "%s: line 1 must be a provenance header" % rel)
-            if re.search(r"\b(it|test|describe)\.(skip|todo|only|failing|skipIf)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\(", t) and rel != APP + "/test/guard.test.ts":
+            if re.search(r"\b(it|test|describe)(\.\w+)*\.(skip|todo|only|failing|skipIf)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\(", t) and rel != APP + "/test/guard.test.ts":
                 fail("no-skip", "%s skips or focuses a test" % rel)
     jc = m(APP + "/jest.config.cjs") or ""
     if "preset: 'jest-expo'" not in jc or re.search(r"passWithNoTests:\s*true", jc) or "passWithNoTests: false" not in jc:
@@ -451,14 +456,29 @@ def tests_discipline():
     guard = m(APP + "/test/guard.test.ts") or ""
     rules = re.findall(r"^  (?:'([a-z-]+)'|([a-z]+)): \(f(?:, l)?\)", m(APP + "/test/support/rules.ts") or "", re.M)
     names = sorted(a or b for a, b in rules)
-    if len(names) < 23:
-        fail("guard", "test/support/rules.ts lists %d rules, the guard has at least 23" % len(names))
+    if len(names) < 25:
+        fail("guard", "test/support/rules.ts lists %d rules, the guard has at least 25" % len(names))
     for n in names:
         if "'%s': {" % n not in guard or ("'%s': (f" % n) in guard:
             fail("guard", "rule %s has no bad/good fixture in test/guard.test.ts" % n)
-    for must in ("raw-colour", "raw-number", "plain-storage", "no-webview", "no-deep-link", "no-updates", "env-by-name", "secret-literal", "cleartext-literal", "no-dynamic-code", "dynamic-require", "no-console", "bare-pressable", "no-skip"):
+    for must in ("screen-root", "font-scaling", "raw-colour", "raw-number", "plain-storage", "no-webview", "no-deep-link", "no-updates", "env-by-name", "secret-literal", "cleartext-literal", "no-dynamic-code", "dynamic-require", "no-console", "bare-pressable", "no-skip"):
         if must not in names:
             fail("guard", "the guard lost the rule %s" % must)
+
+
+def screen_layout():
+    sc = m(APP + "/src/ui/Screen.tsx") or ""
+    for need in ("<SafeAreaView", "<ScrollView", "flex: 1", "backgroundColor: theme.color.surface.page"):
+        if need not in sc:
+            fail("screen-layout", "src/ui/Screen.tsx must keep `%s` (safe area, page background from the theme, scrolling)" % need)
+    for rel in ("src/App.tsx", "src/StartupError.tsx", "src/AppBoundary.tsx"):
+        if not re.search(r"<Screen\b", blank_strings(m(APP + "/" + rel) or "")):
+            fail("screen-layout", "%s must render through <Screen> (every top-level screen: safe area, page background, scrolling)" % rel)
+        if re.search(r"<SafeAreaView\b", m(APP + "/" + rel) or ""):
+            fail("screen-layout", "%s uses SafeAreaView directly: use <Screen>" % rel)
+    st = m(APP + "/test/Screen.test.tsx") or ""
+    if "['light', 'dark']" not in st or "useColorScheme" not in st or "mockScheme" not in st or "surface.page" not in st or "text.primary" not in st:
+        fail("screen-layout", "test/Screen.test.tsx must render every top-level screen in the light AND the dark appearance and assert the page background and the text colour")
 
 
 def sdk_compat():
@@ -473,17 +493,19 @@ def sdk_compat():
 
 def docs():
     r = m("README.md") or ""
-    for h in ("## Use", "## Decisions", "### Pins", "### Parity table", "## Security posture", "## End to end on a device", "## What a team gives up", "## Not proven", "### Over-the-air updates", "### Deep links"):
+    for h in ("## Use", "## Decisions", "### Pins", "### Parity table", "## Security posture", "## End to end on a device", "## What a team gives up", "## Not proven", "### Over-the-air updates", "### Deep links", "## Check on a device"):
         if h not in r:
             fail("docs", "README.md lacks the section `%s`" % h)
     if not re.search(r"\| Aspect \| React `Button` \(web\) \| React Native `Button`", r) or r.count("| Variants |") != 1:
         fail("docs", "README.md lacks the design-system parity table")
-    for phrase in ("No run on a device or a simulator", "No native build", "No store packaging", "No real accessibility run", "eslint-config-expo", "Maestro", "docs.expo.dev"):
+    for phrase in ("expo-system-ui", "split across strings", "without word anchors", "No run on a device or a simulator", "No native build", "No store packaging", "No real accessibility run", "eslint-config-expo", "Maestro", "docs.expo.dev"):
         if phrase not in r:
             fail("docs", "README.md must say `%s`" % phrase)
     ar = m(APP + "/README.md") or ""
     if "this app is the mobile client" not in ar:
         fail("docs", "apps/mobile/README.md must say the app is the mobile client")
+    if "split across strings" not in ar or "without word anchors" not in ar:
+        fail("docs", "apps/mobile/README.md must state the limits of the bundle scan (a split or run-time secret is out of reach; the unanchored patterns can match across strings)")
 
 
 def default_react():
@@ -549,6 +571,7 @@ def main():
     maestro()
     tests_discipline()
     sdk_compat()
+    screen_layout()
     docs()
     default_react()
     cards()

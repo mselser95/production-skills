@@ -56,9 +56,16 @@ const STYLE_PROPS =
   'width|height|minWidth|maxWidth|minHeight|maxHeight|margin|marginTop|marginBottom|marginLeft|marginRight|marginHorizontal|marginVertical|marginStart|marginEnd|padding|paddingTop|paddingBottom|paddingLeft|paddingRight|paddingHorizontal|paddingVertical|paddingStart|paddingEnd|gap|rowGap|columnGap|top|bottom|left|right|fontSize|lineHeight|letterSpacing|borderWidth|borderRadius|borderTopWidth|borderBottomWidth|borderLeftWidth|borderRightWidth|elevation|shadowRadius|shadowOpacity|opacity|zIndex|aspectRatio';
 
 export const RULES: Record<string, Rule> = {
+  // any property or prop whose name has "color" in it (backgroundColor, borderTopColor, tintColor, shadowColor, placeholderTextColor, underlineColorAndroid, color=...)
+  // with a string, template or numeric literal; and the native colour constructors
   'raw-colour': (f, l) =>
     inSrc(f) && f.path !== TOKEN_MODULE
-      ? hit(find(/#[0-9a-fA-F]{3,8}\b/, l.text) || find(/\b(?:rgba?|hsla?|hwb|oklch|oklab|PlatformColor|DynamicColorIOS)\s*\(/, l.text) || find(/\b(?:color|backgroundColor|borderColor|tintColor|shadowColor)\s*:\s*['"`](?!['"`])[a-zA-Z#]/, l.text), `${f.path}: a raw colour: every colour is a theme token`)
+      ? hit(
+          find(/#[0-9a-fA-F]{3,8}\b/, l.text) ||
+            find(/\b(?:rgba?|hsla?|hwb|oklch|oklab|PlatformColor|DynamicColorIOS|processColor)\s*\(/, l.text) ||
+            find(/\b[A-Za-z]*[cC]olor[A-Za-z]*\s*[:=]\s*\{?\s*(?:['"`]|-?\d|0[xX])/, l.text),
+          `${f.path}: a raw colour: every colour is a theme token`,
+        )
       : [],
   'raw-number': (f, l) =>
     inSrc(f) && f.path !== TOKEN_MODULE ? hit(find(new RegExp(`\\b(?:${STYLE_PROPS})\\s*:\\s*-?(?:0*[1-9]\\d*|0?\\.\\d*[1-9]\\d*)`), l.code), `${f.path}: a raw number in a style property: take it from the theme`) : [],
@@ -67,7 +74,7 @@ export const RULES: Record<string, Rule> = {
   'no-dynamic-code': (f, l) =>
     inSrc(f) ? hit(find(/\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(/, l.code) || find(/\bset(?:Timeout|Interval)\s*\(\s*['"`]/, l.text), `${f.path}: evaluates code from a string`) : [],
   'dynamic-require': (f, l) => (inSrc(f) ? hit(find(/\brequire\s*\(\s*[^'"`\s)]|\bimport\s*\(\s*[^'"`\s)]/, l.code), `${f.path}: a dynamic require or import`) : []),
-  'no-console': (f, l) => (inSrc(f) ? hit(find(/\bconsole\s*\./, l.code), `${f.path}: console output (a log line can hold personal data or a secret)`) : []),
+  'no-console': (f, l) => (inSrc(f) ? hit(find(/\bconsole\b/, l.code), `${f.path}: any reference to console, an alias included (a log line can hold personal data or a secret)`) : []),
   'plain-storage': (f, l) => (inSrc(f) ? hit(find(/AsyncStorage|async-storage|\blocalStorage\b|\bsessionStorage\b|react-native-mmkv|\bMMKV\b|kv-store/, l.text), `${f.path}: plain storage (a secret goes through the SecretStore port)`) : []),
   'no-webview': (f, l) => (inSrc(f) ? hit(find(/\bWebView\b|react-native-webview|dom-webview|expo-web-browser|\buse dom\b/, l.text), `${f.path}: a WebView or an embedded browser`) : []),
   'no-deep-link': (f, l) => (inSrc(f) ? hit(find(/\bLinking\b|expo-linking|expo-router|\bopenURL\b|\bsendIntent\b/, l.text), `${f.path}: links in or out (no scheme is declared; an incoming link is untrusted input)`) : []),
@@ -83,8 +90,8 @@ export const RULES: Record<string, Rule> = {
   'secret-literal': (f, l) =>
     hit(find(/-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\b[sr]k_live_[A-Za-z0-9]{12,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ|\bBearer [A-Za-z0-9._~+/-]{20,}|\b(?:password|passwd|secret|api[_-]?key|token)\b\s*[:=]\s*['"][^'"\s]{8,}['"]/i, l.text), `${f.path}: a secret-looking literal`),
   'cleartext-literal': (f, l) => (inSrc(f) && f.path !== 'src/shared/config.ts' ? hit(find(/['"`]http:\/\//, l.text), `${f.path}: a plain http URL literal (only the config's local-origin list names one)`) : []),
-  'network-api': (f, l) => (inSrc(f) ? hit(find(/\bXMLHttpRequest\b|\bWebSocket\b|\bfetch\s*\(|\baxios\b/, l.code), `${f.path}: a network call outside the api-client (the one place that talks to the API)`) : []),
-  'fetch-reference': (f, l) => (inSrc(f) && f.path !== 'src/shared/wiring.ts' ? hit(find(/\.\s*fetch\b|\bfetch\b\s*[,:}]/, l.code), `${f.path}: a reference to fetch outside wiring.ts`) : []),
+  'network-api': (f, l) => (inSrc(f) ? hit(find(/\bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b|\baxios\b/, l.code), `${f.path}: a network API outside the api-client (the one place that talks to the API)`) : []),
+  'fetch-reference': (f, l) => (inSrc(f) && f.path !== 'src/shared/wiring.ts' ? hit(find(/\bfetch\b/, l.code), `${f.path}: any reference to fetch outside wiring.ts (a call, an alias, a property)`) : []),
   'dev-flag': (f, l) => (inSrc(f) && f.path !== 'index.ts' ? hit(find(/\b__DEV__\b/, l.code), `${f.path}: __DEV__ outside index.ts (a security decision made by build mode lives in one place)`) : []),
   'bare-pressable': (f, l) =>
     inSrc(f) && f.path !== 'src/ui/Button.tsx' ? hit(find(/\b(?:Pressable|TouchableOpacity|TouchableHighlight|TouchableWithoutFeedback|TouchableNativeFeedback)\b/, l.code), `${f.path}: a touchable outside ui/Button (every control gets its role and state from Button)`) : [],
@@ -98,7 +105,9 @@ export const RULES: Record<string, Rule> = {
   'source-seam': (f, l) =>
     f.path.startsWith('src/features/') ? hit(find(/@ds-scope\/api-client['"]/, l.text.replace(/import type[^;]*;/g, '')) || find(/\bwiring\b/, l.text), `${f.path}: a feature names an endpoint or the wiring (it takes a Source as a prop)`) : [],
   'no-skip': (f, l) =>
-    f.path.startsWith('test/') && f.path !== 'test/guard.test.ts' ? hit(find(/\b(?:it|test|describe)\s*\.\s*(?:skip|todo|only|failing)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(/, l.code), `${f.path}: a skipped or focused test`) : [],
+    f.path.startsWith('test/') && f.path !== 'test/guard.test.ts' ? hit(find(/\b(?:it|test|describe)(?:\s*\.\s*\w+)*\s*\.\s*(?:skip|todo|only|failing)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\b/, l.code), `${f.path}: a skipped or focused test (any chain: it.only, test.concurrent.only, describe.skip, fit, xit ...)`) : [],
+  'screen-root': (f, l) => (/^src\/[A-Za-z]+\.tsx$/.test(f.path) ? hit(!find(/<Screen\b/, l.code), `${f.path}: a top-level screen file must render through <Screen> (safe area, page background, scrolling)`) : []),
+  'font-scaling': (f, l) => (inSrc(f) ? hit(find(/\ballowFontScaling\b|\bmaxFontSizeMultiplier\b/, l.code), `${f.path}: switches off or caps font scaling (Dynamic Type)`) : []),
   'no-inline-disable': (f) => hit(find(/eslint-(?:disable|enable)|@ts-(?:ignore|nocheck|expect-error)/, f.text), `${f.path}: a comment that switches a check off`),
 };
 

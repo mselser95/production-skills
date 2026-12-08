@@ -1,17 +1,18 @@
 import { Component } from 'react';
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
-import { AppText, useTheme } from './ui/index.ts';
+import { AppText, Screen } from './ui/index.ts';
 
 /** The one fixed message of a crash: nothing of the error is shown or logged, because it can hold anything (a URL, a body, a name). */
 export const CRASH_MESSAGE = 'Something went wrong. Close the app and open it again.';
 
 function Crashed() {
-  const theme = useTheme();
   return (
-    <View testID="crash" accessible accessibilityRole="alert" style={{ padding: theme.space.inset.lg }}>
-      <AppText>{CRASH_MESSAGE}</AppText>
-    </View>
+    <Screen testID="crash">
+      <View accessible accessibilityRole="alert">
+        <AppText>{CRASH_MESSAGE}</AppText>
+      </View>
+    </Screen>
   );
 }
 

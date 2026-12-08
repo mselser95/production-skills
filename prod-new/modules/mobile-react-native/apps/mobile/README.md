@@ -26,7 +26,7 @@ does not need it (`src/ui/tokens-json.d.ts` declares its shape; `test/tokens.tes
   `expoSecureStore.ts` (the port and the keychain adapter). `source.ts`, `remote.ts`, `openRemote.ts`, `useRemote.ts`, `locale.ts` and `wiring.ts` are web-react's files, byte for byte.
 - `src/features/account/`: the screen. Takes a `Source` as a prop, writes all four states, and words every error in `ErrorNotice.tsx`.
 - The zones are ESLint `no-restricted-imports` rules (`eslint.config.js`): ui imports no shared/feature; shared imports no ui/feature; a feature imports ui only through `src/ui/index.ts` and never the wiring.
-- `test/guard.test.ts` runs the rules of `test/support/rules.ts` (raw colour or number in a style, secrets, plain storage, WebView, links, OTA updates, dynamic code, console, environment by name, ...) over the real source and over a bad and a good fixture per rule.
+- `test/guard.test.ts` runs the rules of `test/support/rules.ts` (raw colour of any `*Color` property or prop, raw number in a style, a top-level screen outside `Screen`, font scaling off, secrets, plain storage, WebView, links, OTA updates, dynamic code, console, environment by name, ...) over the real source and over a bad and a good fixture per rule.
 - `e2e/maestro/*.yaml` are the device flows (opt in; never run by a gate), `e2e/fake-api.ts` answers the recorded fixtures for them.
 
 ## Adding a screen
@@ -37,5 +37,9 @@ does not need it (`src/ui/tokens-json.d.ts` declares its shape; `test/tokens.tes
 4. A second screen needs navigation: add it as a decision (the README of the module says why this template has none).
 
 Environment: `EXPO_PUBLIC_API_BASE_URL` only (see `.env.example`); an `EXPO_PUBLIC_` variable is copied into the JavaScript bundle that ships on the device, never put a secret there.
+
+Bundle scan limits: `pnpm run bundle` reads the bytes of the export for secret-looking strings (private key blocks, cloud and token prefixes, JWTs, bearer strings, credentials in URLs). It has two limits, stated plainly: a secret split across strings, or built at run time (`['AK', 'IA'].join('')`), is out of reach, and the patterns are used without word anchors (Hermes packs its strings back to back, so an anchored pattern missed a planted key), which means the Bearer and credential-in-URL patterns can match across two neighbouring strings of the packed table once a team adds sign-in. That fails closed: the cost is noise, not a hole.
+
+Every top-level screen is a `<Screen>` (`src/ui/Screen.tsx`): safe area, the theme's page background, a scroll view. Dark mode on Android also needs `expo-system-ui`, which is not installed (module README, "Check on a device").
 
 Not proven here: everything that needs a device or a simulator (see the module README, "Not proven").
