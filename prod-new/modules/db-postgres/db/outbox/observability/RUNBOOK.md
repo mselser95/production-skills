@@ -59,6 +59,55 @@ Check the sink first (broker reachable, credentials, a topic that does not exist
 limit). When the sink recovers, the backed-off rows are retried on their own; nothing needs requeueing unless they
 already went poison.
 
+## OutboxKeyBusy
+
+The relay published a key's head and then found the key's writer still open (the writer holds the key's advisory lock from its insert to its
+commit), so it could not mark the row: the row is delivered AGAIN after the key's backoff (1 s, doubling per consecutive busy mark of the key to
+30 s: `--busy-backoff-base`, `--busy-backoff-cap`; the delay is written to the row's `next_attempt_at`, so every relay honours it and a relay
+restart forgets only the doubling), with the same `dedup_key`: a duplicate for the consumer, never a loss. A few busy marks are a writer that
+was open for milliseconds; a SUSTAINED rate is a writer that does not commit. Who holds the key (superuser or a role that may read
+`pg_stat_activity`; the key's lock id is `outbox.key_lock_id('<key>')`, an advisory lock is `classid` = its high 32 bits and `objid` = its low 32 bits):
+
+```sql
+SELECT a.pid, a.usename, a.application_name, a.state, now() - a.xact_start AS open_for, left(a.query, 80) AS last_query
+FROM pg_locks AS l JOIN pg_stat_activity AS a ON a.pid = l.pid
+CROSS JOIN (SELECT outbox.key_lock_id('<key>') AS k) AS x
+WHERE l.locktype = 'advisory' AND l.objsubid = 1 AND l.granted
+  AND l.classid::bigint = (x.k >> 32) & 4294967295 AND l.objid::bigint = x.k & 4294967295;
+```
+
+A holder that is not the application's writer role or the relay (any other `usename`) took the key's lock with an advisory-lock built-in it should not be able to call: check the ACL of the built-ins (README, "Who can hold a key's lock"). `state = 'idle in transaction'` with a large `open_for` is an application that inserted its event and never committed (a stuck request, a leaked
+connection, a debugger): the writer's own `idle_in_transaction_session_timeout` should end it; end it now with `SELECT pg_terminate_backend(<pid>)`
+(its business transaction rolls back with it: that is the point of the outbox). The writers of that key queue behind it (their `lock_timeout` is 2 s),
+and every later event of the key waits behind the duplicated head. If the key is held by the RELAY's own backend (`application_name` of the relay)
+the mark is in flight: it ends with its transaction.
+
+## OutboxInvariantProbeSkipped
+
+The headless-key probe (see OutboxHeadlessKeys) reads every unpublished row; it runs every `--invariant-seconds` under its own statement timeout
+(`--invariant-timeout-seconds`, 5 s) and a probe that hits it is skipped and counted, never a failed cycle. Measured at 200000 unpublished rows it
+takes about 100 ms (README, "The headless probe"), so it exceeding 5 s means the table is far larger than that or the server is starved: check
+`SELECT count(*) FROM outbox.outbox WHERE published_at IS NULL`, the backlog alerts, and the host. Until it runs again `outbox_headless_keys` keeps its
+last value, so OutboxHeadlessKeys cannot be trusted: run the probe query of that section by hand.
+
+## An existing index is not the one a migration file creates
+
+Not an alert: the runner's refusal `an index named <schema>.<name> exists and is valid but is NOT the one this file creates`. A no-transaction
+migration builds its index CONCURRENTLY; if a valid index of that name already exists (a run that died after the build, or a hand-made one) the
+runner records the file instead of building again, but only when the existing definition is what the file would create. The comparison is the
+server's own: the file's statement is built on an empty scratch copy of the table (one rolled-back transaction) and both definitions are compared as `pg_get_indexdef` prints them,
+so spelling differences (an implicit `USING btree`, default operator classes, `ASC NULLS LAST`, quoting, case, the cast and parentheses of a predicate)
+are not differences; a different column, order, predicate, uniqueness, access method, operator class, collation, `INCLUDE` or storage parameter is.
+The refusal prints both definitions. The way out, as the index's owner (the migrator):
+
+```sql
+SELECT pg_get_indexdef('<schema>.<name>'::regclass);        -- compare with the file
+DROP INDEX CONCURRENTLY <schema>.<name>;                     -- the file's index is then built by the next run
+```
+
+then run the migration again, or keep the existing index and change the file's index NAME (a new name builds a new index; drop the old one when no query needs it).
+Nothing was recorded by the refused run.
+
 ## OutboxPoisonRows
 
 At least one row exhausted its attempts. It is skipped, and every later event of the SAME key waits behind it
@@ -79,7 +128,7 @@ SELECT id, key, seq, topic, attempts, last_error, created_at FROM outbox.outbox 
 A key has unpublished rows and none of them is flagged `head`, so the relay never claims it. The table's triggers and the key lock keep
 this from happening (the live stress and race cases attack it); if it fires, something bypassed them (a superuser with
 `session_replication_role = replica`, a restore, a direct edit of `head`). Find the keys (it reads every unpublished row: the cost is one
-index scan of the partial `(key, seq)` index, fine at the sizes this table is for, and the relay runs it only every `--invariant-seconds`):
+scan of the unpublished rows, about 100 ms at 200000 of them; the relay runs it only every `--invariant-seconds` and under its own timeout, see OutboxInvariantProbeSkipped):
 
 ```sql
 SELECT u.key, count(*) AS unpublished, min(u.seq) AS first_seq

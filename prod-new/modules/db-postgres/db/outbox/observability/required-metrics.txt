@@ -10,3 +10,5 @@ outbox_relay_up                           # alert OutboxRelayNotRunning: 1 while
 outbox_relay_last_cycle_timestamp_seconds # alert OutboxRelayNotRunning: unix time of the last completed loop; a killed relay stops updating it
 outbox_headless_keys                      # alert OutboxHeadlessKeys: keys with unpublished rows and no head (the relay evaluates it every --invariant-seconds)
 outbox_relay_expected                     # alert OutboxRelayNotRunning: written by the OPERATOR, not the relay: 0 while a relay is deliberately scaled to zero; absent or 1 means a relay must run
+outbox_relay_key_busy_total               # alert OutboxKeyBusy: marks skipped because the key's writer was still open (the head is delivered again after its backoff)
+outbox_relay_invariant_skipped_total      # alert OutboxInvariantProbeSkipped: headless-key probes that exceeded --invariant-timeout-seconds

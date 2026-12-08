@@ -1,3 +1,4 @@
+using Svc.Orchestration;
 using Svc.Shell;
 using Svc.Shell.Platform;
 
@@ -27,8 +28,9 @@ try
     await app.RunAsync();
     return 0;
 }
-catch (ConfigException e)
+catch (Exception e) when (BootFailure.Of(e) is not null)
 {
-    await Console.Error.WriteLineAsync($"config error: {e.Message}");
-    return 2;
+    var failure = BootFailure.Of(e)!.Value;
+    await Console.Error.WriteLineAsync(failure.Message);
+    return failure.Code;
 }

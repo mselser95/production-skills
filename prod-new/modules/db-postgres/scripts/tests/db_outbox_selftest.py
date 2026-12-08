@@ -95,7 +95,7 @@ COMPOSE = "compose.outbox.yml"
 
 # (name, edits, expected rule, expected message fragment)
 MUT = [
-    ("mig: a gap in the numbering", [(MIG2, "", None), ("outbox/migrations/0003_x.sql", None, "CREATE TABLE outbox.x (a int);\n")], "MIG-FILES", "contiguous"),
+    ("mig: a gap in the numbering", [(MIG2, "", None), ("outbox/migrations/0005_x.sql", None, "CREATE TABLE outbox.x (a int);\n")], "MIG-FILES", "contiguous"),
     ("mig: a GRANT in a migration", [(MIG1, "ALTER TABLE outbox.outbox SET (", "GRANT SELECT ON outbox.outbox TO app_ro;\nALTER TABLE outbox.outbox SET (")], "MIG-FILES", "GRANT"),
     ("mig: a DROP in a migration", [(MIG2, "CREATE FUNCTION outbox.guard_insert", "DROP TABLE outbox.nothing;\nCREATE FUNCTION outbox.guard_insert")], "MIG-FILES", "DROP"),
     ("mig: transaction control in a migration", [(MIG2, "CREATE FUNCTION outbox.guard_insert", "BEGIN;\nCREATE FUNCTION outbox.guard_insert")], "MIG-FILES", "transaction control"),
@@ -128,21 +128,23 @@ MUT = [
     ("guards: the key lock derivation drifts in the helper", [(MIG2, "SELECT pg_advisory_xact_lock(outbox.key_lock_id(k))", "SELECT pg_advisory_xact_lock(hashtextextended(k, 1))")], "GUARDS", "one derivation of the key lock"),
     ("index: the one-head unique index dropped", [(MIG1, "CREATE UNIQUE INDEX outbox_one_head_idx ON outbox.outbox (key) WHERE head AND published_at IS NULL;\n", "")], "INDEX", "two heads"),
     ("index: the one-head index is not unique", [(MIG1, "CREATE UNIQUE INDEX outbox_one_head_idx", "CREATE INDEX outbox_one_head_idx")], "INDEX", "two heads"),
-    ("relay-sql: the mark does not try the key lock", [(RELAY, "AND outbox.try_lock_key(o.key);", "AND true;")], "RELAY-SQL", "try the key lock"),
+    ("relay-sql: the mark does not try the key lock", [(RELAY, "WHERE outbox.try_lock_key(b.key);", "WHERE true;")], "RELAY-SQL", "try_lock_key(b.key)"),
     ("relay-flow: the mark before the lock", [(RELAY, "self.s.query(LOCK_SQL.format(", "self.s.query(MARK_SQL.format(")], "RELAY-FLOW", "key locks (LOCK_SQL)"),
-    ("mig: an overload of the definer guard", [("outbox/migrations/0003_ovl.sql", None, "CREATE FUNCTION outbox.guard_insert(i integer) RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ BEGIN RETURN NULL; END $fn$;\n")], "MIG-FILES", "no arguments"),
+    ("mig: an overload of the definer guard", [("outbox/migrations/0004_ovl.sql", None, "CREATE FUNCTION outbox.guard_insert(i integer) RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ BEGIN RETURN NULL; END $fn$;\n")], "MIG-FILES", "no arguments"),
     ("guards: the promote trigger dropped", [(MIG2, "CREATE TRIGGER outbox_promote_head AFTER UPDATE OF published_at ON outbox.outbox\n  FOR EACH ROW WHEN (OLD.published_at IS NULL AND NEW.published_at IS NOT NULL) EXECUTE FUNCTION outbox.promote_head();\n", "")], "GUARDS", "promote_head"),
     ("guards: the promote function picks the wrong row", [(MIG2, "ORDER BY n.seq LIMIT 1", "ORDER BY n.seq DESC LIMIT 1")], "GUARDS", "promote_head must take"),
     ("guards: the definer guard is executable by PUBLIC (the REVOKE dropped)", [(MIG2, "REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;\n", "")], "GUARDS", "REVOKE EXECUTE ON FUNCTION outbox.guard_insert"),
     ("mig: a REVOKE of something else", [(MIG2, "REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;", "REVOKE ALL ON TABLE outbox.outbox FROM app_rw;")], "MIG-FILES", "REVOKE"),
-    ("mig: a definer function that is not the allowlisted guard", [("outbox/migrations/0003_def.sql", None, "CREATE FUNCTION outbox.other() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;\n")], "MIG-FILES", "SECURITY DEFINER is allowed only for"),
+    ("mig: a definer function that is not the allowlisted guard", [("outbox/migrations/0004_def.sql", None, "CREATE FUNCTION outbox.other() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;\n")], "MIG-FILES", "SECURITY DEFINER is allowed only for"),
     ("mig: the guard's search_path widened to public", [(MIG2, "SET search_path = pg_catalog, pg_temp AS $fn$\nBEGIN\n  PERFORM", "SET search_path = pg_catalog, public AS $fn$\nBEGIN\n  PERFORM")], "MIG-FILES", "exactly one `SET search_path"),
-    ("mig: the guard body single-quoted", [("outbox/migrations/0003_sq.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'BEGIN RETURN NEW; END';\n")], "MIG-FILES", "dollar-quoted"),
+    ("mig: the guard body single-quoted", [("outbox/migrations/0004_sq.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS 'BEGIN RETURN NEW; END';\n")], "MIG-FILES", "dollar-quoted"),
     ("guards: the insert guard stops serialising a key", [(MIG2, "  PERFORM outbox.lock_key(NEW.key);\n  IF NEW.seq <=", "  IF NEW.seq <=")], "GUARDS", "outbox.lock_key(NEW.key)"),
     ("guards: the insert guard stops refusing a low seq", [(MIG2, "IF NEW.seq <= (SELECT max(o.seq)", "IF NEW.seq < 0 AND NEW.seq <= (SELECT max(o.seq)")], "GUARDS", "not above"),
     ("guards: the delete trigger dropped", [(MIG2, "CREATE TRIGGER outbox_guard_delete BEFORE DELETE ON outbox.outbox\n  FOR EACH ROW EXECUTE FUNCTION outbox.guard_delete();\n", "")], "GUARDS", "BEFORE DELETE"),
     ("guards: the delete function refuses the wrong rows", [(MIG2, "IF OLD.published_at IS NULL THEN", "IF OLD.published_at IS NOT NULL THEN")], "GUARDS", "guard_delete must RAISE"),
     ("guards: the update trigger is AFTER", [(MIG2, "CREATE TRIGGER outbox_guard_update BEFORE UPDATE", "CREATE TRIGGER outbox_guard_update AFTER UPDATE")], "GUARDS", "BEFORE UPDATE"),
+    ("roles: one built-in advisory lock signature is not revoked", [(ROLES, "REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock_shared(integer, integer) FROM PUBLIC;\n", "")], "ROLES", "all 16 built-in advisory lock functions"),
+    ("roles: the writer is granted the built-in advisory lock", [(ROLES, "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_outbox_relay;\n", "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_outbox_relay;\nGRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO app_rw;\n")], "ROLES", "granted to exactly the relay"),
     ("roles: the writer may also UPDATE", [(ROLES, "FOR ROLE app_migrator IN SCHEMA outbox GRANT INSERT ON TABLES TO app_rw;", "FOR ROLE app_migrator IN SCHEMA outbox GRANT INSERT, UPDATE ON TABLES TO app_rw;")], "ROLES", "for app_rw must be exactly ['INSERT']"),
     ("roles: the relay may also INSERT", [(ROLES, "FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT, UPDATE, DELETE ON TABLES TO app_outbox_relay;", "FOR ROLE app_migrator IN SCHEMA outbox GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_outbox_relay;")], "ROLES", "for app_outbox_relay must be exactly"),
     ("roles: the relay gets ALL", [(ROLES, "FOR ROLE app_owner IN SCHEMA outbox GRANT SELECT, UPDATE, DELETE ON TABLES TO app_outbox_relay;", "FOR ROLE app_owner IN SCHEMA outbox GRANT ALL ON TABLES TO app_outbox_relay;")], "ROLES", "created by app_owner for app_outbox_relay"),
@@ -185,7 +187,7 @@ MUT = [
     ("claims: README promises a monotone order again", [("outbox/README.md", "eligibility, not a publish order", "monotone (txid, id) publish order")], "CLAIMS", "promises a monotone"),
     ("claims: relay.py promises it again", [(RELAY, "NOT a publish order", "non-decreasing (txid, id) order")], "CLAIMS", "promises a monotone"),
     ("claims: CLIENT.md drops the high-water-mark warning", [(CLIENT, "keep **no high-water mark** on", "keep a mark on")], "CLAIMS", "high-water mark"),
-    ("guards: a later migration redefines guard_update weaker (the LAST definition is judged)", [("outbox/migrations/0003_weaker.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_update() RETURNS trigger LANGUAGE plpgsql AS $fn$\nBEGIN\n  IF NEW.id IS DISTINCT FROM OLD.id THEN\n    RAISE EXCEPTION 'x';\n  END IF;\n  RETURN NEW;\nEND\n$fn$;\n")], "GUARDS", "guard_update must compare"),
+    ("guards: a later migration redefines guard_update weaker (the LAST definition is judged)", [("outbox/migrations/0004_weaker.sql", None, "CREATE OR REPLACE FUNCTION outbox.guard_update() RETURNS trigger LANGUAGE plpgsql AS $fn$\nBEGIN\n  IF NEW.id IS DISTINCT FROM OLD.id THEN\n    RAISE EXCEPTION 'x';\n  END IF;\n  RETURN NEW;\nEND\n$fn$;\n")], "GUARDS", "guard_update must compare"),
     ("compose: the overlay publishes a port", [(COMPOSE, "  db:\n", "  db:\n    ports: [\"5432:5432\"]\n")], "COMPOSE", "may only gain"),
     ("compose: the secret is not mounted", [(COMPOSE, "    secrets:\n      - db_outbox_relay_password\n", "")], "COMPOSE", "gain exactly the secret"),
     ("compose: a bootstrap mount is writable", [(COMPOSE, "./outbox/bootstrap:/bootstrap-outbox:ro", "./outbox/bootstrap:/bootstrap-outbox:rw")], "COMPOSE", "read-only outbox bootstrap mounts"),
@@ -206,7 +208,7 @@ HONEST = [
     ("keywords in lower case and a comment inside the table", [(MIG1, "  topic           text        NOT NULL CHECK (topic <> ''),\n", "  topic           text        not null check (topic <> ''), -- the destination\n")]),
     ("a storage option tuned within bounds", [(MIG1, "autovacuum_vacuum_scale_factor = 0.01", "autovacuum_vacuum_scale_factor = 0.02"), (MIG1, "autovacuum_vacuum_threshold = 1000", "autovacuum_vacuum_threshold = 2000")]),
     ("an index written with quoted, qualified names", [(MIG1, "CREATE INDEX outbox_published_idx ON outbox.outbox (published_at) WHERE published_at IS NOT NULL;", 'CREATE INDEX "outbox_published_idx" ON "outbox"."outbox" ("published_at") WHERE "published_at" IS NOT NULL;')]),
-    ("a new migration adding an index and a nullable column", [("outbox/migrations/0003_outbox_topic_idx.sql", None, "CREATE INDEX outbox_topic_idx ON outbox.outbox (topic);\nALTER TABLE outbox.outbox ADD COLUMN IF NOT EXISTS note text;\n")]),
+    ("a new migration adding an index and a nullable column", [("outbox/migrations/0004_outbox_topic_idx.sql", None, "CREATE INDEX outbox_topic_idx ON outbox.outbox (topic);\nALTER TABLE outbox.outbox ADD COLUMN IF NOT EXISTS note text;\n")]),
     ("the claim reformatted, lower-cased and commented", [(RELAY, "FOR UPDATE OF o SKIP LOCKED;", "for update of o\n  skip locked; /* the lock is the point */"), (RELAY, "ORDER BY o.txid, o.id\n", "order by o.txid,\n   o.id\n")]),
     ("a helper added to the relay", [(RELAY, "class SinkError(Exception):", "def helper():\n    return 1\n\n\nclass SinkError(Exception):")]),
     ("the example transaction on another business table, lower case", [(CLIENT, "UPDATE app.orders SET status = 'paid', version = version + 1 WHERE id = 42 RETURNING version;", "update app.invoices set state = 'paid', version = version + 1 where id = 42 returning version;")]),
@@ -258,14 +260,20 @@ def section_relay_mutants():
     cells = [x.split("\t")[:2] for x in ln]
     files = {x.split("\t")[0]: x.split("\t")[2] for x in ln}
     live = subprocess.run([sys.executable, "-B", "-I", os.path.join(DB, "outbox", "relay", "live_test.py"), "--list"], capture_output=True, text=True).stdout.split()
-    say("ok" if len(cells) == 12 else "fail", "mutants.py lists the twelve behaviour mutants", str(len(cells)))
+    say("ok" if len(cells) == 22 else "fail", "mutants.py lists the twenty-two behaviour mutants", str(len(cells)))
     say("ok" if len(set(live)) == len(live) and live else "fail", "live_test.py lists its cases once each (%d)" % len(live))
     for name, cell in cells:
         say("ok" if cell in live else "fail", "mutant %s attacks a live case that exists" % name, cell)
     expect = {"mark-before-publish": ("RELAY-FLOW", "store.finish"), "no-skip-locked": ("RELAY-SQL", "SKIP LOCKED"),
               "cleanup-without-published-predicate": ("RELAY-SQL", "cleanup"), "order-by-id-without-horizon": ("RELAY-SQL", "pg_snapshot_xmin"),
               "no-head-of-line": ("RELAY-SQL", "o.head"), "cleanup-own-predicate-trigger-off": ("RELAY-SQL", "cleanup"), "claim-walks-the-whole-backlog": ("RELAY-SQL", "o.head"), "claim-walks-every-key": ("RELAY-SQL", "read the table directly"), "insert-guard-removed": ("GUARDS", "guard_insert"),
-              "promote-without-key-lock": ("GUARDS", "FIRST"), "unique-head-index-removed": ("INDEX", "two heads"), "head-guard-rule-removed": ("GUARDS", "direct change")}
+              "promote-without-key-lock": ("GUARDS", "FIRST"), "unique-head-index-removed": ("INDEX", "two heads"), "head-guard-rule-removed": ("GUARDS", "direct change"),
+              "promote-without-key-lock-stress": ("GUARDS", "FIRST"), "lock-before-id-test": ("RELAY-SQL", "MATERIALIZED"),
+              "lock-held-across-the-sink": ("RELAY-FLOW", "LOCK_SQL is used outside"), "lock-functions-left-public": ("GUARDS", "REVOKE EXECUTE ON FUNCTION outbox.lock_key"),
+              "advisory-builtin-left-public": ("ROLES", "all 16 built-in advisory lock functions")}
+    # behaviours only a live server can show: the static check cannot see them, so the mutant must APPLY (exactly once, the file changes) and the
+    # static check must stay clean on the mutated copy (the claim is "caught live, not here", never an unchecked pass)
+    live_only = {"no-busy-backoff", "headless-probe-without-timeout", "index-compare-accepts-any-index", "index-compare-whole-definition", "index-compare-ignores-relation"}
     for name, cell in cells:
         d = os.path.join(tmp, "rm_" + name)
         shutil.copytree(base, d)
@@ -276,6 +284,9 @@ def section_relay_mutants():
             continue
         say("ok", "mutant %s applies exactly once and changes the file" % name)
         rc, out = run_check(os.path.join(d, "db"))
+        if name in live_only:
+            say("ok" if rc == 0 else "fail", "mutant %s is invisible to the static check and left to its live case %s" % (name, cell), out.strip()[:200] if rc else "")
+            continue
         rule, frag = expect[name]
         hit = [x for x in out.splitlines() if x.startswith("FAIL " + rule) and frag in x]
         say("ok" if rc == 1 and hit else "fail", "mutant %s is RED under %s" % (name, rule), out.strip()[:200] if not hit else "")
@@ -286,7 +297,7 @@ def section_relay_mutants():
     say("ok" if p.returncode == 1 and any("crash_between_publish_and_mark" in x or "crash_during_publish" in x or "publishes_each_row" in x for x in red) else "fail",
         "mutant mark-before-publish turns a model case RED (the loss vector)", "rc=%d %s" % (p.returncode, red[:2]))
     p = subprocess.run([sys.executable, "-B", "-I", os.path.join(base, "db", "outbox", "relay", "test_relay_model.py")], capture_output=True, text=True)
-    say("ok" if p.returncode == 0 and re.search(r"\b14 passed, 0 failed", p.stdout) else "fail", "the model tests are green on the unmutated copy (control)", p.stdout.strip().splitlines()[-1] if p.stdout else p.stderr[:200])
+    say("ok" if p.returncode == 0 and re.search(r"\b15 passed, 0 failed", p.stdout) else "fail", "the model tests are green on the unmutated copy (control)", p.stdout.strip().splitlines()[-1] if p.stdout else p.stderr[:200])
 
 
 def section_wrapper_lint():
@@ -294,7 +305,7 @@ def section_wrapper_lint():
              ("a non-transactional concurrent index with a lock_timeout", "-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS outbox_x_idx ON outbox.outbox (topic);\n", 0, "OK"),
              ("a concurrent index without a lock_timeout", "-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS outbox_x_idx ON outbox.outbox (topic);\n", 1, "NO-LOCK-TIMEOUT"))
     for name, body, want_rc, frag in cases:
-        d, err = prepare("w_" + re.sub(r"[^a-z]+", "_", name)[:30], [("outbox/migrations/0003_x_idx.sql", None, body)])
+        d, err = prepare("w_" + re.sub(r"[^a-z]+", "_", name)[:30], [("outbox/migrations/0004_x_idx.sql", None, body)])
         p = subprocess.run(["bash", os.path.join(SCRIPTS, "db-outbox-check.sh"), "--db-dir", d], capture_output=True, text=True)
         out = p.stdout + p.stderr
         say("ok" if (p.returncode == want_rc and frag in out) else "fail", "wrapper (check + migration lint): %s -> rc %d" % (name, want_rc), "rc=%d %s" % (p.returncode, out.strip()[-160:]))
@@ -309,6 +320,10 @@ def section_sql_and_runner():
                        ("ALTER TABLE t SET (fillfactor = 70);", "ALTER TABLE SET ("), ("SET lock_timeout = '3s';", "SET timeout"), ("SET LOCAL statement_timeout TO '1min';", "SET timeout"),
                        ("CREATE TABLE t (a int[], b int DEFAULT 1::int);", "CREATE TABLE"), ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$ BEGIN RETURN NEW; END $fn$;", "CREATE FUNCTION"),
                        ("CREATE TABLE t (a int[], b int DEFAULT 1); CREATE VIEW v AS SELECT a[1:2] FROM t;", "CREATE TABLE"), ("REVOKE EXECUTE ON FUNCTION outbox.guard_insert() FROM PUBLIC;", "REVOKE EXECUTE (definer)"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.lock_key(text) FROM PUBLIC;", "REVOKE EXECUTE (lock function)"), ("revoke all privileges on function outbox.try_lock_key ( TEXT ) from public;", "REVOKE EXECUTE (lock function)"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay;", "GRANT EXECUTE (lock function)"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "app_outbox_relay";', "GRANT EXECUTE (lock function)"), ("GRANT EXECUTE ON FUNCTION outbox.lock_key(k text) TO app_outbox_relay;", "GRANT EXECUTE (lock function)"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.try_lock_key(k text) FROM PUBLIC;", "REVOKE EXECUTE (lock function)"), ("grant execute on function outbox.try_lock_key(text) to app_outbox_relay;", "GRANT EXECUTE (lock function)"),
                        ("-- migrate:no-transaction\nCREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "CREATE INDEX CONCURRENTLY"), ("-- migrate:no-transaction\nSET statement_timeout TO '10min';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON outbox.t (a) WHERE note = 'CONCURRENTLY';", "CREATE INDEX CONCURRENTLY"),
                        ("-- migrate:no-transaction\nSET lock_timeout = '3s';\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "CREATE INDEX CONCURRENTLY"), ("COMMENT ON TABLE t IS 'x';", "COMMENT"), ("CREATE TRIGGER x BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();", "CREATE TRIGGER")):
         ok, bad = S.parse_migration(text)
@@ -333,6 +348,34 @@ def section_sql_and_runner():
                        ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
                        ("CREATE FUNCTION outbox.guard_insert() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$ BEGIN RETURN NEW; END $$;", "exactly one `SET search_path"),
                        ("REVOKE EXECUTE ON FUNCTION outbox.other() FROM PUBLIC;", "only `REVOKE EXECUTE"),
+                       # the function privilege statements: exactly the allowlisted shapes and nothing broader (each of these is a plausible widening)
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_rw;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO PUBLIC;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay2;", "only `REVOKE EXECUTE"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "APP_OUTBOX_RELAY";', "only `REVOKE EXECUTE"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "app_rw";', "only `REVOKE EXECUTE"),
+                       ('GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO "app_outbox_relay", app_rw;', "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(k int) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(k text, j text) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay, app_rw;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_rw -- app_outbox_relay\n;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay WITH GRANT OPTION;", "only `REVOKE EXECUTE"),
+                       ("GRANT ALL ON FUNCTION outbox.lock_key(text) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.guard_insert() TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.other(text) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(int) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text, text) TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key() TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ('GRANT EXECUTE ON FUNCTION "outbox"."lock_key"(text) TO app_outbox_relay;', "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA outbox TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("GRANT EXECUTE ON FUNCTION outbox.lock_key(text) TO app_outbox_relay GRANTED BY app_owner;", "only `REVOKE EXECUTE"),
+                       ("GRANT USAGE ON SCHEMA outbox TO app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.lock_key(text) FROM PUBLIC CASCADE;", "only `REVOKE EXECUTE"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.lock_key(text) FROM app_outbox_relay;", "only `REVOKE EXECUTE"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.lock_key(text) FROM PUBLIC, app_rw;", "only `REVOKE EXECUTE"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.lock_key(text, text) FROM PUBLIC;", "only `REVOKE EXECUTE"),
+                       ("REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION outbox.lock_key(text) FROM PUBLIC;", "only `REVOKE EXECUTE"),
+                       ("REVOKE EXECUTE ON FUNCTION outbox.guard_insert(text) FROM PUBLIC;", "only `REVOKE EXECUTE"),
                        ("CREATE FUNCTION outbox.guard_insert(i integer) RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ BEGIN RETURN NULL; END $$;", "no arguments"),
                        ("-- migrate:no-transaction\nCREATE TABLE index_concurrently (a int);\nCREATE INDEX CONCURRENTLY IF NOT EXISTS i ON app.t (a);", "not CREATE [UNIQUE] INDEX CONCURRENTLY"),
                        ("-- migrate:no-transaction\nCREATE INDEX x ON app.t (a) WHERE note = 'CONCURRENTLY';", "not CREATE [UNIQUE] INDEX CONCURRENTLY"),
@@ -376,7 +419,7 @@ def section_sql_and_runner():
     import hashlib
     say("ok" if f[0][0] == 1 and f[0][2] == hashlib.sha256(b"CREATE TABLE t (a int);\n").hexdigest() else "fail", "runner reads a good directory and checksums the file bytes")
     real = M.load_files(os.path.join(DB, "outbox", "migrations"))
-    say("ok" if [x[1] for x in real] == ["0001_outbox.sql", "0002_outbox_guards.sql"] else "fail", "the real migrations load through the runner's own reader", str([x[1] for x in real]))
+    say("ok" if [x[1] for x in real] == ["0001_outbox.sql", "0002_outbox_guards.sql", "0003_outbox_lock_acl.sql"] else "fail", "the real migrations load through the runner's own reader", str([x[1] for x in real]))
     for argv, rc, frag in (([], 2, ""), (["--stream", "Bad", "--dir", d, "--psql-argv-json", "[\"psql\"]"], 2, "stream"),
                            (["--stream", "x", "--dir", d, "--psql-argv-json", "not json"], 2, "JSON"),
                            (["--stream", "x", "--dir", os.path.join(tmp, "nope"), "--psql-argv-json", "[\"true\"]"], 1, "REFUSE: dir")):
@@ -456,7 +499,7 @@ def section_session():
 def section_model_and_promtool():
     p = subprocess.run([sys.executable, "-B", "-I", os.path.join(DB, "outbox", "relay", "test_relay_model.py")], capture_output=True, text=True)
     last = p.stdout.strip().splitlines()[-1] if p.stdout.strip() else p.stderr[:200]
-    say("ok" if p.returncode == 0 and "14 passed, 0 failed" in last else "fail", "relay model tests: %s" % last)
+    say("ok" if p.returncode == 0 and "15 passed, 0 failed" in last else "fail", "relay model tests: %s" % last)
     pt = shutil.which("promtool")
     if not pt:
         say("skip", "promtool test rules on the outbox alerts", "no promtool on PATH; scripts/db-outbox-live.sh runs it in the pinned image")

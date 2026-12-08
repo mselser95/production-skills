@@ -77,6 +77,13 @@ class ServiceTest {
     assertEquals("recovering\n", call(p, "GET", "/readyz").body());
     ledger.recover(java.util.List.of());
     assertEquals(200, call(p, "GET", "/readyz").statusCode());
+    // an embedder's second recover is refused and takes nothing down
+    try {
+      ledger.recover(java.util.List.of());
+    } catch (IllegalStateException expected) {
+      // refused
+    }
+    assertEquals(200, call(p, "GET", "/readyz").statusCode());
     api.stop(1);
 
     LedgerService bad = new LedgerService(e -> {}, obs, 4);
@@ -93,6 +100,28 @@ class ServiceTest {
     assertEquals("recovery failed\n", call(p2, "GET", "/readyz").body());
     assertEquals(200, call(p2, "GET", "/healthz").statusCode());
     api2.stop(1);
+    obs.close();
+  }
+
+  @Test
+  void aCommandBeforeRecoveryGets503AndChangesNothingThenAppliesOnce() throws Exception {
+    Config cfg = Config.from(Map.of("SVC_PORT", "0", "SVC_DRAIN_MILLIS", "0"));
+    Logs logs = new Logs(new PrintStream(new ByteArrayOutputStream()));
+    Observability obs = Observability.create(cfg);
+    LedgerService ledger = new LedgerService(e -> {}, obs, 4);
+    HttpApi api = new HttpApi(cfg, ledger, obs, logs);
+    api.start();
+    int p = api.port();
+    assertEquals(503, call(p, "POST", "/deposit?id=a&amount=5").statusCode());
+    assertEquals("unavailable\n", call(p, "POST", "/deposit?id=a&amount=5").body());
+    assertEquals(503, call(p, "GET", "/balance").statusCode());
+    assertEquals(200, call(p, "GET", "/healthz").statusCode());
+    ledger.recover(java.util.List.of());
+    assertEquals("0\n", call(p, "GET", "/balance").body());
+    assertEquals(200, call(p, "POST", "/deposit?id=a&amount=5").statusCode());
+    assertEquals("duplicate\n", call(p, "POST", "/deposit?id=a&amount=5").body());
+    assertEquals("5\n", call(p, "GET", "/balance").body());
+    api.stop(1);
     obs.close();
   }
 

@@ -1,5 +1,8 @@
 import threading
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -16,10 +19,12 @@ from <PACKAGE>.domain.errors import (
     AmountLimitExceeded,
     InsufficientFunds,
     InvalidAmount,
+    RecoveryError,
     ZeroAmount,
 )
 from <PACKAGE>.domain.ledger import (
     Event,
+    EventType,
     Outcome,
 )
 from <PACKAGE>.domain.money import (
@@ -210,3 +215,156 @@ def test_an_amount_over_the_bound_is_refused_as_invalid() -> None:
     with pytest.raises(InvalidAmount):
         service.deposit("1000000000000000.00")
     assert store.load() == ()
+
+
+class JournalOnDisk:
+    """A journal that holds `entries` as found on disk (any shape: that is the point)."""
+
+    def __init__(self, entries: Sequence[object]) -> None:
+        self.entries = list(entries)
+        self.on_append: list[object] = []
+
+    def append(self, event: Event, _recorded_at: datetime) -> None:
+        for hook in self.on_append:
+            cast("threading.Event", hook).set()
+        self.entries.append(event)
+
+    def load(self) -> Sequence[Event]:
+        return cast("Sequence[Event]", tuple(self.entries))
+
+
+def deposit(event_id: str, minor: int) -> Event:
+    return Event(event_id, EventType.DEPOSITED, Amount(minor))
+
+
+def withdrawal(event_id: str, minor: int) -> Event:
+    return Event(event_id, EventType.WITHDRAWN, Amount(minor))
+
+
+def forged(event_id: str, event_type: EventType, minor: int, **fields: object) -> Event:
+    """An Event that bypassed its constructor checks, as a corrupt journal can hand back."""
+    event = Event("seed", event_type, Amount(1))
+    for name, value in {"id": event_id, "amount": Amount(minor), **fields}.items():
+        object.__setattr__(event, name, value)
+    return event
+
+
+def recover_from(entries: Sequence[object]) -> LedgerService:
+    return make(JournalOnDisk(entries))[0]
+
+
+# provenance: derived
+# verifies: units_ledger/recovery_rebuild_from_log
+def test_a_new_service_over_the_same_journal_has_its_balance_and_knows_its_ids() -> None:
+    first, store, _ = make()
+    first.deposit("70", event_id="a")
+    first.withdraw("20", event_id="b")
+    second, _, _ = make(store)
+    assert second.balance() == Amount(5000)
+    assert second.deposit("70", event_id="a").outcome is Outcome.DUPLICATE
+    assert second.withdraw("20", event_id="b").outcome is Outcome.DUPLICATE
+    assert second.balance() == Amount(5000)
+    assert len(store.load()) == 2
+    assert second.deposit("5", event_id="c").outcome is Outcome.APPLIED
+    assert make(store)[0].balance() == Amount(5500)
+
+
+# provenance: derived
+# verifies: units_ledger/journal_before_state
+def test_the_journal_is_appended_before_the_state_advances() -> None:
+    journal = JournalOnDisk([])
+    service, _, _ = make(journal)
+    seen: list[Amount] = []
+
+    class Probe:
+        def set(self) -> None:
+            # the service holds its (non-reentrant) lock here: read the field, not balance()
+            seen.append(service._state.balance)
+
+    journal.on_append.append(Probe())
+    service.deposit("10")
+    assert seen == [Amount(0)]
+    assert service.balance() == Amount(1000)
+
+
+REFUSED = [
+    pytest.param(
+        [deposit("a", 5), withdrawal("w", 9191)],
+        "entry 1 (id 'w')",
+        "9191",
+        id="uncovered-withdrawal",
+    ),
+    pytest.param(
+        [deposit("a", 99999999999999999), deposit("b", 7373)],
+        "entry 1 (id 'b')",
+        "7373",
+        id="past-the-ceiling",
+    ),
+    pytest.param([forged("", EventType.DEPOSITED, 4242)], "entry 0", "4242", id="empty-id"),
+    pytest.param(
+        [forged("x" * 129, EventType.DEPOSITED, 4343)], "entry 0", "4343", id="oversized-id"
+    ),
+    pytest.param(
+        [deposit("a", 5), forged("z", EventType.DEPOSITED, 0)],
+        "entry 1 (id 'z')",
+        "minor",
+        id="zero",
+    ),
+    pytest.param(
+        [deposit("a", 9999), forged("k", cast("EventType", "bogus"), 8484)],
+        "entry 1 (id 'k')",
+        "8484",
+        id="unknown-type-never-read-as-a-withdrawal",
+    ),
+    pytest.param(
+        [deposit("a", 5), deposit("a", 3131)], "entry 1 (id 'a')", "3131", id="duplicate-id"
+    ),
+]
+
+
+# provenance: derived
+# verifies: units_ledger/recovery_rebuild_from_log
+@pytest.mark.parametrize(("entries", "named", "never"), REFUSED)
+def test_a_journal_entry_the_rules_refuse_fails_recovery_naming_the_entry_never_an_amount(
+    entries: list[Event], named: str, never: str
+) -> None:
+    with pytest.raises(RecoveryError) as failure:
+        recover_from(entries)
+    assert named in str(failure.value)
+    assert never not in str(failure.value)
+
+
+MALFORMED = [
+    pytest.param(None, id="none"),
+    pytest.param("deposit 5", id="string"),
+    pytest.param(7, id="number"),
+    pytest.param(SimpleNamespace(), id="empty-object"),
+    pytest.param(SimpleNamespace(id="q", type=EventType.DEPOSITED), id="missing-amount"),
+    pytest.param(
+        SimpleNamespace(id="q", type=EventType.DEPOSITED, amount=Amount(5)), id="not-an-event"
+    ),
+    pytest.param(forged("q", EventType.DEPOSITED, 5, amount=5), id="amount-of-the-wrong-type"),
+    pytest.param(forged("q", EventType.DEPOSITED, 5, id=7), id="id-of-the-wrong-type"),
+]
+
+
+# provenance: derived
+# verifies: units_ledger/recovery_rebuild_from_log
+@pytest.mark.parametrize("entry", MALFORMED)
+def test_a_malformed_journal_entry_takes_the_same_fault_path(entry: object) -> None:
+    with pytest.raises(RecoveryError, match=r"entry 1\b"):
+        recover_from([deposit("a", 5), entry])
+
+
+# provenance: derived
+# verifies: units_ledger/recovery_rebuild_from_log
+def test_an_id_that_is_not_a_valid_id_is_not_echoed() -> None:
+    with pytest.raises(RecoveryError, match="entry 0 is malformed") as failure:
+        recover_from([forged("has\nnewline" + "y" * 200, EventType.DEPOSITED, 1)])
+    assert "newline" not in str(failure.value)
+
+
+# provenance: derived
+# verifies: units_ledger/recovery_rebuild_from_log
+def test_a_clean_journal_still_recovers() -> None:
+    assert recover_from([deposit("a", 70), withdrawal("b", 20)]).balance() == Amount(50)

@@ -3,7 +3,7 @@
 // immutable; `version` counts events actually admitted (a duplicate does not bump it).
 // Limitation, deliberate and shared with the other language templates: a duplicate is recognised
 // by id alone, a repeated id carrying a different amount is treated as the same event.
-import { InvalidEvent, ZeroAmount } from "./errors.ts";
+import { DomainError, InvalidEvent, RecoveryError, ZeroAmount } from "./errors.ts";
 import { Amount } from "./money.ts";
 
 export const MAX_EVENT_ID_LENGTH = 128;
@@ -67,11 +67,69 @@ export function apply(state: State, event: Event): Decision {
   return { state: admitted, outcome: Outcome.Applied };
 }
 
-/** Rebuild the state from an event log. */
+/** Fold a log of already-valid events into a state, skipping a repeated id (a pure fold, not recovery). */
 export function replay(events: Iterable<Event>): State {
   let state = emptyState();
   for (const event of events) {
     state = apply(state, event).state;
+  }
+  return state;
+}
+
+function validId(id: unknown): id is string {
+  return typeof id === "string" && id.length > 0 && id.length <= MAX_EVENT_ID_LENGTH;
+}
+
+function field(entry: unknown, key: string): unknown {
+  return typeof entry === "object" && entry !== null ? Reflect.get(entry, key) : undefined;
+}
+
+function wellFormed(entry: unknown): entry is Event {
+  const type = field(entry, "type");
+  const amount = field(entry, "amount");
+  return (
+    validId(field(entry, "id")) &&
+    (type === EventType.Deposited || type === EventType.Withdrawn) &&
+    amount instanceof Amount &&
+    amount.minor > 0n
+  );
+}
+
+/**
+ * Rebuild the state from the journal on start. Only admitted events are ever journalled and the
+ * applied-id set is unbounded, so EVERY entry must apply: the first one that is malformed, that the
+ * rules refuse, or whose id was already folded is corruption. It throws RecoveryError naming the
+ * entry index and its id (an id that is not a valid id is not echoed), never an amount, and no
+ * partial state is returned.
+ */
+export function recover(journal: Iterable<unknown>): State {
+  let state = emptyState();
+  let index = 0;
+  for (const entry of journal) {
+    const id = field(entry, "id");
+    const named = validId(id) ? ` (id ${JSON.stringify(id)})` : "";
+    const refuse = (why: string, cause?: unknown): RecoveryError =>
+      new RecoveryError(
+        `journal is corrupt: entry ${String(index)}${named} ${why}; refusing to serve a partial ledger`,
+        { cause },
+      );
+    if (!wellFormed(entry)) {
+      throw refuse("is malformed");
+    }
+    let decision: Decision;
+    try {
+      decision = apply(state, entry);
+    } catch (error) {
+      if (error instanceof DomainError) {
+        throw refuse(`is refused by the rules (${error.name})`, error);
+      }
+      throw error;
+    }
+    if (decision.outcome !== Outcome.Applied) {
+      throw refuse("repeats an id already in the journal");
+    }
+    state = decision.state;
+    index += 1;
   }
   return state;
 }

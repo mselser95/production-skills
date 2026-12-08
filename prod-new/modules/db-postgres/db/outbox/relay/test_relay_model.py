@@ -225,6 +225,34 @@ def an_uncommitted_writer_holds_back_later_rows_the_relay_never_sees_them():
 
 
 @case
+def a_busy_key_backs_off_doubling_and_is_not_republished_inside_the_window():
+    w, b = model.World(), Broker()
+    w.insert("K", 1)
+    wr = w.writer()
+    wr.insert("K", 2)                             # the writer stays open the whole time
+    r = mk(w, b)
+    r.cycle()
+    assert b.ids() == [1] and r.m.c["outbox_relay_key_busy_total"] == 1, "first delivery, then the key is busy"
+    for _ in range(5):
+        r.cycle()                                 # inside the 1 s window: the head is not claimed again
+    assert b.ids() == [1] and r.m.c["outbox_relay_key_busy_total"] == 1, "no duplicate inside the backoff window: %s" % b.ids()
+    w.now += 1.5
+    r.cycle()
+    assert b.ids() == [1, 1], "after the window the head is delivered again (a duplicate with the same dedup key, never a loss)"
+    w.now += 1.5
+    r.cycle()
+    assert b.ids() == [1, 1], "the second window is 2 s: 1.5 s later it is still closed"
+    w.now += 1.0
+    r.cycle()
+    assert b.ids() == [1, 1, 1], "the window doubled: 2 s"
+    wr.commit()
+    w.now += 100
+    r.cycle()
+    r.cycle()
+    assert [x["seq"] for x in w.rows if x["published_at"] is not None] == [1, 2] and r.busy_n == {}, "a key whose writer is gone is marked and forgotten"
+
+
+@case
 def lost_promotion_without_the_key_lock_leaves_a_key_headless_and_with_it_does_not():
     for lock, expect_headless in ((False, 1), (True, 0)):
         w, b = model.World(), Broker()
@@ -235,6 +263,7 @@ def lost_promotion_without_the_key_lock_leaves_a_key_headless_and_with_it_does_n
         r = mk(w, b)
         r.cycle()                                 # the relay publishes K/1 and tries to mark it while the writer is open
         wr.commit()
+        w.now += 5                                # past the busy key's backoff (1 s)
         r.cycle()                                 # a later cycle (with the lock: the retry that now succeeds)
         r.cycle()
         st = w.store("probe")

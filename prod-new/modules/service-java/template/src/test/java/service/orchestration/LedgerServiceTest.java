@@ -36,11 +36,28 @@ class LedgerServiceTest {
     }
   }
 
+  /**
+   * A service that has recovered from an empty journal, with that one report forgotten: where every
+   * command test starts.
+   */
+  static LedgerService serving(EventStore store, Telemetry telemetry, int window) {
+    LedgerService s = new LedgerService(store, telemetry, window);
+    s.recover(List.of());
+    if (telemetry instanceof Spy spy) {
+      spy.calls.clear();
+    }
+    return s;
+  }
+
+  static LedgerService serving(EventStore store, Telemetry telemetry) {
+    return serving(store, telemetry, LedgerService.DEFAULT_WINDOW);
+  }
+
   @Test
   void anAppliedDepositIsJournaledCountedAndPublished() {
     List<Event> journal = new ArrayList<>();
     Spy spy = new Spy();
-    LedgerService s = new LedgerService(journal::add, spy);
+    LedgerService s = serving(journal::add, spy);
     assertEquals(Outcome.APPLIED, s.apply(new Event("a", Kind.DEPOSIT, 7)));
     assertEquals(7, s.balance());
     assertEquals(1, journal.size());
@@ -51,7 +68,7 @@ class LedgerServiceTest {
   void aRejectedOrDuplicateCommandIsCountedButNeverJournaled() {
     List<Event> journal = new ArrayList<>();
     Spy spy = new Spy();
-    LedgerService s = new LedgerService(journal::add, spy);
+    LedgerService s = serving(journal::add, spy);
     assertEquals(Outcome.REJECTED, s.apply(new Event("a", Kind.WITHDRAW, 1)));
     s.apply(new Event("b", Kind.DEPOSIT, 2));
     assertEquals(Outcome.DUPLICATE, s.apply(new Event("b", Kind.DEPOSIT, 2)));
@@ -64,7 +81,7 @@ class LedgerServiceTest {
   @Test
   void aFailingJournalLeavesTheStateUnchanged() {
     LedgerService s =
-        new LedgerService(
+        serving(
             e -> {
               throw new IllegalStateException("disk");
             },
@@ -80,7 +97,7 @@ class LedgerServiceTest {
   @Test
   void aDuplicateInsideTheWindowIsRefusedAndNeverApplied() {
     List<Event> journal = new ArrayList<>();
-    LedgerService s = new LedgerService(journal::add, new Spy(), 3);
+    LedgerService s = serving(journal::add, new Spy(), 3);
     assertEquals(Outcome.APPLIED, s.apply(dep("a")));
     assertEquals(Outcome.DUPLICATE, s.apply(dep("a")));
     assertEquals(1, s.balance());
@@ -90,7 +107,7 @@ class LedgerServiceTest {
   @Test
   void theWindowEvictsTheOldestIdAndAnEvictedIdIsAppliedAgain() {
     List<Event> journal = new ArrayList<>();
-    LedgerService s = new LedgerService(journal::add, new Spy(), 2);
+    LedgerService s = serving(journal::add, new Spy(), 2);
     s.apply(dep("a"));
     s.apply(dep("b"));
     s.apply(dep("c"));
@@ -113,7 +130,7 @@ class LedgerServiceTest {
     boolean[] failing = {true};
     List<Event> journal = new ArrayList<>();
     LedgerService s =
-        new LedgerService(
+        serving(
             e -> {
               if (failing[0]) {
                 throw new IllegalStateException("disk");
@@ -166,7 +183,7 @@ class LedgerServiceTest {
   @Test
   void aRestartedWriterRebuildsTheBalanceAndTheSeenIdsFromTheJournal() {
     List<Event> journal = new ArrayList<>();
-    LedgerService before = new LedgerService(journal::add, new Spy(), 8);
+    LedgerService before = serving(journal::add, new Spy(), 8);
     assertEquals(Outcome.APPLIED, before.apply(new Event("a", Kind.DEPOSIT, 10)));
     assertEquals(Outcome.APPLIED, before.apply(wd("b", 3)));
     assertEquals(Outcome.APPLIED, before.apply(new Event("c", Kind.DEPOSIT, 5)));
@@ -244,18 +261,6 @@ class LedgerServiceTest {
   }
 
   @Test
-  void recoverRefusesToRunTwiceOrAfterACommandInsteadOfDoublingTheBalance() {
-    LedgerService twice = new LedgerService(e -> {}, new Spy(), 4);
-    twice.recover(List.of(dep("a")));
-    assertThrows(IllegalStateException.class, () -> twice.recover(List.of(dep("a"))));
-    assertEquals(1, twice.balance());
-    LedgerService used = new LedgerService(e -> {}, new Spy(), 4);
-    used.apply(dep("a"));
-    assertThrows(IllegalStateException.class, () -> used.recover(List.of(dep("b"))));
-    assertEquals(1, used.balance());
-  }
-
-  @Test
   void aServiceIsRecoveredOnlyAfterASuccessfulRecover() {
     LedgerService fresh = new LedgerService(e -> {}, new Spy(), 4);
     assertEquals(false, fresh.recovered());
@@ -274,7 +279,7 @@ class LedgerServiceTest {
     // reply: the caller never saw an outcome, and the journal alone decides what happened
     List<Event> journal = new ArrayList<>();
     LedgerService dying =
-        new LedgerService(
+        serving(
             e -> {
               journal.add(e);
               throw new IllegalStateException("crash after the append");
@@ -293,7 +298,7 @@ class LedgerServiceTest {
   void theJournalIsAppendedBeforeTheStateAdvances() {
     LedgerService[] holder = new LedgerService[1];
     long[] seenInsideAppend = {-1};
-    holder[0] = new LedgerService(e -> seenInsideAppend[0] = holder[0].balance(), new Spy(), 4);
+    holder[0] = serving(e -> seenInsideAppend[0] = holder[0].balance(), new Spy(), 4);
     holder[0].apply(new Event("a", Kind.DEPOSIT, 5));
     // while the append runs the state is still the old one: state-then-append would show 5
     assertEquals(0, seenInsideAppend[0]);
@@ -335,7 +340,7 @@ class LedgerServiceTest {
           }
         };
     LedgerService s =
-        new LedgerService(
+        serving(
             e -> {
               appends.incrementAndGet();
               inAppend.countDown();
@@ -368,5 +373,59 @@ class LedgerServiceTest {
     assertEquals(Outcome.DUPLICATE, out[1]);
     assertEquals(1, appends.get());
     assertEquals(1, s.balance());
+  }
+
+  @Test
+  void aServiceThatHasNotRecoveredRefusesApplyAndBalanceAndJournalsNothing() {
+    List<Event> journal = new ArrayList<>();
+    LedgerService s = new LedgerService(journal::add, new Spy(), 4);
+    assertThrows(IllegalStateException.class, () -> s.apply(dep("a")));
+    assertThrows(IllegalStateException.class, s::balance);
+    assertEquals(0, journal.size());
+    assertEquals(false, s.recovered());
+    s.recover(List.of());
+    assertEquals(Outcome.APPLIED, s.apply(dep("a")));
+    assertEquals(1, s.balance());
+  }
+
+  @Test
+  void aRecoverThatThrowsInsideTheFoldLeavesTheServiceNotServing() {
+    Spy failing =
+        new Spy() {
+          @Override
+          public void balance(long minorUnits) {
+            throw new IllegalArgumentException("telemetry");
+          }
+        };
+    LedgerService s = new LedgerService(e -> {}, failing, 4);
+    assertThrows(IllegalArgumentException.class, () -> s.recover(List.of(dep("a"))));
+    assertThrows(IllegalStateException.class, () -> s.apply(dep("c")));
+    assertThrows(IllegalStateException.class, s::balance);
+    assertEquals(false, s.recovered());
+  }
+
+  @Test
+  void aSecondRecoverOnAHealthyServiceThrowsAndLeavesItExactlyAsItWas() {
+    LedgerService s = new LedgerService(e -> {}, new Spy(), 4);
+    s.recover(List.of(dep("a")));
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of(dep("b"))));
+    assertEquals(true, s.recovered());
+    assertEquals(1, s.balance());
+    assertEquals(Outcome.APPLIED, s.apply(dep("c")));
+    // a recover after a command on a recovered service is the same refusal
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of(dep("d"))));
+    assertEquals(true, s.recovered());
+    assertEquals(2, s.balance());
+  }
+
+  @Test
+  void aFailedRecoveryStaysFailedAfterASecondCall() {
+    LedgerService s = new LedgerService(e -> {}, new Spy(), 4);
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of(wd("w", 1))));
+    assertThrows(IllegalStateException.class, () -> s.recover(List.of()));
+    assertEquals(false, s.recovered());
+    assertEquals("recovery failed", s.notReadyReason());
+    assertThrows(IllegalStateException.class, s::balance);
+    assertThrows(IllegalStateException.class, () -> s.apply(dep("c")));
   }
 }
