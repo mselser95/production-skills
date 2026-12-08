@@ -14,8 +14,9 @@
 #
 # The image ships rabbitmq_prometheus (metrics, port 15692) and rabbitmq_management; no exporter image.
 # The Docker image runs as uid 100 (rabbitmq) by default; compose.yml pins `user:` explicitly.
-# NOT pinned yet (second pass): a client image for scripts/rabbitmq-live.sh (cli.*); until then the
-# live script takes RABBITMQ_LIVE_CLIENT_IMAGE (any image with python3 >= 3.9) from the operator.
+# The live client image (cli.*) is the official python image: scripts/amqp_probe.py needs python3 >= 3.9 and the
+# standard library only. Python 3.13.18 on Alpine 3.24, built 2026-11-05 (32 days at verified_utc).
+# Reproduce: docker buildx imagetools inspect python:3.13-alpine   (the index digest below is that tag on 2026-12-07)
 
 verified_utc = 2026-12-07
 server.release_utc = 2026-11-16
@@ -26,6 +27,14 @@ server.digest = sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6
 server.digest.linux/amd64 = sha256:8d62b547dafcbae167c87cac2016e03eff132c6a8a4da891adb76120489dbd07
 server.digest.linux/arm64 = sha256:8b473ad38992a234bebc6e6ac07661741fb464d19c3f36d40df0833751794a20
 server.version = 4.4.1
+
+cli.image = python
+cli.tag = 3.13-alpine
+cli.digest = sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+cli.digest.linux/amd64 = sha256:d76f585fb0d5107dd47143da5e61554fd9cae656a30f3470f815cb8475769b6a
+cli.digest.linux/arm64 = sha256:9cf2fdca7b3dd6082fd160ff5b8664f108c7441e200018a36554b2e8028f45df
+cli.release_utc = 2026-11-05
+cli.version = 3.13.18
 
 # promtool ships in the Prometheus image (same pin as the nats and db-postgres modules).
 prometheus.image = quay.io/prometheus/prometheus
