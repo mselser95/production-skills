@@ -150,6 +150,8 @@ red lint-config "the essential preset is gone" $A/eslint.config.js "pluginVue.co
 red csp "script-src allows inline" $A/index.html "script-src 'self';" "script-src 'self' 'unsafe-inline';"
 red csp "a second origin is named" $A/index.html "style-src 'self';" "style-src 'self' https://cdn.example.test;"
 red csp "an inline script" $A/index.html '<title>' '<script>var a = 1;</script><title>'
+red csp "a meta refresh in the page" $A/index.html '<title>' '<meta http-equiv="refresh" content="0;url=/">
+    <title>'
 red csp "no policy" $A/index.html 'http-equiv="Content-Security-Policy"' 'http-equiv="X-Other"'
 red csp "connect-src loses the api origin" $A/index.html "connect-src 'self' __CSP_CONNECT_ORIGIN__;" "connect-src 'self';"
 red bundle-exposure "envPrefix" $A/vite.config.ts 'build: { sourcemap: false },' "envPrefix: 'APP_', build: { sourcemap: false },"
@@ -174,9 +176,17 @@ red navigation-sink "the validator stops checking decoded control characters" $A
 red navigation-sink "the validator accepts any https origin" $A/src/safeTarget.ts 'allowed.includes(url.origin)' 'true'
 red navigation-sink "the validator drops the scheme allow-list on decoded forms" $A/src/safeTarget.ts "name !== 'https' && name !== 'mailto'" "name !== 'javascript' && name !== 'mailto'"
 red navigation-sink "the validator tests are thinned (no encoded prefix case)" $A/test/safeTarget.test.ts '%2Fevil' '%2Fgood'
-red navigation-sink "ESLint stops refusing unchecked sinks" $A/eslint.config.js "...NAV_SINKS]" "]"
+red navigation-sink "ESLint stops refusing the sink names" $A/eslint.config.js "...SINK_GLOBALS], 'no-restricted-syntax'" "], 'no-restricted-syntax'"
+red navigation-sink "ESLint lets any file use the sinks (the wrapper-only ignore list changes)" $A/eslint.config.js "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts']" "ignores: ['src/wiring.ts', 'src/main.ts']"
 red navigation-sink "the guard rule is dropped" $A/test/support/rules.ts "  'navigation-sink': (f) => {" "  'navigation-sink-x': (f) => {"
-red navigation-sink "url-binding stops allowing safeTarget (the allowance is part of the contract)" $A/test/support/rules.ts '(appPath|safeTarget)\(/.test(value)' '(appPath)\(/.test(value)'
+red navigation-sink "the binding rule is no longer anchored at the start" $A/test/support/rules.ts 'const CHECKED_BINDING = /^(?:linkTarget|appTarget)' 'const CHECKED_BINDING = /(?:linkTarget|appTarget)'
+red navigation-sink "the brand is removed (a plain string would compile)" $A/src/safeTarget.ts 'export type SafeTarget = string & { readonly [BRAND]: true };' 'export type SafeTarget = string;'
+red navigation-sink "the type proofs are gone" $A/test/safeTarget.types.test.ts 'export function typeProofs' 'export function proofsGone'
+red navigation-sink "a wrapper takes a plain string" $A/src/navigation.ts 'export function navigate(target: SafeTarget,' 'export function navigate(target: string,'
+redfile navigation-sink "the wrapper file is deleted" "rm $A/src/navigation.ts"
+red navigation-sink "canonical paths are no longer re-checked for //" $A/src/safeTarget.ts "canonical.startsWith('//')" "canonical.startsWith('///')"
+red navigation-sink "mailto allows another parameter" $A/src/safeTarget.ts "['subject', 'body']" "['subject', 'body', 'cc']"
+red guard "the navigation-wrapper fixture is dropped" $A/test/guard.test.ts "  'navigation-wrapper': { bad:" "  'navigation-wrapper-x': { bad:"
 redfile navigation-sink "the validator tests are deleted" "rm $A/test/safeTarget.test.ts"
 red guard "a navigation-sink fixture is dropped" $A/test/guard.test.ts "  'navigation-sink': { bad:" "  'navigation-sink-x': { bad:"
 # ---- tests discipline

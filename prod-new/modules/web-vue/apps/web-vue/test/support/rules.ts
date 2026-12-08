@@ -24,6 +24,9 @@ function scan(files: Files, pattern: RegExp, why: string, only: (path: string) =
 }
 
 /** The environment variables the app may read, BY NAME. `src/env.d.ts` declares exactly these. */
+/** The one shape a bound href/src/action may take: a single call of linkTarget or appTarget, anchored at both ends (parentheses balanced to two levels inside). */
+const CHECKED_BINDING = /^(?:linkTarget|appTarget)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)$/;
+
 export const ENV_NAMES = ['VITE_API_BASE_URL'] as const;
 
 export const RULES: Readonly<Record<string, Rule>> = {
@@ -44,7 +47,11 @@ export const RULES: Readonly<Record<string, Rule>> = {
   },
   storage: (f) => scan(f, /\blocalStorage\b|\bsessionStorage\b|\bdocument\.cookie\b|\bindexedDB\b/, 'this slice stores nothing in the browser'),
   console: (f) => scan(f, /\bconsole\s*\./, 'no console output: an error can hold anything, and nothing here may leak it'),
-  suppression: (f) => scan(f, /@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable|eslint-enable|eslint-env/, 'a check is fixed or the rule is changed in its config, never switched off in a comment', (p) => /\.(ts|vue|js)$/.test(p) && !p.startsWith('test/support/rules') && p !== 'test/guard.test.ts', true),
+  suppression: (f) => [
+    ...scan(f, /@ts-ignore|@ts-nocheck|eslint-disable|eslint-enable|eslint-env/, 'a check is fixed or the rule is changed in its config, never switched off in a comment', (p) => /\.(ts|vue|js)$/.test(p) && !p.startsWith('test/support/rules') && p !== 'test/guard.test.ts', true),
+    // `@ts-expect-error` is a PROOF in the one file that asserts the type system refuses what it must (typecheck fails when the directive is unused); nowhere else.
+    ...scan(f, /@ts-expect-error/, 'a type error is fixed, not expected: @ts-expect-error is allowed only in test/safeTarget.types.test.ts', (p) => /\.(ts|vue|js)$/.test(p) && !p.startsWith('test/support/rules') && p !== 'test/guard.test.ts' && p !== 'test/safeTarget.types.test.ts', true),
+  ],
   // A test that does not run proves nothing, and a run of zero tests is red by the runner's own default.
   'no-skip': (f) => scan(f, /\b(it|test|describe|suite)\.(skip|todo|fixme|only|skipIf|runIf|fails)\b|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(|\btest\.(slow)\b|\.skip\s*\(/, 'a test is run or deleted: no skip, todo, only, fixme or conditional run', (p) => /^(test\/[^/]*\.test\.ts|e2e\/[^/]*\.spec\.ts)$/.test(p) && p !== 'test/guard.test.ts'),
   'import-meta': (f) => {
@@ -132,50 +139,51 @@ export const RULES: Readonly<Record<string, Rule>> = {
         if (/javascript\s*:|data\s*:text\/html/i.test(l)) out.push(hit(path, i + 1, 'a javascript: or data: URL'));
         for (const m of l.matchAll(/(?:v-bind:|:)(href|src|action|formaction|xlink:href|srcset|poster|data|ping|manifest|codebase)(?![\w-])(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)) {
           const value = (m[2] ?? m[3] ?? '').trim();
-          if (!/^(appPath|safeTarget)\(/.test(value)) out.push(hit(path, i + 1, `a bound ${m[1] ?? ''} must be built by appPath('/literal/{x}', { x }) or checked by safeTarget(x), not written by hand or left to the same-name shorthand`));
+          // the WHOLE value is one call of the template helper: nothing before it, nothing after it (no ||, ??, +, template literal, ?:, cast or member access)
+          if (!CHECKED_BINDING.test(value)) out.push(hit(path, i + 1, `a bound ${m[1] ?? ''} must be exactly linkTarget(x) or appTarget('/literal/{x}', { x }): nothing before or after the call (\`||\`, \`??\`, \`+\`, a template literal and a conditional all give the raw input back on a refusal)`));
         }
         if (/(?:v-bind:|:)\[/.test(l)) out.push(hit(path, i + 1, 'a dynamic attribute name (:[name]) can be href or src: name the attribute'));
       });
     }
     return out;
   },
-  // A navigation sink is where the browser leaves or replaces the page. An untrusted string must never reach one unchecked, so every sink takes
-  // `safeTarget(...)` (src/safeTarget.ts, the ONE validator) or `appPath(...)` and nothing else; a literal URL is allowed except the dangerous schemes.
+  // A navigation sink is where the browser leaves or replaces the page. Instead of listing shapes, the guard refuses ANY reference to the names that reach
+  // one (`location`, `history`, `window`, `document`, `globalThis`, `open(`, `setAttribute`, `Reflect`, an href/src/action property or key) in every file
+  // except src/navigation.ts, whose wrappers take a branded SafeTarget. Two lines are exempt, exactly: wiring.ts hands over `globalThis.fetch` and main.ts
+  // reads `document.getElementById('root')`. A bound href/src/action must be exactly one linkTarget(...) / appTarget(...) call (url-binding, included here).
   'navigation-sink': (f) => {
     const out: string[] = [];
-    const OK = String.raw`\s*(?:safeTarget|appPath)\(`;
-    const LOC = String.raw`(?:(?:window|self|top|parent|globalThis|document)\s*\.\s*)?location`;
+    const NAMES = /\b(?:window|location|history|globalThis|document|Reflect|useRouter|navigateTo)\b|\$?\brouter\b|\.\s*location\b|\b(?:top|parent|self|opener|frames)\s*(?:\.|\[)|\bopen\s*\(|\bsetAttribute(?:NS|Node)?\b|\.\s*(?:href|src|action|formAction|srcdoc)\s*=(?!=)|\[\s*['"`](?:location|href|src|action|formAction|srcdoc|setAttribute)['"`]\s*\]|\b(?:href|src|action|formaction|srcdoc)\s*:/;
+    const EXEMPT: Record<string, RegExp> = { 'src/wiring.ts': /^\s*fetch: globalThis\.fetch\.bind\(globalThis\),\s*$/, 'src/main.ts': /^const host = document\.getElementById\('root'\);\s*$/ };
     for (const [path, text] of srcFiles(f)) {
-      if (path === 'src/safeTarget.ts') continue;
+      if (path === 'src/navigation.ts') continue;
       lines(stripComments(text)).forEach((l, i) => {
-        const bad = (why: string): number => out.push(hit(path, i + 1, why));
-        // assignment: location = x, location.href = x, window.location = x, el.href = x, a.src = x, form.action = x ...
-        for (const m of l.matchAll(new RegExp(String.raw`(?:\b${LOC}(?:\s*\.\s*(?:href|pathname|search|hash|host|hostname|protocol))?|\.\s*(?:href|src|action|formAction|srcdoc|poster|ping|codebase))\s*=(?!=)(.*)$`, 'g'))) {
-          if (!new RegExp(`^${OK}`).test(m[1] ?? '')) bad('a navigation sink assigned something other than safeTarget(...) or appPath(...)');
-        }
-        // calls: location.assign/replace, window.open, router.push/replace; the FIRST argument must be a checked target
-        for (const m of l.matchAll(new RegExp(String.raw`(?:\b${LOC}\s*\.\s*(?:assign|replace)|\bopen|\b(?:\$?router|useRouter\(\))\s*\.\s*(?:push|replace)|\bnavigateTo)\s*\((.*)$`, 'g'))) {
-          if (!new RegExp(`^${OK}`).test(m[1] ?? '')) bad('a navigation call whose target is not safeTarget(...) or appPath(...)');
-        }
-        // history.pushState(state, title, URL) and replaceState: the THIRD argument is the target
-        for (const m of l.matchAll(/\bhistory\s*\.\s*(?:pushState|replaceState)\s*\([^,]*,[^,]*,(.*)$/g)) {
-          if (!new RegExp(`^${OK}`).test(m[1] ?? '')) bad('history.pushState/replaceState with a URL that is not safeTarget(...) or appPath(...)');
-        }
-        // setAttribute('href', x) and the other navigation attributes
-        for (const m of l.matchAll(/\.\s*setAttribute\s*\(\s*['"`](?:href|src|action|formaction|srcdoc|xlink:href|poster|ping|data)['"`]\s*,(.*)$/g)) {
-          if (!new RegExp(`^${OK}`).test(m[1] ?? '')) bad('setAttribute on a navigation attribute with a value that is not safeTarget(...) or appPath(...)');
-        }
-        // a router push with an object: router.push({ path: x }) / { name, query }: the object is built from input, never allowed
-        if (/\b\$?router\s*\.\s*(?:push|replace)\s*\(\s*\{/.test(l)) bad('router.push with an object: pass safeTarget(...) or appPath(...)');
-        if (/<meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.test(l)) bad('a meta refresh navigates: never in app code');
+        if (NAMES.test(l) && !(EXEMPT[path]?.test(l) ?? false)) out.push(hit(path, i + 1, 'a navigation sink name outside src/navigation.ts: go through navigate / openWindow / pushHistory with a SafeTarget'));
       });
       // literal URLs in a template: the dangerous schemes and the protocol-relative form, in a static attribute
       for (const m of text.matchAll(/\s(href|src|action|formaction|xlink:href|poster|srcset|data|ping)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
         const value = (m[2] ?? m[3] ?? '').replace(/[\u0000- ]/g, '');
-        if (/^(javascript|data|vbscript|blob|file):/i.test(value) || /^[\\/]{2}/.test(value) || /^[/\\]\\/.test(value)) out.push(`${path}: a literal ${m[1] ?? ''} with a dangerous scheme or a protocol-relative target`);
+        if (/^(javascript|data|vbscript|blob|file):/i.test(value) || /^[\\/]{2}/.test(value)) out.push(`${path}: a literal ${m[1] ?? ''} with a dangerous scheme or a protocol-relative target`);
       }
     }
+    // a meta refresh navigates from the page itself
+    const html = f['index.html'];
+    if (html !== undefined && /<meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.test(stripComments(html))) out.push('index.html: a meta refresh navigates: never');
+    for (const [path, text] of srcFiles(f)) if (path.endsWith('.vue') && /<meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.test(text)) out.push(`${path}: a meta refresh navigates: never`);
     return [...out, ...(RULES['url-binding']?.(f) ?? [])];
+  },
+  // The wrapper file: every export is a function whose first parameter is a SafeTarget (a string parameter would reopen the sinks), or the Navigator type.
+  'navigation-wrapper': (f) => {
+    const text = f['src/navigation.ts'];
+    if (text === undefined) return [];
+    const out: string[] = [];
+    for (const m of text.matchAll(/^export (function|type|const|let|class|interface|default|enum|async)\b[^\n]*/gm)) {
+      const line = m[0];
+      if (m[1] === 'type' && /^export type Navigator\b/.test(line)) continue;
+      if (m[1] !== 'function' || !/^export function \w+\(target: SafeTarget\b/.test(line)) out.push(`src/navigation.ts: \`${line.slice(0, 60)}\`: every export is a function taking \`target: SafeTarget\` first (or the Navigator type)`);
+    }
+    if (/\b(any|unknown|string)\b\s*[,)]/.test(text.replace(/\/\*[\s\S]*?\*\//g, ''))) out.push('src/navigation.ts: a parameter typed string, any or unknown reaches a sink');
+    return out;
   },
   // `v-bind="object"` can carry any attribute (href, src, style, an event) and no text rule can see inside the object: refused outside src/ui (ESLint refuses it too).
   'v-bind-object': (f) => scan(f, /\bv-bind\s*=|\bv-on\s*=|\bv-bind\s*:\s*\[/, 'v-bind="object" is refused outside src/ui: write each attribute', (p) => isSrc(p) && p.endsWith('.vue') && !p.startsWith('src/ui/')),

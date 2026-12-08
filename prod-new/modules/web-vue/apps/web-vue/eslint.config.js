@@ -13,25 +13,29 @@ const NO_DYNAMIC = [
 ];
 const NO_OBJECT_BIND = { selector: "VAttribute[directive=true][key.name.name='bind'][key.argument=null]", message: 'v-bind="object" is refused outside src/ui: write each attribute' };
 
-// Navigation sinks: where the browser leaves or replaces the page (location, window.open, history, a router push, a bound href/src/action).
-// Every sink takes `safeTarget(...)` (src/safeTarget.ts, the one validator) or `appPath(...)`, optionally `?? 'fallback'`; any other expression is refused.
-const CHECKED = '/^(safeTarget|appPath)$/';
-const NOT_CHECKED = (arg) => `:not(:matches([${arg}.callee.name=${CHECKED}], [${arg}.left.callee.name=${CHECKED}]))`;
-const NAV_SINKS = [
-  { selector: `AssignmentExpression[left.name='location']${NOT_CHECKED('right')}`, message: 'location = x: pass safeTarget(x)' },
-  { selector: `AssignmentExpression[left.property.name=/^(location|href|pathname|search|hash|src|action|formAction|srcdoc|poster|ping)$/]${NOT_CHECKED('right')}`, message: 'a navigation sink assigned an unchecked value: pass safeTarget(x) or appPath(...)' },
-  { selector: `CallExpression[callee.property.name=/^(assign|replace|push|open)$/][callee.object.name=/^(location|router|\$router|window|self|top|globalThis)$/]${NOT_CHECKED('arguments.0')}`, message: 'a navigation call with an unchecked target: pass safeTarget(x) or appPath(...)' },
-  { selector: `CallExpression[callee.property.name=/^(assign|replace|open)$/][callee.object.property.name='location']${NOT_CHECKED('arguments.0')}`, message: 'a navigation call with an unchecked target: pass safeTarget(x) or appPath(...)' },
-  { selector: `CallExpression[callee.property.name=/^(pushState|replaceState)$/]${NOT_CHECKED('arguments.2')}`, message: 'history.pushState/replaceState with an unchecked URL: pass safeTarget(x) or appPath(...)' },
-  { selector: `CallExpression[callee.property.name='setAttribute'][arguments.0.value=/^(href|src|action|formaction|srcdoc|xlink:href|poster|ping)$/]${NOT_CHECKED('arguments.1')}`, message: 'setAttribute on a navigation attribute with an unchecked value: pass safeTarget(x) or appPath(...)' },
-  { selector: "CallExpression[callee.property.name=/^(push|replace)$/][callee.object.name=/^\\$?router$/] > ObjectExpression", message: 'router.push with an object: pass safeTarget(x) or appPath(...)' },
+// Navigation sinks: where the browser leaves or replaces the page. Instead of listing the shapes that reach one, ANY reference to the names that do
+// (location, history, window, document, globalThis, open, setAttribute, an href/src/action property or key) is refused in app code. The one file that
+// may use them is src/navigation.ts, whose wrappers take a branded SafeTarget (safeTarget/appTarget): a plain string does not type-check there.
+const SINK_GLOBALS = ['window', 'location', 'history', 'globalThis', 'document', 'self', 'top', 'parent', 'opener', 'frames', 'open', 'Reflect'].map((name) => ({
+  name,
+  message: `'${name}' reaches a navigation sink: use navigate / openWindow / pushHistory from src/navigation.ts with a SafeTarget`,
+}));
+const SINK_SYNTAX = [
+  { selector: "MemberExpression[property.name=/^(location|history|setAttribute|setAttributeNS|setAttributeNode|open)$/]", message: 'a navigation sink name: go through src/navigation.ts' },
+  { selector: "MemberExpression[object.name=/^\\$?router$/], CallExpression[callee.name=/^(useRouter|navigateTo)$/]", message: 'a router push navigates: go through src/navigation.ts' },
+  { selector: "MemberExpression[computed=true][property.value=/^(location|history|href|src|action|formAction|srcdoc|setAttribute|open)$/]", message: 'a computed key naming a navigation sink: go through src/navigation.ts' },
+  { selector: "AssignmentExpression[left.property.name=/^(href|src|action|formAction|srcdoc|location)$/]", message: 'assigning a navigation property: use a template binding with linkTarget(...) or src/navigation.ts' },
+  { selector: "Property[key.name=/^(href|src|action|formaction|srcdoc)$/], Property[key.value=/^(href|src|action|formaction|srcdoc)$/]", message: 'an href/src/action key (a render function prop): use a template binding with linkTarget(...)' },
 ];
 
 export default defineConfigWithVueTs(
   { ignores: ['dist/**', '.e2e-out/**', '.e2e-report/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
-  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/safeTarget.ts'], rules: { 'no-restricted-syntax': ['error', ...NAV_SINKS] } },
+  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS], 'no-restricted-syntax': ['error', ...SINK_SYNTAX] } },
+  // exactly one global each: wiring hands over globalThis.fetch, main reads document.getElementById('root')
+  { files: ['src/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'globalThis')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX] } },
+  { files: ['src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'document')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX] } },
   { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND] } },
   { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC] } },
   {

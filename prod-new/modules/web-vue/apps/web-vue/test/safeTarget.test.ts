@@ -34,6 +34,24 @@ describe('refused schemes', () => {
   });
 });
 
+describe('canonical form and mailto parameters', () => {
+  it('an in-app path is returned in its canonical form (dot segments resolved), never as typed', () => {
+    expect(safeTarget('/a/./b')).toBe('/a/b');
+    expect(safeTarget('/a/b/../c?x=1#f')).toBe('/a/c?x=1#f');
+    expect(safeTarget('/a/%2e%2e/c')).toBe('/c');
+  });
+  it('a path that resolves to a protocol-relative form is refused after canonicalisation', () => {
+    for (const bad of ['/..//evil.test', '/.//evil.test', '/a/..//evil.test', '/%2e%2e//evil.test', '/./%2e//evil.test']) expect(safeTarget(bad), bad).toBeNull();
+  });
+  it('mailto allows subject and body, and refuses every other parameter (no cc, bcc, to or header injection)', () => {
+    expect(safeTarget('mailto:a@example.test?subject=Hi&body=Text')).toBe('mailto:a@example.test?subject=Hi&body=Text');
+    expect(safeTarget('mailto:a@example.test?SUBJECT=Hi')).toBe('mailto:a@example.test?SUBJECT=Hi');
+    for (const bad of ['mailto:a@example.test?cc=b@example.test', 'mailto:a@example.test?subject=x&bcc=b@example.test', 'mailto:?to=b@example.test', 'mailto:a@example.test?%62cc=b@example.test', 'mailto:a@example.test?', 'mailto:?subject=x']) {
+      expect(safeTarget(bad), bad).toBeNull();
+    }
+  });
+});
+
 describe('refused shapes', () => {
   it('protocol-relative and backslash forms', () => {
     for (const bad of ['//evil.test', '//evil.test/path', '///evil.test', '\\\\evil.test', '/\\evil.test', '\\/evil.test', '/a\\b', 'https:\\\\docs.example.test']) expect(safeTarget(bad, ORIGINS), bad).toBeNull();

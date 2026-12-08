@@ -1,3 +1,5 @@
+import { appPath } from './appPath.ts';
+
 /**
  * The ONE place a string that did not come from this source file becomes a navigation target (`location`, `window.open`, a router push, a bound
  * `href`, `src`, `action` or `formaction`). Every navigation sink in app code takes the result of this function and nothing else: the guard rule
@@ -11,6 +13,15 @@
  * anywhere, a control character or a space anywhere (leading or inside: browsers strip tab, CR and LF inside a scheme, so `java\tscript:` is `javascript:`),
  * and any form that DECODES (percent-decoding, repeated up to three times) to one of those.
  */
+declare const BRAND: unique symbol;
+/**
+ * A string that `safeTarget` (or `appTarget`) produced. The brand exists only in the type: a plain string, a concatenation, `safeTarget(x) ?? y`
+ * and a template literal are NOT assignable to it, so every navigation wrapper in `src/navigation.ts` (the only file that touches a sink) takes
+ * this type and an unchecked string does not compile (test/safeTarget.types.test.ts holds the compile-error proofs).
+ */
+export type SafeTarget = string & { readonly [BRAND]: true };
+const brand = (value: string): SafeTarget => value as SafeTarget;
+
 export interface SafeTargetOptions {
   /** Exact origins (`https://host[:port]`, no path) an absolute `https:` target may have. Empty or absent: no absolute `https:` target is accepted. */
   readonly origins?: readonly string[];
@@ -21,6 +32,8 @@ const FORBIDDEN = /[\x00-\x20\x7f-\x9f\xa0\u{2028}\u{2029}\u{feff}]/u;
 // A DECODED form may hold a space (a legitimate `/a%20b`), but no control character: `%0a`, `%09` and `%00` are refused.
 const FORBIDDEN_DECODED = /[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}\u{feff}]/u;
 const MAX_DECODES = 3;
+const BASE = 'https://app.invalid';
+const MAILTO_PARAMS: readonly string[] = ['subject', 'body'];
 
 /** Every form the input takes after 0 to MAX_DECODES rounds of percent-decoding; `null` when a round cannot decode (a lone `%` is kept as text, a malformed escape ends the decoding). */
 function decodings(input: string): string[] {
@@ -40,7 +53,7 @@ function decodings(input: string): string[] {
   return out;
 }
 
-export function safeTarget(raw: unknown, options: SafeTargetOptions = {}): string | null {
+export function safeTarget(raw: unknown, options: SafeTargetOptions = {}): SafeTarget | null {
   if (typeof raw !== 'string' || raw === '' || raw.length > 2048) return null;
   for (const form of decodings(raw)) {
     if ((form === raw ? FORBIDDEN : FORBIDDEN_DECODED).test(form) || form.includes('\\')) return null;
@@ -52,11 +65,30 @@ export function safeTarget(raw: unknown, options: SafeTargetOptions = {}): strin
       if (name !== 'https' && name !== 'mailto') return null;
     }
   }
-  if (raw.startsWith('/')) return raw; // a single leading slash: `//` and `/\` were refused above
+  if (raw.startsWith('/')) {
+    // The CANONICAL form is what is returned (parsed against a fixed base: dot segments resolved, nothing else changed), and the canonical form is
+    // checked again: `/..//evil` and `/.//evil` resolve to `//evil`, which a browser reads as another host.
+    let parsed: URL;
+    try {
+      parsed = new URL(raw, BASE);
+    } catch {
+      return null;
+    }
+    const canonical = parsed.pathname + parsed.search + parsed.hash;
+    if (parsed.origin !== BASE || !canonical.startsWith('/') || canonical.startsWith('//') || canonical.includes('\\')) return null;
+    return brand(canonical);
+  }
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(raw);
   if (scheme === null) return null; // a bare `foo/bar`, `?q`, `#x` or `.//x` is relative to the CURRENT page, which no caller can know: write the absolute in-app path
   const name = (scheme[1] ?? '').toLowerCase();
-  if (name === 'mailto') return raw.length > 'mailto:'.length ? raw.slice(0, 7).toLowerCase() + raw.slice(7) : null;
+  if (name === 'mailto') {
+    // `mailto:addr[?subject=..&body=..]`: any other parameter (cc, bcc, to, ...) would add recipients or headers.
+    const rest = raw.slice('mailto:'.length);
+    const q = rest.indexOf('?');
+    const address = q === -1 ? rest : rest.slice(0, q);
+    if (address === '' || (q !== -1 && rest.slice(q + 1).split('&').some((pair) => !MAILTO_PARAMS.includes(pair.split('=')[0]?.toLowerCase() ?? '')))) return null;
+    return brand('mailto:' + rest);
+  }
   if (name !== 'https') return null;
   let url: URL;
   try {
@@ -66,5 +98,15 @@ export function safeTarget(raw: unknown, options: SafeTargetOptions = {}): strin
   }
   if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.host === '') return null;
   const allowed = options.origins ?? [];
-  return allowed.includes(url.origin) ? url.href : null;
+  return allowed.includes(url.origin) ? brand(url.href) : null;
+}
+
+/** An in-app path from a LITERAL template and string parameters, as a SafeTarget (`appPath` builds it, `safeTarget` checks the result again). */
+export function appTarget(template: string, params: Readonly<Record<string, string>> = {}): SafeTarget {
+  return safeTarget(appPath(template, params)) ?? brand('/');
+}
+
+/** For a template binding (`:href="linkTarget(x)"`): the checked target, or `/` when the value is refused. The only form a bound href, src or action may take. */
+export function linkTarget(raw: unknown, options: SafeTargetOptions = {}): SafeTarget {
+  return safeTarget(raw, options) ?? brand('/');
 }
