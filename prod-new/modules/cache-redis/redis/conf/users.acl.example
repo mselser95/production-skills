@@ -9,10 +9,18 @@
 #    and NOT -@dangerous
 #    (FLUSHALL, KEYS, CONFIG, DEBUG, SHUTDOWN, REPLICAOF, ...). One user per service:
 #    copy the line, change the name and the prefix.
+#    The ONLY server-side code `app` can run is the two functions of conf/functions/cacheguards.lua,
+#    by NAME: `+fcall|fill_if_lease +fcall|put_if_newer` (a first-argument rule: FCALL of any other
+#    function is NOPERM, a bare `+fcall` would open every function an admin ever loads). Not EVAL,
+#    EVALSHA, *_RO variants, SCRIPT or FUNCTION (load/list/delete/flush/restore). The commands a
+#    function runs are checked against `app`'s own ACL, so a function cannot leave app:*.
 # CLIENT TRACKING (in +@connection) would push invalidations naming other services' keys: denied.
 # 3. `monitor`: the exporter. Read-only keys, and only the commands redis_exporter issues.
+# 3b. `loader`: the `functions` sidecar. It puts the function library back after a restart and looks whether
+#    it is there; no keys, no data commands, no channels. Never given to a service.
 # 4. `admin`: break-glass for an operator on the host; never given to a service.
 user default off
-user app on #__APP_SHA256__ ~app:* resetchannels -@all +@string +@hash +@connection +del +unlink +exists +expire +pexpire +expireat +pexpireat +ttl +pttl +persist +type +touch -@dangerous -client|tracking -client|caching -scan -randomkey -dbsize -keys
+user app on #__APP_SHA256__ ~app:* resetchannels -@all +@string +@hash +@connection +del +unlink +exists +expire +pexpire +expireat +pexpireat +ttl +pttl +persist +type +touch +fcall|fill_if_lease +fcall|put_if_newer -@dangerous -client|tracking -client|caching -scan -randomkey -dbsize -keys
 user monitor on #__MONITOR_SHA256__ %R~* resetchannels -@all -@dangerous +ping +info +config|get +slowlog|get +slowlog|len +latency|latest +client|list +dbsize +hello +client|setname +client|setinfo +select +command|info +latency|histogram +commandlog|len +commandlog|get
 user admin on #__ADMIN_SHA256__ ~* &* +@all -debug
+user loader on #__LOADER_SHA256__ resetkeys resetchannels -@all +function|load +function|list +ping

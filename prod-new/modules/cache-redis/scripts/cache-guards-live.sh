@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# cache-guards-live.sh - LIVE proof of the guarded operations on the real pinned server (Docker
+# needed; NOT hermetic, NOT part of the selftest). A shorter lane than cache-live.sh: only the
+# cache, the `functions` loader and the proofs the cache-patterns contracts rely on.
+#   1. the library is loaded by the `loader` user; the loader can load and list, nothing else
+#   2. the app user CANNOT: EVAL / EVALSHA / EVAL_RO, SCRIPT, FUNCTION load/delete/flush/list,
+#      FCALL_RO, an FCALL of a function it was not granted, CONFIG, KEYS, SCAN, FLUSHALL, a key
+#      outside app:* (also from inside a function). A control grants +eval at runtime: it then works.
+#   3. cache-aside stale-set race: reader's late fill is REFUSED after the writer's delete
+#      (controls: with no writer the fill lands; an unguarded SET leaves the stale value)
+#   4. lease token: a late setter with an expired / voided / wrong token is refused
+#   5. version guard: older never replaces newer (also past 2^53, "9" vs "10"), tombstones, TTLs
+#   6. 2000 concurrent puts from 4 clients end at the maximum version (control: unguarded HSET does not)
+#   7. the library is restored by the sidecar after FUNCTION DELETE and after a server restart
+# Containers/networks/volumes carry the project name mcg<pid>; only those are removed. Exit 0 = all green.
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+U="$ROOT/redis"
+P="mcg$$"
+CT="$P-valkey-1"
+FN="$P-functions-1"
+S="$(mktemp -d "${TMPDIR:-/tmp}/cache-guards.XXXXXX")"
+fail=0; pass=0
+ok()  { pass=$((pass+1)); echo "PASS  [${SECONDS}s] $*"; }
+bad() { fail=$((fail+1)); echo "FAIL  $*"; }
+lockv() { grep -E "^$2 *=" "$1" | head -1 | sed 's/^[^=]*= *//'; }
+DC() { (cd "$S/redis" && docker compose -p "$P" "$@"); }
+cleanup() { DC down -v --remove-orphans >/dev/null 2>&1; rm -r "$S" 2>/dev/null; }
+trap cleanup EXIT
+
+cp -R "$U" "$S/redis"
+docker run --rm --init --cpus 1 --memory 512m --user 1000 --entrypoint bash -v "$S/redis:/w" ps-ci:26.04 \
+  -c 'cd /w && bash bootstrap/tls-init.sh && bash bootstrap/gen-acl.sh' >"$S/gen.txt" 2>&1 || { echo "FAIL  secret generation"; exit 1; }
+export CACHE_UID=1000 CACHE_GID=1000
+VIMG="$(lockv "$U/image.lock" valkey.image):$(lockv "$U/image.lock" valkey.tag)@$(lockv "$U/image.lock" valkey.digest)"
+
+vc() { # vc <user> <valkey-cli args...>  (TLS, verified against the test CA); prints the reply
+  local u="$1"; shift
+  docker exec -e VALKEYCLI_USER="$u" -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/${u}_password")" "$CT" \
+    valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost "$@" 2>&1
+}
+eq() { # eq <label> <wanted> <got>
+  if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (wanted '$2', got '$(printf '%s' "$3" | head -c 140)')"; fi
+}
+has() { # has <label> <substring> <got>
+  case "$3" in *"$2"*) ok "$1";; *) bad "$1 (wanted '$2' in '$(printf '%s' "$3" | head -c 140)')";; esac
+}
+lacks() { # lacks <label> <substring> <got>
+  case "$3" in *"$2"*) bad "$1 (found '$2' in '$(printf '%s' "$3" | head -c 140)')";; *) ok "$1";; esac
+}
+fcf() { vc app FCALL fill_if_lease 2 "$@"; }   # fcf <value_key> <lease_key> <token> <value> <ttl_ms> <release>
+fcp() { vc app FCALL put_if_newer 1 "$@"; }    # fcp <key> <version> <ttl_ms> value|tombstone [value]
+hm()  { vc app HMGET "$1" v d | tr '\n' ',' ; } # "v,d," ; a missing field prints an empty element
+
+DC up -d --wait --wait-timeout 60 >/dev/null 2>&1 && ok "stack up (valkey healthy, functions sidecar running)" || { bad "stack did not start"; DC logs --tail 15 2>&1 | tail -n 20; exit 1; }
+n=0; lib=""
+while [ "$n" -lt 20 ]; do lib="$(vc admin FUNCTION LIST LIBRARYNAME cacheguards)"; case "$lib" in *fill_if_lease*) break;; esac; n=$((n+1)); sleep 1; done
+has "the sidecar loaded the library: fill_if_lease" fill_if_lease "$lib"
+has "the sidecar loaded the library: put_if_newer" put_if_newer "$lib"
+
+# 1. the loader user
+has "loader: FUNCTION LIST works" cacheguards "$(vc loader FUNCTION LIST)"
+has "loader: GET refused (no data commands)" NOPERM "$(vc loader GET app:x)"
+has "loader: EVAL refused" NOPERM "$(vc loader EVAL 'return 1' 0)"
+
+# 2. denials for the app user, each with a control
+vc admin FUNCTION LOAD "#!lua name=other
+redis.register_function('anyfn', function(keys, args) return 1 end)" >/dev/null
+eq "control: admin can FCALL a function the app was not granted" 1 "$(vc admin FCALL anyfn 0)"
+for c in "EVAL x 0" "EVALSHA 0000000000000000000000000000000000000000 0" "EVAL_RO x 0" "SCRIPT LOAD x" "SCRIPT FLUSH" \
+         "FUNCTION LIST" "FUNCTION DELETE cacheguards" "FUNCTION FLUSH" "FUNCTION RESTORE x" "FUNCTION DUMP" "FUNCTION STATS" \
+         "FCALL_RO fill_if_lease 2 app:k app:l t v 1000" "FCALL anyfn 0" "CONFIG GET maxmemory" "KEYS app:*" "SCAN 0" "FLUSHALL" "WATCH app:k" "MULTI"; do
+  read -ra cmd <<<"$c"
+  has "app: $c -> refused" NOPERM "$(vc app "${cmd[@]}")"
+done
+has "app: FUNCTION LOAD of its own code -> refused" NOPERM "$(vc app FUNCTION LOAD "#!lua name=mine
+redis.register_function('x', function() return 1 end)")"
+has "app: a guarded call naming a key outside app:* -> refused" NOPERM "$(fcf other:k app:l t v 1000 1)"
+has "app: a guarded call whose lease key is outside app:* -> refused" NOPERM "$(fcf app:k other:l t v 1000 1)"
+vc admin ACL SETUSER app +eval >/dev/null
+eq "control: with +eval granted at runtime the app can EVAL (the refusals above are the ACL)" 1 "$(vc app EVAL 'return 1' 0)"
+vc admin ACL SETUSER app -eval >/dev/null
+has "app: EVAL refused again after the grant is removed" NOPERM "$(vc app EVAL 'return 1' 0)"
+
+# 3. cache-aside stale-set race
+vc app UNLINK app:a1 app:l:a1 app:a2 app:l:a2 app:a3 app:l:a3 >/dev/null
+eq "aside control: reader misses" "" "$(vc app GET app:a1)"
+eq "aside control: reader takes the lease (SET NX PX)" OK "$(vc app SET app:l:a1 tokR NX PX 30000)"
+eq "aside control: a second reader is told the lease is held" "" "$(vc app SET app:l:a1 tokS NX PX 30000)"
+eq "aside control: no writer in between -> the fill lands" 1 "$(fcf app:a1 app:l:a1 tokR old 60000 1)"
+eq "aside control: the value is cached" old "$(vc app GET app:a1)"
+pt="$(vc app PTTL app:a1)"
+{ [ "$pt" -gt 0 ] && [ "$pt" -le 60000 ]; } && ok "aside: the filled key has a TTL (pttl=$pt)" || bad "aside: filled key pttl=$pt"
+eq "aside: the lease was single-use (released by the fill)" 0 "$(vc app EXISTS app:l:a1)"
+eq "aside: a duplicate fill with the same token is refused" 0 "$(fcf app:a1 app:l:a1 tokR dup 60000 1)"
+eq "aside: and did not overwrite" old "$(vc app GET app:a1)"
+# the race: reader loaded, writer committed and deleted, reader fills late
+eq "aside race: reader takes the lease" OK "$(vc app SET app:l:a2 tokR NX PX 30000)"
+eq "aside race: writer deletes the key AND the lease (one UNLINK, atomic; only the lease existed)" 1 "$(vc app UNLINK app:a2 app:l:a2)"
+eq "aside race: the reader's late fill is REFUSED" 0 "$(fcf app:a2 app:l:a2 tokR stale 60000 1)"
+eq "aside race: nothing was cached" 0 "$(vc app EXISTS app:a2)"
+# control: the same interleaving with a plain SET leaves the stale value (the race is real)
+eq "aside race control: reader takes the lease" OK "$(vc app SET app:l:a3 tokR NX PX 30000)"
+vc app UNLINK app:a3 app:l:a3 >/dev/null
+vc app SET app:a3 stale EX 60 >/dev/null
+eq "aside race control: an UNGUARDED late SET caches the stale value" stale "$(vc app GET app:a3)"
+
+# 4. lease token (stampede) and input validation
+vc app UNLINK app:s1 app:lk:s1 app:s2 app:lk:s2 >/dev/null
+eq "lease: A takes the lease with a 300 ms TTL" OK "$(vc app SET app:lk:s1 tokA NX PX 300)"
+sleep 0.6
+eq "lease: B takes it after A's expired" OK "$(vc app SET app:lk:s1 tokB NX PX 30000)"
+eq "lease: A's late fill (old token) is REFUSED" 0 "$(fcf app:s1 app:lk:s1 tokA fromA 60000 0)"
+eq "lease: nothing cached by the late setter" 0 "$(vc app EXISTS app:s1)"
+eq "lease: a wrong token is refused" 0 "$(fcf app:s1 app:lk:s1 tokX fromX 60000 0)"
+eq "lease: B's fill (release 0) lands" 1 "$(fcf app:s1 app:lk:s1 tokB fromB 60000 0)"
+eq "lease: release 0 keeps the lease for its TTL" tokB "$(vc app GET app:lk:s1)"
+vc app UNLINK app:s1 app:lk:s1 >/dev/null
+eq "lease: after the writer's DEL of both keys B's token fills nothing" 0 "$(fcf app:s1 app:lk:s1 tokB late 60000 0)"
+eq "lease: a lease that never existed refuses the fill" 0 "$(fcf app:s2 app:lk:s2 tokB x 60000 0)"
+bad_fill() { # bad_fill <label> <token> <ttl_ms> <release> [lease_key]: the lease is held, the input is not valid
+  vc app SET app:lk:s2 tokB PX 30000 >/dev/null
+  has "fill_if_lease rejects $1" ERR "$(fcf app:s2 "${5:-app:lk:s2}" "$2" x "$3" "$4")"
+  eq "  and stored nothing ($1)" 0 "$(vc app EXISTS app:s2)"
+}
+bad_fill "ttl 0" tokB 0 1
+bad_fill "ttl abc" tokB abc 1
+bad_fill "ttl 007" tokB 007 1
+bad_fill "ttl -5" tokB -5 1
+bad_fill "release 2" tokB 1000 2
+bad_fill "an empty token" "" 1000 1
+bad_fill "value key equal to lease key" tokB 1000 1 app:s2
+
+# 5. version guard
+vc app UNLINK app:w1 app:w2 app:w3 app:w4 app:w5 app:w6 >/dev/null
+eq "version: first put of v5 on an absent key stores" 1 "$(fcp app:w1 5 60000 value x5)"
+eq "version: v5 stored with its value" "5,x5," "$(hm app:w1)"
+eq "version: an OLDER put (v3) is refused" 0 "$(fcp app:w1 3 60000 value x3)"
+eq "version: the stored entry is still v5" "5,x5," "$(hm app:w1)"
+eq "version: a NEWER put (v7) replaces" 1 "$(fcp app:w1 7 60000 value x7)"
+eq "version: an EQUAL put replaces (reader refill at the same version)" 1 "$(fcp app:w1 7 60000 value x7b)"
+eq "version: equal replaced the value" "7,x7b," "$(hm app:w1)"
+pt="$(vc app PTTL app:w1)"
+{ [ "$pt" -gt 0 ] && [ "$pt" -le 60000 ]; } && ok "version: the entry has a TTL (pttl=$pt)" || bad "version: entry pttl=$pt"
+eq "version: 9 stored" 1 "$(fcp app:w2 9 60000 value n9)"
+eq "version: 10 replaces 9 (a string compare would refuse it)" 1 "$(fcp app:w2 10 60000 value n10)"
+eq "version: 9 after 10 is REFUSED (a numeric-less compare would accept it)" 0 "$(fcp app:w2 9 60000 value n9b)"
+eq "version: 2^53+1 stored" 1 "$(fcp app:w3 9007199254740993 60000 value big)"
+eq "version: 2^53 after 2^53+1 is REFUSED (a double cannot tell them apart)" 0 "$(fcp app:w3 9007199254740992 60000 value small)"
+eq "version: 2^53+2 replaces" 1 "$(fcp app:w3 9007199254740994 60000 value bigger)"
+# tombstone
+eq "tombstone: v9 tombstone on a stored v7 replaces it" 1 "$(fcp app:w1 9 60000 tombstone)"
+eq "tombstone: readers see a version and NO value (a miss)" "9,," "$(hm app:w1)"
+eq "tombstone: a late older fill (v8) is REFUSED" 0 "$(fcp app:w1 8 60000 value late)"
+eq "tombstone: still no value" "9,," "$(hm app:w1)"
+eq "tombstone: a reader's fill at v9 replaces the tombstone" 1 "$(fcp app:w1 9 60000 value x9)"
+eq "tombstone: the value is back" "9,x9," "$(hm app:w1)"
+eq "tombstone: an OLDER tombstone does not hide a newer value" 0 "$(fcp app:w1 8 60000 tombstone)"
+eq "tombstone: value kept" "9,x9," "$(hm app:w1)"
+# the documented limit: once the entry is gone nothing remembers the version (TTL bound)
+vc app UNLINK app:w1 >/dev/null
+eq "limit: after a DELETE (or expiry, eviction) an older put is accepted: the TTL is the bound" 1 "$(fcp app:w1 1 60000 value old)"
+# TTL expiry is real: a short TTL entry disappears
+eq "ttl: put with 300 ms" 1 "$(fcp app:w4 1 300 value short)"
+sleep 0.6
+eq "ttl: the entry expired" 0 "$(vc app EXISTS app:w4)"
+# bad input and a foreign type
+for v in 007 -1 1.5 abc 12345678901234567890123456789012345678901 ""; do
+  has "put_if_newer rejects version '$v'" ERR "$(fcp app:w5 "$v" 60000 value x)"
+done
+has "put_if_newer rejects ttl 0" ERR "$(fcp app:w5 1 0 value x)"
+has "put_if_newer rejects an unknown mode" ERR "$(fcp app:w5 1 1000 weird x)"
+has "put_if_newer rejects a tombstone with a value" ERR "$(fcp app:w5 1 1000 tombstone x)"
+has "put_if_newer rejects mode value without a value" ERR "$(fcp app:w5 1 1000 value)"
+eq "bad input stored nothing" 0 "$(vc app EXISTS app:w5)"
+eq "version 0 is canonical" 1 "$(fcp app:w5 0 60000 value zero)"
+vc app SET app:w6 plain EX 60 >/dev/null
+out="$(fcp app:w6 1 60000 value x)"
+case "$out" in *WRONGTYPE*|*ERR*) ok "a plain string at the key is an error, not an overwrite";; *) bad "plain string at the key: $out";; esac
+eq "the plain string was not touched" plain "$(vc app GET app:w6)"
+
+# 6. concurrency: 2000 puts of versions 1..2000 in random order from 4 parallel clients
+docker exec "$CT" sh -c "awk 'BEGIN{srand(7); n=2000; for(i=1;i<=n;i++)a[i]=i; for(i=n;i>1;i--){j=int(rand()*i)+1;t=a[i];a[i]=a[j];a[j]=t}
+  for(i=1;i<=n;i++){print \"FCALL put_if_newer 1 app:storm \" a[i] \" 60000 value x\" a[i] > \"/data/g\" (i%4); print \"HSET app:storm0 v \" a[i] \" d x\" a[i] > \"/data/u\" (i%4)}}'"
+runall() { # runall <file prefix>: four clients in parallel, each replaying its file
+  docker exec -e VALKEYCLI_USER=app -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/app_password")" "$CT" sh -c \
+    "for i in 0 1 2 3; do valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost < /data/$1\$i >/dev/null 2>&1 & done; wait"
+}
+runall g
+eq "storm: 2000 guarded puts in random order from 4 clients end at the MAXIMUM version" "2000,x2000," "$(hm app:storm)"
+runall u
+last="$(vc app HGET app:storm0 v)"
+[ "$last" != 2000 ] && ok "storm control: the same storm with an unguarded HSET ends at v$last, not 2000 (the race is real)" || bad "storm control ended at the maximum by chance"
+
+# 7. the library comes back
+docker stop -t 1 "$FN" >/dev/null   # the sidecar must not reload it between the delete and the probe
+vc admin FUNCTION DELETE cacheguards >/dev/null
+has "lifecycle: with the library deleted a guarded fill ERRORS (fills nothing)" ERR "$(fcf app:z1 app:lk:z1 t v 1000 1)"
+eq "lifecycle: and nothing was cached" 0 "$(vc app EXISTS app:z1)"
+docker start "$FN" >/dev/null
+n=0; while [ "$n" -lt 15 ]; do case "$(vc admin FUNCTION LIST LIBRARYNAME cacheguards)" in *fill_if_lease*) break;; esac; n=$((n+1)); sleep 1; done
+has "lifecycle: the sidecar reloaded it after the deletion (${n}s)" fill_if_lease "$(vc admin FUNCTION LIST LIBRARYNAME cacheguards)"
+docker restart "$CT" >/dev/null
+n=0; while [ "$n" -lt 30 ]; do case "$(vc admin FUNCTION LIST LIBRARYNAME cacheguards)" in *fill_if_lease*) break;; esac; n=$((n+1)); sleep 1; done
+has "lifecycle: and after a server restart (cold cache, ${n}s)" put_if_newer "$(vc admin FUNCTION LIST LIBRARYNAME cacheguards)"
+eq "lifecycle: the guards work again" 1 "$(fcp app:z2 1 60000 value back)"
+lg="$(docker logs "$FN" 2>&1 | tail -n 3)"
+has "functions sidecar logs its loads" load-functions "$lg"
+
+# the image used is the pinned one
+[ "$(docker inspect -f '{{.Config.Image}}' "$FN")" = "$VIMG" ] && ok "sidecar runs the pinned image" || bad "sidecar image differs from image.lock"
+echo "cache-guards-live: PASS $pass FAIL $fail"
+[ "$fail" = 0 ]

@@ -15,7 +15,7 @@ fail() { fails=$((fails+1)); echo "FAIL $1: $2"; }
 warn() { echo "WARN $1: $2"; }
 need() { [ -f "$1" ] || { fail FILE "missing $1"; return 1; }; }
 want() { [ -z "${CACHE_CHECK_ONLY:-}" ] || [ "$CACHE_CHECK_ONLY" = "$1" ]; }   # selftest runs one section per mutant
-case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|compose|durable|exporter|obs|sec|docs) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
+case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|func|compose|durable|exporter|obs|sec|docs) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
 days() { local y=${1:0:4} m=$((10#${1:5:2})) d=$((10#${1:8:2})); if [ "$m" -le 2 ]; then y=$((y-1)); m=$((m+12)); fi; echo $(( 365*y + y/4 - y/100 + y/400 + (153*(m-3)+2)/5 + d )); }
 _lf=""; _lc=""
 lockv() { local l; [ "$_lf" = "$1" ] || { _lf="$1"; _lc="$(cat "$1")"; }
@@ -26,7 +26,7 @@ for f in redis/image.lock redis/observability/image.lock redis/compose.yml redis
          redis/compose.observability.yml redis/conf/valkey.conf redis/conf/expected-config.txt redis/conf/users.acl.example \
          redis/observability/required-metrics.txt redis/observability/exporter-allowlist.txt redis/observability/RUNBOOK.md \
          redis/observability/alerts/redis.rules.yml redis/observability/alerts/redis.rules.test.yml redis/README.md redis/Makefile \
-         redis/secrets/.gitignore; do need "$ROOT/$f" || exit_missing=1; done
+         redis/secrets/.gitignore redis/conf/functions/cacheguards.lua redis/bootstrap/load-functions.sh redis/bootstrap/gen-acl.sh redis/CLIENT.md; do need "$ROOT/$f" || exit_missing=1; done
 [ -z "$MANIFEST" ] || need "$ROOT/module.json" || exit_missing=1
 if [ -f "$ROOT/repo.yaml" ]; then   # an assembled monorepo: its units list (flow or block entries) must carry this unit
   ru_rc=0; ru_err=$(python3 -I -B "$(dirname "$0")/repo_units.py" "$ROOT/repo.yaml" id=redis kind=cache language=redis path=redis 2>&1) || ru_rc=$?
@@ -71,7 +71,7 @@ check_lock "$U/image.lock" valkey
 check_lock "$U/observability/image.lock" exporter prometheus
 want_ref() { echo "$(lockv "$1" "$2.image"):$(lockv "$1" "$2.tag")@$(lockv "$1" "$2.digest")"; }
 refs() { grep -E '^[[:space:]]*image:' "$1" | sed 's/^[[:space:]]*image:[[:space:]]*//'; }
-[ "$(refs "$U/compose.yml")" = "$(want_ref "$U/image.lock" valkey)" ] || fail PIN-COMPOSE "compose.yml image is not $(want_ref "$U/image.lock" valkey)"
+[ "$(refs "$U/compose.yml" | sort -u)" = "$(want_ref "$U/image.lock" valkey)" ] || fail PIN-COMPOSE "compose.yml image is not $(want_ref "$U/image.lock" valkey)"
 [ "$(refs "$U/compose.observability.yml")" = "$(want_ref "$U/observability/image.lock" exporter)" ] || fail PIN-EXPORTER "compose.observability.yml image is not the one in observability/image.lock"
 grep -qE '^valkey\.version *= *[0-9]+\.[0-9]+\.[0-9]+$' "$U/image.lock" || fail PIN-VERSION "image.lock valkey.version is not an exact x.y.z"
 
@@ -103,6 +103,7 @@ done < "$U/conf/expected-config.txt"
 
 fi
 # --- ACL template
+FUNCS="fill_if_lease put_if_newer"   # the shipped guarded operations: conf/functions/cacheguards.lua registers exactly these
 if want acl; then
 A0="$U/conf/users.acl.example"
 # Valkey parses ACL tokens case-insensitively: check a lowercased copy (key-pattern case does not matter to the rules)
@@ -115,11 +116,19 @@ grep -E '^user ' "$A" | grep -qE '(^| )(nopass|>)' && fail ACL-NOPASS 'ACL users
 # no scripting, and no key-enumeration command for a service user
 while read -r _ uname urest; do
   case "$uname" in default|admin) continue;; esac
-  dd=0; keys=""; tr=0; cc=0
+  if [ "$uname" = loader ]; then   # the function loader: exactly these tokens, no key, no category, no data command
+    for t in $urest; do case "$t" in on|'#'*|resetkeys|resetchannels|-@all|+function\|load|+function\|list|+ping) ;; *) fail ACL-LOADER "user loader carries '$t': it may only FUNCTION LOAD / LIST (and PING)";; esac; done
+    case " $urest " in *" resetkeys "*) ;; *) fail ACL-LOADER 'user loader must carry resetkeys (no key access)';; esac
+    case " $urest " in *" +function|load "*) ;; *) fail ACL-LOADER 'user loader cannot FUNCTION LOAD: the guard library would never be reloaded';; esac
+    continue
+  fi
+  dd=0; keys=""; tr=0; cc=0; fc=""
   for t in $urest; do
     case "$t" in
       -@dangerous) dd=1;;
-      +@all|allcommands|+@dangerous|+@admin|+@scripting|+eval|+evalsha|+script*|+flush*|+debug|+shutdown|+keys|+config\|set|+replicaof|+module*) fail ACL-DANGEROUS "user $uname is granted $t";;
+      +fcall\|*) if [ "$uname" = monitor ]; then fail ACL-DANGEROUS "user $uname is granted $t"; else fc="$fc ${t#+fcall|}"; fi;;
+      +fcall) fail ACL-FCALL "user $uname is granted bare +fcall: it would call every function an admin ever loads; grant +fcall|<name> per shipped function";;
+      +@all|allcommands|+@dangerous|+@admin|+@scripting|+eval*|+script*|+function*|+fcall_ro*|+flush*|+debug|+shutdown|+keys|+config\|set|+replicaof|+module*) fail ACL-DANGEROUS "user $uname is granted $t";;
     esac
     if [ "$dd" = 1 ]; then case "$t" in +@*) fail ACL-DANGEROUS "user $uname: category grant $t after -@dangerous overrides it";; esac; fi
     case "$t" in
@@ -131,6 +140,10 @@ while read -r _ uname urest; do
     case "$t" in +@pubsub|+subscribe|+psubscribe|+ssubscribe|+publish|+spublish) fail ACL-PUBSUB "user $uname is granted $t (pub/sub is not part of a cache role)";; esac
     if [ "$uname" != monitor ]; then case "$t" in +@keyspace|+@read|+@write|+scan|+randomkey|+dbsize|+@slow|+@fast) fail ACL-KEYSPACE "service user $uname is granted $t: it enumerates other services' keys";; esac; fi
   done
+  if [ "$uname" != monitor ]; then
+    for fn in $FUNCS; do case " $fc " in *" $fn "*) ;; *) fail ACL-FCALL "user $uname lacks +fcall|$fn: the shipped guarded operation could not be called";; esac; done
+    for fn in $fc; do case " $FUNCS " in *" $fn "*) ;; *) fail ACL-FCALL "user $uname may call $fn, which is not a shipped function";; esac; done
+  fi
   [ "$tr" = 0 ] || fail ACL-TRACKING "user $uname can CLIENT TRACKING (invalidations name other services' keys): add -client|tracking after the grants"
   [ "$cc" = 0 ] || fail ACL-TRACKING "user $uname can CLIENT CACHING: add -client|caching after the grants"
   [ "$dd" = 1 ] || fail ACL-DANGEROUS "user $uname lacks -@dangerous"
@@ -139,19 +152,41 @@ while read -r _ uname urest; do
 done < <(grep '^user ' "$A")
 grep -E '^user ' "$A" | grep -vE '^user default ' | grep -qvE ' on ' && fail ACL-ON 'a named user is not `on`'
 grep -q '^user monitor ' "$A" && grep '^user monitor ' "$A" | grep -qE ' \+@all( |$)| ~\*( |$)' && fail ACL-MONITOR 'monitor must be read-only (%R~*) and not +@all'
+grep -qE '^user loader ' "$A" || fail ACL-LOADER 'users.acl.example has no `loader` user: nothing could load the guard functions'
+grep -qE 'for u in [a-z ]*loader' "$U/bootstrap/gen-acl.sh" || fail ACL-LOADER 'gen-acl.sh does not render the loader password hash'
 rm -f "$A"
+
+fi
+# --- the shipped functions: what the app role may call
+if want func; then
+L="$U/conf/functions/cacheguards.lua"
+lact="$(sed 's/--.*$//' "$L")"
+[ "$(head -n 1 "$L")" = '#!lua name=cacheguards' ] || fail FUNC-MISSING 'cacheguards.lua must start with #!lua name=cacheguards'
+for fn in $FUNCS; do
+  printf '%s\n' "$lact" | grep -qE "redis\.register_function\('$fn'," || fail FUNC-MISSING "cacheguards.lua does not register $fn: the ACL grants a call that would fail"
+done
+while IFS= read -r rf; do
+  case " $FUNCS " in *" $rf "*) ;; *) fail FUNC-MISSING "cacheguards.lua registers $rf, which the ACL and the check do not know";; esac
+done < <(printf '%s\n' "$lact" | grep -oE "redis\.register_function\('[a-z_]+'" | sed "s/.*('//; s/'//")
+for c in $(printf '%s\n' "$lact" | grep -oE 'redis\.p?call\([^,)]*' | sed -E 's/^redis\.p?call\(//; s/[[:space:]]//g'); do
+  case "$c" in "'GET'"|"'SET'"|"'DEL'"|"'HGET'"|"'HSET'"|"'PEXPIRE'") ;; *) fail FUNC-CMD "cacheguards.lua runs $c: only GET SET DEL HGET HSET PEXPIRE with a literal name are allowed";; esac
+done
+printf '%s\n' "$lact" | grep -E "redis\.p?call\('SET'" | grep -qvE "'PX'" && fail FUNC-TTL 'a SET in cacheguards.lua carries no PX: every filled key needs a TTL'
+printf '%s\n' "$lact" | grep -qE "redis\.call\('PEXPIRE'" || fail FUNC-TTL 'put_if_newer never sets a TTL (PEXPIRE)'
+printf '%s\n' "$lact" | grep -qE 'loadstring|dofile|setfenv|getfenv|require|os\.|io\.' && fail FUNC-CMD 'cacheguards.lua uses a dynamic-code or system facility'
 
 fi
 # --- compose hardening
 if want compose; then
 for f in compose.yml compose.observability.yml; do
   F="$U/$f"
-  grep -qE '^[[:space:]]+read_only: true' "$F" || fail COMPOSE-HARDEN "$f: read_only: true missing"
-  grep -qE 'cap_drop: \[ALL\]' "$F" || fail COMPOSE-HARDEN "$f: cap_drop [ALL] missing"
-  grep -q 'no-new-privileges:true' "$F" || fail COMPOSE-HARDEN "$f: no-new-privileges missing"
+  ns="$(grep -cE '^[[:space:]]+image:' "$F")"   # every service of the file carries each hardening line, not just one of them
+  [ "$(grep -cE '^[[:space:]]+read_only: true' "$F")" = "$ns" ] || fail COMPOSE-HARDEN "$f: read_only: true missing on a service"
+  [ "$(grep -cE 'cap_drop: \[ALL\]' "$F")" = "$ns" ] || fail COMPOSE-HARDEN "$f: cap_drop [ALL] missing on a service"
+  [ "$(grep -c 'no-new-privileges:true' "$F")" = "$ns" ] || fail COMPOSE-HARDEN "$f: no-new-privileges missing on a service"
   grep -qE '^[[:space:]]+healthcheck:' "$F" || fail COMPOSE-HARDEN "$f: healthcheck missing"
-  grep -qE '^[[:space:]]+mem_limit:' "$F" || fail COMPOSE-HARDEN "$f: mem_limit missing"
-  grep -qE '^[[:space:]]+user: "([0-9]+|\$\{[A-Z_]+:-[0-9]+\}):([0-9]+|\$\{[A-Z_]+:-[0-9]+\})"' "$F" && ! grep -qE '^[[:space:]]+user: "0:' "$F" || fail COMPOSE-HARDEN "$f: must run as a non-root numeric user"
+  [ "$(grep -cE '^[[:space:]]+mem_limit:' "$F")" = "$ns" ] || fail COMPOSE-HARDEN "$f: mem_limit missing on a service"
+  [ "$(grep -cE '^[[:space:]]+user: "([0-9]+|\$\{[A-Z_]+:-[0-9]+\}):([0-9]+|\$\{[A-Z_]+:-[0-9]+\})"' "$F")" = "$ns" ] && ! grep -qE '^[[:space:]]+user: "0:' "$F" || fail COMPOSE-HARDEN "$f: every service must run as a non-root numeric user"
 done
 for f in compose.yml compose.durable.yml compose.observability.yml; do
   grep -qE '^[[:space:]]*ports:' "$U/$f" && fail COMPOSE-PORTS "$f publishes ports: the cache is reachable only on the compose network"
@@ -159,6 +194,7 @@ for f in compose.yml compose.durable.yml compose.observability.yml; do
   grep -qE 'privileged: *true|network_mode: *host|pid: *host' "$U/$f" && fail COMPOSE-HARDEN "$f: privileged/host namespace"
 done
 grep -qE '^[[:space:]]+secrets:' "$U/compose.yml" || fail COMPOSE-SECRETS 'compose.yml mounts no secrets'
+grep -qE '^  functions:' "$U/compose.yml" && grep -q 'load-functions.sh' "$U/compose.yml" && grep -q 'cacheguards.lua' "$U/compose.yml" && grep -q 'loader_password' "$U/compose.yml" || fail COMPOSE-FUNCTIONS 'compose.yml lacks the `functions` service that loads cacheguards.lua as the loader user'
 grep -q 'users_acl' "$U/compose.yml" || fail COMPOSE-SECRETS 'compose.yml does not mount the ACL file as a secret'
 fi
 # --- durable overlay
@@ -221,6 +257,12 @@ RD="$U/README.md"
 grep -q 'Valkey' "$RD" && grep -q 'BSD' "$RD" && grep -qi 'cache-redis' "$RD" || fail DOC-ENGINE 'README must say the engine is Valkey, why (BSD), and that the module id is cache-redis'
 for w in XFetch jitter single-flight cache-aside; do grep -qi -- "$w" "$RD" || fail DOC-PATTERN "README lacks the $w section"; done
 grep -qE '^unexport CACHE_CHECK_ONLY' "$U/Makefile" || fail MAKE 'redis/Makefile must unexport CACHE_CHECK_ONLY'
+grep -qE '^## Not done' "$RD" || fail DOC-NOTDONE 'README must carry an honest `## Not done` section'
+grep -q 'cacheguards' "$RD" && grep -q 'fcall|' "$RD" && grep -q 'CLIENT.md' "$RD" || fail DOC-GUARDS 'README must name cacheguards, the +fcall|<name> grant and CLIENT.md'
+grep -qiE 'app. has no MULTI|nothing in the cache-aside patterns needs them|needs neither scripts nor transactions' "$RD" && fail DOC-GUARDS 'README still says the guards need no scripts or transactions: the contracts need an atomic compare'
+CL="$U/CLIENT.md"
+for ct in aside write_through stampede negative two_tier guards swr read_through ttl_jitter write_behind; do grep -q "cache-patterns/patterns/contracts/$ct.md" "$CL" || fail DOC-CLIENT "CLIENT.md does not link contracts/$ct.md"; done
+for w in fill_if_lease put_if_newer TLS timeout 'fail open'; do grep -qi -- "$w" "$CL" || fail DOC-CLIENT "CLIENT.md lacks $w"; done
 for t in check-fast verify test; do grep -qE "^$t:" "$U/Makefile" || fail MAKE "redis/Makefile lacks target $t"; done
 
 fi
