@@ -29,6 +29,12 @@ mut() { # mut RULE 'shell mutation'
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
   if grep -q "^FAIL $1:" <<<"$o"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
 }
+keep() { # keep 'shell edit': a LEGITIMATE edit; the check must stay green (guards a rule against false reds)
+  total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
+  if ! (cd "$T/m" && eval "$1") 2>"$T/err"; then echo "FAIL keep: edit did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
+  o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
+  if grep -q '^FAIL 0$' <<<"$o"; then pass=$((pass+1)); echo "GREEN ok-edit"; else echo "FAIL keep: a legitimate edit went red: $(head -n 2 <<<"$o" | head -c 200)"; bad=1; fi
+}
 [ -z "$MANI" ] || mut MODULE-JSON    'sub module.json "\"language\": \"mongodb\"" "\"language\": \"sql\""'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.tag = 8.0.34" "mongo.tag = latest"'
 mut PIN-LOCK       'sub mongo/image.lock "mongo.digest = sha256:b992" "mongo.digest = sha256:zz"'
@@ -80,6 +86,33 @@ mut QUERIES        'sub mongo/indexes/items.json "\"key\": { \"qty\": 1, \"creat
 mut CONF-PROFILER  'sub mongo/conf/mongod.conf "mode: slowOp" "mode: off"'
 mut CONF-PROFILER  'sub mongo/conf/mongod.conf "slowOpThresholdMs: 100" "slowOpThresholdMs: 5000"'
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "readOperations: 30000" "readOperations: 0"'
+# every heredoc operator spelling is refused (a backslash-quoted delimiter, a digit delimiter); a here-string is not a heredoc and stays green
+mut BACKUP         'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
+cat <<\\EOD >/dev/null
+x
+EOD"'
+mut BACKUP         'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
+cat <<1 >/dev/null
+x
+1"'
+keep 'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
+cat <<< ok >/dev/null"'
+# the init service lists its secrets as a YAML block list: legitimate, stays green; and a block list that drops a needed secret is red
+keep 'sub mongo/compose.yml "secrets: [mongo_ca, mongo_root_password, mongo_app_password, mongo_readonly_password, mongo_migrator_password, mongo_monitor_password, mongo_backup_password]" "secrets:
+      - mongo_ca
+      - mongo_root_password
+      - mongo_app_password
+      - mongo_readonly_password
+      - mongo_migrator_password
+      - mongo_monitor_password
+      - mongo_backup_password"'
+mut BACKUP         'sub mongo/compose.yml "secrets: [mongo_ca, mongo_root_password, mongo_app_password, mongo_readonly_password, mongo_migrator_password, mongo_monitor_password, mongo_backup_password]" "secrets:
+      - mongo_ca
+      - mongo_root_password
+      - mongo_app_password
+      - mongo_readonly_password
+      - mongo_migrator_password
+      - mongo_monitor_password"'
 mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "--file /bootstrap/15-limits.js" "--file /bootstrap/migrate.js"'
 mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "{ role: \"backup\", db: \"admin\" }, { role: \"backupNoLimit\"" "{ role: \"backup\", db: \"admin\" }, { role: \"root\", db: \"admin\" }, { role: \"backupNoLimit\""'
 mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "{ role: \"backupNoLimit\", db: \"admin\" }]]" "{ role: \"root\", db: \"admin\" }]]"'
@@ -97,6 +130,14 @@ mut BACKUP         'sub mongo/bootstrap/backup.sh "  printf \"password:" "  prin
   printf \"password:"'
 mut BACKUP         'sub mongo/bootstrap/backup.sh "    --oplog --gzip" "    --gzip # --oplog"'
 mut BACKUP         'sub mongo/compose.yml "secrets: [mongo_ca, mongo_backup_password]" "secrets: [mongo_ca]"'
+# heredoc decoy (reviewer hole): the real stamp write replaced by a heredoc body that merely contains the mongodump/printf text
+mut BACKUP         'sub mongo/bootstrap/backup.sh "  printf '"'"'mongo_backup_last_success_timestamp_seconds %s\\n'"'"' \"\$(date +%s)\" > \"\$OUT/backup_last_success.prom.tmp\"" "  cat <<EOD >/dev/null
+mongodump --oplog
+printf '"'"'mongo_backup_last_success_timestamp_seconds %s\\n'"'"'
+EOD
+  : > \"\$OUT/backup_last_success.prom.tmp\""'
+# the init service loses a password init.sh reads (reviewer hole): only the mongo-backup service was parsed
+mut BACKUP         'sub mongo/compose.yml "mongo_monitor_password, mongo_backup_password]" "mongo_monitor_password]"'
 mut BACKUP         'sub mongo/bootstrap/backup.sh "chmod 0644" "chmod 0600"'
 mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "# mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js"'
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "featureCompatibilityVersion" "fcvX" all'
