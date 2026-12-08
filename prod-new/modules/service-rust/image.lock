@@ -1,0 +1,16 @@
+# Container image of this unit's gates, as DATA (parsed, never sourced). The official Rust image gives the compiler; it ships
+# no clippy, no rustfmt, no bare-metal target and no cargo-deny, so gates/in-rust.sh --build-image builds ONE small image from
+# image/Dockerfile on top of it: the base is pinned by manifest-list digest, cargo-deny by the sha256 of the release archive
+# (`ADD --checksum` verifies it before anything is unpacked), the three rustup components of the pinned toolchain are added at
+# the pinned version. That build is the only step of the image's life with network; every gate then runs from it.
+# The wrapper refuses an image whose labels do not carry BASE_IMAGE and the cargo-deny hash below, and a base whose Rust
+# version is not RUST_VERSION (the channel of rust-toolchain.toml; scripts/service-rust-check.sh compares the two).
+# The full (buildpack-deps) variant, not slim: the tests start the service binary and signal it with the `kill` program, which only the full
+# variant ships (procps). BASE_IMAGE verified 2026-12-08: `docker buildx imagetools inspect` (index digest, amd64 + arm64), pulled once and run.
+BASE_IMAGE=rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+RUST_VERSION=1.99.1
+IMAGE_TAG=svc-rust-gates:1.99.1-deny-0.22.3
+# cargo-deny v0.22.3 (EmbarkStudios, released 2026-12-03), the musl archives; the hash of the file the build downloads, per architecture.
+CARGO_DENY_VERSION=0.22.3
+CARGO_DENY_SHA256_X86_64=f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+CARGO_DENY_SHA256_AARCH64=7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d

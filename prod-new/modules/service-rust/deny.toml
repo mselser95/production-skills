@@ -1,0 +1,35 @@
+# cargo-deny policy of this unit (read by gates/audit.sh; `cargo deny check` fails on any violation).
+# advisories: the RustSec database, fetched at audit time (the audit needs the network and fails closed without it). A vulnerability, an
+#   unmaintained or an unsound crate, a yanked version, is an error: there is no ignore list. A waiver is a reviewed line here, with a reason.
+# licenses: deny by default; the allow list is what the locked dependency tree uses today. A new license is a reviewed change to this file.
+# bans: a second version of a crate is a warning (the tree is small and the locked versions are known); wildcards (`*`) are refused.
+# sources: crates.io only; no git dependency, no other registry.
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0"]
+confidence-threshold = 0.9
+# this unit's own crates are `publish = false` and carry no license field
+private = { ignore = true }
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

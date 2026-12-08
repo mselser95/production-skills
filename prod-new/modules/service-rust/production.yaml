@@ -94,9 +94,10 @@ data_lifecycle:
   retention_policy: process-lifetime
   deletion_mechanism: no_subject_data
 
-# The Makefile ships exactly these two targets, both the real cargo commands.
-# The fuller unit gates (cargo-deny, coverage, mutation testing) and an
-# advisory lane are a later change and are NOT claimed here.
+# `check-fast` / `verify` are the real cargo commands on the host. `make gates`
+# is the pinned-image lane (fmt, clippy, build, tests judged by count, cargo-deny
+# audit; see README "The gates"). Coverage and mutation testing are a later
+# change and are NOT claimed here.
 gates:
   cheap: "make check-fast"
   presubmit: "make verify"
