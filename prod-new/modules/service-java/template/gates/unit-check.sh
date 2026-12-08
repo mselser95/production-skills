@@ -79,6 +79,8 @@
 #   lock-reach       a locked group must be declared or in the recorded transitive closure; a declared artifact is locked at
 #                    its declared (or forced) version; every locked version has a sha256 in verification-metadata.xml; no locked version, and no component of
 #                    verification-metadata.xml, is on security/known-bad-versions.tsv (a dated in-repo floor of versions with a known advisory, not an audit)
+#                    the unit.mk audit recipe generates the JAR component list from verification-metadata.xml (gates/audit-components.py, listing exactly
+#                    those components) and scans it with the locks, so tool classpaths that cannot be locked are audited too
 #   base-ref         the workflow runs the BASE ref's gates/base-check.sh on pull_request; the README names what protects the gates
 #   service-name     rootProject.name is lowercase kebab-case; pins normalise only the slot's own contexts so a name such as
 #                    app or gradle gives a green unit
@@ -346,7 +348,7 @@ REQUIRED = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gra
             "gradle.lockfile", "gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.jar",
             "gradle/wrapper/gradle-wrapper.properties", "gradlew", "gradlew.bat", "buildscript-gradle.lockfile", "image.lock", "Dockerfile", "Makefile",
             "unit.mk", "production.yaml", "README.md", ".gitignore", ".dockerignore", ".editorconfig",
-            "gates/in-jdk.sh", "gates/unit-check.sh", "observability/spans.yaml",
+            "gates/in-jdk.sh", "gates/audit-components.py", "gates/unit-check.sh", "observability/spans.yaml",
             "observability/emitted-metrics.yaml", "security/known-bad-versions.tsv", "src/main/java/service/shell/Main.java",
             "src/main/java/service/shell/Config.java", "src/main/java/service/shell/HttpApi.java",
             "src/test/java/service/architecture/ArchitectureTest.java"]
@@ -879,7 +881,7 @@ for root, dirs, _n in os.walk(d):
             fail("build-files", "included-build directory " + os.path.relpath(os.path.join(root, x), d))
 for gdir, _, gnames in os.walk(os.path.join(d, "gates")):
     for n in gnames:
-        if n not in ("in-jdk.sh", "unit-check.sh", "base-check.sh"):
+        if n not in ("in-jdk.sh", "unit-check.sh", "base-check.sh", "audit-components.py"):
             fail("build-files", "unpinned gate script: gates/" + n)
 
 RAN_END.add("build-files")
@@ -966,7 +968,7 @@ def elide_dependencies(t):
         if depth == 0:
             return t[:j + 1] + t[k:], t[j + 1:k]
     return t, None
-PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", "gates/in-jdk.sh", "gates/base-check.sh", "settings.gradle.kts", "gradle.properties", "gradlew",
+PIN_FILES = ["Makefile", "unit.mk", "Dockerfile", "gates/in-jdk.sh", "gates/audit-components.py", "gates/base-check.sh", "settings.gradle.kts", "gradle.properties", "gradlew",
              "gradlew.bat", "gradle/wrapper/gradle-wrapper.properties", "gradle/wrapper/gradle-wrapper.jar", "image.lock",
              ".dockerignore", ".gitignore", ".editorconfig", "src/test/resources/jqwik.properties", "build.gradle.kts",
              "src/test/java/service/architecture/ArchitectureTest.java", "src/test/java/service/architecture/CorePurity.java",
@@ -1005,6 +1007,7 @@ PINS = {
     "Dockerfile": "3aacfb6112080b31f97ec2588a75804e53b1cd1ba5189a3562a4dde952293511",
     "Makefile": "5d5499788480389b04e98c208c19b4e1c7dfb0efd69f2608c0d20567117977c0",
     "build.gradle.kts": "2c1c40479cb4588dd647e1894a4bf0162b3344a8c7258104efb90b44942c621c",
+    "gates/audit-components.py": "05594dde2757ea10ca7b2e5731279bd009a13a835bdd935a3eca8b1001269f38",
     "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
     "gates/in-jdk.sh": "13a9742d6525d71783376b1d90d5555f81cd9407d4900d8bbcc957f7b839d060",
     "gradle.properties": "6c7c07b274b09c085330e560f69da1880f0c271bba8ae4463aa16db2436c8e9b",
@@ -1020,7 +1023,7 @@ PINS = {
     "src/test/java/service/architecture/TestPurity.java": "1debf3243c63b306d42c8e9d744678a7d04d3ecd775d7987b136f1087b119717",
     "src/test/java/service/architecture/TestPurityTest.java": "245c6c218cb134ef67c2e3d4ebc1d996bcf9c29f776be5031708666033485eef",
     "src/test/resources/jqwik.properties": "de0961a430a01e9c1a66133dc730aca79ae6d47c50b90300b2ad9989dd968a33",
-    "unit.mk": "5811430bec5caccb5333d9c24d5a8826107265f7b604df5ce224b4bfb604cb65",
+    "unit.mk": "5ba9cbb2448f6726bf96b98368496cf119b3f5964d8ecbb72e45b8761727a064",
 }
 # END PINS
 if repin:
@@ -1259,7 +1262,7 @@ ZONE_SRC = re.compile(r"^src/main/java/service/(core|orchestration|shell)/[\w/-]
 TEST_SRC = re.compile(r"^src/test/java/service/[\w/]*\w+\.java$")
 DOC = re.compile(r"^(README\.md|docs/[\w./-]+\.md)$")
 REG = re.compile(r"^(observability/(spans|emitted-metrics)\.yaml|registries/[\w.-]+\.ya?ml|security/known-bad-versions\.tsv)$")
-GATE_FILES = {"gates/in-jdk.sh", "gates/unit-check.sh", "gates/base-check.sh"}
+GATE_FILES = {"gates/in-jdk.sh", "gates/unit-check.sh", "gates/base-check.sh", "gates/audit-components.py"}
 CONVENTION = re.compile(r"(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties|init\.gradle(\.kts)?|lombok\.config|[\w.-]+\.gradle(\.kts)?|[\w.-]+\.versions\.toml|verification-metadata\.xml|junit-platform\.properties|logback[\w.-]*\.xml|application[\w.-]*\.(properties|ya?ml))$|(^|/)(buildSrc|init\.d|mockito-extensions|META-INF)(/|$)|\.(jar|class)$")
 tracked_all = None
 try:
@@ -1560,6 +1563,52 @@ for lf in ("gradle.lockfile", "settings-gradle.lockfile", "buildscript-gradle.lo
         if not verified.get((g, a, v)):
             fail("lock-reach", "%s: %s:%s:%s has no sha256 in verification-metadata.xml" % (lf, g, a, v))
 
+# the audit covers the tool classpaths too: the audit recipe generates a component list from the checksum file and scans it in
+# the same run as the locks, and the generator must list EVERY JAR component of the metadata (a generator that skips JARs
+# would leave the audit green over code it never saw)
+_au = []
+_inrec = False
+for _ln in (rd("unit.mk") or "").splitlines():
+    if re.match(r"^audit:(?!=)", _ln):
+        _inrec = True
+    elif _inrec and _ln.startswith("\t"):
+        _au.append(re.split(r"\s#", _ln.strip(), maxsplit=1)[0].strip())
+    elif _inrec:
+        break
+_au = [_l for _l in _au if _l and not _l.startswith("#") and not _l.startswith("@#")]
+if not _au:
+    fail("lock-reach", "audit: unit.mk has no audit recipe")
+else:
+    _gen = [_i for _i, _l in enumerate(_au) if re.match(r"@?python3 -E -s \S*gates/audit-components\.py \S*gradle/verification-metadata\.xml \S*build/audit/gradle\.lockfile$", _l)]
+    _scan = [_i for _i, _l in enumerate(_au) if re.match(r"@?docker run ", _l) and " scan source " in _l]
+    if not _gen:
+        fail("lock-reach", "audit: the recipe does not generate the component list from gradle/verification-metadata.xml (python3 -E -s gates/audit-components.py <metadata> build/audit/gradle.lockfile): tool classpaths would go unaudited")
+    if not _scan:
+        fail("lock-reach", "audit: the recipe runs no `docker run ... scan source` line")
+    else:
+        for _lf in ("/src/gradle.lockfile", "/src/buildscript-gradle.lockfile", "/src/build/audit/gradle.lockfile"):
+            if "--lockfile=" + _lf not in _au[_scan[0]].split():
+                fail("lock-reach", "audit: the scanner line does not read --lockfile=%s" % _lf)
+        if _gen and _gen[0] > _scan[0]:
+            fail("lock-reach", "audit: the component list is generated AFTER the scanner ran")
+import subprocess, tempfile
+_gp = os.path.join(d, "gates/audit-components.py")
+if not isreg(_gp):
+    fail("lock-reach", "gates/audit-components.py is missing or not a regular file")
+else:
+    _jars = set()
+    for _c in (vroot.iter() if "vroot" in globals() else []):
+        if _c.tag.split("}")[-1] == "component" and any(_a.tag.split("}")[-1] == "artifact" and (_a.get("name") or "").endswith(".jar") for _a in _c):
+            _jars.add("%s:%s:%s" % (_c.get("group"), _c.get("name"), _c.get("version")))
+    with tempfile.TemporaryDirectory() as _td:
+        _out = os.path.join(_td, "gradle.lockfile")
+        _r = subprocess.run([sys.executable, "-I", _gp, os.path.join(d, "gradle/verification-metadata.xml"), _out], capture_output=True, text=True, timeout=30)
+        if _r.returncode != 0:
+            fail("lock-reach", "audit: gates/audit-components.py exits %d on gradle/verification-metadata.xml: %s" % (_r.returncode, _r.stderr.strip()[:120]))
+        else:
+            _got = {_l.split("=")[0] for _l in open(_out, encoding="utf-8").read().splitlines() if _l and not _l.startswith("#")}
+            if _got != _jars:
+                fail("lock-reach", "audit: gates/audit-components.py does not list exactly the JAR components of the metadata (missing %d, extra %d; e.g. %s)" % (len(_jars - _got), len(_got - _jars), sorted((_jars - _got) | (_got - _jars))[:1]))
 RAN_END.add("lock-reach")
 # ---- base-ref: the workflow runs the BASE ref's check; the README says what is code and what is settings
 RAN.add("base-ref")
