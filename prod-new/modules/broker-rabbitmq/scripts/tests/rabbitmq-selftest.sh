@@ -27,7 +27,7 @@ mkdir -p "$tmp/ctl"; cp -R "$here/." "$tmp/ctl/"
 utc_minus() { python3 -I -c 'import datetime,sys;print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
 # lockdates <n>: a sed script that dates the lock n days ago (UTC) with both releases 30 days before it
 lockdates() { echo "s/^verified_utc = .*/verified_utc = $(utc_minus "$1")/;s/^server.release_utc = .*/server.release_utc = $(utc_minus $(($1+30)))/;s/^cli.release_utc = .*/cli.release_utc = $(utc_minus $(($1+30)))/"; }
-sed -e "$(lockdates 1)" "$tmp/ctl/rabbitmq/image.lock" > "$tmp/lock.new" && mv "$tmp/lock.new" "$tmp/ctl/rabbitmq/image.lock"
+lockc=$(sed -e "$(lockdates 1)" "$tmp/ctl/rabbitmq/image.lock"); printf '%s\n' "$lockc" > "$tmp/ctl/rabbitmq/image.lock"
 if out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); then ok "control copy (same placement as the mutants): green"; else echo "$out" | tail -n 5; no "control copy not green"; fi
 
 # case <name> <relative file> <@touch | @rm | @append:<text> | @sub:<old>=><new> | sed script> <expected RED text>
@@ -241,6 +241,7 @@ green_() {
     cp "$d/${pair%%|*}" "$d/x.orig"
     case ${pair#*|} in
       @append:*) printf '%s\n' "${pair#*|}" | sed 's/^@append://' >> "$d/${pair%%|*}";;
+      @sub:*) c=$(<"$d/${pair%%|*}"); o=${pair#*|}; o=${o#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/${pair%%|*}";;
       *) sed -e "${pair#*|}" "$d/x.orig" > "$d/${pair%%|*}";;
     esac
     if cmp -s "$d/${pair%%|*}" "$d/x.orig"; then rm -f "$d/x.orig"; no "$name: mutation changed nothing"; return; fi
@@ -313,11 +314,26 @@ green_ ctl-publisher-with-transactions $PR '@append:def sc_tx(a, r):
     c.publish("orders.ex", "orders.created", b"x")'
 green_ ctl-consume-tag-renamed $PR 's/ctag/consumer_tag/g'
 green_ ctl-consume-exclusive-bit $PR 's/shortstr(ctag) + b"\\x00"/shortstr(ctag) + b"\\x04"/'
+# the readers tolerate style variants (brace on its own line, an arm split over lines) and ignore quoted copies of the lines they look for
+green_ ctl-style-brace-own-line $LV "@sub:part_drills() {=>part_drills()${NL}{"
+green_ ctl-style-all-arm-split  $LV "@sub:  all) part_auth;=>  all)${NL}  part_auth;"
+green_ ctl-style-drill-line-indented-more $LV "@sub:  drill \"overflow=>    drill \"overflow"
+case_ wire-drill-in-echo-string $LV "s/^  drill \(\".*\" d_nack\)\$/  echo 'drill \1'/" 'RED live-wiring: part_drills() does not run the drill d_nack'
+case_ wire-drill-in-dq-string   $LV "s/^  drill \(\".*\" d_crash\)\$/  echo \"drill \\\\\1\"/" 'RED live-wiring: part_drills() does not run the drill d_crash'
+case_ wire-all-lane-in-string   $LV "s/part_alarm; down; part_drills;;/part_alarm; echo 'part_drills';;/" 'RED live-wiring: the `all` part no longer runs part_drills'
+case_ wire-inv-before-unchecked $LV 's/before=$(inv) ||/before=$(inv); true ||/' 'RED live-wiring: expect_red() does not fail when the before inventory read fails'
+case_ wire-inv-after-unchecked  $LV 's/after=$(inv) ||/after=$(inv); true ||/' 'RED live-wiring: expect_red() does not fail when the after inventory read fails'
+case_ wire-inv-swallows-failure $LV 's/ || return 1$//' 'RED live-wiring: inv() must fail when a list read fails or comes back empty'
 # staleness of the server and client pins: 365 days (UTC) is the last green day, 366 the first red one; every date is computed from today
 case_ pins-stale-edge-over $LK "$(lockdates 366)" 'RED pins: image.lock verified_utc is 366 days old (limit 365)'
 green_ ctl-stale-edge-under $LK "$(lockdates 365)"
 # the probe reads max-length by PARSING definitions.json: key order does not matter; a missing policy fails
-mlen() { python3 -I -B -c 'import sys;sys.path.insert(0,sys.argv[1]);import amqp_probe as p;print(p.declared_max_length(sys.argv[2]))' "$tmp/ctl/scripts" "$1" 2>&1; }
+mlen() { python3 -I -B -c 'import sys;sys.path.insert(0,sys.argv[1])
+import amqp_probe as p
+try:
+    print(p.declared_max_length(sys.argv[2]))
+except ValueError as e:
+    print("refused:", e)' "$tmp/ctl/scripts" "$1" 2>&1; }
 python3 -I - "$tmp/ctl/rabbitmq/definitions/definitions.json" "$tmp/reordered.json" "$tmp/nopolicy.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))

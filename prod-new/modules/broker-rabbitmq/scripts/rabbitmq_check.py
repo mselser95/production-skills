@@ -4,10 +4,12 @@
   python3 -I -B rabbitmq_check.py <module-root> [--manifest]
 
 Prints `RED <rule>: <why>` per violation, nothing else. Exit 0 when none, 1 otherwise.
-Every rule reads COMMENT-STRIPPED text, so a phrase in a comment can neither satisfy nor trip it.
-Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate.
-The live-lane rules (client pin, drills still wired, mutants still wired, probe discipline) are text rules over comment-stripped
-scripts: they catch honest drift (a drill dropped, a consumer without prefetch, an unpinned client), not a script that fakes them (and the live-lane rules read the probe by AST).
+Which rules read what: the rules over image.lock, compose.yml, conf, definitions.json (parsed as JSON), alerts, README and Makefile read
+COMMENT-STRIPPED text (a phrase in a comment can neither satisfy nor trip them). The rules over scripts/rabbitmq-live.sh read shell text
+with comments dropped and quoted strings blanked, and read function bodies and case arms up to their matching brace / `;;`. The rules over
+scripts/amqp_probe.py (prefetch, confirms or transactions, manual ack) read its SYNTAX TREE (ast), not its text.
+Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate: they catch honest drift (a drill
+dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
 Alert-test cases are read only in the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`); block-style cases are not seen.
 """
 import ast, datetime, json, os, re, sys
@@ -520,10 +522,38 @@ for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "bl
         red("live-wiring", "amqp_probe.py lacks the scenario %s" % sc)
 
 # ---- the live lane's drills, client pin and probe discipline (text rules: honest drift, not a sandbox) ----
+
+
+def sh_clean(text):
+    """Shell text with comments dropped and the CONTENT of '...' / "..." strings blanked (quotes kept), so an echo'd or quoted copy of a
+    drill line can neither satisfy nor trip a rule that reads structure."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            while i < n and text[i] != "\n":
+                i += 1
+        elif c in "'\"":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if (c == '"' and text[j] == "\\") else 1
+            out.append(c + "_" * max(0, j - i - 1) + c)
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 try:
-    live = strip_hash(open(os.path.join(root, "scripts", "rabbitmq-live.sh")).read())
+    live_raw = open(os.path.join(root, "scripts", "rabbitmq-live.sh")).read()
 except OSError:
-    live = ""
+    live_raw = ""
+live = strip_hash(live_raw)
+lives = sh_clean(live_raw)
 if "RABBITMQ_LIVE_CLIENT_IMAGE" in live:
     red("pins", "rabbitmq-live.sh takes its client image from the environment: it must be the digest-pinned cli.* of image.lock")
 for key in ("cli.image", "cli.tag", "cli.digest"):
@@ -540,30 +570,55 @@ for tok, why in (("cl nack ", "the overflow nack drill"), ("cl prefetch ", "the 
 
 
 def fn_body(text, name):
-    m = re.search(r"(?ms)^%s\(\) \{\n(.*?)^\}" % re.escape(name), text)
-    return m.group(1) if m else None
+    """Body of `name() {` up to its matching `}`; the brace may sit on the next line."""
+    m = re.search(r"(?m)^%s\(\)\s*\{" % re.escape(name), text)
+    if not m:
+        return None
+    depth, i = 1, m.end()
+    while i < len(text) and depth:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    return text[m.end():i - 1] if depth == 0 else None
+
+
+def case_arms(text):
+    """[(alternatives, body)] of every `case ... in ... esac` block: an arm ends at its `;;`, wherever the newlines fall."""
+    arms = []
+    for blk in re.finditer(r"(?s)\bcase\s+\S+\s+in\b(.*?)\besac\b", text):
+        for arm in blk.group(1).split(";;"):
+            m = re.match(r"\s*([^)\n]*)\)(.*)$", arm, re.S)
+            if m:
+                arms.append(([a.strip() for a in m.group(1).split("|")], m.group(2)))
+    return arms
 
 
 # the drills must be CALLED by part_drills, and each lane must be dispatched (and `all` must run the four live parts)
-pd = fn_body(live, "part_drills")
+pd = fn_body(lives, "part_drills")
 for dn in ("d_nack", "d_poison", "d_prefetch", "d_crash", "d_authz", "d_monitor"):
     if pd is None or not re.search(r'(?m)^\s*drill\s+"[^"]*"\s+%s\b' % dn, pd):
         red("live-wiring", "part_drills() does not run the drill %s" % dn)
 for lane, fnname in (("auth", "part_auth"), ("delivery", "part_delivery"), ("alarm", "part_alarm"), ("drills", "part_drills"), ("mutants", "part_mutants"),
                      ("mutants-drills", "part_mutants_drills"), ("mutants-prefetch", "part_mutants_prefetch"), ("mutants-consumers", "part_mutants_consumers"), ("mutants-authz", "part_mutants_authz")):
-    if not re.search(r"(?m)^\s*%s\)\s*%s;;" % (re.escape(lane), fnname), live):
+    if not any(lane in alts and re.search(r"\b%s\b" % fnname, body) for alts, body in case_arms(lives)):
         red("live-wiring", "rabbitmq-live.sh no longer dispatches the part %s to %s" % (lane, fnname))
-allm = re.search(r"(?m)^\s*all\)(.*)$", live)
+allm = [body for alts, body in case_arms(lives) if "all" in alts and "part_" in body]
 for fnname in ("part_auth", "part_delivery", "part_alarm", "part_drills"):
-    if not allm or not re.search(r"\b%s\b" % fnname, allm.group(1)):
+    if not allm or not re.search(r"\b%s\b" % fnname, allm[0]):
         red("live-wiring", "the `all` part no longer runs %s" % fnname)
 # each mutant lane must carry its mutants INSIDE its own function
 for fnname, toks in (("part_mutants_drills", ("d_nack", "d_poison")), ("part_mutants_prefetch", ("d_prefetch",)), ("part_mutants_consumers", ("d_crash",)), ("part_mutants_authz", ("d_authz", "d_monitor"))):
-    body = fn_body(live, fnname)
+    body = fn_body(lives, fnname)
     for t in toks:
         if body is None or not re.search(r'expect_red\s+"[^"]*"\s+%s\b' % t, body):
             red("live-wiring", "%s() has no live mutant for %s" % (fnname, t))
-body = fn_body(live, "part_mutants")
+eb = fn_body(lives, "expect_red") or ""
+ib = fn_body(lives, "inv") or ""
+for v in ("before", "after"):
+    if not re.search(r"\b%s=\$\(inv\)\s*\|\|" % v, eb):
+        red("live-wiring", "expect_red() does not fail when the %s inventory read fails (two failed reads would compare equal)" % v)
+if ib.count("|| return") < 2 or "-n" not in ib:
+    red("live-wiring", "inv() must fail when a list read fails or comes back empty")
+body = fn_body(lives, "part_mutants")
 for t, n in (("restore_defs", 5), ("restore_queue", 2)):
     if body is None or len(re.findall(r'expect_red\s+"[^"]*"\s+policy_ok\s+%s\b' % t, body)) < n:
         red("live-wiring", "part_mutants() has fewer than %d policy mutants restored by %s" % (n, t))

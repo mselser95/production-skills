@@ -223,7 +223,14 @@ part_drills() {
 # ---- live mutants (MANUAL lane) ----------------------------------------------------------------------------------
 restore_defs() { rc import_definitions /run/secrets/definitions.json; }
 # shellcheck disable=SC2046
-inv() { { rc list_queues -p app name; rc list_exchanges -p app name; } 2>/dev/null | sort; }
+# inv: the queue and exchange names of vhost app. A failed or empty read FAILS the call (two failed reads would otherwise compare equal).
+inv() {
+  local q e
+  q=$(rc list_queues -p app name 2>/dev/null) || return 1
+  e=$(rc list_exchanges -p app name 2>/dev/null) || return 1
+  [ -n "$q" ] && [ -n "$e" ] || return 1
+  printf '%s\n%s\n' "$q" "$e" | sort
+}
 # shellcheck disable=SC2046
 restore_scrub() { cl scrub $(cred admin) && restore_defs; }
 # shellcheck disable=SC2046
@@ -238,12 +245,12 @@ expect_red() {
   local label=$1 assertion=$2 restore=$3; shift 3
   if ! "$assertion" >"$tmp/m.log" 2>&1; then sed 's/^/      /' "$tmp/m.log" | tail -n 8; bad "$label: the unmutated control is not green"; return; fi
   ok "$label: unmutated control green"
-  local before after; before=$(inv)
+  local before after; before=$(inv) || { bad "$label: could not read the broker's queues and exchanges before the mutation"; return; }
   "$@" >"$tmp/a.log" 2>&1 || { tail -n 3 "$tmp/a.log"; bad "$label: the mutation did not apply"; "$restore" >/dev/null 2>&1; return; }
   if "$assertion" >"$tmp/m.log" 2>&1; then sed 's/^/      /' "$tmp/m.log" | tail -n 6; bad "$label: the assertion stayed GREEN under the mutation"
   else ok "$label: assertion RED ($(grep -Em1 'FAIL|lacks|carries' "$tmp/m.log" | cut -c1-110))"; fi
   "$restore" >"$tmp/r.log" 2>&1 || { tail -n 3 "$tmp/r.log"; bad "$label: restore failed"; return; }
-  after=$(inv)
+  after=$(inv) || { bad "$label: could not read the broker's queues and exchanges after the restore"; return; }
   [ "$after" = "$before" ] && ok "$label: the broker's queues and exchanges equal the pre-mutant list after the restore" || { diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/      /'; bad "$label: the restore left a different queue/exchange list"; }
   "$assertion" >"$tmp/m.log" 2>&1 && ok "$label: control green after the restore" || { sed 's/^/      /' "$tmp/m.log" | tail -n 6; bad "$label: not green after the restore"; }
 }

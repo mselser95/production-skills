@@ -161,9 +161,13 @@ check and selftest, so a regression in these lanes is found when someone runs th
   metric names against a live scrape, but never against a loaded production broker.
 - The live client is a small stdlib probe (`scripts/amqp_probe.py`), not a library: it proves what the broker does,
   not what any particular AMQP client library does with confirms, prefetch or reconnects. `make check-fast` guards
-  the probe and the live script against honest drift (text rules: consumers set a prefetch, publishers use confirms,
+  the probe (by its syntax tree) and the live script (by its function bodies) against honest drift (consumers set a prefetch, publishers use confirms,
   manual ack, the live policy assertion matches `definitions.json`, every mutant is still wired); it is not a
   sandbox and it does not run the broker.
+- The overflow resume threshold (nacked at 95% and 90% of `max-length`, acked at 85%) was seen in ONE run and not
+  narrowed; the drill asserts only "refused at 95%, accepted again by 75%".
+- With a prefetch of 1 a poison message blocks the head of the queue for its whole delivery limit (the good message
+  waited behind 6 deliveries, observed once, not asserted); the poison drill runs with a prefetch of 3.
 - The management and Prometheus plugins ship in the official image; their licences and the image's bundled
   software were not reviewed for this README. RabbitMQ itself is MPL 2.0 (not re-verified).
 
