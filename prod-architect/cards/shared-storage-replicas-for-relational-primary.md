@@ -26,5 +26,5 @@ You gain fast replica creation and zone-loss survival and give up engine freedom
 - Quorum loss after a zone plus a node failure. Detect it with write errors and storage node health per zone.
 ## Alternatives
 - Streaming replication, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
-- Shared-nothing sharded relational store, a MySQL technique (the db-mysql module ships one server and no replication topology), replicas own their disks.
+- Shared-nothing replicas that own their disks: MariaDB asynchronous replication from the binary log (db-mysql ships one node, binlog on, no replica); sharding needs a layer such as Vitess or Spider, none in tree.
 - Managed shared storage engine; none in tree.

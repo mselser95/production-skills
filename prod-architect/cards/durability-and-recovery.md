@@ -38,5 +38,5 @@ A stronger flush policy adds device-flush latency to every commit; group commit 
 - Acknowledged writes lost on failover. Detect it with a kill test of the primary in pre-production.
 ## Alternatives
 - Volume snapshots on the cluster, in infra-kubernetes.
-- Streaming replicas for failover onlya PostgreSQL technique; the db-postgres module ships one server and no replication topology.
+- Streaming replicas for failover only, a PostgreSQL technique (the db-postgres module ships one server and no replication topology).
 - Document-store journal and backups, in db-mongo.

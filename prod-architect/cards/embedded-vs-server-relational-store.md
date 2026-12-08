@@ -41,7 +41,7 @@ Reverse embedded to server when the share of request time spent waiting for the 
 - Migration cut-over loses writes made during the copy. Detect by comparing row counts and a checksum per table; freeze writes for the final delta.
 ## Alternatives
 - Server database with streaming replication and a standby, built with db-postgres; the module ships no replication topology, only the engine and its metrics.
-- Server database with asynchronous replicas and a binary log, a MySQL technique (the db-mysql module ships one server and no replication topology).
+- Server database, built with db-mysql (one MariaDB node, binary log on so a replica can be added; replicas, Galera and failover not shipped).
 - Proprietary server database for a team already committed to that vendor's engine, built with db-sqlserver as a single node; its module ships the hermetic gate only (the live lane has never been run and is run by the owner), and the engine's licence terms, unlike db-postgres and db-mysql, must be accepted by the owner before any use.
 - Document store when the data has no relational shape, built with db-mongo.
 - Distributed SQL for multi-region write needs: none in tree.

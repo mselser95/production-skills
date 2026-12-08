@@ -32,6 +32,6 @@ Relational pays join and migration cost and buys constraints and ad hoc queries;
 ## Alternatives
 - Relational with JSON column, built with db-postgres.
 - Document store, built with db-mongo (module is a single-node replica set).
-- Relational with a different replication story, a MySQL technique (the db-mysql module ships one server and no replication topology).
+- Relational on MariaDB, built with db-mysql (one node; replication, Galera and failover not shipped).
 - Dedicated graph store: none in tree.
 - Single table with entity-overloaded keys, built with db-dynamodb: wins when the access patterns are a closed list, each one a key condition on the table or one declared index; loses when a new question arrives that no key answers, because the answer is then a scan or a new index, not a query.

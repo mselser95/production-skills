@@ -28,6 +28,6 @@ Cells bound the share of customers hit by any one failure or bad deploy and keep
 - Uneven cells: one grows far larger than the rest. Detect with keys and load per cell against the target.
 - Router failure blocks all cells. Detect with router availability as its own SLO, alerting separately from cell health.
 ## Alternatives
-- One cluster per region with per-tenant schemas, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins below a few hundred tenants.
+- One cluster per region with per-tenant schemas, built with db-postgres (one server, no replicas; a cell is one server): wins below a few hundred tenants.
 - Cell stamps provisioned from one module, built with infra-terraform: wins when cells are whole stacks.
 - Per-key consensus groups as a managed service: none in tree.
