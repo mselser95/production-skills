@@ -1,0 +1,22 @@
+# Checked-in manifest of every metric series this service emits. The contract test
+# (ObservabilityContractSuite) scrapes a real /metrics and compares it with this file in both
+# directions. Same schema and names as the other service templates, so one dashboard serves every
+# language.
+#   name   - the series name exactly as scraped
+#   type   - counter | gauge
+#   labels - closed label set, [] if none
+
+- name: svc_build_info
+  type: gauge
+  labels: [revision]
+  note: value is always 1; the signal is the label.
+
+- name: svc_commands_total
+  type: counter
+  labels: [command, outcome]
+  note: ledger commands by command (deposit, withdraw) and outcome (applied, duplicate, rejected, invalid, failed: the journal append failed).
+
+- name: svc_ledger_balance_minor
+  type: gauge
+  labels: []
+  note: balance in minor units after the last applied command.

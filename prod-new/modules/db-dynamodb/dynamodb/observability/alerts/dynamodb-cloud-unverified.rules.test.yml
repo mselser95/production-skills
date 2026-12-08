@@ -1,0 +1,190 @@
+rule_files:
+  - dynamodb-cloud-unverified.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_throttled_requests_sum{table_name="app_orders",operation="Query"}'
+        values: '3x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudThrottledRequests
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              table_name: app_orders
+              operation: Query
+            exp_annotations:
+              summary: "UNVERIFIED: DynamoDB reports throttled requests"
+              description: "UNVERIFIED, names from documentation knowledge, not run here: ThrottledRequests above 0 for 10m through the CloudWatch exporter."
+              runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudthrottledrequests"
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_throttled_requests_sum{table_name="app_orders",operation="Query"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudThrottledRequests
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_system_errors_sum{table_name="app_orders",operation="Query"}'
+        values: '2x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudSystemErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              table_name: app_orders
+              operation: Query
+            exp_annotations:
+              summary: "UNVERIFIED: DynamoDB reports system errors"
+              description: "UNVERIFIED, names from documentation knowledge, not run here: SystemErrors above 0 for 5m through the CloudWatch exporter."
+              runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudsystemerrors"
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_system_errors_sum{table_name="app_orders",operation="Query"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudSystemErrors
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_consumed_read_capacity_units_sum{table_name="app_orders"}'
+        values: '5400x60'
+      - series: 'aws_dynamodb_provisioned_read_capacity_units_average{table_name="app_orders"}'
+        values: '100x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudReadCapacityHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              table_name: app_orders
+            exp_annotations:
+              summary: "UNVERIFIED: read capacity use is above 80 percent of provisioned"
+              description: "UNVERIFIED, names from documentation knowledge, not run here: consumed read capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the table's own series only (the index series are excluded, indexes have no capacity rule here); the 60 s period is an assumption about the exporter's configuration."
+              runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudreadcapacityhigh"
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_consumed_read_capacity_units_sum{table_name="app_orders"}'
+        values: '3000x60'
+      - series: 'aws_dynamodb_provisioned_read_capacity_units_average{table_name="app_orders"}'
+        values: '100x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudReadCapacityHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_consumed_write_capacity_units_sum{table_name="app_orders"}'
+        values: '5400x60'
+      - series: 'aws_dynamodb_provisioned_write_capacity_units_average{table_name="app_orders"}'
+        values: '100x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudWriteCapacityHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              table_name: app_orders
+            exp_annotations:
+              summary: "UNVERIFIED: write capacity use is above 80 percent of provisioned"
+              description: "UNVERIFIED, names from documentation knowledge, not run here: consumed write capacity (a 60 s Sum divided by 60) above 80 percent of provisioned for 15m; provisioned tables only; the table's own series only (the index series are excluded, indexes have no capacity rule here); the 60 s period is an assumption about the exporter's configuration."
+              runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudwritecapacityhigh"
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_consumed_write_capacity_units_sum{table_name="app_orders"}'
+        values: '3000x60'
+      - series: 'aws_dynamodb_provisioned_write_capacity_units_average{table_name="app_orders"}'
+        values: '100x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudWriteCapacityHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_write_throttle_events_sum{table_name="app_orders",global_secondary_index_name="gsi1_order_id"}'
+        values: '4x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudIndexWriteThrottle
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              table_name: app_orders
+              global_secondary_index_name: gsi1_order_id
+            exp_annotations:
+              summary: "UNVERIFIED: a global secondary index throttles writes"
+              description: "UNVERIFIED, names from documentation knowledge, not run here: WriteThrottleEvents with a GlobalSecondaryIndexName above 0 for 5m; a throttled index throttles the base table writes."
+              runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudindexwritethrottle"
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_write_throttle_events_sum{table_name="app_orders",global_secondary_index_name="gsi1_order_id"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudIndexWriteThrottle
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_write_throttle_events_sum{table_name="app_orders"}'
+        values: '4x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudIndexWriteThrottle
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_replication_latency_maximum{table_name="app_orders",receiving_region="eu-west-1"}'
+        values: '90000x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: DynamoDBCloudReplicationLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              table_name: app_orders
+              receiving_region: eu-west-1
+            exp_annotations:
+              summary: "UNVERIFIED: global table replication latency is above 60 s"
+              description: "UNVERIFIED, names from documentation knowledge, not run here: ReplicationLatency (milliseconds) above 60000 for 15m; global tables only, and this module declares none."
+              runbook: "dynamodb/observability/RUNBOOK.md#dynamodbcloudreplicationlatencyhigh"
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_replication_latency_maximum{table_name="app_orders",receiving_region="eu-west-1"}'
+        values: '1000x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: DynamoDBCloudReplicationLatencyHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_consumed_read_capacity_units_sum{table_name="app_orders"}'
+        values: '3000x60'
+      - series: 'aws_dynamodb_provisioned_read_capacity_units_average{table_name="app_orders"}'
+        values: '100x60'
+      - series: 'aws_dynamodb_consumed_read_capacity_units_sum{table_name="app_orders",global_secondary_index_name="gsi1_order_id"}'
+        values: '5400x60'
+      - series: 'aws_dynamodb_provisioned_read_capacity_units_average{table_name="app_orders",global_secondary_index_name="gsi1_order_id"}'
+        values: '10x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudReadCapacityHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'aws_dynamodb_consumed_write_capacity_units_sum{table_name="app_orders"}'
+        values: '3000x60'
+      - series: 'aws_dynamodb_provisioned_write_capacity_units_average{table_name="app_orders"}'
+        values: '100x60'
+      - series: 'aws_dynamodb_consumed_write_capacity_units_sum{table_name="app_orders",global_secondary_index_name="gsi1_order_id"}'
+        values: '5400x60'
+      - series: 'aws_dynamodb_provisioned_write_capacity_units_average{table_name="app_orders",global_secondary_index_name="gsi1_order_id"}'
+        values: '10x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: DynamoDBCloudWriteCapacityHigh
+        exp_alerts: []
