@@ -240,6 +240,20 @@ two ok "gates behind a second check-fast: line" Makefile "$BL" '' Makefile 'chec
 two ok "a prerequisite line with a trailing comment" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates # deps${NL}check-fast:"
 two ok "a target-specific variable line next to the prerequisite line" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates${NL}check-fast: V = x${NL}check-fast:"
 two CI-WIRED "only a target-specific variable line names gates" Makefile "$BL" '' Makefile 'check-fast:' "gates:${NL}${BL}${NL}check-fast: gates = x${NL}check-fast:"
+# prerequisite reading: order-only `|` (the targets after it run too), a one-level variable; anything else is ONE finding, not seven
+G2="gates:${NL}${BL}${NL}"
+two ok "an order-only line then a second prerequisite line" Makefile "$BL" '' Makefile 'check-fast:' "${G2}check-fast: | dir${NL}check-fast: gates${NL}check-fast:"
+two ok "gates named only after the order-only bar" Makefile "$BL" '' Makefile 'check-fast:' "${G2}check-fast: static | gates${NL}check-fast:"
+two ok "a variable prerequisite resolved one level" Makefile "$BL" '' Makefile 'check-fast:' "GATES = gates${NL}${G2}check-fast: \$(GATES)${NL}check-fast:"
+one() { # one <label> <from> <to>...: the Makefile reader gives exactly ONE CI-WIRED line (no avalanche, no pass)
+  local label="$1" out n; shift; local f="$t/kafka/Makefile" c; cp "$f" "$work/mkbk"; c="$(<"$f")"
+  while (($#)); do [[ $c == *"$1"* ]] || { echo "  vacuous: '${1:0:30}'"; fail=$((fail + 1)); cp "$work/mkbk" "$f"; return; }; c="${c/"$1"/"$2"}"; shift 2; done
+  printf '%s\n' "$c" >"$f"; out="$(chk --skip-conf)"; cp "$work/mkbk" "$f"; n="$(grep -c '^FAIL CI-WIRED' <<<"$out")"
+  if [[ $n == 1 ]] && grep -q 'does not follow' <<<"$out"; then echo "ONE   $label"; pass=$((pass + 1)); else echo "NOT-ONE ($n CI-WIRED lines) $label: ${out:0:160}"; fail=$((fail + 1)); fi
+}
+one "an unset make variable as a prerequisite" "$BL" '' 'check-fast:' "${G2}check-fast: \$(UNSET)${NL}check-fast:"
+one "a make function call as a prerequisite" "$BL" '' 'check-fast:' "${G2}check-fast: \$(addprefix x,y)${NL}check-fast:"
+one "a pattern prerequisite" "$BL" '' 'check-fast:' "${G2}check-fast: %.gate${NL}check-fast:"
 ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: shared tree not restored exactly: ${ctl:0:200}"; fail=$((fail + 1)); }
 py="$(python3 -I -B "$here/kafka_selftest.py" "$root" "$t" 2>&1)"; echo "$py" | grep -vE '^kafka_selftest'
 pp="$(grep -c '^RED   ' <<<"$py")"; pass=$((pass + pp)); grep -q '^kafka_selftest.py: .* 0 failed' <<<"$py" || fail=$((fail + 1))

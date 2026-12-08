@@ -35,7 +35,9 @@
 #   Rules that decide what RUNS read the file WITHOUT its comment lines (entrypoint, compose, init.sh, the Makefile's check-fast
 #   recipe, a trailing comment on a compose call); every rsa:<bits> in init.sh counts; a `!` line cannot re-include a .gitignore entry.
 # THREAT MODEL: a guard against honest drift and plausible mistakes (a link moved into a description, a gate commented out, a
-# case left half-written), not a sandbox against a deliberately evasive author; it stops at the classes listed above.
+# case left half-written), not a sandbox against a deliberately evasive author; it stops at the classes listed above. The Makefile reader is
+# NOT a make implementation: it follows check-fast: lines, one level of prerequisite targets and one level of a simple variable; anything else
+# (a function call, a pattern, an include, a second variable level) is ONE CI-WIRED finding asking to name the gates on a check-fast: line.
 #   EXPORTER-LP  kafka_exporter runs as the least-privilege user `exporter`, never admin
 #   COMPOSE-F    compose runs only with explicit -f compose.yml / compose.observability.yml; no override or default file exists
 #   CI-WIRED     the Makefile calls every gate (this script, topics check, promtool check+test, buf lint/format, compose config)
@@ -417,12 +419,31 @@ mk_recipe check-fast; cf="$REPLY"
 cfl=""   # every `check-fast:` line adds prerequisites (GNU make merges them); a trailing comment is cut; `check-fast::` and a target-specific variable line (`check-fast: VAR = x`) are not prerequisite lines
 while IFS= read -r l; do
   [[ $l =~ ^check-fast:([^:=]|$) ]] || continue
-  cutc "${l#check-fast:}"; [[ $REPLY == *=* ]] || cfl+=" $REPLY"
+  cutc "${l#check-fast:}"; [[ $REPLY == *=* ]] || cfl+=" ${REPLY//|/ }"   # an order-only `|` is dropped as a token: those targets run too
 done <<<"$mk"
-for p in ${cfl%%|*}; do [[ $p == check-fast || $p == .PHONY ]] && continue; mk_recipe "$p"; cf+="$REPLY"; done   # one level of prerequisite targets
+# ONE level of prerequisite targets, and of a simple variable used as a whole word (`check-fast: $(GATES)` with `GATES = a b`). This is not a make
+# implementation: anything else with a `$` or `%` (a function call, a pattern, a second variable level, an unset variable) gives ONE finding, never a
+# pass and never an avalanche of missing-gate findings.
+unfollowed=""
+for p in $cfl; do
+  [[ $p == check-fast || $p == .PHONY ]] && continue
+  words="$p"
+  if [[ $p =~ ^\$[\(\{]([A-Za-z0-9_]+)[\)\}]$ ]]; then
+    vn="${BASH_REMATCH[1]}"; words=""; vre="^${vn}[[:space:]]*[:+?]?=(.*)$"
+    while IFS= read -r l; do [[ $l =~ $vre ]] && { cutc "${BASH_REMATCH[1]}"; words+=" $REPLY"; }; done <<<"$mk"
+    [[ -n ${words// /} ]] || unfollowed+=" $p"
+  fi
+  for q in $words; do
+    if [[ $q == *[\$%]* ]]; then unfollowed+=" $q"; continue; fi
+    mk_recipe "$q"; cf+="$REPLY"
+  done
+done
+if [[ -n $unfollowed ]]; then fail CI-WIRED "Makefile: the check does not follow${unfollowed}; name the gate targets directly on a check-fast: line"
+else
 for g in 'kafka-check.sh' 'kafka-py.sh check' 'check rules' 'test rules' 'lint' 'format' 'config -q'; do
   [[ $cf == *"$g"* ]] || fail CI-WIRED "Makefile's check-fast recipe never runs '$g'"
 done
+fi
 
 if ((fails)); then echo "kafka-check: FAIL $fails"; exit 1; fi
 echo "kafka-check: ok"
