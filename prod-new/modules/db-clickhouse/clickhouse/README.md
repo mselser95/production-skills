@@ -81,10 +81,11 @@ file alters exactly ONE table, equal to its `-- guard:` table, with exactly ONE 
 writes into its own source or into another view's source.
 
 Lexer rules the policy relies on, each read in `src/Parsers/Lexer.cpp` at tag `v26.8.45.6-lts` (the tag `image.lock` pins) and each with a selftest case
-that fails without it: `--` AND `//` start a line comment (no space needed); `#` and `#!` do only before a space or `!` (else the server gives an Error
-token, the policy refuses a lone `#`); `/* */` nests, an unclosed one is an error; a line comment ends at `\n` ONLY, so every `\r` outside a string or
-identifier literal is refused (`P-LEX`): files are LF, a CRLF file is refused; `'...'` is a string, `"..."` and backticks are quoted IDENTIFIERS (a backslash
-takes the next byte, a doubled quote is the quote, an unclosed one is an error); `$tag$...$tag$` is a heredoc string when the tag is empty or ASCII word
+that fails without it: `--` starts a line comment (no space needed) and ends at `\n` ONLY; `/* */` nests, an unclosed one is an error; `#`, `#!` and `//`
+are NOT comments for the policy: outside a literal they are refused (`P-LEX`), because treating text as a comment is only safe if exactly right (the
+server reads `# ` / `#!` / `//` as comments, which was not confirmed on a running server), while refusing is safe however the server lexes: a migration
+needs only `--` and `/* */`; every `\r` outside a string or identifier literal is refused (`P-LEX`): files are LF, a CRLF file is refused; `'...'` is a string, `"..."` and backticks are quoted IDENTIFIERS (a doubled quote is the quote, an unclosed one is an error; ANY backslash inside one is refused, `P-LEX`,
+because the server decodes escape sequences such as `\x73` there and the policy does not guess); `$tag$...$tag$` is a heredoc string when the tag is empty or ASCII word
 characters and the closing `$tag$` occurs later anywhere, otherwise `$` joins a bare word (bare-word characters are `[A-Za-z0-9_$]`, so `user_id$b$ 'c' $b$`
 is a word, a string and then a heredoc opener, for the policy as for the server); whitespace is ` \t\n\f\v`; every other non-ASCII character outside a
 literal or comment is refused (the server also skips Unicode whitespace and starts a string at U+2018 and an identifier at U+201C: the policy does not
@@ -101,9 +102,14 @@ literals, identifiers, operator words, `( ) , + - * / % = < > ! |` and allowlist
 reference), `P-ACTION-TAIL` and `P-INDEX-TAIL` (`COMMENT COLUMN`, `MATERIALIZE INDEX|PROJECTION`, `ADD PROJECTION` and `ADD INDEX` have an exact shape
 and nothing may follow it), `P-TRAILING` (no per-query `SETTINGS`, `FORMAT`, `INTO OUTFILE` in an ALTER; a table `COMMENT` is one string), `P-MV-BODY`
 and `P-MV-COMMA-JOIN` (a view body has no `SETTINGS`, `FORMAT`, `INTO`, set operation, CTE, and no comma join, whose second table nobody checks),
-`P-INTERNAL` (an exception inside the classifier is a refusal, never a pass), and the existing closed-world refusals (head must be CREATE TABLE /
+`P-QUALIFIED` (a dot is allowed in exactly three places: the object name, a view's `TO` target and a `FROM`/`JOIN` source, and each must be exactly
+`app.<name>`, the module's one application database, `APP_DB` in the policy, which `migrate.sh` also sets as the migrator's session database `-d app` and the check
+compares; every other qualified name, tuple access and cross-database reference is refused; an UNQUALIFIED table name is refused in all three positions too, so the
+verdict never depends on the client's session database), `P-INTERNAL` (an exception inside the classifier is a refusal, never a pass), and the existing closed-world refusals (head must be CREATE TABLE /
 CREATE MATERIALIZED VIEW / ALTER TABLE on `app.x`; every ALTER action is classified, each comma-separated one separately; engines, `SETTINGS`,
-`PARTITION BY`, `ORDER BY`, `TTL` are parsed, not matched; function calls are an allowlist). There is no suppression syntax and no environment switch
+`PARTITION BY`, `ORDER BY`, `TTL` are parsed, not matched; function calls are an allowlist). What denylists remain, and why: the statement-keyword list (`DROP`, `GRANT`, `SYSTEM`, ...) and the `app_meta` / `system` / `DEFINER` / `SECURITY` name check stay as
+defence in depth with named messages, never as the control: the head allowlist and the `APP_DB` positions decide, and a backslash-spelled name cannot reach either
+list. There is no suppression syntax and no environment switch
 that turns a rule off; `MIGRATE_POLICY_MODE=receipt` only makes the runner stricter. Exit status: 0 clean, 1 findings, 2 the policy could not judge
 (unreadable or undecodable file, a file with no statement, no migration, a `.sql` that is a directory); the runner and the check read the files through
 the same function (`verdict`), and the runner, `dc()` and the live script all stop on any nonzero status.

@@ -651,6 +651,7 @@ def _main(R, MANIFEST, ONLY):
     mg = rd(M + "/bootstrap/migrate.sh"); mg_code = re.sub(r"(?m)^\s*#.*$", "", mg)
     for tok in ("migration_lock", "DIRTY", "exit 75", "sha256sum", "checksum", "</dev/null", "toUInt8(state)", "app_ledger", "app_migrator", "migration_policy.py", "MIGRATE_POLICY_RECEIPT", "refused by default", "MIGRATE_EXPECT_ROWS", "guard: ", "MIGRATE_ALLOW_DESTRUCTIVE"):
         if tok not in mg_code: fail("MIGRATION", "migrate.sh must keep %r (a refusal, the lock, the dirty state or the ledger split)" % tok)
+    if "clickhouse-client --config-file \"$CNF_M\" -d " + POL.APP_DB not in mg: fail("MIGRATION", "migrate.sh must run the migrator with the session database -d %s (migration_policy.py APP_DB)" % POL.APP_DB)
     if not re.search(r"not transactional", rd(migd + "/README.md"), re.I) or "ONE statement" not in rd(migd + "/README.md").replace("one statement", "ONE statement"): fail("MIGRATION", "migrations/README.md must state DDL is not transactional and one statement per file")
     if "not transactional" not in mg.lower() and "NOT TRANSACTIONAL" not in mg: fail("MIGRATION", "migrate.sh must state that DDL is not transactional and what a half-failed migration leaves")
 

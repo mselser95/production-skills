@@ -10,6 +10,7 @@ Allowlist over the PARSED statement (a token stream: whitespace, comments and li
 """
 import hashlib, os, re, sys
 
+APP_DB = "app"  # the ONE application database: migrate.sh runs the migrator with `clickhouse-client -d app` (the check compares), every table reference must be APP_DB.<name>
 MIN_TTL_DAYS = 30  # equals `schema ttl_min_days` in conf/settings.table (the check compares them)
 WORD = re.compile(r"@@?[A-Za-z0-9_.$]+|[A-Za-z_$][A-Za-z0-9_$]*|\d+(?:\.\d+)?")
 HEREDOC = re.compile(r"\$([A-Za-z0-9_]*)\$")
@@ -18,9 +19,10 @@ WS = " \t\n\f\v"   # ASCII only: whether the server also treats U+00A0 and frien
 
 def lex(text):
     """A hand-written scanner that follows the server's lexer, src/Parsers/Lexer.cpp at tag v26.8.45.6-lts (the tag image.lock pins), read in full for
-    these rules (the README lists them): `--` AND `//` start a line comment, no space needed; `#` and `#!` do only before a space or `!` (else an Error
-    token); `/* */` NESTS and an unclosed one is an error; a line comment ends at `\n` ONLY, so a `\r` anywhere outside a string or identifier
-    literal is refused here (P-LEX) rather than guessed at; '...' is a string, "..." and `...` are QUOTED IDENTIFIERS (backslash escapes the next byte,
+    these rules (the README lists them): `--` starts a line comment, no space needed, and ends at `\n` ONLY; `/* */` NESTS and an unclosed one is an
+    error; `#`, `#!` and `//` are NOT treated as comments: outside a literal they are refused (P-LEX), because treating text as a comment is only safe
+    if exactly right and nobody confirmed them on a server, while refusing is safe however the server lexes; so every `\r` outside a string or
+    identifier literal is refused too; '...' is a string, "..." and `...` are QUOTED IDENTIFIERS (backslash escapes the next byte,
     a doubled quote is the quote), an unclosed one is an error; $tag$...$tag$ is a heredoc string when the tag is empty or ASCII word characters and a
     closing $tag$ exists (searched anywhere after it), otherwise `$` joins bare words, whose characters are [A-Za-z0-9_$]; whitespace is the ASCII set
     below, and every other non-ASCII byte outside a literal or comment is refused (the server skips Unicode whitespace and starts a string at U+2018
@@ -29,7 +31,7 @@ def lex(text):
     while i < n:
         c = text[i]
         if c in WS: i += 1; continue
-        if text.startswith("--", i) or text.startswith("//", i) or (c == "#" and text[i + 1:i + 2] in (" ", "!")):
+        if text.startswith("--", i):
             k = text.find("\n", i); k = n if k < 0 else k
             if "\r" in text[i:k]: errs.append("P-LEX: a carriage return inside a line comment (the server ends a comment at \\n only; CR is refused outside literals)")
             i = k; continue
@@ -51,6 +53,7 @@ def lex(text):
                     break
                 k += 1
             if k >= n: errs.append("P-LEX: an unterminated %s literal (the server refuses it)" % c); return out + ([cur] if cur else []), errs
+            if c != "'" and "\\" in text[i:k + 1]: errs.append("P-LEX: a backslash inside a quoted identifier is refused (the server decodes escape sequences such as \\x73 there; the policy does not guess)")
             cur.append(("s" if c == "'" else "b", text[i:k + 1])); i = k + 1; continue
         if c == "$":
             hm = HEREDOC.match(text, i)
@@ -62,7 +65,8 @@ def lex(text):
         if c == ";":
             if cur: out.append(cur)
             cur = []; i += 1; continue
-        if c == "#": errs.append("P-LEX: a '#' that is not followed by a space or '!' is not a comment (the server returns an Error token)")
+        if c == "#": errs.append("P-LEX: '#' outside a literal is refused (the server reads '# ' and '#!' as comments and any other '#' as an error: a migration needs only -- and /* */)")
+        elif c == "/" and text[i + 1:i + 2] == "/": errs.append("P-LEX: '//' outside a literal is refused (the pinned lexer reads it as a line comment, which could not be confirmed on a server: a migration needs only -- and /* */)")
         elif c == "\r": errs.append("P-LEX: a carriage return outside a literal (the server ends a line comment at \\n only: CR line endings are refused, use LF)")
         elif not (32 <= ord(c) < 127): errs.append("P-LEX: character U+%04X outside printable ASCII outside a literal or comment (BOM, no-break space, control: not proven to be whitespace to the server)" % ord(c))
         cur.append(("p", c)); i += 1
@@ -115,6 +119,20 @@ def expr_problems(st, W, mvhead):
             projx = k >= 3 and W[k - 1] == "(" and (W[k - 3] == "PROJECTION" or (k >= 6 and W[k - 3:k - 1][:1] == ["EXISTS"] and W[k - 6] == "PROJECTION"))
             if not (projx or (mvhead and W[k - 1] == "AS")): out.append("a SELECT is allowed only as the body of a materialized view or of a PROJECTION (no subquery in a DEFAULT, an index or a TTL)")
     return out
+
+
+def dot_problems(st, W):
+    """token indices of every `.` that is not (a) the dot of the object name, (b) the dot of a materialized view's TO target or (c) the dot of a FROM / JOIN
+    source: those three are the only places a database can be named, and each is checked to be exactly APP_DB.<name> where it is parsed"""
+    ok, j = set(), 0
+    if W[:1] == ["CREATE"]:
+        j = 2 if W[1:2] != ["MATERIALIZED"] else 3
+        if W[j:j + 3] == ["IF", "NOT", "EXISTS"]: j += 3
+    elif W[:2] == ["ALTER", "TABLE"]: j = 2
+    ok.add(j + 1)
+    if W[:2] == ["CREATE", "MATERIALIZED"]: ok.add(j + 5)
+    ok |= {k + 2 for k, w in enumerate(W) if st[k][0] == "w" and w in ("FROM", "JOIN")}
+    return [i for i, t in enumerate(st) if t == ("p", ".") and i not in ok]
 
 
 def classify(files, min_ttl=MIN_TTL_DAYS):
@@ -270,6 +288,7 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
         if len(stt) != 1: fail("MIGRATION", "%s: exactly ONE statement per file (DDL is not transactional: a second statement is a half-applied file), found %d" % (f, len(stt))); continue
         st = stt[0]; W = words(st); destr = f.endswith("_destructive.sql")
         if len(st) < 4: fail("MIGRATION", "%s: P-SHORT: a statement of %d tokens is neither CREATE nor ALTER TABLE of an object" % (f, len(st))); continue
+        for q in dot_problems(st, W): fail("SCHEMA", "%s: P-QUALIFIED: a dot outside the three allowed positions (the object, TO <target>, FROM/JOIN <source>), each of which must be %s.<name>: no other qualified name, no tuple access" % (f, APP_DB)); break
         if any(W[k] == "ON" and W[k + 1] == "CLUSTER" for k in range(len(W) - 1) if st[k][0] == "w"): fail("MIGRATION", "%s: P-CLUSTER: ON CLUSTER is refused (README: a single node; replication and Keeper are a deliberate later switch, not a migration)" % f)
         bad = FORBID & {w for t, w in zip(st, W) if t[0] == "w"}
         if bad: fail("MIGRATION", "%s: forbidden word(s) %s (no grants, drops, transactions, USE, SET, databases)" % (f, sorted(bad)))
@@ -287,7 +306,7 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
             if W[j:j + 3] == ["IF", "NOT", "EXISTS"]: j += 3
         elif W[0] == "ALTER" and W[1] == "TABLE": j = 2
         else: fail("MIGRATION", "%s: a migration is CREATE TABLE, CREATE MATERIALIZED VIEW or ALTER TABLE, not %s" % (f, " ".join(W[:2]))); continue
-        if not (len(st) > j + 2 and st[j + 1] == ("p", ".") and unq(st[j]).lower() == "app"): fail("MIGRATION", "%s: the object must be named app.<name> (no default database, no other database)" % f); continue
+        if not (len(st) > j + 2 and st[j + 1] == ("p", ".") and unq(st[j]).lower() == APP_DB): fail("MIGRATION", "%s: the object must be named app.<name> (no default database, no other database)" % f); continue
         tn = unq(st[j + 2]).lower(); j += 3
         if W[0] == "ALTER":
             acts = dsplit_all(st[j:]); T0 = tn
@@ -312,7 +331,7 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
             continue
         if destr: fail("MIGRATION", "%s: a destructive migration is an ALTER TABLE" % f); continue
         if mv:
-            if W[j] != "TO" or not (st[j + 2] == ("p", ".") and unq(st[j + 1]).lower() == "app") or W[j + 4:j + 6] != ["AS", "SELECT"]: fail("SCHEMA", "%s: a materialized view must read TO app.<table> AS SELECT (an implicit .inner table cannot be addressed or backed up on its own)" % f); continue
+            if W[j] != "TO" or not (st[j + 2] == ("p", ".") and unq(st[j + 1]).lower() == APP_DB) or W[j + 4:j + 6] != ["AS", "SELECT"]: fail("SCHEMA", "%s: a materialized view must read TO app.<table> AS SELECT (an implicit .inner table cannot be addressed or backed up on its own)" % f); continue
             tgt = unq(st[j + 3]).lower()
             mvs.append((f, tn, tgt, [unq(st[k + 3]).lower() for k, w in enumerate(W) if st[k][0] == "w" and w in ("FROM", "JOIN") and k + 3 < len(st)]))
             if tgt not in tables: fail("SCHEMA", "%s: the TO target app.%s is not a table created by an earlier migration" % (f, tgt))
@@ -333,7 +352,7 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
             for k, w in enumerate(W):
                 if st[k][0] == "w" and w in ("FROM", "JOIN"):
                     nfrom += 1
-                    if not (k + 3 < len(st) and st[k + 2] == ("p", ".") and unq(st[k + 1]).lower() == "app" and st[k + 3] != ("p", "(") and unq(st[k + 3]).lower() in tables): fail("SCHEMA", "%s: a materialized view may only read FROM/JOIN plain app.<table> of this module (no table function, no subquery)" % f)
+                    if not (k + 3 < len(st) and st[k + 2] == ("p", ".") and unq(st[k + 1]).lower() == APP_DB and st[k + 3] != ("p", "(") and unq(st[k + 3]).lower() in tables): fail("SCHEMA", "%s: a materialized view may only read FROM/JOIN plain app.<table> of this module (no table function, no subquery)" % f)
             if nfrom == 0: fail("SCHEMA", "%s: a materialized view needs a FROM" % f)
             continue
         # ---- CREATE TABLE app.x ( columns ) clauses
