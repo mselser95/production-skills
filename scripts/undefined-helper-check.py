@@ -3,18 +3,42 @@
 
 The defect class (PR #219): a selftest CALLED A SHELL FUNCTION THAT IS NOT
 DEFINED. bash printed "command not found", the cases behind it never ran and
-the suite ended green. This tool tokenizes each shell file, lists the words in
-command position and reports one that is none of:
-  (a) a function defined in the file or in a file it sources,
-  (b) a shell builtin / keyword / external command of the CI image (the
-      committed snapshot CI_COMMANDS, taken from `compgen -c` in ps-ci),
-  (c) a tool that legitimately lives only in another image (OTHER_IMAGE_TOOLS).
-A file that sources something this tool cannot resolve is reported as
-UNRESOLVED and its findings are not trusted (the helper may live there).
+the suite ended green. This tool tokenizes each shell file (strings, here-docs,
+comments, case patterns, arrays, [[ ]] are not commands) and reports:
+  undef   a word in command position that is none of (a) a function defined,
+          by the lexer's real `name()` / `function name` definitions, in the
+          file or a file it sources, (b) a builtin/keyword/external command
+          of the CI image (the committed snapshot, scripts/
+          undefined-helper-ci-commands.txt), (c) a tool in OTHER_IMAGE_TOOLS,
+          (d) a tool the file itself probes (`command -v X`, `type X`).
+  early   a top-level call (outside every function body) of a function the
+          file defines only LATER (a real command-not-found).
+  arg     a function that runs one of its arguments as a command ("$1",
+          "$@", "$fn" with fn="$2", also after `shift`), called with an
+          undefined NAME in that position (the `dispatch _okfn` shape).
+  untok   the tokenizer lost its place (unclosed here-doc / quote / $( )).
+          Fail closed: it is a finding.
+A file that lifts code at run time (`eval "$(sed -n '/^f() {/,/^}/p' x.sh)"`,
+`. "$tmp/lib.sh"`) defines the names its sed/awk ranges spell and what the
+literal .sh files it names define; a lift it cannot tie to either is printed
+as `unresolved-lift file:line` and counted in the summary (never widened).
+
+Masked set: the CI snapshot holds names that are also plausible helper names
+(`test` `wait` `kill` `time` `type` are builtins/keywords anyway; `make` `go`
+`join` `link` are real tools there). An undefined helper called exactly that
+is masked. The gate does not diff the snapshot against the image (no docker in
+a fast gate): retake it when ps-ci changes.
+
+Named limits (out of static reach): a helper defined only inside `if false`
+or any branch not taken; a name built at run time ("$prefix_x"); a function
+passed through TWO layers of dispatch; a helper called only via `trap`
+or `xargs bash -c`; a definition a here-doc writes into a file the selftest
+later runs (only `/^name() {/` sed ranges and `eval "name() ..."` are seen).
 
 usage: undefined-helper-check.py [--root DIR] [--ci-commands FILE] [--report]
                                  [--files F...]
-exit 0: no finding.  exit 1: at least one finding.  --report always exits 0.
+exit 0: no finding.  exit 1: a finding.  exit 2: unreadable file / bad
+environment (one line, no traceback).  --report always exits 0.
 """
 import bisect
 import os
@@ -34,6 +58,8 @@ OTHER_IMAGE_TOOLS = {
     "getfattr",
     # a PATH shim the selftest writes itself (gate-run-cached-selftest.sh:72)
     "chatty.sh",
+    # a PATH shim written into $C/bin at run time (gate-run-cached-selftest.sh:835)
+    "burst.sh",
 }
 
 KEYWORDS = {"if", "then", "else", "elif", "fi", "while", "until", "do", "done",
@@ -46,6 +72,7 @@ WRAPPERS = {"exec", "nohup", "sudo", "xargs", "env", "nice", "setsid",
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.:+-]*$")
 SRC_WORDS = {"source", "."}
+PROBERS = {"type", "which", "hash", "command"}
 
 
 class Lexer:
@@ -57,7 +84,18 @@ class Lexer:
         self.defs = set()
         self.sources = []     # (raw word, line, literal-tail or None)
         self.eval_seen = False
-        self.probed = set()
+        self.eval_sites = []  # lines of `eval` (a lift of code at run time)
+        self.probed = set()   # words the file probes: `command -v X`, `type X`
+        self.deflines = {}    # function name -> first definition line
+        self.untok = []       # (line, what): the tokenizer lost its place
+        self.fn_depth = 0     # inside a function body (shared with $( ) recursion)
+        self.fstack = []      # per open function body: its name and what it invokes
+        self.dispatch = {}    # function -> absolute arg positions it runs as a command
+        self.lifted = set()
+
+    def define(self, name, line):
+        self.defs.add(name)
+        self.deflines.setdefault(name, line)
 
     def line(self, i):
         if self._nl is None:
@@ -86,7 +124,9 @@ class Lexer:
                 continue
             if c == "'":
                 j = s.find("'", i + 1)
-                j = n if j < 0 else j
+                if j < 0:
+                    self.untok.append((self.line(i), "unclosed single quote"))
+                    j = n
                 out.append(s[i + 1:j])
                 dyn = dyn or False
                 i = j + 1
@@ -94,6 +134,8 @@ class Lexer:
                 continue
             if c == '"':
                 i, txt = self.read_dq(i + 1)
+                if "\0" in txt:
+                    dyn = True
                 out.append(txt)
                 continue
             if c == "$":
@@ -128,6 +170,8 @@ class Lexer:
             else:
                 out.append(c)
                 i += 1
+        if i >= n:
+            self.untok.append((self.line(n - 1), "unclosed double quote"))
         return i + 1, "".join(out)
 
     def read_dollar(self, i):
@@ -202,11 +246,20 @@ class Lexer:
         j = i
         while j < n and s[j] != "`":
             j += 2 if s[j] == "\\" else 1
+        if j >= n:
+            self.untok.append((self.line(i), "unclosed backtick"))
         sub = Lexer(s[i:j])
+        sub.fn_depth = self.fn_depth
+        sub.fstack = self.fstack
         sub.parse_list(0, None)
         base = self.line(i) - 1
-        self.cmds += [(w, ln + base) for w, ln in sub.cmds]
+        self.cmds += [[w, ln + base, a, t] for w, ln, a, t in sub.cmds]
         self.defs |= sub.defs
+        for k, v in sub.deflines.items():
+            self.deflines.setdefault(k, v + base)
+        self.probed |= sub.probed
+        self.eval_sites += [ln + base for ln in sub.eval_sites]
+        self.untok += [(ln + base, w) for ln, w in sub.untok]
         self.sources += [(a, ln + base, b) for a, ln, b in sub.sources]
         return j + 1
 
@@ -226,18 +279,23 @@ class Lexer:
         wrapper_arg = False
         fn_next = False
         for_mode = False
+        cur = None             # the command entry whose arguments are being read
+        cur_name = ""
+        pending_fn = ""        # a function was just defined: the next `{` opens its body
+        braces = []            # '{' kinds: the function name, or "" for a plain group
         while i < n:
             c = s[i]
             if c == "\n":
                 i += 1
-                for delim, strip in heredocs:
-                    i = self.skip_heredoc(i, delim, strip)
+                for delim, strip, hl in heredocs:
+                    i = self.skip_heredoc(i, delim, strip, hl)
                 heredocs = []
                 if not (case_stack and case_stack[-1]):
                     cmdpos = True
                     skip_args = False
                     wrapper = False
                     for_mode = False
+                    cur = None
                 continue
             if c in " \t":
                 i += 1
@@ -245,7 +303,7 @@ class Lexer:
             if c == "\\" and i + 1 < n and s[i + 1] == "\n":
                 i += 2
                 continue
-            if c == "#":
+            if c == "#" and not (dbr and i > 0 and s[i - 1] not in " \t\n"):
                 while i < n and s[i] != "\n":
                     i += 1
                 continue
@@ -255,6 +313,7 @@ class Lexer:
                     case_stack[-1] = False
                     cmdpos = True
                     skip_args = False
+                    cur = None
                     i += 1
                     continue
                 if end == ")":
@@ -313,6 +372,7 @@ class Lexer:
                 skip_args = False
                 wrapper = False
                 for_mode = False
+                cur = None
                 continue
             if c in "<>":
                 i = self.read_redirect(i, heredocs)
@@ -324,6 +384,7 @@ class Lexer:
                     continue
                 i += 1
                 cmdpos = True
+                cur = None
                 continue
             # a word
             start = i
@@ -337,7 +398,8 @@ class Lexer:
                 continue
             if fn_next:
                 fn_next = False
-                self.defs.add(w)
+                self.define(w, self.line(start))
+                pending_fn = w
                 # optional () after the name
                 k = self.skip_ws(i)
                 if s.startswith("()", k):
@@ -349,7 +411,16 @@ class Lexer:
                     pass
                 if w == "in" and case_stack == [] and False:
                     pass
-                self._arg(w, dyn)
+                if cur is not None:
+                    cur[2].append((w, dyn))
+                    if cur_name == "shift" and w.isdigit():
+                        self.shift_by(int(w) - 1)
+                    if not dyn and not w.startswith("-") and NAME.match(w) and (
+                            cur_name in ("type", "which", "hash")
+                            or cur_name == "command" and cur[2][0][0] in ("-v", "-V")):
+                        self.probed.add(w)
+                if ASSIGN.match(w) and not (dyn and "\0" in w.split("=", 1)[0]):
+                    self.note_assign(w, s[start:i])
                 if ASSIGN.match(w) and w.endswith("=") and s.startswith("(", i):
                     i = self.skip_parens(i)
                 # `case X in` -> enter pattern mode
@@ -377,7 +448,23 @@ class Lexer:
                 dbr = True
                 cmdpos = False
                 continue
+            if w == "{" and not dyn:
+                braces.append(pending_fn)
+                if pending_fn:
+                    self.fn_depth += 1
+                    self.fstack.append({"name": pending_fn, "shifts": 0, "assign": {}, "inv": set()})
+                pending_fn = ""
+                continue
             if w in CMD_AFTER and not dyn:
+                continue
+            if w == "}" and not dyn and braces:
+                kind = braces.pop()
+                if kind:
+                    self.fn_depth -= 1
+                    info = self.fstack.pop()
+                    if info["inv"]:
+                        self.dispatch.setdefault(kind, set()).update(info["inv"])
+                cmdpos = False
                 continue
             if w in ("fi", "done", "esac", "}") and not dyn:
                 cmdpos = False
@@ -389,7 +476,8 @@ class Lexer:
             k = self.skip_ws(i)
             if (not dyn and NAME.match(w) and s.startswith("(", k)
                     and s[self.skip_ws(k + 1):self.skip_ws(k + 1) + 1] == ")"):
-                self.defs.add(w)
+                self.define(w, self.line(start))
+                pending_fn = w
                 i = self.skip_ws(k + 1) + 1
                 cmdpos = True
                 continue
@@ -397,8 +485,10 @@ class Lexer:
                 # array assignment: name=( ... ) -> skip body
                 if w.endswith("=") and s.startswith("(", i):
                     i = self.skip_parens(i)
+                self.note_assign(w, s[start:i])
                 continue  # still command position
             if dyn and w.startswith("\0"):
+                self.note_invocation(s[start:i])
                 cmdpos = False
                 continue
             if wrapper:
@@ -417,7 +507,13 @@ class Lexer:
                 self._source(i)
             if w == "eval" and not dyn:
                 self.eval_seen = True
-            self.cmds.append((w, self.line(start)))
+                self.eval_sites.append(self.line(start))
+            if w == "shift" and not dyn:
+                self.shift_by(1)
+            pending_fn = ""
+            cur = [w, self.line(start), [], self.fn_depth == 0]
+            cur_name = w
+            self.cmds.append(cur)
             if w in WRAPPERS and not dyn:
                 wrapper = True
                 wrapper_name = w
@@ -429,10 +525,42 @@ class Lexer:
                 cmdpos = True
                 continue
             cmdpos = False
+        if end == ")":
+            self.untok.append((self.line(n - 1), "unclosed $( ) or ( )"))
         return i
 
-    def _arg(self, w, dyn):
-        pass
+    def shift_by(self, k):
+        if self.fstack:
+            self.fstack[-1]["shifts"] += k
+
+    def note_assign(self, w, raw):
+        """name=$2 / local fn="$2": remember which argument a variable holds."""
+        if not self.fstack:
+            return
+        info = self.fstack[-1]
+        name, _, val = raw.partition("=")
+        name = name.rsplit(None, 1)[-1]
+        m = re.match(r'^"?\$(?:\{(\d+)\}|(\d))"?$', val)
+        if m:
+            info["assign"][name] = int(m.group(1) or m.group(2)) + info["shifts"]
+        else:
+            info["assign"].pop(name, None)
+
+    def note_invocation(self, raw):
+        """A word like "$1" / "$@" / "$fn" in command position runs an argument."""
+        if not self.fstack:
+            return
+        info = self.fstack[-1]
+        m = re.match(r'^"?\$(?:\{(@|\*|\d+|[A-Za-z_]\w*)\}|(@|\*|\d|[A-Za-z_]\w*))"?$', raw)
+        if not m:
+            return
+        v = m.group(1) or m.group(2)
+        if v in ("@", "*"):
+            info["inv"].add(info["shifts"] + 1)
+        elif v.isdigit():
+            info["inv"].add(int(v) + info["shifts"])
+        elif v in info["assign"]:
+            info["inv"].add(info["assign"][v])
 
     def skip_ws(self, i):
         while i < self.n and self.s[i] in " \t":
@@ -486,7 +614,7 @@ class Lexer:
             k = j
             w, dyn, k = self.read_word(j)
             # the delimiter is read raw (quotes removed)
-            heredocs.append((w.replace("\0", ""), strip))
+            heredocs.append((w.replace("\0", ""), strip, self.line(i)))
             return k
         else:
             j = i + 1
@@ -498,7 +626,7 @@ class Lexer:
         w, dyn, k = self.read_word(j)
         return k if k > j else j + 1
 
-    def skip_heredoc(self, i, delim, strip):
+    def skip_heredoc(self, i, delim, strip, hl):
         s, n = self.s, self.n
         while i < n:
             j = s.find("\n", i)
@@ -509,6 +637,7 @@ class Lexer:
             if line == delim:
                 return j + 1
             i = j + 1
+        self.untok.append((hl, "here-document %r is never closed" % delim))
         return n
 
     def _source(self, i):
@@ -530,18 +659,55 @@ def literal_tail(w):
     return w
 
 
+class ToolError(Exception):
+    """Environment / usage failure: exit 2, a one-line message, no traceback."""
+
+
+def lifted_names(text):
+    """Function names a run-time lift extracts: the `/^name() {/` sed ranges
+    (or `/^${var}() {/` with the loop list of `var`). Comment lines do not
+    count, a here-doc body is not read as a definition by anything else."""
+    names = set()
+    code = "\n".join(ln for ln in text.split("\n") if not ln.lstrip().startswith("#"))
+    names |= set(re.findall(r"/\^([A-Za-z_]\w*)\\?\(\\?\)", code))
+    for var in set(re.findall(r"/\^\$\{?([A-Za-z_]\w*)\}?\(\)", code)):
+        for lst in re.findall(r"\bfor\s+%s\s+in\s+([^;\n]+)" % re.escape(var), code):
+            names |= {w for w in lst.split() if NAME.match(w)}
+    return names
+
+
+def lift_targets(text, path, root):
+    """Repo files a lifting selftest reads its helpers from: every literal
+    `x/y.sh` path in its code that exists, tried against the file's directory
+    and each ancestor up to the root (the way the selftest locates it)."""
+    code = "\n".join(ln for ln in text.split("\n") if not ln.lstrip().startswith("#"))
+    out = set()
+    for tail in set(re.findall(r"[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh\b", code)):
+        d = os.path.dirname(os.path.abspath(path))
+        while True:
+            c = os.path.normpath(os.path.join(d, tail))
+            if os.path.isfile(c) and c != os.path.abspath(path):
+                out.add(c)
+                break
+            if os.path.abspath(d) == os.path.abspath(root) or os.path.dirname(d) == d:
+                break
+            d = os.path.dirname(d)
+    return out
+
+
 def analyse(path):
-    with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError as e:
+        raise ToolError("cannot read %s: %s" % (path, e.strerror or e))
     lx = Lexer(text)
     lx.parse_list(0, None)
-    # Functions lifted at run time (eval "$(sed -n '/^f() {/,/^}/p' ...)", a
-    # generated lib file): the `name()` text is the evidence they exist.
-    # A tool the file itself probes for (`command -v X`, `type X`, `which X`)
-    # is a conditional dependency the author guards, not an undefined helper.
-    lx.probed = set(re.findall(
-        r"(?:command\s+-[vV]|type(?:\s+-[A-Za-z])?|which|hash)\s+[\"']?([A-Za-z_][\w.+-]*)", text))
-    lx.defs |= set(re.findall(r"(?<![\w$])([A-Za-z_][A-Za-z0-9_]*)\(\)", text))
+    lx.lifted = lifted_names(text)
+    # eval "name() $BODY": the file defines the function itself, as a string
+    code = "\n".join(ln for ln in text.split("\n") if not ln.lstrip().startswith("#"))
+    lx.defs |= set(re.findall(r"\beval\s+\"([A-Za-z_]\w*)\(\)", code))
+    lx.text = text
     return lx
 
 
@@ -551,11 +717,16 @@ class Repo:
         self.cache = {}
         self.closures = {}
         self.by_base = {}
+        self.all_sh = set()
         for dp, dn, fn in os.walk(root):
             dn[:] = [d for d in dn if d not in (".git", ".wt", "node_modules")]
             for f in fn:
                 if f.endswith(".sh"):
                     self.by_base.setdefault(f, []).append(os.path.join(dp, f))
+                    self.all_sh.add(os.path.normpath(os.path.join(dp, f)))
+
+    def by_path_ok(self, root):
+        return self.all_sh
 
     def get(self, p):
         p = os.path.normpath(p)
@@ -625,13 +796,15 @@ def targets(root):
 
 
 def load_ci(path):
-    with open(path) as f:
-        return {ln.strip() for ln in f if ln.strip()}
+    try:
+        with open(path) as f:
+            return {ln.strip() for ln in f if ln.strip() and not ln.startswith("#")}
+    except OSError as e:
+        raise ToolError("cannot read the CI command list %s: %s" % (path, e.strerror or e))
 
 
 def main(argv):
     root, ci_file, report, files = os.getcwd(), None, False, []
-    no_global = False
     a = list(argv)
     while a:
         x = a.pop(0)
@@ -639,8 +812,6 @@ def main(argv):
             root = a.pop(0)
         elif x == "--ci-commands":
             ci_file = a.pop(0)
-        elif x == "--no-global":
-            no_global = True
         elif x == "--report":
             report = True
         elif x == "--files":
@@ -655,63 +826,94 @@ def main(argv):
     # every scanned file (and every lib it sources) is checked against the
     # union of definitions of each root that reaches it
     reach = {}
-    info = {}
     for t in scan:
         defs, unres, seen = repo.closure(t)
-        info[t] = (defs, unres)
         for p in seen:
             reach.setdefault(p, []).append(defs)
-    # A file that lifts code at run time (eval, a source it cannot resolve)
-    # may get its helper from any non-test script: it is checked against the
-    # functions of all of them. Exact for every other file.
-    global_defs = set()
-    for paths in repo.by_base.values():
-        for q in paths:
-            rq = os.path.relpath(q, root)
-            if "selftest" not in rq and not rq.startswith("scripts/tests/"):
-                global_defs |= repo.get(q).defs
-    findings, unresolved_files = [], {}
-    dynamic_files = set()
-    checked = set()
+    # A lift (eval "$(sed -n '/^f() {/,/^}/p' probe.sh)") defines the names its
+    # sed ranges spell, and only those that some non-test script really defines.
+    nontest_defs = None
+    findings, notes, checked = set(), set(), set()
     for t in scan:
         for p in sorted(repo.closure(t)[2]):
             if p in checked:
                 continue
             checked.add(p)
+            rel = os.path.relpath(p, root)
             lx = repo.get(p)
-            defs = set()
-            for d in reach.get(p, [lx.defs]):
+            defs = set(lx.defs) | lx.probed
+            for d in reach.get(p, []):
                 defs |= d
-            defs |= lx.defs | lx.probed
-            unres = repo.closure(p)[1]
-            dynamic = bool(unres) or any(repo.get(q).eval_seen for q in repo.closure(p)[2])
-            if dynamic and not no_global:
-                defs |= global_defs
-                dynamic_files.add(os.path.relpath(p, root))
-            for w, ln in lx.cmds:
-                if (w in defs or w in ci or "/" in w or "\0" in w
-                        or w == "" or ASSIGN.match(w)):
-                    continue
-                rel = os.path.relpath(p, root)
-                findings.append((rel, ln, w, False))
-            if unres:
-                unresolved_files[os.path.relpath(p, root)] = unres
-    findings = sorted(set(findings))
-    trusted = [f for f in findings if not f[3]]
+            for q in repo.closure(p)[2]:
+                defs |= repo.get(q).probed
+            lifting = bool(lx.lifted or lx.eval_sites or repo.closure(p)[1])
+            if lifting:
+                for q in lift_targets(lx.text, p, root):
+                    if q in repo.by_path_ok(root):
+                        defs |= repo.closure(q)[0]
+            if lx.lifted:
+                if nontest_defs is None:
+                    nontest_defs = set()
+                    for paths in repo.by_base.values():
+                        for q in paths:
+                            rq = os.path.relpath(q, root)
+                            if "selftest" not in rq and not rq.startswith("scripts/tests/"):
+                                nontest_defs |= repo.get(q).defs
+                defs |= lx.lifted & nontest_defs
+            else:
+                for r, ln, raw in repo.closure(p)[1]:
+                    notes.add((r, ln))
+                for ln in lx.eval_sites:
+                    notes.add((rel, ln))
+            for ln, what in lx.untok:
+                findings.add((rel, ln, "untok", what))
+            other = set()
+            for q in repo.closure(p)[2]:
+                if q != p:
+                    other |= repo.get(q).defs
+            disp = {}
+            for q in repo.closure(p)[2]:
+                for k, v in repo.get(q).dispatch.items():
+                    disp.setdefault(k, set()).update(v)
+            for w, ln, args, top in lx.cmds:
+                known = lambda x: (x in defs or x in ci or "/" in x or "\0" in x
+                                   or x == "" or ASSIGN.match(x))
+                if not known(w):
+                    findings.add((rel, ln, "undef", w))
+                elif (top and w in lx.defs and w not in other and w not in ci
+                      and lx.deflines.get(w, 0) > ln):
+                    findings.add((rel, ln, "early", "%s|%d" % (w, lx.deflines[w])))
+                if w in disp and w in defs:
+                    for idx in disp[w]:
+                        if idx - 1 < len(args):
+                            aw, adyn = args[idx - 1]
+                            if (not adyn and NAME.match(aw) and not aw.startswith("-")
+                                    and not known(aw)):
+                                findings.add((rel, ln, "arg", "%s|%s" % (aw, w)))
+    findings = sorted(findings)
+    msgs = {"undef": "command '%s' is neither defined nor a known command",
+            "early": "'%s' is called at top level before its definition (line %s)",
+            "arg": "command '%s' is passed to %s, which runs it as a command",
+            "untok": "untokenizable: %s"}
     if report:
-        print("files scanned: %d (dynamic: %d)" % (len(checked), len(dynamic_files)))
-        for rel, ln, w, u in findings:
-            print("%s:%d  %s%s" % (rel, ln, w, "  [file has unresolved source]" if u else ""))
-        for rel, unres in sorted(unresolved_files.items()):
-            for r, ln, raw in unres:
-                print("UNRESOLVED %s:%d source %s" % (r, ln, raw))
+        print("files scanned: %d" % len(checked))
+        for rel, ln, kind, w in findings:
+            print("%s:%d  %s %s" % (rel, ln, kind, w))
+        for r, ln in sorted(notes):
+            print("unresolved-lift %s:%d" % (r, ln))
         return 0
-    for rel, ln, w, u in trusted:
-        sys.stderr.write("undefined-helper: %s:%d command '%s' is neither defined "
-                         "nor a known command\n" % (rel, ln, w))
-    print("undefined-helper-check: %d file(s), %d finding(s)" % (len(checked), len(trusted)))
-    return 1 if trusted else 0
+    for r, ln in sorted(notes):
+        print("unresolved-lift %s:%d" % (r, ln))
+    for rel, ln, kind, w in findings:
+        sys.stderr.write("undefined-helper: %s:%d %s\n" % (rel, ln, msgs[kind] % tuple(w.split("|"))))
+    print("undefined-helper-check: %d file(s), %d finding(s), %d unresolved-lift note(s)"
+          % (len(checked), len(findings), len(notes)))
+    return 1 if findings else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except ToolError as e:
+        sys.stderr.write("undefined-helper-check: %s\n" % e)
+        sys.exit(2)

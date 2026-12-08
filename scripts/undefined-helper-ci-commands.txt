@@ -1,3 +1,8 @@
+# ps-ci:26.04 command snapshot for scripts/undefined-helper-check.py (one command word per line).
+# image: ps-ci:26.04
+# digest: sha256:ebeee2e70005ebe1c2091c3306bb9d63bdc85b8e0ff7eec50487e52b6a411f7c
+# command: docker run --rm --network none --cpus 1 --memory 1g --pids-limit 256 --user 1000:1000 ps-ci:26.04 bash -c 'compgen -c | sort -u'
+# Taken 2026-12-08. NOT diffed against the image by the gate (no docker in a fast gate): retake it when the image changes.
 !
 .
 :
