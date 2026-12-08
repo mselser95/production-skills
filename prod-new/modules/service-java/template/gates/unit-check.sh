@@ -79,7 +79,7 @@
 #   lock-reach       a locked group must be declared or in the recorded transitive closure; a declared artifact is locked at
 #                    its declared (or forced) version; every locked version has a sha256 in verification-metadata.xml; no locked version, and no component of
 #                    verification-metadata.xml, is on security/known-bad-versions.tsv (a dated in-repo floor of versions with a known advisory, not an audit)
-#                    the unit.mk audit recipe generates the JAR component list from verification-metadata.xml (gates/audit-components.py, listing exactly
+#                    the unit.mk audit recipe generates the JAR component list from verification-metadata.xml (gates/audit-components.py, pinned; the selftest proves it lists exactly
 #                    those components) and scans it with the locks, so tool classpaths that cannot be locked are audited too
 #   base-ref         the workflow runs the BASE ref's gates/base-check.sh on pull_request; the README names what protects the gates
 #   service-name     rootProject.name is lowercase kebab-case; pins normalise only the slot's own contexts so a name such as
@@ -1591,24 +1591,10 @@ else:
                 fail("lock-reach", "audit: the scanner line does not read --lockfile=%s" % _lf)
         if _gen and _gen[0] > _scan[0]:
             fail("lock-reach", "audit: the component list is generated AFTER the scanner ran")
-import subprocess, tempfile
-_gp = os.path.join(d, "gates/audit-components.py")
-if not isreg(_gp):
+# the generator is NEVER executed here: this check is the trust anchor and must not run a file of the tree it judges. The file is pinned
+# (pinned-infrastructure) and its behaviour is proven by the module selftest, which runs it on planted metadata.
+if not isreg(os.path.join(d, "gates/audit-components.py")):
     fail("lock-reach", "gates/audit-components.py is missing or not a regular file")
-else:
-    _jars = set()
-    for _c in (vroot.iter() if "vroot" in globals() else []):
-        if _c.tag.split("}")[-1] == "component" and any(_a.tag.split("}")[-1] == "artifact" and (_a.get("name") or "").endswith(".jar") for _a in _c):
-            _jars.add("%s:%s:%s" % (_c.get("group"), _c.get("name"), _c.get("version")))
-    with tempfile.TemporaryDirectory() as _td:
-        _out = os.path.join(_td, "gradle.lockfile")
-        _r = subprocess.run([sys.executable, "-I", _gp, os.path.join(d, "gradle/verification-metadata.xml"), _out], capture_output=True, text=True, timeout=30)
-        if _r.returncode != 0:
-            fail("lock-reach", "audit: gates/audit-components.py exits %d on gradle/verification-metadata.xml: %s" % (_r.returncode, _r.stderr.strip()[:120]))
-        else:
-            _got = {_l.split("=")[0] for _l in open(_out, encoding="utf-8").read().splitlines() if _l and not _l.startswith("#")}
-            if _got != _jars:
-                fail("lock-reach", "audit: gates/audit-components.py does not list exactly the JAR components of the metadata (missing %d, extra %d; e.g. %s)" % (len(_jars - _got), len(_got - _jars), sorted((_jars - _got) | (_got - _jars))[:1]))
 RAN_END.add("lock-reach")
 # ---- base-ref: the workflow runs the BASE ref's check; the README says what is code and what is settings
 RAN.add("base-ref")
