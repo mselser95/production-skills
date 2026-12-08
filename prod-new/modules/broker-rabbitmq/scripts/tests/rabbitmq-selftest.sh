@@ -11,8 +11,15 @@ if [ -f "$here/module.json" ]; then MANI=--manifest; echo "manifest cases: run";
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pskl-rabbitmq-selftest.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 pass=0; fail=0; k=0
 t0=$SECONDS
-ok() { pass=$((pass+1)); echo "ok    $1"; }
-no() { fail=$((fail+1)); echo "FAIL  $1"; }
+# SELFTEST_ONLY=<regex> reports only the cases whose text matches and FAILS when it matches none. The helper cases (case_, one_, keep_, green_,
+# inv_sandbox_) skip their work when their name does not match; the few inline cases still run but are neither reported nor counted.
+sel() { [ -z "${SELFTEST_ONLY:-}" ] || [[ "$1" =~ $SELFTEST_ONLY ]]; }
+ok() { sel "$1" || return 0; pass=$((pass+1)); echo "ok    $1"; }
+no() { sel "$1" || return 0; fail=$((fail+1)); echo "FAIL  $1"; }
+# live_ <pid>: 0 when the process is RUNNING. A killed process nobody reaped (a container whose pid 1 is no init) stays a zombie and kill -0 still
+# answers for it, so a zombie ("Z" after the command in /proc/<pid>/stat) counts as gone. Without /proc (macOS) kill -0 is all there is, and there
+# an init reaps. Pure bash: no tool to declare.
+live_() { local s; kill -0 "$1" 2>/dev/null || return 1; [ -d /proc/self ] || return 0; s=$(<"/proc/$1/stat") 2>/dev/null || return 1; s=${s##*) }; case ${s%% *} in Z|X|x) return 1;; esac; return 0; }
 NL=$'\n'
 
 out=$(bash "$check" ${MANI:+"$MANI"} "$here" 2>&1); rc=$?
@@ -33,6 +40,7 @@ if out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); then ok "control copy 
 # case <name> <relative file> <@touch | @rm | @append:<text> | @sub:<old>=><new> | sed script> <expected RED text>
 case_() {
   local name=$1 file=$2 op=$3 want=$4 d f c o nw
+  sel "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
   f=$d/$file
   case $op in
@@ -167,7 +175,7 @@ case_ alert-untested      $RT 's/alertname: RabbitDown,/alertname: Other,/g' 'RE
 case_ alert-no-quiet      $RT 's/alertname: RabbitDown, exp_alerts: \[\]/alertname: Other, exp_alerts: []/' 'RED alert-tested: RabbitDown has no QUIET'
 # an exp_alerts nobody STATED (omitted, null, ~) is one finding per alert; `[ ]` and a trailing comment are still quiet cases
 keep_() { # keep_ <name> <file> <old> <new>: a LEGITIMATE respelling (literal, every occurrence); the check must stay green
-  local name=$1 file=$2 d c o; k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$file")
+  local name=$1 file=$2 d c o; sel "$name" || return 0; k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$file")
   [[ $c == *"$3"* ]] || { no "$name: anchor not found"; return; }
   printf '%s\n' "${c//"$3"/"$4"}" > "$d/$file"; o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1)
   if [ $? -eq 0 ]; then ok "$name GREEN"; else no "$name: a legitimate respelling went red: $(echo "$o" | head -n 2 | tr '\n' '|')"; fi
@@ -235,6 +243,7 @@ case_ probe-no-reshape    $PR 's/"reshape"/"reshapex"/g' 'RED live-wiring: amqp_
 # green controls: an HONEST variant of each new rule must stay green (a rule that rejects correct code is as bad as a hole)
 green_() {
   local name=$1 d out rc f1=$2 op1=$3 f2=${4:-} op2=${5:-}
+  sel "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
   for pair in "$f1|$op1" "$f2|$op2"; do
     [ -n "${pair%%|*}" ] || continue
@@ -342,6 +351,7 @@ case_ wire-drill-only-in-heredoc $LV "@sub:${DRL}=>  cat <<EOT >/dev/null${NL}${
 # a probe that does not parse is ONE finding naming the file, and no code path prints a traceback for an unreadable file
 one_() { # one_ <name> <file> <append text | @bytes> <expected text> [many]: exactly one RED line (or, with `many`, the rules that read the file may follow), it names the file, no traceback
   local name=$1 file=$2 op=$3 want=$4 many=${5:-} d o n ln
+  sel "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
   case $op in
     @bytes) printf '\xff\xfe\n' > "$d/$file";;
@@ -384,6 +394,7 @@ one_ inv-runs-docker      $LV "@sub:inv() {=>inv() {${NL}  docker version >/dev/
 one_ inv-runs-touch       $LV "@sub:inv() {=>inv() {${NL}  touch MARKER" 'inv() ran `touch`'
 inv_sandbox_() { # inv_sandbox_ <name> <statement>: the body runs <statement>; the check is run from a separate cwd; nothing of it may appear in the copy or in that cwd
   local name=$1 d w out rc c o nw
+  sel "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; w=$tmp/w$k; mkdir -p "$d" "$w"; cp -R "$tmp/ctl/." "$d/"
   c=$(<"$d/$LV"); o='inv() {'; nw="inv() {${NL}  $2"; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$LV"
   out=$(cd "$w" && bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
@@ -399,7 +410,7 @@ inv_sandbox_ inv-absolute-write-is-a-command-not-found 'cp /dev/null MARKER' red
 PIDF=$tmp/hang.pid; export RABBITMQ_CHECK_INV_TIMEOUT_S=2
 one_ inv-hangs $LV "@sub:inv() {=>inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait" 'inv() timed out after 2s'
 unset RABBITMQ_CHECK_INV_TIMEOUT_S
-if [ -s "$PIDF" ] && ! kill -0 "$(<"$PIDF")" 2>/dev/null; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi
+if [ -s "$PIDF" ] && ! live_ "$(<"$PIDF")"; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi
 # a malformed timeout setting (not a number, inf, nan, zero, negative, over 600) falls back to 20 s: the check behaves as with the default, no traceback
 for bad in abc inf nan 0 -3 601; do
   o=$(RABBITMQ_CHECK_INV_TIMEOUT_S=$bad bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); rc=$?
@@ -474,5 +485,14 @@ sed 's/orders\\\\\.ex/orders.x/' "$rd/definitions.json" > "$tmp/stale.json"
 if cmp -s "$tmp/stale.json" "$rd/definitions.json"; then no "fresh: stale mutation changed nothing"
 elif python3 -I "$gen" fresh "$tmp/ctl" "$tmp/stale.json" >/dev/null 2>&1; then no "fresh: a hand-edited definitions.json was accepted"; else ok "fresh: a hand-edited definitions.json is refused"; fi
 
+# SELFTEST_ONLY: a filter that matches nothing FAILS (it names itself); one that matches runs only those cases (a nested run, once)
+if [ -z "${RABBITMQ_SELFTEST_NESTED:-}" ]; then
+  out=$(RABBITMQ_SELFTEST_NESTED=1 SELFTEST_ONLY='^no-such-case-zz$' bash "${BASH_SOURCE[0]}" 2>&1); rc=$?
+  if [ $rc -ne 0 ] && [[ $out == *"SELFTEST_ONLY='^no-such-case-zz\$' matched no case"* ]]; then ok "selftest-filter: a filter that matches nothing fails"; else no "selftest-filter: a filter that matches nothing did not fail (rc=$rc)"; fi
+  out=$(RABBITMQ_SELFTEST_NESTED=1 SELFTEST_ONLY='^inv-hangs' bash "${BASH_SOURCE[0]}" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && [[ $out =~ rabbitmq-selftest:\ [1-3]\ ok,\ 0\ failed ]]; then ok "selftest-filter: a filter that matches runs only those cases"; else no "selftest-filter: the matching filter ran something else (rc=$rc): $(echo "$out" | tail -n 2 | tr '\n' '|')"; fi
+fi
+
+if [ -n "${SELFTEST_ONLY:-}" ] && [ $((pass+fail)) = 0 ]; then echo "rabbitmq-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
 echo "rabbitmq-selftest: $pass ok, $fail failed, $((SECONDS-t0))s"
 [ $fail -eq 0 ]
