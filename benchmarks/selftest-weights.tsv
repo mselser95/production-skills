@@ -125,6 +125,7 @@ prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	11
 prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	64
 prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	35
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	64
+prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	30
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	25
 scripts/tests/validate-demo-selftest.sh	2
 scripts/tests/card-lint-selftest.sh	2
