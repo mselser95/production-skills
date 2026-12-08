@@ -372,7 +372,7 @@ def no_secrets():
 def lint_config():
     es = m(APP + "/eslint.config.js") or ""
     need = ("noInlineConfig: true", "reportUnusedDisableDirectives: 'error'", "tseslint.configs.recommended", "reactHooks.configs.flat.recommended", "'@react-native/platform-colors': 'error'",
-            "'@react-native/no-deep-imports': 'error'", "'expo/no-dynamic-env-var': 'error'", "'expo/no-env-var-destructuring': 'error'", "'no-eval': 'error'", "'no-new-func': 'error'",
+            "'@react-native/no-deep-imports': 'error'", "const ENV_BY_NAME", "...NO_RAW_COLOUR, ...ENV_BY_NAME]", "'no-eval': 'error'", "'no-new-func': 'error'",
             "'no-implied-eval': 'error'", "ZONES.ui", "ZONES.shared", "ZONES.features", "'@react-native-async-storage/*'", "'react-native-webview'", "'expo-updates'", "'expo-linking'",
             "'no-restricted-globals'", "const GLOBALS = ['console', 'fetch', 'XMLHttpRequest', 'WebSocket']", "NO_RAW_COLOUR", "...NO_DYNAMIC_CODE, ...NO_RAW_COLOUR]", "allowFontScaling", "[property.name='sendBeacon']",
             "ImportExpression[source.type!='Literal']", "[property.name='env']")

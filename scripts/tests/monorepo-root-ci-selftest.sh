@@ -1321,6 +1321,9 @@ d_audit_behaviour() { local m="$1" clean='{"metadata":{"vulnerabilities":{"info"
   audit_run "$m" yes 0 "$clean" || return 1
   audit_run "$m" no 0 "" || return 1
   audit_run "$m" yes 1 "$hi" && return 1
+  audit_run "$m" yes 0 "$hi" && return 1
+  audit_run "$m" yes 0 '{"metadata":{"vulnerabilities":{"high":0,"critical":1}}}' && return 1
+  audit_run "$m" yes 1 "$clean" && return 1
   audit_run "$m" yes 1 "ERR_PNPM_AUDIT_BAD_RESPONSE getaddrinfo ENOTFOUND registry.npmjs.org" && return 1
   audit_run "$m" yes 0 "not json at all" && return 1
   audit_run "$m" yes 1 '{"error":{"code":"ERR_PNPM_AUDIT_BAD_RESPONSE"}}' && return 1
@@ -1782,14 +1785,22 @@ mutn "go: stale exception run gitleaks detect --source \. --no-banner --redact -
           gitleaks detect --source . --no-banner --redact --exit-code 1' parity "$PN"
 mutn "python: .*pip install -r ci/uv-requirements.txt" "python leg installs uv without --require-hashes" "$WF" '--require-hashes --only-binary=:all: -r ci/uv-requirements.txt' '--only-binary=:all: -r ci/uv-requirements.txt' parity "$PN"
 mutn "rust: the root leg's toolchain setup" "rust leg hard-codes a toolchain version" "$WF" 'rustup toolchain install --profile minimal' 'rustup toolchain install 1.99.1 --profile minimal' parity "$PN"
-mutn "ts: the leg does not install pnpm at the root package.json packageManager" "ts leg pins pnpm by a literal" "$WF" 'npm install --global "${pm%%+*}"' 'npm install --global pnpm@9.0.0' parity "$PN"
+mutn "ts: the leg does not install pnpm at the root package.json packageManager" "ts leg pins pnpm by a literal" "$WF" 'npm install --global "${pm%%+*}"
+          pnpm install --frozen-lockfile --ignore-scripts' 'npm install --global pnpm@9.0.0
+          pnpm install --frozen-lockfile --ignore-scripts' parity "$PN"
 mutn "ts: the leg has no SHA-pinned actions/setup-node" "ts leg without node setup" "$WF" "      - name: ts node (the major .nvmrc pins, which monorepo_check keeps inside engines.node)
         if: matrix.language == 'ts'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
 " '' parity "$PN"
-mutn "ts: the leg has no SHA-pinned actions/setup-node with node-version-file: .nvmrc" "ts leg back on the floating engines.node range (node-version-file: package.json)" "$WF" 'node-version-file: .nvmrc' 'node-version-file: package.json' parity "$PN"
+mutn "ts: the leg has no SHA-pinned actions/setup-node with node-version-file: .nvmrc" "ts leg back on the floating engines.node range (node-version-file: package.json)" "$WF" "        if: matrix.language == 'ts'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc" "        if: matrix.language == 'ts'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: package.json" parity "$PN"
 mutn "go: the unit's workflows use actions/setup-go; the root leg has no such step" "go leg without setup-go" "$WF" "      - name: go setup (actions/setup-go as the Go template's workflows use it, cache keyed per unit)
         if: matrix.language == 'go'
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -1925,8 +1936,10 @@ mut "audit: continue-on-error on the job (a finding would not fail the run)" "$W
 mut "audit: --prod dropped (dev dependencies would be audited)" "$WF" 'pnpm audit --prod --audit-level=high --json' 'pnpm audit --audit-level=high --json' d_audit_static
 mut "audit: level raised to critical" "$WF" '--audit-level=high --json' '--audit-level=critical --json' d_audit_static
 mut "audit: the verdict guard reads no verdict (metadata only)" "$WF" '["metadata"]["vulnerabilities"]' '["metadata"]' d_audit_behaviour
-mut "audit: the verdict guard no longer stops the job (an error response reads as clean)" "$WF" 'this is not a clean audit"; exit 1; }' 'this is not a clean audit"; }' d_audit_behaviour
+mut "audit: the counts step no longer stops the job (high findings with rc 0 pass)" "$WF" "PY' || exit 1" "PY' || true" d_audit_behaviour
 mut "audit: the exit status of pnpm is ignored (high findings pass)" "$WF" '[ "$rc" = 0 ] || {' 'true || {' d_audit_behaviour
+mut "audit: the counts are never read (rc 0 with high findings in the JSON passes)" "$WF" 'if high + crit:' 'if False:' d_audit_behaviour
+mut "audit: only high is counted (a critical finding with rc 0 passes)" "$WF" 'if high + crit:' 'if high:' d_audit_behaviour
 mut "audit: pnpm failure is swallowed at the call (|| rc=\$? becomes || true)" "$WF" '--json > "$RUNNER_TEMP/audit.json" || rc=$?' '--json > "$RUNNER_TEMP/audit.json" || true' d_audit_behaviour
 mut "audit: required stops needing the audit job" "$WF" 'needs: [discover, root, audit, units, e2e]' 'needs: [discover, root, units, e2e]' d_audit_static
 mut "continue-on-error on units" "$WF" "    timeout-minutes: 60

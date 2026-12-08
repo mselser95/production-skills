@@ -53,6 +53,10 @@ set -uo pipefail
 export LC_ALL=C
 
 die2() { printf 'host-vocabulary: refusing -- %s\n' "$1" >&2; exit 2; }
+# A pipeline whose verdict-deciding output comes from `sort` is only a result if the sort FINISHED: a sort that aborts (the Rust coreutils sort panics with
+# SIGABRT, rc 134, when it cannot start a thread under a low container --pids-limit) leaves nothing or a PARTIAL list, and a term list missing terms is a scan
+# that finds nothing. chk_sort RC: refuse on a non-zero sort status.
+chk_sort() { [[ "$1" -eq 0 ]] || die2 "sort aborted (rc $1): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result"; }
 
 for v in $(compgen -e | grep '^VOCAB_' || true); do
   if [[ "$v" == VOCAB_FILTER ]]; then die2 "VOCAB_FILTER is no longer supported; use --only <glob>"; fi
@@ -96,7 +100,7 @@ FLOOR=('Agent tool' 'Skill tool' 'Workflow tool' 'run_in_background' 'haiku' 'so
 derived="$work/derived"
 if [[ -s "$sec" ]]; then
   { grep -o '`[^`]*`' "$claude_col" | sed -e 's/^`//' -e 's/`$//' -e 's/^\([^[:space:]:,]*\).*$/\1/'
-    grep -oE '[A-Z][A-Za-z]+ tool' "$claude_col"; } | grep -v '^$' | sort -u >"$derived"
+    grep -oE '[A-Z][A-Za-z]+ tool' "$claude_col"; } | grep -v '^$' | sort -u >"$derived"; chk_sort "${PIPESTATUS[2]}"
   for tok in "${FLOOR[@]}"; do
     grep -qxF -e "$tok" "$derived" || fail "term list: '$tok' is no longer in the Vocabulary table's Claude column (row deleted or table broken)"
   done
@@ -122,6 +126,7 @@ else : >"$derived"; fi
       *) printf '%s\t%s\twc\n' "$tok" "$(printf '%s' "$tok" | tr 'A-Z' 'a-z' | esc)" ;;
     esac
   done
+  chk_sort "${PIPESTATUS[1]}" # this brace group is a pipeline member: the refusal ends it with 2, which the outer check below turns into the probe's exit
   printf 'subagent_type\tsubagent_type\twc\n'
   printf 'TodoWrite\ttodowrite\twc\n'
   printf 'AskUserQuestion\taskuserquestion\twc\n'
@@ -132,6 +137,14 @@ else : >"$derived"; fi
   printf 'tool-name\t(Read|Edit|Write|Bash|Grep|Glob)[[:space:]]+tool\tws\n'
   printf 'tool-name\t(Agent|Skill|Read|Edit|Write|Bash|Grep|Glob)\\(\twsb\n'
 } | sort -u >"$terms"
+term_rc=("${PIPESTATUS[@]}")
+[[ ${term_rc[0]} -eq 0 ]] || die2 "the term list could not be built (rc ${term_rc[0]}): a partial list is not a result"
+chk_sort "${term_rc[1]}"
+[[ $(wc -l <"$terms") -ge ${#FLOOR[@]} ]] || die2 "the term list holds fewer terms than the floor (${#FLOOR[@]}): it is truncated"
+# every term needs a label and a NON-EMPTY pattern: a `$(printf | tr | esc)` whose process could not start yields an empty pattern, which the awk below reads as "matches
+# nothing" -- that term would silently never be searched
+term_bad=0; while IFS=$'\t' read -r t_label t_re t_flags t_extra || [[ -n "${t_label:-}" ]]; do [[ -n "$t_label" && -n "$t_re" && -n "$t_flags" && -z "${t_extra:-}" ]] || term_bad=1; done <"$terms"
+[[ $term_bad -eq 0 ]] || die2 "the term list holds a term with an empty label or pattern (a helper process could not start): a term nobody searches for is not a clean scan"
 
 # ---- allowlist entries: idx <TAB> kind <TAB> glob <TAB> ERE ----
 entries="$work/entries"; : >"$entries"
@@ -169,7 +182,7 @@ build_list() { # $1 = output file
   grep -v '^_shared/hosts\.md$' "$t.e" >"$t.f" || [[ $? -eq 1 ]] || return 1   # 1 = nothing left, judged below
   sort -u "$t.f" >"$1" || return 1
 }
-build_list "$files" || die2 "the file lister failed (a find or a filter exited non-zero): nothing was checked"
+build_list "$files" || die2 "the file lister failed (a find, a filter or a sort exited non-zero; a sort abort usually means the container pids limit is too low: check-fast peaks near 600 processes and threads: give the container --pids-limit 2048): nothing was checked"
 build_list "$files.again" || die2 "the file lister failed on its second pass: nothing was checked"
 cmp -s "$files" "$files.again" || die2 "the file list is not stable between two passes (a truncated listing?): nothing was checked"
 # a floor from the tree itself: every agents/*.md the shell can see must be in the list
@@ -251,7 +264,7 @@ END { for (e in ek) print e "\t" ex[e] > used; print nex + 0 > ninfo }
 arc=$?
 [[ $arc -eq 0 ]] || fail "awk exited $arc: the scan did not complete, nothing can be reported clean"
 
-sort -t: -k1,1 -k2,2n -k3,3 -u "$out" >"$out.s"
+sort -t: -k1,1 -k2,2n -k3,3 -u "$out" >"$out.s"; chk_sort $?
 while IFS="$TAB" read -r idx cnt; do
   [[ -n "$only" || "$cnt" -gt 0 ]] || fail "allowlist entry exempts zero hits (stale): $(awk -F'\t' -v i="$idx" '$1==i {print $2": "$3" :: "$4}' "$entries")"
 done <"$work/used"

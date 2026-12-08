@@ -66,12 +66,36 @@ fi
 
 # Sorted by path so the digest depends on CONTENT and membership, never on the
 # order somebody happened to type the list in.
-digest=$(for f in $(printf '%s\n' "${FILES[@]}" | sort); do
-           printf '%s  %s\n' "$(shasum -a 256 "$TPL/$f" | awk '{print $1}')" "$f"
-         done | shasum -a 256 | awk '{print $1}')
+# The sort is CHECKED: the Rust coreutils sort panics (SIGABRT, rc 134) when it cannot start a thread under a low container --pids-limit, and an empty or partial
+# list would hash to a digest of nothing: a false red on a check, and a bogus digest WRITTEN by --write. One sorted list, used by all three loops below.
+SORTED=$(printf '%s\n' "${FILES[@]}" | sort); sort_rc=$?
+if (( sort_rc != 0 )) || (( $(printf '%s\n' "$SORTED" | wc -l) != ${#FILES[@]} )); then
+  echo "template-digest: sort aborted (rc $sort_rc): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result, nothing was written" >&2
+  exit 2
+fi
+# EVERY HASH IS BUILT FIRST, IN MEMORY, AND VALIDATED: under the same process limit a failed fork or spawn gives an EMPTY hash, which a `$(shasum | awk)` hands on
+# silently (a digest of nothing, empty per-file entries, or an empty value that "matches" nothing). Each hash must come from a zero exit and look like 64 hex digits,
+# and exactly as many must exist as files are listed; otherwise exit 2 naming the program and its status, before anything is written or compared.
+HEX64='^[0-9a-f]{64}$'
+hash_fail() { echo "template-digest: $1 failed ($2): a hash that cannot be computed is not a result (a spawn failure under a low pids limit looks like this); nothing was written" >&2; exit 2; }
+HP=(); HH=(); LINES=""
+for f in $SORTED; do
+  out=$(shasum -a 256 "$TPL/$f" 2>/dev/null); rc=$?
+  h=${out%% *}
+  (( rc == 0 )) || hash_fail "shasum on $f" "status $rc"
+  [[ "$h" =~ $HEX64 ]] || hash_fail "shasum on $f" "output is not a 64-digit hash: '${out:0:40}'"
+  HP+=("$f"); HH+=("$h"); LINES+="$h  $f"$'\n'
+done
+(( ${#HH[@]} == ${#FILES[@]} )) || hash_fail "hashing" "${#HH[@]} hashes for ${#FILES[@]} files"
+out=$(printf '%s' "$LINES" | shasum -a 256 2>/dev/null); rc=$?
+digest=${out%% *}
+(( rc == 0 )) || hash_fail "shasum on the file list" "status $rc"
+[[ "$digest" =~ $HEX64 ]] || hash_fail "shasum on the file list" "output is not a 64-digit hash: '${out:0:40}'"
 short="${digest:0:12}"
 
 if [[ "${1:-}" == "--write" ]]; then
+  # built into a sibling temp file and moved into place: a failure leaves the existing file byte-identical and no temp behind
+  tmp_out="$DIGEST_FILE.tmp"; trap 'rm -f "$tmp_out"' EXIT
   {
     printf '# TEMPLATE DIGEST — the version a scaffolded repo pins to.\n'
     printf '#\n'
@@ -86,10 +110,8 @@ if [[ "${1:-}" == "--write" ]]; then
     printf 'short: %s\n' "$short"
     printf 'files: %d\n' "${#FILES[@]}"
     printf 'per_file:\n'
-    for f in $(printf '%s\n' "${FILES[@]}" | sort); do
-      printf '  %s: %s\n' "$f" "$(shasum -a 256 "$TPL/$f" | awk '{print $1}')"
-    done
-  } > "$DIGEST_FILE"
+    i=0; while (( i < ${#HP[@]} )); do printf '  %s: %s\n' "${HP[i]}" "${HH[i]}"; i=$((i + 1)); done
+  } > "$tmp_out" && mv -f "$tmp_out" "$DIGEST_FILE" || { echo "template-digest: could not write $DIGEST_FILE (the existing file is untouched)" >&2; exit 2; }
   echo "template-digest: wrote $DIGEST_FILE -- $short over ${#FILES[@]} vendored file(s)"
   exit 0
 fi
@@ -126,10 +148,10 @@ if ! grep -q '^per_file:' "$DIGEST_FILE" 2>/dev/null; then
   exit 1
 fi
 
-changed=0
-for f in $(printf '%s\n' "${FILES[@]}" | sort); do
+changed=0; i=0
+for f in $SORTED; do
   was=$(grep -E "^  $(printf '%s' "$f" | sed 's/[][\.*^$/]/\\&/g'): " "$DIGEST_FILE" 2>/dev/null | awk '{print $2}')
-  now=$(shasum -a 256 "$TPL/$f" | awk '{print $1}')
+  now=${HH[i]}; i=$((i + 1))
   if [[ -z "$was" ]]; then
     echo "    ADDED    $f" >&2; changed=$((changed+1))
   elif [[ "$was" != "$now" ]]; then

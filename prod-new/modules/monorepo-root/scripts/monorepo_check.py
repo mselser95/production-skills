@@ -1479,8 +1479,12 @@ def check(root):
             continue
         if make_driven(u) and u["kind"] == "app":
             mf = APP_MANIFEST[u["language"]]
-            if not os.path.isfile(os.path.join(p, mf)):
-                f.append((u["path"] + "/" + mf, 1, "unit-language", "unit %s: declared language %s but %s is missing: a %s app holds it at its root" % (u["id"], u["language"], mf, u["language"])))
+            # the EXACT name as the directory lists it (a case-insensitive filesystem would match `package.swift` through isfile) and a
+            # regular file, never a symlink (it could point at anything, or at a file outside the unit)
+            if mf not in os.listdir(p):
+                f.append((u["path"] + "/" + mf, 1, "unit-language", "unit %s: declared language %s but %s is missing: a %s app holds it at its root, spelled exactly so" % (u["id"], u["language"], mf, u["language"])))
+            elif os.path.islink(os.path.join(p, mf)) or not os.path.isfile(os.path.join(p, mf)):
+                f.append((u["path"] + "/" + mf, 1, "unit-language", "unit %s: declared language %s but %s is not a regular file (a symlink or a directory)" % (u["id"], u["language"], mf)))
             if os.path.lexists(os.path.join(p, "package.json")):
                 f.append((u["path"] + "/package.json", 1, "unit-language", "unit %s: declared language %s but it has a package.json: a TypeScript unit is declared `ts` (it then follows the pnpm rules); a %s app has none" % (u["id"], u["language"], u["language"])))
         if ts_unit(u):

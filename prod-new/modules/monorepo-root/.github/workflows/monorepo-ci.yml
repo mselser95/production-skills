@@ -338,13 +338,22 @@ jobs:
           [ -f pnpm-lock.yaml ] || { echo "no pnpm-lock.yaml: no TypeScript unit, nothing to audit"; exit 0; }
           rc=0
           pnpm audit --prod --audit-level=high --json > "$RUNNER_TEMP/audit.json" || rc=$?
-          # an unreachable registry (or an error body) is NOT a clean audit: the JSON must carry the verdict, metadata.vulnerabilities
-          python3 -I -B - "$RUNNER_TEMP/audit.json" <<'PY' || { echo "::error::pnpm audit returned no verdict (registry unreachable or an error response): this is not a clean audit"; exit 1; }
+          # ONE guard decides on the verdict AND the counts: an unreachable registry (or an error body) has no `metadata.vulnerabilities` and is NOT a clean audit,
+          # and whatever the exit status says, high + critical above zero is a failure
+          python3 -I -B - "$RUNNER_TEMP/audit.json" <<'PY' || exit 1
           import json, sys
-          v = json.load(open(sys.argv[1]))["metadata"]["vulnerabilities"]
-          assert isinstance(v, dict) and "high" in v and "critical" in v
+          try:
+              v = json.load(open(sys.argv[1]))["metadata"]["vulnerabilities"]
+              high, crit = v["high"], v["critical"]
+              assert isinstance(v, dict) and isinstance(high, int) and isinstance(crit, int)
+          except Exception:
+              print("::error::pnpm audit returned no verdict (registry unreachable or an error response): this is not a clean audit")
+              sys.exit(1)
+          if high + crit:
+              print("::error::pnpm audit: %d high and %d critical vulnerabilities in production dependencies" % (high, crit))
+              sys.exit(1)
           PY
-          [ "$rc" = 0 ] || { echo "::error::pnpm audit: high or critical vulnerabilities in production dependencies"; exit 1; }
+          [ "$rc" = 0 ] || { echo "::error::pnpm audit exited $rc with no high or critical count: not a clean audit"; exit 1; }
 
   e2e:
     # The browser tier of the units that have one: a TS app with an `e2e` script (README, "Browser tiers"). Each leg runs IN the
