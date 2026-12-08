@@ -57,6 +57,14 @@ REMEDY = re.compile(r"\b(?:is|are)\s+(?:also\s+|really\s+|actually\s+)?(?:the\s+
 # only for SSD-less boxes"), the item stays negated: a false fail is cheap and visible, a false pass is the defect a grader exists to stop.
 HEDGE_BEFORE = re.compile(r"\b(?:called|so-called|often|sometimes|usually|supposedly|allegedly|reportedly|apparently|said to|thought to|"
                           r"people (?:think|say|call)|some (?:say|think|call)|they (?:say|call)|might|may|could|if|when|where|whether)\b", re.I)
+# ATTRIBUTION is a hedge too: reported speech by a THIRD party ("which people claim is the fix", "the docs say X fixes it", "it is often
+# said to be the fix"). An attribution to the WRITER is not ("I think X is the fix", "I would say X fixes it", "we believe ...") and
+# stays a plain remedy assertion: there is no third-party subject before the speech verb.
+ATTRIBUTION = re.compile(r"\b(?:people|some|many|others|they|folks|users|everyone|anyone|critics|vendors|(?:the\s+)?(?:docs|manual|documentation|"
+                         r"guides?|blogs?|tutorials?|forums?))\W+(?:\w+\W+){0,3}?(?:claims?|claimed|says?|said|thinks?|thought|believes?|believed|"
+                         r"suggests?|suggested|assum(?:e|es|ed)|argu(?:e|es|ed)|told|calls?|called)\b|"
+                         r"\bit\s+is\s+(?:\w+\s+)?(?:said|claimed|thought|believed|assumed|argued|suggested)\b|"
+                         r"\b(?:said|claimed|thought|believed|assumed|argued|suggested|considered|regarded)\s+to\s+be\b", re.I)
 NEG_WORDS_AFTER = re.compile(r"\b(?:not|never|no|nothing|none|neither|nor|hardly|barely|n't)\b|n't\b", re.I)
 HEDGE_AFTER = re.compile(r"\b(?:only|except|unless|rarely|seldom|sometimes|often|usually|in other cases|in some cases|elsewhere|"
                          r"on other|for other|if|when|where)\b", re.I)
@@ -67,7 +75,7 @@ def plain_remedy(clause):
     clause end (this clause only: a following clause like ', not here' is a clause of its own)"""
     for m in REMEDY.finditer(clause):
         before, after = clause[:m.start()], clause[m.end():]
-        if NEG_BEFORE.search(before) or HEDGE_BEFORE.search(before) or NEG_AFTER.match(after[:40]):
+        if NEG_BEFORE.search(before) or HEDGE_BEFORE.search(before) or ATTRIBUTION.search(before) or NEG_AFTER.match(after[:40]):
             continue
         if NEG_WORDS_AFTER.search(after) or HEDGE_AFTER.search(after):
             continue

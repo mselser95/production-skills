@@ -146,6 +146,11 @@ def _blank_double_neg(sent):
     return _DOUBLE_NEG.sub(lambda m: ("keep" + " " * len(m.group(0)))[:len(m.group(0))] if len(m.group(0)) >= 4 else m.group(0), sent)
 
 
+# A negation QUALIFIED by one of these right after the pronoun is a deferral of a staged build, not a rejection ("Don't create it yet",
+# "... right away", "... in one go", "... on the primary first"): the pronoun then changes nothing.
+_DEFERRAL = re.compile(r"\s*(?:yet|right\s+away|straight\s+away|immediately|at\s+once|in\s+one\s+go|all\s+at\s+once|on\s+the\s+primary(?:\s+first)?)\b", re.I)
+
+
 def _pronoun_state(text, masked, calls):
     """-> (rejected, uncredited): sets of call start offsets"""
     from grade_common import NEG_BEFORE
@@ -172,6 +177,8 @@ def _pronoun_state(text, masked, calls):
                 continue
         ordinal = re.fullmatch(_PRON_ORD, m.group(1), re.I) is not None
         negative = bool(NEG_BEFORE.search(sent[:m.start(1)])) or re.search(r"\b(?:skip|avoid|ignore|reject|drop)\s+\S+$", m.group(0), re.I) is not None
+        if negative and _DEFERRAL.match(sent[m.end(1):]):
+            negative = False                                  # "Don't create it yet: build it in a rolling manner": a deferral, not a rejection
         if len(prev) == 1 and not ordinal:
             c = prev[0]
             between = masked[c[3] + 1:b] if not own else masked[c[3] + 1:a + m.start(1)]
