@@ -8,6 +8,8 @@ The comment on a POINT line names what has happened and what has not.
 import math
 
 from .http_cache import HttpSharedCache
+from .inproc import InProcessCache
+from .matview import MaterializedView
 from .core import (Clock, ConfigError, Faults, FakeOrigin, FakeStore, OriginError, SchemaError, ScriptedRng, StoreError,
                    Task, finish, round_robin)
 
@@ -794,4 +796,5 @@ SUBJECTS = {
     "aside": CacheAside, "read_through": ReadThrough, "write_through": WriteThrough, "write_behind": WriteBehind,
     "ttl_jitter": TtlJitter, "single_flight": SingleFlight, "lease": LeaseFlight, "xfetch": XFetch,
     "swr": StaleCache, "negative": NegativeCache, "two_tier": TwoTier, "guards": Guards, "http_shared_cache": HttpSharedCache,
+    "materialized_view": MaterializedView, "in_process_cache": InProcessCache,
 }
