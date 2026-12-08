@@ -1218,10 +1218,15 @@ def _():
 # A timeout or a signal above the wrapper kills only the docker CLIENT; the container would live on. The wrapper removes it by ID from
 # --cidfile (never by name: a name can belong to someone else's container), from a private `mktemp -d` that no -v mounts (code in a
 # container could otherwise write another container's id there), after validating the id as 64 lowercase hex, on EXIT, INT and TERM.
+# The container CLI as a command word: docker, podman, or a variable-held binary ("$DOCKER", ${DOCKER_BIN}); `run` may follow `container`, and a line
+# continuation between the words is joined before matching.
+_DK = r"""(?:\bdocker|\bpodman|"?\$\{?DOCKER\w*\}?"?)"""
+_RUN = _DK + r"\s+(?:container\s+)?run\b"
+
 def cleanup_problems(txt):
     code = [l for l in txt.splitlines() if not l.lstrip().startswith("#")]
-    body = "\n".join(code)
-    runs = len(re.findall(r"docker run\b|\(run ", body))
+    body = re.sub(r"\\\n[ \t]*", " ", "\n".join(code))
+    runs = len(re.findall(_RUN + r"|\(run ", body))
     if runs == 0:
         return []
     bad = []
@@ -1233,20 +1238,24 @@ def cleanup_problems(txt):
             bad.append("--cidfile under $%s, not the private $cidd (a mounted directory would let a container write another container's id)" % v)
     if not re.search(r"""^\s*cidd="\$\(mktemp -d\s""", body, re.M):
         bad.append("$cidd is not a private `mktemp -d`")
-    for m in re.finditer(r"docker\s+rm\b([^\n;&|)>]*)", body):
+    for m in re.finditer(_DK + r"\s+(?:container\s+)?rm\b([^\n;&|)>]*)", body):
         if m.group(1).strip() != '-f "$id"':
             bad.append("`docker rm%s`: only `docker rm -f \"$id\"` (the validated cidfile id) is allowed" % m.group(1).rstrip())
-    if re.search(r"docker\s+(rm|kill|stop)\b[^\n]*(--name|\$name|\$\{name)", body):
+    if re.search(_DK + r"\s+(?:container\s+)?(rm|kill|stop)\b[^\n]*(--name|\$name|\$\{name)", body):
         bad.append("a container is removed or stopped by name")
-    if re.search(r"docker\s+(rm\b|volume\s+rm|network\s+rm|system\s+prune|\w+\s+prune)", body) and not re.search(r"\$id\s*=~\s*\^\[0-9a-f\]\{64\}\$", body):
+    if re.search(_DK + r"\s+(?:container\s+)?rm\b", body) and not re.search(r"\$id\s*=~\s*\^\[0-9a-f\]\{64\}\$", body):
         bad.append("the cidfile id is not validated as 64 lowercase hex before `docker rm`")
-    for m in re.finditer(r"docker\s+rmi\b([^\n;&|)>]*)", body):
-        if m.group(1).strip() != '"$tag"':
-            bad.append("`docker rmi%s`: only the image tag this run built (\"$tag\") may be removed" % m.group(1).rstrip())
+    for m in re.finditer(_DK + r"\s+(?:image\s+rm|rmi)\b([^\n;&|)>]*)", body):
+        if m.group(1).strip() != '"$img"':
+            bad.append("`docker rmi%s`: only an image id this run's build wrote (\"$img\", validated) may be removed, never a name or tag" % m.group(1).rstrip())
+    if re.search(_DK + r"\s+(?:image\s+rm|rmi)\b", body) and not re.search(r"\$img\s*=~\s*\^sha256:\[0-9a-f\]\{64\}\$", body):
+        bad.append("the image id is not validated as sha256:<64 hex> before `docker rmi`")
+    if re.search(_DK + r"\s+(?:\w+\s+)*prune\b|" + _DK + r"\s+(?:volume|network)\s+rm\b", body):
+        bad.append("a prune or a volume/network removal can remove what this run did not create")
     for m in re.finditer(r"(?<![\w-])rm\s+-\w*r\w*\s+([^\n;&|]*)", body):
         if m.group(1).split("2>")[0].strip() != '"$cidd"':
             bad.append("`rm -rf %s`: only the wrapper's own mktemp path \"$cidd\" may be removed" % m.group(1).strip()[:40])
-    if "docker rm" in body or "docker rmi" in body:
+    if re.search(_DK + r"\s+(?:container\s+)?rm\b|" + _DK + r"\s+(?:image\s+rm|rmi)\b", body):
         for sig in ("EXIT", "INT", "TERM"):
             if not re.search(r"^\s*trap\s+\S.*\s%s\s*$" % sig, body, re.M):
                 bad.append("no trap on %s" % sig)

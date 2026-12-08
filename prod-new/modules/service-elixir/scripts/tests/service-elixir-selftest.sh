@@ -784,6 +784,33 @@ dispatch "wrapper audit.sh mutation remove by name" _ewa_mut "audit: remove by n
 dispatch "wrapper audit.sh mutation no 64-hex validation" _ewa_mut "audit: no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
 dispatch "wrapper audit.sh mutation no cleanup trap" _ewa_mut "audit: no cleanup trap" "/^trap cleanup_cid EXIT\$/d"
 dispatch "wrapper audit.sh mutation signal not forwarded" _ewa_mut "audit: signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+au_arg_cases() { # <wrapper>: every bad argument list is refused with rc 2 before any container starts; a valid one is not
+  local w="$1" ok=0 t="$W/au" rc
+  au_one() { # <label> <args...>
+    local label="$1"; shift; rm -rf "$t"; mkdir -p "$t/tmp"; : >"$t/log"
+    ( cd "$U" && env PATH="$JB:$PATH" TMPDIR="$t/tmp" FAKE_DOCKER_LOG="$t/log" FAKE_SLEEP=0 timeout 5 "$w" "$@" </dev/null >/dev/null 2>&1 ); rc=$?
+    if [ "$rc" != 2 ] || grep -q '^run ' "$t/log"; then echo "audit: $label was not refused with rc 2 before any container (rc $rc)"; ok=1; fi
+  }
+  au_one "no argument"
+  au_one "an empty argument" ""
+  au_one "an option-shaped argument" -x
+  au_one "a lockfile outside /src" --lockfile=/etc/passwd
+  au_one "a lockfile with .." --lockfile=/src/../etc/passwd
+  au_one "a valid lockfile followed by an option" --lockfile=/src/mix.lock --evil
+  rm -rf "$t"; mkdir -p "$t/tmp"; : >"$t/log"
+  ( cd "$U" && env PATH="$JB:$PATH" TMPDIR="$t/tmp" FAKE_DOCKER_LOG="$t/log" FAKE_SLEEP=0 timeout 5 "$w" --lockfile=/src/mix.lock </dev/null >/dev/null 2>&1 ); rc=$?
+  if [ "$rc" != 0 ] || ! grep -q '^run ' "$t/log"; then echo "audit: a valid --lockfile argument was refused (rc $rc)"; ok=1; fi
+  return $ok
+}
+_jwa_args() { fresh; _ew_setup; local o; if o="$(au_arg_cases "$U/gates/audit.sh")"; then ok; else bad "$o"; fi; }
+_jwa_argmut() { local name="$1"; shift; fresh; _ew_setup
+  sed "$@" "$U/gates/audit.sh" >"$U/gates/audit-mut.sh"; chmod +x "$U/gates/audit-mut.sh"
+  if cmp -s "$U/gates/audit.sh" "$U/gates/audit-mut.sh"; then bad "audit.sh mutation '$name' did not apply"
+  elif au_arg_cases "$U/gates/audit-mut.sh" >/dev/null; then bad "audit.sh mutation '$name' stayed green"; else ok; fi; }
+dispatch "wrapper audit.sh argument validation" _jwa_args
+dispatch "wrapper audit.sh mutation no argument count check" _jwa_argmut "audit: no argument count check" '/^\[ "\$#" -ge 1 \]/d'
+dispatch "wrapper audit.sh mutation no per-argument validation" _jwa_argmut "audit: no per-argument validation" '/^for a in "\$@"; do$/,/^done$/d'
+dispatch "wrapper audit.sh mutation TMPDIR guard not canonical" _ewa_mut "audit: TMPDIR guard not canonical" 's/pwd -P/pwd/g'
 mut offline "in-elixir.sh docker run without --cidfile" "docker run. without --cidfile" gates/in-elixir.sh '--cidfile "$cidd/cid" ${IN_ELIXIR_NAME' '${IN_ELIXIR_NAME'
 mut offline "in-elixir.sh cidfile under the mounted unit" "under a mounted directory" gates/in-elixir.sh '--cidfile "$cidd/cid"' '--cidfile "$unit/cid"'
 mut offline "in-elixir.sh removes a container by name" "removes a docker object other than the id" gates/in-elixir.sh 'docker rm -f "$id" >/dev/null' 'docker rm -f "in-elixir-$$" >/dev/null'
@@ -801,6 +828,14 @@ mut offline "audit.sh lost the inner timeout" "does not remove its scanner conta
 mut offline "audit.sh mounts the unit writable" "does not remove its scanner container on every exit" gates/audit.sh '-v "$unit:/src:ro"' '-v "$unit:/src"'
 mut offline "audit.sh lost the signal forward" "does not remove its scanner container on every exit" gates/audit.sh "trap 'fwd TERM 143' TERM" ':'
 mut offline "a docker run in the audit recipe" "a .docker run. in a make recipe" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' 'docker run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: docker container run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker container run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: a line continuation between docker and run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'docker \\\n\t  run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: podman run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'podman run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'audit recipe: a $(DOCKER) variable-held binary' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/mix.lock' $'$(DOCKER) run --rm x scan source --lockfile=/src/mix.lock'
+mut offline 'in-elixir.sh: docker container run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker container run --rm x true'
+mut offline 'in-elixir.sh: a line continuation between docker and run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\ndocker \\\n  run --rm x true'
+mut offline 'in-elixir.sh: podman run without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\npodman run --rm x true'
+mut offline 'in-elixir.sh: a "$DOCKER" variable-held binary without --cidfile' 'docker run. without --cidfile' gates/in-elixir.sh 'set -euo pipefail' $'set -euo pipefail\n"$DOCKER" run --rm x true'
 # the module's gate copy is the check itself
 _copy() { if cmp -s "$CHECK" "$TPL/gates/unit-check.sh"; then ok; else bad "gates/unit-check.sh is not byte-identical to scripts/service-elixir-check.sh"; fi; }
 [ "$MANI" = 1 ] && [ -z "${SELFTEST_CHECK:-}" ] && dispatch "copy gates/unit-check.sh is the check" _copy
