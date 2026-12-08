@@ -1,7 +1,7 @@
 # cache-patterns: the cache patterns as contracts, vectors and a runnable reference
 
 The cache modules (`cache-redis`, `cache-memcached`) ship a server and its configuration. This module ships what a SERVICE does
-with that server: ten patterns, each as a short contract (invariants, failure modes, the bound it gives), language-neutral test
+with that server: eleven patterns, each as a short contract (invariants, failure modes, the bound it gives), language-neutral test
 vectors, and one reference implementation in Python (standard library only) that the vectors run against. A wrong sentence about
 a pattern now fails a test instead of staying green. It is a library with no runtime unit: `unit_kind` is `none`, nothing is
 deployed, and the files are placed at `patterns/` and `scripts/` of the repository that adopts it.
@@ -17,7 +17,8 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 | stale-while-revalidate, stale-if-error | `contracts/swr.md` | 10 | stale-while-revalidate-and-origin-shield |
 | negative caching | `contracts/negative.md` | 9 | negative-caching-and-poisoning |
 | two tiers, L1 and L2, invalidation fan-out | `contracts/two_tier.md` | 12 | two-tier-process-and-shared-cache |
-| hot-key replicas, big-value cap | `contracts/guards.md` | 8 | hot-key-and-skew-mitigation |
+| hot-key replicas, big-value cap | `contracts/guards.md` | 9 | hot-key-and-skew-mitigation |
+| HTTP caching in a shared cache (proxy, CDN): storing, Vary, validation, Age, stale windows | `contracts/http.md` | 62 | edge-cache-keys-and-ttl-policy, conditional-requests-and-targeted-purge |
 
 `patterns/patterns.tsv` is the index (pattern, contract, vectors, reference subjects); the static check keeps the three in step.
 
@@ -41,7 +42,9 @@ deployed, and the files are placed at `patterns/` and `scripts/` of the reposito
 ```
 python3 -I -B patterns/ref/runner.py                 # every vector on the reference; "N ok, M failed"
 python3 -I -B patterns/ref/runner.py --only '^aside' # a subset by id regex
-python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (187 tests)
+python3 -I -B patterns/tests/test_patterns.py        # vectors + mutants + honest variants (310 tests)
+python3 -I -B scripts/http_cache_lint.py --routes patterns/http/routes.cache.json --samples patterns/http/headers.sample.json
+                                                     # the header lint over the example; "http-cache-lint: FINDINGS 0"
 bash scripts/patterns-check.sh                       # the static check: ends "patterns-check: FAIL 0"
 bash scripts/tests/patterns-selftest.sh              # proves the check can fail; "N ok, M failed"
 ```
@@ -50,11 +53,12 @@ Measured on the CI image (Python 3.14.4, GNU bash 5.3): the vector run and the u
 ## What is proven, and how
 
 - Every vector passes on the reference (one test per vector).
-- 69 mutants of the reference (patterns and the fake store), one edit each, run after a green control copy; each must turn its NAMED vector red, and the edit must
-  apply exactly once. 7 honest variants (same behaviour, different code) must leave every vector green.
+- 118 mutants of the reference (patterns and the fake store), one edit each, run after a green control copy; each must turn its NAMED vector red BY A FAILED EXPECTATION (a mutant that is red only because it crashes must be listed in `CRASH_EXPECTED`: 2 are, `xfetch-no-clamp` and `lease-wait-unbounded`), and the edit must
+  apply exactly once. 11 honest variants (same behaviour, different code) must leave every vector green.
 - The runner is strict: an unknown config key, op, expectation key, metric, call counter or result field fails the vector, and `tasks` of an interleave is a list (schema 2).
 - The selftest also assembles the module alone with the repo's assembler and runs the assembled copy's check AND its selftest (CI assembles it nowhere else); a case that cannot run in an environment is reported as skipped, never as ok.
-- The static check (`scripts/patterns_check.py`, rules INDEX CONTRACT VECTORS SUBJECT TESTS TIME HERMETIC; a contract whose guarantee needs an atomic store primitive must say which, per store) guards against honest
+- The HTTP pattern is its own vector shape (`vectors/SCHEMA.md`, "The http pattern") run on `ref/http_cache.py`; every rule of the contract has a vector for the adversarial case, and 47 of the 118 mutants edit that simulator. The HTTP contract's default is strict `s-maxage` (config `strict_s_maxage: true`: an `s-maxage` response is never served stale, not inside a stale window either); `strict_s_maxage: false` is the named opt-in deviation for a CDN documented to honour the windows, and has its own vector. `scripts/http_cache_lint.py` reports contradictions between a service's declared route policy and the headers it emits (12 rules and 3 notes; it refuses a duplicate JSON key, reads list-valued headers and mixed-case names, and does not take a field-qualified `private="x"` for protection; a control and a RED mutation per rule in the selftest, honest header sets that must stay clean).
+- The static check (`scripts/patterns_check.py`, rules INDEX CONTRACT VECTORS SUBJECT TESTS TIME HERMETIC SHADOW; a contract whose guarantee needs an atomic store primitive must say which, per store) guards against honest
   drift: a pattern missing a contract, vectors or a reference subject; a contract that no longer names a vector; a vector no test
   names; a mutant that kills a vector that does not exist; a vector or reference that sleeps; a reference that imports a clock,
   random source, thread, process or network module. It is not a sandbox. Its selftest breaks each rule in a copy and requires
@@ -71,7 +75,7 @@ Lua and no MULTI/WATCH. Each contract has a "Store requirements" section, and a 
 
 ## Not done in this pass
 
-- HTTP cache header lint (route class to `Cache-Control`) and an HTTP caching simulator; the edge-side cards are not executable yet.
+- HTTP, what the second pass left: no real proxy or CDN was exercised, so `contracts/http.md` is proven against its own simulator only (a live lane per product would confirm each rule); out of scope there: range requests, HEAD, `Cache-Status`, targeted `CDN-Cache-Control`, surrogate-key purge, cache groups, `Vary` normalisation, real HTTP-date parsing, field-qualified `private` / `no-cache`. The lint reads a declared routes file and sample headers; it does not fetch anything and cannot see a header a proxy adds afterwards.
 - The materialized-view-as-cache contract and its refresh-ledger check (a staleness query against the view's last refresh).
 - Per-key-class metrics (hit ratio per class, hot-key and big-key signals), recording rules and alert rules; the cache modules'
   alerts stay global.

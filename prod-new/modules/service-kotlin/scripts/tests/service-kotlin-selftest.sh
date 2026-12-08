@@ -857,6 +857,19 @@ io.opentelemetry:opentelemetry-api:'
 mut lock-reach "locked version without a checksum" "has no sha256 in verification-metadata.xml" gradle.lockfile 'empty=' 'io.opentelemetry:ghost:1.0.0=compileClasspath
 empty='
 
+# known-bad versions: a dated in-repo floor, no network. The control (guava 33.7.2-jre locked, 33.7.1 listed) is the GREEN case.
+mut lock-reach "known-bad: the build-script lock pins a listed version" "known-bad: buildscript-gradle.lockfile: com.google.guava:guava:33.7.1-jre is on" buildscript-gradle.lockfile 'com.google.guava:guava:33.7.2-jre' 'com.google.guava:guava:33.7.1-jre'
+mut lock-reach "known-bad: the runtime lock pins a listed version" "known-bad: gradle.lockfile: com.google.guava:guava:33.7.1-android is on" gradle.lockfile 'empty=' 'com.google.guava:guava:33.7.1-android=compileClasspath
+empty='
+mut lock-reach "known-bad: a malformed row" "known-bad-versions.tsv:5 is not" security/known-bad-versions.tsv 'GHSA-xxph-c9ww-hj94' 'not-an-advisory'
+mut lock-reach "known-bad: a list without a version" "lists no version" security/known-bad-versions.tsv 'com.google.guava:guava' '# com.google.guava:guava'
+m_kb_missing() { [ -f "$U/security/known-bad-versions.tsv" ] && rm "$U/security/known-bad-versions.tsv"; }
+mutfn lock-reach "known-bad: the list is missing" "known-bad-versions.tsv is missing" m_kb_missing
+_kb_green() { ctl control _runctl || { bad "known-bad green: the unmutated control is not green"; return; }
+  fresh; sub security/known-bad-versions.tsv '33.7.1-jre,33.7.1-android' '9.9.9' || { bad "known-bad green: mutation did not apply"; return; }
+  local out; out="$(runcheck)"; [ "$out" = "service-kotlin-check: ok" ] && ok || bad "known-bad: a listed version that no lock pins must stay green: $(head -c 300 <<<"$out")"; }
+dispatch "lock-reach known-bad: a listed version that is not locked stays green" _kb_green
+
 # base ref and README
 mut base-ref "workflow without the base check" "does not run the base ref" .github/workflows/kotlin-unit.yml 'base-check.sh' 'base-check-x.sh' all
 mut base-ref "base-check without git show" "must take the check from the base ref" gates/base-check.sh 'git show "$ref:' 'git cat-file "$ref:'

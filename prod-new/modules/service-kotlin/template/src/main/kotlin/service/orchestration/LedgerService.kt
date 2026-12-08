@@ -29,7 +29,12 @@ class LedgerService(
                 try {
                     store.append(event)
                 } catch (e: Exception) {
-                    telemetry.commandFailed(command)
+                    // the journal's exception is the one the caller must see: a failing counter is attached to it, never in its place
+                    try {
+                        telemetry.commandFailed(command)
+                    } catch (t: Exception) {
+                        e.addSuppressed(t)
+                    }
                     throw e
                 }
                 ledger = decision.next

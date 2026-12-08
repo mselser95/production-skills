@@ -90,7 +90,11 @@ Each number says which tree it was measured on. "Pre-PR tree" = master 71afc91f 
   - Mutation proof of the new tests: with the window cap put back to 10000000 and the `commandFailed` call removed, `ConfigTest.theIdempotencyWindowHasADefaultAndABound`, `LedgerServiceTest.aFailingJournalLeavesTheStateUnchanged` and `ObservabilityContractTest.aJournalFailureIsCountedAsAFailedCommandAndNothingElse` went red; restored, green.
   - `make offline-test` equivalent (`build/` and `.gradle/` removed, Gradle home filled by the step above, `--network none`): BUILD SUCCESSFUL in 24 s, load 56 to 42 (the load inflates it).
   - `make sbom` equivalent: 16 s, BUILD SUCCESSFUL, `build/reports/cyclonedx/bom.json` written.
-  - `make audit` equivalent (osv-scanner image pulled by digest, 14 s, removed afterwards): FAILED in 2 s with exit 1. It needs the network (it queries the OSV database); the Makefile does not isolate it. Finding: `com.google.guava:guava 33.7.1-jre` in `buildscript-gradle.lockfile` (a build-time dependency of the Gradle plugins), GHSA-xxph-c9ww-hj94, CVSS 8.2, fixed in 33.7.2-android. Fixing it is a `make lock-write` and review change that this pass did not make. So `make verify` as a whole is RED today at its audit step; `check-fast` and `sbom` are green.
+- Audit-fix pass (tree: master 5b674975 plus this change; host load average 35 to 119 from other agents' containers, so every time below is inflated; the `make` targets were not invoked as such, their steps were run through the same wrappers, host-side python in the CI image):
+  - Before: `make audit` equivalent FAILED (rc 1, 2 s): `com.google.guava:guava 33.7.1-jre` in `buildscript-gradle.lockfile`, GHSA-xxph-c9ww-hj94, CVSS 8.2, fixed in 33.7.2. Path: `org.cyclonedx.bom` plugin 3.6.1 (its latest release) -> `cyclonedx-gradle-plugin` -> `maven-core` 3.10.0 -> guava 33.7.1. No plugin release brings a fixed guava, so `build.gradle.kts` forces the build classpath to 33.7.2-jre (same minor line, patch release); drop that block when a plugin release does.
+  - After: `make lock-write` equivalent (online) changed one lock line and added the 33.7.2-jre checksums; locks are byte-identical when re-written with the final build file. `make audit` equivalent: rc 0, "No issues found", 2 s, over both locks it scans (`settings-gradle.lockfile` holds no packages and the scanner cannot parse it). `make check-fast` equivalent on a filled cache, network off: preflight ok, architecture Gradle 2 m 34 s, test Gradle 2 m 36 s, verdict ok; 12 architecture and 30 contributor tests, 0 failures. `sbom` equivalent: 46 s, rc 0. The canary step was not run.
+  - `LedgerService`: a `commandFailed` that throws no longer hides the journal's exception (it is attached with `addSuppressed`); with the old catch put back, `aFailingCounterDoesNotHideTheJournalFailure` is the one test that goes red.
+  - Known-bad list (rule `lock-reach`): 6 new selftest cases; selftest 405 ok, 0 failed, 93 s at load 78 (one earlier run was cut at 110 s at load 60). The neuter script was cut at 110 s in both phases at load 35 to 119 (rules phase: 39 killed, 0 survived before the cut; mutants phase: 8 killed); not completed in this pass.
   - The neuter script, in its two halves (`NEUTER_PHASE=rules`, `NEUTER_PHASE=mutants`; the whole run is longer than 110 s on a loaded machine): rules 45 of 45 killed, 0 survived (50 s, load 8); check mutants 9 of 9 and wrapper mutants 6 of 6 killed (73 s, load 8). It proves that with one rule's reports dropped from a copy of the check, that rule's selftest cases go green-instead-of-red, and that each listed weakening of the shipped wrapper or of one clause is caught.
 - The module selftest (401 cases, CI image, `--cpus 2`), alone on one machine whose load average was 5 to 37 (other agents' containers): before the pool (16 cases at a time) 61, 62, 96 and 107 s; through the job pool (`SELFTEST_JOBS`, default `nproc` capped at 4) 41, 50, 56 and 60 s at width 3 or 4, and 109 s once at load 36 and above. At width 1 the whole suite took longer than 110 s at load 15 and finished under it once at lower load. One sample set, not a distribution.
 - NOT measured: a cold `make check-fast` that includes its own dependency download (it refuses a cold cache by design), `make image`, the canary, and `make verify` as one target (see the audit line).
@@ -101,7 +105,12 @@ A warm run failed with `rm: ...: Permission denied` on the throwaway Gradle home
 
 Versions are exact in `gradle/libs.versions.toml`. `gradle.lockfile` (and the buildscript and settings lockfiles)
 lock every resolved configuration; `gradle/verification-metadata.xml` carries a SHA-256 for every artifact and plugin.
-`make lock-write` is the only way they change. With the dependency cache filled once (`make deps`, online), `make
+`make lock-write` is the only way they change.
+`security/known-bad-versions.tsv` is a dated, in-repo FLOOR, not an audit: the check (rule `lock-reach`) fails when any
+lockfile pins an exact version listed there, with no network, so a template cannot ship a version already known bad.
+It knows only what it lists; `make audit` (osv-scanner, online) is the audit and finds the rest. To add a row, append one
+TAB-separated line (`group:artifact`, exact versions comma-separated, advisory id, date added `YYYY-MM-DD`, source), then
+move the locks to a fixed version with `make lock-write`. With the dependency cache filled once (`make deps`, online), `make
 offline-test` runs the whole check under `--network none`, and so does `check-fast` for both of its Gradle invocations:
 `gates/in-jdk.sh` runs the container with `--network none` whenever `GRADLE_OFFLINE=1` or `IN_JDK_RO=1`, so the
 isolation is the container's, not the `--offline` flag's. The wrapper distribution and jar are pinned by checksum
@@ -164,7 +173,7 @@ change, change it AND re-pin in the same change: `gates/unit-check.sh --repin` (
 
 ## Not done in this module (stated, not hidden)
 
-- `make verify` as one target was not run; its steps were (see the timings): `check-fast` and `sbom` pass, `audit` FAILS on a vulnerable build-script dependency (guava). `make image` (distroless runtime image) was not run, so the image is the design, not a measurement.
+- `make image` (distroless runtime image) was not run, so the image is the design, not a measurement. `make verify` was run step by step, not as one `make` invocation (see the audit-fix pass).
 - No mutation score and no coverage floor (reasons in `PRACTICES.md`): the selftest proves the CHECK by mutation, nothing proves the template's tests by mutation.
 - The architecture rules cover fewer families than `service-java`'s (18 core, 18 test-code and 12 main-code families, each with a planted fixture, against 14 core and 33 test-code families in the Java version); the test-code families omit, for example, the method-reference and `PrintWriter`-on-a-path rules of the Java version (the text rule in the check still refuses those).
 - `--limit-modules` carries `java.xml`, `java.naming`, `jdk.unsupported` and `jdk.crypto.ec` as in `service-java`; the tests pass with them, nobody removed them one by one to see which are needed.

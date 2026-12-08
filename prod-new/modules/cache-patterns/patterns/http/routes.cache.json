@@ -1,0 +1,8 @@
+{"schema": 1, "routes": [
+ {"route": "/assets/app.js", "audience": "public", "max_age": 31536000, "validators": false},
+ {"route": "/catalog", "audience": "public", "max_age": 60, "validators": true, "varies_on": ["accept-language"]},
+ {"route": "/account", "audience": "per-user", "max_age": 60, "validators": true},
+ {"route": "/orders", "audience": "per-user", "max_age": 0, "validators": true},
+ {"route": "/login", "audience": "never"},
+ {"route": "/health", "audience": "never"}
+]}
