@@ -59,7 +59,7 @@ class TestLedgerProperties < Minitest::Test
   def test_replaying_the_admitted_log_rebuilds_the_state
     PropCheck.forall(commands) do |cmds|
       log, ledger, = run_all(cmds)
-      rebuilt = L.replay(log)
+      rebuilt = L.recover(log)
 
       assert_equal ledger.balance, rebuilt.balance
       assert_equal ledger.admitted_count, rebuilt.admitted_count

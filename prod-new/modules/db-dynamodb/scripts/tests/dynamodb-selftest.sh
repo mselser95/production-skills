@@ -521,7 +521,6 @@ fi'
 mut LIVE "the behaviour command swallowed by a heredoc" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' ': <<NOPE
 run_client scripts/tests/dynamodb-behaviour-test.py
 NOPE'
-shmut ALARMS "an alerts directory appears" 'mkdir -p dynamodb/observability/alerts && touch dynamodb/observability/alerts/dynamodb.rules.yml'
 mut LIVE "the live run no longer runs the behaviour tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-behaviour-test.py' 'true'
 mut LIVE "the Makefile stops driving the selftest" dynamodb/Makefile 'dynamodb-selftest.sh' 'dynamodb-selftestx.sh'
 # README
@@ -663,12 +662,120 @@ jmut IAM "the app role reaches the ledger table" dynamodb/iam/app.policy.json 'd
 mut LIVE "the live run no longer runs the migration tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-migrations-test.py || rc=1' 'true'
 mut LIVE "the live run no longer runs the retry tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-retry-test.py || rc=1' 'true'
 
+# OBSERVABILITY: alerts, series lists, runbook, rule-test image. mut1/gmut1: every anchor must occur exactly once and outside a comment (an absent or repeated anchor is a failure);
+# the two CLOUD cases on the metric lists use mut (anchor present): the statement they delete IS a header comment of a file that holds nothing else.
+AL=dynamodb/observability/alerts; OBS=dynamodb/observability
+RU=$AL/dynamodb.rules.yml; TU=$AL/dynamodb.rules.test.yml; CR=$AL/dynamodb-cloud-unverified.rules.yml; CU=$AL/dynamodb-cloud-unverified.rules.test.yml
+RB=$OBS/RUNBOOK.md; RM=$OBS/required-metrics.txt; CM=$OBS/contract-metrics.txt; KM=$OBS/cloud-metrics.txt; IL=$OBS/image.lock
+shmut FILES "the probe is missing" 'rm dynamodb/bootstrap/probe.py'
+shmut FILES "the runbook is missing" 'rm dynamodb/observability/RUNBOOK.md'
+shmut FILES "a stray rules file appears beside the two" 'touch dynamodb/observability/alerts/extra.rules.yml'
+shmut FILES "the probe test is missing" 'rm scripts/tests/dynamodb-probe-test.py'
+mut1 ALERTS "an expr spread over lines" $RU 'expr: dynamodb_probe_up == 0
+' 'expr: |
+          dynamodb_probe_up == 0
+'
+mut1 ALERTS "an alert without a for" $RU 'expr: dynamodb_probe_up == 0
+        for: 5m
+' 'expr: dynamodb_probe_up == 0
+'
+mut1 ALERTS "a severity that is neither warning nor critical" $RU 'expr: dynamodb_probe_up == 0
+        for: 5m
+        labels:
+          severity: critical' 'expr: dynamodb_probe_up == 0
+        for: 5m
+        labels:
+          severity: page'
+mut1 ALERTS "an alert without a description" $RU '          description: "dynamodb_probe_up has been 0 for 5m' '          descr: "dynamodb_probe_up has been 0 for 5m'
+mut1 ALERTS "a runbook anchor that is not the alert name" $RU 'RUNBOOK.md#dynamodbprobedown"' 'RUNBOOK.md#dynamodb-probe-down"'
+mut1 ALERTS "two alerts with one name" $RU '- alert: DynamoDBProbeAbsent' '- alert: DynamoDBProbeDown'
+gmut1 ALERTS "a for written in seconds is a duration" $RU 'expr: dynamodb_probe_up == 0
+        for: 5m' 'expr: dynamodb_probe_up == 0
+        for: 300s'
+gmut1 ALERTS "an extra annotation is allowed" $RU 'RUNBOOK.md#dynamodbprobedown"' 'RUNBOOK.md#dynamodbprobedown"
+          team: "db"'
+mut1 PARITY "an alert reads a series no list names" $RU 'expr: dynamodb_probe_up == 0' 'expr: dynamodb_probe_upp == 0'
+mut1 PARITY "a required series no alert reads and not dashboard-only" $RM 'dynamodb_migration_orphan_rows              # alert DynamoDBMigrationHistoryEdited' 'dynamodb_migration_orphan_rows              # alert DynamoDBMigrationHistoryEdited
+dynamodb_orphan_series                      # nothing reads this'
+mut1 PARITY "dashboard-only dropped from a series no alert reads" $RM '# dashboard-only: ItemCount' '# ItemCount'
+mut1 PARITY "a required name the probe does not export" $RM 'dynamodb_migration_orphan_rows              # alert DynamoDBMigrationHistoryEdited' 'dynamodb_migration_orphan_rows              # alert DynamoDBMigrationHistoryEdited
+dynamodb_ghost_series                       # dashboard-only: not exported'
+mut1 PARITY "the probe exports a series required-metrics.txt does not list" dynamodb/bootstrap/probe.py '    ("dynamodb_migration_orphan_rows", "gauge",' '    ("dynamodb_extra_series", "gauge", "x"),
+    ("dynamodb_migration_orphan_rows", "gauge",'
+mut1 PARITY "the probe names a series outside FAMILIES" dynamodb/bootstrap/probe.py 'out.append(("dynamodb_table_present", lab, 0))' 'out.append(("dynamodb_table_presentt", lab, 0))'
+mut1 PARITY "a contract name no alert reads" $CM 'dynamodb_client_requests_total                      # every request' 'dynamodb_client_unused_total                        # nothing reads this
+dynamodb_client_requests_total                      # every request'
+mut1 PARITY "dashboard-only on a contract name" $CM '# every request sent' '# dashboard-only: every request sent'
+mut1 PARITY "a cloud alert reads a name outside cloud-metrics.txt" $CR 'aws_dynamodb_system_errors_sum) > 0' 'aws_dynamodb_system_errorz_sum) > 0'
+mut1 PARITY "a series listed twice" $RM 'dynamodb_probe_up                           # probe read ok' 'dynamodb_probe_up                           # probe read ok
+dynamodb_probe_up                           # again'
+gmut1 PARITY "a reworded why in required-metrics.txt is fine" $RM '# probe read ok;' '# the probe read ok;'
+mut1 TESTS "a quiet case with a bare exp_alerts" $TU 'alertname: DynamoDBProbeDown
+        exp_alerts: []' 'alertname: DynamoDBProbeDown
+        exp_alerts:'
+mut1 TESTS "a quiet case with a null exp_alerts" $TU 'alertname: DynamoDBProbeDown
+        exp_alerts: []' 'alertname: DynamoDBProbeDown
+        exp_alerts: null'
+mut1 TESTS "a quiet case with a ~ exp_alerts" $TU 'alertname: DynamoDBProbeDown
+        exp_alerts: []' 'alertname: DynamoDBProbeDown
+        exp_alerts: ~'
+mut1 TESTS "a quiet case with the key omitted" $TU 'alertname: DynamoDBProbeDown
+        exp_alerts: []' 'alertname: DynamoDBProbeDown'
+gmut1 TESTS "a quiet case written [ ] is quiet" $TU 'alertname: DynamoDBProbeDown
+        exp_alerts: []' 'alertname: DynamoDBProbeDown
+        exp_alerts: [ ]'
+gmut1 TESTS "a quiet case with a trailing comment is quiet" $TU 'alertname: DynamoDBProbeDown
+        exp_alerts: []' 'alertname: DynamoDBProbeDown
+        exp_alerts: [] # quiet on purpose'
+mut1 TESTS "the firing case names another alert" $TU 'alertname: DynamoDBProbeDown
+        exp_alerts:
+' 'alertname: DynamoDBProbeDowns
+        exp_alerts:
+'
+mut1 TESTS "the test file loads another rules file" $TU 'rule_files:
+  - dynamodb.rules.yml' 'rule_files:
+  - other.rules.yml'
+mut1 TESTS "a cloud quiet case with a bare exp_alerts" $CU 'alertname: DynamoDBCloudSystemErrors
+        exp_alerts: []' 'alertname: DynamoDBCloudSystemErrors
+        exp_alerts:'
+mut1 RUNBOOK "an alert with no runbook section" $RB '## DynamoDBProbeStale' '## DynamoDBProbeStalex'
+mut1 RUNBOOK "a section without its Fix part" $RB '**Fix.** Restore the endpoint or the permission' '**Cure.** Restore the endpoint or the permission'
+mut1 RUNBOOK "a section heading repeated" $RB '## DynamoDBProbeStale' '## DynamoDBProbeAbsent'
+mut1 RUNBOOK "the stuck-migration section stops saying what never to re-run" $RB '**Do not.** Do not edit the ledger row or delete it. Do not run a destructive step with `--allow-destructive` to unblock; do not start two migrators by hand.' '**Do not.** Do not edit the ledger row or delete it; do not start two migrators by hand.'
+mut1 RUNBOOK "a documentation-only section that does not say UNVERIFIED" $RB 'UNVERIFIED (names from documentation knowledge, not run here). `aws_dynamodb_system_errors_sum` above 0 for 5 minutes.' '`aws_dynamodb_system_errors_sum` above 0 for 5 minutes.'
+mut1 RUNBOOK "the never-re-run rule leaves the preamble" $RB 'never re-run a migration step whose outcome is uncertain' 'rerun a migration step whose outcome is uncertain'
+mut1 PROM-PIN "a short digest" $IL 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd' 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773c'
+mut1 PROM-PIN "a floating tag" $IL 'prometheus.tag = v3.16.0' 'prometheus.tag = latest'
+mut1 PROM-PIN "an unpinned exporter key appears" $IL 'prometheus.tag = v3.16.0' 'prometheus.tag = v3.16.0
+exporter.image = percona/dynamodb_exporter'
+mut1 PROM-PIN "a stale verification date" $IL 'verified_utc = 2026-12-07' 'verified_utc = 2020-01-01'
+mut1 PROM-PIN "the Makefile no longer runs the cloud rule tests" dynamodb/Makefile '$(PROM) test rules /a/dynamodb-cloud-unverified.rules.test.yml' '$(PROM) check rules /a/dynamodb-cloud-unverified.rules.test.yml'
+gmut1 PROM-PIN "a reworded comment in image.lock is fine" $IL '# (promtool check/test rules); scripts/module-rules-test.sh reads it from here.' '# (promtool check and test rules); scripts/module-rules-test.sh reads it from here.'
+mut1 CLOUD "the documentation-only file loses its NOT RUN HERE header" $CR '# NOT RUN HERE: names from documentation knowledge. Alert rules' '# Alert rules'
+mut1 CLOUD "a cloud alert that does not say UNVERIFIED" $CR '"UNVERIFIED: DynamoDB reports system errors"' '"DynamoDB reports system errors"' '"UNVERIFIED, names from documentation knowledge, not run here: SystemErrors above 0' '"names from documentation knowledge, not run here: SystemErrors above 0'
+mut1 CLOUD "a cloud alert without the DynamoDBCloud prefix" $CR '- alert: DynamoDBCloudSystemErrors' '- alert: DynamoDBSystemErrorsX'
+mut1 CLOUD "a cloud alert in the probe file" $RU '- alert: DynamoDBProbeStale' '- alert: DynamoDBCloudProbeStale'
+mut CLOUD "contract-metrics.txt stops saying it is untested against a scrape" $CM 'promtool on synthetic series only' 'promtool'
+mut CLOUD "cloud-metrics.txt loses its NOT RUN HERE statement" $KM 'NOT RUN HERE: names from documentation knowledge' 'run here: names from documentation'
+mut1 README "an alert with no row in the alert table" dynamodb/README.md '| DynamoDBProbeStale | hermetic | `dynamodb_probe_scrape_timestamp_seconds` | 5m | warning |
+' ''
+mut1 README "a client alert claimed live" dynamodb/README.md '| DynamoDBClientThrottling | contract |' '| DynamoDBClientThrottling | live |'
+mut1 README "a documentation-only alert claimed live" dynamodb/README.md '| DynamoDBCloudSystemErrors | docs |' '| DynamoDBCloudSystemErrors | live |'
+mut1 README "the table says another for" dynamodb/README.md '`dynamodb_migration_steps{state="pending"}` | 1h | warning |' '`dynamodb_migration_steps{state="pending"}` | 2h | warning |'
+mut1 README "the table lists an alert no rule defines" dynamodb/README.md '| DynamoDBProbeStale | hermetic |' '| DynamoDBProbeStaleX | hermetic |'
+mut1 README "the probe-series section removed" dynamodb/README.md '## Probe series' '## Probe seriez'
+mut1 README "the no-live-proof statement dropped" dynamodb/README.md 'no live proof exists' 'live proof exists'
+mut1 README "the PITR-not-reported observation dropped" dynamodb/README.md 'point-in-time recovery is NOT reported' 'point-in-time recovery is reported'
+mut1 README "the observability limits section removed" dynamodb/README.md '## What the observability pass does not prove' '## Observability caveats'
+mut1 LIVE "the live run no longer runs the probe tests" scripts/dynamodb-live.sh 'run_client scripts/tests/dynamodb-probe-test.py || rc=1' 'true'
+
 # BEHAVIOUR of retry.py / migrate.py: the hermetic suites run on an unmutated copy (control: green) and on the mutated copy (must be RED on a named test)
 RTT=dynamodb-retry-test.py
 MTT=dynamodb-migrations-test.py
 RETRY_CASES=15
 MIG_CASES=29
-for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES"; do
+PROBE_CASES=28
+for spec in "$RTT:$RETRY_CASES" "$MTT:$MIG_CASES" "dynamodb-probe-test.py:$PROBE_CASES"; do
   cnt && continue
   dispatch "${spec%%:*} list" _listcheck "${spec%%:*} list" "${spec%%:*}" "${spec##*:}"
 done
@@ -751,6 +858,43 @@ mut README "the honest limits of the second pass removed" dynamodb/README.md '##
 mut README "the destructive flag undocumented" dynamodb/README.md '--allow-destructive' '--yes'
 mut README "the idempotent=True caveat dropped" dynamodb/README.md "is the caller's word" 'is fine'
 # the per-test recorder, driven without an emulator: SENT is filled by hand and check_recorded_operations() must judge it
+# BEHAVIOUR of probe.py: the hermetic part of dynamodb-probe-test.py is green on an unmutated copy (control) and RED on a named test for each mutation of probe.py. Each anchor must occur
+# exactly once and outside a comment (edit1). The live tests of the same file are proven by the manual lane (dynamodb-live-mutants.sh, pmutant).
+PTT=dynamodb-probe-test.py
+PRB=dynamodb/bootstrap/probe.py
+_ptmut() { # _ptmut IDX LABEL OLD NEW
+  local i=$1 l=$2 d out rc err; shift 2
+  if ! ctl "$PTT|--hermetic" _tctl "$i" "$PTT" --hermetic; then
+    failed=$((failed+1)); echo "FAIL $l: the unmutated control is not green: $(cat "$CTL_D/why" "$CTL_D/why.late" 2>/dev/null | tail -n 2 | tr '\n' ' ')"; return
+  fi
+  d=$(fresh "$i")
+  if ! err=$(edit1 "$d" "$PRB" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
+  out=$(python3 -I -B "$d/scripts/tests/$PTT" --hermetic 2>&1); rc=$?
+  if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  probe: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
+}
+ptmut() { cnt && return; idx=$((idx+1)); dispatch "probe $1" _ptmut "$idx" "$@"; }
+ptmut "the table is reported ACTIVE whatever its status" '1 if d.get("TableStatus") == "ACTIVE" else 0' '1'
+ptmut "every index is reported ACTIVE" '1 if g.get("IndexStatus", "ACTIVE") == "ACTIVE" else 0' '1'
+ptmut "a missing table is reported present" 'out.append(("dynamodb_table_present", lab, 0))' 'out.append(("dynamodb_table_present", lab, 1))'
+ptmut "the ledger is ignored" '        if not rec:
+' '        if True:
+'
+ptmut "a lease is never expired" 'lease >= now' 'True'
+ptmut "a lease ending exactly now counts as expired" 'lease >= now' 'lease > now'
+ptmut "a released claim is not told apart" 'lease == 0' 'lease == -1'
+ptmut "key-schema drift is never computed" '"key_schema": d.get("KeySchema") != schema["key_schema"],' '"key_schema": False,'
+ptmut "billing-mode drift is never computed" '"billing_mode": d.get("BillingModeSummary", {}).get("BillingMode", "PROVISIONED") != schema["billing_mode"],' '"billing_mode": False,'
+ptmut "index-set drift is never computed" '"indexes": sorted(map(_ix, live), key=str) != sorted(map(_ix, schema["global_secondary_indexes"]), key=str),' '"indexes": False,'
+ptmut "an index is compared by name only" '"indexes": sorted(map(_ix, live), key=str) != sorted(map(_ix, schema["global_secondary_indexes"]), key=str),' '"indexes": sorted(g["IndexName"] for g in live) != sorted(g["IndexName"] for g in schema["global_secondary_indexes"]),'
+ptmut "a malformed ledger row crashes the probe" 'except (DdbError, KeyError, ValueError, TypeError, migrate.MigrationError, *retry.TRANSPORT_ERRORS):   # a malformed ledger row or reply is a failed read too' 'except (DdbError, *retry.TRANSPORT_ERRORS):'
+ptmut "deletion-protection drift is never computed" '"deletion_protection": bool(d.get("DeletionProtectionEnabled", False)) != schema["deletion_protection"]}' '"deletion_protection": False}'
+ptmut "TTL drift is never computed" 'drift["ttl"] = _enabled_ttl(ttl) != want["enabled"] or (want["enabled"] and ttl.get("AttributeName") != want["attribute"])' 'drift["ttl"] = False'
+ptmut "any error on the backup read counts as not reported" 'if e.code != "UnknownOperationException":' 'if True:'
+ptmut "an edited history is not detected" 'if migrate._changed(rec, st):' 'if False:'
+ptmut "an orphan ledger row is not read" '("dynamodb_migration_orphan_rows", lab, 1 if extra else 0)' '("dynamodb_migration_orphan_rows", lab, 0)'
+ptmut "a failed read still says up" '("dynamodb_probe_up", {}, 0)' '("dynamodb_probe_up", {}, 1)'
+ptmut "a family is rendered without its TYPE line" 'lines.append("# TYPE %s %s" % (fam, typ))' 'pass'
+ptmut "the reader would send an operation outside the four reads" 'raise ValueError("the probe reads only' 'return {}  # ("the probe reads only'
 rec() { cnt && return; dispatch "recorder $1" _rec "$@"; }
 _rec() { # _rec LABEL WANT(0|1) 'python statements filling ddb.SENT'
   local out rc

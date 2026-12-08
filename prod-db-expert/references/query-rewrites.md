@@ -1,3 +1,4 @@
+<!-- sql-parse -->
 # Query rewrites (PostgreSQL)
 
 Rewrite only after the plan names the cause. A rewrite must return the same rows: compare counts and a checksum on the same parameters (e.g. `SELECT count(*), sum(hashtext(id::text)) FROM (<query>) q;`) before comparing timing.
@@ -6,7 +7,7 @@ Rewrite only after the plan names the cause. A rewrite must return the same rows
 
 - Function on the column defeats a plain index: `WHERE date(created_at) = '2026-12-01'` becomes `WHERE created_at >= '2026-12-01' AND created_at < '2026-12-02'`. Or build an expression index with the identical expression.
 - Arithmetic on the column: `WHERE qty + 1 > 5` becomes `WHERE qty > 4`.
-- Implicit cast on the column: comparing an `int` column to a `numeric` or `text` parameter, or a `varchar` to a `text`-typed bind, can disable the index. Cast the parameter, not the column; make the application bind the column's type. The plan shows the cast in the `Filter` or `Index Cond` text.
+- Implicit cast on the column: comparing a `bigint` or `int` column to a `numeric` parameter or literal (`WHERE id = 77.0`) casts the column and disables the index, as does a `char(n)` parameter against a `varchar` column; a `text` parameter against `varchar` is harmless, and `text` against an integer column is an error, not a slow plan (observed on PostgreSQL 18.7, 2026-12-08). Cast the parameter, not the column; make the application bind the column's type. The plan shows the cast in the `Filter` or `Index Cond` text.
 - Leading wildcard `LIKE '%x'` cannot use a B-tree; use a trigram GIN index (extension not in the module: report the gap) or redesign.
 - `OR` across different columns: rewrite as `UNION ALL` of two indexed branches (add a condition to the second branch so rows do not repeat), or rely on a BitmapOr when both branches have indexes.
 - `col <> x` and `NOT IN` rarely use indexes.

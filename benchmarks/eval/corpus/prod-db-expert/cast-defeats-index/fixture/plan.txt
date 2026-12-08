@@ -1,0 +1,15 @@
+-- EXPLAIN (ANALYZE, BUFFERS) of query.sql, captured on PostgreSQL 18.7 (real run, 2026-12-08)
+-- fx.orders2: 400000 rows, btree index orders2_created_at_idx on (created_at), timestamptz column, session TimeZone UTC, pg_stats correlation of created_at = 1
+                                                         QUERY PLAN                                                          
+-----------------------------------------------------------------------------------------------------------------------------
+ Gather  (cost=1000.00..7671.41 rows=2000 width=14) (actual time=6.344..24.156 rows=1440.00 loops=1)
+   Workers Planned: 1
+   Workers Launched: 1
+   Buffers: shared hit=2942
+   ->  Parallel Seq Scan on orders2  (cost=0.00..6471.41 rows=1176 width=14) (actual time=4.618..19.948 rows=720.00 loops=2)
+         Filter: ((created_at)::date = '2026-01-05'::date)
+         Rows Removed by Filter: 199280
+         Buffers: shared hit=2942
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.108 ms

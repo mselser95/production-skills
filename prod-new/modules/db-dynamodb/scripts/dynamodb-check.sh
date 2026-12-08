@@ -49,8 +49,11 @@
 #                 files, run() rechecks the claim before the action, releases it on failure, refuses a destructive step under an allow_destructive test, and every ledger write has a ConditionExpression.
 #                 These three rules READ TEXT (syntax trees of two files): they keep an honest author honest and decide nothing about rewritten control flow;
 #                 what the code does is proven by dynamodb-retry-test.py and dynamodb-migrations-test.py, which the selftest mutates.
-#   LIVE          dynamodb-live.sh applies the tables, runs the behaviour tests, hardens its client container; the Makefile drives the gates
-#   README        required sections: access table markers, proven-on-emulator / true-only-in-service / not-provable-here, alarm list, licence
+#   LIVE          dynamodb-live.sh applies the tables, runs the behaviour, migration, retry and state-probe tests, hardens its client container; the Makefile drives the gates
+#   ALERTS PARITY TESTS RUNBOOK PROM-PIN CLOUD   observability/: the alert rules (probe series, the client-metrics contract, and a separate documentation-only file marked NOT RUN HERE),
+#                 their promtool tests (a firing and a quiet case each; exp_alerts omitted/bare/null/~ is undeclared), the series lists held equal to probe.py FAMILIES and to what the alerts read,
+#                 one RUNBOOK section per alert, the digest-pinned promtool image (no exporter) and the Makefile's promtool lines. The header of the OBSERVABILITY block says what each rule holds.
+#   README        required sections: access table markers, proven-on-emulator / true-only-in-service / not-provable-here, alarm list, the alert table (held equal to the rules), probe series, what the observability pass does not prove, licence
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 R=$(cd "$(dirname "$0")/.." && pwd)
@@ -86,10 +89,13 @@ def strict_json(path, rule="JSON"):
 
 EXPECTED = """module.json
 scripts/dynamodb-check.sh scripts/dynamodb-live.sh scripts/repo_units.py scripts/tests/dynamodb-selftest.sh scripts/tests/dynamodb-behaviour-test.py
-scripts/tests/dynamodb-live-mutants.sh scripts/tests/dynamodb-retry-test.py scripts/tests/dynamodb-migrations-test.py
+scripts/tests/dynamodb-live-mutants.sh scripts/tests/dynamodb-retry-test.py scripts/tests/dynamodb-migrations-test.py scripts/tests/dynamodb-probe-test.py
 dynamodb/Makefile dynamodb/README.md dynamodb/.gitignore dynamodb/image.lock dynamodb/compose.yml
 dynamodb/schemas/orders.table.json dynamodb/access/patterns.json
-dynamodb/bootstrap/ddb.py dynamodb/bootstrap/apply_tables.py dynamodb/bootstrap/retry.py dynamodb/bootstrap/migrate.py
+dynamodb/bootstrap/ddb.py dynamodb/bootstrap/apply_tables.py dynamodb/bootstrap/retry.py dynamodb/bootstrap/migrate.py dynamodb/bootstrap/probe.py
+dynamodb/observability/RUNBOOK.md dynamodb/observability/image.lock dynamodb/observability/required-metrics.txt dynamodb/observability/contract-metrics.txt dynamodb/observability/cloud-metrics.txt
+dynamodb/observability/alerts/dynamodb.rules.yml dynamodb/observability/alerts/dynamodb.rules.test.yml
+dynamodb/observability/alerts/dynamodb-cloud-unverified.rules.yml dynamodb/observability/alerts/dynamodb-cloud-unverified.rules.test.yml
 dynamodb/migrations/0001_baseline.json
 dynamodb/iam/app.policy.json dynamodb/iam/offline-job.policy.json dynamodb/iam/migrator.policy.json""".split()
 have = []
@@ -681,8 +687,167 @@ if os.path.isfile(M + "/iam/app.policy.json"):
     if "dynamodb:Query" not in app_acts: fail("IAM", "app role lacks dynamodb:Query")
     if not (IARNS and any(r_ in IARNS for x in (strict_json(M + "/iam/app.policy.json", "IAM") or {}).get("Statement", []) for r_ in ([x["Resource"]] if isinstance(x.get("Resource"), str) else x.get("Resource", [])))): fail("IAM", "app role reaches no index ARN although a GSI exists")
 
-# ALARMS: this module ships NO alert rules; alarms are created by the operator in CloudWatch (README, "Alarms an operator must create")
-if os.path.exists(M + "/observability"): fail("ALARMS", "dynamodb/observability must not exist: the alarms are operator-created CloudWatch alarms listed in the README, not Prometheus rules this repo can test")
+# OBSERVABILITY: alerts, the series they read, the runbook and the rule-test image. Six rules, one finding per defect.
+#   ALERTS     each rules file: one-line expr, a `for:` duration, severity warning|critical, summary/description/runbook, a runbook anchor equal to the lower-cased alert name that is a heading
+#              of RUNBOOK.md, unique alert names
+#   PARITY     the metric names an alert reads are in the list of its kind (probe file: required-metrics.txt + contract-metrics.txt; cloud file: cloud-metrics.txt, aws_dynamodb_* only);
+#              no listed name is orphaned (a name no alert reads says `dashboard-only`, allowed in required-metrics.txt only); probe.py FAMILIES equals required-metrics.txt both ways
+#   TESTS      each rules file has a test file whose rule_files is exactly it, every alert has a firing and a quiet case (exp_alerts omitted/bare/null/~ is undeclared), no case names an unknown alert
+#   RUNBOOK    one `## <AlertName>` section per alert and nothing else, each with Symptom / First look / Likely causes / Fix / Do not once; cloud sections say UNVERIFIED; the preamble names the module's
+#              tools and the never-re-run rule
+#   PROM-PIN   observability/image.lock pins exactly one prometheus image by index digest (no exporter: the probe is stdlib python); the Makefile runs promtool check and test on both files
+#   CLOUD      the documentation-only file is marked NOT RUN HERE and holds only DynamoDBCloud* alerts whose annotations say UNVERIFIED; cloud-metrics.txt and contract-metrics.txt say what they are not
+OB = M + "/observability"; AL = OB + "/alerts"
+def metric_list(path, rule="PARITY"):
+    d = {}
+    for l in rd(path).splitlines():
+        if l.strip() and not l.lstrip().startswith("#"):
+            w = l.split("#")[0].split()
+            if not w: continue
+            if w[0] in d: fail(rule, "%s lists %s twice" % (rel(path), w[0]))
+            d[w[0]] = "dashboard-only" in l
+    return d
+req = metric_list(OB + "/required-metrics.txt"); con = metric_list(OB + "/contract-metrics.txt"); cld = metric_list(OB + "/cloud-metrics.txt")
+for nm, dct in (("contract-metrics.txt", con), ("cloud-metrics.txt", cld)):
+    if any(dct.values()): fail("PARITY", "%s: dashboard-only is allowed in required-metrics.txt only (a contract or documentation name no alert reads is an orphan)" % nm)
+if "promtool on synthetic series only" not in rd(OB + "/contract-metrics.txt"): fail("CLOUD", "contract-metrics.txt must say its alerts are proven by `promtool on synthetic series only`")
+if "NOT RUN HERE: names from documentation knowledge" not in rd(OB + "/cloud-metrics.txt"): fail("CLOUD", "cloud-metrics.txt must say `NOT RUN HERE: names from documentation knowledge`")
+try:
+    ptree = ast.parse(rd(M + "/bootstrap/probe.py"))
+    fam = None
+    for nd in ptree.body:
+        if isinstance(nd, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "FAMILIES" for t in nd.targets):
+            fam = [e.elts[0].value for e in nd.value.elts if isinstance(e, ast.Tuple) and e.elts and isinstance(e.elts[0], ast.Constant)]
+    if not fam: fail("PARITY", "probe.py defines no FAMILIES table of literal tuples")
+    else:
+        for nm in sorted(set(fam) - set(req)): fail("PARITY", "probe.py exports %s which required-metrics.txt does not list" % nm)
+        for nm in sorted(set(req) - set(fam)): fail("PARITY", "required-metrics.txt lists %s which probe.py does not export" % nm)
+        for nd in ast.walk(ptree):
+            if isinstance(nd, ast.Constant) and isinstance(nd.value, str) and re.fullmatch(r"dynamodb_[a-z_]+", nd.value) and nd.value not in fam:
+                fail("PARITY", "probe.py names the series %s which is not in FAMILIES" % nd.value)
+except SyntaxError as e: fail("PARITY", "probe.py does not parse: %s" % e)
+rb = rd(OB + "/RUNBOOK.md")
+heads = re.findall(r"^##\s+(\S+)\s*$", rb, re.M)
+if len(heads) != len(set(heads)): fail("RUNBOOK", "RUNBOOK.md repeats a section heading")
+def alert_cases(src):
+    """(alertname, state) per alert_rule_test item, keys in any order; state is quiet (`[]`, `[ ]`, comment cut first), fire (a non-empty flow list, or a block list under the key,
+    also with a comment on the key line) or undecl (omitted key, bare key, null, ~: the pinned rule tool reads all of them like `[]`, the module wants the case stated).
+    Guards honest drift, not an evasive author."""
+    tl = []
+    for x in src.splitlines():
+        if x.strip() and not x.lstrip().startswith("#"):
+            t = re.sub(r"(^|\s)#.*", "", x).strip()
+            if t: tl.append((len(x) - len(x.lstrip()), t))
+    out, i = [], 0
+    while i < len(tl):
+        if tl[i][1] != "alert_rule_test:" or i + 1 >= len(tl) or not re.match(r"-(\s|$)", tl[i + 1][1]):
+            i += 1; continue
+        ii, k, items = tl[i + 1][0], i + 1, []
+        while k < len(tl):
+            ind, tx = tl[k]
+            dash = re.match(r"-(\s|$)", tx) is not None
+            if ind < ii or (ind == ii and not dash): break
+            if ind == ii and dash: items.append([])
+            items[-1].append(k); k += 1
+        for it in items:
+            name, state, kc = None, "undecl", ii + 2
+            for k2 in it:
+                ind, tx = tl[k2]
+                if k2 == it[0]:
+                    m = re.match(r"-\s*", tx); kc = ii + m.end(); tx, ind = tx[m.end():], kc
+                if ind != kc: continue
+                m = re.fullmatch(r"alertname:\s*(\S+)", tx)
+                if m: name = m.group(1).strip("\"'")
+                if tx.startswith("exp_alerts:"):
+                    rest = tx[len("exp_alerts:"):].strip()
+                    nxt = tl[k2 + 1] if k2 + 1 < len(tl) else (0, "")
+                    if re.fullmatch(r"\[\s*\]", rest): state = "quiet"
+                    elif rest.startswith("["): state = "fire"
+                    elif rest == "" and re.match(r"-(\s|$)", nxt[1]) and nxt[0] >= kc: state = "fire"
+                    else: state = "undecl"
+            if name is not None: out.append((name, state))
+        i = k
+    return out
+alert_info = {}   # name -> (kind, for, severity)
+all_names = []
+for fname, kind, allowed in (("dynamodb", "probe", set(req) | set(con)), ("dynamodb-cloud-unverified", "cloud", set(cld))):
+    rtxt = rd("%s/%s.rules.yml" % (AL, fname)); ttxt = rd("%s/%s.rules.test.yml" % (AL, fname))
+    if kind == "cloud":
+        if "NOT RUN HERE: names from documentation knowledge" not in rtxt: fail("CLOUD", "%s.rules.yml must say `NOT RUN HERE: names from documentation knowledge` in its header" % fname)
+        if "SYNTHETIC" not in rtxt: fail("CLOUD", "%s.rules.yml must say its tests run over SYNTHETIC series" % fname)
+    blocks = re.split(r"^\s*-\s*alert:\s*", rtxt, flags=re.M)[1:]
+    if not blocks: fail("ALERTS", "%s.rules.yml defines no alert" % fname)
+    names, used = [], set()
+    for b in blocks:
+        name = b.split()[0]; names.append(name); all_names.append(name)
+        iscloud = re.fullmatch(r"DynamoDBCloud\w+", name) is not None
+        if kind == "cloud" and not iscloud: fail("CLOUD", "%s: an alert in the documentation-only file must be named DynamoDBCloud*" % name)
+        if kind == "probe" and iscloud: fail("CLOUD", "%s: a DynamoDBCloud* alert belongs in dynamodb-cloud-unverified.rules.yml" % name)
+        ex = re.findall(r"^\s*expr:\s*(.*)$", b, re.M)
+        if len(ex) != 1 or ex[0].strip() in ("", "|", ">", "|-", ">-"): fail("ALERTS", "%s: expr must be exactly one single-line expression" % name); ex = [""]
+        fo = re.findall(r"^\s*for:\s*(\S+)\s*$", b, re.M)
+        if len(fo) != 1 or not re.fullmatch(r"\d+[smh]", fo[0]): fail("ALERTS", "%s: needs exactly one `for:` duration (0m, 5m, 1h ...)" % name); fo = ["?"]
+        sv = re.findall(r"^\s*severity:\s*(\S+)\s*$", b, re.M)
+        if len(sv) != 1 or sv[0] not in ("warning", "critical"): fail("ALERTS", "%s: severity must be exactly one of warning, critical" % name); sv = ["?"]
+        alert_info[name] = (kind, fo[0], sv[0])
+        for a in ("summary", "description", "runbook"):
+            if len(re.findall(r"^\s*%s:\s*\S" % a, b, re.M)) != 1: fail("ALERTS", "%s lacks exactly one non-empty %s annotation" % (name, a))
+        rbk = re.search(r"^\s*runbook:\s*\"?[^\"#\s]*#([A-Za-z0-9-]+)", b, re.M)
+        if not rbk or rbk.group(1) != name.lower() or name not in heads: fail("ALERTS", "%s: runbook must point at #%s and RUNBOOK.md must have a `## %s` heading" % (name, name.lower(), name))
+        if kind == "cloud" and "UNVERIFIED" not in b.split("annotations:")[-1]: fail("CLOUD", "%s: the annotations must say UNVERIFIED" % name)
+        for mt in re.findall(r"\b(?:aws_)?dynamodb_[A-Za-z0-9_]+", ex[0]):
+            used.add(mt)
+            if mt not in allowed: fail("PARITY", "%s reads %s which is not in the list of its kind (%s)" % (name, mt, "required-metrics.txt / contract-metrics.txt" if kind == "probe" else "cloud-metrics.txt"))
+    if len(names) != len(set(names)): fail("ALERTS", "%s.rules.yml repeats an alert name" % fname)
+    for mt, dash in (req if kind == "probe" else cld).items():
+        if mt not in used and not dash: fail("PARITY", "%s is read by no alert in %s.rules.yml and is not marked dashboard-only" % (mt, fname))
+    if kind == "probe":
+        for mt in sorted(set(con) - used): fail("PARITY", "%s (contract-metrics.txt) is read by no alert" % mt)
+    rf = re.findall(r"^rule_files:\s*\n((?:\s+-\s+\S+\s*\n)+)", ttxt, re.M)
+    if len(rf) != 1 or [x.strip()[1:].strip() for x in rf[0].splitlines()] != ["%s.rules.yml" % fname]: fail("TESTS", "%s.rules.test.yml rule_files must be exactly [%s.rules.yml]" % (fname, fname))
+    cases = alert_cases(ttxt)
+    for an_ in sorted({a for a, st in cases if st == "undecl"}): fail("TESTS", "the alert_rule_test for %s has no exp_alerts value in %s.rules.test.yml (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (quiet) or a list (firing)" % (an_, fname))
+    for an_ in sorted({a for a, _st in cases} - set(names)): fail("TESTS", "%s.rules.test.yml tests %s which %s.rules.yml does not define" % (fname, an_, fname))
+    for n in names:
+        if not any(a == n and st == "fire" for a, st in cases): fail("TESTS", "%s has no test where it fires" % n)
+        if not any(a == n and st == "quiet" for a, st in cases): fail("TESTS", "%s has no test where it stays quiet" % n)
+if len(all_names) != len(set(all_names)): fail("ALERTS", "an alert name is used in both rules files")
+# RUNBOOK
+secs = dict((m.group(1), m.group(2)) for m in re.finditer(r"^##\s+(\S+)\s*\n(.*?)(?=^##\s|\Z)", rb, re.M | re.S))
+for h in heads:
+    if h not in all_names: fail("RUNBOOK", "RUNBOOK.md has a section `%s` that no alert uses" % h)
+for n in all_names:
+    body = secs.get(n)
+    if body is None: fail("RUNBOOK", "RUNBOOK.md has no `## %s` section" % n); continue
+    for lab in ("**Symptom.**", "**First look.**", "**Likely causes.**", "**Fix.**", "**Do not.**"):
+        if body.count(lab) != 1: fail("RUNBOOK", "section %s must have %s exactly once" % (n, lab))
+    if n.startswith("DynamoDBCloud") and "UNVERIFIED" not in body: fail("RUNBOOK", "section %s documents a documentation-only alert and must say UNVERIFIED" % n)
+for n in ("DynamoDBMigrationStuck", "DynamoDBMigrationFailed", "DynamoDBClientRetryBudgetExhausted"):
+    if n in secs and not re.search(r"\*\*Do not\.\*\*[^\n]*(destructive|uncertain)", secs[n]): fail("RUNBOOK", "section %s must say what never to re-run (a destructive or uncertain step)" % n)
+pre = rb.split("\n## ")[0]
+for need in ("probe.py", "apply_tables.py", "migrate.py", "EMULATOR", "never re-run a migration step whose outcome is uncertain"):
+    if need not in pre: fail("RUNBOOK", "the RUNBOOK preamble lacks `%s`" % need)
+# PROM-PIN
+plock = {}
+for l in rd(OB + "/image.lock").splitlines():
+    if l.strip() and not l.lstrip().startswith("#"):
+        k, _, v = l.partition("=")
+        if k.strip() in plock: fail("PROM-PIN", "observability/image.lock repeats %s" % k.strip())
+        plock[k.strip()] = v.strip()
+if plock.get("prometheus.image") != "quay.io/prometheus/prometheus": fail("PROM-PIN", "prometheus.image must be quay.io/prometheus/prometheus")
+if not re.fullmatch(r"v\d+\.\d+\.\d+", plock.get("prometheus.tag", "")): fail("PROM-PIN", "prometheus.tag must be a version, never latest")
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", plock.get("prometheus.digest", "")): fail("PROM-PIN", "prometheus.digest must be sha256:<64 hex> (the index digest)")
+if [k for k in plock if k.startswith("exporter.")]: fail("PROM-PIN", "this module ships no exporter image: the probe is stdlib python (an exporter.* key would be an unpinned claim)")
+try:
+    age = (datetime.date.today() - datetime.date.fromisoformat(plock.get("verified_utc", ""))).days
+    if age > 365: fail("PROM-PIN", "verified_utc is %d days old (more than 365)" % age)
+    if age < 0: fail("PROM-PIN", "verified_utc is in the future")
+except ValueError: fail("PROM-PIN", "verified_utc missing or not YYYY-MM-DD")
+mkl = "\n".join(lines_nocomment(rd(M + "/Makefile")))
+for fn_ in ("dynamodb", "dynamodb-cloud-unverified"):
+    for sub in ("check", "test"):
+        if not re.search(r"promtool\b[^\n]*\b%s\s+rules\s+/a/%s\.rules%s\.yml" % (sub, re.escape(fn_), "" if sub == "check" else r"\.test"), mkl): fail("PROM-PIN", "the Makefile does not run `promtool %s rules` on %s" % (sub, fn_))
+if not re.search(r"observability/image\.lock", mkl): fail("PROM-PIN", "the Makefile must take the prometheus image from observability/image.lock")
 
 # LIVE
 live = re.sub(r"\\\n\s*", " ", "\n".join(lines_nocomment(rd(R + "/scripts/dynamodb-live.sh"))))
@@ -692,6 +857,7 @@ for rx, why in ((r"^run_client\s+dynamodb/bootstrap/apply_tables\.py\b", "a run_
                 (r"^run_client\s+scripts/tests/dynamodb-behaviour-test\.py\s*$", "a run_client call of the behaviour tests at column 0 (not inside a function or branch)"),
                 (r"^run_client\s+scripts/tests/dynamodb-migrations-test\.py\s*\|\|\s*rc=1\s*$", "a run_client call of the migration-ledger tests at column 0 that fails the run"),
                 (r"^run_client\s+scripts/tests/dynamodb-retry-test\.py\s*\|\|\s*rc=1\s*$", "a run_client call of the retry-contract tests at column 0 that fails the run"),
+                (r"^run_client\s+scripts/tests/dynamodb-probe-test\.py\s*\|\|\s*rc=1\s*$", "a run_client call of the state-probe tests at column 0 that fails the run"),
                 (r"^\s*timeout 110 docker run\b[^\n]*--cap-drop ALL[^\n]*--pids-limit[^\n]*--cpus|^\s*timeout 110 docker run\b[^\n]*--cpus[^\n]*--pids-limit[^\n]*--cap-drop ALL", "the hardened client `timeout 110 docker run` line"),
                 (r"^\s*timeout 110 docker run\b[^\n]*--read-only", "--read-only on the client docker run"),
                 (r"^\s*cleanup\(\)\s*\{[^\n}]*\bdc down -v\b", "cleanup() running dc down -v"),
@@ -702,10 +868,33 @@ for need in ("dynamodb-check.sh", "dynamodb-selftest.sh", "dynamodb-live.sh"):
     if need not in mk: fail("LIVE", "Makefile does not drive %s" % need)
 
 # README
-for need in ("## Access patterns", "## Proven on the emulator", "## True only in the service", "## Not provable here", "## Alarms an operator must create", "## Settings", "## Retry contract", "## Migrations ledger", "## What the second pass does not prove", "UnprocessedRemaining", "full jitter", "--allow-destructive", "is the caller's word",
+for need in ("## Access patterns", "## Proven on the emulator", "## True only in the service", "## Not provable here", "## Alarms an operator must create", "## Alerts and the probe", "## Probe series", "## What the observability pass does not prove", "## Settings", "## Retry contract", "## Migrations ledger", "## What the second pass does not prove", "UnprocessedRemaining", "full jitter", "--allow-destructive", "is the caller's word",
              "capacity is not enforced", "accepts any credentials", "400 KB", "hot partition", "eventually consistent", "PAY_PER_REQUEST", "PROVISIONED",
              "never validated against real IAM", "NOT a sandbox", "REAL concurrency", "Caller contract for a replay", "ReturnValuesOnConditionCheckFailure: ALL_OLD", "must therefore outlast", "does NOT send the API's own `ClientRequestToken`", "100 actions", "4 MB", "before a filter expression", "few days", "Emulator choice", "AWS's own terms", "Swap point", "acceptance test", "DynamoDB Local", "not DynamoDB", "Scan", "LastEvaluatedKey"):
     if need not in readme: fail("README", "README.md lacks `%s`" % need)
+ap = re.search(r"## Alerts and the probe\n(.*?)(?=\n## |\Z)", readme, re.S); apt = ap.group(1) if ap else ""
+for need in ("NOT RUN HERE", "names from documentation knowledge", "no live proof exists", "required-metrics.txt", "contract-metrics.txt", "cloud-metrics.txt", "dynamodb-cloud-unverified.rules.yml", "promtool on synthetic series only", "DynamoDB Local does not expose"):
+    if need not in apt: fail("README", "section 'Alerts and the probe' lacks `%s`" % need)
+pbs = re.search(r"## Probe series\n(.*?)(?=\n## |\Z)", readme, re.S); pbt = pbs.group(1) if pbs else ""
+for need in ("CREATING", "DescribeContinuousBackups", "UnknownOperationException", "ItemCount", "NOT reported", "CANNOT read the real service", "InternalFailure"):
+    if need not in pbt: fail("README", "section 'Probe series' lacks `%s`" % need)
+npv = re.search(r"## What the observability pass does not prove\n(.*?)(?=\n## |\Z)", readme, re.S); npt = npv.group(1) if npv else ""
+for need in ("SERVICE reports", "dynamodb_client_", "dynamodb-cloud-unverified.rules.yml", "No live proof exists", "TUNABLE", "a flake is a finding"):
+    if need not in npt: fail("README", "section 'What the observability pass does not prove' lacks `%s`" % need)
+rows = {}
+for l_ in apt.splitlines():
+    c_ = [x.strip().strip("`") for x in l_.strip().strip("|").split("|")]
+    if l_.startswith("|") and len(c_) == 5 and c_[0].startswith("DynamoDB"):
+        if c_[0] in rows: fail("README", "the alert table lists %s twice" % c_[0])
+        rows[c_[0]] = c_
+for n_, (k_, fo_, sv_) in alert_info.items():
+    r_ = rows.get(n_)
+    if not r_: fail("README", "the alert table has no row for %s" % n_); continue
+    okc = ("docs",) if k_ == "cloud" else ("contract",) if n_.startswith("DynamoDBClient") else ("live", "hermetic", "promtool-only")
+    if r_[1] not in okc: fail("README", "alert table: %s has class %r, expected one of %s" % (n_, r_[1], "/".join(okc)))
+    if r_[3] != fo_ or r_[4] != sv_: fail("README", "alert table: %s says for %s / %s, the rule says %s / %s" % (n_, r_[3], r_[4], fo_, sv_))
+for n_ in rows:
+    if n_ not in alert_info: fail("README", "the alert table lists %s which no rules file defines" % n_)
 am = re.search(r"## Alarms an operator must create\n(.*?)(?=\n## |\Z)", readme, re.S)
 for need in ("ThrottledRequests", "SystemErrors", "ConsumedReadCapacityUnits", "ConsumedWriteCapacityUnits", "ReadThrottleEvents", "WriteThrottleEvents", "GlobalSecondaryIndexName", "dynamodb-pitr-enabled"):
     if not am or need not in "\n".join(l for l in am.group(1).splitlines() if l.startswith("|")): fail("README", "the alarm TABLE (not the prose) lacks %s" % need)

@@ -17,12 +17,12 @@ module Svc
     module Composition
       Built = Struct.new(:app, :lifecycle, :log, :metrics, :config)
 
-      def self.build(config, io: $stdout, exporter: nil)
+      def self.build(config, io: $stdout, exporter: nil, journal: MemoryJournal.new)
         metrics = Metrics.new
         metrics.set('svc_build_info', 1, { 'revision' => config.revision })
         tracing = Tracing.setup(otlp_endpoint: config.otlp_endpoint, revision: config.revision, exporter: exporter)
         lifecycle = Lifecycle.new
-        service = Orchestration::LedgerService.new(journal: MemoryJournal.new, recorder: Recorder.new(metrics: metrics, tracing: tracing))
+        service = Orchestration::LedgerService.new(journal: journal, recorder: Recorder.new(metrics: metrics, tracing: tracing))
         app = HttpApp.new(service: service, metrics: metrics, lifecycle: lifecycle, tracing: tracing, token: config.write_token)
         Built.new(app, lifecycle, Log.new(io, config.log_level), metrics, config)
       end

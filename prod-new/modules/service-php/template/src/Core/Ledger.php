@@ -20,6 +20,37 @@ final readonly class Ledger
         return new self(0, []);
     }
 
+    /**
+     * Rebuild the ledger from the journal. Only admitted events are journalled and the admitted-id set is unbounded, so every
+     * entry must apply: the first one that is not an event, repeats an id, or that the rules refuse is corruption and fails
+     * the whole recovery. No partial ledger is returned.
+     *
+     * @param iterable<mixed> $entries
+     */
+    public static function recover(iterable $entries): self
+    {
+        $ledger = self::empty();
+        $index = 0;
+        foreach ($entries as $entry) {
+            if (!$entry instanceof LedgerEvent) {
+                throw CorruptJournal::at($index, null, 'is not a ledger event');
+            }
+            if ($ledger->has($entry->id)) {
+                throw CorruptJournal::at($index, $entry->id, 'repeats an id already admitted');
+            }
+            try {
+                $ledger = $ledger->apply($entry);
+            } catch (InsufficientFunds $e) {
+                throw CorruptJournal::at($index, $entry->id, 'withdraws more than the balance holds', $e);
+            } catch (InvalidInput $e) {
+                throw CorruptJournal::at($index, $entry->id, 'is refused by the rules', $e);
+            }
+            ++$index;
+        }
+
+        return $ledger;
+    }
+
     public function has(EventId $id): bool
     {
         return isset($this->seen[$id->value]);

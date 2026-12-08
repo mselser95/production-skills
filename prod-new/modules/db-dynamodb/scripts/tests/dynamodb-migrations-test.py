@@ -5,7 +5,7 @@ Two kinds of test. HERMETIC ones (no emulator: a scripted fake client, an inject
 ledger write carries its condition; the module selftest runs them. LIVE ones run against DynamoDB Local inside the compose network (DDB_ENDPOINT)
 and prove the ledger behaves: order, recording, the two-runner race, lease takeover, the destructive flag, an edited history. Each interleaving is
 built by hand (a hook between claim and apply); the threaded race asserts only an invariant that holds under every interleaving.
-The emulator creates an index at once: how long a real index takes to build, and what a build costs, is NOT shown here (README).
+The emulator builds an index in about a second (CREATING is visible for that long, README "Probe series"): how long a real index takes to build, and what a build costs, is NOT shown here.
 """
 import contextlib
 import io
