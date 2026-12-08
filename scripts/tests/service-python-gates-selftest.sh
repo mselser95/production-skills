@@ -211,6 +211,8 @@ def findings(path, root):
     on = doc.get("on", doc.get(True)) or {}
     if "pull_request_target" in on:
         bad.append("PRT: pull_request_target is forbidden")
+    if "schedule" in on or re.search(r"^\s*schedule:|\bcron:", text, re.M):
+        bad.append("SCHEDULE: the workflow defines a schedule (no scheduled workflows)")
     for trig in ("pull_request", "push"):
         if trig not in on:
             bad.append(f"TRIGGER: no {trig} trigger")
@@ -362,7 +364,18 @@ mutate_wf "checkout without persist-credentials -> RED" "        with:
 mutate_wf "well-formed but wrong checkout SHA -> RED" "11bd71901bbe5b1630ceea73d27597364c9af683" "11bd71901bbe5b1630ceea73d27597364c9af684" "SHA: actions/checkout"
 mutate_wf "well-formed but wrong cache SHA -> RED" "0400d5f644dc74513175e3cd8d07132dd4860809" "0400d5f644dc74513175e3cd8d07132dd4860808" "SHA: actions/cache"
 mutate_wf "check-fast job without the working-directory default -> RED" "$WDIR" "" "WORKDIR: job check-fast has no" 1
-mutate_wf "nightly job without the working-directory default -> RED" "$WDIR" "" "WORKDIR: job nightly has no" 3
+mutate_wf "verify job without the working-directory default -> RED" "$WDIR" "" "WORKDIR: job verify has no" 2
+# a schedule: the anchor occurs exactly once (the count is asserted by the case below), the honest workflow carries none
+[[ "$(grep -c '^  workflow_call:$' "$WF")" == 1 ]] || fail "schedule mutation anchor occurs once in the workflow"
+mutate_wf "a schedule trigger inserted -> RED" "  workflow_call:
+" '  schedule:
+    - cron: "1 2 * * *"
+  workflow_call:
+' "SCHEDULE:"
+mutate_wf "a bare cron key inserted -> RED" "  workflow_call:
+" '  workflow_call:
+    cron: "1 2 * * *"
+' "SCHEDULE:"
 mutate_wf "guard step removed from the verify job -> RED" "        id: guard
 " "" "GUARD: job verify has no guard" 2
 mutate_wf "one later step without its if (make verify) -> RED" "      - if: steps.guard.outputs.unit == 'true'
@@ -421,18 +434,18 @@ guard_cases() {
   g_c="$(guard_run "$1" "$GM/services/ledger-svc" "services/ledger-svc")"
 }
 same=0
-for j in check-fast verify nightly; do
+for j in check-fast verify; do
   cmp -s "$T/guard-$j.sh" "$T/guard-check-fast.sh" || same=1
   [[ "$(cat "$T/guard-$j.env")" == '${{ inputs.working-directory }}' ]] || same=1
 done
-check "the guard step is the same text, fed by inputs.working-directory, in all three jobs" "$same"
+check "the guard step is the same text, fed by inputs.working-directory, in both jobs" "$same"
 guard_cases "$T/guard-check-fast.sh"
 if [[ "$g_a" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (a): assembled single layout (root is the unit) -> unit=true" "$r" "got $g_a"
 if [[ "$g_b" == "unit=false|::notice::"*monorepo*"does nothing"*"root workflow"*"gates itself"* ]]; then r=0; else r=1; fi; check "guard (b): assembled monorepo root, own trigger -> unit=false and the monorepo notice" "$r" "got $g_b"
 if [[ "$g_c" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (c): monorepo, working-directory input = a unit -> unit=true for that directory" "$r" "got $g_c"
-# the same cases through the nightly job's copy, so the three copies cannot drift apart silently
-guard_cases "$T/guard-nightly.sh"
-if [[ "$g_a" == "unit=true|" && "$g_b" == "unit=false|::notice::"* && "$g_c" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (a)(b)(c) through the nightly job's copy" "$r" "a=$g_a b=$g_b c=$g_c"
+# the same cases through the verify job's copy, so the two copies cannot drift apart silently
+guard_cases "$T/guard-verify.sh"
+if [[ "$g_a" == "unit=true|" && "$g_b" == "unit=false|::notice::"* && "$g_c" == "unit=true|" ]]; then r=0; else r=1; fi; check "guard (a)(b)(c) through the verify job's copy" "$r" "a=$g_a b=$g_b c=$g_c"
 # mutant: the guard hard-wired to true; control (above, unmutated) was green
 sed 's/unit=false/unit=true/' "$T/guard-check-fast.sh" >"$T/guard-mut.sh"
 if cmp -s "$T/guard-mut.sh" "$T/guard-check-fast.sh"; then r=1; else r=0; fi; check "guard mutant applied (file differs from the control)" "$r"
