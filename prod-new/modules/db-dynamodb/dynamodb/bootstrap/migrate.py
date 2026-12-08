@@ -18,6 +18,7 @@ A DESTRUCTIVE step (delete_gsi) refuses unless allow_destructive is set, and the
 A step another runner holds ends this run as `busy` (the order is kept: step N+1 never runs while N is unfinished).
 GSI creation and deletion WAIT for the index state with a bounded number of polls (GSI_WAIT_ATTEMPTS x GSI_WAIT_DELAY_S), then fail loudly.
 Writes go through retry.call_with_retry; every ledger write carries a condition and declares idempotent=True because its ambiguity is resolved by the token read.
+That read-back also answers a write that ran out of retry budget on an AMBIGUOUS error (a 500, a connection reset, a socket timeout: BudgetExhausted.ambiguous).
 """
 import hashlib
 import json
@@ -30,13 +31,18 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ddb import DdbError  # noqa: E402
+import retry  # noqa: E402
+from retry import BudgetExhausted  # noqa: E402
 from retry import call_with_retry  # noqa: E402
 
 LEDGER_SUFFIX = "_ledger"
-LEASE_S = 300
 GSI_WAIT_ATTEMPTS = 60
 GSI_WAIT_DELAY_S = 1.0
-ACTION_BOUND_S = GSI_WAIT_ATTEMPTS * GSI_WAIT_DELAY_S   # the longest an action may run on its bounded waits: the lease left at its start must exceed it
+POLL_CALL_BOUND_S = retry.TOTAL_DEADLINE_S + retry.DEADLINE_OVERSHOOT_S   # the longest ONE DescribeTable of a poll can take: its own retry budget (one Budget per call) plus the overshoot
+# The longest an action may run on its bounded waits: every poll is one call (at most POLL_CALL_BOUND_S) plus the sleep before the next. The lease left at
+# the start of the action must exceed it, so LEASE_S (a full term, the renewed lease) must too: the README says what a longer lease costs.
+ACTION_BOUND_S = GSI_WAIT_ATTEMPTS * (GSI_WAIT_DELAY_S + POLL_CALL_BOUND_S)
+LEASE_S = 900
 ACTIONS = ("apply_schema", "create_table", "create_gsi", "delete_gsi")
 DESTRUCTIVE_ACTIONS = ("delete_gsi",)
 STEP_KEYS = {"step", "name", "action", "destructive", "params"}
@@ -200,6 +206,12 @@ def _mine(rec, token):
     return bool(rec) and rec.get("claim_token", {}).get("S") == token
 
 
+def _landed_unknown(e):
+    """A ledger write that ran out of budget on an ambiguous error (a 500, a reset, a socket timeout) may have landed: its caller reads the record back,
+    as it does after a failed condition on a retried write."""
+    return isinstance(e, BudgetExhausted) and e.ambiguous
+
+
 def _claim(ledger, st, runner, env):
     """The claim token when this runner now holds the step, else None (someone else holds it, or it is already applied)."""
     now, token = env.clock(), uuid.uuid4().hex
@@ -212,9 +224,14 @@ def _claim(ledger, st, runner, env):
                         idempotent=True, **env.kw)
         return token
     except DdbError as e:
-        if e.code != "ConditionalCheckFailedException":
+        if e.code != "ConditionalCheckFailedException" and not _landed_unknown(e):
             raise
-        return token if _mine(_record(ledger, st["step"], env), token) else None   # our first attempt may have landed behind a lost response
+        rec = _record(ledger, st["step"], env)   # our first attempt may have landed behind a lost response
+        if _mine(rec, token):
+            return token
+        if not rec and _landed_unknown(e):
+            raise   # nothing there after an uncertain write proves nothing (no read-after-write promise): not `busy`, the failure itself
+        return None
 
 
 def _lost(st):
@@ -230,10 +247,12 @@ def _renew(ledger, st, token, env):
                                        "ConditionExpression": "claim_token = :tok AND #st = :started AND lease_until > :now", "ExpressionAttributeNames": {"#st": "state"},
                                        "ExpressionAttributeValues": {":newlease": n(new), ":started": s("STARTED"), ":tok": s(token), ":now": n(now)}}, idempotent=True, **env.kw)
     except DdbError as e:
-        if e.code != "ConditionalCheckFailedException":
+        if e.code != "ConditionalCheckFailedException" and not _landed_unknown(e):
             raise
         rec = _record(ledger, st["step"], env)   # our first attempt may have landed behind a lost response
         if not (_mine(rec, token) and rec["state"]["S"] == "STARTED" and int(rec["lease_until"]["N"]) >= new):
+            if _landed_unknown(e) and _mine(rec, token) and rec["state"]["S"] == "STARTED":
+                raise   # still ours and not extended: the renewal did not land, which is the failure itself, not a lost claim
             raise _lost(st) from None
 
 
@@ -253,8 +272,10 @@ def _release(ledger, st, token, env):
         call_with_retry("UpdateItem", {"TableName": ledger, "Key": {"step_id": s(st["step"])}, "UpdateExpression": "SET lease_until = :zero",
                                        "ConditionExpression": "claim_token = :tok AND #st = :started", "ExpressionAttributeNames": {"#st": "state"},
                                        "ExpressionAttributeValues": {":zero": n(0), ":started": s("STARTED"), ":tok": s(token)}}, idempotent=True, **env.kw)
-    except DdbError:
-        pass
+    except DdbError as e:
+        if e.code == "ConditionalCheckFailedException":
+            return   # not our STARTED claim any more (someone else's, or already recorded): nothing of ours to release
+        print("migrate: step %s: could not release the claim (%s); it expires by its lease (%d s)" % (st["step"], e, LEASE_S), file=sys.stderr)
 
 
 def _finish(ledger, st, token, env):
@@ -264,11 +285,13 @@ def _finish(ledger, st, token, env):
                                        "ExpressionAttributeValues": {":applied": s("APPLIED"), ":started": s("STARTED"), ":tok": s(token), ":at": n(env.clock())}},
                         idempotent=True, **env.kw)
     except DdbError as e:
-        if e.code != "ConditionalCheckFailedException":
+        if e.code != "ConditionalCheckFailedException" and not _landed_unknown(e):
             raise
         rec = _record(ledger, st["step"], env)
         if _mine(rec, token) and rec["state"]["S"] == "APPLIED":
             return   # our record landed behind a lost response
+        if _landed_unknown(e) and _mine(rec, token) and rec["state"]["S"] == "STARTED":
+            raise   # still ours and not recorded: the write did not land, which is the failure itself, not a lost claim
         raise MigrationError("step %s: this runner lost its claim before it could record it (lease expired, another runner took over)" % st["step"]) from None
 
 
@@ -320,7 +343,15 @@ def run(steps, table, runner, *, allow_destructive=False, env=None, actions=None
         except Exception:
             _release(ledger, st, token, env)
             raise
-        _finish(ledger, st, token, env)
+        try:
+            _finish(ledger, st, token, env)
+        except Exception:
+            # The action is APPLIED but not recorded. Release the claim (conditional on our token, as after a failed action) so the next runner claims at
+            # once instead of after the lease, re-runs the action and records it. That is safe because every action looks at the real table first (create_table:
+            # exists or ResourceInUse; create_gsi / delete_gsi: index present or absent; apply_schema: a converge), so a second run changes nothing.
+            # _release never raises: the finish error stays the one raised.
+            _release(ledger, st, token, env)
+            raise
         out.append((st["step"], "applied"))
     return out
 
@@ -347,6 +378,9 @@ def main(argv):
             print("%s %s" % (step, outcome))
     except MigrationError as e:
         print("REFUSED: %s" % e if isinstance(e, MigrationRefused) else "FAILED: %s" % e, file=sys.stderr)
+        return 1
+    except (DdbError, *retry.TRANSPORT_ERRORS) as e:   # a service error, a BudgetExhausted (names the call, the attempts and the last error) or a transport error nobody could retry: one line, never a traceback
+        print("FAILED: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 1
     return 0
 

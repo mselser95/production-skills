@@ -23,8 +23,12 @@ THE CONTRACT (the numbers are the constants below; the static check reads them a
                    failure). A condition ALONE is not enough: `attribute_exists` + ADD applies twice. Otherwise the first error is raised untouched.
   batches          a batch call that returns UnprocessedItems / UnprocessedKeys is a success of the HTTP call and a partial result of the
                    work: the leftover is sent again (same backoff, same bounds); what is still left at the end raises, it is never dropped.
+  transport        a TRANSPORT error (connection refused / reset, socket timeout, URLError, a broken HTTP exchange) is AMBIGUOUS, like a 500: the request may
+                   have landed. A read retries it; a write retries it ONLY with a ClientRequestToken or idempotent=True, otherwise the first error is raised untouched.
+  budget end       when the attempts or the deadline run out on a retryable error (service or transport), BudgetExhausted is raised: a DdbError (so a caller that
+                   matched DdbError, or the code of the last error, still works) whose message says the call ran out of budget after N attempts, with the last error
+                   as its __cause__ (`.last`) and `.ambiguous` telling whether that write may have landed. An error that is never retried is raised as it is.
 Time and randomness are injected (sleep, clock, rng) so a test drives an exact error sequence without waiting.
-Transport errors (connection reset, timeout) are NOT classified here: ddb.call raises them as they are and they are not retried.
 """
 import os
 import random
@@ -49,6 +53,7 @@ NEVER_RETRY = frozenset({"ValidationException", "ConditionalCheckFailedException
 CONFLICT_REASONS = frozenset({"TransactionConflict", "ThrottlingError", "ProvisionedThroughputExceeded"})
 NOT_APPLIED = frozenset({"ThrottlingException", "ProvisionedThroughputExceededException", "RequestLimitExceeded"})
 WRITE_OPS = frozenset({"PutItem", "UpdateItem", "DeleteItem", "TransactWriteItems", "BatchWriteItem"})
+TRANSPORT_ERRORS = ddb.TRANSPORT_ERRORS   # what ddb.call raises when the HTTP exchange itself fails (an HTTP error status is a DdbError, not one of these)
 
 
 class UnprocessedRemaining(Exception):
@@ -56,6 +61,16 @@ class UnprocessedRemaining(Exception):
     def __init__(self, remaining, rounds):
         super().__init__("%d rounds left unprocessed work: %s" % (rounds, sorted(remaining)))
         self.remaining, self.rounds = remaining, rounds
+
+
+class BudgetExhausted(DdbError):
+    """The call ran out of attempts or deadline on a retryable error. It IS a DdbError (code and body of the last error, or the transport error's class name),
+    so a caller that handles DdbError keeps working; `last` is the last error (also the __cause__), `ambiguous` is true when that request may have landed."""
+    def __init__(self, op, last, attempts, elapsed_s, ambiguous):
+        service = isinstance(last, DdbError)
+        super().__init__(last.code if service else type(last).__name__,
+                         "%s ran out of budget after %d attempt(s) in %.2fs; last error: %s" % (op, attempts, elapsed_s, last), last.body if service else {})
+        self.op, self.attempts, self.last, self.ambiguous = op, attempts, last, ambiguous
 
 
 class Budget:
@@ -89,6 +104,11 @@ def write_is_retry_safe(op, payload, err, idempotent=False):
     return idempotent or "ClientRequestToken" in payload
 
 
+def transport_retry_safe(op, payload, idempotent=False):
+    """A transport error says nothing about whether the request landed: a read may repeat it, a write only when repeating cannot apply it twice."""
+    return op not in WRITE_OPS or idempotent or "ClientRequestToken" in payload
+
+
 def _pause(budget, sleep, rng):
     """False when the next retry would pass the deadline; else sleeps one full-jitter delay and returns True."""
     delay = rng() * min(MAX_DELAY_S, BASE_DELAY_S * 2 ** (budget.attempts - 1))
@@ -110,8 +130,13 @@ def call_with_retry(op, payload, *, endpoint=None, send=None, sleep=time.sleep, 
         except DdbError as e:
             if not is_retryable(e) or not write_is_retry_safe(op, payload, e, idempotent):
                 raise
-            if budget.attempts >= budget.max_attempts or not _pause(budget, sleep, rng):
+            last, ambiguous = e, not request_not_applied(e)
+        except TRANSPORT_ERRORS as e:
+            if not transport_retry_safe(op, payload, idempotent):
                 raise
+            last, ambiguous = e, True
+        if budget.attempts >= budget.max_attempts or not _pause(budget, sleep, rng):
+            raise BudgetExhausted(op, last, budget.attempts, budget.clock() - budget.started, ambiguous) from last
 
 
 def batch_write_all(request_items, *, endpoint=None, send=None, sleep=time.sleep, clock=time.monotonic, rng=random.random,
