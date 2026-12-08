@@ -12,7 +12,7 @@ unless you start it.
 | `conf/streams.acl.example`, `bootstrap/gen-streams-acl.sh` | producer / consumer / deadletter / janitor / monitor / admin; renders `../secrets/streams.acl` (hashes only) |
 | `client/streamq.py` | reference client: Producer, Consumer (claim, dead letter, dedup), Janitor (MINID trim, safe deregister, versioned sweep library, `SweepMetrics`) |
 | `client/live_cases.py`, `client/mutants.py` | the adversarial cases and the behaviour mutants |
-| `observability/` | required metrics (`required-metrics.txt` from the exporter, `required-metrics-janitor.txt` from the janitor's own `SweepMetrics`: alert StreamsSweepStale), `RUNBOOK.md`; the alert rules and their promtool cases are `../observability/alerts/streams.rules.yml` and `streams.rules.test.yml`, beside the cache's own (so the repo-wide rules test finds the unit's prometheus pin) |
+| `observability/` | required metrics (`required-metrics.txt` from the exporter, `required-metrics-janitor.txt` from the janitor's own `SweepMetrics`: alerts StreamsSweepStale and StreamsSweepJanitorDown, the latter on `up{job="streams-janitor"}` for a janitor that died while others keep reporting), `RUNBOOK.md`; the alert rules and their promtool cases are `../observability/alerts/streams.rules.yml` and `streams.rules.test.yml`, beside the cache's own (so the repo-wide rules test finds the unit's prometheus pin) |
 | `CLIENT.md` | the contract per step: commands, guarantees, degraded modes |
 | `../../scripts/cache-streams-live.sh` | the live lane (default, `--durability`, `--mutants`) |
 
@@ -109,7 +109,7 @@ The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK
   `sweep` case and the `sweepstress` case, which on the previous client-side version lost 2 delivered entries in one of three runs). It
   needs the library loaded once as admin (`FUNCTION LOAD REPLACE`; persisted in the AOF, proven across `kill -9`); a missing, unversioned or foreign-version library is detected before every sweep (`FCALL streamguards_version 0`, the `libver` case) and is replaced through an operator-side `library_loader` (atomic `FUNCTION LOAD REPLACE`; 16 parallel loaders proven) or raises `LibraryError` and deletes nothing. The janitor credential cannot load, so a janitor with no loader needs an operator to load the library. Proven on one server; a replica failover is NOT run here. A deletion by hand, or by the janitor credential directly, can still discard pending records: RUNBOOK, "A consumer was deleted with pending entries".
 - StreamsSweepStale reads series the janitor renders itself (`SweepMetrics.render()`); this module ships no HTTP endpoint, textfile writer or
-  scrape job for them: the host process serves the text and a scrape job named `streams-janitor` must exist (otherwise the `absent()` leg fires, by design).
+  scrape job for them: the host process serves the text and a scrape job named `streams-janitor` must exist (otherwise the `absent()` leg fires, by design). A janitor whose target was removed from the scrape configuration raises nothing (StreamsSweepJanitorDown reads `up`).
   Proven: a real failing sweep (library deleted on the server) leaves the timestamp and counts a failure, the next real sweep moves it, `promtool check metrics`
   accepts the text, and the rule fires/stays quiet on synthetic series in promtool. NOT run: a Prometheus scraping a janitor, the alert end to end. The 2 h bound is a convention.
 - A group created AFTER trimming with id `0` sees only what is left; the janitor knows only existing groups.

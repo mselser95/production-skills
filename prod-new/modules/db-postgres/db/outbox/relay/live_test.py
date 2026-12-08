@@ -823,7 +823,8 @@ def the_acl_check_passes_after_the_bootstrap_and_names_the_role_and_function_whe
         for ok_pair in ("app_outbox_relay can execute pg_advisory_xact_lock(bigint)", "app_outbox_relay can execute pg_try_advisory_xact_lock(bigint)",
                         "app_migrator can execute pg_advisory_lock(bigint)", "app_migrator can execute pg_try_advisory_xact_lock(bigint)"):
             assert ok_pair not in out, (ok_pair, out)      # exactly what outbox-roles.sql grants is not reported
-        assert "role app_ro " not in out and "role app_monitor " not in out, out    # a role that cannot write the outbox is not the question
+        for ro in ("app_ro", "app_monitor", "app_backup"):   # not only writers: whoever can connect can stall a key
+            assert "role %s can execute pg_advisory_lock(bigint) (via PUBLIC)" % ro in out, (ro, out)
         lock_acl_closed()
         assert acl_check()[0] == 0
         # (2) a later GRANT of ONE overload to PUBLIC re-opens it for every writer
@@ -850,9 +851,39 @@ def the_acl_check_passes_after_the_bootstrap_and_names_the_role_and_function_whe
         su("GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO obx_new;")
         rc, out = acl_check()
         assert rc == 3 and "role obx_new can execute pg_advisory_xact_lock(bigint) (via a direct grant)" in out, (rc, out)
+        su("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) FROM obx_new;")
+        assert acl_check()[0] == 0
+        # (5) ANY role that can connect, not only a writer: a read-only role handed a lock function, directly and through a group
+        su("GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) TO app_ro;")
+        rc, out = acl_check()
+        assert rc == 3 and "role app_ro can execute pg_advisory_lock(bigint) (via a direct grant)" in out, (rc, out)
+        su("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock(bigint) FROM app_ro;")
+        assert acl_check()[0] == 0
+        su("GRANT EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock(bigint) TO obx_grp; GRANT obx_grp TO app_monitor;")
+        rc, out = acl_check()
+        assert rc == 3 and "role app_monitor can execute pg_try_advisory_lock(bigint) (via membership of obx_grp)" in out, (rc, out)
+        su("REVOKE obx_grp FROM app_monitor; REVOKE EXECUTE ON FUNCTION pg_catalog.pg_try_advisory_lock(bigint) FROM obx_grp;")
+        # (6) a role whose only outbox right is a COLUMN-level INSERT or UPDATE (no login: only the table privileges make it a candidate)
+        su("CREATE ROLE obx_col NOLOGIN; GRANT INSERT (topic) ON outbox.outbox TO obx_col;")
+        assert acl_check()[0] == 0
+        su("GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock_shared(bigint) TO obx_col;")
+        rc, out = acl_check()
+        assert rc == 3 and "role obx_col can execute pg_advisory_lock_shared(bigint) (via a direct grant)" in out, (rc, out)
+        su("DROP OWNED BY obx_col; DROP ROLE obx_col; CREATE ROLE obx_col NOLOGIN; GRANT UPDATE (topic) ON outbox.outbox TO obx_col; "
+           "GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_lock_shared(bigint) TO obx_col;")
+        assert "role obx_col can execute pg_advisory_lock_shared(bigint)" in acl_check()[1]
+        # (7) the roles the design requires to hold functions pass and are LISTED, never silently skipped
+        su("DROP OWNED BY obx_col; DROP ROLE obx_col;")
+        rc, out = acl_check()
+        assert rc == 0, out
+        for line in ("role app_outbox_relay may execute pg_advisory_xact_lock(bigint) (allowed by design)",
+                     "role app_outbox_relay may execute pg_try_advisory_xact_lock(bigint) (allowed by design)",
+                     "role app_migrator may execute pg_advisory_lock(bigint) (allowed by design)"):
+            assert line in out, (line, out)
+        assert "role app_rw may" not in out and "role app_ro may" not in out, out
     finally:
         lock_acl_closed()
-        su("DO $d$ DECLARE r text; BEGIN FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('obx_grp', 'obx_member', 'obx_new') LOOP "
+        su("DO $d$ DECLARE r text; BEGIN FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('obx_grp', 'obx_member', 'obx_new', 'obx_col') LOOP "
            "EXECUTE format('DROP OWNED BY %I', r); EXECUTE format('DROP ROLE %I', r); END LOOP; END $d$;")
     rc, out = acl_check()
     assert rc == 0, out

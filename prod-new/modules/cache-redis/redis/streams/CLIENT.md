@@ -96,7 +96,7 @@ blocker above, a claim between check and act, a producer retry delivered to two 
   `streamq.load_library(admin_conn, lua_text)`: one `FUNCTION LOAD REPLACE`, atomic, idempotent, safe in parallel; the janitor credential itself
   cannot load) and reads the version again; without a loader, or if it is still wrong, it raises `LibraryError` and deletes nothing. A library that
   vanishes between the check and the call is reloaded once and the call retried once; a load that fails surfaces from the sweep. A library of
-  another version is never used. Before this check a missing library was only noticed when some consumer was old enough to call it; with nothing
+  another version is never used, and one NEWER than the client's is never replaced (`LibraryError` naming both versions, nothing loaded): two client versions would otherwise undo each other for ever. Before this check a missing library was only noticed when some consumer was old enough to call it; with nothing
   to sweep the sweep returned an empty result. The sweep reports itself (`Janitor(..., metrics=SweepMetrics())`; `render()` is the exposition text for
   the host's /metrics): `streams_janitor_sweep_last_success_timestamp_seconds` moves on every completed sweep, `streams_janitor_sweep_failures_total`
   counts the ones that raised; alert StreamsSweepStale reads them. The janitor holds `+fcall|sweep_consumer` and `+fcall|streamguards_version` BY NAME and, because commands inside a function run under

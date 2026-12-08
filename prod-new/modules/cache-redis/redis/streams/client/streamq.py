@@ -268,10 +268,13 @@ class Janitor:
     def ensure_library(self):
         """The library must be present AND of version LIB_VERSION. Otherwise: provision it through `library_loader`
         and read the version again; with no loader, or when the version is still wrong, raise LibraryError. A library
-        of another version is never used."""
+        of another version is never used; a NEWER one is never replaced (LibraryError naming both versions)."""
         have = self.library_version()
         if have == LIB_VERSION:
             return
+        if have is not None and have > LIB_VERSION:   # a NEWER library: another client version is ahead of this one; replacing it would make two versions undo each other for ever
+            raise LibraryError("sweep library %s on the server is version %d, newer than this client's %d: not downgraded, nothing loaded; update this client"
+                               % (LIB_NAME, have, LIB_VERSION))
         if self.library_loader is None:
             raise LibraryError("sweep library %s is %s on the server, the client expects version %d: load conf/functions/streamguards.lua as admin"
                                % (LIB_NAME, "absent or unversioned" if have is None else "version %r" % have, LIB_VERSION))

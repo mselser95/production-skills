@@ -21,7 +21,7 @@ RULES (each finding is `FAIL <RULE> <file>:<line>: <reason>`):
                  SELECT/UPDATE/DELETE only, backup SELECT, nobody else, no PUBLIC, no ALL, the relay role has no
                  attribute that widens it
   ACLCHECK       outbox/bootstrap/outbox-acl-check.sql, the check an operator runs against a LIVE database: it reads the lock-taking built-ins
-                 from pg_catalog by name pattern (every overload, not a hand list), the writers from the table privileges, the verdict
+                 from pg_catalog by name pattern (every overload, not a hand list), the roles (any login role that can CONNECT, plus any with outbox table or column rights), the verdict
                  from has_function_privilege (inheritance and PUBLIC included), allows exactly what outbox-roles.sql grants, fails when it
                  checked nothing, and ends in a failing statement unless it passed; the README names it and a live case runs it
   LEDGER         outbox/bootstrap/15-ledger.sql: the migration ledger is owned by a role nobody logs in as; the migrator may only SELECT
@@ -550,12 +550,13 @@ def rule_aclcheck():
     for label, pat in (
         ("the lock-taking functions must be read from pg_catalog by the name pattern '^pg_(try_)?advisory_(xact_)?lock(_shared)?$' (every overload, never a hand list)",
          r"n\.nspname = 'pg_catalog'\s+AND\s+p\.proname ~ '\^pg_\(try_\)\?advisory_\(xact_\)\?lock\(_shared\)\?\$'"),
-        ("the verdict must be has_function_privilege(writer, function, 'EXECUTE') (it follows inheritance and PUBLIC)", r"has_function_privilege\(\s*w\.oid,\s*f\.oid,\s*'EXECUTE'\s*\)"),
-        ("the writers must be the non-superuser roles holding INSERT,UPDATE,DELETE or TRUNCATE on a table of the outbox schema through has_table_privilege", r"NOT r\.rolsuper(?s:.*)nspname = 'outbox'(?s:.*)has_table_privilege\(\s*r\.oid,\s*c\.oid,\s*'INSERT,UPDATE,DELETE,TRUNCATE'\s*\)"),
+        ("the verdict must be has_function_privilege(role, function, 'EXECUTE') (it follows inheritance and PUBLIC)", r"has_function_privilege\(\s*w\.oid,\s*f\.oid,\s*'EXECUTE'\s*\)"),
+        ("the roles must be every non-superuser, non-pg_ role that can log in and CONNECT, or has DELETE,TRUNCATE or column-level INSERT,UPDATE on a table of the outbox schema (not only table-level writers)",
+         r"NOT r\.rolsuper AND r\.rolname !~ '\^pg_'(?s:.*)r\.rolcanlogin AND has_database_privilege\(\s*r\.oid,\s*current_database\(\),\s*'CONNECT'\s*\)(?s:.*)nspname = 'outbox'(?s:.*)has_table_privilege\(\s*r\.oid,\s*c\.oid,\s*'DELETE,TRUNCATE'\s*\)\s+OR\s+has_any_column_privilege\(\s*r\.oid,\s*c\.oid,\s*'INSERT,UPDATE'\s*\)"),
         ("an unmatched or null ACL must default through acldefault('f', owner)", r"coalesce\(p\.proacl,\s*acldefault\('f',\s*p\.proowner\)\)"),
         ("it must fail when it matched fewer than 16 functions", r"count\(\*\) FROM fns\) >= 16"),
-        ("it must fail when it found no writer", r"count\(\*\) FROM writers\) >= 1"),
-        ("only a positive `passed` may end the script with success (\\if :passed ... \\quit)", r"\\if :passed\s*\n\\echo[^\n]*\n\\quit\s*\n\\endif"),
+        ("it must fail when it found no role", r"count\(\*\) FROM roles\) >= 1"),
+        ("only a positive `passed` may end the script with success (\\if :passed ... \\quit)", r"\\if :passed\s*\n(?:\\echo[^\n]*\n)+\\quit\s*\n\\endif"),
     ):
         if not re.search(pat, code):
             fail("ACLCHECK", rel(path), label)
@@ -565,6 +566,8 @@ def rule_aclcheck():
     base = {"pg_advisory_xact_lock(bigint)", "pg_try_advisory_xact_lock(bigint)"}
     if sigs != base | {"pg_advisory_lock(bigint)"}:
         fail("ACLCHECK", rel(path), "the signature literals it allows must be exactly the three outbox-roles.sql grants (relay: xact lock and try xact lock; migrator: those and pg_advisory_lock), found %s" % sorted(sigs))
+    if "(allowed by design)" not in code:
+        fail("ACLCHECK", rel(path), "the roles the design requires to hold functions must be printed as `(allowed by design)`, never skipped silently")
     if not re.search(r"rolname\s*=\s*:'relay_role'\s+AND\s+f\.sig IN \('pg_advisory_xact_lock\(bigint\)', 'pg_try_advisory_xact_lock\(bigint\)'\)", code):
         fail("ACLCHECK", rel(path), "the relay must be allowed exactly pg_advisory_xact_lock(bigint) and pg_try_advisory_xact_lock(bigint)")
     if "outbox-acl-check.sql" not in read(os.path.join(OB, "README.md")):

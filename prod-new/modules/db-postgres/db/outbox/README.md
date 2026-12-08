@@ -150,12 +150,12 @@ change `pg_catalog` ACLs.
 **Detecting a missing or reopened revoke.** Nothing in the migrations can notice that `outbox-roles.sql` was never applied (it is superuser work), that a later
 `GRANT ... TO PUBLIC` reopened a function, or that a role added since carries the grant through a membership. `psql -X -v ON_ERROR_STOP=1 -f outbox/bootstrap/outbox-acl-check.sql`
 (any role that can read the catalogs; `-v relay_role=... -v migrator_role=...` when they are not named `app_outbox_relay` / `app_migrator`) asks the server: it lists every
-`pg_catalog` function matching `^pg_(try_)?advisory_(xact_)?lock(_shared)?$` (all overloads, so a new one is covered without an edit), every non-superuser role that can INSERT, UPDATE,
-DELETE or TRUNCATE a table of the `outbox` schema, and tests `has_function_privilege(role, function, 'EXECUTE')`, which follows inheritance and PUBLIC. Allowed: what `outbox-roles.sql`
-grants, nothing more. A violation prints `role <name> can execute <function> (via PUBLIC | a direct grant | membership of <group>)` and the script exits 3; it also fails when it
-found fewer than 16 functions or no writer (it checked nothing). Run it after the migrations and after every change of roles or grants (a deploy step, or a periodic job).
+`pg_catalog` function matching `^pg_(try_)?advisory_(xact_)?lock(_shared)?$` (all overloads, so a new one is covered without an edit), every non-superuser, non-`pg_*` role that can log in and CONNECT (PUBLIC holds CONNECT, so in practice every login role: the PR #178 demonstration stalled keys from read-only, monitor and backup roles) or
+has DELETE, TRUNCATE or a column-level INSERT or UPDATE on a table of the `outbox` schema, and tests `has_function_privilege(role, function, 'EXECUTE')`, which follows inheritance and PUBLIC. Allowed: what `outbox-roles.sql`
+grants, nothing more; the roles that legitimately hold functions are printed as `role X may execute f (allowed by design)`, never skipped silently. A violation prints `role <name> can execute <function> (via PUBLIC | a direct grant | membership of <group>)` and the script exits 3; it also fails when it
+found fewer than 16 functions or no role (it checked nothing). Run it after the migrations and after every change of roles or grants (a deploy step, or a periodic job).
 Live case `the_acl_check_passes_after_the_bootstrap_and_names_the_role_and_function_when_a_lock_is_open` proves it on the pinned server: it passes after the bootstrap, names
-every writer and every one of the 16 functions when they are PUBLIC's again (the state of a database that never ran the revoke), names one overload granted to PUBLIC later,
+every writer and every one of the 16 functions when they are PUBLIC's again (the state of a database that never ran the revoke), names one overload granted to PUBLIC later, a read-only or monitor role handed a function (directly or through a group), a role whose only outbox right is a column-level INSERT or UPDATE,
 a role that inherits the grant through a group (and passes again with `WITH INHERIT FALSE` or without the membership), and a new writer holding a function directly.
 Not covered: a role that could `SET ROLE` into a holder without inheriting its rights, superusers, and a role that can write the outbox only through a SECURITY DEFINER function of another schema.
 

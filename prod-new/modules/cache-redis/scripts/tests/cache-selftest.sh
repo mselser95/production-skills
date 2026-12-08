@@ -385,6 +385,12 @@ s_swnorun()    { sub redis/streams/observability/RUNBOOK.md 's/^## StreamsSweepS
 s_swghost()    { printf 'streams_janitor_ghost_total   # dashboard-only\n' >> "$D/redis/streams/observability/required-metrics-janitor.txt"; touch_ redis/streams/observability/required-metrics-janitor.txt; }
 s_swunlisted() { sub redis/streams/observability/required-metrics-janitor.txt '/^streams_janitor_sweep_last_success_timestamp_seconds/d'; }
 s_swnofail()   { sub redis/streams/client/streamq.py '/^                self\.metrics\.failed\(\)/d'; }
+s_jdalert()    { sub redis/observability/alerts/streams.rules.yml 's/alert: StreamsSweepJanitorDown$/alert: StreamsSweepJanitorGone/'; }
+s_jdexpr()     { sub redis/observability/alerts/streams.rules.yml 's/expr: up\{job="streams-janitor"\} == 0/expr: up{job="streams-janitor"} == 1/'; }
+s_jdnofor()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepJanitorDown$/,/runbook_anchor/{/for: 10m/d}'; }
+s_jdnoquiet()  { sub redis/observability/alerts/streams.rules.test.yml '/alertname: StreamsSweepJanitorDown$/{n;s/exp_alerts: \[\]/exp_alerts:\n          - exp_labels: {severity: warning}/}'; }
+s_jdnorun()    { sub redis/streams/observability/RUNBOOK.md 's/^## StreamsSweepJanitorDown/## StreamsSweepJanitorGone/'; }
+s_vernodown()  { sub redis/streams/client/streamq.py 's/if have is not None and have > LIB_VERSION:/if False:/'; }
 s_janfcallgone() { sub $S_ACL '/^user janitor /s/ \+fcall\|sweep_consumer//'; }
 s_janfcallbare() { sub $S_ACL '/^user janitor /s/\+fcall\|sweep_consumer/+fcall/'; }
 s_janeval()    { sub $S_ACL '/^user janitor /s/$/ +eval/'; }
@@ -489,6 +495,12 @@ mut "streams: StreamsSweepStale has no RUNBOOK section" STREAMS-OBS s_swnorun
 mut "streams: a listed sweep series nothing produces"  STREAMS-SWEEPMETRIC s_swghost
 mut "streams: the alert reads a series the list lacks" STREAMS-SWEEPMETRIC s_swunlisted
 mut "streams: a failed sweep is not counted"           STREAMS-SWEEPMETRIC s_swnofail
+mut "streams: StreamsSweepJanitorDown renamed away"  STREAMS-OBS s_jdalert
+mut "streams: StreamsSweepJanitorDown reads the wrong condition" STREAMS-SWEEPMETRIC s_jdexpr
+mut "streams: StreamsSweepJanitorDown loses its for:" STREAMS-SWEEPMETRIC s_jdnofor
+mut "streams: StreamsSweepJanitorDown has no quiet promtool case" STREAMS-SWEEPMETRIC s_jdnoquiet
+mut "streams: StreamsSweepJanitorDown has no RUNBOOK section" STREAMS-OBS s_jdnorun
+mut "streams: a newer server library is replaced (downgrade)" STREAMS-LIBVER s_vernodown
 mut "streams: janitor loses +fcall|sweep_consumer"    STREAMS-ACL-CMD s_janfcallgone
 mut "streams: janitor gets a bare +fcall"             STREAMS-ACL-CMD s_janfcallbare
 mut "streams: janitor +eval"                          STREAMS-ACL-DESTROY s_janeval

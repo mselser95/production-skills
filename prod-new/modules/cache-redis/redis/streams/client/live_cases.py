@@ -782,6 +782,19 @@ def case_libver(admin):
         n0 = len(loads)
         r = jl.sweep_consumers(s, "g", idle_ms=300)
         ok(c, len(loads) == n0 + 1 and len(r["removed"]) == 2 and version_on_server() == q.LIB_VERSION, "B: %s replaced by the loader, then used (version %s)" % (label, version_on_server()))
+    # B2. a server NEWER than this client (another client version rolled out first): never downgraded, never used
+    v_new = lua.replace("local LIB_VERSION = %d" % q.LIB_VERSION, "local LIB_VERSION = %d" % (q.LIB_VERSION + 1))
+    admin.cmd("FUNCTION", "LOAD", "REPLACE", v_new)
+    s, ks = stream_with_idle("lv-n")
+    n0 = len(loads)
+    try:
+        jl.sweep_consumers(s, "g", idle_ms=300)
+        raised = None
+    except q.LibraryError as e:
+        raised = e
+    ok(c, raised is not None and str(q.LIB_VERSION + 1) in str(raised) and str(q.LIB_VERSION) in str(raised) and len(loads) == n0 and version_on_server() == q.LIB_VERSION + 1 and len(names(s)) == 2,
+       "B2: a newer library (version %d) on the server: LibraryError names both versions, the loader was not called, the newer library stays, nothing deleted" % (q.LIB_VERSION + 1))
+    admin.cmd("FUNCTION", "LOAD", "REPLACE", lua)
     # C. the library vanishes between the version check and the call (restart without it, failover): reload once, retry once
     s, ks = stream_with_idle("lv-c", 3)
     n0, hit = len(loads), []

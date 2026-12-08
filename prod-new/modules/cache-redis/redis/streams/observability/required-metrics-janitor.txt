@@ -4,3 +4,4 @@
 # Scrape job label: streams-janitor.
 streams_janitor_sweep_last_success_timestamp_seconds   # alert StreamsSweepStale (the janitor's process start until the first completed sweep)
 streams_janitor_sweep_failures_total                   # dashboard-only: sweeps that raised; read it to tell "failing" from "not running"
+up                                                     # alert StreamsSweepJanitorDown (the scrape target of job streams-janitor; a Prometheus built-in, not rendered by the client)

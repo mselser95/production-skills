@@ -119,6 +119,12 @@ ACL), or give the janitor a `library_loader` that does it with an operator crede
 (`ACL LOG`), the idle bound below the floor (`ValueError`). Meanwhile dead consumer names pile up and the no-consumer alerts read them as
 alive. Nothing is lost by the delay.
 
+## StreamsSweepJanitorDown
+A janitor's scrape target (`up{job="streams-janitor"}`) has been down for 10m. StreamsSweepStale cannot cover this alone: with several janitors, a dead one's
+series disappears after the staleness window while another janitor's series keeps `absent()` false, so nothing fires for the dead one. Check the process
+and its /metrics endpoint (the host serves `SweepMetrics.render()`), then its connection and credential (`ACL LOG`). If the janitor was retired on purpose,
+remove its target from the scrape configuration; the alert does not fire for a target that is no longer configured.
+
 ## StreamsDeadLetters
 Entries exceeded the delivery cap or the handler rejected them. Each dead-letter entry carries
 `orig_id`, `orig_stream`, `group`, `reason`, `deliveries` and the payload as `orig.<field>`.

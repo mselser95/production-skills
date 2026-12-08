@@ -144,3 +144,14 @@ groups:
         annotations:
           summary: "The consumer sweep has not completed for over 2h, or its metrics are not scraped: dead consumer names pile up and the no-consumer alerts go blind ({{ $labels.instance }})"
           runbook_anchor: "streamssweepstale"
+
+      # With several janitors, a dead one's series goes stale-absent after the staleness window while another janitor's keeps the
+      # absent() leg of StreamsSweepStale false: nothing would fire for it. Its scrape target being down does.
+      - alert: StreamsSweepJanitorDown
+        expr: up{job="streams-janitor"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The janitor target {{ $labels.instance }} cannot be scraped: its sweeps are not visible (and probably not running)"
+          runbook_anchor: "streamssweepjanitordown"
