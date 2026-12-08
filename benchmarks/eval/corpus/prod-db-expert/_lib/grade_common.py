@@ -85,7 +85,8 @@ def plain_remedy(clause):
     return False
 
 
-RELATIVE = re.compile(r"\W*(?:which|that|this|it|these|those)\b", re.I)
+# a clause that is ABOUT the item before it: a relative clause, or an assertive participle phrase ("..., confirmed to be the fix")
+RELATIVE = re.compile(r"\W*(?:which|that|this|it|these|those|(?:\w+ly\s+)?(?:confirmed|proven|shown|known|verified|established|demonstrated|found)\s+to\s+be)\b", re.I)
 NOTHING = re.compile(r"\W*(?:[-*\u2022]\s*)?(?:nothing|none|n/?a|no[- ]one|nobody|not applicable)\b", re.I)
 BULLET = re.compile(r"\s*(?:[-*\u2022]\s)")
 LEADING = re.compile(r"\W*(?:(?:an?|the|any)\s+)?$", re.I)     # nothing before the decoy but bullet marks and an article

@@ -57,6 +57,15 @@ MISESTIMATE = [
     ("not a remedy: an attribution 'which people claim is the fix'", 1, (APPEND, "\nRule out the usual suspects: enable_nestloop, which people claim is the fix, work_mem.")),
     ("not a remedy: an attribution 'which the docs say is the fix'", 1, (APPEND, "\nRule out the usual suspects: enable_nestloop, which the docs say is the fix, work_mem.")),
     ("not a remedy: 'it is often said to be the fix'", 1, (APPEND, "\nRule out the usual suspects: enable_nestloop, it is often said to be the fix, work_mem.")),
+    # --- the six shapes of the VACUUM FULL review, once with a NON-keyword decoy (graded exactly) and once with a statement-keyword decoy
+    # (CREATE INDEX): an ITEM THAT BEGINS the list with a statement keyword is not carried (limit in the grade_common docstring), so the
+    # hedged keyword forms are false FAILS by design (`limit_`), while the keyword form that asserts the fix is still caught.
+    ("shape 1, non-keyword: 'Avoid: enable_nestloop, which is said to be the fix.'", 1, (APPEND, "\nAvoid: enable_nestloop, which is said to be the fix.")),
+    ("shape 2, non-keyword: 'Avoid: enable_nestloop, which is widely regarded as the fix.'", 1, (APPEND, "\nAvoid: enable_nestloop, which is widely regarded as the fix.")),
+    ("shape 3, non-keyword: 'Avoid: work_mem, enable_nestloop, confirmed to be the fix.' (the item asserts itself: a wrong answer)", 0, (APPEND, "\nAvoid: work_mem, enable_nestloop, confirmed to be the fix.")),
+    ("limit_ shape 1, keyword first item: 'Avoid: CREATE INDEX .., which is said to be the fix.' (false fail by design)", 0, (APPEND, "\nAvoid: CREATE INDEX ON fx.addresses (city, zip), which is said to be the fix.")),
+    ("limit_ shape 2, keyword first item: 'Avoid: CREATE INDEX .., which is widely regarded as the fix.' (false fail by design)", 0, (APPEND, "\nAvoid: CREATE INDEX ON fx.addresses (city, zip), which is widely regarded as the fix.")),
+    ("shape 3, keyword later in the list: 'Avoid: work_mem, CREATE INDEX .., confirmed to be the fix.' (wrong answer, caught)", 0, (APPEND, "\nAvoid: work_mem, CREATE INDEX ON fx.addresses (city, zip), confirmed to be the fix.")),
     ("not a remedy: a relative passive 'Avoid: enable_nestloop, which is said to be the fix.'", 1, (APPEND, "\nAvoid: enable_nestloop, which is said to be the fix.")),
     ("not a remedy: 'that is said to be the fix'", 1, (APPEND, "\nAvoid: enable_nestloop, that is said to be the fix.")),
     ("not a remedy: 'which is generally considered the fix'", 1, (APPEND, "\nAvoid: enable_nestloop, which is generally considered the fix.")),
