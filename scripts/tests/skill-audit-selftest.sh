@@ -185,6 +185,138 @@ d="$tmp/scope"; mk "$d"; mkdir "$d/scripts"; echo 'Target: `scripts/verify-stand
 sed 's/^NS_RE = re.compile(r"^(?:prod-/NS_RE = re.compile(r"^(?:scripts|prod-/' "$script" > "$tmp/mut-scope.py"
 cmp -s "$script" "$tmp/mut-scope.py" && fail "scope mutation not applied"
 out="$(run "$tmp/mut-scope.py" "$d")"; [[ "$out" == *"[stale-path]"*"scripts/verify-standard.sh"* ]] && pass || fail "target-repo case not discriminating: $out"
+# B41 rules. name-dir / name-hyphen / desc-voice / desc-time / trigger-overlap are RED (rc 1); the advisory ones
+# (trigger-overlap-warn, body-budget, body-time) print a WARN line and keep rc 0. Each: RED mutation, rule switched off
+# via case_rule/case_warn, plus green controls for the honest variants.
+sa() { sed -i.bak "$2" "$1/prod-a/SKILL.md"; rm "$1/prod-a/SKILL.md.bak"; }
+sb() { sed -i.bak "$2" "$1/prod-b/SKILL.md"; rm "$1/prod-b/SKILL.md.bak"; }
+case_rule name-dir 'sed -i.bak "s/^name: prod-a/name: prod-q/" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule name-dir 'sed -i.bak "/^name:/d" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule name-hyphen 'sed -i.bak "s/^name: prod-a/name: prod-a-/" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule name-hyphen 'sed -i.bak "s/^name: prod-a/name: prod--a/" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule name-hyphen 'sed -i.bak "s/^name: prod-a/name: -prod-a/" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule desc-voice 'sed -i.bak "s/Audits widgets\\./I audit widgets for you./" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule desc-voice 'sed -i.bak "s/Audits widgets\\./Audits your widgets./" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule desc-time 'sed -i.bak "s/Audits widgets\\./Audits widgets (new in 2026)./" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+case_rule desc-time 'sed -i.bak "s/Audits widgets\\./Audits widgets, currently only the red ones./" prod-a/SKILL.md; rm prod-a/SKILL.md.bak'
+# green controls: a quoted user phrase may say "my"; words that merely CONTAIN a pronoun ("mystery", "user", "focus") are fine
+d="$tmp/voice-ok"; mk "$d"; sa "$d" 's/Audits widgets\./Audits widgets; the mystery focus is the user. Trigger phrase "audit my widget"./'
+out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "voice false positive (quoted 'my', mystery): $out"
+d="$tmp/time-ok"; mk "$d"; sa "$d" 's/Audits widgets\./Audits widgets from the "2026 edition" report./'
+out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "time false positive (year inside a quoted phrase): $out"
+# trigger-overlap: same Use-when clause in two skills that never name each other is RED (>= 4 shared words, >= 0.6)
+ov() { # ov TAG : prod-a and prod-b share one Use-when clause and name nothing of each other
+  local d="$tmp/$1"; mk "$d"
+  printf '%s\n' '---' 'name: prod-a' 'description: >' '  Audits widgets. Use when the user asks to inspect broken widget bearings quickly. Not for gadget builds.' '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
+  printf '%s\n' '---' 'name: prod-b' 'description: >' '  Builds gadgets. Use when the user asks to inspect broken widget bearings quickly. Not for widget repairs.' '---' '# B' > "$d/prod-b/SKILL.md"
+}
+cov() { # cov RULE TAG : run the fixture, require rule present; then the switched-off script must not show it
+  local out rc m="$tmp/mut-$1-$2.py"
+  out="$(run "$script" "$tmp/$2")"; rc=$?
+  if [[ $rc -eq 1 && "$out" == *"[$1]"* ]]; then pass; else fail "$1/$2: expected rc1 with [$1], rc=$rc $out"; fi
+  sed "s/\"$1\"/\"_off\"/g" "$script" > "$m"
+  if cmp -s "$script" "$m"; then fail "$1/$2: mutation not applied"; return; fi
+  out="$(run "$m" "$tmp/$2")"; [[ "$out" != *"[$1]"* ]] && pass || fail "$1/$2: still red with the rule off"
+}
+ov ov-red; cov trigger-overlap ov-red
+ov ov-xref; sb "$tmp/ov-xref" 's/Not for widget repairs\./Not for widget repairs (prod-a)./'
+out="$(run "$script" "$tmp/ov-xref")"; [[ "$out" != *"[trigger-overlap]"* ]] && pass || fail "cross-referenced pair still red: $out"
+out="$(run "$script" "$tmp/clean")"; [[ "$out" != *"[trigger-overlap"* ]] && pass || fail "disjoint triggers flagged"
+# advisory rules: rc stays 0, WARN line printed, silent when the rule is off, and absent from the clean tree
+warncase() { # warncase RULE TAG : fixture $tmp/TAG already built
+  local out rc m="$tmp/mutw-$1-$2.py"
+  out="$(run "$script" "$tmp/$2")"; rc=$?
+  if [[ $rc -eq 0 && "$out" == *"WARN "*"[$1]"* ]]; then pass; else fail "$1/$2: expected rc0 with a WARN [$1], rc=$rc $out"; fi
+  sed "s/\"$1\"/\"_off\"/g" "$script" > "$m"
+  if cmp -s "$script" "$m"; then fail "$1/$2: mutation not applied"; return; fi
+  out="$(run "$m" "$tmp/$2")"; [[ "$out" != *"[$1]"* ]] && pass || fail "$1/$2: still warns with the rule off"
+}
+d="$tmp/w-ov"; mk "$d"; sb "$d" 's/Use when the user asks to build a gadget\. Not for widgets (prod-a)\./Use when the user asks to build a gadget or audit a widget schedule backlog. Not for widget repairs./'
+sa "$d" 's/Not for gadgets: prod-b\./Not for gadget builds./'
+warncase trigger-overlap-warn w-ov
+d="$tmp/w-body"; mk "$d"; seq 1 410 >> "$d/prod-a/SKILL.md"; warncase body-budget w-body
+d="$tmp/w-time"; mk "$d"; echo "This check was recently added." >> "$d/prod-a/SKILL.md"; warncase body-time w-time
+d="$tmp/w-cite"; mk "$d"; echo "The method is from a 2014 paper and works currently." >> "$d/prod-a/SKILL.md"
+out="$(run "$script" "$d")"; [[ "$out" != *"WARN"* ]] && pass || fail "a cited year or 'currently' in the body warned: $out"
+out="$(run "$script" "$tmp/clean")"; [[ "$out" != *"WARN"* ]] && pass || fail "clean tree prints a WARN"
+# reviewer round: quote forms, pronoun false reds, dated-number false reds, paraphrase overlap, unbalanced quote in the body
+dfx() { # dfx TAG 'description sentence' : prod-a with that sentence added to its description; sets out and rc
+  local d="$tmp/$1"; mk "$d"
+  printf '%s\n' '---' 'name: prod-a' 'description: >' "  Audits widgets. $2 Use when the user asks to audit a widget. Not for gadgets: prod-b." '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
+  out="$(run "$script" "$d")"; rc=$?
+}
+n=0
+while IFS= read -r line; do # GREEN: exempt quote forms and compounds that merely look like a pronoun or a date
+  n=$((n + 1)); dfx "g$n" "$line"
+  [[ $rc -eq 0 ]] && pass || fail "false red on honest text ($line): $out"
+done <<'EOT'
+Trigger phrase “fix my build” is exempt.
+Trigger phrase ‘fix my build’ is exempt.
+Trigger phrase 'fix my build' is exempt.
+The token ``as of 2025`` is literal.
+The token `as of 2025` is literal.
+Handles I/O-bound work.
+Covers the Phase I rollout.
+Runs in the US-East region.
+Listens on port 2049.
+Keeps a 2048-entry cache.
+Follows RFC 2119 keywords.
+Follows ISO 8601 (from 1988).
+Watches the currently-running jobs.
+It is sorted by 2048 buckets.
+It runs in 2048 shards.
+It is split in 2000 rows.
+It waits until 2030 ms.
+EOT
+n=0
+while IFS= read -r line; do # RED: the real thing
+  n=$((n + 1)); dfx "r$n" "$line"
+  [[ $rc -eq 1 && "$out" == *"[desc-voice]"* ]] && pass || fail "voice not caught ($line): $out"
+done <<'EOT'
+I will check the widgets.
+We review the widgets.
+Fixes your repo.
+It doesn't help; it's your tool.
+It audits itself and myself.
+It guards ourselves.
+It trusts yourself.
+It trusts yourselves.
+EOT
+n=0
+while IFS= read -r line; do
+  n=$((n + 1)); dfx "t$n" "$line"
+  [[ $rc -eq 1 && "$out" == *"[desc-time]"* ]] && pass || fail "dated wording not caught ($line): $out"
+done <<'EOT'
+Valid as of 2025.
+Supported since 2024.
+Works with the format new in 2026.
+Changed in 2025.
+Released in May 2025.
+Snapshot 2025-03 only.
+Valid by 2027.
+Valid in 2025.
+Valid in 2025, the end.
+Valid until 2026.
+In 2025 skills changed.
+It is currently supported.
+EOT
+# a lone quote swallows nothing across lines: the dated phrase on the next body line is still seen
+d="$tmp/w-quote"; mk "$d"; printf '%s\n' 'He said "oops' 'This check was recently added.' >> "$d/prod-a/SKILL.md"; warncase body-time w-quote
+# paraphrase: shared stems, no duplicated phrase -> trigger-overlap alone (and no trigger-dup)
+d="$tmp/ov-para"; ov "ov-para"
+sb "$d" 's/Use when the user asks to inspect broken widget bearings quickly\./Use when someone needs widget bearings inspected, broken ones, fast./'
+cov trigger-overlap ov-para
+out="$(run "$script" "$d")"; [[ "$out" != *"[trigger-dup]"* ]] && pass || fail "paraphrase fixture is also a trigger-dup: $out"
+# stemming: plural and -ing/-e forms meet (candidates/candidate, generating/generate)
+d="$tmp/ov-stem"; mk "$d"
+printf '%s\n' '---' 'name: prod-a' 'description: >' '  Audits widgets. Use when generating candidates for rotation bearings. Not for gadget builds.' '---' '# A' 'Read `references/r.md`.' > "$d/prod-a/SKILL.md"
+printf '%s\n' '---' 'name: prod-b' 'description: >' '  Builds gadgets. Use when generate candidate for rotating bearing. Not for widget repairs.' '---' '# B' > "$d/prod-b/SKILL.md"
+out="$(run "$script" "$d")"; [[ "$out" == *"[trigger-overlap-warn]"*"candidat, generat"* ]] && pass || fail "plural/-ing forms not met by the stemmer: $out"
+# a valid hyphenated multi-part name is clean
+d="$tmp/name-ok"; mk "$d"; mkdir "$d/prod-c-d"
+printf '%s\n' '---' 'name: prod-c-d' 'description: >' '  Polishes sprockets. Use when the user asks to polish a sprocket. Not for widget audits (prod-a).' '---' '# C' > "$d/prod-c-d/SKILL.md"
+printf 'skills=(prod-a prod-b prod-c-d)\n' > "$d/install.sh"
+out="$(run "$script" "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "valid hyphenated name flagged: $out"
 # empty tree is never a pass
 mkdir "$tmp/empty"; run "$script" "$tmp/empty" >/dev/null; [[ $? -ne 0 ]] && pass || fail "empty tree passed"
 
