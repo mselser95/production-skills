@@ -32,6 +32,7 @@ BEHAVIOUR_CASES=9
 # SELFTEST_JOBS=<n> is the width (default nproc, at most 4; 1 = serial). SELFTEST_ONLY=<regex> runs only the cases whose call text (rule and label) matches, and fails when it matches none.
 # The pool is a FIFO of tokens (no `wait -n`); a job's EXIT trap returns its token. SELFTEST_COUNT_ONLY=1 spawns nothing: the case helpers only count.
 # On a bash without BASHPID (3.2) the control takeover does not fire: a dead control owner ends in the 300 s "did not finish" message, loud and not silent.
+# The control lock is a noclobber redirect because `mkdir` from uutils coreutils (the Ubuntu 26.04 CI image) can report success to several racing callers.
 JD=$SCRATCH/jobs; CTL_D=; JN=0; JP=(); JDESC=(); QK=(); QV=(); QP=0; CTLD=$JD/ctl
 if [ "$CNT" != 1 ]; then
   mkdir -p "$CTLD"
@@ -103,15 +104,18 @@ flush_jobs() {
 }
 # ctl KEY RUNFN ARGS: the control, asked ONCE per KEY across all jobs. The first job to ask runs RUNFN (and records its pid); the others wait for the verdict in $CTLD ($d/why holds the reason).
 # A job that owns the control and dies without a verdict is replaced: one waiter takes it over.
+# lock_take FILE: an atomic first-one-wins (a noclobber redirect opens with O_EXCL; no external tool, no mkdir)
+lock_take() { ( set -C; : >"$1" ) 2>/dev/null; }
 ctl() {
   local k=$1 h d i me=${BASHPID:-$$} op; shift
   h=$(printf '%s' "$k" | cksum); h=${h// /-}; d=$CTLD/$h; CTL_D=$d
-  if mkdir "$d" 2>/dev/null; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+  mkdir -p "$d"
+  if lock_take "$d/lock"; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
   for ((i = 0; i < 3000; i++)); do
     [ -e "$d/ok" ] && return 0
     [ -e "$d/bad" ] && return 1
     op=$(cat "$d/pid" 2>/dev/null)
-    if [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null && mkdir "$d/claim-$op" 2>/dev/null; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+    if [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null && lock_take "$d/claim-$op"; then [ -e "$d/ok" ] && return 0; [ -e "$d/bad" ] && return 1; echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
     /bin/sleep 0.1
   done
   echo "control $k did not finish within 300 s (its job is slow or hung)" >"$d/why.late"; return 1
