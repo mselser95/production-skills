@@ -124,7 +124,7 @@ prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	.	tool:ln	tool
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	.	tool:docker	tool:env
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	.
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	.
-prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	.
+prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	.	tool:cksum	tool:getconf	tool:mkfifo	tool:nproc
 scripts/tests/assembled-unit-broker-cache-selftest.sh	.
 scripts/tests/assembled-unit-db-selftest.sh	.
 scripts/tests/assembled-unit-mongo-verify-selftest.sh	.

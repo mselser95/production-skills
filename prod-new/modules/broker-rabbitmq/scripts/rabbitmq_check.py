@@ -4,11 +4,15 @@
   python3 -I -B rabbitmq_check.py <module-root> [--manifest]
 
 Prints `RED <rule>: <why>` per violation, nothing else. Exit 0 when none, 1 otherwise.
-Every rule reads COMMENT-STRIPPED text, so a phrase in a comment can neither satisfy nor trip it.
-Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate.
+Which rules read what: the rules over image.lock, compose.yml, conf, definitions.json (parsed as JSON), alerts, README and Makefile read
+COMMENT-STRIPPED text (a phrase in a comment can neither satisfy nor trip them). The rules over scripts/rabbitmq-live.sh read shell text
+with comments dropped and quoted strings blanked, and read function bodies and case arms up to their matching brace / `;;`. The rules over
+scripts/amqp_probe.py (prefetch, confirms or transactions, manual ack) read its SYNTAX TREE (ast), not its text.
+Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate: they catch honest drift (a drill
+dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
 Alert-test cases are read only in the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`); block-style cases are not seen.
 """
-import datetime, json, os, re, sys
+import ast, datetime, json, os, re, sys
 
 root = os.path.abspath(sys.argv[1])
 manifest = "--manifest" in sys.argv[2:]
@@ -85,7 +89,7 @@ for ln in rd("image.lock").split("\n"):
     m = re.match(r"^([A-Za-z0-9_./-]+)\s*=\s*(.*)$", ln.strip())
     if m and not ln.lstrip().startswith("#"):
         lock[m.group(1)] = m.group(2).strip()
-for k in ("server", "prometheus"):
+for k in ("server", "prometheus", "cli"):
     img, tag, dg = lock.get(k + ".image", ""), lock.get(k + ".tag", ""), lock.get(k + ".digest", "")
     if not img or not tag:
         red("pins", "%s: image or tag missing in image.lock" % k)
@@ -95,7 +99,7 @@ for k in ("server", "prometheus"):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", dg):
         red("pins", "%s: digest is not sha256:<64 hex>" % k)
 for k, v in lock.items():
-    if k.startswith("server.digest.") and not re.fullmatch(r"sha256:[0-9a-f]{64}", v):
+    if re.match(r"(server|cli)\.digest\.", k) and not re.fullmatch(r"sha256:[0-9a-f]{64}", v):
         red("pins", "%s is not sha256:<64 hex>" % k)
 if not lock.get("server.tag", "").startswith(lock.get("server.version", "\0")):
     red("pins", "server.tag does not match server.version")
@@ -105,6 +109,22 @@ try:
         red("pins", "server release is %d days old at verified_utc (minimum 7)" % age)
 except (KeyError, ValueError) as e:
     red("pins", "verified_utc / server.release_utc missing or not YYYY-MM-DD: %s" % e)
+try:
+    age = (datetime.date.fromisoformat(lock["verified_utc"]) - datetime.date.fromisoformat(lock["cli.release_utc"])).days
+    if age < 7:
+        red("pins", "cli (client) image is %d days old at verified_utc (minimum 7)" % age)
+except (KeyError, ValueError) as e:
+    red("pins", "cli.release_utc missing or not YYYY-MM-DD: %s" % e)
+# staleness: the server AND client pins carry one verified_utc; a lock not re-verified for more than a year is red (UTC today, whole days)
+try:
+    stale = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.date.fromisoformat(lock["verified_utc"])).days
+    if stale > 365:
+        red("pins", "image.lock verified_utc is %d days old (limit 365): re-verify the server and client pins and bump verified_utc" % stale)
+except (KeyError, ValueError):
+    pass
+for k in ("cli.digest.linux/amd64", "cli.digest.linux/arm64"):
+    if k not in lock:
+        red("pins", "%s missing in image.lock" % k)
 
 # ---- compose --------------------------------------------------------------------------------------
 compose = strip_hash(rd("compose.yml"))
@@ -497,9 +517,165 @@ for f in ("rabbitmq-live.sh", "rabbitmq-verify.sh"):
             if tok not in sh:
                 red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
 probe = strip_hash(open(os.path.join(root, "scripts", "amqp_probe.py")).read()) if os.path.isfile(os.path.join(root, "scripts", "amqp_probe.py")) else ""
-for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked"):
+for sc in ("plain-refused", "bad-auth", "acl", "publish", "drain", "poison", "blocked", "nack", "prefetch", "crash", "authz", "monitor", "reshape"):
     if '"%s"' % sc not in probe:
         red("live-wiring", "amqp_probe.py lacks the scenario %s" % sc)
+
+# ---- the live lane's drills, client pin and probe discipline (text rules: honest drift, not a sandbox) ----
+
+
+def sh_clean(text):
+    """Shell text with comments dropped and the CONTENT of '...' / "..." strings blanked (quotes kept), so an echo'd or quoted copy of a
+    drill line can neither satisfy nor trip a rule that reads structure."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            while i < n and text[i] != "\n":
+                i += 1
+        elif c in "'\"":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if (c == '"' and text[j] == "\\") else 1
+            out.append(c + "_" * max(0, j - i - 1) + c)
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+try:
+    live_raw = open(os.path.join(root, "scripts", "rabbitmq-live.sh")).read()
+except OSError:
+    live_raw = ""
+live = strip_hash(live_raw)
+lives = sh_clean(live_raw)
+if "RABBITMQ_LIVE_CLIENT_IMAGE" in live:
+    red("pins", "rabbitmq-live.sh takes its client image from the environment: it must be the digest-pinned cli.* of image.lock")
+for key in ("cli.image", "cli.tag", "cli.digest"):
+    if key not in live:
+        red("pins", "rabbitmq-live.sh does not build the client image from %s in image.lock" % key)
+if "@sha256:" not in live:
+    red("pins", "rabbitmq-live.sh no longer refuses a client image that is not pinned by digest")
+for tok, why in (("cl nack ", "the overflow nack drill"), ("cl prefetch ", "the prefetch drill"), ("cl crash ", "the consumer-crash / redelivery / dedup drill"),
+                 ("cl authz ", "the app authorisation drill"), ("cl monitor ", "the monitor authorisation drill"), ("part_mutants()", "the policy live mutants"),
+                 ("part_mutants_drills()", "the drill live mutants"), ("part_mutants_prefetch()", "the prefetch live mutants"), ("part_mutants_consumers()", "the consumer live mutants"), ("part_mutants_authz()", "the authorisation live mutants"),
+                 ("import_definitions", "the restore of the declared definitions after a mutant"), ("expect_red", "the mutant/control bracket")):
+    if tok not in live:
+        red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
+
+
+def fn_body(text, name):
+    """Body of `name() {` up to its matching `}`; the brace may sit on the next line."""
+    m = re.search(r"(?m)^%s\(\)\s*\{" % re.escape(name), text)
+    if not m:
+        return None
+    depth, i = 1, m.end()
+    while i < len(text) and depth:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    return text[m.end():i - 1] if depth == 0 else None
+
+
+def case_arms(text):
+    """[(alternatives, body)] of every `case ... in ... esac` block: an arm ends at its `;;`, wherever the newlines fall."""
+    arms = []
+    for blk in re.finditer(r"(?s)\bcase\s+\S+\s+in\b(.*?)\besac\b", text):
+        for arm in blk.group(1).split(";;"):
+            m = re.match(r"\s*([^)\n]*)\)(.*)$", arm, re.S)
+            if m:
+                arms.append(([a.strip() for a in m.group(1).split("|")], m.group(2)))
+    return arms
+
+
+# the drills must be CALLED by part_drills, and each lane must be dispatched (and `all` must run the four live parts)
+pd = fn_body(lives, "part_drills")
+for dn in ("d_nack", "d_poison", "d_prefetch", "d_crash", "d_authz", "d_monitor"):
+    if pd is None or not re.search(r'(?m)^\s*drill\s+"[^"]*"\s+%s\b' % dn, pd):
+        red("live-wiring", "part_drills() does not run the drill %s" % dn)
+for lane, fnname in (("auth", "part_auth"), ("delivery", "part_delivery"), ("alarm", "part_alarm"), ("drills", "part_drills"), ("mutants", "part_mutants"),
+                     ("mutants-drills", "part_mutants_drills"), ("mutants-prefetch", "part_mutants_prefetch"), ("mutants-consumers", "part_mutants_consumers"), ("mutants-authz", "part_mutants_authz")):
+    if not any(lane in alts and re.search(r"\b%s\b" % fnname, body) for alts, body in case_arms(lives)):
+        red("live-wiring", "rabbitmq-live.sh no longer dispatches the part %s to %s" % (lane, fnname))
+allm = [body for alts, body in case_arms(lives) if "all" in alts and "part_" in body]
+for fnname in ("part_auth", "part_delivery", "part_alarm", "part_drills"):
+    if not allm or not re.search(r"\b%s\b" % fnname, allm[0]):
+        red("live-wiring", "the `all` part no longer runs %s" % fnname)
+# each mutant lane must carry its mutants INSIDE its own function
+for fnname, toks in (("part_mutants_drills", ("d_nack", "d_poison")), ("part_mutants_prefetch", ("d_prefetch",)), ("part_mutants_consumers", ("d_crash",)), ("part_mutants_authz", ("d_authz", "d_monitor"))):
+    body = fn_body(lives, fnname)
+    for t in toks:
+        if body is None or not re.search(r'expect_red\s+"[^"]*"\s+%s\b' % t, body):
+            red("live-wiring", "%s() has no live mutant for %s" % (fnname, t))
+eb = fn_body(lives, "expect_red") or ""
+ib = fn_body(lives, "inv") or ""
+for v in ("before", "after"):
+    if not re.search(r"\b%s=\$\(inv\)\s*\|\|" % v, eb):
+        red("live-wiring", "expect_red() does not fail when the %s inventory read fails (two failed reads would compare equal)" % v)
+if ib.count("|| return") < 2 or "-n" not in ib:
+    red("live-wiring", "inv() must fail when a list read fails or comes back empty")
+body = fn_body(lives, "part_mutants")
+for t, n in (("restore_defs", 5), ("restore_queue", 2)):
+    if body is None or len(re.findall(r'expect_red\s+"[^"]*"\s+policy_ok\s+%s\b' % t, body)) < n:
+        red("live-wiring", "part_mutants() has fewer than %d policy mutants restored by %s" % (n, t))
+# the live POLICY assertion must expect exactly what definitions.json declares for the work queue
+for q, d in work:
+    for key in ("delivery-limit", "overflow", "dead-letter-exchange", "dead-letter-strategy"):
+        if key in d and '{<<"%s">>, %s}' % (key, d[key]) not in live:
+            red("live-policy", "rabbitmq-live.sh policy_ok does not expect {<<\"%s\">>, %s} for %s, as definitions.json declares" % (key, d[key], q.get("name")))
+# probe discipline, decided on the AST of amqp_probe.py: a function that consumes needs a basic.qos on the channel somewhere in its call path
+# (itself, a caller or a callee in the module); one that publishes needs confirms OR transactions likewise; the consume frame must leave no-ack at 0
+try:
+    tree = ast.parse(open(os.path.join(root, "scripts", "amqp_probe.py")).read())
+except (OSError, SyntaxError) as e:
+    tree = None
+    red("live-wiring", "amqp_probe.py does not parse: %s" % e)
+if tree is not None:
+    top = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+
+    def uses(fn, attrs):
+        return any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in attrs for c in ast.walk(fn))
+
+    refs = {n: {x.id for x in ast.walk(f) if isinstance(x, ast.Name) and x.id in top and x.id != n} |
+            {x.func.attr for x in ast.walk(f) if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in top and x.func.attr != n}
+            for n, f in top.items()}
+
+    def closure(start, edges):
+        seen, todo = {start}, [start]
+        while todo:
+            for m in edges.get(todo.pop(), ()):
+                if m not in seen:
+                    seen.add(m)
+                    todo.append(m)
+        return seen
+
+    callers = {n: {m for m, r in refs.items() if n in r} for n in top}
+    for n, f in top.items():
+        path = closure(n, refs) | closure(n, callers)
+        if uses(f, {"consume"}) and not any(uses(top[m], {"qos"}) for m in path):
+            red("consumer-prefetch", "amqp_probe.py %s consumes and no function on its call path sets basic.qos (an unbounded prefetch)" % n)
+        if uses(f, {"publish"}) and not any(uses(top[m], {"confirm_select", "tx_select"}) for m in path):
+            red("publisher-confirms", "amqp_probe.py %s publishes and no function on its call path turns on confirms or transactions" % n)
+    noack = None
+    for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+        for meth in (m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "consume"):
+            for c in (x for x in ast.walk(meth) if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "method"):
+                ops, stack = [], [c.args[-1]] if c.args else []
+                while stack:       # flatten the `a + b + c` chain of the method arguments
+                    e = stack.pop()
+                    if isinstance(e, ast.BinOp) and isinstance(e.op, ast.Add):
+                        stack += [e.right, e.left]
+                    else:
+                        ops.append(e)
+                bits = [o.value for o in ops if isinstance(o, ast.Constant) and isinstance(o.value, bytes) and len(o.value) == 1]
+                if len(c.args) >= 3 and isinstance(c.args[1], ast.Constant) and c.args[1].value == 60 and isinstance(c.args[2], ast.Constant) and c.args[2].value == 20 and len(bits) == 1:
+                    noack = bits[0][0]
+    if noack is None or noack & 0x02:
+        red("consumer-ack", "amqp_probe.py Conn.consume must send the basic.consume bits octet with no-ack = 0 (manual ack); found %s" % ("none" if noack is None else hex(noack)))
 if manifest:
     try:
         mj = json.load(open(os.path.join(root, "module.json")))

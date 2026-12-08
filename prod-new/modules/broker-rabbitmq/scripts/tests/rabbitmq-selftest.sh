@@ -21,6 +21,13 @@ if [ $rc -eq 0 ]; then ok "real module: check is green"; else echo "$out" | tail
 # ONE control copy, placed like every mutated copy (a sibling directory), checked green once;
 # each case then copies the control and changes ONE file.
 mkdir -p "$tmp/ctl"; cp -R "$here/." "$tmp/ctl/"
+# CLOCK: no case depends on today's date or on the real lock's literal. The control copy's lock is re-dated to UTC yesterday (releases 30 days
+# before it); the staleness edges and the too-young releases are computed from today in UTC (python3 datetime, the clock the check reads).
+# The first case above runs the REAL lock: it turns red when the real lock is more than 365 days old.
+utc_minus() { python3 -I -c 'import datetime,sys;print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=int(sys.argv[1])))' "$1"; }
+# lockdates <n>: a sed script that dates the lock n days ago (UTC) with both releases 30 days before it
+lockdates() { echo "s/^verified_utc = .*/verified_utc = $(utc_minus "$1")/;s/^server.release_utc = .*/server.release_utc = $(utc_minus $(($1+30)))/;s/^cli.release_utc = .*/cli.release_utc = $(utc_minus $(($1+30)))/"; }
+lockc=$(sed -e "$(lockdates 1)" "$tmp/ctl/rabbitmq/image.lock"); printf '%s\n' "$lockc" > "$tmp/ctl/rabbitmq/image.lock"
 if out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); then ok "control copy (same placement as the mutants): green"; else echo "$out" | tail -n 5; no "control copy not green"; fi
 
 # case <name> <relative file> <@touch | @rm | @append:<text> | @sub:<old>=><new> | sed script> <expected RED text>
@@ -51,7 +58,7 @@ RU=rabbitmq/observability/alerts/rabbitmq.rules.yml; RT=rabbitmq/observability/a
 case_ pins-latest         $LK 's/^server.tag = .*/server.tag = latest/' 'RED pins: server: tag is latest'
 case_ pins-no-digest      $LK 's/^server.digest = .*/server.digest = sha256:abc/' 'RED pins: server: digest'
 case_ pins-arch-digest    $LK 's/^server.digest.linux\/arm64 = .*/server.digest.linux\/arm64 = sha256:zz/' 'RED pins: server.digest.linux/arm64'
-case_ pins-too-young      $LK 's/^server.release_utc = .*/server.release_utc = 2026-12-01/' 'RED pins: server release is'
+case_ pins-too-young      $LK "s/^server.release_utc = .*/server.release_utc = $(utc_minus 7)/" 'RED pins: server release is'
 case_ pins-version-drift  $LK 's/^server.version = .*/server.version = 4.3.8/' 'RED pins: server.tag does not match'
 case_ pins-prom-latest    $LK 's/^prometheus.tag = .*/prometheus.tag = latest/' 'RED pins: prometheus'
 case_ compose-tag-drift   $CP '@sub:rabbitmq:4.4.1-alpine@sha256:c71e=>rabbitmq:4.4.0-alpine@sha256:c71e' 'RED compose-lock'
@@ -195,6 +202,151 @@ case_ closed-missing-conf rabbitmq/conf/rabbitmq.conf '@rm' 'RED closed-world: m
 if [ -n "$MANI" ]; then
   case_ manifest-wrong-id module.json 's/"id": "rabbitmq"/"id": "zz"/' 'RED manifest'
 fi
+
+# ---- second pass: the client pin, the live drills' wiring, the probe discipline -----------------------------------
+LV=scripts/rabbitmq-live.sh; PR=scripts/amqp_probe.py
+case_ pins-cli-latest     $LK 's/^cli.tag = .*/cli.tag = latest/' 'RED pins: cli: tag is latest'
+case_ pins-cli-no-digest  $LK 's/^cli.digest = .*/cli.digest = sha256:abc/' 'RED pins: cli: digest'
+case_ pins-cli-arch       $LK 's/^cli.digest.linux\/arm64 = .*/cli.digest.linux\/arm64 = sha256:zz/' 'RED pins: cli.digest.linux/arm64'
+case_ pins-cli-arch-gone  $LK '/^cli.digest.linux\/amd64/d' 'RED pins: cli.digest.linux/amd64 missing'
+case_ pins-cli-removed    $LK '/^cli\./d' 'RED pins: cli: image or tag missing'
+case_ pins-cli-too-young  $LK "s/^cli.release_utc = .*/cli.release_utc = $(utc_minus 7)/" 'RED pins: cli (client) image is'
+case_ live-client-env     $LV '@append:img=${RABBITMQ_LIVE_CLIENT_IMAGE:-}' 'RED pins: rabbitmq-live.sh takes its client image from the environment'
+case_ live-client-not-lock $LV 's/cli\.digest/other.digest/g' 'RED pins: rabbitmq-live.sh does not build the client image from cli.digest'
+case_ live-client-no-refusal $LV 's/@sha256:/@sha999:/g' 'RED pins: rabbitmq-live.sh no longer refuses a client image'
+case_ live-no-nack-drill  $LV 's/cl nack /cl nackx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the overflow nack drill'
+case_ live-no-prefetch-drill $LV 's/cl prefetch /cl prefetchx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the prefetch drill'
+case_ live-no-crash-drill $LV 's/cl crash /cl crashx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the consumer-crash'
+case_ live-no-authz-drill $LV 's/cl authz /cl authzx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the app authorisation drill'
+case_ live-no-monitor-drill $LV 's/cl monitor /cl monitorx /' 'RED live-wiring: rabbitmq-live.sh no longer runs the monitor authorisation drill'
+case_ live-no-policy-mutants $LV 's/^part_mutants() {/part_mutantsx() {/' 'RED live-wiring: rabbitmq-live.sh no longer runs the policy live mutants'
+case_ live-no-restore     $LV 's/import_definitions/import_defs/g' 'RED live-wiring: rabbitmq-live.sh no longer runs the restore'
+case_ live-mutant-dropped-policy $LV '/expect_red "policy overflow drop-head"/d;/expect_red "policy removed"/d;/expect_red "queue/d' 'RED live-wiring: part_mutants() has fewer than 2 policy mutants restored by restore_queue'
+case_ live-mutant-dropped-prefetch $LV '/expect_red "prefetch drill/d' 'RED live-wiring: part_mutants_prefetch() has no live mutant for d_prefetch'
+case_ live-mutant-dropped-dedup $LV '/expect_red "crash drill/d' 'RED live-wiring: part_mutants_consumers() has no live mutant for d_crash'
+case_ live-policy-limit-drift $DF '@sub:"delivery-limit": 5=>"delivery-limit": 4' 'RED live-policy: rabbitmq-live.sh policy_ok does not expect {<<"delivery-limit">>, 4}'
+case_ live-policy-overflow-drift $LV '@sub:{<<"overflow">>, reject-publish}=>{<<"overflow">>, drop-head}' 'RED live-policy: rabbitmq-live.sh policy_ok does not expect {<<"overflow">>, reject-publish}'
+case_ probe-poison-no-qos $PR '/^    c.qos(a.prefetch)  /d' 'RED consumer-prefetch: amqp_probe.py sc_poison consumes and no function'
+case_ probe-crash-no-confirms $PR "@sub:    p.confirm_select()${NL}    for m in ids:=>    for m in ids:" 'RED publisher-confirms: amqp_probe.py sc_crash publishes and no function'
+case_ probe-auto-ack      $PR '@sub:shortstr(ctag) + b"\x00"=>shortstr(ctag) + b"\x02"' 'RED consumer-ack'
+case_ probe-no-crash      $PR 's/"crash"/"crashx"/g' 'RED live-wiring: amqp_probe.py lacks the scenario crash'
+case_ probe-no-reshape    $PR 's/"reshape"/"reshapex"/g' 'RED live-wiring: amqp_probe.py lacks the scenario reshape'
+
+# green controls: an HONEST variant of each new rule must stay green (a rule that rejects correct code is as bad as a hole)
+green_() {
+  local name=$1 d out rc f1=$2 op1=$3 f2=${4:-} op2=${5:-}
+  k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"
+  for pair in "$f1|$op1" "$f2|$op2"; do
+    [ -n "${pair%%|*}" ] || continue
+    cp "$d/${pair%%|*}" "$d/x.orig"
+    case ${pair#*|} in
+      @append:*) printf '%s\n' "${pair#*|}" | sed 's/^@append://' >> "$d/${pair%%|*}";;
+      @sub:*) c=$(<"$d/${pair%%|*}"); o=${pair#*|}; o=${o#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/${pair%%|*}";;
+      *) sed -e "${pair#*|}" "$d/x.orig" > "$d/${pair%%|*}";;
+    esac
+    if cmp -s "$d/${pair%%|*}" "$d/x.orig"; then rm -f "$d/x.orig"; no "$name: mutation changed nothing"; return; fi
+    rm -f "$d/x.orig"
+  done
+  out=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && [[ $out == *"rabbitmq-check: FAIL 0"* ]]; then ok "$name stays green"
+  else no "$name: rejected an honest variant: $(echo "$out" | head -n 3 | tr '\n' '|')"; fi
+}
+BUMP='s/^cli.tag = .*/cli.tag = 3.14-alpine/;s/^cli.digest = .*/cli.digest = sha256:'$(printf 'a%.0s' $(seq 1 64))'/'
+green_ ctl-cli-bump       $LK "$BUMP"
+green_ ctl-live-policy-stricter $LV 's/{<<"overflow">>, reject-publish}'"'"'/{<<"overflow">>, reject-publish}'"'"' '"'"'{<<"max-length">>, 10000}'"'"'/'
+green_ ctl-live-env-in-comment $LV '@append:# RABBITMQ_LIVE_CLIENT_IMAGE is gone: the client comes from image.lock'
+green_ ctl-probe-new-honest-scenario $PR '@append:def sc_extra(a, r):
+    c = open_conn(a)
+    c.confirm_select()
+    c.publish("orders.ex", "orders.created", b"x")
+    c.qos(1)
+    c.consume("orders.work")'
+
+
+# ---- review round: the drills and lanes must be CALLED (not only mentioned), AST probe rules, staleness, definitions parsing ----------------------
+case_ wire-drill-nack-dropped    $LV '/^  drill ".*" d_nack/d'    'RED live-wiring: part_drills() does not run the drill d_nack'
+case_ wire-drill-poison-dropped  $LV '/^  drill ".*" d_poison/d'  'RED live-wiring: part_drills() does not run the drill d_poison'
+case_ wire-drill-prefetch-dropped $LV '/^  drill ".*" d_prefetch/d' 'RED live-wiring: part_drills() does not run the drill d_prefetch'
+case_ wire-drill-crash-dropped   $LV '/^  drill ".*" d_crash/d'   'RED live-wiring: part_drills() does not run the drill d_crash'
+case_ wire-drill-authz-dropped   $LV '/^  drill ".*" d_authz/d'   'RED live-wiring: part_drills() does not run the drill d_authz'
+case_ wire-drill-monitor-dropped $LV '/^  drill ".*" d_monitor/d' 'RED live-wiring: part_drills() does not run the drill d_monitor'
+case_ wire-lane-out-of-all       $LV 's/part_alarm; down; part_drills;;/part_alarm;;/' 'RED live-wiring: the `all` part no longer runs part_drills'
+case_ wire-lane-alarm-out-of-all $LV 's/part_delivery; down; part_alarm;/part_delivery;/' 'RED live-wiring: the `all` part no longer runs part_alarm'
+case_ wire-dispatch-drills       $LV 's/^  drills) part_drills;;/  drills) true;;/' 'RED live-wiring: rabbitmq-live.sh no longer dispatches the part drills to part_drills'
+case_ wire-dispatch-authz        $LV 's/^  mutants-authz) part_mutants_authz;;/  mutants-authz) true;;/' 'RED live-wiring: rabbitmq-live.sh no longer dispatches the part mutants-authz'
+case_ wire-mutant-nack-dropped   $LV '/expect_red "nack drill/d'    'RED live-wiring: part_mutants_drills() has no live mutant for d_nack'
+case_ wire-mutant-poison-dropped $LV '/expect_red "poison drill/d'  'RED live-wiring: part_mutants_drills() has no live mutant for d_poison'
+case_ wire-mutant-authz-dropped  $LV '/expect_red "authz drill/d'   'RED live-wiring: part_mutants_authz() has no live mutant for d_authz'
+case_ wire-mutant-monitor-dropped $LV '/expect_red "monitor drill/d' 'RED live-wiring: part_mutants_authz() has no live mutant for d_monitor'
+case_ wire-mutant-policy-one-dropped $LV '/expect_red "policy removed"/d' 'RED live-wiring: part_mutants() has fewer than 5 policy mutants restored by restore_defs'
+case_ wire-mutant-moved-to-comment $LV 's/^  expect_red "nack drill/  # expect_red "nack drill/' 'RED live-wiring: part_mutants_drills() has no live mutant for d_nack'
+case_ probe-helper-consume-no-qos $PR '@append:def helper_consume(c):
+    c.consume("orders.work")
+
+
+def sc_x(a, r):
+    c = open_conn(a)
+    helper_consume(c)' 'RED consumer-prefetch: amqp_probe.py helper_consume consumes and no function'
+case_ probe-publish-no-confirms $PR '@append:def sc_z(a, r):
+    c = open_conn(a)
+    c.publish("orders.ex", "orders.created", b"x")' 'RED publisher-confirms: amqp_probe.py sc_z publishes and no function'
+case_ probe-ack-bits-gone $PR 's/shortstr(ctag) + b"\\x00" + table/shortstr(ctag) + table/' 'RED consumer-ack: amqp_probe.py Conn.consume must send the basic.consume bits octet with no-ack = 0 (manual ack); found none'
+case_ probe-noack-with-exclusive $PR 's/shortstr(ctag) + b"\\x00"/shortstr(ctag) + b"\\x06"/' 'RED consumer-ack'
+green_ ctl-helper-consume-qos-in-caller $PR '@append:def helper_consume(c):
+    c.consume("orders.work")
+
+
+def sc_x(a, r):
+    c = open_conn(a)
+    c.qos(2)
+    helper_consume(c)'
+green_ ctl-helper-qos-in-callee $PR '@append:def helper_qos(c):
+    c.qos(1)
+
+
+def sc_y(a, r):
+    c = open_conn(a)
+    helper_qos(c)
+    c.consume("orders.work")'
+green_ ctl-publisher-with-transactions $PR '@append:def sc_tx(a, r):
+    c = open_conn(a)
+    c.tx_select()
+    c.publish("orders.ex", "orders.created", b"x")'
+green_ ctl-consume-tag-renamed $PR 's/ctag/consumer_tag/g'
+green_ ctl-consume-exclusive-bit $PR 's/shortstr(ctag) + b"\\x00"/shortstr(ctag) + b"\\x04"/'
+# the readers tolerate style variants (brace on its own line, an arm split over lines) and ignore quoted copies of the lines they look for
+green_ ctl-style-brace-own-line $LV "@sub:part_drills() {=>part_drills()${NL}{"
+green_ ctl-style-all-arm-split  $LV "@sub:  all) part_auth;=>  all)${NL}  part_auth;"
+green_ ctl-style-drill-line-indented-more $LV "@sub:  drill \"overflow=>    drill \"overflow"
+case_ wire-drill-in-echo-string $LV "s/^  drill \(\".*\" d_nack\)\$/  echo 'drill \1'/" 'RED live-wiring: part_drills() does not run the drill d_nack'
+case_ wire-drill-in-dq-string   $LV "s/^  drill \(\".*\" d_crash\)\$/  echo \"drill \\\\\1\"/" 'RED live-wiring: part_drills() does not run the drill d_crash'
+case_ wire-all-lane-in-string   $LV "s/part_alarm; down; part_drills;;/part_alarm; echo 'part_drills';;/" 'RED live-wiring: the `all` part no longer runs part_drills'
+case_ wire-inv-before-unchecked $LV 's/before=$(inv) ||/before=$(inv); true ||/' 'RED live-wiring: expect_red() does not fail when the before inventory read fails'
+case_ wire-inv-after-unchecked  $LV 's/after=$(inv) ||/after=$(inv); true ||/' 'RED live-wiring: expect_red() does not fail when the after inventory read fails'
+case_ wire-inv-swallows-failure $LV 's/ || return 1$//' 'RED live-wiring: inv() must fail when a list read fails or comes back empty'
+# staleness of the server and client pins: 365 days (UTC) is the last green day, 366 the first red one; every date is computed from today
+case_ pins-stale-edge-over $LK "$(lockdates 366)" 'RED pins: image.lock verified_utc is 366 days old (limit 365)'
+green_ ctl-stale-edge-under $LK "$(lockdates 365)"
+# the probe reads max-length by PARSING definitions.json: key order does not matter; a missing policy fails
+mlen() { python3 -I -B -c 'import sys;sys.path.insert(0,sys.argv[1])
+import amqp_probe as p
+try:
+    print(p.declared_max_length(sys.argv[2]))
+except ValueError as e:
+    print("refused:", e)' "$tmp/ctl/scripts" "$1" 2>&1; }
+python3 -I - "$tmp/ctl/rabbitmq/definitions/definitions.json" "$tmp/reordered.json" "$tmp/nopolicy.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for p in d["policies"]:
+    p["definition"] = dict(reversed(list(p["definition"].items())))
+d["policies"] = list(reversed(d["policies"]))
+json.dump(dict(reversed(list(d.items()))), open(sys.argv[2], "w"), indent=1)
+d["policies"][0]["name"] = d["policies"][1]["name"] = "other"
+json.dump(d, open(sys.argv[3], "w"))
+PY
+[ "$(mlen "$tmp/ctl/rabbitmq/definitions/definitions.json")" = 10000 ] && ok "max-length is parsed from the source definitions: 10000" || no "max-length of the source definitions: $(mlen "$tmp/ctl/rabbitmq/definitions/definitions.json")"
+[ "$(mlen "$tmp/reordered.json")" = 10000 ] && ok "control: policies, keys and members reordered: still 10000" || no "max-length of the reordered definitions: $(mlen "$tmp/reordered.json")"
+out=$(mlen "$tmp/nopolicy.json"); case "$out" in *"no single orders-work policy"*) ok "no orders-work policy: refused";; *) no "no policy was accepted: $out";; esac
 
 # the rendered definitions: render, then `fresh` accepts the render and refuses a hand-edited one
 gen=$tmp/ctl/scripts/rabbitmq_defs.py; rd=$tmp/rendered
