@@ -28,6 +28,14 @@ PROBES = "references/probes/"  # where a skill's RUN scripts are linked; the pat
 # case-insensitive filesystem). `references.md`, `my_references` and a heading do not match.
 DIR_TOKEN_RE = re.compile(r"`((?:[^`\s]*/)?references/?)`"
                           r"|\]\(\s*<?((?:[^)\s>]*/)?references/?)>?(?:\s+[\"'][^)]*)?\s*\)", re.I)
+# ON-DEMAND: `<!-- on-demand: references/a.md references/b.md -->` in SKILL.md declares files the skill loads
+# BY NAME only. Reported, in the file list (so the ratchet still sees them), but their bytes are not gated.
+# Each must also be named in the body (the routing table) and may not be in the read-first paragraph.
+OD_RE = re.compile(r"<!-- on-demand:(.*?)-->", re.S)
+FENCE_RE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.S | re.M)  # a declaration inside a fence is an example, not a declaration
+# Per-file cap for on-demand files: they are not summed, so without a cap one file could grow without
+# bound. 48,000 keeps the largest declared file (sqlserver.md, 41,771) under it with room to grow.
+ONDEMAND_FILE_CAP = 48000
 WRAP_RE = re.compile(r"(references/[A-Za-z0-9_./-]*-)[ \t]*\n[ \t]*")  # path wrapped after a hyphen
 TICK_RE = re.compile(r"`(references/[^`\s]+)`")
 HEADER = ["skill", "SKILL.md lines", "SKILL.md bytes", "eager bytes", "reachable bytes",
@@ -150,7 +158,24 @@ def measure(root, skills=SKILLS):
         size = os.path.getsize(md)
         if lines > MAX_LINES:
             problems[s].append("SKILL.md is %d lines, over the %d-line ceiling (agentskills.io/specification)" % (lines, MAX_LINES))
-        mentioned = []
+        fences = [(m.start(), m.end()) for m in FENCE_RE.finditer(text)]
+        decls = [m for m in OD_RE.finditer(text) if not any(a <= m.start() < b for a, b in fences)]
+        od = set()
+        for m in decls:
+            for tok in m.group(1).split():
+                if re.fullmatch(r"references/[A-Za-z0-9_-][A-Za-z0-9_.-]*", tok) and not dotted(tok):
+                    od.add(tok)
+                else:
+                    problems[s].append("on-demand declaration %r is not a file directly under this skill's references/" % tok)
+        for m in reversed(decls):
+            text = text[:m.start()] + text[m.end():]
+        for tok in sorted(od):
+            real, _ = resolve(root, s, tok)
+            if real is None:
+                problems[s].append("on-demand declaration %s does not resolve to a readable file" % tok)
+            elif os.path.islink(os.path.join(root, s, tok)) or real != os.path.join(os.path.realpath(os.path.join(root, s)), tok):
+                problems[s].append("on-demand declaration %s is a link or an alias: declare the real file, never a path that leads to another" % tok)
+        mentioned, odb = [], 0
         for _, _, p in refs_in(text):
             if p not in mentioned:
                 mentioned.append(p)
@@ -159,7 +184,9 @@ def measure(root, skills=SKILLS):
         for m in DIR_TOKEN_RE.finditer(text):
             tok = m.group(1) or m.group(2)
             problems[s].append("mentioned %s names the whole references directory, which orders every file in it read and cannot be measured: name the files explicitly" % tok)
-        for ref in sorted(mentioned):
+        for p in sorted(od - set(mentioned)):
+            problems[s].append("%s is declared on-demand but not named in the body (the routing table)" % p)
+        for ref in sorted(mentioned, key=lambda r: (r in od, r)):  # undeclared first: an alias cannot shadow a counted file
             if dotted(ref):
                 problems[s].append("mentioned %s has a `.` or `..` segment: name the file by its direct path" % ref)
                 continue
@@ -171,6 +198,10 @@ def measure(root, skills=SKILLS):
                 reach.append(ref)
                 if is_probe(root, s, ref, real):
                     rprobes += n
+                elif ref in od:
+                    odb += n
+                    if n > ONDEMAND_FILE_CAP:
+                        problems[s].append("on-demand %s is %d bytes, over the %d per-file cap: split it" % (ref, n, ONDEMAND_FILE_CAP))
                 else:
                     reach_bytes += n
                     if ref.startswith(PROBES) and ref not in noted:
@@ -193,6 +224,9 @@ def measure(root, skills=SKILLS):
             for p in unticked(para):
                 problems[s].append("the read-first paragraph mentions %s outside backticks; write it as `references/<path>` or the eager rule cannot see it" % p)
             erefs = eager_refs(para)
+            odreal = {resolve(root, s, d)[0] for d in od} - {None}
+            problems[s] += ["the read-first paragraph orders %s, declared on-demand" % r
+                            for r in sorted(set(erefs)) if resolve(root, s, r)[0] in odreal]
             if not erefs:
                 problems[s].append("the eager rule matched no reference -- every skill orders at least references/preamble.md, so the rule went blind (or the opening paragraph lost its read-first order)")
             eseen = {os.path.realpath(md)}
@@ -210,7 +244,7 @@ def measure(root, skills=SKILLS):
                         eager_bytes += n
         rows[s] = dict(lines=lines, size=size, eager=eager, eager_bytes=eager_bytes,
                        eager_probes=eprobes, notes=notes, reachable=reach, reachable_bytes=reach_bytes,
-                       reachable_probes=rprobes)
+                       reachable_probes=rprobes, ondemand=odb)
     return rows, problems, found
 
 
@@ -411,7 +445,8 @@ def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS
             r = rows[s]
             out.append("  ok    %-16s %3d lines, eager %d file(s) %d bytes (~%d tok) (+ probes %d not gated), reachable %d file(s) %d bytes (~%d tok) (+ probes %d not gated)"
                   % (s, r["lines"], len(r["eager"]), r["eager_bytes"], tokens(r["eager_bytes"]), r["eager_probes"],
-                     len(r["reachable"]), r["reachable_bytes"], tokens(r["reachable_bytes"]), r["reachable_probes"]))
+                     len(r["reachable"]), r["reachable_bytes"], tokens(r["reachable_bytes"]), r["reachable_probes"])
+                  + (" (+ on-demand %d not gated)" % r["ondemand"] if r["ondemand"] else ""))
     for s in skills:
         if s in rows:
             notes.extend(rows[s]["notes"])

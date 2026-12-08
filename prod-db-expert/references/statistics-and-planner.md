@@ -39,7 +39,7 @@ A prepared statement (most drivers, by default after a few executions) may switc
 For skewed columns the generic plan can be far worse than the custom one, or the reverse: it avoids planning cost. Symptom: fast with literals,
 slow through the driver; `EXPLAIN (GENERIC_PLAN) <query with $1>` shows the generic form without running it (PostgreSQL 16 and later).
 Control per session or role: `SET plan_cache_mode = force_custom_plan;` (or `force_generic_plan`, default `auto`). Prefer fixing the skew
-(partial index, statistics) over forcing the mode globally. Connection poolers in transaction mode interact with prepared statements: the
+(partial index, statistics) over forcing the mode globally. Connection poolers in transaction mode interact with prepared statements (owner: `connection-pooling.md`): the
 module ships no pooler, so report a gap if pooling enters the picture.
 
 ## Planner settings: when and how
