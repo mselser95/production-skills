@@ -88,7 +88,7 @@ newcase() {
   cp "$WRAPPER" "$R/scripts/gate-run-cached.sh"
   mkrec "$R/scripts/evidence-record.sh" "$2" "${3:-}"
   if [ -n "${3:-}" ]; then printf 'selftests:\n\tbash scripts/evidence-record.sh --run selftests\n' > "$R/Makefile"; fi
-  printf '#!/usr/bin/env bash\necho x >> "%s"\nrc=0; [ -f "%s" ] && read -r rc < "%s"\nexit "$rc"\n' "$C/count" "$C/rc" "$C/rc" > "$R/$SUITE"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\nrc=0; [ -f "%s" ] && read -r rc < "%s"\necho "2 ok, 0 failed"\nexit "$rc"\n' "$C/count" "$C/rc" "$C/rc" > "$R/$SUITE"
   ( cd "$R" && git init -q . && git add -A && git commit -qm base ) >/dev/null 2>&1
 }
 # er [VAR=value ...]: the recorder in the case repo, no run id unless given; RC, OUT
@@ -333,7 +333,7 @@ t_verify() {
 t_not_in_table() {
   # a stub `bash` first on PATH records the argv of every `bash ...` call, then runs the real one
   newcase notable "$GOOD_TABLE"
-  rm -f "$R/$SUITE"; printf '#!/usr/bin/env bash\necho x >> "%s"\nexit 0\n' "$C/count" > "$R/scripts/tests/other-selftest.sh"
+  rm -f "$R/$SUITE"; printf '#!/usr/bin/env bash\necho x >> "%s"\necho "2 ok, 0 failed"\nexit 0\n' "$C/count" > "$R/scripts/tests/other-selftest.sh"
   mkdir -p "$C/stubbin"
   printf '#!/bin/sh\nfor a in "$@"; do printf "%%s|" "$a"; done >> "%s"\necho >> "%s"\nexec "%s" "$@"\n' "$C/argv" "$C/argv" "$BASH" > "$C/stubbin/bash"
   chmod +x "$C/stubbin/bash"
@@ -451,7 +451,7 @@ t_degrade_ask() {
   check "default + a suite that exits 116: the wrapper's fallback notice is visible, no recorder uncached line, summary absent" "yes no no" "$(has "$(<"$C/err")" 'not caching this run') $(has "$(<"$C/err")" 'running the suite uncached') $(has "$OUT" 'selftests: 1 passed')"
   # the hidden-failure case: 116 the first time, 0 the second: a re-run would turn a failure into a pass
   : > "$C/count"
-  printf '#!/usr/bin/env bash\necho x >> "%s"\nn=0; while IFS= read -r _; do n=$((n + 1)); done < "%s"\n[ "$n" -eq 1 ] && exit 116\nexit 0\n' "$C/count" "$C/count" > "$R/$SUITE"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\nn=0; while IFS= read -r _; do n=$((n + 1)); done < "%s"\n[ "$n" -eq 1 ] && exit 116\necho "2 ok, 0 failed"\nexit 0\n' "$C/count" "$C/count" > "$R/$SUITE"
   erx -u HOME XDG_CACHE_HOME="$C/ro"; inv
   check "default + unwritable XDG_CACHE_HOME + a suite that exits 116 once then 0: the step FAILS, the suite ran exactly ONCE" "1 1 yes no" "$RC $(cnt) $(suiteline FAIL) $(has "$OUT" 'selftests: 1 passed')"
   chmod 700 "$C/ro"
@@ -465,12 +465,12 @@ t_degrade_shim() {
   mkdir "$C/shim"
   printf '#!/bin/bash\n%s "$@"; rc=$?\nfor a in "$@"; do case $a in */gate-run-cached/*) [ -d "$a" ] && chmod 770 "$a" ;; esac; done\nexit "$rc"\n' "$(command -v mkdir)" > "$C/shim/mkdir"
   chmod 755 "$C/shim/mkdir"
-  printf '#!/usr/bin/env bash\necho x >> "%s"\nn=0; while IFS= read -r _; do n=$((n + 1)); done < "%s"\n[ "$n" -eq 1 ] && exit 116\nexit 0\n' "$C/count" "$C/count" > "$R/$SUITE"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\nn=0; while IFS= read -r _; do n=$((n + 1)); done < "%s"\n[ "$n" -eq 1 ] && exit 116\necho "2 ok, 0 failed"\nexit 0\n' "$C/count" "$C/count" > "$R/$SUITE"
   erx "PATH=$C/shim:$PATH"; inv
   check "default + a fresh cache dir that fails its re-check + a suite that exits 116 then 0: the step FAILS, the suite ran exactly ONCE" "1 1 yes no" "$RC $(cnt) $(suiteline FAIL) $(has "$OUT" 'selftests: 1 passed')"
   : > "$C/count"
   rm -rf "$C/xdg"; mkdir "$C/xdg" # the first run left a group-writable directory behind (a pre-flight 116 now, a degrade): start fresh
-  printf '#!/usr/bin/env bash\necho x >> "%s"\nexit 0\n' "$C/count" > "$R/$SUITE"
+  printf '#!/usr/bin/env bash\necho x >> "%s"\necho "2 ok, 0 failed"\nexit 0\n' "$C/count" > "$R/$SUITE"
   erx "PATH=$C/shim:$PATH"; inv
   check "default + the same shim + a passing suite: PASSES, ran once, ok (uncached fallback), the wrapper's notice visible, nothing stored" "0 1 yes yes 0" "$RC $(cnt) $(suiteline ok) $(has "$(<"$C/err")" 'not caching this run') $(entries)"
 }

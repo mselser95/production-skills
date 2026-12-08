@@ -432,6 +432,10 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
     case "$seen" in *" tool:$w "*) continue ;; esac
     seen+="tool:$w "; CFLAGS+=(--tool "$w\${IFS}--version\${IFS}2>&1||true")
   done
+  # What a suite's CASE COUNT depends on and no other input names: root or not, which locales are installed, whether perl and pgrep exist
+  # (gate-hygiene-fitness-selftest.sh skips cases on each). Keyed here for every suite, so a count stored on a runner with fewer of them is
+  # never served to one with more (a changed value is a MISS: the suite runs where its tools are).
+  CFLAGS+=(--tool "id\${IFS}-u" --tool "locale\${IFS}-a\${IFS}2>&1||true" --tool "command\${IFS}-v\${IFS}perl\${IFS}pgrep\${IFS}2>&1||true") # MUT:hosttools
   # The environment: run-once.sh runs the suite under `env -i` + its ALLOW list, so the suite sees nothing else. Of that list the ones that change what a
   # suite does (where tools are found, collation) are keyed; locations (HOME, TMPDIR, GO*) and tool conventions (CI) are not, or the cache would not travel.
   for w in PATH LANG LC_ALL LC_CTYPE; do CFLAGS+=(--env "$w"); done

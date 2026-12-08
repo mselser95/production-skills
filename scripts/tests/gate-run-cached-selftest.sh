@@ -65,6 +65,9 @@ newcase() { # name -> C R CACHE CNT, a committed repo with inputs under src/
   printf '#!/bin/sh\necho x >> "$COUNT_FILE"\n[ "$(cat "$LIE_FILE")" = good ]\n' > "$C/bin/lie.sh"
   printf '#!/bin/sh\necho x >> "$COUNT_FILE"\nsleep 0.4\n' > "$C/bin/slow.sh"
   printf '#!/bin/sh\necho x >> "$COUNT_FILE"\necho "7 ok, 0 failed"\necho "gate-count: 7"\n' > "$C/bin/counted.sh"
+  export CV_FILE="$C/cv"
+  printf '#!/bin/sh\necho x >> "$COUNT_FILE"\necho "gate-count: $(cat "$CV_FILE")"\n' > "$C/bin/flip.sh"
+  printf '#!/bin/sh\necho x >> "$COUNT_FILE"\necho "no number here"\n' > "$C/bin/nocount.sh"
   printf '#!/bin/sh\ncat "$VER_FILE"\n' > "$C/bin/ver"
   printf '#!/bin/sh\nprintf "o1\\nno-nl"\nprintf "e1\\000e2\\n" >&2\nexit "${CHATTY_RC:-0}"\n' > "$C/bin/chatty.sh"
   # seen.sh keeps what its stdin held, ttygate.sh reads the controlling terminal (a gate that job control would stop)
@@ -136,6 +139,32 @@ t_v1_entry_miss() {
   g --name cn --inputs src -- counted.sh; eq rc "$RC" 0; eq "ran for real" "$(cnt)" 2; outc; eq log "$OUTC" "MISS STORE MISS STORE"
   eq "rewritten as v2 with its count" "$(sed -n '1p;/^count=/p' "$f" | tr '\n' ' ')" "gate-cache-entry v2 count=7 "
   g --name cn --inputs src -- counted.sh; eq "then a HIT" "$(cnt)" 2; eq "with its count" "$(sed -n 2p "$C/stdout")" "gate-cache: COUNT 7"
+}
+# VERIFY compares the re-run's count with the stored one: a count that depends on an input the key does not cover (a locale, a tool, root) is
+# not served for ever; the entry is deleted and the run fails once, loudly
+t_count_verify_equal() {
+  echo 7 > "$CV_FILE"; g --name cv --inputs src -- flip.sh; eq rc1 "$RC" 0; outc
+  GATE_CACHE=verify g --name cv --inputs src -- flip.sh; eq "equal counts: rc" "$RC" 0; eq "re-ran" "$(cnt)" 2; outc; eq log "$OUTC" "VERIFY"
+  eq "entry kept" "$(entries)" 1; has "the re-run's stdout is passed on" "$(<"$C/stdout")" "gate-count: 7"
+}
+t_count_verify_lie() {
+  echo 7 > "$CV_FILE"; g --name cv --inputs src -- flip.sh; outc
+  echo 9 > "$CV_FILE"
+  GATE_CACHE=verify g --name cv --inputs src -- flip.sh; eq "differing count: rc" "$RC" 118; eq "re-ran" "$(cnt)" 2
+  has "msg" "$(<"$C/stderr")" "cv: COUNT LIE: the count depends on an undeclared input (stored 7, re-run 9)"
+  outc; eq log "$OUTC" "LIE"; eq "entry deleted" "$(entries)" 0
+  g --name cv --inputs src -- flip.sh; eq "next run rc" "$RC" 0; eq "next run executes" "$(cnt)" 3; outc; eq "next run stores" "$OUTC" "MISS STORE"
+  g --name cv --inputs src -- flip.sh; eq "then a HIT with the new count" "$(sed -n 2p "$C/stdout")" "gate-cache: COUNT 9"
+}
+# a COUNTED gate (`--count` in its command) is cached only with a count: none printed = not stored; an entry with an empty count = a MISS
+t_count_counted_empty() {
+  g --name nc --inputs src -- nocount.sh --count; eq rc "$RC" 0; eq "not cached" "$(entries)" 0
+  has "msg" "$(<"$C/stderr")" "nc: not cached — a counted gate printed no gate-count line"
+  echo 7 > "$CV_FILE"; g --name cc --inputs src -- flip.sh --count; eq "stored" "$(entries)" 1
+  local f; f=$(entry_file); sed 's/^count=.*/count=/' "$f" > "$f.new"; mv "$f.new" "$f"; outc
+  g --name cc --inputs src -- flip.sh --count; eq "empty count: runs again" "$(cnt)" 3; outc; eq "log" "$OUTC" "MISS STORE"
+  eq "restored with its count" "$(grep '^count=' "$(entry_file)")" "count=7"
+  g --name cc --inputs src -- flip.sh --count; eq "then a HIT" "$(cnt)" 3
 }
 t_edit_one_byte() { prime; printf 'alphb\n' > "$R/src/a.txt"; ( cd "$R" && git add src/a.txt ); LBL=edited; expect_miss; }
 t_new_untracked_file() { prime; printf 'new\n' > "$R/src/deep/new.txt"; LBL=new-file; expect_miss; LBL=again; expect_hit; }
@@ -1140,7 +1169,7 @@ t_cache_dir_excluded() { # the files a run writes into an in-tree cache dir are 
   g --name ce --inputs . -- sh -c 'echo x >> "$COUNT_FILE"'; has "second run is a HIT" "$(<"$C/stdout")" "ce: cached PASS"
 }
 
-CASES="signal_grace signal_badsleep count_replayed v1_entry_miss miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
+CASES="signal_grace signal_badsleep count_replayed v1_entry_miss count_verify_equal count_verify_lie count_counted_empty miss_then_hit edit_one_byte new_untracked_file delete_input exec_bit unstaged_edit change_outside_inputs
  ignored_file_change different_name different_argv tool_change epoch self_change failing_not_cached
  undeclared_input_lie verify_confirms no_cache off_env readonly zero_match usage corrupt_entry corrupt_entry_b corrupt_entry_c concurrent
  subdir_default_dir outside_git symlink_input odd_paths fork_count sha256sum_fallback explain passthrough
@@ -1239,6 +1268,9 @@ entry-end-marker-unchecked@@entend=  :@@corrupt_entry
 entry-count-unchecked@@entcount=  :@@corrupt_entry_b
 count-not-stored@@gcount=  gcount=@@count_replayed
 count-not-replayed@@cnthit=  :@@count_replayed
+count-lie-undetected@@countlie=      if false; then@@count_verify_lie
+counted-empty-entry-valid@@entcounted=  :@@count_counted_empty
+counted-without-count-stored@@nocountstore=if false; then@@count_counted_empty
 no-cache-reads-cache@@nocache=if [ "$nocache" = 1 ]; then bypass=1; fi@@no_cache
 exec-bit-dropped@@meta=  META=$(printf '%s\0' "${KEPT[@]}" | meta_raw | awk -F'|' '{ sub(/^[^|]*\|/,""); print }')@@exec_bit
 symlink-target-dropped@@meta=  META=$(printf '%s\0' "${KEPT[@]}" | meta_raw | awk -F'|' "$EXECAWK" | awk -F'|' '{ print $1 "|" $2 }')@@symlink_input
@@ -1343,6 +1375,8 @@ run_mutations() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     id=${line%%@@*}; line=${line#*@@}; spec=${line%%@@*}; cases=${line#*@@}
+    # GATE_MUT_ONLY="id id ..." runs just those mutants (the full table takes minutes)
+    [ -z "${GATE_MUT_ONLY:-}" ] || case " $GATE_MUT_ONLY " in *" $id "*) ;; *) continue ;; esac
     d="$T/mut/$id"; mkdir -p "$d"; cp "$subject" "$d/gate-run-cached.sh"
     local rest=$spec
     while [ -n "$rest" ]; do

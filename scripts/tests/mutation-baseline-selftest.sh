@@ -143,6 +143,10 @@ probe_hit() { # $1 = script path
   echo "$h$l$o$d$n$x"
 }
 check "cache counts: read, FELL named, other run / duplicate / malformed refused, no source named" "hlodnx" "$(probe_hit "$MB")"
+# the gate runs under scripts/run-once.sh's clean environment (env -i + an allowlist): the run id and the results path must get through, or every
+# cache count would look like another run's and be refused
+envp=$(EVIDENCE_RESULTS="$TMP/envp/results.tsv" EVIDENCE_RUN_ID=envrun bash "$RO" envprobe -- bash -c 'printf "%s|%s\n" "$EVIDENCE_RUN_ID" "$EVIDENCE_RESULTS"' 2>&1 | head -1)
+check "the clean environment passes EVIDENCE_RUN_ID and EVIDENCE_RESULTS through to the gate" "envrun|$TMP/envp/results.tsv" "$envp"
 MR="$TMP/mutroot"; mkdir -p "$MR/scripts"
 mutate_hit() { # $1 label, $2 sed expr, $3 flag that must disappear
   cp "$MB" "$MR/scripts/mutation-baseline.sh"

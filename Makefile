@@ -131,7 +131,8 @@ db-test:
 	@case "$(DB_VARIANT)" in all|timescale) bash prod-new/modules/db-postgres/scripts/db-scrape-test.sh --mutate revoke-monitor; rc=$$?; [ $$rc -eq 1 ] || { echo "db-scrape-test: revoking pg_monitor must turn the scrape RED (exit 1), got $$rc" >&2; exit 1; } ;; esac
 
 # ---- the full gate --------------------------------------------------------
-verify: check-fast selftests invariants tcb mutation
+# `mutation` records the selftests pass itself (under a run id) and reads the trend from it, so the suites run ONCE here.
+verify: check-fast mutation invariants tcb
 
 # THE RATIFIED INVARIANTS. Each is an executable test whose failure IS the
 # detection -- ratification here is not a status field, and the standard says so
@@ -162,6 +163,7 @@ invariants:
 # A trend belongs in the fuller gate anyway.
 # The trend gate never runs a suite: it reads the counts a recorded selftests pass wrote under a run id. This target makes
 # that pass first (with a run id the suite cache is off, so every suite really runs), then reads it.
+# `verify` depends on this target instead of `selftests` + `mutation`: one pass, never two.
 mutation:
 	@id="mutation-$$PPID-$$(date +%s)"; EVIDENCE_RUN_ID="$$id" bash scripts/evidence-record.sh --run selftests && EVIDENCE_RUN_ID="$$id" bash scripts/mutation-baseline.sh
 

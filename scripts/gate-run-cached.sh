@@ -693,6 +693,7 @@ DUR_RE='^duration=([0-9]+)$'
 SHA_RE='^output_sha256=[0-9a-f]{64}$'
 COUNT_RE='^count=([0-9]{0,9})$'
 E_commit="" E_ts="" E_dur=0 E_count=""
+counted=0; for w in ${cmd[@]+"${cmd[@]}"}; do [ "$w" != --count ] || counted=1; done
 
 entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and key
   local f="$cache/$key" l i=0
@@ -713,6 +714,9 @@ entry_valid() { # 0 only for a complete, self-consistent entry for THIS name and
   [[ ${L[6]} =~ $DUR_RE ]] || return 1; E_dur=${BASH_REMATCH[1]} # MUT:entdur
   [[ ${L[7]} =~ $SHA_RE ]] || return 1 # MUT:entsha
   [[ ${L[8]} =~ $COUNT_RE ]] || return 1; E_count=${BASH_REMATCH[1]} # MUT:entcount
+  # a COUNTED gate (run through `--count`) is cached only WITH its count: an entry without one would be a HIT that carries nothing,
+  # and the trend gate would then fail on it for ever. It is invalid, so the suite runs again and stores a complete entry.
+  [ "$counted" != 1 ] || [ -n "$E_count" ] || return 1 # MUT:entcounted
   [ "${L[9]}" = "--- last 20 lines" ] || return 1 # MUT:entl20
   [ "${L[$((i - 1))]}" = "--- end" ] || return 1 # MUT:entend
   return 0
@@ -727,10 +731,24 @@ if [ "$do_read" = 1 ] && entry_valid; then
   if [ "$do_verify" = 1 ]; then # MUT:verify
     exec 0</dev/null # MUT:stdinverify
     gate_arm
-    ${launch[@]+"${launch[@]}"} "${cmd[@]}" <&0 & gpid=$! # MUT:sigverify
+    # the re-run's stdout goes to a file first: its `gate-count:` line is compared with the stored count, then it is passed on
+    vout=""; tmpd=$(mktemp -d "${TMPDIR:-/tmp}/gate-verify.XXXXXX" 2>/dev/null) && vout="$tmpd/out" || vout=/dev/null
+    ${launch[@]+"${launch[@]}"} "${cmd[@]}" <&0 >"$vout" & gpid=$! # MUT:sigverify
     gate_wait; vrc=$grc
     dur=$((SECONDS - start))
-    if [ "$vrc" -eq 0 ]; then log_outcome VERIFY "$dur"; exit 0; fi
+    [ "$vout" = /dev/null ] || cat "$vout"
+    if [ "$vrc" -eq 0 ]; then
+      vcount=""; [ "$vout" = /dev/null ] || vcount=$(LC_ALL=C sed -n 's/^gate-count: \([0-9]\{1,9\}\)$/\1/p' "$vout" | tail -n 1)
+      # a count that differs from the stored one means it depends on something the key does not cover (locale, tools, uid...):
+      # the entry is deleted and the run fails ONCE, loudly; the next run stores a fresh entry
+      if [ -n "$E_count" ] && [ "$vcount" != "$E_count" ]; then # MUT:countlie
+        printf '%s: COUNT LIE: the count depends on an undeclared input (stored %s, re-run %s) for key %s\n' "$name" "$E_count" "${vcount:-none}" "$key" >&2
+        rm -f "$cache/$key"
+        log_outcome LIE "$dur"
+        exit "$RC_LIE"
+      fi
+      log_outcome VERIFY "$dur"; exit 0
+    fi
     printf '%s: CACHE LIE — cached PASS for key %s but the command fails now; an input is undeclared\n' "$name" "$key" >&2
     rm -f "$cache/$key"
     log_outcome LIE "$dur"
@@ -804,6 +822,9 @@ if [ "$rc" -eq 0 ] && [ "$do_write" = 1 ]; then # MUT:storecond
     if compute_identity && [ "$before" = "$META$NL$CONTENT" ]; then store_ok=1 # MUT:recheck # MUT:argvrecheck
     else printf '%s: not cached — the inputs changed while the command ran%s\n' "$name" "${BAD:+ ($BAD)}" >&2; fi
   fi
+fi
+if [ "$store_ok" = 1 ] && [ "$counted" = 1 ] && ! LC_ALL=C grep -q '^gate-count: [0-9]' "$tmpd/out" 2>/dev/null; then # MUT:nocountstore
+  printf '%s: not cached — a counted gate printed no gate-count line\n' "$name" >&2; store_ok=0
 fi
 if [ "$store_ok" = 1 ]; then
   outsha=$(cat "$tmpd/out" "$tmpd/err" | sha)
