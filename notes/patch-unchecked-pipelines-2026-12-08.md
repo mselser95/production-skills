@@ -25,3 +25,8 @@ Flag a command substitution, redirect or `mapfile` fed by a pipeline whose LAST 
 or `awk` when no `PIPESTATUS` read, `|| die` or explicit rc read follows, in a non-selftest file under
 `_shared/probes` or `scripts`. Rough grep today: 47 sites in 12 files (verify-standard 32); the count includes
 sites already fixed, because a regex cannot see the status reads: the real rule must recognise them.
+
+## `_shared/probes/row-vacuity-sweep.sh` (mirrored in the PROTECTED template)
+The fix is in `notes/patch-row-vacuity-sweep-2026-12-08.patch`. `install.sh` keeps a `mirrors=(...)` list and refuses "source drift", and
+`prod-new/template/scripts/row-vacuity-sweep.sh` mirrors this probe. To land: apply the patch, copy the probe over the mirror (a plain copy),
+regenerate the digest with `make template-digest`. Needs the owner (digest bump).

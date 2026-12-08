@@ -1,0 +1,66 @@
+diff --git a/_shared/probes/row-vacuity-sweep-selftest.sh b/_shared/probes/row-vacuity-sweep-selftest.sh
+index 982e9cd7..7c459058 100644
+--- a/_shared/probes/row-vacuity-sweep-selftest.sh
++++ b/_shared/probes/row-vacuity-sweep-selftest.sh
+@@ -107,5 +107,22 @@ CASES=$((CASES + 1))
+ out="$(ROW_VACUITY_DEBUG=1 bash "$sweep" "$tmp/a" 2>&1)"
+ if grep -qF "DEBUG go:build [A-Za-z0-9_.]+ -> [inc:*_test.go" <<<"$out"; then echo "ok   k"; else FAILS=$((FAILS + 1)); echo "FAIL k: no DEBUG line"; fi
+ 
++# (l) a SORT THAT ABORTS: refused (rc 2) and NAMED -- never an empty/partial pattern list read as "no match"
++mkdir -p "$tmp/sortstub/empty" "$tmp/sortstub/partial"
++printf '#!/bin/bash\nexit 134\n' > "$tmp/sortstub/empty/sort"
++printf '#!/bin/bash\nIFS= read -r l; printf "%%s\\n" "$l"; exit 134\n' > "$tmp/sortstub/partial/sort"
++chmod +x "$tmp"/sortstub/*/sort
++for mode in empty partial; do
++  CASES=$((CASES + 1))
++  out="$(PATH="$tmp/sortstub/$mode:$PATH" bash "$sweep" "$tmp/a" 2>&1)"; rc=$?
++  if [[ $rc -eq 2 && "$out" == *"sort aborted (rc 134)"* ]]; then echo "ok   l ($mode)"; else FAILS=$((FAILS + 1)); echo "FAIL l ($mode): rc=$rc got: $out"; fi
++done
++CASES=$((CASES + 1))
++mutp="$tmp/sweep-mut.sh"; sed 's/echo "row-vacuity-sweep: sort aborted (rc \$erc)/echo "row-vacuity-sweep: x (rc $erc)/' "$sweep" > "$mutp"
++if ! cmp -s "$mutp" "$sweep"; then
++  out="$(PATH="$tmp/sortstub/empty:$PATH" bash "$mutp" "$tmp/a" 2>&1)"
++  if [[ "$out" != *"sort aborted (rc 134)"* ]]; then echo "ok   l-mutation (the abort message removed -> not named)"; else FAILS=$((FAILS + 1)); echo "FAIL l-mutation: still names the abort"; fi
++else FAILS=$((FAILS + 1)); echo "FAIL l-mutation not applied"; fi
++
+ echo "row-vacuity-sweep selftest: $((CASES - FAILS)) ok of $CASES case(s), $FAILS failed"
+ [[ $FAILS -eq 0 ]]
+diff --git a/_shared/probes/row-vacuity-sweep.sh b/_shared/probes/row-vacuity-sweep.sh
+index d40b2e74..a6094c8d 100755
+--- a/_shared/probes/row-vacuity-sweep.sh
++++ b/_shared/probes/row-vacuity-sweep.sh
+@@ -146,9 +146,15 @@ extract() {
+           [[ $flg == *i* ]] && scope+="icase "
+           printf '%s\t%s\n' "$pat" "${scope:--}"
+         done
+-      done | sort -u
++      done | sort -u; ps=("${PIPESTATUS[@]}"); return "${ps[${#ps[@]}-1]}" # the LAST stage: the sort
+ }
+-mapfile -t recs < <(extract)
++# the sort's status is READ: an aborted sort (the image's Rust coreutils sort does, rc 134, under a low container pids limit) would hand on an empty or partial pattern list
++ext=$(extract); erc=$?
++if (( erc != 0 )); then
++  echo "row-vacuity-sweep: sort aborted (rc $erc): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result" >&2
++  exit 2
++fi
++recs=(); [[ -z "$ext" ]] || mapfile -t recs <<<"$ext"
+ 
+ if (( ${#recs[@]} == 0 )); then
+   echo "row-vacuity-sweep: extracted ZERO patterns from $probe -- a sweep with no subjects is not a clean sweep" >&2
+@@ -198,9 +204,14 @@ for rec in "${recs[@]}"; do
+     sdesc="$sdesc (scope not determinable)"; note=" [scope not fully determinable: readable parts used, rest defaulted]"
+   fi
+   (( ${#paths[@]} )) || paths=(.)
+-  hits=$( { grep -rn  "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
++  allmatches=$( { grep -rn  "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
+             grep -rnE "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
+-          } | sort -u | head -200)
++          } | sort -u; exit "${PIPESTATUS[1]}"); hrc=$?
++  if (( hrc != 0 )); then
++    echo "row-vacuity-sweep: sort aborted (rc $hrc): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result" >&2
++    exit 2
++  fi
++  hits=$(head -n 200 <<<"$allmatches")
+   [[ -n "$hits" ]] || { [[ -n "${ROW_VACUITY_DEBUG:-}" ]] && printf 'DEBUG %s -> [%s] -> no match\n' "$p" "$sdesc" >&2; nomatch=$((nomatch + 1)); continue; }
+   checked=$((checked + 1))
+   # A comment line here is `path:NN:<whitespace>//...` (or `#...` outside .go files), unless it is a directive
