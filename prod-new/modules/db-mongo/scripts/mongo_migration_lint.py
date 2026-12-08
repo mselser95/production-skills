@@ -40,7 +40,8 @@ import json, os, re, sys
 
 RULES = ("BACKGROUND-OPTION", "DROP-INDEX-DECLARED", "DROP-ALL-INDEXES", "COLLMOD-VALIDATOR-NO-STAGING", "UPDATE-MANY-UNBOUNDED", "RENAME-COLLECTION",
          "DROP-DATABASE", "DROP-COLLECTION", "ROLE-USER-CHANGE", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "SERVER-ADMIN", "SERVER-JS",
-         "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION", "IDENT-ESCAPE", "AMBIGUOUS-SYNTAX")
+         "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION", "IDENT-ESCAPE", "AMBIGUOUS-SYNTAX", "FORBIDDEN-IDENTIFIER", "HANDLE-AS-VALUE", "COMPUTED-MEMBER", "OPTIONAL-CHAIN", "CALL-APPLY-BIND",
+         "TEMPLATE-SUBSTITUTION", "ROOT-IDENTIFIER", "DYNAMIC-COMMAND", "BULKWRITE-UNRESOLVED")
 MIN_REASON = 10
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 WARNINGS = ("BACKGROUND-OPTION",)   # printed as WARN, never failing
@@ -228,7 +229,7 @@ FORBIDDEN_IDENTS = {"eval", "Function", "load", "require", "import", "process", 
                     "arguments", "module", "exports", "with", "setTimeout", "setInterval", "Object"}
 KEYWORD_HEADS = {"if", "for", "while", "switch", "catch", "function", "return", "typeof", "else", "do", "in", "of", "new", "delete", "void", "throw", "case", "await", "yield",
                  "class", "super", "async", "let", "const", "var"}
-FREE_ALLOW = {"print", "printjson", "sleep", "cat", "ObjectId", "ISODate", "NumberLong", "NumberInt", "NumberDecimal", "UUID", "BinData", "Timestamp", "MinKey", "MaxKey",
+FREE_ALLOW = {"print", "printjson", "sleep", "ObjectId", "ISODate", "NumberLong", "NumberInt", "NumberDecimal", "UUID", "BinData", "Timestamp", "MinKey", "MaxKey",
               "Date", "parseInt", "parseFloat", "isNaN", "Number", "String", "Boolean", "Array", "Error"}
 NEW_ALLOW = {"Date", "ObjectId", "Timestamp", "UUID", "BinData", "Error"}
 HANDLE_MAKERS = {"getSiblingDB", "getCollection", "getDB"}
@@ -248,53 +249,137 @@ def chain_from(toks, k):
     return els, j
 
 
+JS_KEYWORDS = {"if", "else", "for", "while", "do", "switch", "case", "break", "continue", "return", "function", "const", "let", "var", "new", "typeof", "instanceof", "in", "of",
+               "delete", "void", "throw", "try", "catch", "finally", "class", "extends", "super", "true", "false", "null", "undefined", "NaN", "Infinity", "async", "await", "yield",
+               "default", "static", "get", "set", "debugger"}
+GLOBAL_ROOTS = {"JSON", "Math", "Number", "String", "Boolean", "Array", "Date"}   # plus FREE_ALLOW and the handle roots
+INJECTED_ROOTS = {"DECLARED"}   # handed to a migration by bootstrap/migrate.js: the declarative schemas/ and indexes/ as data
+UNSUPPRESSIBLE = {"FORBIDDEN-IDENTIFIER", "HANDLE-AS-VALUE", "COMPUTED-MEMBER", "OPTIONAL-CHAIN", "CALL-APPLY-BIND", "TEMPLATE-SUBSTITUTION", "ROOT-IDENTIFIER", "DYNAMIC-COMMAND",
+                  "AMBIGUOUS-SYNTAX", "IDENT-ESCAPE", "SERVER-JS"}   # anything that could execute code, hide code, or reach outside the database
+
+
+def declared_names(toks):
+    """-> (names, binding token indexes): const/let/var bindings (simple and destructuring, defaults skipped), function and arrow parameters, catch parameters"""
+    n, names, bind = len(toks), set(), set()
+
+    def pattern(k):
+        """collect binding idents of the pattern starting at toks[k] (an ident, `{` or `[`); returns index after it"""
+        if toks[k].kind == "ident":
+            names.add(toks[k].text); bind.add(k); return k + 1
+        if toks[k].text in "{[":
+            cl = match_paren(toks, k)
+            if cl < 0: return k + 1
+            d, m, skip = 0, k + 1, False
+            while m < cl:
+                t = toks[m]
+                if t.kind == "punct" and t.text in "([{": d += 1
+                elif t.kind == "punct" and t.text in ")]}": d -= 1
+                if t.kind == "punct" and t.text == "," and d == 0: skip = False
+                elif t.kind == "punct" and t.text == "=" and d == 0: skip = True
+                elif t.kind == "ident" and not skip and not (m + 1 < n and toks[m + 1].text == ":") and t.text not in JS_KEYWORDS:
+                    names.add(t.text); bind.add(m)
+                m += 1
+            return cl + 1
+        return k + 1
+    for k, t in enumerate(toks):
+        if t.kind == "ident" and t.text in ("const", "let", "var") and k + 1 < n:
+            m = pattern(k + 1)
+            while m < n and toks[m].text == ",":   # const a = 1, b = 2
+                d = 0
+                while m < n and not (toks[m].text == "," and d == 0 and False): break
+                break
+        if t.kind == "ident" and t.text == "function":
+            m = k + 1
+            if m < n and toks[m].kind == "ident": names.add(toks[m].text); bind.add(m); m += 1
+            if m < n and toks[m].text == "(":
+                cl = match_paren(toks, m)
+                mm = m + 1
+                while mm < cl and cl > 0:
+                    mm = pattern(mm)
+                    while mm < cl and toks[mm].text != ",": mm += 1
+                    mm += 1
+        if t.kind == "ident" and t.text == "catch" and k + 2 < n and toks[k + 1].text == "(":
+            pattern(k + 2)
+        if t.kind == "punct" and t.text == "=" and k + 1 < n and toks[k + 1].text == ">":   # arrow: params are the ident before, or the ( ... ) before
+            if k > 0 and toks[k - 1].kind == "ident":
+                names.add(toks[k - 1].text); bind.add(k - 1)
+            elif k > 0 and toks[k - 1].text == ")":
+                d, m = 0, k - 1
+                while m >= 0:
+                    if toks[m].text == ")": d += 1
+                    elif toks[m].text == "(":
+                        d -= 1
+                        if d == 0: break
+                    m -= 1
+                mm = m + 1
+                while 0 <= m < mm < k - 1:
+                    mm = pattern(mm)
+                    while mm < k - 1 and toks[mm].text != ",": mm += 1
+                    mm += 1
+    return names, bind
+
+
 def closed_world(toks, add, known_ops):
+    """add(token index, rule id, message)"""
     n = len(toks)
     roots, decl = {"db"}, set()
+    names, bind = declared_names(toks)
     for k in range(n - 3):   # `const NAME = db.getSiblingDB("lit")` / `... .getCollection("lit")`: NAME is another root, bound by the same rules
         if toks[k].kind == "ident" and toks[k].text == "const" and toks[k + 1].kind == "ident" and toks[k + 2].text == "=" and toks[k + 3].kind == "ident" and toks[k + 3].text in roots:
             els, end = chain_from(toks, k + 3)
             calls = [e for e in els if e[1] is not None]
             if els and els[-1][1] is not None and els[-1][0] in HANDLE_MAKERS and all(e[1] is not None for e in els) and all(len(e[1]) == 1 and e[1][0].kind == "str" for e in calls if e[0] in HANDLE_MAKERS):
                 roots.add(toks[k + 1].text); decl.add(k + 1)
+    allowed_roots = FREE_ALLOW | GLOBAL_ROOTS | INJECTED_ROOTS | JS_KEYWORDS | names
     for k, t in enumerate(toks):
         prev = toks[k - 1] if k else None
+        spread = prev is not None and prev.text == "." and k >= 3 and toks[k - 2].text == "." and toks[k - 3].text == "."
+        member = prev is not None and prev.text == "." and not spread
         if t.kind == "tmpl":
-            add(k, "a template literal with a ${...} substitution or a tag: the text is built at run time, the lint does not follow it")
+            add(k, "TEMPLATE-SUBSTITUTION", "a template literal with a ${...} substitution or a tag: the text is built at run time, the lint does not follow it")
         if t.kind == "punct" and t.text == "?" and k + 1 < n and toks[k + 1].kind == "punct" and toks[k + 1].text == ".":
-            add(k, "optional chaining (`?.`): a chain the lint cannot follow call by call")
+            add(k, "OPTIONAL-CHAIN", "optional chaining (`?.`): a chain the lint cannot follow call by call")
         if t.kind == "ident":
             if t.text in FORBIDDEN_IDENTS:
-                add(k, "`%s`: it can reach any operation (or other code) without naming it; refused wherever it appears" % t.text)
-            if k + 1 < n and toks[k + 1].text == "(" and not (prev is not None and prev.text == "."):
+                add(k, "FORBIDDEN-IDENTIFIER", "`%s`: it can reach any operation (or other code) without naming it; refused wherever it appears" % t.text)
+            if k + 1 < n and toks[k + 1].text == "(" and not member:
                 if t.text not in KEYWORD_HEADS and t.text not in FREE_ALLOW and t.text not in roots and t.text not in FORBIDDEN_IDENTS and not (prev is not None and prev.text == "function"):
-                    add(k, "a call of %s(): a free function the lint does not know (the allowed ones: %s)" % (t.text, ", ".join(sorted(FREE_ALLOW))))
+                    add(k, "UNRECOGNISED-OPERATION", "a call of %s(): a free function the lint does not know (the allowed ones: %s)" % (t.text, ", ".join(sorted(FREE_ALLOW))))
             if prev is not None and prev.text == "new" and t.text not in NEW_ALLOW and t.text not in FORBIDDEN_IDENTS:
-                add(k, "new %s: a constructor the lint does not know (the allowed ones: %s)" % (t.text, ", ".join(sorted(NEW_ALLOW))))
-            if prev is not None and prev.text == "." and t.text in ("call", "apply", "bind"):
-                add(k, ".%s(): calls a function through another, so what is called is not written down" % t.text)
+                add(k, "UNRECOGNISED-OPERATION", "new %s: a constructor the lint does not know (the allowed ones: %s)" % (t.text, ", ".join(sorted(NEW_ALLOW))))
+            if member and t.text in ("call", "apply", "bind"):
+                add(k, "CALL-APPLY-BIND", ".%s(): calls a function through another, so what is called is not written down" % t.text)
+            # a ROOT identifier: not a property, not an object key, not a binding, not a keyword: it must be one of the allowed ones (enumerated, never the bad ones)
+            is_key = prev is not None and prev.text in "{," and k + 1 < n and toks[k + 1].text == ":"
+            if not member and not is_key and k not in bind and k not in decl and t.text not in allowed_roots and t.text not in roots and t.text not in FORBIDDEN_IDENTS:
+                add(k, "ROOT-IDENTIFIER", "`%s` is not an identifier a migration may start an expression with (the database handle, the free functions %s, the injected %s, and the script's own bindings): refused, not enumerated" % (t.text, "/".join(sorted(FREE_ALLOW)), "/".join(sorted(INJECTED_ROOTS))))
         if t.kind == "punct" and t.text == "[" and prev is not None:
-            member = (prev.kind == "ident" and prev.text not in KEYWORD_HEADS) or prev.kind == "str" or (prev.kind == "punct" and prev.text in ")]")
-            if member:
+            mem = (prev.kind == "ident" and prev.text not in KEYWORD_HEADS) or prev.kind == "str" or (prev.kind == "punct" and prev.text in ")]")
+            if mem:
                 cl = match_paren(toks, k)
                 inner = toks[k + 1:cl] if cl > 0 else []
                 if not (len(inner) == 1 and inner[0].kind in ("num", "str")):
-                    add(k, "a computed member access x[expr]: only a literal number or string may index (the name decides which operation runs)")
-        if t.kind == "ident" and t.text in roots and k not in decl and not (prev is not None and prev.text == "."):
+                    add(k, "COMPUTED-MEMBER", "a computed member access x[expr]: only a literal number or string may index (the name decides which operation runs)")
+        if t.kind == "ident" and t.text in roots and k not in decl and not member:
             if k + 1 >= n or toks[k + 1].text != ".":
-                add(k, "the database handle `%s` used as a value (assigned, passed, returned, spread, destructured, parenthesised): it may only start a direct call chain" % t.text)
+                add(k, "HANDLE-AS-VALUE", "the database handle `%s` used as a value (assigned, passed, returned, spread, destructured, parenthesised): it may only start a direct call chain" % t.text)
                 continue
             els, end = chain_from(toks, k)
             calls = [e for e in els if e[1] is not None]
             if not calls:
-                add(k, "`%s.%s` read without a call: a handle's member may only be called" % (t.text, els[0][0] if els else "?"))
+                add(k, "HANDLE-AS-VALUE", "`%s.%s` read without a call: a handle's member may only be called" % (t.text, els[0][0] if els else "?"))
             for nm, args, ix in calls:
                 if nm in HANDLE_MAKERS and not (len(args) == 1 and args[0].kind == "str"):
-                    add(ix, "%s() with a name that is not a string literal: the lint cannot tell which database or collection" % nm)
-                if nm not in known_ops:
-                    pass   # reported by the method allowlist pass
+                    add(ix, "HANDLE-AS-VALUE", "%s() with a name that is not a string literal: the lint cannot tell which database or collection" % nm)
             if calls and calls[-1][0] in HANDLE_MAKERS and not (k > 0 and toks[k - 1].text == "="):
-                add(k, "a chain that ends in a handle (%s(...)) is neither called nor bound by `const NAME = ...`" % calls[-1][0])
+                add(k, "HANDLE-AS-VALUE", "a chain that ends in a handle (%s(...)) is neither called nor bound by `const NAME = ...`" % calls[-1][0])
+
+
+def is_empty_filter(first):
+    """no filter, `{}`, or one that is true for every document (`{ _id: { $exists: true } }`, `{ _id: { $ne: null } }`, `{ $expr: true }`)"""
+    compact = "".join(("%s" % (x.text if x.kind != "str" else '"s"')) for x in first)
+    return (not first) or (len(first) == 2 and first[0].text == "{" and first[1].text == "}") or bool(re.fullmatch(
+        r"\{(?:\"?[\w.$]+\"?:\{\$(?:exists:true|ne:null|gte?:MinKey\(\)|type:\"?\w+\"?)\},?)+\}|\{\$expr:true\}", compact.replace('"s"', "s")))
 
 
 def lint_file(path, raw, declared, out):
@@ -332,7 +417,7 @@ def lint_file(path, raw, declared, out):
             add("AMBIGUOUS-SYNTAX", k, "a `/` whose meaning (division or a regular-expression literal) depends on context the lint does not track; regular-expression literals are refused")
         if t.kind == "punct" and t.text == "\\":
             add("IDENT-ESCAPE", k, "a backslash outside a string, regex or comment: a \\u escape can spell any identifier (`.\\u0064rop()` is `.drop()`), the lint cannot read it")
-    closed_world(toks, lambda i_, msg_: add("UNRECOGNISED-OPERATION", i_, msg_), SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"})
+    closed_world(toks, lambda i_, rule_, msg_: add(rule_, i_, msg_), SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"})
     # closed world: a method called on the database handle (or a collection of it) that the lint does not know is a finding
     KNOWN_OPS = SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"}
     for k, t in enumerate(toks):
@@ -403,7 +488,14 @@ def lint_file(path, raw, declared, out):
         if name in ("runCommand", "adminCommand") or "collMod" in keyset:
             top = {k for k, dpt, _ in allkeys if dpt <= 1}
             if name in ("runCommand", "adminCommand"):
-                cmd = next((k for k, dpt, _ in allkeys if dpt <= 1), None)
+                first_ = parts[0] if parts else []
+                string_form = len(first_) == 1 and first_[0].kind == "str"
+                if string_form:
+                    cmd = first_[0].text   # db.items.runCommand("drop") runs { drop: "items" }: the string is the command name
+                else:
+                    cmd = next((k for k, dpt, _ in allkeys if dpt <= 1), None)
+                    if not first_ or first_[0].text != "{" or cmd is None:
+                        add("DYNAMIC-COMMAND", i, "a command that is not a literal string or an object literal with a literal first key: the lint cannot tell which command runs")
                 known = COMMAND_SAFE | COMMAND_HANDLED | ADMIN_CMDS | ROLE_FNS | {"renameCollection"}
                 if cmd is not None and cmd not in known:
                     add("UNRECOGNISED-OPERATION", i, "the command %s is not one this lint knows: it cannot be judged, so it is refused until acknowledged" % cmd)
@@ -418,6 +510,10 @@ def lint_file(path, raw, declared, out):
                         for d in declared:
                             if (nm is not None and nm == d["name"]) or (kd is not None and kd == d["key"]):
                                 add("DROP-INDEX-DECLARED", i, "index %s is still declared and the explain gate's queries need it" % d["name"]); break
+                if string_form and cmd in ADMIN_CMDS: add("SERVER-ADMIN", i, "%s changes the server, not the schema" % cmd)
+                if string_form and cmd in ROLE_FNS: add("ROLE-USER-CHANGE", i, "%s: accounts belong to the bootstrap, not a migration" % cmd)
+                if string_form and cmd == "dropDatabase": add("DROP-DATABASE", i, "dropDatabase destroys the database")
+                if string_form and cmd == "renameCollection": add("RENAME-COLLECTION", i, "renameCollection removes the old name for every running client")
                 if cmd == "convertToCapped": add("CONVERT-TO-CAPPED", i, "convertToCapped deletes every document past the cap")
                 if cmd == "reIndex": add("REINDEX", i, "reIndex rebuilds every index of the collection")
                 if cmd == "drop": add("DROP-COLLECTION", i, "drop command destroys the collection")
@@ -457,12 +553,27 @@ def lint_file(path, raw, declared, out):
             add("SERVER-JS", i, "%s executes JavaScript from a string or on the server" % name)
         if name in ("updateMany", "deleteMany", "remove", "update"):
             first = parts[0] if parts else []
-            compact = "".join(("%s" % (x.text if x.kind != "str" else '"s"')) for x in first)
-            empty = (not first) or (len(first) == 2 and first[0].text == "{" and first[1].text == "}") or bool(re.fullmatch(
-                r"\{(?:\"?[\w.$]+\"?:\{\$(?:exists:true|ne:null|gte?:MinKey\(\)|type:\"?\w+\"?)\},?)+\}|\{\$expr:true\}", compact.replace('"s"', "s")))
+            empty = is_empty_filter(first)
             multi = name != "update" or any(k == "multi" and v for k, _, v in [(k, d, any(x.text == "true" for x in value_after(args, ix))) for k, d, ix in allkeys])
             if empty and multi:
                 add("UPDATE-MANY-UNBOUNDED", i, "%s with an empty filter touches every document in one operation" % name)
+        if name == "bulkWrite" and i > 0 and toks[i - 1].text == ".":
+            ops = parts[0] if parts else []
+            if not (ops and ops[0].text == "[" and ops[-1].text == "]"):
+                add("BULKWRITE-UNRESOLVED", i, "the operations of bulkWrite are not an array literal: the lint cannot see what they delete or update")
+            else:
+                for el in split_args(ops[1:-1]):
+                    ek = [x for x in keys_of(el) if x[1] <= 1]
+                    if not (el and el[0].text == "{" and ek):
+                        add("BULKWRITE-UNRESOLVED", i, "a bulkWrite operation that is not an object literal with a literal operation name"); continue
+                    op = ek[0][0]
+                    if op not in ("insertOne", "insertMany", "updateOne", "updateMany", "deleteOne", "deleteMany", "replaceOne"):
+                        add("UNRECOGNISED-OPERATION", i, "the bulkWrite operation %s is not one this lint knows" % op); continue
+                    if op in ("updateOne", "updateMany", "deleteOne", "deleteMany", "replaceOne"):
+                        body_ = value_after(el, ek[0][2])
+                        fk = [x for x in keys_of(body_) if x[0] == "filter" and x[1] <= 1]
+                        if not fk or is_empty_filter(value_after(body_, fk[0][2])):
+                            add("UPDATE-MANY-UNBOUNDED", i, "bulkWrite %s with an empty or absent filter touches %s" % (op, "every document" if op.endswith("Many") else "an arbitrary document"))
         if name in WRITE_FNS and i > 0 and toks[i - 1].text == ".":
             wc = [x for x in allkeys if x[0] == "writeConcern"]
             if not wc:
@@ -486,6 +597,8 @@ def lint_file(path, raw, declared, out):
         rule, reason = m.group(1), m.group(2).strip().rstrip("*/").strip()
         if rule not in RULES:
             out.append(("UNKNOWN-RULE", path, ln, "suppression names an unknown rule %r" % rule)); continue
+        if rule in UNSUPPRESSIBLE:
+            out.append(("BAD-SUPPRESSION", path, ln, "%s cannot be suppressed (it could execute code, hide code or reach outside the database): fix the script" % rule)); continue
         if len(reason) < MIN_REASON:
             out.append(("NO-REASON", path, ln, "a suppression needs a reason of at least %d characters; it suppresses nothing" % MIN_REASON)); continue
         ti = None
