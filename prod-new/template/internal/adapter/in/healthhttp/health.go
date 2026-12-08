@@ -83,6 +83,12 @@ type OutboxHealth interface {
 // /metrics.
 type Options struct {
 	Log EventLogHealth
+	// Recovered reports whether boot-time recovery SUCCEEDED
+	// (eventlog.Recovery.Ready). It is a POSITIVE guard: /readyz is true only
+	// when this is set and returns true, so a nil Recovered, a recovery that
+	// has not run and one that failed all read as not ready, and nothing is
+	// served on a state the journal does not support.
+	Recovered func() bool
 	// Outbox supplies outbox drain health. Nil is legal and reports zeroes.
 	Outbox OutboxHealth
 	// ViolationCooldown bounds how long a detected invariant violation
@@ -169,6 +175,7 @@ func New(ledger LedgerHealth, opts Options) *Server {
 // Checks is the readiness gate breakdown returned by ReadinessAt, and
 // rendered in /readyz's JSON body.
 type Checks struct {
+	Recovered                  bool `json:"recovered"`
 	LogWritable                bool `json:"log_writable"`
 	NoRecentInvariantViolation bool `json:"no_recent_invariant_violation"`
 }
@@ -190,9 +197,15 @@ func (s *Server) ReadinessAt(now time.Time) (bool, Checks) {
 		}
 	}
 
-	ready := logOK && violationOK
-	s.auditReadiness(ready, logOK, violationOK)
-	return ready, Checks{LogWritable: logOK, NoRecentInvariantViolation: violationOK}
+	// Positive: only an explicit true from the recovery counts.
+	recoveredOK := s.opts.Recovered != nil && s.opts.Recovered()
+
+	ready := recoveredOK && logOK && violationOK
+	// The audit predicate knows two gates; the recovery and the log are the
+	// same kind of precondition (the state this pod serves is backed), so
+	// they are audited as one.
+	s.auditReadiness(ready, logOK && recoveredOK, violationOK)
+	return ready, Checks{Recovered: recoveredOK, LogWritable: logOK, NoRecentInvariantViolation: violationOK}
 }
 
 // ServeListener serves this Server's handler on an already-bound listener
@@ -316,8 +329,8 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	if !ready {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	_, _ = fmt.Fprintf(w, `{"ready":%t,"checks":{"log_writable":%t,"no_recent_invariant_violation":%t}}`,
-		ready, checks.LogWritable, checks.NoRecentInvariantViolation)
+	_, _ = fmt.Fprintf(w, `{"ready":%t,"checks":{"recovered":%t,"log_writable":%t,"no_recent_invariant_violation":%t}}`,
+		ready, checks.Recovered, checks.LogWritable, checks.NoRecentInvariantViolation)
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {

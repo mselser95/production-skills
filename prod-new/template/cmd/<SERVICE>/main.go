@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -37,6 +38,28 @@ import (
 // downstream query a guess.
 const serviceName = "<SERVICE>"
 
+// Process exit codes. 0 is a clean stop and 1 is "failed to start" (config,
+// listener, any boot error). exitRecoveryRefused is its own number because it
+// is not a start-up fault an operator fixes by retrying: the journal itself
+// is corrupt, and a supervisor that restarts the pod will hit it again.
+const (
+	exitFailedToStart   = 1
+	exitRecoveryRefused = 5
+)
+
+// exitCodeFor maps a boot error to the process exit code.
+func exitCodeFor(err error) int {
+	var refused *eventlog.RecoveryRefusedError
+	if errors.As(err, &refused) || errors.Is(err, errRecoveryNotReady) {
+		return exitRecoveryRefused
+	}
+	return exitFailedToStart
+}
+
+// errRecoveryNotReady is the positive guard in run(): serving starts only on
+// a recovery that reports success, whatever the error return said.
+var errRecoveryNotReady = errors.New("recovery refused: recovery did not report success; not serving")
+
 func main() {
 	// The signal context is created HERE, not two thirds of the way through
 	// run() where it used to live. Two consequences, in order of how much
@@ -57,6 +80,14 @@ func main() {
 	defer cancel()
 
 	if err := run(ctx); err != nil {
+		if code := exitCodeFor(err); code == exitRecoveryRefused {
+			// ONE line on stderr, no JSON envelope, no amount: the entry's
+			// index and id are all the operator needs, and a refused recovery
+			// must not be mistaken for a start-up fault by a log parser.
+			fmt.Fprintln(os.Stderr, err.Error())
+			cancel()
+			os.Exit(code)
+		}
 		// A LOCAL bootstrap logger, not slog's package-level Error.
 		//
 		// Two reasons, both learned the hard way. slog.Error goes to the
@@ -68,7 +99,7 @@ func main() {
 		boot := observability.NewBootstrapLogger(os.Stderr)
 		boot.ErrorContext(ctx, "svc: fatal", "error", err)
 		cancel()
-		os.Exit(1)
+		os.Exit(exitFailedToStart)
 	}
 }
 
@@ -165,9 +196,18 @@ func run(ctx context.Context) error {
 	// Recover, not Replay+Rebuild: recovery starts from the newest snapshot
 	// and folds only the events after it, so boot cost tracks
 	// history-since-snapshot rather than history-since-genesis.
-	initial, recovered, err := eventlog.Recover(cfg.EventLogPath)
+	//
+	// Through eventlog.Recovery, which runs ONCE, fails closed on any entry
+	// the journal cannot support (a refused, malformed, repeated or unknown
+	// entry names its index and id), and is the positive guard readiness and
+	// the serving path below read: nothing starts on a failed recovery.
+	recovery := &eventlog.Recovery{}
+	initial, recovered, err := recovery.Run(cfg.EventLogPath)
 	if err != nil {
 		return err
+	}
+	if !recovery.Ready() {
+		return errRecoveryNotReady
 	}
 	logger.InfoContext(ctx, "svc: recovered state",
 		"from_snapshot", recovered.SnapshotFound,
@@ -285,6 +325,7 @@ func run(ctx context.Context) error {
 	// -- health/readiness/metrics -------------------------------------------
 	healthSrv := healthhttp.New(ledger, healthhttp.Options{
 		Log:               log,
+		Recovered:         recovery.Ready,
 		PodID:             cfg.PodID,
 		ConfigIdentity:    cfg.Identity(),
 		ViolationCooldown: cfg.InvariantViolationCooldown,
@@ -645,10 +686,18 @@ func rebuildOutboxFromLog(eventLogPath string, outbox derivedJournaler) (int, er
 
 	var recovered int
 	var visitErr error
+	index := 0
 	eventlog.RebuildFromVisit(domain.NewState(), events, func(event domain.Event, effects []domain.Effect) {
 		if visitErr != nil {
 			return
 		}
+		// The same corruption check recovery applies: an entry the rules do
+		// not admit is a corrupt journal, not something to skip.
+		if err := eventlog.CheckAdmitted(index, event, effects); err != nil {
+			visitErr = &eventlog.RecoveryRefusedError{Cause: err}
+			return
+		}
+		index++
 		for i, effect := range app.DeliverableEffects(effects) {
 			identity := app.EffectIdentity(event.ID, i)
 			if outbox.KnowsIdentity(identity) {
