@@ -276,6 +276,8 @@ def run(R, MANIFEST, ONLY):
         if need not in ex: fail("MIGRATION", "bootstrap/Exec.java lost %s: the driver session must REQUIRE AES256 and SHA256 itself (the thin driver otherwise accepts whatever the server settles on, clear text included)" % need)
     for need in ("return 3;", "return bad(", "pw.endsWith(\"\\r\\n\")", "secret file is empty", "secret file holds more than one line"):
         if need not in ex: fail("MIGRATION", "bootstrap/Exec.java lost %r (distinct exit codes: 2 refused input, 3 could not connect, 1 statement failed; the secret file's one trailing line end is stripped, an empty or multi-line value refused)" % need)
+    for need in ("catch (Throwable t)", "phase = 3;", "phase = 1;", "rc = phase;"):
+        if need not in ex: fail("MIGRATION", "bootstrap/Exec.java lost %r (the exit code of an unexpected exception follows the PHASE: 2 reading input, 3 connecting, 1 only inside the statement loop)" % need)
     if not re.search(r'return 3;', ex[ex.index("could not connect"):] if "could not connect" in ex else ""): fail("MIGRATION", "bootstrap/Exec.java: a connection failure must exit 3, not 1")
     for need in ('[ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]', "DELETE FROM app_meta.schema_migrations WHERE version = %d AND state = 'started'", "did not run (executor exit"):
         if need not in ms: fail("MIGRATION", "bootstrap/migrate.sh lost %r (exit 2/3 mean nothing ran: the started row is removed; exit 1 and any other code keep it)" % need)
