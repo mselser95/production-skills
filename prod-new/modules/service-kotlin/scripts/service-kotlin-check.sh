@@ -48,7 +48,7 @@
 #   build-outputs    no tracked file under build/, .gradle/, .gradle-home/, .kotlin/ (git ls-files; skipped outside git);
 #                    no generated-code directory under src, no @Generated / generated-by marker in a source
 #   ascii            every text file of the unit is printable ASCII (no unicode spellings of anything)
-#   workflow-paths   the workflow `paths` filters cover every pinned build file and agree between triggers
+#   workflow-paths   the workflow `paths` filters cover every pinned build file and agree between triggers; the workflow defines no `schedule:`/`cron:` (no scheduled workflows)
 #   build-files      the build-relevant files found by WALKING the unit equal a pinned list; any extra build,
 #                    settings, init, catalog, lock, wrapper or CI file, or a settings include(), fails
 #   build-argv       every ./gradlew / $(GRADLE) invocation in Makefile, unit.mk, Dockerfile is parsed into argv
@@ -1132,7 +1132,7 @@ def pin_of(rel, path=None):
 PINS = {
     ".dockerignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     ".editorconfig": "9bf4b181d5be8275c1ade5f6ddb35d0b56046a942a6518971278c5d6dfc1af51",
-    ".github/workflows/kotlin-unit.yml": "42526bbe7f63c7c2034a32598aa2c1e83c78a7f889e594bc384d43a2c9d56cc6",
+    ".github/workflows/kotlin-unit.yml": "1771213cb9ecffa60404bdb39f47f6063e94dc863df79a1714a1766ed224de1a",
     ".gitignore": "2460c0754a763903ff0b988e5f6de889b1a78e2ac5d1510eb66c91c6766f1a70",
     "Dockerfile": "2b7db84970609bba4156d2a929293c4395c070e17fc1084bebab96d0ee1a2bb2",
     "Makefile": "454d0f2e24599b6dcab0130f3d74b78377ebb34f08d8d49cdb4ee822b24a6231",
@@ -1238,6 +1238,8 @@ RAN.add("workflow-paths")
 wfp = find_workflow()
 if wfp:
     wt = open(wfp, encoding="utf-8", errors="replace").read()
+    if re.search(r"^\s*schedule:|\bcron:", wt, re.M):
+        fail("workflow-paths", "the workflow defines a schedule (no scheduled workflows: the audit runs in `make verify` on every pull request and push)")
     lists = {}
     for trig in ("pull_request", "push"):
         m = re.search(r"^  %s:\n(?:    branches:[^\n]*\n)?    paths:\n((?:      - \"[^\"\n]+\"\n)+)" % trig, wt, re.M)

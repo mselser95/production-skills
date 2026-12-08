@@ -344,7 +344,10 @@ env:
   MAKEFLAGS: -i'
 mut pinned-infrastructure "workflow secrets" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'persist-credentials: false' 'persist-credentials: ${{ secrets.X }}'
 mut pinned-infrastructure "workflow unpinned action" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2' 'actions/checkout@v4'
-mut pinned-infrastructure "workflow if false" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml 'if: github.event_name != '"'"'schedule'"'"'' 'if: false'
+mut pinned-infrastructure "workflow if false" "java-unit.yml differs from its pin" .github/workflows/java-unit.yml '    needs: check-fast
+    runs-on: ubuntu-latest' '    needs: check-fast
+    if: false
+    runs-on: ubuntu-latest'
 mut pinned-infrastructure "in-jdk forwards env" "in-jdk.sh differs from its pin" gates/in-jdk.sh '-e HOME=/gradle-home' '-e HOME=/gradle-home -e JAVA_TOOL_OPTIONS=-Dx'
 mut pinned-infrastructure "gradle.properties verification off" "gradle.properties differs from its pin" gradle.properties 'org.gradle.daemon=false' 'org.gradle.daemon=false
 org.gradle.dependency.verification=off'
@@ -380,6 +383,13 @@ mut workflow-paths "path dropped from both triggers" "would not trigger" .github
 ' '' all
 mut workflow-paths "triggers differ" "differ" .github/workflows/java-unit.yml '      - "image.lock"
       - "production.yaml"' '      - "production.yaml"'
+# a schedule: the anchor is asserted to occur exactly once in the template workflow (so the insertion applies exactly once); the unmutated control above is the honest variant
+[ "$(grep -c '^  workflow_call:$' "$TPL/.github/workflows/java-unit.yml")" = 1 ] || bad "schedule mutation: the anchor does not occur exactly once in the workflow"
+mut workflow-paths "a schedule is defined" "defines a schedule" .github/workflows/java-unit.yml '  workflow_call:
+    inputs:' '  schedule:
+    - cron: "1 2 * * *"
+  workflow_call:
+    inputs:'
 mut suppressions "unicode-escape spelling" "unicode escape" src/main/java/service/core/Outcome.java 'public enum Outcome {' '@\u0053uppressWarnings("all")
 public enum Outcome {'
 mut suppressions "meta-annotation declaration" "annotation declaration" src/main/java/service/core/Outcome.java 'public enum Outcome {' '@interface Quiet {}

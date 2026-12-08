@@ -207,16 +207,18 @@ the lock. To bump the image, change the tag and digest in `gates/image.lock` and
 
 Run one lane: `make test-contract`, or any pytest selection: `uv run pytest tests/unit/test_money.py -q`.
 
-CI: `.github/workflows/python-unit.yml`, the one copy (jobs `check-fast`, `verify`, and a
-scheduled `nightly` that runs `make audit`). In the single layout the assembler places it at
+CI: `.github/workflows/python-unit.yml`, the one copy (jobs `check-fast` and `verify`). It has no
+scheduled trigger, and the module's static policy refuses one: the dependency audit runs inside
+`make verify` on every pull request and push, so an advisory published after the last push is not
+caught until the next one. A team that wants a nightly audit adds a schedule in its OWN repository,
+knowingly, after dropping that clause of the policy. In the single layout the assembler places it at
 the repository root's `.github/workflows/`, where it runs on pull requests and pushes with no
 manual step (its path filters include the workflow file itself). GitHub runs a workflow only from
 `.github/workflows` of the repository root, and a local `uses: ./.github/workflows/...` can only
 reach that directory, so in a monorepo the same file lands at the ROOT's `.github/workflows/`
 where the root's own workflow (`monorepo-ci.yml`, from the monorepo-root module) does NOT call it:
 the root workflow runs each Python unit's `make check-fast` and `make verify` itself, in the unit's
-directory. The nightly `make audit` of this file runs nowhere in a monorepo. On its OWN triggers (pull request, push,
-the nightly schedule) the workflow runs in whatever repository holds it, so right after checkout each job
+directory. On its OWN triggers (pull request, push) the workflow runs in whatever repository holds it, so right after checkout each job
 runs a guard step: where the repository root is a Python unit (`ci/uv-requirements.txt` and `pyproject.toml`
 there: the single layout) the jobs run as described; at a monorepo root (no such unit) the guard prints a
 `::notice::` saying so and every later step is skipped, so the jobs end green having run nothing; the unit's
