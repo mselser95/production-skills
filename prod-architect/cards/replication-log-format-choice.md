@@ -28,6 +28,6 @@ A row-level log costs a little more volume per multi-row statement than shipping
 - Followers diverge from the leader after a nondeterministic statement. Detect with a periodic row-count and checksum comparison on a sampled table between leader and follower.
 - A follower seeded from a copy without a log position silently misses or repeats changes. Detect with the same checksum comparison right after catch-up, and alert on a follower whose replayed position never reaches the leader's.
 ## Alternatives
-- Physical replication of the engine log on db-postgres, accepting the same-version rule.
-- Logical replication slots on db-postgres, which are the row-level choice.
+- Physical replication of the engine log, a PostgreSQL technique (the db-postgres module ships one server and no replication topology), accepting the same-version rule.
+- Logical replication slots, a PostgreSQL technique (the db-postgres module ships one server and no replication topology), which are the row-level choice.
 - An outbox table read by a relay, see change-data-capture; none in tree as a separate module.

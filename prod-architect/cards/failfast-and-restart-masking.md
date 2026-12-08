@@ -30,5 +30,5 @@ Failfast plus restart turns many faults into short, bounded outages and keeps da
 - Failfast check too strict, stopping on harmless conditions. Detect with restart cause histogram per check.
 ## Alternatives
 - Supervisor restart plus durable state in a transactional store, built with infra-kubernetes and db-postgres: wins for stateless services.
-- Synchronous standby with automatic failover, built with db-postgres: wins for the stateful core.
+- Synchronous standby with automatic failover, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins for the stateful core.
 - Hardware process pairs with checkpointed memory: none in tree.

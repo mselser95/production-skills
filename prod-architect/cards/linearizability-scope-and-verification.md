@@ -29,5 +29,5 @@ A single order costs a round trip to a quorum and a ceiling on per-object write 
 - Quorum loss blocks writes. Detect with write error rate by region.
 - Coordinator wrongly marks a replica current. Detect with read-your-write violation probes.
 ## Alternatives
-- Single primary with synchronous replica in db-postgres: wins for one object set at one site.
+- Single primary with synchronous replica, a PostgreSQL technique (the db-postgres module ships one server and no replication topology): wins for one object set at one site.
 - Consensus store: none in tree.
