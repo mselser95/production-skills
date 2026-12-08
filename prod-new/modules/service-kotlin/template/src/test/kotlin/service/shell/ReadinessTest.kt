@@ -83,8 +83,12 @@ class ReadinessTest {
             assertEquals(503, get(port, "/readyz").statusCode())
             assertEquals("recovering\n", get(port, "/readyz").body())
             assertEquals(200, get(port, "/healthz").statusCode())
+            assertTrue(get(port, "/metrics").body().contains("\nsvc_ready 0.0\n"))
+            assertTrue(get(port, "/metrics").body().contains("\nsvc_recovery_failed 0.0\n"))
             ledger.recover(listOf(Event("a", Kind.DEPOSIT, 5)))
             assertEquals(200, get(port, "/readyz").statusCode())
+            assertTrue(get(port, "/metrics").body().contains("\nsvc_ready 1.0\n"))
+            assertTrue(get(port, "/metrics").body().contains("\nsvc_recovery_failed 0.0\n"))
             assertEquals("5\n", get(port, "/balance").body())
             // an embedder's second recover is refused and takes nothing down
             assertThrows(IllegalStateException::class.java) { ledger.recover(emptyList()) }
@@ -96,6 +100,8 @@ class ReadinessTest {
             assertEquals(503, get(port, "/readyz").statusCode())
             assertEquals("recovery failed\n", get(port, "/readyz").body())
             assertEquals(200, get(port, "/healthz").statusCode())
+            assertTrue(get(port, "/metrics").body().contains("\nsvc_ready 0.0\n"))
+            assertTrue(get(port, "/metrics").body().contains("\nsvc_recovery_failed 1.0\n"))
             assertEquals(503, get(port, "/balance").statusCode())
             val refused = post(port, "/deposit?id=x&amount=1")
             assertEquals(503, refused.statusCode())

@@ -47,6 +47,7 @@ class ServiceTest {
     assertTrue(metrics.contains("svc_commands_total{command=\"deposit\",outcome=\"applied\"} 1.0"));
     assertTrue(
         metrics.contains("svc_commands_total{command=\"deposit\",outcome=\"duplicate\"} 1.0"));
+    assertTrue(metrics.contains("svc_commands_total{command=\"deposit\",outcome=\"failed\"} 0.0"));
     assertTrue(metrics.contains("svc_ledger_balance_minor 5.0"));
     r.close();
     r.close();

@@ -1,16 +1,20 @@
 defmodule Service.Shell.Metrics do
   @moduledoc """
   The metric registry and its Prometheus text exposition. Series: `svc_build_info{revision}`,
-  `svc_commands_total{command,outcome}` and `svc_ledger_balance_minor`; the checked-in manifest
+  `svc_commands_total{command,outcome}` and `svc_ledger_balance_minor` (and `svc_ready`, appended by the router, which owns readiness); the checked-in manifest
   `observability/emitted-metrics.yaml` is compared with the scrape by a test, in both directions.
   """
 
   use Agent
 
+  @outcomes [:applied, :duplicate, :rejected, :invalid, :failed]
+
   @spec start_link(keyword()) :: Agent.on_start()
   def start_link(opts) do
     revision = Keyword.fetch!(opts, :revision)
-    Agent.start_link(fn -> %{revision: revision, commands: %{}, balance: nil} end, Keyword.take(opts, [:name]))
+    # every (command, outcome) series starts at 0, so a first failure is an increase and not a series that appears at 1
+    zeros = for command <- ["deposit", "withdraw"], outcome <- @outcomes, into: %{}, do: {{command, outcome}, 0}
+    Agent.start_link(fn -> %{revision: revision, commands: zeros, balance: nil} end, Keyword.take(opts, [:name]))
   end
 
   @spec command(Agent.agent(), String.t(), atom()) :: :ok

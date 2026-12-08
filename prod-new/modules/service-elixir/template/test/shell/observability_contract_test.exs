@@ -91,7 +91,12 @@ defmodule Service.Shell.ObservabilityContractTest do
     TestHttp.request(port, "POST", "/deposit?id=a&amount=5")
     %{body: metrics} = TestHttp.request(port, "GET", "/metrics")
     series = for line <- String.split(metrics, "\n"), String.starts_with?(line, "svc_commands_total"), do: line
-    assert series == [~s(svc_commands_total{command="deposit",outcome="failed"} 1)]
+    # every series is registered at 0; only the failed deposit has moved
+    assert Enum.reject(series, &String.ends_with?(&1, " 0")) == [
+             ~s(svc_commands_total{command="deposit",outcome="failed"} 1)
+           ]
+
+    assert ~s(svc_commands_total{command="deposit",outcome="applied"} 0) in series
     refute metrics =~ "svc_ledger_balance_minor 5"
   end
 end
