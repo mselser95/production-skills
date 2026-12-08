@@ -141,6 +141,10 @@ term_rc=("${PIPESTATUS[@]}")
 [[ ${term_rc[0]} -eq 0 ]] || die2 "the term list could not be built (rc ${term_rc[0]}): a partial list is not a result"
 chk_sort "${term_rc[1]}"
 [[ $(wc -l <"$terms") -ge ${#FLOOR[@]} ]] || die2 "the term list holds fewer terms than the floor (${#FLOOR[@]}): it is truncated"
+# every term needs a label and a NON-EMPTY pattern: a `$(printf | tr | esc)` whose process could not start yields an empty pattern, which the awk below reads as "matches
+# nothing" -- that term would silently never be searched
+term_bad=0; while IFS=$'\t' read -r t_label t_re t_flags t_extra || [[ -n "${t_label:-}" ]]; do [[ -n "$t_label" && -n "$t_re" && -n "$t_flags" && -z "${t_extra:-}" ]] || term_bad=1; done <"$terms"
+[[ $term_bad -eq 0 ]] || die2 "the term list holds a term with an empty label or pattern (a helper process could not start): a term nobody searches for is not a clean scan"
 
 # ---- allowlist entries: idx <TAB> kind <TAB> glob <TAB> ERE ----
 entries="$work/entries"; : >"$entries"

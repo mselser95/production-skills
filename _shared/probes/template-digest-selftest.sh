@@ -121,9 +121,36 @@ for mode in empty partial; do
   if cmp -s "$work/digest.keep" "$d/prod-new/TEMPLATE-DIGEST"; then printf '  ok    %-58s\n' "a sort that aborts ($mode output): the digest file is untouched"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "a sort that aborts ($mode output): the digest file was rewritten"; failed=$((failed+1)); fi
 done
+# 6. A HASH PROGRAM THAT FAILS TO SPAWN yields an EMPTY or SHORT hash, which must never become a digest, a per-file entry, or a "match". Stubs for shasum: prints nothing and
+#    exits 1; prints a truncated hash and exits 0; fails only on the 2nd call. Both modes refuse (rc 2, naming the program), and an existing digest file stays byte-identical
+#    with no .tmp left beside it.
+realsha=$(command -v shasum)
+mkdir -p "$stubs/nohash" "$stubs/short" "$stubs/nth"
+printf '#!/bin/bash\nexit 1\n' > "$stubs/nohash/shasum"
+printf '#!/bin/bash\ncat >/dev/null 2>&1 </dev/null; echo "abc123  -"; exit 0\n' > "$stubs/short/shasum"
+printf '#!/bin/bash\nn=$(cat "%s/nth.count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "%s/nth.count"\nif [ "$n" = 2 ]; then exit 1; fi\nexec "%s" "$@"\n' "$work" "$work" "$realsha" > "$stubs/nth/shasum"
+chmod +x "$stubs"/*/shasum
+d=$(fixture hashfail scripts/a.sh scripts/b.sh scripts/c.sh)
+( cd "$d" && bash scripts/template-digest.sh --write >/dev/null 2>&1 )
+for mode in nohash short nth; do
+  for m in check write; do
+    cp "$d/prod-new/TEMPLATE-DIGEST" "$work/digest.keep"; rm -f "$work/nth.count"
+    if [[ $m = write ]]; then args=(--write); else args=(); fi
+    PATH="$stubs/$mode:$PATH" check "a hash program that fails ($mode), $m mode: REFUSES (rc 2) naming shasum" 2 "$d" "shasum" "${args[@]}"
+    if cmp -s "$work/digest.keep" "$d/prod-new/TEMPLATE-DIGEST" && [[ ! -e "$d/prod-new/TEMPLATE-DIGEST.tmp" ]]; then printf '  ok    %-58s\n' "hash failure ($mode), $m: the digest file is byte-identical and no .tmp is left"; ok=$((ok+1))
+    else printf '  FAIL  %-58s\n' "hash failure ($mode), $m: the digest file changed or a .tmp was left"; failed=$((failed+1)); fi
+  done
+done
+# mutation: with the hash-shape check removed a truncated hash is accepted (the short stub no longer refuses with 2)
+mut2="$work/mut2"; rm -rf "$mut2"; cp -R "$d" "$mut2"
+if sed -i.bak -e 's/^  \[\[ "\$h" =~ \$HEX64 \]\] || .*$/  :/' -e 's/^\[\[ "\$digest" =~ \$HEX64 \]\] || .*$/:/' "$mut2/scripts/template-digest.sh" && ! cmp -s "$mut2/scripts/template-digest.sh" "$d/scripts/template-digest.sh"; then
+  ( cd "$mut2" && PATH="$stubs/short:$PATH" bash scripts/template-digest.sh >/dev/null 2>&1 ); rc=$?
+  if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the per-file hash-shape check removed -> a truncated hash is accepted (RED)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s\n' "mutation: the hash-shape check removed still refuses"; failed=$((failed+1)); fi
+else printf '  FAIL  %-58s\n' "mutation not applied (hash shape)"; failed=$((failed+1)); fi
 # mutation: without the status check the same stub cases must turn red (a copy of the subject with the check disabled)
 mut="$work/mut"; rm -rf "$mut"; cp -R "$d" "$mut"
-if sed -i.bak 's/^if (( sort_rc != 0 )).*$/if false; then/' "$mut/scripts/template-digest.sh" && ! cmp -s "$mut/scripts/template-digest.sh" "$d/scripts/template-digest.sh"; then
+if sed -i.bak -e 's/^if (( sort_rc != 0 )).*$/if false; then/' -e 's/^(( ${#HH\[@\]} == ${#FILES\[@\]} )).*$/:/' "$mut/scripts/template-digest.sh" && ! cmp -s "$mut/scripts/template-digest.sh" "$d/scripts/template-digest.sh"; then
   ( cd "$mut" && PATH="$stubs/empty:$PATH" bash scripts/template-digest.sh >/dev/null 2>&1 ); rc=$?
   if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the status check removed -> the abort is no longer refused (RED)"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "mutation: the status check removed still refuses"; failed=$((failed+1)); fi

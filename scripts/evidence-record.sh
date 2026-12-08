@@ -42,7 +42,7 @@
 #                                        through the parallel lint and the pool, but weakly. 640 passes, 512 FAILS (a gate that uses `sort` is the first casualty, then
 #                                        "failed to spawn thread"): the image's Rust coreutils `sort` ABORTS (rc 134) when it cannot start a thread. 2048 is the next power
 #                                        of two above twice the worst peak. The gates that use sort now refuse with "sort aborted", and the last line of a
-#                                        check-fast run prints the pids peak and max)
+#                                        check-fast run prints the pids peak and max: that line, not `PASS  template-workflow-pins`, is now the LAST line of a green run)
 #   evidence-record.sh --run <id>...     named gates, in the order given (unknown id: exit 2, nothing run)
 #
 # A Makefile target is one line calling this. Each gate runs as its argv through
