@@ -24,6 +24,7 @@ apps/web-vue/e2e/support/recorded.ts
 apps/web-vue/e2e/support/spec-flow-coverage.ts
 apps/web-vue/e2e/tsconfig.json
 apps/web-vue/eslint.config.js
+apps/web-vue/eslint.typed.config.js
 apps/web-vue/index.html
 apps/web-vue/package.json
 apps/web-vue/playwright.config.ts
@@ -39,8 +40,10 @@ apps/web-vue/src/config.ts
 apps/web-vue/src/env.d.ts
 apps/web-vue/src/locale.ts
 apps/web-vue/src/main.ts
+apps/web-vue/src/navigation.ts
 apps/web-vue/src/openRemote.ts
 apps/web-vue/src/remote.ts
+apps/web-vue/src/safeTarget.ts
 apps/web-vue/src/screens/AccountSummary.vue
 apps/web-vue/src/shims.d.ts
 apps/web-vue/src/source.ts
@@ -55,6 +58,9 @@ apps/web-vue/test/DataView.test.ts
 apps/web-vue/test/appPath.test.ts
 apps/web-vue/test/config.test.ts
 apps/web-vue/test/guard.test.ts
+apps/web-vue/test/navigation.test.ts
+apps/web-vue/test/safeTarget.test.ts
+apps/web-vue/test/safeTarget.types.test.ts
 apps/web-vue/test/setup.ts
 apps/web-vue/test/spec-flow-coverage.test.ts
 apps/web-vue/test/support/fakes.ts
