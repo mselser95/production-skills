@@ -66,7 +66,14 @@ fi
 
 # Sorted by path so the digest depends on CONTENT and membership, never on the
 # order somebody happened to type the list in.
-digest=$(for f in $(printf '%s\n' "${FILES[@]}" | sort); do
+# The sort is CHECKED: the Rust coreutils sort panics (SIGABRT, rc 134) when it cannot start a thread under a low container --pids-limit, and an empty or partial
+# list would hash to a digest of nothing: a false red on a check, and a bogus digest WRITTEN by --write. One sorted list, used by all three loops below.
+SORTED=$(printf '%s\n' "${FILES[@]}" | sort); sort_rc=$?
+if (( sort_rc != 0 )) || (( $(printf '%s\n' "$SORTED" | wc -l) != ${#FILES[@]} )); then
+  echo "template-digest: sort aborted (rc $sort_rc): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result, nothing was written" >&2
+  exit 2
+fi
+digest=$(for f in $SORTED; do
            printf '%s  %s\n' "$(shasum -a 256 "$TPL/$f" | awk '{print $1}')" "$f"
          done | shasum -a 256 | awk '{print $1}')
 short="${digest:0:12}"
@@ -86,7 +93,7 @@ if [[ "${1:-}" == "--write" ]]; then
     printf 'short: %s\n' "$short"
     printf 'files: %d\n' "${#FILES[@]}"
     printf 'per_file:\n'
-    for f in $(printf '%s\n' "${FILES[@]}" | sort); do
+    for f in $SORTED; do
       printf '  %s: %s\n' "$f" "$(shasum -a 256 "$TPL/$f" | awk '{print $1}')"
     done
   } > "$DIGEST_FILE"
@@ -127,7 +134,7 @@ if ! grep -q '^per_file:' "$DIGEST_FILE" 2>/dev/null; then
 fi
 
 changed=0
-for f in $(printf '%s\n' "${FILES[@]}" | sort); do
+for f in $SORTED; do
   was=$(grep -E "^  $(printf '%s' "$f" | sed 's/[][\.*^$/]/\\&/g'): " "$DIGEST_FILE" 2>/dev/null | awk '{print $2}')
   now=$(shasum -a 256 "$TPL/$f" | awk '{print $1}')
   if [[ -z "$was" ]]; then

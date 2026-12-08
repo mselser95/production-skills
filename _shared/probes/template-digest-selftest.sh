@@ -106,6 +106,29 @@ d=$(fixture legacydigest scripts/a.sh scripts/b.sh)
 printf 'digest: %064d\nshort: %012d\nfiles: 2\n' 0 0 > "$d/prod-new/TEMPLATE-DIGEST"
 check "digest with no per_file block -> 1, says it cannot name" 1 "$d" "predates the per_file block"
 
+# 5. A SORT THAT ABORTS (the Rust coreutils sort panics, rc 134, when it cannot start a thread under a low container pids limit) is a FAILURE, never an empty or
+#    partial list hashed into a digest. Two stubs: nothing printed, and one line printed first. --write must REFUSE and leave an existing digest file untouched.
+stubs="$work/stubs"; mkdir -p "$stubs/empty" "$stubs/partial"
+printf '#!/bin/bash\nexit 134\n' > "$stubs/empty/sort"
+printf '#!/bin/bash\nIFS= read -r l; printf "%%s\\n" "$l"; exit 134\n' > "$stubs/partial/sort"
+chmod +x "$stubs"/*/sort
+d=$(fixture sortabort scripts/a.sh scripts/b.sh)
+( cd "$d" && bash scripts/template-digest.sh --write >/dev/null 2>&1 )
+for mode in empty partial; do
+  PATH="$stubs/$mode:$PATH" check "a sort that aborts ($mode output): the check REFUSES (rc 2), naming the sort and the pids limit" 2 "$d" "sort aborted (rc 134): the container's pids limit is probably too low"
+  cp "$d/prod-new/TEMPLATE-DIGEST" "$work/digest.keep"
+  PATH="$stubs/$mode:$PATH" check "a sort that aborts ($mode output): --write REFUSES (rc 2)" 2 "$d" "sort aborted" --write
+  if cmp -s "$work/digest.keep" "$d/prod-new/TEMPLATE-DIGEST"; then printf '  ok    %-58s\n' "a sort that aborts ($mode output): the digest file is untouched"; ok=$((ok+1))
+  else printf '  FAIL  %-58s\n' "a sort that aborts ($mode output): the digest file was rewritten"; failed=$((failed+1)); fi
+done
+# mutation: without the status check the same stub cases must turn red (a copy of the subject with the check disabled)
+mut="$work/mut"; rm -rf "$mut"; cp -R "$d" "$mut"
+if sed -i.bak 's/^if (( sort_rc != 0 )).*$/if false; then/' "$mut/scripts/template-digest.sh" && ! cmp -s "$mut/scripts/template-digest.sh" "$d/scripts/template-digest.sh"; then
+  ( cd "$mut" && PATH="$stubs/empty:$PATH" bash scripts/template-digest.sh >/dev/null 2>&1 ); rc=$?
+  if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the status check removed -> the abort is no longer refused (RED)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s\n' "mutation: the status check removed still refuses"; failed=$((failed+1)); fi
+else printf '  FAIL  %-58s\n' "mutation not applied"; failed=$((failed+1)); fi
+
 echo
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1
