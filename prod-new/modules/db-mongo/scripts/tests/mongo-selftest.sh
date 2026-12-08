@@ -29,6 +29,12 @@ mut() { # mut RULE 'shell mutation'
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
   if grep -q "^FAIL $1:" <<<"$o"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
 }
+mutm() { # mutm RULE 'finding text' 'shell mutation': like mut, and one finding of the rule must carry that exact text (the right line went red, not another one of the rule)
+  total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
+  if ! (cd "$T/m" && eval "$3") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
+  o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
+  if grep -F "FAIL $1: " <<<"$o" | grep -qF -- "$2"; then pass=$((pass+1)); echo "RED  $1 ($2)"; else echo "FAIL $1: no finding carrying '$2'"; bad=1; fi
+}
 keep() { # keep 'shell edit': a LEGITIMATE edit; the check must stay green (guards a rule against false reds)
   total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
   if ! (cd "$T/m" && eval "$1") 2>"$T/err"; then echo "FAIL keep: edit did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
@@ -86,17 +92,33 @@ mut QUERIES        'sub mongo/indexes/items.json "\"key\": { \"qty\": 1, \"creat
 mut CONF-PROFILER  'sub mongo/conf/mongod.conf "mode: slowOp" "mode: off"'
 mut CONF-PROFILER  'sub mongo/conf/mongod.conf "slowOpThresholdMs: 100" "slowOpThresholdMs: 5000"'
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "readOperations: 30000" "readOperations: 0"'
-# every heredoc operator spelling is refused (a backslash-quoted delimiter, a digit delimiter); a here-string is not a heredoc and stays green
-mut BACKUP         'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
+# heredocs: only a BODY is ignored. A harmless heredoc of any spelling (backslash-quoted, digit, tab-stripped delimiter), a here-string and an arithmetic shift stay green;
+# the required chmod sitting only inside a body (a decoy) is red, in each spelling
+keep 'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
 cat <<\\EOD >/dev/null
 x
 EOD"'
-mut BACKUP         'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
+keep 'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
 cat <<1 >/dev/null
 x
 1"'
 keep 'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
+cat <<-EOD >/dev/null
+	x
+	EOD"'
+keep 'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail
 cat <<< ok >/dev/null"'
+keep 'sub mongo/bootstrap/init.sh "set -euo pipefail" "set -euo pipefail
+n=\$((1 << 2)); (( n <<= 1 ))"'
+keep 'sub mongo/bootstrap/tls-init.sh "umask 077" "umask 077
+cat > san0.ext <<EOF
+subjectAltName=DNS:mongo
+EOF"'
+for sp in '<<\\EOD' '<<1' '<<-EOD'; do
+  mutm BACKUP "must chmod 0644 the stamp" 'sub mongo/bootstrap/backup.sh "  chmod 0644 \"\$OUT/backup_last_success.prom.tmp\"" "  cat '"$sp"' >/dev/null
+chmod 0644 \"\$OUT/backup_last_success.prom.tmp\"
+'"${sp#<<}"'"'
+done
 # the init service lists its secrets as a YAML block list: legitimate, stays green; and a block list that drops a needed secret is red
 keep 'sub mongo/compose.yml "secrets: [mongo_ca, mongo_root_password, mongo_app_password, mongo_readonly_password, mongo_migrator_password, mongo_monitor_password, mongo_backup_password]" "secrets:
       - mongo_ca
@@ -155,28 +177,52 @@ keep 'sub mongo/compose.yml "'"$BKS"'" "secrets:
       - source: \"mongo_backup_password\"
         mode: 0400"'
 keep 'sub mongo/compose.yml "'"$BKS"'" "secrets: [\"mongo_ca\", '"'"'mongo_backup_password'"'"']   # the two it needs"'
-# ... and the same service mounting another role's password is a leak
-mut BACKUP         'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_root_password]"'
-# a secret the init service mounts but init.sh no longer reads, and one it reads but never exports to the role script
-mut BACKUP         'sub mongo/bootstrap/init.sh "; BAK_PW=\$(cat \"\$S/mongo_backup_password\")" ""'
-mut BACKUP         'sub mongo/bootstrap/init.sh "export ROOT_PW APP_PW RO_PW MIG_PW MON_PW BAK_PW" "export ROOT_PW APP_PW RO_PW MIG_PW BAK_PW"'
-mut BACKUP         'sub mongo/bootstrap/10-roles.js "process.env.MON_PW" "process.env.OTHER_PW" all'
-# heredoc / echo decoys of a statement that must RUN
-mut TIME-LIMIT     'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "cat <<EOD >/dev/null
+keep 'sub mongo/compose.yml "'"$BKS"'" "secrets:
+      - target: ca
+        source: mongo_ca
+      - target: pw
+        source: mongo_backup_password"'
+keep 'sub mongo/compose.yml "  mongo-backup:" "  \"mongo-backup\":"'
+# ... a declared mongo_ secret that is not its own is a leak, whatever its name ends with; a flow list of maps is refused in plain words
+mutm BACKUP "it also mounts ['mongo_root_password']" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_root_password]"'
+mutm BACKUP "it also mounts ['mongo_exporter_env']" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_exporter_env]" && printf "  mongo_exporter_env: { file: ./exporter.env }\n" >> mongo/compose.yml'
+mutm BACKUP "does not follow a flow list of {source: ...} maps in mongo-backup" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [{source: mongo_ca}, {source: mongo_backup_password}]"'
+mutm BACKUP "does not follow \`extends:\`" 'sub mongo/compose.yml "  mongo-backup:" "  mongo-backup:
+    extends: mongo-init"'
+# init.sh and the init service must agree by name; a read the check cannot classify is one plain finding
+mutm BACKUP "mounts secrets that init.sh never reads" 'sub mongo/bootstrap/init.sh "; BAK_PW=\$(cat \"\$S/mongo_backup_password\")" ""'
+mutm BACKUP "reads mongo_monitor_password into MON_PW but it is not exported" 'sub mongo/bootstrap/init.sh "export ROOT_PW APP_PW RO_PW MIG_PW MON_PW BAK_PW" "export ROOT_PW APP_PW RO_PW MIG_PW BAK_PW"'
+mutm BACKUP "reads mongo_monitor_password into MON_PW but it is not exported or not used through process.env" 'sub mongo/bootstrap/10-roles.js "process.env.MON_PW" "process.env.OTHER_PW" all'
+mutm BACKUP "reads mongo_backup_password into BAK_PW but it is not exported" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\"\$(cat \"\$S/mongo_backup_password\")\"" && sub mongo/bootstrap/init.sh "MON_PW BAK_PW" "MON_PW"'
+mutm BACKUP "reads mongo_backup_password into BAK_PW but it is not exported" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\$(<\"\$S/mongo_backup_password\")" && sub mongo/bootstrap/init.sh "MON_PW BAK_PW" "MON_PW"'
+keep 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\"\$(cat \"\$S/mongo_backup_password\")\""'
+keep 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\$(<\"\$S/mongo_backup_password\")"'
+mutm BACKUP "read secrets as VAR=\$(cat" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "read -r BAK_PW < \"\$S/mongo_backup_password\""'
+# decoys: a statement that must RUN, present only inside a heredoc body or an echo
+mutm TIME-LIMIT "does not run bootstrap/15-limits.js with mongosh (outside any heredoc body)" 'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "cat <<EOD >/dev/null
 mongosh --file /bootstrap/15-limits.js
 EOD"'
-mut BACKUP         'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "cat <<EOD >/dev/null
-\$S/mongo_backup_password
-EOD
-:"'
-mut BACKUP         'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "echo \"for r in root backup; do\"
+mutm BACKUP "mounts secrets that init.sh never reads" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "cat <<EOD >/dev/null
+BAK_PW=\$(cat \"\$S/mongo_backup_password\")
+EOD"'
+mutm BACKUP "tls-init.sh must create the backup password" 'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "echo \"for r in root backup; do\"
 for r in root app readonly migrator monitor; do"'
-mut BACKUP         'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "cat <<EOD >/dev/null
+mutm BACKUP "tls-init.sh must create the backup password" 'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "cat <<EOD >/dev/null
 for r in root app readonly migrator monitor backup; do
 EOD
 for r in root app readonly migrator monitor; do"'
-# the healthcheck test no longer asks for the primary, while a comment still names isWritablePrimary
-mut HEALTHCHECK    'sub mongo/compose.yml "db.hello().isWritablePrimary ? 0 : 1" "db.hello().ok ? 0 : 1"'
+# honest shapes of the same statements stay green
+keep 'sub mongo/bootstrap/init.sh "--file /bootstrap/15-limits.js" "--file /bootstrap/15-limits.js || exit 1"'
+keep 'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "mongosh \"\${T[@]}\" \\
+  --file /bootstrap/15-limits.js"'
+keep 'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "for role in root app readonly migrator monitor backup
+do" && sub mongo/bootstrap/tls-init.sh "\"mongo_\${r}_password\"; done" "\"mongo_\${role}_password\"
+done"'
+# the healthcheck test: string, flow list or block list all pass; one that no longer asks for the primary is red even when a comment names it
+keep 'sub mongo/compose.yml "      test: [\"CMD-SHELL\", \"mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --eval '"'"'quit(db.hello().isWritablePrimary ? 0 : 1)'"'"'\"]" "      test:
+        - CMD-SHELL
+        - mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --eval quit(db.hello().isWritablePrimary ? 0 : 1)"'
+mutm HEALTHCHECK "the mongo service needs a healthcheck whose test uses isWritablePrimary" 'sub mongo/compose.yml "db.hello().isWritablePrimary ? 0 : 1" "db.hello().ok ? 0 : 1"'
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]
