@@ -32,9 +32,12 @@ STATE = re.compile(r"^ERROR:\s+([0-9A-Z]{5})\b", re.M)
 TOLERATED_CLASSES = ("22", "23")
 # a lane database is named skill_sql_live_<UTC yyyymmddHHMMSS>_<pid>_<random>: the stamp is the creation evidence the sweep
 # reads, and the strict grammar is why a sweep can never drop a database that merely resembles the prefix
-DBNAME = re.compile(r"^skill_sql_live_([0-9]{14})_[0-9]+_[0-9]+$")
+DBNAME = re.compile(r"^skill_sql_live_r?([0-9]{14})_[0-9]+_[0-9]+$")  # r = the role that owns the database
 # opt-out: the line directly above a fence, `<!-- sql-live-skip: <reason> -->`; the fence is then SKIPPED, never run
 OPTOUT = re.compile(r"^<!--\s*sql-live-skip:\s*(.*?)\s*-->$")
+# superuser: the line directly above a fence, `<!-- sql-live-superuser: <reason> -->`; ONLY such a fence runs as superuser
+# (every other fence runs as a role that owns nothing but the scratch database); the refusal applies to it in full
+SUMARK = re.compile(r"^<!--\s*sql-live-superuser:\s*(.*?)\s*-->$")
 MIN_REASON = 8
 
 
@@ -68,11 +71,13 @@ def orphans(names, now, max_age):
 #     variable set by the environment could;
 # the real boundary is the throwaway container; this list only stops an honest mistake in a reference from leaving it.
 FORBIDDEN_FUNCS = {"pg_stat_file", "lo_import", "lo_export", "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
-                   "pg_rotate_logfile", "pg_promote", "pg_switch_wal", "pg_stat_statements_reset", "pg_wal_replay_pause"}
+                   "pg_rotate_logfile", "pg_promote", "pg_switch_wal", "pg_stat_statements_reset", "pg_wal_replay_pause",
+                   "query_to_xml", "query_to_xml_and_xmlschema", "query_to_xmlschema", "cursor_to_xml", "cursor_to_xmlschema"}
 FORBIDDEN_PREFIXES = ("pg_read_", "pg_ls_", "pg_file_", "dblink", "pg_logdir")
 BAD_EXTENSIONS = ("dblink", "postgres_fdw", "file_fdw", "adminpack", "plpython", "pltcl", "plperlu", "plsh", "plr")
 DDL = ("CREATE", "DROP", "ALTER")
 ADMIN_OBJECTS = ("DATABASE", "ROLE", "USER", "GROUP", "TABLESPACE", "SERVER", "SUBSCRIPTION", "LANGUAGE", "FOREIGN", "EVENT")
+ALLOWED_LANGUAGES = ("sql", "plpgsql")
 COPY_OK_END = ("STDIN", "STDOUT")
 BUILDERS = ("format", "concat", "concat_ws", "quote_literal", "quote_ident", "quote_nullable")
 
@@ -162,8 +167,16 @@ def _statement_refusal(sc, stmt, nested):
         if nested and k[0] == "EXECUTE":
             return "EXECUTE inside a function body is dynamic SQL"
     if kw[0] == "CREATE" and any(w in ("FUNCTION", "PROCEDURE") for w in kw[1:5]):
-        if "LANGUAGE" in kw and kw[kw.index("LANGUAGE") + 1:kw.index("LANGUAGE") + 2] in (["C"], ["INTERNAL"]):
-            return "a C or INTERNAL function loads native code"
+        for j, t in enumerate(stmt):
+            if t[0] == "word" and t[1].upper() == "LANGUAGE":
+                nt = stmt[j + 1] if j + 1 < len(stmt) else None
+                lang = None
+                if nt is not None and nt[0] in ("word", "qident"):
+                    lang = nt[1].strip().lower()
+                elif nt is not None and nt[0] == "string":
+                    lang = _inner(nt).strip().lower()
+                if lang not in ALLOWED_LANGUAGES:
+                    return "LANGUAGE %s: only %s may be defined in a fence" % (lang or "(unreadable)", " and ".join(sorted(ALLOWED_LANGUAGES)))
         for t in stmt:
             if t[0] in ("string", "dollar"):
                 body = _inner(t)
@@ -173,13 +186,79 @@ def _statement_refusal(sc, stmt, nested):
     return None
 
 
-def refusal(body, nested=False):
-    """-> None when the fence may run, else the reason it is refused (one line)."""
+def _spans(sc, text):
+    """-> [(kind, text, line, start, end)]: the sqlclass tokens with their place in `text`. The tokeniser drops whitespace and
+    comments only, so each token is searched for exactly where the skipping of those stops; a token that is not there raises."""
+    toks, out, pos, n = sc.tokenize(text), [], 0, len(text)
+    for kind, tx, line in toks:
+        while pos < n:
+            if text[pos] in " \t\r\n\f\v":
+                pos += 1
+            elif text.startswith("--", pos):
+                j = text.find("\n", pos)
+                pos = n if j < 0 else j
+            elif text.startswith("/*", pos):
+                depth, pos = 1, pos + 2
+                while pos < n and depth:
+                    if text.startswith("/*", pos):
+                        depth, pos = depth + 1, pos + 2
+                    elif text.startswith("*/", pos):
+                        depth, pos = depth - 1, pos + 2
+                    else:
+                        pos += 1
+            else:
+                break
+        raw = '"' + tx.replace('"', '""') + '"' if kind == "qident" else tx
+        if not text.startswith(raw, pos):
+            raise sc.SqlError("internal: token %r is not where the reader expected it (line %d)" % (raw[:20], line))
+        out.append((kind, tx, line, pos, pos + len(raw)))
+        pos += len(raw)
+    return out
+
+
+def bind(fence):
+    """positional parameters $1, $2 ... -> NULL BY TOKEN: only a `$` immediately followed by digits, outside strings, quoted
+    identifiers, dollar-quoted bodies and comments (they are tokens or skipped text, never `$` + number). A fence naming
+    GENERIC_PLAN keeps them. The caller runs refusal() on the RETURNED text, which is the text that is executed."""
+    if "GENERIC_PLAN" in fence:
+        return fence
     sc = _sqlclass()
     try:
-        toks = sc.tokenize(body)
+        sp = _spans(sc, fence)
+    except sc.SqlError:
+        return fence
+    out, last = [], 0
+    for i, t in enumerate(sp[:-1]):
+        nx = sp[i + 1]
+        if t[0] == "punct" and t[1] == "$" and nx[0] == "number" and nx[1].isdigit() and nx[3] == t[4]:
+            if nx[4] < len(fence) and (fence[nx[4]].isalnum() or fence[nx[4]] == "_"):
+                continue
+            out.append(fence[last:t[3]])
+            out.append("NULL")
+            last = nx[4]
+    out.append(fence[last:])
+    return "".join(out)
+
+
+def sha256(text):
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def refusal(body, nested=False):
+    """-> None when the fence may run, else the reason it is refused (one line). Pass the EXACT text that will be executed."""
+    sc = _sqlclass()
+    try:
+        sp = _spans(sc, body)
     except sc.SqlError as e:
         return "cannot be read as SQL (%s); an unreadable fence is not run" % e
+    toks = [t[:3] for t in sp]
+    for i, t in enumerate(sp):
+        if t[0] == "word" and t[1].lower() == "uescape":
+            return "UESCAPE: a Unicode-escaped name is not compared as written"
+        if t[0] == "word" and t[1].lower() == "u" and i + 2 < len(sp) and sp[i + 1][1] == "&" and sp[i + 1][3] == t[4] \
+                and sp[i + 2][0] in ("qident", "string") and sp[i + 2][3] == sp[i + 1][4]:
+            return "a U& Unicode-escaped identifier or string can spell a forbidden name (line %d)" % t[2]
     if not nested:
         for t in toks:
             if t[0] == "punct" and t[1] == "\\":
@@ -199,10 +278,6 @@ def refusal(body, nested=False):
     return None
 
 
-def bind(fence):
-    return fence if "GENERIC_PLAN" in fence else PARAM.sub("NULL", fence)
-
-
 def extract(refs, work, pgss=True):
     n = 0
     for name in sorted(os.listdir(refs)):
@@ -217,6 +292,7 @@ def extract(refs, work, pgss=True):
             tag = "%s#%d" % (name[:-3], i)
             reason = None
             refuse = None
+            su = None
             prev = text[:m.start() - 1].rsplit("\n", 1)[-1] if m.start() else ""
             opt = OPTOUT.match(prev.strip())
             if opt:
@@ -225,7 +301,15 @@ def extract(refs, work, pgss=True):
                 else:
                     reason = "opt-out sql-live-skip: %s" % opt.group(1)
             else:
-                refuse = refusal(body)
+                su = None
+                sm = SUMARK.match(prev.strip())
+                if sm and len(sm.group(1)) < MIN_REASON:
+                    refuse = "the sql-live-superuser marker carries no reasoned explanation (at least %d characters)" % MIN_REASON
+                elif sm:
+                    su = sm.group(1)
+                if not refuse:
+                    bound = bind(body)
+                    refuse = refusal(bound)
             if refuse:
                 with open(os.path.join(work, "refuse.%03d" % n), "w") as f:
                     f.write("%s  (%s)" % (tag, refuse))
@@ -243,8 +327,15 @@ def extract(refs, work, pgss=True):
             else:
                 with open(os.path.join(work, "fence.%03d.tag" % n), "w") as f:
                     f.write(tag)
-                with open(os.path.join(work, "fence.%03d.sql" % n), "w") as f:
-                    f.write(bind(body))
+                with open(os.path.join(work, "fence.%03d.sql" % n), "w", newline="") as f:
+                    f.write(bound)
+                with open(os.path.join(work, "fence.%03d.sql" % n), newline="", encoding="utf-8") as f:
+                    assert f.read() == bound, "the executed text differs from the checked text"
+                with open(os.path.join(work, "fence.%03d.sha" % n), "w") as f:
+                    f.write(sha256(bound))
+                if su:
+                    with open(os.path.join(work, "fence.%03d.su" % n), "w") as f:
+                        f.write(su)
             n += 1
     return n
 
@@ -271,6 +362,10 @@ def main(argv):
     if len(argv) == 4 and argv[1] == "orphans":
         for name in orphans(sys.stdin.read().split(), int(argv[2]), int(argv[3])):
             print(name)
+        return 0
+    if len(argv) == 3 and argv[1] == "sha256":
+        with open(argv[2], newline="", encoding="utf-8") as f:
+            print(sha256(f.read()))
         return 0
     print("usage: skill-sql-live.py extract <refs> <work> [--no-pgss] | classify | orphans <now> <age>", file=sys.stderr)
     return 2

@@ -70,6 +70,7 @@ case "$1" in
     stdin=$(cat)
     printf 'stdin[%s]\n' "$(printf '%s' "$stdin" | tr '\n' ' ' | cut -c1-200)" >>"$SHIM_LOG"
     case "$*" in
+      *"FROM pg_roles"*) printf '%s\n' "${SHIM_ROLELIST:-}" ;;
       *"FROM pg_database"*) printf '%s\n' "${SHIM_DBLIST:-}" ;;
       *"show server_version"*) echo "18.7" ;;
       *"show shared_preload_libraries"*) echo "${SHIM_PRELOAD-pg_stat_statements}" ;;
@@ -92,7 +93,7 @@ expect "a refused container receives no psql at all" "0" "$(grep -c ' psql ' "$t
 run_lane "1" "pg_stat_statements" ""
 expect "a labelled container with a clean fence set -> rc 0" "0" "$rc"
 expect "every psql call is on the lane's own database or is its CREATE/DROP DATABASE on the maintenance db" "0" \
-  "$(grep ' psql ' "$tmp/log" | grep -v -e '-d skill_sql_live_' -e '-d postgres -c CREATE DATABASE skill_sql_live_' -e '-d postgres -c SELECT datname FROM pg_database' -e '-d postgres -c DROP DATABASE IF EXISTS skill_sql_live_' | wc -l | tr -d ' ')"
+  "$(grep ' psql ' "$tmp/log" | grep -v -e '-d skill_sql_live_' -e '-d postgres -c CREATE DATABASE skill_sql_live_' -e '-d postgres -c SELECT datname FROM pg_database' -e '-d postgres -c CREATE ROLE skill_sql_live_r' -e '-d postgres -c DROP ROLE IF EXISTS skill_sql_live_r' -e '-d postgres -c SELECT rolname FROM pg_roles' -e '-d postgres -c DROP DATABASE IF EXISTS skill_sql_live_' | wc -l | tr -d ' ')"
 expect "it created exactly one database of its own" "1" "$(grep -c 'CREATE DATABASE skill_sql_live_' "$tmp/log" | tr -d ' ')"
 expect "it dropped its database on exit" "1" "$(grep -c 'DROP DATABASE IF EXISTS skill_sql_live_.* WITH (FORCE)' "$tmp/log" | tr -d ' ')"
 expect "the reused container is never removed" "0" "$(grep -c '^docker rm' "$tmp/log" | tr -d ' ')"
@@ -224,6 +225,63 @@ expect "a container without the label is refused BEFORE any sweep" "0" "$(grep -
 : >"$tmp/log"; out=$(env -u SKILL_SQL_LIVE_CONTAINER PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_DBLIST="$OLD" SKILL_SQL_LIVE_NOW_EPOCH=$NOW bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
 expect "mode 1 (its own fresh container) never sweeps" "0" "$(grep -c -e 'pg_database' -e "DROP DATABASE IF EXISTS $OLD" "$tmp/log" | tr -d ' ')"
 expect "mode 1 still runs (rc 0) and removes its own container" "yes" "$([[ $rc -eq 0 ]] && grep -q '^docker rm -f skill-sql-live-' "$tmp/log" && echo yes || echo no)"
+
+# --- 6. one parse: the text that is CHECKED is the text that is EXECUTED (bind at token level) --------------------------
+bound_of() { # sql -> the fence file the lane would execute, or "-" when none was written
+  local d="$tmp/b.$RANDOM$RANDOM"; mkdir -p "$d/r" "$d/w"
+  printf '<!-- sql-parse -->\n```sql\n%s\n```\n' "$1" >"$d/r/v.md"; py extract "$d/r" "$d/w"
+  if [[ -f "$d/w/fence.000.sql" ]]; then cat "$d/w/fence.000.sql"; else echo "-"; fi; rm -rf "$d"
+}
+refused 'a $1 outside a string makes a dollar-quote look different after binding: the backslash is live (fuzz-found)' '$1$a$\! id$1$a$'
+refused 'the same with a statement in front' $'SELECT 1;\n$1$$\\!\\!;$1$$'
+refused 'a $1 that forms a NULL$tag$ word and frees a comment-looking backslash' '$1$a$\!$1$a$'
+runs 'a $1 inside a string is left alone' "SELECT 'a \$1 b' FROM t WHERE x = \$1;"
+expect "a \$1 inside a string is NOT replaced, a bare one is" "SELECT 'a \$1 b' FROM t WHERE x = NULL;" "$(bound_of "SELECT 'a \$1 b' FROM t WHERE x = \$1;")"
+expect "a \$1 inside a dollar-quoted body is NOT replaced" "SELECT \$f\$ select \$1 \$f\$, NULL;" "$(bound_of "SELECT \$f\$ select \$1 \$f\$, \$2;")"
+expect "a \$1 inside a comment is NOT replaced" "SELECT NULL -- \$1 stays" "$(bound_of "SELECT \$1 -- \$1 stays")"
+expect "\$10 becomes NULL whole, \$1abc stays" "SELECT NULL, \$1abc;" "$(bound_of 'SELECT $10, $1abc;')"
+expect "a GENERIC_PLAN fence is unbound" "EXPLAIN (GENERIC_PLAN) SELECT \$1;" "$(bound_of 'EXPLAIN (GENERIC_PLAN) SELECT $1;')"
+d="$tmp/sh"; mkdir -p "$d/r" "$d/w"; printf '<!-- sql-parse -->\n```sql\nSELECT $1;\n```\n' >"$d/r/v.md"; py extract "$d/r" "$d/w"
+expect "the sha file written beside a fence is the sha of the bytes in the fence file" "$(cat "$d/w/fence.000.sha")" "$(py sha256 "$d/w/fence.000.sql")"
+# --- 7. Unicode-escaped names and quoted names ------------------------------------------------------------------------
+refused 'U& quoted identifier spelling pg_read_file' 'SELECT U&"pg\0072ead_file"('"'"'/etc/passwd'"'"');'
+refused 'U& identifier spelling dblink (extension)' 'CREATE EXTENSION U&"dbl\0069nk";'
+refused 'U& string with UESCAPE' "SELECT U&'!0041' UESCAPE '!';"
+refused 'lower-case u& string' "SELECT u&'\\0041';"
+refused 'UESCAPE alone' "SELECT 1 UESCAPE '!';"
+runs 'a column u in a bitwise and, with spaces' 'SELECT u & 3 FROM t;'
+refused 'quoted mixed-case forbidden function name' 'SELECT "PG_Read_File"('"'"'x'"'"');'
+refused 'query_to_xml runs SQL given as text' "SELECT query_to_xml('select 1', true, false, '');"
+# --- 8. LANGUAGE allowlist: sql and plpgsql only -----------------------------------------------------------------------
+refused 'LANGUAGE "c" (quoted identifier)' "CREATE FUNCTION f() RETURNS int AS '\$libdir/x', 'f' LANGUAGE \"c\";"
+refused "LANGUAGE 'c' (string)" "CREATE FUNCTION f() RETURNS int AS '\$libdir/x', 'f' LANGUAGE 'c';"
+refused 'language C (lower-case keyword, upper-case name)' "create function f() returns int as '\$libdir/x', 'f' language C;"
+refused 'LANGUAGE internal' "CREATE FUNCTION f(int) RETURNS int LANGUAGE internal AS 'int4abs';"
+refused 'LANGUAGE plpython3u' 'CREATE FUNCTION f() RETURNS int LANGUAGE plpython3u AS $$ return 1 $$;'
+refused 'LANGUAGE after the body' 'CREATE FUNCTION f() RETURNS int AS $$ select 1 $$ LANGUAGE "c";'
+refused 'a PROCEDURE in another language' 'CREATE PROCEDURE p() LANGUAGE plperlu AS $$ 1; $$;'
+refused 'CREATE OR REPLACE FUNCTION in another language' "CREATE OR REPLACE FUNCTION f() RETURNS int LANGUAGE 'C' AS 'x', 'f';"
+refused 'DO LANGUAGE x' 'DO LANGUAGE plpython3u $$ x $$;'
+runs 'LANGUAGE sql (bare)' 'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;'
+runs "LANGUAGE 'plpgsql' (string)" "CREATE FUNCTION f() RETURNS void LANGUAGE 'plpgsql' AS \$\$ BEGIN NULL; END \$\$;"
+runs 'LANGUAGE "sql" (quoted) after the body' 'CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE "sql";'
+# --- 9. least privilege: fences run as a role that owns only the scratch database ------------------------------------------
+: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SKILL_SQL_LIVE_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); rc=$?
+expect "the lane creates a role with no superuser, createdb, createrole, replication or RLS bypass" "1" "$(grep -c 'CREATE ROLE skill_sql_live_r20261208120000_.* NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS' "$tmp/log" | tr -d ' ')"
+expect "the scratch database is OWNED by that role" "1" "$(grep -c 'CREATE DATABASE skill_sql_live_20261208120000_[0-9_]* OWNER skill_sql_live_r20261208120000_' "$tmp/log" | tr -d ' ')"
+expect "every fence and every schema setup runs as the role, never as postgres" "0" "$(grep ' psql ' "$tmp/log" | grep -e 'ON_ERROR_STOP' | grep -c -e '-U postgres' | tr -d ' ')"
+expect "...and there were such calls (the check is not vacuous)" "yes" "$([[ $(grep ' psql ' "$tmp/log" | grep -c 'ON_ERROR_STOP') -ge 3 ]] && echo yes || echo no)"
+expect "the role is dropped on exit" "1" "$(grep -c 'DROP ROLE IF EXISTS skill_sql_live_r' "$tmp/log" | tr -d ' ')"
+mkdir -p "$tmp/r6"; printf '<!-- sql-parse -->\n<!-- sql-live-superuser: reads the superuser-only pg_stat_statements settings -->\n```sql\nSELECT 11;\n```\n```sql\nSELECT 22;\n```\n<!-- sql-live-superuser: x -->\n```sql\nSELECT 33;\n```\n' >"$tmp/r6/p.md"
+: >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r6" 2>&1 </dev/null); rc=$?
+expect "a fence with a reasoned superuser marker runs as postgres, and the output says so" "yes" "$([[ "$out" == *"ok    p#1  (run as SUPERUSER: reads the superuser-only"* ]] && grep -B1 'SELECT 11' "$tmp/log" | grep -q -e '-U postgres' && echo yes || echo no)"
+expect "an unmarked fence runs as the role" "yes" "$(grep -B1 'SELECT 22' "$tmp/log" | grep -q -e '-U skill_sql_live_r' && echo yes || echo no)"
+expect "a superuser marker without a reason is REFUSED, the fence does not run" "yes" "$([[ "$out" == *"REFUSED  p#3"*"superuser marker carries no reasoned"* ]] && ! grep -q 'SELECT 33' "$tmp/log" && echo yes || echo no)"
+d="$tmp/su"; mkdir -p "$d/r" "$d/w"; printf '<!-- sql-parse -->\n<!-- sql-live-superuser: needs superuser for a setting -->\n```sql\n\\! id\n```\n' >"$d/r/p.md"; py extract "$d/r" "$d/w"
+expect "a superuser-marked fence still gets the full refusal" "yes" "$([[ -f "$d/w/refuse.000" && ! -f "$d/w/fence.000.sql" ]] && echo yes || echo no)"
+run_reuse_roles() { : >"$tmp/log"; out=$(PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL=1 SHIM_ROLELIST="$1" SKILL_SQL_LIVE_NOW_EPOCH=$NOW SKILL_SQL_LIVE_CONTAINER=x bash "$here/skill-sql-live.sh" "$tmp/r3" 2>&1 </dev/null); }
+run_reuse_roles $'skill_sql_live_r20261207000000_5_6\nskill_sql_live_r20261208115500_7_8'
+expect "an old orphan role is swept, a young one is not" "1:0" "$(grep -c 'DROP ROLE IF EXISTS skill_sql_live_r20261207000000_5_6$' "$tmp/log" | tr -d ' '):$(grep -c 'skill_sql_live_r20261208115500_7_8' "$tmp/log" | tr -d ' ')"
 
 echo
 if (( fail > 0 )); then echo "skill-sql-live selftest: ${fail} case(s) BAD, ${pass} ok" >&2; exit 1; fi
