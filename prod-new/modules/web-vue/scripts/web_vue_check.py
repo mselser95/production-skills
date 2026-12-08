@@ -92,8 +92,8 @@ def module_json():
 SCRIPTS = {
     "dev": "vite",
     "build": "vite build && node scripts/budget.ts dist",
-    "test": "eslint . && vitest run",
-    "lint": "eslint .",
+    "test": "eslint . && eslint -c eslint.typed.config.js \"src/**/*.ts\" && vitest run",
+    "lint": "eslint . && eslint -c eslint.typed.config.js \"src/**/*.ts\"",
     "typecheck": "vue-tsc -p tsconfig.json",
     "audit": "pnpm audit --prod --audit-level=high",
     "e2e": "vue-tsc -p e2e/tsconfig.json && playwright test && node scripts/budget.ts .e2e-out/main",
@@ -241,7 +241,7 @@ def security():
     es = m(APP + "/eslint.config.js") or ""
     if not re.search(r"'vue/no-v-html':\s*'error'", es) or not re.search(r"noInlineConfig:\s*true", es):
         fail("lint-config", "eslint.config.js must set vue/no-v-html to error and noInlineConfig to true")
-    if "['error', ...NO_DYNAMIC, NO_OBJECT_BIND]" not in es or "['error', ...NO_DYNAMIC] } }" not in es or "VElement[name='component']" not in es:
+    if "['error', ...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX]" not in es or "['error', ...NO_DYNAMIC, ...CAST_SYNTAX] } }" not in es or "VElement[name='component']" not in es:
         fail("lint-config", "eslint.config.js must refuse v-bind=object, a dynamic argument and <component :is> in app code")
     if "pluginVue.configs['flat/essential']" not in es or "vueTsConfigs.recommended" not in es:
         fail("lint-config", "eslint.config.js must extend the official Vue and Vue TypeScript presets")
@@ -284,6 +284,8 @@ def navigation_sink():
                  "canonical.startsWith('//')", "MAILTO_PARAMS: readonly string[] = ['subject', 'body']", "export function appTarget(", "export function linkTarget("):
         if need not in st:
             fail("navigation-sink", "src/safeTarget.ts lost `%s`: the validator must brand its result and refuse protocol-relative and backslash forms, control characters, decoded forms, credentials, mailto parameters and unlisted origins" % need)
+    if st.count("as SafeTarget") != 1 or "const brand = (value: string): SafeTarget => value as SafeTarget;" not in st:
+        fail("navigation-sink", "src/safeTarget.ts must mint the brand in exactly ONE place, the private `brand()` (found %d casts to SafeTarget)" % st.count("as SafeTarget"))
     nav = m(APP + "/src/navigation.ts") or ""
     exports = re.findall(r"^export (\w+) ", nav, re.M)
     if not nav or "function" not in exports or any(e not in ("function", "type") for e in exports):
@@ -300,8 +302,13 @@ def navigation_sink():
     if not m(APP + "/test/navigation.test.ts"):
         fail("navigation-sink", "test/navigation.test.ts (the wrappers) is missing")
     es = m(APP + "/eslint.config.js") or ""
-    if "'no-restricted-globals': ['error', ...SINK_GLOBALS]" not in es or "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts']" not in es or "const SINK_SYNTAX" not in es:
+    if "'no-restricted-globals': ['error', ...SINK_GLOBALS]" not in es or "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts']" not in es or "const SINK_SYNTAX" not in es:
         fail("navigation-sink", "eslint.config.js must refuse every navigation sink name in app code except src/navigation.ts (SINK_GLOBALS, SINK_SYNTAX)")
+    if es.count("...CAST_SYNTAX") < 6 or "{ files: ['src/navigation.ts'], rules: { 'no-restricted-syntax': ['error', ...CAST_SYNTAX] } }" not in es or "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts']" not in es:
+        fail("navigation-sink", "eslint.config.js must refuse a cast to SafeTarget (and through any/unknown/never, a predicate, an alias) in every src file but the validator (CAST_SYNTAX)")
+    ty = m(APP + "/eslint.typed.config.js") or ""
+    if "'@typescript-eslint/no-unsafe-argument': 'error'" not in ty or "projectService: true" not in ty or "files: ['src/**/*.ts']" not in ty:
+        fail("navigation-sink", "eslint.typed.config.js must run no-unsafe-argument with type information over src/**/*.ts (an `any` may not flow into a SafeTarget parameter)")
     rules = m(APP + "/test/support/rules.ts") or ""
     if "'navigation-sink': (f) =>" not in rules or "'navigation-wrapper': (f) =>" not in rules or "const CHECKED_BINDING = /^(?:linkTarget|appTarget)" not in rules:
         fail("navigation-sink", "test/support/rules.ts lost the navigation-sink or navigation-wrapper rule or the anchored linkTarget/appTarget binding")

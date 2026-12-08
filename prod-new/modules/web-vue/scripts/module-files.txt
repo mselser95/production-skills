@@ -24,6 +24,7 @@ apps/web-vue/e2e/support/recorded.ts
 apps/web-vue/e2e/support/spec-flow-coverage.ts
 apps/web-vue/e2e/tsconfig.json
 apps/web-vue/eslint.config.js
+apps/web-vue/eslint.typed.config.js
 apps/web-vue/index.html
 apps/web-vue/package.json
 apps/web-vue/playwright.config.ts

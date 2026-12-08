@@ -97,7 +97,7 @@ red module-json "scripts are no longer excluded" $V/module.json '"README.md",
 red module-json "the slot literal changes" $V/module.json '"literal": "ds-scope"' '"literal": "other-scope"'
 # ---- manifest
 red manifest "typecheck becomes tsc" $PJ '"typecheck": "vue-tsc -p tsconfig.json"' '"typecheck": "tsc -p tsconfig.json"'
-red manifest "test loses the lint step" $PJ '"test": "eslint . && vitest run"' '"test": "vitest run"'
+red manifest "test loses the lint steps" $PJ '"test": "eslint . && eslint -c eslint.typed.config.js \"src/**/*.ts\" && vitest run"' '"test": "vitest run"'
 red manifest "a postinstall script" $PJ '"dev": "vite",' '"dev": "vite", "postinstall": "node x.js",'
 red manifest "a range instead of the catalog" $PJ '"vue": "catalog:"' '"vue": "^3.5.0"'
 red manifest "typescript on the default catalog" $PJ '"typescript": "catalog:ts6"' '"typescript": "catalog:"'
@@ -166,7 +166,7 @@ red budget "the gate stops failing" $A/scripts/budget.ts 'process.exit(bad === 0
 red budget "the budget is off the CI path (e2e no longer ends with it)" $PJ ' && node scripts/budget.ts .e2e-out/main"' '"'
 red budget "the build no longer runs the budget" $PJ 'vite build && node scripts/budget.ts dist' 'vite build'
 red csp "the dev page keeps the policy (no dev plugin)" $A/vite.config.ts "apply: 'serve'" "apply: 'build'"
-red lint-config "the object v-bind is no longer refused in app code" $A/eslint.config.js "...NO_DYNAMIC, NO_OBJECT_BIND]" "...NO_DYNAMIC]"
+red lint-config "the object v-bind is no longer refused in app code" $A/eslint.config.js "...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX]" "...NO_DYNAMIC, ...CAST_SYNTAX]"
 red lint-config "<component> is no longer refused" $A/eslint.config.js "VElement[name='component']" "VElement[name='componentx']"
 red ds-consumption "Button lets the caller's aria win while loading" $A/src/ui/Button.vue 'defineOptions({ inheritAttrs: false });' ''
 red guard "a rule the guard must keep is dropped (v-bind-object)" $A/test/support/rules.ts "  'v-bind-object': (f) =>" "  'v-bind-object-x': (f) =>"
@@ -177,7 +177,7 @@ red navigation-sink "the validator accepts any https origin" $A/src/safeTarget.t
 red navigation-sink "the validator drops the scheme allow-list on decoded forms" $A/src/safeTarget.ts "name !== 'https' && name !== 'mailto'" "name !== 'javascript' && name !== 'mailto'"
 red navigation-sink "the validator tests are thinned (no encoded prefix case)" $A/test/safeTarget.test.ts '%2Fevil' '%2Fgood'
 red navigation-sink "ESLint stops refusing the sink names" $A/eslint.config.js "...SINK_GLOBALS], 'no-restricted-syntax'" "], 'no-restricted-syntax'"
-red navigation-sink "ESLint lets any file use the sinks (the wrapper-only ignore list changes)" $A/eslint.config.js "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts']" "ignores: ['src/wiring.ts', 'src/main.ts']"
+red navigation-sink "ESLint lets any file use the sinks (the wrapper-only ignore list changes)" $A/eslint.config.js "ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts']" "ignores: ['src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts']"
 red navigation-sink "the guard rule is dropped" $A/test/support/rules.ts "  'navigation-sink': (f) => {" "  'navigation-sink-x': (f) => {"
 red navigation-sink "the binding rule is no longer anchored at the start" $A/test/support/rules.ts 'const CHECKED_BINDING = /^(?:linkTarget|appTarget)' 'const CHECKED_BINDING = /(?:linkTarget|appTarget)'
 red navigation-sink "the brand is removed (a plain string would compile)" $A/src/safeTarget.ts 'export type SafeTarget = string & { readonly [BRAND]: true };' 'export type SafeTarget = string;'
@@ -189,6 +189,12 @@ red navigation-sink "mailto allows another parameter" $A/src/safeTarget.ts "['su
 red guard "the navigation-wrapper fixture is dropped" $A/test/guard.test.ts "  'navigation-wrapper': { bad:" "  'navigation-wrapper-x': { bad:"
 redfile navigation-sink "the validator tests are deleted" "rm $A/test/safeTarget.test.ts"
 red guard "a navigation-sink fixture is dropped" $A/test/guard.test.ts "  'navigation-sink': { bad:" "  'navigation-sink-x': { bad:"
+red navigation-sink "a second place mints the brand by a cast" $A/src/safeTarget.ts 'export function appTarget(' 'export const forged = (v: string): SafeTarget => v as SafeTarget;
+export function appTarget('
+red navigation-sink "the wrapper file may cast again (CAST_SYNTAX dropped there)" $A/eslint.config.js "{ files: ['src/navigation.ts'], rules: { 'no-restricted-syntax': ['error', ...CAST_SYNTAX] } }" "{ files: ['src/navigation.ts'], rules: { 'no-restricted-syntax': ['error'] } }"
+red navigation-sink "the type-aware pass stops refusing any into a parameter" $A/eslint.typed.config.js "'@typescript-eslint/no-unsafe-argument': 'error'" "'@typescript-eslint/no-unsafe-argument': 'off'"
+red navigation-sink "the type-aware pass loses its type information" $A/eslint.typed.config.js 'projectService: true' 'projectService: false'
+red manifest "lint drops the type-aware pass" $PJ ' && eslint -c eslint.typed.config.js \"src/**/*.ts\""' '"'
 # ---- tests discipline
 red provenance "a test without the header" $A/test/Button.test.ts '// provenance: candidate;' '// note: candidate;'
 red no-skip "a skipped test" $A/test/Button.test.ts "it('type is passed through (submit)'" "it.skip('type is passed through (submit)'"

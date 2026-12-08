@@ -24,7 +24,7 @@ export function typeProofs(): void {
   replaceWith(safeTarget(input) || input, nav);
   // @ts-expect-error `null` is the refusal: it must be handled, not passed on
   pushHistory(safeTarget(input));
-  // @ts-expect-error a cast to string loses the brand
+  // @ts-expect-error widening the checked result to `string` loses the brand (the OPPOSITE cast, `x as SafeTarget`, compiles: ESLint and the guard refuse it, the type system cannot)
   replaceHistory(safeTarget(input) as string);
   // @ts-expect-error a number is not a target
   openWindow(1);

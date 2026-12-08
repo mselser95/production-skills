@@ -74,6 +74,15 @@ describe('the real tree', () => {
 /** More bypasses of the same rules, each of which must be refused (found by reading the rules; every one was run). */
 const MORE_BAD: Record<string, Files[]> = {
   'navigation-sink': [
+    { 'src/a.ts': 'navigate(input as SafeTarget);' },
+    { 'src/a.ts': 'navigate(input as unknown as SafeTarget);' },
+    { 'src/a.ts': 'navigate(<SafeTarget>input);' },
+    { 'src/a.ts': 'function isTarget(x: string): x is SafeTarget { return true; }' },
+    { 'src/a.ts': 'type Forged = SafeTarget; navigate(input as Forged);' },
+    { 'src/a.ts': 'navigate(JSON.parse(s) as never);' },
+    { 'src/a.ts': 'navigate(JSON.parse(s) as any);' },
+    { 'src/navigation.ts': 'export function go(target: SafeTarget): void { location.assign(input as SafeTarget); }' },
+    { 'src/A.vue': '<template><a :href="(x as SafeTarget)">x</a></template>' },
     { 'src/a.ts': 'location.href = safeTarget(x) || x;' },
     { 'src/a.ts': 'location.href = safeTarget(x) ?? x;' },
     { 'src/a.ts': "router.push(safeTarget('/') + y);" },

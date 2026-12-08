@@ -45,10 +45,32 @@ describe('canonical form and mailto parameters', () => {
   });
   it('mailto allows subject and body, and refuses every other parameter (no cc, bcc, to or header injection)', () => {
     expect(safeTarget('mailto:a@example.test?subject=Hi&body=Text')).toBe('mailto:a@example.test?subject=Hi&body=Text');
-    expect(safeTarget('mailto:a@example.test?SUBJECT=Hi')).toBe('mailto:a@example.test?SUBJECT=Hi');
+    expect(safeTarget('mailto:a@example.test?SUBJECT=Hi')).toBe('mailto:a@example.test?subject=Hi');
     for (const bad of ['mailto:a@example.test?cc=b@example.test', 'mailto:a@example.test?subject=x&bcc=b@example.test', 'mailto:?to=b@example.test', 'mailto:a@example.test?%62cc=b@example.test', 'mailto:a@example.test?', 'mailto:?subject=x']) {
       expect(safeTarget(bad), bad).toBeNull();
     }
+  });
+});
+
+describe('mailto: one address, safe parameters, canonical output', () => {
+  it('extra recipients and smuggled parameters in the address part are refused, raw or encoded', () => {
+    for (const bad of ['mailto:a@x.com,evil@y.com', 'mailto:a@x.com;evil@y.com', 'mailto:a@x.com%2Cevil@y.com', 'mailto:a@x.com%2cevil@y.com', 'mailto:a@x.com%3Bevil@y.com', 'mailto:a@x.com%3Fcc=evil@y.com',
+      'mailto:a@x.com%3fbcc=evil@y.com', 'mailto:a@x.com%0D%0ABcc:evil@y.com', 'mailto:a@x.com%0Abcc:evil@y.com', 'mailto:a@x.com#frag', 'mailto:a@x.com&cc=b@y.com', 'mailto:<a@x.com>', 'mailto:"a"@x.com', 'mailto:a@x.com%25',
+      'mailto:a', 'mailto:@x.com', 'mailto:a@', 'mailto:a@@x.com', 'mailto:a@b@x.com', 'mailto:%61@x.com%2Cevil@y.com', 'mailto:a@x.com%252Cevil@y.com', 'mailto:' + 'a'.repeat(300) + '@x.com']) {
+      expect(safeTarget(bad), bad).toBeNull();
+    }
+  });
+  it('a header break (raw or encoded, any case, once or twice) in a parameter value is refused', () => {
+    for (const bad of ['mailto:a@x.com?subject=Hi%0D%0ABcc:evil@y.com', 'mailto:a@x.com?subject=Hi%0abcc:evil@y.com', 'mailto:a@x.com?body=x%0D%0Ay', 'mailto:a@x.com?subject=Hi%250D%250ABcc:evil@y.com', 'mailto:a@x.com?subject=a%00b', 'mailto:a@x.com?subject=a%E2%80%A8b']) {
+      expect(safeTarget(bad), bad).toBeNull();
+    }
+  });
+  it('a plain address, and subject and body with spaces and unicode, are accepted and rebuilt canonically', () => {
+    expect(safeTarget('mailto:a.b+tag@example.test')).toBe('mailto:a.b+tag@example.test');
+    expect(safeTarget('MAILTO:a@example.test')).toBe('mailto:a@example.test');
+    expect(safeTarget('mailto:a@example.test?subject=Hello%20World&body=Caf%C3%A9%20%E2%82%AC')).toBe('mailto:a@example.test?subject=Hello%20World&body=Caf%C3%A9%20%E2%82%AC');
+    expect(safeTarget('mailto:a@example.test?SUBJECT=x')).toBe('mailto:a@example.test?subject=x');
+    expect(safeTarget('mailto:a@example.test?subject=a%26b%3Dc')).toBe('mailto:a@example.test?subject=a%26b%3Dc');
   });
 });
 

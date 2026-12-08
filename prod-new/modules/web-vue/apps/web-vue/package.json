@@ -8,8 +8,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/budget.ts dist",
-    "test": "eslint . && vitest run",
-    "lint": "eslint .",
+    "test": "eslint . && eslint -c eslint.typed.config.js \"src/**/*.ts\" && vitest run",
+    "lint": "eslint . && eslint -c eslint.typed.config.js \"src/**/*.ts\"",
     "typecheck": "vue-tsc -p tsconfig.json",
     "audit": "pnpm audit --prod --audit-level=high",
     "e2e": "vue-tsc -p e2e/tsconfig.json && playwright test && node scripts/budget.ts .e2e-out/main",

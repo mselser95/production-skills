@@ -166,6 +166,13 @@ export const RULES: Readonly<Record<string, Rule>> = {
         if (/^(javascript|data|vbscript|blob|file):/i.test(value) || /^[\\/]{2}/.test(value)) out.push(`${path}: a literal ${m[1] ?? ''} with a dangerous scheme or a protocol-relative target`);
       }
     }
+    // The brand is minted by the validator alone: no cast TO SafeTarget, no cast through any/unknown/never, no type predicate, no alias of the name.
+    for (const [path, text] of srcFiles(f)) {
+      if (path === 'src/safeTarget.ts') continue;
+      lines(stripComments(text)).forEach((l, i) => {
+        if (/\bas\s+(?:SafeTarget|any|never|unknown)\b|<\s*SafeTarget\s*>|\bis\s+SafeTarget\b|\btype\s+\w+\s*=[^;]*\bSafeTarget\b/.test(l)) out.push(hit(path, i + 1, 'a cast to SafeTarget, a cast through any/unknown/never, a type predicate or an alias forges or launders the brand: only safeTarget() / appTarget() / linkTarget() make a SafeTarget'));
+      });
+    }
     // a meta refresh navigates from the page itself
     const html = f['index.html'];
     if (html !== undefined && /<meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.test(stripComments(html))) out.push('index.html: a meta refresh navigates: never');

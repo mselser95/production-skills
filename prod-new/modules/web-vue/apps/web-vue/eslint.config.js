@@ -28,16 +28,30 @@ const SINK_SYNTAX = [
   { selector: "Property[key.name=/^(href|src|action|formaction|srcdoc)$/], Property[key.value=/^(href|src|action|formaction|srcdoc)$/]", message: 'an href/src/action key (a render function prop): use a template binding with linkTarget(...)' },
 ];
 
+// The brand is only worth something if it cannot be minted by a cast. Every file but the validator may not cast TO SafeTarget (`as`, `<T>x`, a type
+// predicate, an alias of it) or through `any`/`unknown`/`never` (`x as unknown as SafeTarget`, `JSON.parse(s) as never`).
+const CAST_SYNTAX = [
+  { selector: "TSAsExpression > TSTypeReference.typeAnnotation[typeName.name='SafeTarget']", message: 'a cast to SafeTarget forges the brand: only safeTarget() / appTarget() / linkTarget() make one' },
+  { selector: "TSAsExpression > TSUnionType.typeAnnotation > TSTypeReference[typeName.name='SafeTarget']", message: 'a cast to SafeTarget forges the brand' },
+  { selector: "TSTypeAssertion > TSTypeReference.typeAnnotation[typeName.name='SafeTarget'], TSTypeAssertion > TSUnionType.typeAnnotation > TSTypeReference[typeName.name='SafeTarget']", message: 'a type assertion to SafeTarget forges the brand' },
+  { selector: "TSTypePredicate TSTypeReference[typeName.name='SafeTarget']", message: 'a type predicate `x is SafeTarget` forges the brand' },
+  { selector: "TSTypeAliasDeclaration:has(TSTypeReference[typeName.name='SafeTarget'])", message: 'an alias of SafeTarget hides a cast from this rule: use the name SafeTarget' },
+  { selector: "TSAsExpression > :matches(TSAnyKeyword, TSUnknownKeyword, TSNeverKeyword).typeAnnotation", message: 'a cast through any, unknown or never launders a value: narrow it with a check' },
+  { selector: "TSTypeAssertion > :matches(TSAnyKeyword, TSUnknownKeyword, TSNeverKeyword).typeAnnotation", message: 'a type assertion to any, unknown or never launders a value' },
+];
+
 export default defineConfigWithVueTs(
   { ignores: ['dist/**', '.e2e-out/**', '.e2e-report/**', 'node_modules/**', 'playwright-report/**', 'test-results/**'] },
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
-  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS], 'no-restricted-syntax': ['error', ...SINK_SYNTAX] } },
+  { files: ['src/**/*.ts', 'src/**/*.vue'], ignores: ['src/navigation.ts', 'src/wiring.ts', 'src/main.ts', 'src/safeTarget.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX] } },
   // exactly one global each: wiring hands over globalThis.fetch, main reads document.getElementById('root')
-  { files: ['src/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'globalThis')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX] } },
-  { files: ['src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'document')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX] } },
-  { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND] } },
-  { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC] } },
+  { files: ['src/wiring.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'globalThis')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX] } },
+  { files: ['src/main.ts'], rules: { 'no-restricted-globals': ['error', ...SINK_GLOBALS.filter((g) => g.name !== 'document')], 'no-restricted-syntax': ['error', ...SINK_SYNTAX, ...CAST_SYNTAX] } },
+  // the wrapper file touches the sinks, and still may not cast; the validator is the one place that mints the brand (one private `brand()`; the module check counts it)
+  { files: ['src/navigation.ts'], rules: { 'no-restricted-syntax': ['error', ...CAST_SYNTAX] } },
+  { files: ['**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, NO_OBJECT_BIND, ...CAST_SYNTAX] } },
+  { files: ['src/ui/**/*.vue'], rules: { 'vue/no-restricted-syntax': ['error', ...NO_DYNAMIC, ...CAST_SYNTAX] } },
   {
     linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'error' },
     rules: {

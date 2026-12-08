@@ -53,6 +53,35 @@ function decodings(input: string): string[] {
   return out;
 }
 
+// ONE address: a plain local part, one `@`, a dotted host; no `%` at all (an encoded `,`, `;`, `?` or line break cannot ride in it), no `,` `;` `<` `>` `"` `&` `#`.
+const MAILTO_ADDRESS = /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+const CONTROL = /[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}\u{feff}]/u;
+
+/** `mailto:` + one address + optional `subject` and `body`, REBUILT from the parsed parts (never the raw text): values are decoded once, refused if they hold a control character (a header break), and re-encoded. */
+function mailto(rest: string): SafeTarget | null {
+  const q = rest.indexOf('?');
+  const address = q === -1 ? rest : rest.slice(0, q);
+  if (address.length > 254 || !MAILTO_ADDRESS.test(address)) return null;
+  if (q === -1) return brand('mailto:' + address);
+  const seen = new Set<string>();
+  const pairs: string[] = [];
+  for (const pair of rest.slice(q + 1).split('&')) {
+    const eq = pair.indexOf('=');
+    const key = (eq === -1 ? pair : pair.slice(0, eq)).toLowerCase();
+    if (eq === -1 || !MAILTO_PARAMS.includes(key) || seen.has(key)) return null;
+    seen.add(key);
+    let value: string;
+    try {
+      value = decodeURIComponent(pair.slice(eq + 1));
+    } catch {
+      return null;
+    }
+    if (CONTROL.test(value) || value.length > 1000) return null;
+    pairs.push(key + '=' + encodeURIComponent(value));
+  }
+  return brand('mailto:' + address + '?' + pairs.join('&'));
+}
+
 export function safeTarget(raw: unknown, options: SafeTargetOptions = {}): SafeTarget | null {
   if (typeof raw !== 'string' || raw === '' || raw.length > 2048) return null;
   for (const form of decodings(raw)) {
@@ -81,14 +110,7 @@ export function safeTarget(raw: unknown, options: SafeTargetOptions = {}): SafeT
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(raw);
   if (scheme === null) return null; // a bare `foo/bar`, `?q`, `#x` or `.//x` is relative to the CURRENT page, which no caller can know: write the absolute in-app path
   const name = (scheme[1] ?? '').toLowerCase();
-  if (name === 'mailto') {
-    // `mailto:addr[?subject=..&body=..]`: any other parameter (cc, bcc, to, ...) would add recipients or headers.
-    const rest = raw.slice('mailto:'.length);
-    const q = rest.indexOf('?');
-    const address = q === -1 ? rest : rest.slice(0, q);
-    if (address === '' || (q !== -1 && rest.slice(q + 1).split('&').some((pair) => !MAILTO_PARAMS.includes(pair.split('=')[0]?.toLowerCase() ?? '')))) return null;
-    return brand('mailto:' + rest);
-  }
+  if (name === 'mailto') return mailto(raw.slice('mailto:'.length));
   if (name !== 'https') return null;
   let url: URL;
   try {
