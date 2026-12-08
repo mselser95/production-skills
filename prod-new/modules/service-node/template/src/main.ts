@@ -9,8 +9,9 @@ import { createHttpServer } from "./adapters/inbound/httpServer.ts";
 import { MemoryStore } from "./adapters/outbound/memoryStore.ts";
 import { LedgerService } from "./app/ledgerService.ts";
 import type { EventStore } from "./app/ports.ts";
+import { RecoveryError } from "./domain/errors.ts";
 import { SystemClock } from "./platform/clock.ts";
-import { type Config, load } from "./platform/config.ts";
+import { type Config, ConfigError, load } from "./platform/config.ts";
 import { UuidGenerator } from "./platform/ids.ts";
 import { createLogger } from "./platform/logger.ts";
 import { MetricsRecorder } from "./platform/observability.ts";
@@ -58,17 +59,50 @@ export function build(config: Config, logger: Logger, store: EventStore = new Me
   return { server, recorder, shutdown };
 }
 
+/** Exit code of a refused configuration (the code a bad configuration has always had here). */
+export const EXIT_CONFIG = 1;
+/** Exit code of a refused recovery: a corrupt journal. Distinct from EXIT_CONFIG. Codes are per template. */
+export const EXIT_RECOVERY = 3;
+
 /**
- * A bad configuration or a corrupt journal throws here, before a signal handler or a listener
- * exists: the error is uncaught, Node prints it and exits 1, nothing is ever served.
+ * The exit code of a start-up failure, or undefined for any other error (which stays uncaught: Node
+ * prints it and exits 1).
+ */
+export function startupExitCode(error: unknown): number | undefined {
+  if (error instanceof ConfigError) {
+    return EXIT_CONFIG;
+  }
+  if (error instanceof RecoveryError) {
+    return EXIT_RECOVERY;
+  }
+  return undefined;
+}
+
+/**
+ * A bad configuration or a corrupt journal ends the process before a signal handler or a listener
+ * exists: one line on stderr (the error name and message; a recovery message names the entry index and
+ * its id, never an amount) and the exit code startupExitCode names, so nothing is ever served.
  */
 export function main(
   environ: Readonly<Record<string, string | undefined>> = process.env,
   store?: EventStore,
 ): void {
-  const config = load(environ);
-  const logger = createLogger(config.logLevel);
-  const { server, shutdown } = build(config, logger, store);
+  let started: { config: Config; logger: Logger; app: App };
+  try {
+    const config = load(environ);
+    const logger = createLogger(config.logLevel);
+    started = { config, logger, app: build(config, logger, store) };
+  } catch (error) {
+    const code = startupExitCode(error);
+    if (code === undefined || !(error instanceof Error)) {
+      throw error;
+    }
+    process.stderr.write(`${error.name}: ${error.message}\n`);
+    process.exitCode = code;
+    return;
+  }
+  const { config, logger } = started;
+  const { server, shutdown } = started.app;
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   process.once("SIGINT", () => void shutdown("SIGINT"));
   // Never resume after an uncaught error: log once, drain, exit non-zero.

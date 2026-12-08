@@ -9,6 +9,7 @@ id alone, a repeated id carrying a different amount is treated as the same event
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import assert_never
 
 from <PACKAGE>.domain.errors import (
     DomainError,
@@ -42,6 +43,8 @@ class Event:
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not 0 < len(self.id) <= MAX_EVENT_ID_LENGTH:
             raise InvalidEvent("an event id is 1 to 128 characters")
+        if not isinstance(self.type, EventType):
+            raise InvalidEvent("an event type is deposited or withdrawn")
         if self.amount.minor == 0:
             raise ZeroAmount("a zero amount is not an event")
 
@@ -62,25 +65,24 @@ class Decision:
 def apply(state: State, event: Event) -> Decision:
     """Fold one event into the state.
 
-    Raises InsufficientFunds on an uncovered withdrawal, AmountLimitExceeded on a deposit that
-    would push the balance past the bound.
+    Raises InvalidEvent for a type that is not an EventType member (an object that bypassed
+    ``Event.__post_init__``), InsufficientFunds on an uncovered withdrawal, AmountLimitExceeded on a
+    deposit that would push the balance past the bound. Every kind is handled explicitly: a new
+    EventType member fails the type check (``assert_never``) until the match handles it.
     """
+    if not isinstance(event.type, EventType):
+        raise InvalidEvent("an event type is deposited or withdrawn")
     if event.id in state.applied:
         return Decision(state, Outcome.DUPLICATE)
-    if event.type is EventType.DEPOSITED:
-        balance = state.balance.plus(event.amount)
-    else:
-        balance = state.balance.minus(event.amount)
+    match event.type:
+        case EventType.DEPOSITED:
+            balance = state.balance.plus(event.amount)
+        case EventType.WITHDRAWN:
+            balance = state.balance.minus(event.amount)
+        case _:
+            assert_never(event.type)
     admitted = State(balance, state.applied | {event.id}, state.version + 1)
     return Decision(admitted, Outcome.APPLIED)
-
-
-def replay(events: Iterable[Event]) -> State:
-    """Fold already-valid events into a state, skipping a repeated id; this is not recovery."""
-    state = State()
-    for event in events:
-        state = apply(state, event).state
-    return state
 
 
 def _valid_id(value: object) -> bool:

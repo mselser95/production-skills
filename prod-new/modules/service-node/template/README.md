@@ -33,9 +33,19 @@ one that is malformed (null, wrong shape or types, an unknown event type), that 
 withdrawal, past the ceiling) or whose id was already folded is corruption. Recovery throws `RecoveryError` naming the entry index
 and its id, never an amount (an id that is not a valid id is not echoed), and returns no partial state.
 
+`Event` refuses a type that is not exactly one of the `EventType` members (`InvalidEvent`), and `apply` handles each kind in an
+exhaustive `switch` with a `never` check (a new kind does not compile until it is handled) and refuses any other value with
+`InvalidEvent`, never as a withdrawal. The only lenient fold, `replay` (a pure fold the property tests use), lives in
+`tests/support/ledgerFold.ts`, not in `src/`; the dependency-cruiser rule `src-not-to-tests` and a boundaries test refuse any
+import of `tests/` from `src/`, so production code can only rebuild through the strict `recover`.
+
 Failure mode at boot: `build` recovers before any server exists, and `main` runs `build` before it installs a handler or listens, so
-a corrupt journal ends the process exactly like a bad configuration: the error is uncaught, Node prints it on stderr and exits 1,
-nothing ever listens. There is no state in which the service is up with a partial ledger. During a long recovery the process is
+a start-up failure ends the process before anything listens, with one line on stderr and a distinct exit code from one small
+mapping (`startupExitCode` in `src/main.ts`): a bad configuration prints `ConfigError: ...` and exits `1` (`EXIT_CONFIG`), a corrupt
+journal prints `RecoveryError: journal is corrupt: entry <index> (id "<id>") ...` (never an amount) and exits `3` (`EXIT_RECOVERY`).
+Any other error stays uncaught and exits `1` with its stack. Exit codes are per template (Python: configuration `2`, abandoned
+requests `3`, recovery `4`; .NET: configuration `2`, recovery `3`), so an orchestrator that alerts on a code reads it per language.
+There is no state in which the service is up with a partial ledger. During a long recovery the process is
 alive but nothing listens yet, so an orchestrator's liveness, readiness and startup probes all see connection refused, not a 503:
 size the startup probe to `auto_recovery.recovery_bound` in `production.yaml`. After a failed recovery the probes keep failing and
 the restart loop begins; fix the journal, do not raise the probe's tolerance.

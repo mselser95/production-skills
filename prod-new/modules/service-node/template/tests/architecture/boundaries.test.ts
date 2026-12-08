@@ -62,4 +62,30 @@ describe("architecture", () => {
       }
     }
   });
+
+  it("production source cannot reach the lenient replay: no tests/ import, no replay export", () => {
+    for (const f of files) {
+      expect(f.text, f.rel).not.toMatch(/from "[^"]*\/tests\/|export (async )?function replay\b/);
+    }
+    expect(
+      files.some((f) => f.text.includes("tests/support")),
+      "no src file names tests/support",
+    ).toBe(false);
+  });
+
+  it("the format gate covers the whole tree: `prettier --check .`, ignoring only generated files and the two text-parsed alert files", () => {
+    expect(readFileSync(join(root, "package.json"), "utf8")).toContain(
+      '"format:check": "prettier --check ."',
+    );
+    const ignored = readFileSync(join(root, ".prettierignore"), "utf8")
+      .split("\n")
+      .filter((l) => l.trim() !== "" && !l.startsWith("#"));
+    expect(ignored.sort()).toEqual([
+      "coverage",
+      "node_modules",
+      "observability/alerts/node.rules.test.yml",
+      "observability/alerts/node.rules.yml",
+      "pnpm-lock.yaml",
+    ]);
+  });
 });

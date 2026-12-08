@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { RecoveryError } from "../../src/domain/errors.ts";
 import { Event } from "../../src/domain/ledger.ts";
 import { Amount } from "../../src/domain/money.ts";
-import { build } from "../../src/main.ts";
-import { load } from "../../src/platform/config.ts";
+import { build, EXIT_CONFIG, EXIT_RECOVERY, startupExitCode } from "../../src/main.ts";
+import { ConfigError, load } from "../../src/platform/config.ts";
 import { createLogger } from "../../src/platform/logger.ts";
 import { ListStore } from "../support/fakes.ts";
 
@@ -44,7 +44,16 @@ describe("main", () => {
     );
   });
 
-  it("a corrupt journal ends the process like a bad config: exit 1, message on stderr, nothing listening", () => {
+  it("startupExitCode maps a start-up failure to its own code and leaves anything else alone", () => {
+    expect(startupExitCode(new ConfigError("invalid configuration: SVC_PORT"))).toBe(EXIT_CONFIG);
+    expect(startupExitCode(new RecoveryError("journal is corrupt: entry 0"))).toBe(EXIT_RECOVERY);
+    expect(EXIT_CONFIG).not.toBe(EXIT_RECOVERY);
+    expect(startupExitCode(new Error("boom"))).toBeUndefined();
+    expect(startupExitCode("RecoveryError")).toBeUndefined();
+    expect(startupExitCode(undefined)).toBeUndefined();
+  });
+
+  it("a bad config exits 1 and a corrupt journal exits 3: distinct codes, the entry index and id on stderr, no amount, nothing listening", () => {
     const main = join(import.meta.dirname, "..", "..", "src", "main.ts");
     const run = (environ: Record<string, string>, entries: unknown) =>
       spawnSync(
@@ -60,11 +69,20 @@ describe("main", () => {
     // which is the point: nothing serves from a journal it cannot vouch for.
     const corrupt = run({ ...env, SVC_PORT: "0" }, [null]);
     const badConfig = run({ SVC_PORT: "0" }, []);
-    expect(badConfig.status).toBe(1);
-    expect(corrupt.status).toBe(badConfig.status);
+    expect(badConfig.status).toBe(EXIT_CONFIG);
+    expect(badConfig.stderr).toContain("ConfigError");
+    expect(corrupt.status).toBe(EXIT_RECOVERY);
+    expect(corrupt.status).not.toBe(badConfig.status);
     expect(corrupt.stderr).toContain("RecoveryError");
     expect(corrupt.stderr).toContain("entry 0");
     expect(corrupt.stderr).not.toContain("listening");
     expect(corrupt.stdout).toBe("");
+    // the stderr line names the entry index and its id, never an amount
+    const named = run({ ...env, SVC_PORT: "0" }, [
+      { id: "evt-7", type: "refund", amount: { minor: "123456789" } },
+    ]);
+    expect(named.status).toBe(EXIT_RECOVERY);
+    expect(named.stderr).toContain('entry 0 (id "evt-7")');
+    expect(named.stderr).not.toContain("123456789");
   });
 });

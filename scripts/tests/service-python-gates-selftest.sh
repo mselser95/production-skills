@@ -9,6 +9,8 @@
 #     unit-scoped concurrency, hash-pinned uv, no caller text in run:, triggers, timeouts) and goes
 #     RED under one mutation per rule; the Makefiles swallow no failure and print `<t>: ok` last;
 #     the uv requirement is hash-pinned; gates/audit.py fails closed (fake `uv` on PATH);
+#     the toolchain pin (gates/image.lock, gates/in-python.sh, README: digest-pinned, one digest, minor = .python-version) passes a
+#     rule and goes RED under one mutation per clause (the wrapper is run in validation mode);
 #     the alert rules (observability/alerts, image.lock, RUNBOOK.md, README) pass a consistency rule and go RED
 #     under one mutation per clause (the promtool cases themselves run in the module-rules job);
 #   when `uv` can build the LOCKED environment (offline from its cache, else online under a 60 s
@@ -817,6 +819,155 @@ alert_mut "alert rules: no job-matcher placeholder above the absent alert -> RED
 alert_mut "alert rules: no multi-process caveat in the RUNBOOK -> RED" observability/RUNBOOK.md "(gunicorn or uvicorn" "(a pre-fork server" "multi-process caveat"
 alert_mut "alert rules: the README command with another digest -> RED" README.md "v3.16.0@sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd" "v3.16.0@sha256:0000000000000000000000000000000000000000000000000000000000000000" "README: the README must give the promtool"
 alert_mut "alert rules: a test for an alert the rules file no longer has -> RED" "$AR" "- alert: SvcCommandsInvalidRatioHigh" "- record: SvcCommandsInvalidRatioHigh" "tests unknown alert SvcCommandsInvalidRatioHigh"
+
+# ---------------------------------------------------------------- toolchain pin: gates/image.lock, in-python.sh, README
+# The unit pins the interpreter its gates run in (gates/image.lock PYTHON_IMAGE, official python image, by INDEX digest). This rule
+# parses the lock and keeps every place that names the image honest: exactly one PYTHON_IMAGE line shaped python:X.Y-<variant>@sha256:<64
+# hex> (never latest, never a tag alone), X.Y equal to .python-version's minor and not below the requires-python floor, every
+# python:...@sha256 reference anywhere in the unit (README) carrying the SAME digest, no python image named without a digest, the README
+# carrying the pin, and gates/in-python.sh reading the lock (no image literal), refusing an undigested image, non-root, with no network
+# for the gate step. The wrapper itself is also RUN in validation mode: it exits 0 on the real lock and 2 on a tag without a digest.
+cat >"$T/pinlint.py" <<'PYEOF'
+import os
+import re
+import sys
+
+root = sys.argv[1]
+found = []
+
+
+def fail(msg):
+    found.append(msg)
+
+
+def rd(rel):
+    p = os.path.join(root, rel)
+    return open(p, encoding="utf-8").read() if os.path.isfile(p) else None
+
+
+lock_src = rd("gates/image.lock")
+wrapper = rd("gates/in-python.sh")
+readme = rd("README.md")
+pyver = rd(".python-version")
+pyproject = rd("pyproject.toml")
+for rel, src in (("gates/image.lock", lock_src), ("gates/in-python.sh", wrapper), ("README.md", readme), (".python-version", pyver), ("pyproject.toml", pyproject)):
+    if src is None:
+        fail("MISSING: %s" % rel)
+if found:
+    print("\n".join(found)); sys.exit(1)
+
+refs = [m for m in (re.fullmatch(r"PYTHON_IMAGE=(\S*)", ln) for ln in lock_src.splitlines()) if m]
+if len(refs) != 1:
+    fail("PIN: gates/image.lock needs exactly one PYTHON_IMAGE line (found %d)" % len(refs))
+ref = refs[0][1] if len(refs) == 1 else ""
+m = re.fullmatch(r"python:(\d+)\.(\d+)-[a-z0-9.-]+@sha256:([0-9a-f]{64})", ref)
+digest = ""
+if len(refs) != 1:
+    pass
+elif re.search(r":latest(@|$)", ref):
+    fail("PIN: PYTHON_IMAGE must not be latest")
+elif "@" not in ref:
+    fail("PIN: PYTHON_IMAGE has no digest (a tag alone floats)")
+elif not m:
+    fail("PIN: PYTHON_IMAGE is not python:X.Y-<variant>@sha256:<64 hex>: %s" % ref[:60])
+else:
+    digest = m[3]
+    major_minor = (int(m[1]), int(m[2]))
+    pv = re.fullmatch(r"(\d+)\.(\d+)(?:\.\d+)?\s*", pyver)
+    if not pv:
+        fail("MINOR: .python-version is not X.Y or X.Y.Z")
+    elif (int(pv[1]), int(pv[2])) != major_minor:
+        fail("MINOR: the image is %d.%d but .python-version says %s.%s" % (major_minor + (pv[1], pv[2])))
+    fl = re.search(r'requires-python\s*=\s*">=(\d+)\.(\d+)"', pyproject)
+    if not fl:
+        fail("MINOR: pyproject.toml has no requires-python >=X.Y floor")
+    elif major_minor < (int(fl[1]), int(fl[2])):
+        fail("MINOR: the image %d.%d is below the requires-python floor %s.%s" % (major_minor + (fl[1], fl[2])))
+
+# every python image reference in the unit's text (outside the lock itself) carries the lock's digest; none floats
+for dp, dn, fn in os.walk(root):
+    dn[:] = [d for d in dn if d not in (".venv", ".git", "__pycache__", "tests")]
+    for f in fn:
+        rel = os.path.relpath(os.path.join(dp, f), root)
+        if rel == "gates/image.lock":
+            continue
+        text = open(os.path.join(dp, f), encoding="utf-8", errors="replace").read()
+        for mm in re.finditer(r"\bpython:(\d[\w.-]*)(@sha256:([0-9a-f]*))?", text):
+            if mm[2] is None:
+                fail("FLOATING: %s names python:%s without a digest" % (rel, mm[1]))
+            elif digest and mm[3] != digest:
+                fail("DIGEST: %s names a python digest that differs from gates/image.lock" % rel)
+if digest and digest not in readme:
+    fail("README: the README must name the pinned image digest from gates/image.lock")
+
+# the wrapper reads the lock and is safe by construction
+code = "\n".join(ln for ln in wrapper.splitlines() if not ln.lstrip().startswith("#"))  # comments never satisfy a clause
+if "gates/image.lock" not in code or "PYTHON_IMAGE" not in code:
+    fail("WRAPPER: in-python.sh must read PYTHON_IMAGE from gates/image.lock")
+if re.search(r"python:\d", code):
+    fail("WRAPPER: in-python.sh must not hardcode an image (python:...) -- it was refused above if it differs")
+if "@sha256:" not in code:
+    fail("WRAPPER: in-python.sh does not refuse an image without a digest")
+for need, why in (("--network none", "no network for the gate step"), ("--user", "non-root"), ("--pids-limit", "a pids limit"), ("--require-hashes", "hash-pinned uv"), ("uv sync --locked", "a locked sync")):
+    if need not in code:
+        fail("WRAPPER: in-python.sh lacks %s (%s)" % (need, why))
+print("\n".join(found) if found else "pinlint: clean")
+sys.exit(1 if found else 0)
+PYEOF
+pin_run() { python3 -I -B "$T/pinlint.py" "$1" 2>&1; }
+mkdir -p "$T/pin/ctl/gates"
+cp "$A/README.md" "$A/.python-version" "$A/pyproject.toml" "$T/pin/ctl/"; cp "$A/gates/image.lock" "$A/gates/in-python.sh" "$T/pin/ctl/gates/"
+out="$(pin_run "$T/pin/ctl")"; rc=$?
+check "toolchain pin: the real module files pass the pin rule" "$rc" "$out"
+pk=0
+# pin_mut <label> <file under the unit> <old> <new> <needle>: a scratch copy with <old> replaced once must be RED naming <needle>
+pin_mut() {
+  local label="$1" rel="$2" old="$3" new="$4" needle="$5" dst o rc
+  pk=$((pk + 1)); dst="$T/pin/m$pk"
+  mkdir -p "$dst"; cp -R "$T/pin/ctl/." "$dst/"
+  if ! python3 -I -B - "$dst/$rel" "$old" "$new" <<'PYEOF'
+import sys
+
+path, old, new = sys.argv[1:4]
+text = open(path, encoding="utf-8").read()
+if old not in text:
+    sys.exit(1)
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+PYEOF
+  then fail "$label" "mutation did not apply (old text missing)"; return; fi
+  if cmp -s "$T/pin/ctl/$rel" "$dst/$rel"; then fail "$label" "mutation did not change the file"; return; fi
+  o="$(pin_run "$dst")"; rc=$?
+  if [[ $rc == 1 && "$o" == *"$needle"* ]]; then rc=0; else rc=1; fi; check "$label" "$rc" "needle=[$needle] out=$(head -n 3 <<<"$o" | tr '\n' '|')"
+}
+IL=gates/image.lock; IW=gates/in-python.sh
+PD="$(sed -n 's/^PYTHON_IMAGE=.*@sha256:\([0-9a-f]*\)$/\1/p' "$A/gates/image.lock")"
+ZERO="$(printf '0%.0s' {1..64})"; ONES="$(printf '1%.0s' {1..64})"
+[[ ${#PD} == 64 ]] || fail "toolchain pin: could not read the lock digest" "got [$PD]"
+pin_mut "toolchain pin: a floating tag (latest) -> RED" "$IL" "PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:$PD" "PYTHON_IMAGE=python:latest" "must not be latest"
+pin_mut "toolchain pin: a tag without a digest -> RED" "$IL" "@sha256:$PD" "" "has no digest"
+pin_mut "toolchain pin: a digest of 63 hex -> RED" "$IL" "@sha256:$PD" "@sha256:${PD:0:63}" "is not python:X.Y-<variant>@sha256:<64 hex>"
+pin_mut "toolchain pin: no PYTHON_IMAGE line -> RED" "$IL" "PYTHON_IMAGE=" "PYTHON_IMG=" "exactly one PYTHON_IMAGE line"
+pin_mut "toolchain pin: a second PYTHON_IMAGE line -> RED" "$IL" "PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:$PD" "PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:$PD"$'\n'"PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:$ZERO" "exactly one PYTHON_IMAGE line"
+pin_mut "toolchain pin: an image minor that differs from .python-version -> RED" .python-version "3.12" "3.13" "the image is 3.12 but .python-version says 3.13"
+pin_mut "toolchain pin: an image below the requires-python floor -> RED" "$IL" "PYTHON_IMAGE=python:3.12-slim" "PYTHON_IMAGE=python:3.10-slim" "below the requires-python floor"
+pin_mut "toolchain pin: the README naming another digest -> RED" README.md "$PD" "$ZERO" "differs from gates/image.lock"
+pin_mut "toolchain pin: the README naming the image without a digest -> RED" README.md "python:3.12-slim-bookworm@sha256:$PD" "python:3.12-slim-bookworm" "without a digest"
+pin_mut "toolchain pin: the wrapper hardcoding an image -> RED" "$IW" 'die "usage' "IMG=python:3.12-slim-bookworm@sha256:$PD; die \"usage" "must not hardcode an image"
+pin_mut "toolchain pin: the wrapper hardcoding ANOTHER digest -> RED" "$IW" 'die "usage' "IMG=python:3.12-slim-bookworm@sha256:$ONES; die \"usage" "differs from gates/image.lock"
+pin_mut "toolchain pin: the wrapper without --network none -> RED" "$IW" "--network none -e UV_OFFLINE" "--network host -e UV_OFFLINE" "lacks --network none"
+pin_mut "toolchain pin: the wrapper running as root -> RED" "$IW" '--user "$(id -u):$(id -g)" -e HOME' "-e HOME" "lacks --user"
+pin_mut "toolchain pin: the wrapper not requiring hashes -> RED" "$IW" "--require-hashes --only-binary" "--only-binary" "lacks --require-hashes"
+# the wrapper is RUN (validation mode, no docker): green on the real lock, exit 2 on an undigested tag
+if [[ -x "$A/gates/in-python.sh" ]]; then
+  IN_PYTHON_DRY=1 "$A/gates/in-python.sh" >"$T/inpy.out" 2>&1; rc=$?; check "toolchain pin: in-python.sh validates the real lock (exit 0)" "$rc" "rc=$rc $(head -n 2 "$T/inpy.out" | tr '\n' '|')"
+  mkdir -p "$T/inpy/gates"; cp "$A/gates/in-python.sh" "$T/inpy/gates/"; printf 'PYTHON_IMAGE=python:3.12-slim-bookworm\n' >"$T/inpy/gates/image.lock"
+  IN_PYTHON_DRY=1 "$T/inpy/gates/in-python.sh" >"$T/inpy.out" 2>&1; rc=$?
+  if [[ $rc == 2 && "$(cat "$T/inpy.out")" == *"tag without a digest is refused"* ]]; then r=0; else r=1; fi; check "toolchain pin: in-python.sh refuses a tag without a digest (exit 2)" "$r" "rc=$rc $(head -n 2 "$T/inpy.out" | tr '\n' '|')"
+  printf 'PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:%s\n' "$PD" >"$T/inpy/gates/image.lock"
+  IN_PYTHON_DRY=1 "$T/inpy/gates/in-python.sh" >"$T/inpy.out" 2>&1; rc=$?; check "toolchain pin: in-python.sh accepts a digested image (exit 0)" "$rc" "rc=$rc"
+else
+  fail "toolchain pin: gates/in-python.sh is not an executable file in the assembled unit"
+fi
 
 # ---------------------------------------------------------------- the locked environment
 # Offline from the uv cache first; else online, bounded by 60 s. In CI uv must be installed first

@@ -117,6 +117,12 @@ first one that is malformed (`None`, wrong shape or types, an unknown event type
 uncovered withdrawal, past the ceiling) or whose id was already folded is corruption. Recovery raises `RecoveryError` naming the
 entry index and its id, never an amount (an id that is not a valid id is not echoed), and returns no partial state.
 
+`Event` refuses a `type` that is not exactly an `EventType` member (`InvalidEvent`), and `apply` is a `match` over the members
+with a final `assert_never` (a new member fails `mypy` until it is handled) behind a runtime `isinstance` guard, so an object that
+bypassed the constructor with another type is refused, never applied as a withdrawal. The lenient pure fold `replay` is not in
+`src/`: it lives in `tests/support/ledger_fold.py` (the property tests use it), and `tests/architecture/test_boundaries.py`
+refuses any import of `tests` from `src/`, so production code can only rebuild through the strict `recover`.
+
 Failure mode at boot: `build` recovers before a socket exists, so a corrupt journal ends the process like a refused
 configuration: `recovery refused: ...` on the log, exit code `4` (`2` is a bad configuration, `3` abandoned requests), nothing ever
 listens. There is no state in which the service is up with a partial ledger. During a long recovery the process is alive but
@@ -183,6 +189,19 @@ there); the rest is `unit.mk`. Times are measured on a laptop with a warm `uv` c
 | `test-lanes-cover` | the test ids collected over `tests/` equal the union of the lanes' (collection only) | about 1 s | via `verify` |
 | `architecture` | alias of `test-architecture` (the Go template's name) | 1 s | via `check-fast` |
 | `fmt` | `ruff format` and `ruff check --fix` (writes files) | n/a | no |
+
+Pinned toolchain: the interpreter the gates run on is the official Python image named in `gates/image.lock`
+(`PYTHON_IMAGE`, Python 3.12 as `.python-version` selects; `requires-python` is the floor, `>=3.11`), pinned by index digest:
+
+    python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+
+`gates/in-python.sh <command>` runs any gate in it, for example
+`gates/in-python.sh sh -c 'uv run ruff check && uv run mypy && uv run pytest -q'`: a scratch copy of the unit, two non-root
+containers (`--cpus 2`, 512 pids), the first with the network to install uv (`ci/uv-requirements.txt`, hashes required) and
+`uv sync --locked`, the second with `--network none` for the gate itself. The `make` targets and CI still call `uv` natively;
+the image is how a developer or a review reproduces a gate on the named interpreter. The scaffolding repository's selftest refuses a
+floating tag, a malformed digest, a minor that differs from `.python-version`, and a digest elsewhere in this unit that differs from
+the lock. To bump the image, change the tag and digest in `gates/image.lock` and the digest above.
 
 Run one lane: `make test-contract`, or any pytest selection: `uv run pytest tests/unit/test_money.py -q`.
 
