@@ -24,7 +24,8 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/service-elixir-selftest.XXXXXX")"
 # substitutions and pool jobs (set -E) and appends to a file by an absolute path, which the end of the run turns into a failure
 set -E
 HARNESS_CNF="$W/harness-cnf"
-trap 'rc=$?; if [ "$rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
+# shellcheck disable=SC2154  # assigned inside the trap string
+trap '__cnf_rc=$?; if [ "$__cnf_rc" = 127 ]; then echo "line $LINENO: $BASH_COMMAND" >>"$HARNESS_CNF"; fi' ERR
 pass=0; failed=0
 cleanup() {
   local p

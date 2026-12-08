@@ -1,0 +1,12 @@
+-- connected to database postgres, PostgreSQL 18.7
+postgres=# DROP ROLE app_old;
+ERROR:  role "app_old" cannot be dropped because some objects depend on it
+DETAIL:  2 objects in database shop
+1 object in database audit
+
+-- connected to database shop
+shop=# DROP ROLE app_old;
+ERROR:  role "app_old" cannot be dropped because some objects depend on it
+DETAIL:  owner of table orders
+privileges for table notes
+1 object in database audit
