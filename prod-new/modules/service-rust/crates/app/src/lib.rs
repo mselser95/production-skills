@@ -10,8 +10,9 @@ mod ledger;
 mod ports;
 pub mod telemetry;
 
-pub use self::ledger::{Ledger, LedgerError, Receipt, Snapshot};
+pub use self::ledger::{Ledger, LedgerError, Receipt, RecoverError, RecoveryState, Snapshot};
 pub use self::ports::{
-    Clock, EventStore, IdGenerator, MetricsSource, SpanId, StoreError, Telemetry,
+    Clock, EventStore, IdGenerator, Journal, JournalError, MetricsSource, SpanId, StoreError,
+    Telemetry,
 };
 pub use self::telemetry::{Counter, Gauge, SpanName};

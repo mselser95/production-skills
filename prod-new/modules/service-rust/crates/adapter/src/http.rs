@@ -1,5 +1,6 @@
 //! HTTP/1.1 inbound adapter over `std::net`, one thread per connection.
-//! Routes: `GET /healthz`, `GET /metrics`, `GET /balance` (open) and
+//! Routes: `GET /healthz` (liveness), `GET /readyz` (200 only once recovered,
+//! else 503), `GET /metrics`, `GET /balance` (open; 503 until recovered) and
 //! `POST /deposit`, `POST /withdraw` (bearer token required; body
 //! `id=<id>&units=<n>`, `id` optional). No TLS: put a proxy in front.
 //!
@@ -600,6 +601,7 @@ fn reason(code: u16) -> &'static str {
 
 enum Route {
     Health,
+    Ready,
     Metrics,
     Balance,
     Command { name: &'static str, deposit: bool },
@@ -653,6 +655,7 @@ impl Deps {
         };
         match head.path.as_str() {
             "/healthz" => want("healthz", "GET").map(|()| Route::Health),
+            "/readyz" => want("readyz", "GET").map(|()| Route::Ready),
             "/metrics" => want("metrics", "GET").map(|()| Route::Metrics),
             "/balance" => want("balance", "GET").map(|()| Route::Balance),
             "/deposit" => command("deposit", true),
@@ -664,6 +667,9 @@ impl Deps {
     fn read_route(&self, route: &Route) -> Reply {
         match route {
             Route::Health => Reply::text("healthz", 200, "ok\n"),
+            // Positive: 200 only when recovered; anything else is 503.
+            Route::Ready if self.ledger.ready() => Reply::text("readyz", 200, "ready\n"),
+            Route::Ready => Reply::text("readyz", 503, "not recovered\n"),
             Route::Metrics => Reply::text("metrics", 200, self.metrics.render()),
             Route::Balance => match self.ledger.snapshot() {
                 Ok(s) => Reply::json(
@@ -674,6 +680,7 @@ impl Deps {
                         s.balance, s.version
                     ),
                 ),
+                Err(LedgerError::NotRecovered) => Reply::text("balance", 503, "not recovered\n"),
                 Err(_) => Reply::text("balance", 500, "internal error\n"),
             },
             Route::Command { name, .. } => Reply::text(name, 500, "internal error\n"),
@@ -717,9 +724,10 @@ impl Deps {
                 Reply::text(route, 422, "overflow\n")
             }
             Err(LedgerError::Domain(_)) => Reply::text(route, 400, "invalid command\n"),
-            Err(LedgerError::Store(_) | LedgerError::InvariantViolated) => {
-                Reply::text(route, 500, "internal error\n")
-            }
+            Err(LedgerError::NotRecovered) => Reply::text(route, 503, "not recovered\n"),
+            Err(
+                LedgerError::Store(_) | LedgerError::Journal(_) | LedgerError::InvariantViolated,
+            ) => Reply::text(route, 500, "internal error\n"),
         }
     }
 }
