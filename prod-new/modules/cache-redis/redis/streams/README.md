@@ -1,0 +1,84 @@
+# Durable work queue on Valkey Streams (overlay of cache-redis)
+
+An OPTIONAL overlay. The module's cache (`../compose.yml`) has no persistence and evicts; a queue must
+do neither. So this is a SEPARATE instance (own container, own named volume, own ACL file, `noeviction`,
+AOF on) from the same pinned image, started with its own compose file. It adds nothing to the cache
+unless you start it.
+
+| Path | What it is |
+|---|---|
+| `compose.streams.yml`, `compose.streams-observability.yml` | the persistent instance; the exporter with `--check-single-streams` |
+| `conf/valkey-streams.conf`, `expected-config.txt` | the profile and its declared effective values |
+| `conf/streams.acl.example`, `bootstrap/gen-streams-acl.sh` | producer / consumer / janitor / monitor / admin; renders `../secrets/streams.acl` (hashes only) |
+| `client/streamq.py` | reference client: Producer, Consumer (claim, dead letter, dedup), Janitor (MINID trim, safe deregister) |
+| `client/live_cases.py`, `client/mutants.py` | the adversarial cases and the behaviour mutants |
+| `observability/` | required metrics, `RUNBOOK.md`; the alert rules and their promtool cases are `../observability/alerts/streams.rules.yml` and `streams.rules.test.yml`, beside the cache's own (so the repo-wide rules test finds the unit's prometheus pin) |
+| `CLIENT.md` | the contract per step: commands, guarantees, degraded modes |
+| `../../scripts/cache-streams-live.sh` | the live lane (default, `--durability`, `--mutants`) |
+
+```
+bash ../bootstrap/tls-init.sh && bash bootstrap/gen-streams-acl.sh          # test certs and streams.acl
+docker compose -p streams -f compose.streams.yml up -d                       # add -f compose.streams-observability.yml for the exporter
+```
+
+## Guarantees (at-least-once; no exactly-once)
+
+Delivery is at-least-once: an entry stays pending until XACKed and is redelivered after a crash.
+Exactly-once is not offered; effects are made idempotent by the entry's `idem` key (dedup in the consumer).
+Order holds per stream for first delivery only. Details and degraded modes: `CLIENT.md`.
+
+## Trim policy
+
+The janitor trims by MINID below `min(last-delivered, oldest pending)` over all groups. Blind MAXLEN is never
+used because it deletes unacknowledged entries; the live lane shows both: the janitor keeps every unacked and
+undelivered entry, and a blind `XTRIM MAXLEN 3` deleted 7 delivered-and-unacked ones (control). The cost is
+that one stuck entry holds the whole stream behind it (alert StreamsPendingStuck); the producer sees `OOM` at
+maxmemory instead of silent loss.
+
+## Durability (what a crash loses)
+
+| Setting | Process crash (`kill -9`) | Host crash or power loss | Cost |
+|---|---|---|---|
+| `appendfsync everysec` (shipped) | no acknowledged write lost (proven) | up to about 1 s of acknowledged XADD/XACK, about 2 s if an fsync stalls | none noticeable |
+| `appendfsync always` | no acknowledged write lost (proven) | none, if the disk honours fsync | one fsync per write batch |
+| AOF off (control) | everything since the last snapshot lost (proven: 200 of 200) | same | the cache profile |
+
+A `kill -9` of the server does not distinguish `everysec` from `always`: the bytes are already in the OS page
+cache. The difference only shows on a host crash, which the lane does NOT simulate.
+Replication is asynchronous: an acknowledged write that never reached the replica is lost on failover;
+`WAIT <replicas> <ms>` narrows the window (it blocks until N replicas acknowledged) and does not remove it
+(the primary can fail between the write and the WAIT, and a replica that acknowledged can still be the one
+not promoted). Documented here, not run.
+
+## Observability
+
+The pinned exporter (v1.99.0) with `--check-single-streams=q:jobs,dlq:jobs` exposes `redis_stream_length`,
+`redis_stream_group_lag`, `redis_stream_group_messages_pending`, per-consumer pending and idle seconds
+(live scrape, `observability/required-metrics.txt`); lag is exposed, so no sidecar probe is shipped. Edit the
+list in the compose file to your streams (a fixed list: the exporter never SCANs keys). Alerts in
+`../observability/alerts/`, each with a firing and a quiet promtool case and a RUNBOOK section.
+
+## Proofs
+
+`scripts/cache-streams-live.sh` (about 85 s), `--durability` (about 60 s), `--mutants` (about 80 s):
+redelivery after min-idle, exactly one dead letter after the cap, no double holding, trim safety plus the
+blind-MAXLEN control, role denials with controls, dedup, deregistration with the DELCONSUMER control, OOM
+backpressure, `kill -9` under everysec / always / AOF off, scrape contract, promtool; nine mutants (eight in
+the client, one ACL) each RED with its case, applied exactly once outside comments, and the unmutated control green.
+The static rules are in `scripts/cache-check.sh` section `streams` (`CACHE_CHECK_ONLY=streams`).
+
+## Not done / Not proven
+
+- Host crash / power loss is not simulated: the `everysec` loss window (about 1 s) and the `always` zero are stated
+  from the documented behaviour, not proven here. `kill -9` of the process is proven.
+- Replication, `WAIT` and failover are documented, not run. No replica is shipped; Sentinel/cluster are out of scope.
+- No exactly-once. A dead letter can be written twice after a crash between its XADD and the XACK of the original.
+- The janitor's MINID rule is proven for sequential runs and for the read order; a concurrent-janitor-vs-delivery
+  race is argued (CLIENT.md), not stress-tested.
+- A group created AFTER trimming with id `0` sees only what is left; the janitor knows only existing groups.
+- `XDEL` is never used, so lag stays valid; an operator XDEL makes the server report lag as nil.
+- The ACL cannot split MAXLEN from MINID, nor a consumer's XADD to `q:*` from its XADD to `dlq:*` (selectors are
+  forbidden by the check); both are residual and written in CLIENT.md.
+- One database, one slot: no cluster hash tags or multi-key rules. Memory, not disk, bounds the backlog (maxmemory).
+- The ACL mutant is applied at run time (`ACL SETUSER`), the template mutations are proven by the selftest.
+- Alert thresholds are conventions to tune. The instance alerts select `job="valkey-streams"`.

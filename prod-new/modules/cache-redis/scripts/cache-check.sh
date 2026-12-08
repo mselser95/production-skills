@@ -15,7 +15,7 @@ fail() { fails=$((fails+1)); echo "FAIL $1: $2"; }
 warn() { echo "WARN $1: $2"; }
 need() { [ -f "$1" ] || { fail FILE "missing $1"; return 1; }; }
 want() { [ -z "${CACHE_CHECK_ONLY:-}" ] || [ "$CACHE_CHECK_ONLY" = "$1" ]; }   # selftest runs one section per mutant
-case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|compose|durable|exporter|obs|sec|docs) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
+case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|compose|durable|exporter|obs|sec|docs|streams) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
 days() { local y=${1:0:4} m=$((10#${1:5:2})) d=$((10#${1:8:2})); if [ "$m" -le 2 ]; then y=$((y-1)); m=$((m+12)); fi; echo $(( 365*y + y/4 - y/100 + y/400 + (153*(m-3)+2)/5 + d )); }
 _lf=""; _lc=""
 lockv() { local l; [ "$_lf" = "$1" ] || { _lf="$1"; _lc="$(cat "$1")"; }
@@ -223,5 +223,141 @@ for w in XFetch jitter single-flight cache-aside; do grep -qi -- "$w" "$RD" || f
 grep -qE '^unexport CACHE_CHECK_ONLY' "$U/Makefile" || fail MAKE 'redis/Makefile must unexport CACHE_CHECK_ONLY'
 for t in check-fast verify test; do grep -qE "^$t:" "$U/Makefile" || fail MAKE "redis/Makefile lacks target $t"; done
 
+fi
+# --- streams overlay (redis/streams/): the durable work queue
+if want streams; then
+Z="$U/streams"; zmiss=0
+zref() { echo "$(lockv "$1" "$2.image"):$(lockv "$1" "$2.tag")@$(lockv "$1" "$2.digest")"; }
+zrefs() { grep -E '^[[:space:]]*image:' "$1" | sed 's/^[[:space:]]*image:[[:space:]]*//' | sort -u; }
+for f in compose.streams.yml compose.streams-observability.yml conf/valkey-streams.conf conf/expected-config.txt conf/streams.acl.example bootstrap/gen-streams-acl.sh \
+         client/streamq.py client/live_cases.py client/mutants.py CLIENT.md README.md observability/required-metrics.txt observability/RUNBOOK.md \
+         ../observability/alerts/streams.rules.yml ../observability/alerts/streams.rules.test.yml; do
+  [ -f "$Z/$f" ] || { fail STREAMS-FILE "missing redis/streams/$f"; zmiss=1; }
+done
+[ -f "$ROOT/scripts/cache-streams-live.sh" ] || { fail STREAMS-FILE 'missing scripts/cache-streams-live.sh'; zmiss=1; }
+if [ "$zmiss" = 0 ]; then
+# pins: the same images as the cache, by the same locks
+[ "$(zrefs "$Z/compose.streams.yml")" = "$(zref "$U/image.lock" valkey)" ] || fail STREAMS-PIN "compose.streams.yml image is not $(zref "$U/image.lock" valkey)"
+[ "$(zrefs "$Z/compose.streams-observability.yml")" = "$(zref "$U/observability/image.lock" exporter)" ] || fail STREAMS-PIN "compose.streams-observability.yml image is not the exporter in observability/image.lock"
+# conf
+zn="$(active "$Z/conf/valkey-streams.conf" | tr -d '"')"
+zc() { printf '%s\n' "$zn" | grep -E "^$1( |$)" | head -1 | sed "s/^$1 *//"; }
+[ "$(zc port)" = 0 ] || fail STREAMS-CONF 'valkey-streams.conf must set `port 0` (TLS only)'
+for k in tls-port tls-cert-file tls-key-file tls-ca-cert-file aclfile; do [ -n "$(zc $k)" ] || fail STREAMS-CONF "valkey-streams.conf lacks $k"; done
+case "$(zc tls-protocols)" in *TLSv1.0*|*TLSv1.1*|'') fail STREAMS-CONF 'tls-protocols must be set and not allow TLSv1.0/1.1';; esac
+[ "$(zc protected-mode)" = yes ] || fail STREAMS-CONF 'protected-mode must be yes'
+for k in enable-debug-command enable-protected-configs enable-module-command; do [ "$(zc $k)" = no ] || fail STREAMS-CONF "$k must be no"; done
+printf '%s\n' "$zn" | grep -qE '^(requirepass|masterauth|masteruser|rename-command|user) ' && fail STREAMS-CONF 'valkey-streams.conf must not carry requirepass/masterauth/rename-command/user: users live in the ACL file'
+zm="$(zc maxmemory)"; { [[ "$zm" =~ ^[0-9]+$ ]] && [ "$zm" -gt 0 ]; } || fail STREAMS-CONF "maxmemory must be a positive byte count, got '$zm'"
+[ "$(zc maxmemory-policy)" = noeviction ] || fail STREAMS-POLICY "a queue must never evict: maxmemory-policy must be noeviction, got '$(zc maxmemory-policy)'"
+[ "$(zc appendonly)" = yes ] || fail STREAMS-PERSIST 'a queue must persist: appendonly must be yes'
+case "$(zc appendfsync)" in everysec|always) ;; *) fail STREAMS-PERSIST "appendfsync must be everysec or always, got '$(zc appendfsync)' (no = the OS decides, up to 30 s of loss)";; esac
+[ "$(zc no-appendfsync-on-rewrite)" = no ] || fail STREAMS-PERSIST 'no-appendfsync-on-rewrite must be no (yes widens the loss window to tens of seconds during every rewrite)'
+while IFS= read -r line; do
+  case "$line" in ''|'#'*) continue;; esac
+  l="$(printf '%s' "$line" | sed 's/[[:space:]]*$//')"
+  printf '%s\n' "$zn" | sed 's/[[:space:]]*$//' | grep -qxF -- "$l" || fail STREAMS-CONF "streams expected-config.txt line '$l' is not in valkey-streams.conf"
+done < "$Z/conf/expected-config.txt"
+# compose hardening: every service of each file
+for f in compose.streams.yml compose.streams-observability.yml; do
+  F="$Z/$f"; ns="$(grep -cE '^[[:space:]]+image:' "$F")"
+  [ "$(grep -cE '^[[:space:]]+read_only: true' "$F")" = "$ns" ] || fail STREAMS-COMPOSE "$f: read_only: true missing on a service"
+  [ "$(grep -cE 'cap_drop: \[ALL\]' "$F")" = "$ns" ] || fail STREAMS-COMPOSE "$f: cap_drop [ALL] missing on a service"
+  [ "$(grep -c 'no-new-privileges:true' "$F")" = "$ns" ] || fail STREAMS-COMPOSE "$f: no-new-privileges missing on a service"
+  [ "$(grep -cE '^[[:space:]]+healthcheck:' "$F")" = "$ns" ] || fail STREAMS-COMPOSE "$f: healthcheck missing on a service"
+  [ "$(grep -cE '^[[:space:]]+mem_limit:' "$F")" = "$ns" ] || fail STREAMS-COMPOSE "$f: mem_limit missing on a service"
+  [ "$(grep -cE '^[[:space:]]+pids_limit:' "$F")" = "$ns" ] || fail STREAMS-COMPOSE "$f: pids_limit missing on a service"
+  [ "$(grep -cE '^[[:space:]]+user: "([0-9]+|\$\{[A-Z_]+:-[0-9]+\}):([0-9]+|\$\{[A-Z_]+:-[0-9]+\})"' "$F")" = "$ns" ] && ! grep -qE '^[[:space:]]+user: "0:' "$F" || fail STREAMS-COMPOSE "$f: every service must run as a non-root numeric user"
+  grep -qE '^[[:space:]]*ports:' "$F" && fail STREAMS-COMPOSE "$f publishes ports: the queue is reachable only on the compose network"
+  grep -qE '^[[:space:]]*(environment|env_file):' "$F" && fail STREAMS-COMPOSE "$f has environment/env_file: secrets are files, never environment"
+  grep -qE 'privileged: *true|network_mode: *host|pid: *host' "$F" && fail STREAMS-COMPOSE "$f: privileged/host namespace"
+done
+grep -qE 'type: tmpfs' "$Z/compose.streams.yml" && fail STREAMS-VOLUME 'compose.streams.yml puts a tmpfs on the queue: a restart would empty it'
+grep -qE 'type: volume' "$Z/compose.streams.yml" && grep -qE 'target: /data' "$Z/compose.streams.yml" && grep -qE '^  streamsdata:' "$Z/compose.streams.yml" || fail STREAMS-VOLUME 'compose.streams.yml must mount the named volume streamsdata on /data'
+grep -qE 'valkeydata' "$Z/compose.streams.yml" && fail STREAMS-VOLUME 'compose.streams.yml shares the cache durable volume valkeydata: the queue needs its own'
+grep -qE 'file: \.\./secrets/streams\.acl$' "$Z/compose.streams.yml" || fail STREAMS-ACLFILE 'compose.streams.yml must mount ../secrets/streams.acl (its own ACL file, not the cache users.acl)'
+# ACL template
+za="$(tr 'A-Z' 'a-z' < "$Z/conf/streams.acl.example" | grep '^user ')"
+printf '%s\n' "$za" | grep -qE '^user default off( |$)' || fail STREAMS-ACL-DEFAULT 'streams.acl.example must contain `user default off`'
+zdl="$(printf '%s\n' "$za" | grep '^user default ' | head -1)"
+for t in ${zdl#user default }; do case "$t" in off|resetkeys|resetchannels|-@all) ;; *) fail STREAMS-ACL-DEFAULT "default user carries '$t': it must be off with no grants";; esac; done
+zusers="$(printf '%s\n' "$za" | awk '{print $2}' | grep -vx default | sort | tr '\n' ' ')"
+[ "$zusers" = 'admin consumer janitor monitor producer ' ] || fail STREAMS-ACL-USERS "streams ACL users must be exactly producer consumer janitor monitor admin (got: $zusers)"
+zexp_producer='xadd'
+zexp_consumer='xack xadd xautoclaim xpending xreadgroup'
+zexp_janitor='xgroup|delconsumer xinfo|consumers xinfo|groups xinfo|stream xpending xtrim'
+zexp_monitor='client|list command|info commandlog|get commandlog|len config|get dbsize info latency|histogram latency|latest select slowlog|get slowlog|len xinfo|consumers xinfo|groups xinfo|stream'
+zbase=' ping hello client|setname client|setinfo '
+while read -r _ uname urest; do
+  case "$uname" in default|admin) continue;; esac
+  for t in $urest; do case "$t" in '('*|*')'*|*'('*) fail STREAMS-ACL-SELECTOR "user $uname carries the selector token '$t': a selector is a second permission set this module neither uses nor checks (it would bypass every rule below)";; esac; done
+  for t in $urest; do case "$t" in *\"*|*\'*) fail STREAMS-ACL-QUOTE "user $uname carries the quoted token $t: the ACL file parser may strip the quotes, so these rules would check a different token than the server loads";; esac; done
+  case " $urest " in *' nopass '*|*' >'*) fail STREAMS-ACL-NOPASS "user $uname: no nopass, no >plaintext, a #sha256 hash only";; esac
+  case " $urest " in *' on '*) ;; *) fail STREAMS-ACL-ON "user $uname is not on";; esac
+  case " $urest " in *' resetchannels '*) ;; *) fail STREAMS-ACL-CHANNEL "user $uname lacks resetchannels";; esac
+  keys=""; cmds=""; seen_all=0; ord=0
+  for t in $urest; do
+    case "$t" in
+      '~'*|'%'*|allkeys) keys="$keys $t";;
+      '&'*|allchannels) fail STREAMS-ACL-CHANNEL "user $uname has channel access $t";;
+      -@all) seen_all=1;;
+      +@*|allcommands) fail STREAMS-ACL-CATEGORY "user $uname is granted the category $t: grant single commands after -@all";;
+      +*) [ "$seen_all" = 1 ] || ord=1; cmds="$cmds ${t#+}";;
+    esac
+  done
+  [ "$seen_all" = 1 ] || fail STREAMS-ACL-ORDER "user $uname lacks -@all"
+  [ "$ord" = 0 ] || fail STREAMS-ACL-ORDER "user $uname grants a command before -@all (the -@all that follows would erase it)"
+  case "$uname" in producer) wk='~q:*'; ex="$zexp_producer";; consumer) wk='~q:* ~dlq:*'; ex="$zexp_consumer";; janitor) wk='~q:*'; ex="$zexp_janitor";; monitor) wk='%r~q:* %r~dlq:*'; ex="$zexp_monitor";; *) wk='?'; ex='';; esac
+  [ "${keys# }" = "$wk" ] || fail STREAMS-ACL-KEYS "user $uname key patterns must be exactly '$wk', got '${keys# }'"
+  gotc=" "; for c in $cmds; do case "$zbase" in *" $c "*) ;; *) gotc="$gotc$c ";; esac; done
+  for c in $gotc; do
+    case " $ex " in *" $c "*) continue;; esac
+    case "$c" in xdel|xtrim|del|unlink|xgroup*|flush*|keys|scan|eval*|config*|shutdown|debug|xsetid|xclaim) fail STREAMS-ACL-DESTROY "user $uname is granted +$c: it can destroy or enumerate queue state";; *) fail STREAMS-ACL-CMD "user $uname is granted +$c, outside its contract";; esac
+  done
+  for c in $ex; do case "$gotc" in *" $c "*) ;; *) fail STREAMS-ACL-CMD "user $uname lacks +$c: the shipped client could not do its job";; esac; done
+  for b in $zbase; do case " $cmds " in *" $b "*) ;; *) fail STREAMS-ACL-CMD "user $uname lacks the connection baseline +$b";; esac; done
+done < <(printf '%s\n' "$za")
+printf '%s\n' "$za" | grep -vE '^user default ' | grep -qE ' #__[a-z]+_sha256__( |$)' || fail STREAMS-ACL-NOPASS 'users carry no #__X_SHA256__ placeholder: gen-streams-acl.sh would render nothing'
+for u in producer consumer janitor monitor admin; do grep -qE "for u in .*\\b$u\\b" "$Z/bootstrap/gen-streams-acl.sh" || fail STREAMS-GENACL "gen-streams-acl.sh does not render the $u password hash"; done
+# exporter
+ZE="$Z/compose.streams-observability.yml"
+grep -q 'rediss://' "$ZE" || fail STREAMS-EXPORTER 'streams exporter must connect with rediss://'
+grep -q -- '--tls-ca-cert-file' "$ZE" || fail STREAMS-EXPORTER 'streams exporter must verify the server certificate (--tls-ca-cert-file)'
+grep -q -- '--check-single-streams=' "$ZE" || fail STREAMS-EXPORTER 'streams exporter must list its streams with --check-single-streams (no key scan)'
+grep -qE -- '--check-streams|--check-keys|--check-single-keys' "$ZE" && fail STREAMS-EXPORTER 'streams exporter must not SCAN application keys (--check-streams/--check-keys)'
+while IFS= read -r line; do
+  case "$line" in ''|'#'*) continue;; esac
+  re="$(printf '%s' "$line" | sed -E 's/^deny +//; s/ +#.*$//')"
+  grep -qE -- "$re" <(active "$ZE") && fail STREAMS-EXPORTER "compose.streams-observability.yml matches the denied pattern /$re/"
+done < "$U/observability/exporter-allowlist.txt"
+# observability parity
+ZR="$U/observability/alerts/streams.rules.yml"
+zused="$(grep -vE '^[[:space:]]*#' "$ZR" | grep -oE 'redis_[a-z_]+' | sort -u)"
+zreq="$(sed 's/[[:space:]]*#.*$//' "$Z/observability/required-metrics.txt" | grep -oE '^redis_[a-z_]+' | sort -u)"
+for m in $zused; do printf '%s\n' "$zreq" | grep -qx "$m" || fail STREAMS-OBS "alert rules use $m which is not in streams required-metrics.txt"; done
+while IFS= read -r line; do
+  case "$line" in redis_*) ;; *) continue;; esac
+  m="${line%%[[:space:]]*}"
+  printf '%s\n' "$zused" | grep -qx "$m" || printf '%s' "$line" | grep -q 'dashboard-only' || fail STREAMS-OBS "$m is required but no streams alert uses it and the comment lacks dashboard-only"
+done < "$Z/observability/required-metrics.txt"
+for a in $(grep -E '^[[:space:]]+- alert:' "$ZR" | sed 's/.*alert: *//'); do
+  grep -qE "^#+ +$a( |\$)" "$Z/observability/RUNBOOK.md" || fail STREAMS-OBS "alert $a has no '## $a' section in streams RUNBOOK.md"
+  grep -qE "alertname: $a\$" "$U/observability/alerts/streams.rules.test.yml" || fail STREAMS-OBS "alert $a has no case in streams.rules.test.yml"
+  grep -q "runbook_anchor: \"$(printf '%s' "$a" | tr A-Z a-z)\"" "$ZR" || fail STREAMS-OBS "alert $a lacks runbook_anchor"
+done
+for a in StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsConsumerStalled StreamsDeadLetters; do
+  grep -qE "alert: $a\$" "$ZR" || fail STREAMS-OBS "required alert $a is missing"
+done
+# reference client: the trim policy and the producer contract are properties of the code
+ZC="$Z/client/streamq.py"; zcode="$(grep -vE '^[[:space:]]*#' "$ZC")"
+printf '%s\n' "$zcode" | grep -qE '"XTRIM", stream, "MINID"' || fail STREAMS-CLIENT 'the janitor must trim with XTRIM ... MINID <safe bound>'
+printf '%s\n' "$zcode" | grep -qE '"(MAXLEN|XDEL)"' && fail STREAMS-CLIENT 'streamq.py uses MAXLEN or XDEL: a blind trim drops unacknowledged entries, a queue never deletes'
+printf '%s\n' "$zcode" | grep -qE '"NOMKSTREAM"' || fail STREAMS-CLIENT 'the producer must XADD with NOMKSTREAM'
+# docs
+ZD="$Z/README.md"; ZCL="$Z/CLIENT.md"
+for w in 'at-least-once' 'exactly-once' 'appendfsync' 'kill -9' 'WAIT' 'asynchronous'; do grep -qi -- "$w" "$ZD" || fail STREAMS-DOC "streams README lacks $w"; done
+grep -qE '^## Not done' "$ZD" || fail STREAMS-DOC 'streams README must carry an honest `## Not done / Not proven` section'
+for w in XADD NOMKSTREAM XREADGROUP XACK XAUTOCLAIM XPENDING 'XTRIM' MINID 'DELCONSUMER' 'dead-letter' idem 'at-least-once'; do grep -qi -- "$w" "$ZCL" || fail STREAMS-DOC "streams CLIENT.md lacks $w"; done
+fi
 fi
 if [ "$fails" = 0 ]; then echo "cache-check: OK"; else echo "cache-check: FAIL $fails"; exit 1; fi

@@ -45,11 +45,23 @@ mut() { # mut <name> <TAG> <mutation function name> [env assignment]
   fi
   local o rc
   local sec
-  case "$2" in PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
+  case "$2" in STREAMS*) sec=streams;; PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
   o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
   restore
   if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); echo "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
   else bad=$((bad+1)); echo "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
+}
+
+gmut() { # gmut <name> <mutation function>: an HONEST variant that must stay GREEN (the rule must not over-refuse)
+  n=$((n+1)); [ -z "$CNT" ] || return 0; TOUCHED=""
+  "$2"
+  local changed=0 f o rc
+  for f in $TOUCHED; do { [ -f "$ROOT/$f" ] && cmp -s "$ROOT/$f" "$D/$f"; } || changed=1; done
+  if [ "$changed" = 0 ]; then bad=$((bad+1)); echo "VACUOUS  $1 (the patch changed nothing)"; restore; return; fi
+  o="$(CACHE_CHECK_ONLY=streams bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
+  restore
+  if [ $rc -eq 0 ] && printf '%s' "$o" | grep -q '^cache-check: OK'; then red=$((red+1)); echo "GREEN    $1 stays green"
+  else bad=$((bad+1)); echo "OVER-REFUSED  $1 (rc=$rc: $(printf '%s' "$o" | grep -m1 '^FAIL' | cut -c1-140))"; fi
 }
 
 m_latest()   { sub redis/image.lock 's/^valkey.tag = .*/valkey.tag = latest/'; }
@@ -175,6 +187,144 @@ mut "README loses XFetch"              DOC-PATTERN     m_xfetch
 mut "Makefile loses verify"            MAKE            m_make
 [ -z "$MANI" ] || mut "module.json unit_kind wrong"      MANIFEST        m_manifest
 [ -z "$MANI" ] || mut "module.json unit path wrong"      MANIFEST        m_unitkind
+
+# --- streams overlay (redis/streams): one mutation per rule, then honest variants that must stay green
+S_ACL=redis/streams/conf/streams.acl.example
+S_CONF=redis/streams/conf/valkey-streams.conf
+S_DC=redis/streams/compose.streams.yml
+S_OB=redis/streams/compose.streams-observability.yml
+s_pin()        { sub $S_DC 's|9\.2\.1-alpine@|9.2.0-alpine@|'; }
+s_pinexp()     { sub $S_OB 's|v1\.99\.0-alpine@|v1.98.0-alpine@|'; }
+s_aof()        { sub $S_CONF 's/^appendonly yes/appendonly no/'; }
+s_fsyncno()    { sub $S_CONF 's/^appendfsync everysec/appendfsync no/'; }
+s_rewrite()    { sub $S_CONF 's/^no-appendfsync-on-rewrite no/no-appendfsync-on-rewrite yes/'; }
+s_policy()     { sub $S_CONF 's/^maxmemory-policy .*/maxmemory-policy allkeys-lru/'; }
+s_port()       { sub $S_CONF 's/^port 0$/port 6379/'; }
+s_reqpass()    { after $S_CONF '^aclfile' 'requirepass hunter2'; }
+s_expected()   { sub redis/streams/conf/expected-config.txt 's/^appendfsync everysec/appendfsync always/'; }
+s_tmpfs()      { sub $S_DC 's/type: volume/type: tmpfs/'; }
+s_capdrop()    { sub $S_DC 's/cap_drop: \[ALL\]/cap_add: [NET_ADMIN]/'; }
+s_root()       { sub $S_DC 's/user: "\$\{STREAMS_UID:-999\}:/user: "0:/'; }
+s_ports()      { after $S_DC '^    restart:' '    ports: ["0.0.0.0:6379:6379"]'; }
+s_env()        { after $S_DC '^    restart:' '    environment: [REDIS_PASSWORD=hunter2]'; }
+s_pids()       { sub $S_DC '/pids_limit/d'; }
+s_sharedvol()  { sub $S_DC 's/streamsdata/valkeydata/g'; }
+s_aclfile()    { sub $S_DC 's|\.\./secrets/streams\.acl|../secrets/users.acl|'; }
+s_defon()      { sub $S_ACL 's/^user default off/user default on nopass/'; }
+s_plainpw()    { sub $S_ACL '/^user producer /s/#__PRODUCER_SHA256__/>hunter2/'; }
+s_selector()   { sub $S_ACL '/^user producer /s/$/ (+xdel ~q:*)/'; }
+s_selector2()  { sub $S_ACL '/^user consumer /s/$/ (~other:* +@all)/'; }
+s_quote()      { sub $S_ACL '/^user producer /s/$/ "+xdel"/'; }
+s_quote2()     { sub $S_ACL "/^user janitor /s/\$/ '+del'/"; }
+s_category()   { sub $S_ACL '/^user producer /s/ -@all/ -@all +@write/'; }
+s_xdelprod()   { sub $S_ACL '/^user producer /s/$/ +xdel/'; }
+s_xtrimcons()  { sub $S_ACL '/^user consumer /s/$/ +xtrim/'; }
+s_delcons()    { sub $S_ACL '/^user consumer /s/$/ +del/'; }
+s_xgroupcons() { sub $S_ACL '/^user consumer /s/$/ +xgroup|destroy/'; }
+s_janxadd()    { sub $S_ACL '/^user janitor /s/$/ +xadd/'; }
+s_jannotrim()  { sub $S_ACL '/^user janitor /s/ \+xtrim//'; }
+s_prodnoadd()  { sub $S_ACL '/^user producer /s/ \+xadd//'; }
+s_monxadd()    { sub $S_ACL '/^user monitor /s/$/ +xadd/'; }
+s_nobase()     { sub $S_ACL '/^user producer /s/ \+hello//'; }
+s_prodkeys()   { sub $S_ACL '/^user producer /s/ ~q:\*/ ~*/'; }
+s_conskeys()   { sub $S_ACL '/^user consumer /s/ ~dlq:\*//'; }
+s_jankeys()    { sub $S_ACL '/^user janitor /s/ ~q:\*/ ~dlq:*/'; }
+s_monrw()      { sub $S_ACL '/^user monitor /s/%R~q:\*/%RW~q:*/'; }
+s_chan()       { sub $S_ACL '/^user producer /s/$/ \&*/'; }
+s_nochan()     { sub $S_ACL '/^user janitor /s/ resetchannels//'; }
+s_order()      { sub $S_ACL '/^user producer /s/ -@all \+xadd/ +xadd -@all/'; }
+s_noall()      { sub $S_ACL '/^user producer /s/ -@all//'; }
+s_rogue()      { after $S_ACL '^user janitor ' 'user rogue on #__ROGUE_SHA256__ ~q:* resetchannels -@all +xadd'; }
+s_off()        { sub $S_ACL '/^user janitor /s/ on / off /'; }
+s_defgrant()   { sub $S_ACL 's/^user default off$/user default off +@all ~*/'; }
+s_gen()        { sub redis/streams/bootstrap/gen-streams-acl.sh 's/for u in producer consumer janitor monitor admin/for u in producer consumer monitor admin/'; }
+s_plainexp()   { sub $S_OB 's|rediss://|redis://|'; }
+s_skiptls()    { sub $S_OB 's|--tls-ca-cert-file=/run/secrets/tls_ca|--skip-tls-verification|'; }
+s_scan()       { sub $S_OB 's|--check-single-streams=|--check-streams=|'; }
+s_metric()     { sub redis/observability/alerts/streams.rules.yml 's/expr: redis_up\{job="valkey-streams"\} == 0/expr: redis_up{job="valkey-streams"} == 0 or redis_unlisted_total > 1/'; }
+s_orphan()     { addf redis/streams/observability/required-metrics.txt "$(cat "$ROOT/redis/streams/observability/required-metrics.txt")
+redis_orphan_total                        # no alert and no dashboard note"; }
+s_runbook()    { sub redis/streams/observability/RUNBOOK.md 's/^## StreamsDeadLetters/## Something else/'; }
+s_alerttest()  { sub redis/observability/alerts/streams.rules.test.yml 's/alertname: StreamsPendingStuck/alertname: StreamsPendingStuckX/'; }
+s_alertgone()  { sub redis/observability/alerts/streams.rules.yml 's/- alert: StreamsAofUnhealthy/- alert: StreamsAofRenamed/'; }
+s_anchor()     { sub redis/observability/alerts/streams.rules.yml 's/runbook_anchor: "streamsdown"/runbook_anchor: "elsewhere"/'; }
+s_maxlen()     { sub redis/streams/client/streamq.py 's/"MINID", b\)/"MAXLEN", 3)/'; }
+s_xdelclient() { sub redis/streams/client/streamq.py 's/^class Janitor:/XD = "XDEL"\n\nclass Janitor:/'; }
+s_nomk()       { sub redis/streams/client/streamq.py 's/"XADD", stream, "NOMKSTREAM"/"XADD", stream/'; }
+s_rdnotdone()  { sub redis/streams/README.md 's/^## Not done/## Later/'; }
+s_rdfsync()    { sub redis/streams/README.md 's/appendfsync/fsyncpolicy/g'; }
+s_clientdoc()  { sub redis/streams/CLIENT.md 's/XAUTOCLAIM/XCLAIMALL/g'; }
+s_nofile()     { rm -f "$D/redis/streams/CLIENT.md"; touch_ redis/streams/CLIENT.md; }
+mut "streams: compose image != lock"          STREAMS-PIN        s_pin
+mut "streams: exporter image != lock"         STREAMS-PIN        s_pinexp
+mut "streams: appendonly no"                  STREAMS-PERSIST    s_aof
+mut "streams: appendfsync no"                 STREAMS-PERSIST    s_fsyncno
+mut "streams: no-appendfsync-on-rewrite yes"  STREAMS-PERSIST    s_rewrite
+mut "streams: eviction policy"                STREAMS-POLICY     s_policy
+mut "streams: plaintext port"                 STREAMS-CONF       s_port
+mut "streams: requirepass in conf"            STREAMS-CONF       s_reqpass
+mut "streams: expected-config drifts"         STREAMS-CONF       s_expected
+mut "streams: tmpfs on the queue"             STREAMS-VOLUME     s_tmpfs
+mut "streams: shares the cache volume"        STREAMS-VOLUME     s_sharedvol
+mut "streams: uses the cache ACL file"        STREAMS-ACLFILE    s_aclfile
+mut "streams: cap_drop removed"               STREAMS-COMPOSE    s_capdrop
+mut "streams: runs as root"                   STREAMS-COMPOSE    s_root
+mut "streams: published port"                 STREAMS-COMPOSE    s_ports
+mut "streams: password in environment"        STREAMS-COMPOSE    s_env
+mut "streams: pids_limit removed"             STREAMS-COMPOSE    s_pids
+mut "streams: default user on nopass"         STREAMS-ACL-DEFAULT s_defon
+mut "streams: default user carries grants"    STREAMS-ACL-DEFAULT s_defgrant
+mut "streams: plaintext >password"            STREAMS-ACL-NOPASS s_plainpw
+mut "streams: parenthesised selector (producer)" STREAMS-ACL-SELECTOR s_selector
+mut "streams: parenthesised selector (consumer, spaced)" STREAMS-ACL-SELECTOR s_selector2
+mut "streams: double-quoted token"            STREAMS-ACL-QUOTE  s_quote
+mut "streams: single-quoted token"            STREAMS-ACL-QUOTE  s_quote2
+mut "streams: +@write category"               STREAMS-ACL-CATEGORY s_category
+mut "streams: producer +xdel"                 STREAMS-ACL-DESTROY s_xdelprod
+mut "streams: consumer +xtrim"                STREAMS-ACL-DESTROY s_xtrimcons
+mut "streams: consumer +del"                  STREAMS-ACL-DESTROY s_delcons
+mut "streams: consumer +xgroup|destroy"       STREAMS-ACL-DESTROY s_xgroupcons
+mut "streams: janitor +xadd"                  STREAMS-ACL-CMD    s_janxadd
+mut "streams: janitor loses +xtrim"           STREAMS-ACL-CMD    s_jannotrim
+mut "streams: producer loses +xadd"           STREAMS-ACL-CMD    s_prodnoadd
+mut "streams: monitor +xadd"                  STREAMS-ACL-CMD    s_monxadd
+mut "streams: producer loses +hello"          STREAMS-ACL-CMD    s_nobase
+mut "streams: producer key pattern ~*"        STREAMS-ACL-KEYS   s_prodkeys
+mut "streams: consumer loses ~dlq:*"          STREAMS-ACL-KEYS   s_conskeys
+mut "streams: janitor on dlq:* only"          STREAMS-ACL-KEYS   s_jankeys
+mut "streams: monitor %RW~"                   STREAMS-ACL-KEYS   s_monrw
+mut "streams: producer channel access"        STREAMS-ACL-CHANNEL s_chan
+mut "streams: janitor loses resetchannels"    STREAMS-ACL-CHANNEL s_nochan
+mut "streams: command before -@all"           STREAMS-ACL-ORDER  s_order
+mut "streams: producer without -@all"         STREAMS-ACL-ORDER  s_noall
+mut "streams: extra user"                     STREAMS-ACL-USERS  s_rogue
+mut "streams: janitor user off"               STREAMS-ACL-ON     s_off
+mut "streams: gen script drops a user"        STREAMS-GENACL     s_gen
+mut "streams: exporter plaintext redis://"    STREAMS-EXPORTER   s_plainexp
+mut "streams: exporter --skip-tls-verification" STREAMS-EXPORTER s_skiptls
+mut "streams: exporter key scan"              STREAMS-EXPORTER   s_scan
+mut "streams: alert uses unlisted metric"     STREAMS-OBS        s_metric
+mut "streams: required metric nobody uses"    STREAMS-OBS        s_orphan
+mut "streams: runbook section missing"        STREAMS-OBS        s_runbook
+mut "streams: alert without a promtool case"  STREAMS-OBS        s_alerttest
+mut "streams: required alert renamed away"    STREAMS-OBS        s_alertgone
+mut "streams: runbook_anchor drifts"          STREAMS-OBS        s_anchor
+mut "streams: janitor trims by MAXLEN"        STREAMS-CLIENT     s_maxlen
+mut "streams: client names XDEL"              STREAMS-CLIENT     s_xdelclient
+mut "streams: producer without NOMKSTREAM"    STREAMS-CLIENT     s_nomk
+mut "streams: README loses Not done"          STREAMS-DOC        s_rdnotdone
+mut "streams: README loses the fsync policy"  STREAMS-DOC        s_rdfsync
+mut "streams: CLIENT.md loses XAUTOCLAIM"     STREAMS-DOC        s_clientdoc
+mut "streams: CLIENT.md missing"              STREAMS-FILE       s_nofile
+# honest variants: spellings and choices the rules must accept
+g_always()     { sub $S_CONF 's/^appendfsync everysec/appendfsync always/'; sub redis/streams/conf/expected-config.txt 's/^appendfsync everysec/appendfsync always/'; }
+g_upper()      { sub $S_ACL '/^user producer /s/ \+xadd/ +XADD/'; }
+g_order()      { sub $S_ACL '/^user consumer /s/ \+xack / /; /^user consumer /s/$/ +xack/'; }
+g_comment()    { after $S_ACL '^user default' '# a comment line between users'; }
+gmut "streams: appendfsync always (the stricter policy)"   g_always
+gmut "streams: upper-case command token +XADD"             g_upper
+gmut "streams: grants in another order"                    g_order
+gmut "streams: comment between users"                      g_comment
 
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # every mut call + the bogus-selector case
 n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
