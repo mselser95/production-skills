@@ -13,23 +13,26 @@ import hashlib, os, re, sys
 MIN_TTL_DAYS = 30  # equals `schema ttl_min_days` in conf/settings.table (the check compares them)
 WORD = re.compile(r"@@?[A-Za-z0-9_.$]+|[A-Za-z_$][A-Za-z0-9_$]*|\d+(?:\.\d+)?")
 HEREDOC = re.compile(r"\$([A-Za-z0-9_]*)\$")
-WS = " \t\n\r\f\v"   # ASCII only: whether the server also treats U+00A0 and friends as whitespace is NOT proven, so they are refused (P-LEX)
+WS = " \t\n\f\v"   # ASCII only: whether the server also treats U+00A0 and friends as whitespace is NOT proven, so they are refused (P-LEX)
 
 
 def lex(text):
-    """A hand-written scanner that follows the server's lexer (src/Parsers/Lexer.cpp, read on master; the pinned 26.8 line is not diffed):
-    `--` is a comment with NO space needed; `#` and `#!` are comments only before a space or `!` (else the server returns an Error token);
-    `/* */` NESTS; a backslash escapes in '...', "..." and `...`, a doubled quote is a quote; $tag$...$tag$ is a heredoc string (a `$` with
-    no closing delimiter is a bare word). A line comment ends at \n OR \r here (the server's ends at \n only: ending earlier can only make
-    this scanner see MORE code than the server does, never less). Returns (statements, problems): problems are P-LEX findings (unterminated
-    literal or comment, a lone `#`, a character outside printable ASCII outside a literal or comment)."""
+    """A hand-written scanner that follows the server's lexer, src/Parsers/Lexer.cpp at tag v26.8.45.6-lts (the tag image.lock pins), read in full for
+    these rules (the README lists them): `--` AND `//` start a line comment, no space needed; `#` and `#!` do only before a space or `!` (else an Error
+    token); `/* */` NESTS and an unclosed one is an error; a line comment ends at `\n` ONLY, so a `\r` anywhere outside a string or identifier
+    literal is refused here (P-LEX) rather than guessed at; '...' is a string, "..." and `...` are QUOTED IDENTIFIERS (backslash escapes the next byte,
+    a doubled quote is the quote), an unclosed one is an error; $tag$...$tag$ is a heredoc string when the tag is empty or ASCII word characters and a
+    closing $tag$ exists (searched anywhere after it), otherwise `$` joins bare words, whose characters are [A-Za-z0-9_$]; whitespace is the ASCII set
+    below, and every other non-ASCII byte outside a literal or comment is refused (the server skips Unicode whitespace and starts a string at U+2018
+    and an identifier at U+201C: the policy refuses them instead of mirroring them). Returns (statements, problems): problems are P-LEX findings."""
     out, cur, errs, i, n = [], [], [], 0, len(text)
     while i < n:
         c = text[i]
         if c in WS: i += 1; continue
-        if text.startswith("--", i) or (c == "#" and text[i + 1:i + 2] in (" ", "!")):
-            while i < n and text[i] not in "\r\n": i += 1
-            continue
+        if text.startswith("--", i) or text.startswith("//", i) or (c == "#" and text[i + 1:i + 2] in (" ", "!")):
+            k = text.find("\n", i); k = n if k < 0 else k
+            if "\r" in text[i:k]: errs.append("P-LEX: a carriage return inside a line comment (the server ends a comment at \\n only; CR is refused outside literals)")
+            i = k; continue
         if text.startswith("/*", i):
             depth, k = 1, i + 2
             while k < n and depth:
@@ -37,6 +40,7 @@ def lex(text):
                 elif text.startswith("*/", k): depth -= 1; k += 2
                 else: k += 1
             if depth: errs.append("P-LEX: an unterminated /* comment (the server refuses it)"); return out + ([cur] if cur else []), errs
+            if "\r" in text[i:k]: errs.append("P-LEX: a carriage return inside a block comment (CR is refused outside literals)")
             i = k; continue
         if c in "'\"`":
             k = i + 1
@@ -47,7 +51,7 @@ def lex(text):
                     break
                 k += 1
             if k >= n: errs.append("P-LEX: an unterminated %s literal (the server refuses it)" % c); return out + ([cur] if cur else []), errs
-            cur.append(("b" if c == "`" else "s", text[i:k + 1])); i = k + 1; continue
+            cur.append(("s" if c == "'" else "b", text[i:k + 1])); i = k + 1; continue
         if c == "$":
             hm = HEREDOC.match(text, i)
             if hm:
@@ -59,6 +63,7 @@ def lex(text):
             if cur: out.append(cur)
             cur = []; i += 1; continue
         if c == "#": errs.append("P-LEX: a '#' that is not followed by a space or '!' is not a comment (the server returns an Error token)")
+        elif c == "\r": errs.append("P-LEX: a carriage return outside a literal (the server ends a line comment at \\n only: CR line endings are refused, use LF)")
         elif not (32 <= ord(c) < 127): errs.append("P-LEX: character U+%04X outside printable ASCII outside a literal or comment (BOM, no-break space, control: not proven to be whitespace to the server)" % ord(c))
         cur.append(("p", c)); i += 1
     if cur: out.append(cur)
@@ -72,8 +77,14 @@ def U(t): return t[1].upper() if t[0] == "w" else t[1]
 
 
 def unq(t):
-    if t[0] == "s": return t[1][1:-1].replace("''", "'")
-    if t[0] == "b": return t[1][1:-1].replace("``", "`")
+    """the value of a quoted token, exactly as the server reads it: a backslash takes the next byte, a doubled quote is the quote"""
+    if t[0] in "sb":
+        q, body, out, i = t[1][0], t[1][1:-1], [], 0
+        while i < len(body):
+            if body[i] == "\\" and i + 1 < len(body): out.append(body[i + 1]); i += 2
+            elif body[i] == q and body[i + 1:i + 2] == q: out.append(q); i += 2
+            else: out.append(body[i]); i += 1
+        return "".join(out)
     return t[1]
 
 
@@ -167,11 +178,32 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
             elif t == ("p", ")"): d -= 1
             elif d == 0 and t[0] == "w": out.append(U(t))
         return out
-    def coldef(f, el, k):
+    EXPR_DENY = {"IN", "GLOBAL", "SELECT", "FROM", "JOIN", "WITH", "UNION", "INTERSECT", "EXCEPT", "WHERE", "EXISTS", "SETTINGS", "FORMAT", "INTO", "OUTFILE", "ON", "USING", "PREWHERE", "GROUP", "ORDER", "HAVING", "LIMIT", "OFFSET", "ARRAY", "ANY", "ALL"}
+    EXPR_PUNCT = set("(),+-*/%=<>!|")
+    def expr_ok(f, toks, what):
+        """what a column / index expression may contain: numbers, string literals, identifiers that are not followed or preceded by a dot, the
+        words of operators and CASE, allowlisted function calls (expr_problems), and the punctuation ( ) , + - * / % = < > ! |. Never IN or any
+        word that opens a subquery or a table reference, never a dot (a qualified name reaches another table, system.* or a dictionary), never
+        `:`, `[`, `{`, `@` or `?`. P-EXPR."""
+        if not toks: fail("SCHEMA", "%s: P-EXPR: %s has an empty expression" % (f, what)); return False
+        for t in toks:
+            if t[0] == "p" and t[1] not in EXPR_PUNCT: fail("SCHEMA", "%s: P-EXPR: %s expression contains %r (only %s, literals, identifiers and allowlisted functions)" % (f, what, t[1], "".join(sorted(EXPR_PUNCT)))); return False
+            if t[0] == "w" and (U(t) in EXPR_DENY or t[1].startswith("@")): fail("SCHEMA", "%s: P-EXPR: %s expression contains the word %s (no IN, subquery, table reference or setting variable)" % (f, what, t[1])); return False
+        return True
+    def clause_parts(rest, kws):
+        """rest split at its depth-0 clause keywords -> ([(KEYWORD, tokens)], garbage_before_first_keyword)"""
+        d, parts, junk = 0, [], []
+        for t in rest:
+            if t == ("p", "("): d += 1
+            elif t == ("p", ")"): d -= 1
+            if d == 0 and t[0] == "w" and U(t) in kws: parts.append((U(t), [])); continue
+            (parts[-1][1] if parts else junk).append(t)
+        return parts, junk
+    def coldef(f, el, k, alter=False):
         """one column definition (CREATE element or ALTER ADD COLUMN) whose NAME is el[k]: the type head is on the allowlist (the same list for
         both entry points), no Float for a money-like name, and no column-level TTL / EPHEMERAL / PRIMARY KEY / SETTINGS (a column TTL
         silently resets a column to its default after the interval: a delete the TTL rule on the table never sees). Returns the type word."""
-        if len(el) < k + 2 or not (el[k][0] in "wb" or el[k][1][:1] == '"') or el[k + 1][0] != "w" or U(el[k + 1]) not in COL_TYPES:
+        if len(el) < k + 2 or el[k][0] not in "wb" or el[k + 1][0] != "w" or U(el[k + 1]) not in COL_TYPES:
             fail("SCHEMA", "%s: column %s has a type outside the allowlist" % (f, el[k][1] if len(el) > k else "?")); return None
         end = k + 2
         if len(el) > k + 2 and el[k + 2] == ("p", "("):
@@ -183,7 +215,44 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
             if fl: fail("SCHEMA", "%s: money-like column %s must be Decimal, not %s" % (f, el[k][1], fl[0]))
         bad = BAD_COLUMN & set(top_words(el[end:]))
         if bad: fail("SCHEMA", "%s: P-COLUMN-CLAUSE: column %s uses %s (a column TTL deletes data by itself, PRIMARY KEY/EPHEMERAL/SETTINGS change the layout: none of them belongs in a migration)" % (f, el[k][1], sorted(bad)))
+        if bad: return U(el[k + 1])
+        # the tail is a CLOSED WORLD: DEFAULT|MATERIALIZED|ALIAS expr, COMMENT 'x', CODEC(...), and in an ALTER AFTER col | FIRST; each once
+        parts, junk = clause_parts(el[end:], {"DEFAULT", "MATERIALIZED", "ALIAS", "COMMENT", "CODEC"} | ({"AFTER", "FIRST"} if alter else set()))
+        if junk: fail("SCHEMA", "%s: P-COLUMN-TAIL: column %s: %s after the type is not a clause the policy knows (DEFAULT, MATERIALIZED, ALIAS, COMMENT, CODEC%s)" % (f, el[k][1], " ".join(t[1] for t in junk[:4]), ", AFTER, FIRST" if alter else ""))
+        seen = [kw for kw, _ in parts]
+        if len(seen) != len(set(seen)) or len({"DEFAULT", "MATERIALIZED", "ALIAS"} & set(seen)) > 1: fail("SCHEMA", "%s: P-COLUMN-TAIL: column %s repeats a clause or sets more than one of DEFAULT / MATERIALIZED / ALIAS" % (f, el[k][1]))
+        for kw, body in parts:
+            if kw in ("DEFAULT", "MATERIALIZED", "ALIAS"): expr_ok(f, body, "column " + el[k][1] + " " + kw)
+            elif kw == "COMMENT" and not (len(body) == 1 and body[0][0] == "s"): fail("SCHEMA", "%s: P-COLUMN-TAIL: COMMENT takes exactly one string" % f)
+            elif kw == "CODEC" and not (len(body) >= 3 and body[0] == ("p", "(") and mparen(body, 0) == len(body) - 1): fail("SCHEMA", "%s: P-COLUMN-TAIL: CODEC takes one parenthesised list" % f)
+            elif kw == "AFTER" and not (len(body) == 1 and body[0][0] in "wb"): fail("SCHEMA", "%s: P-COLUMN-TAIL: AFTER takes one column name" % f)
+            elif kw == "FIRST" and body: fail("SCHEMA", "%s: P-COLUMN-TAIL: FIRST takes nothing" % f)
         return U(el[k + 1])
+    def index_shape(f, el, k):
+        """INDEX|ADD INDEX ... name el[k]: name expr TYPE <allowlisted type>[(args)] GRANULARITY n [AFTER col | FIRST]; the expression follows the column-expression rule"""
+        ew = [U(t) for t in el]
+        if "TYPE" not in ew[k:] or "GRANULARITY" not in ew[k:]: fail("SCHEMA", "%s: skip index must be INDEX name expr TYPE {%s} GRANULARITY n" % (f, "|".join(sorted(SKIP_TYPES)))); return
+        ti = ew.index("TYPE", k); gi = ew.index("GRANULARITY", ti)
+        if ti + 1 >= len(el) or ew[ti + 1] not in SKIP_TYPES: fail("SCHEMA", "%s: skip index must be INDEX name expr TYPE {%s} GRANULARITY n" % (f, "|".join(sorted(SKIP_TYPES)))); return
+        okgap = gi == ti + 2 or (el[ti + 2] == ("p", "(") and mparen(el, ti + 2) == gi - 1)
+        tail = el[gi + 1:]
+        okt = len(tail) >= 1 and tail[0][0] == "w" and tail[0][1].isdigit() and (len(tail) == 1 or (len(tail) == 3 and U(tail[1]) == "AFTER" and tail[2][0] in "wb") or (len(tail) == 2 and U(tail[1]) == "FIRST"))
+        if not (okgap and okt): fail("SCHEMA", "%s: P-INDEX-TAIL: an index is exactly name expr TYPE t[(args)] GRANULARITY n [AFTER col | FIRST]" % f)
+        expr_ok(f, el[k + 1:ti], "skip index")
+    def act_shape(f, aw, a):
+        """the shapes of the actions that have no column definition: COMMENT COLUMN [IF EXISTS] name 'text' | MATERIALIZE INDEX|PROJECTION [IF EXISTS] name
+        [IN PARTITION [ID] value] | ADD PROJECTION [IF NOT EXISTS] name ( ... ) with nothing after the closing parenthesis (P-ACTION-TAIL)"""
+        W_ = [U(t) for t in a]; bad = False
+        if aw == ("COMMENT", "COLUMN"):
+            r = a[4:] if W_[2:4] == ["IF", "EXISTS"] else a[2:]
+            bad = not (len(r) == 2 and r[0][0] in "wb" and r[1][0] == "s")
+        elif aw in (("MATERIALIZE", "INDEX"), ("MATERIALIZE", "PROJECTION")):
+            r = a[4:] if W_[2:4] == ["IF", "EXISTS"] else a[2:]; rw = [U(t) for t in r]
+            bad = not (len(r) == 1 and r[0][0] in "wb" or len(r) in (4, 5) and r[0][0] in "wb" and rw[1:3] == ["IN", "PARTITION"] and (len(r) == 4 or rw[3] == "ID"))
+        elif aw == ("ADD", "PROJECTION"):
+            r = a[5:] if W_[2:5] == ["IF", "NOT", "EXISTS"] else a[2:]
+            bad = not (len(r) >= 3 and r[0][0] in "wb" and r[1] == ("p", "(") and mparen(r, 1) == len(r) - 1)
+        if bad: fail("MIGRATION", "%s: P-ACTION-TAIL: %s is not in the exact shape the policy knows (nothing may follow it)" % (f, " ".join(aw)))
     def dsplit_all(toks):
         """dsplit that KEEPS empty pieces (a trailing or doubled comma is an error, not nothing)"""
         out, cur, d = [], [], 0
@@ -206,7 +275,7 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
         if bad: fail("MIGRATION", "%s: forbidden word(s) %s (no grants, drops, transactions, USE, SET, databases)" % (f, sorted(bad)))
         if re.search(r"/\*!", t_): fail("MIGRATION", "%s: executable comment" % f)
         if re.search(r"(?im)^--\s*(\+migrate down|down\b)", t_): fail("MIGRATION", "%s: forward-only: no down section" % f)
-        if any(w in ("APP_META", "SYSTEM", "DEFINER", "SECURITY") for t, w in zip(st, W) if t[0] == "w"): fail("MIGRATION", "%s: a migration may not name app_meta, system, DEFINER or SQL SECURITY" % f)
+        if any((unq(t).upper() if t[0] in "wb" else "") in ("APP_META", "SYSTEM", "DEFINER", "SECURITY") for t in st): fail("MIGRATION", "%s: a migration may not name app_meta, system, DEFINER or SQL SECURITY" % f)
         for msg in expr_problems(st, W, mvhead=(W[:2] == ["CREATE", "MATERIALIZED"])): fail("SCHEMA", "%s: %s" % (f, msg))
         # ---- head: CREATE [MATERIALIZED] TABLE|VIEW [IF NOT EXISTS] app.x   |   ALTER TABLE app.x
         j = 0; mv = False
@@ -235,10 +304,9 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
                 if aw == ("ADD", "PROJECTION") and "FROM" in [U(t) for t in a]: fail("MIGRATION", "%s: a projection may not have a FROM" % f)
                 bt = BAD_TRAIL & set(top_words(a))
                 if bt: fail("MIGRATION", "%s: P-TRAILING: %s inside an ALTER action (no per-query SETTINGS, FORMAT, INTO OUTFILE or ON CLUSTER)" % (f, sorted(bt)))
-                if aw == ("ADD", "COLUMN"): coldef(f, a, 5 if [U(t) for t in a[2:5]] == ["IF", "NOT", "EXISTS"] else 2)
-                if aw == ("ADD", "INDEX"):
-                    aW = [U(t) for t in a]
-                    if "TYPE" not in aW or aW[aW.index("TYPE") + 1:aW.index("TYPE") + 2] == [] or aW[aW.index("TYPE") + 1] not in SKIP_TYPES or "GRANULARITY" not in aW: fail("SCHEMA", "%s: skip index must be INDEX name expr TYPE {%s} GRANULARITY n (ALTER too)" % (f, "|".join(sorted(SKIP_TYPES))))
+                if aw == ("ADD", "COLUMN"): coldef(f, a, 5 if [U(t) for t in a[2:5]] == ["IF", "NOT", "EXISTS"] else 2, alter=True)
+                if aw == ("ADD", "INDEX"): index_shape(f, a, 5 if [U(t) for t in a[2:5]] == ["IF", "NOT", "EXISTS"] else 2)
+                act_shape(f, aw, a)
             for nm_ in re.findall(r"ADD\s+INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", t_, re.I): skip_idx.add((tn, nm_.lower()))
             for nm_ in re.findall(r"ADD\s+PROJECTION\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", t_, re.I): projections.setdefault(tn, {})[nm_.lower()] = 1
             continue
@@ -278,7 +346,8 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
                 if "FROM" in ew or ew[2:5] != ["(", "SELECT", "*"] and ew[2:3] != ["("]: fail("SCHEMA", "%s: projection %s must be (SELECT ... ORDER BY ...) without FROM" % (f, el[1][1]))
                 projections.setdefault(tn, {})[unq(el[1]).lower()] = 1
             elif ew[0] == "INDEX":
-                if len(el) < 6 or "TYPE" not in ew or ew[ew.index("TYPE") + 1] not in SKIP_TYPES or "GRANULARITY" not in ew: fail("SCHEMA", "%s: skip index %s must be INDEX name expr TYPE {%s} GRANULARITY n" % (f, el[1][1], "|".join(sorted(SKIP_TYPES)))); continue
+                if len(el) < 6: fail("SCHEMA", "%s: skip index %s must be INDEX name expr TYPE {%s} GRANULARITY n" % (f, el[1][1] if len(el) > 1 else "?", "|".join(sorted(SKIP_TYPES)))); continue
+                index_shape(f, el, 1)
                 skip_idx.add((tn, unq(el[1]).lower()))
             else:
                 ty = coldef(f, el, 0)

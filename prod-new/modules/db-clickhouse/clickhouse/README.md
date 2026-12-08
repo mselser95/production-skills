@@ -75,34 +75,46 @@ ClickHouse 26.8.45.6 (LTS), Docker Desktop; settings names and defaults verified
 
 ### One classifier
 
-What a migration may be is decided by ONE file, `bootstrap/migration_policy.py` (a parsed allowlist: whitespace, comments and line breaks never matter).
+What a migration may be is decided by ONE file, `bootstrap/migration_policy.py` (a parsed allowlist over the server's own token rules: whitespace and comments never matter).
 `scripts/clickhouse-check.sh` imports it and `bootstrap/migrate.sh` runs it before it connects to anything, so both give one verdict. A destructive
 file alters exactly ONE table, equal to its `-- guard:` table, with exactly ONE action. At most one materialized view writes into a table, and none
 writes into its own source or into another view's source.
 
-Rules the policy names in its refusals (each has a selftest case that fails without it): `P-LEX` (the scanner follows the server's lexer: `--`
-needs no space, `#` and `#!` are comments only before a space or `!`, `/* */` nests, a backslash escapes in `'` `"` and backtick, `$tag$...$tag$`
-is a literal; an unterminated literal or comment, a lone `#`, and any character outside printable ASCII outside a literal or comment are refused,
-because whether the server treats a no-break space as whitespace is not proven), `P-SHORT`, `P-ALTER-EMPTY` (no action, or an empty one from a doubled or
+Lexer rules the policy relies on, each read in `src/Parsers/Lexer.cpp` at tag `v26.8.45.6-lts` (the tag `image.lock` pins) and each with a selftest case
+that fails without it: `--` AND `//` start a line comment (no space needed); `#` and `#!` do only before a space or `!` (else the server gives an Error
+token, the policy refuses a lone `#`); `/* */` nests, an unclosed one is an error; a line comment ends at `\n` ONLY, so every `\r` outside a string or
+identifier literal is refused (`P-LEX`): files are LF, a CRLF file is refused; `'...'` is a string, `"..."` and backticks are quoted IDENTIFIERS (a backslash
+takes the next byte, a doubled quote is the quote, an unclosed one is an error); `$tag$...$tag$` is a heredoc string when the tag is empty or ASCII word
+characters and the closing `$tag$` occurs later anywhere, otherwise `$` joins a bare word (bare-word characters are `[A-Za-z0-9_$]`, so `user_id$b$ 'c' $b$`
+is a word, a string and then a heredoc opener, for the policy as for the server); whitespace is ` \t\n\f\v`; every other non-ASCII character outside a
+literal or comment is refused (the server also skips Unicode whitespace and starts a string at U+2018 and an identifier at U+201C: the policy does not
+mirror that, it refuses). Every identifier check (function allowlist, `app` / `system` / `app_meta` names, engines, types, index types, view source and
+target) reads a name through one function, so the double-quoted spelling is covered everywhere.
+
+Rules the policy names in its refusals (each has a selftest case, and a permanent mutation case that edits a temp copy of the policy and must go red):
+`P-LEX` (the lexer rules above, plus an unterminated literal or comment), `P-SHORT`, `P-ALTER-EMPTY` (no action, or an empty one from a doubled or
 trailing comma), `P-CLUSTER` (`ON CLUSTER` anywhere: this unit is one node, see "No Keeper"; `Replicated*` engines are already off the engine
 allowlist), `P-COLUMN-CLAUSE` (no column `TTL`, `EPHEMERAL`, `PRIMARY KEY`, `SETTINGS`; one type allowlist for `CREATE TABLE` columns and
-`ALTER ADD COLUMN`, so `DOUBLE`/`REAL` cannot smuggle a float money column), `P-TRAILING` (no per-query `SETTINGS`, `FORMAT`, `INTO OUTFILE` in an
-ALTER; a table `COMMENT` is one string), `P-MV-BODY` and `P-MV-COMMA-JOIN` (a view body has no `SETTINGS`, `FORMAT`, `INTO`, set operation, CTE, and
-no comma join, whose second table nobody checks), `P-INTERNAL` (an exception inside the classifier is a refusal, never a pass), and the
-existing closed-world refusals (head must be CREATE TABLE / CREATE MATERIALIZED VIEW / ALTER TABLE on `app.x`; every ALTER action is classified,
-each comma-separated one separately; engines, `SETTINGS`, `PARTITION BY`, `ORDER BY`, `TTL` are parsed, not matched; function calls are an
-allowlist). There is no suppression syntax and no environment switch that turns a rule off; `MIGRATE_POLICY_MODE=receipt` only makes the runner
-stricter. Exit status: 0 clean, 1 findings, 2 the policy could not judge (unreadable or undecodable file, a file with no statement, no migration,
-a `.sql` that is a directory); the runner and the check read the files through the same function (`verdict`), and the runner, `dc()` and the live
-script all stop on any nonzero status.
+`ALTER ADD COLUMN`, so `DOUBLE`/`REAL` cannot smuggle a float money column), `P-COLUMN-TAIL` (after the type only `DEFAULT|MATERIALIZED|ALIAS expr`,
+`COMMENT 'x'`, `CODEC(...)` and, in an ALTER, `AFTER col` / `FIRST`, each once, anything else refused), `P-EXPR` (a column or index expression holds
+literals, identifiers, operator words, `( ) , + - * / % = < > ! |` and allowlisted function calls only: no `IN`, no subquery word, no dot, so no table
+reference), `P-ACTION-TAIL` and `P-INDEX-TAIL` (`COMMENT COLUMN`, `MATERIALIZE INDEX|PROJECTION`, `ADD PROJECTION` and `ADD INDEX` have an exact shape
+and nothing may follow it), `P-TRAILING` (no per-query `SETTINGS`, `FORMAT`, `INTO OUTFILE` in an ALTER; a table `COMMENT` is one string), `P-MV-BODY`
+and `P-MV-COMMA-JOIN` (a view body has no `SETTINGS`, `FORMAT`, `INTO`, set operation, CTE, and no comma join, whose second table nobody checks),
+`P-INTERNAL` (an exception inside the classifier is a refusal, never a pass), and the existing closed-world refusals (head must be CREATE TABLE /
+CREATE MATERIALIZED VIEW / ALTER TABLE on `app.x`; every ALTER action is classified, each comma-separated one separately; engines, `SETTINGS`,
+`PARTITION BY`, `ORDER BY`, `TTL` are parsed, not matched; function calls are an allowlist). There is no suppression syntax and no environment switch
+that turns a rule off; `MIGRATE_POLICY_MODE=receipt` only makes the runner stricter. Exit status: 0 clean, 1 findings, 2 the policy could not judge
+(unreadable or undecodable file, a file with no statement, no migration, a `.sql` that is a directory); the runner and the check read the files through
+the same function (`verdict`), and the runner, `dc()` and the live script all stop on any nonzero status.
 
-What this policy does NOT catch: it is a text classifier, not the server's parser. Whether the pinned 26.8 server lexes exactly like the master
-`Lexer.cpp` this was written from, and whether it treats U+00A0 and other Unicode spaces as whitespace, is not proven (the policy refuses them
-instead). Expressions are checked for forbidden calls and subqueries, not for cost (a `DEFAULT` that is slow to evaluate, a skip index over a
-huge expression). A column `DEFAULT`/`MATERIALIZED` is metadata until a merge or `MATERIALIZE COLUMN`. A `CREATE TABLE IF NOT EXISTS` on a name
-that already exists with another shape is a no-op on the server and not detected. The names `events` / `events_hourly` are the only ones with a
-declared `ORDER BY` prefix. A forged receipt (see below) is a plain hash. The policy cannot see what is already on the server: a table created
-outside migrations. Everything above is static: no ClickHouse server was started to confirm a refusal matches a real server error.
+What this policy does NOT catch: it is a text classifier, not the server's parser. The lexer rules above were read in the pinned tag's source, not
+observed on a running server (none was started). The skipped Unicode whitespace set (`skipWhitespacesUTF8`) was not read: the policy refuses non-ASCII
+outside literals instead. Expressions are checked for forbidden calls, subqueries and table references, not for cost (a `DEFAULT` that is slow to
+evaluate, a skip index over a huge expression). A column `DEFAULT`/`MATERIALIZED` is metadata until a merge or `MATERIALIZE COLUMN`. A
+`CREATE TABLE IF NOT EXISTS` on a name that already exists with another shape is a no-op on the server and not detected. The names `events` /
+`events_hourly` are the only ones with a declared `ORDER BY` prefix. A forged receipt (see below) is a plain hash. The policy cannot see what is
+already on the server: a table created outside migrations.
 
 The pinned ClickHouse image has no python3 and the job needs `clickhouse-client`, which no python image carries; a second pinned job image would
 carry its own digest, lock and attack surface for this one step, so the job takes a RECEIPT instead: `dc()` (lib.sh) classifies on the host and
