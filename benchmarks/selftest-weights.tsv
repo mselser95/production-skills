@@ -39,6 +39,7 @@ _shared/probes/skills-static-selftest.sh	2
 _shared/probes/skill-sql-live-selftest.sh	2
 _shared/probes/template-digest-selftest.sh	3
 _shared/probes/tests/probe-self-gate-selftest.sh	1
+prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	12
 scripts/tests/assemble-multi-unit-selftest.sh	8
 scripts/tests/assembled-unit-db-selftest.sh	4
 scripts/tests/assembled-unit-mysql-selftest.sh	14
