@@ -379,6 +379,33 @@ green_ ctl-inv-dbracket-nonempty $LV "@sub:$IN=>  [[ -n \$q && -n \$e ]] || retu
 case_ wire-inv-if-not-swallowed $LV "@sub:$IQ=>  if ! q=\$(rc list_queues -p app name 2>/dev/null); then :; fi" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the queue listing'
 case_ wire-inv-dbracket-unchecked $LV "@sub:$IN=>  [[ -n \$q && -n \$e ]]" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the non-empty test'
 case_ wire-inv-only-queue-tested $LV "@sub:$IN=>  [ -n \"\$q\" ] || return 1" 'RED live-wiring: inv() must fail when a list read fails or comes back empty: the non-empty test'
+# inv() is EXECUTED by the check (cut from the live script): in a scratch dir, with nothing inherited, and every unexpected command is a finding that names it
+one_ inv-runs-docker      $LV "@sub:inv() {=>inv() {${NL}  docker version >/dev/null 2>&1" 'inv() ran `docker`'
+one_ inv-runs-touch       $LV "@sub:inv() {=>inv() {${NL}  touch MARKER" 'inv() ran `touch`'
+inv_sandbox_() { # inv_sandbox_ <name> <statement>: the body runs <statement>; the check is run from a separate cwd; nothing of it may appear in the copy or in that cwd
+  local name=$1 d w out rc c o nw
+  k=$((k+1)); d=$tmp/c$k; w=$tmp/w$k; mkdir -p "$d" "$w"; cp -R "$tmp/ctl/." "$d/"
+  c=$(<"$d/$LV"); o='inv() {'; nw="inv() {${NL}  $2"; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$LV"
+  out=$(cd "$w" && bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
+  if [ -e "$d/MARKER" ] || [ -e "$w/MARKER" ] || [ -e "$d/rabbitmq/MARKER" ] || [ -e "$d/scripts/MARKER" ]; then no "$name: a file written by inv() appeared outside the scratch dir"; return; fi
+  if [ "$3" = green ] && [ $rc -eq 0 ]; then ok "$name: green, nothing written outside the scratch dir"
+  elif [ "$3" = red ] && [ $rc -ne 0 ] && [[ $out == *"$4"* ]]; then ok "$name: RED ($4), nothing written outside the scratch dir"
+  else no "$name: rc=$rc: $(echo "$out" | head -n 3 | tr '\n' '|')"; fi
+}
+inv_sandbox_ inv-redirect-stays-in-scratch ': > MARKER' green
+inv_sandbox_ inv-touch-cannot-write 'touch MARKER' red 'inv() ran `touch`'
+inv_sandbox_ inv-absolute-write-is-a-command-not-found 'cp /dev/null MARKER' red 'inv() ran `cp`'
+# a body that never returns: a timeout finding (the selftest shortens the limit), and its background child is killed with its group
+PIDF=$tmp/hang.pid; export RABBITMQ_CHECK_INV_TIMEOUT_S=2
+one_ inv-hangs $LV "@sub:inv() {=>inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait" 'inv() timed out after 2s'
+unset RABBITMQ_CHECK_INV_TIMEOUT_S
+if [ -s "$PIDF" ] && ! kill -0 "$(<"$PIDF")" 2>/dev/null; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi
+# both function spellings, a brace in a string and in a comment, and a one-guard-removed body whose two runs share a label: one finding
+green_ ctl-inv-function-keyword  $LV "@sub:inv() {=>function inv {"
+green_ ctl-inv-function-keyword-parens $LV "@sub:inv() {=>function inv() {"
+green_ ctl-inv-brace-in-string   $LV "@sub:inv() {=>inv() {${NL}  : '{'"
+green_ ctl-inv-brace-in-comment  $LV "@sub:inv() {=>inv() {${NL}  # } is only a comment"
+one_ inv-nonempty-removed-one-finding $LV "@sub:$IN=>  :" 'the non-empty test is not guarded'
 # a missing or unreadable file is ONE finding naming it; the rules that read it are not run
 one_ gone-probe  $PR @rm 'missing script scripts/amqp_probe.py'
 one_ gone-live   $LV @rm 'missing script scripts/rabbitmq-live.sh'

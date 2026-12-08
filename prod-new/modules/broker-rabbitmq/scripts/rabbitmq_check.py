@@ -10,9 +10,12 @@ with comments dropped and quoted strings blanked, and read function bodies and c
 scripts/amqp_probe.py (prefetch, confirms or transactions, manual ack) read its SYNTAX TREE (ast), not its text.
 Trust model: guards against MISTAKES in the module's own files, not an adversary editing the gate: they catch honest drift (a drill
 dropped, a consumer without prefetch, an unpinned client), not a script that fakes them.
+One rule executes code from the file it checks: the body of `inv()` is cut from rabbitmq-live.sh and run under `bash -c` with a stub `rc`, a reduced PATH
+(a scratch directory holding only the few coreutils the body names), that directory as cwd and a 20 s timeout, to judge what it does on a failed or empty
+read; nothing else is executed. A command the stub does not provide is a finding naming it, never a run.
 Alert-test cases are read in both YAML styles: the one-line flow form (`- {eval_time: .., alertname: A, exp_alerts: ..}`) and the block form.
 """
-import ast, datetime, json, os, re, subprocess, sys, warnings
+import ast, datetime, json, os, re, shutil, signal, subprocess, sys, tempfile, warnings
 
 root = os.path.abspath(sys.argv[1])
 manifest = "--manifest" in sys.argv[2:]
@@ -663,7 +666,7 @@ def sh_clean(text, unterminated=None):
             j = i + 1
             while j < n and text[j] != c:
                 j += 2 if (c == '"' and text[j] == "\\") else 1
-            out.append(c + "_" * max(0, j - i - 1) + c)
+            out.append(c + "".join("\n" if ch == "\n" else "_" for ch in text[i + 1:j]) + c)   # newlines kept: a line number means the same before and after
             i = j + 1
         else:
             out.append(c)
@@ -713,12 +716,13 @@ def fn_body(text, name):
 
 
 def fn_source(raw, name):
-    """The RAW source lines of `name() {` .. its closing brace, or None: braces are matched on the text with heredoc bodies and full-line comments
-    blanked (a `}` in a heredoc cannot end the function), then the same lines are cut from the raw text so the function runs as written."""
-    lines = [("" if l.lstrip().startswith("#") else l) for l in strip_heredocs(raw).split("\n")]
+    """The RAW source lines of `name() {` / `function name {` / `function name() {` .. its closing brace, or None. Braces are counted on sh_clean text (heredoc
+    bodies, comments and the content of quotes blanked, newlines kept): a `}` or `'{'` in a string, comment or heredoc cannot move the end of the function.
+    The same lines are then cut from the raw text, so the function runs as written."""
+    lines = sh_clean(raw).split("\n")
     rawl = raw.split("\n")
     for i, l in enumerate(lines):
-        if re.match(r"%s\(\)\s*\{" % re.escape(name), l):
+        if re.match(r"\s*(function\s+%s(\s*\(\s*\))?|%s\s*\(\s*\))\s*\{" % (re.escape(name), re.escape(name)), l):
             depth = 0
             for j in range(i, len(lines)):
                 depth += lines[j].count("{") - lines[j].count("}")
@@ -737,21 +741,53 @@ INV_RUNS = (  # (what, queue out, queue rc, exchange out, exchange rc, must fail
     ("the good read", "orders.work", 0, "orders.ex", 0, False),
 )
 INV_STUB = "rc() { case $1 in list_queues) printf '%s' \"$QV\"; return \"$QF\";; list_exchanges) printf '%s' \"$EV\"; return \"$EF\";; esac; return 99; }\n"
+INV_TOOLS = ("sort", "uniq", "tr", "head", "tail", "cat", "cut", "wc", "grep", "sed")   # the only programs a body may use besides builtins and the stub; linked only when named
+INV_TIMEOUT_S = float(os.environ.get("RABBITMQ_CHECK_INV_TIMEOUT_S", "20"))   # the 20 s default is the rule; the variable exists so the selftest can prove the timeout in a second
 
 
 def inv_behaviour(src):
-    """[(what, must_fail, exit status)] of inv() under INV_RUNS; None when bash cannot run it or it printed something unexpected."""
-    script = "set -o pipefail\n" + INV_STUB + src + "\n"
-    for _, qv, qf, ev, ef, _ in INV_RUNS:
-        script += "QV='%s' QF=%d EV='%s' EF=%d; inv >/dev/null 2>&1; echo $?\n" % (qv, qf, ev, ef)
+    """(results, problem): results = [(what, must_fail, exit status)] of inv() under INV_RUNS; problem = a sentence when it could not be judged (it timed out,
+    ran a program the check does not provide, or bash could not run it). The body runs with NO inherited environment, in a scratch directory that is its cwd
+    and its whole PATH, in its own process group that is killed on timeout; an unknown command is a clean 127 that names itself."""
+    scratch = tempfile.mkdtemp(prefix="rmqcheck-")
     try:
-        r = subprocess.run(["bash", "-c", script], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
-    except (OSError, subprocess.SubprocessError):
-        return None
-    got = r.stdout.split()
-    if len(got) != len(INV_RUNS) or not all(g.isdigit() for g in got):
-        return None
-    return [(run[0], run[5], int(g)) for run, g in zip(INV_RUNS, got)]
+        bindir = os.path.join(scratch, "bin")
+        os.mkdir(bindir)
+        for tool in INV_TOOLS:
+            real = shutil.which(tool)
+            if real and re.search(r"(?<![\w./-])%s(?![\w-])" % tool, src):
+                os.symlink(real, os.path.join(bindir, tool))
+        nf = os.path.join(scratch, "not-found")
+        script = "set -o pipefail\ncommand_not_found_handle() { printf '%s\\n' \"$1\" >> '" + nf + "'; return 127; }\n" + INV_STUB + src + "\n"
+        for _, qv, qf, ev, ef, _ in INV_RUNS:
+            script += "QV='%s' QF=%d EV='%s' EF=%d; inv >/dev/null 2>&1; echo $?\n" % (qv, qf, ev, ef)
+        bash = shutil.which("bash") or "/bin/bash"
+        try:
+            proc = subprocess.Popen([bash, "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=scratch,
+                                    env={"PATH": bindir}, start_new_session=True)
+        except OSError:
+            return None, "inv() cannot be run: bash did not start"
+        try:
+            out, _ = proc.communicate(timeout=INV_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)   # the whole group: a background child of the body dies with it
+            except OSError:
+                pass
+            proc.communicate()
+            return None, "inv() timed out after %gs under the check's stub (a body that does not return)" % INV_TIMEOUT_S
+        names = []
+        if os.path.exists(nf):
+            with open(nf) as fh:
+                names = sorted({ln.strip() for ln in fh if ln.strip()})
+        if names:
+            return None, "inv() ran %s: the check only provides the stub `rc` and %s" % (", ".join("`%s`" % x for x in names), "/".join(INV_TOOLS))
+        got = out.split()
+        if len(got) != len(INV_RUNS) or not all(g.isdigit() for g in got):
+            return None, "inv() cannot be run: it is not defined in rabbitmq-live.sh or does not run under bash with a stubbed `rc`"
+        return [(run[0], run[5], int(g)) for run, g in zip(INV_RUNS, got)], None
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def case_arms(text):
@@ -792,15 +828,17 @@ if live_ok:
     # each guard on its own (the queue read, the exchange read, the non-empty test): inv() is RUN with a stub for the list calls, so any spelling that
     # fails on a failed read and on an empty read passes, and removing any one guard lets one of the runs through
     isrc = fn_source(live_raw, "inv")
-    res = inv_behaviour(isrc) if isrc else None
+    res, problem = inv_behaviour(isrc) if isrc else (None, "inv() cannot be run: it is not defined in rabbitmq-live.sh or does not run under bash with a stubbed `rc`")
     if res is None:
-        red("live-wiring", "inv() cannot be run: it is not defined in rabbitmq-live.sh or does not run under bash with a stubbed `rc`")
+        red("live-wiring", problem)
     else:
+        said = set()   # two runs can share a label (the non-empty test): one finding per message
         for what, must_fail, st in res:
-            if must_fail and st == 0:
-                red("live-wiring", "inv() must fail when a list read fails or comes back empty: %s is not guarded (inv returned 0)" % what)
-            elif not must_fail and st != 0:
-                red("live-wiring", "inv() must succeed when both lists are read and non-empty (it returned %d)" % st)
+            msg = ("inv() must fail when a list read fails or comes back empty: %s is not guarded (inv returned 0)" % what if must_fail and st == 0 else
+                   "inv() must succeed when both lists are read and non-empty (it returned %d)" % st if not must_fail and st != 0 else None)
+            if msg and msg not in said:
+                said.add(msg)
+                red("live-wiring", msg)
     body = fn_body(lives, "part_mutants")
     for t, n in (("restore_defs", 5), ("restore_queue", 2)):
         if body is None or len(re.findall(r'expect_red\s+"[^"]*"\s+policy_ok\s+%s\b' % t, body)) < n:
