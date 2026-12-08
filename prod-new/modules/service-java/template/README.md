@@ -30,8 +30,10 @@ vendor client, or when anything but `Config` reads the environment.
 `make check-fast`: `make preflight` first (hermetic, no JDK, no docker: a few seconds; locks, pins, closed file
 set, image, zones, test sources parsed), then the Gradle part: Spotless (google-java-format), Error Prone with
 NullAway at error level, JUnit and jqwik tests, the architecture test, and finally the runner's XML totals
-(tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured on this head in a 2-CPU container: `make deps` (the one online step, dependency
-download and verification) 208 s cold; then `make check-fast` 102 s with the dependency cache filled and 83 s on the next run. The preflight
+(tests > 0, no failure, error or skip) and the cited tests by name. The Gradle part is NOT a two-minute gate cold. Measured in a 2-CPU container: on the PREVIOUS head (the whole Gradle home copied for the test run) `make deps` (the one online step) 208 s cold and
+`make check-fast` 102 s, then 83 s on the next run; on THIS head (read-only dependency cache and wrapper distribution, network off) `make deps` 74 s
+(host artifact cache warm) and one `make check-fast` 60 s with the cache filled (an unsaved earlier run on this head read 42 s), the same tests as
+before: `architectureTest` 13 tests and `test` 20 tests, 0 failures, canary red as required. The preflight
 alone is a few seconds. Timings move a lot with cache state. NOT run on this head: `make verify` (PIT mutation threshold, CycloneDX SBOM,
 osv-scanner audit), `make image` (the runtime image) and the scanner image; their descriptions below are the design, not a measurement.
 `make verify`: check-fast, PIT mutation threshold (core and orchestration), CycloneDX SBOM, osv-scanner audit.
@@ -139,7 +141,7 @@ the five rule classes in `service.architecture` that must use ArchUnit's own API
 files), so a new class there is held to the same allowlist. The text rule in the check is only the early gate. The
 JDK's Security Manager is gone, so nothing stops a test from calling `System.exit`: it is caught because the
 executed set no longer equals the declared one.
-What a test can still write, in container mode (the default): `build/`, `.gradle/`, `/tmp` and the throwaway Gradle home copy (daemon state, native libraries, compiled build scripts; the wrapper distribution and the dependency cache are mounted read-only from the real home); no network; nothing else in the unit, and nothing on the host. It cannot reach the host: the
+What a test can still write, in container mode (the default): `build/`, `.gradle/`, `/tmp` and the throwaway Gradle home copy (daemon state, native libraries, compiled build scripts; the wrapper distribution and the dependency cache are mounted read-only from the real home); no network; nothing else in the unit. Only `check-fast` is this boundary: `make test`, `make deps` and `verify`'s PIT run (`unit.mk`) run contributor code with network, a writable tree and the persistent Gradle home, and `build/` and `.gradle/` are host bind mounts that persist (`check-fast` wipes them first, `Makefile`). It cannot reach the rest of the host: the
 snapshot directory (gate copy, expected set, copied reports), the canary copy and the verdict step live on the host
 side of the container boundary. Forging a report adds an undeclared test (RED) or changes nothing the verdict reads,
 hiding a test removes a declared one (RED), and a suite that cannot fail is RED at the canary. Threat model, said

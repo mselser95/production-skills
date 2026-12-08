@@ -1297,7 +1297,7 @@ is "discovery: a missing OPTIONAL target is a visible skip (notice on stderr), n
 
 # ---- 3c. the kinds cache / broker / infra, the languages node and mongodb: each is registered, discovered and assembled,
 # and an UNKNOWN language under each of them is refused. Every case below is mutated once per kind (its registry entry removed -> RED).
-NKU='api service node services/api|ledger service php services/ledger|billing service dotnet services/billing|books service ruby services/books|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|sqlserver database sqlserver sqlserver|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
+NKU='api service node services/api|ledger service php services/ledger|billing service dotnet services/billing|books service ruby services/books|jvmsvc service java services/jvmsvc|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|sqlserver database sqlserver sqlserver|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
 # fx_nk: one unit of EACH new kind/language, each with a Makefile that has check-fast, verify and test
 fx_nk() { local r lines=() u id k l p ua
   IFS='|' read -r -a ua <<<"$NKU"
@@ -1309,7 +1309,7 @@ fx_nk() { local r lines=() u id k l p ua
 d_nk() { local r out; r="$(fx_nk)"; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
-want = {"api": ("service","node","services/api","verify"), "ledger": ("service","php","services/ledger","verify"), "billing": ("service","dotnet","services/billing","verify"), "books": ("service","ruby","services/books","verify"), "mongo": ("database","mongodb","mongo","verify test"), "mysql": ("database","mysql","mysql","verify test"),
+want = {"api": ("service","node","services/api","verify"), "ledger": ("service","php","services/ledger","verify"), "billing": ("service","dotnet","services/billing","verify"), "books": ("service","ruby","services/books","verify"), "jvmsvc": ("service","java","services/jvmsvc","verify"), "mongo": ("database","mongodb","mongo","verify test"), "mysql": ("database","mysql","mysql","verify test"),
         "sqlite": ("database","sqlite","sqlite","verify test"), "clickhouse": ("database","clickhouse","clickhouse","verify test"), "opensearch": ("database","opensearch","opensearch","verify test"), "cassandra": ("database","cassandra","cassandra","verify test"), "sqlserver": ("database","sqlserver","sqlserver","verify test"),
         "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
         "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"),
@@ -1344,7 +1344,7 @@ is "workflow: the unit-path step accepts every fixed unit path" 0 pathok "$R"
 # the assembler: one unit of each new kind assembles (db-postgres beside db-mongo: one database unit PER LANGUAGE) and passes monorepo_check
 asm_nk() { local a="$1" d="$tmp/nk-asm"; rm -rf "$d"
   "$py" -I -B "$a" --modules-dir "$mods" --dest "$d" --layout monorepo --module monorepo-root \
-    --unit service-node:api --unit service-php:ledger --unit service-ruby:books --module db-postgres --module db-mongo --module db-mysql --module db-sqlite --module db-clickhouse --module db-opensearch --module db-cassandra --module db-sqlserver --module cache-redis --module cache-memcached --module broker-kafka --module broker-nats \
+    --unit service-node:api --unit service-php:ledger --unit service-ruby:books --unit service-java:jvmsvc --module db-postgres --module db-mongo --module db-mysql --module db-sqlite --module db-clickhouse --module db-opensearch --module db-cassandra --module db-sqlserver --module cache-redis --module cache-memcached --module broker-kafka --module broker-nats \
     --module broker-sqs --module infra-ansible --module infra-kubernetes --slot REPO=demo-repo --slot OWNER=demo-owner >"$tmp/nk-asm.out" 2>&1 || { cat "$tmp/nk-asm.out"; return 1; }
   [[ "$(grep -c '^  - {' "$d/repo.yaml")" -ge 17 ]] || return 1
   "$py" -I -B "$d/scripts/monorepo_check.py" check "$d"; }

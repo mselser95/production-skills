@@ -903,7 +903,9 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = host-guard ]; then
   gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-java-selftest.sh")"
   if grep -q 'no-such-dockerenv' <<<"$gsrc"; then
     env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
-    env GITHUB_ACTIONS=true SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -ne 2 ] && ok || bad "host guard: a GitHub-hosted runner must be let through"
+    # "let through" = the guard does not fire AND the suite runs its control case and prints its own summary (SELFTEST_ONLY=zzz keeps the nested run to that one case)
+    gout="$(env GITHUB_ACTIONS=true SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") 2>&1)"; grc=$?
+    if [ "$grc" -eq 0 ] && grep -Eq '^service-java-selftest: [1-9][0-9]* ok, 0 failed$' <<<"$gout" && ! grep -q 'run it inside' <<<"$gout"; then ok; else bad "host guard: a GitHub-hosted runner must be let through and run the control case (rc=$grc): $(head -c 200 <<<"$gout")"; fi
   else bad "host guard: the guard mutation did not apply"; fi
 fi
 
