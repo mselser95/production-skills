@@ -11,7 +11,7 @@ Rules (each failure prints `FAIL <RULE>: <message>`):
              store primitive (aside, write_through, negative, two_tier, stampede, guards) also has "## Store requirements" with the cache-redis sentence
   VECTORS    each vector file is schema-valid (the runner's own validator), belongs to its pattern, uses only its pattern's subjects
              and asserts something
-  SUBJECT    every subject the table names is registered in ref/patterns.py with a class that has `_get`, and every registered subject
+  SUBJECT    every subject the table names is registered in ref/patterns.py with a class (there or in ref/http.py) that has `_get`, and every registered subject
              is named by some pattern
   TESTS      every vector id appears in a test file; every mutant's `kills` names a real vector; every pattern has a mutant
   TIME       no vector uses a sleeping op; no reference or test file calls a sleep function
@@ -170,6 +170,9 @@ def check(root, only=None):
     subj, classes = ({}, {})
     if os.path.isfile(reg_src):
         subj, classes = registered_subjects(read(reg_src))
+        hp = os.path.join(pat, "ref", "http.py")  # the shared-cache subject is imported into SUBJECTS from its own file
+        if os.path.isfile(hp):
+            classes.update(registered_subjects(read(hp))[1])
     if want("VECTORS"):
         try:
             runner = load_runner(root)

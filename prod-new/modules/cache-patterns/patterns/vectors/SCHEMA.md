@@ -14,7 +14,7 @@ runner; `ref/runner.py --validate` checks a file against this schema (unknown ke
 | `config` | the subject's configuration (TTLs in ms, bounds, flags); documented in the pattern's contract |
 | `origin` | `{"rows": {key: value}, "load_latency_ms": n}`: the database. A missing key is not found. Values are never `null`. Every row starts at version 1; each commit adds 1 |
 | `store` | `{"latency_ms": n, "lease_ttl_ms": n}`: simulated cost of each store call (default 0) and how long a miss lease lives (default 10000, a fake-store setting) |
-| `rng` | the random source: a list of numbers in [0, 1] returned in order and cycled, or `{"sweep": n}` meaning `i/n` for i in 0..n-1 |
+| `rng` | the random source: a list of numbers in the CLOSED range [0, 1] returned in order and cycled (a value outside is refused by `--validate`), or `{"sweep": n}` meaning `i/n` for i in 0..n-1 |
 | `steps` | the script, below |
 | `expect` | what must hold at the end, below |
 | `expect_config_error` | true when constructing the subject must be refused; such a vector has no steps |
@@ -62,6 +62,20 @@ has read the origin and before it fills the cache). Between two POINTs everythin
 - `metrics`: the subject's counters and gauges. Every counter the subject declares is reported, 0 when it never fired, so `0` is a real expectation; naming a metric the subject does not report fails the vector (a typo cannot pass as null).
 - Matching: an object matches as a subset (extra keys in the observation are ignored); a scalar or list must be equal; an object
   whose keys are all among `eq, ne, ge, le, gt, lt` compares a number.
+
+## The http pattern (`vectors/http.json`)
+
+Same file shape (`{"schema": 2, "pattern": "http", "vectors": [...]}`) and the same subset matching, but a different world, because an HTTP cache is a function of requests and response headers, not of get/write and a store. The runner routes a vector whose `subject` is `http_shared_cache` to `ref/http.py` and validates the file with its own strict key lists (an unknown key, op, expectation field or config key is an error). Schema 2 was NOT bumped: no existing file changed meaning.
+
+| key | meaning |
+|---|---|
+| `id`, `title`, `subject`, `demonstrates` | as above; `id` is `http.<slug>`, `subject` is `http_shared_cache` |
+| `config` | exactly `{"strict_s_maxage": bool, "set_cookie": "never-store" or "store"}`; both required (see `contracts/http.md` rules 4 and 10) |
+| `origin` | `{"resources": {url: resource}}`; a resource is `{status?, headers?, body?, body_by?, unsafe_status?}`: headers are lower case, `body_by` is `{"header": name, "values": {value: body}, "default": body}` (the body depends on one request header), `unsafe_status` answers a POST/PUT/DELETE/PATCH (default 200). The origin adds `date` (the clock) when the resource sets none, answers `If-None-Match` (against `etag`, which wins) and `If-Modified-Since` (against `last-modified`) with a 304 that carries the resource's headers and no body, and returns 404 for an unknown URL |
+| `steps` | `request` {method? (GET default, POST, PUT, DELETE, PATCH), url, headers? (lower-case names), as?}; `tick` {s} advances SECONDS; `origin_set` {url, resource} replaces a resource; `origin_down` {down} makes every origin call a connection failure; `drain` runs the queued stale-while-revalidate validations. Time is whole seconds, `Date`/`Expires`/`Last-Modified` are integers on the same clock |
+| `expect` | subset of `{responses, origin, stored, pending}` |
+
+A response is `{status, headers, body, source, age}`: `source` is one of `hit`, `miss` (no stored copy), `origin` (a stored copy was replaced), `revalidated` (a 304), `stale-while-revalidate`, `stale-if-error`, `gateway-timeout` (the origin was unreachable, status 504), `origin-error` (an origin 5xx passed through), `only-if-cached` (504); `age` is the Age the cache reports, null when the body came straight from the origin. `expect.responses` fields: `status, body, source, age, headers` (headers match as a subset). `expect.origin`: `calls`, `conditional` (calls carrying a validator), `bodies_sent` (answers that carried a body: a 304 carries none). `expect.stored`: `{url: number of stored variants}` for every URL the vector mentions. `expect.pending`: queued background validations.
 
 ## Fake store versus real servers
 

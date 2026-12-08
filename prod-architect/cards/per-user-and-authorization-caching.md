@@ -4,14 +4,14 @@ cite: paper:zanzibar
 evidence: moderate
 thresholds: derived
 decision: whether and where per-user data and authorization decisions may be cached, under which key and for how long, without showing one user another's data or honouring a revoked right
-tools:
+tools: cache-patterns
 related: authorization-model-choice, edge-cache-keys-and-ttl-policy, cache-key-design-and-versioning, cache-consistency-at-scale, read-through-and-refresh-ahead-choice
 ---
 ## When
 Preconditions: A permission check costs more than a few milliseconds (a graph walk or a remote call), runs on most requests, and you have a revocation budget: how long a removed user may keep access. [own: the budget is a product rule, not an engineering one]
 Scale: Consider a decision cache when checks exceed 1000 per second or one check costs over 5 ms and the same subject-resource pair repeats within a minute. [own: both figures are assumed thresholds]
 ## Choose
-- Where the response itself is per user, it must vary on the request header that identifies the user (or be private), otherwise a shared cache serves one user's response to another; the header and storage rules are in edge-cache-keys-and-ttl-policy. [own: a shared cache keys on the URL unless told otherwise]
+- Where the response itself is per user, it must vary on the request header that identifies the user (or be private), otherwise a shared cache serves one user's response to another; the header and storage rules are in edge-cache-keys-and-ttl-policy. [own: a shared cache keys on the URL unless told otherwise] [tools: cache-patterns]
 - For revocations that must take effect at once, delete the affected decision keys from the revocation path. [own: a TTL alone delays the effect by up to its full length]
 - Key a decision on subject, action, resource and policy version, and bump the policy version when roles or relations change, so a cached allow cannot outlive the rule that produced it. [own: a version in the key makes a policy edit a mass invalidation without a flush]
 - Set the decision TTL at or below the revocation budget, minus the replication lag of the permission store: 60 s budget and 5 s lag gives 55 s at most. [own: 60 - 5 = 55 s]

@@ -19,7 +19,7 @@ Rule 3 needs one ATOMIC compare-and-set from the store: "write this value only i
 - memcached: the meta commands (a miss that vivifies the item returns a win flag and a CAS token, a delete marks it invalidated, the set carries the CAS token), or classic `gets` / `cas` with `add`. The cache-memcached module's README describes the lease flags.
 - Redis / Valkey: a server-side script, or WATCH / MULTI / EXEC around a lease or version key. cache-redis as shipped cannot do this: grant the application role WATCH/MULTI or a reviewed script, otherwise the race is bounded only by the TTL. (Its README offers `SET NX PX` as a lock; that is the stampede lock, not this guard.)
 - Without the primitive configure `guard: none`: the race is open and a stale value is served for at most the TTL (vector `aside.unguarded-stale-set-heals-at-ttl`). The TTL is then the whole consistency bound, so size it from the staleness budget.
-The fake store implements the primitive as `lease_get` / `set_with_lease`. It models neither eviction nor the real servers' time resolution (see `vectors/SCHEMA.md`, "Fake store versus real servers").
+The fake store implements the primitive as `lease_get` / `set_with_lease`. It models eviction only when a vector injects it (the `evict` step; nothing is ever evicted by itself) and not the real servers' time resolution (see `vectors/SCHEMA.md`, "Fake store versus real servers").
 
 ## Failure modes
 
