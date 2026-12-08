@@ -242,6 +242,17 @@ dependencies (network), and every other gate runs with `--network none`, as the 
 on a tmpfs, no capability, a read-only root filesystem and cpu / memory / pids limits. The audit needs the network (the RustSec database is fetched
 at audit time) and fails closed: offline is a non-zero exit with a message, never a clean verdict.
 
+Cache isolation: `.cache/` (the registry sources) is mounted writable only for the two gates that have the network (`fetch`, `audit`).
+Every other gate gets only `.cache/cargo/registry`, READ-ONLY, under a `CARGO_HOME` on the container's tmpfs, because cargo does not
+re-hash extracted sources and a build script or test that rewrote one would poison the next run. Measured: a full offline build leaves nothing
+in `CARGO_HOME` but the mounted registry, so the tmpfs only has to exist; a throwaway test that wrote under `registry/src` got
+`ReadOnlyFilesystem` and nothing landed on the host. In CI the cache is restored read-only-in-effect (`actions/cache/restore`) and saved by
+`actions/cache/save` right after `make fetch`, before any code of the unit runs, only on a cache miss.
+
+Costs: `target/` is a tmpfs, so every gate recompiles from the offline cache (correct for isolation; a cold test run here took about 20 s, and the
+3 GiB size in `gates/in-rust.sh` may need raising as dependencies grow). The workflow rebuilds the gate image on every run (no image cache):
+the first build here, pulling the 1.5 GB base, took about 24 s; a rebuild on a warm layer cache took 2 s; a hosted runner's cold time was not measured.
+
 Proven (by `scripts/tests/service-rust-selftest.sh`, in the module tree): each static rule of `gates/unit-check.sh` goes red under a mutation of
 the file it guards (the wrapper's shape, the lock, the Dockerfile, the Makefile wiring, the workflow, `deny.toml`, the recovery promises above), the
 wrapper's behaviour is driven end to end against a fake `docker` (exit code kept, 143 after TERM and 130 after INT, a second signal exits at once,

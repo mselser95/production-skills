@@ -79,9 +79,10 @@ jobs:
           elif [ -f Cargo.toml ] && [ -f image.lock ] && [ -f gates/in-rust.sh ]; then echo "unit=true" >> "$GITHUB_OUTPUT"
           elif [ -f repo.yaml ]; then echo "::notice::monorepo root: the root workflow runs each unit"; echo "unit=false" >> "$GITHUB_OUTPUT"
           else echo "::error::no Rust unit at the repository root: the unit files are missing"; exit 1; fi
-      - name: dependency cache (keyed by the lock file and the image pins)
+      - name: dependency cache, restore only (keyed by the lock files; it is SAVED right after `make fetch`, before any code of the unit runs)
+        id: cache
         if: steps.guard.outputs.unit == 'true'
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ${{ inputs.working-directory || '.' }}/.cache/cargo/registry
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/image.lock') }}
@@ -91,6 +92,12 @@ jobs:
       - name: make fetch
         if: steps.guard.outputs.unit == 'true'
         run: make fetch
+      - name: dependency cache, save (the fetch is the only step that wrote it; the gates mount it read-only)
+        if: steps.guard.outputs.unit == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ inputs.working-directory || '.' }}/.cache/cargo/registry
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/image.lock') }}
       - name: make gates
         if: steps.guard.outputs.unit == 'true'
         run: make gates

@@ -6,7 +6,7 @@
 #                             `make fetch`, which is one of the two callers that pass bridge; the audit is the other)
 #   IN_RUST_DRY=1             validate the lock and print the docker command instead of running it
 # The unit is mounted READ-ONLY at /work; .cache/ (a real directory of the unit, a symlink is refused before docker sees it) holds the dependency
-# cache and is the only writable host mount, so a gate that runs code (the tests) cannot rewrite a source, a gate script, the Makefile or .git.
+# cache and is the only writable host mount, and only for RUST_NETWORK=bridge (see below), so a gate that runs code (the tests) cannot rewrite a source, a gate script, the Makefile or .git.
 # target/ is a TMPFS over an empty directory of the unit: the build output lives and dies in the container (nothing a test builds can be run by a later
 # gate), and the architecture test's per-case file locks need a filesystem with real flock semantics, which a Docker Desktop bind mount on macOS does
 # not give (measured: the lock test fails on a bind-mounted target/ and passes on the tmpfs). The root filesystem is read-only, every capability
@@ -37,7 +37,10 @@ case "$(uname -m)" in
   *) echo "in-rust: no cargo-deny archive pinned for this architecture" >&2; exit 2 ;;
 esac
 [[ $deny_sha =~ ^[0-9a-f]{64}$ ]] || { echo "in-rust: the cargo-deny hash in image.lock is not 64 hex digits" >&2; exit 2; }
-dfsum="$(cksum <"$unit/image/Dockerfile" | cut -d' ' -f1)"
+if command -v sha256sum >/dev/null 2>&1; then dfsum="$(sha256sum <"$unit/image/Dockerfile" | cut -d' ' -f1)"
+elif command -v shasum >/dev/null 2>&1; then dfsum="$(shasum -a 256 <"$unit/image/Dockerfile" | cut -d' ' -f1)"
+else echo "in-rust: neither sha256sum nor shasum is available" >&2; exit 2; fi
+[[ $dfsum =~ ^[0-9a-f]{64}$ ]] || { echo "in-rust: the Dockerfile hash is not 64 hex digits" >&2; exit 2; }
 
 cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-rust-cid.XXXXXX")"
 rm_created() { # <cidfile>: remove the container THIS run created, by the id the runtime wrote there
@@ -80,7 +83,7 @@ if [ "${1:-}" = "--build-image" ]; then
   [ "$#" = 1 ] || { echo "in-rust: --build-image takes no further argument" >&2; exit 2; }
   cmd=(docker build --memory 4g -t "$tag"
     --build-arg "BASE_IMAGE=$base" --build-arg "RUST_VERSION=$version" --build-arg "CARGO_DENY_VERSION=$deny_version"
-    --build-arg "CARGO_DENY_ARCH=$arch" --build-arg "CARGO_DENY_SHA256=$deny_sha" --build-arg "DOCKERFILE_CKSUM=$dfsum" "$unit/image")
+    --build-arg "CARGO_DENY_ARCH=$arch" --build-arg "CARGO_DENY_SHA256=$deny_sha" --build-arg "DOCKERFILE_SHA256=$dfsum" "$unit/image")
   if [ "${IN_RUST_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
   rc=0
   run_fg "${cmd[@]}" || rc=$?
@@ -99,23 +102,32 @@ mkdir -p "$unit/.cache/cargo"
 image="$tag"
 if [ "${IN_RUST_DRY:-}" != 1 ]; then
   # the image is judged by its LABELS (what it was built from), then run by its ID: a tag moved after this check cannot swap it
-  labels="$(docker image inspect "$tag" --format '{{index .Config.Labels "io.prod.service-rust.base-image"}} {{index .Config.Labels "io.prod.service-rust.cargo-deny-sha256"}} {{index .Config.Labels "io.prod.service-rust.dockerfile-cksum"}} {{.Id}}' 2>/dev/null)" || labels=""
+  labels="$(docker image inspect "$tag" --format '{{index .Config.Labels "io.prod.service-rust.base-image"}} {{index .Config.Labels "io.prod.service-rust.cargo-deny-sha256"}} {{index .Config.Labels "io.prod.service-rust.dockerfile-sha256"}} {{.Id}}' 2>/dev/null)" || labels=""
   if [ "${labels%% *}" != "$base" ] || [ "$(printf '%s' "$labels" | cut -d' ' -f2)" != "$deny_sha" ] || [ "$(printf '%s' "$labels" | cut -d' ' -f3)" != "$dfsum" ]; then
     echo "in-rust: image $tag is missing or was not built from this image.lock and image/Dockerfile; run: gates/in-rust.sh --build-image" >&2; exit 2
   fi
   image="$(printf '%s' "$labels" | cut -d' ' -f4)"
   [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "in-rust: the image id is not a sha256 id" >&2; exit 2; }
 fi
-offline=()
-if [ "$net" = none ]; then offline=(-e CARGO_NET_OFFLINE=true); fi
+# The dependency cache is writable ONLY for the two gates that have the network (fetch, audit: net=bridge). Every other gate runs code of the unit or
+# of its dependencies (tests, build scripts); cargo does not re-hash extracted registry sources, so a source rewritten by one run would be compiled by
+# the next. They get the registry READ-ONLY and a CARGO_HOME on the container's tmpfs (cargo writes its `.package-cache` lock there).
+if [ "$net" = none ]; then
+  cargo_env=(-e CARGO_NET_OFFLINE=true -e CARGO_HOME=/tmp/cargo-home)
+  cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry:ro")
+  mkdir -p "$unit/.cache/cargo/registry"
+else
+  cargo_env=(-e CARGO_HOME=/work/.cache/cargo)
+  cache_mount=(-v "$unit/.cache:/work/.cache")
+fi
 # shellcheck disable=SC2054  # the commas belong to --tmpfs
 cmd=(docker run --rm --init --cidfile "$cidd/cid" --cpus 2 --memory 4g --pids-limit 1024 --network "$net"
   --read-only --tmpfs /tmp:exec,size=1g
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
-  -e HOME=/tmp -e CARGO_HOME=/work/.cache/cargo -e CARGO_TARGET_DIR=/work/target -e CARGO_TERM_COLOR=never
-  -e RUSTUP_AUTO_INSTALL=0 -e RUSTUP_TOOLCHAIN="$version" ${offline[@]+"${offline[@]}"}
+  -e HOME=/tmp -e CARGO_TARGET_DIR=/work/target -e CARGO_TERM_COLOR=never
+  -e RUSTUP_AUTO_INSTALL=0 -e RUSTUP_TOOLCHAIN="$version" "${cargo_env[@]}"
   --tmpfs "/work/target:rw,exec,nosuid,size=3g,uid=$(id -u),gid=$(id -g),mode=0755"
-  -v "$unit:/work:ro" -v "$unit/.cache:/work/.cache" -w /work "$image" "$@")
+  -v "$unit:/work:ro" "${cache_mount[@]}" -w /work "$image" "$@")
 if [ "${IN_RUST_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
 rc=0
 run_fg "${cmd[@]}" || rc=$?

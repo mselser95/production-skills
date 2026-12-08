@@ -9,7 +9,7 @@ ARG RUST_VERSION
 ARG CARGO_DENY_VERSION
 ARG CARGO_DENY_ARCH
 ARG CARGO_DENY_SHA256
-ARG DOCKERFILE_CKSUM
+ARG DOCKERFILE_SHA256
 ADD --checksum=sha256:${CARGO_DENY_SHA256} https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-${CARGO_DENY_ARCH}-unknown-linux-musl.tar.gz /tmp/cargo-deny.tar.gz
 # The three components the unit's rust-toolchain.toml lists, at the toolchain the base ships (a mismatch fails the build, not a gate).
 RUN set -eu; \
@@ -23,4 +23,4 @@ RUN set -eu; \
     chmod -R a+rX /usr/local/rustup /usr/local/cargo
 LABEL io.prod.service-rust.base-image="${BASE_IMAGE}" \
       io.prod.service-rust.cargo-deny-sha256="${CARGO_DENY_SHA256}" \
-      io.prod.service-rust.dockerfile-cksum="${DOCKERFILE_CKSUM}"
+      io.prod.service-rust.dockerfile-sha256="${DOCKERFILE_SHA256}"

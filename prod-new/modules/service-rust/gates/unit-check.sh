@@ -292,7 +292,7 @@ def _():
                      (r":latest\b", "a latest tag"), (r"\|\s*(ba)?sh\b", "a pipe into a shell"), (r"\bcargo\s+install\b", "cargo install (it compiles unpinned crates at build time)")):
         if re.search(rx, low):
             fail("dockerfile", "image/Dockerfile uses %s" % what)
-    for lab in ("io.prod.service-rust.base-image", "io.prod.service-rust.cargo-deny-sha256", "io.prod.service-rust.dockerfile-cksum"):
+    for lab in ("io.prod.service-rust.base-image", "io.prod.service-rust.cargo-deny-sha256", "io.prod.service-rust.dockerfile-sha256"):
         if lab not in low:
             fail("dockerfile", "the label %s is missing: the wrapper refuses an image whose labels are not the lock's" % lab)
 
@@ -325,7 +325,8 @@ def _():
         ('kill -s TERM "$child"', "the signal is forwarded to the client"),
         ('run_fg "${cmd[@]}" || rc=$?', "the container runs through run_fg"),
         ("RUSTUP_AUTO_INSTALL=0", "rustup cannot install anything at gate time"),
-        ('-e CARGO_NET_OFFLINE=true', "an offline run tells cargo it is offline"),
+        ('-e CARGO_NET_OFFLINE=true -e CARGO_HOME=/tmp/cargo-home', "an offline run tells cargo it is offline and keeps CARGO_HOME on the tmpfs"),
+        ('sha256sum <"$unit/image/Dockerfile"', "the Dockerfile hash is sha256"), ('shasum -a 256 <"$unit/image/Dockerfile"', "the Dockerfile hash has the shasum fallback"),
     ]
     for tok, why in toks:
         if tok not in w:
@@ -340,6 +341,19 @@ def _():
             fail("wrapper-shape", "the cidfile directory is mounted into the container")
     if not w.rstrip().endswith('rc=0\nrun_fg "${cmd[@]}" || rc=$?\nexit "$rc"'):
         fail("wrapper-shape", "gates/in-rust.sh must end by running the container through run_fg and exiting with its code (the exit code is preserved)")
+    if re.search(r"\bcksum\b", w):
+        fail("wrapper-shape", "gates/in-rust.sh uses cksum (a CRC32) to bind the image to its Dockerfile: use sha256")
+    mc = re.search(r'if \[ "\$net" = none \]; then\n(.*?)\nelse\n(.*?)\nfi\n', w, re.S)
+    if not mc:
+        fail("wrapper-shape", "gates/in-rust.sh does not choose the cache mount by network (offline: read-only; bridge: writable)")
+    else:
+        off, on = mc.group(1), mc.group(2)
+        if 'cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry:ro")' not in off or "/work/.cache" in off:
+            fail("wrapper-shape", "an offline gate must mount only the registry, READ-ONLY, under a tmpfs CARGO_HOME (a gate that runs unit code must not be able to rewrite the sources the next gate compiles)")
+        if 'cache_mount=(-v "$unit/.cache:/work/.cache")' not in on or "CARGO_HOME=/work/.cache/cargo" not in on:
+            fail("wrapper-shape", "the networked gates (fetch, audit) must be the ones with the writable cache")
+    if len(re.findall(r'-v "\$unit/\.cache', w)) != 2 or '"${cache_mount[@]}"' not in w:
+        fail("wrapper-shape", "the cache is mounted somewhere other than the two cache_mount lines")
     if not re.search(r'case "\$\(uname -m\)" in', w):
         fail("wrapper-shape", "the architecture of cargo-deny's pinned hash is not chosen from uname -m")
 
@@ -510,6 +524,11 @@ def _():
         fail("workflow-shape", "the make steps must be image, fetch, gates in that order")
     if re.search(r"continue-on-error|\|\|\s*true|if:\s*(always|failure)\(\)", c):
         fail("workflow-shape", "a step can fail without failing the job (continue-on-error, `|| true`, always())")
+    if re.search(r"actions/cache@", c):
+        fail("workflow-shape", "actions/cache@ both restores and saves at the end of the job, after the gates ran unit code: use actions/cache/restore and actions/cache/save")
+    ci, sv, fe, gt = c.find("actions/cache/restore@"), c.find("actions/cache/save@"), c.find("run: make fetch"), c.find("run: make gates")
+    if not (0 <= ci < fe < sv < gt):
+        fail("workflow-shape", "the cache must be restored before `make fetch`, saved right after it and before `make gates` (the save sits before any unit code runs)")
     if "persist-credentials: false" not in c:
         fail("workflow-shape", "the checkout keeps the token in the work tree (persist-credentials: false is missing)")
 

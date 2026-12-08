@@ -172,6 +172,11 @@ mut wrapper-shape "the client runs without stdin" $WR '"$@" <&0 &' '"$@" </dev/n
 mut wrapper-shape "TERM does not exit 143" $WR "trap 'on_signal 143' TERM" "trap 'on_signal 1' TERM" "TERM exits 143"
 mut wrapper-shape "a second signal does not exit at once" $WR 'trap "exit $1" TERM INT' 'trap "" TERM INT' "a second signal exits at once"
 mut wrapper-shape "the exit code is dropped" $WR $'rc=0\nrun_fg "${cmd[@]}" || rc=$?\nexit "$rc"' $'rc=0\nrun_fg "${cmd[@]}" || rc=$?\nexit 0' "the exit code is preserved"
+mut wrapper-shape "the offline cache is writable" $WR 'cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry:ro")' 'cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry")' "READ-ONLY"
+mut wrapper-shape "the offline gates mount the whole cache" $WR 'cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry:ro")' 'cache_mount=(-v "$unit/.cache:/work/.cache")' "READ-ONLY"
+mut wrapper-shape "the networked gates lose the writable cache" $WR 'cache_mount=(-v "$unit/.cache:/work/.cache")' 'cache_mount=(-v "$unit/.cache:/work/.cache:ro")' "writable cache"
+mut wrapper-shape "an extra cache mount" $WR '-v "$unit:/work:ro" "${cache_mount[@]}"' '-v "$unit:/work:ro" -v "$unit/.cache:/work/.cache" "${cache_mount[@]}"' "two cache_mount lines"
+mut wrapper-shape "the Dockerfile hash is a CRC" $WR 'if command -v sha256sum >/dev/null 2>&1; then dfsum="$(sha256sum <"$unit/image/Dockerfile" | cut -d'"' '"' -f1)"' 'if command -v sha256sum >/dev/null 2>&1; then dfsum="$(cksum <"$unit/image/Dockerfile" | cut -d'"' '"' -f1)"' "cksum"
 mut wrapper-shape "target is a bind mount" $WR '--tmpfs "/work/target:rw,exec,nosuid,size=3g,' '-v "$unit/target:/work/target" --tmpfs "/work/x:rw,exec,nosuid,size=3g,' "target/ is a tmpfs"
 
 # ---- container-starts ----------------------------------------------------------------------------------------------------------------------
@@ -221,6 +226,8 @@ mut workflow-shape "a secret" $WF $'        run: make image' $'        env:\n   
 mut workflow-shape "a path is missing" $WF $'  pull_request:\n    paths:\n      - "Cargo.toml"\n      - "Cargo.lock"\n      - "rust-toolchain.toml"\n      - "rustfmt.toml"\n      - "clippy.toml"\n      - "deny.toml"\n' $'  pull_request:\n    paths:\n      - "Cargo.toml"\n      - "Cargo.lock"\n      - "rust-toolchain.toml"\n      - "rustfmt.toml"\n      - "clippy.toml"\n' "paths filter lacks deny.toml"
 mut workflow-shape "the gates step is gone" $WF $'        run: make gates' $'        run: echo hi' 'no step runs `make gates`'
 mut workflow-shape "a failing step is allowed" $WF $'        run: make fetch' $'        continue-on-error: true\n        run: make fetch' "can fail without failing the job"
+mut workflow-shape "the cache is saved at the end of the job" $WF 'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809' 'actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809' "use actions/cache/restore"
+mut workflow-shape "the cache is never saved after the fetch" $WF 'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809' 'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809' "saved right after it"
 mut workflow-shape "the token stays in the tree" $WF 'persist-credentials: false' 'persist-credentials: true' "keeps the token"
 mut workflow-shape "an untrusted expression in a script" $WF $'        run: make gates' $'        run: echo ${{ github.head_ref }} && make gates' "untrusted expression"
 
@@ -296,7 +303,7 @@ labels() { local base sha arch df
   base="$(sed -n 's/^BASE_IMAGE=//p' "$U/image.lock")"
   case "$(uname -m)" in x86_64|amd64) arch=X86_64 ;; *) arch=AARCH64 ;; esac
   sha="$(sed -n "s/^CARGO_DENY_SHA256_$arch=//p" "$U/image.lock")"
-  df="$(cksum <"$U/image/Dockerfile" | cut -d' ' -f1)"
+  df="$(sha256sum <"$U/image/Dockerfile" 2>/dev/null || shasum -a 256 <"$U/image/Dockerfile")"; df="${df%% *}"
   printf '%s %s %s sha256:%s' "$base" "$sha" "$df" "$(printf 'cd%.0s' $(seq 1 32))"; }
 # wrap ARGS...: the wrapper in the foreground with the fake docker first on PATH; the exit code is the wrapper's
 wrap() { FAKE_LOG="$W/fake.log" FAKE_ID="$FAKE_ID" FAKE_LABELS="${FAKE_LABELS:-$(labels)}" FAKE_PIDFILE="$W/fake.pid" PATH="$W/fakebin:$PATH" TMPDIR="$W/tmp" bash "$U/gates/in-rust.sh" "$@"; }
@@ -337,6 +344,18 @@ dyn_flags() { fresh_wrapper; wrap cargo test >/dev/null 2>&1; local line f; line
   for f in '--network none' '--read-only' '--cap-drop ALL' 'no-new-privileges' '--cpus 2' '--memory 4g' '--pids-limit 1024' ':/work:ro' 'CARGO_NET_OFFLINE=true' "--user $(id -u):$(id -g)" "--cidfile $W/tmp/in-rust-cid."; do
     case $line in *"$f"*) ;; *) return 1 ;; esac
   done; return 0; }
+dyn_cache() { # the cache mount mode per gate: offline gates get the registry READ-ONLY under a tmpfs CARGO_HOME, the two networked gates the writable cache
+  fresh_wrapper; local off on
+  wrap cargo test >/dev/null 2>&1; off="$(grep '^run ' "$W/fake.log" | tail -n 1)"
+  RUST_NETWORK=bridge wrap cargo fetch >/dev/null 2>&1; on="$(grep '^run ' "$W/fake.log" | tail -n 1)"
+  case $off in *"/.cache/cargo/registry:/tmp/cargo-home/registry:ro"*"CARGO_HOME=/tmp/cargo-home"*|*"CARGO_HOME=/tmp/cargo-home"*"/.cache/cargo/registry:/tmp/cargo-home/registry:ro"*) ;; *) return 1 ;; esac
+  case $off in *"/work/.cache"*) return 1 ;; esac
+  case $on in *"/.cache:/work/.cache "*"CARGO_HOME=/work/.cache/cargo"*|*"CARGO_HOME=/work/.cache/cargo"*"/.cache:/work/.cache "*) ;; *) return 1 ;; esac
+  case $on in *":/work/.cache:ro"*) return 1 ;; esac
+  return 0; }
+dyn_dfsum() { fresh_wrapper; local rc=0 lab l1 l2 l4; read -r l1 l2 _ l4 <<<"$(labels)"; lab="$l1 $l2 $(printf '1%.0s' $(seq 1 64)) $l4"
+  FAKE_LABELS="$lab" wrap true >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] && [ "$(grep -c '^run ' "$W/fake.log")" = 0 ]; }
 dyn_refusals() { fresh_wrapper; local e rc
   # a bad network and a TMPDIR inside the unit: exit 2 and nothing started
   for e in "RUST_NETWORK=host" "TMPDIR=$U"; do
@@ -363,6 +382,8 @@ dispatch "wrapper-run a garbage cidfile removes nothing" _dyn_ok "garbage cidfil
 dispatch "wrapper-run stdin reaches the client" _dyn_ok "stdin" dyn_stdin
 dispatch "wrapper-run the docker command carries every limit" _dyn_ok "flags" dyn_flags
 dispatch "wrapper-run refusals exit 2 and start nothing" _dyn_ok "refusals" dyn_refusals
+dispatch "wrapper-run the cache is read-only offline and writable only with network" _dyn_ok "cache modes" dyn_cache
+dispatch "wrapper-run an image built from another Dockerfile is refused" _dyn_ok "dockerfile hash" dyn_dfsum
 dispatch "wrapper-run an image built from another lock is refused" _dyn_ok "wrong label" dyn_wronglabel
 # mutation cases: break ONE behaviour in the wrapper, the same probe must go RED. The probe copies $FIX to $U itself, so the mutated wrapper
 # is parked in $FIX for the length of the case and the original put back afterwards.
@@ -383,6 +404,10 @@ red "stdin is dropped" '"$@" <&0 &' '"$@" </dev/null &' dyn_stdin
 red "the exit code is dropped" $'rc=0\nrun_fg "${cmd[@]}" || rc=$?\nexit "$rc"' $'rc=0\nrun_fg "${cmd[@]}" || rc=$?\nexit 0' dyn_exit
 red "the id is not validated" '[[ $id =~ ^[0-9a-f]{64}$ ]]' '[[ -n $id ]]' dyn_garbage
 red "the label check is gone" '"${labels%% *}" != "$base"' '"x" != "x"' dyn_wronglabel
+red "the offline cache is writable" 'cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry:ro")' 'cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry")' dyn_cache
+red "the offline gates mount the whole cache" 'cache_mount=(-v "$unit/.cache/cargo/registry:/tmp/cargo-home/registry:ro")' 'cache_mount=(-v "$unit/.cache:/work/.cache")' dyn_cache
+red "a networked gate gets a read-only cache" 'cache_mount=(-v "$unit/.cache:/work/.cache")' 'cache_mount=(-v "$unit/.cache:/work/.cache:ro")' dyn_cache
+red "the Dockerfile hash is not compared" '"$(printf '"'%s'"' "$labels" | cut -d'"' '"' -f3)" != "$dfsum"' '"x" != "x"' dyn_dfsum
 red "the network flag is dropped" '--network "$net"' '--network bridge' dyn_flags
 red "the read-only unit mount is dropped" '-v "$unit:/work:ro"' '-v "$unit:/work"' dyn_flags
 red "the canonical TMPDIR guard is dropped" 'case "$(cd "$cidd" && pwd -P)/" in "$(cd "$unit" && pwd -P)"/*)' 'case "$(cd "$cidd" && pwd -P)/" in "/nonexistent-never"/*)' dyn_refusals
