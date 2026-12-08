@@ -118,7 +118,7 @@ ctl() { local k="$1|${*:3}|" h d i me="${BASHPID:-$$}" op; CTL_WHY=""
   for ((i = 0; i < 3000; i++)); do
     [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1
     op="$(cat "$d/pid" 2>/dev/null)"
-    # the job running the control is gone without a verdict: one waiter takes the control over (the claim dir is per dead pid) A verdict that landed between the pid read and the claim wins (re-checked after the claim).
+    # the job running the control is gone without a verdict: one waiter takes the control over (the claim file is per dead pid) A verdict that landed between the pid read and the claim wins (re-checked after the claim).
     if [[ -n "$op" ]] && ! kill -0 "$op" 2>/dev/null && lock_take "$d/claim-$op"; then [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1; echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
     sleep 0.1
   done

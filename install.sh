@@ -571,7 +571,7 @@ echo "source consistency: ${#mirrors[@]} mirrored file(s) match _shared"
 #
 # The operations that touch a path OUTSIDE the work directory, with their guards:
 #   mkdir <cfg> (+ chmod 0755 on Codex)   only when absent; dirs this run made are rmdir-ed on failure
-#   mkdir <cfg>/.prod-skills.lock         atomic; exists => exit 6, never stolen, removed on exit
+#   > <cfg>/.prod-skills.lock (noclobber) exclusive create of a file holding the pid; exists => exit 6, never stolen, removed on exit
 #   mkdir <cfg>/skills, <cfg>/agents      mkdir -p, only the two names; Codex refuses symlinks earlier (exit 4)
 #   mkdir <cfg>/.prod-backups[/<id>]      --adopt only; a symlink at .prod-backups is refused; <id> by mktemp -d
 #   chmod u+w <destination unit dir>      top directory only, only if it is a real dir and not writable
@@ -600,7 +600,7 @@ cleanup() {
     if (( keep_work )); then echo "install: kept $p: a previous copy that could not be put back is inside it" >&2; continue; fi
     remove_work "$p" || echo "install: could not remove $p; it is safe to delete" >&2
   done
-  for p in "${locks[@]:-}"; do [[ -n "$p" ]] && { rm -f "$p/pid"; rmdir "$p" 2>/dev/null; }; done
+  for p in "${locks[@]:-}"; do [[ -z "$p" ]] || rm -f "$p"; done
   # directories THIS run created, newest first; rmdir only succeeds on an empty one,
   # so a completed install keeps them and a refused/failed first install leaves nothing
   for ((p=${#made_dirs[@]}-1; p>=0; p--)); do rmdir "${made_dirs[$p]}" 2>/dev/null; done
@@ -618,12 +618,12 @@ trap 'sig=130' INT
 trap 'sig=143' TERM
 trap 'sig=129' HUP
 
-lock_busy() { # lock_busy <lock dir>: say who holds it and exit 6. It NEVER steals the lock.
+lock_busy() { # lock_busy <lock file>: say who holds it and exit 6. It NEVER steals the lock.
   local lk="$1" pid="" old=""
   [[ -n "$(find "$lk" -maxdepth 0 -mmin +10 2>/dev/null)" ]] && old=" (older than 10 minutes)"
-  # the pid file must be a regular file, not a symlink (nor a FIFO: opening one hangs):
+  # the lock must be a regular file, not a symlink (nor a FIFO: opening one hangs):
   # read at most 16 bytes, digits only; nothing else is ever echoed
-  if [[ -d "$lk" && ! -L "$lk" && -f "$lk/pid" && ! -L "$lk/pid" ]]; then pid="$(head -c 16 "$lk/pid" 2>/dev/null | tr -d '\n')"; fi
+  if [[ -f "$lk" && ! -L "$lk" ]]; then pid="$(head -c 16 "$lk" 2>/dev/null | tr -d '\n')"; fi
   [[ "$pid" =~ ^[0-9]{1,10}$ ]] || pid=""
   if [[ -z "$pid" ]]; then
     echo "install: the lock $lk exists$old and its owner is unreadable (a stale lock, or an install that is just starting). Not stealing it: if no install is running, remove it with:  rm -rf '$lk'" >&2; exit 6
@@ -640,12 +640,16 @@ lock_host() {
     mkdir -p "$cfg" || { echo "install: cannot create $cfg" >&2; exit 7; }
     made_dirs+=("$cfg"); [[ "$cur_host" == codex ]] && chmod 0755 "$cfg"
   fi
-  if ! err="$(mkdir "$lk" 2>&1)"; then
+  # The lock is a FILE taken by an exclusive create (a noclobber redirect opens with O_EXCL), and the pid is written
+  # by that same create. Not `mkdir`: uutils mkdir (the Ubuntu 25.10+/26.04 default) can report success to several racers.
+  # noclobber refuses only an existing REGULAR file: bash opens a FIFO, a device or a symlink to one as it is (a planted FIFO
+  # would hang the open), so a name that already exists in any form is busy BEFORE the create is tried.
+  if [[ -e "$lk" || -L "$lk" ]]; then lock_busy "$lk"; fi
+  if ! err="$( { set -C; echo "$$" >"$lk"; } 2>&1 )"; then
     if [[ -e "$lk" || -L "$lk" ]]; then lock_busy "$lk"
-    else echo "install: cannot create the lock directory $lk: $(printf '%s' "$err" | tr -c '[:print:]' '?')" >&2; exit 7; fi
+    else echo "install: cannot create the lock file $lk: $(printf '%s' "$err" | tr -c '[:print:]' '?')" >&2; exit 7; fi
   fi
   locks+=("$lk")
-  ( set -C; echo "$$" > "$lk/pid" ) 2>/dev/null || true   # noclobber: never through a planted name
 }
 
 refuse_sym=0; refuse_foreign=0; adopt_paths=""

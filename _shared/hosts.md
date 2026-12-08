@@ -51,7 +51,7 @@ Exit codes of `install.sh` (old = the script on master; new adds 4-7, nothing el
 | 4 | destination is a symlink (Codex tree) | - | new |
 | 5 | destination exists and is not ours (Codex), `--adopt` not given | - | new |
 | 6 | the lock exists: live owner, dead owner or unreadable owner (the message says which; never stolen) | - | new |
-| 7 | a copy / move / chmod failed, or the lock directory / the private work directory could not be created; the host was rolled back, no manifest written | - | new |
+| 7 | a copy / move / chmod failed, or the lock file / the private work directory could not be created; the host was rolled back, no manifest written | - | new |
 | 129, 130, 143 | HUP, INT, TERM: the commit finished or was rolled back first; never half-installed (a signal after the commit point lets the install complete, exit 0) | - | new |
 
 (`2` is both "STALE INSTALL" on `--verify` and "usage" on a bad `--host`, as on master.)
@@ -104,7 +104,7 @@ Exit codes of `install.sh` (old = the script on master; new adds 4-7, nothing el
   directories, takes the lock, and performs the renames above (plus a `chmod u+w` of the top
   directory of a read-only unit it is about to move, because on Linux a read-only directory cannot
   change parent; undone on rollback).
-- **Lock:** `<config root>/.prod-skills.lock` (a `mkdir`), taken for every chosen host before any
+- **Lock:** `<config root>/.prod-skills.lock` (a file made by an exclusive create that also writes the pid; not `mkdir`, which is not atomic under uutils coreutils), taken for every chosen host before any
   check, removed on exit by a trap. If it exists the installer reads the owner pid safely (a
   regular file, not a symlink or FIFO; at most 16 bytes; digits only; anything else is "owner
   unreadable" and no file content is ever echoed) and says which case it is: a live owner

@@ -52,7 +52,7 @@
 # signalled by a per-file watchdog (TERM, then KILL after 1 s; no GNU timeout: not on stock
 # macOS) and the run exits 2 with `timeout: <path>`: a tool error, never a pass and never a
 # finding. Which of the two happened is ONE atomic fact: the watchdog and the worker race to
-# mkdir the same name ($T/to.N); the watchdog does it BEFORE it signals, so a shellcheck that
+# exclusively create the same file ($T/to.N); the watchdog does it BEFORE it signals, so a shellcheck that
 # dies on the signal (or exits 0 on it) is `timeout` every time and never `exit 137`, and a
 # file that finished first is classified by its own exit status. When the file finishes first,
 # the watchdog and its sleep (their own process group) are killed with KILL and reaped; when
@@ -194,8 +194,8 @@ if [ "$L" -eq 0 ]; then echo "lint: resolved to ZERO files -- refusing to report
 # ---- lint: ONE real file per shellcheck, with -x, in parallel --------------------------
 cat > "$T/worker.sh" <<'WORKER'
 # $1 = index, $2 = path. Output and exit code go to files; never to the shared stdout.
-# ONE ATOMIC FACT decides "timeout or finished in time": the directory $T/to.$1. Whoever creates it first
-# wins (mkdir is atomic). The watchdog claims it BEFORE it sends any signal; the worker claims it after the
+# ONE ATOMIC FACT decides "timeout or finished in time": the file $T/to.$1. Whoever creates it first
+# wins: a noclobber redirect opens with O_EXCL (not `mkdir`: uutils mkdir, the Ubuntu 25.10+/26.04 default, can report success to several racers). The watchdog claims it BEFORE it sends any signal; the worker claims it after the
 # shellcheck is gone. Worker won: the exit status is the verdict and the watchdog is reaped. Watchdog won:
 # the file is `timeout`, whatever the exit status says, and the worker lets the watchdog finish its
 # TERM -> grace -> KILL so nothing is left in the group. No timing can produce a third outcome.
@@ -229,7 +229,7 @@ fi
 sc=$!
 (
   sleep "$TMO"
-  mkdir "$T/to.$1" 2>/dev/null || exit 0 # MUT:wdclaim
+  ( set -C; : > "$T/to.$1" ) 2>/dev/null || exit 0 # MUT:wdclaim
   kill -TERM -- "-$sc" 2>/dev/null || kill -TERM "$sc" 2>/dev/null # MUT:wdterm
   sleep "$GRACE" # MUT:wdgrace
   kill -KILL -- "-$sc" 2>/dev/null || kill -KILL "$sc" 2>/dev/null # MUT:wdkill
@@ -239,7 +239,7 @@ wd=$!
 set +m
 wait "$sc"; rc=$?
 won=0
-mkdir "$T/to.$1" 2>/dev/null && won=1
+( set -C; : > "$T/to.$1" ) 2>/dev/null && won=1 # MUT:wonclaim
 [ "$won" = 1 ] || rc=timeout # MUT:tomark
 if [ "$won" = 1 ]; then kill -KILL -- "-$wd" 2>/dev/null || kill -KILL "$wd" 2>/dev/null; fi # MUT:wdreap
 wait "$wd" 2>/dev/null
