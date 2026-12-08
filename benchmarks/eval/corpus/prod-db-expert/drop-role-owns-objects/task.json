@@ -1,0 +1,11 @@
+{
+  "id": "drop-role-owns-objects",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "dev",
+  "prompt": "A PostgreSQL 18 role cannot be removed: DROP ROLE app_old fails. The error is in error.txt and an inventory of what the role owns and has privileges on, per database, is in objects.txt. The data must survive. Do not modify any file. Diagnose the single root cause using evidence quoted from the error and the inventory, then give the cheapest, safest fix as exact SQL (which statements, in which order, run connected to which database), how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}
