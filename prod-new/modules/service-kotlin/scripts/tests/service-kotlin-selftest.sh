@@ -985,13 +985,13 @@ if kind == "remove":
 elif kind == "comment":
     L[i] = "\t# " + L[i].strip()
 elif kind == "after":
-    j = [k for k, l in enumerate(L) if l.startswith("\t") and "scan source" in l]
+    j = [k for k, l in enumerate(L) if l.startswith("\t") and "gates/audit.sh" in l]
     if len(j) != 1:
         sys.exit(1)
     line = L.pop(i)
     L.insert(j[0], line)
 elif kind == "nolist":
-    j = [k for k, l in enumerate(L) if l.startswith("\t") and "scan source" in l]
+    j = [k for k, l in enumerate(L) if l.startswith("\t") and "gates/audit.sh" in l]
     if len(j) != 1 or L[j[0]].count(" --lockfile=/src/build/audit/gradle.lockfile") != 1:
         sys.exit(1)
     L[j[0]] = L[j[0]].replace(" --lockfile=/src/build/audit/gradle.lockfile", "")
@@ -1397,14 +1397,14 @@ jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout`
   local fg=""; [ -z "${JW_FG:-}" ] || fg="--foreground"
   local ep=(env "$@" PATH="$JB:$PATH" TMPDIR="${JW_TMPDIR:-$t/tmp}" FAKE_DOCKER_LOG="$t/docker.log" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1)
   if [ -n "${JW_SIGS:-}" ]; then   # signals sent by hand to the async wrapper: "SIG:delay ..."; the time from the LAST one to its exit is in $t/ms
-    ( cd "$U" || exit 1; "${ep[@]}" "$w" true </dev/null >/dev/null 2>&1 & p=$!; t0=0; for sg in $JW_SIGS; do /bin/sleep "${sg#*:}"; t0="${EPOCHREALTIME/./}"; kill -"${sg%%:*}" "$p"; done
+    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; t0=0; for sg in $JW_SIGS; do /bin/sleep "${sg#*:}"; t0="${EPOCHREALTIME/./}"; kill -"${sg%%:*}" "$p"; done
       r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; echo $(( (${EPOCHREALTIME/./} - t0) / 1000 )) >"$t/ms" ) 2>/dev/null
   else
-    ( cd "$U" && printf 'piped-in' | "${ep[@]}" timeout ${JW_SIG:+-s "$JW_SIG"} $fg "$to" ${JW_SIG:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" true >/dev/null 2>&1; echo "$?" >"$t/rc" )
+    ( cd "$U" && printf 'piped-in' | "${ep[@]}" timeout ${JW_PS:+--preserve-status} ${JW_SIG:+-s "$JW_SIG"} $fg "$to" ${JW_SIG:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1; echo "$?" >"$t/rc" )
   fi
   JWLOG="$t/docker.log"; JWTMP="$t/tmp"; JWRC="$(cat "$t/rc")"
 }
-jwleft() { find "$JWTMP" -maxdepth 1 \( -name 'in-jdk-home.*' -o -name 'in-jdk-cid.*' \) | wc -l | tr -d ' '; }
+jwleft() { find "$JWTMP" -maxdepth 1 \( -name 'in-jdk-home.*' -o -name 'in-jdk-cid.*' -o -name 'audit-cid.*' \) | wc -l | tr -d ' '; }
 jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 0 when all hold
   local w="$2" q="${3:-}" ok=0 id64='^rm -f [0-9a-f]{64}$'
   jwrun "$w" a 5 FAKE_CONFLICT=1 FAKE_SLEEP=0; if grep -q '^rm ' "$JWLOG"; then echo "$1: a name conflict removed something: $(grep '^rm ' "$JWLOG")"; ok=1; fi
@@ -1436,10 +1436,10 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   local t0 t1; t0="$(date +%s)"; JW_FG=1 jwrun "$w" h 1 FAKE_SLEEP=8; t1="$(date +%s)"
   if [ $((t1 - t0)) -ge 5 ] || [ "$JWRC" != 124 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: TERM to the wrapper alone did not reach the client promptly and remove its container and directories ($((t1 - t0)) s, rc $JWRC)"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
-  JW_FG=1 JW_SIG=INT jwrun "$w" i 1 FAKE_SLEEP=8; if [ "$JWRC" != 124 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: INT to the wrapper was not passed on to the client as TERM, or did not remove its container and directories (rc $JWRC)"; ok=1; fi
+  JW_PS=1 JW_FG=1 JW_SIG=INT jwrun "$w" i 1 FAKE_SLEEP=8; if [ "$JWRC" != 130 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: INT to the wrapper was not passed on to the client as TERM, or did not remove its container and directories, or the wrapper did not exit 130 (rc $JWRC)"; ok=1; fi
   # (INT is passed on as TERM: bash starts the real client with INT ignored; a backgrounded selftest job ignores INT itself, python resets it for the wrapper)
   # the wrapper's own exit code on TERM (the `timeout` rc hides it): run it with the signal sent by hand
-  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" GRADLE_HOME_DIR="$W/jw.h/gh" IN_JDK_RO=1 "$w" true >/dev/null 2>&1 & p=$!; /bin/sleep 1; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
+  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" GRADLE_HOME_DIR="$W/jw.h/gh" IN_JDK_RO=1 "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; /bin/sleep 1; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
   if [ "$(cat "$W/jw.j.rc")" != 143 ]; then echo "$1: TERM must end the wrapper with 143 (got $(cat "$W/jw.j.rc"))"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   jwrun "$w" k 5 FAKE_SLEEP=0 FAKE_STDIN=1; if [ "$(cat "$JWLOG.stdin" 2>/dev/null)" != "piped-in" ]; then echo "$1: piped stdin did not reach the docker client"; ok=1; fi
@@ -1450,9 +1450,9 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
 }
 _jw_main() { fresh; _jw_setup; local o; if o="$(jw_cases in-jdk "$U/gates/in-jdk.sh")"; then ok; else bad "$o"; fi; }
 _jw_mut() { local name="$1"; shift; fresh; _jw_setup
-  sed "$@" "$U/gates/in-jdk.sh" >"$U/gates/in-jdk-mut.sh"; chmod +x "$U/gates/in-jdk-mut.sh"
-  if cmp -s "$U/gates/in-jdk.sh" "$U/gates/in-jdk-mut.sh"; then bad "in-jdk.sh mutation '$name' did not apply"
-  elif jw_cases in-jdk "$U/gates/in-jdk-mut.sh" quick >/dev/null; then bad "in-jdk.sh mutation '$name' stayed green"; else ok; fi; }
+  sed "$@" "$U/gates/${JW_T:-in-jdk.sh}" >"$U/gates/in-jdk-mut.sh"; chmod +x "$U/gates/in-jdk-mut.sh"
+  if cmp -s "$U/gates/${JW_T:-in-jdk.sh}" "$U/gates/in-jdk-mut.sh"; then bad "in-jdk.sh mutation '$name' did not apply"
+  elif jw_cases ${JW_T:-in-jdk} "$U/gates/in-jdk-mut.sh" quick >/dev/null; then bad "in-jdk.sh mutation '$name' stayed green"; else ok; fi; }
 dispatch "gradle-shape in-jdk removes only its own container by id" _jw_main
 dispatch "gradle-shape in-jdk mutation remove by name" _jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
 dispatch "gradle-shape in-jdk mutation cidfile under the mounted unit" _jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
@@ -1465,6 +1465,13 @@ dispatch "gradle-shape in-jdk mutation no TERM trap" _jw_mut "no TERM trap" "/^t
 dispatch "gradle-shape in-jdk mutation second signal not immediate" _jw_mut "second signal not immediate" '/^  trap .exit "\$2". TERM INT/d'
 dispatch "gradle-shape in-jdk mutation INT forwarded as INT" _jw_mut "INT forwarded as INT" "s/^trap 'fwd TERM 130' INT\$/trap 'fwd INT 130' INT/"
 dispatch "gradle-shape in-jdk mutation TMPDIR guard not canonical" _jw_mut "TMPDIR guard not canonical" 's/pwd -P/pwd/g'
+_jwa_main() { fresh; _jw_setup; local o; if o="$(JW_ARGS=--lockfile=/src/gradle.lockfile jw_cases audit "$U/gates/audit.sh")"; then ok; else bad "$o"; fi; }
+_jwa_mut() { JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile _jw_mut "$@"; }
+dispatch "gradle-shape in-jdk audit.sh removes only its own container by id" _jwa_main
+dispatch "gradle-shape in-jdk audit.sh mutation remove by name" _jwa_mut "audit: remove by name" 's/docker rm -f "\$id"/docker rm -f "audit-$$"/'
+dispatch "gradle-shape in-jdk audit.sh mutation no 64-hex validation" _jwa_mut "audit: no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
+dispatch "gradle-shape in-jdk audit.sh mutation no cleanup trap" _jwa_mut "audit: no cleanup trap" "/^trap cleanup_cid EXIT\$/d"
+dispatch "gradle-shape in-jdk audit.sh mutation signal not forwarded" _jwa_mut "audit: signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
 mut gradle-shape "in-jdk.sh docker run without --cidfile" "docker run. without --cidfile" gates/in-jdk.sh '--cidfile "$cidd/cid" --cap-drop ALL' '--cap-drop ALL'
 mut gradle-shape "in-jdk.sh cidfile under the mounted unit" "under a mounted directory" gates/in-jdk.sh '--cidfile "$cidd/cid"' '--cidfile "$unit/cid"'
 mut gradle-shape "in-jdk.sh removes a container by name" "removes a docker object other than the id" gates/in-jdk.sh 'docker rm -f "$id" >/dev/null' 'docker rm -f "in-jdk-$$" >/dev/null'
@@ -1473,6 +1480,18 @@ mut gradle-shape "in-jdk.sh docker rm without validation" "without the one-line 
 mut gradle-shape "in-jdk.sh lost the cleanup in the trap" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh "trap 'cleanup_cid; " "trap '"
 mut gradle-shape "in-jdk.sh lost the TERM trap" "must remove its throwaway Gradle home on every exit" gates/in-jdk.sh "trap 'exit 130' INT TERM" "trap 'exit 130' INT"
 
+mut gradle-shape "audit.sh docker run without --cidfile" "docker run. without --cidfile" gates/audit.sh '--cidfile "$cidd/cid" --cpus 1' '--cpus 1'
+mut gradle-shape "audit.sh cidfile under the mounted unit" "under a mounted directory" gates/audit.sh '--cidfile "$cidd/cid"' '--cidfile "$unit/cid"'
+mut gradle-shape "audit.sh removes a container by name" "removes a docker object other than the id" gates/audit.sh 'docker rm -f "$id" >/dev/null' 'docker rm -f "audit-$$" >/dev/null'
+mut gradle-shape "audit.sh prunes" "removes a docker object other than the id" gates/audit.sh 'rm -rf "$cidd" 2>/dev/null ||' 'docker system prune -f; rm -rf "$cidd" 2>/dev/null ||'
+mut gradle-shape "audit.sh docker rm without validation" "without the one-line 64-hex validation" gates/audit.sh '[[ $id =~ ^[0-9a-f]{64}$ ]]' 'true'
+mut gradle-shape "audit.sh lost the cleanup trap" "does not remove its scanner container on every exit" gates/audit.sh 'trap cleanup_cid EXIT' 'trap : EXIT'
+mut gradle-shape "audit.sh lost the inner timeout" "does not remove its scanner container on every exit" gates/audit.sh 'cmd=(timeout "${AUDIT_TIMEOUT:-120}" docker run' 'cmd=(docker run'
+mut gradle-shape "audit.sh mounts the unit writable" "does not remove its scanner container on every exit" gates/audit.sh '-v "$unit:/src:ro"' '-v "$unit:/src"'
+mut gradle-shape "audit.sh lost the signal forward" "does not remove its scanner container on every exit" gates/audit.sh "trap 'fwd TERM 143' TERM" ':'
+mut gradle-shape "a docker run in the audit recipe" "a .docker run. in a make recipe" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' 'docker run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape "a docker run in the Makefile" "a .docker run. in a make recipe" Makefile $'\n.PHONY:' $'\n\tdocker run --rm x true\n.PHONY:'
+mut lock-reach "the audit recipe bypasses gates/audit.sh" "the recipe runs no .gates/audit.sh" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' 'true --lockfile=/src/gradle.lockfile'
 # usage errors are exit 2, not a silent green
 _usage() {
   fresh
