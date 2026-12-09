@@ -73,8 +73,9 @@ mut() { # mut <name> <TAG> <mutation function name> [env assignment]
   fi
   local o rc
   local sec
-  case "$2" in STREAMS*) sec=streams;; PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; FUNC*) sec=func;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
-  o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
+  case "$2" in STREAMS*) sec=streams;; CRED*) sec=cred;; PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; FUNC*) sec=func;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
+  local tg=""; [ "$sec" != streams ] || tg=$2   # the streams section runs only the rule group of the mutant's tag
+  o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" CACHE_CHECK_TAG="$tg" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
   restore
   if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); say "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
   else bad=$((bad+1)); say "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
