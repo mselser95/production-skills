@@ -4,7 +4,7 @@ cite: paper:metastable-failures-distributed-systems
 evidence: moderate
 thresholds: derived
 decision: how a service bounds queues, sheds load and retries so an overload does not become a sustained outage
-tools: broker-rabbitmq, broker-sqs, cache-redis
+tools: broker-rabbitmq, broker-sqs, cache-redis, resilience-patterns
 related: cache-aside-and-invalidation, log-vs-queue-messaging, cache-sizing-and-admission, deployment-substrate-choice, latency-percentiles-and-slo-budgets, load-balancing-strategy, queue-delay-target-and-drop-policy, rate-limiting-and-admission-control, reliability-and-fault-tolerance-budgeting, staged-event-driven-concurrency, actor-isolation-and-supervision, stale-while-revalidate-and-origin-shield, retry-layering-and-schedule-across-call-chain, consumer-fetch-batching-and-inflight-cap, stampede-protection-choice, cache-outage-fail-open-and-warmup, queueing-utilisation-and-littles-law, circuit-breaker-and-bulkhead-isolation, api-gateway-vs-service-mesh
 ---
 ## When
@@ -13,9 +13,9 @@ Scale: Apply to any path where peak demand can exceed capacity, or retries multi
 ## Choose
 - Give each slow phase or dependency its own bounded queue with admission control at its entry, so that phase rejects early instead of tying up every worker. [cite: paper:seda]
 - Bound every in-process queue by size and age, and reject when full; for a managed queue, which is effectively unbounded, alarm on the age of the oldest message. [own: unbounded queues turn overload into latency] [tools: broker-sqs]
-- Drop requests whose deadline has already expired instead of working on them. [own: the caller has given up]
+- Drop requests whose deadline has already expired instead of working on them; resilience-patterns ships an in-flight cap and a deadline check at the door, in arrival order with no priority classes (resilience/docs/shed.md). [own: the caller has given up] [tools: resilience-patterns]
 - Shed load early at the edge and keep serving a degraded answer, trading completeness for availability. [cite: paper:harvest-yield-scalable-tolerant]
-- Cap retries with a budget as a fraction of traffic, use backoff with jitter, and pass deadlines downstream. [own: budget and jitter are standard practice, not stated by the cited papers]
+- Cap retries with a budget as a fraction of traffic, use backoff with jitter, and pass deadlines downstream; resilience-patterns ships backoff with full jitter and a per-process retry budget, not a fleet-wide one (resilience/docs/retry.md). [own: budget and jitter are standard practice, not stated by the cited papers] [tools: resilience-patterns]
 - Shed load, and split resources in a fixed way so the critical path keeps its share. [cite: paper:hints-computer-system-design]
 - Fail fast and keep the stable state simple. [own: not stated by the hints paper]
 - Give the broker a memory and disk watermark below its container limit, bound each queue by length and bytes with reject-on-full so publishers see a refusal, and alert on the alarm; a broker alarm blocks every publisher, so it is a throttle to monitor and not a capacity plan. [own: a bounded queue and a visible alarm turn overload into a signal] [tools: broker-rabbitmq]
