@@ -180,10 +180,10 @@ if ((rc != 0)); then
 fi
 
 sup_psql() { # SQL as the superuser over the container's unix socket (never over TCP)
-  bcap 10 "${DC[@]}" exec -T db sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" PGCONNECT_TIMEOUT=5 exec psql -X -q -At -U postgres -d app -c "$1"' sh "$1"
+  bcap 10 "${DC[@]}" exec -T db sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_superuser_password; } > "$PGPASSFILE"; PGCONNECT_TIMEOUT=5 exec psql -X -q -At -U postgres -d app -c "$1"' sh "$1"
 }
 mon_psql() { # SQL as app_monitor over TLS
-  bcap 10 "${DC[@]}" exec -T db sh -c 'PGPASSWORD="$(cat /run/secrets/db_monitor_password)" PGSSLMODE=require PGCONNECT_TIMEOUT=5 exec psql -X -q -At -h 127.0.0.1 -U app_monitor -d app -c "$1"' sh "$1"
+  bcap 10 "${DC[@]}" exec -T db sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_monitor_password; } > "$PGPASSFILE"; PGSSLMODE=require PGCONNECT_TIMEOUT=5 exec psql -X -q -At -h 127.0.0.1 -U app_monitor -d app -c "$1"' sh "$1"
 }
 
 # A user table, so the per-table series exist; the statement also seeds pg_stat_statements.
