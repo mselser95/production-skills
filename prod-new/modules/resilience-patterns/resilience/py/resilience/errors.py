@@ -4,3 +4,4 @@ class Shed(Exception): pass
 class RetryBudgetExhausted(Exception): pass
 class KeyReuse(Exception): pass
 class KeyInUse(Exception): pass
+class StoreFull(Exception): pass

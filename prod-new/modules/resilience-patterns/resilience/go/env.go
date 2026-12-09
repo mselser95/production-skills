@@ -13,30 +13,37 @@ import (
 type Clock interface {
 	Now() time.Time
 	Sleep(d time.Duration)
-	// After returns a channel that receives once d has elapsed on this clock.
-	After(d time.Duration) <-chan time.Time
+	// NewTimer returns a channel that receives once d has elapsed on this clock, and a stop func the caller MUST call when it no longer
+	// waits (a timer nobody stops is a leak that grows with traffic). stop is safe to call more than once.
+	NewTimer(d time.Duration) (<-chan time.Time, func())
 }
 
 // RealClock is the production clock.
 type RealClock struct{}
 
-func (RealClock) Now() time.Time                         { return time.Now() }
-func (RealClock) Sleep(d time.Duration)                  { time.Sleep(d) }
-func (RealClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (RealClock) Now() time.Time        { return time.Now() }
+func (RealClock) Sleep(d time.Duration) { time.Sleep(d) }
+func (RealClock) NewTimer(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTimer(d)
+	return t.C, func() { t.Stop() }
+}
 
 // DefaultRand is the production jitter source, uniform in [0,1).
 func DefaultRand() float64 { return rand.Float64() }
 
-// FakeClock is a hand-driven clock for tests: Sleep advances it and records the request, After fires on Advance.
+// FakeClock is a hand-driven clock for tests: Sleep advances it and records the request, NewTimer fires on Advance. Safe for concurrent
+// use; read Slept only after the calls that fill it have returned.
 type FakeClock struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
 	now    time.Time
 	Slept  []time.Duration
 	timers []fakeTimer
+	nextID int
 }
 
 type fakeTimer struct {
+	id int
 	at time.Time
 	ch chan time.Time
 }
@@ -60,13 +67,23 @@ func (c *FakeClock) Sleep(d time.Duration) {
 	c.Advance(d)
 }
 
-func (c *FakeClock) After(d time.Duration) <-chan time.Time {
+func (c *FakeClock) NewTimer(d time.Duration) (<-chan time.Time, func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t := fakeTimer{at: c.now.Add(d), ch: make(chan time.Time, 1)}
+	c.nextID++
+	t := fakeTimer{id: c.nextID, at: c.now.Add(d), ch: make(chan time.Time, 1)}
 	c.timers = append(c.timers, t)
 	c.cond.Broadcast()
-	return t.ch
+	return t.ch, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i, x := range c.timers {
+			if x.id == t.id {
+				c.timers = append(c.timers[:i], c.timers[i+1:]...)
+				return
+			}
+		}
+	}
 }
 
 // Advance moves time forward and fires every timer that is now due.

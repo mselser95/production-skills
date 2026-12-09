@@ -28,3 +28,10 @@ hedge_fires_after_delay_and_cancels_loser	hedge	no second request before the del
 hedge_not_launched_when_primary_answers_first	hedge	a fast primary means no second request
 hedge_respects_its_budget	hedge	an empty hedge budget forbids the second request
 metrics_emitted	metrics	calls, retries and shed counters are emitted with their labels
+retry_budget_concurrent_withdraw_never_overdraws	retry	many threads hammering a budget of K tokens win exactly K withdrawals (no overdraw; run under -race)
+idempotency_store_evicts_expired_on_insert	idempotency	10,000 distinct keys past their TTL leave the store at the live count, not 10,000
+idempotency_store_cap_refuses_new_keys_not_live_ones	idempotency	at the cap a new key is refused with a named error and a live key is never evicted
+bulkhead_timers_stopped_when_admitted_early	bulkhead	1,000 waits admitted early leave no timer and no thread behind (a cancelled real timer gives its thread back)
+hedge_timers_and_goroutines_do_not_leak	hedge	1,000 hedged calls that finish early leave no timer and no thread behind
+deadline_header_is_clamped	deadline	a header asking for 10 hours (or overflowing) is clamped to the configured maximum; no maximum fails closed
+retry_budget_withdraw_interleaved_at_the_check_never_overdraws	retry	two callers that both read the balance before either spends it cannot both withdraw the last token

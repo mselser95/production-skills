@@ -37,12 +37,14 @@ func (b *Bulkhead) acquire(ctx context.Context, dl Deadline) error {
 	if rem <= 0 {
 		return ErrDeadlineExceeded
 	}
+	expired, stop := b.Clock.NewTimer(rem)
+	defer stop() // admitted early or not, the timer must not outlive the wait
 	select {
 	case b.slots <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-b.Clock.After(rem):
+	case <-expired:
 		inc(b.Obs, MetricBulkheadRejected, b.Dependency)
 		return ErrDeadlineExceeded
 	}

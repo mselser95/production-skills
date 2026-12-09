@@ -1,3 +1,4 @@
+import threading
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -23,15 +24,18 @@ class RetryBudget:
 
     def __init__(self, ratio, maximum):
         self.ratio, self.max, self.tokens = ratio, maximum, 0.0
+        self._lock = threading.Lock()  # shared by every caller of a dependency: an unsynchronised check-then-decrement can overdraw
 
     def deposit(self):
-        self.tokens = min(self.max, self.tokens + self.ratio)
+        with self._lock:
+            self.tokens = min(self.max, self.tokens + self.ratio)
 
     def withdraw(self):
-        if self.tokens < 1:
-            return False
-        self.tokens -= 1
-        return True
+        with self._lock:
+            if self.tokens < 1:
+                return False
+            self.tokens -= 1
+            return True
 
 
 @dataclass

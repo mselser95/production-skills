@@ -17,6 +17,9 @@ Rules (each failure prints `FAIL <RULE>: <message>`):
   HERMETIC   go.mod has no require; Python imports only the standard library or the package itself
   SHADOW     no module under py/resilience has the name of a standard-library module
   METRICS    go/metrics.go and py/resilience/metrics.py define the same names; alerts.yml and its tests use only those
+  TIMER      every timer a reference file starts (`NewTimer(` / `.after(`) is stopped in that same file (`stop` / `.cancel()`): an unstopped
+             timer is a leak that grows with traffic
+  LOCK       the shared retry budget takes its lock in withdraw and deposit, in both languages
   ALERTS     the three alerts exist and each has a firing and a silent promtool case
 usage: resilience_patterns_check.py [--root DIR] [--only RULE]      Final line: `resilience-patterns-check: FAIL <N>`. Exit 0 clean, 1 a rule failed, 2 usage.
 """
@@ -26,7 +29,7 @@ import re
 import sys
 
 sys.dont_write_bytecode = True
-RULES = ("PROPS", "DOCS", "RETRYSITE", "UNBOUNDED", "OUTBOUND", "TIME", "HERMETIC", "SHADOW", "METRICS", "ALERTS")
+RULES = ("PROPS", "DOCS", "RETRYSITE", "UNBOUNDED", "OUTBOUND", "TIME", "HERMETIC", "SHADOW", "METRICS", "TIMER", "LOCK", "ALERTS")
 PATTERNS = ("deadline", "retry", "breaker", "bulkhead", "shed", "idempotency", "hedge")
 PROP_PATTERNS = PATTERNS + ("metrics",)
 SECTIONS = ("## When to use", "## When NOT to use", "## The parameter that matters", "## What it does not cover", "## Source")
@@ -250,6 +253,32 @@ def metrics(root, fail):
             fail("METRICS", "%s uses %s, which neither language emits" % (rel, n))
 
 
+def timers(files, fail):
+    for rel, t in files:
+        if os.path.basename(rel) in ("env.go", "env.py"):
+            continue
+        code = "\n".join(ln for ln in t.splitlines() if not is_comment(ln))
+        if rel.endswith(".go") and re.search(r"\.NewTimer\(", code):
+            if not re.search(r"defer\s+(stop\w*)\(\)", code):
+                fail("TIMER", "%s starts a timer and never `defer stop()`s it" % rel)
+        if rel.endswith(".py") and re.search(r"\.after\(", code):
+            if not re.search(r"\.cancel\(\)", code):
+                fail("TIMER", "%s starts a timer and never cancels it" % rel)
+
+
+def locks(root, fail):
+    go = rd(root, "resilience/go/retry.go") or ""
+    py = rd(root, "resilience/py/resilience/retry.py") or ""
+    for fn in ("Deposit", "Withdraw"):
+        m = re.search(r"func \(b \*RetryBudget\) %s\(\)[^{]*\{(.*?)\n\}" % fn, go, re.S)
+        if not m or "b.mu.Lock()" not in m.group(1):
+            fail("LOCK", "retry.go RetryBudget.%s does not take its mutex" % fn)
+    for fn in ("deposit", "withdraw"):
+        m = re.search(r"def %s\(self\):(.*?)(?=\n    def |\n\n\n)" % fn, py, re.S)
+        if not m or "with self._lock" not in m.group(1):
+            fail("LOCK", "retry.py RetryBudget.%s does not take its lock" % fn)
+
+
 def alerts(root, fail):
     a = rd(root, "resilience/observability/alerts.yml") or ""
     t = rd(root, "resilience/observability/alerts.test.yml") or ""
@@ -279,6 +308,8 @@ def check(root, only=None):
     hermetic(root, fail)
     shadow(root, fail)
     metrics(root, fail)
+    timers(files, fail)
+    locks(root, fail)
     alerts(root, fail)
     return [(r, m) for r, m in out if only is None or r == only]
 

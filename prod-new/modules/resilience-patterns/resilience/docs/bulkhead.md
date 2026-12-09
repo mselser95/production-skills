@@ -1,6 +1,6 @@
 # Bulkhead (concurrency limit)
 
-Code: `go/bulkhead.go`, `py/resilience/bulkhead.py`. Proven by: `bulkhead_never_exceeds_max`, `bulkhead_refuses_when_full_and_no_queue`, `bulkhead_queues_then_admits_and_bounds_the_queue`, `bulkhead_queue_wait_ends_at_deadline`.
+Code: `go/bulkhead.go`, `py/resilience/bulkhead.py`. Proven by: `bulkhead_never_exceeds_max`, `bulkhead_refuses_when_full_and_no_queue`, `bulkhead_queues_then_admits_and_bounds_the_queue`, `bulkhead_queue_wait_ends_at_deadline`, `bulkhead_timers_stopped_when_admitted_early`.
 
 ## When to use
 One bulkhead per dependency, so that one slow dependency can occupy only its own share of threads or connections and cannot starve calls to the healthy ones. Policy is explicit: `queue = 0` refuses at once when full (right for latency-sensitive work: fail fast and let the caller decide); `queue = N` lets N callers wait, bounded by their own deadline (right for short bursts).

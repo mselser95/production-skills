@@ -7,4 +7,4 @@ from .bulkhead import Bulkhead, bulkhead_call
 from .shed import Shedder
 from .idempotency import IdempotencyStore, new_key
 from .hedge import hedge
-from .errors import CircuitOpen, BulkheadFull, Shed, RetryBudgetExhausted, KeyReuse, KeyInUse
+from .errors import CircuitOpen, BulkheadFull, Shed, RetryBudgetExhausted, KeyReuse, KeyInUse, StoreFull

@@ -1,6 +1,6 @@
 # Hedged requests
 
-Code: `go/hedge.go`, `py/resilience/hedge.py`. Proven by: `hedge_only_for_idempotent_requests`, `hedge_fires_after_delay_and_cancels_loser`, `hedge_not_launched_when_primary_answers_first`, `hedge_respects_its_budget`.
+Code: `go/hedge.go`, `py/resilience/hedge.py`. Proven by: `hedge_only_for_idempotent_requests`, `hedge_fires_after_delay_and_cancels_loser`, `hedge_not_launched_when_primary_answers_first`, `hedge_respects_its_budget`, `hedge_timers_and_goroutines_do_not_leak`.
 
 ## When to use
 Idempotent READS whose latency has a long tail you cannot fix at the source (one slow replica, a garbage-collection pause) and where the dependency has spare capacity. If the first request has not answered after `delay`, send a second to another replica, take the first answer, cancel the other. It buys tail latency, not availability.

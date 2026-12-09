@@ -128,6 +128,10 @@ red("a properties row is deleted", "PROPS", lambda d: wr(d, "resilience/properti
 red("a doc loses a section", "DOCS", lambda d: edit(d, D + "retry.md", "## When NOT to use", "## Others"))
 red("a doc cites a property that is not there", "DOCS", lambda d: edit(d, D + "hedge.md", "`hedge_respects_its_budget`", "`hedge_is_magic`"))
 red("a doc is missing", "DOCS", lambda d: os.remove(os.path.join(d, D + "shed.md")))
+red("Go bulkhead stops stopping its timer", "TIMER", lambda d: edit(d, G + "bulkhead.go", "defer stop() // admitted early", "// admitted early"))
+red("Python hedge stops cancelling its timer", "TIMER", lambda d: edit(d, P + "hedge.py", "timer.cancel()", "pass"))
+red("Go budget Withdraw loses its lock", "LOCK", lambda d: edit(d, G + "retry.go", "func (b *RetryBudget) Withdraw() bool {\n\tb.mu.Lock()\n\tdefer b.mu.Unlock()\n", "func (b *RetryBudget) Withdraw() bool {\n"))
+red("Python budget deposit loses its lock", "LOCK", lambda d: edit(d, P + "retry.py", "        with self._lock:\n            self.tokens = min", "        if True:\n            self.tokens = min"))
 red("an alert uses a metric nobody emits", "METRICS", lambda d: edit(d, O + "alerts.yml", "resilience_retries_total", "resilience_bogus_total"))
 red("Python metrics lose a name", "METRICS", lambda d: edit(d, P + "metrics.py", 'HEDGES = "resilience_hedges_total"', 'HEDGES = "resilience_hedges_total_py"'))
 red("an alert is renamed", "ALERTS", lambda d: edit(d, O + "alerts.yml", "alert: ResilienceShedRate", "alert: ResilienceShedding"))
@@ -140,19 +144,40 @@ green("a doc paragraph is added", lambda d: edit(d, D + "bulkhead.md", "## Sourc
 # ---- the suites, and mutations of the reference they must catch --------------------------------------------------------------------------
 
 
-def env():
+def env(race=False):
     s = scratch()
     e = dict(os.environ, GOCACHE=os.path.join(s, "gocache"), GOPATH=os.path.join(s, "gopath"), HOME=s, CGO_ENABLED="0",
              GOFLAGS="-mod=readonly", PYTHONDONTWRITEBYTECODE="1")
+    e["CGO_ENABLED"] = "1" if race else "0"
     return e
 
 
-def go_test(d, run=None, timeout="25s"):
-    cmd = ["go", "test", "-count=1", "-vet=off", "-timeout", timeout]
+def cgo():
+    """-race needs cgo and a C compiler; without them the race mutant is SKIPPED, never counted ok."""
+    return shutil.which("go") is not None and shutil.which("gcc") is not None and subprocess.run(["go", "env", "CGO_ENABLED"], capture_output=True, text=True).stdout.strip() == "1"
+
+
+def go_test(d, run=None, timeout="25s", race=False):
+    cmd = ["go", "test", "-count=1", "-vet=off", "-timeout", timeout] + (["-race"] if race else [])
     if run:
         cmd += ["-run", "^%s$" % run]
-    r = subprocess.run(cmd + ["./..."], cwd=os.path.join(d, "resilience/go"), env=env(), capture_output=True, text=True)
+    r = subprocess.run(cmd + ["./..."], cwd=os.path.join(d, "resilience/go"), env=env(race), capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
+
+
+def warm():
+    """Compile the standard library and the test dependencies ONCE, serially per flavour, before the 4-wide pool: parallel cold builds each
+    redo the same work (about 20 s of CPU) and the cache only helps the cases that start after the first finishes."""
+    if not have("go")():
+        return
+    d = fresh()
+    flavours = [False] + ([True] if cgo() else [])
+
+    def one(race):
+        cmd = ["go", "test", "-c", "-vet=off", "-o", os.devnull] + (["-race"] if race else [])
+        subprocess.run(cmd, cwd=os.path.join(d, "resilience/go"), env=env(race), capture_output=True)
+    with ThreadPoolExecutor(max_workers=2) as p:
+        list(p.map(one, flavours))
 
 
 def py_test(d, name=None):
@@ -179,8 +204,7 @@ def _py_ctl():
 def _counts():
     d = fresh()
     n = len([ln for ln in rd(d, "resilience/properties.tsv").splitlines() if ln.strip() and not ln.startswith("#")])
-    _, gout = go_test(d)
-    r = subprocess.run(["go", "test", "-count=1", "-v", "./..."], cwd=os.path.join(d, "resilience/go"), env=env(), capture_output=True, text=True)
+    r = subprocess.run(["go", "test", "-count=1", "-vet=off", "-v", "./..."], cwd=os.path.join(d, "resilience/go"), env=env(), capture_output=True, text=True)
     g = len(re.findall(r"^--- PASS: Test", r.stdout, re.M))
     rc, pout = py_test(d)
     p = int(re.search(r"Ran (\d+) tests", pout).group(1))
@@ -216,11 +240,24 @@ MUTANTS = [
     ("hedging a request that is not idempotent", "go", G + "hedge.go", "if !req.Idempotent {", "if false {", "TestHedgeOnlyForIdempotentRequests"),
     ("hedging a request that is not idempotent", "py", P + "hedge.py", "if not req.idempotent:", "if False:", "test_hedge_only_for_idempotent_requests"),
     ("the hedge does not cancel the loser", "go", G + "hedge.go", "defer cancel() // cancels the loser", "_ = cancel", "TestHedgeFiresAfterDelayAndCancelsLoser"),
-    ("the hedge does not cancel the loser", "py", P + "hedge.py", "            cancelled.set()\n            return v", "            return v", "test_hedge_fires_after_delay_and_cancels_loser"),
+    ("the hedge does not cancel the loser", "py", P + "hedge.py", "        cancelled.set()  # and the loser", "        pass  # and the loser", "test_hedge_fires_after_delay_and_cancels_loser"),
     ("the hedge ignores its budget", "go", G + "hedge.go", "launched < 2 && (budget == nil || budget.Withdraw())", "launched < 2", "TestHedgeRespectsItsBudget"),
     ("the hedge ignores its budget", "py", P + "hedge.py", "(budget is None or budget.withdraw())", "True", "test_hedge_respects_its_budget"),
-    ("a duplicate key runs the write again", "go", G + "idempotency.go", "\tif ok {\n\t\ts.mu.Unlock()\n\t\tif e.fp != fingerprint {", "\tif false {\n\t\ts.mu.Unlock()\n\t\tif e.fp != fingerprint {", "TestIdempotencyStoreRules"),
-    ("a duplicate key runs the write again", "py", P + "idempotency.py", "            if e is not None:\n                if e[\"fp\"]", "            if False:\n                if e[\"fp\"]", "test_idempotency_store_rules"),
+    ("the retry budget takes no lock (run under -race)", "gorace", G + "retry.go", "func (b *RetryBudget) Withdraw() bool {\n\tb.mu.Lock()\n\tdefer b.mu.Unlock()\n", "func (b *RetryBudget) Withdraw() bool {\n", "TestRetryBudgetConcurrentWithdrawNeverOverdraws"),
+    ("the retry budget takes no lock", "py", P + "retry.py", "        with self._lock:\n            if self.tokens < 1:\n                return False\n            self.tokens -= 1\n            return True", "        if True:\n            if self.tokens < 1:\n                return False\n            self.tokens -= 1\n            return True", "test_retry_budget_withdraw_interleaved_at_the_check_never_overdraws"),
+    ("expired keys are never evicted", "go", G + "idempotency.go", "\ts.prune(s.Clock.Now())\n", "", "TestIdempotencyStoreEvictsExpiredOnInsert"),
+    ("expired keys are never evicted", "py", P + "idempotency.py", "            self._prune(self.clock.now())\n", "            pass\n", "test_idempotency_store_evicts_expired_on_insert"),
+    ("the store has no cap", "go", G + "idempotency.go", "if s.MaxEntries > 0 && len(s.m) >= s.MaxEntries {", "if false {", "TestIdempotencyStoreCapRefusesNewKeysNotLiveOnes"),
+    ("the store has no cap", "py", P + "idempotency.py", "elif self.max_entries > 0 and len(self._m) >= self.max_entries:", "elif False:", "test_idempotency_store_cap_refuses_new_keys_not_live_ones"),
+    ("the bulkhead leaks its deadline timer", "go", G + "bulkhead.go", "defer stop() // admitted early", "_ = stop // admitted early", "TestBulkheadTimersStoppedWhenAdmittedEarly"),
+    ("the bulkhead leaks its deadline timer", "py", P + "bulkhead.py", "                expired.cancel()  #", "                pass  #", "test_bulkhead_timers_stopped_when_admitted_early"),
+    ("the hedge leaks its delay timer", "go", G + "hedge.go", "\tdefer stopTimer()", "\t_ = stopTimer", "TestHedgeTimersAndGoroutinesDoNotLeak"),
+    ("the hedge leaks its delay timer", "py", P + "hedge.py", "        timer.cancel()  # the timer", "        pass  # the timer", "test_hedge_timers_and_goroutines_do_not_leak"),
+    ("a cancelled real timer keeps its thread", "py", P + "env.py", "            self.timer.cancel()\n        if self._owner", "            pass\n        if self._owner", "test_bulkhead_timers_stopped_when_admitted_early"),
+    ("the incoming deadline is not clamped", "go", G + "deadline.go", "if ms > int64(max/time.Millisecond) {", "if false {", "TestDeadlineHeaderIsClamped"),
+    ("the incoming deadline is not clamped", "py", P + "deadline.py", "min(ms / 1000.0, max_budget if max_budget > 0 else 0)", "ms / 1000.0", "test_deadline_header_is_clamped"),
+    ("a duplicate key runs the write again", "go", G + "idempotency.go", "if e, ok := s.m[key]; ok {", "if e, ok := s.m[key]; ok && false {", "TestIdempotencyStoreRules"),
+    ("a duplicate key runs the write again", "py", P + "idempotency.py", "            if e is not None:\n                seen =", "            if False:\n                seen =", "test_idempotency_store_rules"),
 ]
 
 
@@ -231,12 +268,12 @@ def mutant(name, lang, rel, old, new, test):
             edit(d, rel, old, new)
         except AssertionError as e:
             return "the mutation did not apply: %s" % e
-        if lang == "go":
-            rc, out = go_test(d, run=test, timeout="15s")
+        if lang in ("go", "gorace"):
+            rc, out = go_test(d, run=test, timeout="15s", race=(lang == "gorace"))
             return None if rc != 0 and test in out else "the mutant survived or failed elsewhere (rc=%d): %s" % (rc, out[-200:])
         rc, out = py_test(d, test)
         return None if rc != 0 and test in out else "the mutant survived or failed elsewhere (rc=%d): %s" % (rc, out[-200:])
-    CASES.append(("MUTANT %s %s -> %s red" % (lang, name, test), fn, have("go") if lang == "go" else None))
+    CASES.append(("MUTANT %s %s -> %s red" % (lang, name, test), fn, have("go") if lang == "go" else cgo if lang == "gorace" else None))
 
 
 for m in MUTANTS:
@@ -302,6 +339,8 @@ def main():
     ok = bad = 0
     try:
         todo = [(n, f) for n, f, pre in cases if pre is None or pre()]
+        if len(todo) > 8:
+            warm()
 
         def run(item):
             name, fn = item

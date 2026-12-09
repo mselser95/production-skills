@@ -36,11 +36,17 @@ func (d Deadline) TimeoutHeader(now time.Time) string {
 	return strconv.FormatInt(ms, 10)
 }
 
-// FromTimeoutHeader rebuilds a Deadline on the receiver's clock. A malformed or negative value is an expired deadline, never an infinite one.
-func FromTimeoutHeader(now time.Time, h string) Deadline {
+// FromTimeoutHeader rebuilds a Deadline on the receiver's clock from an INCOMING header, which the sender controls. A malformed or negative
+// value is an expired deadline, never an infinite one, and the budget is CLAMPED to max (a caller asking for 10 hours must not hold a slot
+// that long). max <= 0 means "no budget": fail closed.
+func FromTimeoutHeader(now time.Time, h string, max time.Duration) Deadline {
 	ms, err := strconv.ParseInt(h, 10, 64)
-	if err != nil || ms < 0 {
+	if err != nil || ms < 0 || max <= 0 {
 		ms = 0
 	}
-	return NewDeadline(now, time.Duration(ms)*time.Millisecond)
+	d := time.Duration(ms) * time.Millisecond
+	if ms > int64(max/time.Millisecond) { // compared in ms so a huge value cannot overflow the Duration multiplication
+		d = max
+	}
+	return NewDeadline(now, d)
 }

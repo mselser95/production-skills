@@ -3,6 +3,8 @@ package resilience
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -235,12 +237,12 @@ func TestDeadlineShrinksAcrossRetries(t *testing.T) {
 func TestDeadlineHeaderRoundTripNeverExtends(t *testing.T) {
 	now := time.Unix(5000, 0)
 	d := NewDeadline(now, 1234567*time.Microsecond)
-	back := FromTimeoutHeader(now, d.TimeoutHeader(now))
+	back := FromTimeoutHeader(now, d.TimeoutHeader(now), time.Hour)
 	if back.At.After(d.At) {
 		t.Fatal("header round trip extended the deadline")
 	}
 	for _, bad := range []string{"", "x", "-5"} {
-		if FromTimeoutHeader(now, bad).Remaining(now) > 0 {
+		if FromTimeoutHeader(now, bad, time.Hour).Remaining(now) > 0 {
 			t.Fatalf("malformed %q must be expired", bad)
 		}
 	}
@@ -490,8 +492,10 @@ func TestHedgeFiresAfterDelayAndCancelsLoser(t *testing.T) {
 	clk := NewFakeClock()
 	var n atomic.Int32
 	loserCancelled := make(chan struct{})
+	primaryCtx := make(chan context.Context, 1)
 	slow := func(ctx context.Context, dl Deadline) (int, error) {
 		if n.Add(1) == 1 { // the primary hangs until cancelled
+			primaryCtx <- ctx
 			<-ctx.Done()
 			close(loserCancelled)
 			return 0, ctx.Err()
@@ -510,6 +514,9 @@ func TestHedgeFiresAfterDelayAndCancelsLoser(t *testing.T) {
 	clk.Advance(80 * time.Millisecond)
 	if v := <-res; v != 7 {
 		t.Fatalf("got %d", v)
+	}
+	if (<-primaryCtx).Err() == nil {
+		t.Fatal("Hedge returned with the loser's context still live")
 	}
 	<-loserCancelled
 }
@@ -568,5 +575,162 @@ func TestHedgeRespectsItsBudget(t *testing.T) {
 	<-done
 	if n.Load() != 1 || o.c[MetricHedges+"/"] != 0 {
 		t.Fatalf("an empty budget forbids the hedge: %d calls, %d hedges", n.Load(), o.c[MetricHedges+"/"])
+	}
+}
+
+func TestRetryBudgetConcurrentWithdrawNeverOverdraws(t *testing.T) {
+	const k, workers = 100, 32
+	b := NewRetryBudget(1, k)
+	for i := 0; i < k; i++ {
+		b.Deposit()
+	}
+	var won atomic.Int64
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 1000; i++ {
+				if b.Withdraw() {
+					won.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != k {
+		t.Fatalf("%d withdrawals succeeded against a budget of %d", won.Load(), k)
+	}
+}
+
+func TestIdempotencyStoreEvictsExpiredOnInsert(t *testing.T) {
+	clk := NewFakeClock()
+	s := &IdempotencyStore{Clock: clk, TTL: 10 * time.Second}
+	most := 0
+	for i := 0; i < 10000; i++ {
+		s.Do("key-"+strconv.Itoa(i), "fp", func() (any, error) { return i, nil })
+		if n := s.Len(); n > most {
+			most = n
+		}
+		clk.Advance(time.Second) // one key per second, each lives 10 s: at most 11 are live
+	}
+	if most > 11 {
+		t.Fatalf("the store held %d keys, but at most 11 are live: expired keys are not evicted on insert", most)
+	}
+	clk.Advance(time.Hour)
+	s.Do("last", "fp", func() (any, error) { return 0, nil })
+	if s.Len() != 1 {
+		t.Fatalf("after every key expired the store holds %d keys", s.Len())
+	}
+}
+
+func TestIdempotencyStoreCapRefusesNewKeysNotLiveOnes(t *testing.T) {
+	clk := NewFakeClock()
+	s := &IdempotencyStore{Clock: clk, TTL: time.Minute, MaxEntries: 3}
+	for i := 0; i < 3; i++ {
+		s.Do("k"+strconv.Itoa(i), "fp", func() (any, error) { return i, nil })
+	}
+	if _, err := s.Do("new", "fp", func() (any, error) { return 9, nil }); !errors.Is(err, ErrStoreFull) {
+		t.Fatalf("a 4th live key at a cap of 3 must be refused, got %v", err)
+	}
+	ran := false
+	if v, err := s.Do("k0", "fp", func() (any, error) { ran = true; return 5, nil }); err != nil || v != 0 || ran {
+		t.Fatalf("a live key must survive the cap: v=%v err=%v ran=%v", v, err, ran)
+	}
+	clk.Advance(2 * time.Minute)
+	if _, err := s.Do("new", "fp", func() (any, error) { return 9, nil }); err != nil {
+		t.Fatalf("once the live keys expire there is room again: %v", err)
+	}
+}
+
+func TestBulkheadTimersStoppedWhenAdmittedEarly(t *testing.T) {
+	clk := NewFakeClock()
+	b := NewBulkhead(clk, 1, 1)
+	base := runtime.NumGoroutine()
+	for i := 0; i < 1000; i++ {
+		hold, entered, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		dl := NewDeadline(clk.Now(), time.Hour)
+		go func() {
+			BulkheadCall(context.Background(), b, dl, func(ctx context.Context, d Deadline) (int, error) { close(entered); <-hold; return 0, nil })
+		}()
+		<-entered
+		go func() {
+			BulkheadCall(context.Background(), b, dl, (&fakeDown{}).call(""))
+			close(done)
+		}()
+		clk.WaitTimers(1) // the waiter is parked on its deadline timer
+		close(hold)
+		<-done // admitted early
+	}
+	if clk.Pending() != 0 {
+		t.Fatalf("%d deadline timers outlived the waits that admitted early", clk.Pending())
+	}
+	settle(base)
+	if g := runtime.NumGoroutine(); g > base {
+		t.Fatalf("%d goroutines, baseline %d", g, base)
+	}
+}
+
+func TestHedgeTimersAndGoroutinesDoNotLeak(t *testing.T) {
+	clk := NewFakeClock()
+	base := runtime.NumGoroutine()
+	for i := 0; i < 1000; i++ {
+		Hedge(context.Background(), clk, Request{Idempotent: true}, NewDeadline(clk.Now(), time.Hour), time.Second, nil, nil, (&fakeDown{}).call(""))
+	}
+	if clk.Pending() != 0 {
+		t.Fatalf("%d hedge timers outlived the calls that completed early", clk.Pending())
+	}
+	settle(base)
+	if g := runtime.NumGoroutine(); g > base {
+		t.Fatalf("%d goroutines, baseline %d", g, base)
+	}
+}
+
+// settle yields until the count is back at base: no sleeping, bounded.
+func settle(base int) {
+	for i := 0; i < 1_000_000 && runtime.NumGoroutine() > base; i++ {
+		runtime.Gosched()
+	}
+}
+
+func TestDeadlineHeaderIsClamped(t *testing.T) {
+	now := time.Unix(5000, 0)
+	tenHours := strconv.Itoa(10 * 3600 * 1000)
+	if got := FromTimeoutHeader(now, tenHours, 30*time.Second).Remaining(now); got != 30*time.Second {
+		t.Fatalf("a 10 hour request must be clamped to 30s, got %v", got)
+	}
+	if got := FromTimeoutHeader(now, "9223372036854775807", 30*time.Second).Remaining(now); got != 30*time.Second {
+		t.Fatalf("an overflowing value must clamp, got %v", got)
+	}
+	if got := FromTimeoutHeader(now, "5000", 30*time.Second).Remaining(now); got != 5*time.Second {
+		t.Fatalf("a value under the cap passes through, got %v", got)
+	}
+	if got := FromTimeoutHeader(now, "5000", 0).Remaining(now); got > 0 {
+		t.Fatalf("no configured maximum fails closed, got %v", got)
+	}
+}
+
+func TestRetryBudgetWithdrawInterleavedAtTheCheckNeverOverdraws(t *testing.T) {
+	for round := 0; round < 2000; round++ {
+		b := NewRetryBudget(1, 1)
+		b.Deposit() // exactly one token
+		var won atomic.Int64
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start // both callers are released together, to meet at the check
+				if b.Withdraw() {
+					won.Add(1)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if won.Load() != 1 {
+			t.Fatalf("round %d: %d callers spent the one token", round, won.Load())
+		}
 	}
 }
