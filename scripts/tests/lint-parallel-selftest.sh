@@ -111,7 +111,7 @@ reap_all() { # KILL (never TERM: a helper may ignore it) everything of this run,
   done
   [ -z "$(pgrep -f "$T")" ]
 }
-cleanup() { reap_all; case $T in */lp.*) rm -rf -- "$T" ;; esac; }
+cleanup() { for p in ${SHARD_PIDS:-}; do safe_kill TERM "$p"; done; reap_all; case $T in */lp.*) rm -rf -- "$T" ;; esac; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -958,6 +958,56 @@ MUTEOF
 
 if [ "${1:-}" = "--mutations" ]; then
   run_mutations
+  exit $?
+fi
+# ---- sharded full run ---------------------------------------------------------------
+# A full run (no LINT_SELFTEST_ONLY) deals the cases to LINT_SELFTEST_SHARDS (default 4) child runs of THIS script, each
+# on its own subset via LINT_SELFTEST_ONLY, and prints their lines back in CASES order, so the output is the same lines in
+# the same order as the serial run, with the counts (ok / failed / skipped / runs of the subject) summed. What it changes
+# is only the wall time: most of a case is bounded waiting (1 s watchdog timeouts, settle sleeps, bounded polls), and those
+# overlap. Why no case is weakened: a child is a complete selftest run with its OWN $T, so every pgrep/leak_check/reap
+# (all keyed on $T or on `$C/sl <marker>`, $C being under $T) sees only its own processes, and every case body, fixture,
+# guard and hang bound is unchanged; the nested/mutation runs always set LINT_SELFTEST_ONLY and so never shard.
+# LINT_SELFTEST_SHARDS=1 gives the serial run back. The slow cases are dealt first so the shards finish together.
+SLOW_CASES="watchdog_claims_before_it_signals_and_is_reaped_without_term signals_kill_the_group_fast watchdog_outcome_is_deterministic_at_the_boundary hang_guard_ignores_foreign_processes watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error timeout_kills_the_whole_group_of_the_shellcheck hang_guard_kills_the_whole_group term_ignoring_shellcheck_is_killed_after_the_grace real_directory_relative_source_path_variants term_removes_the_temp_dir"
+SHARD_PIDS=""
+run_sharded() {
+  local nsh=$1 i n k=0 dealt=" " pid rc=0 ok=0 bad=0 skipped=0 runs=0 sum line f
+  local -a lists=()
+  for ((i = 0; i < nsh; i++)); do lists[i]=""; done
+  for n in $SLOW_CASES $CASES; do
+    case $dealt in *" $n "*) continue ;; esac
+    dealt="$dealt$n "
+    lists[k % nsh]="${lists[k % nsh]} $n"; k=$((k + 1))
+  done
+  mkdir -p "$T/shard"
+  for ((i = 0; i < nsh; i++)); do
+    LINT_SELFTEST_ONLY="${lists[i]}" "$BASH_BIN" "$SELF" > "$T/shard/$i.out" 2> "$T/shard/$i.err" &
+    SHARD_PIDS="$SHARD_PIDS $!"
+  done
+  for pid in $SHARD_PIDS; do wait "$pid" || rc=1; done
+  SHARD_PIDS=""
+  : > "$T/shard/lines"
+  for ((i = 0; i < nsh; i++)); do
+    sum=$(tail -1 "$T/shard/$i.out")
+    case $sum in
+      *" ok, "*" failed, "*" skipped ("*" runs of the subject)") ;;
+      *) printf 'FAIL shard_%s: no summary line: %s\n' "$i" "$(tail -3 "$T/shard/$i.err" | tr '\n' ' ' | cut -c1-160)"; bad=$((bad + 1)); continue ;;
+    esac
+    ok=$((ok + $(printf '%s' "$sum" | awk '{print $1}')))
+    bad=$((bad + $(printf '%s' "$sum" | awk '{print $3}')))
+    skipped=$((skipped + $(printf '%s' "$sum" | awk '{print $5}')))
+    runs=$((runs + $(printf '%s' "$sum" | sed 's/.*(\([0-9]*\) runs.*/\1/')))
+    sed '$d' "$T/shard/$i.out" >> "$T/shard/lines"
+  done
+  awk -v cases="$CASES" 'BEGIN { m = split(cases, c, " ") }
+    { name = $2; sub(/:$/, "", name); if ($1 == "ok" || $1 == "SKIPPED" || $1 == "FAIL") { if (!(name in L)) L[name] = $0; else L[name] = L[name] "\n" $0 } else extra = extra $0 "\n" }
+    END { for (i = 1; i <= m; i++) if (c[i] in L) { print L[c[i]]; delete L[c[i]] } for (n in L) print L[n]; printf "%s", extra }' "$T/shard/lines"
+  printf '%s ok, %s failed, %s skipped (%s runs of the subject)\n' "$ok" "$bad" "$skipped" "$runs"
+  [ "$bad" -eq 0 ] && [ "$rc" -eq 0 ]
+}
+if [ -z "${LINT_SELFTEST_ONLY:-}" ] && [ "${LINT_SELFTEST_SHARDS:-4}" -gt 1 ]; then
+  run_sharded "${LINT_SELFTEST_SHARDS:-4}"
   exit $?
 fi
 run_cases
