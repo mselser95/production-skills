@@ -29,6 +29,10 @@ class DeadlineExceeded(OSError):
     """The request ran past the pinned OVERALL deadline (the socket timeout alone never fires on a server that sends one byte per interval)."""
 
 
+class ResponseTruncated(OSError):
+    """The body is shorter than the Content-Length the server announced (a cut connection reads as a clean end). For a write its outcome is UNKNOWN: never re-sent."""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A 3xx is an ANSWER, never a hop. urllib would follow it and carry the Authorization header to whatever host (or plain http://) it names, and
     would turn a redirected POST into a GET that answers 200: the caller sees the 3xx as the HTTP status and fails."""
@@ -53,7 +57,8 @@ class Client:
         # no redirects, no environment proxy: the credential goes to the one host named, over verified TLS, and nowhere else
         self.deadline = max(HTTP["request_deadline_seconds"], timeout)  # seconds for ONE request, connect to last byte
         self.max_bytes = HTTP["max_response_bytes"]
-        self._sock = None
+        self._tl = threading.local()  # the CALLING thread's per-call socket holder: urllib connects in the thread that called, so no state is shared between calls
+        self._before_shutdown = lambda: None  # a test seam: runs in the watchdog between its last check and the shutdown
         owner = self
 
         class _Http(urllib.request.HTTPHandler):
@@ -66,16 +71,17 @@ class Client:
         self.opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}), _Http, _Https(context=self.ctx))
 
     def _track(self, conn):
-        """Remember the socket the moment it exists: urllib drops its reference to it once the headers are parsed, and the watchdog must still reach it."""
+        """Remember the socket the moment it exists, in THIS call's holder: urllib drops its reference to it once the headers are parsed, and the watchdog must still reach it."""
         connect = conn.connect
+        holder = self._tl.holder
 
         def remember():
             connect()
-            self._sock = conn.sock
+            holder["sock"] = conn.sock
         conn.connect = remember
         return conn
 
-    def _read(self, fp, end):
+    def _read(self, fp, end, method="GET"):
         """The body, in chunks: never more than the cap, never past the overall deadline."""
         cl = fp.headers.get("Content-Length") if getattr(fp, "headers", None) is not None else None
         if cl is not None and cl.strip().isdigit() and int(cl) > self.max_bytes:
@@ -84,6 +90,11 @@ class Client:
         while True:
             chunk = fp.read(65536)
             if not chunk:
+                hd = fp.headers if getattr(fp, "headers", None) is not None else {}
+                announced = hd.get("Content-Length")
+                if announced is not None and hd.get("Transfer-Encoding") is None and method != "HEAD" and getattr(fp, "status", getattr(fp, "code", 200)) not in (204, 304):
+                    if not announced.strip().isdigit() or int(announced) != len(buf):
+                        raise ResponseTruncated("the answer announces Content-Length %s and %d bytes arrived" % (announced.strip()[:20], len(buf)))
                 return bytes(buf)
             buf += chunk
             if len(buf) > self.max_bytes:
@@ -107,26 +118,32 @@ class Client:
         req.add_header("Content-Type", ctype)
         end = time.monotonic() + self.deadline
         done, hit = threading.Event(), []
+        holder = {"sock": None}  # this call's socket and nobody else's
+        self._tl.holder = holder
 
         def watch():  # past the deadline, shut the socket under whatever is blocked on it (a header or body dripped one byte at a time)
             if done.wait(self.deadline):
                 return
             hit.append(1)
             while not done.wait(0.1):
-                sk = self._sock
+                if done.is_set():  # the call ended between the wait and here
+                    return
+                self._before_shutdown()
+                sk = holder["sock"]
                 if sk is not None:
                     try:
                         sk.shutdown(socket.SHUT_RDWR)
                     except OSError:
                         pass
-        threading.Thread(target=watch, daemon=True).start()
+        wd = threading.Thread(target=watch, daemon=True)
+        wd.start()
         try:
             for attempt in range(4):  # a refused CONNECTION (nothing was sent) is retried; an HTTP answer never is
                 try:
                     with self.opener.open(req, timeout=self.timeout) as r:
-                        status, raw = r.status, self._read(r, end)
+                        status, raw = r.status, self._read(r, end, method)
                 except urllib.error.HTTPError as e:
-                    status, raw = e.code, self._read(e, end)
+                    status, raw = e.code, self._read(e, end, method)
                 except urllib.error.URLError as e:
                     if not isinstance(e.reason, ConnectionRefusedError) or attempt == 3:
                         raise
@@ -139,6 +156,7 @@ class Client:
             raise
         finally:
             done.set()
+            wd.join(2.0)  # it wakes on done at once; the bound only keeps a stuck watchdog from holding the caller
         text = raw.decode("utf-8", "replace")
         try:
             return status, json.loads(text)
