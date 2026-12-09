@@ -2,7 +2,7 @@ import queue
 import threading
 import unittest
 
-from resilience import (Breaker, Bulkhead, BulkheadFull, CircuitOpen, Deadline, DeadlineExceeded, FakeClock, IdempotencyStore, KeyInUse,
+from resilience import (RealClock, StoreFull, Breaker, Bulkhead, BulkheadFull, CircuitOpen, Deadline, DeadlineExceeded, FakeClock, IdempotencyStore, KeyInUse,
                         KeyReuse, Request, RetryBudget, RetryBudgetExhausted, RetryPolicy, Shed, Shedder, backoff, breaker_call,
                         bulkhead_call, hedge, new_key, retry, CLOSED, OPEN)
 from resilience import metrics
@@ -172,9 +172,9 @@ class T(unittest.TestCase):
 
     def test_deadline_header_round_trip_never_extends(self):
         d = Deadline.after(5000.0, 1.234567)
-        self.assertLessEqual(Deadline.from_timeout_header(5000.0, d.timeout_header(5000.0)).at, d.at)
+        self.assertLessEqual(Deadline.from_timeout_header(5000.0, d.timeout_header(5000.0), 3600).at, d.at)
         for bad in ("", "x", "-5", None):
-            self.assertLessEqual(Deadline.from_timeout_header(5000.0, bad).remaining(5000.0), 0)
+            self.assertLessEqual(Deadline.from_timeout_header(5000.0, bad, 3600).remaining(5000.0), 0)
 
     def test_breaker_opens_after_threshold(self):
         clk, f = FakeClock(), FakeDown(always(10))
@@ -357,13 +357,14 @@ class T(unittest.TestCase):
 
     def test_hedge_fires_after_delay_and_cancels_loser(self):
         clk, calls, lock = FakeClock(), [0], threading.Lock()
-        loser_cancelled, primary_in = threading.Event(), threading.Event()
+        loser_cancelled, primary_in, primary_cancel = threading.Event(), threading.Event(), []
 
         def call(dl, cancelled):
             with lock:
                 calls[0] += 1
                 mine = calls[0]
             if mine == 1:  # the primary hangs until cancelled
+                primary_cancel.append(cancelled)
                 primary_in.set()
                 cancelled.wait()
                 loser_cancelled.set()
@@ -378,6 +379,7 @@ class T(unittest.TestCase):
         clk.advance(0.08)
         t.join()
         self.assertEqual(res, [7])
+        self.assertTrue(primary_cancel[0].is_set(), "hedge returned without cancelling the loser")  # set before return, no waiting
         self.assertTrue(loser_cancelled.wait(5))
 
     def test_hedge_not_launched_when_primary_answers_first(self):
@@ -413,6 +415,138 @@ class T(unittest.TestCase):
             fn(*a)
         except Exception:
             pass
+
+    def test_retry_budget_concurrent_withdraw_never_overdraws(self):
+        import sys
+        k, workers = 100, 16
+        b = RetryBudget(1, k)
+        for _ in range(k):
+            b.deposit()
+        won, lock = [0], threading.Lock()
+        old = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)  # switch threads between the check and the decrement as often as the interpreter allows
+        self.addCleanup(sys.setswitchinterval, old)
+
+        def hammer():
+            n = 0
+            for _ in range(2000):
+                if b.withdraw():
+                    n += 1
+            with lock:
+                won[0] += n
+        ts = [threading.Thread(target=hammer, daemon=True) for _ in range(workers)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(won[0], k)
+
+    def test_retry_budget_withdraw_interleaved_at_the_check_never_overdraws(self):
+        class Interleaved(RetryBudget):
+            """Parks the first two readers of `tokens` at a barrier, so both see the same balance before either spends it: with the lock the
+            second reader cannot get in (the barrier times out, a bounded real wait); without it both withdraw."""
+            def __init__(self):
+                self._t, self._reads = 0.0, 99
+                self._barrier = threading.Barrier(2, timeout=0.3)
+                super().__init__(1, 10)
+
+            @property
+            def tokens(self):
+                v = self._t
+                if self._reads < 2:
+                    self._reads += 1
+                    try:
+                        self._barrier.wait()
+                    except threading.BrokenBarrierError:
+                        pass
+                return v
+
+            @tokens.setter
+            def tokens(self, v):
+                self._t = v
+        b = Interleaved()
+        b.tokens = 1.0
+        b._reads = 0
+        won, lock = [0], threading.Lock()
+
+        def one():
+            if b.withdraw():
+                with lock:
+                    won[0] += 1
+        ts = [threading.Thread(target=one, daemon=True) for _ in range(2)]
+        for x in ts:
+            x.start()
+        for x in ts:
+            x.join()
+        self.assertEqual(won[0], 1, "one token was spent twice")
+
+    def test_idempotency_store_evicts_expired_on_insert(self):
+        clk = FakeClock()
+        s = IdempotencyStore(clk, 10)
+        most = 0
+        for i in range(10000):
+            s.do("key-%d" % i, "fp", lambda: i)
+            most = max(most, len(s))
+            clk.advance(1)  # one key per second, each lives 10 s: at most 11 are live
+        self.assertLessEqual(most, 11)
+        clk.advance(3600)
+        s.do("last", "fp", lambda: 0)
+        self.assertEqual(len(s), 1)
+
+    def test_idempotency_store_cap_refuses_new_keys_not_live_ones(self):
+        clk = FakeClock()
+        s = IdempotencyStore(clk, 60, max_entries=3)
+        for i in range(3):
+            s.do("k%d" % i, "fp", lambda: i)
+        with self.assertRaises(StoreFull):
+            s.do("new", "fp", lambda: 9)
+        ran = []
+        self.assertEqual(s.do("k0", "fp", lambda: ran.append(1)), 0)  # a live key survives the cap and does not run again
+        self.assertEqual(ran, [])
+        clk.advance(120)
+        s.do("new", "fp", lambda: 9)
+
+    def test_bulkhead_timers_stopped_when_admitted_early(self):
+        base = set(threading.enumerate())
+        clk = FakeClock()
+        b = Bulkhead(clk, 1, 1)
+        for _ in range(1000):
+            hold, entered = threading.Event(), threading.Event()
+            h = threading.Thread(target=bulkhead_call, args=(b, dl_for(clk, 3600), lambda dl: (entered.set(), hold.wait())), daemon=True)
+            h.start()
+            entered.wait()
+            w = threading.Thread(target=bulkhead_call, args=(b, dl_for(clk, 3600), FakeDown()), daemon=True)
+            w.start()
+            clk.wait_timers(1)  # the waiter is parked on its deadline timer
+            hold.set()
+            h.join()
+            w.join()  # admitted early
+        self.assertEqual(clk.pending(), 0, "deadline timers outlived the waits that admitted early")
+        # the real clock: a timer that is cancelled must give its thread back
+        real = RealClock()
+        handles = [real.after(3600) for _ in range(1000)]
+        for x in handles:
+            x.cancel()
+        self.assertTrue(all(x.timer.finished.is_set() for x in handles), "a cancelled timer is still armed")
+        for x in handles:
+            x.timer.join()
+        self.assertEqual(set(threading.enumerate()) - base, set())
+
+    def test_hedge_timers_and_goroutines_do_not_leak(self):
+        base = set(threading.enumerate())
+        clk = FakeClock()
+        for _ in range(1000):
+            hedge(clk, Request(idempotent=True), dl_for(clk, 3600), 1.0, lambda dl, c: 1)
+        self.assertEqual(clk.pending(), 0, "hedge timers outlived the calls that completed early")
+        for t in set(threading.enumerate()) - base:
+            t.join(5)  # the attempt threads end by themselves: wait for them, do not sleep
+        self.assertEqual(set(threading.enumerate()) - base, set())
+
+    def test_deadline_header_is_clamped(self):
+        self.assertEqual(Deadline.from_timeout_header(5000.0, str(10 * 3600 * 1000), 30).remaining(5000.0), 30)
+        self.assertEqual(Deadline.from_timeout_header(5000.0, "9" * 30, 30).remaining(5000.0), 30)
+        self.assertEqual(Deadline.from_timeout_header(5000.0, "5000", 30).remaining(5000.0), 5.0)
+        self.assertLessEqual(Deadline.from_timeout_header(5000.0, "5000", 0).remaining(5000.0), 0)
 
     def test_metrics_emitted(self):
         o, clk = Rec(), FakeClock()

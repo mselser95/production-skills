@@ -21,23 +21,25 @@ def hedge(clock, req, dl, delay, call, budget=None, obs=None):
                 results.put((False, err))
         threading.Thread(target=run, daemon=True).start()
 
-    clock.after(delay, lambda: results.put((None, None)))  # registered BEFORE the primary starts
-    launch()
-    outstanding, launched = 1, 1
-    last = None
-    while outstanding > 0:
-        ok, v = results.get()
-        if ok is None:  # the delay elapsed
-            if launched < 2 and (budget is None or budget.withdraw()):
-                metrics.inc(obs, metrics.HEDGES)
-                launch()
-                outstanding += 1
-                launched += 1
-            continue
-        outstanding -= 1
-        if ok:
-            cancelled.set()
-            return v
-        last = v
-    cancelled.set()
-    raise last
+    timer = clock.after(delay, lambda: results.put((None, None)))  # registered BEFORE the primary starts
+    try:
+        launch()
+        outstanding, launched = 1, 1
+        last = None
+        while outstanding > 0:
+            ok, v = results.get()
+            if ok is None:  # the delay elapsed
+                if launched < 2 and (budget is None or budget.withdraw()):
+                    metrics.inc(obs, metrics.HEDGES)
+                    launch()
+                    outstanding += 1
+                    launched += 1
+                continue
+            outstanding -= 1
+            if ok:
+                return v
+            last = v
+        raise last
+    finally:
+        timer.cancel()  # the timer must not outlive the call
+        cancelled.set()  # and the loser is told to stop, whichever way we leave

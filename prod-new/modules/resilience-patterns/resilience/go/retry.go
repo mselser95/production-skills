@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -28,19 +29,26 @@ func mayRetry(req Request) bool { return req.Idempotent || req.IdempotencyKey !=
 type Call[T any] func(ctx context.Context, dl Deadline) (T, error)
 
 // RetryBudget caps retries at a fraction of traffic: each first attempt deposits `ratio` of a token, each retry withdraws one.
+// Safe for concurrent use: a budget is shared by every caller of a dependency, and an unsynchronised Withdraw lets concurrent callers overdraw it.
 type RetryBudget struct {
-	ratio, max, tokens float64
+	ratio, max float64
+	mu         sync.Mutex
+	tokens     float64
 }
 
 func NewRetryBudget(ratio, max float64) *RetryBudget { return &RetryBudget{ratio: ratio, max: max} }
 
 func (b *RetryBudget) Deposit() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.tokens += b.ratio; b.tokens > b.max {
 		b.tokens = b.max
 	}
 }
 
 func (b *RetryBudget) Withdraw() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.tokens < 1 {
 		return false
 	}

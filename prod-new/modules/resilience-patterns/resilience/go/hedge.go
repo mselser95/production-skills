@@ -25,7 +25,8 @@ func Hedge[T any](ctx context.Context, clock Clock, req Request, dl Deadline, de
 			ch <- res{v, err}
 		}()
 	}
-	timer := clock.After(delay) // registered BEFORE the primary starts, so a test can see "no timer" once the primary is in
+	timer, stopTimer := clock.NewTimer(delay) // registered BEFORE the primary starts, so a test can see "no timer" once the primary is in
+	defer stopTimer()
 	launch()
 	outstanding, launched := 1, 1
 	var last res

@@ -28,9 +28,13 @@ class Deadline:
         return str(max(0, int(self.remaining(now) * 1000)))
 
     @classmethod
-    def from_timeout_header(cls, now, h):
+    def from_timeout_header(cls, now, h, max_budget):
+        """Rebuild a deadline from an INCOMING header, which the sender controls. Malformed or negative is expired, never infinite, and the
+        budget is CLAMPED to max_budget seconds (a caller asking for 10 hours must not hold a slot that long). max_budget <= 0 fails closed."""
         try:
             ms = int(h)
         except (TypeError, ValueError):
             ms = 0
-        return cls(now + max(0, ms) / 1000.0)
+        if ms < 0 or max_budget <= 0:
+            ms = 0
+        return cls(now + min(ms / 1000.0, max_budget if max_budget > 0 else 0))

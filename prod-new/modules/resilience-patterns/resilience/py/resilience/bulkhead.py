@@ -36,6 +36,7 @@ class Bulkhead:
                 self._free -= 1
             finally:
                 self._waiting -= 1
+                expired.cancel()  # admitted early or not, the timer must not outlive the wait
 
     def _wake(self):
         with self._cv:
