@@ -17,8 +17,10 @@ a=replication-lag-reads.md; b=cache-aside-invalidation.md
 # Cases are queued and run in ONE python process at the end (the interpreter start dominated the run time).
 Q="$tmp/queue"; : > "$Q"
 enq() { local x; for x in "$@"; do printf '%s\037' "$x"; done >> "$Q"; printf '\n' >> "$Q"; }
-# expect NAME WANT DIR [lint args]: rc != 0, WANT in the output, and the summary line present
+# expect NAME WANT DIR [lint args]: rc == 1 (a finding), WANT in the output, and the summary line present
 expect() { local name="$1" want="$2" d="$3"; shift 3; enq neg "$name" "$want" "$d" "$@"; }
+# refuse NAME WANT DIR [lint args]: rc == 2 (refused, nothing checked: never 1, never 0), WANT in the output
+refuse() { local name="$1" want="$2" d="$3"; shift 3; enq refuse "$name" "$want" "$d" "$@"; }
 # accepts NAME DIR [lint args]: rc == 0
 accepts() { local name="$1" d="$2"; shift 2; enq pos "$name" "" "$d" "$@"; }
 # exact NAME WANT DIR [lint args]: rc == 0 and the output is exactly WANT
@@ -35,8 +37,9 @@ mutant() {
 
 exact control "card-lint: 2 ok" "$fx" --index "$idx"
 accepts "control --no-index" "$fx" --no-index
-expect no-index-flag "no cite index" "$fx"
-expect index-unreadable "unreadable" "$fx" --index "$tmp/none.tsv"
+refuse no-index-flag "no cite index" "$fx"
+refuse index-unreadable "unreadable" "$fx" --index "$tmp/none.tsv"
+refuse usage-no-dir "usage: card-lint.py" "$tmp/no-such-dir" --index "$idx"
 printf 'paper:other\tx\n' > "$tmp/idx2.tsv"
 expect cite-not-in-index2 "is not a row of the index" "$fx" --index "$tmp/idx2.tsv"
 
@@ -293,7 +296,7 @@ expect module-ids-from-tree 'unknown module id db-postgres' "$tmp/mods" --index 
 wait
 printf '{"name": "x"}\n' > "$tmp/m/noid/module.json"
 expect module-json-without-id 'module.json unreadable or without id' "$tmp/mods" --index "$idx" --modules "$tmp/m"
-mkdir -p "$tmp/empty"; expect empty-dir 'no cards' "$tmp/empty" --index "$idx"
+mkdir -p "$tmp/empty"; refuse empty-dir 'no cards' "$tmp/empty" --index "$idx"
 
 # HTML comments are not card content; index.tsv/ledger only at the top; tab in a header value; module tree defects
 mutant commented-cite $a '/^- Route/s/ \[cite: .*$/ <!-- & -->/' 'Choose bullet without [cite'
@@ -454,7 +457,8 @@ for rec in open(sys.argv[2], encoding="utf-8").read().split("\n"):
     with contextlib.redirect_stdout(buf):
         rc = m.main([d] + args)
     out = buf.getvalue().strip()
-    good = {"neg": rc != 0 and want in out and "card-lint: " in out,
+    good = {"neg": rc == 1 and want in out and "card-lint: " in out,
+            "refuse": rc == 2 and want in out and "card-lint: " in out,
             "pos": rc == 0, "exact": rc == 0 and out == want}[kind]
     if good:
         ok += 1

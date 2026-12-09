@@ -1189,12 +1189,12 @@ ref a10_evil_prefix "curl -fsS -o /dev/null http://localhost.evil.example/health
 ref a10_remote_http "curl -fsS -o /dev/null http://example.invalid/healthz"
 ref a10_https_retry "curl -fsS --retry 5 -o /dev/null https://example.invalid/healthz"
 
-# MISSING TEST 1: an awk that fails must exit 3 with the message, never green
+# MISSING TEST 1: an awk that fails must exit 2 (the common "nothing checked", never the old 3) with the message, never green
 awk_failure_case() {
   local o rc
   mkdir -p "$T/stubbin"; printf '#!/bin/sh\necho "awk: simulated failure" >&2\nexit 2\n' > "$T/stubbin/awk"; chmod +x "$T/stubbin/awk"
   o="$(PATH="$T/stubbin:$PATH" bash "$GATE" "$REAL" 2>&1)"; rc=$?
-  [[ $rc == 3 ]] && grep -qF "INTERNAL ERROR -- no summary produced" <<<"$o"; check "a failing awk exits 3 with the internal-error message" $?
+  [[ $rc == 2 ]] && grep -qF "INTERNAL ERROR -- no summary produced" <<<"$o"; check "a failing awk exits 2 with the internal-error message" $?
 }
 awk_failure_case
 rm -rf "$T/stubbin"

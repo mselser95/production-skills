@@ -11,6 +11,8 @@
 #   dropped and named on stderr ("dropped (no longer in the list): ..."). Without the flag the behaviour is as described above (every suite needs a line).
 #   A KEPT row may be STALE (the suite changed since it was weighed): stderr says "kept N / measured M / dropped D". A malformed row in the
 #   existing table is an error (exit 2); duplicate rows: the last wins.
+# Exit: 0 the table was written; 2 on every failure (usage, an unresolved list, a suite with no line, a malformed row): a generator
+# has no "rule broken" outcome, so it has no 1, and nothing is written on a 2.
 # provenance: candidate; ttl: 2027-03-03
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2

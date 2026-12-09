@@ -82,7 +82,7 @@ cd "$root" && root=$(pwd -P) && cd "$root" || exit 2
 
 case ${LINT_JOBS:-1} in *[!0-9]*) echo "lint: LINT_JOBS must be an integer" >&2; exit 2 ;; esac
 [ "${LINT_JOBS:-1}" -ge 1 ] || { echo "lint: LINT_JOBS must be >= 1" >&2; exit 2; }
-if [ -n "${LINT_PARALLEL_TEST_TERM_AFTER_FORK:-}" ] && [ -n "${MAKELEVEL:-}" ]; then echo "lint: LINT_PARALLEL_TEST_TERM_AFTER_FORK is test-only" >&2; exit 64; fi # MUT:seamrefuse
+if [ -n "${LINT_PARALLEL_TEST_TERM_AFTER_FORK:-}" ] && [ -n "${MAKELEVEL:-}" ]; then echo "lint: LINT_PARALLEL_TEST_TERM_AFTER_FORK is test-only" >&2; exit 2; fi # MUT:seamrefuse
 TMO=${LINT_FILE_TIMEOUT:-60}
 case $TMO in '' | *[!0-9]*) echo "lint: LINT_FILE_TIMEOUT must be an integer" >&2; exit 2 ;; esac
 [ "$TMO" -ge 1 ] || { echo "lint: LINT_FILE_TIMEOUT must be >= 1" >&2; exit 2; }

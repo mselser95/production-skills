@@ -12,7 +12,8 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
   Library-wide [own:] checks over CARDS_DIR (rules in SCHEMA.md "Reasons"): no tail of >= 4 words shared by more than
   TAIL_MAX reasons, and filler reasons capped by '# max-filler: N' in CARDS_DIR/ratchet.tsv (absent = 0).
   --modules DIR  module tree (default: <repo>/prod-new/modules); ids are read from each module.json
-Always prints one summary line ("card-lint: N ok" / "card-lint: N findings"); exit 0 only with no finding.
+Always prints one summary line ("card-lint: N ok" / "card-lint: N findings"); exit 0 only with no finding, 1 findings, 2 refused (usage, unreadable or
+missing index, no cards, no modules, an internal error): nothing was checked, which is never a pass.
 """
 import hashlib, json, os, re, sys
 
@@ -632,8 +633,17 @@ def check_card(rel, hdr, body, ctx, findings):
             add("quoted span of %d words (max %d)" % (w, MAX_QUOTE_WORDS))
 
 
+REFUSED = []  # findings that mean "nothing was checked": exit 2, never 1
+
+
+def refuse(findings, msg):
+    findings.append(msg)
+    REFUSED.append(msg)
+
+
 def run(argv, findings):
-    del OWNS[:]  # one run, one library (the selftest runs many lints in one process)
+    del OWNS[:]
+    del REFUSED[:]  # one run, one library (the selftest runs many lints in one process)
     dump = False
     also, mods, args, idx, noidx, i = [], os.path.join(HERE, "..", "prod-new", "modules"), [], None, False, 0
     while i < len(argv):
@@ -651,7 +661,7 @@ def run(argv, findings):
         else:
             args.append(a); i += 1
     if len(args) != 1 or not os.path.isdir(args[0]):
-        findings.append("usage: card-lint.py CARDS_DIR (--index TSV | --no-index) [--also DIR] [--modules DIR]")
+        refuse(findings, "usage: card-lint.py CARDS_DIR (--index TSV | --no-index) [--also DIR] [--modules DIR]")
         return 0
     index = None
     if idx is not None:
@@ -659,13 +669,13 @@ def run(argv, findings):
             with open(idx, encoding="utf-8") as f:
                 index = {l.split("\t")[0].strip() for l in f.read().split("\n") if l.strip() and not l.startswith("#")}
         except (OSError, UnicodeDecodeError):
-            findings.append("index %s unreadable" % idx)
+            refuse(findings, "index %s unreadable" % idx)
             return 0
     elif not noidx:
-        findings.append("no cite index: pass --index TSV (or --no-index explicitly)")
+        refuse(findings, "no cite index: pass --index TSV (or --no-index explicitly)")
     mids = module_ids(mods, findings)
     if not mids:
-        findings.append("no modules found under %s" % mods)
+        refuse(findings, "no modules found under %s" % mods)
         mids = set()
     seen, parsed, n, sup = {}, [], 0, {}
     for d in [args[0]] + also:
@@ -718,7 +728,7 @@ def run(argv, findings):
                 findings.append("%s: superseded_by is itself or forms a cycle" % rel)
                 break
     if n == 0:
-        findings.append("%s: no cards" % args[0])
+        refuse(findings, "%s: no cards" % args[0])
     elif parsed:
         library_own_checks(args[0], parsed, findings)
         near_copy_check(parsed, findings)
@@ -730,7 +740,7 @@ def main(argv):
     try:
         n = run(argv, findings)
     except Exception as e:  # never a traceback
-        findings.append("internal error: %s: %s" % (type(e).__name__, e))
+        refuse(findings, "internal error: %s: %s" % (type(e).__name__, e))
         n = 0
     for x in DUMP:
         print(x)
@@ -738,7 +748,7 @@ def main(argv):
         print("FINDING " + x)
     if findings:
         print("card-lint: %d findings" % len(findings))
-        return 1
+        return 2 if REFUSED else 1
     print("card-lint: %d ok" % n)
     return 0
 

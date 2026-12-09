@@ -65,7 +65,8 @@
 #    convention: first-party actions stay on a major tag, e.g. actions/checkout@v4) must be `@<40 lowercase hex>`; a tag or
 #    branch is mutable, and the action runs with the job's token. Local (./) and docker:// refs are not judged here. A trailing
 #    `# vX.Y.Z` comment records the tag. Reported as file:line, like the other findings.
-# R4 FAIL CLOSED. No workflow files: exit 2. Unreadable file or awk/grep missing: exit 3.
+# R4 FAIL CLOSED. No workflow files: exit 2. Unreadable file or awk/grep missing, or no summary produced (an internal error): exit 2, the common
+#    "nothing was checked" (it was 3 until the exit contract was aligned; a 3 now means nothing).
 #    run/steps keys the line parser did not read (flow or JSON style): refused. A workflow whose steps are all
 #    `uses:` is accepted (uses steps count as read steps).
 #
@@ -774,7 +775,7 @@ fi
 grep -v '^SUMMARY ' <<<"$out" >&2
 if [[ -z "$sum" ]]; then
   echo "template-workflow-pins: INTERNAL ERROR -- no summary produced (rc=$rc); refusing to report clean" >&2
-  exit 3
+  exit 2
 fi
 if (( rc != 0 )); then
   echo "template-workflow-pins: FAIL -- ${sum#SUMMARY }" >&2
