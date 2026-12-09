@@ -98,6 +98,9 @@ mkstub() {
     # what it always was: it writes a profile for -coverprofile and exits 0.
     cat <<'EOS'
 [ -z "${STUB_LOG:-}" ] || echo "go $*" >> "$STUB_LOG"
+# `go list -m` answers one module path, as a real unit's go.mod does: changed-line-coverage.sh refuses an empty or
+# multi-line answer (a multi-module go.work), so a stub that printed nothing would read as a refusal
+if [ "$1" = list ] && [ "$2" = -m ]; then echo "${STUB_MODULE:-example.com/stub}"; exit 0; fi
 if [ "$1" = tool ] && [ "$2" = covdata ]; then
   for a in "$@"; do case "$a" in -i=*) in_dir="${a#-i=}";; -o=*) out="${a#-o=}";; esac; done
   [ -z "${STUB_LOG:-}" ] || echo "covdata-in $in_dir" >> "$STUB_LOG"
