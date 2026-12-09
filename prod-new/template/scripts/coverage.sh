@@ -92,7 +92,15 @@ fi
 # "covered" if ANY of those entries has a non-zero count -- matching what
 # `go tool cover -func` itself does when it merges the profile.
 if [[ -f "${floors_file}" ]]; then
-  module_path="$(go list -m)"
+  # The module of THIS directory's go.mod, independent of any go.work above
+  # or beside it: with a workspace of several `use` entries a plain
+  # `go list -m` prints one module per line, which awk -v rejects ("newline in
+  # string"). Only this lookup leaves the workspace; `go test` above keeps it.
+  module_path="$(GOWORK=off go list -m 2>/dev/null || true)"
+  if [[ -z "${module_path}" || "${module_path}" == *$'\n'* ]]; then
+    echo "coverage: refusing: 'GOWORK=off go list -m' must print exactly one module path (the go.mod in $(pwd)), got: ${module_path:-<nothing>}" >&2
+    exit 1
+  fi
   perpkg_out="$(mktemp)"
   trap 'rm -f "${perpkg_out}"' EXIT
 

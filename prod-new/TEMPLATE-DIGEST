@@ -7,17 +7,17 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 51d9eae18feed599905c3c26022a118b529b0ed8b8b68c242babc5d1067ba66f
-short: 51d9eae18fee
+digest: ceeb8b4f97f588ef6f0b5e7ae740647917adc37b058ae65bb7a6dd2a91e753b6
+short: ceeb8b4f97f5
 files: 40
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
   scripts/acceptance-coverage.sh: 2b190b383dc407482d9cecea8c88d74d77917c196f3d34c9a00a947b80348a31
   scripts/acceptance-gap.sh: e9a1b187c4de2e924621e9cf94dab2ad23697c3a61493b91f4934a0c725f9bc2
-  scripts/changed-line-coverage.sh: 7c756c5181277b284ee61a87153115f0e8e9c6a2abf1dc8ccc8841d02473be6c
+  scripts/changed-line-coverage.sh: babe7b2afa8574e031784bf89f35042f6c9cd9ffc8b293c6b4d6cbc660f75b5c
   scripts/check-registries.sh: e7ff0d459fb6455cb77f78808bcd6968f4f9c43155a96e30119e644719464978
   scripts/check-template-drift.sh: 2dd8f30ac4bbe0fcd8bca07b2c3a1b432de6157310171fe7f08a38c30f560a7b
-  scripts/coverage.sh: 9ca791aaa31b8ce26ea7ede20c81d2085dffac5fdca0409f971530f3c64a19cd
+  scripts/coverage.sh: 23bae47778d57a76fd25c704e241082ecb4d48902d17b4c4c6e7acc9836fb13b
   scripts/error-handling-fitness.sh: 0f9663990b5f71165690c74fc461698aa7279ba4d22f9736fcc5ce94c6dffe07
   scripts/gate-hygiene-fitness.sh: 5e1898cc257dc63ba7dfa4d4d4510123f60d81136e4bfb7a03aed69d5f9ed1db
   scripts/gate-run.sh: 129bf396e14b711dd7e50fd2a0b50b806dac37e5fc2cf4b44099794efa66d5b0
@@ -34,10 +34,10 @@ per_file:
   scripts/tests/changed-line-coverage-golden/empty-variable.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/normal.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/profile-missing.golden: 5ab4818318c592b2a149d2c667d0b3e7fdf155a7b5388f34ceda3a05f19939c0
-  scripts/tests/changed-line-coverage-selftest.sh: 60a9a3190cc027a3b8725196bc88174e971c1d403b737713bd472d102ecc56f3
+  scripts/tests/changed-line-coverage-selftest.sh: 95a6a12715980ff5fc7b631827d8d279e3c7c072a7234ec45d691b60604f0233
   scripts/tests/check-registries-selftest.sh: fd7ac9e58b71ad527ececbeb4a1ecfa7e0afe09223c61544f97fa6b333669b59
   scripts/tests/check-template-drift-selftest.sh: a7574232f9d77a1442f73f09aba97ae29dfa7097197e5cc1ab85b741d1196380
-  scripts/tests/coverage-ratchet-selftest.sh: aad5c4d270f7ebdf3976b9953e38f6995b6dc9a2701d70cc1ad77a10659c1b0b
+  scripts/tests/coverage-ratchet-selftest.sh: db7473854fdcb48a55f4bc4c82629ae4e21b5ed3e4aa91532cbfa4ab03cd1030
   scripts/tests/error-handling-fitness-selftest.sh: acc1c954c6c64770dd6b71a818045d5eec32e0f86f257d42e1ee461975ea41fb
   scripts/tests/gate-run-selftest.sh: 4ec340bb14acad3e719e105bd79176dcac4c6d42b70b8c949698a5e0811e715c
   scripts/tests/kill-durability-state-selftest.sh: 1b7e76d14713cafddeaf627fcd9da2bc0ccb07c5617d42ed5d9bc8676ba695ba

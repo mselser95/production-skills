@@ -198,6 +198,40 @@ RUN_OUT="$(cd "${fixture}" && COVERAGE_MIN=0 COVERAGE_FLOORS=scripts/coverage-fl
 RUN_RC=$?
 expect "D skip is stated" "per-package coverage ratchet: SKIPPED" present
 
+# F. a go.work with SEVERAL `use` entries. A plain `go list -m` then prints one
+# module per line, awk -v rejects it ("newline in string") and the ratchet block
+# dies; the script must take the module of its own go.mod (GOWORK=off) while
+# `go test` keeps the workspace. Measured on crm-hub apps/hub-api (`.`,
+# ./jobs/go/core, ./jobs/go/pgx).
+echo "F. go.work with three modules -- the ratchet completes and attributes packages to the main module"
+mkdir -p "${fixture}/jobs/core" "${fixture}/jobs/pgx"
+printf 'module example.com/jobs/core\n\ngo 1.22\n' > "${fixture}/jobs/core/go.mod"
+printf 'module example.com/jobs/pgx\n\ngo 1.22\n' > "${fixture}/jobs/pgx/go.mod"
+printf 'package core\n' > "${fixture}/jobs/core/core.go"
+printf 'package pgx\n' > "${fixture}/jobs/pgx/pgx.go"
+printf 'go 1.22\n\nuse (\n\t.\n\t./jobs/core\n\t./jobs/pgx\n)\n' > "${fixture}/go.work"
+if [[ "$(cd "${fixture}" && go list -m | wc -l | tr -d ' ')" -ne 3 ]]; then
+  echo "  FAIL F: the fixture workspace does not list three modules, so the case proves nothing" >&2
+  failures=$((failures + 1))
+fi
+sed 's/GOWORK=off go list -m/go list -m/' "${fixture}/scripts/coverage.sh" > "${fixture}/scripts/coverage-plain-list.sh"
+if diff -q "${fixture}/scripts/coverage.sh" "${fixture}/scripts/coverage-plain-list.sh" >/dev/null; then
+  echo "  FAIL F: the plain-go-list variant is identical to the real script, so the mutation proves nothing" >&2
+  failures=$((failures + 1))
+fi
+run coverage.sh 0 "${BOTH_PASS_FLOORS}"
+expect "F ratchet completed under go.work" "per-package coverage ratchet: all packages at/above their floor" present
+expect "F no awk newline error"          "newline in string" absent
+expect "F packages named relative to the main module (no unfloored full-path package)" "NO floor" absent
+expect_rc "F exits zero" 0
+run coverage.sh 0 "${BAD_BELOW_FLOORS}"
+expect "F a package below its floor is still caught" "bad is" present
+expect_rc "F below-floor exits non-zero" 1
+echo "F'. the same case against plain \`go list -m\` -- proves F can fail"
+run coverage-plain-list.sh 0 "${BOTH_PASS_FLOORS}"
+expect "F' ratchet does not complete (the defect)" "per-package coverage ratchet: all packages at/above their floor" absent
+rm -f "${fixture}/go.work" "${fixture}/scripts/coverage-plain-list.sh"
+
 # --------------------------------------------------------------------------
 # E. verify-standard.sh's coverage-ratchet ROW -- the second half of the defect
 #
@@ -280,4 +314,4 @@ if [[ "${failures}" -ne 0 ]]; then
   echo "coverage-ratchet-selftest: FAIL -- ${failures} assertion(s) failed" >&2
   exit 1
 fi
-echo "coverage-ratchet-selftest: PASS -- 9 case(s): 4 driving coverage.sh, 5 driving the probe's row chain, plus the regressed variant proving case A can fail"
+echo "coverage-ratchet-selftest: PASS -- 10 case(s): 5 driving coverage.sh, 5 driving the probe's row chain, plus the regressed variants proving cases A and F can fail"

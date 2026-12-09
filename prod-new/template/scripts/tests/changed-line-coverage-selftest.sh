@@ -234,6 +234,43 @@ if ! cmp -s "$script" "$top/scripts/changed-line-coverage.sh"; then
   else fail "(viii-d) mutant without --relative not caught (nested: $m_nest | top: $m_top)"; fi
 else fail "(viii-d) the mutation did not change the script"; fi
 
+# (ix) a go.work with several `use` entries. A plain `go list -m` prints one module per line there, the
+# prefix strip never matches, and every changed line silently vanishes from the measurement (0/0). The
+# script must ask for its own go.mod's module (GOWORK=off). The stub below behaves like the toolchain:
+# the workspace's modules unless GOWORK=off, then only the go.mod of the directory.
+mkdir -p "$tmp/bin3"
+cat > "$tmp/bin3/go" <<'STUB'
+#!/bin/sh
+[ "$1" = list ] || exit 1
+awk '/^module/{print $2}' go.mod
+if [ -f go.work ] && [ "${GOWORK:-}" != off ]; then printf 'pgjobs/core\npgjobs/pgx\n'; fi
+STUB
+chmod +x "$tmp/bin3/go"
+ws="$tmp/ws"; mkrepo "$ws" "" || { echo "changed-line-coverage selftest: go.work fixture could not be built"; exit 1; }
+printf 'go 1.21\n\nuse (\n\t.\n\t./jobs/core\n\t./jobs/pgx\n)\n' > "$ws/go.work"
+wrun() { ( cd "$ws" && env PATH="$tmp/bin3:$PATH" CHANGED_LINE_COVERAGE_BASE=base COVERAGE_OUT=cover.out bash scripts/changed-line-coverage.sh 2>&1 ); }
+o_ws="$(wrun)"
+if [[ "$o_ws" == "$want8" ]]; then ok "(ix) under a three-module go.work the changed covered lines still match ($o_ws)"
+else fail "(ix) go.work fixture (got: $o_ws | want: $want8)"; fi
+# MUTANT: plain `go list -m` -> the workspace's three lines break the prefix -> never the 4/6 above.
+sed 's/GOWORK=off go list -m/go list -m/' "$script" > "$ws/scripts/changed-line-coverage.sh"
+if ! cmp -s "$script" "$ws/scripts/changed-line-coverage.sh"; then
+  m_ws="$(wrun)"
+  if [[ "$m_ws" != "$want8" ]]; then ok "(ix-b) mutant with plain go list -m under go.work is RED"
+  else fail "(ix-b) mutant with plain go list -m still measured the changed lines"; fi
+else fail "(ix-b) the mutation did not change the script"; fi
+cp "$script" "$ws/scripts/changed-line-coverage.sh"
+# refusal: a toolchain that prints two modules even for GOWORK=off must be refused, not measured.
+printf '#!/bin/sh\n[ "$1" = list ] || exit 1\nprintf "a/x\\nb/y\\n"\n' > "$tmp/bin3/go"
+o_ref="$(wrun)"
+o_ref_rc="$( cd "$ws" && env PATH="$tmp/bin3:$PATH" CHANGED_LINE_COVERAGE_BASE=base COVERAGE_OUT=cover.out bash scripts/changed-line-coverage.sh >/dev/null 2>&1; echo $? )"
+if [[ "$o_ref_rc" == 2 && "$o_ref" == *"refusing: 'GOWORK=off go list -m' must print exactly one module path"* ]]; then ok "(ix-c) a multi-line module answer is refused loudly (exit 2)"
+else fail "(ix-c) multi-line answer (rc=$o_ref_rc) $o_ref"; fi
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin3/go"
+o_empty_rc="$( cd "$ws" && env PATH="$tmp/bin3:$PATH" CHANGED_LINE_COVERAGE_BASE=base COVERAGE_OUT=cover.out bash scripts/changed-line-coverage.sh >/dev/null 2>&1; echo $? )"
+if [[ "$o_empty_rc" == 2 ]]; then ok "(ix-d) an empty module answer is refused loudly (exit 2)"
+else fail "(ix-d) empty answer (rc=$o_empty_rc)"; fi
+
 if (( bad )); then echo "changed-line-coverage selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
 if (( pass == 0 )); then echo "changed-line-coverage selftest: ZERO cases ran"; exit 1; fi
 echo "changed-line-coverage selftest: ok -- $pass case(s)"
