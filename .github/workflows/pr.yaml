@@ -67,7 +67,7 @@ jobs:
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
       EVIDENCE_SHARDS: "8"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -113,7 +113,7 @@ jobs:
       # fall back to the newest older entry for the same OS and Go version.
       - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)
         id: go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: prod-new/template/go.mod
           cache: false
@@ -124,7 +124,7 @@ jobs:
 
       - name: restore the Go build cache (read-only on PRs)
         id: gocache-restore
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ steps.gocache.outputs.dir }}
           key: gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.mod', '**/go.sum') }}
@@ -191,14 +191,14 @@ jobs:
 
       - name: save the Go build cache (master push only, after the trim)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ steps.gocache.outputs.dir }}
           key: ${{ steps.gocache-restore.outputs.cache-primary-key }}
 
       - name: upload this shard's evidence lines and manifest
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: shard-${{ matrix.shard }}
           path: |
@@ -229,7 +229,7 @@ jobs:
       matrix:
         leg: [adapters, core, rows, extras]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: eval harness (hermetic) -- ${{ matrix.leg }}
         run: make eval-leg LEG=${{ matrix.leg }}
 
@@ -254,7 +254,7 @@ jobs:
       # actions/checkout defaults to depth 1, so `gitleaks detect` over history
       # would scan ONE commit and report clean -- a scan whose denominator is a
       # single commit is the zero-inputs shape wearing a green check.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -335,7 +335,7 @@ jobs:
 
       - name: upload the check-fast evidence lines
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fast-lines
           path: |
@@ -384,7 +384,7 @@ jobs:
           PY
 
       # Full depth: the tree identity of every line and the tcb gate read git.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -401,13 +401,13 @@ jobs:
       # lost shard cannot be quietly re-run here. A check-fast gate whose line is missing is
       # executed by `make evidence` itself (and so fails closed if its tools are absent).
       - name: download every shard's evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
 
       - name: download the fast lines
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: fast-lines
           path: ${{ runner.temp }}/fast
@@ -437,6 +437,12 @@ jobs:
           fi
           cat "$f" >> .evidence/results.tsv
           echo "merged $n shards plus the fast lines, $(wc -l < .evidence/results.tsv) lines"
+
+      # TIME BUDGET (benchmarks/time-budget.tsv, U03 of docs/RULES.md). Reads the merged lines of THIS run: a gate over twice its ceiling
+      # fails, naming it; a selftest suite over its limit is only a WARN here (CI suite timings vary up to 5x between runs, the hard
+      # check on suites is the weights table, gate `time-budget`). Runs before `make evidence` and executes nothing.
+      - name: time budget (gates fail over 2x, suites advisory)
+        run: python3 -I -B scripts/time-budget-check.py --results .evidence/results.tsv --run "$EVIDENCE_RUN_ID" --tolerance 2 --advisory-suites
 
       # DIAGNOSTICS ONLY, never a verdict: a suite that dirtied the checkout is recorded +unstable and loses its count, which
       # `make evidence` later reports as NO-COUNT without saying why. Name the suite, the shard and the paths HERE, before that line.
@@ -514,7 +520,7 @@ jobs:
 
       - name: upload the evidence record
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: evidence-${{ github.sha }}
           path: .prod/evidence/*.json
@@ -539,7 +545,7 @@ jobs:
         shard: [0, 1, 2, 3]
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: strace (the tracer needs it)
@@ -606,7 +612,7 @@ jobs:
     # parity + one bootstrap run + one scrape run + a cold pull of two images.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -671,7 +677,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -736,9 +742,9 @@ jobs:
   scaffold:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: prod-new/template/go.mod
           cache: false

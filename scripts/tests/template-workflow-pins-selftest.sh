@@ -38,13 +38,13 @@ fixture sumpipe "curl -sSfL https://example.invalid/i.sh | sh; sha256sum -c i.su
 o="$(bash "$GATE" "$T/sumpipe" 2>&1)"; rc=$?
 [[ $rc == 1 ]] && grep -qF "w.yaml:5:" <<<"$o"; check "other host: pipe + checksum in the step is still a finding" $?
 fixture sumfile "curl -sSfL -o i.sh https://example.invalid/i.sh && sha256sum -c i.sum"
-bash "$GATE" "$T/sumfile" >/dev/null 2>&1; [[ $? == 1 ]]; check "other host: file download + checksum is REFUSED (PS-A6: only a pinned raw URL or a release asset with an in-step echo-sum check is accepted)" $?
+bash "$GATE" "$T/sumfile" >/dev/null 2>&1; rc=$?; r=1; [[ $rc == 1 ]] && r=0; check "other host: file download + checksum is REFUSED (PS-A6: only a pinned raw URL or a release asset with an in-step echo-sum check is accepted)" "$r"
 
 mkdir -p "$T/comment"; printf 'steps:\n  # run: curl https://raw.githubusercontent.com/o/r/main/i.sh | sh\n  - run: echo ok\n' > "$T/comment/w.yaml"
 bash "$GATE" "$T/comment" >/dev/null 2>&1; check "commented-out offending line passes" $?
 
 mkdir -p "$T/empty"; bash "$GATE" "$T/empty" >/dev/null 2>&1; rc=$?
-[[ $rc == 2 ]]; check "empty directory exits 2" $?
+r=1; [[ $rc == 2 ]] && r=0; check "empty directory exits 2" "$r"
 
 bash "$GATE" "$REAL" >/dev/null 2>&1; check "the real template workflows pass" $?
 
@@ -76,7 +76,7 @@ REEXPECT=" \
   a5_ok_jq_assign a5_ok_echo_quoted_nopipe a5_ok_pinned_dotted_pct \
 "
 good() {
-  if [[ "$REEXPECT" == *" $1 "* ]]; then bash "$GATE" "$T/$1" >/dev/null 2>&1; [[ $? == 1 ]]; check "$1: now REFUSED rc=1 (PS-A6 allowlist)" $?
+  if [[ "$REEXPECT" == *" $1 "* ]]; then bash "$GATE" "$T/$1" >/dev/null 2>&1; rc=$?; r=1; [[ $rc == 1 ]] && r=0; check "$1: now REFUSED rc=1 (PS-A6 allowlist)" "$r"
   else bash "$GATE" "$T/$1" >/dev/null 2>&1; check "$1: passes rc=0" $?; fi
 }
 M=https://raw.githubusercontent.com/o/r/main/i.sh
@@ -1189,12 +1189,12 @@ ref a10_evil_prefix "curl -fsS -o /dev/null http://localhost.evil.example/health
 ref a10_remote_http "curl -fsS -o /dev/null http://example.invalid/healthz"
 ref a10_https_retry "curl -fsS --retry 5 -o /dev/null https://example.invalid/healthz"
 
-# MISSING TEST 1: an awk that fails must exit 3 with the message, never green
+# MISSING TEST 1: an awk that fails must exit 2 (the common "nothing checked", never the old 3) with the message, never green
 awk_failure_case() {
   local o rc
   mkdir -p "$T/stubbin"; printf '#!/bin/sh\necho "awk: simulated failure" >&2\nexit 2\n' > "$T/stubbin/awk"; chmod +x "$T/stubbin/awk"
   o="$(PATH="$T/stubbin:$PATH" bash "$GATE" "$REAL" 2>&1)"; rc=$?
-  [[ $rc == 3 ]] && grep -qF "INTERNAL ERROR -- no summary produced" <<<"$o"; check "a failing awk exits 3 with the internal-error message" $?
+  [[ $rc == 2 ]] && grep -qF "INTERNAL ERROR -- no summary produced" <<<"$o"; check "a failing awk exits 2 with the internal-error message" $?
 }
 awk_failure_case
 rm -rf "$T/stubbin"
@@ -1216,8 +1216,8 @@ done
 r5_count_case() {
   local o
   o="$(bash "$GATE" "$T/uses-tag" 2>&1)"
-  [[ "$o" == *"findings=1"* ]]; check "uses-tag: summary counts the R5 finding (findings=1)" $?
-  [[ "$o" != *"findings=0"* ]]; check "uses-tag: summary does not say findings=0 beside a FAIL" $?
+  r=1; [[ "$o" == *"findings=1"* ]] && r=0; check "uses-tag: summary counts the R5 finding (findings=1)" "$r"
+  r=1; [[ "$o" != *"findings=0"* ]] && r=0; check "uses-tag: summary does not say findings=0 beside a FAIL" "$r"
 }
 r5_count_case
 for c in uses-sha uses-local; do
@@ -1225,6 +1225,31 @@ for c in uses-sha uses-local; do
 done
 
 # MISSING TEST 2: the loop-run cases must cover the fixtures declared (counted from the directories, not the loop)
+# Own-workflow scan (PINS_OWN_DIR): full-SHA pin + version comment, no schedule trigger.
+own_case() { # name, expect(0|1), needle, workflow body
+  mkdir -p "$T/own-$1/wf"; printf '%s\n' "$4" > "$T/own-$1/wf/w.yaml"
+  local o rc; o="$(PINS_OWN_DIR="$T/own-$1/wf" bash "$GATE" "$T/pinned" 2>&1)"; rc=$?
+  local ok=1
+  if [[ $2 == 0 ]]; then [[ $rc == 0 ]] && ok=0; else [[ $rc == 1 ]] && grep -qF -- "$3" <<<"$o" && ok=0; fi
+  check "own workflow $1: rc=$2" "$ok"
+}
+OWNHEAD=$'on:\n  pull_request:\njobs:\n  j:\n    runs-on: x\n    steps:'
+own_case clean 0 "" "$OWNHEAD
+      - uses: actions/checkout@$SHA # v4.2.2
+      - uses: ./local
+      - uses: docker://alpine@sha256:abc"
+own_case tag 1 "w.yaml:7: own workflow action not pinned" "$OWNHEAD
+      - uses: actions/checkout@v4"
+own_case shortsha 1 "own workflow action not pinned" "$OWNHEAD
+      - uses: actions/checkout@b254e6d # v4"
+own_case nocomment 1 "without a trailing version comment" "$OWNHEAD
+      - uses: actions/checkout@$SHA"
+own_case schedblock 1 "schedule trigger" $'on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
+own_case schedflow 1 "schedule trigger" $'on: [push, schedule]\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
+own_case schedlist 1 "schedule trigger" $'on:\n  - schedule\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
+# the repo's real own workflows pass
+o="$(bash "$GATE" 2>&1)"; rc=$?; r=1; [[ $rc == 0 ]] && r=0; check "default run (own workflows included) passes" "$r"
+
 coverage_guard() {
   local ndirs; ndirs="$(find "$T" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   if (( n < ndirs || n == 0 )); then echo "FAIL: ran $n case(s) for $ndirs fixture dir(s): a loop ran zero or too few cases" >&2; fail=$((fail+1)); fi

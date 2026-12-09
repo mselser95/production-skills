@@ -76,7 +76,7 @@ that declares its slots, what it requires and what it conflicts with.
 | `cache` | <!-- counts:modules.cache -->2<!-- /counts --> | `cache-redis`, `-memcached` |
 | `infra` | <!-- counts:modules.infra -->3<!-- /counts --> | `infra-terraform`, `-kubernetes`, `-ansible` |
 | `package` | <!-- counts:modules.package -->6<!-- /counts --> | `web-react`, `web-vue`, `mobile-swift`, `mobile-flutter`, `mobile-react-native`, `design-system` |
-| `none` | <!-- counts:modules.none -->4<!-- /counts --> | `cache-patterns` and `queue-postgres-jobs` (guidance and reference code, no unit) and `monorepo-root` (the root of a multi-unit repo) |
+| `none` | <!-- counts:modules.none -->4<!-- /counts --> | `cache-patterns` (guidance, no unit) and `monorepo-root` (the root of a multi-unit repo) |
 
 The choice between them is made earlier, by `prod-architect`, from its decision
 cards (`prod-architect/cards/`); `card-lint` checks that every module a card
@@ -206,8 +206,8 @@ This repo is shell, Python and markdown; its gates run from the checkout.
 
 | command | what it runs |
 |---|---|
-| `make check-fast` | the cheap gate: `actionlint`, shellcheck, then the repo's own probes (<!-- counts:gates -->33<!-- /counts --> gates are declared in `scripts/evidence-record.sh`, the one list of them) |
-| `make selftests` | every probe selftest (<!-- counts:selftests -->149<!-- /counts --> suites) |
+| `make check-fast` | the cheap gate: `actionlint`, shellcheck, then the repo's own probes (<!-- counts:gates -->34<!-- /counts --> gates are declared in `scripts/evidence-record.sh`, the one list of them) |
+| `make selftests` | every probe selftest (<!-- counts:selftests -->151<!-- /counts --> suites) |
 | `make verify` | check-fast, the selftests with the mutation trend, the ratified invariants, and the TCB check |
 | `make eval` | the skill-evaluation harness, hermetic (selftest and corpus lint); `make eval-live` spends money and needs `EVAL_LIVE=1` |
 | `make db-test` | the database module's bootstrap test on real PostgreSQL in Docker; not in `check-fast` |
