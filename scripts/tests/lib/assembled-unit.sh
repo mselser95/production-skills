@@ -173,7 +173,7 @@ au_flag_passed() {
     || au_flag_passed_rows "$1"
 }
 # the third spelling (db-sqlserver): the shell announces MF=1 and hands "$MF" to the one python process, whose mutant rows are appended with
-# `1 if MF else 0` and checked by ONE `--batch` call. Every line is anchored at both ends, so a trailing `; _k = ...`, an inline comment or a dead copy of
+# `1 if MF else 0` and checked by `--batch` calls over chunks of those rows (the batch is split into concurrent chunks, each a `--batch` call). Every line is anchored at both ends, so a trailing `; _k = ...`, an inline comment or a dead copy of
 # the expression elsewhere does not satisfy it.
 # au_live_lines TEXT: TEXT without comment lines and without the bodies of DEAD heredocs (`: <<'X' ... X`, the no-op command); the body of a heredoc a real
 # command reads (`python3 - ... <<'PY'`, with or without a leading `exec`) is live code and stays.
@@ -191,7 +191,7 @@ au_flag_passed_rows() {
     && grep -Eq '^(exec )?python3 -I - "\$MOD" "\$CHECK" "\$T" "\$MF" ' <<<"$1" \
     && grep -Eq '^MOD, CHECK, T, MF, ONLY = sys\.argv\[1\], sys\.argv\[2\], sys\.argv\[3\], sys\.argv\[4\] == "1", sys\.argv\[5\]$' <<<"$1" \
     && grep -Eq '^[[:space:]]*lines\.append\("%s\\t%d\\t" % \(d, 1 if MF else 0\)\); meta\.append\(\(kind, name, rule, frag, d\)\)$' <<<"$1" \
-    && grep -Eq '^r = subprocess\.run\(\["bash", CHECK, "--batch", os\.path\.join\(T, "batch\.txt"\)\], ' <<<"$1"
+    && grep -Eq '^    procs\.append\(subprocess\.Popen\(\["bash", CHECK, "--batch", bf\], ' <<<"$1"
 }
 # au_lib_selftest: the recogniser above against the real selftest (accepted) and the evasions (each refused). Called by three suites (clickhouse, cassandra, sqlserver), so its cases count once in each.
 au_lib_selftest() {
@@ -232,7 +232,7 @@ au_lib_selftest() {
   ev=${src2//then MF=1;/then MF=0;}
   [ "$ev" != "$src2" ] || { fail "lib: rows evasion 3 applied"; return; }
   au_flag_passed "$ev" && fail "lib: rows evasion (the shell announces MF=0) is refused" || pass "lib: rows evasion (the shell announces MF=0) is refused"
-  local pb='"--batch", os.path.join' pn='"--batchless", os.path.join'; ev=${src2//"$pb"/"$pn"}
+  local pb='"--batch", bf' pn='"--batchless", bf'; ev=${src2//"$pb"/"$pn"}
   [ "$ev" != "$src2" ] || { fail "lib: rows evasion 4 applied"; return; }
   au_flag_passed "$ev" && fail "lib: rows evasion (no --batch call) is refused" || pass "lib: rows evasion (no --batch call) is refused"
   # the interpreter line may or may not start with `exec` (the module dropped it so its EXIT trap can remove the temp dir): both accepted; the property is that the python process is handed "$MF"
