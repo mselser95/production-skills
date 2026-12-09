@@ -96,7 +96,8 @@
 # bodies are scanned like run text; shape f accepts gh api ... | jq and the gh release shape (sh_h) gh release download ... -O NAME + checksum.
 #
 # Usage: template-workflow-pins.sh [workflows-dir]   (default: the template's)
-# Exit: 0 clean · 1 findings · 2 no workflow files found · 3 internal error (no summary)
+#   Also reads this repo's own .github/workflows (no arg, or PINS_OWN_DIR=dir): full-SHA pin + version comment, no schedule trigger.
+# Exit: 0 clean · 1 findings · 2 no workflow files found or an internal error (nothing was checked)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dir="${1:-$here/../prod-new/template/.github/workflows}"
@@ -721,6 +722,45 @@ uout="$(awk '
     if (!(length(ref) == 40 && ref ~ /^[0-9a-f]+$/)) printf "%s:%d: third-party action not pinned to a 40-hex commit SHA: uses: %s\n", FILENAME, FNR, l
   }
 ' "${files[@]}" 2>&1)"
+# R6: this repository's OWN workflows (.github/workflows, PINS_OWN_DIR overrides): every non-local `uses:` is pinned to a
+# 40-hex commit SHA with a trailing `# <version>` comment, and no workflow has a schedule trigger (any YAML form).
+# Scanned when no directory argument is given (the gate run) or PINS_OWN_DIR is set; a missing own dir is a finding.
+own="${PINS_OWN_DIR:-}"
+if [[ -z "$own" && $# -eq 0 ]]; then own="$here/../.github/workflows"; fi
+if [[ -n "$own" ]]; then
+  ofiles=()
+  if [[ -d "$own" ]]; then
+    for f in "$own"/*.yaml "$own"/*.yml; do [[ -f "$f" ]] && ofiles+=("$f"); done
+  fi
+  if (( ${#ofiles[@]} == 0 )); then
+    oout="$own: no own workflow files found: refusing to report clean over nothing"
+  else
+    oout="$(awk '
+      {
+        raw = $0; l = raw
+        if (l ~ /^[ \t]*#/) next
+        cm = ""
+        if (match(l, /[ \t]+#.*$/)) { cm = substr(l, RSTART, RLENGTH); l = substr(l, 1, RSTART - 1) }
+        t = l; sub(/^[ \t]*-?[ \t]*/, "", t)
+        if (t ~ /^"?uses"?[ \t]*:/) {
+          sub(/^"?uses"?[ \t]*:[ \t]*/, "", t); gsub(/["\047]/, "", t); gsub(/[ \t]+$/, "", t)
+          if (t ~ /^\.\// || t ~ /^docker:\/\//) next
+          n = split(t, a, "@"); ref = a[2]
+          if (n < 2 || !(length(ref) == 40 && ref ~ /^[0-9a-f]+$/)) {
+            printf "%s:%d: own workflow action not pinned to a 40-hex commit SHA: uses: %s\n", FILENAME, FNR, t; next
+          }
+          c = cm; sub(/^[ \t]+#[ \t]*/, "", c)
+          if (c == "") printf "%s:%d: own workflow action pinned by SHA without a trailing version comment (# vX.Y.Z): uses: %s\n", FILENAME, FNR, t
+          next
+        }
+        lo = tolower(t)
+        if (lo ~ /^"?schedule"?[ \t]*:/ || lo ~ /^schedule[ \t]*$/ || (lo ~ /^"?on"?[ \t]*:/ && lo ~ /(^|[^a-z0-9_.-])"?schedule"?([^a-z0-9_.-]|$)/))
+          printf "%s:%d: own workflow has a schedule trigger (never add scheduled workflows): %s\n", FILENAME, FNR, t
+      }
+    ' "${ofiles[@]}" 2>&1)"
+  fi
+  if [[ -n "$oout" ]]; then uout="${uout:+$uout$'\n'}$oout"; fi
+fi
 if [[ -n "$uout" ]]; then
   echo "$uout" >&2
   rc=1
