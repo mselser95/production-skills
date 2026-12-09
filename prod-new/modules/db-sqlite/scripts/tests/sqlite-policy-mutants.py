@@ -122,6 +122,8 @@ MUTANTS = [
     ("limit-trigger-depth-not-set-readback", B, '("TRIGGER_DEPTH", 100)', '("TRIGGER_DEPTH", 1000)', "l-trigger-depth"),
     ("limit-trigger-depth-not-set-refused", B, '("TRIGGER_DEPTH", 100)', '("TRIGGER_DEPTH", 1000)', "l-refused-trigger-depth"),
     ("limit-worker-threads-not-set-readback", B, '("WORKER_THREADS", 0)', '("WORKER_THREADS", 4)', "l-worker-threads"),
+    ("memory-error-unnamed", M, "if isinstance(e, MemoryError) and not str(e).strip():", "if False:", "r-message-in-list-80000"),
+    ("empty-reason-printed", M, 'return r if r else "%s (no message from the engine)" % type(e).__name__', "return r", "r-reason-is-never-empty"),
 ]
 # a no-op edit that applies: the harness must report it SURVIVED (the permanent self-check that a surviving mutant is seen as one)
 NOOP = ("noop-edit", M, "P = _load_policy()", "P = _load_policy()  ", "s-bom")

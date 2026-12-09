@@ -444,7 +444,34 @@ cli_row("x-unexpected-oserror-is-2-and-named", OSError("boom"), "rc 2 OSError")
 cli_row("x-unexpected-valueerror-is-2", ValueError("boom"), "rc 2 ValueError")
 cli_row("x-database-error-is-1", sqlite3.OperationalError("boom"), "rc 1 sqlite")
 
-EXACT = {"clean", "refused", "allowed", "accepted", "ok", "applied", "applied, small", "refused, unchanged"}
+# ---- no refusal prints an empty reason; each limit's refusal names itself (through the real runner)
+def msg_row(name, body, want, tag=""):
+    @row("r-message-" + name, "named")
+    def _():
+        rc, secs, err, led, same, _sz = runner_case({"z": "CREATE TABLE z (a);\nINSERT INTO z " + body + ";\n"})
+        tail = err.strip().splitlines()[-1] if err.strip() else ""
+        after = tail.split("rolled back:", 1)[1].strip() if "rolled back:" in tail else ""
+        ok = rc == 1 and want in tail and after and (tag in tail) and led == 3 and same
+        return "named" if ok else "rc=%s ledger=%d unchanged=%s want %r tag %r in %r" % (rc, led, same, want, tag, tail[-160:])
+
+
+msg_row("in-list-80000", "SELECT 1 WHERE 1 IN (" + ",".join(str(i) for i in range(80000)) + ")", "exceeds the operation limit (100000)", "OP-LIMIT")
+msg_row("length", "SELECT randomblob(20000000)", "string or blob too big")
+msg_row("sql-length", "SELECT '" + "a" * (5 * 1024 * 1024) + "'", "query string is too large")
+msg_row("compound-select", " UNION ALL ".join(["SELECT 1"] * 200), "too many terms in compound SELECT")
+msg_row("expr-depth", "SELECT " + "+".join(["1"] * 400), "Expression tree is too large (maximum depth 200)")
+msg_row("function-arg", "SELECT max(" + ",".join(["1"] * 40) + ")", "too many arguments on function max")
+msg_row("like-pattern", "SELECT 1 WHERE 'a' LIKE '" + "a" * 11000 + "'", "LIKE or GLOB pattern too complex")
+
+
+@row("r-reason-is-never-empty", "named")
+def _():
+    got = [migrate._reason(RuntimeError("")), migrate._reason(MemoryError()), migrate._reason(ValueError("  \n")), migrate._reason(OSError("x"))]
+    want = ["RuntimeError (no message from the engine)", "MemoryError (no message from the engine)", "ValueError (no message from the engine)", "x"]
+    return "named" if got == want else str(got)
+
+
+EXACT = {"clean", "refused", "allowed", "accepted", "ok", "applied", "applied, small", "refused, unchanged", "named"}
 for name, expect, fn in ROWS:
     if FAMILY and name.split("-")[0] != FAMILY: continue
     try: got = fn()

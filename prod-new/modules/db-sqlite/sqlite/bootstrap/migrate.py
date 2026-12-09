@@ -348,6 +348,12 @@ def plan_bytes(raw):
     return plan(text)
 
 
+def _reason(e):
+    """The text printed for a failure: never empty (an empty or whitespace-only engine message becomes the exception type and a note)."""
+    r = str(e).strip()
+    return r if r else "%s (no message from the engine)" % type(e).__name__
+
+
 def _grow_ceiling(conn, growth_mb):
     """PRAGMA max_page_count for the duration of one file: current pages + the allowance. Returns the previous ceiling (restored by _restore_ceiling)."""
     if growth_mb is None: return None
@@ -412,7 +418,9 @@ def apply_one(conn, v, name, raw, budget=None):
         if expired: raise SystemExit("migrate: BUDGET: %s ran past its %g s wall-clock budget (--max-seconds) and was interrupted and rolled back; nothing was recorded" % (name, budget.seconds))
         if isinstance(e, sqlite3.OperationalError) and "database or disk is full" in str(e) and ceiling is not None:
             raise SystemExit("migrate: GROWTH: %s failed and was rolled back: the database or disk is full (this file may grow the database by at most %g MiB, --max-growth-mb)" % (name, budget.growth_mb))
-        raise SystemExit("migrate: %s failed and was rolled back: %s%s" % (name, e, " (refused by the engine guard: %s)" % "; ".join(guard.denied) if guard.denied else ""))
+        if isinstance(e, MemoryError) and not str(e).strip():          # the engine's op-count limit reaches python as an empty MemoryError
+            raise SystemExit("migrate: OP-LIMIT: %s failed and was rolled back: statement too large: its compiled program exceeds the operation limit (%d)" % (name, dict(P.LIMITS)["VDBE_OP"]))
+        raise SystemExit("migrate: %s failed and was rolled back: %s%s" % (name, _reason(e), " (refused by the engine guard: %s)" % "; ".join(guard.denied) if guard.denied else ""))
 
 
 def _positive(text, flag):
