@@ -1,0 +1,1 @@
+SET @x := (SELECT 1), `SQL_Mode` = 'NO_BACKSLASH_ESCAPES';

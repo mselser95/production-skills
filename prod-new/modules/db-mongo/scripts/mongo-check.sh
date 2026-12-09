@@ -10,7 +10,7 @@
 # module's own scripts (repo_units.py) are standard-library only. What it does not follow (`extends:`, `<<:` merge keys, flow lists of
 # `{source: ...}` maps) is refused with ONE clear finding rather than misread.
 # Rules: MODULE-JSON(only with --manifest) REPO-YAML(only when repo.yaml is at the root) PIN-LOCK PIN-COMPOSE STALE CONF-AUTH CONF-TLS CONF-NOSCRIPT CONF-KEYFILE NO-PORTS
-# HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA QUERIES MIGRATION-NAME MIGRATION-LINT PLACEMENT-PREFIX(only with --manifest)
+# HEALTHCHECK HARDENING SECRET-ENV SECRET-TREE ROLES-SET ROLES-APP ROLES-MIGRATOR SCHEMA DECLARED-KEYS QUERIES MIGRATION-NAME MIGRATION-LINT PLACEMENT-PREFIX(only with --manifest)
 # CLIENT-DEFAULTS UNKNOWN-METRIC ORPHAN-METRIC NO-FIRING-TEST NO-QUIET-TEST ANNOTATION RUNBOOK-ANCHOR
 # RUNBOOK-BACKUP EXPORTER-PIN EXPORTER-HARDENING CONF-PROFILER TIME-LIMIT BACKUP README-SETTINGS.
 set -uo pipefail
@@ -253,6 +253,11 @@ cols = set()
 for f in schemas:
     try: s = json.loads(rd(M + "/schemas/" + f)); js = s["validator"]["$jsonSchema"]; cols.add(s["collection"])
     except Exception as e: fail("SCHEMA", "%s unreadable: %s" % (f, e)); continue
+    # DECLARED-KEYS: bootstrap/migrate.js hands these files to a migration as DECLARED, and the migration lint lets a DECLARED member stand where it refuses a literal (options, keys, names): so the
+    # files may carry ONLY what the lint accepts in a literal. No expireAfterSeconds / viewOn / pipeline / capped / timeseries / clusteredIndex / unknown option, and nothing but $jsonSchema in the validator
+    # ($where, $function and $expr are server-side code: the $jsonSchema keyword list below already refuses them inside it)
+    if set(s) - {"collection", "validationLevel", "validationAction", "validator"}: fail("DECLARED-KEYS", "%s: unknown top-level key(s) %s (expireAfterSeconds, viewOn, pipeline, capped, timeseries, clusteredIndex and any other collection option are not something a migration may create)" % (f, sorted(set(s) - {"collection", "validationLevel", "validationAction", "validator"})))
+    if set(s["validator"]) - {"$jsonSchema"}: fail("DECLARED-KEYS", "%s: the validator carries %s beside $jsonSchema ($where, $function and $expr run code on the server)" % (f, sorted(set(s["validator"]) - {"$jsonSchema"})))
     if js.get("bsonType") != "object" or not js.get("required") or js.get("additionalProperties") is not False: fail("SCHEMA", "%s: top level needs bsonType object, required, additionalProperties:false" % f)
     if (s.get("validationLevel"), s.get("validationAction")) != ("strict", "error"): fail("SCHEMA", "%s: validationLevel strict and validationAction error" % f)
     for k, v in js.get("properties", {}).items():
@@ -261,6 +266,7 @@ for f in schemas:
 idx = {}
 for f in sorted(os.listdir(M + "/indexes")) if os.path.isdir(M + "/indexes") else []:
     for i in json.loads(rd(M + "/indexes/" + f)):
+        if set(i) - {"collection", "name", "key", "unique", "sparse", "partialFilterExpression", "hidden"}: fail("DECLARED-KEYS", "%s: index %s carries unknown key(s) %s (expireAfterSeconds makes a TTL index that DELETES documents; collation, weights, ... are not read by a migration)" % (f, i.get("name"), sorted(set(i) - {"collection", "name", "key", "unique", "sparse", "partialFilterExpression", "hidden"})))
         for o in idx.get(i["collection"], []):
             if o["name"] == i["name"] or o["key"] == i["key"]: fail("QUERIES", "duplicate index name or key: %s" % i["name"])
         idx.setdefault(i["collection"], []).append(i)

@@ -1,0 +1,1 @@
+l: BEGIN SET NAMES latin1; END;

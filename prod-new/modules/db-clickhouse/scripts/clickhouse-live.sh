@@ -265,6 +265,22 @@ rm -f "$W/mig/0008_mv2.sql"; printf -- '-- guard: app.events_hourly\nALTER TABLE
 MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=8 -e MIGRATE_EXPECT_ROWS=0 >"$W/gt.out" 2>&1; grc=$?
 if [ $grc -ne 0 ] && grep -q "needs a '-- guard: app.events' line naming its table" "$W/gt.out" && [ "$(cnt)" = "$N0" ]; then ok "a guard on another table than the altered one is refused (rows $N0 kept)"; else bad "guard/table mismatch accepted"; tail -2 "$W/gt.out"; fi
 rm -f "$W/mig/0008_x_destructive.sql"
+# LIVE-ONLY, NOT RUN in the hermetic suite: the SECOND parser. A deliberately weakened policy copy (its statement count forced to 1, its one-statement refusal off) accepts a
+# two-statement file and writes a verdict that claims statements=1 over it; the runner, started with that same weakened copy so the verdict names the policy it sees, hands the
+# private copy to the SERVER's own parser (clickhouse-format in the bootstrap image) and must refuse before any database session: neither column may exist afterwards.
+cp "$U/bootstrap/migration_policy.py" "$W/weak.py"
+sed -i.bak -e 's/if len(stt) != 1: fail(/if len(stt) < 1: fail(/' -e 's/nstmts\[f\] = len(stt)/nstmts[f] = 1/' "$W/weak.py"; rm -f "$W/weak.py.bak"; chmod 0644 "$W/weak.py"
+printf -- 'ALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_two String;\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_three String;\n' >"$W/mig/0008_two.sql"
+if ! cmp -s "$U/bootstrap/migration_policy.py" "$W/weak.py" && DC run --rm -T --no-deps -v "$W/mig:/migrations-x:ro" -v "$W/weak.py:/bootstrap/migration_policy.py:ro" --entrypoint python3 policy -I -B /bootstrap/migration_policy.py --verdict /migrations-x /var/tmp/verdict >"$W/weakpol.out" 2>&1 </dev/null; then
+  RUNNER -v "$W/weak.py:/bootstrap/migration_policy.py:ro" >"$W/two.out" 2>&1; twrc=$?
+  ADM -q "SELECT count() FROM system.columns WHERE database = 'app' AND table = 'events' AND name IN ('live_two', 'live_three') FORMAT TSV" >"$W/two.tsv"
+  if [ $twrc -ne 0 ] && grep -q "REFUSE: server-parser: 0008_two.sql: the policy counted statements=1, the server's own parser" "$W/two.out" && [ "$(tr -d '[:space:]' <"$W/two.tsv")" = 0 ]; then ok "a two-statement file the (weakened) policy accepted is refused by the server's own parser before any session: no column created"; else bad "second parser did not refuse the two-statement file"; tail -3 "$W/two.out"; fi
+else bad "the weakened policy copy was not built or did not accept the two-statement file"; tail -3 "$W/weakpol.out"; fi
+rm -f "$W/mig/0008_two.sql"
+# LIVE-ONLY, NOT RUN in the hermetic suite: the pinned client has no single-statement mode (--multiquery is "Obsolete, does nothing" at v26.8.45.6-lts), so two statements on one -q BOTH run.
+# This probe records that fact against the real server: if a later client ever refuses or limits it, the README's "ONE STATEMENT PER FILE" paragraph must be revisited. The policy's
+# verdict (statements=1 per file) is the only gate; a file that a deliberately weakened policy copy lets through as one statement WOULD execute as two here.
+if [ "$(ADM -q "SELECT 1; SELECT 2 FORMAT TSV" 2>&1 | tr -d '[:space:]')" = 12 ]; then ok "the pinned client runs every statement it is given (the verdict's statements=1 is the single-statement guard)"; else bad "client multi-statement behaviour changed: re-read the README's one-statement paragraph"; fi
 
 # ---------- observability: the metrics contract against the real scrape, and Prometheus ----------
 DC exec -T clickhouse bash -c 'exec 3<>/dev/tcp/127.0.0.1/9363; printf "GET /metrics HTTP/1.0\r\nHost: x\r\nUser-Agent: live\r\n\r\n" >&3; cat <&3' </dev/null >"$W/scrape.txt" 2>/dev/null

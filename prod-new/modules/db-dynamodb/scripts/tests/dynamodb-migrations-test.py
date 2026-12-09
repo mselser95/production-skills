@@ -940,6 +940,8 @@ def test_an_existing_table_index_or_ledger_of_another_shape_is_not_a_converge():
         calls.append(op)
         if op == "DescribeTable":
             return {"Table": cur}
+        if op == "DescribeContinuousBackups":   # a READ (the protections of the live table, looked at before any write)
+            return {"ContinuousBackupsDescription": {"PointInTimeRecoveryDescription": {"PointInTimeRecoveryStatus": "ENABLED"}}}
         raise AssertionError("an index of another shape must be refused before any write: %s" % op)
     real = apply_tables.call
     try:
@@ -1048,9 +1050,99 @@ def test_the_client_never_follows_a_redirect_never_honours_a_proxy_and_never_tru
             time.sleep(0.05)
             self.left -= 1
             return b" " if self.left > 0 else b""
+
+        read1 = read
     t0 = time.monotonic()
     _, out = _go(lambda r: (200, Drip(), {}), timeout=0.4)
     assert isinstance(out, TimeoutError) and time.monotonic() - t0 < 2, (out, time.monotonic() - t0)
+
+
+@test(False)
+def test_apply_schema_refuses_to_lower_a_protection_of_the_live_table_whatever_the_file_says():
+    import apply_tables
+    schema = apply_tables.load(migrate.SCHEMA_PATH)
+    base = {"TableStatus": "ACTIVE", "KeySchema": schema["key_schema"], "DeletionProtectionEnabled": True, "BillingModeSummary": {"BillingMode": "PAY_PER_REQUEST"},
+            "GlobalSecondaryIndexes": [{"IndexName": g["IndexName"], "IndexStatus": "ACTIVE"} for g in schema["global_secondary_indexes"]]}
+    cases = (("deletion protection", dict(schema, deletion_protection=False), {}, "ENABLED", "deletion protection"),
+             ("point-in-time recovery", dict(schema, point_in_time_recovery=False), {}, "ENABLED", "point-in-time recovery"),
+             ("SSE", dict(schema, sse_enabled=False), {"SSEDescription": {"Status": "ENABLED"}}, "ENABLED", "server-side encryption"),
+             ("billing mode (on-demand to provisioned)", dict(schema, billing_mode="PROVISIONED"), {}, "ENABLED", "billing mode"),
+             ("billing mode (provisioned to on-demand)", schema, {"BillingModeSummary": {"BillingMode": "PROVISIONED"}}, "ENABLED", "billing mode"))
+    real_call, real_validate = apply_tables.call, apply_tables.validate_schema
+    try:
+        apply_tables.validate_schema = lambda sc: None            # the file rule is NOT the protection under test: the runner compares the LIVE table
+        for label, sch, live_extra, pitr, want in cases:
+            sent = []
+
+            def fake_call(op, payload, endpoint=None, timeout=20):
+                sent.append(op)
+                if op == "DescribeTable":
+                    return {"Table": dict(base, **live_extra)}
+                if op == "DescribeContinuousBackups":
+                    return {"ContinuousBackupsDescription": {"PointInTimeRecoveryDescription": {"PointInTimeRecoveryStatus": pitr}}}
+                raise AssertionError("%s: a lowering must be refused before any write, saw %s" % (label, op))
+            apply_tables.call = fake_call
+            e = raises(SystemExit, lambda: apply_tables.apply(sch, None))
+            assert "REFUSED" in str(e) and want in str(e), (label, str(e))
+    finally:
+        apply_tables.call, apply_tables.validate_schema = real_call, real_validate
+    assert apply_tables.lowerings(schema, base, "ENABLED") == []                                    # the shipped schema on a protected live table lowers nothing
+    assert apply_tables.lowerings(schema, dict(base, DeletionProtectionEnabled=False), "DISABLED") == []   # raising a protection is not a lowering
+
+
+def _drip_server(mode):
+    """A loopback server that answers ONE request one byte per 200 ms, for ~20 s: `body` after a complete header block, `headers` inside the header block, `status` inside the status line. Returns (port, connections, close)."""
+    srv = ddb.socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+    conns = []
+
+    def serve(c):
+        try:
+            c.settimeout(3)
+            c.recv(65536)
+            if mode != "status":   # `status`: not even a complete status line, one byte at a time
+                c.sendall(b"HTTP/1.1 200 OK\r\n" + (b"Content-Length: 100000\r\n\r\n" if mode == "body" else b""))
+            for _ in range(100):
+                c.sendall(b" " if mode == "body" else b"a")
+                time.sleep(0.2)
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    def accept():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            conns.append(1)
+            threading.Thread(target=serve, args=(c,), daemon=True).start()
+    threading.Thread(target=accept, daemon=True).start()
+    return srv.getsockname()[1], conns, srv.close
+
+
+@test(False)
+def test_a_server_that_drips_the_body_or_the_headers_ends_at_the_deadline_and_a_write_is_never_resent():
+    for mode in ("body", "headers", "status"):
+        port, conns, close = _drip_server(mode)
+        try:
+            t0 = time.monotonic()
+            try:
+                ddb.call("DescribeTable", {"TableName": "t"}, "http://127.0.0.1:%d" % port, timeout=1)
+                raise AssertionError("%s: a dripped answer cannot complete" % mode)
+            except (TimeoutError, DdbError) as e:
+                got = e
+            took = time.monotonic() - t0
+            assert isinstance(got, TimeoutError) and took < 1.6, (mode, got, took)            # deadline 1 s + a small margin, not "until the body ends"
+            # a WRITE whose outcome is unknown is raised after ONE send: the connection count is the proof
+            before = len(conns)
+            t0 = time.monotonic()
+            raises(TimeoutError, lambda: retry.call_with_retry("PutItem", {"TableName": "t", "Item": {}}, endpoint="http://127.0.0.1:%d" % port, deadline_s=1.0))
+            assert len(conns) - before == 1 and time.monotonic() - t0 < 1.6, (mode, len(conns) - before)
+        finally:
+            close()
 
 
 @test(False)

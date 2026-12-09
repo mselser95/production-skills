@@ -46,7 +46,7 @@ while [ "$#" -gt 0 ]; do
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
 [ -z "$LIVE" ] || PYARGS=(--live-sh "$@")
-exec python3 -I - "${PYARGS[@]}" <<'PY'
+exec python3 -B -I - "${PYARGS[@]}" <<'PY'
 import sys
 # live_sh(text): the lines of a shell file that can RUN, decided on its STRUCTURE, not on one regex per statement: comments dropped; the body of a heredoc that is only
 # PRINTED (`: <<X`, or cat/echo/printf with no pipe and no redirect on its command line) dropped (one that feeds a command or writes a file stays); the body of a block that
@@ -404,20 +404,18 @@ def _main(R, MANIFEST, ONLY):
     if (srv.get("environment") or {}).get("MARIADB_AUTO_UPGRADE") != "1" and "MARIADB_AUTO_UPGRADE" not in compose_t: fail("HARDENING", "mysql needs MARIADB_AUTO_UPGRADE (the image otherwise skips the system-table upgrade)")
 
     # ---------- CONF: the option ALLOWLIST (conf/settings.table is the one source; the live script reads the same file) ----------
+    sys.dont_write_bytecode = True; sys.path.insert(0, R + "/scripts")
+    import mysql_cnf   # the ONE option-file parser (the migration lint reads lock_wait_timeout through the same code)
     def parse_cnf(text, name, groups, keys, rule):
-        out = {}; sec = None
-        for ln in text.splitlines():
-            ln = ln.strip()
-            if not ln or ln[0] in "#;": continue
-            if ln.startswith("!"): fail("CONF", "%s: %s is refused (the checked file would not be the effective config)" % (name, ln.split()[0])); continue
-            m = re.match(r"^\[([^\]]*)\]$", ln)
-            if m:
-                sec = m.group(1).strip().lower()
+        out = {}
+        items, problems = mysql_cnf.entries(text)
+        for pr in problems: fail("CONF", "%s: %s" % (name, pr))
+        seen_sec = []
+        for sec, raw, k, v, no in items:
+            if sec not in seen_sec:
+                seen_sec.append(sec)
                 if sec not in groups: fail("CONF", "%s: option group [%s] is not allowed (allowed: %s)" % (name, sec, sorted(groups)))
-                continue
-            if sec not in groups: fail("CONF", "%s: option outside an allowed group: %s" % (name, ln[:40])); continue
-            k, eq, v = ln.partition("=")
-            k = k.strip().lower().replace("-", "_"); v = re.sub(r"\s+#.*$", "", v).strip().strip("\"'") if eq else "ON"
+            if sec not in groups: continue
             if k not in keys: fail(rule, "%s: option %r is not on the allowlist (loose-/skip-/enable-/abbreviated spellings are refused by not being listed)" % (name, k)); continue
             if k in out: fail(rule, "%s: option %s is set twice (the server takes the LAST one)" % (name, k)); continue
             out[k] = v
@@ -611,7 +609,7 @@ def _main(R, MANIFEST, ONLY):
 
     # ---------- TREE: the unit's directory listing is an allowlist (compose reads override/.env files, mariadbd reads option files) ----------
     MODULE_SCRIPTS = ["scripts/mysql-check.sh", "scripts/mysql-live.sh", "scripts/tests/mysql-selftest.sh", "scripts/tests/mysql-live-mutants.sh",
-                      "scripts/mysql_migration_lint.py", "scripts/repo_units.py"]   # repo_units.py is the shared repo.yaml parser (identical in every module; a python file, so it is not scanned as shell)
+                      "scripts/mysql_migration_lint.py", "scripts/mysql_cnf.py", "scripts/repo_units.py"]   # repo_units.py is the shared repo.yaml parser (identical in every module; a python file, so it is not scanned as shell)
     if MANIFEST and ONLY in ("", "PLACEMENT-PREFIX"):   # in an assembled repo scripts/tests holds other modules' trees: this is checked in the module tree only
         for d_ in ls(R + "/scripts/tests"):
             if os.path.isdir(R + "/scripts/tests/" + d_) and not d_.startswith("mysql-"):

@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -67,19 +68,62 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _opener(handlers=()):
-    """No environment proxy (an http_proxy variable cannot reroute the request), no redirect, and the default HTTPS handler (certificates verified)."""
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect, *handlers)
+class _Watch:
+    """The WATCHDOG of one call: every socket the call opens is recorded, and at the deadline they are shut down, whatever phase the call is in (connect, status line, headers,
+    body). A per-socket timeout alone is not a deadline: a server that sends one byte inside each timeout keeps a read alive for as long as it likes."""
+    def __init__(self, seconds):
+        self.socks, self.fired = [], threading.Event()
+        self.timer = threading.Timer(seconds, self._fire)
+        self.timer.daemon = True
+
+    def _fire(self):
+        self.fired.set()
+        for sk in list(self.socks):
+            try:
+                sk.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sk.close()
+            except OSError:
+                pass
 
 
-def _read_all(resp, deadline):
-    """The body, at most MAX_RESPONSE_BYTES, within ONE wall-clock deadline for the whole body (a server that drips a byte inside each socket timeout cannot stretch it)."""
+def _watched(base, watch):
+    class Conn(base):
+        def connect(self):
+            super().connect()
+            watch.socks.append(self.sock)
+    return Conn
+
+
+def _opener(handlers=(), watch=None):
+    """No environment proxy (an http_proxy variable cannot reroute the request), no redirect, and the default HTTPS handler (certificates verified). With a `watch`, the HTTP and
+    HTTPS connections register their socket so the watchdog can end a call that is still waiting at its deadline."""
+    extra = []
+    if watch is not None:
+        class H(urllib.request.HTTPHandler):
+            def http_open(self, req):
+                return self.do_open(_watched(http.client.HTTPConnection, watch), req)
+
+        class S(urllib.request.HTTPSHandler):
+            def https_open(self, req):
+                return self.do_open(_watched(http.client.HTTPSConnection, watch), req)
+        extra = [H(), S()]
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect, *extra, *handlers)
+
+
+def _read_all(resp, deadline, watch):
+    """The body, at most MAX_RESPONSE_BYTES. read1 returns after ONE receive, so the deadline is looked at after every receive; the watchdog (_Watch) ends a receive that is still
+    blocked at the deadline, so a server that drips bytes cannot stretch the call past it by more than a scheduling margin."""
     out, size = [], 0
     while True:
         if time.monotonic() > deadline:
             raise TimeoutError("the response did not finish within its deadline")
-        chunk = resp.read(_CHUNK)
+        chunk = resp.read1(_CHUNK)
         if not chunk:
+            if watch.fired.is_set():   # an end of body that the watchdog caused is a timeout, never a short answer
+                raise TimeoutError("the response did not finish within its deadline")
             return b"".join(out)
         size += len(chunk)
         if size > MAX_RESPONSE_BYTES:
@@ -125,12 +169,20 @@ def call(op, payload, endpoint=None, timeout=20, _handlers=()):
         url, data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/x-amz-json-1.0", "X-Amz-Target": "DynamoDB_20120810." + op, "Authorization": DUMMY_AUTH})
     deadline = time.monotonic() + timeout
+    watch = _Watch(timeout)
+    watch.timer.start()
     try:
-        with _opener(_handlers).open(req, timeout=timeout) as resp:
-            return _json_object(_read_all(resp, deadline), "the response")
+        with _opener(_handlers, watch).open(req, timeout=timeout) as resp:
+            return _json_object(_read_all(resp, deadline, watch), "the response")
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
             raise DdbError("RedirectRefused", "the endpoint answered %d: a redirect is never followed" % e.code, {}) from None
         body = _json_object(e.read(MAX_RESPONSE_BYTES) or b"{}", "the error body")
         code = str(body.get("__type", "Unknown")).split("#")[-1]
         raise DdbError(code, body.get("message", body.get("Message", "")), body) from None
+    except (OSError, http.client.HTTPException) as e:
+        if watch.fired.is_set():   # the watchdog shut the socket: the outcome is UNKNOWN (a transport error), and the retry layer never re-sends a write on one
+            raise TimeoutError("the call did not finish within its %ss deadline" % timeout) from None
+        raise
+    finally:
+        watch.timer.cancel()
