@@ -298,6 +298,9 @@ tree_id() {
   echo "${head}+dirty-${h}"
 }
 
+# dirty_list: the porcelain status lines, minus this tooling's own output directories (what tree_id hashes first).
+dirty_list() { local st; st=$(g status --porcelain --untracked-files=normal 2>/dev/null); own_dirs_out "$st"; printf '%s\n' "$OWN_OUT"; }
+
 # The suite's own case count. mutation-baseline.sh's fallback (a suite with no
 # recorded line) carries the same expression; scripts/tests/run-once-selftest.sh pins
 # that the two agree on every summary shape. It takes the
@@ -495,10 +498,13 @@ run_mode() {
   # THE GATE MARKER: every gate, recorded or not, gets EVIDENCE_IN_GATE=1, whatever the caller exported (env applies the last
   # assignment, so a caller's value, even an empty one, cannot clear it). A recorder nested in a gate refuses the suite cache.
   CENV+=("EVIDENCE_IN_GATE=1") # MUT:gatemarker
+  # NO BYTECODE IN THE TREE: python writes __pycache__/ next to every module it imports, which changes tree_id under a running
+  # suite and marks it, and every pool sibling running at the same time, +unstable (counts() then drops them). Forced, like the marker.
+  CENV+=("PYTHONDONTWRITEBYTECODE=1") # MUT:nobytecode
 
-  local tmp t0 t1 rc tree_a="" tree_b tree cnt="" ev osha now
+  local tmp t0 t1 rc tree_a="" porc_a="" porc_b changed tree_b tree cnt="" ev osha now
   tmp=$(mktemp "${TMPDIR:-/tmp}/run-once.XXXXXX") || exit 2
-  if (( record )); then tree_a=$(tree_id) || { rm -f "$tmp"; exit 2; }; contract; fi
+  if (( record )); then tree_a=$(tree_id) || { rm -f "$tmp"; exit 2; }; porc_a=$(dirty_list); contract; fi
   t0=$(now_ms)
   # THE EXECUTION: the one place a gate runs, in the allowlisted environment and nowhere else.
   if (( quiet )); then /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" >"$tmp" 2>&1; rc=$?
@@ -506,7 +512,16 @@ run_mode() {
   t1=$(now_ms)
   if (( record )); then
     tree_b=$(tree_id) || tree_b="gone"
-    if [[ "$tree_a" == "$tree_b" ]]; then tree="$tree_a"; else tree="${tree_a%%+*}+unstable"; fi
+    if [[ "$tree_a" == "$tree_b" ]]; then tree="$tree_a"; else
+      tree="${tree_a%%+*}+unstable"
+      # NAME THE CAUSE: the status lines that differ before/after (capped at 20), to stderr and to a side file next to the results
+      porc_b=$(dirty_list)
+      changed=$(diff <(printf '%s\n' "$porc_a") <(printf '%s\n' "$porc_b") | sed -n 's/^[<>] //p' | awk 'NF && !s[$0]++' | head -n 20 | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+      [[ -n "$changed" ]] || changed="(content of already-dirty paths changed)"
+      printf 'run-once: %s +unstable, dirtied: %s\n' "$id" "$changed" >&2
+      case "$RESULTS" in */*) mkdir -p "${RESULTS%/*}" || exit 2 ;; esac
+      printf '%s\t%s\n' "$id" "$changed" >>"$RESULTS.unstable"
+    fi
     (( want_count )) && { cnt=$(count_of <"$tmp") || cnt=""; }
     ev=$(clean_field "$(summary_of "$rc" <"$tmp")")
     osha=$(sha256 <"$tmp")
