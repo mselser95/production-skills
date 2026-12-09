@@ -13,11 +13,46 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/regparity.XXXXXX")" || exit 2
-trap 'rm -rf "$tmp"' EXIT
-exec python3 -I - "${1:-$here}" "$tmp" <<'PY'
-import ast, glob, json, os, re, shutil, subprocess, sys, tempfile
+pid=""
+# The scratch is removed on EVERY way out: a normal end, a failing case, a signal. (An `exec python3` here would have replaced the shell and skipped this trap: every
+# run used to leave its scratch behind.) The python side runs as a CHILD; a signal is forwarded to it and the shell then leaves through the trap.
+cleanup() { [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; rm -rf "$tmp"; }
+trap cleanup EXIT
+trap 'exit 143' TERM INT HUP
+leak="$tmp/leak.out"; : > "$leak"
+# The scratch-leak cases: this suite, run as a CHILD in a quick mode with a private TMPDIR, must leave that directory EMPTY after a normal end, after a failing case and after
+# SIGTERM. Not run by the children themselves.
+if [[ -z "${REGPARITY_CHILD:-}" ]]; then
+  priv="$(mktemp -d "${TMPDIR:-/tmp}/regparity-leak.XXXXXX")" || exit 2
+  for mode in ok fail; do
+    REGPARITY_CHILD=1 REGPARITY_QUICK="$mode" TMPDIR="$priv" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1; lrc=$?
+    left="$(find "$priv" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+    want=0; [[ "$mode" == fail ]] && want=1
+    if [[ "$left" == 0 && "$lrc" == "$want" ]]; then echo "ok   scratch: a run in mode '$mode' (exit $lrc) leaves no regparity.* directory" >> "$leak"
+    else echo "FAIL scratch: a run in mode '$mode' exited $lrc and left $left entries in its TMPDIR" >> "$leak"; fi
+  done
+  REGPARITY_CHILD=1 REGPARITY_QUICK=hold TMPDIR="$priv" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1 &
+  hpid=$!
+  for ((n = 0; n < 100; n++)); do compgen -G "$priv/regparity.*/scratch/x" >/dev/null && break; sleep 0.1; done   # the child has made its scratch
+  kill -TERM "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null
+  left="$(find "$priv" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+  if [[ "$left" == 0 ]]; then echo "ok   scratch: a run killed with SIGTERM leaves no regparity.* directory" >> "$leak"
+  else echo "FAIL scratch: a run killed with SIGTERM left $left entries in its TMPDIR" >> "$leak"; fi
+  rm -rf "$priv"
+fi
+python3 -I - "${1:-$here}" "$tmp" "$leak" <<'PY' &
+import ast, glob, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 
-ROOT, TMP = sys.argv[1], sys.argv[2]
+ROOT, TMP, LEAK = sys.argv[1], sys.argv[2], sys.argv[3]
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # finally-blocks run (a probe's process group is killed), then the shell's trap removes the scratch
+_q = os.environ.get("REGPARITY_QUICK")
+if _q:   # the scratch-leak cases run this file in a quick mode: make a scratch, then end / fail / wait to be killed
+    os.makedirs(os.path.join(TMP, "scratch")); open(os.path.join(TMP, "scratch", "x"), "w").write("x")
+    if _q == "hold":
+        time.sleep(60)
+    print("FAIL injected" if _q == "fail" else "0 ok, 0 failed")
+    sys.exit(1 if _q == "fail" else 0)
 MR = "prod-new/modules/monorepo-root"
 F_ASM = "scripts/assemble.py"
 F_MC = MR + "/scripts/monorepo_check.py"
@@ -43,6 +78,9 @@ NON_MODULE_DIRS = {}
 GATE_FORMS = ('make -C "$UNIT_PATH"', 'pnpm --dir "$UNIT_PATH"')
 
 
+ROOT_TEXT, ROOT_EXISTS, TABLES, GLOBS = {}, {}, {}, {}   # per-run memos over the (read-only) ROOT: a mutation run re-reads and re-parses only what its overlay changes
+
+
 class Tree:
     """Reads a file from the overlay first (a mutated copy), else from ROOT."""
     def __init__(self, overlay=None):
@@ -51,17 +89,28 @@ class Tree:
     def rd(self, rel):
         if self.overlay and os.path.exists(os.path.join(self.overlay, rel)):
             return open(os.path.join(self.overlay, rel)).read()
-        return open(os.path.join(ROOT, rel)).read()
+        if rel not in ROOT_TEXT:   # ROOT is read-only for the whole run: each file is read ONCE, not once per mutation
+            ROOT_TEXT[rel] = open(os.path.join(ROOT, rel)).read()
+        return ROOT_TEXT[rel]
 
     def exists(self, rel):
-        return bool(self.overlay and os.path.exists(os.path.join(self.overlay, rel))) or os.path.exists(os.path.join(ROOT, rel))
+        if self.overlay and os.path.exists(os.path.join(self.overlay, rel)):
+            return True
+        if rel not in ROOT_EXISTS:
+            ROOT_EXISTS[rel] = os.path.exists(os.path.join(ROOT, rel))
+        return ROOT_EXISTS[rel]
 
 
 def table(src, name):
-    for n in ast.parse(src).body:
-        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
-            return ast.literal_eval(n.value)
-    raise KeyError(name)
+    key = (src, name)
+    if key not in TABLES:   # a .py source is parsed once per DISTINCT text (the mutations change one file of five)
+        for n in ast.parse(src).body:
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+                TABLES[key] = ast.literal_eval(n.value)
+                break
+        else:
+            raise KeyError(name)
+    return TABLES[key]
 
 
 def depth0_split(s, sep="|"):
@@ -107,6 +156,9 @@ def verify_runs_check_fast(mk):
         if m:
             return "check-fast" in m.group(1).split()
     return False
+
+
+PROBE_CACHE = {}   # one probe per (module, opt-in, overlay content of that module): the ~250 mutation runs reuse it
 
 
 def run(overlay=None):
@@ -181,34 +233,57 @@ def run(overlay=None):
     is_make = lambda u: u["kind"] in make_kinds or (u["kind"] == "app" and u["lang"] in make_app_langs)
     exp_vr = by(lambda u: u["lang"], lambda u: is_make(u) and verify_runs_check_fast(unit_makefile(t, u)))
     compare("monorepo-ci-matrix.VERIFY_RUNS_CHECK_FAST", exp_vr, table(mx, "VERIFY_RUNS_CHECK_FAST"))
-    # THE LIVE LANE. A database unit's `test` target that cannot pass in the root's CI (it needs an opt-in variable or a person's licence acceptance) must have its
-    # language in LIVE_LANE_LANGUAGES, or a generated repo with that unit is RED (the leg asks `test`). Derivation, in the direction that matters (a gated lane NOT
-    # listed is the failure):
-    #  1. what `test` RUNS is read from `make -n test`, run in a COPY of the real module (the overlay applied), in the unit's directory, with a scrubbed environment
-    #     (PATH only) and no network: make follows a prerequisite, `$(MAKE)`, an `include`d makefile; every `.sh` it names is a script of the lane. `make -n` is NOT a
-    #     pure dry run: `$(shell ...)` at parse time executes. So the rule ALSO requires that every `$(shell ...)` of a database unit's makefiles runs only awk, sed, cat
-    #     or grep (no pipe, no redirect, no substitution: the existing ones read a lock file inside the unit); a new `$(shell docker ...)` / `$(shell curl ...)` fails.
-    #     A `make -n` that fails FAILS the rule, naming the module (a lane that cannot be derived is never an empty lane).
-    #  2. the gate has ONE canonical form, `[ "${ACCEPT_EULA:-}" = Y ] || { ...; exit N; }` or `[ "${<NAME>_LIVE:-}" = 1 ] || { ...; exit N; }`, on one line. It is looked
-    #     for at the TOP LEVEL of the script and in the functions the top level calls, from the first line down to the first container / client action (docker, the DC
-    #     wrapper, compose, curl, ...), and in one level of files the script `source`s or `.`s inside the module. A function installed only as a trap (`trap name EXIT`)
-    #     is not an early exit; a function the top level CALLS is in scope.
-    #  3. ANY other early exit conditioned on an environment variable the script does not set itself is a failure naming the file: `[[ ]]`, `-z`, `if ...; then exit`,
-    #     another variable name, a `${X:?msg}` / `${X?msg}` expansion. And every language listed in LIVE_LANE_LANGUAGES has a canonical gate.
-    LIVE_GATE = re.compile(r'\[ "\$\{(?:ACCEPT_EULA|[A-Z][A-Z0-9_]*_LIVE):-\}" = (?:Y|1) \] \|\|[^\n]*\bexit [0-9]+')
-    ENV_EXIT_A = re.compile(r'(?:\[\[?|\btest\b)[^\n]*\$\{?([A-Z][A-Z0-9_]*)[^\n]*(?:\|\||&&|;\s*then)[^\n]*\bexit\b')
-    ENV_IF = re.compile(r'^\s*if\b[^\n]*\$\{?([A-Z][A-Z0-9_]*)')
-    ENV_REQ = re.compile(r'\$\{([A-Z][A-Z0-9_]*):?\?')
-    ACTION = re.compile(r'\b(?:docker|DC|dc\.sh|compose|curl|sqlcmd|sqlplus|psql|mongosh|cqlsh)\b')
+    # THE LIVE LANE, judged by BEHAVIOUR. A database unit whose `make test` cannot pass in the root's CI (it refuses without an opt-in variable or a person's licence
+    # acceptance) must have its language in LIVE_LANE_LANGUAGES, or a generated repo with that unit is RED (the leg asks `test`). Reading the shell is whack-a-mole
+    # (a function, a variable call, an `exec`, `eval`, two levels of `source`, a docker word inside an echo...), so the lane is RUN and watched:
+    #  1. the unit makefile TEXT first: every `$(shell ...)` and every `!=` assignment is ONE plain awk / sed / cat / grep with no `;` `&&` `|` `$(` backtick or
+    #     redirection. A violation is a parity failure BEFORE make is ever run (`make` executes `$(shell)` at parse time).
+    #  2. then the REAL `make test` runs in a scratch COPY of the module, with `env -i` semantics: PATH = a directory of recording SHIMS (docker, podman, nerdctl and the
+    #     per-engine clients) then a directory of symlinks to an enumerated set of harmless real tools, HOME and TMPDIR in the scratch, no network (the suite has none), a
+    #     hard timeout. A program that is neither a shim nor an enumerated tool is logged (command_not_found_handle) and FAILS the probe loudly. The first shim call that
+    #     is not a read-only probe (HARMLESS) is an ACTION: it is recorded and the whole process group is killed there.
+    #  3. verdict: GATED = the run exits non-zero with no ACTION (it refused before touching a container); NOT GATED = an ACTION happened. A run that started no script
+    #     (make failed on its own: a missing include) or that is neither fails the probe: the lane is never silently "empty".
+    #  4. a GATED module is run AGAIN with its declared opt-in (LIVE_OPT_IN: the ONE place) and must now reach an ACTION: the gate is that variable, not a broken script.
+    #  RULE: the GATED modules' languages == LIVE_LANE_LANGUAGES, both directions. One static requirement remains, for the listed modules only: the canonical gate line
+    #  `[ "${ACCEPT_EULA:-}" = Y ] || { ...; exit N; }` / `[ "${<NAME>_LIVE:-}" = 1 ] || { ...; exit N; }` is a column-0 line of the lane's first script (readability).
+    LIVE_GATE = re.compile(r'^\[ "\$\{(?:ACCEPT_EULA|[A-Z][A-Z0-9_]*_LIVE):-\}" = (?:Y|1) \] \|\|[^\n]*\bexit [0-9]+')
+    LIVE_OPT_IN = {"db-sqlserver": {"ACCEPT_EULA": "Y"}, "db-oracle": {"ORACLE_LIVE": "1"}}
+    SHIM_NAMES = ("docker", "podman", "nerdctl", "docker-compose", "sqlcmd", "sqlplus", "psql", "mongosh", "mongo", "mongorestore", "mongodump", "cqlsh", "mysql", "mysqldump",
+                  "mariadb", "clickhouse-client", "clickhouse", "redis-cli", "curl", "wget", "nc", "ssh", "scp", "kubectl", "aws", "terraform", "ansible")
+    TOOLS_OK = ("bash", "sh", "env", "make", "awk", "sed", "cat", "grep", "egrep", "mkdir", "rm", "cp", "mv", "ln", "ls", "chmod", "dirname", "basename", "date", "tr", "cut", "head",
+                "tail", "wc", "sort", "uniq", "find", "mktemp", "python3", "openssl", "id", "uname", "sleep", "tee", "seq", "readlink", "touch", "xargs", "true", "false", "timeout",
+                "dd", "printf", "echo", "cmp", "diff", "stat", "du", "nproc", "base64", "xxd", "od", "sha256sum", "cksum", "kill", "wait", "test", "expr", "tar", "gzip", "sync", "hostname")
     SHELL_OK = ("awk", "sed", "cat", "grep")
+    PROBE_BUDGET = 0.5        # a gate refuses UP FRONT (measured: the two gated lanes refuse in 0.01 to 0.02 s, so the budget is >= 20x the slowest refusal); a lane still alive after it is past any gate: NOT GATED, killed
+    PROBE_CEILING_KB = 51200  # a probe's scratch (the copy, its TMPDIR, its writes) may not pass 50 MB: past it the probe is killed and the module FAILS
+    SHIM_BODY = r"""#!/bin/bash
+n=${0##*/}
+printf 'SHIM %s %s\n' "$n" "$*" >> "$SHIM_LOG"
+h=0
+if [ "$n" = docker ] || [ "$n" = podman ] || [ "$n" = nerdctl ]; then
+  case "${1:-}" in
+    ps|info|version|images|inspect) h=1;;
+    image|volume|network|container|system) case "${2:-}" in ls|inspect|list|prune) h=1;; esac;;
+    compose) case " $* " in *" down "*|*" ps "*|*" logs "*|*" config "*) h=1;; esac;;
+  esac
+fi
+[ "$h" = 1 ] && exit 0
+printf 'ACTION %s %s\n' "$n" "$*" >> "$SHIM_LOG"
+kill -KILL -- "-$SHIM_PGID" 2>/dev/null
+exit 0
+"""
+    NOTFOUND = ('command_not_found_handle() { printf "UNKNOWN %s\\n" "$1" >> "$SHIM_LOG"; return 127; }\n'
+                'case "$0" in /*) _p=$0;; *) _p=$PWD/$0;; esac\nprintf "BASH %s\\n" "$_p" >> "$SHIM_LOG"\n')
 
     def shell_findings(text):
-        """-> the `$(shell ...)` commands of a makefile that are not one read-only tool run on its own"""
+        """-> the `$(shell ...)` commands and `!=` assignments of a makefile that are not one read-only tool run on its own"""
         bad, pos = [], 0
+        cmds = []
         while True:
             at = text.find("$(shell", pos)
             if at < 0:
-                return bad
+                break
             depth, n, q = 1, at + 7, ""
             while n < len(text) and depth:
                 c = text[n]
@@ -221,141 +296,238 @@ def run(overlay=None):
                 elif c == ")":
                     depth -= 1
                 n += 1
-            cmd = text[at + 7:n - 1].strip()
+            cmds.append(text[at + 7:n - 1].strip())
+            pos = n
+        cmds += [m.group(1).strip() for m in re.finditer(r"(?m)^\s*[A-Za-z_][A-Za-z0-9_.]*\s*!=\s*(.*)$", text)]
+        for cmd in cmds:
             plain = re.sub(r"'[^']*'|\"[^\"]*\"", "''", cmd)   # outside the quotes there must be no operator
             first = plain.split()[0] if plain.split() else ""
             if first not in SHELL_OK or re.search(r"[|;&<>`]|\$\(", plain):
                 bad.append(cmd[:70])
-            pos = n
+        return bad
 
-    _lane_cache = {}
-
-    def lane_scripts(u):
-        """-> the module-relative paths of the `.sh` files `make -n test` names ([] for none), or None after a recorded failure"""
-        mk = unit_makefile(t, u)
-        if mk is None:
-            return None
+    def makefile_texts(u):
         base = os.path.normpath(os.path.join(u["dir"], u["src"], u["path"] or ""))
-        for rel in [os.path.join(base, "Makefile")] + [os.path.normpath(os.path.join(base, x)) for x in re.findall(r"(?m)^-?include\s+(\S+)", mk)]:
-            if t.exists(rel):
-                for cmd in shell_findings(t.rd(rel)):
-                    fail("monorepo-ci-matrix.LIVE_LANE_LANGUAGES: %s (%s) has a `$(shell %s)` that is not one read-only awk/sed/cat/grep: `make -n` runs it at parse time" % (rel, u["mod"], cmd))
+        out, todo, seen = [], [os.path.join(base, "Makefile")], set()
+        while todo:
+            rel = todo.pop()
+            if rel in seen or not t.exists(rel):
+                continue
+            seen.add(rel)
+            txt = t.rd(rel)
+            out.append((rel, txt))
+            todo += [os.path.normpath(os.path.join(base, x)) for x in re.findall(r"(?m)^-?include\s+(\S+)", txt)]
+        return out
+
+    def real_tool(n):
+        for d in os.environ.get("PATH", "").split(os.pathsep):
+            c = os.path.join(d, n)
+            if os.path.isfile(c) and os.access(c, os.X_OK):
+                return c
+        return None
+
+    def make_shims(root):
+        shims, tools = os.path.join(root, "shims"), os.path.join(root, "tools")
+        os.makedirs(shims, exist_ok=True); os.makedirs(tools, exist_ok=True)
+        for n in SHIM_NAMES:
+            f = os.path.join(shims, n)
+            open(f, "w").write(SHIM_BODY); os.chmod(f, 0o755)
+        for n in TOOLS_OK:
+            r = real_tool(n)
+            if r:
+                os.symlink(r, os.path.join(tools, n))
+        for sub in ("home", "tmp"):
+            os.makedirs(os.path.join(root, sub), exist_ok=True)
+
+    def probe_env(root, optin):
+        """-> the scrubbed environment of a probe. Refuses (raises) unless the shim directory EXISTS and `command -v docker` inside the probe's PATH is that directory's shim."""
+        shims, tools = os.path.join(root, "shims"), os.path.join(root, "tools")
+        if not os.path.isdir(shims):
+            raise RuntimeError("containment: the shim directory %s is missing" % shims)
+        open(os.path.join(root, "benv.sh"), "w").write(NOTFOUND)
+        env = {"PATH": shims + os.pathsep + tools, "HOME": os.path.join(root, "home"), "TMPDIR": os.path.join(root, "tmp"), "SHIM_LOG": os.path.join(root, "shim.log"),
+               "BASH_ENV": os.path.join(root, "benv.sh"), "LANG": "C"}
+        env.update(optin)
+        r = subprocess.run(["/bin/bash", "-c", "command -v docker"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if r.stdout.strip() != os.path.join(shims, "docker"):
+            raise RuntimeError("containment: `command -v docker` resolves to %r, not the shim" % r.stdout.strip())
+        return env
+
+    def exec_lane(d, base, optin, budget=None, ceiling_kb=None):
+        """One run of the REAL `make test` inside the scratch `d` (the module copy is d/mod, the unit is d/mod/<base>), bounded by a TIME budget and a SCRATCH ceiling.
+        -> {'rc', 'actions', 'unknown', 'scripts', 'alive' (still running at the budget: killed), 'oversize' (the scratch passed the ceiling: killed), 'secs', 'tail'}"""
+        budget = PROBE_BUDGET if budget is None else budget
+        ceiling_kb = PROBE_CEILING_KB if ceiling_kb is None else ceiling_kb
+        make_shims(d)
+        env = probe_env(d, optin)
+        unit = os.path.join(d, "mod", base)
+        res = {"rc": None, "actions": [], "unknown": [], "scripts": [], "alive": False, "oversize": False, "secs": 0.0, "tail": ""}
+        pr, out, t0 = None, "", time.time()
+
+        def dirsize_kb():
+            n = 0
+            for a, _, fs in os.walk(d):
+                for f in fs:
+                    try:
+                        n += os.lstat(os.path.join(a, f)).st_blocks * 512   # ALLOCATED bytes (a pre-allocated or sparse file counts what it holds)
+                    except OSError:
+                        pass
+            return n // 1024
+        try:
+            pr = subprocess.Popen(["/bin/bash", "-c", 'export SHIM_PGID=$$; exec make -C "$0" test', unit], env=env, cwd=unit, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+            while True:
+                try:
+                    out, _ = pr.communicate(timeout=0.05)
+                    break
+                except subprocess.TimeoutExpired:
+                    if dirsize_kb() > ceiling_kb:
+                        res["oversize"] = True
+                    elif time.time() - t0 > budget:
+                        res["alive"] = True
+                    else:
+                        continue
+                    try:
+                        os.killpg(pr.pid, 9)
+                    except OSError:
+                        pass
+                    out, _ = pr.communicate()
+                    break
+            res["secs"] = time.time() - t0
+            res["rc"] = pr.returncode
+            res["tail"] = out.strip()[-240:].replace("\n", " | ")
+            logf = os.path.join(d, "shim.log")
+            for ln in (open(logf).read().splitlines() if os.path.exists(logf) else []):
+                if ln.startswith("ACTION "):
+                    res["actions"].append(ln[7:])
+                elif ln.startswith("UNKNOWN "):
+                    res["unknown"].append(ln[8:])
+                elif ln.startswith("BASH ") and ln.endswith(".sh"):
+                    sp = os.path.normpath(ln[5:])
+                    if sp.startswith(os.path.join(d, "mod") + os.sep):
+                        res["scripts"].append(os.path.relpath(sp, os.path.join(d, "mod")))
+            if dirsize_kb() > ceiling_kb:
+                res["oversize"] = True
+        finally:   # also on SIGTERM (SystemExit) or an exception: the probe's process group is killed
+            if pr is not None and pr.poll() is None:
+                try:
+                    os.killpg(pr.pid, 9)
+                except OSError:
+                    pass
+        return res
+
+    def run_lane(u, optin):
+        """-> exec_lane's result for the module's unit (a scratch copy of ONLY the unit directory and the module's scripts directory, removed afterwards); cached per content"""
+        base = os.path.normpath(os.path.join(u["dir"], u["src"], u["path"] or ""))
         ovf = []
         if t.overlay:
             for a, _, fs in os.walk(os.path.join(t.overlay, u["dir"])):
                 ovf += [os.path.join(a, f) for f in fs]
         import hashlib
-        key = (u["dir"], tuple(sorted((os.path.relpath(f, t.overlay), hashlib.sha256(open(f, "rb").read()).hexdigest()) for f in ovf)))
-        if key not in _lane_cache:
-            d = tempfile.mkdtemp(prefix="livelane-", dir=TMP)
-            shutil.copytree(os.path.join(ROOT, u["dir"]), os.path.join(d, u["dir"]), symlinks=True)
+        key = (u["dir"], tuple(sorted(optin.items())), tuple(sorted((os.path.relpath(f, t.overlay), hashlib.sha256(open(f, "rb").read()).hexdigest()) for f in ovf)))
+        if key in PROBE_CACHE:
+            return PROBE_CACHE[key]
+        d = tempfile.mkdtemp(prefix="lane-", dir=TMP)
+        try:
+            for sub in sorted({base, os.path.join(u["dir"], "scripts")}):
+                if os.path.isdir(os.path.join(ROOT, sub)):
+                    shutil.copytree(os.path.join(ROOT, sub), os.path.join(d, "mod", sub), symlinks=True)
             for f in ovf:
-                dst = os.path.join(d, os.path.relpath(f, t.overlay))
+                dst = os.path.join(d, "mod", os.path.relpath(f, t.overlay))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy(f, dst)
-            try:
-                r = subprocess.run(["make", "-n", "-C", os.path.join(d, base), "test"], capture_output=True, text=True, timeout=60,
-                                   env={"PATH": "/usr/local/bin:/usr/bin:/bin"}, stdin=subprocess.DEVNULL)
-                _lane_cache[key] = (r.returncode, r.stdout, r.stderr)
-            except Exception as e:   # noqa: BLE001
-                _lane_cache[key] = (99, "", str(e))
-        rc, out, err = _lane_cache[key]
-        if rc != 0:
-            fail("monorepo-ci-matrix.LIVE_LANE_LANGUAGES: `make -n test` failed (rc %d) in the unit directory of %s (%s): the lane cannot be derived, which is a failure, never an empty lane" % (rc, u["mod"], (err.strip().splitlines() or ["no message"])[0][:100]))
-            return None
-        found = []
-        for tok in re.findall(r'[^\s"\'<>|;&()]+\.sh', out):
-            if tok.startswith("/"):
-                continue
-            rel = os.path.normpath(os.path.join(base, tok))
-            if not t.exists(rel):   # `cd $(SCRIPTS) && ./x.sh`: relative to where the recipe moved to; the module's scripts directory
-                rel = os.path.normpath(os.path.join(u["dir"], "scripts", os.path.basename(tok)))
-            if rel not in found and t.exists(rel):
-                found.append(rel)
-        return found
+            res = exec_lane(d, base, optin)
+            if os.environ.get("REGPARITY_TRACE"):
+                print("trace lane %s optin=%s %.2fs alive=%s rc=%s" % (u["mod"], bool(optin), res["secs"], res["alive"], res["rc"]), file=sys.stderr)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        PROBE_CACHE[key] = res
+        return res
 
-    def expanded_lines(rel, seen=()):
-        """-> the script's lines in order, each file's `source` / `.` of a literal .sh inside the module expanded in place, ONE level"""
-        out = []
-        for ln in t.rd(rel).splitlines():
-            out.append((rel, ln))
-            m = re.match(r'\s*(?:source|\.)\s+"?[^"\s]*?([A-Za-z0-9_.-]+\.sh)"?\s*$', ln)
-            if m and not seen:
-                cand = os.path.normpath(os.path.join(os.path.dirname(rel), m.group(1)))
-                if t.exists(cand) and cand != rel:
-                    out += expanded_lines(cand, seen=(rel,))
-        return out
-
-    def gate_of(rel):
-        """-> ('canonical', line) | ('bad', 'file: line') | (None, None): the first early exit conditioned on an environment variable the script does not set itself"""
-        seq = expanded_lines(rel)
-        # functions: name -> its body lines (a function opens with `name() {` and closes at `}` in column 0 or on one line)
-        funcs, top, cur = {}, [], None
-        for f, ln in seq:
-            if cur is not None:
-                if ln.startswith("}"):
-                    cur = None
-                else:
-                    funcs[cur].append((f, ln))
-                continue
-            m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{\s*$", ln)
-            if m:
-                cur = m.group(1); funcs[cur] = []
-                continue
-            m1 = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\(\)\s*\{(.*)\}\s*(?:#.*)?$", ln)   # a one-line definition: name() { body; }
-            if m1:
-                funcs[m1.group(1)] = [(f, m1.group(2))]
-                continue
-            top.append((f, ln))
-        def calls(ln):   # a trap handler (`trap name EXIT`) is not a call: the name there is not a command word
-            return [n for n in funcs if re.search(r"(?:^|[;&|(]\s*|\|\|\s*|&&\s*)%s\b" % re.escape(n), ln.strip()) and not ln.lstrip().startswith("#")]
-        scope, called = [], []
-        for f, ln in top:
-            code = ln.split("#", 1)[0] if not re.search(r"['\"]#", ln) else ln
-            if ln.lstrip().startswith("#"):
-                continue
-            if ACTION.search(code) and not calls(ln):
-                break   # the first container / client action of the top level ends the early region
-            cs = calls(ln)
-            if any(ACTION.search(x) for c in cs for _, x in funcs[c]) and not any(c in called for c in cs):
-                break   # a call to a function that starts a container: the early region ends here
-            for c in cs:
-                if c not in called:
-                    called.append(c)
-                    scope += [(f2, x) for f2, x in funcs[c]]
-            scope.append((f, ln))
-        assigned_before = []
-        for f, ln in scope:
-            if ln.lstrip().startswith("#"):
-                continue
-            var = None
-            m1 = ENV_EXIT_A.search(ln)
-            m3 = ENV_REQ.search(ln)
-            if m1:
-                var = m1.group(1)
-            elif m3:
-                var = m3.group(1)
-            else:
-                m2 = ENV_IF.match(ln)
-                if m2:
-                    idx = scope.index((f, ln))
-                    if any(re.search(r"\bexit\b", x) for _, x in scope[idx + 1:idx + 5]):
-                        var = m2.group(1)
-            if var is not None and not any(re.match(r"\s*(?:export\s+)?%s=" % re.escape(var), x) for _, x in assigned_before):
-                return ("canonical", ln) if (LIVE_GATE.search(ln) and not m3) else ("bad", "%s: %s" % (f, ln.strip()[:90]))
-            assigned_before.append((f, ln))
-        return (None, None)
-
+    # the module probes are independent: the first run of each is done 4 at a time (each in its own scratch and process group), then judged in order
+    def _prefetch(u):
+        try:
+            run_lane(u, {})
+        except Exception:   # noqa: BLE001 -- the sequential pass below runs it again and reports the failure
+            pass
+    lane_units = [u for u in mods if u["kind"] == "database" and unit_makefile(t, u) is not None and not any(shell_findings(x) for _, x in makefile_texts(u))]
+    with ThreadPoolExecutor(max_workers=4) as ex_:
+        list(ex_.map(_prefetch, lane_units))
     exp_live = {}
     for u in mods:
-        if u["kind"] != "database":
+        if u["kind"] != "database" or unit_makefile(t, u) is None:
             continue
-        for rel in (lane_scripts(u) or []):
-            kind_, line_ = gate_of(rel)
-            if kind_ == "bad":
-                fail("monorepo-ci-matrix.LIVE_LANE_LANGUAGES: %s (the `test` lane of %s) has an early exit conditioned on an environment variable that is not the canonical gate: %s" % (rel, u["mod"], line_))
-            elif kind_ == "canonical":
-                exp_live.setdefault(u["lang"], []).append(u["mod"])
+        lbl = "monorepo-ci-matrix.LIVE_LANE_LANGUAGES"
+        txtbad = [(rel, c) for rel, txt in makefile_texts(u) for c in shell_findings(txt)]
+        for rel, c in txtbad:
+            fail("%s: %s (%s) has a `$(shell %s)` or `!=` that is not one read-only awk/sed/cat/grep: `make` runs it at parse time, so the lane is not run" % (lbl, rel, u["mod"], c))
+        if txtbad:
+            continue
+        r1 = run_lane(u, {})
+        if r1["oversize"]:
+            fail("%s: the `make test` probe of %s wrote more than %d MB of scratch within the %.0f s budget (a lane that writes gigabytes up front is a finding, not something to absorb)" % (lbl, u["mod"], PROBE_CEILING_KB // 1024, PROBE_BUDGET))
+            continue
+        if r1["unknown"] or not r1["scripts"]:
+            why = ("ran an unknown program %s: give it a shim or add it to TOOLS_OK" % sorted(set(r1["unknown"])) if r1["unknown"] else "started no script (make failed on its own?): %s" % r1["tail"])
+            fail("%s: the `make test` probe of %s (%s) is inconclusive: it %s; a lane that cannot be judged is never an empty lane" % (lbl, u["mod"], u["dir"], why))
+            continue
+        if r1["actions"] or r1["alive"] or r1["rc"] == 0:
+            continue   # NOT GATED: a container action with no opt-in, still running at the budget (past any gate), or a lane that ran to the end and passed
+        # GATED: it exited non-zero within the budget before touching a container. The declared opt-in must open it (a lane that fails fast for ANOTHER reason reads the same).
+        oi = LIVE_OPT_IN.get(u["mod"])
+        if not oi:
+            fail("%s: the `make test` lane of %s exits early without a documented opt-in (LIVE_OPT_IN declares none for it); its output: %s" % (lbl, u["mod"], r1["tail"]))
+            continue
+        r2 = run_lane(u, oi)
+        if r2["unknown"] or not (r2["actions"] or r2["alive"] or r2["rc"] == 0):
+            fail("%s: the `make test` lane of %s (%s) exits early without the opt-in, but with the declared %s it still exits early with no container action: the gate is not that variable%s; its output: %s" % (
+                lbl, u["mod"], u["dir"], ", ".join("%s=%s" % kv for kv in oi.items()), (" (unknown program %s)" % sorted(set(r2["unknown"]))) if r2["unknown"] else "", r2["tail"]))
+            continue
+        first = r1["scripts"][0] if r1["scripts"] else None
+        if not first or not any(LIVE_GATE.match(x) for x in t.rd(first).splitlines()):
+            fail("%s: %s (the first script of the `make test` lane of %s) has no canonical gate line at column 0: `[ \"${ACCEPT_EULA:-}\" = Y ] || { ...; exit N; }` or `[ \"${<NAME>_LIVE:-}\" = 1 ] || { ...; exit N; }`" % (lbl, first, u["mod"]))
+        exp_live.setdefault(u["lang"], []).append(u["mod"])
+    # containment of the probe itself (once, on the real tree): `docker` resolves to the shim; a missing shim directory FAILS the probe instead of falling through to a real
+    # binary; a `$(shell ...; touch X)` is refused by TEXT, so X is never created
+    if overlay is None:
+        cd_ = tempfile.mkdtemp(prefix="contain-", dir=TMP)
+        make_shims(cd_)
+        try:
+            probe_env(cd_, {})
+            ok("probe containment: `command -v docker` inside the probe resolves to the shim")
+        except RuntimeError as e:
+            fail("probe containment: %s" % e)
+        shutil.rmtree(os.path.join(cd_, "shims"))
+        real = os.path.join(cd_, "realbin"); os.makedirs(real)
+        open(os.path.join(real, "docker"), "w").write("#!/bin/sh\nexit 0\n"); os.chmod(os.path.join(real, "docker"), 0o755)
+        saved = os.environ.get("PATH", "")
+        os.environ["PATH"] = real + os.pathsep + saved
+        try:
+            probe_env(cd_, {})
+            fail("probe containment: with the shim directory gone the probe fell through to a real `docker` instead of failing")
+        except RuntimeError:
+            ok("probe containment: a missing shim directory makes the probe FAIL, never fall through to a real binary")
+        finally:
+            os.environ["PATH"] = saved
+        mk_ = os.path.join(cd_, "unit"); os.makedirs(mk_)
+        open(os.path.join(mk_, "Makefile"), "w").write("X := $(shell awk 1 /dev/null; touch PWNED)\ntest:\n\t@true\n")
+        if shell_findings(open(os.path.join(mk_, "Makefile")).read()) and not os.path.exists(os.path.join(mk_, "PWNED")):
+            ok("probe containment: a `$(shell ...; touch X)` is refused by text and X does not exist (make was never run)")
+        else:
+            fail("probe containment: a `$(shell ...; touch X)` was not refused by text, or X exists")
+        # the budget and the leash, on SYNTHETIC lanes (the real sqlite lane would write ~2.4 GB if left to run): a lane that outlives the budget is killed and reads NOT GATED;
+        # a lane that writes past the ceiling is killed and flagged; a refusal exits at once and reads GATED
+        for name, recipe, want in (("sleeps", "@sleep 30", "alive"), ("floods", "@dd if=/dev/zero of=big bs=1M count=120 2>/dev/null; sleep 30", "oversize"), ("refuses", "@exit 3", "refused")):
+            sd = os.path.join(cd_, "syn-" + name)
+            os.makedirs(os.path.join(sd, "mod", "m", "unit"))
+            open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t%s\n" % recipe)
+            t0_ = time.time()
+            rr = exec_lane(sd, os.path.join("m", "unit"), {}, budget=0.6, ceiling_kb=51200)
+            took = time.time() - t0_
+            good = {"alive": rr["alive"] and not rr["oversize"] and took < 3, "oversize": rr["oversize"] and took < 3, "refused": rr["rc"] not in (0, None) and not rr["alive"] and not rr["oversize"] and took < 3}[want]
+            (ok if good else fail)("probe budget/leash: a synthetic lane that %s is %s within %.1f s" % (name, want, took) if good else "probe budget/leash: a synthetic lane that %s was not judged %s (%r)" % (name, want, {k: rr[k] for k in ("rc", "alive", "oversize")}))
+            shutil.rmtree(sd, ignore_errors=True)
+        shutil.rmtree(cd_, ignore_errors=True)
     compare("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", exp_live, table(mx, "LIVE_LANE_LANGUAGES"))
     # the generated workflow: unit-path regex
     m = re.search(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf)
@@ -436,7 +608,9 @@ def run(overlay=None):
 
     # ---- tables that name a module's scripts / suites / docs (hand-kept, no code reads them to run a unit)
     def rel_files(pattern):
-        return sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, pattern)))
+        if pattern not in GLOBS:
+            GLOBS[pattern] = sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, pattern)))
+        return GLOBS[pattern]
 
     def need(label, text, want, what):
         """every entry of `want` ({needle: description}) must occur in `text`; one ok or one FAIL per missing entry"""
@@ -665,7 +839,7 @@ MUT += [
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[[ "${ACCEPT_EULA:-}" == Y ]] ||', "sqlserver-live.sh", "double-bracket gate"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[ -z "${ACCEPT_EULA:-}" ] &&', "sqlserver-live.sh", "-z gate"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'if [ "${ACCEPT_EULA:-}" != Y ]; then echo "FAIL ACCEPT_EULA=Y must be exported"; exit 1; fi', "sqlserver-live.sh", "if-then-exit gate"),
-    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[ "${ACCEPT_TERMS:-}" = Y ] ||', "sqlserver-live.sh", "another variable name"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] ||', '[ "${ACCEPT_TERMS:-}" = Y ] ||', "db-sqlserver", "another variable name"),
     # the lane reached INDIRECTLY, with sqlserver taken out of the list: the derivation still finds the gate (make -n follows it) and names the missing entry
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "test: lane\nlane:\n\tbash $(SCRIPTS)/sqlserver-live.sh"), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "lane behind a prerequisite"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "test:\n\t$(MAKE) lane\nlane:\n\tbash $(SCRIPTS)/sqlserver-live.sh"), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "lane behind $(MAKE)"),
@@ -675,12 +849,18 @@ MUT += [
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'need_licence() {\n  [ "${ACCEPT_EULA:-}" != Y ] && { echo no; exit 1; }\n}\nneed_licence', "sqlserver-live.sh", "gate in a called function, non-canonical"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'need_licence() {\n  [ "${ACCEPT_EULA:-}" = Y ] || { echo no; exit 1; }\n}\nneed_licence'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "canonical gate in a called function"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', ': "${ACCEPT_EULA:?must be exported}"', "sqlserver-live.sh", "${X:?} expansion"),
-    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', '. "$SRC/lane-gate.sh"'), ("prod-new/modules/db-sqlserver/scripts/lane-gate.sh", None, '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }\n'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate in a sourced file"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', '. "$(dirname "$0")/lane-gate.sh"'), ("prod-new/modules/db-sqlserver/scripts/lane-gate.sh", None, '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }\n'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate in a sourced file"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh", '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', ':\n' * 90 + '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate below line 80"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "include lane.mk"), ("prod-new/modules/db-sqlserver/sqlserver/lane.mk", None, "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh\n"), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "test in an included makefile"),
-    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "include missing-lane.mk\ntest:\n\tbash $(SCRIPTS)/sqlserver-live.sh")], None, None, "make -n test` failed", "make -n fails closed"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [("prod-new/modules/db-sqlserver/sqlserver/Makefile", "test:\n\tbash $(SCRIPTS)/sqlserver-live.sh", "include missing-lane.mk\ntest:\n\tbash $(SCRIPTS)/sqlserver-live.sh")], None, None, "started no script", "make fails on its own (a missing include): the probe fails closed"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-mysql/mysql/Makefile", "PROM := $(shell awk", "PROM2 := $(shell docker ps)\nPROM := $(shell awk", "$(shell docker ps)", "a $(shell docker ...) in a unit makefile"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", "prod-new/modules/db-mysql/mysql/Makefile", "PROM := $(shell awk", "PROM2 := $(shell cat image.lock | sort)\nPROM := $(shell awk", "cat image.lock | sort", "a piped $(shell ...) in a unit makefile"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [('prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh', '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'echo "this lane runs docker compose up"\n[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "a docker word inside an echo before the gate"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [('prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh', '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'need_licence() { [ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }; }\nstep=need_licence\n"$step"'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate called through a variable"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [('prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh', '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'exec bash "$(dirname "$0")/sqlserver-live-real.sh" "$@"'), ('prod-new/modules/db-sqlserver/scripts/sqlserver-live-real.sh', None, '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }\ndocker compose up -d\n'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "exec to another script that holds the gate"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [('prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh', '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', '. "$(dirname "$0")/lane-gate-a.sh"'), ('prod-new/modules/db-sqlserver/scripts/lane-gate-a.sh', None, '. "$(dirname "$0")/lane-gate-b.sh"\n'), ('prod-new/modules/db-sqlserver/scripts/lane-gate-b.sh', None, '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }\n'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate two source levels down"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [('prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh', '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'eval \'[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }\''), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate inside an eval"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle", "mongodb")', "mongodb", "a module that is NOT gated is listed (its run reaches a container action)"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'rust'", "if: matrix.language == 'rust' && false", "rust", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
@@ -816,6 +996,16 @@ if hit:
 else:
     badn += 1; print("FAIL mutation discovery stray dir went GREEN")
 # the "module without alerts" rule is witnessed by the MUT entry that removes db-dynamodb from the module-rules loop (db-dynamodb has no exemption any more)
+for ln in open(LEAK).read().splitlines():   # the scratch-leak cases the shell ran before this process started
+    if ln.startswith("ok   "):
+        okn += 1
+    else:
+        badn += 1
+    print(ln)
 print("%d ok, %d failed" % (okn, badn))
 sys.exit(1 if badn else 0)
 PY
+pid=$!
+wait "$pid"; rc=$?
+pid=""
+exit "$rc"
