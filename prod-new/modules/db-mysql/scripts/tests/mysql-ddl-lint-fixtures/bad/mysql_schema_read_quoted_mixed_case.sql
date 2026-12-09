@@ -1,0 +1,1 @@
+SELECT * FROM `MySQL`.`user`;
