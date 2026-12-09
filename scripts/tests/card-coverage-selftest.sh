@@ -74,13 +74,13 @@ cases() {  # the whole battery against $SCR
   run lint-failure-delegated 1 "card-lint failed" "$tmp/lf"
   # no index: RED unless --allow-empty
   tree ni; rm "$tmp/ni/index.tsv"
-  run no-index 1 "no index at" "$tmp/ni" --lint "$lint"
+  run no-index 2 "no index at" "$tmp/ni" --lint "$lint"
   tree ne; rm "$tmp/ne/index.tsv"; rm "$tmp"/ne/*.md; ledger ne "$(echo '# max-rows: 4'; for m in db-postgres cache-memcached cache-redis orphan-mod; do row module $m; done)"
   run allow-empty-no-cards 0 "0 sources, 0 covered, 0 ledgered; 4 modules, 0 covered, 4 ledgered" "$tmp/ne" --allow-empty
-  run no-cards-without-allow-empty 1 "FAIL" "$tmp/ne"
+  run no-cards-without-allow-empty 2 "FAIL" "$tmp/ne"
   # index present but empty / comments only: RED even with --allow-empty
   tree ie; printf '# nothing yet\n\n' > "$tmp/ie/index.tsv"
-  run empty-index-allow-empty 1 "has no data rows" "$tmp/ie" --allow-empty
+  run empty-index-allow-empty 2 "has no data rows" "$tmp/ie" --allow-empty
   # owner shape, CRLF in the ledger
   tree ow; { echo "# max-rows: 2"; row source ddia2:ch09 Mati; row module orphan-mod mselser; } > "$tmp/ow/coverage-ledger.tsv"
   run owner-shape 1 "is not a name" "$tmp/ow"
@@ -175,7 +175,7 @@ cases() {  # the whole battery against $SCR
   # a card copied under a new id covers nothing: an identical bullet counts once across the whole library
   tree d1; sed 's/^id: .*/id: copy-of-cache/' "$tmp/d1/$C" > "$tmp/d1/copy-of-cache.md"; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/d1/$C" "$tmp/d1/copy-of-cache.md"; rm -f "$tmp"/d1/*.b; noch09 d1
   run copied-card-covers-nothing 1 "UNCOVERED source ddia2:ch09" "$tmp/d1"
-  tree nm; run no-modules 1 "no modules under" "$tmp/nm" --modules "$tmp/nowhere"
+  tree nm; run no-modules 2 "no modules under" "$tmp/nm" --modules "$tmp/nowhere"
 }
 cases
 # --- mutants: copy the script, break ONE rule, the targeted case must go RED (and the sed must have applied)
@@ -193,8 +193,8 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
     stale) tree m_t; { echo "# max-rows: 3"; row source ddia2:ch09; row module orphan-mod; row module cache-redis; } > "$tmp/m_t/coverage-ledger.tsv"; run x 1 "stale ledger row" "$tmp/m_t" ;;
     pin) tree m_p; sed -i.b 's/max-rows: 2/max-rows: 1/' "$tmp/m_p/coverage-ledger.tsv"; rm -f "$tmp"/m_p/*.b; run x 1 "pins max-rows" "$tmp/m_p" ;;
     sup) tree m_u; sed -i.b 's/^related: .*/&\nsuperseded_by: replication-lag-reads/' "$tmp/m_u/cache-aside-invalidation.md"; rm -f "$tmp"/m_u/*.b; run x 1 "UNCOVERED source paper:memcache-at-scale" "$tmp/m_u" ;;
-    idx) tree m_i; rm "$tmp/m_i/index.tsv"; run x 1 "no index at" "$tmp/m_i" ;;
-    emptyidx) tree m_e2; printf '# x\n' > "$tmp/m_e2/index.tsv"; run x 1 "has no data rows" "$tmp/m_e2" --allow-empty ;;
+    idx) tree m_i; rm "$tmp/m_i/index.tsv"; run x 2 "no index at" "$tmp/m_i" ;;
+    emptyidx) tree m_e2; printf '# x\n' > "$tmp/m_e2/index.tsv"; run x 2 "has no data rows" "$tmp/m_e2" --allow-empty ;;
     owner) tree m_o; { echo "# max-rows: 2"; row source ddia2:ch09 Mati; row module orphan-mod mselser; } > "$tmp/m_o/coverage-ledger.tsv"; run x 1 "is not a name" "$tmp/m_o" ;;
     crlf) tree m_c; awk '{printf "%s\r\n", $0}' "$tmp/m_c/coverage-ledger.tsv" > "$tmp/m_c/x" && mv "$tmp/m_c/x" "$tmp/m_c/coverage-ledger.tsv"; run x 1 "CR in line" "$tmp/m_c" ;;
     modtree) mkdir -p "$tmp/m_bm/nojson"; cp -R "$mods"/. "$tmp/m_bm"/; tree m_b; run x 1 "module dir without module.json" "$tmp/m_b" --modules "$tmp/m_bm" ;;

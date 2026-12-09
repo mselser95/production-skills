@@ -16,7 +16,7 @@
 # --report prints one line per source: id, state, header cards, bullet count and the cards that made it covered (audit trail).
 # Without the index file it FAILS unless --allow-empty (then sources are not checked, and zero cards are tolerated).
 # Ledger TSV: kind(source|module) item owner reason expiry(YYYY-MM-DD, <= 90 days out); "# max-rows: N" must equal the row count.
-# Output: one line per uncovered item, then "N sources, M covered, K ledgered; N modules, M covered, K ledgered". Exit 0 only clean.
+# Output: one line per uncovered item, then "N sources, M covered, K ledgered; N modules, M covered, K ledgered". Exit 0 only clean; 1 a finding; 2 refused (bad arguments, no modules, no index or an empty one, a lint that refused): nothing was checked.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export CC_HERE="$here"
@@ -52,10 +52,11 @@ import importlib.util
 spec = importlib.util.spec_from_file_location("card_lint", opt["--lint"])
 cl = importlib.util.module_from_spec(spec); spec.loader.exec_module(cl)
 mf = []
+refused = False  # a FAIL that means "nothing was checked" (no modules, no index, a refusing lint): exit 2, never 1
 mods = cl.module_ids(opt["--modules"], mf) or set()
 out += ["FAIL " + x for x in mf]
 if not mods:
-    out.append("FAIL no modules under %s" % opt["--modules"])
+    out.append("FAIL no modules under %s" % opt["--modules"]); refused = True
 # sources, from the index
 src, have_index = [], os.path.isfile(opt["--index"])
 if have_index:
@@ -63,9 +64,9 @@ if have_index:
         if l.strip() and not l.startswith("#"):
             src.append(l.split("\t")[0].strip())
 if have_index and not src:
-    out.append("FAIL index %s has no data rows (--allow-empty is for a MISSING index only)" % opt["--index"])
+    out.append("FAIL index %s has no data rows (--allow-empty is for a MISSING index only)" % opt["--index"]); refused = True
 elif not have_index and not allow_empty:
-    out.append("FAIL no index at %s (pass --allow-empty only until the index lands)" % opt["--index"])
+    out.append("FAIL no index at %s (pass --allow-empty only until the index lands)" % opt["--index"]); refused = True
 # cards, through the lint's own parser (--dump)
 live_tools = set()
 seen_bullets = set()
@@ -78,6 +79,7 @@ else:
     cmd += ["--index", opt["--index"]] if have_index else ["--no-index"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
+        if r.returncode == 2: refused = True  # the lint refused (nothing checked): so does this
         out.append("FAIL card-lint failed (rc %d): %s" % (r.returncode, " | ".join(r.stdout.strip().split("\n")[-3:] + r.stderr.strip().split("\n")[-1:])[:300]))
     for l in sorted(r.stdout.split("\n")):
         if l.startswith("CARD\t"):
@@ -244,5 +246,5 @@ mc, ml = judge("module", mods, live_tools)
 print("ratchets: thin %d (max %s), ledger rows %d (max %s), raise lines: %s" % (len(thins), max_thin, rows, pin, ", ".join("%s %d->%d" % (r[0], r[1], r[2]) for r in rraises + (cl.read_ratchet(opt["--ledger"])[1] if os.path.isfile(opt["--ledger"]) else [])) or "none"))
 if out: print("\n".join(out))
 print("%d sources, %d covered, %d ledgered; %d modules, %d covered, %d ledgered" % (len(set(src)), sc, sl, len(mods), mc, ml))
-sys.exit(1 if out else 0)
+sys.exit(2 if refused else 1 if out else 0)
 PY
