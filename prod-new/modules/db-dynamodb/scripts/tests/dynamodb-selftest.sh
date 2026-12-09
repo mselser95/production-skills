@@ -789,7 +789,7 @@ _tmut() { # _tmut IDX LABEL TESTFILE FLAG MODFILE OLD NEW
   fi
   d=$(fresh "$i")
   if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
-  out=$(python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
+  out=$(DDB_TEST_FAILFAST=1 python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?   # a mutant is dead at its FIRST red test: the run stops there (the control above runs every test)
   if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  behaviour: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
 }
 tmut() { cnt && return; idx=$((idx+1)); dispatch "behaviour $1" _tmut "$idx" "$@"; }
@@ -875,7 +875,7 @@ _nverdict() { # _nverdict IDX TESTFILE FLAG MODFILE WANTTEST OLD NEW  -> prints 
   d=$(fresh "$i")
   if ! err=$(edit1 "$d" "$mf" "$old" "$new" 2>&1); then echo "HARNESS the mutation did not apply: $err"; return; fi
   if [[ $(<"$MOD/$mf") == $(<"$d/$mf") ]]; then echo "HARNESS the edit did not change $mf"; return; fi
-  out=$(python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?
+  out=$(python3 -I -B "$d/scripts/tests/$tf" --only "$want" 2>&1); rc=$?   # the kill is the NAMED test failing: run that test alone (the control above ran the whole suite on the same file)
   last=$(tail -n 1 <<<"$out")
   if [[ ! $last =~ ^[a-z-]+:\ [0-9]+\ ok,\ [0-9]+\ failed ]]; then echo "HARNESS the mutant did not run to a verdict (rc=$rc): $(tail -n 2 <<<"$out" | tr '\n' ' ' | cut -c1-200)"; return; fi
   if [ "$rc" = 0 ]; then echo SURVIVED; return; fi
@@ -1021,7 +1021,7 @@ _ptmut() { # _ptmut IDX LABEL OLD NEW
   fi
   d=$(fresh "$i")
   if ! err=$(edit1 "$d" "$PRB" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
-  out=$(python3 -I -B "$d/scripts/tests/$PTT" --hermetic 2>&1); rc=$?
+  out=$(DDB_TEST_FAILFAST=1 python3 -I -B "$d/scripts/tests/$PTT" --hermetic 2>&1); rc=$?   # dead at the first red test; the control runs every test
   if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  probe: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
 }
 ptmut() { cnt && return; idx=$((idx+1)); dispatch "probe $1" _ptmut "$idx" "$@"; }
