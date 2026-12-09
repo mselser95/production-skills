@@ -36,10 +36,13 @@ docker run --rm --init --cpus 1 --memory 512m --user 1000 --entrypoint bash -v "
 export CACHE_UID=1000 CACHE_GID=1000
 VIMG="$(lockv "$U/image.lock" valkey.image):$(lockv "$U/image.lock" valkey.tag)@$(lockv "$U/image.lock" valkey.digest)"
 
-vc() { # vc <user> <valkey-cli args...>  (TLS, verified against the test CA); prints the reply
+vq() { local a; for a in "$@"; do printf '"%s" ' "$(printf '%s' "$a" | sed 's/[\\"]/\\&/g')"; done; printf '\n'; } # valkey-cli double-quoted tokens
+authl() { printf 'AUTH %s %s\n' "$1" "$(cat "$2")"; } # the credential rides on the client's STDIN (printf is a builtin: no argv, no environment)
+dropok() { awk 'NR==1 && $0=="OK" {next} {print; fflush()}'; }
+vc() { # vc <user> <valkey-cli words...>  (TLS, verified against the test CA; AUTH on stdin); prints the reply
   local u="$1"; shift
-  docker exec -e VALKEYCLI_USER="$u" -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/${u}_password")" "$CT" \
-    valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost "$@" 2>&1
+  { authl "$u" "$S/redis/secrets/${u}_password"; vq "$@"; } |
+    docker exec -i "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1 | dropok
 }
 eq() { # eq <label> <wanted> <got>
   if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (wanted '$2', got '$(printf '%s' "$3" | head -c 140)')"; fi
@@ -99,7 +102,7 @@ aclq() { # aclq <label> <token> <want>: a throwaway server from the pinned image
   local run lg ev
   run="$(docker inspect -f '{{.State.Running}}' "$P-aclq")"; lg="$(docker logs "$P-aclq" 2>&1 | tail -n 3)"
   if [ "$3" = grant ]; then
-    ev="$(docker exec "$P-aclq" valkey-cli --no-auth-warning -p 6390 --user t --pass pw EVAL 'return 1' 0 2>&1)"
+    ev="$(printf 'AUTH t pw\nEVAL "return 1" 0\n' | docker exec -i "$P-aclq" valkey-cli -p 6390 2>&1 | dropok)"
     eq "ACL file $1: the file loads and EVAL runs (the token is a real grant)" "true 1" "$run $ev"
   else
     eq "ACL file $1: the server REFUSES to start (the quoted token is not a grant)" false "$run"
@@ -213,8 +216,8 @@ eq "the plain string was not touched" plain "$(vc app GET app:v1:t:{w6})"
 docker exec "$CT" sh -c "awk 'BEGIN{srand(7); n=2000; for(i=1;i<=n;i++)a[i]=i; for(i=n;i>1;i--){j=int(rand()*i)+1;t=a[i];a[i]=a[j];a[j]=t}
   for(i=1;i<=n;i++){print \"FCALL put_if_newer 1 app:v1:t:{storm} \" a[i] \" 60000 value x\" a[i] > \"/data/g\" (i%4); print \"HSET app:v1:t:{storm0} v \" a[i] \" d x\" a[i] > \"/data/u\" (i%4)}}'"
 runall() { # runall <file prefix>: four clients in parallel, each replaying its file
-  docker exec -e VALKEYCLI_USER=app -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/app_password")" "$CT" sh -c \
-    "for i in 0 1 2 3; do valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost < /data/$1\$i >/dev/null 2>&1 & done; wait"
+  authl app "$S/redis/secrets/app_password" | docker exec -i "$CT" sh -c \
+    "read -r c; for i in 0 1 2 3; do { printf '%s\\n' \"\$c\"; cat /data/$1\$i; } | valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost >/dev/null 2>&1 & done; wait"
 }
 runall g
 eq "storm: 2000 guarded puts in random order from 4 clients end at the MAXIMUM version" "2000,x2000," "$(hm app:v1:t:{storm})"

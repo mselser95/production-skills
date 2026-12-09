@@ -23,13 +23,14 @@ cleanup() {
 trap cleanup EXIT
 ok() { echo "OK    $1"; }
 bad() { echo "FAIL  $1"; fails=$((fails+1)); }
-cli() { # authenticated as APP
-  docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 \
-    -v "$tmp/cfg:/nats:ro" -e NATS_URL=nats://nats:4222 -e NATS_USER=app -e NATS_PASSWORD "$cli_img" "$@"
-}
-adm() { # authenticated as ADMIN (stream administration, observation)
-  NATS_PASSWORD=$ADMIN_PASSWORD docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 \
-    -v "$tmp/cfg:/nats:ro" -e NATS_URL=nats://nats:4222 -e NATS_USER=admin -e NATS_PASSWORD "$cli_img" "$@"; }
+# Credentials reach natscli through a CONTEXT FILE (0600, in a private directory, bind-mounted read-only), never through -e / an
+# exported variable: an environment or an argv shows in `ps`, /proc/<pid>/environ and `docker inspect`.
+# mkctx <context name> <nats user> <file holding the password>
+mkctx() { local d="$tmp/ctx/$1/nats/context"; ( umask 077; mkdir -p "$d"; printf '{"url":"nats://nats:4222","user":"%s","password":"%s"}\n' "$2" "$(cat "$3")" > "$d/$1.json" ); }
+nrun() { local c=$1; shift; docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 --user "$(id -u):$(id -g)" \
+    -v "$tmp/cfg:/nats:ro" -v "$tmp/ctx/$c:/ctx:ro" -e XDG_CONFIG_HOME=/ctx -e NATS_CONTEXT="$c" "$cli_img" "$@"; }
+cli() { nrun app "$@"; }    # authenticated as APP
+adm() { nrun admin "$@"; }  # authenticated as ADMIN (stream administration, observation)
 anon() { docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 \
     -e NATS_URL=nats://nats:4222 "$cli_img" "$@"; }
 
@@ -41,8 +42,7 @@ sed -e 's/"ack_wait": 5000000000/"ack_wait": 1000000000/' -e 's/"backoff": \[500
   "$here/consumers/ORDERS.orders-worker.json" > "$tmp/cfg/consumers/ORDERS.orders-worker.json"
 cmp -s "$tmp/cfg/consumers/ORDERS.orders-worker.json" "$here/consumers/ORDERS.orders-worker.json" && { echo "FAIL  test-copy sed changed nothing"; exit 1; }
 bash "$here/bootstrap/gen-auth.sh" "$tmp/secrets" >/dev/null || { echo "FAIL  gen-auth"; exit 1; }
-NATS_PASSWORD=$(cat "$tmp/secrets/app_password"); export NATS_PASSWORD
-ADMIN_PASSWORD=$(cat "$tmp/secrets/admin_password")
+mkctx app app "$tmp/secrets/app_password"; mkctx admin admin "$tmp/secrets/admin_password"
 cd "$here" || exit 1
 NATS_UID=$(id -u); NATS_GID=$(id -g)
 export NATS_SECRETS_DIR=$tmp/secrets NATS_HOST_PORT=0 COMPOSE_PROJECT_NAME=$proj NATS_UID NATS_GID
@@ -77,8 +77,8 @@ python3 -I "$gen" fresh "$here/.." "$tmp/stale.conf" >/dev/null 2>&1 && bad "a s
 tu=$(echo "$treeusers" | sed -n 's/^[A-Z]*://p' | sort | tr '\n' ' '); pf=$(ls "$tmp/secrets" | sed -n 's/_password$//p' | sort | tr '\n' ' ')
 [ "$tu" = "$pf" ] && ok "users in the rendered config equal the password files ($tu)" || bad "tree users '$tu' != password files '$pf'"
 for u in $tu; do
-  docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 -e NATS_URL=nats://nats:4222 -e NATS_USER=$u \
-    -e NATS_PASSWORD="$(cat "$tmp/secrets/${u}_password")" "$cli_img" nats rtt >/dev/null 2>&1 \
+  mkctx "u-$u" "$u" "$tmp/secrets/${u}_password"
+  nrun "u-$u" nats rtt >/dev/null 2>&1 \
     && ok "server accepts user $u with its own password" || bad "server refused user $u"
 done
 # effective server values (not the config text): fsync policy and monitor bind
@@ -90,8 +90,8 @@ grep -Eq '"http_host": ?"127\.0\.0\.1"' <<<"$varz" && ok "effective config: moni
 # 1. refusals
 out=$(anon nats pub orders.created x 2>&1); rc=$?
 [ $rc -ne 0 ] && grep -qi 'authorization violation' <<<"$out" && ok "anonymous connection refused" || bad "anonymous accepted (rc=$rc): $out"
-out=$(docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 -e NATS_URL=nats://nats:4222 \
-      -e NATS_USER=app -e NATS_PASSWORD=wrong "$cli_img" nats pub orders.created x 2>&1); rc=$?
+printf wrong > "$tmp/wrongpw"; mkctx wrong app "$tmp/wrongpw"
+out=$(nrun wrong nats pub orders.created x 2>&1); rc=$?
 [ $rc -ne 0 ] && ok "wrong password refused" || bad "wrong password accepted"
 out=$(cli wget -q -T 3 -O /dev/null http://nats:8222/healthz 2>&1); rc=$?
 [ $rc -ne 0 ] && ok "monitoring port 8222 unreachable off-loopback" || bad "monitoring reachable from the network"

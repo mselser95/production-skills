@@ -286,6 +286,8 @@ red("an alert reads a metric nobody emits", "ALERTS", lambda d: edit(d, RU, "job
 red("an alert is removed", "ALERTS", lambda d: sub(d, RU, r"      - alert: JobsDeadRateHigh.*?(?=      - alert: JobsLeaseExpiryRate)", "", re.S))
 red("a README password literal", "SECRETS", lambda d: wr(d, RD, rd(d, RD) + '\npassword = "correcthorse1"\n'))
 red("the live lane sets the server password to a literal", "SECRETS", lambda d: wr(d, LV, rd(d, LV) + "\nexport POSTGRES_PASSWORD=abc\n"))
+red("the live lane passes the server password in docker run -e", "SECRETS", lambda d: wr(d, LV, rd(d, LV) + "\ndocker run -d -e POSTGRES_PASSWORD=\"$pw\" x\n"))
+red("the live lane passes a token in docker exec -e", "SECRETS", lambda d: wr(d, LV, rd(d, LV) + "\ndocker exec -e API_TOKEN=x c true\n"))
 
 
 # ---- the properties themselves: can they fail? ---------------------------------------------------------------------------------

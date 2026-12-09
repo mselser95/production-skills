@@ -2,7 +2,7 @@
 
 Thresholds in `alerts/pulsar.rules.yml` are starting points, not vendor numbers. One section per alert. Admin calls run
 inside the broker container as the admin-step role (`docker exec <broker id> bin/pulsar-admin ...`; `conf/client.conf`
-carries its token). Metrics: `curl -H "Authorization: Bearer <token>" http://127.0.0.1:8080/metrics/` (trailing slash).
+carries its token). Metrics: `printf 'header = "Authorization: Bearer %s"\n' "$(cat <token file>)" | curl -K - http://127.0.0.1:8080/metrics/` (the token on curl's stdin, never on argv) (trailing slash).
 
 Known behaviours measured on 4.2.5: the metrics endpoint is unauthenticated by default and this module turns that off
 (`authenticateMetricsEndpoint=true`); the broker refuses a backlog size quota above the namespace retention size.
