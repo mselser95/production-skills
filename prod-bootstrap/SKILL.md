@@ -1,12 +1,10 @@
 ---
 name: prod-bootstrap
 description: >
-  Interactive onboarding of an EXISTING repo (code already there) to the
-  production standard: inventory, semantic Q&A with the human, spec scaffold,
-  gap report, ratchet plan. Use when an existing repo is being brought to
-  standard ("bootstrap this repo", "bring X to standard", "set up
-  production.yaml for this service"); not for a service with no repo yet
-  (prod-new), never headless.
+  Interactive onboarding of an EXISTING repo (code already there) to the production standard: inventory, Q&A
+  with the human, spec scaffold, gap report, ratchet plan. Use when asked "bootstrap this repo", "bring X to
+  standard", "set up production.yaml for this service", adopting the gates; not for a service with no repo yet
+  (prod-new), a task in a repo with a spec (prod-spec), or headless runs.
 ---
 ## When to use
 
