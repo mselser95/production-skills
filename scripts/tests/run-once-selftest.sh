@@ -447,6 +447,20 @@ check "unstable: the stderr line names the suite and the changed path" 1 "$(grep
 check "unstable: the side file next to the results names the path too" 1 "$(grep -c '^nm1	.*dirtied-by-suite.txt' "$RES.unstable")"
 rm -f "$S/dirtied-by-suite.txt"
 
+# ---- report-unstable: the CI attest prints WHICH paths a suite dirtied (diagnostics only) ----------
+printf 'sA\ta.txt, b.txt, c.txt, d.txt\n' > "$T/un-shard-1.tsv"; : > "$T/un-empty.tsv"
+ru() { (cd "$S" && GITHUB_ACTIONS=${GHA-true} bash scripts/run-once.sh report-unstable "shard-1=$T/un-shard-1.tsv" "shard-2=$T/un-empty.tsv" "shard-3=$T/un-missing.tsv" 2>&1); }
+mkcopy mut-ru reportunstable '      :'
+RUOUT=$(ru)
+check "report-unstable: the block names the suite, the shard and the dirtied paths" 1 "$(printf '%s\n' "$RUOUT" | grep -c '^  suite sA (shard-1) dirtied: a.txt, b.txt, c.txt, d.txt$')"
+check "report-unstable: one ::error annotation per suite, first 3 paths only" "::error title=suite sA dirtied the checkout (shard-1)::a.txt, b.txt, c.txt" "$(printf '%s\n' "$RUOUT" | grep '^::error')"
+check "report-unstable: the block precedes the annotation" "UNSTABLE SUITES" "$(printf '%s\n' "$RUOUT" | head -1 | cut -c1-15)"
+check "report-unstable: outside GitHub Actions there is no annotation" 0 "$(GHA=false ru | grep -c '^::error')"
+check "report-unstable: clean run (empty or missing side files) prints nothing" "" "$(cd "$S" && bash scripts/run-once.sh report-unstable "a=$T/un-empty.tsv" "b=$T/un-missing.tsv" 2>&1)"
+check "report-unstable: always exits 0 (diagnostics never change a verdict)" 0 "$(cd "$S" && bash scripts/run-once.sh report-unstable "a=$T/un-shard-1.tsv" >/dev/null 2>&1; echo $?)"
+check "mutation (the suite line dropped): the copy differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-ru/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (the suite line dropped): no suite line is printed: RED" 0 "$(cd "$T/m/mut-ru" && bash scripts/run-once.sh report-unstable "shard-1=$T/un-shard-1.tsv" 2>&1 | grep -c '^  suite sA')"
+
 # ---- the trust model is stated in the header -----------------------------------------------------
 check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"
 check "header: ...and no claim of resistance to a hostile Makefile or caller is left" 0 "$(grep -ciE 'whatever Makefile|out of the trust path|same-job tampering|whoever calls this script' "$root/scripts/run-once.sh")"
