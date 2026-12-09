@@ -236,7 +236,7 @@ red("the live lane loses the unique-key case", "LIVE-LANE", lambda d: edit(d, LV
 red("the live lane loses its watchdog", "LIVE-LANE", lambda d: edit(d, LV, "sleep 115", "sleep 1150"))
 red("the live lane loses its cleanup trap", "LIVE-LANE", lambda d: edit(d, LV, "trap cleanup EXIT", "trap : EXIT"))
 red("the live lane keeps a literal password", "LIVE-LANE", lambda d: edit(d, LV, 'pw="$(od -An -N16 -tx1 /dev/urandom | tr -d \' \\n\')"', 'pw="x"'))
-red("the live lane loses its CPU limit", "LIVE-LANE", lambda d: edit(d, LV, "--cpus 2 --name", "--cpus 8 --name"))
+red("the live lane loses its CPU limit", "LIVE-LANE", lambda d: edit(d, LV, "--cpus 2 --network none --name", "--cpus 8 --network none --name"))
 red("the live lane loses the index case", "LIVE-LANE", lambda d: edit(d, LV, "eq claim-plan-uses-partial-index", "eq claim-plan"))
 red("the live lane stops reading the lock", "LIVE-LANE", lambda d: edit(d, LV, "image.lock", "image.lck", 99))
 red("the live lane loses the disk guard", "LIVE-LANE", lambda d: edit(d, LV, "-ge 90", "-ge 9"))
@@ -245,6 +245,33 @@ red("the README names an image without a digest", "PIN", lambda d: edit(d, RD, "
 red("the live lane says latest", "PIN", lambda d: wr(d, LV, rd(d, LV) + "\n# docker pull postgres:latest\n"))
 red("the live lane prunes", "PIN", lambda d: wr(d, LV, rd(d, LV) + "\ndocker system prune -f\n"))
 red("the live lane pulls before the disk guard", "PIN", lambda d: wr(d, LV, "docker pull x\n" + rd(d, LV)))
+# ---- DRIVER-PINS / DRIVER-LANE -------------------------------------------------------------------------------------------------
+GM, GS, RQ, FT = "jobs/go/pgx/go.mod", "jobs/go/pgx/go.sum", "jobs/py/requirements.txt", "scripts/jobs-drivers-fetch.sh"
+red("go.mod floats pgx to latest", "DRIVER-PINS", lambda d: sub(d, GM, r"pgx/v5 v\d+\.\d+\.\d+", "pgx/v5 latest"))
+red("go.mod pins pgx to a branch-like version", "DRIVER-PINS", lambda d: sub(d, GM, r"pgx/v5 v\d+\.\d+\.\d+", "pgx/v5 v5"))
+red("go.sum loses the pgx hash", "DRIVER-PINS", lambda d: sub(d, GS, r"^github\.com/jackc/pgx/v5 v\S+ h1:\S+\n", "", re.M))
+red("go.sum loses an indirect module's go.mod hash", "DRIVER-PINS", lambda d: sub(d, GS, r"^github\.com/jackc/puddle/v2 v\S+/go\.mod h1:\S+\n", "", re.M))
+red("go.sum is emptied", "DRIVER-PINS", lambda d: wr(d, GS, ""))
+red("go.sum has a truncated hash", "DRIVER-PINS", lambda d: sub(d, GS, r"(github\.com/jackc/pgx/v5 v\S+ h1:)\S{20}\S*", r"\1abc="))
+red("a new module is required without a go.sum line", "DRIVER-PINS", lambda d: edit(d, GM, "require (\n\tgithub.com/jackc/pgx/v5", "require (\n\texample.com/x/y v1.2.3\n\tgithub.com/jackc/pgx/v5"))
+red("psycopg is unpinned", "DRIVER-PINS", lambda d: edit(d, RQ, "psycopg==3.3.10 \\", "psycopg>=3.3.10 \\"))
+red("psycopg-binary loses its hashes", "DRIVER-PINS", lambda d: sub(d, RQ, r"(psycopg-binary==3\.3\.10) \\\n(?:\s+--hash=\S+( \\)?\n?)+", r"\1\n"))
+red("a hash is not 64 hex digits", "DRIVER-PINS", lambda d: edit(d, RQ, "--hash=sha256:a0c6910e905c", "--hash=sha256:zzzz"))
+red("requirements.txt gains an unpinned dependency", "DRIVER-PINS", lambda d: wr(d, RQ, rd(d, RQ) + "typing-extensions\n"))
+red("requirements.txt drops psycopg-binary", "DRIVER-PINS", lambda d: sub(d, RQ, r"psycopg-binary==.*", "", re.S))
+red("the live lane stops requiring hashes", "DRIVER-PINS", lambda d: edit(d, LV, "--require-hashes", "--no-deps-check"))
+red("the live lane may install from the network", "DRIVER-PINS", lambda d: edit(d, LV, "--no-index", "--index-url x"))
+red("the live lane lets Go use the proxy", "DRIVER-PINS", lambda d: edit(d, LV, "GOPROXY=off", "GOPROXY=direct"))
+red("the live lane accepts a tag as the driver image", "DRIVER-PINS", lambda d: edit(d, LV, "^(.+@)?sha256:[0-9a-f]{64}$ ]] || { echo \"jobs-live: --drivers", "^.+$ ]] || { echo \"jobs-live: --drivers"))
+red("the fetch step stops requiring hashes", "DRIVER-PINS", lambda d: edit(d, FT, "pip download -q --require-hashes", "pip download -q"))
+red("the fetch step stops downloading Go modules", "DRIVER-PINS", lambda d: edit(d, FT, "sh -c 'go mod download &&", "sh -c 'true &&"))
+red("the driver lane test is deleted from the Go side", "DRIVER-LANE", lambda d: edit(d, "jobs/go/pgx/driver_live_test.go", 'eq("driver-max-attempts-dead"', 'eq("driver-max-attempts-deadx"'))
+red("a case exists only in the Python lane", "DRIVER-LANE", lambda d: edit(d, "jobs/py/tests/driver_live.py", 'eq("driver-concurrent-all-done"', 'eq("driver-concurrent-all-done-py"'))
+red("the Go lane test loses its build tag", "DRIVER-LANE", lambda d: edit(d, "jobs/go/pgx/driver_live_test.go", "//go:build live", "// no tag"))
+red("no driver case kills a worker", "DRIVER-LANE", lambda d: (edit(d, "jobs/py/tests/driver_live.py", "proc.kill()", "proc.terminate()"), edit(d, "jobs/go/pgx/driver_live_test.go", "cmd.Process.Kill()", "cmd.Process.Signal(os.Interrupt)")))
+red("the live lane stops vetting Go", "DRIVER-LANE", lambda d: edit(d, LV, "go vet -tags live", "go list -tags live"))
+red("the live lane stops compiling Python", "DRIVER-LANE", lambda d: edit(d, LV, "compileall", "pyflakes", 99))
+
 # ---- DOCS / ALERTS / SECRETS ---------------------------------------------------------------------------------------------------
 red("the bloat section is removed", "DOCS", lambda d: edit(d, OP, "## Bloat and vacuum", "## Storage"))
 red("the guarantee loses its exact words", "DOCS", lambda d: edit(d, RD, "**Exactly-once is not offered**", "Exactly-once is offered"))
@@ -380,7 +407,7 @@ def _sql_balanced():
 
 
 def _drivers_parse():
-    for rel in ("jobs/py/pgjobs/enqueue.py", "jobs/py/pgjobs/worker.py"):
+    for rel in ("jobs/py/pgjobs/enqueue.py", "jobs/py/pgjobs/worker.py", "jobs/py/tests/driver_live.py"):
         compile(rd(MOD, rel), rel, "exec")   # syntax only: psycopg is not in the hermetic image
     return None
 

@@ -38,6 +38,9 @@ func Enqueue(ctx context.Context, q Querier, kind string, payload any, o Enqueue
 	if o.MaxAttempts < 1 || o.MaxAttempts > 50 {
 		return nil, ErrMaxAttempts
 	}
+	if payload == nil {
+		payload = map[string]any{} // jobs.job.payload is NOT NULL
+	}
 	var id *int64
 	err := q.QueryRow(ctx,
 		"SELECT jobs.enqueue($1, $2, $3, COALESCE($4::timestamptz, now()), $5::smallint, $6, $7)",

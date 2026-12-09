@@ -9,6 +9,6 @@ def enqueue(conn, kind, payload, *, queue="default", run_at=None, priority=0, ma
         raise ValueError("max_attempts must be in [1, 50]: a job has a finite number of attempts")
     row = conn.execute(
         "SELECT jobs.enqueue(%s, %s, %s, COALESCE(%s, now()), %s::smallint, %s, %s)",
-        (queue, kind, Jsonb(payload), run_at, priority, max_attempts, unique_key),
+        (queue, kind, Jsonb({} if payload is None else payload), run_at, priority, max_attempts, unique_key),
     ).fetchone()
     return row[0]

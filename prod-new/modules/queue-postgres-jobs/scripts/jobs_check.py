@@ -18,6 +18,9 @@ Rules (each is mutated in scripts/tests/jobs_selftest.py):
   LIVE-LANE       the live lane has its watchdog, cleanup by id, a run-time password and every required case
   DOCS            the docs have their sections, the exact guarantee, the reversal triggers with numbers, every alert's runbook anchor
   ALERTS          each alert has a promtool test, a runbook anchor in OPERATIONS.md, and reads a metric required-metrics.txt lists
+  DRIVER-PINS     the drivers' dependencies are pinned and verified: exact pgx version in go.mod with go.sum lines for every required module, exact
+                  psycopg versions with sha256 hashes in requirements.txt, and the lane installs offline with the hashes required
+  DRIVER-LANE     the pgx and the psycopg driver run the same driver-* cases (same names), each against the pinned server
   SECRETS         no password or token literal
 """
 import json
@@ -36,7 +39,8 @@ FILES = [
     "jobs/py/pgjobs/__init__.py", "jobs/py/pgjobs/backoff.py", "jobs/py/pgjobs/state.py", "jobs/py/pgjobs/lease.py",
     "jobs/py/pgjobs/enqueue.py", "jobs/py/pgjobs/worker.py", "jobs/py/tests/test_properties.py",
     "jobs/go/core/go.mod", "jobs/go/core/backoff.go", "jobs/go/core/state.go", "jobs/go/core/lease.go", "jobs/go/core/properties_test.go",
-    "jobs/go/pgx/go.mod", "jobs/go/pgx/enqueue.go", "jobs/go/pgx/worker.go",
+    "jobs/go/pgx/go.mod", "jobs/go/pgx/go.sum", "jobs/go/pgx/enqueue.go", "jobs/go/pgx/worker.go", "jobs/go/pgx/driver_live_test.go",
+    "jobs/py/requirements.txt", "jobs/py/tests/driver_live.py", "scripts/jobs-drivers-fetch.sh",
     "jobs/observability/alerts/jobs.rules.yml", "jobs/observability/alerts/jobs.rules.test.yml", "jobs/observability/required-metrics.txt",
     "scripts/jobs-check.sh", "scripts/jobs_check.py", "scripts/jobs-live.sh", "scripts/tests/jobs-selftest.sh", "scripts/tests/jobs_selftest.py",
 ]
@@ -297,7 +301,7 @@ def rule_properties(r, out):
 def rule_live(r, out):
     s = r.read("scripts/jobs-live.sh")
     for frag, why in (("image.lock", "reads the pinned image from db/image.lock"), ('"postgres@$digest"', "runs the image by digest"),
-                      ("--cpus 2 --name", "limits the container to 2 CPUs"), ("df -g", "guards the pull on free disk"), ("-ge 90", "needs 90 GB free to pull"),
+                      ("--cpus 2 --network none --name", "limits the server container to 2 CPUs and no network"), ("df -g", "guards the pull on free disk"), ("-ge 90", "needs 90 GB free to pull"),
                       ('docker rm -f -v "$cid"', "removes only its container, by id"), ("trap cleanup EXIT", "cleans up on exit"),
                       ("sleep 115;", "has a watchdog under 2 minutes"), ("od -An -N16", "makes its password at run time"),
                       ("jobs-live: $f FAIL", "ends with its FAIL count")):
@@ -316,7 +320,7 @@ def rule_live(r, out):
             out.append("PIN: jobs-live.sh removes by pattern (`%s`); only by id or digest" % line.strip())
     if re.search(r"\bdocker\s+pull\b", s) and s.find("df -g") > s.find("docker pull"):
         out.append("PIN: the disk guard must come before docker pull")
-    if re.search(r"^\s*(?!#).*docker\s+run\b(?![^\n]*postgres@)", s.replace("\\\n", " "), re.M):
+    if re.search(r"^\s*(?!#)(?![^\n]*drun\(\))[^\n]*docker\s+run\b(?![^\n]*postgres@)", s.replace("\\\n", " "), re.M):
         out.append("PIN: a docker run in the live lane does not use postgres@$digest")
 
 
@@ -382,8 +386,68 @@ def rule_secrets(r, out):
             out.append("SECRETS: %s sets POSTGRES_PASSWORD to a literal" % f)
 
 
+def rule_driver_pins(r, out):
+    gm, gs, rq = r.read("jobs/go/pgx/go.mod"), r.read("jobs/go/pgx/go.sum"), r.read("jobs/py/requirements.txt")
+    reqs = re.findall(r"^\s*([\w./-]+)\s+(v[\w.+-]+)(?:\s+//\s*indirect)?\s*$", "\n".join(re.findall(r"(?s)require \((.*?)\)", gm)), re.M)
+    reqs += re.findall(r"^require\s+([\w./-]+)\s+(v[\w.+-]+)\s*$", gm, re.M)
+    mods = {m: v for m, v in reqs if m != "pgjobs/core"}
+    pgx = mods.get("github.com/jackc/pgx/v5", "")
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", pgx):
+        out.append("DRIVER-PINS: go.mod must require github.com/jackc/pgx/v5 at an exact release (vX.Y.Z), got %r" % pgx)
+    if "replace pgjobs/core => ../core" not in gm:
+        out.append("DRIVER-PINS: go.mod lost the replace of pgjobs/core")
+    for m, v in sorted(mods.items()):
+        for suffix in ("", "/go.mod"):
+            if not re.search(r"^%s %s%s h1:[A-Za-z0-9+/]{43}=$" % (re.escape(m), re.escape(v), re.escape(suffix)), gs, re.M):
+                out.append("DRIVER-PINS: go.sum has no verified hash for %s %s%s" % (m, v, suffix))
+    names = set()
+    lines = [l for l in re.sub(r"\\\n", " ", rq).splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    for l in lines:
+        m = re.match(r"^([A-Za-z0-9_.-]+)==(\d+\.\d+(?:\.\d+)*)((?:\s+--hash=sha256:[0-9a-f]{64})+)\s*$", l.strip())
+        if not m:
+            out.append("DRIVER-PINS: requirements.txt line is not `name==exact-version` with at least one --hash=sha256:<64 hex>: %r" % l.strip()[:80])
+        else:
+            names.add(m.group(1))
+    for need in ("psycopg", "psycopg-binary"):
+        if need not in names:
+            out.append("DRIVER-PINS: requirements.txt does not pin %s" % need)
+    live, fetch = [("\n".join(l for l in r.read(f).splitlines() if not l.lstrip().startswith("#"))) for f in ("scripts/jobs-live.sh", "scripts/jobs-drivers-fetch.sh")]   # code, not comments
+    for frag, what in (("--require-hashes", "installs the wheels with hashes required"), ("--no-index", "installs offline"), ("GOPROXY=off", "builds Go with the proxy off"),
+                       ('--network "container:$cid"', "gives the driver containers only the server's loopback"), ("JOBS_DRIVER_IMAGE", "takes the driver image from JOBS_DRIVER_IMAGE"),
+                       ("sha256:[0-9a-f]{64}", "accepts only a digest or image id")):
+        if frag not in live:
+            out.append("DRIVER-PINS: the live lane no longer %s (`%s`)" % (what, frag))
+    for frag, what in (("--require-hashes", "downloads the wheels with hashes required"), ("go mod download", "downloads the Go modules (verified by go.sum)"),
+                       ("sha256:[0-9a-f]{64}", "accepts only a digest or image id")):
+        if frag not in fetch:
+            out.append("DRIVER-PINS: jobs-drivers-fetch.sh no longer %s (`%s`)" % (what, frag))
+    if re.search(r"(?i)\blatest\b", live + fetch + rq + gm):
+        out.append("DRIVER-PINS: `latest` appears in the driver lane, the fetch step or a pin file")
+
+
+def rule_driver_lane(r, out):
+    go = set(re.findall(r'eq\("(driver-[\w-]+)"', r.read("jobs/go/pgx/driver_live_test.go")))
+    py = set(re.findall(r'eq\("(driver-[\w-]+)"', r.read("jobs/py/tests/driver_live.py")))
+    for n in sorted(go - py):
+        out.append("DRIVER-LANE: case %s is only in the Go driver lane" % n)
+    for n in sorted(py - go):
+        out.append("DRIVER-LANE: case %s is only in the Python driver lane" % n)
+    for n in ("driver-enqueue-rolled-back-leaves-no-job", "driver-concurrent-claims-exactly-once", "driver-killed-job-redelivered-after-lease",
+              "driver-stale-attempt-complete-refused", "driver-max-attempts-dead", "driver-unique-key-refuses-duplicate"):
+        if n not in go or n not in py:
+            out.append("DRIVER-LANE: the required case %s is missing from a driver" % n)
+    live = r.read("scripts/jobs-live.sh")
+    for frag in ("go build ./...", "go vet -tags live", "-tags live", "compileall", "driver_live.py", "--drivers"):
+        if frag not in live:
+            out.append("DRIVER-LANE: the live lane does not run `%s`" % frag)
+    if "//go:build live" not in r.read("jobs/go/pgx/driver_live_test.go"):
+        out.append("DRIVER-LANE: the Go lane test must be behind the `live` build tag (it needs a server)")
+    if not re.search(r"os\.kill|proc\.kill|Process\.Kill", r.read("jobs/py/tests/driver_live.py") + r.read("jobs/go/pgx/driver_live_test.go"), re.I):
+        out.append("DRIVER-LANE: no driver case kills a worker process")
+
+
 RULES = [("LAYOUT", rule_layout), ("MIGRATIONS", rule_migrations), ("SCHEMA", rule_schema), ("CLAIM", rule_functions), ("ONE-SQL", rule_drivers),
-         ("PROPERTIES", rule_properties), ("LIVE-LANE", rule_live), ("DOCS", rule_docs), ("ALERTS", rule_alerts), ("SECRETS", rule_secrets)]
+         ("PROPERTIES", rule_properties), ("LIVE-LANE", rule_live), ("DRIVER-PINS", rule_driver_pins), ("DRIVER-LANE", rule_driver_lane), ("DOCS", rule_docs), ("ALERTS", rule_alerts), ("SECRETS", rule_secrets)]
 
 
 def run(root, only=None):

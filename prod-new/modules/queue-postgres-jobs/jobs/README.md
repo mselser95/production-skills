@@ -44,12 +44,13 @@ already have happened.
 jobs/migrations/0001_jobs_schema.sql      table, partial indexes, state guard trigger, storage settings
 jobs/migrations/0002_jobs_functions.sql   enqueue claim heartbeat complete fail reap requeue purge, view ready_age
 jobs/go/core/                             backoff, state machine, lease decisions: pure, stdlib only, tested
-jobs/go/pgx/                              Enqueue + Worker over pgx v5 (not compiled by the hermetic gate)
-jobs/py/pgjobs/                           backoff.py state.py lease.py (pure) + enqueue.py worker.py (psycopg 3)
+jobs/go/pgx/                              Enqueue + Worker over pgx v5 (go.mod/go.sum pinned; built and run by the driver lane)
+jobs/py/pgjobs/  jobs/py/requirements.txt   backoff.py state.py lease.py (pure) + enqueue.py worker.py (psycopg 3, hashes pinned)
 jobs/vectors/  jobs/properties.tsv        shared vectors and the property names both languages prove
 jobs/observability/                       alerts + alert tests + required metrics
 scripts/jobs-check.sh                     the module check (rules in jobs_check.py)
-scripts/jobs-live.sh                      the live lane on the pinned Postgres image
+scripts/jobs-live.sh                      the live lane on the pinned Postgres image; --drivers runs both drivers against it
+scripts/jobs-drivers-fetch.sh             the one networked step: fills the offline Go and pip caches, verified by go.sum and hashes
 scripts/tests/jobs-selftest.sh            proves the check and the properties can fail
 ```
 
@@ -80,5 +81,15 @@ Eight concurrent workers claim 400 jobs and a uniqueness record (primary key job
 killed mid-run is re-delivered only after its lease expires and its late `complete` is refused; a rolled-back enqueue leaves
 no job; max attempts, a non-retryable error and an expired last lease all end `dead`; a unique key refuses a duplicate; a
 scheduled job is not claimed before `run_at`; priority order; the state guard; heartbeat; retention in batches; NOTIFY only on
-commit; the claim reads `job_claim_idx` (EXPLAIN and the index's scan counter). Not proven live: the Go and Python drivers
-themselves (pgx and psycopg are not in the hermetic image); they are thin calls to the functions the lane exercises.
+commit; the claim reads `job_claim_idx` (EXPLAIN and the index's scan counter).
+
+## The driver lane (scripts/jobs-live.sh --drivers)
+
+The pgx and the psycopg driver are built and run against the same pinned server: `go build`, `go vet -tags live`, `compileall`, an
+import, then 13 `driver-*` cases per driver under the same names: enqueue rolled back leaves no job, 8 workers claim 200 jobs exactly
+once each, a worker PROCESS killed mid-run is re-delivered only after its lease expires, a stale attempt cannot finish, max attempts and
+a permanent error end `dead`, a unique key refuses a duplicate. Dependencies are pinned and verified: pgx v5.13.0 with `go.sum`,
+psycopg 3.3.10 with sha256 hashes in `jobs/py/requirements.txt` (CPython 3.14, Linux x86_64 and aarch64). `scripts/jobs-drivers-fetch.sh`
+is the only step with network (`go mod download` against `go.sum`, `pip download --require-hashes`; it also warms the Go build cache,
+a cold pgx build is 40 s); the lane then runs offline, its containers sharing only the server's loopback. Set `JOBS_DRIVER_IMAGE`
+(an image with Go 1.25+ and Python 3.14, by digest or image id) and optionally `JOBS_DRIVER_CACHE`.

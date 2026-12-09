@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # jobs-live.sh - the job queue against a REAL PostgreSQL: the pinned image of db-postgres (db/image.lock), by digest.
 #
-#   jobs-live.sh [--keep]        Needs docker. NOT part of the hermetic selftest (it starts a server).
+#   jobs-live.sh [--keep] [--drivers]   Needs docker. NOT part of the hermetic selftest (it starts a server).
+#
+# --drivers runs the DRIVER LANE instead of the SQL cases: the pgx and the psycopg driver, built and run against the same server, the same
+# cases under the same names (driver-*), one container per driver sharing the server's loopback (no other network). It needs the caches
+# jobs-drivers-fetch.sh filled (JOBS_DRIVER_CACHE) and JOBS_DRIVER_IMAGE (an image with Go and Python 3.14, by digest or image id).
 #
 # Starts ONE container (named jobslive-<pid>, --cpus 2, tmpfs data, fsync off, a random password made at run time), applies
 # jobs/migrations/*.sql, and runs the cases below, one `PASS name` / `FAIL name (want ... got ...)` line each. The last line is
@@ -24,17 +28,22 @@ val() { sed -n "s/^$1 = //p" "$lock" | head -1; }
 ref="$(val postgres.image):$(val postgres.tag)@$(val postgres.digest)"
 digest="$(val postgres.digest)"
 
-keep=0; [[ ${1:-} == --keep ]] && keep=1
-cid=""; pulled=0; watch=""
+keep=0; drivers=0
+for a in "$@"; do case "$a" in --keep) keep=1 ;; --drivers) drivers=1 ;; *) echo "jobs-live: unknown argument $a"; exit 2 ;; esac; done
+interrupted=0; cid=""; pulled=0; watch=""; scratch=""
 cleanup() {
   [[ -n $watch ]] && kill "$watch" 2>/dev/null
+  if [[ -n $scratch ]]; then
+    for o in "$scratch"/go.out "$scratch"/py.out; do [[ -f $o && $interrupted -eq 1 ]] && { echo "--- tail of $(basename "$o") at the interruption"; tail -n 6 "$o"; }; done
+    rm -rf "$scratch"
+  fi
   jobs -p | xargs kill 2>/dev/null
   if [[ -n $cid && $keep -eq 0 ]]; then docker rm -f -v "$cid" >/dev/null 2>&1; fi
   if [[ $pulled -eq 1 && $keep -eq 0 ]]; then docker rmi "postgres@$digest" >/dev/null 2>&1; fi
 }
 trap cleanup EXIT
-trap 'echo "jobs-live: interrupted"; exit 130' INT TERM
-( sleep 115; echo "jobs-live: watchdog 115 s"; kill -TERM $$ ) & watch=$!
+trap 'echo "jobs-live: interrupted"; interrupted=1; exit 130' INT TERM
+( sleep 115; echo "jobs-live: watchdog 115 s"; kill -TERM $$ ) & watch=$!   # the 2-minute budget
 
 if ! docker image inspect "postgres@$digest" >/dev/null 2>&1; then
   free="$(df -g ~ | awk 'NR==2{print $4}')"
@@ -43,7 +52,7 @@ if ! docker image inspect "postgres@$digest" >/dev/null 2>&1; then
   pulled=1
 fi
 pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-cid="$(docker run -d --cpus 2 --name "jobslive-$$" -e POSTGRES_PASSWORD="$pw" --tmpfs /var/lib/postgresql:rw,mode=1777 \
+cid="$(docker run -d --cpus 2 --network none --name "jobslive-$$" -e POSTGRES_PASSWORD="$pw" --tmpfs /var/lib/postgresql:rw,mode=1777 \
   "postgres@$digest" -c fsync=off -c synchronous_commit=off -c max_connections=60 2>/dev/null)" || { echo "jobs-live: container start failed"; exit 2; }
 for _ in $(seq 1 60); do docker exec "$cid" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null && break; sleep 0.5; done
 psqlc() { docker exec -i "$cid" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d jobs -At "$@"; }
@@ -61,6 +70,41 @@ for m in "$mig"/*.sql; do psqlc -1 <"$m" >/dev/null 2>&1 || { ok=0; echo "  migr
 eq migrations-apply "$ok" 1
 [[ $ok -eq 1 ]] || { echo "jobs-live: $((f)) FAIL ($p PASS)"; exit 1; }
 eq server-version "$(q 'SHOW server_version' | cut -d. -f1)" "$(val postgres.server_version | cut -d. -f1)"
+
+if [[ $drivers -eq 1 ]]; then
+  image="${JOBS_DRIVER_IMAGE:-}"
+  [[ $image =~ ^(.+@)?sha256:[0-9a-f]{64}$ ]] || { echo "jobs-live: --drivers needs JOBS_DRIVER_IMAGE as a digest ref or an image id (sha256:...)"; exit 2; }
+  cache="${JOBS_DRIVER_CACHE:-$HOME/.cache/queue-postgres-jobs-drivers}"
+  [[ -d $cache/gomod && -d $cache/wheelhouse ]] || { echo "jobs-live: no driver caches in $cache: run scripts/jobs-drivers-fetch.sh (needs the network, once)"; exit 2; }
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/jobslive.XXXXXX")"
+  cp -R "$here/../jobs" "$scratch/jobs"; mkdir -p "$scratch/pydeps"; chmod -R a+rwX "$scratch"
+  for lang in go py; do   # one database per driver: the same cases and queue names, no leftovers of the other driver
+    docker exec "$cid" createdb -U postgres "jobs_$lang"
+    for m in "$mig"/*.sql; do docker exec -i "$cid" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "jobs_$lang" -1 <"$m" >/dev/null 2>&1 || bad "migration-$lang" "$m"; done
+  done
+  drun() { docker run --init --rm --cpus 2 --user 1000:1000 --network "container:$cid" -e HOME=/tmp -e GOCACHE=/cache/gobuild \
+    -e GOMODCACHE=/cache/gomod -e GOPROXY=off -e GOFLAGS=-modcacherw -e GOTOOLCHAIN=local -e PYTHONDONTWRITEBYTECODE=1 \
+    -v "$cache:/cache" -v "$scratch:/w" "$@"; }
+  gotxt="$scratch/go.out"; pytxt="$scratch/py.out"
+  drun -e JOBS_DSN="postgres://postgres@127.0.0.1:5432/jobs_go?sslmode=disable" -w /w/jobs/go/pgx "$image" sh -c 'go build ./... && echo BUILD-OK && go vet -tags live ./... && echo VET-OK && go test -tags live -count=1 -v -run "^TestDriverLane$" ./...' >"$gotxt" 2>&1
+  echo "# go step: ${SECONDS}s since start"
+  eq go-build "$(grep -c '^BUILD-OK$' "$gotxt")" 1
+  eq go-vet "$(grep -c '^VET-OK$' "$gotxt")" 1
+  grep -E '^(PASS|FAIL) driver-' "$gotxt" | sed 's/^/go: /'
+  p=$((p + $(grep -cE '^PASS driver-' "$gotxt"))); f=$((f + $(grep -cE '^FAIL driver-' "$gotxt")))
+  [[ $(grep -c '^driver-lane(go): ' "$gotxt") -eq 1 ]] || { bad go-lane-finished "(no summary line)"; tail -n 15 "$gotxt"; }
+  drun -e JOBS_DSN="postgres://postgres@127.0.0.1:5432/jobs_py" -w /w "$image" sh -c 'pip install -q --no-index --find-links /cache/wheelhouse --require-hashes --target /w/pydeps -r jobs/py/requirements.txt && echo INSTALL-OK && python3 -B -c "import compileall,sys; sys.exit(0 if compileall.compile_dir(\"jobs/py\", quiet=1, force=True) else 1)" && echo COMPILE-OK && PYTHONPATH=/w/pydeps:/w/jobs/py python3 -B -c "import psycopg, pgjobs.worker, pgjobs.enqueue; print(\"IMPORT-OK\", psycopg.__version__)" && PYTHONPATH=/w/pydeps:/w/jobs/py python3 -B jobs/py/tests/driver_live.py' >"$pytxt" 2>&1
+  echo "# py step: ${SECONDS}s since start"
+  eq py-install-with-hashes "$(grep -c '^INSTALL-OK$' "$pytxt")" 1
+  eq py-compile "$(grep -c '^COMPILE-OK$' "$pytxt")" 1
+  eq py-import "$(grep -c '^IMPORT-OK ' "$pytxt")" 1
+  grep -E '^(PASS|FAIL) driver-' "$pytxt" | sed 's/^/py: /'
+  p=$((p + $(grep -cE '^PASS driver-' "$pytxt"))); f=$((f + $(grep -cE '^FAIL driver-' "$pytxt")))
+  [[ $(grep -c '^driver-lane(py): ' "$pytxt") -eq 1 ]] || { bad py-lane-finished "(no summary line)"; tail -n 15 "$pytxt"; }
+  echo "jobs-live: $f FAIL ($p PASS)"
+  [[ $f -eq 0 ]]
+  exit
+fi
 
 psqlc >/dev/null <<'SQL'
 CREATE SCHEMA live;

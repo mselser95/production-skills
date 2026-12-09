@@ -40,6 +40,12 @@ type Worker struct {
 	Owner    string
 	Queue    string
 	LeaseMs  int64 // 0 = 60000
+
+	// Zero values mean the defaults; tests shorten them.
+	PollEvery     time.Duration // 0 = 5 s
+	ReapEvery     time.Duration // 0 = 10 s
+	BackoffBaseMs int64         // 0 = core.BaseMs
+	BackoffCapMs  int64         // 0 = core.CapMs
 }
 
 // Run claims and runs jobs until ctx ends. Claim, heartbeat, complete and fail are each their own short autocommit statement
@@ -47,6 +53,18 @@ type Worker struct {
 func (w *Worker) Run(ctx context.Context) error {
 	if w.LeaseMs == 0 {
 		w.LeaseMs = 60_000
+	}
+	if w.PollEvery == 0 {
+		w.PollEvery = pollEvery
+	}
+	if w.ReapEvery == 0 {
+		w.ReapEvery = reapEvery
+	}
+	if w.BackoffBaseMs == 0 {
+		w.BackoffBaseMs = core.BaseMs
+	}
+	if w.BackoffCapMs == 0 {
+		w.BackoffCapMs = core.CapMs
 	}
 	listen, err := w.Pool.Acquire(ctx)
 	if err != nil {
@@ -58,7 +76,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	var lastReap time.Time
 	for ctx.Err() == nil {
-		if time.Since(lastReap) >= reapEvery {
+		if time.Since(lastReap) >= w.ReapEvery {
 			rows, err := w.Pool.Query(ctx, "SELECT job_id, job_queue, new_state FROM jobs.reap()")
 			if err != nil {
 				return err
@@ -80,7 +98,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			w.Queue, w.Owner, fmt.Sprintf("%d milliseconds", w.LeaseMs)).Scan(&j.ID, &j.Kind, &j.Payload, &j.Attempt)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				wctx, cancel := context.WithTimeout(ctx, pollEvery)
+				wctx, cancel := context.WithTimeout(ctx, w.PollEvery)
 				_, _ = listen.Conn().WaitForNotification(wctx) // a hint: a missed one costs one pollEvery
 				cancel()
 				continue
@@ -139,7 +157,7 @@ func (w *Worker) runJob(ctx context.Context, j Job) {
 	}
 	_, isPermanent := herr.(permanent)
 	r := rand.Int64N(core.PPM)
-	delay, _ := core.DelayMs(int(j.Attempt), r, core.BaseMs, core.CapMs)
+	delay, _ := core.DelayMs(int(j.Attempt), r, w.BackoffBaseMs, w.BackoffCapMs)
 	var st *string
 	err := w.Pool.QueryRow(ctx, "SELECT jobs.fail($1, $2, $3, $4, $5::interval, $6)",
 		j.ID, w.Owner, j.Attempt, herr.Error(), fmt.Sprintf("%d milliseconds", delay), !isPermanent).Scan(&st)
