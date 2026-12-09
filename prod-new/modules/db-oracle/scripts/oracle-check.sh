@@ -26,6 +26,7 @@
 #                 decisions table, `differences` table, Not proven
 #   MAKEFILE      the unit Makefile ships check-fast (runs this check), verify (check-fast + rules-test + the selftest) and test (the live lane, opt-in); `test` is never a prerequisite of check-fast or verify
 #   REPO-YAML     (only where a repo.yaml exists: an assembled repository) it lists the unit database/oracle at path oracle, language oracle
+#   LIVE-GATE     the live script's ORACLE_LIVE=1 opt-in is the single statement directly after `set -uo pipefail`, on one line at column 0, ending in `exit 3; }`
 #   LIVE-LANE     the live script is opt-in, reads the image from the lock as data, keeps the cidfile/64-hex/by-id removal and background-client patterns
 set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
@@ -442,6 +443,10 @@ def run(R, MANIFEST, ONLY):
         if re.search(r"docker (rm|stop|kill)[^\n]*(--name|\$name|\"\$P)", lv) or re.search(r"docker rm -f [^\"$]", lv): fail("LIVE-LANE", "scripts/oracle-live.sh removes a container by name (remove by validated id only)")
         for need in (r"--privileged", r"docker\.sock", r"docker (run|create)[^\n]* -p ", r"--publish"):
             if re.search(need, lv): fail("LIVE-LANE", "scripts/oracle-live.sh uses %s" % need)
+        # the opt-in gate refuses BEFORE anything else (first statement after the shell options): a run without the opt-in makes no scratch dir, installs no trap, runs no program
+        cl_ = [l_ for l_ in lv.split("\n") if l_.strip() and not l_.lstrip().startswith("#")]
+        gi_ = [i for i, l_ in enumerate(cl_) if l_.startswith('[ "${ORACLE_LIVE:-}" = 1 ] || ')]
+        if len(gi_) != 1 or gi_[0] < 1 or cl_[gi_[0] - 1].strip() != "set -uo pipefail" or not cl_[gi_[0]].rstrip().endswith("exit 3; }"): fail("LIVE-GATE", "oracle-live.sh: the ORACLE_LIVE=1 gate must be the first statement after `set -uo pipefail` (one line, column 0, `= 1`, ending in exit 3)")
     elif MANIFEST: fail("LIVE-LANE", "scripts/oracle-live.sh is missing")
     return out
 

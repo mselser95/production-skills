@@ -214,6 +214,9 @@ RED = [
  ("README lost Not proven", "README", sub(RM, "## Not proven", "## Unknown"), "## Not proven", False),
  ("live script lost the cidfile", "LIVE-LANE", sub(LV, "--cidfile", "--cid-file"), "--cidfile", False),
  ("live script removes by name", "LIVE-LANE", append(LV, "docker rm -f $name"), "by name", False),
+ ("live gate moved below the trap", "LIVE-GATE", rsub(LV, r'(\n\[ "\$\{ORACLE_LIVE:-\}" = 1 \][^\n]*)(.*?\ntrap cleanup EXIT\n)', r"\2\1" + "\n"), "first statement after", False),
+ ("live gate inverted (!= 1)", "LIVE-GATE", sub(LV, '"${ORACLE_LIVE:-}" = 1 ]', '"${ORACLE_LIVE:-}" != 1 ]'), "first statement after", False),
+ ("live gate loses its exit", "LIVE-GATE", sub(LV, "minutes)\" >&2; exit 3; }", "minutes)\" >&2; }"), "first statement after", False),
 ]
 GREEN = [
  ("control: the module as shipped", lambda r: None),
@@ -355,7 +358,7 @@ for label, kind, pay in REG:
 for label, kind, pay in REG:
     if kind == "meta1" and label_ok(label):
         rules = {r for _, r, *_ in RED}
-        want = {"MODULE-JSON", "CLOSED-WORLD", "IMAGE-PIN", "STALE", "SECRETS", "HARDENING", "NO-PORTS", "FORBIDDEN-FEATURE", "SQL-SYNTAX", "MIGRATION", "ROLE", "ACL-CHECK", "METRICS", "ALERT-TEST", "RUNBOOK", "README", "MAKEFILE", "REPO-YAML", "LIVE-LANE"}
+        want = {"MODULE-JSON", "CLOSED-WORLD", "IMAGE-PIN", "STALE", "SECRETS", "HARDENING", "NO-PORTS", "FORBIDDEN-FEATURE", "SQL-SYNTAX", "MIGRATION", "ROLE", "ACL-CHECK", "METRICS", "ALERT-TEST", "RUNBOOK", "README", "MAKEFILE", "REPO-YAML", "LIVE-LANE", "LIVE-GATE"}
         doc = set(re.findall(r"^#   ([A-Z-]+) ", open(CHECK).read(), flags=re.M)) if os.path.isfile(CHECK) else set()
         say(rules == want and want <= doc, label, "mutated %s, documented %s" % (sorted(rules ^ want), sorted(want - doc)))
     if kind == "meta2" and label_ok(label):
