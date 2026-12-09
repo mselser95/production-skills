@@ -701,6 +701,7 @@ exit 0
                     pass
             return False
         CAP_ = 0.6
+        LATE_CAP = 5.0
         syn = (("sleeps", "@sleep 30", "undecided", "alive"), ("floods", "@dd if=/dev/zero of=big bs=1M count=120 2>/dev/null; sleep 30", "undecided", "oversize"),
                ("refuses", "@exit 3", "gated", None), ("refuses late", "@sleep 0.3; exit 3", "gated", None), ("acts", "@docker run --rm busybox true", "not-gated", None),
                ("passes with no action", "@true", "undecided", None), ("acts late", "@sleep 0.3; docker run --rm busybox true", "not-gated", None))
@@ -711,10 +712,13 @@ exit 0
             os.makedirs(os.path.join(sd, "mod", "m", "unit"))
             open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t%s\n" % recipe)
             t0_ = time.time()
-            rr = exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_, ceiling_kb=51200)
+            # a "late" lane decides 0.3 s in; with the 0.6 s cap a loaded runner (make + shell start-up) could pass the cap first and
+            # read undecided -- a race, seen in CI. Late lanes get a cap far above their decision time; the others keep CAP_.
+            cap_c = LATE_CAP if name.endswith(" late") else CAP_
+            rr = exec_lane(sd, os.path.join("m", "unit"), {}, cap=cap_c, ceiling_kb=51200)
             took = time.time() - t0_
             shutil.rmtree(sd, ignore_errors=True)
-            good = rr["verdict"] == want and (flag is None or rr[flag]) and took < CAP_ + 3 and (flag != "alive" or rr["secs"] >= CAP_)
+            good = rr["verdict"] == want and (flag is None or rr[flag]) and took < cap_c + 3 and (flag != "alive" or rr["secs"] >= cap_c)
             return good, "probe verdict: a synthetic lane that %s is %s (%.1f s)" % (name, want, took), "probe verdict: a synthetic lane that %s was not judged %s (%r)" % (name, want, {k: rr[k] for k in ("verdict", "rc", "alive", "oversize")})
 
         def setsid_case():
