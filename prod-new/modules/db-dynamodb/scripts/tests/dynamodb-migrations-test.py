@@ -1044,17 +1044,17 @@ def test_the_client_never_follows_a_redirect_never_honours_a_proxy_and_never_tru
             return True
 
         def __init__(self):
-            self.left = 60
+            self.left = 200   # 200 x 20 ms = 4 s if nothing ends it: far past the 0.2 s deadline below
 
         def read(self, n=-1):
-            time.sleep(0.05)
+            time.sleep(0.02)
             self.left -= 1
             return b" " if self.left > 0 else b""
 
         read1 = read
     t0 = time.monotonic()
-    _, out = _go(lambda r: (200, Drip(), {}), timeout=0.4)
-    assert isinstance(out, TimeoutError) and time.monotonic() - t0 < 2, (out, time.monotonic() - t0)
+    _, out = _go(lambda r: (200, Drip(), {}), timeout=0.2)
+    assert isinstance(out, TimeoutError) and time.monotonic() - t0 < 1.0, (out, time.monotonic() - t0)   # the deadline plus a margin; the body alone would take 4 s
 
 
 @test(False)
@@ -1091,7 +1091,7 @@ def test_apply_schema_refuses_to_lower_a_protection_of_the_live_table_whatever_t
 
 
 def _drip_server(mode):
-    """A loopback server that answers ONE request one byte per 200 ms, for ~20 s: `body` after a complete header block, `headers` inside the header block, `status` inside the status line. Returns (port, connections, close)."""
+    """A loopback server that answers ONE request one byte per 50 ms, for ~5 s (far past the deadline the test sets): `body` after a complete header block, `headers` inside the header block, `status` inside the status line. Returns (port, connections, close)."""
     srv = ddb.socket.socket()
     srv.bind(("127.0.0.1", 0))
     srv.listen(5)
@@ -1105,7 +1105,7 @@ def _drip_server(mode):
                 c.sendall(b"HTTP/1.1 200 OK\r\n" + (b"Content-Length: 100000\r\n\r\n" if mode == "body" else b""))
             for _ in range(100):
                 c.sendall(b" " if mode == "body" else b"a")
-                time.sleep(0.2)
+                time.sleep(0.05)
         except OSError:
             pass
         finally:
@@ -1125,22 +1125,23 @@ def _drip_server(mode):
 
 @test(False)
 def test_a_server_that_drips_the_body_or_the_headers_ends_at_the_deadline_and_a_write_is_never_resent():
+    DEADLINE, MARGIN = 0.25, 0.6   # the drip is one byte per 50 ms (under the deadline, so only a TOTAL deadline can end the call), and the full answer would take ~5 s
     for mode in ("body", "headers", "status"):
         port, conns, close = _drip_server(mode)
         try:
             t0 = time.monotonic()
             try:
-                ddb.call("DescribeTable", {"TableName": "t"}, "http://127.0.0.1:%d" % port, timeout=1)
+                ddb.call("DescribeTable", {"TableName": "t"}, "http://127.0.0.1:%d" % port, timeout=DEADLINE)
                 raise AssertionError("%s: a dripped answer cannot complete" % mode)
             except (TimeoutError, DdbError) as e:
                 got = e
             took = time.monotonic() - t0
-            assert isinstance(got, TimeoutError) and took < 1.6, (mode, got, took)            # deadline 1 s + a small margin, not "until the body ends"
+            assert isinstance(got, TimeoutError) and took < DEADLINE + MARGIN, (mode, got, took)   # the deadline + a small margin, not "until the body ends" (that is ~5 s)
             # a WRITE whose outcome is unknown is raised after ONE send: the connection count is the proof
             before = len(conns)
             t0 = time.monotonic()
-            raises(TimeoutError, lambda: retry.call_with_retry("PutItem", {"TableName": "t", "Item": {}}, endpoint="http://127.0.0.1:%d" % port, deadline_s=1.0))
-            assert len(conns) - before == 1 and time.monotonic() - t0 < 1.6, (mode, len(conns) - before)
+            raises(TimeoutError, lambda: retry.call_with_retry("PutItem", {"TableName": "t", "Item": {}}, endpoint="http://127.0.0.1:%d" % port, deadline_s=DEADLINE))
+            assert len(conns) - before == 1 and time.monotonic() - t0 < DEADLINE + MARGIN, (mode, len(conns) - before)
         finally:
             close()
 
@@ -1210,6 +1211,8 @@ def main(argv):
         except (Exception, SystemExit) as e:  # a failing test is reported with its reason, never retried (a stray SystemExit is a failure, not an exit)
             bad += 1
             print("FAIL %s: %s: %s" % (fn.__name__, type(e).__name__, e))
+            if os.environ.get("DDB_TEST_FAILFAST"):   # the selftest's mutant runs only need the first red test
+                break
     print("migrations: %d ok, %d failed" % (len(run) - bad, bad))
     return 1 if bad else 0
 

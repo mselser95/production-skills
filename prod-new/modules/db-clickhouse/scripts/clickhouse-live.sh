@@ -204,6 +204,8 @@ ADM -q "CREATE TABLE app_meta.migration_lock (x UInt8) ENGINE = Memory COMMENT '
 MIGRUN -e MIGRATE_LOCK_WAIT=2 >"$W/lock.out" 2>&1; lrc=$?
 if [ $lrc -eq 75 ] && grep -q 'lock: another migration is running' "$W/lock.out" && grep -q 'held by the live test' "$W/lock.out"; then ok "a held lock makes the migrator exit 75 and name the holder"; else bad "lock refusal (rc=$lrc)"; tail -2 "$W/lock.out"; fi
 ADM -q "DROP TABLE app_meta.migration_lock" >/dev/null 2>&1
+# TWO full stacks at once, each its own policy run THEN its own runner, over the one shared verdict volume: the policy's flock serializes the two writers (the second waits, then writes
+# the same bytes over the same files, renamed into place), so neither runner ever reads a missing or half-written verdict
 ( MIGRUN -e MIGRATE_LOCK_WAIT=60 >"$W/ma.out" 2>&1; echo $? >"$W/ma.rc" ) & pa=$!
 ( MIGRUN -e MIGRATE_LOCK_WAIT=60 >"$W/mb.out" 2>&1; echo $? >"$W/mb.rc" ) & pb=$!
 wait $pa $pb
@@ -211,7 +213,7 @@ ADM -q "SELECT count() FROM app_meta.schema_migrations WHERE version = 5 AND sta
 if [ "$(cat "$W/ma.rc")" = 0 ] && [ "$(cat "$W/mb.rc")" = 0 ] && [ "$(tr -d '[:space:]' <"$W/m5.tsv")" = 1 ]; then ok "two migrators at once: both exit 0, migration 5 applied exactly once"; else bad "concurrent migrators (rc $(cat "$W/ma.rc") $(cat "$W/mb.rc"), applied $(cat "$W/m5.tsv"))"; fi
 ADM -q "SELECT count() FROM system.tables WHERE database = 'app_meta' AND name = 'migration_lock' FORMAT TSV" >"$W/l0.tsv"
 if [ "$(tr -d '[:space:]' <"$W/l0.tsv")" = 0 ]; then ok "the lock table is gone after both runs"; else bad "lock table left behind"; fi
-printf -- '-- fails\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_b NoSuchType;\n' >"$W/mig/0006_bad.sql"
+printf -- '-- passes the policy, the SERVER refuses it (AFTER names a column that does not exist)\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_b String AFTER no_such_column;\n' >"$W/mig/0006_bad.sql"
 MIGRUN >"$W/fail.out" 2>&1; frc=$?
 if [ $frc -ne 0 ] && grep -q 'failed: 0006_bad.sql' "$W/fail.out"; then ok "a migration failing halfway stops the runner"; else bad "failing migration was not refused"; tail -2 "$W/fail.out"; fi
 MIGRUN >"$W/dirty.out" 2>&1; drc=$?
@@ -256,6 +258,10 @@ ADM -q "SELECT count() FROM system.tables WHERE database = 'app' AND name = 'eve
 if [ $mrc -ne 0 ] && grep -q 'more than one materialized view writes into app.events_hourly' "$W/mv2.out" && [ "$(tr -d '[:space:]' <"$W/mv2.tsv")" = 0 ]; then ok "a second materialized view into the rollup is refused (no view created)"; else bad "second MV was not refused"; tail -2 "$W/mv2.out"; fi
 # the stale-verdict attack: the verdict of the classified set, replayed over a set that now holds the double-counting view (the policy service is NOT re-run). The runner
 # compares the verdict with the files it sees and refuses; nothing is created and the rollup does not move.
+# the refusal above made the policy service delete its verdict (it deletes any old one first), so: classify the clean set again (a fresh verdict), THEN add the file, then run ONLY the runner
+rm -f "$W/mig/0008_mv2.sql"
+POLRUN >"$W/pol-re.out" 2>&1 || { bad "the baseline verdict (second): the policy service refused the live migrations"; cat "$W/pol-re.out"; }
+printf -- 'CREATE MATERIALIZED VIEW IF NOT EXISTS app.events_hourly_mv2 TO app.events_hourly AS\nSELECT tenant_id, event_type, toStartOfHour(event_time) AS hour, count() AS events, sum(amount) AS amount\nFROM app.events\nGROUP BY tenant_id, event_type, hour;\n' >"$W/mig/0008_mv2.sql"
 ADM -q "SELECT sum(events) FROM app.events_hourly FORMAT TSV" >"$W/h1.tsv"
 RUNNER >"$W/stale.out" 2>&1; src=$?
 ADM -q "SELECT count() FROM system.tables WHERE database = 'app' AND name = 'events_hourly_mv2' FORMAT TSV" >"$W/mv2b.tsv"
@@ -265,6 +271,18 @@ rm -f "$W/mig/0008_mv2.sql"; printf -- '-- guard: app.events_hourly\nALTER TABLE
 MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=8 -e MIGRATE_EXPECT_ROWS=0 >"$W/gt.out" 2>&1; grc=$?
 if [ $grc -ne 0 ] && grep -q "needs a '-- guard: app.events' line naming its table" "$W/gt.out" && [ "$(cnt)" = "$N0" ]; then ok "a guard on another table than the altered one is refused (rows $N0 kept)"; else bad "guard/table mismatch accepted"; tail -2 "$W/gt.out"; fi
 rm -f "$W/mig/0008_x_destructive.sql"
+# LIVE-ONLY, NOT RUN in the hermetic suite: the SECOND parser. A deliberately weakened policy copy (its statement count forced to 1, its one-statement refusal off) accepts a
+# two-statement file and writes a verdict that claims statements=1 over it; the runner, started with that same weakened copy so the verdict names the policy it sees, hands the
+# private copy to the SERVER's own parser (clickhouse-format in the bootstrap image) and must refuse before any database session: neither column may exist afterwards.
+cp "$U/bootstrap/migration_policy.py" "$W/weak.py"
+sed -i.bak -e 's/if len(stt) != 1: fail(/if len(stt) < 1: fail(/' -e 's/nstmts\[f\] = len(stt)/nstmts[f] = 1/' "$W/weak.py"; rm -f "$W/weak.py.bak"; chmod 0644 "$W/weak.py"
+printf -- 'ALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_two String;\nALTER TABLE app.events ADD COLUMN IF NOT EXISTS live_three String;\n' >"$W/mig/0008_two.sql"
+if ! cmp -s "$U/bootstrap/migration_policy.py" "$W/weak.py" && DC run --rm -T --no-deps -v "$W/mig:/migrations-x:ro" -v "$W/weak.py:/bootstrap/migration_policy.py:ro" --entrypoint python3 policy -I -B /bootstrap/migration_policy.py --verdict /migrations-x /var/tmp/verdict >"$W/weakpol.out" 2>&1 </dev/null; then
+  RUNNER -v "$W/weak.py:/bootstrap/migration_policy.py:ro" >"$W/two.out" 2>&1; twrc=$?
+  ADM -q "SELECT count() FROM system.columns WHERE database = 'app' AND table = 'events' AND name IN ('live_two', 'live_three') FORMAT TSV" >"$W/two.tsv"
+  if [ $twrc -ne 0 ] && grep -q "REFUSE: server-parser: 0008_two.sql: the policy counted statements=1, the server's own parser" "$W/two.out" && [ "$(tr -d '[:space:]' <"$W/two.tsv")" = 0 ]; then ok "a two-statement file the (weakened) policy accepted is refused by the server's own parser before any session: no column created"; else bad "second parser did not refuse the two-statement file"; tail -3 "$W/two.out"; fi
+else bad "the weakened policy copy was not built or did not accept the two-statement file"; tail -3 "$W/weakpol.out"; fi
+rm -f "$W/mig/0008_two.sql"
 # LIVE-ONLY, NOT RUN in the hermetic suite: the pinned client has no single-statement mode (--multiquery is "Obsolete, does nothing" at v26.8.45.6-lts), so two statements on one -q BOTH run.
 # This probe records that fact against the real server: if a later client ever refuses or limits it, the README's "ONE STATEMENT PER FILE" paragraph must be revisited. The policy's
 # verdict (statements=1 per file) is the only gate; a file that a deliberately weakened policy copy lets through as one statement WOULD execute as two here.

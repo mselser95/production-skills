@@ -48,7 +48,7 @@ mk_cnf() {
 # asserted: the pinned client runs EVERY statement it is given (`--multiquery` is "Obsolete, does nothing" in Client at v26.8.45.6-lts) so the verdict is the only single-statement guard.
 # Sets the globals names, vnames, vsums (the file hashes are compared against the bytes by the caller that reads them).
 policy_verdict_check() {
-  local m=$1 vf=$2 bd=$3 f bn vtxt mypol vfirst vrest line
+  local m=$1 vf=$2 bd=$3 f bn vtxt mypol vfirst vrest line vtrail vbody vok
   names=(); vnames=(); vsums=()
   for f in "$m"/*.sql; do
     [ -e "$f" ] || { echo "REFUSE: gap: no migration files in $m" >&2; exit 1; }
@@ -60,6 +60,13 @@ policy_verdict_check() {
   vtxt=$(cat -- "$vf") || { echo "REFUSE: policy: the verdict is unreadable" >&2; exit 1; }
   mypol=$(sha256sum <"$bd/migration_policy.py" | cut -d' ' -f1) || mypol=
   [ -n "$mypol" ] || { echo "REFUSE: policy: $bd/migration_policy.py is unreadable" >&2; exit 1; }
+  # integrity: the LAST line is `verdict-sha256  <sha256 of every line before it>`; checked on the in-memory copy read above (read ONCE), so a verdict replaced or cut short while
+  # this runner reads can only be refused, never half-believed
+  vtrail=${vtxt##*$'\n'}; vbody=${vtxt%$'\n'*}
+  vok=
+  [[ $vtxt == *$'\n'* ]] && [[ $vtrail =~ ^verdict-sha256\ \ ([0-9a-f]{64})$ ]] && [ "$(printf '%s\n' "$vbody" | sha256sum | cut -d' ' -f1)" = "${BASH_REMATCH[1]}" ] && vok=1
+  [ -n "$vok" ] || { echo "REFUSE: policy: the verdict is torn or incomplete (its verdict-sha256 trailer is missing or does not match the lines before it)" >&2; exit 1; }
+  vtxt=$vbody
   vfirst=${vtxt%%$'\n'*}; vrest=
   [[ $vtxt == *$'\n'* ]] && vrest=${vtxt#*$'\n'}
   [ "$vfirst" = "$mypol  migration_policy.py" ] || { echo "REFUSE: policy: the verdict was not written by this runner's migration_policy.py" >&2; exit 1; }
@@ -68,6 +75,20 @@ policy_verdict_check() {
     vsums+=("${BASH_REMATCH[1]}"); vnames+=("${BASH_REMATCH[2]}")
   done <<<"$vrest"
   [ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] || { echo "REFUSE: policy: the verdict does not list exactly the migration files present (a file without a verdict, or a verdict without a file)" >&2; exit 1; }
+}
+
+# server_single_statement FILE NAME: the SECOND, independent parser. migration_policy.py is hand-written; the pinned client has no single-statement mode, so if its lexer ever
+# mis-split a file the client would run every statement in it. Here the SERVER's own parser (the image's `clickhouse-format`, offline: it opens no database session) must
+# accept the private copy as EXACTLY one statement. At the pinned image (26.8.45.6) the formatter WITHOUT -n refuses a second statement ("Multi-statements are not allowed", rc 62)
+# and a comment-only file (rc 62), and accepts one statement (a `;` inside a string included) with rc 0 and the formatted text on stdout. Absent tool, nonzero rc or empty
+# output is a REFUSAL, never a skip. Exits 1 (REFUSE: server-parser: ...) naming the policy's count and the server's.
+server_single_statement() {
+  local f=$1 b=$2 out
+  command -v clickhouse-format >/dev/null 2>&1 || { echo "REFUSE: server-parser: clickhouse-format is not available here, so the policy's count for $b (statements=1) cannot be cross-checked by the server's parser; refusing, never skipping" >&2; exit 1; }
+  if ! out=$(clickhouse-format <"$f" 2>&1) || [ -z "$out" ]; then
+    out=${out%%$'\n'*}
+    echo "REFUSE: server-parser: $b: the policy counted statements=1, the server's own parser (clickhouse-format) does not see exactly 1 statement (${out:0:160})" >&2; exit 1
+  fi
 }
 
 # dc PROJECT [--obs] ARGS...: the ONLY way this module runs `docker compose` (a bare `docker compose` anywhere else fails the check).

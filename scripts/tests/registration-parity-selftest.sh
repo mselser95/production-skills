@@ -7,7 +7,15 @@
 # `check-fast`), and the generated monorepo-ci.yml: the unit-path regex alternation, the run-step `case "$LANGUAGE"` arms and the
 # `docker version` toolchain steps. The .py tables are read with `ast` (never imported), the workflow structurally.
 # Then every table is MUTATED (one module's entry removed; a phantom entry added) in a scratch overlay and must go RED naming the
-# table and the entry. Hermetic, no Docker, one python process; target under 5 s.
+# table and the entry. No Docker needed (the live-lane probe runs the database units' `make test` against recording shims, and refuses to run where a real container program exists); target under 15 s.
+# LIMITS of the live-lane probe (it is NOT a sandbox): it runs module code from THIS repository (`make test` and the scripts it calls) with a scrubbed environment (HOME and TMPDIR inside
+# the probe's scratch) and a 50 MB scratch ceiling; a lane that writes to an ABSOLUTE path outside its scratch is not contained. A real container program is made UNREACHABLE by NAME: the
+# probe's PATH is a private directory of recording shims plus symlinks to an enumerated tool set, and NO system directory is on it, so `docker`, `env docker` and `sudo`-less variants hit the
+# shim. What PATH cannot stop is a lane that names the real binary: an absolute path (/usr/bin/docker...) or `command -p docker` (bash's default PATH). That is closed by a TEXT check over
+# every makefile and script of a database unit: a container program may only be called by its bare name, anything else fails parity before the lane runs. Where a real container program
+# is installed anyway (a developer machine) and neither CI=true nor GITHUB_ACTIONS=true is set, the probe refuses to run (the suite FAILS) unless REGPARITY_ALLOW_REAL_DOCKER=1; on CI
+# (the runner is disposable and has a real docker) the private PATH plus the text check carry the guarantee. A child that escapes the probe's process group (setsid) is found and killed
+# through a per-probe marker variable in its environment (Linux, /proc); if THIS process is SIGKILLed the probes die with it (prctl PDEATHSIG + a per-probe watcher).
 # provenance: candidate; ttl: 2027-06-30; pinning: false
 # Final line: "<N> ok, <M> failed". Exit: 0 ok - 1 a case failed.
 set -uo pipefail
@@ -20,6 +28,19 @@ cleanup() { [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; rm -rf "$tmp"; }
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 leak="$tmp/leak.out"; : > "$leak"
+# The scratch must permit execution (the probe shims are scripts in it): `docker run --tmpfs /tmp` mounts noexec and 14 cases would fail confusingly. Checked ONCE, here, for a directory.
+scratch_exec_ok() { printf '#!/bin/sh\nexit 0\n' > "$1/xcheck.sh" 2>/dev/null && chmod +x "$1/xcheck.sh" && "$1/xcheck.sh" 2>/dev/null; local rc=$?; rm -f "$1/xcheck.sh"; return $rc; }
+if ! scratch_exec_ok "$tmp"; then
+  echo "FAIL scratch: the scratch directory $tmp is mounted noexec (or not writable); set TMPDIR to an executable location"
+  echo "0 ok, 1 failed"; exit 1
+fi
+if [[ -n "${REGPARITY_CHILD:-}" ]]; then :; else
+  # the noexec detector must see a noexec mount as one: /dev/shm is noexec in a container; where it is not (a host), the case is skipped and says so
+  if grep -q ' /dev/shm [^ ]* [^ ]*noexec' /proc/mounts 2>/dev/null && [[ -d /dev/shm && -w /dev/shm ]]; then
+    if scratch_exec_ok /dev/shm; then echo "FAIL scratch: the noexec check passed a /dev/shm that is mounted noexec" >> "$leak"
+    else echo "ok   scratch: a directory mounted noexec (/dev/shm) is refused by the exec check" >> "$leak"; fi
+  else echo "skip scratch: no writable noexec /dev/shm here; the noexec detector was not exercised" >> "$leak"; fi
+fi
 # The scratch-leak cases: this suite, run as a CHILD in a quick mode with a private TMPDIR, must leave that directory EMPTY after a normal end, after a failing case and after
 # SIGTERM. Not run by the children themselves.
 if [[ -z "${REGPARITY_CHILD:-}" ]]; then
@@ -38,16 +59,112 @@ if [[ -z "${REGPARITY_CHILD:-}" ]]; then
   left="$(find "$priv" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
   if [[ "$left" == 0 ]]; then echo "ok   scratch: a run killed with SIGTERM leaves no regparity.* directory" >> "$leak"
   else echo "FAIL scratch: a run killed with SIGTERM left $left entries in its TMPDIR" >> "$leak"; fi
+  # orphans: SIGKILL the wrapper while a probe is running: the python child and every process of the probe must be gone within 2 s (nothing whose cwd or argv is in the scratch)
+  REGPARITY_CHILD=1 REGPARITY_QUICK=orphan TMPDIR="$priv" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1 &
+  hpid=$!
+  for ((n = 0; n < 100; n++)); do compgen -G "$priv/regparity.*/*/mod/m/unit/up" >/dev/null && break; sleep 0.1; done   # the sleeper lane is running
+  if [[ -d /proc/self ]]; then
+    started=0; compgen -G "$priv/regparity.*/*/mod/m/unit/up" >/dev/null && started=1
+    kill -KILL "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null
+    alive=1
+    for ((n = 0; n < 20; n++)); do
+      python3 -I -c 'import os, sys
+need = sys.argv[1]
+me = os.getpid()
+for e in os.listdir("/proc"):
+    if not e.isdigit() or int(e) in (me, os.getppid()):
+        continue
+    try:
+        if os.readlink("/proc/%s/cwd" % e).startswith(need) or need in open("/proc/%s/cmdline" % e, "rb").read().replace(b"\0", b" ").decode(errors="replace"):
+            sys.exit(0)
+    except OSError:
+        pass
+sys.exit(1)' "$priv" && alive=1 || alive=0
+      [[ "$alive" == 0 ]] && break; sleep 0.1
+    done
+    if [[ "$started" == 1 && "$alive" == 0 ]]; then echo "ok   orphans: after SIGKILL of the wrapper no process of the suite or its probe is alive within 2 s" >> "$leak"
+    else echo "FAIL orphans: after SIGKILL of the wrapper (probe started=$started) a process with its cwd or argv in the scratch was still alive after 2 s" >> "$leak"; fi
+  else
+    kill -KILL "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null
+    echo "skip orphans: no /proc here; the SIGKILL-of-the-wrapper case was not exercised" >> "$leak"
+  fi
   rm -rf "$priv"
 fi
 python3 -I - "${1:-$here}" "$tmp" "$leak" <<'PY' &
-import ast, glob, json, os, re, shutil, signal, subprocess, sys, tempfile, time
-from concurrent.futures import ThreadPoolExecutor
+import ast, glob, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+from concurrent.futures import Future, ThreadPoolExecutor
 
 ROOT, TMP, LEAK = sys.argv[1], sys.argv[2], sys.argv[3]
+PPID0 = os.getppid()
+if sys.platform.startswith("linux"):   # die with the parent (the bash wrapper): a SIGKILLed wrapper must not leave this program running probes; macOS has no prctl and relies on the parent-pid check below
+    try:
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)   # PR_SET_PDEATHSIG
+    except Exception:   # noqa: BLE001 -- guarded: the parent-pid check still applies
+        pass
+if os.getppid() != PPID0:   # the parent died before the prctl took effect
+    os._exit(143)
+T00 = time.time()
+
+
+def phase(name):
+    if os.environ.get("REGPARITY_TRACE"):
+        print("trace phase %-28s +%.2fs" % (name, time.time() - T00), file=sys.stderr)
+
+
+REAL_PATH = os.environ.get("PATH", "")   # as at the start: the probe-guard cases never touch the real environment, so the workers cannot see a half-changed PATH
+ALLOW_REAL = os.environ.get("REGPARITY_ALLOW_REAL_DOCKER") == "1"
+ON_CI = os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true"
+PROBE_LOCK = threading.Lock()
+TOOL_MEMO = {}
+FINDINGS_MEMO = {}
+WALK_MEMO = {}
+PROBE_SLOTS = threading.BoundedSemaphore(4)
+ACTIVE = {}   # pgid -> probe marker, of every probe running now (the parent-pid check kills them all)
+
+
+def abort_orphan():
+    """the parent is gone: kill every probe group and every process carrying a probe marker, remove the scratch, leave"""
+    for pg, mk in list(ACTIVE.items()):
+        try:
+            os.killpg(pg, 9)
+        except OSError:
+            pass
+        sweep(mk)
+    shutil.rmtree(TMP, ignore_errors=True)
+    os._exit(143)
+
+
+def parent_gone():
+    return os.getppid() != PPID0
+
+
+def sweep(marker):
+    """kill every process (any process group or session) whose ENVIRONMENT carries the probe marker: the descendants a `setsid` took out of the probe's group. Linux (/proc) only."""
+    if not os.path.isdir("/proc/self"):
+        return 0
+    needle, me, n = b"REGPARITY_PROBE=" + marker.encode() + b"\0", os.getpid(), 0
+    for _ in range(5):
+        found = 0
+        for e in os.listdir("/proc"):
+            if not e.isdigit() or int(e) == me:
+                continue
+            try:
+                if needle in open("/proc/%s/environ" % e, "rb").read():
+                    os.kill(int(e), 9)
+                    found += 1
+            except OSError:
+                pass
+        n += found
+        if not found:
+            break
+        time.sleep(0.02)
+    return n
+
+
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # finally-blocks run (a probe's process group is killed), then the shell's trap removes the scratch
 _q = os.environ.get("REGPARITY_QUICK")
-if _q:   # the scratch-leak cases run this file in a quick mode: make a scratch, then end / fail / wait to be killed
+if _q and _q != "orphan":   # the scratch-leak cases run this file in a quick mode: make a scratch, then end / fail / wait to be killed
     os.makedirs(os.path.join(TMP, "scratch")); open(os.path.join(TMP, "scratch", "x"), "w").write("x")
     if _q == "hold":
         time.sleep(60)
@@ -72,6 +189,10 @@ SERVICE_DOCKER_TOOLCHAIN = {"node": "service-node's Makefile drives pinned conta
                             "cpp": "service-cpp's gates run through gates/in-toolchain.sh in the Clang and GCC images pinned by image.lock (docker run); no native toolchain"}
 
 
+# The live-lane probe's verdict is THREE-valued. GATED: `make test` exits non-zero with no container action, at any time before the CAP (it refused). NOT GATED: an ACTION was recorded (the lane
+# reached a container program: the ONLY way a container-backed lane is "not gated"). UNDECIDED: it neither exited nor acted before the CAP, passed the scratch ceiling, or ran to rc 0 with no
+# action: a HERMETIC lane. A module whose lane is UNDECIDED must be listed here with the reason; an entry whose lane reaches an action or refuses is STALE and fails; so does an unlisted undecided one.
+HERMETIC_LANES = {"db-sqlite": "its `make test` lane runs the engine against local files (no container program at all); left alone it runs ~13 s and writes ~2.4 GB, so the probe stops it at the cap or the scratch ceiling"}
 # directories under prod-new/modules that are not modules (none today; an entry needs a reason string)
 NON_MODULE_DIRS = {}
 # the forms an arm body must contain to run the unit gate: the make form (go, the shared make arm) and the pnpm form (ts)
@@ -161,7 +282,7 @@ def verify_runs_check_fast(mk):
 PROBE_CACHE = {}   # one probe per (module, opt-in, overlay content of that module): the ~250 mutation runs reuse it
 
 
-def run(overlay=None):
+def run(overlay=None, hermetic=None, lanes=True, guard_path=None, cap=None, ci=None):
     t = Tree(overlay)
     res = {"ok": [], "fail": [], "note": []}
     ok, fail = res["ok"].append, res["fail"].append
@@ -252,11 +373,59 @@ def run(overlay=None):
     SHIM_NAMES = ("docker", "podman", "nerdctl", "docker-compose", "sqlcmd", "sqlplus", "psql", "mongosh", "mongo", "mongorestore", "mongodump", "cqlsh", "mysql", "mysqldump",
                   "mariadb", "clickhouse-client", "clickhouse", "redis-cli", "curl", "wget", "nc", "ssh", "scp", "kubectl", "aws", "terraform", "ansible")
     TOOLS_OK = ("bash", "sh", "env", "make", "awk", "sed", "cat", "grep", "egrep", "mkdir", "rm", "cp", "mv", "ln", "ls", "chmod", "dirname", "basename", "date", "tr", "cut", "head",
-                "tail", "wc", "sort", "uniq", "find", "mktemp", "python3", "openssl", "id", "uname", "sleep", "tee", "seq", "readlink", "touch", "xargs", "true", "false", "timeout",
+                "tail", "wc", "sort", "uniq", "find", "mktemp", "setsid", "python3", "openssl", "id", "uname", "sleep", "tee", "seq", "readlink", "touch", "xargs", "true", "false", "timeout",
                 "dd", "printf", "echo", "cmp", "diff", "stat", "du", "nproc", "base64", "xxd", "od", "sha256sum", "cksum", "kill", "wait", "test", "expr", "tar", "gzip", "sync", "hostname")
     SHELL_OK = ("awk", "sed", "cat", "grep")
-    PROBE_BUDGET = 0.5        # a gate refuses UP FRONT (measured: the two gated lanes refuse in 0.01 to 0.02 s, so the budget is >= 20x the slowest refusal); a lane still alive after it is past any gate: NOT GATED, killed
-    PROBE_CEILING_KB = 51200  # a probe's scratch (the copy, its TMPDIR, its writes) may not pass 50 MB: past it the probe is killed and the module FAILS
+    PROBE_CAP = 10.0          # the longest a lane may stay undecided (no exit, no container action). Measured time-to-decision of the slowest real lane (db-opensearch, 4 probes at a time, --cpus 2): 1.0 s, so the cap is 10x that; the 15 s budget of the suite bounds it above
+    PROBE_CEILING_KB = 51200  # a probe's scratch (the copy, its TMPDIR, its writes) may not pass 50 MB: past it the probe is killed and the lane is UNDECIDED
+    cap_ = PROBE_CAP if cap is None else cap
+    CONTAINER_PROGS = ("docker", "podman", "nerdctl", "docker-compose")   # a REAL one reachable by an absolute path would bypass the shims
+    ABS_BIN_DIRS = ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin", "/snap/bin", "/bin", "/usr/sbin", "/sbin"]
+
+    def real_container_programs(path=None, abs_dirs=None):
+        """-> the paths of real container programs reachable from this process (its PATH as it was at the start, and the usual absolute locations); the shim directory is never among them"""
+        dirs = [d for d in (REAL_PATH if path is None else path).split(os.pathsep) if d] + (ABS_BIN_DIRS if abs_dirs is None else abs_dirs)
+        found = []
+        for n in CONTAINER_PROGS:
+            for d in dirs:
+                c = os.path.join(d, n)
+                if os.path.isfile(c) and os.access(c, os.X_OK) and c not in found:
+                    found.append(c)
+        return found
+
+    ABS_CONTAINER = re.compile(r"(?m)(?:^|[\s;&|(`=])(?<!\+ )[\"']?(/(?:usr/local/bin|usr/bin|opt/homebrew/bin|snap/bin|bin|usr/sbin|sbin)/(?:docker-compose|docker|podman|nerdctl))(?![\w.-])")
+    COMMAND_P = re.compile(r"\bcommand\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*p")
+
+    def container_path_findings(text):
+        """-> the places in a lane's text that name a container program NOT by its bare name: an absolute path (`/usr/bin/docker`) or `command -p` (bash's default PATH): the private PATH cannot stop those"""
+        if text not in FINDINGS_MEMO:   # a text is judged once, however many mutation rows read it
+            FINDINGS_MEMO[text] = [m.group(1) for m in ABS_CONTAINER.finditer(text)] + [m.group(0) for m in COMMAND_P.finditer(text)]
+        return FINDINGS_MEMO[text]
+
+    def unit_texts(u):
+        """-> (relative path, text) of the unit's makefiles and every file of the module's scripts directory (overlay first): what a probe can run"""
+        out = list(makefile_texts(u))
+        sd = os.path.join(u["dir"], "scripts")
+        names = set()
+        for root_ in (ROOT, t.overlay):
+            if not root_:
+                continue
+            if (root_, sd) not in WALK_MEMO:   # each root (the read-only ROOT, or one row's overlay) is listed once
+                WALK_MEMO[(root_, sd)] = {os.path.relpath(os.path.join(a, f), root_) for a, _, fs in os.walk(os.path.join(root_, sd)) for f in fs} if os.path.isdir(os.path.join(root_, sd)) else set()
+            names |= WALK_MEMO[(root_, sd)]
+        for rel in sorted(names):
+            try:
+                out.append((rel, t.rd(rel)))
+            except (OSError, UnicodeDecodeError):
+                pass
+        return out
+
+    def lane_blocked(path=None, abs_dirs=None, allow=None, ci=None):
+        """-> why the lane probe may not run here (a real container program exists), or None. REGPARITY_ALLOW_REAL_DOCKER=1 is for a human who accepts the risk."""
+        found = real_container_programs(path, abs_dirs)
+        if found and not (ALLOW_REAL if allow is None else allow) and not (ON_CI if ci is None else ci):
+            return "a real container program is installed at %s; this suite's lane probe only runs where none is, e.g. the CI image (REGPARITY_ALLOW_REAL_DOCKER=1 overrides, at your own risk; CI=true or GITHUB_ACTIONS=true runs it on a disposable runner)" % found[0]
+        return None
     SHIM_BODY = r"""#!/bin/bash
 n=${0##*/}
 printf 'SHIM %s %s\n' "$n" "$*" >> "$SHIM_LOG"
@@ -319,12 +488,10 @@ exit 0
             todo += [os.path.normpath(os.path.join(base, x)) for x in re.findall(r"(?m)^-?include\s+(\S+)", txt)]
         return out
 
-    def real_tool(n):
-        for d in os.environ.get("PATH", "").split(os.pathsep):
-            c = os.path.join(d, n)
-            if os.path.isfile(c) and os.access(c, os.X_OK):
-                return c
-        return None
+    def real_tool(n):   # resolved on the PATH as it was at the start, once per name for the whole run (a probe resolves ~85 names: that was most of the suite's syscalls)
+        if n not in TOOL_MEMO:
+            TOOL_MEMO[n] = next((c for c in (os.path.join(d, n) for d in REAL_PATH.split(os.pathsep)) if os.path.isfile(c) and os.access(c, os.X_OK)), None)
+        return TOOL_MEMO[n]
 
     def make_shims(root):
         shims, tools = os.path.join(root, "shims"), os.path.join(root, "tools")
@@ -339,7 +506,7 @@ exit 0
         for sub in ("home", "tmp"):
             os.makedirs(os.path.join(root, sub), exist_ok=True)
 
-    def probe_env(root, optin):
+    def probe_env(root, optin, marker=""):
         """-> the scrubbed environment of a probe. Refuses (raises) unless the shim directory EXISTS and `command -v docker` inside the probe's PATH is that directory's shim."""
         shims, tools = os.path.join(root, "shims"), os.path.join(root, "tools")
         if not os.path.isdir(shims):
@@ -347,26 +514,36 @@ exit 0
         open(os.path.join(root, "benv.sh"), "w").write(NOTFOUND)
         env = {"PATH": shims + os.pathsep + tools, "HOME": os.path.join(root, "home"), "TMPDIR": os.path.join(root, "tmp"), "SHIM_LOG": os.path.join(root, "shim.log"),
                "BASH_ENV": os.path.join(root, "benv.sh"), "LANG": "C"}
+        if marker:
+            env["REGPARITY_PROBE"] = marker
         env.update(optin)
         r = subprocess.run(["/bin/bash", "-c", "command -v docker"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if r.stdout.strip() != os.path.join(shims, "docker"):
             raise RuntimeError("containment: `command -v docker` resolves to %r, not the shim" % r.stdout.strip())
         return env
 
-    def exec_lane(d, base, optin, budget=None, ceiling_kb=None):
-        """One run of the REAL `make test` inside the scratch `d` (the module copy is d/mod, the unit is d/mod/<base>), bounded by a TIME budget and a SCRATCH ceiling.
-        -> {'rc', 'actions', 'unknown', 'scripts', 'alive' (still running at the budget: killed), 'oversize' (the scratch passed the ceiling: killed), 'secs', 'tail'}"""
-        budget = PROBE_BUDGET if budget is None else budget
+    # the probe's leader: its own session (a process group the shim and the end of the probe kill), plus a WATCHER in that group that kills the group when THIS python process is gone
+    # (a SIGKILLed wrapper takes python with it by PDEATHSIG, but not the probe's session: the watcher does)
+    LEADER = 'export SHIM_PGID=$$; ( while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; kill -KILL -- "-$SHIM_PGID" ) >/dev/null 2>&1 & exec make -C "$0" test'
+
+    def exec_lane(d, base, optin, cap=None, ceiling_kb=None):
+        """One run of the REAL `make test` inside the scratch `d` (the module copy is d/mod, the unit is d/mod/<base>), waited for until it EXITS, reaches an ACTION (the shim kills the group), passes the
+        SCRATCH ceiling, or the CAP. -> {'rc', 'actions', 'unknown', 'scripts', 'alive' (still running at the cap: killed), 'oversize' (the scratch passed the ceiling: killed), 'secs' (time to the decision),
+        'tail', 'verdict': 'gated' | 'not-gated' | 'undecided'}"""
+        cap = PROBE_CAP if cap is None else cap
         ceiling_kb = PROBE_CEILING_KB if ceiling_kb is None else ceiling_kb
         make_shims(d)
-        env = probe_env(d, optin)
+        marker = os.urandom(8).hex()
+        env = probe_env(d, optin, marker)
         unit = os.path.join(d, "mod", base)
-        res = {"rc": None, "actions": [], "unknown": [], "scripts": [], "alive": False, "oversize": False, "secs": 0.0, "tail": ""}
-        pr, out, t0 = None, "", time.time()
+        res = {"rc": None, "actions": [], "unknown": [], "scripts": [], "alive": False, "oversize": False, "secs": 0.0, "tail": "", "verdict": "undecided"}
+        pr, t0, outf = None, time.time(), os.path.join(d, "probe.out")
 
         def dirsize_kb():
             n = 0
-            for a, _, fs in os.walk(d):
+            for a, ds, fs in os.walk(d):
+                if a == d:
+                    ds[:] = [x for x in ds if x not in ("shims", "tools")]   # fixed, small: the walk (a syscall per entry, every poll) covers what a lane can grow
                 for f in fs:
                     try:
                         n += os.lstat(os.path.join(a, f)).st_blocks * 512   # ALLOCATED bytes (a pre-allocated or sparse file counts what it holds)
@@ -374,28 +551,34 @@ exit 0
                         pass
             return n // 1024
         try:
-            pr = subprocess.Popen(["/bin/bash", "-c", 'export SHIM_PGID=$$; exec make -C "$0" test', unit], env=env, cwd=unit, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-            while True:
-                try:
-                    out, _ = pr.communicate(timeout=0.05)
-                    break
-                except subprocess.TimeoutExpired:
+            if parent_gone():
+                abort_orphan()
+            with open(outf, "wb") as o:
+                pr = subprocess.Popen(["/bin/bash", "-c", LEADER, unit, str(os.getpid())], env=env, cwd=unit, stdin=subprocess.DEVNULL, stdout=o, stderr=subprocess.STDOUT, start_new_session=True)
+            ACTIVE[pr.pid] = marker
+            last = 0.0
+            while pr.poll() is None:
+                now = time.time()
+                if now - last > 0.2:
+                    last = now
+                    if parent_gone():
+                        abort_orphan()
                     if dirsize_kb() > ceiling_kb:
                         res["oversize"] = True
-                    elif time.time() - t0 > budget:
-                        res["alive"] = True
-                    else:
-                        continue
-                    try:
-                        os.killpg(pr.pid, 9)
-                    except OSError:
-                        pass
-                    out, _ = pr.communicate()
+                        break
+                if now - t0 > cap:
+                    res["alive"] = True
                     break
+                time.sleep(0.01)
             res["secs"] = time.time() - t0
+            try:
+                os.killpg(pr.pid, 9)   # whatever is left of the probe's group (the watcher, a background child)
+            except OSError:
+                pass
+            pr.wait()
+            sweep(marker)   # and what `setsid` took out of it
             res["rc"] = pr.returncode
-            res["tail"] = out.strip()[-240:].replace("\n", " | ")
+            res["tail"] = open(outf, errors="replace").read().strip()[-240:].replace("\n", " | ")
             logf = os.path.join(d, "shim.log")
             for ln in (open(logf).read().splitlines() if os.path.exists(logf) else []):
                 if ln.startswith("ACTION "):
@@ -408,13 +591,23 @@ exit 0
                         res["scripts"].append(os.path.relpath(sp, os.path.join(d, "mod")))
             if dirsize_kb() > ceiling_kb:
                 res["oversize"] = True
-        finally:   # also on SIGTERM (SystemExit) or an exception: the probe's process group is killed
-            if pr is not None and pr.poll() is None:
+        finally:   # also on SIGTERM (SystemExit) or an exception: the probe's process group and its marked descendants are killed
+            if pr is not None:
                 try:
                     os.killpg(pr.pid, 9)
                 except OSError:
                     pass
+                sweep(marker)
+                ACTIVE.pop(pr.pid, None)
+        res["verdict"] = "not-gated" if res["actions"] else ("undecided" if res["alive"] or res["oversize"] or res["rc"] is None or res["rc"] <= 0 else "gated")
         return res
+
+    if _q == "orphan":   # quick mode of the orphan case: run ONE sleeping lane and wait; the wrapper is SIGKILLed meanwhile and nothing of this run may survive it
+        od = tempfile.mkdtemp(prefix="orph-", dir=TMP)
+        os.makedirs(os.path.join(od, "mod", "m", "unit"))
+        open(os.path.join(od, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t@touch up; sleep 60\n")
+        exec_lane(od, os.path.join("m", "unit"), {}, cap=120)
+        sys.exit(0)
 
     def run_lane(u, optin):
         """-> exec_lane's result for the module's unit (a scratch copy of ONLY the unit directory and the module's scripts directory, removed afterwards); cached per content"""
@@ -424,24 +617,35 @@ exit 0
             for a, _, fs in os.walk(os.path.join(t.overlay, u["dir"])):
                 ovf += [os.path.join(a, f) for f in fs]
         import hashlib
-        key = (u["dir"], tuple(sorted(optin.items())), tuple(sorted((os.path.relpath(f, t.overlay), hashlib.sha256(open(f, "rb").read()).hexdigest()) for f in ovf)))
-        if key in PROBE_CACHE:
-            return PROBE_CACHE[key]
+        key = (u["dir"], cap_, tuple(sorted(optin.items())), tuple(sorted((os.path.relpath(f, t.overlay), hashlib.sha256(open(f, "rb").read()).hexdigest()) for f in ovf)))
+        with PROBE_LOCK:   # one probe per key even when several runs ask at once (the others wait for its result)
+            fut = PROBE_CACHE.get(key)
+            mine = fut is None
+            if mine:
+                fut = PROBE_CACHE[key] = Future()
+        if not mine:
+            return fut.result()
         d = tempfile.mkdtemp(prefix="lane-", dir=TMP)
         try:
             for sub in sorted({base, os.path.join(u["dir"], "scripts")}):
                 if os.path.isdir(os.path.join(ROOT, sub)):
-                    shutil.copytree(os.path.join(ROOT, sub), os.path.join(d, "mod", sub), symlinks=True)
+                    shutil.copytree(os.path.join(ROOT, sub), os.path.join(d, "mod", sub), symlinks=True, copy_function=shutil.copy)   # no per-file copystat: xattrs and times are not needed, the mode is kept
             for f in ovf:
                 dst = os.path.join(d, "mod", os.path.relpath(f, t.overlay))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy(f, dst)
-            res = exec_lane(d, base, optin)
+            if parent_gone():
+                abort_orphan()
+            with PROBE_SLOTS:   # at most 4 probes at a time, however many runs are judging lanes
+                res = exec_lane(d, base, optin, cap=cap_)
             if os.environ.get("REGPARITY_TRACE"):
-                print("trace lane %s optin=%s %.2fs alive=%s rc=%s" % (u["mod"], bool(optin), res["secs"], res["alive"], res["rc"]), file=sys.stderr)
+                print("trace lane %s optin=%s %.3fs verdict=%s rc=%s" % (u["mod"], bool(optin), res["secs"], res["verdict"], res["rc"]), file=sys.stderr)
+        except BaseException as e_:
+            fut.set_exception(e_)
+            raise
         finally:
             shutil.rmtree(d, ignore_errors=True)
-        PROBE_CACHE[key] = res
+        fut.set_result(res)
         return res
 
     # the module probes are independent: the first run of each is done 4 at a time (each in its own scratch and process group), then judged in order
@@ -450,43 +654,13 @@ exit 0
             run_lane(u, {})
         except Exception:   # noqa: BLE001 -- the sequential pass below runs it again and reports the failure
             pass
-    lane_units = [u for u in mods if u["kind"] == "database" and unit_makefile(t, u) is not None and not any(shell_findings(x) for _, x in makefile_texts(u))]
-    with ThreadPoolExecutor(max_workers=4) as ex_:
-        list(ex_.map(_prefetch, lane_units))
-    exp_live = {}
-    for u in mods:
-        if u["kind"] != "database" or unit_makefile(t, u) is None:
-            continue
-        lbl = "monorepo-ci-matrix.LIVE_LANE_LANGUAGES"
-        txtbad = [(rel, c) for rel, txt in makefile_texts(u) for c in shell_findings(txt)]
-        for rel, c in txtbad:
-            fail("%s: %s (%s) has a `$(shell %s)` or `!=` that is not one read-only awk/sed/cat/grep: `make` runs it at parse time, so the lane is not run" % (lbl, rel, u["mod"], c))
-        if txtbad:
-            continue
-        r1 = run_lane(u, {})
-        if r1["oversize"]:
-            fail("%s: the `make test` probe of %s wrote more than %d MB of scratch within the %.0f s budget (a lane that writes gigabytes up front is a finding, not something to absorb)" % (lbl, u["mod"], PROBE_CEILING_KB // 1024, PROBE_BUDGET))
-            continue
-        if r1["unknown"] or not r1["scripts"]:
-            why = ("ran an unknown program %s: give it a shim or add it to TOOLS_OK" % sorted(set(r1["unknown"])) if r1["unknown"] else "started no script (make failed on its own?): %s" % r1["tail"])
-            fail("%s: the `make test` probe of %s (%s) is inconclusive: it %s; a lane that cannot be judged is never an empty lane" % (lbl, u["mod"], u["dir"], why))
-            continue
-        if r1["actions"] or r1["alive"] or r1["rc"] == 0:
-            continue   # NOT GATED: a container action with no opt-in, still running at the budget (past any gate), or a lane that ran to the end and passed
-        # GATED: it exited non-zero within the budget before touching a container. The declared opt-in must open it (a lane that fails fast for ANOTHER reason reads the same).
-        oi = LIVE_OPT_IN.get(u["mod"])
-        if not oi:
-            fail("%s: the `make test` lane of %s exits early without a documented opt-in (LIVE_OPT_IN declares none for it); its output: %s" % (lbl, u["mod"], r1["tail"]))
-            continue
-        r2 = run_lane(u, oi)
-        if r2["unknown"] or not (r2["actions"] or r2["alive"] or r2["rc"] == 0):
-            fail("%s: the `make test` lane of %s (%s) exits early without the opt-in, but with the declared %s it still exits early with no container action: the gate is not that variable%s; its output: %s" % (
-                lbl, u["mod"], u["dir"], ", ".join("%s=%s" % kv for kv in oi.items()), (" (unknown program %s)" % sorted(set(r2["unknown"]))) if r2["unknown"] else "", r2["tail"]))
-            continue
-        first = r1["scripts"][0] if r1["scripts"] else None
-        if not first or not any(LIVE_GATE.match(x) for x in t.rd(first).splitlines()):
-            fail("%s: %s (the first script of the `make test` lane of %s) has no canonical gate line at column 0: `[ \"${ACCEPT_EULA:-}\" = Y ] || { ...; exit N; }` or `[ \"${<NAME>_LIVE:-}\" = 1 ] || { ...; exit N; }`" % (lbl, first, u["mod"]))
-        exp_live.setdefault(u["lang"], []).append(u["mod"])
+    blocked = lane_blocked(guard_path, ci=ci) if lanes else None
+    if overlay is None:
+        phase("lane prefetch start")
+    lane_units = [u for u in mods if u["kind"] == "database" and unit_makefile(t, u) is not None and not any(shell_findings(x) for _, x in makefile_texts(u)) and not any(container_path_findings(x) for _, x in unit_texts(u))] if lanes and not blocked else []
+    ex_ = ThreadPoolExecutor(max_workers=4)   # the probes start now and run behind the containment cases below; judging them waits for each result
+    for u_ in lane_units:
+        ex_.submit(_prefetch, u_)
     # containment of the probe itself (once, on the real tree): `docker` resolves to the shim; a missing shim directory FAILS the probe instead of falling through to a real
     # binary; a `$(shell ...; touch X)` is refused by TEXT, so X is never created
     if overlay is None:
@@ -515,20 +689,147 @@ exit 0
             ok("probe containment: a `$(shell ...; touch X)` is refused by text and X does not exist (make was never run)")
         else:
             fail("probe containment: a `$(shell ...; touch X)` was not refused by text, or X exists")
-        # the budget and the leash, on SYNTHETIC lanes (the real sqlite lane would write ~2.4 GB if left to run): a lane that outlives the budget is killed and reads NOT GATED;
-        # a lane that writes past the ceiling is killed and flagged; a refusal exits at once and reads GATED
-        for name, recipe, want in (("sleeps", "@sleep 30", "alive"), ("floods", "@dd if=/dev/zero of=big bs=1M count=120 2>/dev/null; sleep 30", "oversize"), ("refuses", "@exit 3", "refused")):
-            sd = os.path.join(cd_, "syn-" + name)
+        # the three-valued verdict, on SYNTHETIC lanes (the real sqlite lane would write ~2.4 GB if left to run): a lane that neither exits nor acts is UNDECIDED at the cap and killed; one that
+        # writes past the ceiling is UNDECIDED and killed; a refusal (even a LATE one, before the cap) is GATED; a container call is NOT GATED; a lane that passes with no action is UNDECIDED
+        mark = "%d" % (30000 + os.getpid() % 1000)   # a unique sleep duration, to find the setsid'ed sleeper afterwards
+        def alive_sleeper():
+            for e in os.listdir("/proc") if os.path.isdir("/proc/self") else []:
+                try:
+                    if e.isdigit() and open("/proc/%s/cmdline" % e, "rb").read().replace(b"\0", b" ").strip() == ("sleep " + mark).encode():
+                        return True
+                except OSError:
+                    pass
+            return False
+        CAP_ = 0.6
+        syn = (("sleeps", "@sleep 30", "undecided", "alive"), ("floods", "@dd if=/dev/zero of=big bs=1M count=120 2>/dev/null; sleep 30", "undecided", "oversize"),
+               ("refuses", "@exit 3", "gated", None), ("refuses late", "@sleep 0.3; exit 3", "gated", None), ("acts", "@docker run --rm busybox true", "not-gated", None),
+               ("passes with no action", "@true", "undecided", None), ("acts late", "@sleep 0.3; docker run --rm busybox true", "not-gated", None))
+
+        def syn_case(c):
+            name, recipe, want, flag = c
+            sd = os.path.join(cd_, "syn-" + name.replace(" ", "-"))
             os.makedirs(os.path.join(sd, "mod", "m", "unit"))
             open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t%s\n" % recipe)
             t0_ = time.time()
-            rr = exec_lane(sd, os.path.join("m", "unit"), {}, budget=0.6, ceiling_kb=51200)
+            rr = exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_, ceiling_kb=51200)
             took = time.time() - t0_
-            good = {"alive": rr["alive"] and not rr["oversize"] and took < 3, "oversize": rr["oversize"] and took < 3, "refused": rr["rc"] not in (0, None) and not rr["alive"] and not rr["oversize"] and took < 3}[want]
-            (ok if good else fail)("probe budget/leash: a synthetic lane that %s is %s within %.1f s" % (name, want, took) if good else "probe budget/leash: a synthetic lane that %s was not judged %s (%r)" % (name, want, {k: rr[k] for k in ("rc", "alive", "oversize")}))
             shutil.rmtree(sd, ignore_errors=True)
+            good = rr["verdict"] == want and (flag is None or rr[flag]) and took < CAP_ + 3 and (flag != "alive" or rr["secs"] >= CAP_)
+            return good, "probe verdict: a synthetic lane that %s is %s (%.1f s)" % (name, want, took), "probe verdict: a synthetic lane that %s was not judged %s (%r)" % (name, want, {k: rr[k] for k in ("verdict", "rc", "alive", "oversize")})
+
+        def setsid_case():
+            sd = os.path.join(cd_, "syn-setsid"); os.makedirs(os.path.join(sd, "mod", "m", "unit"))
+            open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t@setsid sleep %s </dev/null >/dev/null 2>&1 & sleep 30\n" % mark)
+            exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_)
+            left = alive_sleeper()
+            shutil.rmtree(sd, ignore_errors=True)
+            return (not left), "probe leash: a sleeper that escaped the probe's process group with `setsid` is killed at the end of the probe", "probe leash: a `setsid` sleeper outlived its probe"
+
+        def env_case():
+            sd = os.path.join(cd_, "syn-env"); os.makedirs(os.path.join(sd, "mod", "m", "unit"))
+            open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t@printf '%s\\n%s\\n' \"$$HOME\" \"$$TMPDIR\" > env.out\n")
+            exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_)
+            got = open(os.path.join(sd, "mod", "m", "unit", "env.out")).read().split("\n")[:2] if os.path.exists(os.path.join(sd, "mod", "m", "unit", "env.out")) else []
+            shutil.rmtree(sd, ignore_errors=True)
+            return (len(got) == 2 and all(g.startswith(sd + os.sep) for g in got)), "probe containment: HOME and TMPDIR inside a probe point into its scratch", "probe containment: HOME/TMPDIR of a probe are %r, not inside its scratch" % got
+        with ThreadPoolExecutor(max_workers=len(syn) + 2) as ex2:
+            futs = [ex2.submit(syn_case, c) for c in syn] + [ex2.submit(env_case)] + ([ex2.submit(setsid_case)] if os.path.isdir("/proc/self") else [])
+            for fu in futs:
+                good, okm, badm = fu.result()
+                (ok if good else fail)(okm if good else badm)
+        phase("synthetic lanes done")
+        if not os.path.isdir("/proc/self"):
+            res["note"].append("SKIP probe leash: no /proc here, so the `setsid` sleeper case was not exercised")
+        # the real-container guard: the probe's PATH is private (shims + enumerated tools, no system directory), so a real `docker` first on THIS process's PATH or sitting in a root directory is never
+        # what a probe resolves; a locally installed real container program still makes a non-CI run refuse
+        fakeroot = os.path.join(cd_, "fakeroot"); fake = os.path.join(fakeroot, "usr", "bin"); os.makedirs(fake)
+        open(os.path.join(fake, "docker"), "w").write("#!/bin/sh\nexit 0\n"); os.chmod(os.path.join(fake, "docker"), 0o755)
+        sd = os.path.join(cd_, "syn-which"); os.makedirs(os.path.join(sd, "mod", "m", "unit"))
+        open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t@command -v docker > which.out; env docker version > /dev/null; true\n")
+        saved_env_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = fake + os.pathsep + saved_env_path   # a fake "real docker" first on the suite's own PATH
+        try:
+            rw = exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_)
+        finally:
+            os.environ["PATH"] = saved_env_path
+        wf_ = os.path.join(sd, "mod", "m", "unit", "which.out")
+        got_ = open(wf_).read().strip() if os.path.exists(wf_) else None
+        (ok if got_ == os.path.join(sd, "shims", "docker") else fail)("probe guard: with a fake real `docker` first on the suite's PATH, the probe's `command -v docker` is the shim (%s) and `env docker` reaches the shim" % got_)
+        base_path = REAL_PATH
+        m1 = lane_blocked(fake + os.pathsep + base_path, allow=False, ci=False)
+        (ok if m1 and os.path.join(fake, "docker") in m1 and "a real container program is installed at" in m1 else fail)("probe guard: off CI, a real `docker` on PATH makes the lane probe refuse (%s)" % (m1 or "NOT refused"))
+        (ok if lane_blocked(fake + os.pathsep + base_path, allow=True, ci=False) is None else fail)("probe guard: REGPARITY_ALLOW_REAL_DOCKER=1 lets a human accept the risk")
+        (ok if lane_blocked(fake + os.pathsep + base_path, allow=False, ci=True) is None else fail)("probe guard: on CI (CI=true / GITHUB_ACTIONS=true) a reachable real `docker` does not stop the probe")
+        m2 = lane_blocked("", [fake], allow=False, ci=False)   # only the absolute locations (plus the fake one): whatever the runner has on its own PATH does not matter
+        (ok if m2 and os.path.join(fake, "docker") in m2 else fail)("probe guard: off CI, a real `docker` at one of the usual absolute locations makes the lane probe refuse (%s)" % (m2 or "NOT refused"))
+        ov_ = os.path.join(cd_, "ov-empty"); os.makedirs(ov_)
+        phase("guard cases start")
+        r_ = run(ov_, None, True, fake + os.pathsep + base_path, None, False)   # off CI with a real docker reachable: a FAILURE naming it (never a skip), and no lane ran (so no LIVE_LANE_LANGUAGES compare either)
+        hit_ = [f for f in r_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES: a real container program is installed at")]
+        other_ = [f for f in r_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES") and f not in hit_]
+        (ok if len(hit_) == 1 and not other_ else fail)("probe guard: off CI with a real `docker` reachable the live-lane check FAILS once with the reason and runs no lane (%s)" % (r_["fail"][:2],))
+        r2_ = run(ov_, None, True, fake + os.pathsep + base_path, None, True)   # on CI: the lanes RUN and the live-lane rule is judged as usual
+        (ok if not [f for f in r2_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES")] and not r2_["fail"] else fail)("probe guard: on CI with a real `docker` reachable the lanes run and the live-lane rule holds (%s)" % (r2_["fail"][:2],))
+        # the text check: a container program only by its bare name
+        for txt_, want_ in (("docker run x", 0), ("/usr/bin/docker run x", 1), ("/usr/local/bin/docker ps", 1), ("/opt/homebrew/bin/docker ps", 1), ("/snap/bin/docker ps", 1), ("/usr/bin/podman ps", 1),
+                            ("/usr/bin/nerdctl ps", 1), ("command -p docker ps", 1), ("command -pv docker", 1), ("command -v docker", 0), ("-v /var/run/docker.sock:/x", 0), ("echo docker/podman", 0)):
+            n_ = len(container_path_findings(txt_))
+            (ok if n_ == want_ else fail)("probe text check: %r has %d finding(s), want %d" % (txt_, n_, want_))
         shutil.rmtree(cd_, ignore_errors=True)
-    compare("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", exp_live, table(mx, "LIVE_LANE_LANGUAGES"))
+    exp_live = {}
+    lbl = "monorepo-ci-matrix.LIVE_LANE_LANGUAGES"
+    hermetic = HERMETIC_LANES if hermetic is None else hermetic
+    db_mods = {u["mod"] for u in mods if u["kind"] == "database"}
+    if blocked:
+        fail("%s: %s" % (lbl, blocked))   # never a skip: a lane probe that cannot run safely is a failure with its reason
+    for hm in sorted(set(hermetic) - db_mods) if lanes else []:
+        fail("%s: HERMETIC_LANES lists %s, which is not a database module (stale entry)" % (lbl, hm))
+    for u in mods:
+        if blocked or not lanes or u["kind"] != "database" or unit_makefile(t, u) is None:
+            continue
+        txtbad = [(rel, c) for rel, txt in makefile_texts(u) for c in shell_findings(txt)]
+        for rel, c in txtbad:
+            fail("%s: %s (%s) has a `$(shell %s)` or `!=` that is not one read-only awk/sed/cat/grep: `make` runs it at parse time, so the lane is not run" % (lbl, rel, u["mod"], c))
+        absbad = [(rel, c) for rel, txt in unit_texts(u) for c in container_path_findings(txt)]
+        for rel, c in absbad:
+            fail("%s: %s (%s) names a container program as `%s`, not by its bare name: a lane may only call docker/podman/nerdctl by bare name (the probe's private PATH holds the shim; an absolute path or `command -p` would reach a real binary), so the lane is not run" % (lbl, rel, u["mod"], c))
+        if txtbad or absbad:
+            continue
+        r1 = run_lane(u, {})
+        if r1["unknown"] or not r1["scripts"]:
+            why = ("ran an unknown program %s: give it a shim or add it to TOOLS_OK" % sorted(set(r1["unknown"])) if r1["unknown"] else "started no script (make failed on its own?): %s" % r1["tail"])
+            fail("%s: the `make test` probe of %s (%s) is inconclusive: it %s; a lane that cannot be judged is never an empty lane" % (lbl, u["mod"], u["dir"], why))
+            continue
+        listed = u["mod"] in hermetic
+        if r1["verdict"] == "undecided":   # neither refused nor reached a container program: hermetic, if and only if the suite says so
+            if not listed:
+                why = ("passed the %d MB scratch ceiling" % (PROBE_CEILING_KB // 1024)) if r1["oversize"] else ("ran to rc 0 without reaching a container program" if r1["rc"] == 0 else "was still running at the cap")
+                fail("%s: the `make test` lane of %s neither refused nor reached a container program within %.0f s (%s); if it is hermetic, list it in HERMETIC_LANES with a reason" % (lbl, u["mod"], cap_, why))
+            continue
+        if listed:
+            fail("%s: HERMETIC_LANES lists %s but its `make test` lane %s (stale entry: it is not hermetic)" % (lbl, u["mod"], "reached a container action: %s" % r1["actions"][0] if r1["actions"] else "refused (exit %s): it is gated" % r1["rc"]))
+            continue
+        if r1["verdict"] == "not-gated":
+            continue   # NOT GATED: the lane reached a container program with no opt-in (positive evidence)
+        # GATED: it exited non-zero before touching a container. The declared opt-in must open it (a lane that fails fast for ANOTHER reason reads the same).
+        oi = LIVE_OPT_IN.get(u["mod"])
+        if not oi:
+            fail("%s: the `make test` lane of %s exits early without a documented opt-in (LIVE_OPT_IN declares none for it); its output: %s" % (lbl, u["mod"], r1["tail"]))
+            continue
+        r2 = run_lane(u, oi)
+        if r2["unknown"] or r2["verdict"] != "not-gated":
+            fail("%s: the `make test` lane of %s (%s) exits early without the opt-in, but with the declared %s it still reaches no container action (%s): the gate is not that variable%s; its output: %s" % (
+                lbl, u["mod"], u["dir"], ", ".join("%s=%s" % kv for kv in oi.items()), r2["verdict"], (" (unknown program %s)" % sorted(set(r2["unknown"]))) if r2["unknown"] else "", r2["tail"]))
+            continue
+        first = r1["scripts"][0] if r1["scripts"] else None
+        if not first or not any(LIVE_GATE.match(x) for x in t.rd(first).splitlines()):
+            fail("%s: %s (the first script of the `make test` lane of %s) has no canonical gate line at column 0: `[ \"${ACCEPT_EULA:-}\" = Y ] || { ...; exit N; }` or `[ \"${<NAME>_LIVE:-}\" = 1 ] || { ...; exit N; }`" % (lbl, first, u["mod"]))
+        exp_live.setdefault(u["lang"], []).append(u["mod"])
+    ex_.shutdown()
+    if overlay is None:
+        phase("lanes judged, containment done")
+    if lanes and not blocked:
+        compare("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", exp_live, table(mx, "LIVE_LANE_LANGUAGES"))
     # the generated workflow: unit-path regex
     m = re.search(r'UNIT_PATH"\s*=~\s*\^\((.*?)\)\$\s*\]\]', wf)
     if not m:
@@ -706,16 +1007,16 @@ exit 0
 
 
 # ---- the real tree
-res = run()
-okn, badn = len(res["ok"]), len(res["fail"])
-for n in sorted(set(res["note"])):
-    print("note " + n)
-for m in res["ok"]:
-    print("ok   " + m)
-for m in res["fail"]:
-    print("FAIL " + m)
+# The live-lane probes wait up to a CAP each: every run that judges lanes goes to a worker (the probe slots bound the parallelism), the rows that do not touch a lane run here, and the output is
+# printed in order at the end. Hermetic sqlite alone costs the cap, in parallel with everything else, not on top of it.
+LIVE_LABEL = "monorepo-ci-matrix.LIVE_LANE_LANGUAGES"
+POOL = ThreadPoolExecutor(max_workers=6)
+phase("real tree run start")
+real_f = POOL.submit(run)
 
 # ---- mutations: each edits ONE file in a scratch overlay (the real tree is never touched) and must go RED naming table + entry
+SS = "prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh"
+GATE = '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }'
 MUT = [
     ("assemble.FIXED_PATHS", F_ASM, ', ("database", "clickhouse"): "clickhouse"', "", "clickhouse", "remove"),
     ("assemble.FIXED_PATHS", F_ASM, ', ("database", "opensearch"): "opensearch"', "", "opensearch", "remove"),
@@ -861,6 +1162,15 @@ MUT += [
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [('prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh', '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', '. "$(dirname "$0")/lane-gate-a.sh"'), ('prod-new/modules/db-sqlserver/scripts/lane-gate-a.sh', None, '. "$(dirname "$0")/lane-gate-b.sh"\n'), ('prod-new/modules/db-sqlserver/scripts/lane-gate-b.sh', None, '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }\n'), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate two source levels down"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [('prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh', '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }', 'eval \'[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }\''), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "gate inside an eval"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle", "mongodb")', "mongodb", "a module that is NOT gated is listed (its run reaches a container action)"),
+    # THE REVIEWER'S REPRODUCTION: slow setup before the gate (0.6 s was past the old 0.5 s budget, which read "still alive" as NOT GATED) and the module unlisted: now GATED (it refuses, late) and the list is wrong
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, 'sleep 0.6\n' + GATE), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "sqlserver", "slow setup (sleep 0.6) before the gate, module unlisted"),
+    # a lane that stays alive past the CAP before its gate is UNDECIDED: not listed as hermetic, so a failure naming the module
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, 'sleep 3600\n' + GATE)], None, None, "db-sqlserver", "a `sleep` past the cap before the gate (undecided, not listed hermetic)"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, 'sleep 3600\n' + GATE), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "db-sqlserver", "a `sleep` past the cap before the gate and the module unlisted"),
+    # a lane may call a container program only by its bare name: an absolute path or `command -p` would reach a real binary past the probe's private PATH
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, '/usr/bin/docker version\n' + GATE)], None, None, "db-sqlserver", "an absolute /usr/bin/docker in a lane script"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, '/opt/homebrew/bin/podman ps\n' + GATE)], None, None, "db-sqlserver", "an absolute /opt/homebrew/bin/podman in a lane script"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, 'command -p docker version\n' + GATE)], None, None, "db-sqlserver", "`command -p docker` in a lane script"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'rust'", "if: matrix.language == 'rust' && false", "rust", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
@@ -966,6 +1276,15 @@ MUT += [
     ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
     ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
 ]
+# rows that mutate the suite's own HERMETIC_LANES table instead of a repo file: (hermetic table the run judges against, entry the failure must name, what it does)
+HMUT = [
+    ({}, "db-sqlite", "db-sqlite removed from HERMETIC_LANES: its lane is undecided and unlisted"),
+    (dict(HERMETIC_LANES, **{"db-mongo": "x"}), "db-mongo", "a container-backed module (db-mongo) added to HERMETIC_LANES: stale entry"),
+    (dict(HERMETIC_LANES, **{"db-sqlserver": "x"}), "db-sqlserver", "a gated module (db-sqlserver) added to HERMETIC_LANES: stale entry"),
+    (dict(HERMETIC_LANES, **{"db-oracle": "x"}), "db-oracle", "a gated module (db-oracle) added to HERMETIC_LANES: stale entry"),
+    (dict(HERMETIC_LANES, **{"db-phantom": "x"}), "db-phantom", "a name that is no database module added to HERMETIC_LANES: stale entry"),
+]
+jobs = []   # (case, label, entry, result-or-future) in order
 for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     # a row with SEVERAL edits (a Makefile reaching a script indirectly AND the lane list changed): `rel` is a list of (file, old, new) triples
     edits = rel if isinstance(rel, list) else [(rel, old, new)]
@@ -973,14 +1292,41 @@ for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     # an edit whose `old` is None CREATES the file (an included makefile, a sourced script)
     srcs = [None if o is None else open(os.path.join(ROOT, f)).read() for f, o, _ in edits]
     if any(o is not None and src.count(o) != 1 for src, (_, o, _) in zip(srcs, edits)):
-        print("FAIL %s -- the edit did not apply exactly once (%s); a mutation that did not apply is a failure" % (case, [None if src is None else src.count(o) for src, (_, o, _) in zip(srcs, edits)]))
-        badn += 1
+        jobs.append([case, None, None, "FAIL %s -- the edit did not apply exactly once (%s); a mutation that did not apply is a failure" % (case, [None if src is None else src.count(o) for src, (_, o, _) in zip(srcs, edits)])])
         continue
     ov = os.path.join(TMP, "m%d" % i)
     for src, (f, o, n) in zip(srcs, edits):
         os.makedirs(os.path.join(ov, os.path.dirname(f)), exist_ok=True)
         open(os.path.join(ov, f), "w").write(n if o is None else src.replace(o, n))
-    r = run(ov)
+    jobs.append([case, label, entry, ov] + ([None, True, None, 2.0] if "past the cap" in how else []))   # those rows prove the mechanism with a 2 s cap (a sleep past the real cap would cost the real cap in wall time)
+for k, (htab, entry, how) in enumerate(HMUT):
+    ov = os.path.join(TMP, "h%d" % k); os.makedirs(ov)
+    jobs.append(["mutation %s %s: %s" % (LIVE_LABEL, how, entry), LIVE_LABEL, entry, ov, htab])
+# only a row about the live lane judges lanes: those go to the workers, the slowest first (a lane that sleeps past the cap holds a worker for the cap), the others run here
+for jb in sorted((j_ for j_ in jobs if j_[1] == LIVE_LABEL), key=lambda j_: "sleep" not in j_[0]):
+    jb[3] = POOL.submit(run, jb[3], *jb[4:])
+for jb in jobs:
+    if jb[1] is not None and jb[1] != LIVE_LABEL:
+        jb[3] = run(jb[3], None, False)
+# a stray module directory without module.json
+ov = os.path.join(TMP, "stray"); os.makedirs(os.path.join(ov, "prod-new/modules/zz-stray"))
+stray_r = run(ov, None, False)
+phase("mutations computed here")
+res = real_f.result()
+phase("real tree run end")
+okn, badn = len(res["ok"]), len(res["fail"])
+for n in sorted(set(res["note"])):
+    print("note " + n)
+for m in res["ok"]:
+    print("ok   " + m)
+for m in res["fail"]:
+    print("FAIL " + m)
+for case, label, entry, r, *_ in jobs:
+    if label is None:
+        badn += 1
+        print(r)
+        continue
+    r = r.result() if hasattr(r, "result") else r
     hit = [f for f in r["fail"] if f.startswith(label + ":") and entry in f]
     if hit:
         okn += 1
@@ -988,18 +1334,17 @@ for i, (label, rel, old, new, entry, how) in enumerate(MUT):
     else:
         badn += 1
         print("FAIL %s -- went GREEN or unnamed (fails: %s)" % (case, r["fail"][:2]))
-# a stray module directory without module.json
-ov = os.path.join(TMP, "stray"); os.makedirs(os.path.join(ov, "prod-new/modules/zz-stray"))
-hit = [f for f in run(ov)["fail"] if f.startswith("discovery:") and "zz-stray" in f]
+hit = [f for f in stray_r["fail"] if f.startswith("discovery:") and "zz-stray" in f]
 if hit:
     okn += 1; print("ok   mutation discovery stray dir -> RED: %s" % hit[0][:120])
 else:
     badn += 1; print("FAIL mutation discovery stray dir went GREEN")
+POOL.shutdown()
 # the "module without alerts" rule is witnessed by the MUT entry that removes db-dynamodb from the module-rules loop (db-dynamodb has no exemption any more)
 for ln in open(LEAK).read().splitlines():   # the scratch-leak cases the shell ran before this process started
     if ln.startswith("ok   "):
         okn += 1
-    else:
+    elif not ln.startswith("skip "):   # a skip is named, and counts as neither ok nor failed
         badn += 1
     print(ln)
 print("%d ok, %d failed" % (okn, badn))

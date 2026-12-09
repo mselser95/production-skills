@@ -69,6 +69,21 @@ done
 export DYNAMODB_CHECK_ONLY=$ONLY DYNAMODB_CHECK_MANIFEST=$MANIFEST
 IFS= read -r -d '' SRC <<'PY'
 import ast, datetime, io, json, os, re, sys, tokenize
+# One parse per distinct source text and one node list per tree: the rules read the trees and never edit them, so sharing is exact (the key is the source text itself,
+# a different byte is a different tree). ast.walk keeps its order; the list is held with its tree so an id is never reused.
+_PARSED = {}; _WALKED = {}
+_parse_raw = ast.parse
+def _parse(src, *a_, **k_):
+    if a_ or k_ or not isinstance(src, str): return _parse_raw(src, *a_, **k_)
+    t_ = _PARSED.get(src)
+    if t_ is None: t_ = _PARSED[src] = _parse_raw(src)
+    return t_
+_walk_raw = ast.walk
+def _walk(node):
+    e_ = _WALKED.get(id(node))
+    if e_ is None: e_ = _WALKED[id(node)] = (node, list(_walk_raw(node)))
+    return iter(e_[1])
+ast.parse = _parse; ast.walk = _walk
 R = sys.argv[1]; M = R + "/dynamodb"
 fails = []
 ONLY = os.environ.get("DYNAMODB_CHECK_ONLY", "")
