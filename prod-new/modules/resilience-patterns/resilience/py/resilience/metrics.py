@@ -9,6 +9,7 @@ BULKHEAD_REJECTED = "resilience_bulkhead_rejected_total"
 SHED = "resilience_shed_total"
 ADMITTED = "resilience_admitted_total"
 HEDGES = "resilience_hedges_total"
+IDEMPOTENCY_ABANDONED = "resilience_idempotency_abandoned_running"  # gauge: keys past max_in_flight whose fn is still running
 
 
 def inc(obs, name, label=""):

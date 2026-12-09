@@ -760,28 +760,47 @@ func TestIdempotencyStorePanickingFnLeavesTheKeyFinished(t *testing.T) {
 	}
 }
 
-func TestIdempotencyStoreHungFnIsPrunedAfterMaxLifetime(t *testing.T) {
+func TestIdempotencyStoreHungFnKeepsItsKeyUntilItFinishes(t *testing.T) {
 	clk := NewFakeClock()
-	s := &IdempotencyStore{Clock: clk, TTL: time.Minute, MaxInFlight: 10 * time.Second, MaxEntries: 1}
+	o := &recObs{c: map[string]int{}}
+	s := &IdempotencyStore{Clock: clk, TTL: time.Minute, MaxInFlight: 10 * time.Second, MaxEntries: 1, Obs: o}
+	var calls atomic.Int32
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
-		s.Do("k", "fp", func() (any, error) { close(entered); <-release; return 7, nil })
+		s.Do("k", "fp", func() (any, error) { calls.Add(1); close(entered); <-release; return 7, nil })
 		close(done)
 	}()
 	<-entered
-	if _, err := s.Do("k", "fp", func() (any, error) { return 0, nil }); !errors.Is(err, ErrKeyInUse) {
+	again := func() (any, error) { calls.Add(1); return 0, nil }
+	if _, err := s.Do("k", "fp", again); !errors.Is(err, ErrKeyInUse) {
 		t.Fatalf("inside its lifetime a running key is in use: %v", err)
 	}
 	clk.Advance(11 * time.Second)
-	if _, err := s.Do("k", "fp", func() (any, error) { return 0, nil }); !errors.Is(err, ErrAbandoned) {
-		t.Fatalf("past MaxInFlight a hung key is treated as failed: %v", err)
+	if _, err := s.Do("k", "fp", again); !errors.Is(err, ErrAbandoned) {
+		t.Fatalf("past MaxInFlight duplicates are answered ErrAbandoned at once: %v", err)
 	}
-	clk.Advance(2 * time.Minute) // the abandoned record expires and frees the slot under MaxEntries
-	if _, err := s.Do("next", "fp", func() (any, error) { return 1, nil }); err != nil {
-		t.Fatalf("a hung key must not hold its slot forever: %v", err)
+	if s.AbandonedRunning() != 1 {
+		t.Fatalf("AbandonedRunning = %d, want 1", s.AbandonedRunning())
+	}
+	clk.Advance(5 * time.Minute) // far past the TTL while fn is STILL running: the key must not be evicted
+	if _, err := s.Do("k", "fp", again); !errors.Is(err, ErrAbandoned) || calls.Load() != 1 {
+		t.Fatalf("a running key is never evicted or reused: err=%v, fn invoked %d times (a second concurrent write)", err, calls.Load())
+	}
+	if _, err := s.Do("other", "fp", again); !errors.Is(err, ErrStoreFull) {
+		t.Fatalf("a hung handler pins its slot under MaxEntries: %v", err)
 	}
 	close(release)
-	<-done
+	<-done // fn returned: finish ran
+	if s.AbandonedRunning() != 0 {
+		t.Fatalf("AbandonedRunning = %d after finish", s.AbandonedRunning())
+	}
+	if v, err := s.Do("k", "fp", again); err != nil || v != 7 || calls.Load() != 1 {
+		t.Fatalf("after finish the real outcome is returned, TTL not yet over: v=%v err=%v calls=%d", v, err, calls.Load())
+	}
+	clk.Advance(2 * time.Minute) // TTL counted from finish
+	if _, err := s.Do("k", "fp", again); err != nil || calls.Load() != 2 {
+		t.Fatalf("only after the TTL from finish may the key be reused: err=%v calls=%d", err, calls.Load())
+	}
 }
 
 func TestDeadlineHeaderStrictSharedVectors(t *testing.T) {

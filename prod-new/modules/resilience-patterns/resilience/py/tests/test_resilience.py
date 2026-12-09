@@ -564,25 +564,47 @@ class T(unittest.TestCase):
         s.do("other", "fp", lambda: 1)
         self.assertEqual(len(s), 1, "the abandoned keys must expire")
 
-    def test_idempotency_store_hung_fn_is_pruned_after_max_lifetime(self):
+    def test_idempotency_store_hung_fn_keeps_its_key_until_it_finishes(self):
         from resilience import Abandoned
-        clk = FakeClock()
-        s = IdempotencyStore(clk, 60, max_entries=1, max_in_flight=10)
-        entered, release, out = threading.Event(), threading.Event(), []
-        t = threading.Thread(target=lambda: out.append(s.do("k", "fp", lambda: (entered.set(), release.wait(), 7)[2])), daemon=True)
+        clk, o = FakeClock(), Rec()
+        s = IdempotencyStore(clk, 60, max_entries=1, max_in_flight=10, obs=o)
+        entered, release, out, calls, lock = threading.Event(), threading.Event(), [], [0], threading.Lock()
+
+        def first():
+            with lock:
+                calls[0] += 1
+            entered.set()
+            release.wait()
+            return 7
+
+        def again():
+            with lock:
+                calls[0] += 1
+            return 0
+        t = threading.Thread(target=lambda: out.append(s.do("k", "fp", first)), daemon=True)
         self.addCleanup(release.set)
         t.start()
         entered.wait()
         with self.assertRaises(KeyInUse):
-            s.do("k", "fp", lambda: 0)
+            s.do("k", "fp", again)
         clk.advance(11)
         with self.assertRaises(Abandoned):
-            s.do("k", "fp", lambda: 0)
-        clk.advance(120)  # the abandoned record expires and frees the slot under max_entries
-        s.do("next", "fp", lambda: 1)
+            s.do("k", "fp", again)
+        self.assertEqual(s.abandoned_running(), 1)
+        clk.advance(300)  # far past the ttl while fn is STILL running: the key must not be evicted
+        with self.assertRaises(Abandoned):
+            s.do("k", "fp", again)
+        self.assertEqual(calls[0], 1, "a running key was reused: a second concurrent write")
+        with self.assertRaises(StoreFull):
+            s.do("other", "fp", again)
         release.set()
         t.join()
-        self.assertEqual(out, [7])
+        self.assertEqual((out, s.abandoned_running()), ([7], 0))
+        self.assertEqual(s.do("k", "fp", again), 7)  # the real outcome, ttl not over
+        self.assertEqual(calls[0], 1)
+        clk.advance(120)  # ttl counted from finish
+        s.do("k", "fp", again)
+        self.assertEqual(calls[0], 2)
 
     def test_deadline_header_strict_shared_vectors(self):
         import json
