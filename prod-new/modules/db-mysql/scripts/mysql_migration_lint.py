@@ -35,10 +35,10 @@
 #                            (suppressible; foreign_key_checks = 0 around an ADD FOREIGN KEY, restored to 1, is exempt). `SET STATEMENT ... FOR <stmt>` lints <stmt> as its own statement.
 #                            A suppression is a `--` / `#` LINE comment only (inside /* */ it is a BAD-SUPPRESSION).
 #   BODY SCOPE: one `allow` = one rule on ONE statement; inside a body it sits directly before the statement it covers (or trails it); above the definition it covers the definition only. ROUTINE-RUNS-DDL (DDL in a body),
-#                            REPLACES-DEFINITION (CREATE OR REPLACE), SYSTEM-SCHEMA-READ (mysql / information_schema / performance_schema / sys in a view or body) are suppressible; any FLUSH but PRIVILEGES is unrecognised.
+#                            REPLACES-DEFINITION (CREATE OR REPLACE), SYSTEM-SCHEMA-READ (information_schema / performance_schema / sys named by ANY statement, in a view or a body too) are suppressible; `mysql` named anywhere, SHOW GRANTS and SHOW CREATE USER are MYSQL-SCHEMA-READ, unsuppressible; any FLUSH but PRIVILEGES is unrecognised.
 #   BODIES: a CREATE PROCEDURE / FUNCTION / TRIGGER body is split into statements and each goes through the same rules (body syntax: BEGIN/END, labels, DECLARE, IF, CASE, loops, LEAVE, RETURN, SIGNAL, cursors); an unknown
 #                            construct is UNRECOGNISED-STATEMENT. EVENT-REFUSED: CREATE / ALTER EVENT. INTEGRITY-SWITCH-OFF exempts foreign_key_checks = 0 only around ONLY ADD FOREIGN KEY statements restored to 1.
-#   UNSUPPRESSIBLE: CLIENT-COMMAND, UNTERMINATED-COMMENT, UNTERMINATED-LITERAL, SQL-MODE-CHANGE, UNRECOGNISED-STATEMENT, UNRECOGNISED-ALTER (the lint did not read what runs): an `allow` naming one is BAD-SUPPRESSION and waives nothing
+#   UNSUPPRESSIBLE: CLIENT-COMMAND, UNTERMINATED-COMMENT, UNTERMINATED-LITERAL, SQL-MODE-CHANGE, UNRECOGNISED-STATEMENT, UNRECOGNISED-ALTER (the lint did not read what runs), EVENT-REFUSED, MYSQL-SCHEMA-READ (a top-level read of `mysql.*` prints hashes into the job log): an `allow` naming one is BAD-SUPPRESSION and waives nothing
 #   ALTER-IGNORE             ALTER IGNORE TABLE: silently DELETES rows that violate a new unique key (seen with ALGORITHM=COPY; INPLACE is refused)
 #   UNRECOGNISED-ALTER       an ALTER TABLE specification this lint does not know (FORCE, PARTITION BY, REMOVE PARTITIONING, ...) on an existing table: closed world, it is refused until acknowledged
 #   UNRECOGNISED-STATEMENT   a statement kind outside the lint's allow list (CALL, PREPARE/EXECUTE, ALTER VIEW, CREATE SERVER, ...): it cannot be judged
@@ -60,9 +60,9 @@
 # (NO-REASON) and suppresses nothing; an unknown rule name is a finding (UNKNOWN-RULE); a suppression that silences nothing is a finding (UNUSED-SUPPRESSION). Every suppression that
 # did silence a finding is printed (`SUPPRESSED <rule> file:line: reason`) and counted in the last line.
 #
-# WHAT IT CANNOT SEE: prepared statements and dynamic SQL (PREPARE ... FROM @s), routine bodies (read as one statement, not entered), a statement split
-# across files, a sql_mode of NO_BACKSLASH_ESCAPES or ANSI_QUOTES (strings are read with backslash escapes and "..." as a string), that a table is big or busy,
-# whether SET foreign_key_checks is restored, `-- ` inside a client-side `\\` command, the version gating of `/*!NNNNN` (it is read as code whatever NNNNN is).
+# WHAT IT CANNOT SEE: prepared statements and dynamic SQL (PREPARE ... FROM @s), what a called routine or a prepared statement runs (PREPARE / EXECUTE / CALL are refused), expressions in a body, a statement split
+# across files, a server-wide or --init-command sql_mode (a SET of it in the file is SQL-MODE-CHANGE), that a table is big or busy,
+# `-- ` inside a client-side `\\` command, the version gating of `/*!NNNNN` (it is read as code whatever NNNNN is).
 # Exit: 0 clean / 1 findings or nothing scanned / 2 usage, unreadable file, python3 missing.
 import os, re, sys
 sys.dont_write_bytecode = True   # a lint that imports a sibling must never leave a __pycache__ in the tree it checks
@@ -71,7 +71,7 @@ RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-
          "TRUNCATE-WITHOUT-ACK", "RENAME-WITHOUT-ACK", "DDL-IN-TRANSACTION", "DDL-WITH-DATA", "FK-ADD-COPIES", "ENGINE-CHARSET-CHANGE",
          "ACCOUNT-STATEMENT", "SET-GLOBAL", "DEFINER-OBJECT", "UNBOUNDED-DML", "EXEC-COMMENT", "FILE-ACCESS", "DDL-NO-LOCK-WAIT-TIMEOUT",
          "ALTER-IGNORE", "UNRECOGNISED-ALTER", "UNRECOGNISED-STATEMENT", "FK-ADD-UNVALIDATED", "OPTIMIZE-TABLE", "CREATE-TABLE-AS-SELECT", "INSERT-SELECT-UNBOUNDED",
-         "UNIQUE-ADD-ON-POPULATED", "CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNTERMINATED-LITERAL", "INTEGRITY-SWITCH-OFF", "EVENT-REFUSED", "ROUTINE-RUNS-DDL", "REPLACES-DEFINITION", "SYSTEM-SCHEMA-READ")
+         "UNIQUE-ADD-ON-POPULATED", "CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNTERMINATED-LITERAL", "INTEGRITY-SWITCH-OFF", "EVENT-REFUSED", "ROUTINE-RUNS-DDL", "REPLACES-DEFINITION", "SYSTEM-SCHEMA-READ", "MYSQL-SCHEMA-READ")
 MIN_REASON = 10
 SERVER_LWT = None   # set by --server-config FILE: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
 KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SELECT", "SHOW", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
@@ -82,7 +82,7 @@ CLIENT_WORDS = {"charset", "clear", "connect", "delimiter", "edit", "ego", "exit
                 "sandbox", "source", "status", "system", "tee", "use", "warnings", "?", "resetconnection", "query_attributes"}
 # the rules that mean "the client will run something other than what this lint read", or "the lint could not classify what it read": a parser differential. NO comment waives them
 # (an `allow` naming one is a BAD-SUPPRESSION finding and silences nothing): a human can judge a risk the lint understood, never one it did not see
-UNSUPPRESSIBLE = ("CLIENT-COMMAND", "UNTERMINATED-COMMENT", "UNTERMINATED-LITERAL", "SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER", "EVENT-REFUSED")
+UNSUPPRESSIBLE = ("CLIENT-COMMAND", "UNTERMINATED-COMMENT", "UNTERMINATED-LITERAL", "SQL-MODE-CHANGE", "UNRECOGNISED-STATEMENT", "UNRECOGNISED-ALTER", "EVENT-REFUSED", "MYSQL-SCHEMA-READ")
 # integrity switches: a SET of one of these to 0 / OFF in a migration (the message says why each matters)
 INTEGRITY_SWITCHES = {"sql_log_bin": "the change is NOT written to the binary log: replicas and point-in-time recovery diverge from the primary",
                       "unique_checks": "unique keys are not checked: duplicate rows are stored and the index is then wrong",
@@ -326,6 +326,18 @@ def create_kind(toks):
         elif w in ("TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL", "ONLINE", "AGGREGATE"): k += 1
         else: break
     return k, up(k)
+
+
+def system_schemas_named(toks, ws):
+    """the system schemas a statement names, any statement kind (deny by default: no list of 'reading' statements to miss one): as `schema.` (any case, quoted or not),
+    bare after SHOW (`SHOW TABLES FROM mysql`); SHOW GRANTS / SHOW CREATE USER print account data and count as `mysql` without naming it"""
+    out = {t_.text.lower() for k_, t_ in enumerate(toks) if t_.kind in ("word", "ident") and t_.text.lower() in SYSTEM_SCHEMAS
+           and k_ + 1 < len(toks) and toks[k_ + 1].kind == "op" and toks[k_ + 1].text == "."}
+    if ws[:1] == ["SHOW"]:
+        out |= {t_.text.lower() for t_ in toks[1:] if t_.kind in ("word", "ident") and t_.text.lower() in SYSTEM_SCHEMAS}
+        if ws[1:2] == ["GRANTS"] or ws[1:3] == ["CREATE", "USER"]:
+            out.add("mysql")
+    return out
 
 
 def routine_kind(toks):
@@ -683,9 +695,11 @@ def lint_file(path, raw, out):
         if inbody[idx] and w0 in DDL_START and ws[1:2] != ["TEMPORARY"] and ws[1:3] != ["TEMPORARY", "TABLE"]:
             hd_ = bodydef[idx]
             add("ROUTINE-RUNS-DDL", hd_, stmts[hd_][0], "the body holds DDL (line %d: %s ...): whoever calls the routine runs it; review the caller (the body statement is judged by its own rules as well)" % (sl, " ".join(ws[:3])))
-        if (inbody[idx] or (w0 in ("CREATE", "ALTER") and create_kind(toks)[1] == "VIEW")) and any(
-                t_.kind in ("word", "ident") and t_.text.lower() in SYSTEM_SCHEMAS and k_ + 1 < len(toks) and toks[k_ + 1].kind == "op" and toks[k_ + 1].text == "." for k_, t_ in enumerate(toks)):
-            add("SYSTEM-SCHEMA-READ", idx, sl, "a view or routine body reads a system schema (mysql, information_schema, performance_schema, sys): it exposes accounts and server state to whoever may call it")
+        ss_ = system_schemas_named(toks, ws)
+        if "mysql" in ss_:   # deny by default, everywhere (top level, view, routine / trigger body, subquery): the one rule, unsuppressible, never a suppressible rule for the same read
+            add("MYSQL-SCHEMA-READ", idx, sl, "the statement names `mysql` (accounts, password hashes) or prints account data (SHOW GRANTS / SHOW CREATE USER): the output lands in a job log or reaches whoever calls the view or routine; no migration needs it")
+        elif ss_:
+            add("SYSTEM-SCHEMA-READ", idx, sl, "the statement names a system schema (%s): server state in the job log or exposed through a view / routine (reading information_schema to check a column exists is the legitimate use: allow it with a reason)" % ", ".join(sorted(ss_)))
         if routine_kind(toks) == "EVENT":
             add("EVENT-REFUSED", idx, sl, "CREATE / ALTER EVENT: the scheduler runs the body later with the definer's rights, outside any migration review"); continue
         if w0.lower() in CLIENT_WORDS:

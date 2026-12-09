@@ -21,6 +21,7 @@ here would be a threshold nobody derived.
 | `brand-strings-selftest.sh` | 32 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
+| `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 73 |
@@ -118,4 +119,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8550** |
+| **total** | **8567** |

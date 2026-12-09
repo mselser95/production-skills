@@ -265,8 +265,10 @@ eval:
 eval-extras:
 	@bash benchmarks/eval/lib/libtests.sh
 	@if [ -d benchmarks/eval/corpus ]; then bash benchmarks/eval/lint.sh; else bash benchmarks/eval/lint.sh --allow-empty; fi
+	@python3 -I -B benchmarks/routing/check.py
+	@bash benchmarks/routing/selftest.sh
 
-# One CI leg: LEG is a selftest part or `extras` (libtests + lint). Anything else is refused by selftest.sh (exit 2): never a silent pass.
+# One CI leg: LEG is a selftest part or `extras` (libtests + lint + the routing gate and its selftest, benchmarks/routing/README.md). Anything else is refused by selftest.sh (exit 2): never a silent pass.
 eval-leg:
 	@if [ "$(LEG)" = extras ]; then $(MAKE) --no-print-directory eval-extras; else bash benchmarks/eval/selftest.sh "$(LEG)"; fi
 
