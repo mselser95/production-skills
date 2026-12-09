@@ -204,11 +204,10 @@ ADM -q "CREATE TABLE app_meta.migration_lock (x UInt8) ENGINE = Memory COMMENT '
 MIGRUN -e MIGRATE_LOCK_WAIT=2 >"$W/lock.out" 2>&1; lrc=$?
 if [ $lrc -eq 75 ] && grep -q 'lock: another migration is running' "$W/lock.out" && grep -q 'held by the live test' "$W/lock.out"; then ok "a held lock makes the migrator exit 75 and name the holder"; else bad "lock refusal (rc=$lrc)"; tail -2 "$W/lock.out"; fi
 ADM -q "DROP TABLE app_meta.migration_lock" >/dev/null 2>&1
-# ONE policy run (the one-shot job that precedes the migrators; it deletes the old verdict before writing, so two of them at once would race over the shared verdict volume), then the
-# two RUNNERS at once over the same verdict
-POLRUN >"$W/pol-c.out" 2>&1 || { bad "the verdict for the concurrent run: the policy service refused the live migrations"; cat "$W/pol-c.out"; }
-( RUNNER -e MIGRATE_LOCK_WAIT=60 >"$W/ma.out" 2>&1; echo $? >"$W/ma.rc" ) & pa=$!
-( RUNNER -e MIGRATE_LOCK_WAIT=60 >"$W/mb.out" 2>&1; echo $? >"$W/mb.rc" ) & pb=$!
+# TWO full stacks at once, each its own policy run THEN its own runner, over the one shared verdict volume: the policy's flock serializes the two writers (the second waits, then writes
+# the same bytes over the same files, renamed into place), so neither runner ever reads a missing or half-written verdict
+( MIGRUN -e MIGRATE_LOCK_WAIT=60 >"$W/ma.out" 2>&1; echo $? >"$W/ma.rc" ) & pa=$!
+( MIGRUN -e MIGRATE_LOCK_WAIT=60 >"$W/mb.out" 2>&1; echo $? >"$W/mb.rc" ) & pb=$!
 wait $pa $pb
 ADM -q "SELECT count() FROM app_meta.schema_migrations WHERE version = 5 AND state = 'applied' FORMAT TSV" >"$W/m5.tsv"
 if [ "$(cat "$W/ma.rc")" = 0 ] && [ "$(cat "$W/mb.rc")" = 0 ] && [ "$(tr -d '[:space:]' <"$W/m5.tsv")" = 1 ]; then ok "two migrators at once: both exit 0, migration 5 applied exactly once"; else bad "concurrent migrators (rc $(cat "$W/ma.rc") $(cat "$W/mb.rc"), applied $(cat "$W/m5.tsv"))"; fi
