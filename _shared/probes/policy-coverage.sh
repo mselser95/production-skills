@@ -22,6 +22,8 @@
 # Those aliases are declared below, by hand, each one a claim a reader can check.
 # An alias added to silence a finding rather than to record a real row is the way
 # this file goes bad, so every entry names the row(s) and nothing else.
+# Exit: 0 every key is scored or excused; 1 a finding (an unscored key not on the work list, or a stale excuse);
+# 2 refused (a file missing, zero rows or keys extracted, a pipeline that aborted): nothing was checked.
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../.." || exit 2
 

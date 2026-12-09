@@ -160,7 +160,8 @@ def load_items(path):
     return items
 
 
-def measure(skills_dir, items_path):
+def predict(skills_dir, items_path):
+    """Route every item.  Returns ({id: item}, {split: [(item, got, ok), ...]}) in items.jsonl order."""
     skills = load_skills(skills_dir)
     items = load_items(items_path)
     docs = [p + ng for p, ng in skills.values()]
@@ -170,16 +171,19 @@ def measure(skills_dir, items_path):
         for w in set(d):
             df[w] = df.get(w, 0) + 1
     idf = {w: math.log(1 + (len(docs) - c + 0.5) / (c + 0.5)) for w, c in df.items()}
-    names = sorted(skills) + ["none"]
+    rows = {"dev": [], "heldout": []}
+    for it in items:
+        got, sc = route(it["request"], skills, idf, avg)
+        ok = got == it["expected"] or got in it.get("alternates", [])
+        rows[it["split"]].append((it, got, ok))
+    return {it["id"]: it for it in items}, sorted(skills) + ["none"], rows
+
+
+def measure(skills_dir, items_path):
+    by_id, names, allrows = predict(skills_dir, items_path)
     res = {}
     for split in ("dev", "heldout"):
-        rows = []
-        for it in items:
-            if it["split"] != split:
-                continue
-            got, sc = route(it["request"], skills, idf, avg)
-            ok = got == it["expected"] or got in it.get("alternates", [])
-            rows.append((it, got, ok))
+        rows = allrows[split]
         n = len(rows)
         per, pairs = {}, {}
         for s in names:
@@ -193,7 +197,7 @@ def measure(skills_dir, items_path):
                 pairs.setdefault(f"{it['expected']}->{g}", []).append(it["id"])
         res[split] = {"n": n, "top1": sum(1 for r in rows if r[2]) / n if n else None, "per_skill": per,
                       "pairs": {k: v for k, v in pairs.items()}}
-    return res, {it["id"]: it for it in items}
+    return res, by_id
 
 
 def render(res, by_id):
