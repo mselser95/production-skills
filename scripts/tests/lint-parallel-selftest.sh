@@ -986,7 +986,7 @@ run_sharded() {
     case " $sel " in *" $n "*) ;; *) continue ;; esac
     case $dealt in *" $n "*) continue ;; esac
     dealt="$dealt$n "
-    lists[k % nsh]="${lists[k % nsh]} $n"; k=$((k + 1)) # MUT:shlist
+    s=$((k % nsh)); lists[s]="${lists[s]} $n"; k=$((k + 1)) # MUT:shlist
   done
   mkdir -p "$T/shard"
   for ((i = 0; i < nsh; i++)); do
