@@ -51,7 +51,7 @@ RULES = ("BACKGROUND-OPTION", "DROP-INDEX-DECLARED", "DROP-ALL-INDEXES", "COLLMO
          "DROP-DATABASE", "DROP-COLLECTION", "ROLE-USER-CHANGE", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "SERVER-ADMIN", "SERVER-JS",
          "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION", "IDENT-ESCAPE", "AMBIGUOUS-SYNTAX", "FORBIDDEN-IDENTIFIER", "HANDLE-AS-VALUE", "COMPUTED-MEMBER", "OPTIONAL-CHAIN", "CALL-APPLY-BIND",
          "TEMPLATE-SUBSTITUTION", "ROOT-IDENTIFIER", "DYNAMIC-COMMAND", "BULKWRITE-UNRESOLVED", "SHADOWS-GLOBAL", "NESTED-DECLARATION", "REDECLARED-NAME",
-         "UNRESOLVED-BINDING", "REASSIGNED-BINDING", "FILTER-UNRESOLVED", "OBJECT-UNRESOLVED", "NAME-ESCAPE", "TTL-INDEX", "OPTIONS-UNRESOLVED", "VIEW-CREATE", "WRITE-IN-LOOP", "BYPASS-VALIDATION", "VALIDATION-RELAXED")
+         "UNRESOLVED-BINDING", "REASSIGNED-BINDING", "FILTER-UNRESOLVED", "OBJECT-UNRESOLVED", "NAME-ESCAPE", "TTL-INDEX", "OPTIONS-UNRESOLVED", "VIEW-CREATE", "WRITE-IN-LOOP", "BYPASS-VALIDATION", "VALIDATION-RELAXED", "VALIDATION-OFF")
 MIN_REASON = 10
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 WARNINGS = ("BACKGROUND-OPTION",)   # printed as WARN, never failing
@@ -772,7 +772,14 @@ def filter_values_verdict(sl, ctx):
         nm = t.text
         if nm in ("true", "false", "null", "undefined", "NaN", "Infinity", "new"): continue
         if nm in VALUE_CTORS and nxt is not None and nxt.text == "(": continue
-        if nm == "DECLARED" or (ctx.sc.kind.get(nm) == "declared" and ctx.sc.visible(nm, ctx.pos.get(id(t), -1))): continue
+        if nm == "DECLARED" or (ctx.sc.kind.get(nm) == "declared" and ctx.sc.visible(nm, ctx.pos.get(id(t), -1))):
+            e_ = idx + 1
+            while e_ < len(sl):
+                if sl[e_].text == "." and e_ + 1 < len(sl) and sl[e_ + 1].kind == "ident": e_ += 2
+                elif sl[e_].text == "[" and e_ + 2 < len(sl) and sl[e_ + 1].kind in ("num", "str") and sl[e_ + 2].text == "]": e_ += 3
+                else: break
+            if ctx.declared_path_ok(sl[idx:e_], FILTER_VALUE_PATHS): continue
+            return nm + " (a DECLARED chain that is not a scalar member the module check validates: DECLARED.indexes.<c>[n].name / .unique, DECLARED.schemas.<n>.collection)"
         return nm
     return None
 
@@ -897,15 +904,26 @@ class Ctx:
         return p is not None and any(len(p) == len(q) and all(b == "*" or a == b for a, b in zip(p, q)) for q in patterns)
 
 
-def judge_value(sl, ctx):
-    """a value inside an options or command object is a LITERAL (scalar, object, array; `!` and `-` prefixes allowed) or a DECLARED member chain: never a variable, a call, a conditional"""
+# the DECLARED members the module check validates for a VALUE under a given key (a value anywhere else that is a DECLARED chain is refused: not by its last token, not by a prefix, by the whole path)
+COMMAND_NAME_KEYS = {"collMod", "create", "createIndexes", "dropIndexes", "insert", "update", "delete", "findAndModify", "findandmodify", "bulkWrite", "aggregate"}
+VALUE_PATHS = {"validator": [["schemas", "*", "validator"]], "validationLevel": [["schemas", "*", "validationLevel"]], "validationAction": [["schemas", "*", "validationAction"]],
+               "name": [["indexes", "*", "*", "name"]], "key": [["indexes", "*", "*", "key"]], "unique": [["indexes", "*", "*", "unique"]], "sparse": [["indexes", "*", "*", "sparse"]],
+               "hidden": [["indexes", "*", "*", "hidden"]], "partialFilterExpression": [["indexes", "*", "*", "partialFilterExpression"]], "indexes": [["indexes", "*"]]}
+for _k in COMMAND_NAME_KEYS: VALUE_PATHS[_k] = [["schemas", "*", "collection"]]
+FILTER_VALUE_PATHS = [["indexes", "*", "*", "name"], ["indexes", "*", "*", "unique"], ["schemas", "*", "collection"]]   # the scalars of the declarative files a filter may compare with
+LOOP_PATHS = [["indexes", "*"]]   # the one iterable DECLARED member: the index specs of a collection
+
+
+def judge_value(sl, ctx, key=None):
+    """a value inside an options or command object is a LITERAL (scalar, object, array; `!` and `-` prefixes allowed) or the DECLARED member the module check validates for that key (VALUE_PATHS): never a
+    variable, a call, a conditional, or a DECLARED chain that is only the right NAME at the end or the right PREFIX at the start"""
     k = 0
     while k < len(sl) and sl[k].kind == "punct" and sl[k].text in ("!", "-"): k += 1
     v = sl[k:]
     if not v: return False
     if len(v) == 1 and (v[0].kind in ("num", "str") or (v[0].kind == "ident" and v[0].text in ("true", "false", "null", "undefined", "NaN", "Infinity"))): return True
     if v[0].kind == "punct" and v[0].text in ("{", "[") and match_paren(v, 0) == len(v) - 1: return True
-    return ctx.declared(v)
+    return key in VALUE_PATHS and ctx.declared_path_ok(v, VALUE_PATHS[key])
 
 
 def judge_options(sl, allow, ctx, what, free=(), view=False, declared_ok=()):
@@ -923,14 +941,18 @@ def judge_options(sl, allow, ctx, what, free=(), view=False, declared_ok=()):
     for key, _ks, vs, ve in ents:
         if key in ("expireAfterSeconds", "bypassDocumentValidation"): continue   # TTL-INDEX / BYPASS-VALIDATION are raised wherever the key is written
         if key in ("validationLevel", "validationAction"):
-            want, v = ("strict" if key == "validationLevel" else "error"), sl[vs:ve]
-            if not ((len(v) == 1 and v[0].kind == "str" and v[0].text == want) or (ctx.declared(v) and len(v) >= 3 and v[-1].text == key)):
-                out.append(("VALIDATION-RELAXED", "%s: `%s` is not \"%s\" (or the DECLARED value the module check pins to it): the collection's validation is relaxed or switched off (a staged rollout through moderate / warn is a reasoned suppression)" % (what, key, want)))
+            strict, staging = ("strict", "moderate") if key == "validationLevel" else ("error", "warn")
+            v = sl[vs:ve]
+            if len(v) == 1 and v[0].kind == "str" and v[0].text == strict: pass
+            elif len(v) == 1 and v[0].kind == "str" and v[0].text == staging:
+                out.append(("VALIDATION-RELAXED", "%s: `%s: \"%s\"` relaxes the collection's validation to its staging step (a rollout through moderate / warn is acknowledged with a reason, and must end on \"%s\")" % (what, key, staging, strict)))
+            elif not ctx.declared_path_ok(v, VALUE_PATHS[key]):
+                out.append(("VALIDATION-OFF", "%s: `%s` is not \"%s\", \"%s\" or the DECLARED value the module check pins (DECLARED.schemas.<name>.%s): off, a misspelling, an unknown string, a variable or any other path means the validation is off or unknown" % (what, key, strict, staging, key)))
         if key == "viewOn" or (view and key == "pipeline"):
             out.append(("VIEW-CREATE", "%s: `%s` makes a VIEW (a window onto another collection of the database): views are not a migration step" % (what, key))); continue
         if key not in allow:
             out.append(("OPTIONS-UNRESOLVED", "%s: the option key `%s` is not on the allowlist (%s)" % (what, key, ", ".join(sorted(allow))))); continue
-        if key not in free and not judge_value(sl[vs:ve], ctx):
+        if key not in free and not judge_value(sl[vs:ve], ctx, key):
             out.append(("OPTIONS-UNRESOLVED", "%s: the value of `%s` is not a literal or a DECLARED member (a variable, a call, a conditional or a shorthand): what it holds is not read" % (what, key)))
     return out
 
@@ -978,7 +1000,7 @@ def command_options(cmd, sl, ctx):
                 ee, ep = obj_entries(e, 1, len(e) - 1)
                 if not ep:
                     for key, _ks, vs, ve in ee:
-                        if key == "u" and not (e[vs:ve] and ((e[vs].text in ("{", "[") and match_paren(e[vs:ve], 0) == ve - vs - 1) or ctx.declared(e[vs:ve]))): out.append(("OPTIONS-UNRESOLVED", "the `u` of an update command element is not a literal or a DECLARED member"))
+                        if key == "u" and not (e[vs:ve] and (e[vs].text in ("{", "[") and match_paren(e[vs:ve], 0) == ve - vs - 1)): out.append(("OPTIONS-UNRESOLVED", "the `u` of an update command element is not an object or array literal"))
                         elif key not in ("q", "u", "multi", "upsert", "collation", "arrayFilters", "hint", "c"): out.append(("OPTIONS-UNRESOLVED", "the update command element key `%s` is not on the allowlist" % key))
     return out
 
@@ -999,7 +1021,7 @@ def effective_commands(name, toks, i, parts, keyset):
 
 # every rule below inspects a COMMAND: the selftest generates the method / object / string spellings of each (a rule added here and not given a row there fails the selftest)
 COMMAND_RULES = ("BACKGROUND-OPTION", "UNIQUE-INDEX-ON-EXISTING", "TTL-INDEX", "COLLMOD-VALIDATOR-NO-STAGING", "DROP-COLLECTION", "DROP-DATABASE", "DROP-ALL-INDEXES", "RENAME-COLLECTION",
-                 "CONVERT-TO-CAPPED", "REINDEX", "WRITE-WITHOUT-CONCERN", "FILTER-UNRESOLVED", "AGG-WRITE-STAGE", "VIEW-CREATE", "OPTIONS-UNRESOLVED", "SERVER-JS", "ROLE-USER-CHANGE", "SERVER-ADMIN", "VALIDATION-RELAXED", "BYPASS-VALIDATION", "WRITE-CONCERN-WEAK", "WRITE-IN-LOOP")
+                 "CONVERT-TO-CAPPED", "REINDEX", "WRITE-WITHOUT-CONCERN", "FILTER-UNRESOLVED", "AGG-WRITE-STAGE", "VIEW-CREATE", "OPTIONS-UNRESOLVED", "SERVER-JS", "ROLE-USER-CHANGE", "SERVER-ADMIN", "VALIDATION-RELAXED", "VALIDATION-OFF", "BYPASS-VALIDATION", "WRITE-CONCERN-WEAK", "WRITE-IN-LOOP")
 
 
 WRITE_LOOP_CALLS = WRITE_FNS | ROLE_FNS | {"runCommand", "adminCommand", "createIndex", "createIndexes", "createCollection", "dropIndex", "dropIndexes", "drop", "dropDatabase", "renameCollection",
@@ -1021,7 +1043,7 @@ def loops_pass(toks, add, ctx):
             j = k + 2
             decl = toks[j].text in ("const", "let", "var") if j < n else False
             of = next((m for m in range(k + 2, cl) if toks[m].kind == "ident" and toks[m].text == "of"), None)
-            if decl and of is not None and is_declared_chain(toks[of + 1:cl], of + 1, ctx.sc): continue   # the one loop that may write
+            if decl and of is not None and ctx.declared_path_ok(toks[of + 1:cl], LOOP_PATHS): continue   # the one loop that may write
             ranges.append((cl + 1, arrow_body_end(toks, cl + 1), "a `for` loop over something that is not a DECLARED member"))
         elif t.text == "while" and k + 1 < n and toks[k + 1].text == "(":
             cl = match_paren(toks, k + 1)
