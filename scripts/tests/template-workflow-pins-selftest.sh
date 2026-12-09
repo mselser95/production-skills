@@ -38,13 +38,13 @@ fixture sumpipe "curl -sSfL https://example.invalid/i.sh | sh; sha256sum -c i.su
 o="$(bash "$GATE" "$T/sumpipe" 2>&1)"; rc=$?
 [[ $rc == 1 ]] && grep -qF "w.yaml:5:" <<<"$o"; check "other host: pipe + checksum in the step is still a finding" $?
 fixture sumfile "curl -sSfL -o i.sh https://example.invalid/i.sh && sha256sum -c i.sum"
-bash "$GATE" "$T/sumfile" >/dev/null 2>&1; [[ $? == 1 ]]; r=$?; check "other host: file download + checksum is REFUSED (PS-A6: only a pinned raw URL or a release asset with an in-step echo-sum check is accepted)" "$r"
+bash "$GATE" "$T/sumfile" >/dev/null 2>&1; rc=$?; r=1; [[ $rc == 1 ]] && r=0; check "other host: file download + checksum is REFUSED (PS-A6: only a pinned raw URL or a release asset with an in-step echo-sum check is accepted)" "$r"
 
 mkdir -p "$T/comment"; printf 'steps:\n  # run: curl https://raw.githubusercontent.com/o/r/main/i.sh | sh\n  - run: echo ok\n' > "$T/comment/w.yaml"
 bash "$GATE" "$T/comment" >/dev/null 2>&1; check "commented-out offending line passes" $?
 
 mkdir -p "$T/empty"; bash "$GATE" "$T/empty" >/dev/null 2>&1; rc=$?
-[[ $rc == 2 ]]; r=$?; check "empty directory exits 2" "$r"
+r=1; [[ $rc == 2 ]] && r=0; check "empty directory exits 2" "$r"
 
 bash "$GATE" "$REAL" >/dev/null 2>&1; check "the real template workflows pass" $?
 
@@ -76,7 +76,7 @@ REEXPECT=" \
   a5_ok_jq_assign a5_ok_echo_quoted_nopipe a5_ok_pinned_dotted_pct \
 "
 good() {
-  if [[ "$REEXPECT" == *" $1 "* ]]; then bash "$GATE" "$T/$1" >/dev/null 2>&1; [[ $? == 1 ]]; r=$?; check "$1: now REFUSED rc=1 (PS-A6 allowlist)" "$r"
+  if [[ "$REEXPECT" == *" $1 "* ]]; then bash "$GATE" "$T/$1" >/dev/null 2>&1; rc=$?; r=1; [[ $rc == 1 ]] && r=0; check "$1: now REFUSED rc=1 (PS-A6 allowlist)" "$r"
   else bash "$GATE" "$T/$1" >/dev/null 2>&1; check "$1: passes rc=0" $?; fi
 }
 M=https://raw.githubusercontent.com/o/r/main/i.sh
@@ -1216,8 +1216,8 @@ done
 r5_count_case() {
   local o
   o="$(bash "$GATE" "$T/uses-tag" 2>&1)"
-  [[ "$o" == *"findings=1"* ]]; r=$?; check "uses-tag: summary counts the R5 finding (findings=1)" "$r"
-  [[ "$o" != *"findings=0"* ]]; r=$?; check "uses-tag: summary does not say findings=0 beside a FAIL" "$r"
+  r=1; [[ "$o" == *"findings=1"* ]] && r=0; check "uses-tag: summary counts the R5 finding (findings=1)" "$r"
+  r=1; [[ "$o" != *"findings=0"* ]] && r=0; check "uses-tag: summary does not say findings=0 beside a FAIL" "$r"
 }
 r5_count_case
 for c in uses-sha uses-local; do
@@ -1248,7 +1248,7 @@ own_case schedblock 1 "schedule trigger" $'on:\n  schedule:\n    - cron: "0 0 * 
 own_case schedflow 1 "schedule trigger" $'on: [push, schedule]\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
 own_case schedlist 1 "schedule trigger" $'on:\n  - schedule\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
 # the repo's real own workflows pass
-o="$(bash "$GATE" 2>&1)"; rc=$?; [[ $rc == 0 ]]; r=$?; check "default run (own workflows included) passes" "$r"
+o="$(bash "$GATE" 2>&1)"; rc=$?; r=1; [[ $rc == 0 ]] && r=0; check "default run (own workflows included) passes" "$r"
 
 coverage_guard() {
   local ndirs; ndirs="$(find "$T" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"

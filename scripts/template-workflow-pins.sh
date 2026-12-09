@@ -97,7 +97,7 @@
 #
 # Usage: template-workflow-pins.sh [workflows-dir]   (default: the template's)
 #   Also reads this repo's own .github/workflows (no arg, or PINS_OWN_DIR=dir): full-SHA pin + version comment, no schedule trigger.
-# Exit: 0 clean · 1 findings · 2 no workflow files found · 3 internal error (no summary)
+# Exit: 0 clean · 1 findings · 2 no workflow files found or an internal error (nothing was checked)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dir="${1:-$here/../prod-new/template/.github/workflows}"

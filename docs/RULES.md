@@ -54,8 +54,8 @@ code outside `0`, `1`, `2` fails `rules-current` unless the script is listed und
 | R34 | The mirrored copies of the shared probes are byte-identical to their source, resynced at commit and refused at install. | A copied file that drifted is a stale standard entering the trusted set. | `.githooks/pre-commit`, `install.sh` | hook 0 synced, non-zero blocks the commit; install refuses with a non-zero code |
 | R35 | The repository has no secret-shaped literal anywhere in its history (the scanner is pinned to one version). | A leaked credential stays leaked. | `ci:fast` | scanner exits 1 on a leak, the step fails; CI only, never run by `make check-fast` |
 | R36 | Skill routing (which skill a task selects) does not regress on the offline corpus. | A reworded description changes which skill runs. | `benchmarks/routing/check.py`, `ci:eval` | 0 no regression, 1 a regression, 2 no baseline or nothing to check |
-| R37 | Every `uses:` in this repository's own workflows is pinned to a 40-hex commit SHA with a trailing version comment. | A tag moves; a SHA does not. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found, 3 internal error |
-| R38 | This repository's own workflows have no `schedule` trigger, in any YAML form. | Scheduled workflows are never added. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found, 3 internal error |
+| R37 | Every `uses:` in this repository's own workflows is pinned to a 40-hex commit SHA with a trailing version comment. | A tag moves; a SHA does not. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
+| R38 | This repository's own workflows have no `schedule` trigger, in any YAML form. | Scheduled workflows are never added. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
 
 ## Unenforced
 
