@@ -4,6 +4,19 @@
 Run it as:  python3 -I -B scripts/integration-train.py --base REF --verify CMD CAND...
 Python 3 standard library only. It NEVER pushes, merges or touches a remote.
 """
+# FIRST, before any other import or definition: a signal that lands while the module is still loading (about 1,600 lines
+# of imports and definitions run before main() installs its handlers) must exit 128+n, not raise KeyboardInterrupt with a
+# traceback from this file. Nothing exists yet to clean up, so an immediate exit is right; main() replaces these handlers.
+import os as _os_early
+import signal as _signal_early
+
+
+def _pre_main_exit(signum, frame):
+    _os_early._exit(128 + signum)
+
+
+for _sig_early in (_signal_early.SIGTERM, _signal_early.SIGINT, _signal_early.SIGHUP):
+    _signal_early.signal(_sig_early, _pre_main_exit)
 import argparse
 import atexit
 import json
