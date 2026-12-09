@@ -1,0 +1,15 @@
+# name <TAB> what holds. Every name is a test in py/tests/test_properties.py (test_<name>) and in go/core/properties_test.go (t.Run("<name>")).
+backoff_within_bounds	for every attempt 1..64 and every sampled r, ceiling/2 <= delay < ceiling and delay <= cap
+backoff_ceiling_monotone	the ceiling never decreases as attempts grow
+backoff_capped_no_overflow	an absurd attempt count returns the cap and does not overflow
+backoff_rejects_bad_input	attempt < 1, r outside [0, 1e6), base < 2 or cap < base are errors
+backoff_vectors	the shared vectors give the same milliseconds in both languages
+state_transitions_exact	the allowed set equals the documented five transitions plus stay-in-place
+state_done_is_terminal	no transition leaves done to another state
+state_dead_only_requeues	dead can only go to ready
+state_refuses_unknown	an unknown or empty state is refused on either side
+lease_expiry_boundary	expired strictly after lease_until, not at it
+lease_heartbeat_never_shortens	a heartbeat result is >= the old lease and >= now + lease
+lease_heartbeat_interval_fits_three_beats	three heartbeat intervals fit in one lease, and a lease < 3 ms is refused
+lease_reap_decision	expired + attempts left -> ready, expired + none left -> dead, anything else untouched (shared vectors)
+lease_fencing_token	only the same owner AND the same attempt of a running job may finish it

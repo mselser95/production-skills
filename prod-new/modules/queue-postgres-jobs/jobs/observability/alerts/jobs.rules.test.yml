@@ -1,0 +1,100 @@
+rule_files:
+  - jobs.rules.yml
+evaluation_interval: 1m
+tests:
+  - name: age warning fires, a healthy queue does not
+    interval: 1m
+    input_series:
+      - series: 'jobs_oldest_ready_age_seconds{queue="mail"}'
+        values: '400+0x20'
+      - series: 'jobs_oldest_ready_age_seconds{queue="reports"}'
+        values: '10+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: JobsOldestReadyAgeHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, queue: mail}
+            exp_annotations:
+              summary: "Job queue mail: the oldest ready job has waited more than 300 s"
+              runbook: "jobs/OPERATIONS.md#jobsoldestreadyagehigh"
+      - eval_time: 15m
+        alertname: JobsOldestReadyAgeCritical
+        exp_alerts: []
+  - name: age is not alerted before its for-duration
+    interval: 1m
+    input_series:
+      - series: 'jobs_oldest_ready_age_seconds{queue="mail"}'
+        values: '0+0x5 400+0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: JobsOldestReadyAgeHigh
+        exp_alerts: []
+  - name: age critical fires above 900
+    interval: 1m
+    input_series:
+      - series: 'jobs_oldest_ready_age_seconds{queue="mail"}'
+        values: '1000+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: JobsOldestReadyAgeCritical
+        exp_alerts:
+          - exp_labels: {severity: page, queue: mail}
+            exp_annotations:
+              summary: "Job queue mail: the oldest ready job has waited more than 900 s"
+              runbook: "jobs/OPERATIONS.md#jobsoldestreadyagecritical"
+  - name: one dead job warns, no dead job is silent, a burst pages
+    interval: 1m
+    input_series:
+      - series: 'jobs_dead_total{queue="mail"}'
+        values: '0+0x5 1+0x20'
+      - series: 'jobs_dead_total{queue="reports"}'
+        values: '0+0x25'
+      - series: 'jobs_dead_total{queue="bulk"}'
+        values: '0+30x25'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: JobsDeadJobs
+        exp_alerts:
+          - exp_labels: {severity: warning, queue: bulk}
+            exp_annotations:
+              summary: "Job queue bulk: jobs went dead (attempts exhausted or not retryable) in the last 15 min"
+              runbook: "jobs/OPERATIONS.md#jobsdeadjobs"
+          - exp_labels: {severity: warning, queue: mail}
+            exp_annotations:
+              summary: "Job queue mail: jobs went dead (attempts exhausted or not retryable) in the last 15 min"
+              runbook: "jobs/OPERATIONS.md#jobsdeadjobs"
+      - eval_time: 12m
+        alertname: JobsDeadRateHigh
+        exp_alerts:
+          - exp_labels: {severity: page, queue: bulk}
+            exp_annotations:
+              summary: "Job queue bulk: more than 20 dead jobs in 15 min"
+              runbook: "jobs/OPERATIONS.md#jobsdeadratehigh"
+  - name: lease expiries above the rate warn, a quiet queue does not
+    interval: 1m
+    input_series:
+      - series: 'jobs_lease_expired_total{queue="mail"}'
+        values: '0+1x30'
+      - series: 'jobs_lease_expired_total{queue="reports"}'
+        values: '0+0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: JobsLeaseExpiryRate
+        exp_alerts:
+          - exp_labels: {severity: warning, queue: mail}
+            exp_annotations:
+              summary: "Job queue mail: leases keep expiring (workers crash or hang, or the lease is shorter than the work)"
+              runbook: "jobs/OPERATIONS.md#jobsleaseexpiryrate"
+  - name: absent metrics fire
+    interval: 1m
+    input_series:
+      - series: 'up{job="x"}'
+        values: '1+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: JobsMetricsAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "No job queue metrics: the collector is down or no worker exports them"
+              runbook: "jobs/OPERATIONS.md#jobsmetricsabsent"
