@@ -12,7 +12,6 @@
 # --- gates over the default (measured on CI, `fast` job, three master runs: 40-50 s / 16-24 s / 14-18 s)
 shell-correctness	50	shellcheck over every shell file in the repo (scripts/lint-parallel.sh)
 gates-are-driven-modules	24	probe-wiring over every prod-new module's scripts, one after the other
-gate-hygiene	19	gate-hygiene-fitness over scripts, probes and every module's scripts
 # --- selftest suites over the default (seconds from benchmarks/selftest-weights.tsv)
 _shared/probes/shard-selftest.sh	65	runs the real shard planner over the full suite list repeatedly
 scripts/tests/monorepo-root-ci-selftest.sh	75	assembles a full monorepo and executes its generated CI

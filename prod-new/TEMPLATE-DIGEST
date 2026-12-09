@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: b0ef68f5ba3bcd4885c60af6948a3108a680b6667e3db8333a7515dbd5fd26f2
-short: b0ef68f5ba3b
+digest: f63cf764722b154aef93ca1613ae67c1036be1e831830ac38aefad19b4af14b2
+short: f63cf764722b
 files: 40
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -19,7 +19,7 @@ per_file:
   scripts/check-template-drift.sh: 2dd8f30ac4bbe0fcd8bca07b2c3a1b432de6157310171fe7f08a38c30f560a7b
   scripts/coverage.sh: 9ca791aaa31b8ce26ea7ede20c81d2085dffac5fdca0409f971530f3c64a19cd
   scripts/error-handling-fitness.sh: 0f9663990b5f71165690c74fc461698aa7279ba4d22f9736fcc5ce94c6dffe07
-  scripts/gate-hygiene-fitness.sh: 58f12694c6f8523b95dfb015400bd157e1593363a7616e109ecb82f37df7053f
+  scripts/gate-hygiene-fitness.sh: 5e1898cc257dc63ba7dfa4d4d4510123f60d81136e4bfb7a03aed69d5f9ed1db
   scripts/gate-run.sh: 129bf396e14b711dd7e50fd2a0b50b806dac37e5fc2cf4b44099794efa66d5b0
   scripts/kill-durability.sh: db6103fdb0f598e5a1d5902690f0d06e60464910f8365a5b43ab355e134675bf
   scripts/no-unfilled-slots.sh: 0a4c7438f0a59e1f2c7978ffe111d03342ce196c54df1de3bbc8547b5f2d4f05
