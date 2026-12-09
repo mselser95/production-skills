@@ -149,3 +149,4 @@ scripts/tests/module-rules-test-selftest.sh	7
 prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	3
 scripts/tests/doc-templates-selftest.sh	1
 scripts/tests/counts-selftest.sh	3
+scripts/tests/rules-check-selftest.sh	1
