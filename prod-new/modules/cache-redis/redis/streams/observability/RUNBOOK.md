@@ -1,9 +1,8 @@
 # Work-queue runbook
 
 One section per alert in `alerts/streams.rules.yml` (heading = alert name, checked by
-`scripts/cache-check.sh`). Commands run as `admin` on the host (`VALKEYCLI_USER=admin
-VALKEYCLI_AUTH=... valkey-cli --tls --cacert ... -h localhost`); never put the password on a
-command line you share. `G` = group, `S` = stream.
+`scripts/cache-check.sh`). Commands run as `admin` on the host (`{ printf 'AUTH admin %s\n' "$(cat secrets/admin_password)"; printf '<command>\n'; } | valkey-cli --tls --cacert ... -h localhost`:
+the password goes on the client's stdin, never on a command line and never in an environment variable). `G` = group, `S` = stream.
 
 Guarantees to keep in mind while triaging: delivery is AT-LEAST-ONCE. An entry can run twice
 (crash before XACK, claim after min-idle); consumers dedup on the `idem` field. Nothing here is exactly-once.
