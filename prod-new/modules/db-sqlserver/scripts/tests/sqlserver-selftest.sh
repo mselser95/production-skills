@@ -615,10 +615,22 @@ for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] 
 for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] == "assembled"):
     d = os.path.join(T, "a%03d" % i); prep(i, mut, name, rule, d)
     lines.append("%s\t0\t" % d); meta.append(("green", name, rule, frag, d))
-open(os.path.join(T, "batch.txt"), "w").write("\n".join(lines) + "\n")
-r = subprocess.run(["bash", CHECK, "--batch", os.path.join(T, "batch.txt")], capture_output=True, text=True, timeout=120)
+# The batch is split into NB chunks checked by NB concurrent processes: one process held every copy and, on a loaded hosted
+# runner, passed its 120 s hang guard (seen twice on master). Results are keyed by copy directory ("### <dir> <rc>"), so the
+# split cannot change a verdict; every chunk keeps the 120 s guard, and a copy that no chunk reports still fails below.
+NB = max(1, min(4, int(os.environ.get("SQLSERVER_SELFTEST_BATCHES", "4") or 4)))
+chunks = [lines[k::NB] for k in range(NB)]
+procs = []
+for k, ch in enumerate(chunks):
+    if not ch: continue
+    bf = os.path.join(T, "batch%d.txt" % k); open(bf, "w").write("\n".join(ch) + "\n")
+    procs.append(subprocess.Popen(["bash", CHECK, "--batch", bf], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+outs = []
+for pr in procs:
+    o, _e = pr.communicate(timeout=120)
+    outs.append(o)
 res, cur = {}, None
-for ln in r.stdout.split("\n"):
+for ln in "\n".join(outs).split("\n"):
     if ln.startswith("### "): p = ln.split(); cur = p[1]; res[cur] = [int(p[2]), []]
     elif cur is not None: res[cur][1].append(ln)
 ok = bad = 0
