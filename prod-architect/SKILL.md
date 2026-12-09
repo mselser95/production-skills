@@ -2,9 +2,9 @@
 name: prod-architect
 description: >
   Design before building: decide storage, replication, consistency, caching, queues, monolith or services and
-  topology from decision cards, with numbers, an ADR and reversal triggers. Use for "which database", "do we
-  need a queue", "will this scale", or a topology change (read replica, reports off the primary). Not for plans
-  (prod-spec), scaffolds (prod-new), code.
+  topology from decision cards, with numbers, an ADR and reversal triggers. Use when asked "which database", "do
+  we need a queue", "will this scale", or a topology change (read replica, reports off the primary). Not for
+  plans (prod-spec), scaffolds (prod-new), code.
 ---
 ## When to use
 
