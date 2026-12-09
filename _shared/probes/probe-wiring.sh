@@ -58,13 +58,20 @@ PROBE_DIR="${PROBE_DIR%/}"   # `scripts/` and `scripts` must name the same dir;
                              # exception key could ever match it.
 [[ -d "$PROBE_DIR" ]] || { echo "probe-wiring: no $PROBE_DIR -- nothing to check, which is not a pass" >&2; exit 2; }
 
+# A `sort` that aborts (the image's Rust coreutils sort exits 134 when it cannot spawn a thread under a low container pids limit) leaves an EMPTY or
+# PARTIAL list; every list below is read through its sort's own status, never through the pipeline's last word alone.
+sort_abort() { echo "probe-wiring: sort aborted (rc $1): the container's pids limit is probably too low (give --pids-limit 2048); a partial list is not a result" >&2; exit 2; }
+
 # The invoker surfaces. A probe is wired if any of these EXECUTES it.
-mapfile -t SURFACES < <(
+surf_out=$(
   { [[ -f Makefile ]] && echo Makefile
     find .github/workflows -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null
     find .githooks -maxdepth 1 -type f 2>/dev/null
-  } | sort -u
-)
+  } | sort -u; exit "${PIPESTATUS[1]}"
+); src=$?
+(( src == 0 )) || sort_abort "$src"
+mapfile -t SURFACES <<<"$surf_out"
+[[ -n "$surf_out" ]] || SURFACES=()
 if (( ${#SURFACES[@]} == 0 )); then
   echo "probe-wiring: found ZERO invoker surfaces (no Makefile, no workflows, no hooks)." >&2
   echo "  Every probe would be reported orphaned, which measures this script, not the repo." >&2
@@ -135,7 +142,10 @@ if [[ -f "$RUNNER" ]]; then
   fi
 fi
 
-mapfile -t PROBES < <(find "$PROBE_DIR" -name '*.sh' -type f | sort)
+probes_out=$(find "$PROBE_DIR" -name '*.sh' -type f | sort; exit "${PIPESTATUS[1]}"); frc=$?
+(( frc == 0 )) || sort_abort "$frc"
+mapfile -t PROBES <<<"$probes_out"
+[[ -n "$probes_out" ]] || PROBES=()
 if (( ${#PROBES[@]} == 0 )); then
   echo "probe-wiring: found ZERO probes in $PROBE_DIR -- a clean result over nothing is not a clean result" >&2
   exit 2
@@ -309,8 +319,11 @@ done
 # that ends in .sh and contains a '*'. Narrow on purpose -- a bare '*' or a '*.sh'
 # with no other structure would match every probe and turn this gate into a
 # rubber stamp, so those are dropped and reported rather than honoured.
-mapfile -t GLOBS < <(grep -oE '[^[:space:]"'"'"']*\*[^[:space:]"'"'"']*\.sh' <<<"$haystack" \
-  | sed 's|.*/||' | sort -u)
+globs_out=$(grep -oE '[^[:space:]"'"'"']*\*[^[:space:]"'"'"']*\.sh' <<<"$haystack" \
+  | sed 's|.*/||' | sort -u; exit "${PIPESTATUS[2]}"); grc=$?   # grep exits 1 on no match: only the sort's own status counts
+(( grc == 0 )) || sort_abort "$grc"
+mapfile -t GLOBS <<<"$globs_out"
+[[ -n "$globs_out" ]] || GLOBS=()
 declare -a USABLE_GLOBS=()
 for g in "${GLOBS[@]:-}"; do
   [[ -n "$g" ]] || continue
