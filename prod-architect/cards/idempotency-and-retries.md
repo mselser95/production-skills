@@ -4,7 +4,7 @@ cite: paper:idempotence-not-medical-condition
 evidence: moderate
 thresholds: derived
 decision: how retried or redelivered requests are made safe to apply more than once
-tools: db-postgres, cache-redis, broker-kafka, broker-nats, broker-sqs, db-dynamodb
+tools: db-postgres, cache-redis, broker-kafka, broker-nats, broker-sqs, db-dynamodb, resilience-patterns
 related: cross-service-transactions, durability-and-recovery, api-versioning-and-compatibility, batch-pipeline-design, change-data-capture, distributed-commit-protocols, durable-workflow-execution, event-sourcing-and-cqrs, failure-detection-and-timeouts, fencing-tokens-and-exclusive-ownership, isolation-level-choice, rate-limiting-and-admission-control, serializable-implementation-choice, unique-id-generation, application-validations-vs-database-constraints, crash-only-design, exactly-once-read-process-write, remote-calls-are-not-local-calls, global-limits-and-aggregates-across-shards, uniqueness-across-partitions-via-log, job-queue-priority-lanes-and-leases, retry-layering-and-schedule-across-call-chain, request-reply-over-broker, key-value-table-key-design, outbox-relay-delivery-contract, durable-stream-consumer-groups-vs-broker, webhook-delivery-to-third-parties, dead-letter-and-poison-message-policy
 ---
 ## When
@@ -12,7 +12,7 @@ Preconditions: Any caller, queue or client may resend after a timeout, and the o
 Scale: Needed whenever delivery is at least once; size the dedup window to the longest retry horizon, for example above 24 hours for batch redelivery. [own: window sizing is our planning figure]
 ## Choose
 - Assume at-least-once delivery and make the handler idempotent rather than chase exactly-once transport. [cite: paper:idempotence-not-medical-condition] [cite: paper:end-end-arguments-system]
-- Take a client-generated key per logical operation and store it in the same database transaction as the effect, under a unique constraint. [cite: paper:life-beyond-distributed-transactions] [tools: db-postgres]
+- Take a client-generated key per logical operation and store it in the same database transaction as the effect, under a unique constraint; resilience-patterns ships the client side (one key reused on every attempt, resilience/docs/idempotency.md) but its key store is in memory and not crash-safe, so the durable commit stays with db-postgres. [cite: paper:life-beyond-distributed-transactions] [tools: db-postgres, resilience-patterns]
 - Store the response and a hash of the request beside the key, so a replay returns the original answer and a reused key with a different payload is rejected. [cite: paper:idempotence-not-medical-condition] [tools: db-postgres]
 - When the effect is external (a payment provider) it cannot share your transaction: write a pending row first, call out with the same key passed downstream, then settle the row; a recovery job re-drives pending rows. [own: standard pattern from operating practice] [tools: db-postgres]
 - Keep keys at least as long as the longest retry horizon, then expire them. [own: retention rule from operating practice]
