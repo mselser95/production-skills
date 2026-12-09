@@ -53,6 +53,8 @@ variant its enforcer follows; the ones that deviate are collected under "Contrac
 | R34 | The mirrored copies of the shared probes are byte-identical to their source, resynced at commit and refused at install. | A copied file that drifted is a stale standard entering the trusted set. | `.githooks/pre-commit`, `install.sh` | hook 0 synced, non-zero blocks the commit; install refuses with a non-zero code |
 | R35 | The repository has no secret-shaped literal anywhere in its history (the scanner is pinned to one version). | A leaked credential stays leaked. | `ci:fast` | scanner exits 1 on a leak, the step fails; CI only, never run by `make check-fast` |
 | R36 | Skill routing (which skill a task selects) does not regress on the offline corpus. | A reworded description changes which skill runs. | `benchmarks/routing/check.py`, `ci:eval` | 0 no regression, 1 a regression, 2 no baseline or nothing to check |
+| R37 | Every `uses:` in this repository's own workflows is pinned to a 40-hex commit SHA with a trailing version comment. | A tag moves; a SHA does not. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found, 3 internal error |
+| R38 | This repository's own workflows have no `schedule` trigger, in any YAML form. | Scheduled workflows are never added. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found, 3 internal error |
 
 ## Unenforced
 
@@ -60,8 +62,6 @@ Nothing goes red when these are broken. Each is a rule the repo's own text state
 
 | id | rule | what would be needed |
 |---|---|---|
-| U01 | Every action in `.github/workflows/pr.yaml` is pinned to a commit digest. Measured: only some `uses:` lines are (setup-node and the cache actions are; checkout, setup-go and the artifact actions are `@v4`/`@v5` tags). `scripts/template-workflow-pins.sh` reads only the template's workflows. | A pin check over this repo's own workflow, as the template one has. |
-| U02 | The repo's own workflow has no scheduled trigger. | A check of `on:` in `pr.yaml`; today only the monorepo-root template workflow is checked for it (`scripts/tests/monorepo-root-ci-selftest.sh`). |
 | U03 | Each check runs within a time budget (`make check-fast` about 10 seconds, nothing over a few minutes). | A per-gate duration ceiling in the recorder; today only `timeout-minutes` on CI jobs bounds time, and `benchmarks/gate-runtime.md` is a note. |
 | U04 | The forge refuses a merge unless a check passed (RUNBOOK: no required status check on master). | A branch rule on the forge; this is the owner's call. |
 | U05 | The agent hard rules of AGENTS.md: ratified invariants, CI configuration and existing tests are not edited by an agent; every completion ends with an evidence summary. | A path-guard hook scoped to those paths; the dispatch guard in `_shared/hooks/` covers agent dispatch only. |

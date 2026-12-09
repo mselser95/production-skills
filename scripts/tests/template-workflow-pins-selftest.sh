@@ -1225,6 +1225,29 @@ for c in uses-sha uses-local; do
 done
 
 # MISSING TEST 2: the loop-run cases must cover the fixtures declared (counted from the directories, not the loop)
+# Own-workflow scan (PINS_OWN_DIR): full-SHA pin + version comment, no schedule trigger.
+own_case() { # name, expect(0|1), needle, workflow body
+  mkdir -p "$T/own-$1/wf"; printf '%s\n' "$4" > "$T/own-$1/wf/w.yaml"
+  local o rc; o="$(PINS_OWN_DIR="$T/own-$1/wf" bash "$GATE" "$T/pinned" 2>&1)"; rc=$?
+  if [[ $2 == 0 ]]; then [[ $rc == 0 ]]; else [[ $rc == 1 ]] && grep -qF -- "$3" <<<"$o"; fi; check "own workflow $1: rc=$2" $?
+}
+OWNHEAD=$'on:\n  pull_request:\njobs:\n  j:\n    runs-on: x\n    steps:'
+own_case clean 0 "" "$OWNHEAD
+      - uses: actions/checkout@$SHA # v4.2.2
+      - uses: ./local
+      - uses: docker://alpine@sha256:abc"
+own_case tag 1 "w.yaml:7: own workflow action not pinned" "$OWNHEAD
+      - uses: actions/checkout@v4"
+own_case shortsha 1 "own workflow action not pinned" "$OWNHEAD
+      - uses: actions/checkout@b254e6d # v4"
+own_case nocomment 1 "without a trailing version comment" "$OWNHEAD
+      - uses: actions/checkout@$SHA"
+own_case schedblock 1 "schedule trigger" $'on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
+own_case schedflow 1 "schedule trigger" $'on: [push, schedule]\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
+own_case schedlist 1 "schedule trigger" $'on:\n  - schedule\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: true'
+# the repo's real own workflows pass
+o="$(bash "$GATE" 2>&1)"; rc=$?; [[ $rc == 0 ]]; check "default run (own workflows included) passes" $?
+
 coverage_guard() {
   local ndirs; ndirs="$(find "$T" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   if (( n < ndirs || n == 0 )); then echo "FAIL: ran $n case(s) for $ndirs fixture dir(s): a loop ran zero or too few cases" >&2; fail=$((fail+1)); fi
