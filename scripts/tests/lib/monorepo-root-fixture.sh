@@ -619,10 +619,37 @@ GENINC='-include gen.mk\ngen.mk:\n\techo "# gen" > gen.mk\n'
 bs_root "shape A, MAKE build, plus a remade include" "$GENINC"'.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify:\n\t$(MAKE) build\nbuild: src.c\n\tcp src.c build\n'
 bs_root "shape B, verify depends on build, plus a remade include" "$GENINC"'.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 # review: the double-colon makefile-rule shapes (see the `five` cases): RED three times with nothing that runs for verify, green three times with a real verify
+# fork_start <function> <args...>: run one slow, independent block in a forked child (at most MR_RULES_JOBS at a time, default 4). The child owns a
+# private $LOG and counters, writes its lines into a file and its counts into a second; fork_drain replays every file IN CALL ORDER and adds the counts,
+# so the output is the serial run's line for line. A child that dies leaves a FAIL line, never a silent pass. Dry parts fork nothing.
+_fkn=0; _fkpids=(); _fkmax="${MR_RULES_JOBS:-4}"
+fork_start() {
+  ((dry)) && return 0
+  local n=$((_fkn + 1)) f; _fkn=$n; f="$tmp/fk-$n"
+  if ((n > _fkmax)); then wait "${_fkpids[n - _fkmax]}" 2>/dev/null; fi
+  (
+    ok=0; bad=0; skipped=0; export LOG="$tmp/calls-fk$n.log"; : > "$LOG"
+    "$@"
+    echo "$ok $bad $skipped" > "$f.cnt"
+  ) > "$f.out" 2>&1 &
+  _fkpids[n]=$!
+}
+fork_drain() {
+  local n f o b s
+  for ((n = 1; n <= _fkn; n++)); do
+    f="$tmp/fk-$n"; wait "${_fkpids[n]}" 2>/dev/null
+    cat "$f.out"
+    if read -r o b s < "$f.cnt" 2>/dev/null; then ok=$((ok + o)); bad=$((bad + b)); skipped=$((skipped + s))
+    else fail "forked block $n died without finishing" "$(head -c 240 "$f.out")"; fi
+    rm -f "$f.out" "$f.cnt" "$tmp/calls-fk$n.log"
+  done
+  _fkn=0; _fkpids=()
+}
 bsxn=0
-bsx() { ((dry)) && return 0 #<red|green> <label> <unit Makefile text>: like bs_root / bs_red, with gen.in and Makefile.in beside src.c
-  local d out rc n
-  bsxn=$((bsxn + 1)); d="$(mk2 "bsx-$bsxn" "$3")"; echo src > "$d/services/x/src.c"; echo in > "$d/services/x/gen.in"; echo in > "$d/services/x/Makefile.in"
+bsx() { ((dry)) && return 0; bsxn=$((bsxn + 1)); fork_start bsx_run "$bsxn" "$@"; } # one forked block per shape: three make runs each, ~1 s of probe wait each
+bsx_run() { #<n> <red|green> <label> <unit Makefile text>: like bs_root / bs_red, with gen.in and Makefile.in beside src.c
+  local d out rc n; bsxn="$1"; shift
+  d="$(mk2 "bsx-$bsxn" "$3")"; echo src > "$d/services/x/src.c"; echo in > "$d/services/x/gen.in"; echo in > "$d/services/x/Makefile.in"
   touch -t 200001010000 "$d/services/x/gen.in" "$d/services/x/Makefile.in"
   for n in first second third; do
     # test hook: these shapes make the list pass and the control wait out their limit on GNU make 4.x (5 s each by default); 1 s is enough: a settled question answers in milliseconds
@@ -640,6 +667,7 @@ bsx red "Makefile:: ;@true, PHONY verify without a recipe" "$CFR"'.PHONY: check-
 bsx green "dcp-B, double-colon Makefile rule + verify: build" "$CFR"'.PHONY: check-fast verify\nMakefile:: Makefile.in\n\t@true\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 bsx green "mkdc-B, double-colon include rule + verify: build" "$CFR""$GENDCI"'.PHONY: check-fast verify\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 bsx green "auto-B, Makefile: Makefile.in + verify: build" "$CFR"'.PHONY: check-fast verify\nMakefile: Makefile.in\n\ttouch Makefile\nverify: build\nbuild: src.c\n\tcp src.c build\n'
+fork_drain
 # the environment scrub on the REAL make: MAKEFILES names an extra makefile that gives verify a recipe (the root's own makefile overrides its
 # own verify, the unit's .PHONY-only verify would become present); the scrub keeps the verdict RED and no recipe runs. Control: a make
 # that is not scrubbed sees verify as present with the same variable.
