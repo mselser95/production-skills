@@ -8,11 +8,14 @@
 # `docker version` toolchain steps. The .py tables are read with `ast` (never imported), the workflow structurally.
 # Then every table is MUTATED (one module's entry removed; a phantom entry added) in a scratch overlay and must go RED naming the
 # table and the entry. No Docker needed (the live-lane probe runs the database units' `make test` against recording shims, and refuses to run where a real container program exists); target under 15 s.
-# LIMITS of the live-lane probe (it is NOT a sandbox): it runs module code from THIS repository (`make test` and the scripts it calls) with a scrubbed environment (PATH = recording
-# shims then an enumerated tool set, HOME and TMPDIR inside the probe's scratch) and a 50 MB scratch ceiling, but a lane that writes to an ABSOLUTE path outside its scratch is not
-# contained, and a lane that calls an absolute-path container program reaches the real one if it exists: so the probe refuses to run (the suite FAILS) wherever a real container
-# program is installed (the CI image has none) unless REGPARITY_ALLOW_REAL_DOCKER=1 is set by a human who accepts that. A child that escapes the probe's process group (setsid) is found
-# and killed through a per-probe marker variable in its environment (Linux, /proc); if THIS process is SIGKILLed the probes die with it (prctl PDEATHSIG + a per-probe watcher).
+# LIMITS of the live-lane probe (it is NOT a sandbox): it runs module code from THIS repository (`make test` and the scripts it calls) with a scrubbed environment (HOME and TMPDIR inside
+# the probe's scratch) and a 50 MB scratch ceiling; a lane that writes to an ABSOLUTE path outside its scratch is not contained. A real container program is made UNREACHABLE by NAME: the
+# probe's PATH is a private directory of recording shims plus symlinks to an enumerated tool set, and NO system directory is on it, so `docker`, `env docker` and `sudo`-less variants hit the
+# shim. What PATH cannot stop is a lane that names the real binary: an absolute path (/usr/bin/docker...) or `command -p docker` (bash's default PATH). That is closed by a TEXT check over
+# every makefile and script of a database unit: a container program may only be called by its bare name, anything else fails parity before the lane runs. Where a real container program
+# is installed anyway (a developer machine) and neither CI=true nor GITHUB_ACTIONS=true is set, the probe refuses to run (the suite FAILS) unless REGPARITY_ALLOW_REAL_DOCKER=1; on CI
+# (the runner is disposable and has a real docker) the private PATH plus the text check carry the guarantee. A child that escapes the probe's process group (setsid) is found and killed
+# through a per-probe marker variable in its environment (Linux, /proc); if THIS process is SIGKILLed the probes die with it (prctl PDEATHSIG + a per-probe watcher).
 # provenance: candidate; ttl: 2027-06-30; pinning: false
 # Final line: "<N> ok, <M> failed". Exit: 0 ok - 1 a case failed.
 set -uo pipefail
@@ -111,8 +114,11 @@ def phase(name):
 
 REAL_PATH = os.environ.get("PATH", "")   # as at the start: the probe-guard cases never touch the real environment, so the workers cannot see a half-changed PATH
 ALLOW_REAL = os.environ.get("REGPARITY_ALLOW_REAL_DOCKER") == "1"
+ON_CI = os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true"
 PROBE_LOCK = threading.Lock()
 TOOL_MEMO = {}
+FINDINGS_MEMO = {}
+WALK_MEMO = {}
 PROBE_SLOTS = threading.BoundedSemaphore(4)
 ACTIVE = {}   # pgid -> probe marker, of every probe running now (the parent-pid check kills them all)
 
@@ -276,7 +282,7 @@ def verify_runs_check_fast(mk):
 PROBE_CACHE = {}   # one probe per (module, opt-in, overlay content of that module): the ~250 mutation runs reuse it
 
 
-def run(overlay=None, hermetic=None, lanes=True, guard_path=None, cap=None):
+def run(overlay=None, hermetic=None, lanes=True, guard_path=None, cap=None, ci=None):
     t = Tree(overlay)
     res = {"ok": [], "fail": [], "note": []}
     ok, fail = res["ok"].append, res["fail"].append
@@ -387,11 +393,38 @@ def run(overlay=None, hermetic=None, lanes=True, guard_path=None, cap=None):
                     found.append(c)
         return found
 
-    def lane_blocked(path=None, abs_dirs=None, allow=None):
+    ABS_CONTAINER = re.compile(r"(?m)(?:^|[\s;&|(`=])(?<!\+ )[\"']?(/(?:usr/local/bin|usr/bin|opt/homebrew/bin|snap/bin|bin|usr/sbin|sbin)/(?:docker-compose|docker|podman|nerdctl))(?![\w.-])")
+    COMMAND_P = re.compile(r"\bcommand\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*p")
+
+    def container_path_findings(text):
+        """-> the places in a lane's text that name a container program NOT by its bare name: an absolute path (`/usr/bin/docker`) or `command -p` (bash's default PATH): the private PATH cannot stop those"""
+        if text not in FINDINGS_MEMO:   # a text is judged once, however many mutation rows read it
+            FINDINGS_MEMO[text] = [m.group(1) for m in ABS_CONTAINER.finditer(text)] + [m.group(0) for m in COMMAND_P.finditer(text)]
+        return FINDINGS_MEMO[text]
+
+    def unit_texts(u):
+        """-> (relative path, text) of the unit's makefiles and every file of the module's scripts directory (overlay first): what a probe can run"""
+        out = list(makefile_texts(u))
+        sd = os.path.join(u["dir"], "scripts")
+        names = set()
+        for root_ in (ROOT, t.overlay):
+            if not root_:
+                continue
+            if (root_, sd) not in WALK_MEMO:   # each root (the read-only ROOT, or one row's overlay) is listed once
+                WALK_MEMO[(root_, sd)] = {os.path.relpath(os.path.join(a, f), root_) for a, _, fs in os.walk(os.path.join(root_, sd)) for f in fs} if os.path.isdir(os.path.join(root_, sd)) else set()
+            names |= WALK_MEMO[(root_, sd)]
+        for rel in sorted(names):
+            try:
+                out.append((rel, t.rd(rel)))
+            except (OSError, UnicodeDecodeError):
+                pass
+        return out
+
+    def lane_blocked(path=None, abs_dirs=None, allow=None, ci=None):
         """-> why the lane probe may not run here (a real container program exists), or None. REGPARITY_ALLOW_REAL_DOCKER=1 is for a human who accepts the risk."""
         found = real_container_programs(path, abs_dirs)
-        if found and not (ALLOW_REAL if allow is None else allow):
-            return "a real container program is installed at %s; this suite's lane probe only runs where none is, e.g. the CI image (REGPARITY_ALLOW_REAL_DOCKER=1 overrides, at your own risk)" % found[0]
+        if found and not (ALLOW_REAL if allow is None else allow) and not (ON_CI if ci is None else ci):
+            return "a real container program is installed at %s; this suite's lane probe only runs where none is, e.g. the CI image (REGPARITY_ALLOW_REAL_DOCKER=1 overrides, at your own risk; CI=true or GITHUB_ACTIONS=true runs it on a disposable runner)" % found[0]
         return None
     SHIM_BODY = r"""#!/bin/bash
 n=${0##*/}
@@ -621,10 +654,10 @@ exit 0
             run_lane(u, {})
         except Exception:   # noqa: BLE001 -- the sequential pass below runs it again and reports the failure
             pass
-    blocked = lane_blocked(guard_path) if lanes else None
+    blocked = lane_blocked(guard_path, ci=ci) if lanes else None
     if overlay is None:
         phase("lane prefetch start")
-    lane_units = [u for u in mods if u["kind"] == "database" and unit_makefile(t, u) is not None and not any(shell_findings(x) for _, x in makefile_texts(u))] if lanes and not blocked else []
+    lane_units = [u for u in mods if u["kind"] == "database" and unit_makefile(t, u) is not None and not any(shell_findings(x) for _, x in makefile_texts(u)) and not any(container_path_findings(x) for _, x in unit_texts(u))] if lanes and not blocked else []
     ex_ = ThreadPoolExecutor(max_workers=4)   # the probes start now and run behind the containment cases below; judging them waits for each result
     for u_ in lane_units:
         ex_.submit(_prefetch, u_)
@@ -707,21 +740,41 @@ exit 0
         phase("synthetic lanes done")
         if not os.path.isdir("/proc/self"):
             res["note"].append("SKIP probe leash: no /proc here, so the `setsid` sleeper case was not exercised")
-        # the real-container guard (c): a real container program reachable outside the shim directory makes the lane probe refuse, unless a human allows it
-        fake = os.path.join(cd_, "fakebin"); os.makedirs(fake)
+        # the real-container guard: the probe's PATH is private (shims + enumerated tools, no system directory), so a real `docker` first on THIS process's PATH or sitting in a root directory is never
+        # what a probe resolves; a locally installed real container program still makes a non-CI run refuse
+        fakeroot = os.path.join(cd_, "fakeroot"); fake = os.path.join(fakeroot, "usr", "bin"); os.makedirs(fake)
         open(os.path.join(fake, "docker"), "w").write("#!/bin/sh\nexit 0\n"); os.chmod(os.path.join(fake, "docker"), 0o755)
+        sd = os.path.join(cd_, "syn-which"); os.makedirs(os.path.join(sd, "mod", "m", "unit"))
+        open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t@command -v docker > which.out; env docker version > /dev/null; true\n")
+        saved_env_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = fake + os.pathsep + saved_env_path   # a fake "real docker" first on the suite's own PATH
+        try:
+            rw = exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_)
+        finally:
+            os.environ["PATH"] = saved_env_path
+        wf_ = os.path.join(sd, "mod", "m", "unit", "which.out")
+        got_ = open(wf_).read().strip() if os.path.exists(wf_) else None
+        (ok if got_ == os.path.join(sd, "shims", "docker") else fail)("probe guard: with a fake real `docker` first on the suite's PATH, the probe's `command -v docker` is the shim (%s) and `env docker` reaches the shim" % got_)
         base_path = REAL_PATH
-        m1 = lane_blocked(fake + os.pathsep + base_path, allow=False)
-        (ok if m1 and os.path.join(fake, "docker") in m1 and "a real container program is installed at" in m1 else fail)("probe guard: a real `docker` on PATH makes the lane probe refuse (%s)" % (m1 or "NOT refused"))
-        (ok if lane_blocked(fake + os.pathsep + base_path, allow=True) is None else fail)("probe guard: REGPARITY_ALLOW_REAL_DOCKER=1 lets a human accept the risk")
-        m2 = lane_blocked(base_path, ABS_BIN_DIRS + [fake], allow=False)
-        (ok if m2 and os.path.join(fake, "docker") in m2 else fail)("probe guard: a real `docker` at one of the usual absolute locations makes the lane probe refuse (%s)" % (m2 or "NOT refused"))
+        m1 = lane_blocked(fake + os.pathsep + base_path, allow=False, ci=False)
+        (ok if m1 and os.path.join(fake, "docker") in m1 and "a real container program is installed at" in m1 else fail)("probe guard: off CI, a real `docker` on PATH makes the lane probe refuse (%s)" % (m1 or "NOT refused"))
+        (ok if lane_blocked(fake + os.pathsep + base_path, allow=True, ci=False) is None else fail)("probe guard: REGPARITY_ALLOW_REAL_DOCKER=1 lets a human accept the risk")
+        (ok if lane_blocked(fake + os.pathsep + base_path, allow=False, ci=True) is None else fail)("probe guard: on CI (CI=true / GITHUB_ACTIONS=true) a reachable real `docker` does not stop the probe")
+        m2 = lane_blocked("", [fake], allow=False, ci=False)   # only the absolute locations (plus the fake one): whatever the runner has on its own PATH does not matter
+        (ok if m2 and os.path.join(fake, "docker") in m2 else fail)("probe guard: off CI, a real `docker` at one of the usual absolute locations makes the lane probe refuse (%s)" % (m2 or "NOT refused"))
         ov_ = os.path.join(cd_, "ov-empty"); os.makedirs(ov_)
         phase("guard cases start")
-        r_ = run(ov_, None, True, fake + os.pathsep + base_path)   # the whole check with a real docker reachable: a FAILURE naming it (never a skip), and no lane ran (so no LIVE_LANE_LANGUAGES compare either)
+        r_ = run(ov_, None, True, fake + os.pathsep + base_path, None, False)   # off CI with a real docker reachable: a FAILURE naming it (never a skip), and no lane ran (so no LIVE_LANE_LANGUAGES compare either)
         hit_ = [f for f in r_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES: a real container program is installed at")]
         other_ = [f for f in r_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES") and f not in hit_]
-        (ok if len(hit_) == 1 and not other_ else fail)("probe guard: with a real `docker` reachable the live-lane check FAILS once with the reason and runs no lane (%s)" % (r_["fail"][:2],))
+        (ok if len(hit_) == 1 and not other_ else fail)("probe guard: off CI with a real `docker` reachable the live-lane check FAILS once with the reason and runs no lane (%s)" % (r_["fail"][:2],))
+        r2_ = run(ov_, None, True, fake + os.pathsep + base_path, None, True)   # on CI: the lanes RUN and the live-lane rule is judged as usual
+        (ok if not [f for f in r2_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES")] and not r2_["fail"] else fail)("probe guard: on CI with a real `docker` reachable the lanes run and the live-lane rule holds (%s)" % (r2_["fail"][:2],))
+        # the text check: a container program only by its bare name
+        for txt_, want_ in (("docker run x", 0), ("/usr/bin/docker run x", 1), ("/usr/local/bin/docker ps", 1), ("/opt/homebrew/bin/docker ps", 1), ("/snap/bin/docker ps", 1), ("/usr/bin/podman ps", 1),
+                            ("/usr/bin/nerdctl ps", 1), ("command -p docker ps", 1), ("command -pv docker", 1), ("command -v docker", 0), ("-v /var/run/docker.sock:/x", 0), ("echo docker/podman", 0)):
+            n_ = len(container_path_findings(txt_))
+            (ok if n_ == want_ else fail)("probe text check: %r has %d finding(s), want %d" % (txt_, n_, want_))
         shutil.rmtree(cd_, ignore_errors=True)
     exp_live = {}
     lbl = "monorepo-ci-matrix.LIVE_LANE_LANGUAGES"
@@ -737,7 +790,10 @@ exit 0
         txtbad = [(rel, c) for rel, txt in makefile_texts(u) for c in shell_findings(txt)]
         for rel, c in txtbad:
             fail("%s: %s (%s) has a `$(shell %s)` or `!=` that is not one read-only awk/sed/cat/grep: `make` runs it at parse time, so the lane is not run" % (lbl, rel, u["mod"], c))
-        if txtbad:
+        absbad = [(rel, c) for rel, txt in unit_texts(u) for c in container_path_findings(txt)]
+        for rel, c in absbad:
+            fail("%s: %s (%s) names a container program as `%s`, not by its bare name: a lane may only call docker/podman/nerdctl by bare name (the probe's private PATH holds the shim; an absolute path or `command -p` would reach a real binary), so the lane is not run" % (lbl, rel, u["mod"], c))
+        if txtbad or absbad:
             continue
         r1 = run_lane(u, {})
         if r1["unknown"] or not r1["scripts"]:
@@ -1111,6 +1167,10 @@ MUT += [
     # a lane that stays alive past the CAP before its gate is UNDECIDED: not listed as hermetic, so a failure naming the module
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, 'sleep 3600\n' + GATE)], None, None, "db-sqlserver", "a `sleep` past the cap before the gate (undecided, not listed hermetic)"),
     ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, 'sleep 3600\n' + GATE), (F_MX, 'LIVE_LANE_LANGUAGES = ("sqlserver", "oracle")', 'LIVE_LANE_LANGUAGES = ("oracle",)')], None, None, "db-sqlserver", "a `sleep` past the cap before the gate and the module unlisted"),
+    # a lane may call a container program only by its bare name: an absolute path or `command -p` would reach a real binary past the probe's private PATH
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, '/usr/bin/docker version\n' + GATE)], None, None, "db-sqlserver", "an absolute /usr/bin/docker in a lane script"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, '/opt/homebrew/bin/podman ps\n' + GATE)], None, None, "db-sqlserver", "an absolute /opt/homebrew/bin/podman in a lane script"),
+    ("monorepo-ci-matrix.LIVE_LANE_LANGUAGES", [(SS, GATE, 'command -p docker version\n' + GATE)], None, None, "db-sqlserver", "`command -p docker` in a lane script"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'rust'", "if: matrix.language == 'rust' && false", "rust", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'oracle'", "if: matrix.language == 'oracle' && false", "oracle", "remove"),
     ("monorepo-ci.yml toolchain steps", F_WF, "if: matrix.language == 'dart'", "if: matrix.language == 'dart' && false", "dart", "remove"),
