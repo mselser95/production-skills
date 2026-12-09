@@ -11,7 +11,7 @@
 #   - on Linux, a FULL run (no SECTIONS, FAILFAST or LANES=1) has ok + failed + skipped == the number of cases this part DECLARES (538: measured, and the number the
 #     part ran when the baseline was recorded). Another platform skips a different number of blocks, so there only the traceback check applies.
 # SELFTEST_COUNT_ONLY=1 prints the declared number and runs nothing. TEST ONLY: ITRAIN_LIB names another copy of the library.
-declared=539
+declared=545
 if [ -n "${SELFTEST_COUNT_ONLY:-}" ]; then echo "integration-train selftest: $declared case(s) declared by part c (Linux full run)"; exit 0; fi
 out=$(mktemp "${TMPDIR:-/tmp}/itrain-part-c.XXXXXX") || exit 2
 child=""
