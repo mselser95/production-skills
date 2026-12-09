@@ -1,0 +1,11 @@
+SET SESSION lock_wait_timeout = 5;
+SELECT COUNT(*) AS orphans FROM orders o LEFT JOIN users u ON u.id = o.uid WHERE u.id IS NULL;
+SET @@foreign_key_checks = 0;
+ALTER TABLE orders ADD CONSTRAINT fk_o_u1 FOREIGN KEY (uid) REFERENCES users (id), ALGORITHM=INPLACE, LOCK=NONE;
+SET @@foreign_key_checks = 1;
+SET SESSION foreign_key_checks = OFF;
+ALTER TABLE orders ADD CONSTRAINT fk_o_u2 FOREIGN KEY (uid) REFERENCES users (id), ALGORITHM=INPLACE, LOCK=NONE;
+SET SESSION foreign_key_checks = ON;
+SET @@session.foreign_key_checks = FALSE;
+ALTER TABLE orders ADD CONSTRAINT fk_o_u3 FOREIGN KEY (uid) REFERENCES users (id), ALGORITHM=INPLACE, LOCK=NONE;
+SET @@session.foreign_key_checks = TRUE;
