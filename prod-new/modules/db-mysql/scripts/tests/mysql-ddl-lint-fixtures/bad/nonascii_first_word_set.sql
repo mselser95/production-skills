@@ -1,0 +1,1 @@
+ſET sql_mode = '';

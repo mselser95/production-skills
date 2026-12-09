@@ -1,0 +1,13 @@
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;
+SET @user_var = 1;
+SET @a = 1, @b = 2;
+SET lock_wait_timeout = 10;
+SET SESSION innodb_lock_wait_timeout = 5;
+SET @@session.max_statement_time = 30;
+SET autocommit = 1;
+SET time_zone = '+00:00';
+SET unique_checks = 1;
+SET sql_log_bin = 1;
+SET @x = 'sql_mode';
+SET @sql_mode = 1;
