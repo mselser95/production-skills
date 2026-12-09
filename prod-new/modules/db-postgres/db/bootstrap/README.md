@@ -51,7 +51,7 @@ there instead).
 Compute the verifier on the client, never type the cleartext into SQL:
 
 ```
-docker compose exec -T db sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)"; export PGPASSWORD; pw="$(cat /run/secrets/db_app_password)"; printf "%s\n%s\n" "$pw" "$pw" | psql -X -h /var/run/postgresql -U postgres -d app -c "\\password app_rw"'
+docker compose exec -T db sh -c 'umask 077; PGPASSFILE="$(mktemp)"; export PGPASSFILE; trap "rm -f $PGPASSFILE" EXIT; { printf "*:*:*:postgres:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_superuser_password; } > "$PGPASSFILE"; pw="$(cat /run/secrets/db_app_password)"; printf "%s\n%s\n" "$pw" "$pw" | psql -X -h /var/run/postgresql -U postgres -d app -c "\\password app_rw"'
 ```
 
 (or, interactively, `\password app_rw` in `psql`; the role changing its OWN password does the same).
@@ -146,8 +146,8 @@ instead of waiting forever) · the archive must be non-empty and `pg_restore --l
 without `pg_restore` fails the run, it does not skip the check) · rename to `app-<UTC time>.dump` (mode
 0600) · write `postgres_backup_last_success_timestamp_seconds` to `backup_last_success.prom` through a
 temporary file in the same directory, `chmod 0644`, rename. The stamp is world-readable on purpose: the
-node textfile collector runs as another uid. The directory is 0755 owned by uid 70, so the collector can enter it. The password reaches `pg_dump` through `PGPASSWORD`, read from the secret
-file, never argv.
+node textfile collector runs as another uid. The directory is 0755 owned by uid 70, so the collector can enter it. The password reaches `pg_dump` through a 0600 `PGPASSFILE` in a private temporary directory (removed on exit; the container gets a `/tmp` tmpfs for it), built from the secret
+file, never argv and never the environment.
 
 Overlapping runs are not supported (they share temporary names inside the same second and the stamp
 file): schedule them further apart than a dump takes.
@@ -184,8 +184,8 @@ for the rest of the day.
 Restore (the drill, and the real thing): create an empty database, then restore the archive into it.
 
 ```
-docker compose exec -T db sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)"; export PGPASSWORD; psql -X -h /var/run/postgresql -U postgres -c "CREATE DATABASE app_restore"'
-docker compose exec -T db sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)"; export PGPASSWORD; pg_restore --no-owner --no-acl --exit-on-error -h /var/run/postgresql -U postgres -d app_restore' < backups/app-<time>.dump
+docker compose exec -T db sh -c 'umask 077; PGPASSFILE="$(mktemp)"; export PGPASSFILE; trap "rm -f $PGPASSFILE" EXIT; { printf "*:*:*:postgres:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_superuser_password; } > "$PGPASSFILE"; psql -X -h /var/run/postgresql -U postgres -c "CREATE DATABASE app_restore"'
+docker compose exec -T db sh -c 'umask 077; PGPASSFILE="$(mktemp)"; export PGPASSFILE; trap "rm -f $PGPASSFILE" EXIT; { printf "*:*:*:postgres:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_superuser_password; } > "$PGPASSFILE"; pg_restore --no-owner --no-acl --exit-on-error -h /var/run/postgresql -U postgres -d app_restore' < backups/app-<time>.dump
 ```
 
 (Run the second command with the host's access to the archive: it is 0600 owned by uid 70, so read it as

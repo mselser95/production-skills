@@ -77,10 +77,20 @@ class Sink:
 '''
 
 
+# A password file in a private tmp dir, never the password in the environment or on argv (both are readable by other processes).
+# PGPASS_FROM_SECRET builds the 0600 file from /run/secrets/<name>; the trap removes it (so psql is not exec'd).
+PGPASS_SETUP = ('umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap \'rm -f "$PGPASSFILE"\' EXIT; ')
+PGPASS_ESC = "sed 's/[\\\\:]/\\\\&/g'"
+
+
+def pgpass_from_secret(secret):
+    return PGPASS_SETUP + '{ printf \'*:*:*:*:\'; %s /run/secrets/%s; } > "$PGPASSFILE"; ' % (PGPASS_ESC, secret)
+
+
 def sh_argv(user, secret, app, host="127.0.0.1"):
     ssl = "require" if host == "127.0.0.1" else "disable"
     return ["docker", "exec", "-i", ARGS.container, "sh", "-c",
-            'PGAPPNAME=%s PGPASSWORD="$(cat /run/secrets/%s)" PGSSLMODE=%s PGCONNECT_TIMEOUT=5 exec psql -X -q -At -h %s -U %s -d app 2>&1' % (app, secret, ssl, host, user)]
+            pgpass_from_secret(secret) + 'PGAPPNAME=%s PGSSLMODE=%s PGCONNECT_TIMEOUT=5 psql -X -q -At -h %s -U %s -d app 2>&1' % (app, ssl, host, user)]
 
 
 ROLES = {"app_rw": "db_app_password", "app_migrator": "db_migrator_password", "app_ro": "db_readonly_password",
@@ -793,16 +803,18 @@ LOCK_TAKERS = ("SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespac
 def acl_check(role="app_ro"):
     """outbox/bootstrap/outbox-acl-check.sql as a role that only reads the catalog: (exit code, output)"""
     p = subprocess.run(["docker", "exec", "-i", ARGS.container, "sh", "-c",
-                        'PGPASSWORD="$(cat /run/secrets/%s)" PGSSLMODE=require exec psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U %s -d app -f %s 2>&1'
-                        % (ROLES[role], role, ACL_CHECK)], capture_output=True, text=True, timeout=60)
+                        pgpass_from_secret(ROLES[role]) + 'PGSSLMODE=require psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U %s -d app -f %s 2>&1'
+                        % (role, ACL_CHECK)], capture_output=True, text=True, timeout=60)
     return p.returncode, p.stdout
 
 
 def run_as(role, password, sql):
     """one statement as a real login (a password connection): (exit code, output)"""
-    p = subprocess.run(["docker", "exec", "-i", "-e", "PGPASSWORD=" + password, ARGS.container, "sh", "-c",
-                        'PGSSLMODE=require exec psql -X -q -At -h 127.0.0.1 -U %s -d app -c "$1" 2>&1' % role, "sh", sql],
-                       capture_output=True, text=True, timeout=60)
+    # the password travels on stdin (first line), never argv or the environment
+    p = subprocess.run(["docker", "exec", "-i", ARGS.container, "sh", "-c",
+                        PGPASS_SETUP + 'IFS= read -r pw; { printf \'*:*:*:*:\'; printf \'%s\\n\' "$pw" | ' + PGPASS_ESC
+                        + '; } > "$PGPASSFILE"; unset pw; PGSSLMODE=require psql -X -q -At -h 127.0.0.1 -U ' + role + ' -d app -c "$1" 2>&1', "sh", sql],
+                       input=password + "\n", capture_output=True, text=True, timeout=60)
     return p.returncode, p.stdout
 
 
@@ -971,7 +983,7 @@ def a_role_cannot_take_a_keys_lock_through_the_built_in_advisory_functions():
 
 @case
 def pg_dump_schema_only_carries_the_advisory_lock_revoke():
-    p = subprocess.run(["docker", "exec", ARGS.container, "sh", "-c", 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" pg_dump -h /var/run/postgresql -U postgres -d app --schema-only'],
+    p = subprocess.run(["docker", "exec", ARGS.container, "sh", "-c", pgpass_from_secret("db_superuser_password") + 'pg_dump -h /var/run/postgresql -U postgres -d app --schema-only'],
                        capture_output=True, text=True, timeout=60)
     assert p.returncode == 0, p.stderr[:300]
     out = p.stdout

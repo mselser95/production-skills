@@ -167,7 +167,7 @@ collect() {
 # as the assertions that name it, not as a connection failure of the whole session.
 run() {
   local out
-  out="$(docker exec -i "$cid" sh -c "PGPASSWORD=\"\$(cat /run/secrets/$3)\" PGSSLMODE=$4 PGCONNECT_TIMEOUT=5 exec psql -X -q -At -h ${5:-127.0.0.1} -U $2 -d app" <<<"$S" 2>&1)"
+  out="$(docker exec -i "$cid" sh -c "umask 077; PGPASSFILE=\$(mktemp); export PGPASSFILE; trap 'rm -f \"\$PGPASSFILE\"' EXIT; { printf '*:*:*:*:'; sed 's/[\\\\:]/\\\\&/g' /run/secrets/$3; } > \"\$PGPASSFILE\"; PGSSLMODE=$4 PGCONNECT_TIMEOUT=5 psql -X -q -At -h ${5:-127.0.0.1} -U $2 -d app" <<<"$S" 2>&1)"
   collect "$1" "$S_n" "$out"
   S=""; S_n=0
 }
@@ -185,7 +185,7 @@ leakcheck() {
   local label="$1" user="$2" out who="" rows=0 marker=0 hits=-1 lit=-1 ahits=-1 util=-1 l
   out="$(docker exec -i "$cid" sh -s -- "$3" "$4" "$5" "$user" "$util_marker" <<'EOP' 2>&1
 umask 077
-export PGPASSWORD="$(cat "/run/secrets/$1")" PGSSLMODE="$2" PGCONNECT_TIMEOUT=5
+PGPASSFILE=$(mktemp); export PGPASSFILE; trap 'rm -f "$PGPASSFILE"' EXIT; { printf '*:*:*:*:'; sed 's/[\\:]/\\&/g' "/run/secrets/$1"; } > "$PGPASSFILE"; export PGSSLMODE="$2" PGCONNECT_TIMEOUT=5
 h="$3"; u="$4"; mk="$5"
 q() { psql -X -At -h "$h" -U "$u" -d app "$@"; }
 for n in superuser migrator app readonly monitor backup; do cat "/run/secrets/db_${n}_password"; echo; done | grep -v '^$' > /tmp/dbboot_pwpat
@@ -414,7 +414,7 @@ run backup app_backup db_backup_password require
 # archive and the stamp back through the same service (the archive is 0600 owned by uid 70: the runner can not),
 # restore into a scratch database on this server and compare row counts, then fail a dump on purpose and
 # prove the OLD stamp survives. Each `dc run` is one short container (about 2 s).
-su_sql() { docker exec -i "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" exec psql -X -q -At -v ON_ERROR_STOP=1 -h /var/run/postgresql -U postgres -d "$1"' sh "${2:-app}" <<<"$1" 2>&1; }
+su_sql() { docker exec -i "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_superuser_password; } > "$PGPASSFILE"; psql -X -q -At -v ON_ERROR_STOP=1 -h /var/run/postgresql -U postgres -d "$1"' sh "${2:-app}" <<<"$1" 2>&1; }
 bk_in() { dc run --rm -T --entrypoint sh backup -c "$1" 2>/dev/null; }   # one shell command inside the backup service's mounts
 bk_seed="$(su_sql "INSERT INTO app.widgets(v) SELECT 'bk' || g FROM generate_series(1, 50) g; SELECT (SELECT count(*) FROM app.widgets) || ',' || (SELECT count(*) FROM dbboot_other.secret);")"
 bk_counts="${bk_seed##*$'\n'}"
@@ -443,7 +443,7 @@ if [[ $bk_tmpleft == 0 ]]; then emit PASS backup-leaves-no-temporary-file; else 
 # `-n` filters the schema entries out of the archive, so the schemas are created first. --no-owner/--no-acl: the
 # restore runs as the superuser into a throwaway database; ownership and grants are not what is being proven.
 bk_mk="$(su_sql "CREATE DATABASE dbboot_restore" postgres)"; bk_mk+="$(su_sql "CREATE SCHEMA app; CREATE SCHEMA dbboot_other;" dbboot_restore)"
-bk_rst="$(bk_in "cat /backup/$bk_archive" | docker exec -i "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" exec pg_restore --no-owner --no-acl --exit-on-error -n app -n dbboot_other -h /var/run/postgresql -U postgres -d dbboot_restore' 2>&1)"; bk_rrc=$?
+bk_rst="$(bk_in "cat /backup/$bk_archive" | docker exec -i "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_superuser_password; } > "$PGPASSFILE"; pg_restore --no-owner --no-acl --exit-on-error -n app -n dbboot_other -h /var/run/postgresql -U postgres -d dbboot_restore' 2>&1)"; bk_rrc=$?
 bk_rcount="$(su_sql "SELECT (SELECT count(*) FROM app.widgets) || ',' || (SELECT count(*) FROM dbboot_other.secret)" dbboot_restore)"
 su_sql "DROP DATABASE IF EXISTS dbboot_restore" postgres >/dev/null
 expected=$((expected + 2))
@@ -460,11 +460,11 @@ if [[ -n $bk_before && $bk_after == "$bk_before" && $bk_facts2 == *"archives=1"*
 
 # ---- S5: transport and health, from outside psql sessions ------------------------------
 # non-TLS TCP must be refused (hba has hostssl only)
-out="$(docker exec "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_app_password)" PGSSLMODE=disable PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT 1"' 2>&1)"; rc=$?
+out="$(docker exec "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_app_password; } > "$PGPASSFILE"; PGSSLMODE=disable PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT 1"' 2>&1)"; rc=$?
 expected=$((expected + 1))
 if ((rc != 0)) && [[ $out == *"no encryption"* ]]; then emit PASS non-tls-tcp-is-refused; else emit FAIL non-tls-tcp-is-refused "rc=$rc ${out:0:120}"; fi
 # a wrong password is refused over TLS
-out="$(docker exec "$cid" sh -c 'PGPASSWORD=wrong-password PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT 1"' 2>&1)"; rc=$?
+out="$(docker exec "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; printf "*:*:*:*:wrong-password\n" > "$PGPASSFILE"; PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT 1"' 2>&1)"; rc=$?
 expected=$((expected + 1))
 if ((rc != 0)) && [[ $out == *"password authentication failed"* ]]; then emit PASS wrong-password-is-refused; else emit FAIL wrong-password-is-refused "rc=$rc ${out:0:120}"; fi
 # the configured healthcheck authenticates: right password ok, wrong password fails
@@ -478,22 +478,22 @@ hc_wrong="${hc//\/run\/secrets\/db_monitor_password//tmp/dbboot_wrongpw}"
 if [[ -n $hc && $hc_wrong != "$hc" ]] && ! docker exec "$cid" sh -c "$hc_wrong" >/dev/null 2>&1; then emit PASS healthcheck-fails-with-a-wrong-password; else emit FAIL healthcheck-fails-with-a-wrong-password "the healthcheck does not check credentials or does not read the secret file: ${hc:-none}"; fi
 # the app role's statement_timeout is enforced: a longer sleep is cancelled
 t0=$SECONDS
-out="$(docker exec "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_app_password)" PGSSLMODE=require psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT pg_sleep(8)"' 2>&1)"
+out="$(docker exec "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_app_password; } > "$PGPASSFILE"; PGSSLMODE=require psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT pg_sleep(8)"' 2>&1)"
 el=$((SECONDS - t0))
 expected=$((expected + 1))
 if [[ $out == *"statement timeout"* ]] && ((el < 8)); then emit PASS app-statement_timeout-cancels-a-long-statement "cancelled after ${el}s"; else emit FAIL app-statement_timeout-cancels-a-long-statement "after ${el}s: ${out:0:100}"; fi
 
 # ---- S5b: who may connect where, and how the container is built ---------------------------
 # the superuser is refused over TCP even with the RIGHT password (it logs in only on the unix socket)
-out="$(docker exec "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_superuser_password)" PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U postgres -d app -c "SELECT 1"' 2>&1)"; rc=$?
+out="$(docker exec "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_superuser_password; } > "$PGPASSFILE"; PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U postgres -d app -c "SELECT 1"' 2>&1)"; rc=$?
 expected=$((expected + 1))
 if ((rc != 0)) && [[ $out == *"pg_hba.conf rejects connection"* ]]; then emit PASS superuser-over-tcp-is-refused-with-the-right-password; else emit FAIL superuser-over-tcp-is-refused-with-the-right-password "rc=$rc ${out:0:140}"; fi
 # a physical replication connection is refused by hba for everyone; a logical one (replication=database)
 # by the missing REPLICATION attribute
-out="$(docker exec "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_migrator_password)" PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At "host=127.0.0.1 user=app_migrator dbname=app replication=true" -c IDENTIFY_SYSTEM' 2>&1)"; rc=$?
+out="$(docker exec "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_migrator_password; } > "$PGPASSFILE"; PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At "host=127.0.0.1 user=app_migrator dbname=app replication=true" -c IDENTIFY_SYSTEM' 2>&1)"; rc=$?
 expected=$((expected + 1))
 if ((rc != 0)) && [[ $out == *"pg_hba.conf rejects replication connection"* ]]; then emit PASS replication-connection-as-migrator-is-refused; else emit FAIL replication-connection-as-migrator-is-refused "rc=$rc ${out:0:140}"; fi
-out="$(docker exec "$cid" sh -c 'PGPASSWORD="$(cat /run/secrets/db_migrator_password)" PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At "host=127.0.0.1 user=app_migrator dbname=app replication=database" -c IDENTIFY_SYSTEM' 2>&1)"; rc=$?
+out="$(docker exec "$cid" sh -c 'umask 077; PGPASSFILE=$(mktemp); export PGPASSFILE; trap "rm -f \$PGPASSFILE" EXIT; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/db_migrator_password; } > "$PGPASSFILE"; PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At "host=127.0.0.1 user=app_migrator dbname=app replication=database" -c IDENTIFY_SYSTEM' 2>&1)"; rc=$?
 expected=$((expected + 1))
 if ((rc != 0)) && [[ $out == *"permission denied to start WAL sender"* ]]; then emit PASS logical-replication-connection-as-migrator-is-refused; else emit FAIL logical-replication-connection-as-migrator-is-refused "rc=$rc ${out:0:140}"; fi
 # no application role can open a connection to postgres or template1 (10 real connection attempts, one exec)
@@ -501,7 +501,8 @@ out="$(docker exec "$cid" sh -c '
 for pair in app_migrator:db_migrator_password app_rw:db_app_password app_ro:db_readonly_password app_monitor:db_monitor_password app_backup:db_backup_password; do
   u="${pair%%:*}"; f="${pair#*:}"
   for d in postgres template1; do
-    r="$(PGPASSWORD="$(cat /run/secrets/$f)" PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U "$u" -d "$d" -c "SELECT 1" 2>&1)"
+    pf="$(umask 077; mktemp)"; { printf "*:*:*:*:"; sed "s/[\\\\:]/\\\\&/g" /run/secrets/$f; } > "$pf"
+    r="$(PGPASSFILE="$pf" PGSSLMODE=require PGCONNECT_TIMEOUT=5 psql -X -At -h 127.0.0.1 -U "$u" -d "$d" -c "SELECT 1" 2>&1)"; rm -f "$pf"
     case "$r" in *"permission denied for database"*) echo "$u $d denied" ;; "1") echo "$u $d CONNECTED" ;; *) echo "$u $d error: $r" ;; esac
   done
 done' 2>&1)"
@@ -576,7 +577,7 @@ done
 # statement whose marker is a BOUND parameter
 fail_marker="dbboot_fail_$(rnd)"; slow_marker="dbboot_bound_$(rnd)"; off_marker="dbboot_off_$(rnd)"; plan_marker="dbboot_plan_$(rnd)"
 docker exec -i "$cid" sh -s -- "$fail_marker" "$slow_marker" "$off_marker" >/dev/null 2>&1 <<'EOP'
-export PGPASSWORD="$(cat /run/secrets/db_app_password)" PGSSLMODE=require PGCONNECT_TIMEOUT=5
+PGPASSFILE=$(mktemp); export PGPASSFILE; trap 'rm -f "$PGPASSFILE"' EXIT; { printf '*:*:*:*:'; sed 's/[\\:]/\\&/g' /run/secrets/db_app_password; } > "$PGPASSFILE"; export PGSSLMODE=require PGCONNECT_TIMEOUT=5
 psql -X -At -h 127.0.0.1 -U app_rw -d app -c "SELECT '$1' || (1/0)"
 printf '%s\n' "SELECT pg_sleep(0.4), \$1::text \\bind '$2' \\g" | psql -X -At -h 127.0.0.1 -U app_rw -d app
 # a slow statement with a bound value in a WHERE clause (a CUSTOM plan folds the value in as a constant): auto_explain
@@ -585,7 +586,7 @@ printf '%s\n' "SELECT count(*) FROM generate_series(1,1) g WHERE pg_sleep(0.4) I
 EOP
 # the investigation path: a SUPERUSER turns auto_explain on for ONE session; the plan then shows the bound value
 docker exec -i "$cid" sh -s -- "$plan_marker" >/dev/null 2>&1 <<'EOP'
-export PGPASSWORD="$(cat /run/secrets/db_superuser_password)" PGSSLMODE=disable PGCONNECT_TIMEOUT=5
+PGPASSFILE=$(mktemp); export PGPASSFILE; trap 'rm -f "$PGPASSFILE"' EXIT; { printf '*:*:*:*:'; sed 's/[\\:]/\\&/g' /run/secrets/db_superuser_password; } > "$PGPASSFILE"; export PGSSLMODE=disable PGCONNECT_TIMEOUT=5
 printf '%s\n' "SET auto_explain.log_min_duration = 0; SELECT count(*) FROM generate_series(1,10) g WHERE g::text = \$1 \\bind '$1' \\g" | psql -X -At -h /var/run/postgresql -U postgres -d app
 EOP
 
