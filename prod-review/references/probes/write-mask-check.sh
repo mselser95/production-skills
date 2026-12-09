@@ -1,0 +1,1 @@
+../../../_shared/probes/write-mask-check.sh

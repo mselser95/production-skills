@@ -162,7 +162,11 @@ each has produced a green false result in this collection's own demos.
 
 ### Phase 5 — Evidence check
 Every entry in `required_evidence.gates` has a corresponding green result for
-THIS diff; missing evidence is a gap, not a promise.
+THIS diff; missing evidence is a gap, not a promise. Run
+`references/probes/write-mask-check.sh --base <base> --head <head>` (mask = the
+context's `do_not_touch`): each `VIOLATION` line is a BLOCKER (existing test
+edited, or a masked path touched); only a human's `WRITE_MASK_OVERRIDE` with
+`WRITE_MASK_APPROVER` waives one, and its NOTICE line goes in the review.
 
 ## Output format
 

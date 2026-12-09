@@ -53,6 +53,7 @@ variant its enforcer follows; the ones that deviate are collected under "Contrac
 | R34 | The mirrored copies of the shared probes are byte-identical to their source, resynced at commit and refused at install. | A copied file that drifted is a stale standard entering the trusted set. | `.githooks/pre-commit`, `install.sh` | hook 0 synced, non-zero blocks the commit; install refuses with a non-zero code |
 | R35 | The repository has no secret-shaped literal anywhere in its history (the scanner is pinned to one version). | A leaked credential stays leaked. | `ci:fast` | scanner exits 1 on a leak, the step fails; CI only, never run by `make check-fast` |
 | R36 | Skill routing (which skill a task selects) does not regress on the offline corpus. | A reworded description changes which skill runs. | `benchmarks/routing/check.py`, `ci:eval` | 0 no regression, 1 a regression, 2 no baseline or nothing to check |
+| R37 | An implementer's diff does not touch a path of the task's `do_not_touch` mask (ratified invariants, CI configuration, registries), and does not modify, delete or rename-away an existing test; a new test is allowed. | The agent hard rules were prompts: a diff that broke them failed nothing. | `_shared/probes/write-mask-check.sh` (run by the prod-review validator, Phase 5, and by the implementer before handback), `_shared/probes/write-mask-check-selftest.sh` | 0 no protected path changed, 1 violated (each path named), 2 no mask, unfilled slot, empty diff or bad override; the only waiver is `WRITE_MASK_OVERRIDE` + `WRITE_MASK_APPROVER` in the checker's environment, and it prints a NOTICE |
 
 ## Unenforced
 
@@ -64,7 +65,7 @@ Nothing goes red when these are broken. Each is a rule the repo's own text state
 | U02 | The repo's own workflow has no scheduled trigger. | A check of `on:` in `pr.yaml`; today only the monorepo-root template workflow is checked for it (`scripts/tests/monorepo-root-ci-selftest.sh`). |
 | U03 | Each check runs within a time budget (`make check-fast` about 10 seconds, nothing over a few minutes). | A per-gate duration ceiling in the recorder; today only `timeout-minutes` on CI jobs bounds time, and `benchmarks/gate-runtime.md` is a note. |
 | U04 | The forge refuses a merge unless a check passed (RUNBOOK: no required status check on master). | A branch rule on the forge; this is the owner's call. |
-| U05 | The agent hard rules of AGENTS.md: ratified invariants, CI configuration and existing tests are not edited by an agent; every completion ends with an evidence summary. | A path-guard hook scoped to those paths; the dispatch guard in `_shared/hooks/` covers agent dispatch only. |
+| U05 | The agent hard rule of AGENTS.md that every completion ends with an evidence summary. (Protected paths and existing tests are enforced: R37.) | A check of the completion message; the dispatch guard in `_shared/hooks/` covers agent dispatch only. |
 | U06 | The template digest is regenerated only after reading what moved, never to silence the gate (RUNBOOK). | A human practice; the gate cannot tell a read from an unread regeneration. |
 | U07 | Both Claude config directories are reinstalled after a change (RUNBOOK). | A session-start check that compares each installed manifest with the source. |
 | U08 | The `.prod/evidence/` records stay out of git. | A check that no path under it is tracked. |

@@ -148,3 +148,4 @@ scripts/tests/assembled-unit-mysql-selftest.sh	.
 scripts/tests/assembled-unit-mysql-verify-selftest.sh	.
 scripts/tests/assembled-unit-sqlite-verify-selftest.sh	.
 scripts/tests/doc-templates-selftest.sh	.
+_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh
