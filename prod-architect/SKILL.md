@@ -1,9 +1,9 @@
 ---
 name: prod-architect
 description: >
-  Design before building: pick storage, replication, consistency, caching, async and topology from decision cards
-  and prod-new modules, with numbers and reversal triggers. Use when asked to architect or choose a design, or
-  whether and which topology change (a read replica): decides first, then prod-spec plans it. Not for contexts
+  Design before building: decide storage, replication, consistency, caching, queues, monolith or services and
+  topology from decision cards, with numbers, an ADR and reversal triggers. Use for "which database", "do we
+  need a queue", "will this scale", or a topology change (read replica, reports off the primary). Not for plans
   (prod-spec), scaffolds (prod-new), code.
 ---
 ## When to use
