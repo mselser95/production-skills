@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lint-parallel.sh -- shellcheck over every tracked *.sh: real files, one per call, in parallel.
-# It remembers nothing between runs and shares nothing between files.
+# No verdict is shared between files; a verdict is remembered between runs only through the content-addressed cache (CACHE below).
 #
 # WHAT IS LINTED (a definition, not an optimisation). THE CONTRACT IS OVER REAL FILES: for
 # every tracked `*.sh` (`git ls-files -z '*.sh'`: the set CI sees; a file is covered the
@@ -63,6 +63,7 @@
 #                      than a cgroup v2 CPU quota.
 #   LINT_SEVERITY      default warning (the -S argument).
 #   LINT_FILE_TIMEOUT  seconds per shellcheck, default 60.
+#   LINT_CACHE         on (default) | readonly | verify | off; falls back to GATE_CACHE. LINT_CACHE_DIR: where (see the CACHE block).
 # Exit: 0 every real file clean; 1 findings; 2 tool or usage error (shellcheck missing, zero
 # files, unreadable input, a link out of the tree / dangling / to a directory, a path with a
 # newline or tab, shellcheck exit >= 2 or killed, a timeout). 2 wins over 1. Output is in
@@ -252,16 +253,198 @@ export T TMO GRACE
 SEV=$sev; export SEV
 X=-x; export X # MUT:noxflag
 DD=--; export DD # MUT:dashdash
+# ---- the content-addressed cache and the dispatch order ---------------------------------
+# CACHE. One entry per real file: what shellcheck printed and exited with, valid for exactly the inputs the key names.
+# Mode: LINT_CACHE, else GATE_CACHE (the gate cache's own switch, so CI's `readonly` on a pull request is honoured), else on.
+#   on        serve a valid entry, run the real shellcheck on anything else, store what it printed (rc 0 or 1 only)
+#   readonly  serve, never store          off  neither          verify  run EVERYTHING, store, and exit 2 (LIE) on an entry that disagrees
+# Where: LINT_CACHE_DIR; else $GATE_CACHE_DIR/shellcheck; else the gate cache's default directory (gate-run-cached.sh:
+# ${XDG_CACHE_HOME:-$HOME/.cache}/gate-run-cached/<top-level-name>-<16 hex of the path>) plus /shellcheck. A directory that is
+# inside the work tree, a symlink, not ours or writable by others is NOT used: the run goes uncached and says so.
+# THE KEY (sha256 over, in this order): format version; `shellcheck --version`; the exact flags; SHELLCHECK_OPTS (set or unset);
+# every .shellcheckrc on the way from each linted file up to / and the user-level rc files, with their content; the file's
+# repo-relative real path (the output names it) and the sha256 of its bytes. A file that can pull in another file (a `source` word or
+# a `.` command word outside a full-line comment, or a `# shellcheck` directive naming a source: a deliberately wide net, a miss costs only a hit) is keyed on top by a digest of EVERY
+# tracked or untracked-not-ignored file's bytes: it is re-run whenever anything in the tree changes. A file whose text names no
+# source is read by shellcheck alone, so its verdict cannot depend on a neighbour. Not seen by the key: a file sourced from
+# OUTSIDE the work tree, or from an ignored file, and shellcheck's own state outside its version (the same limits as the gate cache).
+# An entry is trusted only if its header repeats the key's parts exactly and its output has the recorded size and hash; anything
+# else (truncated, edited, wrong file's) is a miss. A timeout or tool error is never stored.
+cmode=${LINT_CACHE:-${GATE_CACHE:-on}}
+case $cmode in on | readonly | verify | off) ;; *) echo "lint: LINT_CACHE must be on, readonly, verify or off (got '$cmode')" >&2; exit 2 ;; esac
+if command -v sha256sum > /dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+sha_of() { "${SHA[@]}" | cut -c1-64; } # stdin -> 64 hex
+HIT=(); H=(); SRC=()
+cdir=""; cnote=""; C1=""; C2=""
+cache_off() { cnote=$1; cmode=off; cdir=""; }
+if [ "$cmode" != off ]; then
+  if [ -n "${LINT_CACHE_DIR:-}" ]; then cdir=$LINT_CACHE_DIR
+  elif [ -n "${GATE_CACHE_DIR:-}" ]; then cdir=${GATE_CACHE_DIR%/}/shellcheck
+  else
+    cb=${XDG_CACHE_HOME:-}; case $cb in /*) ;; *) cb=${HOME:+$HOME/.cache} ;; esac
+    if [ -n "$cb" ]; then cdir=$cb/gate-run-cached/${root##*/}-$(printf %s "$root" | sha_of | cut -c1-16)/shellcheck; fi
+  fi
+  [ -n "$cdir" ] || cache_off "no cache directory (no HOME)"
+fi
+if [ -n "$cdir" ]; then
+  if [ ! -d "$cdir" ]; then (umask 077 && mkdir -p -- "$cdir") 2> /dev/null; fi
+  if [ ! -d "$cdir" ] || [ -L "$cdir" ] || [ ! -O "$cdir" ] || [ ! -w "$cdir" ]; then cache_off "cache directory $cdir is not usable (missing, a symlink, not ours or not writable)"
+  elif [ -n "$(find "$cdir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2> /dev/null)" ]; then cache_off "cache directory $cdir is writable by others"
+  else
+    cdir=$(cd -P -- "$cdir" && pwd -P) || cache_off "cache directory unreadable"
+    case $cdir/ in "$root"/*) cache_off "cache directory is inside the work tree" ;; esac # MUT:intree
+  fi
+fi
+if [ "$cmode" != off ]; then
+  # one hashing pass over every real file; the n-th line is the n-th file
+  printf './%s\0' "${REP[@]:1}" | xargs -0 "${SHA[@]}" > "$T/hashes" 2> /dev/null
+  nh=$(wc -l < "$T/hashes" 2> /dev/null) || nh=0
+  if [ "${nh//[[:space:]]/}" != "$L" ]; then cache_off "could not hash every file"
+  else
+    i=0
+    while read -r h _; do
+      i=$((i + 1)); H[i]=$h
+      [ "${#h}" -eq 64 ] || { cache_off "unparseable hash line"; break; }
+    done < "$T/hashes"
+  fi
+fi
+if [ "$cmode" != off ]; then
+  # files the verdict of which needs no neighbour: `grep -L` lists only files it READ and found no source in (fail-closed)
+  SRC=(); i=1; while [ "$i" -le "$L" ]; do SRC[i]=1; i=$((i + 1)); done
+  # `iso.awk` prints a file only when it read it to the END and found no source in it; a file awk could not read is not printed
+  # (fail-closed), an awk that fails at all marks every file as one that sources. A full-line comment is skipped unless it is a
+  # `# shellcheck` directive naming a source; elsewhere a `source` word or a `.` command word (quotes tolerated) counts.
+  cat > "$T/iso.awk" <<'ISO'
+function flush() { if (prev != "" && !hit) print prev }
+FNR == 1 { if (NR > 1) flush(); prev = FILENAME; hit = 0 }
+{
+  if ($0 ~ /^[ \t]*#/) { if ($0 ~ /^[ \t]*#[ \t]*shellcheck/ && $0 ~ /source/) hit = 1; next }
+  if ($0 ~ /(^|[^A-Za-z0-9_.\/-])["']?source["']?([ \t\\]|$)/ || $0 ~ /(^|[^A-Za-z0-9_.\/-])["']?\.["']?([ \t\\])/) hit = 1
+}
+END { if (NR > 0) flush() }
+ISO
+  if isolated=$(printf './%s\0' "${REP[@]:1}" | LC_ALL=C xargs -0 awk -f "$T/iso.awk" 2> /dev/null); then iso=$'\n'"$isolated"$'\n'; else iso=$'\n'; fi
+  i=1; while [ "$i" -le "$L" ]; do case $iso in *$'\n'"./${REP[i]}"$'\n'*) SRC[i]=0 ;; esac; i=$((i + 1)); done # MUT:isolated
+  # every .shellcheckrc shellcheck could read for these files, then its content
+  rcl=$'\n'; seen=$'\n'
+  walk() { # directory D (relative to the root, or absolute): D and every parent up to . (or /)
+    local d=$1
+    while :; do
+      case $seen in *$'\n'"$d"$'\n'*) return ;; esac
+      seen+=$d$'\n'
+      [ ! -f "$d/.shellcheckrc" ] || rcl+=$d/.shellcheckrc$'\n'
+      [ "$d" != . ] && [ "$d" != / ] || return
+      case $d in */*) d=${d%/*}; [ -n "$d" ] || d=/ ;; *) d=. ;; esac
+    done
+  }
+  i=1; while [ "$i" -le "$L" ]; do case ${REP[i]} in */*) walk "${REP[i]%/*}" ;; *) walk . ;; esac; i=$((i + 1)); done
+  walk "$root"
+  for uf in "${HOME:-/nonexistent}/.shellcheckrc" "${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/shellcheckrc"; do [ ! -f "$uf" ] || rcl+=$uf$'\n'; done
+  rcdig=$(printf '%s' "$rcl" | while IFS= read -r rf; do [ -z "$rf" ] || { printf '%s\n' "$rf"; "${SHA[@]}" < "$rf" 2> /dev/null || echo unreadable; }; done | sha_of)
+  scv=$(shellcheck --version 2>&1) || scv="no-version"
+  ctxb=$(printf '%s\n' "lint-cache-v1" "$scv" "flags: shellcheck $X -S $sev $DD <path>" "opts: ${SHELLCHECK_OPTS+set:$SHELLCHECK_OPTS}" "rc: $rcdig") # MUT:ctxb
+  C1=$(printf '%s' "$ctxb" | sha_of)
+  C2=""
+  case " ${SRC[*]:1} " in *" 1 "*)
+    # the universe: every tracked or untracked-not-ignored file, by path and bytes (working tree, so an unstaged edit counts)
+    uni=$(git ls-files -z --cached --others --exclude-standard | xargs -0 "${SHA[@]}" -- 2> /dev/null | sha_of) || uni=""
+    if [ -n "$uni" ]; then C2=$(printf '%s\n%s' "$ctxb" "$uni" | sha_of); else cache_off "could not digest the work tree"; fi
+    ;;
+  esac
+fi
+entry_name() { # NM for file $1: bytes hash, then the whole path made safe (a long one: its own hash); the header repeats the path
+  NM=${REP[$1]//[^A-Za-z0-9._-]/_}
+  if [ "${#NM}" -gt 150 ]; then NM=${NM: -60}-$(printf %s "${REP[$1]}" | sha_of | cut -c1-32); fi
+  NM=${H[$1]:0:24}-$NM # MUT:nmhash
+}
+# cache_lookup I OUTFILE: 0 and RCV set when the entry for file I is valid and its output is in OUTFILE; 1 otherwise
+cache_lookup() {
+  local i=$1 out=$2 e ctx l1 l2 l3 l4 l5 l6 l7 l8 NM
+  entry_name "$i"
+  e=$cdir/$NM
+  [ -f "$e" ] && [ ! -L "$e" ] || return 1
+  if [ "${SRC[i]}" = 1 ]; then ctx=$C2; else ctx=$C1; fi # MUT:ctxl
+  [ -n "$ctx" ] || return 1
+  {
+    IFS= read -r l1 && IFS= read -r l2 && IFS= read -r l3 && IFS= read -r l4 && IFS= read -r l5 && IFS= read -r l6 && IFS= read -r l7 && IFS= read -r l8
+  } < "$e" 2> /dev/null || return 1
+  [ "$l1" = "lint-cache-v1" ] && [ "$l8" = "--" ] || return 1
+  [ "$l2" = "ctx $ctx" ] || return 1 # MUT:ctxchk
+  [ "$l3" = "path ${REP[i]}" ] || return 1
+  [ "$l4" = "sha ${H[i]}" ] || return 1 # MUT:shachk
+  case $l5 in "rc 0" | "rc 1") RCV=${l5#rc } ;; *) return 1 ;; esac
+  case $l6 in "bytes "*[!0-9]* | "bytes ") return 1 ;; "bytes "*) ;; *) return 1 ;; esac
+  l6=${l6#bytes }
+  if [ "$l6" = 0 ]; then : > "$out"; [ "$l7" = "out-sha -" ] || return 1; return 0; fi
+  tail -n +9 -- "$e" > "$out" 2> /dev/null || return 1
+  [ "$(wc -c < "$out")" -eq "$l6" ] 2> /dev/null || return 1 # (the size is cheap defence in depth: the output hash below catches every change it catches)
+  [ "$l7" = "out-sha $(sha_of < "$out")" ] || return 1 # MUT:outsha
+  return 0
+}
+cache_store() { # I: store the run's own output and rc (never a timeout or tool error)
+  local i=$1 rcv=$2 e tmp NM ctx n osha
+  entry_name "$i"
+  e=$cdir/$NM; tmp=$cdir/.e.$$.$i
+  if [ "${SRC[i]}" = 1 ]; then ctx=$C2; else ctx=$C1; fi # MUT:ctxs
+  [ -n "$ctx" ] || return 0
+  n=$(wc -c < "$T/o.$i"); n=${n//[[:space:]]/}
+  if [ "$n" = 0 ]; then osha=-; else osha=$(sha_of < "$T/o.$i"); fi
+  if { printf '%s\n' "lint-cache-v1" "ctx $ctx" "path ${REP[i]}" "sha ${H[i]}" "rc $rcv" "bytes $n" "out-sha $osha" "--"; cat "$T/o.$i"; } > "$tmp" 2> /dev/null; then mv -f -- "$tmp" "$e" 2> /dev/null || rm -f -- "$tmp"; else rm -f -- "$tmp"; fi
+  return 0
+}
+# split into hits and misses (verify mode serves nothing)
+RCV=""; nhit=0
+: > "$T/order"
+i=1
+while [ "$i" -le "$L" ]; do
+  HIT[i]=0
+  if [ "$cmode" = on ] || [ "$cmode" = readonly ]; then
+    if cache_lookup "$i" "$T/o.$i"; then HIT[i]=1; printf '%s\n' "$RCV" > "$T/rc.$i"; nhit=$((nhit + 1)); fi
+  fi
+  # misses: largest first (the run is as long as its longest tail), written as `size index`
+  [ "${HIT[i]}" = 1 ] || printf '%s %s\n' "$(wc -c < "${REP[i]}" | tr -d '[:space:]')" "$i" >> "$T/order"
+  i=$((i + 1))
+done
+: > "$T/lint.nul"
+while read -r _ oi; do printf '%s\0%s\0' "$oi" "${REP[oi]}" >> "$T/lint.nul"; done < <(LC_ALL=C sort -k1,1nr -k2,2n "$T/order")
 pick_jobs
 # own process group (job control on for this one command): INT/TERM/HUP signal the group
 set -m
-xargs -0 -n 2 -P "$jobs" bash "$T/worker.sh" < "$T/lint.nul" &
-xpid=$!
-set +m
-wait "$xpid"; xrc=$?
-xpid=""
+if [ -s "$T/lint.nul" ]; then # every verdict from the cache: nothing to run (xargs would run once on empty input)
+  xargs -0 -n 2 -P "$jobs" bash "$T/worker.sh" < "$T/lint.nul" &
+  xpid=$!
+  set +m
+  wait "$xpid"; xrc=$?
+  xpid=""
+else set +m; xrc=0; fi
 # the worker never exits non-zero: any non-zero here is the harness failing.
 [ "$xrc" -eq 0 ] || { echo "lint: the parallel runner failed" >&2; exit 2; }
+
+# ---- cache: verify against / store what the real shellcheck just printed -----------------
+lie=0
+if [ "$cmode" = on ] || [ "$cmode" = verify ]; then # MUT:storemode
+  i=1
+  while [ "$i" -le "$L" ]; do
+    if [ "${HIT[i]}" = 0 ]; then
+      rcv=""; read -r rcv < "$T/rc.$i" 2> /dev/null || rcv=""
+      case $rcv in
+        0 | 1)
+          if [ "$cmode" = verify ] && cache_lookup "$i" "$T/ov.$i"; then
+            if [ "$RCV" != "$rcv" ] || ! cmp -s "$T/ov.$i" "$T/o.$i"; then lie=1; echo "lint: LIE: the cache entry for ${REP[i]} disagrees with the real shellcheck (repaired)" >&2; fi # MUT:liecmp
+          fi
+          cache_store "$i" "$rcv"
+          ;;
+      esac
+    fi
+    i=$((i + 1))
+  done
+  find "$cdir" -maxdepth 1 -type f -mtime +30 -delete 2> /dev/null
+fi
+if [ "$cmode" != off ] || [ -n "$cnote" ]; then
+  echo "lint: cache $cmode: $nhit hit(s), $((L - nhit)) run${cnote:+; $cnote}" >&2
+fi
+[ "$lie" = 0 ] || exit 2
+
 
 # ---- verdicts, in real-path order (so stdout is the same for any LINT_JOBS) --------------
 dirty=0; toolerr=0
