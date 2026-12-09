@@ -150,6 +150,7 @@ prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	3
 scripts/tests/doc-templates-selftest.sh	1
 scripts/tests/counts-selftest.sh	3
 scripts/tests/rules-check-selftest.sh	1
+scripts/tests/time-budget-check-selftest.sh	2
 _shared/probes/write-mask-check-selftest.sh	2
 prod-new/modules/broker-pulsar/scripts/tests/pulsar-selftest.sh	8
 prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.sh	72
