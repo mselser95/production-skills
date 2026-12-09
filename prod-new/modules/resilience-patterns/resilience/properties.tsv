@@ -35,3 +35,6 @@ bulkhead_timers_stopped_when_admitted_early	bulkhead	1,000 waits admitted early 
 hedge_timers_and_goroutines_do_not_leak	hedge	1,000 hedged calls that finish early leave no timer and no thread behind
 deadline_header_is_clamped	deadline	a header asking for 10 hours (or overflowing) is clamped to the configured maximum; no maximum fails closed
 retry_budget_withdraw_interleaved_at_the_check_never_overdraws	retry	two callers that both read the balance before either spends it cannot both withdraw the last token
+idempotency_store_panicking_fn_leaves_the_key_finished	idempotency	a first request that panics or raises (BaseException too) is recorded as failed, not left in flight, and expires
+idempotency_store_hung_fn_is_pruned_after_max_lifetime	idempotency	a first request past its maximum in-flight lifetime is treated as failed and frees its slot
+deadline_header_strict_shared_vectors	deadline	Go and Python accept exactly the same header forms (plain ASCII digits), a 400-digit header clamps

@@ -132,6 +132,8 @@ red("Go bulkhead stops stopping its timer", "TIMER", lambda d: edit(d, G + "bulk
 red("Python hedge stops cancelling its timer", "TIMER", lambda d: edit(d, P + "hedge.py", "timer.cancel()", "pass"))
 red("Go budget Withdraw loses its lock", "LOCK", lambda d: edit(d, G + "retry.go", "func (b *RetryBudget) Withdraw() bool {\n\tb.mu.Lock()\n\tdefer b.mu.Unlock()\n", "func (b *RetryBudget) Withdraw() bool {\n"))
 red("Python budget deposit loses its lock", "LOCK", lambda d: edit(d, P + "retry.py", "        with self._lock:\n            self.tokens = min", "        if True:\n            self.tokens = min"))
+red("the shared header vectors lose cases", "VECTORS", lambda d: wr(d, "resilience/vectors/timeout_header.json", '{"max_ms": 30000, "cases": []}'))
+red("the Python suite stops reading the shared vectors", "VECTORS", lambda d: edit(d, "resilience/py/tests/test_resilience.py", "timeout_header.json", "other.json"))
 red("an alert uses a metric nobody emits", "METRICS", lambda d: edit(d, O + "alerts.yml", "resilience_retries_total", "resilience_bogus_total"))
 red("Python metrics lose a name", "METRICS", lambda d: edit(d, P + "metrics.py", 'HEDGES = "resilience_hedges_total"', 'HEDGES = "resilience_hedges_total_py"'))
 red("an alert is renamed", "ALERTS", lambda d: edit(d, O + "alerts.yml", "alert: ResilienceShedRate", "alert: ResilienceShedding"))
@@ -254,8 +256,18 @@ MUTANTS = [
     ("the hedge leaks its delay timer", "go", G + "hedge.go", "\tdefer stopTimer()", "\t_ = stopTimer", "TestHedgeTimersAndGoroutinesDoNotLeak"),
     ("the hedge leaks its delay timer", "py", P + "hedge.py", "        timer.cancel()  # the timer", "        pass  # the timer", "test_hedge_timers_and_goroutines_do_not_leak"),
     ("a cancelled real timer keeps its thread", "py", P + "env.py", "            self.timer.cancel()\n        if self._owner", "            pass\n        if self._owner", "test_bulkhead_timers_stopped_when_admitted_early"),
-    ("the incoming deadline is not clamped", "go", G + "deadline.go", "if ms > int64(max/time.Millisecond) {", "if false {", "TestDeadlineHeaderIsClamped"),
-    ("the incoming deadline is not clamped", "py", P + "deadline.py", "min(ms / 1000.0, max_budget if max_budget > 0 else 0)", "ms / 1000.0", "test_deadline_header_is_clamped"),
+    ("the incoming deadline is not clamped", "go", G + "deadline.go", "if huge || ms > capMs {", "if huge {", "TestDeadlineHeaderIsClamped"),
+    ("the incoming deadline is not clamped", "py", P + "deadline.py", "min(ms, cap_ms) / 1000.0", "ms / 1000.0", "test_deadline_header_is_clamped"),
+    ("a panicking first request is not finished", "go", G + "idempotency.go", "if !finished {", "if !finished && false {", "TestIdempotencyStorePanickingFnLeavesTheKeyFinished"),
+    ("a raising first request is not finished", "py", P + "idempotency.py", "            if not finished:", "            if False:", "test_idempotency_store_panicking_fn_leaves_the_key_finished"),
+    ("an in-flight key has no maximum lifetime", "go", G + "idempotency.go", "expires: s.Clock.Now().Add(s.inFlightLimit())", "expires: s.Clock.Now().Add(1000 * time.Hour)", "TestIdempotencyStoreHungFnIsPrunedAfterMaxLifetime"),
+    ("an in-flight key has no maximum lifetime", "py", P + "idempotency.py", "self.clock.now() + self.max_in_flight}", "self.clock.now() + 10 ** 9}", "test_idempotency_store_hung_fn_is_pruned_after_max_lifetime"),
+    ("the header digit run is converted before clamping", "go", G + "deadline.go", "if len(s) > maxHeaderDigits {", "if false {", "TestDeadlineHeaderStrictSharedVectors"),
+    ("the header digit run is converted before clamping", "py", P + "deadline.py", "    if len(s) > MAX_HEADER_DIGITS:", "    if False:", "test_deadline_header_strict_shared_vectors"),
+    ("the header is not clamped in integer milliseconds", "go", G + "deadline.go", "if huge || ms > capMs {", "if huge {", "TestDeadlineHeaderStrictSharedVectors"),
+    ("the header is not clamped in integer milliseconds", "py", P + "deadline.py", "min(ms, cap_ms) / 1000.0", "ms / 1000.0", "test_deadline_header_strict_shared_vectors"),
+    ("the header parser accepts signs and spaces", "go", G + "deadline.go", "if h[i] < '0' || h[i] > '9' {", "if false {", "TestDeadlineHeaderStrictSharedVectors"),
+    ("the header parser accepts signs and spaces", "py", P + "deadline.py", " or not set(h) <= _DIGITS", "", "test_deadline_header_strict_shared_vectors"),
     ("a duplicate key runs the write again", "go", G + "idempotency.go", "if e, ok := s.m[key]; ok {", "if e, ok := s.m[key]; ok && false {", "TestIdempotencyStoreRules"),
     ("a duplicate key runs the write again", "py", P + "idempotency.py", "            if e is not None:\n                seen =", "            if False:\n                seen =", "test_idempotency_store_rules"),
 ]

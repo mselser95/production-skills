@@ -548,6 +548,53 @@ class T(unittest.TestCase):
         self.assertEqual(Deadline.from_timeout_header(5000.0, "5000", 30).remaining(5000.0), 5.0)
         self.assertLessEqual(Deadline.from_timeout_header(5000.0, "5000", 0).remaining(5000.0), 0)
 
+    def test_idempotency_store_panicking_fn_leaves_the_key_finished(self):
+        from resilience import Abandoned
+        clk = FakeClock()
+        s = IdempotencyStore(clk, 60)
+        for exc in (SystemExit, KeyboardInterrupt, Boom):
+            key = "k-" + exc.__name__
+            with self.assertRaises(exc):
+                s.do(key, "fp", lambda: (_ for _ in ()).throw(exc()))
+            ran = []
+            with self.assertRaises((Abandoned, Boom)):  # a BaseException is recorded as Abandoned, an Exception as itself
+                s.do(key, "fp", lambda: ran.append(1))
+            self.assertEqual(ran, [], "a finished key must not run again")
+        clk.advance(120)
+        s.do("other", "fp", lambda: 1)
+        self.assertEqual(len(s), 1, "the abandoned keys must expire")
+
+    def test_idempotency_store_hung_fn_is_pruned_after_max_lifetime(self):
+        from resilience import Abandoned
+        clk = FakeClock()
+        s = IdempotencyStore(clk, 60, max_entries=1, max_in_flight=10)
+        entered, release, out = threading.Event(), threading.Event(), []
+        t = threading.Thread(target=lambda: out.append(s.do("k", "fp", lambda: (entered.set(), release.wait(), 7)[2])), daemon=True)
+        self.addCleanup(release.set)
+        t.start()
+        entered.wait()
+        with self.assertRaises(KeyInUse):
+            s.do("k", "fp", lambda: 0)
+        clk.advance(11)
+        with self.assertRaises(Abandoned):
+            s.do("k", "fp", lambda: 0)
+        clk.advance(120)  # the abandoned record expires and frees the slot under max_entries
+        s.do("next", "fp", lambda: 1)
+        release.set()
+        t.join()
+        self.assertEqual(out, [7])
+
+    def test_deadline_header_strict_shared_vectors(self):
+        import json
+        import os
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "vectors", "timeout_header.json"), encoding="utf-8") as f:
+            v = json.load(f)
+        self.assertGreaterEqual(len(v["cases"]), 20)
+        for c in v["cases"]:
+            h = c["h"] * c.get("rep", 1)
+            got = Deadline.from_timeout_header(5000.0, h, v["max_ms"] / 1000.0).remaining(5000.0)
+            self.assertAlmostEqual(got, c["ms"] / 1000.0, places=6, msg="header %r" % h[:24])
+
     def test_metrics_emitted(self):
         o, clk = Rec(), FakeClock()
         retry(clk, policy(0.5, obs=o, dependency="d"), Request(idempotent=True), dl_for(clk), FakeDown(always(1)))
