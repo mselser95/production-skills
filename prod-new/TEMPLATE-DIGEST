@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 3e8ed4e99e902f55101aca8f48ba1a9cdf9f96fe60c8114aaadd84a8728ffaec
-short: 3e8ed4e99e90
+digest: 2c3361971de84a487a6bca20b3d9105b53bc05ef1ad5607c7862e8d56b9f38d6
+short: 2c3361971de8
 files: 40
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -50,4 +50,4 @@ per_file:
   scripts/tests/retry-selftest.sh: be8d6ca86f42d4753d2421fe0518da79b69fb5474721fc62a806a7d0a24315a6
   scripts/tests/sbom-ordering-selftest.sh: 9ca6a2eff6c60a007525d0d9ec5a691fa8b5c9cdacfbb2d9afef4387494e8af3
   scripts/tests/single-suite-run-selftest.sh: 274b0d9421bee500f1aa81b8ab2865c65dd916998d69be813ad7c01adcf20b5f
-  scripts/verify-standard.sh: ade9f711d31b018d310e39fa40c2de0134d99bd1ddf0bc6f5695a4763e958d91
+  scripts/verify-standard.sh: 62335865638160ddff5e9761788741ea164aac479b6e33a65355b689ae262741

@@ -2297,45 +2297,47 @@ if [[ -n "$real_tags" ]]; then
   rl_green=""; rl_red=""; rl_na=""; rl_allpkgs=""
   rl_lanes=$(extract_real_lanes . | cut -f1 | sort -u)
   [[ -n "$rl_lanes" ]] || rl_red="tags [$(echo $real_tags)] are declared but no lane could be derived from them -- a lane list that is empty runs nothing"
-  while IFS= read -r rt; do
+  # A lane file inside a nested Go module (its own go.mod, e.g. jobs/go/pgx) is not a package of the
+  # root module: `go test ./jobs/go/pgx` from the root fails "[setup failed]". Each lane's package dirs
+  # are grouped by the module that owns them and run from inside that module, so a nested live lane is
+  # verified where it lives instead of skipped or blamed on setup. rl_triples: lane<TAB>module<TAB>pkg.
+  rl_root=$PWD
+  rl_triples=$(while IFS= read -r rl_l; do
+      [[ -n "$rl_l" ]] || continue
+      extract_real_lanes . | awk -F'\t' -v l="$rl_l" '$1 == l {print $2}' | xargs -n1 dirname 2>/dev/null | sort -u \
+        | while IFS= read -r rl_d; do
+            rl_d=${rl_d#./}; rl_m=$rl_d
+            while [[ "$rl_m" != . && "$rl_m" != / && -n "$rl_m" && ! -f "$rl_m/go.mod" ]]; do rl_m=$(dirname "$rl_m"); done
+            [[ -f "$rl_m/go.mod" ]] || rl_m=.
+            if [[ "$rl_m" == . ]]; then rl_p=$rl_d; else rl_p=${rl_d#"$rl_m"}; rl_p=${rl_p#/}; fi
+            [[ -n "$rl_p" ]] || rl_p=.
+            printf '%s\t%s\t./%s\n' "$rl_l" "$rl_m" "${rl_p#./}"
+          done
+    done <<<"$rl_lanes")
+  while IFS=$'\t' read -r rt rl_mod; do
     [[ -n "$rt" ]] || continue
-    # A lane file inside a nested Go module (its own go.mod, e.g. jobs/go/pgx) is not a package of the
-    # root module: `go test ./jobs/go/pgx` from the root fails "[setup failed]". Group the lane's
-    # package dirs by the module that owns them and run each group from inside that module, so a
-    # nested live lane is verified where it lives instead of skipped or blamed on setup.
-    real_pairs=$(extract_real_lanes . | awk -F'\t' -v l="$rt" '$1 == l {print $2}' \
-                | xargs -n1 dirname 2>/dev/null | sort -u | while IFS= read -r rl_d; do
-        rl_d=${rl_d#./}; rl_m=$rl_d
-        while [[ "$rl_m" != . && "$rl_m" != / && -n "$rl_m" && ! -f "$rl_m/go.mod" ]]; do rl_m=$(dirname "$rl_m"); done
-        [[ -f "$rl_m/go.mod" ]] || rl_m=.
-        if [[ "$rl_m" == . ]]; then rl_p=$rl_d; else rl_p=${rl_d#"$rl_m"}; rl_p=${rl_p#/}; fi
-        [[ -n "$rl_p" ]] || rl_p=.
-        printf '%s\t./%s\n' "$rl_m" "${rl_p#./}"
-      done)
-    [[ -n "$real_pairs" ]] || real_pairs=$(printf '.\t./...')
-    while IFS= read -r rl_mod; do
-      [[ -n "$rl_mod" ]] || continue
-      real_pkgs=$(awk -F'\t' -v m="$rl_mod" '$1 == m {print $2}' <<<"$real_pairs" | tr '\n' ' ')
-      rl_label="'-tags=$rt'"; [[ "$rl_mod" == . ]] || rl_label="'-tags=$rt' in module $rl_mod"
+    real_pkgs=$(awk -F'\t' -v l="$rt" -v m="$rl_mod" '$1 == l && $2 == m {print $3}' <<<"$rl_triples" | tr '\n' ' ')
+    [[ -n "$real_pkgs" ]] || real_pkgs=./...
+    rl_label="'-tags=$rt'"; [[ "$rl_mod" == . ]] || rl_label="'-tags=$rt' in module $rl_mod"
+    cd "$rl_mod" || { rl_red+="${rl_red:+; }lane $rl_label: cannot enter module $rl_mod"; continue; }
+    # shellcheck disable=SC2086
+    rl_out=$(go test -v -tags="$rt" $real_pkgs -count=1 2>&1); rl_rc=$?
+    # Per-lane decision lives in lane_verdict (selftested): rc!=0 FAIL, no tests FAIL, every
+    # tag-only Test* skipped (or none) NA, else PASS.
+    rl_st=""
+    if (( rl_rc == 0 )) && ! grep -qE '\[no test files\]|build constraints exclude all Go files' <<<"$rl_out"; then
       # shellcheck disable=SC2086
-      rl_out=$(cd "$rl_mod" && go test -v -tags="$rt" $real_pkgs -count=1 2>&1); rl_rc=$?
-      # Per-lane decision lives in lane_verdict (selftested): rc!=0 FAIL, no tests FAIL, every
-      # tag-only Test* skipped (or none) NA, else PASS.
-      rl_st=""
-      if (( rl_rc == 0 )) && ! grep -qE '\[no test files\]|build constraints exclude all Go files' <<<"$rl_out"; then
-        # shellcheck disable=SC2086
-        rl_st=$(cd "$rl_mod" && lane_tagonly_stats "$rt" "$rl_out" $real_pkgs)
-      fi
-      rl_v=$(lane_verdict "$rt" "$rl_rc" "$rl_out" "$rl_st"); rl_vd=${rl_v%%$'\t'*}; rl_vr=${rl_v#*$'\t'}
-      [[ "$rl_mod" == . ]] || rl_vr="[module $rl_mod] $rl_vr"
-      case "$rl_vd" in
-        PASS) rl_green+="${rl_green:+, }$rl_label"
-              rl_allpkgs+="$(printf '%s' "$real_pkgs" | tr ' ' '\n' | { if [[ "$rl_mod" == . ]]; then cat; else sed "s|^\./|$rl_mod/|"; fi; })"$'\n' ;;
-        NA)   rl_na+="${rl_na:+; }$rl_vr" ;;
-        *)    rl_red+="${rl_red:+; }$rl_vr" ;;
-      esac
-    done < <(cut -f1 <<<"$real_pairs" | sort -u)
-  done <<<"$rl_lanes"
+      rl_st=$(lane_tagonly_stats "$rt" "$rl_out" $real_pkgs)
+    fi
+    cd "$rl_root" || exit 2
+    rl_v=$(lane_verdict "$rt" "$rl_rc" "$rl_out" "$rl_st"); rl_vd=${rl_v%%$'\t'*}; rl_vr=${rl_v#*$'\t'}
+    [[ "$rl_mod" == . ]] || rl_vr="[module $rl_mod] $rl_vr"
+    case "$rl_vd" in
+      PASS) rl_green+="${rl_green:+, }$rl_label"; rl_allpkgs+="$(printf '%s' "$real_pkgs" | tr ' ' '\n' | { if [[ "$rl_mod" == . ]]; then cat; else sed "s|^\./|$rl_mod/|"; fi; })"$'\n' ;;
+      NA)   rl_na+="${rl_na:+; }$rl_vr" ;;
+      *)    rl_red+="${rl_red:+; }$rl_vr" ;;
+    esac
+  done < <(cut -f1,2 <<<"$rl_triples" | sort -u)
   rl_npkg=$(count_distinct_lines "$rl_allpkgs")
   rl_rv=$(lane_row_verdict "$rl_green" "$rl_red" "$rl_na" "$rl_npkg" "$live_gate"); rl_rs=${rl_rv%%$'\t'*}; rl_rd=${rl_rv#*$'\t'}
   row "integration-real-lane" "$rl_rs" "$rl_rd"
