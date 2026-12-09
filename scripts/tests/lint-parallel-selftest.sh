@@ -907,6 +907,9 @@ skip-made-unconditional@@skip=  if true; then SKIP="forced"; return 0; fi@@skip_
 skip-counted-as-ok@@skipcount=    case $line in ok*|SKIPPED*) ok=$((ok + 1)) ;; *) bad=$((bad + 1)) ;; esac@@skips_are_counted_separately_from_ok
 zombie-counted-as-alive@@zombie=  true@@a_finished_unreaped_helper_is_not_a_leak
 nested-run-piped-into-head@@nestedpipe=  env TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$c" "$@" "$BASH_BIN" "$SELF" 2> /dev/null | head -1 > "$T/nested.out"; echo $? > "$T/nested.rc"@@nested_run_never_sends_a_signal_to_a_non_pid
+shard-accounting-lines-dropped@@shlines=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
+shard-accounting-count-not-summed@@shsum=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
+shard-accounting-case-never-dealt@@shlist=    k=$((k + 1))@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
 XEOF
 mutate_line() { # file id replacement
   local f=$1 id=$2 repl=$3
@@ -943,7 +946,7 @@ run_mutations() {
       else
         cp "$SELF" "$d/self.sh"; mutate_into "$d/self.sh" "$spec"
         if cmp -s "$SELF" "$d/self.sh"; then printf 'ERROR %-38s mutation did not change the selftest (marker missing?)\n' "$id"; green=$((green + 1)); continue; fi
-        out=$(TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$cases" "$BASH_BIN" "$d/self.sh" 2>&1); base=$?
+        out=$(TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$cases" LINT_SELFTEST_SHARDS=$(case $id in shard-*) echo 2 ;; *) echo 1 ;; esac) "$BASH_BIN" "$d/self.sh" 2>&1); base=$?
       fi
       lk=$(leak_check); if [ -n "$lk" ]; then surv=$((surv + 1)); printf 'SURVIVORS after %s:%s\n' "$id" "$lk"; reap_all; fi
       if [ "$base" -eq 1 ]; then printf 'RED   %-38s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-110)"; red=$((red + 1))
@@ -972,17 +975,22 @@ fi
 SLOW_CASES="watchdog_claims_before_it_signals_and_is_reaped_without_term signals_kill_the_group_fast watchdog_outcome_is_deterministic_at_the_boundary hang_guard_ignores_foreign_processes watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error timeout_kills_the_whole_group_of_the_shellcheck hang_guard_kills_the_whole_group term_ignoring_shellcheck_is_killed_after_the_grace real_directory_relative_source_path_variants term_removes_the_temp_dir"
 SHARD_PIDS=""
 run_sharded() {
-  local nsh=$1 i n k=0 dealt=" " pid rc=0 ok=0 bad=0 skipped=0 runs=0 sum line f
+  local nsh=$1 i n k=0 dealt=" " pid sel="" nsel=0 nok nskip chk rc=0 ok=0 bad=0 skipped=0 runs=0 sum line f
   local -a lists=()
   for ((i = 0; i < nsh; i++)); do lists[i]=""; done
-  for n in $SLOW_CASES $CASES; do
+  for n in $CASES; do # the selected cases, in CASES order (LINT_SELFTEST_ONLY narrows them: the sharding mutants run on two)
+    if [ -n "${LINT_SELFTEST_ONLY:-}" ]; then case " $LINT_SELFTEST_ONLY " in *" $n "*) ;; *) continue ;; esac; fi
+    sel="$sel $n"; nsel=$((nsel + 1))
+  done
+  for n in $SLOW_CASES $sel; do
+    case " $sel " in *" $n "*) ;; *) continue ;; esac
     case $dealt in *" $n "*) continue ;; esac
     dealt="$dealt$n "
-    lists[k % nsh]="${lists[k % nsh]} $n"; k=$((k + 1))
+    lists[k % nsh]="${lists[k % nsh]} $n"; k=$((k + 1)) # MUT:shlist
   done
   mkdir -p "$T/shard"
   for ((i = 0; i < nsh; i++)); do
-    LINT_SELFTEST_ONLY="${lists[i]}" "$BASH_BIN" "$SELF" > "$T/shard/$i.out" 2> "$T/shard/$i.err" &
+    LINT_SELFTEST_SHARDS=1 LINT_SELFTEST_ONLY="${lists[i]}" "$BASH_BIN" "$SELF" > "$T/shard/$i.out" 2> "$T/shard/$i.err" &
     SHARD_PIDS="$SHARD_PIDS $!"
   done
   for pid in $SHARD_PIDS; do wait "$pid" || rc=1; done
@@ -994,19 +1002,28 @@ run_sharded() {
       *" ok, "*" failed, "*" skipped ("*" runs of the subject)") ;;
       *) printf 'FAIL shard_%s: no summary line: %s\n' "$i" "$(tail -3 "$T/shard/$i.err" | tr '\n' ' ' | cut -c1-160)"; bad=$((bad + 1)); continue ;;
     esac
-    ok=$((ok + $(printf '%s' "$sum" | awk '{print $1}')))
+    ok=$((ok + $(printf '%s' "$sum" | awk '{print $1}'))) # MUT:shsum
     bad=$((bad + $(printf '%s' "$sum" | awk '{print $3}')))
     skipped=$((skipped + $(printf '%s' "$sum" | awk '{print $5}')))
     runs=$((runs + $(printf '%s' "$sum" | sed 's/.*(\([0-9]*\) runs.*/\1/')))
-    sed '$d' "$T/shard/$i.out" >> "$T/shard/lines"
+    sed '$d' "$T/shard/$i.out" >> "$T/shard/lines" # MUT:shlines
   done
+  # The parent's own accounting, so a lost, doubled or uncounted case is a FAIL line and never a quiet pass: every selected
+  # case must have produced exactly ONE line, and the summed ok / skipped counts must equal the ok / SKIPPED lines read back.
+  chk=$(awk -v cases="$sel" 'BEGIN { m = split(cases, c, " "); for (i = 1; i <= m; i++) want[c[i]] = 1 }
+    { name = $2; sub(/:$/, "", name); if (($1 == "ok" || $1 == "SKIPPED" || $1 == "FAIL") && (name in want)) seen[name]++ }
+    END { for (i = 1; i <= m; i++) if (seen[c[i]] != 1) printf " %s:%d", c[i], seen[c[i]] + 0 }' "$T/shard/lines")
+  [ -z "$chk" ] || { printf 'FAIL shard_accounting: cases without exactly one line (case:lines):%s\n' "$chk"; bad=$((bad + 1)); }
+  nok=$(grep -c '^ok ' "$T/shard/lines"); nskip=$(grep -c '^SKIPPED ' "$T/shard/lines")
+  { [ "$nok" = "$ok" ] && [ "$nskip" = "$skipped" ]; } || { printf 'FAIL shard_accounting: summed counts (ok %s, skipped %s) differ from the lines read back (ok %s, skipped %s)\n' "$ok" "$skipped" "$nok" "$nskip"; bad=$((bad + 1)); }
   awk -v cases="$CASES" 'BEGIN { m = split(cases, c, " ") }
     { name = $2; sub(/:$/, "", name); if ($1 == "ok" || $1 == "SKIPPED" || $1 == "FAIL") { if (!(name in L)) L[name] = $0; else L[name] = L[name] "\n" $0 } else extra = extra $0 "\n" }
     END { for (i = 1; i <= m; i++) if (c[i] in L) { print L[c[i]]; delete L[c[i]] } for (n in L) print L[n]; printf "%s", extra }' "$T/shard/lines"
   printf '%s ok, %s failed, %s skipped (%s runs of the subject)\n' "$ok" "$bad" "$skipped" "$runs"
   [ "$bad" -eq 0 ] && [ "$rc" -eq 0 ]
 }
-if [ -z "${LINT_SELFTEST_ONLY:-}" ] && [ "${LINT_SELFTEST_SHARDS:-4}" -gt 1 ]; then
+# default 4 for a full run, 1 for a run narrowed by LINT_SELFTEST_ONLY unless LINT_SELFTEST_SHARDS asks (the sharding mutants)
+if [ "${LINT_SELFTEST_SHARDS:-$([ -z "${LINT_SELFTEST_ONLY:-}" ] && echo 4 || echo 1)}" -gt 1 ]; then
   run_sharded "${LINT_SELFTEST_SHARDS:-4}"
   exit $?
 fi
