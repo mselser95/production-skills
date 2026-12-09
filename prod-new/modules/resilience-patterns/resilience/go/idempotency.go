@@ -29,7 +29,8 @@ func NewKey(rand16 func() [16]byte) string {
 
 type idemEntry struct {
 	fp      string
-	done    bool
+	done    bool // an outcome is visible to duplicates (the real one, or ErrAbandoned recorded by prune)
+	running bool // the owner has not called finish yet: fn may still be executing, so the key must NOT be evicted or reused
 	val     any
 	err     error
 	expires time.Time // the instant the heap item with this exact time acts on the entry; older items for it are stale
@@ -65,7 +66,9 @@ func (h *expiryHeap) Pop() any {
 //
 // A first request that PANICS is finished in a defer: the key is recorded as failed with ErrAbandoned (not deleted: its effect may have
 // happened, and deleting would let a retry run the write twice) and expires TTL later; the panic continues. A first request that hangs is
-// treated the same once MaxInFlight passes. Either way a key cannot stay in flight forever.
+// marked abandoned once MaxInFlight passes: duplicates get ErrAbandoned at once. A key is NEVER evicted or reused while its first request
+// is still running, because that would let a second copy of the write run concurrently with the first. The trade-off: a handler that
+// hangs for good pins one MaxEntries slot (the cap protects memory); AbandonedRunning and the gauge MetricIdempotencyAbandoned show it.
 //
 // This in-memory store is a reference for the rules. A real store must persist the key and the effect in ONE transaction, or a crash
 // between them re-creates the duplicate this exists to prevent.
@@ -76,10 +79,13 @@ type IdempotencyStore struct {
 	// MaxInFlight bounds how long a first request may run before it is treated as failed (recorded as ErrAbandoned, expiring TTL later).
 	// 0 means TTL. Without it a hung fn would hold its key, and its slot under MaxEntries, forever.
 	MaxInFlight time.Duration
+	// Obs, when set, receives the gauge MetricIdempotencyAbandoned: abandoned entries whose fn is still running.
+	Obs Observer
 
-	mu sync.Mutex
-	m  map[string]*idemEntry
-	h  expiryHeap
+	mu        sync.Mutex
+	m         map[string]*idemEntry
+	h         expiryHeap
+	abandoned int
 }
 
 // Len is the number of keys held (live plus expired-but-not-yet-evicted).
@@ -96,9 +102,24 @@ func (s *IdempotencyStore) inFlightLimit() time.Duration {
 	return s.TTL
 }
 
-// prune acts on every heap item whose time has passed. A completed entry is evicted; an entry still in flight past its limit is recorded as
-// abandoned and starts its TTL. Items that no longer match the entry's current expiry are stale (it finished meanwhile) and are dropped.
-// Callers hold s.mu.
+// AbandonedRunning is the number of keys past MaxInFlight whose fn has still not returned. Each pins one MaxEntries slot until it does.
+func (s *IdempotencyStore) AbandonedRunning() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.abandoned
+}
+
+func (s *IdempotencyStore) setAbandoned(n int) {
+	s.abandoned = n
+	if s.Obs != nil {
+		s.Obs.Set(MetricIdempotencyAbandoned, "", float64(n))
+	}
+}
+
+// prune acts on every heap item whose time has passed. A finished entry is evicted. An entry whose owner has NOT finished is never evicted
+// and never expires: past its MaxInFlight lifetime it is only marked abandoned, so duplicates get ErrAbandoned at once instead of
+// ErrKeyInUse, and fn is not run a second time while the first may still be executing. TTL starts when the owner finishes. Items that no
+// longer match the entry's current expiry are stale and are dropped. Callers hold s.mu.
 func (s *IdempotencyStore) prune(now time.Time) {
 	for len(s.h) > 0 && !s.h[0].at.After(now) {
 		x := heap.Pop(&s.h).(expiry)
@@ -106,17 +127,24 @@ func (s *IdempotencyStore) prune(now time.Time) {
 		if !ok || cur != x.e || !cur.expires.Equal(x.at) {
 			continue
 		}
-		if cur.done {
-			delete(s.m, x.key)
+		if cur.running {
+			if !cur.done {
+				cur.val, cur.err, cur.done = nil, ErrAbandoned, true
+				s.setAbandoned(s.abandoned + 1)
+			}
 			continue
 		}
-		s.finish(x.key, cur, nil, ErrAbandoned) // hung past MaxInFlight
+		delete(s.m, x.key)
 	}
 }
 
-// finish records the outcome and (re)starts the entry's TTL. Callers hold s.mu.
+// finish is called by the owner, once, on return or panic: it records the outcome, ends "running" and starts the TTL. A late finish of an
+// abandoned entry replaces the abandoned record with the real outcome. Callers hold s.mu.
 func (s *IdempotencyStore) finish(key string, e *idemEntry, val any, err error) {
-	e.val, e.err, e.done = val, err, true
+	if e.running && e.done { // it had been marked abandoned
+		s.setAbandoned(s.abandoned - 1)
+	}
+	e.val, e.err, e.done, e.running = val, err, true, false
 	e.expires = s.Clock.Now().Add(s.TTL)
 	heap.Push(&s.h, expiry{at: e.expires, key: key, e: e})
 }
@@ -142,7 +170,7 @@ func (s *IdempotencyStore) Do(key, fingerprint string, fn func() (any, error)) (
 		s.mu.Unlock()
 		return nil, ErrStoreFull
 	}
-	e := &idemEntry{fp: fingerprint, expires: s.Clock.Now().Add(s.inFlightLimit())}
+	e := &idemEntry{fp: fingerprint, running: true, expires: s.Clock.Now().Add(s.inFlightLimit())}
 	s.m[key] = e // in flight until fn returns, panics, or MaxInFlight passes
 	heap.Push(&s.h, expiry{at: e.expires, key: key, e: e})
 	s.mu.Unlock()
