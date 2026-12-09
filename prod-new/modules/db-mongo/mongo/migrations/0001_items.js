@@ -4,7 +4,6 @@
 // injects them as DECLARED.schemas / DECLARED.indexes before it loads a migration. A migration therefore never touches the filesystem, `require` or `process`.
 const appdb = db.getSiblingDB("app");
 const spec = DECLARED.schemas.items;
-const opts = { validator: spec.validator, validationLevel: spec.validationLevel, validationAction: spec.validationAction };
-if (appdb.getCollectionInfos({ name: spec.collection }).length === 0) appdb.createCollection(spec.collection, opts);
+if (appdb.getCollectionInfos({ name: spec.collection }).length === 0) appdb.createCollection(spec.collection, { validator: spec.validator, validationLevel: spec.validationLevel, validationAction: spec.validationAction });
 else appdb.runCommand({ collMod: spec.collection, validator: spec.validator, validationLevel: spec.validationLevel, validationAction: spec.validationAction });
 for (const i of DECLARED.indexes.items) appdb.items.createIndex(i.key, { name: i.name, unique: !!i.unique });
