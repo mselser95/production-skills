@@ -2,7 +2,7 @@
 # rules-check-selftest.sh -- scripts/rules-check.py on a scratch tree (it never reads the real docs/RULES.md):
 #   a rule naming an enforcer that does not exist is RED and named, so are a missing gate id, a missing job, a
 #   missing function, a token of no known shape and a rule with no enforcer; a gate with no rule is RED and
-#   named; a clean tree passes; an unreadable doc or an empty rule table is exit 2; and a copy of the script
+#   named; a stray exit literal outside 0/1/2 is named unless a documented exception lists it; a clean tree passes; an unreadable doc or an empty rule table is exit 2; and a copy of the script
 #   whose comparisons are removed (the mutation) passes the broken fixtures, which proves the RED cases come
 #   from the comparisons. Ends with "N ok".
 set -uo pipefail
@@ -68,6 +68,26 @@ reset "$tmp/h"; sed -i.bak 's#`gate:two`, ##' "$d/docs/RULES.md"; printf '| U02 
 out="$(chk "$d")"; rc=$?
 [[ $rc -eq 1 && "$out" == *"gate 'two' has no rule"* ]] && pass || fail "an Unenforced row covered a gate: rc=$rc $out"
 
+# the exit-contract scan: a literal outside 0/1/2 in an enforcer a row names is RED and named; a documented
+# exception passes; comments and quoted text are not code; an exception for a script that is gone is RED
+reset "$tmp/k"; printf 'f() { return 1; }\nif x; then exit 3; fi\n' >> "$d/scripts/tool.sh"
+out="$(chk "$d")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"R01: scripts/tool.sh: exit 3 (line 3) is outside the common 0/1/2 contract"* ]] && pass || fail "stray exit 3 not named: rc=$rc $out"
+printf '\n## Exit exceptions\n\n| script | codes | why |\n|---|---|---|\n| `scripts/tool.sh` | 3 | a documented exception |\n' >> "$d/docs/RULES.md"
+out="$(chk "$d")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"rules-check: ok"* ]] && pass || fail "an allowlisted exit 3 was refused: rc=$rc $out"
+reset "$tmp/k2"; printf 'echo "(exit 4: nothing)"\n# exit 5\nexit 2\n' >> "$d/scripts/tool.sh"
+out="$(chk "$d")"; rc=$?; [[ $rc -eq 0 ]] && pass || fail "a comment or quoted exit was flagged: rc=$rc $out"
+reset "$tmp/k3"; printf 'import sys\nsys.exit(4)\n' > "$d/scripts/p.py"; sed -i.bak 's#`ci:fast`#`ci:fast`, `scripts/p.py`#' "$d/docs/RULES.md"; rm -f "$d/docs/RULES.md.bak"
+out="$(chk "$d")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"R02: scripts/p.py: exit 4"* ]] && pass || fail "stray sys.exit(4) not named: rc=$rc $out"
+reset "$tmp/k4"; printf '\n## Exit exceptions\n\n| script | codes | why |\n|---|---|---|\n| `scripts/gone.sh` | 3 | stale |\n' >> "$d/docs/RULES.md"
+out="$(chk "$d")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"Exit exceptions names 'scripts/gone.sh'"* ]] && pass || fail "a stale exception was not named: rc=$rc $out"
+reset "$tmp/k5"; printf 'exit 3\n' >> "$d/scripts/tool.sh"; printf '\n## Exit exceptions\n\n| script | codes | why |\n|---|---|---|\n| `scripts/tool.sh` | 4 | other code |\n' >> "$d/docs/RULES.md"
+out="$(chk "$d")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"exit 3"* ]] && pass || fail "an exception for another code covered exit 3: rc=$rc $out"
+
 # the mutation: both comparisons removed -> the broken fixtures pass (so the RED cases are the comparisons' doing)
 mut="$tmp/mut.py"
 sed -e 's/if tok\[5:\] in gates else/if True else/' -e 's/^        if g not in named:/        if False:/' -e 's/if not os.path.exists(full):/if False:/' "$script" > "$mut"
@@ -78,6 +98,14 @@ if cmp -s "$script" "$mut"; then fail "mutation not applied"; else
   [[ $rc -eq 0 ]] && pass || fail "mutant still red on the stale-path fixture: rc=$rc $out"
   out="$(run "$mut" --root "$tmp/d")"; rc=$?
   [[ $rc -eq 1 ]] && pass || fail "mutant lost the CI job comparison it kept: rc=$rc $out"
+fi
+
+# mutation 2: the exit scan skipped -> the stray-exit fixture passes (so its RED is the scan's doing)
+mut2="$tmp/mut2.py"
+sed -e 's/^    bad += exit_scan(root, rows, exit_exceptions(text))/    pass/' "$script" > "$mut2"
+if cmp -s "$script" "$mut2"; then fail "scan mutation not applied"; else
+  out="$(run "$mut2" --root "$tmp/k")"; rc=$?
+  [[ $rc -eq 0 ]] && pass || fail "mutant without the exit scan is still red: rc=$rc $out"
 fi
 
 # refusals: nothing checked is exit 2, never a pass
