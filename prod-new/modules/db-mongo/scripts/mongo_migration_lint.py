@@ -34,6 +34,9 @@
 #   UNRESOLVED-BINDING / REASSIGNED-BINDING   x.y of a binding whose initialiser the lint did not classify as plain data; a name assigned again, or an assignment into a global / DECLARED / the handle
 #   FILTER-UNRESOLVED        the filter of a write method, of a bulkWrite operation or of a delete/update/findAndModify/bulkWrite COMMAND is not an object literal with a bounding key
 #   OBJECT-UNRESOLVED / NAME-ESCAPE   an object literal with a duplicate key, a computed key, a spread, a method/getter/setter or `__proto__`; a name (command, collection, key, member) written with an escape or non-ASCII
+#   TTL-INDEX                expireAfterSeconds in createIndex/createIndexes/collMod: the server deletes documents in bulk
+#   runCommand("name", options)  is { name: <collection>, ...options } on the shell: the options are judged as the object form (DYNAMIC-COMMAND when not a literal); aggregate(pipeline, { out }) is an $out
+#   Every assignment operator, ++/--, delete and member write is REASSIGNED-BINDING: the one write left is the initialiser of a declaration.
 # Suppressible: only SUPPRESSIBLE below (nothing that can execute code, reach outside the database or destroy or alter data in bulk); every other rule is refused unsuppressibly (BAD-SUPPRESSION).
 # Suppression: `// ddl-lint: allow <rule> <reason of 10+ characters>` silences ONE rule on ONE statement: the one with code on the comment's own line (the last statement ending there), or the next statement after an own-line
 # comment. Every suppression that silenced something is printed (`SUPPRESSED ...`) and counted in the last line; one that silences nothing is a finding (UNUSED-SUPPRESSION). The reason is mandatory:
@@ -48,7 +51,7 @@ RULES = ("BACKGROUND-OPTION", "DROP-INDEX-DECLARED", "DROP-ALL-INDEXES", "COLLMO
          "DROP-DATABASE", "DROP-COLLECTION", "ROLE-USER-CHANGE", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "SERVER-ADMIN", "SERVER-JS",
          "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION", "IDENT-ESCAPE", "AMBIGUOUS-SYNTAX", "FORBIDDEN-IDENTIFIER", "HANDLE-AS-VALUE", "COMPUTED-MEMBER", "OPTIONAL-CHAIN", "CALL-APPLY-BIND",
          "TEMPLATE-SUBSTITUTION", "ROOT-IDENTIFIER", "DYNAMIC-COMMAND", "BULKWRITE-UNRESOLVED", "SHADOWS-GLOBAL", "NESTED-DECLARATION", "REDECLARED-NAME",
-         "UNRESOLVED-BINDING", "REASSIGNED-BINDING", "FILTER-UNRESOLVED", "OBJECT-UNRESOLVED", "NAME-ESCAPE")
+         "UNRESOLVED-BINDING", "REASSIGNED-BINDING", "FILTER-UNRESOLVED", "OBJECT-UNRESOLVED", "NAME-ESCAPE", "TTL-INDEX")
 MIN_REASON = 10
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 WARNINGS = ("BACKGROUND-OPTION",)   # printed as WARN, never failing
@@ -73,10 +76,10 @@ PUNCT_BEFORE_REGEX = set("(,=:[!&|?{};+-*%<>~^") | {"return", "typeof", "case", 
 
 
 class Tok:
-    __slots__ = ("kind", "text", "line", "ctrl", "esc")
+    __slots__ = ("kind", "text", "line", "ctrl", "esc", "ws")
 
-    def __init__(self, kind, text, line, ctrl=False, esc=False):
-        self.kind, self.text, self.line, self.ctrl, self.esc = kind, text, line, ctrl, esc   # esc: a string that held a backslash escape or a non-ASCII character
+    def __init__(self, kind, text, line, ctrl=False, esc=False, ws=False):
+        self.kind, self.text, self.line, self.ctrl, self.esc, self.ws = kind, text, line, ctrl, esc, ws   # ws: whitespace (or nothing) right before a punctuation token: `+ +` is two operators, `++` is one   # esc: a string that held a backslash escape or a non-ASCII character
 
 
 def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
@@ -148,8 +151,8 @@ def tokenize(raw, comments, line0=1, i0=0, stop_at_brace=False):
         if c == "(":
             pstack.append(bool(toks) and toks[-1].kind == "ident" and toks[-1].text in ("if", "while", "for", "with"))
         elif c == ")":
-            toks.append(Tok("punct", c, line, pstack.pop() if pstack else False)); code_on_line = True; i += 1; continue
-        toks.append(Tok("punct", c, line)); code_on_line = True; i += 1
+            toks.append(Tok("punct", c, line, pstack.pop() if pstack else False, ws=(i == 0 or raw[i - 1] in " \t\r\n\f\v"))); code_on_line = True; i += 1; continue
+        toks.append(Tok("punct", c, line, ws=(i == 0 or raw[i - 1] in " \t\r\n\f\v"))); code_on_line = True; i += 1
     return toks, i
 
 
@@ -528,16 +531,28 @@ def scope_pass(toks, add, handles, bind_old):
     return sc
 
 
+OP_CHARS = ("+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "?")
+
+
 def assignments(toks, add, sc, handles):
-    """REASSIGNED-BINDING: a declared name is never assigned again, a global or the handle is never assigned to or into, a destructuring assignment is refused;
-    assigning into a binding that holds plain data (`spec.validator = ...`) is the one assignment left"""
+    """REASSIGNED-BINDING, fail-closed. EVERY assignment operator (=  +=  -=  *=  /=  %=  **=  <<=  >>=  >>>=  &=  |=  ^=  &&=  ||=  ??=), `++` / `--` and `delete` is a write, and the ONLY write
+    allowed is the initialiser of a declaration (`const x = ...`, a default in a pattern or an arrow parameter). Anything else is refused: a name keeps the one value classified at its
+    declaration, nothing is written into a global, DECLARED, the handle or a member of any binding (DECLARED is frozen at run time and refused here), an unresolved target is refused."""
     n = len(toks)
     for k, t in enumerate(toks):
+        if t.kind == "ident" and t.text == "delete" and not (k > 0 and toks[k - 1].text == ".") and not (k + 1 < n and toks[k + 1].text == ":"):
+            add(k, "REASSIGNED-BINDING", "`delete` removes a property: a write the lint does not allow (DECLARED is frozen at run time, and refused here)")
+        if t.kind == "punct" and t.text in ("+", "-") and k + 1 < n and toks[k + 1].kind == "punct" and toks[k + 1].text == t.text and not toks[k + 1].ws:
+            add(k, "REASSIGNED-BINDING", "`%s%s` writes to its operand: increments and decrements are refused" % (t.text, t.text))
         if not (t.kind == "punct" and t.text == "=") or k == 0: continue
         nx = toks[k + 1] if k + 1 < n else None
         pv = toks[k - 1]
         if nx is not None and nx.kind == "punct" and nx.text in ("=", ">"): continue   # == === =>
-        if pv.kind == "punct" and pv.text in ("=", "!", "<", ">"): continue            # == != <= >=
+        if pv.kind == "punct" and pv.text in ("=", "!"): continue                       # == != (the second `=` of ===)
+        run, j = "", k - 1
+        while j >= 0 and toks[j].kind == "punct" and toks[j].text in OP_CHARS and len(run) < 3:
+            run = toks[j].text + run; j -= 1
+        if run in ("<", ">"): continue                                                  # <= >=
         if pv.kind == "punct" and pv.text in ("}", "]"):   # `const { a } = x` / `const [a] = x`: a declaration, not an assignment
             dd, m = 0, k - 1
             while m >= 0:
@@ -547,38 +562,9 @@ def assignments(toks, add, sc, handles):
                     if dd == 0: break
                 m -= 1
             if m > 0 and toks[m - 1].kind == "ident" and toks[m - 1].text in ("const", "let", "var"): continue
-        j = k - 1
-        if pv.kind == "punct" and pv.text in ("+", "-", "*", "/", "%", "&", "|", "^") and k >= 2: j = k - 2   # compound assignment
-        member, root = False, None
-        while j >= 0:
-            u = toks[j]
-            if u.kind == "ident":
-                root = j
-                if j >= 2 and toks[j - 1].kind == "punct" and toks[j - 1].text == "." and not (toks[j - 2].text == "." ): member = True; j -= 2; continue
-                break
-            if u.kind == "punct" and u.text == "]":
-                dd, m = 0, j
-                while m >= 0:
-                    if toks[m].kind == "punct" and toks[m].text == "]": dd += 1
-                    elif toks[m].kind == "punct" and toks[m].text == "[":
-                        dd -= 1
-                        if dd == 0: break
-                    m -= 1
-                if m <= 0 or toks[m - 1].kind not in ("ident",) and not (toks[m - 1].kind == "punct" and toks[m - 1].text in (")", "]")):
-                    add(k, "REASSIGNED-BINDING", "a destructuring assignment ([a, b] = ...): the names it overwrites are not written next to the value"); root = None; break
-                member = True; j = m - 1; continue
-            root = None
-            if u.kind == "punct" and u.text in ("}", ")"):
-                add(k, "REASSIGNED-BINDING", "an assignment whose target is not a plain name or member chain"); 
-            break
-        if root is None: continue
-        nm = toks[root].text
-        if root in sc.bindk: continue                                  # the declaration itself (`const x = ...`, a default)
-        if not member and nm in sc.first:
-            add(k, "REASSIGNED-BINDING", "`%s` is assigned after its declaration: a name keeps the one value the lint classified at its declaration" % nm)
-        elif nm in sc.first and sc.kind.get(nm) == "data": continue   # `spec.validator = ...` on plain data
-        else:
-            add(k, "REASSIGNED-BINDING", "an assignment to or into `%s`, which is a global, the database handle or a binding the lint did not classify as plain data" % nm)
+        if run == "" and toks[j].kind == "ident" and j in sc.bindk and not (j > 0 and toks[j - 1].text == "."): continue   # the initialiser of a declaration
+        target = toks[j].text if j >= 0 else "?"
+        add(k, "REASSIGNED-BINDING", "an assignment (`%s=`) to `%s` or to something the lint cannot resolve: a declared name is never assigned again, and nothing is written into a global, DECLARED, the handle or a member" % (run, target))
 RESERVED_NAMES = MONGOSH_GLOBALS | RUNNER_GLOBALS | EXTRA_DENY | FORBIDDEN_IDENTS | FREE_ALLOW | GLOBAL_ROOTS | INJECTED_ROOTS | JS_KEYWORDS | {"db", "DECLARED"}
 
 
@@ -700,7 +686,7 @@ def closed_world(toks, add, known_ops, sc):
             for nm, args, ix in calls:
                 if nm in HANDLE_MAKERS and not (len(args) == 1 and args[0].kind == "str"):
                     add(ix, "HANDLE-AS-VALUE", "%s() with a name that is not a string literal: the lint cannot tell which database or collection" % nm)
-            if calls and calls[-1][0] in HANDLE_MAKERS and not (k > 0 and toks[k - 1].text == "="):
+            if calls and calls[-1][0] in HANDLE_MAKERS and not (k >= 3 and toks[k - 1].text == "=" and toks[k - 2].kind == "ident" and toks[k - 3].kind == "ident" and toks[k - 3].text == "const"):
                 add(k, "HANDLE-AS-VALUE", "a chain that ends in a handle (%s(...)) is neither called nor bound by `const NAME = ...`" % calls[-1][0])
 
 
@@ -904,6 +890,23 @@ def lint_file(path, raw, declared, out):
                 string_form = len(first_) == 1 and first_[0].kind == "str"
                 if string_form:
                     cmd = first_[0].text   # db.items.runCommand("drop") runs { drop: "items" }: the string is the command name
+                    if len(parts) >= 2:
+                        # runCommand("name", options) runs { name: <collection>, ...options } (seen on mongosh 8.0.34: the options are MERGED into the command): build that object and judge it by the object-form path
+                        p1 = parts[1]
+                        if not p1 or p1[0].text != "{" or match_paren(p1, 0) != len(p1) - 1:
+                            add("DYNAMIC-COMMAND", i, "the options of runCommand(\"%s\", options) are not an object literal: they are merged into the command, and the lint cannot see what they hold" % cmd)
+                        else:
+                            ln_ = toks[i].line
+                            eq = [Tok("punct", "{", ln_), Tok("ident", cmd, ln_), Tok("punct", ":", ln_), Tok("str", "c", ln_), Tok("punct", ",", ln_)] + p1[1:-1] + [Tok("punct", "}", ln_)]
+                            sents, sprobs = obj_entries(eq, 1, len(eq) - 1)
+                            if sprobs:
+                                add("DYNAMIC-COMMAND", i, "the options of runCommand(\"%s\", options) cannot be resolved key by key: %s" % (cmd, sprobs[0][1]))
+                            else:
+                                for fr, fm in command_findings(cmd, eq): add(fr, i, fm)
+                                if cmd in ("aggregate",):
+                                    spv = next((eq[a:b] for key, _ks, a, b in sents if key == "pipeline"), None)
+                                    if spv is None or not spv or spv[0].text != "[" or match_paren(spv, 0) != len(spv) - 1:
+                                        add("AGG-WRITE-STAGE", i, "the pipeline of the aggregate command is not an array literal: the lint cannot see a $out or $merge stage in it")
                 else:
                     cmd = next((k for k, dpt, _ in allkeys if dpt <= 1), None)
                     if not first_ or first_[0].text != "{" or cmd is None or match_paren(first_, 0) != len(first_) - 1:
@@ -957,6 +960,10 @@ def lint_file(path, raw, declared, out):
                     a, l = lit(act), lit(lvl)
                     if a != "dynamic" and l != "dynamic" and a != "warn" and l != "moderate":
                         add("COLLMOD-VALIDATOR-NO-STAGING", i, "collMod validator with validationAction %s / validationLevel %s: enforced at once, without a warn or moderate stage first" % (a, l))
+        if name in ("createIndex", "createIndexes", "collMod") or "createIndexes" in keyset or "collMod" in keyset:
+            for k_, d_, ix_ in allkeys:
+                if k_ == "expireAfterSeconds":
+                    add("TTL-INDEX", i, "expireAfterSeconds makes the server DELETE documents older than the limit, in the background and in bulk: a TTL index is not a migration step")
         if name in NAME_CALLS:
             for pt in parts:
                 if len(pt) == 1 and pt[0].kind == "str" and pt[0].esc:
@@ -973,6 +980,13 @@ def lint_file(path, raw, declared, out):
             p0 = parts[0]
             if not p0 or p0[0].text != "[" or match_paren(p0, 0) != len(p0) - 1:
                 add("AGG-WRITE-STAGE", i, "the pipeline of aggregate() is not an array literal: the lint cannot see a $out or $merge stage in it")
+            if len(parts) >= 2:   # aggregate(pipeline, options): mongosh turns the option `out` into an $out stage (seen: it created the collection)
+                p1 = parts[1]
+                oents, oprobs = obj_entries(p1, 1, len(p1) - 1) if p1 and p1[0].text == "{" and match_paren(p1, 0) == len(p1) - 1 else (None, None)
+                if oents is None or oprobs:
+                    add("AGG-WRITE-STAGE", i, "the options of aggregate() are not an object literal the lint can read: the option `out` writes a collection")
+                elif any(key in ("out", "$out", "merge", "$merge") for key, _ks, _vs, _ve in oents):
+                    add("AGG-WRITE-STAGE", i, "the aggregate option `out` writes the result into a collection (an $out stage in disguise)")
         if name == "convertToCapped":
             add("CONVERT-TO-CAPPED", i, "convertToCapped deletes every document past the cap")
         if name == "reIndex":
