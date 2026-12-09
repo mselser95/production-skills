@@ -1,0 +1,40 @@
+# Pulsar alert rules. Thresholds are STARTING POINTS chosen for this module, not taken from an official document:
+# tune them per workload. Every metric used must be in required-metrics.txt (scripts/pulsar-check.sh), and every alert
+# has a promtool test and a RUNBOOK.md section. Metric names: a live scrape of 4.2.5 (see required-metrics.txt).
+groups:
+  - name: pulsar
+    rules:
+      - alert: PulsarDown
+        expr: up{job="pulsar"} == 0
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: "Pulsar broker not scraped (down, or the metrics token is rejected)"
+          runbook_url: "RUNBOOK.md#PulsarDown"
+      - alert: PulsarBacklogGrowing
+        expr: pulsar_subscription_back_log > 1000 and deriv(pulsar_subscription_back_log[10m]) > 0
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Subscription {{ $labels.subscription }} on {{ $labels.topic }} has a backlog over 1000 and rising"
+          runbook_url: "RUNBOOK.md#PulsarBacklogGrowing"
+      - alert: PulsarUnackedHigh
+        expr: pulsar_subscription_unacked_messages > 500 or pulsar_subscription_blocked_on_unacked_messages == 1
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Subscription {{ $labels.subscription }} on {{ $labels.topic }} holds many unacked messages or is blocked on them"
+          runbook_url: "RUNBOOK.md#PulsarUnackedHigh"
+      - alert: PulsarStorageHigh
+        expr: sum by (namespace) (pulsar_storage_size) > 3 * 1024 * 1024 * 1024
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "Namespace {{ $labels.namespace }} stores over 3 GiB (75% of the 4G retention of shop/orders: tune per namespace)"
+          runbook_url: "RUNBOOK.md#PulsarStorageHigh"
+      - alert: PulsarDeadLetters
+        expr: sum by (topic) (increase(pulsar_in_messages_total{topic=~".*-dlq"}[10m])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "Messages are arriving on dead-letter topic {{ $labels.topic }}"
+          runbook_url: "RUNBOOK.md#PulsarDeadLetters"
