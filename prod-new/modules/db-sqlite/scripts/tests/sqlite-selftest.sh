@@ -42,7 +42,7 @@ else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
-BEHAVIOUR_CASES=106
+BEHAVIOUR_CASES=300
 if [ -z "$CNT" ]; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
@@ -174,6 +174,14 @@ mut MIGRATION 'printf -- "-- migrate: may-delete items, stock_moves\\nCREATE TAB
 mut MIGRATION 'printf -- "-- migrate: maydelete items\\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\\n" > sqlite/migrations/0004_zz.sql'
 mut HYGIENE "mkdir sqlite/__pycache__ && touch sqlite/__pycache__/m.cpython-312.pyc"
 mut HYGIENE "touch sqlite/app.db"
+mut MIGRATION 'printf -- "-- note\\rCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "\\357\\273\\277PRAGMA user_version = 9;\\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\\n/* unterminated\\nCREATE TABLE yy (id INTEGER PRIMARY KEY) STRICT;\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "CREATE TEMP TABLE zz (id INTEGER PRIMARY KEY);\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "UPDATE schema_migrations SET checksum = \\"0\\";\\n" > sqlite/migrations/0004_zz.sql'
+mut MIGRATION 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\\n" > sqlite/migrations/0004_ZZ.SQL'
+mut EXPLAIN 'printf "import os\\nos._exit(134)\\n" > sqlite/gates/explain-check.py'
+mut EXPLAIN 'printf "import sys\\nsys.exit(0)\\n" > sqlite/gates/explain-check.py'
 mut STRICT 'printf "CREATE TABLE main.\"audit\" (id INTEGER PRIMARY KEY, note TEXT);\n" > sqlite/migrations/0004_audit.sql'
 mut FK 'printf "ALTER TABLE stock_moves ADD COLUMN ref_item INTEGER REFERENCES items (id);\n" > sqlite/migrations/0004_fk.sql'
 mut FK 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY, a INTEGER NOT NULL, FOREIGN KEY (a) REFERENCES items (id) ON DELETE CASCADE) STRICT;\n" > sqlite/migrations/0004_fk.sql'
@@ -224,11 +232,11 @@ bmut rebuild rebuild-declared-loss-allowed 'sub $M "t.lower() not in declared an
 bmut rebuild rebuild-orphaning-leaves-db-unchanged 'sub $M "if viol: raise RuntimeError" "if False: raise RuntimeError"'
 bmut rebuild rebuild-mode-applies 'sub $M "\"OFF\" if rebuild else \"ON\"" "\"ON\""'
 bmut rebuild rebuild-normal-mode-refused 'sub $M "hit = sorted(set(dropped_tables(text)) & referenced_tables(conn))" "hit = []"'
-bmut refuse refuse-commit-db-identical 'sub $M "if first in TXN_WORDS:" "if False:"'
-bmut refuse refuse-pragma-fk 'sub $M "elif first == \"PRAGMA\":" "elif first == \"PRAGMAX\":"'
-bmut refuse refuse-attach 'sub $M "(\"ATTACH\", \"DETACH\", \"VACUUM\")" "(\"DETACH\", \"VACUUM\")"'
+bmut refuse refuse-commit-db-identical 'sub $M "if first in TXN_WORDS:" "if False:" && sub $M "conn.set_authorizer(guard)" "pass" && sub $M "return f, \"UNKNOWN-STATEMENT\", " "return f, None, \"\" if 1 else "'
+bmut refuse refuse-pragma-fk 'sub $M "elif first == \"PRAGMA\":" "elif first == \"PRAGMAX\":" && sub $M "conn.set_authorizer(guard)" "pass" && sub $M "return f, \"UNKNOWN-STATEMENT\", " "return f, None, \"\" if 1 else "'
+bmut refuse refuse-attach 'sub $M "(\"ATTACH\", \"DETACH\", \"VACUUM\")" "(\"DETACH\", \"VACUUM\")" && sub $M "conn.set_authorizer(guard)" "pass" && sub $M "return f, \"UNKNOWN-STATEMENT\", " "return f, None, \"\" if 1 else " && sub sqlite/bootstrap/migrate_policy.py "conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)" "conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 10)"'
 bmut refuse refuse-dot 'sub $M "elif tk[0] == (\"p\", \".\"):" "elif False:"'
-bmut refuse refuse-load-extension 'sub $M "t[1].lower() == \"load_extension\"" "t[1].lower() == \"load_extensionx\""'
+bmut refuse refuse-load-extension 'sub $M "t[1].lower() == \"load_extension\"" "t[1].lower() == \"load_extensionx\"" && sub $M "conn.set_authorizer(guard)" "pass"'
 bmut refuse keywords-in-comments-strings-triggers-accepted 'sub $M "if first in TXN_WORDS:" "if any(w in st.upper() for w in TXN_WORDS):"'
 bmut race:two two-migrators-both-exit-0 'sub $M "applied = read_ledger(conn, fl, mdir)" "applied = {v: None for v in peek}"'
 bmut race:hook runner-signals-ready-and-locked 'sub scripts/tests/sqlite-migrate-runner.py "open(ready, \"a\").close()" "pass"'
@@ -243,10 +251,18 @@ bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.
     return fn()"'
 bmut race:retry retry-gives-up-with-a-clean-message 'sub $M "raise SystemExit(\"migrate: %s: the database stayed locked" "raise RuntimeError(\"migrate: %s: the database stayed locked"'
 bmut collector collector-missing-db-up-0 'sub sqlite/observability/collect.py "?mode=ro" "?mode=rwc"'
+# the policy group: a rule broken in the module turns its row red; a mutant that is not caught, a broken control and a no-op edit are all caught by the harness itself
+bmut policy policy-row-s-bom 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufeff\" in text: probs.append(" "if False: probs.append("'
+bmut policy policy-harness-control-every-row-ok 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufeff\" in text: probs.append(" "if False: probs.append("'
+bmut policy policy-mutant-guard-allows-pragma 'sub scripts/tests/sqlite-policy-mutants.py "\"g-pragma\")," "\"g-function-allowed\"),"'
+bmut policy policy-harness-selfcheck-noop-edit-is-reported-survived 'sub scripts/tests/sqlite-policy-mutants.py "\"P = _load_policy()  \", \"s-bom\")" "\"P = None\", \"s-bom\")"'
 bmut seed:hard seed-hard-schema-seeded 'sub $G "if r[6] == 0]" "if True]"'
 bmut seed:unseedable seed-unseedable-table-in-a-query-fails-with-hint 'sub $G "if t_ in unseeded:" "if False:"'
 bmut seed:unseedable seed-file-supplies-the-rows 'sub $G "\"seed\", t + \".sql\"" "\"seedx\", t + \".sql\""'
 bmut seed:plan plan-table-not-listed-fails 'sub $G "if t_ not in hot and t_ not in scanok:" "if False:"'
+bmut seed:plan plan-uses-must-be-an-index-the-plan-names 'sub $G "if u not in used:" "if False:"'
+bmut seed:plan plan-automatic-index-counts-as-a-scan 'sub $G "auto = \" USING AUTOMATIC \" in p" "auto = False"'
+bmut seed:plan plan-automatic-index-waived-by-scan-ok 'sub $G "if exp.get(\"allow-scan\") == \"yes\" or tab in scanok: continue" "if exp.get(\"allow-scan\") == \"yes\": continue"'
 bmut seed:scanok scan-ok-without-reason-fails 'sub $G "if not why.strip(): fail(" "if False: fail("'
 batchpair batch-isolation ':'
 batchpair batch-isolation ':' same patch

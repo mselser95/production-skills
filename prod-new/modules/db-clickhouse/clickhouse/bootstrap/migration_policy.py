@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """migration_policy.py - the ONE classifier for a migrations directory. Two callers, one verdict:
-  * scripts/clickhouse-check.sh imports classify() (the hermetic check);
-  * clickhouse/bootstrap/migrate.sh (the runner) runs `python3 -I migration_policy.py DIR` BEFORE it connects to anything; where the
-    runner's image has no python3, dc() in lib.sh runs it on the host and hands the runner a RECEIPT (sha256 over this file and every
-    migration, `--receipt DIR`) that the runner recomputes with sha256sum; no valid receipt, no run.
+  * scripts/clickhouse-check.sh imports verdict() (the hermetic check);
+  * the compose `policy` service (a python image: the pinned ClickHouse image has none) runs `python3 -I -B migration_policy.py --verdict DIR VERDICT_FILE`:
+    it removes any earlier verdict, classifies DIR and, ONLY when every file is accepted, writes VERDICT_FILE atomically: line 1 is `<sha256 of THIS file>  migration_policy.py`,
+    then one `<sha256>  <name>` line per migration, hashed from the exact bytes that were classified. clickhouse/bootstrap/migrate.sh (the runner) opens no session
+    unless that verdict exists, names the policy file it has mounted and matches every file it is about to apply.
 Allowlist over the PARSED statement (a token stream: whitespace, comments and line breaks never matter). Usage:
-  migration_policy.py DIR            exit 0 clean / 1 findings / 2 the policy could not judge (unreadable, undecodable, no migration), one 'REFUSE: policy: <rule>: <why>' line per finding on stderr
-  migration_policy.py --receipt DIR  prints the receipt on success, same refusals otherwise
+  migration_policy.py DIR                      exit 0 / 1 / 2, one 'REFUSE: statements: <why> [<rule>]' line per finding on stderr; writes nothing
+  migration_policy.py --verdict DIR VERDICT    the same, and on exit 0 only, the verdict file; exit 1 findings, exit 2 the policy could not judge
 """
 import hashlib, os, re, sys
 
@@ -425,54 +426,78 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
     return errs, {"tables": tables, "orderby": orderby, "projections": projections, "skip_idx": skip_idx, "guard_of": guard_of, "mig_txt": mig_txt}
 
 
-def receipt(d, files):
-    """sha256 over, in order, the classifier and every migration, each as name NUL byte-length NUL content NUL (renaming, adding, or moving bytes
-    across a file boundary changes it). migrate.sh recomputes the same stream with sha256sum."""
-    h = hashlib.sha256()
-    for name, path in [("migration_policy.py", os.path.abspath(__file__))] + [(f, os.path.join(d, f)) for f in sorted(files)]:
-        blob = open(path, "rb").read(); h.update(name.encode() + b"\0" + str(len(blob)).encode() + b"\0" + blob + b"\0")
-    return h.hexdigest()
+class SelfError(Exception):
+    """the policy could not judge (nothing to classify, or a file it cannot read): never a pass, never a finding; exit status 2"""
 
 
-class SelfError(Exception): pass
-
-
-def read_dir(d):
-    """{name: text} of every *.sql in d, read ONE way for every caller (strict UTF-8, no newline translation). A directory that cannot be read,
-    a file that cannot be decoded, a *.sql that is a directory, a file with no statement at all, or no migration at all is a SelfError."""
+def read_dir(d, digests=None):
+    """{name: text} of every *.sql in d, read ONE way for every caller (strict UTF-8, no newline translation). When `digests` is a dict it receives name -> sha256 of the
+    EXACT bytes classified. A directory that cannot be read, a file that cannot be decoded, a *.sql that is a directory, a file with no statement, or no migration
+    at all is a SelfError."""
     try: names = sorted(f for f in os.listdir(d) if f.endswith(".sql"))
     except OSError as e: raise SelfError("cannot list %s: %s" % (d, e))
     if not names: raise SelfError("no migration files in %s" % d)
     files = {}
     for f in names:
         try:
-            with open(os.path.join(d, f), encoding="utf-8", errors="strict", newline="") as fh: files[f] = fh.read()
+            with open(os.path.join(d, f), "rb") as fh: raw = fh.read()
+            files[f] = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError) as e: raise SelfError("cannot read %s as UTF-8: %s" % (f, e))
+        if digests is not None: digests[f] = hashlib.sha256(raw).hexdigest()
         if not lex(files[f])[0] and not lex(files[f])[1]: raise SelfError("%s holds no statement (empty or only comments)" % f)
     return files
 
 
-def verdict(d, min_ttl=MIN_TTL_DAYS):
-    """(rc, errs, facts, names): rc 0 clean, 1 findings, 2 the policy could not judge (a SelfError). The runner (main) and the check
+def verdict(d, min_ttl=MIN_TTL_DAYS, digests=None):
+    """(rc, errs, facts, names): rc 0 clean, 1 findings, 2 the policy could not judge (a SelfError). The runner's policy service (main) and the check
     (clickhouse-check.sh) both call exactly this."""
-    try: files = read_dir(d)
+    try: files = read_dir(d, digests)
     except SelfError as e: return 2, [("POLICY", "P-SELF: %s" % e)], None, []
     errs, facts = classify(files, min_ttl)
     return (1 if errs else 0), errs, facts, sorted(files)
 
 
+def verdict_text(digests, names):
+    """the verdict file: the policy file's own sha256 first, then one `sha256  name` line per migration, in name order"""
+    with open(os.path.abspath(__file__), "rb") as fh: me = hashlib.sha256(fh.read()).hexdigest()
+    return "%s  migration_policy.py\n" % me + "".join("%s  %s\n" % (digests[f], f) for f in names)
+
+
+def remove_stale(path):
+    """a verdict of an earlier run never survives: removed BEFORE anything is classified"""
+    for q in (path, path + ".tmp"):
+        try: os.unlink(q)
+        except FileNotFoundError: pass
+
+
 def main(argv):
-    want = bool(argv) and argv[0] == "--receipt"
-    d = argv[1] if want and len(argv) > 1 else (argv[0] if argv and not want else "")
-    if not d or not os.path.isdir(d): print("REFUSE: policy: usage: migration_policy.py [--receipt] DIR", file=sys.stderr); return 2
-    rc, errs, _, names = verdict(d)
-    if rc == 2:
-        for rule, msg in errs: print("REFUSE: policy: %s [%s]" % (msg, rule), file=sys.stderr)
+    """exit 0 clean, 1 findings, 2 the policy could not judge (SelfError, an internal exception, usage). With --verdict, only exit 0 leaves a verdict file."""
+    want = len(argv) == 3 and argv[0] == "--verdict"
+    if not (want or len(argv) == 1) or not os.path.isdir(argv[1] if want else argv[0]):
+        print("REFUSE: policy: usage: migration_policy.py DIR | --verdict DIR VERDICT_FILE", file=sys.stderr); return 2
+    d = argv[1] if want else argv[0]
+    try:
+        if want: remove_stale(argv[2])
+        digests = {}
+        rc, errs, _, names = verdict(d, MIN_TTL_DAYS, digests)
+        if rc == 2:
+            for rule, msg in errs: print("REFUSE: policy: %s [%s]" % (msg, rule), file=sys.stderr)
+            return 2
+        for rule, msg in errs: print("REFUSE: statements: %s [%s]" % (msg, rule), file=sys.stderr)
+        if errs: return 1
+        if want:
+            tmp = argv[2] + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(verdict_text(digests, names)); fh.flush(); os.fsync(fh.fileno())
+            os.replace(tmp, argv[2])
+            print("policy: %d migrations accepted, verdict written" % len(names))
+        return 0
+    except Exception as e:  # noqa: BLE001 - fail closed on anything, name it, leave no verdict
+        print("REFUSE: policy: P-SELF: internal error %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        if want:
+            try: remove_stale(argv[2])
+            except OSError: pass
         return 2
-    for rule, msg in errs: print("REFUSE: statements: %s [%s]" % (msg, rule), file=sys.stderr)
-    if errs: return 1
-    if want: print(receipt(d, names))
-    return 0
 
 
 if __name__ == "__main__": sys.exit(main(sys.argv[1:]))

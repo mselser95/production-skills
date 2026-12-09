@@ -110,23 +110,41 @@ CREATE MATERIALIZED VIEW / ALTER TABLE on `app.x`; every ALTER action is classif
 `PARTITION BY`, `ORDER BY`, `TTL` are parsed, not matched; function calls are an allowlist). What denylists remain, and why: the statement-keyword list (`DROP`, `GRANT`, `SYSTEM`, ...) and the `app_meta` / `system` / `DEFINER` / `SECURITY` name check stay as
 defence in depth with named messages, never as the control: the head allowlist and the `APP_DB` positions decide, and a backslash-spelled name cannot reach either
 list. There is no suppression syntax and no environment switch
-that turns a rule off; `MIGRATE_POLICY_MODE=receipt` only makes the runner stricter. Exit status: 0 clean, 1 findings, 2 the policy could not judge
+that turns a rule off. Exit status: 0 clean, 1 findings, 2 the policy could not judge
 (unreadable or undecodable file, a file with no statement, no migration, a `.sql` that is a directory); the runner and the check read the files through
-the same function (`verdict`), and the runner, `dc()` and the live script all stop on any nonzero status.
+the same function (`verdict`), and the policy service, the runner and the live script all stop on any nonzero status (see below).
 
 What this policy does NOT catch: it is a text classifier, not the server's parser. The lexer rules above were read in the pinned tag's source, not
 observed on a running server (none was started). The skipped Unicode whitespace set (`skipWhitespacesUTF8`) was not read: the policy refuses non-ASCII
 outside literals instead. Expressions are checked for forbidden calls, subqueries and table references, not for cost (a `DEFAULT` that is slow to
 evaluate, a skip index over a huge expression). A column `DEFAULT`/`MATERIALIZED` is metadata until a merge or `MATERIALIZE COLUMN`. A
 `CREATE TABLE IF NOT EXISTS` on a name that already exists with another shape is a no-op on the server and not detected. The names `events` /
-`events_hourly` are the only ones with a declared `ORDER BY` prefix. A forged receipt (see below) is a plain hash. The policy cannot see what is
+`events_hourly` are the only ones with a declared `ORDER BY` prefix. The policy cannot see what is
 already on the server: a table created outside migrations.
 
-The pinned ClickHouse image has no python3 and the job needs `clickhouse-client`, which no python image carries; a second pinned job image would
-carry its own digest, lock and attack surface for this one step, so the job takes a RECEIPT instead: `dc()` (lib.sh) classifies on the host and
-passes `MIGRATE_POLICY_RECEIPT`, a sha256 over `name NUL length NUL content NUL` of the classifier and every migration, which the runner recomputes.
-What a matching receipt PROVES: the files the runner sees are byte for byte (names and boundaries included) the files the host classified. What it
-does NOT prove: that anyone classified them. It is a plain hash, so anyone who can set the job's environment can compute a receipt for a set the
-classifier refuses. The remaining barrier is the grants of `r_migrator`: CREATE TABLE, CREATE VIEW (needed: the allowlist permits exactly one
-materialized view per target), ALTER ADD COLUMN/INDEX/PROJECTION, MATERIALIZE INDEX/PROJECTION, COMMENT COLUMN, and SELECT/INSERT on `app.*` (a view reads
-its source and writes its target). Nothing a refused statement needs beyond those is granted. A host or image with python3 needs no receipt.
+### What enforces the migration policy
+
+- The compose service `policy` (`compose.yml`; a digest-pinned python image from `image.lock`, because the pinned ClickHouse image has no python3; `network_mode: none`,
+  read-only root, non-root, `cap_drop: ALL`, `no-new-privileges`, no secrets) runs `bootstrap/migration_policy.py --verdict` over the mounted `migrations/`. It deletes any
+  verdict of an earlier run FIRST, classifies, and only when every file is accepted writes the verdict (temp file, then rename): its own sha256, then `sha256  name` for
+  each file, hashed from the exact bytes it classified. On a finding (exit 1) or a self-error (exit 2: empty directory, undecodable file, internal error) it writes
+  nothing and the service exits non-zero. It is the ONLY service that mounts the `policy_verdict` volume read-write.
+- `bootstrap` depends on `policy` with `service_completed_successfully` (so a refused migration set never starts the bootstrap job at all: no role, no ledger) and mounts the
+  volume `:ro`. `bootstrap/migrate.sh` (the gate, before its first client config and database session) fails closed unless the verdict exists, is non-empty, was written by
+  the very `migration_policy.py` it has mounted, lists EXACTLY the files present (a file without an entry, or an entry without a file, is refused) and every file hashes
+  to its entry. It then takes ONE private copy of each file (a 0600 file on its tmpfs) and uses only the copy from there on: the hash it checks, the checksum it compares with the ledger and
+  the bytes it sends are the copy's, so a mounted file swapped after the check is not what reaches the server. It never reads an environment variable for this
+  (`MIGRATE_POLICY_RECEIPT` and `MIGRATE_POLICY_MODE` no longer exist; the check fails if either returns). The ledger checksum rules are unchanged.
+- Run `dc.sh ... run --rm bootstrap` (compose starts the `policy` dependency first) after any change to `migrations/`. A policy container that already completed may not be re-run;
+  that does not matter for safety: a stale verdict lists a different file set or different hashes and the runner refuses it. The runner's refusal is the guarantee, not the ordering.
+- The selftest drives the real `migrate.sh` against a fake client (no server): a refused or self-errored set leaves no verdict and the client is never called; a clean set is applied
+  byte for byte; a missing, empty, stale, short, long, malformed or hash-mismatched verdict is refused; a forged old receipt variable changes nothing; a mounted file rewritten
+  at the ledger read is not what is sent. Each has a detector-level mutation (an edit of a temp copy of the runner that must change the verdict). The compose rules (exact volume
+  lists, key allowlist, digest pin, `network_mode: none`, the dependency condition) are static check rules with their own mutation cases.
+- Not caught by the policy: whatever the allowlist grammar permits (it judges statements, not intent or data volume); anything outside `migrations/*.sql`; and the grants of
+  `r_migrator` bound what an accepted statement can do: CREATE TABLE, CREATE VIEW (needed: the allowlist permits exactly one materialized view per target), ALTER ADD
+  COLUMN/INDEX/PROJECTION, MATERIALIZE INDEX/PROJECTION, COMMENT COLUMN, and SELECT/INSERT on `app.*` (a view reads its source and writes its target). `init.sh` creates roles and the
+  ledger as `ch_admin` before it calls the runner; the compose dependency is what keeps that from happening for a refused set.
+- Not defended against: whoever controls `compose.yml`, the mounted `bootstrap/` directory (policy, runner, `lib.sh`, `init.sh`), the mounted `migrations/` directory, or the `policy_verdict`
+  volume (in practice the operator of the Docker host) can bypass or replace the gate; the boundary is the same as for the runner itself. The verdict is a file, not a signature.
+  Not proven here: the live lane (a real compose run with a real server and Docker volume permissions) was not run for this change.

@@ -30,5 +30,5 @@ mutant "quota deleted" sub bootstrap/10-roles.sql 'CREATE QUOTA OR REPLACE q_app
 mutant "classifier: second-MV rule neutered" sub bootstrap/migration_policy.py 'if len(fs) > 1: fail("SCHEMA"' 'if False: fail("SCHEMA"'
 mutant "classifier: guard/table equality neutered" sub bootstrap/migration_policy.py 'if len(gms) != 1 or gms[0].lower() != tn:' 'if False:'
 # shellcheck disable=SC2016  # the anchor is literal text of migrate.sh
-mutant "runner: receipt comparison neutered" sub bootstrap/migrate.sh '[ "$MIGRATE_POLICY_RECEIPT" = "$want" ]' 'true'
+mutant "runner: verdict file listing check neutered" sub bootstrap/migrate.sh '[ "${vnames[*]-}" = "${names[*]}" ] &&' 'true &&'
 echo "$ok ok, $bad failed"; [ "$bad" -eq 0 ]

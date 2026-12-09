@@ -55,9 +55,63 @@ real row counts and `ANALYZE` statistics change the planner's choice. The gate c
 scan, a temp sort); it does not prove production latency. Re-check a hot query on a copy of production data
 (`EXPLAIN QUERY PLAN` after `ANALYZE`) when its table is large or skewed.
 
+A `SEARCH ... USING AUTOMATIC INDEX` plan row is treated as a scan of that table (SQLite builds a throwaway index on every execution,
+which reads the whole table), and `uses:` must be an index the plan really names (`USING [COVERING] INDEX x`), not a word that happens to
+appear in it. The check also fails when the gate crashes, is killed or exits 0 without its `explain-check: N queries ok` line.
+
+## Migrations: what is enforced, and by what
+
+`bootstrap/migrate.py` is the one runner; `bootstrap/migrate_policy.py` holds the lexer, the splitter and the engine guard. The module check
+(`scripts/sqlite-check.sh`, rule MIGRATION) and the runner call the SAME function, `migrate.validate_bytes`, on the bytes of the file, and the
+runner calls it again on the exact bytes it is about to execute (a file changed after the first pass is judged again). Three layers:
+
+1. **Text rules** (refused whichever way the engine would read the text): invalid UTF-8; a byte-order mark (SQLite treats U+FEFF as whitespace,
+   a reader does not, so `BOM + PRAGMA` used to walk past a first-word check); NUL and every other control character except TAB, LF, CR before LF
+   and form feed; a lone CR (a `--` comment ends only at LF, so a CR-terminated file is one comment and nothing runs, yet the ledger said
+   applied); an unterminated `/*` (SQLite runs it to the end of the file) or quote or `[`; a character that is not an SQLite token; a file with
+   no statement; a last statement without `;`.
+2. **Tokenizer policy** (precise messages; one real lexer, SQLite's lexical rules, used by the runner, the check and explain-check). Statement
+   boundaries come from the engine itself (`sqlite3.complete_statement` at every `;` the lexer finds, so a trigger body is one statement) and
+   the lexer is cross-checked against it: a piece in which the engine would end a statement earlier than the lexer is refused. Closed world, the
+   ALLOWLIST of statement heads: `CREATE [UNIQUE] INDEX|TABLE|VIEW|TRIGGER`, `ALTER TABLE`, `DROP TABLE|INDEX|VIEW|TRIGGER`, `INSERT`, `REPLACE`,
+   `UPDATE`, `DELETE` (also behind `WITH`). Everything else is a named refusal: `TXN` (BEGIN, COMMIT, END, ROLLBACK, SAVEPOINT, RELEASE), `PRAGMA`,
+   `ATTACH`, `DETACH`, `VACUUM`, a dot command, `TEMP-OBJECT`, `VIRTUAL-TABLE`, `EXPLAIN`, a bare `SELECT`/`VALUES`, `ANALYZE`, `REINDEX`,
+   `UNKNOWN-STATEMENT`. Any name `schema_migrations` or `sqlite_*` (bare or quoted) is refused (`LEDGER`), and so are `load_extension`,
+   `readfile`, `writefile`, `edit`, `fts3_tokenizer`, `zipfile` anywhere in a statement, trigger and view bodies included (`FUNCTION`).
+   One statement may be allowed for `SELECT`, `ANALYZE` or `REINDEX` only, by a comment alone on the line(s) directly before it:
+   `-- policy-allow: RULE reason` (a reason is mandatory; one rule, one statement; the runner prints the count of suppressions it applied).
+   An unknown rule, a missing reason, a suppression the statement does not need, one after the statement started, or one after the last
+   statement is itself a finding.
+3. **Engine guard** (the primary control: it sees what the engine will do, so no lexing difference can fool it): an `sqlite3` authorizer is
+   installed around every statement of a migration file and allows only CREATE/DROP of TABLE, INDEX, VIEW, TRIGGER, ALTER TABLE, SELECT,
+   READ, INSERT, UPDATE, DELETE, and functions on an allowlist (`abs avg ceil changes char coalesce count date datetime floor format glob
+   group_concat hex ifnull iif instr json* julianday last_insert_rowid length like lower ltrim max min nullif printf quote random randomblob
+   replace round rtrim sign strftime substr sum time total trim typeof unicode unixepoch upper zeroblob` and a few more, see
+   `FUNC_ALLOW`). It denies TRANSACTION, SAVEPOINT, PRAGMA (except the `quick_check` an ALTER issues itself), ATTACH, DETACH, ANALYZE and
+   REINDEX (unless suppressed; the REINDEX a CREATE INDEX issues itself is fine), every TEMP object, virtual tables, writes to the ledger,
+   writes to `sqlite_*` outside CREATE/ALTER/DROP/ANALYZE, and any function not on the list. The refusal names what was denied.
+
+On the runner's connection: `enable_load_extension(False)`, `SQLITE_DBCONFIG_DEFENSIVE` (no `writable_schema`), `SQLITE_LIMIT_ATTACHED` 0
+(each only where this python has the API; the CI image's python 3.14 / SQLite 3.46.1 has all three) and `PRAGMA trusted_schema = OFF` whatever
+the pragma file says. The pragma file itself is not a script: only `PRAGMA name = value;` lines with an allowed name and value are read.
+The database path must be a plain file path: empty, `:memory:`, `file:` URIs (`mode=`, `vfs=`, `cache=` change the engine), a directory, a
+FIFO or a path whose directory does not exist are refused (the runner would otherwise open a private temporary database and report success).
+The migrations directory holds only `NNNN_name.sql` regular files and `README.md`: a stray (`.SQL`, `.bak`), a directory or symlink named like
+a migration, a missing directory or an empty one is refused. Exit codes: 0 applied, 1 a refusal or finding, 2 usage or self-error (bad path,
+unreadable file, a missing install file, a crash). Each file is applied inside one `BEGIN IMMEDIATE` with its ledger row and `user_version`
+(DDL is transactional): a failing statement, or a SIGKILL half way, leaves neither the earlier statements nor the ledger row.
+
+What this does NOT catch: a function that is not on the denylist but is used inside a trigger or view body is not vetted by the allowlist
+(the CREATE TRIGGER statement is what the guard sees, the body runs later; the denylist above is the static answer, and
+`trusted_schema=OFF` on the application connection is the runtime one); data content (an `UPDATE` that sets every price to 0 is legal SQL; only
+row COUNTS are compared); a migration that is correct SQL and wrong; `DROP INDEX`/`DROP VIEW` of something an application needs; a SQLite or python
+without those APIs (only the CI image's python 3.14 with SQLite 3.46.1 is proven: where the three hardening calls are missing they are skipped silently and the
+guard and the tokenizer remain); a hostile `--pragmas` or `--dir` argument the operator chose (they are checked, not
+trusted, but the operator owns the machine); two runners on a filesystem whose locks are not honoured (not tested here: only local files were).
+
 ## Layout
 
-`pragmas.sql` (the connection contract, machine-read) - `CLIENT.md` (why each pragma) - `migrations/` + `bootstrap/migrate.py` -
+`pragmas.sql` (the connection contract, machine-read) - `CLIENT.md` (why each pragma) - `migrations/` + `bootstrap/migrate.py` (+ `migrate_policy.py`) -
 `queries/` + `gates/explain-check.py` - `backup/` - `observability/` (collector, required metrics, alerts, runbook).
 Make targets: `check-fast` (static + plan gate, seconds), `verify` (adds the mutation selftest and promtool rule tests, docker for
 promtool only), `test` (the live stress demo, python3 only).

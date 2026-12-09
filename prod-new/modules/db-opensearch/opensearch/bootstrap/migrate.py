@@ -20,9 +20,11 @@ guard.index EQUALS the object the operation touches, the run has --destructive -
 or any other status is a refusal) is <= min(max_docs, N). The classifier is bootstrap/classify.py, shared with scripts/opensearch-check.sh.
 Exit codes: 0 ok, 1 an op failed (or a 2xx whose body reports a failure, or the cluster did not answer, or a classification read was not 200/404),
 2 usage/validation (every refused file, directory entry, JSON shape), 3 lock held, 4 checksum drift or ledger/directory mismatch, 5 destructive refused, 6 dirty.
+The lock is released with if_seq_no/if_primary_term (a conflict = not ours, exit non-zero, the first failure's code is kept).
 The runner and scripts/opensearch-check.sh call the SAME list_files, load and validate (this file) with the same bootstrap/classify.py and conf/migration-limits.json.
 """
 import argparse
+import http.client
 import hashlib
 import json
 import os
@@ -74,8 +76,15 @@ def load(unit, path):
         die(2, "%s: cannot load (%s: %s)" % (path, type(e).__name__, str(e)[:120]))
 
 
+def _bounded(path):
+    """Read a file only after its size passed the pinned ceiling (stat first: an oversized file is never read whole)."""
+    if os.path.getsize(path) > K.LIMITS["max_file_bytes"]:
+        die(2, "%s: too large: %d bytes, the pinned ceiling is %d" % (path, os.path.getsize(path), K.LIMITS["max_file_bytes"]))
+    return open(path, "rb").read()
+
+
 def _load(unit, path):
-    raw = open(path, "rb").read()
+    raw = _bounded(path)
     try:
         doc = K.strict_loads(raw)
     except K.Refuse as e:
@@ -95,7 +104,7 @@ def _load(unit, path):
             bf = os.path.realpath(os.path.join(unit, op["body_file"]))
             if not bf.startswith(os.path.realpath(unit) + os.sep) or not bf.endswith(".json") or not os.path.isfile(bf):
                 die(2, "%s: body_file %r is not an existing .json file inside the unit directory" % (path, op["body_file"]))
-            b = open(bf, "rb").read()
+            b = _bounded(bf)
             h.update(b)
             try:
                 op = dict(op, body=K.strict_loads(b))
@@ -133,20 +142,49 @@ def read(c, path):
     return s, r
 
 
-def answer_problem(s, r):
+ACK_KINDS = ("component_template", "index_template", "create_index", "aliases", "add_mapping", "update_settings", "snapshot_repo")
+
+
+def answer_problem(s, r, kind=None):
     """Why a reply is NOT a success (None when it is). HTTP < 300 is necessary, not sufficient: OpenSearch answers 200 with a failure inside the body
-    (`acknowledged: false`, `failures: [...]` of a reindex, `errors: true`, `timed_out: true`, `shards_acknowledged: false`), and a proxy answers 200 with HTML."""
+    (`acknowledged: false`, `failures: [...]` of a reindex, `errors: true`, `timed_out: true`, `shards_acknowledged: false`), and a proxy answers 200 with HTML.
+    Strict about TYPES: only the JSON boolean true is an acknowledgement ("false", 1, null and a missing key are not), and a field that is present
+    must have the shape it has in a success (errors/timed_out: false; failures: [] or false; _shards an object with failed: 0)."""
     if s >= 300:
         return "HTTP %s" % s
     if not isinstance(r, dict):
         return "the answer is not a JSON object"
-    if r.get("acknowledged") is False or r.get("shards_acknowledged") is False:
-        return "the answer says it was not acknowledged"
-    if r.get("errors") is True or r.get("timed_out") is True or r.get("failures"):
-        return "the answer reports errors / failures / a timeout"
-    if (r.get("_shards") or {}).get("failed"):
-        return "the answer reports failed shards"
+    if kind in ACK_KINDS and r.get("acknowledged") is not True or "acknowledged" in r and r["acknowledged"] is not True:
+        return "the answer says it was not acknowledged (acknowledged is not the JSON boolean true)"
+    if kind == "create_index" and r.get("shards_acknowledged") is not True or "shards_acknowledged" in r and r["shards_acknowledged"] is not True:
+        return "the answer says it was not acknowledged (shards_acknowledged is not the JSON boolean true)"
+    if kind == "reindex" and (r.get("failures") != [] or r.get("timed_out") is not False):
+        return "the answer reports errors / failures / a timeout (a reindex must answer failures [] and timed_out false)"
+    for k in ("errors", "timed_out"):
+        if k in r and r[k] is not False:
+            return "the answer reports errors / failures / a timeout (%s is not the JSON boolean false)" % k
+    if "failures" in r and r["failures"] != [] and r["failures"] is not False:
+        return "the answer reports errors / failures / a timeout (failures is not [] or false)"
+    if "failed_indices" in r and r["failed_indices"] != []:
+        return "the answer reports errors / failures / a timeout (failed_indices is not [])"
+    if "_shards" in r:
+        sh = r["_shards"]
+        if not isinstance(sh, dict) or ("failed" in sh and (type(sh["failed"]) is not int or sh["failed"] != 0)):
+            return "the answer reports failed shards (or a malformed _shards)"
     return None
+
+
+def shape(r, *spec):
+    """r[k1][k2]...: every step must exist with the type the step names, else Unreadable (a malformed answer is never read as a value).
+    spec items: ("key", type) with type dict/list/int/str; ints never accept a bool."""
+    cur = r
+    for key, typ in spec:
+        if not isinstance(cur, dict) or key not in cur:
+            raise Unreadable("the answer lacks %r" % key)
+        cur = cur[key]
+        if not isinstance(cur, typ) or (typ is int and isinstance(cur, bool)):
+            raise Unreadable("the answer's %r is not a %s" % (key, typ.__name__))
+    return cur
 
 
 def lowering(c, kind, obj, op, created=()):
@@ -243,20 +281,32 @@ def main():
     while True:
         s, r = c.call("PUT", "/%s/_create/_lock?refresh=true" % LEDGER, {"owner": "pid%d" % os.getpid(), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         if s in (200, 201):
+            try:  # the lock's identity: only a DELETE carrying it may remove it, so a lock another runner took after an --unlock is never ours to drop
+                own = (shape(r, ("_seq_no", int)), shape(r, ("_primary_term", int)))
+            except Unreadable as e:
+                die(1, "the lock was created but its answer is malformed (%s): it cannot be released safely; --unlock clears it" % e)
             break
         if s != 409 or time.time() >= deadline:
             die(3 if s == 409 else 1, "lock not acquired (HTTP %s): another migrator holds it; --unlock clears a crashed run's lock" % s)
         time.sleep(0.5)
     if a.after_lock:
         open(a.after_lock, "w").close()
-    try:
+    def work():
         if a.hold:
             time.sleep(a.hold)
         c.call("POST", "/%s/_refresh" % LEDGER)
         s, r = c.call("POST", "/%s/_search" % LEDGER, {"size": 1000, "track_total_hits": True, "query": {"bool": {"must_not": {"ids": {"values": ["_lock"]}}}}})
-        led = {h["_id"]: h["_source"] for h in r["hits"]["hits"]} if s == 200 and isinstance(r, dict) else die(1, "cannot read the ledger: %s" % s)
-        if r["hits"]["total"]["value"] > len(led):
-            die(1, "the ledger holds %s rows and only %d were read: a partial ledger would re-run applied files" % (r["hits"]["total"]["value"], len(led)))
+        if s != 200:
+            die(1, "cannot read the ledger: %s" % s)
+        try:
+            hits, total = shape(r, ("hits", dict), ("hits", list)), shape(r, ("hits", dict), ("total", dict), ("value", int))
+            if not all(isinstance(h, dict) and isinstance(h.get("_id"), str) and isinstance(h.get("_source"), dict) for h in hits):
+                raise Unreadable("a ledger hit lacks _id / _source")
+        except Unreadable as e:
+            die(1, "cannot read the ledger: a malformed answer (%s); nothing was written" % e)
+        led = {h["_id"]: h["_source"] for h in hits}
+        if total > len(led):
+            die(1, "the ledger holds %s rows and only %d were read: a partial ledger would re-run applied files" % (total, len(led)))
         planned = {f[:4]: f for f, *_ in plan}
         for ver, row in sorted(led.items()):  # the ledger and the directory must tell ONE story
             if ver not in planned:
@@ -279,7 +329,7 @@ def main():
                 except Unreadable as e:
                     die(1, "%s: cannot classify %s %s: %s; an unanswered read is never taken as 'absent'" % (f, op["method"], op["path"], e))
                 except (KeyError, TypeError, ValueError, AttributeError, IndexError, StopIteration) as e:
-                    die(2, "%s: cannot classify %s %s against the cluster (%s: %s)" % (f, op["method"], op["path"], type(e).__name__, e))
+                    die(1, "%s: cannot classify %s %s against the cluster (%s: %s): a malformed answer, nothing was written" % (f, op["method"], op["path"], type(e).__name__, e))
                 if kind == "create_index":
                     made.add(obj)
                 if not why:
@@ -293,27 +343,31 @@ def main():
                 s2, r2 = c.call("GET", "/%s/_count" % tgt)
                 if s2 != 200:
                     die(5, "%s: cannot count %s (HTTP %s): a missing or unreadable object is a refusal, not a pass" % (f, tgt, s2))
-                if r2["count"] > min(g["max_docs"], a.expect_docs):
-                    die(5, "%s: %s holds %s documents, above min(guard.max_docs %s, --expect-docs %s): refused" % (f, tgt, r2["count"], g["max_docs"], a.expect_docs))
+                try:
+                    n = shape(r2, ("count", int))
+                except Unreadable as e:
+                    die(1, "%s: cannot count %s: a malformed answer (%s); nothing was written" % (f, tgt, e))
+                if n > min(g["max_docs"], a.expect_docs):
+                    die(5, "%s: %s holds %s documents, above min(guard.max_docs %s, --expect-docs %s): refused" % (f, tgt, n, g["max_docs"], a.expect_docs))
             now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             led_doc = {"version": ver, "name": f, "checksum": cks, "status": "started", "started_at": now}
             s, r = c.call("PUT", "/%s/_doc/%s?refresh=true" % (LEDGER, ver), led_doc)
             if s not in (200, 201):
                 die(1, "ledger write failed: %s" % s)
-            for op in ops:
+            for op, (kind, _obj) in zip(ops, kinds):
                 path = op["path"]
                 if path.startswith("/_plugins/_ism/policies/"):  # an update needs the current seq_no / primary_term
                     try:
                         s, r = read(c, path)
+                        if s == 200:
+                            path += "?if_seq_no=%d&if_primary_term=%d" % (shape(r, ("_seq_no", int)), shape(r, ("_primary_term", int)))
                     except Unreadable as e:
                         print("migrate: %s: %s: left DIRTY, nothing of this op was sent" % (f, e), file=sys.stderr)
                         return 1
-                    if s == 200:
-                        path += "?if_seq_no=%d&if_primary_term=%d" % (r["_seq_no"], r["_primary_term"])
                 s, r = c.call(op["method"], path, op.get("body"))
                 ign = op.get("ignore_error_types", [])
-                bad = answer_problem(s, r)
-                if bad and not (s >= 300 and ign and isinstance(r, dict) and r.get("error", {}).get("type") in ign):
+                bad = answer_problem(s, r, kind)
+                if bad and not (s >= 300 and ign and isinstance(r, dict) and isinstance(r.get("error"), dict) and r["error"].get("type") in ign):
                     if s < 300:
                         print("migrate: %s: %s %s -> HTTP %s but %s" % (f, op["method"], path, s, bad), file=sys.stderr)
                         print("migrate: %s is left DIRTY: a 2xx that reports a failure is a failure" % f, file=sys.stderr)
@@ -326,15 +380,36 @@ def main():
             if s not in (200, 201):
                 die(1, "ledger update failed: %s" % s)
             print("applied %s" % f)
-    finally:
-        c.call("DELETE", "/%s/_doc/_lock?refresh=true" % LEDGER)
-    return 0
+        return 0
+
+    first, rc = None, 0
+    try:
+        rc = work()
+    except BaseException as e:  # the first failure keeps its own exit code: cleanup may add to the message, never replace the code
+        first = e
+    note = release(c, own)
+    if note:
+        print("migrate: " + note, file=sys.stderr)
+    if first is not None:
+        raise first
+    return 1 if note and rc == 0 else rc
+
+
+def release(c, own):
+    """Delete the lock only if it is still the one THIS run created (if_seq_no / if_primary_term). -> a message when that did not happen, else None. Never raises."""
+    try:
+        s, _ = c.call("DELETE", "/%s/_doc/_lock?if_seq_no=%d&if_primary_term=%d&refresh=true" % (LEDGER, own[0], own[1]))
+    except (OSError, http.client.HTTPException) as e:
+        return "the lock could not be released (%s: %s): --unlock clears it" % (type(e).__name__, str(e)[:100])
+    if s in (404, 409):
+        return "the lock was not ours any more (HTTP %s): an --unlock and another runner took it during this run; it was left alone" % s
+    return None if s == 200 else "the lock release answered HTTP %s" % s
 
 
 def guarded():
     try:
         return main()
-    except OSError as e:  # URLError, a timeout, a reset, a TLS failure: the cluster did not answer, so nothing here is known. Exit 1, never a traceback.
+    except (OSError, http.client.HTTPException) as e:  # URLError, a timeout, a reset, a TLS failure: the cluster did not answer, so nothing here is known. Exit 1, never a traceback.
         die(1, "the cluster did not answer (%s: %s); if an operation was in flight its outcome is UNKNOWN: read the cluster, then --retry-dirty" % (type(e).__name__, str(e)[:120]))
 
 

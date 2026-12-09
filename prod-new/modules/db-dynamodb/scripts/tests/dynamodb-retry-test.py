@@ -393,6 +393,28 @@ def test_policy_constants_are_bounded():
         assert c in retry.RETRYABLE and retry.is_retryable(err(c)), c
 
 
+@test
+def test_every_operation_that_is_not_a_known_read_is_a_write_for_the_retry_contract():
+    """The list that is closed is the list of READS: a write nobody listed (CreateTable, UpdateTable, UpdateTimeToLive, a statement, a future operation) must not be
+    repeated after an uncertain outcome as if it were a read."""
+    fault = TRANSPORT_FAULTS[0][1]
+    for op in ("CreateTable", "UpdateTable", "UpdateTimeToLive", "UpdateContinuousBackups", "DeleteTable", "ExecuteStatement", "BatchExecuteStatement", "ExecuteTransaction",
+               "RestoreTableFromBackup", "PutResourcePolicy", "SomethingNew", "PutItem", "BatchWriteItem"):
+        assert retry.transport_retry_safe(op, {}) is False, op
+        w = Rig([fault, {}])
+        got = raises(type(fault), lambda: retry.call_with_retry(op, {"TableName": "t"}, **w.kw()))
+        assert got is fault and len(w.sent) == 1, op                 # ONE send, the first error untouched
+        a = Rig([DdbError("InternalServerError", "x", {}), {}])
+        raises(DdbError, lambda: retry.call_with_retry(op, {"TableName": "t"}, **a.kw()))
+        assert len(a.sent) == 1, op                                    # an ambiguous 500 is not repeated either
+        t = Rig([DdbError("ThrottlingException", "x", {}), {}])        # a throttle proves it was not applied: it may repeat
+        retry.call_with_retry(op, {"TableName": "t"}, **t.kw())
+        assert len(t.sent) == 2, op
+    for op in ("DescribeTable", "DescribeTimeToLive", "DescribeContinuousBackups", "GetItem", "Query", "BatchGetItem"):
+        assert retry.transport_retry_safe(op, {}) is True, op
+    assert retry.transport_retry_safe("CreateTable", {}, idempotent=True) is True
+
+
 def main(argv):
     if argv[1:] == ["--list"]:
         for fn in TESTS:
