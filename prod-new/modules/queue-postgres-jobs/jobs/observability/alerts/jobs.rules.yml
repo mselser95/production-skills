@@ -1,0 +1,45 @@
+groups:
+  - name: jobs
+    rules:
+      - alert: JobsOldestReadyAgeHigh
+        expr: max by (queue) (jobs_oldest_ready_age_seconds) > 300
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Job queue {{ $labels.queue }}: the oldest ready job has waited more than 300 s"
+          runbook: "jobs/OPERATIONS.md#jobsoldestreadyagehigh"
+      - alert: JobsOldestReadyAgeCritical
+        expr: max by (queue) (jobs_oldest_ready_age_seconds) > 900
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "Job queue {{ $labels.queue }}: the oldest ready job has waited more than 900 s"
+          runbook: "jobs/OPERATIONS.md#jobsoldestreadyagecritical"
+      - alert: JobsDeadJobs
+        expr: sum by (queue) (increase(jobs_dead_total[15m])) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Job queue {{ $labels.queue }}: jobs went dead (attempts exhausted or not retryable) in the last 15 min"
+          runbook: "jobs/OPERATIONS.md#jobsdeadjobs"
+      - alert: JobsDeadRateHigh
+        expr: sum by (queue) (increase(jobs_dead_total[15m])) > 20
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Job queue {{ $labels.queue }}: more than 20 dead jobs in 15 min"
+          runbook: "jobs/OPERATIONS.md#jobsdeadratehigh"
+      - alert: JobsLeaseExpiryRate
+        expr: sum by (queue) (rate(jobs_lease_expired_total[10m])) > 0.01
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Job queue {{ $labels.queue }}: leases keep expiring (workers crash or hang, or the lease is shorter than the work)"
+          runbook: "jobs/OPERATIONS.md#jobsleaseexpiryrate"
+      - alert: JobsMetricsAbsent
+        expr: absent(jobs_oldest_ready_age_seconds)
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "No job queue metrics: the collector is down or no worker exports them"
+          runbook: "jobs/OPERATIONS.md#jobsmetricsabsent"
