@@ -3567,3 +3567,13 @@ Order: (1) close batch 8 (9 slow parts, T-wire-ci, per-module content cache, tra
 - We already do better: mutation-proven non-vacuous gates, governed pipeline contracts and pinned model tiers, skill weight budgets.
 - README was moderately outdated (last touched 12-07, 39 commits behind: 11 skills not 9, 5 agents not 3, no module catalogue, stale numbers) — being rewritten in b141.
 - Standing rules updated 12-09: merge every PR with green CI (Opus findings become follow-ups, not blockers); keep 5-10 agents working at all times.
+
+## Batch 64 (2026-12-09)
+Merged: #277 MySQL reads, #278 routing eval, #280 ClickHouse server parser, #282 MySQL schema everywhere, #279 README + generated counts,
+#281 skill descriptions (held-out 0.775→0.800), #284 integration-train loud helpers, #283/#287 DynamoDB selftest+check speed, #285 ClickHouse
+live lane fixtures, #286 attest names unstable suites, #288 SQLite wording+tight runners, #289 OpenSearch selftest races (RST + wall clock),
+#290 ClickHouse policy single writer + verdict hash, #272 parity probe three-valued + real docker.
+Branches built, not yet PR (registration pending, one engineer): b139 broker-pulsar, b140 resilience-patterns (3 security rounds),
+b148 architect cards → resilience, b154 queue-postgres-jobs (drivers being compiled), b146 registration in progress.
+Debts: module selftests over 60 s CPU (dynamodb ~160, clickhouse 5-8 min, resilience 110-180) — agents on clickhouse+resilience;
+pulsar live lane 156-226 s; docker run needs --init (memory). Next: rules doc (b156), STATE coco ideas 3-6.
