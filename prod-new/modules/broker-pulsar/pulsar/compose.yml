@@ -1,0 +1,52 @@
+# compose.yml - DEV Pulsar: ONE `pulsar standalone` process (RocksDB metadata store + BookKeeper + broker in one JVM), token
+# authentication + authorization ON, no topic auto-creation, metrics endpoint authenticated, loopback binds only.
+# WHY standalone: it is the only single-container topology the project documents as complete (no separate metadata
+# store, no bookie); a broker + bookie + metadata-store split is three containers and three healthchecks for no
+# extra proof on one box. The prod shape (3 metadata nodes, >=3 bookies, >=2 brokers, ensemble 3 / write quorum 3 /
+# ack quorum 2, TLS) is README.md: documented and NOT run here.
+# Prepare once: bootstrap/init.sh (secrets). Start: scripts/pulsar-up.sh. Then bootstrap/apply.sh (admin step).
+name: ${PULSAR_PROJECT:-pspulsar}
+
+services:
+  pulsar:
+    image: apachepulsar/pulsar:4.2.5@sha256:34954c978ecf26808243091495660c8feda6d40241a3ff77aa17bc49f93041a1
+    container_name: ${PULSAR_PROJECT:-pspulsar}-pulsar
+    hostname: pulsar
+    user: "${PULSAR_UID:-1000}:0"   # the uid that ran bootstrap/init.sh (its secret files are 0600)
+    command: ["bin/pulsar", "standalone", "-c", "/pulsar/conf/standalone.conf", "--no-functions-worker", "--no-stream-storage"]
+    environment:
+      PULSAR_MEM: "-Xms512m -Xmx512m -XX:MaxDirectMemorySize=256m"
+      PULSAR_LOG_DIR: /tmp/logs
+    ports:
+      - "127.0.0.1:${PULSAR_BROKER_PORT:-6650}:6650"
+      - "127.0.0.1:${PULSAR_HTTP_PORT:-8080}:8080"
+    volumes:
+      - ./conf/standalone.conf:/pulsar/conf/standalone.conf:ro
+      - ./conf/client.conf:/pulsar/conf/client.conf:ro
+    secrets: [pulsar_token_secret_key, pulsar_broker_token, pulsar_admin_token]
+    read_only: true
+    tmpfs:
+      - /tmp:exec,mode=1777   # exec: the embedded RocksDB metadata store unpacks a native .so here
+      - /pulsar/data:uid=${PULSAR_UID:-1000},gid=0,mode=0770,size=1g   # dev data is disposable; prod: a volume
+      - /pulsar/logs:uid=${PULSAR_UID:-1000},gid=0,mode=0770,size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 800
+    cpus: 2
+    mem_limit: 1536m
+    healthcheck:
+      # An authenticated broker health call, not a TCP probe: the port opens before the metadata is loaded.
+      # Doc: https://pulsar.apache.org/docs/4.2.x/admin-api-brokers/ (GET /admin/v2/brokers/health)
+      test: ["CMD-SHELL", "curl -sf -H \"Authorization: Bearer $$(cat /run/secrets/pulsar_broker_token)\" http://localhost:8080/admin/v2/brokers/health >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 30s
+
+secrets:
+  pulsar_token_secret_key:
+    file: ./secrets/pulsar_token_secret_key
+  pulsar_broker_token:
+    file: ./secrets/pulsar_broker_token
+  pulsar_admin_token:
+    file: ./secrets/pulsar_admin_token

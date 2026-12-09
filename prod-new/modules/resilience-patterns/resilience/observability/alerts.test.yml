@@ -1,0 +1,79 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  # breaker: 10% of calls refused for >5m fires; 1% does not
+  - interval: 1m
+    input_series:
+      - series: 'resilience_breaker_rejected_total{dependency="pay"}'
+        values: '0+10x20'
+      - series: 'resilience_calls_total{dependency="pay"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ResilienceBreakerOpenRate
+        exp_alerts:
+          - exp_labels: {severity: page, dependency: pay}
+            exp_annotations:
+              summary: "Breaker for pay is refusing more than 5% of calls"
+              description: "An open breaker answers instantly with an error. Look at the dependency first; raising the threshold only hides it."
+  - interval: 1m
+    input_series:
+      - series: 'resilience_breaker_rejected_total{dependency="pay"}'
+        values: '0+1x20'
+      - series: 'resilience_calls_total{dependency="pay"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ResilienceBreakerOpenRate
+        exp_alerts: []
+  # retry ratio: 20% sustained fires; 5% does not
+  - interval: 1m
+    input_series:
+      - series: 'resilience_retries_total{dependency="pay"}'
+        values: '0+20x30'
+      - series: 'resilience_calls_total{dependency="pay"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ResilienceRetryRatio
+        exp_alerts:
+          - exp_labels: {severity: ticket, dependency: pay}
+            exp_annotations:
+              summary: "pay is being retried on more than 10% of calls"
+              description: "Retries multiply load on a dependency that is already failing. Treat as a dependency incident, not a client tuning problem."
+  - interval: 1m
+    input_series:
+      - series: 'resilience_retries_total{dependency="pay"}'
+        values: '0+5x30'
+      - series: 'resilience_calls_total{dependency="pay"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ResilienceRetryRatio
+        exp_alerts: []
+  # shed rate: 5 shed per 95 admitted fires; 1 per 1000 does not
+  - interval: 1m
+    input_series:
+      - series: 'resilience_shed_total{reason="overload"}'
+        values: '0+5x20'
+      - series: 'resilience_admitted_total'
+        values: '0+95x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ResilienceShedRate
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "This service is shedding more than 1% of requests"
+              description: "Check reason: overload means capacity or a retry storm from callers; deadline means callers send work they will abandon."
+  - interval: 1m
+    input_series:
+      - series: 'resilience_shed_total{reason="overload"}'
+        values: '0+1x20'
+      - series: 'resilience_admitted_total'
+        values: '0+999x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ResilienceShedRate
+        exp_alerts: []

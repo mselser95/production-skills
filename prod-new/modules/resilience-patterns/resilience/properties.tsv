@@ -1,0 +1,40 @@
+# id	pattern	claim.  id is the Python test name; the Go test is the same words in CamelCase (Test<Words>). CHECK rule PROPS.
+backoff_within_bounds	retry	wait is in [0, min(cap, base*2^n)) at every attempt
+backoff_is_jittered	retry	different draws give different waits (full jitter, reaches 0)
+retry_sleeps_the_jittered_backoff	retry	retry sleeps exactly the computed backoff, nothing else
+retry_budget_caps_retries	retry	retries over a sustained outage stay at or under ratio * first attempts
+retry_budget_exhausted_is_reported	retry	a refused retry returns the budget error wrapping the cause
+non_idempotent_never_retried	idempotency	a request with neither idempotent flag nor key is attempted once
+keyed_write_retried_with_one_key_executes_once	idempotency	a keyed write retried after a lost response reuses ONE key and runs once
+idempotency_store_rules	idempotency	duplicate returns stored outcome; other fingerprint, in-flight and expired keys behave
+retry_does_not_retry_own_refusals	retry	open-circuit, bulkhead-full and shed answers are never retried
+deadline_child_never_exceeds_parent	deadline	child deadline <= parent; no time left is an error
+deadline_shrinks_across_retries	deadline	every attempt gets at most what the caller has left; no attempt after expiry
+deadline_header_round_trip_never_extends	deadline	the wire form rounds down; malformed is expired
+breaker_opens_after_threshold	breaker	opens at the threshold-th consecutive failure, not before
+breaker_success_resets_the_count	breaker	failures must be consecutive
+breaker_refuses_fast_while_open	breaker	while open the downstream is not called
+breaker_half_opens_then_closes	breaker	after the cooldown one probe goes; success closes
+breaker_failed_probe_reopens_for_a_full_cooldown	breaker	a failed probe restarts the whole cooldown
+breaker_admits_one_probe_only	breaker	half-open admits exactly one concurrent probe
+bulkhead_never_exceeds_max	bulkhead	observed peak concurrency <= max under contention
+bulkhead_refuses_when_full_and_no_queue	bulkhead	policy refuse: full means ErrBulkheadFull and no downstream call
+bulkhead_queues_then_admits_and_bounds_the_queue	bulkhead	policy queue: waiters are admitted on release, the queue itself is bounded
+bulkhead_queue_wait_ends_at_deadline	bulkhead	a queued caller gives up at its own deadline
+shed_overload	shed	in-flight above the limit is shed; release frees a slot
+shed_deadline_that_cannot_be_met	shed	less deadline than the minimum service time is shed
+hedge_only_for_idempotent_requests	hedge	a request that is not idempotent (a key does not count) is sent once
+hedge_fires_after_delay_and_cancels_loser	hedge	no second request before the delay; the loser is cancelled
+hedge_not_launched_when_primary_answers_first	hedge	a fast primary means no second request
+hedge_respects_its_budget	hedge	an empty hedge budget forbids the second request
+metrics_emitted	metrics	calls, retries and shed counters are emitted with their labels
+retry_budget_concurrent_withdraw_never_overdraws	retry	many threads hammering a budget of K tokens win exactly K withdrawals (no overdraw; run under -race)
+idempotency_store_evicts_expired_on_insert	idempotency	10,000 distinct keys past their TTL leave the store at the live count, not 10,000
+idempotency_store_cap_refuses_new_keys_not_live_ones	idempotency	at the cap a new key is refused with a named error and a live key is never evicted
+bulkhead_timers_stopped_when_admitted_early	bulkhead	1,000 waits admitted early leave no timer and no thread behind (a cancelled real timer gives its thread back)
+hedge_timers_and_goroutines_do_not_leak	hedge	1,000 hedged calls that finish early leave no timer and no thread behind
+deadline_header_is_clamped	deadline	a header asking for 10 hours (or overflowing) is clamped to the configured maximum; no maximum fails closed
+retry_budget_withdraw_interleaved_at_the_check_never_overdraws	retry	two callers that both read the balance before either spends it cannot both withdraw the last token
+idempotency_store_panicking_fn_leaves_the_key_finished	idempotency	a first request that panics or raises (BaseException too) is recorded as failed, not left in flight, and expires
+idempotency_store_hung_fn_keeps_its_key_until_it_finishes	idempotency	a first request past MaxInFlight is answered Abandoned but its key is never evicted or reused until it finishes (no second concurrent write); the TTL counts from finish
+deadline_header_strict_shared_vectors	deadline	Go and Python accept exactly the same header forms (plain ASCII digits), a 400-digit header clamps
