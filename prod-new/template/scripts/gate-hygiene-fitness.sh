@@ -137,8 +137,7 @@ strip_sed="s/\"\$(/ \$(/g; s/)\"/) /g; s/'[^']*'//g; s/\"[^\"]*\"//g"
 # (normal end, early exit, INT/TERM -- bash runs the EXIT trap for those).
 strip_tmp=""
 trap '[[ -n "$strip_tmp" ]] && rm -f "$strip_tmp"' EXIT
-# In one-pass mode a file's findings are held until the file is known to be in
-# lockstep with its stripped copy (see scan_file), so a rescan cannot report twice.
+# Findings print as they are found, in file order then line order.
 report() {
   # An exemption applies to this line and this rule only (set by scan_file).
   [[ "$ex_here" == *" $3 "* ]] && return
@@ -156,193 +155,129 @@ list_exempt() {
     printf -v one '  exempt  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; file_out+="$one"; file_exempts=$((file_exempts+1))
   fi
 }
-no_tmp=0; per_line=0; file_out=""; file_findings=0; file_exempts=0; one=""; ex_here=""
+per_line=1; file_out=""; file_findings=0; file_exempts=0; one=""; ex_here=""
 
-# One file, scanned in lockstep with its quote-stripped copy on fd 3 (or, when
-# per_line is set, stripping each line itself). Returns 1 if the two went out of
-# step -- fd 3 short of the source, or lines left over at the end -- so the caller
-# can rescan that file per line instead of judging lines against the wrong text.
-scan_file() {
-  local n=0 line unquoted var rest m_id m_reason pre q ex_next=""
-  file_out=""; file_findings=0; file_exempts=0
-  {
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    n=$((n+1))
-    if (( ! per_line )); then
-      # fd 3 ran dry before the source did: out of lockstep, rescan per line.
-      IFS= read -r unquoted <&3 || [[ -n "$unquoted" ]] || return 1
-    fi
+# ONE PASS OVER THE WHOLE CORPUS, NOT ONE BASH LOOP OVER EVERY LINE. This gate used to read each file line by line in bash and
+# run six regexes on each line: ~130 000 lines in this repo, 14-23 s of the 15 s budget. Every rule needs a literal that most
+# lines do not carry (`pkill`, `grep`, `bash -n`, `hygiene-ok:`, or an `X=value ` word at the start), so ONE grep over every
+# file keeps only the lines that could trigger a rule, and the unchanged bash rule code below runs on those alone. The
+# prefilter is a SUPERSET of every rule's trigger (a rule regex is never looser than its literal), so a line it drops cannot
+# have produced a finding; the same grep also answers `set -e` / `pipefail` for every file at once. The line AFTER a marker
+# needs no special case: a marker's exemption reaches only the next line, and a next line that triggers nothing has nothing to
+# exempt (tests/gate-hygiene-fitness-selftest.sh pins both, and the prefilter itself).
+cand_re='pkill|grep|bash[[:space:]]+-n|hygiene-ok:|^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*=[^[:space:];&|]+[[:space:]]'
 
-    # Exemption marker (see EXEMPTIONS). ex_here = rules exempted on THIS line.
-    ex_here="$ex_next"; ex_next=""
-    if [[ "$line" == *hygiene-ok:* && "$line" =~ $hygiene_ok ]]; then
-      m_id="${BASH_REMATCH[1]}"; m_reason="${BASH_REMATCH[2]}"
-      m_reason="${m_reason%"${m_reason##*[![:space:]]}"}"
-      pre="${line:0:${#line}-${#BASH_REMATCH[0]}}"
-      if [[ "$pre" =~ ^[[:space:]]*$ ]] || { [[ "$pre" =~ [[:space:]]$ && ! "$pre" =~ ^[[:space:]]*# ]] \
-           && q="${pre//[^\"]/}" && (( ${#q} % 2 == 0 )) && q="${pre//[^\']/}" && (( ${#q} % 2 == 0 )); }; then
-        if [[ -z "$m_id" || "$KNOWN_RULES" != *" $m_id "* ]]; then
-          report "$f" "$n" "HYGIENE-OK-INVALID" "exempts nothing: '$m_id' is not a rule of this gate"
-        elif (( ${#m_reason} < 12 )); then
-          report "$f" "$n" "HYGIENE-OK-INVALID" "exempts nothing: $m_id needs a reason of at least 12 characters"
-        else
-          list_exempt "$f" "$n" "$m_id" "$m_reason"
-          if [[ "$pre" =~ ^[[:space:]]*$ ]]; then ex_next="${ex_next:- }${m_id} "   # a marker on its own line: the NEXT line
-          else ex_here="${ex_here:- }${m_id} "; fi                                     # a trailing marker: this line
-        fi
-        # The marker's own text is not code: judge the line without it.
-        if [[ ! "$pre" =~ ^[[:space:]]*$ ]]; then
-          line="$pre"
-          [[ "$unquoted" =~ ^(.*)[[:space:]]#[[:space:]]*hygiene-ok:.*$ ]] && unquoted="${BASH_REMATCH[1]}"
-        fi
-      fi
-    fi
-
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
-
-    # `-[a-zA-Z0-9]+`, not `-[a-zA-Z]+`: the first version of this rule could
-    # not match `pkill -9 -x name`, which is the exact line that motivated the
-    # rule — a signal flag is a DIGIT. It was written, shipped green, and
-    # found by mutation testing minutes later. A rule that cannot fire is the
-    # vacuous gate this whole file exists to refuse.
-    if [[ "$line" =~ $pkill_x ]]; then
-      report "$f" "$n" "PKILL-X-FALSE-SUCCESS" "exits 0 having signalled nothing; kill by PID and prove /proc is gone"
-    fi
-
-    # A PREFIX assignment applies to one command and nothing else:
-    #     VAR=x cmd --file $VAR/f
-    # A SEQUENTIAL assignment is a statement of its own and is entirely
-    # correct:
-    #     VAR=x; cmd --file $VAR/f          id="${BASH_REMATCH[1]}"; id="$(f "$id")"
-    # The discriminator is the separator, and getting it wrong matters more
-    # than catching the case: measured on this template, the separator-blind
-    # form of this rule produced NINE findings and all nine were correct code
-    # (check-registries.sh's field capture, kill-durability.sh's counters).
-    # A gate that fires on correct code is widened until it is gone, so the
-    # rule only fires when NOTHING separates the assignment from the command
-    # that expands the variable.
-    if [[ "$line" =~ $prefix_assign ]]; then
-      var="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
-      # `rest` is the command and its arguments, already known to carry no
-      # `;`, `&&` or `||` — so if it expands the variable, the expansion
-      # happened before the assignment took effect.
-      if [[ "$rest" == *"\$$var"* || "$rest" == *"\${$var}"* ]]; then
-        report "$f" "$n" "PREFIX-ASSIGN-EXPAND" "\$$var expands BEFORE the assignment applies; use: export $var=...; cmd"
-      fi
-    fi
-
-    # The guarded-context alternatives live in a single-quoted variable, not
-    # inline: an unquoted backtick inside [[ =~ ]] opens a command
-    # substitution, and bash reports it as an EOF error 16 lines later. Found
-    # by running this file, which is the discipline it exists to enforce.
-    if (( uses_set_e )) && [[ "$line" =~ ^[[:space:]]*grep[[:space:]] ]] \
-       && [[ ! "$line" =~ $guarded ]]; then
-      report "$f" "$n" "BARE-GREP-UNDER-SET-E" "no-match exit 1 is the PASSING case; terminate it explicitly (|| true) and check the count"
-    fi
-
-    # QUOTED SPANS REMOVED FIRST, for the same reason the rule below says
-    # COMMAND POSITION ONLY. Measured 2026-08-29: this rule reported 11
-    # advisories, and TEN of them were the test corpus of probe-self-gate-
-    # selftest.sh -- lines like
-    #   check FIRE "plain pipe into grep -q" 'go doc ./p | grep -q Foo'
-    # where the hazard is the test DATA, not something the file executes. The one
-    # true positive was buried among them, which is the actual cost: an advisory
-    # lane that is 91% noise is one nobody reads, so the real finding sat there
-    # for weeks. (It was error-handling-fitness-selftest.sh, whose assertion
-    # inverted exactly when it succeeded; demonstrated with 40MB of output and
-    # the needle on line 1, and fixed.)
-    #
-    # Stripping quoted spans keeps real pipelines: `printf '%s\n' "$out" | grep
-    # -qF "$needle"` still matches once its quoted arguments are gone, because
-    # the pipe and the grep are not inside quotes. A fixture line collapses to
-    # its bare command words and stops matching.
-    # ONE sed pass, not a bash substitution loop. The first version stripped the
-    # spans with `${unquoted/${BASH_REMATCH[1]}/}` inside a while, which HANGS:
-    # that expansion treats its pattern as a GLOB, so a match containing `*` or
-    # `[` -- and these lines are full of both -- never matches itself, the string
-    # never shrinks, and the loop spins forever. Killed at 2 minutes on the first
-    # run. A stripping step that cannot terminate is worse than the false
-    # positives it was written to remove.
-    # (`unquoted` came from the one-pass sed on fd 3, unless sed refused the file.)
-    if (( per_line )); then
-      unquoted=$(printf '%s' "$line" | sed "$strip_sed")
-    fi
-    if (( uses_pipefail )) && [[ "$unquoted" =~ $grepq_pipe ]]; then
-      report "$f" "$n" "GREPQ-UNDER-PIPEFAIL" "grep -q kills the writer with SIGPIPE (141); pipefail turns the MATCH into a false. Capture the output and match the variable"
-    fi
-
-    # COMMAND POSITION ONLY. The bare match caught the words wherever they
-    # appeared, including inside a quoted MESSAGE -- measured 2026-08-29, this
-    # rule flagged verify-standard.sh:1239, an evidence string whose text
-    # explains that a script is checked "for parseability (bash -n)" and
-    # explicitly NOT executed. A line honouring this rule, reported as breaking
-    # it.
-    #
-    # A rule that punishes documenting its own lesson is one people route
-    # around: the fix everyone reaches for is to delete the explanation, and
-    # then nobody knows why the script is not run. The match now requires
-    # `bash -n` to START a command -- line start, or after `if`, `!`, `then`,
-    # `&&`, `||`, `;`, `(`, `$(` -- which covers every shape that RUNS it and
-    # none that merely name it.
-    #
-    # Still caught: `bash -n f`, `if ! bash -n f; then`, `bash -n f || exit 1`,
-    # `x=$(bash -n f)`. Not caught: the words inside a string. Comments were
-    # already stripped upstream; strings were not, and that was the gap.
-    if [[ "$line" =~ (^|[\;\&\|\(]|if|then|\!)[[:space:]]*bash[[:space:]]+-n[[:space:]] ]]; then
-      report "$f" "$n" "BASH-N-AS-VALIDATION" "parses and executes nothing; run the gate, then break what it guards and watch it go red"
-    fi
-  done
-  if (( ! per_line )) && IFS= read -r unquoted <&3; then return 1; fi
-  } < "$f" 3< "$fd3src"
-  return 0
-}
-
+scan_files=()
 for f in "${files[@]}"; do
   # This file documents the patterns it hunts, so scanning it finds its own
   # prose. Named explicitly rather than skipped by a wildcard, so a future
   # exclusion has to be argued for.
   [[ "$f" == */gate-hygiene-fitness.sh ]] && continue
   [[ "$f" == */gate-hygiene-fitness-selftest.sh ]] && continue
+  scan_files+=("$f")
+done
 
-  uses_set_e=0
-  grep -qE '^[[:space:]]*set[[:space:]]+-[a-z]*e' "$f" && uses_set_e=1
-  # pipefail, however it was spelled. The first version of this line required
-  # `-o` as a separate token and therefore missed `set -euo pipefail`, which is
-  # how almost every script in this repo spells it -- a rule that could not
-  # fire, found by mutation and not by reading, for the third time in this
-  # file. The lesson is in the pattern, not in the regex: a detector whose
-  # trigger condition is itself a match must be mutated too, not only the
-  # thing it detects.
-  uses_pipefail=0
-  grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$f" && uses_pipefail=1
+declare -A SET_E=() PIPEF=()
+# `set -e` / pipefail, however it was spelled. The first version of the pipefail line required `-o` as a separate token and
+# therefore missed `set -euo pipefail`, which is how almost every script in this repo spells it -- a rule that could not fire,
+# found by mutation and not by reading, for the third time in this file. The lesson is in the pattern, not in the regex: a
+# detector whose trigger condition is itself a match must be mutated too, not only the thing it detects.
+if (( ${#scan_files[@]} )); then
+  while IFS= read -r f; do SET_E["$f"]=1; done < <(grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e' -- "${scan_files[@]}" 2>/dev/null || true)
+  while IFS= read -r f; do PIPEF["$f"]=1; done < <(grep -lE '^[[:space:]]*set[[:space:]].*pipefail' -- "${scan_files[@]}" 2>/dev/null || true)
+fi
 
-  # The quote-stripped text of the WHOLE file, one sed process per file (not one
-  # per line), read in lockstep with the source on fd 3. sed is line-for-line, so
-  # line N there is line N here; it is read BEFORE the comment `continue` in
-  # scan_file so a skipped line cannot shift the pairing. If sed refuses the file
-  # (an illegal byte sequence aborts it mid-stream), or the two fall out of step,
-  # the file is stripped line by line instead, which is what this gate did before
-  # and reports the same. If no temp file can be made at all, EVERY file is: the
-  # gate must still scan on a read-only filesystem, and must never call a scan it
-  # could not do clean.
-  per_line=$no_tmp
-  fd3src=/dev/null
-  if (( ! no_tmp )); then
-    if strip_tmp=$(mktemp "${TMPDIR:-/tmp}/hygiene-fitness.XXXXXX" 2>/dev/null); then
-      if sed "$strip_sed" "$f" > "$strip_tmp" 2>/dev/null; then
-        fd3src=$strip_tmp
+# The candidates: file NUL line-number ':' text, one record each, in file order then line order.
+c_file=(); c_n=(); c_txt=()
+if (( ${#scan_files[@]} )); then
+  while IFS= read -r -d '' cf && IFS= read -r rec; do
+    c_file+=("$cf"); c_n+=("${rec%%:*}"); c_txt+=("${rec#*:}")
+  done < <(grep -aHnZE "$cand_re" -- "${scan_files[@]}" 2>/dev/null || true)
+fi
+
+# The quote-stripped text of every candidate, ONE sed process in all (sed is line for line, so record i there is record i
+# here). If sed refuses (an illegal byte sequence aborts it mid-stream), or the counts differ, or no temp file can be made,
+# each candidate is stripped by its own sed, which is what this gate did before and reports the same. A read-only filesystem
+# must not stop the scan, and the gate must never call a scan it could not do clean.
+c_strip=(); strip_ok=0
+if (( ${#c_txt[@]} )); then
+  if strip_tmp=$(mktemp "${TMPDIR:-/tmp}/hygiene-fitness.XXXXXX" 2>/dev/null); then
+    printf '%s\n' "${c_txt[@]}" | sed "$strip_sed" > "$strip_tmp" 2>/dev/null && {
+      while IFS= read -r l || [[ -n "$l" ]]; do c_strip+=("$l"); done < "$strip_tmp"
+      (( ${#c_strip[@]} == ${#c_txt[@]} )) && strip_ok=1
+    }
+    rm -f "$strip_tmp"; strip_tmp=""
+  else
+    strip_tmp=""
+    printf 'gate-hygiene-fitness: note: cannot create a temp file under %s; scanning line by line (slower, same result).\n' "${TMPDIR:-/tmp}" >&2
+  fi
+fi
+
+scan_line() { # f n line unquoted -- the rules, unchanged, on one candidate line
+  local n="$2" line="$3" unquoted="$4" var rest m_id m_reason pre q
+  ex_here="$ex_next"; ex_next=""
+  if [[ "$line" == *hygiene-ok:* && "$line" =~ $hygiene_ok ]]; then
+    m_id="${BASH_REMATCH[1]}"; m_reason="${BASH_REMATCH[2]}"
+    m_reason="${m_reason%"${m_reason##*[![:space:]]}"}"
+    pre="${line:0:${#line}-${#BASH_REMATCH[0]}}"
+    if [[ "$pre" =~ ^[[:space:]]*$ ]] || { [[ "$pre" =~ [[:space:]]$ && ! "$pre" =~ ^[[:space:]]*# ]] \
+         && q="${pre//[^\"]/}" && (( ${#q} % 2 == 0 )) && q="${pre//[^\']/}" && (( ${#q} % 2 == 0 )); }; then
+      if [[ -z "$m_id" || "$KNOWN_RULES" != *" $m_id "* ]]; then
+        report "$f" "$n" "HYGIENE-OK-INVALID" "exempts nothing: '$m_id' is not a rule of this gate"
+      elif (( ${#m_reason} < 12 )); then
+        report "$f" "$n" "HYGIENE-OK-INVALID" "exempts nothing: $m_id needs a reason of at least 12 characters"
       else
-        per_line=1
+        list_exempt "$f" "$n" "$m_id" "$m_reason"
+        if [[ "$pre" =~ ^[[:space:]]*$ ]]; then ex_next="${ex_next:- }${m_id} "   # a marker on its own line: the NEXT line
+        else ex_here="${ex_here:- }${m_id} "; fi                                     # a trailing marker: this line
       fi
-    else
-      strip_tmp=""; no_tmp=1; per_line=1
-      printf 'gate-hygiene-fitness: note: cannot create a temp file under %s; scanning line by line (slower, same result).\n' "${TMPDIR:-/tmp}" >&2
+      if [[ ! "$pre" =~ ^[[:space:]]*$ ]]; then
+        line="$pre"
+        [[ "$unquoted" =~ ^(.*)[[:space:]]#[[:space:]]*hygiene-ok:.*$ ]] && unquoted="${BASH_REMATCH[1]}"
+      fi
     fi
   fi
-  if ! scan_file; then per_line=1; fd3src=/dev/null; scan_file; fi
-  printf '%s' "$file_out"; findings=$((findings+file_findings)); exempts=$((exempts+file_exempts))
-  if [[ -n "$strip_tmp" ]]; then rm -f "$strip_tmp"; strip_tmp=""; fi
+
+  [[ "$line" =~ ^[[:space:]]*# ]] && return 0
+
+  if [[ "$line" =~ $pkill_x ]]; then
+    report "$f" "$n" "PKILL-X-FALSE-SUCCESS" "exits 0 having signalled nothing; kill by PID and prove /proc is gone"
+  fi
+
+  if [[ "$line" =~ $prefix_assign ]]; then
+    var="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+    if [[ "$rest" == *"\$$var"* || "$rest" == *"\${$var}"* ]]; then
+      report "$f" "$n" "PREFIX-ASSIGN-EXPAND" "\$$var expands BEFORE the assignment applies; use: export $var=...; cmd"
+    fi
+  fi
+
+  if [[ -n "${SET_E[$f]:-}" ]] && [[ "$line" =~ ^[[:space:]]*grep[[:space:]] ]] \
+     && [[ ! "$line" =~ $guarded ]]; then
+    report "$f" "$n" "BARE-GREP-UNDER-SET-E" "no-match exit 1 is the PASSING case; terminate it explicitly (|| true) and check the count"
+  fi
+
+  if (( ! strip_ok )); then
+    unquoted=$(printf '%s' "$line" | sed "$strip_sed")
+  fi
+  if [[ -n "${PIPEF[$f]:-}" ]] && [[ "$unquoted" =~ $grepq_pipe ]]; then
+    report "$f" "$n" "GREPQ-UNDER-PIPEFAIL" "grep -q kills the writer with SIGPIPE (141); pipefail turns the MATCH into a false. Capture the output and match the variable"
+  fi
+
+  if [[ "$line" =~ (^|[\;\&\|\(]|if|then|\!)[[:space:]]*bash[[:space:]]+-n[[:space:]] ]]; then
+    report "$f" "$n" "BASH-N-AS-VALIDATION" "parses and executes nothing; run the gate, then break what it guards and watch it go red"
+  fi
+}
+
+ex_next=""; prev_f=""; prev_n=-1
+for i in "${!c_file[@]}"; do
+  f="${c_file[$i]}"; n="${c_n[$i]}"
+  # An exemption written on its own line reaches the line right after it and no further: a gap between candidates means the
+  # lines in between triggered nothing, and the exemption lapsed there exactly as it did when every line was read.
+  if [[ "$f" != "$prev_f" || "$n" != "$((prev_n + 1))" ]]; then ex_next=""; fi
+  scan_line "$f" "$n" "${c_txt[$i]}" "${c_strip[$i]:-}"
+  prev_f="$f"; prev_n="$n"
 done
+
 
 if (( findings )); then
   printf 'gate-hygiene-fitness: %d finding(s) across %d shell file(s), %d exemption(s).\n' "$findings" "${#files[@]}" "$exempts" >&2
