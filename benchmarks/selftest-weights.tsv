@@ -81,7 +81,7 @@ scripts/tests/integration-train-c-selftest.sh	15
 scripts/tests/lint-parallel-selftest.sh	58
 scripts/tests/monorepo-assembly-selftest.sh	17
 scripts/tests/monorepo-root-ci-selftest.sh	75
-scripts/tests/monorepo-root-matrix-selftest.sh	75
+scripts/tests/monorepo-root-matrix-selftest.sh	33
 scripts/tests/monorepo-root-rules-selftest.sh	37
 scripts/tests/monorepo-root-tail-selftest.sh	35
 scripts/tests/mutation-baseline-selftest.sh	4

@@ -34,7 +34,7 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-unset LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN XDG_CONFIG_HOME
+unset LINT_CACHE LINT_CACHE_DIR GATE_CACHE GATE_CACHE_DIR LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN XDG_CONFIG_HOME
 SD="SCRIPT""DIR" # the directory-relative source-path keyword, for the real fixtures
 
 PERL=$(command -v perl) || { echo "prerequisite missing: perl (the selftest starts its helpers in their own process group with it)" >&2; exit 2; }
@@ -126,6 +126,7 @@ newcase() { # name -> C R FILES_LOG; a repo with a, b, dup(=a), "sp ace/c d"
   export FILES_LOG
   cat > "$C/bin/shellcheck" <<'FAKE'
 #!/bin/sh
+[ "${1:-}" != --version ] || { echo "ShellCheck - fake ${FAKE_VER:-1}"; exit 0; }
 [ -z "${FAKE_MARK:-}" ] || : > "$FAKE_MARK"
 echo $$ >> "$FILES_LOG.pids"
 printf '%s\n' "$*" >> "$FILES_LOG.argv"
@@ -156,8 +157,8 @@ FAKE
     ( cd "$T/tmpl" && git init -q . && git add -A && git commit -qm init )
   fi
   rm -rf -- "$R"; cp -R "$T/tmpl" "$R"
-  unset FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS LIM FAKE_MARK
-  export LINT_JOBS=2
+  unset FAKE_DIRTY FAKE_RC FAKE_RC_ON FAKE_KILL FAKE_NAP FAKE_HANG FAKE_HANG_ON FAKE_IGNORE_TERM FAKE_EXIT_ON_TERM FAKE_SPAWN FAKE_VER LINT_JOBS LINT_SEVERITY LINT_FILE_TIMEOUT SHELLCHECK_OPTS LIM FAKE_MARK LINT_CACHE_DIR GATE_CACHE GATE_CACHE_DIR
+  export LINT_JOBS=2 LINT_CACHE=off # every case but the cache ones remembers nothing: they switch it on themselves
 }
 fail() { FAILS="$FAILS $1;"; }
 expect() { [ "$2" = "$3" ] || fail "$1: want [$2] got [$3]"; }
@@ -610,6 +611,106 @@ t_real_lib_change_flips_verdict() {
   printf '%b' "$LIBARR" > "$R/lib.sh"
   lcr; expect rc_array_again 1 "$RC"
 }
+# ---- the content-addressed cache ---------------------------------------------------------
+cache_on() { export LINT_CACHE=${1:-on} LINT_CACHE_DIR="$C/cache"; }
+cache_entry() { find "$C/cache" -type f -name "*-$1" 2> /dev/null | head -1; } # entry of the file whose path was made safe as $1
+reset_log() { : > "$FILES_LOG"; }
+t_cache_warm_run_runs_no_shellcheck_and_replays_the_verdict() {
+  cache_on; printf 'echo DIRTY\n' > "$R/b.sh"; commit_all
+  TMPDIR="$C/tmp" lc; expect rc_cold 1 "$RC"; expect cold_linted 4 "$(linted)"; cp "$C/out" "$C/out.cold"; cp "$C/err" "$C/err.cold"
+  reset_log; TMPDIR="$C/tmp" lc; expect rc_warm 1 "$RC"; expect warm_linted 0 "$(linted)"
+  cmp -s "$C/out" "$C/out.cold" || fail "warm stdout differs from cold: $(diff "$C/out.cold" "$C/out" | head -3)"
+  grep -q 'cache on: 4 hit(s), 0 run' "$C/err" || fail "no hit line: $(cat "$C/err")"
+  [ -n "$(cache_entry b.sh)" ] || fail "no entry stored for b.sh"
+}
+t_cache_a_changed_file_is_a_miss_whatever_the_cache_holds() {
+  cache_on
+  TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"
+  printf 'echo DIRTY\n' > "$R/a.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rc_after_edit 1 "$RC"; expect only_a_rerun "a.sh" "$(tr '\n' ' ' < "$FILES_LOG" | sed 's/ *$//')"
+  grep -q 'a.sh' "$C/out" || fail "the finding of the edited file is missing: $(cat "$C/out")"
+  printf 'echo clean again\n' > "$R/a.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rc_fixed 0 "$RC"
+}
+t_cache_key_parts_each_force_a_rerun() {
+  cache_on
+  TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"
+  reset_log; LINT_SEVERITY=error TMPDIR="$C/tmp" lc; expect linted_after_severity 4 "$(linted)"
+  reset_log; SHELLCHECK_OPTS=-e2086 TMPDIR="$C/tmp" lc; expect linted_after_opts 4 "$(linted)"
+  printf 'disable=SC2086\n' > "$R/.shellcheckrc"; reset_log; TMPDIR="$C/tmp" lc; expect linted_after_rc 4 "$(linted)"
+  reset_log; FAKE_VER=2 TMPDIR="$C/tmp" lc; expect linted_after_version 4 "$(linted)"
+  reset_log; TMPDIR="$C/tmp" FAKE_VER=2 lc; expect linted_same_inputs_again 0 "$(linted)"
+}
+t_cache_a_damaged_entry_is_a_miss() {
+  cache_on; printf 'echo DIRTY\n' > "$R/b.sh"; printf 'echo DIRTY\n' > "$R/dup.sh"; commit_all
+  TMPDIR="$C/tmp" lc; expect rc_cold 1 "$RC"; cp "$C/out" "$C/out.cold"
+  eb=$(cache_entry b.sh); ea=$(cache_entry a.sh); ec=$(cache_entry sp_ace_c_d.sh); ed=$(cache_entry dup.sh)
+  [ -n "$eb" ] && [ -n "$ea" ] && [ -n "$ec" ] || { fail "entries missing: [$eb] [$ea] [$ec]"; return; }
+  head -c "$(( $(wc -c < "$eb") - 5 ))" "$eb" > "$eb.t" && mv "$eb.t" "$eb"   # truncated output: the size no longer matches
+  sed 's/^rc 0$/rc 7/' "$ea" > "$ea.t" && mv "$ea.t" "$ea"                    # a verdict nothing can produce
+  sed 's/finding/finDing/' "$ed" > "$ed.t" && mv "$ed.t" "$ed"                  # same size, other bytes: only the output hash sees it
+  printf 'garbage\n' > "$ec"                                                   # not an entry at all
+  reset_log; TMPDIR="$C/tmp" lc; expect rc_after_damage 1 "$RC"
+  expect rerun_exactly_the_damaged "a.sh b.sh dup.sh sp ace/c d.sh " "$(sorted_log)"
+  cmp -s "$C/out" "$C/out.cold" || fail "stdout after damage differs: $(diff "$C/out.cold" "$C/out" | head -3)"
+  reset_log; TMPDIR="$C/tmp" lc; expect healed_linted 0 "$(linted)"
+}
+t_cache_a_file_that_sources_is_keyed_on_the_whole_tree() {
+  cache_on; rmfix; printf '# the source of truth\necho plain\n' > "$R/b.sh"; printf '%b' "$SRCSH" > "$R/a.sh"; printf 'ARR=1\n' > "$R/lib.sh"; commit_all
+  TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"
+  printf 'ARR=2\n' > "$R/lib.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rerun_after_lib_change "a.sh lib.sh " "$(sorted_log)"   # b.sh names no source: its verdict cannot depend on lib.sh
+  printf '# the source of truth\necho plain2\n' > "$R/b.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rerun_after_b_change "a.sh b.sh " "$(sorted_log)"
+}
+t_real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes() {
+  have_real || return 0
+  cache_on; rmfix; printf '%b' "$SRCSH" > "$R/a.sh"; printf '%b' "$LIBARR" > "$R/lib.sh"; commit_all
+  lcr; expect rc_array 1 "$RC"; grep -q 'SC2128' "$C/out" || fail "SC2128 not reported: $(head -5 "$C/out")"
+  lcr; expect rc_array_warm 1 "$RC"; grep -q 'SC2128' "$C/out" || fail "warm run lost the finding"
+  printf '#!/bin/bash\nARR=1\necho "$ARR"\n' > "$R/lib.sh"
+  lcr; expect rc_scalar 0 "$RC"
+  printf '%b' "$LIBARR" > "$R/lib.sh"
+  lcr; expect rc_array_again 1 "$RC"
+}
+t_real_cache_equals_no_cache_on_findings_and_exit() {
+  have_real || return 0
+  rmfix
+  printf '#!/bin/bash\necho $(ls)\n' > "$R/a.sh"; printf '#!/bin/bash\nf() { local d=$(date); echo "$d"; }\nf\n' > "$R/b.sh"
+  printf '#!/bin/bash\nif true; then\n' > "$R/dup.sh"; printf '#!/bin/bash\necho ok\n' > "$R/sp ace/c d.sh"; commit_all
+  LINT_CACHE=off lcr; expect rc_nocache 1 "$RC"; cp "$C/out" "$C/out.off"; cp "$C/err" "$C/err.off"; r0=$RC
+  cache_on; lcr; expect rc_cold "$r0" "$RC"; cmp -s "$C/out" "$C/out.off" || fail "cold stdout differs from no-cache"
+  lcr; expect rc_warm "$r0" "$RC"; cmp -s "$C/out" "$C/out.off" || fail "warm stdout differs from no-cache: $(diff "$C/out.off" "$C/out" | head -3)"
+  grep -q SC2046 "$C/out" && grep -q SC2155 "$C/out" || fail "the fixture findings are missing: $(cat "$C/out")"
+}
+t_cache_readonly_serves_but_never_stores_and_off_touches_nothing() {
+  cache_on
+  cache_on readonly; TMPDIR="$C/tmp" lc; expect rc_ro 0 "$RC"; expect ro_linted 4 "$(linted)"
+  expect ro_stored 0 "$(find "$C/cache" -type f 2> /dev/null | wc -l | tr -d ' ')"
+  cache_on on; TMPDIR="$C/tmp" lc; reset_log
+  cache_on readonly; TMPDIR="$C/tmp" lc; expect ro_serves_linted 0 "$(linted)"
+  rm -rf "$C/cache"; cache_on off; TMPDIR="$C/tmp" lc; expect off_linted 4 "$(linted)"
+  [ ! -e "$C/cache" ] || fail "LINT_CACHE=off created the cache directory"
+  export LINT_CACHE=bogus; TMPDIR="$C/tmp" lc; expect rc_bad_mode 2 "$RC"
+}
+t_cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie() {
+  cache_on
+  TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"
+  ea=$(cache_entry a.sh); [ -n "$ea" ] || { fail "no entry for a.sh"; return; }
+  sed 's/^rc 0$/rc 1/' "$ea" > "$ea.t" && mv "$ea.t" "$ea"
+  cache_on on; reset_log; TMPDIR="$C/tmp" lc; expect forged_entry_is_served_by_on 1 "$RC"   # the trust model: an entry that checks out is believed
+  cache_on verify; reset_log; TMPDIR="$C/tmp" lc; expect rc_verify_lie 2 "$RC"; expect verify_linted_all 4 "$(linted)"
+  grep -q 'LIE' "$C/err" || fail "no LIE line: $(cat "$C/err")"
+  cache_on on; reset_log; TMPDIR="$C/tmp" lc; expect rc_after_repair 0 "$RC"; expect repaired_linted 0 "$(linted)"
+}
+t_cache_unusable_directory_runs_uncached_and_says_so() {
+  export LINT_CACHE=on LINT_CACHE_DIR="$R/.cache-in-tree"; TMPDIR="$C/tmp" lc; expect rc_intree 0 "$RC"; expect intree_linted 4 "$(linted)"
+  grep -q 'inside the work tree' "$C/err" || fail "no in-tree note: $(cat "$C/err")"
+  [ -z "$(find "$R/.cache-in-tree" -type f 2> /dev/null)" ] || fail "an entry was written inside the work tree"
+  mkdir -p "$C/real"; ln -s "$C/real" "$C/linkdir"; export LINT_CACHE_DIR="$C/linkdir"; reset_log; TMPDIR="$C/tmp" lc
+  expect rc_symlink 0 "$RC"; expect symlink_linted 4 "$(linted)"; grep -q 'not usable' "$C/err" || fail "no symlink note: $(cat "$C/err")"
+}
+
 t_real_looser_than_the_old_recipe() {
   # a script sourcing a tracked NON-.sh file or an UNTRACKED file is followed and clean
   have_real || return 0
@@ -720,7 +821,7 @@ t_skips_are_counted_separately_from_ok() {
   case $out in *"SKIPPED real_lib_change_flips_verdict: real shellcheck is not installed"*) ;; *) fail "no skip line with a reason: $out" ;; esac
 }
 
-CASES="a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
+CASES="cache_warm_run_runs_no_shellcheck_and_replays_the_verdict cache_a_changed_file_is_a_miss_whatever_the_cache_holds cache_key_parts_each_force_a_rerun cache_a_damaged_entry_is_a_miss cache_a_file_that_sources_is_keyed_on_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes real_cache_equals_no_cache_on_findings_and_exit cache_readonly_serves_but_never_stores_and_off_touches_nothing cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie cache_unusable_directory_runs_uncached_and_says_so a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
 
 one_case() {
   local n=$1 want="" lk
@@ -785,6 +886,14 @@ zero-files-guard-removed@@zeroguard=  :@@zero_tracked_sh_is_exit_2
 shellcheck-missing-guard-removed@@missing=:@@shellcheck_missing_is_exit_2
 job-groups-not-killed-on-abort@@jobgroups=  :@@signal_between_fork_and_assignment_leaves_no_shellcheck
 seam-refusal-removed@@seamrefuse=:@@seam_is_refused_under_make
+cache-hits-regardless-of-content@@nmhash=  NM=0-$NM##shachk=  :@@cache_a_changed_file_is_a_miss_whatever_the_cache_holds cache_warm_run_runs_no_shellcheck_and_replays_the_verdict
+cache-key-ignores-the-tool-and-flags@@ctxb=  ctxb=x@@cache_key_parts_each_force_a_rerun
+cache-sourcing-file-keyed-on-itself-only@@isolated=  i=1; while [ "$i" -le "$L" ]; do SRC[i]=0; i=$((i + 1)); done@@cache_a_file_that_sources_is_keyed_on_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes
+cache-context-not-checked-on-read@@ctxchk=  :@@cache_key_parts_each_force_a_rerun cache_a_file_that_sources_is_keyed_on_the_whole_tree
+cache-output-hash-not-checked@@outsha=  :@@cache_a_damaged_entry_is_a_miss
+cache-readonly-stores@@storemode=if [ "$cmode" != off ]; then@@cache_readonly_serves_but_never_stores_and_off_touches_nothing
+cache-verify-never-calls-a-lie@@liecmp=            if false; then lie=1; fi@@cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie
+cache-dir-inside-the-tree-accepted@@intree=    :@@cache_unusable_directory_runs_uncached_and_says_so
 XEOF
 # selftest mutations: applied to a copy of THIS file; the copy runs the guarding cases
 IFS= read -r -d '' SMUTATIONS <<'XEOF' || true

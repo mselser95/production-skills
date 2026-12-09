@@ -124,6 +124,9 @@ services:
     user: "70:70"
     cap_drop: [ALL]
     read_only: true
+    # the 0600 password file (PGPASSFILE) lives here, never in the environment
+    tmpfs:
+      - /tmp
     security_opt: ["no-new-privileges:true"]
     cpus: 0.5
     mem_limit: 256m
