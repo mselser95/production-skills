@@ -173,6 +173,10 @@ fi
 #
 # A path key also says which tree the excuse belongs to, so an exception is
 # checked for staleness only when its own directory is the one being scanned.
+# dirname without a fork (this probe ran dirname once per exception, twice per run: measured 0.35 s of a 0.6 s run, and 37 runs
+# per `gates-are-driven-modules`; the two exception loops inline the same thing). Same answer as dirname for the paths used here: a/b -> a, b -> ., /b -> /.
+dir_of() { local x="$1"; if [[ "$x" != */* ]]; then DIR_OF=.; else x="${x%/*}"; DIR_OF="${x:-/}"; fi; }
+
 declare -A EXCEPT=(
   [_shared/probes/verify-standard.sh]="Go-only probe, refuses to run on this repo (exit 2); executed in scaffolded repos via the template Makefile"
   [prod-new/template/scripts/changed-line-coverage.sh]="executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
@@ -314,7 +318,8 @@ probe_lines=$(printf '%s\n' "${PROBES[@]}")
 for e in "${!EXCEPT[@]}"; do
   # Out of scope for this run rather than stale: an exception for another tree
   # is not an excuse this scan could be honouring.
-  [[ "$(dirname "$e")" == "$PROBE_DIR" ]] || continue
+  ed="${e%/*}"; [[ "$e" == */* ]] || ed=.   # dirname without a fork, same answer (the selftest lifts this loop, so it carries no helper)
+  [[ "$ed" == "$PROBE_DIR" ]] || continue
   if ! grep -qxF -- "$e" <<<"$probe_lines"; then
     echo "probe-wiring: declared exception '$e' names a probe that does not exist." >&2
     echo "  A stale exception silently excuses a gate nobody decided to excuse. Remove it." >&2
@@ -353,7 +358,7 @@ glob_covers() { # basename -> 0 if some harvested glob matches it
 
 orphans=(); wired=0; excused=0
 for p in "${PROBES[@]}"; do
-  b=$(basename "$p")
+  b="${p##*/}"   # find prints no trailing slash: this is basename without a fork
   if [[ -n "${EXCEPT[$p]:-}" ]]; then
     excused=$((excused + 1))
     continue
@@ -433,7 +438,7 @@ SRC_DIRX='(\$BASH_SOURCE|\$\{BASH_SOURCE\}|\$\{BASH_SOURCE\[0\]\})'
 SRC_REL='([A-Za-z0-9_./-]+)([[:space:]]|$)'
 resolve_src() { # <sourcing file> <text after `source`/`.`> -> the normalised path it names, or nothing (fail closed)
   local f="$1" a="$2" dirf var val
-  dirf=$(dirname "$f"); a="${a//\"/}"; a="${a//\'/}"
+  dir_of "$f"; dirf="$DIR_OF"; a="${a//\"/}"; a="${a//\'/}"
   [[ "$a" == *..* ]] && return 0   # symlink-unsafe; fail closed
   if [[ "$a" =~ ^\$\(cd\ \$\(dirname\ ${SRC_DIRX}\)\ \&\&\ pwd\)/${SRC_REL} ]]; then norm_path "$dirf/${BASH_REMATCH[2]}"
   elif [[ "$a" =~ ^\$\(dirname\ ${SRC_DIRX}\)/${SRC_REL} ]]; then norm_path "$dirf/${BASH_REMATCH[2]}"
@@ -527,6 +532,7 @@ echo "probe-wiring: ok -- ${wired} invoked + ${excused} declared-exception of ${
 # Only the ones this scan could have honoured. Printing an out-of-scope
 # exception makes the report claim an excuse it never applied.
 for e in "${!EXCEPT[@]}"; do
-  [[ "$(dirname "$e")" == "$PROBE_DIR" ]] || continue
+  ed="${e%/*}"; [[ "$e" == */* ]] || ed=.   # dirname without a fork, same answer (the selftest lifts this loop, so it carries no helper)
+  [[ "$ed" == "$PROBE_DIR" ]] || continue
   echo "  excused: $e -- ${EXCEPT[$e]}"
 done
