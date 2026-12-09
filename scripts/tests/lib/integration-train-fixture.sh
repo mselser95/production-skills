@@ -2346,6 +2346,38 @@ check "early signal: exit 1 from the program's own traceback is still a failure"
 check "early signal: exit 1 with a program error line is still a failure" eq "$("${HELPER[@]}" classify INT 1 "$S/err1.out" >/dev/null 2>&1; echo $?)" 1
 check "early signal: exit 1 after SIGTERM is still a failure" eq "$("${HELPER[@]}" classify TERM 1 "$S/ki.out" >/dev/null 2>&1; echo $?)" 1
 check "early signal: 130 and death by the signal stay accepted" "${HELPER[@]}" classify INT 130 "$S/err1.out"
+# mutation proofs of the classifier, permanent: each mutant is a copy of the helper with ONE edit at an anchor that must
+# occur exactly once and must change the file; the cases above are re-run against it and must go RED (a verdict of 0 or
+# 1, never a crash), and a control that must stay accepted proves the mutant still runs to a normal verdict.
+mkmut() { # NAME ANCHOR REPLACEMENT -> $S/helper-NAME.py; fails unless the anchor is unique and the copy differs
+    python3 -I -B - "$S/helper.py" "$S/helper-$1.py" "$2" "$3" <<'PYM'
+import sys
+src, dst, anchor, repl = sys.argv[1:5]
+t = open(src).read()
+if t.count(anchor) != 1:
+    sys.exit(1)
+u = t.replace(anchor, repl)
+if u == t:
+    sys.exit(1)
+open(dst, "w").write(u)
+PYM
+}
+mrc() { # NAME SIG RC OUTFILE -> the mutant's classify exit status
+    python3 -I -B "$S/helper-$1.py" classify "$2" "$3" "$4" >/dev/null 2>&1; echo $?
+}
+EA='return (sig == signal.SIGINT and rc == 1'
+check "mutant accept-off: the accept branch disabled applies (unique anchor, file changed)" mkmut accoff "$EA" 'return (False and rc == 1'
+check "mutant accept-off: the KeyboardInterrupt traceback case goes RED" eq "$(mrc accoff INT 1 "$S/ki.out")" 1
+check "mutant accept-off: the fatal start-up case goes RED" eq "$(mrc accoff INT 1 "$S/ki-fatal.out")" 1
+check "mutant accept-off: still a normal verdict (130 accepted)" eq "$(mrc accoff INT 130 "$S/err1.out")" 0
+check "mutant widened: exit 1 accepted whatever the output applies (unique anchor, file changed)" mkmut wide "$EA" 'return (rc == 1) or (sig == signal.SIGINT and rc == 1'
+check "mutant widened: the program's own traceback case goes RED" eq "$(mrc wide INT 1 "$S/ki-ours.out")" 0
+check "mutant widened: the program error line case goes RED" eq "$(mrc wide INT 1 "$S/err1.out")" 0
+check "mutant widened: the SIGTERM case goes RED" eq "$(mrc wide TERM 1 "$S/ki.out")" 0
+check "mutant widened: still a normal verdict (the accept case stays accepted)" eq "$(mrc wide INT 1 "$S/ki.out")" 0
+check "mutant no-init_: the init_ alternative dropped applies (unique anchor, file changed)" mkmut noinit ' or "Fatal Python error: init_" in out)' ')'
+check "mutant no-init_: the fatal start-up case goes RED" eq "$(mrc noinit INT 1 "$S/ki-fatal.out")" 1
+check "mutant no-init_: still a normal verdict (the traceback case stays accepted)" eq "$(mrc noinit INT 1 "$S/ki.out")" 0
 NSW=4
 [ -n "${TRAIN_ORACLE_FULL:-}" ] && NSW=20
 SWO=$("${HELPER[@]}" sweep "$SCRIPT" "$AC" "$S/tmp" "$NSW" 7 'sleep 0.05; sh '"$S"'/verify.sh' "$S/logs" hg hx hms g2 2>&1); SWRC=$?
