@@ -57,6 +57,7 @@ RUN=(
 )
 SKIP=(
  "broker-kafka|its check-fast runs a pinned container (Docker)"
+ "broker-pulsar|its check-fast runs a pinned container (Docker)"
  "cache-memcached|its check-fast runs a pinned container (Docker)"
 )
 

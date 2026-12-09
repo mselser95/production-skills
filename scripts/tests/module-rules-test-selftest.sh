@@ -183,7 +183,7 @@ want="$(find "$here/prod-new/modules" -type f -path '*/observability/alerts/*.ru
 w="$tmp/repo"; mkdir -p "$w"; go "$script" "$here"
 [ "$want" -ge 9 ] && [ "$rc" -eq 0 ] && [ "$(grep -c '^PASS ' <<<"$out")" -eq "$want" ]; check "this repository: $want rules files found independently = $want PASS lines" $? "want=$want rc=$rc $(tail -n 3 <<<"$out")"
 [ "$(grep -cE '@sha256:[0-9a-f]{64}' "$w/calls")" -eq $((want * 2)) ]; check "this repository: every docker call carries a digest-pinned image taken from a lock" $? "$(head -n 2 "$w/calls")"
-nomiss=0; for mm in db-sqlite db-mongo db-mysql db-clickhouse db-opensearch db-cassandra db-sqlserver db-dynamodb db-oracle broker-nats broker-rabbitmq cache-redis broker-kafka broker-sqs cache-memcached db-postgres; do
+nomiss=0; for mm in db-sqlite db-mongo db-mysql db-clickhouse db-opensearch db-cassandra db-sqlserver db-dynamodb db-oracle broker-nats broker-rabbitmq broker-pulsar cache-redis broker-kafka broker-sqs cache-memcached db-postgres; do
   grep -q "^PASS $mm: .*alerts [0-9]* / tested" <<<"$out" || { nomiss=1; fail "this repository: module $mm is not discovered with its alerts / tested numbers" "$out"; }
 done
 [ "$nomiss" = 0 ] && pass "this repository: the five modules the defect named and the four others are all discovered, with alerts / tested"

@@ -53,8 +53,8 @@ for role in $(python3 -I ../scripts/pulsar_plan.py app-roles namespaces/namespac
 done
 
 # 3 admin step twice -----------------------------------------------------------------------------------------------
-PULSAR_CONTAINER=$cid bash bootstrap/apply.sh >"$work/apply1.log" 2>&1; tail -n 1 "$work/apply1.log" | grep -q 'FAIL 0$' && ok "admin step 1: every command applied" || { tail -n 6 "$work/apply1.log"; bad "admin step 1"; }
-PULSAR_CONTAINER=$cid bash bootstrap/apply.sh >"$work/apply2.log" 2>&1; tail -n 1 "$work/apply2.log" | grep -q 'FAIL 0$' && ok "admin step 2: idempotent (FAIL 0 again)" || { tail -n 6 "$work/apply2.log"; bad "admin step 2 (idempotency)"; }
+PULSAR_CONTAINER=$cid bash bootstrap/apply.sh >"$work/apply1.log" 2>&1; [[ "$(tail -n 1 "$work/apply1.log")" == *'FAIL 0' ]] && ok "admin step 1: every command applied" || { tail -n 6 "$work/apply1.log"; bad "admin step 1"; }
+PULSAR_CONTAINER=$cid bash bootstrap/apply.sh >"$work/apply2.log" 2>&1; [[ "$(tail -n 1 "$work/apply2.log")" == *'FAIL 0' ]] && ok "admin step 2: idempotent (FAIL 0 again)" || { tail -n 6 "$work/apply2.log"; bad "admin step 2 (idempotency)"; }
 
 # 4 policies read back == spec -----------------------------------------------------------------------------------
 want() { python3 -I ../scripts/pulsar_plan.py expect namespaces/namespaces.json "$1" "$2"; }
