@@ -538,8 +538,13 @@ else emit FAIL docker-inspect-contains-no-password "leak=${leak:-none} (or the s
 expected=$((expected + 1))
 envhits="$(docker exec "$cid" sh -c '
 umask 077; for n in superuser migrator app readonly monitor backup; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat
-n=$(grep -c . /tmp/dbboot_pwpat); h=$(grep -lF -f /tmp/dbboot_pwpat /proc/[0-9]*/environ 2>/dev/null | wc -l); procs=$(ls -d /proc/[0-9]* | wc -l)
-: > /tmp/dbboot_pwpat; echo "patterns=$n hits=$h procs=$procs"' 2>&1)"
+n=$(grep -c . /tmp/dbboot_pwpat); h=0; who=""
+for f in $(grep -lF -f /tmp/dbboot_pwpat /proc/[0-9]*/environ 2>/dev/null); do
+  h=$((h + 1)); pid="${f#/proc/}"; pid="${pid%/environ}"
+  who="$who [pid=$pid comm=$(cat /proc/$pid/comm 2>/dev/null) ppid=$(sed -n "s/^PPid:[[:space:]]*//p" /proc/$pid/status 2>/dev/null) vars=$(tr "\\0" "\\n" <$f 2>/dev/null | grep -F -f /tmp/dbboot_pwpat | cut -d= -f1 | tr "\\n" ,)]"
+done
+procs=$(ls -d /proc/[0-9]* | wc -l)
+: > /tmp/dbboot_pwpat; echo "patterns=$n hits=$h procs=$procs$who"' 2>&1)"
 if [[ $envhits == "patterns=6 hits=0 procs="* ]]; then emit PASS no-password-in-any-process-environment "$envhits"; else emit FAIL no-password-in-any-process-environment "$envhits"; fi
 
 # ---- W9: certificate renewal, unit-tested on tls-init.sh itself ------------------------------
