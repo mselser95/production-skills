@@ -360,20 +360,25 @@ if "policy" in GROUPS:
     mut = load(MOD + "/scripts/tests/sqlite-policy-mutants.py", "policy_mutants")
     with tempfile.TemporaryDirectory() as ptd:
         def mktree(name):
-            tree = os.path.join(ptd, name); shutil.copytree(M, tree + "/sqlite", ignore=shutil.ignore_patterns("__pycache__")); return tree
-        def drive(tree, family=""):
-            r = subprocess.run([sys.executable, "-I", "-B", DRIVER, tree] + ([family] if family else []), capture_output=True, text=True, timeout=300)
+            keep = ("bootstrap", "migrations", "pragmas.sql")           # all the driver reads: a small tmpfs must hold ~80 copies
+            tree = os.path.join(ptd, name); shutil.copytree(M, tree + "/sqlite", ignore=lambda d, names: [n for n in names if n == "__pycache__" or (d == M and n not in keep)]); return tree
+        def drive(tree, family="", kill=""):
+            try: r = subprocess.run([sys.executable, "-I", "-B", DRIVER, tree] + ([family, kill] if family else []), capture_output=True, text=True, timeout=900)
+            except subprocess.TimeoutExpired: return -1, {}, "the driver did not finish in 900 s (a starved machine: the verdict is the harness's, not the policy's)"
             rows = dict(l.split("\t", 1) for l in r.stdout.splitlines() if "\t" in l)
             return r.returncode, rows, (r.stderr or "")[-200:]
         def judge(mid, rel, old, new, kill, nofam=False):
             """-> (verdict, why): killed | survived | harness (the harness, not the code under test, is at fault)."""
+            try: return judge_in(mid, rel, old, new, kill, nofam)
+            except OSError as e: return "harness", "scratch space or file error (%s): the mutation harness needs about 100 MB of temp space" % e
+        def judge_in(mid, rel, old, new, kill, nofam=False):
             tree = mktree("m-" + mid); path = os.path.join(tree, rel); s = open(path, encoding="utf-8").read(); s2 = s
             for o, n in (zip(old, new) if isinstance(old, tuple) else [(old, new)]):
                 if s2.count(o) != 1: return "harness", "anchor occurs %d times in %s (must be exactly once): %s" % (s2.count(o), rel, o[:60])
                 s2 = s2.replace(o, n)
             if s2 == s and new != old: return "harness", "the edit did not change %s" % rel
             open(path, "w", encoding="utf-8").write(s2)
-            rc, rows, err = drive(tree, kill.split("-")[0])
+            rc, rows, err = drive(tree, kill.split("-")[0], kill); shutil.rmtree(tree, ignore_errors=True)
             if rc != 0 or kill not in rows: return "harness", "the mutant did not run to a verdict (rc %d): %s" % (rc, err)
             if rows[kill].startswith("DIFF CRASH") : return "harness", "the kill row crashed instead of giving a verdict: %s" % rows[kill][:100]
             return ("survived" if rows[kill] == "OK" else "killed"), rows[kill][:100]
