@@ -159,8 +159,14 @@ def cgo():
     return shutil.which("go") is not None and shutil.which("gcc") is not None and subprocess.run(["go", "env", "CGO_ENABLED"], capture_output=True, text=True).stdout.strip() == "1"
 
 
+# The standard library is compiled once per flavour into the shared cache; without optimisation or inlining that is ~40 % less CPU, and the
+# tests (timing at millisecond scale, assertions on behaviour) do not depend on either. The same flags go to warm() and to every case, or the
+# cache key differs and the warm-up is wasted. -s -w drops symbols and DWARF from the linked test binary (less link work, same behaviour).
+FAST = ["-gcflags=all=-N -l", "-ldflags=-s -w"]
+
+
 def go_test(d, run=None, timeout="25s", race=False):
-    cmd = ["go", "test", "-count=1", "-vet=off", "-timeout", timeout] + (["-race"] if race else [])
+    cmd = ["go", "test", "-count=1", "-vet=off"] + FAST + ["-timeout", timeout] + (["-race"] if race else [])
     if run:
         cmd += ["-run", "^%s$" % run]
     r = subprocess.run(cmd + ["./..."], cwd=os.path.join(d, "resilience/go"), env=env(race), capture_output=True, text=True)
@@ -176,7 +182,7 @@ def warm():
     flavours = [False] + ([True] if cgo() else [])
 
     def one(race):
-        cmd = ["go", "test", "-c", "-vet=off", "-o", os.devnull] + (["-race"] if race else [])
+        cmd = ["go", "test", "-c", "-vet=off"] + FAST + ["-o", os.devnull] + (["-race"] if race else [])
         subprocess.run(cmd, cwd=os.path.join(d, "resilience/go"), env=env(race), capture_output=True)
     with ThreadPoolExecutor(max_workers=2) as p:
         list(p.map(one, flavours))
@@ -206,7 +212,7 @@ def _py_ctl():
 def _counts():
     d = fresh()
     n = len([ln for ln in rd(d, "resilience/properties.tsv").splitlines() if ln.strip() and not ln.startswith("#")])
-    r = subprocess.run(["go", "test", "-count=1", "-vet=off", "-v", "./..."], cwd=os.path.join(d, "resilience/go"), env=env(), capture_output=True, text=True)
+    r = subprocess.run(["go", "test", "-count=1", "-vet=off"] + FAST + ["-v", "./..."], cwd=os.path.join(d, "resilience/go"), env=env(), capture_output=True, text=True)
     g = len(re.findall(r"^--- PASS: Test", r.stdout, re.M))
     rc, pout = py_test(d)
     p = int(re.search(r"Ran (\d+) tests", pout).group(1))
