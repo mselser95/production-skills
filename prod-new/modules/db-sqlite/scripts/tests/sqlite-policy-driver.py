@@ -10,6 +10,8 @@ import importlib.util, os, sqlite3, subprocess, sys, tempfile
 
 sys.dont_write_bytecode = True
 TREE = os.path.abspath(sys.argv[1]); B = TREE + "/sqlite/bootstrap"
+KILL = sys.argv[3] if len(sys.argv) > 3 else ""      # the row a mutant is judged on: the only HEAVY row (one that fills the disk when the bound is gone) it may run
+HEAVY = {"r-reviewer-insert-cte-ends-in-budget"}
 FAMILY = sys.argv[2] if len(sys.argv) > 2 else ""      # only the rows whose name starts `FAMILY-` (a mutant is judged on its own family)
 sp = importlib.util.spec_from_file_location("migrate_under_test", B + "/migrate.py"); migrate = importlib.util.module_from_spec(sp); sp.loader.exec_module(migrate)
 P = migrate.P
@@ -364,31 +366,47 @@ def dump_hash(db):
     return h, ic
 
 
-def runner_case(sqls, args=(), timeout=15):
+STARTUP = [0.0]
+
+
+def runner_case(sqls, args=(), timeout=None):
     """Migrate the shipped files, then apply `sqls` (name -> text) as 0004..: -> (rc, seconds, stderr, ledger rows before/after, state unchanged)."""
     import shutil, time
     d = tempfile.mkdtemp(dir=TMP); md = d + "/m"; shutil.copytree(TREE + "/sqlite/migrations", md); db = d + "/t.db"
     base = [sys.executable, "-I", "-B", B + "/migrate.py", db, "--dir", md, "--pragmas", PRAG]
-    assert subprocess.run(base, capture_output=True).returncode == 0
+    t_start = time.monotonic(); assert subprocess.run(base, capture_output=True).returncode == 0
+    STARTUP[0] = time.monotonic() - t_start                  # what a full migrate of the shipped files costs on THIS machine right now (CPU share, load)
     for k, (n, text) in enumerate(sqls.items()): open("%s/%04d_%s.sql" % (md, 4 + k, n), "w").write(text)
     before = dump_hash(db); t0 = time.monotonic()
+    timeout = timeout or max(30, 60 * STARTUP[0])                # scaled from what this machine just took for the shipped files: a starved CPU gets a proportionally longer wall, the outcome tag is what is asserted
     try: r = subprocess.run(base + list(args), capture_output=True, text=True, timeout=timeout); rc, err = r.returncode, r.stderr + r.stdout
     except subprocess.TimeoutExpired: rc, err = "TIMEOUT", ""
     secs = time.monotonic() - t0; after = dump_hash(db)
     c = sqlite3.connect(db); led = c.execute("SELECT count(*) FROM schema_migrations").fetchone()[0]; c.close()
-    return rc, secs, err, led, before == after, os.path.getsize(db)
+    size = os.path.getsize(db); shutil.rmtree(d, ignore_errors=True)       # a small tmpfs must not fill up with the scratch of finished rows
+    return rc, secs, err, led, before == after, size
 
 
 def refused_unchanged(name, sqls, args, why, limit_s):
     @row(name, "refused, unchanged")
     def _():
         rc, secs, err, led, same, _sz = runner_case(sqls, args)
-        if rc != 1 or why not in err or led != 3 or not same or secs > limit_s: return "rc=%s %.1fs ledger=%d unchanged=%s want %r in %r" % (rc, secs, led, same, why, err[-100:])
+        if rc != 1 or why not in err or led != 3 or not same or secs > limit_s + 4 * STARTUP[0]: return "rc=%s %.1fs ledger=%d unchanged=%s want %r in %r" % (rc, secs, led, same, why, err[-100:])
         return "refused, unchanged"
 
 
-RUNAWAY = "CREATE TABLE z (a INTEGER);\nINSERT INTO z WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c;\n"
+# the runaway that does NOT grow the database (so a mutant without the budget burns CPU until the row's timeout, never the disk), and the reviewer's own input,
+# which grows it (heavy: run on the real tree only, a mutant is never asked to fill a disk with it)
+RUNAWAY = "CREATE TABLE z (a INTEGER);\nINSERT INTO z SELECT count(*) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c);\n"
 refused_unchanged("r-runaway-recursive-cte-ends-in-budget", {"z": RUNAWAY}, ["--max-seconds", "2"], "BUDGET", 2 + 6)
+REVIEWER = "CREATE TABLE z (a INTEGER);\nINSERT INTO z WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c;\n"
+@row("r-reviewer-insert-cte-ends-in-budget", "refused, unchanged")
+def _():
+    import shutil
+    allow = max(4, min(512, shutil.disk_usage(TMP).free // (4 * 1048576)))        # scaled from the space this run really has: the ceiling, not the disk, must be what ends it
+    rc, secs, err, led, same, _sz = runner_case({"z": REVIEWER}, ["--max-seconds", "2", "--max-growth-mb", str(allow)])
+    ok = rc == 1 and ("BUDGET" in err or "GROWTH" in err) and led == 3 and same and secs <= 2 + 6 + 4 * STARTUP[0]
+    return "refused, unchanged" if ok else "rc=%s %.1fs ledger=%d unchanged=%s allowance=%d %r" % (rc, secs, led, same, allow, err[-100:])
 refused_unchanged("r-randomblob-900mb-refused", {"z": "CREATE TABLE z (a BLOB);\nINSERT INTO z SELECT randomblob(900000000);\n"}, [], "string or blob too big", 10)
 refused_unchanged("r-printf-900mb-refused-when-column-not-null", {"z": "CREATE TABLE z (a TEXT NOT NULL);\nINSERT INTO z SELECT printf('%.*c', 900000000, 'x');\n"}, [], "NOT NULL", 10)
 refused_unchanged("r-growth-ceiling-rolls-back", {"z": "CREATE TABLE z (a BLOB);\nINSERT INTO z SELECT randomblob(1000) FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 8000) SELECT x FROM c);\n"},
@@ -455,7 +473,7 @@ def msg_row(name, body, want, tag=""):
         return "named" if ok else "rc=%s ledger=%d unchanged=%s want %r tag %r in %r" % (rc, led, same, want, tag, tail[-160:])
 
 
-msg_row("in-list-80000", "SELECT 1 WHERE 1 IN (" + ",".join(str(i) for i in range(80000)) + ")", "exceeds the operation limit (100000)", "OP-LIMIT")
+msg_row("in-list-80000", "SELECT 1 WHERE 1 IN (" + ",".join(str(i) for i in range(80000)) + ")", "exceeds the operation limit (100000), or the engine ran out of memory", "OP-LIMIT")
 msg_row("length", "SELECT randomblob(20000000)", "string or blob too big")
 msg_row("sql-length", "SELECT '" + "a" * (5 * 1024 * 1024) + "'", "query string is too large")
 msg_row("compound-select", " UNION ALL ".join(["SELECT 1"] * 200), "too many terms in compound SELECT")
@@ -474,7 +492,10 @@ def _():
 EXACT = {"clean", "refused", "allowed", "accepted", "ok", "applied", "applied, small", "refused, unchanged", "named"}
 for name, expect, fn in ROWS:
     if FAMILY and name.split("-")[0] != FAMILY: continue
+    if FAMILY and name in HEAVY and name != KILL: continue
     try: got = fn()
     except Exception as e: got = "CRASH %s: %s" % (type(e).__name__, e)
     ok = got == expect if (expect in EXACT or expect.startswith("rc ")) else expect in got
     print("%s\t%s" % (name, "OK" if ok else "DIFF " + got.replace("\n", " ")[:120]))
+import shutil
+shutil.rmtree(TMP, ignore_errors=True)

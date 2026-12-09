@@ -114,7 +114,7 @@ limit, a big sort) is bounded by the limits, not by the budget; the budget is ch
 The limits a migration author will actually meet, with the engine's own messages: a compound SELECT of more than 100 terms (`too many terms in
 compound SELECT`); an expression deeper than 200, for instance a chain of 400 `+` (`Expression tree is too large (maximum depth 200)`); a statement
 whose compiled program exceeds 100000 operations, for instance an 80,000-item `IN (...)` list (the runner prints `OP-LIMIT ... statement too large:
-its compiled program exceeds the operation limit (100000)`: split the statement or load the values from a table); a string or blob over 16 MiB
+its compiled program exceeds the operation limit (100000), or the engine ran out of memory`; python raises the same empty `MemoryError` for both and it carries no error code, so the two cannot be told apart; split the statement or load the values from a table); a string or blob over 16 MiB
 (`string or blob too big`). No refusal prints an empty reason. The silent one: an oversize FORMATTED value such as `printf('%.*c', 900000000, 'x')`
 yields NULL under the length limit, not an error, so in a NULLABLE column it is stored as NULL and the file applies with exit 0 (a STRICT table does
 not stop it; only NOT NULL does). Put NOT NULL on every column filled by computed text.
