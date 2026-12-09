@@ -946,12 +946,14 @@ CLI_CASES = [
 import threading, time, signal, fcntl
 from concurrent.futures import ThreadPoolExecutor
 PROBE = r"""
-import importlib.util, os, sys, time
-pol, d, idx = sys.argv[1], sys.argv[2], sys.argv[3]
+# one long-lived worker per side of a pair: the policy is imported once and run for each round it is handed (a process per round spent ~60% of the suite's CPU on interpreter start-up)
+import contextlib, importlib.util, io, os, sys, time, traceback
+pol, base, idx, rounds = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 spec = importlib.util.spec_from_file_location("migration_policy", pol); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 orig, ovt = m.verdict, m.verdict_text
+cur = [""]
 def v(*a, **k):
-    mark = os.path.join(d, "inside"); made = False
+    d = cur[0]; mark = os.path.join(d, "inside"); made = False
     try: os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY)); made = True
     except FileExistsError: open(os.path.join(d, "overlap"), "a").write(idx + "\n")
     time.sleep(0.004)
@@ -960,11 +962,19 @@ def v(*a, **k):
         if made: os.unlink(mark)
 def vt(*a, **k): time.sleep(0.01); return ovt(*a, **k)
 m.verdict, m.verdict_text = v, vt
-open(os.path.join(d, "ready." + idx), "w").close()
-while not os.path.exists(os.path.join(d, "go")): time.sleep(0.0005)
-sys.exit(m.main(["--verdict", os.path.join(d, "mig"), os.path.join(d, "vol", "verdict")]))
+for r in rounds:
+    d = os.path.join(base, r); cur[0] = d
+    while not os.path.exists(os.path.join(d, "arm")): time.sleep(0.0005)
+    open(os.path.join(d, "ready." + idx), "w").close()
+    while not os.path.exists(os.path.join(d, "go")): time.sleep(0.0005)
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err): rc = m.main(["--verdict", os.path.join(d, "mig"), os.path.join(d, "vol", "verdict")])
+    except SystemExit as e: rc = e.code if isinstance(e.code, int) else 1
+    except BaseException: rc = 99; err.write(traceback.format_exc())
+    open(os.path.join(d, "err." + idx), "w").write(err.getvalue()); os.rename(os.path.join(d, "err." + idx), os.path.join(d, "done." + idx)); open(os.path.join(d, "rct." + idx), "w").write(str(rc)); os.rename(os.path.join(d, "rct." + idx), os.path.join(d, "rc." + idx))
 """
-_cc = [0]
+_cc = [0]; _shipped = {}
 def pol_build(edits):
     src = open(os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), encoding="utf-8").read(); t = src
     for old, new in edits:
@@ -974,32 +984,48 @@ def pol_build(edits):
     open(d + "/pol.py", "w", encoding="utf-8").write(t); open(d + "/probe.py", "w").write(PROBE)
     return d
 def conc_round(edits, iters):
-    """`iters` rounds of two policy runs released together over one verdict directory, a reader polling the verdict throughout; -> '' when every round was right, else why not"""
+    """`iters` rounds of two policy runs released together over one verdict directory, a reader polling the verdict throughout; -> '' when every round was right, else why not.
+    Two groups of two long-lived workers (4 processes, as wide as before) take the rounds alternately; a round is judged exactly as when each round had its own two processes."""
     base = pol_build(edits); pol = base + "/pol.py"; want = expect_verdict(pol, base + "/mig")
-    def one(i):
-        d = os.path.join(base, "r%03d" % i); os.makedirs(d + "/vol"); os.symlink(base + "/mig", d + "/mig")
-        ps = [subprocess.Popen(["python3", "-I", base + "/probe.py", pol, d, str(k)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for k in (0, 1)]
-        t0 = time.time()
-        while not all(os.path.exists(d + "/ready.%d" % k) for k in (0, 1)) and time.time() - t0 < 30: time.sleep(0.001)
-        seen_bad = []; stop = threading.Event()
-        def reader():
-            while not stop.is_set():
-                try: t = open(d + "/vol/verdict").read()
-                except FileNotFoundError: continue
-                if t != want: seen_bad.append(t[:40])
-        th = threading.Thread(target=reader); th.start(); open(d + "/go", "w").close()
-        outs = [p.communicate(timeout=60) for p in ps]; stop.set(); th.join()
-        rcs = [p.returncode for p in ps]
-        if os.path.exists(d + "/overlap"): return "round %d: two policy runs inside the classify-and-write at once" % i
-        if seen_bad: return "round %d: a reader saw a verdict that is not the whole one (%r)" % (i, seen_bad[0])
-        if rcs != [0, 0]: return "round %d: exit codes %s (%r)" % (i, rcs, (outs[0][1] + outs[1][1])[:120])
-        if not os.path.exists(d + "/vol/verdict") or open(d + "/vol/verdict").read() != want: return "round %d: the final verdict is not the expected one" % i
-        if os.path.exists(d + "/vol/verdict.tmp"): return "round %d: a .tmp was left behind" % i
-        return ""
-    with ThreadPoolExecutor(4) as ex:
-        for r in ex.map(one, range(iters)):
-            if r: return r
-    return ""
+    dead = threading.Event()
+    def group(g):
+        mine = [i for i in range(iters) if i % 2 == g]; names = ["r%03d" % i for i in mine]
+        ps = [subprocess.Popen(["python3", "-I", base + "/probe.py", pol, base, str(k)] + names, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for k in (0, 1)]
+        res = {}
+        try:
+            for i, nm in zip(mine, names):
+                if dead.is_set(): return res
+                d = os.path.join(base, nm); os.makedirs(d + "/vol"); os.symlink(base + "/mig", d + "/mig"); open(d + "/arm", "w").close()
+                t0 = time.time()
+                while not all(os.path.exists(d + "/ready.%d" % k) for k in (0, 1)) and time.time() - t0 < 30 and all(p.poll() is None for p in ps): time.sleep(0.001)
+                seen_bad = []; stop = threading.Event()
+                def reader():
+                    while not stop.is_set():
+                        try: tx = open(d + "/vol/verdict").read()
+                        except FileNotFoundError: time.sleep(0.001); continue
+                        if tx != want: seen_bad.append(tx[:40])
+                        time.sleep(0.001)   # 1 ms poll: an in-place write is held open for 10 ms, so it is still seen; a spinning reader only burned CPU under the GIL
+                th = threading.Thread(target=reader); th.start(); open(d + "/go", "w").close()
+                t0 = time.time()
+                while not all(os.path.exists(d + "/rc.%d" % k) for k in (0, 1)) and time.time() - t0 < 60 and not any(ps[k].poll() is not None and not os.path.exists(d + "/rc.%d" % k) for k in (0, 1)): time.sleep(0.001)
+                stop.set(); th.join()
+                try: rcs = [int(open(d + "/rc.%d" % k).read()) for k in (0, 1)]; errs = [open(d + "/done.%d" % k).read() for k in (0, 1)]
+                except (OSError, ValueError): res[i] = "round %d: a policy worker did not finish the round (%r)" % (i, [p.poll() for p in ps]); dead.set(); return res
+                if os.path.exists(d + "/overlap"): res[i] = "round %d: two policy runs inside the classify-and-write at once" % i
+                elif seen_bad: res[i] = "round %d: a reader saw a verdict that is not the whole one (%r)" % (i, seen_bad[0])
+                elif rcs != [0, 0]: res[i] = "round %d: exit codes %s (%r)" % (i, rcs, (errs[0] + errs[1])[:120])
+                elif not os.path.exists(d + "/vol/verdict") or open(d + "/vol/verdict").read() != want: res[i] = "round %d: the final verdict is not the expected one" % i
+                elif os.path.exists(d + "/vol/verdict.tmp"): res[i] = "round %d: a .tmp was left behind" % i
+                if i in res: dead.set(); return res   # a mutant run stops at its first failing round
+            return res
+        finally:
+            for p in ps:
+                if p.poll() is None: p.kill()
+                p.communicate()
+    with ThreadPoolExecutor(2) as ex:
+        out = {}
+        for r in ex.map(group, (0, 1)): out.update(r)
+    return out[min(out)] if out else ""
 def conc_lockheld(edits):
     """a LIVE holder owns the lock: the policy must refuse (exit 2, P-LOCK naming the lock file) within the wait, and leave the earlier verdict as it was"""
     d = pol_build(edits); pol = d + "/pol.py"; vf = d + "/vol/verdict"; open(vf, "w").write("the earlier verdict\n")
@@ -1018,7 +1044,9 @@ def conc_case(name, kind, edits, iters=200):
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
     if kind == "round":
-        w0 = conc_round([], iters)
+        # the shipped policy under these rounds is the same run for every round case: judged once, each case that needs it reuses the verdict
+        if iters not in _shipped: _shipped[iters] = conc_round([], iters)
+        w0 = _shipped[iters]
         if w0: print("FAIL concurrency case %r: the shipped policy did not do the required thing (%s)" % (name, w0)); bad += 1; return
         if conc_round(edits, iters): ok += 1
         else: print("FAIL concurrency case %r: the edited policy still did the right thing in %d rounds (the mutant SURVIVED)" % (name, iters)); bad += 1
