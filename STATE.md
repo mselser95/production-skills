@@ -3588,3 +3588,14 @@ Open: #296 write-mask guard (blocked on #314), #306 template gate-hygiene (OWNER
 SIGINT-during-CPython-startup sweep fix (mutation + final selftest NOT run: disk < 60).
 Lessons: --ours on shared tables drops master rows (memory); selftest summary must be "N ok"; pushes sometimes do not trigger CI
 (seen twice: push a fresh head); disk dropped to 35 GB and 59 GB from other sessions -> container work paused.
+
+## Batch 66 (2026-12-09)
+Merged: #296 write-mask guard (R40), #307/#309 Postgres env passwords, #310 root suites, #311 root-ci exception back, #312 creds out
+of env/argv in 5 modules, #313 shellcheck cache, #314/#316 SIGINT-during-CPython-startup sweep (+12 mutations), #315 parity late-lane
+race, #318 cache-redis selftest 1/5 CPU, #319 weights+budget from CI medians (shards 390-1114 s -> 658-663 s; 36 exceptions), #320
+root assembly/rules wall.
+HELD FOR OWNER (template digest): #306 gate-hygiene prefilter; #317 verify-standard evidence writer (template mirror must match).
+Paused (disk < 60 GB): b189 lint-parallel sharding (needs shard-drop mutation + full 57-mutation run); root-rules flake not reproduced
+in 4 runs — suspect fixture:681-686 MONOREPO_QUESTION_TIMEOUT=1 also sets PROBE_TIMEOUT=1.
+Discarded (not worth it): dynamodb static rule-pruning, db-observability ceiling tweak, scala lexer (12% CPU), java/kotlin (checker is
+template-mirrored). Deferred creds: mongo (no pw file), kafka exporter argv, sqlserver.
