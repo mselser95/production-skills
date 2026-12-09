@@ -156,3 +156,4 @@ prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	27
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	2
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	13
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
+_shared/probes/yaml-missing-selftest.sh	1

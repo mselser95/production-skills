@@ -228,6 +228,27 @@ if command -v go >/dev/null 2>&1; then
   n=$((n+1)); o=$(harness "$rd" "$tmp/lane.sh"); [[ "$o" == *"integration-real-lane PASS"* ]] || bad "u3: real go mixed package must PASS, got: $o"
 fi
 
+# PS-11: a lane file inside a NESTED Go module (own go.mod) runs from the module that owns it.
+# Run from the root module, `go test ./jobs/go/pgx` fails "directory ... is contained in a nested
+# module" and the row reported "[setup failed]" for a lane that was fine. fuzz_test_files already
+# skips nested modules; this row must run them in place, never skip them (a skipped live lane is
+# an unverified lane) and never fake them (a red nested lane must still FAIL the row).
+if command -v go >/dev/null 2>&1; then
+  rd="$tmp/lane-nested"; rm -rf "$rd"; mkdir -p "$rd/a" "$rd/jobs/go/pgx"
+  printf 'module nestroot\n\ngo 1.21\n' > "$rd/go.mod"; printf 'module nestpgx\n\ngo 1.21\n' > "$rd/jobs/go/pgx/go.mod"
+  printf '//go:build integration\n\npackage a\n\nimport "testing"\n\nfunc TestRootLive(t *testing.T) {}\n' > "$rd/a/x_test.go"
+  printf '//go:build integration\n\npackage pgx\n\nimport "testing"\n\nfunc TestNestedLive(t *testing.T) {}\n' > "$rd/jobs/go/pgx/x_test.go"
+  n=$((n+1)); o=$(harness "$rd" "$tmp/lane.sh")
+  [[ "$o" == *"integration-real-lane PASS"* && "$o" != *"setup failed"* ]] || bad "v1: nested-module lane must run inside its own module and PASS, got: $o"
+  printf '//go:build integration\n\npackage pgx\n\nimport "testing"\n\nfunc TestNestedLive(t *testing.T) { t.Fatal("nested red") }\n' > "$rd/jobs/go/pgx/x_test.go"
+  n=$((n+1)); o=$(harness "$rd" "$tmp/lane.sh")
+  [[ "$o" == *"integration-real-lane FAIL"* && "$o" == *"jobs/go/pgx"* && "$o" != *"setup failed"* ]] || bad "v2: a red nested-module lane must FAIL naming the module, got: $o"
+  rm -rf "$rd/a"
+  printf '//go:build integration\n\npackage pgx\n\nimport "testing"\n\nfunc TestNestedLive(t *testing.T) {}\n' > "$rd/jobs/go/pgx/x_test.go"
+  n=$((n+1)); o=$(harness "$rd" "$tmp/lane.sh")
+  [[ "$o" == *"integration-real-lane PASS"* ]] || bad "v3: a lane living only in a nested module must PASS, got: $o"
+fi
+
 [[ $n -ge 17 ]] || { echo "integration-lane-selftest: FAIL -- only $n checks ran" >&2; exit 1; }
 if (( fails )); then echo "integration-lane-selftest: $fails FAIL" >&2; exit 1; fi
 echo "integration-lane-selftest: ok -- $n case(s)"
