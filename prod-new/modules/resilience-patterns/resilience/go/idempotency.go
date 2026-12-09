@@ -11,6 +11,9 @@ var (
 	ErrKeyReuse  = errors.New("resilience: idempotency key reused with a different request")
 	ErrKeyInUse  = errors.New("resilience: a request with this idempotency key is still running")
 	ErrStoreFull = errors.New("resilience: idempotency store is full of live keys")
+	// ErrAbandoned is the RECORDED outcome of a first request that panicked or ran past MaxInFlight: its effect may or may not have
+	// happened, so duplicates are told "unknown, do not assume it did not run" instead of being allowed to run the write again.
+	ErrAbandoned = errors.New("resilience: the first request with this idempotency key did not finish; its effect is unknown")
 )
 
 // NewKey mints the key for ONE logical operation. rand16 supplies 16 random bytes (crypto/rand in production, a fixed source in tests).
@@ -25,10 +28,11 @@ func NewKey(rand16 func() [16]byte) string {
 }
 
 type idemEntry struct {
-	fp   string
-	done bool
-	val  any
-	err  error
+	fp      string
+	done    bool
+	val     any
+	err     error
+	expires time.Time // the instant the heap item with this exact time acts on the entry; older items for it are stale
 }
 
 type expiry struct {
@@ -59,12 +63,19 @@ func (h *expiryHeap) Pop() any {
 // with ErrStoreFull rather than evicting a live one, because evicting a live key re-opens a duplicate write. Size MaxEntries as
 // rate x TTL with headroom.
 //
+// A first request that PANICS is finished in a defer: the key is recorded as failed with ErrAbandoned (not deleted: its effect may have
+// happened, and deleting would let a retry run the write twice) and expires TTL later; the panic continues. A first request that hangs is
+// treated the same once MaxInFlight passes. Either way a key cannot stay in flight forever.
+//
 // This in-memory store is a reference for the rules. A real store must persist the key and the effect in ONE transaction, or a crash
 // between them re-creates the duplicate this exists to prevent.
 type IdempotencyStore struct {
 	Clock      Clock
 	TTL        time.Duration
 	MaxEntries int
+	// MaxInFlight bounds how long a first request may run before it is treated as failed (recorded as ErrAbandoned, expiring TTL later).
+	// 0 means TTL. Without it a hung fn would hold its key, and its slot under MaxEntries, forever.
+	MaxInFlight time.Duration
 
 	mu sync.Mutex
 	m  map[string]*idemEntry
@@ -78,14 +89,36 @@ func (s *IdempotencyStore) Len() int {
 	return len(s.m)
 }
 
-// prune evicts every completed entry whose expiry has passed. Callers hold s.mu.
+func (s *IdempotencyStore) inFlightLimit() time.Duration {
+	if s.MaxInFlight > 0 {
+		return s.MaxInFlight
+	}
+	return s.TTL
+}
+
+// prune acts on every heap item whose time has passed. A completed entry is evicted; an entry still in flight past its limit is recorded as
+// abandoned and starts its TTL. Items that no longer match the entry's current expiry are stale (it finished meanwhile) and are dropped.
+// Callers hold s.mu.
 func (s *IdempotencyStore) prune(now time.Time) {
 	for len(s.h) > 0 && !s.h[0].at.After(now) {
 		x := heap.Pop(&s.h).(expiry)
-		if cur, ok := s.m[x.key]; ok && cur == x.e && cur.done {
-			delete(s.m, x.key)
+		cur, ok := s.m[x.key]
+		if !ok || cur != x.e || !cur.expires.Equal(x.at) {
+			continue
 		}
+		if cur.done {
+			delete(s.m, x.key)
+			continue
+		}
+		s.finish(x.key, cur, nil, ErrAbandoned) // hung past MaxInFlight
 	}
+}
+
+// finish records the outcome and (re)starts the entry's TTL. Callers hold s.mu.
+func (s *IdempotencyStore) finish(key string, e *idemEntry, val any, err error) {
+	e.val, e.err, e.done = val, err, true
+	e.expires = s.Clock.Now().Add(s.TTL)
+	heap.Push(&s.h, expiry{at: e.expires, key: key, e: e})
 }
 
 func (s *IdempotencyStore) Do(key, fingerprint string, fn func() (any, error)) (any, error) {
@@ -109,13 +142,22 @@ func (s *IdempotencyStore) Do(key, fingerprint string, fn func() (any, error)) (
 		s.mu.Unlock()
 		return nil, ErrStoreFull
 	}
-	e := &idemEntry{fp: fingerprint}
-	s.m[key] = e // in flight: no expiry yet, so it cannot be evicted while it runs
+	e := &idemEntry{fp: fingerprint, expires: s.Clock.Now().Add(s.inFlightLimit())}
+	s.m[key] = e // in flight until fn returns, panics, or MaxInFlight passes
+	heap.Push(&s.h, expiry{at: e.expires, key: key, e: e})
 	s.mu.Unlock()
+	finished := false
+	defer func() {
+		if !finished { // fn panicked (or called runtime.Goexit): record the failure, then let the panic continue
+			s.mu.Lock()
+			s.finish(key, e, nil, ErrAbandoned)
+			s.mu.Unlock()
+		}
+	}()
 	v, err := fn()
+	finished = true
 	s.mu.Lock()
-	e.val, e.err, e.done = v, err, true
-	heap.Push(&s.h, expiry{at: s.Clock.Now().Add(s.TTL), key: key, e: e})
+	s.finish(key, e, v, err)
 	s.mu.Unlock()
 	return v, err
 }

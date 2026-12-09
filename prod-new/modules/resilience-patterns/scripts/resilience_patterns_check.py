@@ -19,6 +19,7 @@ Rules (each failure prints `FAIL <RULE>: <message>`):
   METRICS    go/metrics.go and py/resilience/metrics.py define the same names; alerts.yml and its tests use only those
   TIMER      every timer a reference file starts (`NewTimer(` / `.after(`) is stopped in that same file (`stop` / `.cancel()`): an unstopped
              timer is a leak that grows with traffic
+  VECTORS    vectors/timeout_header.json exists with enough cases and BOTH test suites read it (one accepted set for the header parser)
   LOCK       the shared retry budget takes its lock in withdraw and deposit, in both languages
   ALERTS     the three alerts exist and each has a firing and a silent promtool case
 usage: resilience_patterns_check.py [--root DIR] [--only RULE]      Final line: `resilience-patterns-check: FAIL <N>`. Exit 0 clean, 1 a rule failed, 2 usage.
@@ -29,7 +30,7 @@ import re
 import sys
 
 sys.dont_write_bytecode = True
-RULES = ("PROPS", "DOCS", "RETRYSITE", "UNBOUNDED", "OUTBOUND", "TIME", "HERMETIC", "SHADOW", "METRICS", "TIMER", "LOCK", "ALERTS")
+RULES = ("PROPS", "DOCS", "RETRYSITE", "UNBOUNDED", "OUTBOUND", "TIME", "HERMETIC", "SHADOW", "METRICS", "TIMER", "LOCK", "VECTORS", "ALERTS")
 PATTERNS = ("deadline", "retry", "breaker", "bulkhead", "shed", "idempotency", "hedge")
 PROP_PATTERNS = PATTERNS + ("metrics",)
 SECTIONS = ("## When to use", "## When NOT to use", "## The parameter that matters", "## What it does not cover", "## Source")
@@ -279,6 +280,20 @@ def locks(root, fail):
             fail("LOCK", "retry.py RetryBudget.%s does not take its lock" % fn)
 
 
+def vectors(root, fail):
+    import json
+    raw = rd(root, "resilience/vectors/timeout_header.json")
+    try:
+        n = len(json.loads(raw)["cases"])
+    except Exception:
+        n = 0
+    if n < 20:
+        fail("VECTORS", "vectors/timeout_header.json is missing, malformed or has fewer than 20 cases")
+    for rel in ("resilience/go/resilience_test.go", "resilience/py/tests/test_resilience.py"):
+        if "timeout_header.json" not in (rd(root, rel) or ""):
+            fail("VECTORS", "%s does not read vectors/timeout_header.json" % rel)
+
+
 def alerts(root, fail):
     a = rd(root, "resilience/observability/alerts.yml") or ""
     t = rd(root, "resilience/observability/alerts.test.yml") or ""
@@ -310,6 +325,7 @@ def check(root, only=None):
     metrics(root, fail)
     timers(files, fail)
     locks(root, fail)
+    vectors(root, fail)
     alerts(root, fail)
     return [(r, m) for r, m in out if only is None or r == only]
 

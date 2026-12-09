@@ -3,6 +3,7 @@ package resilience
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -36,17 +37,41 @@ func (d Deadline) TimeoutHeader(now time.Time) string {
 	return strconv.FormatInt(ms, 10)
 }
 
-// FromTimeoutHeader rebuilds a Deadline on the receiver's clock from an INCOMING header, which the sender controls. A malformed or negative
-// value is an expired deadline, never an infinite one, and the budget is CLAMPED to max (a caller asking for 10 hours must not hold a slot
-// that long). max <= 0 means "no budget": fail closed.
+// maxHeaderDigits bounds how much of a header is ever converted: a longer run of significant digits is "huge" and clamps, it is never parsed.
+const maxHeaderDigits = 18
+
+// parseTimeoutMs is the STRICT parser, identical in both languages (vectors/timeout_header.json): plain ASCII digits only. No sign, no
+// space, no underscore, no non-ASCII digit, no exponent, no empty string. huge means more significant digits than maxHeaderDigits.
+func parseTimeoutMs(h string) (ms int64, huge, ok bool) {
+	if h == "" {
+		return 0, false, false
+	}
+	for i := 0; i < len(h); i++ {
+		if h[i] < '0' || h[i] > '9' {
+			return 0, false, false
+		}
+	}
+	s := strings.TrimLeft(h, "0")
+	if len(s) > maxHeaderDigits {
+		return 0, true, true
+	}
+	for i := 0; i < len(s); i++ {
+		ms = ms*10 + int64(s[i]-'0')
+	}
+	return ms, false, true
+}
+
+// FromTimeoutHeader rebuilds a Deadline on the receiver's clock from an INCOMING header, which the sender controls. Anything that is not
+// plain ASCII digits is an expired deadline, never an infinite one, and the budget is CLAMPED to max in integer milliseconds before any
+// multiplication (a caller asking for 10 hours, or for 400 digits, must not hold a slot that long). max <= 0 means "no budget": fail closed.
 func FromTimeoutHeader(now time.Time, h string, max time.Duration) Deadline {
-	ms, err := strconv.ParseInt(h, 10, 64)
-	if err != nil || ms < 0 || max <= 0 {
-		ms = 0
+	ms, huge, ok := parseTimeoutMs(h)
+	if !ok || max <= 0 {
+		return NewDeadline(now, 0)
 	}
-	d := time.Duration(ms) * time.Millisecond
-	if ms > int64(max/time.Millisecond) { // compared in ms so a huge value cannot overflow the Duration multiplication
-		d = max
+	capMs := int64(max / time.Millisecond)
+	if huge || ms > capMs {
+		ms = capMs
 	}
-	return NewDeadline(now, d)
+	return NewDeadline(now, time.Duration(ms)*time.Millisecond)
 }

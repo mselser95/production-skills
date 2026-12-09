@@ -29,12 +29,27 @@ class Deadline:
 
     @classmethod
     def from_timeout_header(cls, now, h, max_budget):
-        """Rebuild a deadline from an INCOMING header, which the sender controls. Malformed or negative is expired, never infinite, and the
-        budget is CLAMPED to max_budget seconds (a caller asking for 10 hours must not hold a slot that long). max_budget <= 0 fails closed."""
-        try:
-            ms = int(h)
-        except (TypeError, ValueError):
-            ms = 0
-        if ms < 0 or max_budget <= 0:
-            ms = 0
-        return cls(now + min(ms / 1000.0, max_budget if max_budget > 0 else 0))
+        """Rebuild a deadline from an INCOMING header, which the sender controls. Anything that is not plain ASCII digits is expired, never
+        infinite, and the budget is CLAMPED to max_budget seconds in integer milliseconds BEFORE any division (a caller asking for 10 hours,
+        or for 400 digits, must not hold a slot that long). max_budget <= 0 fails closed. Same accepted set as the Go parser
+        (vectors/timeout_header.json)."""
+        ms = _parse_timeout_ms(h)
+        if ms is None or max_budget <= 0:
+            return cls(now)
+        cap_ms = int(max_budget * 1000)
+        return cls(now + min(ms, cap_ms) / 1000.0)
+
+
+MAX_HEADER_DIGITS = 18
+_DIGITS = frozenset("0123456789")
+
+
+def _parse_timeout_ms(h):
+    """Strict: plain ASCII digits only (int() would also take '+5', ' 5 ', '5_000' and non-ASCII digits). None = malformed; a run of more
+    than MAX_HEADER_DIGITS significant digits is huge and returns a value past any cap without converting it."""
+    if not isinstance(h, str) or h == "" or not set(h) <= _DIGITS:
+        return None
+    s = h.lstrip("0")
+    if len(s) > MAX_HEADER_DIGITS:
+        return 10 ** (MAX_HEADER_DIGITS + 1)
+    return int(s) if s else 0

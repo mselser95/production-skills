@@ -2,9 +2,12 @@ package resilience
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -731,6 +734,81 @@ func TestRetryBudgetWithdrawInterleavedAtTheCheckNeverOverdraws(t *testing.T) {
 		wg.Wait()
 		if won.Load() != 1 {
 			t.Fatalf("round %d: %d callers spent the one token", round, won.Load())
+		}
+	}
+}
+
+func TestIdempotencyStorePanickingFnLeavesTheKeyFinished(t *testing.T) {
+	clk := NewFakeClock()
+	s := &IdempotencyStore{Clock: clk, TTL: time.Minute}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the panic must propagate")
+			}
+		}()
+		s.Do("k", "fp", func() (any, error) { panic("boom") })
+	}()
+	ran := false
+	if _, err := s.Do("k", "fp", func() (any, error) { ran = true; return 1, nil }); !errors.Is(err, ErrAbandoned) || ran {
+		t.Fatalf("a key whose first request panicked must be finished with ErrAbandoned and must not run again: err=%v ran=%v", err, ran)
+	}
+	clk.Advance(2 * time.Minute)
+	s.Do("other", "fp", func() (any, error) { return 1, nil })
+	if s.Len() != 1 {
+		t.Fatalf("the abandoned key must expire: %d keys held", s.Len())
+	}
+}
+
+func TestIdempotencyStoreHungFnIsPrunedAfterMaxLifetime(t *testing.T) {
+	clk := NewFakeClock()
+	s := &IdempotencyStore{Clock: clk, TTL: time.Minute, MaxInFlight: 10 * time.Second, MaxEntries: 1}
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		s.Do("k", "fp", func() (any, error) { close(entered); <-release; return 7, nil })
+		close(done)
+	}()
+	<-entered
+	if _, err := s.Do("k", "fp", func() (any, error) { return 0, nil }); !errors.Is(err, ErrKeyInUse) {
+		t.Fatalf("inside its lifetime a running key is in use: %v", err)
+	}
+	clk.Advance(11 * time.Second)
+	if _, err := s.Do("k", "fp", func() (any, error) { return 0, nil }); !errors.Is(err, ErrAbandoned) {
+		t.Fatalf("past MaxInFlight a hung key is treated as failed: %v", err)
+	}
+	clk.Advance(2 * time.Minute) // the abandoned record expires and frees the slot under MaxEntries
+	if _, err := s.Do("next", "fp", func() (any, error) { return 1, nil }); err != nil {
+		t.Fatalf("a hung key must not hold its slot forever: %v", err)
+	}
+	close(release)
+	<-done
+}
+
+func TestDeadlineHeaderStrictSharedVectors(t *testing.T) {
+	raw, err := os.ReadFile("../vectors/timeout_header.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		MaxMs int64 `json:"max_ms"`
+		Cases []struct {
+			H   string `json:"h"`
+			Rep int    `json:"rep"`
+			Ms  int64  `json:"ms"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil || len(v.Cases) < 20 {
+		t.Fatalf("vectors: %v (%d cases)", err, len(v.Cases))
+	}
+	now := time.Unix(5000, 0)
+	for _, c := range v.Cases {
+		h := c.H
+		if c.Rep > 0 {
+			h = strings.Repeat(c.H, c.Rep)
+		}
+		got := FromTimeoutHeader(now, h, time.Duration(v.MaxMs)*time.Millisecond).Remaining(now)
+		if got != time.Duration(c.Ms)*time.Millisecond {
+			t.Errorf("header %.24q (x%d): got %v, want %dms", c.H, c.Rep, got, c.Ms)
 		}
 	}
 }

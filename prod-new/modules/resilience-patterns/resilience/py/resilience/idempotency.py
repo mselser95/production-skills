@@ -2,7 +2,7 @@ import heapq
 import itertools
 import threading
 
-from .errors import KeyInUse, KeyReuse, StoreFull
+from .errors import Abandoned, KeyInUse, KeyReuse, StoreFull
 
 
 def new_key(rand16):
@@ -20,11 +20,17 @@ class IdempotencyStore:
     refused with StoreFull rather than evicting a live one, because evicting a live key re-opens a duplicate write. Size it as rate x ttl
     with headroom.
 
+    A first request that raises ANYTHING, BaseException included (KeyboardInterrupt, SystemExit), is finished in a finally: the key is
+    recorded as failed (Abandoned for a BaseException that is not an Exception; the exception itself otherwise), not deleted, because its
+    effect may have happened and deleting would let a retry run the write twice. It expires `ttl` later and the exception propagates. A
+    first request that hangs is recorded as Abandoned once `max_in_flight` passes. Either way a key cannot stay in flight forever.
+
     This in-memory store is a reference for the rules. A real store must persist the key and the effect in ONE transaction, or a crash
     between them re-creates the duplicate this exists to prevent."""
 
-    def __init__(self, clock, ttl, max_entries=0):
+    def __init__(self, clock, ttl, max_entries=0, max_in_flight=0):
         self.clock, self.ttl, self.max_entries = clock, ttl, max_entries
+        self.max_in_flight = max_in_flight or ttl  # a first request running longer than this is recorded as Abandoned
         self._lock, self._m, self._heap, self._seq = threading.Lock(), {}, [], itertools.count()
 
     def __len__(self):
@@ -32,11 +38,22 @@ class IdempotencyStore:
             return len(self._m)
 
     def _prune(self, now):
-        """Evict every completed entry whose expiry has passed. Callers hold the lock."""
+        """Act on every heap item whose time has passed: evict a completed entry, record an entry still in flight past its limit as
+        Abandoned. Items that no longer match the entry's current expiry are stale. Callers hold the lock."""
         while self._heap and self._heap[0][0] <= now:
-            _, _, key, e = heapq.heappop(self._heap)
-            if self._m.get(key) is e and e["done"]:
+            at, _, key, e = heapq.heappop(self._heap)
+            if self._m.get(key) is not e or e["expires"] != at:
+                continue
+            if e["done"]:
                 del self._m[key]
+            else:
+                self._finish(key, e, None, Abandoned())
+
+    def _finish(self, key, e, val, err):
+        """Record the outcome and (re)start the entry's TTL. Callers hold the lock."""
+        e["val"], e["err"], e["done"] = val, err, True
+        e["expires"] = self.clock.now() + self.ttl
+        heapq.heappush(self._heap, (e["expires"], next(self._seq), key, e))
 
     def do(self, key, fingerprint, fn):
         seen = None
@@ -48,8 +65,9 @@ class IdempotencyStore:
             elif self.max_entries > 0 and len(self._m) >= self.max_entries:
                 raise StoreFull()
             else:
-                e = {"fp": fingerprint, "done": False, "val": None, "err": None}
-                self._m[key] = e  # in flight: no expiry yet, so it cannot be evicted while it runs
+                e = {"fp": fingerprint, "done": False, "val": None, "err": None, "expires": self.clock.now() + self.max_in_flight}
+                self._m[key] = e  # in flight until fn returns, raises, or max_in_flight passes
+                heapq.heappush(self._heap, (e["expires"], next(self._seq), key, e))
         if seen is not None:
             fp, done, val, err = seen
             if fp != fingerprint:
@@ -59,15 +77,19 @@ class IdempotencyStore:
             if err is not None:
                 raise err
             return val
+        finished = False
         try:
             v = fn()
+            finished = True
         except Exception as err:
-            self._complete(key, e, None, err)
+            finished = True
+            with self._lock:
+                self._finish(key, e, None, err)
             raise
-        self._complete(key, e, v, None)
-        return v
-
-    def _complete(self, key, e, val, err):
+        finally:
+            if not finished:  # a BaseException (KeyboardInterrupt, SystemExit, ...): record it, the exception keeps propagating
+                with self._lock:
+                    self._finish(key, e, None, Abandoned())
         with self._lock:
-            e["val"], e["err"], e["done"] = val, err, True
-            heapq.heappush(self._heap, (self.clock.now() + self.ttl, next(self._seq), key, e))
+            self._finish(key, e, v, None)
+        return v
