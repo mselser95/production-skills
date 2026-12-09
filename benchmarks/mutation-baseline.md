@@ -35,6 +35,7 @@ here would be a threshold nobody derived.
 | `no-unfilled-slots-selftest.sh` | 6 |
 | `non-vacuity-selftest.sh` | 57 |
 | `observability-provenance-selftest.sh` | 33 |
+| `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 7 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
@@ -122,4 +123,4 @@ here would be a threshold nobody derived.
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
-| **total** | **8622** |
+| **total** | **8654** |

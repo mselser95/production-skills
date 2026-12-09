@@ -199,6 +199,18 @@ _control() {
   local out rc
   out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
   if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "PASS control: the real module is green"; else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
+  _purity
+}
+# _purity: every rule runs three times over ONE context (forward, backward, shuffled) and must answer the same each time: a rule that edits what it was handed, or leaves state the next
+# rule reads, fails here. Run on the real module AND on a wrecked copy (every file emptied), so "identical" is not "identically silent": the wrecked copy must yield at least 20 findings.
+_purity() {
+  local out rc d n
+  out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" --purity 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == "PURE 22 rules, 0 findings, 3 runs" ]] || { failed=$((failed+1)); echo "FAIL control purity (real module): rc=$rc $(head -n 3 <<<"$out")"; return; }
+  d=$(fresh purity); find "$d" -type f ! -path '*/.git/*' -exec sh -c ': > "$1"' _ {} \;
+  out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$d" --purity 2>&1); rc=$?
+  n=$(sed -n 's/^PURE 22 rules, \([0-9]*\) findings, 3 runs$/\1/p' <<<"$out")
+  if [ "$rc" = 0 ] && [ "${n:-0}" -ge 20 ]; then echo "PASS control purity: 22 rules, 3 orders, $n findings on a wrecked copy, identical every time"; else failed=$((failed+1)); echo "FAIL control purity (wrecked copy): rc=$rc n=${n:-none} $(head -n 3 <<<"$out")"; fi
 }
 _listcheck() { # _listcheck LABEL TESTFILE WANT
   local n

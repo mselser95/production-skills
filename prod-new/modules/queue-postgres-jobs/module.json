@@ -1,0 +1,1 @@
+{"id":"queue-postgres-jobs","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"none","placement":{"jobs/**":"root","scripts/**":"root"}}

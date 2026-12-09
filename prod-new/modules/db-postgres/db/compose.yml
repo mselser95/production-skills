@@ -92,12 +92,16 @@ services:
       # A real authenticated query over TLS as the monitoring role: it fails on a
       # wrong password, a missing role, ssl off and a server that is only up
       # on the init-time unix socket (the temporary server listens on no TCP
-      # port). pg_isready is NOT used: it never checks credentials.
+      # port). pg_isready is NOT used: it never checks credentials. The password
+      # reaches psql through a 0600 PGPASSFILE on the tmpfs, never an environment
+      # variable: a process environment is readable by anything running as uid 70.
       test:
         - CMD-SHELL
         - >-
-          PGPASSWORD="$$(cat /run/secrets/db_monitor_password)" PGCONNECT_TIMEOUT=3 PGSSLMODE=require
-          psql -X -h 127.0.0.1 -U app_monitor -d app -tAc 'SELECT 1' | grep -qx 1
+          umask 077; f=/tmp/.hc_pgpass.$$$$;
+          { printf '127.0.0.1:5432:app:app_monitor:'; sed 's/[\\:]/\\&/g' /run/secrets/db_monitor_password; } > $$f;
+          PGPASSFILE=$$f PGCONNECT_TIMEOUT=3 PGSSLMODE=require
+          psql -X -h 127.0.0.1 -U app_monitor -d app -tAc 'SELECT 1' | grep -qx 1; r=$$?; : > $$f; exit $$r
       interval: 2s
       timeout: 5s
       retries: 10

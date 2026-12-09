@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
+.PHONY: help pin-drift check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
 
 help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
@@ -39,6 +39,7 @@ help:
 	@echo "token-report    agent token cost per (agentType, model) from ~/.claude* transcripts; exit 1 if tokens/completed rose >25%"
 	@echo "token-baseline  re-record benchmarks/token-baseline.md (a trend, not a gate; reads \$$HOME, not in check-fast)"
 	@echo "skill-weight-baseline  re-record benchmarks/skill-weight-baseline.md (the file-list and +5 % ratchet of the EAGER and REACHABLE sets; deliberate, never part of a gate run)"
+	@echo "pin-drift  MANUAL report: every pinned image digest / action SHA vs what its tag resolves to today (network metadata only, no pulls; never in CI; --json via ARGS=--json)"
 	@echo "eval        skill-eval harness: selftest + corpus lint (hermetic, no agent, not in check-fast)"
 	@echo "db-test     Docker, ~1 min: db-postgres bootstrap test, plain then timescale (not in check-fast; CI job db)"
 	@echo "eval-live   PAID: every corpus task x claude,codex x skill,bare x N reps; needs EVAL_LIVE=1 (make eval-live EVAL_LIVE=1 N=3)"
@@ -240,6 +241,11 @@ mutation-baseline:
 selftest-weights:
 	@test -n "$(RESULTS)" || { echo "usage: make selftest-weights RESULTS=<results.tsv> [RUN_ID=<id>]" >&2; exit 2; }
 	@bash scripts/selftest-weights.sh "$(RESULTS)" $(RUN_ID)
+
+# A MANUAL report, never a gate: it makes network requests (registry metadata over HTTPS, `gh api`), so it is
+# in no CI job, no schedule and not in check-fast. It never edits a pin and always exits 0 (2 on a usage error).
+pin-drift:
+	@python3 -I scripts/pin-drift.py $(ARGS)
 
 # Agent token cost, as a TREND. Deliberately outside `gates`/`check-fast`: it
 # reads the user's home directory (transcripts), not the repo.
