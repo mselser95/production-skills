@@ -1,0 +1,1 @@
+CREATE SQL SECURITY INVOKER VIEW v AS SELECT 1 FROM information_schema.tables;

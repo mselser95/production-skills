@@ -35,7 +35,7 @@
 #                            (suppressible; foreign_key_checks = 0 around an ADD FOREIGN KEY, restored to 1, is exempt). `SET STATEMENT ... FOR <stmt>` lints <stmt> as its own statement.
 #                            A suppression is a `--` / `#` LINE comment only (inside /* */ it is a BAD-SUPPRESSION).
 #   BODY SCOPE: one `allow` = one rule on ONE statement; inside a body it sits directly before the statement it covers (or trails it); above the definition it covers the definition only. ROUTINE-RUNS-DDL (DDL in a body),
-#                            REPLACES-DEFINITION (CREATE OR REPLACE), SYSTEM-SCHEMA-READ (mysql / information_schema / performance_schema / sys in a view, a body, or a top-level statement that reads rows; at top level `mysql` is MYSQL-SCHEMA-READ, unsuppressible) are suppressible; any FLUSH but PRIVILEGES is unrecognised.
+#                            REPLACES-DEFINITION (CREATE OR REPLACE), SYSTEM-SCHEMA-READ (information_schema / performance_schema / sys named by ANY statement, in a view or a body too) are suppressible; `mysql` named anywhere, SHOW GRANTS and SHOW CREATE USER are MYSQL-SCHEMA-READ, unsuppressible; any FLUSH but PRIVILEGES is unrecognised.
 #   BODIES: a CREATE PROCEDURE / FUNCTION / TRIGGER body is split into statements and each goes through the same rules (body syntax: BEGIN/END, labels, DECLARE, IF, CASE, loops, LEAVE, RETURN, SIGNAL, cursors); an unknown
 #                            construct is UNRECOGNISED-STATEMENT. EVENT-REFUSED: CREATE / ALTER EVENT. INTEGRITY-SWITCH-OFF exempts foreign_key_checks = 0 only around ONLY ADD FOREIGN KEY statements restored to 1.
 #   UNSUPPRESSIBLE: CLIENT-COMMAND, UNTERMINATED-COMMENT, UNTERMINATED-LITERAL, SQL-MODE-CHANGE, UNRECOGNISED-STATEMENT, UNRECOGNISED-ALTER (the lint did not read what runs), EVENT-REFUSED, MYSQL-SCHEMA-READ (a top-level read of `mysql.*` prints hashes into the job log): an `allow` naming one is BAD-SUPPRESSION and waives nothing
@@ -328,16 +328,16 @@ def create_kind(toks):
     return k, up(k)
 
 
-def system_schemas_named(toks):
-    """the system schemas a statement names as `schema.` (any case, quoted or not)"""
-    return {t_.text.lower() for k_, t_ in enumerate(toks) if t_.kind in ("word", "ident") and t_.text.lower() in SYSTEM_SCHEMAS
-            and k_ + 1 < len(toks) and toks[k_ + 1].kind == "op" and toks[k_ + 1].text == "."}
-
-
-def reads_rows(toks, w0, ws):
-    """a top-level statement that reads rows: SELECT, INSERT / REPLACE / UPDATE / DELETE (a subquery or INSERT ... SELECT), CREATE TABLE ... AS SELECT.
-    GRANT / ALTER / DROP name a schema without reading it. A view and a routine body are judged by their own branch"""
-    return w0 in ("SELECT", "INSERT", "REPLACE", "UPDATE", "DELETE") or (w0 == "CREATE" and "SELECT" in ws and create_kind(toks)[1] == "TABLE")
+def system_schemas_named(toks, ws):
+    """the system schemas a statement names, any statement kind (deny by default: no list of 'reading' statements to miss one): as `schema.` (any case, quoted or not),
+    bare after SHOW (`SHOW TABLES FROM mysql`); SHOW GRANTS / SHOW CREATE USER print account data and count as `mysql` without naming it"""
+    out = {t_.text.lower() for k_, t_ in enumerate(toks) if t_.kind in ("word", "ident") and t_.text.lower() in SYSTEM_SCHEMAS
+           and k_ + 1 < len(toks) and toks[k_ + 1].kind == "op" and toks[k_ + 1].text == "."}
+    if ws[:1] == ["SHOW"]:
+        out |= {t_.text.lower() for t_ in toks[1:] if t_.kind in ("word", "ident") and t_.text.lower() in SYSTEM_SCHEMAS}
+        if ws[1:2] == ["GRANTS"] or ws[1:3] == ["CREATE", "USER"]:
+            out.add("mysql")
+    return out
 
 
 def routine_kind(toks):
@@ -695,14 +695,11 @@ def lint_file(path, raw, out):
         if inbody[idx] and w0 in DDL_START and ws[1:2] != ["TEMPORARY"] and ws[1:3] != ["TEMPORARY", "TABLE"]:
             hd_ = bodydef[idx]
             add("ROUTINE-RUNS-DDL", hd_, stmts[hd_][0], "the body holds DDL (line %d: %s ...): whoever calls the routine runs it; review the caller (the body statement is judged by its own rules as well)" % (sl, " ".join(ws[:3])))
-        ss_ = system_schemas_named(toks)
-        if ss_ and (inbody[idx] or (w0 in ("CREATE", "ALTER") and create_kind(toks)[1] == "VIEW")):
-            add("SYSTEM-SCHEMA-READ", idx, sl, "a view or routine body reads a system schema (mysql, information_schema, performance_schema, sys): it exposes accounts and server state to whoever may call it")
-        elif ss_ and not inbody[idx] and reads_rows(toks, w0, ws):
-            if "mysql" in ss_:
-                add("MYSQL-SCHEMA-READ", idx, sl, "a statement reads `mysql.*` (accounts, password hashes): the output lands in the job log; no migration needs it")
-            else:
-                add("SYSTEM-SCHEMA-READ", idx, sl, "a statement reads a system schema (%s): server state in the job log (reading information_schema to check a column exists is the legitimate use: allow it with a reason)" % ", ".join(sorted(ss_)))
+        ss_ = system_schemas_named(toks, ws)
+        if "mysql" in ss_:   # deny by default, everywhere (top level, view, routine / trigger body, subquery): the one rule, unsuppressible, never a suppressible rule for the same read
+            add("MYSQL-SCHEMA-READ", idx, sl, "the statement names `mysql` (accounts, password hashes) or prints account data (SHOW GRANTS / SHOW CREATE USER): the output lands in a job log or reaches whoever calls the view or routine; no migration needs it")
+        elif ss_:
+            add("SYSTEM-SCHEMA-READ", idx, sl, "the statement names a system schema (%s): server state in the job log or exposed through a view / routine (reading information_schema to check a column exists is the legitimate use: allow it with a reason)" % ", ".join(sorted(ss_)))
         if routine_kind(toks) == "EVENT":
             add("EVENT-REFUSED", idx, sl, "CREATE / ALTER EVENT: the scheduler runs the body later with the definer's rights, outside any migration review"); continue
         if w0.lower() in CLIENT_WORDS:
