@@ -2,14 +2,15 @@
 """migration_policy.py - the ONE classifier for a migrations directory. Two callers, one verdict:
   * scripts/clickhouse-check.sh imports verdict() (the hermetic check);
   * the compose `policy` service (a python image: the pinned ClickHouse image has none) runs `python3 -I -B migration_policy.py --verdict DIR VERDICT_FILE`:
-    it removes any earlier verdict, classifies DIR and, ONLY when every file is accepted, writes VERDICT_FILE atomically: line 1 is `<sha256 of THIS file>  migration_policy.py`,
+    it takes an exclusive flock on VERDICT_FILE.lock for the WHOLE classify-and-write (a second concurrent run waits, then writes the same bytes for the same files; past the wait it
+    refuses, exit 2, naming the lock), classifies DIR, removes any earlier verdict unless every file is accepted and, ONLY when every file is accepted, writes VERDICT_FILE atomically: line 1 is `<sha256 of THIS file>  migration_policy.py`,
     then one `<sha256>  <name>` line per migration, hashed from the exact bytes that were classified. clickhouse/bootstrap/migrate.sh (the runner) opens no session
     unless that verdict exists, names the policy file it has mounted and matches every file it is about to apply.
 Allowlist over the PARSED statement (a token stream: whitespace, comments and line breaks never matter). Usage:
   migration_policy.py DIR                      exit 0 / 1 / 2, one 'REFUSE: statements: <why> [<rule>]' line per finding on stderr; writes nothing
   migration_policy.py --verdict DIR VERDICT    the same, and on exit 0 only, the verdict file; exit 1 findings, exit 2 the policy could not judge
 """
-import hashlib, os, re, sys
+import fcntl, hashlib, os, re, sys, time
 
 APP_DB = "app"  # the ONE application database: migrate.sh runs the migrator with `clickhouse-client -d app` (the check compares), every table reference must be APP_DB.<name>
 MIN_TTL_DAYS = 30  # equals `schema ttl_min_days` in conf/settings.table (the check compares them)
@@ -461,14 +462,37 @@ def verdict_text(digests, names, counts):
     """the verdict file: the policy file's own sha256 first, then one `sha256  name  statements=N` line per migration, in name order. N is the number of statements the
     policy's own lexer found in the file: the runner accepts only 1, because the pinned client executes EVERY statement it is handed (no client option limits it)"""
     with open(os.path.abspath(__file__), "rb") as fh: me = hashlib.sha256(fh.read()).hexdigest()
-    return "%s  migration_policy.py\n" % me + "".join("%s  %s  statements=%d\n" % (digests[f], f, counts.get(f, 0)) for f in names)
+    body = "%s  migration_policy.py\n" % me + "".join("%s  %s  statements=%d\n" % (digests[f], f, counts.get(f, 0)) for f in names)
+    return body + "verdict-sha256  %s\n" % hashlib.sha256(body.encode("utf-8")).hexdigest()   # the integrity trailer: the runner refuses a verdict whose body does not hash to it
 
 
 def remove_stale(path):
-    """a verdict of an earlier run never survives: removed BEFORE anything is classified"""
+    """a verdict of an earlier run never survives a run that did not accept: removed on every non-accepting exit (under the lock)"""
     for q in (path, path + ".tmp"):
         try: os.unlink(q)
         except FileNotFoundError: pass
+
+
+class LockBusy(Exception): pass
+
+
+def take_lock(path):
+    """the single-writer lock: an flock(LOCK_EX) on PATH.lock, held for the whole classify-and-write and never unlinked (an unlink would let two runs lock two different inodes).
+    The kernel drops it when the process dies, so a crashed run leaves nothing to clean up: a lock FILE with no holder is not a lock. Waits up to MIGRATION_POLICY_LOCK_WAIT seconds
+    (default 60) for a live holder, then LockBusy. A waiter that gets the lock classifies the same files and writes the same bytes. Returns the open fd (closed with the process)."""
+    wait = float(os.environ.get("MIGRATION_POLICY_LOCK_WAIT", "60"))
+    lp = path + ".lock"
+    fd = os.open(lp, os.O_RDWR | os.O_CREAT, 0o600)
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                os.close(fd); raise LockBusy("another policy run holds %s (waited %gs); it is the one writer of the verdict, this run writes nothing" % (lp, wait))
+            time.sleep(0.02)
+    os.ftruncate(fd, 0); os.write(fd, ("%d\n" % os.getpid()).encode())
+    return fd
 
 
 def main(argv):
@@ -477,15 +501,19 @@ def main(argv):
     if not (want or len(argv) == 1) or not os.path.isdir(argv[1] if want else argv[0]):
         print("REFUSE: policy: usage: migration_policy.py DIR | --verdict DIR VERDICT_FILE", file=sys.stderr); return 2
     d = argv[1] if want else argv[0]
+    lk = None
     try:
-        if want: remove_stale(argv[2])
+        if want: lk = take_lock(argv[2])
         digests = {}
         rc, errs, facts, names = verdict(d, MIN_TTL_DAYS, digests)
         if rc == 2:
+            if want: remove_stale(argv[2])
             for rule, msg in errs: print("REFUSE: policy: %s [%s]" % (msg, rule), file=sys.stderr)
             return 2
         for rule, msg in errs: print("REFUSE: statements: %s [%s]" % (msg, rule), file=sys.stderr)
-        if errs: return 1
+        if errs:
+            if want: remove_stale(argv[2])
+            return 1
         if want:
             tmp = argv[2] + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
@@ -493,12 +521,16 @@ def main(argv):
             os.replace(tmp, argv[2])
             print("policy: %d migrations accepted, verdict written" % len(names))
         return 0
+    except LockBusy as e:
+        print("REFUSE: policy: P-LOCK: %s" % e, file=sys.stderr); return 2
     except Exception as e:  # noqa: BLE001 - fail closed on anything, name it, leave no verdict
         print("REFUSE: policy: P-SELF: internal error %s: %s" % (type(e).__name__, e), file=sys.stderr)
         if want:
             try: remove_stale(argv[2])
             except OSError: pass
         return 2
+    finally:
+        if lk is not None: os.close(lk)
 
 
 if __name__ == "__main__": sys.exit(main(sys.argv[1:]))

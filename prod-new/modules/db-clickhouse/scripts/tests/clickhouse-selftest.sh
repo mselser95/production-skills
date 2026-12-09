@@ -667,10 +667,17 @@ def r_selferr(d): open(d + "/mig/0005_x.sql", "wb").write(b"ALTER TABLE app.even
 def r_noverdict(d): runner_policy(d); os.unlink(d + "/vol/verdict")
 def r_emptyverdict(d): runner_policy(d); open(d + "/vol/verdict", "w").close()
 def r_added(d): runner_policy(d); open(d + "/mig/0005_x.sql", "w").write("ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")
-def r_extra_line(d): runner_policy(d); open(d + "/vol/verdict", "a").write("0" * 64 + "  0005_ghost.sql  statements=1\n")
-def r_drop_last(d): runner_policy(d); L = open(d + "/vol/verdict").read().splitlines(True); open(d + "/vol/verdict", "w").write("".join(L[:-1]))
-def r_malformed(d): runner_policy(d); open(d + "/vol/verdict", "a").write("not a verdict line\n")
-def r_other_policy(d): runner_policy(d); L = open(d + "/vol/verdict").read().splitlines(True); L[0] = "0" * 64 + "  migration_policy.py\n"; open(d + "/vol/verdict", "w").write("".join(L))
+# the verdict's last line is its integrity trailer: a case that edits a LINE re-seals, so it still tests that line's own guard and not the trailer's
+def vlines(d): return open(d + "/vol/verdict").read().splitlines(True)[:-1]
+def vseal(d, L_): b = "".join(L_); open(d + "/vol/verdict", "w").write(b + "verdict-sha256  %s\n" % hashlib.sha256(b.encode()).hexdigest())
+def r_extra_line(d): runner_policy(d); vseal(d, vlines(d) + ["0" * 64 + "  0005_ghost.sql  statements=1\n"])
+def r_drop_last(d): runner_policy(d); vseal(d, vlines(d)[:-1])
+def r_malformed(d): runner_policy(d); vseal(d, vlines(d) + ["not a verdict line\n"])
+def r_other_policy(d): runner_policy(d); L = vlines(d); L[0] = "0" * 64 + "  migration_policy.py\n"; vseal(d, L)
+def r_trunc_mid(d): runner_policy(d); t = open(d + "/vol/verdict").read(); open(d + "/vol/verdict", "w").write(t[:len(t) // 2])   # cut mid-line: a torn write
+def r_trunc_line(d): runner_policy(d); L_ = vlines(d)[:-1]; open(d + "/vol/verdict", "w").write("".join(L_))   # cut at a line boundary, trailer gone with it
+def r_no_trailer(d): runner_policy(d); L_ = vlines(d); open(d + "/vol/verdict", "w").write("".join(L_))
+def r_body_edit(d): runner_policy(d); t = open(d + "/vol/verdict").read(); open(d + "/vol/verdict", "w").write(t[:10] + ("0" if t[10] != "0" else "1") + t[11:])   # one byte flipped, trailer left as it was
 def r_edited_after(d): runner_policy(d); open(d + "/mig/0004_events_add_country.sql", "a").write("-- edited after the policy ran\n")
 def rn_outcome(setup, edits, want_rc0, text, calls, swap=None, env_extra=None, sent_ok=None, crash_ok=False, entry="migrate.sh"):
     """-> killed | survived | crashed | control. The shipped runner must behave right; the edited copy must still RUN normally (REFUSE:/migrate: lines only) yet behave differently."""
@@ -842,8 +849,8 @@ HASH_TOL = ("migrate.sh", '= "${vsums[$k]}" ] ||', '= "${vsums[$k]:-}" ] ||')   
 SETCHK = '[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||'
 FIRSTCHK = '[ "$vfirst" = "$mypol  migration_policy.py" ] ||'
 MALFORMED = '|| { echo "REFUSE: policy: malformed verdict line (each is: sha256, file name, statements=1)" >&2; exit 1; }'
-def r_two_stmts(d): runner_policy(d); L_ = open(d + "/vol/verdict").read().splitlines(True); L_[-1] = L_[-1].replace("statements=1", "statements=2"); open(d + "/vol/verdict", "w").write("".join(L_))
-def r_no_stmts(d): runner_policy(d); L_ = open(d + "/vol/verdict").read().splitlines(True); L_[-1] = L_[-1].replace("  statements=1", ""); open(d + "/vol/verdict", "w").write("".join(L_))
+def r_two_stmts(d): runner_policy(d); L_ = vlines(d); L_[-1] = L_[-1].replace("statements=1", "statements=2"); vseal(d, L_)
+def r_no_stmts(d): runner_policy(d); L_ = vlines(d); L_[-1] = L_[-1].replace("  statements=1", ""); vseal(d, L_)
 INIT_CALL = 'policy_verdict_check "${MIGRATIONS_DIR:-/migrations}" "$verdict" "$boot"\n'
 RN_CASES = [
  ("runner: files the policy accepted are applied, byte for byte (the fake client receives every file)", r_policy, [L(FIRSTCHK, "false ||")], True, "migrate: 4 applied, 4 total", None, {"sent_ok": SENT_ORIG}),
@@ -862,6 +869,10 @@ RN_CASES = [
  ("runner: a present file the verdict does not list is refused, the client is never called", r_added, [L(SETCHK, "true ||"), HASH_TOL], False, "does not list exactly", 0, {}),
  ("runner: a verdict entry without a file is refused, the client is never called", r_extra_line, [L(SETCHK, "true ||")], False, "does not list exactly", 0, {}),
  ("runner: a verdict missing a present file is refused, the client is never called", r_drop_last, [L(SETCHK, "true ||"), HASH_TOL], False, "does not list exactly", 0, {}),
+ ("runner: a verdict cut off mid-line (a torn write) is refused as torn, the client is never called", r_trunc_mid, [L('[ -n "$vok" ] ||', 'true ||')], False, "the verdict is torn or incomplete", 0, {}),
+ ("runner: a verdict cut at a line boundary (trailer gone) is refused as torn, the client is never called", r_trunc_line, [L('[ -n "$vok" ] ||', 'true ||')], False, "the verdict is torn or incomplete", 0, {}),
+ ("runner: a verdict with no integrity trailer is refused as torn, the client is never called", r_no_trailer, [L('[ -n "$vok" ] ||', 'true ||')], False, "the verdict is torn or incomplete", 0, {}),
+ ("runner: a verdict whose body no longer hashes to its trailer is refused as torn, the client is never called", r_body_edit, [L('[ -n "$vok" ] ||', 'true ||')], False, "the verdict is torn or incomplete", 0, {}),
  ("runner: a malformed verdict line is refused, the client is never called", r_malformed, [L(MALFORMED, "|| continue")], False, "malformed verdict line", 0, {}),
  ("runner: a file edited after the policy ran is refused, the client is never called", r_edited_after, [('[ "$(sha256sum <"$priv/$b" | cut -d\' \' -f1)" = "${vsums[$k]}" ] ||', "true ||")], False, "differs from the bytes the policy accepted", 0, {}),
  ("runner: a mounted file swapped at the ledger read is NOT what is sent (the private copy is)", r_policy, [('files+=("$priv/$b")', 'files+=("$M/$b")')], True, "migrate: 4 applied, 4 total", None, {"swap": "0004_events_add_country.sql:ALTER TABLE app.events DROP COLUMN country;", "sent_ok": SENT_ORIG}),
@@ -872,7 +883,8 @@ RN_CASES = [
 # ---- the policy CLI's `--verdict` mode (what the compose `policy` service runs): strict detector-level mutations, like MUTCASES. check(rc, stderr, stdout, verdict_path, pol_path, mig_dir) -> bool
 def expect_verdict(pol, md):
     me = hashlib.sha256(open(pol, "rb").read()).hexdigest()
-    return "%s  migration_policy.py\n" % me + "".join("%s  %s  statements=1\n" % (hashlib.sha256(open(os.path.join(md, f), "rb").read()).hexdigest(), f) for f in sorted(os.listdir(md)) if f.endswith(".sql"))
+    b = "%s  migration_policy.py\n" % me + "".join("%s  %s  statements=1\n" % (hashlib.sha256(open(os.path.join(md, f), "rb").read()).hexdigest(), f) for f in sorted(os.listdir(md)) if f.endswith(".sql"))
+    return b + "verdict-sha256  %s\n" % hashlib.sha256(b.encode()).hexdigest()
 _cl = [0]
 def cli_outcome(setup, pre, edits, check, crash_ok=False):
     src = open(os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), encoding="utf-8").read()
@@ -905,7 +917,7 @@ def cli_case(name, setup, pre, edits, check):
 def cli_selfcheck():
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    o = cli_outcome(s_none, [], [("        if want: remove_stale(argv[2])\n", "        if want: remove_stale(argv[2])  # no-op\n")], lambda rc, e, o_, vf, pol, md: rc == 0)
+    o = cli_outcome(s_none, [], [("        if want: lk = take_lock(argv[2])\n", "        if want: lk = take_lock(argv[2])  # no-op\n")], lambda rc, e, o_, vf, pol, md: rc == 0)
     if o == "survived": ok += 1
     else: print("FAIL verdict harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
 def s_none(md): pass
@@ -918,14 +930,113 @@ CLI_OK = lambda rc, e, o_, vf, pol, md: rc == 0 and os.path.exists(vf) and open(
 NO_VERDICT = lambda want_rc, text="": (lambda rc, e, o_, vf, pol, md: rc == want_rc and text in e and not os.path.exists(vf) and not os.path.exists(vf + ".tmp"))
 CLI_CASES = [
  ("verdict: a clean directory exits 0 and writes exactly the verdict (policy sha256, then sha256 + name per file), replacing a stale one", s_none, [], [("            os.replace(tmp, argv[2])\n", "            pass\n")], CLI_OK),
- ("verdict: it is renamed into place, never written in place", s_none, [("            os.replace(tmp, argv[2])\n", "            print('MID', os.path.exists(argv[2])); os.replace(tmp, argv[2])\n")], [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')], lambda rc, e, o_, vf, pol, md: rc == 0 and "MID False" in o_),
+ ("verdict: it is renamed into place, never written in place", s_none, [("            os.replace(tmp, argv[2])\n", "            print('MID', open(argv[2]).read().startswith('stale')); os.replace(tmp, argv[2])\n")], [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')], lambda rc, e, o_, vf, pol, md: rc == 0 and "MID True" in o_),
  ("verdict: it names the policy file's own bytes", s_none, [], [('me = hashlib.sha256(fh.read()).hexdigest()', 'me = "0" * 64')], CLI_OK),
  ("verdict: every line carries statements=1 (the count the policy's lexer found)", s_none, [], [('"%s  %s  statements=%d\\n" % (digests[f], f, counts.get(f, 0))', '"%s  %s\\n" % (digests[f], f)')], CLI_OK),
  ("verdict: it hashes the bytes that were classified", s_none, [], [("digests[f] = hashlib.sha256(raw).hexdigest()", 'digests[f] = hashlib.sha256(b"").hexdigest()')], CLI_OK),
- ("verdict: findings leave NO verdict (a stale one is removed first)", s_find, [], [("        if want: remove_stale(argv[2])\n", "        pass\n")], NO_VERDICT(1)),
+ ("verdict: findings leave NO verdict (a stale one is removed)", s_find, [], [("        if errs:\n            if want: remove_stale(argv[2])\n", "        if errs:\n            pass\n")], NO_VERDICT(1)),
  ("verdict: an empty migrations directory exits 2 and leaves no verdict", s_empty2, [], [('    if not names: raise SelfError("no migration files in %s" % d)', '    if False: raise SelfError("no migration files in %s" % d)')], NO_VERDICT(2)),
  ("verdict: undecodable bytes exit 2 and leave no verdict", s_bad2, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (OSError, ZeroDivisionError) as e: raise SelfError")], NO_VERDICT(2, "cannot read")),
  ("verdict: a .sql that is a directory exits 2 and leaves no verdict", s_dir2, [], [("except (OSError, UnicodeDecodeError) as e: raise SelfError", "except (UnicodeDecodeError, ZeroDivisionError) as e: raise SelfError")], NO_VERDICT(2, "cannot read")),
+]
+# ---- the policy service under CONCURRENCY (two deploys of one stack at once): the verdict has ONE writer at a time (an flock held for the whole classify-and-write), is renamed into
+# place so a reader never sees it half-written, and a lock left by a dead process is not a lock. Each case runs the shipped policy and the same policy with ONE guard removed.
+# The probe child loads the (possibly mutated) policy by path and wraps its classifier to (a) mark the section it is in, so two runs inside it at once are SEEN, (b) hold it a few
+# ms so the overlap is real, and (c) pause between opening the verdict file and filling it, so an in-place write is SEEN by the reader thread.
+import threading, time, signal, fcntl
+from concurrent.futures import ThreadPoolExecutor
+PROBE = r"""
+import importlib.util, os, sys, time
+pol, d, idx = sys.argv[1], sys.argv[2], sys.argv[3]
+spec = importlib.util.spec_from_file_location("migration_policy", pol); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+orig, ovt = m.verdict, m.verdict_text
+def v(*a, **k):
+    mark = os.path.join(d, "inside"); made = False
+    try: os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY)); made = True
+    except FileExistsError: open(os.path.join(d, "overlap"), "a").write(idx + "\n")
+    time.sleep(0.004)
+    try: return orig(*a, **k)
+    finally:
+        if made: os.unlink(mark)
+def vt(*a, **k): time.sleep(0.01); return ovt(*a, **k)
+m.verdict, m.verdict_text = v, vt
+open(os.path.join(d, "ready." + idx), "w").close()
+while not os.path.exists(os.path.join(d, "go")): time.sleep(0.0005)
+sys.exit(m.main(["--verdict", os.path.join(d, "mig"), os.path.join(d, "vol", "verdict")]))
+"""
+_cc = [0]
+def pol_build(edits):
+    src = open(os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), encoding="utf-8").read(); t = src
+    for old, new in edits:
+        if t.count(old) != 1: raise SystemExit("concurrency case anchor occurs %d times: %r" % (t.count(old), old[:70]))
+        t = t.replace(old, new)
+    _cc[0] += 1; d = os.path.join(T, "cc%03d" % _cc[0]); os.makedirs(d + "/vol"); shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig")
+    open(d + "/pol.py", "w", encoding="utf-8").write(t); open(d + "/probe.py", "w").write(PROBE)
+    return d
+def conc_round(edits, iters):
+    """`iters` rounds of two policy runs released together over one verdict directory, a reader polling the verdict throughout; -> '' when every round was right, else why not"""
+    base = pol_build(edits); pol = base + "/pol.py"; want = expect_verdict(pol, base + "/mig")
+    def one(i):
+        d = os.path.join(base, "r%03d" % i); os.makedirs(d + "/vol"); os.symlink(base + "/mig", d + "/mig")
+        ps = [subprocess.Popen(["python3", "-I", base + "/probe.py", pol, d, str(k)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for k in (0, 1)]
+        t0 = time.time()
+        while not all(os.path.exists(d + "/ready.%d" % k) for k in (0, 1)) and time.time() - t0 < 30: time.sleep(0.001)
+        seen_bad = []; stop = threading.Event()
+        def reader():
+            while not stop.is_set():
+                try: t = open(d + "/vol/verdict").read()
+                except FileNotFoundError: continue
+                if t != want: seen_bad.append(t[:40])
+        th = threading.Thread(target=reader); th.start(); open(d + "/go", "w").close()
+        outs = [p.communicate(timeout=60) for p in ps]; stop.set(); th.join()
+        rcs = [p.returncode for p in ps]
+        if os.path.exists(d + "/overlap"): return "round %d: two policy runs inside the classify-and-write at once" % i
+        if seen_bad: return "round %d: a reader saw a verdict that is not the whole one (%r)" % (i, seen_bad[0])
+        if rcs != [0, 0]: return "round %d: exit codes %s (%r)" % (i, rcs, (outs[0][1] + outs[1][1])[:120])
+        if not os.path.exists(d + "/vol/verdict") or open(d + "/vol/verdict").read() != want: return "round %d: the final verdict is not the expected one" % i
+        if os.path.exists(d + "/vol/verdict.tmp"): return "round %d: a .tmp was left behind" % i
+        return ""
+    with ThreadPoolExecutor(4) as ex:
+        for r in ex.map(one, range(iters)):
+            if r: return r
+    return ""
+def conc_lockheld(edits):
+    """a LIVE holder owns the lock: the policy must refuse (exit 2, P-LOCK naming the lock file) within the wait, and leave the earlier verdict as it was"""
+    d = pol_build(edits); pol = d + "/pol.py"; vf = d + "/vol/verdict"; open(vf, "w").write("the earlier verdict\n")
+    fd = os.open(vf + ".lock", os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX)
+    try: r = subprocess.run(["python3", "-I", pol, "--verdict", d + "/mig", vf], capture_output=True, text=True, timeout=60, env={"PATH": os.environ["PATH"], "MIGRATION_POLICY_LOCK_WAIT": "0.3"})
+    finally: os.close(fd)
+    return r.returncode == 2 and "REFUSE: policy: P-LOCK: another policy run holds " + vf + ".lock" in r.stderr and open(vf).read() == "the earlier verdict\n" and not os.path.exists(vf + ".tmp"), r
+def conc_stale(edits):
+    """a lock FILE left by a process that died holding it (SIGKILL) is not a lock: the next run takes it and writes the verdict"""
+    d = pol_build(edits); pol = d + "/pol.py"; vf = d + "/vol/verdict"
+    code = "import fcntl, os, sys, time\nfd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX); os.write(fd, b'%d\\n' % os.getpid()); print('held', flush=True); time.sleep(600)\n"
+    h = subprocess.Popen(["python3", "-I", "-c", code, vf + ".lock"], stdout=subprocess.PIPE, text=True); h.stdout.readline(); h.send_signal(signal.SIGKILL); h.wait()
+    r = subprocess.run(["python3", "-I", pol, "--verdict", d + "/mig", vf], capture_output=True, text=True, timeout=60, env={"PATH": os.environ["PATH"], "MIGRATION_POLICY_LOCK_WAIT": "5"})
+    return r.returncode == 0 and os.path.exists(vf) and open(vf).read() == expect_verdict(pol, d + "/mig"), r
+def conc_case(name, kind, edits, iters=200):
+    global ok, bad, would
+    if COUNT_ONLY: would += 1; return
+    if kind == "round":
+        w0 = conc_round([], iters)
+        if w0: print("FAIL concurrency case %r: the shipped policy did not do the required thing (%s)" % (name, w0)); bad += 1; return
+        if conc_round(edits, iters): ok += 1
+        else: print("FAIL concurrency case %r: the edited policy still did the right thing in %d rounds (the mutant SURVIVED)" % (name, iters)); bad += 1
+        return
+    f = conc_lockheld if kind == "held" else conc_stale
+    r0, x0 = f([])
+    if not r0: print("FAIL concurrency case %r: the shipped policy did not do the required thing (rc=%s %r)" % (name, x0.returncode, x0.stderr[:160])); bad += 1; return
+    r1, _ = f(edits)
+    if not r1: ok += 1
+    else: print("FAIL concurrency case %r: the edited policy still did the right thing (the mutant SURVIVED)" % name); bad += 1
+NOLOCK = [("        if want: lk = take_lock(argv[2])\n", "        pass\n")]
+INPLACE = [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')]
+EXCLLOCK = [("os.open(lp, os.O_RDWR | os.O_CREAT, 0o600)", "os.open(lp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)")]
+CONC_CASES = [
+ ("policy: two runs released together 200 times never share the classify-and-write, each exits 0 and the verdict is the whole expected one (the lock is what serializes them)", "round", NOLOCK),
+ ("policy: a reader polling during those 200 rounds never sees a verdict that is not the whole one (it is renamed into place, never written in place)", "round", INPLACE),
+ ("policy: a LIVE lock holder makes the second run refuse within the wait (exit 2, P-LOCK naming the lock file) and leave the earlier verdict as it was", "held", NOLOCK),
+ ("policy: a lock left by a run that died (SIGKILL) is not a lock: the next run takes it and writes the verdict", "stale", EXCLLOCK),
 ]
 if not DUMP:
     for mc in MUTCASES: mut_case(*mc)
@@ -940,6 +1051,7 @@ if not DUMP:
     for rc_ in RN_CASES: rn_case(rc_[0], rc_[1], rc_[2], rc_[3], rc_[4], rc_[5], **rc_[6])
     rn_selfcheck()
     for cc in CLI_CASES: cli_case(*cc)
+    for cc in CONC_CASES: conc_case(*cc)
     cli_selfcheck()
 if COUNT_ONLY: print("would run: %d ok" % would); sys.exit(0)
 print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
