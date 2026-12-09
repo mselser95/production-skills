@@ -607,6 +607,10 @@ def _main(R, MANIFEST, ONLY):
                 if re.search(r"(^|[\s;])(until|sleep)\b|(^|[\s;])while\b(?!.*\bread\b)", l_) and "DEADLINE" not in "\n".join(tl[i:i + 4]): fail("LIVE-WAITS", "%s: a wait without a DEADLINE: %s" % (nm_, l_.strip()[:60]))
         if live and (not re.search(r"(?m)^DC\(\) \{ timeout \d+ ", live) or "--wait-timeout" not in live or "DEADLINE" not in live): fail("LIVE-WAITS", "sqlserver-live.sh: DC() must go through `timeout N`, `up` needs --wait-timeout, and a DEADLINE must exist")
         if live and "sqlsrv" not in live and "PROJ=" not in live: fail("LIVE-WAITS", "the live script must use its own compose project")
+        if live:   # the licence gate refuses BEFORE anything else: first statement after the shell options, so a run without the opt-in creates nothing, installs no trap and runs no program
+            cl_ = [l_ for l_ in code(live).split("\n") if l_.strip()]
+            gi_ = [i for i, l_ in enumerate(cl_) if l_.startswith('[ "${ACCEPT_EULA:-}" = Y ] || ')]
+            if len(gi_) != 1 or gi_[0] < 1 or cl_[gi_[0] - 1].strip() != "set -uo pipefail" or not cl_[gi_[0]].rstrip().endswith("exit 1; }"): fail("LIVE-GATE", "sqlserver-live.sh: the ACCEPT_EULA=Y gate must be the first statement after `set -uo pipefail` (one line, column 0, ending in exit 1)")
 
     # ---------- OWNER: the ledger schema has its own loginless owner (no ownership chain from app views) ----------
     ld_ = code_sql = rd(M + "/bootstrap/ledger.sql"); r30_ = rd(M + "/bootstrap/30-roles.sql")

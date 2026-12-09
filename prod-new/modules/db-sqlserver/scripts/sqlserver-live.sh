@@ -7,6 +7,7 @@
 # down ONLY its own project. Not run in CI. Every wait has a DEADLINE; every compose call goes through `timeout`.
 # SQLSERVER_MUT_DIR=<copy of sqlserver/> runs a mutated copy (live-mutants lane). Needs bash, python3, openssl, docker.
 set -uo pipefail
+[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${SQLSERVER_MUT_DIR:-$(cd "$HERE/.." && pwd)/sqlserver}
 PROJ=${SQLSERVER_LIVE_PREFIX:-sqlsrvlive}-$$-$(date +%s | tail -c 5)
@@ -35,7 +36,6 @@ cleanup() {
 }
 trap cleanup EXIT
 exec > >(tee "$W/stdout.log") 2>&1
-[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }
 bash "$U/bootstrap/tls-init.sh" "$SQLSERVER_SECRETS_DIR" || { echo "FAIL tls-init"; exit 1; }
 # the weird password: & ' \ $ " and a space, through the hex path into CREATE USER and back through the login
 WEIRD="Aa1&'\\\$\"x y"
