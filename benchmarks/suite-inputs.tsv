@@ -23,6 +23,7 @@ _shared/probes/gate-hygiene-fitness-selftest.sh	_shared/probes/gate-hygiene-fitn
 _shared/probes/gate-run-selftest.sh	_shared/probes/gate-run-selftest.sh	_shared/probes/gate-run.sh
 _shared/probes/host-vocabulary-selftest.sh	.
 _shared/probes/integration-lane-selftest.sh	.
+_shared/probes/yaml-missing-selftest.sh	.
 _shared/probes/load-rows-selftest.sh	.
 _shared/probes/memory-index-check-selftest.sh	.
 _shared/probes/no-unfilled-slots-selftest.sh	.

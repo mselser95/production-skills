@@ -605,6 +605,12 @@ go_fail_evidence() {
   return 0
 }
 
+# The rows that parse YAML run an embedded python3 that imports PyYAML. Without it the import raised
+# a traceback that each row then rendered as its evidence. A probe that cannot run is a FAIL with a
+# message that names the fix, never a PASS or NA and never a traceback.
+PYYAML_MISSING_MSG="PyYAML missing: pip install pyyaml"
+py_yaml_ok() { python3 -c 'import yaml' >/dev/null 2>&1; }
+
 row() { # row <dimension> <verdict> <evidence>
   # In a group run, a row OWNED by another group is dropped here, so the ungated
   # code that runs in every shard cannot leak its rows into each of them. An id
@@ -1433,6 +1439,8 @@ elif [[ -z "$_topology" ]]; then
   row "domain-boundaries:role_matches_topology" NA "declares owning_domain '$_dom_decl' but no domain-topology.yaml is resolvable here (set PROD_DOMAIN_TOPOLOGY) -- policy calls this unverified_cross_repo_if_unresolvable, which is NOT the same as verified"
 elif ! command -v python3 >/dev/null 2>&1; then
   row "domain-boundaries:role_matches_topology" FAIL "python3 unavailable, so $_topology could not be parsed -- unparsed is not matched"
+elif ! py_yaml_ok; then
+  row "domain-boundaries:role_matches_topology" FAIL "$PYYAML_MISSING_MSG"
 else
   _dom_out=$(python3 -c '
 import sys, yaml
@@ -2289,11 +2297,29 @@ if [[ -n "$real_tags" ]]; then
   rl_green=""; rl_red=""; rl_na=""; rl_allpkgs=""
   rl_lanes=$(extract_real_lanes . | cut -f1 | sort -u)
   [[ -n "$rl_lanes" ]] || rl_red="tags [$(echo $real_tags)] are declared but no lane could be derived from them -- a lane list that is empty runs nothing"
-  while IFS= read -r rt; do
+  # A lane file inside a nested Go module (its own go.mod, e.g. jobs/go/pgx) is not a package of the
+  # root module: `go test ./jobs/go/pgx` from the root fails "[setup failed]". Each lane's package dirs
+  # are grouped by the module that owns them and run from inside that module, so a nested live lane is
+  # verified where it lives instead of skipped or blamed on setup. rl_triples: lane<TAB>module<TAB>pkg.
+  rl_root=$PWD
+  rl_triples=$(while IFS= read -r rl_l; do
+      [[ -n "$rl_l" ]] || continue
+      extract_real_lanes . | awk -F'\t' -v l="$rl_l" '$1 == l {print $2}' | xargs -n1 dirname 2>/dev/null | sort -u \
+        | while IFS= read -r rl_d; do
+            rl_d=${rl_d#./}; rl_m=$rl_d
+            while [[ "$rl_m" != . && "$rl_m" != / && -n "$rl_m" && ! -f "$rl_m/go.mod" ]]; do rl_m=$(dirname "$rl_m"); done
+            [[ -f "$rl_m/go.mod" ]] || rl_m=.
+            if [[ "$rl_m" == . ]]; then rl_p=$rl_d; else rl_p=${rl_d#"$rl_m"}; rl_p=${rl_p#/}; fi
+            [[ -n "$rl_p" ]] || rl_p=.
+            printf '%s\t%s\t./%s\n' "$rl_l" "$rl_m" "${rl_p#./}"
+          done
+    done <<<"$rl_lanes")
+  while IFS=$'\t' read -r rt rl_mod; do
     [[ -n "$rt" ]] || continue
-    real_pkgs=$(extract_real_lanes . | awk -F'\t' -v l="$rt" '$1 == l {print $2}' \
-                | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^\./||; s|^|./|' | tr '\n' ' ')
+    real_pkgs=$(awk -F'\t' -v l="$rt" -v m="$rl_mod" '$1 == l && $2 == m {print $3}' <<<"$rl_triples" | tr '\n' ' ')
     [[ -n "$real_pkgs" ]] || real_pkgs=./...
+    rl_label="'-tags=$rt'"; [[ "$rl_mod" == . ]] || rl_label="'-tags=$rt' in module $rl_mod"
+    cd "$rl_mod" || { rl_red+="${rl_red:+; }lane $rl_label: cannot enter module $rl_mod"; continue; }
     # shellcheck disable=SC2086
     rl_out=$(go test -v -tags="$rt" $real_pkgs -count=1 2>&1); rl_rc=$?
     # Per-lane decision lives in lane_verdict (selftested): rc!=0 FAIL, no tests FAIL, every
@@ -2303,13 +2329,15 @@ if [[ -n "$real_tags" ]]; then
       # shellcheck disable=SC2086
       rl_st=$(lane_tagonly_stats "$rt" "$rl_out" $real_pkgs)
     fi
+    cd "$rl_root" || exit 2
     rl_v=$(lane_verdict "$rt" "$rl_rc" "$rl_out" "$rl_st"); rl_vd=${rl_v%%$'\t'*}; rl_vr=${rl_v#*$'\t'}
+    [[ "$rl_mod" == . ]] || rl_vr="[module $rl_mod] $rl_vr"
     case "$rl_vd" in
-      PASS) rl_green+="${rl_green:+, }'-tags=$rt'"; rl_allpkgs+="$(printf '%s' "$real_pkgs" | tr ' ' '\n')"$'\n' ;;
+      PASS) rl_green+="${rl_green:+, }$rl_label"; rl_allpkgs+="$(printf '%s' "$real_pkgs" | tr ' ' '\n' | { if [[ "$rl_mod" == . ]]; then cat; else sed "s|^\./|$rl_mod/|"; fi; })"$'\n' ;;
       NA)   rl_na+="${rl_na:+; }$rl_vr" ;;
       *)    rl_red+="${rl_red:+; }$rl_vr" ;;
     esac
-  done <<<"$rl_lanes"
+  done < <(cut -f1,2 <<<"$rl_triples" | sort -u)
   rl_npkg=$(count_distinct_lines "$rl_allpkgs")
   rl_rv=$(lane_row_verdict "$rl_green" "$rl_red" "$rl_na" "$rl_npkg" "$live_gate"); rl_rs=${rl_rv%%$'\t'*}; rl_rd=${rl_rv#*$'\t'}
   row "integration-real-lane" "$rl_rs" "$rl_rd"
@@ -4116,6 +4144,8 @@ elif [[ -z "$_chaos_file" ]]; then
   row "chaos-experiments-declared" FAIL "no chaos/experiments.yaml and no ratified decline -- the policy wants experiments DECLARED (hypothesis, abort path, cadence), which is a document, not infrastructure; a service with nothing to experiment on yet should say so in $SPEC"
 elif ! command -v python3 >/dev/null 2>&1; then
   row "chaos-experiments-declared" FAIL "python3 unavailable, so $_chaos_file could not be parsed -- unparsed is not declared"
+elif ! py_yaml_ok; then
+  row "chaos-experiments-declared" FAIL "$PYYAML_MISSING_MSG"
 else
   _chaos_out=$(python3 -c '
 import sys, yaml
@@ -4899,6 +4929,8 @@ if [[ -z "$_dep_files" && -z "$_compose" ]]; then
   row "deployment-resource-limits" NA "no deployment artifacts in this repo (no k8s workload manifest, no compose file), so there is nothing to set limits on -- checked and none, not unchecked"
 elif ! command -v python3 >/dev/null 2>&1; then
   row "deployment-resource-limits" FAIL "python3 is unavailable, so the manifests could not be parsed -- unparsed is not compliant"
+elif ! py_yaml_ok; then
+  row "deployment-resource-limits" FAIL "$PYYAML_MISSING_MSG"
 else
   _dl_out=$(printf '%s\n%s\n' "$_dep_files" "$_compose" | grep -v '^$' | python3 -c '
 import sys, yaml
@@ -5187,6 +5219,11 @@ for _pat in '*resolved-context*.y*ml' '*change-plan*.y*ml'; do
     continue
   fi
   if command -v python3 >/dev/null 2>&1; then
+    if ! py_yaml_ok; then
+      _ca_ok=0
+      case "$_ca_why" in *"$PYYAML_MISSING_MSG"*) ;; *) _ca_why="${_ca_why} ${PYYAML_MISSING_MSG};" ;; esac
+      continue
+    fi
     _parse=$(python3 -c '
 import sys, yaml
 try:

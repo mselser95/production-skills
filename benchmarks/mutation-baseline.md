@@ -29,7 +29,7 @@ here would be a threshold nobody derived.
 | `gate-hygiene-fitness-selftest.sh` | 23 |
 | `gate-run-selftest.sh` | 17 |
 | `host-vocabulary-selftest.sh` | 57 |
-| `integration-lane-selftest.sh` | 35 |
+| `integration-lane-selftest.sh` | 38 |
 | `load-rows-selftest.sh` | 60 |
 | `memory-index-check-selftest.sh` | 17 |
 | `no-unfilled-slots-selftest.sh` | 6 |
@@ -123,4 +123,5 @@ here would be a threshold nobody derived.
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
-| **total** | **8654** |
+| `yaml-missing-selftest.sh` | 7 |
+| **total** | **8664** |
