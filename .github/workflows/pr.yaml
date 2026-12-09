@@ -438,6 +438,12 @@ jobs:
           cat "$f" >> .evidence/results.tsv
           echo "merged $n shards plus the fast lines, $(wc -l < .evidence/results.tsv) lines"
 
+      # TIME BUDGET (benchmarks/time-budget.tsv, U03 of docs/RULES.md). Reads the merged lines of THIS run: a gate over twice its ceiling
+      # fails, naming it; a selftest suite over its limit is only a WARN here (CI suite timings vary up to 5x between runs, the hard
+      # check on suites is the weights table, gate `time-budget`). Runs before `make evidence` and executes nothing.
+      - name: time budget (gates fail over 2x, suites advisory)
+        run: python3 -I -B scripts/time-budget-check.py --results .evidence/results.tsv --run "$EVIDENCE_RUN_ID" --tolerance 2 --advisory-suites
+
       # DIAGNOSTICS ONLY, never a verdict: a suite that dirtied the checkout is recorded +unstable and loses its count, which
       # `make evidence` later reports as NO-COUNT without saying why. Name the suite, the shard and the paths HERE, before that line.
       - name: name the suites that dirtied the checkout (+unstable)

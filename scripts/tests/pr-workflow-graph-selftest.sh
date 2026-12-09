@@ -280,6 +280,11 @@ def problems(text, execute=False):
         p.append("attest does not merge the fast lines")
     if "report-unstable" not in runs("attest"):
         p.append("attest does not name the suites that dirtied the checkout (run-once.sh report-unstable)")
+    tb = [x for x in jobs["attest"]["steps"] if "time-budget-check.py" in str(x.get("run", ""))]
+    if len(tb) != 1 or "--results .evidence/results.tsv" not in tb[0]["run"] or "--run \"$EVIDENCE_RUN_ID\"" not in tb[0]["run"]:
+        p.append("attest does not run scripts/time-budget-check.py over the merged results of THIS run (--results .evidence/results.tsv --run $EVIDENCE_RUN_ID)")
+    elif "continue-on-error" in tb[0]:
+        p.append("attest time budget step is continue-on-error (it could never fail)")
     # the Go build cache of `selftests` (S28): restored everywhere, saved only by shard 0 of a push to master, keyed by content
     st = jobs["selftests"]["steps"]
     def idx(pred):
@@ -472,6 +477,9 @@ mutants = {
     "fast stops running check-fast": mutate("          make check-fast\n", "          true\n"),
     "fast stops uploading its lines": mutate("name: fast-lines\n          path: |", "name: fast-lines-x\n          path: |"),
     "attest stops naming the unstable suites": mutate("scripts/run-once.sh report-unstable", "true"),
+    "attest stops running the time budget": mutate("python3 -I -B scripts/time-budget-check.py --results", "echo skipped # "),
+    "attest time budget loses its run id": mutate(' --run "$EVIDENCE_RUN_ID" --tolerance 2', ' --tolerance 2'),
+    "attest time budget step is continue-on-error": mutate("      - name: time budget (gates fail over 2x, suites advisory)\n", "      - name: time budget (gates fail over 2x, suites advisory)\n        continue-on-error: true\n"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])

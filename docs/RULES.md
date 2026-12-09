@@ -54,8 +54,9 @@ code outside `0`, `1`, `2` fails `rules-current` unless the script is listed und
 | R34 | The mirrored copies of the shared probes are byte-identical to their source, resynced at commit and refused at install. | A copied file that drifted is a stale standard entering the trusted set. | `.githooks/pre-commit`, `install.sh` | hook 0 synced, non-zero blocks the commit; install refuses with a non-zero code |
 | R35 | The repository has no secret-shaped literal anywhere in its history (the scanner is pinned to one version). | A leaked credential stays leaked. | `ci:fast` | scanner exits 1 on a leak, the step fails; CI only, never run by `make check-fast` |
 | R36 | Skill routing (which skill a task selects) does not regress on the offline corpus. | A reworded description changes which skill runs. | `benchmarks/routing/check.py`, `ci:eval` | 0 no regression, 1 a regression, 2 no baseline or nothing to check |
-| R37 | Every `uses:` in this repository's own workflows is pinned to a 40-hex commit SHA with a trailing version comment. | A tag moves; a SHA does not. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
-| R38 | This repository's own workflows have no `schedule` trigger, in any YAML form. | Scheduled workflows are never added. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
+| R37 | Each check runs within a time budget: a gate within 15 s, a selftest suite within 60 s (weights table), except the rows of `benchmarks/time-budget.tsv`, each with its current number and a reason (visible debt). A new weight over the ceiling needs an exception row; CI fails a gate over twice its ceiling and only warns on a slow suite. | Only `timeout-minutes` bounded time before; a check that grows slowly slows every push. | `gate:time-budget`, `scripts/time-budget-check.py`, `benchmarks/time-budget.tsv`, `ci:attest` | 0 within budget, 1 an over-ceiling gate or suite, a missing exception or a stale one named, 2 no input or unreadable file |
+| R38 | Every `uses:` in this repository's own workflows is pinned to a 40-hex commit SHA with a trailing version comment. | A tag moves; a SHA does not. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
+| R39 | This repository's own workflows have no `schedule` trigger, in any YAML form. | Scheduled workflows are never added. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
 
 ## Unenforced
 
@@ -63,7 +64,6 @@ Nothing goes red when these are broken. Each is a rule the repo's own text state
 
 | id | rule | what would be needed |
 |---|---|---|
-| U03 | Each check runs within a time budget (`make check-fast` about 10 seconds, nothing over a few minutes). | A per-gate duration ceiling in the recorder; today only `timeout-minutes` on CI jobs bounds time, and `benchmarks/gate-runtime.md` is a note. |
 | U04 | The forge refuses a merge unless a check passed (RUNBOOK: no required status check on master). | A branch rule on the forge; this is the owner's call. |
 | U05 | The agent hard rules of AGENTS.md: ratified invariants, CI configuration and existing tests are not edited by an agent; every completion ends with an evidence summary. | A path-guard hook scoped to those paths; the dispatch guard in `_shared/hooks/` covers agent dispatch only. |
 | U06 | The template digest is regenerated only after reading what moved, never to silence the gate (RUNBOOK). | A human practice; the gate cannot tell a read from an unread regeneration. |
@@ -85,5 +85,5 @@ a literal outside this list is a finding). Everything that used to be listed as 
 Aligned in this pass (b162): `scripts/template-workflow-pins.sh` (R24) internal error `3` became `2`; the `lint-parallel.sh` test-seam
 refusal `64` became `2`; `scripts/card-lint.py` (R18) and `scripts/card-coverage.sh` (R19) now exit `2`, not `1`, when
 nothing was checked (usage, unreadable or missing index, no cards, no modules, a refusing lint); `policy-coverage.sh` (R08) and
-`scripts/selftest-weights.sh` (R30 helper, a generator: `2` on every failure, no `1`) now state their codes in the header.
+`scripts/selftest-weights.sh` (R30 helper, a generator: `1` only when the written table breaks the time budget, `2` on every other failure) now state their codes in the header.
 Gates run by a Makefile target (R01, R02, R26) get their `2` from the recipe after a missing tool; that is the common contract.
