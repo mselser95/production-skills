@@ -222,7 +222,7 @@ done
 exec "$REAL_SED" "\$@"
 GREPEOF
 chmod +x "$sg/sed"
-d=$(fx cleanup_big); { echo 'set -uo pipefail'; i=0; while (( i < 40 )); do echo "echo \"l $i\" 'x'"; i=$((i+1)); done; } > "$d/scripts/fixture.sh"
+d=$(fx cleanup_big); { echo 'set -uo pipefail'; i=0; while (( i < 40 )); do echo "echo \"l $i\" 'x'"; i=$((i+1)); done; echo 'A=1 true   # a candidate line: the one-pass prefilter reaches its sed only when one exists'; } > "$d/scripts/fixture.sh"
 sigcase() { # name signal bash
   local name="$1" sig="$2" sh="$3" pid i rc left
   command -v perl >/dev/null 2>&1 || { printf '  skip  %-62s needs perl (process group, SIGINT default)\n' "$name"; skipped=$((skipped+1)); return; }
@@ -302,7 +302,33 @@ c_marker_in_a_string_is_no_marker() { gate_run "$1" "$H${nl}"'echo "x # hygiene-
 c_exempt_in_line_by_line_mode() { gate_run "$1" "$H${nl}$BN # hygiene-ok: BASH-N-AS-VALIDATION $R12" TMPDIR=/nonexistent/none
   (( g_rc == 0 )) && grep -qF '1 exemption(s)' <<<"$g_out" && (( $(grep -c '  exempt  ' <<<"$g_out") == 1 )) || { echo "rc=$g_rc: $g_out"; return 1; }; }
 
-new_cases="nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"
+c_prefilter_pkill() { gate_run "$1" "$H${nl}pkill -x a"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  PKILL-X-FALSE-SUCCESS' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_prefilter_bare_grep() { gate_run "$1" "set -e${nl}grep a f"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:2  BARE-GREP-UNDER-SET-E' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_prefilter_grepq() { gate_run "$1" "$H${nl}produce | grep -q x"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  GREPQ-UNDER-PIPEFAIL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_prefilter_bash_n() { gate_run "$1" "$H${nl}$BN"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  BASH-N-AS-VALIDATION' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_prefilter_prefix_assign() { gate_run "$1" "$H${nl}"'FOO=1 cmd $FOO/x'
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  PREFIX-ASSIGN-EXPAND' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_set_e_read_for_the_file() { gate_run "$1" "grep a f"
+  (( g_rc == 0 )) || { echo "rc=$g_rc: $g_out"; return 1; }
+  gate_run "$1" "set -e${nl}grep a f"
+  (( g_rc == 1 )) && grep -qF BARE-GREP-UNDER-SET-E <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_marker_lapses_over_a_gap() { gate_run "$1" "$H${nl}# hygiene-ok: BASH-N-AS-VALIDATION $R12${nl}echo gap${nl}$BN"
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:5  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_findings_in_the_second_file() { local d="$work/gr2"; rm -rf "$d"; mkdir -p "$d/scripts"
+  printf '%s\n' "$H" 'echo a' > "$d/scripts/a.sh"; printf '%s\n' "$H" 'pkill -x q' "$BN" > "$d/scripts/b.sh"
+  g_out=$( cd "$d" && bash "$1" scripts 2>&1 ); g_rc=$?
+  (( g_rc == 1 )) && grep -qF 'scripts/b.sh:3  PKILL' <<<"$g_out" && grep -qF 'scripts/b.sh:4  BASH-N' <<<"$g_out" && grep -qF '2 finding(s) across 2 shell file(s)' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+
+c_marker_does_not_cross_files() { local d="$work/gr3"; mkdir -p "$d/scripts"
+  printf '%s\n' "$H" "# hygiene-ok: BASH-N-AS-VALIDATION $R12" > "$d/scripts/a.sh"; printf '%s\n' 'echo x' 'echo y' 'echo z' "$BN" > "$d/scripts/b.sh"
+  g_out=$( cd "$d" && bash "$1" scripts 2>&1 ); g_rc=$?
+  (( g_rc == 1 )) && grep -qF 'scripts/b.sh:4  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+
+new_cases="marker_does_not_cross_files prefilter_pkill prefilter_bare_grep prefilter_grepq prefilter_bash_n prefilter_prefix_assign set_e_read_for_the_file marker_lapses_over_a_gap findings_in_the_second_file nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"
 for c in $new_cases; do
   if why=$("c_$c" "$SUBJECT"); then pass "$c"; else fail "$c" "$(printf '%s' "$why" | head -3 | tr '\n' '|')"; fi
 done
@@ -346,6 +372,16 @@ expect_red exempt_exactly_one_line above_marker_sticks 'ex_here="$ex_next"; ex_n
 expect_red trailing_marker_not_next_line trailing_marker_leaks 'else ex_here="${ex_here:- }${m_id} "; fi' 'else ex_here="${ex_here:- }${m_id} "; ex_next="$ex_here"; fi'
 expect_red marker_in_a_string_is_no_marker quote_balance_removed '&& q="${pre//[^\"]/}" && (( ${#q} % 2 == 0 ))' ''
 expect_red exempt_in_line_by_line_mode per_line_list_dropped 'printf '"'"'  exempt  %s:%s  %-22s %s\n'"'"' "$1" "$2" "$3" "$4"; exempts=$((exempts+1))' ':'
+expect_red prefilter_pkill prefilter_pkill_dropped "cand_re='pkill|" "cand_re='"
+expect_red prefilter_bare_grep prefilter_grep_dropped 'pkill|grep|' 'pkill|'
+expect_red prefilter_bash_n prefilter_bash_n_dropped 'bash[[:space:]]+-n|hygiene-ok:|' 'hygiene-ok:|'
+expect_red exempt_line_above prefilter_marker_dropped 'hygiene-ok:|^[[:space:]]*[A-Za-z_]' '^[[:space:]]*[A-Za-z_]'
+expect_red prefilter_prefix_assign prefilter_assign_dropped "hygiene-ok:|^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*=[^[:space:];&|]+[[:space:]]'" "hygiene-ok:'"
+expect_red set_e_read_for_the_file set_e_never_read "grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e'" "grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e_never'"
+expect_red prefilter_grepq pipefail_never_read "grep -lE '^[[:space:]]*set[[:space:]].*pipefail'" "grep -lE '^[[:space:]]*set[[:space:]].*pipefail_never'"
+expect_red marker_lapses_over_a_gap exemption_outlives_its_line '"$n" != "$((prev_n + 1))" ]]; then ex_next=""; fi' '"$n" != "$((prev_n + 1))" ]]; then :; fi'
+expect_red marker_does_not_cross_files file_boundary_ignored '[[ "$f" != "$prev_f" || ' '[[ '
+expect_red nested_clean_stays_clean strip_ignored_on_candidates 'printf '"'"'%s\n'"'"' "${c_txt[@]}" | sed "$strip_sed"' 'printf '"'"'%s\n'"'"' "${c_txt[@]}" | cat'
 (( skipped == 0 )) || echo "  note: $skipped case(s) skipped explicitly above"
 
 echo "$ok ok, $failed failed"
