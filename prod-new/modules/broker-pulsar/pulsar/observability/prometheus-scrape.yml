@@ -1,0 +1,13 @@
+# prometheus-scrape.yml - the scrape job for the broker's own endpoint (no exporter sidecar: Pulsar serves Prometheus text
+# natively). authenticateMetricsEndpoint=true (conf/standalone.conf), so the job carries a bearer token FROM A FILE:
+# a dedicated role with no grants is enough (the endpoint only authenticates). Mint it with `pulsar tokens create`
+# like bootstrap/init.sh does; never inline a token here.
+# Doc: https://pulsar.apache.org/docs/4.2.x/reference-metrics/ (the /metrics/ endpoint; mind the trailing slash: /metrics answers 301)
+scrape_configs:
+  - job_name: pulsar
+    metrics_path: /metrics/
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/pulsar_metrics_token
+    static_configs:
+      - targets: ["pulsar:8080"]

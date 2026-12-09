@@ -43,6 +43,10 @@ done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
 exec python3 -I - "${PYARGS[@]}" <<'PY'
 import sys
+_MEMO = {}   # pure work keyed by the EXACT bytes it was computed from (a lib.sh run, the policy module): the selftest's batch checks hundreds of copies that differ in one file
+def _lib_key(tag, p):
+    try: return (tag, open(p, "rb").read())
+    except OSError: return None
 def _main(R, MANIFEST, ONLY):
     import json, os, re, sys, datetime, hashlib, subprocess, tempfile, stat
     import xml.etree.ElementTree as ET
@@ -430,7 +434,15 @@ def _main(R, MANIFEST, ONLY):
     if ONLY in ("", "TLS"):
         with tempfile.TemporaryDirectory() as td:
             open(td + "/pw", "w").write(DUMMY)
-            r = subprocess.run(["bash", "-c", '. "$1" && mk_cnf "$2" someone "$3" tcp && mk_cnf "$2.x" someone "$3" socket', "x", lib_sh, td + "/out", td + "/pw"], capture_output=True, text=True)
+            _k = _lib_key("tls", lib_sh)
+            if _k is not None and _k in _MEMO:
+                _rc, _outx, _out, _mode = _MEMO[_k]
+                if _out is not None: open(td + "/out", "wb").write(_out); os.chmod(td + "/out", _mode)
+                if _outx: open(td + "/out.x", "w").close()
+                class r: returncode = _rc
+            else:
+                r = subprocess.run(["bash", "-c", '. "$1" && mk_cnf "$2" someone "$3" tcp && mk_cnf "$2.x" someone "$3" socket', "x", lib_sh, td + "/out", td + "/pw"], capture_output=True, text=True)
+                if _k is not None: _MEMO[_k] = (r.returncode, os.path.isfile(td + "/out.x"), open(td + "/out", "rb").read() if os.path.isfile(td + "/out") else None, stat.S_IMODE(os.stat(td + "/out").st_mode) if os.path.isfile(td + "/out") else None)
             if os.path.isfile(td + "/out.x") or r.returncode == 0: fail("TLS", "mk_cnf must refuse every mode but tcp (an unverified or plaintext login)")
             try:
                 c = ET.parse(td + "/out").getroot()
@@ -634,7 +646,12 @@ def _main(R, MANIFEST, ONLY):
             open(fake, "w").write("#!/bin/sh\nprintf 'ARG %s\\n' \"$@\"\nenv | grep '^COMPOSE_' | sed 's/^/ENV /' || true\n"); os.chmod(fake, 0o755)
             env = {"PATH": td + "/bin:/usr/bin:/bin", "HOME": td, "COMPOSE_FILE": "evil.yml", "COMPOSE_PROFILES": "evil", "COMPOSE_PROJECT_NAME": "evil", "COMPOSE_ENV_FILES": "/x"}
             for obs in (False, True):
-                r = subprocess.run(["bash", "-c", '. "$1" && dc proj %s--profile backup config' % ("--obs " if obs else ""), "x", lib_sh], capture_output=True, text=True, env=env)
+                _k = _lib_key("dc%d" % obs, lib_sh); _rp = os.path.realpath(M)
+                if _k is not None and _k in _MEMO: r = type("R", (), {"stdout": _MEMO[_k].replace("\0P", _rp).replace("\0M", M)})   # the stub's output names the module dir: stored with it abstracted, restored for this root
+                else:
+                    r = subprocess.run(["bash", "-c", '. "$1" && dc proj %s--profile backup config' % ("--obs " if obs else ""), "x", lib_sh], capture_output=True, text=True, env=env)
+                    _tp = r.stdout.replace(_rp, "\0P").replace(M, "\0M")
+                    if _k is not None and "\0" not in r.stdout and _tp.replace("\0P", _rp).replace("\0M", M) == r.stdout: _MEMO[_k] = _tp
                 args = [l[4:] for l in r.stdout.splitlines() if l.startswith("ARG ")]
                 d = os.path.realpath(M)
                 want = ["compose", "--env-file", "/dev/null", "--project-directory", d, "-p", "proj", "-f", d + "/compose.yml"] + (["-f", d + "/compose.observability.yml"] if obs else []) + ["--profile", "backup", "config"]
@@ -644,7 +661,11 @@ def _main(R, MANIFEST, ONLY):
     # ---------- MIGRATION / SCHEMA ----------
     # the classifier is ONE file, clickhouse/bootstrap/migration_policy.py, shared with the runner (migrate.sh): same code, same verdict
     import importlib.util; sys.dont_write_bytecode = True
-    _sp = importlib.util.spec_from_file_location("migration_policy", M + "/bootstrap/migration_policy.py"); POL = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(POL)
+    _pk = _lib_key("pol", M + "/bootstrap/migration_policy.py")
+    if _pk is not None and _pk in _MEMO: POL = _MEMO[_pk]
+    else:
+        _sp = importlib.util.spec_from_file_location("migration_policy", M + "/bootstrap/migration_policy.py"); POL = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(POL)
+        if _pk is not None: _MEMO[_pk] = POL
     migd = M + "/migrations"; migs = ls(migd, ".sql"); mig_txt = {f: rd(migd + "/" + f) for f in migs}
     MIN_TTL = int(next((v for k, n, v in table if k == "schema" and n == "ttl_min_days"), "0"))
     if POL.MIN_TTL_DAYS != MIN_TTL: fail("MIGRATION", "migration_policy.py MIN_TTL_DAYS=%s must equal settings.table 'schema ttl_min_days'=%s" % (POL.MIN_TTL_DAYS, MIN_TTL))
