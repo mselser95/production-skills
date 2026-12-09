@@ -112,7 +112,6 @@ prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
 prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	4
 prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	5
 prod-new/modules/broker-rabbitmq/scripts/tests/rabbitmq-selftest.sh	5
-prod-new/modules/broker-pulsar/scripts/tests/pulsar-selftest.sh	8
 prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh	2
 prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	4
 prod-new/modules/cache-patterns/scripts/tests/patterns-selftest.sh	6
@@ -155,3 +154,5 @@ scripts/tests/counts-selftest.sh	3
 scripts/tests/rules-check-selftest.sh	1
 scripts/tests/time-budget-check-selftest.sh	2
 scripts/tests/pin-drift-selftest.sh	4
+_shared/probes/write-mask-check-selftest.sh	2
+prod-new/modules/broker-pulsar/scripts/tests/pulsar-selftest.sh	8

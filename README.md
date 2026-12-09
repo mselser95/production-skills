@@ -207,7 +207,7 @@ This repo is shell, Python and markdown; its gates run from the checkout.
 | command | what it runs |
 |---|---|
 | `make check-fast` | the cheap gate: `actionlint`, shellcheck, then the repo's own probes (<!-- counts:gates -->34<!-- /counts --> gates are declared in `scripts/evidence-record.sh`, the one list of them) |
-| `make selftests` | every probe selftest (<!-- counts:selftests -->151<!-- /counts --> suites) |
+| `make selftests` | every probe selftest (<!-- counts:selftests -->152<!-- /counts --> suites) |
 | `make verify` | check-fast, the selftests with the mutation trend, the ratified invariants, and the TCB check |
 | `make eval` | the skill-evaluation harness, hermetic (selftest and corpus lint); `make eval-live` spends money and needs `EVAL_LIVE=1` |
 | `make db-test` | the database module's bootstrap test on real PostgreSQL in Docker; not in `check-fast` |

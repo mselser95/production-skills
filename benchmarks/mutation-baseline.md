@@ -122,4 +122,5 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8635** |
+| `write-mask-check-selftest.sh` | 19 |
+| **total** | **8654** |

@@ -179,6 +179,7 @@ dir_of() { local x="$1"; if [[ "$x" != */* ]]; then DIR_OF=.; else x="${x%/*}"; 
 
 declare -A EXCEPT=(
   [_shared/probes/verify-standard.sh]="Go-only probe, refuses to run on this repo (exit 2); executed in scaffolded repos via the template Makefile"
+  [_shared/probes/write-mask-check.sh]="agent tool, not a gate of this repo (this repo declares no do_not_touch mask for itself): the prod-review validator runs it on an implemented diff against the resolved context of the task (prod-review Phase 5, prod-implement RULE EXISTING-TESTS); proven by write-mask-check-selftest.sh via the *-selftest.sh glob"
   [prod-new/template/scripts/changed-line-coverage.sh]="executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
   [prod-new/template/scripts/check-template-drift.sh]="executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
   [prod-new/template/scripts/acceptance-coverage.sh]="executed in scaffolded repos by the template Makefile ('make acceptance', inside check-fast); edited here, not run here"
