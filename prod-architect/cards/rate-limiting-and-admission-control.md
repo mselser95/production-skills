@@ -4,7 +4,7 @@ cite: paper:overload-control-wechat-microservices
 evidence: moderate
 thresholds: derived
 decision: where a request is limited or refused, by what signal, and in what priority order when the system is short of capacity
-tools: cache-redis, service-go, service-node
+tools: cache-redis, service-go, service-node, resilience-patterns
 related: backpressure-and-overload, tail-latency-and-fanout, idempotency-and-retries, hot-key-and-skew-mitigation, latency-percentiles-and-slo-budgets, queue-delay-target-and-drop-policy, operations-friendly-service-design, per-tenant-capacity-and-admission, retry-layering-and-schedule-across-call-chain, webhook-delivery-to-third-parties, api-gateway-vs-service-mesh
 ---
 ## When
@@ -13,7 +13,7 @@ Scale: Planning is useful once one tenant can use more than its fair share of a 
 ## Choose
 - Refuse work at the service entry when it cannot be finished in time, and keep a tested switch that sheds optional features during a crisis. [cite: paper:designing-deploying-internet-scale-services]
 - Limit in three places for three reasons: at the edge to protect the whole system, per tenant to protect tenants from each other, and per dependency to protect the dependency from its callers. [own: each place guards a different resource]
-- Use a token bucket for a contractual rate (a tenant's allowed requests per second, with a burst); use a concurrency limit for a dependency, because in-flight work, not arrival rate, is what exhausts it. [own: rate bounds arrivals, concurrency bounds simultaneous work]
+- Use a token bucket for a contractual rate (a tenant's allowed requests per second, with a burst); use a concurrency limit for a dependency, because in-flight work, not arrival rate, is what exhausts it; resilience-patterns ships the concurrency side as a bulkhead and a server-side in-flight cap (resilience/docs/bulkhead.md, resilience/docs/shed.md), and no token bucket or priority ranking. [own: rate bounds arrivals, concurrency bounds simultaneous work] [tools: resilience-patterns]
 - Shed on queue delay, not queue length: refuse when even the shortest wait seen over a recent interval stays above a target, since that means a standing queue; a long queue that drains fast is healthy. [cite: paper:controlling-queue-delay]
 - Rank requests by business importance and refuse the least important first; the rank is assigned once, at the entry point, and travels with the request. [cite: paper:overload-control-wechat-microservices]
 - Make the decision coordinated along the call chain: a downstream service that is overloaded tells its callers what priority it now accepts, so they refuse early instead of sending work that dies later. [cite: paper:overload-control-wechat-microservices]

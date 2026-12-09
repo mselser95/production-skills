@@ -490,7 +490,7 @@ t_signal_between_fork_and_assignment_leaves_no_shellcheck() {
   return 0
 }
 t_seam_is_refused_under_make() {
-  MAKELEVEL=1 LINT_PARALLEL_TEST_TERM_AFTER_FORK="$C/mark" lc; expect rc 64 "$RC"
+  MAKELEVEL=1 LINT_PARALLEL_TEST_TERM_AFTER_FORK="$C/mark" lc; expect rc 2 "$RC"
   grep -q 'LINT_PARALLEL_TEST_TERM_AFTER_FORK is test-only' "$C/err" || fail "no refusal message"
   [ ! -e "$FILES_LOG.argv" ] || [ ! -s "$FILES_LOG.argv" ] || fail "a shellcheck ran despite the refusal"
 }

@@ -11,7 +11,9 @@
 #   dropped and named on stderr ("dropped (no longer in the list): ..."). Without the flag the behaviour is as described above (every suite needs a line).
 #   A KEPT row may be STALE (the suite changed since it was weighed): stderr says "kept N / measured M / dropped D". A malformed row in the
 #   existing table is an error (exit 2); duplicate rows: the last wins.
-# After writing, it runs scripts/time-budget-check.py --weights: exit 1 when a suite is over its ceiling with no exception row.
+# Exit: 0 the table was written and every suite is within its time budget; 1 the table was written but
+# scripts/time-budget-check.py --weights found a suite over its ceiling with no exception row (the rule broken);
+# 2 on every other failure (usage, an unresolved list, a suite with no line, a malformed row), and nothing is written on a 2.
 # provenance: candidate; ttl: 2027-03-03
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2

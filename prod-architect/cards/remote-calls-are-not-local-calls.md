@@ -4,7 +4,7 @@ cite: paper:note-on-distributed-computing
 evidence: strong
 thresholds: derived
 decision: whether an interface that may cross a process or network boundary is designed as if it were a local call, or exposes latency, partial failure and separate memory in its signature
-tools: service-go, service-rust, service-python, service-node
+tools: service-go, service-rust, service-python, service-node, resilience-patterns
 related: transport-and-rpc-choice, modular-monolith-runtime-split, idempotency-and-retries, request-reply-over-broker
 ---
 ## When
@@ -15,7 +15,7 @@ Scale: A local call costs well under 1 microsecond and a same-zone network call 
 - Make the possibility of an unknown outcome explicit: every remote call returns success, a definite failure, or an indeterminate result the caller must resolve. [cite: paper:note-on-distributed-computing] [own: the third outcome is where retries double effects]
 - Do not hand out pointers or references into one address space as if they were valid in another; a local address means nothing to a remote process. [cite: paper:note-on-distributed-computing]
 - Send data by value in coarse messages, one per user action, rather than references to remote objects. [own: each remote dereference costs a full round trip]
-- Put a deadline on every remote call and propagate it to downstream calls, so a caller never waits on a peer that has already given up. [own: an expired caller wastes the callee's work]
+- Put a deadline on every remote call and propagate it to downstream calls, so a caller never waits on a peer that has already given up; resilience-patterns ships this (resilience/docs/deadline.md). [own: an expired caller wastes the callee's work] [tools: resilience-patterns]
 - Make writes idempotent with a request key so the indeterminate outcome can be resolved by retrying. [own: a key turns maybe-twice into exactly one effect] [tools: service-go]
 - Keep calls inside one process as plain function calls until a measured reason to split appears; the boundary is cheap to keep honest and costly to cross. [own: in-process calls cannot partially fail]
 ## Avoid
