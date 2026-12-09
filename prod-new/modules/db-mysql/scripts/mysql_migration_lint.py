@@ -34,6 +34,8 @@
 #   UNTERMINATED-LITERAL     an open '...', "..." or `...`; INTEGRITY-SWITCH-OFF  SET sql_log_bin / unique_checks / foreign_key_checks / innodb_strict_mode / sql_safe_updates / autocommit to 0|OFF|FALSE
 #                            (suppressible; foreign_key_checks = 0 around an ADD FOREIGN KEY, restored to 1, is exempt). `SET STATEMENT ... FOR <stmt>` lints <stmt> as its own statement.
 #                            A suppression is a `--` / `#` LINE comment only (inside /* */ it is a BAD-SUPPRESSION).
+#   BODY SCOPE: one `allow` = one rule on ONE statement; inside a body it sits directly before the statement it covers (or trails it); above the definition it covers the definition only. ROUTINE-RUNS-DDL (DDL in a body),
+#                            REPLACES-DEFINITION (CREATE OR REPLACE), SYSTEM-SCHEMA-READ (mysql / information_schema / performance_schema / sys in a view or body) are suppressible; any FLUSH but PRIVILEGES is unrecognised.
 #   BODIES: a CREATE PROCEDURE / FUNCTION / TRIGGER body is split into statements and each goes through the same rules (body syntax: BEGIN/END, labels, DECLARE, IF, CASE, loops, LEAVE, RETURN, SIGNAL, cursors); an unknown
 #                            construct is UNRECOGNISED-STATEMENT. EVENT-REFUSED: CREATE / ALTER EVENT. INTEGRITY-SWITCH-OFF exempts foreign_key_checks = 0 only around ONLY ADD FOREIGN KEY statements restored to 1.
 #   UNSUPPRESSIBLE: CLIENT-COMMAND, UNTERMINATED-COMMENT, UNTERMINATED-LITERAL, SQL-MODE-CHANGE, UNRECOGNISED-STATEMENT, UNRECOGNISED-ALTER (the lint did not read what runs): an `allow` naming one is BAD-SUPPRESSION and waives nothing
@@ -68,7 +70,7 @@ RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-
          "TRUNCATE-WITHOUT-ACK", "RENAME-WITHOUT-ACK", "DDL-IN-TRANSACTION", "DDL-WITH-DATA", "FK-ADD-COPIES", "ENGINE-CHARSET-CHANGE",
          "ACCOUNT-STATEMENT", "SET-GLOBAL", "DEFINER-OBJECT", "UNBOUNDED-DML", "EXEC-COMMENT", "FILE-ACCESS", "DDL-NO-LOCK-WAIT-TIMEOUT",
          "ALTER-IGNORE", "UNRECOGNISED-ALTER", "UNRECOGNISED-STATEMENT", "FK-ADD-UNVALIDATED", "OPTIMIZE-TABLE", "CREATE-TABLE-AS-SELECT", "INSERT-SELECT-UNBOUNDED",
-         "UNIQUE-ADD-ON-POPULATED", "CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNTERMINATED-LITERAL", "INTEGRITY-SWITCH-OFF", "EVENT-REFUSED")
+         "UNIQUE-ADD-ON-POPULATED", "CLIENT-COMMAND", "UNTERMINATED-COMMENT", "SQL-MODE-CHANGE", "UNTERMINATED-LITERAL", "INTEGRITY-SWITCH-OFF", "EVENT-REFUSED", "ROUTINE-RUNS-DDL", "REPLACES-DEFINITION", "SYSTEM-SCHEMA-READ")
 MIN_REASON = 10
 SERVER_LWT = None   # set by --server-config FILE: the server itself bounds lock_wait_timeout (conf/10-hardening.cnf)
 KNOWN_FIRST = {"SET", "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SELECT", "SHOW", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER",
@@ -289,15 +291,46 @@ def lexing_change(toks):
 
 
 ROUTINE_KINDS = ("PROCEDURE", "FUNCTION", "TRIGGER", "EVENT")
-NOT_ROUTINE = ("TABLE", "VIEW", "INDEX", "DATABASE", "SCHEMA", "SEQUENCE", "UNIQUE", "FULLTEXT", "TEMPORARY", "USER", "ROLE", "SERVER", "TABLESPACE")
+SYSTEM_SCHEMAS = ("mysql", "information_schema", "performance_schema", "sys")
+
+
+def _account_end(toks, k):
+    """toks[k] is DEFINER: the index after `DEFINER = account`"""
+    n = len(toks)
+    k += 1
+    if k < n and toks[k].kind == "op" and toks[k].text == "=": k += 1
+    if k < n:
+        t = toks[k]; k += 1
+        if t.kind == "word" and t.text.upper() == "CURRENT_USER":
+            if k + 1 < n and toks[k].text == "(" and toks[k + 1].text == ")": k += 2
+        elif k < n and toks[k].kind == "op" and toks[k].text == "@": k += 2
+        elif k < n and toks[k].kind == "word" and toks[k].text.startswith("@"): k += 1
+    return k
+
+
+def create_kind(toks):
+    """the object kind of a CREATE / ALTER, read from its FIXED position after CREATE [OR REPLACE] [DEFINER = acct] [AGGREGATE] [ALGORITHM = x] [SQL SECURITY x] [TEMPORARY|UNIQUE|...]: never by looking for a kind
+    word among the first words (a procedure may be NAMED `table`). -> (index of the kind word, KIND)"""
+    n = len(toks)
+    up = lambda k: toks[k].text.upper() if k < n and toks[k].kind == "word" and toks[k].text.isascii() else ""
+    if up(0) not in ("CREATE", "ALTER"):
+        return 0, ""
+    k = 1
+    if up(0) == "CREATE" and up(1) == "OR" and up(2) == "REPLACE": k = 3
+    while k < n:
+        w = up(k)
+        if w == "DEFINER": k = _account_end(toks, k)
+        elif w == "ALGORITHM": k += 3 if (k + 1 < n and toks[k + 1].text == "=") else 2
+        elif w == "SQL" and up(k + 1) == "SECURITY": k += 3
+        elif w in ("TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL", "ONLINE", "AGGREGATE"): k += 1
+        else: break
+    return k, up(k)
 
 
 def routine_kind(toks):
     """CREATE / ALTER of a PROCEDURE, FUNCTION, TRIGGER or EVENT -> that word, else None"""
-    ws = words(toks[:14])
-    if not ws or ws[0] not in ("CREATE", "ALTER") or any(x in NOT_ROUTINE for x in ws[1:5]):
-        return None
-    return next((x for x in ws[1:12] if x in ROUTINE_KINDS), None)
+    kind = create_kind(toks)[1]
+    return kind if kind in ROUTINE_KINDS else None
 
 
 CHAR_PAIRS = (("LANGUAGE", "SQL"), ("CONTAINS", "SQL"), ("NO", "SQL"), ("NOT", "DETERMINISTIC"))
@@ -354,55 +387,67 @@ def split_routine(toks, kind):
     return (toks[:k], toks[k:]) if k < n else (toks, None)
 
 
-def _top(toks, word):
-    """index of the first depth-0 word `word` in toks, else None"""
-    d = 0
-    for k, t in enumerate(toks):
+def _top(toks, word, start=0):
+    """index of the first word `word` at paren depth 0 AND CASE ... END depth 0 (from `start`), else None: a THEN / DO inside a CASE expression is not the end of the condition"""
+    d = c = 0
+    for k in range(start, len(toks)):
+        t = toks[k]
         if t.kind == "op" and t.text == "(": d += 1
         elif t.kind == "op" and t.text == ")": d -= 1
-        elif d == 0 and t.kind == "word" and t.text.upper() == word: return k
+        elif d == 0 and t.kind == "word":
+            u = t.text.upper()
+            if u == word and c == 0: return k
+            if u == "CASE": c += 1
+            elif u == "END" and c > 0: c -= 1
     return None
 
 
 def body_statement(p):
-    """one `;`-separated piece of a routine body -> the tokens of the statement it carries, or None for body SYNTAX that carries none (END, DECLARE, LEAVE, RETURN, labels, IF ... THEN are
-    peeled off). An unknown construct is returned as it is: its first word is not a statement the lint knows, so it is UNRECOGNISED-STATEMENT"""
-    p = list(p)
+    """one `;`-separated piece of a routine body -> (consumed, statement): the control words it peeled off (END, DECLARE, LEAVE, RETURN, labels, IF ... THEN ...) and the tokens of the statement left, or None. An unknown
+    construct is returned as it is: its first word is not a statement the lint knows, so it is UNRECOGNISED-STATEMENT. INVARIANT: consumed + statement is exactly the piece (no token is ever skipped); if it is not, the piece is returned
+    whole and refused"""
+    p0 = list(p); p = list(p0); cons = []
+    stmt = None
     while p:
         t0 = p[0]
         w = t0.text.upper() if t0.kind == "word" and t0.text.isascii() else ""
         if len(p) > 1 and t0.kind in ("word", "ident") and p[1].kind == "op" and p[1].text == ":" and not (len(p) > 2 and p[2].kind == "op" and p[2].text == "="):
-            p = p[2:]; continue   # label:
+            cons += p[:2]; p = p[2:]; continue   # label:
         if w in ("BEGIN", "ELSE", "LOOP", "REPEAT"):
-            p = p[1:]; continue
+            cons.append(p[0]); p = p[1:]; continue
         if w in ("END", "UNTIL", "LEAVE", "ITERATE", "RETURN", "SIGNAL", "RESIGNAL", "OPEN", "FETCH", "CLOSE", "GET"):
-            return None
+            return p0, None
         if w in ("IF", "ELSEIF", "WHEN", "CASE"):
-            k = _top(p, "THEN")
-            if k is None: return p
-            p = p[k + 1:]; continue
+            k = _top(p, "THEN", 1)
+            if k is None: stmt = p; break
+            cons += p[:k + 1]; p = p[k + 1:]; continue
         if w in ("WHILE", "FOR"):
-            k = _top(p, "DO")
-            if k is None: return p
-            p = p[k + 1:]; continue
+            k = _top(p, "DO", 1)
+            if k is None: stmt = p; break
+            cons += p[:k + 1]; p = p[k + 1:]; continue
         if w == "DECLARE":
             h = next((k for k in range(min(len(p), 6)) if p[k].kind == "word" and p[k].text.upper() == "HANDLER"), None)
             if h is None or h + 1 >= len(p) or p[h + 1].text.upper() != "FOR":
-                return None   # a variable, condition or cursor: carries no statement
+                return p0, None   # a variable, condition or cursor: carries no statement
             k = h + 2
             while k < len(p):   # the condition list of the handler, then its action
                 c = p[k].text.upper() if p[k].kind == "word" else ""
                 k += 2 if c == "NOT" else (3 if c == "SQLSTATE" and k + 1 < len(p) and p[k + 1].text.upper() == "VALUE" else (2 if c == "SQLSTATE" else 1))
                 if k < len(p) and p[k].kind == "op" and p[k].text == ",": k += 1; continue
                 break
-            p = p[k:]
-            if not p: return None
+            cons += p[:k]; p = p[k:]
+            if not p: return p0, None
             continue
-        return p
-    return None
+        stmt = p; break
+    if stmt is None:
+        return p0, None
+    if cons + stmt != p0:
+        return [], p0
+    return cons, stmt
 
 
-def body_pieces(body):
+def body_trace(body):
+    """-> [(piece, consumed, statement or None)] for the `;`-separated pieces of a body"""
     out, d, cur = [], 0, []
     for t in body:
         if t.kind == "op" and t.text == "(": d += 1
@@ -412,10 +457,13 @@ def body_pieces(body):
         else:
             cur.append(t)
     out.append(cur)
-    return [x for x in (body_statement(p) for p in out) if x]
+    return [(p, *body_statement(p)) for p in out]
 
 
-def _expand(sl, el, toks, first, out, orig, inbody, in_body, depth=0):
+def _expand(sl, el, toks, first, cx, in_body, hdr_of=-1, depth=0):
+    out, orig, inbody, bodydef, defs = cx
+    def push(a, b, tk, g=first):
+        out.append((a, b, tk)); orig.append(g); inbody.append(in_body); bodydef.append(hdr_of)
     cur = toks
     while True:   # SET STATEMENT v = x FOR <stmt>: the SET part, then <stmt> (recursively)
         fk = None
@@ -427,27 +475,39 @@ def _expand(sl, el, toks, first, out, orig, inbody, in_body, depth=0):
                 elif d == 0 and k >= 2 and t.kind == "word" and t.text.upper() == "FOR": fk = k; break
         if fk is None:
             break
-        out.append((sl, el, cur[:fk])); orig.append(first); inbody.append(in_body)
+        push(sl, el, cur[:fk])
         cur = cur[fk + 1:] or [Tok("word", "FOR", sl)]   # an empty inner statement is unrecognised
     kind = routine_kind(cur)
-    if kind in ("PROCEDURE", "FUNCTION", "TRIGGER") and cur[0].text.upper() == "CREATE" and depth < 20:
+    if kind in ("PROCEDURE", "FUNCTION", "TRIGGER", "EVENT") and cur[0].text.upper() == "CREATE" and depth < 20:
+        if kind == "EVENT":
+            push(sl, el, cur)   # refused whole (EVENT-REFUSED): its body is not read
+            return
         hdr, body = split_routine(cur, kind)
-        out.append((sl, el, hdr)); orig.append(first); inbody.append(in_body)
-        if body is None:
-            out.append((sl, el, [Tok("word", "<BODY-NOT-FOUND>", sl)])); orig.append(first); inbody.append(True)
-        for piece in (body_pieces(body) if body else []):
-            _expand(sl, el, piece, first, out, orig, inbody, True, depth + 1)
+        hi = len(out)
+        push(sl, hdr[-1].line, hdr)
+        if body is None:   # a routine whose body cannot be located is refused: the closed world
+            push(sl, el, [Tok("word", "<BODY-NOT-FOUND>", sl)])
+            return
+        dd = {"hdr_last": hdr[-1].line, "body_last": body[-1].line if body else hdr[-1].line, "stream": hdr + body, "starts": {}, "groups": []}
+        defs.append(dd)
+        for _piece, _cons, stmt in body_trace(body):
+            if not stmt:
+                continue
+            g = len(out)
+            dd["starts"][id(stmt[0])] = g; dd["groups"].append((g, stmt[0].line, stmt[-1].line))
+            _expand(stmt[0].line, stmt[-1].line, stmt, g, cx, True, hi, depth + 1)
         return
-    out.append((sl, el, cur)); orig.append(first); inbody.append(in_body)
+    push(sl, el, cur)
 
 
 def expand_statements(stmts):
-    """-> (statements, origin, in_body): `SET STATEMENT ... FOR <stmt>` becomes two statements and a routine / trigger definition becomes its header plus every statement of its body, each through
-    the same per-statement rules. origin[i] is the first entry of i's group (the suppression target); in_body[i] marks a statement that is part of a definition (it does not run in the migration)"""
-    out, orig, inbody = [], [], []
+    """-> (statements, origin, in_body, body_def, defs): `SET STATEMENT ... FOR <stmt>` becomes two statements and a routine / trigger definition becomes its header plus every statement of its body, each through the same
+    per-statement rules. origin[i] is the first entry of i's group (the suppression target: ONE allow = ONE statement, a body statement is its own group); in_body[i] marks a statement that is part of a definition (it
+    does not run in the migration); body_def[i] is the index of its definition's header; defs lists, per definition, the token stream and the groups of the body (where an allow inside it can attach)"""
+    cx = ([], [], [], [], [])
     for sl, el, toks in stmts:
-        _expand(sl, el, toks, len(out), out, orig, inbody, False)
-    return out, orig, inbody
+        _expand(sl, el, toks, len(cx[0]), cx, False)
+    return cx
 
 
 def set_assignments(toks):
@@ -575,7 +635,7 @@ def fk_cols(sp):
 def lint_file(path, raw, out):
     comments, ex = [], []
     stmts = tokenize(raw, comments, ex)
-    stmts, orig, inbody = expand_statements(stmts)
+    stmts, orig, inbody, bodydef, defs = expand_statements(stmts)
     findings = []   # (rule, stmt_index or None, line, reason)
     created, lock_set_line = set(), None
     fk_off = False
@@ -595,10 +655,10 @@ def lint_file(path, raw, out):
     orphan_idx = []   # statements that are an orphan-count step
     for idx, (sl, el, toks) in enumerate(stmts):
         if snap is not None:   # a statement of a routine / trigger body does not run in the migration: it leaves no mark on the file-level state
-            saw_ddl_existing, first_existing_ddl, in_tx, nd_, nm_, lock_set_line, fk_off, cr_ = snap
-            del ddl_lines[nd_:]; del dml_lines[nm_:]; created.clear(); created.update(cr_); snap = None
+            saw_ddl_existing, first_existing_ddl, in_tx, nd_, nm_, lock_set_line, fk_off, cr_, no_, ni_ = snap
+            del ddl_lines[nd_:]; del dml_lines[nm_:]; del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None
         if inbody[idx]:
-            snap = (saw_ddl_existing, first_existing_ddl, in_tx, len(ddl_lines), len(dml_lines), lock_set_line, fk_off, set(created))
+            snap = (saw_ddl_existing, first_existing_ddl, in_tx, len(ddl_lines), len(dml_lines), lock_set_line, fk_off, set(created), len(orphan_steps), len(orphan_idx))
         ws = words(toks)
         if not ws:
             continue
@@ -614,11 +674,17 @@ def lint_file(path, raw, out):
                 sw = switch_value(vt)
                 if sw == "off":
                     switch_offs.append((idx, sl, nm))
-                elif sw == "on":
+                elif sw == "on" and not inbody[idx]:   # a restore inside a body does not run in the migration
                     switch_ons.append((idx, nm))
         lex = lexing_change(toks)
         if lex:
             add("SQL-MODE-CHANGE", idx, sl, "%s (NO_BACKSLASH_ESCAPES: the client then splits `'a\\'; SELECT 2;` differently from this lint, seen)" % lex)
+        if inbody[idx] and w0 in DDL_START and ws[1:2] != ["TEMPORARY"] and ws[1:3] != ["TEMPORARY", "TABLE"]:
+            hd_ = bodydef[idx]
+            add("ROUTINE-RUNS-DDL", hd_, stmts[hd_][0], "the body holds DDL (line %d: %s ...): whoever calls the routine runs it; review the caller (the body statement is judged by its own rules as well)" % (sl, " ".join(ws[:3])))
+        if (inbody[idx] or (w0 in ("CREATE", "ALTER") and create_kind(toks)[1] == "VIEW")) and any(
+                t_.kind in ("word", "ident") and t_.text.lower() in SYSTEM_SCHEMAS and k_ + 1 < len(toks) and toks[k_ + 1].kind == "op" and toks[k_ + 1].text == "." for k_, t_ in enumerate(toks)):
+            add("SYSTEM-SCHEMA-READ", idx, sl, "a view or routine body reads a system schema (mysql, information_schema, performance_schema, sys): it exposes accounts and server state to whoever may call it")
         if routine_kind(toks) == "EVENT":
             add("EVENT-REFUSED", idx, sl, "CREATE / ALTER EVENT: the scheduler runs the body later with the definer's rights, outside any migration review"); continue
         if w0.lower() in CLIENT_WORDS:
@@ -645,6 +711,8 @@ def lint_file(path, raw, out):
                 if nums and nums[-1].isdigit() and 1 <= int(nums[-1]) <= 300 and lock_set_line is None:
                     lock_set_line = sl
             continue
+        if w0 == "FLUSH" and ws[:2] != ["FLUSH", "PRIVILEGES"]:
+            add("UNRECOGNISED-STATEMENT", idx, sl, "FLUSH %s: closes tables, locks them or rotates logs for the whole server; it cannot be judged, so it is refused" % " ".join(ws[1:3])); continue
         if w0 in ("GRANT", "REVOKE") or (w0 in ("CREATE", "ALTER", "DROP", "RENAME") and ws[1:2] in (["USER"], ["ROLE"])) or ws[:2] == ["FLUSH", "PRIVILEGES"]:
             add("ACCOUNT-STATEMENT", idx, sl, "accounts and grants belong to the bootstrap, not to a migration"); continue
         if "OUTFILE" in ws or "DUMPFILE" in ws or ws[:2] in (["LOAD", "DATA"], ["LOAD", "XML"]) or any(ws[i] == "LOAD_FILE" for i in range(len(ws))):
@@ -662,15 +730,9 @@ def lint_file(path, raw, out):
             add("DEFINER-OBJECT", idx, sl, "DEFINER= makes the object run with that account's rights")
         is_ddl = w0 in DDL_START
         if w0 == "CREATE":
-            j = 1
-            if ws[j:j + 2] == ["OR", "REPLACE"]: j += 2
-            while j < len(ws) and ws[j] in ("TEMPORARY", "UNIQUE", "FULLTEXT", "SPATIAL", "ONLINE", "AGGREGATE", "ALGORITHM", "=", "UNDEFINED", "MERGE", "TEMPTABLE", "DEFINER", "SQL", "SECURITY", "INVOKER") and ws[j] != "":
-                j += 1
-                if ws[j - 1] in ("ALGORITHM",):
-                    j += 2 if ws[j:j + 1] == ["="] else 1
-            kind = ws[j] if j < len(ws) else ""
-            if kind not in CREATE_KINDS:
-                kind = next((x for x in ws[j:j + 8] if x in CREATE_KINDS), kind)   # CREATE DEFINER=`u`@`h` VIEW ...: the account sits between
+            j, kind = create_kind(toks)
+            if ws[1:3] == ["OR", "REPLACE"]:
+                add("REPLACES-DEFINITION", idx, sl, "CREATE OR REPLACE replaces a live object (a table, view, routine or trigger) in one statement: its previous definition (and, for a table, its rows) is gone")
             if kind in ("VIEW", "PROCEDURE", "FUNCTION"):
                 if not has(ws, "SQL", "SECURITY", "INVOKER"):
                     add("DEFINER-OBJECT", idx, sl, "CREATE %s without SQL SECURITY INVOKER runs with the creator's rights" % kind)
@@ -811,8 +873,8 @@ def lint_file(path, raw, out):
             if tgt not in created:
                 dml_lines.append(sl)
     if snap is not None:
-        saw_ddl_existing, first_existing_ddl, in_tx, nd_, nm_, lock_set_line, fk_off, cr_ = snap
-        del ddl_lines[nd_:]; del dml_lines[nm_:]; created.clear(); created.update(cr_)
+        saw_ddl_existing, first_existing_ddl, in_tx, nd_, nm_, lock_set_line, fk_off, cr_, no_, ni_ = snap
+        del ddl_lines[nd_:]; del dml_lines[nm_:]; del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_)
     # DDL-WITH-DATA: the first DML after a DDL
     if ddl_lines and dml_lines:
         add("DDL-WITH-DATA", None, dml_lines[0], "DDL and data changes in one file: DDL is not transactional, a failing data step leaves the DDL applied")
@@ -867,11 +929,21 @@ def lint_file(path, raw, out):
         if rule == "DDL-NO-LOCK-WAIT-TIMEOUT":
             tgt = "file"
         else:
-            for k, (s_, e_) in enumerate(spans):
-                if s_ <= ln <= e_: tgt = k; break
-            if tgt is None and not before:
+            dd = next((d_ for d_ in defs if d_["hdr_last"] < ln <= d_["body_last"]), None)
+            if dd is not None:
+                # inside a routine / trigger body: ONE allow covers ONE body statement. A trailing allow covers the first statement on its line; an own-line allow covers the statement whose first token is
+                # the very next token after it (an allow before BEGIN, IF or a label covers nothing: it is UNUSED)
+                if before:
+                    tgt = next((g_ for g_, s_, e_ in dd["groups"] if s_ <= ln <= e_), None)
+                else:
+                    nt = next((t_ for t_ in dd["stream"] if t_.line > ln), None)
+                    tgt = dd["starts"].get(id(nt)) if nt is not None else None
+            else:
                 for k, (s_, e_) in enumerate(spans):
-                    if s_ > ln: tgt = k; break
+                    if s_ <= ln <= e_: tgt = k; break
+                if tgt is None and not before:
+                    for k, (s_, e_) in enumerate(spans):
+                        if s_ > ln: tgt = k; break
         allows.append([rule, tgt, ln, reason, False])
     for rule, idx, line, reason in findings:
         k = orig[idx] if idx is not None else None
@@ -967,4 +1039,5 @@ def main(argv):
     return 1 if out else 0
 
 
-sys.exit(main(sys.argv[1:]))
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

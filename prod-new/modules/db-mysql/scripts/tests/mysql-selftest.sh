@@ -561,11 +561,11 @@ PYM
   o=$(python3 -B -I "$d/mysql_migration_lint.py" --server-config="$d/c.cnf" "$file" 2>&1); rc=$?
   if grep -q "Traceback" <<<"$o" || [ "$rc" -gt 2 ]; then : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name crashed (rc $rc): $(tail -n 1 <<<"$o" | head -c 160)"; return; fi
   if [ "$rc" != "$want" ]; then : > "$T/r.$n.ok"; echo "RED  cnf mutant: $name"; else : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name stayed green"; fi; }
-PAIRS="use_swallows_the_drop:CLIENT-COMMAND use_at_file_start:CLIENT-COMMAND client_command_backslash_g:CLIENT-COMMAND client_command_shell:CLIENT-COMMAND exec_comment_semicolon_hides_drop:DROP-WITHOUT-ACK unterminated_executable_comment:UNTERMINATED-COMMENT  unterminated_block_comment_mid_statement:UNTERMINATED-COMMENT sql_mode_no_backslash_escapes:SQL-MODE-CHANGE sql_mode_session_concat:SQL-MODE-CHANGE  fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED  account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING  alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK  create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION  ddl_with_data:DDL-WITH-DATA definer_object:DEFINER-OBJECT delimiter_routine:DEFINER-OBJECT drop_index_no_algorithm:ALGORITHM-MISSING drop_without_ack:DROP-WITHOUT-ACK  engine_charset_change:ENGINE-CHARSET-CHANGE exec_comment:EXEC-COMMENT file_access:FILE-ACCESS fk_add_copies:FK-ADD-COPIES hash_comment_before_statement:DROP-WITHOUT-ACK  hash_marker_inside_a_string:TRUNCATE-WITHOUT-ACK lock_missing:LOCK-MISSING lock_wait_timeout_global:DDL-NO-LOCK-WAIT-TIMEOUT lock_wait_timeout_global:SET-GLOBAL  lock_wait_timeout_too_large:DDL-NO-LOCK-WAIT-TIMEOUT mariadb_exec_comment:EXEC-COMMENT no_lock_wait_timeout:DDL-NO-LOCK-WAIT-TIMEOUT quoted_default_is_not_a_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT  rename_without_ack:RENAME-WITHOUT-ACK set_global:SET-GLOBAL suppression_leaks_to_next_statement:DROP-WITHOUT-ACK suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON  suppression_without_reason:DROP-WITHOUT-ACK trigger_always_definer:DEFINER-OBJECT truncate_without_ack:TRUNCATE-WITHOUT-ACK unbounded_dml:UNBOUNDED-DML versioned_exec_comment:EXEC-COMMENT  versioned_exec_comment:DROP-WITHOUT-ACK where_only_in_a_comment:UNBOUNDED-DML allow_client_command_use:BAD-SUPPRESSION allow_client_command_use:CLIENT-COMMAND allow_unterminated_comment:BAD-SUPPRESSION allow_unterminated_comment:UNTERMINATED-COMMENT allow_sql_mode_change:BAD-SUPPRESSION allow_sql_mode_change:SQL-MODE-CHANGE allow_unrecognised_statement:BAD-SUPPRESSION allow_unrecognised_statement:UNRECOGNISED-STATEMENT allow_unrecognised_alter:BAD-SUPPRESSION allow_unrecognised_alter:UNRECOGNISED-ALTER set_sql_mode_quoted_identifier:SQL-MODE-CHANGE set_sql_mode_quoted_after_scope:SQL-MODE-CHANGE set_session_sql_mode_quoted:SQL-MODE-CHANGE set_sql_mode_second_assignment:SQL-MODE-CHANGE set_statement_sql_mode:SQL-MODE-CHANGE select_assigns_sql_mode:SQL-MODE-CHANGE set_names:SQL-MODE-CHANGE set_character_set:SQL-MODE-CHANGE set_character_set_client:SQL-MODE-CHANGE set_unknown_target:SQL-MODE-CHANGE set_quoted_string_target:SQL-MODE-CHANGE question_mark_swallows_the_drop:CLIENT-COMMAND question_mark_backslash_help:CLIENT-COMMAND allow_unterminated_literal:BAD-SUPPRESSION allow_unterminated_literal:UNTERMINATED-LITERAL unterminated_single_quote:UNTERMINATED-LITERAL unterminated_double_quote:UNTERMINATED-LITERAL unterminated_backtick:UNTERMINATED-LITERAL allow_inside_block_comment:BAD-SUPPRESSION allow_inside_block_comment:DROP-WITHOUT-ACK sql_log_bin_off:INTEGRITY-SWITCH-OFF unique_checks_off:INTEGRITY-SWITCH-OFF foreign_key_checks_off_alone:INTEGRITY-SWITCH-OFF strict_and_safe_updates_off:INTEGRITY-SWITCH-OFF innodb_strict_off:INTEGRITY-SWITCH-OFF sql_safe_updates_off:INTEGRITY-SWITCH-OFF autocommit_off:INTEGRITY-SWITCH-OFF fk_checks_off_never_restored:INTEGRITY-SWITCH-OFF set_statement_for_drop:DROP-WITHOUT-ACK set_statement_for_call:UNRECOGNISED-STATEMENT set_statement_for_truncate:TRUNCATE-WITHOUT-ACK set_statement_for_alter:ENGINE-CHARSET-CHANGE set_statement_for_nested:DROP-WITHOUT-ACK set_statement_for_empty:UNRECOGNISED-STATEMENT begin_not_atomic_sql_mode:UNRECOGNISED-STATEMENT begin_not_atomic_one_statement:UNRECOGNISED-STATEMENT labelled_block_set_names:UNRECOGNISED-STATEMENT if_then_sql_mode:UNRECOGNISED-STATEMENT create_procedure_sets_sql_mode:SQL-MODE-CHANGE delimiter_procedure_sets_sql_mode:SQL-MODE-CHANGE create_trigger_sets_sql_mode:SQL-MODE-CHANGE create_event_sets_sql_mode:EVENT-REFUSED set_nonascii_dotless_i:SQL-MODE-CHANGE set_nonascii_fullwidth:SQL-MODE-CHANGE set_nonascii_kelvin:SQL-MODE-CHANGE set_nonascii_combining:SQL-MODE-CHANGE nonascii_first_word_set:UNRECOGNISED-STATEMENT nonascii_client_word:UNRECOGNISED-STATEMENT routine_body_truncate_and_drop:TRUNCATE-WITHOUT-ACK routine_body_truncate_and_drop:DROP-WITHOUT-ACK routine_body_grant:ACCOUNT-STATEMENT event_is_refused:EVENT-REFUSED allow_event_refused:EVENT-REFUSED allow_event_refused:BAD-SUPPRESSION trigger_body_unbounded_delete:UNBOUNDED-DML alter_event_is_refused:EVENT-REFUSED routine_body_prepare_execute:UNRECOGNISED-STATEMENT routine_body_call:UNRECOGNISED-STATEMENT routine_body_truncate_in_if:TRUNCATE-WITHOUT-ACK routine_body_drop_in_handler:DROP-WITHOUT-ACK routine_without_body:UNRECOGNISED-STATEMENT fk_off_insert_between:INTEGRITY-SWITCH-OFF fk_off_delete_between:INTEGRITY-SWITCH-OFF fk_off_restored_without_add:INTEGRITY-SWITCH-OFF fk_checks_off_without_orphan_count:INTEGRITY-SWITCH-OFF"
+PAIRS="use_swallows_the_drop:CLIENT-COMMAND use_at_file_start:CLIENT-COMMAND client_command_backslash_g:CLIENT-COMMAND client_command_shell:CLIENT-COMMAND exec_comment_semicolon_hides_drop:DROP-WITHOUT-ACK unterminated_executable_comment:UNTERMINATED-COMMENT  unterminated_block_comment_mid_statement:UNTERMINATED-COMMENT sql_mode_no_backslash_escapes:SQL-MODE-CHANGE sql_mode_session_concat:SQL-MODE-CHANGE  fk_orphan_count_on_another_column:FK-ADD-UNVALIDATED fk_orphan_count_with_the_table_as_an_alias:FK-ADD-UNVALIDATED unknown_statement_do:UNRECOGNISED-STATEMENT  qualified_name_alter:ALGORITHM-MISSING qualified_quoted_alter:ALGORITHM-MISSING qualified_spaced_alter:ALGORITHM-MISSING alter_force:UNRECOGNISED-ALTER alter_remove_partitioning:UNRECOGNISED-ALTER alter_partition_by:UNRECOGNISED-ALTER alter_ignore:ALTER-IGNORE unknown_statement_call:UNRECOGNISED-STATEMENT unknown_statement_prepared:UNRECOGNISED-STATEMENT unknown_create_kind:UNRECOGNISED-STATEMENT unknown_alter_kind:UNRECOGNISED-STATEMENT fk_checks_off_without_orphan_count:FK-ADD-UNVALIDATED optimize_table:OPTIMIZE-TABLE create_table_as_select:CREATE-TABLE-AS-SELECT insert_select_unbounded:INSERT-SELECT-UNBOUNDED unique_index_on_populated_table:UNIQUE-ADD-ON-POPULATED unique_alter_on_populated_table:UNIQUE-ADD-ON-POPULATED drop_view:DROP-WITHOUT-ACK suppression_unused:UNUSED-SUPPRESSION suppression_reason_too_short:NO-REASON suppression_reason_too_short:DROP-WITHOUT-ACK alter_ignore:UNIQUE-ADD-ON-POPULATED  account_statement:ACCOUNT-STATEMENT add_column_not_null_no_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT algorithm_copy:ALGORITHM-COPY algorithm_missing:ALGORITHM-MISSING  alter_drop_column:DROP-WITHOUT-ACK backslash_escape_hides_statement:DROP-WITHOUT-ACK column_type_change:COLUMN-TYPE-CHANGE comment_marker_inside_a_string:DROP-WITHOUT-ACK  create_index_no_algorithm:ALGORITHM-MISSING create_index_no_algorithm:LOCK-MISSING create_table_if_not_exists_counts_existing:ALGORITHM-MISSING ddl_in_transaction:DDL-IN-TRANSACTION  ddl_with_data:DDL-WITH-DATA definer_object:DEFINER-OBJECT delimiter_routine:DEFINER-OBJECT drop_index_no_algorithm:ALGORITHM-MISSING drop_without_ack:DROP-WITHOUT-ACK  engine_charset_change:ENGINE-CHARSET-CHANGE exec_comment:EXEC-COMMENT file_access:FILE-ACCESS fk_add_copies:FK-ADD-COPIES hash_comment_before_statement:DROP-WITHOUT-ACK  hash_marker_inside_a_string:TRUNCATE-WITHOUT-ACK lock_missing:LOCK-MISSING lock_wait_timeout_global:DDL-NO-LOCK-WAIT-TIMEOUT lock_wait_timeout_global:SET-GLOBAL  lock_wait_timeout_too_large:DDL-NO-LOCK-WAIT-TIMEOUT mariadb_exec_comment:EXEC-COMMENT no_lock_wait_timeout:DDL-NO-LOCK-WAIT-TIMEOUT quoted_default_is_not_a_default:ADD-COLUMN-NOT-NULL-NO-DEFAULT  rename_without_ack:RENAME-WITHOUT-ACK set_global:SET-GLOBAL suppression_leaks_to_next_statement:DROP-WITHOUT-ACK suppression_unknown_rule:UNKNOWN-RULE suppression_without_reason:NO-REASON  suppression_without_reason:DROP-WITHOUT-ACK trigger_always_definer:DEFINER-OBJECT truncate_without_ack:TRUNCATE-WITHOUT-ACK unbounded_dml:UNBOUNDED-DML versioned_exec_comment:EXEC-COMMENT  versioned_exec_comment:DROP-WITHOUT-ACK where_only_in_a_comment:UNBOUNDED-DML allow_client_command_use:BAD-SUPPRESSION allow_client_command_use:CLIENT-COMMAND allow_unterminated_comment:BAD-SUPPRESSION allow_unterminated_comment:UNTERMINATED-COMMENT allow_sql_mode_change:BAD-SUPPRESSION allow_sql_mode_change:SQL-MODE-CHANGE allow_unrecognised_statement:BAD-SUPPRESSION allow_unrecognised_statement:UNRECOGNISED-STATEMENT allow_unrecognised_alter:BAD-SUPPRESSION allow_unrecognised_alter:UNRECOGNISED-ALTER set_sql_mode_quoted_identifier:SQL-MODE-CHANGE set_sql_mode_quoted_after_scope:SQL-MODE-CHANGE set_session_sql_mode_quoted:SQL-MODE-CHANGE set_sql_mode_second_assignment:SQL-MODE-CHANGE set_statement_sql_mode:SQL-MODE-CHANGE select_assigns_sql_mode:SQL-MODE-CHANGE set_names:SQL-MODE-CHANGE set_character_set:SQL-MODE-CHANGE set_character_set_client:SQL-MODE-CHANGE set_unknown_target:SQL-MODE-CHANGE set_quoted_string_target:SQL-MODE-CHANGE question_mark_swallows_the_drop:CLIENT-COMMAND question_mark_backslash_help:CLIENT-COMMAND allow_unterminated_literal:BAD-SUPPRESSION allow_unterminated_literal:UNTERMINATED-LITERAL unterminated_single_quote:UNTERMINATED-LITERAL unterminated_double_quote:UNTERMINATED-LITERAL unterminated_backtick:UNTERMINATED-LITERAL allow_inside_block_comment:BAD-SUPPRESSION allow_inside_block_comment:DROP-WITHOUT-ACK sql_log_bin_off:INTEGRITY-SWITCH-OFF unique_checks_off:INTEGRITY-SWITCH-OFF foreign_key_checks_off_alone:INTEGRITY-SWITCH-OFF strict_and_safe_updates_off:INTEGRITY-SWITCH-OFF innodb_strict_off:INTEGRITY-SWITCH-OFF sql_safe_updates_off:INTEGRITY-SWITCH-OFF autocommit_off:INTEGRITY-SWITCH-OFF fk_checks_off_never_restored:INTEGRITY-SWITCH-OFF set_statement_for_drop:DROP-WITHOUT-ACK set_statement_for_call:UNRECOGNISED-STATEMENT set_statement_for_truncate:TRUNCATE-WITHOUT-ACK set_statement_for_alter:ENGINE-CHARSET-CHANGE set_statement_for_nested:DROP-WITHOUT-ACK set_statement_for_empty:UNRECOGNISED-STATEMENT begin_not_atomic_sql_mode:UNRECOGNISED-STATEMENT begin_not_atomic_one_statement:UNRECOGNISED-STATEMENT labelled_block_set_names:UNRECOGNISED-STATEMENT if_then_sql_mode:UNRECOGNISED-STATEMENT create_procedure_sets_sql_mode:SQL-MODE-CHANGE delimiter_procedure_sets_sql_mode:SQL-MODE-CHANGE create_trigger_sets_sql_mode:SQL-MODE-CHANGE create_event_sets_sql_mode:EVENT-REFUSED set_nonascii_dotless_i:SQL-MODE-CHANGE set_nonascii_fullwidth:SQL-MODE-CHANGE set_nonascii_kelvin:SQL-MODE-CHANGE set_nonascii_combining:SQL-MODE-CHANGE nonascii_first_word_set:UNRECOGNISED-STATEMENT nonascii_client_word:UNRECOGNISED-STATEMENT routine_body_truncate_and_drop:TRUNCATE-WITHOUT-ACK routine_body_truncate_and_drop:DROP-WITHOUT-ACK routine_body_grant:ACCOUNT-STATEMENT event_is_refused:EVENT-REFUSED allow_event_refused:EVENT-REFUSED allow_event_refused:BAD-SUPPRESSION trigger_body_unbounded_delete:UNBOUNDED-DML alter_event_is_refused:EVENT-REFUSED routine_body_prepare_execute:UNRECOGNISED-STATEMENT routine_body_call:UNRECOGNISED-STATEMENT routine_body_truncate_in_if:TRUNCATE-WITHOUT-ACK routine_body_drop_in_handler:DROP-WITHOUT-ACK routine_without_body:UNRECOGNISED-STATEMENT fk_off_insert_between:INTEGRITY-SWITCH-OFF fk_off_delete_between:INTEGRITY-SWITCH-OFF fk_off_restored_without_add:INTEGRITY-SWITCH-OFF fk_checks_off_without_orphan_count:INTEGRITY-SWITCH-OFF sup_scope_above_definition:DROP-WITHOUT-ACK sup_scope_above_definition:UNUSED-SUPPRESSION sup_scope_inside_body:DROP-WITHOUT-ACK sup_two_statements_one_line:DROP-WITHOUT-ACK sup_before_inner_begin:DROP-WITHOUT-ACK sup_before_inner_begin:UNUSED-SUPPRESSION routine_runs_ddl:ROUTINE-RUNS-DDL create_or_replace_procedure:REPLACES-DEFINITION create_or_replace_view:REPLACES-DEFINITION flush_tables:UNRECOGNISED-STATEMENT flush_in_body:UNRECOGNISED-STATEMENT system_schema_read_view:SYSTEM-SCHEMA-READ system_schema_read_in_body:SYSTEM-SCHEMA-READ object_kind_named_table:DROP-WITHOUT-ACK object_kind_param_user:TRUNCATE-WITHOUT-ACK object_kind_event_role:EVENT-REFUSED object_kind_definer_server:DROP-WITHOUT-ACK object_kind_replace_view:DROP-WITHOUT-ACK object_kind_function_index:DEFINER-OBJECT object_kind_trigger_temporary:DROP-WITHOUT-ACK orphan_count_in_body_licenses_fk_off:FK-ADD-UNVALIDATED orphan_count_in_body_licenses_fk_off:INTEGRITY-SWITCH-OFF lock_wait_in_body_licenses_ddl:DDL-NO-LOCK-WAIT-TIMEOUT fk_restore_in_body_licenses_off:INTEGRITY-SWITCH-OFF created_in_body_is_not_new:DDL-NO-LOCK-WAIT-TIMEOUT fk_off_in_body_leaks:FK-ADD-COPIES then_in_case_expression_if:DROP-WITHOUT-ACK then_in_nested_case_when:TRUNCATE-WITHOUT-ACK case_expression_before_drop:DROP-WITHOUT-ACK then_in_while_condition:DROP-WITHOUT-ACK then_in_case_expression_unparenthesised:DROP-WITHOUT-ACK then_in_nested_case_when_unparenthesised:TRUNCATE-WITHOUT-ACK if_without_then:UNRECOGNISED-STATEMENT"
 for pair in $PAIRS; do
   lintc "bad ${pair%%:*} -> ${pair#*:}" "${pair#*:}" "$FXD/bad/${pair%%:*}.sql"
 done
-for g in routine_bodies_clean trigger_bodies_linted function_return_select fk_add_checks_off_spellings body_dml_does_not_count set_forms_without_a_lexing_variable set_statement_for_with_ack routine_update_set_column integrity_switch_suppressed set_harmless_variables fk_with_orphan_count qualified_names_done_right 0001_all_good 1_data_only decoys_in_comments_and_strings delimiter_and_dashes delimiter_routine_invoker new_table_in_the_same_file suppressions_on_their_own_statement views_with_invoker; do
+for g in sup_each_drop_has_its_allow sup_inside_handler temporary_table_in_body body_transaction_does_not_leak routine_bodies_clean trigger_bodies_linted function_return_select fk_add_checks_off_spellings body_dml_does_not_count set_forms_without_a_lexing_variable set_statement_for_with_ack routine_update_set_column integrity_switch_suppressed set_harmless_variables fk_with_orphan_count qualified_names_done_right 0001_all_good 1_data_only decoys_in_comments_and_strings delimiter_and_dashes delimiter_routine_invoker new_table_in_the_same_file suppressions_on_their_own_statement views_with_invoker; do
   lintc "good $g is clean" clean "$FXD/good/$g.sql"
 done
 # the unit's Makefile target, run where this selftest runs (the module tree AND an assembled repo: mysql/ and scripts/ side by side in both)
@@ -658,6 +658,34 @@ mkdir -p "$T/emptydir"
 lintc "a directory with no .sql file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
 lintc "--allow-empty says so and exits 0" exit:0 --allow-empty "$T/emptydir"
 lintc "a missing path is a usage error" exit:2 "$MOD/scripts/tests/no-such-dir"
+# the body splitter's invariant, on every fixture that holds a routine body: what it consumed as control words plus what it emitted for linting is exactly the piece, and the pieces joined by `;` are exactly the body
+n=$((n+1)); if [ -z "$CNT" ]; then
+  if o=$(python3 -I - "$MOD/scripts" "$FXD" 2>&1 <<'PYI'
+import glob, importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("lint_mod", sys.argv[1] + "/mysql_migration_lint.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+bodies = bad = 0
+for f in sorted(glob.glob(sys.argv[2] + "/*/*.sql")):
+    for sl, el, toks in m.tokenize(open(f).read(), [], []):
+        kind = m.routine_kind(toks)
+        if kind not in ("PROCEDURE", "FUNCTION", "TRIGGER") or toks[0].text.upper() != "CREATE":
+            continue
+        hdr, body = m.split_routine(toks, kind)
+        if not body:
+            continue
+        bodies += 1
+        tr = m.body_trace(body)
+        flat = []
+        for k, (piece, cons, stmt) in enumerate(tr):
+            if cons + (stmt or []) != piece and not (stmt == piece and cons == []):
+                print("piece lost tokens in", f); bad += 1
+            flat += piece + ([m.Tok("op", ";", 0)] if k < len(tr) - 1 else [])
+        if [t for t in flat if t.text != ";" or t.kind != "op"] != [t for t in body if t.text != ";" or t.kind != "op"]:
+            print("pieces do not rebuild the body in", f); bad += 1
+if bodies < 20 or bad:
+    print("bodies checked:", bodies, "bad:", bad); sys.exit(1)
+PYI
+  ); then : > "$T/r.$n.ok"; echo "RED  lint: the body splitter skips no token on any routine body fixture"; else : > "$T/r.$n.bad"; echo "FAIL lint: the body splitter invariant: $(head -c 240 <<<"$o")"; fi; fi
 lm_control
 lintm_selfcheck
 lintm "comments are no longer comments" 'if c == "#" or (raw.startswith("--", i)' 'if c == "#" and (raw.startswith("--", i)' DROP-WITHOUT-ACK "$FXD/bad/hash_comment_before_statement.sql"
@@ -744,7 +772,7 @@ lintm "innodb_strict_mode = 0 is accepted" '"innodb_strict_mode": ' '"innodb_str
 lintm "sql_safe_updates = 0 is accepted" '"sql_safe_updates": ' '"sql_safe_updates_": ' INTEGRITY-SWITCH-OFF "$FXD/bad/sql_safe_updates_off.sql"
 lintm "autocommit = 0 is accepted" '"autocommit": ' '"autocommit_": ' INTEGRITY-SWITCH-OFF "$FXD/bad/autocommit_off.sql"
 lintm "the word OFF is not an off value" 'if vt[0].kind in ("num", "word") and t in ("0", "OFF", "FALSE"):' 'if vt[0].kind in ("num", "word") and t in ("0",):' INTEGRITY-SWITCH-OFF "$FXD/bad/foreign_key_checks_off_alone.sql"
-lintm "a restore to 1 is not recorded" 'elif sw == "on":' 'elif False:' clean "$FXD/good/fk_with_orphan_count.sql"
+lintm "a restore to 1 is not recorded" 'elif sw == "on" and not inbody[idx]:' 'elif False:' clean "$FXD/good/fk_with_orphan_count.sql"
 lintm "INTEGRITY-SWITCH-OFF becomes unsuppressible" 'UNSUPPRESSIBLE = ("CLIENT-COMMAND", ' 'UNSUPPRESSIBLE = ("INTEGRITY-SWITCH-OFF", "CLIENT-COMMAND", ' clean "$FXD/good/integrity_switch_suppressed.sql"
 lintm "the statement after SET STATEMENT ... FOR is not linted" 'elif d == 0 and k >= 2 and t.kind == "word" and t.text.upper() == "FOR": fk = k; break
         if fk is None:' 'elif False: fk = k; break
@@ -758,7 +786,7 @@ lintm "SET STATEMENT FOR TRUNCATE is not linted" 'elif d == 0 and k >= 2 and t.k
 lintm "SET STATEMENT FOR ALTER is not linted" 'elif d == 0 and k >= 2 and t.kind == "word" and t.text.upper() == "FOR": fk = k; break
         if fk is None:' 'elif False: fk = k; break
         if fk is None:' ENGINE-CHARSET-CHANGE "$FXD/bad/set_statement_for_alter.sql"
-lintm "a nested SET STATEMENT is not expanded again" 'cur = cur[fk + 1:] or [Tok("word", "FOR", sl)]' 'out.append((sl, el, cur[fk + 1:])); orig.append(first); inbody.append(in_body); break; cur = [Tok("word", "FOR", sl)]' DROP-WITHOUT-ACK "$FXD/bad/set_statement_for_nested.sql"
+lintm "a nested SET STATEMENT is not expanded again" 'cur = cur[fk + 1:] or [Tok("word", "FOR", sl)]' 'push(sl, el, cur[fk + 1:]); break; cur = [Tok("word", "FOR", sl)]' DROP-WITHOUT-ACK "$FXD/bad/set_statement_for_nested.sql"
 lintm "an empty statement after FOR is accepted" 'or [Tok("word", "FOR", sl)]' 'or [Tok("word", "SELECT", sl)]' UNRECOGNISED-STATEMENT "$FXD/bad/set_statement_for_empty.sql"
 lintm "a suppression does not reach the statement after FOR" 'k = orig[idx] if idx is not None else None' 'k = idx' clean "$FXD/good/set_statement_for_with_ack.sql"
 lintm "BEGIN NOT ATOMIC is accepted" 'if w0 == "BEGIN" and ws not in (["BEGIN"], ["BEGIN", "WORK"]):' 'if False:' UNRECOGNISED-STATEMENT "$FXD/bad/begin_not_atomic_one_statement.sql"
@@ -771,26 +799,20 @@ lintm "a combining mark in a variable name is accepted" 'if any(not t.text.isasc
 lintm "EVENT-REFUSED becomes suppressible" '"UNRECOGNISED-ALTER", "EVENT-REFUSED")' '"UNRECOGNISED-ALTER")' BAD-SUPPRESSION "$FXD/bad/allow_event_refused.sql"
 lintm "CREATE EVENT is accepted" 'if routine_kind(toks) == "EVENT":' 'if False:' EVENT-REFUSED "$FXD/bad/create_event_sets_sql_mode.sql"
 lintm "ALTER EVENT is accepted" 'if routine_kind(toks) == "EVENT":' 'if False:' EVENT-REFUSED "$FXD/bad/alter_event_is_refused.sql"
-lintm "a routine body is not linted" 'for piece in (body_pieces(body) if body else []):' 'for piece in []:' TRUNCATE-WITHOUT-ACK "$FXD/bad/routine_body_truncate_and_drop.sql"
-lintm "a SET in a routine body is not read" 'for piece in (body_pieces(body) if body else []):' 'for piece in []:' SQL-MODE-CHANGE "$FXD/bad/delimiter_procedure_sets_sql_mode.sql"
-lintm "a trigger body is not linted" 'for piece in (body_pieces(body) if body else []):' 'for piece in []:' UNBOUNDED-DML "$FXD/bad/trigger_body_unbounded_delete.sql"
-lintm "GRANT in a body is accepted" 'for piece in (body_pieces(body) if body else []):' 'for piece in []:' ACCOUNT-STATEMENT "$FXD/bad/routine_body_grant.sql"
-lintm "a routine whose body cannot be found is accepted" 'if body is None:' 'if False:' UNRECOGNISED-STATEMENT "$FXD/bad/routine_without_body.sql"
-lintm "CALL in a body is accepted" '        return p
-    return None
-
-
-def body_pieces' '        return None
-    return None
-
-
-def body_pieces' UNRECOGNISED-STATEMENT "$FXD/bad/routine_body_call.sql"
-lintm "a statement after IF ... THEN is not linted" 'k = _top(p, "THEN")
-            if k is None: return p
-            p = p[k + 1:]; continue' 'return None' TRUNCATE-WITHOUT-ACK "$FXD/bad/routine_body_truncate_in_if.sql"
-lintm "a handler action is not linted" 'p = p[k:]
-            if not p: return None' 'return None' DROP-WITHOUT-ACK "$FXD/bad/routine_body_drop_in_handler.sql"
-lintm "a label is not stripped" 'p = p[2:]; continue   # label:' 'return p' clean "$FXD/good/routine_bodies_clean.sql"
+lintm "a routine body is not linted" 'for _piece, _cons, stmt in body_trace(body):' 'for _piece, _cons, stmt in []:' TRUNCATE-WITHOUT-ACK "$FXD/bad/routine_body_truncate_and_drop.sql"
+lintm "a SET in a routine body is not read" 'for _piece, _cons, stmt in body_trace(body):' 'for _piece, _cons, stmt in []:' SQL-MODE-CHANGE "$FXD/bad/delimiter_procedure_sets_sql_mode.sql"
+lintm "a trigger body is not linted" 'for _piece, _cons, stmt in body_trace(body):' 'for _piece, _cons, stmt in []:' UNBOUNDED-DML "$FXD/bad/trigger_body_unbounded_delete.sql"
+lintm "GRANT in a body is accepted" 'for _piece, _cons, stmt in body_trace(body):' 'for _piece, _cons, stmt in []:' ACCOUNT-STATEMENT "$FXD/bad/routine_body_grant.sql"
+lintm "a routine whose body cannot be found is accepted" '[Tok("word", "<BODY-NOT-FOUND>", sl)]' '[Tok("word", "SELECT", sl)]' UNRECOGNISED-STATEMENT "$FXD/bad/routine_without_body.sql"
+lintm "CALL in a body is accepted" '        stmt = p; break
+    if stmt is None:' '        return p0, None
+    if stmt is None:' UNRECOGNISED-STATEMENT "$FXD/bad/routine_body_call.sql"
+lintm "a statement after IF ... THEN is not linted" 'k = _top(p, "THEN", 1)
+            if k is None: stmt = p; break
+            cons += p[:k + 1]; p = p[k + 1:]; continue' 'return p0, None' TRUNCATE-WITHOUT-ACK "$FXD/bad/routine_body_truncate_in_if.sql"
+lintm "a handler action is not linted" 'cons += p[:k]; p = p[k:]
+            if not p: return p0, None' 'return p0, None' DROP-WITHOUT-ACK "$FXD/bad/routine_body_drop_in_handler.sql"
+lintm "a label is not stripped" 'cons += p[:2]; p = p[2:]; continue   # label:' 'stmt = p; break' clean "$FXD/good/routine_bodies_clean.sql"
 lintm "IF / ELSEIF / WHEN / CASE are not body syntax" 'if w in ("IF", "ELSEIF", "WHEN", "CASE"):' 'if False:' clean "$FXD/good/routine_bodies_clean.sql"
 lintm "WHILE / FOR are not body syntax" 'if w in ("WHILE", "FOR"):' 'if False:' clean "$FXD/good/routine_bodies_clean.sql"
 lintm "DECLARE is not body syntax" 'if w == "DECLARE":' 'if False:' clean "$FXD/good/routine_bodies_clean.sql"
@@ -799,7 +821,7 @@ lintm "BEGIN / ELSE / LOOP / REPEAT are not body syntax" 'if w in ("BEGIN", "ELS
 lintm "the characteristics SQL SECURITY are not skipped" 'elif w == "SQL" and up(k + 1) == "SECURITY" and up(k + 2) in ("DEFINER", "INVOKER"): k += 3' 'elif False: k += 3' clean "$FXD/good/routine_bodies_clean.sql"
 lintm "RETURNS is not skipped" 'if w == "RETURNS":' 'if False:' clean "$FXD/good/function_return_select.sql"
 lintm "a trigger's FOR EACH ROW is not found" 'if up(k) == "FOR" and up(k + 1) == "EACH" and up(k + 2) == "ROW":' 'if False:' clean "$FXD/good/trigger_bodies_linted.sql"
-lintm "a body statement leaves its DML in the file state" 'del dml_lines[nm_:]; created.clear(); created.update(cr_); snap = None' 'created.clear(); created.update(cr_); snap = None' clean "$FXD/good/body_dml_does_not_count.sql"
+lintm "a body statement leaves its DML in the file state" 'del dml_lines[nm_:]; del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None' 'del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None' clean "$FXD/good/body_dml_does_not_count.sql"
 lintm "foreign_key_checks = 0 around ADD FOREIGN KEY is no longer exempt" '                else:
                     continue
         add("INTEGRITY-SWITCH-OFF"' '                else:
@@ -812,6 +834,63 @@ lintm "any statement between off and restore is allowed (DELETE)" 'bad_ = next((
 lintm "off and restore with nothing between is exempt" 'if not between:' 'if False:' INTEGRITY-SWITCH-OFF "$FXD/bad/fk_off_restored_without_add.sql"
 lintm "ALGORITHM / LOCK clauses of the FK add are not accepted" 'or pw[:1] in (["ALGORITHM"], ["LOCK"]) for pw in parts)' 'for pw in parts)' clean "$FXD/good/fk_with_orphan_count.sql"
 lintm "@@foreign_key_checks / SESSION / FALSE are not read as checks off" 'if any(nm_ == "foreign_key_checks" and switch_value(vt_) == "off" for nm_, vt_ in set_assignments(toks)):' 'if False:' clean "$FXD/good/fk_add_checks_off_spellings.sql"
+# round 4: suppression scope in bodies, ROUTINE-RUNS-DDL, REPLACES-DEFINITION, FLUSH, system schemas, object kind by position, body state rollback, THEN matching, the no-token-skipped invariant
+lintm "an allow in a body covers every statement of the definition" 'g = len(out)
+            dd["starts"][id(stmt[0])] = g' 'g = hi
+            dd["starts"][id(stmt[0])] = g' DROP-WITHOUT-ACK "$FXD/bad/sup_scope_inside_body.sql"
+lintm "an allow above a definition covers the statements of its body" 'g = len(out)
+            dd["starts"][id(stmt[0])] = g' 'g = hi
+            dd["starts"][id(stmt[0])] = g' DROP-WITHOUT-ACK "$FXD/bad/sup_scope_above_definition.sql"
+lintm "an allow in a body covers the next statement whatever sits between" 'tgt = dd["starts"].get(id(nt)) if nt is not None else None' 'tgt = next((g_ for g_, s_, e_ in dd["groups"] if s_ > ln), None)' DROP-WITHOUT-ACK "$FXD/bad/sup_before_inner_begin.sql"
+lintm "a trailing allow in a body covers nothing" 'tgt = next((g_ for g_, s_, e_ in dd["groups"] if s_ <= ln <= e_), None)' 'tgt = None' clean "$FXD/good/sup_each_drop_has_its_allow.sql"
+lintm "an own-line allow in a body covers nothing" 'tgt = dd["starts"].get(id(nt)) if nt is not None else None' 'tgt = None' clean "$FXD/good/sup_inside_handler.sql"
+lintm "an allow before an inner BEGIN covers the statements inside it" 'if dd is not None:' 'if False:' DROP-WITHOUT-ACK "$FXD/bad/sup_before_inner_begin.sql"
+lintm "DDL in a body raises nothing on the definition" 'if inbody[idx] and w0 in DDL_START' 'if False and w0 in DDL_START' ROUTINE-RUNS-DDL "$FXD/bad/routine_runs_ddl.sql"
+lintm "a TEMPORARY table in a body counts as DDL" 'and ws[1:2] != ["TEMPORARY"] and ws[1:3] != ["TEMPORARY", "TABLE"]:' ':' clean "$FXD/good/temporary_table_in_body.sql"
+lintm "CREATE OR REPLACE PROCEDURE is accepted" 'if ws[1:3] == ["OR", "REPLACE"]:' 'if False:' REPLACES-DEFINITION "$FXD/bad/create_or_replace_procedure.sql"
+lintm "CREATE OR REPLACE VIEW is accepted" 'if ws[1:3] == ["OR", "REPLACE"]:' 'if False:' REPLACES-DEFINITION "$FXD/bad/create_or_replace_view.sql"
+lintm "FLUSH TABLES is accepted" 'if w0 == "FLUSH" and ws[:2] != ["FLUSH", "PRIVILEGES"]:' 'if False:' UNRECOGNISED-STATEMENT "$FXD/bad/flush_tables.sql"
+lintm "FLUSH in a body is accepted" 'if w0 == "FLUSH" and ws[:2] != ["FLUSH", "PRIVILEGES"]:' 'if False:' UNRECOGNISED-STATEMENT "$FXD/bad/flush_in_body.sql"
+lintm "a view over a system schema is accepted" '(w0 in ("CREATE", "ALTER") and create_kind(toks)[1] == "VIEW")' 'False' SYSTEM-SCHEMA-READ "$FXD/bad/system_schema_read_view.sql"
+lintm "a body reading a system schema is accepted" 'if (inbody[idx] or (w0' 'if (False or (w0' SYSTEM-SCHEMA-READ "$FXD/bad/system_schema_read_in_body.sql"
+printf 'CREATE SQL SECURITY INVOKER VIEW v AS SELECT 1 FROM information_schema.tables;\n' > "$T/ss_is.sql"; printf 'CREATE SQL SECURITY INVOKER VIEW v AS SELECT 1 FROM `performance_schema`.threads;\n' > "$T/ss_ps.sql"; printf 'CREATE SQL SECURITY INVOKER VIEW v AS SELECT 1 FROM sys.version;\n' > "$T/ss_sys.sql"
+lintm "mysql is not a system schema" 'SYSTEM_SCHEMAS = ("mysql", ' 'SYSTEM_SCHEMAS = ("mysql_", ' SYSTEM-SCHEMA-READ "$FXD/bad/system_schema_read_view.sql"
+lintm "information_schema is not a system schema" '"information_schema", "performance_schema", "sys")' '"information_schema_", "performance_schema", "sys")' SYSTEM-SCHEMA-READ "$T/ss_is.sql"
+lintm "performance_schema is not a system schema" '"performance_schema", "sys")' '"performance_schema_", "sys")' SYSTEM-SCHEMA-READ "$T/ss_ps.sql"
+lintm "sys is not a system schema" '"performance_schema", "sys")' '"performance_schema", "sys_")' SYSTEM-SCHEMA-READ "$T/ss_sys.sql"
+lintm "a routine named like an object kind is not a routine" 'return kind if kind in ROUTINE_KINDS else None' 'return kind if kind in ROUTINE_KINDS and not any(x in ("TABLE", "VIEW", "INDEX", "USER", "ROLE", "SERVER", "TEMPORARY") for x in words(toks[1:5])) else None' TRUNCATE-WITHOUT-ACK "$FXD/bad/object_kind_param_user.sql"
+lintm "a routine named like an object kind is not a routine (event)" 'return kind if kind in ROUTINE_KINDS else None' 'return kind if kind in ROUTINE_KINDS and not any(x in ("TABLE", "VIEW", "INDEX", "USER", "ROLE", "SERVER", "TEMPORARY") for x in words(toks[1:5])) else None' EVENT-REFUSED "$FXD/bad/object_kind_event_role.sql"
+lintm "DEFINER = account is not skipped to find the kind" 'if w == "DEFINER": k = _account_end(toks, k)' 'if False: k = _account_end(toks, k)' DROP-WITHOUT-ACK "$FXD/bad/object_kind_definer_server.sql"
+lintm "OR REPLACE is not skipped to find the kind" 'if up(0) == "CREATE" and up(1) == "OR" and up(2) == "REPLACE": k = 3' 'if False: k = 3' DROP-WITHOUT-ACK "$FXD/bad/object_kind_replace_view.sql"
+lintm "an orphan count in a body satisfies the FK-checks exemption" 'del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None' 'del orphan_steps[no_:]; created.clear(); created.update(cr_); snap = None' INTEGRITY-SWITCH-OFF "$FXD/bad/orphan_count_in_body_licenses_fk_off.sql"
+lintm "an orphan count in a body satisfies FK-ADD-UNVALIDATED" 'del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None' 'del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None' FK-ADD-UNVALIDATED "$FXD/bad/orphan_count_in_body_licenses_fk_off.sql"
+lintm "a lock_wait_timeout set in a body satisfies a top-level DDL" 'file-level state
+            saw_ddl_existing, first_existing_ddl, in_tx, nd_, nm_, lock_set_line,' 'file-level state
+            saw_ddl_existing, first_existing_ddl, in_tx, nd_, nm_, _ls,' DDL-NO-LOCK-WAIT-TIMEOUT "$FXD/bad/lock_wait_in_body_licenses_ddl.sql"
+lintm "a table created in a body counts as created in the file" 'created.clear(); created.update(cr_); snap = None' 'snap = None' DDL-NO-LOCK-WAIT-TIMEOUT "$FXD/bad/created_in_body_is_not_new.sql"
+lintm "a transaction opened in a body leaks into the file" 'file-level state
+            saw_ddl_existing, first_existing_ddl, in_tx,' 'file-level state
+            saw_ddl_existing, first_existing_ddl, _it,' clean "$FXD/good/body_transaction_does_not_leak.sql"
+lintm "foreign_key_checks = 0 in a body leaks into the file" 'nd_, nm_, lock_set_line, fk_off, cr_, no_, ni_ = snap
+            del ddl_lines[nd_:]; del dml_lines[nm_:]; del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None' 'nd_, nm_, lock_set_line, _fo, cr_, no_, ni_ = snap
+            del ddl_lines[nd_:]; del dml_lines[nm_:]; del orphan_steps[no_:]; del orphan_idx[ni_:]; created.clear(); created.update(cr_); snap = None' FK-ADD-COPIES "$FXD/bad/fk_off_in_body_leaks.sql"
+lintm "a THEN inside a CASE expression ends the condition" 'if u == "CASE": c += 1' 'if False: c += 1' DROP-WITHOUT-ACK "$FXD/bad/then_in_case_expression_unparenthesised.sql"
+lintm "a CASE ... END is never closed when counting" 'elif u == "END" and c > 0: c -= 1' 'elif False: c -= 1' DROP-WITHOUT-ACK "$FXD/bad/then_in_case_expression_unparenthesised.sql"
+lintm "the nested CASE of a WHEN condition is not counted" 'if u == "CASE": c += 1' 'if False: c += 1' TRUNCATE-WITHOUT-ACK "$FXD/bad/then_in_nested_case_when_unparenthesised.sql"
+lintm "parentheses are not counted when looking for THEN" 'd = c = 0
+    for k in range(start, len(toks)):
+        t = toks[k]
+        if t.kind == "op" and t.text == "(": d += 1' 'd = c = 0
+    for k in range(start, len(toks)):
+        t = toks[k]
+        if False: d += 1' DROP-WITHOUT-ACK "$FXD/bad/then_in_case_expression_if.sql"
+lintm "the search for THEN starts at the CASE itself" '_top(p, "THEN", 1)' '_top(p, "THEN", 0)' clean "$FXD/good/routine_bodies_clean.sql"
+lintm "a THEN inside a CASE is taken at CASE depth > 0" 'if u == word and c == 0: return k' 'if u == word: return k' DROP-WITHOUT-ACK "$FXD/bad/then_in_case_expression_unparenthesised.sql"
+lintm "a token consumed by IF ... THEN is not accounted for (the no-token-skipped invariant)" '_top(p, "THEN", 1)
+            if k is None: stmt = p; break
+            cons += p[:k + 1]; p = p[k + 1:]; continue' '_top(p, "THEN", 1)
+            if k is None: stmt = p; break
+            cons += p[:k]; p = p[k + 1:]; continue' TRUNCATE-WITHOUT-ACK "$FXD/bad/routine_body_truncate_in_if.sql"
 lintm "a client command word is not refused" 'if w0.lower() in CLIENT_WORDS:' 'if False:' CLIENT-COMMAND "$FXD/bad/use_swallows_the_drop.sql"
 [ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
 wait

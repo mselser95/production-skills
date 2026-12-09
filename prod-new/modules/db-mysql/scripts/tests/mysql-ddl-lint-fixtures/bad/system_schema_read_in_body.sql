@@ -1,0 +1,3 @@
+DELIMITER //
+CREATE PROCEDURE p() SQL SECURITY INVOKER BEGIN SELECT table_name FROM `information_schema`.tables; END//
+DELIMITER ;
