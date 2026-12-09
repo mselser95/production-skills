@@ -107,6 +107,28 @@ github_root_ok() {
   fi
 }
 
+# The suite runs three independent regions side by side, each owning its own scratch directories and counters, and replays their output in the order
+# the serial run printed it: region A (this point to the assembly: every manifest alone, the refusals, single layout), region B (the assembly, its
+# per-unit rules, the settings checks, the lockfile section: the parent) and region C (the mutations on scratch copies of the modules). A child
+# that dies leaves a FAIL line, never a silent pass. MR_ASM_SERIAL=1 runs the three one after the other.
+fk_out="$tmp/fk"; exec 5>&1
+fk_flush() { # A's lines, then the parent's own, then C's; adds the children's counters
+  local f o b s
+  exec 1>&5
+  for f in A pre C; do
+    [[ "$f" != pre && -e "$fk_out-$f.pid" ]] && wait "$(cat "$fk_out-$f.pid")" 2>/dev/null
+    [[ -e "$fk_out-$f.out" ]] && cat "$fk_out-$f.out"
+    [[ "$f" == pre || ! -e "$fk_out-$f.pid" ]] && continue
+    if read -r o b s < "$fk_out-$f.cnt" 2>/dev/null; then ok=$((ok + o)); bad=$((bad + b)); skipped=$((skipped + s))
+    else echo "FAIL region $f died without finishing"; bad=$((bad + 1)); fi
+  done
+}
+fk_child() { # <name> <function>: run the function in a forked child (or in place with MR_ASM_SERIAL=1)
+  if [[ -n "${MR_ASM_SERIAL:-}" ]]; then "$2"; return; fi
+  ( ok=0; bad=0; skipped=0; "$2"; echo "$ok $bad $skipped" > "$fk_out-$1.cnt" ) > "$fk_out-$1.out" 2>&1 &
+  echo $! > "$fk_out-$1.pid"
+}
+region_a() {
 # ---- each manifest is accepted by the assembler on its own (one case per module)
 # A package module REQUIRES monorepo-root (its manifest says so), and web-react also design-system (its app depends on
 # @SCOPE/ui and @SCOPE/theme): "alone" for them means with what the manifest requires and nothing else.
@@ -271,6 +293,9 @@ for m in service-go service-rust service-python; do
     env PATH="$(dirname "$(command -v "$py")"):$PATH" bash "$tmp/sd-$m/scripts/db-pin-check.sh" "$tmp/sd-$m/db/image.lock" --compose "$tmp/sd-$m/db/compose.yml" "$tmp/sd-$m/db/compose.timescale.yml"
 done
 
+}
+fk_child A region_a
+[[ -n "${MR_ASM_SERIAL:-}" ]] || exec 1>"$fk_out-pre.out"
 # ---- the assembly: monorepo-root + design-system + a service, real manifests, no corrected copies
 D="$tmp/repo"
 expect "assemble monorepo-root + design-system + web-react + web-vue + mobile-react-native + service-python" 0 "slots remaining: 0" \
@@ -279,7 +304,7 @@ expect "assemble monorepo-root + design-system + web-react + web-vue + mobile-re
 DM="$tmp/repo-nomobile"
 expect "assemble the same without mobile-react-native" 0 "slots remaining: 0" \
   A "$mods" --dest "$DM" --layout monorepo --module monorepo-root --module design-system --module web-react --module web-vue --module service-python "${SL[@]}"
-[[ -d "$D" ]] || { echo "$ok ok, $((bad + 1)) failed (nothing assembled, later cases not run)"; exit 1; }
+[[ -d "$D" ]] || { fk_flush; echo "$ok ok, $((bad + 1)) failed (nothing assembled, later cases not run)"; exit 1; }
 G="$tmp/repo-go"
 expect "assemble monorepo-root + design-system + web-react + service-go" 0 "slots remaining: 0" \
   A "$mods" --dest "$G" --layout monorepo --module monorepo-root --module design-system --module web-react --module service-go "${SLG[@]}"
@@ -296,7 +321,14 @@ expect "twelve-unit assembly (root, design-system, web-react, go x2 as catalog a
 S6="$tmp/six"
 expect "the same without design-system exits 0" 0 "slots remaining: 0" \
   A "$mods" --dest "$S6" --layout monorepo "${U6[@]}"
-[[ -d "$S7" && -d "$S6" && -d "$DN" && -d "$WR" ]] || { echo "$ok ok, $((bad + 1)) failed (eleven-unit tree missing, later cases not run)"; exit 1; }
+[[ -d "$S7" && -d "$S6" && -d "$DN" && -d "$WR" ]] || { fk_flush; echo "$ok ok, $((bad + 1)) failed (eleven-unit tree missing, later cases not run)"; exit 1; }
+# whether the lockfile section can run (pnpm and the registry): decided once, before the regions split, for B (the section) and C (a mutation of it)
+tools_ok=1
+if ! command -v pnpm >/dev/null 2>&1; then tools_ok=0; reason="pnpm is not installed"
+elif ! command -v curl >/dev/null 2>&1 || ! curl -sS -m 5 -o /dev/null https://registry.npmjs.org/ 2>/dev/null; then tools_ok=0; reason="the npm registry is unreachable"; fi
+# minlock <tree>: the minimal lockfile the settings check accepts (B writes it into copies, C into its own copies)
+minlock() { printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$1/pnpm-lock.yaml"; }
+region_b() {
 
 for t in "$D" "$G"; do
   n="${t##*/}"
@@ -482,7 +514,6 @@ inv_ok "$S7/repo.yaml" && pass "repo.yaml lists exactly twelve units: db, tokens
 # lockfile-missing, and GREEN once a lockfile exists. The lockfile here is written by hand (minimal; the check only tests
 # that the file exists and never parses it), so this proves the rule's presence test, NOT pnpm's acceptance of it (the
 # network section below proves that with the generated lockfile). S6 has no JS package: GREEN with no lockfile.
-minlock() { printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$1/pnpm-lock.yaml"; }
 expect "settings check GREEN on the assembled tree ${S6##*/} (no JS package, so no lockfile needed), no manual edit" 0 "^OK monorepo-settings-check" check "$S6"
 expect "settings check GREEN on the assembled tree ${FL##*/} (no JS package, so no lockfile needed), no manual edit" 0 "^OK monorepo-settings-check" check "$FL"
 for t in "$S7" "$D" "$G" "$DN" "$WR" "$SW"; do
@@ -612,9 +643,6 @@ E
 
 # ---- the lockfile is GENERATED (never shipped): `make lock` writes it, `make lock-check` (frozen, lockfile-only,
 # offline) passes right after, under two different scopes; the registry is needed for `make lock` only
-tools_ok=1
-if ! command -v pnpm >/dev/null 2>&1; then tools_ok=0; reason="pnpm is not installed"
-elif ! command -v curl >/dev/null 2>&1 || ! curl -sS -m 5 -o /dev/null https://registry.npmjs.org/ 2>/dev/null; then tools_ok=0; reason="the npm registry is unreachable"; fi
 # pnpm_env: a private HOME, store and caches, so nothing of the user's pnpm state is read or written
 pnpm_env() { env HOME="$tmp/home" npm_config_store_dir="$tmp/home/store" XDG_CACHE_HOME="$tmp/home/cache" XDG_DATA_HOME="$tmp/home/data" \
   XDG_STATE_HOME="$tmp/home/state" npm_config_update_notifier=false "$@"; }
@@ -644,6 +672,10 @@ else
   expect "mutation: another scope's lockfile in the tree makes make lock-check RED (control: scope acme above is GREEN)" 2 "" lockchk "$c"
 fi
 
+}
+region_c() {
+# the mutations only read the assembled trees, except the one git init on the six-unit tree: that one is a private copy here
+cp -R "$S6" "$tmp/six-c" && S6="$tmp/six-c"
 # ---- mutations on scratch copies of the modules: each one is RED, and each has a GREEN control (the same
 # scenario on the unmutated copy, placed the same way) that runs first and must pass
 M="$tmp/x/modules"; mkdir -p "$M" "$tmp/x"
@@ -890,7 +922,10 @@ then
 else
   fail "mutation: single-layout exemption removed" "the edit changed nothing"
 fi
-
+}
+if [[ $tools_ok -eq 1 ]]; then region_b; region_c # C reads the lockfiles B generates ($SA, $SB): in order
+else fk_child C region_c; region_b; fi
+fk_flush
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"
 echo "$summary"
 [[ $bad -eq 0 ]]
