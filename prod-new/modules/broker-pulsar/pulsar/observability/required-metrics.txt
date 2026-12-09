@@ -1,0 +1,10 @@
+# Names the broker's /metrics/ (authenticated, 4.2.5) MUST contain once the namespaces exist and a consumer has
+# subscribed. Checked live by scripts/pulsar-live.sh against a real broker; every name an alert uses must be listed here
+# (scripts/pulsar-check.sh). Names come from an actual scrape of apachepulsar/pulsar:4.2.5 (2026-12-08).
+pulsar_msg_backlog
+pulsar_subscription_back_log
+pulsar_subscription_unacked_messages
+pulsar_subscription_blocked_on_unacked_messages
+pulsar_storage_size
+pulsar_storage_backlog_size
+pulsar_in_messages_total

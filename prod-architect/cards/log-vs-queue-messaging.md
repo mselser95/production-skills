@@ -4,14 +4,14 @@ cite: paper:kafka
 evidence: moderate
 thresholds: derived
 decision: partitioned log versus work queue versus subject-routed pub/sub for a message path
-tools: broker-kafka, broker-nats, broker-rabbitmq, broker-sqs, cache-redis
+tools: broker-kafka, broker-nats, broker-pulsar, broker-rabbitmq, broker-sqs, cache-redis
 related: queue-in-the-database, stream-processing-semantics, backpressure-and-overload, change-data-capture, change-stream-bootstrap-and-catch-up, stream-joins-and-state, transport-and-rpc-choice, poison-message-and-dead-letter-policy, log-retention-and-compaction-choice, consumer-parallelism-and-partition-count, topic-granularity-and-event-routing, durable-stream-consumer-groups-vs-broker
 ---
 ## When
 Preconditions: You know whether consumers need replay of history, ordering per key, fan-out to several independent consumers, and the retention window in days. [own: these four properties decide the broker class]
 Scale: Decide by replay and fan-out needs, not by rate; a log also fits above about 10000 messages per second when several groups read it. [own: planning heuristic, tune per workload]
 ## Choose
-- Pick a partitioned log when several independent consumer groups read the same stream, history must be replayable, and order matters per key; partition by the key that needs order. [cite: paper:kafka] [tools: broker-kafka]
+- Pick a partitioned log when several independent consumer groups read the same stream, history must be replayable, and order matters per key; partition by the key that needs order. [cite: paper:kafka] [tools: broker-kafka, broker-pulsar]
 - Pick a managed work queue when each message is one job for exactly one worker, replay is not needed, and per-message acknowledgement and redelivery are what you want. [own: queue semantics fit competing consumers] [tools: broker-sqs]
 - Pick subject-routed pub/sub when you need low-latency fan-out with wildcard routing and can lose a message: core subjects are at-most-once and never redeliver, so add persistence only where needed. [own: lightweight routing trades durability for latency] [tools: broker-nats]
 - Make consumers idempotent regardless of the broker, because redelivery happens in queues and logs. [cite: paper:idempotence-not-medical-condition] [tools: broker-kafka, broker-sqs]
