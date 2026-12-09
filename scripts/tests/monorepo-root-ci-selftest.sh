@@ -145,7 +145,7 @@ A() { "$py" -I -B "$asm" --modules-dir "$mods" "$@"; }
 
 # ---- helpers over one module directory ($1)
 # step_run <module> <job> <name-substring>: the run: text of that step
-step_run() { "$py" -I -B - "$1/$WF" "$2" "$3" <<'E'
+_step_run() { "$py" -I -B - "$1/$WF" "$2" "$3" <<'E'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 for s in d["jobs"][sys.argv[2]]["steps"]:
@@ -155,7 +155,7 @@ sys.exit(1)
 E
 }
 # step_env <module> <job> <name-substring>: the variable names the step may read: its own env:, its job's, the workflow's
-step_env() { "$py" -I -B - "$1/$WF" "$2" "$3" <<'E'
+_step_env() { "$py" -I -B - "$1/$WF" "$2" "$3" <<'E'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1])); job = d["jobs"][sys.argv[2]]
 for s in job["steps"]:
@@ -164,6 +164,35 @@ for s in job["steps"]:
 sys.exit(1)
 E
 }
+# step_run / step_env parse a 40 KB workflow with PyYAML (about 0.1 s of CPU each) and are asked hundreds of times, nearly always of a file already seen.
+# The answer is a pure function of (the file's bytes, job, name), so it is computed once per distinct input across all jobs and replayed from $SCD
+# (the rc file is written last and is the commit mark; a racing job writes the same bytes). A changed workflow (every mutant) is a different key.
+SCD="$JD/sc"; mkdir -p "$SCD"
+step_cached() { local fn="$1" h d rc; shift
+  h="$({ cat "$1/$WF"; printf '\0%s\0%s\0%s' "$fn" "$2" "$3"; } | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-40)"; d="$SCD/$h"
+  if [[ ! -e "$d.rc" ]]; then
+    "$fn" "$@" >"$d.out.$$" 2>/dev/null; rc=$?
+    mv "$d.out.$$" "$d.out"; printf '%s' "$rc" >"$d.rc.$$" && mv "$d.rc.$$" "$d.rc"
+  fi
+  cat "$d.out"; return "$(cat "$d.rc")"; }
+# yc.load(text): yaml.safe_load, cached on disk by the text's hash and shared by every job ($YC): the parse is pure Python (no libyaml in the CI image) and the same
+# workflow text is parsed by hundreds of helper snippets. Only a successful parse is stored; a text that does not parse raises as before.
+YC="$JD/yc"; mkdir -p "$YC"; export YC
+cat >"$YC/yc.py" <<'E'
+import hashlib, os, pickle, yaml
+def load(text):
+    ck = os.path.join(os.path.dirname(os.path.abspath(__file__)), "c-" + hashlib.sha256(text.encode()).hexdigest()[:32])
+    if os.path.exists(ck):
+        with open(ck, "rb") as fh:
+            return pickle.load(fh)
+    v = yaml.safe_load(text)
+    with open(ck + ".%d" % os.getpid(), "wb") as fh:
+        pickle.dump(v, fh)
+    os.rename(ck + ".%d" % os.getpid(), ck)
+    return v
+E
+step_run() { step_cached _step_run "$@"; }
+step_env() { step_cached _step_env "$@"; }
 # scoped <declared names> [VAR=val ...] -- cmd...: run cmd the way GitHub runs a step: an EMPTY environment (plus HOME, CI=true, PATH
 # and the harness's own FK_* when given) and only those of the given assignments the step declares. An undeclared variable is not set.
 bashbin="$(command -v bash)"
@@ -332,9 +361,10 @@ E
 }
 # static <module>: the rules of the YAML itself; one finding per line, exit 1 when any
 static() { "$py" -I -B - "$1/$WF" "$tmp/sc2015.py" <<'E'
-import re, sys, yaml
+import os, re, sys, yaml
+sys.path.insert(0, os.environ["YC"]); import yc
 text = open(sys.argv[1]).read()
-d = yaml.safe_load(text)
+d = yc.load(text)
 bad = []
 trig = d.get(True, d.get("on"))
 if "pull_request_target" in (trig if isinstance(trig, (dict, list)) else [trig]):
@@ -786,11 +816,12 @@ G
   return 0; }
 # langtable <module>: every language of the inventory schema has a run-step branch and a toolchain step (sql needs none)
 langtable() { "$py" -I -B - "$1" <<'E'
-import re, sys, yaml
+import os, re, sys, yaml
+sys.path.insert(0, os.environ["YC"]); import yc
 m = sys.argv[1]
 sys.path.insert(0, m + "/scripts"); sys.dont_write_bytecode = True
 import monorepo_check as mc
-d = yaml.safe_load(open(m + "/.github/workflows/monorepo-ci.yml"))
+d = yc.load(open(m + "/.github/workflows/monorepo-ci.yml").read())
 steps = d["jobs"]["units"]["steps"]
 run = next(s["run"] for s in steps if "run the unit" in s.get("name", ""))
 bad = []
@@ -822,18 +853,9 @@ sys.path.insert(0, m + "/scripts"); sys.dont_write_bytecode = True
 import monorepo_check as mc
 spec = importlib.util.spec_from_file_location("mcm", m + "/scripts/monorepo-ci-matrix.py")
 mcm = importlib.util.module_from_spec(spec); spec.loader.exec_module(mcm)
-import hashlib, pickle
+sys.path.insert(0, os.environ["YC"]); import yc
 def load_yaml(text):
-    """safe_load, cached on disk by the text's hash: the pure-Python YAML parse was most of a parity run, and a mutant changes one file of five."""
-    ck = os.path.join(os.environ.get("TMPDIR", "/tmp"), "yamlcache-" + hashlib.sha256(text.encode()).hexdigest()[:24])
-    if os.path.exists(ck):
-        with open(ck, "rb") as fh:
-            return pickle.load(fh)
-    v = yaml.safe_load(text)
-    with open(ck + ".%d" % os.getpid(), "wb") as fh:
-        pickle.dump(v, fh)
-    os.rename(ck + ".%d" % os.getpid(), ck)
-    return v
+    return yc.load(text)
 WFTEXT = open(m + "/.github/workflows/monorepo-ci.yml").read()
 root = load_yaml(WFTEXT)
 DIRS = {"go": "template/.github/workflows", "python": "modules/service-python/template/.github/workflows",
@@ -1331,8 +1353,9 @@ d_audit_behaviour() { local m="$1" clean='{"metadata":{"vulnerabilities":{"info"
   audit_run "$m" yes 0 '{"metadata":{"vulnerabilities":"none"}}' && return 1
   return 0; }
 d_audit_static() { "$py" -I -B - "$1/$WF" <<'E'
-import sys, yaml
-d = yaml.safe_load(open(sys.argv[1])); j = (d.get("jobs") or {}).get("audit"); bad = []
+import os, sys, yaml
+sys.path.insert(0, os.environ["YC"]); import yc
+d = yc.load(open(sys.argv[1]).read()); j = (d.get("jobs") or {}).get("audit"); bad = []
 if not j:
     print("no audit job"); sys.exit(1)
 if j.get("needs") not in ("discover", ["discover"]): bad.append("audit needs %r, want discover" % (j.get("needs"),))
@@ -1518,8 +1541,9 @@ is "kinds: an unknown language under kind app (bun) is refused" 0 d_nk_unknown "
 CK="scripts/monorepo_check.py"
 # the CI workflow: every new language has a toolchain step, a run branch and an allowed `if` (langtable above), and the unit-path step takes every fixed path
 pathok() { local p; for p in db oracle mongo mysql sqlite clickhouse opensearch cassandra sqlserver dynamodb redis memcached kafka nats sqs rabbitmq pulsar infra/terraform infra/ansible deploy/k8s; do
-  "$py" -I -B -c 'import re,sys,yaml
-steps = yaml.safe_load(open(sys.argv[1] + "/.github/workflows/monorepo-ci.yml"))["jobs"]["units"]["steps"]
+  "$py" -I -B -c 'import os,re,sys,yaml
+sys.path.insert(0, os.environ["YC"]); import yc
+steps = yc.load(open(sys.argv[1] + "/.github/workflows/monorepo-ci.yml").read())["jobs"]["units"]["steps"]
 run = next(s["run"] for s in steps if "validate the unit path" in s.get("name", ""))
 rx = re.search(r"=~ (\S+) \]\]", run).group(1)
 sys.exit(0 if re.fullmatch(rx, sys.argv[2]) else 1)' "$1" "$p" || return 1; done; }
@@ -1543,7 +1567,7 @@ for nu in "database couchdb mongo" "cache valkey redis" "broker activemq kafka" 
   is "assembler: an unknown language under kind $nk ($nl) is refused (exit non-zero, named)" 0 asm_unknown "$asm" "$nk" "$nl" "$np"
 done
 _amut() { local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
-  if ! "$chk" "$asm" "$@" >/dev/null 2>&1; then fail "control for assembler mutant: $name" "the unmutated assembler fails the check"; return; fi
+  if ! ctl "$chk" "$asm" "$@"; then fail "control for assembler mutant: $name" "${CTL_WHY:-the unmutated assembler fails the check}"; return; fi
   if ! "$py" -I -B - "$a" "$old" "$new" <<'E'
 import sys
 p, old, new = sys.argv[1:4]
@@ -1636,12 +1660,54 @@ NWV="quoted-overrides packages-dotdot packages-abs dup-key storedir low-age pkg-
 nw_root() { local d="$tmp/nwr-$2" out rc; rm -rf "$d"; cp -R "$nwtree" "$d"; nw_apply "$d/services/api" "$2"
   out="$("$py" -I -B "$1/scripts/monorepo_check.py" check "$d" 2>&1)"; rc=$?
   if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'node-(workspace|package|lock)' <<<"$out"; fi; }
-nw_root_all() { local v; nw_root "$1" none || return 1; for v in $NWV; do nw_root "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+# nw_hint <mutant name>: the variant that caught that mutant when this table was written (a hint for the order only: see nw_order)
+nw_hint() { case "$1" in
+  'a line that is not a bare key no longer reported (quoted keys pass)') echo quoted-overrides;;
+  'an out-of-allowlist key no longer reported') echo packages-abs;;
+  'install hook scripts allowed') echo pkg-postinstall;;
+  'lock resolution shape unchecked') echo lock-noint;;
+  'lock source scan removed') echo lk-settings-url;;
+  'lock top-level sections unchecked') echo lock-overrides;;
+  'lock: extra packages entry allowed') echo lk-extra-package;;
+  'lock: importer names = package.json names unchecked') echo lk-extra-importer;;
+  'lock: specifier = package.json unchecked') echo lk-spec-mismatch;;
+  'lock: unreachable snapshots allowed') echo lk-extra-snapshot;;
+  'lock: version = specifier unchecked') echo lk-ver-bump;;
+  'node lock graph: extra packages entry allowed -> RED') echo lk-extra-package;;
+  'node lock graph: importer names = package.json names unchecked -> RED') echo lk-extra-importer;;
+  'node lock graph: specifier = package.json unchecked -> RED') echo lk-spec-mismatch;;
+  'node lock graph: the whole importer/graph check removed -> RED') echo lk-ver-bump;;
+  'node lock graph: unreachable snapshots allowed -> RED') echo lk-extra-snapshot;;
+  'node lock graph: version = specifier unchecked -> RED') echo lk-ver-bump;;
+  'node lock: the check removed from the root -> RED') echo lock-tarball;;
+  'node lock: the non-registry source scan removed -> RED') echo lk-settings-url;;
+  'node lock: the registry-only resolution rule removed -> RED') echo lock-noint;;
+  'node lock: top-level keys unchecked -> RED') echo lock-overrides;;
+  'node package: an alias to a different package allowed -> RED') echo alias-other-name;;
+  'node package: install hooks allowed -> RED') echo pkg-postinstall;;
+  'node package: pnpm:* lifecycle scripts allowed -> RED') echo pkg-devpreinstall;;
+  'node package: the check removed from the root -> RED') echo pkg-resolutions;;
+  'node package: the key allowlist removed -> RED') echo pkg-extra-key;;
+  'node workspace: the duplicate-key refusal removed (loader) -> RED') echo dup-key;;
+  'node workspace: the key allowlist removed -> RED') echo quoted-overrides;;
+  'node workspace: the packages-leaves-the-unit test removed -> RED') echo packages-dotdot;;
+  'node workspace: the release-age floor lowered to 1 -> RED') echo low-age;;
+  'node workspace: the whole check removed from the root -> RED') echo quoted-overrides;;
+  'package.json key allowlist unchecked') echo pkg-resolutions;;
+  'package.json: an alias to a different package allowed') echo alias-other-name;;
+  'package.json: pnpm:* lifecycle scripts allowed') echo pkg-devpreinstall;;
+  *) ;;
+esac; }
+# nw_order: the variants in the order a *_all function tries them. $NWHINT (set only on a mutant's own run, never on a control) goes first. The verdict
+# of a *_all is "some variant is not refused", which does not depend on the order; the variant that catches a mutant is found in one run, not after the
+# ones before it. An empty or wrong hint changes nothing but the cost.
+nw_order() { local v; for v in ${NWHINT:-}; do printf '%s\n' "$v"; done; for v in $NWV; do case " ${NWHINT:-} " in *" $v "*) ;; *) printf '%s\n' "$v";; esac; done; }
+nw_root_all() { local v; nw_root "$1" none || return 1; for v in $(nw_order); do nw_root "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
 # nw_unit <service-node-check.sh> <variant>: the UNIT gate refuses; `none` must pass
 nw_unit() { local d="$tmp/nwu-$2" rc; rm -rf "$d"; mkdir -p "$d"; (cd "$mods/service-node/template" && tar --exclude=node_modules -cf - .) | (cd "$d" && tar -xf -)
   nw_apply "$d" "$2"; "$py" -I -B -c 'pass'; bash "$1" "$d" >"$tmp/nwu.out" 2>&1; rc=$?
   if [[ "$2" == none ]]; then [[ $rc -eq 0 ]]; else [[ $rc -ne 0 ]] && grep -qE 'FAIL (workspace-keys|release-age|exact-pins|json-duplicate-keys|lock-sources)' "$tmp/nwu.out"; fi; }
-nw_unit_all() { local v; nw_unit "$1" none || return 1; for v in $NWV; do nw_unit "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
+nw_unit_all() { local v; nw_unit "$1" none || return 1; for v in $(nw_order); do nw_unit "$1" "$v" || { echo "not refused: $v"; return 1; }; done; }
 is "node unit workspace/package.json/lockfile, ROOT layer: 28 variants (quoted overrides, packages escapes, dup keys, storeDir, low age, resolutions, pnpm.{overrides,packageExtensions,patchedDependencies} incl. a spaced colon, postinstall, an extra key, lock tarball/git/no-integrity/overrides/link) are each refused; the shipped file passes" 0 nw_root_all "$R"
 is "node unit workspace/package.json/lockfile, UNIT layer (service-node-check.sh): the same 28 are each refused; the shipped file passes" 0 nw_unit_all "$mods/service-node/scripts/service-node-check.sh"
 # the exemption is root-only: a package.json / pnpm-lock.yaml / pnpm-workspace.yaml in a SUBDIRECTORY of a node unit is still flagged
@@ -1692,7 +1758,7 @@ p, old, new = sys.argv[1:4]; s = open(p).read()
 if old not in s: sys.exit(3)
 open(p, "w").write(s.replace(old, new, 1))
 E
-  if nw_unit_all "$a" >/dev/null 2>&1; then fail "unit mutant: $name" "still GREEN"; else pass "unit mutant: $name -> RED (control GREEN)"; fi; }
+  if NWHINT="$(nw_hint "$name")" nw_unit_all "$a" >/dev/null 2>&1; then fail "unit mutant: $name" "still GREEN"; else pass "unit mutant: $name -> RED (control GREEN)"; fi; }
 vrcf_pin_real() { vrcf_pin "$1" "$mods"; }
 
 # ---- 4. discovery on broken inventories: non-zero, message names the unit
@@ -1723,7 +1789,7 @@ if old not in s:
 open(p, "w").write(s.replace(old, new, 1))
 E
   then fail "mutant: $name" "the edit changed nothing"; return; fi
-  if "$chk" "$m" "$@" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi; }
+  if NWHINT="$(nw_hint "$name")" "$chk" "$m" "$@" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi; }
 # the discovery checks used by the mutants
 d_missing() { local r="$tmp/inv-nofile"; ! disc "$1" "$r" >/dev/null 2>&1; }
 d_nodir() { local r out; r="$(mkinv nodir2 "$(svc ghost "services/ghost")")"; out="$(disc "$1" "$r" 2>&1 >/dev/null)" && return 1; grep -q 'directory is missing' <<<"$out"; }

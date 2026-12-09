@@ -15,8 +15,6 @@ gates-are-driven-modules	24	probe-wiring over every prod-new module's scripts, o
 gate-hygiene	19	gate-hygiene-fitness over scripts, probes and every module's scripts
 # --- selftest suites over the default (seconds from benchmarks/selftest-weights.tsv)
 _shared/probes/shard-selftest.sh	65	runs the real shard planner over the full suite list repeatedly
-scripts/tests/monorepo-root-ci-selftest.sh	75	assembles a full monorepo and executes its generated CI
-scripts/tests/monorepo-root-matrix-selftest.sh	75	assembles a monorepo per matrix row
 prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh	66	boots the module's observability stack checks end to end
 prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.sh	72	builds and mutates every pattern of the module
 prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	64	generates a Java service and runs its gates and mutations
