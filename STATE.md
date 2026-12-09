@@ -3599,3 +3599,6 @@ Paused (disk < 60 GB): b189 lint-parallel sharding (needs shard-drop mutation + 
 in 4 runs — suspect fixture:681-686 MONOREPO_QUESTION_TIMEOUT=1 also sets PROBE_TIMEOUT=1.
 Discarded (not worth it): dynamodb static rule-pruning, db-observability ceiling tweak, scala lexer (12% CPU), java/kotlin (checker is
 template-mirrored). Deferred creds: mongo (no pw file), kafka exporter argv, sqlserver.
+
+## Batch 67 (2026-12-09)
+Owner: "todo a main". Merged #306 (template gate-hygiene), #317 (verify-standard writer + template mirror), #321 lint shards, #322 sqlserver batch in 4 chunks (master was failing), #323 train signal handlers before imports. No PRs open. Orphans swept (6 agents stopped, 42 h selftest process killed). Pending when disk > 60 GB: root-rules flake (suspect 1 s timeout), deterministic test for the train module-load window.
