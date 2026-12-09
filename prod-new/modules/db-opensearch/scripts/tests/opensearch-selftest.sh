@@ -641,7 +641,7 @@ def c_oserror(M, K, s):
     got = drive(M, s, {"0001_x.json": SNAP}, Fake(raise_on=("PUT", "/_snapshot/r")), guarded=True)
     expect("a connection reset on a write", got, 1, "outcome is UNKNOWN", p, status="started")
     import osclient
-    for exc in (osclient.ResponseRefused, osclient.DeadlineExceeded):
+    for exc in (osclient.ResponseRefused, osclient.DeadlineExceeded, osclient.ResponseTruncated):
         f = Fake(raise_on=("PUT", "/_snapshot/r"), raise_exc=lambda e=exc: e("x"))
         expect("a write answered past the cap / deadline: %s" % exc.__name__, drive(M, s, {"0001_x.json": SNAP}, f, guarded=True), 1, "outcome is UNKNOWN", p, status="started")
         if sum(1 for m, q in f.log if (m, q) == ("PUT", "/_snapshot/r")) != 1:
@@ -876,6 +876,129 @@ def c_client_oversize(M, K, s):
     return p
 
 
+def _settle(base, limit=3.0):
+    """Wait (bounded) for the threads a case started to end; the count it returns is compared with the baseline."""
+    t0 = time.monotonic()
+    while threading.active_count() > base and time.monotonic() - t0 < limit:
+        time.sleep(0.05)
+    return threading.active_count()
+
+
+def c_client_race_stress(M, K, s):
+    """Two requests back to back, the first answering just before its deadline: the second must never fail, and no watchdog is left behind."""
+    p = []
+    ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+    lock = threading.Lock()
+    seen = []
+
+    def script(conn):
+        with lock:
+            seen.append(1)
+            n = len(seen)
+        if n % 2 == 1:
+            time.sleep(0.11)
+        conn.sendall(ok)
+    srv, hits = _serve(script)
+    try:
+        c = _mk_client(s, srv.getsockname()[1])
+        base = threading.active_count()
+        for i in range(50):
+            c.deadline = 0.12
+            try:
+                c.call("GET", "/first")
+            except OSError:
+                pass  # the first may legitimately miss a 0.12s deadline on a loaded box
+            c.deadline = 30  # the second request's own watchdog is out of the picture: only the first call's can fail it
+            try:
+                c.call("GET", "/second")
+            except Exception as e:
+                p.append("iteration %d: the second request failed (%s): a previous call's watchdog shut its socket" % (i, type(e).__name__))
+                break
+        if _settle(base) > base:
+            p.append("%d thread(s) left behind after 50 iterations (baseline %d)" % (threading.active_count() - base, base))
+    finally:
+        srv.close()
+    return p
+
+
+def c_client_race_forced(M, K, s):
+    """The race FORCED: the first call's watchdog is held between its last check and the shutdown while the first call ends and the second one is connected."""
+    p = []
+    ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+    in_hook, release, seen = threading.Event(), threading.Event(), []
+
+    def script(conn):
+        seen.append(1)
+        if len(seen) == 1:
+            in_hook.wait(10)  # the answer arrives only once the watchdog is past its check, deadline already hit
+        else:
+            release.set()  # the second request is on the wire: let the first watchdog shut whatever it holds
+            time.sleep(0.3)
+        conn.sendall(ok)
+
+    def hook():
+        if not in_hook.is_set():
+            in_hook.set()
+            release.wait(10)
+    srv, hits = _serve(script)
+    try:
+        c = _mk_client(s, srv.getsockname()[1])
+        c.deadline = 0.6
+        c._before_shutdown = hook
+        base = threading.active_count()
+        try:
+            c.call("GET", "/first")
+        except OSError:
+            pass  # its answer arrived after the deadline: refused, rightly
+        c.deadline = 30  # the second request has its own watchdog out of the picture: only the FIRST call's can fail it
+        try:
+            st = c.call("GET", "/second")[0]
+            if st != 200:
+                p.append("the second request answered %r" % st)
+        except Exception as e:
+            p.append("the second request failed (%s): the first call's watchdog shut ITS socket" % type(e).__name__)
+        if _settle(base) > base:
+            p.append("%d thread(s) left behind (baseline %d)" % (threading.active_count() - base, base))
+    finally:
+        srv.close()
+    return p
+
+
+def c_client_truncated(M, K, s):
+    """A Content-Length larger than the body that arrived is a truncated answer, for a read and for a write (sent once); a complete one and a HEAD are not."""
+    import osclient
+    p = []
+
+    def short(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" + b"x" * 10)
+
+    def whole(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+
+    def head(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n")
+    for label, fn, method, refused in (("a short body on a read", short, "GET", True), ("a short body on a write", short, "PUT", True),
+                                       ("a complete body", whole, "GET", False), ("a HEAD announcing a length", head, "HEAD", False)):
+        srv, hits = _serve(fn)
+        try:
+            c = _mk_client(s, srv.getsockname()[1])
+            try:
+                st = c.call(method, "/x", {} if method == "PUT" else None)[0]
+                if refused:
+                    p.append("%s was accepted as a complete answer (HTTP %s)" % (label, st))
+            except osclient.ResponseTruncated:
+                if not refused:
+                    p.append("%s was refused as truncated" % label)
+            except Exception as e:
+                p.append("%s raised %s, not the truncation refusal" % (label, type(e).__name__))
+            time.sleep(0.1)
+            if len(hits) != 1:
+                p.append("%s reached the server %d times (it must be sent once)" % (label, len(hits)))
+        finally:
+            srv.close()
+    return p
+
+
 def c_lock_ours(M, K, s):
     p = []
     f = Fake()
@@ -1007,7 +1130,7 @@ RMUT = [  # (case, [(file, old, new), ...], the ONE exception type a traceback o
     ('reindex_failures', [(MG, 'if kind == "reindex" and (r.get("failures") != [] or r.get("timed_out") is not False):', 'if False:'), (MG, 'if "failures" in r and r["failures"] != [] and r["failures"] is not False:', 'if False:')], None),
     ('non_json_200', [(MG, 'return "the answer is not a JSON object"', 'return None')], None),
     ('unreadable', [(MG, 'if s not in (200, 404):', 'if False:')], None),
-    ('oserror', [(MG, 'except (OSError, http.client.HTTPException) as e:  # URLError, a timeout', 'except KeyError as e:  # URLError, a timeout')], 'OSError,ResponseRefused,DeadlineExceeded'),
+    ('oserror', [(MG, 'except (OSError, http.client.HTTPException) as e:  # URLError, a timeout', 'except KeyError as e:  # URLError, a timeout')], 'OSError,ResponseRefused,DeadlineExceeded,ResponseTruncated'),
 
     ('redirect', [(OC, 'build_opener(_NoRedirect, ', 'build_opener(')], None),
     ('client_url', [(OC, 'raise SystemExit("osclient: the url must be https://host[:port] with no userinfo, path or query")', 'pass')], None),
@@ -1031,6 +1154,8 @@ RMUT = [  # (case, [(file, old, new), ...], the ONE exception type a traceback o
     ("client_no_resend", [(OC, "except urllib.error.URLError as e:", "except (OSError, http.client.HTTPException) as e:"), (OC, "if not isinstance(e.reason, ConnectionRefusedError) or attempt == 3:", "if attempt == 3:")], None),
     ("client_oversize", [(OC, 'if cl is not None and cl.strip().isdigit() and int(cl) > self.max_bytes:', "if False:"), (OC, "if len(buf) > self.max_bytes:", "if False:")], None),
     ("client_oversize", [(OC, "if len(buf) > self.max_bytes:", "if False:")], None),
+    ("client_race_forced", [(OC, "self._tl = threading.local()", "self._shared = {'sock': None}; self._tl = threading.local()"), (OC, 'holder = {"sock": None}  # this call', 'holder = self._shared  # this call')], None),
+    ("client_truncated", [(OC, 'if not announced.strip().isdigit() or int(announced) != len(buf):', "if False:")], None),
 ]
 
 
