@@ -460,6 +460,25 @@ counts() {
     }' "$RESULTS"
 }
 
+# report-unstable LABEL=FILE...: DIAGNOSTICS ONLY (never a verdict). Each FILE is a `<results>.unstable` side file (`id<TAB>paths`)
+# that run-once wrote when a suite dirtied the checkout; LABEL names where it came from (a CI shard). Prints one block, and one
+# GitHub ::error annotation per suite (first 3 paths) when GITHUB_ACTIONS is set. Nothing at all when no file has a line.
+report_unstable() {
+  local a lab f id paths first any=0 gh=${GITHUB_ACTIONS-}
+  for a in "$@"; do
+    lab=${a%%=*}; f=${a#*=}
+    [[ -s "$f" ]] || continue
+    while IFS=$'\t' read -r id paths || [[ -n "$id" ]]; do
+      [[ -n "$id" ]] || continue
+      if (( ! any )); then any=1; echo "UNSTABLE SUITES: these suites changed the checkout while they ran, so their records are +unstable and drop their counts (mutation-trend then reports NO-COUNT):"; fi
+      printf '  suite %s (%s) dirtied: %s\n' "$id" "$lab" "$paths" # MUT:reportunstable
+      first=$(printf '%s' "$paths" | awk -F', ' '{ for (i = 1; i <= NF && i <= 3; i++) printf "%s%s", (i > 1 ? ", " : ""), $i }')
+      [[ "$gh" != "true" ]] || printf '::error title=suite %s dirtied the checkout (%s)::%s\n' "$id" "$lab" "$first"
+    done <"$f"
+  done
+  return 0
+}
+
 run_mode() {
   local quiet=0 want_count=0
   while [[ $# -gt 0 ]]; do
@@ -558,6 +577,7 @@ case "${1:-}" in
   resolve) [[ $# -eq 3 ]] || { echo "run-once: resolve <id> <cmd>" >&2; exit 2; }; resolve "$2" "$3" ;;
   resolve-set) resolve_set ;;
   counts)  counts ;;
+  report-unstable) shift; report_unstable "$@" ;;
   -h|--help) sed -n '2,/^# ---- end of header/p' "${BASH_SOURCE[0]}" | sed '$d' ;;
   *)       run_mode "$@" ;;
 esac
