@@ -1,0 +1,36 @@
+{
+  "_doc": "Source of truth for tenants, namespaces, topics, schemas and per-role grants. Applied by bootstrap/apply.sh (admin step) via scripts/pulsar_plan.py. Every namespace states retention, backlog quota and TTL EXPLICITLY (scripts/pulsar-check.sh). Retention keeps ACKNOWLEDGED messages; the backlog quota bounds UNACKNOWLEDGED ones (the broker refuses a size quota above the retention size: measured on 4.2.5); the TTL acknowledges old unacked ones. Roles listed under permissions are APP roles: they are never in superUserRoles (conf/standalone.conf).",
+  "cluster": "standalone",
+  "tenants": [
+    {"name": "shop"}
+  ],
+  "namespaces": [
+    {
+      "name": "shop/orders",
+      "retention": {"time": "24h", "size": "4G"},
+      "backlog_quota": {"size": "2G", "policy": "producer_exception", "age_seconds": 86400},
+      "message_ttl_seconds": 604800,
+      "deduplication": true,
+      "schema": {"compatibility": "BACKWARD", "validation_enforce": true, "auto_update": false},
+      "permissions": {"orders-app": ["produce", "consume"]},
+      "topics": [
+        {"name": "events", "partitions": 3, "schema_file": "schemas/string.json"},
+        {"name": "events-dlq", "partitions": 0, "schema_file": "schemas/string.json"},
+        {"name": "events-retry", "partitions": 0, "schema_file": "schemas/string.json"}
+      ],
+      "dead_letter": {"source": "events", "dlq": "events-dlq", "retry": "events-retry", "max_redeliver_count": 3, "retry_delay_seconds": 1}
+    },
+    {
+      "name": "shop/audit",
+      "retention": {"time": "72h", "size": "2G"},
+      "backlog_quota": {"size": "1G", "policy": "consumer_backlog_eviction", "age_seconds": 259200},
+      "message_ttl_seconds": 259200,
+      "deduplication": false,
+      "schema": {"compatibility": "BACKWARD", "validation_enforce": true, "auto_update": false},
+      "permissions": {"audit-reader": ["consume"]},
+      "topics": [
+        {"name": "trail", "partitions": 1, "schema_file": "schemas/string.json"}
+      ]
+    }
+  ]
+}

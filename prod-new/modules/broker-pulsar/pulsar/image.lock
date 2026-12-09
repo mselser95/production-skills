@@ -1,0 +1,23 @@
+# pulsar/image.lock - the pinned images of the Pulsar unit.
+#
+# Line oriented: `key = value`, `#` comments. Read by scripts/pulsar-check.sh, the Makefile and
+# scripts/pulsar-live.sh. Never `latest`; never a tag without the multi-arch INDEX digest. Compose
+# references `repo:tag@sha256:<index digest>`; scripts/pulsar-check.sh compares them.
+#
+# Resolved 2026-12-08 with `docker buildx imagetools inspect <repo>:<tag>`:
+#   apachepulsar/pulsar:4.2.5   pushed 2026-10-05 (5.0.1 is the newest line but a new major; 4.2.x kept for a template)
+#   quay.io/prometheus/prometheus:v3.16.0 (promtool only; same pin as broker-kafka / db-postgres)
+# MEASURED (2026-12-08, scripts/pulsar-live.sh): container user is pulsar uid 10000 gid 0; the image carries
+# java 21, python3 and curl; `bin/pulsar standalone` runs the RocksDB metadata store + BookKeeper + broker in one JVM.
+
+verified_utc = 2026-12-08
+
+pulsar.image = apachepulsar/pulsar
+pulsar.tag = 4.2.5
+pulsar.digest = sha256:34954c978ecf26808243091495660c8feda6d40241a3ff77aa17bc49f93041a1
+pulsar.digest.linux/amd64 = sha256:4d52205f30bc7cbd349865b6ec7bb4a006aa61562c252555d56a2ce7ffdc5aff
+pulsar.digest.linux/arm64 = sha256:ca27ff445bc5e96e4e6f2b8b2d8ad3fd24492dff85ae9292c635de8852c2f0e5
+
+prometheus.image = quay.io/prometheus/prometheus
+prometheus.tag = v3.16.0
+prometheus.digest = sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd
