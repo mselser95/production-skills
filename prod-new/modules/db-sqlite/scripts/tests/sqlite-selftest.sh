@@ -42,7 +42,7 @@ else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
-BEHAVIOUR_CASES=370
+BEHAVIOUR_CASES=371
 if [ -z "$CNT" ]; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
@@ -210,7 +210,8 @@ bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / e
     fresh "$i"
     if ! (cd "$T/m$i" && eval "$3") 2>"$T/err$i"; then echo "FAIL $2: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
     o=$(python3 -I -B "$T/m$i/scripts/tests/sqlite-behaviour-test.py" "$1" 2>&1)
-    if grep -q "^FAIL $2" <<<"$o"; then echo "RED  behaviour $2" > "$T/res$i"; else echo "FAIL $2: stayed green" > "$T/res$i"; fi
+    if grep -q "^FAIL $2" <<<"$o"; then echo "RED  behaviour $2" > "$T/res$i"; else echo "FAIL $2: stayed green: $(tail -n 1 <<<"$o" | cut -c1-120) $(grep -m3 '^FAIL' <<<"$o" | cut -c1-260 | tr '\n' '|')" > "$T/res$i"; fi
+    rm -rf "$T/m$i"
   ) &
 }
 M=sqlite/bootstrap/migrate.py
@@ -285,13 +286,16 @@ batch_judge
 wait
 # tally: every launched job must have produced a verdict; a job that died without a result file is a failure naming it
 launched=$((2 + idx + keeps))                       # control + behaviour suite + every mutation
+failnames=()
 res_of() { # res_of FILE LABEL: one verdict per job
-  if [ ! -s "$1" ]; then echo "FAIL $2: no result (the job died before writing one)"; failed=$((failed+1)); return; fi
+  if [ ! -s "$1" ]; then echo "FAIL $2: no result (the job died before writing one)"; failed=$((failed+1)); failnames+=("$2: no result"); return; fi
   cat "$1"
-  if grep -q '^FAIL' "$1"; then failed=$((failed+1)); else ok=$((ok+1)); fi
+  if grep -q '^FAIL' "$1"; then failed=$((failed+1)); failnames+=("$2: $(grep -m1 '^FAIL' "$1" | cut -c1-110)"); else ok=$((ok+1)); fi
 }
 res_of "$T/resB" behaviour
 for r in $(seq 1 "$idx"); do res_of "$T/res$r" "mutation #$r (${mutnames[$r]})"; done
 if [ $((ok + failed)) != "$launched" ]; then echo "FAIL tally: $ok ok + $failed failed != $launched launched"; failed=$((failed+1)); fi
+# the last lines name every failing job, so a bare "N ok, 1 failed" never has to be chased through the log
+for n in "${failnames[@]}"; do echo "failed: $n"; done
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]

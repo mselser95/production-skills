@@ -1,9 +1,10 @@
 ---
 name: prod-spec
 description: >
-  Turn an engineering intent into a resolved context plus a change plan
-  against the repo's production.yaml, without writing code. First step of
-  every prod-* change once the design is settled; stops for human approval at tier 0. Not for choosing an architecture: prod-architect.
+  Turn an engineering intent into a resolved context plus a change plan (tasks) against production.yaml, without
+  writing code. Use when starting a task in a repo with a production spec ("plan this change", "break this into
+  tasks"); first step of every prod-* change. Not for choosing an architecture (prod-architect), writing code
+  (prod-implement), repos without a spec (prod-bootstrap).
 ---
 ## When to use
 
