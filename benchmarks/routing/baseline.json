@@ -1,23 +1,22 @@
 {
  "dev": {
   "pairs": {
-   "none->prod-review": 3,
+   "none->prod-new": 1,
+   "none->prod-review": 1,
    "none->prod-test-synth": 2,
-   "prod-architect->prod-bootstrap": 1,
-   "prod-architect->prod-db-expert": 1,
-   "prod-architect->prod-spec": 1,
-   "prod-architect->prod-test-synth": 2,
-   "prod-bootstrap->prod-new": 2,
+   "prod-architect->prod-new": 1,
+   "prod-architect->prod-test-synth": 1,
+   "prod-bootstrap->prod-new": 1,
    "prod-bootstrap->prod-spec": 1,
    "prod-db-expert->prod-architect": 1,
-   "prod-ops->prod-review": 1,
-   "prod-spec->prod-implement": 5,
+   "prod-ops->none": 1,
+   "prod-spec->prod-implement": 2,
    "prod-test-synth->prod-ops": 1
   },
   "recall": {
-   "none": 0.6428571428571429,
-   "prod-architect": 0.375,
-   "prod-bootstrap": 0.5714285714285714,
+   "none": 0.7142857142857143,
+   "prod-architect": 0.75,
+   "prod-bootstrap": 0.7142857142857143,
    "prod-curate": 1.0,
    "prod-db-expert": 0.8571428571428571,
    "prod-implement": 1.0,
@@ -25,21 +24,20 @@
    "prod-new": 1.0,
    "prod-ops": 0.875,
    "prod-review": 1.0,
-   "prod-spec": 0.4444444444444444,
+   "prod-spec": 0.7777777777777778,
    "prod-test-synth": 0.875
   },
-  "top1": 0.7835051546391752
+  "top1": 0.865979381443299
  },
  "heldout": {
   "pairs": {
+   "none->prod-db-expert": 1,
    "none->prod-incident": 1,
-   "none->prod-new": 1,
    "none->prod-review": 1,
    "prod-architect->prod-spec": 1,
    "prod-implement->prod-test-synth": 1,
-   "prod-new->prod-test-synth": 1,
+   "prod-new->prod-architect": 1,
    "prod-review->prod-implement": 1,
-   "prod-spec->prod-bootstrap": 1,
    "prod-spec->prod-review": 1
   },
   "recall": {
@@ -53,10 +51,10 @@
    "prod-new": 0.6666666666666666,
    "prod-ops": 1.0,
    "prod-review": 0.6666666666666666,
-   "prod-spec": 0.5,
+   "prod-spec": 0.75,
    "prod-test-synth": 1.0
   },
-  "top1": 0.775
+  "top1": 0.8
  },
  "items_sha256": "c373e76500c37a28cec3d5fae209dab8af7621e5118366afacd34b89d9f8514c",
  "tolerance_top1": 0.05
