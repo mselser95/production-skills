@@ -551,6 +551,8 @@ def main(argv):
         except (Exception, SystemExit) as e:  # a failing test is reported with its reason, never retried
             bad += 1
             print("FAIL %s: %s: %s" % (fn.__name__, type(e).__name__, e))
+            if os.environ.get("DDB_TEST_FAILFAST"):   # the selftest's mutant runs only need the first red test
+                break
     print("probe: %d ok, %d failed, %d skipped" % (len(run) - bad - skipped, bad, skipped))
     return 1 if bad else 0
 
