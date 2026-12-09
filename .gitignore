@@ -26,3 +26,7 @@ node_modules/
 
 # per-run results of scripts/run-once.sh (what `make evidence` attests to); never committed
 .evidence/
+
+# python bytecode: run-once forces PYTHONDONTWRITEBYTECODE=1, and tree_id ignores ignored files (status + ls-files --exclude-standard)
+__pycache__/
+*.pyc
