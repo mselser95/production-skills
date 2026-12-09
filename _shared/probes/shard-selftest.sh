@@ -220,7 +220,10 @@ PY
 if [[ "$owners_of_nv" == dynamic ]]; then ok "E invariants-non-vacuity is expected of exactly one group: dynamic"; else bad "E invariants-non-vacuity expected of: '$owners_of_nv'"; fi
 lock="$TMPDIR/prod-probe-$(cd "$fx" && pwd -P | shasum | cut -c1-12).lock"
 ( set -C; : >"$lock" )
-out="$(PROBE_LOCK_TRIES=1 runp --group static --out "$work/locked.json" 2>&1)"; rc=$?
+# The probe sleeps 5 s after its last lock attempt; a no-op sleep (this call only,
+# the probe exits at the lock) keeps the refusal under test and drops the wait.
+mkdir -p "$work/nosleep"; printf '#!/bin/sh\nexit 0\n' > "$work/nosleep/sleep"; chmod +x "$work/nosleep/sleep"
+out="$(PATH="$work/nosleep:$PATH" PROBE_LOCK_TRIES=1 runp --group static --out "$work/locked.json" 2>&1)"; rc=$?
 if (( rc == 2 )) && grep -qF "refusing to run beside it" <<<"$out" && [[ ! -e "$work/locked.json" ]] && [[ -f "$lock" ]]; then ok "E a held lock -> exit 2, nothing run, the holder's lock left in place"
 else bad "E held lock: rc=$rc, results written: $([[ -e "$work/locked.json" ]] && echo yes || echo no), lock still there: $([[ -f "$lock" ]] && echo yes || echo no)"; fi
 rm -f "$lock"

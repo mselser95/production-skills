@@ -842,13 +842,19 @@ shard_write_record() {
     printf '  "tier": "%s",\n' "$(grep -m1 -E '^[[:space:]]*tier:' "$SPEC" 2>/dev/null | tr -d ' ' | cut -d: -f2)"
     printf '  "totals": { "pass": %d, "fail": %d, "na": %d },\n' "$passes" "$fails" "$nas"
     printf '  "probes": [\n'
-    first=1
-    for r in "${ROWS[@]}"; do IFS='|' read -r d v e <<<"$r"
-      [[ $first -eq 1 ]] || printf ',\n'; first=0
-      printf '    { "dimension": %s, "verdict": "%s", "evidence": %s }' \
-        "$(printf '%s' "$d" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')" "$v" \
-        "$(printf '%s' "$e" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')"
-    done
+    # ONE python for every row (two per row cost ~4 s on a merge of ~85 rows).
+    # Per row it keeps what `IFS='|' read -r d v e` did: the first line only,
+    # split on the first two '|', the remainder verbatim; json.dumps for d and e.
+    if (( ${#ROWS[@]} )); then
+      printf '%s\0' "${ROWS[@]}" | python3 -c '
+import json, sys
+raw = sys.stdin.buffer.read().decode(sys.stdin.encoding, sys.stdin.errors)
+out = []
+for r in raw.split("\0")[:-1]:
+    f = (r.split("\n", 1)[0].split("|", 2) + ["", ""])[:3]
+    out.append("    { \"dimension\": %s, \"verdict\": \"%s\", \"evidence\": %s }" % (json.dumps(f[0]), f[1], json.dumps(f[2])))
+sys.stdout.write(",\n".join(out))'
+    fi
     printf '\n  ]\n}\n'
   } > "$record"
   echo "evidence record: $record${tree_clean:+}"
