@@ -428,6 +428,25 @@ check "mutation (LINT_JOBS off the allowlist): the file differs from the control
 check "mutation (LINT_JOBS off the allowlist): the gate no longer sees it: RED" "red" "$([ "$(seen_by_gate "$T/m/mut-lintjobs" LINT_JOBS LINT_JOBS=3)" != 3 ] && echo red || echo green)"
 check "ALLOW: LINT_SEVERITY stays OFF the allowlist (it can weaken the lint gate)" "unset" "$(seen_by_gate "$T/m/ctl" LINT_SEVERITY LINT_SEVERITY=error)"
 
+
+# ---- bytecode never dirties the tree; an unstable suite names what it dirtied ------------------
+# The scratch repo has NO ignore for __pycache__ (git status would show it), so only the forced PYTHONDONTWRITEBYTECODE keeps the tree clean.
+py_tree() { # DIR: run a suite that imports pm.py from the tree through DIR's run-once.sh; prints the recorded tree column's suffix
+  local d=$1 r="$T/m/py.tsv"; rm -f "$r"; mkdir -p "$d/pymod"; echo 'X = 1' > "$d/pymod/pm.py"
+  git -C "$d" add pymod/pm.py && git -C "$d" -c user.email=t@t -c user.name=t commit -q -m pymod
+  (cd "$d" && EVIDENCE_RESULTS="$r" EVIDENCE_RUN_ID=r1 bash scripts/run-once.sh py1 -- python3 -c 'import sys; sys.path.insert(0, "pymod"); import pm' >/dev/null 2>&1)
+  cut -f9 "$r" | sed 's/^[0-9a-f]*+//'
+}
+check "bytecode: a suite that imports a python module from the tree leaves it clean" "clean" "$(py_tree "$T/m/ctl")"
+mkcopy mut-nobc nobytecode '  :'
+check "mutation (PYTHONDONTWRITEBYTECODE not forced): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-nobc/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (PYTHONDONTWRITEBYTECODE not forced): the importing suite goes unstable: RED" "unstable" "$(py_tree "$T/m/mut-nobc")"
+fresh nm; NMOUT="$T/nm.err"
+ro nm1 -- bash -c 'echo made > dirtied-by-suite.txt' >/dev/null 2>"$NMOUT"
+check "unstable: the stderr line names the suite and the changed path" 1 "$(grep -c '^run-once: nm1 +unstable, dirtied: .*dirtied-by-suite.txt' "$NMOUT")"
+check "unstable: the side file next to the results names the path too" 1 "$(grep -c '^nm1	.*dirtied-by-suite.txt' "$RES.unstable")"
+rm -f "$S/dirtied-by-suite.txt"
+
 # ---- the trust model is stated in the header -----------------------------------------------------
 check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"
 check "header: ...and no claim of resistance to a hostile Makefile or caller is left" 0 "$(grep -ciE 'whatever Makefile|out of the trust path|same-job tampering|whoever calls this script' "$root/scripts/run-once.sh")"
