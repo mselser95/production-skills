@@ -43,7 +43,9 @@ exercises exactly this against a real broker.
 
 ## Commands
 `make check-fast` (static gates, seconds) / `make test` (hermetic selftest, one mutation per rule) / `make verify`
-(both + the live lane: real broker, auth, grants, retry, DLQ, metrics). `scripts/pulsar-up.sh` starts a dev stack.
+(both; what CI runs per unit, well under two minutes) / `make live` (the live lane: real broker, auth, grants, retry,
+DLQ, metrics; minutes, run it by hand before a release or after a broker config change, never part of `verify`).
+`scripts/pulsar-up.sh` starts a dev stack.
 
 ## What this does not do
 - No TLS (dev binds 127.0.0.1 only; a production broker needs `brokerServicePortTls`/`webServicePortTls` and certificates).
