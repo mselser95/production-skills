@@ -6,6 +6,9 @@
 #   3. mutant check.py whose verdict is forced to 0       -> the swallow case is NOT red any more, which is
 #      exactly what step 2's assertion would catch: proves the assertion bites
 #   4. no baseline / no items                             -> exit 2, never a pass
+#   5. compare.py (paired statistics): identical sets, one broken skill flagged after BH, determinism,
+#      BH against a hand-computed vector, a pinned paired CI that the unpaired-bootstrap mutant changes,
+#      and `check.py --write-baseline` refusing a significant held-out regression
 # Hermetic: python3 + bash only, scratch under mktemp, nothing written to the tree.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,7 +55,7 @@ else bad_ "swallowed neighbour is caught" "rc=$rc: $(printf '%s' "$out" | tr '\n
 # mutation: the verdict of the gate forced to pass.  The swallow case must then NOT fail; if it still
 # fails, the mutation did not hit the gate and step 2's assertion would be vacuous.
 sed 's/^        return 1$/        return 0/' "$check" > "$tmp/mut/check.py"
-cp "$here/score.py" "$tmp/mut/score.py"
+cp "$here/score.py" "$here/compare.py" "$tmp/mut/"
 if cmp -s "$check" "$tmp/mut/check.py"; then bad_ "mutant is a real change" "sed did not alter check.py (the gate line moved)"
 else
   out="$(run "$tmp/mut/check.py" "$tmp/skills")"; rc=$?
@@ -77,6 +80,71 @@ for l in open(sys.argv[1]):
 PY
 )
 [[ $leak -eq 0 ]] && ok_ "held-out request text never printed" || bad_ "held-out request text never printed" "a held-out request appeared in score.py output"
+
+# ---- compare.py: paired statistics --------------------------------------------------------------------------
+cmp="$here/compare.py"
+mkdir "$tmp/sA" "$tmp/sB"
+for d in "$root"/prod-*/; do
+  n="$(basename "$d")"; [[ -f "$d/SKILL.md" ]] || continue
+  mkdir "$tmp/sA/$n" "$tmp/sB/$n"; cp "$d/SKILL.md" "$tmp/sA/$n/"; cp "$d/SKILL.md" "$tmp/sB/$n/"
+done
+py - "$tmp/sB" <<'PY'
+import re, sys
+p = sys.argv[1] + "/prod-ops/SKILL.md"
+t = open(p).read()
+t2 = re.sub(r"^(description: >\n)(?:[ \t]+.*\n)+", r"\1  Zzyzx quux flibber.\n", t, count=1, flags=re.M)
+assert t2 != t
+open(p, "w").write(t2)
+PY
+same="$(py "$cmp" --a "dir:$tmp/sA" --b "dir:$tmp/sA" 2>&1)"
+if [[ "$same" == *"diff +0.000  95% CI [+0.000, +0.000]"*"McNemar exact p 1.0000"* && "$same" != *FLAGGED* && "$same" == *"heldout"*"p 1.0000"* ]]; then
+  ok_ "identical sets: difference 0, CI contains 0, McNemar p = 1, nothing flagged"
+else bad_ "identical sets give a null comparison" "$(printf '%s' "$same" | tr '\n' '|' | cut -c1-400)"; fi
+brk="$(py "$cmp" --a "dir:$tmp/sA" --b "dir:$tmp/sB" 2>&1)"
+if [[ "$brk" == *"dev flagged after BH (adj p < 0.05): prod-ops"* && "$brk" == *"prod-ops: recall"*"FLAGGED"* && "$(printf '%s' "$brk" | grep -c FLAGGED)" == 1 ]]; then
+  ok_ "one skill's description broken: that skill (prod-ops) is flagged after BH, no other"
+else bad_ "a broken skill is flagged after BH, others not" "$(printf '%s' "$brk" | tr '\n' '|' | cut -c1-500)"; fi
+[[ "$brk" == "$(py "$cmp" --a "dir:$tmp/sA" --b "dir:$tmp/sB" 2>&1)" ]] && ok_ "two runs of compare.py are byte-identical" || bad_ "compare.py is deterministic" "two runs differ"
+
+# BH against a hand-computed vector: p = .01 .04 .03 .005 (m=4); sorted .005 .01 .03 .04 x m/rank = .02 .02 .04 .04, already monotone
+py - "$here" <<'PY' && ok_ "Benjamini-Hochberg matches the hand-computed adjusted p-values" || bad_ "Benjamini-Hochberg matches the hand-computed answer" "see above"
+import sys
+sys.path.insert(0, sys.argv[1])
+import compare
+got = compare.benjamini_hochberg([0.01, 0.04, 0.03, 0.005])
+want = [0.02, 0.04, 0.04, 0.02]
+assert all(abs(g - w) < 1e-12 for g, w in zip(got, want)), got
+assert abs(compare.binom_two_sided(0, 8) - 2 / 256) < 1e-15            # exact McNemar: 0 of 8 discordant one way
+assert compare.binom_two_sided(0, 0) == 1.0 and compare.binom_two_sided(3, 6) == 1.0
+PY
+
+# pinned paired CI.  a: 20 right, 20 wrong; b: the same plus 8 of the wrong ones fixed, none lost.  Paired, the
+# difference can never be negative, so the lower bound is +0.075; a bootstrap that resamples a and b
+# independently (the dropped-pairing mutant) is wider and its lower bound is not the same.
+ci='import sys; sys.path.insert(0, sys.argv[1]); import compare; a = [1]*20 + [0]*20; b = [1]*28 + [0]*12; print(compare.bootstrap_ci(a, b))'
+got="$(py -c "$ci" "$here")"
+[[ "$got" == "(0.075, 0.325)" ]] && ok_ "paired bootstrap CI of a known vector is pinned: $got" || bad_ "paired bootstrap CI is pinned" "got $got"
+sed 's/^        idx_b = idx$/        idx_b = [rng.randrange(n) for _ in range(n)]/' "$cmp" > "$tmp/mut/compare.py"
+cp "$here/score.py" "$tmp/mut/score.py" 2>/dev/null
+if cmp -s "$cmp" "$tmp/mut/compare.py"; then bad_ "unpaired mutant is a real change" "sed did not alter compare.py"
+else
+  mgot="$(py -c "$ci" "$tmp/mut")"
+  if [[ "$mgot" != "(0.075, 0.325)" && "$mgot" != "" ]]; then ok_ "dropping the pairing (independent resampling) changes the CI to $mgot: the pinned case is RED"
+  else bad_ "unpaired mutant changes the pinned CI" "mutant gave '$mgot'"; fi
+fi
+
+# check.py --write-baseline is gated by the paired comparison (previous numbers come from dir:sA)
+cp "$base" "$tmp/b-ok.json"; cp "$base" "$tmp/b-bad.json"
+out="$(py "$check" --skills-dir "$tmp/sA" --items "$items" --baseline "$tmp/b-ok.json" --write-baseline --prev-ref "dir:$tmp/sA" 2>&1)"; rc=$?
+if [[ $rc -eq 0 && "$(grep -c '"ref"' "$tmp/b-ok.json")" == 1 ]]; then ok_ "--write-baseline with no regression is recorded, with its ref"
+else bad_ "--write-baseline with no regression is recorded" "rc=$rc: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-300)"; fi
+out="$(py "$check" --skills-dir "$tmp/sB" --items "$items" --baseline "$tmp/b-bad.json" --write-baseline --prev-ref "dir:$tmp/sA" 2>&1)"; rc=$?
+if [[ $rc -eq 1 && "$out" == *"paired 95% CI lower bound"* && "$(cmp -s "$base" "$tmp/b-bad.json" && echo same)" == same ]]; then
+  ok_ "--write-baseline refuses a significant held-out regression and leaves the baseline untouched"
+else bad_ "--write-baseline refuses a significant regression" "rc=$rc: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-300)"; fi
+py -c 'import json, sys; d = json.load(open(sys.argv[1])); d.pop("ref", None); json.dump(d, open(sys.argv[2], "w"))' "$base" "$tmp/b-noref.json"
+out="$(py "$check" --skills-dir "$tmp/sA" --items "$items" --baseline "$tmp/b-noref.json" --write-baseline 2>&1)"; rc=$?
+[[ $rc -eq 2 && "$out" == *"records no \`ref\`"* ]] && ok_ "--write-baseline over a baseline with no ref and no --prev-ref exits 2" || bad_ "no ref and no --prev-ref exits 2" "rc=$rc: $out"
 
 echo "routing selftest: $pass ok, $bad bad"
 [[ $bad -eq 0 ]]
