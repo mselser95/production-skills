@@ -78,7 +78,8 @@ Read `references/preamble.md` first. Inputs are artifacts in
   context's `constraints:` are law; `do_not_touch:` paths are never edited.
   This skill honors the mask itself; enforce it mechanically with permission
   deny rules in your harness (see repo README) — the mask is policy, not
-  merely prompt.
+  merely prompt. Before handing back, `references/probes/write-mask-check.sh
+  --base <start> --head HEAD` must pass; a VIOLATION is a BAIL, never an override.
 - **RULE SCOPE-MASK:** if the task's own `files:` list contains a path outside
   the resolved context's mask, or a `do_not_touch:` path, edit NOTHING and bail
   with `blocked_on: scope-mask`, listing the offending paths. The mask is

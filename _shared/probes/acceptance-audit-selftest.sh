@@ -10,6 +10,16 @@ mk="$here/../../Makefile"; own=1
 if ! { [[ -f "$mk" ]] && grep -q "^acceptance-audit:" "$mk"; }; then mk="$here/../../prod-new/template/Makefile"; own=0; fi
 grep -q '^acceptance-audit:' "$mk" || { echo "acceptance-audit selftest: Makefile with the target not found"; exit 1; }
 root="$(cd "$(dirname "$mk")" && pwd)"
+# The acceptance suite the Makefile under test runs: a repo may retarget it (a different build tag
+# and package, e.g. `-tags=calcrash ./tests/calcrash/...`), so every argv assertion below is
+# built from the Makefile's own ACCEPTANCE_AUDIT_TAGS / ACCEPTANCE_AUDIT_PKGS, not a literal.
+# Read from make's variable database; no target is required of the repo.
+mkvar() { local v="$1"; ( cd "$root" && unset "$v" && make -s -f "$mk" -pn 2>/dev/null ) | sed -n "s/^$v [:?+]*= //p" | tail -n 1; }
+AA_TAGS="$(mkvar ACCEPTANCE_AUDIT_TAGS)"; AA_PKGS="$(mkvar ACCEPTANCE_AUDIT_PKGS)"
+[[ -n "$AA_TAGS" && -n "$AA_PKGS" ]] || { echo "acceptance-audit selftest: the Makefile under test defines no ACCEPTANCE_AUDIT_TAGS / ACCEPTANCE_AUDIT_PKGS (got tags='$AA_TAGS' pkgs='$AA_PKGS')"; exit 1; }
+AA_PKGS_RE="${AA_PKGS//./\\.}"
+# The first package pattern's directory, for fixture profile paths that must count as test-support.
+AA_E2EDIR="${AA_PKGS%% *}"; AA_E2EDIR="${AA_E2EDIR#./}"; AA_E2EDIR="${AA_E2EDIR%/...}"; AA_E2EDIR="${AA_E2EDIR%/}"
 # A repo may carry a customised changed-line-coverage.sh (different CLI/output) with an
 # acceptance-audit recipe adapted to it; template-format stubs cannot drive that.
 # Inside this repo (own=0) the root IS the template, so there is nothing to compare.
@@ -285,7 +295,7 @@ r="$(mkrepo wrapped 1)"; echo "package a // c" > "$r/a.go"
 # Fixture-private variable (no repo defines it), and match the recipe line by its
 # distinctive tail with any prefix (go / $(GO) go / $(GO)) so a repo's own wrapper
 # variable can neither be overridden nor abort the suite.
-{ echo 'AUDIT_SELFTEST_WRAPPER := scripts/with-contract.sh'; sed -E $'s#^\t  (\\$\\(GO\\) go|\\$\\(GO\\)|go) test -count=1 -tags=integration#\t  $(AUDIT_SELFTEST_WRAPPER) go test -count=1 -tags=integration#' "$r/Makefile"; } > "$r/Makefile.new"; mv "$r/Makefile.new" "$r/Makefile"
+{ echo 'AUDIT_SELFTEST_WRAPPER := scripts/with-contract.sh'; sed -E $'s#^\t  (\\$\\(GO\\) go|\\$\\(GO\\)|go) test -count=1 -tags=#\t  $(AUDIT_SELFTEST_WRAPPER) go test -count=1 -tags=#' "$r/Makefile"; } > "$r/Makefile.new"; mv "$r/Makefile.new" "$r/Makefile"
 if ! grep -q 'AUDIT_SELFTEST_WRAPPER) go test' "$r/Makefile"; then
   skipped=$((skipped+1)); echo "  n/a  recipe through a scripts/ wrapper -- recipe line not in a recognised form; skipped"
 else
@@ -345,11 +355,11 @@ run "0/0 with only UNCOMMITTED non-test Go changes still fails closed" 2 "unmeas
 # BINARY COVERAGE MODE (ACCEPTANCE_AUDIT_BINARY_COVER_ENV) and ACCEPTANCE_AUDIT_TIMEOUT. The stub
 # records its argv in $r/stub.log; chk <name> <rc> asserts on what it recorded.
 chk() { if [[ "$2" -eq 0 ]]; then pass=$((pass+1)); echo "  ok   $1"; else bad=$((bad+1)); echo "  FAIL $1"; fi; }
-BPROF='mode: set\nexample.test/svc/cmd/svc/main.go:3.1,5.2 2 1\nexample.test/svc/internal/e2e/h.go:3.1,5.2 2 1\n'
+BPROF='mode: set\nexample.test/svc/cmd/svc/main.go:3.1,5.2 2 1\nexample.test/svc/'"$AA_E2EDIR"'/h.go:3.1,5.2 2 1\n'
 BENVS=(ACCEPTANCE_AUDIT_BINARY_COVER_ENV=SVC_COVDIR STUB_ENVNAME=SVC_COVDIR)
 r="$(mkrepo bin-ok 1)"; echo "package a // c" > "$r/a.go"
 run "binary mode: counters + a service file in the profile passes with the floor line" 0 "acceptance-audit: 90.0% >= 80% floor over 1 spec(s)" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_COVDATA_PROFILE="$BPROF" STUB_OUT="90.0% (9/10"
-grep -qE '^go test .*-tags=integration .*\./internal/e2e/\.\.\.$' "$r/stub.log" && [[ "$(grep -E '^go test ' "$r/stub.log")" != *-coverprofile* && "$(grep -E '^go test ' "$r/stub.log")" != *-coverpkg* ]]; crc=$?; chk "binary mode: go test got no -coverprofile and no -coverpkg" "$crc"
+grep -qE "^go test .*-tags=$AA_TAGS .*$AA_PKGS_RE\$" "$r/stub.log" && [[ "$(grep -E '^go test ' "$r/stub.log")" != *-coverprofile* && "$(grep -E '^go test ' "$r/stub.log")" != *-coverpkg* ]]; crc=$?; chk "binary mode: go test got no -coverprofile and no -coverpkg" "$crc"
 d="$(sed -n 's/^env SVC_COVDIR=//p' "$r/stub.log")"; crc=1; [[ "$d" == /*/.prod/coverage/binary ]] && crc=0; chk "binary mode: the env var held an absolute path under the cover dir" "$crc"
 grep -qx "covdata-in $d" "$r/stub.log"; crc=$?; chk "binary mode: covdata read the directory the env var named" "$crc"
 r="$(mkrepo bin-nocnt 1)"; echo "package a // c" > "$r/a.go"
@@ -358,7 +368,7 @@ grep -q covdata "$r/stub.log"; crc=$?; chk "binary mode: no counters means covda
 r="$(mkrepo bin-covdata 1)"; echo "package a // c" > "$r/a.go"
 run "binary mode: covdata exiting non-zero fails, naming covdata" 2 "go tool covdata textfmt exited non-zero" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_COVDATA_RC=1 STUB_COVDATA_PROFILE="$BPROF" STUB_OUT="90.0% (9/10"
 r="$(mkrepo bin-harness 1)"; echo "package a // c" > "$r/a.go"
-run "binary mode: a profile naming only test-support files fails: the service was not measured" 2 "the profile names no file outside the test-support packages: the service was not measured" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_OUT="90.0% (9/10" STUB_COVDATA_PROFILE='mode: set\nexample.test/svc/internal/e2e/h.go:1.1,2.2 1 1\nexample.test/svc/internal/e2etest/k.go:1.1,2.2 1 1\nexample.test/svc/x/y_test.go:1.1,2.2 1 1\nexample.test/svc/x/testdata/z.go:1.1,2.2 1 1\n'
+run "binary mode: a profile naming only test-support files fails: the service was not measured" 2 "the profile names no file outside the test-support packages: the service was not measured" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_OUT="90.0% (9/10" STUB_COVDATA_PROFILE='mode: set\nexample.test/svc/'"$AA_E2EDIR"'/h.go:1.1,2.2 1 1\nexample.test/svc/internal/e2e/h.go:1.1,2.2 1 1\nexample.test/svc/internal/e2etest/k.go:1.1,2.2 1 1\nexample.test/svc/x/y_test.go:1.1,2.2 1 1\nexample.test/svc/x/testdata/z.go:1.1,2.2 1 1\n'
 run "binary mode: an empty covdata profile still hits the existing no-profile failure" 2 "wrote no coverage profile" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_OUT="90.0% (9/10" STUB_COVDATA_PROFILE=''
 r="$(mkrepo bin-rcfail 1)"; echo "package a // c" > "$r/a.go"
 run "binary mode: a failing acceptance run fails the target though counters exist" 2 "Error 7" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_TEST_RC=7 STUB_COVDATA_PROFILE="$BPROF" STUB_OUT="90.0% (9/10"
@@ -383,15 +393,15 @@ for bad_t in '30' '30m; touch pwned' '30mm' 'm' '30x' '$(touch pwned)' '-5m'; do
 done
 r="$(mkrepo tmo-bin 1)"; echo "package a // c" > "$r/a.go"
 run "valid timeout in binary mode passes" 0 "floor over 1 spec(s)" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" ACCEPTANCE_AUDIT_TIMEOUT=30m STUB_COUNTERS=1 STUB_COVDATA_PROFILE="$BPROF" STUB_OUT="90.0% (9/10"
-grep -qE '^go test -count=1 -tags=integration -timeout 30m \./internal/e2e/\.\.\.$' "$r/stub.log"; crc=$?; chk "binary mode: ACCEPTANCE_AUDIT_TIMEOUT=30m reaches go test as -timeout 30m" "$crc"
+grep -qE "^go test -count=1 -tags=$AA_TAGS -timeout 30m $AA_PKGS_RE\$" "$r/stub.log"; crc=$?; chk "binary mode: ACCEPTANCE_AUDIT_TIMEOUT=30m reaches go test as -timeout 30m" "$crc"
 r="$(mkrepo tmo-inproc 1)"; echo "package a // c" > "$r/a.go"
 run "valid timeout in the default mode passes" 0 "floor over 1 spec(s)" "$r" ACCEPTANCE_AUDIT_TIMEOUT=2h STUB_LOG="$r/stub.log" STUB_OUT="90.0% (9/10"
-grep -qxF 'go test -count=1 -tags=integration -timeout 2h -coverpkg=./... -coverprofile=.prod/coverage/acceptance.out ./internal/e2e/...' "$r/stub.log"; crc=$?; chk "default mode: ACCEPTANCE_AUDIT_TIMEOUT=2h reaches go test as -timeout 2h" "$crc"
+grep -qxF "go test -count=1 -tags=$AA_TAGS -timeout 2h -coverpkg=./... -coverprofile=.prod/coverage/acceptance.out $AA_PKGS" "$r/stub.log"; crc=$?; chk "default mode: ACCEPTANCE_AUDIT_TIMEOUT=2h reaches go test as -timeout 2h" "$crc"
 # the unset path is what it was before binary mode existed: this argv is the one the previous
 # recipe produced (recorded from it before the change), and covdata is never called
 r="$(mkrepo unset-argv 1)"; echo "package a // c" > "$r/a.go"
 run "default mode, nothing set: passes" 0 "floor over 1 spec(s)" "$r" STUB_LOG="$r/stub.log" STUB_OUT="90.0% (9/10"
-grep -qxF 'go test -count=1 -tags=integration -coverpkg=./... -coverprofile=.prod/coverage/acceptance.out ./internal/e2e/...' "$r/stub.log"; crc=$?; chk "default mode: the go test argv is exactly the previous one" "$crc"
+grep -qxF "go test -count=1 -tags=$AA_TAGS -coverpkg=./... -coverprofile=.prod/coverage/acceptance.out $AA_PKGS" "$r/stub.log"; crc=$?; chk "default mode: the go test argv is exactly the previous one" "$crc"
 grep -q covdata "$r/stub.log"; crc=$?; chk "default mode: go tool covdata is never called" $((crc == 0))
 crc=1; [[ ! -e "$r/.prod/coverage/binary" ]] && crc=0; chk "default mode: no binary coverage directory is created" "$crc"
 
@@ -406,7 +416,7 @@ for op in ':=' '?='; do
   chk "adopting Makefile ($op) fixture: both variables are set in the scratch Makefile" "$crc"
   r="$(mkrepo "adopt-def-$ad" 1)"; echo "package a // c" > "$r/a.go"
   run "Makefile sets the mode with $op: the default-mode 90 passes case still passes" 0 "acceptance-audit: 90.0% >= 80% floor over 1 spec(s)" "$r" STUB_LOG="$r/stub.log" STUB_OUT="90.0% (9/10"
-  grep -qxF 'go test -count=1 -tags=integration -coverpkg=./... -coverprofile=.prod/coverage/acceptance.out ./internal/e2e/...' "$r/stub.log"; crc=$?; chk "Makefile sets the mode with $op: the default-mode argv carries no repo mode and no repo timeout" "$crc"
+  grep -qxF "go test -count=1 -tags=$AA_TAGS -coverpkg=./... -coverprofile=.prod/coverage/acceptance.out $AA_PKGS" "$r/stub.log"; crc=$?; chk "Makefile sets the mode with $op: the default-mode argv carries no repo mode and no repo timeout" "$crc"
   r="$(mkrepo "adopt-bin-$ad" 1)"; echo "package a // c" > "$r/a.go"
   run "Makefile sets the mode with $op: binary mode, counters written, passes" 0 "acceptance-audit: 90.0% >= 80% floor over 1 spec(s)" "$r" "${BENVS[@]}" STUB_LOG="$r/stub.log" STUB_COUNTERS=1 STUB_COVDATA_PROFILE="$BPROF" STUB_OUT="90.0% (9/10"
   mkvariant=""

@@ -73,8 +73,9 @@ mut() { # mut <name> <TAG> <mutation function name> [env assignment]
   fi
   local o rc
   local sec
-  case "$2" in STREAMS*) sec=streams;; PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; FUNC*) sec=func;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
-  o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
+  case "$2" in STREAMS*) sec=streams;; CRED*) sec=cred;; PIN*) sec=pin;; CONF*) sec=conf;; ACL*) sec=acl;; FUNC*) sec=func;; COMPOSE*) sec=compose;; DURABLE*) sec=durable;; EXPORTER*) sec=exporter;; OBS*) sec=obs;; SEC*) sec=sec;; DOC*|MAKE*) sec=docs;; MANIFEST*) sec=manifest;; *) sec="";; esac
+  local tg=""; [ "$sec" != streams ] || tg=$2   # the streams section runs only the rule group of the mutant's tag
+  o="$(env ${4:-X=1} CACHE_CHECK_ONLY="$sec" CACHE_CHECK_TAG="$tg" bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
   restore
   if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); say "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
   else bad=$((bad+1)); say "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
@@ -200,6 +201,11 @@ m_capdrop()    { sub redis/compose.yml 's/cap_drop: \[ALL\]/cap_add: [NET_ADMIN]
 m_readonly()   { sub redis/compose.yml 's/read_only: true/read_only: false/'; }
 m_health()     { sub redis/compose.yml 's/^    healthcheck:/    xhealthcheck:/'; }
 m_root()       { sub redis/compose.yml 's/user: "\$\{CACHE_UID:-999\}:/user: "0:/'; }
+m_cred_hc()    { sub redis/compose.yml 's|printf "AUTH monitor %s\\nPING\\n" "\$\$\(cat /run/secrets/monitor_password\)" \||VALKEYCLI_AUTH="$$(cat /run/secrets/monitor_password)" |'; }
+m_cred_load()  { after redis/bootstrap/load-functions.sh '^once=' 'REDISCLI_AUTH="$(cat /run/secrets/loader_password)" valkey-cli PING'; }
+m_cred_a()     { after redis/bootstrap/load-functions.sh '^once=' 'valkey-cli --tls -a hunter2 PING'; }
+m_cred_live()  { after scripts/cache-live.sh '^set -' 'docker exec -e VALKEYCLI_AUTH="$(cat "$S/pw")" "$CT" valkey-cli PING'; }
+m_cred_exp()   { sub redis/compose.observability.yml 's|export REDIS_PASSWORD="\$\$\(cat /run/secrets/monitor_password\)";|export REDIS_PASSWORD=hunter2;|'; }
 m_envpw()      { after redis/compose.yml '^    restart:' '    environment: [REDIS_PASSWORD=hunter2]'; }
 m_durable()    { sub redis/compose.durable.yml 's/- noeviction/- allkeys-lfu/'; }
 m_skiptls()    { sub redis/compose.observability.yml 's|--tls-ca-cert-file=/run/secrets/tls_ca|--skip-tls-verification|'; }
@@ -264,6 +270,11 @@ mut "read_only false"                  COMPOSE-HARDEN  m_readonly
 mut "healthcheck removed"              COMPOSE-HARDEN  m_health
 mut "runs as root"                     COMPOSE-HARDEN  m_root
 mut "password in environment"          COMPOSE-ENV     m_envpw
+mut "healthcheck passes the password in VALKEYCLI_AUTH"   CRED-ENV  m_cred_hc
+mut "load-functions sets REDISCLI_AUTH"                    CRED-ENV  m_cred_load
+mut "valkey-cli -a <password> in a shipped script"         CRED-ENV  m_cred_a
+mut "live lane docker exec -e VALKEYCLI_AUTH"              CRED-ENV  m_cred_live
+mut "exporter wrapper exports a literal password"          CRED-ENV  m_cred_exp
 mut "durable overlay evicts"           DURABLE         m_durable
 mut "exporter --skip-tls-verification" EXPORTER-DENY   m_skiptls
 mut "exporter plaintext redis://"      EXPORTER-TLS    m_plainexp

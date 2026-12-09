@@ -57,6 +57,7 @@ code outside `0`, `1`, `2` fails `rules-current` unless the script is listed und
 | R37 | Each check runs within a time budget: a gate within 15 s, a selftest suite within 60 s (weights table), except the rows of `benchmarks/time-budget.tsv`, each with its current number and a reason (visible debt). A new weight over the ceiling needs an exception row; CI fails a gate over twice its ceiling and only warns on a slow suite. | Only `timeout-minutes` bounded time before; a check that grows slowly slows every push. | `gate:time-budget`, `scripts/time-budget-check.py`, `benchmarks/time-budget.tsv`, `ci:attest` | 0 within budget, 1 an over-ceiling gate or suite, a missing exception or a stale one named, 2 no input or unreadable file |
 | R38 | Every `uses:` in this repository's own workflows is pinned to a 40-hex commit SHA with a trailing version comment. | A tag moves; a SHA does not. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
 | R39 | This repository's own workflows have no `schedule` trigger, in any YAML form. | Scheduled workflows are never added. | `gate:template-workflow-pins`, `scripts/template-workflow-pins.sh` | 0 clean, 1 findings, 2 no workflow found or an internal error (nothing was checked) |
+| R40 | An implementer's diff does not touch a path of the task's `do_not_touch` mask (ratified invariants, CI configuration, registries), and does not modify, delete or rename-away an existing test; a new test is allowed. | The agent hard rules were prompts: a diff that broke them failed nothing. | `_shared/probes/write-mask-check.sh` (run by the prod-review validator, Phase 5, and by the implementer before handback), `_shared/probes/write-mask-check-selftest.sh` | 0 no protected path changed, 1 violated (each path named), 2 no mask, unfilled slot, empty diff or bad override; the only waiver is `WRITE_MASK_OVERRIDE` + `WRITE_MASK_APPROVER` in the checker's environment, and it prints a NOTICE |
 
 ## Unenforced
 
@@ -65,7 +66,7 @@ Nothing goes red when these are broken. Each is a rule the repo's own text state
 | id | rule | what would be needed |
 |---|---|---|
 | U04 | The forge refuses a merge unless a check passed (RUNBOOK: no required status check on master). | A branch rule on the forge; this is the owner's call. |
-| U05 | The agent hard rules of AGENTS.md: ratified invariants, CI configuration and existing tests are not edited by an agent; every completion ends with an evidence summary. | A path-guard hook scoped to those paths; the dispatch guard in `_shared/hooks/` covers agent dispatch only. |
+| U05 | The agent hard rule of AGENTS.md that every completion ends with an evidence summary. (Protected paths and existing tests are enforced: R40.) | A check of the completion message; the dispatch guard in `_shared/hooks/` covers agent dispatch only. |
 | U06 | The template digest is regenerated only after reading what moved, never to silence the gate (RUNBOOK). | A human practice; the gate cannot tell a read from an unread regeneration. |
 | U07 | Both Claude config directories are reinstalled after a change (RUNBOOK). | A session-start check that compares each installed manifest with the source. |
 | U08 | The `.prod/evidence/` records stay out of git. | A check that no path under it is tracked. |

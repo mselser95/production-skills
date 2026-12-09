@@ -1,7 +1,7 @@
 #!/bin/sh
 # Apply streams/*.json and consumers/*.json. Idempotent: a second run changes nothing.
-# POSIX sh; needs `nats` (natscli) on PATH and NATS_URL / NATS_USER / NATS_PASSWORD in the
-# environment. Run it as the ADMIN user: the service user cannot administer streams. Streams first (DLQ before anything that can fail), then consumers.
+# POSIX sh; needs `nats` (natscli) on PATH and a natscli context for the ADMIN user (NATS_CONTEXT=<name> and a
+# 0600 $XDG_CONFIG_HOME/nats/context/<name>.json holding url/user/password): the password is never in the environment or on argv. Run it as the ADMIN user: the service user cannot administer streams. Streams first (DLQ before anything that can fail), then consumers.
 # Consumer files are named <STREAM>.<durable>.json.
 # REPLICAS overrides num_replicas for every stream (production cluster: REPLICAS=3).
 set -eu

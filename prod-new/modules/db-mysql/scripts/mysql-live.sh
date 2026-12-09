@@ -32,12 +32,16 @@ want() { # want DESC EXPECTED_SUBSTRING ACTUAL   (an EMPTY expectation means: th
 }
 pwf() { case $1 in app_migrator) echo mysql_migrator_password;; app_ledger) echo mysql_ledger_password;; *) echo "mysql_$1_password";; esac; }
 C=""
-# msql USER [client args...]: SQL on stdin, over TCP+TLS inside the server container (verifies the certificate). Test harness only:
-# the password reaches the client through its environment here; the module's own scripts never do that.
+# ocnf CONTAINER ACCOUNT SECRETFILE: a 0600 option file /tmp/oc-ACCOUNT.cnf inside the container, (rewritten per call: a restart empties the tmpfs)
+# with the password on the exec's STDIN (printf is a builtin: no argv, no environment, nothing in `docker inspect`). The clients
+# read it with --defaults-extra-file, the way the module's own scripts do.
+ocnf() { printf '[client]\npassword="%s"\n' "$(cat "$3")" | docker exec -i "$1" sh -c "umask 077; cat > /tmp/oc-$2.cnf"; }
+# msql USER [client args...]: SQL on stdin, over TCP+TLS inside the server container (verifies the certificate).
 msql() { local u=$1; shift
-  docker exec -i -e MYSQL_PWD="$(cat "$S/$(pwf "$u")")" "$C" mariadb --protocol=tcp -hlocalhost --ssl-ca=/run/secrets/mysql_ca --ssl-verify-server-cert -u"$u" "$@" 2>&1 || true; }
+  ocnf "$C" "$u" "$S/$(pwf "$u")"
+  docker exec -i "$C" mariadb --defaults-extra-file="/tmp/oc-$u.cnf" --protocol=tcp -hlocalhost --ssl-ca=/run/secrets/mysql_ca --ssl-verify-server-cert -u"$u" "$@" 2>&1 || true; }
 q() { local u=$1 sql=$2; shift 2; msql "$u" -N -B "$@" <<<"$sql"; }
-rootq() { local c=$1; shift; docker exec -i -e MYSQL_PWD="$(cat "$S/mysql_root_password")" "$c" mariadb --protocol=socket -uroot -N -B "$@" 2>&1 || true; }
+rootq() { local c=$1; shift; ocnf "$c" root "$S/mysql_root_password"; docker exec -i "$c" mariadb --defaults-extra-file=/tmp/oc-root.cnf --protocol=socket -uroot -N -B "$@" 2>&1 || true; }
 mig() { DC run --rm -v "$1:/migrations:ro" --entrypoint bash bootstrap /bootstrap/migrate.sh 2>&1 || true; }
 
 mkdir -p "$S" "$W/mysql"
@@ -115,7 +119,8 @@ want "TLS in use" "TLS" "$(q app_ro "SHOW SESSION STATUS LIKE 'Ssl_version'")"
 want "server version is MariaDB" "MariaDB" "$(q app_ro 'SELECT VERSION()')"
 
 # --- TLS and root are closed -------------------------------------------------------------------
-o=$(docker exec -i -e MYSQL_PWD="$(cat "$S/mysql_app_ro_password")" "$C" mariadb --protocol=tcp -hlocalhost --skip-ssl -uapp_ro -e 'SELECT 1' 2>&1 || true)
+ocnf "$C" app_ro "$S/mysql_app_ro_password"
+o=$(docker exec -i "$C" mariadb --defaults-extra-file=/tmp/oc-app_ro.cnf --protocol=tcp -hlocalhost --skip-ssl -uapp_ro -e 'SELECT 1' 2>&1 || true)
 want "plaintext TCP client is refused" "ERROR" "$o"
 # shellcheck disable=SC2016  # the single-quoted script runs inside the container
 o=$(DC run --rm --entrypoint bash bootstrap -c '. /bootstrap/lib.sh; c=$(mktemp); mk_cnf "$c" root /run/secrets/mysql_root_password tcp; mariadb --defaults-extra-file="$c" --protocol=tcp -e "SELECT 1"' 2>&1 || true)
@@ -175,7 +180,8 @@ INSERT INTO app.orders (customer_id, status, currency, total, created_at) SELECT
 INSERT INTO app.order_items (order_id, line_no, sku, qty, unit_price) SELECT (SELECT MIN(id) FROM app.orders) + ((seq - 1) % 20000), 1 + ((seq - 1) DIV 20000), CONCAT('sku-', seq % 500), 1 + seq % 5, 9.99 FROM seq_1_to_60000;
 ANALYZE TABLE app.customers, app.orders, app.order_items;" app > "$W/seed.out"
 if grep -q 'ERROR' "$W/seed.out"; then bad "seed data loads ($(grep ERROR "$W/seed.out" | head -n 1 | cut -c1-200))"; else ok "seed data loads"; fi
-SQLCMD="docker exec -i -e MYSQL_PWD=$(cat "$S/mysql_app_ro_password") $C mariadb --protocol=tcp -hlocalhost --ssl-ca=/run/secrets/mysql_ca --ssl-verify-server-cert -uapp_ro -N -B -r app"
+ocnf "$C" app_ro "$S/mysql_app_ro_password"
+SQLCMD="docker exec -i $C mariadb --defaults-extra-file=/tmp/oc-app_ro.cnf --protocol=tcp -hlocalhost --ssl-ca=/run/secrets/mysql_ca --ssl-verify-server-cert -uapp_ro -N -B -r app"
 if o=$(python3 -I "$MY/gates/plan_check.py" "$MY/queries" "$MY/gates/expect" --sql-cmd "$SQLCMD" 2>&1); then ok "plan gate passes the workload"; else bad "plan gate passes the workload"; fi
 printf '%s\n' "    ${o//$'\n'/$'\n'    }"
 if o=$(python3 -I "$MY/gates/plan_check.py" "$MY/gates/negative" "$MY/gates/negative" --sql-cmd "$SQLCMD" 2>&1); then bad "plan gate must FAIL an unindexed query"; else ok "plan gate fails an unindexed query"; fi
@@ -197,16 +203,18 @@ docker run -d --name "$P-restore" -u 999:999 --cpus 1 --memory 1g --pids-limit 8
   "$IMGREF" >/dev/null
 R=$P-restore
 for _ in $(seq 1 60); do
-  case $(docker exec -e MYSQL_PWD="$(cat "$S/mysql_root_password")" "$R" mariadb --protocol=socket -uroot -N -B -e 'SELECT 1' 2>&1 || true) in 1) break;; esac
+  case $(rootq "$R" -e 'SELECT 1') in 1) break;; esac
   sleep 1
 done
 if [ "$(docker inspect -f '{{.State.Running}}' "$R" 2>/dev/null)" != true ]; then bad "restored server is not running: $(docker logs --tail 8 "$R" 2>&1 | tr '\n' ' ' | cut -c1-500)"; fi
 after=$(sums "$R" app)
 if [ "$want_before" = "$after" ]; then ok "restored server: row counts and CHECKSUM TABLE equal the source"; else bad "restored server differs: before=[$(echo "$want_before" | tr '\n' ' ')] after=[$(echo "$after" | tr '\n' ' ' | cut -c1-200)]"; fi
-docker exec -e MYSQL_PWD="$(cat "$S/mysql_root_password")" "$C" mariadb-dump --protocol=socket -uroot --single-transaction --routines --events --triggers app > "$W/app.sql" 2>"$W/dump.err" || true
+ocnf "$C" root "$S/mysql_root_password"
+docker exec "$C" mariadb-dump --defaults-extra-file=/tmp/oc-root.cnf --protocol=socket -uroot --single-transaction --routines --events --triggers app > "$W/app.sql" 2>"$W/dump.err" || true
 if [ -s "$W/app.sql" ]; then ok "mariadb-dump --single-transaction wrote a dump"; else bad "mariadb-dump: $(head -c 200 "$W/dump.err")"; fi
 rootq "$R" -e "CREATE DATABASE app_logical CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" >/dev/null
-lo=$(docker exec -i -e MYSQL_PWD="$(cat "$S/mysql_root_password")" "$R" mariadb --protocol=socket -uroot app_logical < "$W/app.sql" 2>&1 || true)
+ocnf "$R" root "$S/mysql_root_password"
+lo=$(docker exec -i "$R" mariadb --defaults-extra-file=/tmp/oc-root.cnf --protocol=socket -uroot app_logical < "$W/app.sql" 2>&1 || true)
 case "$lo" in *ERROR*|*rror\ response*) bad "logical restore ($(printf %s "$lo" | head -c 200))";; *) ok "logical restore loads";; esac
 logical=$(sums "$R" app_logical)
 if [ "$want_before" = "$logical" ]; then ok "logical restore: row counts and CHECKSUM TABLE equal the source"; else bad "logical restore differs: [$(echo "$logical" | tr '\n' ' ' | cut -c1-200)]"; fi

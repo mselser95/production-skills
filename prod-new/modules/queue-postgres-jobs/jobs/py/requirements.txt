@@ -1,0 +1,7 @@
+# The driver's pinned dependencies, with hashes (pip install --require-hashes). CPython 3.14, Linux x86_64 and aarch64 wheels.
+# Another interpreter or platform: regenerate with `pip-compile --generate-hashes` and re-run scripts/jobs-live.sh --drivers.
+psycopg==3.3.10 \
+    --hash=sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440
+psycopg-binary==3.3.10 \
+    --hash=sha256:0ab32f513244d792440112e7b3b43e75de9acfb04cd2c2b6e590aaafe6530e92 \
+    --hash=sha256:e5760c06f67e009734b6c60dfe715ca5bc00779d9b9720cb272011de1837bed3

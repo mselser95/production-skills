@@ -15,7 +15,7 @@ fail() { fails=$((fails+1)); echo "FAIL $1: $2"; }
 warn() { echo "WARN $1: $2"; }
 need() { [ -f "$1" ] || { fail FILE "missing $1"; return 1; }; }
 want() { [ -z "${CACHE_CHECK_ONLY:-}" ] || [ "$CACHE_CHECK_ONLY" = "$1" ]; }   # selftest runs one section per mutant
-case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|func|compose|durable|exporter|obs|sec|docs|streams) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
+case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|func|compose|durable|exporter|obs|sec|docs|streams|cred) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
 days() { local y=${1:0:4} m=$((10#${1:5:2})) d=$((10#${1:8:2})); if [ "$m" -le 2 ]; then y=$((y-1)); m=$((m+12)); fi; echo $(( 365*y + y/4 - y/100 + y/400 + (153*(m-3)+2)/5 + d )); }
 _lf=""; _lc=""
 lockv() { local l; [ "$_lf" = "$1" ] || { _lf="$1"; _lc="$(cat "$1")"; }
@@ -260,6 +260,20 @@ grep -rIl -e 'BEGIN [A-Z ]*PRIVATE KEY' "$ROOT" >/dev/null 2>&1 && fail SEC-KEY 
 for ex in "$U"/secrets/*.example; do grep -qE '^[0-9a-f]{40,}$' "$ex" && fail SEC-TREE "$ex looks like a real secret"; done
 
 fi
+# --- credentials never ride an environment or an argv (any process listing, /proc/<pid>/environ of the same uid and
+# `docker inspect` show them). valkey-cli has no credential file: the password goes to its STDIN as an AUTH line.
+# Exempt, by exact path + exact form: the redis_exporter wrapper, whose single-target /metrics ignores a password file
+# (observed, see compose.observability.yml), so it reads the secret FILE into the exporter's own environment.
+if want cred; then
+CRED_BAD='(VALKEYCLI_AUTH|REDISCLI_AUTH|REDIS_PASSWORD|VALKEY_PASSWORD)|(valkey|redis)-cli[^|;&]*[[:space:]](-a|--pass|-u)[[:space:]]|docker[[:space:]]+(exec|run)[^|;&]*[[:space:]]-e[[:space:]]+[A-Za-z_]*(PASS|AUTH|SECRET|TOKEN|KEY)'
+CRED_EXEMPT='REDIS_PASSWORD="\$\$\(cat /run/secrets/monitor_password\)";'
+CRED_EXEMPT_FILES=" redis/compose.observability.yml redis/streams/compose.streams-observability.yml "
+while IFS= read -r hit; do
+  rel="${hit%%:*}"; rel="${rel#$ROOT/}"; body="${hit#*:}"; body="${body#*:}"
+  case "$CRED_EXEMPT_FILES" in *" $rel "*) printf '%s' "$body" | grep -qE "^[[:space:]]*export $CRED_EXEMPT\$" && continue;; esac
+  fail CRED-ENV "${hit%%:*}: a credential in an environment or on an argv (${body:0:60}): send AUTH on the client's stdin"
+done < <(grep -rInE --exclude-dir=.git --exclude-dir=tests --exclude=cache-check.sh --exclude='exporter-allowlist.txt' -e "$CRED_BAD" "$U" "$ROOT/scripts" 2>/dev/null)
+fi
 # --- docs and make
 if want docs; then
 RD="$U/README.md"
@@ -287,6 +301,10 @@ for f in compose.streams.yml compose.streams-observability.yml conf/valkey-strea
 done
 [ -f "$ROOT/scripts/cache-streams-live.sh" ] || { fail STREAMS-FILE 'missing scripts/cache-streams-live.sh'; zmiss=1; }
 if [ "$zmiss" = 0 ]; then
+# CACHE_CHECK_TAG=STREAMS-<TAG> (selftest speed, with CACHE_CHECK_ONLY=streams): run only the rule group that can emit that tag; unset = every group.
+zb() { [ -z "${CACHE_CHECK_TAG:-}" ] && return 0; local t; for t in "$@"; do case "$CACHE_CHECK_TAG" in "STREAMS-$t"|"STREAMS-$t"-*) return 0;; esac; done; return 1; }
+ZR="$U/observability/alerts/streams.rules.yml"; ZC="$Z/client/streamq.py"   # read by more than one group
+if zb PIN CONF PERSIST POLICY; then
 # pins: the same images as the cache, by the same locks
 [ "$(zrefs "$Z/compose.streams.yml")" = "$(zref "$U/image.lock" valkey)" ] || fail STREAMS-PIN "compose.streams.yml image is not $(zref "$U/image.lock" valkey)"
 [ "$(zrefs "$Z/compose.streams-observability.yml")" = "$(zref "$U/observability/image.lock" exporter)" ] || fail STREAMS-PIN "compose.streams-observability.yml image is not the exporter in observability/image.lock"
@@ -311,6 +329,8 @@ while IFS= read -r line; do
   l="${line%"${line##*[![:space:]]}"}"
   case "$zns" in *$'\n'"$l"$'\n'*) ;; *) fail STREAMS-CONF "streams expected-config.txt line '$l' is not in valkey-streams.conf";; esac
 done < "$Z/conf/expected-config.txt"
+fi   # zb
+if zb COMPOSE VOLUME ACLFILE; then
 # compose hardening: every service of each file
 for f in compose.streams.yml compose.streams-observability.yml; do
   F="$Z/$f"; ns="$(grep -cE '^[[:space:]]+image:' "$F")"
@@ -329,6 +349,8 @@ grep -qE 'type: tmpfs' "$Z/compose.streams.yml" && fail STREAMS-VOLUME 'compose.
 grep -qE 'type: volume' "$Z/compose.streams.yml" && grep -qE 'target: /data' "$Z/compose.streams.yml" && grep -qE '^  streamsdata:' "$Z/compose.streams.yml" || fail STREAMS-VOLUME 'compose.streams.yml must mount the named volume streamsdata on /data'
 grep -qE 'valkeydata' "$Z/compose.streams.yml" && fail STREAMS-VOLUME 'compose.streams.yml shares the cache durable volume valkeydata: the queue needs its own'
 grep -qE 'file: \.\./secrets/streams\.acl$' "$Z/compose.streams.yml" || fail STREAMS-ACLFILE 'compose.streams.yml must mount ../secrets/streams.acl (its own ACL file, not the cache users.acl)'
+fi   # zb
+if zb ACL GENACL; then
 # ACL template
 za="$(tr 'A-Z' 'a-z' < "$Z/conf/streams.acl.example" | grep '^user ')"
 printf '%s\n' "$za" | grep -qE '^user default off( |$)' || fail STREAMS-ACL-DEFAULT 'streams.acl.example must contain `user default off`'
@@ -372,6 +394,8 @@ while read -r _ uname urest; do
 done < <(printf '%s\n' "$za")
 printf '%s\n' "$za" | grep -vE '^user default ' | grep -qE ' #__[a-z]+_sha256__( |$)' || fail STREAMS-ACL-NOPASS 'users carry no #__X_SHA256__ placeholder: gen-streams-acl.sh would render nothing'
 for u in producer consumer deadletter janitor monitor admin; do grep -qE "for u in .*\\b$u\\b" "$Z/bootstrap/gen-streams-acl.sh" || fail STREAMS-GENACL "gen-streams-acl.sh does not render the $u password hash"; done
+fi   # zb
+if zb EXPORTER; then
 # exporter
 ZE="$Z/compose.streams-observability.yml"; zeact="$(active "$ZE")"
 grep -q 'rediss://' "$ZE" || fail STREAMS-EXPORTER 'streams exporter must connect with rediss://'
@@ -383,6 +407,8 @@ while IFS= read -r line; do
   re="$(printf '%s' "$line" | sed -E 's/^deny +//; s/ +#.*$//')"
   printf '%s\n' "$zeact" | grep -qE -- "$re" && fail STREAMS-EXPORTER "compose.streams-observability.yml matches the denied pattern /$re/"
 done < "$U/observability/exporter-allowlist.txt"
+fi   # zb
+if zb OBS; then
 # observability parity
 ZR="$U/observability/alerts/streams.rules.yml"
 zused="$(grep -vE '^[[:space:]]*#' "$ZR" | grep -oE 'redis_[a-z_]+' | sort -u)"
@@ -401,6 +427,9 @@ done
 for a in StreamsSweepStale StreamsSweepJanitorDown StreamsDown StreamsExporterAbsent StreamsAofUnhealthy StreamsMemoryNearMax StreamsBacklogLag StreamsPendingStuck StreamsGroupNoConsumers StreamsNoGroup StreamsStreamAbsent StreamsEntriesLost StreamsConsumerStalled StreamsDeadLetters StreamsLagUnknown; do
   grep -qE "alert: $a\$" "$ZR" || fail STREAMS-OBS "required alert $a is missing"
 done
+fi   # zb
+if zb EXPECTED; then
+ZE="$Z/compose.streams-observability.yml"; [ -n "${zeact+x}" ] || zeact="$(active "$ZE")"   # the exporter group may have been skipped
 # the expected streams: ONE list (observability/expected-streams.txt) the absent-stream alert is rendered from and the exporter lists
 zex="$(bash "$Z/bootstrap/render-expected-streams.sh" --print 2>&1)" || fail STREAMS-EXPECTED "expected-streams.txt does not render: $zex"
 zgot="$(grep -A1 -F 'expected-streams: rendered' "$ZR" | sed -n 2p | sed -E 's/^[[:space:]]*expr:[[:space:]]*//')"
@@ -411,6 +440,8 @@ while IFS= read -r zs; do
   zs="${zs%%#*}"; zs="${zs//[[:space:]]/}"; [ -n "$zs" ] || continue
   printf '%s\n' "$zeact" | grep -qE -- "--check-single-streams=([^ ,]+,)*$zs(,|[[:space:]]|\$)" || fail STREAMS-EXPECTED "expected stream $zs is not in the exporter's --check-single-streams list: the absent-stream alert would fire forever"
 done < "$Z/observability/expected-streams.txt"
+fi   # zb
+if zb CLIENT FUNC LIBVER SWEEP-FLOOR; then
 # the sweep function: ONE name, guarded by pending and idle, registered under the name the janitor's ACL grants
 ZF="$Z/conf/functions/streamguards.lua"
 [ "$(grep -c "register_function" "$ZF")" = 2 ] && grep -q "register_function('sweep_consumer'" "$ZF" && grep -q "register_function('streamguards_version'" "$ZF" || fail STREAMS-FUNC 'streamguards.lua must register exactly two functions, sweep_consumer and streamguards_version'
@@ -437,6 +468,8 @@ printf '%s\n' "$zcode" | grep -qE '^    def library_version\(self\):' && printf 
 awk '/^    def _sweep\(/ {f=1} f && /self\.ensure_library\(\)/ {e=NR} f && /XINFO", "CONSUMERS"/ {x=NR} END {exit !(e && x && e < x)}' "$ZC" || fail STREAMS-LIBVER 'Janitor._sweep must call ensure_library() BEFORE it reads the consumer list (a missing library must not read as "nothing to do")'
 printf '%s\n' "$zcode" | grep -qE 'if have is not None and have > LIB_VERSION:' || fail STREAMS-LIBVER 'streamq.py must refuse to replace a library NEWER than the client (two client versions would undo each other for ever)'
 printf '%s\n' "$zcode" | grep -qE 'if have == LIB_VERSION:' && printf '%s\n' "$zcode" | grep -qE 'raise LibraryError' && printf '%s\n' "$zcode" | grep -qE 'FUNCTION", "LOAD", "REPLACE"' || fail STREAMS-LIBVER 'streamq.py must compare the version, raise LibraryError and load with FUNCTION LOAD REPLACE'
+fi   # zb
+if zb SWEEPMETRIC; then
 # the sweep's own metrics: names, producer, alert, runbook, firing AND quiet promtool case
 ZJM="$Z/observability/required-metrics-janitor.txt"
 zjused="$(grep -vE '^[[:space:]]*#' "$ZR" | grep -oE 'streams_janitor_[a-z_]+' | sort -u)"
@@ -461,6 +494,8 @@ zfire="$(awk '/alertname: StreamsSweepStale$/ {a=1; next} a {if ($0 ~ /exp_alert
 { [ "${zfire% *}" -ge 1 ] && [ "${zfire#* }" -ge 1 ]; } || fail STREAMS-SWEEPMETRIC "StreamsSweepStale needs a firing AND a quiet promtool case (firing/quiet found: $zfire)"
 zfire2="$(awk '/alertname: StreamsSweepJanitorDown$/ {a=1; next} a {if ($0 ~ /exp_alerts: \[\]/) q++; else if ($0 ~ /exp_alerts:/) fi++; a=0} END {print fi+0, q+0}' "$zrt")"
 { [ "${zfire2% *}" -ge 1 ] && [ "${zfire2#* }" -ge 1 ]; } || fail STREAMS-SWEEPMETRIC "StreamsSweepJanitorDown needs a firing AND a quiet promtool case (firing/quiet found: $zfire2)"
+fi   # zb
+if zb DOC MAKE; then
 # docs
 ZD="$Z/README.md"; ZCL="$Z/CLIENT.md"
 for w in 'at-least-once' 'exactly-once' 'appendfsync' 'kill -9' 'WAIT' 'asynchronous' 'MAXLEN 0' 'deadletter'; do grep -qi -- "$w" "$ZD" || fail STREAMS-DOC "streams README lacks $w"; done
@@ -469,6 +504,7 @@ grep -q 'streams.rules.test.yml' "$U/Makefile" || fail STREAMS-MAKE 'redis/Makef
 grep -qE '^## Not done' "$ZD" || fail STREAMS-DOC 'streams README must carry an honest `## Not done / Not proven` section'
 for w in 'same transaction' 'NOACK' 'COUNT x the longest handler time' 'consumer_name' 'ownership' 'cursor'; do grep -qi -- "$w" "$ZCL" || fail STREAMS-DOC "streams CLIENT.md lacks $w"; done
 for w in XADD NOMKSTREAM XREADGROUP XACK XAUTOCLAIM XPENDING 'XTRIM' MINID 'DELCONSUMER' 'dead-letter' idem 'at-least-once'; do grep -qi -- "$w" "$ZCL" || fail STREAMS-DOC "streams CLIENT.md lacks $w"; done
+fi   # zb
 fi
 fi
 if [ "$fails" = 0 ]; then echo "cache-check: OK"; else echo "cache-check: FAIL $fails"; exit 1; fi

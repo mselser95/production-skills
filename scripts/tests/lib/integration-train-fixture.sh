@@ -1686,8 +1686,26 @@ def git(repo, *a, check=True):
                           text=True, env=env, check=check, stdin=subprocess.DEVNULL).stdout
 
 
+def early_rc_ok(sig, rc, out):
+    """Exit statuses a signal may leave BEFORE the ready file exists. The program has installed no handler yet:
+    the interpreter is still bootstrapping (zipimport / site / imports), where CPython's own default SIGINT
+    disposition applies and nothing of ours can run. Outcomes: 128+n (our handler won), death by the signal
+    (rc == -n), or, for SIGINT only, CPython aborting its own start-up on KeyboardInterrupt: exit 1 with that
+    traceback and no program output. The last is accepted ONLY with the interpreter's own KeyboardInterrupt
+    traceback in the output, so a program that exits 1 for any other reason before ready still fails."""
+    n = int(sig)
+    if rc in (128 + n, -n):
+        return True
+    return (sig == signal.SIGINT and rc == 1
+            and ("Traceback (most recent call last)" in out or "Fatal Python error: init_" in out)
+            and "KeyboardInterrupt" in out and "integration-train.py" not in out
+            and not any(ln.startswith("error:") for ln in out.splitlines()))
+
+
 def main():
     cmd = sys.argv[1]
+    if cmd == "classify":  # classify SIG RC OUTFILE: exit 0 when an early (before ready) signal may leave RC
+        sys.exit(0 if early_rc_ok(getattr(signal, "SIG" + sys.argv[2]), int(sys.argv[3]), open(sys.argv[4]).read()) else 1)
     if cmd == "snap":
         out, dirs = sys.argv[2], sys.argv[3:]
         skip = False
@@ -1752,10 +1770,11 @@ def main():
             after = snap([caller])
             probs = []
             # BEFORE the ready file exists the interpreter may still be starting: 128+n (handler) OR death
-            # by the signal (rc == -n, the shell reports 128+n for both). AFTER ready: 128+n, or the
+            # by the signal (rc == -n, the shell reports 128+n for both), or SIGINT aborting the interpreter's own
+            # start-up with KeyboardInterrupt (exit 1; see early_rc_ok). AFTER ready: 128+n, or the
             # documented outcome of a run that finished first (0 / 1).
-            ok_rc = (names[sig], -int(sig)) if early else (0, 1, names[sig])
-            if rc not in ok_rc:
+            ok_rc = (0, 1, names[sig])
+            if not (early_rc_ok(sig, rc, out) if early else rc in ok_rc):
                 probs.append("exit %d after signal %s (%s ready)" % (rc, sig.name, "before" if early else "after"))
             if sent and rc == names[sig]:
                 hits += 1
@@ -2315,6 +2334,50 @@ fi
 
 if sec sweep; then
 need_ac
+# the classifier of a signal that lands BEFORE the ready file (see early_rc_ok): CPython's start-up abort on SIGINT is
+# the one accepted exit 1, and only with the interpreter's own traceback (a captured one, from CI run 48246104370)
+printf 'Failed checking if argv[0] is an import path entry\nTraceback (most recent call last):\n  File "<frozen zipimport>", line 95, in __init__\nKeyboardInterrupt\n' >"$S/ki.out"
+printf 'Traceback (most recent call last):\n  File "/w/scripts/integration-train.py", line 9, in <module>\nKeyboardInterrupt\n' >"$S/ki-ours.out"
+printf 'error: --repo /x is not a git repository\n' >"$S/err1.out"
+check "early signal: SIGINT aborting the interpreter's own start-up (exit 1, KeyboardInterrupt traceback) is accepted" "${HELPER[@]}" classify INT 1 "$S/ki.out"
+printf 'Fatal Python error: init_import_site: Failed to import the site module\nPython runtime state: initialized\nKeyboardInterrupt\n' >"$S/ki-fatal.out"
+check "early signal: the interpreter's init_import_site fatal error on SIGINT is accepted" "${HELPER[@]}" classify INT 1 "$S/ki-fatal.out"
+check "early signal: exit 1 from the program's own traceback is still a failure" eq "$("${HELPER[@]}" classify INT 1 "$S/ki-ours.out" >/dev/null 2>&1; echo $?)" 1
+check "early signal: exit 1 with a program error line is still a failure" eq "$("${HELPER[@]}" classify INT 1 "$S/err1.out" >/dev/null 2>&1; echo $?)" 1
+check "early signal: exit 1 after SIGTERM is still a failure" eq "$("${HELPER[@]}" classify TERM 1 "$S/ki.out" >/dev/null 2>&1; echo $?)" 1
+check "early signal: 130 and death by the signal stay accepted" "${HELPER[@]}" classify INT 130 "$S/err1.out"
+# mutation proofs of the classifier, permanent: each mutant is a copy of the helper with ONE edit at an anchor that must
+# occur exactly once and must change the file; the cases above are re-run against it and must go RED (a verdict of 0 or
+# 1, never a crash), and a control that must stay accepted proves the mutant still runs to a normal verdict.
+mkmut() { # NAME ANCHOR REPLACEMENT -> $S/helper-NAME.py; fails unless the anchor is unique and the copy differs
+    python3 -I -B - "$S/helper.py" "$S/helper-$1.py" "$2" "$3" <<'PYM'
+import sys
+src, dst, anchor, repl = sys.argv[1:5]
+t = open(src).read()
+if t.count(anchor) != 1:
+    sys.exit(1)
+u = t.replace(anchor, repl)
+if u == t:
+    sys.exit(1)
+open(dst, "w").write(u)
+PYM
+}
+mrc() { # NAME SIG RC OUTFILE -> the mutant's classify exit status
+    python3 -I -B "$S/helper-$1.py" classify "$2" "$3" "$4" >/dev/null 2>&1; echo $?
+}
+EA='return (sig == signal.SIGINT and rc == 1'
+check "mutant accept-off: the accept branch disabled applies (unique anchor, file changed)" mkmut accoff "$EA" 'return (False and rc == 1'
+check "mutant accept-off: the KeyboardInterrupt traceback case goes RED" eq "$(mrc accoff INT 1 "$S/ki.out")" 1
+check "mutant accept-off: the fatal start-up case goes RED" eq "$(mrc accoff INT 1 "$S/ki-fatal.out")" 1
+check "mutant accept-off: still a normal verdict (130 accepted)" eq "$(mrc accoff INT 130 "$S/err1.out")" 0
+check "mutant widened: exit 1 accepted whatever the output applies (unique anchor, file changed)" mkmut wide "$EA" 'return (rc == 1) or (sig == signal.SIGINT and rc == 1'
+check "mutant widened: the program's own traceback case goes RED" eq "$(mrc wide INT 1 "$S/ki-ours.out")" 0
+check "mutant widened: the program error line case goes RED" eq "$(mrc wide INT 1 "$S/err1.out")" 0
+check "mutant widened: the SIGTERM case goes RED" eq "$(mrc wide TERM 1 "$S/ki.out")" 0
+check "mutant widened: still a normal verdict (the accept case stays accepted)" eq "$(mrc wide INT 1 "$S/ki.out")" 0
+check "mutant no-init_: the init_ alternative dropped applies (unique anchor, file changed)" mkmut noinit ' or "Fatal Python error: init_" in out)' ')'
+check "mutant no-init_: the fatal start-up case goes RED" eq "$(mrc noinit INT 1 "$S/ki-fatal.out")" 1
+check "mutant no-init_: still a normal verdict (the traceback case stays accepted)" eq "$(mrc noinit INT 1 "$S/ki.out")" 0
 NSW=4
 [ -n "${TRAIN_ORACLE_FULL:-}" ] && NSW=20
 SWO=$("${HELPER[@]}" sweep "$SCRIPT" "$AC" "$S/tmp" "$NSW" 7 'sleep 0.05; sh '"$S"'/verify.sh' "$S/logs" hg hx hms g2 2>&1); SWRC=$?

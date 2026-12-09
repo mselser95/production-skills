@@ -40,7 +40,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'VALKEYCLI_USER=monitor VALKEYCLI_AUTH="$$(cat /run/secrets/monitor_password)" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost ping | grep -q PONG'
+        - 'printf "AUTH monitor %s\nPING\n" "$$(cat /run/secrets/monitor_password)" | valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost | grep -q PONG'
       interval: 4s
       timeout: 3s
       retries: 5

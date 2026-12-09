@@ -41,10 +41,13 @@ grep -q 'tls_cert: OK' "$S/gen.txt" && ok "openssl verify -x509_strict accepts t
 pp="$(docker run --rm --user 0 --entrypoint sh --tmpfs /p "$VIMG" -c 'echo secretdata >/p/f; chown 1000:1000 /p/f; chmod 600 /p/f; su valkey -s /bin/sh -c "cat /p/f" 2>&1; echo ---; chown 999:1000 /p/f; su valkey -s /bin/sh -c "cat /p/f" 2>&1' 2>&1)"
 printf '%s' "$pp" | head -n 1 | grep -qi 'denied' && printf '%s' "$pp" | tail -n 1 | grep -q secretdata && ok "0600 file owned by another uid is unreadable for 999 (control: readable when owned by 999)" || bad "permission probe: $pp"
 
-vc() { # vc <user> <valkey-cli args...>  (TLS, verified against the test CA)
+vq() { local a; for a in "$@"; do printf '"%s" ' "$(printf '%s' "$a" | sed 's/[\\"]/\\&/g')"; done; printf '\n'; } # valkey-cli double-quoted tokens
+authl() { printf 'AUTH %s %s\n' "$1" "$(cat "$2")"; } # the credential rides on the client's STDIN (printf is a builtin: no argv, no environment)
+dropok() { awk 'NR==1 && $0=="OK" {next} {print; fflush()}'; }
+vc() { # vc <user> <valkey-cli words...>  (TLS, verified against the test CA; AUTH on stdin)
   local u="$1"; shift
-  docker exec -e VALKEYCLI_USER="$u" -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/${u}_password")" "$CT" \
-    valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost "$@" 2>&1
+  { authl "$u" "$S/redis/secrets/${u}_password"; vq "$@"; } |
+    docker exec -i "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1 | dropok
 }
 expect() { # expect <label> <pattern> <output>
   if printf '%s' "$3" | grep -qE "$2"; then ok "$1"; else bad "$1 (wanted /$2/, got: $(printf '%s' "$3" | head -c 120))"; fi
@@ -88,12 +91,12 @@ for c in "FLUSHALL" "FLUSHDB" "KEYS app:*" "CONFIG GET maxmemory" "DEBUG SLEEP 0
   expect "app: $c -> refused" "$pat" "$(vc app "${cmd[@]}")"
 done
 # CLIENT TRACKING must not leak other services' key names. CONTROL: admin, same probe, DOES receive the invalidation.
-vcs() { local u="$1"; shift; printf '%s\n' "$@" | docker exec -i -e VALKEYCLI_USER="$u" -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/${u}_password")" "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1; }
+vcs() { local u="$1"; shift; { authl "$u" "$S/redis/secrets/${u}_password"; printf '%s\n' "$@"; } | docker exec -i "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1 | dropok; }
 track_probe() { # track_probe <user>: a RESP2 subscriber (admin) on __redis__:invalidate, then <user> registers BCAST tracking
   # on other: redirected to it and writes other:inv-<user>; prints what the subscriber saw
   local u="$1" out="$S/sub-$1.txt" id
   : > "$out"
-  ( printf 'CLIENT ID\nSUBSCRIBE __redis__:invalidate\n'; sleep 6 ) | docker exec -i -e VALKEYCLI_USER=admin -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/admin_password")" "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost > "$out" 2>&1 &
+  ( authl admin "$S/redis/secrets/admin_password"; printf 'CLIENT ID\nSUBSCRIBE __redis__:invalidate\n'; sleep 6 ) | docker exec -i "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1 | dropok > "$out" &
   local spid=$!
   sleep 2; id="$(head -n 1 "$out" | tr -dc 0-9)"
   TRACK_REPLY="$(vcs "$u" "CLIENT TRACKING on BCAST PREFIX other: REDIRECT $id" "SET other:inv-$u 1" PING)"
@@ -112,13 +115,13 @@ expect "admin: DEBUG refused (-debug and enable-debug-command no)" 'NOPERM|not a
 # 3. TLS only
 expect "control: TLS client with the trusted CA gets PONG" 'PONG' "$(vc admin PING)"
 refuse "plaintext client gets no PONG" "$(docker exec "$CT" valkey-cli -h localhost -p 6379 PING 2>&1)"
-refuse "client with an untrusted CA gets no PONG" "$(docker exec -e VALKEYCLI_USER=admin -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/admin_password")" "$CT" valkey-cli --tls --cacert /etc/hostname -h localhost PING 2>&1)"
+refuse "client with an untrusted CA gets no PONG" "$(docker exec "$CT" valkey-cli --tls --cacert /etc/hostname -h localhost PING 2>&1)"
 
 # 4. eviction under maxmemory (runtime CONFIG SET to 32 MiB keeps the test fast), then restart
 vc admin CONFIG SET maxmemory 33554432 >/dev/null
 fill() { # fill <count> : SET app:f<i> <1000 bytes> as the app user through RESP --pipe
-  docker exec -e VALKEYCLI_USER=app -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/app_password")" "$CT" sh -c \
-    "awk -v n=$1 'BEGIN{v=sprintf(\"%1000s\",\"x\"); for(i=0;i<n;i++){k=\"app:f\" i; printf \"*3\\r\\n\$3\\r\\nSET\\r\\n\$%d\\r\\n%s\\r\\n\$1000\\r\\n%s\\r\\n\", length(k), k, v}}' | valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost --pipe" 2>&1
+  authl app "$S/redis/secrets/app_password" | docker exec -i "$CT" sh -c \
+    "read -r c; { printf '%s\\r\\n' \"\$c\"; awk -v n=$1 'BEGIN{v=sprintf(\"%1000s\",\"x\"); for(i=0;i<n;i++){k=\"app:f\" i; printf \"*3\\r\\n\$3\\r\\nSET\\r\\n\$%d\\r\\n%s\\r\\n\$1000\\r\\n%s\\r\\n\", length(k), k, v}}'; } | valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost --pipe" 2>&1
 }
 out="$(fill 60000)"
 expect "cache fill: pipe finished" 'errors: 0' "$out"

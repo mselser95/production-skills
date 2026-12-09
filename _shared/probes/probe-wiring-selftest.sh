@@ -37,7 +37,7 @@ fixture() {
   } > "$dir/Makefile"
   for p in "${present[@]}"; do printf '#!/usr/bin/env bash\necho stub\n' > "$dir/_shared/probes/$p"; done
   # the declared exceptions must exist or the probe exits 2 by design
-  for e in verify-standard.sh prove-mutation.sh acceptance-coverage.sh acceptance-gap.sh gate-run.sh brand-strings.sh skill-sql-live.sh; do
+  for e in verify-standard.sh prove-mutation.sh acceptance-coverage.sh acceptance-gap.sh gate-run.sh brand-strings.sh skill-sql-live.sh write-mask-check.sh; do
     printf '#!/usr/bin/env bash\necho stub\n' > "$dir/_shared/probes/$e"
   done
   echo "$dir"
@@ -98,7 +98,7 @@ check "exception naming a missing probe -> 2" 2 "$d" "does not exist"
 
 # 7. ZERO PROBES is a refusal. "All zero probes are wired" is true and useless.
 d=$(fixture noprobes a.sh --)
-rm -f "$d/_shared/probes/verify-standard.sh" "$d/_shared/probes/prove-mutation.sh" "$d/_shared/probes/acceptance-coverage.sh" "$d/_shared/probes/acceptance-gap.sh" "$d/_shared/probes/gate-run.sh" "$d/_shared/probes/brand-strings.sh" "$d/_shared/probes/skill-sql-live.sh"
+rm -f "$d/_shared/probes/verify-standard.sh" "$d/_shared/probes/prove-mutation.sh" "$d/_shared/probes/acceptance-coverage.sh" "$d/_shared/probes/acceptance-gap.sh" "$d/_shared/probes/gate-run.sh" "$d/_shared/probes/brand-strings.sh" "$d/_shared/probes/skill-sql-live.sh" "$d/_shared/probes/write-mask-check.sh"
 check "zero probes -> 2, not 0" 2 "$d" "ZERO probes"
 
 # 8. ZERO SURFACES is a refusal too. With no Makefile, no workflow and no hook,
@@ -430,6 +430,27 @@ for at in 1 2 3; do
   if ! grep -qF "sort aborted" <<<"$out"; then printf '  ok    %-58s\n' "mutant: the ${site_name[$at]} check dropped -> the abort goes unnamed (RED)"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped -> still named"; failed=$((failed+1)); fi
 done
+
+# 23. THE EXCEPTION SCOPE TEST RUNS WITHOUT A FORK PER ENTRY (the dirname of each key is `${e%/*}`; it was `$(dirname)`, 0.35 s of
+#     every 0.6 s run, times the 37 module runs of `gates-are-driven-modules`). The answer must stay dirname's: an in-scope exception
+#     is listed as excused, an exception of another tree is neither listed nor checked, a missing in-scope one is stale. Mutant:
+#     the scope never matches (`.` stands in for the key's directory) -> the stale exception goes unnoticed AND the excuse is not listed.
+d=$(fixture exc_scope a.sh -- a.sh)
+check "an in-scope exception is listed as excused -> 0" 0 "$d" "excused: _shared/probes/verify-standard.sh"
+mkdir -p "$d/scripts"; printf '#!/usr/bin/env bash\n' > "$d/scripts/s.sh"; printf '\t@bash scripts/s.sh\n' >> "$d/Makefile"
+out=$( cd "$d" && bash "$PROBE" scripts 2>&1 ); rc=$?
+if (( rc == 0 )) && ! grep -qF "excused:" <<<"$out"; then printf '  ok    %-58s\n' "another tree's exceptions are neither checked nor listed"; ok=$((ok+1))
+else printf '  FAIL  %-58s rc=%s\n' "another tree's exceptions are neither checked nor listed" "$rc"; failed=$((failed+1)); fi
+mut="$work/probe-scopemut.sh"; content=$(<"$PROBE")
+printf '%s\n' "${content//'ed="${e%/*}"; [[ "$e" == */* ]] || ed=.'/'ed=.'}" > "$mut"
+if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the exception scope never matches (edit changed nothing)"; failed=$((failed+1))
+else
+  d2=$(fixture exc_scope_mut a.sh -- a.sh); rm -f "$d2/_shared/probes/verify-standard.sh"
+  out=$( cd "$d2" && bash "$mut" 2>&1 ); rc=$?
+  d3=$(fixture exc_scope_mut2 a.sh -- a.sh); out3=$( cd "$d3" && bash "$mut" 2>&1 )
+  if (( rc != 2 )) && ! grep -qF "excused: _shared/probes/verify-standard.sh" <<<"$out3"; then printf '  ok    %-58s\n' "mutant: the exception scope never matches -> RED (stale unnoticed, excuse unlisted)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s rc=%s\n' "mutant: the exception scope never matches -> RED" "$rc"; failed=$((failed+1)); fi
+fi
 
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1

@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: f63cf764722b154aef93ca1613ae67c1036be1e831830ac38aefad19b4af14b2
-short: f63cf764722b
+digest: b2bada32c3729cdd819df7b877207c7f8acea6b3f4b808c8204c6c33b01eaef5
+short: b2bada32c372
 files: 40
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -26,7 +26,7 @@ per_file:
   scripts/retry.sh: cc42a3d9eaae04ecb029505c1e98d39a3019121495684a70c6319daab21dbb46
   scripts/row-vacuity-sweep.sh: 687a323455f9fec1c6cd4802cf9c2f7705f20d716fa917b9159fa71d065cc68e
   scripts/stamp-template-provenance.sh: ab0b7b5b0785879f73d8f49513bd67ae0d13253c88c254c11ce54b12579f2953
-  scripts/tests/acceptance-audit-selftest.sh: c1249edb369dafa079afa88330fdf92e73726cc3e9370974587eaa31127303da
+  scripts/tests/acceptance-audit-selftest.sh: 2e14afbef2b41b4818ff0409e944b8a41be26e778e87e0158aa2c6df7ace93b2
   scripts/tests/acceptance-coverage-selftest.sh: abb710964fcfb4f49e7b5eb8e13ab5344b871ebf6ead218b842276b3334868b7
   scripts/tests/acceptance-gap-selftest.sh: 0a38728f0df1887681ad5b88f6222e7fd8e2ca7af29d1f848b0ee3ef03d7e770
   scripts/tests/changed-line-coverage-golden/base-missing.golden: 799d0725ce6b222f6492fa1edfa3cc3bf21f8e8f6078897fdcee20a92deb313a
@@ -36,7 +36,7 @@ per_file:
   scripts/tests/changed-line-coverage-golden/profile-missing.golden: 5ab4818318c592b2a149d2c667d0b3e7fdf155a7b5388f34ceda3a05f19939c0
   scripts/tests/changed-line-coverage-selftest.sh: 60a9a3190cc027a3b8725196bc88174e971c1d403b737713bd472d102ecc56f3
   scripts/tests/check-registries-selftest.sh: fd7ac9e58b71ad527ececbeb4a1ecfa7e0afe09223c61544f97fa6b333669b59
-  scripts/tests/check-template-drift-selftest.sh: 468f67bd4520d655c2d736ae783129299d8bdc97fca5dd47880798d1800a2205
+  scripts/tests/check-template-drift-selftest.sh: a7574232f9d77a1442f73f09aba97ae29dfa7097197e5cc1ab85b741d1196380
   scripts/tests/coverage-ratchet-selftest.sh: aad5c4d270f7ebdf3976b9953e38f6995b6dc9a2701d70cc1ad77a10659c1b0b
   scripts/tests/error-handling-fitness-selftest.sh: acc1c954c6c64770dd6b71a818045d5eec32e0f86f257d42e1ee461975ea41fb
   scripts/tests/gate-run-selftest.sh: 4ec340bb14acad3e719e105bd79176dcac4c6d42b70b8c949698a5e0811e715c
