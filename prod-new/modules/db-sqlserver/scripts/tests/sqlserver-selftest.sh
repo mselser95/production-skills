@@ -63,6 +63,7 @@ def many(*fs):
         for g in fs: g(root)
     return f
 CO, CF, SH = S + "compose.yml", S + "conf/mssql.conf", S + "bootstrap/"
+GATE_LINE = '[ "${ACCEPT_EULA:-}" = Y ] || { echo "FAIL ACCEPT_EULA=Y must be exported by the person who accepts the licence terms"; exit 1; }'
 G12 = SH + "12-governor.sql"
 def no_user_creation(root):
     d = os.path.join(root, S, "bootstrap")
@@ -232,6 +233,7 @@ RED = [
  ("the live-mutants lane shrinks", "PROBE", many(*[sub(MUTS, 'mutant "%s' % n, '# m "%s' % n) for n in ("TLS 1.1", "read-only role", "migrator granted", "app role granted", "app_rw made", "backup user", "monitor granted")]), "at least eight", False),
  ("a mutant that is not an anchored sub", "PROBE", append(MUTS, 'mutant "x" "y" rm -rf nothing'), "anchored", False),
  ("an unbounded wait in the live script", "LIVE-WAITS", append(LIVE, "while true; do sleep 1; done"), "without a DEADLINE", False),
+ ("the licence gate moved below the trap", "LIVE-GATE", many(sub(LIVE, GATE_LINE + "\n", ""), sub(LIVE, "trap cleanup EXIT\n", "trap cleanup EXIT\n" + GATE_LINE + "\n")), "first statement after", False),
  ("compose calls without a timeout", "LIVE-WAITS", sub(LIVE, "DC() { timeout 420 ", "DC() { "), "timeout", False),
  ("README loses the production limit", "DOCS", sub(RM, "not licensed for production", "fine for anything"), "not licensed for production", False),
  ("README loses the isolation decision", "DOCS", sub(RM, "READ_COMMITTED_SNAPSHOT", "RCS", True), "READ_COMMITTED_SNAPSHOT", False),
