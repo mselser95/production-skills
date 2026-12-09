@@ -42,7 +42,7 @@ else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
 fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
-BEHAVIOUR_CASES=300
+BEHAVIOUR_CASES=370
 if [ -z "$CNT" ]; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
@@ -234,7 +234,7 @@ bmut rebuild rebuild-mode-applies 'sub $M "\"OFF\" if rebuild else \"ON\"" "\"ON
 bmut rebuild rebuild-normal-mode-refused 'sub $M "hit = sorted(set(dropped_tables(text)) & referenced_tables(conn))" "hit = []"'
 bmut refuse refuse-commit-db-identical 'sub $M "if first in TXN_WORDS:" "if False:" && sub $M "conn.set_authorizer(guard)" "pass" && sub $M "return f, \"UNKNOWN-STATEMENT\", " "return f, None, \"\" if 1 else "'
 bmut refuse refuse-pragma-fk 'sub $M "elif first == \"PRAGMA\":" "elif first == \"PRAGMAX\":" && sub $M "conn.set_authorizer(guard)" "pass" && sub $M "return f, \"UNKNOWN-STATEMENT\", " "return f, None, \"\" if 1 else "'
-bmut refuse refuse-attach 'sub $M "(\"ATTACH\", \"DETACH\", \"VACUUM\")" "(\"DETACH\", \"VACUUM\")" && sub $M "conn.set_authorizer(guard)" "pass" && sub $M "return f, \"UNKNOWN-STATEMENT\", " "return f, None, \"\" if 1 else " && sub sqlite/bootstrap/migrate_policy.py "conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)" "conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 10)"'
+bmut refuse refuse-attach 'sub $M "(\"ATTACH\", \"DETACH\", \"VACUUM\")" "(\"DETACH\", \"VACUUM\")" && sub $M "conn.set_authorizer(guard)" "pass" && sub $M "return f, \"UNKNOWN-STATEMENT\", " "return f, None, \"\" if 1 else " && sub sqlite/bootstrap/migrate_policy.py "(\"ATTACHED\", 0)" "(\"ATTACHED\", 10)"'
 bmut refuse refuse-dot 'sub $M "elif tk[0] == (\"p\", \".\"):" "elif False:"'
 bmut refuse refuse-load-extension 'sub $M "t[1].lower() == \"load_extension\"" "t[1].lower() == \"load_extensionx\"" && sub $M "conn.set_authorizer(guard)" "pass"'
 bmut refuse keywords-in-comments-strings-triggers-accepted 'sub $M "if first in TXN_WORDS:" "if any(w in st.upper() for w in TXN_WORDS):"'

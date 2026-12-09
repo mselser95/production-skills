@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""migrate.py DB [--dir MIGRATIONS_DIR] [--pragmas FILE]: forward-only migration runner, standard library only.
+"""migrate.py DB [--dir MIGRATIONS_DIR] [--pragmas FILE] [--max-seconds N] [--max-growth-mb N]: forward-only migration runner, standard library only.
 
 Applies pending NNNN_name.sql files in order. Each file runs statement by statement (isolation_level=None, so this
 runner is the only thing that begins or ends a transaction; executescript is never used) inside one BEGIN IMMEDIATE
@@ -12,7 +12,13 @@ UPDATE, DELETE): BEGIN / COMMIT / END / ROLLBACK / SAVEPOINT / RELEASE, any PRAG
 tables, a bare SELECT, ANALYZE, REINDEX, load_extension, the ledger or a sqlite_* name; a BOM, a control character, a lone CR, an unterminated
 comment or quote (comments and string literals are otherwise ignored; a CREATE TRIGGER body may use BEGIN ... END). The same function judges the
 bytes again at apply time and an sqlite3 authorizer (migrate_policy.Guard) refuses at run time whatever the engine would do beyond the allowlist.
-Exit codes: 0 applied, 1 a refusal or finding, 2 usage or self-error (bad database path, unreadable file, broken install).
+Resource bounds per migration file: a wall-clock budget (--max-seconds, default 60, monotonic clock, enforced by a progress handler every 1000 VM
+ops; expiry interrupts the statement, rolls the whole file back, records nothing and says BUDGET), growth of the database file (--max-growth-mb,
+default 256: PRAGMA max_page_count = pages + allowance for the duration of the file; hitting it rolls back and says GROWTH), and the engine limits of
+migrate_policy.LIMITS (string/blob 16 MiB, SQL text 4 MiB, compound select 100, expression depth 200, 100000 VDBE ops, 32 function args, LIKE pattern
+10000, trigger depth 100, no worker threads, no ATTACH). Waiting for the write lock gives up after 30 s with a clean message (exit 1).
+Exit codes: 0 applied, 1 a refusal or finding (a budget, growth or lock expiry included), 2 usage or self-error (bad database path or flag, a
+database that cannot be opened for writing, unreadable file, broken install, any unexpected exception).
 Normal mode also refuses DROP TABLE of a table another table references (a cascade would delete the children).
 A file whose FIRST line is `-- migrate: rebuild` runs in REBUILD mode: foreign_keys is OFF outside the transaction,
 and before COMMIT the runner requires PRAGMA foreign_key_check to be empty. In BOTH modes every table must end with
@@ -269,12 +275,12 @@ def load_pragmas(path):
 
 def retry(fn, what, limit=30.0):
     """Run fn(); on SQLITE_BUSY/LOCKED back off (jittered, capped at 1 s) for at most `limit` seconds, then a clean error."""
-    t0, delay = time.time(), 0.02
+    t0, delay = time.monotonic(), 0.02
     while True:
         try: return fn()
         except sqlite3.OperationalError as e:
             if not any(w in str(e).lower() for w in ("locked", "busy")): raise
-            if time.time() - t0 > limit: raise SystemExit("migrate: %s: the database stayed locked for %d s (%s)" % (what, limit, e))
+            if time.monotonic() - t0 > limit: raise SystemExit("migrate: %s: the database stayed locked for %d s (%s)" % (what, limit, e))
             time.sleep(delay * (0.5 + random.random())); delay = min(delay * 2, 1.0)
 
 
@@ -342,7 +348,26 @@ def plan_bytes(raw):
     return plan(text)
 
 
-def apply_one(conn, v, name, raw):
+def _reason(e):
+    """The text printed for a failure: never empty (an empty or whitespace-only engine message becomes the exception type and a note)."""
+    r = str(e).strip()
+    return r if r else "%s (no message from the engine)" % type(e).__name__
+
+
+def _grow_ceiling(conn, growth_mb):
+    """PRAGMA max_page_count for the duration of one file: current pages + the allowance. Returns the previous ceiling (restored by _restore_ceiling)."""
+    if growth_mb is None: return None
+    old = conn.execute("PRAGMA max_page_count").fetchone()[0]
+    pages, size = conn.execute("PRAGMA page_count").fetchone()[0], conn.execute("PRAGMA page_size").fetchone()[0]
+    conn.execute("PRAGMA max_page_count = %d" % min(old, pages + -(-int(growth_mb * 1048576) // size)))
+    return old
+
+
+def _restore_ceiling(conn, old):
+    if old is not None: conn.execute("PRAGMA max_page_count = %d" % old)
+
+
+def apply_one(conn, v, name, raw, budget=None):
     problems, steps = plan_bytes(raw)          # the apply-time pass over the exact bytes about to run (the file may have changed since files())
     if problems: raise SystemExit("migrate: %s: %s" % (name, problems[0]))
     text = raw.decode("utf-8"); rebuild, declared = directives(text)
@@ -355,8 +380,11 @@ def apply_one(conn, v, name, raw):
     before = table_counts(conn)
     for t in sorted(declared - {k.lower() for k in before}):
         raise SystemExit("migrate: %s: `-- migrate: may-delete %s` names a table that does not exist before the file runs (existing tables: %s)" % (name, t, ", ".join(sorted(before)) or "none"))
-    guard = P.Guard()
+    guard = P.Guard(); ceiling = None
     try:
+        if budget is not None:
+            budget.arm()                                   # wall clock for this file: statements, ledger row, checks and COMMIT
+            ceiling = _grow_ceiling(conn, budget.growth_mb)
         conn.set_authorizer(guard)
         for step in steps:
             guard.head, guard.extra = step.head, step.extra
@@ -376,13 +404,30 @@ def apply_one(conn, v, name, raw):
                 raise RuntimeError("table %s lost rows (%d -> %d) that the file did not declare: a cascade or a filtering copy. "
                                    "Declare an intended loss with `-- migrate: may-delete %s`" % (t, n, max(gone, 0), t))
         conn.execute("COMMIT")
+        if budget is not None: budget.disarm(); _restore_ceiling(conn, ceiling)
         if any(s.suppressed for s in steps): print("policy suppressions in %s: %d" % (name, sum(1 for s in steps if s.suppressed)))
     except BaseException as e:
+        expired = budget is not None and budget.expired
+        if budget is not None: budget.disarm()
         try: conn.set_authorizer(None)
         except sqlite3.Error: pass
         try: conn.execute("ROLLBACK")
         except sqlite3.Error: pass
-        raise SystemExit("migrate: %s failed and was rolled back: %s%s" % (name, e, " (refused by the engine guard: %s)" % "; ".join(guard.denied) if guard.denied else ""))
+        try: _restore_ceiling(conn, ceiling)
+        except sqlite3.Error: pass
+        if expired: raise SystemExit("migrate: BUDGET: %s ran past its %g s wall-clock budget (--max-seconds) and was interrupted and rolled back; nothing was recorded" % (name, budget.seconds))
+        if isinstance(e, sqlite3.OperationalError) and "database or disk is full" in str(e) and ceiling is not None:
+            raise SystemExit("migrate: GROWTH: %s failed and was rolled back: the database or disk is full (this file may grow the database by at most %g MiB, --max-growth-mb)" % (name, budget.growth_mb))
+        if isinstance(e, MemoryError) and not str(e).strip():          # the engine's op-count limit reaches python as an empty MemoryError
+            raise SystemExit("migrate: OP-LIMIT: %s failed and was rolled back: statement too large: its compiled program exceeds the operation limit (%d)" % (name, dict(P.LIMITS)["VDBE_OP"]))
+        raise SystemExit("migrate: %s failed and was rolled back: %s%s" % (name, _reason(e), " (refused by the engine guard: %s)" % "; ".join(guard.denied) if guard.denied else ""))
+
+
+def _positive(text, flag):
+    try: v = float(text)
+    except ValueError: raise SelfError("migrate: %s wants a positive number, got %r" % (flag, text))
+    if not v > 0 or v == float("inf"): raise SelfError("migrate: %s wants a positive finite number, got %r" % (flag, text))
+    return v
 
 
 def main(argv):
@@ -391,16 +436,24 @@ def main(argv):
     db, mdir, prag = argv[0], os.path.join(HERE, "..", "migrations"), os.path.join(HERE, "..", "pragmas.sql")
     bad = P.db_path_problem(db)
     if bad: raise SelfError("migrate: %s" % bad)
-    i = 1
+    i = 1; secs = grow = None
     while i < len(argv):
         if argv[i] == "--dir" and i + 1 < len(argv): mdir = argv[i + 1]; i += 2
         elif argv[i] == "--pragmas" and i + 1 < len(argv): prag = argv[i + 1]; i += 2
+        elif argv[i] == "--max-seconds" and i + 1 < len(argv): secs = _positive(argv[i + 1], "--max-seconds"); i += 2
+        elif argv[i] == "--max-growth-mb" and i + 1 < len(argv): grow = _positive(argv[i + 1], "--max-growth-mb"); i += 2
         else: return 2
     fl = files(mdir)                      # static refusals first: nothing is touched when a file is bad
-    conn = sqlite3.connect(db, isolation_level=None)
-    P.harden(conn)                        # no extension loading, DEFENSIVE (no writable_schema), no ATTACH: each only where this python has the API
-    for p in load_pragmas(prag): retry(lambda p=p: conn.execute(p).fetchall(), "open")
-    retry(lambda: conn.execute("PRAGMA trusted_schema = OFF").fetchall(), "open")   # whatever the pragma file says
+    budget = P.Budget(secs, grow)
+    pragmas = load_pragmas(prag)
+    try:
+        conn = sqlite3.connect(db, isolation_level=None)
+        P.harden(conn, budget)            # no extension loading, DEFENSIVE, engine limits (P.LIMITS), the progress handler: each only where this python has the API
+        for p in pragmas: retry(lambda p=p: conn.execute(p).fetchall(), "open")
+        retry(lambda: conn.execute("PRAGMA trusted_schema = OFF").fetchall(), "open")   # whatever the pragma file says
+    except sqlite3.OperationalError as e:      # a read-only directory or file, a path that cannot be created: the environment, not a migration
+        if any(w in str(e).lower() for w in ("unable to open", "readonly", "read-only")): raise SelfError("migrate: cannot open the database %s for writing: %s" % (db, e))
+        raise
     while True:
         # peek (no lock) only to learn which mode the next file needs; the decision is re-made under the lock
         try: peek = {v for (v,) in retry(lambda: conn.execute("SELECT version FROM schema_migrations").fetchall(), "ledger read")}
@@ -421,7 +474,7 @@ def main(argv):
             except sqlite3.Error: pass
             raise
         raw = open(os.path.join(mdir, todo[1]), "rb").read()
-        apply_one(conn, todo[0], todo[1], raw)
+        apply_one(conn, todo[0], todo[1], raw, budget)
         print("applied %s" % todo[1])
     conn.execute("PRAGMA foreign_keys = ON")
     bad = conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -433,12 +486,17 @@ def main(argv):
     print("ok: schema version %d" % len(fl)); return 0
 
 
+def run_cli(argv):
+    """main() with every failure mapped to an exit code: 0 applied, 1 refusal or finding, 2 usage or self-error."""
+    try: return main(argv)
+    except SelfError as e:
+        print(e.code, file=sys.stderr); return 2
+    except sqlite3.Error as e:
+        print("migrate: database error: %s" % e, file=sys.stderr); return 1
+    except (OSError, ValueError, RuntimeError, ImportError, AttributeError, TypeError, LookupError) as e:
+        print("migrate: self-error: %s: %s" % (type(e).__name__, e), file=sys.stderr); return 2
+
+
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
-    try: sys.exit(main(sys.argv[1:]))
-    except SelfError as e:
-        print(e.code, file=sys.stderr); sys.exit(2)
-    except sqlite3.Error as e:
-        print("migrate: database error: %s" % e, file=sys.stderr); sys.exit(1)
-    except (OSError, ValueError, RuntimeError, ImportError, AttributeError, TypeError, LookupError) as e:
-        print("migrate: self-error: %s: %s" % (type(e).__name__, e), file=sys.stderr); sys.exit(2)
+    sys.exit(run_cli(sys.argv[1:]))

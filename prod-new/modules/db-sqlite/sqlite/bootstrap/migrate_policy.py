@@ -9,7 +9,7 @@ on the EXACT text the runner will execute (the file's bytes, strictly UTF-8 deco
   3. Guard: an sqlite3 authorizer installed around every statement of a migration file. It sees what the ENGINE will do, so it
      cannot be fooled by a lexing difference: it is the primary control, the tokenizer gives the precise message.
 Also here: db_path_problem (what a database path may be), pragma_file_problem (what pragmas.sql may contain)."""
-import os, re, sqlite3
+import os, re, sqlite3, time
 
 # ---------------------------------------------------------------- lexer
 OPS = set("(),;.+-*/%&|~<>=!")        # every other ASCII punctuation is not an SQLite token outside a string or comment
@@ -216,12 +216,47 @@ def pragma_file_problem(line):
     return None
 
 
-def harden(conn):
+# Engine limits on the runner's connection (read back by the selftest: each one must have taken). Name -> value. The defaults of SQLite are far above
+# anything a migration needs (a 1 GB string, a 250M-op program): these keep a hostile or runaway statement inside the engine's own refusal.
+LIMITS = (("LENGTH", 16 * 1024 * 1024),            # longest string / blob / row: a 900 MB randomblob() or printf('%.*c') is refused ("string or blob too big")
+          ("SQL_LENGTH", 4 * 1024 * 1024),         # longest SQL text of one statement
+          ("COMPOUND_SELECT", 100),
+          ("EXPR_DEPTH", 200),
+          ("VDBE_OP", 100000),                     # size of one compiled statement (not how long it runs: that is the wall-clock budget)
+          ("FUNCTION_ARG", 32),
+          ("LIKE_PATTERN_LENGTH", 10000),
+          ("TRIGGER_DEPTH", 100),
+          ("WORKER_THREADS", 0),                   # no helper threads: a sorter cannot outlive the budget
+          ("ATTACHED", 0))                         # ATTACH is refused three times over; this is the engine's own refusal
+
+
+class Budget:
+    """Wall-clock budget of ONE migration file (monotonic clock), enforced by a progress handler (called every 1000 VM ops; returning 1 interrupts the
+    statement with SQLITE_INTERRUPT). `growth_mb` is the allowance of database growth during the file (PRAGMA max_page_count)."""
+    DEFAULT_SECONDS, DEFAULT_GROWTH_MB = 60.0, 256
+
+    def __init__(self, seconds=None, growth_mb=None):
+        self.seconds = self.DEFAULT_SECONDS if seconds is None else seconds
+        self.growth_mb = self.DEFAULT_GROWTH_MB if growth_mb is None else growth_mb
+        self.deadline, self.expired = None, False
+
+    def arm(self): self.expired = False; self.deadline = time.monotonic() + self.seconds
+    def disarm(self): self.deadline = None
+
+    def __call__(self):
+        if self.deadline is not None and time.monotonic() > self.deadline: self.expired = True; return 1
+        return 0
+
+
+def harden(conn, budget=None):
     """Defence in depth on the runner's connection; each call is a no-op where this python or SQLite lacks the API (reported by the return)."""
     done = []
-    for label, fn in (("load_extension off", lambda: conn.enable_load_extension(False)),
-                      ("DEFENSIVE on", lambda: conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)),
-                      ("ATTACH limit 0", lambda: conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0))):
+    steps = [("load_extension off", lambda: conn.enable_load_extension(False)),
+             ("DEFENSIVE on", lambda: conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True))]
+    for name, value in LIMITS:
+        steps.append(("limit " + name, lambda n=name, v=value: conn.setlimit(getattr(sqlite3, "SQLITE_LIMIT_" + n), v)))
+    if budget is not None: steps.append(("progress handler", lambda: conn.set_progress_handler(budget, 1000)))
+    for label, fn in steps:
         try: fn(); done.append(label)
         except (AttributeError, sqlite3.Error): pass
     return done
