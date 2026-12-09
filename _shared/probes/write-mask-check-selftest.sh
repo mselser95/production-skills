@@ -132,5 +132,5 @@ mutate "stdin accepts non-NUL" "s/if b'.0' not in data or not data.endswith(b'.0
 git checkout -q -f --detach "$base"; mkdir -p testdata; echo a > testdata/q.json; git add -A; git commit -qm td; base=$(git rev-parse HEAD); echo b >> testdata/q.json; git add -A; git commit -qm td2
 mutate "no testdata pattern" "s/|testdata)\//)\//g" 0 bash "$mut" --base "$base" --head HEAD
 
-echo "write-mask-check-selftest: $pass passed, $bad failed"
+echo "write-mask-check-selftest: $pass ok, $bad failed"
 [[ $bad -eq 0 ]]
