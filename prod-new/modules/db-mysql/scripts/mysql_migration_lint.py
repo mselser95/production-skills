@@ -65,6 +65,7 @@
 # whether SET foreign_key_checks is restored, `-- ` inside a client-side `\\` command, the version gating of `/*!NNNNN` (it is read as code whatever NNNNN is).
 # Exit: 0 clean / 1 findings or nothing scanned / 2 usage, unreadable file, python3 missing.
 import os, re, sys
+sys.dont_write_bytecode = True   # a lint that imports a sibling must never leave a __pycache__ in the tree it checks
 
 RULES = ("ALGORITHM-MISSING", "LOCK-MISSING", "ALGORITHM-COPY", "ADD-COLUMN-NOT-NULL-NO-DEFAULT", "COLUMN-TYPE-CHANGE", "DROP-WITHOUT-ACK",
          "TRUNCATE-WITHOUT-ACK", "RENAME-WITHOUT-ACK", "DDL-IN-TRANSACTION", "DDL-WITH-DATA", "FK-ADD-COPIES", "ENGINE-CHARSET-CHANGE",

@@ -46,7 +46,7 @@ while [ "$#" -gt 0 ]; do
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
 [ -z "$LIVE" ] || PYARGS=(--live-sh "$@")
-exec python3 -I - "${PYARGS[@]}" <<'PY'
+exec python3 -B -I - "${PYARGS[@]}" <<'PY'
 import sys
 # live_sh(text): the lines of a shell file that can RUN, decided on its STRUCTURE, not on one regex per statement: comments dropped; the body of a heredoc that is only
 # PRINTED (`: <<X`, or cat/echo/printf with no pipe and no redirect on its command line) dropped (one that feeds a command or writes a file stays); the body of a block that

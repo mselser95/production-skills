@@ -20,7 +20,7 @@ sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
 # stamp_first FILE: move the 3 `prom=`/printf/mv lines of backup.sh ahead of the --prepare line (a stamp written before the backup is prepared)
-stamp_first() { python3 - "$1" <<'PYE'
+stamp_first() { python3 -B - "$1" <<'PYE'
 import sys
 p = sys.argv[1]; L = open(p).read().split("\n")
 i = [k for k, l in enumerate(L) if l.startswith("prom=")][0]; blk = L[i:i + 3]; del L[i:i + 3]
@@ -499,8 +499,8 @@ for f in real:
     if len(lost) != REAL.get(f, 0): diffs.append("%s: dropped %d (want %s): %s" % (f, len(lost), REAL.get(f, 0), lost[:3]))
 done(len(CASES), not diffs, "real bootstrap scripts keep every live line" + ("" if not diffs else ": " + "; ".join(diffs)))
 PYE
-LVN=$(python3 -I "$LVPY" count); n=$((n + LVN))
-if [ -z "$CNT" ]; then python3 -I "$LVPY" run "$CHECK" "$T" "$MOD/mysql/bootstrap"; fi
+LVN=$(python3 -B -I "$LVPY" count); n=$((n + LVN))
+if [ -z "$CNT" ]; then python3 -B -I "$LVPY" run "$CHECK" "$T" "$MOD/mysql/bootstrap"; fi
 # ---- the migration lint (scripts/mysql_migration_lint.py): one bad and one good fixture per rule, the tokeniser's evasions, mutants of the lint itself ----
 LINT="$MOD/scripts/mysql_migration_lint.py"; FXD="$MOD/scripts/tests/mysql-ddl-lint-fixtures"
 # lintc NAME EXPECT FILE... : EXPECT is a rule name (the run must exit 1 and print `FAIL <rule> `), `clean` (exit 0, no FAIL), or `exit:N`
@@ -519,7 +519,7 @@ lintx() { local name=$1 want=$2 file=$3; n=$((n+1)); [ -z "$CNT" ] || return 0; 
 # lintm NAME 'old' 'new' EXPECT FILE : the lint with ONE edit must now FAIL the expectation that the real lint meets (so the fixture is what notices the edit)
 # lm_apply OLD NEW FILE: the lint with ONE edit applied to a copy placed like the real one (mysql_cnf.py beside it); sets LM_O / LM_RC; returns 1 when the edit did not apply
 lm_apply() { local d="$T/lintm.$n"; mkdir -p "$d"; cp "$MOD/scripts/mysql_cnf.py" "$d/"; LM_M="$d/mysql_migration_lint.py"
-  python3 -I - "$LINT" "$LM_M" "$1" "$2" <<'PYM' || return 1
+  python3 -B -I - "$LINT" "$LM_M" "$1" "$2" <<'PYM' || return 1
 import sys
 src = open(sys.argv[1]).read()
 if sys.argv[3] not in src: sys.exit(1)
@@ -551,7 +551,7 @@ lintm_selfcheck() { n=$((n+1)); [ -z "$CNT" ] || return 0
 cnfm() { local name=$1 old=$2 new=$3 cnf=$4 want=$5 file=$6; n=$((n+1)); [ -z "$CNT" ] || return 0; local d="$T/cnfm.$n" o rc rc0; mkdir -p "$d"; cp "$LINT" "$MOD/scripts/mysql_cnf.py" "$d/"; printf '%b' "$cnf" > "$d/c.cnf"
   python3 -B -I "$LINT" --server-config="$d/c.cnf" "$file" >/dev/null 2>&1; rc0=$?
   if [ "$rc0" != "$want" ]; then : > "$T/r.$n.bad"; echo "FAIL cnf mutant: $name: the real lint gives rc $rc0, wanted $want"; return; fi
-  if ! python3 -I - "$MOD/scripts/mysql_cnf.py" "$d/mysql_cnf.py" "$old" "$new" <<'PYM'
+  if ! python3 -B -I - "$MOD/scripts/mysql_cnf.py" "$d/mysql_cnf.py" "$old" "$new" <<'PYM'
 import sys
 src = open(sys.argv[1]).read()
 if sys.argv[3] not in src: sys.exit(1)
@@ -660,8 +660,9 @@ lintc "--allow-empty says so and exits 0" exit:0 --allow-empty "$T/emptydir"
 lintc "a missing path is a usage error" exit:2 "$MOD/scripts/tests/no-such-dir"
 # the body splitter's invariant, on every fixture that holds a routine body: what it consumed as control words plus what it emitted for linting is exactly the piece, and the pieces joined by `;` are exactly the body
 n=$((n+1)); if [ -z "$CNT" ]; then
-  if o=$(python3 -I - "$MOD/scripts" "$FXD" 2>&1 <<'PYI'
+  if o=$(python3 -B -I - "$MOD/scripts" "$FXD" 2>&1 <<'PYI'
 import glob, importlib.util, sys
+sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 spec = importlib.util.spec_from_file_location("lint_mod", sys.argv[1] + "/mysql_migration_lint.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 bodies = bad = 0
@@ -686,6 +687,16 @@ if bodies < 20 or bad:
     print("bodies checked:", bodies, "bad:", bad); sys.exit(1)
 PYI
   ); then : > "$T/r.$n.ok"; echo "RED  lint: the body splitter skips no token on any routine body fixture"; else : > "$T/r.$n.bad"; echo "FAIL lint: the body splitter invariant: $(head -c 240 <<<"$o")"; fi; fi
+# the suite must never write into the tree it checks: no bytecode. The lint (imported by a sibling-importing run) sets sys.dont_write_bytecode itself; the guard is proven non-vacuous by the same run WITHOUT it
+pyc_scratch() { local d="$T/pyc.$1"; mkdir -p "$d"; cp "$MOD/scripts/mysql_cnf.py" "$d/"; if [ "$2" = mutant ]; then grep -v 'sys.dont_write_bytecode = True' "$LINT" > "$d/mysql_migration_lint.py"; else cp "$LINT" "$d/"; fi
+  printf '[mysqld]\nlock_wait_timeout = 10\n' > "$d/c.cnf"; python3 -I "$d/mysql_migration_lint.py" --server-config="$d/c.cnf" "$FXD/good/function_return_select.sql" >/dev/null 2>&1; }
+n=$((n+1)); if [ -z "$CNT" ]; then pyc_scratch real real
+  if [ -z "$(find "$T/pyc.real" \( -name __pycache__ -o -name '*.pyc' \))" ]; then : > "$T/r.$n.ok"; echo "RED  lint: run WITHOUT -B (it imports mysql_cnf) leaves no bytecode behind"; else : > "$T/r.$n.bad"; echo "FAIL lint: running the lint without -B left bytecode behind"; fi; fi
+n=$((n+1)); if [ -z "$CNT" ]; then pyc_scratch mut mutant
+  if [ -n "$(find "$T/pyc.mut" \( -name __pycache__ -o -name '*.pyc' \))" ]; then : > "$T/r.$n.ok"; echo "RED  lint mutant: without sys.dont_write_bytecode (and without -B) the import leaves bytecode (so the guard is what prevents it)"; else : > "$T/r.$n.bad"; echo "FAIL lint mutant: dropping the bytecode guard changed nothing"; fi; fi
+n=$((n+1)); if [ -z "$CNT" ]; then mkdir -p "$T/pyc.plant/__pycache__"
+  if [ -n "$(find "$T/pyc.plant" \( -name __pycache__ -o -name '*.pyc' \))" ]; then : > "$T/r.$n.ok"; echo "RED  lint: the bytecode finder sees a planted __pycache__ (control)"; else : > "$T/r.$n.bad"; echo "FAIL lint: the bytecode finder is blind (control)"; fi; fi
+PYC_N=$((n+1)); n=$PYC_N   # judged after every entry point of the suite has run (below)
 lm_control
 lintm_selfcheck
 lintm "comments are no longer comments" 'if c == "#" or (raw.startswith("--", i)' 'if c == "#" and (raw.startswith("--", i)' DROP-WITHOUT-ACK "$FXD/bad/hash_comment_before_statement.sql"
@@ -910,6 +921,7 @@ for jf in "$T"/job.*; do
   if [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -q "^FAIL $rule:" <<<"$o"; then echo "RED  $rule"; : > "$T/r.$id.ok"; else echo "FAIL $rule: stayed green or wrong rule [$(head -c 160 "$T/cmd.$id")]: $(grep -m1 '^FAIL' <<<"$o")"; : > "$T/r.$id.bad"; fi
 done
 
+if [ -z "$(find "$MOD" \( -name __pycache__ -o -name '*.pyc' \))" ]; then : > "$T/r.$PYC_N.ok"; echo "RED  suite: no __pycache__ or *.pyc anywhere under the module tree after every entry point ran"; else : > "$T/r.$PYC_N.bad"; echo "FAIL suite: the suite wrote bytecode into the tree: $(find "$MOD" \( -name __pycache__ -o -name '*.pyc' \) | head -n 3 | tr '\n' ' ')"; fi
 ok=$(find "$T" -maxdepth 1 -name 'r.*.ok' | wc -l | tr -d ' '); bad=$(find "$T" -maxdepth 1 -name 'r.*.bad' | wc -l | tr -d ' ')
 echo "$ok ok, $bad failed"
 [ "$bad" = 0 ] && [ "$ok" = $((n+1)) ]
