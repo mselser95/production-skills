@@ -276,8 +276,10 @@ def problems(text, execute=False):
         p.append("attest does not download fast-lines")
     if "make evidence" not in runs("attest"):
         p.append("attest does not run make evidence")
-    if "/fast/results.tsv" not in runs("attest"):
+    if '/fast/results.tsv"' not in runs("attest"):
         p.append("attest does not merge the fast lines")
+    if "report-unstable" not in runs("attest"):
+        p.append("attest does not name the suites that dirtied the checkout (run-once.sh report-unstable)")
     # the Go build cache of `selftests` (S28): restored everywhere, saved only by shard 0 of a push to master, keyed by content
     st = jobs["selftests"]["steps"]
     def idx(pred):
@@ -410,7 +412,7 @@ mutants = {
     "attest loses if !cancelled()": mutate("needs: [selftests, fast]\n    if: ${{ !cancelled() }}", "needs: [selftests, fast]"),
     "scaffold loses its make check-fast": mutate("stamp-template-provenance.sh\n          make check-fast\n", "stamp-template-provenance.sh\n"),
     "scaffold loses its make coverage": mutate("\n      - name: the scaffold's own coverage ratchet\n        working-directory: ${{ runner.temp }}/scaffold\n        run: make coverage\n", ""),
-    "fast-lines upload loses include-hidden-files": mutate("path: .evidence/results.tsv\n          include-hidden-files: true", "path: .evidence/results.tsv"),
+    "fast-lines upload loses include-hidden-files": mutate(".evidence/results.tsv.unstable\n          include-hidden-files: true", ".evidence/results.tsv.unstable"),
     "attest loses the strict split-mode env": mutate('EVIDENCE_PRE_MAIN_FROM_LINES: "1"', 'EVIDENCE_PRE_MAIN_FROM_LINES: "0"'),
     "gate-cache save runs on an ordinary failure": mutate("if: (success() || (failure() && steps.gatelie.outputs.lie == 'true')) && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache", "if: !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.gatecache"),
     "gate-cache save runs on PRs after a lie": mutate("if: (success() || (failure() && steps.gatelie.outputs.lie == 'true')) && github.event_name == 'push'", "if: (success() || (failure() && steps.gatelie.outputs.lie == 'true'))"),
@@ -468,7 +470,8 @@ mutants = {
     "suite-inputs job is skipped (if: false)": mutate("    runs-on: ubuntu-latest\n    # Every traced row is split across the shards", "    if: false\n    runs-on: ubuntu-latest\n    # Every traced row is split across the shards"),
     "suite-inputs step loses its exit status (mapfile + process substitution)": ("EXEC", mutate('exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}"', 'mapfile -t suites < <(bash scripts/suite-inputs-ci.sh "${args[@]}" --list)\n          if [ "${#suites[@]}" -eq 0 ]; then echo none; exit 0; fi\n          bash scripts/suite-inputs-check.sh "${suites[@]}"')),
     "fast stops running check-fast": mutate("          make check-fast\n", "          true\n"),
-    "fast stops uploading its lines": mutate("name: fast-lines\n          path: .evidence/results.tsv", "name: fast-lines-x\n          path: .evidence/results.tsv"),
+    "fast stops uploading its lines": mutate("name: fast-lines\n          path: |", "name: fast-lines-x\n          path: |"),
+    "attest stops naming the unstable suites": mutate("scripts/run-once.sh report-unstable", "true"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])

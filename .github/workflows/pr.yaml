@@ -203,6 +203,7 @@ jobs:
           name: shard-${{ matrix.shard }}
           path: |
             .evidence/results.tsv
+            .evidence/results.tsv.unstable
             .evidence/cache-hits.tsv
             .evidence/cache-keys.tsv
             .evidence/cache-counts.tsv
@@ -337,7 +338,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fast-lines
-          path: .evidence/results.tsv
+          path: |
+            .evidence/results.tsv
+            .evidence/results.tsv.unstable
           include-hidden-files: true
           if-no-files-found: error
 
@@ -434,6 +437,15 @@ jobs:
           fi
           cat "$f" >> .evidence/results.tsv
           echo "merged $n shards plus the fast lines, $(wc -l < .evidence/results.tsv) lines"
+
+      # DIAGNOSTICS ONLY, never a verdict: a suite that dirtied the checkout is recorded +unstable and loses its count, which
+      # `make evidence` later reports as NO-COUNT without saying why. Name the suite, the shard and the paths HERE, before that line.
+      - name: name the suites that dirtied the checkout (+unstable)
+        run: |
+          args=()
+          for i in $(seq 0 $((EVIDENCE_SHARDS - 1))); do args+=("shard-$i=$RUNNER_TEMP/shards/shard-$i/results.tsv.unstable"); done
+          args+=("fast=$RUNNER_TEMP/fast/results.tsv.unstable")
+          bash scripts/run-once.sh report-unstable "${args[@]}"
 
       # End-to-end on the installer itself, into a throwaway config dir, so the
       # TCB manifest and the staleness branch are exercised rather than assumed.

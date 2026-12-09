@@ -456,6 +456,27 @@ fi_commit() { # ref, message, from-mark-or-empty, files as "path=content" ...
 echo dirty >>"$WT/base.txt"
 echo scratch >"$WT/scratch.txt"
 
+# _bound.py: every helper's bounded wait goes through it. A timeout NAMES the helper and the bound on stderr ("HELPER TIMEOUT: ...") before the
+# exception propagates (a helper that catches TimeoutExpired reports its own `hang` result; one that does not dies with the traceback AND this line), and
+# HELPER_TIMES=<file> appends `<site> <seconds>` per wait, which is how the bounds below were measured.
+cat >"$S/_bound.py" <<'PYEOF'
+import os, subprocess, sys, time
+
+LOG = os.environ.get("HELPER_TIMES")
+
+
+def call(site, secs, fn):  # fn: p.communicate or p.wait
+    t0 = time.time()
+    try:
+        return fn(timeout=secs)
+    except subprocess.TimeoutExpired:
+        sys.stderr.write("HELPER TIMEOUT: %s did not finish within %s s\n" % (site, secs))
+        raise
+    finally:
+        if LOG:
+            with open(LOG, "a") as fh:
+                fh.write("%s %.2f\n" % (site, time.time() - t0))
+PYEOF
 cat >"$S/verify.sh" <<'EOF'
 #!/bin/sh
 [ -n "${COUNT:-}" ] && echo x >>"$COUNT"
@@ -1607,6 +1628,8 @@ CUR='' STK='' # the loop entered sections without running their blocks
 if [ -n "$NEW" ]; then
 cat >"$S/helper.py" <<'PYEOF'
 import hashlib, json, os, random, signal, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _bound
 
 G = os.environ["REAL_GIT"]
 
@@ -1706,7 +1729,7 @@ def main():
                     early = not os.path.exists(ready)  # the handlers are not installed yet
                     p.send_signal(sig)
                     sent = True
-            out = p.communicate(timeout=60)[0].decode("utf-8", "replace")
+            out = _bound.call("sweep helper tool run", 60, p.communicate)[0].decode("utf-8", "replace")
             return p.returncode, (sent, early), time.time() - t0, out
 
         def drop_branches():
@@ -2294,7 +2317,16 @@ if sec sweep; then
 need_ac
 NSW=4
 [ -n "${TRAIN_ORACLE_FULL:-}" ] && NSW=20
-SWO=$("${HELPER[@]}" sweep "$SCRIPT" "$AC" "$S/tmp" "$NSW" 7 'sleep 0.05; sh '"$S"'/verify.sh' "$S/logs" hg hx hms g2)
+SWO=$("${HELPER[@]}" sweep "$SCRIPT" "$AC" "$S/tmp" "$NSW" 7 'sleep 0.05; sh '"$S"'/verify.sh' "$S/logs" hg hx hms g2 2>&1); SWRC=$?
+# the helper's exit status and stderr are READ: a helper that died (a timeout on a starved runner, a crash) leaves fewer result lines, and the loop below
+# would credit only those and report 0 failed. The number of result lines is known before it runs: NSW of them and one HITS line.
+SWPASS=0; SWHITS=0
+while IFS= read -r ol; do
+    case $ol in PASS*|FAIL*) SWPASS=$((SWPASS + 1)) ;; HITS*) SWHITS=$((SWHITS + 1)) ;; esac
+done <<<"$SWO"
+SWWHY=""
+case $SWO in *"HELPER TIMEOUT: "*) SWWHY=" -- ${SWO#*HELPER TIMEOUT: }"; SWWHY=${SWWHY%%$'\n'*} ;; esac
+check "sweep: the helper ran to its end (exit 0, $NSW result lines, one HITS line; got exit $SWRC, $SWPASS result line(s), $SWHITS HITS)$SWWHY" eq "$SWRC:$SWPASS:$SWHITS" "0:$NSW:1"
 while IFS= read -r ol; do
     case $ol in
     PASS*) ok ;;
@@ -2502,6 +2534,8 @@ if subsec newcf; then
 # the signal (the shell's $? hides that difference, so a python driver reads the real returncode)
 cat >"$S/early.py" <<'PYEOF'
 import os, signal, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _bound
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from errmarks import bad_stderr
@@ -2522,7 +2556,7 @@ else:
 for one in sig.split("+"):  # "TERM+INT": two different signals back to back; want = "143,130" (either is fine)
     p.send_signal(getattr(signal, "SIG" + one))
 try:
-    out, _ = p.communicate(timeout=20)
+    out, _ = _bound.call("early.py", 20, p.communicate)
     rc = p.returncode
 except subprocess.TimeoutExpired:
     p.kill()
@@ -2553,6 +2587,8 @@ done
 # signals sent. Which n wins is reported as a note, not asserted.
 cat >"$S/early2.py" <<'PYEOF'
 import collections, os, signal, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _bound
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from errmarks import bad_stderr
@@ -2582,7 +2618,7 @@ for order in ("HUP+INT", "INT+HUP", "INT+TERM", "TERM+INT"):
         time.sleep(0.001)
         p.send_signal(getattr(signal, "SIG" + sent[1]))
         try:
-            _, err = p.communicate(timeout=20)
+            _, err = _bound.call("early2.py", 20, p.communicate)
             rc = p.returncode
         except subprocess.TimeoutExpired:
             p.kill()
@@ -2610,6 +2646,8 @@ check "early: two different signals 1 ms apart (4 orders x 5): every run exits 1
 # is registered; the signal must end in exit 128+n, kill that child, and leave no itrain-* (settled 1.3 s).
 cat >"$S/hold.py" <<'PYEOF'
 import os, signal, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _bound
 
 script, repo, hold, sig, tmpdir, wt = sys.argv[1:7]
 env = dict(os.environ, TRAIN_SELFTEST="1", TRAIN_TEST_HOLD_FILE=hold, TMPDIR=tmpdir)
@@ -2627,7 +2665,7 @@ else:
 for one in sig.split("+"):
     p.send_signal(getattr(signal, "SIG" + one))
 try:
-    rc = p.wait(timeout=20)
+    rc = _bound.call("hold.py", 20, p.wait)
 except subprocess.TimeoutExpired:
     p.kill()
     rc = "hang"
@@ -2695,6 +2733,8 @@ if subsec newch; then
 # blocks it on a file nobody creates, so the hard timeout kills it before it can write whatever the parent's stalls.
 cat >"$S/deliv.py" <<'PYEOF'
 import json, os, random, shutil, signal, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _bound
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from errmarks import bad_stderr
@@ -2740,7 +2780,7 @@ def tool(extra_env, sig, delay, anchor=None):
                 p.send_signal(getattr(signal, "SIG" + one))
     dead = False
     try:
-        out, err = p.communicate(timeout=float(os.environ.get("DELIV_DEADLINE") or 60))
+        out, err = _bound.call("deliv.py case", float(os.environ.get("DELIV_DEADLINE") or 60), p.communicate)
     except subprocess.TimeoutExpired:  # a hang is a RED of its own, reported by this deadline
         p.kill()
         out, err = p.communicate()
@@ -2931,7 +2971,7 @@ elif mode == "kill9":  # SIGKILL in the delivery pause: only what --help promise
             break
         time.sleep(0.0005)
     p.kill()
-    p.communicate(timeout=30)
+    _bound.call("deliv.py kill9", 30, p.communicate)
     time.sleep(1.5)  # update-ref (its own session, delayed 0.8 s by the hook) may still finish: both outcomes allowed
     rs = refs()
     for r in rs:
@@ -2948,7 +2988,7 @@ elif mode == "pipe":  # the reader closes stdout before the tool writes: no trac
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env)
     p.stdout.close()
     err = p.stderr.read().decode("utf-8", "replace")
-    p.wait(timeout=60)
+    _bound.call("deliv.py pipe", 60, p.wait)
     rs = refs()
     for r in rs:
         subprocess.run([G, "-C", caller, "update-ref", "-d", "refs/heads/" + r.split()[0]], check=True)
@@ -2968,7 +3008,7 @@ elif mode == "early":  # a signal 0-30 ms after spawn, maybe inside CPython's ow
         time.sleep(0 if i == 0 else rng.uniform(0, 0.03))
         if p.poll() is None:
             p.send_signal(signal.SIGINT)
-        out = p.communicate(timeout=60)[0].decode("utf-8", "replace")
+        out = _bound.call("deliv.py early", 60, p.communicate)[0].decode("utf-8", "replace")
         if p.returncode in (0, 1):
             verdicts += 1
             try:
