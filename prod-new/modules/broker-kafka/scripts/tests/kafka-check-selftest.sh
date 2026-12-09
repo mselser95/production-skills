@@ -107,6 +107,9 @@ keep observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaOf
 mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitions"' "description: |${NL}                runbook_url: \"RUNBOOK.md#KafkaUnderReplicatedPartitions\""
 mut EXPORTER-LP compose.observability.yml '--sasl.username=exporter' '--sasl.username=admin'
 mut CI-WIRED Makefile 'test rules' 'tst rules'
+mut VERIFY-LIVE Makefile 'verify: check-fast test' 'verify: check-fast test live'
+mut VERIFY-LIVE Makefile 'verify: check-fast test' "verify: check-fast test${NL}	bash \$(ROOT)/scripts/kafka-live.sh"
+mut VERIFY-LIVE Makefile 'live:' 'livex:'
 mut CI-WIRED Makefile 'check-fast:' "check-fast:${NL}	bash ../scripts/kafka-check.sh .. --skip-conf"
 mut COMPOSE-F compose.override.yml '' 'services: {kafka: {environment: {X: y}}}'
 mut COMPOSE-F Makefile 'config -q' '-f evil.yml config -q'

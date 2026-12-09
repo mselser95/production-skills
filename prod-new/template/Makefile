@@ -425,6 +425,14 @@ ACCEPTANCE_AUDIT_COVER_DIR ?= .prod/coverage
 # 30m, for a suite that builds and starts binaries; it applies in both modes.
 ACCEPTANCE_AUDIT_BINARY_COVER_ENV ?=
 ACCEPTANCE_AUDIT_TIMEOUT ?=
+# ACCEPTANCE_AUDIT_TAGS (a go build tag list, [A-Za-z0-9_,.]) and ACCEPTANCE_AUDIT_PKGS (space-separated
+# go package patterns) name the acceptance suite the target runs: `go test -tags=<TAGS> <PKGS>`.
+# The defaults are the template's own example suite. A repo whose e2e suite lives elsewhere (say
+# `-tags=calcrash ./tests/calcrash/...`) sets both in this Makefile; the vendored selftest reads
+# them from the Makefile under test. In binary mode the directory part of every PKGS pattern also
+# counts as a test-support package (like internal/e2e*/), so it never satisfies "the service was measured".
+ACCEPTANCE_AUDIT_TAGS ?= integration
+ACCEPTANCE_AUDIT_PKGS ?= ./internal/e2e/...
 # These values reach the recipe as DATA, never as shell text. FLOOR and EXCLUDES are
 # exported and read in the recipe only as "$$ACCEPTANCE_AUDIT_FLOOR" and
 # "$$ACCEPTANCE_AUDIT_EXCLUDES", so a quote, $(...), backtick or newline in them is
@@ -437,7 +445,7 @@ _aa_unsafe = $(or $(findstring ",$(1)),$(findstring ',$(1)),$(findstring $$,$(1)
 # here (changed-line-coverage.sh still refuses e.g. ':/x' later); any entry that is not a pathspec at all
 # (a bare '*.go') is refused BEFORE go test starts, with the script's own wording.
 # Entries are whitespace-separated; an entry cannot contain spaces (the recipe and the script both split on IFS).
-export ACCEPTANCE_AUDIT_FLOOR ACCEPTANCE_AUDIT_EXCLUDES ACCEPTANCE_AUDIT_BINARY_COVER_ENV ACCEPTANCE_AUDIT_TIMEOUT
+export ACCEPTANCE_AUDIT_FLOOR ACCEPTANCE_AUDIT_EXCLUDES ACCEPTANCE_AUDIT_BINARY_COVER_ENV ACCEPTANCE_AUDIT_TIMEOUT ACCEPTANCE_AUDIT_TAGS ACCEPTANCE_AUDIT_PKGS
 acceptance-audit: override ACCEPTANCE_AUDIT_COVER_DIR := $(if $(call _aa_unsafe,$(ACCEPTANCE_AUDIT_COVER_DIR)),__unsafe_cover_dir__,$(ACCEPTANCE_AUDIT_COVER_DIR))
 acceptance-audit:
 	@set -e; PROFILE="$(ACCEPTANCE_AUDIT_COVER_DIR)/acceptance.out"; BASE="$${CHANGED_LINE_COVERAGE_BASE:-origin/main}"; EXCL="$$ACCEPTANCE_AUDIT_EXCLUDES"; FLOOR="$$ACCEPTANCE_AUDIT_FLOOR"; n=0; \
@@ -446,6 +454,12 @@ acceptance-audit:
 	  BENV="$$ACCEPTANCE_AUDIT_BINARY_COVER_ENV"; TMO="$$ACCEPTANCE_AUDIT_TIMEOUT"; \
 	  case "$$BENV" in '') ;; [!A-Za-z_]*|*[!A-Za-z0-9_]*) echo "acceptance-audit: FAIL -- ACCEPTANCE_AUDIT_BINARY_COVER_ENV is not a plain environment variable name"; exit 1;; esac; \
 	  case "$$TMO" in '') ;; *[!0-9smh]*|[!0-9]*|*[smh]?*|*[0-9]) echo "acceptance-audit: FAIL -- ACCEPTANCE_AUDIT_TIMEOUT is not a duration like 30m"; exit 1;; esac; \
+	  TAGS="$$ACCEPTANCE_AUDIT_TAGS"; PKGS="$$ACCEPTANCE_AUDIT_PKGS"; \
+	  case "$$TAGS" in ''|*[!A-Za-z0-9_,.]*) echo "acceptance-audit: FAIL -- ACCEPTANCE_AUDIT_TAGS is not a plain build tag list"; exit 1;; esac; \
+	  case "$$PKGS" in ''|*[!A-Za-z0-9_./\ -]*|-*|*\ -*|../*|*/../*|*/..) echo "acceptance-audit: FAIL -- ACCEPTANCE_AUDIT_PKGS is not a plain list of package patterns"; exit 1;; esac; \
+	  TSUP='_test\.go$$|/testdata/|/internal/e2e[^/]*/'; \
+	  for pk in $$PKGS; do d="$${pk#./}"; d="$${d%/...}"; d="$${d%/}"; { [ -n "$$d" ] && [ "$$d" != "." ]; } || continue; \
+	    TSUP="$$TSUP|/$$(printf %s "$$d" | sed 's/[.]/\\./g')/"; done; \
 	  for s in acceptance/*.yaml; do [ -f "$$s" ] && n=$$((n+1)); done; \
 	  if [ "$$n" -eq 0 ]; then echo "acceptance-audit: 0 specs -- nothing to audit yet"; exit 0; fi; \
 	  set -f; set --; for e in $$EXCL; do case "$$e" in \
@@ -463,15 +477,15 @@ acceptance-audit:
 	  if [ -n "$$BENV" ]; then \
 	    case "$(ACCEPTANCE_AUDIT_COVER_DIR)" in /*) COVDIR="$(ACCEPTANCE_AUDIT_COVER_DIR)/binary";; *) COVDIR="$$(pwd)/$(ACCEPTANCE_AUDIT_COVER_DIR)/binary";; esac; \
 	    rm -rf "$$COVDIR"; mkdir -p "$$COVDIR"; \
-	    env "$$BENV=$$COVDIR" go test -count=1 -tags=integration "$$@" ./internal/e2e/...; \
+	    env "$$BENV=$$COVDIR" go test -count=1 -tags="$$TAGS" "$$@" $$PKGS; \
 	    [ -n "$$(find "$$COVDIR" -type f -name 'covcounters.*' | head -n 1)" ] || { echo "acceptance-audit: FAIL -- no coverage counters were written: the service binary was not instrumented (or no process exited normally)"; exit 1; }; \
 	    go tool covdata textfmt -i="$$COVDIR" -o="$$PROFILE" || { echo "acceptance-audit: FAIL -- go tool covdata textfmt exited non-zero: the binary coverage counters could not be converted"; exit 1; }; \
 	  fi; \
 	  [ -n "$$BENV" ] || \
-	  go test -count=1 -tags=integration "$$@" -coverpkg=./... -coverprofile="$$PROFILE" ./internal/e2e/...; \
+	  go test -count=1 -tags="$$TAGS" "$$@" -coverpkg=./... -coverprofile="$$PROFILE" $$PKGS; \
 	  [ -s "$$PROFILE" ] || { echo "acceptance-audit: FAIL -- acceptance run wrote no coverage profile (nothing was measured)"; exit 1; }; \
 	  if [ -n "$$BENV" ]; then \
-	    if ! grep -v '^mode:' "$$PROFILE" | cut -d: -f1 | grep -Ev '_test\.go$$|/testdata/|/internal/e2e[^/]*/' | grep -q .; then \
+	    if ! grep -v '^mode:' "$$PROFILE" | cut -d: -f1 | grep -Ev "$$TSUP" | grep -q .; then \
 	      echo "acceptance-audit: FAIL -- the profile names no file outside the test-support packages: the service was not measured"; exit 1; fi; fi; \
 	  rc=0; out=$$(CHANGED_LINE_EXTRA_EXCLUDES="$$EXCL" COVERAGE_OUT="$$PROFILE" CHANGED_LINE_COVERAGE_BASE="$$BASE" bash scripts/changed-line-coverage.sh 2>&1) || rc=$$?; echo "$$out"; \
 	  [ "$$rc" -eq 0 ] || { echo "acceptance-audit: FAIL -- changed-line-coverage.sh exited $$rc"; exit 1; }; \

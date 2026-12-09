@@ -6,7 +6,8 @@ Apache Kafka 4.4.0, KRaft only, pinned by digest in `image.lock`. Everything run
 |---|---|
 | `make check-fast` | `scripts/kafka-check.sh` (pins, secure config, secrets, parity), topics-as-code check, `promtool check/test rules`, `buf lint` + `buf format`, `docker compose config -q`, shellcheck |
 | `make test` | `scripts/tests/kafka-check-selftest.sh`: one mutation per rule, each RED with a green control |
-| `make verify` | both of the above + `scripts/kafka-live.sh` (real broker, SCRAM, ACLs, idempotent producer, exporters) |
+| `make verify` | both of the above; what CI runs per unit, well under two minutes |
+| `make live` | `scripts/kafka-live.sh` (real broker, SCRAM, ACLs, idempotent producer, exporters); minutes, run it by hand before a release or after a change to the broker config; never part of `verify` |
 
 ## Shape
 - **Dev** (`compose.yml`): ONE combined node. SASL_SSL + SCRAM-SHA-512 on the client port, mTLS on the controller and inter-broker

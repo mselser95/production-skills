@@ -4,7 +4,7 @@ cite: paper:queues-databases
 evidence: moderate
 thresholds: derived
 decision: whether to use a table in the primary database as the queue or outbox before adding a broker
-tools: db-postgres
+tools: db-postgres, queue-postgres-jobs
 related: log-vs-queue-messaging, stream-processing-semantics, change-data-capture, deadlock-avoidance-and-lock-ordering, poison-message-and-dead-letter-policy, job-queue-priority-lanes-and-leases, delayed-and-scheduled-delivery, outbox-relay-delivery-contract, durable-stream-consumer-groups-vs-broker
 ---
 ## When
@@ -13,7 +13,7 @@ Scale: A table queue is a sound first choice below roughly 1000 jobs per second;
 ## Choose
 - Write the job row in the same transaction as the business change (transactional outbox), so the job is enqueued with the state change. [cite: paper:queues-databases] [tools: db-postgres]
 - Let a relay publish the committed rows later (the outbox pattern). [own: the relay is our pattern, not argued by the cited paper] [tools: db-postgres]
-- Claim rows with a skip-locked style select and a lease column (claimed_until), commit the claim, run the work, then mark done; a reaper reclaims expired leases. When the effect is inside the same database, mark done in the same transaction instead. [own: standard practice for competing consumers on one table] [tools: db-postgres]
+- Claim rows with a skip-locked style select and a lease column (claimed_until), commit the claim, run the work, then mark done; a reaper reclaims expired leases. When the effect is inside the same database, mark done in the same transaction instead. [own: standard practice for competing consumers on one table] [tools: db-postgres, queue-postgres-jobs]
 - Add a partial index on unpublished rows so the claim stays cheap as the table grows. [own: keeps the claim scan small] [tools: db-postgres]
 - Keep per-key order across several relays by claiming a row only when no earlier unpublished row of its key exists, and read only rows whose inserting transaction is older than every open one, because ids are handed out at insert and not at commit. [own: a later id can commit first, and a cursor on id then skips the earlier row for good] [tools: db-postgres]
 - Give every message a stable id and make handlers idempotent, because the relay and workers can repeat. [cite: paper:idempotence-not-medical-condition]

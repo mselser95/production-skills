@@ -1571,7 +1571,10 @@ bkcheck() {
   fl="$(grep -E "${cmd}(pg_dump|pg_restore)[[:space:]]" <<<"$code")"
   bk_t="$(sed 's/--no-password//' <<<"$fl")"
   if grep -qiE '://|pass|\$pw|\$\(cat|PGPASSWORD' <<<"$bk_t"; then echo "BK-ARGV: a password-like token on a pg_dump/pg_restore command line"; bkf=1; fi
-  grep -qE '^[0-9]+:[[:space:]]*export PGPASSWORD[[:space:]]*$' <<<"$code" || { echo "BK-ENV: the password is not handed over by 'export PGPASSWORD'"; bkf=1; }
+  grep -qE '^[0-9]+:[[:space:]]*export PGPASSFILE[[:space:]]*$' <<<"$code" || { echo "BK-ENV: the password is not handed over by 'export PGPASSFILE' (a 0600 password file)"; bkf=1; }
+  grep -qE '^[0-9]+:[[:space:]]*pgpass_dir="\$\(mktemp -d\)"[[:space:]]*$' <<<"$code" || { echo "BK-ENV: the password file is not in a private directory made by 'mktemp -d'"; bkf=1; }
+  grep -qE '^[0-9]+:[[:space:]]*trap .*rm -rf "\$pgpass_dir"' <<<"$code" || { echo "BK-ENV: no exit trap removes the password directory"; bkf=1; }
+  if grep -q 'PGPASSWORD' <<<"$code"; then echo "BK-ENV: PGPASSWORD in backup.sh (the password must never be in the environment)"; bkf=1; fi
   # verify before the stamp: non-empty, and pg_restore --list
   grep -qE '^[0-9]+:[[:space:]]*\[ -s "\$dump_tmp" \]' <<<"$code" || { echo "BK-VERIFY: no non-empty check of the archive"; bkf=1; }
   grep -qE "${cmd}pg_restore[[:space:]]+--list[[:space:]]" <<<"$code" || { echo "BK-VERIFY: no command-position 'pg_restore --list'"; bkf=1; }
@@ -1683,7 +1686,7 @@ bkm() { defer bkm_run "$@"; }
 bkg() { defer bkg_run "$@"; }
 expect_ok "backup: the text checks are green on the real roles.sql, backup.sh, 10-roles.sh and compose.yml" bkcheck "$bkctl"
 BS="bootstrap/backup.sh"; BR="bootstrap/roles.sql"; BY="compose.yml"
-TRAP="trap 'rm -f \"\$dump_tmp\" \"\$prom_tmp\"' EXIT"$'\n'
+TRAP="trap 'rm -f \"\$dump_tmp\" \"\$prom_tmp\"; [ -z \"\$pgpass_dir\" ] || rm -rf \"\$pgpass_dir\"' EXIT"$'\n'
 STAMPLINE="printf 'postgres_backup_last_success_timestamp_seconds 0\\n' > \"\$prom_tmp\""$'\n'
 # -- ordering: the stamp is the LAST thing, and only the real command line counts
 bkm "backup.sh: a stamp written BEFORE the dump" "BK-ORDER" "$BS" "$TRAP" "$TRAP$STAMPLINE"
@@ -1713,6 +1716,11 @@ bkm "backup.sh: the stamp written without the newline" "BK-STAMP" "$BS" 'timesta
 # -- the password never in argv
 bkm "backup.sh: the password on the dump command line (URI)" "BK-ARGV" "$BS" '--file="$dump_tmp"' '--file="$dump_tmp" --dbname="postgresql://app_backup:$PGPASSWORD@db/app"'
 bkm "backup.sh: the password on the dump command line (keyword string)" "BK-ARGV" "$BS" '--file="$dump_tmp"' '--file="$dump_tmp" "dbname=app password=$PGPASSWORD"'
+# -- the password never in the environment (PGPASSFILE on a 0600 file in a private directory, removed by the trap)
+bkm "backup.sh: PGPASSWORD reintroduced (the password in the environment)" "BK-ENV" "$BS" 'export PGPASSFILE' $'export PGPASSFILE\nPGPASSWORD=x\nexport PGPASSWORD'
+bkm "backup.sh: the PGPASSFILE export dropped" "BK-ENV" "$BS" $'export PGPASSFILE\n' ''
+bkm "backup.sh: the password directory made without mktemp -d" "BK-ENV" "$BS" 'pgpass_dir="$(mktemp -d)"' 'pgpass_dir=/tmp/pgpass'
+bkm "backup.sh: the exit trap no longer removes the password directory" "BK-ENV" "$BS" '; [ -z "$pgpass_dir" ] || rm -rf "$pgpass_dir"' ''
 # -- roles.sql
 bkm "roles.sql: app_backup given REPLICATION" "BK-ROLE" "$BR" 'ALTER ROLE app_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION' 'ALTER ROLE app_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE REPLICATION'
 bkm "roles.sql: a write grant to app_backup" "BK-GRANT" "$BR" 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;' $'GRANT SELECT ON ALL SEQUENCES IN SCHEMA app TO app_backup;\nGRANT INSERT ON ALL TABLES IN SCHEMA app TO app_backup;'
@@ -1893,6 +1901,39 @@ if [[ -r $workflow ]]; then
   vmut "db-ci-wired: the change-detection equality pin removed (path typo passes)" "$ciwired" 'if {k: v for k, v in _ch.items() if k != "name"} != CHANGED_PIN:' 'if False:' ciw_refuses "$WCB"
   vmut "db-ci-wired: the gate-if-reads-that-step rule removed (a late change-detection step passes)" "$ciwired" '    if (_ref and _ref != [CHANGED_ID]) or cands[0] > first:' '    if False:' ciw_refuses "$WCD"
 else flunk "CI wiring pin" "cannot read $workflow"; fi
+
+sect "no PGPASSWORD in a shipped file"
+# STATIC RULE: no file of the module names the environment variable PGPASSWORD (assignment, `export`, `docker -e`, or prose that
+# tells an adopter to do it): a process environment is readable (/proc/PID/environ, `docker inspect`, an env dump in a log) and
+# argv is readable by `ps`. A password reaches a client through a 0600 PGPASSFILE in a private directory. The ONLY exemption is
+# this selftest, which has to NAME the token to prove the rule (exact path, not a basename or a glob). NOT covered: a variable
+# that is built up to the name at run time, and a client that takes the password from a different channel (a URI on argv is
+# BK-ARGV's rule for backup.sh only).
+PGW_EXEMPT="scripts/tests/db-observability-selftest.sh"
+pgw_scan() { # DIR: one line per non-exempt file under DIR that names PGPASSWORD (grep -I skips binaries)
+  local p
+  while IFS= read -r p; do
+    p="${p#./}"
+    [[ " $PGW_EXEMPT " == *" $p "* ]] || echo "PGW-ENV: $p names PGPASSWORD (use a 0600 PGPASSFILE in a private directory; the environment and argv are readable)"
+  done < <(cd "$1" && grep -rIl --exclude-dir=.git 'PGPASSWORD' . | sort)
+}
+pgw_out="$(pgw_scan "$modroot")"
+if [[ -z $pgw_out ]]; then pass "no shipped file of the module names PGPASSWORD (only $PGW_EXEMPT is exempt)"; else flunk "PGPASSWORD in a shipped file" "$(tr '\n' ' ' <<<"$pgw_out")"; fi
+pgw_t="$tmp/pgw"; mkdir -p "$pgw_t/db/bootstrap" "$pgw_t/scripts/tests" "$pgw_t/other/scripts/tests"
+cp "$dbdir/bootstrap/backup.sh" "$pgw_t/db/bootstrap/backup.sh"
+if [[ -z "$(pgw_scan "$pgw_t")" ]]; then pass "PGPASSWORD rule control: the real backup.sh is green"; else flunk "PGPASSWORD rule control: the real backup.sh is not green"; fi
+for pgw_m in 'PGPASSWORD=x psql' 'export PGPASSWORD' 'PGPASSWORD psql' 'docker exec -e PGPASSWORD=x db psql' 'PGPASSWORD="$(cat f)" psql'; do
+  cp "$dbdir/bootstrap/backup.sh" "$pgw_t/db/bootstrap/backup.sh"; printf '%s\n' "$pgw_m" >> "$pgw_t/db/bootstrap/backup.sh"
+  if [[ "$(pgw_scan "$pgw_t")" == *"PGW-ENV: db/bootstrap/backup.sh"* ]]; then pass "mutation: backup.sh gains '$pgw_m' -> RED"; else flunk "mutation: backup.sh gains '$pgw_m' stayed green"; fi
+done
+cp "$dbdir/bootstrap/backup.sh" "$pgw_t/db/bootstrap/backup.sh"
+printf 'docker compose exec db sh -c %s\n' "'PGPASSWORD=x psql'" > "$pgw_t/db/bootstrap/README.md"
+if [[ "$(pgw_scan "$pgw_t")" == *"PGW-ENV: db/bootstrap/README.md"* ]]; then pass "mutation: a README telling adopters to use PGPASSWORD -> RED"; else flunk "mutation: a README naming PGPASSWORD stayed green"; fi
+rm -f "$pgw_t/db/bootstrap/README.md"
+echo 'PGPASSWORD=x' > "$pgw_t/scripts/tests/db-observability-selftest.sh"
+if [[ -z "$(pgw_scan "$pgw_t")" ]]; then pass "the named exemption (this selftest, exact path) is green"; else flunk "the named exemption is not honoured"; fi
+echo 'PGPASSWORD=x' > "$pgw_t/other/scripts/tests/db-observability-selftest.sh"
+if [[ "$(pgw_scan "$pgw_t")" == *"PGW-ENV: other/scripts/tests/db-observability-selftest.sh"* ]]; then pass "the exemption is the exact path: the same basename elsewhere is RED"; else flunk "the exemption matches by basename"; fi
 
 sect "deferred jobs (pool of ${SELFTEST_JOBS:-4})"
 flush_jobs

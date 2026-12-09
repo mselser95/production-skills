@@ -127,6 +127,9 @@ case_ alerts-metric        $RU 's/pulsar_storage_size/pulsar_storage_sizex/' 'RE
 case_ alerts-too-few       $RU '/alert: PulsarBacklogGrowing/,$d' 'RED alerts: 1 alert rules'
 # makefile, readme, shell, live lane, manifest, files
 case_ makefile-target      pulsar/Makefile 's/^verify:/verifyx:/' 'RED makefile: target verify missing'
+case_ verify-live-prereq   pulsar/Makefile 's/^verify: check-fast test$/verify: check-fast test live/' 'RED verify-live: Makefile: verify runs the live lane'
+case_ verify-live-recipe   pulsar/Makefile 's/^verify: check-fast test$/verify: check-fast test\n\tbash $(ROOT)\/scripts\/pulsar-live.sh/' 'RED verify-live: Makefile: verify runs the live lane'
+case_ live-target-gone     pulsar/Makefile 's/^live:/livex:/' 'RED verify-live: Makefile: no `live` target'
 case_ readme-nodo          $RD 's/^## What this does not do/## Limits/' 'RED readme'
 case_ readme-schema        $RD 's/Schema registry/Registry/g' 'RED readme: README.md does not cover: Schema registry'
 case_ shell-set-u          $LV 's/^set -uo pipefail/: nothing/' 'RED shell: scripts/pulsar-live.sh has no `set -u`'

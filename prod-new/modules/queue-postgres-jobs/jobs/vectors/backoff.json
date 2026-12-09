@@ -1,0 +1,10 @@
+{"base_ms": 5000, "cap_ms": 3600000, "cases": [
+  {"attempt": 1, "r_ppm": 0, "want_ms": 2500},
+  {"attempt": 1, "r_ppm": 999999, "want_ms": 4999},
+  {"attempt": 2, "r_ppm": 500000, "want_ms": 7500},
+  {"attempt": 3, "r_ppm": 0, "want_ms": 10000},
+  {"attempt": 10, "r_ppm": 0, "want_ms": 1280000},
+  {"attempt": 11, "r_ppm": 0, "want_ms": 1800000},
+  {"attempt": 11, "r_ppm": 999999, "want_ms": 3599998},
+  {"attempt": 1000000, "r_ppm": 0, "want_ms": 1800000}
+]}
