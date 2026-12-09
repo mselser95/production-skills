@@ -1,0 +1,7 @@
+# The metrics the alerts read, and who emits them. A worker or sidecar exports them; nothing here assumes a particular library.
+jobs_oldest_ready_age_seconds	gauge{queue}	SELECT queue, oldest_ready_age_seconds FROM jobs.ready_age   (scrape every 30 s; a queue with no ready job has no row: export 0)
+jobs_ready	gauge{queue}	SELECT queue, ready FROM jobs.ready_age
+jobs_scheduled	gauge{queue}	SELECT queue, scheduled FROM jobs.ready_age
+jobs_dead_total	counter{queue}	+1 where a worker's jobs.fail returns 'dead', and +1 per 'dead' row of jobs.reap()
+jobs_lease_expired_total	counter{queue}	+1 per row jobs.reap() returns, whatever its new_state
+jobs_handler_seconds	histogram{queue,kind}	the handler's wall time; size the lease from its p99 (OPERATIONS.md, "Lease and heartbeat sizing")

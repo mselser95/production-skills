@@ -1,0 +1,8 @@
+{"reap": [
+  {"state": "running", "attempts": 1, "max_attempts": 5, "lease_until": 1000, "now": 1000, "want": null},
+  {"state": "running", "attempts": 1, "max_attempts": 5, "lease_until": 1000, "now": 1001, "want": "ready"},
+  {"state": "running", "attempts": 5, "max_attempts": 5, "lease_until": 1000, "now": 1001, "want": "dead"},
+  {"state": "running", "attempts": 4, "max_attempts": 5, "lease_until": 1000, "now": 1001, "want": "ready"},
+  {"state": "ready", "attempts": 1, "max_attempts": 5, "lease_until": 0, "now": 99999, "want": null},
+  {"state": "done", "attempts": 1, "max_attempts": 5, "lease_until": 0, "now": 99999, "want": null}
+]}
