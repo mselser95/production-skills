@@ -3577,3 +3577,14 @@ Branches built, not yet PR (registration pending, one engineer): b139 broker-pul
 b148 architect cards → resilience, b154 queue-postgres-jobs (drivers being compiled), b146 registration in progress.
 Debts: module selftests over 60 s CPU (dynamodb ~160, clickhouse 5-8 min, resilience 110-180) — agents on clickhouse+resilience;
 pulsar live lane 156-226 s; docker run needs --init (memory). Next: rules doc (b156), STATE coco ideas 3-6.
+
+## Batch 65 (2026-12-09)
+Merged: #292 own-workflow pins, #294 pulsar+resilience registered, #295 architect cards, #297 exit contract, #298 routing paired
+stats (#281 held-out gain NOT significant: p=1.0), #299 queue-postgres-jobs registered, #300 time budget, #301 pin-drift report,
+#302 broker verify hermetic (make live), #303 dynamodb check per-rule, #305 probe-wiring 2 s, #307/#309 Postgres env-password leak
+(healthcheck PGPASSWORD seen by ps, 1%) -> pgpass files, #310 root suites 1/3 time.
+Open: #296 write-mask guard (blocked on #314), #306 template gate-hygiene (OWNER DECISION, held), #311 root-ci exception back
+(CI measured 132 s), #312 creds out of env/argv in 5 modules (mongo/kafka/sqlserver deferred), #313 shellcheck cache, #314
+SIGINT-during-CPython-startup sweep fix (mutation + final selftest NOT run: disk < 60).
+Lessons: --ours on shared tables drops master rows (memory); selftest summary must be "N ok"; pushes sometimes do not trigger CI
+(seen twice: push a fresh head); disk dropped to 35 GB and 59 GB from other sessions -> container work paused.
