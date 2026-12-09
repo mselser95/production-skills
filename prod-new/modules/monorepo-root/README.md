@@ -127,6 +127,8 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
 | app, package | `check-fast` (the script `typecheck`, `tsc`), `test`; `verify` is derived: `typecheck` then `test` | none |
 | database | none | `check-fast`, `verify`, `test` |
 
+A unit's live lane (a real container, minutes) is never a CI target: the leg asks `check-fast` / `verify` only, and `verify` must stay under the two-minute budget. The broker units `kafka` and `pulsar` keep it in their own `make live` (run by hand, in the unit directory, before a release or after a broker config change); `sqlserver` and `oracle` keep it behind `make test`, which also needs an opt-in or a licence acceptance.
+
 One function decides "this unit has target T", used by the check and by `scripts/monorepo-run.sh`: for a service
 or database it asks make for its VERDICT and reads the EXIT STATUS, never anything make prints. For each unit and
 target: `env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u GNUMAKEFLAGS -u MAKEFILES make -C <unit> -q -- <target>`

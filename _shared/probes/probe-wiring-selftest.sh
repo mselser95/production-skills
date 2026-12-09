@@ -431,5 +431,26 @@ for at in 1 2 3; do
   else printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped -> still named"; failed=$((failed+1)); fi
 done
 
+# 23. THE EXCEPTION SCOPE TEST RUNS WITHOUT A FORK PER ENTRY (the dirname of each key is `${e%/*}`; it was `$(dirname)`, 0.35 s of
+#     every 0.6 s run, times the 37 module runs of `gates-are-driven-modules`). The answer must stay dirname's: an in-scope exception
+#     is listed as excused, an exception of another tree is neither listed nor checked, a missing in-scope one is stale. Mutant:
+#     the scope never matches (`.` stands in for the key's directory) -> the stale exception goes unnoticed AND the excuse is not listed.
+d=$(fixture exc_scope a.sh -- a.sh)
+check "an in-scope exception is listed as excused -> 0" 0 "$d" "excused: _shared/probes/verify-standard.sh"
+mkdir -p "$d/scripts"; printf '#!/usr/bin/env bash\n' > "$d/scripts/s.sh"; printf '\t@bash scripts/s.sh\n' >> "$d/Makefile"
+out=$( cd "$d" && bash "$PROBE" scripts 2>&1 ); rc=$?
+if (( rc == 0 )) && ! grep -qF "excused:" <<<"$out"; then printf '  ok    %-58s\n' "another tree's exceptions are neither checked nor listed"; ok=$((ok+1))
+else printf '  FAIL  %-58s rc=%s\n' "another tree's exceptions are neither checked nor listed" "$rc"; failed=$((failed+1)); fi
+mut="$work/probe-scopemut.sh"; content=$(<"$PROBE")
+printf '%s\n' "${content//'ed="${e%/*}"; [[ "$e" == */* ]] || ed=.'/'ed=.'}" > "$mut"
+if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the exception scope never matches (edit changed nothing)"; failed=$((failed+1))
+else
+  d2=$(fixture exc_scope_mut a.sh -- a.sh); rm -f "$d2/_shared/probes/verify-standard.sh"
+  out=$( cd "$d2" && bash "$mut" 2>&1 ); rc=$?
+  d3=$(fixture exc_scope_mut2 a.sh -- a.sh); out3=$( cd "$d3" && bash "$mut" 2>&1 )
+  if (( rc != 2 )) && ! grep -qF "excused: _shared/probes/verify-standard.sh" <<<"$out3"; then printf '  ok    %-58s\n' "mutant: the exception scope never matches -> RED (stale unnoticed, excuse unlisted)"; ok=$((ok+1))
+  else printf '  FAIL  %-58s rc=%s\n' "mutant: the exception scope never matches -> RED" "$rc"; failed=$((failed+1)); fi
+fi
+
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1

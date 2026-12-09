@@ -21,8 +21,9 @@
 # The archive stays private (umask 077, mode 0600); the stamp is world-readable on
 # purpose (0644): the textfile collector runs as another uid and must read it.
 #
-# The password reaches pg_dump through the environment variable PGPASSWORD only, never
-# argv (ps, /proc/*/cmdline and the shell trace show argv).
+# The password reaches pg_dump through a 0600 password file named by PGPASSFILE, in a private
+# directory (umask 077, mktemp -d) that the exit trap removes. Never argv (ps, /proc/*/cmdline and
+# the shell trace show argv) and never the environment (/proc/*/environ, docker inspect).
 # busybox ash (the image's /bin/sh) implements pipefail; POSIX sh does not define it
 # shellcheck disable=SC3040
 set -euo pipefail
@@ -35,15 +36,20 @@ export PGUSER="${PGUSER:-app_backup}" PGSSLMODE="${PGSSLMODE:-require}" PGCONNEC
 
 [ -d "$backup_dir" ] && [ -w "$backup_dir" ] || { echo "backup.sh: $backup_dir is not a writable directory" >&2; exit 1; }
 [ -r "$secret" ] && [ -s "$secret" ] || { echo "backup.sh: $secret is missing, unreadable or empty" >&2; exit 1; }
-PGPASSWORD="$(cat "$secret")"
-export PGPASSWORD
 
 stamp_utc="$(date -u +%Y%m%dT%H%M%SZ)"
 dump_tmp="$backup_dir/.app-$stamp_utc.dump.tmp"
 dump_final="$backup_dir/app-$stamp_utc.dump"
 prom_tmp="$backup_dir/.backup_last_success.prom.tmp"
 prom_final="$backup_dir/backup_last_success.prom"
-trap 'rm -f "$dump_tmp" "$prom_tmp"' EXIT
+pgpass_dir=""
+trap 'rm -f "$dump_tmp" "$prom_tmp"; [ -z "$pgpass_dir" ] || rm -rf "$pgpass_dir"' EXIT
+
+pgpass_dir="$(mktemp -d)"
+# libpq password file line host:port:db:user:password; ':' and '\' in the password are escaped
+{ printf '%s:%s:%s:%s:' "$PGHOST" "$PGPORT" "$PGDATABASE" "$PGUSER"; sed 's/[\\:]/\\&/g' "$secret"; } > "$pgpass_dir/pgpass"
+PGPASSFILE="$pgpass_dir/pgpass"
+export PGPASSFILE
 
 pg_dump --format=custom --lock-wait-timeout=60s --no-owner --no-password --file="$dump_tmp"
 

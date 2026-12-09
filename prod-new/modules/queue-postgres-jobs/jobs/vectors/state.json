@@ -1,0 +1,4 @@
+{"allowed": [["ready","running"],["running","ready"],["running","done"],["running","dead"],["dead","ready"],
+             ["ready","ready"],["running","running"],["done","done"],["dead","dead"]],
+ "refused": [["ready","done"],["ready","dead"],["done","ready"],["done","running"],["done","dead"],
+             ["dead","running"],["dead","done"],["running","queued"],["queued","ready"],["","ready"]]}

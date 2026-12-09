@@ -268,6 +268,13 @@ mk = read(os.path.join(U, "Makefile"))
 for tgt in ("check-fast", "test", "verify"):
     if not re.search(rf"^{tgt}:", mk, re.M):
         red("makefile", f"target {tgt} missing")
+# verify is what the CI leg runs (budget: well under two minutes): the live run is its own target, never part of verify
+vm = re.search(r"^verify:([^\n]*)\n((?:\t[^\n]*\n|[ \t]*\n)*)", mk, re.M)
+if vm and re.search(r"live", vm.group(0)):
+    red("verify-live", "Makefile: verify runs the live lane (pulsar-live.sh): it takes minutes; keep it in its own `live` target")
+lm = re.search(r"^live:[^\n]*\n((?:\t[^\n]*\n|[ \t]*\n)*)", mk, re.M)
+if not lm or "pulsar-live.sh" not in lm.group(1):
+    red("verify-live", "Makefile: no `live` target runs scripts/pulsar-live.sh: the live lane must stay one explicit command")
 readme = read(os.path.join(U, "README.md"))
 if not re.search(r"^## What this does not do$", readme, re.M):
     red("readme", "README.md has no `## What this does not do` section")

@@ -46,7 +46,7 @@ silent no-op.
 | [`prod-implement/`](prod-implement/) | implementer | One bounded task inside its contract; iterates against the cheap gate under a TCB write-mask; bounded iterations; honest bail with state. |
 | [`prod-test-synth/`](prod-test-synth/) | implementer | Candidate-lane tests at volume, provenance-headed and TTL'd, with generator adequacy self-checks. Cannot touch the blocking lane. |
 | [`prod-ops/`](prod-ops/) | implementer | The mechanical pipeline layer: bisect, revert, flake classification, quarantine, liability sweeps, rebases. T0-invariant flakes escalate as incidents. |
-| [`prod-new/`](prod-new/) | orchestrator (interactive) | **Greenfield**: create a NEW repo born at the standard — three zones, tracing, event sourcing, metrics + contracts, outbox, invariant counters, conformance kits, registries with expiry, every lane wired. Four questions, everything else derived; it builds from the catalogue of <!-- counts:modules -->41<!-- /counts --> modules below. |
+| [`prod-new/`](prod-new/) | orchestrator (interactive) | **Greenfield**: create a NEW repo born at the standard — three zones, tracing, event sourcing, metrics + contracts, outbox, invariant counters, conformance kits, registries with expiry, every lane wired. Four questions, everything else derived; it builds from the catalogue of <!-- counts:modules -->42<!-- /counts --> modules below. |
 | [`prod-bootstrap/`](prod-bootstrap/) | orchestrator (interactive) | Bring a repo to standard: inventory → human Q&A → spec + scaffold + AGENTS.md routing contract + gap report + ratchet refactor plan. |
 | [`prod-curate/`](prod-curate/) | curation (mixed) | Batch promotion (change-detector screening, mutant-utility dedup, known-bad katas) + ratification packages so human adjudication takes minutes. |
 | [`prod-architect/`](prod-architect/) | orchestrator | System design decisions from decision cards: options, trade-offs and the module selection for a design question. |
@@ -63,7 +63,7 @@ Two rules bind every skill (see the preamble for the rest):
 ## What `prod-new` can scaffold
 
 `prod-new/template/` is the base every scaffold starts from. On top of it,
-`prod-new/modules/` holds <!-- counts:modules -->41<!-- /counts --> modules, each a directory with a `module.json`
+`prod-new/modules/` holds <!-- counts:modules -->42<!-- /counts --> modules, each a directory with a `module.json`
 that declares its slots, what it requires and what it conflicts with.
 `scripts/assemble.py` combines the selected modules. The count by the module's
 `unit_kind` (the field that says what the module becomes in the scaffold):
@@ -76,7 +76,7 @@ that declares its slots, what it requires and what it conflicts with.
 | `cache` | <!-- counts:modules.cache -->2<!-- /counts --> | `cache-redis`, `-memcached` |
 | `infra` | <!-- counts:modules.infra -->3<!-- /counts --> | `infra-terraform`, `-kubernetes`, `-ansible` |
 | `package` | <!-- counts:modules.package -->6<!-- /counts --> | `web-react`, `web-vue`, `mobile-swift`, `mobile-flutter`, `mobile-react-native`, `design-system` |
-| `none` | <!-- counts:modules.none -->3<!-- /counts --> | `cache-patterns` (guidance, no unit) and `monorepo-root` (the root of a multi-unit repo) |
+| `none` | <!-- counts:modules.none -->4<!-- /counts --> | `cache-patterns` (guidance, no unit) and `monorepo-root` (the root of a multi-unit repo) |
 
 The choice between them is made earlier, by `prod-architect`, from its decision
 cards (`prod-architect/cards/`); `card-lint` checks that every module a card
@@ -207,7 +207,7 @@ This repo is shell, Python and markdown; its gates run from the checkout.
 | command | what it runs |
 |---|---|
 | `make check-fast` | the cheap gate: `actionlint`, shellcheck, then the repo's own probes (<!-- counts:gates -->34<!-- /counts --> gates are declared in `scripts/evidence-record.sh`, the one list of them) |
-| `make selftests` | every probe selftest (<!-- counts:selftests -->149<!-- /counts --> suites) |
+| `make selftests` | every probe selftest (<!-- counts:selftests -->151<!-- /counts --> suites) |
 | `make verify` | check-fast, the selftests with the mutation trend, the ratified invariants, and the TCB check |
 | `make eval` | the skill-evaluation harness, hermetic (selftest and corpus lint); `make eval-live` spends money and needs `EVAL_LIVE=1` |
 | `make db-test` | the database module's bootstrap test on real PostgreSQL in Docker; not in `check-fast` |
@@ -236,7 +236,7 @@ This repo is shell, Python and markdown; its gates run from the checkout.
 ## Counts are generated
 
 Every number in this file that comes from the tree sits inside a marked
-region, for example `<!-- counts:modules -->41<!-- /counts -->`. Nobody types
+region, for example `<!-- counts:modules -->42<!-- /counts -->`. Nobody types
 those values. `python3 -I -B scripts/counts.py --write` recomputes them from the
 tree and rewrites both the regions and `docs/counts.json`; `--check` exits 1
 and names each region that disagrees with the tree. `make check-fast` runs the
