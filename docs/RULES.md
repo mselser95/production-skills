@@ -1,0 +1,89 @@
+# Rules this repository enforces about itself
+
+Every rule below is about THIS repo (its skills, probes, template, CI and baselines), not about the repos it
+scaffolds. A rule is listed with its reason and with the exact thing that goes red when it is broken. A rule
+nobody enforces is not hidden: it sits in "Unenforced" and that list is the work still to do.
+
+`scripts/rules-check.py` (gate `rules-current`) keeps this file honest in two directions: every enforcer a rule
+names must exist (`gate:<id>` is an id of `GATES` in `scripts/evidence-record.sh`, `ci:<job>` a job of
+`.github/workflows/pr.yaml`, anything else a path, optionally `path:word` where the word occurs in the file), and every
+gate of `GATES` must appear in some rule. Add a gate and the check fails until it has a row here.
+
+Exit contract, the common one: `0` the rule holds, `1` the rule is broken (a finding), `2` the enforcer could not
+answer (a tool or input is missing, bad usage; nothing was checked, which is never a pass). Each row says which
+variant its enforcer follows; the ones that deviate are collected under "Contract drift".
+
+## Enforced rules
+
+| id | rule | why | enforcer | exit contract |
+|---|---|---|---|---|
+| R01 | Every CI workflow file is valid for the workflow linter. | A malformed workflow silently runs nothing. | `gate:ci-workflows-valid` | 0 clean, 1 findings (actionlint), 2 actionlint missing (`Makefile` target `actionlint`) |
+| R02 | Every shell file is clean at shellcheck severity warning. | Shell is the language of the gates, and a gate that mis-parses its own input passes by accident. | `gate:shell-correctness`, `scripts/lint-parallel.sh` | 0 clean, 1 findings, 2 shellcheck missing or not in a work tree; 130 or 143 on an interrupt |
+| R03 | Every skill has valid frontmatter, a name equal to its directory, a description of at most 400 characters, and no dangling symlink. | A skill that does not parse or whose description is bloated is loaded wrong or paid for on every run. | `gate:skills-structural`, `_shared/probes/skills-static.sh:DESC_MAX` | 0 pass, 1 a check failed, 2 nothing checked |
+| R04 | Every skill description says WHEN to use it (a "use when" cue), its links resolve, and a finding is either fixed or carried in the ledger with an expiry. | A description with no trigger is never selected, and an undated exception becomes permanent. | `gate:skill-audit`, `scripts/skill-audit.py:WHEN_RE`, `benchmarks/skill-audit-ledger.tsv` | 0 clean, 1 findings or a stale ledger row, 2 usage or crash |
+| R05 | Each pinned agent keeps a restricted tool list and its budget rules. | An agent with no `tools:` starts every run with the whole tool roster in context. | `gate:agents-token-budget` | 0 pass, 1 a check failed, 2 nothing checked |
+| R06 | The context a skill loads (eager and reachable sets) does not grow more than 5 percent over the recorded baseline without a reviewed baseline diff. | Skill context is paid on every invocation, and nothing else bounds its growth. | `gate:skill-weight`, `benchmarks/skill-weight-baseline.md` | 0 pass, 1 a check failed, 2 nothing checked |
+| R07 | Core text uses the neutral vocabulary, never a host-specific tool name, unless an allowlist entry exempts it. | Skills must travel to another host without a rewrite. | `gate:host-vocabulary`, `_shared/hosts.md` | 0 clean, 1 findings, 2 usage |
+| R08 | Every tier-policy key is scored by the verification probe. | A requirement declared in policy and executed by nothing reads as covered. | `gate:policy-coverage` | 0 pass, 1 an unscored key, 2 refused |
+| R09 | No presence check of the verification probe is satisfied only by a comment. | A row that prose can satisfy gives a green with nothing behind it. | `gate:row-vacuity` | 0 none, 1 at least one prose-only pattern, 2 refused |
+| R10 | Every row id the verification probe can emit is catalogued, and every catalogue line is still emitted. | A catalogue nobody ties to the probe decays at the first new row. | `gate:row-catalogue` | 0 agree, 1 disagree, 2 nothing checked |
+| R11 | No entry of the liability registries (waivers, flags, quarantine, migration debt) is past its `expires:` date. | A waiver nobody revisits becomes a permanent silent exemption. | `gate:liability-registries` | 0 none expired (also under `--warn`), 1 an expired entry, 2 not a unit root |
+| R12 | No shell gate uses a shape that reports success while doing nothing. | An extractor that stops matching yields an empty measurement, not a red row. | `gate:gate-hygiene`, `prod-new/template/scripts/gate-hygiene-fitness.sh` | 0 clean, 1 findings, 2 usage |
+| R13 | Every probe and script is invoked by something (Makefile, workflow, recorder or a glob); a probe that must not run here needs a declared exception. | A gate nothing invokes is a document that looks like a gate. | `gate:gates-are-driven`, `gate:gates-are-driven-template`, `gate:gates-are-driven-scripts`, `gate:gates-are-driven-modules`, `gate:gates-are-driven-ratified`, `_shared/probes/probe-wiring.sh` | 0 all invoked, 1 an orphan, 2 refused |
+| R14 | The database module's images are pinned by digest in its lock and the compose files agree with the lock. | A tag moves; a digest is the content that was tested. | `gate:db-image-pin`, `prod-new/modules/db-postgres/scripts/db-pin-check.sh` | 0 ok, 1 failed, 2 nothing checked |
+| R15 | The CI job that runs the database test runs exactly `make db-test`, with no escape hatch. | A step that cannot fail is not a test. | `gate:db-test-ci-wired`, `ci:db` | 0 wired, 1 not wired, 2 python3 or PyYAML missing or file unreadable |
+| R16 | The database module's configuration passes its configuration check. | A settings file nobody reads drifts from what the module promises. | `gate:db-conf-check` | 0 ok, 1 a finding, 2 unreadable input |
+| R17 | The database module's migrations pass the migration lint. | A migration that locks a table or cannot be rolled back is found in production otherwise. | `gate:db-migration-lint` | 0 clean, 1 findings or nothing scanned, 2 usage or unreadable file |
+| R18 | Every architecture card parses, its cites resolve, and the index agrees with the cards. | A card citing nothing real teaches the architect agent a rule with no evidence. | `gate:card-lint` | 0 only with no finding, 1 findings, 2 usage |
+| R19 | Every cite-index row and every module is covered by enough live cards, and the coverage ratchets (thin sources, ledger rows) never rise without a reasoned line. | The architect must not be silent about a decision the repo scaffolds. | `gate:card-coverage`, `scripts/card-coverage.sh` | 0 only when clean, 1 uncovered or ratchet raised, 2 usage |
+| R20 | No selftest calls a shell function that nothing defines. | Bash prints "command not found", the cases behind it never run, and the suite ends green. | `gate:undefined-helper` | 0 none, 1 a finding, 2 unreadable file or bad usage |
+| R21 | Every number the README quotes from the tree sits in a generated region and equals the tree. | A typed count drifts from the set it summarises. | `gate:counts-current`, `docs/counts.json` | 0 match, 1 a stale region or JSON named, 2 usage or unreadable file |
+| R22 | The template digest moves in the same commit as any vendored template file. | Every repo scaffolded from the old template is now behind, and the author must say so. | `gate:template-version`, `prod-new/TEMPLATE-DIGEST` | 0 in step, 1 the surface moved, 2 refused |
+| R23 | The gap report's severity summary agrees with its tables. | A summary of zero over tables holding rows hid an open item. | `gate:gap-report-consistent` | 0 agree, 1 disagree, 2 refused |
+| R24 | No template workflow runs a remote script fetched from a mutable ref, and its fetched tools are checksummed. | A branch script runs whatever the branch holds that day. | `gate:template-workflow-pins` | 0 clean, 1 findings, 2 no workflow found, 3 internal error |
+| R25 | The number of mutation cases of each selftest never falls, and the set of suites equals the recorded set. | Cases vanish silently (a deleted fixture, an early-stopping loop) while the suite stays green. | `gate:mutation-trend`, `benchmarks/mutation-baseline.md` | 0 no regression, 1 a count fell or the sets differ, 2 refused |
+| R26 | Every ratified invariant holds, and finding none to run is a refusal, not a pass. | An empty set must not report green. | `gate:ratified-invariants`, `verification/ratified` | 0 all hold, 1 one failed, 2 zero invariants found |
+| R27 | Every selftest suite passes, and the aggregate is derived from the suite lines, not typed. | A verifier of verifiers that is not run verifies nothing. | `gate:probe-selftests`, `ci:selftests` | 0 all passed, 1 a suite failed, 2 the suite list is broken |
+| R28 | The installed trusted set matches its manifest and its read-only guard is in place. | The installed probes are what a session trusts. | `gate:tcb-integrity`, `install.sh:verify_host` | 1 drift, 2 stale install, 3 guard missing, 0 ok (see drift) |
+| R29 | This document lists every gate of `GATES` and names only enforcers that exist. | A rule list that rots is the failure it describes. | `gate:rules-current`, `scripts/rules-check.py` | 0 ok, 1 a finding named, 2 the doc or GATES unreadable |
+| R30 | Every selftest suite has a weight row, or the shard plan refuses to split the suites. | A suite with no weight is silently packed as if it were free and the CI shards skew. | `scripts/evidence-record.sh:shard_plan`, `benchmarks/selftest-weights.tsv`, `ci:selftests` | 0 plan printed, 2 a suite has no row |
+| R31 | A suite's declared inputs (the cache key) cover every repo file and tool it actually reads. | A cache hit on an incomplete declaration serves a stale green. | `ci:suite-inputs`, `scripts/suite-inputs-check.sh`, `benchmarks/suite-inputs.tsv` | 0 covered, 1 an undeclared read or a failed suite, 2 usage or strace missing |
+| R32 | The required job `gates` needs every job and fails when any of them did not succeed. | A job left out of the join is a job whose failure merges. | `scripts/tests/pr-workflow-graph-selftest.sh`, `ci:gates` | 0 graph as declared, 1 a property broke |
+| R33 | The evidence record attests every gate as run once on this tree, and a missing or failing gate makes the verdict incomplete. | A count of gates typed by hand disagrees with the run. | `ci:attest`, `scripts/evidence-record.sh` | 0 every gate passed, 1 a gate failed, 2 refused |
+| R34 | The mirrored copies of the shared probes are byte-identical to their source, resynced at commit and refused at install. | A copied file that drifted is a stale standard entering the trusted set. | `.githooks/pre-commit`, `install.sh` | hook 0 synced, non-zero blocks the commit; install refuses with a non-zero code |
+| R35 | The repository has no secret-shaped literal anywhere in its history (the scanner is pinned to one version). | A leaked credential stays leaked. | `ci:fast` | scanner exits 1 on a leak, the step fails; CI only, never run by `make check-fast` |
+| R36 | Skill routing (which skill a task selects) does not regress on the offline corpus. | A reworded description changes which skill runs. | `benchmarks/routing/check.py`, `ci:eval` | 0 no regression, 1 a regression, 2 no baseline or nothing to check |
+
+## Unenforced
+
+Nothing goes red when these are broken. Each is a rule the repo's own text states or implies.
+
+| id | rule | what would be needed |
+|---|---|---|
+| U01 | Every action in `.github/workflows/pr.yaml` is pinned to a commit digest. Measured: only some `uses:` lines are (setup-node and the cache actions are; checkout, setup-go and the artifact actions are `@v4`/`@v5` tags). `scripts/template-workflow-pins.sh` reads only the template's workflows. | A pin check over this repo's own workflow, as the template one has. |
+| U02 | The repo's own workflow has no scheduled trigger. | A check of `on:` in `pr.yaml`; today only the monorepo-root template workflow is checked for it (`scripts/tests/monorepo-root-ci-selftest.sh`). |
+| U03 | Each check runs within a time budget (`make check-fast` about 10 seconds, nothing over a few minutes). | A per-gate duration ceiling in the recorder; today only `timeout-minutes` on CI jobs bounds time, and `benchmarks/gate-runtime.md` is a note. |
+| U04 | The forge refuses a merge unless a check passed (RUNBOOK: no required status check on master). | A branch rule on the forge; this is the owner's call. |
+| U05 | The agent hard rules of AGENTS.md: ratified invariants, CI configuration and existing tests are not edited by an agent; every completion ends with an evidence summary. | A path-guard hook scoped to those paths; the dispatch guard in `_shared/hooks/` covers agent dispatch only. |
+| U06 | The template digest is regenerated only after reading what moved, never to silence the gate (RUNBOOK). | A human practice; the gate cannot tell a read from an unread regeneration. |
+| U07 | Both Claude config directories are reinstalled after a change (RUNBOOK). | A session-start check that compares each installed manifest with the source. |
+| U08 | The `.prod/evidence/` records stay out of git. | A check that no path under it is tracked. |
+| U09 | A new selftest also gets a row in `benchmarks/mutation-baseline.md` (R25 notices it only on the next full run, and reports it as a failure there, not at authoring time). | A hint at author time; today a full selftest pass is needed to see it. |
+
+## Contract drift
+
+Enforcers whose exit codes do not follow the common 0 / 1 / 2 meaning:
+
+- `install.sh --verify` (R28): `1` drift, `2` STALE INSTALL (a finding that is a rule violation of a harmless kind, not a
+  refusal), `3` guard missing, and `4` and above are install-time refusals. In the common contract `2` means "nothing was
+  checked".
+- `scripts/template-workflow-pins.sh` (R24): `3` is an internal error with no summary, where the common contract
+  would fold it into `2`.
+- `scripts/lint-parallel.sh` (R02): `130` and `143` on an interrupt, deliberate, and outside the common set.
+- `_shared/probes/policy-coverage.sh` (R08) documents no exit table in its header; its code uses 0, 1 and 2.
+- `scripts/selftest-weights.sh` (R30 helper) exits `2` on every failure and never `1`: it is a generator, not a gate.
+- `scripts/card-lint.py` (R18) and `scripts/card-coverage.sh` (R19) state only "exit 0 only clean"; `2` for usage is in
+  the code, not in the header.
+- `_shared/probes/gate-run.sh` returns the wrapped command's own code and `2` for usage, by design.
+- Gates that are not run by their own script but by a Makefile target (R01, R02, R26) get their `2` from the recipe
+  (`exit 2` after a missing tool), not from the tool.

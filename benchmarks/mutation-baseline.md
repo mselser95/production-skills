@@ -103,6 +103,7 @@ here would be a threshold nobody derived.
 | `registration-parity-selftest.sh` | 123 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
+| `rules-check-selftest.sh` | 16 |
 | `run-once-selftest.sh` | 186 |
 | `selection-to-assemble-selftest.sh` | 89 |
 | `selftest-pool-selftest.sh` | 58 |
@@ -119,4 +120,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8567** |
+| **total** | **8583** |

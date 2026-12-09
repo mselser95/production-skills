@@ -766,6 +766,15 @@ def _serve(script):
         except OSError:
             pass
         finally:
+            # a close with the request body still unread makes the kernel send RST, which can discard the answer in flight (ConnectionResetError at the client):
+            # finish the way a real server does: FIN, then drain what the client sent until it hangs up
+            try:
+                conn.shutdown(socket.SHUT_WR)
+                conn.settimeout(2)
+                while conn.recv(65536):
+                    pass
+            except OSError:
+                pass
             conn.close()
 
     def loop():
@@ -779,17 +788,21 @@ def _serve(script):
     return srv, hits
 
 
-def _drip(raw, gap):
+def _drip(raw, gap, last=None):
+    """One byte per gap. `last`, when given, is set just BEFORE the final byte goes out: it records that the answer was about to be complete."""
     def script(conn):
-        for b in raw:
+        for i, b in enumerate(raw):
+            if last is not None and i == len(raw) - 1:
+                last.set()
             conn.sendall(bytes([b]))
             time.sleep(gap)
     return script
 
 
-def _timed(c, p, label, limit):
+def _timed(c, p, label, last):
+    """The call must be refused with DeadlineExceeded WHILE the server is still dripping (`last` unset). No wall-clock bound: a stalled box (a CI runner
+    frozen for seconds) moves the watchdog and the drip together, so "was the answer still incomplete" is stall-proof where "did it take < Ns" is not."""
     import osclient
-    t0 = time.monotonic()
     try:
         r = c.call("GET", "/x")
         p.append("%s: returned %r instead of refusing" % (label, r[0]))
@@ -797,17 +810,18 @@ def _timed(c, p, label, limit):
         pass
     except Exception as e:
         p.append("%s: raised %s, not the deadline refusal" % (label, type(e).__name__))
-    if time.monotonic() - t0 > limit:
-        p.append("%s: took %.1fs (the deadline is %ss)" % (label, time.monotonic() - t0, c.deadline))
+    if last.is_set():
+        p.append("%s: the deadline fired only after the server was about to finish (it is not enforced over the whole answer)" % label)
 
 
 def c_client_drip_header(M, K, s):
     p = []
-    srv, hits = _serve(_drip(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 0.1))
+    last = threading.Event()
+    srv, hits = _serve(_drip(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 0.1, last))
     try:
         c = _mk_client(s, srv.getsockname()[1])
         c.deadline = 1.0
-        _timed(c, p, "a status line dripped one byte per interval", 3.0)
+        _timed(c, p, "a status line dripped one byte per interval", last)
     finally:
         srv.close()
     return p
@@ -815,11 +829,12 @@ def c_client_drip_header(M, K, s):
 
 def c_client_drip_body(M, K, s):
     p = []
-    srv, hits = _serve(lambda conn: (conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"), _drip(b"x" * 40, 0.1)(conn)))
+    last = threading.Event()
+    srv, hits = _serve(lambda conn: (conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n"), _drip(b"x" * 40, 0.1, last)(conn)))
     try:
         c = _mk_client(s, srv.getsockname()[1])
         c.deadline = 1.0
-        _timed(c, p, "a body dripped one byte per interval", 3.0)
+        _timed(c, p, "a body dripped one byte per interval", last)
     finally:
         srv.close()
     return p

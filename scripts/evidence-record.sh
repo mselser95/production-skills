@@ -256,6 +256,7 @@ GATES=(
   "skill-audit|python3 -I -B scripts/skill-audit.py"
   "undefined-helper|python3 -I -B scripts/undefined-helper-check.py"
   "counts-current|python3 -I -B scripts/counts.py --check"
+  "rules-current|python3 -I -B scripts/rules-check.py"
   "gates-are-driven-ratified|bash _shared/probes/probe-wiring.sh verification/ratified"
   "template-version|bash scripts/template-digest.sh"
   "gap-report-consistent|bash scripts/gap-report-consistency.sh"
