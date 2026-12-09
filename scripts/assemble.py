@@ -262,7 +262,7 @@ UNIT_DIRS = {"service": "services", "app": "apps", "package": "packages", "datab
 FIXED_PATHS = {("database", "sql"): "db", ("database", "mongodb"): "mongo",
                ("database", "mysql"): "mysql", ("database", "sqlite"): "sqlite", ("database", "clickhouse"): "clickhouse", ("database", "opensearch"): "opensearch", ("database", "cassandra"): "cassandra", ("database", "sqlserver"): "sqlserver", ("database", "oracle"): "oracle", ("database", "dynamodb"): "dynamodb",
                ("cache", "redis"): "redis", ("cache", "memcached"): "memcached",
-               ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs", ("broker", "rabbitmq"): "rabbitmq",
+               ("broker", "kafka"): "kafka", ("broker", "nats"): "nats", ("broker", "sqs"): "sqs", ("broker", "rabbitmq"): "rabbitmq", ("broker", "pulsar"): "pulsar",
                ("infra", "terraform"): "infra/terraform", ("infra", "ansible"): "infra/ansible",
                ("infra", "kubernetes"): "deploy/k8s"}
 UNITS_LINE = "units: []"

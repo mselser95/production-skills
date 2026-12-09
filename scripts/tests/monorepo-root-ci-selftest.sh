@@ -529,7 +529,7 @@ for j, job in d["jobs"].items():
         # the language selector exists only in `units` (its matrix has a language key); in every other job ANY step-level if is a finding
         if "if" in s and j == "root" and s.get("name", "").startswith("changesets (") and s["if"] == "github.event_name == 'pull_request'":
             continue  # the ONE root-job step-level if: the changesets step, pull requests only (its exact shape is pinned below)
-        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|swift|dart|oracle|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes)'", str(s["if"]))):
+        if "if" in s and (j != "units" or not re.fullmatch(r"matrix\.language == '(go|rust|python|ts|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|swift|dart|oracle|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes)'", str(s["if"]))):
             bad.append("job %s: step %r has `if: %s` (only a job `units` step may carry matrix.language == '<lang>'; no other job has a step-level if)" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
 # job-level keys: no sidecar services, no job defaults, and the one runner label every job uses; job e2e has an EXACT key set
 for j, job in d["jobs"].items():
@@ -1443,7 +1443,7 @@ is "discovery: a missing OPTIONAL target is a visible skip (notice on stderr), n
 
 # ---- 3c. the kinds cache / broker / infra, the languages node and mongodb: each is registered, discovered and assembled,
 # and an UNKNOWN language under each of them is refused. Every case below is mutated once per kind (its registry entry removed -> RED).
-NKU='api service node services/api|ledger service php services/ledger|billing service dotnet services/billing|books service ruby services/books|jvmsvc service java services/jvmsvc|ktsvc service kotlin services/ktsvc|exsvc service elixir services/exsvc|scsvc service scala services/scsvc|cppsvc service cpp services/cppsvc|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|sqlserver database sqlserver sqlserver|dynamodb database dynamodb dynamodb|oracle database oracle oracle|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|rabbitmq broker rabbitmq rabbitmq|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
+NKU='api service node services/api|ledger service php services/ledger|billing service dotnet services/billing|books service ruby services/books|jvmsvc service java services/jvmsvc|ktsvc service kotlin services/ktsvc|exsvc service elixir services/exsvc|scsvc service scala services/scsvc|cppsvc service cpp services/cppsvc|mongo database mongodb mongo|mysql database mysql mysql|sqlite database sqlite sqlite|clickhouse database clickhouse clickhouse|opensearch database opensearch opensearch|cassandra database cassandra cassandra|sqlserver database sqlserver sqlserver|dynamodb database dynamodb dynamodb|oracle database oracle oracle|redis cache redis redis|memcached cache memcached memcached|kafka broker kafka kafka|nats broker nats nats|sqs broker sqs sqs|rabbitmq broker rabbitmq rabbitmq|pulsar broker pulsar pulsar|terraform infra terraform infra/terraform|ansible infra ansible infra/ansible|k8s infra kubernetes deploy/k8s'
 # fx_nk: one unit of EACH new kind/language, each with a Makefile that has check-fast, verify and test
 fx_nk() { local r lines=() u id k l p ua
   IFS='|' read -r -a ua <<<"$NKU"
@@ -1451,14 +1451,14 @@ fx_nk() { local r lines=() u id k l p ua
   r="$(mkinv nk "${lines[@]}")"
   for u in "${ua[@]}"; do read -r id k l p <<<"$u"; mkunit "$r" "$p" $'.PHONY: check-fast verify test\ncheck-fast verify test:\n\t@echo ok'; done
   echo "$r"; }
-# d_nk <module>: discovery lists all nineteen with the expected targets (verify alone where the unit's verify runs check-fast: VERIFY_RUNS_CHECK_FAST)
+# d_nk <module>: discovery lists all twenty with the expected targets (verify alone where the unit's verify runs check-fast: VERIFY_RUNS_CHECK_FAST)
 d_nk() { local r out; r="$(fx_nk)"; out="$(disc "$1" "$r" 2>/dev/null)" || return 1
   "$py" -I -B -c 'import json,sys
 inc = {u["id"]: (u["kind"], u["language"], u["path"], u["targets"]) for u in json.loads(sys.argv[1])["include"]}
 want = {"api": ("service","node","services/api","verify"), "ledger": ("service","php","services/ledger","verify"), "billing": ("service","dotnet","services/billing","verify"), "books": ("service","ruby","services/books","verify"), "jvmsvc": ("service","java","services/jvmsvc","verify"), "ktsvc": ("service","kotlin","services/ktsvc","verify"), "exsvc": ("service","elixir","services/exsvc","verify"), "scsvc": ("service","scala","services/scsvc","verify"), "cppsvc": ("service","cpp","services/cppsvc","verify"), "mongo": ("database","mongodb","mongo","verify test"), "mysql": ("database","mysql","mysql","verify test"),
         "sqlite": ("database","sqlite","sqlite","verify test"), "clickhouse": ("database","clickhouse","clickhouse","verify test"), "opensearch": ("database","opensearch","opensearch","verify test"), "cassandra": ("database","cassandra","cassandra","verify test"), "sqlserver": ("database","sqlserver","sqlserver","verify"), "oracle": ("database","oracle","oracle","verify"), "dynamodb": ("database","dynamodb","dynamodb","verify test"),
         "redis": ("cache","redis","redis","verify"), "memcached": ("cache","memcached","memcached","verify"),
-        "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"), "rabbitmq": ("broker","rabbitmq","rabbitmq","check-fast verify"),
+        "kafka": ("broker","kafka","kafka","verify"), "nats": ("broker","nats","nats","check-fast verify"), "rabbitmq": ("broker","rabbitmq","rabbitmq","check-fast verify"), "pulsar": ("broker","pulsar","pulsar","verify"),
         "sqs": ("broker","sqs","sqs","verify"), "terraform": ("infra","terraform","infra/terraform","verify"),
         "ansible": ("infra","ansible","infra/ansible","verify"), "k8s": ("infra","kubernetes","deploy/k8s","verify")}
 sys.exit(0 if inc == want else 1)' "$out"; }
@@ -1472,7 +1472,7 @@ d_nk_path() { local r out rc; r="$(mkinv nkpath "{ id: \"x\", kind: \"cache\", l
   mkunit "$r" cache/redis $'.PHONY: check-fast verify\ncheck-fast verify:\n\t@echo ok'
   out="$("$py" -I -B "$1/$DISC" "$r" 2>&1 >/dev/null)"; rc=$?
   [[ $rc -ne 0 ]] && grep -q "path 'cache/redis' must be redis" <<<"$out"; }
-is "kinds: one unit of each new kind/language (node, php, dotnet, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, dynamodb, redis, memcached, kafka, nats, sqs, rabbitmq, terraform, ansible, kubernetes) is discovered with its targets" 0 d_nk "$R"
+is "kinds: one unit of each new kind/language (node, php, dotnet, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver, dynamodb, redis, memcached, kafka, nats, sqs, rabbitmq, pulsar, terraform, ansible, kubernetes) is discovered with its targets" 0 d_nk "$R"
 is "kinds: a registered language at the wrong path is refused (cache redis at cache/redis)" 0 d_nk_path "$R"
 for nu in "service bun services/x" "database couchdb mongo" "cache valkey redis" "broker activemq kafka" "infra pulumi infra/pulumi"; do
   read -r nk nl np <<<"$nu"
@@ -1517,7 +1517,7 @@ is "dart app: a unit of kind app and language dart is driven by its DECLARED lan
 is "kinds: an unknown language under kind app (bun) is refused" 0 d_nk_unknown "$R" app bun apps/x
 CK="scripts/monorepo_check.py"
 # the CI workflow: every new language has a toolchain step, a run branch and an allowed `if` (langtable above), and the unit-path step takes every fixed path
-pathok() { local p; for p in db oracle mongo mysql sqlite clickhouse opensearch cassandra sqlserver dynamodb redis memcached kafka nats sqs rabbitmq infra/terraform infra/ansible deploy/k8s; do
+pathok() { local p; for p in db oracle mongo mysql sqlite clickhouse opensearch cassandra sqlserver dynamodb redis memcached kafka nats sqs rabbitmq pulsar infra/terraform infra/ansible deploy/k8s; do
   "$py" -I -B -c 'import re,sys,yaml
 steps = yaml.safe_load(open(sys.argv[1] + "/.github/workflows/monorepo-ci.yml"))["jobs"]["units"]["steps"]
 run = next(s["run"] for s in steps if "validate the unit path" in s.get("name", ""))
@@ -1528,11 +1528,11 @@ is "workflow: the unit-path step accepts every fixed unit path" 0 pathok "$R"
 asm_nk() { local a="$1" d="$tmp/nk-asm"; rm -rf "$d"
   "$py" -I -B "$a" --modules-dir "$mods" --dest "$d" --layout monorepo --module monorepo-root \
     --unit service-node:api --unit service-php:ledger --unit service-ruby:books --unit service-java:jvmsvc --unit service-kotlin:ktsvc --unit service-elixir:exsvc --unit service-scala:scsvc --unit service-cpp:cppsvc --module db-postgres --module db-mongo --module db-mysql --module db-sqlite --module db-clickhouse --module db-opensearch --module db-cassandra --module db-sqlserver --module db-dynamodb --module cache-redis --module cache-memcached --module broker-kafka --module broker-nats \
-    --module broker-sqs --module broker-rabbitmq --module infra-ansible --module infra-kubernetes --slot REPO=demo-repo --slot OWNER=demo-owner >"$tmp/nk-asm.out" 2>&1 || { cat "$tmp/nk-asm.out"; return 1; }
-  [[ "$(grep -c '^  - {' "$d/repo.yaml")" -ge 18 ]] || return 1
+    --module broker-sqs --module broker-rabbitmq --module broker-pulsar --module infra-ansible --module infra-kubernetes --slot REPO=demo-repo --slot OWNER=demo-owner >"$tmp/nk-asm.out" 2>&1 || { cat "$tmp/nk-asm.out"; return 1; }
+  [[ "$(grep -c '^  - {' "$d/repo.yaml")" -ge 19 ]] || return 1
   "$py" -I -B "$d/scripts/monorepo_check.py" check "$d"; }
 nkn=0; asmv() { nkn=$((nkn + 1)); local c="$tmp/asm-m$nkn"; mkdir -p "$c"; cp "$asm" "$c/assemble.py"; echo "$c/assemble.py"; }
-is "assembler: one unit of each new kind (node service, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver and dynamodb beside sql, redis, memcached, kafka, nats, sqs, rabbitmq, ansible, kubernetes) assembles and monorepo_check passes" 0 asm_nk "$asm"
+is "assembler: one unit of each new kind (node service, mongodb, mysql, sqlite, clickhouse, opensearch, cassandra, sqlserver and dynamodb beside sql, redis, memcached, kafka, nats, sqs, rabbitmq, pulsar, ansible, kubernetes) assembles and monorepo_check passes" 0 asm_nk "$asm"
 # asm_unknown <assemble.py> <kind> <language> <path>: a module declaring an unregistered language under a fixed-path kind is refused
 asm_unknown() { local x="$tmp/xm-$2" d="$tmp/xm-dest-$2"; rm -rf "$x" "$d"; mkdir -p "$x/xmod/$4"; : >"$x/xmod/$4/f.txt"
   printf '{"id":"xmod","requires":[],"conflicts":[],"source":".","slots":{},"unit_kind":"%s","placement":{"%s/**":"root"},"units":[{"id":"x","kind":"%s","language":"%s","path":"%s"}]}\n' "$2" "${4%%/*}" "$2" "$3" "$4" >"$x/xmod/module.json"
@@ -1559,8 +1559,8 @@ fixed_equal() { "$py" -I -B -c 'import re,sys
 def tab(p, name):
     s = open(p).read(); m = re.search(name + r" = \{(.*?)\}", s, re.S); return sorted(re.findall(r"\(\"(\w+)\", \"(\w+)\"\): \"([\w/]+)\"", m.group(1)))
 a, b = tab(sys.argv[1], "FIXED_PATHS"), tab(sys.argv[2], "FIXED_PATHS")
-sys.exit(0 if a == b and len(a) == 19 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
-is "the assembler's FIXED_PATHS and monorepo_check's are the same nineteen rows" 0 fixed_equal
+sys.exit(0 if a == b and len(a) == 20 else 1)' "$asm" "$R/scripts/monorepo_check.py"; }
+is "the assembler's FIXED_PATHS and monorepo_check's are the same twenty rows" 0 fixed_equal
 
 # ---- 3d. a node unit's own pnpm-workspace.yaml (root layer: monorepo_check; unit layer: service-node-check.sh), the
 # VERIFY_RUNS_CHECK_FAST pin against the real unit Makefiles, and the exemption staying root-only
@@ -1657,7 +1657,7 @@ sys.path.insert(0, sys.argv[1] + "/scripts"); sys.dont_write_bytecode = True
 import importlib.util
 sp = importlib.util.spec_from_file_location("mcm", sys.argv[1] + "/scripts/monorepo-ci-matrix.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 mk = {"node": "service-node/template/Makefile", "dotnet": "service-dotnet/template/Makefile", "php": "service-php/template/Makefile", "ruby": "service-ruby/template/Makefile", "java": "service-java/template/Makefile", "kotlin": "service-kotlin/template/Makefile", "elixir": "service-elixir/template/Makefile", "scala": "service-scala/template/Makefile", "cpp": "service-cpp/template/Makefile", "mongodb": "db-mongo/mongo/Makefile", "mysql": "db-mysql/mysql/Makefile", "sqlite": "db-sqlite/sqlite/Makefile", "clickhouse": "db-clickhouse/clickhouse/Makefile", "opensearch": "db-opensearch/opensearch/Makefile", "cassandra": "db-cassandra/cassandra/Makefile", "sqlserver": "db-sqlserver/sqlserver/Makefile", "dynamodb": "db-dynamodb/dynamodb/Makefile", "redis": "cache-redis/redis/Makefile",
-      "memcached": "cache-memcached/memcached/Makefile", "kafka": "broker-kafka/kafka/Makefile", "sqs": "broker-sqs/sqs/Makefile",
+      "memcached": "cache-memcached/memcached/Makefile", "kafka": "broker-kafka/kafka/Makefile", "sqs": "broker-sqs/sqs/Makefile", "pulsar": "broker-pulsar/pulsar/Makefile",
       "ansible": "infra-ansible/infra/ansible/Makefile", "kubernetes": "infra-kubernetes/deploy/k8s/Makefile",
       "terraform": "infra-terraform/infra/terraform/Makefile", "oracle": "db-oracle/oracle/Makefile",
       "swift": "mobile-swift/apps/mobile-swift/Makefile", "dart": "mobile-flutter/apps/mobile-flutter/Makefile"}
@@ -1740,7 +1740,7 @@ mut "discovery returns an empty matrix on a missing file" "$DISC" "    bad = mc.
 mut "discovery accepts an inventory with zero units" "$DISC" "    if not data[\"units\"]:" "    if False:" d_empty
 mut "discovery: directory check removed" "$DISC" 'if pp is None and not os.path.isdir(os.path.join(root, u["path"])):' "if False:" d_nodir
 mut "discovery: symlink / outside-root check removed" "$DISC" 'pp = mc.path_problem(root, u["path"])' "pp = None" d_link
-mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|oracle|mongo|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|infra/terraform|infra/ansible|deploy/k8s)$ ]] ||' "" pathstep
+mut "unit-path step: the pattern check loosened to anything" "$WF" '! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db|oracle|mongo|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|infra/terraform|infra/ansible|deploy/k8s)$ ]] ||' "" pathstep
 CHK_REF="$(grep -o 'actions/checkout@[0-9a-f]\{40\}' "$modsrc/$WF" | head -n 1)"
 CHK_SHA="${CHK_REF#actions/checkout@}"
 CHK_USES="$(grep -o -m1 "actions/checkout@$CHK_SHA # [^ ]*" "$modsrc/$WF" | head -n 1)"
@@ -1777,9 +1777,9 @@ GOWF="template/.github/workflows/ci.yaml"; PYWF="modules/service-python/template
 # --- parity (the blocker): root-leg edits (the call log must show the run), unit-workflow edits (items), exceptions, README
 PROBE='run: make -C "$UNIT_PATH" probe-selftests'
 mutn "go: the unit's own workflow runs .make probe-selftests" "go leg without probe-selftests" "$WF" "$PROBE" 'run: "true"' parity "$PN"
-mutn "rust: the unit's own workflow runs .make gates" "a MENTION is not a run: the leg's make is an echo (rust, gates)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
-mutn "rust: the unit's own workflow runs .make fetch" "a MENTION is not a run: the leg's make is an echo (rust, fetch)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
-mutn "rust: the unit's own workflow runs .make image" "a MENTION is not a run: the leg's make is an echo (rust, image)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
+mutn "rust: the unit's own workflow runs .make gates" "a MENTION is not a run: the leg's make is an echo (rust, gates)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
+mutn "rust: the unit's own workflow runs .make fetch" "a MENTION is not a run: the leg's make is an echo (rust, fetch)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
+mutn "rust: the unit's own workflow runs .make image" "a MENTION is not a run: the leg's make is an echo (rust, image)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) echo make -C "$UNIT_PATH" "$t";;' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a MENTION is not a run: echo make probe-selftests" "$WF" "$PROBE" 'run: echo make -C "$UNIT_PATH" probe-selftests' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a dry run is not a run: make -n probe-selftests" "$WF" "$PROBE" 'run: make -n -C "$UNIT_PATH" probe-selftests' parity "$PN"
 mutn "go: the unit's own workflow runs .make probe-selftests" "a heredoc is not a run: make probe-selftests inside cat <<EOF" "$WF" "$PROBE" 'run: |
@@ -1994,7 +1994,7 @@ mut "changesets step diffs against a branch ref instead of the merge parent" "$W
 mut "root job runs the wrong target" "$WF" "run: make settings-check" "run: make check-fast" static
 mut "pnpm install without --ignore-scripts" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" static
 mut "pnpm install without --ignore-scripts (behaviour: the fake pnpm sees the arguments)" "$WF" "pnpm install --frozen-lockfile --ignore-scripts" "pnpm install --frozen-lockfile" tsstep
-mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
+mut "run step: || true on the leg's make (a failing make passes)" "$WF" 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t";;' 'rust|python|sql|oracle|node|dotnet|php|ruby|java|kotlin|elixir|scala|cpp|mongodb|mysql|sqlite|clickhouse|opensearch|cassandra|sqlserver|dynamodb|redis|memcached|kafka|nats|sqs|rabbitmq|pulsar|terraform|ansible|kubernetes) make -C "$UNIT_PATH" "$t" || true;;' runfail
 mut "run step: || true on the go verify make" "$WF" 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base"' 'make -C "$UNIT_PATH" verify "CHANGED_LINE_COVERAGE_BASE=$base" || true' runfail
 mut "run step: the ts leg skips the type check (typecheck)" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) [ "$t" = typecheck ] || pnpm --dir "$UNIT_PATH" run "$t";;' runstep
 mut "run step: || true on the ts pnpm run" "$WF" 'ts) pnpm --dir "$UNIT_PATH" run "$t";;' 'ts) pnpm --dir "$UNIT_PATH" run "$t" || true;;' runfail
@@ -2489,7 +2489,7 @@ mut "kind registry: database loses cassandra -> RED" "$CK" '"clickhouse", "opens
 mut "kind registry: database loses sqlserver -> RED" "$CK" '"opensearch", "cassandra", "sqlserver", "dynamodb")' '"opensearch", "cassandra", "dynamodb")' d_nk
 mut "kind registry: database loses mysql -> RED" "$CK" '"mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")' '"mongodb", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")' d_nk
 mut "kind registry: cache removed -> RED" "$CK" '"cache": (None, ("redis", "memcached")),' '' d_nk
-mut "kind registry: broker removed -> RED" "$CK" '"broker": (None, ("kafka", "nats", "sqs", "rabbitmq")),' '' d_nk
+mut "kind registry: broker removed -> RED" "$CK" '"broker": (None, ("kafka", "nats", "sqs", "rabbitmq", "pulsar")),' '' d_nk
 mut "kind registry: infra removed -> RED" "$CK" '"infra": (None, ("terraform", "ansible", "kubernetes"))}' '"database": (None, ("sql", "oracle", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb"))}' d_nk
 mut "make-driven kinds: cache dropped from MAKE_KINDS (it would fall into pnpm) -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "broker", "infra")' d_nk
 mut "make-driven kinds: broker dropped from MAKE_KINDS -> RED" "$CK" 'MAKE_KINDS = ("service", "database", "cache", "broker", "infra")' 'MAKE_KINDS = ("service", "database", "cache", "infra")' d_nk
@@ -2500,7 +2500,7 @@ mut "fixed path: broker sqs moved -> RED" "$CK" '("broker", "sqs"): "sqs"' '("br
 mut "fixed path: infra kubernetes moved -> RED" "$CK" '("infra", "kubernetes"): "deploy/k8s"' '("infra", "kubernetes"): "k8s"' d_nk
 mut "unknown language: database accepts couchdb -> RED" "$CK" '("sql", "oracle", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb")' '("sql", "oracle", "mongodb", "mysql", "sqlite", "clickhouse", "opensearch", "cassandra", "sqlserver", "dynamodb", "couchdb")' d_nk_unknown database couchdb mongo
 mut "unknown language: cache accepts valkey -> RED" "$CK" '("redis", "memcached")' '("redis", "memcached", "valkey")' d_nk_unknown cache valkey redis
-mut "unknown language: broker accepts activemq -> RED" "$CK" '("kafka", "nats", "sqs", "rabbitmq")' '("kafka", "nats", "sqs", "rabbitmq", "activemq")' d_nk_unknown broker activemq kafka
+mut "unknown language: broker accepts activemq -> RED" "$CK" '("kafka", "nats", "sqs", "rabbitmq", "pulsar")' '("kafka", "nats", "sqs", "rabbitmq", "pulsar", "activemq")' d_nk_unknown broker activemq kafka
 mut "unknown language: infra accepts pulumi -> RED" "$CK" '("terraform", "ansible", "kubernetes")' '("terraform", "ansible", "kubernetes", "pulumi")' d_nk_unknown infra pulumi infra/pulumi
 mut "workflow: the unit-path step loses deploy/k8s -> RED" "$WF" 'infra/ansible|deploy/k8s)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
             echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or one' 'infra/ansible)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then

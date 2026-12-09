@@ -1,0 +1,36 @@
+# Three alerts that matter for client-side resilience. Metric names are the constants in go/metrics.go and py/resilience/metrics.py.
+# `dependency` is the label every client-side counter carries; the shed pair is server-side.
+groups:
+  - name: resilience
+    rules:
+      - alert: ResilienceBreakerOpenRate
+        # the share of calls refused fast by an open breaker: the dependency is down FOR THIS CALLER, and users see errors now
+        expr: |
+          sum by (dependency) (rate(resilience_breaker_rejected_total[5m]))
+            / sum by (dependency) (rate(resilience_calls_total[5m])) > 0.05
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Breaker for {{ $labels.dependency }} is refusing more than 5% of calls"
+          description: "An open breaker answers instantly with an error. Look at the dependency first; raising the threshold only hides it."
+      - alert: ResilienceRetryRatio
+        # retries per first attempt. The retry budget caps this at its ratio; sitting AT the cap means the dependency is struggling and the
+        # budget is the only thing keeping the retries from becoming the outage
+        expr: |
+          sum by (dependency) (rate(resilience_retries_total[10m]))
+            / sum by (dependency) (rate(resilience_calls_total[10m])) > 0.1
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.dependency }} is being retried on more than 10% of calls"
+          description: "Retries multiply load on a dependency that is already failing. Treat as a dependency incident, not a client tuning problem."
+      - alert: ResilienceShedRate
+        # the share of requests this service refused to start. Shedding is the design working; a sustained rate means capacity or a caller storm
+        expr: |
+          sum(rate(resilience_shed_total[5m]))
+            / (sum(rate(resilience_shed_total[5m])) + sum(rate(resilience_admitted_total[5m]))) > 0.01
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "This service is shedding more than 1% of requests"
+          description: "Check reason: overload means capacity or a retry storm from callers; deadline means callers send work they will abandon."
