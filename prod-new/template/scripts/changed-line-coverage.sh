@@ -41,7 +41,8 @@
 # is the repository top in a single layout and the unit directory in a monorepo.
 # Both sides of the intersection are relative to that directory: `git diff
 # --relative` limits the diff to it and strips its prefix from every path, and the
-# profile's paths lose the module path from `go list -m` (the go.mod there).
+# profile's paths lose the module path from `GOWORK=off go list -m` (the go.mod
+# there, whatever go.work surrounds it).
 set -u
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 0
@@ -83,10 +84,14 @@ if ! git rev-parse --verify "${base_ref}" >/dev/null 2>&1; then
   print_and_exit "0" "0" "0"
 fi
 
-module_path="$(go list -m 2>/dev/null)"
-if [[ -z "${module_path}" ]]; then
-  echo "changed-line coverage: 'go list -m' failed -- reporting 0/0" >&2
-  print_and_exit "0" "0" "0"
+# The module of THIS directory's go.mod, independent of any go.work: under a
+# workspace of several `use` entries a plain `go list -m` prints one module per
+# line, the prefix strip below then never matches and every changed line is
+# silently "not measured". Refuse rather than report a number over that.
+module_path="$(GOWORK=off go list -m 2>/dev/null)"
+if [[ -z "${module_path}" || "${module_path}" == *$'\n'* ]]; then
+  echo "changed-line coverage: refusing: 'GOWORK=off go list -m' must print exactly one module path (the go.mod in $(pwd)), got: ${module_path:-<nothing>}" >&2
+  exit 2
 fi
 
 changed_lines_file="$(mktemp)"
