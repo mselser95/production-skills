@@ -51,7 +51,7 @@ RULES = ("BACKGROUND-OPTION", "DROP-INDEX-DECLARED", "DROP-ALL-INDEXES", "COLLMO
          "DROP-DATABASE", "DROP-COLLECTION", "ROLE-USER-CHANGE", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "SERVER-ADMIN", "SERVER-JS",
          "CONVERT-TO-CAPPED", "AGG-WRITE-STAGE", "REINDEX", "UNIQUE-INDEX-ON-EXISTING", "WRITE-CONCERN-NO-TIMEOUT", "UNRECOGNISED-OPERATION", "IDENT-ESCAPE", "AMBIGUOUS-SYNTAX", "FORBIDDEN-IDENTIFIER", "HANDLE-AS-VALUE", "COMPUTED-MEMBER", "OPTIONAL-CHAIN", "CALL-APPLY-BIND",
          "TEMPLATE-SUBSTITUTION", "ROOT-IDENTIFIER", "DYNAMIC-COMMAND", "BULKWRITE-UNRESOLVED", "SHADOWS-GLOBAL", "NESTED-DECLARATION", "REDECLARED-NAME",
-         "UNRESOLVED-BINDING", "REASSIGNED-BINDING", "FILTER-UNRESOLVED", "OBJECT-UNRESOLVED", "NAME-ESCAPE", "TTL-INDEX", "OPTIONS-UNRESOLVED", "VIEW-CREATE")
+         "UNRESOLVED-BINDING", "REASSIGNED-BINDING", "FILTER-UNRESOLVED", "OBJECT-UNRESOLVED", "NAME-ESCAPE", "TTL-INDEX", "OPTIONS-UNRESOLVED", "VIEW-CREATE", "WRITE-IN-LOOP", "BYPASS-VALIDATION", "VALIDATION-RELAXED")
 MIN_REASON = 10
 SUPP = []   # (rule, path, line, reason) of every suppression that silenced a finding
 WARNINGS = ("BACKGROUND-OPTION",)   # printed as WARN, never failing
@@ -270,7 +270,7 @@ INJECTED_ROOTS = {"DECLARED"}   # handed to a migration by bootstrap/migrate.js:
 # bulk (documents, collections, accounts, the server). Everything else is UNSUPPRESSIBLE: a suppression that names it is itself a finding (BAD-SUPPRESSION) and silences nothing.
 # What is left are rules about HOW a bounded change is made (durability of a write, an index that a query needs, how a validator is staged, a build that may fail or block).
 SUPPRESSIBLE = {"BACKGROUND-OPTION", "DROP-INDEX-DECLARED", "DROP-ALL-INDEXES", "COLLMOD-VALIDATOR-NO-STAGING", "WRITE-WITHOUT-CONCERN", "WRITE-CONCERN-WEAK", "WRITE-CONCERN-NO-TIMEOUT",
-                "UNIQUE-INDEX-ON-EXISTING", "REINDEX"}
+                "UNIQUE-INDEX-ON-EXISTING", "REINDEX", "VALIDATION-RELAXED"}
 UNSUPPRESSIBLE = set(RULES) - SUPPRESSIBLE
 # ---- scope, bindings and the names a script may not take (a declared name must never equal anything that already resolves in the shell or the runner) ----
 # MONGOSH_GLOBALS: ENUMERATED, not guessed, from the module's pinned image mongo:8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142 with
@@ -406,6 +406,7 @@ class Scope:
 
     def __init__(self):
         self.rng, self.kind, self.first, self.bindk = {}, {}, {}, set()
+        self.path = {}   # a name that holds a DECLARED member -> the path of that member under DECLARED ("*" for an index or a loop element)
 
     def visible(self, name, k):
         return any(s <= k <= e for s, e in self.rng.get(name, ()))
@@ -424,6 +425,17 @@ def is_declared_chain(seq, base, sc):
     return True
 
 
+def chain_path(seq, base, sc):
+    """the path of a DECLARED member chain under DECLARED (`DECLARED.schemas.items.validator` -> [schemas, items, validator]; an index or a loop element is "*"), or None"""
+    if not is_declared_chain(seq, base, sc): return None
+    path = [] if seq[0].text == "DECLARED" else list(sc.path.get(seq[0].text, ["?"]))
+    j = 1
+    while j < len(seq):
+        if seq[j].text == ".": path.append(seq[j + 1].text); j += 2
+        else: path.append("*" if seq[j + 1].kind == "num" else seq[j + 1].text); j += 3
+    return path
+
+
 def scope_pass(toks, add, handles, bind_old):
     """The strictly safer scoping: every declaration is at the TOP LEVEL of the script, or is an arrow-function parameter, or the binding of a top-level `for (const x of EXPR)`;
     every declared name is UNIQUE in the file and equals no global of the shell or the runner; a name is usable only AFTER its declaration (arrow parameter: inside its arrow; loop
@@ -438,7 +450,7 @@ def scope_pass(toks, add, handles, bind_old):
             elif t.text in (")", "]", "}"): d = max(0, d - 1)
     nest[n] = d
 
-    def declare(name, k, s, e, kd):
+    def declare(name, k, s, e, kd, path=None):
         if name in RESERVED_NAMES:
             add(k, "SHADOWS-GLOBAL", "`%s` is a name the shell or the runner already resolves (a mongosh global, a runner binding, or a name on the deny list): declaring it anywhere would let the script reach that global through its own binding" % name)
         if name in sc.first:
@@ -447,6 +459,7 @@ def scope_pass(toks, add, handles, bind_old):
         else:
             sc.first[name] = k
         sc.rng.setdefault(name, []).append((s, e)); sc.kind[name] = kd; sc.bindk.add(k)
+        if path is not None and kd == "declared": sc.path[name] = path
 
     def is_data(seq, base):
         """True when the initialiser seq (tokens, first one at absolute index base) is plain data the lint has itself classified: literals, DECLARED, globals of the allow list,
@@ -513,7 +526,8 @@ def scope_pass(toks, add, handles, bind_old):
                 if cl < 0: add(k, "NESTED-DECLARATION", "an unclosed for head"); continue
                 kd = "declared" if is_declared_chain(toks[j + 1:cl], j + 1, sc) else ("data" if is_data(toks[j + 1:cl], j + 1) else "bad")
                 bend = arrow_body_end(toks, cl + 1)
-                for nm, ix in names: declare(nm, ix, cl + 1, bend, kd)
+                cp = chain_path(toks[j + 1:cl], j + 1, sc)
+                for nm, ix in names: declare(nm, ix, cl + 1, bend, kd, path=(cp + ["*"] if cp is not None and len(names) == 1 else ["?"]))
             else:
                 add(k, "NESTED-DECLARATION", "a `for` head that declares: only `for (const x of EXPR)` is supported")
             continue
@@ -537,7 +551,8 @@ def scope_pass(toks, add, handles, bind_old):
         elif is_declared_chain(init, j + 1, sc): kd = "declared"
         elif is_data(init, j + 1): kd = "data"
         else: kd = "bad"
-        for nm, ix in names: declare(nm, ix, m + 1, n, kd)
+        cp = chain_path(init, j + 1, sc) if kd == "declared" else None
+        for nm, ix in names: declare(nm, ix, m + 1, n, kd, path=(cp if cp is not None and len(names) == 1 else ["?"]))
     # names the older collector saw (function names, parameters, catch bindings, class names) that are shell or runner globals are refused wherever they sit
     for ix in sorted(bind_old):
         if ix not in sc.bindk and toks[ix].text in RESERVED_NAMES:
@@ -742,13 +757,35 @@ def is_empty_filter(first):
         r"\{(?:\"?[\w.$]+\"?:\{\$(?:exists:true|ne:null|gte?:MinKey\(\)|type:\"?\w+\"?)\},?)+\}|\{\$expr:true\}", compact.replace('"s"', "s")))
 
 
-def filter_verdict(sl):
+VALUE_CTORS = {"ObjectId", "ISODate", "NumberLong", "NumberInt", "NumberDecimal", "UUID", "BinData", "Timestamp", "MinKey", "MaxKey", "Date"}
+
+
+def filter_values_verdict(sl, ctx):
+    """None when every VALUE in the filter literal sl (at any depth) is a literal, a value constructor over literals, or a DECLARED member; else the first name that is not. A callback parameter,
+    a loop variable that does not iterate DECLARED, a data binding, a call result: the filter would be a literal in shape and bounded in nothing (`{ _id: d._id }` over every document of a cursor)."""
+    for idx, t in enumerate(sl):
+        if t.kind != "ident": continue
+        prev, nxt = (sl[idx - 1] if idx else None), (sl[idx + 1] if idx + 1 < len(sl) else None)
+        spread = prev is not None and prev.text == "." and idx >= 3 and sl[idx - 2].text == "." and sl[idx - 3].text == "."
+        if prev is not None and prev.text == "." and not spread: continue                       # a member: its root was judged
+        if nxt is not None and nxt.text == ":" and prev is not None and prev.text in ("{", ","): continue   # a key
+        nm = t.text
+        if nm in ("true", "false", "null", "undefined", "NaN", "Infinity", "new"): continue
+        if nm in VALUE_CTORS and nxt is not None and nxt.text == "(": continue
+        if nm == "DECLARED" or (ctx.sc.kind.get(nm) == "declared" and ctx.sc.visible(nm, ctx.pos.get(id(t), -1))): continue
+        return nm
+    return None
+
+
+def filter_verdict(sl, ctx):
     """None when the tokens sl are a filter the lint can read and that bounds the operation; else why not.
-    A filter is an OBJECT LITERAL with at least one key whose value is not itself the empty object (and not an $and/$or/$nor of empty objects)."""
+    A filter is an OBJECT LITERAL with at least one key whose value is not itself the empty object (and not an $and/$or/$nor of empty objects), and whose values (at any depth) are literals or DECLARED members."""
     if not sl or sl[0].kind != "punct" or sl[0].text != "{" or match_paren(sl, 0) != len(sl) - 1:
         return "the filter is not an object literal (an identifier, a call or a member expression is not read: write the filter inline)"
     ents, probs = obj_entries(sl, 1, len(sl) - 1)
     if probs: return "the filter object cannot be resolved: " + probs[0][1]
+    bad = filter_values_verdict(sl, ctx)
+    if bad is not None: return "the filter takes a value from `%s`, which is not a literal or a DECLARED member (a callback parameter, a loop variable, a binding or a call result): a literal-shaped filter whose value changes per document bounds nothing" % bad
     for key, _ks, vs, ve in ents:
         v = sl[vs:ve]
         if len(v) == 2 and v[0].text == "{" and v[1].text == "}": continue
@@ -759,7 +796,7 @@ def filter_verdict(sl):
     return "no key bounds the filter (every value is the empty object): it matches every document"
 
 
-def command_findings(cmd, sl):
+def command_findings(cmd, sl, ctx):
     """the filters inside a write COMMAND given as an object literal (tokens sl) -> [(rule, message)]; each `q` / `query` / `filter` is judged like the filter of the method form"""
     out = []
     ents, probs = obj_entries(sl, 1, len(sl) - 1)
@@ -783,10 +820,10 @@ def command_findings(cmd, sl):
         for e in els:
             m = element(e, "q")
             if m is None: continue
-            why = filter_verdict(m["q"]) if "q" in m else "an element without a `q`"
+            why = filter_verdict(m["q"], ctx) if "q" in m else "an element without a `q`"
             if why: out.append(("FILTER-UNRESOLVED", "the %s command: %s" % (cmd, why)))
     elif cmd in ("findAndModify", "findandmodify"):
-        why = filter_verdict(d["query"]) if "query" in d else "no `query`: the command takes an arbitrary document"
+        why = filter_verdict(d["query"], ctx) if "query" in d else "no `query`: the command takes an arbitrary document"
         if why: out.append(("FILTER-UNRESOLVED", "the findAndModify command: %s" % why))
     elif cmd == "bulkWrite":
         els = literal_array("ops")
@@ -796,7 +833,7 @@ def command_findings(cmd, sl):
             if m is None: continue
             first = e[1].text if len(e) > 1 else ""
             if first in ("update", "delete"):
-                why = filter_verdict(m["filter"]) if "filter" in m else "an operation without a `filter`"
+                why = filter_verdict(m["filter"], ctx) if "filter" in m else "an operation without a `filter`"
                 if why: out.append(("FILTER-UNRESOLVED", "the bulkWrite command, %s: %s" % (first, why)))
             elif first != "insert":
                 out.append(("UNRECOGNISED-OPERATION", "the bulkWrite command operation %r is not one this lint knows" % first))
@@ -807,20 +844,23 @@ def command_findings(cmd, sl):
 IDX_SPEC = {"key", "name", "unique", "sparse", "partialFilterExpression", "collation", "hidden", "background"}
 IDX_OPTS = IDX_SPEC - {"key"} | {"commitQuorum"}
 CREATE_OPTS = {"validator", "validationLevel", "validationAction", "collation", "writeConcern", "comment"}
-UPD_OPTS = {"writeConcern", "upsert", "arrayFilters", "collation", "hint", "sort", "projection", "returnDocument", "returnNewDocument", "new", "fields", "bypassDocumentValidation", "maxTimeMS", "let", "comment", "multi"}
+UPD_OPTS = {"writeConcern", "upsert", "arrayFilters", "collation", "hint", "sort", "projection", "returnDocument", "returnNewDocument", "new", "fields", "maxTimeMS", "let", "comment", "multi"}
 DEL_OPTS = {"writeConcern", "collation", "hint", "let", "comment", "sort", "projection", "fields", "maxTimeMS", "justOne"}
-INS_OPTS = {"writeConcern", "ordered", "bypassDocumentValidation", "comment"}
-BW_OPTS = {"writeConcern", "ordered", "bypassDocumentValidation", "comment", "let"}
+INS_OPTS = {"writeConcern", "ordered", "comment"}
+BW_OPTS = {"writeConcern", "ordered", "comment", "let"}
 AGG_OPTS = {"allowDiskUse", "collation", "hint", "comment", "maxTimeMS", "let", "explain", "readConcern", "batchSize", "cursor"}
+# the DECLARED members the module check (mongo-check.sh: SCHEMA, DECLARED-KEYS) validates as a WHOLE for one argument position; any other DECLARED member given as OPTIONS is refused
+IDX_SPEC_PATH, IDX_KEY_PATH, SCHEMA_PATH, SCHEMA_NAME_PATH = ["indexes", "*", "*"], ["indexes", "*", "*", "key"], ["schemas", "*"], ["schemas", "*", "collection"]
+DECL_OPTS_PATHS = {"createIndex": [IDX_SPEC_PATH], "createIndexes": [IDX_SPEC_PATH], "createCollection": [SCHEMA_PATH]}
 # per argument position: "skip" judged by its own rule (filter, pipeline, bulkWrite operations) / "free" free data / "lit" object or array literal or DECLARED member /
 # "name" string literal or DECLARED member / "flag" true or false / a set: the OPTIONS object (literal with only these keys and literal values, or a DECLARED member)
 METHOD_ARGS = {
-    "createIndex": ["lit", IDX_OPTS], "createIndexes": ["lit", IDX_OPTS], "createCollection": ["name", CREATE_OPTS], "aggregate": ["skip", AGG_OPTS],
-    "updateOne": ["skip", "lit", UPD_OPTS], "updateMany": ["skip", "lit", UPD_OPTS], "findOneAndUpdate": ["skip", "lit", UPD_OPTS],
+    "createIndex": ["keys", IDX_OPTS], "createIndexes": ["keys", IDX_OPTS], "createCollection": ["name", CREATE_OPTS], "aggregate": ["skip", AGG_OPTS],
+    "updateOne": ["skip", "doc", UPD_OPTS], "updateMany": ["skip", "doc", UPD_OPTS], "findOneAndUpdate": ["skip", "doc", UPD_OPTS],
     "replaceOne": ["skip", "free", UPD_OPTS], "findOneAndReplace": ["skip", "free", UPD_OPTS],
     "deleteOne": ["skip", DEL_OPTS], "deleteMany": ["skip", DEL_OPTS], "findOneAndDelete": ["skip", DEL_OPTS],
     "insertOne": ["free", INS_OPTS], "insertMany": ["free", INS_OPTS], "insert": ["free", INS_OPTS], "save": ["free", INS_OPTS],
-    "bulkWrite": ["skip", BW_OPTS], "update": ["skip", "lit", UPD_OPTS, "flag"], "remove": ["skip", DEL_OPTS],
+    "bulkWrite": ["skip", BW_OPTS], "update": ["skip", "doc", UPD_OPTS, "flag"], "remove": ["skip", DEL_OPTS],
 }
 FLAG_OK = {"update", "remove"}   # legacy forms take a boolean where the new ones take an options object
 METHOD_CMD = {"createIndex": "createIndexes", "createIndexes": "createIndexes", "createCollection": "create", "drop": "drop", "dropIndex": "dropIndexes", "dropIndexes": "dropIndexes",
@@ -832,11 +872,11 @@ CMD_ALLOW = {   # command -> (allowed keys, keys whose value is free data, is it
     "collMod": ({"collMod", "validator", "validationLevel", "validationAction", "index", "writeConcern", "comment"}, set(), True),
     "createIndexes": ({"createIndexes", "indexes", "writeConcern", "commitQuorum", "comment"}, set(), False),
     "dropIndexes": ({"dropIndexes", "index", "writeConcern", "comment"}, set(), False),
-    "insert": ({"insert", "documents", "ordered", "writeConcern", "bypassDocumentValidation", "comment"}, {"documents"}, False),
-    "update": ({"update", "updates", "ordered", "writeConcern", "bypassDocumentValidation", "comment", "let"}, set(), False),
+    "insert": ({"insert", "documents", "ordered", "writeConcern", "comment"}, {"documents"}, False),
+    "update": ({"update", "updates", "ordered", "writeConcern", "comment", "let"}, set(), False),
     "delete": ({"delete", "deletes", "ordered", "writeConcern", "comment", "let"}, set(), False),
-    "findAndModify": ({"findAndModify", "findandmodify", "query", "sort", "update", "remove", "new", "upsert", "fields", "bypassDocumentValidation", "writeConcern", "collation", "arrayFilters", "hint", "let", "comment", "maxTimeMS"}, {"sort", "fields"}, False),
-    "bulkWrite": ({"bulkWrite", "ops", "nsInfo", "ordered", "writeConcern", "errorsOnly", "bypassDocumentValidation", "comment", "let"}, set(), False),
+    "findAndModify": ({"findAndModify", "findandmodify", "query", "sort", "update", "remove", "new", "upsert", "fields", "writeConcern", "collation", "arrayFilters", "hint", "let", "comment", "maxTimeMS"}, {"sort", "fields"}, False),
+    "bulkWrite": ({"bulkWrite", "ops", "nsInfo", "ordered", "writeConcern", "errorsOnly", "comment", "let"}, set(), False),
     "aggregate": ({"aggregate", "pipeline", "cursor", "writeConcern", "allowDiskUse", "collation", "hint", "comment", "maxTimeMS", "let", "explain", "readConcern"}, set(), False),
 }
 CMD_ALLOW["findandmodify"] = CMD_ALLOW["findAndModify"]
@@ -851,6 +891,11 @@ class Ctx:
     def declared(self, seq):
         return bool(seq) and is_declared_chain(seq, self.pos.get(id(seq[0]), -1), self.sc)
 
+    def declared_path_ok(self, seq, patterns):
+        """a DECLARED member that is one of the paths the module check has validated for THIS argument position (`*` matches any one segment)"""
+        p = chain_path(seq, self.pos.get(id(seq[0]), -1), self.sc) if seq else None
+        return p is not None and any(len(p) == len(q) and all(b == "*" or a == b for a, b in zip(p, q)) for q in patterns)
+
 
 def judge_value(sl, ctx):
     """a value inside an options or command object is a LITERAL (scalar, object, array; `!` and `-` prefixes allowed) or a DECLARED member chain: never a variable, a call, a conditional"""
@@ -863,16 +908,24 @@ def judge_value(sl, ctx):
     return ctx.declared(v)
 
 
-def judge_options(sl, allow, ctx, what, free=(), view=False):
-    """-> [(rule, message)]: the options object sl is a DECLARED member, or an object literal whose keys are all in `allow` and whose values are literals or DECLARED members"""
-    if not sl or ctx.declared(sl): return []
+def judge_options(sl, allow, ctx, what, free=(), view=False, declared_ok=()):
+    """-> [(rule, message)]: the options object sl is a DECLARED member the module check validated for this position (declared_ok), or an object literal whose keys are all in `allow` and whose
+    values are literals or DECLARED members; validationLevel / validationAction may only be strict / error (or the DECLARED value the module check pins)"""
+    if not sl: return []
+    if ctx.declared(sl):
+        if ctx.declared_path_ok(sl, declared_ok): return []
+        return [("OPTIONS-UNRESOLVED", "%s is a DECLARED member the module check has not validated for this position (allowed here: %s): the whole tree, another file's object or a sub-object is not an options object" % (what, ", ".join("DECLARED." + ".".join(q) for q in declared_ok) or "none"))]
     if sl[0].kind != "punct" or sl[0].text != "{" or match_paren(sl, 0) != len(sl) - 1:
         return [("OPTIONS-UNRESOLVED", "%s is neither an object literal nor a DECLARED member (a variable, a call, a spread or a conditional): the keys it carries are not read" % what)]
     ents, probs = obj_entries(sl, 1, len(sl) - 1)
     if probs: return [("OPTIONS-UNRESOLVED", "%s cannot be resolved key by key: %s" % (what, probs[0][1]))]
     out = []
     for key, _ks, vs, ve in ents:
-        if key == "expireAfterSeconds": continue   # TTL-INDEX is raised wherever the key is written
+        if key in ("expireAfterSeconds", "bypassDocumentValidation"): continue   # TTL-INDEX / BYPASS-VALIDATION are raised wherever the key is written
+        if key in ("validationLevel", "validationAction"):
+            want, v = ("strict" if key == "validationLevel" else "error"), sl[vs:ve]
+            if not ((len(v) == 1 and v[0].kind == "str" and v[0].text == want) or (ctx.declared(v) and len(v) >= 3 and v[-1].text == key)):
+                out.append(("VALIDATION-RELAXED", "%s: `%s` is not \"%s\" (or the DECLARED value the module check pins to it): the collection's validation is relaxed or switched off (a staged rollout through moderate / warn is a reasoned suppression)" % (what, key, want)))
         if key == "viewOn" or (view and key == "pipeline"):
             out.append(("VIEW-CREATE", "%s: `%s` makes a VIEW (a window onto another collection of the database): views are not a migration step" % (what, key))); continue
         if key not in allow:
@@ -892,13 +945,14 @@ def method_options(name, parts, ctx):
         if kind == "flag":
             if not (len(part) == 1 and part[0].text in ("true", "false")): out.append(("OPTIONS-UNRESOLVED", "%s is not true or false" % what))
         elif kind == "name":
-            if not ((len(part) == 1 and part[0].kind == "str") or ctx.declared(part)): out.append(("OPTIONS-UNRESOLVED", "%s is not a string literal or a DECLARED member" % what))
-        elif kind == "lit":
-            if not (part and ((part[0].kind == "punct" and part[0].text in ("{", "[") and match_paren(part, 0) == len(part) - 1) or ctx.declared(part))):
-                out.append(("OPTIONS-UNRESOLVED", "%s is not an object or array literal or a DECLARED member" % what))
+            if not ((len(part) == 1 and part[0].kind == "str") or ctx.declared_path_ok(part, [SCHEMA_NAME_PATH])): out.append(("OPTIONS-UNRESOLVED", "%s is not a string literal or the `collection` of a declared schema (DECLARED.schemas.<name>.collection)" % what))
+        elif kind in ("keys", "doc"):
+            lit_ = part and part[0].kind == "punct" and part[0].text in ("{", "[") and match_paren(part, 0) == len(part) - 1
+            if not (lit_ or (kind == "keys" and ctx.declared_path_ok(part, [IDX_KEY_PATH]))):
+                out.append(("OPTIONS-UNRESOLVED", "%s is not an object or array literal%s" % (what, " or the `key` of a declared index (DECLARED.indexes.<name>[n].key)" if kind == "keys" else "")))
         else:
             if name in FLAG_OK and len(part) == 1 and part[0].text in ("true", "false"): continue
-            out += judge_options(part, kind, ctx, what, view=(name == "createCollection"))
+            out += judge_options(part, kind, ctx, what, view=(name == "createCollection"), declared_ok=DECL_OPTS_PATHS.get(name, ()))
     return out
 
 
@@ -945,7 +999,40 @@ def effective_commands(name, toks, i, parts, keyset):
 
 # every rule below inspects a COMMAND: the selftest generates the method / object / string spellings of each (a rule added here and not given a row there fails the selftest)
 COMMAND_RULES = ("BACKGROUND-OPTION", "UNIQUE-INDEX-ON-EXISTING", "TTL-INDEX", "COLLMOD-VALIDATOR-NO-STAGING", "DROP-COLLECTION", "DROP-DATABASE", "DROP-ALL-INDEXES", "RENAME-COLLECTION",
-                 "CONVERT-TO-CAPPED", "REINDEX", "WRITE-WITHOUT-CONCERN", "FILTER-UNRESOLVED", "AGG-WRITE-STAGE", "VIEW-CREATE", "OPTIONS-UNRESOLVED", "SERVER-JS", "ROLE-USER-CHANGE", "SERVER-ADMIN")
+                 "CONVERT-TO-CAPPED", "REINDEX", "WRITE-WITHOUT-CONCERN", "FILTER-UNRESOLVED", "AGG-WRITE-STAGE", "VIEW-CREATE", "OPTIONS-UNRESOLVED", "SERVER-JS", "ROLE-USER-CHANGE", "SERVER-ADMIN", "VALIDATION-RELAXED", "BYPASS-VALIDATION", "WRITE-CONCERN-WEAK", "WRITE-IN-LOOP")
+
+
+WRITE_LOOP_CALLS = WRITE_FNS | ROLE_FNS | {"runCommand", "adminCommand", "createIndex", "createIndexes", "createCollection", "dropIndex", "dropIndexes", "drop", "dropDatabase", "renameCollection",
+                                           "convertToCapped", "reIndex", "hideIndex", "unhideIndex", "bulkWrite", "findAndModify"}
+
+
+def loops_pass(toks, add, ctx):
+    """WRITE-IN-LOOP: a write inside a callback (any arrow function: forEach / map / filter / reduce / some / every ...), inside a `for...of` / `for...in` over anything that is not a DECLARED
+    member, inside a `while` or `do` body, runs once per ROW of whatever it loops over: a per-document `deleteOne` / `updateOne` / `insertOne` empties, rewrites or duplicates a collection with a
+    filter that is bounded in shape and in nothing else. The only loop that may write is `for (const i of DECLARED....)`: its iterations are fixed by the declarative files."""
+    n, ranges = len(toks), []
+    for k, t in enumerate(toks):
+        if t.kind == "punct" and t.text == "=" and k + 1 < n and toks[k + 1].kind == "punct" and toks[k + 1].text == ">":
+            ranges.append((k + 2, arrow_body_end(toks, k + 2), "a callback (an arrow function)"))
+        if t.kind != "ident" or (k > 0 and toks[k - 1].text == "."): continue
+        if t.text == "for" and k + 1 < n and toks[k + 1].text == "(":
+            cl = match_paren(toks, k + 1)
+            if cl < 0: continue
+            j = k + 2
+            decl = toks[j].text in ("const", "let", "var") if j < n else False
+            of = next((m for m in range(k + 2, cl) if toks[m].kind == "ident" and toks[m].text == "of"), None)
+            if decl and of is not None and is_declared_chain(toks[of + 1:cl], of + 1, ctx.sc): continue   # the one loop that may write
+            ranges.append((cl + 1, arrow_body_end(toks, cl + 1), "a `for` loop over something that is not a DECLARED member"))
+        elif t.text == "while" and k + 1 < n and toks[k + 1].text == "(":
+            cl = match_paren(toks, k + 1)
+            if cl > 0: ranges.append((cl + 1, arrow_body_end(toks, cl + 1), "a `while` loop"))
+        elif t.text == "do":
+            ranges.append((k + 1, arrow_body_end(toks, k + 1), "a `do` loop"))
+    for i, t in enumerate(toks):
+        if t.kind == "ident" and t.text in WRITE_LOOP_CALLS and i > 0 and toks[i - 1].text == "." and i + 1 < n and toks[i + 1].text == "(":
+            for s_, e_, why in ranges:
+                if s_ <= i <= e_:
+                    add(i, "WRITE-IN-LOOP", "%s() inside %s: it runs once per row of what is looped over (a per-document write empties, rewrites or duplicates a collection); the only loop that may write is `for (const i of DECLARED....)`" % (t.text, why)); break
 
 
 def object_pass(toks, add):
@@ -964,6 +1051,15 @@ def object_pass(toks, add):
         for key, ks, _vs, _ve in ents:
             if key == "expireAfterSeconds":
                 add(ks, "TTL-INDEX", "expireAfterSeconds makes the server DELETE documents older than the limit, in the background and in bulk: a TTL index is not a migration step")
+            if key == "bypassDocumentValidation":
+                add(ks, "BYPASS-VALIDATION", "bypassDocumentValidation asks the server to skip the collection's validator: a migration must not ask for it (the migrator role lacks the action, and the lint refuses the request)")
+            if key == "writeConcern":
+                wv = toks[_vs:_ve]
+                if wv and wv[0].text == "{" and match_paren(wv, 0) == len(wv) - 1:
+                    went, wprobs = obj_entries(wv, 1, len(wv) - 1)
+                    for wk, _wks, wvs, wve in went:
+                        if wk == "w" and len(wv[wvs:wve]) == 1 and wv[wvs:wve][0].text.strip("\"'") in ("0", "1"):
+                            add(ks, "WRITE-CONCERN-WEAK", "writeConcern w:%s in an options object: acknowledged by the primary alone (or not at all), a failover can roll it back" % wv[wvs:wve][0].text)
             if toks[ks].kind == "str" and toks[ks].esc:
                 add(ks, "NAME-ESCAPE", "the object key %r was written with an escape or a non-ASCII character: names must be plain ASCII" % key)
 
@@ -1008,6 +1104,7 @@ def lint_file(path, raw, declared, out):
     assignments(toks, addc, sc, aliases)
     object_pass(toks, addc)
     ctx = Ctx(toks, sc)
+    loops_pass(toks, addc, ctx)
     closed_world(toks, addc, SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"}, sc)
     # closed world: a method called on the database handle (or a collection of it) that the lint does not know is a finding
     KNOWN_OPS = SAFE_METHODS | WRITE_FNS | ROLE_FNS | ADMIN_CMDS | {"createUser"}
@@ -1098,7 +1195,7 @@ def lint_file(path, raw, declared, out):
                             if sprobs:
                                 add("DYNAMIC-COMMAND", i, "the options of runCommand(\"%s\", options) cannot be resolved key by key: %s" % (cmd, sprobs[0][1]))
                             else:
-                                for fr, fm in command_findings(cmd, eq): add(fr, i, fm)
+                                for fr, fm in command_findings(cmd, eq, ctx): add(fr, i, fm)
                                 for fr, fm in command_options(cmd, eq, ctx): add(fr, i, fm)
                                 if cmd in ("aggregate",):
                                     spv = next((eq[a:b] for key, _ks, a, b in sents if key == "pipeline"), None)
@@ -1117,7 +1214,7 @@ def lint_file(path, raw, declared, out):
                             cv = first_[cents[0][2]:cents[0][3]]
                             if len(cv) == 1 and cv[0].kind == "str" and cv[0].esc:
                                 add("NAME-ESCAPE", i, "the collection named by the command was written with an escape or a non-ASCII character")
-                            for fr, fm in command_findings(cmd, first_): add(fr, i, fm)
+                            for fr, fm in command_findings(cmd, first_, ctx): add(fr, i, fm)
                             for fr, fm in command_options(cmd, first_, ctx): add(fr, i, fm)
                             if cmd == "aggregate":
                                 pv = next((first_[a:b] for key, _ks, a, b in cents if key == "pipeline"), None)
@@ -1163,13 +1260,13 @@ def lint_file(path, raw, declared, out):
                 if len(pt) == 1 and pt[0].kind == "str" and pt[0].esc:
                     add("NAME-ESCAPE", i, "%s() is given a name written with an escape or a non-ASCII character (`\"\\x64rop\"` is `drop`): names must be plain ASCII so the lint reads what the shell runs" % name)
         if name in FILTER_METHODS and i > 0 and toks[i - 1].text == ".":
-            why_ = filter_verdict(parts[0] if parts else [])
+            why_ = filter_verdict(parts[0] if parts else [], ctx)
             if why_: add("FILTER-UNRESOLVED", i, "%s: %s" % (name, why_))
         if name == "findAndModify" and i > 0 and toks[i - 1].text == ".":
             f0 = parts[0] if parts else []
             if not f0 or f0[0].text != "{" or match_paren(f0, 0) != len(f0) - 1: add("FILTER-UNRESOLVED", i, "findAndModify: the argument is not an object literal")
             else:
-                for fr, fm in command_findings("findAndModify", f0): add(fr, i, fm)
+                for fr, fm in command_findings("findAndModify", f0, ctx): add(fr, i, fm)
         if name == "aggregate" and i > 0 and toks[i - 1].text == "." and parts:
             p0 = parts[0]
             if not p0 or p0[0].text != "[" or match_paren(p0, 0) != len(p0) - 1:
@@ -1228,7 +1325,7 @@ def lint_file(path, raw, declared, out):
                             add("BULKWRITE-UNRESOLVED", i, "the body of the bulkWrite operation %s is not an object literal: the lint cannot see its filter" % op); continue
                         fk = [x for x in keys_of(body_) if x[0] == "filter" and x[1] <= 1]
                         if fk:
-                            why_ = filter_verdict(value_after(body_, fk[0][2]))
+                            why_ = filter_verdict(value_after(body_, fk[0][2]), ctx)
                             if why_: add("FILTER-UNRESOLVED", i, "bulkWrite %s: %s" % (op, why_))
                         if not fk or is_empty_filter(value_after(body_, fk[0][2])):
                             add("UPDATE-MANY-UNBOUNDED", i, "bulkWrite %s with an empty or absent filter touches %s" % (op, "every document" if op.endswith("Many") else "an arbitrary document"))
@@ -1242,8 +1339,6 @@ def lint_file(path, raw, declared, out):
                 wi = [x for x in wk if x[0] == "w"]
                 if wi:
                     v = value_after(wv, wi[0][2])
-                    if len(v) == 1 and v[0].text.strip("\"'") in ("0", "1"):
-                        add("WRITE-CONCERN-WEAK", i, "writeConcern w:%s: acknowledged by the primary alone, a failover can roll it back" % v[0].text)
                     if len(v) == 1 and v[0].text == "majority" and not any(x[0] == "wtimeout" for x in wk):
                         add("WRITE-CONCERN-NO-TIMEOUT", i, "writeConcern majority without wtimeout waits for the majority without bound when a member is down")
     # suppressions: one rule on ONE statement; counted, listed, and an unused one is a finding
