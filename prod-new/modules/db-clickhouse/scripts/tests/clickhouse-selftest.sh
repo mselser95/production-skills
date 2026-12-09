@@ -304,9 +304,12 @@ MUT += [
  ("the verdict volume gets driver options", "HARDENING", sub(CO, "  policy_verdict: {}", "  policy_verdict: {driver: local}")),
  ("the receipt variable returns in the compose file", "MIGRATION", sub(CO, "      MIGRATIONS_DIR: /migrations\n", "      MIGRATIONS_DIR: /migrations\n      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}\n")),
  ("migrate.sh honours the receipt mode again", "MIGRATION", append(C + "bootstrap/migrate.sh", "# MIGRATE_POLICY_MODE=receipt")),
- ("a client session opens before the verdict is read", "MIGRATION", sub(C + "bootstrap/migrate.sh", 'names=()\nfor f in "$M"/*.sql; do', 'mk_cnf "$CNF_M" app_migrator "$secrets/ch_migrator_password" tcp\nnames=()\nfor f in "$M"/*.sql; do')),
+ ("a client session opens before the verdict is read", "MIGRATION", sub(C + "bootstrap/migrate.sh", 'policy_verdict_check "$M"', 'mk_cnf "$CNF_M" app_migrator "$secrets/ch_migrator_password" tcp\npolicy_verdict_check "$M"')),
  ("the runner sends the mounted file, not its private copy", "MIGRATION", sub(C + "bootstrap/migrate.sh", 'files+=("$priv/$b")', 'files+=("$M/$b")')),
- ("the runner drops its verdict refusal text", "MIGRATION", sub(C + "bootstrap/migrate.sh", "does not list exactly the migration files present", "does not match", True)),
+ ("the runner drops its verdict refusal text", "MIGRATION", sub(C + "bootstrap/lib.sh", "does not list exactly the migration files present", "does not match", True)),
+ ("init.sh sends something to the database before the verdict is checked", "MIGRATION", sub(C + "bootstrap/init.sh", 'policy_verdict_check "${MIGRATIONS_DIR', 'clickhouse-client -q "SELECT 1"\npolicy_verdict_check "${MIGRATIONS_DIR')),
+ ("init.sh loses the verdict check", "MIGRATION", sub(C + "bootstrap/init.sh", 'policy_verdict_check "${MIGRATIONS_DIR:-/migrations}" "$verdict" "$boot"\n', "")),
+ ("lib.sh drops the statements=1 shape", "MIGRATION", sub(C + "bootstrap/lib.sh", "statements=1", "statements=x", True)),
  ("the runner loses its verdict path", "MIGRATION", sub(C + "bootstrap/migrate.sh", "verdict=/verdict/verdict", "verdict=/nowhere/verdict")),
 ]
 M1S = C + "migrations/0001_events.sql"
@@ -414,18 +417,18 @@ MSG = {
  'MODIFY COLUMN': '0004_events_add_country.sql: ALTER action MODIFY COLUMN is not on the',
  'second action smuggled after an allowed one': '0004_events_add_country.sql: ALTER action MODIFY TTL is not on the all',
  'materialized view with DEFINER and SQL SECURITY': '0003_events_hourly_mv.sql: a migration may not name app_meta, system,',
- 'materialized view reading a table function': '0003_events_hourly_mv.sql: a materialized view may only read FROM/JOIN',
- 'materialized view reading a subquery': '0003_events_hourly_mv.sql: a materialized view may only read FROM/JOIN',
- 'CREATE TABLE AS table function': '0004_events_add_country.sql: CREATE TABLE needs an explicit column lis',
+ 'materialized view reading a table function': '0003_events_hourly_mv.sql: url(...) is not an allowlisted pure functio',
+ 'materialized view reading a subquery': '0003_events_hourly_mv.sql: a SELECT is allowed only as the body of a m',
+ 'CREATE TABLE AS table function': '0004_events_add_country.sql: s3(...) is not an allowlisted pure functi',
  'table SETTINGS storage_policy': "0002_events_hourly.sql: table SETTINGS may only set ['index_granularit",
- 'table SETTINGS disk = disk(...)': "0002_events_hourly.sql: table SETTINGS may only set ['index_granularit",
+ 'table SETTINGS disk = disk(...)': '0002_events_hourly.sql: disk(...) is not an allowlisted pure function ',
  'destructive file without a guard line': "0005_x_destructive.sql: a destructive migration needs a '-- guard: app",
  'destructive file that is not an ALTER action of the list': '0005_x_destructive.sql: ALTER action ADD COLUMN is not on the destruct',
  'runner loses its default refusal of destructive files': "migrate.sh must keep 'refused by default' (a refusal, the lock, the di",
  'migrator regains ALTER TTL': "r_migrator grants must be exactly {'app.*': ['ALTER ADD COLUMN', 'ALTE",
  'PARTITION BY a high-cardinality column': '0001_events.sql: PARTITION BY must be exactly toYYYYMM(<a Date/DateTim',
  'PARTITION BY a tuple with a user column': '0001_events.sql: PARTITION BY must be exactly toYYYYMM(<a Date/DateTim',
- 'PARTITION BY toStartOfInterval one day': '0001_events.sql: PARTITION BY must be exactly toYYYYMM(<a Date/DateTim',
+ 'PARTITION BY toStartOfInterval one day': '0001_events.sql: toStartOfInterval(...) is not an allowlisted pure fun',
  'TTL of one second': '0001_events.sql: TTL must be <time column> + INTERVAL n DAY|WEEK|MONTH',
  'TTL moving data to another disk': '0001_events.sql: TTL must be <time column> + INTERVAL n DAY|WEEK|MONTH',
  'TTL shorter than the minimum retention': '0001_events.sql: TTL EVENT_TIME+INTERVAL1DAYDELETE is shorter than the',
@@ -464,7 +467,7 @@ MSG = {
  'parity: MODIFY TTL on its own line': "0005_x.sql: ALTER action MODIFY TTL is not on the allowlist ['ADD COLU",
  'parity: DELETE WHERE after a line break': "0005_x.sql: ALTER action DELETE WHERE is not on the allowlist ['ADD CO",
  'parity: UPDATE on its own line': "0005_x.sql: ALTER action UPDATE AMOUNT is not on the allowlist ['ADD C",
- 'parity: ON CLUSTER': "0005_x.sql: ALTER action ON CLUSTER is not on the allowlist ['ADD COLU",
+ 'parity: ON CLUSTER': '0005_x.sql: P-CLUSTER: ON CLUSTER is refused (README: a single node; r',
  'parity: CREATE OR REPLACE TABLE over events': '0005_x.sql: only CREATE TABLE and CREATE MATERIALIZED VIEW are allowed',
  'parity: CREATE FUNCTION': '0005_x.sql: only CREATE TABLE and CREATE MATERIALIZED VIEW are allowed',
  'parity: CTAS with ENGINE Memory': '0005_x.sql: a SELECT is allowed only as the body of a materialized vie',
@@ -505,7 +508,7 @@ MSG = {
  'parity: ALTER with per-query SETTINGS': "0005_x.sql: P-TRAILING: ['SETTINGS'] inside an ALTER action (no per-qu",
  'parity: ALTER ADD INDEX with a type outside the allowlist': '0005_x.sql: skip index must be INDEX name expr TYPE {BLOOM_FILTER|MINM',
  'parity: CREATE TABLE ON CLUSTER': '0005_x.sql: P-CLUSTER: ON CLUSTER is refused (README: a single node; r',
- 'parity: MV with a comma join': '0003_events_hourly_mv.sql: P-MV-COMMA-JOIN: a comma join in FROM (the ',
+ 'parity: MV with a comma join': '0003_events_hourly_mv.sql: P-QUALIFIED: a dot outside the three allowe',
  'parity: MV with SETTINGS': "0003_events_hourly_mv.sql: P-MV-BODY: ['SETTINGS'] in a materialized v",
  'parity: MV with INTO OUTFILE': "0003_events_hourly_mv.sql: P-MV-BODY: ['INTO', 'OUTFILE'] in a materia",
  'parity: a CR ends the comment for the policy but not for the server (TRUNCATE hidden)': '0005_x.sql: P-LEX: a carriage return inside a line comment (the server',
@@ -522,8 +525,8 @@ MSG = {
  'parity: an MV with a double-quoted function in its body': '0003_events_hourly_mv.sql: file(...) is not an allowlisted pure functi',
  'parity: a $tag$ after a bare word (heredoc swallows a DROP)': '0005_x.sql: P-ACTION-TAIL: COMMENT COLUMN is not in the exact shape th',
  'parity: garbage after the column type': '0005_x.sql: P-COLUMN-TAIL: column z: garbage here after the type is no',
- 'parity: DEFAULT with IN over a table': '0005_x.sql: P-EXPR: column z DEFAULT expression contains the word IN (',
- 'parity: a column expression with a dotted name': "0005_x.sql: P-EXPR: column z DEFAULT expression contains '.' (only !%(",
+ 'parity: DEFAULT with IN over a table': '0005_x.sql: P-QUALIFIED: a dot outside the three allowed positions (th',
+ 'parity: a column expression with a dotted name': '0005_x.sql: P-QUALIFIED: a dot outside the three allowed positions (th',
  'parity: COMMENT COLUMN with a tail': '0005_x.sql: P-ACTION-TAIL: COMMENT COLUMN is not in the exact shape th',
  'parity: MATERIALIZE INDEX with a tail': '0005_x.sql: P-ACTION-TAIL: MATERIALIZE INDEX is not in the exact shape',
  'parity: ADD INDEX with a tail after GRANULARITY': '0005_x.sql: P-INDEX-TAIL: an index is exactly name expr TYPE t[(args)]',
@@ -552,10 +555,13 @@ MSG = {
  'the verdict volume gets driver options': 'compose.yml: top-level volume policy_verdict must be {} (or the one do',
  'the receipt variable returns in the compose file': 'the receipt mechanism is gone (MIGRATE_POLICY_RECEIPT / MIGRATE_POLICY',
  'migrate.sh honours the receipt mode again': 'the receipt mechanism is gone (MIGRATE_POLICY_RECEIPT / MIGRATE_POLICY',
- 'a client session opens before the verdict is read': 'the verdict checks must come before the first client config and databa',
+ 'a client session opens before the verdict is read': 'migrate.sh must call policy_verdict_check before the first client conf',
  'the runner sends the mounted file, not its private copy': 'migrate.sh must hash, compare and send ONE private copy of each file (',
- 'the runner drops its verdict refusal text': "migrate.sh must keep 'does not list exactly the migration files presen",
+ 'the runner drops its verdict refusal text': "lib.sh policy_verdict_check must keep 'does not list exactly the migra",
  'the runner loses its verdict path': "migrate.sh must keep 'verdict=/verdict/verdict' (a refusal, the lock, ",
+ 'init.sh sends something to the database before the verdict is checked': 'init.sh must call policy_verdict_check BEFORE anything is sent to the ',
+ 'init.sh loses the verdict check': 'init.sh must call policy_verdict_check BEFORE anything is sent to the ',
+ 'lib.sh drops the statements=1 shape': "lib.sh policy_verdict_check must keep 'statements=1' (the one verdict ",
 }
 #MSGEND
 PRIS = os.path.join(T, "pristine"); os.makedirs(PRIS)   # one real copy on the scratch filesystem; every mutant is a tree of hardlinks to it (own() breaks a link before a write)
@@ -608,32 +614,40 @@ def runner_build(edits=()):
     _rn[0] += 1; d = os.path.join(T, "rn%03d" % _rn[0]); os.makedirs(d)
     boot = d + "/boot"; shutil.copytree(os.path.join(ctrl, "clickhouse/bootstrap"), boot)
     for sub_ in ("vol", "fake", "tmp", "sec", "bin"): os.mkdir(os.path.join(d, sub_))
-    for sf in ("ch_migrator_password", "ch_ledger_password", "ch_admin_password"): open(d + "/sec/" + sf, "w").write("x")
+    for sf in ("ch_migrator_password", "ch_ledger_password", "ch_admin_password", "ch_app_rw_password", "ch_app_ro_password", "ch_monitor_password", "ch_backup_password"): open(d + "/sec/" + sf, "w").write("x")
     open(d + "/bin/clickhouse-client", "w").write(FAKE_CLIENT); os.chmod(d + "/bin/clickhouse-client", 0o755)
     shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig")
-    ms = open(boot + "/migrate.sh").read()
-    base = ms.replace("verdict=/verdict/verdict; secrets=/run/secrets", "verdict=%s/vol/verdict; secrets=%s/sec" % (d, d))
-    if base == ms: raise SystemExit("the runner's path assignments were not found")
-    mut = base
-    for old, new in edits:
-        if mut.count(old) != 1: raise SystemExit("runner mutation anchor occurs %d times: %r" % (mut.count(old), old[:70]))
-        mut = mut.replace(old, new)
-    if edits and mut == base: raise SystemExit("runner mutation changed nothing")
-    open(boot + "/migrate.sh", "w").write(mut)
+    PATHS = {"migrate.sh": ("verdict=/verdict/verdict; secrets=/run/secrets", "verdict=%s/vol/verdict; secrets=%s/sec" % (d, d)),
+             "init.sh": ("boot=/bootstrap; verdict=/verdict/verdict; S=/run/secrets", "boot=%s/boot; verdict=%s/vol/verdict; S=%s/sec" % (d, d, d))}
+    texts = {}
+    for fn_, (old_, new_) in PATHS.items():
+        t0 = open(boot + "/" + fn_).read(); t1 = t0.replace(old_, new_)
+        if t1 == t0: raise SystemExit("the path assignments of %s were not found" % fn_)
+        texts[fn_] = [t1, t1]
+    texts["lib.sh"] = [open(boot + "/lib.sh").read()] * 2
+    for ed in edits:
+        fn_, old, new = ed if len(ed) == 3 else ("migrate.sh",) + tuple(ed)
+        if texts[fn_][1].count(old) != 1: raise SystemExit("runner mutation anchor in %s occurs %d times: %r" % (fn_, texts[fn_][1].count(old), old[:70]))
+        texts[fn_][1] = texts[fn_][1].replace(old, new)
+    if edits and all(t[0] == t[1] for t in texts.values()): raise SystemExit("runner mutation changed nothing")
+    for fn_, (t0, t1) in texts.items(): open(boot + "/" + fn_, "w").write(t1)
     return d
 def runner_policy(d, stale=False):
     vf = d + "/vol/verdict"
     if stale: open(vf, "w").write("stale verdict of an earlier run\n")
     return subprocess.run(["python3", "-I", d + "/boot/migration_policy.py", "--verdict", d + "/mig", vf], capture_output=True, text=True, timeout=60)
-def runner_run(d, swap=None, env_extra=None):
+def runner_run(d, swap=None, env_extra=None, entry="migrate.sh"):
     env = {"PATH": d + "/bin:" + os.environ["PATH"], "HOME": d + "/tmp", "TMPDIR": d + "/tmp", "MIGRATIONS_DIR": d + "/mig", "FAKE_DIR": d + "/fake", "MIGRATE_LOCK_WAIT": "1"}
     if swap: env["FAKE_SWAP"] = swap
     env.update(env_extra or {})
-    rr = subprocess.run(["bash", d + "/boot/migrate.sh"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    rr = subprocess.run(["bash", d + "/boot/" + entry], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     cf = d + "/fake/calls"; n = len(open(cf).read().splitlines()) if os.path.exists(cf) else 0
     sent = sorted(f for f in os.listdir(d + "/fake") if f.startswith("sent."))
     return rr, n, [open(d + "/fake/" + f, "rb").read() for f in sent]
-def runner_normal(rr): return rr.returncode in (0, 1, 75) and not any(re.search(r"migrate\.sh: line|syntax error|command not found|unbound variable|bad substitution", l) for l in rr.stderr.splitlines())   # a mutant that RUNS: no bash syntax/runtime error of its own making
+def runner_normal(rr):
+    """a mutant counts only if it RUNS and speaks only in the runner's own voice: exit 0/1/75 and every stderr line is a `REFUSE:` or `migrate:` line (the fake client writes nothing to stderr).
+    Any other stderr line (a `cut`/`sha256sum`/`cat` error, a bash error) means the edit broke something UNRELATED: a harness failure, never a kill"""
+    return rr.returncode in (0, 1, 75) and all(l.startswith(("REFUSE: ", "migrate: ")) for l in rr.stderr.splitlines() if l.strip())
 # setups: what the policy service did (or failed to do) before the runner starts
 def r_policy(d): runner_policy(d)
 def r_finding(d): open(d + "/mig/0005_x.sql", "w").write("DROP TABLE app.events;\n"); runner_policy(d, True)
@@ -641,15 +655,15 @@ def r_selferr(d): open(d + "/mig/0005_x.sql", "wb").write(b"ALTER TABLE app.even
 def r_noverdict(d): runner_policy(d); os.unlink(d + "/vol/verdict")
 def r_emptyverdict(d): runner_policy(d); open(d + "/vol/verdict", "w").close()
 def r_added(d): runner_policy(d); open(d + "/mig/0005_x.sql", "w").write("ALTER TABLE app.events ADD COLUMN IF NOT EXISTS z String;\n")
-def r_extra_line(d): runner_policy(d); open(d + "/vol/verdict", "a").write("0" * 64 + "  0005_ghost.sql\n")
+def r_extra_line(d): runner_policy(d); open(d + "/vol/verdict", "a").write("0" * 64 + "  0005_ghost.sql  statements=1\n")
 def r_drop_last(d): runner_policy(d); L = open(d + "/vol/verdict").read().splitlines(True); open(d + "/vol/verdict", "w").write("".join(L[:-1]))
 def r_malformed(d): runner_policy(d); open(d + "/vol/verdict", "a").write("not a verdict line\n")
 def r_other_policy(d): runner_policy(d); L = open(d + "/vol/verdict").read().splitlines(True); L[0] = "0" * 64 + "  migration_policy.py\n"; open(d + "/vol/verdict", "w").write("".join(L))
 def r_edited_after(d): runner_policy(d); open(d + "/mig/0004_events_add_country.sql", "a").write("-- edited after the policy ran\n")
-def rn_outcome(setup, edits, want_rc0, text, calls, swap=None, env_extra=None, sent_ok=None, crash_ok=False):
+def rn_outcome(setup, edits, want_rc0, text, calls, swap=None, env_extra=None, sent_ok=None, crash_ok=False, entry="migrate.sh"):
     """-> killed | survived | crashed | control. The shipped runner must behave right; the edited copy must still RUN normally (REFUSE:/migrate: lines only) yet behave differently."""
     def go(ed):
-        d = runner_build(ed); setup(d); rr, n, sent = runner_run(d, swap, env_extra)
+        d = runner_build(ed); setup(d); rr, n, sent = runner_run(d, swap, env_extra, entry)
         right = (rr.returncode == 0) == want_rc0 and text in (rr.stderr + rr.stdout) and (calls is None or n == calls) and (sent_ok is None or sent_ok(d, sent))
         return right, runner_normal(rr)
     r0, _ = go(())
@@ -665,10 +679,13 @@ def rn_case(name, setup, edits, want_rc0, text, calls, **kw):
     else: print("FAIL runner case %r: %s" % (name, {"survived": "the edited runner still behaved right (the mutant SURVIVED)", "crashed": "the edited runner CRASHED instead of returning a normal different verdict", "control": "the shipped runner did not behave as required"}.get(o, o))); bad += 1
 def rn_selfcheck():
     global ok, bad, would
-    if COUNT_ONLY: would += 1; return
+    if COUNT_ONLY: would += 2; return
     o = rn_outcome(r_noverdict, [("LC_COLLATE=C\n", "LC_COLLATE=C  # a no-op edit\n")], False, "no verdict at", 0)
     if o == "survived": ok += 1
     else: print("FAIL runner harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
+    o = rn_outcome(r_noverdict, [("LC_COLLATE=C\n", "LC_COLLATE=C\ncut -d' ' -f1 /nonexistent-file\n")], False, "no verdict at", 0)
+    if o == "crashed": ok += 1
+    else: print("FAIL runner harness self-check: an edit that makes an UNRELATED command fail was reported %r, not 'crashed' (a harness failure, never a kill)" % o); bad += 1
 for r, rule, name in roots:
     rc, lines = res.get(r, ["?", []])
     if DUMP and rule:
@@ -805,26 +822,41 @@ def mut_selfcheck():
 ORIG = lambda n: open(os.path.join(ctrl, "clickhouse/migrations", n), "rb").read()
 ALL4 = ["0001_events.sql", "0002_events_hourly.sql", "0003_events_hourly_mv.sql", "0004_events_add_country.sql"]
 SENT_ORIG = lambda d, sent: sent == [ORIG(n) for n in ALL4]
-G_EXISTS = '[ -f "$verdict" ] && [ -s "$verdict" ] ||'
+G_EXISTS = '[ -f "$vf" ] && [ -s "$vf" ] ||'
+L = lambda old, new: ("lib.sh", old, new)
+GATE_OFF = [L(G_EXISTS, "true ||"), L('vtxt=$(cat -- "$vf") ||', 'vtxt=$(cat -- "$vf" 2>/dev/null) ||')]   # the gate is off AND the verdict read stays quiet, so the mutant keeps speaking in the runner's own voice
+FORGE = [L(G_EXISTS, '[ -n "${MIGRATE_POLICY_RECEIPT:-}" ] && { for bn in "${names[@]}"; do vnames+=("$bn"); vsums+=("$(sha256sum <"$m/$bn" | cut -d\' \' -f1)"); done; return 0; }; ' + G_EXISTS)]
+HASH_TOL = ("migrate.sh", '= "${vsums[$k]}" ] ||', '= "${vsums[$k]:-}" ] ||')   # a file the (mutated) verdict check let through without a hash must still be refused in the runner's own voice
+SETCHK = '[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||'
+FIRSTCHK = '[ "$vfirst" = "$mypol  migration_policy.py" ] ||'
+MALFORMED = '|| { echo "REFUSE: policy: malformed verdict line (each is: sha256, file name, statements=1)" >&2; exit 1; }'
+def r_two_stmts(d): runner_policy(d); L_ = open(d + "/vol/verdict").read().splitlines(True); L_[-1] = L_[-1].replace("statements=1", "statements=2"); open(d + "/vol/verdict", "w").write("".join(L_))
+def r_no_stmts(d): runner_policy(d); L_ = open(d + "/vol/verdict").read().splitlines(True); L_[-1] = L_[-1].replace("  statements=1", ""); open(d + "/vol/verdict", "w").write("".join(L_))
+INIT_CALL = 'policy_verdict_check "${MIGRATIONS_DIR:-/migrations}" "$verdict" "$boot"\n'
 RN_CASES = [
- ("runner: files the policy accepted are applied, byte for byte (the fake client receives every file)", r_policy, [('[ "$vfirst" = "$mypol  migration_policy.py" ] ||', "false ||")], True, "migrate: 4 applied, 4 total", None, {"sent_ok": SENT_ORIG}),
- ("runner: a file the policy refuses leaves no verdict: refused, the client is never called", r_finding, [(G_EXISTS, "true ||")], False, "no verdict at", 0, {}),
- ("runner: a policy self-error (undecodable file) leaves no verdict: refused, the client is never called", r_selferr, [(G_EXISTS, "true ||")], False, "no verdict at", 0, {}),
- ("runner: a forged old receipt variable does not help a refused file", r_finding, [(G_EXISTS, G_EXISTS + ' [ -n "${MIGRATE_POLICY_RECEIPT:-}" ] ||')], False, "no verdict at", 0, {"env_extra": {"MIGRATE_POLICY_RECEIPT": "0" * 64, "MIGRATE_POLICY_MODE": "receipt"}}),
- ("runner: a missing verdict is refused (fail closed), the client is never called", r_noverdict, [(G_EXISTS, "true ||")], False, "no verdict at", 0, {}),
- ("runner: an empty verdict is refused, the client is never called", r_emptyverdict, [('[ -s "$verdict" ]', '[ -e "$verdict" ]')], False, "no verdict at", 0, {}),
- ("runner: a verdict written by another policy file is refused", r_other_policy, [('[ "$vfirst" = "$mypol  migration_policy.py" ] ||', "true ||")], False, "was not written by this runner", 0, {}),
- ("runner: a present file the verdict does not list is refused, the client is never called", r_added, [('[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||', "true ||"), ('= "${vsums[$k]}" ] ||', '= "${vsums[$k]:-}" ] ||')], False, "does not list exactly", 0, {}),
- ("runner: a verdict entry without a file is refused, the client is never called", r_extra_line, [('[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||', "true ||")], False, "does not list exactly", 0, {}),
- ("runner: a verdict missing a present file is refused, the client is never called", r_drop_last, [('[ "${vnames[*]-}" = "${names[*]}" ] && [ "${#vnames[@]}" -eq "${#names[@]}" ] ||', "true ||"), ('= "${vsums[$k]}" ] ||', '= "${vsums[$k]:-}" ] ||')], False, "does not list exactly", 0, {}),
- ("runner: a malformed verdict line is refused, the client is never called", r_malformed, [('|| die "policy: malformed verdict line"', "|| continue")], False, "malformed verdict line", 0, {}),
+ ("runner: files the policy accepted are applied, byte for byte (the fake client receives every file)", r_policy, [L(FIRSTCHK, "false ||")], True, "migrate: 4 applied, 4 total", None, {"sent_ok": SENT_ORIG}),
+ ("runner: a file the policy refuses leaves no verdict: refused, the client is never called", r_finding, GATE_OFF, False, "no verdict at", 0, {}),
+ ("runner: a policy self-error (undecodable file) leaves no verdict: refused, the client is never called", r_selferr, GATE_OFF, False, "no verdict at", 0, {}),
+ ("runner: a forged old receipt variable does not help a refused file", r_finding, FORGE, False, "no verdict at", 0, {"env_extra": {"MIGRATE_POLICY_RECEIPT": "0" * 64, "MIGRATE_POLICY_MODE": "receipt"}}),
+ ("runner: a missing verdict is refused (fail closed), the client is never called", r_noverdict, GATE_OFF, False, "no verdict at", 0, {}),
+ ("runner: an empty verdict is refused, the client is never called", r_emptyverdict, [L('[ -s "$vf" ]', '[ -e "$vf" ]')], False, "no verdict at", 0, {}),
+ ("runner: a verdict written by another policy file is refused", r_other_policy, [L(FIRSTCHK, "true ||")], False, "was not written by this runner", 0, {}),
+ ("runner: a verdict claiming two statements in a file is refused (the client would run both)", r_two_stmts, [L("statements=1$ ]]", "statements=[0-9]$ ]]")], False, "malformed verdict line", 0, {}),
+ ("runner: a verdict line without the statements field is refused", r_no_stmts, [L("\\ \\ statements=1$ ]]", "(\\ \\ statements=1)?$ ]]")], False, "malformed verdict line", 0, {}),
+ ("runner: a present file the verdict does not list is refused, the client is never called", r_added, [L(SETCHK, "true ||"), HASH_TOL], False, "does not list exactly", 0, {}),
+ ("runner: a verdict entry without a file is refused, the client is never called", r_extra_line, [L(SETCHK, "true ||")], False, "does not list exactly", 0, {}),
+ ("runner: a verdict missing a present file is refused, the client is never called", r_drop_last, [L(SETCHK, "true ||"), HASH_TOL], False, "does not list exactly", 0, {}),
+ ("runner: a malformed verdict line is refused, the client is never called", r_malformed, [L(MALFORMED, "|| continue")], False, "malformed verdict line", 0, {}),
  ("runner: a file edited after the policy ran is refused, the client is never called", r_edited_after, [('[ "$(sha256sum <"$priv/$b" | cut -d\' \' -f1)" = "${vsums[$k]}" ] ||', "true ||")], False, "differs from the bytes the policy accepted", 0, {}),
  ("runner: a mounted file swapped at the ledger read is NOT what is sent (the private copy is)", r_policy, [('files+=("$priv/$b")', 'files+=("$M/$b")')], True, "migrate: 4 applied, 4 total", None, {"swap": "0004_events_add_country.sql:ALTER TABLE app.events DROP COLUMN country;", "sent_ok": SENT_ORIG}),
+ ("init: with no verdict NOTHING is sent to the database (zero client calls, not even its own ledger and roles scripts)", r_noverdict, [("init.sh", INIT_CALL, "")], False, "no verdict at", 0, {"entry": "init.sh"}),
+ ("init: a verdict written by another policy file sends nothing to the database", r_other_policy, [("init.sh", INIT_CALL, "")], False, "was not written by this runner", 0, {"entry": "init.sh"}),
+ ("init: with a valid verdict it proceeds (its scripts, then the migrations)", r_policy, [L(FIRSTCHK, "false ||")], True, "migrate: 4 applied, 4 total", None, {"entry": "init.sh"}),
 ]
 # ---- the policy CLI's `--verdict` mode (what the compose `policy` service runs): strict detector-level mutations, like MUTCASES. check(rc, stderr, stdout, verdict_path, pol_path, mig_dir) -> bool
 def expect_verdict(pol, md):
     me = hashlib.sha256(open(pol, "rb").read()).hexdigest()
-    return "%s  migration_policy.py\n" % me + "".join("%s  %s\n" % (hashlib.sha256(open(os.path.join(md, f), "rb").read()).hexdigest(), f) for f in sorted(os.listdir(md)) if f.endswith(".sql"))
+    return "%s  migration_policy.py\n" % me + "".join("%s  %s  statements=1\n" % (hashlib.sha256(open(os.path.join(md, f), "rb").read()).hexdigest(), f) for f in sorted(os.listdir(md)) if f.endswith(".sql"))
 _cl = [0]
 def cli_outcome(setup, pre, edits, check, crash_ok=False):
     src = open(os.path.join(ctrl, "clickhouse/bootstrap/migration_policy.py"), encoding="utf-8").read()
@@ -872,6 +904,7 @@ CLI_CASES = [
  ("verdict: a clean directory exits 0 and writes exactly the verdict (policy sha256, then sha256 + name per file), replacing a stale one", s_none, [], [("            os.replace(tmp, argv[2])\n", "            pass\n")], CLI_OK),
  ("verdict: it is renamed into place, never written in place", s_none, [("            os.replace(tmp, argv[2])\n", "            print('MID', os.path.exists(argv[2])); os.replace(tmp, argv[2])\n")], [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')], lambda rc, e, o_, vf, pol, md: rc == 0 and "MID False" in o_),
  ("verdict: it names the policy file's own bytes", s_none, [], [('me = hashlib.sha256(fh.read()).hexdigest()', 'me = "0" * 64')], CLI_OK),
+ ("verdict: every line carries statements=1 (the count the policy's lexer found)", s_none, [], [('"%s  %s  statements=%d\\n" % (digests[f], f, counts.get(f, 0))', '"%s  %s\\n" % (digests[f], f)')], CLI_OK),
  ("verdict: it hashes the bytes that were classified", s_none, [], [("digests[f] = hashlib.sha256(raw).hexdigest()", 'digests[f] = hashlib.sha256(b"").hexdigest()')], CLI_OK),
  ("verdict: findings leave NO verdict (a stale one is removed first)", s_find, [], [("        if want: remove_stale(argv[2])\n", "        pass\n")], NO_VERDICT(1)),
  ("verdict: an empty migrations directory exits 2 and leaves no verdict", s_empty2, [], [('    if not names: raise SelfError("no migration files in %s" % d)', '    if False: raise SelfError("no migration files in %s" % d)')], NO_VERDICT(2)),

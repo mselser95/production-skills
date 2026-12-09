@@ -127,10 +127,16 @@ already on the server: a table created outside migrations.
 - The compose service `policy` (`compose.yml`; a digest-pinned python image from `image.lock`, because the pinned ClickHouse image has no python3; `network_mode: none`,
   read-only root, non-root, `cap_drop: ALL`, `no-new-privileges`, no secrets) runs `bootstrap/migration_policy.py --verdict` over the mounted `migrations/`. It deletes any
   verdict of an earlier run FIRST, classifies, and only when every file is accepted writes the verdict (temp file, then rename): its own sha256, then `sha256  name` for
-  each file, hashed from the exact bytes it classified. On a finding (exit 1) or a self-error (exit 2: empty directory, undecodable file, internal error) it writes
+  each file, hashed from the exact bytes it classified, and `statements=N`, the number of statements the policy's own lexer found in it. On a finding (exit 1) or a self-error (exit 2: empty directory, undecodable file, internal error) it writes
   nothing and the service exits non-zero. It is the ONLY service that mounts the `policy_verdict` volume read-write.
+- ONE STATEMENT PER FILE must hold at the client too, and the client cannot enforce it: at the pinned tag (`src/Client/ClientBase.cpp` and `ClientApplicationBase.cpp` at
+  `v26.8.45.6-lts`) `--multiquery` is declared "Obsolete, does nothing" and `--query` / stdin are always run as a multi-statement script, so NO client option limits a
+  file to one statement. The guard is therefore the verdict: every line must read `sha256  name  statements=1` (strict regex in `lib.sh policy_verdict_check`), so a
+  file the policy lexed as anything but one statement is never applied. This is the same lexer that classifies the file: there is no second, independent parser in the runner (the runner has no tokenizer and a
+  `;` count would refuse legal comments). A statement the policy mis-splits as one is therefore a policy bug the client would execute as several; the selftest's differential cases and the live-only probe
+  (`clickhouse-live.sh`, not run here) are what watch for it.
 - `bootstrap` depends on `policy` with `service_completed_successfully` (so a refused migration set never starts the bootstrap job at all: no role, no ledger) and mounts the
-  volume `:ro`. `bootstrap/migrate.sh` (the gate, before its first client config and database session) fails closed unless the verdict exists, is non-empty, was written by
+  volume `:ro`. `bootstrap/init.sh` (before anything is sent to the database, its own ledger and roles scripts included) and `bootstrap/migrate.sh` (before its first client config and database session) both call the ONE function `lib.sh policy_verdict_check`, which fails closed unless the verdict exists, is non-empty, was written by
   the very `migration_policy.py` it has mounted, lists EXACTLY the files present (a file without an entry, or an entry without a file, is refused) and every file hashes
   to its entry. It then takes ONE private copy of each file (a 0600 file on its tmpfs) and uses only the copy from there on: the hash it checks, the checksum it compares with the ledger and
   the bytes it sends are the copy's, so a mounted file swapped after the check is not what reaches the server. It never reads an environment variable for this

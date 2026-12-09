@@ -265,6 +265,10 @@ rm -f "$W/mig/0008_mv2.sql"; printf -- '-- guard: app.events_hourly\nALTER TABLE
 MIGRUN -e MIGRATE_ALLOW_DESTRUCTIVE=8 -e MIGRATE_EXPECT_ROWS=0 >"$W/gt.out" 2>&1; grc=$?
 if [ $grc -ne 0 ] && grep -q "needs a '-- guard: app.events' line naming its table" "$W/gt.out" && [ "$(cnt)" = "$N0" ]; then ok "a guard on another table than the altered one is refused (rows $N0 kept)"; else bad "guard/table mismatch accepted"; tail -2 "$W/gt.out"; fi
 rm -f "$W/mig/0008_x_destructive.sql"
+# LIVE-ONLY, NOT RUN in the hermetic suite: the pinned client has no single-statement mode (--multiquery is "Obsolete, does nothing" at v26.8.45.6-lts), so two statements on one -q BOTH run.
+# This probe records that fact against the real server: if a later client ever refuses or limits it, the README's "ONE STATEMENT PER FILE" paragraph must be revisited. The policy's
+# verdict (statements=1 per file) is the only gate; a file that a deliberately weakened policy copy lets through as one statement WOULD execute as two here.
+if [ "$(ADM -q "SELECT 1; SELECT 2 FORMAT TSV" 2>&1 | tr -d '[:space:]')" = 12 ]; then ok "the pinned client runs every statement it is given (the verdict's statements=1 is the single-statement guard)"; else bad "client multi-statement behaviour changed: re-read the README's one-statement paragraph"; fi
 
 # ---------- observability: the metrics contract against the real scrape, and Prometheus ----------
 DC exec -T clickhouse bash -c 'exec 3<>/dev/tcp/127.0.0.1/9363; printf "GET /metrics HTTP/1.0\r\nHost: x\r\nUser-Agent: live\r\n\r\n" >&3; cat <&3' </dev/null >"$W/scrape.txt" 2>/dev/null

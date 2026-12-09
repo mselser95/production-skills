@@ -140,14 +140,14 @@ def classify(files, min_ttl=MIN_TTL_DAYS):
     """The verdict. Any exception inside the classifier is a refusal (P-INTERNAL), never a crash and never a pass."""
     try: return _classify(files, min_ttl)
     except Exception as e:  # noqa: BLE001 - fail closed on anything, name it
-        return [("MIGRATION", "P-INTERNAL: the classifier failed on this input (%s: %s); refused" % (type(e).__name__, e))], {"tables": {}, "orderby": {}, "projections": {}, "skip_idx": set(), "guard_of": {}, "mig_txt": {}}
+        return [("MIGRATION", "P-INTERNAL: the classifier failed on this input (%s: %s); refused" % (type(e).__name__, e))], {"tables": {}, "orderby": {}, "projections": {}, "skip_idx": set(), "guard_of": {}, "mig_txt": {}, "statements": {}}
 
 
 def _classify(files, min_ttl=MIN_TTL_DAYS):
     """files: {name: text}. Returns (errors [(rule, message)], facts {tables, orderby, projections, skip_idx, guard_of})."""
     errs = []
     def fail(rule, msg): errs.append((rule, msg))
-    migs = sorted(f for f in files if f.endswith(".sql")); mig_txt = {}
+    migs = sorted(f for f in files if f.endswith(".sql")); mig_txt = {}; nstmts = {}
     FORBID = {"GRANT", "REVOKE", "DROP", "TRUNCATE", "DETACH", "ATTACH", "SYSTEM", "KILL", "BEGIN", "COMMIT", "ROLLBACK", "USE", "SET", "DATABASE", "RENAME", "EXCHANGE", "OPTIMIZE"}
     FAMILY = {"MERGETREE", "SUMMINGMERGETREE", "AGGREGATINGMERGETREE", "REPLACINGMERGETREE"}
     MONEY = re.compile(r"(?i)(amount|price|total|cost|balance|fee|revenue)")
@@ -284,7 +284,7 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
     guard_of = {}; mvs = []
     for i, f in enumerate(migs, 1):
         if not re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", f) or int(f[:4]) != i: fail("MIGRATION", "%s: names must be NNNN_snake_case.sql, contiguous from 0001" % f); continue
-        t_ = files[f]; mig_txt[f] = t_; stt, lexerrs = lex(t_)
+        t_ = files[f]; mig_txt[f] = t_; stt, lexerrs = lex(t_); nstmts[f] = len(stt)
         if lexerrs: fail("MIGRATION", "%s: %s" % (f, lexerrs[0])); continue
         if len(stt) != 1: fail("MIGRATION", "%s: exactly ONE statement per file (DDL is not transactional: a second statement is a half-applied file), found %d" % (f, len(stt))); continue
         st = stt[0]; W = words(st); destr = f.endswith("_destructive.sql")
@@ -423,7 +423,7 @@ def _classify(files, min_ttl=MIN_TTL_DAYS):
         if tgt in srcs: fail("SCHEMA", "%s: a materialized view may not write into its own source app.%s" % (f, tgt))
         elif tgt in all_src: fail("SCHEMA", "%s: app.%s is the source of another materialized view (a chain re-counts rows)" % (f, tgt))
     if not migs: fail("MIGRATION", "no migrations")
-    return errs, {"tables": tables, "orderby": orderby, "projections": projections, "skip_idx": skip_idx, "guard_of": guard_of, "mig_txt": mig_txt}
+    return errs, {"tables": tables, "orderby": orderby, "projections": projections, "skip_idx": skip_idx, "guard_of": guard_of, "mig_txt": mig_txt, "statements": nstmts}
 
 
 class SelfError(Exception):
@@ -457,10 +457,11 @@ def verdict(d, min_ttl=MIN_TTL_DAYS, digests=None):
     return (1 if errs else 0), errs, facts, sorted(files)
 
 
-def verdict_text(digests, names):
-    """the verdict file: the policy file's own sha256 first, then one `sha256  name` line per migration, in name order"""
+def verdict_text(digests, names, counts):
+    """the verdict file: the policy file's own sha256 first, then one `sha256  name  statements=N` line per migration, in name order. N is the number of statements the
+    policy's own lexer found in the file: the runner accepts only 1, because the pinned client executes EVERY statement it is handed (no client option limits it)"""
     with open(os.path.abspath(__file__), "rb") as fh: me = hashlib.sha256(fh.read()).hexdigest()
-    return "%s  migration_policy.py\n" % me + "".join("%s  %s\n" % (digests[f], f) for f in names)
+    return "%s  migration_policy.py\n" % me + "".join("%s  %s  statements=%d\n" % (digests[f], f, counts.get(f, 0)) for f in names)
 
 
 def remove_stale(path):
@@ -479,7 +480,7 @@ def main(argv):
     try:
         if want: remove_stale(argv[2])
         digests = {}
-        rc, errs, _, names = verdict(d, MIN_TTL_DAYS, digests)
+        rc, errs, facts, names = verdict(d, MIN_TTL_DAYS, digests)
         if rc == 2:
             for rule, msg in errs: print("REFUSE: policy: %s [%s]" % (msg, rule), file=sys.stderr)
             return 2
@@ -488,7 +489,7 @@ def main(argv):
         if want:
             tmp = argv[2] + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
-                fh.write(verdict_text(digests, names)); fh.flush(); os.fsync(fh.fileno())
+                fh.write(verdict_text(digests, names, facts["statements"])); fh.flush(); os.fsync(fh.fileno())
             os.replace(tmp, argv[2])
             print("policy: %d migrations accepted, verdict written" % len(names))
         return 0
