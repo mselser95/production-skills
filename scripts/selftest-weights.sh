@@ -11,6 +11,7 @@
 #   dropped and named on stderr ("dropped (no longer in the list): ..."). Without the flag the behaviour is as described above (every suite needs a line).
 #   A KEPT row may be STALE (the suite changed since it was weighed): stderr says "kept N / measured M / dropped D". A malformed row in the
 #   existing table is an error (exit 2); duplicate rows: the last wins.
+# After writing, it runs scripts/time-budget-check.py --weights: exit 1 when a suite is over its ceiling with no exception row.
 # provenance: candidate; ttl: 2027-03-03
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2
@@ -56,3 +57,8 @@ printf '%s\n' "$list" | awk -F'\t' -v rf="$res" -v run="$run" -v merge="$merge" 
   }' > "$tmp" || exit 2
 mkdir -p benchmarks && cat "$tmp" > "$out" || exit 2
 echo "selftest-weights: wrote $out ($(awk '!/^#/' "$out" | awk 'END { print NR }') suites)"
+# TIME BUDGET: a NEW row above the suite ceiling needs an exception row in benchmarks/time-budget.tsv (the gate `time-budget` checks
+# the same thing on every run). The table is already written; the exit status says the budget needs a row (or a lower number).
+if [[ -f scripts/time-budget-check.py && -f benchmarks/time-budget.tsv ]]; then
+  python3 -I -B scripts/time-budget-check.py --weights "$out" || { echo "selftest-weights: the new weights break benchmarks/time-budget.tsv (add an exception row with a reason, or shrink the suite)" >&2; exit 1; }
+fi

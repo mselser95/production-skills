@@ -113,6 +113,7 @@ here would be a threshold nobody derived.
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
+| `time-budget-check-selftest.sh` | 20 |
 | `token-report-selftest.sh` | 20 |
 | `undefined-helper-check-selftest.sh` | 19 |
 | `validate-demo-selftest.sh` | 6 |
@@ -120,4 +121,4 @@ here would be a threshold nobody derived.
 | `web-app-selftest.sh` | 165 |
 | `web-e2e-selftest.sh` | 185 |
 | `web-format-selftest.sh` | 57 |
-| **total** | **8583** |
+| **total** | **8603** |
