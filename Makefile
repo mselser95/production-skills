@@ -58,11 +58,17 @@ actionlint:
 
 # `make lint` is `scripts/lint-parallel.sh`: shellcheck at -S warning, with -x, over the
 # tracked shell scripts, ONE FILE PER shellcheck call, in parallel (LINT_JOBS, default
-# min(4, cores)). It remembers nothing between runs.
+# min(4, cores)). Largest files are dispatched first (the run lasts as long as its longest tail).
 #
-# NO CACHE. An earlier version cached clean verdicts. A sound cache could cover only the
-# files that provably source nothing, a small minority of the groups, so a warm run cost
-# about as much as a cold one; it was also the part that failed review twice.
+# CONTENT-ADDRESSED CACHE (LINT_CACHE=on|readonly|verify|off, default on; GATE_CACHE is the fallback so CI's
+# `readonly` on a pull request is honoured). One entry per real file, keyed by sha256 over shellcheck's version, the flags,
+# SHELLCHECK_OPTS, every .shellcheckrc on the way up, the file's path and its bytes. An earlier cache of clean verdicts was
+# removed because a file that sources can read ANY file; so here such a file (a `source`/`.` command word outside a comment, or
+# a `# shellcheck` source directive) is keyed on top by a digest of every tracked or untracked file of the tree, which makes
+# it sound at the price of being re-run whenever anything changes. Measured here: 338 of 602 real files (11% of the bytes)
+# source nothing and survive an edit elsewhere; an unchanged tree is a 100% hit (about 1.4 s against about 65 s cold,
+# --cpus 2). A cold run is as long as before: shellcheck's CPU is the cost. Entries are checked before use (header = key,
+# output size and hash), anything else is a miss; `verify` re-runs everything and exits 2 on an entry that lies.
 #
 # WHAT IS LINTED: REAL FILES. Every tracked *.sh is resolved to its real path (symlinks
 # followed) and each distinct real file is linted exactly once, `shellcheck -x -S warning
