@@ -508,9 +508,12 @@ def _main(R, MANIFEST, ONLY):
         rel = p[len(R)+1:]
         if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", t) or re.search(r"mysql(\+\w+)?://[^/\s:@$<]+:[^@\s$<{]{3,}@", t): fail("SECRETS", "secret material in %s" % rel)
         if re.search(r"IDENTIFIED\s+BY\s+'(?!\*0{40}')[^']*'", t, re.I) and p.endswith(".sql") and not p.endswith("10-roles.sql"): fail("SECRETS", "literal IDENTIFIED BY password in %s" % rel)
-        if p.startswith(M + "/") and "MYSQL_PWD" in t: fail("SECRETS", "%s puts a password in the environment (MYSQL_PWD): use an option file" % rel)
+        if "MYSQL_PWD" in t: fail("SECRETS", "%s puts a password in the environment (MYSQL_PWD): use an option file" % rel)
         for ln in t.splitlines():
             if ln.lstrip().startswith(("#", "--", "//")): continue
+            # a password on a client's argv, or in a docker exec/run environment, shows in `ps` / `docker inspect`: an option file only
+            if re.search(r"\b(?:mariadb|mysql)[a-z-]*\b[^|;&\n]*\s(?:-p\S|--password\b)", ln) or re.search(r"\bdocker\s+(?:exec|run)\b[^|;&\n]*\s-e\s+(?!\w*_FILE=)\w*(?:PWD|PASS\w*|SECRET|TOKEN)\w*=", ln):
+                fail("SECRETS", "%s: a password on argv or in a docker -e environment: %s" % (rel, ln.strip()[:60]))
             for m in LIT.finditer(ln):
                 n, v = m.group(1), m.group(2)
                 if n.upper().endswith(("_FILE", "_DIR")) or n.lower() == "secrets" or v == "" or v[0] in "$%<@{(/*[": continue

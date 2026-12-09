@@ -12,9 +12,18 @@ lib="${LOAD_LIB:-/functions/cacheguards.lua}"
 host="${LOAD_HOST:-valkey}"
 interval="${LOAD_INTERVAL:-5}"
 once="${LOAD_ONCE:-0}"
+# cli <command words...> | cli -x <command words...> < payload: the password rides on the client's STDIN as a first
+# AUTH line, never on argv and never in an environment (valkey-cli has no credential file). A payload is sent as one
+# double-quoted token of \xHH escapes, so a Lua library of any content is one safe argument. The AUTH reply is dropped.
 cli() {
-  VALKEYCLI_USER=loader VALKEYCLI_AUTH="$(cat /run/secrets/loader_password)" \
-    valkey-cli --tls --cacert /run/secrets/tls_ca -h "$host" "$@"
+  cli_x=0; [ "${1:-}" = "-x" ] && { cli_x=1; shift; }
+  cli_line="$*"
+  if [ "$cli_x" = 1 ]; then
+    cli_line="$cli_line \"$(od -An -v -tx1 | tr -d ' \n' | sed 's/\(..\)/\\x\1/g')\""
+  fi
+  cli_out="$({ printf 'AUTH loader %s\n' "$(cat /run/secrets/loader_password)"; printf '%s\n' "$cli_line"; } |
+    valkey-cli --tls --cacert /run/secrets/tls_ca -h "$host" 2>&1)" || { printf '%s\n' "$cli_out"; return 1; }
+  printf '%s\n' "$cli_out" | sed '1{/^OK$/d;}'
 }
 first=1
 while :; do

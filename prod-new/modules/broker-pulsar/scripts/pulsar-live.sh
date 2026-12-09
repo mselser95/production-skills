@@ -33,7 +33,7 @@ fails=0; ok() { echo "PASS $*"; }; bad() { echo "FAIL $*"; fails=$((fails + 1));
 t0=$SECONDS
 dx() { docker exec -e HOME=/tmp "$cid" "$@"; }
 # rest <role-token-file inside container> <method> <path>: prints "<http code> <body>"
-rest() { dx sh -c 'T=; [ -n "$0" ] && T=$(cat "$0"); curl -s -w " %{http_code}" -X "$1" ${T:+-H "Authorization: Bearer $T"} "http://localhost:8080$2"' "$1" "$2" "$3"; }
+rest() { dx sh -c '{ [ -z "$0" ] || printf "header = \"Authorization: Bearer %s\"\n" "$(cat "$0")"; } | curl -s -w " %{http_code}" -K - -X "$1" "http://localhost:8080$2"' "$1" "$2" "$3"; }
 admin_get() { rest /run/secrets/pulsar_admin_token GET "$1"; }
 spec="$k/namespaces/namespaces.json"
 
@@ -101,7 +101,7 @@ for m in "flow orders 5" "deny-orders orders 3" "deny-audit audit 3"; do
 done
 
 # 8 metrics ------------------------------------------------------------------------------------------------------
-dx sh -c 'curl -s -H "Authorization: Bearer $(cat /run/secrets/pulsar_broker_token)" http://localhost:8080/metrics/ > /tmp/metrics.txt'
+dx sh -c 'printf "header = \"Authorization: Bearer %s\"\n" "$(cat /run/secrets/pulsar_broker_token)" | curl -s -K - http://localhost:8080/metrics/ > /tmp/metrics.txt'
 miss=0
 while IFS= read -r name; do
   case $name in ''|'#'*) continue;; esac

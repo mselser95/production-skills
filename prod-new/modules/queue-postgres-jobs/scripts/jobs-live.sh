@@ -38,6 +38,7 @@ cleanup() {
     rm -rf "$scratch"
   fi
   jobs -p | xargs kill 2>/dev/null
+  [[ -n ${pwdir:-} ]] && rm -rf -- "$pwdir"
   if [[ -n $cid && $keep -eq 0 ]]; then docker rm -f -v "$cid" >/dev/null 2>&1; fi
   if [[ $pulled -eq 1 && $keep -eq 0 ]]; then docker rmi "postgres@$digest" >/dev/null 2>&1; fi
 }
@@ -52,7 +53,10 @@ if ! docker image inspect "postgres@$digest" >/dev/null 2>&1; then
   pulled=1
 fi
 pw="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-cid="$(docker run -d --cpus 2 --network none --name "jobslive-$$" -e POSTGRES_PASSWORD="$pw" --tmpfs /var/lib/postgresql:rw,mode=1777 \
+# the password reaches the server as a FILE (POSTGRES_PASSWORD_FILE), never `docker run -e` (argv and `docker inspect` show it): the file
+# sits in a private 0700 directory and is bind-mounted by itself, so only the container (uid 999) can read it.
+pwdir="$(mktemp -d "${TMPDIR:-/tmp}/jobslive-pw.XXXXXX")"; printf '%s' "$pw" > "$pwdir/pw"; chmod 0644 "$pwdir/pw"
+cid="$(docker run -d --cpus 2 --network none --name "jobslive-$$" -v "$pwdir/pw:/run/pgpw:ro" -e POSTGRES_PASSWORD_FILE=/run/pgpw --tmpfs /var/lib/postgresql:rw,mode=1777 \
   "postgres@$digest" -c fsync=off -c synchronous_commit=off -c max_connections=60 2>/dev/null)" || { echo "jobs-live: container start failed"; exit 2; }
 for _ in $(seq 1 60); do docker exec "$cid" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null && break; sleep 0.5; done
 psqlc() { docker exec -i "$cid" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d jobs -At "$@"; }

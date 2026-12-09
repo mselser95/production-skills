@@ -37,10 +37,11 @@ services:
       - monitor_password
     healthcheck:
       # The password is read from the secret file inside the container, never put on a
-      # command line. VALKEYCLI_AUTH + VALKEYCLI_USER are set only for this one process.
+      # command line and in no environment: printf (a shell builtin, so no argv) sends AUTH on the
+      # client's stdin.
       test:
         - CMD-SHELL
-        - 'VALKEYCLI_USER=monitor VALKEYCLI_AUTH="$$(cat /run/secrets/monitor_password)" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost ping | grep -q PONG'
+        - 'printf "AUTH monitor %s\nPING\n" "$$(cat /run/secrets/monitor_password)" | valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost | grep -q PONG'
       interval: 10s
       timeout: 3s
       retries: 5
