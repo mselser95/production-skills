@@ -445,5 +445,13 @@ for g in 'kafka-check.sh' 'kafka-py.sh check' 'check rules' 'test rules' 'lint' 
 done
 fi
 
+# ---- verify stays under the two-minute CI budget: the live run is its own target (`make live`), never part of `verify`
+mk_recipe verify; vr="$REPLY"
+vl=""   # the prerequisite words of every `verify:` line (a live lane smuggled in as a prerequisite runs on every CI leg)
+while IFS= read -r l; do [[ $l =~ ^verify:([^:=]|$) ]] && { cutc "${l#verify:}"; vl+=" $REPLY"; }; done <<<"$mk"
+if [[ $vr == *kafka-live* || $vl == *live* ]]; then fail VERIFY-LIVE "Makefile: verify runs the live lane (kafka-live.sh): it takes minutes and the CI leg asks verify; keep it in its own \`live\` target"; fi
+mk_recipe live
+[[ $REPLY == *kafka-live.sh* ]] || fail VERIFY-LIVE "Makefile: no \`live\` target runs scripts/kafka-live.sh: the live lane must stay one explicit command"
+
 if ((fails)); then echo "kafka-check: FAIL $fails"; exit 1; fi
 echo "kafka-check: ok"
