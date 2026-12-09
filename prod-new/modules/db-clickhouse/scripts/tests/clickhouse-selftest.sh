@@ -607,15 +607,26 @@ fi
 case "$args" in *" -q "*) ;; *) n=$(find "$FAKE_DIR" -name 'sent.*' | wc -l | tr -d ' '); cat >"$FAKE_DIR/sent.$((n+1))";; esac
 exit 0
 '''
+# fake clickhouse-format (the server's own parser, offline): FAKE_FMT = ok (rc 0, text) | multi (rc 62, "Multi-statements are not allowed") | fail (rc 1) | empty (rc 0, no output)
+FAKE_FMT = r'''#!/usr/bin/env bash
+cat >/dev/null
+case "${FAKE_FMT:-ok}" in
+  ok) echo "formatted statement";;
+  multi) echo "Code: 62. DB::Exception: Syntax error (. Multi-statements are not allowed)" >&2; exit 62;;
+  fail) echo "boom" >&2; exit 1;;
+  empty) exit 0;;
+esac
+'''
 _rn = [0]
 def runner_build(edits=()):
     """a scratch copy of the module's bootstrap/ + migrations/, a fake client, and the runner's paths pointed at them; `edits` are (old, new) pairs applied to migrate.sh
     (each anchor must occur exactly once and the edits must change the file)"""
     _rn[0] += 1; d = os.path.join(T, "rn%03d" % _rn[0]); os.makedirs(d)
     boot = d + "/boot"; shutil.copytree(os.path.join(ctrl, "clickhouse/bootstrap"), boot)
-    for sub_ in ("vol", "fake", "tmp", "sec", "bin"): os.mkdir(os.path.join(d, sub_))
+    for sub_ in ("vol", "fake", "tmp", "sec", "bin", "fmtbin"): os.mkdir(os.path.join(d, sub_))
     for sf in ("ch_migrator_password", "ch_ledger_password", "ch_admin_password", "ch_app_rw_password", "ch_app_ro_password", "ch_monitor_password", "ch_backup_password"): open(d + "/sec/" + sf, "w").write("x")
     open(d + "/bin/clickhouse-client", "w").write(FAKE_CLIENT); os.chmod(d + "/bin/clickhouse-client", 0o755)
+    open(d + "/fmtbin/clickhouse-format", "w").write(FAKE_FMT); os.chmod(d + "/fmtbin/clickhouse-format", 0o755)
     shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig")
     PATHS = {"migrate.sh": ("verdict=/verdict/verdict; secrets=/run/secrets", "verdict=%s/vol/verdict; secrets=%s/sec" % (d, d)),
              "init.sh": ("boot=/bootstrap; verdict=/verdict/verdict; S=/run/secrets", "boot=%s/boot; verdict=%s/vol/verdict; S=%s/sec" % (d, d, d))}
@@ -637,9 +648,10 @@ def runner_policy(d, stale=False):
     if stale: open(vf, "w").write("stale verdict of an earlier run\n")
     return subprocess.run(["python3", "-I", d + "/boot/migration_policy.py", "--verdict", d + "/mig", vf], capture_output=True, text=True, timeout=60)
 def runner_run(d, swap=None, env_extra=None, entry="migrate.sh"):
-    env = {"PATH": d + "/bin:" + os.environ["PATH"], "HOME": d + "/tmp", "TMPDIR": d + "/tmp", "MIGRATIONS_DIR": d + "/mig", "FAKE_DIR": d + "/fake", "MIGRATE_LOCK_WAIT": "1"}
+    env_extra = dict(env_extra or {}); nofmt = env_extra.pop("NOFMT", None)   # NOFMT: the formatter is absent from PATH
+    env = {"PATH": d + "/bin:" + ("" if nofmt else d + "/fmtbin:") + os.environ["PATH"], "HOME": d + "/tmp", "TMPDIR": d + "/tmp", "MIGRATIONS_DIR": d + "/mig", "FAKE_DIR": d + "/fake", "MIGRATE_LOCK_WAIT": "1"}
     if swap: env["FAKE_SWAP"] = swap
-    env.update(env_extra or {})
+    env.update(env_extra)
     rr = subprocess.run(["bash", d + "/boot/" + entry], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     cf = d + "/fake/calls"; n = len(open(cf).read().splitlines()) if os.path.exists(cf) else 0
     sent = sorted(f for f in os.listdir(d + "/fake") if f.startswith("sent."))
@@ -835,6 +847,10 @@ def r_no_stmts(d): runner_policy(d); L_ = open(d + "/vol/verdict").read().splitl
 INIT_CALL = 'policy_verdict_check "${MIGRATIONS_DIR:-/migrations}" "$verdict" "$boot"\n'
 RN_CASES = [
  ("runner: files the policy accepted are applied, byte for byte (the fake client receives every file)", r_policy, [L(FIRSTCHK, "false ||")], True, "migrate: 4 applied, 4 total", None, {"sent_ok": SENT_ORIG}),
+ ("runner: the server's parser sees TWO statements in a file the policy accepted: refused naming both counts, the client is never called", r_policy, [("migrate.sh", '  server_single_statement "$priv/$b" "$b"', '  true "$priv/$b" "$b"')], False, "REFUSE: server-parser: 0001_events.sql: the policy counted statements=1, the server's own parser", 0, {"env_extra": {"FAKE_FMT": "multi"}}),
+ ("runner: the server's parser fails (nonzero, output on stderr): refused, the client is never called", r_policy, [L('if ! out=$(clickhouse-format <"$f" 2>&1) || [ -z "$out" ]; then', 'if { out=$(clickhouse-format <"$f" 2>&1) || true; } && [ -z "$out" ]; then')], False, "does not see exactly 1 statement (boom)", 0, {"env_extra": {"FAKE_FMT": "fail"}}),
+ ("runner: the server's parser prints nothing with rc 0: refused (an empty parse is not one statement), the client is never called", r_policy, [L('if ! out=$(clickhouse-format <"$f" 2>&1) || [ -z "$out" ]; then', 'if ! out=$(clickhouse-format <"$f" 2>&1); then')], False, "does not see exactly 1 statement", 0, {"env_extra": {"FAKE_FMT": "empty"}}),
+ ("runner: the server's parser is ABSENT: refused, never skipped, the client is never called", r_policy, [L('command -v clickhouse-format >/dev/null 2>&1 || {', 'command -v clickhouse-format >/dev/null 2>&1 && {')], False, "clickhouse-format is not available here", 0, {"env_extra": {"NOFMT": "1"}}),
  ("runner: a file the policy refuses leaves no verdict: refused, the client is never called", r_finding, GATE_OFF, False, "no verdict at", 0, {}),
  ("runner: a policy self-error (undecodable file) leaves no verdict: refused, the client is never called", r_selferr, GATE_OFF, False, "no verdict at", 0, {}),
  ("runner: a forged old receipt variable does not help a refused file", r_finding, FORGE, False, "no verdict at", 0, {"env_extra": {"MIGRATE_POLICY_RECEIPT": "0" * 64, "MIGRATE_POLICY_MODE": "receipt"}}),

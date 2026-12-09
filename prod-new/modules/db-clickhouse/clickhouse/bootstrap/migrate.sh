@@ -47,6 +47,7 @@ for k in "${!names[@]}"; do
   b=${names[$k]}
   cat -- "$M/$b" >"$priv/$b" || die "$b is unreadable"
   [ "$(sha256sum <"$priv/$b" | cut -d' ' -f1)" = "${vsums[$k]}" ] || die "policy: $b differs from the bytes the policy accepted"
+  server_single_statement "$priv/$b" "$b"   # lib.sh: the server's own parser must also see exactly ONE statement in the copy that will be sent (offline, no session)
   [[ $b =~ ^([0-9]{4})_ ]]
   v=$((10#${BASH_REMATCH[1]}))
   [ -z "${seen[$v]:-}" ] || die "duplicate: version $v appears twice"
