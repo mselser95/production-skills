@@ -8,10 +8,10 @@
 # suite then ran fewer cases, reported `0 failed`, and the mutation baseline saw a fall (CI run 48183106484: 532 ok instead of 536, in 97 s instead of 35 s).
 # Two checks, run after the library finished, make that loud; each is ONE more case of this suite (the summary line below counts it):
 #   - no helper traceback in the whole output;
-#   - on Linux, a FULL run (no SECTIONS, FAILFAST or LANES=1) has ok + failed + skipped == the number of cases this part DECLARES (538: measured, and the number the
+#   - on Linux, a FULL run (no SECTIONS, FAILFAST or LANES=1) has ok + failed + skipped == the number of cases this part DECLARES (557: measured, and the number the
 #     part ran when the baseline was recorded). Another platform skips a different number of blocks, so there only the traceback check applies.
 # SELFTEST_COUNT_ONLY=1 prints the declared number and runs nothing. TEST ONLY: ITRAIN_LIB names another copy of the library.
-declared=545
+declared=557
 if [ -n "${SELFTEST_COUNT_ONLY:-}" ]; then echo "integration-train selftest: $declared case(s) declared by part c (Linux full run)"; exit 0; fi
 out=$(mktemp "${TMPDIR:-/tmp}/itrain-part-c.XXXXXX") || exit 2
 child=""
