@@ -15,7 +15,7 @@ fail() { fails=$((fails+1)); echo "FAIL $1: $2"; }
 warn() { echo "WARN $1: $2"; }
 need() { [ -f "$1" ] || { fail FILE "missing $1"; return 1; }; }
 want() { [ -z "${CACHE_CHECK_ONLY:-}" ] || [ "$CACHE_CHECK_ONLY" = "$1" ]; }   # selftest runs one section per mutant
-case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|func|compose|durable|exporter|obs|sec|docs|streams) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
+case "${CACHE_CHECK_ONLY:-}" in ''|manifest|pin|conf|acl|func|compose|durable|exporter|obs|sec|docs|streams|cred) ;; *) echo "cache-check: unknown CACHE_CHECK_ONLY='$CACHE_CHECK_ONLY' (a typo would run zero rules and pass)"; exit 2;; esac
 days() { local y=${1:0:4} m=$((10#${1:5:2})) d=$((10#${1:8:2})); if [ "$m" -le 2 ]; then y=$((y-1)); m=$((m+12)); fi; echo $(( 365*y + y/4 - y/100 + y/400 + (153*(m-3)+2)/5 + d )); }
 _lf=""; _lc=""
 lockv() { local l; [ "$_lf" = "$1" ] || { _lf="$1"; _lc="$(cat "$1")"; }
@@ -259,6 +259,20 @@ grep -rIl -e 'BEGIN [A-Z ]*PRIVATE KEY' "$ROOT" >/dev/null 2>&1 && fail SEC-KEY 
 [ -d "$U/tls" ] && fail SEC-TREE 'redis/tls directory in the tree'
 for ex in "$U"/secrets/*.example; do grep -qE '^[0-9a-f]{40,}$' "$ex" && fail SEC-TREE "$ex looks like a real secret"; done
 
+fi
+# --- credentials never ride an environment or an argv (any process listing, /proc/<pid>/environ of the same uid and
+# `docker inspect` show them). valkey-cli has no credential file: the password goes to its STDIN as an AUTH line.
+# Exempt, by exact path + exact form: the redis_exporter wrapper, whose single-target /metrics ignores a password file
+# (observed, see compose.observability.yml), so it reads the secret FILE into the exporter's own environment.
+if want cred; then
+CRED_BAD='(VALKEYCLI_AUTH|REDISCLI_AUTH|REDIS_PASSWORD|VALKEY_PASSWORD)|(valkey|redis)-cli[^|;&]*[[:space:]](-a|--pass|-u)[[:space:]]|docker[[:space:]]+(exec|run)[^|;&]*[[:space:]]-e[[:space:]]+[A-Za-z_]*(PASS|AUTH|SECRET|TOKEN|KEY)'
+CRED_EXEMPT='REDIS_PASSWORD="\$\$\(cat /run/secrets/monitor_password\)";'
+CRED_EXEMPT_FILES=" redis/compose.observability.yml redis/streams/compose.streams-observability.yml "
+while IFS= read -r hit; do
+  rel="${hit%%:*}"; rel="${rel#$ROOT/}"; body="${hit#*:}"; body="${body#*:}"
+  case "$CRED_EXEMPT_FILES" in *" $rel "*) printf '%s' "$body" | grep -qE "^[[:space:]]*export $CRED_EXEMPT\$" && continue;; esac
+  fail CRED-ENV "${hit%%:*}: a credential in an environment or on an argv (${body:0:60}): send AUTH on the client's stdin"
+done < <(grep -rInE --exclude-dir=.git --exclude-dir=tests --exclude=cache-check.sh --exclude='exporter-allowlist.txt' -e "$CRED_BAD" "$U" "$ROOT/scripts" 2>/dev/null)
 fi
 # --- docs and make
 if want docs; then

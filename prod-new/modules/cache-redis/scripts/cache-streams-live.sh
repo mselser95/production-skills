@@ -38,10 +38,13 @@ cp -R "$U" "$S/redis"
 docker run --rm --init --cpus 1 --memory 512m --user 1000 --entrypoint bash -v "$S/redis:/w" ps-ci:26.04 \
   -c 'cd /w && bash bootstrap/tls-init.sh && cd streams && bash bootstrap/gen-streams-acl.sh' >"$S/gen.txt" 2>&1 || { echo "FAIL  secret generation"; tail -n 3 "$S/gen.txt"; exit 1; }
 
-vc() { # vc <user> <valkey-cli args...>
+vq() { local a; for a in "$@"; do printf '"%s" ' "$(printf '%s' "$a" | sed 's/[\\"]/\\&/g')"; done; printf '\n'; } # valkey-cli double-quoted tokens
+authl() { printf 'AUTH %s %s\n' "$1" "$(cat "$2")"; } # the credential rides on the client's STDIN (printf is a builtin: no argv, no environment)
+dropok() { awk 'NR==1 && $0=="OK" {next} {print; fflush()}'; }
+vc() { # vc <user> <valkey-cli words...>  (AUTH on stdin)
   local u="$1"; shift
-  docker exec -e VALKEYCLI_USER="$u" -e VALKEYCLI_AUTH="$(cat "$S/redis/secrets/streams_${u}_password")" "$CT" \
-    valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost "$@" 2>&1
+  { authl "$u" "$S/redis/secrets/streams_${u}_password"; vq "$@"; } |
+    docker exec -i "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1 | dropok
 }
 expect() { if printf '%s' "$3" | grep -qE "$2"; then ok "$1"; else bad "$1 (wanted /$2/, got: $(printf '%s' "$3" | head -c 120))"; fi; }
 PY() { # PY <client dir on the host> <live_cases args...> : the reference client, inside the compose network, non-root

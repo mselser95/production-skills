@@ -384,6 +384,10 @@ def rule_secrets(r, out):
                 out.append("SECRETS: %s has a secret-shaped literal near `%s`" % (f, m.group(1)))
         if re.search(r"POSTGRES_PASSWORD=[^\"$\s]", t):
             out.append("SECRETS: %s sets POSTGRES_PASSWORD to a literal" % f)
+        # a secret on a docker -e flag shows in the host's `ps` and in `docker inspect`; an interpolated one too (`-e POSTGRES_PASSWORD="$pw"`)
+        for ln in t.splitlines():
+            if re.search(r"\bdocker\s+(?:exec|run)\b[^|;&\n]*\s-e\s+(?!\w*_FILE=)\w*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN)\w*=", ln) or re.search(r"\b(?:psql|pg_dump|pg_restore|createdb)\b[^|;&\n]*\s--password\b", ln):
+                out.append("SECRETS: %s puts a secret on a docker -e flag or a client argv (%s)" % (f, ln.strip()[:50]))
 
 
 def rule_driver_pins(r, out):

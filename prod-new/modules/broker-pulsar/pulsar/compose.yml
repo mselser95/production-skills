@@ -37,7 +37,8 @@ services:
     healthcheck:
       # An authenticated broker health call, not a TCP probe: the port opens before the metadata is loaded.
       # Doc: https://pulsar.apache.org/docs/4.2.x/admin-api-brokers/ (GET /admin/v2/brokers/health)
-      test: ["CMD-SHELL", "curl -sf -H \"Authorization: Bearer $$(cat /run/secrets/pulsar_broker_token)\" http://localhost:8080/admin/v2/brokers/health >/dev/null"]
+      # The token reaches curl as a config line on its STDIN (printf is a builtin): never on argv (ps shows it).
+      test: ["CMD-SHELL", "printf 'header = \"Authorization: Bearer %s\"\\n' \"$$(cat /run/secrets/pulsar_broker_token)\" | curl -sf -K - http://localhost:8080/admin/v2/brokers/health >/dev/null"]
       interval: 10s
       timeout: 10s
       retries: 18

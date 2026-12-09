@@ -92,6 +92,13 @@ done
 # Key material anywhere under nats/ (not the gate's own patterns): PEM blocks, NKey seeds.
 if grep -rEIq -- '-----BEGIN [A-Z ]*PRIVATE KEY|\bS[UAON][A-Z2-7]{54,}\b' "$n" 2>/dev/null; then red secrets "private key or NKey seed in tree"; fi
 
+# A credential in a process environment or on an argv shows in `ps`, /proc/<pid>/environ and `docker inspect`. natscli reads a
+# context FILE (NATS_CONTEXT + a 0600 <XDG_CONFIG_HOME>/nats/context/<name>.json): no NATS_PASSWORD / NATS_TOKEN, no --password /
+# --token / --user user:pw on a command line, no docker -e of a secret. The gate's own files are not scanned.
+while IFS= read -r h; do
+  red secrets "a credential in an environment or on an argv: ${h:0:110} (use a natscli context file)"
+done < <(grep -rEIn --exclude-dir=.git --exclude-dir=tests --exclude=nats-check.sh -e 'NATS_PASSWORD|NATS_TOKEN|NATS_USER_PASSWORD|(nats|natscli)[^|;&]*[[:space:]]--(password|token)([[:space:]=]|$)|docker[[:space:]]+(exec|run)[^|;&]*[[:space:]]-e[[:space:]]+[A-Za-z_]*(PASS|SECRET|TOKEN|KEY)[A-Za-z_]*(=|[[:space:]])' "$n" "$root/scripts" 2>/dev/null | grep -v '_FILE=' | sed "s|^$root/||")
+
 g="$n/bootstrap/gen-auth.sh"
 need secrets "$g" '^umask 077' 'gen-auth.sh must run with umask 077'
 need secrets "$g" 'chmod 700 "\$out"' 'secrets dir must be 0700'

@@ -212,6 +212,22 @@ for dirpath, _dirs, files in os.walk(ROOT):
             continue
         if re.search(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.", body) or re.search(r"(?i)(authParams|credentials|token)\s*[:=]\s*(token:)?eyJ", body):
             red("secrets", f"{os.path.relpath(full, ROOT)} carries a JWT-shaped literal")
+# a credential on an argv or in an environment is readable by every process listing and by `docker inspect`: curl takes the
+# header from a config on stdin (`-K -`), never `-H`; no docker exec/run -e <secret>; no pulsar-admin --auth-params token.
+CRED_ARGV = re.compile(r"curl[^\n|]*(?:\s-H|\s--header)[\s=]*[\"']?[\"']?Authorization|(?:docker|dx)[^\n|]*\s-e\s+(?!\w*_FILE=)\w*(?:TOKEN|PASS|SECRET|KEY)\w*=|--auth-params\s+\S*token:|--password(?:\s|=)")
+for dirpath, dirs, files in os.walk(ROOT):
+    dirs[:] = [d for d in dirs if d not in (".git", "tests")]
+    for f in files:
+        if f in ("pulsar_check.py",):
+            continue
+        full = os.path.join(dirpath, f)
+        try:
+            body = open(full, encoding="utf-8").read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for i, line in enumerate(body.splitlines(), 1):
+            if CRED_ARGV.search(line):
+                red("cred-argv", f"{os.path.relpath(full, ROOT)}:{i} puts a credential on an argv or in an environment (use curl -K - with the header on stdin)")
 init = read(os.path.join(U, "bootstrap", "init.sh"))
 if "tokens create " in init.replace("tokens create-secret-key", "") and "--expiry-time" not in init:
     red("tokens-expiry", "bootstrap/init.sh mints tokens without --expiry-time")
