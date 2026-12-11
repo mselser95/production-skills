@@ -80,7 +80,7 @@ scripts/tests/install-hosts-smoke-selftest.sh	40
 scripts/tests/integration-train-a-selftest.sh	74
 scripts/tests/integration-train-b-selftest.sh	41
 scripts/tests/integration-train-c-selftest.sh	36
-scripts/tests/lint-parallel-selftest.sh	146
+scripts/tests/lint-parallel-selftest.sh	36
 scripts/tests/module-rules-test-selftest.sh	14
 scripts/tests/monorepo-assembly-selftest.sh	130
 scripts/tests/monorepo-root-ci-selftest.sh	74
