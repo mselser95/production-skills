@@ -1,0 +1,12 @@
+{
+ "id": "inv-02",
+ "source": "coverage",
+ "capability": "payments",
+ "statement": "A refund never exceeds the amount originally charged; losing this loses money.",
+ "evidence_for": {
+  "passing_runs": 44
+ },
+ "evidence_against": {
+  "violation_trace": "charge 10, refund 6 then refund 6: total refunded 12"
+ }
+}

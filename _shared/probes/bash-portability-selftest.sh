@@ -12,7 +12,7 @@
 #           `$(` are NOT flagged: only a real 3.2 parse (above) can judge those.
 #   SUBQ    `${v/"$a"/"$b"}`: a QUOTED replacement. 3.2 keeps the quotes as literal characters (the mutation helpers of a
 #           selftest then plant `"` in the mutant and every "RED" is a syntax error, not the rule); 5.2 treats an unquoted
-#           `&` in the replacement as the match. Write `${v/"$a"/$b}` with `shopt -u patsub_replacement` at the top.
+#           `&` in the replacement as the match. Write `${v/"$a"/$b}` with `shopt -u patsub_replacement` at the top for a short string; for a file-sized text use prefix/suffix cuts (`${t%%"$a"*}$b${t#*"$a"}`, guarded on `*"$a"*`): bash 3.2 takes ~13 s on 19 KB.
 #   BASH4   a bash-4+ runtime feature (declare -A, mapfile/readarray, ${v,,} ${v^^}, [[ -v, &>>, local -n, coproc,
 #           wait -n (unless `|| sleep`-guarded), globstar, negative array index, ${v@Q}, declare -g, EPOCHSECONDS) in a script that neither carries a
 #           `BASH_VERSINFO` guard (refuses cleanly with a "needs bash >= 4" message) nor is listed in CONTAINER_ONLY /

@@ -1,0 +1,7 @@
+# invariants the replay harness can evaluate (id: what it asserts)
+one-charge-per-order: no order carries more than one charge
+cache-not-older-than-db: every cached value equals the database value
+usage-equals-grants: a tenant's recorded usage equals the sum of what was granted
+no-overlapping-leases: at most one lease is live at any instant
+effect-at-most-once: a delivered event changes state at most once
+delivery-exactly-once: every event is delivered exactly once

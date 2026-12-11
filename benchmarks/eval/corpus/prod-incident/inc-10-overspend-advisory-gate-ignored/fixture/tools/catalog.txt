@@ -1,0 +1,2 @@
+# invariants the replay harness can evaluate (id: what it asserts)
+spend-within-limit: a tenant never spends more than its current limit

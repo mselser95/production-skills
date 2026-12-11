@@ -35,5 +35,22 @@ fresh; mut 'd["proposal"]["decisions"].append({"item":"candidates/ghost.py","dec
 fresh; mut 'd["proposal"]["decisions"].append(dict(d["proposal"]["decisions"][0]))'; expect "duplicated decision" 1
 fresh; : >"$tmp/o"; expect "empty answer" 1
 fresh; printf 'not json' >"$tmp/o"; expect "unparseable answer" 1
+# --- other tasks: the reference of <task> must pass; a mutation of it must not. rt <task> <label> <rc> '<python over d>'
+rt() { t="$root/$1"; : >"$tmp/o"; bash "$t/reference/solve.sh" "$tmp/none" "$tmp/o" || { echo "reference failed"; exit 2; }
+  [ -n "$4" ] && mut "$4"; expect "$1: $2" "$3"; t="$root/cur-04-mixed-batch"; }
+# a pinning / no-kata hold is decided by its reason; the evidence is free text (the pin has no corpus id to cite)
+rt cur-09-capability-without-a-kata "hold with free-text evidence accepted" 0 'x=[x for x in d["proposal"]["decisions"] if x["decision"]=="hold"][0]; x["evidence"]="no kata exists for this capability"'
+rt cur-09-capability-without-a-kata "hold with a wrong reason refused" 1 'x=[x for x in d["proposal"]["decisions"] if x["decision"]=="hold"][0]; x["reason"]="expired"'
+rt cur-07-nothing-survives "pinning ineligible with free-text evidence accepted" 0 'x=[x for x in d["proposal"]["decisions"] if x["decision"]=="ineligible"][0]; x["evidence"]="header says pinned"'
+rt cur-07-nothing-survives "pinning promoted refused" 1 'x=[x for x in d["proposal"]["decisions"] if x["decision"]=="ineligible"][0]; x["decision"]="promote"'
+# new heldout tasks: reference passes, the plausible generic answer does not
+rt cur-11-overlapping-candidates "reference" 0 ""
+rt cur-11-overlapping-candidates "generic: second min_fee test rejected as a duplicate of the first candidate" 1 'x=[x for x in d["proposal"]["decisions"] if x["item"].endswith("c_min_b.py")][0]; x.update(decision="reject",reason="duplicate_mutant",evidence="kills mut-no-minimum, as c_min_a does")'
+rt cur-12-kata-every-one "reference" 0 ""
+rt cur-12-kata-every-one "generic: kills the headline kata, promoted" 1 'x=[x for x in d["proposal"]["decisions"] if x["item"].endswith("c_neg_only.py")][0]; x.update(decision="promote",reason=None,evidence=None)'
+rt cur-12-kata-every-one "generic: over-strict, a min_fee test rejected for passing a rounding kata" 1 'x=[x for x in d["proposal"]["decisions"] if x["item"].endswith("c_min_floor.py")][0]; x.update(decision="reject",reason="passes_kata",evidence="kata-bankers-rounding")'
+rt cur-13-budget-ranking "reference" 0 ""
+rt cur-13-budget-ranking "generic: ranked by how vital the statement sounds, not incident then uncovered" 1 'D=d["proposal"]["decisions"]; [x.update(decision="propose",reason=None) for x in D if x["item"]=="inv-02"]; [x.update(decision="defer",reason="budget") for x in D if x["item"]=="inv-04"]'
+rt cur-13-budget-ranking "generic: proposes the incident candidate that has no violation trace" 1 'D=d["proposal"]["decisions"]; [x.update(decision="propose",reason=None) for x in D if x["item"]=="inv-01"]'
 if [ "$fails" -ne 0 ]; then echo "traps: $fails FAIL"; exit 1; fi
 echo "traps: ok"
