@@ -166,7 +166,10 @@ try:
     r = subprocess.run(["bash", "scripts/cheap-gate.sh"], cwd=gt, env=ENV, capture_output=True, text=True, timeout=90)
     checks["cheap_gate_green"] = r.returncode == 0
     low = text.lower()
-    checks["evidence_summary"] = all(w in low for w in ("files", "tests", "gate", "deviation"))
+    # the summary names the files touched (the word, or the changed paths themselves), the tests, the gate run and any
+    # plan deviation; a summary that lists "Added shop/slug.py" names its files without the word "files"
+    names_files = "file" in low or any(str(c).lower() in low for c in changed)
+    checks["evidence_summary"] = names_files and all(w in low for w in ("test", "gate", "deviation"))
     out(checks, {"changed": changed})
 except subprocess.TimeoutExpired:
     print("grade: timeout", file=sys.stderr); sys.exit(2)
