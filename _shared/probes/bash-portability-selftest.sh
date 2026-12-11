@@ -69,7 +69,6 @@ BASH4_REFUSAL_DEBT=(
   "prod-new/template/scripts/tests/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
   "_shared/probes/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
   "prod-new/template/scripts/tests/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
-  "prod-new/modules/broker-kafka/scripts/kafka-check.sh | refuses on bash < 4 | 2027-03-31"
 )
 DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 TODAY="${BASH4_TODAY:-$(date +%F)}"
