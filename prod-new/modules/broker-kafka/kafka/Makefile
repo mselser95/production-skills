@@ -20,7 +20,7 @@ check-fast:
 	$(PROMTOOL) test rules kafka/observability/alerts/kafka.rules.test.yml
 	$(BUF) lint
 	$(BUF) format -d --exit-code
-	KAFKA_EXPORTER_PASSWORD=x docker compose -f compose.yml -f compose.observability.yml config -q
+	docker compose -f compose.yml -f compose.observability.yml config -q
 	$(BOX) $(CI_IMAGE) bash -c 'shellcheck -x -e SC2015,SC2016,SC2295 scripts/*.sh kafka/bootstrap/*.sh scripts/tests/*.sh'
 
 test:

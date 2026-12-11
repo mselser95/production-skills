@@ -7,11 +7,8 @@ T=(--quiet --tls --tlsCAFile "$S/mongo_ca" --host localhost)
 for _ in $(seq 1 60); do mongosh "${T[@]}" --eval 'db.hello().ok' >/dev/null 2>&1 && break; sleep 1; done
 mongosh "${T[@]}" --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id: "rs0", members: [{_id: 0, host: "mongo:27017"}]}) }' >/dev/null
 for _ in $(seq 1 60); do mongosh "${T[@]}" --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' >/dev/null 2>&1 && break; sleep 1; done
-export ROOT_PW APP_PW RO_PW MIG_PW MON_PW BAK_PW
-ROOT_PW=$(cat "$S/mongo_root_password"); APP_PW=$(cat "$S/mongo_app_password"); RO_PW=$(cat "$S/mongo_readonly_password")
-MIG_PW=$(cat "$S/mongo_migrator_password"); MON_PW=$(cat "$S/mongo_monitor_password"); BAK_PW=$(cat "$S/mongo_backup_password")
-# First user through the localhost exception; later runs authenticate instead.
-mongosh "${T[@]}" --eval 'const a = db.getSiblingDB("admin"); try { a.auth("root", process.env.ROOT_PW) } catch (e) { a.createUser({user: "root", pwd: process.env.ROOT_PW, roles: ["root"]}) }'
+# Passwords are read from /run/secrets by the scripts themselves (bootstrap/*.js: secret(path)): none is exported, none is on a command line.
+mongosh "${T[@]}" --file /bootstrap/05-root.js
 mongosh "${T[@]}" --file /bootstrap/10-roles.js
 mongosh "${T[@]}" --file /bootstrap/15-limits.js
 mongosh "${T[@]}" --file /bootstrap/migrate.js

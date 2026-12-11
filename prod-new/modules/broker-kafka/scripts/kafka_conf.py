@@ -91,14 +91,13 @@ EXPECT_COMPOSE = {'compose.yml': {'name': '${KAFKA_PROJECT:-pskafka}',
                                                                            '--sasl.enabled',
                                                                            '--sasl.mechanism=scram-sha512',
                                                                            '--sasl.username=exporter',
-                                                                           '--sasl.password=${KAFKA_EXPORTER_PASSWORD:?run '
-                                                                           'scripts/kafka-up.sh}',
+                                                                           '@/run/secrets/exporter_args',
                                                                            '--tls.enabled',
                                                                            '--tls.ca-file=/tls/ca.crt',
                                                                            '--tls.server-name=kafka',
                                                                            '--web.listen-address=:9308'],
                                                                'ports': ['127.0.0.1:9308:9308'],
-                                                               'volumes': ['./tls/ca.crt:/tls/ca.crt:ro'],
+                                                               'volumes': ['./tls/ca.crt:/tls/ca.crt:ro', './secrets/kafka_exporter_args:/run/secrets/exporter_args:ro'],
                                                                'depends_on': {'kafka': {'condition': 'service_healthy'}},
                                                                'read_only': True,
                                                                'cap_drop': ['ALL'],
@@ -246,10 +245,16 @@ rules:
 ''',
     'scripts/kafka-up.sh': r'''#!/usr/bin/env bash
 # kafka-up.sh - start (or stop with `down`) the dev stack with the observability overlay.
-# Passes the exporter password from the secret file into the environment of ONE compose call.
+# The exporter password reaches kafka_exporter through an ARGUMENT FILE, never its argv or environment: this script writes
+# secrets/kafka_exporter_args (one flag per line, only the SASL password) and the exporter expands `@<file>` itself
+# (kingpin v2.4.0 parser.go ExpandArgsFromFile, enabled by default: https://github.com/alecthomas/kingpin/blob/v2.4.0/parser.go).
+# kafka_exporter v1.11.0 has no password-file flag (https://github.com/danielqsj/kafka_exporter#flags); its other route is the SASL_USER_PASSWORD
+# environment variable, which is what this replaces. UNPROVEN in the image: a live run must see the exporter scrape (kafka_up 1) and
+# `docker inspect` / `ps` show no password.
 set -euo pipefail
 cd "${KAFKA_DIR:-$(dirname "${BASH_SOURCE[0]}")/../kafka}"
-KAFKA_EXPORTER_PASSWORD="$(cat secrets/kafka_exporter_password)"; export KAFKA_EXPORTER_PASSWORD
+# printf is a shell builtin (no argv). 0644: the exporter runs as uid 65534, another uid; secrets/ is 0700 and git-ignored, so the host side stays closed.
+( umask 077; printf -- '--sasl.password=%s\n' "$(cat secrets/kafka_exporter_password)" >secrets/kafka_exporter_args ); chmod 644 secrets/kafka_exporter_args
 f=(-f compose.yml -f compose.observability.yml)
 case "${1:-up}" in
   up) docker compose "${f[@]}" up -d --wait --wait-timeout 150 ;;
@@ -535,7 +540,14 @@ bash bootstrap/apply.sh apply dev && bash bootstrap/apply.sh drift dev >/dev/nul
 declare -A PW
 for u in svc-orders svc-billing svc-intruder; do
   PW[$u]="$(head -c 30 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
-  tool "kafka-configs.sh $BS $ADM --alter --entity-type users --entity-name $u --add-config 'SCRAM-SHA-512=[password=${PW[$u]}]'" >/dev/null 2>&1 || bad "create user $u"
+  # The password travels on stdin into a 0600 file on the container's tmpfs and kafka-configs reads it with --add-config-file: it is on no argv (host or container).
+  # Value form in a file is `SCRAM-SHA-512=password=<pw>` (the brackets of --add-config are stripped by its parser; a file value is not parsed that way).
+  # Docs: https://kafka.apache.org/documentation/#security_sasl_scram_credentials  (UNPROVEN in the image: a live run must show the user authenticates, see section 4 below)
+  docker exec -i "$C" sh -c "umask 077; cat > /tmp/add-$u.properties" >/dev/null 2>&1 <<EOP || bad "write credential file $u"
+SCRAM-SHA-512=password=${PW[$u]}
+EOP
+  tool "kafka-configs.sh $BS $ADM --alter --entity-type users --entity-name $u --add-config-file /tmp/add-$u.properties" >/dev/null 2>&1 || bad "create user $u"
+  docker exec "$C" rm -f "/tmp/add-$u.properties" >/dev/null 2>&1
 done
 mkprops() { # mkprops <name> <user> <password> : client file inside the container's tmpfs
   docker exec -i "$C" sh -c "umask 077; cat > /tmp/$1.properties" <<EOP

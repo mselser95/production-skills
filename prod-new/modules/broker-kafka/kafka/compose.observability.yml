@@ -1,7 +1,8 @@
 # compose.observability.yml - overlay: the jmx_exporter javaagent on the broker (9404) and kafka_exporter (9308).
 # docker compose -f compose.yml -f compose.observability.yml up. Both ports are published on 127.0.0.1 only.
 # kafka_exporter connects as the SCRAM user "exporter", which holds only DESCRIBE ACLs (bootstrap/apply.sh):
-# it has no file flag for the password, so scripts/kafka-up.sh passes it through KAFKA_EXPORTER_PASSWORD.
+# it has no password-file flag, so the password rides in an argument FILE the exporter expands itself (`@file`, kingpin v2.4.0):
+# scripts/kafka-up.sh writes secrets/kafka_exporter_args; the password is on no command line and in no environment.
 services:
   kafka:
     environment:
@@ -20,7 +21,7 @@ services:
       - --sasl.enabled
       - --sasl.mechanism=scram-sha512
       - --sasl.username=exporter
-      - --sasl.password=${KAFKA_EXPORTER_PASSWORD:?run scripts/kafka-up.sh}
+      - '@/run/secrets/exporter_args'
       - --tls.enabled
       - --tls.ca-file=/tls/ca.crt
       - --tls.server-name=kafka
@@ -29,6 +30,7 @@ services:
       - "127.0.0.1:9308:9308"
     volumes:
       - ./tls/ca.crt:/tls/ca.crt:ro
+      - ./secrets/kafka_exporter_args:/run/secrets/exporter_args:ro   # written by scripts/kafka-up.sh; a bare `compose up` finds a directory and the exporter refuses to start
     depends_on:
       kafka:
         condition: service_healthy

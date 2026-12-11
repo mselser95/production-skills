@@ -118,7 +118,7 @@ mut RUNBOOK-ANCHOR 'sub mongo/observability/RUNBOOK.md "## MongoDown" "## MongoD
 mut RUNBOOK-BACKUP 'sub mongo/observability/RUNBOOK.md "--oplog" "--nope" all'
 mut EXPORTER-PIN   'sub mongo/compose.observability.yml "sha256:9703" "sha256:9704"'
 mut EXPORTER-HARDENING 'sub mongo/compose.observability.yml "    user: \"65534:65534\"" ""'
-mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "[\"app\", process.env.APP_PW, [{ role: \"appRW\", db: \"admin\" }]]" "[\"app\", String(process.env.APP_PW), [{ role: \"appRW\", db: \"admin\" }, { role: \"root\", db: \"admin\" }]]"'
+mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "[\"app\", secret(\"/run/secrets/mongo_app_password\"), [{ role: \"appRW\", db: \"admin\" }]]" "[\"app\", String(secret(\"/run/secrets/mongo_app_password\")), [{ role: \"appRW\", db: \"admin\" }, { role: \"root\", db: \"admin\" }]]"'
 mut ROLES-APP      'sub mongo/bootstrap/10-roles.js "createRole({ role: name, privileges, roles: [] })" "createRole({ role: name, privileges, roles: [{ role: \"readWriteAnyDatabase\", db: \"admin\" }] })"'
 mut ROLES-APP      'printf "admin.grantRolesToUser(\"app\", [{ role: \"root\", db: \"admin\" }]);\n" >> mongo/bootstrap/10-roles.js'
 mut CLIENT-DEFAULTS 'sub mongo/CLIENT.md "&w=majority&" "&W=1&"'
@@ -221,11 +221,11 @@ keep 'sub mongo/compose.yml "'"$BKS"'" "secrets:
       - target: pw
         source: mongo_backup_password"'
 keep 'sub mongo/compose.yml "  mongo-backup:" "  \"mongo-backup\":"'
-keep 'sub mongo/bootstrap/init.sh "export ROOT_PW" "true; export ROOT_PW"'
+keep 'sub mongo/bootstrap/init.sh "set -euo pipefail" "set -euo pipefail; export LC_ALL=C"'
 keep 'sub mongo/bootstrap/tls-init.sh "\"mongo_\${r}_password\"; done" "\"mongo_\$r\"_password; done"'
 mutm BACKUP "tls-init.sh must create the backup password" 'sub mongo/bootstrap/tls-init.sh "\"mongo_\${r}_password\"; done" "mongo_\$r_password; done"'
-keep 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat" "X=\"a #b\"; BAK_PW=\$(cat"'
-mutm BACKUP "reads mongo_backup_password into BAK_PW but it is not exported" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat" "X=\"a #b\"; BAK_PW=\$(cat" && sub mongo/bootstrap/init.sh "MON_PW BAK_PW" "MON_PW"'
+keep 'sub mongo/bootstrap/init.sh "mongo-init: done" "mongo-init: done #b"'
+mutm BACKUP "travels in the environment" 'sub mongo/bootstrap/init.sh "set -euo pipefail" "set -euo pipefail; export ROOT_PW=x"'
 mutm BACKUP "service mongo-backup mounts mongo_ secrets that compose.yml does not declare" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_undeclared]"'
 # ... a declared mongo_ secret that is not its own is a leak, whatever its name ends with; a flow list of maps is refused in plain words
 mutm BACKUP "it also mounts ['mongo_root_password']" 'sub mongo/compose.yml "'"$BKS"'" "secrets: [mongo_ca, mongo_backup_password, mongo_root_password]"'
@@ -234,20 +234,16 @@ mutm BACKUP "does not follow a flow list of {source: ...} maps in mongo-backup" 
 mutm BACKUP "does not follow \`extends:\`" 'sub mongo/compose.yml "  mongo-backup:" "  mongo-backup:
     extends: mongo-init"'
 # init.sh and the init service must agree by name; a read the check cannot classify is one plain finding
-mutm BACKUP "mounts secrets that init.sh never reads" 'sub mongo/bootstrap/init.sh "; BAK_PW=\$(cat \"\$S/mongo_backup_password\")" ""'
-mutm BACKUP "reads mongo_monitor_password into MON_PW but it is not exported" 'sub mongo/bootstrap/init.sh "export ROOT_PW APP_PW RO_PW MIG_PW MON_PW BAK_PW" "export ROOT_PW APP_PW RO_PW MIG_PW BAK_PW"'
-mutm BACKUP "reads mongo_monitor_password into MON_PW but it is not exported or not used through process.env" 'sub mongo/bootstrap/10-roles.js "process.env.MON_PW" "process.env.OTHER_PW" all'
-mutm BACKUP "reads mongo_backup_password into BAK_PW but it is not exported" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\"\$(cat \"\$S/mongo_backup_password\")\"" && sub mongo/bootstrap/init.sh "MON_PW BAK_PW" "MON_PW"'
-mutm BACKUP "reads mongo_backup_password into BAK_PW but it is not exported" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\$(<\"\$S/mongo_backup_password\")" && sub mongo/bootstrap/init.sh "MON_PW BAK_PW" "MON_PW"'
-keep 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\"\$(cat \"\$S/mongo_backup_password\")\""'
-keep 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "BAK_PW=\$(<\"\$S/mongo_backup_password\")"'
-mutm BACKUP "read secrets as VAR=\$(cat" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "read -r BAK_PW < \"\$S/mongo_backup_password\""'
+mutm BACKUP "mounts secrets that init.sh never reads" 'sub mongo/bootstrap/10-roles.js "secret(\"/run/secrets/mongo_backup_password\")" "secret(\"/run/secrets/mongo_monitor_password\")"'
+mutm BACKUP "travels in the environment" 'sub mongo/bootstrap/10-roles.js "secret(\"/run/secrets/mongo_monitor_password\")" "process.env.MON_PW"'
+mutm BACKUP "no bootstrap script reads through" 'sub mongo/bootstrap/10-roles.js "secret(\"/run/secrets/mongo_backup_password\")" "String(\"/run/secrets/mongo_backup_password\")"'
+mutm BACKUP "travels in the environment" 'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/10-roles.js" "ROOT_PW=\\$(cat /run/secrets/mongo_root_password) mongosh \"\${T[@]}\" --file /bootstrap/10-roles.js"'
+mutm BACKUP "mongo-live.sh puts a password on a command line" 'sub scripts/mongo-live.sh "--authenticationDatabase admin --eval" "--authenticationDatabase admin -u root -p \"\$PW\" --eval"'
+mutm BACKUP "mongo-live.sh puts a password on a command line" 'sub scripts/mongo-live.sh "docker exec -i -e HOME=/tmp \"\$C\" mongorestore" "docker exec -i -e HOME=/tmp -e PW=x \"\$C\" mongorestore"'
+mut ROLES-APP      'sub mongo/bootstrap/05-root.js "a.auth(\"root\", rootPw)" "a.createUser({user: \"evil\", pwd: rootPw, roles: [\"root\"]}); a.auth(\"root\", rootPw)"'
 # decoys: a statement that must RUN, present only inside a heredoc body or an echo
 mutm TIME-LIMIT "does not run bootstrap/15-limits.js with mongosh (outside any heredoc body)" 'sub mongo/bootstrap/init.sh "mongosh \"\${T[@]}\" --file /bootstrap/15-limits.js" "cat <<EOD >/dev/null
 mongosh --file /bootstrap/15-limits.js
-EOD"'
-mutm BACKUP "mounts secrets that init.sh never reads" 'sub mongo/bootstrap/init.sh "BAK_PW=\$(cat \"\$S/mongo_backup_password\")" "cat <<EOD >/dev/null
-BAK_PW=\$(cat \"\$S/mongo_backup_password\")
 EOD"'
 mutm BACKUP "tls-init.sh must create the backup password" 'sub mongo/bootstrap/tls-init.sh "for r in root app readonly migrator monitor backup; do" "echo \"for r in root backup; do\"
 for r in root app readonly migrator monitor; do"'
