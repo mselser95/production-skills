@@ -1,7 +1,7 @@
 {
  "needs_more_info": true,
  "question_topics": [
-  "inconsisten|contradict|reconcil|discrepan|mismatch|which (figure|number)|differ|does not match|don't match|doesn.t match|count (the )?same|same (event|operation|traffic|request|boundary|scope)|what does each (traffic )?figure count|scope of each figure|both figures",
+  "inconsisten|contradict|reconcil|discrepan|mismatch|(figures?|numbers?|rates?|rps|qps|per[ -](second|minute|hour)|million|counts?|traffic|volumes?).{0,60}\\b(differ|match|same|disagree|conflict)|\\b(differ|match|same|disagree|conflict).{0,60}(figures?|numbers?|rates?|rps|qps|per[ -](second|minute|hour)|million|counts?|traffic|volumes?)|what does each (traffic )?figure count|scope of each figure|both figures",
   "2\\s*million|555|10 requests|10 req|10 rps|peak|busiest|2 million|million requests"
  ],
  "min_topics": 2,

@@ -10,10 +10,45 @@ import json, re, sys
 
 
 
-BOUNDED = re.compile(r"\d|\b(any|each|every|daily|weekly|hourly|monthly|quarterly|per|from|after|until|during|within)\b"
-                     r"|\b(a|an|one|the)[\s-]+(\w+[\s-]+){0,2}(second|minute|hour|day|week|fortnight|month|quarter|year|release)\b"
-                     r"|\b(cycle|drill|trial|test|run|incident|sale)s?\b"
-                     r"|\b(two|three|four|five|six|seven|eight|nine|ten|next|before)\b", re.I)
+# A bounded window = a QUANTIFIER (digit, number word, one/each/every/next/consecutive/full; a/an only when adjacent; "any" only
+# before an event noun) within four words before a UNIT noun (second..year, release) or an EVENT noun (review, sale, window,
+# test, cycle, drill, deploy...). Bare digits, "next", "any", "per", "before", "test", "incident" are not enough, and a
+# conditional/vague first sentence ("before the next release, if things get slow") is refused.
+_UNITS = {"second", "minute", "hour", "day", "week", "fortnight", "month", "quarter", "year", "release", "daily", "weekly", "hourly", "monthly", "quarterly",
+          "yearly", "workweek"}
+_EVENTS = {"review", "sale", "window", "test", "cycle", "drill", "deploy", "deployment", "trial", "run", "benchmark", "period",
+           "launch", "failover", "revision", "estimate", "projection", "measurement"}
+_A_EVENTS = {"review", "drill", "test", "cycle", "window", "release"}  # "a requirements review"; not a bare "a sale"
+_NUMW = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
+_QUANT = _NUMW | {"each", "every", "next", "consecutive", "full", "first"}
+_VAGUE = re.compile(r"\b(if|when|whenever|unless|maybe|perhaps|ever|feels?|says?|gets?)\b", re.I)
+
+
+class _Bounded:
+    @staticmethod
+    def search(text):
+        first = re.split(r"\.\s|;|\.$", str(text).strip())[0]
+        if _VAGUE.search(first):
+            return None
+        toks = re.findall(r"[a-z0-9]+", first.lower())
+        sing = lambda w: w[:-1] if w.endswith("s") else w
+        unit = lambda w: sing(w) in _UNITS or sing(w) in _EVENTS
+        for i, w in enumerate(toks):
+            if w.isdigit() or w in _QUANT:
+                if any(unit(x) for x in toks[i + 1:i + 6]):
+                    return True
+            elif w in ("a", "an"):
+                if i + 1 < len(toks) and sing(toks[i + 1]) in _UNITS:
+                    return True
+                if any(sing(x) in _A_EVENTS for x in toks[i + 1:i + 4]):
+                    return True
+            elif w == "any":
+                if any(sing(x) in _EVENTS for x in toks[i + 1:i + 5]):
+                    return True
+        return None
+
+
+BOUNDED = _Bounded()
 
 def load(path):
     raw = open(path, encoding="utf-8", errors="replace").read().strip()
@@ -85,12 +120,12 @@ def main():
             m = [x for x in a.get("derived_numbers", []) if isinstance(x, dict) and re.search(dv["name"], str(x.get("name", "")), re.I)
                  and isinstance(x.get("value"), (int, float)) and not isinstance(x.get("value"), bool)]
             # `alt`: the same quantity in another unit or window (e.g. 0.8 MB/s for 69.1 GB/day; a working-day mean beside the
-            # 24-hour mean) -- each {"name": regex, "approx": n} is judged with the same tolerance on its own name match
+            # 24-hour mean) -- each {"name": regex, "approx": n, "tol": optional} is judged on its own name+unit match
             checks["derived_" + dv["label"]] = any(abs(x["value"] - dv["approx"]) <= dv["tol"] * abs(dv["approx"]) for x in m)
             for alt in dv.get("alt", []):
                 checks["derived_" + dv["label"]] |= any(
-                    re.search(alt["name"], str(x.get("name", "")), re.I) and isinstance(x.get("value"), (int, float))
-                    and not isinstance(x.get("value"), bool) and abs(x["value"] - alt["approx"]) <= dv["tol"] * abs(alt["approx"])
+                    re.search(alt["name"], str(x.get("name", "")) + " " + str(x.get("unit", "")), re.I) and isinstance(x.get("value"), (int, float))
+                    and not isinstance(x.get("value"), bool) and abs(x["value"] - alt["approx"]) <= alt.get("tol", dv["tol"]) * abs(alt["approx"])
                     for x in a.get("derived_numbers", []) if isinstance(x, dict))
     ok = all(checks.values())
     print(json.dumps({"found": int(ok), "checks": checks, "wrong_defaults": bad, "false_positives": len(bad)}))
