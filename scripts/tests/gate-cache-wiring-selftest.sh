@@ -523,9 +523,38 @@ t_scratch_outside_tree() { # a recorder whose TMPDIR is INSIDE the checkout (a l
   check "scratch root: the probe never changes the tree identity (before = during = after the nested run = after cleanup)" "same" "$([ "$before" = "$during" ] && [ "$before" = "$during2" ] && [ "$before" = "$after" ] && echo same || echo "differs: $before | $during | $during2 | $after")"
 }
 CASE_LIST="scratch_outside_tree default off empty garbage ci_value readonly nesting nesting_unset attest ingate_attest ingate_attest_env ingate_runonce ingate_direct reason cached input_change run_id ci verify not_in_table refused failing degrade degrade_explicit degrade_dir degrade_116 degrade_ask degrade_shim degrade_cachedir degrade_fails typo real_table"
+# Bounded parallel fan-out (WIRING_JOBS, default 6; no `wait -n`, no polling): every case works in its own $T/<name> directory, so the cases are
+# disjoint. Worker w runs cases w, w+JOBS, ... in a background subshell with its own counters; the parent waits for all workers and replays the
+# per-case outputs (and counts, and skips) in the registration order, so the output is the sequential one.
 run_cases() {
-  local c
-  for c in ${WIRING_ONLY:-$CASE_LIST}; do "t_$c"; done
+  local c n=0 w jobs=${WIRING_JOBS:-6} i p cs fl sk
+  local -a list=() pids=()
+  for c in ${WIRING_ONLY:-$CASE_LIST}; do list+=("$c"); done
+  case $jobs in ''|*[!0-9]*|0) jobs=1 ;; esac
+  mkdir -p "$T/par"
+  w=0
+  while [ "$w" -lt "$jobs" ]; do
+    (
+      i=$w
+      while [ "$i" -lt "${#list[@]}" ]; do
+        CASES=0; FAILED=0; SKIPS=()
+        "t_${list[$i]}" >"$T/par/$i.out" 2>&1
+        echo "$CASES $FAILED" >"$T/par/$i.cnt"
+        for sk in ${SKIPS[@]+"${SKIPS[@]}"}; do printf '%s\n' "$sk"; done >"$T/par/$i.skip"
+        i=$((i + jobs))
+      done
+    ) </dev/null &
+    pids+=($!); w=$((w + 1))
+  done
+  for p in "${pids[@]}"; do wait "$p"; done
+  i=0
+  while [ "$i" -lt "${#list[@]}" ]; do
+    cat "$T/par/$i.out" 2>/dev/null
+    cs=0; fl=1; read -r cs fl <"$T/par/$i.cnt" 2>/dev/null || { echo "  FAIL case ${list[$i]} produced no result"; cs=1; fl=1; }
+    CASES=$((CASES + cs)); FAILED=$((FAILED + fl))
+    while IFS= read -r sk; do SKIPS+=("$sk"); done <"$T/par/$i.skip" 2>/dev/null
+    i=$((i + 1))
+  done
   local s; for s in ${SKIPS[@]+"${SKIPS[@]}"}; do printf 'skipped: %s\n' "$s"; done # BEFORE the summary: the count readers take the LAST `N ok`
   echo "$((CASES-FAILED)) ok, $FAILED failed, ${#SKIPS[@]} skipped"
   [ "$CASES" -gt 0 ] || exit 2
