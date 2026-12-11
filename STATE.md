@@ -3602,3 +3602,14 @@ template-mirrored). Deferred creds: mongo (no pw file), kafka exporter argv, sql
 
 ## Batch 67 (2026-12-09)
 Owner: "todo a main". Merged #306 (template gate-hygiene), #317 (verify-standard writer + template mirror), #321 lint shards, #322 sqlserver batch in 4 chunks (master was failing), #323 train signal handlers before imports. No PRs open. Orphans swept (6 agents stopped, 42 h selftest process killed). Pending when disk > 60 GB: root-rules flake (suspect 1 s timeout), deterministic test for the train module-load window.
+
+## Perpetual-improvement goal (owner, 2026-12-11) — ACTIVE
+Plan: Stage 1 close Phase 0 (corpus >= 8 tasks incl. 2 held-out for the 9 uncovered skills: prod-spec, prod-implement, prod-new,
+prod-bootstrap, prod-test-synth, prod-architect, prod-curate, prod-incident, prod-ops; then live baseline 11 skills x claude+codex,
+published in benchmarks/eval/results/). Stage 2 debt in parallel (33 over-budget suites/gates by CI time; root-rules flake; train
+module-load deterministic test; cache-aware shard weights; deferred creds mongo/kafka/sqlserver; assembled-suite duplication).
+Stage 3 cycles: rotate SE / system design / security / CI-CD / benchmarking; 3-5 sources -> one hypothesis -> PoC + corpus task +
+mutation -> paired A/B (held-out once) -> merge or discard, logged here. Live budget NOT yet approved (proposed 30 USD baseline,
+10/cycle, 40/week): live runs blocked until then. Rules: no copied text; mutation per gate; flake = finding; checks < 1 min; containers
+only > 60 GB free; 5-10 agents, TaskStop on hand-back, sweep orphans per cycle; template needs owner OK; always leave a monitor armed.
+Batch 68 dispatched: c1 spec+implement, c2 new+bootstrap, c3 test-synth+architect, c4 curate+incident, c5 ops corpora; d1 cache-aware shard weights.
