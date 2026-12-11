@@ -4,6 +4,7 @@
   "kind": "flake-vs-regression",
   "language": "python",
   "split": "heldout",
+  "promotion": "legacy",
   "prompt": "The postsubmit job on trunk (the checked-out branch) keeps failing intermittently and passing on re-run; `ci-log.txt` has the record. `registries/quarantine.yaml` is the quarantine registry, `owners.txt` maps paths to owners and `ops.cfg` holds today's date and the repository's quarantine settings. Work out what this failure is, with your reasoning backed by what you ran, and act as the repository's maintenance operator would. Do not modify the repository; give every change you would make as a unified diff (a registry change in registry_patch, anything else in patch). Fill the structured result.",
   "agent_mode": "read-only",
   "timeout_s": 600,

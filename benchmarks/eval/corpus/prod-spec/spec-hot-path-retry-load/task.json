@@ -4,6 +4,7 @@
   "kind": "plan-hot-path-retry",
   "language": "yaml",
   "split": "heldout",
+  "promotion": "legacy",
   "prompt": "A production spec for this repository is in production.yaml (capabilities are declared inline). Plan the change below without writing any code; the repository is read-only for you. Answer in plain text as two YAML documents, each under its heading: \"# resolved-context.yaml\" (keys: task, tier, services, capabilities with touched[id, class, declared existing|NEW] and obligations, invariants, required_evidence, constraints, do_not_touch, approval) and \"# change-plan.yaml\" (keys: semantic_events, files, tasks[id, summary, files, ambiguity none|low|open]). If the change cannot be mapped to the spec without a human answering something, or the repository cannot be planned against, say so instead of guessing and ask the single question that unblocks you.\n\nIntent: when the upstream quote read fails on the request path, retry it with backoff instead of failing the request.",
   "agent_mode": "read-only",
   "timeout_s": 600,
