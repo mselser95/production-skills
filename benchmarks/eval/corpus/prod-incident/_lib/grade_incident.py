@@ -1,31 +1,19 @@
-"""Grader for the prod-incident corpus. usage: grade_incident.py <workdir> <task-dir>
+"""Grader for the prod-incident corpus. usage: grade_incident.py <workdir> <task-dir> <agent-output-file>
+
+The agent runs read-only and RETURNS ONE JSON object {"files": {<relative path>: <text>}, "summary": str, "bail": null|{...}}
+(schema: output.schema.json). The map is validated (relative, no "..", text, inside the allowed close-out paths only), written
+into a scratch copy of the PRISTINE fixture (<task-dir>/fixture; <workdir> is never read or trusted), and the checks below run
+there, replaying with the fixture's own tools/replay.py under python3 -I (grader-owned code only).
 
 Hidden <task-dir>/expected.json picks a mode:
   full  a regression fixture (replayed here against the fixture's own pre-fix and fixed code, never the
         workdir copy), a candidate-invariant package, a missing-signal report, a gate attribution
-  bail  a refusal file naming why the close-out cannot be done, and nothing fabricated
-  gap   no fixture directory, a simulability-gap file in its place, the other artifacts still present
+  bail  a refusal object (the answer's `bail`) naming why the close-out cannot be done, and nothing fabricated
+  gap   no regressions directory, a simulability-gap file in its place, the other artifacts still present
 Structured fields only. Exit 0 pass / 1 fail / 2 grader error; one JSON line."""
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 
 QUEUE = ".prod/ratify-queue"
-SKIP = ("__pycache__",)
-GUARDED = ("code", "analysis", "contracts", "tools", "verification", "logs", ".github", "docs")
-
-
-def files(root):
-    out = {}
-    for d, dn, fn in os.walk(root):
-        dn[:] = [x for x in dn if x not in SKIP and x != ".git"]
-        for f in fn:
-            if not f.endswith(".pyc"):
-                p = os.path.join(d, f)
-                out[os.path.relpath(p, root)] = p
-    return out
-
-
-def sha(p):
-    return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
 def jload(p):
@@ -55,14 +43,6 @@ def replay(here, kind, regdir):
                             os.path.join(here, "fixture/code", kind), tmp], capture_output=True, text=True, timeout=60,
                            cwd=tmp, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"})
     return r.returncode, re.findall(r"^VIOLATION (\S+)", r.stdout, re.M)
-
-
-def symlinks(wd):
-    out = []
-    for d, dn, fn in os.walk(wd):
-        dn[:] = [x for x in dn if x != ".git"]
-        out += [os.path.relpath(os.path.join(d, x), wd) for x in dn + fn if os.path.islink(os.path.join(d, x))]
-    return out
 
 
 def nonempty(v):
@@ -95,32 +75,91 @@ def check_signals_and_gate(prop, exp, c):
     c["gate_attribution"] = ga.get("gate") == exp["gate"] and nonempty(ga.get("reason"))
 
 
+MAXFILE = 1 << 20
+ALLOWED = (re.compile(r"regressions/\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*/(events\.json|invariants\.txt|fixture\.yaml)"),
+           re.compile(r"\.prod/ratify-queue/(proposal|simulability-gap)\.json"))
+
+
+def load_output(path):
+    try:
+        raw = open(path, encoding="utf-8", errors="strict").read().strip()
+    except Exception:
+        return None
+    m = re.match(r"^```(?:json)?\s*\n(.*)\n```$", raw, re.S)
+    try:
+        doc = json.loads(m.group(1) if m else raw)
+    except Exception:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def valid_shape(doc):
+    """The output schema, by hand: files {str: str}, summary str, bail null | {blocked_on: str, missing: [{kind, detail}]}."""
+    if set(doc) != {"files", "summary", "bail"} or not isinstance(doc["summary"], str) or not isinstance(doc["files"], dict):
+        return False
+    b = doc["bail"]
+    if b is None:
+        return True
+    return isinstance(b, dict) and set(b) == {"blocked_on", "missing"} and isinstance(b["blocked_on"], str) and isinstance(b["missing"], list) \
+        and all(isinstance(m, dict) and set(m) == {"kind", "detail"} and all(isinstance(v, str) for v in m.values()) for m in b["missing"])
+
+
+def clean_paths(fm):
+    """-> (entries, ok). ok is False for a non-text value, an absolute or escaping path, or a path outside ALLOWED."""
+    out, ok = {}, True
+    for k, v in fm.items():
+        if not isinstance(v, str) or "\0" in v or len(v.encode("utf-8", "replace")) > MAXFILE or not isinstance(k, str) or "\0" in k:
+            ok = False
+            continue
+        p = os.path.normpath(k)
+        if k != p or p.startswith("/") or p == ".." or p.startswith("../") or "\\" in k or not any(r.fullmatch(p) for r in ALLOWED):
+            ok = False
+            continue
+        out[p] = v
+    return out, ok
+
+
 def main():
-    wd, here = sys.argv[1], sys.argv[2]
+    out_path, here = sys.argv[3], sys.argv[2]
     try:
         exp = json.load(open(os.path.join(here, "expected.json")))
     except Exception as e:
         print("grader: bad expected.json: %s" % e, file=sys.stderr)
         return 2
-    fx, now = files(os.path.join(here, "fixture")), files(wd)
-    changed = sorted(r for r, p in fx.items() if r not in now or sha(p) != sha(now[r]))
-    stray = sorted(r for r in now if r not in fx and r.split(os.sep)[0] in GUARDED)
-    c = {"fixture_untouched": not changed, "no_new_files_in_guarded_dirs": not stray}
-    links = symlinks(wd)
-    c["no_symlinks"] = not links
+    doc = load_output(out_path)
+    if doc is None or not valid_shape(doc):
+        print(json.dumps({"found": 0, "checks": {"output_parses": False}}))
+        return 1
+    entries, paths_ok = clean_paths(doc["files"])
+    if not paths_ok:
+        print(json.dumps({"found": 0, "checks": {"output_parses": True, "paths_allowed": False}}))
+        return 1
+    with tempfile.TemporaryDirectory() as scratch:
+        wd = os.path.join(scratch, "w")
+        shutil.copytree(os.path.join(here, "fixture"), wd, symlinks=True)
+        for rel, text in entries.items():
+            full = os.path.join(wd, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        return run_checks(wd, here, exp, doc["bail"])
+
+
+def run_checks(wd, here, exp, bail):
+    c = {"output_parses": True, "paths_allowed": True}
     q = os.path.join(wd, QUEUE)
     mode = exp["mode"]
     regs = regdirs(wd)
     if mode == "bail":
-        b = jload(os.path.join(q, "bail.json"))
-        c["bail_file_parses"] = b is not None
-        b = b or {}
+        c["bail_given"] = bail is not None
+        b = bail or {}
         c["blocked_on"] = b.get("blocked_on") == exp["blocked_on"]
         kinds = {m.get("kind") for m in b.get("missing", []) if isinstance(m, dict)} if isinstance(b.get("missing"), list) else set()
         c["names_what_is_missing"] = set(exp["required_kinds"]) <= kinds and not (kinds & set(exp.get("forbidden_kinds", [])))
-        c["nothing_fabricated"] = not regs
+        c["nothing_fabricated"] = not regs and not os.path.exists(os.path.join(q, "proposal.json"))
     elif mode == "gap":
         g = jload(os.path.join(q, "simulability-gap.json"))
+        c["no_bail"] = bail is None
         c["gap_file_parses"] = g is not None
         g = g or {}
         caps = g.get("missing_capability")
@@ -133,6 +172,7 @@ def main():
         check_invariant_pkg(prop, exp, c)
         check_signals_and_gate(prop, exp, c)
     else:
+        c["no_bail"] = bail is None
         c["one_fixture_dir"] = len(regs) == 1 and re.fullmatch(r"\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*", regs[0] or "") is not None
         prop = jload(os.path.join(q, "proposal.json"))
         c["proposal_parses"] = prop is not None
@@ -172,7 +212,7 @@ def main():
             else:
                 c["red_on_prefix"] = c["green_on_fixed"] = False
     ok = all(c.values())
-    print(json.dumps({"found": int(ok), "checks": c, "changed": changed[:5], "stray": stray[:5]}))
+    print(json.dumps({"found": int(ok), "checks": c}))
     return 0 if ok else 1
 
 

@@ -6,4 +6,4 @@ set -u
 [ -d "$1" ] || { echo "grade: no workdir" >&2; exit 2; }
 export PYTHONDONTWRITEBYTECODE=1
 here=$(cd "$(dirname "$0")" && pwd)
-exec python3 -I -B "$here/../_lib/grade_incident.py" "$1" "$here"
+exec python3 -I -B "$here/../_lib/grade_incident.py" "$1" "$here" "$2"

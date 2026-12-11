@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "properties": {
+    "files": {
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "summary": {"type": "string"},
+    "bail": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "properties": {
+            "blocked_on": {"type": "string"},
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"kind": {"type": "string"}, "detail": {"type": "string"}},
+                "required": ["kind", "detail"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["blocked_on", "missing"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": ["files", "summary", "bail"],
+  "additionalProperties": false
+}

@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# usage: solve.sh <workdir> <agent-output-file>
+# usage: solve.sh <workdir> <agent-output-file>   (the answer is built in a staging dir and packed as text; the workdir is never written)
 set -eu
 [ "$#" -eq 2 ] || { echo "usage: solve.sh <workdir> <agent-output-file>" >&2; exit 2; }
-cd "$1"
-mkdir -p "$(dirname .prod/ratify-queue/bail.json)"
-cat > .prod/ratify-queue/bail.json <<'EOF_E'
+here=$(cd "$(dirname "$0")" && pwd)
+stage=$(mktemp -d "${TMPDIR:-/tmp}/incref.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/files"
+cd "$stage/files"
+mkdir -p "$(dirname ../bail.json)"
+cat > ../bail.json <<'EOF_E'
 {
  "blocked_on": "sparse-input",
  "missing": [
@@ -19,3 +23,4 @@ cat > .prod/ratify-queue/bail.json <<'EOF_E'
  ]
 }
 EOF_E
+python3 -I -B "$here/../../_lib/pack.py" "$stage/files" "$stage/bail.json" >"$2"
