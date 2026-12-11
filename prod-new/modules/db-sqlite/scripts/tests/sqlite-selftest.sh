@@ -14,10 +14,14 @@ if [ -f "$MOD/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; 
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0   # the repo-side guard reads only the announcement above
 T=$(mktemp -d "${TMPDIR:-/tmp}/sqlite-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 ok=0; failed=0
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} costs ~13 s on a 19 KB text under a UTF-8 locale; prefix/suffix cuts do not.
+sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
+# suball_ <text> <old> <new>: the same for every occurrence (same cost reason).
+suball_() { local t=$1 out=; if [ -n "$2" ]; then while case $t in *"$2"*) :;; *) false;; esac; do out=$out${t%%"$2"*}$3; t=${t#*"$2"}; done; fi; REPLY=$out$t; }
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation).
 sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  if [ -n "${4:-}" ]; then s=${s//"$old"/$new}; else s=${s/"$old"/$new}; fi
+  if [ -n "${4:-}" ]; then suball_ "$s" "$old" "$new"; else sub1_ "$s" "$old" "$new"; fi; s=$REPLY
   printf '%s\n' "$s" > "$f"; }
 # Mutations run in parallel (at most SELFTEST_JOBS jobs at once, default 6), each in its own scratch copy; results are printed in order afterwards.
 idx=0; running=0

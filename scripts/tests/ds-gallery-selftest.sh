@@ -1140,6 +1140,8 @@ judge_wired() { # <text of the live section>: one tier_judge call, and it follow
   before="${t%%'# ---- the judgment of the run'*}"
   [[ "$n" == 1 && "$t" == *'# ---- the judgment of the run'* && "$before" != *'tier_judge "$'* ]]
 }
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} is pathologically slow on a large text under a UTF-8 locale; prefix/suffix cuts are not.
+sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
 self="$(cat "${BASH_SOURCE[0]}")"
 # live_text = this file after its first line `# ---- live section`. It used to be `${self#*"$live_mark"}` on the 230 KB text, a shortest-prefix match that
 # bash runs in quadratic time (10 to 40 s of this suite's wall time); a line search and a tail give the same text in milliseconds (the whole file when the marker is absent, as before).
@@ -1147,7 +1149,7 @@ live_ln="$(grep -n -m1 -x -F -- '# ---- live section' "${BASH_SOURCE[0]}" | cut 
 if [[ -n "$live_ln" ]]; then live_text="$(tail -n +"$((live_ln + 1))" "${BASH_SOURCE[0]}")"; else live_text="$self"; fi
 if judge_wired "$live_text"; then pass "the live section judges a run through ONE call of tier_judge, after the mode branches (a whole run and a sharded one take the same path)"; else fail "the live section does not call tier_judge exactly once, after the mode branches"; fi
 callline="$(grep '# JUDGE$' <<<"$live_text")"
-moved="${live_text/"$callline"/}"; moved="${moved/'# ---- the judgment of the run'/"$callline"$'\n''# ---- the judgment of the run'}"
+sub1_ "$live_text" "$callline" ""; moved=$REPLY; sub1_ "$moved" '# ---- the judgment of the run' "$callline"$'\n''# ---- the judgment of the run'; moved=$REPLY
 if ! judge_wired "$moved"; then pass "mutant: the judgment call moved before the sentinel (into a mode's branch) is RED"; else fail "mutant: a judgment call inside a mode branch was not told apart"; fi
 unset self live_text moved callline
 
