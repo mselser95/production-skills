@@ -46,7 +46,7 @@ check() { # name rc sub args...
     echo "FAIL $name"; bash "$script" "${@:3}" 2>&1 | tail -n 4 | sed 's/^/     | /'; bad=$((bad + 1)); fi
 }
 # lockwith <file> <sed-expr>...  (mutates a copy of the real lock)
-lockwith() { local f="$1"; shift; local a=(); for e in "$@"; do a+=(-e "$e"); done; sed "${a[@]}" "$real_lock" > "$f"; }
+lockwith() { local f="$1"; shift; local a=(); for e in "$@"; do a+=(-e "$e"); done; sed ${a[@]+"${a[@]}"} "$real_lock" > "$f"; }
 
 compose_ok="$tmp/ok.yml"
 cat > "$compose_ok" <<Y

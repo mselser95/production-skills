@@ -111,6 +111,6 @@ if (( ${#fails[@]} == 0 )); then
   exit 0
 fi
 echo "memory-index: FAIL ($lines líneas, $bytes bytes, $dir)"
-for f in "${fails[@]}"; do echo "  - $f"; done
+for f in ${fails[@]+"${fails[@]}"}; do echo "  - $f"; done
 [[ $strict -eq 1 ]] && exit 1
 exit 0

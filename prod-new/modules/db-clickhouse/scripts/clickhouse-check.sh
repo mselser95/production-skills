@@ -41,7 +41,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
-exec python3 -I - "${PYARGS[@]}" <<'PY'
+exec python3 -I - ${PYARGS[@]+"${PYARGS[@]}"} <<'PY'
 import sys
 _MEMO = {}   # pure work keyed by the EXACT bytes it was computed from (a lib.sh run, the policy module): the selftest's batch checks hundreds of copies that differ in one file
 def _lib_key(tag, p):

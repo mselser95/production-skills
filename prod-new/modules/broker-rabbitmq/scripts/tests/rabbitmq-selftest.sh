@@ -39,7 +39,7 @@ par_() { # par_ <helper args>: in the parent register the case, reserve k, rerun
 }
 flush_() {
   local f
-  [ "${#PIDS[@]}" -eq 0 ] || wait "${PIDS[@]}" 2>/dev/null
+  [ "${#PIDS[@]}" -eq 0 ] || wait ${PIDS[@]+"${PIDS[@]}"} 2>/dev/null
   for f in ${RES[@]+"${RES[@]}"}; do
     [ -f "$f" ] || continue
     cat "$f"; pass=$((pass+$(grep -c '^ok    ' "$f"))); fail=$((fail+$(grep -c '^FAIL  ' "$f"))); skipped=$((skipped+$(grep -c '^note  .*: skipped (' "$f")))

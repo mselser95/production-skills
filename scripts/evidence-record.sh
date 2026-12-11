@@ -374,7 +374,7 @@ run_one_gate() {
   local id="$1" cmd rc
   cmd=$(gate_cmd "$id") || return 2
   gate_argv "$cmd"
-  bash scripts/run-once.sh "$id" -- "${ARGV[@]}"; rc=$?
+  bash scripts/run-once.sh "$id" -- ${ARGV[@]+"${ARGV[@]}"}; rc=$?
   if (( rc == 0 )); then printf '  PASS  %s\n' "$id"; else printf '  FAIL  %s (exit %d)\n' "$id" "$rc" >&2; fi
   return "$rc"
 }
@@ -408,7 +408,7 @@ tsv_row() { # SUITE: ROW = the declared fields of its row in $SUITE_TSV (suite f
     case "$line" in '#'* | '') continue ;; esac
     IFS=$'\t' read -ra flds <<<"$line"
     if [[ "${flds[0]}" == @tools ]]; then for w in "${flds[@]:1}"; do [[ "$w" == tool:* ]] && TSV_TOOLS+=("${w#tool:}"); done; continue; fi # MUT:tsvtools
-    [[ "${flds[0]}" == "$1" ]] && ROW=("${flds[@]}")
+    [[ "${flds[0]}" == "$1" ]] && ROW=(${flds[@]+"${flds[@]}"})
   done <"$SUITE_TSV"
   (( ${#ROW[@]} >= 2 )) || return 1 # MUT:tsvnorow
   for w in "${ROW[@]:1}"; do case "$w" in . | @git) return 1 ;; esac; done # MUT:tsvdot
@@ -418,7 +418,7 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   local e w ws seen=" "
   CFLAGS=()
   for e in ${CACHED_SUITES[@]+"${CACHED_SUITES[@]}"}; do
-    if [[ "${e%%|*}" == "$1" ]]; then read -ra ws <<<"${e#*|}"; for w in "${ws[@]}"; do CFLAGS+=(--inputs "$w"); done; return 0; fi # MUT:lookup
+    if [[ "${e%%|*}" == "$1" ]]; then read -ra ws <<<"${e#*|}"; for w in ${ws[@]+"${ws[@]}"}; do CFLAGS+=(--inputs "$w"); done; return 0; fi # MUT:lookup
   done
   # Every selftest suite (a path ending in -selftest.sh, wherever it lives) takes its inputs from the tsv; a row that is `.` or `@git` is refused below.
   case "$1" in *-selftest.sh) ;; *) return 1 ;; esac # MUT:slice
@@ -426,7 +426,7 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   # the row's pathspecs, then the fixed common inputs (design 2a): the suite file, the runner and the recorder (scripts/lib/** when it exists)
   ws=("${ROW[@]:1}" "$1" scripts/run-once.sh scripts/evidence-record.sh)
   [[ -d scripts/lib ]] && ws+=("scripts/lib")
-  for w in "${ws[@]}"; do
+  for w in ${ws[@]+"${ws[@]}"}; do
     case "$w" in tool:*) continue ;; esac
     case "$seen" in *" $w "*) continue ;; esac
     seen+="$w "; CFLAGS+=(--inputs "$w")
@@ -479,7 +479,7 @@ cache_allowed() { # not off (unset and empty mean on) and no exclusion refuses i
   return 0
 }
 preflight() { # WARGS: ask the wrapper, BEFORE anything runs, whether it can use its cache location (--explain runs nothing): PF_RC = its exit code, PF_ERR = its stderr, PF_MSG = the first line of that
-  PF_ERR=$(GATE_CACHE=on bash scripts/gate-run-cached.sh --explain "${WARGS[@]}" </dev/null 2>&1 >/dev/null); PF_RC=$?
+  PF_ERR=$(GATE_CACHE=on bash scripts/gate-run-cached.sh --explain ${WARGS[@]+"${WARGS[@]}"} </dev/null 2>&1 >/dev/null); PF_RC=$?
   PF_MSG=${PF_ERR%%$'\n'*}
 }
 wrapped_failed() { # CODE: the step's FAIL report for a wrapped run that returned CODE (uses tl of run_suites)
@@ -490,7 +490,7 @@ SS_CACHED=0
 record_cache_key() { # SUITE: the key the wrapper computes for the suite BEFORE the cache is consulted (--explain runs nothing), next to the results file: `v1 suite key12 run`.
   # The attest compares each hit record's key with this line. It cannot recompute the key itself: PATH is keyed (--env PATH) and the attest job's PATH is not the shard job's.
   local f="${EVIDENCE_RESULTS:-.evidence/results.tsv}" k
-  k=$(GATE_CACHE=on bash scripts/gate-run-cached.sh --explain "${WARGS[@]}" </dev/null 2>/dev/null | awk '$1 == "key" { print substr($2, 1, 12); exit }')
+  k=$(GATE_CACHE=on bash scripts/gate-run-cached.sh --explain ${WARGS[@]+"${WARGS[@]}"} </dev/null 2>/dev/null | awk '$1 == "key" { print substr($2, 1, 12); exit }')
   [[ "$k" =~ ^[0-9a-f]{12}$ ]] || return 0
   case "$f" in */*) f="${f%/*}/cache-keys.tsv"; mkdir -p -- "${f%/*}" 2>/dev/null || true ;; *) f=cache-keys.tsv ;; esac
   printf 'v1\t%s\t%s\t%s\n' "$1" "$k" "${EVIDENCE_RUN_ID:-}" >>"$f"
@@ -531,7 +531,7 @@ suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (
     else
       if ci_cache_mode; then record_cache_key "$t"; fi
       ef=$(mktemp "${TMPDIR:-/tmp}/er-gate-cache.XXXXXX" 2>/dev/null) || ef=/dev/null
-      tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh "${WARGS[@]}" </dev/null 2>"$ef"); rc=$? # MUT:modepass
+      tl=$(GATE_CACHE="${GATE_CACHE:-on}" bash scripts/gate-run-cached.sh ${WARGS[@]+"${WARGS[@]}"} </dev/null 2>"$ef"); rc=$? # MUT:modepass
       if [[ "$ef" != /dev/null ]]; then cat "$ef" >&2; rm -f "$ef"; fi
       case "$rc" in
         116) wrapped_failed "$rc"; return 1 ;; # MUT:rerun
@@ -574,7 +574,7 @@ cpu_jobs() { # the default pool size, printed: min(4, cores), no more than a cgr
 }
 run_suites_seq() { # the sequential loop: one suite after another, stops at the first failure (SELFTEST_JOBS=1)
   local t n=0 nc=0
-  for t in "${SUITES[@]}"; do
+  for t in ${SUITES[@]+"${SUITES[@]}"}; do
     printf '  %-52s ' "$(basename "$t")"
     suite_step "$t" || return 1
     nc=$((nc+SS_CACHED))
@@ -823,17 +823,17 @@ shard_hits() { # prints the predicted-hit suites, one per line; nothing when SHA
   if [[ -n "${SHARD_HITS_FILE:-}" ]]; then cat -- "$SHARD_HITS_FILE" 2>/dev/null; return 0; fi # the explicit list (tests, simulation): one suite per line, used as given
   [[ -n "${SHARD_BASE:-}" ]] || return 0
   git rev-parse --verify --quiet "${SHARD_BASE}^{commit}" >/dev/null 2>&1 || return 0 # MUT:hitbase
-  for t in "${SUITES[@]}"; do
+  for t in ${SUITES[@]+"${SUITES[@]}"}; do
     cache_inputs "$t" 2>/dev/null || continue
-    ins=(); for w in "${CFLAGS[@]}"; do case "$w" in --inputs|--tool|--env) ;; *) ins+=("$w") ;; esac; done
+    ins=(); for w in ${CFLAGS[@]+"${CFLAGS[@]}"}; do case "$w" in --inputs|--tool|--env) ;; *) ins+=("$w") ;; esac; done
     (( ${#ins[@]} > 0 )) || continue
-    git diff --quiet "$SHARD_BASE" HEAD -- "${ins[@]}" 2>/dev/null && printf '%s\n' "$t"
+    git diff --quiet "$SHARD_BASE" HEAD -- ${ins[@]+"${ins[@]}"} 2>/dev/null && printf '%s\n' "$t"
   done
   return 0
 }
 shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped by index, resolve order within one index
   local hits; hits=$(shard_hits)
-  printf '%s\n' "${SUITES[@]}" | SHARD_HITS_LIST="$hits" awk -v n="$1" -v wf="$SHARD_WEIGHTS" -v hitw="${SHARD_HIT_WEIGHT:-1}" '
+  printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} | SHARD_HITS_LIST="$hits" awk -v n="$1" -v wf="$SHARD_WEIGHTS" -v hitw="${SHARD_HIT_WEIGHT:-1}" '
     BEGIN {
       while ((getline l < wf) > 0) {
         if (l ~ /^[[:space:]]*(#|$)/) continue
@@ -908,13 +908,13 @@ run_suites() {
   if (( jobs <= 1 )); then run_suites_seq; else run_suites_pool "$jobs"; fi
 }
 ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$1" == all || "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
-if [[ "$list_group" == suites ]]; then resolve_suites || { echo "$SUITE_ERR" >&2; exit 2; }; printf '%s\n' "${SUITES[@]}"; exit 0; fi
+if [[ "$list_group" == suites ]]; then resolve_suites || { echo "$SUITE_ERR" >&2; exit 2; }; printf '%s\n' ${SUITES[@]+"${SUITES[@]}"}; exit 0; fi
 if [[ -n "$plan_n" ]]; then resolve_suites || { echo "$SUITE_ERR" >&2; exit 2; }; shard_plan "$plan_n"; exit $?; fi
 if [[ "$list_group" == cached ]]; then list_cached; exit $?; fi
 if [[ -n "$list_group" ]]; then ids_of_group "$list_group"; exit 0; fi
 if (( run_mode )); then
   PLAN=()
-  for a in "${TARGETS[@]}"; do
+  for a in ${TARGETS[@]+"${TARGETS[@]}"}; do
     case "$a" in
       gates)      while IFS= read -r i; do PLAN+=("gate:$i"); done < <(ids_of_group main) ;;
       check-fast) while IFS= read -r i; do PLAN+=("gate:$i"); done < <(ids_of_group pre; ids_of_group main) ;;
@@ -935,7 +935,7 @@ if (( run_mode )); then
       printf 'evidence-record: WARNING the pids peak %s is within 10%% of the limit %s: a tool that cannot start a thread aborts (sort: rc 134). Use --pids-limit %s or more\n' "$pk" "$mx" "$need" >&2
     fi
   }
-  for step in "${PLAN[@]}"; do
+  for step in ${PLAN[@]+"${PLAN[@]}"}; do
     if [[ "$step" == suites ]]; then run_suites; rc=$?; else run_one_gate "${step#gate:}"; rc=$?; fi
     (( rc == 0 )) || { case " ${TARGETS[*]} " in *" check-fast "*) pids_report ;; esac; exit "$rc"; }
   done
@@ -945,7 +945,7 @@ fi
 
 # canon_text CMD: the canonical command string (CANON) of a GATES entry, by run-once.sh's own `canon`
 CANON=""
-canon_text() { gate_argv "$1"; CANON=$(canon "${ARGV[@]}"); }
+canon_text() { gate_argv "$1"; CANON=$(canon ${ARGV[@]+"${ARGV[@]}"}); }
 
 # attest_prepare: ONE resolve-set for everything attest mode will ask (every gate except
 # probe-selftests, plus one `selftest:<suite>` want per suite): the tree identity is measured once.
@@ -1009,7 +1009,7 @@ attest_selftests() {
   ST_DUR=0; ST_UTC=""; ST_N=0
   local have hr hits=() HITS_WHY=""
   if hits_forged; then why="$HITS_WHY"; return 1; fi
-  for t in "${SUITES[@]}"; do
+  for t in ${SUITES[@]+"${SUITES[@]}"}; do
     have=0; if res_for "selftest:$t"; then have=1; [[ "${RESLINE%%$'\t'*}" != miss ]] || have=0; fi # a `miss` row is resolve_set's "no line of this run"
     hit_for "$t"; hr=$?
     if (( hr == 2 )); then why="suite $t: its cache hit record's key is not the lookup key its shard computed (made-up or stale record)"; return 1; fi
@@ -1058,7 +1058,7 @@ attest_shard_checks() {
   # (2) the manifests
   if (( ${#SHARD_MANIFESTS[@]} > 0 )); then
     head_now=$(git rev-parse HEAD 2>/dev/null) || head_now=unknown
-    for f in "${SHARD_MANIFESTS[@]}"; do
+    for f in ${SHARD_MANIFESTS[@]+"${SHARD_MANIFESTS[@]}"}; do
       b=${f##*/shard-}; b=${b%.tsv}; fi_=${b%%-of-*}; fn_=${b#*-of-}
       case "$fi_$fn_" in ""|*[!0-9]*) SHARD_ERR+="${SHARD_ERR:+; }manifest $f: file name is not shard-<i>-of-<N>.tsv"; continue ;; esac
       lines=0
@@ -1088,7 +1088,7 @@ attest_shard_checks() {
       [[ -z "$extra" ]] || SHARD_ERR+="${SHARD_ERR:+; }shard index ${extra% } is outside 0..$((nmax-1))"
     fi
     ran=" ${SUITES[*]} "; miss=""
-    for t in "${SUITES[@]}"; do case "$seen" in *" $t "*) ;; *) miss+="$t " ;; esac; done
+    for t in ${SUITES[@]+"${SUITES[@]}"}; do case "$seen" in *" $t "*) ;; *) miss+="$t " ;; esac; done
     [[ -z "$miss" ]] || SHARD_ERR+="${SHARD_ERR:+; }suite(s) in no shard slice: ${miss% }"
     miss=""
     for t in $seen; do case "$ran" in *" $t "*) ;; *) miss+="$t " ;; esac; done
@@ -1180,7 +1180,7 @@ for gt in "${GATES[@]}"; do
     # executed through run-once.sh like every gate: the clean environment, and a line of its own
     # when a run id is set. Its output is captured here, not shown.
     gate_argv "$cmd"
-    out=$(bash scripts/run-once.sh "$name" -- "${ARGV[@]}" 2>&1); rc=$?
+    out=$(bash scripts/run-once.sh "$name" -- ${ARGV[@]+"${ARGV[@]}"} 2>&1); rc=$?
     # the one-line evidence is cut by run-once.sh's summary_of, the same code that wrote
     # the evidence column of the results file, so both sources read alike
     ev=$(printf '%s\n' "$out" | summary_of "$rc")
@@ -1208,7 +1208,7 @@ done
   printf '  "totals": { "pass": %d, "fail": %d, "executed": %d, "attested": %d },\n' "$passes" "$fails" "$n_exec" "$n_att"
   printf '  "gates": [\n'
   first=1
-  for l in "${LINES[@]}"; do [[ $first -eq 1 ]] || printf ',\n'; first=0; printf '%s' "$l"; done
+  for l in ${LINES[@]+"${LINES[@]}"}; do [[ $first -eq 1 ]] || printf ',\n'; first=0; printf '%s' "$l"; done
   printf '\n  ]\n}\n'
 } > "$record"
 

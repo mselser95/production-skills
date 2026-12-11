@@ -88,7 +88,7 @@ expect "app: UNLINK works" '^1' "$(vc app UNLINK app:k1)"
 for c in "FLUSHALL" "FLUSHDB" "KEYS app:*" "CONFIG GET maxmemory" "DEBUG SLEEP 0" "SHUTDOWN NOSAVE" "SET other:k1 v" "SCAN 0 MATCH other:* COUNT 100" "RANDOMKEY" "DBSIZE" "EVAL return\ 1 0" "EVALSHA 0000000000000000000000000000000000000000 0" "FUNCTION LIST" "FUNCTION LOAD x" "FCALL_RO x 0" "FCALL other_function 0"; do
   pat='NOPERM'; case "$c" in DEBUG*) pat='NOPERM|DEBUG command not allowed';; esac
   read -ra cmd <<<"$c"
-  expect "app: $c -> refused" "$pat" "$(vc app "${cmd[@]}")"
+  expect "app: $c -> refused" "$pat" "$(vc app ${cmd[@]+"${cmd[@]}"})"
 done
 # CLIENT TRACKING must not leak other services' key names. CONTROL: admin, same probe, DOES receive the invalidation.
 vcs() { local u="$1"; shift; { authl "$u" "$S/redis/secrets/${u}_password"; printf '%s\n' "$@"; } | docker exec -i "$CT" valkey-cli --tls --cacert /run/secrets/tls_ca -h localhost 2>&1 | dropok; }

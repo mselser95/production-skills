@@ -18,6 +18,10 @@
 #           wait -n (unless `|| sleep`-guarded), globstar, negative array index, ${v@Q}, declare -g, EPOCHSECONDS) in a script that neither carries a
 #           `BASH_VERSINFO` guard (refuses cleanly with a "needs bash >= 4" message) nor is listed in CONTAINER_ONLY /
 #           TEXT_ONLY below.
+#   EMPTYARR in a file with `set -u` (or `set -o nounset`), an UNGUARDED `"${X[@]}"` where X is assigned `X=()` somewhere in that same
+#           file. On bash < 4.4 (macOS 3.2) expanding an empty array that way is "unbound variable" and ABORTS: a gate or a selftest dies
+#           before its verdict and the reader sees "no FAIL line" (2026-12: service-ruby-selftest, this selftest). Write `${X[@]+"${X[@]}"}`.
+#           Allowlist: EMPTYARR_DEBT (owner-gated files only, dated, shrink-only like BASH4_REFUSAL_DEBT).
 # Then each rule is shown RED on a fixture (a mutation of a clean script), so the sweep cannot be vacuous.
 #
 # Summary line: `bash-portability-selftest: N ok, M failed` (exit 0 iff M is 0).
@@ -71,6 +75,45 @@ BASH4_REFUSAL_DEBT=(
   "prod-new/template/scripts/tests/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
 )
 DEBT=("${BASH4_REFUSAL_DEBT[@]}")
+# EMPTYARR debt: files this repo's agents may not edit (owner-gated prod-new/template/**) that still hold an unguarded empty-able
+# expansion. One entry per file, "path | reason | expiry YYYY-MM-DD"; shrink-only: an entry whose file has no hit any more is a FAIL.
+EMPTYARR_DEBT=(
+  "_shared/probes/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
+  "_shared/probes/row-vacuity-sweep.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
+  "prod-new/template/scripts/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
+  "prod-new/template/scripts/row-vacuity-sweep.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
+  "prod-new/template/scripts/check-template-drift.sh | owner-gated template file | 2027-03-31"
+  "prod-new/template/scripts/gate-hygiene-fitness.sh | owner-gated template file | 2027-03-31"
+  "prod-new/template/scripts/changed-line-coverage.sh | owner-gated template file | 2027-03-31"
+  "prod-new/template/scripts/error-handling-fitness.sh | owner-gated template file | 2027-03-31"
+  "prod-new/template/benchmarks/load/sweep.sh | owner-gated template file | 2027-03-31"
+  "prod-new/modules/service-dotnet/template/gates/in-dotnet.sh | the selftest F10 mutation anchors this exact text; keep always holds PATH | 2027-03-31"
+)
+EMPTYARR_RULE="${EMPTYARR_RULE:-on}"   # `off` exists for the mutation check below: the RED fixture must stop being RED
+# one awk over every file: prints "rel<TAB>line<TAB>NAME" for each unguarded "${NAME[@]}" of a NAME assigned NAME=() in a `set -u` file
+EA_AWK='
+function flush(   n, k, parts) {
+  if (f != "" && nounset) for (k = 1; k <= nh; k++) { split(hit[k], parts, "\t"); if (parts[2] in empt) print f "\t" parts[1] "\t" parts[2] }
+  nh = 0; delete hit; delete empt; nounset = 0
+}
+FNR == 1 { flush(); f = FILENAME }
+/^[ \t]*#/ { next }
+/^[ \t]*set[ \t]+(-[a-zA-Z]*u|-o[ \t]+nounset)/ { nounset = 1 }
+{
+  line = $0
+  while (match(line, /[A-Za-z_][A-Za-z_0-9]*=\(\)/)) {
+    pre = (RSTART > 1) ? substr(line, RSTART - 1, 1) : ""
+    if (pre !~ /[A-Za-z_0-9$]/) empt[substr(line, RSTART, RLENGTH - 3)] = 1
+    line = substr(line, RSTART + RLENGTH)
+  }
+  line = $0
+  while (match(line, /"\$\{[A-Za-z_][A-Za-z_0-9]*\[@\]\}"/)) {
+    pre = (RSTART > 1) ? substr(line, RSTART - 1, 1) : ""
+    if (pre != "+") hit[++nh] = FNR "\t" substr(line, RSTART + 3, RLENGTH - 8)
+    line = substr(line, RSTART + RLENGTH)
+  }
+}
+END { flush() }'
 TODAY="${BASH4_TODAY:-$(date +%F)}"
 
 # refuses FILE -> 0 iff a non-comment BASH_VERSINFO < 4 test is followed (same line or next 4) by exit/return non-zero.
@@ -91,7 +134,7 @@ in_list() { local x=$1 e; shift; for e in "$@"; do [[ $e == "$x" ]] && return 0;
 # scan_tree DIR -> prints one finding per line, returns the count in $FINDINGS (a global: no subshell)
 FINDINGS=0; FILES=0; OUT=""
 scan_tree() {
-  local dir=$1 f rel hits
+  local dir=$1 f rel hits e
   FINDINGS=0; FILES=0; OUT=""
   while IFS= read -r f; do
     rel=${f#"$dir"/}; FILES=$((FILES + 1))
@@ -118,6 +161,21 @@ scan_tree() {
       FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $rel:${hits%%:*}: bash-4+ feature with no BASH_VERSINFO guard: $(cut -d: -f2- <<<"$hits" | sed 's/^[[:space:]]*//' | cut -c1-90)"$'\n'
     fi
   done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null | sort | sed "s|^|$dir/|")
+  if [[ $EMPTYARR_RULE == on ]]; then
+    local ea_f ea_l ea_n ea_seen=" "
+    while IFS=$'\t' read -r ea_f ea_l ea_n; do
+      rel=${ea_f#"$dir"/}
+      in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
+      ea_seen+="$rel "
+      for e in ${EMPTYARR_DEBT[@]+"${EMPTYARR_DEBT[@]}"}; do [[ ${e%% | *} == "$rel" ]] && continue 2; done
+      FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR $rel:$ea_l: unguarded \"\${${ea_n}[@]}\" but $ea_n=() in a set -u file: bash 3.2 aborts on the empty array; write \${${ea_n}[@]+\"\${${ea_n}[@]}\"}"$'\n'
+    done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$EA_AWK" 2>/dev/null | sed "s|^|$dir/|")
+    for e in ${EMPTYARR_DEBT[@]+"${EMPTYARR_DEBT[@]}"}; do
+      [[ -f $dir/${e%% | *} ]] || continue
+      [[ $ea_seen == *" ${e%% | *} "* ]] || { FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR ${e%% | *}: STALE EMPTYARR_DEBT entry, the file has no unguarded empty-able expansion any more: remove the entry"$'\n'; }
+      [[ ${e##* | } < $TODAY ]] && { FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR ${e%% | *}: EMPTYARR_DEBT entry expired ${e##* | }: guard the expansion"$'\n'; }
+    done
+  fi
   local e p x
   for e in ${DEBT[@]+"${DEBT[@]}"}; do
     p=${e%% | *}; x=${e##* | }
@@ -205,6 +263,56 @@ DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 expect comment-only   clean   "$SH
 # declare -A and mapfile are bash 4: not used here
 echo ok"
+# EMPTYARR: an unguarded expansion of an array assigned `=()`, in a `set -u` file, is RED; the guarded spelling, a file without `set -u`,
+# an array never assigned empty, and a comment stay green. (Fixture text is built with a variable so this file holds no live match itself.)
+EA='${a[@]}'
+expect emptyarr-unguarded  EMPTYARR "$SH
+set -euo pipefail
+a=()
+for x in \"$EA\"; do echo \"\$x\"; done"
+expect emptyarr-guarded    clean "$SH
+set -u
+a=()
+for x in \${a[@]+\"$EA\"}; do echo \"\$x\"; done"
+expect emptyarr-no-set-u   clean "$SH
+a=()
+for x in \"$EA\"; do echo \"\$x\"; done"
+expect emptyarr-nonempty   clean "$SH
+set -u
+a=(one)
+for x in \"$EA\"; do echo \"\$x\"; done"
+expect emptyarr-comment    clean "$SH
+set -u
+a=()
+# for x in \"$EA\"; do :; done
+echo ok"
+expect emptyarr-hits-later  EMPTYARR "$SH
+set -u
+f() { for x in \"$EA\"; do echo \"\$x\"; done; }
+a=()
+f"
+EMPTYARR_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+expect emptyarr-listed     clean "$SH
+set -u
+a=()
+echo \"$EA\""
+EMPTYARR_DEBT=("_shared/x.sh | fixture | 2020-01-01")
+expect emptyarr-expired    "EMPTYARR_DEBT entry expired" "$SH
+set -u
+a=()
+echo \"$EA\""
+EMPTYARR_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+expect emptyarr-stale      "STALE EMPTYARR_DEBT" "$SH
+set -u
+echo ok"
+EMPTYARR_DEBT=()
+# mutation: with the rule switched off the RED fixture is NOT flagged, so the RED above is the rule's doing and not an accident of another rule
+EMPTYARR_RULE=off
+expect emptyarr-rule-off   clean "$SH
+set -euo pipefail
+a=()
+for x in \"$EA\"; do echo \"\$x\"; done"
+EMPTYARR_RULE=on
 # an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
 expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"

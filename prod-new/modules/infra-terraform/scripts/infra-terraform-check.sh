@@ -51,13 +51,13 @@ lockval() { local re="${NL}$1 = ([^${NL}]*)"; slurp "$U/image.lock"; if [[ $TXTV
 mods=(); envs=()
 for d in "$U"/modules/*/; do [[ -d $d ]] && mods+=("${d%/}"); done
 for d in "$U"/envs/*/; do [[ -d $d ]] && envs+=("${d%/}"); done
-roots=("${mods[@]}" "${envs[@]}")
+roots=(${mods[@]+"${mods[@]}"} ${envs[@]+"${envs[@]}"})
 
 # R1 pins (an empty or shrunken list must fail, not pass vacuously)
 [[ -d $U/modules/sqs-queue && -d $U/modules/state-backend && -d $U/envs/example && -d $U/envs/bootstrap ]] && pass || fail "R1: expected modules sqs-queue, state-backend and envs example, bootstrap"
 awsv="$(lockval aws_provider.version)"
 [[ -n $awsv ]] && pass || fail "R1: image.lock has no aws_provider.version"
-for d in "${roots[@]}"; do
+for d in ${roots[@]+"${roots[@]}"}; do
   f="$d/terraform.tf"
   need R1 "$f" "required_version *= *\">= *[0-9]+\\.[0-9]+\\.[0-9]+, *< *[0-9]+\\.[0-9]+\\.[0-9]+\""
   need R1 "$f" 'source *= *"hashicorp/aws"'
@@ -65,7 +65,7 @@ for d in "${roots[@]}"; do
 done
 
 # R2 lock files
-for d in "${envs[@]}"; do
+for d in ${envs[@]+"${envs[@]}"}; do
   l="$d/.terraform.lock.hcl"
   need R2 "$l" "version *= *\"${awsv//./\\.}\""
   n="$(count "$l" '"h1:')"
@@ -74,7 +74,7 @@ done
 
 # R3 backend
 nb=0
-for d in "${envs[@]}"; do
+for d in ${envs[@]+"${envs[@]}"}; do
   b="$d/backend.tf"
   [[ -f $b ]] || continue
   nb=$((nb + 1))
@@ -107,7 +107,7 @@ done < <(find "$U" \( -name .terraform -o -name .cache \) -prune -o -type f -pri
 [[ -z $hits ]] && pass || fail "R4: static cloud key/token material in:$hits"
 
 # R5 modules: no provider/backend blocks
-for d in "${mods[@]}"; do
+for d in ${mods[@]+"${mods[@]}"}; do
   for f in "$d"/*.tf; do
     [[ -f $f ]] || continue
     refuse R5 "$f" "${NL}[[:space:]]*(provider|backend) +\""
@@ -192,7 +192,7 @@ rv="$(lockval tflint_ruleset_aws.version)"
 need R10 "$U/.tflint.hcl" "version *= *\"${rv//./\\.}\""
 need R10 "$U/.tflint.hcl" 'source *= *"github.com/terraform-linters/tflint-ruleset-aws"'
 for t in check-fast verify test; do need R10 "$U/Makefile" "${NL}$t:"; done
-for m in "${mods[@]}"; do need R10 "$m/README.md" 'BEGIN_TF_DOCS'; done
+for m in ${mods[@]+"${mods[@]}"}; do need R10 "$m/README.md" 'BEGIN_TF_DOCS'; done
 need R10 "$U/.terraform-docs.yml" 'lockfile: *false'
 [[ -f $U/policy/plan.rego && -f $U/policy/plan_test.rego ]] && pass || fail "R10: policy/plan.rego or plan_test.rego missing"
 need R10 "$U/policy/plan.rego" 'deny contains'
@@ -211,7 +211,7 @@ exact() { # rule dir ignore-lock names...
     l+=("$b")
   done
   want="$(printf '%s\n' "$@" | sort | tr '\n' ' ')"
-  got="$(printf '%s\n' "${l[@]}" | sort | tr '\n' ' ')"
+  got="$(printf '%s\n' ${l[@]+"${l[@]}"} | sort | tr '\n' ' ')"
   [[ $got == "$want" ]] && pass || fail "$rule: $d holds [$got], allowed exactly [$want]"
 }
 inv() { # dir expected... : counts of resource/data/module blocks by type across ALL *.tf of the dir

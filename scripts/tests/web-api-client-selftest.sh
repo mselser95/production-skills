@@ -1270,11 +1270,11 @@ PY
     walkthrough() { # <skipped step or none> [<leaf: none|uuid|null> <edited lists: zod,leaf>]: apply the README steps to the scratch copy, typecheck + the whole suite, restore
       local skipstep="$1" w_ok=1 tsc_out vt_out vt_rc
       local -a touched=(src/schemas/index.ts src/endpoints.ts src/index.ts test/schema-walk.test.ts test/replay.test.ts test/endpoints.test.ts test/guard.test.ts test/schema-walk.ts test/support/targets.ts)
-      for f in "${touched[@]}"; do cp "$pk/$f" "$tmp/wt.${f//\//_}"; done
+      for f in ${touched[@]+"${touched[@]}"}; do cp "$pk/$f" "$tmp/wt.${f//\//_}"; done
       STEP_SKIP="$skipstep" LEAF="${2:-none}" ED="${3:-}" python3 -I -B "$tmp/walkthrough.py" "$pk" || w_ok=0
       tsc_out="$(pm tsc -p tsconfig.json)" || w_ok=0
       vt_out="$(pm vitest run)"; vt_rc=$?
-      for f in "${touched[@]}"; do cp "$tmp/wt.${f//\//_}" "$pk/$f"; done
+      for f in ${touched[@]+"${touched[@]}"}; do cp "$tmp/wt.${f//\//_}" "$pk/$f"; done
       mkdir -p "$tmp/trash"
       for f in src/schemas/transaction.ts fixtures/transaction-get.200.json fixtures/transaction-create.201.json fixtures/transaction-list.200.json fixtures/transaction-list-last.200.json fixtures/transaction-delete.204.json; do [[ -f "$pk/$f" ]] && mv -f "$pk/$f" "$tmp/trash/"; done
       printf '%s\n' "$vt_out" > "$tmp/wt.last"

@@ -90,7 +90,7 @@ fi
 # MUTATION_BASELINE_SUITES (selftest only) is a word list of suite paths
 SUITES=(_shared/probes/*-selftest.sh _shared/probes/tests/*-selftest.sh scripts/tests/*-selftest.sh)
 [[ -n "${MUTATION_BASELINE_SUITES:-}" ]] && read -ra SUITES <<<"$MUTATION_BASELINE_SUITES"
-for t in "${SUITES[@]}"; do
+for t in ${SUITES[@]+"${SUITES[@]}"}; do
   [[ -f "$t" ]] || continue
   name="$(basename "$t")"
   n=""; i=0

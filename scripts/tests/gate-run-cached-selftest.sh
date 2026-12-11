@@ -394,7 +394,7 @@ t_fork_count() {
   [ "$h200" -le 40 ] || fail "hit started $h200 processes (> 40)"
   [ "$h200" -gt 0 ] || fail "counting wrappers saw nothing: the probe is vacuous"
   # argv path words (accepted: covered files) are checked with builtins: 0, 1 and 200 words cost the same
-  w0=$h200; w1=$(fork_run "$big" "$C/c200" src/f1.txt); w1=$(fork_run "$big" "$C/c200" src/f1.txt); w200=$(fork_run "$big" "$C/c200" "${words[@]}"); w200=$(fork_run "$big" "$C/c200" "${words[@]}")
+  w0=$h200; w1=$(fork_run "$big" "$C/c200" src/f1.txt); w1=$(fork_run "$big" "$C/c200" src/f1.txt); w200=$(fork_run "$big" "$C/c200" ${words[@]+"${words[@]}"}); w200=$(fork_run "$big" "$C/c200" ${words[@]+"${words[@]}"})
   INFO="$INFO; hit with 0 / 1 / 200 argv path words: $w0 / $w1 / $w200"
   eq "1 argv path word costs no process" "$w1" "$w0"
   eq "200 argv path words cost the same processes as 1" "$w200" "$w1"
@@ -956,18 +956,18 @@ sig_run() { # path signal want: send ONE signal to the wrapper only; the gate mu
   local path=$1 sig=$2 want=$3 gp="" rc wrc=143 before got="" a
   a=("$BASH_BIN" "$subject" --name "sf-$path" --inputs src)
   case $path in
-    readonly) a=(env GATE_CACHE=readonly "${a[@]}") ;;
+    readonly) a=(env GATE_CACHE=readonly ${a[@]+"${a[@]}"}) ;;
     verify)
-      a=(env GATE_CACHE=verify "${a[@]}")
+      a=(env GATE_CACHE=verify ${a[@]+"${a[@]}"})
       if [ "$(entries)" = 0 ]; then   # a stored pass first, so that the next run is a HIT whose verify run is the gate
         : > "$C/pass"; ( cd "$R" && capped 60 "$BASH_BIN" "$subject" --name sf-verify --inputs src -- rec.sh ) </dev/null >/dev/null 2>&1; rm -f "$C/pass"
         outc; eq "verify: the priming run stored a pass" "$OUTC" "MISS STORE"
       fi ;;
-    noperl) a=(env PATH="$C/noperl" "${a[@]}") ;;
+    noperl) a=(env PATH="$C/noperl" ${a[@]+"${a[@]}"}) ;;
   esac
   [ "$sig" != INT ] || wrc=130
   before=$(entries); rm -f "$C/got"
-  sigstart "${a[@]}" -- rec.sh
+  sigstart ${a[@]+"${a[@]}"} -- rec.sh
   IFS= read -r -t 30 -u 5 gp   # the gate says it is running: its pid
   if [ -z "$gp" ]; then fail "$path/$sig: the gate never started"; kill -KILL "$WP" 2>/dev/null; wait "$WP" 2>/dev/null; return 1; fi
   kill -s "$sig" "$WP"; wait "$WP"; rc=$?
@@ -1122,7 +1122,7 @@ limited_path() { # dir excluded-tool...
     case " $* " in *" $t "*) continue ;; esac
     x=$(command -v "$t" 2>/dev/null) && paths+=("$x")
   done
-  ln -s "${paths[@]}" "$BASH_BIN" "$C"/bin/count.sh "$C"/bin/seen.sh "$C"/bin/fail.sh "$d/"
+  ln -s ${paths[@]+"${paths[@]}"} "$BASH_BIN" "$C"/bin/count.sh "$C"/bin/seen.sh "$C"/bin/fail.sh "$d/"
 }
 glim() { local d=$1 in=$2; shift 2; ( cd "$R" && capped 60 env PATH="$d" "$BASH_BIN" "$subject" "$@" ) <<< "$in" >"$C/stdout" 2>"$C/stderr"; RC=$?; } # g on another PATH, with a stdin text
 t_relay_unavailable() { # no perl, or no mkfifo: the notice names that, the gate's code passes through, nothing is stored, a HIT is still served

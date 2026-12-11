@@ -245,7 +245,7 @@ else
     for ((k=0; k<race_n; k++)); do
       LOCK="$rdir/lock" GO_FILE="$rdir/go" OUT_FILE="$rdir/out.$k" bash "$racer" 2>/dev/null & pids+=($!)
     done
-    : > "$rdir/go"; wait "${pids[@]}" 2>/dev/null
+    : > "$rdir/go"; wait ${pids[@]+"${pids[@]}"} 2>/dev/null
     winners="$(cat "$rdir"/out.* 2>/dev/null | grep -c '^1$')"
     (( winners > 1 )) && race_multi=$((race_multi+1))
     (( winners == 0 )) && race_none=$((race_none+1))

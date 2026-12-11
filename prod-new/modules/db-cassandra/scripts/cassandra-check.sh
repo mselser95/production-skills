@@ -23,7 +23,7 @@ esac; done
 [ -n "${ONLY:-}" ] || true
 export CASS_SELF="$0"
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "$BATCH" ] || PYARGS=(--batch "$BATCH")
-exec python3 -I - "${PYARGS[@]}" <<'PY'
+exec python3 -I - ${PYARGS[@]+"${PYARGS[@]}"} <<'PY'
 import sys
 def _main(R, MANIFEST, ONLY):
     import json, os, re, hashlib, importlib.util, datetime
@@ -246,7 +246,7 @@ b0a6f50c09140374f5223c8fb51f8027bc73456ddf6b013219be3db39eeea8f5  cassandra/boot
 26cd10b6a3d0e8044f5fb97a2112b015f0f9a66b71df019b87b8cdad1c2c9c91  cassandra/bootstrap/alter-probe.sh
 1d2c86ae66fb361b0f0e27d7be0914d0bbeda8a9696c6abb92b3256156b9b957  cassandra/bootstrap/backup.sh
 cef1fa10dee9a57c5c92f0c0052d42d89d203cea5beb4b064f10155e3a3feca2  cassandra/bootstrap/cqlclass.py
-496a0f550837754101d6c2ba5d6eeed8321b9d0bf68de85ecf88d215cb512072  cassandra/bootstrap/dc.sh
+8ee0d518564a602ef53c8c3c9a80f18fc9395f858bf37e6bc21b72388e9c52b1  cassandra/bootstrap/dc.sh
 cf52a6c7625cae364e802b31e660845a097442cb2dd782b3c4c3fd21c355c3fe  cassandra/bootstrap/entrypoint.sh
 601f81c5891667d5a7251efbfc6be612a641c77ba37d890a99b50359623d30b4  cassandra/bootstrap/healthcheck.sh
 d21c2fc90f129403941ad17a69ad2c6bd57142d92ec45374b3efb4eb4a1994ed  cassandra/bootstrap/init.sh

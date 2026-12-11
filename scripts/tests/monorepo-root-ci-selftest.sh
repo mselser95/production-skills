@@ -1471,7 +1471,7 @@ NKU='api service node services/api|ledger service php services/ledger|billing se
 fx_nk() { local r lines=() u id k l p ua
   IFS='|' read -r -a ua <<<"$NKU"
   for u in "${ua[@]}"; do read -r id k l p <<<"$u"; lines+=("{ id: \"$id\", kind: \"$k\", language: \"$l\", path: \"$p\" }"); done
-  r="$(mkinv nk "${lines[@]}")"
+  r="$(mkinv nk ${lines[@]+"${lines[@]}"})"
   for u in "${ua[@]}"; do read -r id k l p <<<"$u"; mkunit "$r" "$p" $'.PHONY: check-fast verify test\ncheck-fast verify test:\n\t@echo ok'; done
   echo "$r"; }
 # d_nk <module>: discovery lists all twenty with the expected targets (verify alone where the unit's verify runs check-fast: VERIFY_RUNS_CHECK_FAST)
@@ -1747,7 +1747,7 @@ vrcf_mutated_for() { local victim="$1" v="$tmp/vmods" f; local -a files=(service
     cache-memcached/memcached/Makefile broker-kafka/kafka/Makefile broker-sqs/sqs/Makefile infra-ansible/infra/ansible/Makefile
     infra-kubernetes/deploy/k8s/Makefile infra-terraform/infra/terraform/Makefile)
   rm -rf "$v"; mkdir -p "$v"
-  for f in "${files[@]}"; do mkdir -p "$v/$(dirname "$f")"; cp "$mods/$f" "$v/$f"; done
+  for f in ${files[@]+"${files[@]}"}; do mkdir -p "$v/$(dirname "$f")"; cp "$mods/$f" "$v/$f"; done
   sed -e 's/^verify: check-fast/verify:/' "$v/$victim" >"$v/t" && mv "$v/t" "$v/$victim"; cmp -s "$v/$victim" "$mods/$victim" && return 2
   vrcf_pin "$2" "$v"; }
 is "VERIFY_RUNS_CHECK_FAST is pinned against the real unit Makefiles (every listed language's verify depends on check-fast)" 0 vrcf_pin "$R" "$mods"

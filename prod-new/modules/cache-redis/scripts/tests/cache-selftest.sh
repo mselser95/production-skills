@@ -58,7 +58,7 @@ fi
 if [ -z "$CNT" ] && [ -z "$CSW" ] && [ "$W" -gt 1 ]; then
   CS_OUT="$S/out"; mkdir -p "$CS_OUT"; export CS_OUT; wp=(); w=0
   while [ "$w" -lt "$W" ]; do CS_WORKER=$w SELFTEST_JOBS=$W bash "${BASH_SOURCE[0]}" > "$CS_OUT/w$w.log" 2>&1 < /dev/null & wp+=("$!"); w=$((w+1)); done
-  for p in "${wp[@]}"; do wait "$p"; done
+  for p in ${wp[@]+"${wp[@]}"}; do wait "$p"; done
   for f in "$CS_OUT"/[0-9]*.txt; do [ -e "$f" ] && cat "$f"; done
   for ((w = 0; w < W; w++)); do
     if read -r tn tr tb < "$CS_OUT/tally.$w" 2> /dev/null; then n=$((n+tn)); red=$((red+tr)); bad=$((bad+tb))

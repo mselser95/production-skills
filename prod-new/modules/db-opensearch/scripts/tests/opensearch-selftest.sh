@@ -52,7 +52,7 @@ run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
   mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   ( cd "$d" && eval "$cmd" ) >"$T/m/$n.log" 2>&1 || { echo "BAD $n: mutation could not be applied: $(head -c 200 "$T/m/$n.log")"; return 1; }
   if diff -rq "$T/pristine" "$d" >/dev/null 2>&1; then echo "BAD $n: mutation changed nothing"; return 1; fi
-  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1); local rc=$?
+  out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1); local rc=$?
   hit=$(grep -F -- "FAIL $rule:" <<<"$out")
   if [ "$rc" -ne 0 ] && [ -n "$hit" ] && grep -qF -- "$msg" <<<"$hit"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
 }
@@ -290,7 +290,7 @@ s = open(f).read()
 if old not in s: sys.exit("anchor not found")
 open(f, "w").write(s.replace(old, new))
 PY
-  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1)
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> an honest spelling stays green"; else echo "BAD $1: an honest spelling turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 # GREEN controls: honest spellings of the two drill tests must NOT turn the unit red (each is the real restore_drill.py with that one line respelled).
@@ -1283,7 +1283,7 @@ if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<
 run_green() {  # run_green NAME OLD NEW
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   sub "$d/opensearch/gates/restore_drill.py" "$2" "$3" || { echo "BAD $1: the respelling could not be applied"; return 1; }
-  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1)
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> an honest spelling stays green"; else echo "BAD $1: an honest spelling turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 while IFS='|' read -r name old new; do [ -n "$name" ] || continue; eval "run_green $name $old $new" >"$T/m/$name.res" 2>&1; done <<<"$GREENS"
@@ -1292,14 +1292,14 @@ while IFS='|' read -r name old new; do [ -n "$name" ] || continue; run_green_t "
 run_parse() {
   local d=$T/m/parse_one_finding out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   sub "$d/opensearch/bootstrap/migrate.py" 'import argparse' 'import argparse\ndef (' || { echo "BAD parse_one_finding: the mutation could not be applied"; return 1; }
-  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1)
   if [ "$(grep -cF 'migrate.py does not parse' <<<"$out")" = 1 ] && ! grep -qF ' lost ' <<<"$out"; then echo "ok  parse_one_finding -> one 'does not parse' finding, no lost-token cascade"; else echo "BAD parse_one_finding: $(head -c 300 <<<"$out")"; return 1; fi
 }
 run_parse >"$T/m/parse_one_finding.res" 2>&1
 # the REAL locks (not the copy with LOCKDATE): red when either is older than 365 days, so a stale real lock is still caught
-run_real_lock() { local out; out=$(bash "$CHECK" --root "$MOD" "${MF[@]}" 2>&1); if [ "$out" = "FAIL 0" ]; then echo "ok  real_lock_fresh -> the real image.lock files are not stale"; else echo "BAD real_lock_fresh: $(head -c 200 <<<"$out")"; return 1; fi; }
+run_real_lock() { local out; out=$(bash "$CHECK" --root "$MOD" ${MF[@]+"${MF[@]}"} 2>&1); if [ "$out" = "FAIL 0" ]; then echo "ok  real_lock_fresh -> the real image.lock files are not stale"; else echo "BAD real_lock_fresh: $(head -c 200 <<<"$out")"; return 1; fi; }
 run_real_lock >"$T/m/real_lock_fresh.res" 2>&1
-ctl=$(bash "$CHECK" --root "$T/pristine" "${MF[@]}" 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
+ctl=$(bash "$CHECK" --root "$T/pristine" ${MF[@]+"${MF[@]}"} 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
 run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending file in a sibling directory must stay green
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"; mkdir -p "$d/$(dirname "$2")"; printf '%s\n' "$3" > "$d/$2"
   out=$(bash "$CHECK" --root "$d" 2>&1)  # no --manifest: a monorepo carries no module.json, and root scripts/ is other modules' files
@@ -1313,7 +1313,7 @@ while IFS='|' read -r name rel line; do [ -n "$name" ] && { run_sib "$name" "$re
 run_fresh() {
   local d=$T/m/stale_edge_under out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   sub "$d/opensearch/image.lock" "verified_utc = $LOCKDATE" "verified_utc = $(utc_minus 365)" || { echo "BAD stale_edge_under: the mutation could not be applied"; return 1; }
-  out=$(bash "$CHECK" --root "$d" "${MF[@]}" 2>&1)
+  out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1)
   if [ "$out" = "FAIL 0" ]; then echo "ok  stale_edge_under -> a lock 365 days old (the last day inside the limit) is not STALE"; else echo "BAD stale_edge_under: a lock inside the limit turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 run_fresh >"$T/m/stale_edge_under.res" 2>&1

@@ -100,7 +100,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   ids+=("$id"); specs+=("${line#*$'\t'}")
 done <"$tsv"
 ((${#ids[@]})) || die "$tsv has no rows"
-if ((all)); then suites=("${ids[@]}"); fi
+if ((all)); then suites=(${ids[@]+"${ids[@]}"}); fi
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/suite-inputs.XXXXXX") || die "no scratch dir"
 trap 'rm -rf -- "$scratch"' EXIT
@@ -197,7 +197,7 @@ AWKEOF
 # does a declared pathspec cover rel path $1 (name, directory prefix, glob, or `.`)?
 covers() {
   local r=$1 p
-  for p in "${paths[@]}"; do
+  for p in ${paths[@]+"${paths[@]}"}; do
     p=${p%/}
     [ "$p" = . ] && return 0
     [ "$r" = "$p" ] && return 0
@@ -209,7 +209,7 @@ covers() {
 }
 
 rc=0
-for suite in "${suites[@]}"; do
+for suite in ${suites[@]+"${suites[@]}"}; do
   row=''
   for ((i = 0; i < ${#ids[@]}; i++)); do [ "${ids[i]}" = "$suite" ] && row=${specs[i]}; done
   [ -n "$row" ] || die "no row for $suite in $tsv"
@@ -219,13 +219,13 @@ for suite in "${suites[@]}"; do
   for e in "${ps[@]}"; do case $e in tool:*) tools=$tools$'\n'${e#tool:} ;; @git) usegit=1 ;; *) paths+=("$e") ;; esac; done
   ((${#paths[@]})) || die "the row for $suite declares no pathspec"
   printf '%s\n' "$tools" | LC_ALL=C sort -u >"$scratch/dtools"
-  git -C "$root" ls-files -z --cached --others --exclude-standard -- "${paths[@]}" | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/declared" || die "git ls-files failed for $suite"
+  git -C "$root" ls-files -z --cached --others --exclude-standard -- ${paths[@]+"${paths[@]}"} | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/declared" || die "git ls-files failed for $suite"
   rm -f "$scratch"/trace.* "$scratch"/reads* "$scratch/rel" "$scratch"/u.*
   (cd "$root" && strace -ff -qq -y -s 4096 -e 'trace=%file,%process,getdents64,?getdents' -o "$scratch/trace" -- bash "$suite" </dev/null >"$scratch/out" 2>&1)
   srv=$?
   for f in "$scratch"/trace.*; do echo "${f##*.} $f"; done | LC_ALL=C sort -n | cut -d' ' -f2- >"$scratch/tlist"
   mapfile -t tfiles <"$scratch/tlist"
-  awk -v ROOT="$root" -v SUITE="$suite" "$AWK" "${tfiles[@]}" >"$scratch/reads" 2>/dev/null || die "awk failed parsing the trace of $suite"
+  awk -v ROOT="$root" -v SUITE="$suite" "$AWK" ${tfiles[@]+"${tfiles[@]}"} >"$scratch/reads" 2>/dev/null || die "awk failed parsing the trace of $suite"
   [ -s "$scratch/reads" ] || { echo "FAIL $suite: the trace holds no read at all (strace did not trace the run)"; rc=1; continue; }
   # tools: every executed file is resolved first. A repo file or a script under /tmp is no tool, but its #! interpreter
   # is; anything else is a tool by the name it was run as (toolchain internals count as go). A symlink in a /tmp

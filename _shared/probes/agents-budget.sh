@@ -54,7 +54,7 @@ print("" if t is None else str(t))
   [[ "$a" == prod-implementer ]] && rules+=("${implementer_rules[@]}")
   [[ "$a" == prod-acceptance-author ]] && rules+=("${author_rules[@]}")
   [[ "$a" == prod-validator ]] && rules+=("${validator_rules[@]}")
-  for r in "${rules[@]}"; do
+  for r in ${rules[@]+"${rules[@]}"}; do
     # The bold HEADING, not a substring: a cross-reference like "BOUNDED-OUTPUT's"
     # survives a renamed rule and would keep this green (found by the T3 validator).
     # Exception: `multi-task-dispatch` is a bail value, not a heading.

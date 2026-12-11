@@ -18,7 +18,7 @@ while IFS= read -r f; do
 done < <(LC_ALL=C ls -A)
 [ "${#files[@]}" -gt 0 ] || { echo "REFUSE: no migrations" >&2; exit 1; }
 i=0
-for f in "${files[@]}"; do
+for f in ${files[@]+"${files[@]}"}; do
   i=$((i+1)); [ "$((10#${f%%_*}))" -eq "$i" ] || { echo "REFUSE: version gap at $f" >&2; exit 1; }
 done
 [ -f "$verdict" ] && [ -s "$verdict" ] || { echo "REFUSE: policy: no verdict at $verdict (the policy service has not accepted these migrations)" >&2; exit 1; }

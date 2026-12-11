@@ -55,10 +55,10 @@ fi
 # exists means the list and the tree disagree, and hashing what remains would
 # produce a digest that looks fine while describing a set nobody has.
 missing=()
-for f in "${FILES[@]}"; do [[ -f "$TPL/$f" ]] || missing+=("$f"); done
+for f in ${FILES[@]+"${FILES[@]}"}; do [[ -f "$TPL/$f" ]] || missing+=("$f"); done
 if (( ${#missing[@]} > 0 )); then
   echo "template-digest: ${#missing[@]} vendored file(s) named in $STAMPER do not exist:" >&2
-  printf '  missing: %s\n' "${missing[@]}" >&2
+  printf '  missing: %s\n' ${missing[@]+"${missing[@]}"} >&2
   echo "  Either the file moved and the list is stale, or it was deleted and downstream" >&2
   echo "  repos still vendor it. Both need a human." >&2
   exit 2
@@ -68,7 +68,7 @@ fi
 # order somebody happened to type the list in.
 # The sort is CHECKED: the Rust coreutils sort panics (SIGABRT, rc 134) when it cannot start a thread under a low container --pids-limit, and an empty or partial
 # list would hash to a digest of nothing: a false red on a check, and a bogus digest WRITTEN by --write. One sorted list, used by all three loops below.
-SORTED=$(printf '%s\n' "${FILES[@]}" | sort); sort_rc=$?
+SORTED=$(printf '%s\n' ${FILES[@]+"${FILES[@]}"} | sort); sort_rc=$?
 if (( sort_rc != 0 )) || (( $(printf '%s\n' "$SORTED" | wc -l) != ${#FILES[@]} )); then
   echo "template-digest: sort aborted (rc $sort_rc): the container's pids limit is probably too low (check-fast peaks near 600 processes and threads: give the container --pids-limit 2048); a partial list is not a result, nothing was written" >&2
   exit 2
@@ -164,7 +164,7 @@ for f in $SORTED; do
 done
 # capture, then match: `printf | grep -qxF` under pipefail reads a MATCH as a miss
 # when the writer takes SIGPIPE (gate-hygiene-fitness GREPQ-UNDER-PIPEFAIL)
-files_text=$(printf '%s\n' "${FILES[@]}")
+files_text=$(printf '%s\n' ${FILES[@]+"${FILES[@]}"})
 while IFS= read -r rec; do
   [[ -n "$rec" ]] || continue
   grep -qxF "$rec" <<<"$files_text" || { echo "    REMOVED  $rec" >&2; changed=$((changed+1)); }

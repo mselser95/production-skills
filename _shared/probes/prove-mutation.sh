@@ -78,7 +78,7 @@ while IFS= read -r f; do [[ -n "$f" ]] && touched+=("$f"); done \
 if (( ${#touched[@]} == 0 )); then
   echo "ERROR patch touches no files: $patch"; exit 2
 fi
-snapshot() { local f; for f in "${touched[@]}"; do if [[ -e "$f" ]]; then git hash-object "$f"; else echo "absent $f"; fi; done; }
+snapshot() { local f; for f in ${touched[@]+"${touched[@]}"}; do if [[ -e "$f" ]]; then git hash-object "$f"; else echo "absent $f"; fi; done; }
 before="$(snapshot)"
 
 if (( baseline )); then

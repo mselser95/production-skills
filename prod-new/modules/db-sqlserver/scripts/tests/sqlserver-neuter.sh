@@ -17,7 +17,7 @@ for r in re.findall(r"^ \(\x22[^\x22]*\x22, \x22([A-Z][A-Z-]+)\x22", open(sys.ar
 print("\n".join(seen))' "$HERE/sqlserver-selftest.sh"); fi
 [ "${#rules[@]}" -gt 0 ] || { echo "no rules found"; exit 1; }
 ok=0; bad=0
-for r in "${rules[@]}"; do
+for r in ${rules[@]+"${rules[@]}"}; do
   c=$T/check-$r.sh
   python3 -I - "$MOD/scripts/sqlserver-check.sh" "$c" "$r" <<'PY' || { echo "FAIL [$r]: the neuter anchor is missing"; bad=$((bad+1)); continue; }
 import sys

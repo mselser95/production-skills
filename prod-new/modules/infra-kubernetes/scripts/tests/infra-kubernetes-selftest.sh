@@ -39,7 +39,7 @@ mut() {
   (cd "$b" && "$fn")
   if [[ $envs == - ]] && diff -rq "$a" "$b" >/dev/null; then
     echo "FAIL $name: the mutation changed nothing"; bad=$((bad + 1)); return; fi
-  out="$("${e[@]}" bash "$script" "$b" 2>&1)"; rc=$?
+  out="$(${e[@]+"${e[@]}"} bash "$script" "$b" 2>&1)"; rc=$?
   if ((rc == 1)) && [[ $out == *"$want"* ]]; then echo "ok   $name (control GREEN, mutant RED)"; ok=$((ok + 1))
   else echo "FAIL $name: rc=$rc, wanted RED with '$want'"; echo "$out" | tail -n 3 | sed 's/^/     | /'; bad=$((bad + 1)); fi
 }

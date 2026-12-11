@@ -136,7 +136,7 @@ done <<<"$KNOWN_UNSCORED"
 
 if (( ${#DEAD[@]} > 0 )); then
   printf '\nSTALE EXCUSES -- entries naming a policy key that no longer exists:\n' >&2
-  for d in "${DEAD[@]}"; do printf '  %s\n' "$d" >&2; done
+  for d in ${DEAD[@]+"${DEAD[@]}"}; do printf '  %s\n' "$d" >&2; done
   printf '\nEach one excuses a key from the coverage check above, and excuses nothing,\nbecause the key is gone. Remove the entry. Left in place it becomes an excuse\nwaiting for the next key that happens to reuse the name.\n' >&2
   exit 1
 fi
@@ -177,7 +177,7 @@ printf 'policy-coverage: %d keys -- %d scored, %d known-unscored (the work list)
 
 if (( nnew )); then
   printf '\nNEW UNSCORED KEYS -- declared in policy, scored by nothing, and not on the work list:\n' >&2
-  for k in "${NEW[@]}"; do printf '  %s\n' "$k" >&2; done
+  for k in ${NEW[@]+"${NEW[@]}"}; do printf '  %s\n' "$k" >&2; done
   printf '\nEither write the row, or add the key to KNOWN_UNSCORED with the demo that proves\nits property. A policy key nothing scores is this framework name for a lie.\n' >&2
   exit 1
 fi

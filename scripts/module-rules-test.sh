@@ -142,19 +142,19 @@ done < <(find "$mods" -type f -path '*/observability/alerts/*' \( -name '*.yml' 
 
 # one python start for every pair that has both files
 : >"$work/pairs"; k=0
-for r in "${rules_files[@]}"; do k=$((k + 1)); [ -f "${r%.yml}.test.yml" ] && printf '%s\t%s\t%s\n' "$k" "$r" "${r%.yml}.test.yml" >>"$work/pairs"; done
+for r in ${rules_files[@]+"${rules_files[@]}"}; do k=$((k + 1)); [ -f "${r%.yml}.test.yml" ] && printf '%s\t%s\t%s\n' "$k" "$r" "${r%.yml}.test.yml" >>"$work/pairs"; done
 python3 -I -c "$PYCHECK" "$work/pairs" || { echo "FAIL discovery: the YAML check crashed"; echo "module-rules-test: 0 pass, 1 fail"; exit 1; }
 
 fail=0; n=0; pids=()
 # killed (Ctrl-C, CI cancel): stop the module jobs and remove the containers by name, they would otherwise outlive this script
 on_signal() {
   trap '' INT TERM HUP
-  [ "${#pids[@]}" -gt 0 ] && kill "${pids[@]}" 2>/dev/null
+  [ "${#pids[@]}" -gt 0 ] && kill ${pids[@]+"${pids[@]}"} 2>/dev/null
   local i; for i in $(seq 1 "$n"); do docker rm -f "mrt-$$-$i" >/dev/null 2>&1; done
   exit 130
 }
 trap on_signal INT TERM HUP
-for r in "${rules_files[@]}"; do
+for r in ${rules_files[@]+"${rules_files[@]}"}; do
   rel="${r#"$mods"/}"; mod="${rel%%/*}"; unit="${r%/observability/alerts/*}"
   n=$((n + 1))
   if [ ! -f "${r%.yml}.test.yml" ]; then
@@ -162,9 +162,9 @@ for r in "${rules_files[@]}"; do
   fi
   run_module "$n" "$mod" "$unit" "$r" &
   pids+=("$!")
-  if [ "${#pids[@]}" -ge "$jobs_max" ]; then wait "${pids[@]}"; pids=(); fi
+  if [ "${#pids[@]}" -ge "$jobs_max" ]; then wait ${pids[@]+"${pids[@]}"}; pids=(); fi
 done
-if [ "${#pids[@]}" -gt 0 ]; then wait "${pids[@]}"; fi
+if [ "${#pids[@]}" -gt 0 ]; then wait ${pids[@]+"${pids[@]}"}; fi
 
 pass=0
 for i in $(seq 1 "$n"); do
@@ -172,7 +172,7 @@ for i in $(seq 1 "$n"); do
   if [ "$(cat "$work/$i.rc")" = 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
 done
 # a test file with no rules file beside it
-for t in "${test_files[@]}"; do
+for t in ${test_files[@]+"${test_files[@]}"}; do
   if [ ! -f "${t%.test.yml}.yml" ]; then rel="${t#"$mods"/}"; echo "FAIL ${rel%%/*}: test file ${t##*/} has NO rules file"; fail=$((fail + 1)); fi
 done
 for f in "${unknown[@]+"${unknown[@]}"}"; do

@@ -33,9 +33,9 @@ fixture() {
   rm -rf "$dir"; mkdir -p "$dir/_shared/probes"
   { echo "PROBES := _shared/probes"
     echo "gates:"
-    for i in "${invoked[@]}"; do echo -e "\t@bash \$(PROBES)/$i"; done
+    for i in ${invoked[@]+"${invoked[@]}"}; do echo -e "\t@bash \$(PROBES)/$i"; done
   } > "$dir/Makefile"
-  for p in "${present[@]}"; do printf '#!/usr/bin/env bash\necho stub\n' > "$dir/_shared/probes/$p"; done
+  for p in ${present[@]+"${present[@]}"}; do printf '#!/usr/bin/env bash\necho stub\n' > "$dir/_shared/probes/$p"; done
   # the declared exceptions must exist or the probe exits 2 by design
   for e in verify-standard.sh prove-mutation.sh acceptance-coverage.sh acceptance-gap.sh gate-run.sh brand-strings.sh skill-sql-live.sh write-mask-check.sh; do
     printf '#!/usr/bin/env bash\necho stub\n' > "$dir/_shared/probes/$e"
@@ -187,7 +187,7 @@ for ((i = 0; i < iters; i++)); do
     set -uo pipefail
     declare -A EXCEPT=([_shared/probes/aa-valid-exception.sh]="declared")
     PROBE_DIR=_shared/probes
-    PROBES=(_shared/probes/aa-valid-exception.sh "${big[@]}")
+    PROBES=(_shared/probes/aa-valid-exception.sh ${big[@]+"${big[@]}"})
     eval "$lift"
     echo reached
   ) 2>&1 ); rc=$?

@@ -834,7 +834,7 @@ if [[ "${*: -3:1}" == */list.mk ]]; then
 fi
 # the -B look is `make -C <dir> -q -B -o <makefile>... -- <target>`: note it in the log as `-qB <target>`, then answer as if it were `-q -- <target>`
 # every other question carries `-o <makefile>` before the `--`: strip them, then the form is `-C <dir> -q|-n [-B] -- <target>`
-args=(); skip=""; for a in "$@"; do if [[ -n "$skip" ]]; then skip=""; elif [[ "$a" == -o ]]; then skip=1; else args+=("$a"); fi; done; set -- "${args[@]}"
+args=(); skip=""; for a in "$@"; do if [[ -n "$skip" ]]; then skip=""; elif [[ "$a" == -o ]]; then skip=1; else args+=("$a"); fi; done; set -- ${args[@]+"${args[@]}"}
 B=""; if [[ "${4:-}" == -B ]]; then B=1; set -- "$1" "$2" "$3" "${@: -2}"; fi
 [[ -n "${FAKE_MAKE_LOG:-}" ]] && echo "$3${B:+B} $5" >> "$FAKE_MAKE_LOG"
 echo "make: Entering directory '$2'"; echo "# Make data base, printed on Thu Jan  1 00:00:00 2026"; echo "# Files"; echo "verify:"

@@ -76,7 +76,7 @@ for c in "EVAL x 0" "EVALSHA 0000000000000000000000000000000000000000 0" "EVAL_R
          "FUNCTION LIST" "FUNCTION DELETE cacheguards" "FUNCTION FLUSH" "FUNCTION RESTORE x" "FUNCTION DUMP" "FUNCTION STATS" \
          "FCALL_RO fill_if_lease 2 app:k app:l t v 1000" "FCALL anyfn 0" "CONFIG GET maxmemory" "KEYS app:*" "SCAN 0" "FLUSHALL" "WATCH app:k" "MULTI"; do
   read -ra cmd <<<"$c"
-  has "app: $c -> refused" NOPERM "$(vc app "${cmd[@]}")"
+  has "app: $c -> refused" NOPERM "$(vc app ${cmd[@]+"${cmd[@]}"})"
 done
 has "app: FUNCTION LOAD of its own code -> refused" NOPERM "$(vc app FUNCTION LOAD "#!lua name=mine
 redis.register_function('x', function() return 1 end)")"

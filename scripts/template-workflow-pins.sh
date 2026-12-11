@@ -708,7 +708,7 @@ END {
   printf "SUMMARY files=%d run_scalars=%d remote_steps=%d go_refs=%d findings=%d\n", files_seen, runs + 0, checked + 0, gocount + 0, findings + 0
   exit (findings > 0) ? 1 : 0
 }
-' "${files[@]}" 2>&1)"
+' ${files[@]+"${files[@]}"} 2>&1)"
 rc=$?
 # R5: third-party `uses:` must be pinned to a full commit SHA
 uout="$(awk '
@@ -721,7 +721,7 @@ uout="$(awk '
     if (owner == "actions" || owner == "github") next
     if (!(length(ref) == 40 && ref ~ /^[0-9a-f]+$/)) printf "%s:%d: third-party action not pinned to a 40-hex commit SHA: uses: %s\n", FILENAME, FNR, l
   }
-' "${files[@]}" 2>&1)"
+' ${files[@]+"${files[@]}"} 2>&1)"
 # R6: this repository's OWN workflows (.github/workflows, PINS_OWN_DIR overrides): every non-local `uses:` is pinned to a
 # 40-hex commit SHA with a trailing `# <version>` comment, and no workflow has a schedule trigger (any YAML form).
 # Scanned when no directory argument is given (the gate run) or PINS_OWN_DIR is set; a missing own dir is a finding.
@@ -757,7 +757,7 @@ if [[ -n "$own" ]]; then
         if (lo ~ /^"?schedule"?[ \t]*:/ || lo ~ /^schedule[ \t]*$/ || (lo ~ /^"?on"?[ \t]*:/ && lo ~ /(^|[^a-z0-9_.-])"?schedule"?([^a-z0-9_.-]|$)/))
           printf "%s:%d: own workflow has a schedule trigger (never add scheduled workflows): %s\n", FILENAME, FNR, t
       }
-    ' "${ofiles[@]}" 2>&1)"
+    ' ${ofiles[@]+"${ofiles[@]}"} 2>&1)"
   fi
   if [[ -n "$oout" ]]; then uout="${uout:+$uout$'\n'}$oout"; fi
 fi

@@ -1091,7 +1091,7 @@ if ((HAVE_PT)); then
   # the real promtool agrees that the expressions the parity cases call valid ARE valid PromQL
   # (including the ones with a series named like a keyword, which parity must refuse anyway)
   pq="$tmp/valid.rules.yml"; printf 'groups:\n  - name: g\n    rules:\n' > "$pq"; qn=0
-  for e in "${PQV[@]}" "$ex_unknown"; do qn=$((qn + 1)); printf "      - alert: A%s\n        expr: '%s'\n" "$qn" "$e" >> "$pq"; done
+  for e in ${PQV[@]+"${PQV[@]}"} "$ex_unknown"; do qn=$((qn + 1)); printf "      - alert: A%s\n        expr: '%s'\n" "$qn" "$e" >> "$pq"; done
   pqt() { promtool check rules "$1" >"$tmp/pq.out" 2>&1; }
   expect_ok "promtool accepts all ${#PQV[@]} expressions the parity cases call valid" pqt "$pq"
 else
@@ -1156,7 +1156,7 @@ nreq=${#names[@]}
 mk_scrape() { # FILE PG_UP WAL_METRICS(1|0) WAL_COLLECTOR(1|0) [EXTRA_LINE]
   local n
   { echo "# canned scrape"; echo "pg_up $2"
-    for n in "${names[@]}"; do
+    for n in ${names[@]+"${names[@]}"}; do
       [[ $n == pg_up ]] && continue
       [[ $3 == 0 && $n == pg_wal_size_bytes ]] && continue
       [[ $3 == 0 && $n == pg_wal_segments ]] && continue
@@ -1184,17 +1184,17 @@ GOOD_URI='db:5432/app?sslmode=verify-full&sslrootcert=/tls/server.crt'
 mk_insp() { # FILE [URI [ENTRYPOINT [OMITTED-MOUNT [EXTRA-LINES [ENV-OVERRIDE]]]]]; ENV-OVERRIDE is NAME=VALUE (replace) or -NAME (drop)
   local f="$1" uri="${2:-$GOOD_URI}" ep="${3:-${al_ep[0]}}" omit="${4:-}" extra="${5:-}" ovr="${6:-}" a m e n
   {
-    for a in "${al_arg[@]}"; do printf 'cmd "%s"\n' "$a"; done
+    for a in ${al_arg[@]+"${al_arg[@]}"}; do printf 'cmd "%s"\n' "$a"; done
     printf 'entrypoint "%s"\n' "$ep"
     printf 'env "PATH=/usr/bin"\n'
-    for e in "${al_env[@]}"; do   # the running environment is the allow-listed pairs, so the two cannot drift
+    for e in ${al_env[@]+"${al_env[@]}"}; do   # the running environment is the allow-listed pairs, so the two cannot drift
       n="${e%%=*}"
       [[ $n == DATA_SOURCE_URI ]] && e="$n=$uri"
       [[ $ovr == "-$n" ]] && continue
       [[ -n $ovr && $ovr == "$n="* ]] && e="$ovr"
       printf 'env "%s"\n' "$e"
     done
-    for m in "${al_mount[@]}"; do [[ $m == "$omit" ]] || printf 'mount "%s"\n' "$m"; done
+    for m in ${al_mount[@]+"${al_mount[@]}"}; do [[ $m == "$omit" ]] || printf 'mount "%s"\n' "$m"; done
     [[ -z $extra ]] || printf '%s\n' "$extra"
   } > "$f"
 }

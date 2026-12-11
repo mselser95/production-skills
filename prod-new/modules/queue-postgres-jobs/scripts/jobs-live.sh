@@ -140,7 +140,7 @@ SQL
 q "SELECT count(jobs.enqueue('live-conc', 'k', jsonb_build_object('n', g))) FROM generate_series(1, 400) g" >/dev/null
 wp=()
 for w in 1 2 3 4 5 6 7 8; do psqlc -c "CALL live.work('live-conc', 'w$w', 25)" >"${TMPDIR:-/tmp}/jobslive-$$-w$w.log" 2>&1 & wp+=("$!"); done
-wait "${wp[@]}"
+wait ${wp[@]+"${wp[@]}"}
 cat "${TMPDIR:-/tmp}"/jobslive-$$-w*.log | grep -i "error\|duplicate" | head -3
 rm -f "${TMPDIR:-/tmp}"/jobslive-$$-w*.log
 eq concurrent-claims-recorded-once "$(q "SELECT count(*) || '/' || count(DISTINCT job_id) || '/' || max(attempt) FROM live.claims")" "400/400/1"

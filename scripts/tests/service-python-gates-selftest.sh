@@ -385,7 +385,7 @@ mutate_wf "one later step without its if (cache) -> RED" "        if: steps.guar
 mutate_wf "pip install without --require-hashes -> RED" "--require-hashes " "" "HASHES:"
 mutate_wf "uv installed by version only (no hashes) -> RED" "--require-hashes --only-binary=:all: -r ci/uv-requirements.txt" '"uv==0.13.7"' "HASHES:"
 
-"${PYY[@]}" "$T/cilint.py" "$A" "$WF" "$T"/m/*.yml
+${PYY[@]+"${PYY[@]}"} "$T/cilint.py" "$A" "$WF" "$T"/m/*.yml
 out="$(cat "$WF.out")"
 if [[ "$(cat "$WF.rc")" == 0 ]]; then r=0; else r=1; fi; check "the real workflow passes the static policy (and its filters and working-directory point at the unit)" "$r" "$out"
 for i in $(seq 1 "$n"); do
@@ -400,7 +400,7 @@ done
 # ---------------------------------------------------------------- the guard, RUN (not only read)
 # The guard step's shell text is extracted from the YAML and executed the way a runner does
 # (`bash -e`, cwd = the job's working directory, UNIT_DIR from the input, GITHUB_OUTPUT a file).
-"${PYY[@]}" - "$WF" "$T" <<'PYEOF'
+${PYY[@]+"${PYY[@]}"} - "$WF" "$T" <<'PYEOF'
 import sys
 
 import yaml
@@ -551,7 +551,7 @@ mutate_mk "an ok line printed before the end -> RED" "	\$(IN) uv run ruff check
 	\$(IN) uv run ruff check" "NOOK: lint"
 mutate_mk "export UV_LOCKED removed -> RED" "export UV_LOCKED := 1" "UV_LOCKED := 1" "LOCKED:"
 mutate_mk "include unit.mk not relative to the Makefile -> RED" 'include $(dir $(lastword $(MAKEFILE_LIST)))unit.mk' "include unit.mk" "INCLUDE:"
-"${PYY[@]}" "$T/mkcheck.py" "$T/mk/real.mk" "$T"/mk/*.mk
+${PYY[@]+"${PYY[@]}"} "$T/mkcheck.py" "$T/mk/real.mk" "$T"/mk/*.mk
 out="$(cat "$T/mk/real.mk.out")"
 if [[ "$(cat "$T/mk/real.mk.rc")" == 0 ]]; then r=0; else r=1; fi; check "the Makefiles swallow no failure and every gate target ends by printing '<target>: ok'" "$r" "$out"
 for i in $(seq 1 "$k"); do
@@ -785,7 +785,7 @@ print("\n".join(found) if found else "alertlint: clean")
 sys.exit(1 if found else 0)
 PYEOF
 alert_run() { # <root> -> prints the checker's output, returns its rc
-  "${PYY[@]}" "$T/alertlint.py" "$1" 2>&1
+  ${PYY[@]+"${PYY[@]}"} "$T/alertlint.py" "$1" 2>&1
 }
 mkdir -p "$T/al/ctl/observability"; cp -R "$A/observability/alerts" "$A/observability/image.lock" "$A/observability/RUNBOOK.md" "$T/al/ctl/observability/"; cp "$A/README.md" "$T/al/ctl/"
 out="$(alert_run "$T/al/ctl")"; rc=$?

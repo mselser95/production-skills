@@ -81,7 +81,7 @@ fi
 # Comment-stripped body of every surface, concatenated once. Shell and YAML both
 # use '#', so one filter serves both. Anchoring on '^[[:space:]]*#' keeps a '#'
 # that appears mid-line (a URL fragment, a printf) from eating real code.
-haystack=$(cat "${SURFACES[@]}" 2>/dev/null | sed 's/^[[:space:]]*#.*$//')
+haystack=$(cat ${SURFACES[@]+"${SURFACES[@]}"} 2>/dev/null | sed 's/^[[:space:]]*#.*$//')
 [[ -n "${haystack//[[:space:]]/}" ]] || {
   echo "probe-wiring: every invoker surface is empty after stripping comments -- refusing to report" >&2
   exit 2
@@ -315,7 +315,7 @@ if grep -q '`' <<<"$exc_src"; then
   echo "probe-wiring: a declared exception's reason contains a backtick -- that is a command, not a reason. Quote with '...'." >&2
   exit 2
 fi
-probe_lines=$(printf '%s\n' "${PROBES[@]}")
+probe_lines=$(printf '%s\n' ${PROBES[@]+"${PROBES[@]}"})
 for e in "${!EXCEPT[@]}"; do
   # Out of scope for this run rather than stale: an exception for another tree
   # is not an excuse this scan could be honouring.
@@ -358,7 +358,7 @@ glob_covers() { # basename -> 0 if some harvested glob matches it
 }
 
 orphans=(); wired=0; excused=0
-for p in "${PROBES[@]}"; do
+for p in ${PROBES[@]+"${PROBES[@]}"}; do
   b="${p##*/}"   # find prints no trailing slash: this is basename without a fork
   if [[ -n "${EXCEPT[$p]:-}" ]]; then
     excused=$((excused + 1))
@@ -506,23 +506,23 @@ while (( changed && ${#orphans[@]} > 0 )); do
   changed=0; kept=()
   # the set of paths sourced by a DRIVEN probe (not an orphan of this round, not a declared exception), built once a round
   declare -A is_orph=() DRV=()
-  for o in "${orphans[@]}"; do is_orph[$o]=1; done
-  for d in "${PROBES[@]}"; do
+  for o in ${orphans[@]+"${orphans[@]}"}; do is_orph[$o]=1; done
+  for d in ${PROBES[@]+"${PROBES[@]}"}; do
     [[ -n "${is_orph[$d]:-}" || -n "${EXCEPT[$d]:-}" || ! -f "$d" ]] && continue
     sourced_paths "$d" > /dev/null   # fills the cache in THIS shell (no command substitution)
     while IFS= read -r sp; do [[ -n "$sp" ]] && DRV[$sp]=1; done <<<"${SOURCED_BY_FILE[$d]}"
   done
-  for o in "${orphans[@]}"; do
+  for o in ${orphans[@]+"${orphans[@]}"}; do
     o_norm=$(norm_path "$o")
     if [[ -n "${DRV[$o_norm]:-}" ]]; then wired=$((wired + 1)); changed=1; else kept+=("$o"); fi
   done
   unset is_orph DRV
-  orphans=(); (( ${#kept[@]} > 0 )) && orphans=("${kept[@]}")
+  orphans=(); (( ${#kept[@]} > 0 )) && orphans=(${kept[@]+"${kept[@]}"})
 done
 
 if (( ${#orphans[@]} > 0 )); then
   echo "probe-wiring: ${#orphans[@]} of ${#PROBES[@]} probe(s) are invoked by NOTHING." >&2
-  printf '  orphaned: %s\n' "${orphans[@]}" >&2
+  printf '  orphaned: %s\n' ${orphans[@]+"${orphans[@]}"} >&2
   echo "  A gate nothing runs is a document that looks like a gate. Wire it into the" >&2
   echo "  Makefile, or delete it -- an unwired probe is worse than an absent one," >&2
   echo "  because the repo believes it is covered." >&2

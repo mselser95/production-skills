@@ -39,7 +39,7 @@ n=0; ok=0; bad=0
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; ok=$((ok+1)); else echo "FAIL control: $(head -n 6 <<<"$out")"; bad=$((bad+1)); fi
 # witness: the pin block (every hash the check holds) is attested HERE; a module change that repins moves it, so the diff shows it twice
-WITNESS=da671577aacf829e262035b02963a35655d00899574626a1447c4eaf3dae64e8
+WITNESS=f791a148b0c29b1c465a991891df524eee4eaddab7bd5e0b916e56098f30ab3a
 w=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" --witness 2>&1)
 if [ "$w" = "$WITNESS" ]; then echo "PASS witness: the pin block is the one this selftest attests"; ok=$((ok+1)); else echo "FAIL witness: the pin block moved ($w); if the repin is intended, update WITNESS in this file in the same change"; bad=$((bad+1)); fi
 hg=$(CASSANDRA_HEAP=384M bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q '^FAIL 0$' <<<"$hg"; then echo "GREEN heap 384M within bounds (env var, no edit)"; ok=$((ok+1)); else echo "FAIL GREEN heap 384M: $(grep -m1 '^FAIL' <<<"$hg")"; bad=$((bad+1)); fi

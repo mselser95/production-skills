@@ -98,7 +98,7 @@ while IFS='|' read -r opt _req _rx var live; do
   [ "$var" != "=" ] || var=$opt
   vars+=("$var"); exps+=("$live")
 done < <(tr -d ' ' < "$MY/conf/settings.table")
-sel=""; for x in "${vars[@]}"; do sel+="${sel:+, }@@global.$x"; done
+sel=""; for x in ${vars[@]+"${vars[@]}"}; do sel+="${sel:+, }@@global.$x"; done
 IFS=$'\t' read -r -a got <<<"$(q app_ro "SELECT $sel")"
 if [ "${#got[@]}" -ne "${#vars[@]}" ]; then bad "settings.table read-back returned ${#got[@]} values for ${#vars[@]} variables: $(printf %s "${got[*]}" | cut -c1-200)"; else
   for i in "${!vars[@]}"; do

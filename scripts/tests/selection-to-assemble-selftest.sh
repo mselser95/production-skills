@@ -33,7 +33,7 @@ exp() { # exp NAME EXPECTED_EXIT [SCRIPT]
 # ---- valid + the produced argv
 sel v1 "[$(M svc-a),$(M svc-b)]"; exp v1 0
 mapfile -t A <"$tmp/out"
-av=$(printf '%s\n' "${A[@]}")
+av=$(printf '%s\n' ${A[@]+"${A[@]}"})
 [ "${A[0]}" = python3 ] && [ "${A[1]}" = -I ] && [ "${A[2]}" = -B ] && [ "${A[4]}" = --dest ] && [ "${A[5]}" = "$tmp/dest" ] \
   && grep -qx -- '--module' <<<"$av" && grep -qx 'SERVICE=orders' <<<"$av" \
   && pass || fail argv-shape "$(tr '\n' ' ' <"$tmp/out")"
@@ -196,7 +196,7 @@ sel r-literal "[$(M svc-e)]"; exp r-literal 2    # a literal is a placeholder, n
 sel real '[{"id":"service-go","reason":"go service","cards":["c1"]}]' '"slots":{"OWNER":"acme"}'
 python3 -I -B "$S" --selection "$tmp/real.json" --dest "$tmp/real-out" >"$tmp/argv" 2>"$tmp/err" && pass || fail real-argv "$(head -c 200 "$tmp/err")"
 mapfile -t R <"$tmp/argv"
-if "${R[@]}" >"$tmp/asm.log" 2>&1; then
+if ${R[@]+"${R[@]}"} >"$tmp/asm.log" 2>&1; then
   [ -d "$tmp/real-out/cmd/orders" ] && pass || fail real-assemble-landed "$(ls "$tmp/real-out" | head -c 200)"
 else fail real-assemble "$(tail -n 3 "$tmp/asm.log" | head -c 300)"; fi
 sel realreq '[{"id":"design-system","reason":"ds","cards":["c1"]}]'

@@ -45,14 +45,14 @@ while IFS=$'\t' read -r -a f; do
   specs=(); bad=0
   for w in "${f[@]:1}"; do case "$w" in .|@git) bad=1 ;; tool:*) ;; *) specs+=("$w") ;; esac; done
   [ "$bad" = 0 ] && [ ${#specs[@]} -gt 0 ] || continue
-  if [ "$all" = 1 ] || ! git diff --quiet "$mb" HEAD -- "${f[0]}" "${specs[@]}"; then suites+=("${f[0]}"); fi
+  if [ "$all" = 1 ] || ! git diff --quiet "$mb" HEAD -- "${f[0]}" ${specs[@]+"${specs[@]}"}; then suites+=("${f[0]}"); fi
 done < "$tsv"
 if [ -n "$shard" ]; then
   mine=(); k=0
-  for t in "${suites[@]}"; do [ $((k % ${shard#*/})) -eq "${shard%/*}" ] && mine+=("$t"); k=$((k + 1)); done
+  for t in ${suites[@]+"${suites[@]}"}; do [ $((k % ${shard#*/})) -eq "${shard%/*}" ] && mine+=("$t"); k=$((k + 1)); done
   suites=("${mine[@]+"${mine[@]}"}")
 fi
 if [ ${#suites[@]} -eq 0 ]; then echo "suite-inputs-ci: no cached row changed against ${mb:0:12}: nothing to trace" >&2; exit 0; fi
-if [ "$list" = 1 ]; then printf '%s\n' "${suites[@]}"; exit 0; fi
+if [ "$list" = 1 ]; then printf '%s\n' ${suites[@]+"${suites[@]}"}; exit 0; fi
 echo "suite-inputs-ci: tracing ${#suites[@]} cached suite(s)$([ "$all" = 1 ] && echo ' (all: a shared input changed or --all)')"
-exec bash "$tracer" --tsv "$tsv" "${suites[@]}"
+exec bash "$tracer" --tsv "$tsv" ${suites[@]+"${suites[@]}"}

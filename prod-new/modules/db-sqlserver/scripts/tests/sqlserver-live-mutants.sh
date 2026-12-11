@@ -14,7 +14,7 @@ fresh() { rm -rf -- "${W:?}/u"; mkdir -p "$W/u"; tar -C "$MOD/sqlserver" --exclu
 sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; t=${s/"$old"/$new}; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
 run() { SQLSERVER_MUT_SKIP=${MUT_SKIP:-} SQLSERVER_MUT_DIR=$W/u timeout "$RUN_TIMEOUT" bash "$MOD/scripts/sqlserver-live.sh" >"$W/out.txt" 2>&1; }
 fresh; if run; then echo "ok   control: unmutated copy is green ($(grep -c '^PASS' "$W/out.txt") PASS)"; ok=$((ok+1)); else echo "FAIL control is not green"; grep -v 'spid|Logon' "$W/out.txt" | tail -8; exit 1; fi
-selected() { [ -z "${MUT_ONLY:-}" ] && return 0; local x; IFS=";" read -ra parts <<<"$MUT_ONLY"; for x in "${parts[@]}"; do [[ $1 == *"$x"* ]] && return 0; done; return 1; }
+selected() { [ -z "${MUT_ONLY:-}" ] && return 0; local x; IFS=";" read -ra parts <<<"$MUT_ONLY"; for x in ${parts[@]+"${parts[@]}"}; do [[ $1 == *"$x"* ]] && return 0; done; return 1; }
 mutant() { local name=$1 expect=$2; shift 2; selected "$name" || return 0; MUT_SKIP=; [ "$name" = "app role granted CREATE TABLE" ] && MUT_SKIP=grants; fresh; if ! "$@"; then echo "FAIL $name: mutation not applied"; bad=$((bad+1)); return; fi
   if run; then echo "FAIL $name: live run stayed GREEN"; bad=$((bad+1));
   elif ! grep -q "^FAIL.*$expect" "$W/out.txt"; then echo "FAIL $name: RED, but not on the expected observation ($expect)"; bad=$((bad+1));

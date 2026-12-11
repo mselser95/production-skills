@@ -422,7 +422,7 @@ d=json.loads(sys.stdin.read()); d["usage_error"]=sys.argv[1]; print(json.dumps(d
   fi
   [[ -n "$err_before" ]] && ann+=(--error-before "$err_before")
   (( cred_kept > 0 )) && ann+=(--paths-file "$credf")
-  if (( ${#ann[@]} )); then r="$(printf '%s\n' "$r" | redact annotate "${ann[@]}")" || return 1; fi
+  if (( ${#ann[@]} )); then r="$(printf '%s\n' "$r" | redact annotate ${ann[@]+"${ann[@]}"})" || return 1; fi
   row_hit=0
   if [[ -s "$secf" ]] && (( ! cred_scanfail )); then
     r="$(printf '%s\n' "$r" | redact filter 3 3<"$secf" 2>/dev/null)"; rc=$?

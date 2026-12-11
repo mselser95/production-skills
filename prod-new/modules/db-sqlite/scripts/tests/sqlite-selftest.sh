@@ -106,7 +106,7 @@ batch_judge() {
     k=$((k+1)); printf '%s\t%s\t%s\n' "$T/m$i" "$man" "$(<"$T/job$i")" >> "$T/b$((k%2+1)).lst"
     [ ! -e "$T/full$i" ] || printf '%s\t%s\t%s\n' "$T/m$i" "$man" "" >> "$T/b$((k%2+1)).lst"
   done
-  local h hp=(); for h in 1 2; do bash "$CHECK" --batch "$T/b$h.lst" > "$T/b$h.out" 2>&1 & hp+=("$!"); done; wait "${hp[@]}"
+  local h hp=(); for h in 1 2; do bash "$CHECK" --batch "$T/b$h.lst" > "$T/b$h.out" 2>&1 & hp+=("$!"); done; wait ${hp[@]+"${hp[@]}"}
   # split the per-run blocks: "### ROOT rc" then that run's lines; the key is root + (full|only) by order of appearance
   cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ id=$2; sub(/.*\/m/, "", id); n[id]++; kind=(n[id]==1 ? "only" : "full"); f=T "/out." kind "." id; print $3 > (T "/rc." kind "." id); close(T "/rc." kind "." id); printf "" > f; next } { if (f != "") print >> f }'
   local rule rc o of
@@ -288,7 +288,7 @@ keep() { # keep 'shell edit'
 keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [ ]" all'
 keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: []  # quiet" all'
 [ -z "$CNT" ] || { echo "would run: $((3 + idx + keeps)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut + the count-hook case
-wait "${mutpids[@]}"       # the mutated copies are built; the behaviour suite and the bmut jobs keep running while the batch checks them
+wait ${mutpids[@]+"${mutpids[@]}"}       # the mutated copies are built; the behaviour suite and the bmut jobs keep running while the batch checks them
 batch_judge
 wait
 # tally: every launched job must have produced a verdict; a job that died without a result file is a failure naming it
@@ -307,6 +307,6 @@ _hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would r
 if [ "$_hook" = "$((ok + failed + 1))" ]; then ok=$((ok+1)); echo "PASS selftest-count: the count hook equals this run, every case reported once"
 else failed=$((failed+1)); echo "FAIL selftest-count: hook says '$_hook', this run reported $((ok + failed))"; fi
 # the last lines name every failing job, so a bare "N ok, 1 failed" never has to be chased through the log
-for n in "${failnames[@]}"; do echo "failed: $n"; done
+for n in ${failnames[@]+"${failnames[@]}"}; do echo "failed: $n"; done
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]

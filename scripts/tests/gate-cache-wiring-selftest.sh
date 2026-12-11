@@ -423,7 +423,7 @@ t_real_table() {
     n=$((n + 1))
     [ -f "$root/$suite" ] || { nmiss=$((nmiss + 1)); printf '  note real table: suite %s does not exist\n' "$suite"; }
     read -ra av <<<"$args"
-    ( cd "$root" && capped 60 env HOME="$e/home" XDG_CACHE_HOME="$e/xdg" bash "$WRAPPER" --explain "${av[@]}" ) </dev/null >"$e/out" 2>"$e/err"; rc=$?
+    ( cd "$root" && capped 60 env HOME="$e/home" XDG_CACHE_HOME="$e/xdg" bash "$WRAPPER" --explain ${av[@]+"${av[@]}"} ) </dev/null >"$e/out" 2>"$e/err"; rc=$?
     printf '  note real table: %s -> --explain exit %s: %s\n' "$suite" "$rc" "$(head -n 1 "$e/err" | cut -c1-160)"
     [ "$rc" = 119 ] || bad="$bad $suite=$rc"
   done <<<"$out"
@@ -546,7 +546,7 @@ run_cases() {
     ) </dev/null &
     pids+=($!); w=$((w + 1))
   done
-  for p in "${pids[@]}"; do wait "$p"; done
+  for p in ${pids[@]+"${pids[@]}"}; do wait "$p"; done
   i=0
   while [ "$i" -lt "${#list[@]}" ]; do
     cat "$T/par/$i.out" 2>/dev/null

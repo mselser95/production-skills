@@ -141,7 +141,7 @@ finish() {
     # The revoke breaks the wal collector (pg_ls_waldir) and removes pg_wal_size_bytes;
     # nothing else may fail, and the scrape must have been fetched with pg_up 1.
     local f rest broke=0 has_wal=0 has_coll=0
-    for f in "${failed[@]}"; do
+    for f in ${failed[@]+"${failed[@]}"}; do
       case "$f" in
         collectors-succeed) has_coll=1 ;;
         "required-metric pg_wal_size_bytes") has_wal=1 ;;

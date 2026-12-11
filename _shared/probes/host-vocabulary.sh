@@ -260,7 +260,7 @@ FNR == 1 { fmst = ($0 == "---") ? 1 : 2; nlist = split(ap[FILENAME], mine, " ") 
   }
 }
 END { for (e in ek) print e "\t" ex[e] > used; print nex + 0 > ninfo }
-' "${scanlist[@]}"
+' ${scanlist[@]+"${scanlist[@]}"}
 arc=$?
 [[ $arc -eq 0 ]] || fail "awk exited $arc: the scan did not complete, nothing can be reported clean"
 

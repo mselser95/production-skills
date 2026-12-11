@@ -96,7 +96,7 @@ run() { # <dest-name> <layout> <modules...> -- slots...   -> sets rc, err file $
   local dn="$1" lay="$2"; shift 2; local mm=() ss=()
   while [[ $# -gt 0 && "$1" != "--" ]]; do mm+=(--module "$1"); shift; done
   shift; for x in "$@"; do ss+=(--slot "$x"); done
-  MODS="$sm" A --dest "$tmp/$dn" --layout "$lay" "${mm[@]}" "${ss[@]}" ${AFLAGS:-} >"$tmp/$dn.out" 2>"$tmp/$dn.err"; rc=$?
+  MODS="$sm" A --dest "$tmp/$dn" --layout "$lay" ${mm[@]+"${mm[@]}"} ${ss[@]+"${ss[@]}"} ${AFLAGS:-} >"$tmp/$dn.out" 2>"$tmp/$dn.err"; rc=$?
 }
 M1='{"id":"gi","source":".","slots":{},"placement":{"**":"unit"}}'
 
@@ -196,7 +196,7 @@ runc() {
   while [[ $# -gt 0 && "$1" != "--" ]]; do mm+=(--module "$1"); shift; done
   shift; for x in "$@"; do ss+=(--slot "$x"); done
   mkdir -p "$tmp/$lb"; echo canary >"$tmp/$lb/canary"
-  (umask "${UMK:-$(umask)}"; MODS="$sm" A --dest "$tmp/$lb/dest" --layout "$lay" "${mm[@]}" "${ss[@]}" ${AFLAGS:-}) >"$tmp/log_$lb.out" 2>"$tmp/log_$lb.err"; rc=$?
+  (umask "${UMK:-$(umask)}"; MODS="$sm" A --dest "$tmp/$lb/dest" --layout "$lay" ${mm[@]+"${mm[@]}"} ${ss[@]+"${ss[@]}"} ${AFLAGS:-}) >"$tmp/log_$lb.out" 2>"$tmp/log_$lb.err"; rc=$?
 }
 untouched() { [[ "$(ls -A "$tmp/$1" | tr '\n' ' ')" == "canary " && "$(cat "$tmp/$1/canary")" == canary ]]; }
 # mutant <from> <to> <out> [<in>]: exact-once text replacement in a copy (a rename makes this FAIL loudly)

@@ -272,7 +272,7 @@ verify_host() {
       # references/ SYMLINK, and plain `find -type f` would skip it, blinding this
       # check to _shared/. Same file set as hash_tree: every regular file.
       have=(); for s in "${skills[@]}"; do [[ -d "$src/$s" ]] && have+=("$s"); done
-      exp_rows=$( (( ${#have[@]} )) && cd "$src" && find -L "${have[@]}" -type f ! -name 'config.sh' ! -path '*/benchmark-results/*' \
+      exp_rows=$( (( ${#have[@]} )) && cd "$src" && find -L ${have[@]+"${have[@]}"} -type f ! -name 'config.sh' ! -path '*/benchmark-results/*' \
           -exec shasum -a 256 {} + 2>/dev/null | LC_ALL=C sort)
       man_skill_rows=$(grep -v '  \./' "$manifest" | LC_ALL=C sort)
       man_agent_rows=$(grep '  \./' "$manifest" | LC_ALL=C sort)
@@ -605,7 +605,7 @@ cleanup() {
   # so a completed install keeps them and a refused/failed first install leaves nothing
   for ((p=${#made_dirs[@]}-1; p>=0; p--)); do rmdir "${made_dirs[$p]}" 2>/dev/null; done
   if (( rc != 0 )) && [[ -n "$failing_host" ]] && (( ${#done_hosts[@]} )); then
-    msg=""; for x in "${done_hosts[@]}"; do msg="$msg$x: installed; "; done
+    msg=""; for x in ${done_hosts[@]+"${done_hosts[@]}"}; do msg="$msg$x: installed; "; done
     echo "install: ${msg}${failing_host}: rolled back (exit $rc)" >&2
   fi
   return 0
@@ -688,7 +688,7 @@ precheck_host() {
     [[ -d "$src/$s" ]] || { echo "install: source skill missing: $src/$s" >&2; exit 1; }
     sp+=("$src/$s")
   done
-  l="$(find -L "${sp[@]}" -type l 2>/dev/null | head -n 1)"   # one find for every skill: a dangling link anywhere
+  l="$(find -L ${sp[@]+"${sp[@]}"} -type l 2>/dev/null | head -n 1)"   # one find for every skill: a dangling link anywhere
   [[ -z "$l" ]] || { echo "install: dangling symlink in the source: $l" >&2; exit 1; }
   for s in "${skills[@]}"; do check_dest "$cfg/skills/$s" "$s"; done
   for a in "$src"/agents/*.md; do
@@ -855,7 +855,7 @@ chk_sig
 # fails loudly at the moment it happens. Prevention is impossible under
 # bypassPermissions; making the act explicit is not.
 sp=(); for s in "${skills[@]}"; do sp+=("$cfg/skills/$s"); done
-chmod -R a-w "${sp[@]}" || fail_step "cannot make the skills under $cfg/skills read-only"
+chmod -R a-w ${sp[@]+"${sp[@]}"} || fail_step "cannot make the skills under $cfg/skills read-only"
 if [[ "$cur_host" == claude ]]; then
   chmod -R a-w "$cfg"/agents/$agent_glob 2>/dev/null || true
 else

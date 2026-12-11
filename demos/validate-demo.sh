@@ -179,7 +179,7 @@ fi
 _teardown
 
 echo "== ${#controls[@]} declared control(s), each must exit 1"
-for c in "${controls[@]}"; do
+for c in ${controls[@]+"${controls[@]}"}; do
   ( cd "$clone" && env "$c" ./run-demo.sh >"$work/ctl.log" 2>&1 )
   rc=$?
   _teardown
@@ -207,7 +207,7 @@ done
 _uniform=""
 if (( _happy_rc != 0 && ${#_rcs[@]} > 0 )); then
   _uniform="$_happy_rc"
-  for r in "${_rcs[@]}"; do [[ "$r" == "$_happy_rc" ]] || { _uniform=""; break; }; done
+  for r in ${_rcs[@]+"${_rcs[@]}"}; do [[ "$r" == "$_happy_rc" ]] || { _uniform=""; break; }; done
   [[ "$_uniform" == "1" ]] && _uniform=""   # all-1 is a real (if odd) contract result
 fi
 

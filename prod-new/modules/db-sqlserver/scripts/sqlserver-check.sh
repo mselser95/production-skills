@@ -46,7 +46,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATCH")
-exec python3 -I - "${PYARGS[@]}" <<'PY'
+exec python3 -I - ${PYARGS[@]+"${PYARGS[@]}"} <<'PY'
 import sys
 NEUTER = set()  # neuter-anchor: the neuter script swaps this line in a COPY to disable one rule
 def _main(R, MANIFEST, ONLY):

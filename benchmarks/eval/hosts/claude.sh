@@ -111,7 +111,7 @@ else
     IFS=: read -r -a dr <<<"$denyroots"
     for r in "${dr[@]}"; do [[ -n "$r" ]] && sb_args+=(--deny-root "$r"); done
   fi
-  python3 -I -B "$here/../lib/seatbelt.py" "$workdir" "$home" "$gocache" "$celltmp" "$mode" "${sb_args[@]}" >"$profile" || { echo "claude.sh: cannot build the sandbox profile (error: sandbox)" >&2; exit 79; }
+  python3 -I -B "$here/../lib/seatbelt.py" "$workdir" "$home" "$gocache" "$celltmp" "$mode" ${sb_args[@]+"${sb_args[@]}"} >"$profile" || { echo "claude.sh: cannot build the sandbox profile (error: sandbox)" >&2; exit 79; }
   "$sbx" -f "$profile" /usr/bin/true >/dev/null 2>&1 || { echo "claude.sh: the sandbox profile does not run (error: sandbox)" >&2; exit 79; }
   sb_exec=("$sbx" -f "$profile"); sandboxed=1
 fi

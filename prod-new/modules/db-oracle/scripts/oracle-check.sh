@@ -41,7 +41,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "$BATCH" ] || PYARGS=(--batch "$BATCH")
-exec python3 -I -B - "${PYARGS[@]}" <<'PY'
+exec python3 -I -B - ${PYARGS[@]+"${PYARGS[@]}"} <<'PY'
 import sys, os, re, json, datetime
 MODULE_SCRIPTS = ["scripts/oracle-check.sh", "scripts/oracle-live.sh", "scripts/tests/oracle-selftest.sh"]
 SECRET_NAMES = ["sys", "migrator", "ledger", "rw", "ro", "monitor"]

@@ -48,7 +48,7 @@ else
     fi
     roots+=("$arg")
   done
-  set -- "${roots[@]}"
+  set -- ${roots[@]+"${roots[@]}"}
 fi
 
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2

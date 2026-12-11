@@ -255,13 +255,13 @@ for path in sys.stdin.read().split("\n"):
       if [[ "$m" == *"where a skill"* ]]; then refs+=("$n:cond"); else refs+=("$n:req"); fi
     done < <(printf '%s' "$flat" | grep -oE '`[A-Za-z0-9._-]+\.md` \(shipped beside this file\)|shipped beside this file as `[A-Za-z0-9._-]+\.md`( where a skill)?')
     nreq=0
-    for r in "${refs[@]}"; do [[ "$r" == *:req ]] && nreq=$((nreq + 1)); done
+    for r in ${refs[@]+"${refs[@]}"}; do [[ "$r" == *:req ]] && nreq=$((nreq + 1)); done
     # The REQUIRED form is counted on its own: the conditional forms matching must
     # not mask a reworded required one (the file would go unchecked, rc 0).
     if (( nreq == 0 )); then
       fail "$s" "the shipped-beside rule matched nothing in its required form in references/preamble.md: the preamble's wording changed? (a rule that checks no file is not a pass)"
     fi
-    for r in "${refs[@]}"; do
+    for r in ${refs[@]+"${refs[@]}"}; do
       ref="${r%%:*}"; kind="${r##*:}"
       lnk="$dir/references/$ref"
       if [[ ! -e "$lnk" ]]; then

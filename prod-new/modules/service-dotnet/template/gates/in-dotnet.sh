@@ -89,7 +89,7 @@ cmd=(docker run --rm --init --cidfile "$cidd/cid" --cpus 2 --memory 3g --pids-li
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
   -e HOME=/work/.cache/home -e DOTNET_CLI_HOME=/work/.cache/home -e NUGET_PACKAGES=/work/.cache/nuget
   -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 -e DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
-  -v "$unit:/work" "${ro[@]}" -w /work "$image" "$@")
+  -v "$unit:/work" ${ro[@]+"${ro[@]}"} -w /work "$image" "$@")
 if [ "${IN_DOTNET_DRY:-}" = 1 ]; then printf '%s\n' "${cmd[*]}"; exit 0; fi
 rc=0
 run_fg "${cmd[@]}" || rc=$?

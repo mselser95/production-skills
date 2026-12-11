@@ -57,7 +57,7 @@ on_signal() { # <exit code>: pass TERM to the client, give it up to 10 s, then e
 trap 'on_signal 143' TERM
 trap 'on_signal 130' INT
 case "$(cd "$cidd" && pwd -P)/" in "$(cd "$unit" && pwd -P)"/*) echo "in-swift: TMPDIR is inside the mounted unit; the cidfile would be writable from the container" >&2; exit 2 ;; esac
-cmd=(docker run --rm --init --cidfile "$cidd/cid" "${name_args[@]}" --cpus 2 --memory 6g --pids-limit 1024 --network "$net"
+cmd=(docker run --rm --init --cidfile "$cidd/cid" ${name_args[@]+"${name_args[@]}"} --cpus 2 --memory 6g --pids-limit 1024 --network "$net"
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
   -e HOME=/build/home -e TMPDIR=/build/tmp -e SWIFTPM_ENABLE_PLUGINS=0
   -v "$unit:/src:ro" -v "$build:/build" -w /src "$image" "$@")

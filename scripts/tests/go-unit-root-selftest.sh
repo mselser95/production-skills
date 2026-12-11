@@ -124,13 +124,13 @@ tests="error-handling-fitness-selftest check-registries-selftest non-vacuity-sel
 bads=("$a|relative/dir" "$a|$tmp/missing-dir" "$a|$tmp/afile" "$a|$a/scripts" "$a|$tmp/emptydir" "$mono|svc-a")
 for s in acceptance-coverage check-registries check-template-drift gate-hygiene-fitness stamp-template-provenance \
          kill-durability error-handling-fitness no-unfilled-slots verify-standard; do
-  for cb in "${bads[@]}"; do
+  for cb in ${bads[@]+"${bads[@]}"}; do
     bad="${cb#*|}"
     check "$s: '$bad' -> exit 2" 2 "PROD_UNIT_ROOT is not a unit root (no production.yaml): $bad" "${cb%%|*}" "$bad" bash "$a/scripts/$s.sh" "$a/acceptance/unitroot.yaml"
   done
 done
 for s in $tests; do
-  for cb in "${bads[@]}"; do
+  for cb in ${bads[@]+"${bads[@]}"}; do
     bad="${cb#*|}"
     check "tests/$s: '$bad' -> exit 2" 2 "PROD_UNIT_ROOT is not a unit root (no production.yaml): $bad" "${cb%%|*}" "$bad" bash "$a/scripts/tests/$s.sh"
   done

@@ -52,7 +52,7 @@ par_() {
 }
 flush_() {
   local kk p b
-  [ "${#PIDS[@]}" -eq 0 ] || wait "${PIDS[@]}" 2>/dev/null
+  [ "${#PIDS[@]}" -eq 0 ] || wait ${PIDS[@]+"${PIDS[@]}"} 2>/dev/null
   for kk in ${RES[@]+"${RES[@]}"}; do
     cat "$T/r$kk" 2>/dev/null; p=0; b=1; read -r p b <"$T/s$kk" 2>/dev/null || true
     pass=$((pass+p)); [ "$b" = 0 ] || bad=1; rm -rf "$T/w$kk" "$T/r$kk" "$T/s$kk"

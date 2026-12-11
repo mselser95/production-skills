@@ -10,6 +10,6 @@ dc() {
   if [ "${1:-}" = "--obs" ]; then fl+=(-f "$d/compose.observability.yml"); shift; fi
   un=()
   for v in $(compgen -e); do case $v in COMPOSE_*) un+=(-u "$v");; esac; done
-  env ${un[@]+"${un[@]}"} docker compose --env-file /dev/null --project-directory "$d" -p "$p" "${fl[@]}" "$@"
+  env ${un[@]+"${un[@]}"} docker compose --env-file /dev/null --project-directory "$d" -p "$p" ${fl[@]+"${fl[@]}"} "$@"
 }
 dc "${CASSANDRA_PROJECT:-dbcassandra}" "$@"

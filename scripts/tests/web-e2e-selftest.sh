@@ -658,7 +658,7 @@ PY
         case "$1" in tier_fast|tier_app|e2e_script_fast) key="tier_fast";; esac # one control for the runs on the preview-only path: see `fast_control` below
         restore
         if [[ "$controls" != *"|$key|"* ]]; then
-          o="$("${ctl[@]}")"; rc=$?
+          o="$(${ctl[@]+"${ctl[@]}"})"; rc=$?
           if [[ $rc -ne 0 ]]; then fail "live mutant $name: its control (the same command, unmutated) is not green" "$(grep -E 'failed|Error|error TS' <<<"$o" | head -n 2 | head -c 240)"; return; fi
           controls="$controls|$key|"
         fi

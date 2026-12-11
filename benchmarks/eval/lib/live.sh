@@ -54,7 +54,7 @@ done
 if [[ "${EVAL_SKIP_GRADER:-0}" == 1 ]]; then echo "eval-live: REFUSING -- EVAL_SKIP_GRADER=1 would spend real model calls on cells that are never graded" >&2; exit 2; fi
 skipped=0 skiplist=" "
 pf="$(mktemp "${TMPDIR:-/tmp}/eval-live-pf.XXXXXX")" || exit 2
-for t in "${tasks[@]}"; do
+for t in ${tasks[@]+"${tasks[@]}"}; do
   for h in $hosts; do
     if ! bash "$here/run.sh" --task "$t" --arm skill --host "$h" --rep 1 --preflight 2>"$pf"; then
       echo "eval-live: SKIP $(basename "$(dirname "$t")")/$(basename "$t") on $h (no model call): $(tail -n 1 "$pf" | cut -c1-240)" >&2
@@ -64,7 +64,7 @@ for t in "${tasks[@]}"; do
 done
 rm -f "$pf"
 echo "eval-live: pre-flight skipped $skipped cell group(s) (host x task) that could not be graded"
-for t in "${tasks[@]}"; do
+for t in ${tasks[@]+"${tasks[@]}"}; do
   for h in $hosts; do
     if [[ "$skiplist" == *" $h:$t "* ]]; then continue; fi
     m=""; [[ "$h" == claude ]] && m="${EVAL_MODEL_CLAUDE:-}"; [[ "$h" == codex ]] && m="${EVAL_MODEL_CODEX:-}"

@@ -143,7 +143,7 @@ for m in monorepo-root design-system web-react web-vue mobile-react-native mobil
   esac
   # shellcheck disable=SC2046
   expect "manifest of $m is accepted $lbl (layout monorepo)" 0 "slots remaining: 0" \
-    A "$mods" --dest "$tmp/alone-$m" --layout monorepo --module "$m" "${req[@]}" $(slots_for "$m")
+    A "$mods" --dest "$tmp/alone-$m" --layout monorepo --module "$m" ${req[@]+"${req[@]}"} $(slots_for "$m")
 done
 # NEGATIVE: each package module WITHOUT the root is refused by the assembler (exit 1, the requires message) and writes no tree
 for m in design-system web-react web-vue mobile-react-native; do

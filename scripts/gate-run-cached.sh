@@ -470,14 +470,14 @@ cache_dir_verdict() { # 0 = trusted (or not created yet); 1 = BAD says why
     p=${p%/*}
   done
   [ "${#list[@]}" -gt 0 ] || return 0
-  perms=$(stat_modes "${list[@]}") || { BAD="cannot stat the cache directory"; return 1; }
+  perms=$(stat_modes ${list[@]+"${list[@]}"}) || { BAD="cannot stat the cache directory"; return 1; }
   while IFS= read -r l; do
     m=000${l%% *}; g=${m: -2:1}; o=${m: -1}
     if [ $(( (g | o) & 2 )) -ne 0 ]; then BAD="${l#* } is writable by group or others"; return 1; fi # MUT:permguard
   done <<< "$perms"
   return 0
 }
-if [ "$intree" = 1 ]; then probes=("$crel/$ZEROS" "$crel/.entry.probe" "$crel/.run.probe/out"); [ -n "${GATE_CACHE_LOG:-}" ] || probes+=("$crel/hits.log"); tree_guard "$crel" "${probes[@]}" || refuse_location "cache directory refused: $BAD"; fi # MUT:probes
+if [ "$intree" = 1 ]; then probes=("$crel/$ZEROS" "$crel/.entry.probe" "$crel/.run.probe/out"); [ -n "${GATE_CACHE_LOG:-}" ] || probes+=("$crel/hits.log"); tree_guard "$crel" ${probes[@]+"${probes[@]}"} || refuse_location "cache directory refused: $BAD"; fi # MUT:probes
 cache_dir_verdict || refuse_location "cache directory refused: $BAD"
 CACHE_OK=0; [ -d "$cache" ] && CACHE_OK=1
 ensure_cache_dir() { # create (0700) and re-verify; 1 = unusable
@@ -491,11 +491,11 @@ if [ -n "${GATE_CACHE_LOG:-}" ]; then
   case $lf in /*) ;; *) lf="$root/$lf" ;; esac
   case $lf in "$root"/*) tree_guard "${lf#"$root"/}" "${lf#"$root"/}" || refuse_location "GATE_CACHE_LOG refused: $BAD" ;; esac # MUT:logguard
 fi
-specs=("${inputs[@]}" ${excl[@]+"${excl[@]}"})
+specs=(${inputs[@]+"${inputs[@]}"} ${excl[@]+"${excl[@]}"})
 
 # ---- the content identity of the inputs -----------------------------------------
 list_files() { # NUL-separated, sorted, unique: what --inputs selects
-  git ls-files -z --cached --others --exclude-standard -- "${specs[@]}" | LC_ALL=C sort -zu # MUT:untracked
+  git ls-files -z --cached --others --exclude-standard -- ${specs[@]+"${specs[@]}"} | LC_ALL=C sort -zu # MUT:untracked
 }
 load_files() { # FILES = the listing, in a bash array: ONE git + ONE sort, no per-file process
   local f
@@ -515,7 +515,7 @@ argv_bad() { # word reason -> BAD (the two ways out are always named)
 }
 argv_checks() { # THE rule (header: THE COMMAND LINE), from scratch on every call; KEPT is the hashed list; 1 with BAD
   local w t n f LIST=""
-  for w in "${cmd[@]}"; do
+  for w in ${cmd[@]+"${cmd[@]}"}; do
     [ -n "$w" ] || continue
     case $w in /*) t=$w ;; *) t=./$w ;; esac # MUT:argvbase
     [ -e "$t" ] || [ -L "$t" ] || continue # MUT:argvexist
@@ -538,7 +538,7 @@ compute_identity() { # sets KEPT, META, CONTENT; returns 1 with BAD naming what 
   BAD=""; META=""; CONTENT=""; KEPT=()
   while IFS= read -r -d '' gl; do
     case $gl in 160000\ *) BAD="${gl#*$'\t'}: a submodule (gitlink) cannot be keyed by content; exclude it from --inputs"; return 1 ;; esac # MUT:gitlink
-  done < <(git ls-files -s -z -- "${specs[@]}" 2>/dev/null)
+  done < <(git ls-files -s -z -- ${specs[@]+"${specs[@]}"} 2>/dev/null)
   load_files
   for f in ${FILES[@]+"${FILES[@]}"}; do
     case $f in *"$NL"*) BAD="$f: a path containing a newline cannot be keyed"; return 1 ;; esac # MUT:nlpath
@@ -553,8 +553,8 @@ compute_identity() { # sets KEPT, META, CONTENT; returns 1 with BAD naming what 
   done
   if [ "${#KEPT[@]}" -gt 0 ]; then
     n=${#KEPT[@]}
-    META=$(printf '%s\0' "${KEPT[@]}" | meta_raw | awk -F'|' "$EXECAWK") # MUT:meta
-    CONTENT=$(printf '%s\0' "${KEPT[@]}" | xargs -0 "${SHA[@]}" -- 2>/dev/null) # MUT:content
+    META=$(printf '%s\0' ${KEPT[@]+"${KEPT[@]}"} | meta_raw | awk -F'|' "$EXECAWK") # MUT:meta
+    CONTENT=$(printf '%s\0' ${KEPT[@]+"${KEPT[@]}"} | xargs -0 "${SHA[@]}" -- 2>/dev/null) # MUT:content
     [ "$(nlines "$META")" -eq "$n" ] || { BAD="could not stat every input (expected $n lines)"; return 1; } # MUT:countstat # MUT:count
     [ "$(nlines "$CONTENT")" -eq "$n" ] || { BAD="could not hash every input (expected $n lines)"; return 1; } # MUT:counthash # MUT:count
   fi
@@ -564,7 +564,7 @@ compute_identity() { # sets KEPT, META, CONTENT; returns 1 with BAD naming what 
 # EVERY pathspec must match something on its own, whatever their number (a typo must
 # not silently shrink the input set)
 p=""
-for p in "${inputs[@]}"; do
+for p in ${inputs[@]+"${inputs[@]}"}; do
   if ! IFS= read -r -d '' _ < <(git ls-files -z --cached --others --exclude-standard -- "$p" 2>/dev/null); then refuse "inputs matched nothing: refusing to cache over nothing (pathspec '$p')"; fi # MUT:guardps
 done
 compute_identity || refuse "$BAD"
@@ -586,7 +586,7 @@ if [ "$daily" = 1 ]; then DAILY="$(date -u +%Y-%m-%d)${GATE_CACHE_TEST_TODAY:+|t
 key=$( {
   printf 'format\0%s\0' "$FORMAT_SEC" # MUT:keyformat
   printf 'name\0%s\0' "$name" # MUT:keyname
-  printf 'argv\0'; printf '%s\0' "${cmd[@]}" # MUT:keyargv
+  printf 'argv\0'; printf '%s\0' ${cmd[@]+"${cmd[@]}"} # MUT:keyargv
   printf 'meta\0%s\0' "$META"
   printf 'content\0%s\0' "$CONTENT"
   printf 'tools\0%s\0' "$TOOLSEC"
@@ -762,7 +762,7 @@ if [ "$do_read" = 1 ] && entry_valid; then
     gate_arm
     # the re-run's stdout goes to a file first: its `gate-count:` line is compared with the stored count, then it is passed on
     vout=""; tmpd=$(mktemp -d "${TMPDIR:-/tmp}/gate-verify.XXXXXX" 2>/dev/null) && vout="$tmpd/out" || vout=/dev/null
-    ${launch[@]+"${launch[@]}"} "${cmd[@]}" <&0 >"$vout" & gpid=$! # MUT:sigverify
+    ${launch[@]+"${launch[@]}"} ${cmd[@]+"${cmd[@]}"} <&0 >"$vout" & gpid=$! # MUT:sigverify
     gate_wait; vrc=$grc
     dur=$((SECONDS - start))
     [ "$vout" = /dev/null ] || cat "$vout"
@@ -831,7 +831,7 @@ if [ "$do_write" = 1 ]; then
   # no job control (`set -m` would put the gate in a BACKGROUND process group, and a gate that reads /dev/tty is then stopped
   # by SIGTTIN while the wrapper waits for it): the gate stays in the wrapper's own group; gate_arm / gate_wait forward a TERM or INT
   gate_arm
-  ${launch[@]+"${launch[@]}"} "${cmd[@]}" <&0 > "$tmpd/fo" 2> "$tmpd/fe" 61>&- 62>&- & gpid=$! # MUT:gatepipe # MUT:jobctl
+  ${launch[@]+"${launch[@]}"} ${cmd[@]+"${cmd[@]}"} <&0 > "$tmpd/fo" 2> "$tmpd/fe" 61>&- 62>&- & gpid=$! # MUT:gatepipe # MUT:jobctl
   gate_wait; rc=$grc
   printf '%s\n' "$marker" >&61 2>/dev/null; printf '%s\n' "$marker" >&62 2>/dev/null # MUT:endmarker
   exec 61>&- 62>&-
@@ -842,7 +842,7 @@ else
   # readonly miss and the uncached fallback: the caller's own descriptors and (on the fallback) its stdin, but still a background
   # job the wrapper waits for, so that a TERM or INT is acted on at once (header: SIGNALS)
   gate_arm
-  ${launch[@]+"${launch[@]}"} "${cmd[@]}" <&0 & gpid=$! # MUT:sigplain
+  ${launch[@]+"${launch[@]}"} ${cmd[@]+"${cmd[@]}"} <&0 & gpid=$! # MUT:sigplain
   gate_wait; rc=$grc
 fi
 dur=$((SECONDS - start))

@@ -317,7 +317,7 @@ cache_init() { # <workspace> <script file> <toolchain text>: switches the cache 
 }
 cache_lookup() { # <results dir>: for every queued entry, the key; a valid entry becomes the case's own result files plus a .hit marker
   local r="$1" e
-  for e in "${queue[@]}"; do printf '%s\0' "$e"; done >"$r/entries"
+  for e in ${queue[@]+"${queue[@]}"}; do printf '%s\0' "$e"; done >"$r/entries"
   python3 -I -B "$tmp/cache.py" lookup "$cache_dir" "$r" "$cache_base" "$r/entries" 2>/dev/null && [[ -f "$r/keys" ]]
 }
 cache_finish() { # the end of the run: the summary line, and the entries of the verdicts that were final (only when the whole run had no harness failure)
@@ -575,7 +575,7 @@ rm -rf "$tmp/sc-mut"
 if [[ -z "${DS_UI_NESTED:-}" ]]; then
 nb="$tmp/nonode"; mkdir -p "$nb"
 IFS=: read -ra pdirs <<<"$PATH"
-for d in "${pdirs[@]}"; do for f in "$d"/*; do b="${f##*/}"; case "$b" in node|pnpm|npm|npx|corepack) continue;; esac; [[ -x "$f" && ! -e "$nb/$b" ]] && ln -s "$f" "$nb/$b"; done; done
+for d in ${pdirs[@]+"${pdirs[@]}"}; do for f in "$d"/*; do b="${f##*/}"; case "$b" in node|pnpm|npm|npx|corepack) continue;; esac; [[ -x "$f" && ! -e "$nb/$b" ]] && ln -s "$f" "$nb/$b"; done; done
 out="$(env PATH="$nb" CI=true DS_UI_LIVE=1 DS_UI_NESTED=1 PKG_SRC="$pkg" bash "${BASH_SOURCE[0]}" 2>&1)"; rc=$?
 [[ $rc -eq 1 && "$out" == *"FAIL: DS_UI_LIVE is set under CI=true but node or pnpm is not on PATH"* ]] && pass "live prerequisite: no node under CI=true with DS_UI_LIVE set fails (exit 1), never a silent skip" || fail "live prerequisite: no node under CI=true (exit $rc)" "$(tail -n 2 <<<"$out" | head -c 200)"
 fi

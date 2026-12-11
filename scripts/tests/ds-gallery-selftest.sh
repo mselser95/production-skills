@@ -111,10 +111,10 @@ wrap_sweep() { # [<preview port>]: stops what a killed run may have left, SCOPED
     elif [[ -n "$pv" && "$args" == *vite*preview*"--port $pv "* ]] && wrap_cwd_in_scratch "$pid"; then pids+=("$pid"); fi
   done <<<"$list"
   [[ ${#pids[@]} -gt 0 ]] || return 0
-  kill -TERM "${pids[@]}" 2>/dev/null
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in "${pids[@]}"; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # bounded wait (2 s) for the TERM to take effect
-  for p in "${pids[@]}"; do wrap_alive "$p" && kill -KILL "$p" 2>/dev/null; done
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in "${pids[@]}"; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # and 2 s for the KILL
+  kill -TERM ${pids[@]+"${pids[@]}"} 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # bounded wait (2 s) for the TERM to take effect
+  for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && kill -KILL "$p" 2>/dev/null; done
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # and 2 s for the KILL
   return 0
 }
 wrap_alive() { # <pid>: 0 when it is a LIVE process; a zombie (killed, not yet reaped: with no init that reaps, e.g. a container whose pid 1 is not one, it stays) is gone, though kill -0 still answers for it
@@ -865,7 +865,7 @@ write_anchors "$tmp/anchors.bin"
 c="$(check_anchors "$ds_mod" "$tmp/anchors.bin")"
 report "$c"
 if grep -q '^ok' <<<"$c"; then
-  saved_texts=("${ANCHOR_TEXTS[@]}")
+  saved_texts=(${ANCHOR_TEXTS[@]+"${ANCHOR_TEXTS[@]}"})
   ANCHOR_TEXTS[2]="${saved_texts[2]}ABSENT"; write_anchors "$tmp/anchors-absent.bin"
   c="$(check_anchors "$ds_mod" "$tmp/anchors-absent.bin")"
   if grep -E "^FAIL external anchor in .* it occurs 0 times.*the component package moved this text: update the anchor in scripts/tests/ds-gallery-selftest.sh" <<<"$c" >/dev/null; then pass "mutation: an anchor changed to text that is absent: the anchor check is RED ($(head -n 1 <<<"$c" | cut -c1-110)); control GREEN above"
@@ -874,7 +874,7 @@ if grep -q '^ok' <<<"$c"; then
   c="$(check_anchors "$ds_mod" "$tmp/anchors-twice.bin")"
   if grep -E "^FAIL external anchor in .*it occurs [2-9][0-9]* times, not once" <<<"$c" >/dev/null; then pass "mutation: an anchor that occurs more than once: the anchor check is RED ($(head -n 1 <<<"$c" | cut -c1-110)); control GREEN above"
   else fail "mutation: an ambiguous anchor was not caught" "$(head -c 200 <<<"$c" | tr '\n' ' ')"; fi
-  ANCHOR_TEXTS=("${saved_texts[@]}")
+  ANCHOR_TEXTS=(${saved_texts[@]+"${saved_texts[@]}"})
 fi
 
 patch() { # <file> <old> <new>: fails when the text is absent (a patch that changes nothing is a failure)
@@ -2033,11 +2033,11 @@ PY
       fi
       # ---- the judgment of the run: ONE path for both modes (a whole run is one piece named all, a sharded one has a piece per project): the tests that ran must be exactly the manifest's set
       if [[ $tier_ran -eq 1 ]]; then
-        uo="$(tier_judge "$g/e2e/support/constants.ts" "$g/.e2e-out/manifest.json" "$want" "${piece_args[@]}" 2>&1)"; urc=$?   # JUDGE
+        uo="$(tier_judge "$g/e2e/support/constants.ts" "$g/.e2e-out/manifest.json" "$want" ${piece_args[@]+"${piece_args[@]}"} 2>&1)"; urc=$?   # JUDGE
         if [[ $urc -eq 0 ]]; then pass "live: the tests that ran ($([[ $tier_sharded -eq 1 ]] && echo "${#piece_args[@]} pieces, sharded" || echo "one piece, the whole tier")) are exactly the manifest's set: $uo ($nrows rows; ${tier_secs}s wall in all)"
         else fail "live: the tests that ran are not exactly the manifest's set" "$uo"; fi
         # the speed of the run: the mean duration of a test (from the reports) and the share of the limit used; a WARNING from 1.5 x the quiet mean, never a failure on speed (the time limit is the hard bound: tier_union.py)
-        so="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --speed "${speed_args[@]}" 2>&1)"
+        so="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --speed ${speed_args[@]+"${speed_args[@]}"} 2>&1)"
         case "$so" in
           "SPEED OK"*) pass "live: the tier's speed is within its warning figure: ${so#SPEED OK: }";;
           "SPEED WARN"*) echo "WARN the tier is slower than 1.5 x the quiet figure: ${so#SPEED WARN: }"; pass "live: the tier's speed is read (WARN printed above, not a failure): ${so#SPEED WARN: }";;
@@ -2052,10 +2052,10 @@ PY
       for shape_row in "--project=WIDE|2|1|derived|wide" "--project=NARROW*|2|1|derived|narrow narrow-dark" "--workers=1 --project=Wide|1|1|scaled|wide" "-j1|1|1|scaled|" "--project narrow wide|2|1|derived|narrow wide" "--workers=50%|2|1|ceiling|" "--output out --project=wide|2|1|derived|wide"; do
         IFS='|' read -r shape sh_w sh_r sh_mode sh_proj <<<"$shape_row"
         rm -f "$g/.e2e-out/applied-limit.json"; read -ra sh_args <<<"$shape"; read -ra sh_projs <<<"$sh_proj"
-        tl="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list "${sh_args[@]}" 2>&1 | tail -n 1 | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
+        tl="$(cd "$g" && PATH="$pw_path" timeout 60 playwright test --list ${sh_args[@]+"${sh_args[@]}"} 2>&1 | tail -n 1 | sed -n 's/^Total: \([0-9]*\) tests.*/\1/p')"
         a_mt="$(sed -n 's/^{"ms":[0-9]*,"derivedMs":[0-9]*,"tests":\([0-9]*\),.*"mode":"\([a-z]*\)".*/\2 \1/p' "$g/.e2e-out/applied-limit.json" 2>/dev/null)"
-        p_got="$(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --plan "${sh_args[@]}" 2>/dev/null)"
-        p_exp="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --plan "$g/e2e/support/time-limit.ts" "$g/.e2e-out/manifest.json" "$sh_w" "$sh_r" "$sh_mode" "${sh_projs[@]}" 2>&1)"
+        p_got="$(cd "$g" && PATH="$pw_path" timeout 30 node "$limit_script" "$g" --plan ${sh_args[@]+"${sh_args[@]}"} 2>/dev/null)"
+        p_exp="$(python3 -I -B "$union_script" --constants="$g/e2e/support/constants.ts" --plan "$g/e2e/support/time-limit.ts" "$g/.e2e-out/manifest.json" "$sh_w" "$sh_r" "$sh_mode" ${sh_projs[@]+"${sh_projs[@]}"} 2>&1)"
         p_tests="${p_exp%% *}"
         [[ "$a_mt" == "listing $p_tests" && "$tl" == "$p_tests" && -n "$p_exp" && "$p_got" == "$p_exp" ]] && pass "live: '$shape' through the config: the runner lists $tl tests, the config sized the listing for $p_tests tests (applied-limit.json, mode listing); as a run the module's plan '$p_got' (tests, ms, mode) equals the independent computation" || fail "live: the config's resolution of '$shape' differs from the runner's or the independent computation" "runner lists '${tl:-none}', config applied '${a_mt:-none}', plan '${p_got:-none}', expected '${p_exp:-none}'"
       done
@@ -2069,7 +2069,7 @@ PY
         "HELP OK"*) pass "live: the real 'playwright test --help' (runner $installed) lists no option the scanner's table lacks, with the arity it shows: ${hp_o#HELP OK: }";;
         *) fail "live: the runner's option table drifted from the scanner's (time-limit.ts)" "$hp_o";;
       esac
-      kf="$(cat "${report_files[@]}" 2>/dev/null | grep -c "known-failure" || true)"
+      kf="$(cat ${report_files[@]+"${report_files[@]}"} 2>/dev/null | grep -c "known-failure" || true)"
       [[ "${kf:-0}" -ge 1 || "$pinned_known_failures" -eq 0 ]] && pass "live: the known failures are annotated in the run's report ($pinned_known_failures pinned entries)" || fail "live: no known-failure annotation in the report although $pinned_known_failures entries are pinned"
 
       tar -C "$ws" -cf "$tmp/pristine.tar" packages/ui/src packages/ui/test/rows packages/tokens/src packages/theme/dist apps/gallery/e2e/support apps/gallery/playwright.config.ts
@@ -2240,7 +2240,7 @@ TSX
         else fail "live: past the ceiling, a plain whole-tier --list is refused or prints no total" "$(head -c 300 <<<"$cl_list")"; fi
         # `--output --list` is a RUN (the runner takes the next word as the value of --output): it must be refused like any other whole-tier run, not planned as a listing; `--grep-invert --list` the same
         for byp in "--output --list -g zz-no-test-has-this-title" "--grep-invert --list -g zz-no-test-has-this-title"; do
-          read -ra byp_args <<<"$byp"; cl_byp="$(ceil_out "${byp_args[@]}")"
+          read -ra byp_args <<<"$byp"; cl_byp="$(ceil_out ${byp_args[@]+"${byp_args[@]}"})"
           if grep -Eq "the browser test tier refused to start: the browser test tier has outgrown one run: [0-9]+ tests derive a limit of [0-9]+ s, past the ceiling of 300 s" <<<"$cl_byp" && grep -q "Shard it" <<<"$cl_byp"; then pass "live: past the ceiling, 'playwright test $byp' (a run: the option takes --list as its value) is REFUSED and told to shard"
           else fail "live: past the ceiling, 'playwright test $byp' was not refused (an option's value was read as --list)" "$(head -c 300 <<<"$cl_byp")"; fi
         done
