@@ -705,6 +705,13 @@ fi
 exit 0
 FAKE
 chmod +x "$JB/docker"
+# a mktemp that, when FAKE_MKTEMP_HOLD is set, makes the directory and then holds (ignoring TERM, like a loaded box where the signal lands in that window)
+cat >"$JB/mktemp" <<'FAKE'
+#!/bin/bash
+PATH="${PATH#*:}"; d="$(mktemp "$@")" || exit 1; echo "$d"
+if [ -n "${FAKE_MKTEMP_HOLD:-}" ]; then trap '' TERM INT; /bin/sleep "$FAKE_MKTEMP_HOLD"; fi
+FAKE
+chmod +x "$JB/mktemp"
 JFOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }
 jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout` (the process group, or --foreground when JW_FG=1) against the fake docker
   local w="$1" tag="$2" to="$3" t; shift 3; t="$W/jw.$tag"; rm -rf "$t"; mkdir -p "$t/tmp"; : >"$t/docker.log"
@@ -730,6 +737,8 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   jwrun "$w" b 1 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ] && ! grep -Eq '^rm .*(named|in-elixir)' "$JWLOG"; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
   if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-elixir-cid.*')"; ok=1; fi
+  # a TERM that lands after the directory exists but before the cleanup is armed must not leave it behind (the fake mktemp holds 2 s after creating it; the timeout is 1 s)
+  jwrun "$w" p 1 FAKE_SLEEP=0 FAKE_MKTEMP_HOLD=2; if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM between mktemp and the cleanup trap left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name '*-cid.*')"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   # a second signal exits at once (still through the EXIT trap): the client ignores TERM, so the first one only starts the bounded wait
   JW_SIGS="TERM:1 TERM:0.3" jwrun "$w" m 30 FAKE_SLEEP=12 FAKE_IGNORE=1

@@ -68,8 +68,8 @@ fi
 if own g19; then
 # ---- 19: the output schema mechanism, the row, lint ---------------------------------------------
 sch="$tmp/schema/output.schema.json"; mkdir -p "$tmp/schema"
-printf '{\n  "type": "object",\n  "properties": {"findings": {"type": "array"}},\n  "required": ["findings"]\n}\n' >"$sch"
-compact='{"type":"object","properties":{"findings":{"type":"array"}},"required":["findings"]}'
+printf '{\n  "type": "object",\n  "properties": {"findings": {"type": "array"}},\n  "required": ["findings"],\n  "additionalProperties": false\n}\n' >"$sch"
+compact='{"type":"object","properties":{"findings":{"type":"array"}},"required":["findings"],"additionalProperties":false}'
 ADAPTER_SCHEMA="$sch" adapter claude read-only CLAUDE_CODE_OAUTH_TOKEN=CRED-CANARY-123 EVAL_CLAUDE_NO_SANDBOX=1; arc=$?; av="$AH/claude.argv"
 if [[ $arc -eq 0 && "$(argafter "$av" --json-schema)" == "$compact" ]]; then ok=0; else ok=1; fi
 note "19a claude with a schema file: --json-schema <the schema as one line of JSON>" $ok "rc=$arc $(tr '\n' '|' <"$av")"

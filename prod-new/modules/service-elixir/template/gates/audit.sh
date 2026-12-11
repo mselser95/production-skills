@@ -19,18 +19,20 @@ line="$(grep -E '^OSV_IMAGE=' "$unit/image.lock" || true)"
 [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || { echo "audit: OSV_IMAGE must appear exactly once in image.lock" >&2; exit 2; }
 image="${line#*=}"
 [[ $image =~ ^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$ ]] || { echo "audit: OSV_IMAGE is not digest-pinned" >&2; exit 2; }
-cidd="$(mktemp -d "${TMPDIR:-/tmp}/audit-cid.XXXXXX")"
-cidc="$(cd "$cidd" && pwd -P)/"   # canonical: a symlinked or relative TMPDIR cannot slip past the comparison
-case "$cidc" in "$(cd "$unit" && pwd -P)"/*) echo "audit: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
+cidd=""   # the traps below are armed BEFORE the directory exists: a TERM (a caller's `timeout`) landing between mktemp and the trap left it behind
 # shellcheck disable=SC2317  # run from the EXIT trap
 cleanup_cid() {
   local id=""
+  [ -n "$cidd" ] || return 0
   if [ -s "$cidd/cid" ]; then id="$(cat "$cidd/cid" 2>/dev/null)" || id=""; fi
   if [[ $id =~ ^[0-9a-f]{64}$ ]]; then if docker rm -f "$id" >/dev/null 2>&1; then :; fi; fi
   rm -rf "$cidd" 2>/dev/null || echo "audit: could not remove $cidd" >&2
 }
 trap cleanup_cid EXIT
 trap 'exit 130' INT TERM
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/audit-cid.XXXXXX")"
+cidc="$(cd "$cidd" && pwd -P)/"   # canonical: a symlinked or relative TMPDIR cannot slip past the comparison
+case "$cidc" in "$(cd "$unit" && pwd -P)"/*) echo "audit: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
 cmd=(timeout "${AUDIT_TIMEOUT:-120}" docker run --rm --cidfile "$cidd/cid" --cpus 1 --memory 1g --pids-limit 512
   --cap-drop ALL --security-opt no-new-privileges
   -v "$unit:/src:ro" "$image" scan source "$@")
