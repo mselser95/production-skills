@@ -177,6 +177,8 @@ file channel and the hardening above, and the setsid trap is not run.
 
 The prod-test-synth grader does the same on macOS (`grade_synth.py`: the agent's tests run under the seatbelt profile, verdict over a nonce pipe, stdout ignored; `grade_synth-selftest.sh` proves a setsid child forging the runner's stdout line is ACCEPTED with `EVAL_OPS_SANDBOX=0` and REJECTED without it).
 
+The prod-incident grader (`corpus/prod-incident/_lib/grade_incident.py`) executes NO agent code, so it needs no sandbox or child split: the answer is data (`events.json`, `invariants.txt`, `fixture.yaml`, proposal json, all parsed, none imported) and `replay.py`, `invariants.py` and the code under test are the grader's pristine copies, outside the answer's allowed paths; `grade_traps-selftest.sh` proves code embedded in an invariant id, the summary or a comment never runs.
+
 In-process theft of the verdict secrets is now PREVENTED, on every platform (the split is plain subprocess hygiene, not
 a sandbox feature, so Linux and `EVAL_*_SANDBOX=0` get it too): in all three graders the process that imports and runs the
 agent's code is a CHILD interpreter (`-I -B`, `close_fds=True`, no `pass_fds`, scrubbed env, nothing secret in argv) of a
