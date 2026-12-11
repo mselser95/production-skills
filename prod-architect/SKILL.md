@@ -36,7 +36,7 @@ Fill the table in `references/intake.md` before designing. Every row gets a numb
 a row: write the assumption, mark it `ASSUMED`, pick the cheapest REVERSIBLE option for it, and list it in the ADR
 under "Assumptions to confirm". Rows that can change an irreversible choice (data model, consistency model,
 tenancy) are asked twice, once now and once at step 5.
-Ask only for a row that is MISSING and that would flip a choice; never for a number the intake states. When every deciding number is present, decide with the rest as `ASSUMED` and set no ask: an unrelated unknown (vendor behaviour, headroom, a latency target nobody set) is an assumption to confirm, not a question.
+Ask only for a row that is MISSING and that would flip a choice; never for a number the intake states. A number that contradicts another or is implausible counts as MISSING, not present: ask, and make no irreversible choice on it. When every deciding number is present and consistent, decide with the rest as `ASSUMED` and set no ask: an unrelated unknown (vendor behaviour, headroom, a latency target nobody set) is an assumption to confirm, not a question.
 
 ### 2. Consult the cards, never memory
 

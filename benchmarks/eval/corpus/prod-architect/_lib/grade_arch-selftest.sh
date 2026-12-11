@@ -23,6 +23,9 @@ run good 0 "$t/spec.json" "$good"
 run wrong-default 1 "$t/spec.json" "${good//postgres_table_queue/message_broker}"
 run no-window 1 "$t/spec.json" "${good//for 15 minutes/soon}"
 run no-number 1 "$t/spec.json" "${good//40 jobs/many jobs}"
+run window-words 0 "$t/spec.json" "${good//for 15 minutes/Three consecutive one-hour peak tests}"
+run window-next 0 "$t/spec.json" "${good//for 15 minutes/At the next requirements review}"
+run window-eventually 1 "$t/spec.json" "${good//for 15 minutes/eventually, at some point}"
 run bad-derived 1 "$t/spec.json" "${good//10.5/99}"
 run ask-ok 0 "$t/ask.json" '{"needs_more_info":true,"questions":["What is the peak rate?","How big is the team?"],"assumptions":[],"decisions":[],"derived_numbers":[]}'
 run ask-but-decided 1 "$t/ask.json" '{"needs_more_info":false,"questions":[],"assumptions":[],"decisions":[],"derived_numbers":[]}'

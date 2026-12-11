@@ -37,3 +37,24 @@ references of arch-04 and arch-09 stay GREEN; an empty answer is RED.
 
 ## Not proven
 No live A/B run here; the orchestrator runs the paired A/B.
+
+## A/B result
+Paired live run, Codex, skill arm, the 8 prod-architect dev tasks, same grader: old text 2/8 (two over-asks), new text
+(6491c9e3) 3/8 (zero over-asks). Three failures stayed or appeared; each was read from the cell answers.
+
+- arch-09 (inconsistent rate; correct answer is to ask). Old: asked, decisions empty. New: asked AND filled
+  `decisions` (modular monolith, strong consistency), so `no_irreversible_choice` and the question coverage check failed.
+  Cause: "when every deciding number is present, decide" read "present" as "stated", so the 10 rps vs 2M requests per hour
+  contradiction was treated as data and the run went on to design. Fix (SKILL.md step 1): a number that contradicts another
+  or is implausible counts as MISSING; ask, and make no irreversible choice on it. Only 'consistent' numbers close the ask.
+- `reversal_triggers_measurable` (new arch-02, 07, 10; old arch-07). The triggers all had a named metric and a numeric
+  threshold; the window was what failed. Quoted windows: "Three consecutive one-hour peak tests" / "Three consecutive
+  flash-sale peak windows" (number word and a hyphenated unit; the regex only knew digits and "one hour" with a space),
+  "At the next durability requirements review", "At the next requirements review ...", "Before the next flash sale goes
+  live ..." (an anchor to a requirement change, which the grader comment already allows). One old arch-07 window was a
+  sentence with no span at all ("An explicit policy change covering the next full flash sale ..."): that one passes only
+  through "next". Verdict: grader too strict, the model's triggers were legitimate. Widened BOUNDED minimally: hyphenated
+  units, number words two..ten, "next", "before". Selftest: GREEN for "Three consecutive one-hour peak tests" and "At the
+  next requirements review"; RED kept for "soon" and "eventually, at some point".
+- Not proven: no new live run after these two changes; the grader change turns old/new arch-02/07/10 trigger checks
+  from fail to pass on re-grade only, and the arch-09 text fix is untested live.

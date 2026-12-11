@@ -11,7 +11,8 @@ import json, re, sys
 
 
 BOUNDED = re.compile(r"\d|\b(any|each|every|daily|weekly|hourly|monthly|quarterly|per|from|after|until|during|within)\b"
-                     r"|\b(a|an|one|the)\s+(second|minute|hour|day|week|fortnight|month|quarter|year|release)\b", re.I)
+                     r"|\b(a|an|one|the)[\s-]+(second|minute|hour|day|week|fortnight|month|quarter|year|release)\b"
+                     r"|\b(two|three|four|five|six|seven|eight|nine|ten|next|before)\b", re.I)
 
 def load(path):
     raw = open(path, encoding="utf-8", errors="replace").read().strip()
