@@ -17,14 +17,6 @@ def _pre_main_exit(signum, frame):
 
 for _sig_early in (_signal_early.SIGTERM, _signal_early.SIGINT, _signal_early.SIGHUP):
     _signal_early.signal(_sig_early, _pre_main_exit)
-# TEST HOOK BEGIN (honoured only under the selftest's variable): hold the process INSIDE module loading, right after the
-# early handlers, so a test can signal that window deterministically: write the ready file, then sleep.
-if _os_early.environ.get("TRAIN_SELFTEST") and _os_early.environ.get("TRAIN_TEST_LOAD_READY_FILE"):
-    import time as _time_early
-    with open(_os_early.environ["TRAIN_TEST_LOAD_READY_FILE"], "w") as _fh_early:
-        _fh_early.write("ready\n")
-    _time_early.sleep(float(_os_early.environ.get("TRAIN_TEST_LOAD_PAUSE") or "0"))
-# TEST HOOK END
 import argparse
 import atexit
 import json
