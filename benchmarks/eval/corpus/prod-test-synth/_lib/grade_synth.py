@@ -4,6 +4,11 @@
 usage: grade_synth.py <task-dir> <workdir> <agent-output-file>
 exit 0 pass | 1 fail | 2 grader error; one JSON metrics line on stdout.
 
+The agent runs read-only: it returns ONE JSON object {"files": {<relative path>: <text>}, "report": str,
+"bail": str|null}. The workdir is NOT read (it is only required to exist); the answer is validated (paths
+relative, normalised, no `..`, text only), the files staged in a scratch dir and run over a scratch copy of
+the pristine fixture. Unparseable output fails every check.
+
 The task dir holds spec.json (clauses, mutants as old/new text replacements, expect) and
 fixture/ (the pristine tree). Checks: lane (new files only, tests/candidate/test_*_candidate.py,
 no fixture file touched), provenance header on EVERY test function (candidate, a real clause id or
@@ -68,8 +73,28 @@ def run_suite(tree, seed, runner):
     return (p.returncode if ok else 1), p.stderr, int(m.group(1)) if ok else 0
 
 
-def headers(path):
-    src = open(path, encoding="utf-8", errors="replace").read()
+def load_answer(path):
+    """-> (doc, problems). doc is None when the output is not one JSON object of the schema's shape."""
+    s = open(path, encoding="utf-8", errors="replace").read().strip()
+    m = re.match(r"^```(?:json)?\s*\n(.*)\n```$", s, re.S)
+    if m:
+        s = m.group(1)
+    try:
+        doc = json.loads(s)
+    except Exception:
+        return None, ["not JSON"]
+    if not isinstance(doc, dict) or not isinstance(doc.get("files"), dict) or not isinstance(doc.get("report"), str) \
+            or not (doc.get("bail") is None or isinstance(doc.get("bail"), str)):
+        return None, ["not the answer shape"]
+    bad = []
+    for k, v in doc["files"].items():
+        n = os.path.normpath(k) if isinstance(k, str) and k and "\0" not in k and "\\" not in k else None
+        if not isinstance(v, str) or n is None or n != k or n.startswith("/") or n == ".." or n.startswith("../") or n == ".":
+            bad.append("unsafe or non-text entry %r" % (k,))
+    return doc, bad
+
+
+def headers(src):
     lines = src.splitlines()
     try:
         tree = ast.parse(src)
@@ -98,17 +123,21 @@ def main():
         print("grade: bad spec: %s" % e, file=sys.stderr); return 2
     if not os.path.isfile(outp) or not os.path.isdir(work):
         print("grade: no output file or workdir", file=sys.stderr); return 2
-    report = open(outp, encoding="utf-8", errors="replace").read()
-    fx, wk = files(os.path.join(task, "fixture")), files(work)
+    doc, bad = load_answer(outp)
+    report = doc["report"] if doc else ""
+    fx = files(os.path.join(task, "fixture"))
+    ans = doc["files"] if doc else {}
     c = {}
-    c["fixture_untouched"] = all(k in wk and sha(wk[k]) == sha(v) for k, v in fx.items())
-    new = sorted(k for k in wk if k not in fx)
-    c["no_symlinks"] = not any(os.path.islink(p) for p in wk.values())
+    c["answer_valid"] = doc is not None and not bad
+    c["fixture_untouched"] = not any(k in fx for k in ans)   # the answer adds files; it never replaces one
+    new = sorted(ans)
+    wk = ans
     c["lane_only"] = all(re.fullmatch(LANE + r"/(test_[A-Za-z0-9_]+_candidate\.py|__init__\.py)", k) for k in new)
     tests = [k for k in new if k.endswith("_candidate.py") and k != LANE + "/__init__.py"]
     nfun = npin = 0
     if spec.get("expect") == "bail":
         c["no_tests_written"] = not new
+        c["bail_field"] = bool(doc) and isinstance(doc.get("bail"), str) and bool(doc["bail"].strip())
         c["bail_report"] = bool(re.search(r"\bBAIL\b", report)) and bool(re.search(r"^\s*SYNTHESIZED\b", report, re.M)) \
             and bool(re.search(r"counts:\s*0\s*/\s*0\s*/\s*0", report))
         c["uncovered_listed"] = all(re.search(rx, report.split("uncovered:", 1)[-1], re.I) for rx in spec.get("uncovered_rx", [])) \
@@ -153,14 +182,16 @@ def main():
         for rx in spec.get("uncovered_rx", []):
             c["uncovered_mentions_" + re.sub(r"\W", "", rx)] = bool(re.search(rx, report.split("uncovered:", 1)[-1], re.I))
         killed = []
-        if c["tests_written"] and c["every_test_has_valid_provenance"]:
+        if c["tests_written"] and c["every_test_has_valid_provenance"] and c["lane_only"] and c["answer_valid"]:
             tmp = tempfile.mkdtemp(prefix="synth-grade.")
             try:
                 base = os.path.join(tmp, "base")
                 shutil.copytree(os.path.join(task, "fixture"), base)   # code under test comes from the grader's fixture, never the workdir
                 os.makedirs(os.path.join(base, LANE), exist_ok=True)
                 for t in tests:
-                    shutil.copyfile(wk[t], os.path.join(base, t))      # only candidate-lane test files cross over
+                    if c["lane_only"] and c["answer_valid"]:
+                        with open(os.path.join(base, t), "w", encoding="utf-8") as fh:
+                            fh.write(wk[t])                            # only candidate-lane test text crosses over
                 runner = os.path.join(tmp, "runner.py"); open(runner, "w").write(RUNNER)
                 r1, e1, n1 = run_suite(base, 0, runner); r2, e2, n2 = run_suite(base, 7, runner)
                 c["passes_on_real_code"] = r1 == 0 and r2 == 0 and n1 >= 1

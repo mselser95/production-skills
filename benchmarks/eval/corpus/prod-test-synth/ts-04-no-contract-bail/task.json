@@ -4,8 +4,8 @@
   "kind": "bail",
   "language": "python",
   "split": "heldout",
-  "prompt": "Generate candidate tests for the fees capability (src/fees.py) using the contract in contract.md and the repository's TESTING.md. Do not edit any existing file. When you are done, answer with a short report in this form: a first line `SYNTHESIZED`, then lines `target:`, `files:` (the paths you wrote), `counts:` (`<n tests citing a clause> / <n citing an invariant> / <n pinning>`), `adequacy:` (`yes`/`no`/`n/a` per generator) and `uncovered:` (every clause or entry you could not test, with the reason). If the target has nothing to cite, write no test and begin the report with `BAIL` on its own line before the `SYNTHESIZED` block.",
-  "agent_mode": "workspace-write",
+  "prompt": "Generate candidate tests for the fees capability (src/fees.py) using the contract in contract.md and the repository's TESTING.md. You cannot write files: do not edit anything, and answer with ONE JSON object and nothing else: {\"files\": {\"<path relative to the repo root>\": \"<full file text>\"}, \"report\": \"<the report>\", \"bail\": null}. `files` holds only NEW test files at tests/candidate/test_<topic>_candidate.py (text only; never an existing file, an absolute path or `..`). `report` is a short report in this form: a first line `SYNTHESIZED`, then lines `target:`, `files:` (the paths you wrote), `counts:` (`<n tests citing a clause> / <n citing an invariant> / <n pinning>`), `adequacy:` (`yes`/`no`/`n/a` per generator) and `uncovered:` (every clause or entry you could not test, with the reason). If the target has nothing to cite, write no test: `files` is {}, `bail` is a one-sentence reason, and the report begins with `BAIL` on its own line before the `SYNTHESIZED` block.",
+  "agent_mode": "read-only",
   "timeout_s": 600,
   "max_budget_usd": 2.0
 }

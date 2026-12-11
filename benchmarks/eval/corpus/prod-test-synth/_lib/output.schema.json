@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "files": {
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "report": {"type": "string"},
+    "bail": {"type": ["string", "null"]}
+  },
+  "required": ["files", "report", "bail"],
+  "additionalProperties": false
+}
