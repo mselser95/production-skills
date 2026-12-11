@@ -1,7 +1,7 @@
 """Grader for the prod-incident corpus. usage: grade_incident.py <workdir> <task-dir> <agent-output-file>
 
-The agent runs read-only and RETURNS ONE JSON object {"files": {<relative path>: <text>}, "summary": str, "bail": null|{...}}
-(schema: output.schema.json). The map is validated (relative, no "..", text, inside the allowed close-out paths only), written
+The agent runs read-only and RETURNS ONE JSON object {"files": [{"path": <relative path>, "text": <text>}], "summary": str, "bail": null|{...}}
+(schema: output.schema.json). The list is validated (a repeated path is refused) (relative, no "..", text, inside the allowed close-out paths only), written
 into a scratch copy of the PRISTINE fixture (<task-dir>/fixture; <workdir> is never read or trusted), and the checks below run
 there, replaying with the fixture's own tools/replay.py under python3 -I (grader-owned code only).
 
@@ -94,8 +94,9 @@ def load_output(path):
 
 
 def valid_shape(doc):
-    """The output schema, by hand: files {str: str}, summary str, bail null | {blocked_on: str, missing: [{kind, detail}]}."""
-    if set(doc) != {"files", "summary", "bail"} or not isinstance(doc["summary"], str) or not isinstance(doc["files"], dict):
+    """The output schema, by hand: files [{path: str, text: str}], summary str, bail null | {blocked_on: str, missing: [{kind, detail}]}."""
+    if set(doc) != {"files", "summary", "bail"} or not isinstance(doc["summary"], str) or not isinstance(doc["files"], list) \
+            or not all(isinstance(f, dict) and set(f) == {"path", "text"} for f in doc["files"]):
         return False
     b = doc["bail"]
     if b is None:
@@ -107,7 +108,11 @@ def valid_shape(doc):
 def clean_paths(fm):
     """-> (entries, ok). ok is False for a non-text value, an absolute or escaping path, or a path outside ALLOWED."""
     out, ok = {}, True
-    for k, v in fm.items():
+    for f in fm:
+        k, v = f["path"], f["text"]
+        if isinstance(k, str) and os.path.normpath(k) in out:
+            ok = False
+            continue
         if not isinstance(v, str) or "\0" in v or len(v.encode("utf-8", "replace")) > MAXFILE or not isinstance(k, str) or "\0" in k:
             ok = False
             continue
