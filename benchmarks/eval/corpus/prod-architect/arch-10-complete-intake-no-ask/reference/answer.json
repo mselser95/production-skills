@@ -1,0 +1,26 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The campaign has no date or size; it is a trigger to watch, not a number to design for."
+ ],
+ "decisions": [
+  {
+   "concern": "read_scaling",
+   "option": "no_change",
+   "rationale": "40 reads/s at peak on a 20 GB set is far below one primary's budget and p99 is 12 ms against 100 ms; adding a replica or cache now is scale nobody asked for.",
+   "numbers_used": [
+    "40 per second at the busiest hour",
+    "p99 read latency today is 12 ms against a 100 ms target",
+    "20 GB of data",
+    "Team of 3 engineers"
+   ],
+   "reversal_trigger": {
+    "metric": "p99 read latency on the primary",
+    "threshold": "> 60 ms",
+    "window": "for 1 hour, or peak reads above 400 per second"
+   }
+  }
+ ],
+ "derived_numbers": []
+}
