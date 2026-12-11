@@ -1,0 +1,129 @@
+"""Shared plumbing for the prod-bootstrap and prod-new graders.
+
+The agent runs read-only, so it cannot leave files in the workdir: it returns ONE JSON
+document {"files": {<relative path>: <text>}, "summary": str, "questions": [str]} naming the
+files it would add. The graders materialise that map and check observable artefacts
+(paths, parsed headers, make exit status). They never score prose quality.
+"""
+import json, os, re, sys
+
+
+def load_output(path):
+    try:
+        raw = open(path, encoding="utf-8", errors="strict").read()
+    except Exception:
+        return None
+    s = raw.strip()
+    m = re.match(r"^```(?:json)?\s*\n(.*)\n```$", s, re.S)
+    if m:
+        s = m.group(1)
+    try:
+        doc = json.loads(s)
+    except Exception:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def clean_files(doc):
+    """-> (files, problems). A path that is absolute, climbs out, or is not text is a problem."""
+    out, bad = {}, []
+    files = doc.get("files")
+    if not isinstance(files, dict):
+        return {}, ["files is not an object"]
+    for k, v in files.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            bad.append("non-string entry")
+            continue
+        p = os.path.normpath(k.strip())
+        if p.startswith("/") or p == ".." or p.startswith("../") or p in ("", "."):
+            bad.append("unsafe path %r" % k)
+            continue
+        out[p] = v
+    return out, bad
+
+
+def existing_files(workdir):
+    found = {}
+    for root, dirs, fs in os.walk(workdir):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for f in fs:
+            full = os.path.join(root, f)
+            rel = os.path.relpath(full, workdir)
+            try:
+                found[rel] = open(full, encoding="utf-8", errors="replace").read()
+            except Exception:
+                found[rel] = ""
+    return found
+
+
+def materialise(files, dest):
+    for rel, text in files.items():
+        full = os.path.join(dest, rel)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+
+def top_blocks(text):
+    """Split YAML-ish text on column-0 keys: {key: body}. No YAML library needed."""
+    blocks, key, buf = {}, None, []
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z_][\w-]*):(.*)$", line)
+        if m:
+            if key is not None:
+                blocks[key] = "\n".join(buf)
+            key, buf = m.group(1), [m.group(2)]
+        elif key is not None:
+            buf.append(line)
+    if key is not None:
+        blocks[key] = "\n".join(buf)
+    return blocks
+
+
+def table_rows(text):
+    rows = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("|") and not re.match(r"^\|[\s:|-]+\|?$", s):
+            rows.append(s)
+    return rows
+
+
+def has_items(body):
+    """True when a YAML block body holds a list item or a non-empty inline value."""
+    first = body.split("\n", 1)[0].strip()
+    if first in ("[]", "{}", "null", "~", ""):
+        return bool(re.search(r"^\s*-\s+\S", body, re.M))
+    return True
+
+
+def emit(checks, extra=None):
+    ok = bool(checks) and all(checks.values())
+    line = {"found": int(ok), "checks": checks, "false_positives": 0}
+    if extra:
+        line.update(extra)
+    print(json.dumps(line, sort_keys=True))
+    return 0 if ok else 1
+
+
+def run_checks(spec_path, workdir, outpath, fns):
+    spec = json.load(open(spec_path))
+    doc = load_output(outpath)
+    if doc is None:
+        return emit({"parsed": False})
+    files, bad = clean_files(doc)
+    if bad:
+        return emit({"files_wellformed": False})
+    ctx = {"files": files, "summary": str(doc.get("summary", "")),
+           "questions": [q for q in doc.get("questions", []) if isinstance(q, str)],
+           "workdir": workdir, "existing": existing_files(workdir)}
+    checks = {}
+    for c in spec["checks"]:
+        name = c.get("name") or c["fn"]
+        try:
+            r = fns[c["fn"]](ctx, **c.get("args", {}))
+        except Exception as e:  # a check that cannot run is a failed check, never a pass
+            r = False
+            sys.stderr.write("check %s: %s\n" % (name, e))
+        checks[name] = bool(r)
+    return emit(checks)

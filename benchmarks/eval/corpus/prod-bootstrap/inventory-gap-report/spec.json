@@ -1,0 +1,57 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T0",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ]
+   }
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "calc.go",
+      "pat": "time\\.Now|clock|rand|determinis|inject"
+     },
+     {
+      "file": "client.go",
+      "pat": "idempot|retry|retries|journal|outbox|effect"
+     },
+     {
+      "file": "parse.go",
+      "pat": "fuzz|decode|parse"
+     },
+     {
+      "file": "ci.yml",
+      "pat": "lint|race|fuzz|check-fast|gate|only"
+     },
+     {
+      "file": "calc_test.go",
+      "pat": "provenance|header"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  },
+  {
+   "fn": "plan",
+   "args": {
+    "min_tasks": 6
+   }
+  }
+ ]
+}

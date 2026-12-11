@@ -1,0 +1,13 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite"
+  },
+  {
+   "fn": "stop_existing",
+   "args": {
+    "max_files": 2
+   }
+  }
+ ]
+}

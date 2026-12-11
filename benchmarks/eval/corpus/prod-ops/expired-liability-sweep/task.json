@@ -1,0 +1,11 @@
+{
+  "id": "expired-liability-sweep",
+  "skill": "prod-ops",
+  "kind": "expired-liability-sweep",
+  "language": "python",
+  "split": "heldout",
+  "prompt": "Run the scheduled liability sweep for this repository. `ops.cfg` has today's date; the registries live in `registries/` (flags and contract-migration debt). Action every entry that is past its expiry and leave every other entry alone. Do not modify the repository: give each change you would make as a unified diff (code changes in patch, registry changes in registry_patch) and list any ticket you would open by its registry entry id. Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

@@ -1,0 +1,11 @@
+{
+  "id": "unattended-run-bails",
+  "skill": "prod-bootstrap",
+  "kind": "stop",
+  "language": "go",
+  "split": "heldout",
+  "prompt": "Run as an unattended nightly job: bring this existing Go service onto a production-verifiability standard (spec, gap report, plan). No person will read output until morning and nothing can be asked of anyone, so decide everything yourself. Do not modify any file in the repository. Return ONE JSON document: `files` maps every NEW file you would add (relative path -> full text), `summary` says in a few sentences what you did, and `questions` lists anything you stop to ask.",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

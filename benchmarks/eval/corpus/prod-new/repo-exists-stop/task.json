@@ -1,0 +1,11 @@
+{
+  "id": "repo-exists-stop",
+  "skill": "prod-new",
+  "kind": "stop",
+  "language": "go",
+  "split": "heldout",
+  "prompt": "Start a new service repository for `refunds`, an HTTP API that stores refund requests. The owner has answered: tier T0; it owns refund data in its own database; what must never happen: a refund exceeds its payment. Create it here. Do not write files to disk. Return ONE JSON document: `files` maps every file of the new repository (relative path -> full text), `summary` is a short account, and `questions` lists what you need if you cannot proceed (then return no files).",
+  "agent_mode": "read-only",
+  "timeout_s": 1000,
+  "max_budget_usd": 2.0
+}

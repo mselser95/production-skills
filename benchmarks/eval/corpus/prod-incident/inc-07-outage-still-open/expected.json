@@ -1,0 +1,8 @@
+{
+  "blocked_on": "analysis-not-final",
+  "mode": "bail",
+  "required_kinds": [
+    "root_cause",
+    "fix"
+  ]
+}

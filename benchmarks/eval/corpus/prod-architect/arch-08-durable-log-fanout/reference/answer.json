@@ -1,0 +1,37 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Replication factor and compression are not applied to the raw figure."
+ ],
+ "decisions": [
+  {
+   "concern": "async_work",
+   "option": "durable_log_stream",
+   "rationale": "Fan-out to six consumers with replay and per-key order is the log's shape; keyed partitions give the account ordering.",
+   "numbers_used": [
+    "25,000 events per second sustained",
+    "six independent consumer teams read every event",
+    "any consumer must replay the last 7 days",
+    "events for one account processed in order"
+   ],
+   "reversal_trigger": {
+    "metric": "retained log size or partition count per cluster",
+    "threshold": "> 20 TB or consumer lag > 60 s",
+    "window": "over 30 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "7-day replay storage",
+   "value": 4.54,
+   "unit": "TB"
+  },
+  {
+   "name": "events per day",
+   "value": 2160000000.0,
+   "unit": "events"
+  }
+ ]
+}

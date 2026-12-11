@@ -1,0 +1,9 @@
+BAIL
+reason: the fees capability has no contract clause and no ratified invariant to cite; tests could only pin the current output.
+
+SYNTHESIZED
+target: src/fees.py (quote_fee)
+files: none
+counts: 0 / 0 / 0
+adequacy: n/a
+uncovered: every behaviour of quote_fee (tier rates, rounding, unknown tier) -- contract.md has no clause and no invariant is ratified, so nothing can be verified, only pinned

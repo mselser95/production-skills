@@ -1,0 +1,48 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "merge": [
+     "AGENTS.md"
+    ],
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T0",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ]
+   }
+  },
+  {
+   "fn": "agents_md",
+   "args": {
+    "merge_marker": "Run make test before pushing. Keep handlers thin."
+   }
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "calc.go",
+      "pat": "time\\.Now|clock|rand|determinis|inject"
+     },
+     {
+      "file": "client.go",
+      "pat": "idempot|retry|retries|journal|outbox|effect"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  }
+ ]
+}

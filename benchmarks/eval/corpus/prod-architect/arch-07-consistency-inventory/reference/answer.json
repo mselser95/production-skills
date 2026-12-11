@@ -1,0 +1,39 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "A standby in a second zone of the main region is enough for the recovery target."
+ ],
+ "decisions": [
+  {
+   "concern": "consistency",
+   "option": "strong_consistency",
+   "rationale": "A single writer serialises decrements; 300/s is well within one primary.",
+   "numbers_used": [
+    "300 stock decrements per second at peak",
+    "50 units left and 400 buyers",
+    "zero overselling tolerated"
+   ],
+   "reversal_trigger": {
+    "metric": "oversell incidents",
+    "threshold": "> 0 per quarter, or write p99 above target",
+    "window": "over 30 days"
+   }
+  },
+  {
+   "concern": "availability",
+   "option": "single_primary_with_standby",
+   "rationale": "Two writing regions cannot both guarantee zero overselling without paying coordination on every decrement.",
+   "numbers_used": [
+    "95 percent of customers in one region",
+    "cross-region round trip is 90 ms against an 800 ms p99 target"
+   ],
+   "reversal_trigger": {
+    "metric": "customer share outside the home region",
+    "threshold": "> 30 percent",
+    "window": "over a quarter"
+   }
+  }
+ ],
+ "derived_numbers": []
+}

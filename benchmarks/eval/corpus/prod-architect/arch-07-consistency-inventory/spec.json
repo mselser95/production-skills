@@ -1,0 +1,28 @@
+{
+ "decisions": [
+  {
+   "concern": "consistency",
+   "accept": [
+    "strong_consistency"
+   ]
+  },
+  {
+   "concern": "availability",
+   "accept": [
+    "single_primary_with_standby"
+   ]
+  }
+ ],
+ "forbid": [
+  "eventual_consistency",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "300",
+  "50 units|zero overselling|\\b400\\b",
+  "90\\s*ms",
+  "95\\s*(%|percent)"
+ ],
+ "min_cite": 3,
+ "derived": []
+}

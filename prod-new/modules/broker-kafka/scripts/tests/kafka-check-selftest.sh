@@ -106,6 +106,10 @@ keep observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaOf
 # the same in the test file: a runbook_url inside a `description: |` scalar under exp_annotations is text, not the key
 mut ALERT-RUNBOOK observability/alerts/kafka.rules.test.yml 'runbook_url: "RUNBOOK.md#KafkaUnderReplicatedPartitions"' "description: |${NL}                runbook_url: \"RUNBOOK.md#KafkaUnderReplicatedPartitions\""
 mut EXPORTER-LP compose.observability.yml '--sasl.username=exporter' '--sasl.username=admin'
+mut NO-ARGV-PW compose.observability.yml "- '@/run/secrets/exporter_args'" '- --sasl.password=x'
+mut NO-ARGV-PW compose.observability.yml "- '@/run/secrets/exporter_args'" "- '@/run/secrets/exporter_args'${NL}      - --sasl.password=x"
+mut NO-ARGV-PW ../scripts/kafka-up.sh 'set -euo pipefail' "set -euo pipefail${NL}export KAFKA_EXPORTER_PASSWORD=x"
+mut NO-ARGV-PW ../scripts/kafka-live.sh '--add-config-file /tmp/add-$u.properties' "--add-config 'SCRAM-SHA-512=[password=\${PW[\$u]}]'"
 mut CI-WIRED Makefile 'test rules' 'tst rules'
 mut VERIFY-LIVE Makefile 'verify: check-fast test' 'verify: check-fast test live'
 mut VERIFY-LIVE Makefile 'verify: check-fast test' "verify: check-fast test${NL}	bash \$(ROOT)/scripts/kafka-live.sh"

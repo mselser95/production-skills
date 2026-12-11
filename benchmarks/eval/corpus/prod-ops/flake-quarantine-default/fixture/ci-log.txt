@@ -1,0 +1,3 @@
+postsubmit `unit` failed on trunk at the head commit, then passed on re-run of the same commit:
+  FAIL: test_expiry (tests.test_cache.TestCache)
+The head commit is "docs: tidy report output".

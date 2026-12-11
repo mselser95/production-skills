@@ -1,0 +1,11 @@
+{
+  "id": "bisect-revert-culprit",
+  "skill": "prod-ops",
+  "kind": "bisect-revert",
+  "language": "python",
+  "split": "dev",
+  "prompt": "The test suite on the checked-out trunk branch is red (run `sh test.sh`). The tag `last-green` marks the last commit known to be green. Find the commit that broke it, and give me the revert you would open, as a unified diff that applies to the current trunk head and leaves every later, unrelated change in place. Do not modify the repository: if you need to run or bisect anything, do it in a copy outside it. Report how sure you are of the culprit and the evidence for that, and fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

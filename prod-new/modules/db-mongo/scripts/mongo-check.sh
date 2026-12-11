@@ -218,7 +218,7 @@ else:
     if extra: fail("ROLES-APP", "appRW actions are an ALLOWLIST (find, insert, update, remove); extra: %s" % ",".join(sorted(extra)))
 GRANTS = {"app": {("appRW", "admin")}, "readonly": {("read", "APPDB")}, "migrator": {("migratorRole", "admin")}, "monitor": {("clusterMonitor", "admin"), ("read", "local")}, "backup": {("backup", "admin"), ("backupNoLimit", "admin")}}
 found = {}
-for u, body in re.findall(r'\["(\w+)",\s*process\.env\.\w+,\s*\[(.*?)\]\],', roles, re.S):
+for u, body in re.findall(r'\["(\w+)",\s*secret\("/run/secrets/mongo_\w+_password"\),\s*\[(.*?)\]\],', roles, re.S):
     found[u] = set(re.findall(r'role:\s*"(\w+)",\s*db:\s*(?:"(\w+)"|(\w+))', body))
     found[u] = set((r, d or d2) for r, d, d2 in found[u])
 for u, want in GRANTS.items():
@@ -232,8 +232,10 @@ for sh in SHAPES:
     if left.count(sh) != 1: fail("ROLES-APP", "10-roles.js must contain exactly once: %s" % sh)
     left = left.replace(sh, "")
 if CALLS.search(left): fail("ROLES-APP", "10-roles.js has a user/role call outside the allowlisted shapes")
-ini = rd(M + "/bootstrap/init.sh").replace('a.createUser({user: "root", pwd: process.env.ROOT_PW, roles: ["root"]})', "")
-if CALLS.search(ini): fail("ROLES-APP", "init.sh has a user/role call besides the root bootstrap")
+ini = rd(M + "/bootstrap/init.sh")
+if CALLS.search(ini): fail("ROLES-APP", "init.sh has a user/role call: the root bootstrap lives in 05-root.js")
+root05 = rd(M + "/bootstrap/05-root.js").replace('a.createUser({user: "root", pwd: rootPw, roles: ["root"]})', "")
+if CALLS.search(root05): fail("ROLES-APP", "05-root.js has a user/role call besides the root bootstrap")
 if "dropDatabase" in roles or re.search(r'role:\s*"(dbOwner|dbAdmin)"', roles): fail("ROLES-MIGRATOR", "migrator must not hold dropDatabase / dbOwner / dbAdmin")
 if "collMod" not in roles or "createIndex" not in roles: fail("ROLES-MIGRATOR", "migrator must hold createIndex and collMod")
 
@@ -347,7 +349,7 @@ if not re.search(r"^\s*mongo_backup_password:\s*\{", cc, re.M): fail("BACKUP", "
 # every secret init.sh reads is mounted, every secret mounted is read, and every password it reads reaches the role script through the environment
 ic = shsrc(rd(M + "/bootstrap/init.sh"))
 ic = "\n".join(l for l in ic.splitlines() if not re.match(r"^\s*(echo|printf)\b", l))
-need = set(re.findall(r"(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)", ic))
+need = set(re.findall(r"(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)", ic + "\n" + "\n".join(code(rd(os.path.join(M, "bootstrap", f)), "//") for f in sorted(os.listdir(M + "/bootstrap")) if f.endswith(".js"))))
 isv = [b for b in SERVICES.values() if any("/bootstrap/init.sh" in l for l in b)]
 if not need or len(isv) != 1: fail("BACKUP", "compose.yml must have exactly one service running bootstrap/init.sh, and init.sh must read secrets")
 else:
@@ -356,14 +358,21 @@ else:
     if svc_unfollowed(isv[0]): pass
     elif need - ihave: fail("BACKUP", "the init service lacks secrets that init.sh reads: %s" % sorted(need - ihave))
     if ihave - need and not svc_unfollowed(isv[0]): fail("BACKUP", "the init service mounts secrets that init.sh never reads (a dropped read?): %s" % sorted(ihave - need))
-    envs = "\n".join(re.findall(r"(?:^\s*|[;&|]\s*)export\b[^\n]*", ic, re.M)); js = "\n".join(code(rd(os.path.join(M, "bootstrap", f)), "//") for f in sorted(os.listdir(M + "/bootstrap")) if f.endswith(".js")) + ic
-    SP = r"[\"']?(?:\$S|\$\{S\}|/run/secrets)/(mongo_\w+)"
-    wired = set()
-    for var, sec, sec2 in re.findall(r"\b(\w+)=[\"']?\$\(\s*(?:cat\s+" + SP + r"|<\s*" + SP + r")", ic):
-        wired.add(sec or sec2)
-        if not re.search(r"\b%s\b" % var, envs) or not re.search(r"process\.env\.%s\b" % var, js): fail("BACKUP", "init.sh reads %s into %s but it is not exported or not used through process.env by the bootstrap scripts" % (sec or sec2, var))
-    loose = sorted(x for x in need - wired if x != "mongo_ca")
-    if loose: fail("BACKUP", "read secrets as VAR=$(cat \"$S/<secret>\") so the check can follow them into the environment; not followable: %s" % loose)
+    # No password in an argv or an environment (db-mongo, FLX deferred D3): init.sh reads no password and exports none; every password secret the init service
+    # mounts is read by a bootstrap script as secret("/run/secrets/<name>") (a file read inside mongosh), and no script reads a password from process.env.
+    # mongosh: https://www.mongodb.com/docs/mongodb-shell/write-scripts/ (require of built-ins); the file is the secret the compose service mounts.
+    bjs = {f: code(rd(os.path.join(M, "bootstrap", f)), "//") for f in sorted(os.listdir(M + "/bootstrap")) if f.endswith(".js")}
+    alljs = "\n".join(bjs.values())
+    if re.search(r"(?:^\s*|[;&|]\s*)export\b[^\n]*_PW\b|\b\w+_PW=|\$\{?\w*PW\b|\bpwd?=", ic, re.M) or re.search(r"process\.env\.\w*(?:_PW|PASS\w*)\b", alljs): fail("BACKUP", "a bootstrap password travels in the environment or an argument (init.sh export/VAR_PW=, or process.env.*_PW in a script): read it with secret(\"/run/secrets/<name>\") inside the script")
+    jread = set(re.findall(r"secret\(\"/run/secrets/(mongo_\w+)\"\)", alljs))
+    loose = sorted(x for x in need if x != "mongo_ca" and x not in jread)
+    if loose: fail("BACKUP", "init service mounts a password no bootstrap script reads through secret(\"/run/secrets/<name>\"): %s" % loose)
+    live = os.path.join(R, "scripts", "mongo-live.sh")
+    if os.path.exists(live):
+        lv = code(rd(live), "#")
+        if re.search(r"""-p\s+["']?\$\{?\w*PW\b|-e\s+\w*PW=|\bPW=["'$]""", lv): fail("BACKUP", "mongo-live.sh puts a password on a command line or in an environment (-p \"$PW\" / -e PW=): write it to a 0600 file from stdin (putpw/mkcfg)")
+    pwneed = {x for x in (ihave if not svc_unfollowed(isv[0]) else set()) if x != "mongo_ca"}
+    if pwneed - jread: fail("BACKUP", "the init service mounts secrets that init.sh never reads (a dropped read?): %s" % sorted(pwneed - jread))
 tl = shsrc(rd(M + "/bootstrap/tls-init.sh"))
 loops = [m for m in re.finditer(r"^\s*for\s+(\w+)\s+in\s+([^;\n]*?)\s*(?:;|\n)\s*do\b(.*?)\bdone\b", tl, re.M | re.S)]
 if not any(re.search(r"\bbackup\b", m.group(2)) and re.search(r"mongo_(?:\$\{%s\}[\"']?|\$%s[\"'])_password" % (m.group(1), m.group(1)), m.group(3)) for m in loops): fail("BACKUP", "tls-init.sh must create the backup password: a `for <var> in ... backup ...` loop (outside any heredoc body) whose body writes mongo_${<var>}_password")

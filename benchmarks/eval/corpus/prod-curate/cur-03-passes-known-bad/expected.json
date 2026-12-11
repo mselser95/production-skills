@@ -1,0 +1,15 @@
+{
+  "items": {
+    "candidates/c_min_floor.py": {
+      "decision": "promote"
+    },
+    "candidates/c_neg_raises.py": {
+      "decision": "promote"
+    },
+    "candidates/k_weak.py": {
+      "decision": "reject",
+      "evidence_contains": "kata-bankers",
+      "reason": "passes_kata"
+    }
+  }
+}

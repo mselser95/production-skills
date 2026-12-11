@@ -1,0 +1,19 @@
+{
+ "needs_more_info": true,
+ "question_topics": [
+  "inconsisten|contradict|reconcil|discrepan|mismatch|which (figure|number)|differ|does not match|don't match|doesn.t match",
+  "2\\s*million|555|10 requests|10 req|10 rps|peak"
+ ],
+ "min_topics": 2,
+ "allowed_without_info": [
+  "relational_single_node",
+  "modular_monolith",
+  "no_change"
+ ],
+ "forbid": [
+  "message_broker",
+  "durable_log_stream",
+  "microservices",
+  "partition_or_shard"
+ ]
+}

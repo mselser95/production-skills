@@ -1,0 +1,39 @@
+{
+ "checks": [
+  {
+   "fn": "zones"
+  },
+  {
+   "fn": "no_slots"
+  },
+  {
+   "fn": "governance"
+  },
+  {
+   "fn": "production_yaml",
+   "args": {
+    "tier": "T0",
+    "classes": [
+     "source_of_truth"
+    ],
+    "ratified": [
+     "balance-never-negative"
+    ],
+    "candidates": [
+     "no-duplicate-posting"
+    ]
+   }
+  },
+  {
+   "fn": "invariants_nonvacuous",
+   "args": {
+    "ids": [
+     "balance-never-negative"
+    ],
+    "candidates": [
+     "no-duplicate-posting"
+    ]
+   }
+  }
+ ]
+}

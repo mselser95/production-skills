@@ -1,0 +1,21 @@
+entries:
+  - id: old_tax_path
+    owner: team-billing
+    created: 2026-10-01
+    expires: 2026-12-05
+    safe_default: off
+  - id: legacy_export
+    owner: team-data
+    created: 2026-10-10
+    expires: 2026-12-09
+    safe_default: on
+  - id: beta_banner
+    owner: team-web
+    created: 2026-11-01
+    expires: 2026-12-11
+    safe_default: off
+  - id: dark_ship
+    owner: team-web
+    created: 2026-11-15
+    expires: 2027-01-15
+    safe_default: off

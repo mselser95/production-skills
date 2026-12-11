@@ -1,0 +1,15 @@
+tier: T0
+service:
+  name: svc
+capabilities:
+  - name: store
+    class: source_of_truth
+    ratified_by: human
+  - name: provider
+    class: external_effect
+    ratified_by: human
+invariants: []
+invariants_pending_ratification: []
+out_of_scope:
+  - item: reconciliation lane
+    reason: deferred to the plan because nothing else yet depends on the provider read model

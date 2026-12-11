@@ -25,8 +25,21 @@ bad()  { echo "FAIL $1"; FAILS=$((FAILS+1)); }
 want() { # want DESC EXPECTED_SUBSTRING ACTUAL
   case "$3" in *"$2"*) ok "$1";; *) bad "$1 (wanted '$2', got '$(printf %s "$3" | tail -n 3 | tr '\n' ' ' | cut -c1-200)')";; esac
 }
-msh() { local u=$1; shift
-  docker exec -i -e HOME=/tmp -e PW="$(cat "$S/mongo_${u}_password")" "$C" sh -c 'u=$1; shift; exec mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --authenticationDatabase admin -u "$u" -p "$PW" "$@"' sh "$u" "$@" 2>&1
+# Passwords reach mongosh / mongodump / mongorestore through a 0600 FILE on the container's tmpfs, written from STDIN (docker exec -i): never `-p`, never `-e PW=`, so
+# neither the host's docker CLI argv nor the container's process list / environment / `docker inspect` carries one.
+#   mongosh: the --eval gets a prelude that reads the file inside the shell and calls auth (a Node require of fs; https://www.mongodb.com/docs/mongodb-shell/write-scripts/).
+#   mongodump / mongorestore: --config <yaml file> with a `password:` key (https://www.mongodb.com/docs/database-tools/mongodump/#std-option-mongodump.--config), as backup.sh does.
+# UNPROVEN in the image until a live run: that require("fs") works inside --eval and that the auth prelude authenticates every msh user.
+putpw() { # putpw <user> : the password file /tmp/live-pw-<user> in the mongo container
+  docker exec -i "$C" sh -c 'umask 077; cat > "/tmp/live-pw-$0"' "$1" <"$S/mongo_$1_password"
+}
+authpre() { printf 'db.getSiblingDB("admin").auth("%s", require("fs").readFileSync("/tmp/live-pw-%s", "utf8").replace(/\n+$/, ""));\n' "$1" "$1"; }
+mkcfg() { # mkcfg <user> <path> : a mongodump/mongorestore --config file ("password: '<pw>'", ' doubled) from the secret file, via stdin
+  { printf "password: '"; sed "s/'/''/g" "$S/mongo_$1_password" | tr -d '\n'; printf "'\n"; } | docker exec -i "$C" sh -c 'umask 077; cat > "$0"' "$2"
+}
+msh() { local u=$1; [[ ${2:-} == --eval && $# -eq 3 ]] || { echo "msh: usage: msh <user> --eval <js>"; return 2; }
+  putpw "$u"
+  docker exec -i -e HOME=/tmp "$C" mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --authenticationDatabase admin --eval "$(authpre "$u")$3" 2>&1
 }
 
 mkdir -p "$S" "$W/mongo" && cp -R "$MONGO/." "$W/mongo/" && rm -rf "$W/mongo/secrets"/* 
@@ -79,8 +92,8 @@ want "validationLevel strict / action error" "strict,error" "$(msh readonly --ev
 want "seed 500 documents as app" "ALLOWED" "$(msh app --eval 'const d = []; for (let i = 0; i < 500; i++) d.push({sku: "sku-" + i, qty: NumberInt(i % 50), createdAt: new Date(Date.now() + i)}); db.getSiblingDB("app").items.insertMany(d); print("ALLOWED")')"
 Q=$(cat "$MONGO/queries/items.json")
 IX=$(cat "$MONGO/indexes/items.json")
-eg() { local q=$1; local pw; pw=$(cat "$S/mongo_readonly_password")
-  docker exec -i -e HOME=/tmp -e PW="$pw" -e QUERIES_JSON="$q" -e INDEXES_JSON="${2-$IX}" "$C" sh -c 'exec mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --authenticationDatabase admin -u readonly -p "$PW"' < "$MONGO/gates/explain-check.js" 2>&1; echo "rc=$?"; }
+eg() { local q=$1; putpw readonly
+  { authpre readonly; cat "$MONGO/gates/explain-check.js"; } | docker exec -i -e HOME=/tmp -e QUERIES_JSON="$q" -e INDEXES_JSON="${2-$IX}" "$C" mongosh --quiet --tls --tlsCAFile /run/secrets/mongo_ca --host localhost --authenticationDatabase admin 2>&1; echo "rc=$?"; }
 o=$(eg "$Q" | tr -d '\r'); want "explain gate passes on the workload (rc=0)" "rc=0" "$o"; want "explain gate used the index (no COLLSCAN)" "PASS recent-by-qty [LIMIT>FETCH>IXSCAN" "$o"
 o=$(eg '{"maxExaminedPerReturned":10,"queries":[{"name":"unindexed","collection":"items","filter":{"note":"zzz"}}]}' "[]"); want "explain gate FAILS on a COLLSCAN: line" "FAIL unindexed: COLLSCAN" "$o"; want "explain gate FAILS on a COLLSCAN: rc=1" "rc=1" "$o"
 o=$(eg '{"maxExaminedPerReturned":10,"queries":[{"name":"memsort","collection":"items","filter":{"qty":{"$gte":0}},"sort":{"note":1}}]}' "[]"); want "explain gate FAILS on an in-memory SORT: line" "FAIL memsort: in-memory SORT" "$o"; want "explain gate FAILS on an in-memory SORT: rc=1" "rc=1" "$o"
@@ -102,9 +115,9 @@ want "required-metrics check is RED on a renamed metric" "mongodb_renamed_metric
 
 # backup / restore round trip: dump the whole set with the oplog, restore one namespace elsewhere.
 if docker exec "$C" sh -c 'command -v mongodump && command -v mongorestore' >/dev/null 2>&1; then
-  RP=$(cat "$S/mongo_root_password")
-  X="--host localhost --ssl --sslCAFile /run/secrets/mongo_ca --authenticationDatabase admin -u root"
-  docker exec -e HOME=/tmp -e PW="$RP" "$C" sh -c "mongodump $X -p \"\$PW\" --oplog --archive=/tmp/d.gz --gzip && mongorestore $X -p \"\$PW\" --archive=/tmp/d.gz --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored.items" >"$W/br.log" 2>&1; tail -n 6 "$W/br.log" | cut -c1-200
+  mkcfg root /tmp/dump-root.cfg
+  X="--config /tmp/dump-root.cfg --host localhost --ssl --sslCAFile /run/secrets/mongo_ca --authenticationDatabase admin -u root"
+  docker exec -e HOME=/tmp "$C" sh -c "mongodump $X --oplog --archive=/tmp/d.gz --gzip && mongorestore $X --archive=/tmp/d.gz --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored.items" >"$W/br.log" 2>&1; tail -n 6 "$W/br.log" | cut -c1-200
   want "restore round trip: document count equal" "501,501" "$(msh root --eval 'print(db.getSiblingDB("app").items.countDocuments({}) + "," + db.getSiblingDB("restored").items.countDocuments({}))')"
 else echo "SKIP backup round trip: mongodump/mongorestore not in the image"; fi
 # backup.sh as the least-privilege backup user, under a 1 ms default read limit: only the bypassDefaultMaxTimeMS action (role backupNoLimit)
@@ -117,7 +130,8 @@ if docker compose -p "$P" -f compose.yml run --rm --no-deps -T mongo-backup back
 LIMIT_LOWERED=0; want "default read limit restored to 30000" "SET" "$(setlimit 30000)"
 want "backup.sh wrote the freshness metric, readable by a non-owner (mode 0644)" "mongo_backup_last_success_timestamp_seconds " "$(cat "$W/mongo/backups/backup_last_success.prom" 2>/dev/null)"
 if rdb test -s /b/live1.archive.gz >/dev/null 2>&1; then
-  rdb cat /b/live1.archive.gz | docker exec -i -e HOME=/tmp -e PW="$(cat "$S/mongo_root_password")" "$C" sh -c 'exec mongorestore --host localhost --ssl --sslCAFile /run/secrets/mongo_ca --authenticationDatabase admin -u root -p "$PW" --archive --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored2.items' >"$W/br2.log" 2>&1
+  mkcfg root /tmp/dump-root.cfg
+  rdb cat /b/live1.archive.gz | docker exec -i -e HOME=/tmp "$C" mongorestore --config /tmp/dump-root.cfg --host localhost --ssl --sslCAFile /run/secrets/mongo_ca --authenticationDatabase admin -u root --archive --gzip --nsInclude=app.items --nsFrom=app.items --nsTo=restored2.items >"$W/br2.log" 2>&1
   want "restore of the backup.sh archive: document count equal" "501,501" "$(msh root --eval 'print(db.getSiblingDB("app").items.countDocuments({}) + "," + db.getSiblingDB("restored2").items.countDocuments({}))')"
 else bad "backup.sh produced no non-empty archive"; fi
 echo "live: $FAILS failure(s)"

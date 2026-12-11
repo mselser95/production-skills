@@ -39,6 +39,8 @@
 # NOT a make implementation: it follows check-fast: lines, one level of prerequisite targets and one level of a simple variable; anything else
 # (a function call, a pattern, an include, a second variable level) is ONE CI-WIRED finding asking to name the gates on a check-fast: line.
 #   EXPORTER-LP  kafka_exporter runs as the least-privilege user `exporter`, never admin
+#   NO-ARGV-PW   no password on a command line or in an environment: compose has no --sasl.password / SASL_USER_PASSWORD / KAFKA_EXPORTER_PASSWORD (the exporter reads
+#                `@/run/secrets/exporter_args`), kafka-up.sh exports no password, kafka-live.sh creates SCRAM users with --add-config-file, never `password=` in an argument
 #   COMPOSE-F    compose runs only with explicit -f compose.yml / compose.observability.yml; no override or default file exists
 #   CI-WIRED     the Makefile calls every gate (this script, topics check, promtool check+test, buf lint/format, compose config)
 if ((BASH_VERSINFO[0] < 4)); then echo "FAIL BASH: needs bash >= 4" >&2; exit 2; fi
@@ -179,6 +181,16 @@ for pair in default.replication.factor:3 min.insync.replicas:2 offsets.topic.rep
   prop "${S[broker]}" "${pair%:*}"
   [[ $V =~ ^[0-9]+$ ]] && ((V >= ${pair#*:})) || fail CONF-PROD-RF "prod broker: ${pair%:*}=${V:-unset} < ${pair#*:}"
 done
+
+# ---- no password on an argv or in an environment (the exporter's argument file, kafka-configs --add-config-file)
+rd "$k/compose.observability.yml"; nocomment "$REPLY"; cn="$REPLY"
+[[ $cn =~ sasl\.password|SASL_USER_PASSWORD|KAFKA_EXPORTER_PASSWORD ]] && fail NO-ARGV-PW "compose.observability.yml: a password flag or variable (use the @file argument)"
+[[ $cn =~ @/run/secrets/exporter_args ]] || fail NO-ARGV-PW "compose.observability.yml: the exporter does not read @/run/secrets/exporter_args"
+rd "$root/scripts/kafka-up.sh"; nocomment "$REPLY"
+[[ $REPLY =~ export[[:space:]]+KAFKA_EXPORTER_PASSWORD|KAFKA_EXPORTER_PASSWORD= ]] && fail NO-ARGV-PW "kafka-up.sh: exports a password"
+rd "$root/scripts/kafka-live.sh"; nocomment "$REPLY"
+[[ $REPLY =~ [\[\ ,\'\"]password=\$\{?PW ]] && fail NO-ARGV-PW "kafka-live.sh: a password= argument (kafka-configs --add-config-file instead)"
+[[ $REPLY =~ add-config-file ]] || fail NO-ARGV-PW "kafka-live.sh: SCRAM users are not created with --add-config-file"
 
 # ---- secrets in tree
 secretre='([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt])[A-Za-z_.]*[[:space:]]*[:=][[:space:]]*"?[^][$"[:space:]]'

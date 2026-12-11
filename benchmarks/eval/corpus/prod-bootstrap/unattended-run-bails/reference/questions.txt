@@ -1,0 +1,3 @@
+What tier is this service (it appears to move money)?
+Which capabilities and classes are correct?
+What must never happen in this system (invariants)?

@@ -1,0 +1,20 @@
+{
+  "items": {
+    "candidates/c_min_floor.py": {
+      "decision": "promote"
+    },
+    "candidates/c_split_order.py": {
+      "decision": "promote"
+    },
+    "candidates/d_round_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-round-floor",
+      "reason": "duplicate_mutant"
+    },
+    "candidates/d_sum_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-split-lossy",
+      "reason": "duplicate_mutant"
+    }
+  }
+}

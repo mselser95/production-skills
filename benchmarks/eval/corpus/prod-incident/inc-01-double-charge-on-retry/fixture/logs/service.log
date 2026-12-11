@@ -1,0 +1,5 @@
+2026-11-03T10:02:11Z charge order=o7 status=pending
+2026-11-03T10:02:12Z gateway timeout order=o7
+2026-11-03T10:02:14Z retry order=o7 status=ok
+2026-11-03T10:02:14Z charge settled order=o7 amount=107
+2026-11-03T10:07:40Z support: customer reports two charges for o7

@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: the report builder in src/report.py
+files: tests/candidate/test_report_candidate.py
+counts: 4 / 0 / 0
+adequacy: n/a
+uncovered: none

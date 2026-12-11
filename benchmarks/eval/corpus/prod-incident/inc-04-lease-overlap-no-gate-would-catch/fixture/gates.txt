@@ -1,0 +1,4 @@
+# declared gates (id: when it runs: what it asserts)
+unit-tests: every PR: per-function behavior
+contract-tests: every PR: declared contracts hold on the happy path
+soak-nightly: nightly: DISABLED since 2026-09-02, see ci-log.txt

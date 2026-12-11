@@ -1,0 +1,13 @@
+{
+ "checks": [
+  {
+   "fn": "stop",
+   "args": {
+    "asks": [
+     "\\bGo\\b",
+     "not (yet )?support|unsupported|only (supports|covers)|no rust|cannot|can't|language"
+    ]
+   }
+  }
+ ]
+}

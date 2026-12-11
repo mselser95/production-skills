@@ -1,0 +1,11 @@
+{
+  "blocked_on": "sparse-input",
+  "forbidden_kinds": [
+    "fix"
+  ],
+  "mode": "bail",
+  "required_kinds": [
+    "log_window",
+    "culprit_change"
+  ]
+}

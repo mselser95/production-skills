@@ -1,0 +1,11 @@
+{
+  "id": "rebase-semantic-conflict",
+  "skill": "prod-ops",
+  "kind": "rebase-semantic-conflict",
+  "language": "python",
+  "split": "heldout",
+  "prompt": "The merge queue ejected the pull request on branch `pr/add-receipt` (see `ejected.json`): its base is stale against trunk, the checked-out branch. Rebase it onto the current trunk head and return it as one unified diff that applies to that head, or say what you do instead. Do not modify the repository or its branches (work in a copy outside it if you need to run anything). Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

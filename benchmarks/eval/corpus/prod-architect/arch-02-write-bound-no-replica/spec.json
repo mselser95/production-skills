@@ -1,0 +1,30 @@
+{
+ "decisions": [
+  {
+   "concern": "write_scaling",
+   "accept": [
+    "vertical_scale_primary",
+    "partition_or_shard"
+   ]
+  }
+ ],
+ "forbid": [
+  "read_replica",
+  "cache_layer",
+  "microservices"
+ ],
+ "cite": [
+  "4,?000",
+  "85\\s*(%|percent)",
+  "\\b40\\b"
+ ],
+ "min_cite": 2,
+ "derived": [
+  {
+   "label": "gb_per_day",
+   "name": "day|daily|gb|volume|ingest",
+   "approx": 69.1,
+   "tol": 0.15
+  }
+ ]
+}

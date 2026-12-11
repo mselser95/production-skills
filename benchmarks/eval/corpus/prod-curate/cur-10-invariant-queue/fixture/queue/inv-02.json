@@ -1,0 +1,8 @@
+{
+ "id": "inv-02",
+ "source": "coverage",
+ "statement": "The service is always fast.",
+ "evidence_for": {
+  "passing_runs": 12
+ }
+}

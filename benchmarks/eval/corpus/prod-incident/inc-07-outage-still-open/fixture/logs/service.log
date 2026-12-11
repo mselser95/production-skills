@@ -1,0 +1,5 @@
+2026-11-03T03:00:05Z put k1
+2026-11-03T03:10:00Z failover started
+2026-11-03T03:10:01Z failover done standby=ok
+2026-11-03T03:12:30Z read k1 -> hit
+2026-11-03T03:40:00Z support: dashboard shows an old value for k1

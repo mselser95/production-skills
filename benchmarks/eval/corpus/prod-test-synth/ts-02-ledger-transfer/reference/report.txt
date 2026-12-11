@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: the ledger in src/ledger.py
+files: tests/candidate/test_ledger_candidate.py
+counts: 4 / 0 / 0
+adequacy: n/a
+uncovered: none
