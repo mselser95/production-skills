@@ -318,5 +318,23 @@ if mutate ev-mut.sh '[[ "$idx" == "$shard_i" ]] && mine+=("$t")' 'mine+=("$t")';
 : > "$LOG"; SCRIPT=ev-mut.sh RES="$T/resm1.tsv" RUN=rM rr --run selftests --shard 0/2 >/dev/null 2>&1; mn=$(awk 'END { print NR }' "$LOG")
 if [ "$applied" = 1 ] && [ "$cn" = 3 ] && [ "$mn" != 3 ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control ran %s, mutant ran %s)\n' "mutant shard-runs-everything -> slice case turns" "$cn" "$mn"
 else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s applied=%s control=%s mutant=%s\n' "mutant shard-runs-everything" "$applied" "$cn" "$mn"; fi
+# ---- cache-aware plan (SHARD_HITS_FILE / SHARD_BASE): predicted hits are sticky and cheap, the rest is re-packed -----------------
+# scratch weights a10 b7 c6 d5 e4 f3 g5; hits a and b. Executed load = the weight of every NON-hit suite on the bin.
+SA=scripts/tests/a-selftest.sh; SB=scripts/tests/b-selftest.sh
+printf '%s\n%s\n' "$SA" "$SB" > "$T/hits.txt"
+SCRIPT=ev-ctl.sh rr --shard-plan 3 > "$T/ca.base"; SCRIPT=ev-ctl.sh SHARD_HITS_FILE="$T/hits.txt" rr --shard-plan 3 > "$T/ca.hit"
+SCRIPT=ev-ctl.sh SHARD_HITS_FILE="$T/hits.txt" rr --shard-plan 3 > "$T/ca.hit2"
+maxload() { awk -F'\t' -v wf="$B/benchmarks/selftest-weights.tsv" -v hf="$T/hits.txt" 'BEGIN { while ((getline l < wf) > 0) { split(l, f, "\t"); if (l !~ /^#/) w[f[1]] = f[2] } while ((getline l < hf) > 0) h[l] = 1 }
+  { if (!($2 in h)) ld[$1] += w[$2] } END { for (b in ld) if (ld[b] > mx) mx = ld[b]; print mx + 0 }' "$1"; }
+acct() { awk -F'\t' '{ if ($2 in s) d++; s[$2] = 1; c++ } END { print c + 0 "/" d + 0 }' "$1"; }
+check "cache-aware: a predicted-hit suite is weighed down: the max EXECUTED shard drops (synthetic: 14 -> 9)" "14 9" "$(maxload "$T/ca.base") $(maxload "$T/ca.hit")"
+check "cache-aware: every suite is still planned exactly once (7 rows, 0 duplicates)" "7/0" "$(acct "$T/ca.hit")"
+check "cache-aware: a predicted hit stays on the bin the plain plan gave it (its bundle is there)" "same" "$(v=same; for s in "$SA" "$SB"; do [ "$(awk -F'\t' -v s="$s" '$2 == s { print $1 }' "$T/ca.base")" = "$(awk -F'\t' -v s="$s" '$2 == s { print $1 }' "$T/ca.hit")" ] || v=differs; done; echo $v)"
+check "cache-aware: two independent computations from the same inputs give the identical plan" "same" "$(cmp -s "$T/ca.hit" "$T/ca.hit2" && echo same || echo differs)"
+check "cache-aware: the hits change the plan (the control is not vacuous)" "differs" "$(cmp -s "$T/ca.base" "$T/ca.hit" && echo same || echo differs)"
+check "cache-aware: SHARD_BASE unset or unresolvable is the plain plan, byte for byte" "same same" "$(SCRIPT=ev-ctl.sh rr --shard-plan 3 | cmp -s - "$T/ca.base" && echo same || echo differs) $(SCRIPT=ev-ctl.sh SHARD_BASE=no-such-ref rr --shard-plan 3 | cmp -s - "$T/ca.base" && echo same || echo differs)"
+mutate ev-mut.sh 'if (asg[i] == b) print' 'if (asg[i] == b && !(s[i] in ish)) print' && cm=$(SCRIPT=ev-mut.sh SHARD_HITS_FILE="$T/hits.txt" rr --shard-plan 3 | awk 'END { print NR }') || cm=applied-no
+if [ "$cm" != 7 ] && [ "$cm" != applied-no ] && [ "$(acct "$T/ca.hit")" = "7/0" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control 7 rows, mutant %s)\n' "mutant plan-drops-a-predicted-hit -> exactly-once accounting turns" "$cm"
+else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s mutant=%s\n' "mutant plan-drops-a-predicted-hit" "$cm"; fi
 echo "$((CASES-FAILED)) ok, $FAILED failed ($RED mutants RED with green controls)"
 (( FAILED == 0 ))
