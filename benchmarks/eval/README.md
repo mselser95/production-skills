@@ -179,8 +179,7 @@ Still not prevented, on either platform: an agent that deliberately writes code 
 from INSIDE the runner (frame inspection to find the nonce, monkeypatching the test framework), since that code
 and the verdict writer share one process. The defence for that class is reading the answer, or splitting the
 verdict writer out of the process that runs project code (open hypothesis, see
-`notes/papers/2026-12-11-grader-sandboxing.md`). The other graders (prod-implement diffs, prod-test-synth tests,
-prod-incident replays) are not yet sandboxed this way.
+`notes/papers/2026-12-11-grader-sandboxing.md`). The prod-implement grader (`grade_impl.py`) now confines its two code-running steps (hidden tests, cheap gate) the same way through the shared `lib/grader_sandbox.py` (control `EVAL_IMPL_SANDBOX=0`; `grade_impl-selftest.sh` proves a fixture-poisoning trap ACCEPTED off, REJECTED on), with the verdict read from the exit code, not a file. The other graders (prod-test-synth tests, prod-incident replays) are not yet sandboxed this way.
 
 ## Reading the report
 `python3 benchmarks/eval/report.py results.jsonl [--markdown]`

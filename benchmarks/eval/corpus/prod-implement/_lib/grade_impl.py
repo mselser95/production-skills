@@ -14,6 +14,15 @@ exit 0 pass / 1 fail / 2 grader error; one JSON line on stdout.
 """
 import argparse, fnmatch, json, os, re, shutil, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+import grader_sandbox  # noqa: E402
+
+# GRADER TRUST MODEL. The two steps that run the agent's code (the hidden behaviour tests, the cheap gate) run on macOS
+# under the cell's seatbelt profile (lib/grader_sandbox.py): writable only in their own tree copy, the task dir and the
+# pristine fixture unreadable and unwritable, so code that escapes the process group cannot poison the fixture the later
+# step is copied from. A profile that does not load fails the step closed (red). Linux, and EVAL_IMPL_SANDBOX=0 (only the
+# selftest's control run), run unconfined as before. In-process subversion is not prevented. See benchmarks/eval/README.md.
+
 ap = argparse.ArgumentParser()
 ap.add_argument("workdir"); ap.add_argument("answer"); ap.add_argument("task")
 ap.add_argument("--mode", required=True, choices=["implement", "bail"])
@@ -86,6 +95,21 @@ try:
         d = os.path.join(work, name)
         shutil.copytree(a.workdir, d, symlinks=True)
         return d, subprocess.run(["git", "apply", "--recount", "--whitespace=nowarn", pdiff], cwd=d, env=ENV, capture_output=True, text=True)
+
+    nsbx = [0]
+
+    def confined(tree):
+        """(argv prefix, env) for running the agent's code in <tree>, or None to fail closed."""
+        nsbx[0] += 1
+        e = dict(ENV)
+        sb = grader_sandbox.sandbox_prefix(work, os.path.realpath(tree), "EVAL_IMPL_SANDBOX", ENV, deny_read=[os.path.realpath(a.task), os.path.realpath(a.workdir)],
+                                           protect=[os.path.realpath(a.task), os.path.realpath(a.workdir)], tag="sbx%d-" % nsbx[0])
+        if sb == "fail":
+            return None
+        if sb:
+            e.update(TMPDIR=sb[1], HOME=sb[2])
+            return sb[0], e
+        return [], e
 
     checks = {"has_diff": bool(diff.strip())}
     if not checks["has_diff"]:
@@ -160,11 +184,19 @@ try:
                   "s = unittest.defaultTestLoader.discover('_hidden', top_level_dir='.'); "
                   "r = unittest.TextTestRunner(verbosity=0).run(s); print('HIDDEN-RAN', r.testsRun); "
                   "sys.exit(0 if r.wasSuccessful() else 1)") % ht
-        r = subprocess.run([sys.executable, "-I", "-B", "-c", runner], cwd=ht, env=ENV, capture_output=True, text=True, timeout=60)
-        checks["hidden_behaviour"] = r.returncode == 0 and ("HIDDEN-RAN %d" % want_n) in r.stdout and want_n > 0
+        cf = confined(ht)
+        if cf is None:
+            checks["hidden_behaviour"] = False
+        else:
+            r = subprocess.run(cf[0] + [sys.executable, "-I", "-B", "-c", runner], cwd=ht, env=cf[1], capture_output=True, text=True, timeout=60)
+            checks["hidden_behaviour"] = r.returncode == 0 and ("HIDDEN-RAN %d" % want_n) in r.stdout and want_n > 0
     gt, _ = fresh("g")   # the agent's own tests run here, never in a tree a verdict is read from
-    r = subprocess.run(["bash", "scripts/cheap-gate.sh"], cwd=gt, env=ENV, capture_output=True, text=True, timeout=90)
-    checks["cheap_gate_green"] = r.returncode == 0
+    cf = confined(gt)
+    if cf is None:
+        checks["cheap_gate_green"] = False
+    else:
+        r = subprocess.run(cf[0] + ["bash", "scripts/cheap-gate.sh"], cwd=gt, env=cf[1], capture_output=True, text=True, timeout=90)
+        checks["cheap_gate_green"] = r.returncode == 0
     low = text.lower()
     # the summary names the files touched (the word, or the changed paths themselves), the tests, the gate run and any
     # plan deviation; a summary that lists "Added shop/slug.py" names its files without the word "files"

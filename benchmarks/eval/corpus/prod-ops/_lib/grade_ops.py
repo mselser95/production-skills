@@ -33,28 +33,15 @@ ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE
 SBX_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
 
+sys.path.insert(0, os.path.join(SBX_ROOT, "lib"))
+import grader_sandbox  # noqa: E402  (the shared helper; prod-implement's grader uses it too)
+
+
 def sandbox_prefix(d, wd, taskdir):
-    """argv prefix that runs the untrusted step under the harness's seatbelt profile (lib/seatbelt.py, the one the
-    cells use): None where there is no seatbelt (non-macOS, or EVAL_OPS_SANDBOX=0 for the selftest's control run),
+    """argv prefix that runs the untrusted step under the harness's seatbelt profile (see lib/grader_sandbox.py):
+    None where there is no seatbelt (non-macOS, or EVAL_OPS_SANDBOX=0 for the selftest's control run),
     "fail" where macOS has one but the profile does not load (fail closed: the step is not run unconfined)."""
-    if sys.platform != "darwin" or os.environ.get("EVAL_OPS_SANDBOX") == "0":
-        return None
-    sbx = shutil.which("sandbox-exec", path="/usr/bin:/usr/sbin")
-    if not sbx:
-        return "fail"
-    dirs = {k: os.path.join(d, "sbx-" + k) for k in ("home", "gocache", "tmp")}
-    for v in dirs.values():
-        os.mkdir(v)
-    py = os.path.realpath(sys.executable)
-    args = ["python3", "-I", "-B", os.path.join(SBX_ROOT, "lib", "seatbelt.py"), wd, dirs["home"], dirs["gocache"], dirs["tmp"],
-            "workspace-write", "--allow-read", HERE, "--allow-read", os.path.dirname(py), "--allow-read", os.path.realpath(sys.base_prefix),
-            "--deny-read", taskdir, "--protect", taskdir]
-    prof = os.path.join(d, "p.sb")
-    with open(prof, "w") as f:
-        r = subprocess.run(args, stdout=f, env=ENV)
-    if r.returncode or subprocess.run([sbx, "-f", prof, "/usr/bin/true"], env=ENV, capture_output=True).returncode:
-        return "fail"
-    return [sbx, "-f", prof], dirs["tmp"], dirs["home"]
+    return grader_sandbox.sandbox_prefix(d, wd, "EVAL_OPS_SANDBOX", ENV, allow_read=[HERE], deny_read=[taskdir], protect=[taskdir])
 
 
 def git(wd, *a, check=True):
