@@ -540,14 +540,15 @@ if grep -q 'DRIFT: orders.created.v1 retention.ms' <<<"$dout"; then ok "out-of-b
 bash bootstrap/apply.sh apply dev && bash bootstrap/apply.sh drift dev >/dev/null && ok "apply heals the drift" || bad "heal"
 
 # 4. users: svc-orders (producer), svc-billing (consumer), svc-intruder (valid user, no ACL)
-declare -A PW
+# per-user passwords in PW_<user, - -> _> (bash 3.2 has no associative arrays)
+pwget() { local v="PW_${1//-/_}"; printf '%s' "${!v}"; }
 for u in svc-orders svc-billing svc-intruder; do
-  PW[$u]="$(head -c 30 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+  printf -v "PW_${u//-/_}" '%s' "$(head -c 30 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
   # The password travels on stdin into a 0600 file on the container's tmpfs and kafka-configs reads it with --add-config-file: it is on no argv (host or container).
   # Value form in a file is `SCRAM-SHA-512=password=<pw>` (the brackets of --add-config are stripped by its parser; a file value is not parsed that way).
   # Docs: https://kafka.apache.org/documentation/#security_sasl_scram_credentials  (UNPROVEN in the image: a live run must show the user authenticates, see section 4 below)
   docker exec -i "$C" sh -c "umask 077; cat > /tmp/add-$u.properties" >/dev/null 2>&1 <<EOP || bad "write credential file $u"
-SCRAM-SHA-512=password=${PW[$u]}
+SCRAM-SHA-512=password=$(pwget "$u")
 EOP
   tool "kafka-configs.sh $BS $ADM --alter --entity-type users --entity-name $u --add-config-file /tmp/add-$u.properties" >/dev/null 2>&1 || bad "create user $u"
   docker exec "$C" rm -f "/tmp/add-$u.properties" >/dev/null 2>&1
@@ -562,7 +563,7 @@ ssl.truststore.location=/etc/kafka/tls/truststore.p12
 ssl.truststore.password=$(cat secrets/kafka_tls_password)
 EOP
 }
-for u in svc-orders svc-billing svc-intruder; do mkprops "$u" "$u" "${PW[$u]}"; done
+for u in svc-orders svc-billing svc-intruder; do mkprops "$u" "$u" "$(pwget "$u")"; done
 mkprops svc-orders-wrongpw svc-orders "not-the-password"
 produce() { # produce <props> <extra producer args...> ; stdin = records
   local p="$1"; shift
