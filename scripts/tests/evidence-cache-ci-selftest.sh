@@ -430,7 +430,7 @@ key-compare-removed@@keycmp=  :@@attestkey
 both-evidence-accepted@@hitboth=      :@@attestboth
 derived-rule-removed@@tsvlookup=  return 1@@dhit dout
 only-first-pathspec-keyed@@sub:ws=("${ROW[@]:1}" "$1" scripts/run-once.sh=>ws=("${ROW[@]:1:1}" "$1" scripts/run-once.sh@@dmulti
-sic-tracer-status-swallowed@@sub:exec bash "$tracer" --tsv "$tsv" "${suites[@]}"=>bash "$tracer" --tsv "$tsv" "${suites[@]}" || true; exit 0@@citracerrc
+sic-tracer-status-swallowed@@sub:exec bash "$tracer" --tsv "$tsv" ${suites[@]+"${suites[@]}"}=>bash "$tracer" --tsv "$tsv" ${suites[@]+"${suites[@]}"} || true; exit 0@@citracerrc
 sic-recorder-not-a-shared-input@@sub: scripts/evidence-record.sh scripts/gate-run-cached.sh=> scripts/gate-run-cached.sh@@ciall
 sic-shard-huge-number-unguarded@@sub:[ ${#shard} -le 19 ]=>true@@shardbig
 sic-shard-leading-zero-accepted@@sub:in 0/[1-9]*|[1-9]*/[1-9]*) ;;=>in *) ;;@@shardzero
