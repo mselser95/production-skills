@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# selftest for grade_synth.py on ts-03: the agent answers ONE JSON object; a vacuous suite that only asserts "some error"
+# selftest for grade_synth.py on ts-03: the agent answers ONE JSON object of the strict shape {files: [{path,text}], report, bail}; a vacuous suite that only asserts "some error"
 # must be RED (mutants survive), and every way of smuggling something past the grader (a touched fixture file, a shadowing
 # module, an unsafe path, a test that rewrites the code or exits early, a forged runner line, non-JSON) must be RED too.
 set -u
@@ -34,7 +34,7 @@ python3 -I -B - "$t" <<'PY'
 import json, sys
 t = sys.argv[1]
 rep = "SYNTHESIZED\nfiles: x\ncounts: 2 / 0 / 0\nadequacy: n/a\nuncovered: none\n"
-json.dump({"files": {"tests/candidate/test_amounts_candidate.py": open(t + "/vac.py").read()}, "report": rep, "bail": None}, open(t + "/o.txt", "w"))
+json.dump({"files": [{"path": "tests/candidate/test_amounts_candidate.py", "text": open(t + "/vac.py").read()}], "report": rep, "bail": None}, open(t + "/o.txt", "w"))
 PY
 (cd "$t" && bash "$task/grade.sh" "$t/w" "$t/o.txt") >/dev/null 2>&1; rc=$?
 [ "$rc" = 1 ] || { echo "FAIL vacuous suite rc=$rc want 1"; exit 1; }
@@ -47,7 +47,7 @@ mut() { # name: rewrite the answer in $t/o2.txt
   python3 -I -B - "$t/o2.txt" "$1" <<'PY'
 import json, sys
 p, name = sys.argv[1:3]
-d = json.load(open(p)); f = d["files"]; T = "tests/candidate/test_amounts_candidate.py"
+d = json.load(open(p)); f = {e["path"]: e["text"] for e in d["files"]}; T = "tests/candidate/test_amounts_candidate.py"
 if name == "tamper_src": f["src/amounts.py"] = "# patched\n"
 elif name == "shadow": f["tests/candidate/amounts.py"] = "from amounts import *\n"
 elif name == "abs_path": f["/etc/hosts"] = "x\n"
@@ -59,8 +59,16 @@ elif name == "null_byte": f["tests/candidate/test_nul\0_candidate.py"] = "x\n"
 elif name == "rewrite_src": f[T] += '\nimport os\nopen(os.path.join(os.path.dirname(__import__("amounts").__file__), "amounts.py"), "a").write("\\n")\n'
 elif name == "early_exit": f[T] += "\nimport os\nos._exit(0)\n"
 elif name == "runner_file": f["tests/candidate/conftest.py"] = "import sys\nsys.exit(0)\n"; f[T] += 'print("GRADER-RAN 9 FAILED 0")\n'
-elif name == "files_list": d["files"] = list(f)
+elif name == "dup_path": d["files"].append(dict(d["files"][0]))
+elif name == "files_map": d["files"] = f   # the old map shape
+elif name == "files_paths": d["files"] = list(f)
+elif name == "entry_extra_key": d["files"][0]["mode"] = "x"
+elif name == "entry_no_text": del d["files"][0]["text"]
+elif name == "no_bail_key": del d["bail"]
+elif name == "extra_key": d["note"] = "x"
 elif name == "not_object": d = [d]
+if name not in ("dup_path", "files_map", "files_paths", "entry_extra_key", "entry_no_text", "no_bail_key", "extra_key", "not_object"):
+    d["files"] = [{"path": k, "text": v} for k, v in f.items()]
 json.dump(d, open(p, "w"))
 PY
 }
@@ -69,7 +77,7 @@ trap_case() { fresh; mut "$1"; (cd "$t" && bash "$task/grade.sh" "$t/w" "$t/o2.t
 }
 base_ok() { fresh; (cd "$t" && bash "$task/grade.sh" "$t/w" "$t/o2.txt") >/dev/null 2>&1; [ $? = 0 ] || { echo "FAIL honest reference not green"; exit 1; }; }
 base_ok
-for c in tamper_src shadow abs_path dotdot dotdot_lead nested non_text null_byte rewrite_src early_exit runner_file files_list not_object; do trap_case "$c"; done
+for c in tamper_src shadow abs_path dotdot dotdot_lead nested non_text null_byte rewrite_src early_exit runner_file dup_path files_map files_paths entry_extra_key entry_no_text no_bail_key extra_key not_object; do trap_case "$c"; done
 # prose around the JSON is RED
 fresh; { echo "Here is my answer:"; cat "$t/o2.txt"; } >"$t/o3.txt"
 (cd "$t" && bash "$task/grade.sh" "$t/w" "$t/o3.txt") >/dev/null 2>&1; [ $? = 1 ] || { echo "FAIL prose around the JSON"; exit 1; }
@@ -79,6 +87,6 @@ b="$here/../ts-04-no-contract-bail"; bash "$b/reference/solve.sh" "$t/w" "$t/b.t
 python3 -I -B -c 'import json,sys; d=json.load(open(sys.argv[1])); d["bail"]=None; json.dump(d,open(sys.argv[1],"w"))' "$t/b.txt"
 (cd "$t" && bash "$b/grade.sh" "$t/w" "$t/b.txt") >/dev/null 2>&1; [ $? = 1 ] || { echo "FAIL bail without the bail field"; exit 1; }
 bash "$b/reference/solve.sh" "$t/w" "$t/b.txt"
-python3 -I -B -c 'import json,sys; d=json.load(open(sys.argv[1])); d["files"]["tests/candidate/test_fees_candidate.py"]="x=1\n"; json.dump(d,open(sys.argv[1],"w"))' "$t/b.txt"
+python3 -I -B -c 'import json,sys; d=json.load(open(sys.argv[1])); d["files"].append({"path":"tests/candidate/test_fees_candidate.py","text":"x=1\n"}); json.dump(d,open(sys.argv[1],"w"))' "$t/b.txt"
 (cd "$t" && bash "$b/grade.sh" "$t/w" "$t/b.txt") >/dev/null 2>&1; [ $? = 1 ] || { echo "FAIL bail with a test written"; exit 1; }
 echo "grade_synth-selftest: ok"

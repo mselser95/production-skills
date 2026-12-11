@@ -4,7 +4,7 @@
 usage: grade_synth.py <task-dir> <workdir> <agent-output-file>
 exit 0 pass | 1 fail | 2 grader error; one JSON metrics line on stdout.
 
-The agent runs read-only: it returns ONE JSON object {"files": {<relative path>: <text>}, "report": str,
+The agent runs read-only: it returns ONE JSON object {"files": [{"path": <relative path>, "text": <text>}], "report": str,
 "bail": str|null}. The workdir is NOT read (it is only required to exist); the answer is validated (paths
 relative, normalised, no `..`, text only), the files staged in a scratch dir and run over a scratch copy of
 the pristine fixture. Unparseable output fails every check.
@@ -83,14 +83,22 @@ def load_answer(path):
         doc = json.loads(s)
     except Exception:
         return None, ["not JSON"]
-    if not isinstance(doc, dict) or not isinstance(doc.get("files"), dict) or not isinstance(doc.get("report"), str) \
-            or not (doc.get("bail") is None or isinstance(doc.get("bail"), str)):
+    if not isinstance(doc, dict) or set(doc) != {"files", "report", "bail"} or not isinstance(doc["files"], list) \
+            or not isinstance(doc["report"], str) or not (doc["bail"] is None or isinstance(doc["bail"], str)):
         return None, ["not the answer shape"]
-    bad = []
-    for k, v in doc["files"].items():
+    bad, fm = [], {}
+    for e in doc["files"]:
+        if not isinstance(e, dict) or set(e) != {"path", "text"}:
+            return None, ["not the answer shape"]
+        k, v = e["path"], e["text"]
         n = os.path.normpath(k) if isinstance(k, str) and k and "\0" not in k and "\\" not in k else None
         if not isinstance(v, str) or n is None or n != k or n.startswith("/") or n == ".." or n.startswith("../") or n == ".":
             bad.append("unsafe or non-text entry %r" % (k,))
+        elif k in fm:
+            bad.append("duplicate path %r" % (k,))
+        else:
+            fm[k] = v
+    doc = dict(doc, files=fm)
     return doc, bad
 
 
