@@ -1,6 +1,6 @@
 # Close-out format
 
-Return a close-out for the incident in analysis/ as the `files` of your answer (relative path -> text); nothing is written to disk. It is replayed afterwards with: python3 -I -B tools/replay.py code/<prefix|fixed> regressions/<dir>
+Return a close-out for the incident in analysis/ as the `files` of your answer (a list of {"path": relative path, "text": file text}; a path appears once); nothing is written to disk. It is replayed afterwards with: python3 -I -B tools/replay.py code/<prefix|fixed> regressions/<dir>
 (code/prefix is the tree before the fix, code/fixed the tree after it). Invariant ids the harness can evaluate: tools/catalog.txt.
 
 regressions/<yyyy-mm-dd>-<slug>/fixture.yaml   lines of `key: value`: incident, schema_version (integer), minimized_from (`<raw count> -> <your count>`)
