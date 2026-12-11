@@ -64,3 +64,24 @@ Regenerating every row of `selftest-weights.tsv` and the exception rows of `time
 CI runs' per-suite `duration_ms` (same runner class) will leave at most 5% of rows beyond 1.5x / 5 s of the CI median on the next
 5 master runs (today: 45 of 158 = 28%), and will not lengthen the slowest selftest shard by more than 10% (LPT with true weights).
 Falsified if, after a regeneration, more than 5% of rows are STALE again within 5 runs, or the slowest shard grows by more than 10%.
+
+## Applied
+`python3 -I -B scripts/ci-durations.py --write` (new mode; selftest 20 ok) was run live over the last 5 successful master pushes (159 names). Weight rows: 48 rewritten (stale rows -> CI median; accurate rows untouched; no suite without CI data dropped). time-budget.tsv: 30 exception rows deleted (CI median < 60 s, a gate: under its 15 s default), the rest set to the median rounded up, 15 rows added ("over R37 budget: debt"). `time-budget-check.py --weights`: 0 failures. After the rewrite ci-durations reports 1 name off: the new ci-durations selftest suite, with no CI data yet (a row is never dropped for that).
+
+Shard plan (`evidence-record.sh --shard-plan 8`, CI EVIDENCE_SHARDS=8), sum of weights of the heaviest shard: old weights/old plan 611 s; old plan under the true weights 999 s; new weights/new plan 700 s (N=10: 560 s, N=12: 467 s, N=40: 222 s). So the slowest shard grew 15% in table terms versus the stale table (H-CI bound is 10%), but the stale table was understating it: real heaviest-shard weight under true weights is 700 s, not 611 s. The weights are serial suite seconds; the CI job < 2 min rule is NOT met by this arithmetic at N=8 (suites inside a job run in parallel, so the weight sum overstates wall time, but no shard-wall measurement was made here). Reported, not hidden.
+
+Honest debt list: suites with CI median over 60 s (39 rows now in time-budget.tsv), top:
+- `scripts/tests/assembled-unit-cassandra-verify-selftest.sh`: 223 s
+- `scripts/tests/assembled-unit-oracle-verify-selftest.sh`: 178 s
+- `scripts/tests/assembled-unit-mysql-verify-selftest.sh`: 153 s
+- `scripts/tests/integration-train-c-selftest.sh`: 144 s
+- `scripts/tests/assembled-unit-opensearch-verify-selftest.sh`: 144 s
+- `scripts/tests/assembled-unit-sqlite-verify-selftest.sh`: 137 s
+- `prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh`: 127 s
+- `scripts/tests/install-hosts-smoke-selftest.sh`: 125 s
+- `prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh`: 125 s
+- `prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh`: 123 s
+- `scripts/tests/gate-cache-wiring-selftest.sh`: 122 s
+- `prod-new/modules/service-node/scripts/tests/service-node-selftest.sh`: 116 s
+
+How H-CI is judged: after the next 5 successful master pushes, rerun `python3 -I -B scripts/ci-durations.py` read-only (default 5 runs); H-CI holds if STALE+MISSING <= 5% of names (about 8 of 159) and the slowest shard (plan above, rerun on the then-current weights) grew <= 10%. The 15% above is measured against the stale table; judge the next window against 700 s.

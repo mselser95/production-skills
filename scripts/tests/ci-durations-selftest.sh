@@ -55,5 +55,27 @@ cmp -s "$script" "$tmp/mut.py" && fail "mutation did not change the script (stal
 out=$(run); rc=$?; expect "real script flags the stale row" 1 "STALE" "$rc" "$out"
 out=$(run "$tmp/mut.py"); rc=$?; expect "mutation: no comparison reports the stale row ok" 0 "0 STALE/MISSING" "$rc" "$out"
 
+# --write: stale row updated, accurate row kept, a suite no run measured kept, comments kept, over-60 suite gets a debt row
+mkdir -p "$tmp/w/benchmarks"
+printf '# wcomment\nstale-selftest.sh\t100\naccurate-selftest.sh\t40\ngone-selftest.sh\t30\nbig-selftest.sh\t70\n' > "$tmp/w/benchmarks/selftest-weights.tsv"
+printf '# bcomment\n*gate\t15\n*suite\t60\nstale-selftest.sh\t100\treason\ngone-selftest.sh\t90\tkept\n' > "$tmp/w/benchmarks/time-budget.tsv"
+cat > "$tmp/wfx.json" <<'JSON'
+{"runs":[
+ {"id":"1","durations":{"selftest:stale-selftest.sh":20,"selftest:accurate-selftest.sh":38,"selftest:big-selftest.sh":99}},
+ {"id":"2","durations":{"selftest:stale-selftest.sh":21,"selftest:accurate-selftest.sh":41,"selftest:big-selftest.sh":100.2}},
+ {"id":"3","durations":{"selftest:stale-selftest.sh":19,"selftest:accurate-selftest.sh":40,"selftest:big-selftest.sh":101}}]}
+JSON
+out=$(python3 -I -B "$script" --root "$tmp/w" --fixture "$tmp/wfx.json" --write 2>&1); rc=$?
+wt=$(cat "$tmp/w/benchmarks/selftest-weights.tsv"); bt=$(cat "$tmp/w/benchmarks/time-budget.tsv")
+expect "--write exits 0 and counts rows" 0 "changed 3 row(s), 1 added" "$rc" "$out"
+expect "--write updates a stale weight row to the median" 0 $'stale-selftest.sh\t20' 0 "$wt"
+expect "--write leaves an accurate row alone" 0 $'accurate-selftest.sh\t40' 0 "$wt"
+expect "--write never drops a suite without CI data" 0 $'gone-selftest.sh\t30' 0 "$wt"
+expect "--write keeps comments" 0 "# wcomment" 0 "$wt"
+expect "--write deletes an exception whose median is under 60 s" 0 "# bcomment" 0 "$bt"
+[[ "$bt" != *"stale-selftest.sh"* ]] && pass || fail "--write kept a budget row for a suite under 60 s"
+expect "--write keeps a budget row with no CI data" 0 $'gone-selftest.sh\t90' 0 "$bt"
+expect "--write adds a debt row for a suite over 60 s" 0 $'big-selftest.sh\t101\tover R37 budget: debt' 0 "$bt"
+
 printf '%d ok\n' "$ok"
 [[ "$bad" -eq 0 ]] || { printf '%d FAILED\n' "$bad"; exit 1; }

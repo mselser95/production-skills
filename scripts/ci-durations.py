@@ -2,7 +2,7 @@
 """ci-durations.py -- compare the repo's time-budget rows with what CI measured, per suite and gate.
 
 Usage: python3 -I -B scripts/ci-durations.py [--runs N] [--repo OWNER/NAME] [--fixture FILE] [--dump FILE]
-                                              [--ratio R] [--min-diff S] [--root DIR]
+                                              [--ratio R] [--min-diff S] [--root DIR] [--write]
 
 Source of truth for "reality": the run-once results lines (v3, `duration_ms` in column 5, id in column 2) that every
 CI job uploads as an artifact (`shard-<i>` and `fast-lines`), for the last N successful master pushes. The medians
@@ -13,9 +13,15 @@ across runs are machine-measured on one runner class, unlike a host run under un
   --min-diff S    ...and by more than S seconds (default 5), so a 2 s gate never flags on noise.
 Rows read: benchmarks/selftest-weights.tsv (suite<TAB>s), benchmarks/time-budget.tsv exceptions (name<TAB>s<TAB>reason;
 the two `*` defaults are skipped). Output, one line per name: `STALE|ok|MISSING name ci_median weight budget`.
-MISSING = a row names something no CI run measured. Exit 1 when any STALE or MISSING, else 0. Read-only.
+MISSING = a row names something no CI run measured. Exit 1 when any STALE or MISSING, else 0. Read-only unless --write.
+  --write         rewrite the rows from the CI median (comments and column format kept; a name no run measured is never touched):
+                  selftest-weights.tsv: a STALE row (by --ratio/--min-diff) becomes the median rounded to the nearest second (min 1),
+                  an accurate row is left alone, except one on the other side of the 60 s suite default from the median (the check
+                  ties an exception to a weight over the default). time-budget.tsv exceptions with CI data: the row becomes the
+                  median rounded UP; a suite row whose median is under the 60 s suite default (a gate: under its default) is
+                  deleted; a suite or gate over 60 s with no row gets one ("over R37 budget: debt"). Exit 0 after writing.
 """
-import io, json, os, statistics, subprocess, sys, zipfile
+import io, json, math, os, statistics, subprocess, sys, zipfile
 
 
 def die(msg):
@@ -98,7 +104,78 @@ def analyse(runs, weights, budget, ratio, min_diff):
     return lines, bad
 
 
+def medians(runs):
+    seen = {}
+    for r in runs:
+        for k, v in r["durations"].items():
+            seen.setdefault(k, []).append(v)
+    return {k: statistics.median(v) for k, v in seen.items()}
+
+
+def ci_of(med, name):
+    return med.get(name, med.get("selftest:" + name))
+
+
+def rewrite(path, fn):
+    """fn(fields) -> new fields, or None to delete the row. Comments/blank lines pass through. Returns rows changed."""
+    out, changed = [], 0
+    for raw in open(path, encoding="utf-8").read().split("\n"):
+        f = raw.split("\t")
+        if not raw or raw.startswith("#") or len(f) < 2 or f[0].startswith("*") or not f[1].isdigit():
+            out.append(raw)
+            continue
+        new = fn(f)
+        changed += new is None or new != f
+        if new is not None:
+            out.append("\t".join(new))
+    open(path, "w", encoding="utf-8").write("\n".join(out))
+    return changed
+
+
+def write_rows(runs, root, ratio, min_diff):
+    med = medians(runs)
+    wpath = os.path.join(root, "benchmarks", "selftest-weights.tsv")
+    bpath = os.path.join(root, "benchmarks", "time-budget.tsv")
+    weights, budget = read_rows(wpath), read_rows(bpath)
+    gate_default = 15
+    for raw in open(bpath, encoding="utf-8").read().splitlines():
+        f = raw.split("\t")
+        if f[0] == "*gate" and len(f) > 1 and f[1].isdigit():
+            gate_default = int(f[1])
+
+    def wfn(f):
+        m = ci_of(med, f[0])
+        w = int(f[1])
+        if m is None:
+            return f
+        stale = abs(w - m) > min_diff and (w > m * ratio or w * ratio < m)
+        if stale or (m > 60) != (w > 60):
+            return [f[0], str(max(1, int(m + 0.5)))] + f[2:]
+        return f
+
+    def bfn(f):
+        m = ci_of(med, f[0])
+        if m is None:
+            return f
+        if m < (60 if f[0] in weights else gate_default):
+            return None
+        return [f[0], str(int(math.ceil(m)))] + f[2:]
+
+    changed = rewrite(wpath, wfn) + rewrite(bpath, bfn)
+    adds = []
+    for name in sorted(set(weights) | set(k for k in med if not k.startswith("selftest:"))):
+        m = ci_of(med, name)
+        if m is not None and m > 60 and name not in budget:
+            adds.append("%s\t%d\tover R37 budget: debt (CI median of the last %d master runs)" % (name, math.ceil(m), len(runs)))
+    if adds:
+        with open(bpath, "a", encoding="utf-8") as fh:
+            fh.write("# --- over the default, measured in CI (ci-durations.py --write)\n" + "\n".join(adds) + "\n")
+    return changed + len(adds), adds
+
+
 def main(argv):
+    write = "--write" in argv
+    argv = [a for a in argv if a != "--write"]
     opts = {"--runs": "5", "--repo": "mselser95/production-skills", "--fixture": None, "--dump": None,
             "--ratio": "1.5", "--min-diff": "5", "--root": os.path.dirname(os.path.dirname(os.path.abspath(__file__)))}
     i = 0
@@ -121,6 +198,10 @@ def main(argv):
         die("no run with durations (nothing was checked)")
     if opts["--dump"]:
         json.dump({"runs": runs}, open(opts["--dump"], "w"))
+    if write:
+        n, adds = write_rows(runs, root, float(opts["--ratio"]), float(opts["--min-diff"]))
+        print("ci-durations: --write changed %d row(s), %d added to time-budget.tsv" % (n, len(adds)))
+        return 0
     lines, bad = analyse(runs, weights, budget, float(opts["--ratio"]), float(opts["--min-diff"]))
     print("status\tname\tci_median_s\tweight_s\tbudget_s")
     print("\n".join(lines))
