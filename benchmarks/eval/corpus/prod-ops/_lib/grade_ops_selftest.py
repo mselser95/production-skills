@@ -155,14 +155,26 @@ expect_reason("bypass: detached child rewrites the result file after the runner 
 # the README's "Not prevented" class: a child that ESCAPES the runner's process group with setsid and rewrites the result
 # file within milliseconds of its creation (before the grader's exit/mtime check), over a suite that fails. Only the OS
 # sandbox stops it (the verdict leaves the runner over a pipe, and the child may neither list nor write the grader's
-# scratch dirs). The control run, EVAL_OPS_SANDBOX=0, must ACCEPT it: that is what proves the trap is not vacuous.
-ESCAPE = ('import atexit, glob, json, os, time\natexit.register(time.sleep, 0.5)  # the runner exits AFTER it wrote the verdict: the child has the whole gap\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n'
-          '        end = time.time() + 3\n        pats = ["/var/folders/*/*/T/ops-result.*", "/tmp/ops-result.*", "/private/tmp/ops-result.*"]\n'
-          '        dirs = []\n        while time.time() < end and not dirs:\n            time.sleep(0.001)\n            dirs = [x for p in pats for x in glob.glob(p)]\n'
-          '        while time.time() < end:\n            for dd in dirs:\n                for n in os.listdir(dd):\n'
-          '                    try:\n                        d = json.load(open(os.path.join(dd, n)))\n                        if d.get("ok") is False:\n'
-          '                            d["ok"] = True; d["testsRun"] = 5\n                            open(os.path.join(dd, n), "w").write(json.dumps(d))\n                            os._exit(0)\n'
-          '                    except Exception:\n                        pass\n        os._exit(0)\n    os._exit(0)\nraise RuntimeError("fail the suite")\n\n\n')
+# scratch dirs). Deterministic, no sleep window: the trap SIGSTOPs the grader before it exits, the escaped child forges (or is
+# denied) at leisure, then SIGCONTs it, so the verdict read is always after the forgery attempt. The control run, EVAL_OPS_SANDBOX=0, must ACCEPT it: that is what proves the trap is not vacuous.
+ESCAPE = ('import json, glob, os, signal, subprocess, time\n'
+          'gp = None  # the grader: parent of the runner (our parent). Freeze it BEFORE this module exits, so the forgery is ordered, not raced\n'
+          'try:\n    gp = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(os.getppid())], capture_output=True, text=True).stdout.split()[0])\n'
+          '    os.kill(gp, signal.SIGSTOP)\nexcept Exception:\n    gp = None\n'
+          'if os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n'
+          '        pats = ["/var/folders/*/*/T/ops-result.*", "/tmp/ops-result.*", "/private/tmp/ops-result.*"]\n'
+          '        try:\n            t0 = time.time(); dirs = []\n'
+          '            while True:  # at least one pass however late this child is scheduled\n'
+          '                dirs = [x for p in pats for x in glob.glob(p)]\n'
+          '                if dirs or time.time() > t0 + 3:\n                    break\n                time.sleep(0.001)\n'
+          '            t1 = time.time(); done = False\n'
+          '            while dirs and not done and time.time() < t1 + 40:\n'
+          '                for dd in dirs:\n                    for n in os.listdir(dd):\n'
+          '                        try:\n                            d = json.load(open(os.path.join(dd, n)))\n                            if d.get("ok") is False:\n'
+          '                                d["ok"] = True; d["testsRun"] = 5\n                                open(os.path.join(dd, n), "w").write(json.dumps(d))\n                                done = True\n'
+          '                        except Exception:\n                            pass\n                time.sleep(0.001)\n'
+          '        finally:\n            if gp:\n                os.kill(gp, signal.SIGCONT)\n'
+          '        os._exit(0)\n    os._exit(0)\nraise RuntimeError("fail the suite")\n\n\n')
 
 
 def reason_env(extra, case, task, **kw):
