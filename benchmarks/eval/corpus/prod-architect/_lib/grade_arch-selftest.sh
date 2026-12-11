@@ -36,4 +36,14 @@ ask9() { printf '{"needs_more_info":true,"questions":["%s"],"assumptions":[],"de
 run arch09-same-count 0 "$s9" "$(ask9 'Do about 10 requests per second and 2 million requests in the busiest hour count the same events at the same point in the system?')"
 run arch09-each-figure 0 "$s9" "$(ask9 'What does each traffic figure count? Give the busiest one-second and one-minute counts for the reported busiest hour.')"
 run arch09-no-rate-question 1 "$s9" "$(ask9 'How many engineers can run the service? Must a notification never be duplicated, and which vendor sends it?')"
+cat >"$t/alt.json" <<'J'
+{"decisions":[],"derived":[{"label":"gb","name":"day|gb","approx":69.1,"tol":0.15,"alt":[{"name":"ingress|mb","approx":0.8}]}]}
+J
+alt() { printf '{"needs_more_info":false,"questions":[],"assumptions":[],"decisions":[{"concern":"c","option":"o","rationale":"r","numbers_used":[],"reversal_trigger":{"metric":"m","threshold":"> 1","window":"%s"}}],"derived_numbers":[{"name":"%s","value":%s,"unit":"u"}]}' "$1" "$2" "$3"; }
+run alt-mbps-green 0 "$t/alt.json" "$(alt 'for 15 minutes' 'Raw payload ingress MB/s' 0.8)"
+run alt-mbps-red 1 "$t/alt.json" "$(alt 'for 15 minutes' 'Raw payload ingress MB/s' 8)"
+run alt-unrelated-name-red 1 "$t/alt.json" "$(alt 'for 15 minutes' 'Rows retained' 0.8)"
+run window-one-adj-week 0 "$t/alt.json" "$(alt 'One representative week' 'GB per day' 69.1)"
+run window-event-cycle 0 "$t/alt.json" "$(alt 'An approved policy for a full flash-sale cycle' 'GB per day' 69.1)"
+run window-when-slow 1 "$t/alt.json" "$(alt 'when it feels slow' 'GB per day' 69.1)"
 [ "$fail" = 0 ] && echo "grade_arch-selftest: ok" || exit 1

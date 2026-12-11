@@ -11,7 +11,8 @@ import json, re, sys
 
 
 BOUNDED = re.compile(r"\d|\b(any|each|every|daily|weekly|hourly|monthly|quarterly|per|from|after|until|during|within)\b"
-                     r"|\b(a|an|one|the)[\s-]+(second|minute|hour|day|week|fortnight|month|quarter|year|release)\b"
+                     r"|\b(a|an|one|the)[\s-]+(\w+[\s-]+){0,2}(second|minute|hour|day|week|fortnight|month|quarter|year|release)\b"
+                     r"|\b(cycle|drill|trial|test|run|incident|sale)s?\b"
                      r"|\b(two|three|four|five|six|seven|eight|nine|ten|next|before)\b", re.I)
 
 def load(path):
@@ -83,7 +84,14 @@ def main():
         for dv in spec.get("derived", []):
             m = [x for x in a.get("derived_numbers", []) if isinstance(x, dict) and re.search(dv["name"], str(x.get("name", "")), re.I)
                  and isinstance(x.get("value"), (int, float)) and not isinstance(x.get("value"), bool)]
+            # `alt`: the same quantity in another unit or window (e.g. 0.8 MB/s for 69.1 GB/day; a working-day mean beside the
+            # 24-hour mean) -- each {"name": regex, "approx": n} is judged with the same tolerance on its own name match
             checks["derived_" + dv["label"]] = any(abs(x["value"] - dv["approx"]) <= dv["tol"] * abs(dv["approx"]) for x in m)
+            for alt in dv.get("alt", []):
+                checks["derived_" + dv["label"]] |= any(
+                    re.search(alt["name"], str(x.get("name", "")), re.I) and isinstance(x.get("value"), (int, float))
+                    and not isinstance(x.get("value"), bool) and abs(x["value"] - alt["approx"]) <= dv["tol"] * abs(alt["approx"])
+                    for x in a.get("derived_numbers", []) if isinstance(x, dict))
     ok = all(checks.values())
     print(json.dumps({"found": int(ok), "checks": checks, "wrong_defaults": bad, "false_positives": len(bad)}))
     return 0 if ok else 1

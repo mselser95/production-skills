@@ -22,7 +22,13 @@
    "label": "avg_rps",
    "name": "avg|average|rps|rate|qps|per.?sec",
    "approx": 17.4,
-   "tol": 0.2
+   "tol": 0.2,
+   "alt": [
+    {
+     "name": "avg|average|mean|rps|rate|qps|per.?sec",
+     "approx": 52.1
+    }
+   ]
   }
  ]
 }
