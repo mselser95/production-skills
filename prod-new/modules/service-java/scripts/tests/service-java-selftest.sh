@@ -32,14 +32,19 @@ bad() { failed=$((failed + 1)); echo "FAIL $1"; }
 U="$W/u0"
 # sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (bash 3.2's ${t/"old"/new} is pathologically slow on file-sized texts under UTF-8; prefix/suffix cuts are not).
 sub1_() { case $1 in *"$2"*) REPLY=${1%%"$2"*}$3${1#*"$2"};; *) REPLY=$1;; esac; }
-# suball_ <text> <old> <new>: the same for every occurrence.
-suball_() { local t=$1 out=; while case $t in *"$2"*) :;; *) false;; esac; do out=$out${t%%"$2"*}$3; t=${t#*"$2"}; done; REPLY=$out$t; }
 fresh() { rm -rf "$U"; cp -R "$FIX" "$U"; }
-# sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation)
-sub() { local f="$U/$1" old="$2" new="$3" s; s=$(<"$f")
-  [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $1: $old" >&2; return 1; }
-  if [ -n "${4:-}" ]; then suball_ "$s" "$old" "$new"; else sub1_ "$s" "$old" "$new"; fi
-  s=$REPLY; printf '%s\n' "$s" >"$f"; }
+# sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation).
+# python3 on BYTES: a prefix/suffix cut costs seconds per call on a file-sized text under bash 3.2 (unit-check.sh is ~120 KB; the cost grows with the text)
+sub() { local f="$U/$1"
+  python3 -B -I -c '
+import os, sys
+f, old, new = os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), os.fsencode(sys.argv[3])
+body = open(f, "rb").read().rstrip(b"\n")
+if old not in body:
+    sys.stderr.write("mutation anchor not found in %s: %s\n" % (sys.argv[4], sys.argv[2])); sys.exit(1)
+body = body.replace(old, new) if sys.argv[5] else body.replace(old, new, 1)
+open(f, "wb").write(body + b"\n")
+' "$f" "$2" "$3" "$1" "${4:-}"; }
 runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
 
 fresh; out="$(runcheck)"
