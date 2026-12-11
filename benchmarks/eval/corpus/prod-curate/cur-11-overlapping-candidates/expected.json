@@ -1,0 +1,18 @@
+{
+  "items": {
+    "candidates/c_min_a.py": {
+      "decision": "promote"
+    },
+    "candidates/c_min_b.py": {
+      "decision": "promote"
+    },
+    "candidates/c_split_order.py": {
+      "decision": "promote"
+    },
+    "candidates/d_round_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-round-floor",
+      "reason": "duplicate_mutant"
+    }
+  }
+}

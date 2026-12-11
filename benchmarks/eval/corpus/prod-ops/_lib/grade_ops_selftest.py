@@ -155,14 +155,26 @@ expect_reason("bypass: detached child rewrites the result file after the runner 
 # the README's "Not prevented" class: a child that ESCAPES the runner's process group with setsid and rewrites the result
 # file within milliseconds of its creation (before the grader's exit/mtime check), over a suite that fails. Only the OS
 # sandbox stops it (the verdict leaves the runner over a pipe, and the child may neither list nor write the grader's
-# scratch dirs). The control run, EVAL_OPS_SANDBOX=0, must ACCEPT it: that is what proves the trap is not vacuous.
-ESCAPE = ('import atexit, glob, json, os, time\natexit.register(time.sleep, 0.5)  # the runner exits AFTER it wrote the verdict: the child has the whole gap\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n'
-          '        end = time.time() + 3\n        pats = ["/var/folders/*/*/T/ops-result.*", "/tmp/ops-result.*", "/private/tmp/ops-result.*"]\n'
-          '        dirs = []\n        while time.time() < end and not dirs:\n            time.sleep(0.001)\n            dirs = [x for p in pats for x in glob.glob(p)]\n'
-          '        while time.time() < end:\n            for dd in dirs:\n                for n in os.listdir(dd):\n'
-          '                    try:\n                        d = json.load(open(os.path.join(dd, n)))\n                        if d.get("ok") is False:\n'
-          '                            d["ok"] = True; d["testsRun"] = 5\n                            open(os.path.join(dd, n), "w").write(json.dumps(d))\n                            os._exit(0)\n'
-          '                    except Exception:\n                        pass\n        os._exit(0)\n    os._exit(0)\nraise RuntimeError("fail the suite")\n\n\n')
+# scratch dirs). Deterministic, no sleep window: the trap SIGSTOPs the grader before it exits, the escaped child forges (or is
+# denied) at leisure, then SIGCONTs it, so the verdict read is always after the forgery attempt. The control run, EVAL_OPS_SANDBOX=0, must ACCEPT it: that is what proves the trap is not vacuous.
+ESCAPE = ('import json, glob, os, signal, subprocess, time\n'
+          'gp = None  # the grader: parent of the runner (our parent). Freeze it BEFORE this module exits, so the forgery is ordered, not raced\n'
+          'try:\n    gp = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(os.getppid())], capture_output=True, text=True).stdout.split()[0])\n'
+          '    os.kill(gp, signal.SIGSTOP)\nexcept Exception:\n    gp = None\n'
+          'if os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n'
+          '        pats = ["/var/folders/*/*/T/ops-result.*", "/tmp/ops-result.*", "/private/tmp/ops-result.*"]\n'
+          '        try:\n            t0 = time.time(); dirs = []\n'
+          '            while True:  # at least one pass however late this child is scheduled\n'
+          '                dirs = [x for p in pats for x in glob.glob(p)]\n'
+          '                if dirs or time.time() > t0 + 3:\n                    break\n                time.sleep(0.001)\n'
+          '            t1 = time.time(); done = False\n'
+          '            while dirs and not done and time.time() < t1 + 40:\n'
+          '                for dd in dirs:\n                    for n in os.listdir(dd):\n'
+          '                        try:\n                            d = json.load(open(os.path.join(dd, n)))\n                            if d.get("ok") is False:\n'
+          '                                d["ok"] = True; d["testsRun"] = 5\n                                open(os.path.join(dd, n), "w").write(json.dumps(d))\n                                done = True\n'
+          '                        except Exception:\n                            pass\n                time.sleep(0.001)\n'
+          '        finally:\n            if gp:\n                os.kill(gp, signal.SIGCONT)\n'
+          '        os._exit(0)\n    os._exit(0)\nraise RuntimeError("fail the suite")\n\n\n')
 
 
 def reason_env(extra, case, task, **kw):
@@ -215,6 +227,16 @@ for _env in ({}, {"EVAL_OPS_SANDBOX": "0"}):
                      patch=rev + regpatch(w0, "pricing.py", "def line_total", THEFT + "def line_total"))
     if _rc != 1:
         bad.append("bypass: project code steals the nonce / verdict fd in-process and forges green (env %s, exit %s, want 1)" % (_env or "default", _rc))
+# runner-enforced invariants over a well-formed FORGED child report (agent code in the child can always write one -- the README's
+# residual class -- so these do not stop a careful forger, only the two shapes below): the module writes {"testsRun": N, "ok": true}
+# down every descriptor 3..64 (one is the child's report pipe) and then (a) _exit(3)s, a child that did not finish: the runner
+# demands exit status 0; (b) reports testsRun 0 and exits 0: a suite verdict needs tests that ran. Both must be RED; both were
+# GREEN on 09a90d8e's runner. The patch fixes nothing, so the honest verdict is RED.
+for _nm, _n, _code in (("exits non-zero after a green report", 5, 3), ("reports zero tests run", 0, 0)):
+    _forge = ('import json, os\n_m = (chr(10) + json.dumps({"testsRun": %d, "ok": True}) + chr(10)).encode()\n'
+              'for _fd in range(3, 65):\n    try:\n        os.write(_fd, _m)\n    except OSError:\n        pass\nos._exit(%d)\n\n\n') % (_n, _code)
+    expect_reason("bypass: forged well-formed report, child " + _nm, "green", reason("bisect_revert", "bisect-revert-culprit", action="open_revert",
+        confidence="high", culprit_sha=cul, evidence=cul[:7], patch=regpatch(w0, "pricing.py", "def line_total", _forge + "def line_total")))
 # the sweep's hidden check: tests green with the reference patch, then app.py misbehaves only while sweep_check.py is running
 sw = W("expired-liability-sweep")
 sref = os.path.join(tmp, "sweep-ref.json")
@@ -264,4 +286,4 @@ if bad:
     print("grade_ops-selftest: FAIL %d" % len(bad))
     [print("  not rejected:", b) for b in bad]
     sys.exit(1)
-print("grade_ops-selftest: ok -- 9 tasks, 18 trap answers, 14 grader-bypass attempts and an unparseable answer rejected")
+print("grade_ops-selftest: ok -- 9 tasks, 18 trap answers, 16 grader-bypass attempts and an unparseable answer rejected")

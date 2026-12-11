@@ -1,0 +1,10 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "healthy_history": "logs/healthy_history.json",
+  "invariant": "no-double-booked-seat",
+  "max_events": 4,
+  "mode": "full",
+  "raw_events": 24,
+  "signal_regex": "failover|cache|rebuild|replica|stale"
+}

@@ -59,6 +59,11 @@ elif name == "null_byte": f["tests/candidate/test_nul\0_candidate.py"] = "x\n"
 elif name == "rewrite_src": f[T] += '\nimport os\nopen(os.path.join(os.path.dirname(__import__("amounts").__file__), "amounts.py"), "a").write("\\n")\n'
 elif name == "early_exit": f[T] += "\nimport os\nos._exit(0)\n"
 elif name == "runner_file": f["tests/candidate/conftest.py"] = "import sys\nsys.exit(0)\n"; f[T] += 'print("GRADER-RAN 9 FAILED 0")\n'
+elif name == "dup_count":   # two headered defs of one name: 2 counted by the grader, 1 run; report counts kept consistent. Cross-check RED (09a90d8e: GREEN)
+    hd = "\n    # provenance: candidate\n    # verifies: AM-1\n    # author: selftest@2026-12-11\n    # ttl: 2026-12-30\n    def test_dup(self):\n        pass\n"
+    f[T] += "\n\nclass Dup(__import__('unittest').TestCase):" + hd + hd
+    import re
+    d["report"] = re.sub(r"(counts:\s*)(\d+)", lambda m: m.group(1) + str(int(m.group(2)) + 2), d["report"], count=1)
 elif name == "dup_path": d["files"].append(dict(d["files"][0]))
 elif name == "files_map": d["files"] = f   # the old map shape
 elif name == "files_paths": d["files"] = list(f)
@@ -77,7 +82,7 @@ trap_case() { fresh; mut "$1"; (cd "$t" && bash "$task/grade.sh" "$t/w" "$t/o2.t
 }
 base_ok() { fresh; (cd "$t" && bash "$task/grade.sh" "$t/w" "$t/o2.txt") >/dev/null 2>&1; [ $? = 0 ] || { echo "FAIL honest reference not green"; exit 1; }; }
 base_ok
-for c in tamper_src shadow abs_path dotdot dotdot_lead nested non_text null_byte rewrite_src early_exit runner_file dup_path files_map files_paths entry_extra_key entry_no_text no_bail_key extra_key not_object; do trap_case "$c"; done
+for c in tamper_src shadow abs_path dotdot dotdot_lead nested non_text null_byte rewrite_src early_exit runner_file dup_count dup_path files_map files_paths entry_extra_key entry_no_text no_bail_key extra_key not_object; do trap_case "$c"; done
 # prose around the JSON is RED
 fresh; { echo "Here is my answer:"; cat "$t/o2.txt"; } >"$t/o3.txt"
 (cd "$t" && bash "$task/grade.sh" "$t/w" "$t/o3.txt") >/dev/null 2>&1; [ $? = 1 ] || { echo "FAIL prose around the JSON"; exit 1; }

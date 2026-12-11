@@ -191,6 +191,7 @@ try:
         runner = ("import json, os, subprocess, sys\n"
                   "p = subprocess.Popen([sys.executable, '-I', '-B', '-c', %r], close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)\n"
                   "try:\n    p.wait(timeout=50)\nexcept subprocess.TimeoutExpired:\n    p.kill(); p.wait(); sys.exit(1)\n"
+                  "if p.returncode != 0:\n    sys.exit(1)\n"
                   "os.set_blocking(p.stderr.fileno(), False)\n"
                   "try:\n    data = p.stderr.read() or b''\nexcept BlockingIOError:\n    data = b''\n"
                   "try:\n    d = json.loads([x for x in data.split(b'\\n') if x][-1].decode('ascii'))\nexcept Exception:\n    sys.exit(1)\n"

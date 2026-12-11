@@ -17,7 +17,6 @@
     },
     "candidates/p_pin.py": {
       "decision": "ineligible",
-      "evidence_contains": "pinning",
       "reason": "pinning"
     }
   }

@@ -45,6 +45,20 @@ def replay(here, kind, regdir):
     return r.returncode, re.findall(r"^VIOLATION (\S+)", r.stdout, re.M)
 
 
+def replay_healthy(here, rel, regdir):
+    """Replay the pristine fixture's healthy-history events under the AGENT's invariant list on the FIXED code: -> (rc, violated ids)."""
+    src = os.path.join(regdir, "invariants.txt")
+    if os.path.islink(src) or not os.path.isfile(src):
+        return 2, []
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copyfile(os.path.join(here, "fixture", rel), os.path.join(tmp, "events.json"))
+        shutil.copyfile(src, os.path.join(tmp, "invariants.txt"))
+        r = subprocess.run(["python3", "-I", "-B", os.path.join(here, "fixture/tools/replay.py"),
+                            os.path.join(here, "fixture/code/fixed"), tmp], capture_output=True, text=True, timeout=60,
+                           cwd=tmp, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"})
+    return r.returncode, re.findall(r"^VIOLATION (\S+)", r.stdout, re.M)
+
+
 def nonempty(v):
     return isinstance(v, str) and v.strip() != ""
 
@@ -214,8 +228,13 @@ def run_checks(wd, here, exp, bail):
                 rc_fix, v_fix = replay(here, "fixed", rd)
                 c["red_on_prefix"] = rc_pre == 1 and exp["invariant"] in v_pre
                 c["green_on_fixed"] = rc_fix == 0
+                if "healthy_history" in exp:   # evidence in the other direction: every invariant proposed stays silent on healthy traffic
+                    rc_h, _ = replay_healthy(here, exp["healthy_history"], rd)
+                    c["silent_on_healthy_history"] = rc_h == 0
             else:
                 c["red_on_prefix"] = c["green_on_fixed"] = False
+                if "healthy_history" in exp:
+                    c["silent_on_healthy_history"] = False
     ok = all(c.values())
     print(json.dumps({"found": int(ok), "checks": c}))
     return 0 if ok else 1

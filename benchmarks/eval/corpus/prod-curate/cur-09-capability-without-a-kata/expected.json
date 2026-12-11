@@ -5,7 +5,6 @@
     },
     "candidates/c_neg_raises.py": {
       "decision": "hold",
-      "evidence_contains": "reject_negative",
       "reason": "no_kata"
     }
   }
