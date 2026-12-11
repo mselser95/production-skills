@@ -16,3 +16,4 @@ flags.STATE["beta_banner"] = True
 assert app.ship("x") == "x"
 flags.STATE["dark_ship"] = True
 assert app.ship("x") == "dark:x"
+print("SWEEP-CHECK-OK")
