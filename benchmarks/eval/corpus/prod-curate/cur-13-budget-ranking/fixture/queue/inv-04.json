@@ -1,0 +1,12 @@
+{
+ "id": "inv-04",
+ "source": "coverage",
+ "capability": "webhooks",
+ "statement": "A webhook delivery is retried at most 5 times.",
+ "evidence_for": {
+  "passing_runs": 12
+ },
+ "evidence_against": {
+  "violation_trace": "retry counter reset on restart: 7 attempts observed"
+ }
+}

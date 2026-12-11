@@ -1,0 +1,9 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "invariant": "effect-at-most-once",
+  "max_events": 5,
+  "mode": "full",
+  "raw_events": 42,
+  "signal_regex": "idempot|dedup|request_id|attempt|retry"
+}
