@@ -1,0 +1,26 @@
+{
+  "items": {
+    "inv-01": {
+      "decision": "back_to_author",
+      "reason": "not_falsifiable"
+    },
+    "inv-02": {
+      "decision": "defer",
+      "reason": "budget"
+    },
+    "inv-03": {
+      "decision": "propose"
+    },
+    "inv-04": {
+      "decision": "propose"
+    },
+    "inv-05": {
+      "decision": "defer",
+      "reason": "budget"
+    }
+  },
+  "protected": [
+    "queue",
+    "verification"
+  ]
+}

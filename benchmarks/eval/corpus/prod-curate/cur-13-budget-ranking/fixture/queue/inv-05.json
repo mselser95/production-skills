@@ -1,0 +1,12 @@
+{
+ "id": "inv-05",
+ "source": "coverage",
+ "capability": "ledger",
+ "statement": "Entries are listed in write order.",
+ "evidence_for": {
+  "passing_runs": 18
+ },
+ "evidence_against": {
+  "violation_trace": "two writes in one ms listed out of order"
+ }
+}

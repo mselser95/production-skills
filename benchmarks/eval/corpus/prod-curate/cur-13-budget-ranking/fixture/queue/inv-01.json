@@ -1,0 +1,9 @@
+{
+ "id": "inv-01",
+ "source": "incident",
+ "capability": "payments",
+ "statement": "Money is never created or destroyed by a transfer between two accounts.",
+ "evidence_for": {
+  "passing_runs": 31
+ }
+}
