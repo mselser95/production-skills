@@ -333,7 +333,7 @@ check "cache-aware: a predicted hit stays on the bin the plain plan gave it (its
 check "cache-aware: two independent computations from the same inputs give the identical plan" "same" "$(cmp -s "$T/ca.hit" "$T/ca.hit2" && echo same || echo differs)"
 check "cache-aware: the hits change the plan (the control is not vacuous)" "differs" "$(cmp -s "$T/ca.base" "$T/ca.hit" && echo same || echo differs)"
 check "cache-aware: SHARD_BASE unset or unresolvable is the plain plan, byte for byte" "same same" "$(SCRIPT=ev-ctl.sh rr --shard-plan 3 | cmp -s - "$T/ca.base" && echo same || echo differs) $(SCRIPT=ev-ctl.sh SHARD_BASE=no-such-ref rr --shard-plan 3 | cmp -s - "$T/ca.base" && echo same || echo differs)"
-mutate ev-mut.sh 'if (asg[i] == b) print' 'if (asg[i] == b && !(s[i] in ish)) print' && cm=$(SCRIPT=ev-mut.sh SHARD_HITS_FILE="$T/hits.txt" rr --shard-plan 3 | awk 'END { print NR }') || cm=applied-no
+mutate ev-mut.sh 'if (asg[i] == b) print' 'if (asg[i] == b && !(s[i] in ish)) print' && cm=$(SCRIPT=ev-mut.sh SHARD_HITS_FILE="$T/hits.txt" rr --shard-plan 3 | awk 'END { print NR }') || cm="applied-no"
 if [ "$cm" != 7 ] && [ "$cm" != applied-no ] && [ "$(acct "$T/ca.hit")" = "7/0" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control 7 rows, mutant %s)\n' "mutant plan-drops-a-predicted-hit -> exactly-once accounting turns" "$cm"
 else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s mutant=%s\n' "mutant plan-drops-a-predicted-hit" "$cm"; fi
 echo "$((CASES-FAILED)) ok, $FAILED failed ($RED mutants RED with green controls)"
