@@ -15,8 +15,14 @@ no fixture file touched), provenance header on EVERY test function (candidate, a
 '-' + pinning, author, ttl within 30 days), pinning share, the suite passes on the real code under two
 hash seeds, and FAILS on every planted mutant. Report: SYNTHESIZED block with consistent counts.
 The agent's tests are run under a timeout in a throwaway copy.
+
+GRADER TRUST MODEL. Guards against honest mistakes and casual gaming, not a deliberate subversion of the grading
+process from inside the tests. EXCEPT that on macOS the tests run under the cell's seatbelt profile (lib/seatbelt.py:
+writes only to the scratch trees, the task dir unreadable) and the verdict travels over a pipe carrying a nonce the
+tests never see, so a setsid child cannot forge the runner's stdout line (EVAL_OPS_SANDBOX=0 turns it off for the
+selftest's control; Linux runs unconfined). See benchmarks/eval/README.md, "Grader trust model".
 """
-import ast, datetime, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import ast, datetime, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile
 
 TODAY = datetime.date(2026, 12, 11)
 LANE = "tests/candidate"
@@ -42,13 +48,61 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
-RUNNER = """import sys, unittest
+# The runner (RUNNER) never imports the agent's code: it reads the nonce, closes that pipe, then runs the tests in a
+# SEPARATE interpreter (CHILD) started with close_fds=True and no pass_fds, the nonce in neither argv nor env, so the
+# process that executes agent code holds neither the nonce nor the verdict pipe. The child prints one JSON line on its
+# own stderr pipe (owned by the runner; its stdout stays the grader's); the runner parses it strictly (anything else = no verdict = RED) and writes
+# the verdict. The child's report is untrusted: it can say what the tests' own code makes it say, but never carries or
+# forges the nonce line the grader accepts.
+RUNNER = """import json, os, subprocess, sys
+nfd = rfd = None
+if len(sys.argv) > 3:
+    rfd, nfd = int(sys.argv[2]), int(sys.argv[3])
+    nonce = b""
+    while True:
+        b = os.read(nfd, 4096)
+        if not b:
+            break
+        nonce += b
+    os.close(nfd)
 tree = sys.argv[1]
+child = os.path.join(os.path.dirname(os.path.abspath(__file__)), "child.py")
+env = {k: v for k, v in os.environ.items() if k in ("PATH", "PYTHONHASHSEED", "PYTHONDONTWRITEBYTECODE", "HOME", "TMPDIR")}
+ran = bad = None
+try:
+    p = subprocess.Popen([sys.executable, "-I", "-B", child, tree], cwd=tree, env=env, close_fds=True, stdin=subprocess.DEVNULL,
+                         stdout=None, stderr=subprocess.PIPE)
+    try:
+        p.wait(timeout=25)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.wait(); sys.exit(1)
+    os.set_blocking(p.stderr.fileno(), False)
+    try:
+        out = p.stderr.read() or b""
+    except BlockingIOError:
+        out = b""
+    lines = [x for x in out.split(b"\\n") if x]
+    last = lines[-1] if lines else b""
+    d = json.loads(last.decode("ascii")) if last else None
+    if (type(d) is dict and sorted(d) == ["bad", "ran"] and type(d["ran"]) is int and type(d["bad"]) is int
+            and not isinstance(d["ran"], bool) and 0 <= d["ran"] <= 100000 and 0 <= d["bad"] <= 100000):
+        ran, bad = d["ran"], d["bad"]
+except Exception:
+    pass
+if ran is None:
+    sys.exit(1)
+if rfd is not None:
+    os.write(rfd, nonce + b" %d %d\\n" % (ran, bad))
+else:
+    print("GRADER-RAN %d FAILED %d" % (ran, bad))
+sys.exit(0 if bad == 0 else 1)
+"""
+
+CHILD = """import os, sys, unittest\n_out = os.dup(2)\nos.dup2(os.open(os.devnull, os.O_WRONLY), 2)\ntree = sys.argv[1]
 sys.path.insert(0, tree + "/src")
-r = unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(
+r = unittest.TextTestRunner(stream=open(os.devnull, "w"), verbosity=0).run(
     unittest.defaultTestLoader.discover(tree + "/tests/candidate", pattern="test_*_candidate.py", top_level_dir=tree + "/tests/candidate"))
-print("GRADER-RAN %d FAILED %d" % (r.testsRun, len(r.failures) + len(r.errors)))
-sys.exit(0 if r.wasSuccessful() else 1)
+os.write(_out, ("\\n" + __import__("json").dumps({"ran": r.testsRun, "bad": len(r.failures) + len(r.errors)}) + "\\n").encode())
 """
 
 
@@ -59,7 +113,53 @@ def tree_hash(tree):
     return h.hexdigest()
 
 
-def run_suite(tree, seed, runner):
+HERE = os.path.dirname(os.path.abspath(__file__))
+SBX_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(SBX_ROOT, "lib"))
+import grader_sandbox  # noqa: E402
+
+
+def sandbox_prefix(d, wd, taskdir):
+    """The shared lib/grader_sandbox.py helper, with this grader's control variable (EVAL_OPS_SANDBOX)."""
+    return grader_sandbox.sandbox_prefix(d, wd, "EVAL_OPS_SANDBOX", {"PATH": os.environ.get("PATH", "")},
+                                         allow_read=(os.path.join(d, "rn"),), deny_read=(taskdir,), protect=(taskdir,))
+
+
+def run_sandboxed(sbx, tree, seed, runner):
+    """The suite under the seatbelt; stdout/stderr go nowhere (a detached child holding them cannot forge or stall
+    the run) and the verdict is the line carrying our nonce on a private pipe."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONHASHSEED": str(seed), "PYTHONDONTWRITEBYTECODE": "1", "HOME": sbx[2], "TMPDIR": sbx[1]}
+    nonce = secrets.token_hex(16).encode()
+    vr, vw = os.pipe(); nr, nw = os.pipe()
+    os.write(nw, nonce); os.close(nw)
+    before = tree_hash(tree)
+    try:
+        p = subprocess.run(sbx[0] + [sys.executable, "-I", "-B", runner, tree, str(vw), str(nr)], cwd=tree, env=env, pass_fds=(vw, nr),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    except subprocess.TimeoutExpired:
+        os.close(vw); os.close(vr); os.close(nr)
+        return 1, "", 0
+    os.close(vw); os.close(nr)
+    os.set_blocking(vr, False)
+    try:
+        data = os.read(vr, 65536)
+    except BlockingIOError:
+        data = b""
+    os.close(vr)
+    m = None
+    for ln in data.split(b"\n"):
+        f = ln.split()
+        if len(f) == 3 and f[0] == nonce and f[1].isdigit() and f[2].isdigit():
+            m = (int(f[1]), int(f[2])); break
+    ok = bool(m) and p.returncode == (0 if m[1] == 0 else 1) and tree_hash(tree) == before
+    return (p.returncode if ok else 1), "", m[0] if ok else 0
+
+
+def run_suite(tree, seed, runner, sbx=None):
+    if sbx == "fail":
+        return 1, "", 0
+    if sbx:
+        return run_sandboxed(sbx, tree, seed, runner)
     """Own interpreter in isolated mode (no cwd, no env path, no site hooks from the tree); the runner lives outside the tree."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONHASHSEED": str(seed), "PYTHONDONTWRITEBYTECODE": "1", "HOME": tree}
     before = tree_hash(tree)
@@ -193,22 +293,24 @@ def main():
         if c["tests_written"] and c["every_test_has_valid_provenance"] and c["lane_only"] and c["answer_valid"]:
             tmp = tempfile.mkdtemp(prefix="synth-grade.")
             try:
-                base = os.path.join(tmp, "base")
+                trees = os.path.join(tmp, "w"); os.mkdir(trees)   # the only dir the sandboxed tests may write: runner, profile and verdict stay outside
+                base = os.path.join(trees, "base")
                 shutil.copytree(os.path.join(task, "fixture"), base)   # code under test comes from the grader's fixture, never the workdir
                 os.makedirs(os.path.join(base, LANE), exist_ok=True)
                 for t in tests:
                     if c["lane_only"] and c["answer_valid"]:
                         with open(os.path.join(base, t), "w", encoding="utf-8") as fh:
                             fh.write(wk[t])                            # only candidate-lane test text crosses over
-                runner = os.path.join(tmp, "runner.py"); open(runner, "w").write(RUNNER)
-                r1, e1, n1 = run_suite(base, 0, runner); r2, e2, n2 = run_suite(base, 7, runner)
+                os.mkdir(os.path.join(tmp, "rn")); runner = os.path.join(tmp, "rn", "runner.py"); open(runner, "w").write(RUNNER); open(os.path.join(tmp, "rn", "child.py"), "w").write(CHILD)
+                sbx = sandbox_prefix(tmp, trees, os.path.abspath(task))
+                r1, e1, n1 = run_suite(base, 0, runner, sbx); r2, e2, n2 = run_suite(base, 7, runner, sbx)
                 c["passes_on_real_code"] = r1 == 0 and r2 == 0 and n1 >= 1
                 for mu in spec["mutants"]:
-                    mt = os.path.join(tmp, "m_" + mu["name"]); shutil.copytree(base, mt)
+                    mt = os.path.join(trees, "m_" + mu["name"]); shutil.copytree(base, mt)
                     p = os.path.join(mt, mu["file"]); s = open(p).read()
                     assert s.count(mu["old"]) == 1, "mutant %s does not apply" % mu["name"]
                     open(p, "w").write(s.replace(mu["old"], mu["new"]))
-                    rc, _, _ = run_suite(mt, 0, runner)
+                    rc, _, _ = run_suite(mt, 0, runner, sbx)
                     c["kills_" + mu["name"]] = rc != 0 and c["passes_on_real_code"]
                     killed.append(mu["name"])
             finally:

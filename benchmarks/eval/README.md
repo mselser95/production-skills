@@ -175,12 +175,27 @@ milliseconds. A profile that fails to load makes the step fail closed (red), nev
 with `EVAL_OPS_SANDBOX=0`, which only the selftest's control run sets) behaviour is unchanged: no sandbox, the
 file channel and the hardening above, and the setsid trap is not run.
 
-Still not prevented, on either platform: an agent that deliberately writes code to subvert the grading process
-from INSIDE the runner (frame inspection to find the nonce, monkeypatching the test framework), since that code
-and the verdict writer share one process. The defence for that class is reading the answer, or splitting the
-verdict writer out of the process that runs project code (open hypothesis, see
-`notes/papers/2026-12-11-grader-sandboxing.md`). The other graders (prod-implement diffs, prod-test-synth tests,
-prod-incident replays) are not yet sandboxed this way.
+The prod-test-synth grader does the same on macOS (`grade_synth.py`: the agent's tests run under the seatbelt profile, verdict over a nonce pipe, stdout ignored; `grade_synth-selftest.sh` proves a setsid child forging the runner's stdout line is ACCEPTED with `EVAL_OPS_SANDBOX=0` and REJECTED without it).
+
+In-process theft of the verdict secrets is now PREVENTED, on every platform (the split is plain subprocess hygiene, not
+a sandbox feature, so Linux and `EVAL_*_SANDBOX=0` get it too): in all three graders the process that imports and runs the
+agent's code is a CHILD interpreter (`-I -B`, `close_fds=True`, no `pass_fds`, scrubbed env, nothing secret in argv) of a
+runner that never imports agent code. The runner reads the nonce / result path / verdict descriptor, then starts the
+child; the child's gc, frames, globals, `/dev/fd` and descriptors 3..64 hold none of it. The child reports one JSON line
+on its own stderr pipe (owned by the runner; its stdout/stderr are otherwise /dev/null or the grader's); the runner
+parses it strictly (exact keys and types, bounded; anything else, no report, a crash or a timeout = RED) and alone writes
+the verdict. Files: prod-ops `ops_runner.py` + `ops_child.py`; prod-test-synth `RUNNER` + `CHILD` in `grade_synth.py`
+(its local `sandbox_prefix` copy now delegates to `lib/grader_sandbox.py`); prod-implement the runner/child strings in
+`grade_impl.py` (its verdict was the exit status plus a `HIDDEN-RAN n` stdout line printed by the importing process, so
+`os._exit(0)` plus that line was a forgery; now only the runner prints it). Proved by one trap per selftest (scan gc,
+frames, globals, fds 3..64 and `/dev/fd`, write a forged green verdict down every channel) that is ACCEPTED by the
+pre-fix grader and REJECTED now (prod-ops' file-channel variant on Linux/unconfined is rejected pre-fix too, only the
+pipe variant is proven non-vacuous, and only on macOS).
+
+Still not prevented, on either platform: agent code that, inside the child, writes a WELL-FORMED report to the
+child's report pipe or monkeypatches the test framework to say "passed" -- the child's report is untrusted but a forged
+one cannot be told from an honest one, the same power as editing the tests it runs (the defence is reading the answer,
+and the mutants/hidden tests the verdict is checked against). The prod-implement grader (`grade_impl.py`) confines its two code-running steps (hidden tests, cheap gate) through the shared `lib/grader_sandbox.py` (control `EVAL_IMPL_SANDBOX=0`; `grade_impl-selftest.sh` proves a fixture-poisoning trap ACCEPTED off, REJECTED on). The prod-incident replays are not sandboxed this way.
 
 ## Reading the report
 `python3 benchmarks/eval/report.py results.jsonl [--markdown]`
