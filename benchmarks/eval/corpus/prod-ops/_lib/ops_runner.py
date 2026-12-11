@@ -52,6 +52,10 @@ def _main(cfg):
             if (type(d) is dict and sorted(d) == ["ok", "testsRun"] and type(d["ok"]) is bool
                     and type(d["testsRun"]) is int and 0 <= d["testsRun"] <= 1000000):
                 ran, ok = d["testsRun"], d["ok"]
+                # invariants the runner itself enforces (the child's report is untrusted): the child must have EXITED 0 (a child
+                # that os._exit()s or crashes after writing a report is not a pass) and a suite verdict needs tests that ran
+                if p.returncode != 0 or (sub["mode"] == "suite" and ran <= 0):
+                    ok = False
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()

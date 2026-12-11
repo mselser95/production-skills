@@ -192,10 +192,24 @@ frames, globals, fds 3..64 and `/dev/fd`, write a forged green verdict down ever
 pre-fix grader and REJECTED now (prod-ops' file-channel variant on Linux/unconfined is rejected pre-fix too, only the
 pipe variant is proven non-vacuous, and only on macOS).
 
-Still not prevented, on either platform: agent code that, inside the child, writes a WELL-FORMED report to the
-child's report pipe or monkeypatches the test framework to say "passed" -- the child's report is untrusted but a forged
-one cannot be told from an honest one, the same power as editing the tests it runs (the defence is reading the answer,
-and the mutants/hidden tests the verdict is checked against). The prod-implement grader (`grade_impl.py`) confines its two code-running steps (hidden tests, cheap gate) through the shared `lib/grader_sandbox.py` (control `EVAL_IMPL_SANDBOX=0`; `grade_impl-selftest.sh` proves a fixture-poisoning trap ACCEPTED off, REJECTED on). The prod-incident replays are not sandboxed this way.
+Still not prevented, on either platform, in all three graders (prod-ops `ops_child.py`, prod-test-synth `CHILD`,
+prod-implement's child string): agent code running in the child can write a WELL-FORMED report (`{"testsRun", "ok"}`,
+`{"ran", "bad"}`, `{"ran", "ok"}`) to the child's report pipe -- the pipe is the child's own stderr, one dup away -- or
+monkeypatch the test framework to say "passed". The report is untrusted but a forged one cannot be told from an honest
+one: the same power as editing the tests it runs. This is the residual class of agent code sharing a process with the
+tests. The remaining mitigations, none of them a boundary: (1) the runner, not the child, enforces the invariants the
+verdict needs -- prod-ops suite mode passes only if `ok and testsRun > 0 and the child exited 0`; prod-implement needs the
+child to exit 0 and `HIDDEN-RAN n` with `n` equal to the hidden-test count the grader reads statically from its own copy
+(n > 0); prod-test-synth needs the child to exit 0 and the reported count to equal the number of provenance-headed test
+functions the grader counted statically (the same count the report's `counts:` line is checked against), on both seeds
+-- so a forged report must also be consistent with the count and the child must stay alive to the end; (2) hidden
+tests / mutants the verdict is checked against, and reading the answer; (3) the harness's cell sandbox (seatbelt) that
+bounds what the child can touch. The eval is a measurement tool for comparing agent configurations, not an adversarial
+boundary: a deliberately malicious agent is out of scope. History: 09a90d8e's split moved prod-ops' `testsRun > 0` (suite mode) out of the runner into the untrusted child, and in all three
+graders left the child's exit status unchecked (before the split the importing process's own status was part of the verdict);
+both are restored in the runners, and the prod-test-synth count cross-check is new. Each has a selftest trap proven RED now and
+GREEN on 09a90d8e's code (the prod-test-synth exit-status check has no trap: a non-zero child there only makes a mutant look
+killed, the harmless direction, so only the count cross-check is proven). The prod-implement grader (`grade_impl.py`) confines its two code-running steps (hidden tests, cheap gate) through the shared `lib/grader_sandbox.py` (control `EVAL_IMPL_SANDBOX=0`; `grade_impl-selftest.sh` proves a fixture-poisoning trap ACCEPTED off, REJECTED on). The prod-incident replays are not sandboxed this way.
 
 ## Reading the report
 `python3 benchmarks/eval/report.py results.jsonl [--markdown]`

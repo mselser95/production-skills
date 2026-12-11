@@ -76,6 +76,8 @@ try:
         p.wait(timeout=25)
     except subprocess.TimeoutExpired:
         p.kill(); p.wait(); sys.exit(1)
+    if p.returncode != 0:
+        sys.exit(1)   # the child must have exited 0 after its report; a crash or os._exit after a forged report is RED
     os.set_blocking(p.stderr.fileno(), False)
     try:
         out = p.stderr.read() or b""
@@ -304,7 +306,7 @@ def main():
                 os.mkdir(os.path.join(tmp, "rn")); runner = os.path.join(tmp, "rn", "runner.py"); open(runner, "w").write(RUNNER); open(os.path.join(tmp, "rn", "child.py"), "w").write(CHILD)
                 sbx = sandbox_prefix(tmp, trees, os.path.abspath(task))
                 r1, e1, n1 = run_suite(base, 0, runner, sbx); r2, e2, n2 = run_suite(base, 7, runner, sbx)
-                c["passes_on_real_code"] = r1 == 0 and r2 == 0 and n1 >= 1
+                c["passes_on_real_code"] = r1 == 0 and r2 == 0 and n1 >= 1 and n1 == n2 == nfun   # ran count cross-checked against the test defs the grader counted statically
                 for mu in spec["mutants"]:
                     mt = os.path.join(trees, "m_" + mu["name"]); shutil.copytree(base, mt)
                     p = os.path.join(mt, mu["file"]); s = open(p).read()
