@@ -130,8 +130,10 @@ check "invariants: a failing mktemp gives a clear message and exit 2" "1 2" "$(g
 check "invariants: ...and the script never ran" 0 "$(wc -l <"$T/inv-nomk/runs" | tr -d ' ')"
 
 # ---- mutants: patch a copy, RED against the real scenario, with a GREEN control -----------------------
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} costs ~13 s on a 19 KB text under a UTF-8 locale; prefix/suffix cuts do not.
+sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
 mutate() {  # $1 = src file, $2 = dst file, $3 = old text, $4 = new text ("" = identity control)
-  local s; s=$(<"$1"); if [ -n "$3" ]; then s="${s/"$3"/"$4"}"; fi; printf '%s\n' "$s" >"$2"
+  local s; s=$(<"$1"); if [ -n "$3" ]; then sub1_ "$s" "$3" "$4"; s=$REPLY; fi; printf '%s\n' "$s" >"$2"
   if [ -n "$3" ] && cmp -s "$1" "$2"; then echo "PATCH-DID-NOT-APPLY"; return 1; fi
 }
 scen_run() {  # needle shown? -> 1/0

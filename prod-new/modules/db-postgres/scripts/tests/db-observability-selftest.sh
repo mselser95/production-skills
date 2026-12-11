@@ -84,12 +84,16 @@ tmo() {
 }
 # replace_in FILE OLD NEW: literal, every occurrence; fails when OLD is absent or the patch
 # would change nothing
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} costs ~13 s on a 19 KB text under a UTF-8 locale; prefix/suffix cuts do not.
+sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
+# suball_ <text> <old> <new>: the same for every occurrence (same cost reason).
+suball_() { local t=$1 out=; if [ -n "$2" ]; then while case $t in *"$2"*) :;; *) false;; esac; do out=$out${t%%"$2"*}$3; t=${t#*"$2"}; done; fi; REPLY=$out$t; }
 replace_in() {
   local f="$1" body
   body="$(cat "$f"; printf x)"; body="${body%x}"
   [[ $body == *"$2"* ]] || { echo "selftest: anchor not found in $f: $2" >&2; return 1; }
   [[ $2 != "$3" ]] || { echo "selftest: the patch is a no-op in $f: $2" >&2; return 1; }
-  printf '%s' "${body//"$2"/$3}" > "$f"
+  suball_ "$body" "$2" "$3"; printf '%s' "$REPLY" > "$f"
 }
 
 # ---- deferred jobs: independent cases run concurrently, each in its own subshell --------------------
@@ -1887,7 +1891,7 @@ if [[ -r $workflow ]]; then
   CHB="$(cat "$workflow"; printf x)"; CHB="${CHB%x}"
   CHST=$'      - name: did the database module change?\n'; CHEN=$'      # `make db-test` starts'
   CHPRE="${CHB%%"$CHST"*}"; CHREST="${CHB#*"$CHST"}"; CHUNK="$CHST${CHREST%%"$CHEN"*}"; CHAFTER="$CHEN${CHREST#*"$CHEN"}"
-  CHGATE=$'        run: make db-test\n'; CHMOV="$CHPRE$CHAFTER"; CHREP="$CHGATE"$'\n'"$CHUNK"; CHMOV="${CHMOV/"$CHGATE"/$CHREP}"
+  CHGATE=$'        run: make db-test\n'; CHMOV="$CHPRE$CHAFTER"; CHREP="$CHGATE"$'\n'"$CHUNK"; sub1_ "$CHMOV" "$CHGATE" "$CHREP"; CHMOV=$REPLY
   printf '%s' "$CHMOV" > "$WCD"
   [[ $CHMOV != "$CHB" && $CHMOV == *"$CHGATE"*"$CHST"* ]] || flunk "CI scenario: late change-detection copy was not built"
   WCE="$tmp/wf-changed-twice.yaml"; printf '%s' "$CHPRE$CHUNK$CHUNK$CHAFTER" > "$WCE"

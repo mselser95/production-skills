@@ -27,6 +27,8 @@ reg_() { N=$((N + 1)); [[ -z $CNT ]] || return 1; sel "$1" || return 1; S=$((S +
 chk() { bash "$root/scripts/kafka-check.sh" "$t" "$@" 2>&1; }
 if [[ -z $CNT ]]; then ctl="$(chk)"; grep -q 'kafka-check: ok' <<<"$ctl" || { echo "RED-CONTROL: full check not green on the shared tree: ${ctl:0:300}"; exit 1; }; fi
 
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} costs ~13 s on a 19 KB text under a UTF-8 locale; prefix/suffix cuts do not.
+sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
 mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
   local rule="$1" f="$t/kafka/$2" out
   reg_ "$rule  ($2: ${3:0:40})" || return 0
@@ -34,7 +36,7 @@ mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
   else
     cp "$f" "$work/orig"; local c; c="$(<"$f")"
     [[ $c == *"$3"* ]] || { echo "  vacuous: '$3' not in $2"; fail=$((fail + 1)); return; }
-    printf '%s\n' "${c/"$3"/$4}" >"$f"
+    sub1_ "$c" "$3" "$4"; printf '%s\n' "$REPLY" >"$f"
   fi
   out="$(chk --skip-conf)"
   if [[ -z $3 ]]; then rm -f "$f"; else cp "$work/orig" "$f"; fi
@@ -43,7 +45,7 @@ mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
 keep() { # keep <relfile> <from> <to>: a LEGITIMATE edit; the check must stay green (guards the rule against false reds)
   local f="$t/kafka/$1" out c; reg_ "ok-edit ($1: ${2:0:40})" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"
   [[ $c == *"$2"* ]] || { echo "  vacuous: '$2' not in $1"; fail=$((fail + 1)); return; }
-  printf '%s\n' "${c/"$2"/$3}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
+  sub1_ "$c" "$2" "$3"; printf '%s\n' "$REPLY" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN ok-edit ($1: ${2:0:40})"; pass=$((pass + 1)); else echo "FALSE-RED ($1): ${out:0:200}"; fail=$((fail + 1)); fi
 }
 two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, applied in order, restored after; ok = the check stays green, RULE = it must report that rule
@@ -51,7 +53,7 @@ two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, 
   reg_ "$want  ($label)" || return 0
   while (($#)); do f="$t/kafka/$1"; [[ -n ${bk[$1]:-} ]] || { cp "$f" "$work/bk.${#bk[@]}"; bk[$1]="$work/bk.${#bk[@]}"; }; fl+=("$1")
     c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); shift 3; continue; }
-    printf '%s\n' "${c/"$2"/$3}" >"$f"; shift 3; done
+    sub1_ "$c" "$2" "$3"; printf '%s\n' "$REPLY" >"$f"; shift 3; done
   out="$(chk --skip-conf)"; for f in "${!bk[@]}"; do cp "${bk[$f]}" "$t/kafka/$f"; done; bk=()
   if [[ $want == ok ]]; then
     if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN $label"; pass=$((pass + 1)); else echo "FALSE-RED ($label): ${out:0:200}"; fail=$((fail + 1)); fi
@@ -60,7 +62,7 @@ two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, 
 declare -A bk=()
 once() { # once <relfile> <from> <to> <regex>: after the edit exactly ONE finding line matches <regex> (one finding per alert, not per case)
   local f="$t/kafka/$1" out c n; reg_ "ONCE $4" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); return; }
-  printf '%s\n' "${c/"$2"/$3}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
+  sub1_ "$c" "$2" "$3"; printf '%s\n' "$REPLY" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   n="$(grep -c "$4" <<<"$out")"; if [[ $n == 1 ]]; then echo "ONCE  $4"; pass=$((pass + 1)); else echo "NOT-ONCE ($n lines for $4)"; fail=$((fail + 1)); fi
 }
 mut PIN-LOCK image.lock 'kafka.digest = sha256:833b' 'kafka.digest = sha256:83'
@@ -265,7 +267,7 @@ two ok "gates named only after the order-only bar" Makefile "$BL" '' Makefile 'c
 two ok "a variable prerequisite resolved one level" Makefile "$BL" '' Makefile 'check-fast:' "GATES = gates${NL}${G2}check-fast: \$(GATES)${NL}check-fast:"
 one() { # one <label> <from> <to>...: the Makefile reader gives exactly ONE CI-WIRED line (no avalanche, no pass)
   local label="$1" out n; shift; reg_ "ONE $label" || return 0; local f="$t/kafka/Makefile" c; cp "$f" "$work/mkbk"; c="$(<"$f")"
-  while (($#)); do [[ $c == *"$1"* ]] || { echo "  vacuous: '${1:0:30}'"; fail=$((fail + 1)); cp "$work/mkbk" "$f"; return; }; c="${c/"$1"/$2}"; shift 2; done
+  while (($#)); do [[ $c == *"$1"* ]] || { echo "  vacuous: '${1:0:30}'"; fail=$((fail + 1)); cp "$work/mkbk" "$f"; return; }; sub1_ "$c" "$1" "$2"; c=$REPLY; shift 2; done
   printf '%s\n' "$c" >"$f"; out="$(chk --skip-conf)"; cp "$work/mkbk" "$f"; n="$(grep -c '^FAIL CI-WIRED' <<<"$out")"
   if [[ $n == 1 ]] && grep -q 'does not follow' <<<"$out"; then echo "ONE   $label"; pass=$((pass + 1)); else echo "NOT-ONE ($n CI-WIRED lines) $label: ${out:0:160}"; fail=$((fail + 1)); fi
 }

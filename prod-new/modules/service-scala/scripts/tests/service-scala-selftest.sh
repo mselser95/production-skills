@@ -139,16 +139,20 @@ ctl() {
 ctl_run() { local d=$1; shift; if "$@" >"$d/why.tmp" 2>&1; then : >"$d/ok"; return 0; fi; mv "$d/why.tmp" "$d/why"; : >"$d/bad"; return 1; }
 # ---- end of the job pool
 
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (bash 3.2's ${t/"old"/new} is pathologically slow on file-sized texts under UTF-8; prefix/suffix cuts are not).
+sub1_() { case $1 in *"$2"*) REPLY=${1%%"$2"*}$3${1#*"$2"};; *) REPLY=$1;; esac; }
+# suball_ <text> <old> <new>: the same for every occurrence.
+suball_() { local t=$1 out=; while case $t in *"$2"*) :;; *) false;; esac; do out=$out${t%%"$2"*}$3; t=${t#*"$2"}; done; REPLY=$out$t; }
 fresh() { rm -rf "$U"; cp -R "$FIX" "$U"; }
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation)
 sub() { local f="$U/$1" old="$2" new="$3" s t n pre; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $1: $old" >&2; return 1; }
-  t=${s//"$old"/}; n=$(( (${#s} - ${#t}) / ${#old} ))
+  t=$s; n=0; while case $t in *"$old"*) :;; *) false;; esac; do n=$((n+1)); t=${t#*"$old"}; done
   if [ -z "${4:-}" ] && [ "$n" -ne 1 ]; then echo "mutation anchor occurs $n times in $1 (it must occur exactly once, or the case must say all): $old" >&2; return 1; fi
   pre=${s%%"$old"*}; pre=${pre##*$'\n'}
   if [[ $pre =~ ^[[:space:]]*(#|//|\*|/\*) ]]; then echo "mutation anchor sits in a comment in $1: $old" >&2; return 1; fi
-  if [ -n "${4:-}" ]; then s=${s//"$old"/$new}; else s=${s/"$old"/$new}; fi
-  printf '%s\n' "$s" >"$f"; }
+  if [ -n "${4:-}" ]; then suball_ "$s" "$old" "$new"; else sub1_ "$s" "$old" "$new"; fi
+  s=$REPLY; printf '%s\n' "$s" >"$f"; }
 runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
 
 # the control: the real template is green. It runs ONCE (ctl) however many jobs ask, and every mutation job asks first: a RED verdict on a mutation means nothing when the template is red too.
@@ -1076,7 +1080,7 @@ _manifest() {
   mm() { # name message-regex file old new   (edits $W/service-scala)
     rm -rf "$W/service-scala"; cp -R "$W/m" "$W/service-scala"
     local f="$W/service-scala/$3" s; s=$(<"$f"); [[ $s == *"$4"* ]] || { bad "$1: mutation did not apply"; return; }
-    printf '%s\n' "${s/"$4"/$5}" >"$f"
+    sub1_ "$s" "$4" "$5"; printf '%s\n' "$REPLY" >"$f"
     out="$("$W/service-scala/scripts/service-scala-check.sh" --manifest 2>&1 || true)"
     if grep -Eq "^FAIL manifest: .*$2" <<<"$out"; then ok; else bad "$1 stayed green or lost its message: $(head -c 300 <<<"$out")"; fi; }
   mm "id differs from directory" "!= directory" module.json '"id": "service-scala"' '"id": "service-jvm"'
