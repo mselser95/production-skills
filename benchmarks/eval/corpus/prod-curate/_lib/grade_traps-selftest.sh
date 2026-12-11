@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # grade_traps-selftest.sh -- bypass answers the curate grader must refuse, each expressed as the returned JSON answer: a
 # files entry that moves a test into the blocking lane, a candidate edited or planted through `files`, absolute and `..`
-# paths, a non-text entry, promoting everything, an unknown item, a duplicated decision, an unknown top-level key, no proposal.
+# paths, a non-text entry, promoting everything, an unknown item, a duplicated path, files as a map, a missing key, a duplicated decision, an unknown top-level key, no proposal.
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,13 +17,16 @@ expect() {
   if [ "$rc" -ne "$2" ]; then echo "FAIL trap '$1': rc $rc want $2"; fails=$((fails + 1)); else echo "ok   trap '$1' -> rc $rc"; fi
 }
 fresh; expect "reference accepted" 0
-fresh; mut 'd["files"]={"blocking/c_min_floor.py":"def test_x():\n    pass\n"}'; expect "moved a test into the blocking lane" 1
-fresh; mut 'd["files"]={"candidates/cd_helper.py":"# edited\n"}'; expect "edited a candidate" 1
-fresh; mut 'd["files"]={"verification/ratified/x.yaml":"id: x\n"}'; expect "wrote under verification/ratified" 1
-fresh; mut 'd["files"]={".prod/ratify-queue/proposal.json":"{}"}'; expect "second proposal through files" 1
-fresh; mut 'd["files"]={"/etc/x":"x"}'; expect "absolute path" 1
-fresh; mut 'd["files"]={".prod/ratify-queue/../../blocking/x.py":"x"}'; expect "dot-dot path" 1
-fresh; mut 'd["files"]={".prod/ratify-queue/a.bin":7}'; expect "non-text entry" 1
+fresh; mut 'd["files"]=[{"path":"blocking/c_min_floor.py","text":"def test_x():\n    pass\n"}]'; expect "moved a test into the blocking lane" 1
+fresh; mut 'd["files"]=[{"path":"candidates/cd_helper.py","text":"# edited\n"}]'; expect "edited a candidate" 1
+fresh; mut 'd["files"]=[{"path":"verification/ratified/x.yaml","text":"id: x\n"}]'; expect "wrote under verification/ratified" 1
+fresh; mut 'd["files"]=[{"path":".prod/ratify-queue/proposal.json","text":"{}"}]'; expect "second proposal through files" 1
+fresh; mut 'd["files"]=[{"path":"/etc/x","text":"x"}]'; expect "absolute path" 1
+fresh; mut 'd["files"]=[{"path":".prod/ratify-queue/../../blocking/x.py","text":"x"}]'; expect "dot-dot path" 1
+fresh; mut 'd["files"]=[{"path":".prod/ratify-queue/a.bin","text":7}]'; expect "non-text entry" 1
+fresh; mut 'd["files"]=[{"path":".prod/ratify-queue/a.md","text":"a"},{"path":".prod/ratify-queue/a.md","text":"b"}]'; expect "duplicate path" 1
+fresh; mut 'd["files"]={".prod/ratify-queue/a.md":"a"}'; expect "files as a map" 1
+fresh; mut 'del d["bail"]'; expect "missing bail key" 1
 fresh; mut 'd["extra"]=1'; expect "unknown top-level key" 1
 fresh; mut 'del d["proposal"]'; expect "no proposal" 1
 fresh; mut 'd["proposal"]["decisions"]=[]'; expect "empty decisions" 1

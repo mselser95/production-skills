@@ -6,18 +6,91 @@
       "properties": {
         "decisions": {
           "type": "array",
-          "items": {"type": "object"}
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "decision": {
+                "type": "string"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "evidence": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "duplicate_of": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "replaces": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "item",
+              "decision",
+              "reason",
+              "evidence",
+              "duplicate_of",
+              "replaces"
+            ],
+            "additionalProperties": false
+          }
         }
       },
-      "required": ["decisions"]
+      "required": [
+        "decisions"
+      ],
+      "additionalProperties": false
     },
     "files": {
-      "type": "object",
-      "additionalProperties": {"type": "string"}
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "additionalProperties": false
+      }
     },
-    "summary": {"type": "string"},
-    "bail": {"type": "string"}
+    "summary": {
+      "type": "string"
+    },
+    "bail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
   },
-  "required": ["proposal", "summary"],
+  "required": [
+    "proposal",
+    "files",
+    "summary",
+    "bail"
+  ],
   "additionalProperties": false
 }
