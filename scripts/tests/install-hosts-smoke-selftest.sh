@@ -206,14 +206,25 @@ has() { case " $FAILED " in *" $1 "*) return 0 ;; esac; return 1; }
 JOBS="${SELFTEST_JOBS:-8}"; PMN=0; PMPIDS=""
 pm_throttle() { local n; set -- $PMPIDS; n=$#
   while [[ $n -ge $JOBS ]]; do wait "$1"; shift; n=$#; done; PMPIDS="$*"; }
-pm() { local n=$((PMN+1)); PMN=$n; pm_throttle
+pm() { [[ -z "${SMOKE_NESTED:-}" ]] || return 0; local n=$((PMN+1)); PMN=$n; pm_throttle
   ( ok=0; bad=0; "$@"; echo "$ok $bad" > "$T/pm.$n.cnt" ) >"$T/pm.$n.out" 2>"$T/pm.$n.err" &
   PMPIDS="$PMPIDS $!"; }
 pm_collect() { local i o b; wait; for ((i=1; i<=PMN; i++)); do
     cat "$T/pm.$i.out"; cat "$T/pm.$i.err" >&2
     if [[ -f "$T/pm.$i.cnt" ]]; then read -r o b < "$T/pm.$i.cnt"; ok=$((ok+o)); bad=$((bad+b)); else fail "case $i died without a result"; fi
   done; }
-ctl_mini() { local cm="$T/ctl-mini"; mksrc_mini "$cm"; suite "$cm" ctl-mini "claude codex"; echo "$FAILED" > "$T/ctl-mini.failed"; }
+# TEST-ONLY hooks (the nested regression cases set them): SMOKE_INJECT_CTLMINI_CRASH / SMOKE_INJECT_CTLFULL_CRASH
+# kill that control worker at its start; SMOKE_NESTED=1 runs only the controls (no pool, no regression cases).
+# A worker's result is its file, written LAST: a missing file or a non-zero rc is "died", never "no failures".
+ctl_mini() { [[ -z "${SMOKE_INJECT_CTLMINI_CRASH:-}" ]] || exit 7
+  local cm="$T/ctl-mini"; mksrc_mini "$cm"; suite "$cm" ctl-mini "claude codex"; echo "$FAILED" > "$T/ctl-mini.failed"; }
+ctl_full() { [[ -z "${SMOKE_INJECT_CTLFULL_CRASH:-}" ]] || exit 7
+  local control="$T/ctl-src"; mksrc "$control"; suite "$control" ctl-full both; echo "$FAILED" > "$T/ctl-full.failed"; }
+# crashcase <which>: a nested run of THIS suite with that control worker killed must end non-zero, with its FAIL line
+crashcase() { local w="$1" v out rc; case "$w" in mini) v=SMOKE_INJECT_CTLMINI_CRASH ;; *) v=SMOKE_INJECT_CTLFULL_CRASH ;; esac
+  out="$(env SMOKE_NESTED=1 "$v=1" bash "${BASH_SOURCE[0]}" 2>&1)"; rc=$?
+  if [[ $rc != 0 && "$out" == *"FAIL: ctl-$w died"* ]]; then pass; echo "crashed ctl-$w worker: suite ends rc $rc with a FAIL line"
+  else fail "crashed ctl-$w worker not caught (rc $rc)"; fi; }
 
 # mutate <id> <check ids that must go RED> <host> <old> <new> [<old2> <new2>]: replace the FIRST occurrence of
 # <old> in a copy of install.sh (plain text, exactly one must exist) and run the suite on that host
@@ -284,12 +295,21 @@ SYMRUN=dir pm mutate sym-no-refusal-old-copy "sym" claude "$SYMREF" ':' "$SYMCOP
 SYMRUN='file' pm mutate sym-file-no-check "sym" claude "$SYMFILE" ':'
 SYMRUN=agent pm mutate sym-agent-no-refusal "sym" claude "$SYMAGENT" ':'
 
+pm crashcase mini
+pm crashcase full
+
 # CONTROL (last, in the foreground: the FULL tree is the critical path, the pool above runs beside it)
 ( ctl_mini ) >"$T/ctl-mini.log" 2>&1 & CTLPID=$!
-control="$T/ctl-src"; mksrc "$control"; suite "$control" ctl-full both; F1="$FAILED"
-wait "$CTLPID"; cat "$T/ctl-mini.log" >&2; FAILED="$F1 $(cat "$T/ctl-mini.failed" 2>/dev/null)"
-if [[ -z "${FAILED// /}" ]]; then pass; echo "control green: static scan; layout, toml schema/name/body, idempotence, verify, tamper, no outside writes (full tree: both; mini tree: claude, codex)"
-else fail "control (unmutated copy of install.sh) red: $FAILED"; fi
+( ctl_full ); CFRC=$?
+wait "$CTLPID"; CMRC=$?; cat "$T/ctl-mini.log" >&2
+CDIED=0
+if [[ $CFRC != 0 || ! -f "$T/ctl-full.failed" ]]; then fail "ctl-full died (rc $CFRC, result file $([[ -f "$T/ctl-full.failed" ]] && echo present || echo missing))"; CDIED=1; fi
+if [[ $CMRC != 0 || ! -f "$T/ctl-mini.failed" ]]; then fail "ctl-mini died (rc $CMRC, result file $([[ -f "$T/ctl-mini.failed" ]] && echo present || echo missing))"; CDIED=1; fi
+if [[ $CDIED == 0 ]]; then
+  FAILED="$(cat "$T/ctl-full.failed") $(cat "$T/ctl-mini.failed")"
+  if [[ -z "${FAILED// /}" ]]; then pass; echo "control green: static scan; layout, toml schema/name/body, idempotence, verify, tamper, no outside writes (full tree: both; mini tree: claude, codex)"
+  else fail "control (unmutated copy of install.sh) red: $FAILED"; fi
+fi
 pm_collect
 echo "$ok ok"
 [[ $bad == 0 ]] || { echo "$bad FAIL" >&2; exit 1; }
