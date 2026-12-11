@@ -4,6 +4,7 @@
   "kind": "diagnosis",
   "language": "sql",
   "split": "heldout",
+  "promotion": "legacy",
   "prompt": "A PostgreSQL 18 query is slow although an index exists on the filtered column. The query is in query.sql, its EXPLAIN (ANALYZE, BUFFERS) output in plan.txt and the table facts in schema.txt. Do not modify any file. Diagnose the single root cause using evidence quoted from the plan, then give the cheapest, safest fix as exact SQL, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
   "agent_mode": "read-only",
   "timeout_s": 300,

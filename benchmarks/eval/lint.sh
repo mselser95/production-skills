@@ -9,6 +9,7 @@
 #
 # task.json needs a non-empty string `kind` and a non-empty string `language`; a skill with _lib/output.schema.json needs a reference
 # that writes a JSON object.
+# A heldout task also needs a `promotion` record (see promotion-check.sh), checked on the default corpus root.
 # Usage: lint.sh [--allow-empty] [corpus-root]    (default root: benchmarks/eval/corpus)
 # Exit:  0 ok | 1 a check failed | 2 no task found (--allow-empty: 0, says it checked nothing)
 set -uo pipefail
@@ -17,10 +18,11 @@ export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/workdir.sh
 source "$here/lib/workdir.sh"
-allow_empty=0 root=""
+allow_empty=0 root="" default_root=0
 for a in "$@"; do
   case "$a" in --allow-empty) allow_empty=1 ;; *) root="$a" ;; esac
 done
+[[ -n "$root" ]] || default_root=1
 root="${root:-$here/corpus}"
 skills="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth prod-architect prod-db-expert"
 fails=0 checked=0
@@ -110,9 +112,15 @@ if [[ -d "$root" ]]; then
   done
 fi
 
+# promotion rule (promotion-check.sh): every heldout task of the REAL corpus carries a DEV bare-arm probe record or "legacy".
+# Only the default root: the selftest fixtures name their own root and are not promotion candidates.
+if (( default_root )); then
+  pout="$(bash "$here/promotion-check.sh" "$root" 2>&1)" || { printf '%s\n' "$pout" | grep FAIL; fails=$((fails + 1)); }
+fi
+
 if (( checked == 0 )); then
   if (( allow_empty )); then echo "lint: ok -- 0 tasks under $root; checked nothing (--allow-empty)"; exit 0; fi
   echo "lint: FAIL -- no task found under $root; nothing checked is not a pass" >&2; exit 2
 fi
 if (( fails )); then echo "lint: $fails failure(s) across $checked task(s)" >&2; exit 1; fi
-echo "lint: ok -- $checked task(s): schema, no skill leak, plan matches diff, grader RED on unsolved + GREEN on reference, heldout present"
+echo "lint: ok -- $checked task(s): schema, no skill leak, plan matches diff, grader RED on unsolved + GREEN on reference, heldout present, heldout promotion recorded"
