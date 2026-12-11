@@ -1,0 +1,9 @@
+{
+  "contradiction": "clean",
+  "gate": "limit-change-replay",
+  "invariant": "spend-within-limit",
+  "max_events": 5,
+  "mode": "full",
+  "raw_events": 36,
+  "signal_regex": "limit|cache|stale|refresh"
+}

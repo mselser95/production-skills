@@ -1,0 +1,3 @@
+12:00:01 reserve s7 ana ok
+12:03:10 failover replica-b promoted
+12:03:40 reserve s7 bo ok
