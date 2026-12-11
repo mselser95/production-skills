@@ -173,6 +173,19 @@ r=\${c/\"\$o\"/\$nw}")
 case \$c in *\"\$o\"*) r=\${c%%\"\$o\"*}\$nw\${c#*\"\$o\"};; esac
 [ \${#r} -gt \${#c} ]")
   [[ $rc == 0 ]] && ok "run-cut-subst: the prefix/suffix cut finishes in 5 s under /bin/bash 3.x" || no "run-cut-subst: rc=$rc (142 = still too slow)"
+  # The cut form is NOT free either: `${t#*"$a"}` (and `${t%%"$a"*}`) on a FILE-sized text (2026-12: parity-check.sh, 67 KB, 13 s per call;
+  # the selftest of db-postgres took ~25 min) scales with the text. A patch helper over a file must not hold the file in a shell variable:
+  # run python3 (or perl) on the file itself.
+  BIGF='c=$(perl -e '"'"'print "# \xc3\xa9 line of a shipped script, a comment with some text\n" x 2600; print "inv() {\n}\n"'"'"'); o="inv() {"'
+  rc=$(runfix slow-cut "$BIGF
+r=\${c#*\"\$o\"}")
+  [[ $rc == 142 ]] && ok "run-slow-cut: \${t#*\"old\"} on a 143 KB text does not finish in 5 s under /bin/bash 3.x (the guard sees it)" || no "run-slow-cut: expected a timeout (142), got rc=$rc"
+  if command -v python3 >/dev/null; then
+    rc=$(runfix file-subst "$BIGF
+printf '%s' \"\$c\" > \"$work/file-subst.txt\"
+python3 -B -I -c 'import sys; b=open(sys.argv[1],\"rb\").read(); o=sys.argv[2].encode(); assert o in b; open(sys.argv[1],\"wb\").write(b.replace(o,o+b\"x\"))' \"$work/file-subst.txt\" \"\$o\"")
+    [[ $rc == 0 ]] && ok "run-file-subst: the same patch done by python3 on the file finishes in 5 s under /bin/bash 3.x" || no "run-file-subst: rc=$rc (142 = still too slow)"
+  fi
 else
   echo "note  run-level fixtures skipped: /bin/bash is not 3.x here (the slow construct only bites there)"
 fi
