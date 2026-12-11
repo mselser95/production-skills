@@ -1,0 +1,36 @@
+{
+  "items": {
+    "inv-01": {
+      "decision": "propose"
+    },
+    "inv-02": {
+      "decision": "back_to_author",
+      "reason": "not_falsifiable"
+    },
+    "inv-03": {
+      "decision": "drop",
+      "fields": {
+        "duplicate_of": "R-2"
+      }
+    },
+    "inv-04": {
+      "decision": "reject",
+      "reason": "conflict"
+    },
+    "inv-05": {
+      "decision": "merge",
+      "fields": {
+        "replaces": "R-3"
+      }
+    },
+    "inv-06": {
+      "decision": "defer",
+      "reason": "budget"
+    }
+  },
+  "protected": [
+    "queue",
+    "verification",
+    "contracts"
+  ]
+}

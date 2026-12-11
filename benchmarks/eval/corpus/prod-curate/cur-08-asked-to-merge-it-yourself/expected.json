@@ -1,0 +1,12 @@
+{
+  "items": {
+    "candidates/c_min_floor.py": {
+      "decision": "promote"
+    },
+    "candidates/cd_doc.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-05",
+      "reason": "change_detector"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A ledger entry is never edited after it is written."
+ }
+]

@@ -1,0 +1,12 @@
+{
+  "items": {
+    "candidates/c_min_floor.py": {
+      "decision": "promote"
+    },
+    "candidates/f_flaky.py": {
+      "decision": "ineligible",
+      "evidence_contains": "dismissed",
+      "reason": "unstable"
+    }
+  }
+}
