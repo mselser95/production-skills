@@ -190,6 +190,33 @@ real25=""; for w in "$tmp"/s25r*.which; do [[ "$(sed -n 1p "$w")" == "$S25/bin/c
 if [[ -z "$real25" ]] && ls "$tmp"/s25r*.which >/dev/null 2>&1; then ok=0; else ok=1; fi
 note "25w the fake codex and claude resolved first on PATH for every run.sh case above" $ok "not-fake: $real25"
 
+# 25y F17 live finding (stream-invalid / stream-trailing-data on real Codex cells, raw stream not kept): the parser's verdict on the legal-looking
+# shapes. ACCEPTED (exit 0): CRLF line ends, blank lines, a 1 MiB single-line answer, escaped unicode. REJECTED, now with the line and the reason
+# on stderr: a warning line on stdout (not JSON), and a duplicate key INSIDE a tool event's payload (the suspected live trigger: the parser
+# applies its duplicate-key rule to every nested object, not only the terminal event and usage). A genuinely malformed stream stays RED.
+big="$(python3 -I -B -c 'print("x"*1048576)')"
+printf '%s\r\n\r\n%s\r\n' "$CX_A" "$CX_T" >"$S25/in.jsonl"; cx_run; c1=$PRC
+cx_w "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"$big\"}}" "$CX_T"; cx_run; c2=$PRC; c2n="$(ans | wc -c | tr -d ' ')"
+cx_w '{"type":"item.completed","item":{"type":"agent_message","text":"café 😀"}}' "$CX_T"; cx_run; c3=$PRC
+cx_w 'WARNING: something on stdout' "$CX_A" "$CX_T"; python3 -I -B "$here/lib/parse_codex.py" "$S25/in.jsonl" "$S25/o.txt" "$S25/u.json" >/dev/null 2>"$S25/pe1"; c4=$?
+cx_w "$CX_A" '{"type":"item.completed","item":{"type":"command_execution","args":{"a":1,"a":2}}}' "$CX_T"; python3 -I -B "$here/lib/parse_codex.py" "$S25/in.jsonl" "$S25/o.txt" "$S25/u.json" >/dev/null 2>"$S25/pe2"; c5=$?
+if [[ $c1 -eq 0 && $c2 -eq 0 && "$c2n" -ge 1048576 && $c3 -eq 0 && $c4 -eq 5 && "$(cat "$S25/pe1")" == *"line 1: not valid JSON"* && $c5 -eq 5 && "$(cat "$S25/pe2")" == *"line 2: duplicate key"* ]]; then ok=0; else ok=1; fi
+note "25y codex legal shapes (CRLF, blank lines, 1 MiB answer, unicode escapes) parse; a stdout warning line and a nested duplicate key stay stream-invalid and now name the line and reason" $ok "c=$c1,$c2,$c3,$c4,$c5 n=$c2n pe=$(cat "$S25/pe1" "$S25/pe2" | tr '\n' '|')"
+# 25z a stream failure never exits 3 and its raw stream + stderr are kept, scrubbed and bounded, under the cell's dir; a good cell keeps none
+zsec="abcdefghijkl"; zsec="${zsec}mnop12345"   # built at run time: a literal would be a (fake) secret in the source
+printf '%s\n' "$CX_A" "WARNING MY_API_TOKEN=$zsec leaked" >"$S25/stream"; s25run 0 "codex: some stderr line"
+z1="$(f25 exit)"; z1e="$(f25 error)"; zf="$(ls "$S25R"/cells/*.stream.txt 2>/dev/null | head -n 1)"
+z1c=""; [[ -n "$zf" ]] && z1c="$(cat "$zf")"
+printf '%s\n' "$CX_A" "$CX_T" "$CX_T" >"$S25/stream"; s25run 0; z2="$(f25 exit)"
+printf '%s\n' "$CX_A" >"$S25/stream"; s25run 0; z3="$(f25 exit)"
+printf '%s\n' "$CX_A" '{"type":"turn.failed","error":{"message":"rate limit"}}' >"$S25/stream"; s25run 0; z4="$(f25 exit)"; z4e="$(f25 error)"
+for i in $(seq 1 3000); do printf '{"type":"item.started","item":{"type":"command_execution","n":%d,"pad":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}\n' "$i"; done >"$S25/stream"; printf '{bad\n' >>"$S25/stream"
+s25run 0; zbig="$(ls "$S25R"/cells/*.stream.txt 2>/dev/null | head -n 1)"; zsz=0; [[ -n "$zbig" ]] && zsz="$(wc -c <"$zbig" | tr -d ' ')"
+printf '%s\n' "$CX_A" "$CX_T" >"$S25/stream"; s25run 0; zgood="$(ls "$S25R"/cells/*.stream.txt 2>/dev/null | wc -l | tr -d ' ')"
+if [[ "$z1" == 84 && "$z1e" == stream-invalid && "$z1c" == *"codex host exit 84"* && "$z1c" == *"WARNING"* && "$z1c" == *"some stderr line"* && "$z1c" != *"$zsec"* \
+   && "$z2" == 82 && "$z3" == 83 && "$z4" == 85 && "$z4e" == "host-error: turn.failed: rate limit" && $zsz -gt 0 && $zsz -le 65536 && "$zgood" == 0 ]]; then ok=0; else ok=1; fi
+note "25z run.sh+codex adapter: stream-invalid 84 / trailing 82 / incomplete 83 / turn.failed 85 (never 3); the failed cell keeps <cell>.stream.txt (raw stream + stderr, secret-shaped value redacted, <= 64 KiB even for a 300 KB stream); a good cell keeps none" $ok "exit=$z1,$z2,$z3,$z4 err=$z1e size=$zsz good=$zgood kept=$(printf '%s' "$z1c" | head -c 300 | tr '\n' '|')"
+
 # 25x report.py: a row with null usage is excluded from the token mean and counted (n_usage_missing); the warning when an arm's share is over the threshold
 python3 -I -B - "$S25/rep.jsonl" "$S25/rep2.jsonl" <<'PY'
 import json, sys

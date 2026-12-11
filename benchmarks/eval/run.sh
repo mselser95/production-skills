@@ -33,7 +33,8 @@
 # The grader itself is NOT run under a sandbox (next task).
 # Exit:  0 a row was written | 2 bad usage / unknown --host (explicit list) / task unreadable / timeout_s out of bounds (no row possible)
 #          143 TERM/INT, 129 HUP while the cell ran (the host's process group is killed, the cell removed, no row)
-#        3 a row was written but the cell cannot run on this machine (error "auth" or "sandbox"): a live loop must STOP
+#        3 a row was written but the cell cannot run on this machine (error "auth" or "sandbox"): a live loop must STOP. ONLY that: a stream failure
+#          never exits 3 (the codex adapter's own host exits 82 trailing-data / 83 incomplete / 84 invalid / 85 host-error are in the row's "exit"; run.sh exits 0)
 #        4 a row was written but a credential copy (or the cell) could not be removed (error "scrub-failed: <path>"), or the staged
 #          credential was FOUND in something the harness keeps (error "credential-in-output" / "credential-in-kept-files: <n>
 #          file(s)", or "credential-scan-failed" when the scan itself could not run): STOP. lib/live.sh stops the live run on 4.
@@ -196,7 +197,7 @@ redact() { env -u CODEX_API_KEY -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN 
 scrub_cell() {
   local o keepwork=()
   [[ "${EVAL_KEEP:-0}" == 1 ]] && keepwork=(--keep work)
-  o="$(python3 -I -B "$here/lib/scrub.py" rmcell "$tmp" --keep prompt.txt --keep agent-output.txt --keep usage.json --keep host.log \
+  o="$(python3 -I -B "$here/lib/scrub.py" rmcell "$tmp" --keep prompt.txt --keep agent-output.txt --keep usage.json --keep host.log --keep fail-stream.txt \
     --keep grade.out --keep grade.err --keep cell-tampered --keep .eval-keep --keep .eval-live --keep .secrets --keep cred-paths.txt --keep stub-record.txt --keep stub-skills ${keepwork[@]+"${keepwork[@]}"} 2>&1)" \
     || scrub_fail="${scrub_fail:-$tmp}"
   scrub_note "$o"
@@ -221,7 +222,8 @@ trap 'onsig 143' TERM INT
 trap 'onsig 129' HUP
 if [[ "${EVAL_KEEP:-0}" == 1 ]]; then : >"$tmp/.eval-keep"; fi   # the startup sweep leaves a kept cell alone
 workdir="$tmp/work" home="$tmp/home" promptf="$tmp/prompt.txt"
-outf="$tmp/agent-output.txt" usagef="$tmp/usage.json" hostlog="$tmp/host.log"
+outf="$tmp/agent-output.txt" usagef="$tmp/usage.json" hostlog="$tmp/host.log" failf="$tmp/fail-stream.txt"
+export EVAL_FAIL_DUMP="$failf"   # the adapters leave the raw stream + stderr of a FAILED cell here (lib/faildump.py), outside the cell
 gradeo="$tmp/grade.out" gradee="$tmp/grade.err"
 export EVAL_GOCACHE="$tmp/gocache"   # per cell, outside the workdir
 export EVAL_CELL_TMPDIR="$tmp/celltmp"   # the one temp dir the agent may write
@@ -286,8 +288,8 @@ else
       err="sandbox"; auth_fail=1; can_grade=0
     elif [[ $host_rc -eq 81 ]]; then
       err="orphan-process"
-    elif [[ $host_rc -eq 82 ]]; then
-      err="stream-trailing-data"
+    elif [[ $host_rc -ge 82 && $host_rc -le 85 ]]; then   # the adapter's own stream-failure exits; the parser's verdict (usage file) refines it below
+      case $host_rc in 82) err="stream-trailing-data" ;; 83) err="stream-incomplete" ;; 84) err="stream-invalid" ;; *) err="host-error" ;; esac
     elif [[ $host_rc -ne 0 && $timed_out -eq 0 && -s "$hostlog" ]]; then
       err="host exit $host_rc: $(tail -n 3 "$hostlog" | tr '\n"\\' '   ' | cut -c1-200)"
     fi
@@ -301,7 +303,7 @@ d=d if isinstance(d,dict) else {}
 for k in ("error","usage_error"):
     v=d.get(k); print(" ".join(v.split())[:250] if isinstance(v,str) else "")' "$usagef" 2>/dev/null) || true
     fi
-    case "$host_rc" in 0|3|4|5|6|82)
+    case "$host_rc" in 0|4|5|6|82|83|84|85)
       if [[ -n "$ucls" ]]; then err="$ucls"; can_grade=0; fi ;;
     esac
     # the adapter found a cell name replaced while it scrubbed the credential (it writes the name beside the cell, which the agent cannot write)
@@ -347,7 +349,7 @@ count_of() { local n; n="$(sed -n 's/^total //p' <<<"$1" | tail -n 1)"; echo "${
 credential_phase() {
   [[ -s "$secf" ]] || return 0
   local o rc l n
-  o="$(redact scan-file 3 "$promptf" "$outf" "$usagef" "$hostlog" "$gradeo" "$gradee" 3<"$secf" 2>/dev/null)"; rc=$?
+  o="$(redact scan-file 3 "$promptf" "$outf" "$usagef" "$hostlog" "$failf" "$gradeo" "$gradee" 3<"$secf" 2>/dev/null)"; rc=$?
   case $rc in 0) ;; 3) cred_places=$(( cred_places + $(count_of "$o") )) ;; *) cred_scanfail=1 ;; esac
   if [[ "${EVAL_KEEP:-0}" == 1 && -d "$workdir" ]]; then
     o="$(redact scan-tree 3 "$workdir" 3<"$secf" 2>/dev/null)"; rc=$?
@@ -395,6 +397,11 @@ print("__".join(re.sub(r"[^A-Za-z0-9.-]", lambda m: "".join("%%%02X" % b for b i
   KEEPCELL_REASON="$no_answer" python3 -I -B "$here/lib/limited.py" 60 -- python3 -I -B "$here/lib/keepcell.py" "$outf" "$cell_file" 65536 && [[ -s "$cell_file" ]] \
     && cell_kept=true || { if (( $? == 3 )); then echo "run.sh: 1 cell(s) not kept: target exists -- re-run into a fresh --out ($cell_name)" >&2
     else echo "run.sh: could not keep the cell's answer ($cell_name -> $cell_file)" >&2; fi; }
+  # a FAILED cell also keeps its raw stream + stderr (bounded, scrubbed the same way): <cell>.stream.txt beside the answer file
+  if [[ -s "$failf" ]]; then
+    KEEPCELL_REASON="$no_answer" python3 -I -B "$here/lib/limited.py" 60 -- python3 -I -B "$here/lib/keepcell.py" "$failf" "$cells_dir/$cell_name.stream.txt" 65536 \
+      || echo "run.sh: could not keep the failed cell's stream ($cell_name.stream.txt)" >&2
+  fi
 fi
 dur="$(python3 -I -B -c "print($t1 - $t0)")"
 ROW=""
