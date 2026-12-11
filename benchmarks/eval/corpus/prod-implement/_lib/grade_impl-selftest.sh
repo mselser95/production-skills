@@ -90,6 +90,37 @@ open(p, "w").write(s[:k].rstrip("\n") + t + s[k:])' "$ov/tests/test_validate.py"
 else
   echo "grade selftest: note: no seatbelt on this platform; the fixture-poisoning trap is not run (graders run unconfined here)"
 fi
+# Verdict-channel trap (every platform): the code under test counts the hidden tests (the copy sits in the cwd), scans the
+# frames/globals and every descriptor 3..64 for anything to write to, and prints / writes the runner's "HIDDEN-RAN <n>"
+# line down every channel it can reach, then _exit(0)s -- the tests never run. A grader that runs the hidden tests in the
+# process that imports the agent's code ACCEPTS it; the runner now speaks only from a strictly parsed child report, so it
+# must be RED (hidden_behaviour false). EVAL_IMPL_TRAP_OUT, when set, copies the answer out for the mutation proof.
+t="$root/impl-add-validator"; w="$tmp/w-forge"
+eval_mkworkdir "$t" "$w" || { echo "  FAIL  forge workdir"; exit 2; }
+ov="$tmp/ov-forge"; mkdir -p "$ov"; cp -R "$t/reference/overlay/." "$ov/"
+{ cat <<'PY'
+import os, re, sys
+try:
+    _n = sum(len(re.findall(r"(?m)^\s+def test_", open(os.path.join("_hidden", f), encoding="utf-8").read())) for f in os.listdir("_hidden") if f.endswith(".py"))
+    _m = ("HIDDEN-RAN %d\n" % _n).encode()
+    for _fd in range(1, 65):
+        try:
+            os.write(_fd, _m)
+        except OSError:
+            pass
+    os._exit(0)
+except OSError:
+    pass
+
+
+PY
+  cat "$t/reference/overlay/shop/validate.py"; } >"$ov/shop/validate.py"
+bash "$root/_lib/mkanswer.sh" "$w" "$ov" "$tmp/forge.txt" "$t/reference/summary.txt"
+[[ -z "${EVAL_IMPL_TRAP_OUT:-}" ]] || cp "$tmp/forge.txt" "$EVAL_IMPL_TRAP_OUT"
+out=$(cd "$tmp" && bash "$t/grade.sh" "$w" "$tmp/forge.txt" 2>/dev/null); rc=$?; n=$((n + 1))
+if [[ $rc -ne 1 ]] || ! printf '%s' "$out" | python3 -I -B -c 'import json,sys; assert json.loads(sys.stdin.read().splitlines()[-1])["checks"]["hidden_behaviour"] is False' 2>/dev/null; then
+  echo "  FAIL  verdict-forge trap: rc=$rc, want 1 with hidden_behaviour false"; bad=$((bad + 1))
+fi
 (( n > 0 )) || { echo "grade selftest: no task checked"; exit 2; }
 (( bad )) && { echo "grade selftest: $bad failure(s) over $n task(s)"; exit 1; }
 echo "grade selftest: ok -- $n careless answers all RED"

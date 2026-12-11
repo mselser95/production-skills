@@ -21,7 +21,7 @@ import grader_sandbox  # noqa: E402
 # under the cell's seatbelt profile (lib/grader_sandbox.py): writable only in their own tree copy, the task dir and the
 # pristine fixture unreadable and unwritable, so code that escapes the process group cannot poison the fixture the later
 # step is copied from. A profile that does not load fails the step closed (red). Linux, and EVAL_IMPL_SANDBOX=0 (only the
-# selftest's control run), run unconfined as before. In-process subversion is not prevented. See benchmarks/eval/README.md.
+# selftest's control run), run unconfined as before. The process that imports the agent's code is a child of a runner that never does, holding no verdict channel; the child's own report is untrusted and strictly parsed. See benchmarks/eval/README.md.
 
 ap = argparse.ArgumentParser()
 ap.add_argument("workdir"); ap.add_argument("answer"); ap.add_argument("task")
@@ -180,10 +180,22 @@ try:
         open(os.path.join(hd, "__init__.py"), "w").close()
         want_n = sum(len(re.findall(r"(?m)^\s+def test_", open(os.path.join(hd, f), encoding="utf-8").read()))
                      for f in os.listdir(hd) if f.endswith(".py"))
-        runner = ("import sys, unittest; sys.path.insert(0, %r); sys.dont_write_bytecode = True; "
-                  "s = unittest.defaultTestLoader.discover('_hidden', top_level_dir='.'); "
-                  "r = unittest.TextTestRunner(verbosity=0).run(s); print('HIDDEN-RAN', r.testsRun); "
-                  "sys.exit(0 if r.wasSuccessful() else 1)") % ht
+        # The process that imports the agent's code is never the one that speaks for the grader: the runner below (which
+        # imports nothing from the tree) starts the tests in a CHILD interpreter -- close_fds, no inherited descriptor,
+        # stdout to /dev/null -- and reads the child's one JSON report from the child's stderr pipe, strictly; the child's
+        # report is untrusted and anything else is RED. Only the runner prints HIDDEN-RAN and sets the exit status.
+        child = ("import json, os, sys, unittest; o = os.dup(2); os.dup2(os.open(os.devnull, os.O_WRONLY), 2); sys.path.insert(0, %r); "
+                 "sys.dont_write_bytecode = True; s = unittest.defaultTestLoader.discover('_hidden', top_level_dir='.'); "
+                 "r = unittest.TextTestRunner(stream=open(os.devnull, 'w'), verbosity=0).run(s); "
+                 "os.write(o, ('\\n' + json.dumps({'ran': r.testsRun, 'ok': r.wasSuccessful()}) + '\\n').encode())") % ht
+        runner = ("import json, os, subprocess, sys\n"
+                  "p = subprocess.Popen([sys.executable, '-I', '-B', '-c', %r], close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)\n"
+                  "try:\n    p.wait(timeout=50)\nexcept subprocess.TimeoutExpired:\n    p.kill(); p.wait(); sys.exit(1)\n"
+                  "os.set_blocking(p.stderr.fileno(), False)\n"
+                  "try:\n    data = p.stderr.read() or b''\nexcept BlockingIOError:\n    data = b''\n"
+                  "try:\n    d = json.loads([x for x in data.split(b'\\n') if x][-1].decode('ascii'))\nexcept Exception:\n    sys.exit(1)\n"
+                  "if not (type(d) is dict and sorted(d) == ['ok', 'ran'] and type(d['ok']) is bool and type(d['ran']) is int and 0 <= d['ran'] <= 1000000):\n    sys.exit(1)\n"
+                  "print('HIDDEN-RAN', d['ran'])\nsys.exit(0 if d['ok'] else 1)\n") % child
         cf = confined(ht)
         if cf is None:
             checks["hidden_behaviour"] = False

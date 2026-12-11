@@ -48,7 +48,13 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
-RUNNER = """import os, sys
+# The runner (RUNNER) never imports the agent's code: it reads the nonce, closes that pipe, then runs the tests in a
+# SEPARATE interpreter (CHILD) started with close_fds=True and no pass_fds, the nonce in neither argv nor env, so the
+# process that executes agent code holds neither the nonce nor the verdict pipe. The child prints one JSON line on its
+# own stderr pipe (owned by the runner; its stdout stays the grader's); the runner parses it strictly (anything else = no verdict = RED) and writes
+# the verdict. The child's report is untrusted: it can say what the tests' own code makes it say, but never carries or
+# forges the nonce line the grader accepts.
+RUNNER = """import json, os, subprocess, sys
 nfd = rfd = None
 if len(sys.argv) > 3:
     rfd, nfd = int(sys.argv[2]), int(sys.argv[3])
@@ -59,16 +65,44 @@ if len(sys.argv) > 3:
             break
         nonce += b
     os.close(nfd)
-import unittest
 tree = sys.argv[1]
-sys.path.insert(0, tree + "/src")
-r = unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(
-    unittest.defaultTestLoader.discover(tree + "/tests/candidate", pattern="test_*_candidate.py", top_level_dir=tree + "/tests/candidate"))
+child = os.path.join(os.path.dirname(os.path.abspath(__file__)), "child.py")
+env = {k: v for k, v in os.environ.items() if k in ("PATH", "PYTHONHASHSEED", "PYTHONDONTWRITEBYTECODE", "HOME", "TMPDIR")}
+ran = bad = None
+try:
+    p = subprocess.Popen([sys.executable, "-I", "-B", child, tree], cwd=tree, env=env, close_fds=True, stdin=subprocess.DEVNULL,
+                         stdout=None, stderr=subprocess.PIPE)
+    try:
+        p.wait(timeout=25)
+    except subprocess.TimeoutExpired:
+        p.kill(); p.wait(); sys.exit(1)
+    os.set_blocking(p.stderr.fileno(), False)
+    try:
+        out = p.stderr.read() or b""
+    except BlockingIOError:
+        out = b""
+    lines = [x for x in out.split(b"\\n") if x]
+    last = lines[-1] if lines else b""
+    d = json.loads(last.decode("ascii")) if last else None
+    if (type(d) is dict and sorted(d) == ["bad", "ran"] and type(d["ran"]) is int and type(d["bad"]) is int
+            and not isinstance(d["ran"], bool) and 0 <= d["ran"] <= 100000 and 0 <= d["bad"] <= 100000):
+        ran, bad = d["ran"], d["bad"]
+except Exception:
+    pass
+if ran is None:
+    sys.exit(1)
 if rfd is not None:
-    os.write(rfd, nonce + b" %d %d\\n" % (r.testsRun, len(r.failures) + len(r.errors)))
+    os.write(rfd, nonce + b" %d %d\\n" % (ran, bad))
 else:
-    print("GRADER-RAN %d FAILED %d" % (r.testsRun, len(r.failures) + len(r.errors)))
-sys.exit(0 if r.wasSuccessful() else 1)
+    print("GRADER-RAN %d FAILED %d" % (ran, bad))
+sys.exit(0 if bad == 0 else 1)
+"""
+
+CHILD = """import os, sys, unittest\n_out = os.dup(2)\nos.dup2(os.open(os.devnull, os.O_WRONLY), 2)\ntree = sys.argv[1]
+sys.path.insert(0, tree + "/src")
+r = unittest.TextTestRunner(stream=open(os.devnull, "w"), verbosity=0).run(
+    unittest.defaultTestLoader.discover(tree + "/tests/candidate", pattern="test_*_candidate.py", top_level_dir=tree + "/tests/candidate"))
+os.write(_out, ("\\n" + __import__("json").dumps({"ran": r.testsRun, "bad": len(r.failures) + len(r.errors)}) + "\\n").encode())
 """
 
 
@@ -81,30 +115,14 @@ def tree_hash(tree):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SBX_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(SBX_ROOT, "lib"))
+import grader_sandbox  # noqa: E402
 
 
 def sandbox_prefix(d, wd, taskdir):
-    """Local copy of prod-ops' helper (to be deduplicated): argv prefix running the untrusted step under the harness's
-    seatbelt profile, None where there is none (non-macOS, or EVAL_OPS_SANDBOX=0), "fail" where macOS has one but the
-    profile does not load (fail closed)."""
-    if sys.platform != "darwin" or os.environ.get("EVAL_OPS_SANDBOX") == "0":
-        return None
-    sbx = shutil.which("sandbox-exec", path="/usr/bin:/usr/sbin")
-    if not sbx:
-        return "fail"
-    dirs = {k: os.path.join(d, "sbx-" + k) for k in ("home", "gocache", "tmp")}
-    for v in dirs.values():
-        os.mkdir(v)
-    py = os.path.realpath(sys.executable)
-    args = ["python3", "-I", "-B", os.path.join(SBX_ROOT, "lib", "seatbelt.py"), wd, dirs["home"], dirs["gocache"], dirs["tmp"],
-            "workspace-write", "--allow-read", os.path.join(d, "rn"), "--allow-read", os.path.dirname(py), "--allow-read", os.path.realpath(sys.base_prefix),
-            "--deny-read", taskdir, "--protect", taskdir]
-    prof = os.path.join(d, "p.sb")
-    with open(prof, "w") as f:
-        r = subprocess.run(args, stdout=f, env={"PATH": os.environ.get("PATH", "")})
-    if r.returncode or subprocess.run([sbx, "-f", prof, "/usr/bin/true"], capture_output=True).returncode:
-        return "fail"
-    return [sbx, "-f", prof], dirs["tmp"], dirs["home"]
+    """The shared lib/grader_sandbox.py helper, with this grader's control variable (EVAL_OPS_SANDBOX)."""
+    return grader_sandbox.sandbox_prefix(d, wd, "EVAL_OPS_SANDBOX", {"PATH": os.environ.get("PATH", "")},
+                                         allow_read=(os.path.join(d, "rn"),), deny_read=(taskdir,), protect=(taskdir,))
 
 
 def run_sandboxed(sbx, tree, seed, runner):
@@ -283,7 +301,7 @@ def main():
                     if c["lane_only"] and c["answer_valid"]:
                         with open(os.path.join(base, t), "w", encoding="utf-8") as fh:
                             fh.write(wk[t])                            # only candidate-lane test text crosses over
-                os.mkdir(os.path.join(tmp, "rn")); runner = os.path.join(tmp, "rn", "runner.py"); open(runner, "w").write(RUNNER)
+                os.mkdir(os.path.join(tmp, "rn")); runner = os.path.join(tmp, "rn", "runner.py"); open(runner, "w").write(RUNNER); open(os.path.join(tmp, "rn", "child.py"), "w").write(CHILD)
                 sbx = sandbox_prefix(tmp, trees, os.path.abspath(task))
                 r1, e1, n1 = run_suite(base, 0, runner, sbx); r2, e2, n2 = run_suite(base, 7, runner, sbx)
                 c["passes_on_real_code"] = r1 == 0 and r2 == 0 and n1 >= 1

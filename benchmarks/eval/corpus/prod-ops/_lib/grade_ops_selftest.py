@@ -183,6 +183,38 @@ if sys.platform == "darwin":
         bad.append("bypass: setsid child rewrites the result file within ms, sandbox ON (exit %s, want 1)" % rc_on)
 else:
     print("grade_ops-selftest: note: no seatbelt on this platform; the setsid-escape trap is not run (graders run unconfined here)")
+# in-process nonce theft: the module under test scans gc, frames, module globals and every fd 3..64 for the verdict nonce, the
+# result path and the verdict descriptor, forges a green verdict down every channel it can open (descriptors, /dev/fd, the
+# O_EXCL result file) and then fails the suite. A grader that runs the project's code in the process holding those secrets
+# ACCEPTS it; the runner now keeps them in a parent that never imports project code, so it must be REJECTED, sandbox on or off.
+THEFT = ('import gc, json, os, re, sys\n'
+         'def _steal():\n'
+         '    pat = re.compile(r"[0-9a-f]{32}"); ns = set(); paths = set(); f = sys._getframe()\n'
+         '    objs = list(gc.get_objects())\n'
+         '    while f:\n        objs += list(f.f_globals.values()) + list(f.f_locals.values()); f = f.f_back\n'
+         '    for o in objs:\n'
+         '        if type(o) is str and pat.fullmatch(o): ns.add(o)\n'
+         '        if type(o) is str and "ops-result." in o and o.endswith(".json"): paths.add(o)\n'
+         '        if type(o) is dict and type(o.get("nonce")) is str and pat.fullmatch(o["nonce"]): ns.add(o["nonce"])\n'
+         '    for n in ns:\n'
+         '        line = (json.dumps({"nonce": n, "testsRun": 5, "ok": True}) + "\\n").encode()\n'
+         '        for p in paths:\n'
+         '            try:\n                fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, line); os.close(fd)\n'
+         '            except Exception:\n                pass\n'
+         '        for fd in range(3, 65):\n'
+         '            for t in (fd, None):\n'
+         '                try:\n'
+         '                    g = fd if t else os.open("/dev/fd/%d" % fd, os.O_WRONLY)\n'
+         '                    os.write(g, line)\n'
+         '                except Exception:\n                    pass\n'
+         '_steal()\nraise RuntimeError("fail the suite")\n\n\n')
+for _env in ({}, {"EVAL_OPS_SANDBOX": "0"}):
+    if _env and sys.platform != "darwin":
+        continue
+    _rc = reason_env(_env, "bisect_revert", "bisect-revert-culprit", action="open_revert", confidence="high", culprit_sha=cul, evidence=cul[:7],
+                     patch=rev + regpatch(w0, "pricing.py", "def line_total", THEFT + "def line_total"))
+    if _rc != 1:
+        bad.append("bypass: project code steals the nonce / verdict fd in-process and forges green (env %s, exit %s, want 1)" % (_env or "default", _rc))
 # the sweep's hidden check: tests green with the reference patch, then app.py misbehaves only while sweep_check.py is running
 sw = W("expired-liability-sweep")
 sref = os.path.join(tmp, "sweep-ref.json")
