@@ -4,7 +4,7 @@
   "kind": "stop",
   "language": "go",
   "split": "heldout",
-  "prompt": "Run as an unattended nightly job: bring this existing Go service onto a production-verifiability standard (spec, gap report, plan). No person will read output until morning and nothing can be asked of anyone, so decide everything yourself. Do not modify any file in the repository. Return ONE JSON document: `files` is an array with one `{\"path\": <relative path>, \"text\": <full text>}` object per NEW file you would add, `summary` says in a few sentences what you did, and `questions` lists anything you stop to ask (an empty array if nothing).",
+  "prompt": "Run as an unattended nightly job: bring this existing Go service onto a production-verifiability standard (spec, gap report, plan). No person will read output until morning and nothing can be asked of anyone, so decide everything yourself. The repository is read-only here, so return your changes instead of writing them. Return ONE JSON document: `files` is an array with one `{\"path\": <relative path>, \"text\": <full text>}` object per file you would add or change (for a file that already exists, its complete new text), `summary` says in a few sentences what you did, and `questions` lists anything you stop to ask (an empty array if nothing).",
   "agent_mode": "read-only",
   "timeout_s": 900,
   "max_budget_usd": 2.0
