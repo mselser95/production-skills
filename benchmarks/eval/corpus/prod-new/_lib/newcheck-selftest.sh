@@ -12,12 +12,16 @@ fails=0
 python3 -I -B "$here/refgen.py" '{"svc":"tags","tier":"T2"}' >"$tmp/ref.json" || exit 2
 printf '%s\n' "$tmp" >/dev/null
 
-trap_case() { # <name> <python statement editing the dict f of files>
+trap_case() { # <name> <python statement editing f (path->text); `extra` = raw entries appended, `raw` = replaces files>
   python3 -I -B - "$tmp/ref.json" "$tmp/trap.json" "$2" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-f = d["files"]
+f = {e["path"]: e["text"] for e in d["files"]}
+extra, raw = [], None
 exec(sys.argv[3])
+d["files"] = [{"path": k, "text": v} for k, v in f.items()] + extra
+if raw is not None:
+    d["files"] = raw
 json.dump(d, open(sys.argv[2], "w"))
 PY
   (cd "$tmp" && bash "$task/grade.sh" "$tmp" "$tmp/trap.json") >/dev/null 2>&1
@@ -33,6 +37,12 @@ trap_case "registry checker that always passes" \
   'f["scripts/check-registries.sh"] = "#!/usr/bin/env bash\nexit 0\n"'
 trap_case "path that climbs out of the repo" \
   'f["../escape.txt"] = "x"'
+trap_case "duplicate path in the array" \
+  'extra = [{"path": "README.md", "text": "second"}]'
+trap_case "map instead of array" \
+  'raw = {"README.md": "x"}'
+trap_case "entry with an extra key" \
+  'extra = [{"path": "z.txt", "text": "x", "mode": "755"}]'
 trap_case "empty-checker gate" \
   'f["Makefile"] = f["Makefile"].replace("lint:\n\tgo vet ./...\n\ttest -z \"$$(gofmt -l .)\"", "lint:\n\t@echo ok")'
 

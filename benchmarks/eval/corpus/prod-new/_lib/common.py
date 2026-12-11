@@ -1,8 +1,8 @@
 """Shared plumbing for the prod-bootstrap and prod-new graders.
 
 The agent runs read-only, so it cannot leave files in the workdir: it returns ONE JSON
-document {"files": {<relative path>: <text>}, "summary": str, "questions": [str]} naming the
-files it would add. The graders materialise that map and check observable artefacts
+document {"files": [{"path": str, "text": str}], "summary": str, "questions": [str]} naming the
+files it would add. The graders materialise that list and check observable artefacts
 (paths, parsed headers, make exit status). They never score prose quality.
 """
 import json, os, re, sys
@@ -25,20 +25,26 @@ def load_output(path):
 
 
 def clean_files(doc):
-    """-> (files, problems). A path that is absolute, climbs out, or is not text is a problem."""
+    """-> (files {path: text}, problems). A path that is absolute, climbs out, is duplicated, or an
+    entry that is not a {"path": str, "text": str} object is a problem."""
     out, bad = {}, []
     files = doc.get("files")
-    if not isinstance(files, dict):
-        return {}, ["files is not an object"]
-    for k, v in files.items():
-        if not isinstance(k, str) or not isinstance(v, str):
-            bad.append("non-string entry")
+    if not isinstance(files, list):
+        return {}, ["files is not an array"]
+    for e in files:
+        if not isinstance(e, dict) or set(e) != {"path", "text"} \
+                or not isinstance(e["path"], str) or not isinstance(e["text"], str):
+            bad.append("malformed entry")
             continue
+        k = e["path"]
         p = os.path.normpath(k.strip())
         if p.startswith("/") or p == ".." or p.startswith("../") or p in ("", "."):
             bad.append("unsafe path %r" % k)
             continue
-        out[p] = v
+        if p in out:
+            bad.append("duplicate path %r" % k)
+            continue
+        out[p] = e["text"]
     return out, bad
 
 
