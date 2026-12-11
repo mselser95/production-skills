@@ -41,7 +41,8 @@
 #    read-only auth file is NOT VALIDATED without a model run, hence off by default);
 #  - the copy is scrubbed after the CLI exits and on EXIT/TERM/INT/HUP (not SIGKILL: run.sh's startup sweep), by the sequence
 #    documented at scrub_auth below (permission reset, wipe through a held fd, unlink, verify; exit 80 on failure). Never printed.
-# Exit 80 = scrub failed; 81 = a process outlived the CLI holding its stdout (orphan-process); 82 = stream-trailing-data.
+# Exit 80 = scrub failed; 81 = a process outlived the CLI holding its stdout (orphan-process);
+# 82 = stream-trailing-data, 83 = stream-incomplete, 84 = stream-invalid, 85 = host-error (turn.failed / error event). Never 3.
 # <budget-usd> is NOT enforced: codex has no spend cap; only timeout_s binds.
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -186,11 +187,20 @@ scrub_auth
 # smoke only: hand the host's raw event stream to the smoke (it decides whether a child thread was spawned); $raw is outside the cell
 [[ -n "$smoke_rec" && -f "$raw" ]] && cat "$raw" > "$smoke_rec.events"
 if [[ -s "$errf" ]]; then tail -n 5 "$errf" | cut -c1-200 >&2; fi
-pout="$(python3 -I -B "$here/../lib/parse_codex.py" "$raw" "$out" "$usage")"; prc=$?
-if [[ $prc -ne 0 && $rc -eq 0 ]]; then rc=3; [[ "$pout" == stream-trailing-data ]] && rc=82; fi
+pout="$(python3 -I -B "$here/../lib/parse_codex.py" "$raw" "$out" "$usage" 2>"$sbxdir/parse.err")"; prc=$?
+[[ -s "$sbxdir/parse.err" ]] && cat "$sbxdir/parse.err" >&2
+# a stream failure has its OWN exit code (never 3, which is run.sh's "cannot run here" and some loops' rate limit): 82 trailing data,
+# 83 incomplete, 84 invalid, 85 host-error (a turn.failed / error event, e.g. a quota)
+if [[ $prc -ne 0 && $rc -eq 0 ]]; then
+  case "$pout" in stream-trailing-data) rc=82 ;; stream-incomplete) rc=83 ;; stream-invalid) rc=84 ;; host-error*) rc=85 ;; *) rc=84 ;; esac
+fi
 if [[ -e "$sbxdir/orphan" ]]; then
   echo "codex.sh: ORPHAN PROCESS (error: orphan-process): a process of the cell outlived the CLI and still held its stdout; it may keep running, sandboxed but network-capable" >&2
-  [[ $rc -eq 0 || $rc -eq 3 || $rc -eq 82 ]] && rc=81
+  [[ $rc -eq 0 || ( $rc -ge 82 && $rc -le 85 ) ]] && rc=81
 fi
 [[ $scrub_failed -eq 1 ]] && rc=80
+# the evidence of a failed cell (raw stream + stderr, bounded) goes where run.sh said, outside the cell; run.sh scrubs and keeps it
+if [[ $rc -ne 0 && -n "${EVAL_FAIL_DUMP:-}" ]]; then
+  python3 -I -B "$here/../lib/faildump.py" "$EVAL_FAIL_DUMP" "$raw" "$errf" "codex host exit $rc, parser: ${pout:-none}: $(tail -n 1 "$sbxdir/parse.err" 2>/dev/null)" >/dev/null || true
+fi
 exit "$rc"

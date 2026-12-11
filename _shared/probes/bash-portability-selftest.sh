@@ -69,7 +69,6 @@ BASH4_REFUSAL_DEBT=(
   "prod-new/template/scripts/tests/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
   "_shared/probes/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
   "prod-new/template/scripts/tests/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
-  "prod-new/modules/broker-kafka/scripts/kafka-check.sh | refuses on bash < 4 | 2027-03-31"
 )
 DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 TODAY="${BASH4_TODAY:-$(date +%F)}"
@@ -96,19 +95,19 @@ scan_tree() {
   FINDINGS=0; FILES=0; OUT=""
   while IFS= read -r f; do
     rel=${f#"$dir"/}; FILES=$((FILES + 1))
-    if ! in_list "$rel" "${NO_PARSE[@]}" && ! hits=$(/bin/bash -n "$f" 2>&1); then
+    if ! in_list "$rel" ${NO_PARSE[@]+"${NO_PARSE[@]}"} && ! hits=$(/bin/bash -n "$f" 2>&1); then
       FINDINGS=$((FINDINGS + 1)); OUT+="PARSE   $rel: $(head -n1 <<<"$hits" | cut -c1-140)"$'\n'
     fi
-    if ! in_list "$rel" "${HEREDOC_OK[@]}" "${TEXT_ONLY[@]}" && hits=$(grep -nE "$HD_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
+    if ! in_list "$rel" ${HEREDOC_OK[@]+"${HEREDOC_OK[@]}"} ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && hits=$(grep -nE "$HD_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
       FINDINGS=$((FINDINGS + 1)); OUT+="HEREDOC $rel:${hits%%:*}: a quoted heredoc assigned through \$(cat <<...): bash 3.2 mis-parses it; use IFS= read -r -d '' VAR <<'X'"$'\n'
     fi
-    if ! in_list "$rel" "${TEXT_ONLY[@]}" && hits=$(grep -nE "$SUBQ_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
+    if ! in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && hits=$(grep -nE "$SUBQ_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
       FINDINGS=$((FINDINGS + 1)); OUT+="SUBQ    $rel:${hits%%:*}: quoted replacement in a \${v/pat/\"rep\"}: bash 3.2 keeps the quotes; write \${v/\"\$a\"/\$b} and shopt -u patsub_replacement"$'\n'
     fi
-    in_list "$rel" "${CONTAINER_ONLY[@]}" "${TEXT_ONLY[@]}" && continue
+    in_list "$rel" ${CONTAINER_ONLY[@]+"${CONTAINER_ONLY[@]}"} ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
     if refuses "$f"; then
       local e ok_debt=0
-      for e in "${DEBT[@]}"; do [[ ${e%% | *} == "$rel" ]] && ok_debt=1; done
+      for e in ${DEBT[@]+"${DEBT[@]}"}; do [[ ${e%% | *} == "$rel" ]] && ok_debt=1; done
       if [[ $ok_debt -eq 0 ]]; then
         FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $rel: refuses on bash < 4 (BASH_VERSINFO test then exit): port it to run on 3.2, or add a dated BASH4_REFUSAL_DEBT entry"$'\n'
       fi
@@ -120,7 +119,7 @@ scan_tree() {
     fi
   done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null | sort | sed "s|^|$dir/|")
   local e p x
-  for e in "${DEBT[@]}"; do
+  for e in ${DEBT[@]+"${DEBT[@]}"}; do
     p=${e%% | *}; x=${e##* | }
     if [[ $x < $TODAY ]]; then FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $p: BASH4_REFUSAL_DEBT entry expired $x: port the script"$'\n'; fi
     if [[ -f $dir/$p ]] && ! refuses "$dir/$p"; then FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $p: STALE BASH4_REFUSAL_DEBT entry, the file no longer refuses: remove the entry"$'\n'; fi
@@ -227,6 +226,19 @@ r=\${c/\"\$o\"/\$nw}")
 case \$c in *\"\$o\"*) r=\${c%%\"\$o\"*}\$nw\${c#*\"\$o\"};; esac
 [ \${#r} -gt \${#c} ]")
   [[ $rc == 0 ]] && ok "run-cut-subst: the prefix/suffix cut finishes in 5 s under /bin/bash 3.x" || no "run-cut-subst: rc=$rc (142 = still too slow)"
+  # The cut form is NOT free either: `${t#*"$a"}` (and `${t%%"$a"*}`) on a FILE-sized text (2026-12: parity-check.sh, 67 KB, 13 s per call;
+  # the selftest of db-postgres took ~25 min) scales with the text. A patch helper over a file must not hold the file in a shell variable:
+  # run python3 (or perl) on the file itself.
+  BIGF='c=$(perl -e '"'"'print "# \xc3\xa9 line of a shipped script, a comment with some text\n" x 2600; print "inv() {\n}\n"'"'"'); o="inv() {"'
+  rc=$(runfix slow-cut "$BIGF
+r=\${c#*\"\$o\"}")
+  [[ $rc == 142 ]] && ok "run-slow-cut: \${t#*\"old\"} on a 143 KB text does not finish in 5 s under /bin/bash 3.x (the guard sees it)" || no "run-slow-cut: expected a timeout (142), got rc=$rc"
+  if command -v python3 >/dev/null; then
+    rc=$(runfix file-subst "$BIGF
+printf '%s' \"\$c\" > \"$work/file-subst.txt\"
+python3 -B -I -c 'import sys; b=open(sys.argv[1],\"rb\").read(); o=sys.argv[2].encode(); assert o in b; open(sys.argv[1],\"wb\").write(b.replace(o,o+b\"x\"))' \"$work/file-subst.txt\" \"\$o\"")
+    [[ $rc == 0 ]] && ok "run-file-subst: the same patch done by python3 on the file finishes in 5 s under /bin/bash 3.x" || no "run-file-subst: rc=$rc (142 = still too slow)"
+  fi
 else
   echo "note  run-level fixtures skipped: /bin/bash is not 3.x here (the slow construct only bites there)"
 fi

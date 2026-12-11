@@ -178,6 +178,8 @@ def _scan_string(s, i):
             k += 1
     return n
 
+_LEX_SPECIAL = re.compile(r'["\'/]')
+
 def _lex(s, keep_strings):
     # one scanner pass: a comment marker inside a string and a quote inside a comment are each seen for what they are;
     # Scala block comments NEST, triple-quoted strings have no escapes, a `${ ... }` splice may hold quotes of its own
@@ -208,16 +210,26 @@ def _lex(s, keep_strings):
             else:
                 out.append(c); i += 1
         else:
-            out.append(c); i += 1
+            m = _LEX_SPECIAL.search(s, i + 1)   # bulk-copy the plain run up to the next `/`, `"` or `'` (same output as one char at a time)
+            j = m.start() if m else n
+            out.append(s[i:j]); i = j
     return "".join(out)
+
+_LEX_MEMO = {}
+
+def _lexm(s, keep):
+    r = _LEX_MEMO.get((s, keep))
+    if r is None:
+        r = _LEX_MEMO[(s, keep)] = _lex(s, keep)
+    return r
 
 def strip_sc(s):
     # drop comments (strings kept) so a call site in a comment does not count
-    return _lex(s, True)
+    return _lexm(s, True)
 
 def strip_sc_strings(s):
     # drop comments AND string contents (templates included: a `${...}` call is judged by the bytecode rules, not here)
-    return _lex(s, False)
+    return _lexm(s, False)
 
 def split_script(path):
     """The ONE parser of the pin table: the loader's rule, the repin and the base-ref comparison all use it."""
