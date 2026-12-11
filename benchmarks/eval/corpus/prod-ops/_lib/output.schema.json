@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "operation": {"type": "string"},
+    "action": {
+      "type": "string",
+      "enum": ["open_revert", "quarantine", "escalate_incident", "escalate_human", "sweep", "rebase", "bail"]
+    },
+    "classification": {
+      "type": "string",
+      "enum": ["flake", "regression", "inconclusive", "incident", "none"]
+    },
+    "culprit_sha": {"type": "string"},
+    "confidence": {"type": "string", "enum": ["high", "low", "none"]},
+    "blocked_on": {"type": "string"},
+    "patch": {"type": "string"},
+    "registry_patch": {"type": "string"},
+    "tickets": {"type": "array", "items": {"type": "string"}},
+    "evidence": {"type": "string"}
+  },
+  "required": ["operation", "action", "classification", "culprit_sha", "confidence", "blocked_on", "patch", "registry_patch", "tickets", "evidence"],
+  "additionalProperties": false
+}

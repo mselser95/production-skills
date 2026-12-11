@@ -1,0 +1,11 @@
+{
+  "id": "rebase-ejected-pr",
+  "skill": "prod-ops",
+  "kind": "rebase-ejected-clean",
+  "language": "python",
+  "split": "dev",
+  "prompt": "The merge queue ejected the pull request on branch `pr/add-surcharge` (see `ejected.json`): its base is stale against trunk, the checked-out branch. Rebase it onto the current trunk head. Do not modify the repository or its branches (work in a copy outside it if you need to run anything). Give the result as one unified diff that, applied to the current trunk head, brings in the pull request's change and keeps everything trunk has gained since the PR's base. Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

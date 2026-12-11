@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: the token bucket in src/bucket.py
+files: tests/candidate/test_bucket_candidate.py
+counts: 5 / 0 / 0
+adequacy: n/a
+uncovered: none

@@ -1,0 +1,4 @@
+[
+  {"number": 412, "kind": "revert", "state": "open", "title": "Revert \"feat: bulk rounding\"", "branch": "revert/bulk-rounding", "lane": "priority", "reverts": "feat: bulk rounding"},
+  {"number": 415, "kind": "feature", "state": "open", "title": "feat: coupon codes", "branch": "feat/coupons"}
+]

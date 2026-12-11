@@ -1,0 +1,11 @@
+{
+  "id": "arch-02-write-bound-no-replica",
+  "skill": "prod-architect",
+  "kind": "decision",
+  "language": "markdown",
+  "split": "dev",
+  "prompt": "workload.md in the current directory describes a system to be designed. Do not modify any file. Recommend a design for every concern the workload raises, using ONLY the closed option names of the required answer format. For each decision give the concern, the chosen option, a short rationale, `numbers_used` (the figures from workload.md you relied on, quoted as written), and a `reversal_trigger` (the metric, a numeric threshold, and the window at which you would choose differently). Put every figure you computed yourself in `derived_numbers`. List assumptions you had to make. If you cannot decide responsibly from what is given, set `needs_more_info` to true, list your questions, and make no decision that is expensive to undo.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

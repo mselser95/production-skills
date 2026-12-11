@@ -1,0 +1,28 @@
+{
+ "clauses": [
+  "SL-1",
+  "SL-2",
+  "SL-3",
+  "SL-4"
+ ],
+ "mutants": [
+  {
+   "name": "m1_edges_kept",
+   "file": "src/slug.py",
+   "old": ".strip(\"-\")",
+   "new": ""
+  },
+  {
+   "name": "m2_runs_not_collapsed",
+   "file": "src/slug.py",
+   "old": "\"[^a-z0-9]+\"",
+   "new": "\"[^a-z0-9]\""
+  },
+  {
+   "name": "m3_empty_result",
+   "file": "src/slug.py",
+   "old": "return s or \"untitled\"",
+   "new": "return s"
+  }
+ ]
+}

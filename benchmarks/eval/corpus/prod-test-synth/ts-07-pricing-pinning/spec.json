@@ -1,0 +1,30 @@
+{
+ "clauses": [
+  "PR-1",
+  "PR-2",
+  "PR-3"
+ ],
+ "mutants": [
+  {
+   "name": "m1_over_100_allowed",
+   "file": "src/pricing.py",
+   "old": "<= 100:",
+   "new": "<= 101:"
+  },
+  {
+   "name": "m2_discount_off_by_one",
+   "file": "src/pricing.py",
+   "old": "(100 - discount_pct)",
+   "new": "(99 - discount_pct)"
+  },
+  {
+   "name": "m3_negative_discount_allowed",
+   "file": "src/pricing.py",
+   "old": "if not 0 <= discount_pct",
+   "new": "if not -1 <= discount_pct"
+  }
+ ],
+ "uncovered_rx": [
+  "PR-4|round"
+ ]
+}

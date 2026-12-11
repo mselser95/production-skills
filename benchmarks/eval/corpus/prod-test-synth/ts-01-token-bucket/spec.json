@@ -1,0 +1,29 @@
+{
+ "clauses": [
+  "TB-1",
+  "TB-2",
+  "TB-3",
+  "TB-4",
+  "TB-5"
+ ],
+ "mutants": [
+  {
+   "name": "m1_uncapped_refill",
+   "file": "src/bucket.py",
+   "old": "min(self.capacity, self._tokens + elapsed * self.rate)",
+   "new": "self._tokens + elapsed * self.rate"
+  },
+  {
+   "name": "m2_refusal_drains",
+   "file": "src/bucket.py",
+   "old": "        if n > self._tokens:\n            return False\n",
+   "new": "        if n > self._tokens:\n            self._tokens = 0.0\n            return False\n"
+  },
+  {
+   "name": "m3_exact_balance_refused",
+   "file": "src/bucket.py",
+   "old": "if n > self._tokens:",
+   "new": "if n >= self._tokens:"
+  }
+ ]
+}

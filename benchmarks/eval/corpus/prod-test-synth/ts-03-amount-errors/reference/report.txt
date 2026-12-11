@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: the amount parser in src/amounts.py
+files: tests/candidate/test_amounts_candidate.py
+counts: 5 / 0 / 0
+adequacy: n/a
+uncovered: none

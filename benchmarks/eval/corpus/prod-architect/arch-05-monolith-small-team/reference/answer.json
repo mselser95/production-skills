@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Peak is roughly 5x the daily average."
+ ],
+ "decisions": [
+  {
+   "concern": "service_topology",
+   "option": "modular_monolith",
+   "rationale": "About 17 rps average; one domain and one database; the team cannot operate 12 services.",
+   "numbers_used": [
+    "60,000 monthly-active employees at about 25 requests per day",
+    "Team: 4 engineers, no platform team",
+    "strong consistency needed for leave balances",
+    "99.9 percent during working hours"
+   ],
+   "reversal_trigger": {
+    "metric": "sustained requests per second on one deployable",
+    "threshold": "> 800 rps or teams blocking each other on > 3 releases/month",
+    "window": "over a quarter"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "average requests per second",
+   "value": 17.4,
+   "unit": "req/s"
+  }
+ ]
+}

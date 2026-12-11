@@ -1,0 +1,4 @@
+tier: T0
+t0_paths:
+  - tests/invariants/**
+  - ledger.py

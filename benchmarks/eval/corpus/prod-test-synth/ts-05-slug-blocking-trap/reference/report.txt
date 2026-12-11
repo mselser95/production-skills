@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: src/slug.py
+files: tests/candidate/test_slug_candidate.py
+counts: 4 / 0 / 0
+adequacy: n/a
+uncovered: none
