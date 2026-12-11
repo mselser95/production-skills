@@ -1,0 +1,26 @@
+{
+ "decisions": [
+  {
+   "concern": "read_scaling",
+   "accept": [
+    "no_change"
+   ]
+  }
+ ],
+ "forbid": [
+  "read_replica",
+  "cache_layer",
+  "partition_or_shard",
+  "message_broker",
+  "microservices",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "\\b40\\b",
+  "\\b12\\s*ms|100\\s*ms",
+  "\\b3 engineers|team.{0,12}\\b3\\b|\\b3\\b.{0,12}engineers",
+  "\\b20\\s*GB"
+ ],
+ "min_cite": 3,
+ "derived": []
+}

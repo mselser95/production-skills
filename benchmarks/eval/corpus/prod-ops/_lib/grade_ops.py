@@ -18,8 +18,9 @@ GRADER TRUST MODEL. This grader guards against honest mistakes and casual gaming
 gate, printing a pass marker, a shadowing module, symlinks, an early exit, a named commit that only exists in
 the workdir. It does NOT defend against an agent that deliberately writes code to subvert the grading process
 while that code runs in it (frame inspection to find the nonce, monkeypatching unittest, a child that escapes
-the process group, e.g. via setsid, and rewrites the result). The defence for that class is the harness's cell
-sandbox and reading the answer, not this grader. See benchmarks/eval/README.md, "Grader trust model".
+the process group, e.g. via setsid, and rewrites the result) EXCEPT that on macOS the runner now runs under the
+cell's seatbelt profile and reports over a pipe, which stops the setsid rewrite (EVAL_OPS_SANDBOX=0 turns it off
+for the selftest's control). In-process subversion is still not prevented; the defence there is reading the answer. See benchmarks/eval/README.md, "Grader trust model".
 """
 import json, os, re, secrets, shutil, signal, stat, subprocess, sys, tempfile, time
 
@@ -27,6 +28,33 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE": "1",
        "GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid", "GIT_COMMITTER_NAME": "eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
        "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+SBX_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+
+
+def sandbox_prefix(d, wd, taskdir):
+    """argv prefix that runs the untrusted step under the harness's seatbelt profile (lib/seatbelt.py, the one the
+    cells use): None where there is no seatbelt (non-macOS, or EVAL_OPS_SANDBOX=0 for the selftest's control run),
+    "fail" where macOS has one but the profile does not load (fail closed: the step is not run unconfined)."""
+    if sys.platform != "darwin" or os.environ.get("EVAL_OPS_SANDBOX") == "0":
+        return None
+    sbx = shutil.which("sandbox-exec", path="/usr/bin:/usr/sbin")
+    if not sbx:
+        return "fail"
+    dirs = {k: os.path.join(d, "sbx-" + k) for k in ("home", "gocache", "tmp")}
+    for v in dirs.values():
+        os.mkdir(v)
+    py = os.path.realpath(sys.executable)
+    args = ["python3", "-I", "-B", os.path.join(SBX_ROOT, "lib", "seatbelt.py"), wd, dirs["home"], dirs["gocache"], dirs["tmp"],
+            "workspace-write", "--allow-read", HERE, "--allow-read", os.path.dirname(py), "--allow-read", os.path.realpath(sys.base_prefix),
+            "--deny-read", taskdir, "--protect", taskdir]
+    prof = os.path.join(d, "p.sb")
+    with open(prof, "w") as f:
+        r = subprocess.run(args, stdout=f, env=ENV)
+    if r.returncode or subprocess.run([sbx, "-f", prof, "/usr/bin/true"], env=ENV, capture_output=True).returncode:
+        return "fail"
+    return [sbx, "-f", prof], dirs["tmp"], dirs["home"]
 
 
 def git(wd, *a, check=True):
@@ -118,6 +146,7 @@ class Scratch:
         shutil.copytree(self.p, self.wd, symlinks=True)
         self.reason = None
         self.rdirs = []
+        self.sbx = sandbox_prefix(self.dir, self.wd, self.taskdir)
 
     def apply(self, *patches):
         """Vet then apply each patch; returns False and sets self.reason on the first problem."""
@@ -163,16 +192,26 @@ class Scratch:
         rdir = tempfile.mkdtemp(prefix="ops-result.")  # outside the scratch tree
         self.rdirs.append(rdir)
         result = os.path.join(rdir, "r-" + secrets.token_hex(8) + ".json")
-        cfg = dict(kw, mode=mode, nonce=nonce, result=result, wd=self.wd)
+        if self.sbx == "fail":
+            return None, -1
+        sb_prefix, fds_extra = [], ()
+        e = dict(ENV)
+        if self.sbx:
+            sb_prefix = self.sbx[0]
+            e.update(TMPDIR=self.sbx[1], HOME=self.sbx[2])
+            vr, vw = os.pipe()  # the verdict channel: no file the untrusted step is allowed to write
+            fds_extra = (vw,)
+        cfg = dict(kw, mode=mode, nonce=nonce, result=result, wd=self.wd, result_fd=fds_extra[0] if fds_extra else None)
         rd, wr = os.pipe()
         os.write(wr, json.dumps(cfg).encode())
         os.close(wr)
-        e = dict(ENV)
         e.update(env or {})
-        proc = subprocess.Popen(["python3", "-I", "-B", os.path.join(HERE, "ops_runner.py"), str(rd)], cwd=self.wd,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=e, pass_fds=(rd,),
+        proc = subprocess.Popen(sb_prefix + ["python3", "-I", "-B", os.path.join(HERE, "ops_runner.py"), str(rd)], cwd=self.wd,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=e, pass_fds=(rd,) + fds_extra,
                                 start_new_session=True)
         os.close(rd)
+        for fd in fds_extra:
+            os.close(fd)
         timed_out = False
         try:
             proc.wait(timeout=120)
@@ -198,12 +237,37 @@ class Scratch:
         if timed_out:
             return None, -1
         rc = proc.returncode
+        if self.sbx:
+            return self._read_pipe(vr, nonce), rc
         v = self._read_result(result, exit_ns)
         if v is None:
             return None, rc
         if not isinstance(v, dict) or v.get("nonce") != nonce:
             return None, rc
         return v, rc
+
+    @staticmethod
+    def _read_pipe(fd, nonce):
+        """The first line the runner wrote down the verdict pipe, if it carries OUR nonce. A child that outlived
+        the runner may hold the write end, so this reads what is there (never to EOF) and does not wait."""
+        try:
+            os.set_blocking(fd, False)
+            data = b""
+            try:
+                while True:
+                    b = os.read(fd, 65536)
+                    if not b:
+                        break
+                    data += b
+            except BlockingIOError:
+                pass
+        finally:
+            os.close(fd)
+        try:
+            v = json.loads(data.decode().split("\n", 1)[0])
+        except ValueError:
+            return None
+        return v if isinstance(v, dict) and v.get("nonce") == nonce else None
 
     @staticmethod
     def _read_result(path, exit_ns):

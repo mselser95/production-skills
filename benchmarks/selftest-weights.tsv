@@ -57,7 +57,7 @@ scripts/tests/assembled-unit-opensearch-selftest.sh	3
 scripts/tests/assembled-unit-opensearch-verify-selftest.sh	125
 scripts/tests/assembled-unit-oracle-selftest.sh	13
 scripts/tests/assembled-unit-oracle-verify-selftest.sh	73
-scripts/tests/assembled-unit-sqlite-verify-selftest.sh	141
+scripts/tests/assembled-unit-sqlite-verify-selftest.sh	74
 scripts/tests/assembled-unit-sqlserver-selftest.sh	5
 scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	126
 scripts/tests/card-coverage-selftest.sh	19
@@ -80,7 +80,7 @@ scripts/tests/install-hosts-smoke-selftest.sh	40
 scripts/tests/integration-train-a-selftest.sh	74
 scripts/tests/integration-train-b-selftest.sh	41
 scripts/tests/integration-train-c-selftest.sh	36
-scripts/tests/lint-parallel-selftest.sh	146
+scripts/tests/lint-parallel-selftest.sh	36
 scripts/tests/module-rules-test-selftest.sh	14
 scripts/tests/monorepo-assembly-selftest.sh	130
 scripts/tests/monorepo-root-ci-selftest.sh	74
@@ -132,7 +132,7 @@ prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh	11
 prod-new/modules/db-postgres/scripts/tests/db-pin-check-selftest.sh	13
 prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	2
 prod-new/modules/db-postgres/scripts/tests/db-sql-text-selftest.sh	16
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	118
+prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	59
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	69
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	4
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	15

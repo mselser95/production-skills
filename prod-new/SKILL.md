@@ -81,6 +81,13 @@ a starting point to grow into it.
   fixture, kit and span are REAL and exercised by the gates, not TODOs. A
   scaffold whose tests pass because they assert nothing teaches the opposite
   of the standard.
+- **RULE STACK-DEFAULTS:** durable relational state is PostgreSQL (`migrations/*.sql`,
+  a `docker-compose.yml` db service, `DATABASE_URL` from env) and a UI, when one is
+  asked, is a React + Vitest app under `web/` that CI runs. "No storage
+  preference", "keep it simple", an offline gate or a derived CRUD verdict never
+  switch these: no file/SQLite/embedded store, no server-rendered HTML page.
+  Offline means a storage port with a fake for tests plus a Postgres adapter
+  behind it, not a different database.
 - **RULE NO-INVENTED-SEMANTICS:** capability semantics, invariants and the
   tier come from the human's answers. You may propose them from the purpose
   line; you may not decide them.

@@ -36,6 +36,7 @@ Fill the table in `references/intake.md` before designing. Every row gets a numb
 a row: write the assumption, mark it `ASSUMED`, pick the cheapest REVERSIBLE option for it, and list it in the ADR
 under "Assumptions to confirm". Rows that can change an irreversible choice (data model, consistency model,
 tenancy) are asked twice, once now and once at step 5.
+Ask only for a row that is MISSING and that would flip a choice; never for a number the intake states. A number that contradicts another or is implausible counts as MISSING, not present: ask, and make no irreversible choice on it. When every deciding number is present and consistent, decide with the rest as `ASSUMED` and set no ask: an unrelated unknown (vendor behaviour, headroom, a latency target nobody set) is an assumption to confirm, not a question.
 
 ### 2. Consult the cards, never memory
 
@@ -88,7 +89,7 @@ Stop and get an explicit answer from the human before the design leaves your han
 the data model (entities, keys, ownership), the consistency model (what may be stale, for how long, which operations
 need transactions), tenancy (isolation level and the boundary), and any decision whose reversal cost you rate high in
 the ADR. Show the decision, the numbers and the reversal trigger; do not show only the conclusion. Record the answer
-(who, what) in the ADR. A silent default on these four is a defect.
+(who, what) in the ADR. A silent default on these four is a defect, but a checkpoint is closed by the intake when it already states the numbers that decide it: show them, record "from intake" as the answer, and go on.
 
 ### 6. Emit and validate
 
