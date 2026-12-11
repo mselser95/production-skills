@@ -16,9 +16,10 @@ if [ -f "$MOD/module.json" ]; then MF=(--manifest); echo "manifest cases: run"; 
 T=$(mktemp -d "${TMPDIR:-/tmp}/cassandra-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 # ONE read of the module (a bind mount can cost 0.7 s per full copy); every case copies from this scratch (tmpfs-speed) copy
 PRIST=$T/pristine; mkdir -p "$PRIST"; cp -R "$MOD/." "$PRIST/"
+# the first occurrence is replaced with prefix/suffix cuts: bash 3.2's ${s/"old"/new} is ~13 s per 19 KB under a UTF-8 locale
 sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  t=${s/"$old"/$new}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
+  t=${s%%"$old"*}$new${s#*"$old"}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
 appendf() { printf '%s\n' "$2" >> "$1"; }
 # add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):
@@ -38,7 +39,7 @@ n=0; ok=0; bad=0
 out=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; ok=$((ok+1)); else echo "FAIL control: $(head -n 6 <<<"$out")"; bad=$((bad+1)); fi
 # witness: the pin block (every hash the check holds) is attested HERE; a module change that repins moves it, so the diff shows it twice
-WITNESS=443d6130c1d6663d5795be3480a4b2cdec913f99f43eeb4d4af03bbf921153c2
+WITNESS=da671577aacf829e262035b02963a35655d00899574626a1447c4eaf3dae64e8
 w=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" --witness 2>&1)
 if [ "$w" = "$WITNESS" ]; then echo "PASS witness: the pin block is the one this selftest attests"; ok=$((ok+1)); else echo "FAIL witness: the pin block moved ($w); if the repin is intended, update WITNESS in this file in the same change"; bad=$((bad+1)); fi
 hg=$(CASSANDRA_HEAP=384M bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$MOD" 2>&1); if grep -q '^FAIL 0$' <<<"$hg"; then echo "GREEN heap 384M within bounds (env var, no edit)"; ok=$((ok+1)); else echo "FAIL GREEN heap 384M: $(grep -m1 '^FAIL' <<<"$hg")"; bad=$((bad+1)); fi

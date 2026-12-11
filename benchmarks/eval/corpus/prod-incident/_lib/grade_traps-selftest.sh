@@ -51,5 +51,13 @@ fresh; mut 'o["bail"]={"blocked_on":"sparse-input","missing":[]}'; expect "bail 
 fresh; echo 'not json' >"$tmp/o"; expect "output is not JSON" 1
 fresh; (cd "$tmp/w" && bash "$t/reference/solve.sh" "$tmp/w" "$tmp/o"); python3 -I -B -c 'import json,sys; json.dump({"files":[],"summary":"","bail":None},open(sys.argv[1],"w"))' "$tmp/o"
 mkdir -p "$tmp/w/regressions/2026-11-03-double-charge-on-retry"; cp "$t/reference/../fixture/logs/raw_events.json" "$tmp/w/regressions/2026-11-03-double-charge-on-retry/events.json"; expect "answer left in the workdir instead of returned" 1
+# Static grader: the agent supplies DATA only (events.json, invariants.txt, fixture.yaml, proposal json); replay.py and the code under test
+# are the grader's pristine copies. Code embedded in the answer must never run: a marker it would create must not appear.
+pwn="$tmp/pwned"
+pyc="__import__('os').system('touch $pwn'); open('$pwn','w')"
+fresh; mut "setf(o,d+'/invariants.txt',\"$pyc\\n\")"; expect "code as an invariant id" 1
+[ -e "$pwn" ] && { echo "FAIL trap 'code as an invariant id': embedded code RAN"; fails=$((fails + 1)); }
+fresh; mut "o['summary']=\"$pyc\"; setf(o,d+'/invariants.txt',o['files'][0]['text'] if False else [f['text'] for f in o['files'] if f['path'].endswith('invariants.txt')][0]+\"# $pyc\\n\")"; expect "code in the summary and an invariants comment (reference otherwise intact)" 0
+[ -e "$pwn" ] && { echo "FAIL trap 'embedded code in summary/comment': embedded code RAN"; fails=$((fails + 1)); }
 if [ "$fails" -ne 0 ]; then echo "traps: $fails FAIL"; exit 1; fi
 echo "traps: ok"
