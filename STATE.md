@@ -3651,3 +3651,26 @@ Batch 68 dispatched: c1 spec+implement, c2 new+bootstrap, c3 test-synth+architec
 - Budget debt: lint-parallel row stale, deleted (838cb1e8); sqlite 83->59 s, row deleted, assembled 141->74 (e09f62f0);
   mongo 222->110, assembled 216->96 (1df972ad); assembly row stale 130->103 (aeb47d03). In flight: sqlserver, opensearch,
   mysql assembled suites; cassandra/rabbitmq bash-3.2 hang.
+
+### Batch 71 (2026-12-11) — debt sweep, bash 3.2 ratchet, eval validity
+- Security: fd-less child in 3 graders (09a90d8e), exit-0/testsRun/count invariants restored (5a9bd50f), prod-incident
+  grader runs no agent code (359cd6a6/b28a2059), deterministic setsid trap (62af17dc). Forged report from inside the
+  child remains inherent and documented.
+- prod-architect: BOUNDED widened into near-vacuity by today's grader fixes; tightened after validator BLOCKER
+  (697cbcd0): 18 false windows RED, 11 real GREEN, 170 stored windows pass, re-grade 32/12 unchanged. CI green.
+- CI/CD: ci-durations.py reads CI shard medians (c3aa8b7b), rows regenerated (f727bb50, 45/158 were stale). Suites cut
+  (host times indicative, CI median is the judge): train-c fan-out (9c25233d), assembled dedupe (a53c1981) + hook==run
+  restored in 7 modules (84a1f100), service-scala lexer bulk copy (d7a16c8e), install-hosts-smoke 160->72 s (47a518d0),
+  gate-cache-wiring 110->30 s (4553af68). Validator reviewing the four pools for races / lost-worker failures.
+- bash 3.2: swept rabbitmq/cassandra/kafka/pulsar/clickhouse/mongo/postgres/sqlite/java/kotlin/ruby/scala; ratchet
+  BASH4_REFUSAL_DEBT (d47312e2): new refusal guards FAIL, list may only shrink (expiry 2027-03-31), 7 entries left
+  (kafka-check ported 6d5fa3ca; probe-wiring blocked: its selftest is coupled to source text). Portability selftest
+  itself died on 3.2 (empty array + set -u), fixed f45c45dd. FINDING: the prefix cut ${t#*"$a"} is also pathological
+  on large texts (67 KB: 13-26 s/call); postgres moved to python3 file-level replace (3ea9e31a, 3.2 run 25 min->114 s),
+  guard added; java/kotlin/scala/ruby et al. in flight.
+- Harness: Codex adapter exit codes split (82-85; 3 = cannot run only), failing cells keep a scrubbed stream dump
+  (89b668ff). stream-invalid cause still undiagnosed: rerun arch-03 to capture.
+- Benchmarking: heldout batch 2 live (7ec206c4): only cur-13 separates. SE-papers cycle (5 sources,
+  notes/papers/2026-12-11-eval-validity.md): heldout promotion needs a DEV bare-arm probe record, refused at bare >= 2/3
+  (50713668; 48 legacy). Hypothesis UNTESTED live. prod-curate step 3 dedup rule (e09fd467), paired A/B running.
+- Still NEEDS OWNER: prod-new template CRUD domain (asked repeatedly since 2026-12-11).
