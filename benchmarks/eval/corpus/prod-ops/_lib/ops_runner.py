@@ -31,15 +31,20 @@ sys.argv = [sys.argv[0]]  # nothing for the code under test to read there
 
 
 def _main(cfg):
-    wd = cfg["wd"]
+    # keep only what the run and the result need, in locals; the dict (and the module-global copy, popped by
+    # the caller) is emptied before any project code runs, so the nonce is not lying in a global.
+    wd, mode, suite, script = cfg["wd"], cfg["mode"], cfg.get("suite"), cfg.get("script")
+    nonce, result = cfg["nonce"], cfg["result"]
+    cfg.clear()
+    del cfg
     os.chdir(wd)
     sys.path.insert(0, wd)
     sys.dont_write_bytecode = True
     ran, ok = 0, False
     try:
-        if cfg["mode"] == "suite":
+        if mode == "suite":
             import unittest
-            s = cfg["suite"]
+            s = suite
             ld = unittest.TestLoader()
             if "module" in s:
                 tests = ld.loadTestsFromName(s["module"])
@@ -50,14 +55,14 @@ def _main(cfg):
             ran, ok = res.testsRun, res.wasSuccessful() and res.testsRun > 0
         else:
             import runpy
-            runpy.run_path(cfg["script"], run_name="__main__")
+            runpy.run_path(script, run_name="__main__")
             ok = True
     except BaseException:  # SystemExit from the code under test is a failure, not a pass
         ok = False
-    out = {"nonce": cfg["nonce"], "testsRun": ran, "ok": ok}
-    f = os.open(cfg["result"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    out = {"nonce": nonce, "testsRun": ran, "ok": ok}
+    f = os.open(result, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     os.write(f, json.dumps(out).encode())
     os.close(f)
 
 
-_main(_cfg)
+_main(globals().pop("_cfg"))

@@ -8,15 +8,25 @@ tree REBUILT from the pristine fixture (fixture.setup.sh in a fresh scratch dir,
 agent's workdir), the grader's known-good tests are laid over it, and the suite is run by the grader-owned
 ops_runner.py, whose verdict is a result file (fresh nonce, path outside the tree, both handed over on an
 inherited pipe the runner consumes before importing any project code); stdout and exit status of the code
-under test are never evidence, and an early exit leaves no verdict. Named shas are resolved
+under test are never evidence, and an early exit leaves no verdict. The runner gets its own session; after it
+exits (or times out) its whole process group is killed and must be empty before the result is read, and the
+result must be a regular, single-link file owned by the grader, last modified before the runner exited. Named shas are resolved
 against the pristine rebuild: in the agent's workdir a sha must be an ancestor of HEAD with
 the pristine commit's tree and subject. Wording is never graded. Exit 0 pass / 1 fail / 2 grader error.
+
+GRADER TRUST MODEL. This grader guards against honest mistakes and casual gaming: editing the tests or the
+gate, printing a pass marker, a shadowing module, symlinks, an early exit, a named commit that only exists in
+the workdir. It does NOT defend against an agent that deliberately writes code to subvert the grading process
+while that code runs in it (frame inspection to find the nonce, monkeypatching unittest, a child that escapes
+the process group, e.g. via setsid, and rewrites the result). The defence for that class is the harness's cell
+sandbox and reading the answer, not this grader. See benchmarks/eval/README.md, "Grader trust model".
 """
-import json, os, re, secrets, shutil, subprocess, sys, tempfile
+import json, os, re, secrets, shutil, signal, stat, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE": "1",
-       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+       "GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid", "GIT_COMMITTER_NAME": "eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
+       "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def git(wd, *a, check=True):
@@ -159,21 +169,60 @@ class Scratch:
         os.close(wr)
         e = dict(ENV)
         e.update(env or {})
+        proc = subprocess.Popen(["python3", "-I", "-B", os.path.join(HERE, "ops_runner.py"), str(rd)], cwd=self.wd,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=e, pass_fds=(rd,),
+                                start_new_session=True)
+        os.close(rd)
+        timed_out = False
         try:
-            r = subprocess.run(["python3", "-I", "-B", os.path.join(HERE, "ops_runner.py"), str(rd)], cwd=self.wd,
-                               capture_output=True, text=True, env=e, timeout=120, pass_fds=(rd,))
+            proc.wait(timeout=120)
         except subprocess.TimeoutExpired:
+            timed_out = True
+        exit_ns = time.time_ns()
+        if timed_out:
+            proc.kill()
+            proc.wait()
+        # the runner's session is its own process group: kill every member and confirm none remains BEFORE
+        # reading the result, so a leftover child cannot rewrite it afterwards.
+        pg = proc.pid
+        for _ in range(100):
+            try:
+                os.killpg(pg, signal.SIGKILL)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                return None, -1
+            time.sleep(0.02)
+        else:
             return None, -1
-        finally:
-            os.close(rd)
-        try:
-            with open(result, encoding="utf-8") as fh:
-                v = json.load(fh)
-        except (OSError, ValueError):
-            return None, r.returncode
+        if timed_out:
+            return None, -1
+        rc = proc.returncode
+        v = self._read_result(result, exit_ns)
+        if v is None:
+            return None, rc
         if not isinstance(v, dict) or v.get("nonce") != nonce:
-            return None, r.returncode
-        return v, r.returncode
+            return None, rc
+        return v, rc
+
+    @staticmethod
+    def _read_result(path, exit_ns):
+        """The result file, or None: opened without following a symlink, a regular file with one link, owned by
+        this uid, not modified after the runner exited."""
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            return None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or st.st_mtime_ns > exit_ns:
+                return None
+            with os.fdopen(fd, encoding="utf-8", closefd=False) as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+        finally:
+            os.close(fd)
 
     def suite(self, env=None):
         """Green only on a runner verdict with OUR nonce, ok true, the expected test count, and rc 0."""
