@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "proposal": {
+      "type": "object",
+      "properties": {
+        "decisions": {
+          "type": "array",
+          "items": {"type": "object"}
+        }
+      },
+      "required": ["decisions"]
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "summary": {"type": "string"},
+    "bail": {"type": "string"}
+  },
+  "required": ["proposal", "summary"],
+  "additionalProperties": false
+}
