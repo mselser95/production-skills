@@ -287,7 +287,7 @@ keep() { # keep 'shell edit'
 }
 keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [ ]" all'
 keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: []  # quiet" all'
-[ -z "$CNT" ] || { echo "would run: $((2 + idx + keeps)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut
+[ -z "$CNT" ] || { echo "would run: $((3 + idx + keeps)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut + the count-hook case
 wait "${mutpids[@]}"       # the mutated copies are built; the behaviour suite and the bmut jobs keep running while the batch checks them
 batch_judge
 wait
@@ -302,6 +302,10 @@ res_of() { # res_of FILE LABEL: one verdict per job
 res_of "$T/resB" behaviour
 for r in $(seq 1 "$idx"); do res_of "$T/res$r" "mutation #$r (${mutnames[$r]})"; done
 if [ $((ok + failed)) != "$launched" ]; then echo "FAIL tally: $ok ok + $failed failed != $launched launched"; failed=$((failed+1)); fi
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run reported, itself included
+_hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')
+if [ "$_hook" = "$((ok + failed + 1))" ]; then ok=$((ok+1)); echo "PASS selftest-count: the count hook equals this run, every case reported once"
+else failed=$((failed+1)); echo "FAIL selftest-count: hook says '$_hook', this run reported $((ok + failed))"; fi
 # the last lines name every failing job, so a bare "N ok, 1 failed" never has to be chased through the log
 for n in "${failnames[@]}"; do echo "failed: $n"; done
 echo "$ok ok, $failed failed"

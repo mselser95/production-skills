@@ -1279,7 +1279,7 @@ if __name__ == "__main__":
         print(json.dumps({"problems": probs, "tb": TB}))
 PYB
 B120_N=$(python3 -I "$T/b120_cases.py" count) || { echo "BAD b120: the case driver cannot count"; exit 1; }
-if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + $(grep -c . <<<"$ALERTGREENS") + 4 + DRILL_N + B120_N )) ok"; exit 0; fi
+if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + $(grep -c . <<<"$ALERTGREENS") + 4 + DRILL_N + B120_N + 1 )) ok"; exit 0; fi   # + the count-hook case
 run_green() {  # run_green NAME OLD NEW
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   sub "$d/opensearch/gates/restore_drill.py" "$2" "$3" || { echo "BAD $1: the respelling could not be applied"; return 1; }
@@ -1398,6 +1398,10 @@ wait
 cat "$T"/m/*.res | sort
 OK=$(cat "$T"/m/*.res | grep -c '^ok'); BAD=$(cat "$T"/m/*.res | grep -c '^BAD')
 [ "$ctl" = "FAIL 0" ] && OK=$((OK + 1)) || BAD=$((BAD + 1))
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run reported, itself included
+_hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')
+if [ "$_hook" = "$((OK + BAD + 1))" ]; then OK=$((OK + 1)); echo "ok selftest-count: the count hook equals this run, every case reported once"
+else BAD=$((BAD + 1)); echo "BAD selftest-count: hook says '$_hook', this run reported $((OK + BAD))"; fi
 SK=0; [ "${#MF[@]}" -gt 0 ] || SK=1; [ "$DRILL_N" -gt 0 ] || SK=$((SK + 6))
 echo "$OK ok, $BAD failed, $SK skipped"
 [ "$BAD" -eq 0 ]

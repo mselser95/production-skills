@@ -730,6 +730,14 @@ done < "$T/par.list"
 flush_
 parity
 flush_
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered, and every earlier case must
+# have reported ok once (this case counts itself in both modes)
+total=$((total+1))
+if [ -z "$CNT" ]; then
+  hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')
+  if [ "$hook" = "$total" ] && [ $((pass+1)) = "$total" ]; then pass=$((pass+1)); echo "RED  selftest-count: the count hook equals this run, every case reported once"
+  else bad=1; echo "FAIL selftest-count: hook says '$hook', this run registered $total, reported ok $pass"; fi
+fi
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]

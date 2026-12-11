@@ -24,6 +24,13 @@ mine() { idx=$((idx+1)); [ -z "$CSW" ] || [ $((idx % W)) = "$CSW" ]; }   # after
 say() { if [ -n "$CSW" ]; then printf '%s\n' "$1" >> "$CS_OUT/$(printf '%05d' "$idx").txt"; else printf '%s\n' "$1"; fi; }
 finish() {
   if [ -n "${SELFTEST_ONLY:-}" ] && [ "$n" = 0 ]; then echo "cache-selftest: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; exit 1; fi
+  # the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run registered (the filtered run skips it:
+  # its n is a subset), and every case must have been RED/ok once; this case counts itself in both modes
+  if [ -z "${SELFTEST_ONLY:-}" ]; then
+    n=$((n+1)); hook="$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')"
+    if [ "$hook" = "$n" ] && [ $((red+bad+1)) = "$n" ]; then red=$((red+1)); echo "RED      selftest-count: the count hook equals this run, every case reported once"
+    else bad=$((bad+1)); echo "NOT-RED  selftest-count: hook says '$hook', this run registered $n, reported $((red+bad))"; fi
+  fi
   echo "cache-selftest: $red ok (mutations RED of $n), not-red/vacuous $bad"
   [ "$bad" = 0 ] && [ "$red" = "$n" ]
 }
@@ -600,7 +607,7 @@ gmut "streams: upper-case command token +XADD"             streams g_upper
 gmut "streams: grants in another order"                    streams g_order
 gmut "streams: comment between users"                      streams g_comment
 
-[ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # every mut call + the bogus-selector case
+[ -z "$CNT" ] || { echo "would run: $((n + 2)) ok"; exit 0; }   # every mut call + the bogus-selector case + the count-hook case
 if sel "MANIFEST unknown CACHE_CHECK_ONLY=bogus" && mine; then
 n=$((n+1)); o="$(CACHE_CHECK_ONLY=bogus bash "$CHECK" ${MANI:+"$MANI"} "$D" 2>&1)"; rc=$?
 if [ $rc -eq 2 ]; then red=$((red+1)); say "RED      unknown CACHE_CHECK_ONLY=bogus -> rc 2"; else bad=$((bad+1)); say "NOT-RED  unknown CACHE_CHECK_ONLY (rc=$rc)"; fi
