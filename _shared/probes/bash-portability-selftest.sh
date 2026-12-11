@@ -156,5 +156,26 @@ echo ok"
 expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"
 
+# 3. RUN level: parsing is not running. 2026-12: the rabbitmq and cassandra selftests PARSED under macOS bash 3.2 and then looked hung, because 3.2's
+#    `${t/"old"/new}` costs ~13 s on a 19 KB text under a UTF-8 locale (their mutation helpers do it per case, six at a time). A shipped selftest must
+#    FINISH under /bin/bash 3.x, so each fixture runs under a hard alarm: the slow construct must NOT finish in 5 s (RED: the guard sees the hang), the
+#    prefix/suffix cut the selftests now use must (GREEN). Where /bin/bash is 5.x the slow construct is fast and there is nothing to show: noted, not counted.
+runfix() { # NAME BODY -> rc of `/bin/bash` on BODY under a 5 s alarm (142 = SIGALRM, i.e. it did not finish)
+  printf '%s\n' "$2" > "$work/$1.sh"; LC_ALL=en_US.UTF-8 perl -e 'alarm 5; exec @ARGV' /bin/bash "$work/$1.sh" >/dev/null 2>&1; echo $?
+}
+if [[ $(/bin/bash -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null) == 3 ]] && command -v perl >/dev/null; then
+  BIG='c=$(perl -e '"'"'print "# \xc3\xa9 line of a shipped script, a comment with some text\n" x 330; print "inv() {\n}\n"'"'"'); o="inv() {"; nw="inv() {
+  x"'
+  rc=$(runfix slow-subst "$BIG
+r=\${c/\"\$o\"/\$nw}")
+  [[ $rc == 142 ]] && ok "run-slow-subst: \${t/\"old\"/new} on a 19 KB text does not finish in 5 s under /bin/bash 3.x (the guard sees it)" || no "run-slow-subst: expected a timeout (142), got rc=$rc"
+  rc=$(runfix cut-subst "$BIG
+case \$c in *\"\$o\"*) r=\${c%%\"\$o\"*}\$nw\${c#*\"\$o\"};; esac
+[ \${#r} -gt \${#c} ]")
+  [[ $rc == 0 ]] && ok "run-cut-subst: the prefix/suffix cut finishes in 5 s under /bin/bash 3.x" || no "run-cut-subst: rc=$rc (142 = still too slow)"
+else
+  echo "note  run-level fixtures skipped: /bin/bash is not 3.x here (the slow construct only bites there)"
+fi
+
 echo "bash-portability-selftest: $pass ok, $bad failed"
 [[ $bad -eq 0 ]]

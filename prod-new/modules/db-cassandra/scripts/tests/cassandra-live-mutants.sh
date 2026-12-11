@@ -10,9 +10,10 @@ shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/r
 HERE=$(cd "$(dirname "$0")" && pwd); MOD=$(cd "$HERE/../.." && pwd)
 PFX=${1:-cassmut$$}; shift || true
 T=$(mktemp -d "${TMPDIR:-/tmp}/cassandra-live-mutants.XXXXXX"); trap 'rm -rf "$T"' EXIT
+# the first occurrence is replaced with prefix/suffix cuts: bash 3.2's ${s/"old"/new} is ~13 s per 19 KB under a UTF-8 locale
 sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  t=${s/"$old"/$new}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
+  t=${s%%"$old"*}$new${s#*"$old"}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
 ok=0; bad=0; i=0
 # live_mut NAME EXPECTED_FAIL_LINE_FRAGMENT 'mutation (run inside the temp copy)'
