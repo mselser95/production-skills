@@ -212,7 +212,7 @@ RED = [
  ("the policy's directive list drops a word", "RUNNER", sub(SH + "migration_policy.py", 'CLIENT_WORDS = ("reset", "ed", "quit", "exit")', 'CLIENT_WORDS = ("reset", "ed", "quit")'), "must equal migration_policy.CLIENT_WORDS", False),
  ("the receipt variable returns in the runner", "RUNNER", append(SH + "migrate.sh", ': "${MIGRATE_POLICY_RECEIPT:-}"'), "MIGRATE_POLICY_RECEIPT is gone", False),
  ("the receipt variable returns in compose", "RUNNER", sub(CO, "      MIGRATIONS_DIR: /migrations\n", "      MIGRATIONS_DIR: /migrations\n      MIGRATE_POLICY_RECEIPT: ${MIGRATE_POLICY_RECEIPT:-}\n"), "MIGRATE_POLICY_RECEIPT is gone", False),
- ("a database session opens before the verdict is read", "RUNNER", sub(SH + "migrate.sh", 'i=0\nfor f in "${files[@]}"; do\n  i=$((i+1))', 'bash "$boot/sql.sh" app_migrator -Q x\ni=0\nfor f in "${files[@]}"; do\n  i=$((i+1))'), "before the first database session", False),
+ ("a database session opens before the verdict is read", "RUNNER", sub(SH + "migrate.sh", 'i=0\nfor f in ${files[@]+"${files[@]}"}; do\n  i=$((i+1))', 'bash "$boot/sql.sh" app_migrator -Q x\ni=0\nfor f in ${files[@]+"${files[@]}"}; do\n  i=$((i+1))'), "before the first database session", False),
  ("the runner checks the files against the verdict only once", "RUNNER", sub(SH + "migrate.sh", '  [ "$C" = "${vsums[$k]}" ] ||', '  [ -n "$C" ] ||'), "twice", False),
  ("the policy service gets a network", "HARDENING", sub(CO, 'network_mode: "none"', 'network_mode: "service:sqlserver"'), "network_mode none", False),
  ("the policy service image digest drifts", "IMAGE-PIN", sub(CO, "python:3.12-slim-bookworm@sha256:44cf", "python:3.12-slim-bookworm@sha256:aaaa"), "differs from image.lock", False),

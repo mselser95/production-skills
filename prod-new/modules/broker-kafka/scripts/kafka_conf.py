@@ -173,7 +173,7 @@ case "$mode" in
     args=()
     while IFS= read -r -d '' a; do
       if [[ -z $a ]]; then
-        docker exec -e KAFKA_OPTS= -e KAFKA_HEAP_OPTS="-Xmx192m -XX:TieredStopAtLevel=1" "$ctr" "${args[@]}" </dev/null >/dev/null || { echo "FAIL: ${args[*]:0:3}" >&2; exit 1; }
+        docker exec -e KAFKA_OPTS= -e KAFKA_HEAP_OPTS="-Xmx192m -XX:TieredStopAtLevel=1" "$ctr" ${args[@]+"${args[@]}"} </dev/null >/dev/null || { echo "FAIL: ${args[*]:0:3}" >&2; exit 1; }
         args=()
       else args+=("$a"); fi
     done <"$tmp" ;;

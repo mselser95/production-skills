@@ -364,7 +364,7 @@ red "trash removed before the manifest rename (rollback has nothing to restore)"
 red "host-two pre-check moved after host one's commit" probe_twohost \
   'for h in "${hosts[@]}"; do set_host "$h"; precheck_host; done' ':' \
   '  install_host; r=$?' '  precheck_host; (( refuse_foreign )) && exit 5; install_host; r=$?'
-red "chmod a-w of the skills skipped" probe_chmod 'chmod -R a-w "${sp[@]}" || fail_step "cannot make the skills under $cfg/skills read-only"' ':'
+red "chmod a-w of the skills skipped" probe_chmod 'chmod -R a-w ${sp[@]+"${sp[@]}"} || fail_step "cannot make the skills under $cfg/skills read-only"' ':'
 
 # --- nothing escaped to the real home ---------------------------------------------------------------
 c_home_clean() { [[ -z "$(find "$T"/h*/home -mindepth 1 2>/dev/null)" ]]; }
