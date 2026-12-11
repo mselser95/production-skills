@@ -175,6 +175,8 @@ milliseconds. A profile that fails to load makes the step fail closed (red), nev
 with `EVAL_OPS_SANDBOX=0`, which only the selftest's control run sets) behaviour is unchanged: no sandbox, the
 file channel and the hardening above, and the setsid trap is not run.
 
+The prod-test-synth grader does the same on macOS (`grade_synth.py`: the agent's tests run under the seatbelt profile, verdict over a nonce pipe, stdout ignored; `grade_synth-selftest.sh` proves a setsid child forging the runner's stdout line is ACCEPTED with `EVAL_OPS_SANDBOX=0` and REJECTED without it).
+
 Still not prevented, on either platform: an agent that deliberately writes code to subvert the grading process
 from INSIDE the runner (frame inspection to find the nonce, monkeypatching the test framework), since that code
 and the verdict writer share one process. The defence for that class is reading the answer, or splitting the

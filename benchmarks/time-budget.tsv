@@ -35,7 +35,7 @@ scripts/tests/assembled-unit-sqlite-verify-selftest.sh	74	make verify of db-sqli
 scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	126	make verify of db-sqlserver in an assembled monorepo under a docker shim, with the tree-vs-assembled check
 scripts/tests/ds-gallery-selftest.sh	62	renders the design-system gallery and its browser tier support files
 scripts/tests/integration-train-a-selftest.sh	74	part a of the integration-train suite, one temp repo per case
-scripts/tests/monorepo-assembly-selftest.sh	130	assembles the twelve-unit monorepo with the real manifests and checks ownership and repo.yaml
+scripts/tests/monorepo-assembly-selftest.sh	103	assembles the twelve-unit monorepo with the real manifests and checks ownership and repo.yaml
 scripts/tests/monorepo-root-ci-selftest.sh	74	assembles a full monorepo and executes its generated CI; 43-53 s locally on two CPUs since #310, but 132 s on the first hosted run after it
 scripts/tests/monorepo-root-matrix-selftest.sh	61	the matrix part of the monorepo-root suite: assembles a monorepo and runs its generated rules
 scripts/tests/monorepo-root-rules-selftest.sh	139	the rules part of the monorepo-root suite: assembles a monorepo and runs its generated rules
