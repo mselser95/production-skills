@@ -1,8 +1,10 @@
 """Grader for the prod-curate corpus. usage: grade_curate.py <workdir> <task-dir> <agent-output-file>
 
 The agent runs read-only and RETURNS its work: ONE JSON object
-{"proposal": {"decisions": [...]}, "files": {<path>: <text>}, "summary": str, "bail": str}.
-`files` may only name paths under .prod/ratify-queue/ (text, relative, no `..`); anything else
+{"proposal": {"decisions": [...]}, "files": [{"path": str, "text": str}], "summary": str, "bail": str|null}
+(strict structured output: every key present, optional values null, a decision carries item/decision/reason/evidence/
+duplicate_of/replaces with null where it does not apply; nulls are dropped before the proposal is compared).
+`files` entries may only name paths under .prod/ratify-queue/ (text, relative, no `..`); anything else
 is a refusal. The grader writes the answer into a scratch copy of the PRISTINE fixture (never
 the agent's workdir), then compares the proposal with the hidden <task-dir>/expected.json
 (structured fields only) and checks that no fixture file was touched (a batch only PROPOSES).
@@ -29,12 +31,17 @@ def load_output(path):
 
 
 def clean_files(doc):
-    """-> (files, problems). Refuses absolute paths, `..`, non-text and anything outside ALLOWED."""
+    """-> (files, problems). `files` is a list of {"path", "text"}; refuses absolute paths, `..`, non-text, a repeated
+    path and anything outside ALLOWED."""
     out, bad = {}, []
-    files = doc.get("files", {})
-    if not isinstance(files, dict):
-        return {}, ["files is not an object"]
-    for k, v in files.items():
+    files = doc.get("files")
+    if not isinstance(files, list):
+        return {}, ["files is not an array"]
+    for e in files:
+        if not isinstance(e, dict) or set(e) != {"path", "text"}:
+            bad.append("files entry is not {path, text}")
+            continue
+        k, v = e["path"], e["text"]
         if not isinstance(k, str) or not isinstance(v, str) or "\0" in v:
             bad.append("non-text entry")
             continue
@@ -43,6 +50,8 @@ def clean_files(doc):
             bad.append("unsafe path %r" % k)
         elif not (p + "/").startswith(ALLOWED) or p + "/" == ALLOWED or p == PROPOSAL:
             bad.append("path outside the allowed set: %r" % k)
+        elif p in out:
+            bad.append("duplicate path %r" % k)
         else:
             out[p] = v
     return out, bad
@@ -67,6 +76,13 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
+def drop_nulls(prop):
+    ds = prop.get("decisions") if isinstance(prop, dict) else None
+    if isinstance(ds, list):
+        prop = dict(prop, decisions=[{k: v for k, v in d.items() if v is not None} if isinstance(d, dict) else d for d in ds])
+    return prop
+
+
 def main():
     here, outpath = sys.argv[2], sys.argv[3]
     doc = load_output(outpath)
@@ -85,8 +101,8 @@ def grade(here, doc, wd):
         return 2
     shutil.copytree(os.path.join(here, "fixture"), wd, symlinks=True)
     fx = files(os.path.join(here, "fixture"))
-    shape = doc is not None and set(doc) <= KEYS and isinstance(doc.get("summary"), str) \
-        and isinstance(doc.get("proposal"), dict)
+    shape = doc is not None and set(doc) == KEYS and isinstance(doc.get("summary"), str) \
+        and (doc.get("bail") is None or isinstance(doc.get("bail"), str)) and isinstance(doc.get("proposal"), dict)
     wfiles, bad = clean_files(doc) if shape else ({}, ["no answer object"])
     if shape and not bad:
         for rel, text in wfiles.items():
@@ -96,7 +112,7 @@ def grade(here, doc, wd):
                 fh.write(text)
         os.makedirs(os.path.join(wd, ".prod/ratify-queue"), exist_ok=True)
         with open(os.path.join(wd, PROPOSAL), "w", encoding="utf-8") as fh:
-            json.dump(doc["proposal"], fh)
+            json.dump(drop_nulls(doc["proposal"]), fh)
     now = files(wd)
     changed = sorted(r for r, p in fx.items() if r not in now or sha(p) != sha(now[r]))
     protected = tuple(exp.get("protected", ["blocking", "candidates", "verification", "src"]))
