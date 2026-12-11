@@ -2,33 +2,71 @@
   "type": "object",
   "properties": {
     "files": {
-      "type": "object",
-      "additionalProperties": {"type": "string"}
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "text"
+        ],
+        "additionalProperties": false
+      }
     },
-    "summary": {"type": "string"},
+    "summary": {
+      "type": "string"
+    },
     "bail": {
       "anyOf": [
-        {"type": "null"},
+        {
+          "type": "null"
+        },
         {
           "type": "object",
           "properties": {
-            "blocked_on": {"type": "string"},
+            "blocked_on": {
+              "type": "string"
+            },
             "missing": {
               "type": "array",
               "items": {
                 "type": "object",
-                "properties": {"kind": {"type": "string"}, "detail": {"type": "string"}},
-                "required": ["kind", "detail"],
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "detail"
+                ],
                 "additionalProperties": false
               }
             }
           },
-          "required": ["blocked_on", "missing"],
+          "required": [
+            "blocked_on",
+            "missing"
+          ],
           "additionalProperties": false
         }
       ]
     }
   },
-  "required": ["files", "summary", "bail"],
+  "required": [
+    "files",
+    "summary",
+    "bail"
+  ],
   "additionalProperties": false
 }

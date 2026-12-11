@@ -103,6 +103,10 @@ if [[ -d "$root" ]]; then
         || fail "$t" "grader did not print one JSON object line"
     done
     if [[ $have_task -eq 1 && $have_held -eq 0 ]]; then fail "$s" "no heldout task for this skill"; fi
+    # the answer schema goes to Codex as its structured-output schema: outside the strict subset the API refuses the cell
+    if [[ -f "$sdir/_lib/output.schema.json" ]] && ! serr=$(python3 -I -B "$here/lib/strict_schema.py" "$sdir/_lib/output.schema.json" 2>&1); then
+      fail "$s" "_lib/output.schema.json is not strict-structured-output compatible: $(printf '%s' "$serr" | head -n 1)"
+    fi
   done
 fi
 

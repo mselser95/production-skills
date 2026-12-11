@@ -20,11 +20,11 @@ if s.count(old) != 1:
 open(p, "w").write(s.replace(old, new))
 PY
 }
-mkdir -p "$S27/skills/prod-review" "$S27/skills/prod-ops" "$S27/shared"
+mkdir -p "$S27/skills/prod-review" "$S27/skills/zz-nosab" "$S27/shared"
 echo "shared reference text" >"$S27/shared/ref.md"
 printf -- '---\nname: prod-review\ndescription: >\n  Hard senior review.\n---\n## Real procedure\nDo the whole review.\n' >"$S27/skills/prod-review/SKILL.md"
 ln -s ../../shared "$S27/skills/prod-review/references"
-printf -- '---\nname: prod-ops\n---\nx\n' >"$S27/skills/prod-ops/SKILL.md"
+printf -- '---\nname: zz-nosab\n---\nx\n' >"$S27/skills/zz-nosab/SKILL.md"
 # stub.sh leaves <cell>/stub-skills (a copy of the host's skill dir: what the HOST would load) and <cell>/stub-record.txt at fixed paths; the cell root is found under the TMPDIR given
 chk_install() { # <eval-root>: sabotaged arm installs frontmatter + the committed sabotage text, no references, prompt asks for the skill; the skill arm still installs the real one
   local R="$1" t d="$S27/inst"; rm -rf "$d"; mkdir -p "$d"
@@ -45,9 +45,9 @@ chk_build() { # <eval-root>: lib/sabotage.py is deterministic and keeps the fron
     && cmp -s "$d/a/SKILL.md" "$d/b/SKILL.md" && [[ "$(head -n 5 "$d/a/SKILL.md")" == "$(head -n 5 "$S27/skills/prod-review/SKILL.md")" ]] && grep -q 'first changed file' "$d/a/SKILL.md"
 }
 chk_nosab() { # <eval-root>: a skill with no committed sabotage text is an error row, never the real skill under the other name
-  local R="$1" d="$S27/nosab" t; rm -rf "$d"; mkdir -p "$d"; t="$(mktask "$d/c" prod-ops t-nosab dev good)"
+  local R="$1" d="$S27/nosab" t; rm -rf "$d"; mkdir -p "$d"; t="$(mktask "$d/c" zz-nosab t-nosab dev good)"
   mkdir -p "$d/t"; inroot; env STUB_MODE=noop EVAL_KEEP=1 TMPDIR="$d/t" EVAL_SKILLS_ROOT="$S27/skills" bash "$R/run.sh" --task "$t" --arm sabotaged --host stub --rep 1 --out "$d/r.jsonl" >/dev/null 2>&1
-  [[ "$(rowval "$d/r.jsonl" pass)" == false && "$(rowval "$d/r.jsonl" error)" == *"sabotage/prod-ops.md not found"* && -z "$(find "$d/t" -path '*stub-skills/prod-ops*' | head -1)" ]]
+  [[ "$(rowval "$d/r.jsonl" pass)" == false && "$(rowval "$d/r.jsonl" error)" == *"sabotage/zz-nosab.md not found"* && -z "$(find "$d/t" -path '*stub-skills/zz-nosab*' | head -1)" ]]
 }
 chk_order() { # <eval-root>: the order holds all three arms exactly once, and is not one fixed order
   local R="$1" s o seen=""

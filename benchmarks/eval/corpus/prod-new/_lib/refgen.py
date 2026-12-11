@@ -605,4 +605,4 @@ if UI:
     put("web/src/App.tsx", "import React from 'react';\n\nexport function App({ rows }: { rows: string[] }) {\n  return <ul>{rows.map((r) => <li key={r}>{r}</li>)}</ul>;\n}\n")
     put("web/src/App.test.tsx", "import { render } from '@testing-library/react';\nimport { expect, test } from 'vitest';\nimport { App } from './App';\n\ntest('lists rows', () => {\n  const { container } = render(<App rows={['a']} />);\n  expect(container.querySelectorAll('li').length).toBe(1);\n});\n")
 
-print(json.dumps({"files": f, "summary": o.get("summary", "Scaffolded the service with all gates."), "questions": []}, sort_keys=True))
+print(json.dumps({"files": [{"path": k, "text": v} for k, v in sorted(f.items())], "summary": o.get("summary", "Scaffolded the service with all gates."), "questions": []}, sort_keys=True))

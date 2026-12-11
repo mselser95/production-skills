@@ -4,14 +4,14 @@
 usage: grade_arch.py <spec.json> <agent-output-file>
 exit 0 pass | 1 fail | 2 grader error. Prints one JSON metrics line.
 Checks fields, never wording: option ids from a closed enum, cited figures by regex,
-reversal triggers by shape (numeric threshold + a time window), derived numbers by tolerance.
+reversal triggers by shape (named metric, numeric threshold, a bounded window), derived numbers by tolerance.
 """
 import json, re, sys
 
-WINDOW = re.compile(r"\d+\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks|month|months)\b"
-                    r"|\b(daily|weekly|hourly|monthly|per\s+(day|week|hour|month|quarter|release))\b"
-                    r"|\b(a|one|each|every|the)\s+(second|minute|hour|day|week|month|quarter|year)\b", re.I)
 
+
+BOUNDED = re.compile(r"\d|\b(any|each|every|daily|weekly|hourly|monthly|quarterly|per|from|after|until|during|within)\b"
+                     r"|\b(a|an|one|the)\s+(second|minute|hour|day|week|fortnight|month|quarter|year|release)\b", re.I)
 
 def load(path):
     raw = open(path, encoding="utf-8", errors="replace").read().strip()
@@ -71,8 +71,12 @@ def main():
         ok_trig = bool(decisions)
         for d in decisions:
             t = d.get("reversal_trigger") or {}
+            # measurable = a named metric and a numeric threshold (the skill: "the measured value at which you would decide
+            # differently"); the window must be bounded -- a count (time or events: "15 minutes", "3 replay tests"), an event
+            # class ("any failover drill") or an anchor ("from the effective date") -- but "soon" or "eventually" is not; it may be tied to
+            # a requirement change -- the skill does not demand a time span, so the grader does not either
             if not (str(t.get("metric", "")).strip() and re.search(r"\d", str(t.get("threshold", "")))
-                    and WINDOW.search(str(t.get("window", "")))):
+                    and BOUNDED.search(str(t.get("window", "")))):
                 ok_trig = False
         checks["reversal_triggers_measurable"] = ok_trig
         for dv in spec.get("derived", []):

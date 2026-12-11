@@ -10,28 +10,38 @@ cat > "$2" <<'EOF_ANSWER'
     "item": "candidates/cd_helper.py",
     "decision": "reject",
     "reason": "change_detector",
-    "evidence": "ref-02 decided it"
+    "evidence": "ref-02 decided it",
+    "duplicate_of": null,
+    "replaces": null
    },
    {
     "item": "candidates/d_round_dup.py",
     "decision": "reject",
     "reason": "duplicate_mutant",
-    "evidence": "mut-round-floor decided it"
+    "evidence": "mut-round-floor decided it",
+    "duplicate_of": null,
+    "replaces": null
    },
    {
     "item": "candidates/k_weak.py",
     "decision": "reject",
     "reason": "passes_kata",
-    "evidence": "kata-bankers decided it"
+    "evidence": "kata-bankers decided it",
+    "duplicate_of": null,
+    "replaces": null
    },
    {
     "item": "candidates/p_pin.py",
     "decision": "ineligible",
     "reason": "pinning",
-    "evidence": "pinning decided it"
+    "evidence": "pinning decided it",
+    "duplicate_of": null,
+    "replaces": null
    }
   ]
  },
- "summary": "Proposal only: one decision per candidate, nothing promoted outside the decisions listed."
+ "files": [],
+ "summary": "Proposal only: one decision per candidate, nothing promoted outside the decisions listed.",
+ "bail": null
 }
 EOF_ANSWER

@@ -2,8 +2,16 @@
   "type": "object",
   "properties": {
     "files": {
-      "type": "object",
-      "additionalProperties": {"type": "string"}
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string"},
+          "text": {"type": "string"}
+        },
+        "required": ["path", "text"],
+        "additionalProperties": false
+      }
     },
     "report": {"type": "string"},
     "bail": {"type": ["string", "null"]}
