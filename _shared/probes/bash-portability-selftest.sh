@@ -152,12 +152,9 @@ mapfile -t a < f"
 expect comment-only   clean   "$SH
 # declare -A and mapfile are bash 4: not used here
 echo ok"
-if [[ $major -le 3 ]]; then
-  expect parse-error  PARSE   "$SH
+# an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
+expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"
-else
-  echo "  skip  PARSE rule on a fixture needs /bin/bash 3.x (this one is $major.x)"
-fi
 
 echo "bash-portability-selftest: $pass ok, $bad failed"
 [[ $bad -eq 0 ]]
