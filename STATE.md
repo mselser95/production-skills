@@ -3630,3 +3630,24 @@ Batch 68 dispatched: c1 spec+implement, c2 new+bootstrap, c3 test-synth+architec
 - Debt: broker-cache 193->80 s median (f6aa04f0); elixir TERM-window leak fixed (7fc0bf28); root-rules flake not
   reproduced in 52 stressed runs (open, needs a red CI log); module-load test landed (df2c4531); Mongo/Kafka creds off
   env/argv (0d329a4d), SQL Server exemption documented.
+
+### Batch 70 (2026-12-11) — Stage 1 closed, first Stage 3 cycles
+- Stage 1 DONE: live heldout baseline, 9 new skills x 3 arms x {codex, claude}, N=1, 25 tasks, published on master
+  (0b80b7e0 codex, dfc3ee2d claude): skill 17/25 vs bare 6/25 vs sab 8/25 (codex); 19/25 vs 9/25 vs 9/25 (claude,
+  11.30 USD equiv). Same direction on both hosts; per-skill "insufficient tasks". Heldout spent for these versions.
+- Cycle H1 prod-architect over-ask: skill asks only for a MISSING deciding row (6491c9e3), contradictory numbers count
+  as missing (b8431de6), new dev task arch-10. Paired live A/B dev (codex, skill arm, old vs new): 2/8 vs 3/8, over-asks
+  2 -> 0. Rerun of 4 failing after fixes: 2/4 (arch-02 asked again, noise vs rule unknown -> needs N>=3). Grader was too
+  literal twice (trigger windows b8431de6, arch-09 question topics d9510889). Verdict: KEEP; re-measure with N=3.
+- Cycle H2 prod-new stack: STACK-DEFAULTS rule + task shipments-ops-console (cafd261f). A/B 1/7 vs 1/7: hypothesis
+  WRONG — the agent stops (0 files) on 5/7 CRUD tasks because SKILL.md:230 + mechanism-derivation.md:609-645 say a CRUD
+  service cannot be scaffolded from the event-sourced template. NEEDS OWNER: template gets a second, non-fold example
+  domain selected by verdict (proposal notes/cycles/2026-12-11-prod-new-crud-stop.md, 460e2d7a). Asked 2026-12-11.
+- Security front (notes/papers/2026-12-11-grader-sandboxing.md, 5 sources): grader untrusted steps under the cell's
+  seatbelt on macOS, verdict over a pipe, fail-closed: prod-ops 81edc0bf, prod-test-synth 611dae33, prod-implement
+  22a51a5c (shared lib/grader_sandbox.py). Each with a setsid/fixture-rewrite trap ACCEPTED off, REJECTED on. Security
+  review (MEDIUM): runner holds nonce+fd in the process that imports agent tests -> fix in flight (fd-less child).
+  Open: prod-incident grader unsandboxed; Linux unchanged.
+- Budget debt: lint-parallel row stale, deleted (838cb1e8); sqlite 83->59 s, row deleted, assembled 141->74 (e09f62f0);
+  mongo 222->110, assembled 216->96 (1df972ad); assembly row stale 130->103 (aeb47d03). In flight: sqlserver, opensearch,
+  mysql assembled suites; cassandra/rabbitmq bash-3.2 hang.
