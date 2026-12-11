@@ -34,21 +34,42 @@ if [ -z "$CNT" ]; then
 out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then echo "PASS control: real module is green"; else echo "FAIL control: $out" | head -n 8; bad=1; fi
 fi
+# Bounded parallel fan-out (SELFTEST_JOBS, default 6) for mut, mutm, keep, lintc and lintm: the parent counts the case (total, CNT) and reruns the calling helper in a
+# background worker whose scratch is its own $T/w<k> (pass and bad counted there, reported in $T/s<k>); flush_ waits and prints the outputs in registration order.
+JOBS=${SELFTEST_JOBS:-6}; WORKER=; K=0; RES=(); PIDS=()
+par_() {
+  local fn=${FUNCNAME[1]} kk
+  [ -z "$WORKER" ] || return 0
+  total=$((total+1)); [ -z "$CNT" ] || return 1
+  K=$((K+1)); kk=$K
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || sleep 0.05; done
+  ( WORKER=1; T=$T/w$kk; pass=0; bad=0; mkdir -p "$T"; "$fn" "$@" >"$T/../r$kk" 2>&1; echo "$pass $bad" >"$T/../s$kk" ) &
+  PIDS+=($!); RES+=("$kk"); return 1
+}
+flush_() {
+  local kk p b
+  [ "${#PIDS[@]}" -eq 0 ] || wait "${PIDS[@]}" 2>/dev/null
+  for kk in ${RES[@]+"${RES[@]}"}; do
+    cat "$T/r$kk" 2>/dev/null; p=0; b=1; read -r p b <"$T/s$kk" 2>/dev/null || true
+    pass=$((pass+p)); [ "$b" = 0 ] || bad=1; rm -rf "$T/w$kk" "$T/r$kk" "$T/s$kk"
+  done
+  RES=(); PIDS=()
+}
 mut() { # mut RULE 'shell mutation'
-  total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
+  par_ "$@" || return 0; total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
   if ! (cd "$T/m" && eval "$2") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
   if grep -q "^FAIL $1:" <<<"$o"; then pass=$((pass+1)); echo "RED  $1"; else echo "FAIL $1: stayed green"; bad=1; fi
 }
 mutm() { # mutm RULE 'finding text' 'shell mutation': like mut, and one finding of the rule must carry that exact text (the right line went red, not another one of the rule)
-  total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
+  par_ "$@" || return 0; total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
   if ! (cd "$T/m" && eval "$3") 2>"$T/err"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
   f=$(grep -F "FAIL $1: " <<<"$o" || true)
   if grep -qF -- "$2" <<<"$f"; then pass=$((pass+1)); echo "RED  $1 ($2)"; else echo "FAIL $1: no finding carrying '$2'"; bad=1; fi
 }
 keep() { # keep 'shell edit': a LEGITIMATE edit; the check must stay green (guards a rule against false reds)
-  total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
+  par_ "$@" || return 0; total=$((total+1)); [ -z "$CNT" ] || return 0; fresh
   if ! (cd "$T/m" && eval "$1") 2>"$T/err"; then echo "FAIL keep: edit did not apply: $(head -c 150 "$T/err")"; bad=1; return; fi
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$T/m" 2>&1)
   if grep -q '^FAIL 0$' <<<"$o"; then pass=$((pass+1)); echo "GREEN ok-edit"; else echo "FAIL keep: a legitimate edit went red: $(head -n 2 <<<"$o" | head -c 200)"; bad=1; fi
@@ -267,7 +288,7 @@ mutm HEALTHCHECK "the mongo service needs a healthcheck whose test uses isWritab
 # ---- the migration lint (scripts/mongo_migration_lint.py): one bad and one good fixture per rule, the tokeniser's evasions, mutants of the lint itself ----
 LINT="$MOD/scripts/mongo_migration_lint.py"; FXD="$MOD/scripts/tests/mongo-js-lint-fixtures"; DECL=(--declared "$MOD/mongo/indexes/items.json")
 # lintc NAME EXPECT FILE... : EXPECT is a rule name (exit 1 and `FAIL <rule> `), `clean` (exit 0, no FAIL), or `exit:N`
-lintc() { local name=$1 want=$2; shift 2; total=$((total+1)); [ -z "$CNT" ] || return 0; local o rc
+lintc() { par_ "$@" || return 0; local name=$1 want=$2; shift 2; total=$((total+1)); [ -z "$CNT" ] || return 0; local o rc
   o=$(python3 -B -I "$LINT" "${DECL[@]}" "$@" 2>&1); rc=$?
   case $want in
     clean) [ "$rc" = 0 ] && ! grep -q '^FAIL ' <<<"$o" && { pass=$((pass+1)); echo "RED  lint: $name"; return; };;
@@ -306,7 +327,7 @@ lm_control() { total=$((total+1)); [ -z "$CNT" ] || return 0; local d="$T/lintm.
     o=$(python3 -B -I "$d/mongo_migration_lint.py" "${DECL[@]}" "$f" 2>&1); grep -q "^FAIL $w " <<<"$o" || { bad_=1; echo "control: $f lost $w"; }; done
   for f in "$FXD"/good/*.js; do o=$(python3 -B -I "$d/mongo_migration_lint.py" "${DECL[@]}" "$f" 2>&1); rc=$?; [ "$rc" = 0 ] || { bad_=1; echo "control: $f is not clean"; }; done
   if [ "$bad_" = 0 ]; then LM_CTL=1; pass=$((pass+1)); echo "RED  lint mutants: the unmutated copy gives the right verdict on every fixture (control)"; else bad=1; echo "FAIL lint mutants: the mutation harness is broken (control)"; fi; }
-lintm() { local name=$1 old=$2 new=$3 want=$4 file=$5; total=$((total+1)); [ -z "$CNT" ] || return 0
+lintm() { par_ "$@" || return 0; local name=$1 old=$2 new=$3 want=$4 file=$5; total=$((total+1)); [ -z "$CNT" ] || return 0
   [ "$LM_CTL" = 1 ] || { bad=1; echo "FAIL lint mutant: $name: the control failed, so no row is judged"; return; }
   lm_apply "$name" "$old" "$new" "$file" || { bad=1; echo "FAIL lint mutant: $name: the edit did not apply"; return; }
   lm_judge "$want"; case $? in 0) pass=$((pass+1)); echo "RED  lint mutant: $name";; 2) bad=1; echo "FAIL lint mutant: $name crashed (rc $LM_RC): $(tail -n 1 <<<"$LM_O" | head -c 160)";; *) bad=1; echo "FAIL lint mutant: $name stayed green";; esac; }
@@ -324,6 +345,7 @@ mkdir -p "$T/emptydir"
 lintc "a directory with no .js file is a failure, never a pass" NOTHING-SCANNED "$T/emptydir"
 lintc "--allow-empty says so and exits 0" exit:0 --allow-empty "$T/emptydir"
 lintc "a missing path is a usage error" exit:2 "$T/no-such-dir"
+flush_
 lm_control
 lintm_selfcheck
 lintm "comments are no longer comments" 'if raw.startswith("//", i):' 'if False:' DROP-DATABASE "$FXD/bad/line_comment_contains_a_block_opener.js"
@@ -701,7 +723,9 @@ while read -r pn pw pf; do
   case $pn in MISSING) continue;; esac
   lintc "parity $pn -> $pw" "$pw" "$pf"
 done < "$T/par.list"
+flush_
 parity
+flush_
 [ -z "$CNT" ] || { echo "would run: $total ok"; exit 0; }   # every mut call ends in one ok when green
 echo "mongo-selftest: $pass ok (mutations RED of $total)"
 [ "$bad" = 0 ] && [ "$pass" = "$total" ]
