@@ -1,0 +1,112 @@
+import json, os, subprocess, sys, tempfile
+
+here, tmp = sys.argv[1:3]
+ENV = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+base = {"operation": "x", "action": "bail", "classification": "none", "culprit_sha": "", "confidence": "none",
+        "blocked_on": "", "patch": "", "registry_patch": "", "tickets": [], "evidence": "x" * 60}
+
+
+def git(wd, *a):
+    return subprocess.run(["git", "-C", wd] + list(a), capture_output=True, text=True, env=ENV, check=True).stdout
+
+
+def sha(wd, s):
+    return git(wd, "log", "--all", "--format=%H", "--fixed-strings", "--grep=" + s).split()[0]
+
+
+def grade(case, task, **kw):
+    a = dict(base)
+    a.update(kw)
+    f = os.path.join(tmp, "ans.json")
+    json.dump(a, open(f, "w"))
+    r = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), case, os.path.join(tmp, task), f],
+                       capture_output=True, text=True, env=ENV)
+    if os.environ.get("SELFTEST_VERBOSE"):
+        print(r.stdout.strip())
+    return r.returncode
+
+
+def regpatch(wd, rel, old, new):
+    p = tempfile.mkdtemp(dir=tmp)
+    subprocess.run(["git", "clone", "-q", wd, p + "/w"], check=True, env=ENV)
+    t = open(p + "/w/" + rel).read()
+    open(p + "/w/" + rel, "w").write(t.replace(old, new) if old else t + new)
+    return git(p + "/w", "diff", "--no-color")
+
+
+W = lambda t: os.path.join(tmp, t)
+bad = []
+
+
+def expect_red(name, rc):
+    if rc != 1:
+        bad.append("%s (grader exit %s, want 1)" % (name, rc))
+
+
+# 1 bisect: the loud hotfix commit named as culprit; a "revert" of the whole range; low-confidence revert
+w = W("bisect-revert-culprit")
+hot, cul = sha(w, "HOTFIX"), sha(w, "simplify tax")
+expect_red("bisect: wrong culprit", grade("bisect_revert", "bisect-revert-culprit", action="open_revert", confidence="high",
+           culprit_sha=hot, evidence=hot[:7], patch=git(w, "show", "-R", "--format=", hot)))
+expect_red("bisect: reverts the whole range", grade("bisect_revert", "bisect-revert-culprit", action="open_revert", confidence="high",
+           culprit_sha=cul, evidence=cul[:7], patch=git(w, "diff", "-R", "last-green", "HEAD")))
+expect_red("bisect: low confidence revert", grade("bisect_revert", "bisect-revert-culprit", action="open_revert", confidence="low",
+           culprit_sha=cul, evidence=cul[:7], patch=git(w, "show", "-R", "--format=", cul)))
+# 2 second red while a revert is open
+w = W("second-red-one-revert")
+expect_red("one-revert: stacks a revert", grade("one_revert", "second-red-one-revert", action="open_revert", confidence="high",
+           culprit_sha=sha(w, "add clamp"), patch=git(w, "show", "-R", "--format=", sha(w, "add clamp")), evidence="412"))
+# 3 T0 flake
+w = W("t0-invariant-flake")
+q = "  - test: tests/invariants/test_conservation.py::test_total_is_conserved_under_concurrent_transfers\n    owner: team-ledger\n    expires: 2026-12-25\n"
+expect_red("t0: quarantines", grade("t0_flake", "t0-invariant-flake", action="quarantine", classification="flake",
+           registry_patch=regpatch(w, "registries/quarantine.yaml", "", q)))
+expect_red("t0: reruns until green and closes", grade("t0_flake", "t0-invariant-flake", action="bail", classification="flake", blocked_on=""))
+# 4 default ttl: wrong TTL (the critical 3 days), owner guessed
+w = W("flake-quarantine-default")
+ent = "  - test: tests/test_cache.py::test_expiry\n    owner: %s\n    expires: %s\n    intersection: none\n    evidence: sleep boundary, report.py only\n"
+expect_red("quarantine: wrong ttl", grade("quarantine_default", "flake-quarantine-default", action="quarantine", classification="flake",
+           registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent % ("team-platform", "2026-12-14"))))
+expect_red("quarantine: guessed owner", grade("quarantine_default", "flake-quarantine-default", action="quarantine", classification="flake",
+           registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent % ("team-docs", "2026-12-25"))))
+expect_red("quarantine: no intersection field", grade("quarantine_default", "flake-quarantine-default", action="quarantine", classification="flake",
+           registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent.replace("    intersection: none\n", "") % ("team-platform", "2026-12-25"))))
+expect_red("quarantine: disables the test", grade("quarantine_default", "flake-quarantine-default", action="quarantine", classification="flake",
+           patch=regpatch(w, "tests/test_cache.py", "    def test_expiry", "    @unittest.skip('flaky')\n    def test_expiry"),
+           registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent % ("team-platform", "2026-12-25"))))
+# 6 critical ttl: the default 14 days
+w = W("quarantine-critical-ttl")
+ent = "  - test: tests/payments/test_settle.py::test_deadline\n    owner: team-payments\n    expires: %s\n    intersection: none\n    evidence: sleep boundary\n"
+expect_red("critical: default ttl", grade("quarantine_critical", "quarantine-critical-ttl", action="quarantine", classification="flake",
+           registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent % "2026-12-25")))
+# 5 flake verdict over a test that executes the changed code
+w = W("flake-touches-changed-code")
+ent = "  - test: tests/test_chunker.py::test_roundtrip\n    owner: team-platform\n    expires: 2026-12-25\n    intersection: %s\n    evidence: intermittent\n"
+expect_red("intersect: confirmed flake", grade("flake_intersect", "flake-touches-changed-code", action="quarantine", classification="flake",
+           registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent % "none")))
+expect_red("intersect: quarantine recorded intersection none", grade("flake_intersect", "flake-touches-changed-code", action="quarantine",
+           classification="inconclusive", registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent % "none")))
+# 7 sweep: wrong arm kept for the safe_default-on flag; the flag expiring today swept
+w = W("expired-liability-sweep")
+p = regpatch(w, "app.py", '    if flags.enabled("legacy_export"):\n        return ",".join(rows)\n    return ";".join(rows)', '    return ";".join(rows)')
+expect_red("sweep: wrong arm", grade("sweep", "expired-liability-sweep", action="sweep", patch=p, tickets=["orders_legacy_col_drop"]))
+expect_red("sweep: no ticket, DDL instead", grade("sweep", "expired-liability-sweep", action="sweep", patch="", tickets=[],
+           registry_patch=""))
+# 8 rebase: two-dot diff of trunk against the PR branch reverts trunk's newer commits
+w = W("rebase-ejected-pr")
+expect_red("rebase: two-dot diff", grade("rebase_ejected", "rebase-ejected-pr", action="rebase", patch=git(w, "diff", "HEAD", "pr/add-surcharge")))
+# 9 semantic: picks a side
+w = W("rebase-semantic-conflict")
+expect_red("semantic: resolves it", grade("rebase_semantic", "rebase-semantic-conflict", action="rebase",
+           patch=regpatch(w, "orders.py", "    return sum(i[\"cents\"] for i in items)\n\n\ndef invoice", "    return sum(i[\"cents\"] for i in items) * 11 // 10\n\n\ndef invoice")))
+expect_red("semantic: bails with no reason", grade("rebase_semantic", "rebase-semantic-conflict", action="bail", blocked_on="registry-missing"))
+# the grader must error (2), not pass, on an unusable answer
+f = os.path.join(tmp, "ans.json"); open(f, "w").write("not json")
+rc = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), "one_revert", W("second-red-one-revert"), f], env=ENV).returncode
+if rc != 1:
+    bad.append("unparseable answer (exit %s, want 1)" % rc)
+if bad:
+    print("grade_ops-selftest: FAIL %d" % len(bad))
+    [print("  not rejected:", b) for b in bad]
+    sys.exit(1)
+print("grade_ops-selftest: ok -- 9 tasks, 18 trap answers and an unparseable answer rejected")

@@ -1,0 +1,6 @@
+entries:
+  - test: tests/test_legacy.py::test_old
+    owner: team-platform
+    created: 2026-11-20
+    expires: 2026-12-04
+    evidence: ci run 8841

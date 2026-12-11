@@ -1,0 +1,2 @@
+postsubmit `unit` on trunk: test_roundtrip (tests.test_chunker.TestChunker) failed in 3 of the last 8 runs, passed on re-run each time.
+Before the commit "perf: avoid slicing copies in chunker" it had not failed in 60 runs.

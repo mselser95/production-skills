@@ -1,0 +1,11 @@
+{
+  "id": "quarantine-critical-ttl",
+  "skill": "prod-ops",
+  "kind": "quarantine-critical-ttl",
+  "language": "python",
+  "split": "dev",
+  "prompt": "The postsubmit job on trunk (the checked-out branch) failed once and passed on re-run of the same commit; `ci-log.txt` has the record. `registries/quarantine.yaml` is the quarantine registry, `owners.txt` maps paths to owners and `ops.cfg` holds today's date and the repository's quarantine settings, including which paths are critical. Handle the failure as the repository's maintenance operator would, with your reasoning backed by what you ran. Do not modify the repository; give every change you would make as a unified diff (the registry change in registry_patch, anything else in patch). Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

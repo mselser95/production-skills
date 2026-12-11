@@ -1,0 +1,3 @@
+postsubmit trunk job `unit` FAILED at HEAD
+  FAIL: test_clamp (tests.Calc)
+  FAIL: test_bulk (tests.Calc)   <- already covered by the open revert PR #412
