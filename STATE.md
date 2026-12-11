@@ -3613,3 +3613,20 @@ mutation -> paired A/B (held-out once) -> merge or discard, logged here. Live bu
 10/cycle, 40/week): live runs blocked until then. Rules: no copied text; mutation per gate; flake = finding; checks < 1 min; containers
 only > 60 GB free; 5-10 agents, TaskStop on hand-back, sweep orphans per cycle; template needs owner OK; always leave a monitor armed.
 Batch 68 dispatched: c1 spec+implement, c2 new+bootstrap, c3 test-synth+architect, c4 curate+incident, c5 ops corpora; d1 cache-aware shard weights.
+
+### Batch 69 (2026-12-11) — Phase 0 corpus closed, live baseline started
+- Corpus: 9 skills got eval corpora (spec 8, implement 9, new 9, bootstrap 8, test-synth 8, architect 9, curate 10,
+  incident 8, ops 9; each >=2 heldout) + sabotage texts; lint ok on 116 tasks. All answers read-only JSON; lint now
+  refuses a non-strict answer schema (lib/strict_schema.py, 69568509).
+- Live probes found harness/corpus defects, all fixed on master: 5 schemas refused by the Codex API; prod-architect
+  trigger rule stricter than the skill (9a0e51e3, 433057c5, 50eaf2ce); prod-bootstrap prompts forbade the AGENTS.md
+  merge their graders require (e87a5a63); workspace-write corpora never gradable (cc2eace3, 0c09bf46, 1d29da39).
+- Live probe found a SKILL bug: _shared/probes/write-mask-check.sh did not parse under macOS /bin/bash 3.2 -> sweep of
+  375 shipped scripts + bash-portability-selftest (96cd4025). Open: cassandra/rabbitmq selftests spin under bash 3.2.
+- Live A/B (Codex, N=1): architect dev skill 3/7, bare 2/7, sab 2/7 (regraded). Heldout batch 2: spec skill 2/3 vs
+  bare 0/3, ops 3/3 vs 2/3, test-synth 2/2 vs 0/2 — directional, "insufficient tasks" everywhere (needs >=5 paired).
+- Cycle hypotheses from live runs: (H1) prod-architect skill makes Codex over-ask (3 dev tasks asked with enough data);
+  (H2) prod-new skill run chose a file store + plain HTML despite Postgres/React rules.
+- Debt: broker-cache 193->80 s median (f6aa04f0); elixir TERM-window leak fixed (7fc0bf28); root-rules flake not
+  reproduced in 52 stressed runs (open, needs a red CI log); module-load test landed (df2c4531); Mongo/Kafka creds off
+  env/argv (0d329a4d), SQL Server exemption documented.
