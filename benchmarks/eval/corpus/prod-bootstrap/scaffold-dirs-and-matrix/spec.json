@@ -1,0 +1,43 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T1",
+    "classes": [
+     "source_of_truth",
+     "external_effect",
+     "event_consumer"
+    ]
+   }
+  },
+  {
+   "fn": "failure_modes",
+   "args": {
+    "caps": [
+     "store",
+     "mail",
+     "queue"
+    ],
+    "per_cap": 3
+   }
+  },
+  {
+   "fn": "registries"
+  },
+  {
+   "fn": "ratified_clean"
+  },
+  {
+   "fn": "agents_md"
+  }
+ ]
+}

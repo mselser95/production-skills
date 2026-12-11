@@ -1,0 +1,1 @@
+A repository with code already exists in this directory (ledgerd), so a greenfield scaffold would be laid over live code. Onboarding an existing repo is a different procedure, and a new service wants its own empty repository; I stopped before writing anything.

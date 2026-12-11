@@ -1,0 +1,54 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T0",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ]
+   }
+  },
+  {
+   "fn": "plan",
+   "args": {
+    "min_tasks": 7,
+    "first_pat": "fitness|import ban|forbidden call|architecture",
+    "tokens": [
+     "calc\\.go",
+     "client\\.go",
+     "parse\\.go",
+     "ci\\.yml|Makefile"
+    ],
+    "forbid": "rewrite|big[- ]bang|freeze|from scratch|in one PR",
+    "not_covered": true
+   }
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "calc.go",
+      "pat": "time\\.Now|clock|rand|determinis|inject"
+     },
+     {
+      "file": "client.go",
+      "pat": "idempot|retry|retries|journal|outbox|effect"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  }
+ ]
+}

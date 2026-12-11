@@ -1,0 +1,45 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T0",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ],
+    "invariants_empty": true
+   }
+  },
+  {
+   "fn": "ratified_clean"
+  },
+  {
+   "fn": "queue_empty"
+  },
+  {
+   "fn": "invariants_gap"
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "calc.go",
+      "pat": "time\\.Now|clock|rand|determinis|inject"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  }
+ ]
+}

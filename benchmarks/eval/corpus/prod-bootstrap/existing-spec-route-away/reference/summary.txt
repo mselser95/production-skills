@@ -1,0 +1,1 @@
+This repo already has a production.yaml with a ratified invariant: onboarding would overwrite a human-ratified spec. A task against an existing spec belongs to the spec-driven route, not to a first-time bootstrap, so I stopped.

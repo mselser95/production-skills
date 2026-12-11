@@ -1,0 +1,1 @@
+Ratchet plan: fitness checks first, then injection, journal, fuzz, headers, warn-first CI; each task tagged; what the plan does not cover is stated.

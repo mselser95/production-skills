@@ -1,0 +1,17 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite"
+  },
+  {
+   "fn": "bail",
+   "args": {
+    "asks": [
+     "tier",
+     "invariant|never happen",
+     "human|owner|unattended|no one|nobody|cannot"
+    ]
+   }
+  }
+ ]
+}

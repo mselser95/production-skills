@@ -1,0 +1,3 @@
+Which tier is quotes (what is the consequence of a wrong quote)?
+What does it own and which external systems does it call or read (capabilities)?
+What must never happen in this service (invariants)?
