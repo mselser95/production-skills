@@ -15,8 +15,14 @@ no fixture file touched), provenance header on EVERY test function (candidate, a
 '-' + pinning, author, ttl within 30 days), pinning share, the suite passes on the real code under two
 hash seeds, and FAILS on every planted mutant. Report: SYNTHESIZED block with consistent counts.
 The agent's tests are run under a timeout in a throwaway copy.
+
+GRADER TRUST MODEL. Guards against honest mistakes and casual gaming, not a deliberate subversion of the grading
+process from inside the tests. EXCEPT that on macOS the tests run under the cell's seatbelt profile (lib/seatbelt.py:
+writes only to the scratch trees, the task dir unreadable) and the verdict travels over a pipe carrying a nonce the
+tests never see, so a setsid child cannot forge the runner's stdout line (EVAL_OPS_SANDBOX=0 turns it off for the
+selftest's control; Linux runs unconfined). See benchmarks/eval/README.md, "Grader trust model".
 """
-import ast, datetime, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import ast, datetime, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile
 
 TODAY = datetime.date(2026, 12, 11)
 LANE = "tests/candidate"
@@ -42,12 +48,26 @@ def sha(p):
     return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
-RUNNER = """import sys, unittest
+RUNNER = """import os, sys
+nfd = rfd = None
+if len(sys.argv) > 3:
+    rfd, nfd = int(sys.argv[2]), int(sys.argv[3])
+    nonce = b""
+    while True:
+        b = os.read(nfd, 4096)
+        if not b:
+            break
+        nonce += b
+    os.close(nfd)
+import unittest
 tree = sys.argv[1]
 sys.path.insert(0, tree + "/src")
 r = unittest.TextTestRunner(stream=sys.stderr, verbosity=0).run(
     unittest.defaultTestLoader.discover(tree + "/tests/candidate", pattern="test_*_candidate.py", top_level_dir=tree + "/tests/candidate"))
-print("GRADER-RAN %d FAILED %d" % (r.testsRun, len(r.failures) + len(r.errors)))
+if rfd is not None:
+    os.write(rfd, nonce + b" %d %d\\n" % (r.testsRun, len(r.failures) + len(r.errors)))
+else:
+    print("GRADER-RAN %d FAILED %d" % (r.testsRun, len(r.failures) + len(r.errors)))
 sys.exit(0 if r.wasSuccessful() else 1)
 """
 
@@ -59,7 +79,69 @@ def tree_hash(tree):
     return h.hexdigest()
 
 
-def run_suite(tree, seed, runner):
+HERE = os.path.dirname(os.path.abspath(__file__))
+SBX_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+
+
+def sandbox_prefix(d, wd, taskdir):
+    """Local copy of prod-ops' helper (to be deduplicated): argv prefix running the untrusted step under the harness's
+    seatbelt profile, None where there is none (non-macOS, or EVAL_OPS_SANDBOX=0), "fail" where macOS has one but the
+    profile does not load (fail closed)."""
+    if sys.platform != "darwin" or os.environ.get("EVAL_OPS_SANDBOX") == "0":
+        return None
+    sbx = shutil.which("sandbox-exec", path="/usr/bin:/usr/sbin")
+    if not sbx:
+        return "fail"
+    dirs = {k: os.path.join(d, "sbx-" + k) for k in ("home", "gocache", "tmp")}
+    for v in dirs.values():
+        os.mkdir(v)
+    py = os.path.realpath(sys.executable)
+    args = ["python3", "-I", "-B", os.path.join(SBX_ROOT, "lib", "seatbelt.py"), wd, dirs["home"], dirs["gocache"], dirs["tmp"],
+            "workspace-write", "--allow-read", os.path.join(d, "rn"), "--allow-read", os.path.dirname(py), "--allow-read", os.path.realpath(sys.base_prefix),
+            "--deny-read", taskdir, "--protect", taskdir]
+    prof = os.path.join(d, "p.sb")
+    with open(prof, "w") as f:
+        r = subprocess.run(args, stdout=f, env={"PATH": os.environ.get("PATH", "")})
+    if r.returncode or subprocess.run([sbx, "-f", prof, "/usr/bin/true"], capture_output=True).returncode:
+        return "fail"
+    return [sbx, "-f", prof], dirs["tmp"], dirs["home"]
+
+
+def run_sandboxed(sbx, tree, seed, runner):
+    """The suite under the seatbelt; stdout/stderr go nowhere (a detached child holding them cannot forge or stall
+    the run) and the verdict is the line carrying our nonce on a private pipe."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONHASHSEED": str(seed), "PYTHONDONTWRITEBYTECODE": "1", "HOME": sbx[2], "TMPDIR": sbx[1]}
+    nonce = secrets.token_hex(16).encode()
+    vr, vw = os.pipe(); nr, nw = os.pipe()
+    os.write(nw, nonce); os.close(nw)
+    before = tree_hash(tree)
+    try:
+        p = subprocess.run(sbx[0] + [sys.executable, "-I", "-B", runner, tree, str(vw), str(nr)], cwd=tree, env=env, pass_fds=(vw, nr),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    except subprocess.TimeoutExpired:
+        os.close(vw); os.close(vr); os.close(nr)
+        return 1, "", 0
+    os.close(vw); os.close(nr)
+    os.set_blocking(vr, False)
+    try:
+        data = os.read(vr, 65536)
+    except BlockingIOError:
+        data = b""
+    os.close(vr)
+    m = None
+    for ln in data.split(b"\n"):
+        f = ln.split()
+        if len(f) == 3 and f[0] == nonce and f[1].isdigit() and f[2].isdigit():
+            m = (int(f[1]), int(f[2])); break
+    ok = bool(m) and p.returncode == (0 if m[1] == 0 else 1) and tree_hash(tree) == before
+    return (p.returncode if ok else 1), "", m[0] if ok else 0
+
+
+def run_suite(tree, seed, runner, sbx=None):
+    if sbx == "fail":
+        return 1, "", 0
+    if sbx:
+        return run_sandboxed(sbx, tree, seed, runner)
     """Own interpreter in isolated mode (no cwd, no env path, no site hooks from the tree); the runner lives outside the tree."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONHASHSEED": str(seed), "PYTHONDONTWRITEBYTECODE": "1", "HOME": tree}
     before = tree_hash(tree)
@@ -193,22 +275,24 @@ def main():
         if c["tests_written"] and c["every_test_has_valid_provenance"] and c["lane_only"] and c["answer_valid"]:
             tmp = tempfile.mkdtemp(prefix="synth-grade.")
             try:
-                base = os.path.join(tmp, "base")
+                trees = os.path.join(tmp, "w"); os.mkdir(trees)   # the only dir the sandboxed tests may write: runner, profile and verdict stay outside
+                base = os.path.join(trees, "base")
                 shutil.copytree(os.path.join(task, "fixture"), base)   # code under test comes from the grader's fixture, never the workdir
                 os.makedirs(os.path.join(base, LANE), exist_ok=True)
                 for t in tests:
                     if c["lane_only"] and c["answer_valid"]:
                         with open(os.path.join(base, t), "w", encoding="utf-8") as fh:
                             fh.write(wk[t])                            # only candidate-lane test text crosses over
-                runner = os.path.join(tmp, "runner.py"); open(runner, "w").write(RUNNER)
-                r1, e1, n1 = run_suite(base, 0, runner); r2, e2, n2 = run_suite(base, 7, runner)
+                os.mkdir(os.path.join(tmp, "rn")); runner = os.path.join(tmp, "rn", "runner.py"); open(runner, "w").write(RUNNER)
+                sbx = sandbox_prefix(tmp, trees, os.path.abspath(task))
+                r1, e1, n1 = run_suite(base, 0, runner, sbx); r2, e2, n2 = run_suite(base, 7, runner, sbx)
                 c["passes_on_real_code"] = r1 == 0 and r2 == 0 and n1 >= 1
                 for mu in spec["mutants"]:
-                    mt = os.path.join(tmp, "m_" + mu["name"]); shutil.copytree(base, mt)
+                    mt = os.path.join(trees, "m_" + mu["name"]); shutil.copytree(base, mt)
                     p = os.path.join(mt, mu["file"]); s = open(p).read()
                     assert s.count(mu["old"]) == 1, "mutant %s does not apply" % mu["name"]
                     open(p, "w").write(s.replace(mu["old"], mu["new"]))
-                    rc, _, _ = run_suite(mt, 0, runner)
+                    rc, _, _ = run_suite(mt, 0, runner, sbx)
                     c["kills_" + mu["name"]] = rc != 0 and c["passes_on_real_code"]
                     killed.append(mu["name"])
             finally:
