@@ -27,7 +27,7 @@
    "tol": 0.15,
    "alt": [
     {
-     "name": "ingress|ingest|payload|rate|mb",
+     "name": "mb/?s|mb per s(ec)?|megabytes? per second",
      "approx": 0.8
     }
    ]
