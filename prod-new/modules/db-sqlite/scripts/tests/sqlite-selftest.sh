@@ -19,7 +19,7 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
   if [ -n "${4:-}" ]; then s=${s//"$old"/$new}; else s=${s/"$old"/$new}; fi
   printf '%s\n' "$s" > "$f"; }
-# Mutations run in parallel (at most 5 jobs at once), each in its own scratch copy; results are printed in order afterwards.
+# Mutations run in parallel (at most SELFTEST_JOBS jobs at once, default 6), each in its own scratch copy; results are printed in order afterwards.
 idx=0; running=0
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
 # add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):
@@ -32,7 +32,8 @@ add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)
   done <"$f"
   [[ $done_ == 1 && -n $name ]] || { echo "add_case: no quiet case in $f" >&2; return 1; }
   printf '%s' "$out" >"$f"; }
-throttle() { while [ "$(jobs -rp | wc -l)" -ge 5 ]; do sleep 0.01; done; }
+JOBS=${SELFTEST_JOBS:-6}
+throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.01; done; }
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
 CNT=${SELFTEST_COUNT_ONLY:-}
@@ -116,6 +117,23 @@ batch_judge() {
     fi
   done
 }
+# The policy group is the longest single job (~12 s each): it is registered FIRST so the bounded pool starts it at once instead of last.
+bt=$MOD/scripts/tests/sqlite-behaviour-test.py
+bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / explain-check.py'
+  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx; mutnames[i]="$2"; throttle
+  (
+    [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"
+    fresh "$i"
+    if ! (cd "$T/m$i" && eval "$3") 2>"$T/err$i"; then echo "FAIL $2: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
+    o=$(python3 -I -B "$T/m$i/scripts/tests/sqlite-behaviour-test.py" "$1" 2>&1)
+    if grep -q "^FAIL $2" <<<"$o"; then echo "RED  behaviour $2" > "$T/res$i"; else echo "FAIL $2: stayed green: $(tail -n 1 <<<"$o" | cut -c1-120) $(grep -m3 '^FAIL' <<<"$o" | cut -c1-260 | tr '\n' '|')" > "$T/res$i"; fi
+    rm -rf "$T/m$i"
+  ) &
+}
+bmut policy policy-row-s-bom 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufeff\" in text: probs.append(" "if False: probs.append("'
+bmut policy policy-harness-control-every-row-ok 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufeff\" in text: probs.append(" "if False: probs.append("'
+bmut policy policy-mutant-guard-allows-pragma 'sub scripts/tests/sqlite-policy-mutants.py "\"g-pragma\")," "\"g-function-allowed\"),"'
+bmut policy policy-harness-selfcheck-noop-edit-is-reported-survived 'sub scripts/tests/sqlite-policy-mutants.py "\"P = _load_policy()  \", \"s-bom\")" "\"P = None\", \"s-bom\")"'
 [ -z "$MANI" ] || mut MODULE-JSON 'sub module.json "\"language\":\"sqlite\"" "\"language\":\"sql\""'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA foreign_keys = ON;" "PRAGMA foreign_keys = OFF;"'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA busy_timeout = 5000;" "PRAGMA busy_timeout = 0;"'
@@ -203,18 +221,6 @@ mut METRICS 'sub sqlite/observability/collect.py "g(\"sqlite_up\"" "#g(\"sqlite_
 mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "alertname: SqliteBackupStale" "alertname: SqliteBackupStaleX" all'
 mut RUNBOOK 'sub sqlite/observability/RUNBOOK.md "## SqliteCollectorStale" "## SqliteCollectorStalee"'
 # --- behaviour tests of the runner, the collector and the gate; each mutation must turn a named case RED
-bt=$MOD/scripts/tests/sqlite-behaviour-test.py
-bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / explain-check.py'
-  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx; mutnames[i]="$2"; throttle
-  (
-    [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"
-    fresh "$i"
-    if ! (cd "$T/m$i" && eval "$3") 2>"$T/err$i"; then echo "FAIL $2: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
-    o=$(python3 -I -B "$T/m$i/scripts/tests/sqlite-behaviour-test.py" "$1" 2>&1)
-    if grep -q "^FAIL $2" <<<"$o"; then echo "RED  behaviour $2" > "$T/res$i"; else echo "FAIL $2: stayed green: $(tail -n 1 <<<"$o" | cut -c1-120) $(grep -m3 '^FAIL' <<<"$o" | cut -c1-260 | tr '\n' '|')" > "$T/res$i"; fi
-    rm -rf "$T/m$i"
-  ) &
-}
 M=sqlite/bootstrap/migrate.py
 G=sqlite/gates/explain-check.py
 bmut drop drop-referenced-without-child-rows-refused 'sub $M "hit = sorted(set(dropped_tables(text)) & referenced_tables(conn))" "hit = []"'
@@ -254,10 +260,6 @@ bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.
 bmut race:retry retry-gives-up-with-a-clean-message 'sub $M "raise SystemExit(\"migrate: %s: the database stayed locked" "raise RuntimeError(\"migrate: %s: the database stayed locked"'
 bmut collector collector-missing-db-up-0 'sub sqlite/observability/collect.py "?mode=ro" "?mode=rwc"'
 # the policy group: a rule broken in the module turns its row red; a mutant that is not caught, a broken control and a no-op edit are all caught by the harness itself
-bmut policy policy-row-s-bom 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufeff\" in text: probs.append(" "if False: probs.append("'
-bmut policy policy-harness-control-every-row-ok 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufeff\" in text: probs.append(" "if False: probs.append("'
-bmut policy policy-mutant-guard-allows-pragma 'sub scripts/tests/sqlite-policy-mutants.py "\"g-pragma\")," "\"g-function-allowed\"),"'
-bmut policy policy-harness-selfcheck-noop-edit-is-reported-survived 'sub scripts/tests/sqlite-policy-mutants.py "\"P = _load_policy()  \", \"s-bom\")" "\"P = None\", \"s-bom\")"'
 bmut seed:hard seed-hard-schema-seeded 'sub $G "if r[6] == 0]" "if True]"'
 bmut seed:unseedable seed-unseedable-table-in-a-query-fails-with-hint 'sub $G "if t_ in unseeded:" "if False:"'
 bmut seed:unseedable seed-file-supplies-the-rows 'sub $G "\"seed\", t + \".sql\"" "\"seedx\", t + \".sql\""'
