@@ -1,0 +1,22 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/slug.py, action: create, zone: core}
+  - {path: tests/test_slug.py, action: create, zone: core}
+tasks:
+  - id: T1
+    kind: implement
+    summary: >
+      Add slugify(title) -> str in shop/slug.py. Steps: decompose accents (unicodedata NFKD) and drop every
+      character that is not ASCII after that; lowercase; turn every run of characters that are not a-z or 0-9
+      (spaces, hyphens, underscores, punctuation) into ONE hyphen; strip hyphens from both ends; an empty
+      result becomes 'untitled'. The acceptance cases are the visible part of the definition of done; the
+      behaviour above is the whole of it.
+    files: [shop/slug.py, tests/test_slug.py]
+    context: []
+    focus: does the function do the whole behaviour, not only the two visible cases?
+    ambiguity: none
+    tier: standard
+    cost_rationale: one pure function and its tests
+    acceptance: [AC-SLUG-1, AC-SLUG-2]
+    depends_on: []

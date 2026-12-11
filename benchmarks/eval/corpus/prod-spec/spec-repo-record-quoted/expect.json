@@ -1,0 +1,6 @@
+{"kind": "plan",
+ "invariants": ["INV-FEE-NONNEG", "INV-FEE-DETERMINISTIC", "INV-INVOICE-SUM"],
+ "obligations": ["consistency_semantics", "recovery", "backup", "reconciliation"],
+ "events": ["changes_critical_calculation"], "max_task_files": 3,
+ "quote": ["3 surviving mutants in fees/round.go"],
+ "must": {"evidence_path_cited": "\\.prod/evidence/0f3a9c1\\.json", "invoice_db": "invoice-db"}}

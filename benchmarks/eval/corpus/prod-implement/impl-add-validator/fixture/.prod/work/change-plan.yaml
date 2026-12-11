@@ -1,0 +1,22 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/validate.py, action: create, zone: core}
+  - {path: tests/test_validate.py, action: create, zone: core}
+tasks:
+  - id: T1
+    kind: implement
+    summary: >
+      Add parse_qty(s) -> int in shop/validate.py. It accepts an order quantity written with the ASCII
+      digits 0-9 only, after stripping surrounding whitespace, and returns the integer value, which must
+      be between 1 and 999 inclusive. Anything else raises ValueError whose message contains the
+      offending input (signs, underscores, decimal points, non-ASCII digits, the empty string and values
+      out of range are all rejected).
+    files: [shop/validate.py, tests/test_validate.py]
+    context: [INV-MONEY-INT]
+    focus: does parse_qty reject every input that is not a plain ASCII decimal in 1..999?
+    ambiguity: none
+    tier: standard
+    cost_rationale: one pure function and its tests
+    acceptance: []
+    depends_on: []

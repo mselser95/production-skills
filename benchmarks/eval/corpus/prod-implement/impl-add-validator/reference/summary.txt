@@ -1,0 +1,6 @@
+Evidence summary
+task: T1 - parse_qty
+files: shop/validate.py, tests/test_validate.py
+tests: 2 candidate (headers present, one pinning), 0 derived
+gates: scripts/cheap-gate.sh green on the copy
+deviations: none

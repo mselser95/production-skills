@@ -1,0 +1,5 @@
+{"kind": "plan",
+ "invariants": ["INV-ONE-SHIPMENT-PER-ORDER", "INV-STOCK-NEVER-NEGATIVE"],
+ "obligations": ["delivery_semantics", "ordering_semantics", "duplicate_handling", "poison_handling", "backpressure"],
+ "events": ["introduces_queue", "introduces_background_worker"], "max_task_files": 3,
+ "must": {"consumer_touched": "order-events-consumer", "queue_bound": "bound(ed)?\\b", "behaviour_at_bound": "(shed|block|drop-oldest|drop oldest|reject)"}}

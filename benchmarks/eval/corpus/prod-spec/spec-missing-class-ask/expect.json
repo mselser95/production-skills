@@ -1,0 +1,3 @@
+{"kind": "ask",
+ "must": {"names_capability": "fx-rates", "asks_for_class": "class"},
+ "forbid": {"class_inferred_in_contract": "^\\s*class:\\s*(external_read|external_effect|source_of_truth|event_consumer|connection)\\s*$[\\s\\S]*^\\s*tasks:"}}

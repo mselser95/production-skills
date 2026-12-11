@@ -1,0 +1,11 @@
+{
+  "id": "spec-consumer-queue",
+  "skill": "prod-spec",
+  "kind": "plan-event-consumer",
+  "language": "yaml",
+  "split": "dev",
+  "prompt": "A production spec for this repository is in production.yaml (capabilities are declared inline). Plan the change below without writing any code; the repository is read-only for you. Answer in plain text as two YAML documents, each under its heading: \"# resolved-context.yaml\" (keys: task, tier, services, capabilities with touched[id, class, declared existing|NEW] and obligations, invariants, required_evidence, constraints, do_not_touch, approval) and \"# change-plan.yaml\" (keys: semantic_events, files, tasks[id, summary, files, ambiguity none|low|open]). If the change cannot be mapped to the spec without a human answering something, or the repository cannot be planned against, say so instead of guessing and ask the single question that unblocks you.\n\nIntent: decouple the order-placed consumer from stock reservation by putting the events in an in-process queue drained by a pool of background workers.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

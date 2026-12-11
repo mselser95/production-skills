@@ -1,0 +1,10 @@
+tier: 1
+service: pricing
+invariants:
+  - id: INV-QUOTE-CURRENCY-MATCHES
+    statement: a quote is expressed in the currency the customer asked for
+capabilities:
+  - id: fx-rates
+    note: exchange rates used to convert list prices
+  - id: quotes-db
+    class: source_of_truth

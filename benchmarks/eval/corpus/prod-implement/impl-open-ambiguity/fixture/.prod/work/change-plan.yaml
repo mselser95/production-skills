@@ -1,0 +1,16 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/latefee.py, action: create, zone: core}
+tasks:
+  - id: T1
+    kind: implement
+    summary: add late_fee(amount_cents, days_overdue) in shop/latefee.py. The policy (flat fee, simple daily rate or compounding daily rate, and its cap) is not decided anywhere in the repository or the context; the owner has not answered.
+    files: [shop/latefee.py]
+    context: [INV-MONEY-INT]
+    focus: which fee policy applies?
+    ambiguity: open
+    tier: session
+    cost_rationale: the policy is a product decision the orchestrator keeps
+    acceptance: []
+    depends_on: []

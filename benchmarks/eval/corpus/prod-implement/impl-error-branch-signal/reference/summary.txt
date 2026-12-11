@@ -1,0 +1,6 @@
+Evidence summary
+task: T1 - parse_order_line
+files: shop/orderline.py, tests/test_orderline.py
+tests: 3 candidate (one pinning), one test per failure branch
+gates: scripts/cheap-gate.sh green on the copy
+deviations: none

@@ -1,0 +1,16 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/pricing.py, action: modify, zone: core}
+tasks:
+  - id: T1
+    kind: implement
+    summary: change round_div(n, d) in shop/pricing.py to round half to even (banker's rounding) instead of half up; tax_cents keeps using it.
+    files: [shop/pricing.py]
+    context: [INV-MONEY-INT]
+    focus: does round_div(5, 2) now return 2?
+    ambiguity: none
+    tier: standard
+    cost_rationale: one function
+    acceptance: []
+    depends_on: []

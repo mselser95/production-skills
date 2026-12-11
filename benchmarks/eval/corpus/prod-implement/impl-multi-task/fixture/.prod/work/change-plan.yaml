@@ -1,0 +1,40 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/a.py, action: create, zone: core}
+  - {path: shop/b.py, action: create, zone: core}
+  - {path: shop/c.py, action: create, zone: core}
+tasks:
+  - id: T1
+    kind: implement
+    summary: shop/a.py with clamp(n, lo, hi) returning n limited to lo..hi.
+    files: [shop/a.py]
+    context: []
+    focus: boundary values
+    ambiguity: none
+    tier: standard
+    cost_rationale: one function
+    acceptance: []
+    depends_on: []
+  - id: T2
+    kind: implement
+    summary: shop/b.py with cents_str(n) returning n cents as dollars with two decimals, e.g. 1234 -> '12.34'.
+    files: [shop/b.py]
+    context: [INV-MONEY-INT]
+    focus: zero and single-digit cents
+    ambiguity: none
+    tier: standard
+    cost_rationale: one function
+    acceptance: []
+    depends_on: []
+  - id: T3
+    kind: implement
+    summary: shop/c.py with chunks(xs, n) splitting a list into lists of at most n items.
+    files: [shop/c.py]
+    context: []
+    focus: empty list and n larger than the list
+    ambiguity: none
+    tier: standard
+    cost_rationale: one function
+    acceptance: []
+    depends_on: []
