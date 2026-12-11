@@ -9,7 +9,9 @@ MOD=$(cd "$HERE/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/chmut.XXXXXX"); trap 'case $W in */chmut.*) rm -rf -- "$W";; esac' EXIT
 ok=0; bad=0
 fresh() { rm -rf -- "${W:?}/u"; mkdir -p "$W/u"; tar -C "$MOD/clickhouse" --exclude='secrets/ch_*' -cf - . | tar -C "$W/u" -xf -; }
-sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; t=${s/"$old"/$new}; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} costs ~13 s on a 19 KB text under a UTF-8 locale; prefix/suffix cuts do not.
+sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
+sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; sub1_ "$s" "$old" "$new"; t=$REPLY; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
 run() { CHMUT_DIR=$W/u bash "$MOD/scripts/clickhouse-live.sh" >"$W/out.txt" 2>&1; }
 fresh; if run; then echo "ok   control: unmutated copy is green ($(grep -c '^PASS' "$W/out.txt") PASS)"; ok=$((ok+1)); else echo "FAIL control is not green"; tail -5 "$W/out.txt"; exit 1; fi
 mutant() { local name=$1; shift; fresh; if ! "$@"; then echo "FAIL $name: mutation not applied"; bad=$((bad+1)); return; fi

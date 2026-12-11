@@ -303,6 +303,16 @@ ROWS=(
  "db-oracle|oracle|oracle-selftest.sh|observability/image.lock|1|1|1"
  "db-dynamodb|dynamodb|dynamodb-selftest.sh||0|0|1"
 )
+# au_identical MOD ASM: prints every file under the module tree's directories (unit dir, scripts/; root-level files -- module.json, README.md, .gitignore -- are not placed as such by assemble.py) that is missing from, or differs
+# byte-for-byte in, the assembled repo at the SAME relative path (a unit dir and scripts/ land at the repo root in both layouts). The assembled
+# repo may hold MORE files (scripts/ is shared with siblings); that is not drift. Empty output = identical.
+au_identical() { local f; ( cd "$1" && find . -mindepth 2 -type f | sed 's|^\./||' | LC_ALL=C sort ) | while IFS= read -r f; do cmp -s "$1/$f" "$2/$f" || echo "$f"; done; }
+# au_verify_body: the assembled layer does NOT re-run the module's mutation selftest (that is the module's own suite, on the tree). The assembled copy is
+# proved byte-identical to the tree (au_identical), so the tree run's verdict carries over to it; what only the assembled layout can break (assembly
+# placement, the unit Makefile's wiring and relative paths, check-fast from the assembled root, the docker-shimmed promtool calls) is exercised for real:
+# `make verify` runs check-fast and the lint for real, and reaches the selftest, which runs under SELFTEST_COUNT_ONLY=1 (path resolution, the manifest-skip
+# announcement and the case count, no case executed). The shared-scripts / layout cases of the selftest run in the module's own tree suite, and
+# assembled-unit-<module>-selftest.sh runs check-fast per layout with its mutations.
 au_verify_body() {
   local row=$1 sib
   IFS='|' read -r m u st lock verify stinv cnt <<<"$row"
@@ -312,23 +322,25 @@ au_verify_body() {
   cp -R "$mod" "$tmp/vt-$m"
   : >"$tmp/$m.dlog"
   if [ "$verify" = 1 ]; then
-    ( PATH="$tmp/shim:$PATH" DOCKER_SHIM_LOG="$tmp/$m.dlog" make -C "$asm/$u" verify >"$tmp/$m.vout" 2>&1; echo $? >"$tmp/$m.vout.rc" ) &
+    ( PATH="$tmp/shim:$PATH" DOCKER_SHIM_LOG="$tmp/$m.dlog" SELFTEST_COUNT_ONLY=1 make -C "$asm/$u" verify >"$tmp/$m.vout" 2>&1; echo $? >"$tmp/$m.vout.rc" ) &
   fi
   if [ "$stinv" = 1 ]; then cp "$tmp/$m.vout" "$tmp/$m.asm" 2>/dev/null; else
-    ( bash "$asm/scripts/tests/$st" >"$tmp/$m.asm" 2>&1; echo $? >"$tmp/$m.asm.rc" ) &
+    ( SELFTEST_COUNT_ONLY=1 bash "$asm/scripts/tests/$st" >"$tmp/$m.asm" 2>&1; echo $? >"$tmp/$m.asm.rc" ) &
   fi
   wait
   if [ "$stinv" = 1 ]; then cp "$tmp/$m.vout" "$tmp/$m.asm"; cp "$tmp/$m.vout.rc" "$tmp/$m.asm.rc"; fi
   if [ "$verify" = 1 ]; then [ "$(cat "$tmp/$m.vout.rc")" = 0 ] && pass "$m: assembled make verify (docker shim) exits 0" || fail "$m: assembled make verify (docker shim) exits 0" "$(tail -n 3 "$tmp/$m.vout" | tr '\n' ' ')"; fi
-  [ "$(cat "$tmp/$m.asm.rc")" = 0 ] && pass "$m: the module selftest passes in the assembled repo" || fail "$m: the module selftest passes in the assembled repo" "$(tail -n 3 "$tmp/$m.asm" | tr '\n' ' ')"
+  [ "$(cat "$tmp/$m.asm.rc")" = 0 ] && pass "$m: the module selftest is wired and starts in the assembled repo (count-only)" || fail "$m: the module selftest is wired and starts in the assembled repo (count-only)" "$(tail -n 3 "$tmp/$m.asm" | tr '\n' ' ')"
   facts "$tmp/vt-$m" "$tmp/$m.tree" "$cnt"
   guard "$tmp/$m.tree" "$tmp/$m.asm" "$cnt" && pass "$m: tree announces the manifest cases$([ -n "$(tcount "$tmp/$m.tree")" ] && echo " and would run $(tcount "$tmp/$m.tree") ok" || echo " (this module has no count hook, so no would-run figure)"), the assembled repo ran $(count "$tmp/$m.asm") (skips them)" \
     || fail "$m: manifest-case guard" "tree=$(tcount "$tmp/$m.tree") asm=$(count "$tmp/$m.asm")"
-  if [ "$cnt" = 1 ]; then  # the hook must agree with a real run: counted on the assembled copy, it equals what that copy's full run reported
-    facts "$asm" "$tmp/$m.asmfacts" 1
-    [ "$(tcount "$tmp/$m.asmfacts")" = "$(count "$tmp/$m.asm")" ] && pass "$m: the count-only hook equals the real assembled run ($(count "$tmp/$m.asm"))" \
-      || fail "$m: the count-only hook drifted from the real run" "hook=$(tcount "$tmp/$m.asmfacts") real=$(count "$tmp/$m.asm")"
-  fi
+  # the assembled copy is the tree, byte for byte (module.json aside): the module's full selftest, run on the tree in its own suite, covers it
+  d=$(au_identical "$mod" "$asm"); [ -z "$d" ] && pass "$m: the assembled module files are byte-identical to the module tree (module.json aside)" \
+    || fail "$m: assembled copy drifted from the module tree" "$(head -n 3 <<<"$d" | tr '\n' ' ')"
+  # mutation: a drifted byte, and a dropped file, in a copy of the assembled repo must be seen by the identity check
+  f=$(cd "$mod" && find . -mindepth 2 -type f | sed 's|^\./||' | LC_ALL=C sort | head -n 1); cp -R "$asm" "$tmp/vx-$m"
+  printf 'x' >>"$tmp/vx-$m/$f"; d=$(au_identical "$mod" "$tmp/vx-$m"); [ "$d" = "$f" ] && pass "$m: mutation: a byte appended to an assembled file trips the identity check" || fail "$m: mutation: byte drift not seen" "got '$d' want '$f'"
+  rm "$tmp/vx-$m/$f"; d=$(au_identical "$mod" "$tmp/vx-$m"); [ "$d" = "$f" ] && pass "$m: mutation: a file dropped at assembly trips the identity check" || fail "$m: mutation: a dropped file not seen" "got '$d' want '$f'"; rm -rf "$tmp/vx-$m"
   # mutation: a tree copy that lost module.json must trip the guard
   cp -R "$mod" "$tmp/vd-$m"; rm "$tmp/vd-$m/module.json"
   facts "$tmp/vd-$m" "$tmp/$m.lost" "$cnt"

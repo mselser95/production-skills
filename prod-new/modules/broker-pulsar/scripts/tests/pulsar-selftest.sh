@@ -32,6 +32,8 @@ if reg_ "control copy (same placement as the mutants): green"; then
   if out=$(bash "$check" ${MANI:+"$MANI"} "$tmp/ctl" 2>&1); then ok "control copy (same placement as the mutants): green"; else echo "$out" | tail -n 5; no "control copy (same placement as the mutants): green"; fi
 fi
 
+# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} costs ~13 s on a 19 KB text under a UTF-8 locale; prefix/suffix cuts do not.
+sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
 # apply_ <dir> <file> <op>: @touch | @rm | @append:<text> | @sub:<old>=><new> | sed script. rc 1 = the mutation changed nothing.
 apply_() {
   local d=$1 file=$2 op=$3 f c o nw
@@ -40,7 +42,7 @@ apply_() {
     @touch) [ -e "$f" ] && return 1; mkdir -p "$(dirname "$f")"; : > "$f";;
     @rm) [ -e "$f" ] || return 1; rm -f "$f";;
     @sub:*) c=$(<"$f"); o=${op#@sub:}; o=${o%%=>*}; nw=${op#*=>}
-      printf '%s\n' "${c/"$o"/$nw}" > "$f"
+      sub1_ "$c" "$o" "$nw"; printf '%s\n' "$REPLY" > "$f"
       cmp -s "$f" "$tmp/ctl/$file" && return 1;;
     @append:*) printf '%s\n' "${op#@append:}" >> "$f";;
     *) cp "$f" "$f.orig"; sed -e "$op" "$f.orig" > "$f"

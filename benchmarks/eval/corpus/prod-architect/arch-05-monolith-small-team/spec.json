@@ -22,7 +22,14 @@
    "label": "avg_rps",
    "name": "avg|average|rps|rate|qps|per.?sec",
    "approx": 17.4,
-   "tol": 0.2
+   "tol": 0.2,
+   "alt": [
+    {
+     "name": "(?=.*\\b(avg|average|mean)\\b)(?=.*(work(ing)?[ -]?(day|hours?)|business[ -]?hours?|\\b8[ -]?h))",
+     "approx": 52.1,
+     "tol": 0.05
+    }
+   ]
   }
  ]
 }
