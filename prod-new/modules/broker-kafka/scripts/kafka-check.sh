@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # kafka-check.sh - static gate of the Kafka unit. Hermetic: no docker, no network, no python; a handful of file
-# reads and regex matches in one bash process (well under a second). Needs bash >= 4.
+# reads and regex matches in one bash process (well under a second).
 #   kafka-check.sh [repo-root]        (default: the parent of this script's directory)
 # Prints one `FAIL <RULE>: ...` line per violation, `ok` otherwise; exit 1 on any FAIL.
 #
@@ -43,7 +43,6 @@
 #                `@/run/secrets/exporter_args`), kafka-up.sh exports no password, kafka-live.sh creates SCRAM users with --add-config-file, never `password=` in an argument
 #   COMPOSE-F    compose runs only with explicit -f compose.yml / compose.observability.yml; no override or default file exists
 #   CI-WIRED     the Makefile calls every gate (this script, topics check, promtool check+test, buf lint/format, compose config)
-if ((BASH_VERSINFO[0] < 4)); then echo "FAIL BASH: needs bash >= 4" >&2; exit 2; fi
 set -uo pipefail
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 k="$root/kafka"
@@ -54,6 +53,12 @@ fail() { echo "FAIL $1: $2"; fails=$((fails + 1)); }
 rd() { # rd <file> : content in $REPLY (empty + FAIL when unreadable)
   if [[ -r $1 ]]; then REPLY="$(<"$1")"; else fail MISSING "$1"; REPLY=""; fi
 }
+# Maps (bash 3.2 has no associative arrays): one pair of parallel arrays, keys namespaced by a one-letter prefix (L lock, S server file, E severities, U undeclared).
+kvk=(); kvv=()
+kvi_() { local i; KI=-1; for ((i = 0; i < ${#kvk[@]}; i++)); do [[ ${kvk[i]} == "$1" ]] && { KI=$i; return 0; }; done; return 1; }
+kvget_() { REPLY=""; kvi_ "$1" && REPLY="${kvv[KI]}"; return 0; }   # kvget_ <map><key> : value in $REPLY ("" if absent)
+kvset_() { if kvi_ "$1"; then kvv[KI]="$2"; else kvk+=("$1"); kvv+=("$2"); fi; }
+kvadd_() { kvget_ "$1"; kvset_ "$1" "$REPLY$2"; }
 nocomment() { local l out=""; while IFS= read -r l; do [[ $l =~ ^[[:space:]]*# ]] || out+="$l$NL"; done <<<"$1"; REPLY="$out"; }
 dupkeys() { # dupkeys <name> <content>: a key set twice is ambiguous (the last one wins in Kafka)
   local seen=" " l key; while IFS= read -r l; do [[ $l =~ ^([A-Za-z0-9._-]+)= ]] || continue; key="${BASH_REMATCH[1]}"
@@ -96,16 +101,16 @@ unq() { REPLY="$1"; if [[ $1 =~ ^\"(.*)\"$ || $1 =~ ^\'(.*)\'$ ]]; then REPLY="$
 
 # ---- image.lock
 rd "$k/image.lock"; lock="$REPLY"
-declare -A L=()
 while IFS= read -r l; do
   [[ $l =~ ^[[:space:]]*# || -z $l ]] && continue
-  if [[ $l =~ ^([a-z0-9._/]+)[[:space:]]*=[[:space:]]*(.*)$ ]]; then L[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"; else fail PIN-LOCK "bad line: $l"; fi
+  if [[ $l =~ ^([a-z0-9._/]+)[[:space:]]*=[[:space:]]*(.*)$ ]]; then kvset_ "L${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"; else fail PIN-LOCK "bad line: $l"; fi
 done <<<"$lock"
 for i in kafka exporter buf prometheus; do
-  [[ -n ${L[$i.image]:-} && -n ${L[$i.tag]:-} && ${L[$i.tag]} != latest ]] || fail PIN-LOCK "$i: image/tag missing or latest"
-  [[ ${L[$i.digest]:-} =~ ^sha256:[0-9a-f]{64}$ ]] || fail PIN-LOCK "$i: digest is not an index sha256 (${L[$i.digest]:-none})"
+  kvget_ "L$i.image"; l_img="$REPLY"; kvget_ "L$i.tag"; l_tag="$REPLY"; kvget_ "L$i.digest"; l_dig="$REPLY"
+  [[ -n $l_img && -n $l_tag && $l_tag != latest ]] || fail PIN-LOCK "$i: image/tag missing or latest"
+  [[ $l_dig =~ ^sha256:[0-9a-f]{64}$ ]] || fail PIN-LOCK "$i: digest is not an index sha256 (${l_dig:-none})"
 done
-[[ ${L[jmx.sha256]:-} =~ ^[0-9a-f]{64}$ ]] || fail PIN-LOCK "jmx.sha256 is not 64 hex"
+kvget_ Ljmx.sha256; [[ $REPLY =~ ^[0-9a-f]{64}$ ]] || fail PIN-LOCK "jmx.sha256 is not 64 hex"
 
 # ---- compose files
 allcompose=""
@@ -115,7 +120,7 @@ for f in compose.yml compose.observability.yml; do
   while IFS= read -r l; do
     if [[ $l =~ ^[[:space:]]+image:[[:space:]]*(.+)$ ]]; then
       imgs=$((imgs + 1)); ref="${BASH_REMATCH[1]}"; ok=0
-      for i in kafka exporter; do [[ $ref == "${L[$i.image]:-?}:${L[$i.tag]:-?}@${L[$i.digest]:-?}" ]] && ok=1; done
+      for i in kafka exporter; do kvget_ "L$i.image"; l_img="${REPLY:-?}"; kvget_ "L$i.tag"; l_tag="${REPLY:-?}"; kvget_ "L$i.digest"; [[ $ref == "$l_img:$l_tag@${REPLY:-?}" ]] && ok=1; done
       ((ok)) || fail PIN-COMPOSE "$f: $ref is not the image.lock reference"
     fi
   done <<<"$c"
@@ -160,8 +165,7 @@ for f in compose.yml compose.observability.yml; do
 done
 
 # ---- server files
-declare -A S=()
-for n in dev broker controller; do rd "$k/conf/server.$n.properties"; nocomment "$REPLY"; S[$n]="$REPLY"; c="${S[$n]}"
+for n in dev broker controller; do rd "$k/conf/server.$n.properties"; nocomment "$REPLY"; kvset_ "S$n" "$REPLY"; c="$REPLY"
   dupkeys "$n" "$c"
   prop "$c" allow.everyone.if.no.acl.found; [[ $V == false ]] || fail CONF-ACL "$n: allow.everyone.if.no.acl.found=${V:-unset}"
   prop "$c" authorizer.class.name; [[ -n $V ]] || fail CONF-ACL "$n: authorizer.class.name unset"
@@ -174,11 +178,11 @@ for n in dev broker controller; do rd "$k/conf/server.$n.properties"; nocomment 
     prop "$c" $key; [[ $V == '${'* ]] || fail CONF-SECRET "$n: $key is not a config-provider reference"
   done
 done
-prop "${S[dev]}" process.roles; [[ $V == broker,controller ]] || fail CONF-ROLES "dev: process.roles=$V"
-prop "${S[broker]}" process.roles; [[ $V == broker ]] || fail CONF-ROLES "prod broker: process.roles=$V (combined mode is dev only)"
-prop "${S[controller]}" process.roles; [[ $V == controller ]] || fail CONF-ROLES "prod controller: process.roles=$V"
+kvget_ Sdev; prop "$REPLY" process.roles; [[ $V == broker,controller ]] || fail CONF-ROLES "dev: process.roles=$V"
+kvget_ Sbroker; prop "$REPLY" process.roles; [[ $V == broker ]] || fail CONF-ROLES "prod broker: process.roles=$V (combined mode is dev only)"
+kvget_ Scontroller; prop "$REPLY" process.roles; [[ $V == controller ]] || fail CONF-ROLES "prod controller: process.roles=$V"
 for pair in default.replication.factor:3 min.insync.replicas:2 offsets.topic.replication.factor:3 transaction.state.log.replication.factor:3 transaction.state.log.min.isr:2; do
-  prop "${S[broker]}" "${pair%:*}"
+  kvget_ Sbroker; prop "$REPLY" "${pair%:*}"
   [[ $V =~ ^[0-9]+$ ]] && ((V >= ${pair#*:})) || fail CONF-PROD-RF "prod broker: ${pair%:*}=${V:-unset} < ${pair#*:}"
 done
 
@@ -226,10 +230,11 @@ while IFS= read -r l; do
 done <<<"$req"
 rd "$k/observability/alerts/kafka.rules.yml"; rules="$REPLY"
 rd "$k/observability/RUNBOOK.md"; rb="$REPLY"
-tmp="$rules"
+tmp="$rules"; am_seen=" "
 while [[ $tmp =~ (kafka_[a-z0-9_]+) ]]; do
-  m="${BASH_REMATCH[1]}"; [[ $reqnames == *" $m "* ]] || fail ALERT-METRIC "alert rules use $m, not in required-metrics.txt"
-  tmp="${tmp//$m/}"
+  m="${BASH_REMATCH[1]}"
+  if [[ $am_seen != *" $m "* ]]; then am_seen+="$m "; [[ $reqnames == *" $m "* ]] || fail ALERT-METRIC "alert rules use $m, not in required-metrics.txt"; fi
+  tmp="${tmp#*"$m"}"   # cut through the first occurrence (a whole-text ${tmp//$m/} is quadratic on bash 3.2); each distinct metric is judged once
 done
 # RUNBOOK.md headings: a `## Name` inside a code fence (CommonMark: same char, at least as long) or an HTML comment is text, not a heading
 heads="|"; fence=""; fl=0; hc=0; bt='`'; fre="^ {0,3}(${bt}{3,}|~{3,})"
@@ -245,12 +250,12 @@ while IFS= read -r l; do
 done <<<"$rb"
 # rules file: one item per `- ` of a `rules:` list (the `alert:` key may be any key of the item); a runbook_url counts only as a
 # live key inside THAT item's own `annotations:`; severity is read from `labels:` (block or flow)
-declare -A SEV=() UND=(); TIERS=" "; FIRED_SEV=" "   # SEV[alert] = every severity a rule of that name carries, as |sev|
+TIERS=" "; FIRED_SEV=" "   # SEV[alert] = every severity a rule of that name carries, as |sev|
 rb_seen=" "; rb_name=""; rb_cnt=0; rb_val=""; rb_sev=""; rb_bad=""
 rb_end() {
   [[ -n $rb_name ]] || return 0
   [[ $rb_seen == *" $rb_name "* ]] || rb_seen+="$rb_name "
-  if [[ -n $rb_sev ]]; then SEV[$rb_name]+="|$rb_sev|"; TIERS+="$rb_name|$rb_sev "; fi
+  if [[ -n $rb_sev ]]; then kvadd_ "E$rb_name" "|$rb_sev|"; TIERS+="$rb_name|$rb_sev "; fi
   ((rb_cnt == 1)) || fail ALERT-RUNBOOK "alert $rb_name has $rb_cnt runbook_url annotations in its own block, need exactly 1"
   ((rb_cnt == 0)) || [[ -z $rb_bad && $rb_val == "RUNBOOK.md#$rb_name" ]] || fail ALERT-RUNBOOK "alert $rb_name: runbook_url is ${rb_bad:-$rb_val}, need \"RUNBOOK.md#$rb_name\""
   [[ $heads == *"|$rb_name|"* ]] || fail ALERT-RUNBOOK "alert $rb_name has no '## $rb_name' in RUNBOOK.md"
@@ -293,7 +298,7 @@ rb_end
 rt_file="kafka.rules.test.yml"
 ta_fired=" "; ta_quiet=" "
 ta_judge() { # ta_judge <alert> <has-labels> <severity> <runbook count> <runbook value> <bad-values>
-  local a="$1" sv="${SEV[$1]:-}"
+  local a="$1" sv; kvget_ "E$1"; sv="$REPLY"
   if [[ -n $sv ]]; then   # a rule carrying a severity label: the entry must carry exp_labels with one of the rule's severities
     [[ $2 == 1 ]] || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $a has no exp_labels (it cannot match the alert the rule raises)"
     if [[ $2 == 1 ]]; then unq "$3"; [[ $sv == *"|$REPLY|"* ]] && FIRED_SEV+="$a|$REPLY " || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $a has exp_labels severity '${REPLY:-none}', the rules' are $sv"; fi
@@ -320,7 +325,7 @@ ta_item() { # ta_item <first> <end> <item indent>: one alert_rule_test item = li
   ((nd <= 1)) || fail ALERT-RUNBOOK "$rt_file: the alert_rule_test for $name declares exp_alerts $nd times in one case"
   case $cls in
     quiet) ta_quiet+="$name " ;;
-    ""|undecl) UND[$name]=$((${UND[$name]:-0} + 1)) ;;
+    ""|undecl) kvget_ "U$name"; kvset_ "U$name" $((${REPLY:-0} + 1)) ;;
     flow)
       ta_fired+="$name "; t="$rest"
       for ((q = expj + 1; q < e && YI[q] > kc; q++)); do t+=" ${YT[q]}"; done
@@ -328,9 +333,9 @@ ta_item() { # ta_item <first> <end> <item indent>: one alert_rule_test item = li
       while [[ $t =~ exp_labels:[[:space:]]*\{([^}]*)\} ]]; do
         ent=$((ent + 1)); t="${t#*"${BASH_REMATCH[0]}"}"
         if [[ ${BASH_REMATCH[1]} =~ severity:[[:space:]]*([^,}[:space:]]+) ]]; then unq "${BASH_REMATCH[1]}"; sv="$REPLY"; else sv=""; fi
-        [[ -z ${SEV[$name]:-} ]] || { [[ ${SEV[$name]} == *"|$sv|"* ]] && FIRED_SEV+="$name|$sv " || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $name has exp_labels severity '${sv:-none}', the rules' are ${SEV[$name]}"; }
+        kvget_ "E$name"; sev_n="$REPLY"; [[ -z $sev_n ]] || { [[ $sev_n == *"|$sv|"* ]] && FIRED_SEV+="$name|$sv " || fail ALERT-RUNBOOK "$rt_file: a firing exp_alerts entry of $name has exp_labels severity '${sv:-none}', the rules' are $sev_n"; }
       done
-      ((ent)) || [[ -z ${SEV[$name]:-} ]] || fail ALERT-RUNBOOK "$rt_file: the flow exp_alerts of $name has no entry with exp_labels (it cannot match the alert the rule raises)"
+      kvget_ "E$name"; ((ent)) || [[ -z $REPLY ]] || fail ALERT-RUNBOOK "$rt_file: the flow exp_alerts of $name has no entry with exp_labels (it cannot match the alert the rule raises)"
       t="$rest"; for ((q = expj + 1; q < e && YI[q] > kc; q++)); do t+=" ${YT[q]}"; done
       ure='runbook_url:[[:space:]]*("[^"]*"|'"'[^']*'"'|[^,}[:space:]]+)'
       while [[ $t =~ $ure ]]; do
@@ -382,7 +387,7 @@ while ((i < n)); do
     i=$k2
   else i=$((i + 1)); fi
 done
-for a in "${!UND[@]}"; do fail ALERT-RUNBOOK "$rt_file: ${UND[$a]} alert_rule_test case(s) for $a have no exp_alerts: add \`exp_alerts: []\` (a quiet case) or \`exp_alerts:\` with the list of expected alerts (a firing case)"; done
+for ((ui = 0; ui < ${#kvk[@]}; ui++)); do [[ ${kvk[ui]} == U* ]] || continue; a="${kvk[ui]#U}"; fail ALERT-RUNBOOK "$rt_file: ${kvv[ui]} alert_rule_test case(s) for $a have no exp_alerts: add \`exp_alerts: []\` (a quiet case) or \`exp_alerts:\` with the list of expected alerts (a firing case)"; done
 for a in $rb_seen; do [[ $ta_fired == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has no firing case carrying runbook_url for alert $a"; done
 for t in $TIERS; do a="${t%%|*}"; [[ $ta_fired == *" $a "* && $FIRED_SEV != *" $t "* ]] && fail ALERT-RUNBOOK "$rt_file: alert $a has a rule with severity ${t#*|} but no firing case carrying that severity (one per tier)"; done
 for a in $ta_fired; do [[ $rb_seen == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has a firing case for alert $a, which kafka.rules.yml does not define"; done

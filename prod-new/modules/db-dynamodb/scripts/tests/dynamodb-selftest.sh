@@ -1103,11 +1103,19 @@ _collect_meta() { local o me; me="$HERE/$(basename "${BASH_SOURCE[0]}")"
   grep -q "FAIL harness: the job for 'behaviour list' ended without a result" <<<"$o" || { failed=$((failed + 1)); echo "FAIL a result that never arrives did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
   ok=$((ok + 1)); }
 if cnt; then :; else dispatch "harness collection: a case launched after the last collection and a result that never arrives are both red" _collect_meta; fi
+cnt   # the count-hook case below counts itself in the hook; the full run reports it as one ok
 if [ "$CNT" = 1 ]; then echo "would run: $would ok"; exit 0; fi
 flush_jobs
 if [ "${SELFTEST_PLANT:-}" = late ]; then dispatch "planted late case" _planted_late; fi
 # every case launched must have been collected: the queue is drained to its end (a case launched after the last flush_jobs is named, never counted)
 _late=""; for ((_q = QP; _q < ${#QK[@]}; _q++)); do [ "${QK[_q]}" != J ] || _late="$_late '${JDESC[${QV[_q]}]}'"; done
 if [ -n "$_late" ]; then failed=$((failed + 1)); echo "FAIL harness: cases launched after the last collection are never counted:$_late"; fi
+# the count hook is this run: a nested COUNT_ONLY run (it spawns and executes no case) must report as many cases as this run reported, itself included
+# (a filtered run reports a subset, so it skips this)
+if [ -z "${SELFTEST_ONLY:-}" ]; then
+  _hook="$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')"
+  if [ "$_hook" = "$((ok + failed + 1))" ]; then ok=$((ok + 1)); echo "PASS selftest-count: the count hook equals this run, every case reported once"
+  else failed=$((failed + 1)); echo "FAIL selftest-count: hook says '$_hook', this run reported $((ok + failed))"; fi
+fi
 echo "$ok ok, $failed failed"
 [ "$failed" = 0 ]

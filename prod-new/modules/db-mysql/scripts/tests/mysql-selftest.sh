@@ -930,7 +930,7 @@ lintm "a token consumed by IF ... THEN is not accounted for (the no-token-skippe
             if k is None: stmt = p; break
             cons += p[:k]; p = p[k + 1:]; continue' TRUNCATE-WITHOUT-ACK "$FXD/bad/routine_body_truncate_in_if.sql"
 lintm "a client command word is not refused" 'if w0.lower() in CLIENT_WORDS:' 'if False:' CLIENT-COMMAND "$FXD/bad/use_swallows_the_drop.sql"
-[ -z "$CNT" ] || { echo "would run: $((n + 1)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case
+[ -z "$CNT" ] || { echo "would run: $((n + 2)) ok"; exit 0; }   # control + every mut / assembled / static / agreement / repo.yaml case + the count-hook case
 wait
 # ---- run every mutated copy through the check in two batch processes, then judge each one ----
 man=0; [ "${#MF[@]}" -gt 0 ] && man=1
@@ -950,5 +950,9 @@ done
 
 if [ -z "$(find "$MOD" \( -name __pycache__ -o -name '*.pyc' \))" ]; then : > "$T/r.$PYC_N.ok"; echo "RED  suite: no __pycache__ or *.pyc anywhere under the module tree after every entry point ran"; else : > "$T/r.$PYC_N.bad"; echo "FAIL suite: the suite wrote bytecode into the tree: $(find "$MOD" \( -name __pycache__ -o -name '*.pyc' \) | head -n 3 | tr '\n' ' ')"; fi
 ok=$(find "$T" -maxdepth 1 -name 'r.*.ok' | wc -l | tr -d ' '); bad=$(find "$T" -maxdepth 1 -name 'r.*.bad' | wc -l | tr -d ' ')
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run reported, itself included
+_hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')
+if [ "$_hook" = "$((ok + bad + 1))" ]; then ok=$((ok+1)); echo "PASS selftest-count: the count hook equals this run, every case reported once"
+else bad=$((bad+1)); echo "FAIL selftest-count: hook says '$_hook', this run reported $((ok + bad))"; fi
 echo "$ok ok, $bad failed"
-[ "$bad" = 0 ] && [ "$ok" = $((n+1)) ]
+[ "$bad" = 0 ] && [ "$ok" = $((n+2)) ]

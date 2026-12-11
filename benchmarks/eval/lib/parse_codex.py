@@ -22,6 +22,7 @@ ERROR CLASSES (stdout: the class name; usage file: nulls + "error": "<class>[: t
                               gradable; usage is null; the usage file carries "usage_error" and the row carries it too
                               (the row is excluded from cost statistics). Exit 0 on purpose: a non-zero exit would make
                               the adapter treat the run as failed and not graded.
+  (the adapter hosts/codex.sh maps these to its own exits 82 trailing / 83 incomplete / 84 invalid / 85 host-error: never 3)
   exit 3  stream-trailing-data  content after the terminal event (a second turn.completed included), or more than one
                               agent_message after the last tool activity
   exit 4  stream-incomplete   no terminal event (the CLI crashed or stopped early), or no event at all
@@ -66,6 +67,7 @@ def parse(src):
     """-> (class | None, text, usage dict | None, usage_error | None, detail)"""
     text, terminal, trailing, final_candidates = "", None, False, 0
     events, invalid, host_err = 0, False, None
+    why = ""
     with open(src, "rb") as f:
         for n, raw in enumerate(f):
             if n == 0 and raw.startswith(b"\xef\xbb\xbf"):
@@ -77,11 +79,13 @@ def parse(src):
                 continue
             try:
                 e = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=float)
-            except (ValueError, RecursionError):   # UnicodeDecodeError is a ValueError
+            except (ValueError, RecursionError) as ex:   # UnicodeDecodeError is a ValueError
                 invalid = True
+                why = "line %d: %s" % (n + 1, "duplicate key" if str(ex) == "duplicate key" else "invalid UTF-8" if isinstance(ex, UnicodeDecodeError) else "not valid JSON")
                 break
             if not isinstance(e, dict):
                 invalid = True
+                why = "line %d: not a JSON object" % (n + 1)
                 break
             events += 1
             t = e.get("type")
@@ -92,6 +96,7 @@ def parse(src):
                 it = e.get("item")
                 if not isinstance(it, dict):
                     invalid = True
+                    why = "line %d: item.completed without an item object" % (n + 1)
                     break
                 ty = it.get("type")
                 if ty == "agent_message" and isinstance(it.get("text"), str):
@@ -102,7 +107,7 @@ def parse(src):
             elif t == "turn.completed":
                 terminal = e
     if invalid:
-        return "stream-invalid", "", None, None, "a line is not a valid JSON object"
+        return "stream-invalid", "", None, None, why or "a line is not a valid JSON object"
     if host_err is not None:
         return "host-error", "", None, None, host_err
     if trailing or final_candidates > 1:

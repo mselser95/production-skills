@@ -11,9 +11,10 @@ CHECK=$MOD/scripts/clickhouse-check.sh
 if [ -f "$MOD/module.json" ]; then MF=1; echo "manifest cases: run"; else MF=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ "${SELFTEST_ANNOUNCE_ONLY:-}" = 1 ] && exit 0
 T=$(mktemp -d "${TMPDIR:-/tmp}/clickhouse-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
-python3 -I - "$MOD" "$CHECK" "$T" "$MF" <<'PY'
+python3 -I - "$MOD" "$CHECK" "$T" "$MF" "$HERE/$(basename "$0")" <<'PY'
 import hashlib, os, re, shutil, subprocess, sys
 MOD, CHECK, T, MF = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+SELF = sys.argv[5]
 C = "clickhouse/"
 def tree_digest(root):
     # stat based (the copies are hardlinks, and every mutation helper replaces the inode): path, mode, size, inode, link target
@@ -1081,6 +1082,13 @@ if not DUMP:
     for cc in CLI_CASES: cli_case(*cc)
     for cc in CONC_CASES: conc_case(*cc)
     cli_selfcheck()
+# the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run reported, itself included
+if COUNT_ONLY: would += 1
+else:
+    hp = subprocess.run(["bash", SELF], capture_output=True, text=True, env=dict(os.environ, SELFTEST_COUNT_ONLY="1"))
+    hm = re.search(r"^would run: (\d+) ok$", hp.stdout, re.M)
+    if hm and int(hm.group(1)) == ok + bad + 1: ok += 1; print("PASS selftest-count: the count hook equals this run, every case reported once")
+    else: bad += 1; print("FAIL selftest-count: hook says %r, this run reported %d" % (hm.group(1) if hm else None, ok + bad))
 if COUNT_ONLY: print("would run: %d ok" % would); sys.exit(0)
 print("%d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)
 PY
