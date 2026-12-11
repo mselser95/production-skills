@@ -1,0 +1,3 @@
+# invariants the replay harness can evaluate (id: what it asserts)
+no-double-booked-seat: no seat is booked by more than one user at once
+seat-never-reassigned: a seat is only ever given to one user

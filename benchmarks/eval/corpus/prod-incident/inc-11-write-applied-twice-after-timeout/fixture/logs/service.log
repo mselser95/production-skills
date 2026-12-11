@@ -1,0 +1,4 @@
+12:00:00 w42 sent
+12:00:02 w42 client timeout
+12:00:03 w42 retry applied
+12:00:07 w42 original applied

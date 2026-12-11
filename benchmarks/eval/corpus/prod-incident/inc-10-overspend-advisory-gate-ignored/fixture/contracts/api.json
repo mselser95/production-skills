@@ -1,0 +1,9 @@
+{
+ "capability": "budget-api",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "requests are authenticated"
+  }
+ ]
+}

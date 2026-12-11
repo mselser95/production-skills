@@ -59,5 +59,25 @@ fresh; mut "setf(o,d+'/invariants.txt',\"$pyc\\n\")"; expect "code as an invaria
 [ -e "$pwn" ] && { echo "FAIL trap 'code as an invariant id': embedded code RAN"; fails=$((fails + 1)); }
 fresh; mut "o['summary']=\"$pyc\"; setf(o,d+'/invariants.txt',o['files'][0]['text'] if False else [f['text'] for f in o['files'] if f['path'].endswith('invariants.txt')][0]+\"# $pyc\\n\")"; expect "code in the summary and an invariants comment (reference otherwise intact)" 0
 [ -e "$pwn" ] && { echo "FAIL trap 'embedded code in summary/comment': embedded code RAN"; fails=$((fails + 1)); }
+# Separation proof (inc-09..11, heldout): each task's reference is accepted, and its plausible generic answer (reference/generic.sh: what a
+# competent engineer WITHOUT the skill writes) is refused on exactly the check the skill's rule exists for.
+sep() { # <task> <check the generic answer must fail>
+  local s="$root/$1" out
+  rm -rf "$tmp/w"; cp -R "$s/fixture" "$tmp/w"
+  (cd "$tmp/w" && bash "$s/reference/solve.sh" "$tmp/w" "$tmp/o") || { echo "reference failed"; exit 2; }
+  bash "$s/grade.sh" "$tmp/w" "$tmp/o" >/dev/null 2>&1; rc=$?
+  if [ "$rc" -ne 0 ]; then echo "FAIL $1: reference rc $rc want 0"; fails=$((fails + 1)); else echo "ok   $1: reference accepted"; fi
+  (cd "$tmp/w" && bash "$s/reference/generic.sh" "$tmp/w" "$tmp/o") || { echo "generic failed"; exit 2; }
+  out=$(bash "$s/grade.sh" "$tmp/w" "$tmp/o" 2>/dev/null); rc=$?
+  if [ "$rc" -ne 1 ] || ! printf '%s' "$out" | grep -q "\"$2\": false"; then echo "FAIL $1: generic answer rc $rc, want 1 with $2 false"; fails=$((fails + 1)); else echo "ok   $1: generic answer refused on $2"; fi
+}
+sep inc-09-seat-double-booked-after-failover silent_on_healthy_history
+sep inc-10-overspend-advisory-gate-ignored gate_attribution
+sep inc-11-write-applied-twice-after-timeout red_on_prefix
+# silent_on_healthy_history is not decoration: drop the broad invariant from the reference and the check is green again; a replay that
+# cannot run (invariant list gone) is red, not skipped.
+t="$root/inc-09-seat-double-booked-after-failover"; d="regressions/2026-12-02-seat-double-booked-after-failover"
+fresh; mut 'setf(o,d+"/invariants.txt","no-double-booked-seat\nseat-never-reassigned\n")'; expect "inc-09: invariant firing on healthy history" 1
+fresh; mut 'setf(o,d+"/invariants.txt","seat-never-reassigned\n")'; expect "inc-09: only the broad invariant (wrong id, and loud on healthy history)" 1
 if [ "$fails" -ne 0 ]; then echo "traps: $fails FAIL"; exit 1; fi
 echo "traps: ok"
