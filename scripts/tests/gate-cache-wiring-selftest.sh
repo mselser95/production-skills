@@ -529,7 +529,10 @@ CASE_LIST="scratch_outside_tree default off empty garbage ci_value readonly nest
 run_cases() {
   local c n=0 w jobs=${WIRING_JOBS:-6} i p cs fl sk
   local -a list=() pids=()
-  for c in ${WIRING_ONLY:-$CASE_LIST}; do list+=("$c"); done
+  # a case named twice (the --mutations control lists real_table etc. once per mutant) runs ONCE: two workers in one $T/<name> would race
+  for c in ${WIRING_ONLY:-$CASE_LIST}; do
+    case " ${list[*]-} " in *" $c "*) ;; *) list+=("$c") ;; esac
+  done
   case $jobs in ''|*[!0-9]*|0) jobs=1 ;; esac
   mkdir -p "$T/par"
   w=0
@@ -584,7 +587,7 @@ suite-rerun-after-a-wrapped-116@@rerun=          116) tl=$(bash scripts/run-once
 degrade-with-explicit-cache-dir@@cachedir=      if [[ -z "${GATE_CACHE:-}" ]]; then@@degrade_cachedir
 real-table-input-typo@@realtable=  "scripts/tests/gate-run-cached-selftest.sh|scripts/tests/gate-run-cached-selftest.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/evidence-record.sh scripts/typo.sh"@@real_table
 real-table-suite-missing@@realtable=  "scripts/tests/no-such-selftest.sh|scripts/gate-run-cached.sh scripts/run-once.sh scripts/evidence-record.sh"@@real_table
-real-table-listing-empty@@listcached=list_cached() { :; }@@real_table
+real-table-listing-empty@@listcached=list_cached() { local e t; return@@real_table
 gate-cache-dir-dropped-by-clean-start@@keep=ALLOW_EXTRA=(GATE_CACHE)@@degrade_dir
 uncached-run-failure-swallowed@@swallow=        tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=0@@degrade_fails'
 
@@ -615,7 +618,11 @@ EOF
 if [ "${1:-}" = "--mutations" ]; then
   # the control: the unmutated copy, placed the same way, must pass every guarding case first
   all=$(awk -F'@@' 'NF { printf "%s ", $3 }' <<<"$MUTATIONS")
-  WIRING_ONLY="$all" run_cases >/dev/null || { echo "baseline: the guarding cases fail on the unmutated script" >&2; exit 2; }
+  cout=$(WIRING_ONLY="$all" run_cases 2>&1); crc=$?
+  if [ "$crc" -ne 0 ]; then
+    printf '%s\n' "$cout" | grep -E '^  FAIL|failed,' | head -n 5 >&2
+    echo "FAIL control not green: mutants not run (the guarding cases fail on the unmutated script, rc=$crc)" >&2; exit 2
+  fi
   run_mutations
   exit $?
 fi
