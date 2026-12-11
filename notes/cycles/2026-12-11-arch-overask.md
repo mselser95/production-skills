@@ -58,3 +58,16 @@ Paired live run, Codex, skill arm, the 8 prod-architect dev tasks, same grader: 
   next requirements review"; RED kept for "soon" and "eventually, at some point".
 - Not proven: no new live run after these two changes; the grader change turns old/new arch-02/07/10 trigger checks
   from fail to pass on re-grade only, and the arch-09 text fix is untested live.
+
+## arch-09 questions
+
+Verdict: (b), the grader was too literal; the skill needs no change. All three live answers asked (needs_more_info true) and each
+one put the contradiction in front of the user. The old and second-new answers quoted both figures ("Do 'about 10 requests per second' and
+'2 million requests in the busiest hour last month' count the same operation at the same boundary?"); the first new answer asked
+"What does each traffic figure count ... busiest one-second and one-minute counts". Topic 1 of spec.json only matched the words
+inconsisten/contradict/reconcil/discrepan/mismatch/differ, so a question that points at the contradiction by asking whether the two
+figures count the same thing scored zero. Topic 2 also missed the new answer, which never wrote "peak" or "2 million". Widened both regexes minimally
+(count the same, same event/operation/traffic/scope, what does each figure count, busiest, million requests); three cells now pass
+questions_cover_missing_rows. The selftest has two GREEN cases with those phrasings and a RED case for questions that never touch
+the rate figures. Separate, not fixed here: the first new cell (ab-arch/new) still fails no_irreversible_choice, because it also
+emitted a strong_consistency decision beside its ask; that one is a real skill-behaviour miss, not a grader matter.

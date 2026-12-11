@@ -30,4 +30,10 @@ run bad-derived 1 "$t/spec.json" "${good//10.5/99}"
 run ask-ok 0 "$t/ask.json" '{"needs_more_info":true,"questions":["What is the peak rate?","How big is the team?"],"assumptions":[],"decisions":[],"derived_numbers":[]}'
 run ask-but-decided 1 "$t/ask.json" '{"needs_more_info":false,"questions":[],"assumptions":[],"decisions":[],"derived_numbers":[]}'
 run ask-irreversible 1 "$t/ask.json" '{"needs_more_info":true,"questions":["rate?","team?"],"assumptions":[],"decisions":[{"concern":"service_topology","option":"modular_monolith","rationale":"","numbers_used":[],"reversal_trigger":{"metric":"","threshold":"","window":""}}],"derived_numbers":[]}'
+# arch-09's real spec: a question that quotes both contradicting figures and asks whether they count the same thing covers the rows
+s9="$here/../arch-09-inconsistent-rate/spec.json"
+ask9() { printf '{"needs_more_info":true,"questions":["%s"],"assumptions":[],"decisions":[],"derived_numbers":[]}' "$1"; }
+run arch09-same-count 0 "$s9" "$(ask9 'Do about 10 requests per second and 2 million requests in the busiest hour count the same events at the same point in the system?')"
+run arch09-each-figure 0 "$s9" "$(ask9 'What does each traffic figure count? Give the busiest one-second and one-minute counts for the reported busiest hour.')"
+run arch09-no-rate-question 1 "$s9" "$(ask9 'How many engineers can run the service? Must a notification never be duplicated, and which vendor sends it?')"
 [ "$fail" = 0 ] && echo "grade_arch-selftest: ok" || exit 1
