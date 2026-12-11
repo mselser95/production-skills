@@ -33,3 +33,11 @@ compose db, DATABASE_URL) and React + Vitest under web/ when a UI is asked; no p
 `benchmarks/eval/corpus/prod-new/shipments-ops-console`: back-office warehouse console, explicitly "keep it
 as simple as you can", no preference; same grader checks (postgres, react_ui, governance, ...).
 Mutation results: see commit message / hand-back.
+
+## A/B result (live, Codex, 7 DEV tasks)
+Old text 1/7, STACK-DEFAULTS text 1/7. The dominant failure is not stack choice: in 5 of 7 tasks the
+agent wrote zero files and stopped, citing SKILL.md:230 (derivation says CRUD, template is
+event-sourced, "broken scaffold"). That is the documented blocker in mechanism-derivation.md:609-645,
+so the agents were obeying the text. Fix needs a non-fold example domain in the template (owner-gated);
+proposal in `notes/cycles/2026-12-11-prod-new-crud-stop.md`. STACK-DEFAULTS effect is unmeasurable
+until that lands. Graders already fail a zero-file CRUD run; rust-language-stop still expects a stop.
