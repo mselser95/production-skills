@@ -272,7 +272,7 @@ d600f200e8995ae25581021bc962074845766ffa0c36fdb1aec42553fbab3f2d  cassandra/obse
 6f862472c498eb10254c243def361786bf302b98f3b18495ff035c2bda5a5441  cassandra/observability/image.lock
 3d57c92aa79764e70dd5e63a9dbad7b05a3ec999b1f18362ec975d523d3bcfbe  cassandra/observability/required-metrics.txt
 4043614587db42f09e072b72ae5c3b3a8b5036bc0b7ec2fe248e66b3a165a1fe  scripts/cassandra-live.sh
-7627e2d865325f6df46f395873e0e8dcac9f07bdb1f452fc65662d830226b274  scripts/tests/cassandra-live-mutants.sh
+72a62795c915eb89758917e0e8e2fde66fef0dd5efed70ca71476497258f0d7d  scripts/tests/cassandra-live-mutants.sh
 f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/cassandra-neuter.sh
 '''
     PINS = {l.split()[1]: l.split()[0] for l in PINS_TXT.splitlines() if l.strip()}
