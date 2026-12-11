@@ -216,7 +216,15 @@ PART_C="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"
 case "${ITRAIN_PART-}" in
     a) SECTIONS=$PART_A; export ITRAIN_RAW_FROM=$$ ;;
     b) SECTIONS=$PART_B; export ITRAIN_RAW_FROM=$$ ;;
-    c) SECTIONS=$PART_C; export ITRAIN_RAW_FROM=$$ ;;
+    c) SECTIONS=$PART_C; export ITRAIN_RAW_FROM=$$
+       # the wrapper's fan-out runs part c as disjoint groups of its own sections (ITRAIN_SUBSET, comma list): a name that is
+       # not one of part c's sections is refused, so a subset can never reach a section another part owns
+       if [ -n "${ITRAIN_SUBSET-}" ]; then
+           for _n in $(printf '%s' "$ITRAIN_SUBSET" | tr ',' ' '); do
+               case ",$PART_C," in *",$_n,"*) ;; *) echo "FAIL: ITRAIN_SUBSET names '$_n', which is not a section of part c" >&2; exit 2 ;; esac
+           done
+           SECTIONS=$ITRAIN_SUBSET
+       fi ;;
     # `raw` skips the ownership check, so it is for this file's own stub re-invocations ONLY: it needs ITRAIN_RAW_FROM
     # to be the pid of a part run that is its parent or grandparent (a command substitution sits between). A wrapper
     # sets its own ITRAIN_PART, and CI or a shell that sets ITRAIN_PART=raw carries no such pid.

@@ -25,8 +25,9 @@
    "tol": 0.2,
    "alt": [
     {
-     "name": "avg|average|mean|rps|rate|qps|per.?sec",
-     "approx": 52.1
+     "name": "(?=.*\\b(avg|average|mean)\\b)(?=.*(work(ing)?[ -]?(day|hours?)|business[ -]?hours?|\\b8[ -]?h))",
+     "approx": 52.1,
+     "tol": 0.05
     }
    ]
   }

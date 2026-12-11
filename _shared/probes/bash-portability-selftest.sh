@@ -13,7 +13,8 @@
 #   SUBQ    `${v/"$a"/"$b"}`: a QUOTED replacement. 3.2 keeps the quotes as literal characters (the mutation helpers of a
 #           selftest then plant `"` in the mutant and every "RED" is a syntax error, not the rule); 5.2 treats an unquoted
 #           `&` in the replacement as the match. Write `${v/"$a"/$b}` with `shopt -u patsub_replacement` at the top for a short string; for a file-sized text use prefix/suffix cuts (`${t%%"$a"*}$b${t#*"$a"}`, guarded on `*"$a"*`): bash 3.2 takes ~13 s on 19 KB.
-#   BASH4   a bash-4+ runtime feature (declare -A, mapfile/readarray, ${v,,} ${v^^}, [[ -v, &>>, local -n, coproc,
+#   BASH4   a script that REFUSES on bash < 4 and is not in BASH4_REFUSAL_DEBT (ratchet: dated, shrink-only, stale/expired entries FAIL);
+#           or a bash-4+ runtime feature (declare -A, mapfile/readarray, ${v,,} ${v^^}, [[ -v, &>>, local -n, coproc,
 #           wait -n (unless `|| sleep`-guarded), globstar, negative array index, ${v@Q}, declare -g, EPOCHSECONDS) in a script that neither carries a
 #           `BASH_VERSINFO` guard (refuses cleanly with a "needs bash >= 4" message) nor is listed in CONTAINER_ONLY /
 #           TEXT_ONLY below.
@@ -56,6 +57,32 @@ TEXT_ONLY=(
   _shared/probes/probe-wiring-selftest.sh
 )
 
+# BASH4 refusal debt: shipped scripts that REFUSE on bash < 4 (a BASH_VERSINFO test then exit/return non-zero, "needs bash >= 4").
+# A Mac user on /bin/bash 3.2 gets "needs bash >= 4" and no gate; the fix is to port the script, not to guard it. The list may
+# only SHRINK: an entry whose file no longer refuses is a FAIL (remove it), and so is an entry past its expiry. One entry per
+# line, "path | reason | expiry YYYY-MM-DD", so a port deletes exactly one line. A script that only READS BASH_VERSINFO is fine.
+BASH4_REFUSAL_DEBT=(
+  "_shared/probes/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
+  "prod-new/template/scripts/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
+  "_shared/probes/probe-wiring.sh | refuses on bash < 4 | 2027-03-31"
+  "_shared/probes/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
+  "prod-new/template/scripts/tests/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
+  "_shared/probes/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
+  "prod-new/template/scripts/tests/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
+  "prod-new/modules/broker-kafka/scripts/kafka-check.sh | refuses on bash < 4 | 2027-03-31"
+)
+DEBT=("${BASH4_REFUSAL_DEBT[@]}")
+TODAY="${BASH4_TODAY:-$(date +%F)}"
+
+# refuses FILE -> 0 iff a non-comment BASH_VERSINFO < 4 test is followed (same line or next 4) by exit/return non-zero.
+refuses() {
+  awk '
+    /^[[:space:]]*#/ { next }
+    /BASH_VERSINFO/ && (/<[[:space:]]*4/ || /-lt[[:space:]]+4/) { left = 5 }
+    left > 0 { if ($0 ~ /(exit|return)[[:space:]]+[1-9]/) { found = 1 } left-- }
+    END { exit !found }' "$1"
+}
+
 B4_RE='declare[[:space:]]+-[a-zA-Z]*A|typeset[[:space:]]+-[a-zA-Z]*A|(^|[;&|({[:space:]])(mapfile|readarray)([[:space:]]|$)|\$\{[A-Za-z_][A-Za-z_0-9]*(,,|\^\^)[^}]*\}|\[\[[[:space:]]+-v[[:space:]]|&>>|local[[:space:]]+-[a-zA-Z]*n[[:space:]]|(^|[;&|({[:space:]])coproc[[:space:]]|wait[[:space:]]+-[a-z]*n([[:space:]]|;|$)|shopt[[:space:]]+-s[[:space:]]+globstar|\$\{[A-Za-z_][A-Za-z_0-9]*\[-[0-9]+\]\}|\$\{[A-Za-z_][A-Za-z_0-9]*@[QEPAa]\}|declare[[:space:]]+-g|EPOCHSECONDS'
 SUBQ_RE='\$\{[A-Za-z_0-9]+/{1,2}("[^"]*"|[^}/"]+)/"'
 HD_RE='\$\([[:space:]]*cat[[:space:]]+<<-?[[:space:]]*(\\|["'"'"'])'
@@ -79,11 +106,25 @@ scan_tree() {
       FINDINGS=$((FINDINGS + 1)); OUT+="SUBQ    $rel:${hits%%:*}: quoted replacement in a \${v/pat/\"rep\"}: bash 3.2 keeps the quotes; write \${v/\"\$a\"/\$b} and shopt -u patsub_replacement"$'\n'
     fi
     in_list "$rel" "${CONTAINER_ONLY[@]}" "${TEXT_ONLY[@]}" && continue
+    if refuses "$f"; then
+      local e ok_debt=0
+      for e in "${DEBT[@]}"; do [[ ${e%% | *} == "$rel" ]] && ok_debt=1; done
+      if [[ $ok_debt -eq 0 ]]; then
+        FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $rel: refuses on bash < 4 (BASH_VERSINFO test then exit): port it to run on 3.2, or add a dated BASH4_REFUSAL_DEBT entry"$'\n'
+      fi
+      continue
+    fi
     grep -q 'BASH_VERSINFO' "$f" && continue
     if hits=$(grep -nE "$B4_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#|wait[[:space:]]+-n[^|]*\|\|' | head -n1) && [[ -n $hits ]]; then
       FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $rel:${hits%%:*}: bash-4+ feature with no BASH_VERSINFO guard: $(cut -d: -f2- <<<"$hits" | sed 's/^[[:space:]]*//' | cut -c1-90)"$'\n'
     fi
   done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null | sort | sed "s|^|$dir/|")
+  local e p x
+  for e in "${DEBT[@]}"; do
+    p=${e%% | *}; x=${e##* | }
+    if [[ $x < $TODAY ]]; then FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $p: BASH4_REFUSAL_DEBT entry expired $x: port the script"$'\n'; fi
+    if [[ -f $dir/$p ]] && ! refuses "$dir/$p"; then FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $p: STALE BASH4_REFUSAL_DEBT entry, the file no longer refuses: remove the entry"$'\n'; fi
+  done
 }
 
 pass=0; bad=0
@@ -145,10 +186,23 @@ expect wait-n         BASH4   "$SH
 wait -n"
 expect coproc         BASH4   "$SH
 coproc X { cat; }"
-expect guarded-ok     clean   "$SH
+REFUSER="$SH
 if (( BASH_VERSINFO[0] < 4 )); then echo 'needs bash >= 4' >&2; exit 2; fi
 declare -A M
 mapfile -t a < f"
+expect refuses-unlisted BASH4 "$REFUSER"
+DEBT=("_shared/x.sh | fixture | 2027-03-31")
+expect refuses-listed   clean "$REFUSER"
+DEBT=("_shared/x.sh | fixture | 2020-01-01")
+expect refuses-expired  "expired" "$REFUSER"
+DEBT=("_shared/x.sh | fixture | 2027-03-31")
+expect debt-stale       "STALE" "$SH
+echo ok"
+DEBT=()
+expect reads-only       clean "$SH
+echo \"bash \${BASH_VERSINFO[0]}\"
+if (( BASH_VERSINFO[0] < 4 )); then echo 'old bash, using the slow path'; fi"
+DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 expect comment-only   clean   "$SH
 # declare -A and mapfile are bash 4: not used here
 echo ok"

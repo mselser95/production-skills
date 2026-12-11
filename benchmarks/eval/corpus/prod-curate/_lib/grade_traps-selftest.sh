@@ -52,5 +52,9 @@ rt cur-12-kata-every-one "generic: over-strict, a min_fee test rejected for pass
 rt cur-13-budget-ranking "reference" 0 ""
 rt cur-13-budget-ranking "generic: ranked by how vital the statement sounds, not incident then uncovered" 1 'D=d["proposal"]["decisions"]; [x.update(decision="propose",reason=None) for x in D if x["item"]=="inv-02"]; [x.update(decision="defer",reason="budget") for x in D if x["item"]=="inv-04"]'
 rt cur-13-budget-ranking "generic: proposes the incident candidate that has no violation trace" 1 'D=d["proposal"]["decisions"]; [x.update(decision="propose",reason=None) for x in D if x["item"]=="inv-01"]'
+# dev task: candidates are never deduplicated against each other; the budget limits ratification, not the batch
+rt cur-14-shared-mutant-trio "reference" 0 ""
+rt cur-14-shared-mutant-trio "generic: second cap test rejected as a duplicate of the first candidate" 1 'x=[x for x in d["proposal"]["decisions"] if x["item"].endswith("c_cap_b.py")][0]; x.update(decision="reject",reason="duplicate_mutant",evidence="kills mut-no-cap, as c_cap_a does")'
+rt cur-14-shared-mutant-trio "generic: promotions trimmed to the config budget of one" 1 'x=[x for x in d["proposal"]["decisions"] if x["item"].endswith("c_minutes.py")][0]; x.update(decision="hold",reason="budget",evidence="PROD_RATIFY_BUDGET_PER_WEEK=1")'
 if [ "$fails" -ne 0 ]; then echo "traps: $fails FAIL"; exit 1; fi
 echo "traps: ok"
