@@ -86,14 +86,19 @@ tmo() {
 # would change nothing
 # sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (unchanged when old is empty or absent). bash 3.2's ${t/"old"/new} costs ~13 s on a 19 KB text under a UTF-8 locale; prefix/suffix cuts do not.
 sub1_() { if [ -n "$2" ] && case $1 in *"$2"*) true;; *) false;; esac; then REPLY=${1%%"$2"*}$3${1#*"$2"}; else REPLY=$1; fi; }
-# suball_ <text> <old> <new>: the same for every occurrence (same cost reason).
-suball_() { local t=$1 out=; if [ -n "$2" ]; then while case $t in *"$2"*) :;; *) false;; esac; do out=$out${t%%"$2"*}$3; t=${t#*"$2"}; done; fi; REPLY=$out$t; }
 replace_in() {
-  local f="$1" body
-  body="$(cat "$f"; printf x)"; body="${body%x}"
-  [[ $body == *"$2"* ]] || { echo "selftest: anchor not found in $f: $2" >&2; return 1; }
-  [[ $2 != "$3" ]] || { echo "selftest: the patch is a no-op in $f: $2" >&2; return 1; }
-  suball_ "$body" "$2" "$3"; printf '%s' "$REPLY" > "$f"
+  # python3 (a hard prerequisite of this suite) on BYTES: every ${t#*"$a"} / ${t%%"$a"*} cut costs seconds per call on
+  # a file-sized text under bash 3.2 (13 s on parity-check.sh, 67 KB; the cost grows with the text, not the pattern)
+  python3 -B -I -c '
+import os, sys
+f, old, new = (os.fsencode(a) for a in sys.argv[1:4])
+body = open(f, "rb").read()
+if old not in body:
+    sys.stderr.write("selftest: anchor not found in %s: %s\n" % (os.fsdecode(f), os.fsdecode(old))); sys.exit(1)
+if old == new:
+    sys.stderr.write("selftest: the patch is a no-op in %s: %s\n" % (os.fsdecode(f), os.fsdecode(old))); sys.exit(1)
+if old: open(f, "wb").write(body.replace(old, new))
+' "$1" "$2" "$3"
 }
 
 # ---- deferred jobs: independent cases run concurrently, each in its own subshell --------------------

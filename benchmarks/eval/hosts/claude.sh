@@ -197,4 +197,8 @@ if [[ -e "$sbxdir/orphan" ]]; then
   echo "claude.sh: ORPHAN PROCESS (error: orphan-process): a process of the cell outlived the CLI and still held its stdout; it may keep running, sandboxed but network-capable" >&2
   [[ $rc -eq 0 || $rc -eq 3 ]] && rc=81
 fi
+# the evidence of a failed cell (raw output + stderr, bounded) goes where run.sh said, outside the cell; run.sh scrubs and keeps it
+if [[ $rc -ne 0 && -n "${EVAL_FAIL_DUMP:-}" ]]; then
+  python3 -I -B "$here/../lib/faildump.py" "$EVAL_FAIL_DUMP" "$raw" "$errf" "claude host exit $rc, parser exit $prc" >/dev/null 2>&1 || true
+fi
 exit "$rc"
