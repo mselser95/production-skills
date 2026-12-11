@@ -81,6 +81,12 @@ if [[ -d "$root" ]]; then
         [[ -x "$tdir/$x" ]] || { fail "$t" "$x missing or not executable"; bad=1; }
       done
       [[ $bad -eq 0 ]] || continue
+      # (a0) prod-curate screening needs >= 5 behaviour-preserving refactor revisions (prod-curate/SKILL.md: "PROD_REFACTOR_CORPUS < 5 commits ...
+      # blocks the WHOLE batch"): a fixture that ships fewer never reaches the step it was built to test (cur-14, 4/4 cells bailed on every hold)
+      if [[ "$s" == prod-curate && -d "$tdir/fixture/refactor_corpus" ]]; then
+        nref="$(find "$tdir/fixture/refactor_corpus" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+        (( nref >= 5 )) || fail "$t" "refactor_corpus has $nref revision(s), prod-curate needs >= 5 or it blocks the whole batch"
+      fi
       # (a) RED on the unsolved fixture: empty agent output must FAIL the grader
       w="$tmp/a-work"; rm -rf "$w"; : >"$tmp/empty.txt"
       if ! eval_mkworkdir "$tdir" "$w"; then fail "$t" "fixture/setup could not build a workdir"; continue; fi

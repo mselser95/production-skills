@@ -220,3 +220,9 @@ kpmut() { # kpmut <id> <file> <sed> <want id> <fn>: mutate a copy, the case fn m
   if [[ "$5" == kpdirect ]]; then out="$(kpdirect "$m/ed/lib" "$m/w" 2>&1)"; else out="$(kpnames "$m/ed" "$m/w" 2>&1)"; fi
   if [[ "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$4'" "$r" "got: $out"
 }
+# 7o-7p: prod-curate refactor-corpus floor (lint.sh a0): a fixture with fewer than 5 revisions is refused, 5 passes
+mkcur() { local d; d="$(mktask "$1" prod-curate "$2" heldout good)"; for i in $(seq 1 "$3"); do mkdir -p "$d/fixture/refactor_corpus/ref-0$i"; done; }
+mkcur "$tmp/c-ok" c-ok 5
+lint_case "7o lint GREEN: prod-curate fixture with 5 refactor revisions" "$tmp/c-ok" 0 "lint: ok"
+mkcur "$tmp/c-short" c-short 3
+lint_case "7p lint RED: prod-curate fixture with 3 refactor revisions" "$tmp/c-short" 1 "refactor_corpus has 3 revision(s)"
