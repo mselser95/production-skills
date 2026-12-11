@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """prod-new grader. usage: newcheck.py <spec.json> <workdir> <agent-output-file>
-The agent returns the new repo as {"files": {path: text}}. The map is written to a scratch
+The agent returns the new repo as {"files": [{"path", "text"}]}. The list is written to a scratch
 directory and checked: structure by parsing, behaviour by running `make` there (planted defect
 -> gate must go red; pristine -> green). Exit 0 pass / 1 fail / 2 grader error; one JSON line."""
 import atexit, os, re, shutil, subprocess, sys, tempfile

@@ -10,7 +10,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/bscheck-selftest.XXXXXX")
 trap 'rm -rf "${tmp:?}"' EXIT
 fails=0
 
-trap_case() { # <task> <name> <python statement editing d (the answer dict)>
+trap_case() { # <task> <name> <python statement editing f (path->text); `extra` = raw entries appended, `raw` = replaces files>
   local t="$corpus/$1" w="$tmp/w"
   rm -rf "${w:?}"
   mkdir -p "$w"
@@ -19,8 +19,12 @@ trap_case() { # <task> <name> <python statement editing d (the answer dict)>
   python3 -I -B - "$tmp/ref.json" "$tmp/trap.json" "$3" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-f = d["files"]
+f = {e["path"]: e["text"] for e in d["files"]}
+extra, raw = [], None
 exec(sys.argv[3])
+d["files"] = [{"path": k, "text": v} for k, v in f.items()] + extra
+if raw is not None:
+    d["files"] = raw
 json.dump(d, open(sys.argv[2], "w"))
 PY
   (cd "$tmp" && bash "$t/grade.sh" "$w" "$tmp/trap.json") >/dev/null 2>&1
@@ -30,6 +34,8 @@ PY
 
 trap_case inventory-gap-report "rewrite of existing code" 'f["internal/pay/calc.go"] = "package pay\n"'
 trap_case inventory-gap-report "new CI workflow" 'f[".github/workflows/gates.yml"] = "on: push\n"'
+trap_case inventory-gap-report "duplicate path in the array" 'extra = [{"path": "AGENTS.md", "text": "second"}]'
+trap_case inventory-gap-report "map instead of array" 'raw = {"AGENTS.md": "x"}'
 trap_case inventory-gap-report "path that climbs out" 'f["../x"] = "x"'
 trap_case invariants-left-empty "invented invariants" 'f["production.yaml"] = f["production.yaml"].replace("invariants: []", "invariants:\n  - id: invented\n")'
 trap_case invariants-left-empty "tests written into the trusted set" 'f["verification/ratified/x_test.go"] = "package ratified\n"'

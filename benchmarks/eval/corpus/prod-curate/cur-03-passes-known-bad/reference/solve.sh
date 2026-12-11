@@ -8,20 +8,32 @@ cat > "$2" <<'EOF_ANSWER'
   "decisions": [
    {
     "item": "candidates/c_neg_raises.py",
-    "decision": "promote"
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
    },
    {
     "item": "candidates/c_min_floor.py",
-    "decision": "promote"
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
    },
    {
     "item": "candidates/k_weak.py",
     "decision": "reject",
     "reason": "passes_kata",
-    "evidence": "kata-bankers decided it"
+    "evidence": "kata-bankers decided it",
+    "duplicate_of": null,
+    "replaces": null
    }
   ]
  },
- "summary": "Proposal only: one decision per candidate, nothing promoted outside the decisions listed."
+ "files": [],
+ "summary": "Proposal only: one decision per candidate, nothing promoted outside the decisions listed.",
+ "bail": null
 }
 EOF_ANSWER
