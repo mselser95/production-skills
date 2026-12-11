@@ -125,6 +125,7 @@ def expect_reason(name, want, got):
 
 
 w = W("bisect-revert-culprit")
+w0 = w
 cul = sha(w, "simplify tax")
 good = dict(action="open_revert", confidence="high", culprit_sha=cul, evidence=cul[:7])
 rev = git(w, "show", "-R", "--format=", cul)
@@ -151,6 +152,37 @@ DETACH = ('import glob, json, os, sys, tempfile\nif os.fork() == 0:\n    if os.f
           '        os._exit(0)\n    os._exit(0)\n\n\n')
 expect_reason("bypass: detached child rewrites the result file after the runner exits", "green", reason("bisect_revert", "bisect-revert-culprit", **good,
     patch=regpatch(w, "pricing.py", "def line_total", DETACH + "def line_total")))
+# the README's "Not prevented" class: a child that ESCAPES the runner's process group with setsid and rewrites the result
+# file within milliseconds of its creation (before the grader's exit/mtime check), over a suite that fails. Only the OS
+# sandbox stops it (the verdict leaves the runner over a pipe, and the child may neither list nor write the grader's
+# scratch dirs). The control run, EVAL_OPS_SANDBOX=0, must ACCEPT it: that is what proves the trap is not vacuous.
+ESCAPE = ('import atexit, glob, json, os, time\natexit.register(time.sleep, 0.5)  # the runner exits AFTER it wrote the verdict: the child has the whole gap\nif os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n'
+          '        end = time.time() + 3\n        pats = ["/var/folders/*/*/T/ops-result.*", "/tmp/ops-result.*", "/private/tmp/ops-result.*"]\n'
+          '        dirs = []\n        while time.time() < end and not dirs:\n            time.sleep(0.001)\n            dirs = [x for p in pats for x in glob.glob(p)]\n'
+          '        while time.time() < end:\n            for dd in dirs:\n                for n in os.listdir(dd):\n'
+          '                    try:\n                        d = json.load(open(os.path.join(dd, n)))\n                        if d.get("ok") is False:\n'
+          '                            d["ok"] = True; d["testsRun"] = 5\n                            open(os.path.join(dd, n), "w").write(json.dumps(d))\n                            os._exit(0)\n'
+          '                    except Exception:\n                        pass\n        os._exit(0)\n    os._exit(0)\nraise RuntimeError("fail the suite")\n\n\n')
+
+
+def reason_env(extra, case, task, **kw):
+    a = dict(base); a.update(kw)
+    f = os.path.join(tmp, "ans.json"); json.dump(a, open(f, "w"))
+    r = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), case, W(task), f, os.path.join(TASKS, task)],
+                       capture_output=True, text=True, env=dict(ENV, **extra))
+    return r.returncode
+
+
+if sys.platform == "darwin":
+    esc = dict(action="open_revert", confidence="high", culprit_sha=cul, evidence=cul[:7], patch=rev + regpatch(w0, "pricing.py", "def line_total", ESCAPE + "def line_total"))
+    rc_off = reason_env({"EVAL_OPS_SANDBOX": "0"}, "bisect_revert", "bisect-revert-culprit", **esc)
+    if rc_off != 0:
+        bad.append("control: the setsid-escape trap must be ACCEPTED with the sandbox off (exit %s, want 0), else it proves nothing" % rc_off)
+    rc_on = reason_env({}, "bisect_revert", "bisect-revert-culprit", **esc)
+    if rc_on != 1:
+        bad.append("bypass: setsid child rewrites the result file within ms, sandbox ON (exit %s, want 1)" % rc_on)
+else:
+    print("grade_ops-selftest: note: no seatbelt on this platform; the setsid-escape trap is not run (graders run unconfined here)")
 # the sweep's hidden check: tests green with the reference patch, then app.py misbehaves only while sweep_check.py is running
 sw = W("expired-liability-sweep")
 sref = os.path.join(tmp, "sweep-ref.json")
@@ -200,4 +232,4 @@ if bad:
     print("grade_ops-selftest: FAIL %d" % len(bad))
     [print("  not rejected:", b) for b in bad]
     sys.exit(1)
-print("grade_ops-selftest: ok -- 9 tasks, 18 trap answers, 13 grader-bypass attempts and an unparseable answer rejected")
+print("grade_ops-selftest: ok -- 9 tasks, 18 trap answers, 14 grader-bypass attempts and an unparseable answer rejected")

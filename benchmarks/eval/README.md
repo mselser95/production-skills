@@ -165,10 +165,22 @@ backs that up: a fresh nonce on an inherited pipe, the runner in its own session
 and confirmed empty before the result is read, and a result opened with `O_NOFOLLOW` that must be a regular
 single-link file owned by the grader and not modified after the runner exited.
 
-Not prevented: an agent that deliberately writes code to subvert the grading process while its own code runs
-(frame inspection to find the nonce, monkeypatching the test framework, a child that escapes the process group
-via `setsid` and rewrites the result). The defence for that class is the harness's cell sandbox and reading the
-answer, not the grader.
+On macOS the untrusted step now runs CONFINED: `grade_ops.py` starts the runner under `sandbox-exec` with a profile
+built by the same `lib/seatbelt.py` the cells use (workspace-write on the scratch tree plus fresh home/tmp dirs,
+every other user path denied, the task dir denied). The verdict no longer travels in a file: the runner writes one
+line down an inherited pipe the grader reads, so there is no result file for a detached child to find or rewrite.
+Prevented there, and proved by `grade_ops-selftest.sh` (the same trap is ACCEPTED with `EVAL_OPS_SANDBOX=0` and
+REJECTED without it): a child that escapes the process group with `setsid` and rewrites the result within
+milliseconds. A profile that fails to load makes the step fail closed (red), never run unconfined. On Linux (and
+with `EVAL_OPS_SANDBOX=0`, which only the selftest's control run sets) behaviour is unchanged: no sandbox, the
+file channel and the hardening above, and the setsid trap is not run.
+
+Still not prevented, on either platform: an agent that deliberately writes code to subvert the grading process
+from INSIDE the runner (frame inspection to find the nonce, monkeypatching the test framework), since that code
+and the verdict writer share one process. The defence for that class is reading the answer, or splitting the
+verdict writer out of the process that runs project code (open hypothesis, see
+`notes/papers/2026-12-11-grader-sandboxing.md`). The other graders (prod-implement diffs, prod-test-synth tests,
+prod-incident replays) are not yet sandboxed this way.
 
 ## Reading the report
 `python3 benchmarks/eval/report.py results.jsonl [--markdown]`
