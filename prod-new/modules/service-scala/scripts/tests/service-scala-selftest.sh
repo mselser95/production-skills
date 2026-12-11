@@ -10,6 +10,7 @@
 #   SELFTEST_COUNT_ONLY=1    print `would run: N ok` (the number of cases the full run counts as ok: every dispatch is exactly one, plus the scratch-size case) and stop; counted by the SAME dispatch calls
 #   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOD="$(cd "$HERE/../.." && pwd)"
 CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-scala-check.sh}"
@@ -146,7 +147,7 @@ sub() { local f="$U/$1" old="$2" new="$3" s t n pre; s=$(<"$f")
   if [ -z "${4:-}" ] && [ "$n" -ne 1 ]; then echo "mutation anchor occurs $n times in $1 (it must occur exactly once, or the case must say all): $old" >&2; return 1; fi
   pre=${s%%"$old"*}; pre=${pre##*$'\n'}
   if [[ $pre =~ ^[[:space:]]*(#|//|\*|/\*) ]]; then echo "mutation anchor sits in a comment in $1: $old" >&2; return 1; fi
-  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  if [ -n "${4:-}" ]; then s=${s//"$old"/$new}; else s=${s/"$old"/$new}; fi
   printf '%s\n' "$s" >"$f"; }
 runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
 
@@ -1075,7 +1076,7 @@ _manifest() {
   mm() { # name message-regex file old new   (edits $W/service-scala)
     rm -rf "$W/service-scala"; cp -R "$W/m" "$W/service-scala"
     local f="$W/service-scala/$3" s; s=$(<"$f"); [[ $s == *"$4"* ]] || { bad "$1: mutation did not apply"; return; }
-    printf '%s\n' "${s/"$4"/"$5"}" >"$f"
+    printf '%s\n' "${s/"$4"/$5}" >"$f"
     out="$("$W/service-scala/scripts/service-scala-check.sh" --manifest 2>&1 || true)"
     if grep -Eq "^FAIL manifest: .*$2" <<<"$out"; then ok; else bad "$1 stayed green or lost its message: $(head -c 300 <<<"$out")"; fi; }
   mm "id differs from directory" "!= directory" module.json '"id": "service-scala"' '"id": "service-jvm"'

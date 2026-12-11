@@ -6,6 +6,7 @@
 # Hermetic, no docker, no network. Needs bash >= 4, python3 + PyYAML (the CI image has both).
 # TESTS: candidate (pinning: false); TTL 2027-06-30; guards the module's static invariants.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 if ((BASH_VERSINFO[0] < 4)); then echo "kafka-check-selftest: needs bash >= 4 (running $BASH_VERSION); brew install bash" >&2; exit 2; fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -33,7 +34,7 @@ mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
   else
     cp "$f" "$work/orig"; local c; c="$(<"$f")"
     [[ $c == *"$3"* ]] || { echo "  vacuous: '$3' not in $2"; fail=$((fail + 1)); return; }
-    printf '%s\n' "${c/"$3"/"$4"}" >"$f"
+    printf '%s\n' "${c/"$3"/$4}" >"$f"
   fi
   out="$(chk --skip-conf)"
   if [[ -z $3 ]]; then rm -f "$f"; else cp "$work/orig" "$f"; fi
@@ -42,7 +43,7 @@ mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
 keep() { # keep <relfile> <from> <to>: a LEGITIMATE edit; the check must stay green (guards the rule against false reds)
   local f="$t/kafka/$1" out c; reg_ "ok-edit ($1: ${2:0:40})" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"
   [[ $c == *"$2"* ]] || { echo "  vacuous: '$2' not in $1"; fail=$((fail + 1)); return; }
-  printf '%s\n' "${c/"$2"/"$3"}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
+  printf '%s\n' "${c/"$2"/$3}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN ok-edit ($1: ${2:0:40})"; pass=$((pass + 1)); else echo "FALSE-RED ($1): ${out:0:200}"; fail=$((fail + 1)); fi
 }
 two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, applied in order, restored after; ok = the check stays green, RULE = it must report that rule
@@ -50,7 +51,7 @@ two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, 
   reg_ "$want  ($label)" || return 0
   while (($#)); do f="$t/kafka/$1"; [[ -n ${bk[$1]:-} ]] || { cp "$f" "$work/bk.${#bk[@]}"; bk[$1]="$work/bk.${#bk[@]}"; }; fl+=("$1")
     c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); shift 3; continue; }
-    printf '%s\n' "${c/"$2"/"$3"}" >"$f"; shift 3; done
+    printf '%s\n' "${c/"$2"/$3}" >"$f"; shift 3; done
   out="$(chk --skip-conf)"; for f in "${!bk[@]}"; do cp "${bk[$f]}" "$t/kafka/$f"; done; bk=()
   if [[ $want == ok ]]; then
     if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN $label"; pass=$((pass + 1)); else echo "FALSE-RED ($label): ${out:0:200}"; fail=$((fail + 1)); fi
@@ -59,7 +60,7 @@ two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, 
 declare -A bk=()
 once() { # once <relfile> <from> <to> <regex>: after the edit exactly ONE finding line matches <regex> (one finding per alert, not per case)
   local f="$t/kafka/$1" out c n; reg_ "ONCE $4" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); return; }
-  printf '%s\n' "${c/"$2"/"$3"}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
+  printf '%s\n' "${c/"$2"/$3}" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   n="$(grep -c "$4" <<<"$out")"; if [[ $n == 1 ]]; then echo "ONCE  $4"; pass=$((pass + 1)); else echo "NOT-ONCE ($n lines for $4)"; fail=$((fail + 1)); fi
 }
 mut PIN-LOCK image.lock 'kafka.digest = sha256:833b' 'kafka.digest = sha256:83'
@@ -264,7 +265,7 @@ two ok "gates named only after the order-only bar" Makefile "$BL" '' Makefile 'c
 two ok "a variable prerequisite resolved one level" Makefile "$BL" '' Makefile 'check-fast:' "GATES = gates${NL}${G2}check-fast: \$(GATES)${NL}check-fast:"
 one() { # one <label> <from> <to>...: the Makefile reader gives exactly ONE CI-WIRED line (no avalanche, no pass)
   local label="$1" out n; shift; reg_ "ONE $label" || return 0; local f="$t/kafka/Makefile" c; cp "$f" "$work/mkbk"; c="$(<"$f")"
-  while (($#)); do [[ $c == *"$1"* ]] || { echo "  vacuous: '${1:0:30}'"; fail=$((fail + 1)); cp "$work/mkbk" "$f"; return; }; c="${c/"$1"/"$2"}"; shift 2; done
+  while (($#)); do [[ $c == *"$1"* ]] || { echo "  vacuous: '${1:0:30}'"; fail=$((fail + 1)); cp "$work/mkbk" "$f"; return; }; c="${c/"$1"/$2}"; shift 2; done
   printf '%s\n' "$c" >"$f"; out="$(chk --skip-conf)"; cp "$work/mkbk" "$f"; n="$(grep -c '^FAIL CI-WIRED' <<<"$out")"
   if [[ $n == 1 ]] && grep -q 'does not follow' <<<"$out"; then echo "ONE   $label"; pass=$((pass + 1)); else echo "NOT-ONE ($n CI-WIRED lines) $label: ${out:0:160}"; fail=$((fail + 1)); fi
 }

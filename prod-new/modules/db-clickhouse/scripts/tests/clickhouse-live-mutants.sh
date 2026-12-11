@@ -3,12 +3,13 @@
 # runs scripts/clickhouse-live.sh once on an UNMUTATED copy of the unit (the control must be green), then once per breakage of a copy
 # (CHMUT_DIR), and every breakage must turn the live run RED. A mutation that changes nothing is a failure.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/chmut.XXXXXX"); trap 'case $W in */chmut.*) rm -rf -- "$W";; esac' EXIT
 ok=0; bad=0
 fresh() { rm -rf -- "${W:?}/u"; mkdir -p "$W/u"; tar -C "$MOD/clickhouse" --exclude='secrets/ch_*' -cf - . | tar -C "$W/u" -xf -; }
-sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; t=${s/"$old"/"$new"}; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
+sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; t=${s/"$old"/$new}; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
 run() { CHMUT_DIR=$W/u bash "$MOD/scripts/clickhouse-live.sh" >"$W/out.txt" 2>&1; }
 fresh; if run; then echo "ok   control: unmutated copy is green ($(grep -c '^PASS' "$W/out.txt") PASS)"; ok=$((ok+1)); else echo "FAIL control is not green"; tail -5 "$W/out.txt"; exit 1; fi
 mutant() { local name=$1; shift; fresh; if ! "$@"; then echo "FAIL $name: mutation not applied"; bad=$((bad+1)); return; fi

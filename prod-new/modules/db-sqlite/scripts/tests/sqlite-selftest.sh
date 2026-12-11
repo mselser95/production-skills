@@ -6,6 +6,7 @@
 # shellcheck disable=SC2016,SC2034
 export PYTHONDONTWRITEBYTECODE=1
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=$MOD/scripts/sqlite-check.sh
@@ -16,7 +17,7 @@ ok=0; failed=0
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation).
 sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  if [ -n "${4:-}" ]; then s=${s//"$old"/$new}; else s=${s/"$old"/$new}; fi
   printf '%s\n' "$s" > "$f"; }
 # Mutations run in parallel (at most 5 jobs at once), each in its own scratch copy; results are printed in order afterwards.
 idx=0; running=0

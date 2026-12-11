@@ -11,6 +11,7 @@
 # case registers through reg_ (inside check, chk_stale, chk_env, mutate, or an inline `if reg_`) and reports exactly once; the last case checks both, and
 # the hook against this run.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
 here="$(cd "${src%/*}" && pwd)"
 script="$here/../db-pin-check.sh"
@@ -411,7 +412,7 @@ mutate() {
   if [[ $body != *"$anchor"* ]]; then echo "FAIL mutation $name: anchor not found"; bad=$((bad + 1)); return; fi
   cp "$script" "$tmp/m/db-pin-check.sh"; cp "$helper" "$tmp/m/db_pin_compose.py"
   local dst="$tmp/m/db-pin-check.sh"; [[ $which == py ]] && dst="$tmp/m/db_pin_compose.py"
-  printf '%s\n' "${body//"$anchor"/"$repl"}" > "$dst"
+  printf '%s\n' "${body//"$anchor"/$repl}" > "$dst"
   if run "$tmp/m/db-pin-check.sh" "$erc" "$esub" "$@"; then
     echo "FAIL mutation $name: GREEN (the case did not notice)"; bad=$((bad + 1))
   else echo "RED  mutation $name"; ok=$((ok + 1)); fi

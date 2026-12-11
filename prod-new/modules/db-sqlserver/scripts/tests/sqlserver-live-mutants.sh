@@ -4,13 +4,14 @@
 # copy (SQLSERVER_MUT_DIR); every breakage must turn the live run RED, and a mutation that changes nothing is a failure. Each run has a timeout.
 # MUT_ONLY="part;part" runs the control plus the mutants whose name contains one of the parts.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/sqlmut.XXXXXX"); trap 'case $W in */sqlmut.*) rm -rf -- "$W";; esac' EXIT
 ok=0; bad=0
 RUN_TIMEOUT=${MUT_RUN_TIMEOUT:-1700}
 fresh() { rm -rf -- "${W:?}/u"; mkdir -p "$W/u"; tar -C "$MOD/sqlserver" --exclude='secrets/mssql_*_password' --exclude='secrets/mssql_ca' -cf - . | tar -C "$W/u" -xf -; }
-sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; t=${s/"$old"/"$new"}; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
+sub() { local f=$W/u/$1 old=$2 new=$3 s t; s=$(<"$f"); [[ $s == *"$old"* ]] || { echo "anchor not found in $1: $old" >&2; return 1; }; t=${s/"$old"/$new}; [ "$s" != "$t" ] || return 1; printf '%s\n' "$t" >"$f"; }
 run() { SQLSERVER_MUT_SKIP=${MUT_SKIP:-} SQLSERVER_MUT_DIR=$W/u timeout "$RUN_TIMEOUT" bash "$MOD/scripts/sqlserver-live.sh" >"$W/out.txt" 2>&1; }
 fresh; if run; then echo "ok   control: unmutated copy is green ($(grep -c '^PASS' "$W/out.txt") PASS)"; ok=$((ok+1)); else echo "FAIL control is not green"; grep -v 'spid|Logon' "$W/out.txt" | tail -8; exit 1; fi
 selected() { [ -z "${MUT_ONLY:-}" ] && return 0; local x; IFS=";" read -ra parts <<<"$MUT_ONLY"; for x in "${parts[@]}"; do [[ $1 == *"$x"* ]] && return 0; done; return 1; }

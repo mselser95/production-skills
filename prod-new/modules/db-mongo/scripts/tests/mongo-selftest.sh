@@ -3,6 +3,7 @@
 # ONE MUTATION PER RULE, each must turn exactly its rule RED; the unmutated control must be green.
 # Needs bash, python3 and coreutils only. Run it in the pinned CI image, never needs docker.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=$MOD/scripts/mongo-check.sh
@@ -13,7 +14,7 @@ pass=0; total=0; bad=0
 # sub FILE OLD NEW [all]: literal replace; refuses to run when OLD is absent (a vacuous mutation).
 sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  if [ -n "${4:-}" ]; then s=${s//"$old"/$new}; else s=${s/"$old"/$new}; fi
   printf '%s\n' "$s" > "$f"; }
 fresh() { rm -rf "$T/m"; mkdir -p "$T/m"; cp -R "$MOD/." "$T/m/"; }
 # add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):

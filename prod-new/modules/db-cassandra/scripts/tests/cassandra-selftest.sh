@@ -7,6 +7,7 @@
 # ONLY_RULE=RULE runs only that rule's mutations (scripts/tests/cassandra-neuter.sh uses it).
 # shellcheck disable=SC2016,SC2034  # the mutation strings (and the variables they name) are single-quoted on purpose: they are eval-ed inside the scratch copy
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=$MOD/scripts/cassandra-check.sh
@@ -17,7 +18,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/cassandra-selftest.XXXXXX"); trap 'rm -rf "$T"' E
 PRIST=$T/pristine; mkdir -p "$PRIST"; cp -R "$MOD/." "$PRIST/"
 sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  t=${s/"$old"/"$new"}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
+  t=${s/"$old"/$new}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
 appendf() { printf '%s\n' "$2" >> "$1"; }
 # add_case FILE LINE: after the first `exp_alerts: []` line add one more case for the SAME alert whose exp_alerts is LINE ('' = key omitted):

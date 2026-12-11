@@ -6,12 +6,13 @@
 # Sequential on purpose: one stack at a time (the host shares memory with other stacks). Prints `N ok, M failed`; exit 1 on any failure.
 # shellcheck disable=SC2016  # the mutations are single-quoted on purpose: they are eval-ed inside the temp copy
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd); MOD=$(cd "$HERE/../.." && pwd)
 PFX=${1:-cassmut$$}; shift || true
 T=$(mktemp -d "${TMPDIR:-/tmp}/cassandra-live-mutants.XXXXXX"); trap 'rm -rf "$T"' EXIT
 sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  t=${s/"$old"/"$new"}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
+  t=${s/"$old"/$new}; [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
 ok=0; bad=0; i=0
 # live_mut NAME EXPECTED_FAIL_LINE_FRAGMENT 'mutation (run inside the temp copy)'

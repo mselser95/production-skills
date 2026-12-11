@@ -11,6 +11,7 @@
 #   The pool's control lock is a noclobber file create, not `mkdir`: the CI image's mkdir (uutils coreutils 0.10.0) is not atomic under parallel callers.
 #   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOD="$(cd "$HERE/../.." && pwd)"
 CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-kotlin-check.sh}"
@@ -142,7 +143,7 @@ fresh() { rm -rf "$U"; cp -R "$FIX" "$U"; }
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation)
 sub() { local f="$U/$1" old="$2" new="$3" s; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $1: $old" >&2; return 1; }
-  if [ -n "${4:-}" ]; then s=${s//"$old"/"$new"}; else s=${s/"$old"/"$new"}; fi
+  if [ -n "${4:-}" ]; then s=${s//"$old"/$new}; else s=${s/"$old"/$new}; fi
   printf '%s\n' "$s" >"$f"; }
 runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
 
@@ -1220,7 +1221,7 @@ _manifest() {
   mm() { # name message-regex file old new   (edits $W/service-kotlin)
     rm -rf "$W/service-kotlin"; cp -R "$W/m" "$W/service-kotlin"
     local f="$W/service-kotlin/$3" s; s=$(<"$f"); [[ $s == *"$4"* ]] || { bad "$1: mutation did not apply"; return; }
-    printf '%s\n' "${s/"$4"/"$5"}" >"$f"
+    printf '%s\n' "${s/"$4"/$5}" >"$f"
     out="$("$W/service-kotlin/scripts/service-kotlin-check.sh" --manifest 2>&1 || true)"
     if grep -Eq "^FAIL manifest: .*$2" <<<"$out"; then ok; else bad "$1 stayed green or lost its message: $(head -c 300 <<<"$out")"; fi; }
   mm "id differs from directory" "!= directory" module.json '"id": "service-kotlin"' '"id": "service-jvm"'

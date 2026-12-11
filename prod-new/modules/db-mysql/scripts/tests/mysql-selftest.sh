@@ -6,6 +6,7 @@
 # coreutils only; no docker. Mutations run 4 at a time. Prints `N ok, M failed`; exit 1 on any failure.
 # shellcheck disable=SC2034,SC2016  # G1..G10, RS, EXTRA are read by the eval-ed mutation strings
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=$MOD/scripts/mysql-check.sh
@@ -16,7 +17,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/mysql-selftest.XXXXXX"); trap 'rm -rf "$T"' EXIT
 # sub FILE OLD NEW [all]: literal replace; refuses when OLD is absent (a vacuous mutation) or nothing changed.
 sub() { local f=$1 old=$2 new=$3 s t; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
-  if [ -n "${4:-}" ]; then t=${s//"$old"/"$new"}; else t=${s/"$old"/"$new"}; fi
+  if [ -n "${4:-}" ]; then t=${s//"$old"/$new}; else t=${s/"$old"/$new}; fi
   [ "$s" != "$t" ] || { echo "mutation changed nothing in $f" >&2; return 1; }
   printf '%s\n' "$t" > "$f"; }
 # stamp_first FILE: move the 3 `prom=`/printf/mv lines of backup.sh ahead of the --prepare line (a stamp written before the backup is prepared)

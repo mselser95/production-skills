@@ -4,6 +4,7 @@
 # unmutated copy (the control), apply ONE mutation, require the file actually changed, then
 # require RED with the expected rule text. No docker, no network.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 check=$here/scripts/rabbitmq-check.sh
 if [ -f "$here/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; else MANI=""; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
@@ -56,7 +57,7 @@ case_() {
     @rm) [ -e "$f" ] || { no "$name: nothing to remove"; return; }; rm -f "$f";;
     @sub:*) # replace the first occurrence, literally (no regex, no sed dialect)
       c=$(<"$f"); o=${op#@sub:}; o=${o%%=>*}; nw=${op#*=>}
-      printf '%s\n' "${c/"$o"/"$nw"}" > "$f"
+      printf '%s\n' "${c/"$o"/$nw}" > "$f"
       if cmp -s "$f" "$tmp/ctl/$file"; then no "$name: mutation changed nothing"; return; fi;;
     @append:*) printf '%s\n' "${op#@append:}" >> "$f";;
     *) cp "$f" "$f.orig"; sed -e "$op" "$f.orig" > "$f"
@@ -185,7 +186,7 @@ case_ alert-no-quiet      $RT 's/alertname: RabbitDown, exp_alerts: \[\]/alertna
 keep_() { # keep_ <name> <file> <old> <new>: a LEGITIMATE respelling (literal, every occurrence); the check must stay green
   local name=$1 file=$2 d c o; reg_ "$name" || return 0; k=$((k+1)); d=$tmp/c$k; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$file")
   [[ $c == *"$3"* ]] || { no "$name: anchor not found"; return; }
-  printf '%s\n' "${c//"$3"/"$4"}" > "$d/$file"; o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1)
+  printf '%s\n' "${c//"$3"/$4}" > "$d/$file"; o=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1)
   if [ $? -eq 0 ]; then ok "$name GREEN"; else no "$name: a legitimate respelling went red: $(echo "$o" | head -n 2 | tr '\n' '|')"; fi
 }
 RQ='alertname: RabbitDown, exp_alerts: []}'
@@ -258,7 +259,7 @@ green_() {
     cp "$d/${pair%%|*}" "$d/x.orig"
     case ${pair#*|} in
       @append:*) printf '%s\n' "${pair#*|}" | sed 's/^@append://' >> "$d/${pair%%|*}";;
-      @sub:*) c=$(<"$d/${pair%%|*}"); o=${pair#*|}; o=${o#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/${pair%%|*}";;
+      @sub:*) c=$(<"$d/${pair%%|*}"); o=${pair#*|}; o=${o#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/$nw}" > "$d/${pair%%|*}";;
       *) sed -e "${pair#*|}" "$d/x.orig" > "$d/${pair%%|*}";;
     esac
     if cmp -s "$d/${pair%%|*}" "$d/x.orig"; then rm -f "$d/x.orig"; no "$name: mutation changed nothing"; return; fi
@@ -365,7 +366,7 @@ one_() { # one_ <name> <file> <append text | @bytes> <expected text> [many]: exa
     @bytes) printf '\xff\xfe\n' > "$d/$file";;
     @rm) rm -f "$d/$file";;
     @unread) chmod 000 "$d/$file"; if [ -r "$d/$file" ]; then skipped=$((skipped+1)); echo "note  $name: skipped (this user reads a mode-000 file)"; return; fi;;
-    @sub:*) c=$(<"$d/$file"); o=${op#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$file"
+    @sub:*) c=$(<"$d/$file"); o=${op#@sub:}; nw=${o#*=>}; o=${o%%=>*}; printf '%s\n' "${c/"$o"/$nw}" > "$d/$file"
       if cmp -s "$d/$file" "$tmp/ctl/$file"; then no "$name: mutation changed nothing"; return; fi;;
     *) printf '%s\n' "$op" >> "$d/$file";;
   esac
@@ -404,7 +405,7 @@ inv_sandbox_() { # inv_sandbox_ <name> <statement>: the body runs <statement>; t
   local name=$1 d w out rc c o nw
   reg_ "$name" || return 0
   k=$((k+1)); d=$tmp/c$k; w=$tmp/w$k; mkdir -p "$d" "$w"; cp -R "$tmp/ctl/." "$d/"
-  c=$(<"$d/$LV"); o='inv() {'; nw="inv() {${NL}  $2"; printf '%s\n' "${c/"$o"/"$nw"}" > "$d/$LV"
+  c=$(<"$d/$LV"); o='inv() {'; nw="inv() {${NL}  $2"; printf '%s\n' "${c/"$o"/$nw}" > "$d/$LV"
   out=$(cd "$w" && bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
   if [ -e "$d/MARKER" ] || [ -e "$w/MARKER" ] || [ -e "$d/rabbitmq/MARKER" ] || [ -e "$d/scripts/MARKER" ]; then no "$name: a file written by inv() appeared outside the scratch dir"; return; fi
   if [ "$3" = green ] && [ $rc -eq 0 ]; then ok "$name: green, nothing written outside the scratch dir"
@@ -420,7 +421,7 @@ one_ inv-hangs $LV "@sub:inv() {=>inv() {${NL}  (while :; do :; done) & echo \$!
 unset RABBITMQ_CHECK_INV_TIMEOUT_S
 if reg_ "inv-hangs: the spawned group was killed, no child left"; then
   if [ ! -s "$PIDF" ]; then # selected without the one_ case above: make the same run, silently, to leave the pid file
-    d=$tmp/hang; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$LV"); printf '%s\n' "${c/"inv() {"/"inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait"}" > "$d/$LV"
+    d=$tmp/hang; mkdir -p "$d"; cp -R "$tmp/ctl/." "$d/"; c=$(<"$d/$LV"); hang_rep="inv() {${NL}  (while :; do :; done) & echo \$! > $PIDF; wait"; printf '%s\n' "${c/"inv() {"/$hang_rep}" > "$d/$LV"
     RABBITMQ_CHECK_INV_TIMEOUT_S=2 bash "$check" ${MANI:+"$MANI"} "$d" >/dev/null 2>&1
   fi
   if [ -s "$PIDF" ] && ! live_ "$(<"$PIDF")"; then ok "inv-hangs: the spawned group was killed, no child left"; else no "inv-hangs: pid file missing or the child is still alive"; fi

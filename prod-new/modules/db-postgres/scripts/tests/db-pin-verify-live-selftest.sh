@@ -6,6 +6,7 @@
 # — by mutation of a scratch copy — that those assertions can go RED.
 # Final line: `N ok, M failed`. Exit 1 if any failed.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
 here="$(cd "${src%/*}" && pwd)"
 script="$here/../db-pin-verify-live.sh"
@@ -113,7 +114,7 @@ mutate() { # name anchor replacement rc substr rm-expected env... -- args
   local name="$1" anchor="$2" repl="$3" erc="$4" esub="$5" erm="$6"; shift 6
   local body; body="$(cat "$script")"
   if [[ $body != *"$anchor"* ]]; then echo "FAIL mutation $name: anchor not found"; bad=$((bad + 1)); return; fi
-  printf '%s\n' "${body//"$anchor"/"$repl"}" > "$tmp/mut.sh"
+  printf '%s\n' "${body//"$anchor"/$repl}" > "$tmp/mut.sh"
   if runv "$tmp/mut.sh" "$name" "$erc" "$esub" "$erm" "$@" >/dev/null; then
     echo "FAIL mutation $name: GREEN (the cases did not notice)"; bad=$((bad + 1))
   else echo "RED  mutation $name"; ok=$((ok + 1)); fi
@@ -130,7 +131,8 @@ mutate "absent image is pulled silently" 'echo "FAIL DOCKER: $ref is not in the 
 # docker-missing check: needs an empty PATH, so it is mutated by hand
 body="$(cat "$script")"; anchor='command -v docker >/dev/null 2>&1 ||'
 if [[ $body == *"$anchor"* ]]; then
-  printf '%s\n' "${body//"$anchor"/'true ||'}" > "$tmp/mut.sh"
+  tj='true ||'
+  printf '%s\n' "${body//"$anchor"/$tj}" > "$tmp/mut.sh"
   out="$(env PATH="$tmp/empty" "$BASH" "$tmp/mut.sh" "$real_lock" 2>&1)"; rc=$?
   if [[ $rc == 2 && $out == *"docker is not on PATH"* ]]; then echo "FAIL mutation docker-missing check removed: GREEN"; bad=$((bad + 1)); else echo "RED  mutation docker-missing check removed"; ok=$((ok + 1)); fi
 else echo "FAIL mutation docker-missing check removed: anchor not found"; bad=$((bad + 1)); fi

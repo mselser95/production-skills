@@ -28,6 +28,7 @@
 # Needs python3 + PyYAML (the same dependency as parity-check.sh); without it the run
 # FAILS, it does not skip.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 src="${BASH_SOURCE[0]}"; [[ $src == */* ]] || src="./$src"
 here="$(cd "${src%/*}" && pwd)"
 scripts="$(cd "$here/.." && pwd)"
@@ -88,7 +89,7 @@ replace_in() {
   body="$(cat "$f"; printf x)"; body="${body%x}"
   [[ $body == *"$2"* ]] || { echo "selftest: anchor not found in $f: $2" >&2; return 1; }
   [[ $2 != "$3" ]] || { echo "selftest: the patch is a no-op in $f: $2" >&2; return 1; }
-  printf '%s' "${body//"$2"/"$3"}" > "$f"
+  printf '%s' "${body//"$2"/$3}" > "$f"
 }
 
 # ---- deferred jobs: independent cases run concurrently, each in its own subshell --------------------
@@ -1886,7 +1887,7 @@ if [[ -r $workflow ]]; then
   CHB="$(cat "$workflow"; printf x)"; CHB="${CHB%x}"
   CHST=$'      - name: did the database module change?\n'; CHEN=$'      # `make db-test` starts'
   CHPRE="${CHB%%"$CHST"*}"; CHREST="${CHB#*"$CHST"}"; CHUNK="$CHST${CHREST%%"$CHEN"*}"; CHAFTER="$CHEN${CHREST#*"$CHEN"}"
-  CHGATE=$'        run: make db-test\n'; CHMOV="$CHPRE$CHAFTER"; CHMOV="${CHMOV/"$CHGATE"/"$CHGATE"$'\n'"$CHUNK"}"
+  CHGATE=$'        run: make db-test\n'; CHMOV="$CHPRE$CHAFTER"; CHREP="$CHGATE"$'\n'"$CHUNK"; CHMOV="${CHMOV/"$CHGATE"/$CHREP}"
   printf '%s' "$CHMOV" > "$WCD"
   [[ $CHMOV != "$CHB" && $CHMOV == *"$CHGATE"*"$CHST"* ]] || flunk "CI scenario: late change-detection copy was not built"
   WCE="$tmp/wf-changed-twice.yaml"; printf '%s' "$CHPRE$CHUNK$CHUNK$CHAFTER" > "$WCE"

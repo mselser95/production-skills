@@ -10,6 +10,9 @@
 #   HEREDOC `$(cat <<'X'` -- the quoted heredoc assigned through a command substitution, the exact shape 3.2 mis-parses
 #           (use `IFS= read -r -d '' VAR <<'X'`, or a sibling .py run with `python3 -I`). Heuristic, so other heredocs in
 #           `$(` are NOT flagged: only a real 3.2 parse (above) can judge those.
+#   SUBQ    `${v/"$a"/"$b"}`: a QUOTED replacement. 3.2 keeps the quotes as literal characters (the mutation helpers of a
+#           selftest then plant `"` in the mutant and every "RED" is a syntax error, not the rule); 5.2 treats an unquoted
+#           `&` in the replacement as the match. Write `${v/"$a"/$b}` with `shopt -u patsub_replacement` at the top.
 #   BASH4   a bash-4+ runtime feature (declare -A, mapfile/readarray, ${v,,} ${v^^}, [[ -v, &>>, local -n, coproc,
 #           wait -n, globstar, negative array index, ${v@Q}, declare -g, EPOCHSECONDS) in a script that neither carries a
 #           `BASH_VERSINFO` guard (refuses cleanly with a "needs bash >= 4" message) nor is listed in CONTAINER_ONLY /
@@ -54,6 +57,7 @@ TEXT_ONLY=(
 )
 
 B4_RE='declare[[:space:]]+-[a-zA-Z]*A|typeset[[:space:]]+-[a-zA-Z]*A|(^|[;&|({[:space:]])(mapfile|readarray)([[:space:]]|$)|\$\{[A-Za-z_][A-Za-z_0-9]*(,,|\^\^)[^}]*\}|\[\[[[:space:]]+-v[[:space:]]|&>>|local[[:space:]]+-[a-zA-Z]*n[[:space:]]|(^|[;&|({[:space:]])coproc[[:space:]]|wait[[:space:]]+-[a-z]*n([[:space:]]|;|$)|shopt[[:space:]]+-s[[:space:]]+globstar|\$\{[A-Za-z_][A-Za-z_0-9]*\[-[0-9]+\]\}|\$\{[A-Za-z_][A-Za-z_0-9]*@[QEPAa]\}|declare[[:space:]]+-g|EPOCHSECONDS'
+SUBQ_RE='\$\{[A-Za-z_0-9]+/{1,2}("[^"]*"|[^}/"]+)/"'
 HD_RE='\$\([[:space:]]*cat[[:space:]]+<<-?[[:space:]]*(\\|["'"'"'])'
 
 in_list() { local x=$1 e; shift; for e in "$@"; do [[ $e == "$x" ]] && return 0; done; return 1; }
@@ -70,6 +74,9 @@ scan_tree() {
     fi
     if ! in_list "$rel" "${HEREDOC_OK[@]}" "${TEXT_ONLY[@]}" && hits=$(grep -nE "$HD_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
       FINDINGS=$((FINDINGS + 1)); OUT+="HEREDOC $rel:${hits%%:*}: a quoted heredoc assigned through \$(cat <<...): bash 3.2 mis-parses it; use IFS= read -r -d '' VAR <<'X'"$'\n'
+    fi
+    if ! in_list "$rel" "${TEXT_ONLY[@]}" && hits=$(grep -nE "$SUBQ_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
+      FINDINGS=$((FINDINGS + 1)); OUT+="SUBQ    $rel:${hits%%:*}: quoted replacement in a \${v/pat/\"rep\"}: bash 3.2 keeps the quotes; write \${v/\"\$a\"/\$b} and shopt -u patsub_replacement"$'\n'
     fi
     in_list "$rel" "${CONTAINER_ONLY[@]}" "${TEXT_ONLY[@]}" && continue
     grep -q 'BASH_VERSINFO' "$f" && continue
@@ -123,6 +130,10 @@ IFS= read -r -d '' PY <<'PYEOF'
 print('a \"b\"')
 PYEOF
 python3 -c \"\$PY\""
+expect subst-quoted   SUBQ    "$SH
+a=x; b=y; c=axa; echo \"\${c/\"\$a\"/\"\$b\"}\""
+expect subst-unquoted clean   "$SH
+a=x; b=y; c=axa; echo \"\${c/\"\$a\"/\$b}\""
 expect declare-A      BASH4   "$SH
 declare -A M
 M[a]=1"

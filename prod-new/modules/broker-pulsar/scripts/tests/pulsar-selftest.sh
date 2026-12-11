@@ -3,6 +3,7 @@
 # rule. Each case: copy the tree, require the check GREEN on the unmutated copy (the control), apply ONE mutation, require
 # the file actually changed, then require RED with the expected rule text. No docker, no network.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 check=$here/scripts/pulsar-check.sh
 if [ -f "$here/module.json" ]; then MANI=--manifest; echo "manifest cases: run"; else MANI=""; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
@@ -39,7 +40,7 @@ apply_() {
     @touch) [ -e "$f" ] && return 1; mkdir -p "$(dirname "$f")"; : > "$f";;
     @rm) [ -e "$f" ] || return 1; rm -f "$f";;
     @sub:*) c=$(<"$f"); o=${op#@sub:}; o=${o%%=>*}; nw=${op#*=>}
-      printf '%s\n' "${c/"$o"/"$nw"}" > "$f"
+      printf '%s\n' "${c/"$o"/$nw}" > "$f"
       cmp -s "$f" "$tmp/ctl/$file" && return 1;;
     @append:*) printf '%s\n' "${op#@append:}" >> "$f";;
     *) cp "$f" "$f.orig"; sed -e "$op" "$f.orig" > "$f"
