@@ -87,12 +87,18 @@ au_check_body() {
   runchk() { local root=$1; shift; if [ "$style" = flag ]; then bash "$root/scripts/$chk" "$@" --root "$root"; else bash "$root/scripts/$chk" "$@" "$root"; fi; }
 
   local sib; mapfile -t sib < <(au_siblings "$m")
+  # assemble both layouts serially (cheap), then run the layouts, the repo.yaml cases and the module-tree cases as background jobs
+  # (disjoint dirs and per-job log files; outputs concatenated in a fixed order, so the case set and the ok count are unchanged)
   for layout in monorepo single; do
     asm="$tmp/$m-$layout"
     if [ "$layout" = monorepo ]; then extra=(--module monorepo-root --module "$m" --slot REPO=demo-repo "${sib[@]}"); else extra=(--module "$m"); fi
     if ! python3 -I -B "$here/scripts/assemble.py" --modules-dir "$mods_dir" --dest "$asm" --layout "$layout" "${extra[@]}" >"$o.asm" 2>&1; then
       fail "$m/$layout: assemble" "$(tail -n 1 "$o.asm")"; return; fi
     [ ! -e "$asm/module.json" ] && [ ! -e "$asm/$u/module.json" ] || { fail "$m/$layout: premise: module.json is not placed"; return; }
+  done
+  cp -R "$tmp/$m-monorepo" "$tmp/pm-$m"  # pristine monorepo for the repo.yaml cases (the layout jobs run make in the original)
+  au_layout_part() {
+    local layout=$1 asm="$tmp/$m-$1" o="$tmp/o-$m-$1"
     make -C "$asm/$u" check-fast >"$o" 2>&1; green "$m/$layout: assembled unit make check-fast is green" "$o" $? "$gl"
     if [ -n "$flipold" ]; then
       cp -R "$asm" "$tmp/a-$m-$layout"
@@ -104,12 +110,10 @@ au_check_body() {
     if [ -f "$tmp/b-$m-$layout/$u/$victim" ] && rm "$tmp/b-$m-$layout/$u/$victim"; then
       make -C "$tmp/b-$m-$layout/$u" check-fast >"$o" 2>&1; red "$m/$layout: (b) placed file $victim deleted -> RED" "$o" $? "$gl" 'FAIL|RED'
     else fail "$m/$layout: (b) mutation applied"; fi
-  done
-
-  [ -n "$flipold" ] || return 0
-  # repo.yaml unit entry (monorepo layout): a row with tol=1 must accept block style and reordered keys; every row must refuse a wrong value
+  }
+  au_ry_part() {
   ry() { # name, want (green|red), python body editing `t` (the file text)
-    local c="$tmp/y-$m-$1"; rm -rf "$c"; cp -R "$tmp/$m-monorepo" "$c"
+    local o="$tmp/o-$m-y$1" c="$tmp/y-$m-$1"; rm -rf "$c"; cp -R "$tmp/pm-$m" "$c"
     python3 -I - "$c/repo.yaml" "$u" "$kind" "$lang" "$3" <<'PY' || { fail "$m: repo.yaml case $1 applied"; return; }
 import re, sys
 p, u, kind, lang, mode = sys.argv[1:6]; t = open(p).read()
@@ -128,11 +132,15 @@ PY
   if [ "${tol#norepo:}" != "$tol" ] && ! au_norepo_ok "$m" "$tol"; then fail "$m: tol '$tol' is refused: norepo needs a non-empty reason and a module on the allowlist ($AU_NOREPO_ALLOW)"
   elif [ "${tol#norepo:}" != "$tol" ]; then  # the unit's check never reads repo.yaml: all four repo.yaml cases are skipped, each visibly, with the reason
     for c in "block style accepted" "reordered keys accepted" "wrong language refused" "wrong path refused"; do echo "skip $m: repo.yaml $c: ${tol#norepo:}"; done
-  elif [ "$tol" = 1 ]; then ry 1 green block; ry 2 green reorder
+  elif [ "$tol" = 1 ]; then ry 1 green block >"$tmp/ry-$m-1" 2>&1 & ry 2 green reorder >"$tmp/ry-$m-2" 2>&1 &
+    wait; cat "$tmp/ry-$m-1" "$tmp/ry-$m-2"
   elif [ -z "$tol" ] || [ "$tol" = 0 ]; then fail "$m: tol is '${tol}': a skipped repo.yaml case needs a reason string"
   else echo "skip $m: repo.yaml block style accepted: $tol"; echo "skip $m: repo.yaml reordered keys accepted: $tol"; fi
-  if [ "${tol#norepo:}" = "$tol" ]; then ry 3 red badlang; ry 4 red badpath; fi
-
+  if [ "${tol#norepo:}" = "$tol" ]; then ry 3 red badlang >"$tmp/ry-$m-3" 2>&1 & ry 4 red badpath >"$tmp/ry-$m-4" 2>&1 &
+    wait; cat "$tmp/ry-$m-3" "$tmp/ry-$m-4"; fi
+  }
+  au_tree_part() {
+  local o="$tmp/o-$m-tree"
   # module tree
   cp -R "$mod" "$tmp/t-$m"; runchk "$tmp/t-$m" --manifest >"$o" 2>&1; green "$m: module tree --manifest is green" "$o" $? "$gl"
   cp -R "$mod" "$tmp/d-$m"
@@ -156,6 +164,14 @@ PY
   # is WRITTEN INTO the batch line
   au_flag_passed "$code" \
     && pass "$m: the module selftest passes --manifest on a non-comment invocation" || fail "$m: the module selftest passes --manifest on a non-comment invocation" "$st"
+  }
+  local j
+  for j in monorepo single; do au_layout_part "$j" >"$tmp/lp-$m-$j" 2>&1 & done
+  if [ -n "$flipold" ]; then au_ry_part >"$tmp/lp-$m-ry" 2>&1 & au_tree_part >"$tmp/lp-$m-tree" 2>&1 & fi
+  wait
+  cat "$tmp/lp-$m-monorepo" "$tmp/lp-$m-single"
+  if [ -n "$flipold" ]; then cat "$tmp/lp-$m-ry" "$tmp/lp-$m-tree"; fi
+  return 0
 }
 
 # au_flag_passed SOURCE: does a module selftest (comment lines already removed) pass the manifest flag to its check? Two spellings.

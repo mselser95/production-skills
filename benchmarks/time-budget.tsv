@@ -13,7 +13,6 @@
 shell-correctness	50	shellcheck over every shell file in the repo (scripts/lint-parallel.sh)
 # --- selftest suites over the default (seconds from benchmarks/selftest-weights.tsv)
 _shared/probes/shard-selftest.sh	111	runs the real shard planner over the full suite list repeatedly
-prod-new/modules/broker-rabbitmq/scripts/tests/rabbitmq-selftest.sh	119	one or more mutations per rule of rabbitmq-check over a scratch copy of the module
 prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	102	one or more mutations per rule of cache-check over a scratch copy of the module
 prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	64	one or more mutations per rule of cassandra-check over a scratch copy of the module
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	85	one or more mutations per rule of clickhouse-check over a scratch copy of the module
@@ -27,7 +26,7 @@ prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	113	generat
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	93	generates a Kotlin service and runs its gates and mutations
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	79	one or more mutations per rule of service-node-check over a scratch copy of the module
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	118	one or more mutations per rule of service-scala-check over a scratch copy of the module
-scripts/tests/assembled-unit-broker-cache-selftest.sh	203	make check-fast of broker-nats, rabbitmq, cache-redis and sqs in assembled repos, several layouts
+scripts/tests/assembled-unit-broker-cache-selftest.sh	80	make check-fast of broker-nats, rabbitmq, cache-redis and sqs in assembled repos, several layouts
 scripts/tests/assembled-unit-cassandra-verify-selftest.sh	133	make verify of db-cassandra in an assembled monorepo under a docker shim, with the tree-vs-assembled check
 scripts/tests/assembled-unit-mongo-verify-selftest.sh	130	make verify of db-mongo in an assembled monorepo under a docker shim, with the tree-vs-assembled check
 scripts/tests/assembled-unit-mysql-verify-selftest.sh	125	make verify of db-mysql in an assembled monorepo under a docker shim, with the tree-vs-assembled check
