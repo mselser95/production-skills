@@ -14,7 +14,7 @@
 #           selftest then plant `"` in the mutant and every "RED" is a syntax error, not the rule); 5.2 treats an unquoted
 #           `&` in the replacement as the match. Write `${v/"$a"/$b}` with `shopt -u patsub_replacement` at the top.
 #   BASH4   a bash-4+ runtime feature (declare -A, mapfile/readarray, ${v,,} ${v^^}, [[ -v, &>>, local -n, coproc,
-#           wait -n, globstar, negative array index, ${v@Q}, declare -g, EPOCHSECONDS) in a script that neither carries a
+#           wait -n (unless `|| sleep`-guarded), globstar, negative array index, ${v@Q}, declare -g, EPOCHSECONDS) in a script that neither carries a
 #           `BASH_VERSINFO` guard (refuses cleanly with a "needs bash >= 4" message) nor is listed in CONTAINER_ONLY /
 #           TEXT_ONLY below.
 # Then each rule is shown RED on a fixture (a mutation of a clean script), so the sweep cannot be vacuous.
@@ -80,7 +80,7 @@ scan_tree() {
     fi
     in_list "$rel" "${CONTAINER_ONLY[@]}" "${TEXT_ONLY[@]}" && continue
     grep -q 'BASH_VERSINFO' "$f" && continue
-    if hits=$(grep -nE "$B4_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
+    if hits=$(grep -nE "$B4_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#|wait[[:space:]]+-n[^|]*\|\|' | head -n1) && [[ -n $hits ]]; then
       FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $rel:${hits%%:*}: bash-4+ feature with no BASH_VERSINFO guard: $(cut -d: -f2- <<<"$hits" | sed 's/^[[:space:]]*//' | cut -c1-90)"$'\n'
     fi
   done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null | sort | sed "s|^|$dir/|")
