@@ -179,7 +179,7 @@ _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # are kept for this script's own clean start and never reach a gate or a suite). SELFTEST_JOBS (the size of the suite pool)
 # is kept for the same reason: this script reads it, no suite does.
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS SHARD_BASE SHARD_HIT_WEIGHT SHARD_HITS_FILE EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -809,10 +809,31 @@ run_suites_pool() { # JOBS: pool_main, then the directory and the traps are gone
 # The plan is LPT bin packing: suites by weight (benchmarks/selftest-weights.tsv, `suite<TAB>seconds`; every suite
 # must have a row, or the plan REFUSES (exit 2, naming the suites: a new suite is weighed with scripts/selftest-weights.sh
 # from a run-once results file) descending then by path, each into the lightest bin so far (lowest index on a tie). It is a
-# pure function of the tree: no clock, no cache, no randomness. Every suite lands in exactly one index 0..N-1.
+# pure function of the tree (plus SHARD_BASE, below): no clock, no randomness. Every suite lands in exactly one index 0..N-1.
+# CACHE-AWARE (SHARD_BASE=<git ref>, set by the PR workflow; unset = the plan above, byte for byte). The gate cache is a per-shard bundle
+# (`gate-cache-v1-...-shard<i>-...`, restored INSIDE each shard job), so plan time cannot read it; it predicts instead: a suite whose
+# declared inputs (the same --inputs the cache keys, cache_inputs) are untouched between SHARD_BASE and HEAD is a predicted HIT. A predicted
+# hit is STICKY (keeps the bin the unset plan gives it, the bin whose bundle master saved it in, or the hit would turn into a miss) and
+# weighs SHARD_HIT_WEIGHT seconds (default 1); only the other suites are re-packed (LPT) onto the bins that the hits leave lightest.
+# Every shard computes the same plan from the same checkout (fetch-depth 0 + the same SHARD_BASE); a wrong prediction costs balance only,
+# never a suite: the accounting (each suite in exactly one bin) is the same code path.
 SHARD_WEIGHTS=benchmarks/selftest-weights.tsv
+shard_hits() { # prints the predicted-hit suites, one per line; nothing when SHARD_BASE is unset (or does not resolve: then the plain plan)
+  local t w ins
+  if [[ -n "${SHARD_HITS_FILE:-}" ]]; then cat -- "$SHARD_HITS_FILE" 2>/dev/null; return 0; fi # the explicit list (tests, simulation): one suite per line, used as given
+  [[ -n "${SHARD_BASE:-}" ]] || return 0
+  git rev-parse --verify --quiet "${SHARD_BASE}^{commit}" >/dev/null 2>&1 || return 0 # MUT:hitbase
+  for t in "${SUITES[@]}"; do
+    cache_inputs "$t" 2>/dev/null || continue
+    ins=(); for w in "${CFLAGS[@]}"; do case "$w" in --inputs|--tool|--env) ;; *) ins+=("$w") ;; esac; done
+    (( ${#ins[@]} > 0 )) || continue
+    git diff --quiet "$SHARD_BASE" HEAD -- "${ins[@]}" 2>/dev/null && printf '%s\n' "$t"
+  done
+  return 0
+}
 shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped by index, resolve order within one index
-  printf '%s\n' "${SUITES[@]}" | awk -v n="$1" -v wf="$SHARD_WEIGHTS" '
+  local hits; hits=$(shard_hits)
+  printf '%s\n' "${SUITES[@]}" | SHARD_HITS_LIST="$hits" awk -v n="$1" -v wf="$SHARD_WEIGHTS" -v hitw="${SHARD_HIT_WEIGHT:-1}" '
     BEGIN {
       while ((getline l < wf) > 0) {
         if (l ~ /^[[:space:]]*(#|$)/) continue
@@ -835,6 +856,18 @@ shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped 
         best = 0
         for (b = 1; b < n; b++) if (load[b] < load[best]) best = b
         asg[o[i]] = best; load[best] += wt[o[i]]
+      }
+      hits = ENVIRON["SHARD_HITS_LIST"] # newline-separated; an awk -v cannot carry a newline portably
+      if (hits != "") { # cache-aware second pass: predicted hits keep their bin at hitw, the rest is re-packed onto what they leave
+        nh = split(hits, hl, "\n"); for (i = 1; i <= nh; i++) ish[hl[i]] = 1
+        for (b = 0; b < n; b++) load[b] = 0
+        for (i = 1; i <= m; i++) if (s[i] in ish) load[asg[i]] += hitw
+        for (i = 1; i <= m; i++) {
+          if (s[o[i]] in ish) continue
+          best = 0
+          for (b = 1; b < n; b++) if (load[b] < load[best]) best = b
+          asg[o[i]] = best; load[best] += wt[o[i]]
+        }
       }
       for (b = 0; b < n; b++) for (i = 1; i <= m; i++) if (asg[i] == b) print b "\t" s[i]
     }'

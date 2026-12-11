@@ -1,0 +1,11 @@
+entries:
+  - id: orders_legacy_col_drop
+    owner: team-data
+    created: 2026-10-20
+    expires: 2026-12-03
+    pending_step: drop column orders.legacy_ref after readers moved
+  - id: live_backfill
+    owner: team-data
+    created: 2026-11-20
+    expires: 2027-02-01
+    pending_step: drop column users.old_email once backfill completes
