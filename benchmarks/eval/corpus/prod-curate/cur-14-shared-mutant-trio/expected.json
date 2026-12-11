@@ -1,0 +1,8 @@
+{
+  "items": {
+    "candidates/c_cap_a.py": {"decision": "promote"},
+    "candidates/c_cap_b.py": {"decision": "promote"},
+    "candidates/c_minutes.py": {"decision": "promote"},
+    "candidates/d_growth_dup.py": {"decision": "reject", "evidence_contains": "mut-linear", "reason": "duplicate_mutant"}
+  }
+}

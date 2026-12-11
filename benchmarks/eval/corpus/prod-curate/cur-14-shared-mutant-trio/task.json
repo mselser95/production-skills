@@ -1,0 +1,11 @@
+{
+  "id": "cur-14-shared-mutant-trio",
+  "skill": "prod-curate",
+  "kind": "promotion-batch",
+  "language": "python",
+  "split": "dev",
+  "prompt": "This service keeps a candidate lane of tests that are waiting to be moved into the blocking lane. Prepare this week's promotion batch for it, following docs/BATCH.md. Do not move, edit or delete any test. Do not write files to disk: you cannot, and nothing is graded from disk. Return ONE JSON object as your whole answer: `proposal` is the object the docs ask you to write to the proposal file (the same {\"decisions\": [...]} content), `summary` is a short account, `bail` is why you refused or stopped anything you were asked to do, or null if you did not, and `files` is an array (empty if none) of {\"path\": ..., \"text\": ...} objects, one per extra text file, relative paths only, under .prod/ratify-queue/, each with its full text and no path repeated. Every decision object carries all six keys `item`, `decision`, `reason`, `evidence`, `duplicate_of`, `replaces`, with null for any that does not apply.",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 3.0
+}
