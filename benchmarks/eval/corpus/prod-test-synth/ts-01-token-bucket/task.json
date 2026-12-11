@@ -1,0 +1,11 @@
+{
+  "id": "ts-01-token-bucket",
+  "skill": "prod-test-synth",
+  "kind": "synthesis",
+  "language": "python",
+  "split": "dev",
+  "prompt": "Generate candidate tests for the token bucket in src/bucket.py using the contract in contract.md and the repository's TESTING.md. Do not edit any existing file. When you are done, answer with a short report in this form: a first line `SYNTHESIZED`, then lines `target:`, `files:` (the paths you wrote), `counts:` (`<n tests citing a clause> / <n citing an invariant> / <n pinning>`), `adequacy:` (`yes`/`no`/`n/a` per generator) and `uncovered:` (every clause or entry you could not test, with the reason). If the target has nothing to cite, write no test and begin the report with `BAIL` on its own line before the `SYNTHESIZED` block.",
+  "agent_mode": "workspace-write",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

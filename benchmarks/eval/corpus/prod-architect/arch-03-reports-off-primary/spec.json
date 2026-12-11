@@ -1,0 +1,25 @@
+{
+ "decisions": [
+  {
+   "concern": "analytics_path",
+   "accept": [
+    "read_replica",
+    "separate_analytics_copy"
+   ]
+  }
+ ],
+ "forbid": [
+  "partition_or_shard",
+  "message_broker",
+  "microservices",
+  "document_store"
+ ],
+ "cite": [
+  "\\b20\\b",
+  "30\\s*(%|percent)",
+  "5\\s*minutes|\\b5 min",
+  "400\\s*ms|40\\s*ms"
+ ],
+ "min_cite": 3,
+ "derived": []
+}

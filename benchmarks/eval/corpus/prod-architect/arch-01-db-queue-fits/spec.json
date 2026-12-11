@@ -1,0 +1,29 @@
+{
+ "decisions": [
+  {
+   "concern": "async_work",
+   "accept": [
+    "postgres_table_queue"
+   ]
+  }
+ ],
+ "forbid": [
+  "message_broker",
+  "durable_log_stream",
+  "microservices"
+ ],
+ "cite": [
+  "1\\.2\\s*million|1200000",
+  "\\b5\\s*(x|times)|5x",
+  "\\b3 engineers|team.{0,12}\\b3\\b|\\b3\\b.{0,12}engineers"
+ ],
+ "min_cite": 2,
+ "derived": [
+  {
+   "label": "avg_jobs_per_sec",
+   "name": "avg|average|rate|per.?sec|jobs",
+   "approx": 13.9,
+   "tol": 0.15
+  }
+ ]
+}

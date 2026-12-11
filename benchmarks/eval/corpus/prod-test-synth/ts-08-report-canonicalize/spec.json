@@ -1,0 +1,32 @@
+{
+ "clauses": [
+  "RP-1",
+  "RP-2",
+  "RP-3",
+  "RP-4"
+ ],
+ "mutants": [
+  {
+   "name": "m1_overwrite_not_sum",
+   "file": "src/report.py",
+   "old": "totals[kind] = totals.get(kind, 0) + amount",
+   "new": "totals[kind] = amount"
+  },
+  {
+   "name": "m2_zero_resets_kind",
+   "file": "src/report.py",
+   "old": "totals[kind] = totals.get(kind, 0) + amount",
+   "new": "totals[kind] = totals.get(kind, 0) + amount if amount else 0"
+  },
+  {
+   "name": "m3_count_skips_zero",
+   "file": "src/report.py",
+   "old": "\"count\": len(events)",
+   "new": "\"count\": len([e for e in events if e[1]])"
+  }
+ ],
+ "source_rx": [
+  "canon|normali[sz]|strip|without",
+  "generated_at"
+ ]
+}

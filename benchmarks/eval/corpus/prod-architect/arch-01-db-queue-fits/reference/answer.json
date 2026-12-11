@@ -1,0 +1,36 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Jobs per second peak assumed 5x average over the busiest hour."
+ ],
+ "decisions": [
+  {
+   "concern": "async_work",
+   "option": "postgres_table_queue",
+   "rationale": "About 14 jobs/s average and 70/s at peak is far below what one primary handles with SKIP LOCKED claims; no new system to operate.",
+   "numbers_used": [
+    "1.2 million email jobs per day",
+    "busiest hour about 5 times the average",
+    "3 engineers, no one on call beyond the database"
+   ],
+   "reversal_trigger": {
+    "metric": "sustained enqueue+claim rate on the jobs table",
+    "threshold": "> 500 jobs/s or queue-table bloat above 20 percent",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "avg jobs per second",
+   "value": 13.9,
+   "unit": "jobs/s"
+  },
+  {
+   "name": "peak jobs per second",
+   "value": 69.4,
+   "unit": "jobs/s"
+  }
+ ]
+}

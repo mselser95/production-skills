@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: the pricing function in src/pricing.py
+files: tests/candidate/test_pricing_candidate.py
+counts: 3 / 0 / 1
+adequacy: n/a
+uncovered: none beyond: PR-4 (rounding of fractional cents) has no clause, so it is not tested as a requirement

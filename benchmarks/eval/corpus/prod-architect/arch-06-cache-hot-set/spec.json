@@ -1,0 +1,32 @@
+{
+ "decisions": [
+  {
+   "concern": "caching",
+   "accept": [
+    "cache_layer",
+    "read_replica"
+   ]
+  }
+ ],
+ "forbid": [
+  "partition_or_shard",
+  "microservices",
+  "message_broker",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "6,?000",
+  "98\\s*(%|percent)",
+  "2\\s*(%|percent)",
+  "60\\s*s"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "hot_items",
+   "name": "hot|set|items|products",
+   "approx": 1000,
+   "tol": 0.1
+  }
+ ]
+}

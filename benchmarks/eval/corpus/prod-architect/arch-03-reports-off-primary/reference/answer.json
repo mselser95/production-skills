@@ -1,0 +1,26 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Replica replay lag stays under the 5 minute staleness bound."
+ ],
+ "decisions": [
+  {
+   "concern": "analytics_path",
+   "option": "read_replica",
+   "rationale": "Heavy scans move to a replica within the staleness bound; the primary keeps its write latency.",
+   "numbers_used": [
+    "20 report queries per day",
+    "each scans about 30 percent of the orders table",
+    "up to 5 minutes stale",
+    "write p99 goes to 400 ms against a 40 ms target"
+   ],
+   "reversal_trigger": {
+    "metric": "replica replay lag",
+    "threshold": "> 300 s",
+    "window": "for 1 hour, or reports above 100 per day"
+   }
+  }
+ ],
+ "derived_numbers": []
+}

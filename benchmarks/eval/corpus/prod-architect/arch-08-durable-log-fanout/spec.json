@@ -1,0 +1,30 @@
+{
+ "decisions": [
+  {
+   "concern": "async_work",
+   "accept": [
+    "durable_log_stream"
+   ]
+  }
+ ],
+ "forbid": [
+  "postgres_table_queue",
+  "synchronous_call",
+  "message_broker"
+ ],
+ "cite": [
+  "25,?000",
+  "\\b6\\b|six",
+  "7 days|\\b7\\b",
+  "per account|account"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "replay_tb",
+   "name": "tb|storage|replay|retention|7",
+   "approx": 4.54,
+   "tol": 0.15
+  }
+ ]
+}

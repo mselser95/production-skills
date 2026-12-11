@@ -1,0 +1,28 @@
+{
+ "decisions": [
+  {
+   "concern": "service_topology",
+   "accept": [
+    "modular_monolith"
+   ]
+  }
+ ],
+ "forbid": [
+  "microservices"
+ ],
+ "cite": [
+  "60,?000",
+  "\\b25\\b",
+  "4 engineers|\\b4\\b.{0,10}engineers|team.{0,12}\\b4\\b",
+  "99\\.9"
+ ],
+ "min_cite": 2,
+ "derived": [
+  {
+   "label": "avg_rps",
+   "name": "avg|average|rps|rate|qps|per.?sec",
+   "approx": 17.4,
+   "tol": 0.2
+  }
+ ]
+}
