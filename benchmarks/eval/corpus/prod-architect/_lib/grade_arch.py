@@ -8,9 +8,6 @@ reversal triggers by shape (numeric threshold + a time window), derived numbers 
 """
 import json, re, sys
 
-WINDOW = re.compile(r"\d+\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks|month|months)\b"
-                    r"|\b(daily|weekly|hourly|monthly|per\s+(day|week|hour|month|quarter|release))\b"
-                    r"|\b(a|one|each|every|the)\s+(second|minute|hour|day|week|month|quarter|year)\b", re.I)
 
 
 def load(path):
@@ -71,8 +68,11 @@ def main():
         ok_trig = bool(decisions)
         for d in decisions:
             t = d.get("reversal_trigger") or {}
+            # measurable = a named metric and a numeric threshold (the skill: "the measured value at which you would decide
+            # differently"); the window must be stated but may be counted in time, in events ("any failover drill") or tied to
+            # a requirement change -- the skill does not demand a time span, so the grader does not either
             if not (str(t.get("metric", "")).strip() and re.search(r"\d", str(t.get("threshold", "")))
-                    and WINDOW.search(str(t.get("window", "")))):
+                    and str(t.get("window", "")).strip()):
                 ok_trig = False
         checks["reversal_triggers_measurable"] = ok_trig
         for dv in spec.get("derived", []):
