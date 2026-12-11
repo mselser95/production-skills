@@ -13,6 +13,7 @@ _shared/probes/acceptance-coverage-selftest.sh	_shared/probes/acceptance-coverag
 _shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap.sh	.
 _shared/probes/agent-dispatch-guard-selftest.sh	_shared/probes/agent-dispatch-guard-selftest.sh	_shared/hooks/agent-dispatch-guard.sh	.
 _shared/probes/agents-budget-selftest.sh	_shared/probes/agents-budget-selftest.sh	_shared/probes/agents-budget.sh	agents/prod-acceptance-author.md	agents/prod-implementer.md	agents/prod-mechanic.md	agents/prod-scout.md	agents/prod-validator.md	.
+_shared/probes/bash-portability-selftest.sh	.
 _shared/probes/brand-strings-selftest.sh	_shared/probes/brand-strings-selftest.sh	.gitignore	_shared/brand-denylist.example.txt	_shared/probes/brand-strings.sh
 _shared/probes/candidate-lane-selftest.sh	_shared/probes/candidate-lane-selftest.sh	_shared/probes/verify-standard.sh
 _shared/probes/check-registries-selftest.sh	_shared/probes/check-registries-selftest.sh	_shared/probes/check-registries.sh	scripts/check-registries.sh	@git

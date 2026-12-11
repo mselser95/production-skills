@@ -20,28 +20,33 @@ NL=$'\n'
 ok=0; bad=0
 pass() { ok=$((ok + 1)); }
 fail() { echo "FAIL $1"; bad=$((bad + 1)); }
-declare -A TXT
-# slurp <file> -> TXT[file] = "\n" + content (so a line start is the 2 chars "\n<x>"); returns 1 when unreadable
+# bash 3.2 has no associative arrays: a cache of two parallel indexed arrays, searched linearly (the file set is small).
+TXT_K=(); TXT_V=(); TXTV=""
+# slurp <file> -> TXTV = "\n" + content (so a line start is the 2 chars "\n<x>"); returns 1 when unreadable
 slurp() {
-  [[ -n ${TXT[$1]+x} ]] && return 0
+  local i
+  for ((i = 0; i < ${#TXT_K[@]}; i++)); do
+    if [[ ${TXT_K[i]} == "$1" ]]; then TXTV=${TXT_V[i]}; return 0; fi
+  done
   [[ -r $1 && -f $1 ]] || return 1
-  local c; c="$(<"$1")"; TXT[$1]="$NL$c"
+  local c; c="$(<"$1")"; TXTV="$NL$c"
+  TXT_K+=("$1"); TXT_V+=("$TXTV")
 }
 need() { # rule file ERE ; a line start is written ${NL}
   if ! slurp "$2"; then fail "$1: cannot read $2"; return; fi
-  if [[ ${TXT[$2]} =~ $3 ]]; then pass; else fail "$1: $2 lacks /$3/"; fi
+  if [[ $TXTV =~ $3 ]]; then pass; else fail "$1: $2 lacks /$3/"; fi
 }
 refuse() {
   if ! slurp "$2"; then fail "$1: cannot read $2"; return; fi
-  if [[ ${TXT[$2]} =~ $3 ]]; then fail "$1: $2 matches forbidden /$3/"; else pass; fi
+  if [[ $TXTV =~ $3 ]]; then fail "$1: $2 matches forbidden /$3/"; else pass; fi
 }
 count() { # count <file> <literal> -> number of occurrences of the literal
   slurp "$1" || { echo 0; return; }
-  local t="${TXT[$1]}" r="${TXT[$1]//"$2"/}"
+  local t="$TXTV" r="${TXTV//"$2"/}"
   echo $(( (${#t} - ${#r}) / ${#2} ))
 }
 slurp "$U/image.lock" || { echo "FAIL R9: cannot read image.lock"; exit 1; }
-lockval() { local re="${NL}$1 = ([^${NL}]*)"; if [[ ${TXT[$U/image.lock]} =~ $re ]]; then echo "${BASH_REMATCH[1]}"; fi; }
+lockval() { local re="${NL}$1 = ([^${NL}]*)"; slurp "$U/image.lock"; if [[ $TXTV =~ $re ]]; then echo "${BASH_REMATCH[1]}"; fi; }
 
 mods=(); envs=()
 for d in "$U"/modules/*/; do [[ -d $d ]] && mods+=("${d%/}"); done
@@ -91,7 +96,7 @@ while IFS= read -r f; do
   nfiles=$((nfiles + 1))
   case "$f" in */plan.rego|*/plan_test.rego) continue ;; esac
   if ! slurp "$f"; then hits="$hits unreadable:$f"; continue; fi
-  c="${TXT[$f]}"
+  c="$TXTV"
   # the only allowed token is the literal placeholder `offline` (Makefile plan-json)
   c="${c//AWS_ACCESS_KEY_ID=offline/}"; c="${c//AWS_SECRET_ACCESS_KEY=offline/}"
   shopt -s nocasematch
@@ -127,7 +132,7 @@ need R6 "$U/modules/sqs-queue/variables.tf" 'kms:\[a-z0-9-\]\+:\[0-9\]\{12\}:\(k
 # principals, normalised: whitespace removed over ALL *.tf of the module. The ONLY quoted "*" allowed are the two
 # TLS-deny principals; AWS = "*", AWS = ["*"], "*" inside any list or an Allow Principal = "*" each add one more.
 allsqs=""
-for f in "$U"/modules/sqs-queue/*.tf; do slurp "$f" && allsqs+="${TXT[$f]}"; done
+for f in "$U"/modules/sqs-queue/*.tf; do slurp "$f" && allsqs+="$TXTV"; done
 norm="${allsqs//[[:space:]]/}"
 r="${norm//'"*"'/}"; nstar=$(( (${#norm} - ${#r}) / 3 ))
 [[ $norm =~ \\u[0-9a-fA-F]{4} ]] && fail "R6: \\u escape in sqs-queue *.tf (could spell a wildcard)" || pass

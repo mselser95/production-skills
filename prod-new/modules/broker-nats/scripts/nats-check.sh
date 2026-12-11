@@ -18,32 +18,34 @@ rules=""
 US=$'\x1f'
 need() { rules+="N${US}$1${US}$2${US}$3${US}$4"$'\n'; }       # need <rule> <file> <ERE> <why>
 forbid() { rules+="F${US}$1${US}$2${US}$3${US}$4"$'\n'; }     # forbid <rule> <file> <ERE> <why>
-declare -A L
+# image.lock keys live in variables L_<key with non-alnum -> _> (bash 3.2 has no associative arrays)
+lkey() { local k=${1//[^A-Za-z0-9]/_}; printf 'L_%s' "$k"; }
+LG() { local v; v=$(lkey "$1"); printf '%s' "${!v-}"; }
 if [ -f "$n/image.lock" ]; then
   while IFS= read -r line; do
-    [[ "$line" =~ ^([A-Za-z0-9_./-]+)[[:space:]]*=[[:space:]]*(.*)$ ]] && L[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+    [[ "$line" =~ ^([A-Za-z0-9_./-]+)[[:space:]]*=[[:space:]]*(.*)$ ]] && printf -v "$(lkey "${BASH_REMATCH[1]}")" '%s' "${BASH_REMATCH[2]}"
   done < "$n/image.lock"
 fi
-lock() { printf '%s' "${L[$1]-}"; }
+lock() { LG "$1"; }
 
 # --- pins -------------------------------------------------------------------------------
 [ -f "$n/image.lock" ] || red pins "image.lock missing"
 for k in server exporter cli prometheus; do
-  img=${L[$k.image]-}; tag=${L[$k.tag]-}; dg=${L[$k.digest]-}
+  img=$(LG "$k.image"); tag=$(LG "$k.tag"); dg=$(LG "$k.digest")
   [ -n "$img" ] && [ -n "$tag" ] || { red pins "$k: image or tag missing in image.lock"; continue; }
   [ "$tag" = latest ] && red pins "$k: tag is latest"
   [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] || red pins "$k: digest missing or malformed ('$dg')"
 done
-[ "${L[server.version]-}" = "2.15.3" ] || red pins "server.version must be 2.15.3 (the researched, >= 7 day old release)"
-[[ "${L[server.tag]-}" == "${L[server.version]-}"* ]] || red pins "server.tag does not match server.version"
-rel=${L[server.release_utc]-}; ver=${L[verified_utc]-}
+[ "$(LG "server.version")" = "2.15.3" ] || red pins "server.version must be 2.15.3 (the researched, >= 7 day old release)"
+[[ "$(LG "server.tag")" == "$(LG "server.version")"* ]] || red pins "server.tag does not match server.version"
+rel=$(LG "server.release_utc"); ver=$(LG "verified_utc")
 if [[ "$rel" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$ver" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   # YYYY-MM-DD compares as text; 7 days = at least one week of calendar difference, checked
   # by the python block below (needs date arithmetic).
   :
 else red pins "server.release_utc / verified_utc missing or not YYYY-MM-DD"; fi
 for k in server exporter; do
-  ref="${L[$k.image]-}:${L[$k.tag]-}@${L[$k.digest]-}"
+  ref="$(LG "$k.image"):$(LG "$k.tag")@$(LG "$k.digest")"
   f=compose.yml; [ $k = exporter ] && f=compose.observability.yml
   grep -Fq -- "image: $ref" "$n/$f" 2>/dev/null || red compose-lock "$f does not reference $ref"
 done
@@ -124,7 +126,7 @@ if [ -f "$root/repo.yaml" ]; then   # an assembled monorepo: its units list (flo
 fi
 
 # --- JSON / alert / metric rules (one python process) -------------------------------------
-py=$(NATS_RULES="$rules" python3 -I - "$root" <<'PY'
+IFS= read -r -d '' NATS_PY <<'PY'
 import sys, json, re, glob, os, datetime
 root = sys.argv[1]; n = root + "/nats"
 out = []
@@ -229,7 +231,7 @@ for a in alerts:
     if "runbook_url" not in rules.split("alert: " + a, 1)[-1].split("- alert:", 1)[0]: red("alerts", "%s has no runbook_url annotation" % a)
 print("\n".join(out))
 PY
-)
+py=$(NATS_RULES="$rules" python3 -I -c "$NATS_PY" "$root")
 if [ -n "$py" ]; then
   while IFS= read -r l; do echo "$l"; fails=$((fails+1)); done <<< "$py"
 fi

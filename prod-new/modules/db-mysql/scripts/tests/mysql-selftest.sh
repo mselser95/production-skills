@@ -80,7 +80,7 @@ apply_one() {
 }
 # every mutation runs the check with `--only RULE` (skips the other rules' subprocess proofs and scans); the unmutated control and the agreement
 # case below run the FULL check
-mut() { n=$((n+1)); [ -z "$CNT" ] || return 0; apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
+mut() { n=$((n+1)); [ -z "$CNT" ] || return 0; apply_one "$n" "$1" "$2" & while [ "$(jobs -rp | wc -l)" -ge 4 ]; do sleep 0.2; done; }   # no `wait -n`: bash 3.2 has none
 mutm() { [ "${#MF[@]}" -gt 0 ] || return 0; mut "$@"; }   # manifest mutants: only where module.json exists
 # keep 'shell edit': a LEGITIMATE edit; the FULL check must stay green (serial; counted like a mutation: one r.<id>.ok / .bad file)
 keep() { n=$((n+1)); [ -z "$CNT" ] || return 0; local id=$n o; fresh "$id"

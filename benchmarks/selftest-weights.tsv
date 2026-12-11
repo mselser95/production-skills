@@ -6,6 +6,7 @@ _shared/probes/acceptance-coverage-selftest.sh	3
 _shared/probes/acceptance-gap-selftest.sh	1
 _shared/probes/agent-dispatch-guard-selftest.sh	2
 _shared/probes/agents-budget-selftest.sh	5
+_shared/probes/bash-portability-selftest.sh	20
 _shared/probes/brand-strings-selftest.sh	5
 _shared/probes/candidate-lane-selftest.sh	1
 _shared/probes/check-registries-selftest.sh	4

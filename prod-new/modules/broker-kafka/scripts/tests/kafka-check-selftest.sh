@@ -6,6 +6,7 @@
 # Hermetic, no docker, no network. Needs bash >= 4, python3 + PyYAML (the CI image has both).
 # TESTS: candidate (pinning: false); TTL 2027-06-30; guards the module's static invariants.
 set -uo pipefail
+if ((BASH_VERSINFO[0] < 4)); then echo "kafka-check-selftest: needs bash >= 4 (running $BASH_VERSION); brew install bash" >&2; exit 2; fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/kafka-selftest.XXXXXX")" || exit 2

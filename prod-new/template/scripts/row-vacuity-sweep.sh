@@ -148,7 +148,7 @@ extract() {
         done
       done | sort -u
 }
-mapfile -t recs < <(extract)
+recs=(); while IFS= read -r _r; do recs+=("$_r"); done < <(extract)
 
 if (( ${#recs[@]} == 0 )); then
   echo "row-vacuity-sweep: extracted ZERO patterns from $probe -- a sweep with no subjects is not a clean sweep" >&2

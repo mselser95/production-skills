@@ -74,7 +74,7 @@ while IFS='|' read -r rule frag cmd; do
   case $cmd in *"> scripts/"*) [ "${#MF[@]}" -gt 0 ] || continue;; esac   # the scripts/ closed set is a module-tree rule (an assembled repo shares scripts/ with other units)
   [ -z "${ONLY_RULE:-}" ] || [ "${rule#R:}" = "$ONLY_RULE" ] || continue
   n=$((n+1)); case_ "$n" "$rule" "$frag" "$cmd" &
-  while [ "$(jobs -rp | wc -l)" -ge 6 ]; do wait -n; done
+  while [ "$(jobs -rp | wc -l)" -ge 6 ]; do sleep 0.2; done   # no `wait -n`: bash 3.2 has none
 done <<'MUTATIONS'
 MODULE-JSON|differs from the contract|sub module.json '"language": "cassandra"' '"language": "sql"'
 MODULE-JSON|differs from the contract|sub module.json '"cassandra/**": "root",' ''

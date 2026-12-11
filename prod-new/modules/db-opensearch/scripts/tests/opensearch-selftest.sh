@@ -57,7 +57,7 @@ run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
   if [ "$rc" -ne 0 ] && [ -n "$hit" ] && grep -qF -- "$msg" <<<"$hit"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
 }
 mkdir -p "$T/m"
-MUTS=$(cat <<'LIST'
+IFS= read -r -d '' MUTS <<'LIST'
 override|LISTING|unexpected file opensearch/compose.override.yml|printf 'services: {}\n' > opensearch/compose.override.yml
 dotenv|LISTING|unexpected file opensearch/.env|printf 'COMPOSE_FILE=x\n' > opensearch/.env
 internal_users|LISTING|unexpected file opensearch/secrets/os_internal_users|printf 'admin: {}\n' > opensearch/secrets/os_internal_users
@@ -267,7 +267,6 @@ no_restore|BACKUP|README.md lost 'rename_pattern'|sub opensearch/README.md 'rena
 no_repo|BACKUP|path.repo must be the snapshots mount|sub opensearch/conf/opensearch.yml 'path.repo: ["/usr/share/opensearch/snapshots"]' 'path.repo: ["/tmp"]'
 client_tls|CLIENT|CLIENT.md lost 'VERIFY'|sub opensearch/CLIENT.md 'VERIFY' 'skip'
 LIST
-)
 # the manifest case edits module.json, which the assembler never ships: in an assembled repository it is skipped, and the skip is printed
 if [ "${#MF[@]}" -eq 0 ]; then MUTS=$(grep -v '^manifest|\|^unlisted|' <<<"$MUTS"); echo "skip manifest: no module.json (assembled repository)"; fi
 # sibling cases: the check runs at the root of a REPOSITORY, where other units live. The two shapes the WRAPPER and SECRETS rules refuse inside
@@ -278,11 +277,10 @@ foreign_compose|scripts/root-tool.sh|docker compose ps
 foreign_cred|scripts/cache-live.sh|curl -u \$CRED https://x"
 DRILL_N=0; command -v openssl >/dev/null 2>&1 && DRILL_N=6  # the drill-http cases run only with openssl; the hook and the real run count them under this ONE condition
 # GREEN controls for the alert test file: honest spellings of a quiet case must stay green
-ALERTGREENS=$(cat <<'LIST'
+IFS= read -r -d '' ALERTGREENS <<'LIST'
 g_quiet_space|exp_alerts: []|exp_alerts: [ ]
 g_quiet_comment|exp_alerts: []|exp_alerts: []  # quiet
 LIST
-)
 run_green_t() {  # run_green_t NAME OLD NEW (every quiet case respelled)
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   python3 -I - "$d/opensearch/observability/alerts/opensearch.rules.test.yml" "$2" "$3" <<'PY' || { echo "BAD $1: the respelling could not be applied"; return 1; }
@@ -296,7 +294,7 @@ PY
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> an honest spelling stays green"; else echo "BAD $1: an honest spelling turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
 # GREEN controls: honest spellings of the two drill tests must NOT turn the unit red (each is the real restore_drill.py with that one line respelled).
-GREENS=$(cat <<'LIST'
+IFS= read -r -d '' GREENS <<'LIST'
 g_shards_get_default|'if (r.get("_shards") or {}).get("failed"):' 'if r.get("_shards", {}).get("failed"):'
 g_shards_failed_default|'if (r.get("_shards") or {}).get("failed"):' 'if (r.get("_shards") or {}).get("failed", 0):'
 g_shards_subscript|'if (r.get("_shards") or {}).get("failed"):' 'if r["_shards"]["failed"]:'
@@ -305,7 +303,6 @@ g_shards_ne_zero|'if (r.get("_shards") or {}).get("failed"):' 'if (r.get("_shard
 g_timed_out_default|'if r.get("timed_out"):' 'if r.get("timed_out", False):'
 g_timed_out_subscript|'if r.get("timed_out"):' 'if r["timed_out"]:'
 LIST
-)
 # The migration machinery's own cases (hostile migration files the check must refuse, each with a one-line un-fix of the guarding code; the runner against an in-memory
 # cluster and two local sockets): one python driver, written here so the selftest reads nothing outside this module. It counts its own cases, so the hook below cannot drift.
 cat >"$T/b120_cases.py" <<'PYB'
@@ -1323,7 +1320,7 @@ run_fresh >"$T/m/stale_edge_under.res" 2>&1
 N=0
 while IFS='|' read -r name rule msg cmd; do
   [ -n "$name" ] || continue
-  while [ "$(jobs -r | wc -l)" -ge 4 ]; do wait -n; done
+  while [ "$(jobs -r | wc -l)" -ge 4 ]; do sleep 0.2; done   # no `wait -n`: bash 3.2 has none
   run_one "$name" "$rule" "$msg" "$cmd" >"$T/m/$name.res" 2>&1 &
   N=$((N + 1))
 done <<<"$MUTS"

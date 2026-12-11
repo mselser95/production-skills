@@ -86,12 +86,11 @@ for e in dev staging prod ci; do
   [[ -f $unit/inventories/$e/hosts.yml ]] || fail "inventories/$e/hosts.yml missing"
   [[ -d $unit/inventories/$e/group_vars ]] || fail "inventories/$e/group_vars missing"
 done
-shopt -s globstar nullglob
-for v in "$unit"/inventories/**/vault*.yml; do
+# find, not `**`: bash 3.2 has no globstar
+while IFS= read -r v; do
   first=; read -r first <"$v" || true
   [[ $first == '$ANSIBLE_VAULT;'* ]] || fail "${v#"$unit"/}: vault file is not encrypted"
-done
-shopt -u globstar nullglob
+done < <(find "$unit"/inventories -type f -name 'vault*.yml' 2>/dev/null | sort)
 
 # 9. no escape hatches, no private keys, playbooks end in .yml
 if grep -rEn '#[[:space:]]*(noqa|ansible-lint[[:space:]]+(ignore|skip))' "$unit" --include='*.yml' --include='*.yaml' >/dev/null 2>&1; then

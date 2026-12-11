@@ -310,7 +310,7 @@ if DC --obs up -d prometheus >"$W/prom.log" 2>&1; then
   done
   if [ "$up" -ge 2 ]; then ok "Prometheus: both scrape targets are up (built-in endpoint + verified-TLS backup handler)"; else bad "Prometheus targets ($up up)"; tail -3 "$W/prom.log"; fi
 else bad "overlay did not start"; tail -3 "$W/prom.log"; fi
-mapfile -t ids < <(docker ps -aq --filter "name=$PROJ"); docker inspect "${ids[@]}" >"$W/inspect.json" 2>/dev/null
+ids=(); while IFS= read -r _id; do ids+=("$_id"); done < <(docker ps -aq --filter "name=$PROJ"); docker inspect ${ids[@]+"${ids[@]}"} >"$W/inspect.json" 2>/dev/null
 sleep 1
 if python3 -I - "$CLICKHOUSE_SECRETS_DIR" "$W" <<'PY'
 import os, sys

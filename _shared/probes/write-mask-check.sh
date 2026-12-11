@@ -35,7 +35,7 @@
 #       | 2 refused: no mask, unfilled slot, empty diff, bad ref, bad override -- nothing was checked
 set -uo pipefail
 
-PY=$(cat <<'PYEOF'
+IFS= read -r -d '' PY <<'PYEOF'
 import os, re, subprocess, sys
 
 # An EXISTING file matching one of these is a test (a NEW one is allowed). The context may add `test_globs:`.
@@ -192,6 +192,5 @@ def main(argv):
 
 sys.exit(main(sys.argv[1:]))
 PYEOF
-)
 command -v python3 >/dev/null 2>&1 || { echo "write-mask-check: python3 not found; nothing checked" >&2; exit 2; }
 exec python3 -I -c "$PY" "$@"

@@ -41,7 +41,7 @@ case_() {
   case $op in
     @touch) : > "$f";;
     @sub:*) # @sub:<old>=><new>: replace the first occurrence, literally (no regex, no sed dialect)
-      c=$(<"$f"); o=${op#@sub:}; o=${o%%=>*}; nw=${op#*=>}; printf '%s\n' "${c/"$o"/"$nw"}" > "$f"; cmp -s "$f" "$tmp/ctl/$file" && { no "$name: mutation changed nothing"; return; };;
+      c=$(<"$f"); o=${op#@sub:}; o=${o%%=>*}; nw=${op#*=>}; case $c in *"$o"*) c=${c%%"$o"*}$nw${c#*"$o"};; esac; printf '%s\n' "$c" > "$f"; cmp -s "$f" "$tmp/ctl/$file" && { no "$name: mutation changed nothing"; return; };;
     @append:*) printf '%s\n' "${op#@append:}" >> "$f";;
     *) cp "$f" "$f.orig"; sed -e "$op" "$f.orig" > "$f"; cmp -s "$f" "$f.orig" && { no "$name: mutation changed nothing"; return; }; rm -f "$f.orig";;
   esac

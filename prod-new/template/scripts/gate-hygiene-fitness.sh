@@ -177,14 +177,16 @@ for f in "${files[@]}"; do
   scan_files+=("$f")
 done
 
-declare -A SET_E=() PIPEF=()
+# bash 3.2 has no associative arrays: membership sets are newline-delimited lists, tested with in_set
+SET_E=$'\n'; PIPEF=$'\n'
+in_set() { [[ $1 == *$'\n'"$2"$'\n'* ]]; }
 # `set -e` / pipefail, however it was spelled. The first version of the pipefail line required `-o` as a separate token and
 # therefore missed `set -euo pipefail`, which is how almost every script in this repo spells it -- a rule that could not fire,
 # found by mutation and not by reading, for the third time in this file. The lesson is in the pattern, not in the regex: a
 # detector whose trigger condition is itself a match must be mutated too, not only the thing it detects.
 if (( ${#scan_files[@]} )); then
-  while IFS= read -r f; do SET_E["$f"]=1; done < <(grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e' -- "${scan_files[@]}" 2>/dev/null || true)
-  while IFS= read -r f; do PIPEF["$f"]=1; done < <(grep -lE '^[[:space:]]*set[[:space:]].*pipefail' -- "${scan_files[@]}" 2>/dev/null || true)
+  while IFS= read -r f; do SET_E+="$f"$'\n'; done < <(grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e' -- "${scan_files[@]}" 2>/dev/null || true)
+  while IFS= read -r f; do PIPEF+="$f"$'\n'; done < <(grep -lE '^[[:space:]]*set[[:space:]].*pipefail' -- "${scan_files[@]}" 2>/dev/null || true)
 fi
 
 # The candidates: file NUL line-number ':' text, one record each, in file order then line order.
@@ -251,7 +253,7 @@ scan_line() { # f n line unquoted -- the rules, unchanged, on one candidate line
     fi
   fi
 
-  if [[ -n "${SET_E[$f]:-}" ]] && [[ "$line" =~ ^[[:space:]]*grep[[:space:]] ]] \
+  if in_set "$SET_E" "$f" && [[ "$line" =~ ^[[:space:]]*grep[[:space:]] ]] \
      && [[ ! "$line" =~ $guarded ]]; then
     report "$f" "$n" "BARE-GREP-UNDER-SET-E" "no-match exit 1 is the PASSING case; terminate it explicitly (|| true) and check the count"
   fi
@@ -259,7 +261,7 @@ scan_line() { # f n line unquoted -- the rules, unchanged, on one candidate line
   if (( ! strip_ok )); then
     unquoted=$(printf '%s' "$line" | sed "$strip_sed")
   fi
-  if [[ -n "${PIPEF[$f]:-}" ]] && [[ "$unquoted" =~ $grepq_pipe ]]; then
+  if in_set "$PIPEF" "$f" && [[ "$unquoted" =~ $grepq_pipe ]]; then
     report "$f" "$n" "GREPQ-UNDER-PIPEFAIL" "grep -q kills the writer with SIGPIPE (141); pipefail turns the MATCH into a false. Capture the output and match the variable"
   fi
 
