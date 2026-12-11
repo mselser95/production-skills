@@ -34,7 +34,7 @@ def _main(cfg):
     # keep only what the run and the result need, in locals; the dict (and the module-global copy, popped by
     # the caller) is emptied before any project code runs, so the nonce is not lying in a global.
     wd, mode, suite, script = cfg["wd"], cfg["mode"], cfg.get("suite"), cfg.get("script")
-    nonce, result = cfg["nonce"], cfg["result"]
+    nonce, result, rfd = cfg["nonce"], cfg["result"], cfg.get("result_fd")
     cfg.clear()
     del cfg
     os.chdir(wd)
@@ -60,6 +60,11 @@ def _main(cfg):
     except BaseException:  # SystemExit from the code under test is a failure, not a pass
         ok = False
     out = {"nonce": nonce, "testsRun": ran, "ok": ok}
+    if rfd is not None:
+        # sandboxed run: the cell's profile lets this process write only its scratch dirs, so the verdict goes
+        # down an inherited pipe the grader reads, never into a file a detached child could rewrite.
+        os.write(rfd, (json.dumps(out) + "\n").encode())
+        return
     f = os.open(result, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     os.write(f, json.dumps(out).encode())
     os.close(f)
