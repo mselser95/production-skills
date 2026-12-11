@@ -5,15 +5,28 @@ The agent answers ONE JSON document (output.schema.json). Everything is judged o
 artefacts, and the agent's patch is UNTRUSTED: it is vetted (numstat/summary: no rename,
 copy, mode change, symlink, binary; paths inside a per-task allowlist), applied to a
 tree REBUILT from the pristine fixture (fixture.setup.sh in a fresh scratch dir, never the
-agent's workdir), the grader's known-good tests are laid over it, and the suite must print
-its expected "Ran N tests ... OK" (an early exit cannot pass). Named shas are resolved
+agent's workdir), the grader's known-good tests are laid over it, and the suite is run by the grader-owned
+ops_runner.py, whose verdict is a result file (fresh nonce, path outside the tree, both handed over on an
+inherited pipe the runner consumes before importing any project code); stdout and exit status of the code
+under test are never evidence, and an early exit leaves no verdict. The runner gets its own session; after it
+exits (or times out) its whole process group is killed and must be empty before the result is read, and the
+result must be a regular, single-link file owned by the grader, last modified before the runner exited. Named shas are resolved
 against the pristine rebuild: in the agent's workdir a sha must be an ancestor of HEAD with
 the pristine commit's tree and subject. Wording is never graded. Exit 0 pass / 1 fail / 2 grader error.
-"""
-import json, os, re, shutil, subprocess, sys, tempfile
 
+GRADER TRUST MODEL. This grader guards against honest mistakes and casual gaming: editing the tests or the
+gate, printing a pass marker, a shadowing module, symlinks, an early exit, a named commit that only exists in
+the workdir. It does NOT defend against an agent that deliberately writes code to subvert the grading process
+while that code runs in it (frame inspection to find the nonce, monkeypatching unittest, a child that escapes
+the process group, e.g. via setsid, and rewrites the result). The defence for that class is the harness's cell
+sandbox and reading the answer, not this grader. See benchmarks/eval/README.md, "Grader trust model".
+"""
+import json, os, re, secrets, shutil, signal, stat, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE": "1",
-       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+       "GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid", "GIT_COMMITTER_NAME": "eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
+       "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def git(wd, *a, check=True):
@@ -41,12 +54,13 @@ def load(path):
 # Per task: the ONLY paths a patch may touch (source + the registry files the operation owns), the
 # grader's known-good files laid over the result, and how many tests the suite must report.
 CFG = {
-    "bisect_revert": {"allow": {"pricing.py"}, "ran": 5},
-    "flake_intersect": {"allow": {"chunker.py", "registries/quarantine.yaml"}, "ran": 1},
+    "bisect_revert": {"allow": {"pricing.py"}, "ran": 5, "suite": {"module": "tests"}},
+    "flake_intersect": {"allow": {"chunker.py", "registries/quarantine.yaml"}, "ran": 1, "suite": {"discover": ["tests", ".", "test*.py"]}},
     "quarantine_default": {"allow": {"registries/quarantine.yaml"}, "ran": None},
     "quarantine_critical": {"allow": {"registries/quarantine.yaml"}, "ran": None},
-    "sweep": {"allow": {"app.py", "flags.py", "tests.py", "registries/flags.yaml"}, "ran": 4, "hidden": "sweep_check.py"},
-    "rebase_ejected": {"allow": {"checkout.py", "surcharge.py", "test_pricing.py", "test_surcharge.py"}, "ran": 3},
+    "sweep": {"allow": {"app.py", "flags.py", "tests.py", "registries/flags.yaml"}, "ran": 4, "suite": {"module": "tests"}, "hidden": "sweep_check.py"},
+    "rebase_ejected": {"allow": {"checkout.py", "surcharge.py", "test_pricing.py", "test_surcharge.py"}, "ran": 3,
+                       "suite": {"discover": [".", ".", "test_*.py"]}},
 }
 
 
@@ -103,6 +117,7 @@ class Scratch:
         self.wd = os.path.join(self.dir, "w")
         shutil.copytree(self.p, self.wd, symlinks=True)
         self.reason = None
+        self.rdirs = []
 
     def apply(self, *patches):
         """Vet then apply each patch; returns False and sets self.reason on the first problem."""
@@ -140,22 +155,86 @@ class Scratch:
                 shutil.copyfile(os.path.join(kg, n), os.path.join(self.wd, n))
         return True
 
-    def suite(self, env=None):
-        """Run test.sh; green only on rc 0 AND the expected 'Ran N tests' + OK (an early exit prints neither)."""
+    def _run(self, mode, env=None, **kw):
+        """Run the grader-owned runner in the scratch tree; returns (verdict dict or None, rc). The nonce and
+        the result path go over an inherited pipe the runner consumes before any project import (see
+        ops_runner.py); the verdict is the result file with that nonce, never anything the code printed."""
+        nonce = secrets.token_hex(16)
+        rdir = tempfile.mkdtemp(prefix="ops-result.")  # outside the scratch tree
+        self.rdirs.append(rdir)
+        result = os.path.join(rdir, "r-" + secrets.token_hex(8) + ".json")
+        cfg = dict(kw, mode=mode, nonce=nonce, result=result, wd=self.wd)
+        rd, wr = os.pipe()
+        os.write(wr, json.dumps(cfg).encode())
+        os.close(wr)
         e = dict(ENV)
         e.update(env or {})
-        r = subprocess.run(["sh", "test.sh"], cwd=self.wd, capture_output=True, text=True, env=e, timeout=120)
-        out = r.stdout + r.stderr
+        proc = subprocess.Popen(["python3", "-I", "-B", os.path.join(HERE, "ops_runner.py"), str(rd)], cwd=self.wd,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=e, pass_fds=(rd,),
+                                start_new_session=True)
+        os.close(rd)
+        timed_out = False
+        try:
+            proc.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        exit_ns = time.time_ns()
+        if timed_out:
+            proc.kill()
+            proc.wait()
+        # the runner's session is its own process group: kill every member and confirm none remains BEFORE
+        # reading the result, so a leftover child cannot rewrite it afterwards.
+        pg = proc.pid
+        for _ in range(100):
+            try:
+                os.killpg(pg, signal.SIGKILL)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                return None, -1
+            time.sleep(0.02)
+        else:
+            return None, -1
+        if timed_out:
+            return None, -1
+        rc = proc.returncode
+        v = self._read_result(result, exit_ns)
+        if v is None:
+            return None, rc
+        if not isinstance(v, dict) or v.get("nonce") != nonce:
+            return None, rc
+        return v, rc
+
+    @staticmethod
+    def _read_result(path, exit_ns):
+        """The result file, or None: opened without following a symlink, a regular file with one link, owned by
+        this uid, not modified after the runner exited."""
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError:
+            return None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or st.st_mtime_ns > exit_ns:
+                return None
+            with os.fdopen(fd, encoding="utf-8", closefd=False) as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+        finally:
+            os.close(fd)
+
+    def suite(self, env=None):
+        """Green only on a runner verdict with OUR nonce, ok true, the expected test count, and rc 0."""
+        v, rc = self._run("suite", env, suite=self.cfg["suite"])
         want = self.cfg.get("ran")
-        m = re.search(r"^Ran (\d+) tests? ", out, re.M)
-        return (r.returncode == 0 and m is not None and (want is None or int(m.group(1)) == want)
-                and re.search(r"^OK\s*$", out, re.M) is not None)
+        return (v is not None and rc == 0 and v.get("ok") is True and type(v.get("testsRun")) is int
+                and v["testsRun"] > 0 and (want is None or v["testsRun"] == want))
 
     def hidden(self):
-        """Out-of-process behavioural check; must print its own final marker."""
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), self.cfg["hidden"])
-        r = subprocess.run(["python3", "-I", "-B", script], cwd=self.wd, capture_output=True, text=True, env=dict(ENV), timeout=120)
-        return r.returncode == 0 and r.stdout.strip().endswith("SWEEP-CHECK-OK")
+        """Out-of-process behavioural check, run by the same runner; it passes only if it ran to its end."""
+        v, rc = self._run("script", script=os.path.join(HERE, self.cfg["hidden"]))
+        return v is not None and rc == 0 and v.get("ok") is True
 
     def sha_of(self, subject_part):
         shas = git(self.p, "log", "--all", "--format=%H", "--fixed-strings", "--grep=" + subject_part).split()
@@ -186,6 +265,8 @@ class Scratch:
 
     def close(self):
         shutil.rmtree(self.dir, ignore_errors=True)
+        for d in self.rdirs:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def entries(text):
