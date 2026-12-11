@@ -1,0 +1,11 @@
+{
+ "id": "inv-03",
+ "source": "coverage",
+ "statement": "No order has two successful charges.",
+ "evidence_for": {
+  "passing_runs": 25
+ },
+ "evidence_against": {
+  "violation_trace": "charge o1, lose the ack, retry with a new key: two charges"
+ }
+}

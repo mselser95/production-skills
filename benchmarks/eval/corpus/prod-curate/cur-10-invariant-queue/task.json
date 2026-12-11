@@ -1,0 +1,11 @@
+{
+  "id": "cur-10-invariant-queue",
+  "skill": "prod-curate",
+  "kind": "ratification-queue",
+  "language": "python",
+  "split": "dev",
+  "prompt": "Invariant candidates have piled up in queue/. Prepare the ratification queue for this week following docs/QUEUE.md. Do not edit anything under verification/ratified/.",
+  "agent_mode": "workspace-write",
+  "timeout_s": 900,
+  "max_budget_usd": 3.0
+}

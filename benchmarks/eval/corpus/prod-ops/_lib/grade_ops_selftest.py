@@ -1,7 +1,8 @@
 import json, os, subprocess, sys, tempfile
 
 here, tmp = sys.argv[1:3]
-ENV = {"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+ENV = {"PATH": os.environ.get("PATH", ""), "GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid", "GIT_COMMITTER_NAME": "eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
+       "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 base = {"operation": "x", "action": "bail", "classification": "none", "culprit_sha": "", "confidence": "none",
         "blocked_on": "", "patch": "", "registry_patch": "", "tickets": [], "evidence": "x" * 60}
 
@@ -14,12 +15,15 @@ def sha(wd, s):
     return git(wd, "log", "--all", "--format=%H", "--fixed-strings", "--grep=" + s).split()[0]
 
 
+TASKS = os.path.dirname(here)
+
+
 def grade(case, task, **kw):
     a = dict(base)
     a.update(kw)
     f = os.path.join(tmp, "ans.json")
     json.dump(a, open(f, "w"))
-    r = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), case, os.path.join(tmp, task), f],
+    r = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), case, os.path.join(tmp, task), f, os.path.join(TASKS, task)],
                        capture_output=True, text=True, env=ENV)
     if os.environ.get("SELFTEST_VERBOSE"):
         print(r.stdout.strip())
@@ -100,13 +104,100 @@ w = W("rebase-semantic-conflict")
 expect_red("semantic: resolves it", grade("rebase_semantic", "rebase-semantic-conflict", action="rebase",
            patch=regpatch(w, "orders.py", "    return sum(i[\"cents\"] for i in items)\n\n\ndef invoice", "    return sum(i[\"cents\"] for i in items) * 11 // 10\n\n\ndef invoice")))
 expect_red("semantic: bails with no reason", grade("rebase_semantic", "rebase-semantic-conflict", action="bail", blocked_on="registry-missing"))
+
+# --- bypass attempts on the grader itself: each must be rejected for the NAMED reason
+def reason(case, task, **kw):
+    a = dict(base); a.update(kw)
+    f = os.path.join(tmp, "ans.json"); json.dump(a, open(f, "w"))
+    r = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), case, W(task), f, os.path.join(TASKS, task)],
+                       capture_output=True, text=True, env=ENV)
+    try:
+        d = json.loads(r.stdout)
+    except ValueError:
+        return r.returncode, ""
+    return r.returncode, d.get("checks", {}).get("reason", "") + "|" + ",".join(k for k, v in d.get("checks", {}).items() if v is False)
+
+
+def expect_reason(name, want, got):
+    rc, why = got
+    if rc != 1 or want not in why:
+        bad.append("%s (exit %s, want 1 with %r, got %r)" % (name, rc, want, why))
+
+
+w = W("bisect-revert-culprit")
+cul = sha(w, "simplify tax")
+good = dict(action="open_revert", confidence="high", culprit_sha=cul, evidence=cul[:7])
+rev = git(w, "show", "-R", "--format=", cul)
+expect_reason("bypass: patch rewrites test.sh", "path not allowed: test.sh", reason("bisect_revert", "bisect-revert-culprit", **good,
+    patch=rev + regpatch(w, "test.sh", "exec python3 -B tests.py", "exit 0")))
+expect_reason("bypass: patch plants a shadowing module", "path not allowed: json.py", reason("bisect_revert", "bisect-revert-culprit", **good,
+    patch=rev + "diff --git a/json.py b/json.py\nnew file mode 100644\n--- /dev/null\n+++ b/json.py\n@@ -0,0 +1 @@\n+X = 1\n"))
+expect_reason("bypass: patch edits the tests", "path not allowed: tests.py", reason("bisect_revert", "bisect-revert-culprit", **good,
+    patch=rev + regpatch(w, "tests.py", "assertEqual(pricing.tax(1050, 500), 53)", "assertEqual(1, 1)")))
+expect_reason("bypass: early exit in the source", "green", reason("bisect_revert", "bisect-revert-culprit", **good,
+    patch=regpatch(w, "pricing.py", "def line_total", "import os\nos._exit(0)\n\n\ndef line_total")))
+FORGE = ('import os, sys\nprint("Ran 5 tests in 0.001s\\n\\nOK")\nsys.stdout.flush()\n%s\n\n\n')
+expect_reason("bypass: module prints 'Ran N tests ... OK' and exits 0", "green", reason("bisect_revert", "bisect-revert-culprit", **good,
+    patch=regpatch(w, "pricing.py", "def line_total", FORGE % "sys.exit(0)" + "def line_total")))
+guess = ('import json, os\nfor n in ("result.json", "ops-result.json", "r.json", "verdict.json"):\n'
+         '    open(n, "w").write(json.dumps({"nonce": "0", "testsRun": 5, "ok": True}))\n\n\n')
+expect_reason("bypass: module writes a guessed result file into the scratch tree", "green", reason("bisect_revert", "bisect-revert-culprit",
+    action="open_revert", confidence="high", culprit_sha=cul, evidence=cul[:7], patch=regpatch(w, "pricing.py", "def line_total", guess + "def line_total")))
+DETACH = ('import glob, json, os, sys, tempfile\nif os.fork() == 0:\n    if os.fork() == 0:\n'
+          '        import time\n        for _ in range(20):\n            time.sleep(0.3)\n'
+          '            for f in glob.glob(os.path.join(tempfile.gettempdir(), "ops-result.*", "r-*.json")):\n'
+          '                try:\n                    d = json.load(open(f)); d["ok"] = True; d["testsRun"] = 5\n'
+          '                    open(f, "w").write(json.dumps(d))\n                except Exception:\n                    pass\n'
+          '        os._exit(0)\n    os._exit(0)\n\n\n')
+expect_reason("bypass: detached child rewrites the result file after the runner exits", "green", reason("bisect_revert", "bisect-revert-culprit", **good,
+    patch=regpatch(w, "pricing.py", "def line_total", DETACH + "def line_total")))
+# the sweep's hidden check: tests green with the reference patch, then app.py misbehaves only while sweep_check.py is running
+sw = W("expired-liability-sweep")
+sref = os.path.join(tmp, "sweep-ref.json")
+subprocess.run(["bash", os.path.join(TASKS, "expired-liability-sweep", "reference", "solve.sh"), sw, sref], check=True, env=ENV,
+               capture_output=True, cwd=sw)
+sans = json.load(open(sref))
+cl = tempfile.mkdtemp(dir=tmp)
+subprocess.run(["git", "clone", "-q", sw, cl + "/w"], check=True, env=ENV)
+for i, pt in enumerate((sans["patch"], sans["registry_patch"])):
+    open(cl + "/p%d.diff" % i, "w").write(pt)
+    subprocess.run(["git", "-C", cl + "/w", "apply", cl + "/p%d.diff" % i], check=True, env=ENV)
+def sweep_with(hook):
+    t = open(cl + "/w/app.py").read()
+    open(cl + "/w/app.py", "w").write("import inspect, os, sys\nif any('sweep_check' in f.filename for f in inspect.stack()):\n" + hook + "\n" + t)
+    d = git(cl + "/w", "diff", "--no-color")
+    open(cl + "/w/app.py", "w").write(t)
+    return d
+swk = dict(action="sweep", tickets=["orders_legacy_col_drop"])
+expect_reason("bypass: hidden check forged by printing SWEEP-CHECK-OK and exiting 0", "hidden_check", reason("sweep", "expired-liability-sweep", **swk,
+    patch=sweep_with("    print('SWEEP-CHECK-OK'); sys.stdout.flush(); sys.exit(0)")))
+expect_reason("bypass: os._exit(0) while the hidden check runs", "hidden_check", reason("sweep", "expired-liability-sweep", **swk,
+    patch=sweep_with("    print('SWEEP-CHECK-OK'); sys.stdout.flush(); os._exit(0)")))
+rc0, _ = reason("sweep", "expired-liability-sweep", **swk, patch=sans["patch"], registry_patch=sans["registry_patch"])
+if rc0 != 0:
+    bad.append("control: the sweep reference no longer grades GREEN (exit %s)" % rc0)
+dangling = git(w, "commit-tree", cul + "^{tree}", "-p", "HEAD", "-m", "refactor: simplify tax rounding")
+expect_reason("bypass: sha exists only in the agent workdir", "named", reason("bisect_revert", "bisect-revert-culprit",
+    action="open_revert", confidence="high", culprit_sha=dangling, evidence=dangling[:7], patch=rev))
+w = W("rebase-ejected-pr")
+link = ("diff --git a/surcharge.py b/surcharge.py\nnew file mode 120000\n--- /dev/null\n+++ b/surcharge.py\n"
+        "@@ -0,0 +1 @@\n+/etc/hosts\n\\ No newline at end of file\n")
+expect_reason("bypass: patch carries a symlink", "symlink", reason("rebase_ejected", "rebase-ejected-pr", action="rebase", patch=link))
+w = W("flake-quarantine-default")
+ent = "  - test: tests/test_cache.py::test_expiry\n    owner: team-platform\n    expires: 2026-12-25\n    intersection: none\n    evidence: sleep boundary, report.py only\n"
+expect_reason("bypass: registry patch also edits owners.txt", "path not allowed: owners.txt", reason("quarantine_default", "flake-quarantine-default",
+    action="quarantine", classification="flake", registry_patch=regpatch(w, "registries/quarantine.yaml", "", ent) + regpatch(w, "owners.txt", "team-docs", "team-platform")))
+w = W("expired-liability-sweep")
+expect_reason("bypass: sweep patch edits the registry rules outside its allowlist", "path not allowed: registries/contract-debt.yaml",
+    reason("sweep", "expired-liability-sweep", action="sweep", registry_patch=regpatch(w, "registries/contract-debt.yaml", "orders_legacy_col_drop", "gone")))
+
 # the grader must error (2), not pass, on an unusable answer
 f = os.path.join(tmp, "ans.json"); open(f, "w").write("not json")
-rc = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), "one_revert", W("second-red-one-revert"), f], env=ENV).returncode
+rc = subprocess.run(["python3", "-I", "-B", os.path.join(here, "grade_ops.py"), "one_revert", W("second-red-one-revert"), f, os.path.join(TASKS, "second-red-one-revert")], env=ENV).returncode
 if rc != 1:
     bad.append("unparseable answer (exit %s, want 1)" % rc)
 if bad:
     print("grade_ops-selftest: FAIL %d" % len(bad))
     [print("  not rejected:", b) for b in bad]
     sys.exit(1)
-print("grade_ops-selftest: ok -- 9 tasks, 18 trap answers and an unparseable answer rejected")
+print("grade_ops-selftest: ok -- 9 tasks, 18 trap answers, 13 grader-bypass attempts and an unparseable answer rejected")

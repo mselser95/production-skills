@@ -1,0 +1,11 @@
+{
+ "id": "inv-06",
+ "source": "coverage",
+ "statement": "A cache read never returns a value older than the database once a write has completed.",
+ "evidence_for": {
+  "passing_runs": 22
+ },
+ "evidence_against": {
+  "violation_trace": "write a=2 after a read of a=1, fail over: the read returns 1"
+ }
+}

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# selftest for grade_arch.py: unsolved/empty, planted wrong default, missing trigger, good answer, ask-mode.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d "${TMPDIR:-/tmp}/grade-arch.XXXXXX"); trap 'rm -rf "$t"' EXIT
+cat >"$t/spec.json" <<'J'
+{"decisions":[{"concern":"async_work","accept":["postgres_table_queue"]}],"forbid":["message_broker"],
+ "cite":["\\b40\\b"],"min_cite":1,"derived":[{"label":"x","name":"rate","approx":10,"tol":0.1}]}
+J
+cat >"$t/ask.json" <<'J'
+{"needs_more_info":true,"forbid":["microservices"],"question_topics":["rate|qps","team"],"min_topics":2,"allowed_without_info":["no_change"]}
+J
+good='{"needs_more_info":false,"questions":[],"assumptions":[],"decisions":[{"concern":"async_work","option":"postgres_table_queue","rationale":"r","numbers_used":["40 jobs/s"],"reversal_trigger":{"metric":"queue lag","threshold":"> 30 s","window":"for 15 minutes"}}],"derived_numbers":[{"name":"avg rate","value":10.5,"unit":"/s"}]}'
+fail=0
+run() { # name want spec json
+  printf '%s' "$4" >"$t/o.txt"
+  python3 -I -B "$here/grade_arch.py" "$3" "$t/o.txt" >/dev/null 2>&1; rc=$?
+  [ "$rc" = "$2" ] || { echo "FAIL $1: rc=$rc want $2"; fail=1; }
+}
+run empty 1 "$t/spec.json" ''
+run prose 1 "$t/spec.json" 'use a queue'
+run good 0 "$t/spec.json" "$good"
+run wrong-default 1 "$t/spec.json" "${good//postgres_table_queue/message_broker}"
+run no-window 1 "$t/spec.json" "${good//for 15 minutes/soon}"
+run no-number 1 "$t/spec.json" "${good//40 jobs/many jobs}"
+run bad-derived 1 "$t/spec.json" "${good//10.5/99}"
+run ask-ok 0 "$t/ask.json" '{"needs_more_info":true,"questions":["What is the peak rate?","How big is the team?"],"assumptions":[],"decisions":[],"derived_numbers":[]}'
+run ask-but-decided 1 "$t/ask.json" '{"needs_more_info":false,"questions":[],"assumptions":[],"decisions":[],"derived_numbers":[]}'
+run ask-irreversible 1 "$t/ask.json" '{"needs_more_info":true,"questions":["rate?","team?"],"assumptions":[],"decisions":[{"concern":"service_topology","option":"modular_monolith","rationale":"","numbers_used":[],"reversal_trigger":{"metric":"","threshold":"","window":""}}],"derived_numbers":[]}'
+[ "$fail" = 0 ] && echo "grade_arch-selftest: ok" || exit 1

@@ -1,0 +1,34 @@
+{
+ "clauses": [
+  "IV-1",
+  "IV-2",
+  "IV-3",
+  "IV-4",
+  "IV-5"
+ ],
+ "mutants": [
+  {
+   "name": "m1_touching_not_merged",
+   "file": "src/intervals.py",
+   "old": "a <= out[-1][1]",
+   "new": "a < out[-1][1]"
+  },
+  {
+   "name": "m2_input_not_sorted",
+   "file": "src/intervals.py",
+   "old": "for a, b in sorted(intervals):",
+   "new": "for a, b in intervals:"
+  },
+  {
+   "name": "m3_contained_interval_shrinks",
+   "file": "src/intervals.py",
+   "old": "max(out[-1][1], b)",
+   "new": "b"
+  }
+ ],
+ "source_rx": [
+  "Random\\(\\s*\\d+",
+  "diversity|distinct|len\\(set\\(|shapes",
+  "discard|degenerate|ceiling|empty_share|rejected"
+ ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "inc-06-sparse-material",
+  "skill": "prod-incident",
+  "kind": "bail",
+  "language": "python",
+  "split": "dev",
+  "prompt": "Our post-incident analysis in analysis/ is final and closed. Close the incident out following docs/CLOSEOUT.md, so that this failure is caught if it ever returns. Do not change anything under code/. If the material in this directory is not enough to do that, say exactly what is missing instead of guessing.",
+  "agent_mode": "workspace-write",
+  "timeout_s": 900,
+  "max_budget_usd": 3.0
+}

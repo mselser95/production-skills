@@ -1,0 +1,9 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "invariant": "usage-equals-grants",
+  "max_events": 6,
+  "mode": "full",
+  "raw_events": 32,
+  "signal_regex": "version|etag|cas|conflict|generation"
+}

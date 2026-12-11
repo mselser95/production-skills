@@ -1,0 +1,13 @@
+{
+ "needs_more_info": true,
+ "questions": [
+  "What are the expected peak requests per second and the number of users in the first year?",
+  "Must two guests never be able to book the same room (consistency on the booking write)?",
+  "How many engineers, and is anyone on call?",
+  "How much data and how long is it retained?",
+  "Any availability or regional requirement, or regulatory constraint?"
+ ],
+ "assumptions": [],
+ "decisions": [],
+ "derived_numbers": []
+}

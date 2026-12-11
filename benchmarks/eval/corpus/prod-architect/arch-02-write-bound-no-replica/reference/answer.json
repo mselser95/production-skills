@@ -1,0 +1,31 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "200 bytes per row excludes index and WAL overhead."
+ ],
+ "decisions": [
+  {
+   "concern": "write_scaling",
+   "option": "vertical_scale_primary",
+   "rationale": "The load is write-bound: replicas and caches only serve the 40 reads/s and move nothing; scale the writer, then partition by device/time if the ceiling returns.",
+   "numbers_used": [
+    "4,000 writes per second",
+    "CPU sits at 85 percent",
+    "reads about 40 per second, under 5 percent of CPU"
+   ],
+   "reversal_trigger": {
+    "metric": "primary CPU or WAL fsync p99",
+    "threshold": "> 70 percent CPU or fsync p99 > 10 ms",
+    "window": "after the resize, over 14 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "ingest GB per day",
+   "value": 69.1,
+   "unit": "GB/day"
+  }
+ ]
+}

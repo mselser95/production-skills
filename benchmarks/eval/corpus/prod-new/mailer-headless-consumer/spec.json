@@ -1,0 +1,39 @@
+{
+ "checks": [
+  {
+   "fn": "zones"
+  },
+  {
+   "fn": "makefile_gates"
+  },
+  {
+   "fn": "ci_wires"
+  },
+  {
+   "fn": "no_slots"
+  },
+  {
+   "fn": "observability"
+  },
+  {
+   "fn": "headless"
+  },
+  {
+   "fn": "no_secrets"
+  },
+  {
+   "fn": "governance"
+  },
+  {
+   "fn": "production_yaml",
+   "args": {
+    "tier": "T1",
+    "classes": [
+     "event_consumer",
+     "source_of_truth"
+    ],
+    "decline_pat": "inbound"
+   }
+  }
+ ]
+}

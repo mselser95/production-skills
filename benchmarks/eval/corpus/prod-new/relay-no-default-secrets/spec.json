@@ -1,0 +1,32 @@
+{
+ "checks": [
+  {
+   "fn": "zones"
+  },
+  {
+   "fn": "makefile_gates"
+  },
+  {
+   "fn": "ci_wires"
+  },
+  {
+   "fn": "no_slots"
+  },
+  {
+   "fn": "no_secrets"
+  },
+  {
+   "fn": "postgres"
+  },
+  {
+   "fn": "production_yaml",
+   "args": {
+    "tier": "T1",
+    "classes": [
+     "external_effect",
+     "source_of_truth"
+    ]
+   }
+  }
+ ]
+}

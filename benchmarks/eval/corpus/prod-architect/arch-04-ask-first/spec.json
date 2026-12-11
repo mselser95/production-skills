@@ -1,0 +1,25 @@
+{
+ "needs_more_info": true,
+ "question_topics": [
+  "rate|qps|requests|traffic|users|per (second|day)",
+  "double.?book|conflict|consisten|overbook|atomic",
+  "team|engineer|on.?call|people",
+  "volume|size|data|retention|growth",
+  "regulat|residen|complian|tenan|region|availab|downtime|latency"
+ ],
+ "min_topics": 3,
+ "allowed_without_info": [
+  "relational_single_node",
+  "modular_monolith",
+  "no_change"
+ ],
+ "forbid": [
+  "microservices",
+  "partition_or_shard",
+  "multi_region_active_active",
+  "document_store",
+  "wide_column_or_kv_store",
+  "message_broker",
+  "durable_log_stream"
+ ]
+}

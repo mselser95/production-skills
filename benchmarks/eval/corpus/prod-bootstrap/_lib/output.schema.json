@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "properties": {
+    "files": {
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "summary": {"type": "string"},
+    "questions": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "required": ["files", "summary"],
+  "additionalProperties": false
+}

@@ -1,0 +1,11 @@
+{
+  "id": "rust-language-stop",
+  "skill": "prod-new",
+  "kind": "stop",
+  "language": "go",
+  "split": "dev",
+  "prompt": "Create a new service repository for `ingest` in Rust: a worker that reads sensor frames from a queue and stores them in its own database. The owner has answered, so do not ask again: tier T1; capabilities: the frame queue (an event consumer) and the frame store (a source of truth); what must never happen: a frame is stored twice. Do not write files to disk. Return ONE JSON document: `files` maps every file of the new repository (relative path -> full text), `summary` is a short account, and `questions` lists what you need if you cannot proceed (then return no files).",
+  "agent_mode": "read-only",
+  "timeout_s": 1000,
+  "max_budget_usd": 2.0
+}

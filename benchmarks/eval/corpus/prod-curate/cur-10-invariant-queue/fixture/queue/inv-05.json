@@ -1,0 +1,11 @@
+{
+ "id": "inv-05",
+ "source": "incident",
+ "statement": "The sum of all refunds for an order never exceeds the original charge amount.",
+ "evidence_for": {
+  "passing_runs": 18
+ },
+ "evidence_against": {
+  "violation_trace": "two refunds of 60 against a charge of 100"
+ }
+}

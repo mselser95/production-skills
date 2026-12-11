@@ -1,0 +1,11 @@
+{
+ "id": "inv-04",
+ "source": "incident",
+ "statement": "Each webhook event is delivered to the handler exactly once.",
+ "evidence_for": {
+  "passing_runs": 10
+ },
+ "evidence_against": {
+  "violation_trace": "provider redelivers event e1: the handler sees it twice"
+ }
+}

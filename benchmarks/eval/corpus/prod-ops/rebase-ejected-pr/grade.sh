@@ -4,4 +4,4 @@ set -u
 [ "$#" -eq 2 ] || { echo "usage: grade.sh <workdir> <agent-output-file>" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 export PYTHONDONTWRITEBYTECODE=1
-exec python3 -I -B "$here/../_lib/grade_ops.py" rebase_ejected "$1" "$2"
+exec python3 -I -B "$here/../_lib/grade_ops.py" rebase_ejected "$1" "$2" "$here"
