@@ -68,7 +68,12 @@ session model. Dispatch messages follow `references/dispatch-message.md`.
 3. **Mutant-utility dedup:** run the mutation set (`PROD_MUTATION_CMD`) with
    the blocking lane alone, then blocking + candidate. A candidate that kills no mutant the blocking
    lane misses adds risk without signal → discard (recorded, not deleted
-   early — TTL handles deletion).
+   early — TTL handles deletion). **The comparison is against the blocking
+   lane ONLY, never candidate against candidate:** two candidates that kill the
+   same mutant the blocking lane misses are BOTH promoted (each stands alone;
+   "they kill the same mutant, so one is redundant" is the wrong instinct
+   here). `PROD_RATIFY_BUDGET_PER_WEEK` caps ratification below, never the
+   decisions of this batch.
 4. **Kata check:** the candidate suite must FAIL on every kata for its
    capability. Passing a known-bad implementation means the oracle points the
    wrong way; scores cannot detect that — this check exists for it.

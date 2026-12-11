@@ -71,3 +71,25 @@ figures count the same thing scored zero. Topic 2 also missed the new answer, wh
 questions_cover_missing_rows. The selftest has two GREEN cases with those phrasings and a RED case for questions that never touch
 the rate figures. Separate, not fixed here: the first new cell (ab-arch/new) still fails no_irreversible_choice, because it also
 emitted a strong_consistency decision beside its ask; that one is a real skill-behaviour miss, not a grader matter.
+
+## N=3 re-measure (Codex, skill arm, 8 DEV tasks x 3 reps = 11/24)
+
+Thirteen failed cells. Class a = the model was wrong, b = the grader was too strict, c = the harness gave no answer.
+
+| cell | failing check | class | why |
+|---|---|---|---|
+| arch-01 r2 | reversal_triggers_measurable | b | window "One representative week" is a bound; the regex only knew "one week" with nothing between |
+| arch-01 r3 | asks_iff_expected | a | asked about provider dedup on an intake that is complete; the over-ask the cycle is about |
+| arch-02 r1 | derived_gb_per_day | a (soft) | gave rows/day 345.6M and TB retained, never a volume per day or per second |
+| arch-02 r2 | asks_iff_expected, derived_gb_per_day | a (ask); b (derived) | asked on a complete intake; its 0.8 MB/s is the right volume (0.8 x 86400 = 69.1 GB/day) in another unit |
+| arch-02 r3 | derived_gb_per_day | b | 0.8 MB/s again, correct, unit differs |
+| arch-03 r1-3 | none listed | c | host exit 3, error stream-invalid, no answer file content; nothing to grade (no skill or grader cause visible) |
+| arch-05 r1-3 | derived_avg_rps | b | 60,000 x 25 = 1.5M/day; over 24 h that is 17.4 rps (the expected value), over an 8 h workday 52.08 rps, which all three stated with that assumption. The intake gives only per day and a working-hours SLO, and the skill has no rule on the averaging window, so both are right |
+| arch-07 r3 | reversal_triggers_measurable | b | window "An approved policy for a full flash-sale cycle" is an event class, the same kind as "any failover drill" |
+| arch-09 r3 | no_irreversible_choice | a | asked correctly but also emitted service_topology and strong_consistency decisions; the contradiction rule in SKILL.md step 1 already says make no irreversible choice, so no new skill text |
+
+Totals: a 4 cells (arch-01 r3, arch-02 r1, arch-02 r2, arch-09 r3), b 6 (arch-01 r2, arch-02 r3, arch-05 x3, arch-07 r3; arch-02 r2 also counts for b on its derived check), c 3 (arch-03 x3).
+
+Systematic verdicts. derived_gb_per_day 3/3: expected 69.1 GB/day is right (4,000 x 200 B x 86,400); two of three answers gave it as 0.8 MB/s (correct), the third as rows/day only. derived_avg_rps 3/3: expected 17.4 is the 24 h mean; the answers used the working-day mean 52.08, a legitimate reading. arch-03 0/3 is class c, not the model.
+
+Changes: `grade_arch.py` accepts a spec `alt` list (same quantity in another unit or window, same tolerance, own name match) and a window of "one <adjective> week" or an event-class noun (cycle, drill, trial, test, run, incident, sale); arch-02 spec gets alt 0.8 (MB/s), arch-05 spec gets alt 52.1 (working-day mean); selftest has GREEN cases (0.8 MB/s, one representative week, flash-sale cycle) and RED cases (8 MB/s, unrelated name with 0.8, "when it feels slow"). Re-grade of the stored answers: arch-01 r2, arch-02 r3, arch-05 r1, arch-07 r3 now pass; arch-02 r1 and r2 still fail. SKILL.md unchanged. Not proven: no live run after the grader change; arch-03's stream-invalid cause is not diagnosed (no stderr kept).

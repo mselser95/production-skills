@@ -3,11 +3,10 @@
 #  - bash rules (scripts/kafka-check.sh, run with --skip-conf): ONE shared tree, swap one file, run, restore, final control.
 #  - python rules (kafka_conf.py: conf, compose, entrypoint, mounts; kafka_topics.py: topics, drift): scripts/tests/kafka_selftest.py,
 #    ONE process, a control before every mutant.
-# Hermetic, no docker, no network. Needs bash >= 4, python3 + PyYAML (the CI image has both).
+# Hermetic, no docker, no network. Runs under bash 3.2 (macOS /bin/bash) and newer; needs python3 + PyYAML (the CI image has both).
 # TESTS: candidate (pinning: false); TTL 2027-06-30; guards the module's static invariants.
 set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
-if ((BASH_VERSINFO[0] < 4)); then echo "kafka-check-selftest: needs bash >= 4 (running $BASH_VERSION); brew install bash" >&2; exit 2; fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/kafka-selftest.XXXXXX")" || exit 2
@@ -48,18 +47,19 @@ keep() { # keep <relfile> <from> <to>: a LEGITIMATE edit; the check must stay gr
   sub1_ "$c" "$2" "$3"; printf '%s\n' "$REPLY" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"
   if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN ok-edit ($1: ${2:0:40})"; pass=$((pass + 1)); else echo "FALSE-RED ($1): ${out:0:200}"; fail=$((fail + 1)); fi
 }
+bkn=()   # files saved by two(): name i is kept at $work/bk.i (parallel to an associative array, which bash 3.2 lacks)
+bkhas_() { local i; for ((i = 0; i < ${#bkn[@]}; i++)); do [[ ${bkn[i]} == "$1" ]] && return 0; done; return 1; }
 two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, applied in order, restored after; ok = the check stays green, RULE = it must report that rule
-  local want="$1" label="$2" out c f; shift 2; local -a fl=()
+  local want="$1" label="$2" out c f i; shift 2; local -a fl=()
   reg_ "$want  ($label)" || return 0
-  while (($#)); do f="$t/kafka/$1"; [[ -n ${bk[$1]:-} ]] || { cp "$f" "$work/bk.${#bk[@]}"; bk[$1]="$work/bk.${#bk[@]}"; }; fl+=("$1")
+  while (($#)); do f="$t/kafka/$1"; bkhas_ "$1" || { cp "$f" "$work/bk.${#bkn[@]}"; bkn+=("$1"); }; fl+=("$1")
     c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); shift 3; continue; }
     sub1_ "$c" "$2" "$3"; printf '%s\n' "$REPLY" >"$f"; shift 3; done
-  out="$(chk --skip-conf)"; for f in "${!bk[@]}"; do cp "${bk[$f]}" "$t/kafka/$f"; done; bk=()
+  out="$(chk --skip-conf)"; for ((i = 0; i < ${#bkn[@]}; i++)); do cp "$work/bk.$i" "$t/kafka/${bkn[i]}"; done; bkn=()
   if [[ $want == ok ]]; then
     if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN $label"; pass=$((pass + 1)); else echo "FALSE-RED ($label): ${out:0:200}"; fail=$((fail + 1)); fi
   elif grep -q "^FAIL $want:" <<<"$out"; then echo "RED   $want  ($label)"; pass=$((pass + 1)); else echo "NOT-RED $want ($label): ${out:0:200}"; fail=$((fail + 1)); fi
 }
-declare -A bk=()
 once() { # once <relfile> <from> <to> <regex>: after the edit exactly ONE finding line matches <regex> (one finding per alert, not per case)
   local f="$t/kafka/$1" out c n; reg_ "ONCE $4" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); return; }
   sub1_ "$c" "$2" "$3"; printf '%s\n' "$REPLY" >"$f"; out="$(chk --skip-conf)"; cp "$work/orig" "$f"

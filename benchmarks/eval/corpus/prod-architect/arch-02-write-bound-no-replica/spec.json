@@ -24,7 +24,13 @@
    "label": "gb_per_day",
    "name": "day|daily|gb|volume|ingest",
    "approx": 69.1,
-   "tol": 0.15
+   "tol": 0.15,
+   "alt": [
+    {
+     "name": "mb/?s|mb per s(ec)?|megabytes? per second",
+     "approx": 0.8
+    }
+   ]
   }
  ]
 }

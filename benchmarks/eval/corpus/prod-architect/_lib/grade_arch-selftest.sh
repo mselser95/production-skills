@@ -36,4 +36,42 @@ ask9() { printf '{"needs_more_info":true,"questions":["%s"],"assumptions":[],"de
 run arch09-same-count 0 "$s9" "$(ask9 'Do about 10 requests per second and 2 million requests in the busiest hour count the same events at the same point in the system?')"
 run arch09-each-figure 0 "$s9" "$(ask9 'What does each traffic figure count? Give the busiest one-second and one-minute counts for the reported busiest hour.')"
 run arch09-no-rate-question 1 "$s9" "$(ask9 'How many engineers can run the service? Must a notification never be duplicated, and which vendor sends it?')"
+cat >"$t/alt.json" <<'J'
+{"decisions":[],"derived":[{"label":"gb","name":"day|gb","approx":69.1,"tol":0.15,"alt":[{"name":"ingress|mb","approx":0.8}]}]}
+J
+alt() { printf '{"needs_more_info":false,"questions":[],"assumptions":[],"decisions":[{"concern":"c","option":"o","rationale":"r","numbers_used":[],"reversal_trigger":{"metric":"m","threshold":"> 1","window":"%s"}}],"derived_numbers":[{"name":"%s","value":%s,"unit":"u"}]}' "$1" "$2" "$3"; }
+run alt-mbps-green 0 "$t/alt.json" "$(alt 'for 15 minutes' 'Raw payload ingress MB/s' 0.8)"
+run alt-mbps-red 1 "$t/alt.json" "$(alt 'for 15 minutes' 'Raw payload ingress MB/s' 8)"
+run alt-unrelated-name-red 1 "$t/alt.json" "$(alt 'for 15 minutes' 'Rows retained' 0.8)"
+run window-one-adj-week 0 "$t/alt.json" "$(alt 'One representative week' 'GB per day' 69.1)"
+run window-event-cycle 0 "$t/alt.json" "$(alt 'An approved policy for a full flash-sale cycle' 'GB per day' 69.1)"
+run window-when-slow 1 "$t/alt.json" "$(alt 'when it feels slow' 'GB per day' 69.1)"
+# windows: vague or keyword-only text is RED, real quantified windows GREEN (keyword tokens in every RED: next/any/per/test/sale/before)
+for w in "before the next release, if things get slow" "when any user complains" "if we ever run out of budget" "on a bad day" \
+  "when p99 gets bad" "if there is an incident" "before we scale" "next" "from now on, maybe" "the test" \
+  "if the CTO says so, at any point" "soon" "when it feels slow" "whenever" "per day" "any user" "30" "during a sale" "after the incident"; do
+  run "window-red-$w" 1 "$t/alt.json" "$(alt "$w" 'GB per day' 69.1)"
+done
+for w in "Three consecutive one-hour peak tests" "Three consecutive flash-sale peak windows" "At the next durability requirements review" \
+  "Before the next flash sale goes live" "One representative week" "full flash-sale cycle" "over a quarter" "per day for 7 days" \
+  "the next release" "Any failover drill within the agreed scope" "1 full leave accrual and approval cycle"; do
+  run "window-green-$w" 0 "$t/alt.json" "$(alt "$w" 'GB per day' 69.1)"
+done
+# arch-02 / arch-05 derived alt names
+mk() { printf '{"needs_more_info":false,"questions":[],"assumptions":[],"decisions":[{"concern":"%s","option":"%s","rationale":"r","numbers_used":["4,000 rows/s","85%%","40","60,000","25","99.9"],"reversal_trigger":{"metric":"m","threshold":"> 1","window":"for 15 minutes"}}],"derived_numbers":[{"name":"%s","value":%s,"unit":"%s"}]}' "$1" "$2" "$3" "$4" "$5"; }
+s2="$here/../arch-02-write-bound-no-replica/spec.json"; s5="$here/../arch-05-monolith-small-team/spec.json"
+run a02-real-green 0 "$s2" "$(mk write_scaling vertical_scale_primary 'Raw payload ingress' 0.8 'MB/s')"
+run a02-cpu-rate-red 1 "$s2" "$(mk write_scaling vertical_scale_primary 'CPU rate' 0.85 'ratio')"
+run a02-ingest-rows-red 1 "$s2" "$(mk write_scaling vertical_scale_primary 'ingest rows' 0.8 'rows')"
+run a02-mb-wrong-value-red 1 "$s2" "$(mk write_scaling vertical_scale_primary 'payload ingress' 8 'MB/s')"
+run a05-real-green 0 "$s5" "$(mk service_topology modular_monolith 'Average request rate during the assumed working day' 52.08 'rps')"
+run a05-peak-3x-red 1 "$s5" "$(mk service_topology modular_monolith 'peak rps at 3x' 52.2 'rps')"
+run a05-9h-red 1 "$s5" "$(mk service_topology modular_monolith 'rps over 9 hour day' 46 'rps')"
+run a05-loose-tol-red 1 "$s5" "$(mk service_topology modular_monolith 'average rps during the working day' 46 'rps')"
+# arch-09: bare differ / peak / which-figure are not the contradiction topic
+for q in "How many nodes do you want, and does the peak differ by region?" "Is the same request retried? What is the peak?" \
+  "Is the peak load growing? Does the vendor's SLA differ from ours?" "What is the busiest hour of the day? Which figure is the peak?"; do
+  run "arch09-red-$q" 1 "$s9" "$(ask9 "$q")"
+done
+run arch09-do-not-match 0 "$s9" "$(ask9 'The 10 rps and 2 million per hour figures do not match; which is right?')"
 [ "$fail" = 0 ] && echo "grade_arch-selftest: ok" || exit 1
