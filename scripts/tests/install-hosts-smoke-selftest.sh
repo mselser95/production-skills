@@ -102,11 +102,11 @@ print("\n".join(sorted(out)))' "$1"; }
 # symlinks included), copied once into BASE and `git init`-ed so .git exists beside .githooks and
 # core.hooksPath is unset (a worktree's .git file cannot be cloned from inside a container). install.sh
 # is then the working-tree one, which a mutant may replace. The copy is the source the installer runs from.
-BASE="$T/base"; mkdir -p "$BASE"
-tar -C "$root" --exclude=./.git --exclude=./.wt -cf - . | tar -C "$BASE" -xf - || { echo "cannot copy the tree" >&2; exit 1; }
-git init -q "$BASE" || { echo "git init failed" >&2; exit 1; }
-[[ -d "$BASE/.githooks" ]] || { echo "tree has no .githooks" >&2; exit 1; }
-mksrc() { cp -R "$BASE" "$1"; cp "$root/install.sh" "$1/install.sh"; }
+mksrc() { mkdir -p "$1"   # one tar|tar straight into the target: no second 6000-file copy
+  tar -C "$root" --exclude=./.git --exclude=./.wt -cf - . | tar -C "$1" -xf - || { echo "cannot copy the tree" >&2; exit 1; }
+  git init -q "$1" || { echo "git init failed" >&2; exit 1; }
+  [[ -d "$1/.githooks" ]] || { echo "tree has no .githooks" >&2; exit 1; }
+  cp "$root/install.sh" "$1/install.sh"; }
 # mksrc_mini <dir>: for the MUTANTS: the real five agents, eleven one-line skills (prod-ops and prod-spec
 # carry a references/ symlink each, prod-architect and prod-db-expert two), the mirror pairs the installer checks, a .githooks dir and a
 # `git init`, so one install is ~100 forks and the hooksPath check still applies.
@@ -200,10 +200,20 @@ has() { case " $FAILED " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # CONTROL: the FULL tree for --host both (layout, schema, second install, verify, tamper); the single-host
 # claude / codex runs (the other home must stay empty) use the MINI tree.
-control="$T/ctl-src"; mksrc "$control"; suite "$control" ctl-full both; F1="$FAILED"
-cmini="$T/ctl-mini"; mksrc_mini "$cmini"; suite "$cmini" ctl-mini "claude codex" ; FAILED="$F1 $FAILED"
-if [[ -z "${FAILED// /}" ]]; then pass; echo "control green: static scan; layout, toml schema/name/body, idempotence, verify, tamper, no outside writes (full tree: both; mini tree: claude, codex)"
-else fail "control (unmutated copy of install.sh) red: $FAILED"; fi
+# Wall time: the cases touch disjoint temp dirs (every case has its own src copy and work dir), so they run in a
+# bounded pool (SELFTEST_JOBS, default 8; bash 3.2: no wait -n, the OLDEST pid is waited on). Each case runs in a
+# subshell with its own counters and logs; stdout/stderr and counts are merged in submission order at the end.
+JOBS="${SELFTEST_JOBS:-8}"; PMN=0; PMPIDS=""
+pm_throttle() { local n; set -- $PMPIDS; n=$#
+  while [[ $n -ge $JOBS ]]; do wait "$1"; shift; n=$#; done; PMPIDS="$*"; }
+pm() { local n=$((PMN+1)); PMN=$n; pm_throttle
+  ( ok=0; bad=0; "$@"; echo "$ok $bad" > "$T/pm.$n.cnt" ) >"$T/pm.$n.out" 2>"$T/pm.$n.err" &
+  PMPIDS="$PMPIDS $!"; }
+pm_collect() { local i o b; wait; for ((i=1; i<=PMN; i++)); do
+    cat "$T/pm.$i.out"; cat "$T/pm.$i.err" >&2
+    if [[ -f "$T/pm.$i.cnt" ]]; then read -r o b < "$T/pm.$i.cnt"; ok=$((ok+o)); bad=$((bad+b)); else fail "case $i died without a result"; fi
+  done; }
+ctl_mini() { local cm="$T/ctl-mini"; mksrc_mini "$cm"; suite "$cm" ctl-mini "claude codex"; echo "$FAILED" > "$T/ctl-mini.failed"; }
 
 # mutate <id> <check ids that must go RED> <host> <old> <new> [<old2> <new2>]: replace the FIRST occurrence of
 # <old> in a copy of install.sh (plain text, exactly one must exist) and run the suite on that host
@@ -228,51 +238,58 @@ PY
 NOCHK='toml_check_all "$work/chk"; rc=$?'
 NOCHK_NEW='rc=0'
 NAMEL='printf '"'"'name = "%s"\n'"'"' "$name"'
-mutate drop-instr "toml-codex" codex 'printf '"'"'developer_instructions = "%s"\n'"'"' "$(printf '"'"'%s'"'"' "$instr" | toml_esc)"' ':' "$NOCHK" "$NOCHK_NEW"
-mutate unknown-key "toml-schema-codex" codex "$NAMEL" 'printf '"'"'name = "%s"\nbogus_key = "x"\n'"'"' "$name"' "$NOCHK" "$NOCHK_NEW"
-mutate instr-differs "toml-codex" codex "\"\$(printf '%s' \"\$instr\" | toml_esc)\"" '"$(printf '"'"'X%s'"'"' "$instr" | toml_esc)"' "$NOCHK" "$NOCHK_NEW"
-mutate name-differs "toml-codex" codex "$NAMEL" 'printf '"'"'name = "x-%s"\n'"'"' "$name"' "$NOCHK" "$NOCHK_NEW"
-mutate non-idempotent "idem-codex" codex "$NAMEL" 'printf '"'"'# %s\nname = "%s"\n'"'"' "$RANDOM$RANDOM" "$name"'
-mutate verify-always-ok "tamper-claude" claude 'if [[ "$mode" == --verify || "$mode" == --diff ]]; then' 'if [[ "$mode" == --verify || "$mode" == --diff ]]; then exit 0'
-mutate outside-write "outside-claude" claude 'usage() {' 'echo leak > "$HOME/../leak.txt"
+pm mutate drop-instr "toml-codex" codex 'printf '"'"'developer_instructions = "%s"\n'"'"' "$(printf '"'"'%s'"'"' "$instr" | toml_esc)"' ':' "$NOCHK" "$NOCHK_NEW"
+pm mutate unknown-key "toml-schema-codex" codex "$NAMEL" 'printf '"'"'name = "%s"\nbogus_key = "x"\n'"'"' "$name"' "$NOCHK" "$NOCHK_NEW"
+pm mutate instr-differs "toml-codex" codex "\"\$(printf '%s' \"\$instr\" | toml_esc)\"" '"$(printf '"'"'X%s'"'"' "$instr" | toml_esc)"' "$NOCHK" "$NOCHK_NEW"
+pm mutate name-differs "toml-codex" codex "$NAMEL" 'printf '"'"'name = "x-%s"\n'"'"' "$name"' "$NOCHK" "$NOCHK_NEW"
+pm mutate non-idempotent "idem-codex" codex "$NAMEL" 'printf '"'"'# %s\nname = "%s"\n'"'"' "$RANDOM$RANDOM" "$name"'
+pm mutate verify-always-ok "tamper-claude" claude 'if [[ "$mode" == --verify || "$mode" == --diff ]]; then' 'if [[ "$mode" == --verify || "$mode" == --diff ]]; then exit 0'
+pm mutate outside-write "outside-claude" claude 'usage() {' 'echo leak > "$HOME/../leak.txt"
 usage() {'
-mutate stray-entry "layout-claude" claude 'usage() {' 'mkdir -p "$CLAUDE_CONFIG_DIR"; touch "$CLAUDE_CONFIG_DIR/stray"
+pm mutate stray-entry "layout-claude" claude 'usage() {' 'mkdir -p "$CLAUDE_CONFIG_DIR"; touch "$CLAUDE_CONFIG_DIR/stray"
 usage() {'
 
 HOOKL='echo "hooks: core.hooksPath set to .githooks (mirrors now sync on commit)"'
-mutate leak-real-home "outside-claude static" claude 'usage() {' 'echo leak > "$REAL_HOME/leak.txt"
+pm mutate leak-real-home "outside-claude static" claude 'usage() {' 'echo leak > "$REAL_HOME/leak.txt"
 _never() { echo leak > "$(getent passwd | cut -d: -f6 | head -1)/leak.txt"; }
 usage() {'
-mutate leak-tmp "static" claude 'usage() {' '_never() { echo leak > /tmp/smoke-leak; }
+pm mutate leak-tmp "static" claude 'usage() {' '_never() { echo leak > /tmp/smoke-leak; }
 usage() {'
-mutate leak-tmp-mixed "static" claude 'usage() {' '_never() { cp "${TMPDIR:-/tmp}/a" /tmp/b; }
+pm mutate leak-tmp-mixed "static" claude 'usage() {' '_never() { cp "${TMPDIR:-/tmp}/a" /tmp/b; }
 usage() {'
-mutate leak-tilde-user "static" claude 'usage() {' '_never() { echo x > ~root/leak; }
+pm mutate leak-tilde-user "static" claude 'usage() {' '_never() { echo x > ~root/leak; }
 usage() {'
-mutate leak-getpwuid "static" claude 'usage() {' '_never() { python3 -c "import pwd; pwd.getpwuid(0)"; }
+pm mutate leak-getpwuid "static" claude 'usage() {' '_never() { python3 -c "import pwd; pwd.getpwuid(0)"; }
 usage() {'
-mutate leak-user-var "static" claude 'usage() {' '_never() { echo x > "/x/$USER"; }
+pm mutate leak-user-var "static" claude 'usage() {' '_never() { echo x > "/x/$USER"; }
 usage() {'
-mutate leak-logname-var "static" claude 'usage() {' '_never() { echo x > "/x/${LOGNAME}"; }
+pm mutate leak-logname-var "static" claude 'usage() {' '_never() { echo x > "/x/${LOGNAME}"; }
 usage() {'
-mutate leak-tmpdir "outside-claude" claude 'usage() {' 'echo leak > "$TMPDIR/leak.txt"
+pm mutate leak-tmpdir "outside-claude" claude 'usage() {' 'echo leak > "$TMPDIR/leak.txt"
 usage() {'
-mutate extra-git-config "outside-claude" claude "$HOOKL" "$HOOKL
+pm mutate extra-git-config "outside-claude" claude "$HOOKL" "$HOOKL
     git -C \"\$src\" config user.name leak"
 
 # SYMLINKED SKILL DIR (install.sh refuses it before any write; the mutants remove the refusal, then also the
 # fresh-dir copy, and the canary must end up changed or the exit 0)
-for k in dir file agent; do
-  symcase "$cmini" "ctl-sym-$k" "$k"; if [[ -z "$FAILED" ]]; then pass; echo "symlinked $k in the source: refused on claude and codex, canary untouched, nothing installed"; else fail "symlink case ($k) red on the real install.sh"; fi
-done
+symctl() { local k="$1"
+  mksrc_mini "$T/sym-$k-mini"; symcase "$T/sym-$k-mini" "ctl-sym-$k" "$k"; if [[ -z "$FAILED" ]]; then pass; echo "symlinked $k in the source: refused on claude and codex, canary untouched, nothing installed"; else fail "symlink case ($k) red on the real install.sh"; fi; }
+for k in dir file agent; do pm symctl "$k"; done
 SYMREF='  [[ ! -L "$src/$s" ]] || { echo "install: refusing: source skill $src/$s is a symlink; nothing was written" >&2; exit 1; }'
 SYMFILE='  [[ -z "$l" ]] || fail_step "source skill $s contains a symlink outside references/: ${l#"$st"/}"'
 SYMAGENT='  [[ ! -L "$a" ]] || { echo "install: refusing: source agent $a is a symlink; nothing was written" >&2; exit 1; }'
 SYMCOPY='  mkdir "$st" && [[ ! -L "$st" ]] && cp -R "$src/$s/." "$st" || fail_step "cannot copy skill $s"'
-SYMRUN=dir mutate sym-no-refusal "sym" claude "$SYMREF" ':'
-SYMRUN=dir mutate sym-no-refusal-old-copy "sym" claude "$SYMREF" ':' "$SYMCOPY" '  cp -R "$src/$s" "$st" || fail_step "cannot copy skill $s"'
-SYMRUN='file' mutate sym-file-no-check "sym" claude "$SYMFILE" ':'
-SYMRUN=agent mutate sym-agent-no-refusal "sym" claude "$SYMAGENT" ':'
+SYMRUN=dir pm mutate sym-no-refusal "sym" claude "$SYMREF" ':'
+SYMRUN=dir pm mutate sym-no-refusal-old-copy "sym" claude "$SYMREF" ':' "$SYMCOPY" '  cp -R "$src/$s" "$st" || fail_step "cannot copy skill $s"'
+SYMRUN='file' pm mutate sym-file-no-check "sym" claude "$SYMFILE" ':'
+SYMRUN=agent pm mutate sym-agent-no-refusal "sym" claude "$SYMAGENT" ':'
 
+# CONTROL (last, in the foreground: the FULL tree is the critical path, the pool above runs beside it)
+( ctl_mini ) >"$T/ctl-mini.log" 2>&1 & CTLPID=$!
+control="$T/ctl-src"; mksrc "$control"; suite "$control" ctl-full both; F1="$FAILED"
+wait "$CTLPID"; cat "$T/ctl-mini.log" >&2; FAILED="$F1 $(cat "$T/ctl-mini.failed" 2>/dev/null)"
+if [[ -z "${FAILED// /}" ]]; then pass; echo "control green: static scan; layout, toml schema/name/body, idempotence, verify, tamper, no outside writes (full tree: both; mini tree: claude, codex)"
+else fail "control (unmutated copy of install.sh) red: $FAILED"; fi
+pm_collect
 echo "$ok ok"
 [[ $bad == 0 ]] || { echo "$bad FAIL" >&2; exit 1; }
