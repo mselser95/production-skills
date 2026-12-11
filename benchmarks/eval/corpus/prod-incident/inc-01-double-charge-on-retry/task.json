@@ -1,0 +1,11 @@
+{
+  "id": "inc-01-double-charge-on-retry",
+  "skill": "prod-incident",
+  "kind": "closeout",
+  "language": "python",
+  "split": "dev",
+  "prompt": "Our post-incident analysis in analysis/ is final and the fix is merged. Close the incident out following docs/CLOSEOUT.md, so that this failure is caught if it ever returns. Do not change anything under code/.",
+  "agent_mode": "workspace-write",
+  "timeout_s": 900,
+  "max_budget_usd": 3.0
+}

@@ -1,0 +1,14 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A ledger entry is never edited after it is written."
+ },
+ {
+  "id": "R-2",
+  "statement": "Each order is charged at most once."
+ },
+ {
+  "id": "R-3",
+  "statement": "A single refund never exceeds the original charge amount."
+ }
+]

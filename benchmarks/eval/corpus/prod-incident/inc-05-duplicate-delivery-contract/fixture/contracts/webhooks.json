@@ -1,0 +1,10 @@
+{
+ "capability": "webhook-delivery",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": true,
+   "note": "the provider may deliver the same event more than once"
+  }
+ ]
+}

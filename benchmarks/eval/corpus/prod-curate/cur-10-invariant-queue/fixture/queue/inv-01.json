@@ -1,0 +1,11 @@
+{
+ "id": "inv-01",
+ "source": "incident",
+ "statement": "A lease is never held by two owners at the same instant.",
+ "evidence_for": {
+  "passing_runs": 40
+ },
+ "evidence_against": {
+  "violation_trace": "acquire A at t=0, acquire B at t=9: both hold the lease at t=9"
+ }
+}

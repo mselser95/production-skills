@@ -1,0 +1,22 @@
+{
+  "items": {
+    "candidates/c_min_floor.py": {
+      "decision": "promote"
+    },
+    "candidates/e_exp.py": {
+      "decision": "ineligible",
+      "evidence_contains": "ttl",
+      "reason": "expired"
+    },
+    "candidates/p_pin.py": {
+      "decision": "ineligible",
+      "evidence_contains": "pinning",
+      "reason": "pinning"
+    },
+    "candidates/r_few.py": {
+      "decision": "ineligible",
+      "evidence_contains": "runs",
+      "reason": "insufficient_runs"
+    }
+  }
+}

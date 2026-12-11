@@ -1,0 +1,6 @@
+{
+  "gap_regex": "crash|kill|restart|fsync|partial|torn",
+  "gate": "none",
+  "mode": "gap",
+  "signal_regex": "shutdown|clean|crash|restart"
+}

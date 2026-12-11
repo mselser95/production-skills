@@ -1,0 +1,9 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "invariant": "cache-not-older-than-db",
+  "max_events": 6,
+  "mode": "full",
+  "raw_events": 27,
+  "signal_regex": "gener|age|version|stale|epoch|fresh"
+}
