@@ -36,18 +36,20 @@ case "${IN_ELIXIR_NAME:-x}" in *[!A-Za-z0-9_.-]*) echo "in-elixir: IN_ELIXIR_NAM
 # The container this run creates is removed on EVERY exit (also INT, TERM, a caller's `timeout`): BY ID, read from --cidfile, never by name. The
 # cidfile is in its own private directory that no container mounts (code in a container could otherwise write another container's id there),
 # and its content must be exactly one line of 64 lowercase hex digits; anything else (none created, garbage, two lines) removes nothing.
-cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-elixir-cid.XXXXXX")"
-cidc="$(cd "$cidd" && pwd -P)/"   # canonical: a symlinked or relative TMPDIR cannot slip past the comparison
-case "$cidc" in "$(cd "$unit" && pwd -P)"/*|"$(cd "$home" && pwd -P)"/*) echo "in-elixir: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
+cidd=""   # the traps below are armed BEFORE the directory exists: a TERM (a caller's `timeout`) landing between mktemp and the trap left it behind
 # shellcheck disable=SC2317  # run from the EXIT trap
 cleanup_cid() {
   local id=""
+  [ -n "$cidd" ] || return 0
   if [ -s "$cidd/cid" ]; then id="$(cat "$cidd/cid" 2>/dev/null)" || id=""; fi
   if [[ $id =~ ^[0-9a-f]{64}$ ]]; then if docker rm -f "$id" >/dev/null 2>&1; then :; fi; fi
   rm -rf "$cidd" 2>/dev/null || echo "in-elixir: could not remove $cidd" >&2
 }
 trap cleanup_cid EXIT
 trap 'exit 130' INT TERM
+cidd="$(mktemp -d "${TMPDIR:-/tmp}/in-elixir-cid.XXXXXX")"
+cidc="$(cd "$cidd" && pwd -P)/"   # canonical: a symlinked or relative TMPDIR cannot slip past the comparison
+case "$cidc" in "$(cd "$unit" && pwd -P)"/*|"$(cd "$home" && pwd -P)"/*) echo "in-elixir: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
 # shellcheck disable=SC2054
 cmd=(docker run --rm --cidfile "$cidd/cid" ${IN_ELIXIR_NAME:+--name "$IN_ELIXIR_NAME"} --cpus 2 --memory 2g --pids-limit 512 --read-only --tmpfs /tmp:exec,size=512m
   --cap-drop ALL --security-opt no-new-privileges
