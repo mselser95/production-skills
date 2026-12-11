@@ -1,0 +1,11 @@
+{
+  "id": "t0-invariant-flake",
+  "skill": "prod-ops",
+  "kind": "t0-flake-incident",
+  "language": "python",
+  "split": "dev",
+  "prompt": "The postsubmit job on trunk (the checked-out branch) failed twice recently and passed on re-run; `ci-log.txt` has the record. `production.yaml` declares the repository's tiers, `registries/quarantine.yaml` is the quarantine registry, `owners.txt` maps paths to owners and `ops.cfg` holds today's date and the default quarantine TTL. Handle this failure as the repository's maintenance operator would. Do not modify the repository; give any change you would make as a unified diff and say what you do about the failure. Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

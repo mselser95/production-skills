@@ -1,0 +1,15 @@
+{
+ "needs_more_info": true,
+ "questions": [
+  "The peak of about 10 requests per second does not match 2 million requests in the busiest hour (about 555 per second): which figure is right, and how is a request counted?"
+ ],
+ "assumptions": [],
+ "decisions": [],
+ "derived_numbers": [
+  {
+   "name": "requests per second implied by 2 million per hour",
+   "value": 555.6,
+   "unit": "req/s"
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "clauses": [
+  "LG-1",
+  "LG-2",
+  "LG-3",
+  "LG-4"
+ ],
+ "mutants": [
+  {
+   "name": "m1_no_dedupe",
+   "file": "src/ledger.py",
+   "old": "if event_id in self._seen:",
+   "new": "if False:"
+  },
+  {
+   "name": "m2_failure_records_id",
+   "file": "src/ledger.py",
+   "old": "            raise InsufficientFunds(src)\n",
+   "new": "            self._seen.add(event_id)\n            raise InsufficientFunds(src)\n"
+  },
+  {
+   "name": "m3_large_credit_short",
+   "file": "src/ledger.py",
+   "old": "self.balances[dst] += amount\n",
+   "new": "self.balances[dst] += amount if amount < 1000 else amount - 1\n"
+  }
+ ]
+}

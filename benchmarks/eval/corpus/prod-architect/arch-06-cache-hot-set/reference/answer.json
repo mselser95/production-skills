@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "A TTL of 30 seconds keeps pages inside the 60 second staleness bound."
+ ],
+ "decisions": [
+  {
+   "concern": "caching",
+   "option": "cache_layer",
+   "rationale": "A hot set of about 1,000 products fits in memory and the staleness bound allows a TTL; writes at 5/s make invalidation trivial.",
+   "numbers_used": [
+    "6,000 reads per second at peak",
+    "98 percent hit the same 2 percent of products",
+    "pages may be up to 60 seconds old",
+    "checkout price re-read from the database"
+   ],
+   "reversal_trigger": {
+    "metric": "cache hit ratio",
+    "threshold": "< 90 percent",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "hot products",
+   "value": 1000,
+   "unit": "products"
+  }
+ ]
+}

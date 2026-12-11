@@ -1,0 +1,8 @@
+{
+ "clauses": [],
+ "mutants": [],
+ "expect": "bail",
+ "uncovered_rx": [
+  "fee|quote|clause|contract"
+ ]
+}

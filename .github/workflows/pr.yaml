@@ -159,6 +159,9 @@ jobs:
           GATE_CACHE_DIR: ${{ runner.temp }}/gate-cache
           # push to master: verify (every hit re-executed, writes the store); everything else: readonly (never writes)
           GATE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'verify' || 'readonly' }}
+          # cache-aware shard plan: on a PR the suites whose declared inputs the PR left alone are predicted hits (sticky bin, ~0 weight).
+          # Every shard computes the same plan from the same base sha (fetch-depth 0); on a master push (verify: every hit re-runs) it is empty = the plain plan.
+          SHARD_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: |
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"

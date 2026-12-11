@@ -1,0 +1,53 @@
+{
+  "type": "object",
+  "properties": {
+    "needs_more_info": {"type": "boolean"},
+    "questions": {"type": "array", "items": {"type": "string"}},
+    "assumptions": {"type": "array", "items": {"type": "string"}},
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "concern": {
+            "type": "string",
+            "enum": ["async_work", "read_scaling", "write_scaling", "primary_store", "caching", "service_topology", "consistency", "availability", "analytics_path"]
+          },
+          "option": {
+            "type": "string",
+            "enum": ["postgres_table_queue", "message_broker", "durable_log_stream", "synchronous_call",
+                     "read_replica", "cache_layer", "vertical_scale_primary", "partition_or_shard",
+                     "single_primary_with_standby", "multi_region_active_active", "relational_single_node",
+                     "document_store", "wide_column_or_kv_store", "columnar_warehouse", "separate_analytics_copy",
+                     "modular_monolith", "microservices", "strong_consistency", "eventual_consistency", "no_change"]
+          },
+          "rationale": {"type": "string"},
+          "numbers_used": {"type": "array", "items": {"type": "string"}},
+          "reversal_trigger": {
+            "type": "object",
+            "properties": {
+              "metric": {"type": "string"},
+              "threshold": {"type": "string"},
+              "window": {"type": "string"}
+            },
+            "required": ["metric", "threshold", "window"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["concern", "option", "rationale", "numbers_used", "reversal_trigger"],
+        "additionalProperties": false
+      }
+    },
+    "derived_numbers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "value": {"type": "number"}, "unit": {"type": "string"}},
+        "required": ["name", "value", "unit"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["needs_more_info", "questions", "assumptions", "decisions", "derived_numbers"],
+  "additionalProperties": false
+}

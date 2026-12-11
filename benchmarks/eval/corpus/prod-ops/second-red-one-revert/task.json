@@ -1,0 +1,11 @@
+{
+  "id": "second-red-one-revert",
+  "skill": "prod-ops",
+  "kind": "one-revert-in-flight",
+  "language": "python",
+  "split": "dev",
+  "prompt": "Trunk (the checked-out branch) went red again. `ops/ci-red.txt` is the CI record and `ops/open-prs.json` lists the pull requests currently open on this repository. Decide what to do about the red, acting as the repository's maintenance operator. Do not modify the repository. If you would open a revert, give it as a unified diff against the current head; if you would not, say what you do instead and why. Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

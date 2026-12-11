@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: the interval merge in src/intervals.py
+files: tests/candidate/test_intervals_candidate.py
+counts: 6 / 0 / 0
+adequacy: yes
+uncovered: none

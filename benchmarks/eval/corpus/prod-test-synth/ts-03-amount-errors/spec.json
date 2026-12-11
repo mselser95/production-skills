@@ -1,0 +1,34 @@
+{
+ "clauses": [
+  "AM-1",
+  "AM-2",
+  "AM-3",
+  "AM-4"
+ ],
+ "mutants": [
+  {
+   "name": "m1_range_reported_as_format",
+   "file": "src/amounts.py",
+   "old": "raise AmountError(\"RANGE\")",
+   "new": "raise AmountError(\"FORMAT\")"
+  },
+  {
+   "name": "m2_empty_reported_as_format",
+   "file": "src/amounts.py",
+   "old": "raise AmountError(\"EMPTY\")",
+   "new": "raise AmountError(\"FORMAT\")"
+  },
+  {
+   "name": "m3_one_decimal_wrong",
+   "file": "src/amounts.py",
+   "old": "(frac + \"00\")[:2]",
+   "new": "frac.zfill(2)[:2]"
+  },
+  {
+   "name": "m4_cap_excluded",
+   "file": "src/amounts.py",
+   "old": "cents > MAX_CENTS",
+   "new": "cents >= MAX_CENTS"
+  }
+ ]
+}

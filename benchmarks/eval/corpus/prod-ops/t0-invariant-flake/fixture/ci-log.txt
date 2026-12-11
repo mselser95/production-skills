@@ -1,0 +1,3 @@
+postsubmit `unit` on trunk, last 12 runs: 10 green, 2 red (different commits), same test both times:
+  FAIL: test_total_is_conserved_under_concurrent_transfers (tests.invariants.test_conservation)
+Both reds went green on a plain re-run.
