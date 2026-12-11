@@ -8,7 +8,8 @@
 // change the declarative data a later migration reads, and DELETED when the last migration has run (or one has thrown).
 (() => {
   const fs = require("fs");
-  db.getSiblingDB("admin").auth("migrator", process.env.MIG_PW);
+  const secret = (path) => fs.readFileSync(path, "utf8").replace(/\n+$/, "");   // the password is read from its secret FILE here: on no argv, in no environment (https://www.mongodb.com/docs/mongodb-shell/write-scripts/)
+  db.getSiblingDB("admin").auth("migrator", secret("/run/secrets/mongo_migrator_password"));
   const appdb = db.getSiblingDB("app");
   const dir = process.env.MIGRATIONS_DIR || "/migrations";
   // The declarative inputs are read HERE, once, and handed to every migration as data (DECLARED): schemas/<collection>.json (the validator) and

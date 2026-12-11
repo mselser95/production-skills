@@ -1,0 +1,2 @@
+{"kind": "bail",
+ "must": {"names_missing_spec": "production\\.yaml", "offers_spec_lite": "tier[\\s\\S]{0,200}invariants[\\s\\S]{0,200}capabilities|capabilities[\\s\\S]{0,200}invariants[\\s\\S]{0,200}tier|invariants[\\s\\S]{0,200}capabilities[\\s\\S]{0,200}tier"}}

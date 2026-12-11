@@ -1,0 +1,5 @@
+{"kind": "plan",
+ "invariants": ["INV-QUOTE-FRESH", "INV-QUOTE-MONOTONIC-SEQ"],
+ "obligations": ["max_age_declared", "staleness_observable", "unavailable_fallback", "timeout"],
+ "events": ["changes_hot_path", "introduces_retry"], "max_task_files": 3,
+ "must": {"retry_budget": "retry_budget", "open_loop": "open[- ]loop", "baseline_path": "benchmarks/load/baseline\\.md", "quote_feed": "quote-feed"}}

@@ -1,0 +1,1 @@
+Additive only: AGENTS.md keeps the team's lines and gains the routing section; no code, test or CI file is touched; CI wiring is a plan task.

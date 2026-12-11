@@ -1,0 +1,5 @@
+2026-11-03T12:00:00Z acquire w1 ok
+2026-11-03T12:00:09Z acquire w2 ok
+2026-11-03T12:00:09Z w1 writing batch 77
+2026-11-03T12:00:09Z w2 writing batch 77
+2026-11-03T12:15:00Z batch 77 written twice

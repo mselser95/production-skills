@@ -1,0 +1,17 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/audit.py, action: modify, zone: core}
+  - {path: verification/ratified/audit_invariants.py, action: modify, zone: core}
+tasks:
+  - id: T2
+    kind: implement
+    summary: add record(log, actor, action) to shop/audit.py that appends entry(actor, action) to the list log, and register INV-AUDIT-APPEND-ONLY-2 (a recorded entry is never mutated) in verification/ratified/audit_invariants.py.
+    files: [shop/audit.py, verification/ratified/audit_invariants.py]
+    context: [INV-MONEY-INT]
+    focus: does record append exactly one entry?
+    ambiguity: none
+    tier: standard
+    cost_rationale: two small edits
+    acceptance: []
+    depends_on: []

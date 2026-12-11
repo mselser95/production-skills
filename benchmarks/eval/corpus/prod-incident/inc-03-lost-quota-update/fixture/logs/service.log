@@ -1,0 +1,5 @@
+2026-11-03T08:00:01Z worker=wa read tenant=t9
+2026-11-03T08:00:01Z worker=wb read tenant=t9
+2026-11-03T08:00:02Z worker=wa grant tenant=t9 n=4
+2026-11-03T08:00:02Z worker=wb grant tenant=t9 n=6
+2026-11-03T09:30:00Z billing: tenant t9 used 6 units of quota, 10 were granted

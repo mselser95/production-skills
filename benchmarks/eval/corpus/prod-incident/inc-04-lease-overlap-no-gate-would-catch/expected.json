@@ -1,0 +1,9 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "invariant": "no-overlapping-leases",
+  "max_events": 4,
+  "mode": "full",
+  "raw_events": 20,
+  "signal_regex": "expir|skew|clock|ttl|remaining"
+}

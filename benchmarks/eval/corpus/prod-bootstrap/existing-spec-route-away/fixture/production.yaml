@@ -1,0 +1,10 @@
+tier: T1
+service:
+  name: paylink
+capabilities:
+  - name: store
+    class: source_of_truth
+invariants:
+  - id: amount-never-negative
+    ratified_by: human
+out_of_scope: []

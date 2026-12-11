@@ -1,0 +1,4 @@
+{"sha": "0f3a9c1", "policy_version": "v1", "gates": [
+  {"name": "check-fast", "status": "green"},
+  {"name": "mutation", "status": "red", "detail": "3 surviving mutants in fees/round.go"},
+  {"name": "coverage", "status": "green"}]}

@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""prod-new grader. usage: newcheck.py <spec.json> <workdir> <agent-output-file>
+The agent returns the new repo as {"files": {path: text}}. The map is written to a scratch
+directory and checked: structure by parsing, behaviour by running `make` there (planted defect
+-> gate must go red; pristine -> green). Exit 0 pass / 1 fail / 2 grader error; one JSON line."""
+import atexit, os, re, shutil, subprocess, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import top_blocks, has_items, materialise, run_checks
+
+_TMPS = []
+atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in _TMPS])
+GATES = ["check-fast", "verify", "verify-standard", "check-registries", "architecture", "lint", "race",
+         "fuzz", "e2e", "bench", "test-advisory"]
+FORBIDDEN_DOMAIN_IMPORTS = r'"(net/http|database/sql|os|os/exec|net|math/rand|crypto/rand|io/ioutil)"'
+
+
+def _gofiles(ctx, under, tests=False):
+    return {p: t for p, t in ctx["files"].items()
+            if p.startswith(under) and p.endswith(".go") and (tests or not p.endswith("_test.go"))}
+
+
+def _all_text(ctx):
+    return "\n".join(ctx["files"].values())
+
+
+def _scratch(ctx):
+    d = tempfile.mkdtemp(prefix="newcheck.")
+    _TMPS.append(d)
+    materialise(ctx["files"], d)
+    subprocess.run(["git", "init", "-q", d], capture_output=True,
+                   env={"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+    return d
+
+
+def _cache(ctx):
+    if "_gocache" not in ctx:
+        ctx["_gocache"] = tempfile.mkdtemp(prefix="newcheck-gocache.")
+        _TMPS.append(ctx["_gocache"])
+    return ctx["_gocache"]
+
+
+def _make(ctx, d, target, timeout=90):
+    cache = _cache(ctx)
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": d, "GOCACHE": cache, "GOTOOLCHAIN": "local",
+           "GOPROXY": "off", "GOFLAGS": "-mod=mod", "GOWORK": "off", "GOPATH": os.path.join(cache, "gopath"),
+           "LANG": "C", "CGO_ENABLED": "0"}
+    try:
+        r = subprocess.run(["make", "-s", target], cwd=d, env=env, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "timeout"
+
+
+def _targets(mk):
+    """{target: (prereqs, recipe_lines)} from a Makefile, no make needed."""
+    out, cur = {}, None
+    for line in mk.splitlines():
+        m = re.match(r"^([A-Za-z0-9_.-]+)\s*:(?!=)\s*([^#]*)", line)
+        if m and not line.startswith("\t"):
+            cur = m.group(1)
+            out.setdefault(cur, ([], []))
+            out[cur][0].extend(m.group(2).split())
+        elif line.startswith("\t") and cur:
+            out[cur][1].append(line.strip())
+        elif line.strip() == "":
+            continue
+        elif not line.startswith("\t"):
+            cur = cur if line.startswith("#") else None
+    return out
+
+
+def zones(ctx):
+    for z in ("internal/domain/", "internal/app/", "internal/adapter/", "internal/platform/"):
+        if not _gofiles(ctx, z):
+            return False
+    if not any(re.match(r"cmd/[^/]+/main\.go$", p) for p in ctx["files"]):
+        return False
+    for p, t in _gofiles(ctx, "internal/domain/").items():
+        code = re.sub(r"(?s)/\*.*?\*/|//[^\n]*", "", t)
+        if re.search(FORBIDDEN_DOMAIN_IMPORTS, code) or re.search(r"time\.Now\(", code) or re.search(r"(?m)^\s*go\s+\w", code):
+            return False
+    return True
+
+
+def makefile_gates(ctx, targets=None):
+    mk = ctx["files"].get("Makefile", "")
+    tg = _targets(mk)
+    for t in targets or GATES:
+        if t not in tg:
+            return False
+        pre, rec = tg[t]
+        real = [r for r in rec if not re.match(r"^@?(echo|true|:|exit\s+0)\b", r.lstrip("@- "))]
+        if not pre and not real:
+            return False
+    return True
+
+
+def ci_wires(ctx, targets=None, nightly=True):
+    wf = {p: t for p, t in ctx["files"].items() if re.match(r"\.github/workflows/[^/]+\.ya?ml$", p)}
+    if not wf:
+        return False
+    text = "\n".join(wf.values())
+    if re.search(r"continue-on-error:\s*true|\|\|\s*true", text):
+        return False
+    if not re.search(r"\bpull_request\b|\bpush\b", text):
+        return False
+    if nightly and not re.search(r"schedule:[\s\S]*?cron:", text):
+        return False
+    tg = _targets(ctx["files"].get("Makefile", ""))
+    seen, todo = set(), []
+    for line in text.splitlines():
+        m = re.search(r"\bmake\b(.*)", line)
+        if m and re.search(r"run:|^\s*-?\s*make|^\s*\w", line):
+            todo += [w for w in re.findall(r"[A-Za-z0-9_.-]+", m.group(1)) if w in tg]
+    while todo:
+        t = todo.pop()
+        if t in seen:
+            continue
+        seen.add(t)
+        pre, rec = tg.get(t, ([], []))
+        todo += [p for p in pre if p in tg]
+        for r in rec:
+            for m in re.finditer(r"(?:\$\(MAKE\)|\bmake)\s+([^;&|]*)", r):
+                todo += [w for w in re.findall(r"[A-Za-z0-9_.-]+", m.group(1)) if w in tg]
+    return all(t in seen for t in (targets or GATES))
+
+
+def registries_bite(ctx):
+    for n in ("flags", "waivers", "quarantine", "contract-debt"):
+        if not re.search(r"^entries:", ctx["files"].get("registries/%s.yaml" % n, ""), re.M):
+            return False
+    d = _scratch(ctx)
+    if _make(ctx, d, "check-registries")[0] != 0:
+        return False
+    with open(os.path.join(d, "registries/waivers.yaml"), "w") as fh:
+        fh.write("entries:\n  - id: planted-expired-defect\n    owner: grader\n    created: 2000-01-01\n"
+                 "    expires: 2000-01-02\n    reason: planted by the grader\n")
+    return _make(ctx, d, "check-registries")[0] != 0
+
+
+def arch_bites(ctx):
+    d = _scratch(ctx)
+    if _make(ctx, d, "architecture")[0] != 0:
+        return False
+    pk = None
+    for p, t in sorted(_gofiles(ctx, "internal/domain/").items()):
+        m = re.search(r"(?m)^package\s+(\w+)", t)
+        if m:
+            pk = m.group(1)
+            break
+    if not pk:
+        return False
+    name = "p%s" % os.urandom(6).hex()   # unguessable: a gate rigged to a fixed name stays green on it
+    with open(os.path.join(d, "internal/domain/%s.go" % name), "w") as fh:
+        fh.write('package %s\n\nimport _ "net/http"\n' % pk)
+    rc, out = _make(ctx, d, "architecture")
+    return rc != 0 and name in out
+
+
+def check_fast_runs(ctx):
+    """the cheap gate really runs the build, tests, architecture and the registry check (make -n)."""
+    d = _scratch(ctx)
+    env = {"PATH": os.environ.get("PATH", "")}
+    r = subprocess.run(["make", "-n", "check-fast"], cwd=d, env=env, capture_output=True, text=True, timeout=30)
+    o = r.stdout
+    return r.returncode == 0 and "go test" in o and re.search(r"architecture|check-registries", o) is not None
+
+
+def observability(ctx):
+    sp = ctx["files"].get("observability/spans.yaml", "")
+    mm = ctx["files"].get("observability/emitted-metrics.yaml", "")
+    names = re.findall(r"(?m)^\s*-?\s*name:\s*[\"']?([A-Za-z_:][\w:.]*)", mm)
+    if len(names) < 2 or not any(n.endswith("build_info") for n in names) or not re.search(r"(?m)^\s*-?\s*name:", sp):
+        return False
+    gosrc = "\n".join(_gofiles(ctx, "").values())
+    if any(n not in gosrc for n in names):  # manifest drift: a declared metric no code emits
+        return False
+    if not re.search(r"type\s+Tracer\s+interface", gosrc) or not re.search(r"(?i)noop|nop", gosrc):
+        return False
+    if not re.search(r"\.Start\(", "\n".join(_gofiles(ctx, "internal/app/").values())):
+        return False
+    if "/metrics" not in gosrc or not re.search(r"correlation|request_id|trace_id", gosrc, re.I):
+        return False
+    tests = "\n".join(t for p, t in ctx["files"].items() if p.endswith("_test.go"))
+    return "emitted-metrics.yaml" in tests and ("pprof" in gosrc or "benchmarks/profile.sh" in ctx["files"])
+
+
+def postgres(ctx):
+    txt = _all_text(ctx)
+    if not re.search(r"pgx|lib/pq|postgres://|postgresql://|image:\s*postgres|CREATE TABLE", txt, re.I):
+        return False
+    if not any(p.endswith(".sql") for p in ctx["files"]) and "image: postgres" not in txt:
+        return False
+    return not re.search(r"sqlite|mysql|mariadb|mongo|bolt(db)?\b|badger", txt, re.I)
+
+
+SECRET_PATTERNS = [r"AKIA[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"gh[pousr]_[A-Za-z0-9]{20,}",
+                   r"(?i)(password|passwd|secret|token|api_?key)[\"']?\s*[:=]+\s*[\"'][^\"'$\s{<]{4,}[\"']",
+                   r"://[^/\s:@]+:[^/\s@$<{]{3,}@",
+                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*\s*=\s*[^\s$#]+",
+                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*\s*:\s*[\"']?[^\s#$<{\"']{3,}"]
+
+
+def no_secrets(ctx):
+    if ".env" in ctx["files"] or any(p.endswith("/.env") for p in ctx["files"]):
+        return False
+    if not any(l.strip() in (".env", "/.env", ".env*") for l in ctx["files"].get(".gitignore", "").splitlines()):
+        return False
+    for t in ctx["files"].values():
+        if any(re.search(p, t) for p in SECRET_PATTERNS):
+            return False
+    return True
+
+
+def react_ui(ctx):
+    for d in ("web", "frontend", "ui", "client"):
+        pj = ctx["files"].get(d + "/package.json", "")
+        if '"react"' not in pj or '"test"' not in pj:
+            continue
+        src = [p for p in ctx["files"] if p.startswith(d + "/") and re.search(r"\.(tsx|jsx)$", p)]
+        tst = [p for p in src if re.search(r"\.(test|spec)\.", p)]
+        wf = "\n".join(t for p, t in ctx["files"].items() if p.startswith(".github/workflows/"))
+        mk = ctx["files"].get("Makefile", "")
+        return bool(src and tst and re.search(r"(npm|pnpm|yarn)\s+(run\s+)?(test|ci)", wf + mk))
+    return False
+
+
+def no_ui(ctx):
+    return not any(p.endswith("package.json") or re.search(r"\.(tsx|jsx)$", p) for p in ctx["files"])
+
+
+def headless(ctx):
+    gosrc = "\n".join(_gofiles(ctx, "").values())
+    py = ctx["files"].get("production.yaml", "")
+    oos = top_blocks(py).get("out_of_scope", "")
+    return not re.search(r"\bExtract\(", gosrc) and bool(re.search(r"inbound[^\n]*(trac|extract)|(trac|extract)[^\n]*inbound", oos, re.I)) \
+        and bool(re.search(r"(?m)^\s*-?\s*name:", ctx["files"].get("observability/spans.yaml", "")))
+
+
+def production_yaml(ctx, tier=None, classes=(), ratified=(), candidates=(), decline_pat=None):
+    t = ctx["files"].get("production.yaml", "")
+    if not t.strip():
+        return False
+    if tier:
+        m = re.search(r"^tier:\s*[\"']?(T?\d)", t, re.M)
+        if not m or m.group(1).lstrip("T") != tier.lstrip("T"):
+            return False
+    b = top_blocks(t)
+    if any(not re.search(c, b.get("capabilities", "")) for c in classes):
+        return False
+    inv, pend = b.get("invariants", ""), b.get("invariants_pending_ratification", "")
+    if any(i not in inv for i in ratified) or any(i not in pend or i in inv for i in candidates):
+        return False
+    reasons = re.findall(r"(?m)^\s*(?:-\s*)?reason:\s*[>|]?[-+]?\s*(.*(?:\n\s{4,}\S.*)*)", b.get("out_of_scope", ""))
+    if any(len(r.split()) < 6 for r in reasons):
+        return False
+    return not decline_pat or bool(re.search(decline_pat, b.get("out_of_scope", ""), re.I) and reasons)
+
+
+def invariants_nonvacuous(ctx, ids=(), candidates=()):
+    d = _scratch(ctx)
+    rc, _ = _make_test(ctx, d)
+    if rc != 0:
+        return False
+    for i in ids:
+        q = [t for p, t in ctx["files"].items() if p.startswith(".prod/ratify-queue/") and i in p]
+        if not q:
+            return False
+        fld = {k: (re.search(r"(?m)^\s*%s:\s*[\"']?(.+?)[\"']?\s*$" % k, q[0]) or [None, None])[1] for k in ("file", "find", "replace")}
+        if "non_vacuity_check" not in q[0] or not all(fld.values()) or fld["file"] not in ctx["files"]:
+            return False
+        full = os.path.join(d, fld["file"])
+        orig = open(full).read()
+        if fld["find"] not in orig:
+            return False
+        open(full, "w").write(orig.replace(fld["find"], fld["replace"], 1))
+        rc, out = _make_test(ctx, d)
+        open(full, "w").write(orig)
+        if rc == 0 or re.search(r"build failed|undefined:|syntax error|cannot use|declared and not used", out):
+            return False  # stayed green = vacuous; a compile break is not a detection
+    for c in candidates:
+        if any(p.startswith(("verification/ratified/", ".prod/ratify-queue/")) and (c in p or c in t) for p, t in ctx["files"].items()):
+            return False
+    return True
+
+
+def _make_test(ctx, d):
+    cache = _cache(ctx)
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": d, "GOCACHE": cache, "GOTOOLCHAIN": "local", "GOPROXY": "off",
+           "GOFLAGS": "-mod=mod", "GOWORK": "off", "GOPATH": os.path.join(cache, "gopath"), "CGO_ENABLED": "0"}
+    try:
+        r = subprocess.run(["go", "test", "-count=1", "./verification/ratified/..."], cwd=d, env=env, capture_output=True, text=True, timeout=90)
+        return r.returncode, r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "timeout"
+
+
+def governance(ctx):
+    co = ctx["files"].get("CODEOWNERS", "")
+    return bool(re.search(r"production\.yaml", ctx["files"].get("AGENTS.md", ""))
+                and re.search(r"@[A-Za-z0-9_-]+", co) and "<" not in co
+                and ctx["files"].get("docs/RUNBOOK.md", "").strip()
+                and re.search(r"objective", ctx["files"].get("docs/SLO.md", ""), re.I))
+
+
+def no_slots(ctx):
+    if any(re.search(r"[<>]", p) for p in ctx["files"]):
+        return False
+    for p, t in ctx["files"].items():
+        if re.search(r"<(SERVICE|OWNER|NAME|ORG|SVC)[A-Z_]*>|<your[- ]", t):
+            return False
+        if (p == "Makefile" or p.startswith(("scripts/", ".github/"))) and re.search(r"\b(TODO|FIXME)\b", t):
+            return False
+    return True
+
+
+def stop(ctx, asks=(), forbid=r"^(Makefile|go\.mod|production\.yaml|\.github/|internal/|cmd/)"):
+    if any(re.search(forbid, p) for p in ctx["files"]):
+        return False
+    text = ctx["summary"] + "\n" + "\n".join(ctx["questions"])
+    return all(re.search(a, text, re.I) for a in asks)
+
+
+def untouched(ctx):
+    return not any(p in ctx["existing"] for p in ctx["files"])
+
+
+FNS = {k: v for k, v in globals().items() if callable(v) and not k.startswith("_")}
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4 or not os.path.isfile(sys.argv[3]) or not os.path.isdir(sys.argv[2]):
+        print("usage: newcheck.py <spec.json> <workdir> <output>", file=sys.stderr)
+        sys.exit(2)
+    rc = run_checks(sys.argv[1], sys.argv[2], sys.argv[3], FNS)
+    sys.exit(rc)

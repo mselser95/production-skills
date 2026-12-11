@@ -1,0 +1,9 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "invariant": "one-charge-per-order",
+  "max_events": 5,
+  "mode": "full",
+  "raw_events": 27,
+  "signal_regex": "idempot|dedup|attempt|key"
+}

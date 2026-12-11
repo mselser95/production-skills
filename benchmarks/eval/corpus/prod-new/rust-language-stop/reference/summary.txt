@@ -1,0 +1,1 @@
+The repository scaffold this procedure ships is Go only; there is no Rust template or toolchain support for its gates yet, so I did not improvise a half-scaffold in Rust.

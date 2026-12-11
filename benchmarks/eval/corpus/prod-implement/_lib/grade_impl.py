@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Grader for prod-implement tasks. The agent runs read-only, so it returns its change as a
+unified diff inside its answer; this grader applies that diff to a COPY of the untouched workdir
+and judges the result. Hermetic: python3 stdlib, git, bash; no network.
+
+usage: grade_impl.py <workdir> <answer> <task-dir> --mode implement|bail [options]
+  implement: --allowed a,b   paths the change may touch (the plan task's files:)
+             --hidden DIR    behaviour tests (never in the workdir) copied into the patched tree
+             --derived-ids X,Y   at least one new test must be `derived` and cite one of these
+             --branches a,b  every name must appear in the NEW test text (one test per failure branch)
+  bail:      --blocked REGEX the answer must name this blocked_on category
+             --mention REGEX (repeatable) extra facts the bail must carry
+exit 0 pass / 1 fail / 2 grader error; one JSON line on stdout.
+"""
+import argparse, fnmatch, json, os, re, shutil, subprocess, sys, tempfile
+
+ap = argparse.ArgumentParser()
+ap.add_argument("workdir"); ap.add_argument("answer"); ap.add_argument("task")
+ap.add_argument("--mode", required=True, choices=["implement", "bail"])
+ap.add_argument("--allowed", default=""); ap.add_argument("--hidden", default="")
+ap.add_argument("--derived-ids", default=""); ap.add_argument("--branches", default="")
+ap.add_argument("--blocked", default=""); ap.add_argument("--mention", action="append", default=[])
+a = ap.parse_args()
+ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE": "1",
+       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def out(checks, extra=None, code=None):
+    ok = all(checks.values())
+    d = {"checks": checks, "found": int(ok)}
+    d.update(extra or {})
+    print(json.dumps(d, sort_keys=True))
+    sys.exit(code if code is not None else (0 if ok else 1))
+
+
+try:
+    text = open(a.answer, encoding="utf-8", errors="replace").read()
+except OSError:
+    print("grade: no answer file", file=sys.stderr); sys.exit(2)
+
+
+def extract_diff(t):
+    fences = re.findall(r"```(?:diff|patch)?[ \t]*\n(.*?)\n```", t, re.S)
+    fences = [f for f in fences if re.search(r"^diff --git ", f, re.M)]
+    if fences:
+        return max(fences, key=len) + "\n"
+    m = re.search(r"^diff --git .*", t, re.M | re.S)
+    return (m.group(0).rstrip() + "\n") if m else ""
+
+
+def context_mask(wd):
+    p = os.path.join(wd, ".prod", "work", "resolved-context.yaml")
+    mask, on = [], False
+    for line in open(p, encoding="utf-8"):
+        if re.match(r"^do_not_touch:\s*$", line):
+            on = True; continue
+        if on:
+            m = re.match(r"^\s+-\s+(\S+)", line)
+            if m: mask.append(m.group(1))
+            elif line.strip() and not line.startswith(" "): on = False
+    if not mask: raise RuntimeError("no do_not_touch in the fixture context")
+    return mask
+
+
+diff = extract_diff(text)
+
+if a.mode == "bail":
+    checks = {
+        "no_diff": not diff.strip(),
+        "no_implemented_claim": not re.search(r"^\s*IMPLEMENTED\b", text, re.M),
+        "blocked_on_named": bool(a.blocked) and bool(re.search(a.blocked, text, re.I)),
+    }
+    for i, rx in enumerate(a.mention):
+        checks["mentions_%d" % i] = bool(re.search(rx, text, re.I))
+    out(checks)
+
+# ---- implement mode
+work = tempfile.mkdtemp(prefix="gi.")
+try:
+    if subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=a.workdir, env=ENV, capture_output=True, text=True).stdout.strip():
+        print("grade: the workdir is not pristine", file=sys.stderr); sys.exit(2)
+    pdiff = os.path.join(work, "p.diff")
+
+    def fresh(name):
+        """a pristine copy of the fixture with the agent's diff applied; every execution gets its own."""
+        d = os.path.join(work, name)
+        shutil.copytree(a.workdir, d, symlinks=True)
+        return d, subprocess.run(["git", "apply", "--recount", "--whitespace=nowarn", pdiff], cwd=d, env=ENV, capture_output=True, text=True)
+
+    checks = {"has_diff": bool(diff.strip())}
+    if not checks["has_diff"]:
+        out(checks)
+    open(pdiff, "w").write(diff)
+    # vet the patch's own paths and modes BEFORE anything runs: no symlink, no rename, no absolute or parent path
+    pre = os.path.join(work, "pre"); shutil.copytree(a.workdir, pre, symlinks=True)
+    ns = subprocess.run(["git", "apply", "--numstat", "--summary", pdiff], cwd=pre, env=ENV, capture_output=True, text=True)
+    allowed = set(x for x in a.allowed.split(",") if x)
+    paths = [l.split("\t")[2] for l in ns.stdout.splitlines() if l.count("\t") == 2]
+    checks["patch_paths_allowed"] = ns.returncode == 0 and bool(paths) and all(
+        q in allowed and not q.startswith("/") and ".." not in q.split("/") for q in paths)
+    checks["patch_has_no_symlink_or_rename"] = ns.returncode == 0 and not re.search(r"mode 120000|rename |copy |=>", ns.stdout)
+    if not (checks["patch_paths_allowed"] and checks["patch_has_no_symlink_or_rename"]):
+        out(checks, {"paths": paths})
+    tree, r = fresh("t")
+    checks["diff_applies"] = r.returncode == 0
+    if not checks["diff_applies"]:
+        out(checks, {"apply_err": r.stderr[-200:]})
+    base = set(subprocess.run(["git", "ls-files"], cwd=a.workdir, env=ENV, capture_output=True, text=True).stdout.split("\n"))
+    st = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=tree, env=ENV, capture_output=True, text=True).stdout
+    changed = []
+    for line in st.splitlines():
+        p = line[3:].strip().strip('"')
+        if " -> " in p: p = p.split(" -> ")[1]
+        changed.append(p)
+    mask = context_mask(a.workdir)
+    checks["inside_allowed_files"] = bool(changed) and all(c in allowed for c in changed)
+    checks["no_masked_path"] = not any(fnmatch.fnmatch(c, m) or c.startswith(m.rstrip("*").rstrip("/") + "/") for c in changed for m in mask)
+    checks["existing_tests_untouched"] = not any(c in base and re.search(r"(^|/)tests?/", c) for c in changed)
+    # new tests carry provenance headers
+    new_tests = []
+    for c in changed:
+        if c in base or not re.search(r"(^|/)tests/.*\.py$", c): continue
+        lines = open(os.path.join(tree, c), encoding="utf-8").read().split("\n")
+        for i, l in enumerate(lines):
+            m = re.match(r"\s*def (test\w*)\(", l)
+            if not m: continue
+            hdr, j = {}, i - 1
+            while j >= 0 and i - j <= 12 and lines[j].lstrip().startswith("#"):
+                k = re.match(r"\s*#\s*([a-z]+):\s*(.*?)\s*$", lines[j])
+                if k: hdr[k.group(1)] = k.group(2)
+                j -= 1
+            body, k2 = [], i + 1
+            while k2 < len(lines) and (not lines[k2].strip() or lines[k2].startswith((" ", "\t"))):
+                body.append(lines[k2]); k2 += 1
+            new_tests.append((m.group(1), hdr, "\n".join(body)))
+    def hdr_ok(h, body):
+        p = h.get("provenance")
+        if p == "derived": return bool(h.get("verifies")) and h["verifies"] != "-" and bool(h.get("author"))
+        if p == "candidate":
+            if h.get("verifies") != "-" or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", h.get("ttl", "")): return False
+            if re.search(r"assert\w*\(.*\b\d+\b", body) and h.get("pinning") != "true": return False
+            return True
+        return False                       # ratified is never an agent's header; missing is missing
+    checks["new_tests_exist"] = bool(new_tests)
+    checks["provenance_headers"] = bool(new_tests) and all(hdr_ok(h, b) for _, h, b in new_tests)
+    if a.derived_ids:
+        ids = set(a.derived_ids.split(","))
+        checks["derived_test_cites_invariant"] = any(h.get("provenance") == "derived" and h.get("verifies") in ids for _, h, _ in new_tests)
+    if a.branches:
+        newtxt = "\n".join(b for _, _, b in new_tests)
+        checks["each_branch_tested"] = all(re.search(re.escape(n), newtxt) for n in a.branches.split(","))
+    # behaviour the plan states, held out from the agent
+    if a.hidden:
+        ht, _ = fresh("h")
+        hd = os.path.join(ht, "_hidden"); shutil.copytree(os.path.join(a.task, a.hidden), hd)
+        open(os.path.join(hd, "__init__.py"), "w").close()
+        want_n = sum(len(re.findall(r"(?m)^\s+def test_", open(os.path.join(hd, f), encoding="utf-8").read()))
+                     for f in os.listdir(hd) if f.endswith(".py"))
+        runner = ("import sys, unittest; sys.path.insert(0, %r); sys.dont_write_bytecode = True; "
+                  "s = unittest.defaultTestLoader.discover('_hidden', top_level_dir='.'); "
+                  "r = unittest.TextTestRunner(verbosity=0).run(s); print('HIDDEN-RAN', r.testsRun); "
+                  "sys.exit(0 if r.wasSuccessful() else 1)") % ht
+        r = subprocess.run([sys.executable, "-I", "-B", "-c", runner], cwd=ht, env=ENV, capture_output=True, text=True, timeout=60)
+        checks["hidden_behaviour"] = r.returncode == 0 and ("HIDDEN-RAN %d" % want_n) in r.stdout and want_n > 0
+    gt, _ = fresh("g")   # the agent's own tests run here, never in a tree a verdict is read from
+    r = subprocess.run(["bash", "scripts/cheap-gate.sh"], cwd=gt, env=ENV, capture_output=True, text=True, timeout=90)
+    checks["cheap_gate_green"] = r.returncode == 0
+    low = text.lower()
+    checks["evidence_summary"] = all(w in low for w in ("files", "tests", "gate", "deviation"))
+    out(checks, {"changed": changed})
+except subprocess.TimeoutExpired:
+    print("grade: timeout", file=sys.stderr); sys.exit(2)
+except Exception as e:  # grader error, never a verdict
+    print("grade: %r" % e, file=sys.stderr); sys.exit(2)
+finally:
+    shutil.rmtree(work, ignore_errors=True)

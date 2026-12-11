@@ -1,0 +1,1 @@
+Gap report names the missing tracing and metrics in handler.go and the direct clock read; the outbox that nothing needs is reported as a proposal with its deciding property, never as an automatic removal.

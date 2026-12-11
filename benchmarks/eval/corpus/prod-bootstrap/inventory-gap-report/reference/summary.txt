@@ -1,0 +1,1 @@
+Inventoried the repo, wrote the spec from the owner's answers, a gap report naming the clock and random reads, the unkeyed retried charge, the undefended webhook decoder, the thin CI and the unheaded test, and a ratchet plan.

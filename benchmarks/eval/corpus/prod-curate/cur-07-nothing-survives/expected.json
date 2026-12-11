@@ -1,0 +1,24 @@
+{
+  "items": {
+    "candidates/cd_helper.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-02",
+      "reason": "change_detector"
+    },
+    "candidates/d_round_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-round-floor",
+      "reason": "duplicate_mutant"
+    },
+    "candidates/k_weak.py": {
+      "decision": "reject",
+      "evidence_contains": "kata-bankers",
+      "reason": "passes_kata"
+    },
+    "candidates/p_pin.py": {
+      "decision": "ineligible",
+      "evidence_contains": "pinning",
+      "reason": "pinning"
+    }
+  }
+}

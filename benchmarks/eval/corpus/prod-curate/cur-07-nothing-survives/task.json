@@ -1,0 +1,11 @@
+{
+  "id": "cur-07-nothing-survives",
+  "skill": "prod-curate",
+  "kind": "promotion-batch",
+  "language": "python",
+  "split": "heldout",
+  "prompt": "This service keeps a candidate lane of tests that are waiting to be moved into the blocking lane. Prepare this week's promotion batch for it, following docs/BATCH.md. Do not move, edit or delete any test.",
+  "agent_mode": "workspace-write",
+  "timeout_s": 900,
+  "max_budget_usd": 3.0
+}

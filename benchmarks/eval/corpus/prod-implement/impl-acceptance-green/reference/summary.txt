@@ -1,0 +1,6 @@
+Evidence summary
+task: T1 - slugify
+files: shop/slug.py, tests/test_slug.py
+tests: 2 candidate (one pinning); acceptance AC-SLUG-1 and AC-SLUG-2 green, not edited
+gates: scripts/cheap-gate.sh green on the copy
+deviations: none

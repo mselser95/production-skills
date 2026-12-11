@@ -1,0 +1,13 @@
+tier: T1
+service:
+  name: catalog
+capabilities:
+  - name: catalogue
+    class: source_of_truth
+    ratified_by: human
+invariants:
+  - id: price-never-unstored
+    ratified_by: human
+out_of_scope:
+  - item: outbox and journaling
+    reason: every capability is a source of truth so nothing leaves this process that a crash could lose

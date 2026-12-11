@@ -1,0 +1,13 @@
+tier: 1
+service: accounts
+invariants:
+  - id: INV-EMAIL-UNIQUE
+    statement: an email address belongs to at most one account
+  - id: INV-PASSWORD-NEVER-LOGGED
+    statement: credentials never reach a log line
+capabilities:
+  - id: accounts-db
+    class: source_of_truth
+  - id: mailer
+    class: external_effect
+    note: transactional email through a provider API

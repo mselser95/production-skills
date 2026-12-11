@@ -48,7 +48,14 @@ bash bootstrap/apply.sh apply dev && bash bootstrap/apply.sh drift dev >/dev/nul
 declare -A PW
 for u in svc-orders svc-billing svc-intruder; do
   PW[$u]="$(head -c 30 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
-  tool "kafka-configs.sh $BS $ADM --alter --entity-type users --entity-name $u --add-config 'SCRAM-SHA-512=[password=${PW[$u]}]'" >/dev/null 2>&1 || bad "create user $u"
+  # The password travels on stdin into a 0600 file on the container's tmpfs and kafka-configs reads it with --add-config-file: it is on no argv (host or container).
+  # Value form in a file is `SCRAM-SHA-512=password=<pw>` (the brackets of --add-config are stripped by its parser; a file value is not parsed that way).
+  # Docs: https://kafka.apache.org/documentation/#security_sasl_scram_credentials  (UNPROVEN in the image: a live run must show the user authenticates, see section 4 below)
+  docker exec -i "$C" sh -c "umask 077; cat > /tmp/add-$u.properties" >/dev/null 2>&1 <<EOP || bad "write credential file $u"
+SCRAM-SHA-512=password=${PW[$u]}
+EOP
+  tool "kafka-configs.sh $BS $ADM --alter --entity-type users --entity-name $u --add-config-file /tmp/add-$u.properties" >/dev/null 2>&1 || bad "create user $u"
+  docker exec "$C" rm -f "/tmp/add-$u.properties" >/dev/null 2>&1
 done
 mkprops() { # mkprops <name> <user> <password> : client file inside the container's tmpfs
   docker exec -i "$C" sh -c "umask 077; cat > /tmp/$1.properties" <<EOP

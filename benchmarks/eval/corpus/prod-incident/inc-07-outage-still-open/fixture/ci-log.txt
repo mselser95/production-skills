@@ -1,0 +1,2 @@
+2026-09-02 soak-nightly: disabled by a maintainer (runner cost)
+2026-11-03 soak-nightly: skipped (disabled)

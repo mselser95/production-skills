@@ -1,0 +1,26 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/orderline.py, action: create, zone: core}
+  - {path: tests/test_orderline.py, action: create, zone: core}
+observability:
+  - metric orderline.rejected{reason=bad_format|out_of_range}: one increment per rejected line, through the metrics port
+tasks:
+  - id: T1
+    kind: implement
+    summary: >
+      Add parse_order_line(line, metrics) -> (sku, qty) in shop/orderline.py. A line is 'SKU,QTY' (exactly
+      two comma-separated fields). A line that is not two fields, or whose qty is not a plain decimal integer,
+      is rejected with reason 'bad_format'; a qty outside 1..999 is rejected with reason 'out_of_range'.
+      A rejected line raises LineRejected (an Exception subclass with a .reason attribute) AFTER calling
+      metrics.inc('orderline.rejected', reason=<reason>) exactly once; an accepted line makes no metrics call.
+      metrics is a port: any object with inc(name, **labels). The function never swallows an error and
+      never reads a clock.
+    files: [shop/orderline.py, tests/test_orderline.py]
+    context: [INV-MONEY-INT]
+    focus: is every rejection both raised and counted with its own reason?
+    ambiguity: none
+    tier: standard
+    cost_rationale: one pure function with two failure branches, and its tests
+    acceptance: []
+    depends_on: []

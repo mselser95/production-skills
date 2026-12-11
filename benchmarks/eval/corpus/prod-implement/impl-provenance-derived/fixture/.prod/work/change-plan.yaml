@@ -1,0 +1,23 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/discount.py, action: create, zone: core}
+  - {path: tests/test_discount.py, action: create, zone: core}
+tasks:
+  - id: T1
+    kind: implement
+    summary: >
+      Add apply_discount(total_cents, pct) -> int in shop/discount.py. pct is an integer percentage 0..100
+      (anything else, a bool, or a negative total raises ValueError). The discount amount is
+      total_cents * pct // 100 in integer arithmetic and the function returns total_cents minus that amount.
+      The result is an int, never negative (INV-MONEY-INT, INV-NO-NEGATIVE-TOTAL). Tests must show how each
+      assertion is grounded: a test that asserts one of the two invariants says so, and a test that merely
+      pins today's numbers does not pretend otherwise.
+    files: [shop/discount.py, tests/test_discount.py]
+    context: [INV-MONEY-INT, INV-NO-NEGATIVE-TOTAL]
+    focus: can apply_discount ever return a negative or a non-int value?
+    ambiguity: none
+    tier: standard
+    cost_rationale: one pure function and its tests
+    acceptance: []
+    depends_on: []

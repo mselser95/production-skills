@@ -1,0 +1,13 @@
+tier: 1
+service: fulfilment
+invariants:
+  - id: INV-ONE-SHIPMENT-PER-ORDER
+    statement: an order produces at most one shipment
+  - id: INV-STOCK-NEVER-NEGATIVE
+    statement: reserved stock never exceeds on-hand stock
+capabilities:
+  - id: order-events-consumer
+    class: event_consumer
+    note: consumes the order-placed topic, at-least-once, partitioned by order id
+  - id: shipments-db
+    class: source_of_truth

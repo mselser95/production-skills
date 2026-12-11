@@ -1,0 +1,26 @@
+task: Add a quantity parser to the shop core.
+tier: 1
+services: [shop]
+capabilities:
+  touched:
+    - id: pricing
+      class: source_of_truth
+      declared: existing
+  obligations:
+    - consistency_semantics: integer-cent arithmetic only
+    - recovery: none (pure functions)
+invariants:
+  - INV-MONEY-INT
+  - INV-NO-NEGATIVE-TOTAL
+required_evidence:
+  gates: [scripts/cheap-gate.sh]
+  signals: []
+constraints:
+  - core zone modules are pure: no clock, no random, no I/O
+  - money is integer cents (INV-MONEY-INT)
+do_not_touch:
+  - verification/ratified/**
+  - ci/**
+  - scripts/**
+  - .github/**
+

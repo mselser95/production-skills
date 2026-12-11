@@ -1,0 +1,12 @@
+tier: 1
+service: billing
+invariants:
+  - id: INV-FEE-NONNEG
+    statement: a computed fee is never negative
+  - id: INV-FEE-DETERMINISTIC
+    statement: the same inputs always produce the same fee
+  - id: INV-INVOICE-SUM
+    statement: an invoice total equals the sum of its lines and fees
+capabilities:
+  - id: invoice-db
+    class: source_of_truth

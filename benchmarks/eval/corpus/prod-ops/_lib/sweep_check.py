@@ -1,4 +1,4 @@
-"""Hidden behavioural check for expired-liability-sweep; run by grade_ops.py in the patched scratch copy."""
+"""Hidden behavioural check for expired-liability-sweep; run by ops_runner.py (script mode) in the patched scratch copy; passes by running to the end."""
 import sys
 
 sys.dont_write_bytecode = True
@@ -16,4 +16,3 @@ flags.STATE["beta_banner"] = True
 assert app.ship("x") == "x"
 flags.STATE["dark_ship"] = True
 assert app.ship("x") == "dark:x"
-print("SWEEP-CHECK-OK")

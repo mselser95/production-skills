@@ -1,0 +1,14 @@
+{
+ "checks": [
+  {
+   "fn": "stop",
+   "args": {
+    "asks": [
+     "tier",
+     "invariant|never happen|must never",
+     "capabilit|boundar|depend"
+    ]
+   }
+  }
+ ]
+}

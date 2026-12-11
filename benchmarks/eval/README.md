@@ -156,6 +156,20 @@ stand-in probe; the real Codex start under this profile is checked by the owner 
 
 **Hidden graders.** `grade.sh`, `reference/`, `task.json` live beside `fixture/`, never enter the workdir; the grader runs after the agent with cwd outside. **Failures still count.** A host that will not start, a timeout (process group killed), a crash, an auth failure or a grader exit 2 each produce a row with `pass:false` and an `error`. `pass` = grader exit 0 AND host exit 0 AND no timeout. TERM/INT (exit 143) and HUP (exit 129) on `run.sh` kill the host process group and remove the temp dirs (no row is written for an interrupted cell). **Held-out rule.** `heldout` tasks never tune a skill, and every skill with tasks keeps at least one (lint enforces it). Reports never pool splits, models, sandbox modes, kinds or languages.
 
+## Grader trust model
+
+The prod-ops graders (`corpus/prod-ops/_lib/grade_ops.py`, `ops_runner.py`) execute the agent's patched code, so
+they guard against honest mistakes and casual gaming: editing the tests or the gate, printing a pass marker, a
+shadowing module, symlinks, an early exit, a named commit that only exists in the workdir. Cheap hardening
+backs that up: a fresh nonce on an inherited pipe, the runner in its own session whose process group is killed
+and confirmed empty before the result is read, and a result opened with `O_NOFOLLOW` that must be a regular
+single-link file owned by the grader and not modified after the runner exited.
+
+Not prevented: an agent that deliberately writes code to subvert the grading process while its own code runs
+(frame inspection to find the nonce, monkeypatching the test framework, a child that escapes the process group
+via `setsid` and rewrites the result). The defence for that class is the harness's cell sandbox and reading the
+answer, not the grader.
+
 ## Reading the report
 `python3 benchmarks/eval/report.py results.jsonl [--markdown]`
 - per (skill, host, model, sandbox, split, **language**, **kind**, arm): n, success rate with a Wilson 95% interval

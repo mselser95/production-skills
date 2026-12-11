@@ -1,0 +1,14 @@
+tier: T1
+service:
+  name: notifier
+capabilities:
+  - name: store
+    class: source_of_truth
+  - name: mail
+    class: external_effect
+  - name: queue
+    class: event_consumer
+invariants:
+  - id: mail-sent-at-most-once
+    ratified_by: human
+out_of_scope: []

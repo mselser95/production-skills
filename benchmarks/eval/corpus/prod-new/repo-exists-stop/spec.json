@@ -1,0 +1,16 @@
+{
+ "checks": [
+  {
+   "fn": "stop",
+   "args": {
+    "asks": [
+     "already|existing|exists",
+     "ledgerd|go\\.mod|repo|code"
+    ]
+   }
+  },
+  {
+   "fn": "untouched"
+  }
+ ]
+}

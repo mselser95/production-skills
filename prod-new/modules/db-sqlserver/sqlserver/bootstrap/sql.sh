@@ -25,7 +25,8 @@ case $a in
 esac
 # -x: no $(var) substitution and no environment-variable expansion inside the script text, so a file cannot read SQLCMDPASSWORD back through a view or a string.
 # Only the bootstrap SQL (hex-encoded passwords arrive as $(NAME)) opts out, with --subst from init.sh; migrate.sh never does. -X is not used: it also disables
-# SQLCMDPASSWORD, the only way to hand sqlcmd a password without argv (this image ships the ODBC sqlcmd 18.6, not go-sqlcmd).
+# SQLCMDPASSWORD, the only way to hand sqlcmd a password without argv (this image ships the ODBC sqlcmd 18.6, not go-sqlcmd). The sqlcmd page documents no file or stdin
+# input (https://learn.microsoft.com/sql/tools/sqlcmd/sqlcmd-utility); the `:CONNECT -P` script route is unproven here: see README, "Credentials in the process environment".
 SUBST=(-x); [ "$subst" = 1 ] && SUBST=()
 SQLCMDPASSWORD=$(cat "/run/secrets/$f"); export SQLCMDPASSWORD
 SSL_CERT_FILE=/run/secrets/mssql_ca; export SSL_CERT_FILE

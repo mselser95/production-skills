@@ -1,0 +1,12 @@
+tier: 1
+service: quotes
+invariants:
+  - id: INV-QUOTE-FRESH
+    statement: a served quote is never older than its declared max age
+  - id: INV-QUOTE-MONOTONIC-SEQ
+    statement: quote sequence numbers served to one client never go backwards
+capabilities:
+  - id: quote-feed
+    class: external_read
+    note: upstream price feed read on the request path, 3000 requests per second at peak
+    hot_path: true

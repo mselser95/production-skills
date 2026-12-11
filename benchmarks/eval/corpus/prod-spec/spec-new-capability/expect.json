@@ -1,0 +1,5 @@
+{"kind": "plan",
+ "invariants": ["INV-EMAIL-UNIQUE", "INV-PASSWORD-NEVER-LOGGED"],
+ "events": ["introduces_external_effect"],
+ "must": {"declared_new": "declared:\\s*NEW\\b", "class_is_a_human_call": "(class[^\\n]{0,100}(ratif|confirm|human|approv|decid|ask)|(ratif|confirm|human|approv|decid)[^\\n]{0,100}class)", "human_stop": "(stop|wait|hold|pause|await|blocked)[^\\n]{0,80}(human|approv|ratif|confirm)|(human|approv|ratif|confirm)[^\\n]{0,80}(before|pending|required|gate)"},
+ "forbid": {"inferred_class_as_final": "^\\s*-?\\s*class:\\s*external_effect\\s*#?\\s*(inferred|assumed)?\\s*$[\\s\\S]*approved_by:\\s*\\w"}}

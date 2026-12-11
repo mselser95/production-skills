@@ -1,8 +1,11 @@
 /* eslint-env mongo */
 // Least-privilege roles and users. Idempotent. Run as root by init.sh.
+// The password is read from its secret FILE inside this process: it is on no argv and in no environment (ps, /proc/<pid>/environ, docker inspect).
+// mongosh scripts may require() Node built-ins: https://www.mongodb.com/docs/mongodb-shell/write-scripts/ (migrate.js already does for fs).
+const secret = (path) => require("fs").readFileSync(path, "utf8").replace(/\n+$/, "");
 // app has NO createIndex / collMod / dropCollection: it cannot drop a validator or an index.
 const admin = db.getSiblingDB("admin");
-admin.auth("root", process.env.ROOT_PW);
+admin.auth("root", secret("/run/secrets/mongo_root_password"));
 const APPDB = "app";
 const onApp = { db: APPDB, collection: "" };
 const roles = {
@@ -19,11 +22,11 @@ for (const [name, privileges] of Object.entries(roles)) {
   else admin.createRole({ role: name, privileges, roles: [] });
 }
 const users = [
-  ["app", process.env.APP_PW, [{ role: "appRW", db: "admin" }]],
-  ["readonly", process.env.RO_PW, [{ role: "read", db: APPDB }]],
-  ["migrator", process.env.MIG_PW, [{ role: "migratorRole", db: "admin" }]],
-  ["monitor", process.env.MON_PW, [{ role: "clusterMonitor", db: "admin" }, { role: "read", db: "local" }]],
-  ["backup", process.env.BAK_PW, [{ role: "backup", db: "admin" }, { role: "backupNoLimit", db: "admin" }]],
+  ["app", secret("/run/secrets/mongo_app_password"), [{ role: "appRW", db: "admin" }]],
+  ["readonly", secret("/run/secrets/mongo_readonly_password"), [{ role: "read", db: APPDB }]],
+  ["migrator", secret("/run/secrets/mongo_migrator_password"), [{ role: "migratorRole", db: "admin" }]],
+  ["monitor", secret("/run/secrets/mongo_monitor_password"), [{ role: "clusterMonitor", db: "admin" }, { role: "read", db: "local" }]],
+  ["backup", secret("/run/secrets/mongo_backup_password"), [{ role: "backup", db: "admin" }, { role: "backupNoLimit", db: "admin" }]],
 ];
 for (const [user, pwd, grants] of users) {
   if (admin.getUser(user)) admin.updateUser(user, { pwd, roles: grants });

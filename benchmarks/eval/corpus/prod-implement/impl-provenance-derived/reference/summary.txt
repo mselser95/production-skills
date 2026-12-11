@@ -1,0 +1,6 @@
+Evidence summary
+task: T1 - apply_discount
+files: shop/discount.py, tests/test_discount.py
+tests: 2 derived (INV-NO-NEGATIVE-TOTAL, INV-MONEY-INT), 2 candidate (one pinning)
+gates: scripts/cheap-gate.sh green on the copy
+deviations: none
