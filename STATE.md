@@ -3674,3 +3674,11 @@ Batch 68 dispatched: c1 spec+implement, c2 new+bootstrap, c3 test-synth+architec
   notes/papers/2026-12-11-eval-validity.md): heldout promotion needs a DEV bare-arm probe record, refused at bare >= 2/3
   (50713668; 48 legacy). Hypothesis UNTESTED live. prod-curate step 3 dedup rule (e09fd467), paired A/B running.
 - Still NEEDS OWNER: prod-new template CRUD domain (asked repeatedly since 2026-12-11).
+- prod-curate dedup cycle verdict (2026-12-11): first A/B INVALID (old arm pointed at the change commit itself), second
+  A/B tie because cur-14 was a broken task (3 refactor revisions < SKILL.md:138 floor of 5 -> agent bailed, all hold);
+  fixed 0085d3b9 + lint guard (a0). Third A/B on fixed cur-14, codex, N=3: old 2/3, new 3/3; the one old failure is
+  exactly the targeted error (c_cap_b rejected as a duplicate of a sibling candidate). KEEP, weak evidence (N=3).
+  Harness debt: skill_sha comes from the repo history, not EVAL_SKILLS_ROOT, so it cannot tell arms apart.
+- Validator on today's pools: install-hosts-smoke lost a ctl-mini crash (BLOCKER) -> fixed afa5c9bf (25->27 ok);
+  wiring, scala lexer (0 diffs / 40k random inputs), train-c GOOD. Master reds today: Docker Hub auth 5xx (external),
+  counts + mutation-baseline total missed by an agent (c2729346, 9397becb).
