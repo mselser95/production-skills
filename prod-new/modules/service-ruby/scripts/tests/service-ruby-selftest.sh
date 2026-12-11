@@ -17,15 +17,17 @@ ok() { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1"; }
 pristine="$work/pristine"; mkdir "$pristine"
 (cd "$tpl" && tar --exclude=vendor --exclude=coverage --exclude=.steep --exclude=.advisory-db -cf - .) | (cd "$pristine" && tar -xf -)
-# sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (bash 3.2's ${t/"old"/new} is pathologically slow on file-sized texts under UTF-8; prefix/suffix cuts are not).
-sub1_() { case $1 in *"$2"*) REPLY=${1%%"$2"*}$3${1#*"$2"};; *) REPLY=$1;; esac; }
-# suball_ <text> <old> <new>: the same for every occurrence.
-suball_() { local t=$1 out=; while case $t in *"$2"*) :;; *) false;; esac; do out=$out${t%%"$2"*}$3; t=${t#*"$2"}; done; REPLY=$out$t; }
 fresh() { rm -rf "$work/u"; cp -R "$pristine" "$work/u"; }
-# sub FILE OLD NEW: literal replace in pure bash (no fork), asserted applied. A no-op is a selftest failure, not a pass.
-sub() { local f="$work/u/$1" c new="$3"; IFS= read -r -d '' c <"$f" || true
-  [[ "$c" == *"$2"* ]] || { echo "SELFTEST BUG: mutation did not apply to $1"; exit 3; }
-  sub1_ "$c" "$2" "$new"; printf '%s' "$REPLY" >"$f"; }
+# sub FILE OLD NEW: literal replace of the FIRST occurrence, asserted applied. A no-op is a selftest failure, not a pass.
+# python3 on BYTES: a prefix/suffix cut costs seconds per call on a file-sized text under bash 3.2 (unit-check.sh is ~60 KB; the cost grows with the text)
+sub() { local f="$work/u/$1"
+  python3 -B -I -c '
+import os, sys
+f, old, new = os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), os.fsencode(sys.argv[3])
+body = open(f, "rb").read()
+if old not in body: sys.exit(1)
+open(f, "wb").write(body.replace(old, new, 1))
+' "$f" "$2" "$3" || { echo "SELFTEST BUG: mutation did not apply to $1"; exit 3; }; }
 add() { mkdir -p "$(dirname "$work/u/$1")"; printf '%s\n' "$2" >>"$work/u/$1"; }   # append a line (creates the file)
 expect() { # name rule fragment  (runs after the mutation)
   [ -z "${SELFTEST_RULE:-}" ] || [ "$2" = "$SELFTEST_RULE" ] || return 0
