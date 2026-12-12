@@ -81,3 +81,13 @@ literals, and an unclosed apostrophe is not a quote. Selftest: 2 literal cases p
 mutations (drop the exemption / exempt everything) turn the literal cases / the other five RED. Re-grade: the 10
 references stay GREEN (lint.sh). Run-4 cells flipped to pass `no_slots`: new/mailer-headless-consumer,
 new/notes-born-complete, old/mailer-headless-consumer, old/relay-no-default-secrets.
+
+## react_ui miss on shipments-ops-console (live A/B run 5, NEW)
+
+- Cause (grader false positive): the agent's `web/` was real React + Vitest (`web/react.js` imports `react` and
+  `react-dom/client`, `web/console.test.js` under vitest, CI runs `npm --prefix web run test`), but in plain `.js`.
+  `react_ui` required a `.tsx`/`.jsx` source and test, so the file set had none. Skill text (STACK-DEFAULTS) says
+  only "React + Vitest app under web/", so no skill change.
+- Fix: `newcheck.py` `react_ui` accepts a `.js/.mjs/.ts` module importing `react`/`react-dom` as source and any
+  `*.test.*`/`*.spec.*` JS/TS file as test. Selftest: plain-JS accepted; js never importing react refused;
+  react module without a test refused. Mutation (drop the plain-JS branch) turns the selftest RED.

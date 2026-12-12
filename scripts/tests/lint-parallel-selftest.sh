@@ -38,6 +38,9 @@ unset LINT_CACHE LINT_CACHE_DIR GATE_CACHE GATE_CACHE_DIR LINT_JOBS LINT_SEVERIT
 SD="SCRIPT""DIR" # the directory-relative source-path keyword, for the real fixtures
 
 PERL=$(command -v perl) || { echo "prerequisite missing: perl (the selftest starts its helpers in their own process group with it)" >&2; exit 2; }
+# A launcher that ignores SIGPIPE (a python subprocess, a CI runner) hands that to every child, and a write to a closed pipe is then an
+# error the script shrugs off, not a death: the guard against piping a nested run into `head` could not see it. Start with the default.
+[ -n "${LINT_SELFTEST_PIPE_DEFAULT:-}" ] || exec env LINT_SELFTEST_PIPE_DEFAULT=1 "$PERL" -e '$SIG{PIPE} = "DEFAULT"; exec @ARGV or die "exec: $!"' "$BASH" "$0" "$@"
 T=$(mktemp -d "${TMPDIR:-/tmp}/lp.XXXXXX") || exit 2
 BASH_BIN=$BASH
 ORIG_PATH=$PATH
