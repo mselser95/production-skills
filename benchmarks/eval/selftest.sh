@@ -18,8 +18,8 @@ EVAL_PARTS="adapters adapters2 core rows g23 kp0 kp1 kp2 kp3"
 ALL_GROUPS="g1 g14 g15 g15p g14q g14q2 g16 g18 g19 g21 g22 g23 g24 g25 g26 g27 gkp0 gkp1 gkp2 gkp3"
 part_groups() { # <part> -> its groups, one line; non-zero for an unknown part
   case "$1" in
-    adapters) echo "g14 g15 g15p g14q g14q2" ;;
-    adapters2) echo "g16 g21 g22" ;;
+    adapters) echo "g14 g15 g15p g14q g14q2 g16" ;;
+    adapters2) echo "g21 g22" ;;
     core)     echo "g1 g24" ;;
     g23)      echo "g23" ;;
     kp0|kp1|kp2|kp3) echo "g$1" ;;   # the keepcell property/mutation slices (selftest.d/kp-units.sh, SLICES in kp-helpers.sh)

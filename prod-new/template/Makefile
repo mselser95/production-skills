@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness workflow-permissions-fitness image-pinned-fitness dependabot-coverage-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: verify-attestation-selftest check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness workflow-permissions-fitness image-pinned-fitness dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -40,9 +40,11 @@ check-fast:
 	$(MAKE) error-handling-fitness
 	$(MAKE) gate-hygiene-fitness
 	$(MAKE) actions-pinned-fitness
+	$(MAKE) verify-attestation-selftest
 	$(MAKE) workflow-permissions-fitness
 	$(MAKE) image-pinned-fitness
 	$(MAKE) dependabot-coverage-fitness
+	$(MAKE) repro-build-check
 	$(MAKE) crash-only-selftest
 	@echo "Sweeping the probe's own presence checks for prose-only evidence..."
 	@bash scripts/row-vacuity-sweep.sh
@@ -311,6 +313,13 @@ actions-pinned-fitness:
 	bash scripts/tests/actions-pinned-fitness-selftest.sh
 	bash scripts/actions-pinned-fitness.sh
 
+# Supply chain: the CONSUMER side of build provenance. scripts/verify-attestation.sh
+# (run by pr.yaml's attest-build job and by a release/deploy step) refuses an
+# artifact without a verifiable attestation from this repo; this selftest proves
+# it can fail, against a fake verifier.
+verify-attestation-selftest:
+	bash scripts/tests/verify-attestation-selftest.sh
+
 # Supply chain: GITHUB_TOKEN least privilege. Every workflow has a top-level
 # `permissions:` block, no `write-all`, an elevated scope only on a job whose
 # step needs it (allowlist in the script), no `pull_request_target`, no
@@ -333,6 +342,12 @@ image-pinned-fitness:
 dependabot-coverage-fitness:
 	bash scripts/tests/dependabot-coverage-fitness-selftest.sh
 	bash scripts/dependabot-coverage-fitness.sh
+# Two clean builds of the service binary (different paths, mtimes, TZ) must hash
+# the same: reproducibility is what makes a provenance attestation re-derivable.
+# The selftest first proves the check can fail.
+repro-build-check:
+	bash scripts/tests/reproducible-build-check-selftest.sh
+	bash scripts/reproducible-build-check.sh
 
 # Currency, not integrity. --local needs no template and so runs anywhere,
 # including CI; the full check (are we behind upstream?) needs the installed
