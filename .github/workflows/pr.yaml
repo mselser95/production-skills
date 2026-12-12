@@ -237,7 +237,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [adapters, core, rows, g23, kp0, kp1, kp2, kp3, lint0, lint1, lint2, extras]
+        leg: [adapters, adapters2, core, rows, g23, kp0, kp1, kp2, kp3, lint0, lint1, lint2, extras]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: eval harness (hermetic) -- ${{ matrix.leg }}
