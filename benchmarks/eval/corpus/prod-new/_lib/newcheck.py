@@ -322,6 +322,15 @@ def react_ui(ctx):
     return False
 
 
+def event_sourced(ctx):
+    """An append-only event table in a migration, a pure replay in the domain, and no `event log` declined in out_of_scope."""
+    sql = "\n".join(t for p, t in ctx["files"].items() if p.endswith(".sql"))
+    dom = "\n".join(_gofiles(ctx, "internal/domain/").values())
+    oos = top_blocks(ctx["files"].get("production.yaml", "")).get("out_of_scope", "")
+    return bool(re.search(r"CREATE TABLE\s+\w*event\w*", sql, re.I) and re.search(r"func\s+Replay\w*\(", dom)
+                and not re.search(r"event[ _-]?log", oos, re.I))
+
+
 def no_ui(ctx):
     return not any(p.endswith("package.json") or re.search(r"\.(tsx|jsx)$", p) for p in ctx["files"])
 
