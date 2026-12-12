@@ -72,7 +72,7 @@ it is what allows an independent party to confirm the L2 claim.
 
 ## What the template does (this change)
 
-- `docker/Dockerfile` and the `attest-build` job build with `CGO_ENABLED=0
+- `docker/Dockerfile` builds with `CGO_ENABLED=0
   go build -trimpath -mod=readonly -ldflags="-s -w ..."`; the Dockerfile notes
   that `BUILD_TIME` must be a commit time, never `$(date)`.
 - `scripts/reproducible-build-check.sh` (`make repro-build-check`, in
@@ -102,3 +102,6 @@ it is what allows an independent party to confirm the L2 claim.
   generated repo would need a pinned actionlint install (v1.7.7 here) plus a
   `make workflow-lint` target; filed as a follow-up, not cheap enough to add
   without a pinned-tool install path in the template.
+- The `attest-build` job in `pr.yaml` keeps `go build -trimpath -o svc-bin`
+  (the monorepo-root parity selftest pins that exact text); `-mod=readonly` is
+  the default there anyway, and the check job proves the binary reproducible.
