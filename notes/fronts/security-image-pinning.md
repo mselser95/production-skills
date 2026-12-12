@@ -56,7 +56,7 @@ lane deliberately does not do. Next item: decide pull-by-digest vs a lock file.
 |---|---|
 | `golang:1.26` | `sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f` |
 | `gcr.io/distroless/static-debian12:nonroot` | `sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab` |
-| `postgres:17-alpine` (not pinned, for the next item) | `sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67` |
+| `postgres:17-alpine` (now pinned in `template-crud`) | `sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67` |
 
 Resolved 2026-12-12. `golang:1.26` is a moving minor tag: the digest froze the
 patch release of that day. Re-resolve with
@@ -70,3 +70,22 @@ without `@sha256:<64 lowercase hex>`. Allowed: `scratch`, an earlier stage alias
 a bare `${VAR}` reference. Scope limits are in the script header: line-oriented,
 no registry lookup, does not follow `ARG X=img` defaults, no k8s/CI `services:`/
 testcontainers strings. A scan of no files, or of no `FROM`/`image:`, FAILs.
+
+## Follow-up (2026-12-12, branch p40): the two reported items
+
+1. `template-crud/scripts/e2e-pg.sh` and `kill-durability-crud.sh`: the default of
+   `E2E_PG_IMAGE` is now `postgres:17-alpine@sha256:69bacad2...cd67` (tag to index
+   digest above). The lane still NEVER pulls: it runs `docker image inspect <ref>`
+   and fails with a message if the digest is not local, so offline use works once
+   the pinned image is present (`docker pull` it once; a local image pulled earlier
+   under the tag at an older digest no longer matches, on purpose). The fitness
+   script now also judges a shell `${..._IMAGE:-default}` default (bare `IMAGE`, the
+   unit's locally built name, is not judged; `*-selftest.sh` is not scanned), and the
+   crud Makefile runs `image-pinned-fitness` in `check-fast` (it did not before).
+2. `monorepo-root` e2e matrix: the values come from each unit's `e2e/runner-image`
+   file through `monorepo_check.image_problem`, which already refuses a reference
+   without `@sha256:<64 hex>` (and `latest`) BEFORE it reaches the matrix. So the
+   source is pinned by construction; `monorepo-root-ci-selftest.sh` case
+   `d_e2e_badimgs` (tag-only `runner:v1.2`) and its allow-list mutation prove it.
+   Nothing to change in the workflow; the earlier "not scanned" report was about
+   `image-pinned-fitness.sh`, whose scope is unchanged for workflow YAML.

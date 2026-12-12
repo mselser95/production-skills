@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# workflow-permissions-fitness-selftest.sh -- prove scripts/workflow-permissions-fitness.sh
+# can FAIL: drives the real script against crafted workflows, both directions.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+gate="$here/workflow-permissions-fitness.sh"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+sha=0123456789abcdef0123456789abcdef01234567
+fails=0
+
+# case <name> <expect:0|1> <workflow text on stdin>
+case_() {
+  local name=$1 want=$2 d="$tmp/$1"
+  mkdir -p "$d"; cat > "$d/w.yaml"
+  local rc=0
+  bash "$gate" "$d" >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" -ne "$want" ]]; then
+    printf 'FAIL  %s: want rc=%s got rc=%s\n' "$name" "$want" "$rc" >&2; fails=$((fails+1))
+  else
+    printf 'ok    %s\n' "$name"
+  fi
+}
+
+case_ base-ok 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@${sha}
+      - run: echo hi
+EOF2
+case_ empty-map-ok 0 <<EOF2
+on: push
+permissions: {}
+jobs:
+  a:
+    steps:
+      - run: echo hi
+EOF2
+case_ attest-ok 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    permissions:
+      id-token: write
+      contents: read
+      attestations: write
+    steps:
+      - uses: actions/attest-build-provenance@${sha} # v1
+EOF2
+case_ oidc-aws-ok 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    permissions:
+      id-token: write # comment
+      contents: read
+    steps:
+      - uses: aws-actions/configure-aws-credentials@${sha}
+EOF2
+case_ env-passthrough-ok 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - env:
+          T: \${{ github.event.pull_request.title }}
+        run: |
+          echo "\$T"
+EOF2
+case_ no-top-perms-red 1 <<EOF2
+on: push
+jobs:
+  a:
+    steps:
+      - run: echo hi
+EOF2
+case_ write-all-top-red 1 <<EOF2
+on: push
+permissions: write-all
+jobs:
+  a:
+    steps:
+      - run: echo hi
+EOF2
+case_ write-all-job-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    permissions: write-all
+    steps:
+      - run: echo hi
+EOF2
+case_ top-write-red 1 <<EOF2
+on: push
+permissions:
+  contents: write
+jobs:
+  a:
+    steps:
+      - run: echo hi
+EOF2
+case_ unjustified-idtoken-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@${sha}
+EOF2
+case_ attest-perm-wrong-action-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    permissions:
+      attestations: write
+    steps:
+      - uses: actions/checkout@${sha}
+EOF2
+case_ elevation-in-other-job-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - uses: actions/attest-build-provenance@${sha}
+  b:
+    permissions:
+      attestations: write
+    steps:
+      - run: echo hi
+EOF2
+case_ contents-write-job-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@${sha}
+EOF2
+case_ prt-red 1 <<EOF2
+on:
+  pull_request_target:
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - run: echo hi
+EOF2
+case_ inject-inline-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - run: echo "\${{ github.event.pull_request.title }}"
+EOF2
+case_ inject-block-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - name: x
+        run: |
+          set -e
+          echo "\${{ github.event.pull_request.title }}"
+EOF2
+case_ inject-headref-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - run: git checkout \${{ github.head_ref }}
+EOF2
+# multi-file: the second file lacks permissions (the per-file reset must hold)
+mkdir -p "$tmp/two"
+printf 'on: push\npermissions:\n  contents: read\njobs:\n  a:\n    steps:\n      - run: echo\n' > "$tmp/two/a.yaml"
+printf 'on: push\njobs:\n  a:\n    steps:\n      - run: echo\n' > "$tmp/two/b.yaml"
+if bash "$gate" "$tmp/two" >/dev/null 2>&1; then printf 'FAIL  two-files-second-bare green\n' >&2; fails=$((fails+1)); else printf 'ok    two-files-second-bare red\n'; fi
+
+mkdir -p "$tmp/empty"
+if bash "$gate" "$tmp/empty" >/dev/null 2>&1; then printf 'FAIL  zero-files green\n' >&2; fails=$((fails+1)); else printf 'ok    zero-files red\n'; fi
+mkdir -p "$tmp/nojobs"; printf 'on: push\npermissions:\n  contents: read\n' > "$tmp/nojobs/w.yaml"
+if bash "$gate" "$tmp/nojobs" >/dev/null 2>&1; then printf 'FAIL  zero-jobs green\n' >&2; fails=$((fails+1)); else printf 'ok    zero-jobs red\n'; fi
+
+[[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
+echo "workflow-permissions-fitness-selftest: all cases behaved"

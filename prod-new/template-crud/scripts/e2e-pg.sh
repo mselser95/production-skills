@@ -7,8 +7,9 @@ set -euo pipefail
 if [ -n "${INTEGRATION_PG_DSN:-}" ]; then
   exec go test "$@"
 fi
-image="${E2E_PG_IMAGE:-postgres:17-alpine}"
-docker image inspect "$image" >/dev/null 2>&1 || { echo "e2e-pg: local image $image missing (this script never pulls); set INTEGRATION_PG_DSN instead" >&2; exit 1; }
+# postgres:17-alpine, pinned by digest (the tag is inside the ref)
+image="${E2E_PG_IMAGE:-postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67}"
+docker image inspect "$image" >/dev/null 2>&1 || { echo "e2e-pg: local image $image missing (this script never pulls: docker pull the digest-pinned default once, or set INTEGRATION_PG_DSN instead)" >&2; exit 1; }
 name="e2e-pg-$$-$RANDOM"
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT

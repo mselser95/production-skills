@@ -18,7 +18,7 @@ here would be a threshold nobody derived.
 | `acceptance-gap-selftest.sh` | 9 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
-| `bash-portability-selftest.sh` | 73 |
+| `bash-portability-selftest.sh` | 91 |
 | `brand-strings-selftest.sh` | 32 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
@@ -136,4 +136,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **8982** |
+| **total** | **9000** |

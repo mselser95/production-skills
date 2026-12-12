@@ -48,6 +48,15 @@ run compose-latest-red 1 docker-compose.yml "services:\n  db:\n    image: redis\
 run compose-trunc-red  1 compose.override.yaml "services:\n  db:\n    image: postgres:18@sha256:${dg%?}\n"
 run dockerfile-ext-red 1 app.Dockerfile "FROM alpine:3.20\n"
 run dockerfile-sfx-red 1 Dockerfile.dev "FROM alpine:3.20\n"
+# runsh: like run, plus a pinned Dockerfile beside, so only the .sh default decides the verdict
+runsh() { local d="$tmp/$1"; mkdir -p "$d"; printf 'FROM golang:1.26@sha256:%s\n' "$dg" > "$d/Dockerfile"; run "$@"; }
+runsh sh-default-ok      0 e2e.sh "image=\"\${E2E_PG_IMAGE:-postgres:17-alpine@sha256:${dg}}\"\n"
+runsh sh-default-tag-red 1 e2e.sh "image=\"\${E2E_PG_IMAGE:-postgres:17-alpine}\"\n"
+runsh sh-default-trunc-red 1 e2e.sh "image=\"\${E2E_PG_IMAGE:-postgres:17-alpine@sha256:${dg%?}}\"\n"
+runsh sh-nodefault-ok    0 e2e.sh "image=\"\${E2E_PG_IMAGE}\"\n# \${X_IMAGE:-pg:17} is a comment\n"
+runsh sh-bare-image-ok  0 e2e.sh "IMAGE=\"\${IMAGE:-svc-kill-durability:scenario}\"\n"
+mkdir -p "$tmp/shmix"; printf 'FROM golang:1.26@sha256:%s\n' "$dg" > "$tmp/shmix/Dockerfile"; printf 'i="${PG_IMAGE:-postgres:17}"\n' > "$tmp/shmix/run.sh"
+if bash "$gate" "$tmp/shmix" >/dev/null 2>&1; then printf 'FAIL  dockerfile-ok-but-shell-tag green\n' >&2; fails=$((fails+1)); else printf 'ok    dockerfile-ok-but-shell-tag red\n'; fi
 
 mkdir -p "$tmp/empty"
 if bash "$gate" "$tmp/empty" >/dev/null 2>&1; then printf 'FAIL  zero-files green\n' >&2; fails=$((fails+1)); else printf 'ok    zero-files red\n'; fi
