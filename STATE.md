@@ -3726,3 +3726,23 @@ Owner approved all four pending decisions ("si a todo. autorizado").
   + memory fanout-needs-a-heavy-suite-slot-limiter. Owner rule: >=10 agents, hourly cron check.
 - Open: 24-shard selftests (anchors derived from pr.yaml), eval core/extras sharding (after it), cassandra suite, bash-portability
   batch scan, claude host is_error mapping (21cl), 14u2 mutation, lint failure evidence, Claude Code live host (needs a login token).
+
+## Batch 74 (2026-12-12 evening) — 30+ agents, master red ~5 h then green at 21375bdd/bd565a15/4a29474f, red again, green at f3075e93
+- Eval/benchmarking: prod-new held-out 3 new tasks promoted with real bare probes (bare 0/3 each, 1d963f4f); power analysis
+  (4a61a8d9) shows N=1/N=3 rules false-promote 17-25 %/task -> prod-new promotion is PROVISIONAL; confirmatory run = frozen tree,
+  N=6/arm x 7 tasks = 84 cells (~9 cell-hours) -> needs owner OK on budget. Cached tokens recorded (1a0798e3); cost report.
+- CI/CD: eval legs all < 120 s (core 345->77, adapters split 116->68+61; extras 105); mutation-modes 75 legs <= 81 s; suites:
+  cassandra 157->~49 CI, oracle/sqlserver/clickhouse/train-a/node/monorepo-root faster; reweigh 4304->3597 s (85cdf376);
+  shared CI-status cache `scripts/ci-status.sh` (ad937a4c); pre-push guard recall 24%->41% + 31 read-derived rows (baf73207)
+  but a push can take 230 s -> guard budget agent in flight; `@untraceable` with expiry for strace PTRACE_LISTEN (plain strace too:
+  seccomp-bpf hypothesis REFUTED); hosts with docker/no strace/BSD awk now skip/handle honestly instead of blocking pushes.
+- Security: actions pinned to SHA (40476c9c/7056ba83), images by digest (+crud), workflow least-privilege check, reproducible Go
+  builds (2e14680b), dependabot.yml (option names still to validate vs schema — agent in flight), secret rules for URL keys/64-hex
+  (65691850), SLSA mapping corrected vs spec (L2; 8f5a6bb8), verify-attestation step, constant-time auth, HTTP hardening.
+- System design: 216 architect cards carry numeric Scale + reversal triggers; `doc:` cites; 9/25 top triggers sourced, 16 need
+  measurement (protocols + first bench in flight).
+- Papers: flaky-under-load (load-sensitive alarms fixed 7/10 -> 0/10), mutant-real-fault coupling 67 % (STATORDER mutant),
+  RTS recall, SLSA, reproducible builds.
+- Lessons: (1) ~10 parallel pushers break master repeatedly — every red today came from a change whose cross-cutting checks the
+  pusher did not run; (2) a CI-shape change needs its own CI run as proof; (3) host-only failures must be honest skips, never
+  overrides; (4) heavy.sh slot limiter + no backgrounded suites; (5) GitHub API rate limit -> shared cache.
