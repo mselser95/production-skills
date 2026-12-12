@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 35ed1c93c8b1d9c517064129fcd248306b59cf508b4111261345a3356c21596c
-short: 35ed1c93c8b1
+digest: d231522c5582693144d304ea35145d7c7a20bf535a7c234911cd52f0f89bf89a
+short: d231522c5582
 files: 48
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -25,7 +25,7 @@ per_file:
   scripts/image-pinned-fitness.sh: 597e458de8b34a3b47e931128961b2711e499ea2819c63102d76a717b3560699
   scripts/kill-durability.sh: db6103fdb0f598e5a1d5902690f0d06e60464910f8365a5b43ab355e134675bf
   scripts/no-unfilled-slots.sh: 0a4c7438f0a59e1f2c7978ffe111d03342ce196c54df1de3bbc8547b5f2d4f05
-  scripts/reproducible-build-check.sh: 188a7e28c1e11194735ac1703b80b30ba0cfb35d7ef06ae5bcd5239913ddd550
+  scripts/reproducible-build-check.sh: b9cf70229c097dc31321a14b36614163cb2d789ef6c813b4c0e4b5df648c3604
   scripts/retry.sh: cc42a3d9eaae04ecb029505c1e98d39a3019121495684a70c6319daab21dbb46
   scripts/row-vacuity-sweep.sh: b36a7658274fb1820c03bf35f56f500c7ebda6f990231cd9adc4e980fe8c06a3
   scripts/stamp-template-provenance.sh: c5c6d15449d51e7520887e9f757f02ed2643fc1af0491b22cc9a4a5213602956
