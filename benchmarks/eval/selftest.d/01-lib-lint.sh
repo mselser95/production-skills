@@ -182,66 +182,8 @@ keepmut ag lib/keepcell.py 's/if SECRET_NAME.search(k) and /if /' common-env-rew
 keepmut ah lib/keepcell.py 's/0o600/0o644/g' perms
 keepmut ai run.sh 's/&& cell_kept=true/\&\& true/' cellkept
 keepmut aj run.sh 's/^cell_kept=false$/cell_kept=true/' blocked
-# 7al-7ay: what the kept answer must NOT damage (a file path, a benign env value, a cell name, an earlier cell, a missing answer). Fake tokens are
-# built from pieces here, like the ones above.
-KP_PATH="internal/business/positions/infrastructure/persistence/sqlcgen/queries2.sql.go"; KP_HEX="0123456789abcdef""0123456789abcdef""01234567"
-KP_B64="AbCd1234""AbCd1234""AbCd1234""AbCd1234""AbCd1234"; KP_AK="ak-""Zy81Qw4Lm9Xp2Rt7"; KP_FARM="zeb""ra-q"   # 7 chars: under a substring-only name (MONKEY_FARM) a value needs 8+
-kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env-name, env-value, env-key, overwrite, noanswer)
-  local w="$2" bad="" f="$2/o/a.txt" rc
-  rm -rf "$w"; mkdir -p "$w"; printf 'p %s h %s b %s mode true farm %s key %s short abc12 END' "$KP_PATH" "$KP_HEX" "$KP_B64" "$KP_FARM" "$KP_AK" >"$w/ans.txt"
-  env -i PATH="$PATH" MONKEY_MODE=true MONKEY_FARM="$KP_FARM" API_KEY="$KP_AK" SHORT_TOKEN=abc12 "$GUARD" python3 -I -B "$1/keepcell.py" "$w/ans.txt" "$f" 65536
-  grep -qF -- "$KP_PATH" "$f" || bad="$bad path"
-  grep -qF -- "$KP_HEX" "$f" && bad="$bad hex"
-  grep -qF -- "$KP_B64" "$f" && bad="$bad b64"
-  grep -qF -- "farm $KP_FARM" "$f" || bad="$bad env-name"
-  grep -qF -- "mode true" "$f" && grep -qF -- "short abc12" "$f" || bad="$bad env-value"
-  grep -qF -- "$KP_AK" "$f" && bad="$bad env-key"
-  printf 'other' >"$w/ans2.txt"; "$GUARD" python3 -I -B "$1/keepcell.py" "$w/ans2.txt" "$f" 65536 2>/dev/null; rc=$?
-  { [[ $rc -eq 3 ]] && grep -q '^p internal' "$f"; } || bad="$bad overwrite"
-  : >"$w/empty.txt"; KEEPCELL_REASON="timeout" "$GUARD" python3 -I -B "$1/keepcell.py" "$w/empty.txt" "$w/o/b.txt" 65536
-  [[ "$(head -n1 "$w/o/b.txt")" == "# no answer: timeout" ]] || bad="$bad noanswer"
-  # 5 MB inputs that made a pattern superlinear: one long run, "a." x N (URL scheme restart), a JWT prefix, "eyJ" x N (a start at every offset), "a@" + "a." x N
-  local n=0 gen
-  for gen in '"a"*5500000' '"a."*2750000' '"eyJ"+"a"*5500000' '"eyJ"*1800000' '"a@"+"a."*2750000' '"a.b.c."*900000' '"password=abcdefghij "*275000'; do
-    n=$((n+1)); python3 -I -B -c "import sys; sys.stdout.write($gen)" >"$w/big$n.txt"
-    # the verdict is 12 CPU seconds (ulimit -t, SIGXCPU), not 12 wall seconds: wall time grows with host load (a loaded host reported "bad: slow" on a linear
-    # pattern), CPU time does not; the 120 s wall limit is only the hang guard. A superlinear pattern burns minutes of CPU, so it still trips.
-    ( ulimit -t 12; exec python3 -I -B "$1/limited.py" 120 -- "$GUARD" python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 ) >/dev/null 2>&1 || { bad="$bad slow"; break; }
-  done
-  echo "${bad# }"
-}
-kprun() { # kprun <ed> <w> <task dir> <out> [ENV=..]...
-  local ed="$1" t="$3" o="$4"; shift 4; inroot
-  env "$@" EVAL_SKILLS_ROOT="$skills" "$GUARD" bash "$ed/run.sh" --task "$t" --arm skill --host stub --rep 1 --out "$o" >/dev/null 2>&1
-}
-kpnames() { # kpnames <ed> <w> -> failing ids (collide, refuse, outtxt, timeout)
-  local ed="$1" w="$2" bad="" r="$2/r.jsonl" secs=$((4000 + RANDOM % 900)) c row
-  rm -rf "$w"; mkdir -p "$w"; c="$w/c"
-  REF_OUT="ANS-ONE" mktask "$c" prod-review "t-a b" heldout jsonobj >/dev/null; REF_OUT="ANS-TWO" mktask "$c" prod-review "t-a_b" heldout jsonobj >/dev/null
-  for t in "t-a b" "t-a_b"; do printf '#!/usr/bin/env bash\nexit 0\n' >"$c/prod-review/$t/grade.sh"; done
-  kprun "$ed" "$w" "$c/prod-review/t-a b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
-  kprun "$ed" "$w" "$c/prod-review/t-a_b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a_b/reference/solve.sh"
-  [[ "$(ls "$w/r/cells" 2>/dev/null | wc -l | tr -d " ")" == 2 ]] || bad="$bad collide"
-  kprun "$ed" "$w" "$c/prod-review/t-a b" "$r" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
-  row="$(tail -n1 "$r")"
-  python3 -I -B -c 'import json,sys; sys.exit(0 if json.loads(sys.stdin.read()).get("cell_kept") is False else 1)' <<<"$row" 2>/dev/null || bad="$bad refuse"
-  kprun "$ed" "$w" "$c/prod-review/t-a b" "$w/res.txt" STUB_MODE=solve STUB_SOLVE_CMD="$c/prod-review/t-a b/reference/solve.sh"
-  { [[ -f "$w/res.txt" && -n "$(ls "$w/res.txt.run/cells" 2>/dev/null)" ]]; } || bad="$bad outtxt"
-  REF_OUT="x" TASK_TIMEOUT=2 mktask "$c" prod-review t-slow dev good >/dev/null
-  kprun "$ed" "$w" "$c/prod-review/t-slow" "$w/slow.jsonl" STUB_MODE=timeout STUB_CHILD_SECS="$secs"
-  [[ "$(head -n1 "$w/slow/cells/t-slow__skill__1.txt" 2>/dev/null)" == "# no answer: timeout"* ]] || bad="$bad timeout"
-  echo "${bad# }"
-}
 kp="$(kpdirect "$here/lib" "$tmp/kpd-ctl" 2>&1)"; note "7al keepcell.py: a long file path survives, a 40-hex and a long base64-looking token are redacted, MONKEY_MODE=true and a short value under a secret name stay, API_KEY's value goes, an existing file is refused (rc 3), an empty answer writes '# no answer: <reason>'" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
 kp="$(kpnames "$here" "$tmp/kpn-ctl" 2>&1)"; note "7am run.sh: 't-a b' and 't-a_b' keep two cells, a rerun of one triple is refused (cell_kept false), --out res.txt still keeps cells, a timed-out cell's file says '# no answer: timeout'" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
-kpmut() { # kpmut <id> <file> <sed> <want id> <fn>: mutate a copy, the case fn must name <want id>
-  local m="$tmp/kp-mut-$1" out
-  rm -rf "$m"; mkdir -p "$m/ed"; cp -R "$here/run.sh" "$here/lib" "$here/hosts" "$m/ed/"
-  sed -i.bak "$3" "$m/ed/$2"; rm -f "$m/ed/$2.bak"
-  if cmp -s "$here/$2" "$m/ed/$2"; then note "7$1 mutation applied" 1 "sed changed nothing in $2"; return; fi
-  if [[ "$5" == kpdirect ]]; then out="$(kpdirect "$m/ed/lib" "$m/w" 2>&1)"; else out="$(kpnames "$m/ed" "$m/w" 2>&1)"; fi
-  if [[ "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$4'" "$r" "got: $out"
-}
 # 7o-7p: prod-curate refactor-corpus floor (lint.sh a0): a fixture with fewer than 5 revisions is refused, 5 passes
 mkcur() { local d; d="$(mktask "$1" prod-curate "$2" heldout good)"; for i in $(seq 1 "$3"); do mkdir -p "$d/fixture/refactor_corpus/ref-0$i"; done; }
 mkcur "$tmp/c-ok" c-ok 5
@@ -250,3 +192,31 @@ mkcur "$tmp/c-short" c-short 3
 lint_case "7p lint RED: prod-curate fixture with 3 refactor revisions" "$tmp/c-short" 1 "refactor_corpus has 3 revision(s)"
 keep_after="$(ls -A "$repo_keep" 2>/dev/null | sort | tr '\n' ' ')"
 if [[ "$keep_before" == "$keep_after" ]]; then r=0; else r=1; fi; note "7ev5 the selftest's failing lint cases leave the repo's .eval-lint-failures untouched" "$r" "before='$keep_before' after='$keep_after'"
+# 7sh: lint.sh --shard I/N (CI runs one leg per shard, Makefile EVAL_LINT_N): the shards together run every task EXACTLY once. Fixture corpus of 7 tasks in two
+# skills (each with a heldout task); N=3. lshard <lint dir> -> failing ids: a shard that exits non-zero (red), a task run by no shard (miss) or by two (dup), a
+# shard that ran nothing (idle), a bad spec that did not exit 2 (spec). The mutants drop a task (the one at position 3) and duplicate one.
+lshard() { # lshard <dir holding lint.sh + lib> <corpus> -> failing ids
+  local d="$1" c="$2" bad="" i out rc all="" n=0 u
+  for i in 0 1 2; do
+    out="$(bash "$d/lint.sh" --shard "$i/3" "$c" 2>&1)"; rc=$?
+    [[ $rc -eq 0 ]] || bad="$bad red$i"
+    u="$(printf '%s\n' "$out" | sed -n 's/^lint-shard-ran: //p')"; [[ -n "$u" ]] || bad="$bad idle$i"
+    all="$all"$'\n'"$u"
+  done
+  all="$(printf '%s\n' "$all" | grep . | sort)"; n="$(printf '%s\n' "$all" | grep -c . || true)"
+  [[ "$(printf '%s\n' "$all" | uniq -d | grep -c . || true)" == 0 ]] || bad="$bad dup"
+  [[ "$all" == "$(printf '%s\n' prod-review/s-1 prod-review/s-2 prod-review/s-3 prod-review/s-4 prod-spec/s-5 prod-spec/s-6 prod-spec/s-7 | sort)" ]] || bad="$bad miss(ran $n of 7)"
+  bash "$d/lint.sh" --shard 3/3 "$c" >/dev/null 2>&1; [[ $? -eq 2 ]] || bad="$bad spec"
+  echo "${bad# }"
+}
+lsh="$tmp/lsh"; rm -rf "$lsh"; mkdir -p "$lsh"
+for i in 1 2 3 4; do mktask "$lsh/c" prod-review "s-$i" "$([[ $i -eq 1 ]] && echo heldout || echo dev)" good >/dev/null; done
+for i in 5 6 7; do mktask "$lsh/c" prod-spec "s-$i" "$([[ $i -eq 5 ]] && echo heldout || echo dev)" good >/dev/null; done
+kp="$(lshard "$here" "$lsh/c")"; note "7sh lint.sh --shard 0/3, 1/3, 2/3 together run each of 7 fixture tasks exactly once, every shard runs some, exit 0, and 3/3 is refused (exit 2)" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "$kp"
+for m in "drop:s/(( (checked - 1) % shard_n != shard_i ))/(( (checked - 1) % shard_n != shard_i || checked == 3 ))/:miss" "dup:s/(( (checked - 1) % shard_n != shard_i ))/(( (checked - 1) % shard_n > shard_i ))/:dup"; do
+  mid="${m%%:*}"; rest="${m#*:}"; want="${rest##*:}"; sedx="${rest%:*}"
+  rm -rf "$lsh/m-$mid"; mkdir -p "$lsh/m-$mid"; cp -R "$here/lint.sh" "$here/promotion-check.sh" "$here/lib" "$lsh/m-$mid/"
+  sed -i.bak "$sedx" "$lsh/m-$mid/lint.sh"; rm -f "$lsh/m-$mid/lint.sh.bak"
+  if cmp -s "$here/lint.sh" "$lsh/m-$mid/lint.sh"; then note "7sh-$mid mutation applied" 1 "sed changed nothing"; continue; fi
+  kp="$(lshard "$lsh/m-$mid" "$lsh/c")"; if [[ "$kp" == *"$want"* ]]; then r=0; else r=1; fi; note "7sh-$mid mutant lint.sh (a shard $([[ $mid == drop ]] && echo drops a task || echo double-runs a task)) is RED on '$want'" "$r" "got: $kp"
+done
