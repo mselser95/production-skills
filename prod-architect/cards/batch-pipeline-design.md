@@ -29,7 +29,7 @@ Scale: One machine scans size / (cores x per-core scan rate): 100 GB at 2 GB/s o
 ## Trade-offs
 Batch buys simplicity, easy reprocessing and cheap throughput, and costs latency. Reverse to streaming when the freshness requirement is shorter than the batch interval and running batch more often cannot meet it.
 
-Reversal trigger: Move to streaming when the freshness requirement is under the batch interval and running the batch every 5 minutes still cannot meet it, or batch runtime exceeds 50% of its interval. [own: five minutes is the shortest interval a scheduler and warm-up overhead can sustain]
+Reversal trigger: Move to streaming when the freshness requirement is under the batch interval and running the batch every 5 minutes still cannot meet it, or batch runtime exceeds 50% of its interval. [own: assuming about 1 minute of scheduler and warm-up overhead, a 5 minute interval keeps 80 percent useful run time; measure your own startup time to move the floor]
 
 ## Failure modes
 - A straggler dominates runtime. Detect with maximum task time over median task time.

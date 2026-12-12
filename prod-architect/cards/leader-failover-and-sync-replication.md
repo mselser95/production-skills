@@ -32,7 +32,7 @@ Scale: Asynchronous loss at failover is lag x write rate (2 s of lag at 500 writ
 ## Trade-offs
 Synchronous buys zero loss and costs commit latency and write availability if the standby is down (unless policy degrades it to asynchronous, which restores the loss window). Asynchronous buys speed and loses lag x write rate. Reverse to synchronous when the cost of one lost transaction times expected losses exceeds the latency cost across all commits.
 
-Reversal trigger: Use synchronous replication for 1 follower when the recovery point objective is zero; relax it when commit latency rises over 20% from follower round trips. [own: a fifth added commit latency is the usual limit for one synchronous follower]
+Reversal trigger: Use synchronous replication for 1 follower when the recovery point objective is zero; relax it when commit latency rises over 20% from follower round trips. [own: assuming a 1 ms follower round trip on a 5 ms commit, the added cost is 20 percent (1 over 5); commit p50 with and without the synchronous follower gives your figure]
 
 ## Failure modes
 - Split brain. Detect with two nodes reporting the leader role; alert at once.

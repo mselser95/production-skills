@@ -39,7 +39,7 @@ server:
 Raise the shed threshold when capacity grows; never remove shedding. [own: shedding is a permanent safety valve]
 Shedding drops some requests deliberately to keep the rest fast. Budgets lower retry success on brief blips.
 
-Reversal trigger: Raise the shed threshold only after capacity grows; start shedding when queue wait exceeds 2 times the service time or p99 passes the deadline for 1 minute, and never remove shedding. [own: waiting twice the service time means the queue, not the work, sets latency]
+Reversal trigger: Raise the shed threshold only after capacity grows; start shedding when the average queue wait passes 20 ms against a 500 ms task timeout, the setting WeChat ran in production [cite: paper:overload-control-wechat-microservices §4.1], or when p99 passes the deadline for 1 minute, and never remove shedding. [own: assumed one minute filters transient bursts from a real breach; replaying incident traces gives the shortest breach that preceded an outage]
 
 ## Failure modes
 - Retry storm: goodput stays low after the trigger clears. Detect with retry ratio and goodput versus offered load.

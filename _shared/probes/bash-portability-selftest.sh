@@ -495,8 +495,13 @@ if true; then echo \"unterminated"
 #    `${t/"old"/new}` costs ~13 s on a 19 KB text under a UTF-8 locale (their mutation helpers do it per case, six at a time). A shipped selftest must
 #    FINISH under /bin/bash 3.x, so each fixture runs under a hard alarm: the slow construct must NOT finish in 5 s (RED: the guard sees the hang), the
 #    prefix/suffix cut the selftests now use must (GREEN). Where /bin/bash is 5.x the slow construct is fast and there is nothing to show: noted, not counted.
-runfix() { # NAME BODY -> rc of `/bin/bash` on BODY under a 5 s alarm (142 = SIGALRM, i.e. it did not finish)
-  printf '%s\n' "$2" > "$work/$1.sh"; LC_ALL=en_US.UTF-8 perl -e 'alarm 5; exec @ARGV' /bin/bash "$work/$1.sh" >/dev/null 2>&1; echo $?
+runfix() { # NAME BODY -> rc of `/bin/bash` on BODY under a 5 CPU-second limit: 142 = SIGXCPU (it burned 5 s of CPU, i.e. it is too slow), 124 = 120 s WALL hang guard
+  # The verdict is CPU time, not wall time: a wall alarm is a speed claim that host load changes (the cut fixture takes 1.6-3.5 s idle and 2.5-6.2 s with 24 CPU hogs, so a 5 s
+  # wall alarm flipped it, notes/papers/2026-12-12-flaky-under-load.md); CPU seconds do not grow with the queue. The wall alarm stays only as a hang guard, 30x the idle cost.
+  local r
+  printf '%s\n' "$2" > "$work/$1.sh"; (ulimit -t 5; LC_ALL=en_US.UTF-8 exec perl -e 'alarm 120; exec @ARGV' /bin/bash "$work/$1.sh" >/dev/null 2>&1) 2>/dev/null; r=$?
+  case $r in 152) r=142 ;; 142) r=124 ;; esac
+  echo "$r"
 }
 if [[ $(/bin/bash -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null) == 3 ]] && command -v perl >/dev/null; then
   BIG='c=$(perl -e '"'"'print "# \xc3\xa9 line of a shipped script, a comment with some text\n" x 330; print "inv() {\n}\n"'"'"'); o="inv() {"; nw="inv() {
