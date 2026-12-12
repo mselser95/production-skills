@@ -113,6 +113,7 @@ here would be a threshold nobody derived.
 | `rules-check-selftest.sh` | 16 |
 | `run-once-selftest.sh` | 186 |
 | `selection-to-assemble-selftest.sh` | 89 |
+| `select-example-selftest.sh` | 11 |
 | `selftest-pool-selftest.sh` | 58 |
 | `service-python-gates-selftest.sh` | 131 |
 | `skill-audit-selftest.sh` | 173 |
@@ -130,4 +131,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **8853** |
+| **total** | **8864** |

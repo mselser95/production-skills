@@ -85,6 +85,7 @@ scripts/tests/pr-workflow-graph-selftest.sh	.
 scripts/tests/registration-parity-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
+scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts
 scripts/tests/selftest-pool-selftest.sh	.
 scripts/tests/service-python-gates-selftest.sh	.
 scripts/tests/template-vendored-list-selftest.sh	.
