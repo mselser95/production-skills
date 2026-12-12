@@ -242,6 +242,22 @@ row "suites/idle.sh${T}suites/idle.sh${T}@plain-strace"
 : >"$shim/argv"; out=$(cd "$r" && PATH=$shim:$PATH bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
 eq plain_strace_row "0|0|1" "$rc|$(grep -c -e '--seccomp-bpf' "$shim/argv")|$(grep -c -e '-ff' "$shim/argv")"
 
+# 8 @untraceable:<date>:<reason>: the row is NOT traced (the shim sees no strace call), an UNTRACED line is printed and the run passes until the
+# date; after it the row FAILS; a flag without a date or a reason, a malformed date, or a date past the 2026-12-26 cap is refused (exit 2).
+U='@untraceable:2026-12-20:strace dies on go build'
+row "suites/idle.sh${T}suites/idle.sh${T}${U}"
+: >"$shim/argv"; out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-12 PATH=$shim:$PATH bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
+eq untraceable_row "0|UNTRACED suites/idle.sh until 2026-12-20: strace dies on go build|0" "$rc|$out|$(grep -c . "$shim/argv")"
+out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-20 bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
+eq untraceable_last_day "0" "$rc"
+out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-21 bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
+eq untraceable_expired "1|FAIL suites/idle.sh: @untraceable expired on 2026-12-20 (strace dies on go build): trace it again or move the date with a new reason" "$rc|$out"
+for c in "nodate|@untraceable" "noreason|@untraceable:2026-12-20" "emptyreason|@untraceable:2026-12-20:" "baddate|@untraceable:soon:why" "pastcap|@untraceable:2027-01-01:why"; do
+  row "suites/idle.sh${T}suites/idle.sh${T}${c#*|}"
+  out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-12 bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
+  eq "untraceable_refused_${c%%|*}" "2" "$rc"
+done
+
 echo "$ok ok, $bad failed"
 ((bad == 0)) || exit 1
 exit 0
