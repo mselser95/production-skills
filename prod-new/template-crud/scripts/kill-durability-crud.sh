@@ -4,7 +4,11 @@
 #   A write loop POSTs invoices to the REAL service binary (over its real HTTP API) backed by a REAL
 #   Postgres. The service process is SIGKILLed mid-loop (kill -9: no shutdown hook, no flush), restarted,
 #   and then EVERY write the loop saw acknowledged (HTTP 201 create / 200 move) must be present, and no
-#   row may be half-written (empty id, malformed amount, unknown status).
+#   row may be half-written (wrong amount, unknown status, status/version mismatch, phantom id).
+#
+# STRICT: the client records each acknowledged id (create 201 / move 200); after the restart one pass
+# asserts every acked write is present AND every present row (acked or in flight) is whole: id known,
+# amount equals the client-sent value, status/version consistent, no phantom. Any loss fails.
 #
 # What it proves: the service never acknowledges a write that is not committed (ack-after-commit
 # ordering through the pgx pool) and that a killed service leaves no partial row. What it does NOT
@@ -103,17 +107,35 @@ fi
 
 step "restart the service and verify every acknowledged write"
 start_svc
-missing=0
-while read -r op id; do
-  if [ "$op" = create ]; then q="SELECT count(*) FROM invoices WHERE id='$id'"; want=1
-  else q="SELECT count(*) FROM invoices WHERE id='$id' AND status='issued'"; want=1; fi
-  [ "$(psql_q -c "$q")" = "$want" ] || { bad "acknowledged '$op $id' is NOT present after the kill"; missing=$((missing + 1)); }
-done <"$WORK/acks.txt"
-[ "$missing" -eq 0 ] || { bad "$missing acknowledged write(s) lost"; exit 1; }
-
-half="$(psql_q -c "SELECT count(*) FROM invoices WHERE id='' OR amount !~ '^[0-9]+([.][0-9]+)?\$' OR status NOT IN ('draft','issued','paid','void')")"
-[ "$half" = 0 ] || { bad "$half half-written row(s) after the kill"; exit 1; }
+# One dump of every row, then ONE strict pass (no per-row docker exec: stays well under 15 s).
+# Strict means: (1) every acknowledged write is present (a create's row exists; a move's row is
+# 'issued'); (2) EVERY present row, acknowledged or in flight at the kill, is WHOLE by construction:
+# the id is one a worker attempted, the amount is exactly the "<n>.50" the id's client sent (a
+# checksum of the request, so a torn/partial value cannot pass), the status is draft or issued, and
+# version agrees with status (draft=0, issued=1: a status change without its version bump, or the
+# reverse, is a half-applied move); (3) 'issued' only where a move was attempted (no phantom writes).
+psql_q -c "SELECT id||'|'||amount||'|'||status||'|'||version FROM invoices" >"$WORK/rows.txt" || { bad "could not read the rows back"; exit 1; }
+verdict="$(awk -F'|' '
+  FILENAME==ARGV[1] { split($0, a, " "); if (a[1]=="create") cr[a[2]]=1; else mv[a[2]]=1; next }
+  FILENAME==ARGV[2] { split($0, a, " "); if (a[1]=="create") ackc[a[2]]=1; else ackm[a[2]]=1; next }
+  { n++; id=$1; row[id]=1; st[id]=$3
+    if (id !~ /^kd-[0-9]+-[0-9]+$/ || !(id in cr)) { print "phantom or malformed row id=[" id "]"; next }
+    k=id; sub(/^kd-[0-9]+-/, "", k)
+    if ($2 != k ".50") print "row " id " amount [" $2 "] is not the client-sent " k ".50"
+    if ($3 != "draft" && $3 != "issued") print "row " id " status [" $3 "] is not draft|issued"
+    else if ($4 != ($3=="issued" ? 1 : 0)) print "row " id " version [" $4 "] disagrees with status " $3 " (half-applied move)"
+    if ($3=="issued" && !(id in mv)) print "row " id " is issued but no move was ever attempted" }
+  END { for (i in ackc) if (!(i in row)) print "acknowledged create " i " LOST"
+        for (i in ackm) if (!(i in row) || st[i] != "issued") print "acknowledged move " i " LOST"
+        print "ROWS " n+0 }' "$WORK/attempts.txt" "$WORK/acks.txt" "$WORK/rows.txt")"
+problems="$(printf '%s\n' "$verdict" | grep -v '^ROWS ' || true)"
+if [ -n "$problems" ]; then
+  printf '%s\n' "$problems" | head -10 >&2
+  bad "$(printf '%s\n' "$problems" | wc -l | tr -d ' ') strict durability violation(s) after the kill (acknowledged write lost or row not whole)"; exit 1
+fi
+rows="$(printf '%s\n' "$verdict" | sed -n 's/^ROWS //p')"
+[ "$rows" -ge "$(grep -c '^create ' "$WORK/acks.txt")" ] || { bad "fewer rows ($rows) than acknowledged creates"; exit 1; }
 # Read-back through the real API after the restart, for the first acknowledged create.
 first="$(awk '$1=="create"{print $2; exit}' "$WORK/acks.txt")"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" "http://127.0.0.1:${API_PORT}/invoices/$first")" = 200 ] || { bad "GET $first after restart is not 200"; exit 1; }
-step "OK: $acks acknowledged writes all present after SIGKILL + restart; no half rows"
+step "OK: $acks acknowledged writes all present after SIGKILL + restart; $rows rows all whole"
