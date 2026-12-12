@@ -87,6 +87,8 @@ def main():
         "exit": a.host_exit, "timed_out": timed_out,
         "sandbox": a.sandbox or "n/a", "order_seed": a.order_seed or None, "skill_sha": a.skill_sha, "harness_sha": a.harness_sha, "ts": a.ts,
     }
+    if num("tokens_cached") is not None:   # unknown stays ABSENT (reads as n/a), never 0; a known value is a subset of tokens_in
+        row["tokens_cached"] = num("tokens_cached")
     if err:
         row["error"] = err
     with open(a.out, "a") as f:

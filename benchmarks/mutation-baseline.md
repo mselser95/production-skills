@@ -119,7 +119,7 @@ here would be a threshold nobody derived.
 | `skill-audit-selftest.sh` | 173 |
 | `suite-inputs-check-selftest.sh` | 58 |
 | `suite-inputs-shards-selftest.sh` | 2 |
-| `report-cost-selftest.sh` | 14 |
+| `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
@@ -133,4 +133,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **8894** |
+| **total** | **8898** |
