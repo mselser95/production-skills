@@ -428,7 +428,8 @@ def _make_test(ctx, d):
 
 
 def governance(ctx):
-    co = ctx["files"].get("CODEOWNERS", "")
+    # GitHub reads the first of .github/, root, docs/ and ignores the rest.
+    co = next((ctx["files"][q] for q in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS") if q in ctx["files"]), "")
     return bool(re.search(r"production\.yaml", ctx["files"].get("AGENTS.md", ""))
                 and re.search(r"@[A-Za-z0-9_-]+", co) and "<" not in co
                 and ctx["files"].get("docs/RUNBOOK.md", "").strip()
