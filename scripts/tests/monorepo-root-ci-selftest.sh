@@ -115,14 +115,18 @@ ctl() { local k="$1|${*:3}|" h d i me="${BASHPID:-$$}" op; CTL_WHY=""
   h="$(printf '%s' "$k" | cksum)"; h="${h// /-}"; d="$CTLD/$h"
   mkdir -p "$d"
   if lock_take "$d/lock"; then echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+  # a waiter holds no pool token while it waits (the owner of this control is already running; a waiter that kept its token idled a core): it
+  # puts the token back here and takes one again before it returns or takes the control over
+  local rel=0; [[ $INJOB == 1 ]] && { rel=1; printf x >&3; }
   for ((i = 0; i < 3000; i++)); do
-    [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1
+    [[ -e "$d/ok" ]] && { ctl_retake $rel; return 0; }; [[ -e "$d/bad" ]] && { ctl_retake $rel; return 1; }
     op="$(cat "$d/pid" 2>/dev/null)"
     # the job running the control is gone without a verdict: one waiter takes the control over (the claim file is per dead pid) A verdict that landed between the pid read and the claim wins (re-checked after the claim).
-    if [[ -n "$op" ]] && ! kill -0 "$op" 2>/dev/null && lock_take "$d/claim-$op"; then [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1; echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
+    if [[ -n "$op" ]] && ! kill -0 "$op" 2>/dev/null && lock_take "$d/claim-$op"; then ctl_retake $rel; [[ -e "$d/ok" ]] && return 0; [[ -e "$d/bad" ]] && return 1; echo "$me" >"$d/pid.$me" && mv "$d/pid.$me" "$d/pid"; ctl_run "$d" "$@"; return; fi
     sleep 0.1
   done
-  CTL_WHY="control for $1 did not finish within 300 s (its job is slow or hung)"; return 1; }
+  ctl_retake $rel; CTL_WHY="control for $1 did not finish within 300 s (its job is slow or hung)"; return 1; }
+ctl_retake() { [[ "$1" == 1 ]] && read -r -n 1 -u 3 _; return 0; }
 ctl_run() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then : >"$d/ok"; return 0; fi; : >"$d/bad"; return 1; }
 pass() { ok=$((ok + 1)); emit "ok   $1"; }
 fail() { bad=$((bad + 1)); emit "FAIL $1${2:+ -- $2}"; }

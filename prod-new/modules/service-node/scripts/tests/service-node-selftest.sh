@@ -12,6 +12,32 @@ bad() { fail=$((fail + 1)); echo "FAIL $1"; }
 fresh() { rm -rf "$work/u"; mkdir "$work/u"; (cd "$here/template" && tar --exclude=node_modules -cf - .) | (cd "$work/u" && tar -xf -); }
 sub() { sed -e "$2" "$work/u/$1" >"$work/u/.t" && mv "$work/u/.t" "$work/u/$1"; }
 
+# ---- case pool. A case that only drives the checker against its OWN copy of the template (mutant, amutant, amutant2, acontrol,
+# undecl_case) runs as a background job with its own scratch ($work/j<N>, so `fresh` and every $work/u in it are private); the
+# parent replays each job's output IN CALL ORDER and adds its tally. Anything printed by the parent (ok/bad) first drains the pending
+# jobs, so the output is line for line the serial run's. SELFTEST_JOBS=<n> sets the width (default nproc, at most 4; 1 = serial).
+JN=0; JQ=(); JW="${SELFTEST_JOBS:-}"
+if [[ ! "$JW" =~ ^[1-9][0-9]*$ ]]; then
+  JW="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"; [[ "$JW" =~ ^[1-9][0-9]*$ ]] || JW=2; [[ $JW -le 4 ]] || JW=4
+fi
+pool_drain() { local n a b
+  for n in ${JQ[@]+"${JQ[@]}"}; do
+    wait "${JP[n]}" 2>/dev/null; cat "$work/j$n.out"
+    if read -r a b <"$work/j$n.res" 2>/dev/null && [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ ]]; then pass=$((pass + a)); fail=$((fail + b))
+    else fail=$((fail + 1)); echo "FAIL harness: the job for case $n ended without a result"; fi
+    rm -rf "$work/j$n" "$work/j$n.out" "$work/j$n.res"
+  done; JQ=(); }
+JP=()
+JR=()
+pool_spawn() { local n=$((++JN)) fn="$1" top="$work"; shift
+  while [[ ${#JR[@]} -ge $JW ]]; do wait "${JR[0]}" 2>/dev/null; JR=("${JR[@]:1}"); done   # a full pool waits for its oldest running job
+  mkdir -p "$work/j$n"
+  ( work="$top/j$n"; pass=0; fail=0; JQ=(); trap - EXIT; "$fn" "$@"; echo "$pass $fail" >"$top/j$n.res" ) >"$work/j$n.out" 2>&1 &
+  JP[n]=$!; JQ+=("$n"); JR+=("$!"); }
+pooled() { eval "$(declare -f "$1" | sed "1s/^$1 /__pooled_$1 /")"; eval "$1() { pool_spawn __pooled_$1 \"\$@\"; }"; }
+ok() { pool_drain; pass=$((pass + 1)); echo "ok   $1"; }
+bad() { pool_drain; fail=$((fail + 1)); echo "FAIL $1"; }
+
 fresh
 out="$("$check" "$work/u")"; rc=$?
 if [ $rc -eq 0 ] && [ "$out" = "service-node-check: ok" ]; then ok "control: the template is green"; else bad "control: $out"; fi
@@ -21,6 +47,7 @@ mutant() { # name rule file sed-expression
   out="$("$check" "$work/u" || true)"
   if grep -q "^FAIL $2" <<<"$out"; then ok "$1 -> RED ($2)"; else bad "$1 stayed green: $out"; fi
 }
+pooled mutant
 mutant "caret range"            exact-pins      package.json '/"zod"/s/4\.6\.7/^4.6.7/'
 mutant "latest tag"             exact-pins      package.json '/"pino"/s/10\.4\.0/latest/'
 mutant "floating image"         image-digest    image.lock   's/@sha256:[0-9a-f]*//'
@@ -103,6 +130,7 @@ amutant() { # name file old new why: the literal mutation must apply and go RED 
   out="$("$check" "$work/u" || true)"
   if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$5"* ]]; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
 }
+pooled amutant
 amutant "runbook heading removed"        observability/RUNBOOK.md '## SvcMetricsAbsent' '## Gone' 'has no ## SvcMetricsAbsent heading'
 amutant "alert heading only in a code fence" observability/RUNBOOK.md '## SvcMetricsAbsent' $'```\n## SvcMetricsAbsent\n```' 'has no ## SvcMetricsAbsent heading'
 amutant "lock digest truncated"          observability/image.lock 'sha256:9332054523223e2ddc18d8101799d54a4a8d823b030c53216f063a6c117773cd' 'sha256:9332' 'prometheus.digest is not sha256'
@@ -137,12 +165,14 @@ amutant2() { # name file old1 new1 file2 old2 new2 why: two literal mutations, b
   out="$("$check" "$work/u" || true)"
   if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$8"* ]]; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
 }
+pooled amutant2
 acontrol() { # name file old new: the literal mutation must apply and the check must STAY green
   fresh
   if ! rsub "$2" "$3" "$4"; then bad "$1: the mutation did not apply"; return; fi
   out="$("$check" "$work/u" || true)"
   if [ "$out" = "service-node-check: ok" ]; then ok "control: $1 stays green"; else bad "control: $1 went red: $out"; fi
 }
+pooled acontrol
 amutant "runbook anchor of another alert" "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'runbook: "RUNBOOK.md#svccommandsrejectedratiohigh"' 'SvcMetricsAbsent has no runbook annotation RUNBOOK.md#svcmetricsabsent'
 amutant2 "alert key not first in its item, no runbook" "$RULES" $'- alert: SvcMetricsAbsent\n        expr: absent(svc_build_info)' $'- expr: absent(svc_build_info)\n        alert: SvcMetricsAbsent' "$RULES" 'runbook: "RUNBOOK.md#svcmetricsabsent"' 'note: x' 'SvcMetricsAbsent has no runbook annotation'
 acontrol "alert key not first in its item" "$RULES" $'- alert: SvcMetricsAbsent\n        expr: absent(svc_build_info)' $'- expr: absent(svc_build_info)\n        alert: SvcMetricsAbsent'
@@ -169,6 +199,7 @@ undecl_case() { # name replacement-for-the-quiet-case's-exp_alerts-line
   out="$("$check" "$work/u" || true)"; line="$(grep '^FAIL alert-rules' <<<"$out")"
   if [[ "$line" == *'node.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`'* && "$line" != *'; '* && "$line" != *'no quiet case'* && "$line" != *'no firing case'* ]]; then ok "$1 -> exactly one RED finding naming the file and the fix (alert-rules)"; else bad "$1 gave: $out"; fi
 }
+pooled undecl_case
 undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
 undecl_case "a test item with a bare exp_alerts:" $'alertname: SvcMetricsAbsent\n    exp_alerts:'
 undecl_case "a test item with exp_alerts: null" $'alertname: SvcMetricsAbsent\n    exp_alerts: null'
@@ -424,5 +455,6 @@ for w in in-node audit; do
   if cmp -s "$work/u/gates/$w.sh" "$work/u/gates/$w.sh.b"; then bad "$w.sh no-second-signal mutation did not apply"
   elif SIGDOG=2 sig_second "$w" "$work/u/gates/$w.sh" all "$ln" >/dev/null; then bad "$w.sh without the second-signal exit stayed green"; else ok "$w.sh: no immediate exit on a second signal -> RED"; fi
 done
+pool_drain
 echo "service-node-selftest: $pass ok, $fail failed"
 [ "$fail" -eq 0 ]
