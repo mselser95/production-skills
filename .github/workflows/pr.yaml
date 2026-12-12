@@ -261,10 +261,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      # PyYAML 6.0.2 has no wheel for this runner's Python, so pip BUILT it from the sdist on every run (16 s).
+      # The pip cache holds the built wheel, keyed by the pin; restored everywhere, saved on a master push only.
+      - name: restore the pip cache (read-only on PRs)
+        id: pipcache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
+
       # PINNED: the definition of "green" must not move when GitHub rebuilds its image.
       - name: python + PyYAML (skills-static parses frontmatter as real YAML)
         run: |
-          python3 -m pip install --quiet --disable-pip-version-check --only-binary=:all: 'PyYAML==6.0.2'
+          python3 -m pip install --quiet 'PyYAML==6.0.2'
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       # Installed ahead of PATH so `make lint` picks up the pinned binary rather
@@ -361,6 +370,13 @@ jobs:
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
           make check-fast
+
+      - name: save the pip cache (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.pipcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
 
       - name: save the pinned tool binaries (master push only)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'
@@ -759,20 +775,15 @@ jobs:
           # postgres too: the scrape test always starts the PLAIN compose, on both legs, so the
           # timescale leg would otherwise pull it cold inside the start cap.
           d=prod-new/modules/db-postgres/db
-          for spec in "$d/image.lock postgres" "$d/observability/image.lock exporter" "$d/observability/image.lock prometheus"; do
+          # the timescale leg's bootstrap test would otherwise pull timescaledb cold INSIDE its own run: same lock, same loop
+          TS=; [ "$DB_VARIANT" = timescale ] && TS=1
+          for spec in "$d/image.lock postgres" "$d/observability/image.lock exporter" "$d/observability/image.lock prometheus" ${TS:+"$d/image.lock timescaledb"}; do
             lock=${spec% *}; k=${spec#* }
             image=$(sed -n "s/^$k\.image = //p" "$lock")
             digest=$(sed -n "s/^$k\.digest = //p" "$lock")
             if [ -z "$image" ] || [ -z "$digest" ]; then echo "db: no $k image in $lock" >&2; exit 1; fi
             docker pull --quiet "$image@$digest" &
           done
-          # the timescale leg's bootstrap test would otherwise pull this image cold inside its own run
-          if [ "$DB_VARIANT" = timescale ]; then
-            tsimage=$(sed -n "s/^timescaledb\.image = //p" "$d/image.lock")
-            tsdigest=$(sed -n "s/^timescaledb\.digest = //p" "$d/image.lock")
-            if [ -z "$tsimage" ] || [ -z "$tsdigest" ]; then echo "db: no timescaledb image in $d/image.lock" >&2; exit 1; fi
-            docker pull --quiet "$tsimage@$tsdigest" &
-          fi
           # the pulls are independent; `wait` on each pid so one failure fails the step
           for pid in $(jobs -p); do wait "$pid" || { echo "db: a docker pull failed" >&2; exit 1; }; done
 
