@@ -104,6 +104,7 @@ prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh	.
 prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	prod-new/modules/db-postgres	tool:env
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	.
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	.
+prod-new/template/scripts/tests/image-pinned-fitness-selftest.sh	prod-new/template/scripts/tests/image-pinned-fitness-selftest.sh	prod-new/template/scripts/image-pinned-fitness.sh
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	.
 prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	prod-new/modules/broker-kafka
 prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	prod-new/modules/broker-nats	tool:seq

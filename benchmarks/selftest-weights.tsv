@@ -87,6 +87,7 @@ prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	72
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	22
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	5
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	13
+prod-new/template/scripts/tests/image-pinned-fitness-selftest.sh	2
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
 scripts/tests/assemble-multi-unit-selftest.sh	18
 scripts/tests/assemble-parity-selftest.sh	37

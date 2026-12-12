@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness image-pinned-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -40,6 +40,7 @@ check-fast:
 	$(MAKE) error-handling-fitness
 	$(MAKE) gate-hygiene-fitness
 	$(MAKE) actions-pinned-fitness
+	$(MAKE) image-pinned-fitness
 	$(MAKE) crash-only-selftest
 	@echo "Sweeping the probe's own presence checks for prose-only evidence..."
 	@bash scripts/row-vacuity-sweep.sh
@@ -307,6 +308,13 @@ gate-hygiene-fitness:
 actions-pinned-fitness:
 	bash scripts/tests/actions-pinned-fitness-selftest.sh
 	bash scripts/actions-pinned-fitness.sh
+
+# Every Dockerfile FROM and compose image: pinned by @sha256:<64 hex> (a tag is
+# mutable; a moved one changes the build's base silently). The selftest runs
+# first and proves the gate can fail.
+image-pinned-fitness:
+	bash scripts/tests/image-pinned-fitness-selftest.sh
+	bash scripts/image-pinned-fitness.sh
 
 # Currency, not integrity. --local needs no template and so runs anywhere,
 # including CI; the full check (are we behind upstream?) needs the installed
