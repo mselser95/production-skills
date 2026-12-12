@@ -4,19 +4,23 @@
 # (mutation proofs: --mutants runs one mutant per rule and requires RED). Final line: "<N> ok".
 # derived-from: the host-live-smoke.sh header -- candidate, pinning: false, ttl: 2027-06-30
 set -uo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+here="${HLS_HERE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"   # HLS_HERE: a mutant run from the scratch dir still reads the real repo
 smoke="${SMOKE:-$here/scripts/host-live-smoke.sh}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/hls-selftest.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 
 if [[ "${1:-}" == --mutants ]]; then
   self="$here/scripts/tests/host-live-smoke-selftest.sh"; n=0; bad=0
+  # every mutant is written under $tmp (removed by the EXIT trap, also on INT/TERM), NEVER into the repo tree
+  trap 'exit 130' INT; trap 'exit 143' TERM
+  mdir="$tmp/mut"; mkdir -p "$mdir/benchmarks" "$mdir/scripts/tests"; cp -R "$here/benchmarks/eval" "$mdir/benchmarks/eval"
+  guard_before="$(git -C "$here" status --porcelain --ignored -- scripts benchmarks 2>/dev/null | sort | shasum)"
   mut() { # name, sed-expr
     cp "$smoke" "$tmp/m.sh"; sed -i.bak -E "$2" "$tmp/m.sh"; rm -f "$tmp/m.sh.bak"
     if cmp -s "$smoke" "$tmp/m.sh"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); return; fi
-    cp "$tmp/m.sh" "$here/scripts/.hls-mutant.sh"
-    if SMOKE="$here/scripts/.hls-mutant.sh" bash "$self" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi
-    rm -f "$here/scripts/.hls-mutant.sh"
+    cp "$tmp/m.sh" "$mdir/scripts/.hls-mutant.sh"
+    if SMOKE="$mdir/scripts/.hls-mutant.sh" bash "$self" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi
+    rm -f "$mdir/scripts/.hls-mutant.sh"
   }
   mut refusal       's/"\$\{SMOKE_LIVE:-\}" != 1/"${SMOKE_LIVE:-}" == 2/'
   mut refusal-code  's/refusing to run: set SMOKE_LIVE=1 \(this makes a paid, real \$host call\)" >&2; exit 3/x" >\&2; exit 4/'
@@ -50,7 +54,7 @@ if [[ "${1:-}" == --mutants ]]; then
   mut smoke-flag    's/"" --smoke-dispatch "\$home\/tools.txt"//'
   mut token-flag    's/grep -Fq "\$nonce" "\$ans" && has_token=yes/grep -Fq "AGENT" "$ans" \&\& has_token=yes/'
   mutad() { # name, host, sed-expr: a mutant of the REAL adapter, kept beside the real ones (they source ../lib)
-    local m="$here/benchmarks/eval/hosts/.hls-mut-$2.sh"
+    local m="$mdir/benchmarks/eval/hosts/.hls-mut-$2.sh"
     cp "$here/benchmarks/eval/hosts/$2.sh" "$m"; sed -i.bak -E "$3" "$m"; rm -f "$m.bak"
     if cmp -s "$here/benchmarks/eval/hosts/$2.sh" "$m"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); rm -f "$m"; return; fi
     if env "ADAPTER_${2^^}=$m" bash "$self" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi
@@ -71,9 +75,10 @@ if [[ "${1:-}" == --mutants ]]; then
   mut match-codex-unnamed 's/elif col: print\("unknown"\)/elif col: print("yes")/'
   mutad events-uncond-claude claude 's/if \[\[ -n "\$smoke_rec" && -f "\$cap" \]\]; then/if [[ -f "$cap" ]]; then/'
   mutad events-uncond-codex  codex  's/\[\[ -n "\$smoke_rec" && -f "\$raw" \]\] && cat/[[ -f "$raw" ]] \&\& cat/'
-  mutself() { local m="$here/scripts/tests/.hls-mut-selftest.sh"; cp "$self" "$m"; sed -i.bak -E "$2" "$m"; rm -f "$m.bak"
+  mutself() { local m="$mdir/scripts/tests/.hls-mut-selftest.sh"; cp "$self" "$m"; sed -i.bak -E "$2" "$m"; rm -f "$m.bak"
     if cmp -s "$self" "$m"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); rm -f "$m"; return; fi
-    if bash "$m" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi; rm -f "$m"; }
+    if HLS_HERE="$here" bash "$m" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi; rm -f "$m"; }
+  mutself mutants-in-repo 's/^  mdir="\$tmp\/mut"; mkdir -p "\$mdir\/benchmarks" "\$mdir\/scripts\/tests"; cp -R "\$here\/benchmarks\/eval" "\$mdir\/benchmarks\/eval"/  mdir="$here"/'
   mutself guard-removed   's/^guard\(\) \{ local x r;/guard() { return 0; local x r;/'
   mutself homebrew-on-path 's/^gpath\(\) \{ echo "\$1:\$sbin/gpath() { echo "$1:\/opt\/homebrew\/bin:$sbin/'
   mut dispatch-key-chars 's/re\.sub\(r"\[\^A-Za-z0-9_\.-\]", "\?", s\(v\)\)\[:40\]/s(v)[:40]/'
@@ -87,6 +92,7 @@ if [[ "${1:-}" == --mutants ]]; then
   mutad rec-symlink-claude claude 's/not os.path.islink\(r\) and //'
   mutad events-copy-claude claude 's/cat "\$cap" > "\$smoke_rec.events"/:/'
   mutad events-copy-codex  codex  's/ && cat "\$raw" > "\$smoke_rec.events"//'
+  [[ "$(git -C "$here" status --porcelain --ignored -- scripts benchmarks 2>/dev/null | sort | shasum)" == "$guard_before" ]] && { echo "ok   no mutant run wrote under the repo tree"; n=$((n+1)); } || { echo "FAIL a mutant run changed the repo tree (scripts/ benchmarks/)"; bad=$((bad+1)); }
   echo "$n mutants RED, $bad bad"; [[ $bad -eq 0 ]]; exit $?
 fi
 
@@ -297,6 +303,8 @@ sd="$(awk -v f="--disallowedTools" 'p {print; exit} $0 == f {p=1}' "$adir/claude
 [[ -s "$adir/codex-smoke/argv" && -s "$adir/codex-eval/argv" ]] && ! grep -qx -- '--ephemeral' "$adir/codex-smoke/argv" && grep -qx -- '--ephemeral' "$adir/codex-eval/argv" && pass "real codex.sh: smoke has no --ephemeral, eval keeps it" || fail codex-ephemeral
 [[ "$(cat "$adir/codex-smoke/chome")" == "$adir/codex-smoke/home" && "$(cat "$adir/codex-smoke/xt.txt")" == "no --ephemeral; CODEX_HOME=$adir/codex-smoke/home" ]] && pass "real codex.sh: smoke store (CODEX_HOME) is the temp home passed in" || fail codex-store "$(cat "$adir/codex-smoke/chome" 2>&1)"
 grep -q 'rm -rf "\$tmp"' "$here/scripts/host-live-smoke.sh" && grep -q "^trap 'chmod -R u+rwx" "$here/scripts/host-live-smoke.sh" && grep -q '^home="\$tmp/home"' "$here/scripts/host-live-smoke.sh" && pass "temp home sits under \$tmp, removed by the EXIT trap" || fail trap
+# --mutants writes every mutant under its own mktemp dir (never into the repo tree): the dir is rooted at $tmp and no write target is "$here/..."
+{ grep -q '^  mdir="\$tmp/mut"' "${BASH_SOURCE[0]}" && ! grep -E '(cp|>) +"?\$here/(scripts|benchmarks)[^ ]*\.hls-mut' "${BASH_SOURCE[0]}" | grep -q . && ! grep -E 'local m="\$here|rm -f "\$here/scripts/\.hls' "${BASH_SOURCE[0]}" | grep -q .; } && pass "--mutants writes mutants under a scratch dir, never the repo tree" || fail mutant-scratch
 # the structured output reaches the smoke next to the record file (the evidence of a dispatch is read from there)
 [[ "$(cat "$adir/codex-smoke/xt.txt.events")" == "{}" && -s "$adir/claude-smoke/ct.txt.events" ]] && pass "real adapters copy the host's raw output to <record>.events in smoke mode" || fail events-copy
 [[ -d "$adir/claude-eval" && -d "$adir/codex-eval" && -z "$(find "$adir/claude-eval" "$adir/codex-eval" -name '*.events' 2>/dev/null)" ]] && pass "no .events file anywhere under the cell without the flag (real adapters, both hosts)" || fail events-eval "$(find "$adir/claude-eval" "$adir/codex-eval" -name '*.events' 2>&1)"
