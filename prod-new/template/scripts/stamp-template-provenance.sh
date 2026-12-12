@@ -23,6 +23,7 @@ VENDORED=(
   scripts/actions-pinned-fitness.sh
   scripts/workflow-permissions-fitness.sh
   scripts/image-pinned-fitness.sh
+  scripts/reproducible-build-check.sh
   scripts/kill-durability.sh
   scripts/check-template-drift.sh
   scripts/row-vacuity-sweep.sh
@@ -70,6 +71,7 @@ VENDORED=(
   scripts/tests/actions-pinned-fitness-selftest.sh
   scripts/tests/workflow-permissions-fitness-selftest.sh
   scripts/tests/image-pinned-fitness-selftest.sh
+  scripts/tests/reproducible-build-check-selftest.sh
   scripts/tests/kill-durability-state-selftest.sh
   scripts/tests/check-template-drift-selftest.sh
   scripts/tests/probe-selftests-skip-selftest.sh

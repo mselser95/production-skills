@@ -335,7 +335,7 @@ jobs:
         run: |
           mkdir -p "$XDG_CACHE_HOME"
           chmod 700 "$XDG_CACHE_HOME"
-          setsid nohup bash -c 'bash scripts/lint-parallel.sh > "$RUNNER_TEMP/lint-prime.log" 2>&1; echo $? > "$RUNNER_TEMP/lint-prime.rc"' > /dev/null 2>&1 < /dev/null &
+          setsid nohup bash -c "bash scripts/lint-parallel.sh > '$RUNNER_TEMP/lint-prime.log' 2>&1; echo \$? > '$RUNNER_TEMP/lint-prime.rc'" > /dev/null 2>&1 < /dev/null &
           echo $! > "$RUNNER_TEMP/lint-prime.pid"
           echo "primer started, pid $(cat "$RUNNER_TEMP/lint-prime.pid")"
 
