@@ -45,6 +45,7 @@ here would be a threshold nobody derived.
 | `probe-wiring-selftest.sh` | 64 |
 | `prove-mutation-selftest.sh` | 22 |
 | `provenance-headers-selftest.sh` | 12 |
+| `replay-corpus-shape-selftest.sh` | 7 |
 | `row-catalogue-selftest.sh` | 37 |
 | `row-vacuity-sweep-selftest.sh` | 19 |
 | `sbom-ordering-selftest.sh` | 10 |
@@ -127,4 +128,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **8712** |
+| **total** | **8719** |

@@ -2569,9 +2569,32 @@ fi
 fi   # @shard-end
 # --- 12. recovery / replay corpus -----------------------------------------
 if shard_run dynamic; then   # @shard-begin dynamic
-if ls regressions/*/events.json >/dev/null 2>&1; then
+# A corpus is recognised by a DECLARED SHAPE, not one file name: any fixture dir
+# holding events.json (event-log fixtures), or fixture.yaml together with
+# ops.json (CRUD fixtures: a recorded sequence of writes driven through the real
+# write path). A bare dir, or fixture.yaml alone, is NOT a corpus.
+rc_events=no; rc_ops=no; rc_d=""
+for rc_d in regressions/*/; do
+  [[ -f "${rc_d}events.json" ]] && rc_events=yes
+  [[ -f "${rc_d}fixture.yaml" && -f "${rc_d}ops.json" ]] && rc_ops=yes
+done
+# An ops corpus owes the SAME non-vacuity an events one gets from its harness: a
+# Replay|Regression test that actually reads ops.json. Without it `go test -run`
+# matches nothing and passes over fixtures nobody drives.
+rc_ops_driven=yes
+if [[ "$rc_events" == no && "$rc_ops" == yes ]]; then
+  rc_ops_driven=no
+  rc_ops_files=$(find . -name '*_test.go' -not -path './.git/*' -not -path './vendor/*' -not -path './node_modules/*' -exec grep -l 'ops\.json' {} + 2>/dev/null || true)
+  if [[ -n "$rc_ops_files" ]]; then
+    # shellcheck disable=SC2086
+    if grep -Eq '^func Test[A-Za-z0-9_]*(Replay|Regression)' $rc_ops_files 2>/dev/null; then rc_ops_driven=yes; fi
+  fi
+fi
+if [[ "$rc_events" == yes || "$rc_ops" == yes ]]; then
   n=$(ls -d regressions/*/ 2>/dev/null | wc -l | tr -d ' ')
-  if rc_out=$(go test ./... -run 'Replay|Regression' -count=1 2>&1); then
+  if [[ "$rc_ops_driven" == no ]]; then
+    row "replay-corpus" FAIL "$n fixtures (ops.json) but no Test*Replay*/Test*Regression* in a *_test.go reads ops.json -- the corpus is not driven by anything"
+  elif rc_out=$(go test ./... -run 'Replay|Regression' -count=1 2>&1); then
     row "replay-corpus" PASS "$n fixtures, harness green"
   else rc_ev=$(go_fail_evidence "$rc_out"); row "replay-corpus" FAIL "$n fixtures but the harness did not run${rc_ev:+: $rc_ev}"; fi
 else
