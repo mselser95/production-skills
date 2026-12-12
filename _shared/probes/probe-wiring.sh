@@ -176,6 +176,7 @@ exc prod-new/template/scripts/actions-pinned-fitness.sh "executed in scaffolded 
 exc prod-new/template/scripts/verify-attestation.sh "executed in scaffolded repos by pr.yaml attest-build and a release/deploy step (selftest: make verify-attestation-selftest, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/workflow-permissions-fitness.sh "executed in scaffolded repos by the template Makefile (make workflow-permissions-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/image-pinned-fitness.sh "executed in scaffolded repos by the template Makefile (make image-pinned-fitness, inside check-fast); edited here, not run here"
+exc prod-new/template/scripts/reproducible-build-check.sh "executed in scaffolded repos by the template Makefile (make repro-build-check, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/kill-durability.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
 exc prod-new/template/scripts/no-unfilled-slots.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
 exc prod-new/template/scripts/retry.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"

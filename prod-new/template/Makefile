@@ -1,4 +1,4 @@
-.PHONY: verify-attestation-selftest check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness workflow-permissions-fitness image-pinned-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: verify-attestation-selftest check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness workflow-permissions-fitness image-pinned-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -43,6 +43,7 @@ check-fast:
 	$(MAKE) verify-attestation-selftest
 	$(MAKE) workflow-permissions-fitness
 	$(MAKE) image-pinned-fitness
+	$(MAKE) repro-build-check
 	$(MAKE) crash-only-selftest
 	@echo "Sweeping the probe's own presence checks for prose-only evidence..."
 	@bash scripts/row-vacuity-sweep.sh
@@ -332,6 +333,13 @@ workflow-permissions-fitness:
 image-pinned-fitness:
 	bash scripts/tests/image-pinned-fitness-selftest.sh
 	bash scripts/image-pinned-fitness.sh
+
+# Two clean builds of the service binary (different paths, mtimes, TZ) must hash
+# the same: reproducibility is what makes a provenance attestation re-derivable.
+# The selftest first proves the check can fail.
+repro-build-check:
+	bash scripts/tests/reproducible-build-check-selftest.sh
+	bash scripts/reproducible-build-check.sh
 
 # Currency, not integrity. --local needs no template and so runs anywhere,
 # including CI; the full check (are we behind upstream?) needs the installed
