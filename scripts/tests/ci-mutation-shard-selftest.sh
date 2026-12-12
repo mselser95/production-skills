@@ -119,7 +119,8 @@ o=$(env MUTATION_PLAN="$tmp/gplan.tsv" MUT_BASE="$c2" bash "$gr/scripts/always-s
 cat > "$tmp/fake/green1.sh" <<EOS
 #!/usr/bin/env bash
 . "$here/scripts/mutant-shard.sh"
-for id in m1 m2 m3 m4 m5 m6; do mutant_shard_take "\$id" || continue; if [ "\$id" = m1 ]; then printf 'GREEN %-10s still passes\n' "\$id"; else printf 'RED   %-10s case failed\n' "\$id"; fi; done
+g=0; for id in m1 m2 m3 m4 m5 m6; do mutant_shard_take "\$id" || continue; if [ "\$id" = m1 ]; then g=1; printf 'GREEN %-10s still passes\n' "\$id"; else printf 'RED   %-10s case failed\n' "\$id"; fi; done
+exit \$g
 EOS
 printf 'green1\tA\tbash %s/fake/green1.sh\nred1\tA\tbash %s/fake/good.sh\n' "$tmp" "$tmp" >> "$tmp/table.tsv"
 printf 'green1\t6\t2\t\tm1:fake-reason\nred1\t6\t2\t\tm1:fake-reason\ngreen1x\t6\t2\n' > "$tmp/kplan.tsv"

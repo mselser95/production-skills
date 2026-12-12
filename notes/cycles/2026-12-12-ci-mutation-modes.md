@@ -53,3 +53,5 @@ RED on a real reason: lint-parallel mutant `nested-run-piped-into-head` is GREEN
 SIGPIPE there: the nested run's output is not written early enough, so `head -1` never closes on a live writer). Not fixed in the suite (an existing test):
 recorded as a KNOWN-GREEN exemption in the plan (column 5, Linux only, named with its reason). A stale exemption (the mutant turning RED) fails the leg, so the
 list cannot rot. Debt: make that case deterministic on Linux, then drop the exemption.
+Second CI run (0ec4d242): lint-parallel 4/5 still red: the suite itself exits 1 on any GREEN mutant, so the runner now accepts that exit only when the sole failure
+is a tolerated known-GREEN mutant. The leg stays ~165 s: `watchdog-never-signals` alone is 150 s (a fixed wait in the suite), so no modulo split makes it <= 90 s: debt as above.

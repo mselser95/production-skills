@@ -113,7 +113,6 @@ for suite in $suites; do
   fi | sed 's/ *$//' > "$scratch/$suite.res"
   nres=$(wc -l < "$scratch/$suite.res" | tr -d ' ')
   bad=""
-  [ "$rc" -eq 0 ] || bad="$bad suite-exit-$rc(control red, a mutant not RED, or the suite broke)"
   if [ "$sn" -gt 1 ]; then
     # manifest: every mutant, once, and as many as the plan says; the slice is recomputed here, not trusted from the suite
     nman=$(wc -l < "$man" | tr -d ' ')
@@ -137,14 +136,16 @@ for suite in $suites; do
   fi
   # KNOWN-GREEN (plan column 5, Linux only): a mutant that is GREEN on a Linux runner for a measured reason, named with its reason. It may be GREEN
   # there and nowhere else is tolerated; the day it turns RED the leg FAILS (a stale exemption), so the list cannot rot.
-  known=$(printf '%s' "$row" | cut -f5)
+  known=$(printf '%s' "$row" | cut -f5); tol=0
   if [ -n "$known" ] && [ "${MUT_UNAME:-$(uname -s)}" = Linux ]; then
     for k in $known; do
       kid=${k%%:*}
-      if grep -q "^GREEN $kid\$" "$scratch/$suite.res"; then grep -v "^GREEN $kid\$" "$scratch/$suite.res" > "$scratch/$suite.res2"; mv "$scratch/$suite.res2" "$scratch/$suite.res"; echo "note $suite: mutant $kid is GREEN on Linux (known, plan column 5): not counted RED"
+      if grep -q "^GREEN $kid\$" "$scratch/$suite.res"; then grep -v "^GREEN $kid\$" "$scratch/$suite.res" > "$scratch/$suite.res2"; mv "$scratch/$suite.res2" "$scratch/$suite.res"; tol=1; echo "note $suite: mutant $kid is GREEN on Linux (known, plan column 5): not counted RED"
       elif grep -q "^RED $kid\$" "$scratch/$suite.res"; then bad="$bad known-green-$kid-is-RED-now(drop-it-from-the-plan)"; fi
     done
   fi
+  # the suite's own exit: 0, or 1 when the ONLY failure was a tolerated known-GREEN mutant (any other non-RED is caught by the count below)
+  if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && [ "$tol" -ge 1 ]; }; then bad="$bad suite-exit-$rc(control red, a mutant not RED, or the suite broke)"; fi
   nred=$(grep -c '^RED ' "$scratch/$suite.res")
   nnv=$(grep -c '^NOTVERIFIED ' "$scratch/$suite.res")
   nother=$(grep -vc '^RED \|^NOTVERIFIED ' "$scratch/$suite.res")
