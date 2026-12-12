@@ -51,6 +51,37 @@ above for follow-up; this cycle fixes the worst one only.
 
 See the commit message / hand-back for the measured CI duration on the head carrying the fix.
 
+## Selftests shards (cycle p17): 8 -> 24
+
+Per-suite cost re-measured from `duration_ms` (results.tsv of the shard artifacts) of the last 3 green master runs
+(48990341015, 48985432812, 48977799340): the median of 3 per suite, 163 suites, 4436 s in total (measured with 4 suites at once).
+`benchmarks/selftest-weights.tsv` now holds those medians. Model: shard wall = ~30 s setup + ~0.3 x the sum of its suites' seconds
+(fitted on run 48990341015). At 8 shards the heaviest shard summed 555 s; LPT at 24 shards sums 185 s, about 86 s of wall time.
+`pr.yaml` matrix and both `EVIDENCE_SHARDS` are 24; `pr-workflow-graph-selftest.sh` now reads the count from pr.yaml, so the next
+resize edits no test.
+
+Next item (single suites that alone exceed the budget; sharding by suite cannot split them, each needs its own sharding hook):
+cassandra-selftest 157 s, bash-portability-selftest 142 s, service-java-selftest 128 s, monorepo-root-ci-selftest 128 s,
+integration-train-a-selftest 120 s, service-node-selftest 114 s (borderline: oracle 106, opensearch 102).
+
+
+## Follow-up: suite-inputs shards 1 and 2 (p15)
+
+Tracer proof (Linux, strace 6.1, `ps-linux-strace:local`, `--network none`): `suite-inputs-check-selftest.sh` 56 ok, 0 failed with
+`--seccomp-bpf`. Mutant (the trace set cut to `%process`): 49 FAIL, rc 1, so the tracer bites. Same row (gate-hygiene-fitness) traced with
+and without `--seccomp-bpf`: the same 20 syscall names, counts equal to within 0.2 % (kill/wait4/openat, run-to-run noise of a
+timing-dependent suite); no syscall class is dropped.
+
+Rebalance: per-suite seconds from the log timestamps of run 48990341015 (shard 0 91 s, 1 131 s, 2 143 s, 3 42 s of trace; round-robin by table
+position was the cause). `benchmarks/suite-inputs-shards.tsv` now assigns each traced suite to a shard by measured cost (4 shards of ~103.8 s,
+total 415 s); `suite-inputs-ci.sh --shard` follows it (exit 2 for a traced suite without a row, or a row on a shard >= N), and
+`scripts/tests/suite-inputs-shards-selftest.sh --mutations` pins that the shards cover every traced suite exactly once (drop, duplicate,
+stale, out-of-range row: all RED). No row was removed. Not done: a fifth shard. `pr-workflow-graph-selftest.sh` pins `--shard 2/4`, so the floor
+is total/4 = ~104 s of trace + ~10 s of setup; mongo (93 s) alone is the other floor. Real CI durations: see the commit/hand-back.
+
+Finding (not fixed, no retry): run 48992118566 shard 2, `select-example-selftest.sh` under `go build` hit
+`strace: ptrace(PTRACE_LISTEN): Input/output error` (a strace race with a multi-threaded tracee); the same suite passed in run 48990341015.
+Open question: whether `--seccomp-bpf` (33704536) triggers it. Next step: N=20 runs with and without the flag in the strace image once disk > 60 GB.
 ## Cycle p18: `fast gates` and `db` (step timings of run 48990341015, master push)
 
 fast (122 s p50): checkout 5, PyYAML 16, gitleaks `go install` 24 (compiles from source every run), actionlint

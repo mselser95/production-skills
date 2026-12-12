@@ -193,6 +193,9 @@ if [[ -s "$errf" ]]; then tail -n 5 "$errf" | cut -c1-200 >&2; fi
 python3 -I -B "$here/../lib/parse_claude.py" "$raw" "$out" "$usage"
 prc=$?
 if [[ $rc -eq 0 && $prc -ne 0 ]]; then rc=$prc; fi
+# `claude -p` exits 1 on an is_error / error-subtype result: a parser verdict (4 incomplete, 5 invalid, 6 host-error) then names the
+# failure better than the CLI's generic 1, and run.sh only reads the usage file's class (and refuses to grade) for the parser's own exits
+if [[ $rc -eq 1 && ( $prc -eq 4 || $prc -eq 5 || $prc -eq 6 ) ]]; then rc=$prc; fi
 if [[ -e "$sbxdir/orphan" ]]; then
   echo "claude.sh: ORPHAN PROCESS (error: orphan-process): a process of the cell outlived the CLI and still held its stdout; it may keep running, sandboxed but network-capable" >&2
   [[ $rc -eq 0 || $rc -eq 3 ]] && rc=81
