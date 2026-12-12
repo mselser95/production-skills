@@ -82,6 +82,7 @@ here would be a threshold nobody derived.
 | `card-coverage-selftest.sh` | 80 |
 | `card-lint-selftest.sh` | 197 |
 | `changeset-check-selftest.sh` | 49 |
+| `ci-status-selftest.sh` | 21 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 252 |
 | `evidence-cache-ci-selftest.sh` | 79 |
@@ -134,4 +135,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **8935** |
+| **total** | **8956** |
