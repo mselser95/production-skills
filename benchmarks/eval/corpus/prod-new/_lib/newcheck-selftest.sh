@@ -163,6 +163,18 @@ for label, dirs in (("template", ("template",)), ("template-crud", ("template", 
     want(label + ": observability built manifest path accepted", obs('package app\nvar name = "emitted-metrics"\nvar _ = "../../observability/" + name + ".yaml"\n'), True)
     want(label + ": observability test never naming the manifest refused", obs('package app\nvar _ = "observability/spans.yaml"\n'), False)
     want(label + ": observability basename without observability/ refused", obs('package app\nvar _ = "emitted-metrics" + ".yaml"\n'), False)
+    # --- 8. governance: CODEOWNERS found where GitHub looks, first match wins
+    G0 = {k: v for k, v in F.items() if k not in ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")}
+    G0["AGENTS.md"] = "production.yaml\n"; G0["docs/RUNBOOK.md"] = "run\n"; G0["docs/SLO.md"] = "objective\n"
+    OK, SLOT = "* @team-a\n", "* @<OWNER>\n"
+    for nm, co, ok in (
+        ("root handle accepted", {"CODEOWNERS": OK}, True),
+        (".github handle accepted", {".github/CODEOWNERS": OK}, True),
+        ("docs handle accepted", {"docs/CODEOWNERS": OK}, True),
+        (".github slot beats root handle refused", {".github/CODEOWNERS": SLOT, "CODEOWNERS": OK}, False),
+        ("root slot beats docs handle refused", {"CODEOWNERS": SLOT, "docs/CODEOWNERS": OK}, False),
+        ("no CODEOWNERS refused", {}, False)):
+        want(label + ": governance " + nm, n.governance(C({**G0, **co})), ok)
     nogi = edit(F, ".gitignore", lambda s: s.replace(".env\n", ""))
     want(label + ": .env not ignored refused", n.no_secrets(C(nogi)), False)
 sys.exit(1 if bad else 0)
