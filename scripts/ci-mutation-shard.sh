@@ -79,6 +79,12 @@ mutant_shard_valid "$si/$sn" || die "i/n is not a valid shard spec (got $si/$sn)
 python3 -c 'import signal, sys; sys.exit(1 if signal.getsignal(signal.SIGINT) == signal.SIG_IGN else 0)' ||
   die "SIGINT is ignored in this process (launched with '&' from a non-interactive shell?): run the leg in the foreground"
 
+# SIGPIPE ignored on entry (a CI runner / python subprocess launches steps that way, be013620) is inherited by every suite and changes how a
+# `cmd | head` writer dies: a guard against such a pipeline passes when it should be RED. A shell cannot un-ignore it, so re-exec once with the default.
+if [ -z "${CI_MUTATION_SHARD_PIPE_DEFAULT:-}" ] && command -v perl >/dev/null 2>&1; then
+  CI_MUTATION_SHARD_PIPE_DEFAULT=1 exec perl -e '$SIG{PIPE} = "DEFAULT"; exec @ARGV or die "exec: $!"' bash "$0" "$@"
+fi
+
 cd "$here" || exit 2
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ci-mut.XXXXXX") || exit 2
 trap 'rm -rf "$scratch"' EXIT
