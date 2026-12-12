@@ -50,7 +50,8 @@ import sys
 
 CAP = 65536
 FULLCAP = 8 * 1024 * 1024   # the gzip sibling of a kept file that the readable cap cut: the whole scrubbed text up to here, a marker when it is hit
-INTERP = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-?+=])([^}\n]{0,200})(\}?)")   # ${VAR}-family with an operator: the part after it is a VALUE (default / message) and gets the secret test
+INTERP = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-?+=])")   # the start of `${VAR<op>...`: everything after the operator is a VALUE (default / message)
+REDREF = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[-?+=]\[REDACTED\]\}")   # what _interp_scrub leaves behind: the reference kept, its value gone
 TOKENS = [
     re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
@@ -205,22 +206,25 @@ VARREF = re.compile(r"\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?")   # a shel
 CODEREF = re.compile(r"(?i)(?:os\.)?(?:environ|getenv)|process\.env|system\.getenv|env\[")
 
 
-def _interp_safe(v, msg=False):
-    """The default / message of a `${VAR:-v}` / `${VAR:?v}`: empty, short (< 8 chars), a plain number or common literal, or clearly PROSE (words and
-    blanks only) is kept; anything else (`Hunter2xyzQ`, 32 random chars) is a value and goes."""
-    return not v or len(v) < 8 or not _plain(v) or (" " in v and re.fullmatch(r"[A-Za-z][A-Za-z ,.'-]*", v) is not None) \
-        or (msg and re.fullmatch(r"[a-z]{1,24}", v) is not None)   # a one-word message (`:?required`) is lowercase letters only
-
-
-def _interp(m):
-    """`${VAR}` is kept whole; `${VAR<op>v}` keeps the reference and redacts only v when it is not clearly prose. A missing closing brace never spares:
-    the first token of the unclosed text is judged as a value."""
-    name, op, v, close = m.groups()
-    if close:
-        return m.group(0) if _interp_safe(v, "?" in op) else "${" + name + op + "[REDACTED]}"
-    tok = v.split(None, 1)
-    first = tok[0] if tok else ""
-    return m.group(0) if _interp_safe(first, "?" in op) else "${" + name + op + "[REDACTED]" + v[len(first):]
+def _interp_scrub(text):
+    """FAIL-CLOSED: for ANY `${NAME<op>...}` keep `${NAME<op>` and replace everything after the operator up to the MATCHING `}` (nested `${..}` counted;
+    to the end of the line when unclosed) with `[REDACTED]}`. No prose detection: a harmless `:?` message is lost from the evidence, a default or a
+    message can never carry a value through. `${NAME}` (no operator) is not touched here."""
+    out, i = [], 0
+    while True:
+        m = INTERP.search(text, i)
+        if not m:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i:m.end()])
+        j, depth, n = m.end(), 1, len(text)
+        while j < n and text[j] != "\n":
+            depth += (text[j] == "{") - (text[j] == "}")
+            if depth == 0:
+                break
+            j += 1
+        out.append("[REDACTED]}")
+        i = j + 1 if j < n and text[j] == "}" else j
 
 
 def _dotted(m):
@@ -261,14 +265,9 @@ def _nameval(m):
     whole secret segment or contains PASSWORD/PASSWD/SECRET/TOKEN/APIKEY and the value is 8+ chars. Kept: common literals, plain numbers,
     `$VAR`/`${..}`, a balanced command substitution that looks like a command (_cmdsubst), a run of one repeated char (`********`, `xxxxxxxx`), a code reference (`os.environ[...]`). `<...>` never matches. `changeme` IS redacted."""
     name, val = m.group(1), m.group(3)
-    if val.startswith("${") and INTERP.match(m.string, m.start(3)) is None and re.match(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", val):
-        return m.group(0)   # `${VAR}` alone
-    im = INTERP.match(m.string, m.start(3))
-    if im and im.group(4) and _interp_safe(im.group(3), "?" in im.group(2)):
-        return m.group(0)   # a closed `${VAR<op>prose}`: the interpolation pass already judged its message
     if not (SECRET_NAME.search(name) or SECRETISH_NAME.search(name)):
         return m.group(0)
-    if not _plain(val) or VARREF.fullmatch(val) or _cmdsubst(val) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
+    if not _plain(val) or VARREF.fullmatch(val) or _cmdsubst(val) or REDREF.fullmatch(val) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
         return m.group(0)
     return name + m.group(2) + "[REDACTED]"
 
@@ -316,7 +315,7 @@ def scrub(text):
     text = PEM.sub("[PEM]", text)
     text = URL_USERINFO.sub(lambda m: m.group(1) + "[REDACTED]@", text)
     text = QUERY.sub(lambda m: m.group(1) + "[REDACTED]", text)
-    text = INTERP.sub(_interp, text)
+    text = _interp_scrub(text)
     text = NAMEVAL.sub(_nameval, text)
     envs = {v for k, v in os.environ.items() if SECRET_NAME.search(k) and _env_secret(v)} | \
         {v for k, v in os.environ.items() if SECRET_SUBSTR.search(k) and not SECRET_NAME.search(k) and _env_secret_substr(v)}

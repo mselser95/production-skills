@@ -285,7 +285,7 @@ kpprop() { # kpprop <lib dir> [cells] [samples] [n] [floor] -> failing ids (cell
 }
 # 7kc-7kf: kept evidence is complete (a 200 KB answer and a stream with a middle section are stored whole in <dest>.gz, a hit of the hard cap is
 # written down) and a shell/compose interpolation is never mistaken for a secret. Secret-shaped inputs are built at run time from pieces.
-kpev() { # kpev <lib dir> <work dir> -> failing ids (whole, stream, cap, interp, literal, prose)
+kpev() { # kpev <lib dir> <work dir> -> failing ids (whole, stream, cap, interp, literal)
   local w="$2" bad="" lib="$1" pw
   rm -rf "$w"; mkdir -p "$w"; pw="Hunt""er2xyzQ"
   python3 -I -B -c 'import sys
@@ -298,15 +298,14 @@ sys.stdout.write("".join("line %05d keep this ordinary text\n" % i for i in rang
   KEEPCELL_FULL_CAP=100000 python3 -I -B "$lib/keepcell.py" "$w/big.txt" "$w/o/capped.txt" 65536 2>"$w/cap.err"
   { python3 -I -B -c 'import gzip,sys; d=gzip.open(sys.argv[1]).read(); sys.exit(0 if len(d)<=100000 and d.rstrip().endswith(b"[truncated at 100000 bytes]") else 1)' "$w/o/capped.txt.gz" && grep -q 'hard cap' "$w/cap.err"; } || bad="$bad cap"
   printf 'services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it}\n      API_TOKEN: ${API_TOKEN}\n' >"$w/i.txt"
-  printf '{"text":"  DB_PASSWORD: ${DB_PASSWORD:?required}\\n  X: 1"}\n' >>"$w/i.txt"
   python3 -I -B "$lib/keepcell.py" "$w/i.txt" "$w/o/i.txt"
-  { grep -qF 'POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it}' "$w/o/i.txt" && grep -qF 'API_TOKEN: ${API_TOKEN}' "$w/o/i.txt" && ! grep -q REDACTED "$w/o/i.txt"; } || bad="$bad interp"
-  printf 'A: ${X:?%s}\nB: ${X?%s}\nC: ${X:?abc%s\nD: ${X:-%s}\nPOSTGRES_PASSWORD: %s\nDB_PASSWORD=${DB_PASSWORD:-%s}\n' "$pw" "$pw" "$pw" "$pw$pw$pw" "$pw" "$pw" >"$w/l.txt"
+  { grep -qF 'POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?[REDACTED]}' "$w/o/i.txt" && grep -qF 'API_TOKEN: ${API_TOKEN}' "$w/o/i.txt" && ! grep -qF 'set it' "$w/o/i.txt"; } || bad="$bad interp"
+  printf 'A: ${X:?%s}\nB: ${X?%s}\nC: ${X:?abc%s\nD: ${X:-%s}\nPOSTGRES_PASSWORD: %s\nDB_PASSWORD=${DB_PASSWORD:-%s}\nE_PASSWORD: ${X}%s\nF: ${PW:-hunter2}\nG: ${PW:-abc def}\nH: ${A:-${B}%s}\n' \
+    "$pw" "$pw" "$pw" "$pw$pw$pw" "$pw" "$pw" "tail-$pw" "$pw" >"$w/l.txt"
+  python3 -I -B -c 'import sys; sys.stdout.write("U: ${X:?" + "a1B2" * 75 + "\nnext: ok\n")' >>"$w/l.txt"
   python3 -I -B "$lib/keepcell.py" "$w/l.txt" "$w/o/l.txt"
-  { ! grep -qF "$pw" "$w/o/l.txt" && [[ "$(grep -c REDACTED "$w/o/l.txt")" == 6 ]] && grep -qF 'A: ${X:?[REDACTED]}' "$w/o/l.txt" && grep -qF 'B: ${X?[REDACTED]}' "$w/o/l.txt"; } || bad="$bad literal"
-  printf 'POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a local database password}\nQ: ${X}\n' >"$w/p.txt"
-  python3 -I -B "$lib/keepcell.py" "$w/p.txt" "$w/o/p.txt"
-  cmp -s "$w/p.txt" "$w/o/p.txt" || bad="$bad prose"
+  { ! grep -qF "$pw" "$w/o/l.txt" && ! grep -q 'hunter2\|abc def\|a1B2' "$w/o/l.txt" && grep -qF 'A: ${X:?[REDACTED]}' "$w/o/l.txt" && grep -qF 'B: ${X?[REDACTED]}' "$w/o/l.txt" \
+    && grep -qF 'F: ${PW:-[REDACTED]}' "$w/o/l.txt" && grep -qF 'U: ${X:?[REDACTED]}' "$w/o/l.txt" && grep -qF 'next: ok' "$w/o/l.txt"; } || bad="$bad literal"
   echo "${bad# }"
 }
 kp="$(kpev "$here/lib" "$tmp/kpev-ctl" 2>&1)"; note "7kc keepcell.py: a 200 KB answer and a stream with a middle section are kept whole (gunzip byte-identical), the 8 MiB hard cap writes a marker and a stderr line, \${VAR:?msg} / \${VAR} survive, a literal password (also as a \${VAR:-default}) is still redacted" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "failing: $kp"
@@ -318,9 +317,9 @@ kpevmut() { # kpevmut <id> <sed> <want id>
   out="$(kpev "$m/lib" "$m/w" 2>&1)"; if [[ "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
 }
 kpevmut kd 's|        if full is not None:|        if False:|' whole
-kpevmut ke 's|    return not v or len(v) < 8|    return True or len(v) < 8|' literal
-kpevmut kg 's|return m.group(0) if _interp_safe(first, "?" in op) else|return m.group(0) if True else|' literal
-kpevmut kh 's|    text = INTERP.sub(_interp, text)||' literal
-kpevmut ki 's|    if val.startswith("${") and|    if False and|;s|VARREF.fullmatch(val) or _cmdsubst|_cmdsubst|' interp
-kpevmut kj 's|if im and im.group(4) and _interp_safe|if False and im and im.group(4) and _interp_safe|' prose
+kpevmut ke 's|        out.append("\[REDACTED\]}")|        out.append(text[m.end():j] + "}")|' literal
+kpevmut kg 's|        while j < n and text\[j\] != "\\n":|        while False:|' literal
+kpevmut kh 's|    text = _interp_scrub(text)||' literal
+kpevmut ki 's|VARREF.fullmatch(val) or _cmdsubst|_cmdsubst|' interp
+kpevmut kj 's| or REDREF.fullmatch(val)||' interp
 kpevmut kf 's|if len(full) > fcap:|if False:|' cap
