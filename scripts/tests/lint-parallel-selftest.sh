@@ -476,7 +476,7 @@ t_timeout_kills_the_whole_group_of_the_shellcheck() {
 }
 t_link_loop_is_exit_2_promptly() {
   ln -s loop2.sh "$R/loop1.sh"; ln -s loop1.sh "$R/loop2.sh"; commit_all
-  LIM=30 lc; expect rc 2 "$RC" # hang bound: a loop that is not capped never returns, a loaded machine only returns late
+  LIM=$((HARD * 3 / 4)) lc; expect rc 2 "$RC" # hang bound: a loop that is not capped never returns, a loaded machine only returns late
   grep -q '^lint: tracked link loop[12].sh: too many levels of symbolic links' "$C/err" || fail "no loop message: $(head -2 "$C/err")"
 }
 t_links_resolve_physically_not_logically() {
